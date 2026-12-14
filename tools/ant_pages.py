@@ -6001,6 +6001,7 @@ _LGT_MSG_US_DEN = 32768
 LGT_MSG_COUNTS = 4084              # one message in counts of 1/32768 s
 _LGT_MSG_US = 124634               # a message, rounded to the microsecond
 LGT_FOREIGN_MSGS = 80              # 10 s without a marker: a foreign main
+LGT_MARKER_JITTER = 33             # counts (1 ms): a marker set, not held
 LGT_HOLD_BUDGET = 8192             # counts (250 ms) a flash may be held
 LGT_HOLD_CYCLE_MSGS = 16           # messages before the budget comes back
 
@@ -6048,7 +6049,8 @@ LGT_GROUP_EVERY = 8                 # 0x23 messages between 0xF9 pages
 LGT_SYNC_CYCLE = 65536              # counts of 1/32768 s: 2 s
 LGT_SYNC_SMALL = 655                # 20 ms: applied at once
 LGT_SYNC_CONSISTENT = 164           # 5 ms: switch hysteresis
-LGT_SYNC_AGE_MAX = 9                # 256 min and over
+LGT_SYNC_AGE_MAX = 72               # about 7.8 h and over
+LGT_SYNC_AGE_OCTAVE = 8            # codes per doubling of age
 LGT_SYNC_MEMBERS = 16
 LGT_SYNC_WINDOW_MS = 1100
 LGT_SYNC_PERIOD_MS = 20000
@@ -6058,6 +6060,8 @@ LGT_SYNC_LEASE_MS = 300000
 LGT_SYNC_MEMORY_MS = 600000
 LGT_SYNC_TRIP_MS = 1800000
 LGT_SYNC_MAX_SWITCHES = 6
+LGT_SYNC_CANDS = 4
+LGT_SYNC_RATE_MAX = 6554           # counts per 1000 s (200 ppm)
 LGT_SYNC_LEFT = 4
 LGT_SYNC_OFF, LGT_SYNC_LEAD, LGT_SYNC_FOLLOW = 0, 1, 2
 _LGT_MIN_MS = 60000
@@ -6121,14 +6125,33 @@ def _lgt_decode_group_cmd(p: bytes) -> dict:
     return d if d is not None else decode_lgt_opaque(p)
 
 
+_LGT_AGE_STEP = (1024, 1117, 1218, 1328, 1448, 1579, 1722, 1878)   # 1024 * 2^(j/8)
+
+
 def lgt_sync_age_code(age_ms: int) -> int:
-    """0 under a minute, else 1 + log2(minutes), at most LGT_SYNC_AGE_MAX."""
-    mins = (age_ms & 0xFFFFFFFF) // _LGT_MIN_MS
-    code = 0
-    while mins and code < LGT_SYNC_AGE_MAX:
-        code += 1
-        mins >>= 1
-    return code
+    """0 under a minute, else 1 + 8 * log2(minutes) rounded down (eight steps
+    per doubling), at most LGT_SYNC_AGE_MAX."""
+    age_ms &= 0xFFFFFFFF
+    mins = age_ms // _LGT_MIN_MS
+    if mins == 0:
+        return 0
+    k = mins.bit_length() - 1
+    if k > (LGT_SYNC_AGE_MAX - 1) // 8:
+        return LGT_SYNC_AGE_MAX
+    q = age_ms * 1024 // (_LGT_MIN_MS << k)
+    j = 0
+    while j < 7 and q >= _LGT_AGE_STEP[j + 1]:
+        j += 1
+    return 1 + 8 * k + j
+
+
+def lgt_sync_age_floor_ms(code: int) -> int:
+    """The shortest age, in ms, that `code` stands for (0 for code 0)."""
+    if code == 0:
+        return 0
+    code = min(code, LGT_SYNC_AGE_MAX)
+    base = _LGT_MIN_MS << ((code - 1) // 8)
+    return (base * _LGT_AGE_STEP[(code - 1) % 8] + 1023) // 1024
 
 
 def _u32(v: int) -> int:
@@ -6161,9 +6184,15 @@ class LightSync:
         self.window_start_ms = self.next_window_ms = self.last_member_ms = 0
         self.trip_until_ms = self.window_no = 0
         self.heard_ = []                   # dicts: dev, domain, age, relay, off
-        self.cand_domain = self.cand_off = self.cand_window = 0
+        self.cand = []                     # [domain, off] best first, at most LGT_SYNC_CANDS
+        self.cand_window = 0
+        self.busy = self.win_busy = False
+        # Frequency: counts per 1000 s; not yet issued (x 1e6); issued.
+        self.rate = self.rate_acc = self.drift = 0
+        self.rate_ms, self.rate_ref, self.step_ms = 0, False, 0
         self.left = [0] * LGT_SYNC_LEFT
         self.left_ms = [0] * LGT_SYNC_LEFT
+        self.left_born_ms = [0] * LGT_SYNC_LEFT     # its birth, as held
         self.ev_ms = []                    # newest last, at most 2
         self.sw_ms = []
         self.pending, self.pending_set = 0, False
@@ -6179,7 +6208,7 @@ class LightSync:
     # -- helpers --
     @staticmethod
     def _code_floor_ms(code: int) -> int:
-        return 0 if code == 0 else (1 << (code - 1)) * _LGT_MIN_MS
+        return lgt_sync_age_floor_ms(code)
 
     @staticmethod
     def _within(now: int, t: int, span: int) -> bool:
@@ -6194,7 +6223,34 @@ class LightSync:
 
     @staticmethod
     def _better(code_a, a, code_b, b) -> bool:
+        """Domain a before b, to rank candidates: older, then the lower ID."""
         return code_a > code_b or (code_a == code_b and a < b)
+
+    @staticmethod
+    def _worth_switching(code_a, a, code_b, b, held) -> bool:
+        """Worth leaving this light's domain (ID b, code_b) for a: established
+        over new; else on age only when at least twice as old as `held` (the
+        oldest domain held in the last 10 min, aged to now); lost when this
+        light's is twice as old; in between the lower ID. Against `held`, a
+        step by age always goes higher than anything held in the last 10 min
+        and a step by ID always to a lower ID, so no chain comes round."""
+        if code_b == 0 or code_a == 0:
+            return code_a > code_b or (code_a == code_b and a < b)
+        if code_a >= held + LGT_SYNC_AGE_OCTAVE:
+            return True
+        if code_b >= code_a + LGT_SYNC_AGE_OCTAVE:
+            return False
+        return a < b
+
+    def _held_code(self, own: int) -> int:
+        """The age code now of the oldest domain held in the last 10 min, own
+        (code `own`) included. Domains left by founding (the lease) are not
+        remembered."""
+        held = own
+        for i in range(LGT_SYNC_LEFT):
+            if self.left[i] and self._within(self.now_ms, self.left_ms[i], LGT_SYNC_MEMORY_MS):
+                held = max(held, lgt_sync_age_code(_u32(self.now_ms - self.left_born_ms[i])))
+        return held
 
     @staticmethod
     def _median(v: list) -> int:
@@ -6202,7 +6258,13 @@ class LightSync:
         n = len(v)
         if n & 1:
             return v[n // 2]
-        return _cdiv(v[n // 2 - 1] + v[n // 2], 2)
+        mean = _cdiv(v[n // 2 - 1] + v[n // 2], 2)
+        # Two middles far apart (a subgroup rejoining): the one farther out.
+        if mean > LGT_SYNC_SMALL:
+            return v[n // 2]
+        if mean < -LGT_SYNC_SMALL:
+            return v[n // 2 - 1]
+        return mean
 
     def _domain_median(self, domain: int):
         """(median, n) of the members of `domain` heard, members proper if
@@ -6219,7 +6281,12 @@ class LightSync:
         self.domain = self.self_dev
         self.born_ms = self.now_ms
         self.last_member_ms = self.now_ms
-        self.cand_domain = 0
+        self.cand = []
+        self._rate_reset()
+
+    def _rate_reset(self) -> None:
+        self.rate = self.rate_acc = 0
+        self.rate_ref = False
 
     def _restart(self) -> None:
         self._found()
@@ -6229,6 +6296,8 @@ class LightSync:
         self.heard_ = []
         self.pending_set = False
         self.follow_known = False
+        self.drift = 0
+        self.step_ms = self.now_ms
 
     def _breaker_event(self) -> None:
         if len(self.ev_ms) == 2:
@@ -6265,16 +6334,18 @@ class LightSync:
                 slot = i
         self.left[slot] = self.domain
         self.left_ms[slot] = self.now_ms
+        self.left_born_ms[slot] = self.born_ms
         sw = [t for t in self.sw_ms if self._within(self.now_ms, t, LGT_SYNC_MEMORY_MS)]
         if len(sw) == LGT_SYNC_MAX_SWITCHES + 1:
             sw = sw[1:]
         sw.append(self.now_ms)
         self.sw_ms = sw
         self.stats["switches"] += 1
+        self._rate_reset()
         self.domain = domain
         self.born_ms = _u32(self.now_ms - self._code_floor_ms(code))
         self.last_member_ms = self.now_ms
-        self.cand_domain = 0
+        self.cand = []
         if len(sw) > LGT_SYNC_MAX_SWITCHES:
             self._breaker_event()
             if self.tripped:
@@ -6285,33 +6356,53 @@ class LightSync:
             self._set_pending(-off if off > 0 else -(off + LGT_SYNC_CYCLE))
 
     def _evaluate_lead(self, busy: bool) -> None:
-        best, best_code = 0, 0
         code = self._own_code()
+        prev = _u32(self.cand_window + 1) == self.window_no
+        if busy:
+            # Mid-hold: offsets are against a phase still moving; members
+            # heard still keep the lease.
+            for h in self.heard_:
+                if h["domain"] == self.domain:
+                    self.last_member_ms = self.now_ms
+            self.cand = []
+            return
+        c = []                                   # [domain, code, med]
         for h in self.heard_:
             if h["domain"] == self.domain:
                 self.last_member_ms = self.now_ms
                 if h["age"] > code:
                     self.born_ms = _u32(self.now_ms - self._code_floor_ms(h["age"]))
                     code = h["age"]
-            elif best == 0 or self._better(h["age"], h["domain"], best_code, best):
-                best, best_code = h["domain"], h["age"]
-        if best:
-            for h in self.heard_:
-                if h["domain"] == best and h["age"] > best_code:
-                    best_code = h["age"]
-        mm = self._domain_median(best) if best else None
-        if best and self._better(best_code, best, code, self.domain) and mm is not None:
-            med = mm[0]
-            if (self.cand_domain == best and _u32(self.cand_window + 1) == self.window_no
-                    and -LGT_SYNC_CONSISTENT <= _s16(med - self.cand_off)
-                    <= LGT_SYNC_CONSISTENT):
-                self._switch_to(best, best_code, med)
-                return
-            self.cand_domain, self.cand_off, self.cand_window = best, med, self.window_no
-        else:
-            self.cand_domain = 0
-        if busy:
-            return
+                continue
+            e = next((x for x in c if x[0] == h["domain"]), None)
+            if e is None:
+                c.append([h["domain"], h["age"], 0])
+            elif h["age"] > e[1]:
+                e[1] = h["age"]
+        kept = []
+        held = self._held_code(code)
+        for e in c:
+            if not self._worth_switching(e[1], e[0], code, self.domain, held):
+                continue
+            mm = self._domain_median(e[0])
+            if mm is None:
+                continue
+            e[2] = mm[0]
+            j = len(kept)
+            kept.append(e)
+            while j > 0 and self._better(kept[j][1], kept[j][0], kept[j - 1][1],
+                                         kept[j - 1][0]):
+                kept[j], kept[j - 1] = kept[j - 1], kept[j]
+                j -= 1
+        if prev:
+            for e in kept:
+                for cd in self.cand:
+                    d = _s16(e[2] - cd[1])
+                    if cd[0] == e[0] and -LGT_SYNC_CONSISTENT <= d <= LGT_SYNC_CONSISTENT:
+                        self._switch_to(e[0], e[1], e[2])
+                        return
+        self.cand = [[e[0], _s16(e[2])] for e in kept[:LGT_SYNC_CANDS]]
+        self.cand_window = self.window_no
         mm = self._domain_median(self.domain)
         if mm is None:
             return
@@ -6319,11 +6410,23 @@ class LightSync:
         self.stats["last_median"] = _s16(med)
         self.stats["last_members"] = n
         if -LGT_SYNC_SMALL <= med <= LGT_SYNC_SMALL:
+            dt = _u32(self.now_ms - self.rate_ms)
             self._set_pending(_cdiv(-med, 2))
             if self.pending_set:
                 self.stats["corrections"] += 1
+            # What is left after the last correction is drift: a quarter of
+            # it into the rate (leak 1/8), only if two crystals could drift
+            # that far (100 ppm + 1 ms).
+            if (self.rate_ref and dt >= 1000
+                    and abs(med) <= (dt * 3277) // 1000000 + 33):
+                r = (self.rate - _cdiv(self.rate, 8)
+                     + _cdiv(_cdiv(-med * 1000000, dt), 4))
+                self.rate = max(-LGT_SYNC_RATE_MAX, min(LGT_SYNC_RATE_MAX, r))
+            self.rate_ms = self.now_ms
+            self.rate_ref = True
         elif med > 0:
             self.stats["large"] += 1
+            self.rate_ref = False                     # not drift
             self._breaker_event()
             if not self.tripped:
                 self._set_pending(-med)
@@ -6340,8 +6443,13 @@ class LightSync:
     def step(self, now_ms: int, role: int, main_dev: int = 0, busy: bool = False) -> bool:
         """True while a scan window should be open (radiant_light_sync_step)."""
         now_ms = _u32(now_ms)
+        dt = _u32(now_ms - self.step_ms)
+        self.step_ms = now_ms
         self.now_ms = now_ms
         self.role = role
+        self.busy = busy
+        # Busy at any step of a window spoils all of it.
+        self.win_busy = self.win_busy or (self.in_window and busy)
         if role == LGT_SYNC_OFF:
             self.active = self.in_window = self.pending_set = False
             return False
@@ -6357,15 +6465,21 @@ class LightSync:
         if (role == LGT_SYNC_LEAD
                 and not self._within(now_ms, self.last_member_ms, LGT_SYNC_LEASE_MS)):
             self._found()
+        if role == LGT_SYNC_LEAD and not busy and self.rate != 0 and dt <= 10000:
+            self.rate_acc += self.rate * dt
+            c = _cdiv(self.rate_acc, 1000000)
+            if c:
+                self.rate_acc -= c * 1000000
+                self.drift += c
         if self.in_window:
             if not self._reached(now_ms, _u32(self.window_start_ms + LGT_SYNC_WINDOW_MS)):
                 return True
             self.in_window = False
             self.stats["windows"] += 1
             if role == LGT_SYNC_LEAD:
-                self._evaluate_lead(busy)
+                self._evaluate_lead(busy or self.win_busy)
             else:
-                self.cand_domain = 0
+                self.cand = []
                 self._evaluate_follow(main_dev)
             burst = self._within(self.window_start_ms, self.start_ms, LGT_SYNC_BURST_MS)
             self.next_window_ms = _u32(self.window_start_ms + (
@@ -6374,6 +6488,7 @@ class LightSync:
         if self._reached(now_ms, self.next_window_ms):
             self.in_window = True
             self.window_start_ms = now_ms
+            self.win_busy = busy
             self.window_no = _u32(self.window_no + 1)
             self.heard_ = []
             return True
@@ -6401,12 +6516,23 @@ class LightSync:
             return None
         c = self.pending
         self.pending_set = False
-        self.cand_off = _s16(self.cand_off + c)
+        for cd in self.cand:
+            cd[1] = _s16(cd[1] + c)
+        return c
+
+    def take_drift(self):
+        """The drift correction issued since the last read (counts, for
+        LightMaster.group_drift), consumed; None when none."""
+        if not self.drift:
+            return None
+        c, self.drift = self.drift, 0
+        for cd in self.cand:
+            cd[1] = _s16(cd[1] + c)
         return c
 
     def advert(self):
         """(domain, age byte) for this light's 0xF9, or None: send none."""
-        if not self.active or self.tripped:
+        if not self.active or self.tripped or self.busy:
             return None
         age = self._own_code()
         if self.role == LGT_SYNC_FOLLOW:
@@ -6477,8 +6603,8 @@ class LightMaster:
         self.marker_tick = 0
         # Holds: counts still to absorb, what this ~2 s cycle may absorb.
         self.hold_left, self.hold_budget = 0, LGT_HOLD_BUDGET
+        self.corr, self.corr_set, self.drift = 0, False, 0
         self.held_cycle = self.held_max = self.refill_tick = 0
-        self.dark_seen = False
         # Group sync.
         self.rider_sync_off = self.group_due = False
         self.group_domain = self.group_age = 0
@@ -6577,6 +6703,7 @@ class LightMaster:
             # now; in a network it keeps the network's phase, in group sync
             # the group's.
             self.phase_origin, self.phase_cnt, self.hold_left = self.tick_n, 0, 0
+            self.corr_set, self.drift = False, 0
 
     def _group_on(self) -> bool:
         return self.group_sync and not self.rider_sync_off
@@ -6789,6 +6916,9 @@ class LightMaster:
                 if not c["main_device"] or not c["main_trans"]:
                     return False
                 self.role, self.index = LGT_SECONDARY, idx
+                # Group sync waits LGT_FOREIGN_MSGS for a marker before it
+                # takes the main for a foreign one.
+                self.marker_tick = self.tick_n
                 self.main_device, self.main_trans = c["main_device"], c["main_trans"]
                 self.pending = (LGT_ACT_OPEN_SHARED_SLAVE, c["main_device"],
                                 c["main_trans"])
@@ -6973,14 +7103,16 @@ class LightMaster:
             cnt = (ph["sub"] * LGT_MSG_COUNTS + 128) // 256
             ahead = (_s16(self.tick_n - self.phase_origin - ph["net_count"]) * LGT_MSG_COUNTS
                      + self.phase_cnt - cnt)
-            if (self.locked and LGT_SYNC_SMALL < ahead < LGT_SYNC_CYCLE // 2
+            if (self.locked and LGT_MARKER_JITTER < ahead < LGT_SYNC_CYCLE // 2
                     and self._pattern() is not None):
-                # Ahead: hold lit segments rather than jump back over a dark one.
+                # Ahead: hold lit segments rather than jump back over a dark
+                # one. Within a marker's jitter, set.
                 self.hold_left = ahead
             else:
                 self.phase_origin = _u32(self.tick_n - ph["net_count"])
                 self.phase_cnt = cnt
                 self.hold_left = 0
+            self.corr_set, self.drift = False, 0      # the marker's phase wins
             self.locked = self.marker_heard = True
             self.marker_tick = self.tick_n
             self.main_sync_off = ph["sync_off"]
@@ -7049,26 +7181,53 @@ class LightMaster:
             c = self.hold_left
             pat = self._pattern()
             if pat is not None:
-                c = _lgt_us_cnt(self._held_us(*pat, _LGT_MSG_US))
+                # Rounded down and 2 us short: a hold frozen at a flash's
+                # first instant leaves the position inside the flash.
+                h = self._held_us(*pat, _LGT_MSG_US)
+                c = (max(h - 2, 0) * 512) // 15625
                 c = min(c, self.hold_left, self.hold_budget)
+                if c > 0 and self.hold_budget == LGT_HOLD_BUDGET:
+                    # First use of a full budget: its cycle starts.
+                    self.refill_tick = self.tick_n
                 self.hold_budget -= c
                 self.held_cycle += c
             self._shift_phase(-c)
             self.hold_left -= c
+            if self.hold_left < 2:
+                self.hold_left = 0                 # the rounding's last 60 us
+        if self.corr_set:
+            # A group correction, from this message's first instant.
+            self.corr_set = False
+            self.hold_left = 0
+            if self.corr < 0 and self._pattern() is not None:
+                self.hold_left = -self.corr
+            else:
+                self._shift_phase(self.corr)
+        if self.drift:
+            c, self.drift = self.drift, 0
+            if c < 0 and self._pattern() is not None:
+                self.hold_left += -c
+            elif c > 0 and self.hold_left > 0:
+                off = min(c, self.hold_left)
+                self.hold_left -= off
+                self._shift_phase(c - off)
+            else:
+                self._shift_phase(c)
         self.tick_n += 1
         dark = has_dark = False
+        since = _u32(self.tick_n - self.refill_tick)
         pat = self._pattern()
         if pat is not None:
             has_dark = any(pat[0]["seg"][i] == LGT_LEVEL_OFF for i in range(pat[1]))
             dark = self.level(0)[0] == LGT_LEVEL_OFF
-        self.dark_seen = self.dark_seen or dark
-        if (_u32(self.tick_n - self.refill_tick) >= LGT_HOLD_CYCLE_MSGS
-                and (self.dark_seen or not has_dark)):
+        # The budget comes back at a dark tick once 16 messages have passed
+        # since it was first spent; never dark at a tick: after 4 cycles.
+        if (since >= 4 * LGT_HOLD_CYCLE_MSGS
+                or (since >= LGT_HOLD_CYCLE_MSGS and (dark or not has_dark))):
             self.held_max = max(self.held_max, self.held_cycle)
             self.held_cycle = 0
             self.hold_budget = LGT_HOLD_BUDGET
             self.refill_tick = self.tick_n
-            self.dark_seen = False
         d = self.mode_desc(self.mode) if self.mode else None
         if (d and d["duration_s"] and self._ticks_us(self.tick_n - self.mode_start)
                 >= d["duration_s"] * 1000000):
@@ -7110,26 +7269,32 @@ class LightMaster:
     def group_role(self) -> int:
         if not self._group_on() or self.mode == 0:
             return LGT_SYNC_OFF
-        if (self.role == LGT_SECONDARY and self.marker_heard
+        if (self.role == LGT_SECONDARY
                 and _u32(self.tick_n - self.marker_tick) < LGT_FOREIGN_MSGS):
-            return LGT_SYNC_OFF if self.main_sync_off else LGT_SYNC_FOLLOW
+            # Following its RadiANT main; or just connected, waiting to
+            # learn whether the main sends markers.
+            return (LGT_SYNC_OFF if not self.marker_heard or self.main_sync_off
+                    else LGT_SYNC_FOLLOW)
         return LGT_SYNC_LEAD
 
     def group_set(self, domain: int, age_byte: int) -> None:
         self.group_domain, self.group_age = domain, age_byte
 
     def group_correct(self, counts: int) -> None:
-        """Move the phase by `counts`: at once within LGT_SYNC_SMALL or in a
-        mode with no phase; a larger move back is held out of lit segments."""
-        self.hold_left = 0
-        if counts < -LGT_SYNC_SMALL and self._pattern() is not None:
-            self.hold_left = -counts
-        else:
-            self._shift_phase(counts)
+        """Move the phase by `counts` at the next tick (replacing one not yet
+        applied): back is held out of lit segments (no dark segment grows);
+        forward, or a mode with no phase, at once."""
+        self.corr, self.corr_set = counts, True
+
+    def group_drift(self, counts: int) -> None:
+        """A drift step (radiant_light_sync's rate), added at the next tick."""
+        self.drift += counts
 
     def group_busy(self) -> bool:
-        return self.hold_left > 0
-
+        """A hold over LGT_SYNC_SMALL being absorbed, or one about to start."""
+        return (self.hold_left > LGT_SYNC_SMALL
+                or (self.corr_set and self.corr < -LGT_SYNC_SMALL
+                    and self._pattern() is not None))
 
 LGT_CTRL_KEEPALIVE_MS = 20000     # 5.2.4: at least every 30 s
 LGT_CTRL_KEEPALIVE_MAX_MS = 29000

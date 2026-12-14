@@ -32,6 +32,12 @@ Steps (--do, comma separated):
                        One light: to itself. Several: through the main
                        light, to light index I (default 0, every light).
     disconnect         page 32, index 0, to the main light (every light)
+    sync:on[@I]        RadiANT page 0xFA: group sync across riders on or off,
+    sync:off[@I]       confirmed by the light's page 1 echoing its sequence
+                       number (a light without group sync never echoes: the
+                       step fails). One light: to itself. Several: to the
+                       main light (its whole network), or with @I to the
+                       light showing index I, on its own channel.
     wait:S             S seconds of plain tracking (the keep-alive runs)
 
 Every step prints its result (ok / failed / lost) and the time from its first
@@ -72,9 +78,9 @@ def parse_steps(text: str) -> list[tuple[str, int, int | None]]:
         index = None
         name, _, arg = part.partition(":")
         if at:
-            if name not in ("mode", "off") or not where.isdigit() \
+            if name not in ("mode", "off", "sync") or not where.isdigit() \
                     or not 0 <= int(where) <= ap.LGT_INDEX_MAX:
-                raise ValueError(f"@index 0-63 on mode/off only: {part}@{where}")
+                raise ValueError(f"@index 0-63 on mode/off/sync only: {part}@{where}")
             index = int(where)
         if name in ("connect", "off", "disconnect"):
             if arg:
@@ -87,6 +93,10 @@ def parse_steps(text: str) -> list[tuple[str, int, int | None]]:
             if name == "mode" and not 1 <= n <= 63:
                 raise ValueError(f"mode {n}: 1-63 (off for 0)")
             steps.append((name, n, index))
+        elif name == "sync":
+            if arg not in ("on", "off"):
+                raise ValueError(f"sync:on or sync:off: {part}")
+            steps.append((name, 1 if arg == "on" else 0, index))
         else:
             raise ValueError(f"unknown step {part!r}")
     return steps
@@ -213,6 +223,21 @@ class Lights:
         elif name == "disconnect":
             s = self.main()
             self.queue.append((s, s.ctl.disconnect))
+        elif name == "sync":
+            # 0xFA goes to one light under its own index (0 unconnected):
+            # the main light takes it for its network and is not asked to
+            # forward it, so @I names the light, on its own channel.
+            if index is None:
+                s = self.main() if len(self.sessions) > 1 else self.sessions[0]
+            else:
+                s = next((x for x in self.sessions if x.ctl.state
+                          and x.ctl.state["light_index"] == index), None)
+            if s is None:
+                def nobody():
+                    raise ValueError(f"no light shows index {index}")
+                self.queue.append((self.sessions[0], nobody))
+            else:
+                self.queue.append((s, lambda: s.ctl.group_sync(bool(n))))
 
     def poll(self):
         """None while running, else the step's result: ap.LGT_CTRL_OK, the
@@ -357,6 +382,7 @@ def run(dev, reader, steps, controller_id: int, lights,
         if result is None:
             result = "no result"
         label = step[0] + (f":{step[1]}" if step[0] == "mode" else "") \
+            + ((":on" if step[1] else ":off") if step[0] == "sync" else "") \
             + (f"@{step[2]}" if step[2] is not None else "")
         print(f"  {label}: {result}")
         for ch, s in enumerate(sessions):

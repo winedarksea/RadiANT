@@ -20,8 +20,11 @@ class TestParseSteps(unittest.TestCase):
                           ("wait", 3, None), ("disconnect", 0, None)])
         self.assertEqual(lc.parse_steps("mode:6@2,off@0"),
                          [("mode", 6, 2), ("off", 0, 0)])
+        self.assertEqual(lc.parse_steps("sync:off,sync:on@2"),
+                         [("sync", 0, None), ("sync", 1, 2)])
         for bad in ("mode", "mode:0", "mode:64", "off:1", "dance", "wait:x",
-                    "mode:6@64", "connect@1", "off@x", "wait:3@2"):
+                    "mode:6@64", "connect@1", "off@x", "wait:3@2", "sync",
+                    "sync:1", "sync:on@64"):
             with self.assertRaises(ValueError, msg=bad):
                 lc.parse_steps(bad)
 
@@ -91,6 +94,24 @@ class TestLightSession(unittest.TestCase):
                         bytes([0, MESG_EVENT_ID, EVENT_RX_SEARCH_TIMEOUT]), 2)
         self.assertTrue(self.s.lost)
         self.assertEqual(self.s.ctl.done, [(ap.LGT_CTRL_SETTINGS, ap.LGT_CTRL_LOST)])
+
+    def test_group_sync_step(self):
+        self.light = ap.LightMaster(2, (1 << 1) | (1 << 6), battery=2, device_number=25738,
+                                    trans_type=0x75, group_sync=True, initial_mode=6)
+        self.assertEqual(self.step(("sync", 0, None)), ap.LGT_CTRL_OK)
+        self.assertEqual(self.sent[-1][:2], bytes([ap.LGT_PAGE_GROUP_CMD, 0]))
+        self.assertEqual(self.light.group_role(), ap.LGT_SYNC_OFF)
+        self.assertEqual(self.step(("connect", 0, None)), ap.LGT_CTRL_OK)
+        self.assertEqual(self.step(("sync", 1, None)), ap.LGT_CTRL_OK)
+        self.assertEqual(self.sent[-1][:2], bytes([ap.LGT_PAGE_GROUP_CMD, 1]),
+                         "a main light: its own index")
+        self.assertEqual(self.light.group_role(), ap.LGT_SYNC_LEAD)
+        r = self.step(("sync", 1, 5))
+        self.assertTrue(r.startswith("refused: "), r)
+
+    def test_group_sync_step_fails_on_a_light_without_it(self):
+        self.assertEqual(self.step(("sync", 0, None), limit=200), ap.LGT_CTRL_FAILED)
+        self.assertEqual(self.s.ctl.sends, ap.LGT_CTRL_TRIES)
 
     def test_sends_only_after_a_broadcast(self):
         self.tick()
@@ -171,6 +192,30 @@ class TestNetwork(unittest.TestCase):
         for _ in range(48):
             self.tick()
         self.assertEqual([lm.role for lm in self.lm], [ap.LGT_UNCONNECTED] * 2)
+
+    def test_group_sync_through_the_main_and_to_a_secondary(self):
+        for lm in self.lm:
+            lm.group_sync = True
+        self.assertEqual(self.step("connect"), ap.LGT_CTRL_OK)
+        self.assertEqual(self.step("mode:6"), ap.LGT_CTRL_OK)
+        for _ in range(24):
+            self.tick()
+        self.assertEqual([lm.group_role() for lm in self.lm],
+                         [ap.LGT_SYNC_LEAD, ap.LGT_SYNC_FOLLOW])
+        n1 = len(self.sent[1])
+        self.assertEqual(self.step("sync:off"), ap.LGT_CTRL_OK)
+        self.assertEqual(len(self.sent[1]), n1, "to the main light only")
+        self.assertEqual(self.sent[0][-1][:2], bytes([ap.LGT_PAGE_GROUP_CMD, 1]))
+        for _ in range(24):
+            self.tick()
+        self.assertEqual([lm.group_role() for lm in self.lm], [ap.LGT_SYNC_OFF] * 2,
+                         "the marker carries it to the secondary")
+        self.assertEqual(self.step("sync:on"), ap.LGT_CTRL_OK)
+        self.assertEqual(self.step("sync:off@2"), ap.LGT_CTRL_OK)
+        self.assertEqual(self.sent[1][-1][:2], bytes([ap.LGT_PAGE_GROUP_CMD, 2]),
+                         "on the secondary's own channel, its index")
+        self.assertTrue(self.lm[1].rider_sync_off)
+        self.assertFalse(self.lm[0].rider_sync_off)
 
     def test_existing_network_is_not_reformed(self):
         self.assertEqual(self.step("connect"), ap.LGT_CTRL_OK)
