@@ -2,7 +2,9 @@
 
 **Scope, first.** This guideline covers only the profiles **RadiANT defines
 itself** that also need a Bluetooth LE twin: Dropper Seatpost V2 (`0x73`) and
-Suspension V2 (`0x74`) now, and an aerodynamics sensor and a rep counter later.
+Suspension V2 (`0x74`) now; an aerodynamics sensor and a rep counter later;
+and the future component kinds Brake and Active Aero
+([radiant-brake-aero.md](radiant-brake-aero.md), draft).
 It does **not** cover profiles that already have an established, separately
 designed ANT+ and BLE specification:
 
