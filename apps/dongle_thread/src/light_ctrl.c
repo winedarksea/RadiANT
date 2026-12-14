@@ -477,6 +477,12 @@ static void issue(uint32_t now)
 	case LIGHT_CTRL_OP_JOIN:
 		rc = issue_join();
 		break;
+	case LIGHT_CTRL_OP_SYNC:
+		/* On the light's own channel, under its own index: a main light
+		 * (index 1) takes it for its whole network and does not forward
+		 * it, so a secondary's goes to it directly. */
+		rc = radiant_light_ctrl_group_sync(&l->ctl, cur.sync_on);
+		break;
 	default:
 		rc = -EINVAL;
 		break;

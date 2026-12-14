@@ -45,7 +45,7 @@ static void init_ctl(uint32_t now)
 	zassert_equal(radiant_light_ctrl_set_light(&ctl, DEV, TT), 0);
 }
 
-static void init_light(void)
+static void init_light_sync(bool group_sync)
 {
 	struct radiant_light_master_cfg c;
 
@@ -60,7 +60,16 @@ static void init_light(void)
 	c.id.model_number = 1u;
 	c.device_number = DEV;
 	c.trans_type = TT;
+	c.group_sync = group_sync;
+	if (group_sync) {
+		c.initial_mode = 6u; /* mode 0 takes no part in group sync */
+	}
 	zassert_equal(radiant_light_master_init(&light, &c), 0);
+}
+
+static void init_light(void)
+{
+	init_light_sync(false);
 }
 
 /* One channel period: the controller may send (the light hears it, the
@@ -167,6 +176,92 @@ ZTEST(radiant_light_ctrl, test_settings_without_connect)
 	zassert_equal(last_result, RADIANT_LIGHT_CTRL_OK);
 	zassert_equal(light.mode, 7u);
 	zassert_false(ctl.connected, "no keep-alive owed");
+}
+
+/* Group sync off and on again (page 0xFA) to a connected RadiANT main
+ * light: index 1, confirmed by page 1's echo of its sequence number, and
+ * the light's group role follows. */
+ZTEST(radiant_light_ctrl, test_group_sync_against_our_light)
+{
+	uint32_t now = 1000u;
+	int n;
+
+	init_light_sync(true);
+	init_ctl(now);
+	period(&now, true);
+	zassert_equal(radiant_light_ctrl_connect(&ctl, RADIANT_PROFILE_LIGHT_CONNECT_STATE_KEEP),
+		      0);
+	zassert_true(run_until_done(&now, 16) > 0 && last_result == RADIANT_LIGHT_CTRL_OK);
+	zassert_equal(radiant_light_master_group_role(&light), RADIANT_LIGHT_SYNC_LEAD);
+
+	zassert_equal(radiant_light_ctrl_group_sync(&ctl, false), 0);
+	zassert_equal(radiant_light_ctrl_group_sync(&ctl, true), -EBUSY);
+	zassert_equal(ctl.body[0], RADIANT_LIGHT_PAGE_GROUP_CMD);
+	zassert_equal(ctl.body[1], RADIANT_PROFILE_LIGHT_INDEX_MAIN, "the whole network");
+	zassert_equal(ctl.body[4], ctl.seq);
+	zassert_equal(ctl.body[5], 0u, "off");
+	zassert_not_equal(ctl.seq, ctl.state.seq, "never the number page 1 shows");
+	n = run_until_done(&now, 16);
+	zassert_true(n > 0, "off never confirmed");
+	zassert_equal(last_cmd, RADIANT_LIGHT_CTRL_GROUP_SYNC);
+	zassert_equal(last_result, RADIANT_LIGHT_CTRL_OK);
+	zassert_equal(radiant_light_master_group_role(&light), RADIANT_LIGHT_SYNC_OFF);
+	zassert_equal(light.mode, 6u, "the light kept its mode");
+
+	zassert_equal(radiant_light_ctrl_group_sync(&ctl, true), 0);
+	zassert_equal(ctl.body[5], RADIANT_LIGHT_GROUP_CMD_ON);
+	n = run_until_done(&now, 16);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "on: %d", n);
+	zassert_equal(last_cmd, RADIANT_LIGHT_CTRL_GROUP_SYNC);
+	zassert_equal(radiant_light_master_group_role(&light), RADIANT_LIGHT_SYNC_LEAD);
+	zassert_true(ctl.connected, "still connected");
+}
+
+/* Without a Connect: index 0, which the light takes as its own. */
+ZTEST(radiant_light_ctrl, test_group_sync_without_connect)
+{
+	uint32_t now = 0u;
+
+	init_light_sync(true);
+	init_ctl(now);
+	zassert_equal(radiant_light_ctrl_group_sync(&ctl, false), 0);
+	zassert_equal(ctl.body[1], 0u);
+	zassert_true(run_until_done(&now, 16) > 0);
+	zassert_equal(last_result, RADIANT_LIGHT_CTRL_OK);
+	zassert_equal(radiant_light_master_group_role(&light), RADIANT_LIGHT_SYNC_OFF);
+	zassert_false(ctl.connected);
+	zassert_equal(radiant_light_ctrl_group_sync(NULL, false), -EINVAL);
+}
+
+/* A light built without group sync ignores 0xFA and never echoes: FAILED
+ * after cfg.tries sends, as any unconfirmed command. */
+ZTEST(radiant_light_ctrl, test_group_sync_unknown_to_the_light)
+{
+	uint32_t now = 1000u;
+	unsigned int sends = 0u;
+	uint8_t b[8];
+
+	init_light();
+	init_ctl(now);
+	period(&now, true);
+	zassert_equal(radiant_light_ctrl_group_sync(&ctl, false), 0);
+	for (int i = 0; i < 80 && n_done == 0u; i++) {
+		if (radiant_light_ctrl_next(&ctl, now, b) == 1) {
+			sends++;
+			zassert_equal(b[0], RADIANT_LIGHT_PAGE_GROUP_CMD);
+			zassert_equal(radiant_light_master_rx(&light, b), -ENOTSUP);
+			radiant_light_ctrl_tx_result(&ctl, true, now);
+		}
+		radiant_light_master_next(&light, b);
+		radiant_light_ctrl_rx(&ctl, b, now);
+		now += MSG_MS;
+	}
+	zassert_equal(n_done, 1u, "never ended");
+	zassert_equal(last_cmd, RADIANT_LIGHT_CTRL_GROUP_SYNC);
+	zassert_equal(last_result, RADIANT_LIGHT_CTRL_FAILED);
+	zassert_equal(sends, RADIANT_LIGHT_CTRL_TRIES);
+	zassert_not_equal(light.seq, ctl.seq, "echoed");
+	zassert_false(radiant_light_ctrl_busy(&ctl));
 }
 
 /* 5.4.1: a failed transfer goes again at once with the same bytes (the

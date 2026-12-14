@@ -30,6 +30,17 @@ config BIKE_LIGHT_MANUFACTURER_ID
 	  255 is the development ID. The blink-sync gate runs boards with
 	  different IDs, to show the phase marker works across makers.
 
+config BIKE_LIGHT_UF2_REBOOT
+	bool "Shell command `light uf2`: reboot into the UF2 bootloader"
+	depends on SOC_NRF52840 && SHELL
+	select REBOOT
+	help
+	  Writes 0x57 (DFU_MAGIC_UF2_RESET) to GPREGRET and reboots, so the
+	  Adafruit nRF52 bootloader on a Feather or Pro Micro stays in UF2
+	  mode and the drive mounts without a RESET button. Bench boards only:
+	  anything on the console can put the board into a writable
+	  bootloader.
+
 config BIKE_LIGHT_INITIAL_MODE
 	int "Mode at power-up (0 off)"
 	range 0 63

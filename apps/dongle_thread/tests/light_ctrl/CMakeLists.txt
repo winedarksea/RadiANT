@@ -19,6 +19,8 @@ target_sources(app PRIVATE
   ../../src/light_ctrl.c
   ../../../../radiant/src/profiles/radiant_light_controller.c
   ../../../../radiant/src/profiles/radiant_profile_light.c
+  # Page 0xFA's codec, which the controller's group sync command uses.
+  ../../../../radiant/src/profiles/radiant_light_sync.c
 )
 target_include_directories(app PRIVATE
   ../../src

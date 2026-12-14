@@ -7,11 +7,14 @@
  * (the light's and a join's main light's), its result under that uuid
  * rather than the index's current one, and a failed join's grown index
  * filled by that light's next join instead of growing the main light again,
- * and never by another light's.
+ * and never by another light's. "sync off|on" (page 0xFA): on the main
+ * light under index 1, on a secondary under its own index, and "failed"
+ * from a light that does not know the page.
  *
  * The lights are fakes behind the acknowledged-transfer sink: each Connect,
- * Settings and Disconnect changes the page 1 the test broadcasts for it
- * before every poll, and every transfer completes.
+ * Settings, Disconnect and (if the fake takes it) 0xFA changes the page 1
+ * the test broadcasts for it before every poll, and every transfer
+ * completes.
  */
 
 #include <string.h>
@@ -20,6 +23,7 @@
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_binding.h>
+#include <radiant/radiant_light_sync.h>
 #include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_wire.h>
 
@@ -54,6 +58,10 @@ struct fake_light {
 	unsigned main_connects;
 	unsigned sec_connects;
 	uint8_t  sec_index;    /* the last secondary Connect's index */
+	bool     group_sync;   /* takes page 0xFA (a RadiANT light) */
+	bool     sync_off;     /* ...and the last one it took said off */
+	unsigned sync_cmds;    /* 0xFA pages heard, taken or not */
+	uint8_t  sync_index;   /* the last one's index */
 };
 
 static struct fake_light lights[4];
@@ -95,6 +103,7 @@ static void light_hears(struct fake_light *f, const uint8_t *body)
 {
 	struct radiant_profile_light_connect k;
 	struct radiant_profile_light_settings s;
+	struct radiant_light_group_cmd g;
 
 	switch (body[0]) {
 	case RADIANT_PROFILE_LIGHT_PAGE_CONNECT:
@@ -119,6 +128,17 @@ static void light_hears(struct fake_light *f, const uint8_t *body)
 		break;
 	case RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT:
 		f->index = 0u;
+		break;
+	case RADIANT_LIGHT_PAGE_GROUP_CMD:
+		zassert_ok(radiant_light_group_cmd_decode(body, &g));
+		f->sync_cmds++;
+		f->sync_index = g.index;
+		/* As radiant_light_master: under 0 or its own index, echoed on
+		 * page 1 like Light Settings; unknown to a light without it. */
+		if (f->group_sync && (g.index == 0u || g.index == f->index)) {
+			f->sync_off = !g.on;
+			f->seq = g.seq;
+		}
 		break;
 	default:
 		break; /* page 18, the keep-alive */
@@ -222,6 +242,19 @@ static int request(uint8_t op, uint32_t src, uint64_t uuid, uint32_t main_src,
 		.mode = op == LIGHT_CTRL_OP_MODE ? 5u : 0u,
 		.main_uuid = main_uuid,
 		.main_source = main_src,
+		.uuid = uuid,
+	};
+
+	return light_ctrl_request(&r);
+}
+
+static int request_sync(uint32_t src, uint64_t uuid, bool on)
+{
+	struct light_ctrl_req r = {
+		.source = src,
+		.op = LIGHT_CTRL_OP_SYNC,
+		.sync_on = on,
+		.main_source = RADIANT_BINDING_NONE,
 		.uuid = uuid,
 	};
 
@@ -402,6 +435,48 @@ ZTEST(light_ctrl, test_next_join_after_a_filled_index_grows_again)
 	zassert_equal(a->n_sec, 2u);
 	zassert_equal(b->index, 2u);
 	zassert_equal(c->index, 3u);
+}
+
+/* ── Group sync across riders (page 0xFA) ────────────────────────────── */
+
+ZTEST(light_ctrl, test_sync_on_a_main_lights_topic_is_the_networks)
+{
+	struct fake_light *a = add_light(0u, 7u, 0x1111u, A_UUID);
+	struct fake_light *b = add_light(1u, 6u, 0x2222u, B_UUID);
+
+	a->group_sync = true;
+	b->group_sync = true;
+	zassert_ok(request(LIGHT_CTRL_OP_CONNECT, 0u, A_UUID, RADIANT_BINDING_NONE, 0u));
+	expect(wait_result(1u), 0u, A_UUID, LIGHT_CTRL_OP_CONNECT, "ok");
+	zassert_ok(request(LIGHT_CTRL_OP_JOIN, 1u, B_UUID, 0u, A_UUID));
+	expect(wait_result(2u), 1u, B_UUID, LIGHT_CTRL_OP_JOIN, "ok");
+
+	zassert_ok(request_sync(0u, A_UUID, false));
+	expect(wait_result(3u), 0u, A_UUID, LIGHT_CTRL_OP_SYNC, "ok");
+	zassert_true(a->sync_off);
+	zassert_equal(a->sync_index, RADIANT_PROFILE_LIGHT_INDEX_MAIN, "the whole network");
+	zassert_equal(b->sync_cmds, 0u, "the main light carries it, not the dongle");
+
+	zassert_ok(request_sync(0u, A_UUID, true));
+	expect(wait_result(4u), 0u, A_UUID, LIGHT_CTRL_OP_SYNC, "ok");
+	zassert_false(a->sync_off);
+
+	/* A secondary's own: on its own channel, under its own index. */
+	zassert_ok(request_sync(1u, B_UUID, false));
+	expect(wait_result(5u), 1u, B_UUID, LIGHT_CTRL_OP_SYNC, "ok");
+	zassert_true(b->sync_off);
+	zassert_equal(b->sync_index, 2u);
+}
+
+ZTEST(light_ctrl, test_sync_unknown_to_the_light_fails)
+{
+	struct fake_light *a = add_light(0u, 7u, 0x1111u, A_UUID);
+
+	zassert_ok(request_sync(0u, A_UUID, false));
+	expect(wait_result(1u), 0u, A_UUID, LIGHT_CTRL_OP_SYNC, "failed");
+	zassert_equal(a->sync_cmds, 4u, "every try sent");
+	zassert_equal(a->sync_index, 0u, "an unconnected light: index 0");
+	zassert_false(a->sync_off);
 }
 
 ZTEST_SUITE(light_ctrl, NULL, NULL, reset, NULL, NULL);

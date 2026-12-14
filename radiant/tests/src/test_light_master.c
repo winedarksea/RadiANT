@@ -1161,7 +1161,7 @@ ZTEST(radiant_light_master, test_marker_sub_offset_shifts_the_pattern)
 	ph.sub = 128u;
 	zassert_equal(radiant_light_phase_encode(&ph, body), 0);
 	zassert_equal(radiant_light_master_rx_shared(&lm2, body), 0);
-	zassert_equal(lm2.phase_sub, 128u);
+	zassert_equal(lm2.phase_cnt, 2042u, "half of 4084 counts");
 	zassert_equal(net_count(&lm), net_count(&lm2));
 
 	for (uint32_t us = 0u; us < 2000000u; us += 5000u) {
@@ -1210,6 +1210,400 @@ ZTEST(radiant_light_master, test_forward_delays_the_marker_without_dropping_it)
 	zassert_equal(radiant_light_phase_decode(body, &ph), 0);
 	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
 	zassert_equal(body[1], RADIANT_PROFILE_LIGHT_PAGE_REQUEST, "then the polls go on");
+}
+
+/* ── Group sync (radiant_light_sync.h): the master's side ─────────────── */
+
+#define MSG_US_T 124634u
+
+static void init_group(struct radiant_light_master *m, uint8_t mode)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+
+	c.group_sync = true;
+	zassert_equal(radiant_light_master_init(m, &c), 0);
+	if (mode != 0u) {
+		set_mode_cmd(m, 0u, mode);
+	}
+}
+
+static uint16_t f9_pos;
+static bool f9_relay;
+
+/* Messages until the next 0xF9 (or `max`); its pos and relay bit. */
+static int next_f9(struct radiant_light_master *m, int max, uint8_t *b)
+{
+	struct radiant_light_group g;
+
+	for (int i = 1; i <= max; i++) {
+		radiant_light_master_tick(m);
+		radiant_light_master_next_at(m, b, 1000u);
+		if (b[0] == RADIANT_LIGHT_PAGE_GROUP) {
+			zassert_equal(radiant_light_group_decode(b, &g), 0);
+			f9_pos = g.pos;
+			f9_relay = g.relay;
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* 0xF9 goes out every 8th message with the light's own position at the
+ * frame's TX, once the app has given it a domain; not without one, not in
+ * mode 0, not when the light is built without group sync. */
+ZTEST(radiant_light_master, test_group_page_in_the_rotation)
+{
+	uint8_t b[8];
+	int gap;
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	zassert_equal(next_f9(&lm, 40, b), -1, "no domain yet");
+	radiant_light_master_group_set(&lm, 4242u, 3u);
+	zassert_true(next_f9(&lm, 8, b) > 0);
+	zassert_equal(b[5] | (b[6] << 8), 4242u);
+	zassert_equal(b[7], 3u);
+	zassert_false(f9_relay);
+	zassert_equal(f9_pos, radiant_light_master_cycle_pos(&lm, 1000u));
+	gap = next_f9(&lm, 9, b);
+	zassert_equal(gap, (int)RADIANT_LIGHT_GROUP_EVERY);
+
+	/* A page 1 event takes the slot: the 0xF9 is owed, not dropped. */
+	for (int i = 0; i < 7; i++) {
+		radiant_light_master_tick(&lm);
+		radiant_light_master_next_at(&lm, b, 1000u);
+	}
+	set_mode_cmd(&lm, 0u, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH);
+	gap = next_f9(&lm, 9, b);
+	zassert_equal(gap, 1 + (int)RADIANT_LIGHT_EVENT_REPEATS, "after the event repeats");
+
+	/* Mode 0 with beam "keep" changes nothing: Edge's "off" turns it off. */
+	zassert_equal(radiant_light_master_rx(&lm, edge_off_all), 0);
+	zassert_equal(lm.mode, 0u);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
+	zassert_equal(next_f9(&lm, 40, b), -1, "mode 0: nothing to sync");
+
+	init_tail(&lm); /* built without group sync */
+	set_mode_cmd(&lm, 0u, RADIANT_LIGHT_MODE_BEACON);
+	radiant_light_master_group_set(&lm, 4242u, 3u);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
+	zassert_equal(next_f9(&lm, 40, b), -1);
+}
+
+/* 0xFA: off until switched off, page 1 echoes seq; on a main the marker
+ * carries it to the secondaries; another light's index is not taken; a
+ * light built without group sync ignores it (no echo). */
+ZTEST(radiant_light_master, test_group_cmd)
+{
+	struct radiant_light_group_cmd c = {.index = 0u, .seq = 0x42u, .on = false};
+	struct radiant_light_action_args a;
+	struct radiant_light_phase ph;
+	uint8_t b[8];
+	bool acked;
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD);
+	zassert_equal(radiant_light_group_cmd_encode(&c, b), 0);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
+	zassert_equal(next_page(&lm, b), RADIANT_PROFILE_LIGHT_PAGE_STATE);
+	zassert_equal(b[4], 0x42u, "seq echoed");
+
+	connect_main(&lm, 1u);
+	(void)radiant_light_master_action(&lm, &a);
+	for (int i = 0; i < 20; i++) {
+		radiant_light_master_tick(&lm);
+		zassert_equal(radiant_light_master_next_shared(&lm, b, &acked), 0);
+		if (radiant_light_phase_decode(b, &ph) == 0) {
+			break;
+		}
+	}
+	zassert_true(ph.sync_off, "the network leaves as one unit");
+
+	c.on = true;
+	c.index = 2u;
+	c.seq = 0x43u;
+	(void)radiant_light_group_cmd_encode(&c, b);
+	zassert_equal(radiant_light_master_rx(&lm, b), -ENOTSUP, "a secondary's index");
+	c.index = 1u;
+	(void)radiant_light_group_cmd_encode(&c, b);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD);
+
+	init_tail(&lm);
+	set_mode_cmd(&lm, 0u, RADIANT_LIGHT_MODE_BEACON);
+	c.index = 0u;
+	c.seq = 0x44u;
+	(void)radiant_light_group_cmd_encode(&c, b);
+	zassert_equal(radiant_light_master_rx(&lm, b), -ENOTSUP, "built without it");
+	zassert_equal(next_page(&lm, b), RADIANT_PROFILE_LIGHT_PAGE_STATE);
+	zassert_not_equal(b[4], 0x44u, "no echo: the controller reports failed");
+}
+
+/* A secondary follows its RadiANT main while markers come; 10 s without
+ * one means a foreign main, and it leads; a marker saying off turns it off. */
+ZTEST(radiant_light_master, test_group_role_of_a_secondary)
+{
+	struct radiant_light_phase ph = {.mode = RADIANT_LIGHT_MODE_BEACON, .net_count = 9u};
+	uint8_t b[8];
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	join(&lm, 2u);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF,
+		      "just connected: waits for a marker");
+	for (uint32_t i = 0u; i < RADIANT_LIGHT_FOREIGN_MSGS; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD,
+		      "10 s without one: a foreign main");
+	zassert_equal(radiant_light_phase_encode(&ph, b), 0);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_FOLLOW);
+	for (uint32_t i = 0u; i < RADIANT_LIGHT_FOREIGN_MSGS - 1u; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_FOLLOW);
+	radiant_light_master_tick(&lm);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD, "10 s");
+	ph.sync_off = true;
+	(void)radiant_light_phase_encode(&ph, b);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
+
+	/* A follower's 0xF9 is marked relay. */
+	ph.sync_off = false;
+	(void)radiant_light_phase_encode(&ph, b);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+	radiant_light_master_group_set(&lm, 4242u, 3u | RADIANT_LIGHT_GROUP_RELAY);
+	zassert_true(next_f9(&lm, 8, b) > 0);
+	zassert_true(f9_relay);
+}
+
+/* A small move back is held too (no dark segment grows) but does not count
+ * as busy: the 0xF9 goes on; it is taken in the next flash. Forward is at
+ * once. */
+ZTEST(radiant_light_master, test_group_small_correction)
+{
+	uint16_t p0;
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	for (int i = 0; i < 5; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(radiant_light_master_level(&lm, 0u, NULL), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
+	p0 = radiant_light_master_cycle_pos(&lm, 0u);
+	radiant_light_master_group_correct(&lm, -600);
+	zassert_false(radiant_light_master_group_busy(&lm), "small: the 0xF9 goes on");
+	zassert_equal(radiant_light_master_cycle_pos(&lm, 0u), p0, "dark: nothing moves yet");
+	for (int i = 0; i < 16; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(lm.hold_left, 0u, "taken in the next flash");
+	/* Within the commit's rounding (down, never into the dark before). */
+	zassert_within((int16_t)(uint16_t)(radiant_light_master_cycle_pos(&lm, 0u) -
+					   (uint16_t)(p0 + 16u * 4084u - 600u)),
+		       0, 2);
+	p0 = radiant_light_master_cycle_pos(&lm, 0u);
+	radiant_light_master_group_correct(&lm, 5000);
+	zassert_equal(radiant_light_master_cycle_pos(&lm, 0u), p0, "applied at the tick");
+	radiant_light_master_tick(&lm);
+	zassert_equal((uint16_t)(p0 + 4084u + 5000u), radiant_light_master_cycle_pos(&lm, 0u),
+		      "forward: at once (never asked large by the sync module)");
+	radiant_light_master_group_correct(&lm, -4400 - 4084 * 3);
+	zassert_true(radiant_light_master_group_busy(&lm), "large back: busy, from the call");
+}
+
+/* Runs `msgs` messages sampling the level every ms; the longest dark and
+ * the longest and shortest lit runs seen whole. */
+struct runs {
+	uint32_t dark_max;
+	uint32_t lit_max;
+	uint32_t lit_min;
+};
+
+static struct runs run_levels(struct radiant_light_master *m, uint32_t msgs)
+{
+	struct runs r = {0u, 0u, 0xFFFFFFFFu};
+	bool started = false; /* the first run is partial: not measured */
+	bool lit = radiant_light_master_level(m, 0u, NULL) != RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+	uint64_t run_us = 0u;
+
+	/* Sampled every ms, timed in us: a message is not a whole number of ms. */
+	for (uint32_t k = 0u; k < msgs; k++) {
+		for (uint32_t us = 0u; us < MSG_US_T; us += 1000u) {
+			uint64_t t = (uint64_t)k * MSG_US_T + us;
+			bool l = radiant_light_master_level(m, us, NULL) !=
+				 RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+
+			if (l != lit) {
+				uint32_t len = (uint32_t)((t - run_us + 500u) / 1000u);
+
+				if (started && lit) {
+					r.lit_max = MAX(r.lit_max, len);
+					r.lit_min = MIN(r.lit_min, len);
+				} else if (started) {
+					r.dark_max = MAX(r.dark_max, len);
+				}
+				started = true;
+				lit = l;
+				run_us = t;
+			}
+		}
+		radiant_light_master_tick(m);
+	}
+	return r;
+}
+
+/* Invariant 2: a large correction back is absorbed only by holding lit
+ * segments, at most 250 ms per flash, never a longer dark, never a cut
+ * segment; when done the phase has moved by exactly the correction. */
+ZTEST(radiant_light_master, test_group_hold_only_lengthens_flashes)
+{
+	static const uint8_t modes[] = {RADIANT_LIGHT_MODE_BEACON,
+					RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH,
+					RADIANT_PROFILE_LIGHT_MODE_FAST_FLASH};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(modes); i++) {
+		struct radiant_profile_light_mode_desc d;
+		uint32_t seg_ms;
+		uint32_t dark_ms = 0u;
+		uint32_t lit_ms = 0u;
+		uint16_t p0;
+		struct runs r;
+
+		init_group(&lm, modes[i]);
+		zassert_equal(radiant_light_master_mode_desc(&lm, modes[i], &d), 0);
+		seg_ms = d.segment_10ms * 10u;
+		for (uint8_t s = 0u; s < radiant_profile_light_mode_segments(&d); s++) {
+			if (d.seg[s] == RADIANT_PROFILE_LIGHT_LEVEL_OFF) {
+				dark_ms += seg_ms;
+			} else {
+				lit_ms += seg_ms;
+			}
+		}
+		for (int k = 0; k < 3; k++) {
+			radiant_light_master_tick(&lm);
+		}
+		p0 = radiant_light_master_cycle_pos(&lm, 0u);
+		radiant_light_master_group_correct(&lm, -32000); /* ~977 ms back */
+		r = run_levels(&lm, 160u);                      /* ~20 s */
+		zassert_false(radiant_light_master_group_busy(&lm), "mode %u: absorbed", modes[i]);
+		zassert_true(r.dark_max <= dark_ms + 2u, "mode %u: dark %u > %u", modes[i],
+			     r.dark_max, dark_ms);
+		zassert_true(r.lit_min + 2u >= lit_ms, "mode %u: a flash cut to %u", modes[i],
+			     r.lit_min);
+		zassert_true(r.lit_max <= lit_ms + 250u + 2u, "mode %u: a flash held %u",
+			     modes[i], r.lit_max);
+		zassert_true(r.lit_max > lit_ms + 100u, "mode %u: the hold showed", modes[i]);
+		zassert_true(lm.held_max <= RADIANT_LIGHT_HOLD_BUDGET);
+		/* Phase now = p0 + 160 messages - 32000 counts. */
+		zassert_within((int16_t)(uint16_t)(radiant_light_master_cycle_pos(&lm, 0u) -
+						   (uint16_t)(p0 + 160u * 4084u - 32000u)),
+			       0, 2, "mode %u: moved by the correction", modes[i]);
+	}
+}
+
+/* A mode with no phase (steady) takes a large correction at once. */
+ZTEST(radiant_light_master, test_group_hold_in_a_steady_mode_is_immediate)
+{
+	uint16_t p0;
+
+	init_group(&lm, RADIANT_PROFILE_LIGHT_MODE_STEADY_100);
+	p0 = radiant_light_master_cycle_pos(&lm, 0u);
+	radiant_light_master_group_correct(&lm, -20000);
+	zassert_false(radiant_light_master_group_busy(&lm));
+	radiant_light_master_tick(&lm);
+	zassert_equal(radiant_light_master_cycle_pos(&lm, 0u), (uint16_t)(p0 + 4084u - 20000u));
+
+	/* A hold under way when the mode turns steady: the rest at once. */
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	p0 = radiant_light_master_cycle_pos(&lm, 0u);
+	radiant_light_master_group_correct(&lm, -20000);
+	radiant_light_master_tick(&lm);
+	zassert_true(radiant_light_master_group_busy(&lm), "dark: still to hold");
+	set_mode_cmd(&lm, 0u, RADIANT_PROFILE_LIGHT_MODE_STEADY_100);
+	radiant_light_master_tick(&lm);
+	zassert_false(radiant_light_master_group_busy(&lm));
+	zassert_equal(radiant_light_master_cycle_pos(&lm, 0u),
+		      (uint16_t)(p0 + 2u * 4084u - 20000u));
+}
+
+/* A secondary found ahead of its main's marker by more than 20 ms holds
+ * rather than jumping back over a dark segment; behind, it jumps. */
+ZTEST(radiant_light_master, test_secondary_ahead_of_its_marker_holds)
+{
+	struct radiant_light_phase ph = {.mode = RADIANT_LIGHT_MODE_BEACON, .net_count = 100u};
+	uint8_t b[8];
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	join(&lm, 2u); /* the Edge's Connect sets steady: back to a flash */
+	set_mode_cmd(&lm, 2u, RADIANT_LIGHT_MODE_BEACON);
+	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BEACON);
+	(void)radiant_light_phase_encode(&ph, b);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+	zassert_equal(net_count(&lm), 100u, "first marker: set");
+	radiant_light_master_tick(&lm);
+	ph.net_count = 100u; /* the main held a message's worth */
+	(void)radiant_light_phase_encode(&ph, b);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+	zassert_equal(net_count(&lm), 101u, "not jumped back");
+	zassert_true(radiant_light_master_group_busy(&lm));
+	zassert_equal(lm.hold_left, 4084u);
+
+	ph.net_count = 110u; /* behind: jump */
+	(void)radiant_light_phase_encode(&ph, b);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+	zassert_equal(net_count(&lm), 110u);
+	zassert_false(radiant_light_master_group_busy(&lm));
+}
+
+/* A standalone light in group sync keeps its phase across a mode change
+ * (Stage 1's restart at the press is for lights without group sync). */
+ZTEST(radiant_light_master, test_group_light_keeps_phase_across_mode_change)
+{
+	uint16_t p;
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	for (int i = 0; i < 37; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	p = radiant_light_master_cycle_pos(&lm, 0u);
+	set_mode_cmd(&lm, 0u, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH);
+	zassert_equal(radiant_light_master_cycle_pos(&lm, 0u), p);
+}
+
+/* Invariant 1: with no tick at all for 10 min (radio silent), the pattern
+ * runs on at its period from the local clock, hold or not. */
+ZTEST(radiant_light_master, test_radio_silent_light_keeps_its_pattern)
+{
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	radiant_light_master_group_correct(&lm, -20000);
+	radiant_light_master_tick(&lm); /* the hold starts */
+	zassert_true(radiant_light_master_group_busy(&lm));
+	for (uint32_t s = 0u; s < 600u; s += 7u) {
+		uint32_t lit = 0u;
+
+		for (uint32_t ms = 0u; ms < 1000u; ms++) {
+			lit += radiant_light_master_level(&lm, s * 1000000u + ms * 1000u, NULL) !=
+			       RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+		}
+		zassert_true(lit >= 99u && lit <= 101u + 250u, "s %u: lit %u ms", s, lit);
+	}
+}
+
+/* The 2 s cycle position runs on across the 16-bit count wrap. */
+ZTEST(radiant_light_master, test_cycle_pos_across_the_wrap)
+{
+	uint16_t prev;
+
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	lm.tick = 65530u;
+	lm.phase_origin = 0u;
+	prev = radiant_light_master_cycle_pos(&lm, 0u);
+	for (int i = 0; i < 12; i++) {
+		radiant_light_master_tick(&lm);
+		zassert_equal((uint16_t)(radiant_light_master_cycle_pos(&lm, 0u) - prev), 4084u);
+		prev = radiant_light_master_cycle_pos(&lm, 0u);
+	}
 }
 
 ZTEST_SUITE(radiant_light_master, NULL, NULL, NULL, NULL, NULL);

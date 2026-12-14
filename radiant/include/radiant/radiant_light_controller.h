@@ -17,6 +17,10 @@
  *   echoes the command's sequence number (5.4.1). Works without a Connect
  *   too (5.6, the broadcast channel).
  * - Disconnect (page 32, 7.16): done when page 1 reports index 0.
+ * - Group sync on/off (RadiANT page 0xFA, radiant_light_sync.h): whether a
+ *   RadiANT light blinks in step with other riders' lights. Done when page 1
+ *   echoes the sequence number, as Light Settings. A light without it
+ *   ignores the page and never echoes: the command fails after its tries.
  * A transfer that fails is sent again at once with the same sequence number
  * (5.4.1); one that succeeds but is not echoed within cfg.confirm_ms is sent
  * again, up to cfg.tries sends in all, then the command fails.
@@ -60,6 +64,7 @@ enum radiant_light_ctrl_cmd {
 	RADIANT_LIGHT_CTRL_CONNECT,
 	RADIANT_LIGHT_CTRL_SETTINGS,
 	RADIANT_LIGHT_CTRL_DISCONNECT,
+	RADIANT_LIGHT_CTRL_GROUP_SYNC,
 };
 
 enum radiant_light_ctrl_result {
@@ -111,7 +116,7 @@ struct radiant_light_ctrl {
 	/* The command in flight. */
 	enum radiant_light_ctrl_cmd cmd;
 	uint8_t  body[8];
-	uint8_t  seq;            /* page 1 value that confirms it (Settings) */
+	uint8_t  seq;            /* page 1 value that confirms it (Settings, group sync) */
 	uint8_t  sends;          /* sends so far */
 	bool     send_now;       /* due: not sent yet, or its transfer failed */
 	uint32_t t_sent;
@@ -159,6 +164,12 @@ int radiant_light_ctrl_connect_secondary(struct radiant_light_ctrl *c, uint8_t s
 int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 				const struct radiant_profile_light_settings *s);
 int radiant_light_ctrl_disconnect(struct radiant_light_ctrl *c);
+/* Group sync across riders on or off (page 0xFA), to this light: under its
+ * own index once connected (1 on a main light: its whole network leaves or
+ * rejoins as one, the main light's marker carries it to the secondaries),
+ * else index 0, which any light takes. Sequence numbers, retries and the
+ * page 1 echo as for Light Settings. -EINVAL for NULL, -EBUSY. */
+int radiant_light_ctrl_group_sync(struct radiant_light_ctrl *c, bool on);
 
 bool radiant_light_ctrl_busy(const struct radiant_light_ctrl *c);
 

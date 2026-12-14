@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <radiant/radiant_light_controller.h>
+#include <radiant/radiant_light_sync.h>
 
 static bool due(uint32_t now, uint32_t since, uint32_t ms)
 {
@@ -148,6 +149,25 @@ int radiant_light_ctrl_connect(struct radiant_light_ctrl *c, uint8_t state)
 	return radiant_light_ctrl_connect_main(c, state, 0u);
 }
 
+/* 7.18: a new number per command, 255 invalid. Never the one page 1 shows
+ * now, so an old echo cannot confirm a new command. Taken by use_seq() once
+ * the command encodes: a refused one does not use it up. */
+static uint8_t new_seq(const struct radiant_light_ctrl *c)
+{
+	uint8_t seq = c->next_seq == RADIANT_PROFILE_LIGHT_SEQ_UNINIT ? 0u : c->next_seq;
+
+	if (c->state_valid && seq == c->state.seq) {
+		seq = (uint8_t)((seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
+	}
+	return seq;
+}
+
+static void use_seq(struct radiant_light_ctrl *c, uint8_t seq)
+{
+	c->seq = seq;
+	c->next_seq = (uint8_t)((seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
+}
+
 int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 				const struct radiant_profile_light_settings *s)
 {
@@ -166,17 +186,11 @@ int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 	}
 	k = *s;
 	k.controller_id = c->cfg.controller_id;
-	/* 7.18: a new number per command, 255 invalid. Never the one page 1
-	 * shows now, so an old echo cannot confirm a new command. */
-	k.seq = c->next_seq == RADIANT_PROFILE_LIGHT_SEQ_UNINIT ? 0u : c->next_seq;
-	if (c->state_valid && k.seq == c->state.seq) {
-		k.seq = (uint8_t)((k.seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
-	}
+	k.seq = new_seq(c);
 	if (radiant_profile_light_encode_settings(&k, c->body) != 0) {
 		return -EINVAL;
 	}
-	c->seq = k.seq;
-	c->next_seq = (uint8_t)((k.seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
+	use_seq(c, k.seq);
 	/* 0 (every light) and this light's own index are echoed by its own
 	 * page 1 (the main light's, 5.4.1); a secondary's by its relayed one. */
 	c->target = (k.light_index >= 2u && k.light_index != c->own_index) ? k.light_index : 0u;
@@ -199,6 +213,31 @@ int radiant_light_ctrl_disconnect(struct radiant_light_ctrl *c)
 	return 0;
 }
 
+int radiant_light_ctrl_group_sync(struct radiant_light_ctrl *c, bool on)
+{
+	struct radiant_light_group_cmd k;
+
+	if (c == NULL) {
+		return -EINVAL;
+	}
+	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
+		return -EBUSY;
+	}
+	/* A main light takes it for its network under 1 (or 0); a secondary
+	 * under its own index; a light we hold no role for under 0. A main
+	 * light does not forward it: each light's own page 1 echoes it. */
+	k.index = c->role != 0u ? c->own_index : 0u;
+	k.seq = new_seq(c);
+	k.on = on;
+	if (radiant_light_group_cmd_encode(&k, c->body) != 0) {
+		return -EINVAL;
+	}
+	use_seq(c, k.seq);
+	c->target = 0u;
+	start(c, RADIANT_LIGHT_CTRL_GROUP_SYNC);
+	return 0;
+}
+
 /* `own`: the light's own page 1 (else one it relays, 7.3.3). */
 static bool confirms(const struct radiant_light_ctrl *c,
 		     const struct radiant_profile_light_state *st, bool own)
@@ -209,6 +248,7 @@ static bool confirms(const struct radiant_light_ctrl *c,
 		return own && st->light_index == c->target &&
 		       st->seq == c->cfg.controller_id;
 	case RADIANT_LIGHT_CTRL_SETTINGS:
+	case RADIANT_LIGHT_CTRL_GROUP_SYNC: /* target 0: its own page 1 */
 		return c->target == 0u ? own && st->seq == c->seq
 				       : !own && st->light_index == c->target &&
 						 st->seq == c->seq;

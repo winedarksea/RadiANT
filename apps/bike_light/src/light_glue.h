@@ -70,4 +70,69 @@ static inline int light_secondary_rx(struct radiant_light_master *lm, struct lig
 	return radiant_light_master_rx_shared(lm, frame);
 }
 
+/*
+ * Group sync (radiant_light_sync.h). Every time here is on ONE clock: the
+ * radio's (radiant_radio_now()), since a heard 0xF9 is placed by its radio
+ * RX timestamp, which is that clock modulo 2 s in 1/32768 s.
+ *
+ * From a frame's t_sync (end of its access address, where the RX timestamp
+ * is taken) to its EVENT_TX reaching the app: the rest of the frame on air
+ * and the event's way up. A 0xF9 loaded on an EVENT_TX goes out a period
+ * later, so it carries the position at now + period - this. An error here
+ * is the same for every RadiANT light, so it moves a group, never splits it.
+ */
+#define LIGHT_GROUP_TX_LAG_US 150u
+
+/* The 0x23 frame loaded now: when it goes out, after the last tick. */
+static inline uint32_t light_group_tx_us(const struct light_clock *clk, uint32_t now_us)
+{
+	return light_clock_since(clk, now_us) + LIGHT_CLOCK_PERIOD_US - LIGHT_GROUP_TX_LAG_US;
+}
+
+/* A frame the group scan heard: `body` (8 bytes) from device `dev`, received
+ * at `rx_ticks` (1/32768 s, mod 2 s); `now_us` and `now_ticks` are the same
+ * radio clock now. Not a 0xF9: ignored. */
+static inline void light_group_rx(struct radiant_light_master *lm, struct radiant_light_sync *s,
+				  const struct light_clock *clk, uint32_t now_us,
+				  uint16_t now_ticks, uint16_t dev, const uint8_t *body,
+				  uint16_t rx_ticks)
+{
+	struct radiant_light_group g;
+	uint16_t since_rx = (uint16_t)(now_ticks - rx_ticks);
+	uint16_t own_now;
+
+	if (radiant_light_group_decode(body, &g) != 0) {
+		return;
+	}
+	own_now = radiant_light_master_cycle_pos(lm, light_clock_since(clk, now_us));
+	radiant_light_sync_heard(s, dev, &g, (int16_t)(uint16_t)(own_now - since_rx - g.pos));
+}
+
+/* Housekeeping, every ~100 ms: the sync module's schedule, its correction
+ * applied to the light, and what the light's 0xF9 carries. True while the
+ * scan window should be open. */
+static inline bool light_group_step(struct radiant_light_master *lm, struct radiant_light_sync *s,
+				    uint32_t now_ms)
+{
+	int32_t c;
+	uint16_t domain;
+	uint8_t age;
+	bool open = radiant_light_sync_step(s, now_ms, radiant_light_master_group_role(lm),
+					    lm->main_device, radiant_light_master_group_busy(lm));
+
+	if (radiant_light_sync_take(s, &c)) {
+		radiant_light_master_group_correct(lm, c);
+	}
+	if (radiant_light_sync_take_drift(s, &c)) {
+		radiant_light_master_group_drift(lm, c);
+	}
+	/* A correction just taken may have started a hold: no 0xF9 until done. */
+	if (!radiant_light_master_group_busy(lm) && radiant_light_sync_advert(s, &domain, &age)) {
+		radiant_light_master_group_set(lm, domain, age);
+	} else {
+		radiant_light_master_group_set(lm, 0u, 0u);
+	}
+	return open;
+}
+
 #endif /* LIGHT_GLUE_H_ */

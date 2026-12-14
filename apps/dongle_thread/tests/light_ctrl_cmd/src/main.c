@@ -4,7 +4,8 @@
  * Provenance: original work, against apps/dongle_thread/src/light_ctrl_cmd.h.
  *
  * Covers: the commands and their trailing whitespace; mode bounds and
- * malformed numbers; " all" on mode/off only; join's uuid; topics for this bridge only, lower-case hex only, exact
+ * malformed numbers; " all" on mode/off only; join's uuid;
+ * "sync on|off", exact; topics for this bridge only, lower-case hex only, exact
  * length; the op names the result payload uses.
  */
 
@@ -48,6 +49,15 @@ ZTEST(light_ctrl_cmd, test_commands)
 	zassert_equal(parse("join 0123456789abcdef", &r), 0);
 	zassert_equal(r.op, LIGHT_CTRL_OP_JOIN);
 	zassert_equal(r.main_uuid, 0x0123456789abcdefull);
+	zassert_equal(parse("sync off", &r), 0);
+	zassert_equal(r.op, LIGHT_CTRL_OP_SYNC);
+	zassert_false(r.sync_on);
+	zassert_equal(parse("sync on\r\n", &r), 0);
+	zassert_equal(r.op, LIGHT_CTRL_OP_SYNC);
+	zassert_true(r.sync_on);
+	zassert_false(r.all);
+	zassert_equal(parse("off", &r), 0);
+	zassert_false(r.sync_on, "cleared by each parse");
 }
 
 ZTEST(light_ctrl_cmd, test_malformed)
@@ -58,6 +68,8 @@ ZTEST(light_ctrl_cmd, test_malformed)
 		"connect all", "disconnect all", "mode all", "all", "off  all",
 		"join", "join 0123456789abcde", "join 0123456789ABCDEF",
 		"join 0123456789abcdef0", "join 0123456789abcdef all",
+		"sync", "sync ", "sync of", "sync offf", "sync On", "sync  on", "Sync on",
+		"sync 1", "sync on all", "sync off all", "syncon", " sync on",
 	};
 	struct light_ctrl_req r;
 
@@ -97,6 +109,7 @@ ZTEST(light_ctrl_cmd, test_op_names)
 	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_OFF), "off");
 	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_DISCONNECT), "disconnect");
 	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_JOIN), "join");
+	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_SYNC), "sync");
 	zassert_str_equal(light_ctrl_op_name(0u), "?");
 }
 

@@ -1109,13 +1109,18 @@ min_cases.dongle_thread.light_ctrl_cmd: 4
 # uuid they were queued for, results under that uuid (rebound index, queue
 # full), a failed join's grown index filled by the retry, the next join after.
 # 7 (bluefin rvlc3): another light's join grows past a failed light's index.
-min_cases.dongle_thread.light_ctrl: 7
+# 9 (2026-12-13, bluefin cc): sync off/on through a main light's topic, and a
+# light that does not know 0xFA.
+min_cases.dongle_thread.light_ctrl: 9
 # bike_light.clock (2026-12-11): when the bike light fixture's pattern clock
 # ticks - first event, timer period, a frame re-locking without a second
 # tick, a frame after a gap, wrap, a transmission counting the periods since
 # the last. 2026-12-11 (rvbl): +2, light_glue.h - a secondary in phase with
 # the main under the app's event order, and the power-up mode check.
-min_cases.bike_light.clock: 7
+# 2026-12-13 (bluefin ls_s3): 25, +4 light_net (the network clock under loss
+# and a RearVue main) and +14 light_group (group sync across riders, whole
+# riders in model time).
+min_cases.bike_light.clock: 25
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,

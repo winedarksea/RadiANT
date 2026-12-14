@@ -30,6 +30,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
 # radiant/src/profiles: the light and what it links against.
 target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_light_master.c
+  ../../radiant/src/profiles/radiant_light_sync.c
   ../../radiant/src/profiles/radiant_profile_light.c
   ../../radiant/src/profiles/radiant_profile_common.c
   ../../radiant/src/profiles/radiant_profile_bits.c
