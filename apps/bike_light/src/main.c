@@ -449,6 +449,14 @@ static int scan_setup(void)
 	return 0;
 }
 
+/* `light counts`: what went on air, for the bench gate that the scan costs
+ * no messages (0x23 and 0x24 TX events, 0x24 messages received). */
+static atomic_t n_light_tx;
+static atomic_t n_shared_tx;
+static atomic_t n_shared_fail;
+static atomic_t n_shared_rx;
+static atomic_t counts_since;
+
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 {
 	if (msg == NULL || msg->data == NULL || msg->len < 1u) {
@@ -461,6 +469,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		uint8_t code = msg->data[2];
 
 		if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_TX) {
+			atomic_inc(&n_light_tx);
 			on_light_tx();
 		} else if (ch == SHARED_CH &&
 			   (code == RADIANT_WIRE_EVENT_TX ||
@@ -469,6 +478,8 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			/* An acknowledged message ends in a transfer event
 			 * instead of EVENT_TX (and none comes while it is in
 			 * flight: clock_tx counts the periods). */
+			atomic_inc(code == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED ? &n_shared_fail
+										   : &n_shared_tx);
 			on_shared_master_tx();
 		} else if (ch == SCAN_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			(void)atomic_set(&scan_closed, 1);
@@ -501,6 +512,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			kick();
 			LOG_DBG("controller page 0x%02x: %d", msg->data[1], rc);
 		} else if (msg->data[0] == SHARED_CH) {
+			atomic_inc(&n_shared_rx);
 			on_shared_rx(&msg->data[1]);
 		} else if (msg->data[0] == SCAN_CH) {
 			on_scan_rx(msg->data, msg->len);
@@ -579,6 +591,23 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    CONFIG_BIKE_LIGHT_TRANS_TYPE, role_name(role), index, mode, n_sec,
 		    (unsigned int)(uint16_t)(tick - origin),
 		    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
+	return 0;
+}
+
+static int cmd_counts(const struct shell *sh, size_t argc, char **argv)
+{
+	uint32_t ms = k_uptime_get_32() - (uint32_t)atomic_get(&counts_since);
+
+	shell_print(sh, "%u ms: 0x23 tx %ld, 0x24 tx %ld failed %ld, 0x24 rx %ld", ms,
+		    atomic_get(&n_light_tx), atomic_get(&n_shared_tx), atomic_get(&n_shared_fail),
+		    atomic_get(&n_shared_rx));
+	if (argc > 1 && strcmp(argv[1], "reset") == 0) {
+		atomic_set(&n_light_tx, 0);
+		atomic_set(&n_shared_tx, 0);
+		atomic_set(&n_shared_fail, 0);
+		atomic_set(&n_shared_rx, 0);
+		atomic_set(&counts_since, (atomic_val_t)k_uptime_get_32());
+	}
 	return 0;
 }
 
@@ -721,6 +750,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 	SHELL_CMD_ARG(sync, NULL, "[on|off]: group sync state, or set it as 0xFA would",
 		      cmd_sync, 1, 1),
 	SHELL_CMD_ARG(mode, NULL, "<0-63>: set the mode as a controller would", cmd_mode, 2, 0),
+	SHELL_CMD_ARG(counts, NULL, "[reset]: 0x23/0x24 events since the last reset", cmd_counts,
+		      1, 1),
 #if defined(CONFIG_BIKE_LIGHT_UF2_REBOOT)
 	SHELL_CMD_ARG(uf2, NULL, "reboot into the UF2 bootloader", cmd_uf2, 1, 0),
 #endif
