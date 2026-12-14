@@ -154,9 +154,14 @@ static bool better(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b)
  * forth. Why `held` and not code_b: a band in which the ID decides is not
  * transitive, so steps down by ID (each up to 7 codes) followed by one step
  * up by age would close a cycle (B -> A by ID, A -> C by age, C -> B by ID).
- * Measured against `held`, a step by age always goes higher than anything
- * held in the last 10 min, and a step by ID always to a lower ID, so the
- * steps cannot come round. */
+ * Measured against `held`, a step by age goes above anything held in the
+ * last 10 min, which closes the short cycles. Not all: a step by age can
+ * go to a higher ID and later steps by ID come back down past the start,
+ * once the young domain has aged to within an octave; each such return is
+ * a flip-back, minutes apart, and the breaker bounds the cost. Also
+ * requiring a step by ID to stay within an octave of `held` closes more of
+ * them but splits a group for up to 10 min (members of an old domain stop
+ * halfway), so it is not done. */
 static bool worth_switching(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b,
 			    uint8_t held)
 {
