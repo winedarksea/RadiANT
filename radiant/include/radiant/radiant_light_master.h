@@ -30,6 +30,12 @@
  *   takes its pattern phase from it, whatever mode it runs. Lights in one
  *   mode flash together; lights in different modes flash on shared edges
  *   (every standard and Beacon period divides 2 s).
+ * - Overrides: a level drawn over the pattern (radiant_light_master_output():
+ *   the brighter of the two), never a mode. Page 34's Brake Override (7.18.7,
+ *   cfg.sync_brake) drives one; the light's own brake sensor another
+ *   (radiant_light_master_override()); a maker may add its own. An override
+ *   never touches the phase, the mode or sync: the pattern runs on beneath
+ *   it and shows in step when it ends. A light in mode 0 stays dark.
  * - Group sync across riders (cfg.group_sync): page 0xF9 in the 0x23
  *   rotation and the decisions of radiant_light_sync.h, which the app joins
  *   to this master (radiant_light_master_group_*()). A rider turns it off
@@ -85,6 +91,24 @@ extern "C" {
 /* A secondary further ahead of its marker than this (1 ms) holds. */
 #define RADIANT_LIGHT_MARKER_JITTER 33
 
+/* Override sources (radiant_light_master_override()). The page 34 brake is
+ * the master's own; the local brake is the light's sensor (an IMU); from
+ * RADIANT_LIGHT_OVR_MAKER up, a maker's (a find-my-light flash, an alarm). */
+#define RADIANT_LIGHT_OVR_BRAKE       0u
+#define RADIANT_LIGHT_OVR_BRAKE_LOCAL 1u
+#define RADIANT_LIGHT_OVR_MAKER       2u
+#ifndef RADIANT_LIGHT_OVERRIDES
+#define RADIANT_LIGHT_OVERRIDES       4u
+#endif
+#if RADIANT_LIGHT_OVERRIDES > 8
+#error "RADIANT_LIGHT_OVERRIDES: radiant_light_master_overrides() is an 8-bit mask"
+#endif
+/* An override's time: until radiant_light_master_override() clears it. */
+#define RADIANT_LIGHT_OVR_UNTIL_CLEARED 0xFFFFu
+/* 7.18.7 gives a forced brake event no length: it lasts until a cancel, or
+ * this long after the last force (a lost cancel cannot leave it on). */
+#define RADIANT_LIGHT_BRAKE_TIMEOUT_MS 5000u
+
 /* 2 min of broadcast messages at 4084 counts: 120 * 32768 / 4084. */
 #define RADIANT_LIGHT_CONTROLLER_TIMEOUT_MSGS 963u
 /* Page 1 is sent this many times after an event (7.3.2). */
@@ -139,6 +163,14 @@ struct radiant_light_master_cfg {
 	bool     radar_supported;
 	bool     beam;              /* high/low beam capable */
 	bool     intensity_capable;
+	/* Page 2 Synchronous Brake Light: page 34's Brake Override lights the
+	 * light (RADIANT_LIGHT_OVR_BRAKE, level HIGH). */
+	bool     sync_brake;
+	/* Page 2 Auto Intensity: page 34 turns it on and off; apply() then
+	 * gets intensity RADIANT_PROFILE_LIGHT_INTENSITY_AUTO and the maker's
+	 * own rule sets the brightness (7.4.9). */
+	bool     auto_intensity;
+	uint16_t brake_timeout_ms;  /* 0 = RADIANT_LIGHT_BRAKE_TIMEOUT_MS */
 	uint8_t  battery_capacity;  /* 200 mAh units, 0xFF unknown */
 	uint8_t  battery;           /* RADIANT_PROFILE_LIGHT_BATTERY_* */
 	uint8_t  initial_mode;      /* 0 = off */
@@ -148,7 +180,8 @@ struct radiant_light_master_cfg {
 	uint16_t device_number;     /* own 0x23 channel ID */
 	uint8_t  trans_type;
 	uint16_t controller_timeout_msgs; /* 0 = RADIANT_LIGHT_CONTROLLER_TIMEOUT_MSGS */
-	/* The light's output changed: mode, high beam, intensity %. */
+	/* The light's output changed: mode, high beam, intensity % (or
+	 * RADIANT_PROFILE_LIGHT_INTENSITY_AUTO while auto intensity is on). */
 	void (*apply)(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity);
 	void *ctx;
 };
@@ -159,6 +192,23 @@ struct radiant_light_phase {
 	bool     sync_off;  /* group sync off (across riders) */
 	uint16_t net_count; /* the main's count of the carrying message */
 	uint8_t  sub;       /* 1/256 of a message past net_count */
+};
+
+/* What radiant_light_master_level() needs of the current mode, kept from
+ * the last mode change and phase move so the LED's sample (2 kHz) does no
+ * 64-bit division. Checked against the mode and position it was made for:
+ * a stale one only costs the slow path, never a wrong level. */
+struct radiant_light_pattern {
+	bool     valid;
+	uint8_t  mode;     /* made for this mode */
+	uint8_t  n;        /* segments; 0: not a defined pattern */
+	uint8_t  steady;   /* n == 0: the level, whatever the time */
+	uint16_t since;    /* made at this (uint16_t)(tick - phase_origin) */
+	uint16_t cnt;      /* and this phase_cnt */
+	uint32_t seg_us;
+	uint32_t period_us;
+	uint32_t base_us;  /* position at the last tick, mod the period */
+	uint8_t  seg[RADIANT_PROFILE_LIGHT_SEGMENTS];
 };
 
 struct radiant_light_secondary {
@@ -180,6 +230,12 @@ struct radiant_light_master {
 	bool     high_beam;
 	uint8_t  intensity;
 	uint8_t  battery;
+	bool     auto_on;         /* auto intensity (cfg.auto_intensity) */
+	/* Overrides: messages left (0 off, RADIANT_LIGHT_OVR_UNTIL_CLEARED
+	 * held) and level, per source. */
+	uint16_t ovr_left[RADIANT_LIGHT_OVERRIDES];
+	uint8_t  ovr_level[RADIANT_LIGHT_OVERRIDES];
+	struct radiant_light_pattern pat;
 	/* Broadcast channel. */
 	uint32_t m;               /* messages sent */
 	uint32_t ctrl_last;       /* m at the last controller message */
@@ -320,6 +376,26 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
 void radiant_light_master_tick(struct radiant_light_master *m);
 uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
 				   uint8_t *segment);
+
+/*
+ * Overrides. radiant_light_master_output() is what the LED shows: the
+ * brighter of the pattern (radiant_light_master_level()) and every active
+ * override, and the pattern alone in mode 0 (off stays dark). Sync and holds
+ * read the pattern, never this. radiant_light_master_override() sets source
+ * `src` (RADIANT_LIGHT_OVR_*, below RADIANT_LIGHT_OVERRIDES) to `level`
+ * (RADIANT_PROFILE_LIGHT_LEVEL_*) for `ms` (rounded up to whole messages;
+ * RADIANT_LIGHT_OVR_UNTIL_CLEARED: until cleared), or clears it with level
+ * OFF or ms 0; -EINVAL for a bad source or level. Overrides end at the tick
+ * their time runs out. Either brake source makes page 1 report intensity
+ * RADIANT_PROFILE_LIGHT_INTENSITY_BRAKE (7.4.9) while the light is on.
+ * radiant_light_master_overrides() gives the active sources as a bit mask
+ * (bit = source), 0 in mode 0: a maker's driver may pick a brake brightness
+ * from it, the level alone saying only HIGH.
+ */
+uint8_t radiant_light_master_output(const struct radiant_light_master *m, uint32_t us);
+int radiant_light_master_override(struct radiant_light_master *m, uint8_t src, uint8_t level,
+				  uint16_t ms);
+uint8_t radiant_light_master_overrides(const struct radiant_light_master *m);
 
 /*
  * Group sync glue (radiant_light_sync.h). The role: OFF without

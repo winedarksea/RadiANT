@@ -318,6 +318,35 @@ ZTEST(radiant_light_sync, test_two_far_apart_middles_move_once)
 	zassert_equal(s.stats.large, 1u);
 }
 
+/* Offsets lie on the 2 s cycle: two members either side of +-1 s are
+ * 20 counts apart, not 2 s. Taken as numbers they averaged to ~0 and the
+ * light stayed half a cycle out of its domain. As a pair, the one ahead
+ * moves, seen from either side. */
+ZTEST(radiant_light_sync, test_median_across_the_half_cycle)
+{
+	setup();
+	open_window(LEAD);
+	hear(200u, 100u, 0u, false, 32740);
+	hear(300u, 100u, 0u, false, -32760);
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), 0, "about 1 s behind: the others move");
+
+	setup();
+	open_window(LEAD);
+	hear(200u, 100u, 0u, false, -32740);
+	hear(300u, 100u, 0u, false, 32760);
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), -32760, "about 1 s ahead: this light holds it all back");
+
+	setup();
+	open_window(LEAD);
+	hear(200u, 100u, 0u, false, 32760);
+	hear(300u, 100u, 0u, false, 32755);
+	hear(400u, 100u, 0u, false, -32740);
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), -32760, "the middle of three on the circle");
+}
+
 /* A light 50 ppm fast against its one member: the rate takes the drift,
  * so between windows the error stays under 1 ms. */
 ZTEST(radiant_light_sync, test_rate_tracks_a_50_ppm_drift)

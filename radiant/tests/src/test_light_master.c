@@ -25,14 +25,15 @@ static struct radiant_light_master lm2;
 static struct radiant_light_master lm3;
 static unsigned int applied;
 static uint8_t applied_mode;
+static uint8_t applied_intensity;
 
 static void on_apply(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity)
 {
 	(void)ctx;
 	(void)high_beam;
-	(void)intensity;
 	applied++;
 	applied_mode = mode;
+	applied_intensity = intensity;
 }
 
 static struct radiant_light_master_cfg tail_cfg(void)
@@ -1603,6 +1604,290 @@ ZTEST(radiant_light_master, test_cycle_pos_across_the_wrap)
 		radiant_light_master_tick(&lm);
 		zassert_equal((uint16_t)(radiant_light_master_cycle_pos(&lm, 0u) - prev), 4084u);
 		prev = radiant_light_master_cycle_pos(&lm, 0u);
+	}
+}
+
+/* ── Overrides: page 34 brake, auto intensity, a maker's ─────────────── */
+
+/* Page 1's intensity byte, from the next page 1 sent. */
+static uint8_t page1_intensity(struct radiant_light_master *m)
+{
+	struct radiant_profile_light_state st;
+	uint8_t b[8];
+
+	for (int i = 0; i < 8; i++) {
+		if (next_page(m, b) == RADIANT_PROFILE_LIGHT_PAGE_STATE) {
+			zassert_equal(radiant_profile_light_decode_state(b, &st), 0);
+			return st.intensity;
+		}
+	}
+	zassert_unreachable("no page 1");
+	return 0u;
+}
+
+/* Byte 5 of page 34: keep focus (as the Edge sends) and the two settings. */
+#define B5(brake, autos) ((uint8_t)(0x10u | ((brake) << 2) | (autos)))
+/* 5000 ms in messages of 4084/32768 s, rounded up. */
+#define BRAKE_MSGS 41u
+
+static void init_brake(struct radiant_light_master *m, bool sync_brake)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+
+	c.sync_brake = sync_brake;
+	c.initial_mode = RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH; /* dark at 0 */
+	zassert_equal(radiant_light_master_init(m, &c), 0);
+}
+
+static void send34(struct radiant_light_master *m, uint8_t byte5, uint8_t mode, uint8_t adj)
+{
+	uint8_t b[8];
+
+	settings(b, 0u, 0u, byte5, mode, adj);
+	zassert_equal(radiant_light_master_rx(m, b), 0);
+}
+
+/* 7.18.7: force lights the brake over the pattern, which runs on beneath
+ * it; page 1 says 0xFD; cancel ends it. Page 2 advertises the capability. */
+ZTEST(radiant_light_master, test_page34_brake_force_and_cancel)
+{
+	struct radiant_profile_light_caps caps;
+	uint8_t b[8];
+
+	init_brake(&lm, true);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_true(caps.sync_brake, "page 2 byte 6 bit 7");
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
+	zassert_equal(page1_intensity(&lm), 100u);
+
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_equal(lm.mode, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH, "not a mode change");
+	zassert_equal(radiant_light_master_level(&lm, 0u, NULL), RADIANT_PROFILE_LIGHT_LEVEL_OFF,
+		      "the pattern runs on beneath");
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
+	zassert_equal(radiant_light_master_overrides(&lm), BIT(RADIANT_LIGHT_OVR_BRAKE));
+	zassert_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_BRAKE);
+	for (uint32_t us = 0u; us < 2000000u; us += 10000u) {
+		zassert_equal(radiant_light_master_output(&lm, us), RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+			      "lit through the dark segment at %u us", us);
+	}
+
+	send34(&lm, B5(2u, 0u), 0u, 0xFFu);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
+	zassert_equal(page1_intensity(&lm), 100u);
+}
+
+/* 7.18.7 gives no length: a force without a cancel ends BRAKE_MSGS
+ * messages (5 s) after the last force; a repeated force restarts it. */
+ZTEST(radiant_light_master, test_page34_brake_times_out)
+{
+	init_brake(&lm, true);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	for (uint32_t k = 0u; k < 30u; k++) {
+		radiant_light_master_tick(&lm);
+	}
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	for (uint32_t k = 0u; k < BRAKE_MSGS - 1u; k++) {
+		radiant_light_master_tick(&lm);
+		zassert_not_equal(radiant_light_master_overrides(&lm), 0u, "on at %u", k);
+	}
+	radiant_light_master_tick(&lm);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u, "5 s after the last force");
+	zassert_equal(lm.event_left, RADIANT_LIGHT_EVENT_REPEATS, "page 1 tells the end");
+	zassert_equal(page1_intensity(&lm), 100u);
+}
+
+/* Off stays dark: a force in mode 0 does nothing, and switching off ends
+ * a brake under way, which does not come back with the next lit mode. A
+ * light without sync_brake ignores the bits and does not advertise them. */
+ZTEST(radiant_light_master, test_page34_brake_off_and_unsupported)
+{
+	struct radiant_profile_light_caps caps;
+	uint8_t b[8];
+
+	init_brake(&lm, true);
+	send34(&lm, B5(0u, 0u), 0u, 0xFFu);
+	settings(b, 0u, 0u, B5(0u, 0u), 0u, 0xFFu);
+	b[6] = RADIANT_PROFILE_LIGHT_BEAM_OFF;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 0u);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
+	zassert_not_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_BRAKE);
+
+	send34(&lm, B5(0u, 0u), RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH, 0xFFu);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_not_equal(radiant_light_master_overrides(&lm), 0u);
+	settings(b, 0u, 0u, B5(0u, 0u), 0u, 0xFFu);
+	b[6] = RADIANT_PROFILE_LIGHT_BEAM_OFF;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	send34(&lm, B5(0u, 0u), RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH, 0xFFu);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u, "ended by the switch-off");
+
+	init_brake(&lm, false);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_false(caps.sync_brake);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u);
+	zassert_equal(lm.seq, 0x90u, "still echoed: the command was taken");
+}
+
+/* A main light forwards a brake for every light unchanged (byte 5 kept)
+ * and brakes itself. */
+ZTEST(radiant_light_master, test_page34_brake_forwarded_by_a_main)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	uint8_t b[8];
+	bool acked;
+
+	c.sync_brake = true;
+	c.initial_mode = RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	connect_main(&lm, 1u);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_not_equal(radiant_light_master_overrides(&lm), 0u);
+	zassert_equal(lm.fwd_left, 2u, "a broadcast to every secondary goes twice");
+	zassert_equal(radiant_light_master_next_shared(&lm, b, &acked), 0);
+	radiant_profile_light_from_shared(b);
+	zassert_equal(b[0], RADIANT_PROFILE_LIGHT_PAGE_SETTINGS);
+	zassert_equal(b[5], B5(1u, 0u));
+}
+
+/* 7.18.6: auto intensity on and off; page 1 says 0xFE and apply() gets
+ * 0xFE while it is on; a chosen percentage ends it; ignored unless the
+ * light advertises it (page 2 byte 2 bit 0). */
+ZTEST(radiant_light_master, test_page34_auto_intensity)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	struct radiant_profile_light_caps caps;
+	uint8_t b[8];
+
+	c.auto_intensity = true;
+	c.initial_mode = RADIANT_PROFILE_LIGHT_MODE_STEADY_100;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_true(caps.auto_intensity);
+
+	send34(&lm, B5(0u, 2u), 0u, 0xFFu);
+	zassert_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_AUTO);
+	zassert_equal(applied_intensity, RADIANT_PROFILE_LIGHT_INTENSITY_AUTO);
+	send34(&lm, B5(0u, 0u), 0u, 0xFFu);
+	zassert_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_AUTO, "0 keeps it");
+	send34(&lm, B5(0u, 3u), 0u, 0xFFu);
+	zassert_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_AUTO,
+		      "3 (reserved) keeps it");
+	send34(&lm, B5(0u, 1u), 0u, 0xFFu);
+	zassert_equal(page1_intensity(&lm), 100u);
+	zassert_equal(applied_intensity, 100u);
+
+	send34(&lm, B5(0u, 2u), 0u, 0xFFu);
+	send34(&lm, (uint8_t)(B5(0u, 0u) | 0x20u), 0u, 40u);
+	zassert_equal(page1_intensity(&lm), 40u, "a chosen level ends auto");
+
+	c.auto_intensity = false;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	send34(&lm, B5(0u, 2u), 0u, 0xFFu);
+	zassert_equal(page1_intensity(&lm), 100u, "not advertised: ignored");
+}
+
+/* A maker's own override: drawn over the pattern for its time, never a
+ * mode; brake and maker sources apart in the mask; off stays dark. */
+ZTEST(radiant_light_master, test_maker_override)
+{
+	init_brake(&lm, false);
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVERRIDES,
+						    RADIANT_PROFILE_LIGHT_LEVEL_HIGH, 100u),
+		      -EINVAL);
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_MAKER,
+						    RADIANT_PROFILE_LIGHT_LEVEL_HIGH + 1u, 100u),
+		      -EINVAL);
+	zassert_equal(radiant_light_master_override(NULL, RADIANT_LIGHT_OVR_MAKER,
+						    RADIANT_PROFILE_LIGHT_LEVEL_MED, 100u),
+		      -EINVAL);
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_MAKER,
+						    RADIANT_PROFILE_LIGHT_LEVEL_MED, 1000u),
+		      0);
+	zassert_equal(radiant_light_master_overrides(&lm), BIT(RADIANT_LIGHT_OVR_MAKER));
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_MED);
+	zassert_equal(radiant_light_master_output(&lm, 1500000u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+		      "the brighter: the pattern's flash");
+	zassert_equal(page1_intensity(&lm), 100u, "only a brake source says 0xFD");
+	for (int k = 0; k < 9; k++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(radiant_light_master_overrides(&lm), 0u, "1000 ms: 9 messages");
+
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+						    RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+						    RADIANT_LIGHT_OVR_UNTIL_CLEARED),
+		      0);
+	zassert_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_BRAKE,
+		      "the light's own brake says 0xFD too");
+	for (int k = 0; k < 1000; k++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(radiant_light_master_overrides(&lm), BIT(RADIANT_LIGHT_OVR_BRAKE_LOCAL),
+		      "held until cleared");
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+						    RADIANT_PROFILE_LIGHT_LEVEL_OFF, 0u),
+		      0);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u);
+}
+
+/* The LED's 32-bit sample from the pattern copy gives what the descriptor
+ * gives, in every mode, across ticks, phase moves and long gaps. */
+ZTEST(radiant_light_master, test_level_fast_path_matches_the_descriptor)
+{
+	static const uint8_t modes[] = {1u, 4u, 6u, 7u, 10u, 62u, 63u};
+	static const uint32_t uss[] = {0u, 1u, 999u, 62317u, 124633u, 500000u, 2000001u,
+				       600000000u, 0xFFFFFFFFu};
+	struct radiant_light_master_cfg c = tail_cfg();
+
+	for (size_t i = 0u; i < ARRAY_SIZE(modes); i++) {
+		c.initial_mode = modes[i];
+		zassert_equal(radiant_light_master_init(&lm, &c), 0);
+		for (uint32_t k = 0u; k < 70u; k++) {
+			zassert_true(lm.pat.valid &&
+				     lm.pat.since == (uint16_t)(lm.tick - lm.phase_origin) &&
+				     lm.pat.cnt == lm.phase_cnt,
+				     "copy kept current (mode %u, tick %u)", modes[i], k);
+			for (size_t j = 0u; j < ARRAY_SIZE(uss); j++) {
+				uint8_t s1 = 0xAAu;
+				uint8_t s2 = 0x55u;
+
+				lm2 = lm;
+				lm2.pat.valid = false;
+				zassert_equal(radiant_light_master_level(&lm, uss[j], &s1),
+					      radiant_light_master_level(&lm2, uss[j], &s2),
+					      "mode %u tick %u us %u", modes[i], k, uss[j]);
+				zassert_equal(s1, s2);
+			}
+			if (k % 7u == 3u) {
+				radiant_light_master_group_correct(&lm, 777);
+			}
+			radiant_light_master_tick(&lm);
+		}
+	}
+}
+
+/* A free secondary slot (index 0) is never a reply's. */
+ZTEST(radiant_light_master, test_main_ignores_a_reply_under_index_0)
+{
+	uint8_t b[8] = {0x00, RADIANT_PROFILE_LIGHT_PAGE_STATE, 0, 0, 0, 0, 0, 0};
+
+	init_tail(&lm);
+	connect_main(&lm, 2u);
+	zassert_equal(radiant_light_master_rx_shared(&lm, b), -ENOTSUP);
+	for (uint8_t i = 0u; i < RADIANT_LIGHT_MAX_SECONDARIES; i++) {
+		zassert_false(lm.sec[i].heard);
 	}
 }
 

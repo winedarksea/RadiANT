@@ -199,8 +199,14 @@ static int16_t wrap16(int32_t v)
 	return (int16_t)(uint16_t)(uint32_t)v;
 }
 
+/* Offsets lie on the 2 s cycle: each is unwrapped around the first, so two
+ * either side of +-1 s are neighbours, not 2 s apart (a mean of ~0 would
+ * leave the light half a cycle out). The result is wrapped back. */
 static int32_t median(int32_t *v, uint8_t n)
 {
+	for (uint8_t i = 1u; i < n; i++) {
+		v[i] = v[0] + wrap16(v[i] - v[0]);
+	}
 	for (uint8_t i = 1u; i < n; i++) {
 		int32_t x = v[i];
 		uint8_t j = i;
@@ -212,7 +218,7 @@ static int32_t median(int32_t *v, uint8_t n)
 		v[j] = x;
 	}
 	if ((n & 1u) != 0u) {
-		return v[n / 2u];
+		return wrap16(v[n / 2u]);
 	}
 	{
 		int32_t mean = (v[n / 2u - 1u] + v[n / 2u]) / 2;
@@ -222,12 +228,12 @@ static int32_t median(int32_t *v, uint8_t n)
 		 * way, and a second large move trip the breaker. The one
 		 * farther out moves it once. */
 		if (mean > RADIANT_LIGHT_SYNC_SMALL) {
-			return v[n / 2u];
+			return wrap16(v[n / 2u]);
 		}
 		if (mean < -RADIANT_LIGHT_SYNC_SMALL) {
-			return v[n / 2u - 1u];
+			return wrap16(v[n / 2u - 1u]);
 		}
-		return mean;
+		return wrap16(mean);
 	}
 }
 
@@ -537,8 +543,9 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 			 * all of them alike and would walk every rate to the
 			 * limit; the leak holds that to ~20 ppm, and leaves ~1/5
 			 * of a real drift to the phase steps. */
-			int32_t r = s->rate - s->rate / 8 +
-				    (int32_t)(((int64_t)-med * 1000000) / (int64_t)dt) / 4;
+			/* 32-bit: |med| <= RADIANT_LIGHT_SYNC_SMALL here, so
+			 * -med * 1e6 fits, and dt (ms) is under 2^31. */
+			int32_t r = s->rate - s->rate / 8 + (-med * 1000000) / (int32_t)dt / 4;
 
 			s->rate = r > RADIANT_LIGHT_SYNC_RATE_MAX    ? RADIANT_LIGHT_SYNC_RATE_MAX
 				  : r < -RADIANT_LIGHT_SYNC_RATE_MAX ? -RADIANT_LIGHT_SYNC_RATE_MAX

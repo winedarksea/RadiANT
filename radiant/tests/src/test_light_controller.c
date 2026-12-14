@@ -45,6 +45,23 @@ static void init_ctl(uint32_t now)
 	zassert_equal(radiant_light_ctrl_set_light(&ctl, DEV, TT), 0);
 }
 
+/* The light's page 1 heard (sequence 0xFF: no command yet): a command
+ * needs it first (radiant_light_ctrl_settings(): -EAGAIN before). */
+static void hear_light(uint32_t now)
+{
+	struct radiant_profile_light_state st;
+	uint8_t b[8];
+
+	memset(&st, 0, sizeof(st));
+	st.light_type = RADIANT_PROFILE_LIGHT_TYPE_TAILLIGHT;
+	st.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
+	st.seq = RADIANT_PROFILE_LIGHT_SEQ_UNINIT;
+	st.intensity = 0xFFu;
+	st.beam_focus = 0xFFu;
+	zassert_equal(radiant_profile_light_encode_state(&st, b), 0);
+	radiant_light_ctrl_rx(&ctl, b, now);
+}
+
 static void init_light_sync(bool group_sync)
 {
 	struct radiant_light_master_cfg c;
@@ -171,6 +188,7 @@ ZTEST(radiant_light_ctrl, test_settings_without_connect)
 
 	init_light();
 	init_ctl(now);
+	hear_light(now);
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_true(run_until_done(&now, 16) > 0);
 	zassert_equal(last_result, RADIANT_LIGHT_CTRL_OK);
@@ -224,6 +242,7 @@ ZTEST(radiant_light_ctrl, test_group_sync_without_connect)
 
 	init_light_sync(true);
 	init_ctl(now);
+	hear_light(now);
 	zassert_equal(radiant_light_ctrl_group_sync(&ctl, false), 0);
 	zassert_equal(ctl.body[1], 0u);
 	zassert_true(run_until_done(&now, 16) > 0);
@@ -273,6 +292,7 @@ ZTEST(radiant_light_ctrl, test_failed_transfer_is_resent_unchanged)
 	uint8_t b[8];
 
 	init_ctl(0u);
+	hear_light(0u);
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(radiant_light_ctrl_next(&ctl, 0u, a), 1);
 	zassert_equal(radiant_light_ctrl_next(&ctl, 10u, b), 0, "one transfer at a time");
@@ -292,6 +312,7 @@ ZTEST(radiant_light_ctrl, test_unconfirmed_command_fails_after_its_tries)
 	unsigned int sends = 0u;
 
 	init_ctl(t);
+	hear_light(t);
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	for (; t < 20u * RADIANT_LIGHT_CTRL_CONFIRM_MS; t += 100u) {
 		if (radiant_light_ctrl_next(&ctl, t, b) == 1) {
@@ -314,6 +335,7 @@ ZTEST(radiant_light_ctrl, test_confirm_boundary_across_clock_wrap)
 	uint32_t t0 = 0xFFFFFF00u;
 
 	init_ctl(t0);
+	hear_light(t0);
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(radiant_light_ctrl_next(&ctl, t0, b), 1);
 	radiant_light_ctrl_tx_result(&ctl, true, t0 + 5u);
@@ -329,6 +351,7 @@ ZTEST(radiant_light_ctrl, test_lost_tx_event)
 	uint8_t b[8];
 
 	init_ctl(0u);
+	hear_light(0u);
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(radiant_light_ctrl_next(&ctl, 0u, b), 1);
 	zassert_equal(radiant_light_ctrl_next(&ctl, RADIANT_LIGHT_CTRL_CONFIRM_MS - 1u, b), 0);
@@ -428,13 +451,42 @@ ZTEST(radiant_light_ctrl, test_sequence_numbers)
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(ctl.seq, 1u, "0 is what the light shows");
 	radiant_light_ctrl_lost(&ctl);
+	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), -EAGAIN,
+		      "lost: no page 1 to step past until it is heard again");
 
+	st.seq = 1u;
+	zassert_equal(radiant_profile_light_encode_state(&st, page1), 0);
+	radiant_light_ctrl_rx(&ctl, page1, 0u);
 	ctl.next_seq = 254u;
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(ctl.seq, 254u);
 	radiant_light_ctrl_lost(&ctl);
+	st.seq = 254u;
+	zassert_equal(radiant_profile_light_encode_state(&st, page1), 0);
+	radiant_light_ctrl_rx(&ctl, page1, 0u);
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(ctl.seq, 0u, "255 is invalid");
+}
+
+static void page1(uint8_t index, uint8_t seq, uint8_t *b);
+
+/* Before the light's page 1 a command could take the number an old echo
+ * still shows and be confirmed without arriving: refused (-EAGAIN), as a
+ * Connect is, and nothing is used up. */
+ZTEST(radiant_light_ctrl, test_command_waits_for_page1)
+{
+	struct radiant_profile_light_settings s = mode_cmd(6u);
+	uint8_t b[8];
+
+	init_ctl(0u);
+	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), -EAGAIN);
+	zassert_equal(radiant_light_ctrl_group_sync(&ctl, false), -EAGAIN);
+	zassert_false(radiant_light_ctrl_busy(&ctl));
+	zassert_equal(radiant_light_ctrl_next(&ctl, 0u, b), 0, "nothing sent");
+	page1(0u, 0u, b);
+	radiant_light_ctrl_rx(&ctl, b, 0u);
+	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
+	zassert_equal(ctl.seq, 1u, "steps past the 0 the light shows");
 }
 
 static void page1(uint8_t index, uint8_t seq, uint8_t *b)
@@ -509,6 +561,7 @@ ZTEST(radiant_light_ctrl, test_lost_light_and_arguments)
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), -EINVAL, "L3 is Phase 4b");
 
 	init_ctl(0u);
+	hear_light(0u);
 	s.light_index = 1u;
 	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
 	zassert_equal(radiant_light_ctrl_next(&ctl, 0u, b), 1);
