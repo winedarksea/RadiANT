@@ -31,10 +31,10 @@ Phase 1 the page tables in [device-profiles.md](device-profiles.md) sections
 scope follows this guideline in full. Where it departs from it, its
 specification says where and why.
 
-**Status (2026-12-14).** Part 1 (sections 1-5) is a draft for owner review
-(phase 0A of the actuator work). The security model in section 4 is a default. It
-becomes binding for `0x73`/`0x74` through the actuator specification, after
-owner review in Phases 0A and 0C. Part 2 (complete characteristic patterns
+**Status (2026-12-14).** Part 1 (sections 1-5) is phase 0A of the actuator
+work. The security model in section 4 is a default. It is binding for
+`0x73`/`0x74` through the actuator specification, whose section 10.4 records
+the owner's rulings of 2026-12-14. Part 2 (complete characteristic patterns
 and the design-check appendix) follows in Phase 1.
 
 ---
@@ -132,7 +132,7 @@ notifiable without encryption. Control Point and RACP writes, and the CCCDs of
 Control Point and RACP, need an encrypted link (section 4.1). A profile may
 ask for more, never for less.
 
-## 4. Security model (default, pending owner review)
+## 4. Security model (default)
 
 Each radio uses the mechanism its own ecosystem expects, and **one controller
 table** governs both. Telemetry stays readable by anyone, on both radios.

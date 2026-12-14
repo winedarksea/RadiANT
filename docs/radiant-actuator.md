@@ -1,7 +1,7 @@
 # Bicycle components: Dropper Seatpost V2 (`0x73`) and Suspension V2 (`0x74`)
 
-**Status (2026-12-14): draft for owner review, actuator work, Phases 0A and
-0C.** Nothing here is built. Part 1 (sections 1-5) states the requirements,
+**Status (2026-12-14): Phases 0A and 0C of the actuator work, with the
+owner's rulings folded in (section 10.4).** Nothing here is built. Part 1 (sections 1-5) states the requirements,
 the terms and the mandatory core. Part 2 (sections 6-10, Phase 0C) states
 procedures, the command lifecycle, authority, failure behaviour and the
 security of both radios. Byte layouts, GATT tables, opcodes and vectors
@@ -67,7 +67,7 @@ What follows from this:
 | Controller slot | One row of the component's controller table: {transport, identity, role}. Section 4.3 of the guideline |
 | Role | What a slot may do: rider remote, bike coordinator, head unit, configuration app, service tool, observer. Section 8 |
 | Authority | Which controller's intent the component follows at this moment. Section 8 |
-| Session id | A random 32-bit value the component draws at every boot. It separates procedures of one boot from the next |
+| Session id | A random 32-bit value the component draws when it starts with no retained state: after power loss, a battery swap or a fault reset. It is kept through low-power sleep. It separates procedures of one session from the next |
 | Procedure | One command and everything that happens to it, identified by (slot, session id, procedure counter). Section 6 |
 | Result | The current state of a procedure: accepted, executing, completed, ... Section 7 |
 | Latency class | A, B, C or D: the P95 from the controller's input to the actuator. Declared by the component |
@@ -128,9 +128,16 @@ Bit numbers are provisional until Phase 1.
 
 ## 5. One service family
 
-**Recommendation for the owner: one *Bicycle Component Service*, one
-instance per component.** The alternative was two services, a Seatpost
-Service and a Suspension Service.
+**One *Equipment Component Service*, one instance per component** (owner
+rulings 2026-12-14). The alternative was two services, a Seatpost Service
+and a Suspension Service.
+
+The name does not say "bicycle" on purpose. The same model may serve other
+sports and motor sports, so the service and its shared characteristics
+(`Equipment Component Feature`, `Control Point`, `Status`) are neutral, and
+each kind keeps its own specific name. The roles of section 8 keep their
+cycling names (rider remote, head unit): a role is a code, and a driver's
+remote takes the same code as a rider's.
 
 - **What is shared is most of it.** Feature, Control Point, Status, RACP and
   Event are the same for every component kind. Only the Data characteristic
@@ -178,15 +185,30 @@ Service and a Suspension Service.
 A **procedure** is one command and everything that happens to it. It is
 identified by **(controller slot, session id, procedure counter)**.
 
-- **Session id.** The component draws a random 32-bit value at every boot and
-  shows it in its discovery data (page 48, the Feature characteristic). A
-  command names the session id it was sent for. A command for any other
-  session is answered *rejected: stale session*, and the controller reads the
-  new id and resends. So a component restart can never re-execute a command
-  from before the restart, and the component keeps no per-controller counter
-  in flash. A random id rather than a boot counter: a boot counter on the air
+- **Session id.** The component draws a random 32-bit value and shows it in
+  its discovery data (page 48, the Feature characteristic). A command names
+  the session id it was sent for. A command for any other session is
+  answered *rejected: stale session*, and the controller reads the new id
+  and resends. So a component restart can never re-execute a command from
+  before the restart, and the component keeps no per-controller counter in
+  flash. A random id rather than a boot counter: a boot counter on the air
   is a fingerprint (the reason [ADR 0008](decisions.md#adr-0008) gives for not
   broadcasting the epoch).
+- **A session outlives sleep** (owner ruling 2026-12-14). A café stop must
+  not look like a new session. The component keeps the session id through
+  low-power sleep, in retained RAM, **together with** the last counter it
+  accepted from each slot. It draws a new id only when that retained state
+  is gone: after power loss, a battery swap or a fault reset. The two are
+  kept or lost as one block, with a check value. If the block does not
+  verify on wake, the component draws a new session id, so a lost counter
+  can never reopen a session to replays. A component that cannot retain RAM
+  in sleep draws a new id at every wake.
+- **A waking remote learns the session id before its first press.** The
+  session id is in the discovery data, which a component sends at least
+  every 64th message and at once after waking. A remote keeps the last id
+  it saw and uses it for its first command. If the id has changed, the
+  answer *rejected: stale session* carries the new one, and the resend costs
+  one more exchange. Phase 0B measures that cold-start case.
 - **Procedure counter, RadiANT.** The controller numbers its commands with
   a 32-bit counter, per slot and session id. It is also the authentication
   counter (section 10.1). The component accepts a counter only above the last
@@ -246,7 +268,7 @@ guideline's result codes:
 | Rejected: stale session, Blocked, Expired | `0x04` Operation Failed, then a profile code with the reason |
 | Rejected: not permitted by role or authority | `0x05` Control Not Permitted |
 
-Every later state is a `Bicycle Component Status` notification carrying the
+Every later state is an `Equipment Component Status` notification carrying the
 procedure id, the state and the reason (the FTMS Fitness Machine Status
 pattern).
 
@@ -351,7 +373,7 @@ if position sensing is present, and is *not supported* otherwise.
 
 This section makes the guideline's default security model
 ([radiant-dual-radio.md](radiant-dual-radio.md) section 4) **binding for
-`0x73` and `0x74`**, once the owner has reviewed it. Telemetry (state pages,
+`0x73` and `0x74`** (owner rulings of 2026-12-14, section 10.4). Telemetry (state pages,
 Data, Status, Event, Feature) stays readable by anyone on both radios. Every
 command of the classes Motion, Mode, Configuration, Service and Controllers is
 authenticated. Query commands are authenticated when they reveal the
@@ -385,8 +407,9 @@ component to its own rider.
   well-formedness, and the role is the manufacturer's declared default.
 - *Session key* `K_sess = radiant_sec_kdf(K_slot, "act", session_id,
   devnum)`, using the existing KDF with a new 3-character label. A new
-  component boot changes the session id and therefore every key, so no
-  counter needs to persist.
+  session id changes every key, so no counter needs to persist in flash.
+  Within a session the last accepted counters live in retained RAM beside
+  the session id (section 6).
 
 **Tag.** `tag = trunc64(CMAC(K_sess, B0 || body))`, where `B0` is one
 16-byte block:
@@ -455,18 +478,29 @@ because the session key changed.
 - **Bond to slot.** When a pairing completes bonded, the component creates a
   controller slot keyed by the peer's identity address (with the IRK, so a
   phone's rotating address maps to the same slot). Its role is
-  - *configuration app* if the controller table was empty (the first
-    controller owns the component),
+  - *configuration app* if no windowed slot exists yet: the first controller
+    paired **in a window** owns the component (owner ruling 2026-12-14). An
+    open-pairing slot never counts as the first owner,
   - otherwise the role the window was opened for (a long press opens a
     rider-remote window, for example; Phase 1 fixes the button grammar), or
   - the declared default role under open pairing.
 
-  **Open pairing is fenced.** An open-pairing slot can never hold the
-  configuration app, service tool or controllers roles, and never becomes the
-  first owner. A component with open pairing ships with 2 slots reserved for
-  windowed pairing. Open-pairing slots are evicted among themselves, least
-  recently used, when they fill the rest of the table. They protect nothing
-  worth keeping, and a stranger filling them must not lock the rider out.
+  **Open pairing: the manufacturer declares the role** (owner ruling
+  2026-12-14). The specification does not fence the open-pairing role to
+  motion and mode. The Feature characteristic and page 48 show the pairing
+  policy and the declared role, so a head unit can tell the rider what any
+  nearby controller may do. Two floors hold whatever the manufacturer
+  declares:
+  - A component with open pairing always keeps **2 slots reserved for
+    windowed pairing**.
+  - Open-pairing slots are evicted among themselves, least recently used,
+    when they fill the rest of the table. They protect nothing worth
+    keeping, and a stranger filling them must not lock the rider out.
+
+  The same rule holds for every component kind (owner ruling 2026-12-14;
+  [radiant-future-components.md](radiant-future-components.md) section
+  2.10). A maker choosing its policy should know that every comparable
+  product ships with windowed pairing only (that document, section 11).
 - **No silent eviction of a windowed slot.** `radiant_ble_pairing` evicts the least recently used
   bond to keep a spare key slot. For an actuator that would silently revoke a
   rider's remote because a phone paired. So the component refuses a new
@@ -505,17 +539,19 @@ not a change to them. The component keeps state per *controller*, never per
 listener. Its broadcast stays one-to-many: an observer needs no slot, and
 `X_AUTH`/`X_CONF` on the state pages, if enabled, keep the group key.
 
-### 10.4 Questions for the owner
+### 10.4 Owner rulings (2026-12-14)
 
-1. **One Bicycle Component Service** (section 5), against two services.
-2. **The first controller owns the component** (gets the configuration app
-   role), rather than a role chosen at the component.
-3. **Refuse instead of evict** when the controller table is full (10.2).
-4. **No lockout**, with a 200/s verification cap (10.1).
-5. **Responses tagged** towards their controller on RadiANT (10.1).
-6. **`0x08` as the actuator domain byte** and `"act"` as the KDF label.
-7. **Random session id** rather than the boot counter (section 6).
-8. **Open pairing fenced** to motion and mode roles, with 2 reserved windowed
-   slots (10.2).
-9. **The actuator command protocol** as the section 8 "different protocol"
-   (10.3), with per-controller state on the component.
+The nine questions of the first draft, as the owner answered them. The text
+above already says each.
+
+| # | Question | Ruling |
+|---|---|---|
+| 1 | One service, or two (section 5) | **One service**, with a kind field, named *Equipment Component Service*. Future kinds kept in view: brakes, controlled shifting, active aero |
+| 2 | Who owns a new component | The **first controller paired in a window** gets the configuration app role (10.2) |
+| 3 | Controller table full | **Refuse** with *Controllers full* and an event. A windowed slot is never evicted (10.2) |
+| 4 | Bad tags | **No lockout.** Dropped and counted, under a 200/s verification cap (10.1) |
+| 5 | Responses on RadiANT | Page 33 to one controller is **tagged**, component to controller (10.1) |
+| 6 | Constants | Domain byte `0x08`, KDF label `"act"` (10.1) |
+| 7 | Session id | Random 32-bit, **kept through low-power sleep** in retained RAM; new only after power loss, a battery swap or a fault reset (section 6) |
+| 8 | Open pairing | **The manufacturer declares the open-pairing role.** Not fenced to motion and mode. Floors: 2 slots always reserved for windowed pairing, and open slots evict among themselves (10.2) |
+| 9 | Command protocol | Accepted as the separate per-controller protocol of radiant-security.md section 8. Telemetry keeps zero per-listener state (10.3) |
