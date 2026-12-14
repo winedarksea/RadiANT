@@ -164,6 +164,31 @@ static bool worth_switching(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t
 	return a < b;
 }
 
+/* Left `domain` within the last 10 min. */
+static bool left_recently(const struct radiant_light_sync *s, uint16_t domain)
+{
+	for (uint8_t i = 0u; i < RADIANT_LIGHT_SYNC_LEFT; i++) {
+		if (s->left[i] == domain && within(s->now_ms, s->left_ms[i], RADIANT_LIGHT_SYNC_MEMORY_MS)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* worth_switching() is not transitive: B -> A by ID, A -> C by age, C -> B
+ * by ID is a cycle. So a domain left within 10 min is taken back only when
+ * it is at least twice as old as this light's: every switch then either
+ * goes to a domain not left recently or climbs an octave, and none cycles. */
+static bool may_switch(const struct radiant_light_sync *s, uint8_t code_a, uint16_t a,
+		       uint8_t code_b)
+{
+	if (!worth_switching(code_a, a, code_b, s->domain)) {
+		return false;
+	}
+	return !left_recently(s, a) || (code_b == 0u && code_a != 0u) ||
+	       code_a >= code_b + RADIANT_LIGHT_SYNC_AGE_OCTAVE;
+}
+
 static int16_t wrap16(int32_t v)
 {
 	return (int16_t)(uint16_t)(uint32_t)v;
@@ -407,7 +432,7 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 		for (uint8_t k = 0u; k < n_c; k++) {
 			uint8_t j;
 
-			if (!worth_switching(c[k].code, c[k].domain, code, s->domain) ||
+			if (!may_switch(s, c[k].code, c[k].domain, code) ||
 			    !domain_median(s, c[k].domain, &c[k].med, &n)) {
 				continue;
 			}

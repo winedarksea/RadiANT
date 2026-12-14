@@ -32,7 +32,8 @@
  * consistent phase (within 5 ms), established (a minute old) over new,
  * else only a domain at least twice as old (8 codes higher) or, within a
  * factor of 2, one with a lower ID, so two of about one age never swap back
- * and forth; it keeps the best few of a
+ * and forth (a domain left in the last 10 min only if it is twice as old,
+ * so three never cycle); it keeps the best few of a
  * window, so one that jumps never blocks a steady one. Inside a domain each
  * light moves by half the median offset to the members it heard, while that
  * is under 20 ms, and feeds a quarter of what is left into a rate (leaking

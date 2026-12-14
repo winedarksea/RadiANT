@@ -2408,7 +2408,9 @@ by the radio's RX timestamp.
   that domain in two windows in a row with offsets within 5 ms. Each light
   sees a domain's code roll over at its own moment, so two domains of about
   one age must not be ranked by age: by the ID they never swap back and
-  forth. A light in a hold neither sends `0xF9` nor uses a window that was
+  forth. A domain the light left in the last 10 min it takes back only if
+  it is an octave older than its own, so three domains never cycle. A
+  light in a hold neither sends `0xF9` nor uses a window that was
   open during the hold. It keeps the best few candidates of each
   window, so a spoofer minting a new domain each frame never blocks a
   steady one. The joiner moves; the group does not.

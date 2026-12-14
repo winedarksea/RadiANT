@@ -678,6 +678,42 @@ ZTEST(radiant_light_sync, test_ages_within_an_octave_do_not_swap)
 	zassert_equal(s.domain, 300u);
 }
 
+/* Three domains whose ages span two octaves, IDs the other way round:
+ * B -> A by ID, A -> C by age, and C -> B by ID would close a cycle. A
+ * domain left within 10 min comes back only if an octave older. */
+ZTEST(radiant_light_sync, test_three_domains_do_not_cycle)
+{
+	static const struct {
+		uint16_t dev, domain;
+		uint8_t code;
+	} seq[] = {{220u, 20u, 27u}, {210u, 10u, 20u}, {230u, 30u, 34u}, {220u, 20u, 27u}};
+
+	setup();
+	for (uint8_t i = 0u; i < ARRAY_SIZE(seq); i++) {
+		for (int w = 0; w < 2; w++) {
+			open_window(LEAD);
+			hear(seq[i].dev, seq[i].domain, seq[i].code, false, 0);
+			close_window(LEAD, 0u, false);
+		}
+	}
+	zassert_equal(s.domain, 30u, "no return to B");
+	zassert_equal(s.stats.switches, 3u);
+	zassert_equal(s.stats.flip_backs, 0u);
+	/* Back to A only once it is an octave older than C. */
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(210u, 10u, 41u, false, 0);
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 30u, "7 codes older: not yet");
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(210u, 10u, 42u, false, 0);
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 10u);
+}
+
 /* A window that opened mid-hold is spoilt even if the hold ends before it
  * closes: its offsets were heard against a moving phase. */
 ZTEST(radiant_light_sync, test_busy_during_a_window_spoils_it)
