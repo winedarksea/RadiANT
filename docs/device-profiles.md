@@ -2348,6 +2348,7 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 | Network clock | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message; a forwarded command delays it by a message, never drops it). Bytes 5-6 carry the **network count**: the main's message count, modulo 65 536, of the message that carries the marker. Every RadiANT secondary takes its pattern phase from it, whatever mode either light runs. Byte 4 bits 0-5 carry the main's mode, for sniffers only; bit 7 is "group sync off" (a rider's `0xFA` said off: the secondaries stop too). Byte 7 is the main's sub-message offset in 1/256 of a message, non-zero once group sync has moved its phase by part of a message. | The spec shares a clock but no phase origin. Lights in the same mode flash at the same instant, one strong flash instead of scattered blinks, even when a controller sets their modes one light at a time (an Edge does). Lights in different modes still flash on shared edges: every standard and Beacon period divides 2 s. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
 
 | Group sync across riders | Page `0xF9` in each light's own `0x23` rotation, every 8th message: `[F9][52][01][pos lo][pos hi][domain lo][domain hi][age, bit 7 relay]`. `pos` is the light's place in the 2 s cycle at the frame's transmission, in 1/32768 s. A background scan hears the other riders' lights. Page `0xFA` (`[FA][index][52][01][seq][bit 0 on][FF][FF]`, bytes 0 and 1 swapped on `0x24`) turns it off or on for a rider; page 1 echoes `seq`. Details below. | Riders in a group blink together, whoever made the lights, without a leader and without a controller. Sync is strictly below lighting: it never darkens a light for longer than its mode does. |
+| Brake light and overrides | Page 34's Brake Override (byte 5 bits 2-3: 1 force, 2 cancel) lights a light that advertises Synchronous Brake Light (page 2 byte 6 bit 7) at HIGH until a cancel, or 5 s after the last force (`brake_timeout_ms`); page 1 reports intensity `0xFD` meanwhile. Auto Intensity (bits 0-1: 1 off, 2 on; 0 and 3 no change) is reported as `0xFE` and handed to the maker's `apply()`; a chosen percentage ends it. A light in mode 0 stays dark. A maker adds its own sources (an IMU brake, a find-my-light flash) through `radiant_light_master_override()`. | 7.18.7 has a heading and no text, so the spec gives a force no length: the cap means a lost cancel (index-0 commands are broadcast, unacknowledged) cannot leave a brake light on. An override is a layer on the output, never a mode: it moves neither the phase, the mode page 1 reports, the turn-signal timer nor sync, so the pattern runs on beneath it and is still in step when it ends. |
 
 Modes 62 and 63 are plain custom modes to any controller, and page 5
 describes them exactly, so an Edge can list and select them. The maker's own
@@ -2388,6 +2389,25 @@ output level `us` after the last tick. The app has no on-air transmit timestamp 
 none), so the clock is the message count. This is the jitter of the event
 thread, not of the radio. Steady modes give their level, and random modes
 give high and leave the pattern to the app.
+
+**Brake light and overrides.** `radiant_light_master_output(us)` is what
+the LED shows: the brighter of the pattern (`radiant_light_master_level()`)
+and every active override, and the pattern alone in mode 0. Sources:
+`RADIANT_LIGHT_OVR_BRAKE` (page 34, the master's own),
+`RADIANT_LIGHT_OVR_BRAKE_LOCAL` (the light's own sensor, set by the maker)
+and from `RADIANT_LIGHT_OVR_MAKER` up, a maker's (4 in all by default,
+`RADIANT_LIGHT_OVERRIDES`, at most 8). Each has a level and a time in whole
+messages, or `RADIANT_LIGHT_OVR_UNTIL_CLEARED`, and ends at the tick its
+time runs out. Either brake source makes page 1 say `0xFD`, with page 1
+repeated at each change so a controller sees it. Holds and group sync read
+the pattern, never the output, so a brake cannot spend the hold budget or
+hide a dark segment from the safety checks. A locally sensed brake lights
+only that light for now: carrying it to the other lights of a network (a
+headlight's IMU braking the taillight) is not built. The owner's 2026-11-25
+Edge captures hold no brake command (every page 34 has byte 5 `0x10`), so
+what the Edge's "auto deceleration" option sends is still to be captured:
+`tools/ant_light_control.py` has `brake:force|cancel` and `auto:on|off`
+steps to compare against it.
 
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC`,
 `radiant_light_sync.h`). Each light that runs it sends `0xF9` with its

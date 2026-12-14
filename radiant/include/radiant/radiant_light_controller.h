@@ -160,7 +160,8 @@ int radiant_light_ctrl_connect_secondary(struct radiant_light_ctrl *c, uint8_t s
  * index, or, on a main light, a secondary's index 2-63, confirmed by its
  * relayed page 1. Index 1 is refused on a secondary. The controller fills
  * controller_id and the sequence number, which a refused command does not
- * use up. */
+ * use up. -EAGAIN until the light's page 1 has been heard: its echo is what
+ * the new sequence number must differ from. */
 int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 				const struct radiant_profile_light_settings *s);
 int radiant_light_ctrl_disconnect(struct radiant_light_ctrl *c);
@@ -168,7 +169,8 @@ int radiant_light_ctrl_disconnect(struct radiant_light_ctrl *c);
  * own index once connected (1 on a main light: its whole network leaves or
  * rejoins as one, the main light's marker carries it to the secondaries),
  * else index 0, which any light takes. Sequence numbers, retries and the
- * page 1 echo as for Light Settings. -EINVAL for NULL, -EBUSY. */
+ * page 1 echo as for Light Settings. -EINVAL for NULL, -EBUSY, -EAGAIN
+ * before page 1. */
 int radiant_light_ctrl_group_sync(struct radiant_light_ctrl *c, bool on);
 
 bool radiant_light_ctrl_busy(const struct radiant_light_ctrl *c);

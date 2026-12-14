@@ -156,6 +156,7 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 					   RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE;
 	uint8_t body[8];
 	bool acked = false;
+	bool have;
 	k_spinlock_key_t key;
 
 	if (radiant_ant_channel_assign(SHARED_CH, type, ANT_NETWORK, 0u) != 0 ||
@@ -179,11 +180,15 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	 * master's first message, a slave's reply buffer, which also sets its
 	 * shared address. */
 	key = k_spin_lock(&lock);
-	(void)radiant_light_master_next_shared(&lm, body, &acked);
+	/* -EAGAIN if the role changed since the work read it: nothing to
+	 * load (the next work run closes the channel again). */
+	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
 	take_action();
 	open_kind = kind;
 	k_spin_unlock(&lock, key);
-	(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+	if (have) {
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+	}
 	kick();
 	LOG_INF("shared %s open: #%u tt 0x%02x",
 		kind == SH_MASTER ? "master" : "slave", a->device_number, a->trans_type);
@@ -204,8 +209,12 @@ static void shared_work_fn(struct k_work *w)
 	a = want_args;
 	k_spin_unlock(&lock, key);
 
+	/* A close under way is finished even if the light now wants the
+	 * same channel again (a Disconnect, then a Connect to the same main
+	 * within the close): the channel is closed by then, and only the
+	 * open below brings it back. */
 	if (cur_kind != SH_NONE &&
-	    (kind != cur_kind || a.device_number != cur_args.device_number ||
+	    (closing || kind != cur_kind || a.device_number != cur_args.device_number ||
 	     a.trans_type != cur_args.trans_type)) {
 		if (!closing) {
 			bool lost;
@@ -544,8 +553,8 @@ static void led_thread_fn(void *a, void *b, void *c)
 #endif
 	for (;;) {
 		k_spinlock_key_t key = k_spin_lock(&lock);
-		uint8_t level = radiant_light_master_level(&lm, light_clock_since(&clk, now_us()),
-							   NULL);
+		/* The pattern, with any override (a brake) drawn over it. */
+		uint8_t level = radiant_light_master_output(&lm, light_clock_since(&clk, now_us()));
 
 		k_spin_unlock(&lock, key);
 #if defined(HAVE_LED_ON)
@@ -559,8 +568,10 @@ static void led_thread_fn(void *a, void *b, void *c)
 	}
 }
 
+/* Started by main() once the master is made: it would otherwise sample a
+ * half-made one. */
 K_THREAD_DEFINE(led_thread, 1024, led_thread_fn, NULL, NULL, NULL, K_PRIO_COOP(2), 0,
-		0);
+		SYS_FOREVER_MS);
 
 /* ── Shell ────────────────────────────────────────────────────────────── */
 
@@ -648,6 +659,37 @@ static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "refused: %d", rc);
 	}
 	return rc;
+}
+
+/* `light brake [on|off]`: the light's own brake source, as an IMU would
+ * drive it (on: until off, or the brake timeout). No argument: what shows. */
+static int cmd_brake(const struct shell *sh, size_t argc, char **argv)
+{
+	k_spinlock_key_t key;
+	uint8_t mask;
+	int rc = 0;
+
+	key = k_spin_lock(&lock);
+	if (argc > 1 && strcmp(argv[1], "on") == 0) {
+		rc = radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+						   RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+						   CONFIG_BIKE_LIGHT_BRAKE_TIMEOUT_MS);
+	} else if (argc > 1 && strcmp(argv[1], "off") == 0) {
+		rc = radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+						   RADIANT_PROFILE_LIGHT_LEVEL_OFF, 0u);
+	} else if (argc > 1) {
+		rc = -EINVAL;
+	}
+	mask = radiant_light_master_overrides(&lm);
+	k_spin_unlock(&lock, key);
+	if (rc != 0) {
+		shell_error(sh, "brake [on|off]");
+		return rc;
+	}
+	shell_print(sh, "brake: page 34 %s, local %s (overrides 0x%02x)",
+		    (mask & BIT(RADIANT_LIGHT_OVR_BRAKE)) != 0u ? "on" : "off",
+		    (mask & BIT(RADIANT_LIGHT_OVR_BRAKE_LOCAL)) != 0u ? "on" : "off", mask);
+	return 0;
 }
 
 static const char *sync_role_name(enum radiant_light_sync_role r)
@@ -750,6 +792,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 	SHELL_CMD_ARG(sync, NULL, "[on|off]: group sync state, or set it as 0xFA would",
 		      cmd_sync, 1, 1),
 	SHELL_CMD_ARG(mode, NULL, "<0-63>: set the mode as a controller would", cmd_mode, 2, 0),
+	SHELL_CMD_ARG(brake, NULL, "[on|off]: the light's own brake (as an IMU), or what shows",
+		      cmd_brake, 1, 1),
 	SHELL_CMD_ARG(counts, NULL, "[reset]: 0x23/0x24 events since the last reset", cmd_counts,
 		      1, 1),
 #if defined(CONFIG_BIKE_LIGHT_UF2_REBOOT)
@@ -793,6 +837,9 @@ int main(void)
 	cfg.device_number = CONFIG_BIKE_LIGHT_DEVICE_NUMBER;
 	cfg.trans_type = CONFIG_BIKE_LIGHT_TRANS_TYPE;
 	cfg.group_sync = IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC);
+	cfg.sync_brake = IS_ENABLED(CONFIG_BIKE_LIGHT_SYNC_BRAKE);
+	cfg.auto_intensity = IS_ENABLED(CONFIG_BIKE_LIGHT_AUTO_INTENSITY);
+	cfg.brake_timeout_ms = CONFIG_BIKE_LIGHT_BRAKE_TIMEOUT_MS;
 	cfg.apply = apply;
 	(void)atomic_set(&closed_seen, 0);
 	err = radiant_light_master_init(&lm, &cfg);
@@ -800,6 +847,7 @@ int main(void)
 		LOG_ERR("radiant_light_master_init: %d", err);
 		return 0;
 	}
+	k_thread_start(led_thread);
 	LOG_INF("RadiANT bike light: ANT+ 0x23 #%u tt 0x%02x, manufacturer %u",
 		CONFIG_BIKE_LIGHT_DEVICE_NUMBER, CONFIG_BIKE_LIGHT_TRANS_TYPE,
 		CONFIG_BIKE_LIGHT_MANUFACTURER_ID);

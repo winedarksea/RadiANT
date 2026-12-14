@@ -33,7 +33,18 @@ secondaries and network count; `light mode <0-63>` sets the mode as a Light
 Settings for every light would, to check the LED without a controller (it
 counts as a controller message). `light sync` prints the group sync role, domain
 and age, the cycle position, whether the scan is open, and any hold under
-way; `light sync off|on` acts as a controller's page `0xFA` would.
+way; `light sync off|on` acts as a controller's page `0xFA` would. `light brake on|off`
+drives the light's own brake source, as an IMU would (`light brake` alone
+shows the page 34 and local brake state).
+
+**Brake and auto intensity.** `CONFIG_BIKE_LIGHT_SYNC_BRAKE` (default on for
+a taillight) advertises Synchronous Brake Light and takes page 34's Brake
+Override: full level until a cancel or `CONFIG_BIKE_LIGHT_BRAKE_TIMEOUT_MS`
+(5 s) after the last force. `CONFIG_BIKE_LIGHT_AUTO_INTENSITY` (default off)
+advertises Auto Intensity; this board has no sensor, so it only reports
+`0xFE`, for a bench check of what a controller sends. The LED thread shows
+`radiant_light_master_output()`, the pattern with any override drawn over
+it.
 
 **Clock.** A main light ticks its pattern clock on each transmission of the
 shared channel (the `0x23` channel while it has none), once per whole

@@ -52,6 +52,33 @@ config BIKE_LIGHT_INITIAL_MODE
 	  radiant_light_master_init() would refuse it and the light would
 	  never open its channel.
 
+config BIKE_LIGHT_SYNC_BRAKE
+	bool "Synchronous brake light (page 34 Brake Override)"
+	default y if BIKE_LIGHT_TYPE = 2
+	help
+	  Advertise Synchronous Brake Light on page 2 and light at full
+	  level when a controller sends page 34 "force brake event", until
+	  "cancel" or BIKE_LIGHT_BRAKE_TIMEOUT_MS after the last force.
+	  Default on for a taillight. `light brake` drives the light's own
+	  brake source (as an IMU would) from the shell.
+
+config BIKE_LIGHT_BRAKE_TIMEOUT_MS
+	int "Longest brake event without a cancel (ms)"
+	range 125 60000
+	default 5000
+	help
+	  Bike Lights Rev 2.0 (7.18.7) gives a forced brake event no length.
+	  It lasts until a cancel, or this long after the last force, so a
+	  lost cancel cannot leave the brake light on.
+
+config BIKE_LIGHT_AUTO_INTENSITY
+	bool "Advertise Auto Intensity (page 2) and take page 34's setting"
+	help
+	  Page 1 then reports 0xFE while auto is on, and the apply callback
+	  gets intensity 0xFE. This board has no light or motion sensor, so
+	  auto changes nothing it shows: for a bench check of what a
+	  controller sends.
+
 endmenu
 
 source "Kconfig.zephyr"

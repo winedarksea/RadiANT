@@ -27,6 +27,9 @@ static uint32_t us_cnt(uint64_t us)
 	return (uint32_t)((us * 512u + 7812u) / 15625u);
 }
 
+static void pat_rebase(struct radiant_light_master *m);
+static uint64_t base_us(const struct radiant_light_master *m);
+
 /* Move the phase by `c` counts (negative: back), whole messages into
  * phase_origin. The network count is tick - phase_origin. */
 static void shift_phase(struct radiant_light_master *m, int32_t c)
@@ -41,6 +44,7 @@ static void shift_phase(struct radiant_light_master *m, int32_t c)
 	}
 	m->phase_cnt = (uint16_t)r;
 	m->phase_origin -= (uint32_t)msgs;
+	pat_rebase(m);
 }
 
 static bool type_ok(uint8_t t)
@@ -175,10 +179,95 @@ static void event(struct radiant_light_master *m)
 	m->event_left = RADIANT_LIGHT_EVENT_REPEATS;
 }
 
+static bool auto_shown(const struct radiant_light_master *m)
+{
+	return m->cfg.auto_intensity && m->auto_on && m->mode != 0u;
+}
+
 static void output(struct radiant_light_master *m)
 {
 	if (m->cfg.apply != NULL) {
-		m->cfg.apply(m->cfg.ctx, m->mode, m->high_beam, m->intensity);
+		m->cfg.apply(m->cfg.ctx, m->mode, m->high_beam,
+			     auto_shown(m) ? RADIANT_PROFILE_LIGHT_INTENSITY_AUTO : m->intensity);
+	}
+}
+
+/* A brake source is on, and the light is: page 1 says 0xFD. */
+static bool brake_shown(const struct radiant_light_master *m)
+{
+	return m->mode != 0u && (m->ovr_left[RADIANT_LIGHT_OVR_BRAKE] != 0u ||
+				 m->ovr_left[RADIANT_LIGHT_OVR_BRAKE_LOCAL] != 0u);
+}
+
+/* Messages in `ms`, rounded up: 4084/32768 s each. */
+static uint16_t ms_msgs(uint16_t ms)
+{
+	uint32_t n = ((uint32_t)ms * 32768u + MSG_CNT * 1000u - 1u) / (MSG_CNT * 1000u);
+
+	return (uint16_t)(n > 0xFFFEu ? 0xFFFEu : n);
+}
+
+static void set_override(struct radiant_light_master *m, uint8_t src, uint8_t level,
+			 uint16_t ms)
+{
+	bool was = brake_shown(m);
+
+	if (level == RADIANT_PROFILE_LIGHT_LEVEL_OFF || ms == 0u) {
+		m->ovr_left[src] = 0u;
+		m->ovr_level[src] = RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+	} else {
+		m->ovr_left[src] = ms == RADIANT_LIGHT_OVR_UNTIL_CLEARED ? ms : ms_msgs(ms);
+		m->ovr_level[src] = level;
+	}
+	if (brake_shown(m) != was) {
+		event(m); /* page 1's intensity changed */
+	}
+}
+
+/* The current mode's pattern, made from its descriptor. */
+static void pat_fill(const struct radiant_light_master *m, struct radiant_light_pattern *p)
+{
+	struct radiant_profile_light_mode_desc d;
+	uint8_t n;
+
+	memset(p, 0, sizeof(*p));
+	p->mode = m->mode;
+	if (m->mode == 0u || radiant_light_master_mode_desc(m, m->mode, &d) != 0) {
+		p->steady = RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+	} else if (d.pattern == RADIANT_PROFILE_LIGHT_PATTERN_STEADY) {
+		p->steady = d.seg[0] != 0u ? d.seg[0] : RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
+	} else if (d.pattern != RADIANT_PROFILE_LIGHT_PATTERN_DEFINED) {
+		p->steady = RADIANT_PROFILE_LIGHT_LEVEL_HIGH; /* random: the app's */
+	} else {
+		n = radiant_profile_light_mode_segments(&d);
+		if (n == 0u || d.segment_10ms == 0u) {
+			p->steady = RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+		} else {
+			p->n = n;
+			p->seg_us = (uint32_t)d.segment_10ms * 10000u;
+			p->period_us = p->seg_us * n;
+			memcpy(p->seg, d.seg, sizeof(p->seg));
+		}
+	}
+}
+
+/* Make the LED sample's copy of the pattern (a mode change). */
+static void pat_load(struct radiant_light_master *m)
+{
+	pat_fill(m, &m->pat);
+	m->pat.valid = true;
+	pat_rebase(m);
+}
+
+/* The position at the last tick, for the copy (a tick or a phase move). */
+static void pat_rebase(struct radiant_light_master *m)
+{
+	struct radiant_light_pattern *p = &m->pat;
+
+	p->since = (uint16_t)(m->tick - m->phase_origin);
+	p->cnt = m->phase_cnt;
+	if (p->n != 0u) {
+		p->base_us = (uint32_t)(base_us(m) % p->period_us);
 	}
 }
 
@@ -222,6 +311,13 @@ static void set_mode(struct radiant_light_master *m, uint8_t mode)
 		m->corr_set = false;
 		m->drift = 0;
 	}
+	if (mode == 0u) {
+		/* Off stays dark: a brake under way does not come back with
+		 * the next lit mode. */
+		m->ovr_left[RADIANT_LIGHT_OVR_BRAKE] = 0u;
+		m->ovr_left[RADIANT_LIGHT_OVR_BRAKE_LOCAL] = 0u;
+	}
+	pat_load(m);
 }
 
 static void set_action(struct radiant_light_master *m, enum radiant_light_action a,
@@ -301,6 +397,10 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	m->intensity = default_intensity(cfg->initial_mode);
 	m->prev_intensity = m->intensity;
 	m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
+	if (m->cfg.brake_timeout_ms == 0u) {
+		m->cfg.brake_timeout_ms = RADIANT_LIGHT_BRAKE_TIMEOUT_MS;
+	}
+	pat_load(m);
 	return 0;
 }
 
@@ -317,8 +417,11 @@ static void page1(const struct radiant_light_master *m, uint8_t *body)
 	s.beam_focus = RADIANT_PROFILE_LIGHT_FOCUS_NONE;
 	s.high_beam = m->high_beam;
 	s.mode = m->mode;
-	s.intensity = m->cfg.intensity_capable ? m->intensity
-					       : RADIANT_PROFILE_LIGHT_INTENSITY_INVALID;
+	/* 7.4.9: brake, then auto, override the percentage. */
+	s.intensity = brake_shown(m)                ? RADIANT_PROFILE_LIGHT_INTENSITY_BRAKE
+		      : auto_shown(m)               ? RADIANT_PROFILE_LIGHT_INTENSITY_AUTO
+		      : m->cfg.intensity_capable    ? m->intensity
+						    : RADIANT_PROFILE_LIGHT_INTENSITY_INVALID;
 	(void)radiant_profile_light_encode_state(&s, body);
 }
 
@@ -334,6 +437,8 @@ static void page2(const struct radiant_light_master *m, uint8_t *body)
 	c.n_secondaries = RADIANT_LIGHT_MAX_SECONDARIES;
 	c.focus_incapable = true;
 	c.intensity_capable = m->cfg.intensity_capable;
+	c.auto_intensity = m->cfg.auto_intensity;
+	c.sync_brake = m->cfg.sync_brake;
 	c.std_modes = m->cfg.std_modes;
 	c.light_types = (uint8_t)(1u << m->cfg.light_type);
 	(void)radiant_profile_light_encode_caps(&c, body);
@@ -521,6 +626,24 @@ static int apply_settings(struct radiant_light_master *m,
 		if (m->cfg.intensity_capable && s->adjust_intensity &&
 		    s->adjustment <= 100u && m->mode != 0u) {
 			m->intensity = s->adjustment;
+			/* A rider's chosen level ends auto (unless this same
+			 * command turns auto on). */
+			m->auto_on = false;
+		}
+		/* 7.18.6: 1 disable, 2 enable; 0 (and the reserved 3, which
+		 * 7.18.6's text calls "invalid") leave it. */
+		if (m->cfg.auto_intensity && s->auto_setting == 1u) {
+			m->auto_on = false;
+		} else if (m->cfg.auto_intensity && s->auto_setting == 2u) {
+			m->auto_on = true;
+		}
+		/* 7.18.7: 1 force a brake event, 2 cancel it. A light that is
+		 * off stays dark: a force then does nothing. */
+		if (m->cfg.sync_brake && s->brake_setting == 1u && m->mode != 0u) {
+			set_override(m, RADIANT_LIGHT_OVR_BRAKE, RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+				     m->cfg.brake_timeout_ms);
+		} else if (m->cfg.sync_brake && s->brake_setting == 2u) {
+			set_override(m, RADIANT_LIGHT_OVR_BRAKE, RADIANT_PROFILE_LIGHT_LEVEL_OFF, 0u);
 		}
 		output(m);
 	}
@@ -559,7 +682,8 @@ static struct radiant_light_secondary *find_sec(struct radiant_light_master *m,
 						uint8_t index)
 {
 	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
-		if (m->sec[i].index == index) {
+		/* Index 0 is a free slot, never a secondary's. */
+		if (index != 0u && m->sec[i].index == index) {
 			return &m->sec[i];
 		}
 	}
@@ -1007,6 +1131,7 @@ int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t
 			m->phase_origin = m->tick - p.net_count;
 			m->phase_cnt = cnt;
 			m->hold_left = 0u;
+			pat_rebase(m);
 		}
 		m->corr_set = false; /* the marker's phase wins */
 		m->drift = 0;
@@ -1067,26 +1192,23 @@ static uint64_t ticks_us(uint32_t ticks)
 	return ((uint64_t)ticks * MSG_US_NUM) / MSG_US_DEN;
 }
 
-/* The defined pattern of the current mode: false for off, steady, random. */
-static bool pattern(const struct radiant_light_master *m,
-		    struct radiant_profile_light_mode_desc *d, uint8_t *n, uint64_t *seg_us)
+/* The current mode's pattern: the copy, or (a mode set some other way, as
+ * a test does) one made in `tmp`. n == 0 for off, steady, random. */
+static const struct radiant_light_pattern *pattern(const struct radiant_light_master *m,
+						   struct radiant_light_pattern *tmp)
 {
-	if (m->mode == 0u || radiant_light_master_mode_desc(m, m->mode, d) != 0 ||
-	    d->pattern != RADIANT_PROFILE_LIGHT_PATTERN_DEFINED) {
-		return false;
+	if (m->pat.valid && m->pat.mode == m->mode) {
+		return &m->pat;
 	}
-	*n = radiant_profile_light_mode_segments(d);
-	*seg_us = (uint64_t)d->segment_10ms * 10000u;
-	return *n != 0u && *seg_us != 0u;
+	pat_fill(m, tmp);
+	return tmp;
 }
 
 static bool has_phase(const struct radiant_light_master *m)
 {
-	struct radiant_profile_light_mode_desc d;
-	uint8_t n;
-	uint64_t seg_us;
+	struct radiant_light_pattern t;
 
-	return pattern(m, &d, &n, &seg_us);
+	return pattern(m, &t)->n != 0u;
 }
 
 /* Position at the last tick, in us from network count 0 (mod 8168 s). */
@@ -1099,19 +1221,19 @@ static uint64_t base_us(const struct radiant_light_master *m)
  * pattern still: only while the PATTERN is lit, and no more than the hold
  * owed and this cycle's budget allow. An off segment is never lengthened. */
 static uint64_t held_us(const struct radiant_light_master *m,
-			const struct radiant_profile_light_mode_desc *d, uint8_t n,
-			uint64_t seg_us, uint64_t us)
+			const struct radiant_light_pattern *pat, uint64_t us)
 {
 	uint64_t allow = cnt_us(m->hold_left < m->hold_budget ? m->hold_left : m->hold_budget);
-	uint64_t period = seg_us * n;
+	uint64_t period = pat->period_us;
+	uint64_t seg_us = pat->seg_us;
 	uint64_t p = base_us(m);
 	uint64_t held = 0u;
 
 	/* Two periods reach a lit segment if the pattern has one. */
-	for (uint32_t k = 0u; k < 2u * n + 2u && us > 0u && held < allow; k++) {
+	for (uint32_t k = 0u; k < 2u * pat->n + 2u && us > 0u && held < allow; k++) {
 		uint64_t q = p % period;
 
-		if (d->seg[q / seg_us] != RADIANT_PROFILE_LIGHT_LEVEL_OFF) {
+		if (pat->seg[q / seg_us] != RADIANT_PROFILE_LIGHT_LEVEL_OFF) {
 			uint64_t h = us < allow - held ? us : allow - held;
 
 			held += h;
@@ -1130,8 +1252,8 @@ static uint64_t held_us(const struct radiant_light_master *m,
 void radiant_light_master_tick(struct radiant_light_master *m)
 {
 	struct radiant_profile_light_mode_desc d;
-	uint8_t n;
-	uint64_t seg_us;
+	struct radiant_light_pattern t;
+	const struct radiant_light_pattern *pat;
 
 	if (m == NULL) {
 		return;
@@ -1141,8 +1263,9 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		 * showed it), so the marker and 0xF9 carry the light's phase. */
 		uint32_t c = m->hold_left;
 
-		if (pattern(m, &d, &n, &seg_us)) {
-			uint64_t h = held_us(m, &d, n, seg_us, MSG_US);
+		pat = pattern(m, &t);
+		if (pat->n != 0u) {
+			uint64_t h = held_us(m, pat, MSG_US);
 
 			/* Rounded down, and 2 us short of the floors in base_us(): a
 			 * hold that ends the message frozen at a flash's first
@@ -1192,6 +1315,7 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		}
 	}
 	m->tick++;
+	pat_rebase(m);
 	{
 		/* The hold budget comes back at a tick in an off segment, once
 		 * RADIANT_LIGHT_HOLD_CYCLE_MSGS have passed since it was first
@@ -1204,9 +1328,10 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		bool has_dark = false;
 		uint32_t since = m->tick - m->refill_tick;
 
-		if (pattern(m, &d, &n, &seg_us)) {
-			for (uint8_t i = 0u; i < n; i++) {
-				has_dark = has_dark || d.seg[i] == RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+		pat = pattern(m, &t);
+		if (pat->n != 0u) {
+			for (uint8_t i = 0u; i < pat->n; i++) {
+				has_dark = has_dark || pat->seg[i] == RADIANT_PROFILE_LIGHT_LEVEL_OFF;
 			}
 			dark = radiant_light_master_level(m, 0u, NULL) ==
 			       RADIANT_PROFILE_LIGHT_LEVEL_OFF;
@@ -1233,58 +1358,74 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		output(m);
 		event(m);
 	}
+	{
+		/* Overrides run out at a tick. */
+		bool was = brake_shown(m);
+
+		for (uint8_t i = 0u; i < RADIANT_LIGHT_OVERRIDES; i++) {
+			if (m->ovr_left[i] != 0u && m->ovr_left[i] != RADIANT_LIGHT_OVR_UNTIL_CLEARED) {
+				m->ovr_left[i]--;
+			}
+		}
+		if (brake_shown(m) != was) {
+			event(m);
+		}
+	}
 }
 
 uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
 				   uint8_t *segment)
 {
-	struct radiant_profile_light_mode_desc d;
-	uint8_t  n;
-	uint64_t seg_us;
-	uint64_t pos;
+	struct radiant_light_pattern t;
+	const struct radiant_light_pattern *p;
+	uint32_t q;
 	uint8_t  s;
 
 	if (segment != NULL) {
 		*segment = 0u;
 	}
-	if (m == NULL || m->mode == 0u || radiant_light_master_mode_desc(m, m->mode, &d) != 0) {
+	if (m == NULL) {
 		return RADIANT_PROFILE_LIGHT_LEVEL_OFF;
 	}
-	if (d.pattern == RADIANT_PROFILE_LIGHT_PATTERN_STEADY) {
-		return d.seg[0] != 0u ? d.seg[0] : RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
+	p = pattern(m, &t);
+	if (p->n == 0u) {
+		return p->steady;
 	}
-	if (d.pattern != RADIANT_PROFILE_LIGHT_PATTERN_DEFINED) {
-		return RADIANT_PROFILE_LIGHT_LEVEL_HIGH; /* random: the app's */
+	if (p == &m->pat && m->hold_left == 0u &&
+	    p->since == (uint16_t)(m->tick - m->phase_origin) && p->cnt == m->phase_cnt) {
+		/* The LED's sample (2 kHz): 32-bit, from the copy. */
+		q = p->base_us + us % p->period_us;
+		if (q >= p->period_us) {
+			q -= p->period_us;
+		}
+	} else {
+		/* The network count: 16 bits wrap at 8168 s, a whole number of
+		 * every period that divides 2 s, so the pattern runs on across
+		 * the wrap. A hold keeps a lit segment on for longer. */
+		q = (uint32_t)((base_us(m) + us - (m->hold_left > 0u ? held_us(m, p, us) : 0u)) %
+			       p->period_us);
 	}
-	n = radiant_profile_light_mode_segments(&d);
-	seg_us = (uint64_t)d.segment_10ms * 10000u;
-	if (n == 0u || seg_us == 0u) {
-		return RADIANT_PROFILE_LIGHT_LEVEL_OFF;
-	}
-	/* The network count: 16 bits wrap at 8168 s, a whole number of every
-	 * period that divides 2 s, so the pattern runs on across the wrap. A
-	 * hold keeps a lit segment on for longer. */
-	pos = (base_us(m) + us - (m->hold_left > 0u ? held_us(m, &d, n, seg_us, us) : 0u)) %
-	      (seg_us * n);
-	s = (uint8_t)(pos / seg_us);
+	s = (uint8_t)(q / p->seg_us);
 	if (segment != NULL) {
 		*segment = s;
 	}
-	return d.seg[s];
+	return p->seg[s];
 }
 
 uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, uint32_t us)
 {
-	struct radiant_profile_light_mode_desc d;
-	uint8_t n;
-	uint64_t seg_us;
+	struct radiant_light_pattern t;
 	uint64_t run = us;
 
 	if (m == NULL) {
 		return 0u;
 	}
-	if (m->hold_left > 0u && pattern(m, &d, &n, &seg_us)) {
-		run -= held_us(m, &d, n, seg_us, us);
+	if (m->hold_left > 0u) {
+		const struct radiant_light_pattern *pat = pattern(m, &t);
+
+		if (pat->n != 0u) {
+			run -= held_us(m, pat, us);
+		}
 	}
 	/* 65536 messages of 4084 counts are a whole number of 2 s cycles. */
 	return (uint16_t)((uint32_t)(uint16_t)(m->tick - m->phase_origin) * MSG_CNT +
@@ -1337,4 +1478,45 @@ bool radiant_light_master_group_busy(const struct radiant_light_master *m)
 	return m != NULL &&
 	       (m->hold_left > (uint32_t)RADIANT_LIGHT_SYNC_SMALL ||
 		(m->corr_set && m->corr < -RADIANT_LIGHT_SYNC_SMALL && has_phase(m)));
+}
+
+uint8_t radiant_light_master_overrides(const struct radiant_light_master *m)
+{
+	uint8_t mask = 0u;
+
+	if (m == NULL || m->mode == 0u) {
+		return 0u; /* off stays dark */
+	}
+	for (uint8_t i = 0u; i < RADIANT_LIGHT_OVERRIDES; i++) {
+		if (m->ovr_left[i] != 0u) {
+			mask |= (uint8_t)(1u << i);
+		}
+	}
+	return mask;
+}
+
+uint8_t radiant_light_master_output(const struct radiant_light_master *m, uint32_t us)
+{
+	uint8_t level = radiant_light_master_level(m, us, NULL);
+
+	if (m == NULL || m->mode == 0u) {
+		return level;
+	}
+	for (uint8_t i = 0u; i < RADIANT_LIGHT_OVERRIDES; i++) {
+		if (m->ovr_left[i] != 0u && m->ovr_level[i] > level) {
+			level = m->ovr_level[i];
+		}
+	}
+	return level;
+}
+
+int radiant_light_master_override(struct radiant_light_master *m, uint8_t src, uint8_t level,
+				  uint16_t ms)
+{
+	if (m == NULL || src >= RADIANT_LIGHT_OVERRIDES ||
+	    level > RADIANT_PROFILE_LIGHT_LEVEL_HIGH) {
+		return -EINVAL;
+	}
+	set_override(m, src, level, ms);
+	return 0;
 }

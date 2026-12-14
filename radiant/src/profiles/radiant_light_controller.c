@@ -184,6 +184,12 @@ int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
 		return -EBUSY;
 	}
+	if (!c->state_valid) {
+		/* No page 1 yet: new_seq() cannot step past the light's echo,
+		 * and an old echo of the same number would confirm a command
+		 * that never arrived. */
+		return -EAGAIN;
+	}
 	k = *s;
 	k.controller_id = c->cfg.controller_id;
 	k.seq = new_seq(c);
@@ -222,6 +228,9 @@ int radiant_light_ctrl_group_sync(struct radiant_light_ctrl *c, bool on)
 	}
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
 		return -EBUSY;
+	}
+	if (!c->state_valid) {
+		return -EAGAIN; /* as radiant_light_ctrl_settings() */
 	}
 	/* A main light takes it for its network under 1 (or 0); a secondary
 	 * under its own index; a light we hold no role for under 0. A main
