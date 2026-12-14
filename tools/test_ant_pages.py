@@ -691,6 +691,27 @@ class TestLevPages(unittest.TestCase):
         with self.assertRaises(ValueError):
             ap.encode_lev_display(0, 0, 0x0400, 0)
 
+    def test_encoders_refuse_what_the_c_encoders_refuse(self):
+        bad = [
+            (ap.encode_lev_page1, (0x60, 0, 0, 0, 0, 0)),      # motor temp level 6
+            (ap.encode_lev_page1, (0x07, 0, 0, 0, 0, 0)),      # battery temp level 7
+            (ap.encode_lev_page1, (0, 0xC0, 0, 0, 0, 0)),      # travel mode bits 7..6
+            (ap.encode_lev_page1, (0, 0, 0x20, 0, 0, 0)),      # system bits 7..5
+            (ap.encode_lev_page3, (50, False, 0x40, 0, 0, 0, 0)),
+            (ap.encode_lev_page3, (50, False, 0, 0x80, 0, 0, 0)),
+            (ap.encode_lev_page3, (50, False, 0, 0, 0, 101, 0)),  # assist %
+            (ap.encode_lev_display, (0, 0xC1, 0, 0)),          # travel mode bits 7..6
+            (ap.encode_lev_page4, (0, 0, 256, 0)),             # voltage wrapped to 0
+            (ap.encode_lev_page4, (0, 0, 0, 0x10000)),         # distance wrapped to 0
+        ]
+        for fn, args in bad:
+            with self.subTest(fn=fn.__name__, args=args), self.assertRaises(ValueError):
+                fn(*args)
+        # The edges stay legal: assist unknown, travel mode unset, full ranges.
+        ap.encode_lev_page3(100, True, 0x3F, 0x1F, 0xFF, ap.LEV_ASSIST_PCT_UNKNOWN, 0)
+        ap.encode_lev_display(0, ap.LEV_TRAVEL_MODE_UNSET, 0x03FF, 0xFFFF)
+        ap.encode_lev_page4(0xFFF, 0xFFF, 0xFF, 0xFFFF)
+
     def test_travel_mode_table_6_1(self):
         self.assertEqual(ap.lev_mode_group(2, 2), 0)   # section 6.1.2: "low"
         self.assertEqual(ap.lev_mode_group(2, 4), 1)

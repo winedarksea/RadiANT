@@ -103,6 +103,9 @@ extern "C" {
 #if RADIANT_LIGHT_OVERRIDES > 8
 #error "RADIANT_LIGHT_OVERRIDES: radiant_light_master_overrides() is an 8-bit mask"
 #endif
+#if RADIANT_LIGHT_OVERRIDES < RADIANT_LIGHT_OVR_MAKER
+#error "RADIANT_LIGHT_OVERRIDES: the two brake slots are always indexed"
+#endif
 /* An override's time: until radiant_light_master_override() clears it. */
 #define RADIANT_LIGHT_OVR_UNTIL_CLEARED 0xFFFFu
 /* 7.18.7 gives a forced brake event no length: it lasts until a cancel, or

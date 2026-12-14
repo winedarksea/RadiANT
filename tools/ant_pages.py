@@ -1161,6 +1161,21 @@ def _lev_put12(value: int, name: str) -> list:
     return [value & 0xFF, 0xF0 | ((value >> 8) & 0x0F)]
 
 
+LEV_TRAVEL_MODE_RESERVED = 0xC0  # Table 5-4, 5-13
+LEV_SYSTEM_RESERVED = 0xE0       # Table 5-5
+LEV_TEMP_LEVEL_RESERVED = 6      # temperature levels 6 and 7
+
+
+def _lev_check_state(travel_mode: int, system: int, gear: int) -> None:
+    """Pages 1 and 3: the reserved bits radiant_profile_lev.c refuses."""
+    if not 0 <= travel_mode <= 0xFF or travel_mode & LEV_TRAVEL_MODE_RESERVED:
+        raise ValueError(f"travel mode 0x{travel_mode:X} sets reserved bits 7..6")
+    if not 0 <= system <= 0xFF or system & LEV_SYSTEM_RESERVED:
+        raise ValueError(f"system state 0x{system:X} sets reserved bits 7..5")
+    if not 0 <= gear <= 0xFF:
+        raise ValueError(f"gear state {gear} is not a byte")
+
+
 def _lev_get12(payload: bytes, offset: int) -> int:
     return payload[offset] | ((payload[offset + 1] & 0x0F) << 8)
 
@@ -1206,6 +1221,11 @@ def _lev_speed(payload: bytes) -> float:
 
 def encode_lev_page1(temperature: int, travel_mode: int, system: int,
                      gear: int, error: int, speed_01kmh: int) -> bytes:
+    _lev_check_state(travel_mode, system, gear)
+    if (not 0 <= temperature <= 0xFF
+            or (temperature >> 4) & 7 >= LEV_TEMP_LEVEL_RESERVED
+            or temperature & 7 >= LEV_TEMP_LEVEL_RESERVED):
+        raise ValueError(f"temperature 0x{temperature:X} has a reserved level")
     return bytes([PAGE_LEV_SPEED_SYSTEM_1, temperature, travel_mode, system,
                   gear, error] + _lev_put12(speed_01kmh, "speed"))
 
@@ -1265,6 +1285,9 @@ def encode_lev_page3(soc_pct: int, battery_empty: bool, travel_mode: int,
                      speed_01kmh: int) -> bytes:
     if not 0 <= soc_pct <= 100:
         raise ValueError(f"state of charge {soc_pct} is not 0..100")
+    if not (0 <= assist_pct <= 100 or assist_pct == LEV_ASSIST_PCT_UNKNOWN):
+        raise ValueError(f"assist {assist_pct} is not 0..100 or 0xFF (unknown)")
+    _lev_check_state(travel_mode, system, gear)
     return bytes([PAGE_LEV_SPEED_SYSTEM_2,
                   (LEV_SOC_EMPTY_WARNING if battery_empty else 0) | soc_pct,
                   travel_mode, system, gear, assist_pct]
@@ -1287,6 +1310,10 @@ def encode_lev_page4(charge_cycles: int, fuel_01whkm: int,
                      voltage_quarter_v: int, charge_distance_01km: int) -> bytes:
     if not 0 <= charge_cycles <= 0xFFF or not 0 <= fuel_01whkm <= 0xFFF:
         raise ValueError("charge cycles and fuel are 12-bit fields")
+    if not 0 <= voltage_quarter_v <= 0xFF:
+        raise ValueError(f"voltage {voltage_quarter_v} (1/4 V) does not fit 8 bits")
+    if not 0 <= charge_distance_01km <= 0xFFFF:
+        raise ValueError(f"charge distance {charge_distance_01km} does not fit 16 bits")
     return bytes([PAGE_LEV_BATTERY, INVALID_U8, charge_cycles & 0xFF,
                   (((fuel_01whkm >> 8) & 0x0F) << 4) | ((charge_cycles >> 8) & 0x0F),
                   fuel_01whkm & 0xFF, voltage_quarter_v & 0xFF,
@@ -1324,6 +1351,13 @@ def encode_lev_display(wheel_mm: int, travel_mode: int, command: int,
                        manufacturer_id: int) -> bytes:
     if command & 0xFC00:
         raise ValueError(f"command 0x{command:04X} sets reserved bits 15..10")
+    if not 0 <= command <= 0xFFFF:
+        raise ValueError(f"command {command} does not fit 16 bits")
+    if travel_mode != LEV_TRAVEL_MODE_UNSET and (
+            not 0 <= travel_mode <= 0xFF or travel_mode & LEV_TRAVEL_MODE_RESERVED):
+        raise ValueError(f"travel mode 0x{travel_mode:X} sets reserved bits 7..6")
+    if not 0 <= manufacturer_id <= 0xFFFF:
+        raise ValueError(f"manufacturer id {manufacturer_id} does not fit 16 bits")
     return bytes([PAGE_LEV_DISPLAY] + _lev_put12(wheel_mm, "wheel circumference")
                  + [travel_mode, command & 0xFF, (command >> 8) & 0xFF,
                     manufacturer_id & 0xFF, (manufacturer_id >> 8) & 0xFF])
