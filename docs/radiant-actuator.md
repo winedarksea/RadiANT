@@ -138,10 +138,11 @@ Service and a Suspension Service.
   FTMS is the precedent: one service, a Data characteristic per machine type.
 - **A future kind adds a characteristic, not a service.** An electronic
   derailleur clutch, a height-adjustable stem: a new Data characteristic, one
-  more registry row, and the same control code. The first two future kinds,
-  a reporting disc brake and an active aero element, are drafted in
-  [radiant-brake-aero.md](radiant-brake-aero.md) as a design check of this
-  model.
+  more registry row, and the same control code. The first future kinds, a
+  reporting disc brake, an active aero element and a tire pressure
+  actuator, are drafted in
+  [radiant-future-components.md](radiant-future-components.md) as a design
+  check of this model.
 - **A box that drives several components** (one controller unit for fork and
   shock) exposes one service instance per component. GATT allows more than one
   instance of a service. On RadiANT each component keeps its own device number,
