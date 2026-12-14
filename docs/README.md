@@ -56,6 +56,7 @@ below is what keeps it.
 | [`radiant-telemetry.md`](radiant-telemetry.md) | Device type `0x60`: field kinds and the accumulate-by-default rule, the descriptor page, the field-type vocabulary, sparse mode, the reliable-command page, the sync handoff, and the MQTT parallel |
 | [`radiant-dual-radio.md`](radiant-dual-radio.md) | Design guideline for RadiANT-defined profiles that also have a BLE GATT service: three layers, the conventions table, UUIDs, security, latency classes. Not for the established ANT+/BLE pairs. Draft |
 | [`radiant-actuator.md`](radiant-actuator.md) | Dropper Seatpost V2 (`0x73`) and Suspension V2 (`0x74`) on both radios: requirements, procedures, lifecycle, authority, failure behaviour, security. Draft, not built |
+| [`radiant-strength.md`](radiant-strength.md) | Strength training (`0x66`, provisional): rep counters, velocity sensors and motorised resistance machines, as component kind 6. Reps and sets aligned with the FIT `set` record; machine control sketched as a second stage. Draft, not built |
 
 ### The bridge and Matter
 
