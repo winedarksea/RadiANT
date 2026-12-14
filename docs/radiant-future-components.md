@@ -53,7 +53,8 @@ kind**. Provisional values:
 | 3 | Brake |
 | 4 | Active aero element |
 | 5 | Tire pressure actuator |
-| 6-239 | Reserved for future kinds (controlled shifting, a derailleur clutch, a height-adjustable stem, ...) |
+| 6 | Strength: rep counters, velocity sensors and resistance machines. Not a bicycle part, so drafted apart, in [radiant-strength.md](radiant-strength.md) |
+| 7-239 | Reserved for future kinds (controlled shifting, a derailleur clutch, a height-adjustable stem, ...) |
 | 240-252 | Manufacturer |
 | 253-255 | Sentinels (section 2.3) |
 
