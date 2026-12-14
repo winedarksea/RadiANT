@@ -167,9 +167,24 @@ int radiant_profile_lev_mode_group(uint8_t n_supported, uint8_t mode, uint8_t *i
 
 /* ── Pages ──────────────────────────────────────────────────────────────── */
 
+/* Reserved bits of the fields pages 1 and 3 share. */
+static bool lev_state_ok(uint8_t travel_mode, uint8_t system)
+{
+	return (travel_mode & RADIANT_PROFILE_LEV_TRAVEL_MODE_RESERVED) == 0u &&
+	       (system & RADIANT_PROFILE_LEV_SYSTEM_RESERVED) == 0u;
+}
+
+static bool lev_temperature_ok(uint8_t raw)
+{
+	return ((raw >> 4) & 0x07u) < RADIANT_PROFILE_LEV_TEMP_LEVEL_RESERVED &&
+	       (raw & 0x07u) < RADIANT_PROFILE_LEV_TEMP_LEVEL_RESERVED;
+}
+
 int radiant_profile_lev_encode_page1(const struct radiant_profile_lev_page1 *p, uint8_t *out)
 {
-	if (p == NULL || out == NULL || p->speed > RADIANT_PROFILE_LEV_SPEED_MAX) {
+	if (p == NULL || out == NULL || p->speed > RADIANT_PROFILE_LEV_SPEED_MAX ||
+	    !lev_state_ok(p->travel_mode, p->system) ||
+	    !lev_temperature_ok(p->temperature)) {
 		return -EINVAL;
 	}
 
@@ -264,6 +279,7 @@ int radiant_profile_lev_decode_page34(const uint8_t *body, struct radiant_profil
 int radiant_profile_lev_encode_page3(const struct radiant_profile_lev_page3 *p, uint8_t *out)
 {
 	if (p == NULL || out == NULL || p->speed > RADIANT_PROFILE_LEV_SPEED_MAX ||
+	    !lev_state_ok(p->travel_mode, p->system) ||
 	    p->soc_pct > RADIANT_PROFILE_LEV_PERCENT_MAX ||
 	    (p->assist_pct > RADIANT_PROFILE_LEV_PERCENT_MAX &&
 	     p->assist_pct != RADIANT_PROFILE_LEV_ASSIST_PCT_UNKNOWN)) {
@@ -336,7 +352,8 @@ int radiant_profile_lev_decode_page4(const uint8_t *body, struct radiant_profile
 
 int radiant_profile_lev_encode_page5(const struct radiant_profile_lev_page5 *p, uint8_t *out)
 {
-	if (p == NULL || out == NULL || p->wheel_mm > RADIANT_PROFILE_LEV_WHEEL_MAX) {
+	if (p == NULL || out == NULL || p->wheel_mm > RADIANT_PROFILE_LEV_WHEEL_MAX ||
+	    (p->modes_supported & RADIANT_PROFILE_LEV_TRAVEL_MODE_RESERVED) != 0u) {
 		return -EINVAL;
 	}
 
@@ -363,7 +380,10 @@ int radiant_profile_lev_decode_page5(const uint8_t *body, struct radiant_profile
 int radiant_profile_lev_encode_display(const struct radiant_profile_lev_display *d,
 			       uint8_t *out)
 {
-	if (d == NULL || out == NULL || d->wheel_mm > RADIANT_PROFILE_LEV_WHEEL_MAX) {
+	if (d == NULL || out == NULL || d->wheel_mm > RADIANT_PROFILE_LEV_WHEEL_MAX ||
+	    (d->travel_mode != RADIANT_PROFILE_LEV_TRAVEL_MODE_UNSET &&
+	     (d->travel_mode & RADIANT_PROFILE_LEV_TRAVEL_MODE_RESERVED) != 0u) ||
+	    (d->command & RADIANT_PROFILE_LEV_COMMAND_RESERVED) != 0u) {
 		return -EINVAL;
 	}
 
@@ -445,11 +465,35 @@ static int lev_encode_page(struct radiant_profile_lev *lev, uint8_t page, uint8_
 	}
 }
 
+/*
+ * since_common counts the messages sent since the last common page, so a
+ * slot that sees COMMON_EVERY - 1 of them is the COMMON_EVERY-th channel
+ * period: 19 others, then the common page (Figure 5-2). Comparing against
+ * COMMON_EVERY itself waited for the fourth slot after that, every 24th.
+ * The fourth-slot rule still applies, so a request that restarts the
+ * rotation pushes it later - 22 periods in Figure 5-3, as the spec shows.
+ */
 static bool lev_common_due(const struct radiant_profile_lev *lev)
 {
 	return lev->request_left == 0u &&
 	       lev->slot == RADIANT_PROFILE_LEV_ROTATION_SLOTS - 1u &&
-	       lev->since_common >= RADIANT_PROFILE_LEV_COMMON_EVERY;
+	       lev->since_common + 1u >= RADIANT_PROFILE_LEV_COMMON_EVERY;
+}
+
+/*
+ * Page 34 may stand in for page 2, but page 2 must still go out at least
+ * once every PAGE_2_EVERY messages. since_page_2 counts the messages sent
+ * since the last page 2, and slot 1 comes round every ROTATION_SLOTS, so
+ * this slot is the last one that keeps the gap within the limit when the
+ * NEXT slot-1 chance would overshoot it. Without the look-ahead the gap
+ * was 124 messages, 31 s. A request reply restarting the rotation can
+ * still delay slot 1 by a few periods; that is the display's own doing.
+ */
+static bool lev_page_2_due(const struct radiant_profile_lev *lev)
+{
+	return !lev->cfg.use_page_34 ||
+	       lev->since_page_2 + 1u + RADIANT_PROFILE_LEV_ROTATION_SLOTS >
+		       RADIANT_PROFILE_LEV_PAGE_2_EVERY;
 }
 
 /* The common pair rides the client seam because radiant_profile_sched.c's 119/120-of-
@@ -489,12 +533,10 @@ static int lev_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return lev_encode_page(lev, RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_1,
 				       body);
 	case 1:
-		if (lev->cfg.use_page_34 &&
-		    lev->since_page_2 < RADIANT_PROFILE_LEV_PAGE_2_EVERY) {
-			return lev_encode_page(
-				lev, RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE_2, body);
-		}
-		return lev_encode_page(lev, RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE,
+		return lev_encode_page(lev,
+				       lev_page_2_due(lev)
+					       ? RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE
+					       : RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE_2,
 				       body);
 	case 2:
 		return lev_encode_page(lev, RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_2,
@@ -524,6 +566,9 @@ int radiant_profile_lev_init(struct radiant_profile_lev *lev, const struct radia
 	lev->rotation[0] = RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_1;
 	lev->page1.error = RADIANT_PROFILE_LEV_ERROR_NONE;
 	lev->page3.assist_pct = RADIANT_PROFILE_LEV_ASSIST_PCT_UNKNOWN;
+	/* Page 2 is overdue from the start, so a display that only knows page
+	 * 2 gets the range in the first rotation, not after 30 s. */
+	lev->since_page_2 = RADIANT_PROFILE_LEV_PAGE_2_EVERY;
 
 	memset(&sched_cfg, 0, sizeof(sched_cfg));
 	sched_cfg.desc = NULL;
@@ -692,4 +737,320 @@ enum radiant_profile_slot_kind radiant_profile_lev_next(struct radiant_profile_l
 	}
 	lev->slot = (uint8_t)((lev->slot + 1u) % RADIANT_PROFILE_LEV_ROTATION_SLOTS);
 	return kind;
+}
+
+/* ── The LEV's receive side ─────────────────────────────────────────────── */
+
+int radiant_profile_lev_apply_display(struct radiant_profile_lev *lev, const uint8_t *body,
+				      struct radiant_profile_lev_display *display)
+{
+	struct radiant_profile_lev_display d;
+	int                                rc;
+
+	if (lev == NULL) {
+		return -EINVAL;
+	}
+
+	rc = radiant_profile_lev_decode_display(body, &d);
+	if (rc != 0) {
+		return rc;
+	}
+
+	/* Section 5.8.2: page 5's circumference "may be predetermined on the
+	 * LEV, or set by the display using data page 16". */
+	if (d.wheel_mm != RADIANT_PROFILE_LEV_WHEEL_NOT_SET &&
+	    d.wheel_mm != RADIANT_PROFILE_LEV_WHEEL_UNKNOWN) {
+		lev->page5.wheel_mm = d.wheel_mm;
+	}
+
+	if (display != NULL) {
+		*display = d;
+	}
+	return 0;
+}
+
+int radiant_profile_lev_rx(struct radiant_profile_lev *lev, const uint8_t *body,
+			   struct radiant_profile_lev_display *display)
+{
+	int rc;
+
+	if (lev == NULL || body == NULL) {
+		return -EINVAL;
+	}
+
+	switch (body[0]) {
+	case RADIANT_PROFILE_LEV_PAGE_DISPLAY:
+		rc = radiant_profile_lev_apply_display(lev, body, display);
+		return (rc == 0) ? (int)RADIANT_PROFILE_LEV_RX_DISPLAY : rc;
+	case RADIANT_PROFILE_LEV_PAGE_REQUEST:
+		rc = radiant_profile_lev_apply_request(lev, body);
+		if (rc == -EINVAL) {
+			/* A well-formed page 70 this LEV does not serve - an
+			 * ANT-FS session, say - is not malformed: section
+			 * 5.11.2 lets the LEV ignore it. */
+			struct radiant_profile_lev_request req;
+
+			if (radiant_profile_lev_decode_request(body, &req) == 0 &&
+			    req.transmit_response != 0u) {
+				return -ENOTSUP;
+			}
+		}
+		return (rc == 0) ? (int)RADIANT_PROFILE_LEV_RX_REQUEST : rc;
+	case RADIANT_PROFILE_COMMON_PAGE_80:
+	case RADIANT_PROFILE_COMMON_PAGE_81:
+		return (int)RADIANT_PROFILE_LEV_RX_COMMON;
+	default:
+		return -ENOTSUP;
+	}
+}
+
+/* ── The display: the view ──────────────────────────────────────────────── */
+
+void radiant_profile_lev_view_init(struct radiant_profile_lev_view *v)
+{
+	if (v == NULL) {
+		return;
+	}
+	memset(v, 0, sizeof(*v));
+	v->page1.error = RADIANT_PROFILE_LEV_ERROR_NONE;
+	v->page3.assist_pct = RADIANT_PROFILE_LEV_ASSIST_PCT_UNKNOWN;
+	v->id.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8;
+	v->id.serial_number = RADIANT_PROFILE_COMMON_INVALID_U32;
+}
+
+static void view_state(struct radiant_profile_lev_view *v, uint8_t travel_mode,
+		       uint8_t system, uint8_t gear)
+{
+	v->travel_mode = travel_mode;
+	v->system = system;
+	v->gear = gear;
+}
+
+int radiant_profile_lev_view_rx(struct radiant_profile_lev_view *v, const uint8_t *body)
+{
+	if (v == NULL || body == NULL) {
+		return -EINVAL;
+	}
+
+	switch (body[0]) {
+	case RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_1:
+		(void)radiant_profile_lev_decode_page1(body, &v->page1);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE1;
+		v->speed = v->page1.speed;
+		view_state(v, v->page1.travel_mode, v->page1.system, v->page1.gear);
+		return 0;
+	case RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE:
+		(void)radiant_profile_lev_decode_page2(body, &v->page2);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE2;
+		v->speed = v->page2.speed;
+		return 0;
+	case RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE_2:
+		(void)radiant_profile_lev_decode_page34(body, &v->page34);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE34;
+		v->speed = v->page34.speed;
+		return 0;
+	case RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_2:
+		(void)radiant_profile_lev_decode_page3(body, &v->page3);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE3;
+		v->speed = v->page3.speed;
+		view_state(v, v->page3.travel_mode, v->page3.system, v->page3.gear);
+		return 0;
+	case RADIANT_PROFILE_LEV_PAGE_BATTERY:
+		(void)radiant_profile_lev_decode_page4(body, &v->page4);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE4;
+		return 0;
+	case RADIANT_PROFILE_LEV_PAGE_CAPABILITIES:
+		(void)radiant_profile_lev_decode_page5(body, &v->page5);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE5;
+		return 0;
+	case RADIANT_PROFILE_COMMON_PAGE_80:
+		v->id.hw_revision = body[3];
+		v->id.manufacturer_id = (uint16_t)(body[4] | ((uint16_t)body[5] << 8));
+		v->id.model_number = (uint16_t)(body[6] | ((uint16_t)body[7] << 8));
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_80;
+		return 0;
+	case RADIANT_PROFILE_COMMON_PAGE_81:
+		v->id.sw_revision_supplemental = body[2];
+		v->id.sw_revision_main = body[3];
+		v->id.serial_number = (uint32_t)body[4] | ((uint32_t)body[5] << 8) |
+				      ((uint32_t)body[6] << 16) | ((uint32_t)body[7] << 24);
+		v->seen |= RADIANT_PROFILE_LEV_SEEN_81;
+		return 0;
+	default:
+		return -ENOTSUP;
+	}
+}
+
+/* ── The display: its transmit side ─────────────────────────────────────── */
+
+int radiant_profile_lev_disp_init(struct radiant_profile_lev_disp *d,
+				  const struct radiant_profile_lev_disp_cfg *cfg)
+{
+	if (d == NULL || cfg == NULL) {
+		return -EINVAL;
+	}
+	memset(d, 0, sizeof(*d));
+	d->cfg = *cfg;
+	return 0;
+}
+
+int radiant_profile_lev_disp_send_display(struct radiant_profile_lev_disp *d,
+					  const struct radiant_profile_lev_display *p)
+{
+	struct radiant_profile_lev_display page;
+	uint8_t                            body[8];
+	int                                rc;
+
+	if (d == NULL || p == NULL) {
+		return -EINVAL;
+	}
+
+	page = *p;
+	page.manufacturer_id = d->cfg.id.manufacturer_id;
+	rc = radiant_profile_lev_encode_display(&page, body);
+	if (rc != 0) {
+		return rc;
+	}
+	memcpy(d->display_body, body, sizeof(body));
+	d->display_pending = true;
+	return 0;
+}
+
+int radiant_profile_lev_disp_request(struct radiant_profile_lev_disp *d, uint8_t page,
+				     uint8_t count)
+{
+	const struct radiant_profile_lev_request req = {
+		.transmit_response = count, /* bit 7 clear: broadcast replies */
+		.page = page,
+		.command_type = RADIANT_PROFILE_LEV_REQUEST_CMD_PAGE,
+	};
+
+	if (d == NULL || count == 0u || count > RADIANT_PROFILE_LEV_REQUEST_COUNT_MAX) {
+		return -EINVAL;
+	}
+	(void)radiant_profile_lev_encode_request(&req, d->request_body);
+	d->request_pending = true;
+	return 0;
+}
+
+/* A fresh acked page: it gets the full retry allowance. */
+static enum radiant_profile_lev_disp_tx disp_send_acked(struct radiant_profile_lev_disp *d,
+							const uint8_t *src, uint8_t *body)
+{
+	memcpy(d->in_flight_body, src, sizeof(d->in_flight_body));
+	memcpy(body, src, sizeof(d->in_flight_body));
+	d->in_flight = true;
+	d->resend = false;
+	d->retries_left = RADIANT_PROFILE_LEV_DISP_RETRIES;
+	return RADIANT_PROFILE_LEV_DISP_TX_ACKED;
+}
+
+static enum radiant_profile_lev_disp_tx disp_send_common(struct radiant_profile_lev_disp *d,
+							 uint8_t *body)
+{
+	if (d->common_81_next) {
+		(void)radiant_profile_common_81(&d->cfg.id, body);
+	} else {
+		(void)radiant_profile_common_80(&d->cfg.id, body);
+	}
+	d->common_81_next = !d->common_81_next;
+	d->since_common = 0u;
+	return RADIANT_PROFILE_LEV_DISP_TX_BROADCAST;
+}
+
+/* The acked page to send now, if any: a re-send of the one that failed, a
+ * newer page 16 that supersedes a failed one, or the next queued page. */
+static enum radiant_profile_lev_disp_tx disp_take_acked(struct radiant_profile_lev_disp *d,
+							uint8_t *body)
+{
+	if (d->in_flight) {
+		if (!d->resend) {
+			return RADIANT_PROFILE_LEV_DISP_TX_NONE; /* awaiting tx_done */
+		}
+		if (d->in_flight_body[0] == RADIANT_PROFILE_LEV_PAGE_DISPLAY &&
+		    d->display_pending) {
+			/* The user has acted again: the old command is stale. */
+			d->display_pending = false;
+			return disp_send_acked(d, d->display_body, body);
+		}
+		d->resend = false;
+		memcpy(body, d->in_flight_body, sizeof(d->in_flight_body));
+		return RADIANT_PROFILE_LEV_DISP_TX_ACKED;
+	}
+	if (d->display_pending) {
+		d->display_pending = false;
+		return disp_send_acked(d, d->display_body, body);
+	}
+	if (d->request_pending) {
+		d->request_pending = false;
+		return disp_send_acked(d, d->request_body, body);
+	}
+	return RADIANT_PROFILE_LEV_DISP_TX_NONE;
+}
+
+enum radiant_profile_lev_disp_tx radiant_profile_lev_disp_on_rx(struct radiant_profile_lev_disp *d,
+								 uint8_t *body)
+{
+	enum radiant_profile_lev_disp_tx tx;
+
+	if (d == NULL || body == NULL) {
+		return RADIANT_PROFILE_LEV_DISP_TX_NONE;
+	}
+
+	/* Section 5.3: "the LEV display shall send its first common page
+	 * immediately after detecting the LEV" - ahead of any queued page. */
+	if (!d->detected) {
+		d->detected = true;
+		return disp_send_common(d, body);
+	}
+
+	/* since_common counts the messages received since our last common
+	 * page, this one included, so the page goes out on the 20th. */
+	if (d->since_common < UINT16_MAX) {
+		d->since_common++;
+	}
+
+	/* One held back last time by an acked page waits no longer, or a
+	 * stream of commands could starve the common pages for good. */
+	if (d->since_common > RADIANT_PROFILE_LEV_DISP_COMMON_EVERY) {
+		return disp_send_common(d, body);
+	}
+
+	tx = disp_take_acked(d, body);
+	if (tx != RADIANT_PROFILE_LEV_DISP_TX_NONE) {
+		return tx;
+	}
+
+	if (d->since_common >= RADIANT_PROFILE_LEV_DISP_COMMON_EVERY) {
+		return disp_send_common(d, body);
+	}
+	return RADIANT_PROFILE_LEV_DISP_TX_NONE;
+}
+
+int radiant_profile_lev_disp_tx_done(struct radiant_profile_lev_disp *d, bool acked)
+{
+	if (d == NULL) {
+		return -EINVAL;
+	}
+	if (!d->in_flight || d->resend) {
+		return 0; /* nothing on the air */
+	}
+	if (acked) {
+		d->in_flight = false;
+		return 0;
+	}
+	if (d->retries_left == 0u) {
+		d->in_flight = false;
+		return -ETIMEDOUT;
+	}
+	d->retries_left--;
+	d->resend = true;
+	return 0;
+}
+
+void radiant_profile_lev_disp_lost(struct radiant_profile_lev_disp *d)
+{
+	if (d != NULL) {
+		d->detected = false;
+	}
 }

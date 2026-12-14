@@ -136,7 +136,7 @@ registry that records only its successes invites the same proposal again.
 | `0x0B` | Bicycle Power | 8182 | pages `0x10`, `0x11`, `0x12`, `0x20` |
 | `0x10` | Controls | 8192 | pages `0x10`, `0x49` (command surface only) |
 | `0x11` | Fitness Equipment (FE-C) | 8192 | pages `0x10`, `0x11`, `0x12`, `0x13`, `0x30`–`0x33`, `0x36`, `0x37`, `0x46`, `0x47` |
-| `0x14` | Light Electric Vehicle (LEV) | 8192 | no — encoded and decoded in C only, `radiant/src/profiles/radiant_profile_lev.c` |
+| `0x14` | Light Electric Vehicle (LEV) | 8192 | pages `0x01`-`0x05`, `0x10`, `0x22` (C `radiant_profile_lev.c`, §3.6) |
 | `0x19` | Environment | 65535 | no — decoded in C only, `radiant/src/profiles/radiant_profile_env.c` |
 | `0x1E` | Running Dynamics | 4096 | pages `0x00`, `0x01`, `0x10`, `0x20`, `0x4A` |
 | `0x22` | Shifting | 8192 | pages `0x01`-`0x05`, `0x46`, `0x4E`, `0x4F` (§3.20) |
@@ -847,8 +847,10 @@ provenance channel and a compat channel are mutually exclusive in v1.
 ### 3.6 Light Electric Vehicle, device type `0x14`
 
 Implemented in `radiant/src/profiles/radiant_profile_lev.c` — every page below, both
-directions, plus the travel-mode mapping of Table 6-1 and a master driving the
-4-page rotation. **Recorded in full because it is also the reason the e-bike
+directions, the travel-mode mapping of Table 6-1, and both ends of the link:
+the LEV (master) and the display (slave). Decoded for captures in
+`tools/ant_pages.py`. See "Implementation" at the end of this section for
+what the code does with the rules. **Recorded in full because it is also the reason the e-bike
 profile of section 7.1 was not pursued**, and because a claimant needs the
 whole interoperability contract — both channels, every page, the travel-mode
 mapping rule — not just a field list to check against.
@@ -1174,6 +1176,50 @@ whatever mode number it receives via this same table.
 A display must be able to decode all of the above, and must itself transmit
 common pages 80 and 81 at roughly the same every-40th-message cadence,
 sending its first common page immediately on detecting the LEV.
+
+#### Implementation
+
+`radiant_profile_lev.c` covers both ends; the suite is
+`radiant/tests/src/test_profile_lev.c`, and its golden vectors are shared with
+`tools/test_ant_pages.py` (`TestLevPages`).
+
+- **LEV (master), `radiant_profile_lev_next()`.** Pages 1, 2/34, 3 in the
+  first three slots; the fourth alternates page 4 and 5 (`send_page_4`) or
+  carries page 5 alone. **Common pages 80/81 go out on the 20th channel
+  period** — 19 other pages, then the common page (Figure 5-2) — so each of
+  them is every 40th message, as Table 7-1 asks. With `use_page_34`, page 2
+  goes out **every 120 messages exactly** and first in the very first
+  rotation, so a page-2-only display has the range at once. Both cadences
+  were off by one rotation before 2026-12-14 (every 24th and every 124th,
+  31 s), with no test to notice.
+- **Requests.** `radiant_profile_lev_apply_request()` answers on the next
+  channel period, at most 4 times, then restarts the rotation; the common
+  page that was due moves behind it, 22 periods after the last one in
+  Figure 5-3's example. A request for a page the LEV does not send, or an
+  ANT-FS session, goes unanswered (`-ENOTSUP`).
+- **Receive side, `radiant_profile_lev_rx()`.** Page 16, page 70 and the
+  display's common pages. Page 16's wheel circumference is applied to page 5
+  (section 5.8.2) unless it is `0xFFF` or 0; the travel mode and command
+  bits are handed back for the application to carry out, and the result
+  reaches the display through the next page 1/3 — which is also how a
+  refused command is reported, unchanged state plus maybe an error code.
+- **Display, `radiant_profile_lev_view_rx()`.** Folds every LEV page and
+  80/81 into one view; speed, travel mode, system and gear state follow
+  whichever page carried them last.
+- **Display, `radiant_profile_lev_disp_on_rx()`.** Called once per received
+  message. The first common page goes out on detection (and again after
+  `radiant_profile_lev_disp_lost()`), then one every 20th received message,
+  alternating 80/81 — counting *received* messages is footnote 1's rule for
+  a missed slot. Page 16 and page 70 go acknowledged, page 16 first; one in
+  flight at a time, up to 3 re-sends on failure, and a newer page 16
+  replaces a failed one instead of re-sending a stale command. A common page
+  held back by an acked page goes on the next message regardless.
+  `radiant_profile_lev_disp_request()` enforces section 5.11.2: 1..4
+  broadcast replies, command type 1.
+- **Encoders refuse** reserved bits (travel mode 7..6, system 7..5, command
+  15..10, modes supported 7..6) and the reserved temperature levels 6 and 7.
+
+No app or bridge uses the profile yet; it is a library for one.
 
 **What LEV does not carry, in full despite the above:** rider power in watts,
 motor power in watts, and walk assist. Those three are the entire gap, and

@@ -3,8 +3,22 @@
  * radiant_profile_lev.h - ANT+ Light Electric Vehicle, device type 0x14.
  *
  * Page codecs for 0x01, 0x02, 0x22, 0x03, 0x04, 0x05, 0x10 and the request
- * page 0x46, the travel-mode mapping of Table 6-1, and a master driving the
- * 4-page rotation. Fields are in wire scale; the caller converts.
+ * page 0x46, the travel-mode mapping of Table 6-1, and both ends of the link:
+ *
+ *  - the LEV (master): the 4-page rotation, the common pair every 20th
+ *    channel period, page 2 at least every 120 messages when page 34 stands
+ *    in for it, request replies that restart the rotation, and the receive
+ *    side - page 16 from the display, page 70, the display's common pages;
+ *  - the display (slave): a view of the LEV assembled from every page it
+ *    sends, and the display's own transmit side - its first common page on
+ *    detecting the LEV, one about every 20th received message after that,
+ *    and page 16 and page 70 as acknowledged messages with a bounded retry.
+ *
+ * Fields are in wire scale; the caller converts. The LEV side never acts on
+ * a display command itself: radiant_profile_lev_rx() hands the decoded page
+ * 16 back, the application drives the vehicle, and the outcome reaches the
+ * air through the next set_page1()/set_page3() - which is how the profile
+ * reports a refused command too (the unchanged state, maybe an error code).
  */
 
 #ifndef RADIANT_PROFILE_LEV_H_
@@ -62,6 +76,19 @@ extern "C" {
 #define RADIANT_PROFILE_LEV_WHEEL_UNKNOWN       0u
 #define RADIANT_PROFILE_LEV_ASSIST_PCT_UNKNOWN  0xFFu
 #define RADIANT_PROFILE_LEV_TRAVEL_MODE_UNSET   0xFFu
+/* Page 16's wheel circumference when the display does not set it. The
+ * table's special-value cell says 0xFF, the field text says 0xFFF; the field
+ * is 12 bits wide, so 0xFFF is the only reading that cannot also be a real
+ * circumference (0x0FF would be 255 mm). Page 5 is never given either. */
+#define RADIANT_PROFILE_LEV_WHEEL_NOT_SET       0xFFFu
+
+/* Reserved bits that must be zero. An encoder refuses a value that sets one:
+ * a caller passing a packed byte it built by hand is the likely culprit, and
+ * the wire must not carry it. Decoders pass them through. */
+#define RADIANT_PROFILE_LEV_TRAVEL_MODE_RESERVED 0xC0u /* Table 5-4, 5-13 */
+#define RADIANT_PROFILE_LEV_SYSTEM_RESERVED      0xE0u /* Table 5-5 */
+#define RADIANT_PROFILE_LEV_COMMAND_RESERVED     0xFC00u /* Table 5-15 */
+#define RADIANT_PROFILE_LEV_TEMP_LEVEL_RESERVED  6u /* levels 6 and 7 */
 
 /* Error codes, byte [5] of page 1. 5..15 reserved, 16..255 manufacturer. */
 #define RADIANT_PROFILE_LEV_ERROR_NONE          0u
@@ -109,11 +136,22 @@ extern "C" {
 #define RADIANT_PROFILE_LEV_REQUEST_CMD_PAGE   0x01u
 #define RADIANT_PROFILE_LEV_REQUEST_CMD_ANTFS  0x02u
 
-/* Cadence. A common page every 20th channel period; page 2 at least once
- * every 120 messages when page 34 is used in its place. */
+/* Cadence. A common page every 20th channel period (19 others between two
+ * of them, Figure 5-2); page 2 at least once every 120 messages when page 34
+ * is used in its place. Both are gaps between two transmissions, counted in
+ * channel periods - the off-by-one that once made them 24 and 124. */
 #define RADIANT_PROFILE_LEV_COMMON_EVERY   20u
 #define RADIANT_PROFILE_LEV_PAGE_2_EVERY   120u
 #define RADIANT_PROFILE_LEV_ROTATION_SLOTS 4u
+
+/* The display sends a common page about every 20th channel period too, and
+ * counts received messages to do it (footnote 1 of section 5.3: a missed
+ * message moves the page to the next one that arrives). */
+#define RADIANT_PROFILE_LEV_DISP_COMMON_EVERY 20u
+
+/* How many times the display re-sends an acknowledged page the LEV did not
+ * acknowledge, before giving up and reporting it. */
+#define RADIANT_PROFILE_LEV_DISP_RETRIES 3u
 
 /* ── Bit-field pack/unpack ──────────────────────────────────────────────── */
 
@@ -210,8 +248,11 @@ struct radiant_profile_lev_request {
 };
 
 /* Each encoder writes eight bytes and returns 0, or -EINVAL for a null
- * argument or a field wider than its wire field. Each decoder returns -EINVAL
- * if byte [0] is not its own page number. */
+ * argument, a field wider than its wire field, a reserved bit set (the
+ * *_RESERVED masks above) or a reserved temperature level. Each decoder
+ * returns -EINVAL if byte [0] is not its own page number. The request
+ * encoder is the generic page 70; radiant_profile_lev_disp_request() adds
+ * the LEV's own limits on top. */
 int radiant_profile_lev_encode_page1(const struct radiant_profile_lev_page1 *p, uint8_t *out);
 int radiant_profile_lev_decode_page1(const uint8_t *body, struct radiant_profile_lev_page1 *p);
 
@@ -303,6 +344,154 @@ int radiant_profile_lev_apply_request(struct radiant_profile_lev *lev, const uin
 
 /* Fill `body` with the next message and say what it was. */
 enum radiant_profile_slot_kind radiant_profile_lev_next(struct radiant_profile_lev *lev, uint8_t *body);
+
+/* What radiant_profile_lev_rx() found in a message from the display. */
+enum radiant_profile_lev_rx_kind {
+	RADIANT_PROFILE_LEV_RX_DISPLAY = 0, /* page 16, decoded into *display */
+	RADIANT_PROFILE_LEV_RX_REQUEST,     /* page 70, reply armed */
+	RADIANT_PROFILE_LEV_RX_COMMON,      /* the display's 80/81: it is alive */
+};
+
+/*
+ * Page 16 from the display. Decodes it into *display (may be NULL) and
+ * applies the one field the profile owns: a set wheel circumference (not
+ * WHEEL_NOT_SET, not 0) becomes page 5's. Travel mode and the command field
+ * are the application's to carry out; it reports the result through
+ * set_page1()/set_page3(). -EINVAL for a null lev or body, or a page other
+ * than 16.
+ */
+int radiant_profile_lev_apply_display(struct radiant_profile_lev *lev, const uint8_t *body,
+				      struct radiant_profile_lev_display *display);
+
+/*
+ * Everything the display can send the LEV, in one call: page 16 (as above),
+ * page 70 (as radiant_profile_lev_apply_request()) or a common page 80/81.
+ * Returns the enum value, -ENOTSUP for a request this LEV will not answer
+ * (section 5.11.2 allows silence) or any other page, -EINVAL for a malformed
+ * one.
+ */
+int radiant_profile_lev_rx(struct radiant_profile_lev *lev, const uint8_t *body,
+			   struct radiant_profile_lev_display *display);
+
+/* ── The display ────────────────────────────────────────────────────────── */
+
+/* Which LEV pages a view has seen, radiant_profile_lev_view.seen. */
+#define RADIANT_PROFILE_LEV_SEEN_PAGE1  0x0001u
+#define RADIANT_PROFILE_LEV_SEEN_PAGE2  0x0002u
+#define RADIANT_PROFILE_LEV_SEEN_PAGE3  0x0004u
+#define RADIANT_PROFILE_LEV_SEEN_PAGE4  0x0008u
+#define RADIANT_PROFILE_LEV_SEEN_PAGE5  0x0010u
+#define RADIANT_PROFILE_LEV_SEEN_PAGE34 0x0020u
+#define RADIANT_PROFILE_LEV_SEEN_80     0x0040u
+#define RADIANT_PROFILE_LEV_SEEN_81     0x0080u
+
+/*
+ * What a display knows of the LEV: the latest copy of every page, plus the
+ * fields several pages share, kept from whichever page carried them last
+ * (speed is on 1, 2, 34 and 3; travel mode, system and gear on 1 and 3).
+ */
+struct radiant_profile_lev_view {
+	uint16_t seen; /* RADIANT_PROFILE_LEV_SEEN_* */
+
+	struct radiant_profile_lev_page1  page1;
+	struct radiant_profile_lev_page2  page2;
+	struct radiant_profile_lev_page34 page34;
+	struct radiant_profile_lev_page3  page3;
+	struct radiant_profile_lev_page4  page4;
+	struct radiant_profile_lev_page5  page5;
+	struct radiant_profile_common_id  id; /* from 80 and 81 */
+
+	uint16_t speed;       /* 0.1 km/h, latest of 1/2/34/3 */
+	uint8_t  travel_mode; /* latest of 1/3 */
+	uint8_t  system;
+	uint8_t  gear;
+};
+
+void radiant_profile_lev_view_init(struct radiant_profile_lev_view *v);
+
+/* Fold one received LEV page into the view. -ENOTSUP for a page the view
+ * does not hold (manufacturer pages, other common pages), -EINVAL for a null
+ * argument. */
+int radiant_profile_lev_view_rx(struct radiant_profile_lev_view *v, const uint8_t *body);
+
+/* What radiant_profile_lev_disp_on_rx() wants transmitted in reply. */
+enum radiant_profile_lev_disp_tx {
+	RADIANT_PROFILE_LEV_DISP_TX_NONE = 0,
+	RADIANT_PROFILE_LEV_DISP_TX_BROADCAST, /* a common page */
+	RADIANT_PROFILE_LEV_DISP_TX_ACKED,     /* page 16 or page 70 */
+};
+
+struct radiant_profile_lev_disp_cfg {
+	/* The display's own pages 80/81, and page 16's manufacturer id. */
+	struct radiant_profile_common_id id;
+};
+
+struct radiant_profile_lev_disp {
+	struct radiant_profile_lev_disp_cfg cfg;
+
+	bool     detected;       /* a message has arrived since init/lost */
+	bool     common_81_next;
+	uint16_t since_common;   /* received messages since our last common */
+
+	/* Queued acked pages: page 16 has priority (it is a user action). */
+	bool    display_pending;
+	uint8_t display_body[8];
+	bool    request_pending;
+	uint8_t request_body[8];
+
+	/* The acked page on the air, awaiting radiant_profile_lev_disp_tx_done(),
+	 * or (resend) waiting for its next attempt after a failure. */
+	bool    in_flight;
+	bool    resend;
+	uint8_t in_flight_body[8];
+	uint8_t retries_left;
+};
+
+int radiant_profile_lev_disp_init(struct radiant_profile_lev_disp *d,
+				  const struct radiant_profile_lev_disp_cfg *cfg);
+
+/*
+ * Queue page 16. The manufacturer id comes from cfg.id, whatever *p holds. A
+ * newer page replaces a queued one that has not gone out yet (the user's
+ * last action wins); it does not cancel one in flight. -EINVAL as the
+ * encoder.
+ */
+int radiant_profile_lev_disp_send_display(struct radiant_profile_lev_disp *d,
+					  const struct radiant_profile_lev_display *p);
+
+/*
+ * Queue a page 70 request with the limits of section 5.11.2: broadcast
+ * replies only (no ack bit), 1..RADIANT_PROFILE_LEV_REQUEST_COUNT_MAX of them,
+ * command type 1. -EINVAL for a count outside that range.
+ */
+int radiant_profile_lev_disp_request(struct radiant_profile_lev_disp *d, uint8_t page,
+				     uint8_t count);
+
+/*
+ * Call once per message received from the LEV, and transmit whatever it
+ * fills `body` with as the reply, broadcast or acked as returned. The first
+ * call after init or radiant_profile_lev_disp_lost() is a common page (the
+ * first one goes out immediately on detection); after that a common page
+ * every RADIANT_PROFILE_LEV_DISP_COMMON_EVERY received messages, alternating
+ * 80 and 81, unless an acked page is waiting - those go first, and a common
+ * page that was due goes on the next free message.
+ *
+ * An acked page stays in flight until radiant_profile_lev_disp_tx_done();
+ * nothing else acked is handed out meanwhile, but common pages still are.
+ */
+enum radiant_profile_lev_disp_tx radiant_profile_lev_disp_on_rx(struct radiant_profile_lev_disp *d,
+								 uint8_t *body);
+
+/*
+ * The outcome of the acked page in flight. A failure re-sends it on a later
+ * message, up to RADIANT_PROFILE_LEV_DISP_RETRIES times; returns -ETIMEDOUT
+ * when it gives up, 0 otherwise (also with nothing in flight).
+ */
+int radiant_profile_lev_disp_tx_done(struct radiant_profile_lev_disp *d, bool acked);
+
+/* The channel lost the LEV: the next message it hears is a new detection,
+ * and gets a common page at once. Queued pages are kept. */
+void radiant_profile_lev_disp_lost(struct radiant_profile_lev_disp *d);
 
 #ifdef __cplusplus
 }

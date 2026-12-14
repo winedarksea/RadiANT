@@ -605,6 +605,101 @@ class TestRunningDynamicsPages(unittest.TestCase):
         self.assertEqual(ap.TLM_TYPES[0x27], ("time interval", "s"))
 
 
+class TestLevPages(unittest.TestCase):
+    """ANT+ Light Electric Vehicle. The golden vectors are shared byte for
+    byte with radiant/tests/src/test_profile_lev.c. Change both or neither."""
+
+    P1 = bytes([0x01, 0x3C, 0x11, 0x0A, 0xD6, 0x00, 0xFD, 0xF0])
+    P2 = bytes([0x02, 0x40, 0xE2, 0x01, 0x2D, 0xF0, 0xFD, 0xF0])
+    P34 = bytes([0x22, 0x40, 0xE2, 0x01, 0x7D, 0xF0, 0xFD, 0xF0])
+    P3 = bytes([0x03, 0x57, 0x11, 0x0A, 0xD6, 0x28, 0xFD, 0xF0])
+    P4 = bytes([0x04, 0xFF, 0x2C, 0x21, 0x7D, 0x92, 0x0B, 0x02])
+    P5 = bytes([0x05, 0xFF, 0x22, 0x30, 0xF8, 0xFF, 0xFF, 0xFF])
+    P16 = bytes([0x10, 0x30, 0xF8, 0x18, 0x19, 0x01, 0xFF, 0x00])
+
+    def test_golden_encoders(self):
+        travel = ap.lev_pack_travel_mode(2, 1)
+        system = ap.LEV_SYS_LIGHT_ON | ap.LEV_SYS_TURN_LEFT
+        gear = ap.lev_pack_gear(True, True, 5, 2)
+        self.assertEqual(ap.encode_lev_page1(
+            ap.lev_pack_temperature(False, 3, True, 4), travel, system, gear,
+            0, 253), self.P1)
+        self.assertEqual(ap.encode_lev_page2(123456, 45, 253), self.P2)
+        self.assertEqual(ap.encode_lev_page34(123456, 125, 253), self.P34)
+        self.assertEqual(ap.encode_lev_page3(87, False, travel, system, gear,
+                                             40, 253), self.P3)
+        self.assertEqual(ap.encode_lev_page4(300, 0x27D, 146, 523), self.P4)
+        self.assertEqual(ap.encode_lev_page5(4, 2, 2096), self.P5)
+        self.assertEqual(ap.encode_lev_display(
+            2096, ap.lev_pack_travel_mode(3, 0),
+            ap.lev_pack_command(4, 1, ap.LEV_SYS_LIGHT_ON | ap.LEV_SYS_TURN_RIGHT),
+            255), self.P16)
+
+    def test_decode_dispatches_on_device_type(self):
+        p1 = ap.decode(self.P1, ap.LEV_DEVICE_TYPE)
+        self.assertEqual(p1["speed_kmh"], 25.3)
+        self.assertEqual(p1["motor_temperature"], "warm")
+        self.assertTrue(p1["battery_overheat"])
+        self.assertEqual(p1["battery_temperature"], "warm/hot")
+        self.assertEqual((p1["assist_level"], p1["regen_level"]), (2, 1))
+        self.assertTrue(p1["light_on"] and p1["turn_left"])
+        self.assertFalse(p1["turn_right"])
+        self.assertEqual((p1["rear_gear"], p1["front_gear"]), (5, 2))
+        self.assertEqual(p1["error_name"], "none")
+
+        p2 = ap.decode(self.P2, ap.LEV_DEVICE_TYPE)
+        self.assertEqual((p2["odometer_km"], p2["range_km"]), (1234.56, 45))
+        self.assertEqual(ap.decode(self.P34, ap.LEV_DEVICE_TYPE)["fuel_wh_per_km"],
+                         12.5)
+        p3 = ap.decode(self.P3, ap.LEV_DEVICE_TYPE)
+        self.assertEqual((p3["soc_pct"], p3["assist_pct"]), (87, 40))
+        self.assertFalse(p3["battery_empty"])
+        p4 = ap.decode(self.P4, ap.LEV_DEVICE_TYPE)
+        self.assertEqual(p4["charge_cycles"], 300)
+        self.assertEqual(p4["fuel_wh_per_km"], 63.7)
+        self.assertEqual(p4["battery_v"], 36.5)
+        self.assertEqual(p4["charge_distance_km"], 52.3)
+        p5 = ap.decode(self.P5, ap.LEV_DEVICE_TYPE)
+        self.assertEqual((p5["assist_modes"], p5["regen_modes"], p5["wheel_mm"]),
+                         (4, 2, 2096))
+        p16 = ap.decode(self.P16, ap.LEV_DEVICE_TYPE)
+        self.assertEqual((p16["rear_gear"], p16["front_gear"]), (4, 1))
+        self.assertTrue(p16["light_on"] and p16["turn_right"])
+        self.assertEqual(p16["assist_level"], 3)
+
+    def test_unknown_sentinels(self):
+        self.assertIsNone(ap.decode(ap.encode_lev_page2(0, 0, 0),
+                                    ap.LEV_DEVICE_TYPE)["range_km"])
+        self.assertIsNone(ap.decode(ap.encode_lev_page4(0, 0, 0, 0),
+                                    ap.LEV_DEVICE_TYPE)["battery_v"])
+        unset = ap.encode_lev_display(ap.LEV_WHEEL_NOT_SET,
+                                      ap.LEV_TRAVEL_MODE_UNSET, 0, 1)
+        self.assertEqual(unset[1:4], b"\xFF\xFF\xFF")
+        d = ap.decode(unset, ap.LEV_DEVICE_TYPE)
+        self.assertIsNone(d["wheel_mm"])
+        self.assertFalse(d["travel_mode_set"])
+
+    def test_page_4_byte_3_holds_two_nibbles(self):
+        raw = ap.encode_lev_page4(0xABC, 0x123, 0, 0)
+        self.assertEqual(raw[3], 0x1A)
+
+    def test_twelve_bit_fields_refuse_overflow(self):
+        with self.assertRaises(ValueError):
+            ap.encode_lev_page1(0, 0, 0, 0, 0, 4096)
+        with self.assertRaises(ValueError):
+            ap.encode_lev_page2(1 << 24, 0, 0)
+        with self.assertRaises(ValueError):
+            ap.encode_lev_display(0, 0, 0x0400, 0)
+
+    def test_travel_mode_table_6_1(self):
+        self.assertEqual(ap.lev_mode_group(2, 2), 0)   # section 6.1.2: "low"
+        self.assertEqual(ap.lev_mode_group(2, 4), 1)
+        self.assertEqual([ap.lev_mode_group(4, m) for m in range(1, 8)],
+                         [0, 1, 1, 2, 2, 3, 3])
+        with self.assertRaises(ValueError):
+            ap.lev_mode_group(3, 0)
+
+
 class TestTrackerPages(unittest.TestCase):
     """ANT+ Tracker"""
 
