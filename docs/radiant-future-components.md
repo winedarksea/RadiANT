@@ -466,7 +466,7 @@ summaries follow it.
 
 | Consumer | What it uses | Latency that matters |
 |---|---|---|
-| Brake light | Application signal | Report latency, end to end (section 3.7) |
+| Brake light (own bike only) | Application signal | Report latency, end to end (section 3.7) |
 | Head unit, phone, dongle (ride analysis) | Application summaries, ABS episodes, counters | None: pages, events and history |
 | An external automation (a head unit app that firms the suspension on braking) | A **verified, fresh** application signal (section 3.8) | Report latency |
 | Rider display (as on Bosch Kiox) | ABS ready, fault, mode; the last braking's duration and distance | Class D |
@@ -573,6 +573,10 @@ signal to lights as the Bike Lights page 34 Brake Override. This is a
 **relay**, not a decision (section 2.2): it maps one signal onto one
 existing light command. It behaves as follows.
 
+0. **Own bike only.** A brake lights the lights of its own bike: those on the
+   same light network as the coordinator. It never reaches another rider's
+   lights. Group sync across riders ([device-profiles.md](device-profiles.md)
+   section 3.21) carries the blink phase only, never a brake state.
 1. **Any brake lights it.** The light is on while any paired brake reports
    applied. Releasing one brake does not cancel another.
 2. **Refresh while applied.** While a brake reports applied, it sends page 1
