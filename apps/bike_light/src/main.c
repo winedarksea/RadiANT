@@ -689,11 +689,41 @@ static int cmd_sync(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_BIKE_LIGHT_UF2_REBOOT)
+#include <zephyr/sys/reboot.h>
+#include <hal/nrf_power.h>
+
+/* DFU_MAGIC_UF2_RESET in the Adafruit nRF52 bootloader: it reads GPREGRET
+ * at reset, stays in UF2 mode and clears it. Written directly, as in
+ * apps/common/usb_ant_class.c. */
+static void uf2_reboot_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	NRF_POWER->GPREGRET = 0x57u;
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+static K_WORK_DELAYABLE_DEFINE(uf2_reboot_work, uf2_reboot_fn);
+
+static int cmd_uf2(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	shell_print(sh, "rebooting into the UF2 bootloader");
+	/* Let the reply drain over CDC ACM first. */
+	k_work_schedule(&uf2_reboot_work, K_MSEC(200));
+	return 0;
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 	SHELL_CMD_ARG(status, NULL, "role, index, mode, pattern clock", cmd_status, 1, 0),
 	SHELL_CMD_ARG(sync, NULL, "[on|off]: group sync state, or set it as 0xFA would",
 		      cmd_sync, 1, 1),
 	SHELL_CMD_ARG(mode, NULL, "<0-63>: set the mode as a controller would", cmd_mode, 2, 0),
+#if defined(CONFIG_BIKE_LIGHT_UF2_REBOOT)
+	SHELL_CMD_ARG(uf2, NULL, "reboot into the UF2 bootloader", cmd_uf2, 1, 0),
+#endif
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
 

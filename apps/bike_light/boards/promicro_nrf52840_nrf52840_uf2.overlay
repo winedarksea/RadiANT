@@ -1,0 +1,15 @@
+/*
+ * The radiant nrf backend owns a TIMER with five CC channels: TIMER4, as in
+ * apps/dongle/boards. The console and shell stay on the board's CDC ACM
+ * (boards/common/usb/cdc_acm_serial.dtsi), which is also the way into the
+ * UF2 bootloader: `light uf2` (CONFIG_BIKE_LIGHT_UF2_REBOOT).
+ */
+/ {
+	chosen {
+		radiant,radio-timer = &timer4;
+	};
+};
+
+&timer4 {
+	status = "okay";
+};

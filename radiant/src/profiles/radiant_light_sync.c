@@ -233,8 +233,31 @@ static int32_t median(int32_t *v, uint8_t n)
 
 /* Median offset of the members of `domain` heard this window, members proper
  * if any were heard, else relays. False when none. */
-static bool domain_median(const struct radiant_light_sync *s, uint16_t domain, int32_t *med,
-			  uint8_t *n_out)
+/* A domain ID is its founder's device number, so a founder that restarts
+ * founds a new domain under the ID its old group still carries. Only the
+ * founder can, so the two are told apart by who and by age: to a light in
+ * the established domain, the founder itself heard at age 0; to the
+ * founder, still under a minute into a domain of its own, its ID heard at
+ * an established age. Either is another domain, not a member. (A joiner's
+ * view of the age lags, so other members at age 0 are still members.) */
+static bool refounded(const struct radiant_light_sync *s, const struct radiant_light_sync_heard *h,
+		      uint8_t code)
+{
+	if (h->domain != s->domain) {
+		return false;
+	}
+	if (code != 0u) {
+		return h->age == 0u && h->dev == h->domain;
+	}
+	return h->age != 0u && s->domain == s->self;
+}
+
+enum which { MEMBERS, REFOUNDED, ANY };
+
+/* Median offset to `domain`: its members, or only what refounded() picks
+ * out, or anything heard under the ID. */
+static bool domain_median(const struct radiant_light_sync *s, uint16_t domain, enum which w,
+			  uint8_t code, int32_t *med, uint8_t *n_out)
 {
 	int32_t v[RADIANT_LIGHT_SYNC_MEMBERS];
 	int32_t r[RADIANT_LIGHT_SYNC_MEMBERS];
@@ -242,7 +265,9 @@ static bool domain_median(const struct radiant_light_sync *s, uint16_t domain, i
 	uint8_t nr = 0u;
 
 	for (uint8_t i = 0u; i < s->n_heard; i++) {
-		if (s->heard[i].domain != domain) {
+		if (s->heard[i].domain != domain ||
+		    (w == MEMBERS && refounded(s, &s->heard[i], code)) ||
+		    (w == REFOUNDED && !refounded(s, &s->heard[i], code))) {
 			continue;
 		}
 		if (s->heard[i].relay) {
@@ -411,7 +436,7 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 		const struct radiant_light_sync_heard *h = &s->heard[i];
 		uint8_t k = 0u;
 
-		if (h->domain == s->domain) {
+		if (h->domain == s->domain && !refounded(s, h, code)) {
 			s->last_member_ms = s->now_ms;
 			if (h->age > code) {
 				/* One domain, one age: take the eldest heard. */
@@ -420,6 +445,13 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 			}
 			continue;
 		}
+		if (h->domain == s->domain && code != 0u) {
+			/* Its founder, restarted: not a member, and it is the one
+			 * to move. */
+			continue;
+		}
+		/* Here a domain of another ID, or the group this light founded
+		 * before it restarted, to join as any other. */
 		while (k < n_c && c[k].domain != h->domain) {
 			k++;
 		}
@@ -440,7 +472,8 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 			uint8_t j;
 
 			if (!worth_switching(c[k].code, c[k].domain, code, s->domain, held) ||
-			    !domain_median(s, c[k].domain, &c[k].med, &n)) {
+			    !domain_median(s, c[k].domain, c[k].domain == s->domain ? REFOUNDED : ANY,
+					   code, &c[k].med, &n)) {
 				continue;
 			}
 			j = m++;
@@ -479,7 +512,7 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 		s->cand[k].off = wrap16(c[k].med);
 	}
 	s->cand_window = s->window_no;
-	if (!domain_median(s, s->domain, &med, &n)) {
+	if (!domain_median(s, s->domain, MEMBERS, code, &med, &n)) {
 		return;
 	}
 	s->stats.last_median = (int16_t)med;

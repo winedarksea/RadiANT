@@ -655,7 +655,13 @@ ZTEST(radiant_light_sync, test_ages_within_an_octave_do_not_swap)
 	setup();
 	for (int w = 0; w < 2; w++) {
 		open_window(LEAD);
-		hear(200u, 100u, 25u, false, 0); /* ours, code 25 */
+		hear(200u, 150u, 25u, false, 0); /* joined: ours, code 25 */
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 150u);
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(200u, 150u, 25u, false, 0);
 		hear(50u, 50u, 24u, false, 900); /* one code younger, lower ID */
 		close_window(LEAD, 0u, false);
 	}
@@ -663,7 +669,7 @@ ZTEST(radiant_light_sync, test_ages_within_an_octave_do_not_swap)
 	for (int w = 0; w < 4; w++) {
 		open_window(LEAD);
 		hear(50u, 50u, 24u, false, 0);
-		hear(200u, 100u, 31u, false, 900); /* the old domain rolled over first */
+		hear(200u, 150u, 31u, false, 900); /* the old domain rolled over first */
 		close_window(LEAD, 0u, false);
 	}
 	zassert_equal(s.domain, 50u, "7 codes older: no swap back");
@@ -743,6 +749,50 @@ ZTEST(radiant_light_sync, test_steps_down_by_id_do_not_climb_back)
 	zassert_equal(s.domain, 67u);
 	zassert_equal(s.stats.switches, 4u);
 	zassert_equal(s.stats.flip_backs, 0u);
+}
+
+/* A founder that restarts founds a new domain under the ID its group
+ * still carries (bench, 2026-12-13). It must join its old group and move;
+ * the group must not take it for a member 150 ms off and move to it. */
+ZTEST(radiant_light_sync, test_restarted_founder_joins_its_old_group)
+{
+	uint16_t d;
+	uint8_t a;
+
+	/* The founder, just restarted: its own ID heard at an established age. */
+	setup();
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(200u, 100u, 25u, false, -5000);
+		hear(300u, 100u, 25u, false, -5000);
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.stats.switches, 1u, "joined as a newcomer");
+	zassert_equal(s.stats.large, 0u);
+	zassert_equal(take(), -(int32_t)RADIANT_LIGHT_SYNC_CYCLE + 5000, "it moves, back");
+	zassert_true(radiant_light_sync_advert(&s, &d, &a));
+	zassert_equal(d, 100u);
+	zassert_equal(a, 25u, "the old group's age, not 0");
+
+	/* A member of that group: the founder heard at age 0 is not a member. */
+	setup();
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(50u, 50u, 25u, false, 0);
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 50u);
+	(void)take();
+	for (int w = 0; w < 3; w++) {
+		open_window(LEAD);
+		hear(50u, 50u, 0u, false, -5000); /* restarted, behind us */
+		hear(60u, 50u, 25u, false, 0);
+		close_window(LEAD, 0u, false);
+		zassert_equal(take(), 0, "the group stays");
+	}
+	zassert_equal(s.domain, 50u);
+	zassert_equal(s.stats.large, 0u);
+	zassert_equal(s.stats.switches, 1u);
 }
 
 /* A window that opened mid-hold is spoilt even if the hold ends before it

@@ -2415,7 +2415,11 @@ by the radio's RX timestamp.
   the breaker bounds it. A light in a hold neither sends
   `0xF9` nor uses a window that was open during the hold. It keeps the best few candidates of each
   window, so a spoofer minting a new domain each frame never blocks a
-  steady one. The joiner moves; the group does not.
+  steady one. The joiner moves; the group does not. A founder that
+  restarts founds again under the same ID: the group ignores the founder
+  heard at age 0, and the founder, while its own domain is under a minute
+  old, takes its ID heard at an established age for its old group and
+  joins it, moving itself.
 - **In step.** Within a domain each light moves by half the median offset
   to the members it heard (relays count only if no member was heard). The
   median ignores one liar. A quarter of what is left each window goes into
