@@ -29,7 +29,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0005](#adr-0005) | Extensions live inside the ANT+ network | Accepted, amended by ADR 0007, ADR 0012 and ADR 0016 | Every RadiANT extension is on network `A6 C5`, RF 57, through four extension axes; no second network |
 | [0006](#adr-0006) | Security v1 scope; `X_PRIV` withdrawn | Accepted | v1 security is `X_AUTH` + `X_CONF`; device-number rotation is rejected, replaced by identity tiers |
 | [0007](#adr-0007) | The long-range coded PHY | Accepted, amended by ADR 0016 | LE Coded S=8 for opted-in RadiANT types, behind `CONFIG_RADIANT_PHY_LR_CODED` (default n); length extension only where the PHY hides it |
-| [0008](#adr-0008) | Additive pages on ANT+ types; compat security | Accepted | Additive pages are allowed on ANT+ device types (never `0x79`); compat security is three layers with Tier I identity attestation on by default |
+| [0008](#adr-0008) | Additive pages on ANT+ types; compat security | Accepted, amended 2026-12-14 | Additive pages are allowed on ANT+ device types (never `0x79`); compat security is three layers with Tier I identity attestation on by default |
 | [0009](#adr-0009) | The hostless node's monotonic counter | Accepted, amended by ADR 0020 | A boot counter is the epoch and a pair counter indexes the pairing scalar; the counter advances before the pubkey is sent |
 | [0010](#adr-0010) | The bridge is two planes | Accepted | MQTT carries values, Matter carries derived semantics and control and is how the device joins Thread |
 | [0011](#adr-0011) | The bridge is never a router | Accepted | On one radio the bridge is a Thread leaf only; a 2-in-1 border router needs a second radio |
@@ -410,7 +410,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0008"></a>
 ## ADR 0008 — Additive pages on ANT+ device types, and the compat security layer
 
-- **Status:** Accepted.
+- **Status:** Accepted. Amended 2026-12-14: unused ANT+ types may be redefined
+  as RadiANT V2 (last bullet).
 - **Decision:**
   1. Additive pages are permitted on ANT+ device types; modifying an existing
      page layout stays forbidden. Device type `0x79` is excluded permanently,
@@ -447,6 +448,23 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   `radiant-security-compat.md` §11 and `radiant-telemetry.md` §2.
 - **Evidence:** none. Specification:
   [radiant-security-compat.md](radiant-security-compat.md) §11.
+- **Amendment 2026-12-14 (owner): RadiANT V2 of unused ANT+ types.** Rule 1
+  ("modifying an existing page layout stays forbidden") does not cover an ANT+
+  device type that was never really used in real products and whose design
+  proved unsuitable. Such a type may be redefined as a RadiANT V2: same device
+  type number, old page numbers, new page content, and no compatibility with
+  the old document. ANT+ types for real, widely used profiles (power, heart
+  rate, speed and cadence, FE-C, SDM and the rest) stay strictly aligned with
+  their ANT+ documents. Each V2 type is listed in
+  [profile-registry.md](profile-registry.md#radiant-v2-redefinitions) with the
+  reason it qualifies: Dropper Seatpost `0x73` and Suspension `0x74`. Tire
+  Pressure `0x30` is the counter-example: real bike sensors broadcast it, so
+  it stays stock ANT+. A V2 type that also has a BLE service follows the
+  design guideline [radiant-dual-radio.md](radiant-dual-radio.md). That
+  guideline covers only RadiANT-defined profiles and excludes the established
+  ANT+/BLE pairs. The security model of `0x73`/`0x74` is binding through
+  their own specification, [radiant-actuator.md](radiant-actuator.md), not
+  through the guideline.
 
 <a id="adr-0009"></a>
 ## ADR 0009 — The hostless node: one monotonic counter closes both holes

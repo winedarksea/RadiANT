@@ -3126,8 +3126,8 @@ is the change that matters more than the depth column did.
 | `0x24` | Bike Lights, shared channel (main light to secondary lights) | Codecs (shared layout), the light side's shared master and slave (`radiant_light_master`, `apps/bike_light`), §3.21 | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
-| `0x73` | Dropper Seatpost | Not implemented | primary spec (D00001638 Rev 1.0, deprecated) |
-| `0x74` | Suspension | Not implemented | primary spec (D000001612 Rev 2.0, deprecated) |
+| `0x73` | Dropper Seatpost | Not implemented. Being redefined as RadiANT Dropper Seatpost V2, dual-radio, not compatible with the old document ([radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D00001638 Rev 1.0, deprecated) |
+| `0x74` | Suspension | Not implemented. Being redefined as RadiANT Suspension V2, dual-radio, not compatible with the old document ([radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D000001612 Rev 2.0, deprecated) |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
 | `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter, no dongle search rows | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|
