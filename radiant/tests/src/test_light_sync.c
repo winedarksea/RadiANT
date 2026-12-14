@@ -92,8 +92,11 @@ ZTEST(radiant_light_sync, test_group_codec)
 	b[1] = 0x53u;
 	zassert_equal(radiant_light_group_decode(b, &o), -EINVAL, "signature");
 	b[1] = 0x52u;
-	b[7] = 0x8Au;
-	zassert_equal(radiant_light_group_decode(b, &o), -EINVAL, "age 10 with relay");
+	b[7] = 0x80u | (RADIANT_LIGHT_SYNC_AGE_MAX + 1u);
+	zassert_equal(radiant_light_group_decode(b, &o), -EINVAL, "age 73 with relay");
+	b[7] = 0x80u | RADIANT_LIGHT_SYNC_AGE_MAX;
+	zassert_equal(radiant_light_group_decode(b, &o), 0, "age 72 with relay");
+	zassert_true(o.relay && o.age == RADIANT_LIGHT_SYNC_AGE_MAX);
 }
 
 ZTEST(radiant_light_sync, test_cmd_codec)
@@ -168,12 +171,22 @@ ZTEST(radiant_light_sync, test_age_code)
 	zassert_equal(radiant_light_sync_age_code(0u), 0u);
 	zassert_equal(radiant_light_sync_age_code(MIN_MS - 1u), 0u);
 	zassert_equal(radiant_light_sync_age_code(MIN_MS), 1u);
-	zassert_equal(radiant_light_sync_age_code(3u * MIN_MS + 59000u), 2u);
-	zassert_equal(radiant_light_sync_age_code(4u * MIN_MS), 3u);
-	zassert_equal(radiant_light_sync_age_code(255u * MIN_MS), 8u);
-	zassert_equal(radiant_light_sync_age_code(256u * MIN_MS), 9u);
-	zassert_equal(radiant_light_sync_age_code(480u * MIN_MS), 9u, "8 h");
+	zassert_equal(radiant_light_sync_age_code(2u * MIN_MS - 1u), 8u);
+	zassert_equal(radiant_light_sync_age_code(2u * MIN_MS), 9u);
+	zassert_equal(radiant_light_sync_age_code(3u * MIN_MS + 59000u), 16u);
+	zassert_equal(radiant_light_sync_age_code(4u * MIN_MS), 17u);
+	zassert_equal(radiant_light_sync_age_code(255u * MIN_MS), 64u);
+	zassert_equal(radiant_light_sync_age_code(256u * MIN_MS), 65u);
+	zassert_equal(radiant_light_sync_age_code(480u * MIN_MS), 72u, "8 h");
 	zassert_equal(radiant_light_sync_age_code(0xFFFFFFFFu), RADIANT_LIGHT_SYNC_AGE_MAX);
+	/* The floor is the exact inverse: the first ms of each code. */
+	zassert_equal(radiant_light_sync_age_floor_ms(0u), 0u);
+	for (uint8_t c = 1u; c <= RADIANT_LIGHT_SYNC_AGE_MAX; c++) {
+		uint32_t f = radiant_light_sync_age_floor_ms(c);
+
+		zassert_equal(radiant_light_sync_age_code(f), c, "code %u", c);
+		zassert_equal(radiant_light_sync_age_code(f - 1u), c - 1u, "code %u", c);
+	}
 }
 
 /* ── Schedule ───────────────────────────────────────────────────────────── */
@@ -340,12 +353,12 @@ ZTEST(radiant_light_sync, test_rate_tracks_a_50_ppm_drift)
 	zassert_true(s.rate <= -900 && s.rate >= -1800, "rate %d", s.rate);
 	zassert_true(worst <= 33, "worst %d counts", worst);
 	/* A switch drops it: the rate was against the old domain (13 min
-	 * old by now: an older one). */
+	 * old by now: a far older one). */
 	open_window(LEAD);
-	hear(500u, 500u, 9u, false, 100);
+	hear(500u, 500u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 100);
 	close_window(LEAD, 0u, false);
 	open_window(LEAD);
-	hear(500u, 500u, 9u, false, 100);
+	hear(500u, 500u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 100);
 	close_window(LEAD, 0u, false);
 	zassert_equal(s.domain, 500u);
 	zassert_equal(s.rate, 0);
@@ -364,10 +377,10 @@ ZTEST(radiant_light_sync, test_busy_skips_corrections)
 
 		zassert_false(radiant_light_sync_advert(&s, &d, &a), "no 0xF9 mid-hold");
 		open_window(LEAD);
-		hear(300u, 50u, 9u, false, 1000); /* an older domain: not taken */
+		hear(300u, 50u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 1000); /* an older domain: not taken */
 		close_window(LEAD, 0u, true);
 		open_window(LEAD);
-		hear(300u, 50u, 9u, false, 1000);
+		hear(300u, 50u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 1000);
 		hear(200u, 100u, 0u, false, 100);
 		close_window(LEAD, 0u, true);
 		zassert_equal(s.stats.switches, 0u, "no switch mid-hold");
@@ -490,27 +503,28 @@ ZTEST(radiant_light_sync, test_a_jumping_best_does_not_block_a_steady_one)
 ZTEST(radiant_light_sync, test_younger_domain_is_not_adopted_and_ties_go_to_lower_id)
 {
 	setup();
-	/* Age our domain to code 3 through a member. */
+	/* Age our domain to code 25 (8 min) through a member. */
 	open_window(LEAD);
-	hear(200u, 100u, 3u, false, 0);
+	hear(200u, 100u, 25u, false, 0);
 	close_window(LEAD, 0u, false);
 	for (int i = 0; i < 3; i++) {
 		open_window(LEAD);
-		hear(200u, 100u, 3u, false, 0);
-		hear(500u, 50u, 2u, false, 1000); /* younger, lower ID */
+		hear(200u, 100u, 25u, false, 0);
+		hear(500u, 50u, 17u, false, 1000); /* half the age, lower ID */
+		hear(400u, 40u, 0u, false, 2000); /* new, lower ID */
 		close_window(LEAD, 0u, false);
 	}
 	zassert_equal(s.domain, 100u, "the group does not jump to a newcomer");
 	for (int i = 0; i < 2; i++) {
 		open_window(LEAD);
-		hear(200u, 100u, 3u, false, 0);
-		hear(600u, 99u, 3u, false, 1000); /* same age, lower ID */
+		hear(200u, 100u, 25u, false, 0);
+		hear(600u, 99u, 18u, false, 1000); /* a bit younger, lower ID */
 		close_window(LEAD, 0u, false);
 	}
-	zassert_equal(s.domain, 99u);
+	zassert_equal(s.domain, 99u, "within a factor of 2 the ID decides");
 	for (int i = 0; i < 3; i++) {
 		open_window(LEAD);
-		hear(700u, 101u, 3u, false, 0); /* same age, higher ID */
+		hear(700u, 101u, 25u, false, 0); /* older, higher ID */
 		close_window(LEAD, 0u, false);
 	}
 	zassert_equal(s.domain, 99u);
@@ -606,30 +620,79 @@ ZTEST(radiant_light_sync, test_events_10_min_apart_do_not_trip)
 ZTEST(radiant_light_sync, test_flip_back_counts_and_progress_does_not)
 {
 	setup();
-	/* Progress: ever better domains, every 40 s, five times: no trip. */
-	for (uint16_t k = 0u; k < 5u; k++) {
+	/* Progress: ever older domains (twice as old each), four times. */
+	for (uint16_t k = 0u; k < 4u; k++) {
 		for (int w = 0; w < 2; w++) {
 			open_window(LEAD);
-			hear((uint16_t)(900u - k), (uint16_t)(900u - k), (uint8_t)(1u + k), false, 0);
+			hear((uint16_t)(900u - k), (uint16_t)(900u - k),
+			     (uint8_t)(1u + RADIANT_LIGHT_SYNC_AGE_OCTAVE * k), false, 0);
 			close_window(LEAD, 0u, false);
 		}
 	}
-	zassert_equal(s.domain, 896u);
+	zassert_equal(s.domain, 897u);
 	zassert_equal(s.stats.trips, 0u);
 	zassert_equal(s.stats.flip_backs, 0u);
 	/* A domain it left (899) comes back as better: a flip-back. */
 	for (int w = 0; w < 2; w++) {
 		open_window(LEAD);
-		hear(899u, 899u, 9u, false, 0);
+		hear(899u, 899u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 0);
 		close_window(LEAD, 0u, false);
 	}
 	zassert_equal(s.stats.flip_backs, 1u);
 	zassert_equal(s.stats.trips, 0u, "one event");
 	/* A large in-domain correction now: the second. */
 	open_window(LEAD);
-	hear(899u, 899u, 9u, false, 3000);
+	hear(899u, 899u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 3000);
 	close_window(LEAD, 0u, false);
 	zassert_equal(s.stats.trips, 1u);
+}
+
+/* Two domains of about one age, each light's view of the age rolling over
+ * at its own moment: within a factor of 2 only the ID decides, so no
+ * flip-back. */
+ZTEST(radiant_light_sync, test_ages_within_an_octave_do_not_swap)
+{
+	setup();
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(200u, 100u, 25u, false, 0); /* ours, code 25 */
+		hear(50u, 50u, 24u, false, 900); /* one code younger, lower ID */
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 50u);
+	for (int w = 0; w < 4; w++) {
+		open_window(LEAD);
+		hear(50u, 50u, 24u, false, 0);
+		hear(200u, 100u, 31u, false, 900); /* the old domain rolled over first */
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 50u, "7 codes older: no swap back");
+	zassert_equal(s.stats.flip_backs, 0u);
+	/* An established domain still takes a light that is new. */
+	setup();
+	for (int w = 0; w < 2; w++) {
+		open_window(LEAD);
+		hear(300u, 300u, 1u, false, 0);
+		close_window(LEAD, 0u, false);
+	}
+	zassert_equal(s.domain, 300u);
+}
+
+/* A window that opened mid-hold is spoilt even if the hold ends before it
+ * closes: its offsets were heard against a moving phase. */
+ZTEST(radiant_light_sync, test_busy_during_a_window_spoils_it)
+{
+	setup();
+	for (int i = 0; i < 100000 && !radiant_light_sync_step(&s, now, LEAD, 0u, true); i++) {
+		now += 50u;
+	}
+	zassert_true(s.in_window);
+	hear(200u, 100u, 0u, false, 5000);
+	now += 500u;
+	(void)radiant_light_sync_step(&s, now, LEAD, 0u, false); /* the hold ends */
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), 0);
+	zassert_equal(s.stats.large, 0u);
 }
 
 ZTEST(radiant_light_sync, test_more_than_6_switches_in_10_min_is_an_event)

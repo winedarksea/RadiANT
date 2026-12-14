@@ -81,22 +81,44 @@ int radiant_light_group_cmd_decode(const uint8_t *body, struct radiant_light_gro
 
 /* ── Helpers ────────────────────────────────────────────────────────────── */
 
+/* Eighth-octave steps: 1024 * 2^(j/8), rounded. */
+static const uint16_t age_step[8] = {1024u, 1117u, 1218u, 1328u, 1448u, 1579u, 1722u, 1878u};
+
 uint8_t radiant_light_sync_age_code(uint32_t age_ms)
 {
 	uint32_t min = age_ms / MIN_MS;
-	uint8_t code = 0u;
+	uint8_t k = 0u;
+	uint8_t j = 0u;
+	uint32_t q;
 
-	while (min != 0u && code < RADIANT_LIGHT_SYNC_AGE_MAX) {
-		code++;
-		min >>= 1;
+	if (min == 0u) {
+		return 0u;
 	}
-	return code;
+	while ((min >> (k + 1u)) != 0u) {
+		k++;
+	}
+	if (k > (RADIANT_LIGHT_SYNC_AGE_MAX - 1u) / 8u) {
+		return RADIANT_LIGHT_SYNC_AGE_MAX;
+	}
+	q = (uint32_t)(((uint64_t)age_ms * 1024u) / ((uint64_t)MIN_MS << k));
+	while (j < 7u && q >= age_step[j + 1u]) {
+		j++;
+	}
+	return (uint8_t)(1u + 8u * k + j); /* k <= 8: at most 72 */
 }
 
-/* The shortest age a code stands for, in ms. */
-static uint32_t code_floor_ms(uint8_t code)
+uint32_t radiant_light_sync_age_floor_ms(uint8_t code)
 {
-	return code == 0u ? 0u : (1u << (code - 1u)) * MIN_MS;
+	uint64_t base;
+
+	if (code == 0u) {
+		return 0u;
+	}
+	if (code > RADIANT_LIGHT_SYNC_AGE_MAX) {
+		code = RADIANT_LIGHT_SYNC_AGE_MAX;
+	}
+	base = (uint64_t)MIN_MS << ((code - 1u) / 8u);
+	return (uint32_t)((base * age_step[(code - 1u) % 8u] + 1023u) / 1024u);
 }
 
 static bool within(uint32_t now, uint32_t t, uint32_t span)
@@ -114,10 +136,32 @@ static uint8_t own_code(const struct radiant_light_sync *s)
 	return radiant_light_sync_age_code(s->now_ms - s->born_ms);
 }
 
-/* Domain a better than domain b: older, then the lower ID. */
+/* Domain a before domain b, to rank candidates: older, then the lower ID. */
 static bool better(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b)
 {
 	return code_a > code_b || (code_a == code_b && a < b);
+}
+
+/* Worth leaving domain b (this light's) for domain a. An established domain
+ * (a minute or more) beats a new one; otherwise only a domain at least twice
+ * as old (RADIANT_LIGHT_SYNC_AGE_OCTAVE codes higher), or one within a factor
+ * of 2 that has the lower ID. Each light's view of a domain's age rolls over
+ * at its own moment, so (code, ID) alone would swap two domains of about the
+ * same age back and forth, each return a flip-back. Between two domains of
+ * about the same age only the ID decides, and as they age their ratio only
+ * shrinks, so once the ID has decided it never swaps back. */
+static bool worth_switching(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b)
+{
+	if (code_b == 0u || code_a == 0u) {
+		return code_a > code_b || (code_a == code_b && a < b);
+	}
+	if (code_a >= code_b + RADIANT_LIGHT_SYNC_AGE_OCTAVE) {
+		return true;
+	}
+	if (code_b >= code_a + RADIANT_LIGHT_SYNC_AGE_OCTAVE) {
+		return false;
+	}
+	return a < b;
 }
 
 static int16_t wrap16(int32_t v)
@@ -289,7 +333,7 @@ static void switch_to(struct radiant_light_sync *s, uint16_t domain, uint8_t cod
 	s->stats.switches++;
 	rate_reset(s);
 	s->domain = domain;
-	s->born_ms = s->now_ms - code_floor_ms(code);
+	s->born_ms = s->now_ms - radiant_light_sync_age_floor_ms(code);
 	s->last_member_ms = s->now_ms;
 	s->n_cand = 0u;
 	if (n > RADIANT_LIGHT_SYNC_MAX_SWITCHES) {
@@ -340,7 +384,7 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 			s->last_member_ms = s->now_ms;
 			if (h->age > code) {
 				/* One domain, one age: take the eldest heard. */
-				s->born_ms = s->now_ms - code_floor_ms(h->age);
+				s->born_ms = s->now_ms - radiant_light_sync_age_floor_ms(h->age);
 				code = h->age;
 			}
 			continue;
@@ -363,7 +407,7 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 		for (uint8_t k = 0u; k < n_c; k++) {
 			uint8_t j;
 
-			if (!better(c[k].code, c[k].domain, code, s->domain) ||
+			if (!worth_switching(c[k].code, c[k].domain, code, s->domain) ||
 			    !domain_median(s, c[k].domain, &c[k].med, &n)) {
 				continue;
 			}
@@ -455,7 +499,7 @@ static void evaluate_follow(struct radiant_light_sync *s, uint16_t main_dev)
 	for (uint8_t i = 0u; i < s->n_heard; i++) {
 		if (s->heard[i].dev == main_dev) {
 			s->domain = s->heard[i].domain;
-			s->born_ms = s->now_ms - code_floor_ms(s->heard[i].age);
+			s->born_ms = s->now_ms - radiant_light_sync_age_floor_ms(s->heard[i].age);
 			s->follow_known = true;
 			s->last_member_ms = s->now_ms;
 		}
@@ -488,6 +532,9 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 	s->now_ms = now_ms;
 	s->role = (uint8_t)role;
 	s->busy = busy;
+	/* Busy at any step of a window spoils all of it: offsets heard while
+	 * the phase was still moving. */
+	s->win_busy = s->win_busy || (s->in_window && busy);
 	if (role == RADIANT_LIGHT_SYNC_OFF) {
 		/* Mode 0, a rider's "sync off", a main's: no scan, no 0xF9.
 		 * Back on, it starts with the boot burst again. */
@@ -531,7 +578,7 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 		s->in_window = false;
 		s->stats.windows++;
 		if (role == RADIANT_LIGHT_SYNC_LEAD) {
-			evaluate_lead(s, busy);
+			evaluate_lead(s, busy || s->win_busy);
 		} else {
 			s->n_cand = 0u;
 			evaluate_follow(s, main_dev);
@@ -545,6 +592,7 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 	}
 	if (reached(now_ms, s->next_window_ms)) {
 		s->in_window = true;
+		s->win_busy = busy;
 		s->window_start_ms = now_ms;
 		s->window_no++;
 		s->n_heard = 0u;

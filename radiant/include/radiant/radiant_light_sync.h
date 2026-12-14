@@ -15,8 +15,9 @@
  * [0] 0xF9, [1] 'R' (0x52), [2] version 1, [3..4] pos: the sender's position
  * in the 2 s cycle at this frame's transmission (LE), [5..6] domain: the
  * founder's device number (LE, never 0), [7] bits 0-6 age: 0 under a minute,
- * else 1 + log2 of the domain's age in minutes, at most
- * RADIANT_LIGHT_SYNC_AGE_MAX (8 h is more than any ride); bit 7 relay: the
+ * else 1 + 8 * log2 of the domain's age in minutes, rounded down (eight
+ * steps per doubling), at most RADIANT_LIGHT_SYNC_AGE_MAX (72, about 7.8 h,
+ * more than any ride); bit 7 relay: the
  * sender is a secondary following its own main light, whose phase it
  * repeats (counted as a member only where no other member is heard).
  *
@@ -28,7 +29,10 @@
  * Election by domains, not leaders: a domain is a phase a founder started
  * and every member keeps alive. A light joins the OLDER domain (lower ID
  * breaks a tie), after hearing it in two scan windows in a row at a
- * consistent phase (within 5 ms); it keeps the best few candidates of a
+ * consistent phase (within 5 ms), established (a minute old) over new,
+ * else only a domain at least twice as old (8 codes higher) or, within a
+ * factor of 2, one with a lower ID, so two of about one age never swap back
+ * and forth; it keeps the best few of a
  * window, so one that jumps never blocks a steady one. Inside a domain each
  * light moves by half the median offset to the members it heard, while that
  * is under 20 ms, and feeds a quarter of what is left into a rate (leaking
@@ -69,7 +73,8 @@ extern "C" {
 #define RADIANT_LIGHT_SYNC_CYCLE        65536u   /* 2 s */
 #define RADIANT_LIGHT_SYNC_SMALL        655      /* 20 ms: a small correction */
 #define RADIANT_LIGHT_SYNC_CONSISTENT   164      /* 5 ms: switch hysteresis */
-#define RADIANT_LIGHT_SYNC_AGE_MAX      9u       /* 256 min and over */
+#define RADIANT_LIGHT_SYNC_AGE_MAX      72u      /* about 7.8 h and over */
+#define RADIANT_LIGHT_SYNC_AGE_OCTAVE   8u       /* codes per doubling of age */
 
 #define RADIANT_LIGHT_SYNC_MEMBERS      16u      /* heard per window */
 #define RADIANT_LIGHT_SYNC_WINDOW_MS    1100u
@@ -144,6 +149,7 @@ struct radiant_light_sync {
 	bool     in_window;
 	bool     tripped;
 	bool     busy;            /* the master was holding at the last step */
+	bool     win_busy;        /* ... at any step of the open window */
 	bool     follow_known;    /* follower: heard its main's 0xF9 */
 	uint8_t  role;            /* enum radiant_light_sync_role, last step */
 	uint16_t domain;
@@ -196,6 +202,9 @@ int radiant_light_group_cmd_decode(const uint8_t *body, struct radiant_light_gro
 
 /* The age code for an age in ms. */
 uint8_t radiant_light_sync_age_code(uint32_t age_ms);
+
+/** The shortest age, in ms, that @p code stands for (0 for code 0). */
+uint32_t radiant_light_sync_age_floor_ms(uint8_t code);
 
 /* Switched on (or woken): a fresh start, founder of its own domain. */
 void radiant_light_sync_init(struct radiant_light_sync *s, uint16_t self, uint32_t now_ms);

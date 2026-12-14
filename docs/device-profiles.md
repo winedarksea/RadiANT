@@ -2392,8 +2392,9 @@ give high and leave the pattern to the app.
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC`,
 `radiant_light_sync.h`). Each light that runs it sends `0xF9` with its
 cycle position, its **domain** (the device number of the light that founded
-its phase) and the domain's age (0 under a minute, else 1 + log2 of the
-minutes, at most 9). Every 20 s, every 5 s in the first minute, the light
+its phase) and the domain's age code (0 under a minute, else 1 + 8 x log2
+of the minutes rounded down, so eight steps per doubling, at most 72, about
+7.8 h). Every 20 s, every 5 s in the first minute, the light
 scans for 1.1 s at the lowest radio priority and places each `0xF9` it hears
 by the radio's RX timestamp.
 - **Roles.** A light on its own and a main light lead. A secondary under a
@@ -2401,9 +2402,14 @@ by the radio's RX timestamp.
   never moves on its own, since the marker sets its phase. A secondary
   under a foreign main (no marker within 10 s of connecting) leads. Off:
   mode 0, a rider's `0xFA` off, or its main's marker saying off.
-- **Election.** A light joins an older domain, or one the same age with a
-  lower device number, once it has heard that domain in two windows in a
-  row with offsets within 5 ms. It keeps the best few candidates of each
+- **Election.** A light joins an established domain (a minute or more) over
+  a new one, a domain at least twice as old (8 codes higher) as its own, or,
+  within a factor of 2, one with a lower device number, once it has heard
+  that domain in two windows in a row with offsets within 5 ms. Each light
+  sees a domain's code roll over at its own moment, so two domains of about
+  one age must not be ranked by age: by the ID they never swap back and
+  forth. A light in a hold neither sends `0xF9` nor uses a window that was
+  open during the hold. It keeps the best few candidates of each
   window, so a spoofer minting a new domain each frame never blocks a
   steady one. The joiner moves; the group does not.
 - **In step.** Within a domain each light moves by half the median offset

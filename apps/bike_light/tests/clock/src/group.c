@@ -467,7 +467,7 @@ static void foreign(uint64_t t)
 	}
 	if (spoof_on) {
 		static uint16_t dom = 1u;
-		struct radiant_light_group g = {.pos = (uint16_t)rnd(), .age = 9u};
+		struct radiant_light_group g = {.pos = (uint16_t)rnd(), .age = RADIANT_LIGHT_SYNC_AGE_MAX};
 		uint8_t b[8];
 
 		if (spoof_flip_domain) {
