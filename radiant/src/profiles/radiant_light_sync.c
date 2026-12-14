@@ -142,20 +142,28 @@ static bool better(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b)
 	return code_a > code_b || (code_a == code_b && a < b);
 }
 
-/* Worth leaving domain b (this light's) for domain a. An established domain
- * (a minute or more) beats a new one; otherwise only a domain at least twice
- * as old (RADIANT_LIGHT_SYNC_AGE_OCTAVE codes higher), or one within a factor
- * of 2 that has the lower ID. Each light's view of a domain's age rolls over
- * at its own moment, so (code, ID) alone would swap two domains of about the
- * same age back and forth, each return a flip-back. Between two domains of
- * about the same age only the ID decides, and as they age their ratio only
- * shrinks, so once the ID has decided it never swaps back. */
-static bool worth_switching(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b)
+/* Worth leaving this light's domain (ID b, code_b) for domain a. An
+ * established domain (a minute or more) beats a new one. Otherwise a domain
+ * wins on age only if it is at least twice as old (RADIANT_LIGHT_SYNC_AGE_OCTAVE
+ * codes higher) as the oldest domain this light held in the last 10 min,
+ * aged to now (`held`, at least code_b); it loses if this light's is twice
+ * as old as it; in between the lower ID wins.
+ *
+ * Why not plain (code, ID): each light's view of a domain's age rolls over
+ * at its own moment, so two domains of about one age would swap back and
+ * forth. Why `held` and not code_b: a band in which the ID decides is not
+ * transitive, so steps down by ID (each up to 7 codes) followed by one step
+ * up by age would close a cycle (B -> A by ID, A -> C by age, C -> B by ID).
+ * Measured against `held`, a step by age always goes higher than anything
+ * held in the last 10 min, and a step by ID always to a lower ID, so the
+ * steps cannot come round. */
+static bool worth_switching(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t b,
+			    uint8_t held)
 {
 	if (code_b == 0u || code_a == 0u) {
 		return code_a > code_b || (code_a == code_b && a < b);
 	}
-	if (code_a >= code_b + RADIANT_LIGHT_SYNC_AGE_OCTAVE) {
+	if (code_a >= held + RADIANT_LIGHT_SYNC_AGE_OCTAVE) {
 		return true;
 	}
 	if (code_b >= code_a + RADIANT_LIGHT_SYNC_AGE_OCTAVE) {
@@ -164,29 +172,21 @@ static bool worth_switching(uint8_t code_a, uint16_t a, uint8_t code_b, uint16_t
 	return a < b;
 }
 
-/* Left `domain` within the last 10 min. */
-static bool left_recently(const struct radiant_light_sync *s, uint16_t domain)
+/* The age code now of the oldest domain held in the last 10 min, this
+ * light's own (code `own`) included. Domains left by founding (the lease)
+ * are not remembered: no group is there to come back to. */
+static uint8_t held_code(const struct radiant_light_sync *s, uint8_t own)
 {
+	uint8_t held = own;
+
 	for (uint8_t i = 0u; i < RADIANT_LIGHT_SYNC_LEFT; i++) {
-		if (s->left[i] == domain && within(s->now_ms, s->left_ms[i], RADIANT_LIGHT_SYNC_MEMORY_MS)) {
-			return true;
+		if (s->left[i] != 0u && within(s->now_ms, s->left_ms[i], RADIANT_LIGHT_SYNC_MEMORY_MS)) {
+			uint8_t c = radiant_light_sync_age_code(s->now_ms - s->left_born_ms[i]);
+
+			held = c > held ? c : held;
 		}
 	}
-	return false;
-}
-
-/* worth_switching() is not transitive: B -> A by ID, A -> C by age, C -> B
- * by ID is a cycle. So a domain left within 10 min is taken back only when
- * it is at least twice as old as this light's: every switch then either
- * goes to a domain not left recently or climbs an octave, and none cycles. */
-static bool may_switch(const struct radiant_light_sync *s, uint8_t code_a, uint16_t a,
-		       uint8_t code_b)
-{
-	if (!worth_switching(code_a, a, code_b, s->domain)) {
-		return false;
-	}
-	return !left_recently(s, a) || (code_b == 0u && code_a != 0u) ||
-	       code_a >= code_b + RADIANT_LIGHT_SYNC_AGE_OCTAVE;
+	return held;
 }
 
 static int16_t wrap16(int32_t v)
@@ -343,6 +343,7 @@ static void switch_to(struct radiant_light_sync *s, uint16_t domain, uint8_t cod
 	}
 	s->left[slot] = s->domain;
 	s->left_ms[slot] = s->now_ms;
+	s->left_born_ms[slot] = s->born_ms;
 	/* More than 6 switches in 10 min. */
 	for (uint8_t i = 0u; i < s->n_sw; i++) {
 		if (within(s->now_ms, s->sw_ms[i], RADIANT_LIGHT_SYNC_MEMORY_MS)) {
@@ -427,12 +428,13 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 	}
 	/* Keep the better ones, best first. */
 	{
+		uint8_t held = held_code(s, code);
 		uint8_t m = 0u;
 
 		for (uint8_t k = 0u; k < n_c; k++) {
 			uint8_t j;
 
-			if (!may_switch(s, c[k].code, c[k].domain, code) ||
+			if (!worth_switching(c[k].code, c[k].domain, code, s->domain, held) ||
 			    !domain_median(s, c[k].domain, &c[k].med, &n)) {
 				continue;
 			}

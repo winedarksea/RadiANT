@@ -679,14 +679,16 @@ ZTEST(radiant_light_sync, test_ages_within_an_octave_do_not_swap)
 }
 
 /* Three domains whose ages span two octaves, IDs the other way round:
- * B -> A by ID, A -> C by age, and C -> B by ID would close a cycle. A
- * domain left within 10 min comes back only if an octave older. */
+ * B -> A by ID, A -> C by age, C -> B by ID would be a cycle. Age is
+ * measured against the oldest domain held in the last 10 min (B), so C,
+ * 7 codes older than B, does not take the light off A. */
 ZTEST(radiant_light_sync, test_three_domains_do_not_cycle)
 {
 	static const struct {
 		uint16_t dev, domain;
 		uint8_t code;
-	} seq[] = {{220u, 20u, 27u}, {210u, 10u, 20u}, {230u, 30u, 34u}, {220u, 20u, 27u}};
+	} seq[] = {{220u, 20u, 27u}, {210u, 10u, 20u}, {230u, 30u, 34u}, {220u, 20u, 27u},
+		   {230u, 30u, 34u}};
 
 	setup();
 	for (uint8_t i = 0u; i < ARRAY_SIZE(seq); i++) {
@@ -696,22 +698,51 @@ ZTEST(radiant_light_sync, test_three_domains_do_not_cycle)
 			close_window(LEAD, 0u, false);
 		}
 	}
-	zassert_equal(s.domain, 30u, "no return to B");
-	zassert_equal(s.stats.switches, 3u);
+	zassert_equal(s.domain, 10u, "C is not twice as old as B");
+	zassert_equal(s.stats.switches, 2u);
 	zassert_equal(s.stats.flip_backs, 0u);
-	/* Back to A only once it is an octave older than C. */
+	/* C an octave older than B: then it does take the light. */
 	for (int w = 0; w < 2; w++) {
 		open_window(LEAD);
-		hear(210u, 10u, 41u, false, 0);
+		hear(230u, 30u, 35u, false, 0);
 		close_window(LEAD, 0u, false);
 	}
-	zassert_equal(s.domain, 30u, "7 codes older: not yet");
-	for (int w = 0; w < 2; w++) {
-		open_window(LEAD);
-		hear(210u, 10u, 42u, false, 0);
-		close_window(LEAD, 0u, false);
+	zassert_equal(s.domain, 30u);
+	/* A member of C goes to B by ID, then A by ID (A is more than an
+	 * octave younger than C, but not than B): the group ends on A. */
+	setup();
+	for (uint8_t i = 2u; i < ARRAY_SIZE(seq); i++) {
+		for (int w = 0; w < 2; w++) {
+			open_window(LEAD);
+			hear(seq[i].dev, seq[i].domain, seq[i].code, false, 0);
+			hear(210u, 10u, 20u, false, 0);
+			close_window(LEAD, 0u, false);
+		}
 	}
 	zassert_equal(s.domain, 10u);
+	zassert_equal(s.stats.flip_backs, 0u);
+}
+
+/* Steps down by ID, each under an octave, then one up by age to a domain
+ * left: 340 -> 299 -> 257 -> 67 -> 340 must not happen. */
+ZTEST(radiant_light_sync, test_steps_down_by_id_do_not_climb_back)
+{
+	static const struct {
+		uint16_t domain;
+		uint8_t code;
+	} seq[] = {{340u, 46u}, {299u, 46u}, {257u, 40u}, {67u, 34u}, {340u, 46u}};
+
+	setup();
+	for (uint8_t i = 0u; i < ARRAY_SIZE(seq); i++) {
+		for (int w = 0; w < 2; w++) {
+			open_window(LEAD);
+			hear((uint16_t)(seq[i].domain + 1000u), seq[i].domain, seq[i].code, false, 0);
+			close_window(LEAD, 0u, false);
+		}
+	}
+	zassert_equal(s.domain, 67u);
+	zassert_equal(s.stats.switches, 4u);
+	zassert_equal(s.stats.flip_backs, 0u);
 }
 
 /* A window that opened mid-hold is spoilt even if the hold ends before it

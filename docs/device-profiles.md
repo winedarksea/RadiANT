@@ -2403,15 +2403,16 @@ by the radio's RX timestamp.
   under a foreign main (no marker within 10 s of connecting) leads. Off:
   mode 0, a rider's `0xFA` off, or its main's marker saying off.
 - **Election.** A light joins an established domain (a minute or more) over
-  a new one, a domain at least twice as old (8 codes higher) as its own, or,
-  within a factor of 2, one with a lower device number, once it has heard
-  that domain in two windows in a row with offsets within 5 ms. Each light
-  sees a domain's code roll over at its own moment, so two domains of about
-  one age must not be ranked by age: by the ID they never swap back and
-  forth. A domain the light left in the last 10 min it takes back only if
-  it is an octave older than its own, so three domains never cycle. A
-  light in a hold neither sends `0xF9` nor uses a window that was
-  open during the hold. It keeps the best few candidates of each
+  a new one; otherwise a domain at least twice as old (8 codes higher) as
+  the oldest domain the light held in the last 10 min, or else, unless its
+  own domain is twice as old, one with a lower device number. It switches
+  once it has heard that domain in two windows in a row with offsets within
+  5 ms. Each light sees a domain's code roll over at its own moment, so two
+  domains of about one age are not ranked by age: by the ID they never swap
+  back and forth. Measuring age against the oldest domain held, not the
+  current one, keeps steps down by ID followed by one step up by age from
+  ever coming round to a domain left. A light in a hold neither sends
+  `0xF9` nor uses a window that was open during the hold. It keeps the best few candidates of each
   window, so a spoofer minting a new domain each frame never blocks a
   steady one. The joiner moves; the group does not.
 - **In step.** Within a domain each light moves by half the median offset
