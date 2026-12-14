@@ -96,7 +96,7 @@ and after the scan. No drift.
 ## Not done
 
 - No per-slot proof that CONSTLAT rises before the radio ramps: the sampler cannot read RADIO state. The evidence is
-  statistical plus the acquire's position at event start (A4 disassembly).
+  statistical (CONSTLAT sampled on while the scan kept the radio busy).
 - No estimate run with `tools/ant_power_est.py` (the dongle image has no CPU accounting; the CONSTLAT row is the
   only one that changes).
 - The Kconfig default was not changed; that is the owner's call.

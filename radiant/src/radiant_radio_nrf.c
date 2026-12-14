@@ -2087,8 +2087,9 @@ static uint32_t air_lead_us(enum radiant_phy phy, uint8_t addr_len)
 
 /*
  * RSSI temperature correction, errata 153 (nRF52840) / 225 (nRF52833). The
- * thresholds are copied from Nordic's nrf_802154_rssi.c (BSD-3-Clause), not
- * measured here. This file works in negated dBm, so corrected_dbm = raw_dbm - corr.
+ * threshold table is Nordic's, taken from nrf_802154_rssi.c (Copyright (c)
+ * Nordic Semiconductor ASA, BSD-3-Clause) and not measured here. Only the
+ * numbers are used; the code below is written independently. This file works in negated dBm, so corrected_dbm = raw_dbm - corr.
  * Nordic applies the opposite sign to thresholds, so a threshold compared with
  * rssi_dbm must not be corrected the same way.
  *

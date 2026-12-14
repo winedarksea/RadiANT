@@ -25,11 +25,11 @@ something up the way Zwift does". **Run it once with a known-good nRF52840
 stick attached and confirm it PASSes; until then, treat every FAIL here as
 unproven.**
 
-ANT_DLL's acceptance test is on the VENDOR ID ONLY - `0x0FCF` or `0x1915`,
-with no product-ID comparison anywhere in the binary (full disassembly
-findings in `docs/ti-dongle-usb-identity.md`). That is what makes the CP2102N
-impersonation tractable: the PID is free, so it can be chosen to avoid
-colliding with the libusb0 binding the nRF52840 sticks rely on.
+Observed: ANT_DLL opens the stick when the shim's identity DLL reports
+`0x0FCF:0x1008` (see `docs/ti-dongle-usb-identity.md`). That is what makes the
+CP2102N route tractable: the shim reports the identity, so the PID can be
+chosen to avoid colliding with the libusb0 binding the nRF52840 sticks rely on,
+and the chip itself is never reprogrammed.
 """
 
 from __future__ import annotations
@@ -164,14 +164,10 @@ def main() -> int:
 
     print("\n--- ANT_Init(%d, %d, port_type=%d, framer=0) ---"
           % (args.device, args.baud, args.port_type))
-    # FOUR arguments, not two. The export named ANT_Init is really ANT_InitExt:
-    # its prologue reads cl, edx, r8b and r9b -
-    #     movzx ebp, cl    ; device number
-    #     mov   esi, edx   ; baud rate
-    #     movzx ebx, r8b   ; port type   0 = USB, 1 = COM
-    #     movzx edi, r9b   ; framer type 0 = basic
-    # Calling it with two arguments leaves r8/r9 holding garbage and it fails
-    # without a single I/O operation - reads exactly like "no dongle" and isn't.
+    # FOUR arguments, not two: (device number, baud rate, port type
+    # 0 = USB / 1 = COM, framer type 0 = basic) - ANT_InitExt's parameter list.
+    # Called with two it fails without a single I/O operation (observed), which
+    # reads exactly like "no dongle" and isn't.
     lib.ANT_Init.restype = C.c_bool
     lib.ANT_Init.argtypes = [C.c_ubyte, C.c_ulong, C.c_ubyte, C.c_ubyte]
     init = False

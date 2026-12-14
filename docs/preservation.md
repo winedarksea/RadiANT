@@ -101,7 +101,7 @@ not done: master is pushed and the working tree is shared.
 
 | Class | Decision | Why |
 |---|---|---|
-| **Our own firmware images** (`archive/firmware/`) | **Committed, with a caveat** | They are builds of this repository, so the *sources* are ours. But `CURRENT-after-0.8.0.uf2` is a whole-flash readback of a device running the sdk-ant backend, so `libant.a`'s object code is inside it. See the caveat below — this is the one item in `archive/` whose position is not clean. |
+| **Our own firmware images** (`archive/firmware/`) | **Committed, only if no sdk-ant is linked** | They are builds of this repository, so the *sources* are ours. An image that links `libant.a` carries Nordic/Garmin object code and is never committed. See the note below on the one that was. |
 | **Garmin's libusb-win32 driver package** | **Not redistributed** | The package is Garmin's. libusb0 inside it is LGPL, and LGPL on a component does not make the vendor's package redistributable — it constrains what Garmin owed *us*, not what we may hand on. What we keep instead is the SHA-256 of every file, both provenance paths, and an INF we wrote from scratch. |
 | **ANT Message Protocol and Usage Rev 5.1** | **Not redistributed — pointers and hash only** | Free to download is not the same as ours to republish. Garmin retains copyright in the document; no licence accompanies the download. The SHA-256 lets anyone confirm the copy they find is the copy we read, which is the part that actually matters for a clean-room record. |
 | **ANT+ device profile documents** | **Not redistributed, and not committed even as mirrors** | Not freely redistributable, Garmin copyright. Committing a mirror would combine redistribution risk with clean-room contamination in one act: it would put non-redistributable material in the same tree as `radiant/**`, whose whole defence is that it never touched it. Listed in `archive/specs/README.md` as references only. |
@@ -110,26 +110,21 @@ not done: master is pushed and the working tree is shared.
 | **Our own wire captures** (`archive/captures/`) | **Committed — highest value, entirely safe** | Recordings of our own device, made on our own bench, with our own tools. No third party has any interest in them. They are also the only thing here that turns "the rebuild is compatible" from a claim into a regression test. |
 | **sdk-ant performance baselines** (`archive/benchmarks/`) | **Committed — and the most perishable item in the project** | Numbers we measured. They are not derived from sdk-ant's code, only from its behaviour on our hardware. The moment access to sdk-ant lapses these become unobtainable, and every A/B gate in `docs/testing.md` is measured against them. You cannot A/B against a baseline you never recorded. |
 
-### The caveat on `archive/firmware/CURRENT-after-0.8.0.uf2`
+### Removed: `archive/firmware/CURRENT-after-0.8.0.uf2`
 
-That file is a full flash readback — Adafruit bootloader 0.8.0 at `0x1000`, our
-application at `0x26000` — of a Feather running the sdk-ant backend. The
-application therefore contains `libant.a`'s compiled code, linked in.
+That file was a full flash readback — Adafruit bootloader 0.8.0 at `0x1000`,
+our application at `0x26000` — of a Feather running the sdk-ant backend, so it
+contained `libant.a`'s compiled code. It predated this policy. On 2026-12-14 it
+was deleted and removed from the repository's history. The one fact it
+documented, the bootloader's readback window (`0x1000`–`0xEA000`), is kept as a
+recorded measurement in
+[`archive/firmware/README.md`](../archive/firmware/README.md).
 
-It predates this policy and is already in the repository's history, so removing
-it now would cost a history rewrite and would not un-publish anything. It is
-kept because it is the only artifact that documents the exact bootloader window
-(`0x1000`–`0xEA000`) the flash-log offsets are chosen against, and that fact is
-otherwise unrecoverable without a bench session. But it is recorded here as a
-known exception rather than left to be discovered:
-
-- **Do not attach it to a release**, and do not add further sdk-ant-linked
-  images to `archive/`.
+- Do not add any sdk-ant-linked image to `archive/`, or attach one to a
+  release.
 - A `core` or `stub` build carries no `libant.a` and has none of this problem.
-  Once `radiant` can produce an equivalent readback, that is the image this
-  directory should keep.
-- If the sdk-ant licence position is ever formally reviewed, this file is the
-  first thing on the list.
+  If the readback window needs re-checking, a readback of one of those is the
+  image to commit.
 
 ---
 

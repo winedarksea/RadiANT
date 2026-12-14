@@ -602,11 +602,11 @@
  * extension messages, but no value in that block is corroborated by anything
  * in this repository - the whole host-callable API in archive/host-
  * api/ant_dll_exports.json tops out at 0x7B - so no number is recorded here.
- * The Wave 2 shim looked and came back empty as well: sdk-ant v2.1.0 defines
- * no such id anywhere in its headers or sources, so this stays unresolved
- * rather than merely unverified. Recover it once the value is known, in
- * protocol/ant_wire.yaml, and regenerate; see the unresolved table in
- * docs/ant-serial-protocol.md. [host-api + verify:sdk-ant-shim]
+ * The Wave 2 shim looked and came back empty as well: sdk-ant v2.1.0's
+ * headers define no such id, so this stays unresolved rather than merely
+ * unverified. Recover it once the value is known, in protocol/ant_wire.yaml,
+ * and regenerate; see the unresolved table in docs/ant-serial-protocol.md.
+ * [host-api + verify:sdk-ant-shim]
  */
 
 /*
@@ -731,7 +731,11 @@
  * while it was unresolved the capabilities form of the request declined. Used
  * at apps/common/ant_radio_stub.c:254, where it bounds the memset; the #ifdef
  * on this name that stood in for it there now resolves, so the fallback has
- * been removed. [sdk-ant-shim + verify:sdk-ant-shim]
+ * been removed. OPEN (2026-12-14): Rev 5.1 sec 9.5.7.7 (p.123) lays this
+ * reply out as a message-type byte, a max-packet-length byte and 3 feature
+ * bytes - 5, not 4. A capture of a retail stick answering this request would
+ * settle it and replace the shim as the source. [sdk-ant-shim + verify:sdk-
+ * ant-shim]
  */
 #define RADIANT_WIRE_MESG_CONFIG_ADV_BURST_REQ_CAPABILITIES_SIZE 4
 
@@ -1030,10 +1034,10 @@
  * instead, and is never sent on USB builds). It sent 0x00 until 2026-08-20,
  * which told hosts the stick had cold-booted and defeated the one thing this
  * byte is watched for - telling an unexpected reset apart from the host's
- * own. The basis for 0x20 is sdk-ant's own header, which ant_radio_sdk_ant.c
- * pins with WIRE_EQ(STARTUP_COMMAND_RESET, RESET_CMD); no observed retail-
- * stick capture of this frame exists here, and the 0x20 frame vectors are
- * tagged hand, not observed. [tools (ant_probe)]
+ * own. The basis for 0x20 is the free spec: Rev 5.1 sec 9.5.3.1 (p.93) names
+ * bit 5 COMMAND_RESET. No observed retail-stick capture of this frame exists
+ * here, and the 0x20 frame vectors are tagged hand, not observed. [rev5.1 sec
+ * 9.5.3.1, tools (ant_probe)]
  */
 #define RADIANT_WIRE_STARTUP_COMMAND_RESET                   0x20
 
@@ -1315,14 +1319,14 @@
 /*
  * Set alongside a mask number to apply the mask to acknowledged data as well
  * as broadcast. The radio backend masks it off before range-checking the mask
- * number. The bit's value appears nowhere in this repository, so it was
- * recovered by the Wave 2 shim and is BUILD_ASSERTed in
- * apps/common/ant_radio_sdk_ant.c. Note that it shares its value with
- * INVALID_SDU_MASK's top bit, which is why the mask number must be range-
- * checked after the bit is cleared and not before. Used at
- * apps/common/ant_radio_stub.c:587; the local placeholder that stood in for
- * it there guessed the value correctly and has been retired. [sdk-ant-shim +
- * verify:sdk-ant-shim]
+ * number. Rev 5.1 sec 9.5.2.29 (p.84) defines bit 7 of the selected-data byte
+ * as "filter broadcast and acknowledged messages"; the optional sdk-ant
+ * backend also BUILD_ASSERTs it in apps/common/ant_radio_sdk_ant.c. Note that
+ * it shares its value with INVALID_SDU_MASK's top bit, which is why the mask
+ * number must be range-checked after the bit is cleared and not before. Used
+ * at apps/common/ant_radio_stub.c:587; the local placeholder that stood in
+ * for it there guessed the value correctly and has been retired. [rev5.1 sec
+ * 9.5.2.29 + verify:sdk-ant-shim]
  */
 #define RADIANT_WIRE_SDU_MASK_ACK_CONFIG_BIT                 0x80
 
@@ -1696,8 +1700,8 @@
 
 /*
  * RF-active notification: an event when the time to the next synchronous RF
- * activity exceeds a configured threshold. Set in the observed reply. [sdk-
- * ant-shim + verify:sdk-ant-shim]
+ * activity exceeds a configured threshold. Set in the observed reply. [rev5.1
+ * sec 9.5.7.4 + verify:sdk-ant-shim]
  */
 #define RADIANT_WIRE_CAPABILITIES_RFACTIVE_NOTIFICATION_ENABLED 0x01
 

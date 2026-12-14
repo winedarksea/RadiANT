@@ -26,9 +26,9 @@ supply them, backed by the COM port:
 | `DSI_SiUSBXp_3_1.DLL` | the transport — `SI_Open`, `SI_Read`, `SI_Write`, `SI_SetBaudRate`, … over `\\.\COMn` |
 | `DSI_CP210xManufacturing_3_1.dll` | the identity — `CP210x_GetDeviceVid` answers `0x0FCF` |
 
-**ANT_DLL accepts a device on its vendor ID alone** — `0x0FCF` or `0x1915`,
-with no product-id comparison anywhere in its binary. So the identity DLL
-answering `0x0FCF` is sufficient, and **the dongle is never touched**: no
+**Observed: ANT_DLL opens the stick when the identity DLL answers
+`0x0FCF:0x1008`.** So that is what it answers, and **the dongle is never
+touched**: no
 VID/PID reprogramming, no driver change, no elevation, and the COM port keeps
 working for every tool in `tools/`.
 
@@ -53,12 +53,12 @@ its directory.
 
 ## The trap that cost the most
 
-**`ANT_Init` takes FOUR arguments, not two.** Its prologue reads `cl`, `edx`,
-`r8b`, `r9b` — the export named `ANT_Init` is really
-`ANT_InitExt(deviceNum, baud, ucPortType, ucFramerType)`, where `ucPortType` is
-0 for USB and 1 for COM. Called with two arguments it returns FALSE **without
-performing a single I/O operation** — no `LoadLibrary`, no `CreateFile` — which
-reads exactly like "no dongle present" and is nothing of the sort.
+**`ANT_Init` takes FOUR arguments, not two:**
+`ANT_Init(deviceNum, baud, ucPortType, ucFramerType)` (the parameter list of
+`ANT_InitExt`), where `ucPortType` is 0 for USB and 1 for COM. Called with two
+arguments it returns FALSE **without performing a single I/O operation** — no
+`LoadLibrary`, no `CreateFile` — which reads exactly like "no dongle present"
+and is nothing of the sort. This was found by calling it and watching its I/O.
 
 That one mistake produced a whole chain of confident, wrong conclusions:
 that ANT_DLL never tries its USBXpress backend, that supplying these DLLs could

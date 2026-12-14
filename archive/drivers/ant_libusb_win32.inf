@@ -149,9 +149,9 @@ libusb0.dll,libusb0_x86.dll
 
 [Strings]
 ProviderName       = "RadiANT (open source, clean-room; not affiliated with Garmin or Dynastream)"
-ManufacturerName   = "Dynastream Innovations Inc. (VID 0FCF)"
+ManufacturerName   = "ANT USB devices, VID 0FCF (Garmin/Dynastream and compatibles)"
 DiskName           = "libusb-win32 driver files"
 ServiceDisplayName = "libusb-win32 driver (libusb0.sys)"
-Device_1009        = "ANT USB-m (0FCF:1009)"
-Device_1008        = "ANT USB Stick 2 (0FCF:1008)"
-Device_1004        = "ANT USB Stick (0FCF:1004)"
+Device_1009        = "ANT USB device, 0FCF:1009 (ANT USB-m or compatible)"
+Device_1008        = "ANT USB device, 0FCF:1008 (ANT USB Stick 2 or compatible)"
+Device_1004        = "ANT USB device, 0FCF:1004 (ANT USB Stick or compatible)"
