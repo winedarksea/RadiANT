@@ -188,6 +188,7 @@ class Rider:
         self.trips = 0
         self.blips = 0
         self.corrections = []
+        self.gen = 0                     # bumped by each switch-on (a reboot)
 
     # -- clocks --
     def local_ms(self, t):
@@ -198,6 +199,7 @@ class Rider:
 
     def switch_on(self, t):
         self.on = True
+        self.gen += 1
         self.m = SimMaster(2, STD, battery=2, device_number=self.dev,
                            group_sync=True, initial_mode=self.mode)
         self.s = ap.LightSync(self.dev, self.local_ms(t))
@@ -310,8 +312,11 @@ class Spoofer:
 
 
 class Sim:
-    def __init__(self, seed, *, pack=False, verify=False, verbose=False, step_at_tick=False):
+    def __init__(self, seed, *, pack=False, verify=False, verbose=False, step_at_tick=False,
+                 restart=False):
         self.seed, self.pack, self.verify, self.verbose = seed, pack, verify, verbose
+        self.restart = restart
+        self.restarted = None            # the founder-restart record, if one ran
         self.step_at_tick = step_at_tick
         self.rng = random.Random(seed)
         self.rng_v = random.Random(seed ^ 0x5A5A)
@@ -381,6 +386,8 @@ class Sim:
         if self.spoofer is not None:
             self.at(rng.uniform(0, 1e6), self.on_spoof, self.spoofer)
         self.at(0.0, self.on_move)
+        if self.restart:
+            self.at(self.quiet_from + 30e6 if not self.pack else 10 * 60e6, self.on_restart)
         if self.mode_changes:
             for r in self.riders:
                 for _ in range(rng.randint(0, 3)):
@@ -423,9 +430,56 @@ class Sim:
     def on_switch_on(self, t, r):
         r.switch_on(t)
         self.update_range(t)
-        self.at(t + T_MSG / r.rate, self.on_tick, r)
+        self.at(t + T_MSG / r.rate, self.on_tick, r, r.gen)
         if not self.step_at_tick:
-            self.at(t + self.rng.uniform(0, 100e3), self.on_step, r)
+            self.at(t + self.rng.uniform(0, 100e3), self.on_step, r, r.gen)
+
+    def on_restart(self, t):
+        """The founder of the largest domain reboots: a new master and
+        LightSync under its own ID, a new phase (its switch-on instant) and
+        a new uptime clock. Its old group, if it moves, is the finding."""
+        on = [r for r in self.riders if r.on]
+        doms = {}
+        for r in on:
+            doms[r.s.domain] = doms.get(r.s.domain, 0) + 1
+        for dom, _ in sorted(doms.items(), key=lambda kv: -kv[1]):
+            f = next((r for r in on if r.dev == dom), None)
+            if f is not None and doms[dom] >= 2:
+                break
+        else:
+            return
+        comp = next((c for c, _ in self.components() if f in c), [f])
+        others = [r for r in comp if r is not f and r.s.domain == dom]
+        if not others:
+            return
+        f.advance(t)
+        f.ms_off = self.rng.randrange(1 << 32)
+        f.t_on = t
+        f.trips = 0
+        self.restarted = {"t": t, "founder": f, "domain": dom, "others": others,
+                          "sw0": {r.dev: r.s.stats["switches"] for r in others}}
+        self.on_switch_on(t, f)
+        self.at(t + 120e6, self.on_restart_check)
+        if self.verbose:
+            print(f"  {t / 1e6:8.3f} s  #{f.dev} RESTART (founder of {dom}, "
+                  f"{len(others)} members)")
+
+    def on_restart_check(self, t):
+        rs = self.restarted
+        rs["back"] = rs["founder"].s.domain == rs["domain"]
+        rs["left"] = [r for r in rs["others"]
+                      if r.s.stats["switches"] != rs["sw0"][r.dev] or r.s.domain != rs["domain"]]
+        rs["moved"] = [r for r in rs["others"]
+                       if any(rs["t"] < tc <= t and abs(c) > 655 for tc, c in r.corrections)]
+
+    def restart_result(self):
+        """2 min after the restart, of the members in the founder's range
+        component: (founder back in its old domain, members that switched
+        domain, members that took a correction > 20 ms)."""
+        rs = self.restarted
+        if "back" not in rs:
+            return None
+        return rs["back"], rs["left"], rs["moved"]
 
     def on_switch_off(self, t, r):
         r.advance(t)
@@ -436,8 +490,8 @@ class Sim:
         if r.on:
             r.set_mode(t, self.rng.choice([m for m in MODES if m != r.mode]))
 
-    def on_tick(self, t, r):
-        if not r.on:
+    def on_tick(self, t, r, gen):
+        if not r.on or gen != r.gen:
             return
         r.advance(t)
         if r.pending is not None and r.pending[0] == ap.LGT_PAGE_GROUP:
@@ -452,14 +506,14 @@ class Sim:
         r.settle(t)
         if self.step_at_tick:
             self.group_step(t, r)
-        self.at(r.t_on + (r.k + 1) * T_MSG / r.rate, self.on_tick, r)
+        self.at(r.t_on + (r.k + 1) * T_MSG / r.rate, self.on_tick, r, gen)
 
-    def on_step(self, t, r):
+    def on_step(self, t, r, gen):
         """The app's 100 ms timer (light_group_step())."""
-        if not r.on:
+        if not r.on or gen != r.gen:
             return
         self.group_step(t, r)
-        self.at(t + 100e3 / r.rate, self.on_step, r)
+        self.at(t + 100e3 / r.rate, self.on_step, r, gen)
 
     def group_step(self, t, r):
         m, s = r.m, r.s
@@ -620,16 +674,51 @@ def main(argv=None) -> int:
     p.add_argument("--verify", action="store_true",
                    help="spot-check the edge walk against level()")
     p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--restart", action="store_true",
+                   help="the founder of the largest domain reboots 30 s into the "
+                        "quiet 5 min (pack: at 10 min); report whether its group moves")
+    p.add_argument("--no-refound", action="store_true",
+                   help="WHAT-IF: LightSync without the refounded() rule (pre-c5dc9e17)")
     p.add_argument("--step-at-tick", action="store_true",
                    help="WHAT-IF: light_group_step() right after each tick, not on "
                         "its own 100 ms timer (no correction lands mid-message)")
     args = p.parse_args(argv)
-    kw = dict(verify=args.verify, verbose=args.verbose, step_at_tick=args.step_at_tick)
+    kw = dict(verify=args.verify, verbose=args.verbose, step_at_tick=args.step_at_tick,
+              restart=args.restart)
+    if args.no_refound:
+        ap.LightSync._refounded = lambda self, h, code: False
+    rs_tot = {"runs": 0, "founder_back": 0, "members_left": 0, "members_moved": 0,
+              "members": 0, "seeds_moved": []}
+
+    def tally(sim):
+        if sim.restarted is None or sim.restart_result() is None:
+            return
+        if not sim.pack and (sim.spoofer is not None
+                             or any(r.kind != "honest" for r in sim.riders)):
+            return                       # clean seeds only: no buggy 0xF9 in the way
+        back, left, moved = sim.restart_result()
+        rs_tot["runs"] += 1
+        rs_tot["founder_back"] += back
+        rs_tot["members"] += len(sim.restarted["others"])
+        rs_tot["members_left"] += len(left)
+        rs_tot["members_moved"] += len(moved)
+        if left or moved or not back:
+            rs_tot["seeds_moved"].append(sim.seed)
+
+    def print_restart():
+        if args.restart:
+            print(f"founder restarts (clean seeds, members = same domain and range "
+                  f"component, judged 2 min on): {rs_tot['runs']}, founder back in its old domain "
+                  f"{rs_tot['founder_back']}; members {rs_tot['members']}: left the domain "
+                  f"{rs_tot['members_left']}, took a correction > 20 ms "
+                  f"{rs_tot['members_moved']}; seeds where the group moved or the founder "
+                  f"did not return: {rs_tot['seeds_moved'][:40]}")
 
     if args.pack:
         t0 = time.time()
         sim = Sim(args.seed or 1, pack=True, **kw).run()
         trips = sum(r.trips for r in sim.riders)
+        tally(sim)
         print(f"pack seed {sim.seed}: {len(sim.riders)} lights, last on at "
               f"{sim.last_on / 1e6:.0f} s, run {time.time() - t0:.1f} s")
         if sim.dom_t90 is None:
@@ -648,6 +737,7 @@ def main(argv=None) -> int:
         for f in sim.failures[:20]:
             print("  FAIL", f)
         print(f"  failures {len(sim.failures)}")
+        print_restart()
         return 1 if sim.failures else 0
 
     seeds = [args.seed] if args.seed is not None else range(args.first,
@@ -663,6 +753,7 @@ def main(argv=None) -> int:
     for seed in seeds:
         sim = Sim(seed, **kw).run()
         n += 1
+        tally(sim)
         for k, v in sim.infos.items():
             infos[k] = infos.get(k, 0) + v
         errs += [e for e, same, _, _ in sim.pairs if same]
@@ -692,6 +783,7 @@ def main(argv=None) -> int:
     print("honest lights, clean seeds / seeds with an adversary: " + ", ".join(
         f"{k} {tot[k + '_clean']}/{tot[k + '_adv']}"
         for k in ("trips", "flip_backs", "large", "switches")))
+    print_restart()
     for k, v in sorted(bad.items()):
         a = bad_adv.get(k, [])
         print(f"FAIL {k}: {len(v)} seeds ({len(a)} with a spoofer or buggy peer): {v}")

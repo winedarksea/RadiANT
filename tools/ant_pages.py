@@ -6266,11 +6266,32 @@ class LightSync:
             return v[n // 2 - 1]
         return mean
 
-    def _domain_median(self, domain: int):
-        """(median, n) of the members of `domain` heard, members proper if
-        any, else relays; None when none."""
-        v = [h["off"] for h in self.heard_ if h["domain"] == domain and not h["relay"]]
-        r = [h["off"] for h in self.heard_ if h["domain"] == domain and h["relay"]]
+    MEMBERS, REFOUNDED, ANY = 0, 1, 2
+
+    def _refounded(self, h, code: int) -> bool:
+        """A restarted founder founding again under our domain ID: while we
+        carry an age, an age-0 entry from the founder's own ID; while we are
+        age 0 and our domain is our own ID, any aged entry of it."""
+        if h["domain"] != self.domain:
+            return False
+        if code != 0:
+            return h["age"] == 0 and h["dev"] == h["domain"]
+        return h["age"] != 0 and self.domain == self.self_dev
+
+    def _domain_median(self, domain: int, which: int = 2, code: int = 0):
+        """(median, n) of the entries of `domain` heard that `which` selects
+        (MEMBERS skips refounded ones, REFOUNDED keeps only them), members
+        proper if any, else relays; None when none."""
+        def pick(h):
+            if h["domain"] != domain:
+                return False
+            if which == self.MEMBERS and self._refounded(h, code):
+                return False
+            if which == self.REFOUNDED and not self._refounded(h, code):
+                return False
+            return True
+        v = [h["off"] for h in self.heard_ if pick(h) and not h["relay"]]
+        r = [h["off"] for h in self.heard_ if pick(h) and h["relay"]]
         if v:
             return self._median(v), len(v)
         if r:
@@ -6368,11 +6389,13 @@ class LightSync:
             return
         c = []                                   # [domain, code, med]
         for h in self.heard_:
-            if h["domain"] == self.domain:
+            if h["domain"] == self.domain and not self._refounded(h, code):
                 self.last_member_ms = self.now_ms
                 if h["age"] > code:
                     self.born_ms = _u32(self.now_ms - self._code_floor_ms(h["age"]))
                     code = h["age"]
+                continue
+            if h["domain"] == self.domain and code != 0:
                 continue
             e = next((x for x in c if x[0] == h["domain"]), None)
             if e is None:
@@ -6384,7 +6407,8 @@ class LightSync:
         for e in c:
             if not self._worth_switching(e[1], e[0], code, self.domain, held):
                 continue
-            mm = self._domain_median(e[0])
+            mm = self._domain_median(
+                e[0], self.REFOUNDED if e[0] == self.domain else self.ANY, code)
             if mm is None:
                 continue
             e[2] = mm[0]
@@ -6403,7 +6427,7 @@ class LightSync:
                         return
         self.cand = [[e[0], _s16(e[2])] for e in kept[:LGT_SYNC_CANDS]]
         self.cand_window = self.window_no
-        mm = self._domain_median(self.domain)
+        mm = self._domain_median(self.domain, self.MEMBERS, code)
         if mm is None:
             return
         med, n = mm

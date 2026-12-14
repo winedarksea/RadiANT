@@ -5097,14 +5097,19 @@ class TestLightSync(unittest.TestCase):
     def test_ages_within_an_octave_do_not_swap(self):
         for _ in range(2):
             self.open_window()
-            self.hear(200, 100, 25, False, 0)      # ours, code 25
+            self.hear(200, 150, 25, False, 0)      # joined: ours, code 25
+            self.close_window()
+        self.assertEqual(self.s.domain, 150)
+        for _ in range(2):
+            self.open_window()
+            self.hear(200, 150, 25, False, 0)
             self.hear(50, 50, 24, False, 900)      # one code younger, lower ID
             self.close_window()
         self.assertEqual(self.s.domain, 50)
         for _ in range(4):
             self.open_window()
             self.hear(50, 50, 24, False, 0)
-            self.hear(200, 100, 31, False, 900)    # the old domain rolled over first
+            self.hear(200, 150, 31, False, 900)    # the old domain rolled over first
             self.close_window()
         self.assertEqual(self.s.domain, 50, "7 codes older: no swap back")
         self.assertEqual(self.s.stats["flip_backs"], 0)
@@ -5115,6 +5120,35 @@ class TestLightSync(unittest.TestCase):
             self.hear(300, 300, 1, False, 0)
             self.close_window()
         self.assertEqual(self.s.domain, 300)
+
+    def test_restarted_founder_joins_its_old_group(self):
+        # The founder, just restarted: its own ID heard at an established age.
+        for _ in range(2):
+            self.open_window()
+            self.hear(200, 100, 25, False, -5000)
+            self.hear(300, 100, 25, False, -5000)
+            self.close_window()
+        self.assertEqual(self.s.stats["switches"], 1, "joined as a newcomer")
+        self.assertEqual(self.s.stats["large"], 0)
+        self.assertEqual(self.take(), -ap.LGT_SYNC_CYCLE + 5000, "it moves, back")
+        self.assertEqual(self.s.advert(), (100, 25), "the old group's age, not 0")
+        # A member of that group: the founder heard at age 0 is not a member.
+        self.setUp()
+        for _ in range(2):
+            self.open_window()
+            self.hear(50, 50, 25, False, 0)
+            self.close_window()
+        self.assertEqual(self.s.domain, 50)
+        self.take()
+        for _ in range(3):
+            self.open_window()
+            self.hear(50, 50, 0, False, -5000)     # restarted, behind us
+            self.hear(60, 50, 25, False, 0)
+            self.close_window()
+            self.assertEqual(self.take(), 0, "the group stays")
+        self.assertEqual(self.s.domain, 50)
+        self.assertEqual(self.s.stats["large"], 0)
+        self.assertEqual(self.s.stats["switches"], 1)
 
     def windows(self, dev, domain, code, n=2):
         for _ in range(n):
