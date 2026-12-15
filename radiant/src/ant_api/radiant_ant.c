@@ -1948,6 +1948,53 @@ static void api_search_acquired_exchange(uint8_t ch,
 	}
 }
 
+/*
+ * Can a held command still go in the reply slot of the frame that acquired
+ * the channel (t_sync + RADIANT_TRANSFER_SLOT_REPLY_US)? Radio callback.
+ *
+ * With the ordinary lead it can whenever the frame reached us early enough.
+ * On an arbitrated backend (the MPSL gate) that lead is the placement notice,
+ * 3250 us at the fastest configuration, which never fits the 2190 us offset:
+ * a lever with BLE never answered the first beacon it heard (bench
+ * 2026-12-15, Pro Micro, 200 of 200 sent a frame later, P50 18.8 ms against
+ * 7.4 ms on the direct backend). The scan chunk's own grant usually still
+ * covers the reply, so the send goes at the in-grant lead when the backend
+ * says its held air runs past the whole exchange: the command and the
+ * acknowledgement window radiant_burst.c opens after it (one-packet data
+ * reserves nothing past that window). Short of that the command is kept for
+ * the next tracked frame, as before: a send the backend refused would spend
+ * it, since acknowledged data is not retried.
+ */
+static bool api_acquire_reply_armable(radiant_time_t t_sync)
+{
+	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
+	const radiant_time_t t_reply =
+		t_sync + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
+	const radiant_time_t now = radiant_radio_now();
+	const uint32_t       ig = caps->min_arm_lead_in_grant_us;
+	radiant_time_t       held;
+	radiant_time_t       need;
+
+	if (now + (radiant_time_t)caps->min_arm_lead_us < t_reply) {
+		return true;
+	}
+	if (ig == 0u || ig >= caps->min_arm_lead_us ||
+	    now + (radiant_time_t)ig >= t_reply) {
+		return false;
+	}
+	held = radiant_radio_held_until();
+	need = t_reply + (radiant_time_t)RADIANT_TRANSFER_REPLY_US +
+	       (radiant_time_t)RADIANT_TRANSFER_ACK_GUARD_US +
+	       (radiant_time_t)radiant_frame_tail_us(
+		       radiant_frame_format(RADIANT_FRAME_CFG_TRACKING)) +
+	       (radiant_time_t)caps->rx_close_hold_us;
+	if (held == 0u || held < need) {
+		return false;
+	}
+	api_stats.xfer_reply_in_grant++;
+	return true;
+}
+
 /* The sweep offered this channel a device. Runs in the radio interrupt. */
 static void api_search_acquired(uint8_t channel,
 				const struct radiant_search_result *r, void *user)
@@ -2133,11 +2180,8 @@ static void api_search_acquired(uint8_t channel,
 	if (post && !is_scan && !exchange && api_ch[channel].ack_pending &&
 	    !radiant_channel_is_master(channel) && api_shared_may_reply(shared) &&
 	    radiant_ctrl_is_master_opener(r->frame.ctrl_byte) &&
-	    r->t_sync_exact &&
-	    radiant_radio_now() +
-			    (radiant_time_t)radiant_radio_caps_get()->min_arm_lead_us <
-		    r->t_sync + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US &&
-	    api_ack_pending_sendable(channel) &&
+	    r->t_sync_exact && api_ack_pending_sendable(channel) &&
+	    api_acquire_reply_armable(r->t_sync) &&
 	    api_search_release_carrier(channel, &released)) {
 		api_ack_pending_send(channel, r->t_sync);
 		if (radiant_transfer_is_idle(&api_xfer[channel])) {

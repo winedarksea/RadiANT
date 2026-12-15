@@ -499,9 +499,9 @@ static radiant_time_t in_grant_lead(void)
 static bool in_reserve(const struct sched_slot *sl)
 {
 	radiant_time_t last;
+	radiant_time_t held;
 
-	if (!s.in_radio_cb || s.reserve_end == 0u ||
-	    in_grant_lead() >= arm_lead()) {
+	if (!s.in_radio_cb || in_grant_lead() >= arm_lead()) {
 		return false;
 	}
 	if (sl->kind == (uint8_t)SLOT_TX) {
@@ -511,7 +511,23 @@ static bool in_reserve(const struct sched_slot *sl)
 	} else {
 		return false;
 	}
-	return last <= s.reserve_end;
+	if (s.reserve_end != 0u && last <= s.reserve_end) {
+		return true;
+	}
+	/*
+	 * A transmit answering a frame heard in a scan chunk (a lever's command
+	 * in the first beacon it hears, actuator plan Phase 3R): the search
+	 * window asked for no follow-on, since it could not know a reply was
+	 * coming, but its grant may still hold the air. Only a transmit, and
+	 * only if its whole frame ends inside the air the backend says it holds;
+	 * 0 from a backend that owns the radio or holds nothing.
+	 */
+	if (sl->kind == (uint8_t)SLOT_TX) {
+		held = radiant_radio_held_until();
+		return held != 0u &&
+		       sl->t_start + (radiant_time_t)radiant_frame_tail_us(sl->fmt) <= held;
+	}
+	return false;
 }
 
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)

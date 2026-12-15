@@ -169,6 +169,11 @@ struct radiant_api_stats {
 	/* Pending slave command sent from the frame that reacquired its
 	 * channel, rather than from a tracked frame. */
 	uint32_t xfer_pending_reacquired;
+	/* Acquiring frames whose reply slot the ordinary lead could not make
+	 * but the in-grant lead could, because the backend still held the scan
+	 * chunk's air for the whole exchange (api_acquire_reply_armable(); the
+	 * MPSL gate). Counted at that decision, before the carrier release. */
+	uint32_t xfer_reply_in_grant;
 	/* An acknowledged-data or burst opener (0x8A/0xAA) that acquired a
 	 * bidirectional channel when its acknowledgement could no longer be
 	 * armed (late callback, inexact timestamp, busy engine, or a carrier

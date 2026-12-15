@@ -173,6 +173,11 @@ struct fake_state {
 	 * none): an arbitrated backend serves an operation ending inside it at
 	 * caps.min_arm_lead_in_grant_us. See too_late(). */
 	radiant_time_t reserve_end;
+	/* radiant_radio_held_until() (fake_radio_set_held_until()): air an
+	 * arbitrated backend still holds past the operation in progress, as the
+	 * MPSL gate's grant for a scan chunk. An operation ending inside it is
+	 * served at caps.min_arm_lead_in_grant_us too. 0 = none (the default). */
+	radiant_time_t held_until;
 	/* The arm floor (fake_radio_arm_floor_us()): which backend's, the
 	 * floor of the arm call in progress, and whether that call was
 	 * accepted inside the lead. tuned_rf is the CC26x2's synthesiser
@@ -2032,6 +2037,10 @@ static uint32_t lead_for(radiant_time_t end)
 	    end <= g.reserve_end) {
 		return g.caps.min_arm_lead_in_grant_us;
 	}
+	if (g.caps.min_arm_lead_in_grant_us != 0u && g.held_until != 0u &&
+	    end <= g.held_until) {
+		return g.caps.min_arm_lead_in_grant_us;
+	}
 	return g.caps.min_arm_lead_us;
 }
 
@@ -2419,6 +2428,17 @@ radiant_time_t radiant_radio_now(void)
 {
 	isr_tick();
 	return g.now;
+}
+
+radiant_time_t radiant_radio_held_until(void)
+{
+	isr_tick();
+	return g.held_until;
+}
+
+void fake_radio_set_held_until(radiant_time_t t)
+{
+	g.held_until = t;
 }
 
 /* ---------------------------------------------------------------------------

@@ -513,6 +513,12 @@ radiant_time_t radiant_radio_now(void)
 	return (radiant_time_t)now;
 }
 
+radiant_time_t radiant_radio_held_until(void)
+{
+	/* The gate knows its grant; the direct gate holds nothing. */
+	return gate_held_until();
+}
+
 /*
  * Absolute time of a counter value captured shortly before the last fold. The
  * difference is signed, since an ADDRESS capture can precede the interrupt that

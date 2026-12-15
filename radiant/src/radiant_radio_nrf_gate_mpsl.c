@@ -2713,6 +2713,24 @@ bool gate_held(void)
 	return g.granted;
 }
 
+radiant_time_t gate_held_until(void)
+{
+	/*
+	 * The in-grant test of gate_acquire(): an operation is served from the held
+	 * air if its end plus TAIL_MARGIN_US is inside g.grant_end, which grows with
+	 * each extension of an elastic grant. Read under the ZLI lock: the signal
+	 * callback writes both fields, and grant_end is 64-bit.
+	 */
+	uint32_t       key = radiant_swi_zli_lock();
+	radiant_time_t end = 0u;
+
+	if (g.granted && g.grant_end > (radiant_time_t)TAIL_MARGIN_US) {
+		end = g.grant_end - (radiant_time_t)TAIL_MARGIN_US;
+	}
+	radiant_swi_zli_unlock(key);
+	return end;
+}
+
 void gate_forget_pending(void)
 {
 	if (g.pending) {

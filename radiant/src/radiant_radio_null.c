@@ -187,6 +187,12 @@ radiant_time_t radiant_radio_now(void)
 	return (radiant_time_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
+radiant_time_t radiant_radio_held_until(void)
+{
+	/* Nothing is ever held: nothing is ever armed. */
+	return 0u;
+}
+
 /* ---------------------------------------------------------------------------
  * Operations - all of them refused
  * ---------------------------------------------------------------------------
