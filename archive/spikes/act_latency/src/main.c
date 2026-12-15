@@ -16,7 +16,7 @@
 #include "act.h"
 
 const char *const act_link_names[LINK_COUNT] = {
-	"ack", "burst2", "burst3", "cold", "b1", "b3",
+	"ack", "burst2", "burst3", "cold", "b1", "b3", "ri",
 };
 
 int act_link_parse(const char *s)

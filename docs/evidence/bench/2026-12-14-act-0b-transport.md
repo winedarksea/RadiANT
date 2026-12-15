@@ -95,6 +95,53 @@ earlier 15 s run at the remote-style latency 29 gave P50 137 ms.
 - B3 advertising delivers (0 lost) but its tail (P95 42–60 ms) misses class
   A, and it duplicates heavily (the counter dedups).
 
+## Receiver-initiated lever link (`ri`, 2026-12-15)
+
+The shape a coin-cell lever can afford. The component (gear changer) runs a
+fast RadiANT master: its beacons are the grid, and it listens in each
+beacon's reply slot. The lever's channel is **closed between presses**. On
+a press it opens a slave channel and queues the acknowledged command at
+once, without waiting for sync. RadiANT holds the command pending and sends
+it in the reply slot of the first beacon the search hears. The lever then
+closes. It never tracks the master between presses.
+
+Lever: Pro Micro, direct gate (no BLE on the lever). Component: Feather,
+MPSL gate with the BLE stack, `PLACE_LEAD_US` 3000 / `PLACE_MIN_US` 2250
+(build `b_comp3`) unless noted. "Slot" = the component's beacons between
+the press edge and the execute.
+
+| Grid | Component | Other radio on the component | n | Lost | P50 ms | P95 ms | P99 ms | Max ms | First beacon used |
+|---|---|---|---|---|---|---|---|---|---|
+| 120 Hz (273) | direct | none | 200 | 0 | **8.0** | **11.4** | 16.4 | 18.6 | 169/200 |
+| 120 Hz (273) | MPSL lead 3000 | BLE idle | 200 | 0 | **8.2** | **11.6** | 16.9 | 19.1 | 167/200 |
+| 120 Hz (273) | MPSL lead 3000 | phone, 30 ms interval, write+response every 20 ms | 200 | 0 | 9.4 | 18.3 | 19.9 | 21.4 | 185/200 |
+| 120 Hz (273) | MPSL lead 3000 | phone, 15 ms interval, same load | 200 | 0 | 10.7 | 19.7 | 27.5 | 31.2 | 181/200 |
+| 120 Hz (273) | MPSL lead 3000 | phone, 7.5 ms interval, same load | 200 | 0 | 11.1 | 19.6 | 25.6 | 34.5 | 185/200 |
+| 64 Hz (512) | MPSL lead 6000 | BLE idle | 80 | 0 | 12.3 | 20.2 | 32.4 | 32.4 | 71/80 |
+| 120 Hz (273) | MPSL lead 6000 | BLE idle | 80 | 0 | 12.0 | 20.1 | 31.7 | 31.7 | (master sent only 60 beacons/s) |
+
+Lever stages (host-callback time after the press, 120 Hz, BLE idle): the
+channel opens in 0.32 ms; the first beacon is heard after 5.5 ms on average;
+the command completes (component's ACK back) after 9.4 ms. The first beacon
+is missed when it passes during the lever's start-up (~0.3 ms open plus the
+arm lead), about 1 press in 6, which matches the measured 16 %.
+
+Findings:
+
+- **Single-digit median with the gear changer's BLE idle**: P50 8 ms, P95
+  11.6 ms, no losses, from a lever that is closed between presses.
+- **A busy phone link costs about one beacon period on the tail** (P95 18-20
+  ms) and 1-3 ms on the median, at every interval tried. Still well inside
+  the shifting preference of P95 ≤ 50 ms.
+- **A 120 Hz master needs a shorter MPSL placement lead.** At lead 6000 the
+  master skipped every other slot (60 beacons/s at period 273), so the grid
+  was really 16.7 ms. Lead 3000 / min 2250 gives the full 120/s.
+- The lever's radio time per press is about one search (mean ~5 ms of
+  receive) plus one frame and an ACK: tens of µC, an estimate, not
+  measured with a meter.
+- Each run's `summary.csv` is in
+  `archive/benchmarks/2026-12-14-act-0b/ri_*`.
+
 ## Owner reading (2026-12-14)
 
 - About 100 ms is plenty for active aero and tire pressure, so every

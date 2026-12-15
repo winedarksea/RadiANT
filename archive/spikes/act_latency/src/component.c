@@ -32,6 +32,9 @@ static uint8_t seq;
 static bool r1_mode;
 static uint8_t rep_ctr;
 static atomic_t n_tx, n_rx_data, n_closed;
+/* Beacons (EVENT_TX) between the press edge and the execute: which frame the remote used. */
+static long tx_at_press;
+static uint32_t slot_hist[8];
 static K_SEM_DEFINE(closed_sem, 0, 1);
 
 static void press_fn(struct k_timer *t);
@@ -68,6 +71,7 @@ static void press_fn(struct k_timer *t)
 	} else if (remaining != 0u && !outstanding) {
 		outstanding = true;
 		t_press = act_now_us();
+		tx_at_press = atomic_get(&n_tx);
 		line_set(1);
 		k_timer_start(&timeout_timer, K_MSEC(timeout_ms), K_NO_WAIT);
 	}
@@ -106,6 +110,7 @@ void comp_execute(uint32_t ctr, uint8_t via)
 			line_set(0);
 			k_timer_stop(&timeout_timer);
 			stats_add((uint32_t)(now - t_press));
+			slot_hist[MIN((unsigned long)(atomic_get(&n_tx) - tx_at_press), 7u)]++;
 			remaining--;
 			schedule_next_locked();
 		} else {
@@ -353,12 +358,17 @@ static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
-	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	shell_print(sh, "STATUS component r1=%d period=%u link=%s remaining=%u outstanding=%d "
 		    "tx=%ld rx=%ld closed=%ld line=%d",
 		    r1_mode, period, act_link_names[link], remaining, outstanding,
 		    atomic_get(&n_tx), atomic_get(&n_rx_data), atomic_get(&n_closed), line_get());
+	shell_print(sh, "SLOTS %u %u %u %u %u %u %u %u", slot_hist[0], slot_hist[1],
+		    slot_hist[2], slot_hist[3], slot_hist[4], slot_hist[5], slot_hist[6],
+		    slot_hist[7]);
+	if (argc > 1) {
+		memset(slot_hist, 0, sizeof(slot_hist));
+	}
 #if defined(CONFIG_ACT_BLE)
 	ble_status(sh);
 #endif
@@ -445,7 +455,7 @@ SHELL_SUBCMD_ADD((act), r1, NULL, "[on|off]: report direction (line becomes an i
 SHELL_SUBCMD_ADD((act), run, NULL, "[n [gapmin gapmax [timeout]]] ms: start presses", cmd_run,
 		 1, 4);
 SHELL_SUBCMD_ADD((act), stop, NULL, "stop presses", cmd_stop, 1, 0);
-SHELL_SUBCMD_ADD((act), status, NULL, "state", cmd_status, 1, 0);
+SHELL_SUBCMD_ADD((act), status, NULL, "[reset]: state", cmd_status, 1, 1);
 SHELL_SUBCMD_ADD((act), stats, NULL, "[reset]: latency statistics", cmd_stats, 1, 1);
 SHELL_SUBCMD_ADD((act), dump, NULL, "every sample, us", cmd_dump, 1, 0);
 SHELL_SUBCMD_ADD((act), link, NULL, "[name]: link under test (b1/b3 start BLE)", cmd_link, 1,

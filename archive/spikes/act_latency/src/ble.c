@@ -367,6 +367,12 @@ static int cmd_phone(const struct shell *sh, size_t argc, char **argv)
 		if (phone_conn != NULL) {
 			(void)bt_conn_disconnect(phone_conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 		}
+	} else if (rc == 0 && argc > 2 && strcmp(argv[1], "int") == 0) {
+		/* Ask the phone/PC for another interval (1.25 ms units, latency 0). */
+		uint16_t u = (uint16_t)strtoul(argv[2], NULL, 0);
+
+		rc = (phone_conn == NULL) ? -ENOTCONN :
+		     bt_conn_le_param_update(phone_conn, BT_LE_CONN_PARAM(u, u, 0, 400));
 	} else if (rc == 0) {
 		rc = phone_adv_start();
 	}
@@ -385,8 +391,8 @@ static int cmd_b1(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-SHELL_SUBCMD_ADD((act), phone, NULL, "[off]: connectable advertiser for a phone/PC",
-		 cmd_phone, 1, 1);
+SHELL_SUBCMD_ADD((act), phone, NULL, "[off | int <1.25ms units>]: phone/PC advertiser, or ask a new interval",
+		 cmd_phone, 1, 2);
 SHELL_SUBCMD_ADD((act), b1, NULL, "[interval latency]: B1 connection parameters", cmd_b1, 1,
 		 2);
 

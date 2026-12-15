@@ -35,6 +35,7 @@ enum act_link {
 	LINK_COLD,      /* remote closed until a press, then search + ack */
 	LINK_B1,        /* BLE connection, remote = peripheral */
 	LINK_B3,        /* BLE advertising burst, component scans */
+	LINK_RI,        /* receiver-initiated: open on press, queue ack before sync, close */
 	LINK_COUNT
 };
 

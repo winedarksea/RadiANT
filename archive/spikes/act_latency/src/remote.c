@@ -66,6 +66,10 @@ static uint32_t r_sync_max_us, r_sync_n;
 static uint32_t r_att_hist[4];
 static int r_last_rc, r_last_blk;
 static uint32_t r_rc_err;
+/* RI stage timing, us after the press edge (host-callback time, not radio time). */
+static uint64_t t_open_done, t_rx1, t_done;
+static uint64_t ri_sum[3];
+static uint32_t ri_max[3], ri_n, ri_second;
 
 static void edge_cb(void)
 {
@@ -87,6 +91,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		}
 		switch (msg->data[2]) {
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
+			t_done = act_now_us();
 			k_event_post(&ev, EV_DONE);
 			break;
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
@@ -111,6 +116,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID && msg->len >= 9u &&
 	    msg->data[0] == ACT_CH) {
 		if (!atomic_set(&synced, 1)) {
+			t_rx1 = act_now_us();
 			k_event_post(&ev, EV_SYNC);
 		}
 		if (msg->data[1] == 0x10u) {
@@ -169,7 +175,7 @@ static int send_once(uint32_t c)
 	k_event_clear(&ev, EV_DONE | EV_FAIL | EV_NEXT);
 	m[0] = ACT_DEV_TYPE;
 	sys_put_le16(ACT_DEV_NUM, &m[1]);
-	if (link == LINK_ACK || link == LINK_COLD) {
+	if (link == LINK_ACK || link == LINK_COLD || link == LINK_RI) {
 		uint8_t p[8] = { ACT_OP_ACK };
 
 		sys_put_le16((uint16_t)c, &p[1]);
@@ -257,10 +263,15 @@ static void worker(void *a, void *b, void *c)
 #endif
 			continue;
 		}
-		if (link == LINK_COLD && !atomic_get(&is_open)) {
+		if ((link == LINK_COLD || link == LINK_RI) && !atomic_get(&is_open)) {
+			t_rx1 = 0u;
+			t_done = 0u;
 			(void)open_channel();
+			t_open_done = act_now_us();
 		}
-		if (!atomic_get(&synced)) {
+		/* RI queues the command at once: RadiANT holds it pending and sends
+		 * it in the reply slot of the first master frame the search hears. */
+		if (link != LINK_RI && !atomic_get(&synced)) {
 			if ((k_event_wait(&ev, EV_SYNC, false, K_MSEC(3000)) & EV_SYNC) == 0u &&
 			    !atomic_get(&synced)) {
 				r_nosync++;
@@ -299,7 +310,21 @@ static void worker(void *a, void *b, void *c)
 		} else {
 			r_gaveup++;
 		}
-		if (link == LINK_COLD) {
+		if (ok && link == LINK_RI && t_rx1 != 0u && t_done != 0u) {
+			uint32_t v[3] = {(uint32_t)(t_open_done - t0), (uint32_t)(t_rx1 - t0),
+					 (uint32_t)(t_done - t0)};
+
+			for (int i = 0; i < 3; i++) {
+				ri_sum[i] += v[i];
+				ri_max[i] = MAX(ri_max[i], v[i]);
+			}
+			ri_n++;
+			/* Sent from a later frame than the first one heard? */
+			if (v[2] - v[1] > (uint32_t)period * 1000000u / 32768u / 2u) {
+				ri_second++;
+			}
+		}
+		if (link == LINK_COLD || link == LINK_RI) {
 			close_channel();
 		}
 	}
@@ -335,7 +360,7 @@ static int cmd_period(const struct shell *sh, size_t argc, char **argv)
 		}
 		close_channel();
 		period = (uint16_t)p;
-		if (link != LINK_COLD) {
+		if (link != LINK_COLD && link != LINK_RI) {
 			rc = open_channel();
 		}
 		shell_print(sh, "period %u reopen rc %d", period, rc);
@@ -374,7 +399,7 @@ static int cmd_link(const struct shell *sh, size_t argc, char **argv)
 			if (busy_mode) {
 				(void)open_channel();
 			}
-		} else if (l != LINK_COLD) {
+		} else if (l != LINK_COLD && l != LINK_RI) {
 			(void)open_channel();
 		}
 	}
@@ -430,10 +455,19 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    r_att_hist[2], r_att_hist[3],
 		    r_sync_n ? (uint32_t)(r_sync_sum_us / r_sync_n) : 0u, r_sync_max_us,
 		    line_get(), r_rc_err, r_last_rc, r_last_blk);
+	if (ri_n != 0u) {
+		shell_print(sh, "RI n=%u open=%u/%u rx1=%u/%u done=%u/%u second=%u (mean/max us)",
+			    ri_n, (uint32_t)(ri_sum[0] / ri_n), ri_max[0],
+			    (uint32_t)(ri_sum[1] / ri_n), ri_max[1],
+			    (uint32_t)(ri_sum[2] / ri_n), ri_max[2], ri_second);
+	}
 #if defined(CONFIG_ACT_BLE)
 	ble_status(sh);
 #endif
 	if (argc > 1) {
+		ri_n = ri_second = 0u;
+		memset(ri_sum, 0, sizeof(ri_sum));
+		memset(ri_max, 0, sizeof(ri_max));
 		r_press = r_ok = r_gaveup = r_nosync = r_attempts = 0u;
 		r_sync_sum_us = 0u;
 		r_sync_max_us = r_sync_n = 0u;

@@ -66,7 +66,7 @@ def run_arm(comp, rem, arm, out, tag_extra):
         ble = parse_kv(st, "BLE")
         if base in ("ack", "burst2", "burst3") and kv.get("synced") == "1":
             break
-        if base in ("cold", "b3"):
+        if base in ("cold", "b3", "ri"):
             break
         if base == "b1" and ble.get("notify") == "1":
             break
