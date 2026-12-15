@@ -299,6 +299,16 @@ A controller's **role** is fixed in its slot. The **command classes** are:
 | Service tool | in service mode | yes | yes | yes | yes | yes |
 | Observer | no | no | no | no | no | public only |
 
+**A seventh class, *Input*, joins at Phase 1** (owner ruling 2026-12-14,
+[radiant-shifting.md](radiant-shifting.md) sections 3.3-3.5 and 12). A
+controller reports a function *pressed*, *held* or *released*, and the
+component turns it into an action by its input map. It is a class of every
+kind, so one button pod drives a gear changer, a dropper or a lockout
+without knowing which it is paired with. A role that may send Motion may
+send Input, and an input ranks as its sender does in the precedence rules
+below. The kind-specific commands stay: `RELEASE` and an input mapped to a
+release are two ways to the same procedure.
+
 "While riding" means the component is in riding mode and has seen motion
 (suspension travel or post movement) in the last 60 s; a component with no
 motion sensing treats riding mode as riding.
@@ -478,12 +488,22 @@ because the session key changed.
 - **Bond to slot.** When a pairing completes bonded, the component creates a
   controller slot keyed by the peer's identity address (with the IRK, so a
   phone's rotating address maps to the same slot). Its role is
-  - *configuration app* if no windowed slot exists yet: the first controller
-    paired **in a window** owns the component (owner ruling 2026-12-14). An
-    open-pairing slot never counts as the first owner,
-  - otherwise the role the window was opened for (a long press opens a
-    rider-remote window, for example; Phase 1 fixes the button grammar), or
+  - the role the window was opened for (a long press opens a rider-remote
+    window, for example; Phase 1 fixes the button grammar), or
   - the declared default role under open pairing.
+
+  **Possession is the authority** (owner ruling 2026-12-14, with the
+  shifting rulings; it replaces the earlier *the first controller paired
+  in a window owns the component*). A configuration app paired in a window
+  opened for configuration gets the *configuration app* role, whether or
+  not another slot already holds that role. A remote paired in a
+  rider-remote window gets the *rider remote* role and nothing more, also
+  when it is the first controller the component has seen. No slot keeps a
+  person who has the component in their hands from configuring it: the
+  next owner of a bike needs no help from the last one. The old rule gave a
+  remote that was paired first the configuration role, which may not move
+  anything while riding. Configuration stays exclusive in time (section 8,
+  rule 5), and the table still refuses when it is full.
 
   **Open pairing: the manufacturer declares the role** (owner ruling
   2026-12-14). The specification does not fence the open-pairing role to
@@ -547,7 +567,7 @@ above already says each.
 | # | Question | Ruling |
 |---|---|---|
 | 1 | One service, or two (section 5) | **One service**, with a kind field, named *Equipment Component Service*. Future kinds kept in view: brakes, controlled shifting, active aero |
-| 2 | Who owns a new component | The **first controller paired in a window** gets the configuration app role (10.2) |
+| 2 | Who owns a new component | First ruled: the first controller paired in a window gets the configuration app role. **Replaced the same day**, with the shifting rulings ([radiant-shifting.md](radiant-shifting.md) section 13): the role follows the window, and a configuration window always grants the configuration role. Possession is the authority (10.2) |
 | 3 | Controller table full | **Refuse** with *Controllers full* and an event. A windowed slot is never evicted (10.2) |
 | 4 | Bad tags | **No lockout.** Dropped and counted, under a 200/s verification cap (10.1) |
 | 5 | Responses on RadiANT | Page 33 to one controller is **tagged**, component to controller (10.1) |

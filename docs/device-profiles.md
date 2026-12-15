@@ -2150,8 +2150,8 @@ display decodes with the codecs.
 
 **This profile reports and cannot command.** Nothing in it asks for a gear
 change. Shifting a derailleur from a lever is the draft Gear Changer kind
-([radiant-shifting.md](radiant-shifting.md)), which runs this leader beside
-it so existing head units still show gears.
+([radiant-shifting.md](radiant-shifting.md)), which may run this leader
+beside it so existing head units still show gears.
 
 | Page | Contents | API level |
 |---|---|---|
