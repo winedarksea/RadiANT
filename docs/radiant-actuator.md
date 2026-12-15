@@ -236,6 +236,9 @@ identified by **(controller slot, session id, procedure counter)**.
   wrong release, not a slow one.
 - **One motion at a time per component.** A new motion command supersedes the
   one in progress: the old procedure ends *superseded*, and the new one runs.
+  A kind may say that relative steps add to its target instead, each with
+  its own result. The gear changer does, so that two quick taps give two
+  shifts ([radiant-shifting.md](radiant-shifting.md) section 3.9).
 
 ## 7. Command lifecycle and results
 
@@ -306,7 +309,9 @@ component turns it into an action by its input map. It is a class of every
 kind, so one button pod drives a gear changer, a dropper or a lockout
 without knowing which it is paired with. A role that may send Motion may
 send Input, and an input ranks as its sender does in the precedence rules
-below. The kind-specific commands stay: `RELEASE` and an input mapped to a
+below. An input names a control id, its suggested function and a press id,
+and the rules for lost, late and repeated messages are part of the class
+(that document, section 3.4). The kind-specific commands stay: `RELEASE` and an input mapped to a
 release are two ways to the same procedure.
 
 "While riding" means the component is in riding mode and has seen motion

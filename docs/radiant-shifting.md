@@ -3,7 +3,9 @@
 **Status (2026-12-14): draft with the owner's rulings folded in (section
 13). Nothing here is built, and no device type is claimed.** The byte
 layouts are provisional, but every page fits a RadiANT page. They freeze
-with the other kinds at Phase 1 of the actuator plan.
+with the other kinds at Phase 1 of the actuator plan. An interoperability
+review ([radiant-shifting-review.md](radiant-shifting-review.md)) is folded
+in: section 13 says what was taken from it.
 
 The aim: a rider pairs **any shift lever with any front or rear
 derailleur**, from different makers, and they work together. Today every
@@ -150,7 +152,9 @@ development and not only "gear 7".
 Both are commands of the actuator command protocol: authenticated, numbered
 and answered. A repeat of an input is recognised by its procedure counter
 and never executed twice (actuator section 6), so a retried press cannot
-shift two gears. A gap in the counters shows a missed press.
+shift two gears. A missed press shows as a gap in the
+press ids of its control (section 3.4). A gap in the counters proves
+nothing, because a lever reserves them in blocks.
 
 Inputs are a **new command class, *Input***, beside Motion, Mode and the
 others (actuator section 8). The *rider remote* role may send it. **It is a
@@ -160,13 +164,19 @@ default map at Phase 1.
 
 ### 3.4 Input functions and actions
 
-An input names a **function**, not a physical button. The lever's maker
-decides which of its buttons is which function, and may let its own app
-change that. The gear changer never needs to know how many buttons a lever
-has.
+An input names a **control** and its **function**.
+
+- The **control id** is the number of one physical button on that lever. It
+  is fixed by the lever's maker and never changes. It lets a gear changer
+  tell two buttons apart even when both carry the same function, so any
+  odd combination of hardware can still be assigned (section 3.5).
+- The **function** is what the lever's maker suggests the button is for. A
+  maker may let its own app change that. A button with no suggestion sends
+  *unassigned*.
 
 | Function | Id | Meaning |
 |---|---|---|
+| Unassigned | `0x00` | The maker suggests nothing. The input map decides (section 3.5) |
 | Harder | `0x10` | A higher gear, on the gear changer this lever addresses |
 | Easier | `0x11` | A lower gear |
 | Front harder | `0x12` | The larger chainring |
@@ -188,6 +198,44 @@ gear changer times them, so the behaviour is the same for every lever
 paired with it, and a lever needs no settings of its own. Standards that
 put the timing in the switch leave it to each maker (section 14).
 
+**One press is one gesture, however its messages arrive.** Messages are
+lost, repeated and delayed. None of that may produce a shift the rider did
+not ask for, or lose one the rider did.
+
+1. **A gesture is one press of one control.** Its identity is the slot,
+   the session, the control id and a **press id**: a number the lever
+   raises by one at every press of that control. *Held* and *released*
+   carry the press id of the press they belong to. Each message is its own
+   command with its own counter, and a retry keeps that counter. On BLE
+   each carries a request sequence, as every relative command does.
+2. **Only a fresh *pressed* starts a gesture.** A fresh *held* with the
+   same press id renews it. A *released* ends that gesture and no other.
+3. **A hold with no gesture is ignored**, and so are a late *released* and
+   a repeat of any of them. They are answered and counted. They move
+   nothing and renew nothing. So a lever sends no *held* until its
+   *pressed* has been answered.
+4. **A new press on a control ends any gesture still open on it.** A
+   change of session ends every gesture.
+5. **A press that was lost while its release arrived is still one tap.**
+   The counter only goes up, so once a *released* is accepted, a late retry
+   of its *pressed* is refused. So *released* also carries the age of its
+   press. A *released* for a press never seen, with that age inside the
+   maximum age, counts as one short press: one step, never a hold. A press
+   id acts once only. This rule is tried against ordered delivery in the
+   Phase 2 traces before the bytes freeze.
+6. **Order.** Outside a chord, inputs from different controls are taken in
+   the order they arrive. A tie goes to the lower slot, then the lower
+   control id. Two *harder* presses from two controls are two taps. A new
+   tap on a gear changer ends any hold-repeat running on it, and a late
+   keep-alive cannot start it again.
+7. **A restart is not a sleep.** A kept session does not make a sleeping
+   radio hear a press. A gear changer declares whether a lever's
+   transmission wakes it, and whether the press that woke it is acted on
+   (section 5.3). After a change of session a lever sends a press again
+   only when the answer was *rejected: stale session*, which says it was
+   not executed, and only while the press is still fresh. A press whose
+   outcome is not known is never sent into a new session.
+
 ### 3.5 The input map
 
 The gear changer turns inputs into actions with its **input map**. The map
@@ -195,20 +243,28 @@ is a table of standard parameters, so any configuration app can change it
 on any gear changer, and a lever with no app of its own is still fully
 remappable (owner ruling 2026-12-14). One entry reads:
 
-**(lever, function, pattern) → action**
+**(lever, control, pattern) → action**
 
 | Part | Values |
 |---|---|
 | Lever | One controller slot, or *any* |
-| Function | One of section 3.4, the auxiliary functions included |
-| Pattern | *Press*; *long press*; *double press*; *chord* with a second function |
+| Control | One control id of that lever, or every control that suggests a given function (section 3.4) |
+| Pattern | *Press*; *long press*; *double press*; *chord* with a second control |
 | Action | Shift by *n* gears, signed; go to gear *g*; front toggle; trim by *n* steps; change mode; nothing (an event only); manufacturer. Each on this gear changer or on a named member of its group (section 3.6) |
 
 Rules of the map:
 
-- **An entry for one lever wins** over an entry for *any* lever. So two
-  identical two-button levers can be set up with the left one on the front
-  derailleur and the right one on the rear.
+- **The most exact entry wins**: one lever's control id, then one lever's
+  function, then a function from *any* lever. So two identical one-button
+  pods can do opposite things, and two identical two-button levers can be
+  set up with the left one on the front derailleur and the right one on
+  the rear.
+- **Assignments are kept.** A lever that joins, sleeps or leaves changes
+  no other entry. A layout changes only by an explicit setup action.
+- **Auxiliary controls keep their meaning** unless the rider gives one an
+  action.
+- **Toggle needs two positions.** A toggle is accepted only on a gear
+  changer with two gears.
 - **A press acts at once** when its function has no other pattern. A
   function that also has a long press, a double press or a chord entry
   cannot act until the pattern is decided: at the release, or when the
@@ -227,24 +283,48 @@ paired, with no app, behave by this map (owner ruling 2026-12-14). No
 pattern that delays a press is on by default, except the chord under the
 condition of rule 5.
 
-1. **Harder and easier.** A press shifts one gear at once.
+1. **Harder and easier.** A press shifts one gear at once, on the gear
+   changer the lever is paired with, front or rear. A control that sends
+   *unassigned* takes its lever's declared side: left is *easier*, right is
+   *harder*. With no side it has no assignment, and the gear changer shows
+   that (section 4).
 2. **Hold.** A control still held after the *hold delay* shifts again at
-   the *repeat interval*, up to the *maximum shifts per hold*, until
-   *released* arrives or keep-alives stop for 3 intervals (the *momentary*
-   rule of actuator section 9). A lost *released* therefore cannot run the
-   chain across the cassette.
+   the *repeat interval*, up to the *maximum shifts per hold*. **Each
+   repeat needs a *held* message that arrived after the step before it
+   began.** One message is never spent twice. So when a *released* is lost,
+   no further step starts, and a lost release cannot run the chain across
+   the cassette. The gesture itself ends when *released* arrives or
+   keep-alives stop for 3 intervals (the *momentary* rule of actuator
+   section 9). A repeat is never stored while the gear changer is busy
+   (section 3.9). The *adjust* modifier expires the same way.
 3. **At the limit.** A press with no gear left in that direction moves
    nothing and is counted (*blocked: at limit*).
 4. **Front functions.** A front gear changer treats them as its own. Any
    other gear changer passes them to the front gear changer of its group if
    it is a primary (section 3.6), and otherwise ignores and counts them.
-5. **Both together.** *Harder* and *easier* held together, from any slots,
-   within the *chord window*, mean *front toggle*. This is the two-lever
-   layout of SRAM eTap. It is **on by default only when** the group has a
-   front gear changer and no paired lever offers a front function. While it
-   is on, a single press waits for the chord window, or for its release,
-   before it shifts. That wait is the cost of the layout, and a maker
-   declares its latency class with the chord off.
+5. **Both together** (owner rulings 2026-12-14). One *harder* control and
+   one *easier* control held together mean *front toggle*. This is the
+   two-lever layout of SRAM eTap.
+   - **With no front gear changer in the group there is no chord, and no
+     press ever waits.** A one-ring bike or a hub gear always gets the fast
+     behaviour.
+   - **It is decided once.** When the group first has a front gear changer
+     that accepts routed shifts, one *harder* and one *easier* control, and
+     no lever that offers a front function, the primary writes a chord
+     entry into its map. The entry **names those two controls**. From then
+     on it is an ordinary entry: another pod cannot complete the chord,
+     and the layout does not change when a lever joins or leaves. Only a
+     setup action changes or removes it.
+   - **While the entry exists**, a press on either named control acts when
+     the *chord window* ends or at its release, whichever comes first. That
+     wait is the cost of the layout. A rider who wants every rear shift at
+     once removes the entry, and a maker declares its latency class with
+     the chord off.
+   - **Both must be held at the same moment**, the second pressed inside
+     the window of the first. Then both presses and their holds are used
+     up until both are released: neither shifts the rear. If the first was
+     released before the second arrived, they are two separate inputs.
+   - The window is timed at the gear changer that holds the entry.
 6. **Auxiliary functions** change nothing. They become events.
 
 ### 3.6 The primary: one lever, two gear changers
@@ -272,6 +352,36 @@ second:
    shared by a group, which is a change to the command protocol. It is
    worth a look only if the transport experiment shows the forwarding hop
    to be a problem.
+
+Rules of forwarding, so that a mixed pair behaves one way:
+
+- **One route for each control.** A map entry names one target. A lever
+  paired directly with the front gear changer sends its front controls
+  there and nowhere else. Neither a lever nor a primary tries the other
+  route because an answer was lost.
+- **A group either routes or only trims.** Routing needs a primary that
+  forwards and a member that declares it accepts routed shifts (section
+  5.3). A group without both is for trim only (section 3.7), and a front
+  command cannot reach the front through the rear. The gear changer shows
+  which it is at setup.
+- **A forwarded rider input keeps the rider's rank.** A *bike coordinator*
+  ranks below a rider (actuator section 8), so a forwarded press would
+  lose to the member's automation. A primary therefore marks what it
+  forwards for a rider as *forwarded rider input*. A member gives that the
+  rank of a rider remote only from the slot of its own primary, and only
+  for shifts, toggles and trim.
+- **The time budget travels.** The forwarded command carries what is left
+  of the input's maximum age. A retry reuses the same downstream
+  procedure, so the member answers it and never runs it twice.
+- **The member's result is the result.** The lever's input ends with the
+  member's terminal result. If the member's answer is lost, the primary
+  asks again for the same procedure. If nothing comes back it reports
+  *failed: timeout* and an unknown gear. It never reports a success it did
+  not see.
+- **A missing member means no front shift**, with *failed: member missing*.
+  A rear shift is never done in its place.
+- **The member decides a toggle.** *Front toggle* is forwarded as `TOGGLE`,
+  not as a gear worked out from telemetry the primary heard.
 
 A primary that runs the optional `0x22` leader runs it for the whole
 drivetrain, and reports its levers there (section 9).
@@ -306,6 +416,45 @@ leave behind:
 - the guards of section 6, which hold whoever decides. The rider wins: an
   input from a lever overrides any automation.
 
+### 3.9 Quick taps: steps add to the target
+
+A rider in gear 4 presses *harder* twice, 70 ms apart. The first shift is
+still under way at the second press. The rider must end in gear 6.
+
+| Time | Rider | Gear changer |
+|---|---|---|
+| 0 ms | First press | Target 5. Starts moving |
+| 70 ms | Second press | Target 6. Still moving toward 5 |
+| 150 ms | | Reaches 5. Starts toward 6 |
+| 300 ms | | Reaches 6 and stays |
+
+So a gear changer keeps a **target gear**, the *requested gear* of page 1,
+and **a relative step is applied to the target, not to the gear reached**.
+This is an exception to the rule of actuator section 6 that a new motion
+command supersedes the one in progress. It holds for steps: mapped inputs
+and `SHIFT(n)`.
+
+- **Each tap keeps its own procedure and its own result.**
+- **A bounded wait.** A gear changer declares how many steps may wait
+  behind the one in progress (section 5.3; at least 1). A step beyond that
+  is *blocked: busy*, with an event. The bench measures how often riders
+  reach the bound before it is fixed.
+- **Limits are checked against the target.** A step past the last gear is
+  *blocked: at limit* at once: two taps one gear below the top give one
+  shift and one refusal.
+- **Checked again before it starts.** A waiting step is checked for age,
+  authority and protection again when its move is about to begin.
+- **A reverse tap cancels a waiting step.** The waiting step ends
+  *cancelled: reversed*, and the reverse tap is *completed* with nothing
+  to move. With no step waiting, the move in progress finishes at a gear,
+  and the reverse step follows if it is still fresh.
+- **Holds never pile up.** A hold-repeat is issued only when nothing is
+  waiting.
+- **What clears the wait.** `STOP`, a fault, a lost position or a failed
+  move ends every waiting step with its own result.
+- **Absolute commands keep the common rule.** `SET_GEAR` replaces the
+  target, and what was waiting ends *superseded*.
+
 ---
 
 ## 4. The pairing session
@@ -324,7 +473,8 @@ The button grammar is fixed in Phase 1 with the other kinds.
 3. Press the gear changer's button to close the window, or let it time out.
 
 The lever gets a *rider remote* slot and the default map applies. Nothing
-else is needed to ride.
+else is needed to ride when the defaults give each control an assignment
+(section 3.5). The gear changer says so: see *Feedback* below.
 
 **Grouping two gear changers** (a front and a rear derailleur): open the
 window on one, then hold the button of the other until it shows *joined*.
@@ -345,9 +495,22 @@ for trim only (section 3.7), and each needs its own lever pairing.
 - **A lever may hold several pairings** (two at least: one for each gear
   changer of a classic layout).
 - **No app, no serial number, no order.**
-- **Feedback at every step.** A gear changer shows four states apart:
-  *pairing open*, *joined*, *failed*, and *table full*. How it shows them is
-  the maker's.
+- **Feedback at every step.** A gear changer shows these states apart:
+  *pairing open*; *joined and ready to shift*; *joined, with no usable
+  assignment* (an app or the teach step is needed); *failed*; and *table
+  full*. *Not configured* (no gear count yet) is a state of its own,
+  apart from all of them. How it shows them is the maker's.
+- **Teach by buttons** (optional, feature bit 24; owner ruling
+  2026-12-14). A gear changer may let the rider assign a control with
+  buttons alone: choose a direction at the gear changer, press the
+  control, confirm at the gear changer. The result is a map entry for that
+  lever's control id. No shift happens during it. A gear changer that
+  offers it follows **one grammar, fixed at Phase 1**, so a rider learns
+  it once. It is how two identical pods with no side get opposite jobs
+  without an app.
+- **Room is kept.** A gear changer always keeps room for two rider remotes
+  and one configuration app. It refuses a coordinator, a head unit or an
+  observer that would take the last of that room.
 - **Possession is the authority** (owner ruling 2026-12-14, for every
   kind; it replaces *the first paired owns*). A controller gets the role
   its window was opened for. A lever gets the *rider remote* role, also
@@ -361,8 +524,9 @@ for trim only (section 3.7), and each needs its own lever pairing.
   (owner ruling). Every shipping wireless groupset pairs by a physical
   action.
 
-A lever describes itself when it takes its slot: which functions it
-offers, and its battery (section 5.6).
+A lever describes itself when it takes its slot: its controls, what each
+is suggested for, and its battery (section 5.6). The gear changer answers
+with what each control will do.
 
 ---
 
@@ -417,8 +581,8 @@ New quantity ids, after the 18-25 the strength draft proposes:
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
-| 16 | Gear changer (M) | 2 type: 0 other, 1 rear derailleur, 2 front derailleur, 3 internal gear hub, 4 gearbox, 5 two-speed hub or crank, 6 continuously variable, `0xF0`-`0xFC` manufacturer. 3 bit 0 shifts while stationary; bit 1 shifts under full load; bit 2 has a local control; bit 3 primary function; bit 4 holds its gear with no power (0 = it may move); bits 5-7 reserved. 4 the most gears the hardware supports. 5 the most gears one command may change. 6-7 nominal time of a single shift, uint16, 1 ms |
-| 17 | Wake and hold (M) | 2 wake sources: bit 0 motion, bit 1 a lever's transmission, bit 2 its own button, bit 3 always awake. 3 time awake after the last wake source, uint8, 1 s. 4 hold keep-alive interval, uint8, 10 ms. 5-7 reserved |
+| 16 | Gear changer (M) | 2 type: 0 other, 1 rear derailleur, 2 front derailleur, 3 internal gear hub, 4 gearbox, 5 two-speed hub or crank, 6 continuously variable, `0xF0`-`0xFC` manufacturer. 3 bit 0 shifts while stationary; bit 1 shifts under full load; bit 2 has a local control; bit 3 primary function; bit 4 holds its gear with no power (0 = it may move); bit 5 accepts shifts routed by a primary; bits 6-7 reserved. 4 the most gears the hardware supports. 5 the most gears one command may change. 6-7 nominal time of a single shift, uint16, 1 ms |
+| 17 | Wake and hold (M) | 2 wake sources: bit 0 motion, bit 1 a lever's transmission, bit 2 its own button, bit 3 always awake, bit 4 the press that wakes it is acted on (0 = that press is lost). 3 time awake after the last wake source, uint8, 1 s. 4 hold keep-alive interval, uint8, 10 ms. 5 the most steps that may wait behind the one in progress (section 3.9), uint8, at least 1. 6-7 reserved |
 | 18 | Gear table entry (O) | 2 gear. 3 number of entries. 4 what the value is: 0 teeth, 1 ratio. 5-6 value: uint16, teeth, or ratio in 0.001. 7 reserved. One record per gear |
 | 19 | Trim (C, with trim) | 2 steps available each way. 3-4 size of a step, uint16, 0.01 mm of cage travel (`0xFFFD` if the maker states none). 5-7 reserved |
 
@@ -428,15 +592,16 @@ by its type.
 Kind-specific feature bits: 16 gear table, 17 trim, 18 measurement records,
 19 primary function, 20 local control, 21 recover after an impact release,
 22 chord mapping, 23 takes input map entries beyond the default map
-(section 3.5), 24-31 reserved.
+(section 3.5), 24 teach by buttons (section 4), 25-31 reserved.
 
 ### 5.4 Commands
 
 | Command | Class | Level | Meaning |
 |---|---|---|---|
-| `INPUT(function, action)` | Input | M | Section 3.4 |
-| `SHIFT(n)` | Motion | M | Change by *n* gears, signed. Carries the request sequence of actuator section 6 |
+| `INPUT(control, function, action, press id)` | Input | M | Section 3.4. *Released* also carries the age of its press |
+| `SHIFT(n)` | Motion | M | Change by *n* gears, signed, applied to the target gear (section 3.9). Carries the request sequence of actuator section 6 |
 | `SET_GEAR(g)` | Motion | M | Go to gear *g*. Safe to repeat |
+| `TOGGLE` | Motion | C (two gears) | Go to the other gear. The gear changer decides which that is. Carries the request sequence |
 | `STOP`, `CANCEL` | Motion | M | End a multi-gear shift at the next gear |
 | `RECOVER` | Motion | C (bit 21) | Re-engage after an impact release, and find the position again |
 | `TRIM(n)` | Mode | O (bit 17) | Move the trim offset by *n* steps. Allowed while riding, as every groupset allows it. With the *adjust* function held, *harder* and *easier* inputs do the same |
@@ -453,7 +618,10 @@ future-components section 5.6):
 | More gears than one command may change | *Rejected: out of range* |
 | Gear count not set | *Blocked: not configured* |
 | Already in the gear asked for | *Completed*, basis *already there* |
-| A new shift while one is running | The old procedure ends *superseded* at the gear it has reached, and the new one starts from there |
+| A step (an input or `SHIFT`) while a shift is running | It is added to the target and waits its turn (section 3.9). Each step has its own result |
+| More steps waiting than the gear changer declares | *Blocked: busy*, with an event |
+| `SET_GEAR` while a shift is running | The target is replaced. The move in progress finishes at a gear, what was waiting ends *superseded*, and the new move starts from there |
+| `TOGGLE` on a gear changer with more than two gears | *Rejected: not supported* |
 | An input older than its maximum age | *Expired*. Not executed |
 | The mechanism refuses to protect itself (a combination the maker locks out, temperature) | *Blocked: protection*, with an event |
 | Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER`, and a local control where one is fitted, are obeyed |
@@ -465,26 +633,44 @@ Standard ids from Phase 1: gear count; teeth or ratio per gear; trim
 offset; hold delay; repeat interval; maximum shifts per hold; chord window
 and chord enable; long press time; double press window; the input map
 (one record per entry of section 3.5: lever slot or *any*, function,
-pattern and its second function, action and its value, member) with the
-number of entries the gear changer holds; low-battery threshold. Per-gear index
+control id or function, pattern and its second control, action and its
+value, member) with the number of entries the gear changer holds;
+low-battery threshold. The defaults of the hold delay, the repeat
+interval, the cap and the windows are **one common preset**, fixed at
+Phase 1 from the bench, so two makers' gear changers feel alike out of the
+box. Per-gear index
 positions and limit positions are manufacturer parameters in v1, promoted
 once two makers have exposed them (future-components section 2.1, rule 3).
 
-### 5.6 What a lever says about itself
+### 5.6 What a lever says about itself, and what it is told
 
 A lever is a controller, so it has no discovery pages. It describes itself
-in the parameters of `Request Control`, the first command of every
-session:
+**once, when it pairs**, in a *control description*, and sends it again
+only when its revision changes:
 
 | Field | Meaning |
 |---|---|
-| Functions offered | A bitmask over the functions of section 3.4 |
-| Side | Left, right, centre, not stated |
-| Battery | Level in % and a status (ok, low, critical), as page 82 gives them |
+| Revision | Raised whenever the description changes |
+| Side | Left, right, centre, not stated. A hint only |
 | Maker and model | As pages 80 and 81 give them |
+| Controls | Up to 16 records: the control id and its suggested function |
 
-The gear changer keeps this per slot and shows it in its controller table
-(page 52) and, for a primary, in the `0x22` leader's component pages. So a
+The gear changer keeps the description with the slot. A list of functions
+alone could not tell two controls with the same suggestion apart, which is
+why each control has its id. The record bytes and their bounds are fixed at
+Phase 1.
+
+`Request Control`, the first command of every session, then carries only
+the description's revision and the lever's battery (a level in % and a
+status: ok, low, critical). So the first press after a restart is not
+held up by maker and model data.
+
+**The gear changer answers with the resolved assignments**: for each
+control, the action, the target gear changer and the patterns it listens
+for, or *no assignment*. A lever or an app can read them again by query.
+
+The gear changer shows each lever in its controller table (page 52) and,
+for a primary that runs it, in the `0x22` leader's component pages. So a
 head unit shows a lever's low battery before it stops, without the lever
 running a channel for it. A coin cell gives little warning, so the status
 matters more than the percentage.
@@ -570,6 +756,23 @@ Phase 0B of the actuator plan chooses for the dropper.
   the bench at once, and records the result. It is not a gate.
 - **A primary's forwarding hop** adds to a front shift, which is the slow
   shift anyway. It is measured once and recorded, not tuned.
+- **Which radio** (owner, 2026-12-14). RadiANT is preferred. BLE is
+  allowed because almost every microcontroller has it, though it allows
+  fewer connections and bonds. **A product with both links pairs with
+  everything**, and that is the recommended build: mixing freely is the
+  least confusing for riders. A maker may ship one radio only. It must
+  then say which on the product and declare it, because a rider cannot
+  otherwise tell why two parts will not pair. No single link is mandatory.
+- **What the bench records** (no gate; owner ruling 2026-12-14). With the
+  latency definition of the guideline, from the physical input to the
+  actuator interface: an awake direct tap; a rear tap with a chord entry
+  present; a forwarded front shift; and the first press after sleep, each
+  with every wait included. For each: P95 and P99, missed inputs, extra
+  steps, wrong direction, time to a settled gear and radio energy, with
+  busy radios and with pairs nearby. Missed presses are counted beside the
+  percentiles, because a good percentile among the shifts that happened
+  can hide the ones that did not. The figures set the chord window, the
+  repeat timing, the maximum age and the number of waiting steps.
 
 ---
 
@@ -599,9 +802,9 @@ One *Equipment Component Service* instance per gear changer, kind 7.
 `Gear Changer Data` carries page 1's fields always and the others behind
 flags. The Control Point carries the same opcodes, `INPUT` included, on a
 bonded link, with no application tag (guideline section 4.1). A phone
-reaches class C or D, so it configures and does not shift in anger. Whether
-a lever uses BLE at all is the Phase 0B decision on which links a remote
-supports.
+reaches class C or D, so it configures and does not shift in anger. Which
+radio a lever uses is the maker's choice, with both recommended (section
+8).
 
 ## 11. What a first device must have, and the reference devices
 
@@ -609,17 +812,19 @@ supports.
 |---|---|---|
 | Live data | **M** | Pages 1 and 2 |
 | | **O** | Measurement records; gear table |
-| Control | **M** | `INPUT` with the default map, `SHIFT`, `SET_GEAR`, `STOP`, gear count |
-| | **O** | `TRIM`, automatic mode, the chord, input map entries beyond the default map, a local control, the `0x22` leader |
-| | **C** | `RECOVER` (with an impact release); the primary function (to forward) |
+| Control | **M** | `INPUT` with the default map and the gesture rules of section 3.4, `SHIFT`, `SET_GEAR`, `STOP`, steps added to the target (section 3.9), gear count |
+| | **O** | `TRIM`, automatic mode, the chord, input map entries beyond the default map, a local control, teach by buttons, the `0x22` leader |
+| | **C** | `RECOVER` (with an impact release); `TOGGLE` (with two gears); the primary function (to forward); accepting routed shifts (to be a member) |
 | Declarations | **M** | Gear changer, wake and hold |
 | Guards | **M** | Section 6. Whether a local control is fitted is declared |
 | Common | **M** | Fault, battery, discovery, authenticated control, the controller table |
 
-A **lever** must: pair in a window, keep its counter across a battery swap
-(actuator section 6), send *pressed*, *held* and *released* for the
-functions it offers, describe itself in `Request Control`, and stop
-retrying at the maximum age.
+A **lever** must: pair in a window; have at least one shift control that
+can be assigned; give every control a fixed id; keep its counter across a
+battery swap (actuator section 6); send *pressed*, *held* and *released*
+with the press id, and no *held* before its *pressed* is answered; send
+its control description when it pairs; and stop retrying at the maximum
+age.
 
 Simulated reference devices, each on both radios, with scenario traces as
 in future-components section 6:
@@ -632,9 +837,26 @@ in future-components section 6:
 | 4 | Front derailleur from "another maker" | A member driven by standard commands; trim from a heard rear gear; a stale rear gear |
 | 5 | Hub gear | Shifts while stationary, a ratio table, no group |
 
-**Acceptance criterion:** any lever of 1-2 paired with any gear changer of
-3-5, by the button procedure of section 4 alone, shifts it; and the RadiANT
-and BLE implementations produce identical outcomes for every trace.
+**Acceptance: what the rider gets, not that it pairs.** The lever and
+gear changer models are written apart, from this document alone, and run
+against the same traces. Makers are swapped at each end, and a third
+maker's front derailleur is added. Each trial compares targets, the start
+of each move, terminal results and reported gears. **Any duplicate shift
+or shift in the wrong direction fails the trace.** The RadiANT and BLE
+implementations must produce identical outcomes for every trace.
+
+| Trial | What must be seen |
+|---|---|
+| Two identical one-button pods, paired in either order | With sides declared, opposite directions at once. With none, *no usable assignment* is shown, and teach or an app gives them opposite directions. Removing one leaves the other as it was |
+| A four-button lever on a lone rear, then a front is added | The rear works at once. The front controls show as unassigned. Once routing is on, each tap gives one front move |
+| Direct pairing to a front, a rear and a hub in turn | *Harder* raises the ratio on each. At the limit nothing moves, with one refusal for each tap |
+| Two fast taps from gear 4; then again one gear below the top | Gear 6 in the first run. In the second, the top gear and one *at limit* refusal |
+| The answer is lost and the press is repeated; the release is lost; an old *held* arrives | A short tap gives one step. A gesture that expired never starts again |
+| The press is lost and its release arrives | One step, no hold |
+| A chord just inside the window, and just outside; then a third pod | Inside: one front change and no rear shift. Outside: two separate inputs. The third pod cannot cause a front change |
+| The member's answer is lost after the front moved | No second toggle. The recovered result, or *failed: timeout*, and never a success that was not seen |
+| The lever's battery is swapped; the gear changer restarts; it wakes from sleep | No shift nobody asked for. The outcome and the delay of the first press are recorded for each case |
+| The rear gear goes stale while the front is trimmed | Neutral trim and no front shift. Trim resumes only on a fresh value |
 
 ---
 
@@ -663,6 +885,16 @@ and BLE implementations produce identical outcomes for every trace.
    configuration window always grants the configuration role. This
    replaces *the first paired owns* in actuator section 10.2, for every
    kind.
+8. **Control ids and gestures in the *Input* class** (section 3.4): a
+   control id beside the function, a press id that ties *held* and
+   *released* to their press, and the rules for lost, late and repeated
+   messages. They belong to the class, so they hold for every kind.
+9. **Relative steps that add to a target** (section 3.9), as a declared
+   exception to "a new motion supersedes" in actuator section 6.
+10. **A forwarded rider input** that keeps the rider's rank at a group
+    member (section 3.6).
+11. **Teach by buttons**, with one grammar (section 4), and room kept in
+    the controller table by role.
 
 ## 13. Owner rulings (2026-12-14)
 
@@ -681,7 +913,34 @@ owner answered them. The text above already says each.
 | 8 | Gear numbering | **From 0 at the easiest gear.** A display shows the gear plus one (section 3.2) |
 | 9 | Latency | **Class B expected, no gate of its own**, and one recorded bench run with several pairs side by side (section 8) |
 | 10 | When | **A full phase of the actuator plan**: the specification at Phase 1, the five reference devices at Phase 2, firmware as its own phase after suspension, and the several-pairs run in Phase 0B |
-| 11 | How much a rider can remap (the owner's question) | **The full pattern map**: (lever, function, pattern) → action, with press, long press, double press and chord. Patterns that delay a press are off by default. The format is standard; taking more than the default map is optional (section 3.5) |
+| 11 | How much a rider can remap (the owner's question) | **The full pattern map**: (lever, control, pattern) → action, with press, long press, double press and chord. Patterns that delay a press are off by default. The format is standard; taking more than the default map is optional (section 3.5) |
+
+**After the interoperability review** (2026-12-14,
+[radiant-shifting-review.md](radiant-shifting-review.md)). Four of its
+points needed the owner:
+
+| # | Question | Ruling |
+|---|---|---|
+| 12 | One mandatory lever link at both ends | **No single link is mandatory.** RadiANT is preferred, BLE is allowed, and a product with both is recommended because it pairs with everything. A maker may ship one radio and must then say so (section 8) |
+| 13 | The chord: on by default, or only by an explicit setup step | **No front gear changer, no chord and no wait.** With one, the default stays (ruling 5), made stable: decided once, written as an entry that names its two controls, and changed only by a setup action. The owner called this acceptable, not preferred (section 3.5) |
+| 14 | 50 ms as a pass criterion | **Recorded, not a gate** (ruling 9 stands). The bench records the review's full breakdown (section 8) |
+| 15 | Assigning controls with buttons alone | **Optional, with one standard grammar** fixed at Phase 1 (section 4) |
+
+Taken from the review without a ruling, because they are corrections or
+make the behaviour definite: a control id for every button and a map keyed
+by it (sections 3.4, 3.5, 5.6); press ids and the gesture rules, the lost
+press included (section 3.4); a fresh *held* for every repeat (section
+3.5); steps added to the target, where the first draft would have turned
+two quick taps into one shift (section 3.9); one route for each control,
+the rider's rank on a forwarded input, the member's result and the
+member's toggle (section 3.6); a control description sent once, and
+resolved assignments returned (section 5.6); the readiness states and the
+room kept in the table (section 4); and outcome trials in place of "it
+shifts" (section 11). The review's point that the first lever must not
+become the owner was already met by ruling 6.
+
+Not taken: a chord that is never on until the rider selects it, a latency
+gate, and one mandatory link (rulings 13, 14 and 12).
 
 ---
 

@@ -58,6 +58,7 @@ below is what keeps it.
 | [`radiant-actuator.md`](radiant-actuator.md) | Dropper Seatpost V2 (`0x73`) and Suspension V2 (`0x74`) on both radios: requirements, procedures, lifecycle, authority, failure behaviour, security. Draft, not built |
 | [`radiant-strength.md`](radiant-strength.md) | Strength training (`0x66`, provisional): rep counters, velocity sensors and motorised resistance machines, as component kind 6. Reps and sets aligned with the FIT `set` record; machine control sketched as a second stage. Draft, not built |
 | [`radiant-shifting.md`](radiant-shifting.md) | Controlled shifting (`0x67`, provisional): any lever with any derailleur, hub gear or gearbox, as component kind 7. Levers send inputs, the gear changer owns the gears and a remappable input map; the pairing session; the stock Shifting `0x22` optional beside it for displays. Draft with owner rulings, not built |
+| [`radiant-shifting-review.md`](radiant-shifting-review.md) | An interoperability review of the first shifting draft: assignments, fast taps and lost packets, routing, outcome tests. Folded into the draft (its section 13) |
 
 ### The bridge and Matter
 
