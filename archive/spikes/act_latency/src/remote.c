@@ -12,12 +12,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/random/random.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/byteorder.h>
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_wire.h>
 
 #include "act.h"
+#if defined(CONFIG_RADIANT_POWER_DIAG)
+#include <radiant/radiant_power_diag.h>
+#endif
 
 #define EV_PRESS  BIT(0)
 #define EV_SYNC   BIT(1)
@@ -71,11 +75,59 @@ static uint64_t t_open_done, t_rx1, t_done;
 static uint64_t ri_sum[3];
 static uint32_t ri_max[3], ri_n, ri_second;
 
+static void edge_cb(void);
+
+/* Self-pressing lever (several-pairs run): presses at a random gap. */
+static uint32_t auto_min_ms, auto_max_ms;
+static void auto_fn(struct k_timer *t);
+static K_TIMER_DEFINE(auto_timer, auto_fn, NULL);
+
+static void auto_next(void)
+{
+	uint32_t span = auto_max_ms - auto_min_ms;
+
+	if (auto_max_ms != 0u) {
+		k_timer_start(&auto_timer,
+			      K_MSEC(auto_min_ms + (span ? sys_rand32_get() % span : 0u)), K_NO_WAIT);
+	}
+}
+
+static void auto_fn(struct k_timer *t)
+{
+	ARG_UNUSED(t);
+	edge_cb();
+	auto_next();
+}
+
 static void edge_cb(void)
 {
 	t_edge = act_now_us();
 	atomic_inc(&ctr);
 	k_event_post(&ev, EV_PRESS);
+}
+
+/* Member mode (a front derailleur tracking its primary's channel): a
+ * forwarded shift arrives as the master's acknowledged data, tagged for
+ * member_id. */
+static uint16_t member_id;
+static uint32_t m_exec, m_bad, m_dup;
+static uint16_t m_last = 0xFFFFu;
+
+static void member_rx(const uint8_t *p)
+{
+	uint8_t m[6];
+
+	m[0] = ACT_DEV_TYPE;
+	sys_put_le16(member_id, &m[1]);
+	memcpy(&m[3], p, 3u);
+	if (act_tag_check(m, sizeof(m), &p[3], 5u) != 0) {
+		m_bad++;
+	} else if (sys_get_le16(&p[1]) == m_last) {
+		m_dup++;
+	} else {
+		m_last = sys_get_le16(&p[1]);
+		m_exec++;
+	}
 }
 
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
@@ -113,6 +165,12 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		}
 		return;
 	}
+	if (msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID && msg->len >= 9u &&
+	    msg->data[0] == ACT_CH && member_id != 0u &&
+	    (msg->data[1] & 0xFEu) == ACT_OP_FWD) {
+		member_rx(&msg->data[1]);
+		return;
+	}
 	if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID && msg->len >= 9u &&
 	    msg->data[0] == ACT_CH) {
 		if (!atomic_set(&synced, 1)) {
@@ -130,13 +188,13 @@ static int open_channel(void)
 	int rc = radiant_ant_channel_assign(ACT_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE, ACT_NET, 0u);
 
 	if (rc == 0) {
-		rc = radiant_ant_channel_id_set(ACT_CH, ACT_DEV_NUM, ACT_DEV_TYPE, 0u);
+		rc = radiant_ant_channel_id_set(ACT_CH, act_dev_num, ACT_DEV_TYPE, 0u);
 	}
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(ACT_CH, period);
 	}
 	if (rc == 0) {
-		rc = radiant_ant_channel_radio_freq_set(ACT_CH, ACT_FREQ);
+		rc = radiant_ant_channel_radio_freq_set(ACT_CH, act_freq);
 	}
 	if (rc == 0) {
 		rc = radiant_ant_channel_search_timeout_set(ACT_CH, 255u);
@@ -174,9 +232,9 @@ static int send_once(uint32_t c)
 
 	k_event_clear(&ev, EV_DONE | EV_FAIL | EV_NEXT);
 	m[0] = ACT_DEV_TYPE;
-	sys_put_le16(ACT_DEV_NUM, &m[1]);
+	sys_put_le16(act_dev_num, &m[1]);
 	if (link == LINK_ACK || link == LINK_COLD || link == LINK_RI) {
-		uint8_t p[8] = { ACT_OP_ACK };
+		uint8_t p[8] = { (act_dir_of(c) > 0) ? ACT_OP_ACK : ACT_OP_ACK_E };
 
 		sys_put_le16((uint16_t)c, &p[1]);
 		memcpy(&m[3], p, 3u);
@@ -307,8 +365,12 @@ static void worker(void *a, void *b, void *c)
 		r_att_hist[MIN(attempts, 4u) - 1u]++;
 		if (ok) {
 			r_ok++;
+			if (t_done > t0) {
+				stats_add((uint32_t)(t_done - t0));   /* press to the ACK, lever time */
+			}
 		} else {
 			r_gaveup++;
+			stats_lost();
 		}
 		if (ok && link == LINK_RI && t_rx1 != 0u && t_done != 0u) {
 			uint32_t v[3] = {(uint32_t)(t_open_done - t0), (uint32_t)(t_rx1 - t0),
@@ -444,6 +506,10 @@ static int cmd_r1(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_RADIANT_POWER_DIAG)
+static uint32_t pwr0[6];
+#endif
+
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argv);
@@ -455,16 +521,36 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    r_att_hist[2], r_att_hist[3],
 		    r_sync_n ? (uint32_t)(r_sync_sum_us / r_sync_n) : 0u, r_sync_max_us,
 		    line_get(), r_rc_err, r_last_rc, r_last_blk);
+	if (member_id != 0u) {
+		shell_print(sh, "MEMBER id=%u exec=%u dup=%u bad=%u", member_id, m_exec, m_dup,
+			    m_bad);
+	}
 	if (ri_n != 0u) {
 		shell_print(sh, "RI n=%u open=%u/%u rx1=%u/%u done=%u/%u second=%u (mean/max us)",
 			    ri_n, (uint32_t)(ri_sum[0] / ri_n), ri_max[0],
 			    (uint32_t)(ri_sum[1] / ri_n), ri_max[1],
 			    (uint32_t)(ri_sum[2] / ri_n), ri_max[2], ri_second);
 	}
+#if defined(CONFIG_RADIANT_POWER_DIAG)
+	{
+		const volatile struct radiant_power_diag *d = &radiant_power_diag;
+		uint32_t now[6] = {d->uptime_ms, d->radio_tx_us, d->radio_rx_us, d->radio_tx_ops,
+				   d->radio_rx_ops, d->hfxo_req_us};
+
+		shell_print(sh, "PWR ms=%u tx_us=%u rx_us=%u tx_ops=%u rx_ops=%u hfxo_us=%u "
+			    "(since reset; snapshot 1/s)",
+			    now[0] - pwr0[0], now[1] - pwr0[1], now[2] - pwr0[2], now[3] - pwr0[3],
+			    now[4] - pwr0[4], now[5] - pwr0[5]);
+		if (argc > 1) {
+			memcpy(pwr0, now, sizeof(pwr0));
+		}
+	}
+#endif
 #if defined(CONFIG_ACT_BLE)
 	ble_status(sh);
 #endif
 	if (argc > 1) {
+		stats_reset();
 		ri_n = ri_second = 0u;
 		memset(ri_sum, 0, sizeof(ri_sum));
 		memset(ri_max, 0, sizeof(ri_max));
@@ -477,8 +563,90 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_devnum(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		bool was_open = atomic_get(&is_open) != 0;
+
+		close_channel();
+		act_dev_num = (uint16_t)strtoul(argv[1], NULL, 0);
+		if (was_open) {
+			(void)open_channel();
+		}
+	}
+	shell_print(sh, "devnum %u", act_dev_num);
+	return 0;
+}
+
+static int cmd_freq(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		bool was_open = atomic_get(&is_open) != 0;
+
+		close_channel();
+		act_freq = (uint8_t)strtoul(argv[1], NULL, 0);
+		if (was_open) {
+			(void)open_channel();
+		}
+	}
+	shell_print(sh, "freq %u", act_freq);
+	return 0;
+}
+
+static int cmd_member(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		member_id = (uint16_t)strtoul(argv[1], NULL, 0);
+		m_exec = m_bad = m_dup = 0u;
+	}
+	shell_print(sh, "member %u", member_id);
+	return 0;
+}
+
+static int cmd_auto(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		k_timer_stop(&auto_timer);
+		auto_min_ms = strtoul(argv[1], NULL, 0);
+		auto_max_ms = (argc > 2) ? strtoul(argv[2], NULL, 0) : auto_min_ms;
+		if (auto_max_ms < auto_min_ms) {
+			auto_max_ms = auto_min_ms;
+		}
+		auto_next();
+	}
+	shell_print(sh, "auto %u..%u ms", auto_min_ms, auto_max_ms);
+	return 0;
+}
+
+static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argv);
+	stats_print(sh);
+	if (argc > 1) {
+		stats_reset();
+	}
+	return 0;
+}
+
+static int cmd_dump(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	stats_dump(sh);
+	return 0;
+}
+
 SHELL_SUBCMD_ADD((act), period, NULL, "[counts]: channel period (reopens)", cmd_period, 1, 1);
-SHELL_SUBCMD_ADD((act), link, NULL, "[name]: ack|burst2|burst3|cold|b1|b3", cmd_link, 1, 1);
+SHELL_SUBCMD_ADD((act), devnum, NULL, "[n]: device number of the master", cmd_devnum, 1, 1);
+SHELL_SUBCMD_ADD((act), freq, NULL, "[rf]: RF channel", cmd_freq, 1, 1);
+SHELL_SUBCMD_ADD((act), member, NULL, "[id]: take forwarded shifts tagged for id (0 = off)",
+		 cmd_member, 1, 1);
+SHELL_SUBCMD_ADD((act), auto, NULL, "[min_ms [max_ms]]: press by itself (0 = off)", cmd_auto,
+		 1, 2);
+SHELL_SUBCMD_ADD((act), stats, NULL, "[reset]: press-to-ACK on the lever's clock", cmd_stats,
+		 1, 1);
+SHELL_SUBCMD_ADD((act), dump, NULL, "every sample, us", cmd_dump, 1, 0);
+SHELL_SUBCMD_ADD((act), link, NULL, "[name]: ack|burst2|burst3|cold|b1|b3|ri", cmd_link, 1, 1);
 SHELL_SUBCMD_ADD((act), status, NULL, "[reset]: remote counters", cmd_status, 1, 1);
 SHELL_SUBCMD_ADD((act), busy, NULL, "[on|off]: RadiANT slave open during BLE arms", cmd_busy, 1, 1);
 SHELL_SUBCMD_ADD((act), r1, NULL, "[on|off]: report direction (line becomes an output)", cmd_r1,

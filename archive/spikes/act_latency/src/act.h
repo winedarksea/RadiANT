@@ -21,7 +21,9 @@
 #define ACT_FREQ      57u
 
 /* Command opcodes on the air (spike only). */
-#define ACT_OP_ACK    0xA0u  /* one acked packet, 40-bit tag */
+#define ACT_OP_ACK    0xA0u  /* one acked packet, 40-bit tag; shifting: harder */
+#define ACT_OP_ACK_E  0xA4u  /* the same, shifting: easier */
+#define ACT_OP_FWD    0xA8u  /* primary to member, forwarded shift (+dir in bit 0) */
 #define ACT_OP_BURST2 0xA1u  /* 2-packet burst, 64-bit tag */
 #define ACT_OP_BURST3 0xA2u  /* 3-packet burst, 64-bit tag */
 #define ACT_OP_BLE    0xB0u  /* B1 notification, link-encrypted, no tag */
@@ -40,6 +42,20 @@ enum act_link {
 };
 
 extern const char *const act_link_names[LINK_COUNT];
+
+/* Device number of this node's channel 0 (component: its master; remote: the
+ * master it talks to). Shell `act devnum`. Default ACT_DEV_NUM. */
+extern uint16_t act_dev_num;
+/* RF channel of channel 0 (and of the forwarding channel). Shell `act freq`. */
+extern uint8_t act_freq;
+
+/* Shifting figures: the direction a press means, known to both ends from the
+ * remote's press counter alone (a pseudo-random sequence), so the component
+ * can tell a command meant for another press. +1 harder, -1 easier. */
+static inline int act_dir_of(uint32_t ctr)
+{
+	return (((uint16_t)ctr * 40503u) & 0x8000u) ? 1 : -1;
+}
 int act_link_parse(const char *s);
 
 /* Microseconds since boot, from the 32768 Hz cycle counter (30.5 us steps). */
@@ -82,6 +98,8 @@ int ble_comp_report(uint8_t rep);
 /* Component: a command arrived and was authenticated, `ctr` is the remote's
  * press counter. Defined by component.c, called from the radio paths. */
 void comp_execute(uint32_t ctr, uint8_t via);
+/* The same with a shift direction (+1/-1; 0 = none, the plain latency arms). */
+void comp_execute_dir(uint32_t ctr, uint8_t via, int dir);
 
 /* Remote: a report counter arrived (R1). */
 void remote_report_seen(uint8_t rep);

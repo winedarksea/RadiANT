@@ -19,6 +19,9 @@ const char *const act_link_names[LINK_COUNT] = {
 	"ack", "burst2", "burst3", "cold", "b1", "b3", "ri",
 };
 
+uint16_t act_dev_num = ACT_DEV_NUM;
+uint8_t act_freq = ACT_FREQ;
+
 int act_link_parse(const char *s)
 {
 	for (int i = 0; i < LINK_COUNT; i++) {

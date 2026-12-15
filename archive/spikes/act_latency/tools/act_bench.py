@@ -9,7 +9,13 @@ component/remote pair and save every latency sample.
 An arm is link:period:presses[:gapmin:gapmax[:timeout]] (ms). b1/b3 arms ignore
 the period. Writes DIR/<tag>.json with the stats line, remote counters and
 every sample in microseconds, and appends a line to DIR/summary.csv.
+
+--comp-cmd / --rem-cmd lines are sent before each arm's presses start (after
+the link and period), e.g. --comp-cmd "act shift 40 60". The component's
+SHIFT/SLEEP/FWD lines and the remote's STATS/PWR/RI lines go to
+DIR/extras.csv beside summary.csv.
 """
+import csv
 import argparse, json, os, re, sys, time
 import serial
 
@@ -40,7 +46,13 @@ def parse_kv(text, key):
         return {}
     return dict(re.findall(r"(\w+)=(\S+)", m.group(1)))
 
-def run_arm(comp, rem, arm, out, tag_extra):
+def grab(text, key):
+    for line in text.splitlines():
+        if line.startswith(key + " "):
+            return line.strip()
+    return ""
+
+def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
     parts = arm.split(":")
     link, period, n = parts[0], int(parts[1]), int(parts[2])
     gmin, gmax = (int(parts[3]), int(parts[4])) if len(parts) > 4 else (150, 450)
@@ -73,7 +85,12 @@ def run_arm(comp, rem, arm, out, tag_extra):
         time.sleep(1)
     else:
         print("   not ready after 30 s:", st.strip())
+    for c in comp_cmds:
+        print("   comp:", comp.cmd(c, wait=1.5).strip().splitlines()[1:2])
+    for c in rem_cmds:
+        print("   rem:", rem.cmd(c, wait=1.5).strip().splitlines()[1:2])
     time.sleep(2)
+    comp.cmd("act status reset")
     rem.cmd("act status reset")
     if r1:
         comp.cmd("act r1 on")    # component input first
@@ -90,9 +107,11 @@ def run_arm(comp, rem, arm, out, tag_extra):
     if r1:
         rem.cmd("act r1 off")
         comp.cmd("act r1 off")
+    time.sleep(1.5)   # the remote's power snapshot is published once a second
     stats_txt = comp.cmd("act stats")
     comp_status = comp.cmd("act status")
     rem_status = rem.cmd("act status")
+    rem_stats = rem.cmd("act stats")
     dump = comp.cmd("act dump", wait=3.0, until="DUMP END")
     samples = []
     for line in dump.splitlines():
@@ -115,6 +134,19 @@ def run_arm(comp, rem, arm, out, tag_extra):
         if new:
             f.write("tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us\n")
         f.write(line + "\n")
+    ex = [tag, " | ".join(comp_cmds), grab(comp_status, "SHIFT"), grab(comp_status, "SLEEP"),
+          grab(comp_status, "FWD"), grab(comp_status, "SLOTS"), grab(rem_stats, "STATS"),
+          grab(rem_status, "PWR"), grab(rem_status, "RI")]
+    new = not os.path.exists(os.path.join(out, "extras.csv"))
+    with open(os.path.join(out, "extras.csv"), "a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["tag", "comp_cmds", "shift", "sleep", "fwd", "slots", "lever_stats",
+                        "lever_pwr", "lever_ri"])
+        w.writerow(ex)
+    for x in ex[2:]:
+        if x:
+            print("   ", x)
     print("   ", stats_txt.strip().splitlines()[-2] if stats_txt.strip() else stats_txt, flush=True)
 
 def main():
@@ -124,11 +156,13 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--arm", action="append", required=True)
     ap.add_argument("--tag", default="")
+    ap.add_argument("--comp-cmd", action="append", default=[])
+    ap.add_argument("--rem-cmd", action="append", default=[])
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     comp, rem = Shell(a.comp), Shell(a.remote)
     for arm in a.arm:
-        run_arm(comp, rem, arm, a.out, a.tag)
+        run_arm(comp, rem, arm, a.out, a.tag, a.comp_cmd, a.rem_cmd)
 
 if __name__ == "__main__":
     main()

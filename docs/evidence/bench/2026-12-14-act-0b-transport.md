@@ -153,14 +153,156 @@ Findings:
 - Which link(s) the remote supports, and the dropper's class A, are still
   open.
 
+## Shifting figures, several pairs and the lever's radio time (2026-12-15)
+
+The rest of the Phase 0B list: the shifting figures of
+`docs/radiant-shifting.md` section 8, the several-pairs run (tenth-round
+ruling 9), 0 and 6 simulated sensors on air, the effect on a neighbouring
+4 Hz channel, and the lever's radio cost. Every arm uses the `ri` link on a
+120 Hz grid (period 273), the component on the MPSL gate with
+`PLACE_LEAD_US` 3000 and BLE idle, the lever on the direct gate. Run
+summaries: `archive/benchmarks/2026-12-15-act-0b-rest/summary.csv`, with
+the gear model, forwarding, lever percentiles and lever radio counters per
+run in `extras.csv` and the neighbour runs in `neighbour.csv`.
+
+What the spike gained for this (`act shift`, `act sleep`, `act fwd`,
+`act auto`, `act freq`, `act devnum`, `act member`):
+
+- **A gear changer model** in the component: twelve gears, a target gear,
+  steps that add to the target with one waiting step (section 3.9), and a
+  modelled move of 60 ms per gear. Each press carries a direction, derived
+  from the lever's press counter by a rule both ends know, so a command
+  meant for another press shows as a wrong direction. A command that
+  arrives after its press timed out counts as an extra step, because a real
+  gear changer would move for it.
+- **Latency** is the press edge to the action at the gear changer, every
+  wait included. **Settle** is the press edge to the modelled gear being
+  reached.
+- **A chord entry** makes the gear changer act when the chord window ends.
+  The spike sends no release message, so the window always runs out first.
+- **A sleep grid**: after 400 ms with no command the master drops to 8 Hz or
+  4 Hz. A command wakes it back to 120 Hz. Every press in these arms comes
+  after sleep (gap 700-1100 ms).
+- **Lever radio time** from `radiant_power_diag` (`pwr.conf`): receive and
+  transmit on-time and operations, per press. Measured on-time; the charge
+  in the findings is an estimate.
+
+### Shifting figures
+
+| Case | n | Missed | Extra | Wrong direction | P50 ms | P95 ms | P99 ms | Max ms | Settle P95 ms | Lever RX / TX per press |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Awake direct tap | 200 | 0 | 0 | 0 | **7.4** | **11.4** | 15.0 | 18.3 | 71.4 | 5.0 ms / 0.14 ms |
+| Rear tap, chord entry, 40 ms window | 200 | 0 | 0 | 0 | 47.9 | 51.6 | 59.1 | 74.0 | 111.7 | 5.2 ms / 0.14 ms |
+| Rear tap, chord entry, 80 ms window | 200 | 0 | 0 | 0 | 88.0 | 91.6 | 96.0 | 97.5 | 151.6 | 5.3 ms / 0.14 ms |
+| Forwarded front shift (lever, primary, member) | 200 | 0 | 0 | 0 | 24.1 | 28.0 | 29.9 | 35.6 | n/a | 5.0 ms / 0.14 ms |
+| First press after sleep, 8 Hz sleep grid | 150 | 0 | 0 | 0 | 76.8 | 134.1 | 224.0 | 229.0 | 194.2 | 69.7 ms / 0.15 ms |
+| First press after sleep, 4 Hz sleep grid | 150 | 0 | 0 | 0 | 153.8 | 251.0 | 469.4 | 484.5 | 311.1 | 148 ms / 0.14 ms |
+
+No step was blocked at the limit or by the wait bound in these arms: one
+press every 150-450 ms never queued behind a 60 ms move.
+
+- **The chord window is the whole cost of a chord entry.** The radio part
+  is unchanged, so a rear tap costs the window plus about 8 ms. That
+  agrees with rule 5 of section 3.5: a one-ring bike, which has no chord
+  entry, keeps the fast tap.
+- **The forwarded front shift.** The primary (the Feather) hears the lever,
+  then sends the shift to the member (the L15, standing in for a front
+  derailleur) as master acknowledged data on its own 120 Hz channel. The
+  member already tracks that channel for trim (section 3.7). The hop from
+  the action to the member's ACK averages 16.7 ms (max 24.9 ms, 2 retries
+  in 200). That is about two beacon periods, because the page already
+  queued for the next beacon goes first. The member executed all 200; one
+  repeated frame was dropped by its counter.
+- **Forwarding over a second channel on the primary does not work under
+  MPSL.** A slave channel on the primary, searching for a member that has
+  its own 120 Hz master on RF 66, never synced beside the primary's 120 Hz
+  master. That held per press (0/200) and when tracked, with the channel
+  left open for 8 minutes. Slow the primary's master to 8 Hz and the same
+  channel syncs at once. So the second search starves beside a fast
+  master. A spike lever on the direct gate synced to the same member at
+  once.
+- **Caution on master-carried forwarding.** A master's acknowledged data is
+  acknowledged by whichever slave hears it. Here the lever had already
+  closed, so only the member answered: 200 forwards confirmed, 200
+  executed. A product must make sure the ACK comes from the member, not
+  from a lever that is still open.
+- **First press after sleep is bounded by the sleep grid.** The lever
+  receives until it hears a slow beacon: on average 70 ms of receive at
+  8 Hz and 148 ms at 4 Hz, against 5 ms awake. The first version of the
+  spike reopened the master on the fast grid the moment the waking command
+  arrived. That lost the command's ACK, so the lever sent every command
+  twice (150 duplicates, rows `*_sleep8hz` / `*_sleep4hz` in summary.csv).
+  Switching 30 ms later fixed it; the rows above are after the fix.
+
+### Several pairs and sensors on air
+
+Pair A is the wired pair: Feather gear changer #30001, Pro Micro lever, RF
+57, 200 presses. Pair B is a second gear changer, the TI LaunchXL running
+the RadiANT dongle image and driven as a 120 Hz master #30003 by
+`tools/act_master.py`. Its lever is the nRF54L15 DK pressing by itself
+every 150-450 ms (`act auto`); its figures are press-to-ACK on the lever's
+clock. The sensors are six ANT+ simulators (`tools/ant_sim.py`: power,
+heart rate, speed and cadence, speed, cadence, torque power) on a Garmin
+USB-m, RF 57, about 4 Hz each.
+
+| On air beside pair A | Pair A lost | Duplicates | P50 ms | P95 ms | P99 ms | Max ms | Lever A frames per press | Pair B |
+|---|---|---|---|---|---|---|---|---|
+| Nothing | 0 | 1 | 7.4 | 11.4 | 15.0 | 18.3 | 1.02 | — |
+| 6 sensors | 0 | 0 | 7.8 | 11.6 | 16.3 | 23.9 | 1.03 | — |
+| 6 sensors, pair B on RF 57 (same channel) | **2** | **265** | 7.9 | 16.7 | **775.4** | 825.1 | 2.98 | 330 of 333, P95 18.8, P99 392 |
+| 6 sensors, pair B on RF 66 | 0 | 3 | 7.8 | 11.7 | 15.5 | 22.2 | 1.05 | 326 of 326, P95 14.4, P99 27.3 |
+| Another 120 Hz master on RF 57, no sensors (first, accidental run) | 2 | 327 | 7.4 | 11.7 | 608.8 | 668.6 | 3.5 | — |
+
+- **Two 120 Hz grids on one RF channel collide for long stretches.** Two
+  masters a few ppm apart keep overlapping slots for tens of seconds once
+  their phases meet. During an overlap the lever's frame or the master's
+  ACK is lost. The lever tries again, the master executes the repeats as
+  duplicates (its counter drops them), and some presses run out of time.
+  The tail goes from 15 ms to 0.6-0.8 s, 1 % of presses are lost, and the
+  lever transmits three times as often. Both pairs suffer.
+- **On separate RF channels the pairs do not disturb each other**, and six
+  4 Hz sensors on the lever's own channel cost nothing measurable.
+- So a shifting link of this kind needs **its own RF channel per
+  drivetrain**, chosen at pairing, or a rule that moves a master's phase
+  off a neighbour. Many drivetrains on one shared channel, as on a start
+  line, do not work.
+
+### A neighbouring 4 Hz channel
+
+The TI LaunchXL received the simulated heart-rate sensor (RF 57, 4 Hz) with
+`tools/ant_verify.py` for 90 s, alternating the Feather's grid between
+120 Hz with pair A pressing and 0.5 Hz idle.
+
+| Simulators on air | Grid 120 Hz + presses | Grid 0.5 Hz idle |
+|---|---|---|
+| 6 | 21.1 % lost | 16.1 % lost |
+| 1 (heart rate) | 10.2 %, 10.7 % lost | 11.9 %, 3.8 % lost |
+
+No effect shows above this room's spread (3.8-11.9 % with the grid idle).
+Six simulators on one stick collide with each other, which is why that row
+is higher.
+
+### The lever's radio time
+
+Per press, awake: **5.0 ms of receive and 0.14 ms of transmit**, one frame
+(1.02 frames per press over 200; the repeats are ACK retries). At an
+assumed 5-6 mA radio current that is 25-35 µC a press. That figure is an
+estimate, not a meter reading. A first press after sleep costs 70 ms
+(8 Hz) or 148 ms (4 Hz) of receive, about 14 or 30 awake presses. The
+gear changer's own cost (a 120 Hz beacon and listen while awake) was not
+measured: the Feather carries USB and has no power counters in this image.
+
 ## Not run
 
-- Several-pairs run: only one wired pair on the bench. The L15 has a remote
-  image (`build/a0_rem_l`, press pin 4) but no press wire. The nRF5340 DK is
-  on Bluefin.
+- More than two pairs: the nRF5340 DK is on Bluefin. Pair B's lever is
+  timed by itself, not wired.
+- Chord detection reliability (two controls pressed close together) and
+  hold-repeat. Both need press timing from riders, and the spike sends no
+  *held* or *released* message.
 - Cross-radio on the remote side for RadiANT ack (remote BLE connected
   during an ack arm): the spike tears down BLE on `act link ack`.
 - A real phone; the PC is the stand-in.
+- A current meter: every charge figure is an estimate from radio on-time.
 
 ## Images
 
@@ -172,5 +314,10 @@ Built in the `C:\wt_act0b` worktree (branch `wip/act-0b`):
 | `b_comp` | Feather | component + ble | 24000 |
 | `b_rem6` | Pro Micro | remote + ble + remote_ble (latency 29), `act busy` | 6000 |
 | `a0_comp_dir`, `a0_rem_dir` | Feather, Pro Micro | no BLE, direct gate | — |
+| `b_comp3` (sysbuild) | Feather | component + ble | 3000 (min 2250) |
+| `f_comp3` (sysbuild) | Feather | component + ble, gear model, sleep grid, forwarding | 3000 (min 2250) |
+| `d_rem` (sysbuild) | Pro Micro | remote + `pwr.conf` (radio counters) | — |
+| `f_rem_l15` (sysbuild) | nRF54L15 DK | remote + `pwr.conf`, press pin 4: lever B, or member | — |
+| `d_mem_l15` (sysbuild) | nRF54L15 DK | component, press pin 4: the member with its own master (second-channel forwarding) | — |
 
 Every Pro Micro image has `act uf2` (USB reboot to bootloader).

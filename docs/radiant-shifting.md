@@ -537,7 +537,10 @@ with what each control will do.
 A gear changer is the channel master, as every component is. The period,
 and how a lever's input reaches it within the latency class, follow the
 actuator plan's transport experiment (Phase 0B). Section 8 states what
-shifting asks of it.
+shifting asks of it, and what the bench found. One finding bears on the
+channel itself: two fast gear changers sharing an RF channel collide. So the
+RF frequency probably has to be chosen per drivetrain at pairing rather than
+fixed. That is open for the owner (section 8).
 
 ### 5.2 State pages
 
@@ -783,6 +786,29 @@ Phase 0B of the actuator plan chooses for the dropper.
   percentiles, because a good percentile among the shifts that happened
   can hide the ones that did not. The figures set the chord window, the
   repeat timing, the maximum age and the number of waiting steps.
+- **What the bench found** (2026-12-15, spike link `ri`: the lever is closed
+  between presses and answers the first beacon of a 120 Hz gear changer;
+  record `docs/evidence/bench/2026-12-14-act-0b-transport.md`). These are
+  findings for the owner, not rulings:
+  - An awake direct tap takes P50 7.4 ms and P95 11.4 ms (0 missed of
+    200). With the gear changer's BLE busy it is P95 18-20 ms.
+  - A chord entry costs exactly its window: P95 51.6 ms at 40 ms and
+    91.6 ms at 80 ms.
+  - A forwarded front shift takes P95 28.0 ms when the primary sends it on
+    its own channel, which the front derailleur tracks for trim anyway. A
+    second channel on the primary, searching for the member, did not sync
+    beside a 120 Hz master.
+  - The first press after sleep is bounded by the sleep grid: P95 134 ms on
+    an 8 Hz grid and 251 ms on a 4 Hz grid.
+  - **Two 120 Hz gear changers on the same RF channel collide** for tens of
+    seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
+    were lost. On separate RF channels they do not disturb each other. So
+    this link needs an RF channel per drivetrain, chosen at pairing, or a
+    rule that moves a master off a neighbour's phase.
+  - The lever's radio time per awake press is about 5 ms of receive and
+    one frame of transmit.
+  - No missed press, extra step or wrong direction in any arm on its own
+    RF channel.
 
 ---
 
