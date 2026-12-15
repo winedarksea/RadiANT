@@ -2148,6 +2148,11 @@ leader sends broadcast only.
 state has no Matter or MQTT use. The library has the codecs and a leader; a
 display decodes with the codecs.
 
+**This profile reports and cannot command.** Nothing in it asks for a gear
+change. Shifting a derailleur from a lever is the draft Gear Changer kind
+([radiant-shifting.md](radiant-shifting.md)), which runs this leader beside
+it so existing head units still show gears.
+
 | Page | Contents | API level |
 |---|---|---|
 | `0x01` | Shift System Status. Byte 1 shift event count (advances only when a byte 3-7 field changes); byte 2 bits 0-3 the trim sequence (`0xF` when page 4 is not requestable), bits 4-7 reserved `0xF`; byte 3 current gear rear (bits 0-4, 31 unknown) and front (bits 5-7, 7 unknown); byte 4 the gear totals (0 unknown); bytes 5-6 invalid inboard/outboard shift counts, rear then front; byte 7 shift failure counts. Every count is a nibble that rolls over. A known gear is always below a known total. | 0 |
