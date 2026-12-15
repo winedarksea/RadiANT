@@ -831,12 +831,10 @@ int radiant_profile_lev_apply_display(struct radiant_profile_lev *lev, const uin
 		return rc;
 	}
 
-	/* Section 5.8.2: page 5's circumference "may be predetermined on the
-	 * LEV, or set by the display using data page 16". */
-	if (d.wheel_mm != RADIANT_PROFILE_LEV_WHEEL_NOT_SET &&
-	    d.wheel_mm != RADIANT_PROFILE_LEV_WHEEL_UNKNOWN) {
-		lev->page5.wheel_mm = d.wheel_mm;
-	}
+	/* Nothing here writes page 5. Section 5.8.2 lets a display set the
+	 * circumference, but page 16 is unauthenticated: a LEV that refuses it
+	 * must not broadcast a stranger's value, so accepting it is the
+	 * application's, through set_page5(). */
 
 	if (display != NULL) {
 		*display = d;

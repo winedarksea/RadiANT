@@ -1199,11 +1199,14 @@ sending its first common page immediately on detecting the LEV.
   Figure 5-3's example. A request for a page the LEV does not send, or an
   ANT-FS session, goes unanswered (`-ENOTSUP`).
 - **Receive side, `radiant_profile_lev_rx()`.** Page 16, page 70 and the
-  display's common pages. Page 16's wheel circumference is applied to page 5
-  (section 5.8.2) unless it is `0xFFF` or 0; the travel mode and command
-  bits are handed back for the application to carry out, and the result
-  reaches the display through the next page 1/3 — which is also how a
-  refused command is reported, unchanged state plus maybe an error code.
+  display's common pages. Page 16 is decoded and handed back, and nothing in
+  the LEV changes: the travel mode, the command bits and the wheel
+  circumference are all the application's to accept or refuse. The result of
+  a command reaches the display through the next page 1/3 — which is also how
+  a refused command is reported, unchanged state plus maybe an error code. An
+  application that accepts the circumference (section 5.8.2 lets a display set
+  it) calls `radiant_profile_lev_set_page5()`, and only that changes what page
+  5 reports; `0xFFF` (not set) and 0 are not circumferences to apply.
 - **Display, `radiant_profile_lev_view_rx()`.** Folds every LEV page and
   80/81 into one view; speed, travel mode, system and gear state follow
   whichever page carried them last.
@@ -1325,11 +1328,10 @@ only decodes the page and enforces none of them. They need no new bytes.
    speed.** With half the true circumference the bike reads half its true
    speed, and assists to twice the limit. The specification lets a display
    set the circumference; a RadiANT LEV computes its cut-off from a separate,
-   manufacturer-set value that nothing received by radio can write. The
-   library copies a circumference other than 0 or `0xFFF` into page 5 on
-   receipt, so an application that refuses it calls
-   `radiant_profile_lev_set_page5()` with its own value before the next
-   `radiant_profile_lev_next()`.
+   manufacturer-set value that nothing received by radio can write. Page 5
+   is not touched on receipt either: a LEV that refuses the circumference
+   keeps broadcasting its own, and one that accepts it passes it to
+   `radiant_profile_lev_set_page5()`.
 3. **There is no walk-assist command, and none is to be added here.** Walk
    assist moves the bike only while the rider holds a button. Over the air, a
    lost "released" message would leave the bike moving. Page `0xFB` only reports it.
