@@ -1,8 +1,9 @@
 # Controlled shifting (`0x67`, provisional): any lever with any gear changer (draft)
 
-**Status (2026-12-14): first draft, for owner review. Nothing here is built,
-and no device type is claimed.** The byte layouts are provisional, but every
-page fits a RadiANT page. Section 13 holds the questions for the owner.
+**Status (2026-12-14): draft with the owner's rulings folded in (section
+13). Nothing here is built, and no device type is claimed.** The byte
+layouts are provisional, but every page fits a RadiANT page. They freeze
+with the other kinds at Phase 1 of the actuator plan.
 
 The aim: a rider pairs **any shift lever with any front or rear
 derailleur**, from different makers, and they work together. Today every
@@ -38,9 +39,10 @@ and this project will not add private pages to an ANT+ type to make it do
 so.
 
 It stays what it is, **beside** the new kind (section 9): a drivetrain
-built from RadiANT gear changers also runs the stock `0x22` leader, so the
-head units that show gears today show them unchanged. The library already
-has that leader.
+built from RadiANT gear changers may also run the stock `0x22` leader, so
+the head units that show gears today show them unchanged. Running it is the
+maker's choice (owner ruling 2026-12-14). The library already has that
+leader.
 
 ### 1.2 Device type, service and kind
 
@@ -85,10 +87,10 @@ Every claim here has its source in section 14.
 | The same paper: the unpaired default BLE passkey let a stranger pair a phone | No default credential. Bonds only inside the physical-action window (actuator section 10.2) |
 | Shimano's lever, when unanswered, sends 748 packets over 1.5 s | An input has a **maximum age** (actuator section 6). A lever stops retrying when it passes, and a gear changer does not execute a stale shift |
 | SRAM derailleurs sleep after about 30 s without movement and wake on motion, not on a lever press. Archer's remote cannot wake its shifter | The wake sources are declared, and the session id survives sleep (owner ruling), so the first press after a stop costs no extra exchange |
-| Failure behaviour differs by maker: Shimano stops the front derailleur first and holds the last gear; SRAM can shift from a button on the derailleur; Campagnolo shipped with no way home on a flat battery | Communication loss and low battery hold the gear. A local control at the gear changer is part of the first-version set (section 6) |
-| Crash protection: Shimano's motor disconnects after an impact and needs a button reset. Campagnolo's rear derailleur knocks off | The position basis becomes *unknown*, a fault is raised, and a `RECOVER` command and the local control restore it (section 6) |
+| Failure behaviour differs by maker: Shimano stops the front derailleur first and holds the last gear; SRAM can shift from a button on the derailleur; Campagnolo shipped with no way home on a flat battery | Communication loss and low battery hold the gear. A local control at the gear changer is the maker's choice, and is declared (section 6) |
+| Crash protection: Shimano's motor disconnects after an impact and needs a button reset. Campagnolo's rear derailleur knocks off | The position basis becomes *unknown*, a fault is raised, and a `RECOVER` command, or a local control where one is fitted, restores it (section 6) |
 | Wheeltop owners saw the gear display reversed on a head unit | Gear numbering has one definition (section 3.2) |
-| Head units get gears over ANT+ Shifting from SRAM and Campagnolo. Shimano uses a private network instead, which each head unit maker supports as a special case | The stock `0x22` leader beside the new kind (section 9) |
+| Head units get gears over ANT+ Shifting from SRAM and Campagnolo. Shimano uses a private network instead, which each head unit maker supports as a special case | The stock `0x22` leader may run beside the new kind (section 9) |
 | Front derailleurs trim by the rear gear. SRAM's patent has the rear report its position to the front | A grouped gear changer listens to the other's state page (section 3.7). No command carries it |
 | Sequential, compensating and synchronised modes exist in every big system, each with its own rules and app | The algorithm stays the maker's, or a head unit's. The profile carries the shifts, the reason for each, and the guards (section 3.8) |
 
@@ -126,6 +128,12 @@ for a tire actuator without its installation limits.
 For both derailleurs, *easier* is also *inboard*. The `0x22` leader converts
 to that profile's own numbering (section 9).
 
+**A display shows the gear plus one.** Riders count gears from 1 at the
+easiest gear, on head units, in training software and on hub gears
+(section 14). The value on the air starts at 0, as `0x22` does, and keeps
+the top of the range for *unknown* and *not available* (owner ruling
+2026-12-14).
+
 A gear changer may publish its **gear table**: tooth counts for a
 derailleur, ratios for a hub. A head unit can then show a ratio or a
 development and not only "gear 7".
@@ -145,9 +153,10 @@ and never executed twice (actuator section 6), so a retried press cannot
 shift two gears. A gap in the counters shows a missed press.
 
 Inputs are a **new command class, *Input***, beside Motion, Mode and the
-others (actuator section 8). The *rider remote* role may send it. Section
-12 proposes it for every kind, so one button pod could also drive a dropper
-or a lockout.
+others (actuator section 8). The *rider remote* role may send it. **It is a
+class of every kind** (owner ruling 2026-12-14), so one button pod also
+drives a dropper or a lockout. Each kind with a rider action gets a small
+default map at Phase 1.
 
 ### 3.4 Input functions and actions
 
@@ -164,7 +173,7 @@ has.
 | Front easier | `0x13` | The smaller chainring |
 | Front toggle | `0x14` | The other chainring |
 | Adjust | `0x15` | A modifier: while held, *harder* and *easier* trim (section 5.4) |
-| Auxiliary 1-8 | `0x01`-`0x08` | A button with no shifting meaning (a hood button, a sprint button used for something else). Relayed as an event (section 9) |
+| Auxiliary 1-8 | `0x01`-`0x08` | A button with no shifting meaning of its own (a hood button, a sprint button). Relayed as an event (section 9) unless the input map gives it an action |
 | | `0xF0`-`0xFC` | Manufacturer |
 
 | Action | Meaning |
@@ -174,14 +183,49 @@ has.
 | 0 Released | Ends it |
 
 A lever sends *pressed* and *released* as they happen. It does not decide
-what a long press or a double press means. The gear changer times them, so
-the behaviour is the same for every lever paired with it.
+what a long press or a double press means (owner ruling 2026-12-14). The
+gear changer times them, so the behaviour is the same for every lever
+paired with it, and a lever needs no settings of its own. Standards that
+put the timing in the switch leave it to each maker (section 14).
 
-### 3.5 The default input map
+### 3.5 The input map
 
-A gear changer and a lever that have only been paired, with no app, behave
-by this map. Every entry is a parameter, and a configuration app may change
-it.
+The gear changer turns inputs into actions with its **input map**. The map
+is a table of standard parameters, so any configuration app can change it
+on any gear changer, and a lever with no app of its own is still fully
+remappable (owner ruling 2026-12-14). One entry reads:
+
+**(lever, function, pattern) → action**
+
+| Part | Values |
+|---|---|
+| Lever | One controller slot, or *any* |
+| Function | One of section 3.4, the auxiliary functions included |
+| Pattern | *Press*; *long press*; *double press*; *chord* with a second function |
+| Action | Shift by *n* gears, signed; go to gear *g*; front toggle; trim by *n* steps; change mode; nothing (an event only); manufacturer. Each on this gear changer or on a named member of its group (section 3.6) |
+
+Rules of the map:
+
+- **An entry for one lever wins** over an entry for *any* lever. So two
+  identical two-button levers can be set up with the left one on the front
+  derailleur and the right one on the rear.
+- **A press acts at once** when its function has no other pattern. A
+  function that also has a long press, a double press or a chord entry
+  cannot act until the pattern is decided: at the release, or when the
+  *long press time*, the *double press window* or the *chord window* runs
+  out. That wait is the price of the pattern, and the rider chooses it.
+- **Hold-repeat** (default rule 2) belongs to a *press* entry. A function
+  with a *long press* entry has no hold-repeat.
+- **No entry, no action.** The input is counted and becomes an event.
+- **What is mandatory.** The table format is the same for every gear
+  changer. A gear changer must implement the default map below. Taking
+  more entries is optional: feature bit 23 says it does, and it declares
+  how many entries it holds.
+
+**The default map.** A gear changer and a lever that have only been
+paired, with no app, behave by this map (owner ruling 2026-12-14). No
+pattern that delays a press is on by default, except the chord under the
+condition of rule 5.
 
 1. **Harder and easier.** A press shifts one gear at once.
 2. **Hold.** A control still held after the *hold delay* shifts again at
@@ -229,8 +273,8 @@ second:
    worth a look only if the transport experiment shows the forwarding hop
    to be a problem.
 
-The primary also runs the `0x22` leader for the whole drivetrain, and
-reports its levers (section 9).
+A primary that runs the optional `0x22` leader runs it for the whole
+drivetrain, and reports its levers there (section 9).
 
 ### 3.7 Front trim: hearing the other gear changer
 
@@ -304,11 +348,15 @@ for trim only (section 3.7), and each needs its own lever pairing.
 - **Feedback at every step.** A gear changer shows four states apart:
   *pairing open*, *joined*, *failed*, and *table full*. How it shows them is
   the maker's.
-- **The first controller paired in a window owns the component** (owner
-  ruling). For a gear changer that will often be a lever, which cannot
-  configure anything. So a later windowed pairing of a configuration app
-  is always accepted into the configuration role when no slot holds it.
-  This is a small addition to the ownership rule and is owner question 6.
+- **Possession is the authority** (owner ruling 2026-12-14, for every
+  kind; it replaces *the first paired owns*). A controller gets the role
+  its window was opened for. A lever gets the *rider remote* role, also
+  when it is the first thing paired. A configuration app paired in a
+  window opened for configuration gets the configuration role, also when
+  another app already holds it. So a rider who paired a lever first can
+  still configure the derailleur, and so can the next owner of the bike.
+  Nobody is locked out by whoever paired before them (actuator section
+  10.2).
 - **Open pairing** stays the maker's declared choice, as for every kind
   (owner ruling). Every shipping wireless groupset pairs by a physical
   action.
@@ -379,7 +427,8 @@ by its type.
 
 Kind-specific feature bits: 16 gear table, 17 trim, 18 measurement records,
 19 primary function, 20 local control, 21 recover after an impact release,
-22 chord mapping, 23-31 reserved.
+22 chord mapping, 23 takes input map entries beyond the default map
+(section 3.5), 24-31 reserved.
 
 ### 5.4 Commands
 
@@ -407,15 +456,17 @@ future-components section 5.6):
 | A new shift while one is running | The old procedure ends *superseded* at the gear it has reached, and the new one starts from there |
 | An input older than its maximum age | *Expired*. Not executed |
 | The mechanism refuses to protect itself (a combination the maker locks out, temperature) | *Blocked: protection*, with an event |
-| Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER` and the local control are obeyed |
+| Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER`, and a local control where one is fitted, are obeyed |
 | A derailleur asked to shift while the chain is not moving | The cage moves and the procedure is *completed*, basis *assumed* or *estimated*: a derailleur does not know the chain has followed. A gear changer that does know reports *measured* |
 
 ### 5.5 Parameters
 
 Standard ids from Phase 1: gear count; teeth or ratio per gear; trim
 offset; hold delay; repeat interval; maximum shifts per hold; chord window
-and chord enable; the input map (one entry per function: what it does, and
-on which member of the group); low-battery threshold. Per-gear index
+and chord enable; long press time; double press window; the input map
+(one record per entry of section 3.5: lever slot or *any*, function,
+pattern and its second function, action and its value, member) with the
+number of entries the gear changer holds; low-battery threshold. Per-gear index
 positions and limit positions are manufacturer parameters in v1, promoted
 once two makers have exposed them (future-components section 2.1, rule 3).
 
@@ -449,14 +500,19 @@ The gear changer enforces these itself, whoever commands it.
 2. **Low battery: hold the gear.** Below the threshold new shifts are
    *blocked: battery*. A maker may declare a last shift to a chosen gear
    before that point. The gear is never lost because power went.
-3. **A local control** (first-version set): a button on the gear changer
-   shifts it with no lever, no app and no radio. SRAM's rear derailleur
-   is reported to do this from its pairing button. The grammar is the
-   maker's. It is what
-   gets a rider home with a dead lever, a jammed band or a lost pairing.
+3. **A local control is the maker's choice** (owner ruling 2026-12-14): a
+   way to change gear at the gear changer with no lever, no app and no
+   radio. It may be a button (SRAM's rear derailleur shifts harder on one
+   press of its button and easier on two) or a mechanical release
+   (Campagnolo's). Among the systems looked at, only SRAM's has a button
+   that shifts (section 14). A gear changer
+   **declares** whether it has one (declaration 16, feature bit 20), so a
+   rider, a shop or a head unit can see it. Where fitted, it is what gets
+   a rider home with a dead lever, a jammed band or a lost pairing. The
+   grammar is the maker's.
 4. **Impact release.** A gear changer that disengages its motor on impact
    raises a fault, reports the basis *unknown*, and refuses shifts until
-   `RECOVER` or the local control re-engages it.
+   `RECOVER`, or a local control where one is fitted, re-engages it.
 5. **Every shift is bounded**: by the most gears one command may change,
    and by the hold rule. There is no "keep shifting until told to stop".
 6. **The rider wins.** A lever's input overrides automation, a coordinator
@@ -476,8 +532,9 @@ Nothing here is new. The actuator command protocol applies as it stands:
   including one recorded in an earlier session (actuator section 10.1).
 - **Another rider's lever** has no slot, so its inputs fail the tag. In a
   bunch of riders this is the property that matters most.
-- **Jamming** cannot be prevented by a protocol. The answer is rule 1 and
-  rule 3 of section 6: the gear holds, and the local control works.
+- **Jamming** cannot be prevented by a protocol. The answer is rule 1 of
+  section 6: the gear holds. A local control, where the maker fits one
+  (rule 3), still works.
 - **Gear state is public**, as all telemetry is. The paper notes that a
   readable gear helps an attacker time a replay. With replays rejected,
   that leaves nothing to time.
@@ -493,7 +550,10 @@ Shifting adds no new transport. It is one more user of the remote link that
 Phase 0B of the actuator plan chooses for the dropper.
 
 - **Latency class B (50 ms) is the expected declaration**, with C allowed.
-  No source gives a measured radio latency for a shipping groupset. The
+  Shifting has **no latency gate of its own** (owner ruling 2026-12-14):
+  the only gate is the dropper's in Phase 0B. A maker declares its class
+  with the chord off. No source gives a measured radio latency for a
+  shipping groupset. The
   SRAM patent's scheme (the gear changer listens 5 ms in every 50 ms and
   the lever repeats for 100 ms) bounds its own link at about 50 ms. The
   mechanical shift that follows takes 100 ms or more. Class A is not
@@ -506,8 +566,8 @@ Phase 0B of the actuator plan chooses for the dropper.
   and the awake time are declared (section 5.3).
 - **Many systems side by side.** A start line has a hundred drivetrains in
   radio range. The SRAM patent has the lever listen first and add jitter to
-  its repeats. Phase 0B should run its remote test with several pairs on
-  the bench at once, and record the result.
+  its repeats. Phase 0B runs its remote test once with several pairs on
+  the bench at once, and records the result. It is not a gate.
 - **A primary's forwarding hop** adds to a front shift, which is the slow
   shift anyway. It is measured once and recorded, not tuned.
 
@@ -515,20 +575,23 @@ Phase 0B of the actuator plan chooses for the dropper.
 
 ## 9. The stock Shifting profile beside it
 
-A drivetrain's **primary**, or a lone gear changer, runs the `0x22` leader
-of [device-profiles.md](device-profiles.md) section 3.20 on its own device
-number, as a tire actuator may run the stock tire pressure profile:
+A drivetrain's **primary**, or a lone gear changer, **may** run the `0x22`
+leader of [device-profiles.md](device-profiles.md) section 3.20 on its own
+device number, as a tire actuator may run the stock tire pressure profile.
+It is the maker's choice (owner ruling 2026-12-14): it costs a second
+channel, and it is what shows gears on the head units of today. When it
+runs, it is filled this way:
 
 | `0x22` | Filled from |
 |---|---|
 | Page 1 gears and totals | The gear state of each gear changer, converted to that profile's numbering |
 | Page 1 invalid and failed counts | Page 2 of each gear changer |
-| Page 2 events, function sets 1-8 | *Auxiliary 1-8* inputs. This is how a hood button turns a head unit's page, as it does on today's groupsets |
+| Page 2 events, function sets 1-8 | *Auxiliary 1-8* inputs, with the press type (single, double, long) as the gear changer timed it. This is how a hood button turns a head unit's page, as it does on today's groupsets |
 | Page 4 trim | The trim offset |
 | Pages 78, 79, 82 per component | Each gear changer, and each lever from its `Request Control` data |
 
 The kind's own pages are authoritative. A head unit that knows only `0x22`
-loses nothing it has today.
+loses nothing it has today, on a drivetrain that runs the leader.
 
 ## 10. BLE binding
 
@@ -547,10 +610,10 @@ supports.
 | Live data | **M** | Pages 1 and 2 |
 | | **O** | Measurement records; gear table |
 | Control | **M** | `INPUT` with the default map, `SHIFT`, `SET_GEAR`, `STOP`, gear count |
-| | **O** | `TRIM`, automatic mode, the input map as parameters, the chord |
+| | **O** | `TRIM`, automatic mode, the chord, input map entries beyond the default map, a local control, the `0x22` leader |
 | | **C** | `RECOVER` (with an impact release); the primary function (to forward) |
 | Declarations | **M** | Gear changer, wake and hold |
-| Guards | **M** | Section 6, with a local control on a battery-powered gear changer |
+| Guards | **M** | Section 6. Whether a local control is fitted is declared |
 | Common | **M** | Fault, battery, discovery, authenticated control, the controller table |
 
 A **lever** must: pair in a window, keep its counter across a battery swap
@@ -578,9 +641,11 @@ and BLE implementations produce identical outcomes for every trace.
 ## 12. What the common model gains
 
 1. **An *Input* command class**: a controller reports a function pressed,
-   held or released, and the component maps it. Proposed for every kind, so
-   one pod serves a dropper (function *primary*: release), a lockout and a
-   tire step. Generic function ids would be allocated with the kinds'.
+   held or released, and the component maps it. **For every kind** (owner
+   ruling 2026-12-14), so one pod serves a dropper (function *primary*:
+   release), a lockout and a tire step. Generic function ids are allocated
+   with the kinds' at Phase 1, and so is the input map of section 3.5 as a
+   common parameter format.
 2. **A controller describes itself** in `Request Control` (functions, side,
    battery, maker), and the component shows it in its controller table.
 3. **A coordinator hosted in a component** (the primary), holding slots on
@@ -593,23 +658,30 @@ and BLE implementations produce identical outcomes for every trace.
 6. **Kinds whose main command is relative.** The actuator specification
    says commands are absolute first. A lever does not know the gear, so
    here the relative input comes first, made safe by the procedure counter.
-7. **An owner without the configuration role** (section 4): a later
-   windowed configuration app takes the empty configuration role.
+7. **Possession is the authority** (section 4; owner ruling 2026-12-14):
+   a controller gets the role its window was opened for, and a
+   configuration window always grants the configuration role. This
+   replaces *the first paired owns* in actuator section 10.2, for every
+   kind.
 
-## 13. Questions for the owner
+## 13. Owner rulings (2026-12-14)
 
-| # | Question | Recommendation |
+The ten questions of the first draft, and one the owner added, as the
+owner answered them. The text above already says each.
+
+| # | Question | Ruling |
 |---|---|---|
-| 1 | Shape: controlled shifting as kind 7 *gear changer* on one type `0x67`, with the stock Shifting `0x22` kept beside it for display | **Yes.** `0x22` cannot carry a command, and the actuator model already has the pairing, the replay protection and the roles |
-| 2 | What a lever sends: inputs (function, pressed or released) mapped by the gear changer, with shift commands for head units and coordinators | **Inputs for levers.** It is what every shipping system does, and it keeps the lever free of state |
-| 3 | The *Input* class for every kind, so one button pod works with a dropper or a lockout too | **Yes**, added to the actuator specification at Phase 1 |
-| 4 | One lever, two gear changers: an optional primary that forwards, with direct pairing always allowed (section 3.6) | **As drafted.** The shared frame is looked at only if the bench shows the hop to be a problem |
-| 5 | The default map, the chord included (section 3.5) | **As drafted**, the chord on only when no lever offers a front function |
-| 6 | A lever is often the first thing paired, and the first paired owns the component. May a later windowed configuration app take the configuration role when no slot holds it? | **Yes.** Otherwise a rider who paired a lever first could never configure the derailleur |
-| 7 | A local control on the gear changer: mandatory, or the maker's choice | **Mandatory on a battery-powered gear changer.** It is the only answer to jamming, a dead lever and a lost pairing |
-| 8 | Gear numbering from 0 at the easiest gear | **Yes** |
-| 9 | Latency: class B expected, no gate beyond the dropper's, and one bench run with several pairs side by side | **Yes**, in the spirit of "not overengineered" |
-| 10 | When: a phase of the actuator plan after Phase 0B, built as the five simulated devices, or a plan of its own | **A phase of the actuator plan.** It shares the transport, the command protocol and the remote |
+| 1 | Shape | **Kind 7 *gear changer* on one type `0x67`.** The stock Shifting `0x22` is not extended. Running its leader beside the kind is **the maker's choice** (sections 1, 9) |
+| 2 | What a lever sends | **Raw inputs**: a function, pressed, held or released. The gear changer times and maps them. A lever may still send shift commands (section 3.3) |
+| 3 | The *Input* class | **For every kind**, written into the actuator specification at Phase 1 (section 12) |
+| 4 | One lever, two gear changers | **An optional primary that forwards, with direct pairing always allowed.** The shared frame is looked at only if the bench shows the hop to be a problem (section 3.6) |
+| 5 | The default map | **As drafted.** A press shifts at once, a hold repeats up to a limit, and the chord is on by default only when the group has a front gear changer and no lever offers a front function (section 3.5) |
+| 6 | Who may configure | **Possession always grants.** A controller gets the role its window was opened for; a configuration window grants the configuration role even when another app holds it; a lever gets the rider remote role, first or not. Replaces *the first paired owns*, for every kind (section 4; actuator section 10.2) |
+| 7 | A local control | **The maker's choice**, declared (section 6) |
+| 8 | Gear numbering | **From 0 at the easiest gear.** A display shows the gear plus one (section 3.2) |
+| 9 | Latency | **Class B expected, no gate of its own**, and one recorded bench run with several pairs side by side (section 8) |
+| 10 | When | **A full phase of the actuator plan**: the specification at Phase 1, the five reference devices at Phase 2, firmware as its own phase after suspension, and the several-pairs run in Phase 0B |
+| 11 | How much a rider can remap (the owner's question) | **The full pattern map**: (lever, function, pattern) → action, with press, long press, double press and chord. Patterns that delay a press are off by default. The format is standard; taking more than the default map is optional (section 3.5) |
 
 ---
 
@@ -751,7 +823,10 @@ Failure behaviour:
 - Fact: all AXS parts share one battery type, so a rider can move one from
   the dropper to the derailleur.
   <https://www.bikeradar.com/features/tech/what-to-do-if-you-lose-battery-power-to-your-electronic-components>.
-  Search result: the AXS rear derailleur's own button shifts it.
+  Fact: the AXS rear derailleur's own button shifts it, one press to a
+  harder gear and two quick presses to an easier one; the front
+  derailleur's button moves it to the other ring.
+  <https://www.sram.com/en/learn/axs-buttons-explained>
 - Fact: Campagnolo Super Record Wireless stays in its gear on a flat
   battery, with a "ride home" function only promised at launch. Its two
   derailleur batteries are not interchangeable.
@@ -790,3 +865,69 @@ Cross-brand and open standards:
 - Not found: any UCI rule on wireless or electronic shifting as such.
 - Inference: an open lever-to-derailleur protocol does not exist today.
   Cross-brand shifting has only ever been done by licence.
+
+Second round, for the owner's rulings (2026-12-14):
+
+- Fact: gear numbers in FIT gear-change events are "1 is innermost", for
+  the front and the rear, and 0 is invalid; the FIT bike profile's tooth
+  arrays say "0 is innermost" (the FIT profile as mirrored in the
+  documentation of the Rust `fit` crate, version 0.2.0, on docs.rs, and
+  Garmin's Python SDK for the second). SRAM's instructions for a Garmin
+  head unit give gear 1 as the largest sprocket and the small ring (SRAM's
+  page on pairing Garmin and Wahoo head units). A Rohloff hub's gear 1 is
+  its lowest (Wikipedia, "Rohloff Speedhub"). Zwift's gear 1 is its lowest
+  ratio (a Slowtwitch article on Zwift's virtual shifting).
+- Fact: Garmin Edge 530 and 830 firmware once showed the front gear of a
+  Campagnolo EPS system inverted over ANT+ Shifting, a numbering mismatch
+  fixed in a later build (Garmin forum thread "bug with campagnolo eps").
+- Not found: which sprocket the Shimano and SRAM apps call 1, and how
+  Wahoo numbers gears.
+- Fact: Matter's Switch cluster has the switch decide long and multiple
+  presses and send them as events, and leaves the long-press time to the
+  maker ("manufacturer-determined", the specification text carried in the
+  matter.js type definitions). A single press is not final until the
+  multi-press window closes, about 300 ms in the implementations found
+  (search result). An open issue on the reference implementation records
+  that the end of a multi-press can overlap the next press.
+  <https://github.com/project-chip/connectedhomeip/issues/33328>. A Zigbee
+  Green Power switch sends only press and release, and the receiver times
+  them (Zigbee2MQTT's device page for the EnOcean PTM 215Z). Users of
+  double-press switches report waiting out the window before a single
+  press acts (search result).
+- Not found: the ANT+ Controls profile's rules (member documents), and how
+  Zwift's controllers report long presses.
+- Fact: SRAM's two levers pressed together shift the front, and its app
+  can change what that does.
+  <https://www.dcrainmaker.com/2019/02/sram-red-etap-axs-hands-on-everything-to-know-about-the-smart-tech.html>.
+  Wheeltop, L-Twoo and Campagnolo give each function its own button.
+  <https://road.cc/content/review/l-twoo-erx-groupset-316791>
+- Not found: whether an AXS derailleur shifts on the press or the release,
+  and any measured wait for the second lever. Riders' reports of a slower
+  shift on two-ring bikes, and one claim of 30 ms, are anecdotes (search
+  results).
+- Fact: hold-to-multishift is in all three big systems. SRAM: off, or 1, 2,
+  3 or all gears per hold. <https://sram.com/en/life/stories/AXS_App_Top_Tips>.
+  Shimano: a speed in five steps from very slow to very fast, and a limit
+  on gears per hold.
+  <https://road.cc/content/feature/things-didnt-know-your-electronic-groupset-could-do-307525>.
+  Campagnolo: the number of sprockets per hold, in its app.
+  <https://escapecollective.com/farewell-thumb-shifter-a-deep-dive-into-campagnolos-new-super-record-wireless/>
+- Fact: the button on a Campagnolo Super Record Wireless rear derailleur
+  shows the charge, starts an adjustment and erases the memory. It does not
+  shift. On a low battery the derailleur shifts slowly, and its get-home
+  means is a mechanical release by hand (Campagnolo's rear derailleur user
+  manual, Rev 03, 11/2023). FSA's derailleur buttons are for power and
+  pairing (Park Tool guide as above). Search result: the button of a
+  Shimano 12-speed rear derailleur shows the battery, pairs, adjusts and
+  changes the shift mode, and does not shift.
+- Not found: a button shift on an L-Twoo, Wheeltop or Sensah derailleur.
+- Fact: the SRAM app connects after a press of the component's button, and
+  one phone is connected at a time (DC Rainmaker as above; SRAM's app tips
+  as above). A second-hand buyer could not remove the previous owner's
+  parts in the app, and fixed it by pairing again at the components.
+  <https://www.trainerroad.com/forum/t/sram-axs-pairing-issue/83625>.
+  Campagnolo's app needs the serial number printed on the part (its manual
+  as above). The MakeShift paper notes that whoever connects to a Shimano
+  derailleur can change its passkey and so keep the owner out until its
+  power is cut.
+- Not found: any rule for a change of owner in the SRAM or Shimano apps.
