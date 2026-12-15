@@ -147,7 +147,7 @@ extern "C" {
 
 #define RADIANT_PROFILE_LEV_CHARGER_UNKNOWN      0u /* or unsupported */
 #define RADIANT_PROFILE_LEV_CHARGER_DISCONNECTED 1u
-#define RADIANT_PROFILE_LEV_CHARGER_IDLE         2u /* connected, not charging */
+#define RADIANT_PROFILE_LEV_CHARGER_CONNECTED    2u /* not, or not known to be, charging */
 #define RADIANT_PROFILE_LEV_CHARGER_CHARGING     3u
 
 #define RADIANT_PROFILE_LEV_WALK_UNKNOWN  0u /* or unsupported */
@@ -155,7 +155,7 @@ extern "C" {
 #define RADIANT_PROFILE_LEV_WALK_ACTIVE   2u
 
 #define RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN INT16_MIN /* 0x8000 */
-#define RADIANT_PROFILE_LEV_MOTOR_W_MIN     (-32765)  /* 0x8001, 0x8002: reserved */
+#define RADIANT_PROFILE_LEV_MOTOR_W_MIN     (-32765)  /* 0x8003; 0x8001 and 0x8002 are sentinels */
 #define RADIANT_PROFILE_LEV_MOTOR_ENERGY_J  10        /* joules per count */
 
 /* Cadence. A common page every 20th channel period (19 others between two
@@ -313,9 +313,10 @@ int radiant_profile_lev_decode_ebike(const uint8_t *body, struct radiant_profile
 
 /*
  * Joules between two motor_energy readings, negative for net regeneration.
- * Divide by the time between them for the average motor power. The caller
- * drops its baseline after a gap of more than 60 s or a page without motor
- * power.
+ * Divide by the time between them for the average motor power. Neither reading
+ * may come from a page whose motor_w is MOTOR_W_UNKNOWN: the decoder hands
+ * over whatever the bytes held. docs/device-profiles.md 3.6 says when a
+ * receiver must drop its baseline - a restarted LEV is the case that matters.
  */
 int32_t radiant_profile_lev_motor_energy_delta_j(uint16_t now, uint16_t before);
 
@@ -388,8 +389,12 @@ void radiant_profile_lev_set_page4(struct radiant_profile_lev *lev,
 			   const struct radiant_profile_lev_page4 *p);
 void radiant_profile_lev_set_page5(struct radiant_profile_lev *lev,
 			   const struct radiant_profile_lev_page5 *p);
-void radiant_profile_lev_set_ebike(struct radiant_profile_lev *lev,
-			   const struct radiant_profile_lev_ebike *p);
+/* Unlike the setters above, refuses what the encoder would (-EINVAL, the old
+ * value stays): a page that cannot be encoded stops the rotation, and an
+ * optional page must never take the ANT+ ones down with it. Call it right
+ * before radiant_profile_lev_next(), so the energy is current when it goes. */
+int radiant_profile_lev_set_ebike(struct radiant_profile_lev *lev,
+			  const struct radiant_profile_lev_ebike *p);
 
 /* Arm an on-request reply: the page goes out on the next slot, `count` times
  * (clamped to RADIANT_PROFILE_LEV_REQUEST_COUNT_MAX), and the rotation then restarts

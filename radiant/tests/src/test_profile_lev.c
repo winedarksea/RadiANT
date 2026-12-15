@@ -330,7 +330,7 @@ ZTEST(radiant_profile_lev, test_ebike_decoder_tolerance)
 	memcpy(body, vec_ebike, 8);
 	body[3] = 0xFEu;
 	zassert_ok(radiant_profile_lev_decode_ebike(body, &d));
-	zassert_equal(d.charger, RADIANT_PROFILE_LEV_CHARGER_IDLE);
+	zassert_equal(d.charger, RADIANT_PROFILE_LEV_CHARGER_CONNECTED);
 	zassert_equal(d.walk_assist, RADIANT_PROFILE_LEV_WALK_UNKNOWN);
 
 	/* 0x8001 and 0x8002 are "no value" too, never -32767 W. */
@@ -667,6 +667,41 @@ ZTEST(radiant_profile_lev_tx, test_ebike_shares_the_fourth_slot)
 	}
 }
 
+/* A value the encoder would refuse must not reach the rotation: the first
+ * 0xFB slot would then stall it, and pages 1 to 3 and 80/81 with it. */
+ZTEST(radiant_profile_lev_tx, test_bad_ebike_value_does_not_stop_the_rotation)
+{
+	struct radiant_profile_lev_ebike e = {
+		.charger = RADIANT_PROFILE_LEV_CHARGER_CHARGING,
+		.motor_w = 200,
+		.motor_energy = 5u,
+	};
+	uint8_t body[8];
+
+	lev_setup_cfg(false, true, true);
+	zassert_ok(radiant_profile_lev_set_ebike(&lev, &e));
+	e.motor_w = 300;
+	e.charger = 4u;
+	zassert_equal(radiant_profile_lev_set_ebike(&lev, &e), -EINVAL);
+	e.charger = 0u;
+	e.motor_w = -32767;
+	zassert_equal(radiant_profile_lev_set_ebike(&lev, &e), -EINVAL);
+	zassert_equal(radiant_profile_lev_set_ebike(&lev, NULL), -EINVAL);
+	zassert_equal(radiant_profile_lev_set_ebike(NULL, &e), -EINVAL);
+
+	lev_run(0u, 40u); /* asserts that no message is idle */
+	zassert_equal(sent[19], RADIANT_PROFILE_COMMON_PAGE_80);
+	zassert_equal(sent[39], RADIANT_PROFILE_COMMON_PAGE_81);
+
+	/* The last good value is what goes out. */
+	zassert_ok(radiant_profile_lev_request(&lev, 0xFBu, 1u));
+	(void)radiant_profile_lev_next(&lev, body);
+	zassert_equal(body[0], 0xFBu);
+	zassert_equal(body[3], RADIANT_PROFILE_LEV_CHARGER_CHARGING);
+	zassert_equal(body[4], 200u);
+	zassert_equal(body[6], 5u);
+}
+
 ZTEST(radiant_profile_lev_tx, test_ebike_request)
 {
 	uint8_t body[8];
@@ -955,7 +990,7 @@ ZTEST(radiant_profile_lev_disp, test_view_ebike)
 	disp_setup();
 	zassert_equal(view.ebike.motor_w, RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN);
 	lev_setup_cfg(false, false, true);
-	radiant_profile_lev_set_ebike(&lev, &e);
+	zassert_ok(radiant_profile_lev_set_ebike(&lev, &e));
 	for (i = 0u; i < 20u; i++) {
 		(void)radiant_profile_lev_next(&lev, body);
 		zassert_ok(radiant_profile_lev_view_rx(&view, body));

@@ -698,12 +698,20 @@ void radiant_profile_lev_set_page5(struct radiant_profile_lev *lev,
 	}
 }
 
-void radiant_profile_lev_set_ebike(struct radiant_profile_lev *lev,
-			   const struct radiant_profile_lev_ebike *p)
+int radiant_profile_lev_set_ebike(struct radiant_profile_lev *lev,
+			  const struct radiant_profile_lev_ebike *p)
 {
-	if (lev != NULL && p != NULL) {
+	uint8_t body[8];
+	int     rc;
+
+	if (lev == NULL) {
+		return -EINVAL;
+	}
+	rc = radiant_profile_lev_encode_ebike(p, body);
+	if (rc == 0) {
 		lev->ebike = *p;
 	}
+	return rc;
 }
 
 int radiant_profile_lev_request(struct radiant_profile_lev *lev, uint8_t page, uint8_t count)

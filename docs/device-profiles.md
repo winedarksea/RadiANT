@@ -1221,7 +1221,8 @@ sending its first common page immediately on detecting the LEV.
   without it the rotation is the ANT+ one alone. With it, the LEV sends the
   page in the second and fourth of the four fourth-slots a common page leaves
   free, answers a request for it, and sends no motor power until it is given
-  one. The view decodes it always and returns `-ENOTSUP` for a `0xFB` with
+  one. `radiant_profile_lev_set_ebike()` refuses a value that cannot be
+  encoded, so a bad one never stops the ANT+ pages. The view decodes it always and returns `-ENOTSUP` for a `0xFB` with
   another marker or version. `radiant_profile_lev_motor_energy_delta_j()`
   takes the signed difference.
 - **Encoders refuse** reserved bits (travel mode 7..6, system 7..5, command
@@ -1269,7 +1270,7 @@ in byte 1 and no tag space (section 1, rules 1 and 2).
 | 0 | page number | `0xFB` |
 | 1 | RadiANT marker | `0x52` |
 | 2 | version | `1` |
-| 3 bits 1..0 | charger state | 0 unknown or unsupported, 1 not connected, 2 connected and not charging, 3 charging |
+| 3 bits 1..0 | charger state | 0 unknown or unsupported, 1 not connected, 2 connected, 3 connected and charging. A bike that cannot tell whether a connected charger is charging sends 2 |
 | 3 bits 3..2 | walk assist | 0 unknown or unsupported, 1 inactive, 2 active, 3 reserved (read as unknown) |
 | 3 bits 7..4 | reserved | sent as 0, ignored on receipt |
 | 4..5 | motor power | sint16 LE, 1 W. `0x8000` = no value, whatever the reason. A receiver also treats `0x8001` and `0x8002` as no value ([radiant-dual-radio.md](radiant-dual-radio.md) section 2.1) |
@@ -1278,15 +1279,25 @@ in byte 1 and no tag space (section 1, rules 1 and 2).
 - **Motor power is mechanical**: what the motor delivers to the drivetrain,
   so motor plus rider is the bike's total. It is negative while the motor
   regenerates. A bike that only knows electrical power converts it with its
-  own efficiency figure, or sends `0x8000`.
+  own efficiency figure, or sends `0x8000`. Battery power itself is already
+  on LEV: fuel consumption (pages 4 and 34, Wh/km) times speed.
 - **The energy accumulator is authoritative** (section 1, rule 3). It is the
   running sum of motor power, so it counts down during regeneration, and it
   starts at any value. A receiver takes the difference of two readings modulo
   65 536 and reads the result as a **signed** 16-bit number, unlike the
   accumulators of section 3.10, which only count up. Divided by the time
-  between the readings, it is the average motor power. The receiver discards
-  its baseline after a gap of more than 60 s (the difference is unambiguous
-  up to about 5.4 kW over that time) and after a page with no motor power.
+  between the readings, it is the average motor power. One difference holds up
+  to 327 kJ either way, over 5 minutes at 1 kW.
+- **A restarted LEV starts the accumulator again**, which a receiver would
+  read as a large false difference: 200 kJ ridden, then off and on, takes
+  200 kJ off the ride. So the receiver discards its baseline when no LEV
+  message of any page has arrived for 2 s, and after a page with no motor
+  power. It also discards a difference that implies far more power than the
+  motor has shown. A discarded interval counts in neither the energy nor the
+  time of an average.
+- **The LEV updates both fields just before it sends the page**, and keeps the
+  remainder when it rounds the sum to 10 J. A reading one second old is wrong
+  by up to 40 % over a 2.5 s interval.
 - **Cadence.** Every second fourth slot that no common page takes: 2 pages in
   20 channel periods, 0.4 Hz on average. Page 5 keeps the other 2, or shares
   them with page 4 (0.2 Hz each). The LEV chooses the phase, which a request
