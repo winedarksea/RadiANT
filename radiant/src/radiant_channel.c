@@ -1442,6 +1442,11 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel)
 }
 
 #if defined(CONFIG_RADIANT_MASTER_STANDBY)
+radiant_time_t radiant_channel_slot_step_us(uint8_t channel)
+{
+	return ch_valid(channel) ? step_us(&channels[channel]) : 0u;
+}
+
 radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t every,
 						     radiant_time_t earliest,
 						     bool *moved)

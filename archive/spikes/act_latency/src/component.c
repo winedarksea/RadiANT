@@ -408,10 +408,25 @@ static void chord_fn(struct k_timer *t)
 
 /* ── Standby beacon ── */
 
-static void standby_set(uint8_t every)
+/* Hands the policy's divisor to the radio. The call cannot be made under the
+ * spinlock, so an input and the work item can overtake each other between the
+ * policy and the radio: read the policy again afterwards, until both agree. */
+static void standby_apply(void)
 {
-	if (radiant_ant_master_slot_every_set(ACT_CH, every) != 0) {
-		n_sb_err++;
+	uint8_t every = 0u;
+
+	for (;;) {
+		k_spinlock_key_t k = k_spin_lock(&lock);
+		uint8_t want = radiant_profile_standby_divisor(&sb);
+
+		k_spin_unlock(&lock, k);
+		if (want == every) {
+			return;
+		}
+		every = want;
+		if (radiant_ant_master_slot_every_set(ACT_CH, every) != 0) {
+			n_sb_err++;
+		}
 	}
 }
 
@@ -429,7 +444,7 @@ static void standby_fn(struct k_work *w)
 	n_sb_enter += (every != 0u);
 	k_spin_unlock(&lock, k);
 	if (every != 0u) {
-		standby_set(every);
+		standby_apply();
 	} else if (due != UINT32_MAX) {
 		k_work_reschedule(&standby_work, K_MSEC(due));
 	}
@@ -477,7 +492,7 @@ void comp_execute_dir(uint32_t ctr, uint8_t via, int dir)
 	}
 	k_spin_unlock(&lock, k);
 	if (every != 0u) {
-		standby_set(every);
+		standby_apply();
 		k_work_reschedule(&standby_work, K_NO_WAIT);
 	}
 }
@@ -981,7 +996,7 @@ static int cmd_standby(const struct shell *sh, size_t argc, char **argv)
 		sb.awake_ms = (every > 1u) ? ms : 0u;   /* the bench wants under a second */
 		n_sb_enter = n_sb_wake = n_sb_err = 0u;
 		k_spin_unlock(&lock, k);
-		standby_set(1u);
+		standby_apply();
 		k_work_reschedule(&standby_work, K_NO_WAIT);
 	}
 	shell_print(sh, "standby every %u idle %u ms now %d", sb.every, sb.awake_ms, sb.standby);

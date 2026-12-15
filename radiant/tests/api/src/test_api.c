@@ -11823,6 +11823,37 @@ ZTEST(api, test_waking_a_thinned_master_keeps_the_acknowledgement)
 	end_of_test();
 }
 
+/* Data the master sends too late for the kept slot waits for the next kept
+ * one. One period on would be nearer, but the standby listeners are not there,
+ * and the send would move the thinned grid to it for good. */
+ZTEST(api, test_a_thinned_masters_late_data_waits_for_the_next_kept_slot)
+{
+	const struct fake_radio_arm *ack;
+	uint8_t buf[8];
+	radiant_time_t t0;
+	radiant_time_t due;
+
+	(void)master_with_next_slot_posted();
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	t0 = send_staged();
+	due = t0 + EVERY * PERIOD_US;
+	zassert_equal(due, staged_broadcast()->t_sync_at);
+
+	fake_radio_advance_to(due - radiant_radio_caps_get()->min_arm_lead_us -
+			      RADIANT_TRANSFER_ARM_SLACK_US / 2u);
+	memcpy(buf, peer_payload, sizeof(buf));
+	zassert_ok(radiant_ant_acknowledge_message_tx(CH, 8u, buf));
+	ack = last_tx_with_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
+	zassert_not_null(ack);
+	zassert_equal(due + EVERY * PERIOD_US, ack->t_sync_at,
+		      "the data went out %d us after the missed slot, off the kept grid",
+		      (int)(ack->t_sync_at - due));
+	fake_radio_advance_past_close(ack->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 99u);
+	zassert_equal(due + 2u * EVERY * PERIOD_US, staged_broadcast()->t_sync_at);
+	end_of_test();
+}
+
 /* A refusal changes nothing, and an assign starts at every slot again. */
 ZTEST(api, test_thinning_is_for_masters_and_ends_with_the_assignment)
 {

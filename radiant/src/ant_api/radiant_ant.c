@@ -5533,6 +5533,12 @@ static radiant_time_t api_xfer_t_sync_for(uint8_t ch)
 		radiant_time_t period = radiant_channel_counts_to_us(period_counts);
 		unsigned int   guard;
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+		/* A thinned master slips to the next slot it keeps: one period
+		 * on is a slot its standby listeners do not hear, and the send
+		 * would re-anchor the thinned grid there. */
+		period = radiant_channel_slot_step_us(ch);
+#endif
 		/* A loop, since one period may not clear the arm lead at a short
 		 * period. Bounded: radiant_time_t wraps, so the comparison is not a
 		 * true ordering near the wrap. */

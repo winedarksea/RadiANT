@@ -26,6 +26,11 @@ uint8_t radiant_profile_standby_on_input(struct radiant_profile_standby *s,
 	return 1u;
 }
 
+uint8_t radiant_profile_standby_divisor(const struct radiant_profile_standby *s)
+{
+	return s->standby ? s->every : 1u;
+}
+
 uint32_t radiant_profile_standby_due_ms(const struct radiant_profile_standby *s,
 					uint32_t now_ms)
 {

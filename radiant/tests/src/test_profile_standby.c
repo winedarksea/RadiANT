@@ -19,6 +19,7 @@ ZTEST(profile_standby, test_awake_until_the_time_runs_out)
 	zassert_equal(1u, radiant_profile_standby_due_ms(&s, 1000u + 1799999u));
 	zassert_equal(30u, radiant_profile_standby_poll(&s, 1000u + 1800000u));
 	zassert_true(s.standby);
+	zassert_equal(30u, radiant_profile_standby_divisor(&s));
 	/* Told once. */
 	zassert_equal(0u, radiant_profile_standby_poll(&s, 1000u + 1900000u));
 	zassert_equal(UINT32_MAX, radiant_profile_standby_due_ms(&s, 1000u + 1900000u));
@@ -35,6 +36,7 @@ ZTEST(profile_standby, test_an_input_wakes_and_every_input_restarts_the_time)
 	zassert_equal(30u, radiant_profile_standby_poll(&s, 19000u));
 	zassert_equal(1u, radiant_profile_standby_on_input(&s, 50000u));
 	zassert_false(s.standby);
+	zassert_equal(1u, radiant_profile_standby_divisor(&s));
 	zassert_equal(10000u, radiant_profile_standby_due_ms(&s, 50000u));
 }
 

@@ -508,6 +508,9 @@ radiant_channel_err_t radiant_channel_period_get(uint8_t channel, uint16_t *out)
 radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t every,
 						     radiant_time_t earliest,
 						     bool *moved);
+
+/* From one kept slot to the next: one period, or a thinned master's N. */
+radiant_time_t radiant_channel_slot_step_us(uint8_t channel);
 #endif
 
 /* radiant_ant_channel_radio_freq_set(): an index, 0..124, meaning 2400+N MHz.

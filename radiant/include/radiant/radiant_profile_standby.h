@@ -63,6 +63,12 @@ uint8_t radiant_profile_standby_on_input(struct radiant_profile_standby *s,
 /* Returns the slot divisor to set now (the standby one), or 0 for no change. */
 uint8_t radiant_profile_standby_poll(struct radiant_profile_standby *s, uint32_t now_ms);
 
+/* The divisor the policy wants now. When inputs and the poll run in different
+ * threads, their radio calls can land in the other order from their policy
+ * calls and leave the radio in standby while the policy says awake. So after
+ * each radio call compare this with what was set, and set again if it moved. */
+uint8_t radiant_profile_standby_divisor(const struct radiant_profile_standby *s);
+
 /* Milliseconds until the next poll is worth making; UINT32_MAX for never. */
 uint32_t radiant_profile_standby_due_ms(const struct radiant_profile_standby *s,
 					uint32_t now_ms);
