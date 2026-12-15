@@ -4,8 +4,7 @@
 13). Nothing here is built, and no device type is claimed.** The byte
 layouts are provisional, but every page fits a RadiANT page. They freeze
 with the other kinds at Phase 1 of the actuator plan. An interoperability
-review ([radiant-shifting-review.md](radiant-shifting-review.md)) is folded
-in: section 13 says what was taken from it.
+review is folded in: section 13 says what was taken from it.
 
 The aim: a rider pairs **any shift lever with any front or rear
 derailleur**, from different makers, and they work together. Today every
@@ -107,6 +106,11 @@ limits are and how far it is trimmed. A controller asks for a gear, or for
 a step, or reports a button. It never sends a position, a cable pull or a
 motor angle. That is what makes a lever independent of the derailleur: an
 11-speed and a 13-speed derailleur take the same messages.
+
+It does not make the parts fit. Whether a derailleur suits the cassette, the
+chain and the frame is a mechanical question that pairing cannot answer. And
+a lever or derailleur with its maker's own protocol needs firmware that
+speaks this one, or an adapter.
 
 Setting the gear changer up (the number of sprockets, the per-gear index,
 the limits) is done with **Configuration** commands, stationary, by a
@@ -222,7 +226,8 @@ not ask for, or lose one the rider did.
    press. A *released* for a press never seen, with that age inside the
    maximum age, counts as one short press: one step, never a hold. A press
    id acts once only. This rule is tried against ordered delivery in the
-   Phase 2 traces before the bytes freeze.
+   Phase 2 traces before the bytes freeze. The width of the press id, how it
+   wraps, and how long a used one is remembered are fixed with the bytes.
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -292,7 +297,8 @@ condition of rule 5.
    the *repeat interval*, up to the *maximum shifts per hold*. **Each
    repeat needs a *held* message that arrived after the step before it
    began.** One message is never spent twice. So when a *released* is lost,
-   no further step starts, and a lost release cannot run the chain across
+   **at most one further step** starts, on a *held* that arrived before the
+   release and was not yet spent. A lost release cannot run the chain across
    the cassette. The gesture itself ends when *released* arrives or
    keep-alives stop for 3 intervals (the *momentary* rule of actuator
    section 9). A repeat is never stored while the gear changer is busy
@@ -469,7 +475,8 @@ The button grammar is fixed in Phase 1 with the other kinds.
 1. Hold the gear changer's button until it shows *pairing open*. The window
    is the bounded one the pairing layer already has (60 s by default).
 2. Hold any control on the lever until the gear changer shows *joined*.
-   Repeat for each lever, in any order.
+   That press only joins: it shifts nothing. Repeat for each lever, in any
+   order.
 3. Press the gear changer's button to close the window, or let it time out.
 
 The lever gets a *rider remote* slot and the default map applies. Nothing
@@ -499,7 +506,9 @@ for trim only (section 3.7), and each needs its own lever pairing.
   *pairing open*; *joined and ready to shift*; *joined, with no usable
   assignment* (an app or the teach step is needed); *failed*; and *table
   full*. *Not configured* (no gear count yet) is a state of its own,
-  apart from all of them. How it shows them is the maker's.
+  apart from all of them. How it shows them is the maker's. A one-button
+  lever gives one direction only, and a second one can supply the other, so
+  the resolved assignments (section 5.6) say which directions are covered.
 - **Teach by buttons** (optional, feature bit 24; owner ruling
   2026-12-14). A gear changer may let the rider assign a control with
   buttons alone: choose a direction at the gear changer, press the
@@ -888,6 +897,8 @@ implementations must produce identical outcomes for every trace.
 | Direct pairing to a front, a rear and a hub in turn | *Harder* raises the ratio on each. At the limit nothing moves, with one refusal for each tap |
 | Two fast taps from gear 4; then again one gear below the top | Gear 6 in the first run. In the second, the top gear and one *at limit* refusal |
 | The answer is lost and the press is repeated; the release is lost; an old *held* arrives | A short tap gives one step. A gesture that expired never starts again |
+| A hold whose release is lost just before a repeat is due | At most one extra step (section 3.5, rule 2). The number seen is recorded |
+| A 12-speed rear is swapped for a configured 11-speed rear, and the same lever is paired again | The same controls work, with nothing changed on the lever |
 | The press is lost and its release arrives | One step, no hold |
 | A chord just inside the window, and just outside; then a third pod | Inside: one front change and no rear shift. Outside: two separate inputs. The third pod cannot cause a front change |
 | The member's answer is lost after the front moved | No second toggle. The recovered result, or *failed: timeout*, and never a success that was not seen |
@@ -951,9 +962,8 @@ owner answered them. The text above already says each.
 | 10 | When | **A full phase of the actuator plan**: the specification at Phase 1, the five reference devices at Phase 2, firmware as its own phase after suspension, and the several-pairs run in Phase 0B |
 | 11 | How much a rider can remap (the owner's question) | **The full pattern map**: (lever, control, pattern) → action, with press, long press, double press and chord. Patterns that delay a press are off by default. The format is standard; taking more than the default map is optional (section 3.5) |
 
-**After the interoperability review** (2026-12-14,
-[radiant-shifting-review.md](radiant-shifting-review.md)). Four of its
-points needed the owner:
+**After the interoperability review** (2026-12-14). Four of its points
+needed the owner:
 
 | # | Question | Ruling |
 |---|---|---|
@@ -972,7 +982,10 @@ the rider's rank on a forwarded input, the member's result and the
 member's toggle (section 3.6); a control description sent once, and
 resolved assignments returned (section 5.6); the readiness states and the
 room kept in the table (section 4); and outcome trials in place of "it
-shifts" (section 11). The review's point that the first lever must not
+shifts" (section 11). A last pass on 2026-12-15 added the bound of one extra
+step after a lost release (section 3.5), which the draft had put at none, the
+press id's wrap as an open item (section 3.4), a joining press that shifts
+nothing (section 4), and two trials (section 11). The review's point that the first lever must not
 become the owner was already met by ruling 6.
 
 Not taken: a chord that is never on until the rider selects it, a latency

@@ -467,6 +467,18 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   trips; acked replies from the master; Zwift against the sim; a commercial
   trainer's page 71.
 
+# FTMS coverage
+
+- [ ] **Add the four missing FTMS machine types: Rower, Cross Trainer, Step
+  Climber and Stair Climber Data** (owner, 2026-12-15). Comes before motorised
+  strength control (`docs/radiant-strength.md` section 7). Only Treadmill and
+  Indoor Bike Data have an encoder (`radiant_ble_ftms_data.h`) and a decoder
+  (`radiant_ble_decode.h`); the other types are only type bits in
+  `radiant_ble_ftms.h`. Needed for each: encoder, decoder, More Data splitting
+  (FTMS 4.19), vectors, and the random-input sweep in
+  `tests/ble_decode/src/test_decode_robust.c`. Check field widths against the
+  GATT Specification Supplement and deployed devices, as for the first two.
+
 # Security
 
 ## Review of 0e6f0021 on 2026-12-07
@@ -1279,6 +1291,21 @@ group.
 
 ## Hardening
 
+- [ ] **Run the native_sim suite under ASan/UBSan, and sweep the ANT page
+  decoders with random bytes** (2026-12-13, prompted by WOOT '23 "ESPwn32",
+  which injects arbitrary ANT+ frames from a $5 ESP32). Nothing in the repo
+  enables `CONFIG_ASAN` or `CONFIG_UBSAN`, so an out-of-bounds read or write
+  that doesn't crash passes every test. Only the BLE decoders have a
+  random-input sweep (`tests/ble_decode/src/test_decode_robust.c`), and the
+  ANT profile decoders, bridge adapters and `radiant_sec*` receive paths have
+  none. Spot checks found them bounds-checked (enrol index, compat/sec hold
+  windows, lobj segments). The risk is code execution on a USB-attached
+  dongle, which could re-enumerate as a keyboard. Step 1: one Cassandra
+  twister run with `-x=CONFIG_ASAN=y -x=CONFIG_UBSAN=y`; fix or triage what
+  it reports. Step 2: the same LCG sweep pattern over every profile's RX
+  decode entry point (all page numbers, random bytes 1-7). Not worth it:
+  libFuzzer or OSS-Fuzz infrastructure.
+
 - [ ] **A foreign frame inside one of our transfers skips the transmission-type
   check** (residual of the 2026-11-24 ttype fix). A frame reaching a non-idle
   transfer (`api_sched_rx()`'s non-idle branch, burst continuations in
@@ -1389,5 +1416,30 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
 ## General Items
 - Frequency hopping needs more implementation but is currently not done because the need for it isn't clear
 - Large object transport also needs more implementation work, but also is holding on clearer use cases
-- ANT+ transmits every period whether or not anything changed. A BLE strap can notify only when there's a new value. Potentially worth exploring a variation on sleep power save when no data is change (or reduce frequency)
+- ANT+ transmits every period whether or not anything changed. A BLE strap can notify only when there's a new value (peripheral Latency). Potentially worth exploring a variation on sleep power save when no data is change (or reduce frequency). Likely more of a manufacturer guideline than a RF spec (since it's mostly expected for non-acked stateless sensor broadcasts).
 - Update all versions (CI, Nordic SDK, etc) to latest versions, although probably not USB_NEXT yet
+- Aerodynamics profile, racquet (reuse old device type number), disc brakes, and weight lifting devices (beyond what fitness device covers there) new profiles in both RadiANT and BLE
+- tire pressure (tire pressure can parallel the example of the BLE Tire Pressure Monitoring System Service)
+- some sort of IMU/classifier sensor (ie cornering stats, braking, etc)
+- foot pressure and saddle pressure map data
+- heating or cooling vests
+
+## Shifting link options to revisit later (owner, 2026-12-15)
+
+The lever link is receiver-initiated (`ri`, docs/radiant-shifting.md section 8): the lever
+is closed between presses, hears its gear changer's beacon once per press and answers in
+that beacon's reply slot. Some faster or cheaper options were left out on purpose. Revisit
+them on these dates; the reasons are not recorded here.
+
+- [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon
+  at a low rate for a short while after a shift, so the next shift in a burst skips the
+  search (about half a beacon period less per press) and the lever can send on any change
+  in a beacon-timed slot, then sleep after the acknowledgement.
+- [ ] **From 2033-11: a lever-initiated link.** The lever sends at once on a press and repeats
+  for a little longer than the gear changer's listen cycle; the gear changer listens in short
+  windows instead of beaconing at 120 Hz. Much less gear changer power and air time while
+  awake, which also eases a crowded start line. Listening for a clear channel before such a
+  repeat train belongs to the same date. Check again before building it: one later item in
+  this area may run to about 2035.
+- [ ] **From 2033-01: a vibration or motion wake sensor on the gear changer, with sleep after a
+  timeout**, if the design chosen before then avoids it.

@@ -63,6 +63,15 @@ Each kind adds one Data characteristic (`Brake Data`, `Aero Element
 Data`, `Tire Data`), its range characteristics and its RadiANT state pages.
 Feature, Control Point, Status, RACP and Event stay shared.
 
+**Why not the Fitness Machine Service.** FTMS describes stationary machines
+of six types (treadmill, cross trainer, step climber, stair climber, rower,
+indoor bike). A brake, an aero element or a tire actuator on a vehicle is
+none of them, and FTMS has no private range to add one: its unassigned types
+and feature bits are reserved for the SIG
+([radiant-strength.md](radiant-strength.md) sections 1.1 and 10.5). These
+kinds borrow its structure instead, one service with a Data characteristic
+per kind. A smart trainer stays an FTMS and FE-C device.
+
 ### 1.2 Device types
 
 **One type per kind** (owner ruling 2026-12-14), provisional: `0x63` brake,

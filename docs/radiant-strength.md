@@ -3,9 +3,8 @@
 **Status (2026-12-14): draft with the owner's rulings folded in (section 9).
 Nothing here is built, and no device type is claimed.** The byte layouts are
 provisional, but every page fits a RadiANT page, so a prototype can start
-from them. An interoperability review
-([radiant-strength-review.md](radiant-strength-review.md)) is folded in:
-section 9 says what was taken from it and what was not.
+from them. An interoperability review is
+folded in: section 9 says what was taken from it and what was not.
 
 This is the rep counter that the design guideline
 ([radiant-dual-radio.md](radiant-dual-radio.md)) and the actuator plan list
@@ -36,7 +35,8 @@ with sources in section 10. Everything else is design.
 
 | Option | Why not |
 |---|---|
-| Fitness Equipment (FE-C `0x11`) or FTMS | Neither has a strength equipment type (FTMS defines treadmill, cross trainer, step climber, stair climber, rower and indoor bike). Major ANT+ profiles stay strictly aligned with ANT+, and ADR 0008 rule 1 forbids modified page layouts, so strength cannot be added to them |
+| Fitness Equipment (FE-C `0x11`) | No strength equipment type. Major ANT+ profiles stay strictly aligned with ANT+, and ADR 0008 rule 1 forbids modified page layouts, so strength cannot be added |
+| Fitness Machine Service (FTMS) | Six machine types, none of them strength, and no field for a rep, a set or a load in kg. Only the Bluetooth SIG can add one (below) |
 | A section of [radiant-future-components.md](radiant-future-components.md) | That document is about bicycle parts, and its shared rules assume a bike (riding state, race rules, a bike coordinator with Climb and Descent presets, the brake-light relay). Strength uses the same service model but needs none of those, so it has its own document. Kind 6 is noted in that document's kind table |
 | Generic Telemetry (`0x60`) recipe | A recipe suits one or two fields. A rep and a set are structured records with their own lifecycle, history and a link to a set log. Also, the guideline already names the rep counter as a profile in its scope |
 
@@ -45,6 +45,33 @@ and its own component kind. Neither radio has a strength profile today
 (section 10), so there is nothing to align with byte for byte. The data
 model instead follows the records that watches and apps already keep
 (section 3.1).
+
+**Why FTMS cannot be expanded to cover it.** FTMS is the right service for
+the machines it defines, and the rule of the guideline
+([radiant-dual-radio.md](radiant-dual-radio.md), scope) is to use it there.
+Strength falls outside it (FTMS 1.0.1, section 10.5):
+
+- **No private range.** The unassigned machine types, feature bits and
+  Training Status codes are all *Reserved for Future Use*. Using them would
+  break conformance, and the SIG may later give them another meaning.
+- **No record per movement.** Its data is continuous machine data and
+  session totals. The nearest field is the rower's stroke count, and a
+  strength device that used it would appear in every app as a rower.
+- **No load.** Its target resistance is a unitless level in one byte. A
+  motorised machine needs a load in kg, per side, with the eccentric part
+  apart (section 7.2).
+
+What carries over is the structure: one service with a Data characteristic
+per kind, a Control Point, Status notifications and supported ranges.
+
+**The cost is adoption.** An app that speaks FTMS today gets nothing from
+this profile until its maker adds support. That is a known risk of the
+profile, and section 8.1 says where FTMS can still help.
+
+**Quality goal** (owner ruling 2026-12-15): the design is to be of a quality
+the Bluetooth SIG could adopt. The BLE binding is therefore written as the
+SIG writes services (guideline section 3). No step of an approval process is
+planned for now.
 
 ### 1.2 Device classes
 
@@ -977,7 +1004,15 @@ lets a stranger's phone engage a machine that someone else is using.
   app, so a Connect IQ field can show reps and velocity but cannot add sets
   to the watch's own strength activity (section 10). A phone app writing
   FIT files or Health Connect records can.
-- **No emulation of FE-C or FTMS.** Neither has a field for a rep.
+- **Strength is never sent as FE-C or FTMS.** Neither has a field for a rep,
+  and a set sent as rowing strokes or bike data would be a false record.
+- **A cardio mode should use FTMS** (owner ruling 2026-12-15). Some strength
+  machines also have a mode that is one of the FTMS machine types, such as
+  rowing on a cable machine. In that mode the machine **should** also expose
+  the Fitness Machine Service with that type, beside the strength service,
+  so that existing apps work with it. This is a recommendation, not a
+  condition of conformance. The FTMS data covers the cardio mode only: it
+  does not carry strength work, and no set is recorded from cardio strokes.
 
 ### 8.2 Mapping
 
@@ -1034,7 +1069,7 @@ and their records and missing-field marks are compared.
 | Reboot with a record half received, IDs starting again at 0 in the new session, then ask for history that has been overwritten | Nothing joined across the two sessions. An explicit *no records* |
 | Counted MCVs of 500, 600 and 450 mm/s, with an uncounted 800 between | Fastest 600, mean 517 mm/s, loss 25 % by the fastest or 10 % by the first |
 | A full attempt at MTU 23, with the middle notification lost, then fetched through RACP | No invented field. The recovered record equals the large-MTU decode and the RadiANT decode |
-| 60 attempts at one per second with every metric, then 20 at two per second, with set changes, discovery and a history reader | Page 1 gaps, head and set-page delays within section 4.6. Detail received live and recovered is measured and recorded |
+| 60 attempts at one per second with every metric, then 20 at two per second, with set changes, discovery and a history reader | Page 1 gaps, head and set-page delays within section 4.6. Detail received live and recovered, and the depth of the send queue, are measured and recorded |
 
 The first prototype shows the first two rows end to end, with a passive
 sensor, a watch-style receiver and the bridge. They carry the decisions
@@ -1058,9 +1093,8 @@ text above already says each.
 | 7 | Disengage from any slot | **Yes, always**, whatever the role, the authority, the mode or the lock (section 7.4) |
 | 8 | Recent history public on request | **No. History is for a paired controller only**, as with ANT+ sensors: a receiver that missed a broadcast has missed it, a device rarely re-broadcasts, and a paired user can ask (section 4.6). The owner chose this over the first draft's public recovery and over a public replay limited to the current workout |
 
-**After the interoperability review** (2026-12-14,
-[radiant-strength-review.md](radiant-strength-review.md)). Three of its
-points needed the owner:
+**After the interoperability review** (2026-12-14). Three of its points
+needed the owner:
 
 | # | Question | Ruling |
 |---|---|---|
@@ -1092,6 +1126,15 @@ pages were renumbered (a head page 2, set pages 9-13, the measurement
 record on page 8), the rest before a set moved to page 11, and the motion
 commands of section 7 were renamed `SET_RESISTANCE` and
 `ADJUST_RESISTANCE`.
+
+**On FTMS and scope** (2026-12-15), after a reviewer called FTMS the future
+direction of fitness support:
+
+| # | Question | Ruling |
+|---|---|---|
+| 12 | FTMS in a strength machine's cardio mode | **Recommended**, beside the strength service (section 8.1) |
+| 13 | A proposal to the Bluetooth SIG | **Build to SIG approval quality, with no approval process for now** (section 1.1) |
+| 14 | Narrow the first build because adoption is uncertain | **No. The scope stays**: the first-version sets of section 5, with motor control later (ruling 5) |
 
 Still open, for the bench: whether 8 Hz holds its guarantees on air, and
 how much detail is received live at one rep a second.
@@ -1131,7 +1174,7 @@ secondary source, not the official document), **unconfirmed**.
   1.0.1 defines treadmill, cross trainer, step climber, stair climber,
   rower and indoor bike data only. Confirmed for FTMS:
   https://www.bluetooth.com/specifications/specs/fitness-machine-service-1-0/.
-  Absence of a newer work item: unconfirmed.
+  Newer work items: section 10.5.
 - **ANT+**: no strength or rep profile found in the device profile list.
   Unconfirmed (the profile pages could not be fetched). FE-C has no
   strength equipment type.
@@ -1273,7 +1316,9 @@ claim.
 - **Splitting a record.** FTMS 1.0.1 section 4.19, confirmed: More Data is
   1 on every notification of a split record except the last. FTMS has no
   index, so a lost middle notification cannot be detected, and a
-  notification carries at most ATT_MTU - 3 bytes (20 at the default 23).
+  notification carries at most ATT_MTU - 3 bytes (20 at the default 23;
+  Bluetooth Core, ATT section 3.4.7.1,
+  https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/attribute-protocol--att-.html).
   The Physical Activity Monitor Service adds first and last flags and a
   rolling counter
   (https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/PAMS_v1.0/out/en/index-en.html).
@@ -1297,3 +1342,25 @@ claim.
   user's data on handoff. The User Data Service ends consent with the
   connection (confirmed). EGYM ties data to an RFID login (confirmed,
   https://knowledge.egym.com/en/manuals-and-compliance-documentation/smart-strength-series-3-owner-s-manual/overview-of-egym-machines).
+
+### 10.5 FTMS as an alternative (2026-12-15)
+
+Read from the text of FTMS 1.0.1, in a third-party copy
+(https://www.fitmonster.club/SDK/FTMS_v101.pdf). **Re-check against the
+SIG's own document before relying on a detail.**
+
+- **Machine types**: bits 0-5 are treadmill, cross trainer, step climber,
+  stair climber, rower and indoor bike. Bits 6-15 are Reserved for Future
+  Use (table 3.3).
+- **Features**: bits 17-31 of both the Fitness Machine Features and the
+  Target Setting Features are Reserved for Future Use (tables 4.3 and 4.4).
+  No assigned bit concerns reps, sets or a load.
+- **Training Status**: `0x10`-`0xFF` are Reserved for Future Use (table
+  4.13).
+- **Set Target Resistance Level** (opcode `0x04`): uint8, unitless,
+  resolution 0.1.
+- **Newer work**: no later version was found, and the SIG's "Features in
+  development" page names nothing about fitness
+  (https://www.bluetooth.com/specifications/specifications-in-development/).
+  That page shows only part of more than 50 projects, so a strength or FTMS
+  work item remains **unconfirmed** either way.
