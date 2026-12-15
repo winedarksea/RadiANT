@@ -2590,9 +2590,9 @@ BUILD_ASSERT(RADIANT_TRANSFER_OPENER_REPLY_US + API_FRAME_AIRTIME_US <=
  * this is what keeps the elastic scan grant far enough ahead of itself for the
  * reply and its ACK window (g.ext_lead_us there). Decided per channel, not by a
  * held command: a lever holds its command just after the channel opens, when the
- * first chunk is already placed, and re-posting that chunk collides with its own
- * outstanding MPSL request (bench 2026-12-15: BLOCKED, first bites halved, 68 of
- * 200 presses lost). A scan, a receive-only slave and a secured channel never
+ * first chunk is already placed. Re-posting that chunk lost 68 of 200 presses on
+ * the bench (2026-12-15): MPSL refused grants and the first bites shrank, most
+ * likely against the chunk's own outstanding request. A scan, a receive-only slave and a secured channel never
  * send from an acquiring frame, and reserve nothing. Zero cost where the backend
  * owns the radio.
  */

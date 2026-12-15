@@ -142,6 +142,35 @@ Findings:
 - Each run's `summary.csv` is in
   `archive/benchmarks/2026-12-14-act-0b/ri_*`.
 
+### The lever on the MPSL gate (Phase 3R, 2026-12-15)
+
+The runs above use a lever without BLE. A lever that also runs BLE shares
+its radio through the MPSL gate, and there it could not answer the first
+beacon: the reply slot is 2.19 ms after the beacon, and placing a new
+reservation needs 3.25 ms of notice. Lever: Pro Micro, MPSL gate,
+`PLACE_LEAD_US` 3000 / `PLACE_MIN_US` 2250, BLE stack enabled but idle.
+Component: Feather, build `f_comp3`. 120 Hz grid, 200 presses per row.
+
+| Lever firmware | Lost | P50 ms | P95 ms | P99 ms | Max ms | Answered the first beacon heard |
+|---|---|---|---|---|---|---|
+| before Phase 3R | 0 | 18.8 | 23.0 | 23.3 | 27.1 | 0/200 |
+| b9531bb3: reply armed inside the held grant | 0 (1 dup) | 19.6 | 23.4 | 30.3 | 31.6 | 79/200 |
+| rejected: search chunk re-posted when the command is held | **68** | 24.7 | 75.0 | 75.9 | 75.9 | 0/132 |
+| a894a49f: grant extended ahead of the reply | 0 | **10.8** | **14.8** | 20.3 | 23.3 | 196/200 |
+
+- A scan grant starts at 10 ms and grows in 1 ms steps, each asked for at
+  the grant's own end, so it rarely held the ~4.15 ms that a reply and its
+  acknowledgement need. A search that may be answered now asks for each step
+  that much earlier.
+- In the rejected variant the gate's first request had shrunk from 10 ms to
+  3.5 ms, which happens only when MPSL refuses a grant. The likely cause is
+  the re-posted chunk competing with its own earlier request; that was not
+  traced.
+- The median is still about 3 ms above the lever without BLE (8 ms). The
+  first beacon is heard 8.7 ms after the press instead of 5.5 ms, which fits
+  the 3.25 ms placement notice.
+- Not run: this lever with a BLE link or advertising active.
+
 ## Owner reading (2026-12-14)
 
 - About 100 ms is plenty for active aero and tire pressure, so every
