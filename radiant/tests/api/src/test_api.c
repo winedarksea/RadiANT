@@ -11823,6 +11823,42 @@ ZTEST(api, test_waking_a_thinned_master_keeps_the_acknowledgement)
 	end_of_test();
 }
 
+/* The same, while the beacon itself is on the air. It finishes: the slot clock
+ * and the binding move together when it completes, so until then the due slot
+ * is this one, too near to be pulled back. Its turnaround still runs, and the
+ * next slot is one period on. */
+ZTEST(api, test_waking_a_thinned_master_does_not_cut_the_beacon_on_the_air)
+{
+	const struct fake_radio_arm *tx;
+	radiant_time_t t;
+	uint32_t ends;
+
+	(void)master_with_next_slot_posted();
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	(void)send_staged();
+
+	tx = staged_broadcast();
+	t = tx->t_sync_at;
+	fake_radio_advance_to(t + 20u);
+	zassert_false(tx->terminated, "setup: the beacon has already finished");
+	ends = count_channel_events(CH, RADIANT_WIRE_EVENT_TX);
+
+	zassert_ok(radiant_ant_master_slot_every_set(CH, 1u));
+	zassert_false(tx->terminated, "waking cut the beacon short");
+
+	fake_radio_advance_past_tx(t);
+	drain();
+	zassert_equal(ends + 1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TX),
+		      "the beacon did not finish");
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_CHANNEL_COLLISION));
+	zassert_equal((uint8_t)FAKE_RADIO_ARM_RX, (uint8_t)fake_radio_last_arm()->kind,
+		      "the beacon's turnaround was lost");
+	fake_radio_advance_past_close(t + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	zassert_equal(t + PERIOD_US, send_staged());
+	end_of_test();
+}
+
 /* Data the master sends too late for the kept slot waits for the next kept
  * one. One period on would be nearer, but the standby listeners are not there,
  * and the send would move the thinned grid to it for good. */
@@ -11872,9 +11908,12 @@ ZTEST(api, test_thinning_is_for_masters_and_ends_with_the_assignment)
 	zassert_ok(radiant_ant_channel_unassign(CH));
 
 	(void)master_with_next_slot_posted();
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
 	zassert_equal(RADIANT_WIRE_INVALID_PARAMETER_PROVIDED,
 		      radiant_ant_master_slot_every_set(CH, 0u));
-	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	t0 = send_staged();
+	zassert_equal(t0 + EVERY * PERIOD_US, send_staged(),
+		      "a refused call changed the divisor");
 	(void)radiant_ant_channel_close(CH);
 	fake_radio_advance(1000u);
 	drain();

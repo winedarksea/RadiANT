@@ -444,7 +444,8 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
  *
  * A lower value takes effect at the next slot that can still be armed, not at
  * the thinned slot already due; a higher one after the slot already due. 1 is
- * every slot, the state after an assign.
+ * every slot, the state after an assign. Like the period, the value outlives a
+ * close and reopen, until the channel is assigned again or unassigned.
  *
  * Call it from a thread. A message received in a slot is still acknowledged
  * when this is called before the acknowledgement has gone out.

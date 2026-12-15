@@ -114,6 +114,25 @@ static void edge_cb(void)
 static uint16_t member_id;
 static uint32_t m_exec, m_bad, m_dup;
 static uint16_t m_last = 0xFFFFu;
+static uint32_t m_lost, m_to_fast, m_to_slow;
+
+/* `act member <id> follow`: every slot of the primary while shifts are seen,
+ * the observer period once the primary is lost. It asks nothing of the primary:
+ * a loss may be its standby or a fade, and 8190 counts is right for both. */
+static bool m_follow;
+static int m_gear = -1;
+static uint16_t m_want;
+static void member_retune(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(member_work, member_retune);
+
+static void member_period(uint16_t want)
+{
+	if (m_follow && period != want) {
+		m_want = want;
+		/* The acknowledgement of the shift just heard goes out first. */
+		(void)k_work_schedule(&member_work, K_MSEC(5));
+	}
+}
 
 static void member_rx(const uint8_t *p)
 {
@@ -129,6 +148,7 @@ static void member_rx(const uint8_t *p)
 	} else {
 		m_last = sys_get_le16(&p[1]);
 		m_exec++;
+		member_period(RADIANT_PROFILE_STANDBY_FAST_PERIOD);
 	}
 }
 
@@ -161,6 +181,8 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			break;
 		case 0x08: /* EVENT_RX_FAIL_GO_TO_SEARCH */
 			atomic_set(&synced, 0);
+			m_lost++;
+			member_period(RADIANT_PROFILE_STANDBY_OBSERVER_PERIOD);
 			break;
 		default:
 			break;
@@ -181,6 +203,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		}
 		if (msg->data[1] == 0x10u) {
 			remote_report_seen(msg->data[3]);
+			if (m_gear >= 0 && m_gear != msg->data[4]) {
+				member_period(RADIANT_PROFILE_STANDBY_FAST_PERIOD);
+			}
+			m_gear = msg->data[4];
 		}
 	}
 }
@@ -223,6 +249,22 @@ static void close_channel(void)
 	(void)radiant_ant_channel_unassign(ACT_CH);
 	atomic_set(&is_open, 0);
 	atomic_set(&synced, 0);
+}
+
+static void member_retune(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (period == m_want) {
+		return;
+	}
+	close_channel();
+	period = m_want;
+	if (period == RADIANT_PROFILE_STANDBY_FAST_PERIOD) {
+		m_to_fast++;
+	} else {
+		m_to_slow++;
+	}
+	(void)open_channel();
 }
 
 static uint8_t blk[3][8];
@@ -520,8 +562,8 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    r_sync_n ? (uint32_t)(r_sync_sum_us / r_sync_n) : 0u, r_sync_max_us,
 		    line_get(), r_rc_err, r_last_rc, r_last_blk);
 	if (member_id != 0u) {
-		shell_print(sh, "MEMBER id=%u exec=%u dup=%u bad=%u", member_id, m_exec, m_dup,
-			    m_bad);
+		shell_print(sh, "MEMBER id=%u exec=%u dup=%u bad=%u lost=%u to_fast=%u to_slow=%u",
+			    member_id, m_exec, m_dup, m_bad, m_lost, m_to_fast, m_to_slow);
 	}
 	if (ri_n != 0u) {
 		shell_print(sh, "RI n=%u open=%u/%u rx1=%u/%u done=%u/%u second=%u (mean/max us)",
@@ -581,9 +623,11 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc > 1) {
 		member_id = (uint16_t)strtoul(argv[1], NULL, 0);
+		m_follow = argc > 2 && strcmp(argv[2], "follow") == 0;
 		m_exec = m_bad = m_dup = 0u;
+		m_lost = m_to_fast = m_to_slow = 0u;
 	}
-	shell_print(sh, "member %u", member_id);
+	shell_print(sh, "member %u%s", member_id, m_follow ? " follow" : "");
 	return 0;
 }
 
@@ -623,8 +667,8 @@ static int cmd_dump(const struct shell *sh, size_t argc, char **argv)
 SHELL_SUBCMD_ADD((act), period, NULL, "[counts]: channel period (reopens)", cmd_period, 1, 1);
 SHELL_SUBCMD_ADD((act), devnum, NULL, "[n]: device number of the master", cmd_devnum, 1, 1);
 SHELL_SUBCMD_ADD((act), freq, NULL, "[rf]: RF channel", cmd_freq, 1, 1);
-SHELL_SUBCMD_ADD((act), member, NULL, "[id]: take forwarded shifts tagged for id (0 = off)",
-		 cmd_member, 1, 1);
+SHELL_SUBCMD_ADD((act), member, NULL, "[id [follow]]: take forwarded shifts tagged for id (0 = off)",
+		 cmd_member, 1, 2);
 SHELL_SUBCMD_ADD((act), auto, NULL, "[min_ms [max_ms]]: press by itself (0 = off)", cmd_auto,
 		 1, 2);
 SHELL_SUBCMD_ADD((act), stats, NULL, "[reset]: press-to-ACK on the lever's clock", cmd_stats,

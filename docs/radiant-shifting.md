@@ -560,12 +560,22 @@ rate is the press latency (section 8):
   different period, which would need a close and a reopen and would lose
   every listener. The first accepted input brings every slot back, and its
   own acknowledgement goes out as usual.
-- **Observers use 8190 counts**: displays, and a group member that listens
-  to another. That is every 30th slot awake and every slot in standby. An
+- **Observers use 8190 counts**: displays, and a group member that only
+  trims. That is every 30th slot awake and every slot in standby. An
   observer keeps the gear changer when it wakes. When it goes to standby,
   an observer that had locked on to a slot that is now left out loses it and
   searches once (2.3 s on the bench). Nothing is being shifted at that
   moment.
+- **A member that takes routed shifts follows its primary** (section 3.6).
+  It listens at 273 counts from the moment a routed shift reaches it or it
+  sees the primary's gear or shift count change. When it loses the primary
+  it goes back to 8190 counts. It need not know whether the loss was standby
+  or a fade, because 8190 is right for both. Neither fixed period will do:
+  at 8190 a front shift waits up to a quarter of a second in the middle of
+  a ride, and at 273 the member searches almost all the time while the
+  primary is in standby (section 8).
+- **The awake time is longer than the longest input age** (section 8). A
+  primary must not go back to standby while it is still forwarding a shift.
 - **The page rotation moves on once every 30 slots**, and the slots between
   repeat the page. If it moved on at every slot, an observer at 4 Hz could
   meet the same page each time and never see the others. New state goes out
@@ -879,10 +889,20 @@ Phase 0B of the actuator plan chooses for the dropper.
     its own channel, which the front derailleur tracks for trim anyway. A
     second channel on the primary, searching for the member, did not sync
     beside a 120 Hz master.
+  - That figure needs the member to listen to every slot. Listening at 8190
+    counts it was P95 258 ms. A member that follows its primary (section
+    5.1) kept the 28 ms, and in standby its receiver was on 0.11 % of the
+    time, against 77 % for one that stays at 273 counts.
+  - The first front shift out of standby waits twice, for the primary's
+    beacon and then for the member's slot: P50 380 ms, P95 499 ms and at
+    most 732 ms (0 missed of 100).
   - A press that finds the gear changer in standby waits for its beacon:
     P95 243 ms and at most 644 ms at 4 Hz (0 missed of 400), P95 121 ms at
     8 Hz (0 of 200). Awake, the gear changer's radio is on for 9.9 % of the time,
     and in 4 Hz standby for 0.33 %.
+  - With the gear changer's BLE busy, about one standby beacon in nine gives
+    way to it, and the press waits for the next: P95 363 ms and at most
+    446 ms at 4 Hz (0 missed of 200). Four beacons of press life are enough.
   - **Two 120 Hz gear changers on the same RF channel collide** for tens of
     seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
     were lost. On separate RF channels they do not disturb each other. So

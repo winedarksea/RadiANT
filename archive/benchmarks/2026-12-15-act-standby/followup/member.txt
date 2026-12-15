@@ -1,0 +1,28 @@
+idle:273:40:0:0 STATUS remote period=273 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0 n MEMBER id=30002 exec=0 dup=0 bad=0 lost=188 to_fast=0 to_slow=0 PWR ms=41003 tx_us=0 rx_us=31542811 tx_ops=0 rx_ops=1428 hfxo_us=41002720 (since reset; snapshot 1/s)
+idle:8190:40:0:0 STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=0 dup=0 bad=0 lost=0 to_fast=0 to_slow=0 PWR ms=41003 tx_us=0 rx_us=44076 tx_ops=0 rx_ops=164 hfxo_us=41002688 (since reset; snapshot 1/s)
+idle:follow:40:0:0 STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=0 dup=0 bad=0 lost=1 to_fast=0 to_slow=1 PWR ms=42003 tx_us=0 rx_us=45224 tx_ops=0 rx_ops=168 hfxo_us=42002752 (since reset; snapshot 1/s)
+awake:273:60:150:450 STATS ok=60 lost=0 dup=0 late=0 badtag=0 min=20324 p50=23742 p95=28198 p99=34973 max=34973 mean=24124 (us)
+   FWD mode=master dev=30002 ok=60 fail=0 retry=3 hop_mean=17014 hop_max=24933 open=0 synced=0
+   STATUS remote period=273 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0 n MEMBER id=30002 exec=60 dup=0 bad=0 lost=1 to_fast=0 to_slow=0 PWR ms=58003 tx_us=7439 rx_us=1999310 tx_ops=60 rx_ops=6963 hfxo_us=58003840 (since reset; snapshot 1/s)
+awake:8190:100:400:700 STATS ok=100 lost=0 dup=0 late=0 badtag=0 min=23254 p50=99212 p95=257690 p99=268616 max=339508 mean=130796 (us)
+   FWD mode=master dev=30002 ok=100 fail=0 retry=1279 hop_mean=123142 hop_max=333129 open=0 synced=0
+   STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=100 dup=0 bad=0 lost=0 to_fast=0 to_slow=0 PWR ms=106007 tx_us=12394 rx_us=136890 tx_ops=100 rx_ops=424 hfxo_us=106006848 (since reset; snapshot 1/s)
+awake:follow:100:150:450 STATS ok=100 lost=0 dup=0 late=0 badtag=0 min=20172 p50=24139 p95=28077 p99=28930 max=247436 mean=26458 (us)
+   FWD mode=master dev=30002 ok=100 fail=0 retry=28 hop_mean=18931 hop_max=241486 open=0 synced=0
+   STATUS remote period=273 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0 n MEMBER id=30002 exec=100 dup=0 bad=0 lost=1 to_fast=1 to_slow=1 PWR ms=69005 tx_us=12399 rx_us=1839193 tx_ops=100 rx_ops=6371 hfxo_us=69004960 (since reset; snapshot 1/s)
+sb:273:120:1600:2400 STATS ok=120 lost=0 dup=0 late=0 badtag=0 min=22614 p50=146973 p95=254211 p99=268891 max=274567 mean=144948 (us)
+   FWD mode=master dev=30002 ok=120 fail=0 retry=4 hop_mean=16673 hop_max=24933 open=0 synced=0
+   STATUS remote period=273 link=ack open=1 synced=0 presses=0 ok=0 gaveup=0 n MEMBER id=30002 exec=120 dup=0 bad=0 lost=890 to_fast=0 to_slow=0 PWR ms=294020 tx_us=14877 rx_us=177208120 tx_ops=120 rx_ops=15919 hfxo_us=294019680 (since reset; snapshot 1/s)
+sb:8190:120:1600:2400 STATS ok=113 lost=7 dup=0 late=0 badtag=0 min=98389 p50=323242 p95=483246 p99=501129 max=502228 mean=316773 (us)
+   FWD mode=master dev=30002 ok=113 fail=7 retry=2741 hop_mean=192121 hop_max=341461 open=0 synced=0
+   STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=113 dup=0 bad=0 lost=77 to_fast=0 to_slow=0 PWR ms=337021 tx_us=14007 rx_us=12428790 tx_ops=113 rx_ops=1380 hfxo_us=337021568 (since reset; snapshot 1/s)
+sb:follow:120:1600:2400 STATS ok=116 lost=4 dup=0 late=0 badtag=0 min=255036 p50=357513 p95=486023 p99=496582 max=595153 mean=368557 (us)
+   FWD mode=master dev=30002 ok=116 fail=4 retry=3456 hop_mean=249838 hop_max=249939 open=0 synced=0
+   STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=116 dup=0 bad=0 lost=122 to_fast=116 to_slow=117 PWR ms=331021 tx_us=14383 rx_us=24531371 tx_ops=116 rx_ops=5451 hfxo_us=331021312 (since reset; snapshot 1/s)
+--- awake time 1500 ms
+sb:follow:100:4500:5500 STATS ok=100 lost=0 dup=0 late=0 badtag=0 min=254456 p50=380066 p95=498779 p99=611969 max=732453 mean=387037 (us)
+   FWD mode=master dev=30002 ok=100 fail=0 retry=2896 hop_mean=257667 hop_max=516418 open=0 synced=0
+   STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=100 dup=4 bad=0 lost=102 to_fast=100 to_slow=101 PWR ms=569038 tx_us=12893 rx_us=24813123 tx_ops=104 rx_ops=18703 hfxo_us=569037504 (since reset; snapshot 1/s)
+sb:8190:60:4500:5500 STATS ok=60 lost=0 dup=0 late=0 badtag=0 min=257263 p50=369507 p95=493560 p99=627747 max=627747 mean=384125 (us)
+   FWD mode=master dev=30002 ok=60 fail=0 retry=1771 hop_mean=262335 hop_max=499756 open=0 synced=0
+   STATUS remote period=8190 link=ack open=1 synced=1 presses=0 ok=0 gaveup=0  MEMBER id=30002 exec=60 dup=1 bad=0 lost=61 to_fast=0 to_slow=0 PWR ms=362023 tx_us=7563 rx_us=1397983 tx_ops=61 rx_ops=1507 hfxo_us=362023232 (since reset; snapshot 1/s)
