@@ -9,6 +9,10 @@
  *       notification on an encrypted link (Just Works, no bond).
  *   B3  remote = non-connectable advertiser for a short burst after a press;
  *       component scans continuously. The payload carries a 64-bit tag.
+ *   bw  B1's roles with a bond, and the remote writes the Control Point
+ *       (write request; the response is its acknowledgement). The component
+ *       has three standby modes (`act bsb`): a longer interval, subrating, or
+ *       the remote drops the link (`act drop`) and reconnects on a press.
  * Component side also offers a connectable "phone" advertiser
  * (`act phone`) for the cross-radio and phone-path runs.
  */
@@ -36,6 +40,9 @@ static __maybe_unused const struct bt_uuid_128 cmd_uuid = BT_UUID_INIT_128(ACT_C
 static __maybe_unused const struct bt_uuid_128 rep_uuid = BT_UUID_INIT_128(ACT_REP_UUID);
 static __maybe_unused const struct bt_uuid_128 ph_uuid = BT_UUID_INIT_128(ACT_PH_UUID);
 
+#define ACT_CP_UUID  BT_UUID_128_ENCODE(0xcca40b04, 0xd02f, 0x4955, 0x9d18, 0x249d5c55801b)
+static __maybe_unused const struct bt_uuid_128 cp_uuid = BT_UUID_INIT_128(ACT_CP_UUID);
+
 #define MFG_ID 0xFFFFu
 static __maybe_unused const char remote_name[] = "act0b-r";
 static __maybe_unused const char comp_name[] = "act0b-c";
@@ -43,6 +50,7 @@ static __maybe_unused const char comp_name[] = "act0b-c";
 static bool bt_ready;
 static __maybe_unused uint16_t b1_latency = 29u;   /* peripheral latency, events */
 static __maybe_unused uint16_t b1_interval = 6u;   /* 1.25 ms units */
+static __maybe_unused uint16_t b1_timeout = 400u;  /* 10 ms units */
 static __maybe_unused atomic_t n_adv_rx, n_notify_rx, n_sec_fail;
 static atomic_t n_conn, n_disc;
 
@@ -72,6 +80,101 @@ static struct bt_gatt_discover_params disc;
 static struct bt_gatt_subscribe_params sub;
 static bool phone_adv;
 static uint16_t rep_handle;
+
+/* bw: the bonded remote, reconnected through the accept list. */
+static bt_addr_le_t peer;
+static bool peer_known;
+static uint16_t scan_int = 0x0060, scan_win = 0x0030;   /* 0.625 ms units */
+/* bw standby */
+enum bsb_mode { BSB_OFF, BSB_PARAM, BSB_SUBRATE };
+static enum bsb_mode bsb;
+static uint32_t bsb_idle_ms;
+static uint16_t bsb_a, bsb_lat, bsb_cont;
+static atomic_t bsb_slow;
+static uint32_t n_slow, n_fast, n_bsb_err;
+static uint16_t cur_factor = 1u;
+static uint32_t rate_us;
+static int bsb_rc;
+
+static void bsb_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(bsb_work, bsb_fn);
+static void fast_fn(struct k_work *w);
+static K_WORK_DEFINE(fast_work, fast_fn);
+
+static int bsb_set(bool slow)
+{
+	int rc = -ENOTCONN;
+
+	if (remote_conn == NULL) {
+		return rc;
+	}
+	if (bsb == BSB_PARAM) {
+		rc = bt_conn_le_param_update(remote_conn, slow ?
+			BT_LE_CONN_PARAM(bsb_a, bsb_a, bsb_lat, b1_timeout) :
+			BT_LE_CONN_PARAM(b1_interval, b1_interval, b1_latency, b1_timeout));
+	} else if (bsb == BSB_SUBRATE) {
+		struct bt_conn_le_subrate_param sp = {
+			.subrate_min = slow ? bsb_a : 1u,
+			.subrate_max = slow ? bsb_a : 1u,
+			.max_latency = slow ? bsb_lat : b1_latency,
+			.continuation_number = slow ? bsb_cont : 0u,
+			.supervision_timeout = b1_timeout,
+		};
+
+		rc = bt_conn_le_subrate_request(remote_conn, &sp);
+	}
+	if (rc != 0) {
+		n_bsb_err++;
+		bsb_rc = rc;
+	} else if (slow) {
+		n_slow++;
+	} else {
+		n_fast++;
+	}
+	return rc;
+}
+
+static void bsb_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (mode == LINK_BW && bsb != BSB_OFF && !atomic_get(&bsb_slow) && bsb_set(true) == 0) {
+		atomic_set(&bsb_slow, 1);
+	}
+}
+
+static void fast_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (atomic_cas(&bsb_slow, 1, 0)) {
+		(void)bsb_set(false);
+	}
+	if (bsb != BSB_OFF) {
+		k_work_reschedule(&bsb_work, K_MSEC(bsb_idle_ms));
+	}
+}
+
+void ble_comp_input(void)
+{
+	if (mode == LINK_BW && bsb != BSB_OFF) {
+		k_work_submit(&fast_work);
+	}
+}
+
+/* Waits for the bonded remote: the controller connects on the first
+ * advertisement it hears, without a round trip through the host. */
+static int auto_start(void)
+{
+	struct bt_conn_le_create_param cp = {
+		.options = BT_CONN_LE_OPT_NONE,
+		.interval = scan_int,
+		.window = scan_win,
+	};
+	int rc = bt_conn_le_create_auto(&cp, BT_LE_CONN_PARAM(b1_interval, b1_interval, b1_latency,
+							       b1_timeout));
+
+	scanning = (rc == 0);
+	return rc;
+}
 
 static uint8_t on_notify(struct bt_conn *conn, struct bt_gatt_subscribe_params *p,
 			 const void *data, uint16_t len)
@@ -177,14 +280,14 @@ static void scan_cb(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 		}
 		return;
 	}
-	if (mode == LINK_B1 && remote_conn == NULL &&
+	if ((mode == LINK_B1 || mode == LINK_BW) && remote_conn == NULL &&
 	    (type == BT_GAP_ADV_TYPE_ADV_IND || type == BT_GAP_ADV_TYPE_ADV_DIRECT_IND)) {
 		bool hit = false;
 
 		bt_data_parse(ad, find_name, &hit);
 		if (hit) {
 			struct bt_le_conn_param *cp =
-				BT_LE_CONN_PARAM(b1_interval, b1_interval, b1_latency, 400);
+				BT_LE_CONN_PARAM(b1_interval, b1_interval, b1_latency, b1_timeout);
 
 			(void)bt_le_scan_stop();
 			scanning = false;
@@ -218,13 +321,22 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	}
 	if (info.role == BT_CONN_ROLE_CENTRAL) {
 		if (err != 0u) {
-			bt_conn_unref(remote_conn);
-			remote_conn = NULL;
-			if (mode == LINK_B1) {
+			if (remote_conn != NULL) {
+				bt_conn_unref(remote_conn);
+				remote_conn = NULL;
+			}
+			if (mode == LINK_B1 || (mode == LINK_BW && !peer_known)) {
 				(void)scan_start(false);
 			}
 			return;
 		}
+		scanning = false;
+		if (remote_conn == NULL) {
+			remote_conn = bt_conn_ref(conn);   /* from auto_start() */
+		}
+		atomic_set(&bsb_slow, 0);
+		cur_factor = 1u;
+		rate_us = 0u;
 		atomic_inc(&n_conn);
 		(void)bt_conn_set_security(conn, BT_SECURITY_L2);
 	} else if (err == 0u) {
@@ -241,7 +353,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		bt_conn_unref(remote_conn);
 		remote_conn = NULL;
 		rep_handle = 0u;
-		if (mode == LINK_B1) {
+		if (mode == LINK_B1 || (mode == LINK_BW && !peer_known)) {
 			(void)scan_start(false);
 		}
 	} else if (conn == phone_conn) {
@@ -259,8 +371,46 @@ static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_
 		atomic_inc(&n_sec_fail);
 		return;
 	}
+	if (mode == LINK_BW) {
+		if (level >= BT_SECURITY_L2 && !peer_known) {
+			bt_addr_le_copy(&peer, bt_conn_get_dst(conn));
+			peer_known = bt_le_filter_accept_list_add(&peer) == 0;
+		}
+		ble_comp_input();   /* starts the standby clock */
+		return;
+	}
 	if (level >= BT_SECURITY_L2) {
 		start_discovery(conn);
+	}
+}
+
+/* The old connection object is free again. */
+static void recycled(void)
+{
+	if (mode == LINK_BW && peer_known && remote_conn == NULL && !scanning) {
+		(void)auto_start();
+	}
+}
+
+static void subrate_changed(struct bt_conn *conn, const struct bt_conn_le_subrate_changed *p)
+{
+	if (conn == remote_conn && p->status == 0u) {
+		cur_factor = p->factor;
+	}
+}
+
+static void conn_rate_changed(struct bt_conn *conn, uint8_t status,
+			      const struct bt_conn_le_conn_rate_changed *p)
+{
+	if (conn != remote_conn) {
+		return;
+	}
+	if (status != 0u) {
+		n_bsb_err++;
+		bsb_rc = status;
+	} else {
+		rate_us = p->interval_us;
+		cur_factor = p->subrate_factor;
 	}
 }
 
@@ -268,6 +418,9 @@ BT_CONN_CB_DEFINE(conn_cbs) = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.security_changed = security_changed,
+	.recycled = recycled,
+	.subrate_changed = subrate_changed,
+	.conn_rate_changed = conn_rate_changed,
 };
 
 /* The phone-path service on the component: a write lands, the component
@@ -275,12 +428,32 @@ BT_CONN_CB_DEFINE(conn_cbs) = {
 static ssize_t ph_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			const void *buf, uint16_t len, uint16_t offset, uint8_t flags);
 
+/* The Control Point of the bw link. */
+static ssize_t cp_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
+{
+	const uint8_t *d = buf;
+
+	ARG_UNUSED(conn);
+	ARG_UNUSED(attr);
+	ARG_UNUSED(offset);
+	ARG_UNUSED(flags);
+	if (len < 5u || d[0] != ACT_OP_BLE) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	atomic_inc(&n_notify_rx);
+	comp_execute(sys_get_le32(&d[1]), 2);
+	return len;
+}
+
 BT_GATT_SERVICE_DEFINE(ph_svc,
 	BT_GATT_PRIMARY_SERVICE(&svc_uuid),
 	BT_GATT_CHARACTERISTIC(&ph_uuid.uuid, BT_GATT_CHRC_WRITE_WITHOUT_RESP |
 			       BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
 			       BT_GATT_PERM_WRITE, NULL, ph_write, NULL),
 	BT_GATT_CCC(NULL, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CHARACTERISTIC(&cp_uuid.uuid, BT_GATT_CHRC_WRITE,
+			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, cp_write, NULL),
 );
 
 static ssize_t ph_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -321,6 +494,11 @@ int ble_comp_start(enum act_link link)
 	if (rc != 0) {
 		return rc;
 	}
+	if (link == LINK_BW) {
+		(void)bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
+		(void)bt_le_filter_accept_list_clear();
+		peer_known = false;
+	}
 	mode = link;
 	return scan_start(link == LINK_B3);
 }
@@ -328,6 +506,8 @@ int ble_comp_start(enum act_link link)
 void ble_comp_stop(void)
 {
 	mode = LINK_ACK;
+	k_work_cancel_delayable(&bsb_work);
+	(void)bt_conn_create_auto_stop();
 	if (scanning) {
 		(void)bt_le_scan_stop();
 		scanning = false;
@@ -351,6 +531,10 @@ void ble_status(const struct shell *sh)
 		shell_print(sh, "BLE remote interval=%u us latency=%u sec=%d",
 			    info.le.interval_us, info.le.latency, info.security.level);
 	}
+	shell_print(sh, "BSB mode=%d idle=%u slow=%ld n_slow=%u n_fast=%u err=%u rc=%d factor=%u "
+		    "rate_us=%u known=%d scan=%u/%u",
+		    bsb, bsb_idle_ms, atomic_get(&bsb_slow), n_slow, n_fast, n_bsb_err, bsb_rc,
+		    cur_factor, rate_us, peer_known, scan_int, scan_win);
 	if (phone_conn != NULL && bt_conn_get_info(phone_conn, &info) == 0) {
 		shell_print(sh, "BLE phone interval=%u us latency=%u sec=%d",
 			    info.le.interval_us, info.le.latency, info.security.level);
@@ -386,15 +570,105 @@ static int cmd_b1(const struct shell *sh, size_t argc, char **argv)
 		b1_interval = (uint16_t)strtoul(argv[1], NULL, 0);
 		b1_latency = (uint16_t)strtoul(argv[2], NULL, 0);
 	}
-	shell_print(sh, "b1 interval %u (1.25 ms) latency %u; applies at the next connection",
-		    b1_interval, b1_latency);
+	if (argc > 3) {
+		b1_timeout = (uint16_t)strtoul(argv[3], NULL, 0);
+	}
+	shell_print(sh, "b1 interval %u (1.25 ms) latency %u timeout %u; applies at the next "
+		    "connection",
+		    b1_interval, b1_latency, b1_timeout);
 	return 0;
 }
 
+/* act bsb off | param <interval> <latency> <idle_ms> | sub <factor> <latency> <cont> <idle_ms> */
+static int cmd_bsb(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		k_work_cancel_delayable(&bsb_work);
+		if (atomic_cas(&bsb_slow, 1, 0)) {
+			(void)bsb_set(false);
+		}
+		bsb = BSB_OFF;
+		n_slow = n_fast = n_bsb_err = 0u;
+		bsb_rc = 0;
+		if (strcmp(argv[1], "param") == 0 && argc > 4) {
+			bsb = BSB_PARAM;
+		} else if (strcmp(argv[1], "sub") == 0 && argc > 5) {
+			bsb = BSB_SUBRATE;
+			bsb_cont = (uint16_t)strtoul(argv[4], NULL, 0);
+		}
+		if (bsb != BSB_OFF) {
+			bsb_a = (uint16_t)strtoul(argv[2], NULL, 0);
+			bsb_lat = (uint16_t)strtoul(argv[3], NULL, 0);
+			bsb_idle_ms = strtoul(argv[argc - 1], NULL, 0);
+			k_work_reschedule(&bsb_work, K_MSEC(bsb_idle_ms));
+		}
+	}
+	shell_print(sh, "bsb %d a=%u lat=%u idle=%u", bsb, bsb_a, bsb_lat, bsb_idle_ms);
+	return 0;
+}
+
+static int cmd_scan(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 2) {
+		scan_int = (uint16_t)strtoul(argv[1], NULL, 0);
+		scan_win = (uint16_t)strtoul(argv[2], NULL, 0);
+	}
+	shell_print(sh, "scan %u/%u (0.625 ms); from the next wait on", scan_int, scan_win);
+	return 0;
+}
+
+/* act rate <us> <latency>: Bluetooth 6.2 shorter interval on the live link. */
+static int cmd_rate(const struct shell *sh, size_t argc, char **argv)
+{
+	uint16_t min_us = 0u;
+	int rc = bt_conn_le_read_min_conn_interval(&min_us);
+
+	if (argc > 2 && remote_conn != NULL) {
+		uint16_t u = (uint16_t)(strtoul(argv[1], NULL, 0) / 125u);
+		const struct bt_conn_le_phy_param phy = {
+			.options = BT_CONN_LE_PHY_OPT_NONE,
+			.pref_tx_phy = BT_GAP_LE_PHY_2M,
+			.pref_rx_phy = BT_GAP_LE_PHY_2M,
+		};
+		const struct bt_conn_le_frame_space_update_param fs = {
+			.phys = BT_HCI_LE_FRAME_SPACE_UPDATE_PHY_2M_MASK,
+			.spacing_types = BT_CONN_LE_FRAME_SPACE_TYPES_MASK_ACL_IFS,
+			.frame_space_min = 0,
+			.frame_space_max = 150,
+		};
+		const struct bt_conn_le_conn_rate_param rp = {
+			.interval_min_125us = u,
+			.interval_max_125us = u,
+			.subrate_min = 1,
+			.subrate_max = 1,
+			.max_latency = (uint16_t)strtoul(argv[2], NULL, 0),
+			.continuation_number = 0,
+			.supervision_timeout_10ms = b1_timeout,
+			.min_ce_len_125us = BT_HCI_LE_SCI_CE_LEN_MIN_125US,
+			.max_ce_len_125us = BT_HCI_LE_SCI_CE_LEN_MAX_125US,
+		};
+
+		shell_print(sh, "phy %d", bt_conn_le_phy_update(remote_conn, &phy));
+		k_sleep(K_MSEC(4000));
+		shell_print(sh, "fsu %d", bt_conn_le_frame_space_update(remote_conn, &fs));
+		k_sleep(K_MSEC(4000));
+		rc = bt_conn_le_conn_rate_request(remote_conn, &rp);
+		k_sleep(K_MSEC(5000));
+	}
+	shell_print(sh, "rate rc %d min %u us now %u us", rc, min_us, rate_us);
+	return 0;
+}
+SHELL_SUBCMD_ADD((act), bsb, NULL,
+		 "off | param <int> <lat> <idle_ms> | sub <factor> <lat> <cont> <idle_ms>", cmd_bsb,
+		 1, 5);
+SHELL_SUBCMD_ADD((act), scan, NULL, "[interval window]: wait for a bonded remote", cmd_scan, 1,
+		 2);
+SHELL_SUBCMD_ADD((act), rate, NULL, "[us latency]: shorter connection interval", cmd_rate, 1, 2);
+
 SHELL_SUBCMD_ADD((act), phone, NULL, "[off | int <1.25ms units>]: phone/PC advertiser, or ask a new interval",
 		 cmd_phone, 1, 2);
-SHELL_SUBCMD_ADD((act), b1, NULL, "[interval latency]: B1 connection parameters", cmd_b1, 1,
-		 2);
+SHELL_SUBCMD_ADD((act), b1, NULL, "[interval latency [timeout]]: B1/bw connection parameters",
+		 cmd_b1, 1, 3);
 
 #else
 /* ══ Remote ═════════════════════════════════════════════════════════════ */
@@ -406,6 +680,107 @@ static bool adv_on;
 static atomic_t n_sent;
 static uint16_t b3_interval = 0x20u;     /* 20 ms */
 static uint32_t b3_burst_ms = 120u;
+
+/* bw */
+static uint16_t cp_handle;       /* kept across connections, as a bond allows */
+static bool secured, pending, writing, directed;
+static uint32_t pending_ctr, drop_ms, n_reconn;
+static bt_addr_le_t peer;
+static bool peer_known;
+static uint64_t t_press, t_conn, t_sec;
+static uint64_t conn_sum, sec_sum;
+static uint8_t bw_buf[5];
+static struct bt_gatt_write_params wr;
+static struct bt_gatt_discover_params dp;
+static void drop_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(drop_work, drop_fn);
+
+static void bw_written(struct bt_conn *conn, uint8_t err, struct bt_gatt_write_params *params)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(params);
+	writing = false;
+	remote_bw_done(err);
+	if (drop_ms != 0u) {
+		k_work_reschedule(&drop_work, K_MSEC(drop_ms));
+	}
+}
+
+static int bw_write(uint32_t c)
+{
+	int rc;
+
+	if (writing) {
+		return -EBUSY;
+	}
+	bw_buf[0] = ACT_OP_BLE;
+	sys_put_le32(c, &bw_buf[1]);
+	wr.func = bw_written;
+	wr.handle = cp_handle;
+	wr.offset = 0u;
+	wr.data = bw_buf;
+	wr.length = sizeof(bw_buf);
+	writing = true;
+	rc = bt_gatt_write(conn_c, &wr);
+	if (rc != 0) {
+		writing = false;
+	} else {
+		atomic_inc(&n_sent);
+	}
+	return rc;
+}
+
+static void bw_flush(void)
+{
+	if (pending && secured && cp_handle != 0u) {
+		pending = false;
+		if (bw_write(pending_ctr) != 0) {
+			remote_bw_done(-EIO);
+		}
+	}
+}
+
+static uint8_t bw_disc(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+		       struct bt_gatt_discover_params *params)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(params);
+	if (attr == NULL) {
+		return BT_GATT_ITER_STOP;
+	}
+	cp_handle = ((const struct bt_gatt_chrc *)attr->user_data)->value_handle;
+	if (drop_ms != 0u) {
+		k_work_reschedule(&drop_work, K_MSEC(drop_ms));
+	}
+	return BT_GATT_ITER_STOP;
+}
+
+static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
+{
+	if (conn != conn_c || err != 0 || level < BT_SECURITY_L2 || mode != LINK_BW) {
+		return;
+	}
+	secured = true;
+	bt_addr_le_copy(&peer, bt_conn_get_dst(conn));
+	peer_known = true;
+	if (pending) {
+		t_sec = act_now_us();
+		conn_sum += t_conn - t_press;
+		sec_sum += t_sec - t_press;
+		n_reconn++;
+	}
+	if (cp_handle != 0u) {
+		bw_flush();
+		return;
+	}
+	memset(&dp, 0, sizeof(dp));
+	dp.uuid = &cp_uuid.uuid;
+	dp.func = bw_disc;
+	dp.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+	dp.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	dp.type = BT_GATT_DISCOVER_CHARACTERISTIC;
+	(void)bt_gatt_discover(conn, &dp);
+}
 
 static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
 {
@@ -441,9 +816,16 @@ static int conn_adv_start(void)
 		BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
 		BT_DATA(BT_DATA_NAME_COMPLETE, remote_name, sizeof(remote_name) - 1u),
 	};
-	int rc = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 0x0020, 0x0030, NULL),
-				 ad, ARRAY_SIZE(ad), NULL, 0);
+	int rc;
 
+	if (mode == LINK_BW && directed && peer_known) {
+		/* High duty cycle: the controller ends it after 1.28 s. */
+		rc = bt_le_adv_start(BT_LE_ADV_CONN_DIR(&peer), NULL, 0, NULL, 0);
+	} else {
+		rc = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 0x0020,
+						     mode == LINK_BW ? 0x0020 : 0x0030, NULL),
+				     ad, ARRAY_SIZE(ad), NULL, 0);
+	}
 	adv_on = (rc == 0);
 	return rc;
 }
@@ -452,8 +834,17 @@ static void connected(struct bt_conn *conn, uint8_t err)
 {
 	adv_on = false;
 	if (err == 0u) {
+		t_conn = act_now_us();
 		conn_c = bt_conn_ref(conn);
 		atomic_inc(&n_conn);
+	}
+}
+
+static void drop_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (mode == LINK_BW && conn_c != NULL && !pending && !writing) {
+		(void)bt_conn_disconnect(conn_c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
 }
 
@@ -465,11 +856,17 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		bt_conn_unref(conn_c);
 		conn_c = NULL;
 		notify_on = false;
+		secured = false;
 	}
 }
 
 static void recycled(void)
 {
+	/* bw waits for a press, unless it never met its component. */
+	if (mode == LINK_BW && conn_c == NULL && !adv_on &&
+	    (pending || drop_ms == 0u || cp_handle == 0u)) {
+		(void)conn_adv_start();
+	}
 	if (mode == LINK_B1 && conn_c == NULL && !adv_on) {
 		(void)conn_adv_start();
 	}
@@ -479,6 +876,7 @@ BT_CONN_CB_DEFINE(conn_cbs) = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.recycled = recycled,
+	.security_changed = security_changed,
 };
 
 static void adv_stop_fn(struct k_work *w)
@@ -497,7 +895,12 @@ int ble_remote_start(enum act_link link)
 		return rc;
 	}
 	mode = link;
-	if (link == LINK_B1 && conn_c == NULL) {
+	if (link == LINK_BW) {
+		(void)bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
+		cp_handle = 0u;
+		pending = writing = peer_known = false;
+	}
+	if ((link == LINK_B1 || link == LINK_BW) && conn_c == NULL) {
 		return conn_adv_start();
 	}
 	return 0;
@@ -517,6 +920,15 @@ void ble_remote_stop(void)
 
 int ble_remote_send(uint32_t c)
 {
+	if (mode == LINK_BW) {
+		t_press = act_now_us();
+		if (conn_c != NULL && secured && cp_handle != 0u && bw_write(c) == 0) {
+			return 0;
+		}
+		pending_ctr = c;
+		pending = true;
+		return (conn_c == NULL && !adv_on) ? conn_adv_start() : 0;
+	}
 	if (mode == LINK_B1) {
 		uint8_t d[5] = { ACT_OP_BLE };
 
@@ -570,8 +982,12 @@ void ble_status(const struct shell *sh)
 
 	shell_print(sh, "BLE ready=%d conn=%d notify=%d adv=%d sent=%ld conns=%ld disc=%ld "
 		    "b3_int=%u burst=%u",
-		    bt_ready, conn_c != NULL, notify_on, adv_on, atomic_get(&n_sent),
+		    bt_ready, conn_c != NULL, notify_on || (secured && cp_handle != 0u), adv_on,
+		    atomic_get(&n_sent),
 		    atomic_get(&n_conn), atomic_get(&n_disc), b3_interval, b3_burst_ms);
+	shell_print(sh, "BW drop=%u dir=%d reconn=%u conn_mean=%u sec_mean=%u pending=%d", drop_ms,
+		    directed, n_reconn, n_reconn ? (uint32_t)(conn_sum / n_reconn) : 0u,
+		    n_reconn ? (uint32_t)(sec_sum / n_reconn) : 0u, pending);
 	if (conn_c != NULL && bt_conn_get_info(conn_c, &info) == 0) {
 		shell_print(sh, "BLE interval=%u us latency=%u sec=%d", info.le.interval_us,
 			    info.le.latency, info.security.level);
@@ -587,5 +1003,25 @@ static int cmd_b3(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "b3 interval %u (0.625 ms) burst %u ms", b3_interval, b3_burst_ms);
 	return 0;
 }
+
+/* act drop <ms> [dir]: disconnect ms after the last press, reconnect on one. */
+static int cmd_drop(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		drop_ms = strtoul(argv[1], NULL, 0);
+		directed = argc > 2 && strcmp(argv[2], "dir") == 0;
+		n_reconn = 0u;
+		conn_sum = sec_sum = 0u;
+		if (drop_ms != 0u) {
+			k_work_reschedule(&drop_work, K_MSEC(drop_ms));
+		} else if (mode == LINK_BW && conn_c == NULL && !adv_on) {
+			(void)conn_adv_start();
+		}
+	}
+	shell_print(sh, "drop %u ms %s", drop_ms, directed ? "directed" : "undirected");
+	return 0;
+}
+SHELL_SUBCMD_ADD((act), drop, NULL, "[ms [dir]]: bw: disconnect when idle (0 = never)", cmd_drop,
+		 1, 2);
 SHELL_SUBCMD_ADD((act), b3, NULL, "[interval burst_ms]: B3 advertising burst", cmd_b3, 1, 2);
 #endif

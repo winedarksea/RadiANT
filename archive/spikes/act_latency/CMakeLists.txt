@@ -27,7 +27,7 @@ project(act_latency_spike)
 
 radiant_assert_backend("act_latency")
 
-target_sources(app PRIVATE src/main.c src/stats.c)
+target_sources(app PRIVATE src/main.c src/stats.c src/meter.c)
 target_sources_ifdef(CONFIG_ACT_ROLE_COMPONENT app PRIVATE src/component.c)
 target_sources_ifdef(CONFIG_ACT_ROLE_REMOTE app PRIVATE src/remote.c)
 target_sources_ifdef(CONFIG_ACT_BLE app PRIVATE src/ble.c)

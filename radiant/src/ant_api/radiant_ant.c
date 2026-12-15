@@ -2571,8 +2571,9 @@ static void api_post_search_window(radiant_time_t now)
  * ceiling stops a timing change from silently growing every grant. Check
  * before casting, since uint16_t truncation would hide overflow. Merged
  * requests take MAX of the members' reserves, never SUM. */
-BUILD_ASSERT(API_FOLLOW_ON_TRACK_US <= 4200u,
-	     "tracked follow-on exceeds the reviewed 4.2 ms grant budget");
+BUILD_ASSERT(API_FOLLOW_ON_TRACK_US <= RADIANT_RADIO_FOLLOW_ON_MAX_US,
+	     "tracked follow-on exceeds the reviewed 4.2 ms grant budget, and "
+	     "the backend's window ceiling leaves no room for it");
 BUILD_ASSERT(API_FOLLOW_ON_TRACK_US <= UINT16_MAX,
 	     "tracked follow-on does not fit the HAL field");
 /* A master's slot-opening 0x8A is acknowledged on the slot-reply

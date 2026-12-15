@@ -16,7 +16,7 @@
 #include "act.h"
 
 const char *const act_link_names[LINK_COUNT] = {
-	"ack", "burst2", "burst3", "cold", "b1", "b3", "ri",
+	"ack", "burst2", "burst3", "cold", "b1", "b3", "ri", "bw",
 };
 
 uint16_t act_dev_num = ACT_DEV_NUM;

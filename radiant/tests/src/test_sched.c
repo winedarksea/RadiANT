@@ -3618,7 +3618,7 @@ ZTEST(radiant_sched, test_malformed_requests_are_rejected_at_the_door)
 #define SHAPE_WINDOW_US   TEST_WINDOW_US
 #define SHAPE_SKIP        3u   /* the first periods are start-up, not shape */
 #define SHAPE_LEAD_MPSL   24418u /* PLACE_LEAD 24000 + HEAD_MARGIN 250 + ARM 168 */
-#define SHAPE_MAXWIN_MPSL 94200u /* MAX_WINDOW_US: 100 ms less grant overhead */
+#define SHAPE_MAXWIN_MPSL 93000u /* MAX_WINDOW_US: 100 ms less grant overhead */
 
 BUILD_ASSERT(SHAPE_BINS * 8u >= SHAPE_PERIOD_US / SHAPE_BIN_US);
 

@@ -495,6 +495,9 @@ void comp_execute_dir(uint32_t ctr, uint8_t via, int dir)
 		standby_apply();
 		k_work_reschedule(&standby_work, K_NO_WAIT);
 	}
+#if defined(CONFIG_ACT_BLE)
+	ble_comp_input();
+#endif
 }
 
 void comp_execute(uint32_t ctr, uint8_t via)
@@ -936,7 +939,7 @@ static int cmd_link(const struct shell *sh, size_t argc, char **argv)
 		}
 #if defined(CONFIG_ACT_BLE)
 		ble_comp_stop();
-		if (l == LINK_B1 || l == LINK_B3) {
+		if (l == LINK_B1 || l == LINK_B3 || l == LINK_BW) {
 			int rc = ble_comp_start((enum act_link)l);
 
 			if (rc != 0) {
@@ -945,7 +948,7 @@ static int cmd_link(const struct shell *sh, size_t argc, char **argv)
 			}
 		}
 #else
-		if (l == LINK_B1 || l == LINK_B3) {
+		if (l == LINK_B1 || l == LINK_B3 || l == LINK_BW) {
 			shell_error(sh, "built without BLE");
 			return -ENOTSUP;
 		}
@@ -1064,3 +1067,19 @@ static int cmd_freq(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 SHELL_SUBCMD_ADD((act), freq, NULL, "[rf]: RF channel of the master (reopens)", cmd_freq, 1, 1);
+
+/* The BLE arms measure the link alone: no master beside it. */
+static int cmd_master(const struct shell *sh, size_t argc, char **argv)
+{
+	int rc = 0;
+
+	if (argc > 1) {
+		(void)close_channel();
+		if (strcmp(argv[1], "on") == 0) {
+			rc = open_channel();
+		}
+	}
+	shell_print(sh, "master %s rc %d", argc > 1 ? argv[1] : "?", rc);
+	return rc;
+}
+SHELL_SUBCMD_ADD((act), master, NULL, "on|off: the RadiANT master", cmd_master, 2, 0);

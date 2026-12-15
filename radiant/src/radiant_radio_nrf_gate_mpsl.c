@@ -143,10 +143,11 @@ BUILD_ASSERT(CONFIG_MPSL_TIMESLOT_SESSION_COUNT >= 2,
  * t_close - t_open, so everything added after that must fit under MPSL's ceiling
  * (MPSL_TIMESLOT_LENGTH_MAX_US), or every arm is refused as too long: the head and
  * tail margins, FRAME_TAIL_US (longest frame past t_close; 300 covers coded PHY) and
- * FOLLOW_ON_MAX_US (ack-data reserve).
+ * RADIANT_RADIO_FOLLOW_ON_MAX_US (the largest reserve the core asks for). This was a
+ * local 3000 until 2026-12-15, when a search window began to carry 4150: every
+ * full-length chunk was then refused, and the search listened 3 % of the time.
  */
 #define FRAME_TAIL_US    300u
-#define FOLLOW_ON_MAX_US 3000u
 
 /*
  * GRANT_OVERHEAD_US includes END_MARGIN_EXTEND_US (defined below) although the
@@ -155,7 +156,7 @@ BUILD_ASSERT(CONFIG_MPSL_TIMESLOT_SESSION_COUNT >= 2,
  */
 #define GRANT_OVERHEAD_US                                                     \
 	(HEAD_MARGIN_US + TAIL_MARGIN_US + END_MARGIN_EXTEND_US +             \
-	 FRAME_TAIL_US + FOLLOW_ON_MAX_US)
+	 FRAME_TAIL_US + RADIANT_RADIO_FOLLOW_ON_MAX_US)
 
 #define MAX_WINDOW_US (MPSL_TIMESLOT_LENGTH_MAX_US - GRANT_OVERHEAD_US)
 
@@ -168,7 +169,7 @@ BUILD_ASSERT(CONFIG_MPSL_TIMESLOT_SESSION_COUNT >= 2,
 
 /*
  * What an elastic request asks for up front, not what it wants (ADR 0013). The
- * sweep grows the grant with SIGNAL_ACTION_EXTEND. Requesting the whole ~96 ms
+ * sweep grows the grant with SIGNAL_ACTION_EXTEND. Requesting the whole ~93 ms
  * chunk up front fails: MPSL refuses it and then blocks every later NORMAL
  * request. 10 ms is well below MPSL's maximum, yet the chain is only a few steps.
  */
