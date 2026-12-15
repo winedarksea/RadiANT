@@ -390,3 +390,48 @@ sw0 `sense-edge-mask` and the DC/DC main stage.
 
 Every battery row also carries the board's sense overlay. `sample.yaml` in each
 app lists the plain battery builds for twister.
+
+## 10. Leaving a slot empty when nothing changed
+
+This is guidance for sensor makers, not a protocol rule. Neither app does it.
+
+> A broadcast-only sensor may occasionally leave a slot empty when its page
+> would repeat unchanged data. Receivers treat this as packet loss. Never leave
+> two consecutive slots empty, or more than one in three. Prefer closing the
+> channel and sleeping when the data stays unchanged.
+
+The receiver is not told, so every empty slot uses up some of its tolerance for
+real packet loss. A RadiANT receiver goes back to searching after 8 misses in a
+row (`RADIANT_CHANNEL_RX_FAIL_TO_SEARCH`). Other receivers' limits have not been
+measured. For a 4 Hz sensor:
+
+- **Skip only true repeats.** The page is identical to the last one sent, and
+  has already been repeated for about 3 s. A receiver detects a stopped wheel or
+  crank from repeated frames, so it needs those first.
+- **Send, send, skip; never every other slot.** A display may listen to only
+  every 2nd or 4th slot. With alternate slots empty, it could land on the empty
+  ones every time.
+- **Send in the next slot when anything changes.**
+- **Never skip a page the profile requires** (common pages 80, 81 and 82, for
+  example), or a slot while a command or pairing is in progress. A two-way
+  sensor listens only after it transmits, so an empty slot cannot receive.
+- **Never skip on an authenticated channel.** With `X_AUTH`, one missing frame
+  costs the verification of its own window and of the one before it
+  ([radiant-security.md](radiant-security.md) section 3.2).
+
+| Pattern while nothing changes | Current (estimate) | Time between channel drops at 8 % loss (estimate) |
+|---|---|---|
+| Every slot | ~40 µA | effectively never |
+| Skip 1 in 3 | ~32 µA | more than a day |
+| Skip every other slot (do not use) | ~27 µA | ~3.6 h |
+
+The currents scale the per-slot part of the section 5 reference point. The drop
+times assume independent losses. Neither has been measured.
+
+The saving is small and applies only while the data is frozen, which is when
+sleep (sections 2 and 3) saves far more. Empty slots also count as loss in any
+link-quality figure. The RadiANT core cannot leave a slot empty on request: a
+master with no new page sends its last one again.
+
+A sensor that needs less than one message every 2 s is a different case. See
+sparse mode in [radiant-telemetry.md](radiant-telemetry.md) section 8.

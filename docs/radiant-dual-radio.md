@@ -261,3 +261,217 @@ remote on whichever link the Phase 0B transport experiment selects. A
 dual device must hold its declared class with the other radio busy.
 The 1 s connection-interval floor that dual products apply
 (`RADIANT_BLE_CONN_MIN_INTERVAL_UNITS`) does not apply to a class A or B link.
+A class A or B link may also use Bluetooth 6.2 Shorter Connection Intervals
+when both ends support them. The declared class must hold without them
+([radiant-shifting.md](radiant-shifting.md) section 8).
+
+### 5.4 Mixing controllers and components
+
+**The goal** (owner ruling 2026-12-15): a rider can pair any maker's
+controller with any maker's component, and get a fast response and a long
+battery life, without having to know how the two are linked.
+
+**The rule: a component accepts every link its radios allow, and requires
+none.** A controller picks the one that suits its battery.
+
+**BLE controllers are expected to be the common case**, because nearly every
+microcontroller has BLE. So `ri` support has to stay cheap: it may not slow a
+component's BLE response, shorten its battery life when no RadiANT remote is
+paired, or add a mode or a setting. If one of the rules below ever costs a
+component more than that, the rule gives way, not the BLE link.
+
+| Controller's link | How it works | Suits |
+|---|---|---|
+| RadiANT, receiver-initiated (`ri`) | Closed between presses. On a press it opens, hears one beacon and answers in that beacon's reply slot | A coin-cell remote |
+| RadiANT, channel kept open | Tracks the component's beacons and sends in a reply slot | A head unit, or a controller that also shows state |
+| BLE connection | A bonded link and the Control Point | A BLE remote, or a phone |
+
+**The BLE remote** writes the same Control Point as a phone, on a connection
+it keeps while the bike is in use. With peripheral latency it sleeps through
+most connection events and can still send at the next one after a press. Only
+the Bluetooth *peripheral* can do that, so the remote is the peripheral and
+the component the central, the reverse of a phone link. That is how the bench
+ran it (P95 16-17 ms,
+[record](evidence/bench/2026-12-14-act-0b-transport.md)), except that there
+the remote sent a notification and not a Control Point write. Phase 1 fixes
+the roles and how the two find each other, because two makers must agree on
+them. A simple example of this remote is part of the plan (Phase 4).
+
+**A component that speaks RadiANT:**
+
+- **must** accept a command in the reply slot of any beacon it sends, from a
+  paired controller it has not heard since the last command. That is all `ri`
+  asks. On the air the frame is the same as one from a controller that
+  tracks the channel, so there is one receive path and no `ri` mode;
+- **must not** need `ri`, or any exchange before each press. A controller
+  that keeps the channel open, or uses BLE where the component has it, gets
+  the same functions, results and role;
+- takes a rider input in **one 8-byte frame**, because a reply slot holds
+  one. Longer commands, such as parameters, may use more frames, from a
+  controller that keeps the channel open;
+- declares its latency class for an `ri` press while awake, and its standby
+  beacon interval, which sets how long a first press waits;
+- beacons at its fast rate only while a RadiANT remote is paired and the
+  component is awake. With only BLE controllers paired it beacons no faster
+  than its telemetry needs, so nobody pays for a link they do not use.
+
+**A controller:**
+
+- sends each press on **one** link. Press counters belong to a controller
+  slot, so a relative command sent on both radios would act twice;
+- that has both radios needs no choice from the rider: it pairs on the
+  standard default link (section 5.5), and uses the link it paired on.
+
+**What the rider sees.** Both radios in both parts is the recommended build,
+and such a part works with everything. A part with one radio says which on
+the product. The only pair that cannot work is a RadiANT-only part with a
+BLE-only part. `ri` is never a compatibility mark or a setting: every
+RadiANT component accepts it, so there is nothing to check.
+
+### 5.5 Pairing a controller with a component
+
+One procedure for every kind, so a rider learns it once and two makers' parts
+always meet. An app is never needed for it, and section 5.6 gives a second
+route that uses one. Message bytes, the RadiANT
+pairing channel and the final times are fixed in Phase 1. The times here are
+the proposed values.
+
+**What the rider does:**
+
+1. **Hold the component's button for 3 s**, until it shows *pairing open*.
+   The window lasts 60 s.
+2. **Use the remote's pairing action.** Both show *joined*.
+3. For another remote, do both steps again.
+
+| At the component | Effect |
+|---|---|
+| Hold 3 s | Opens the window for a **remote** |
+| Short press while that window is open | Changes it to a window for an **app**, a head unit or a coordinator. Another short press closes it |
+| Short press while *joined* still shows (10 s) | **Undoes** that pairing: the wrong remote joined |
+| Hold 10 s | Removes **every** controller. It shows its own signal first, and letting go before 10 s cancels |
+
+A component with no button, or one that is hard to reach, offers another
+deliberate physical action and says so in its manual. Being switched on or
+getting a new battery is never that action: it would open a window to
+whoever is near at every battery change.
+
+**Every remote has a pairing action, and the maker chooses it** (owner ruling
+2026-12-15). The manual says what it is. A remote may already drive another
+component, so pairing it with a derailleur should not drop the post:
+
+- **Best: a pairing button, or two buttons held together.** It sends no
+  input. With two buttons, the remote holds back a press that starts while
+  the other button is down.
+- **Workable on a remote with one button: a long hold of about 15 s**, well
+  past any hold a rider uses. The press at its start still acts on whatever
+  the remote drives, and the manual says so. The remote sends *released*
+  after 3 s at the latest, so a hold that repeats shifts does not run on.
+
+The remote then stays ready for 30 s, and stops.
+
+**What the rider sees.** Every component, and every remote with a light,
+shows these states apart. With one light of one colour they **should** be:
+
+| State | Light |
+|---|---|
+| Pairing open, remote | Slow blink, 1 a second |
+| Pairing open, app | Double blink, once a second |
+| Joined | On for 3 s |
+| Joined, but no control has a job yet | On for 3 s, then three blinks |
+| Failed | Fast blink for 3 s |
+| Table full | Four blinks, twice |
+
+A remote with no light relies on the component's.
+
+**How the parts find each other:**
+
+| | BLE | RadiANT |
+|---|---|---|
+| Who calls | The remote advertises: connectable, *LE Limited Discoverable*, with service data under one RadiANT UUID | The component sends a pairing beacon on **one standard pairing channel** (frequency, network key, device type, period), only while its window is open |
+| Who answers | The component scans while its window is open, connects, and starts the pairing. It is the Bluetooth central and the GATT **server** | The remote listens there during its pairing action, and the X25519 exchange follows |
+| What the call carries | *Ready to pair*, and *also has RadiANT* | *Window open*, for a remote or an app, and *also has BLE* |
+| After the pairing | The remote reads the component's service and keeps its handles | The component hands over its operating channel: device number, type, period and frequency |
+
+- Pairing beacons are sparse and their timing is random, so several open
+  windows in one room do not block each other.
+- **An app window** is an ordinary phone connection: the component
+  advertises, and the phone connects and pairs.
+- **The role comes from the window, never from what the call says**, because
+  anyone can send a call.
+- **The remote shows *joined* only when the component has given it a slot**
+  and answered its `Request Control`. A link alone proves nothing: a
+  stranger's device could have connected.
+
+**One link when both parts have both radios.** Each side sees from the call
+that the other has both, and both use the **standard default link**. It is
+one answer for every maker, or each part could wait on a different radio. It
+is **not chosen yet** (owner ruling 2026-12-15): the bench decides, by
+battery life, speed and ease of setup, and Phase 1 freezes the result. If
+the results are split, **the remote's battery life decides**. A part with
+one radio pairs on that one.
+
+**Which remote joins.** One per window, and then the window closes. The
+component collects calls for 1 s. If it finds two remotes, it shows *failed*
+and takes neither, and the rider tries again. It does not pick the stronger
+signal: antennas differ between makers and a hand changes the level, so the
+stronger one is often the wrong one. Both sides **should** lower their
+transmit power while pairing, so that only parts within a few metres meet.
+
+**Keeping and losing a pairing:**
+
+- **Reconnecting is not pairing.** A bonded remote advertises without *ready
+  to pair*, and the component connects only to remotes it knows.
+- **A full table refuses**, on both sides. Neither part drops a pairing to
+  make room.
+- **Pairing the same remote again replaces its slot.** The remote sends a
+  fixed identity with its control description, so it never holds two.
+- **One side lost its key** (a reset, or a replaced part): the remote shows
+  *failed*, and the rider pairs again. The component removes the old key only
+  when that remote pairs inside an open window. It never does so because a
+  connection reported a missing key, which anyone could fake to unpair a
+  rider.
+- **A lost or stolen remote** is removed in an app, or with everything else
+  by the 10 s hold.
+
+### 5.6 A second route: adding a remote with an app
+
+A maker **may** offer this beside the steps of section 5.5, or instead of
+them (owner ruling 2026-12-15). It suits a component whose button is hard to
+reach or that has none, and it is safer than the button steps, because the
+two parts get their keys over links that are already secure.
+
+**What the rider does:** opens an app that may already configure the
+component, picks the remote (from a list, or by scanning the code printed on
+it), and confirms.
+
+**What happens:**
+
+1. The app holds a *configuration app* slot on the component. It got that in
+   an app window, or by scanning a code supplied with the component, which
+   stands for having the component in hand.
+2. The app connects to the remote over BLE. The remote's pairing action, or
+   its printed code, allows that.
+3. The app gives each part what it needs to know the other:
+   - **BLE**: the other's address and its LE Secure Connections out-of-band
+     data. The two then bond with each other by that data.
+   - **RadiANT**: one new random slot key for both, and the component's
+     operating channel for the remote.
+4. The app adds the slot with the ordinary *Controllers* command and the
+   *rider remote* role. **The component opens no window**, and nothing is
+   pressed on it.
+
+After that the slot is like any other: the same role, limits, removal and
+*Controllers full*.
+
+**Limits.**
+
+- Both parts must support the route, and the remote needs BLE to be reached
+  by an app. A RadiANT-only remote uses section 5.5.
+- A component's pairing policy declares which routes it has. **Offering both
+  is the recommended build.** A component with the app route only cannot pair
+  a remote that knows only the button steps, so its maker says so on the
+  product.
+- A printed code is a key. It goes where a passer-by cannot read it: inside
+  the battery door, or on a card in the box.
+- The app's commands to the remote, and the format of the codes, are fixed
+  in Phase 1.

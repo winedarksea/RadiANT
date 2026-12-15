@@ -467,17 +467,17 @@ and `SHIFT(n)`.
 
 Pairing is the actuator's **physical-action window** (actuator section
 10): a press on the gear changer opens it, and the X25519 exchange inside
-it gives the lever its slot key. What follows is the part a rider sees.
-The button grammar is fixed in Phase 1 with the other kinds.
+it gives the lever its slot key. The steps, the signals and how the parts
+find each other are the same for every kind: guideline
+[section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
+What follows is what shifting adds.
 
 **Pairing a lever, with buttons only:**
 
-1. Hold the gear changer's button until it shows *pairing open*. The window
-   is the bounded one the pairing layer already has (60 s by default).
-2. Hold any control on the lever until the gear changer shows *joined*.
-   That press only joins: it shifts nothing. Repeat for each lever, in any
-   order.
-3. Press the gear changer's button to close the window, or let it time out.
+1. Hold the gear changer's button until it shows *pairing open* (3 s).
+2. Use the lever's pairing action until the gear changer shows *joined*. It
+   only joins: it shifts nothing, here or on anything else the lever drives.
+3. Do both again for each further lever, in any order. A window takes one.
 
 The lever gets a *rider remote* slot and the default map applies. Nothing
 else is needed to ride when the defaults give each control an assignment
@@ -485,6 +485,8 @@ else is needed to ride when the defaults give each control an assignment
 
 **Grouping two gear changers** (a front and a rear derailleur): open the
 window on one, then hold the button of the other until it shows *joined*.
+A gear changer whose button is held looks for another's open window for 2 s
+first, and opens its own only if it finds none.
 The one whose window was open becomes the member, and the other its
 primary, if it has that function. If neither has it, the two are grouped
 for trim only (section 3.7), and each needs its own lever pairing.
@@ -785,6 +787,36 @@ Phase 0B of the actuator plan chooses for the dropper.
   least confusing for riders. A maker may ship one radio only. It must
   then say which on the product and declare it, because a rider cannot
   otherwise tell why two parts will not pair. No single link is mandatory.
+  A gear changer that speaks RadiANT always accepts a lever that sleeps
+  between presses (`ri`) and never requires one (guideline
+  [section 5.4](radiant-dual-radio.md#54-mixing-controllers-and-components)).
+- **Shorter BLE connection intervals, when both ends have them** (owner,
+  2026-12-15). Bluetooth 6.2 allows intervals below 7.5 ms. A lever and a
+  gear changer linked by BLE **should** use them when both support them and
+  the gear changer's radio has the time. It is an optional speed-up:
+  - The link starts at 7.5 ms or longer, as Bluetooth requires, and asks
+    for the shorter interval afterwards. If the other end lacks the feature
+    or refuses, the link stays as it was and shifting works the same.
+  - The latency class is declared **without** it, so a rider's mix of parts
+    never falls below what was declared.
+  - The lever sleeps through events with peripheral latency and may still
+    send at the next event after a press, so a press needs no change of
+    interval. The gear changer has to listen at every event, which costs it
+    power while awake.
+  - A coin-cell lever **should** disconnect when the bike is idle. Bluetooth
+    lets a peripheral skip at most 499 events in a row, so at 750 us it
+    must wake at least every 375 ms, against up to 3.75 s at 7.5 ms. The
+    estimate (about 5 uC a wake, not measured) is 13 uA while connected:
+    small over riding hours, but it would dominate the cell's life if the
+    link were held day and night. The first press after a disconnect is
+    slower, because the link has to be made again.
+  - A gear changer that also runs RadiANT picks an interval that leaves room
+    for its RadiANT slots, or stays at 7.5 ms.
+  - The gain is a few milliseconds, mostly in the slowest presses. In one
+    vendor's test the longest one-way write fell from 8.5 ms at a 7.5 ms
+    interval to 3.0 ms at 750 us
+    (<https://www.ezurio.com/documentation/designing-for-low-latency-wireless-with-bluetooth-6-2-shorter-connection-intervals>).
+    Not measured here, and no power figure was found.
 - **What the bench records** (no gate; owner ruling 2026-12-14). With the
   latency definition of the guideline, from the physical input to the
   actuator interface: an awake direct tap; a rear tap with a chord entry

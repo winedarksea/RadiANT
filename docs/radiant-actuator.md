@@ -105,6 +105,13 @@ speaks:
    pairing, per-slot removal (section 8).
 8. **Declared latency class**, per radio.
 9. **Declared communication-loss behaviour** (section 9).
+10. **Any link, none required** (owner ruling 2026-12-15). On RadiANT it
+    accepts a command from a paired remote that sleeps between presses and
+    answers one beacon (`ri`), as well as from one that keeps the channel
+    open. It never requires `ri`, and BLE controllers get the same functions
+    where it speaks BLE. Guideline
+    [section 5.4](radiant-dual-radio.md#54-mixing-controllers-and-components)
+    has the rules.
 
 ## 4. Optional groups
 
@@ -452,6 +459,32 @@ at offset 0. The domain byte goes into the `RADIANT_SEC_DOM_*` list in
 tag 8 bytes) does not fit one 8-byte page. It goes in a 2-3 packet burst, a
 long 1M frame or an LR frame (36-byte payload). Phase 0B measures which.
 
+**Rider inputs have a one-frame form with a 32-bit tag** (owner ruling
+2026-12-15). A remote that answers one beacon (`ri`, guideline section 5.4)
+has one 8-byte frame, and the trailer above does not fit it. Proposed bytes,
+frozen in Phase 1:
+
+| Byte | Field |
+|---|---|
+| 0 | Page number: rider input |
+| 1 | Bits 0-3 control id, bits 4-5 action (pressed, held, released), bits 6-7 the low bits of the press id |
+| 2-3 | Bits 0-11 the low bits of the procedure counter, bits 12-15 age in coarse steps |
+| 4-7 | Tag, 32 bits |
+
+- **What is not sent.** The suggested function comes from the control
+  description the remote gave when it paired. The slot is found by trying
+  the key of each paired RadiANT remote, at most 8.
+- **The tag covers the full values**: the whole counter, the slot and the
+  session id, as in `B0` above. The component works out the full counter from
+  its low bits and the last one it accepted. A remote that has sent 4096
+  inputs unheard must start again with `Request Control`.
+- **How strong it is.** At 200 frames a second, a forged input gets through
+  after about 124 days of nonstop sending on average with one remote paired,
+  or 16 days with eight. It is one button press, and the next one takes as
+  long again. The owner accepts that.
+- **Every other command keeps the 64-bit tag**: configuration, service and
+  controller changes.
+
 **Responses.** Page 33, when sent to one controller, carries a tag in the
 component-to-controller direction. A controller believes only a tagged
 response to its own procedure, so a forged "completed" cannot mislead it. The
@@ -488,13 +521,16 @@ because the session key changed.
   own: it only checks that the bond is an SC bond, so a Just Works SC bond
   passes it (`subsys/bluetooth/host/gatt.c`, the `BT_GATT_PERM_LESC_MASK`
   check).
+- **The steps, signals and messages** of a pairing are the same for every
+  kind: guideline
+  [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
 - **Pairing window.** New bonds only inside the physical-action window of
   `radiant_ble_pairing`, unless the component's policy is open pairing.
 - **Bond to slot.** When a pairing completes bonded, the component creates a
   controller slot keyed by the peer's identity address (with the IRK, so a
   phone's rotating address maps to the same slot). Its role is
-  - the role the window was opened for (a long press opens a rider-remote
-    window, for example; Phase 1 fixes the button grammar), or
+  - the role the window was opened for (a remote window or an app window,
+    guideline section 5.5), or
   - the declared default role under open pairing.
 
   **Possession is the authority** (owner ruling 2026-12-14, with the

@@ -1416,7 +1416,6 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
 ## General Items
 - Frequency hopping needs more implementation but is currently not done because the need for it isn't clear
 - Large object transport also needs more implementation work, but also is holding on clearer use cases
-- ANT+ transmits every period whether or not anything changed. A BLE strap can notify only when there's a new value (peripheral Latency). Potentially worth exploring a variation on sleep power save when no data is change (or reduce frequency). Likely more of a manufacturer guideline than a RF spec (since it's mostly expected for non-acked stateless sensor broadcasts).
 - Update all versions (CI, Nordic SDK, etc) to latest versions, although probably not USB_NEXT yet
 - Aerodynamics profile, racquet (reuse old device type number), disc brakes, and weight lifting devices (beyond what fitness device covers there) new profiles in both RadiANT and BLE
 - tire pressure (tire pressure can parallel the example of the BLE Tire Pressure Monitoring System Service)
@@ -1431,6 +1430,20 @@ is closed between presses, hears its gear changer's beacon once per press and an
 that beacon's reply slot. Some faster or cheaper options were left out on purpose. Revisit
 them on these dates; the reasons are not recorded here.
 
+- [ ] **Before the Phase 1 byte freeze: bench BLE against `ri`, to choose the default link** for
+  two parts that both have both radios (owner, 2026-12-15; docs/radiant-dual-radio.md section
+  5.5). Better means lower battery use, a faster connection and easy setup. If the results are
+  split, the remote's battery life decides. Same two boards,
+  same presses, each link with the other radio quiet and then busy:
+  - remote: radio time (or current) per hour idle and per press;
+  - component: radio time awake and in standby;
+  - awake press P50/P95/P99 and missed presses;
+  - first press after idle, the BLE reconnect included (never measured);
+  - two pairs side by side;
+  - once pairing is built: time and success of a pairing.
+  Run BLE at 7.5 ms, and once with Shorter Connection Intervals (Bluetooth 6.2,
+  `CONFIG_BT_SHORTER_CONNECTION_INTERVALS`, docs/radiant-shifting.md section 8). The remote
+  writes the Control Point: Phase 0B had it notify.
 - [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon
   at a low rate for a short while after a shift, so the next shift in a burst skips the
   search (about half a beacon period less per press) and the lever can send on any change
