@@ -834,11 +834,13 @@ ZTEST(radiant_profile_lev_tx, test_request_preempts_due_common)
 	zassert_equal(sent[23], RADIANT_PROFILE_COMMON_PAGE_80);
 }
 
-ZTEST(radiant_profile_lev_tx, test_rx_page_16_sets_wheel)
+/* Page 16 is unauthenticated, so receiving it leaves page 5 alone: the
+ * application accepts the circumference with set_page5() or does not. */
+ZTEST(radiant_profile_lev_tx, test_rx_page_16_leaves_page5_alone)
 {
 	uint8_t body[8];
 	struct radiant_profile_lev_display d;
-	struct radiant_profile_lev_page5 p5 = {.wheel_mm = 1500u};
+	struct radiant_profile_lev_page5 p5 = {.wheel_mm = 1500u}, got;
 	uint8_t unset[8];
 	const struct radiant_profile_lev_display not_set = {
 		.wheel_mm = RADIANT_PROFILE_LEV_WHEEL_NOT_SET,
@@ -853,25 +855,45 @@ ZTEST(radiant_profile_lev_tx, test_rx_page_16_sets_wheel)
 		      (int)RADIANT_PROFILE_LEV_RX_DISPLAY);
 	zassert_equal(d.wheel_mm, 2096u);
 	zassert_equal(d.command, 0x0119u);
-	zassert_equal(lev.page5.wheel_mm, 2096u);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 
-	/* The next page 5 carries the display's circumference. */
+	/* The next page 5 still carries the LEV's own circumference. */
 	zassert_ok(radiant_profile_lev_request(&lev, 0x05u, 1u));
 	zassert_equal(radiant_profile_lev_next(&lev, body), RADIANT_PROFILE_SLOT_DATA);
-	zassert_mem_equal(body, ((const uint8_t[]){0x05u, 0xFFu, 0x00u, 0x30u, 0xF8u, 0xFFu,
-						    0xFFu, 0xFFu}),
-			  8);
+	zassert_ok(radiant_profile_lev_decode_page5(body, &got));
+	zassert_equal(got.wheel_mm, 1500u);
 
-	/* "Not set" leaves page 5 alone but still hands the command over. */
+	/* The same through apply_display(), which rx() calls. */
+	memset(&d, 0, sizeof(d));
+	zassert_ok(radiant_profile_lev_apply_display(&lev, vec_page16, &d));
+	zassert_equal(d.wheel_mm, 2096u);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
+
+	/* "Not set" is handed back as it is, with the command, and page 5 is
+	 * still unchanged. */
 	zassert_ok(radiant_profile_lev_encode_display(&not_set, unset));
 	zassert_equal(radiant_profile_lev_rx(&lev, unset, &d), (int)RADIANT_PROFILE_LEV_RX_DISPLAY);
-	zassert_equal(lev.page5.wheel_mm, 2096u);
+	zassert_equal(d.wheel_mm, RADIANT_PROFILE_LEV_WHEEL_NOT_SET);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 	zassert_equal(d.command, RADIANT_PROFILE_LEV_CMD_HIGH_BEAM);
 	zassert_equal(d.travel_mode, RADIANT_PROFILE_LEV_TRAVEL_MODE_UNSET);
 
 	/* A NULL out-parameter is fine. */
 	zassert_ok(radiant_profile_lev_apply_display(&lev, vec_page16, NULL));
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 	zassert_equal(radiant_profile_lev_apply_display(&lev, vec_page1, NULL), -EINVAL);
+
+	/* The application accepts the circumference: only set_page5() makes
+	 * page 5 report it. */
+	zassert_ok(radiant_profile_lev_apply_display(&lev, vec_page16, &d));
+	p5.wheel_mm = d.wheel_mm;
+	radiant_profile_lev_set_page5(&lev, &p5);
+	zassert_equal(lev.page5.wheel_mm, 2096u);
+	zassert_ok(radiant_profile_lev_request(&lev, 0x05u, 1u));
+	zassert_equal(radiant_profile_lev_next(&lev, body), RADIANT_PROFILE_SLOT_DATA);
+	zassert_mem_equal(body, ((const uint8_t[]){0x05u, 0xFFu, 0x00u, 0x30u, 0xF8u, 0xFFu,
+						    0xFFu, 0xFFu}),
+			  8);
 }
 
 ZTEST(radiant_profile_lev_tx, test_rx_dispatch)
@@ -1164,10 +1186,13 @@ ZTEST(radiant_profile_lev_disp, test_request_limits)
 }
 
 /* The two ends together: the display's request reaches the LEV, which
- * answers on the next period; the display's page 16 sets the wheel. */
-ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
+ * answers on the next period; the display's page 16 reaches the application
+ * but changes nothing until the application calls set_page5(). */
+ZTEST(radiant_profile_lev_disp, test_display_page16_waits_for_application)
 {
 	uint8_t from_lev[8], from_disp[8];
+	struct radiant_profile_lev_display got16;
+	struct radiant_profile_lev_page5 p5 = {.wheel_mm = 1500u};
 	struct radiant_profile_lev_display p16 = {
 		.wheel_mm = 1990u,
 		.travel_mode = RADIANT_PROFILE_LEV_TRAVEL_MODE_UNSET,
@@ -1178,6 +1203,7 @@ ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
 	disp_setup();
 	lev_setup(false, true);
 	radiant_profile_lev_set_page4(&lev, &p4);
+	radiant_profile_lev_set_page5(&lev, &p5);
 
 	(void)radiant_profile_lev_next(&lev, from_lev);
 	zassert_equal(radiant_profile_lev_disp_on_rx(&disp, from_disp),
@@ -1191,8 +1217,10 @@ ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
 	(void)radiant_profile_lev_next(&lev, from_lev);
 	zassert_equal(radiant_profile_lev_disp_on_rx(&disp, from_disp),
 		      RADIANT_PROFILE_LEV_DISP_TX_ACKED);
-	zassert_equal(radiant_profile_lev_rx(&lev, from_disp, NULL),
+	zassert_equal(radiant_profile_lev_rx(&lev, from_disp, &got16),
 		      (int)RADIANT_PROFILE_LEV_RX_DISPLAY);
+	zassert_equal(got16.wheel_mm, 1990u);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 	zassert_ok(radiant_profile_lev_disp_tx_done(&disp, true));
 
 	(void)radiant_profile_lev_next(&lev, from_lev);
@@ -1205,6 +1233,14 @@ ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
 	zassert_equal(radiant_profile_lev_next(&lev, from_lev), RADIANT_PROFILE_SLOT_DATA);
 	zassert_equal(from_lev[0], 0x05u);
 	radiant_profile_lev_view_init(&view);
+	zassert_ok(radiant_profile_lev_view_rx(&view, from_lev));
+	zassert_equal(view.page5.wheel_mm, 1500u);
+
+	/* The application accepts the circumference; the next page 5 reports it. */
+	p5.wheel_mm = got16.wheel_mm;
+	radiant_profile_lev_set_page5(&lev, &p5);
+	zassert_ok(radiant_profile_lev_request(&lev, 0x05u, 1u));
+	zassert_equal(radiant_profile_lev_next(&lev, from_lev), RADIANT_PROFILE_SLOT_DATA);
 	zassert_ok(radiant_profile_lev_view_rx(&view, from_lev));
 	zassert_equal(view.page5.wheel_mm, 1990u);
 }

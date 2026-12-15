@@ -19,6 +19,8 @@
  * 16 back, the application drives the vehicle, and the outcome reaches the
  * air through the next set_page1()/set_page3() - which is how the profile
  * reports a refused command too (the unchanged state, maybe an error code).
+ * The wheel circumference in page 16 is no different: it never reaches page
+ * 5 on receipt, and only set_page5() changes what page 5 reports.
  */
 
 #ifndef RADIANT_PROFILE_LEV_H_
@@ -416,17 +418,20 @@ enum radiant_profile_lev_rx_kind {
 
 /*
  * Page 16 from the display. Decodes it into *display (may be NULL) and
- * applies the one field the profile owns: a set wheel circumference (not
- * WHEEL_NOT_SET, not 0) becomes page 5's. Travel mode and the command field
- * are the application's to carry out; it reports the result through
- * set_page1()/set_page3(). -EINVAL for a null lev or body, or a page other
- * than 16.
+ * changes nothing in the LEV: page 5 keeps its wheel circumference, because
+ * any display in range can send page 16. Travel mode, the command field and
+ * the wheel circumference are all the application's to accept or refuse. It
+ * reports the first two through set_page1()/set_page3(). To accept the
+ * circumference it calls set_page5() with it; WHEEL_NOT_SET (0xFFF) means
+ * the display set none and 0 is not a circumference, so neither is one to
+ * apply. -EINVAL for a null lev or body, or a page other than 16.
  */
 int radiant_profile_lev_apply_display(struct radiant_profile_lev *lev, const uint8_t *body,
 				      struct radiant_profile_lev_display *display);
 
 /*
- * Everything the display can send the LEV, in one call: page 16 (as above),
+ * Everything the display can send the LEV, in one call: page 16 (as above,
+ * including that the wheel circumference is the application's to apply),
  * page 70 (as radiant_profile_lev_apply_request()) or a common page 80/81.
  * Returns the enum value, -ENOTSUP for a request this LEV will not answer
  * (section 5.11.2 allows silence) or any other page, -EINVAL for a malformed
