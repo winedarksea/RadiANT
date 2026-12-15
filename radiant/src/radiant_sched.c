@@ -80,6 +80,8 @@ struct sched_slot {
 	bool    continuous;
 	bool    stop_on_first;
 	bool    report_crc_fail;
+	/* Refused EDENIED and kept for another try (arm_failed()). */
+	bool    held;
 	uint8_t rf_index;
 	uint8_t n_filters;
 	uint8_t body_len;
@@ -133,6 +135,11 @@ static struct {
 	/* A request was posted since the last arm, so an armed window not yet open
 	 * is worth rebuilding. Cleared on every arm: one attempt per request. */
 	bool replan;
+	/* Bit c: in this pass the arbiter refused channel c a bounded request. Its
+	 * next one is held when refused too, not given up (arm_failed()). */
+	uint32_t denied_mask;
+	/* When a held request is tried again. Meaningful while a slot is `held`. */
+	radiant_time_t held_at;
 
 	struct radiant_sched_cbs cbs;
 	void                *user;
@@ -1327,13 +1334,35 @@ static enum step arm_failed(uint8_t ch, int rc)
 		 * Another stack holds the air. A denied scan or ED sweep keeps its
 		 * request, as in end_armed(); a bounded request is consumed. A kept
 		 * request ends the pass, or the same arbiter refuses it again.
+		 *
+		 * The exception is a channel refused twice in one pass. Its owner
+		 * answered the first refusal with its next slot, and an arbiter that
+		 * is busy (the MPSL gate with both requests unanswered) refuses any
+		 * instant at all: consuming that slot too walks the channel into the
+		 * future, one slot a step, to the pass's limit. At 120 Hz that was
+		 * 0.6 s of silence. So the second one is held, and tried again every
+		 * RADIANT_SCHED_HELD_RETRY_US until it is armed or expires.
 		 */
 		bool keep = (s.ch[ch].continuous &&
 			     s.ch[ch].kind == (uint8_t)SLOT_RX) ||
 			    s.ch[ch].kind == (uint8_t)SLOT_ED;
 
+		if (!keep && (s.ch[ch].held ||
+			      (s.denied_mask & ((uint32_t)1u << ch)) != 0u)) {
+			s.held_at = radiant_radio_now() + RADIANT_SCHED_HELD_RETRY_US;
+			if (!s.ch[ch].held) {
+				/* Nothing is armed, so no terminal will come to run
+				 * the next pass. Rung once a slot: the retries are
+				 * the woken thread's own. */
+				s.ch[ch].held = true;
+				s.stats.arm_held++;
+				radiant_event_wakeup();
+			}
+			return STEP_DONE;
+		}
 		s.stats.arm_denied++;
 		if (!keep) {
+			s.denied_mask |= (uint32_t)1u << ch;
 			slot_clear(ch);
 		}
 		notify_done(ch, RADIANT_SCHED_DONE_DENIED);
@@ -1624,6 +1653,7 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	s.replan = false;
 	for (i = 0u; i < s.n_members; i++) {
 		s.ch[s.members[i]].in_flight = true;
+		s.ch[s.members[i]].held = false;
 		/* Served: its lost contention is paid back. */
 		s.lost_mask &= ~((uint32_t)1u << s.members[i]);
 	}
@@ -1720,6 +1750,7 @@ static enum step arm_tx_op(uint8_t ch)
 	s.members[0] = ch;
 	s.n_members = 1u;
 	sl->in_flight = true;
+	sl->held = false;
 
 	s.stats.tx_armed++;
 	s.cursor = (uint8_t)(((uint32_t)ch + 1u) % RADIANT_SCHED_MAX_CHANNELS);
@@ -2383,6 +2414,14 @@ static enum step pass_step(radiant_time_t now)
 				RADIANT_DIAG_INC(trk_missed_behind_scan);
 			}
 #endif
+			if (sl->held) {
+				/* The arbiter never took it: refused, not missed. */
+				s.denied_mask |= (uint32_t)1u << i;
+				slot_clear((uint8_t)i);
+				PB_ADD(sweep, t_sweep);
+				notify_done((uint8_t)i, RADIANT_SCHED_DONE_DENIED);
+				return STEP_RETRY;
+			}
 			if (sl->kind == (uint8_t)SLOT_RX && !sl->continuous) {
 				note_lost((uint8_t)i);
 			}
@@ -2439,6 +2478,7 @@ static void pass(void)
 	}
 	s.in_pass = true;
 	s.renow = false;
+	s.denied_mask = 0u;
 	now = radiant_radio_now();
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
 	memset(&pb, 0, sizeof(pb));
@@ -3071,9 +3111,7 @@ radiant_time_t radiant_sched_recheck_at(void)
 		at = t_fwd(s.armed_end,
 			   (radiant_time_t)RADIANT_SCHED_ARMED_STALE_US + 1u);
 	} else {
-#if defined(CONFIG_RADIANT_SCHED_BOOKING)
 		const radiant_time_t now = radiant_radio_now();
-#endif
 
 		for (uint32_t i = 0u; i < RADIANT_SCHED_MAX_CHANNELS; i++) {
 			const struct sched_slot *sl = &s.ch[i];
@@ -3100,6 +3138,11 @@ radiant_time_t radiant_sched_recheck_at(void)
 				continue;
 			}
 #endif
+			if (sl->held) {
+				/* Never in the past: that would mean the slow tick. */
+				at = t_min(at, t_max(s.held_at, now + 1u));
+				continue;
+			}
 			at = 0u;
 			break;
 		}

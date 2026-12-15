@@ -3884,7 +3884,8 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		/*
 		 * The master owes itself the next slot now, not after the 50 ms pump. The
 		 * re-post is bounded: the clock advanced a full period past the dead slot,
-		 * so the next slot is strictly later and cannot complete immediately.
+		 * so the next slot is strictly later. An arbiter may still refuse it at
+		 * once; the scheduler then holds it (RADIANT_SCHED_HELD_RETRY_US).
 		 * The flag routes it through the re-post block below, which checks state.
 		 */
 		api_ch[ch].track_repost = true;
