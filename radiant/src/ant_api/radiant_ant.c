@@ -2456,6 +2456,8 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
  * leaves the retry to the next (rate-limited) pump.
  */
 static bool api_arming;
+static uint16_t api_search_follow_on(void);
+
 static void api_post_search_window(radiant_time_t now)
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
@@ -2527,6 +2529,9 @@ static void api_post_search_window(radiant_time_t now)
 	/* Never STOP_ON_FIRST here: the HAL forbids it with more than one
 	 * filter, and several masters may transmit in one dwell. */
 	req.stop_on_first = false;
+	/* A searching slave that can send may answer the first master frame it
+	 * hears (Phase 3R): hold air for that exchange. */
+	req.follow_on_us = api_search_follow_on();
 
 	if (radiant_sched_request_rx(ch, &req) != RADIANT_RADIO_OK_RC) {
 		radiant_search_arm_failed(&api_search);
@@ -2576,6 +2581,36 @@ BUILD_ASSERT(API_FOLLOW_ON_TRACK_US <= UINT16_MAX,
 BUILD_ASSERT(RADIANT_TRANSFER_OPENER_REPLY_US + API_FRAME_AIRTIME_US <=
 		     API_FOLLOW_ON_TRACK_US,
 	     "the tracked reserve does not cover an opener's acknowledgement");
+
+/*
+ * Follow-on reserve of a sweep chunk. A slave channel that can send may hold a
+ * command while it searches, and sends it in the reply slot of the first master
+ * frame it hears (api_search_acquired(); the receiver-initiated lever, Phase
+ * 3R), so the sweep reserves a tracked window's exchange. Under the MPSL gate
+ * this is what keeps the elastic scan grant far enough ahead of itself for the
+ * reply and its ACK window (g.ext_lead_us there). Decided per channel, not by a
+ * held command: a lever holds its command just after the channel opens, when the
+ * first chunk is already placed, and re-posting that chunk collides with its own
+ * outstanding MPSL request (bench 2026-12-15: BLOCKED, first bites halved, 68 of
+ * 200 presses lost). A scan, a receive-only slave and a secured channel never
+ * send from an acquiring frame, and reserve nothing. Zero cost where the backend
+ * owns the radio.
+ */
+static uint16_t api_search_follow_on(void)
+{
+	for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
+		if (radiant_search_is_searching(&api_search, ch) &&
+		    radiant_search_chan_mode(&api_search, ch) !=
+			    RADIANT_SEARCH_MODE_SCAN &&
+		    !radiant_channel_is_master(ch) &&
+		    radiant_channel_type_get(ch) !=
+			    (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY &&
+		    !radiant_sec_channel_is_secured(ch)) {
+			return (uint16_t)API_FOLLOW_ON_TRACK_US;
+		}
+	}
+	return 0u;
+}
 
 /*
  * The turnaround's own reserve, from its t_close: a slave's acknowledged data

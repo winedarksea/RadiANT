@@ -8820,6 +8820,37 @@ ZTEST(api, test_ri_command_kept_when_grant_ends_before_its_ack)
 }
 
 /*
+ * The scan chunk of a searching slave that can send carries the exchange's
+ * follow-on reserve from its first post, before any command is held: that is
+ * what keeps an elastic MPSL grant far enough ahead for the reply and its ACK
+ * window, and a lever holds its command only after that chunk is placed (bench
+ * 2026-12-15). A receive-only slave never sends and reserves nothing.
+ */
+ZTEST(api, test_ri_search_chunk_reserves_the_exchange)
+{
+	const uint16_t want = (uint16_t)(RADIANT_TRANSFER_SLOT_REPLY_US +
+					 RADIANT_TRANSFER_REPLY_US +
+					 RADIANT_TRANSFER_ACK_GUARD_US + 150u);
+
+	api_long_match();
+	(void)fec_acquire(0u, true);
+	drop_to_search(CH);
+	zassert_equal(want, armed_search_window()->follow_on_us,
+		      "a search that may answer its first frame reserves no air");
+	end_of_test();
+
+	zassert_ok(radiant_ant_channel_unassign(CH));
+	zassert_ok(radiant_ant_channel_assign(CH,
+		(uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY, 0u, 0u));
+	zassert_ok(radiant_ant_channel_id_set(CH, 0u, 0u, 0u));
+	zassert_ok(radiant_ant_channel_open(CH));
+	api_housekeep_passes();
+	zassert_equal(0u, armed_search_window()->follow_on_us,
+		      "a receive-only search reserved air");
+	end_of_test();
+}
+
+/*
  * A carrier whose chunk still serves another searching channel keeps it:
  * the reacquiring frame does not send, and the next tracked frame, a period
  * later and inside the deadline, does.

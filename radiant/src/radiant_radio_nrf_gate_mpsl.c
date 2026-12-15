@@ -175,6 +175,14 @@ BUILD_ASSERT(CONFIG_MPSL_TIMESLOT_SESSION_COUNT >= 2,
 #define ELASTIC_INITIAL_US 10000u
 
 /*
+ * Phase 3R: what an elastic grant's runway (g.ext_lead_us) adds to the follow-on
+ * reserve it keeps ahead. gate_held_until() reports grant_end less TAIL_MARGIN_US,
+ * and the core adds the radio's close hold to the exchange it fits there; the
+ * rest is the compare-to-EXTEND_SUCCEEDED path.
+ */
+#define EXT_LEAD_SLACK_US (TAIL_MARGIN_US + 250u)
+
+/*
  * Hand-back margin: how far before a grant's end the TIMER0 compare fires, so
  * ACTION_END returns while the timeslot is still ours. It covers the signal path
  * only; TAIL_MARGIN_US covers the radio. Conflating them asserted on bring-up.
@@ -276,6 +284,8 @@ struct next_grant {
 	bool           no_extend;
 	/* Margin the length was built with; see g.end_margin_us. */
 	uint32_t       end_margin_us;
+	/* Runway an elastic grant keeps ahead of itself; see g.ext_lead_us. */
+	uint32_t       ext_lead_us;
 	/* Bench probe: request class, for attributing BLOCKED and START. */
 	bool           high_prio;
 };
@@ -401,6 +411,20 @@ static struct {
 	 * Carried in state because the reservation was already sized with it.
 	 */
 	uint32_t end_margin_us;
+	/*
+	 * Phase 3R: runway an elastic grant keeps ahead of itself, the follow-on reserve
+	 * of the window it serves. Without it the chain asks for each step at the grant's
+	 * end, so the held air runs at most EXTEND_STEP_US past now, and an acknowledged
+	 * reply 2.19 ms after a frame (plus its ACK window) never fits in it. With it the
+	 * compare that asks fires ext_lead_us early, so a frame heard anywhere in the
+	 * window leaves its whole exchange inside held air. 0 for every other grant.
+	 * ext_lead_live: the compare sits ext_lead_us early right now. ext_yielded: the
+	 * chain stopped while it did (refused, or no step left to ask), so the compare
+	 * was moved to the grant's real end, where the grant closes as EXTEND_FAILED would.
+	 */
+	uint32_t      ext_lead_us;
+	volatile bool ext_lead_live;
+	volatile bool ext_yielded;
 
 	/* Session the staged operation waits on (valid while `pending`), and session
 	 * whose timeslot is running (valid while `ts_live`). Always 0 with one session. */
@@ -472,6 +496,10 @@ static struct {
 	/* Elastic grants ended at their first compare without asking, because
 	 * the arbiter had refused the last few extensions (ext_skip). */
 	uint32_t ext_skipped;
+	/* Phase 3R: grants that kept a runway ahead (g.ext_lead_us), and how many of
+	 * them stopped growing while it led, so ended at their real end. */
+	uint32_t ext_lead_grants;
+	uint32_t ext_lead_yields;
 	/* Backstop fired before SIGNAL_BLOCKED. Expected zero; non-zero means the
 	 * early-BLOCKED measurement did not generalise. */
 	uint32_t deadline_fired;
@@ -1006,7 +1034,35 @@ static void commit_next_grant(const struct sess *s)
 	g.extendable     = s->ng.extendable;
 	g.no_extend      = s->ng.no_extend;
 	g.end_margin_us  = s->ng.end_margin_us;
+	g.ext_lead_us    = s->ng.ext_lead_us;
+	g.ext_lead_live  = false;
+	g.ext_yielded    = false;
 	grant_high_prio  = s->ng.high_prio;
+}
+
+/* Where the grant really ends, as a TIMER0 compare: end_margin_us before expiry. */
+static uint32_t t0_end_at(void)
+{
+	return (g.granted_len_us > g.end_margin_us)
+		       ? (g.granted_len_us - g.end_margin_us)
+		       : (g.granted_len_us / 2u);
+}
+
+/*
+ * The compare that asks for the next extension: ext_lead_us ahead of the real end
+ * while the chain still grows (see g.ext_lead_us). Only ever moves forward: once a
+ * grant has run without the lead it never takes it, since an earlier compare could
+ * land behind the counter and never fire (an MPSL overstay assert).
+ */
+static uint32_t t0_ext_at(void)
+{
+	const uint32_t end_at = t0_end_at();
+
+	if (g.ext_lead_live && g.granted_len_us < g.want_len_us) {
+		return end_at - g.ext_lead_us;
+	}
+	g.ext_lead_live = false;
+	return end_at;
 }
 
 /* The staged operation will not be served by its request (aborted, forgotten, or
@@ -1238,6 +1294,7 @@ static void bootstrap_anchor(struct sess *s)
 	/* Conservative margin: this slot never places a compare, and both margins
 	 * exceed its length anyway. */
 	s->ng.end_margin_us = END_MARGIN_EXTEND_US;
+	s->ng.ext_lead_us = 0u;
 	s->ng.want_len_us = MPSL_TIMESLOT_LENGTH_MIN_US;
 	s->ng.granted_len_us = MPSL_TIMESLOT_LENGTH_MIN_US;
 	s->ng.grant_end = 0u;
@@ -1607,10 +1664,16 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		 * radio, and at len-250 the board asserted on the first or second timeslot.
 		 * The margin was fixed per class in gate_acquire(), when the request was sized.
 		 */
-		nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0,
-				 (g.granted_len_us > g.end_margin_us)
-					 ? (g.granted_len_us - g.end_margin_us)
-					 : (g.granted_len_us / 2u));
+		/*
+		 * Phase 3R: the runway is taken only if the first compare still lands at least
+		 * EXTEND_STEP_US into the grant; a first bite shrunk by refusals runs without it.
+		 */
+		g.ext_lead_live = g.ext_lead_us != 0u && g.extendable && !g.no_extend &&
+				  t0_end_at() > g.ext_lead_us + EXTEND_STEP_US;
+		if (g.ext_lead_live) {
+			stats.ext_lead_grants++;
+		}
+		nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0, t0_ext_at());
 		/*
 		 * A stale compare ends the grant 14 us after it starts. CC0 still holds the last
 		 * grant's value until the cc_set above, ~31 us in; if the counter passes it in
@@ -1651,6 +1714,20 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 			stats.t0_fix_at = (uint32_t)(radiant_radio_now() - s->anchor);
 		}
 #endif
+		if (g.ext_yielded && !g.release_wanted) {
+			/*
+			 * The real end of a grant whose chain stopped while it led (see
+			 * g.ext_lead_us). The window may still be open: close it as
+			 * EXTEND_FAILED does, a partial rather than a denial.
+			 */
+			g.ext_yielded = false;
+			g.granted = false;
+			timer0_disarm();
+			(void)radiant_radio_abort();
+			end_housekeeping();
+			rv.callback_action = MPSL_TIMESLOT_SIGNAL_ACTION_END;
+			break;
+		}
 		if (g.no_extend && !g.release_wanted && g.extendable &&
 		    g.granted_len_us < g.want_len_us) {
 			/* As EXTEND_FAILED below, without asking. See ext_skip. */
@@ -1697,6 +1774,18 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 				break;
 			}
 		}
+		if (g.ext_lead_live && !g.release_wanted) {
+			/*
+			 * Phase 3R: this compare fired ext_lead_us before the real end, and the
+			 * chain stops here. That air is still ours and may already carry a
+			 * reply armed into it, so keep it: end at the real end instead.
+			 */
+			stats.ext_lead_yields++;
+			g.ext_lead_live = false;
+			g.ext_yielded = true;
+			nrf_timer_cc_set(MPSL_TIMER0, 0, t0_end_at());
+			break;
+		}
 		g.granted = false;
 		timer0_disarm();
 		/* See end_housekeeping(): the terminal is deferred, and only sent if nothing is coming. */
@@ -1719,8 +1808,12 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 #endif
 		g.granted_len_us += g.ext_step_us;
 		g.grant_end += (radiant_time_t)g.ext_step_us;
-		nrf_timer_cc_set(MPSL_TIMER0, 0,
-				 g.granted_len_us - g.end_margin_us);
+		/* ext_lead_us earlier while the chain leads (Phase 3R); the real end
+		 * once the last step is in. Either way the compare moves forward.
+		 * A release already placed the compare that ends the grant: keep it. */
+		if (!g.release_wanted) {
+			nrf_timer_cc_set(MPSL_TIMER0, 0, t0_ext_at());
+		}
 		break;
 
 	case MPSL_TIMESLOT_SIGNAL_EXTEND_FAILED:
@@ -1735,6 +1828,15 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 #if defined(CONFIG_RADIANT_GATE_MPSL_D2)
 			el_lead_state(true);
 #endif
+		}
+		if (g.ext_lead_live && !g.release_wanted) {
+			/* Asked ext_lead_us early (Phase 3R): the air up to the real end
+			 * is still ours, and may carry a reply. See the TIMER0 case. */
+			stats.ext_lead_yields++;
+			g.ext_lead_live = false;
+			g.ext_yielded = true;
+			nrf_timer_cc_set(MPSL_TIMER0, 0, t0_end_at());
+			break;
 		}
 		g.granted = false;
 		timer0_disarm();
@@ -2159,12 +2261,13 @@ static void gate_stats_fn(struct k_work *w)
 		stats.hi_pending, stats.hi_blocked, stats.hi_granted);
 	LOG_INF("D2REL fixed rel %u/%u us after start, hold %u/%u us (last/max) "
 		"late_drop %u | br ok=%u inside=%u restore=%u cap=%u est=%u | "
-		"t0fix rel=%u bs=%u at=%u | ext_skipped=%u",
+		"t0fix rel=%u bs=%u at=%u | ext_skipped=%u lead=%u/%u",
 		stats.rel_fixed_last, stats.rel_fixed_max, stats.hold_last,
 		stats.hold_max, stats.el_late_drop, stats.rel_br_ok,
 		stats.rel_br_inside, stats.rel_br_restore, stats.rel_cap_last,
 		stats.rel_est_last, stats.t0_fix_rel, stats.t0_fix_backstop,
-		stats.t0_fix_at, stats.ext_skipped);
+		stats.t0_fix_at, stats.ext_skipped, stats.ext_lead_grants,
+		stats.ext_lead_yields);
 	LOG_INF("D2START n=%u err last/min/max %d/%d/%d us | "
 		"due saved=%u late=%u orphan=%u tail=%u repl=%u join=%u jdefer=%u",
 		stats.start_err_n, (int)stats.start_err_last,
@@ -2621,6 +2724,14 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 			  prio)) {
 		return GATE_DENIED;
 	}
+	/*
+	 * An elastic window that may be answered (a search holding a command, Phase 3R)
+	 * keeps its follow-on reserve as a runway ahead of the chain (g.ext_lead_us). A
+	 * grant that will never ask to grow has no chain to lead.
+	 */
+	if (extendable && !no_extend && follow_on_us != 0u) {
+		s->ng.ext_lead_us = (uint32_t)follow_on_us + EXT_LEAD_SLACK_US;
+	}
 
 	/*
 	 * Placed later from the work queue, not here: radiant_sched.c arms from the RADIO
@@ -2687,6 +2798,8 @@ static bool build_normal(struct sess *s, radiant_time_t start, radiant_time_t en
 	s->ng.no_extend = no_extend;
 	/* The margin travels with the request: every compare for this grant uses g.end_margin_us. */
 	s->ng.end_margin_us = end_margin_us;
+	/* Set by gate_acquire() after this returns, for the one class that keeps a runway. */
+	s->ng.ext_lead_us = 0u;
 	s->ng.high_prio = (prio == RADIANT_GATE_PRIO_HIGH);
 
 	/* The elastic class asks small and grows (ADR 0013); everything else asks for what it needs. */
@@ -3397,10 +3510,3 @@ void mpsl_assert_handle(const char *const file, const uint32_t line)
 #endif
 }
 #endif
-
-
-
-
-
-
-

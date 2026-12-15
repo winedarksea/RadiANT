@@ -1397,6 +1397,10 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	radiant_time_t           cap_close;
 	uint32_t             flags = 0u;
 	uint16_t             follow_on = 0u;
+	/* Under a scan leader, the bounded members' share of follow_on. The scan's
+	 * own is kept by its elastic grant ahead of now, not past the chunk: it is
+	 * not a reserve, and in_reserve() asks the HAL how far the air runs. */
+	uint16_t             fo_bounded = 0u;
 	uint32_t             k;
 	uint32_t             op = 0u;
 	uint8_t              i;
@@ -1542,6 +1546,9 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 		if (m->follow_on_us > follow_on) {
 			follow_on = m->follow_on_us;
 		}
+		if (!m->continuous && m->follow_on_us > fo_bounded) {
+			fo_bounded = m->follow_on_us;
+		}
 	}
 
 	/* STOP_ON_FIRST saves current on a single-master window, but the HAL forbids
@@ -1597,7 +1604,10 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	s.armed_rf = lead->rf_index;
 	s.armed_stop_on_first = (flags & RADIANT_RX_STOP_ON_FIRST) != 0u;
 	s.armed_continuous = lead->continuous;
-	s.reserve_end = (follow_on != 0u) ? close + (radiant_time_t)follow_on : 0u;
+	if (!lead->continuous) {
+		fo_bounded = follow_on;
+	}
+	s.reserve_end = (fo_bounded != 0u) ? close + (radiant_time_t)fo_bounded : 0u;
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	s.tail_end = 0u;
 	if (!lead->continuous) {
