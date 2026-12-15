@@ -18,7 +18,7 @@ async def main(a):
     rtts, got = [], asyncio.Event()
     def on_n(_, data):
         got.set()
-    async with BleakClient(dev) as c:
+    async with BleakClient(dev, winrt={"use_cached_services": False}) as c:
         await c.start_notify(PH, on_n)
         t_end = time.time() + a.seconds
         i = 0

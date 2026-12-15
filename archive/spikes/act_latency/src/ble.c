@@ -98,6 +98,9 @@ static int bsb_rc;
 
 static void bsb_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(bsb_work, bsb_fn);
+static bool bsb_busy, bsb_cur, bsb_asked;
+static void apply_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(apply_work, apply_fn);
 static void fast_fn(struct k_work *w);
 static K_WORK_DEFINE(fast_work, fast_fn);
 
@@ -134,23 +137,59 @@ static int bsb_set(bool slow)
 	return rc;
 }
 
+/* One procedure at a time: the controller refuses a second one, and a lever
+ * asleep behind its latency answers the first only when it next listens. So
+ * the wish is kept, and compared again when each procedure ends. */
+static void apply_fn(struct k_work *w)
+{
+	bool want = atomic_get(&bsb_slow) != 0;
+
+	ARG_UNUSED(w);
+	if (mode != LINK_BW || bsb == BSB_OFF || remote_conn == NULL || bsb_busy ||
+	    bsb_cur == want) {
+		return;
+	}
+	if (bsb_set(want) == 0) {
+		bsb_busy = true;
+		bsb_asked = want;
+	} else {
+		k_work_reschedule(&apply_work, K_MSEC(100));
+	}
+}
+
+static void bsb_ended(bool ok)
+{
+	if (bsb_busy) {
+		bsb_busy = false;
+		if (ok) {
+			bsb_cur = bsb_asked;
+		}
+		k_work_reschedule(&apply_work, ok ? K_NO_WAIT : K_MSEC(100));
+	}
+}
+
 static void bsb_fn(struct k_work *w)
 {
 	ARG_UNUSED(w);
-	if (mode == LINK_BW && bsb != BSB_OFF && !atomic_get(&bsb_slow) && bsb_set(true) == 0) {
+	if (mode == LINK_BW && bsb != BSB_OFF) {
 		atomic_set(&bsb_slow, 1);
+		k_work_reschedule(&apply_work, K_NO_WAIT);
 	}
 }
 
 static void fast_fn(struct k_work *w)
 {
 	ARG_UNUSED(w);
-	if (atomic_cas(&bsb_slow, 1, 0)) {
-		(void)bsb_set(false);
-	}
 	if (bsb != BSB_OFF) {
+		atomic_set(&bsb_slow, 0);
+		k_work_reschedule(&apply_work, K_NO_WAIT);
 		k_work_reschedule(&bsb_work, K_MSEC(bsb_idle_ms));
 	}
+}
+
+bool ble_comp_slow(void)
+{
+	return mode == LINK_BW && (bsb_cur || remote_conn == NULL);
 }
 
 void ble_comp_input(void)
@@ -335,6 +374,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 			remote_conn = bt_conn_ref(conn);   /* from auto_start() */
 		}
 		atomic_set(&bsb_slow, 0);
+		bsb_busy = bsb_cur = false;
 		cur_factor = 1u;
 		rate_us = 0u;
 		atomic_inc(&n_conn);
@@ -394,8 +434,22 @@ static void recycled(void)
 
 static void subrate_changed(struct bt_conn *conn, const struct bt_conn_le_subrate_changed *p)
 {
-	if (conn == remote_conn && p->status == 0u) {
-		cur_factor = p->factor;
+	if (conn == remote_conn) {
+		if (p->status == 0u) {
+			cur_factor = p->factor;
+		}
+		bsb_ended(p->status == 0u);
+	}
+}
+
+static void param_updated(struct bt_conn *conn, uint16_t interval, uint16_t latency,
+			  uint16_t timeout)
+{
+	ARG_UNUSED(interval);
+	ARG_UNUSED(latency);
+	ARG_UNUSED(timeout);
+	if (conn == remote_conn && bsb == BSB_PARAM) {
+		bsb_ended(true);
 	}
 }
 
@@ -420,6 +474,7 @@ BT_CONN_CB_DEFINE(conn_cbs) = {
 	.security_changed = security_changed,
 	.recycled = recycled,
 	.subrate_changed = subrate_changed,
+	.le_param_updated = param_updated,
 	.conn_rate_changed = conn_rate_changed,
 };
 
@@ -584,10 +639,8 @@ static int cmd_bsb(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc > 1) {
 		k_work_cancel_delayable(&bsb_work);
-		if (atomic_cas(&bsb_slow, 1, 0)) {
-			(void)bsb_set(false);
-		}
-		bsb = BSB_OFF;
+		atomic_set(&bsb_slow, 0);
+		bsb = BSB_OFF;   /* the live link keeps its rate: choose before `link` */
 		n_slow = n_fast = n_bsb_err = 0u;
 		bsb_rc = 0;
 		if (strcmp(argv[1], "param") == 0 && argc > 4) {
@@ -694,6 +747,7 @@ static struct bt_gatt_write_params wr;
 static struct bt_gatt_discover_params dp;
 static void drop_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(drop_work, drop_fn);
+static void bw_flush(void);
 
 static void bw_written(struct bt_conn *conn, uint8_t err, struct bt_gatt_write_params *params)
 {
@@ -701,6 +755,7 @@ static void bw_written(struct bt_conn *conn, uint8_t err, struct bt_gatt_write_p
 	ARG_UNUSED(params);
 	writing = false;
 	remote_bw_done(err);
+	bw_flush();                       /* a press made during this write */
 	if (drop_ms != 0u) {
 		k_work_reschedule(&drop_work, K_MSEC(drop_ms));
 	}
@@ -732,7 +787,7 @@ static int bw_write(uint32_t c)
 
 static void bw_flush(void)
 {
-	if (pending && secured && cp_handle != 0u) {
+	if (pending && !writing && secured && cp_handle != 0u) {
 		pending = false;
 		if (bw_write(pending_ctr) != 0) {
 			remote_bw_done(-EIO);

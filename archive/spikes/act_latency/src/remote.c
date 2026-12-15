@@ -101,6 +101,17 @@ static void auto_fn(struct k_timer *t)
 	auto_next();
 }
 
+/* The lever's contact: the first edge counts at once, and the line has to be
+ * still high. Without it the bench wire gave up to 65 edges for 50 presses. */
+#define DEBOUNCE_US 50000u
+
+static void line_edge_cb(void)
+{
+	if (line_get() > 0 && act_now_us() - t_edge >= DEBOUNCE_US) {
+		edge_cb();
+	}
+}
+
 static void edge_cb(void)
 {
 	t_edge = act_now_us();
@@ -467,7 +478,7 @@ int role_init(void)
 	int rc = line_init(false);
 
 	if (rc == 0) {
-		rc = line_irq(true, edge_cb);
+		rc = line_irq(true, line_edge_cb);
 	}
 	if (rc == 0) {
 		rc = open_channel();
@@ -569,7 +580,7 @@ static int cmd_r1(const struct shell *sh, size_t argc, char **argv)
 		} else {
 			r1_mode = false;
 			(void)line_init(false);    /* input first, then the edge IRQ */
-			(void)line_irq(true, edge_cb);
+			(void)line_irq(true, line_edge_cb);
 		}
 	}
 	shell_print(sh, "r1 %s reports=%ld", r1_mode ? "on" : "off", atomic_get(&n_rep));

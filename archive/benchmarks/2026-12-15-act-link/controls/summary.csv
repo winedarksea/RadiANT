@@ -1,0 +1,4 @@
+tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us
+ri_273_200_awake,ri,273,200,200,0,0,0,0,11017,18646,21851,27069
+ri_273_100_sb4hz,ri,273,100,100,0,0,0,0,166413,404663,788726,818329
+ri_273_0_idle,ri,273,0,0,0,0,0,0,None,None,None,None

@@ -142,6 +142,9 @@ static void press_fn(struct k_timer *t)
 		t_press = act_now_us();
 		tx_at_press = atomic_get(&n_tx);
 		press_asleep = sb.standby;
+#if defined(CONFIG_ACT_BLE)
+		press_asleep = press_asleep || ble_comp_slow();
+#endif
 		line_set(1);
 		k_timer_start(&timeout_timer, K_MSEC(timeout_ms), K_NO_WAIT);
 	}
@@ -381,12 +384,10 @@ static void act_locked(int dir)
 	k_timer_stop(&timeout_timer);
 	stats_add((uint32_t)(now - t_press));
 	slot_hist[MIN((unsigned long)(atomic_get(&n_tx) - tx_at_press), 7u)]++;
-	if (sb.awake_ms != 0u) {
-		if (press_asleep) {
-			n_press_asleep++;
-		} else {
-			n_press_awake++;
-		}
+	if (press_asleep) {
+		n_press_asleep++;
+	} else {
+		n_press_awake++;
 	}
 	if (dir != 0) {
 		gear_step_locked(dir, t_press);
@@ -860,7 +861,7 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 			    sh_extra, n, n ? settle_pct(n, 50) : 0u, n ? settle_pct(n, 95) : 0u,
 			    n ? settle_pct(n, 99) : 0u, n ? settle_sorted[n - 1u] : 0u);
 	}
-	if (sb.awake_ms != 0u) {
+	if (sb.awake_ms != 0u || link == LINK_BW) {
 		shell_print(sh, "SLEEP every=%u idle_ms=%u asleep_presses=%u awake_presses=%u "
 			    "enter=%u wake=%u err=%u",
 			    sb.every, sb.awake_ms, n_press_asleep, n_press_awake, n_sb_enter,
@@ -938,7 +939,10 @@ static int cmd_link(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 #if defined(CONFIG_ACT_BLE)
-		ble_comp_stop();
+		/* `act link ri keep`: the BLE link to the lever stays up beside ri. */
+		if (argc < 3 || strcmp(argv[2], "keep") != 0) {
+			ble_comp_stop();
+		}
 		if (l == LINK_B1 || l == LINK_B3 || l == LINK_BW) {
 			int rc = ble_comp_start((enum act_link)l);
 
@@ -1045,8 +1049,8 @@ SHELL_SUBCMD_ADD((act), stop, NULL, "stop presses", cmd_stop, 1, 0);
 SHELL_SUBCMD_ADD((act), status, NULL, "[reset]: state", cmd_status, 1, 1);
 SHELL_SUBCMD_ADD((act), stats, NULL, "[reset]: latency statistics", cmd_stats, 1, 1);
 SHELL_SUBCMD_ADD((act), dump, NULL, "every sample, us", cmd_dump, 1, 0);
-SHELL_SUBCMD_ADD((act), link, NULL, "[name]: link under test (b1/b3 start BLE)", cmd_link, 1,
-		 1);
+SHELL_SUBCMD_ADD((act), link, NULL, "[name [keep]]: link under test (b1/b3/bw start BLE)", cmd_link,
+		 1, 2);
 SHELL_SUBCMD_ADD((act), shift, NULL, "[off | chord_ms [move_ms]]: gear changer model",
 		 cmd_shift, 1, 2);
 SHELL_SUBCMD_ADD((act), standby, NULL,

@@ -853,20 +853,21 @@ Phase 0B of the actuator plan chooses for the dropper.
     send at the next event after a press, so a press needs no change of
     interval. The gear changer has to listen at every event, which costs it
     power while awake.
-  - A coin-cell lever **should** disconnect when the bike is idle. Bluetooth
-    lets a peripheral skip at most 499 events in a row, so at 750 us it
-    must wake at least every 375 ms, against up to 3.75 s at 7.5 ms. The
-    estimate (about 5 uC a wake, not measured) is 13 uA while connected:
-    small over riding hours, but it would dominate the cell's life if the
-    link were held day and night. The first press after a disconnect is
-    slower, because the link has to be made again.
+  - A coin-cell lever **should not** hold a short interval while the bike is
+    idle. Bluetooth lets a peripheral skip at most 499 events in a row, so
+    it must wake at least every 0.6 s at 1.25 ms, against up to 3.75 s at
+    7.5 ms. In standby the link goes to a slow interval (250 ms), or uses
+    subrating. Disconnecting after each ride saves more, but not after each
+    shift: a first press then makes the link again, and the gear changer
+    has to scan for it, which costs it far more than a held link.
   - A gear changer that also runs RadiANT picks an interval that leaves room
     for its RadiANT slots, or stays at 7.5 ms.
-  - The gain is a few milliseconds, mostly in the slowest presses. In one
-    vendor's test the longest one-way write fell from 8.5 ms at a 7.5 ms
-    interval to 3.0 ms at 750 us
-    (<https://www.ezurio.com/documentation/designing-for-low-latency-wireless-with-bluetooth-6-2-shorter-connection-intervals>).
-    Not measured here, and no power figure was found.
+  - The gain is a few milliseconds. On the bench a press took P50 3.5 and
+    P95 4.8 ms at 1.25 ms, against 6.3 and 9.8 ms at 7.5 ms. The gear
+    changer's radio was on for 13.9 % of the time instead of 1.3 %, and the
+    lever's idle radio time was five times as long
+    ([record](evidence/bench/2026-12-15-act-link.md)). The controller
+    refused 750 us.
 - **What the bench records** (no gate; owner ruling 2026-12-14). With the
   latency definition of the guideline, from the physical input to the
   actuator interface: an awake direct tap; a rear tap with a chord entry
@@ -912,6 +913,14 @@ Phase 0B of the actuator plan chooses for the dropper.
     one frame of transmit.
   - No missed press, extra step or wrong direction in any arm on its own
     RF channel.
+- **`ri` beside a held BLE link** (2026-12-15,
+  [record](evidence/bench/2026-12-15-act-link.md)). An awake press over BLE
+  takes P50 6.3 and P95 9.8 ms, over `ri` in the same sitting 10.9 and 16.3 ms.
+  The gear changer's radio is on for 1.3 % of the time over BLE and 9.8 % over
+  `ri`. The lever's is on for 0.9 s an idle hour and 0.35 ms a press over BLE, and
+  for nothing and 5.3 ms over `ri`. Which of them is the default for parts that
+  have both is open (guideline
+  [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component)).
 
 ---
 
