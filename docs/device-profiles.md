@@ -106,9 +106,10 @@ ANT+ type is an additive page under [ADR 0008](decisions.md#adr-0008). The
 rejected candidates stay listed, with their reasons in section 7, because a
 registry that records only its successes invites the same proposal again.
 
-- **E-bike / smart commuter: not pursued.** ANT+ LEV `0x14` already carries
-  battery SoC, assist level, remaining range, motor and battery temperature,
-  lights, errors, gears and a command page (section 7.1).
+- **E-bike / smart commuter: no profile of its own.** ANT+ LEV `0x14` already
+  carries battery SoC, assist level, remaining range, motor and battery
+  temperature, lights, errors, gears and a command page (section 7.1). One
+  optional page on `0x14` covers the rest (section 3.6, provisional).
 - **Electronic key / immobilizer: a `0x60` recipe.** The lock state is one
   vocabulary field and the command page already exists. Auto-lock on signal
   loss is refused.
@@ -850,8 +851,8 @@ Implemented in `radiant/src/profiles/radiant_profile_lev.c` — every page below
 directions, the travel-mode mapping of Table 6-1, and both ends of the link:
 the LEV (master) and the display (slave). Decoded for captures in
 `tools/ant_pages.py`. See "Implementation" at the end of this section for
-what the code does with the rules. **Recorded in full because it is also the reason the e-bike
-profile of section 7.1 was not pursued**, and because a claimant needs the
+what the code does with the rules. **Recorded in full because it is also the reason an e-bike
+has no profile of its own (section 7.1)**, and because a claimant needs the
 whole interoperability contract — both channels, every page, the travel-mode
 mapping rule — not just a field list to check against.
 
@@ -1221,9 +1222,112 @@ sending its first common page immediately on detecting the LEV.
 
 No app or bridge uses the profile yet; it is a library for one.
 
-**What LEV does not carry, in full despite the above:** rider power in watts,
-motor power in watts, and walk assist. Those three are the entire gap, and
-section 7.1 is why the gap does not justify a profile of its own.
+#### RadiANT additions to LEV (provisional, not implemented)
+
+LEV does not carry rider power, motor power in watts, walk assist or the
+charger's state. A RadiANT LEV covers them with a second channel and one
+optional page. Every page above stays exactly as ANT+ defines it
+([ADR 0008](decisions.md#adr-0008)). **No code sends or decodes page `0xFB`
+yet, and no e-bike has verified it**; its bytes may change until one has.
+
+**The complete e-bike is several standard channels**, each of them a
+published ANT+ profile that a head unit can already support:
+
+| Channel | Carries |
+|---|---|
+| LEV `0x14` | Everything in this section |
+| Bicycle Power `0x0B` (section 3.1) | Rider power and cadence |
+| Bike Speed and Cadence `0x79`, or Bike Speed `0x7B` | Optional, for a display that takes speed from a speed sensor only |
+
+- **`0x0B` carries the rider's power only, never the motor's.** A receiver
+  takes it for the rider's effort, so adding motor power corrupts the
+  training record. A bike that cannot separate the two does not
+  open the channel.
+- **One device number on every channel, and one manufacturer id and serial
+  number** (pages 80 and 81 on `0x14` and `0x0B`, page `0x02` on `0x7B`). On
+  `0x7B` the device number is the serial's lower 16 bits, so a bike with that
+  channel uses those bits on all of them. An equal device number is a hint
+  that two channels are one bike. An equal manufacturer id and serial number
+  confirms it, unless the serial is `0xFFFFFFFF` (none given). `0x79` has no
+  page byte, so there the hint is all there is.
+
+**Page `0xFB` - RadiANT e-bike status.** LEV → display, optional. It sits in
+the manufacturer-specific range because the LEV specification offers the
+fourth rotation slot to manufacturer pages and keeps pages 6-15 for itself.
+Like every page here it follows LEV's conventions, so it has no event counter
+in byte 1 and no tag space (section 1, rules 1 and 2).
+
+| Byte | Field | Encoding |
+|---|---|---|
+| 0 | page number | `0xFB` |
+| 1 | RadiANT marker | `0x52` |
+| 2 | version | `1` |
+| 3 bits 1..0 | charger state | 0 unknown or unsupported, 1 not connected, 2 connected and not charging, 3 charging |
+| 3 bits 3..2 | walk assist | 0 unknown or unsupported, 1 inactive, 2 active, 3 reserved (read as unknown) |
+| 3 bits 7..4 | reserved | sent as 0, ignored on receipt |
+| 4..5 | motor power | sint16 LE, 1 W. `0x8000` = no value, whatever the reason. A receiver also treats `0x8001` and `0x8002` as no value ([radiant-dual-radio.md](radiant-dual-radio.md) section 2.1) |
+| 6..7 | net motor energy | u16 LE accumulator, 10 J, wraps at 65 536. No sentinel of its own: invalid whenever bytes 4..5 have no value |
+
+- **Motor power is mechanical**: what the motor delivers to the drivetrain,
+  so motor plus rider is the bike's total. It is negative while the motor
+  regenerates. A bike that only knows electrical power converts it with its
+  own efficiency figure, or sends `0x8000`.
+- **The energy accumulator is authoritative** (section 1, rule 3). It is the
+  running sum of motor power, so it counts down during regeneration, and it
+  starts at any value. A receiver takes the difference of two readings modulo
+  65 536 and reads the result as a **signed** 16-bit number, unlike the
+  accumulators of section 3.10, which only count up. Divided by the time
+  between the readings, it is the average motor power. The receiver discards
+  its baseline after a gap of more than 60 s (the difference is unambiguous
+  up to about 5.4 kW over that time) and after a page with no motor power.
+- **Cadence.** Every second fourth slot that no common page takes: 2 pages in
+  20 channel periods, 0.4 Hz on average. Page 5 keeps the other 2, or shares
+  them with page 4 (0.2 Hz each). The LEV chooses the phase, which a request
+  reply may shift. The page is also sent on request (common page 70). This
+  rate is why the accumulator is there: an instantaneous value every few
+  seconds cannot give a ride average.
+- **Receivers** check bytes 0 to 2 before decoding, because another
+  manufacturer may use `0xFB` for something else. A display that does not
+  know the page should skip it; whether every head unit does is a bench check
+  to make before a product sends it.
+- **Why motor power is a field at all** (section 1, rule 6). A receiver can
+  only estimate it, from `0x0B` and page 3's % assist `a`:
+  `rider * a / (100 - a)`, for `a` from 0 to 99 (`0xFF` is unknown). With a
+  200 W rider one step of `a` is about 8 W at 50 % and over 200 W at 90 %,
+  and regeneration does not appear in it.
+
+**Left out on purpose.** Lock state: an open broadcast of "unlocked" helps a
+thief more than the rider. Standstill: LEV speed already says it. Ambient
+light and light reserve: no receiver here has a use for them.
+
+#### Accepting display commands safely
+
+LEV has no authentication: **anyone in radio range can send page 16**, and it
+asks for a change of assist level, regeneration level, gear, lights, turn
+signals or wheel circumference. These rules bind the application; the library
+only decodes the page and enforces none of them. They need no new bytes.
+
+1. **Commands are off by default, and each is enabled separately.** Assist and
+   regeneration share one byte but are two commands: a forged regeneration
+   level can brake a moving bike. This is stricter than the specification,
+   which expects a LEV to act on page 16 when it can. A refused command gets
+   the specification's answer: pages 1 and 3 keep showing the unchanged
+   state. [Yamaha's PASC4 manual](https://www.manualslib.com/manual/3349838/Yamaha-Pasc4.html?page=127)
+   documents a LEV that supports no display commands at all.
+2. **The wheel circumference in page 16 never reaches the assist cut-off
+   speed.** With half the true circumference the bike reads half its true
+   speed, and assists to twice the limit. The specification lets a display
+   set the circumference; a RadiANT LEV computes its cut-off from a separate,
+   manufacturer-set value that nothing received by radio can write. The
+   library copies a circumference other than 0 or `0xFFF` into page 5 on
+   receipt, so an application that refuses it calls
+   `radiant_profile_lev_set_page5()` with its own value before the next
+   `radiant_profile_lev_next()`.
+3. **There is no walk-assist command, and none is to be added here.** Walk
+   assist moves the bike only while the rider holds a button. Over the air, a
+   lost "released" message would leave the bike moving. Page `0xFB` only reports it.
+
+RadiANT defines no authenticated LEV command.
 
 ---
 
@@ -3015,12 +3119,12 @@ sources are in
   temperature, lights, error codes, odometer, battery voltage, charge cycles,
   gear state, throttle, turn signals, regen level and an acknowledged command
   page.
-- **The gap is rider power, motor power in watts, and walk assist.** Rider
-  power is ANT+ Bicycle Power `0x0B` on a second channel. Motor power is partly
-  LEV's % assist (`motor / (motor + rider)`). Walk assist is absent from LEV.
-- **If revived, it is an additive page on `0x14`** under ADR 0008: LEV pages
-  6..15 are reserved and the compat allocation `0x70`-`0x72` is unused by LEV.
-  It waits for a builder with an e-bike to verify against.
+- **The gap is rider power, motor power in watts, walk assist and charger
+  state.** Rider power is ANT+ Bicycle Power `0x0B` on a second channel. Motor
+  power is partly LEV's % assist (`motor / (motor + rider)`).
+- **The rest is one additive page on `0x14`**, `0xFB`, under ADR 0008. It is
+  specified provisionally in section 3.6 and waits for a builder with an
+  e-bike to verify against. Walk assist is reported there, never commanded.
 - **Two drafted encodings were errors:** `int8` cannot hold −40 °C to +215 °C
   (that is a u8 with a −40 offset), and an unsigned u16 motor power cannot
   express regenerative braking.
