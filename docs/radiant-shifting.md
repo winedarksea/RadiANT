@@ -537,7 +537,10 @@ with what each control will do.
 A gear changer is the channel master, as every component is. The period,
 and how a lever's input reaches it within the latency class, follow the
 actuator plan's transport experiment (Phase 0B). Section 8 states what
-shifting asks of it.
+shifting asks of it, and what the bench found. One finding bears on the
+channel itself: two fast gear changers sharing an RF channel collide. So the
+RF frequency probably has to be chosen per drivetrain at pairing rather than
+fixed. That is open for the owner (section 8).
 
 ### 5.2 State pages
 
@@ -744,6 +747,16 @@ Phase 0B of the actuator plan chooses for the dropper.
   the lever repeats for 100 ms) bounds its own link at about 50 ms. The
   mechanical shift that follows takes 100 ms or more. Class A is not
   needed.
+- **Link choice and target** (owner ruling 2026-12-14, after the Phase 0B
+  bench, `docs/evidence/bench/2026-12-14-act-0b-transport.md`). Shifting
+  leans towards links that measured a **P95 of 50 ms or less**, and **aims
+  for single-digit millisecond transmission latency**. On the bench that
+  is a BLE connection (P95 17 ms, P50 7-10 ms) or a RadiANT channel held
+  open at 64 Hz (P95 18-23 ms, P50 10-11 ms). An 8 Hz channel (P95
+  117 ms), a channel opened per press (P95 70 ms) and an advertising burst
+  (P95 42-60 ms) are outside it. No link yet reaches a single-digit P50
+  with the other radio busy. It is a preference and a target, not a gate
+  (ruling 14 stands).
 - **The lever is a coin-cell device** with a life measured in years (one to
   four in the products found). It transmits only when pressed, in short
   frames, and stops at the input's maximum age.
@@ -773,6 +786,29 @@ Phase 0B of the actuator plan chooses for the dropper.
   percentiles, because a good percentile among the shifts that happened
   can hide the ones that did not. The figures set the chord window, the
   repeat timing, the maximum age and the number of waiting steps.
+- **What the bench found** (2026-12-15, spike link `ri`: the lever is closed
+  between presses and answers the first beacon of a 120 Hz gear changer;
+  record `docs/evidence/bench/2026-12-14-act-0b-transport.md`). These are
+  findings for the owner, not rulings:
+  - An awake direct tap takes P50 7.4 ms and P95 11.4 ms (0 missed of
+    200). With the gear changer's BLE busy it is P95 18-20 ms.
+  - A chord entry costs exactly its window: P95 51.6 ms at 40 ms and
+    91.6 ms at 80 ms.
+  - A forwarded front shift takes P95 28.0 ms when the primary sends it on
+    its own channel, which the front derailleur tracks for trim anyway. A
+    second channel on the primary, searching for the member, did not sync
+    beside a 120 Hz master.
+  - The first press after sleep is bounded by the sleep grid: P95 134 ms on
+    an 8 Hz grid and 251 ms on a 4 Hz grid.
+  - **Two 120 Hz gear changers on the same RF channel collide** for tens of
+    seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
+    were lost. On separate RF channels they do not disturb each other. So
+    this link needs an RF channel per drivetrain, chosen at pairing, or a
+    rule that moves a master off a neighbour's phase.
+  - The lever's radio time per awake press is about 5 ms of receive and
+    one frame of transmit.
+  - No missed press, extra step or wrong direction in any arm on its own
+    RF channel.
 
 ---
 
@@ -911,7 +947,7 @@ owner answered them. The text above already says each.
 | 6 | Who may configure | **Possession always grants.** A controller gets the role its window was opened for; a configuration window grants the configuration role even when another app holds it; a lever gets the rider remote role, first or not. Replaces *the first paired owns*, for every kind (section 4; actuator section 10.2) |
 | 7 | A local control | **The maker's choice**, declared (section 6) |
 | 8 | Gear numbering | **From 0 at the easiest gear.** A display shows the gear plus one (section 3.2) |
-| 9 | Latency | **Class B expected, no gate of its own**, and one recorded bench run with several pairs side by side (section 8) |
+| 9 | Latency | **Class B expected, no gate of its own**, and one recorded bench run with several pairs side by side (section 8). After Phase 0B: lean towards links with a P95 of 50 ms or less, and aim for single-digit millisecond transmission latency (section 8) |
 | 10 | When | **A full phase of the actuator plan**: the specification at Phase 1, the five reference devices at Phase 2, firmware as its own phase after suspension, and the several-pairs run in Phase 0B |
 | 11 | How much a rider can remap (the owner's question) | **The full pattern map**: (lever, control, pattern) → action, with press, long press, double press and chord. Patterns that delay a press are off by default. The format is standard; taking more than the default map is optional (section 3.5) |
 

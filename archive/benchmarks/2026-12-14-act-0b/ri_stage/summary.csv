@@ -1,0 +1,3 @@
+tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us
+ri_512_60,ri,512,60,60,0,0,0,0,10986,27771,80810,80810
+ri_273_60,ri,273,60,60,0,0,0,0,12146,19715,38544,38544

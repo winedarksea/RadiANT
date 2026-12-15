@@ -1,0 +1,7 @@
+run,grid,sims,received,expected,loss_pct,rx_fail
+neigh_gridon,120 Hz + pair A pressing,6,288,365,21.08,71
+neigh_gridoff,0.5 Hz idle,6,307,366,16.11,57
+hr_on1,120 Hz + pair A pressing,1 (heart-rate),,,10.16,34
+hr_off1,0.5 Hz idle,1,,,11.85,41
+hr_on2,120 Hz + pair A pressing,1,,,10.68,36
+hr_off2,0.5 Hz idle,1,,,3.83,12
