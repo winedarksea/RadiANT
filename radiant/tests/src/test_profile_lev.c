@@ -33,6 +33,8 @@ static const uint8_t vec_page4[8] = {0x04u, 0xFFu, 0x2Cu, 0x21u, 0x7Du, 0x92u, 0
 static const uint8_t vec_page5[8] = {0x05u, 0xFFu, 0x22u, 0x30u, 0xF8u, 0xFFu, 0xFFu, 0xFFu};
 static const uint8_t vec_page16[8] = {0x10u, 0x30u, 0xF8u, 0x18u, 0x19u, 0x01u, 0xFFu, 0x00u};
 static const uint8_t vec_page70[8] = {0x46u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x02u, 0x04u, 0x01u};
+/* Charging, walk assist inactive, -120 W, energy 0xFFF0. */
+static const uint8_t vec_ebike[8] = {0xFBu, 0x52u, 0x01u, 0x07u, 0x88u, 0xFFu, 0xF0u, 0xFFu};
 
 #define SPEED_253 253u /* 25.3 km/h */
 
@@ -269,6 +271,91 @@ ZTEST(radiant_profile_lev, test_maxima_and_sentinels)
 	zassert_equal(out[5], 0xFFu);
 }
 
+/* Page 0xFB, RadiANT's provisional e-bike status. */
+ZTEST(radiant_profile_lev, test_ebike_round_trip)
+{
+	const struct radiant_profile_lev_ebike e = {
+		.charger = RADIANT_PROFILE_LEV_CHARGER_CHARGING,
+		.walk_assist = RADIANT_PROFILE_LEV_WALK_INACTIVE,
+		.motor_w = -120,
+		.motor_energy = 0xFFF0u,
+	};
+	struct radiant_profile_lev_ebike edge = {
+		.walk_assist = RADIANT_PROFILE_LEV_WALK_ACTIVE,
+	}, d;
+	const int16_t legal[] = {0, 1, -1, INT16_MAX, RADIANT_PROFILE_LEV_MOTOR_W_MIN,
+				 RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN};
+	uint8_t out[8];
+	size_t i;
+
+	zassert_ok(radiant_profile_lev_encode_ebike(&e, out));
+	zassert_mem_equal(out, vec_ebike, 8);
+	zassert_ok(radiant_profile_lev_decode_ebike(vec_ebike, &d));
+	zassert_equal(d.charger, RADIANT_PROFILE_LEV_CHARGER_CHARGING);
+	zassert_equal(d.walk_assist, RADIANT_PROFILE_LEV_WALK_INACTIVE);
+	zassert_equal(d.motor_w, -120);
+	zassert_equal(d.motor_energy, 0xFFF0u);
+
+	for (i = 0u; i < ARRAY_SIZE(legal); i++) {
+		edge.motor_w = legal[i];
+		zassert_ok(radiant_profile_lev_encode_ebike(&edge, out));
+		zassert_equal(out[3], 0x08u);
+		zassert_ok(radiant_profile_lev_decode_ebike(out, &d));
+		zassert_equal(d.motor_w, legal[i]);
+		zassert_equal(d.walk_assist, RADIANT_PROFILE_LEV_WALK_ACTIVE);
+	}
+	edge.motor_w = RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN;
+	zassert_ok(radiant_profile_lev_encode_ebike(&edge, out));
+	zassert_equal(out[4], 0x00u);
+	zassert_equal(out[5], 0x80u);
+}
+
+ZTEST(radiant_profile_lev, test_ebike_decoder_tolerance)
+{
+	const struct radiant_profile_lev_ebike untouched = {.charger = 2u, .motor_w = 77};
+	struct radiant_profile_lev_ebike d = untouched;
+	uint8_t body[8];
+
+	/* Another manufacturer's 0xFB, or another version: not ours. */
+	memcpy(body, vec_ebike, 8);
+	body[1] = 0x53u;
+	zassert_equal(radiant_profile_lev_decode_ebike(body, &d), -ENOTSUP);
+	memcpy(body, vec_ebike, 8);
+	body[2] = 2u;
+	zassert_equal(radiant_profile_lev_decode_ebike(body, &d), -ENOTSUP);
+	zassert_equal(d.charger, untouched.charger);
+	zassert_equal(d.motor_w, untouched.motor_w);
+
+	/* Reserved bits ignored, walk assist 3 read as unknown. */
+	memcpy(body, vec_ebike, 8);
+	body[3] = 0xFEu;
+	zassert_ok(radiant_profile_lev_decode_ebike(body, &d));
+	zassert_equal(d.charger, RADIANT_PROFILE_LEV_CHARGER_CONNECTED);
+	zassert_equal(d.walk_assist, RADIANT_PROFILE_LEV_WALK_UNKNOWN);
+
+	/* 0x8001 and 0x8002 are "no value" too, never -32767 W. */
+	body[5] = 0x80u;
+	body[4] = 0x01u;
+	zassert_ok(radiant_profile_lev_decode_ebike(body, &d));
+	zassert_equal(d.motor_w, RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN);
+	body[4] = 0x02u;
+	zassert_ok(radiant_profile_lev_decode_ebike(body, &d));
+	zassert_equal(d.motor_w, RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN);
+	body[4] = 0x03u;
+	zassert_ok(radiant_profile_lev_decode_ebike(body, &d));
+	zassert_equal(d.motor_w, RADIANT_PROFILE_LEV_MOTOR_W_MIN);
+}
+
+ZTEST(radiant_profile_lev, test_ebike_energy_delta_is_signed)
+{
+	zassert_equal(radiant_profile_lev_motor_energy_delta_j(75u, 0u), 750);
+	zassert_equal(radiant_profile_lev_motor_energy_delta_j(0u, 25u), -250);
+	/* Across the wrap, both ways. */
+	zassert_equal(radiant_profile_lev_motor_energy_delta_j(100u, 65500u), 1360);
+	zassert_equal(radiant_profile_lev_motor_energy_delta_j(65500u, 100u), -1360);
+	zassert_equal(radiant_profile_lev_motor_energy_delta_j(0x7FFFu, 0u), 327670);
+}
+
 ZTEST(radiant_profile_lev, test_encoders_refuse_bad_fields)
 {
 	uint8_t out[8];
@@ -342,6 +429,25 @@ ZTEST(radiant_profile_lev, test_encoders_refuse_bad_fields)
 	zassert_equal(radiant_profile_lev_encode_request(&p70, out), -EINVAL);
 }
 
+ZTEST(radiant_profile_lev, test_ebike_encoder_refuses)
+{
+	struct radiant_profile_lev_ebike e = {0};
+	uint8_t out[8];
+
+	e.charger = 4u;
+	zassert_equal(radiant_profile_lev_encode_ebike(&e, out), -EINVAL);
+	e.charger = 0u;
+	e.walk_assist = 3u;
+	zassert_equal(radiant_profile_lev_encode_ebike(&e, out), -EINVAL);
+	e.walk_assist = 0u;
+	e.motor_w = -32767; /* 0x8001 */
+	zassert_equal(radiant_profile_lev_encode_ebike(&e, out), -EINVAL);
+	e.motor_w = -32766; /* 0x8002 */
+	zassert_equal(radiant_profile_lev_encode_ebike(&e, out), -EINVAL);
+	zassert_equal(radiant_profile_lev_encode_ebike(NULL, out), -EINVAL);
+	zassert_equal(radiant_profile_lev_encode_ebike(&e, NULL), -EINVAL);
+}
+
 ZTEST(radiant_profile_lev, test_decoders_check_page_number)
 {
 	struct radiant_profile_lev_page1 p1;
@@ -352,7 +458,9 @@ ZTEST(radiant_profile_lev, test_decoders_check_page_number)
 	struct radiant_profile_lev_page5 p5;
 	struct radiant_profile_lev_display p16;
 	struct radiant_profile_lev_request p70;
+	struct radiant_profile_lev_ebike eb;
 
+	zassert_equal(radiant_profile_lev_decode_ebike(vec_page1, &eb), -EINVAL);
 	zassert_equal(radiant_profile_lev_decode_page1(vec_page2, &p1), -EINVAL);
 	zassert_equal(radiant_profile_lev_decode_page2(vec_page34, &p2), -EINVAL);
 	zassert_equal(radiant_profile_lev_decode_page34(vec_page2, &p34), -EINVAL);
@@ -424,12 +532,13 @@ static struct radiant_profile_lev lev;
 static uint8_t sent[RUN_MAX];
 static enum radiant_profile_slot_kind kinds[RUN_MAX];
 
-static void lev_setup(bool use_page_34, bool send_page_4)
+static void lev_setup_cfg(bool use_page_34, bool send_page_4, bool send_ebike)
 {
 	const struct radiant_profile_lev_cfg cfg = {
 		.id = lev_id,
 		.use_page_34 = use_page_34,
 		.send_page_4 = send_page_4,
+		.send_ebike = send_ebike,
 	};
 	struct radiant_profile_lev_page1 p1 = golden_page1();
 	struct radiant_profile_lev_page3 p3 = golden_page3();
@@ -437,6 +546,11 @@ static void lev_setup(bool use_page_34, bool send_page_4)
 	zassert_ok(radiant_profile_lev_init(&lev, &cfg));
 	radiant_profile_lev_set_page1(&lev, &p1);
 	radiant_profile_lev_set_page3(&lev, &p3);
+}
+
+static void lev_setup(bool use_page_34, bool send_page_4)
+{
+	lev_setup_cfg(use_page_34, send_page_4, false);
 }
 
 /* Run n messages into sent[from..]. */
@@ -515,6 +629,97 @@ ZTEST(radiant_profile_lev_tx, test_fourth_slot_alternates_4_and_5)
 		zassert_not_equal(sent[i], prev, "fourth slot repeated at %u", (unsigned int)i);
 		prev = sent[i];
 	}
+}
+
+/* Page 0xFB takes every second fourth slot the common page leaves: 2 in 20
+ * channel periods, 8 and 12 apart. Pages 1 to 3 and the common pages keep
+ * exactly the places they have without it. */
+ZTEST(radiant_profile_lev_tx, test_ebike_shares_the_fourth_slot)
+{
+	static uint8_t plain[200];
+	uint32_t i, p4, count[256];
+	int pass;
+
+	for (pass = 0; pass < 2; pass++) {
+		const bool page_4 = pass == 1;
+
+		lev_setup(false, page_4);
+		lev_run(0u, 200u);
+		memcpy(plain, sent, sizeof(plain));
+
+		lev_setup_cfg(false, page_4, true);
+		lev_run(0u, 200u);
+		memset(count, 0, sizeof(count));
+		for (i = 0u; i < 200u; i++) {
+			count[sent[i]]++;
+			if (i % 4u != 3u || is_common(plain[i])) {
+				zassert_equal(sent[i], plain[i], "at %u", (unsigned int)i);
+			}
+		}
+		p4 = page_4 ? 10u : 0u;
+		zassert_equal(count[0xFB], 20u);
+		zassert_equal(count[0x04], p4);
+		zassert_equal(count[0x05], 20u - p4);
+		for (i = 0u; i < 200u; i += 20u) {
+			zassert_equal(sent[i + 7u], 0xFBu, "at %u", (unsigned int)i);
+			zassert_equal(sent[i + 15u], 0xFBu, "at %u", (unsigned int)i);
+		}
+	}
+}
+
+/* A value the encoder would refuse must not reach the rotation: the first
+ * 0xFB slot would then stall it, and pages 1 to 3 and 80/81 with it. */
+ZTEST(radiant_profile_lev_tx, test_bad_ebike_value_does_not_stop_the_rotation)
+{
+	struct radiant_profile_lev_ebike e = {
+		.charger = RADIANT_PROFILE_LEV_CHARGER_CHARGING,
+		.motor_w = 200,
+		.motor_energy = 5u,
+	};
+	uint8_t body[8];
+
+	lev_setup_cfg(false, true, true);
+	zassert_ok(radiant_profile_lev_set_ebike(&lev, &e));
+	e.motor_w = 300;
+	e.charger = 4u;
+	zassert_equal(radiant_profile_lev_set_ebike(&lev, &e), -EINVAL);
+	e.charger = 0u;
+	e.motor_w = -32767;
+	zassert_equal(radiant_profile_lev_set_ebike(&lev, &e), -EINVAL);
+	zassert_equal(radiant_profile_lev_set_ebike(&lev, NULL), -EINVAL);
+	zassert_equal(radiant_profile_lev_set_ebike(NULL, &e), -EINVAL);
+
+	lev_run(0u, 40u); /* asserts that no message is idle */
+	zassert_equal(sent[19], RADIANT_PROFILE_COMMON_PAGE_80);
+	zassert_equal(sent[39], RADIANT_PROFILE_COMMON_PAGE_81);
+
+	/* The last good value is what goes out. */
+	zassert_ok(radiant_profile_lev_request(&lev, 0xFBu, 1u));
+	(void)radiant_profile_lev_next(&lev, body);
+	zassert_equal(body[0], 0xFBu);
+	zassert_equal(body[3], RADIANT_PROFILE_LEV_CHARGER_CHARGING);
+	zassert_equal(body[4], 200u);
+	zassert_equal(body[6], 5u);
+}
+
+ZTEST(radiant_profile_lev_tx, test_ebike_request)
+{
+	uint8_t body[8];
+
+	/* A LEV that does not send the page does not answer for it. */
+	lev_setup(false, false);
+	zassert_equal(radiant_profile_lev_request(&lev, 0xFBu, 1u), -ENOTSUP);
+
+	/* One that does, and was never given a value, claims none. */
+	lev_setup_cfg(false, false, true);
+	zassert_ok(radiant_profile_lev_request(&lev, 0xFBu, 1u));
+	zassert_equal(radiant_profile_lev_next(&lev, body), RADIANT_PROFILE_SLOT_DATA);
+	zassert_equal(body[0], 0xFBu);
+	zassert_equal(body[3], 0u);
+	zassert_equal(body[4], 0x00u);
+	zassert_equal(body[5], 0x80u);
+	zassert_equal(radiant_profile_lev_next(&lev, body), RADIANT_PROFILE_SLOT_DATA);
+	zassert_equal(body[0], 0x01u);
 }
 
 ZTEST(radiant_profile_lev_tx, test_page_34_with_page_2_every_120)
@@ -629,11 +834,13 @@ ZTEST(radiant_profile_lev_tx, test_request_preempts_due_common)
 	zassert_equal(sent[23], RADIANT_PROFILE_COMMON_PAGE_80);
 }
 
-ZTEST(radiant_profile_lev_tx, test_rx_page_16_sets_wheel)
+/* Page 16 is unauthenticated, so receiving it leaves page 5 alone: the
+ * application accepts the circumference with set_page5() or does not. */
+ZTEST(radiant_profile_lev_tx, test_rx_page_16_leaves_page5_alone)
 {
 	uint8_t body[8];
 	struct radiant_profile_lev_display d;
-	struct radiant_profile_lev_page5 p5 = {.wheel_mm = 1500u};
+	struct radiant_profile_lev_page5 p5 = {.wheel_mm = 1500u}, got;
 	uint8_t unset[8];
 	const struct radiant_profile_lev_display not_set = {
 		.wheel_mm = RADIANT_PROFILE_LEV_WHEEL_NOT_SET,
@@ -648,25 +855,45 @@ ZTEST(radiant_profile_lev_tx, test_rx_page_16_sets_wheel)
 		      (int)RADIANT_PROFILE_LEV_RX_DISPLAY);
 	zassert_equal(d.wheel_mm, 2096u);
 	zassert_equal(d.command, 0x0119u);
-	zassert_equal(lev.page5.wheel_mm, 2096u);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 
-	/* The next page 5 carries the display's circumference. */
+	/* The next page 5 still carries the LEV's own circumference. */
 	zassert_ok(radiant_profile_lev_request(&lev, 0x05u, 1u));
 	zassert_equal(radiant_profile_lev_next(&lev, body), RADIANT_PROFILE_SLOT_DATA);
-	zassert_mem_equal(body, ((const uint8_t[]){0x05u, 0xFFu, 0x00u, 0x30u, 0xF8u, 0xFFu,
-						    0xFFu, 0xFFu}),
-			  8);
+	zassert_ok(radiant_profile_lev_decode_page5(body, &got));
+	zassert_equal(got.wheel_mm, 1500u);
 
-	/* "Not set" leaves page 5 alone but still hands the command over. */
+	/* The same through apply_display(), which rx() calls. */
+	memset(&d, 0, sizeof(d));
+	zassert_ok(radiant_profile_lev_apply_display(&lev, vec_page16, &d));
+	zassert_equal(d.wheel_mm, 2096u);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
+
+	/* "Not set" is handed back as it is, with the command, and page 5 is
+	 * still unchanged. */
 	zassert_ok(radiant_profile_lev_encode_display(&not_set, unset));
 	zassert_equal(radiant_profile_lev_rx(&lev, unset, &d), (int)RADIANT_PROFILE_LEV_RX_DISPLAY);
-	zassert_equal(lev.page5.wheel_mm, 2096u);
+	zassert_equal(d.wheel_mm, RADIANT_PROFILE_LEV_WHEEL_NOT_SET);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 	zassert_equal(d.command, RADIANT_PROFILE_LEV_CMD_HIGH_BEAM);
 	zassert_equal(d.travel_mode, RADIANT_PROFILE_LEV_TRAVEL_MODE_UNSET);
 
 	/* A NULL out-parameter is fine. */
 	zassert_ok(radiant_profile_lev_apply_display(&lev, vec_page16, NULL));
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 	zassert_equal(radiant_profile_lev_apply_display(&lev, vec_page1, NULL), -EINVAL);
+
+	/* The application accepts the circumference: only set_page5() makes
+	 * page 5 report it. */
+	zassert_ok(radiant_profile_lev_apply_display(&lev, vec_page16, &d));
+	p5.wheel_mm = d.wheel_mm;
+	radiant_profile_lev_set_page5(&lev, &p5);
+	zassert_equal(lev.page5.wheel_mm, 2096u);
+	zassert_ok(radiant_profile_lev_request(&lev, 0x05u, 1u));
+	zassert_equal(radiant_profile_lev_next(&lev, body), RADIANT_PROFILE_SLOT_DATA);
+	zassert_mem_equal(body, ((const uint8_t[]){0x05u, 0xFFu, 0x00u, 0x30u, 0xF8u, 0xFFu,
+						    0xFFu, 0xFFu}),
+			  8);
 }
 
 ZTEST(radiant_profile_lev_tx, test_rx_dispatch)
@@ -769,6 +996,40 @@ ZTEST(radiant_profile_lev_disp, test_view_assembles_the_lev)
 
 	body[0] = 0xF0u; /* manufacturer-specific */
 	zassert_equal(radiant_profile_lev_view_rx(&view, body), -ENOTSUP);
+}
+
+ZTEST(radiant_profile_lev_disp, test_view_ebike)
+{
+	const struct radiant_profile_lev_ebike e = {
+		.charger = RADIANT_PROFILE_LEV_CHARGER_DISCONNECTED,
+		.walk_assist = RADIANT_PROFILE_LEV_WALK_ACTIVE,
+		.motor_w = 250,
+		.motor_energy = 1234u,
+	};
+	uint8_t body[8];
+	uint32_t i;
+
+	disp_setup();
+	zassert_equal(view.ebike.motor_w, RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN);
+	lev_setup_cfg(false, false, true);
+	zassert_ok(radiant_profile_lev_set_ebike(&lev, &e));
+	for (i = 0u; i < 20u; i++) {
+		(void)radiant_profile_lev_next(&lev, body);
+		zassert_ok(radiant_profile_lev_view_rx(&view, body));
+	}
+	zassert_true((view.seen & RADIANT_PROFILE_LEV_SEEN_EBIKE) != 0u);
+	zassert_equal(view.ebike.charger, e.charger);
+	zassert_equal(view.ebike.walk_assist, e.walk_assist);
+	zassert_equal(view.ebike.motor_w, 250);
+	zassert_equal(view.ebike.motor_energy, 1234u);
+
+	/* Somebody else's 0xFB neither counts as seen nor changes the view. */
+	disp_setup();
+	memcpy(body, vec_ebike, 8);
+	body[1] = 0u;
+	zassert_equal(radiant_profile_lev_view_rx(&view, body), -ENOTSUP);
+	zassert_equal(view.seen, 0u);
+	zassert_equal(view.ebike.motor_w, RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN);
 }
 
 ZTEST(radiant_profile_lev_disp, test_common_on_detection_then_every_20th)
@@ -925,10 +1186,13 @@ ZTEST(radiant_profile_lev_disp, test_request_limits)
 }
 
 /* The two ends together: the display's request reaches the LEV, which
- * answers on the next period; the display's page 16 sets the wheel. */
-ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
+ * answers on the next period; the display's page 16 reaches the application
+ * but changes nothing until the application calls set_page5(). */
+ZTEST(radiant_profile_lev_disp, test_display_page16_waits_for_application)
 {
 	uint8_t from_lev[8], from_disp[8];
+	struct radiant_profile_lev_display got16;
+	struct radiant_profile_lev_page5 p5 = {.wheel_mm = 1500u};
 	struct radiant_profile_lev_display p16 = {
 		.wheel_mm = 1990u,
 		.travel_mode = RADIANT_PROFILE_LEV_TRAVEL_MODE_UNSET,
@@ -939,6 +1203,7 @@ ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
 	disp_setup();
 	lev_setup(false, true);
 	radiant_profile_lev_set_page4(&lev, &p4);
+	radiant_profile_lev_set_page5(&lev, &p5);
 
 	(void)radiant_profile_lev_next(&lev, from_lev);
 	zassert_equal(radiant_profile_lev_disp_on_rx(&disp, from_disp),
@@ -952,8 +1217,10 @@ ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
 	(void)radiant_profile_lev_next(&lev, from_lev);
 	zassert_equal(radiant_profile_lev_disp_on_rx(&disp, from_disp),
 		      RADIANT_PROFILE_LEV_DISP_TX_ACKED);
-	zassert_equal(radiant_profile_lev_rx(&lev, from_disp, NULL),
+	zassert_equal(radiant_profile_lev_rx(&lev, from_disp, &got16),
 		      (int)RADIANT_PROFILE_LEV_RX_DISPLAY);
+	zassert_equal(got16.wheel_mm, 1990u);
+	zassert_equal(lev.page5.wheel_mm, 1500u);
 	zassert_ok(radiant_profile_lev_disp_tx_done(&disp, true));
 
 	(void)radiant_profile_lev_next(&lev, from_lev);
@@ -966,6 +1233,14 @@ ZTEST(radiant_profile_lev_disp, test_display_drives_lev)
 	zassert_equal(radiant_profile_lev_next(&lev, from_lev), RADIANT_PROFILE_SLOT_DATA);
 	zassert_equal(from_lev[0], 0x05u);
 	radiant_profile_lev_view_init(&view);
+	zassert_ok(radiant_profile_lev_view_rx(&view, from_lev));
+	zassert_equal(view.page5.wheel_mm, 1500u);
+
+	/* The application accepts the circumference; the next page 5 reports it. */
+	p5.wheel_mm = got16.wheel_mm;
+	radiant_profile_lev_set_page5(&lev, &p5);
+	zassert_ok(radiant_profile_lev_request(&lev, 0x05u, 1u));
+	zassert_equal(radiant_profile_lev_next(&lev, from_lev), RADIANT_PROFILE_SLOT_DATA);
 	zassert_ok(radiant_profile_lev_view_rx(&view, from_lev));
 	zassert_equal(view.page5.wheel_mm, 1990u);
 }

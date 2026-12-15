@@ -1104,7 +1104,8 @@ _TRK_DECODERS = {
 # same 1.5-byte layout as remaining range, fuel consumption, charge cycles
 # and wheel circumference. Page 4's byte [3] finishes TWO such fields: bits
 # 3..0 the cycle count (low byte [2]), bits 7..4 fuel (low byte [4]).
-# Page 16 travels the other way, display to LEV, acknowledged.
+# Page 16 travels the other way, display to LEV, acknowledged. Page 0xFB is
+# RadiANT's own optional addition, provisional.
 # ---------------------------------------------------------------------------
 
 LEV_DEVICE_TYPE = 0x14
@@ -1120,11 +1121,20 @@ PAGE_LEV_BATTERY = 0x04
 PAGE_LEV_CAPABILITIES = 0x05
 PAGE_LEV_DISPLAY = 0x10
 PAGE_LEV_SPEED_DISTANCE_2 = 0x22
+PAGE_LEV_EBIKE = 0xFB          # RadiANT, provisional: docs/device-profiles.md 3.6
 
 LEV_WHEEL_NOT_SET = 0xFFF      # page 16, see radiant_profile_lev.h
 LEV_TRAVEL_MODE_UNSET = 0xFF   # page 16
 LEV_ASSIST_PCT_UNKNOWN = 0xFF  # page 3
 LEV_SOC_EMPTY_WARNING = 0x80   # page 3 byte [1] bit 7
+
+LEV_EBIKE_MARKER = 0x52        # page 0xFB byte [1]; the number alone is not unique
+LEV_EBIKE_VERSION = 1          # byte [2]
+LEV_MOTOR_W_UNKNOWN = -0x8000
+LEV_MOTOR_W_MIN = -0x7FFD      # 0x8001 and 0x8002 are read as unknown too
+LEV_MOTOR_ENERGY_J = 10        # joules per count
+LEV_CHARGER = {0: "unknown", 1: "not connected", 2: "connected", 3: "charging"}
+LEV_WALK_ASSIST = {0: "unknown", 1: "inactive", 2: "active"}
 
 LEV_SYS_TURN_RIGHT = 0x01      # also page 16's command bits 3..0
 LEV_SYS_TURN_LEFT = 0x02
@@ -1384,6 +1394,48 @@ def decode_lev_display(payload: bytes) -> dict:
     return result
 
 
+def encode_lev_ebike(charger: int, walk_assist: int, motor_w,
+                     motor_energy: int) -> bytes:
+    """Page 0xFB, RadiANT e-bike status (provisional). motor_w in watts,
+    negative while regenerating, or None for no value; motor_energy the u16
+    accumulator in 10 J."""
+    w = LEV_MOTOR_W_UNKNOWN if motor_w is None else motor_w
+    if charger not in LEV_CHARGER or walk_assist not in LEV_WALK_ASSIST:
+        raise ValueError(f"charger {charger} or walk assist {walk_assist} is not defined")
+    if w != LEV_MOTOR_W_UNKNOWN and not LEV_MOTOR_W_MIN <= w <= 0x7FFF:
+        raise ValueError(f"motor power {w} W does not fit")
+    if not 0 <= motor_energy <= 0xFFFF:
+        raise ValueError(f"motor energy {motor_energy} does not fit 16 bits")
+    return bytes([PAGE_LEV_EBIKE, LEV_EBIKE_MARKER, LEV_EBIKE_VERSION,
+                  charger | (walk_assist << 2), w & 0xFF, (w >> 8) & 0xFF,
+                  motor_energy & 0xFF, motor_energy >> 8])
+
+
+def decode_lev_ebike(payload: bytes) -> dict:
+    """A 0xFB with another marker or version is somebody else's page, and
+    comes back raw like any unknown page. motor_energy is None whenever
+    motor_w is: the accumulator means nothing without it."""
+    if payload[1] != LEV_EBIKE_MARKER or payload[2] != LEV_EBIKE_VERSION:
+        return {"page": payload[0], "raw": payload}
+    w = _rd_le16(payload, 4)
+    w = w - 0x10000 if w >= 0x8000 else w
+    known = w >= LEV_MOTOR_W_MIN
+    return {
+        "page": payload[0],
+        "charger": LEV_CHARGER[payload[3] & 3],
+        "walk_assist": LEV_WALK_ASSIST.get((payload[3] >> 2) & 3, "unknown"),
+        "motor_w": w if known else None,
+        "motor_energy": _rd_le16(payload, 6) if known else None,
+    }
+
+
+def lev_motor_energy_delta_j(now: int, before: int) -> int:
+    """Joules between two motor_energy readings, negative for net
+    regeneration: a SIGNED 16-bit difference, unlike delta_u16()."""
+    d = (now - before) & 0xFFFF
+    return (d - 0x10000 if d >= 0x8000 else d) * LEV_MOTOR_ENERGY_J
+
+
 _LEV_DECODERS = {
     PAGE_LEV_SPEED_SYSTEM_1: decode_lev_page1,
     PAGE_LEV_SPEED_DISTANCE: decode_lev_page2,
@@ -1392,6 +1444,7 @@ _LEV_DECODERS = {
     PAGE_LEV_CAPABILITIES: decode_lev_page5,
     PAGE_LEV_DISPLAY: decode_lev_display,
     PAGE_LEV_SPEED_DISTANCE_2: decode_lev_page34,
+    PAGE_LEV_EBIKE: decode_lev_ebike,
 }
 
 

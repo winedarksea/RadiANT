@@ -616,6 +616,41 @@ class TestLevPages(unittest.TestCase):
     P4 = bytes([0x04, 0xFF, 0x2C, 0x21, 0x7D, 0x92, 0x0B, 0x02])
     P5 = bytes([0x05, 0xFF, 0x22, 0x30, 0xF8, 0xFF, 0xFF, 0xFF])
     P16 = bytes([0x10, 0x30, 0xF8, 0x18, 0x19, 0x01, 0xFF, 0x00])
+    EBIKE = bytes([0xFB, 0x52, 0x01, 0x07, 0x88, 0xFF, 0xF0, 0xFF])
+
+    def test_ebike_page(self):
+        self.assertEqual(ap.encode_lev_ebike(3, 1, -120, 0xFFF0), self.EBIKE)
+        self.assertEqual(ap.decode(self.EBIKE, ap.LEV_DEVICE_TYPE),
+                         {"page": 0xFB, "charger": "charging",
+                          "walk_assist": "inactive", "motor_w": -120,
+                          "motor_energy": 0xFFF0})
+        none = ap.encode_lev_ebike(0, 2, None, 7)
+        self.assertEqual(none[3:6], b"\x08\x00\x80")
+        for low in (0x00, 0x01, 0x02):      # every "no value" sentinel
+            body = none[:4] + bytes([low, 0x80]) + none[6:]
+            d = ap.decode(body, ap.LEV_DEVICE_TYPE)
+            self.assertIsNone(d["motor_w"])
+            self.assertIsNone(d["motor_energy"])
+        edge = none[:4] + b"\x03\x80" + none[6:]
+        self.assertEqual(ap.decode(edge, ap.LEV_DEVICE_TYPE)["motor_w"],
+                         ap.LEV_MOTOR_W_MIN)
+        tolerant = ap.decode(self.EBIKE[:3] + b"\xFE" + self.EBIKE[4:],
+                             ap.LEV_DEVICE_TYPE)
+        self.assertEqual((tolerant["charger"], tolerant["walk_assist"]),
+                         ("connected", "unknown"))
+
+    def test_ebike_page_of_another_manufacturer_stays_raw(self):
+        for offset in (1, 2):
+            body = bytearray(self.EBIKE)
+            body[offset] += 1
+            self.assertEqual(ap.decode(bytes(body), ap.LEV_DEVICE_TYPE),
+                             {"page": 0xFB, "raw": bytes(body)})
+
+    def test_ebike_energy_delta_is_signed(self):
+        for now, before, joules in ((75, 0, 750), (0, 25, -250), (100, 65500, 1360),
+                                    (65500, 100, -1360), (0x7FFF, 0, 327670)):
+            with self.subTest(now=now, before=before):
+                self.assertEqual(ap.lev_motor_energy_delta_j(now, before), joules)
 
     def test_golden_encoders(self):
         travel = ap.lev_pack_travel_mode(2, 1)
@@ -703,6 +738,12 @@ class TestLevPages(unittest.TestCase):
             (ap.encode_lev_display, (0, 0xC1, 0, 0)),          # travel mode bits 7..6
             (ap.encode_lev_page4, (0, 0, 256, 0)),             # voltage wrapped to 0
             (ap.encode_lev_page4, (0, 0, 0, 0x10000)),         # distance wrapped to 0
+            (ap.encode_lev_ebike, (4, 0, 0, 0)),               # charger state
+            (ap.encode_lev_ebike, (0, 3, 0, 0)),               # walk assist reserved
+            (ap.encode_lev_ebike, (0, 0, -32767, 0)),          # the 0x8001 sentinel
+            (ap.encode_lev_ebike, (0, 0, -32766, 0)),          # the 0x8002 sentinel
+            (ap.encode_lev_ebike, (0, 0, 0x8000, 0)),
+            (ap.encode_lev_ebike, (0, 0, 0, 0x10000)),
         ]
         for fn, args in bad:
             with self.subTest(fn=fn.__name__, args=args), self.assertRaises(ValueError):
