@@ -8694,6 +8694,163 @@ ZTEST(api, test_fec_pending_not_sent_from_a_late_reacquiring_frame)
 }
 
 /*
+ * Actuator plan Phase 3R: the MPSL gate's leads. Placing a reservation
+ * needs 3250 us of notice (PLACE_LEAD_US 3000 + HEAD_MARGIN_US), more than
+ * the 2190 us reply offset, so under the ordinary rule a lever with BLE
+ * never answered the first beacon it heard (bench 2026-12-15: 200 of 200 a
+ * frame later). Programming inside a grant already held needs only the
+ * nRF's arm lead.
+ */
+#define MPSL_PLACE_LEAD_US 3250u
+
+static void arbitrated_caps(void)
+{
+	k_sched_lock();
+	fake_radio_caps_mut()->min_arm_lead_us = MPSL_PLACE_LEAD_US;
+	zassert_true(fake_radio_caps_mut()->min_arm_lead_in_grant_us <
+			     RADIANT_TRANSFER_SLOT_REPLY_US,
+		     "setup: the in-grant lead must fit the reply offset");
+	k_sched_unlock();
+}
+
+/* A lever's press: the slave opened (here: dropped to search) with its
+ * command held, and the first master frame heard. `held` is where the scan
+ * chunk's grant ends, relative to the acquiring frame's sync, or 0 for no
+ * grant. Returns the transmit armed at the reply slot, or NULL. */
+static const struct fake_radio_arm *ri_first_beacon(int32_t held, uint16_t *number,
+						     radiant_time_t *sync_out)
+{
+	const struct fake_radio_arm *w;
+	radiant_time_t sync;
+
+	(void)fec_acquire(0u, true);
+	drop_to_search(CH);
+	zassert_ok(radiant_ant_acknowledge_message_tx(CH, 8u, peer_payload));
+	arbitrated_caps();
+	w = armed_search_window();
+	sync = w->t_open + 1000u;
+	fake_radio_set_held_until((held == 0) ? 0u : (radiant_time_t)((int64_t)sync + held));
+	(void)air_in_sweep(RADIANT_CTRL_BROADCAST, sync, number);
+	*sync_out = sync;
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
+		      "setup: the channel did not acquire");
+	return last_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ0);
+}
+
+/* Where the whole exchange ends after the acquiring frame: the command at
+ * the reply slot, then the acknowledgement window and its frame. */
+static uint32_t ri_exchange_us(void)
+{
+	return RADIANT_TRANSFER_SLOT_REPLY_US + RADIANT_TRANSFER_REPLY_US +
+	       RADIANT_TRANSFER_ACK_GUARD_US +
+	       radiant_frame_tail_us(radiant_frame_format(RADIANT_FRAME_CFG_TRACKING)) +
+	       radiant_radio_caps_get()->rx_close_hold_us;
+}
+
+/* The scan chunk's grant covers the exchange: the command goes in the first
+ * beacon's reply slot, at the in-grant lead, and is acknowledged there. */
+ZTEST(api, test_ri_command_sent_in_first_beacon_inside_held_grant)
+{
+	uint16_t number;
+	uint32_t sent;
+	uint32_t in_grant;
+	radiant_time_t sync;
+	const struct fake_radio_arm *tx;
+
+	api_long_match();
+	sent = radiant_api_stats_get()->xfer_pending_reacquired;
+	in_grant = radiant_api_stats_get()->xfer_reply_in_grant;
+	tx = ri_first_beacon(20000, &number, &sync);
+	zassert_not_null(tx, "the first beacon's reply slot was not used inside "
+			 "the held grant");
+	zassert_equal(sync + RADIANT_TRANSFER_SLOT_REPLY_US, tx->t_sync_at);
+	zassert_mem_equal(peer_payload, &tx->body[2], 8u);
+	zassert_equal(sent + 1u, radiant_api_stats_get()->xfer_pending_reacquired);
+	zassert_equal(in_grant + 1u, radiant_api_stats_get()->xfer_reply_in_grant);
+	ack_from_peer(number, tx);
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED));
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
+	fake_radio_set_held_until(0u);
+	end_of_test();
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
+}
+
+/* No grant held (or a backend that cannot say): the placement lead rules, the
+ * acquiring frame does not send, and the command is kept, not spent. */
+ZTEST(api, test_ri_command_kept_without_held_grant)
+{
+	uint16_t number;
+	uint32_t sent;
+	uint32_t in_grant;
+	radiant_time_t sync;
+
+	api_long_match();
+	sent = radiant_api_stats_get()->xfer_pending_reacquired;
+	in_grant = radiant_api_stats_get()->xfer_reply_in_grant;
+	zassert_is_null(ri_first_beacon(0, &number, &sync),
+			"a send was armed at the in-grant lead with no grant held");
+	zassert_equal(sent, radiant_api_stats_get()->xfer_pending_reacquired);
+	zassert_equal(in_grant, radiant_api_stats_get()->xfer_reply_in_grant);
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
+		      "the held command was spent");
+	end_of_test();
+}
+
+/* A grant that ends inside the acknowledgement window would carry the command
+ * and lose its acknowledgement, which spends the command (acknowledged data
+ * is not retried): the first beacon is passed over. One microsecond more and
+ * it is used. */
+ZTEST(api, test_ri_command_kept_when_grant_ends_before_its_ack)
+{
+	uint16_t number;
+	radiant_time_t sync;
+
+	api_long_match();
+	zassert_is_null(ri_first_beacon((int32_t)ri_exchange_us() - 1, &number, &sync),
+			"a send was armed whose acknowledgement the grant cannot hold");
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
+	fake_radio_set_held_until(0u);
+	end_of_test();
+
+	api_long_match();
+	zassert_not_null(ri_first_beacon((int32_t)ri_exchange_us(), &number, &sync),
+			 "a grant holding the exact exchange was not used");
+	fake_radio_set_held_until(0u);
+	end_of_test();
+}
+
+/*
+ * The scan chunk of a searching slave that can send carries the exchange's
+ * follow-on reserve from its first post, before any command is held: that is
+ * what keeps an elastic MPSL grant far enough ahead for the reply and its ACK
+ * window, and a lever holds its command only after that chunk is placed (bench
+ * 2026-12-15). A receive-only slave never sends and reserves nothing.
+ */
+ZTEST(api, test_ri_search_chunk_reserves_the_exchange)
+{
+	const uint16_t want = (uint16_t)(RADIANT_TRANSFER_SLOT_REPLY_US +
+					 RADIANT_TRANSFER_REPLY_US +
+					 RADIANT_TRANSFER_ACK_GUARD_US + 150u);
+
+	api_long_match();
+	(void)fec_acquire(0u, true);
+	drop_to_search(CH);
+	zassert_equal(want, armed_search_window()->follow_on_us,
+		      "a search that may answer its first frame reserves no air");
+	end_of_test();
+
+	zassert_ok(radiant_ant_channel_unassign(CH));
+	zassert_ok(radiant_ant_channel_assign(CH,
+		(uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY, 0u, 0u));
+	zassert_ok(radiant_ant_channel_id_set(CH, 0u, 0u, 0u));
+	zassert_ok(radiant_ant_channel_open(CH));
+	api_housekeep_passes();
+	zassert_equal(0u, armed_search_window()->follow_on_us,
+		      "a receive-only search reserved air");
+	end_of_test();
+}
+
+/*
  * A carrier whose chunk still serves another searching channel keeps it:
  * the reacquiring frame does not send, and the next tracked frame, a period
  * later and inside the deadline, does.

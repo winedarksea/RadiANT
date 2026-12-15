@@ -56,6 +56,12 @@ bool gate_held(void)
 	return false;
 }
 
+radiant_time_t gate_held_until(void)
+{
+	/* The backend owns the radio: no grant, so nothing to report. */
+	return 0u;
+}
+
 bool gate_in_signal(void)
 {
 	/*

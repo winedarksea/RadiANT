@@ -1030,6 +1030,26 @@ int radiant_radio_disable(void);
 radiant_time_t radiant_radio_now(void);
 
 /*
+ * How far air this backend already holds runs: an operation armed now at
+ * caps.min_arm_lead_in_grant_us is served without a new reservation if its
+ * air (a transmit's last bit of body and CRC; a receive window's close plus
+ * its frame) ends by this instant. 0 = nothing is held, or the backend owns
+ * the radio, where caps.min_arm_lead_us applies everywhere and this says
+ * nothing.
+ *
+ * Why it exists: a frame heard in a scan chunk can be answered in its own
+ * reply slot (a lever's command in the first beacon it hears, actuator plan
+ * Phase 3R). A search window reserves no follow-on air (it cannot know a
+ * reply is coming), but an arbitrated backend's grant for the chunk often
+ * still covers the reply and its acknowledgement. Only a backend that knows
+ * its grant can say so; the MPSL gate does.
+ *
+ * Callable from a radio callback, where it is meant to be used: a grant is
+ * only known to outlive the operation in progress there.
+ */
+radiant_time_t radiant_radio_held_until(void);
+
+/*
  * Arm a transmit or a receive. At most one operation exists at a time: a
  * second arm call while one is armed or running returns RADIANT_RADIO_EBUSY.
  * Chain by arming the next operation from the completion callback.

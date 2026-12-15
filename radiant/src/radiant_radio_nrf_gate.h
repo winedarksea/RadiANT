@@ -156,6 +156,13 @@ void gate_release(void);
 bool gate_held(void);
 
 /*
+ * radiant_radio_held_until() for this gate: where the held grant's usable air
+ * ends (an in-grant arm must end its air by then), or 0 with none held.
+ * Always 0 on the direct gate, where the backend owns the radio.
+ */
+radiant_time_t gate_held_until(void);
+
+/*
  * Forget a reservation still waiting to be granted, without touching a grant
  * that is held. For aborting a staged operation while the release of the held
  * grant is owed (radiant_radio_nrf.c, THE GRANT HANDOFF): gate_release() only

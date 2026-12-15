@@ -1948,6 +1948,53 @@ static void api_search_acquired_exchange(uint8_t ch,
 	}
 }
 
+/*
+ * Can a held command still go in the reply slot of the frame that acquired
+ * the channel (t_sync + RADIANT_TRANSFER_SLOT_REPLY_US)? Radio callback.
+ *
+ * With the ordinary lead it can whenever the frame reached us early enough.
+ * On an arbitrated backend (the MPSL gate) that lead is the placement notice,
+ * 3250 us at the fastest configuration, which never fits the 2190 us offset:
+ * a lever with BLE never answered the first beacon it heard (bench
+ * 2026-12-15, Pro Micro, 200 of 200 sent a frame later, P50 18.8 ms against
+ * 7.4 ms on the direct backend). The scan chunk's own grant usually still
+ * covers the reply, so the send goes at the in-grant lead when the backend
+ * says its held air runs past the whole exchange: the command and the
+ * acknowledgement window radiant_burst.c opens after it (one-packet data
+ * reserves nothing past that window). Short of that the command is kept for
+ * the next tracked frame, as before: a send the backend refused would spend
+ * it, since acknowledged data is not retried.
+ */
+static bool api_acquire_reply_armable(radiant_time_t t_sync)
+{
+	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
+	const radiant_time_t t_reply =
+		t_sync + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
+	const radiant_time_t now = radiant_radio_now();
+	const uint32_t       ig = caps->min_arm_lead_in_grant_us;
+	radiant_time_t       held;
+	radiant_time_t       need;
+
+	if (now + (radiant_time_t)caps->min_arm_lead_us < t_reply) {
+		return true;
+	}
+	if (ig == 0u || ig >= caps->min_arm_lead_us ||
+	    now + (radiant_time_t)ig >= t_reply) {
+		return false;
+	}
+	held = radiant_radio_held_until();
+	need = t_reply + (radiant_time_t)RADIANT_TRANSFER_REPLY_US +
+	       (radiant_time_t)RADIANT_TRANSFER_ACK_GUARD_US +
+	       (radiant_time_t)radiant_frame_tail_us(
+		       radiant_frame_format(RADIANT_FRAME_CFG_TRACKING)) +
+	       (radiant_time_t)caps->rx_close_hold_us;
+	if (held == 0u || held < need) {
+		return false;
+	}
+	api_stats.xfer_reply_in_grant++;
+	return true;
+}
+
 /* The sweep offered this channel a device. Runs in the radio interrupt. */
 static void api_search_acquired(uint8_t channel,
 				const struct radiant_search_result *r, void *user)
@@ -2133,11 +2180,8 @@ static void api_search_acquired(uint8_t channel,
 	if (post && !is_scan && !exchange && api_ch[channel].ack_pending &&
 	    !radiant_channel_is_master(channel) && api_shared_may_reply(shared) &&
 	    radiant_ctrl_is_master_opener(r->frame.ctrl_byte) &&
-	    r->t_sync_exact &&
-	    radiant_radio_now() +
-			    (radiant_time_t)radiant_radio_caps_get()->min_arm_lead_us <
-		    r->t_sync + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US &&
-	    api_ack_pending_sendable(channel) &&
+	    r->t_sync_exact && api_ack_pending_sendable(channel) &&
+	    api_acquire_reply_armable(r->t_sync) &&
 	    api_search_release_carrier(channel, &released)) {
 		api_ack_pending_send(channel, r->t_sync);
 		if (radiant_transfer_is_idle(&api_xfer[channel])) {
@@ -2412,6 +2456,8 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
  * leaves the retry to the next (rate-limited) pump.
  */
 static bool api_arming;
+static uint16_t api_search_follow_on(void);
+
 static void api_post_search_window(radiant_time_t now)
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
@@ -2483,6 +2529,9 @@ static void api_post_search_window(radiant_time_t now)
 	/* Never STOP_ON_FIRST here: the HAL forbids it with more than one
 	 * filter, and several masters may transmit in one dwell. */
 	req.stop_on_first = false;
+	/* A searching slave that can send may answer the first master frame it
+	 * hears (Phase 3R): hold air for that exchange. */
+	req.follow_on_us = api_search_follow_on();
 
 	if (radiant_sched_request_rx(ch, &req) != RADIANT_RADIO_OK_RC) {
 		radiant_search_arm_failed(&api_search);
@@ -2532,6 +2581,36 @@ BUILD_ASSERT(API_FOLLOW_ON_TRACK_US <= UINT16_MAX,
 BUILD_ASSERT(RADIANT_TRANSFER_OPENER_REPLY_US + API_FRAME_AIRTIME_US <=
 		     API_FOLLOW_ON_TRACK_US,
 	     "the tracked reserve does not cover an opener's acknowledgement");
+
+/*
+ * Follow-on reserve of a sweep chunk. A slave channel that can send may hold a
+ * command while it searches, and sends it in the reply slot of the first master
+ * frame it hears (api_search_acquired(); the receiver-initiated lever, Phase
+ * 3R), so the sweep reserves a tracked window's exchange. Under the MPSL gate
+ * this is what keeps the elastic scan grant far enough ahead of itself for the
+ * reply and its ACK window (g.ext_lead_us there). Decided per channel, not by a
+ * held command: a lever holds its command just after the channel opens, when the
+ * first chunk is already placed. Re-posting that chunk lost 68 of 200 presses on
+ * the bench (2026-12-15): MPSL refused grants and the first bites shrank, most
+ * likely against the chunk's own outstanding request. A scan, a receive-only slave and a secured channel never
+ * send from an acquiring frame, and reserve nothing. Zero cost where the backend
+ * owns the radio.
+ */
+static uint16_t api_search_follow_on(void)
+{
+	for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
+		if (radiant_search_is_searching(&api_search, ch) &&
+		    radiant_search_chan_mode(&api_search, ch) !=
+			    RADIANT_SEARCH_MODE_SCAN &&
+		    !radiant_channel_is_master(ch) &&
+		    radiant_channel_type_get(ch) !=
+			    (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY &&
+		    !radiant_sec_channel_is_secured(ch)) {
+			return (uint16_t)API_FOLLOW_ON_TRACK_US;
+		}
+	}
+	return 0u;
+}
 
 /*
  * The turnaround's own reserve, from its t_close: a slave's acknowledged data

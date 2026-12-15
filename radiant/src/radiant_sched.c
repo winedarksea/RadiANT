@@ -499,9 +499,9 @@ static radiant_time_t in_grant_lead(void)
 static bool in_reserve(const struct sched_slot *sl)
 {
 	radiant_time_t last;
+	radiant_time_t held;
 
-	if (!s.in_radio_cb || s.reserve_end == 0u ||
-	    in_grant_lead() >= arm_lead()) {
+	if (!s.in_radio_cb || in_grant_lead() >= arm_lead()) {
 		return false;
 	}
 	if (sl->kind == (uint8_t)SLOT_TX) {
@@ -511,7 +511,23 @@ static bool in_reserve(const struct sched_slot *sl)
 	} else {
 		return false;
 	}
-	return last <= s.reserve_end;
+	if (s.reserve_end != 0u && last <= s.reserve_end) {
+		return true;
+	}
+	/*
+	 * A transmit answering a frame heard in a scan chunk (a lever's command
+	 * in the first beacon it hears, actuator plan Phase 3R): the search
+	 * window asked for no follow-on, since it could not know a reply was
+	 * coming, but its grant may still hold the air. Only a transmit, and
+	 * only if its whole frame ends inside the air the backend says it holds;
+	 * 0 from a backend that owns the radio or holds nothing.
+	 */
+	if (sl->kind == (uint8_t)SLOT_TX) {
+		held = radiant_radio_held_until();
+		return held != 0u &&
+		       sl->t_start + (radiant_time_t)radiant_frame_tail_us(sl->fmt) <= held;
+	}
+	return false;
 }
 
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
@@ -1381,6 +1397,10 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	radiant_time_t           cap_close;
 	uint32_t             flags = 0u;
 	uint16_t             follow_on = 0u;
+	/* Under a scan leader, the bounded members' share of follow_on. The scan's
+	 * own is kept by its elastic grant ahead of now, not past the chunk: it is
+	 * not a reserve, and in_reserve() asks the HAL how far the air runs. */
+	uint16_t             fo_bounded = 0u;
 	uint32_t             k;
 	uint32_t             op = 0u;
 	uint8_t              i;
@@ -1526,6 +1546,9 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 		if (m->follow_on_us > follow_on) {
 			follow_on = m->follow_on_us;
 		}
+		if (!m->continuous && m->follow_on_us > fo_bounded) {
+			fo_bounded = m->follow_on_us;
+		}
 	}
 
 	/* STOP_ON_FIRST saves current on a single-master window, but the HAL forbids
@@ -1581,7 +1604,10 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	s.armed_rf = lead->rf_index;
 	s.armed_stop_on_first = (flags & RADIANT_RX_STOP_ON_FIRST) != 0u;
 	s.armed_continuous = lead->continuous;
-	s.reserve_end = (follow_on != 0u) ? close + (radiant_time_t)follow_on : 0u;
+	if (!lead->continuous) {
+		fo_bounded = follow_on;
+	}
+	s.reserve_end = (fo_bounded != 0u) ? close + (radiant_time_t)fo_bounded : 0u;
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	s.tail_end = 0u;
 	if (!lead->continuous) {

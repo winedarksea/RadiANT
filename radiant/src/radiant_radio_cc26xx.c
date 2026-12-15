@@ -2106,6 +2106,13 @@ radiant_time_t radiant_radio_now(void)
 	return now_us();
 }
 
+radiant_time_t radiant_radio_held_until(void)
+{
+	/* No grant this backend could report beyond an operation's own
+	 * follow-on reserve, which the core already tracks. */
+	return 0u;
+}
+
 /* --- Arm --- */
 
 /* The next operation id. 0 means "no operation" (HAL), so the wrap skips it,
