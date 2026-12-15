@@ -221,8 +221,56 @@ gap 700-1100 ms, so every press finds the gear changer in standby. Raw:
   save all but the first; it was not built, because an entry comes after 30
   minutes without a shift.
 
-Not run: standby with the gear changer's BLE connected; a group member
-(a front derailleur) across an entry to standby; a current meter.
+**Beside a busy BLE link.** The PC stand-in for a phone (`act_phone.py`)
+held a connection to the gear changer at 7.5 ms and latency 0, with a write
+and a notification every 20 ms (11340 round trips, 0 lost).
+
+| Press, BLE busy | n | Lost | P50 ms | P95 ms | P99 ms | Max ms |
+|---|---|---|---|---|---|---|
+| Awake, 120 Hz | 200 | 0 | 11.2 | 19.2 | 20.0 | 22.9 |
+| Standby, 4 Hz | 200 | 0 | 147.9 | 362.6 | 438.4 | 446.4 |
+
+23 of the 200 standby presses (11.5 %) waited past one beacon interval,
+against 4 of 400 with BLE idle. MPSL gives those beacons' air to BLE, and a
+thinned master does not try again until its next kept slot. None waited past
+two.
+
+**A front derailleur beside it.** The L15 (`s_mem_l15`) stands in for a
+front derailleur that takes forwarded shifts, as in the forwarding arms
+below. It listened in three ways: always at 273 counts, always at 8190, or
+*following* (`act member <id> follow`: 273 once it sees a shift, 8190 once it
+loses the primary). Press edge to the member's acknowledgement:
+
+| Primary | Member | n | Lost | P50 ms | P95 ms | Max ms |
+|---|---|---|---|---|---|---|
+| Awake | 273 | 60 | 0 | 23.7 | 28.2 | 35.0 |
+| Awake | 8190 | 100 | 0 | 99.2 | 257.7 | 339.5 |
+| Awake | Following | 100 | 0 | 24.1 | 28.1 | 247.4 |
+| Standby, 400 ms awake | 273 | 120 | 0 | 147.0 | 254.2 | 274.6 |
+| Standby, 400 ms awake | 8190 | 120 | **7** | 323.2 | 483.2 | 502.2 |
+| Standby, 400 ms awake | Following | 120 | **4** | 357.5 | 486.0 | 595.2 |
+| Standby, 1500 ms awake | 8190 | 60 | 0 | 369.5 | 493.6 | 627.7 |
+| Standby, 1500 ms awake | Following | 100 | 0 | 380.1 | 498.8 | 732.5 |
+
+- **The 11 lost shifts are explained by the 400 ms awake time**, which is
+  shorter than a forwarded shift can take. The primary went back to standby
+  while it was still forwarding. With 1500 ms, 160 of 160 arrived.
+- **The one slow shift of the awake following arm** (247 ms) was its first:
+  the arm reopens the primary's channel, so the member had just lost it.
+
+Member receive time with the primary in standby and no presses, 40 s:
+
+| Member | Receive | Share | Losses |
+|---|---|---|---|
+| 273 | 31.5 s | 77 % | 188 |
+| 8190 | 0.044 s | 0.11 % | 0 |
+| Following | 0.045 s | 0.11 % | 1 |
+
+A 273-count member finds a beacon, misses the next eight slots, and searches
+again, all the time the primary is in standby. While the primary is awake
+the following member receives for 2.7 % of the time.
+
+Not run: a current meter.
 
 ## Owner reading (2026-12-14)
 
@@ -401,6 +449,7 @@ Built in the `C:\wt_act0b` worktree (branch `wip/act-0b`):
 | `d_rem` (sysbuild) | Pro Micro | remote + `pwr.conf` (radio counters) | — |
 | `s_comp_mpsl` (sysbuild, `C:\wt_actsb`) | Feather | component + ble + `pwr.conf`, standby beacon | 3000 (min 2250) |
 | `s_rem_dir` (sysbuild, `C:\wt_actsb`) | Pro Micro | remote + `pwr.conf` | - |
+| `s_mem_l15` (sysbuild, `C:\wt_actsb`) | nRF54L15 DK | remote + `pwr.conf`, press pin 4: the following member | - |
 | `f_rem_l15` (sysbuild) | nRF54L15 DK | remote + `pwr.conf`, press pin 4: lever B, or member | — |
 | `d_mem_l15` (sysbuild) | nRF54L15 DK | component, press pin 4: the member with its own master (second-channel forwarding) | — |
 

@@ -543,7 +543,8 @@ min_scenarios: 66
 # radiant.unit and radiant.api floor to what ran. New here: the standby beacon
 # policy (7 cases in each unit scenario) and thinned master slots (5 in each api
 # scenario); the rest is earlier coverage whose floors had not been raised.
-min_testcases: 28504
+# 2026-12-15 (bluefin sb6, 30390 executed): +9 (a wake during a thinned beacon x 9 radiant.api scenarios).
+min_testcases: 28513
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -758,7 +759,7 @@ min_cases.radiant.unit.pairing_no_rng: 1728
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api: 203
+min_cases.radiant.api: 204
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -766,7 +767,7 @@ min_cases.radiant.api: 203
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.sec: 214
+min_cases.radiant.api.sec: 215
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -780,7 +781,7 @@ min_cases.radiant.api.sec: 214
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.sec_host: 293
+min_cases.radiant.api.sec_host: 294
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
@@ -790,7 +791,7 @@ min_cases.radiant.api.sec_host: 293
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.crc_repair: 208
+min_cases.radiant.api.crc_repair: 209
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
@@ -800,7 +801,7 @@ min_cases.radiant.api.crc_repair: 208
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.crc_bits: 217
+min_cases.radiant.api.crc_bits: 218
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
@@ -811,14 +812,14 @@ min_cases.radiant.api.crc_bits: 217
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.diag: 211
+min_cases.radiant.api.diag: 212
 # radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
 # suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
 # observed count (radiant.api ran 160 in the same run).
 # 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.reply_window: 203
+min_cases.radiant.api.reply_window: 204
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -1383,7 +1384,7 @@ min_cases.radiant.unit.multi_addr: 1749
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
-min_cases.radiant.api.multi_addr: 201
+min_cases.radiant.api.multi_addr: 202
 
 # radiant.ble_source (2026-12-09, bluefin bl6f, wip/ble-6b): radiant/tests/ble_source - the BLE source
 # (each kind's BLE samples equal the ANT+ adapter's for the same reading; RR and synthesised beats,
@@ -1406,4 +1407,4 @@ min_cases.radiant.unit.matter_bike_light: 1743
 min_cases.radiant.unit.ch4: 1553
 # radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
 # without the bridge's burst-buffer ledger.
-min_cases.radiant.api.ch4: 198
+min_cases.radiant.api.ch4: 199
