@@ -76,6 +76,7 @@ void stats_lost(void);
 void stats_note(const char *what);   /* counted extras: "dup", "late", "badtag" */
 void stats_print(const struct shell *sh);
 void stats_dump(const struct shell *sh);
+void pwr_print(const struct shell *sh, bool reset);
 
 /* The press line, gpio0 pin CONFIG_ACT_PRESS_PIN. */
 int line_init(bool output);

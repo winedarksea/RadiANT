@@ -13,8 +13,10 @@
  *     move_ms; steps add to the target with one waiting step at most. The
  *     latency recorded is press edge to the action (the wait included); the
  *     time to a settled gear is kept apart (SETTLE).
- *   - `act sleep <period> <idle_ms>`: after idle_ms with no command the master
- *     drops to `period` (the sleep grid); a command wakes it to the fast grid.
+ *   - `act standby <every> <idle_ms>`: after idle_ms with no command the
+ *     master sends one slot in `every` (radiant_profile_standby); a command
+ *     brings every slot back. The channel stays open and keeps its grid. (The
+ *     Phase 0B `act sleep` closed and reopened the channel instead.)
  *   - `act fwd ri|track|off [devnum]`: the primary forwards every action to a
  *     member (a front derailleur, another component image) over channel 1;
  *     the latency recorded is press edge to the member's acknowledgement.
@@ -27,6 +29,7 @@
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/byteorder.h>
 #include <radiant/radiant_ant.h>
+#include <radiant/radiant_profile_standby.h>
 #include <radiant/radiant_wire.h>
 
 #include "act.h"
@@ -75,12 +78,11 @@ static bool chord_pending;
 static int chord_dir;
 static uint32_t chord_ctr;
 
-/* Sleep grid. */
-static uint16_t sleep_period;   /* 0 = never sleeps */
-static uint32_t idle_ms = 1000u;
-static bool asleep;
+/* Standby beacon (under `lock`). */
+static struct radiant_profile_standby sb;   /* zero = never goes to standby */
 static bool press_asleep;
 static uint32_t n_press_asleep, n_press_awake;
+static uint32_t n_sb_enter, n_sb_wake, n_sb_err;
 
 /* Forwarding to a member. */
 /* FWD_MASTER: the member tracks this master's channel (it listens to it for
@@ -102,17 +104,12 @@ static K_WORK_DEFINE(report_work, report_fn);
 static void timeout_fn(struct k_timer *t);
 static void chord_fn(struct k_timer *t);
 static void move_fn(struct k_timer *t);
-static void idle_fn(struct k_timer *t);
 static K_TIMER_DEFINE(press_timer, press_fn, NULL);
 static K_TIMER_DEFINE(timeout_timer, timeout_fn, NULL);
 static K_TIMER_DEFINE(chord_timer, chord_fn, NULL);
 static K_TIMER_DEFINE(move_timer, move_fn, NULL);
-static K_TIMER_DEFINE(idle_timer, idle_fn, NULL);
-static void grid_fn(struct k_work *w);
-static K_WORK_DELAYABLE_DEFINE(grid_work, grid_fn);
-/* A wake waits this long, so the ACK of the waking command goes out on the
- * old grid before the channel is reopened on the fast one. */
-#define WAKE_DELAY_MS 30
+static void standby_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(standby_work, standby_fn);
 static int open_channel(void);
 static int close_channel(void);
 
@@ -144,7 +141,7 @@ static void press_fn(struct k_timer *t)
 		outstanding = true;
 		t_press = act_now_us();
 		tx_at_press = atomic_get(&n_tx);
-		press_asleep = asleep;
+		press_asleep = sb.standby;
 		line_set(1);
 		k_timer_start(&timeout_timer, K_MSEC(timeout_ms), K_NO_WAIT);
 	}
@@ -384,7 +381,7 @@ static void act_locked(int dir)
 	k_timer_stop(&timeout_timer);
 	stats_add((uint32_t)(now - t_press));
 	slot_hist[MIN((unsigned long)(atomic_get(&n_tx) - tx_at_press), 7u)]++;
-	if (sleep_period != 0u) {
+	if (sb.awake_ms != 0u) {
 		if (press_asleep) {
 			n_press_asleep++;
 		} else {
@@ -409,57 +406,49 @@ static void chord_fn(struct k_timer *t)
 	k_spin_unlock(&lock, k);
 }
 
-/* ── Sleep grid ── */
+/* ── Standby beacon ── */
 
-static uint16_t fast_period = 273u;
-static volatile bool want_sleep;
-
-static void idle_fn(struct k_timer *t)
+static void standby_set(uint8_t every)
 {
-	ARG_UNUSED(t);
-	if (sleep_period != 0u) {
-		want_sleep = true;
-		k_work_reschedule(&grid_work, K_NO_WAIT);
+	if (radiant_ant_master_slot_every_set(ACT_CH, every) != 0) {
+		n_sb_err++;
 	}
 }
 
-/* Moves the master to the grid want_sleep asks for; a repeated request for
- * the grid it is already on does nothing. */
-static void grid_fn(struct k_work *w)
+/* Goes to standby when the time is up, and sleeps until then. An input in
+ * between only moves the deadline: this wakes, finds time left and waits on. */
+static void standby_fn(struct k_work *w)
 {
-	ARG_UNUSED(w);
-	bool to_sleep = want_sleep && sleep_period != 0u;
+	uint32_t due;
+	uint8_t every;
+	k_spinlock_key_t k = k_spin_lock(&lock);
 
-	if (to_sleep == asleep) {
-		return;
-	}
-	(void)close_channel();
-	period = to_sleep ? sleep_period : fast_period;
-	asleep = to_sleep;
-	(void)open_channel();
-	if (!asleep && sleep_period != 0u) {
-		k_timer_start(&idle_timer, K_MSEC(idle_ms), K_NO_WAIT);
+	ARG_UNUSED(w);
+	every = radiant_profile_standby_poll(&sb, k_uptime_get_32());
+	due = radiant_profile_standby_due_ms(&sb, k_uptime_get_32());
+	n_sb_enter += (every != 0u);
+	k_spin_unlock(&lock, k);
+	if (every != 0u) {
+		standby_set(every);
+	} else if (due != UINT32_MAX) {
+		k_work_reschedule(&standby_work, K_MSEC(due));
 	}
 }
 
 void comp_execute_dir(uint32_t ctr, uint8_t via, int dir)
 {
 	ARG_UNUSED(via);
+	uint8_t every = 0u;
 	k_spinlock_key_t k = k_spin_lock(&lock);
 
 	atomic_inc(&n_exec);
-	if (sleep_period != 0u) {
-		if (asleep) {
-			want_sleep = false;
-			k_work_reschedule(&grid_work, K_MSEC(WAKE_DELAY_MS));
-		} else {
-			k_timer_start(&idle_timer, K_MSEC(idle_ms), K_NO_WAIT);
-		}
-	}
 	if (ctr == last_ctr) {
 		stats_note("dup");
 	} else {
 		last_ctr = ctr;
+		/* Its tag passed and it is new: the only thing that wakes. */
+		every = radiant_profile_standby_on_input(&sb, k_uptime_get_32());
+		n_sb_wake += (every != 0u);
 		if (outstanding && !chord_pending) {
 			if (shift_on) {
 				if (!base_known) {
@@ -487,6 +476,10 @@ void comp_execute_dir(uint32_t ctr, uint8_t via, int dir)
 		}
 	}
 	k_spin_unlock(&lock, k);
+	if (every != 0u) {
+		standby_set(every);
+		k_work_reschedule(&standby_work, K_NO_WAIT);
+	}
 }
 
 void comp_execute(uint32_t ctr, uint8_t via)
@@ -720,7 +713,6 @@ static int cmd_period(const struct shell *sh, size_t argc, char **argv)
 		}
 		(void)close_channel();
 		period = (uint16_t)p;
-		asleep = false;
 		rc = open_channel();
 		shell_print(sh, "period %u (%u.%02u Hz) reopen rc %d", period,
 			    32768u / period, (3276800u / period) % 100u, rc);
@@ -832,7 +824,7 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    "tx=%ld rx=%ld closed=%ld exec=%ld line=%d devnum=%u freq=%u asleep=%d",
 		    r1_mode, period, act_link_names[link], remaining, outstanding,
 		    atomic_get(&n_tx), atomic_get(&n_rx_data), atomic_get(&n_closed),
-		    atomic_get(&n_exec), line_get(), act_dev_num, act_freq, asleep);
+		    atomic_get(&n_exec), line_get(), act_dev_num, act_freq, sb.standby);
 	shell_print(sh, "SLOTS %u %u %u %u %u %u %u %u", slot_hist[0], slot_hist[1],
 		    slot_hist[2], slot_hist[3], slot_hist[4], slot_hist[5], slot_hist[6],
 		    slot_hist[7]);
@@ -850,10 +842,13 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 			    sh_extra, n, n ? settle_pct(n, 50) : 0u, n ? settle_pct(n, 95) : 0u,
 			    n ? settle_pct(n, 99) : 0u, n ? settle_sorted[n - 1u] : 0u);
 	}
-	if (sleep_period != 0u) {
-		shell_print(sh, "SLEEP period=%u idle_ms=%u asleep_presses=%u awake_presses=%u",
-			    sleep_period, idle_ms, n_press_asleep, n_press_awake);
+	if (sb.awake_ms != 0u) {
+		shell_print(sh, "SLEEP every=%u idle_ms=%u asleep_presses=%u awake_presses=%u "
+			    "enter=%u wake=%u err=%u",
+			    sb.every, sb.awake_ms, n_press_asleep, n_press_awake, n_sb_enter,
+			    n_sb_wake, n_sb_err);
 	}
+	pwr_print(sh, argc > 1);
 	if (fwd_mode != FWD_OFF) {
 		shell_print(sh, "FWD mode=%s dev=%u ok=%u fail=%u retry=%u hop_mean=%u hop_max=%u "
 			    "open=%ld synced=%ld",
@@ -966,32 +961,30 @@ static int cmd_shift(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-static int cmd_sleep(const struct shell *sh, size_t argc, char **argv)
+static int cmd_standby(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc > 1) {
-		uint32_t p = strtoul(argv[1], NULL, 0);
+		bool on = strcmp(argv[1], "on") == 0;
+		uint32_t every = on ? RADIANT_PROFILE_STANDBY_EVERY : strtoul(argv[1], NULL, 0);
+		uint32_t ms = RADIANT_PROFILE_STANDBY_AWAKE_S * 1000u;
+		k_spinlock_key_t k;
 
-		if (p != 0u && p < 273u) {
-			shell_error(sh, "period 0 or 273..65535");
+		if (every > 255u) {
+			shell_error(sh, "on, or one slot in 0..255");
 			return -EINVAL;
 		}
-		k_timer_stop(&idle_timer);
-		if (p == 0u && asleep) {
-			want_sleep = false;
-			k_work_reschedule(&grid_work, K_NO_WAIT);   /* wake to the fast grid */
-		}
-		if (!asleep) {
-			fast_period = period;
-		}
-		sleep_period = (uint16_t)p;
 		if (argc > 2) {
-			idle_ms = strtoul(argv[2], NULL, 0);
+			ms = strtoul(argv[2], NULL, 0);
 		}
-		if (sleep_period != 0u) {
-			k_timer_start(&idle_timer, K_MSEC(idle_ms), K_NO_WAIT);
-		}
+		k = k_spin_lock(&lock);
+		radiant_profile_standby_init(&sb, 1u, (uint8_t)every, k_uptime_get_32());
+		sb.awake_ms = (every > 1u) ? ms : 0u;   /* the bench wants under a second */
+		n_sb_enter = n_sb_wake = n_sb_err = 0u;
+		k_spin_unlock(&lock, k);
+		standby_set(1u);
+		k_work_reschedule(&standby_work, K_NO_WAIT);
 	}
-	shell_print(sh, "sleep period %u idle %u ms asleep %d", sleep_period, idle_ms, asleep);
+	shell_print(sh, "standby every %u idle %u ms now %d", sb.every, sb.awake_ms, sb.standby);
 	return 0;
 }
 
@@ -1038,7 +1031,8 @@ SHELL_SUBCMD_ADD((act), link, NULL, "[name]: link under test (b1/b3 start BLE)",
 		 1);
 SHELL_SUBCMD_ADD((act), shift, NULL, "[off | chord_ms [move_ms]]: gear changer model",
 		 cmd_shift, 1, 2);
-SHELL_SUBCMD_ADD((act), sleep, NULL, "[period [idle_ms]]: sleep grid (0 = off)", cmd_sleep, 1,
+SHELL_SUBCMD_ADD((act), standby, NULL,
+		 "[on | every [idle_ms]]: one slot in every after idle_ms (0 = off)", cmd_standby, 1,
 		 2);
 SHELL_SUBCMD_ADD((act), fwd, NULL, "[ri|track|master|off [devnum [freq]]]: forward to a member",
 		 cmd_fwd, 1, 3);

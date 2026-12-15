@@ -16,12 +16,10 @@
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/byteorder.h>
 #include <radiant/radiant_ant.h>
+#include <radiant/radiant_profile_standby.h>
 #include <radiant/radiant_wire.h>
 
 #include "act.h"
-#if defined(CONFIG_RADIANT_POWER_DIAG)
-#include <radiant/radiant_power_diag.h>
-#endif
 
 #define EV_PRESS  BIT(0)
 #define EV_SYNC   BIT(1)
@@ -30,7 +28,11 @@
 #define EV_NEXT   BIT(4)
 #define EV_CLOSED BIT(5)
 
-#define MAX_AGE_US 1000000u
+/* How long a press is kept alive. A product reads the interval from the gear
+ * changer's declaration 17; here it is the recommended 4 Hz standby beacon. */
+#define STANDBY_BEACON_MS 250u
+#define MAX_AGE_US (1000u * radiant_profile_standby_press_ms( \
+			    radiant_profile_standby_beacon_byte(STANDBY_BEACON_MS)))
 
 static K_EVENT_DEFINE(ev);
 static uint16_t period = 4084u;
@@ -506,10 +508,6 @@ static int cmd_r1(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-#if defined(CONFIG_RADIANT_POWER_DIAG)
-static uint32_t pwr0[6];
-#endif
-
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argv);
@@ -531,21 +529,7 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 			    (uint32_t)(ri_sum[1] / ri_n), ri_max[1],
 			    (uint32_t)(ri_sum[2] / ri_n), ri_max[2], ri_second);
 	}
-#if defined(CONFIG_RADIANT_POWER_DIAG)
-	{
-		const volatile struct radiant_power_diag *d = &radiant_power_diag;
-		uint32_t now[6] = {d->uptime_ms, d->radio_tx_us, d->radio_rx_us, d->radio_tx_ops,
-				   d->radio_rx_ops, d->hfxo_req_us};
-
-		shell_print(sh, "PWR ms=%u tx_us=%u rx_us=%u tx_ops=%u rx_ops=%u hfxo_us=%u "
-			    "(since reset; snapshot 1/s)",
-			    now[0] - pwr0[0], now[1] - pwr0[1], now[2] - pwr0[2], now[3] - pwr0[3],
-			    now[4] - pwr0[4], now[5] - pwr0[5]);
-		if (argc > 1) {
-			memcpy(pwr0, now, sizeof(pwr0));
-		}
-	}
-#endif
+	pwr_print(sh, argc > 1);
 #if defined(CONFIG_ACT_BLE)
 	ble_status(sh);
 #endif

@@ -433,6 +433,30 @@ radiant_ant_err_t radiant_ant_channel_id_set(uint8_t channel, uint16_t device_nu
  */
 radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t period);
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+/**
+ * Make a master transmit in one of every `every` slots (RadiANT extension).
+ *
+ * Legal on an open channel, unlike a period change. The kept slots stay on the
+ * channel's grid, so a slave whose period is `every` times this master's keeps
+ * it when it goes back to every slot. Thinning keeps one phase in `every`: a
+ * slave that had locked on to another one loses the master and searches once.
+ *
+ * A lower value takes effect at the next slot that can still be armed, not at
+ * the thinned slot already due; a higher one after the slot already due. 1 is
+ * every slot, the state after an assign.
+ *
+ * Call it from a thread. A message received in a slot is still acknowledged
+ * when this is called before the acknowledgement has gone out.
+ *
+ * Returns 0, RADIANT_WIRE_INVALID_MESSAGE (channel out of range),
+ * RADIANT_WIRE_CHANNEL_IN_WRONG_STATE (not an assigned master, or a channel
+ * secured by the link layer, whose counter expects every slot) or
+ * RADIANT_WIRE_INVALID_PARAMETER_PROVIDED (0).
+ */
+radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t every);
+#endif
+
 /**
  * Set the channel's RF frequency as an offset from 2400 MHz.
  *

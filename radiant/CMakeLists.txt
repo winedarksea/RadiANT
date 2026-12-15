@@ -203,6 +203,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_schedule.c
     src/profiles/radiant_profile_sdm.c
     src/profiles/radiant_profile_shift.c
+    src/profiles/radiant_profile_standby.c
     src/profiles/radiant_profile_telemetry.c
     src/profiles/radiant_profile_tracker.c
   )

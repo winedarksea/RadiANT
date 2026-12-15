@@ -169,6 +169,12 @@ _Static_assert(sizeof(struct chan) <= 72u,
 
 static struct chan channels[RADIANT_CHANNEL_COUNT];
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+/* A master's slot divisor: it transmits in one of every N slots. 0 and 1 are
+ * every slot. Beside the record, which sits at its budget. */
+static uint8_t slot_every[RADIANT_CHANNEL_COUNT];
+#endif
+
 /* Raised by radiant_sched.c at init from caps.min_arm_lead_us. The protocol floor
  * is the default and is also the minimum a caller can set. */
 static uint16_t period_floor = RADIANT_CHANNEL_PERIOD_MIN_COUNTS;
@@ -210,6 +216,21 @@ static bool state_assigned(uint8_t state)
 static radiant_time_t period_us(const struct chan *c)
 {
 	return radiant_channel_counts_to_us(c->period);
+}
+
+/* How far t_next moves per slot: one period, or a thinned master's N of them.
+ * N times the period in whole microseconds, not the conversion of N times the
+ * counts: the kept slots must be slots of the every-slot grid. */
+static radiant_time_t step_us(const struct chan *c)
+{
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+	uint8_t every = slot_every[c - channels];
+
+	if (every > 1u) {
+		return period_us(c) * (radiant_time_t)every;
+	}
+#endif
+	return period_us(c);
 }
 
 /* ---------------------------------------------------------------------------
@@ -362,6 +383,9 @@ static void guard_observe(struct chan *c, radiant_time_t err_us)
 static void chan_defaults(struct chan *c)
 {
 	memset(c, 0, sizeof(*c));
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+	slot_every[c - channels] = 0u;
+#endif
 
 	c->state = RADIANT_CH_STATE_UNASSIGNED;
 	c->t_next = RADIANT_TIME_NEVER;
@@ -1417,6 +1441,47 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel)
 	return c->t_next;
 }
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t every,
+						     radiant_time_t earliest,
+						     bool *moved)
+{
+	struct chan *c;
+	radiant_time_t p;
+	uint8_t old;
+
+	*moved = false;
+	if (!ch_valid(channel)) {
+		return RADIANT_CH_ERR_INVALID_MESSAGE;
+	}
+	if (every == 0u) {
+		return RADIANT_CH_ERR_INVALID_PARAM;
+	}
+	c = &channels[channel];
+	if (!state_assigned(c->state) ||
+	    (c->type & RADIANT_CH_TYPE_MASTER_BIT) == 0u) {
+		return RADIANT_CH_ERR_WRONG_STATE;
+	}
+
+	old = slot_every[channel];
+	slot_every[channel] = every;
+
+	/* Thinning needs nothing more: the slot already due goes out and the
+	 * next one is N later. Going faster pulls the due slot back to the first
+	 * one of the same grid that can still be armed. */
+	if (every >= old || c->state != RADIANT_CH_STATE_TRACKING ||
+	    c->t_next == RADIANT_TIME_NEVER) {
+		return RADIANT_CH_OK;
+	}
+	p = period_us(c);
+	if (c->t_next >= earliest + p) {
+		c->t_next -= ((c->t_next - earliest) / p) * p;
+		*moved = true;
+	}
+	return RADIANT_CH_OK;
+}
+#endif
+
 uint32_t radiant_channel_guard_us(uint8_t channel)
 {
 	const struct chan *c;
@@ -1683,7 +1748,7 @@ void radiant_channel_on_slot(uint8_t channel, radiant_time_t t_sync)
 	 * a constant prediction error would otherwise accumulate silently -
 	 * the drift estimate still locks, but the window slides until yield
 	 * degrades to the bench's ~0.4% collision floor. */
-	c->t_next = t_sync + period_us(c);
+	c->t_next = t_sync + step_us(c);
 	c->miss_count = 0u;
 	/* A slot heard is a fresh sync, retiring every period of extrapolation
 	 * behind it - whichever counter charged it. */
@@ -1752,7 +1817,7 @@ bool radiant_channel_on_slot_missed(uint8_t channel, radiant_time_t now)
 	}
 
 	if (c->t_next != RADIANT_TIME_NEVER) {
-		c->t_next += period_us(c);
+		c->t_next += step_us(c);
 	}
 
 	/*
@@ -1836,7 +1901,7 @@ bool radiant_channel_on_slot_denied(uint8_t channel, radiant_time_t now)
 	 * vs. twelve with none. They're equal, so the simpler rule stands.
 	 */
 	if (c->t_next != RADIANT_TIME_NEVER) {
-		c->t_next += period_us(c);
+		c->t_next += step_us(c);
 	}
 
 	/* A master has nothing to hear, so the accounting below - which is

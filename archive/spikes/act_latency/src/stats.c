@@ -4,6 +4,9 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
+#if defined(CONFIG_RADIANT_POWER_DIAG)
+#include <radiant/radiant_power_diag.h>
+#endif
 
 #include "act.h"
 
@@ -112,4 +115,26 @@ void stats_dump(const struct shell *sh)
 		shell_print(sh, "D %s", line);
 	}
 	shell_print(sh, "DUMP END");
+}
+
+/* Radio on-time since the last reset (radiant_power_diag, pwr.conf). */
+void pwr_print(const struct shell *sh, bool reset)
+{
+#if defined(CONFIG_RADIANT_POWER_DIAG)
+	static uint32_t p0[6];
+	const volatile struct radiant_power_diag *d = &radiant_power_diag;
+	uint32_t now[6] = {d->uptime_ms, d->radio_tx_us, d->radio_rx_us, d->radio_tx_ops,
+			   d->radio_rx_ops, d->hfxo_req_us};
+
+	shell_print(sh, "PWR ms=%u tx_us=%u rx_us=%u tx_ops=%u rx_ops=%u hfxo_us=%u "
+		    "(since reset; snapshot 1/s)",
+		    now[0] - p0[0], now[1] - p0[1], now[2] - p0[2], now[3] - p0[3],
+		    now[4] - p0[4], now[5] - p0[5]);
+	if (reset) {
+		memcpy(p0, now, sizeof(p0));
+	}
+#else
+	ARG_UNUSED(sh);
+	ARG_UNUSED(reset);
+#endif
 }

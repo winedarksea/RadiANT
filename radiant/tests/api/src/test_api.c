@@ -11701,3 +11701,157 @@ ZTEST(api, test_shared_slave_mid_burst_other_ttype_keeps_burst)
 
 	end_of_test();
 }
+
+/* ---------------------------------------------------------------------------
+ * A master that thins its slots (CONFIG_RADIANT_MASTER_STANDBY)
+ * ---------------------------------------------------------------------------
+ */
+
+#define EVERY 4u
+
+/* The broadcast armed and not yet sent, pumping for it if nothing is. */
+static const struct fake_radio_arm *staged_broadcast(void)
+{
+	const struct fake_radio_arm *tx;
+
+	drain();
+	if (fake_radio_is_idle()) {
+		run_housekeeping();
+	}
+	tx = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_not_null(tx);
+	zassert_false(tx->terminated, "no broadcast is staged");
+	return tx;
+}
+
+/* Send the staged broadcast and close its turnaround. Returns its t_sync. */
+static radiant_time_t send_staged(void)
+{
+	radiant_time_t t = staged_broadcast()->t_sync_at;
+
+	fake_radio_advance_past_tx(t);
+	fake_radio_advance_past_close(t + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	return t;
+}
+
+/* Thinning leaves the slot already staged alone, then keeps every Nth slot of
+ * the same grid: exact multiples of the period, with no step for a slave that
+ * tracks at N periods. */
+ZTEST(api, test_a_thinned_master_keeps_every_nth_slot_of_its_grid)
+{
+	radiant_time_t t0 = master_with_next_slot_posted();
+	uint32_t missed = radiant_api_stats_get()->slots_missed;
+
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	zassert_equal(t0 + PERIOD_US, send_staged(), "the staged slot moved");
+	zassert_equal(t0 + (1u + EVERY) * PERIOD_US, send_staged());
+	zassert_equal(t0 + (1u + 2u * EVERY) * PERIOD_US, send_staged());
+	zassert_equal(missed, radiant_api_stats_get()->slots_missed,
+		      "a slot left out on purpose was counted missed");
+	end_of_test();
+}
+
+/* Back to every slot, asked for between two thinned slots: the transmit staged
+ * for the far one is taken back and the next slot of the grid is used. */
+ZTEST(api, test_a_thinned_master_wakes_at_the_next_grid_slot)
+{
+	radiant_time_t t0 = master_with_next_slot_posted();
+	const struct fake_radio_arm *tx;
+	uint32_t missed;
+
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	t0 = send_staged();
+	zassert_equal(t0 + EVERY * PERIOD_US, staged_broadcast()->t_sync_at);
+	missed = radiant_api_stats_get()->slots_missed;
+
+	fake_radio_advance_to(t0 + PERIOD_US + PERIOD_US / 2u);
+	drain();
+	zassert_ok(radiant_ant_master_slot_every_set(CH, 1u));
+	tx = staged_broadcast();
+	zassert_equal(t0 + 2u * PERIOD_US, tx->t_sync_at,
+		      "the master woke %d us after its last slot, not two periods",
+		      (int)(tx->t_sync_at - t0));
+	zassert_equal(t0 + 2u * PERIOD_US, send_staged());
+	zassert_equal(t0 + 3u * PERIOD_US, send_staged());
+	zassert_equal(missed, radiant_api_stats_get()->slots_missed);
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_CHANNEL_COLLISION),
+		      "taking the staged slot back was reported as a collision");
+	end_of_test();
+}
+
+/* The press that wakes it. The host hears the command and asks for every slot
+ * before the acknowledgement has gone out: the acknowledgement still goes out,
+ * at its own instant, and the next slot is one period after the beacon the
+ * command answered. A close and reopen here lost it (bench 2026-12-14). */
+ZTEST(api, test_waking_a_thinned_master_keeps_the_acknowledgement)
+{
+	uint8_t frame[AIR_LEN];
+	const struct fake_radio_arm *reply;
+	radiant_time_t t;
+
+	(void)master_with_next_slot_posted();
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	(void)send_staged();
+
+	t = staged_broadcast()->t_sync_at;
+	(void)build_peer_frame(frame, RADIANT_CTRL_BURST_LAST_SEQ0, peer_payload);
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      fake_radio_air_frame(t + RADIANT_TRANSFER_SLOT_REPLY_US,
+					   frame, AIR_LEN));
+	fake_radio_advance_past_tx(t);
+	fake_radio_advance_to(t + RADIANT_TRANSFER_SLOT_REPLY_US + 600u);
+	drain();
+	zassert_equal(1u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "setup: the command was not heard");
+	reply = last_tx_with_ctrl(RADIANT_CTRL_ACK_LAST_SEQ1);
+	zassert_true(reply == NULL || !reply->terminated,
+		     "setup: the acknowledgement has already gone out");
+
+	zassert_ok(radiant_ant_master_slot_every_set(CH, 1u));
+
+	fake_radio_advance_past_tx(t + RADIANT_TRANSFER_SLOT_REPLY_US +
+				   RADIANT_TRANSFER_REPLY_US);
+	reply = last_tx_with_ctrl(RADIANT_CTRL_ACK_LAST_SEQ1);
+	zassert_not_null(reply, "waking lost the acknowledgement");
+	zassert_true(reply->terminated);
+	zassert_equal(t + RADIANT_TRANSFER_SLOT_REPLY_US + RADIANT_TRANSFER_REPLY_US,
+		      reply->t_sync_at);
+	zassert_equal(t + PERIOD_US, staged_broadcast()->t_sync_at,
+		      "the first fast slot is not one period after the beacon");
+	zassert_equal(t + PERIOD_US, send_staged());
+	end_of_test();
+}
+
+/* A refusal changes nothing, and an assign starts at every slot again. */
+ZTEST(api, test_thinning_is_for_masters_and_ends_with_the_assignment)
+{
+	radiant_time_t t0;
+
+	zassert_equal(RADIANT_WIRE_INVALID_MESSAGE,
+		      radiant_ant_master_slot_every_set(RADIANT_CHANNEL_COUNT, 2u));
+	zassert_equal(RADIANT_WIRE_CHANNEL_IN_WRONG_STATE,
+		      radiant_ant_master_slot_every_set(CH, 2u), "unassigned");
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE);
+	zassert_equal(RADIANT_WIRE_CHANNEL_IN_WRONG_STATE,
+		      radiant_ant_master_slot_every_set(CH, 2u), "a slave");
+	(void)radiant_ant_channel_close(CH);
+	fake_radio_advance(1000u);
+	drain();
+	zassert_ok(radiant_ant_channel_unassign(CH));
+
+	(void)master_with_next_slot_posted();
+	zassert_equal(RADIANT_WIRE_INVALID_PARAMETER_PROVIDED,
+		      radiant_ant_master_slot_every_set(CH, 0u));
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	(void)radiant_ant_channel_close(CH);
+	fake_radio_advance(1000u);
+	drain();
+	zassert_ok(radiant_ant_channel_unassign(CH));
+
+	t0 = master_with_next_slot_posted();
+	zassert_equal(t0 + PERIOD_US, send_staged());
+	zassert_equal(t0 + 2u * PERIOD_US, send_staged(),
+		      "the divisor outlived its assignment");
+	end_of_test();
+}
