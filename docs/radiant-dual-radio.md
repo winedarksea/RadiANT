@@ -28,6 +28,14 @@ and on BLE the practice of deployed devices where it differs from the
 specification text. They are never realigned to this guideline, and their
 ANT+ and BLE designs are right to differ.
 
+**An established profile comes first.** A machine or sensor that one of these
+profiles defines uses that profile. A RadiANT-defined profile is only for what
+none of them can carry. For fitness equipment that means FTMS and FE-C for
+treadmills, cross trainers, climbers, rowers and indoor bikes, and the
+Strength kind for reps, sets and resistance loads, which FTMS cannot express
+([radiant-strength.md](radiant-strength.md) section 1.1). A device that does
+both uses both.
+
 This is a **guideline, not an ADR**. It is the pattern our own dual-radio
 profiles follow. Each profile's own specification is the normative document
 (for `0x73`/`0x74`: [radiant-actuator.md](radiant-actuator.md), and from
