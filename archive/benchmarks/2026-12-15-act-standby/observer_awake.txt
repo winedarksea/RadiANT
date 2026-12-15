@@ -1,0 +1,2 @@
+﻿    0.02 s  acquired after 0.02 s
+OBSERVER heard=241 rx_fail=1 losses=0 seconds=60 expected=240

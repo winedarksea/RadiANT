@@ -1,0 +1,30 @@
+﻿  . unsolicited 0x4E 00103c0004ffffffff
+  . response ch=0 to 0x01 code=7
+    0.02 s  acquired after 0.02 s
+    7.50 s  lost
+    7.53 s  acquired after 2.28 s
+   28.77 s  lost
+   28.78 s  acquired after 2.27 s
+   48.77 s  lost
+   48.78 s  acquired after 2.27 s
+   66.27 s  lost
+   66.28 s  acquired after 2.27 s
+   85.77 s  lost
+   85.78 s  acquired after 2.27 s
+  103.27 s  lost
+  103.28 s  acquired after 2.27 s
+  121.02 s  lost
+  121.03 s  acquired after 2.25 s
+  140.03 s  lost
+  140.03 s  acquired after 2.25 s
+  159.03 s  lost
+  159.03 s  acquired after 2.25 s
+  176.53 s  lost
+  176.53 s  acquired after 2.25 s
+  195.78 s  lost
+  195.78 s  acquired after 2.25 s
+  214.78 s  lost
+  214.80 s  acquired after 2.27 s
+  234.53 s  lost
+  234.55 s  acquired after 2.27 s
+OBSERVER heard=852 rx_fail=109 losses=13 seconds=240 expected=960

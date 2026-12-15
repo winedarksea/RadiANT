@@ -171,6 +171,59 @@ Component: Feather, build `f_comp3`. 120 Hz grid, 200 presses per row.
   the 3.25 ms placement notice.
 - Not run: this lever with a BLE link or advertising active.
 
+### Standby beacon (2026-12-15)
+
+The gear changer's channel stays open and sends one slot in N of its 120 Hz
+grid (`radiant_ant_master_slot_every_set()`, `act standby`), instead of the
+close and reopen at another period behind the "first press after sleep" rows
+below. Feather gear changer on the MPSL gate with BLE idle (`s_comp_mpsl`,
+placement lead 3000), Pro Micro lever on the direct gate (`s_rem_dir`),
+wired presses. The 120 Hz and 4 Hz rows pool two runs of 200, the second on
+the final code. In the standby rows the awake time is 400 ms and the
+gap 700-1100 ms, so every press finds the gear changer in standby. Raw:
+`archive/benchmarks/2026-12-15-act-standby/`.
+
+| Press | n | Lost | Duplicates | P50 ms | P95 ms | P99 ms | Max ms | Close and reopen: P50 / P95 / P99 |
+|---|---|---|---|---|---|---|---|---|
+| Awake, 120 Hz | 400 | 0 | 0 | **8.1** | **11.6** | 13.1 | 24.4 | - |
+| Standby, 8 Hz | 200 | 0 | 0 | 71.5 | 120.9 | 126.7 | 162.7 | 76.8 / 134.1 / 224.0 |
+| Standby, 4 Hz | 400 | 0 | 0 | 128.5 | 243.3 | 253.1 | 643.8 | 153.8 / 251.0 / 469.4 |
+
+- In 4 Hz standby, 394 of 400 presses were answered at the first beacon after
+  the press, and the rest within two more. Those few set the tail: P99 was
+  252 ms in one run and 448 ms in the other, so the difference from the close
+  and reopen's 469 ms is not established. The bench code no longer waits
+  30 ms before it wakes, and no acknowledgement was lost to the wake.
+- **One extra shift** in the second 4 Hz run. The lever counted 201 presses
+  from 200 pulses and sent each once, under its own counter, so it was an
+  extra edge at the lever's input and not a repeat on the air. A real button
+  needs debouncing; the bench wire has none.
+- **Lever receive time per press**: 128 ms from 4 Hz standby, 65 ms from 8 Hz
+  and 5 ms awake.
+- **Gear changer radio time**, beacon and listen, no presses, 60 s:
+
+| State | Beacons/s | Transmit | Receive | Radio on |
+|---|---|---|---|---|
+| Awake, 120 Hz | 120 | 20.3 ms/s | 78.6 ms/s | 9.9 % |
+| Standby, 4 Hz | 4.0 | 0.68 ms/s | 2.6 ms/s | 0.33 % |
+
+  At an assumed 5-6 mA radio current that is about 0.5-0.6 mA and 16-20 uA.
+  It is an estimate, not a meter reading, and it leaves out the CPU and the
+  crystal. This image has BLE on and kept the crystal running all the time,
+  so it would not reach the standby figure; a product needs a low-power
+  build.
+- **What a head unit sees.** A Garmin ANT USB-m tracked the gear changer at
+  8190 counts (`tools/act_observer.py`). Steady in either state it lost
+  nothing in 60 s. Over 240 s with 12 wakes and 13 entries to standby, **no
+  wake lost it and every entry did**, once, for 2.3 s: eight missed slots and
+  a search. Standby keeps whichever slot comes next, and the head unit had
+  locked on to another of the thirty. Keeping the same one each time would
+  save all but the first; it was not built, because an entry comes after 30
+  minutes without a shift.
+
+Not run: standby with the gear changer's BLE connected; a group member
+(a front derailleur) across an entry to standby; a current meter.
+
 ## Owner reading (2026-12-14)
 
 - About 100 ms is plenty for active aero and tire pressure, so every
@@ -346,6 +399,8 @@ Built in the `C:\wt_act0b` worktree (branch `wip/act-0b`):
 | `b_comp3` (sysbuild) | Feather | component + ble | 3000 (min 2250) |
 | `f_comp3` (sysbuild) | Feather | component + ble, gear model, sleep grid, forwarding | 3000 (min 2250) |
 | `d_rem` (sysbuild) | Pro Micro | remote + `pwr.conf` (radio counters) | — |
+| `s_comp_mpsl` (sysbuild, `C:\wt_actsb`) | Feather | component + ble + `pwr.conf`, standby beacon | 3000 (min 2250) |
+| `s_rem_dir` (sysbuild, `C:\wt_actsb`) | Pro Micro | remote + `pwr.conf` | - |
 | `f_rem_l15` (sysbuild) | nRF54L15 DK | remote + `pwr.conf`, press pin 4: lever B, or member | — |
 | `d_mem_l15` (sysbuild) | nRF54L15 DK | component, press pin 4: the member with its own master (second-channel forwarding) | — |
 
