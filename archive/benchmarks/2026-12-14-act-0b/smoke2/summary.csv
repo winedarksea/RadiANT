@@ -1,0 +1,5 @@
+tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us
+ack_512_100_cdir_rmpsl,ack,512,100,100,0,0,0,0,20020,33142,41595,56732
+burst2_512_20_cdir_rmpsl,burst2,512,20,0,20,0,0,0,None,None,None,None
+ack_512_200_cdir_rlead12,ack,512,200,200,0,0,0,0,11779,38758,44678,46753
+ack_512_200_cdir_rlead6,ack,512,200,200,0,0,0,0,11200,20294,31341,36651
