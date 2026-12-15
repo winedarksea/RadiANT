@@ -744,6 +744,16 @@ Phase 0B of the actuator plan chooses for the dropper.
   the lever repeats for 100 ms) bounds its own link at about 50 ms. The
   mechanical shift that follows takes 100 ms or more. Class A is not
   needed.
+- **Link choice and target** (owner ruling 2026-12-14, after the Phase 0B
+  bench, `docs/evidence/bench/2026-12-14-act-0b-transport.md`). Shifting
+  leans towards links that measured a **P95 of 50 ms or less**, and **aims
+  for single-digit millisecond transmission latency**. On the bench that
+  is a BLE connection (P95 17 ms, P50 7-10 ms) or a RadiANT channel held
+  open at 64 Hz (P95 18-23 ms, P50 10-11 ms). An 8 Hz channel (P95
+  117 ms), a channel opened per press (P95 70 ms) and an advertising burst
+  (P95 42-60 ms) are outside it. No link yet reaches a single-digit P50
+  with the other radio busy. It is a preference and a target, not a gate
+  (ruling 14 stands).
 - **The lever is a coin-cell device** with a life measured in years (one to
   four in the products found). It transmits only when pressed, in short
   frames, and stops at the input's maximum age.
@@ -911,7 +921,7 @@ owner answered them. The text above already says each.
 | 6 | Who may configure | **Possession always grants.** A controller gets the role its window was opened for; a configuration window grants the configuration role even when another app holds it; a lever gets the rider remote role, first or not. Replaces *the first paired owns*, for every kind (section 4; actuator section 10.2) |
 | 7 | A local control | **The maker's choice**, declared (section 6) |
 | 8 | Gear numbering | **From 0 at the easiest gear.** A display shows the gear plus one (section 3.2) |
-| 9 | Latency | **Class B expected, no gate of its own**, and one recorded bench run with several pairs side by side (section 8) |
+| 9 | Latency | **Class B expected, no gate of its own**, and one recorded bench run with several pairs side by side (section 8). After Phase 0B: lean towards links with a P95 of 50 ms or less, and aim for single-digit millisecond transmission latency (section 8) |
 | 10 | When | **A full phase of the actuator plan**: the specification at Phase 1, the five reference devices at Phase 2, firmware as its own phase after suspension, and the several-pairs run in Phase 0B |
 | 11 | How much a rider can remap (the owner's question) | **The full pattern map**: (lever, control, pattern) → action, with press, long press, double press and chord. Patterns that delay a press are off by default. The format is standard; taking more than the default map is optional (section 3.5) |
 

@@ -95,6 +95,17 @@ earlier 15 s run at the remote-style latency 29 gave P50 137 ms.
 - B3 advertising delivers (0 lost) but its tail (P95 42–60 ms) misses class
   A, and it duplicates heavily (the counter dedups).
 
+## Owner reading (2026-12-14)
+
+- About 100 ms is plenty for active aero and tire pressure, so every
+  link measured here serves them.
+- Shifting leans towards links with a P95 of 50 ms or less (B1, RadiANT
+  ack at 64 Hz, burst2) and aims for single-digit millisecond transmission
+  latency, which no link reaches yet at P50 with the other radio busy
+  (`docs/radiant-shifting.md` section 8).
+- Which link(s) the remote supports, and the dropper's class A, are still
+  open.
+
 ## Not run
 
 - Several-pairs run: only one wired pair on the bench. The L15 has a remote
