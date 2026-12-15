@@ -2,8 +2,8 @@
 /*
  * radiant_profile_lev.h - ANT+ Light Electric Vehicle, device type 0x14.
  *
- * Page codecs for 0x01, 0x02, 0x22, 0x03, 0x04, 0x05, 0x10 and the request
- * page 0x46, the travel-mode mapping of Table 6-1, and both ends of the link:
+ * Page codecs for 0x01, 0x02, 0x22, 0x03, 0x04, 0x05, 0x10, the request
+ * page 0x46 and RadiANT's provisional, optional e-bike page 0xFB, the travel-mode mapping of Table 6-1, and both ends of the link:
  *
  *  - the LEV (master): the 4-page rotation, the common pair every 20th
  *    channel period, page 2 at least every 120 messages when page 34 stands
@@ -19,6 +19,8 @@
  * 16 back, the application drives the vehicle, and the outcome reaches the
  * air through the next set_page1()/set_page3() - which is how the profile
  * reports a refused command too (the unchanged state, maybe an error code).
+ * The wheel circumference in page 16 is no different: it never reaches page
+ * 5 on receipt, and only set_page5() changes what page 5 reports.
  */
 
 #ifndef RADIANT_PROFILE_LEV_H_
@@ -48,6 +50,7 @@ extern "C" {
 #define RADIANT_PROFILE_LEV_PAGE_DISPLAY          0x10u
 #define RADIANT_PROFILE_LEV_PAGE_SPEED_DISTANCE_2 0x22u /* 34: fuel instead of range */
 #define RADIANT_PROFILE_LEV_PAGE_REQUEST          0x46u /* common page 70 */
+#define RADIANT_PROFILE_LEV_PAGE_EBIKE            0xFBu /* RadiANT, provisional */
 
 /* Wire scales. */
 #define RADIANT_PROFILE_LEV_SPEED_PER_KMH    10u  /* 0.1 km/h */
@@ -135,6 +138,27 @@ extern "C" {
 #define RADIANT_PROFILE_LEV_REQUEST_COUNT_MAX  4u
 #define RADIANT_PROFILE_LEV_REQUEST_CMD_PAGE   0x01u
 #define RADIANT_PROFILE_LEV_REQUEST_CMD_ANTFS  0x02u
+
+/*
+ * Page 0xFB, RadiANT e-bike status: PROVISIONAL, no e-bike has verified it and
+ * the bytes may change (docs/device-profiles.md 3.6). A manufacturer page
+ * number is not unique, so the marker and version decide whether it is ours.
+ */
+#define RADIANT_PROFILE_LEV_EBIKE_MARKER  0x52u
+#define RADIANT_PROFILE_LEV_EBIKE_VERSION 1u
+
+#define RADIANT_PROFILE_LEV_CHARGER_UNKNOWN      0u /* or unsupported */
+#define RADIANT_PROFILE_LEV_CHARGER_DISCONNECTED 1u
+#define RADIANT_PROFILE_LEV_CHARGER_CONNECTED    2u /* not, or not known to be, charging */
+#define RADIANT_PROFILE_LEV_CHARGER_CHARGING     3u
+
+#define RADIANT_PROFILE_LEV_WALK_UNKNOWN  0u /* or unsupported */
+#define RADIANT_PROFILE_LEV_WALK_INACTIVE 1u
+#define RADIANT_PROFILE_LEV_WALK_ACTIVE   2u
+
+#define RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN INT16_MIN /* 0x8000 */
+#define RADIANT_PROFILE_LEV_MOTOR_W_MIN     (-32765)  /* 0x8003; 0x8001 and 0x8002 are sentinels */
+#define RADIANT_PROFILE_LEV_MOTOR_ENERGY_J  10        /* joules per count */
 
 /* Cadence. A common page every 20th channel period (19 others between two
  * of them, Figure 5-2); page 2 at least once every 120 messages when page 34
@@ -234,6 +258,16 @@ struct radiant_profile_lev_page5 {
 	uint16_t wheel_mm;        /* 12 bits; 0 = unknown */
 };
 
+/* Page 0xFB. motor_w is mechanical, negative while regenerating. The energy
+ * accumulator is its running sum, so it can count down. It means nothing
+ * while motor_w is MOTOR_W_UNKNOWN. */
+struct radiant_profile_lev_ebike {
+	uint8_t  charger;      /* RADIANT_PROFILE_LEV_CHARGER_* */
+	uint8_t  walk_assist;  /* RADIANT_PROFILE_LEV_WALK_* */
+	int16_t  motor_w;      /* 1 W, or RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN */
+	uint16_t motor_energy; /* 10 J, wraps */
+};
+
 struct radiant_profile_lev_display {
 	uint16_t wheel_mm;        /* 12 bits; 0xFFF = not set */
 	uint8_t  travel_mode;     /* packed, or 0xFF */
@@ -271,6 +305,23 @@ int radiant_profile_lev_decode_page4(const uint8_t *body, struct radiant_profile
 int radiant_profile_lev_encode_page5(const struct radiant_profile_lev_page5 *p, uint8_t *out);
 int radiant_profile_lev_decode_page5(const uint8_t *body, struct radiant_profile_lev_page5 *p);
 
+/* Page 0xFB. The encoder also refuses a motor_w below MOTOR_W_MIN other than
+ * MOTOR_W_UNKNOWN. The decoder returns -ENOTSUP, *p untouched, for a 0xFB that
+ * is not this page (another manufacturer's, or another version), reads 0x8001
+ * and 0x8002 as MOTOR_W_UNKNOWN and walk assist 3 as unknown, and ignores the
+ * reserved bits. */
+int radiant_profile_lev_encode_ebike(const struct radiant_profile_lev_ebike *p, uint8_t *out);
+int radiant_profile_lev_decode_ebike(const uint8_t *body, struct radiant_profile_lev_ebike *p);
+
+/*
+ * Joules between two motor_energy readings, negative for net regeneration.
+ * Divide by the time between them for the average motor power. Neither reading
+ * may come from a page whose motor_w is MOTOR_W_UNKNOWN: the decoder hands
+ * over whatever the bytes held. docs/device-profiles.md 3.6 says when a
+ * receiver must drop its baseline - a restarted LEV is the case that matters.
+ */
+int32_t radiant_profile_lev_motor_energy_delta_j(uint16_t now, uint16_t before);
+
 int radiant_profile_lev_encode_display(const struct radiant_profile_lev_display *d,
 			       uint8_t *out);
 int radiant_profile_lev_decode_display(const uint8_t *body,
@@ -292,6 +343,11 @@ struct radiant_profile_lev_cfg {
 
 	/* Include page 4 in the fourth slot, alternating with page 5. */
 	bool send_page_4;
+
+	/* Include page 0xFB (provisional) in every second fourth slot that no
+	 * common page takes; page 5, or 4 and 5, keep the others. Off by
+	 * default: the rotation is then the ANT+ one alone. */
+	bool send_ebike;
 };
 
 struct radiant_profile_lev {
@@ -304,6 +360,7 @@ struct radiant_profile_lev {
 	struct radiant_profile_lev_page3  page3;
 	struct radiant_profile_lev_page4  page4;
 	struct radiant_profile_lev_page5  page5;
+	struct radiant_profile_lev_ebike  ebike;
 
 	uint32_t messages;
 	uint8_t  slot;          /* 0..3 within the rotation */
@@ -311,6 +368,7 @@ struct radiant_profile_lev {
 	uint16_t since_page_2;
 	bool     common_81_next;
 	bool     page_5_next;
+	bool     ebike_next;
 
 	uint8_t request_page;
 	uint8_t request_left;
@@ -333,6 +391,12 @@ void radiant_profile_lev_set_page4(struct radiant_profile_lev *lev,
 			   const struct radiant_profile_lev_page4 *p);
 void radiant_profile_lev_set_page5(struct radiant_profile_lev *lev,
 			   const struct radiant_profile_lev_page5 *p);
+/* Unlike the setters above, refuses what the encoder would (-EINVAL, the old
+ * value stays): a page that cannot be encoded stops the rotation, and an
+ * optional page must never take the ANT+ ones down with it. Call it right
+ * before radiant_profile_lev_next(), so the energy is current when it goes. */
+int radiant_profile_lev_set_ebike(struct radiant_profile_lev *lev,
+			  const struct radiant_profile_lev_ebike *p);
 
 /* Arm an on-request reply: the page goes out on the next slot, `count` times
  * (clamped to RADIANT_PROFILE_LEV_REQUEST_COUNT_MAX), and the rotation then restarts
@@ -354,17 +418,20 @@ enum radiant_profile_lev_rx_kind {
 
 /*
  * Page 16 from the display. Decodes it into *display (may be NULL) and
- * applies the one field the profile owns: a set wheel circumference (not
- * WHEEL_NOT_SET, not 0) becomes page 5's. Travel mode and the command field
- * are the application's to carry out; it reports the result through
- * set_page1()/set_page3(). -EINVAL for a null lev or body, or a page other
- * than 16.
+ * changes nothing in the LEV: page 5 keeps its wheel circumference, because
+ * any display in range can send page 16. Travel mode, the command field and
+ * the wheel circumference are all the application's to accept or refuse. It
+ * reports the first two through set_page1()/set_page3(). To accept the
+ * circumference it calls set_page5() with it; WHEEL_NOT_SET (0xFFF) means
+ * the display set none and 0 is not a circumference, so neither is one to
+ * apply. -EINVAL for a null lev or body, or a page other than 16.
  */
 int radiant_profile_lev_apply_display(struct radiant_profile_lev *lev, const uint8_t *body,
 				      struct radiant_profile_lev_display *display);
 
 /*
- * Everything the display can send the LEV, in one call: page 16 (as above),
+ * Everything the display can send the LEV, in one call: page 16 (as above,
+ * including that the wheel circumference is the application's to apply),
  * page 70 (as radiant_profile_lev_apply_request()) or a common page 80/81.
  * Returns the enum value, -ENOTSUP for a request this LEV will not answer
  * (section 5.11.2 allows silence) or any other page, -EINVAL for a malformed
@@ -384,6 +451,7 @@ int radiant_profile_lev_rx(struct radiant_profile_lev *lev, const uint8_t *body,
 #define RADIANT_PROFILE_LEV_SEEN_PAGE34 0x0020u
 #define RADIANT_PROFILE_LEV_SEEN_80     0x0040u
 #define RADIANT_PROFILE_LEV_SEEN_81     0x0080u
+#define RADIANT_PROFILE_LEV_SEEN_EBIKE  0x0100u
 
 /*
  * What a display knows of the LEV: the latest copy of every page, plus the
@@ -399,6 +467,7 @@ struct radiant_profile_lev_view {
 	struct radiant_profile_lev_page3  page3;
 	struct radiant_profile_lev_page4  page4;
 	struct radiant_profile_lev_page5  page5;
+	struct radiant_profile_lev_ebike  ebike; /* page 0xFB */
 	struct radiant_profile_common_id  id; /* from 80 and 81 */
 
 	uint16_t speed;       /* 0.1 km/h, latest of 1/2/34/3 */
@@ -410,7 +479,8 @@ struct radiant_profile_lev_view {
 void radiant_profile_lev_view_init(struct radiant_profile_lev_view *v);
 
 /* Fold one received LEV page into the view. -ENOTSUP for a page the view
- * does not hold (manufacturer pages, other common pages), -EINVAL for a null
+ * does not hold (other manufacturer pages, including a 0xFB that is not
+ * RadiANT's, and other common pages), -EINVAL for a null
  * argument. */
 int radiant_profile_lev_view_rx(struct radiant_profile_lev_view *v, const uint8_t *body);
 
