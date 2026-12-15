@@ -377,6 +377,58 @@ int radiant_profile_lev_decode_page5(const uint8_t *body, struct radiant_profile
 	return 0;
 }
 
+int radiant_profile_lev_encode_ebike(const struct radiant_profile_lev_ebike *p, uint8_t *out)
+{
+	uint16_t w;
+
+	if (p == NULL || out == NULL || p->charger > RADIANT_PROFILE_LEV_CHARGER_CHARGING ||
+	    p->walk_assist > RADIANT_PROFILE_LEV_WALK_ACTIVE ||
+	    (p->motor_w < RADIANT_PROFILE_LEV_MOTOR_W_MIN &&
+	     p->motor_w != RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN)) {
+		return -EINVAL;
+	}
+
+	w = (uint16_t)p->motor_w;
+	out[0] = RADIANT_PROFILE_LEV_PAGE_EBIKE;
+	out[1] = RADIANT_PROFILE_LEV_EBIKE_MARKER;
+	out[2] = RADIANT_PROFILE_LEV_EBIKE_VERSION;
+	out[3] = (uint8_t)(p->charger | (p->walk_assist << 2));
+	out[4] = (uint8_t)(w & 0xFFu);
+	out[5] = (uint8_t)(w >> 8);
+	out[6] = (uint8_t)(p->motor_energy & 0xFFu);
+	out[7] = (uint8_t)(p->motor_energy >> 8);
+	return 0;
+}
+
+int radiant_profile_lev_decode_ebike(const uint8_t *body, struct radiant_profile_lev_ebike *p)
+{
+	if (body == NULL || p == NULL || body[0] != RADIANT_PROFILE_LEV_PAGE_EBIKE) {
+		return -EINVAL;
+	}
+	if (body[1] != RADIANT_PROFILE_LEV_EBIKE_MARKER ||
+	    body[2] != RADIANT_PROFILE_LEV_EBIKE_VERSION) {
+		return -ENOTSUP;
+	}
+
+	p->charger = (uint8_t)(body[3] & 0x03u);
+	p->walk_assist = (uint8_t)((body[3] >> 2) & 0x03u);
+	if (p->walk_assist > RADIANT_PROFILE_LEV_WALK_ACTIVE) {
+		p->walk_assist = RADIANT_PROFILE_LEV_WALK_UNKNOWN;
+	}
+	p->motor_w = (int16_t)(uint16_t)(body[4] | ((uint16_t)body[5] << 8));
+	if (p->motor_w < RADIANT_PROFILE_LEV_MOTOR_W_MIN) {
+		p->motor_w = RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN;
+	}
+	p->motor_energy = (uint16_t)(body[6] | ((uint16_t)body[7] << 8));
+	return 0;
+}
+
+int32_t radiant_profile_lev_motor_energy_delta_j(uint16_t now, uint16_t before)
+{
+	/* Signed, unlike every other accumulator here: regeneration counts down. */
+	return (int32_t)(int16_t)(uint16_t)(now - before) * RADIANT_PROFILE_LEV_MOTOR_ENERGY_J;
+}
+
 int radiant_profile_lev_encode_display(const struct radiant_profile_lev_display *d,
 			       uint8_t *out)
 {
@@ -456,6 +508,8 @@ static int lev_encode_page(struct radiant_profile_lev *lev, uint8_t page, uint8_
 		return radiant_profile_lev_encode_page4(&lev->page4, body);
 	case RADIANT_PROFILE_LEV_PAGE_CAPABILITIES:
 		return radiant_profile_lev_encode_page5(&lev->page5, body);
+	case RADIANT_PROFILE_LEV_PAGE_EBIKE:
+		return radiant_profile_lev_encode_ebike(&lev->ebike, body);
 	case RADIANT_PROFILE_COMMON_PAGE_80:
 		return radiant_profile_common_80(&lev->cfg.id, body);
 	case RADIANT_PROFILE_COMMON_PAGE_81:
@@ -542,6 +596,9 @@ static int lev_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return lev_encode_page(lev, RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_2,
 				       body);
 	default:
+		if (lev->cfg.send_ebike && lev->ebike_next) {
+			return lev_encode_page(lev, RADIANT_PROFILE_LEV_PAGE_EBIKE, body);
+		}
 		if (lev->cfg.send_page_4 && !lev->page_5_next) {
 			return lev_encode_page(lev, RADIANT_PROFILE_LEV_PAGE_BATTERY,
 					       body);
@@ -566,6 +623,7 @@ int radiant_profile_lev_init(struct radiant_profile_lev *lev, const struct radia
 	lev->rotation[0] = RADIANT_PROFILE_LEV_PAGE_SPEED_SYSTEM_1;
 	lev->page1.error = RADIANT_PROFILE_LEV_ERROR_NONE;
 	lev->page3.assist_pct = RADIANT_PROFILE_LEV_ASSIST_PCT_UNKNOWN;
+	lev->ebike.motor_w = RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN;
 	/* Page 2 is overdue from the start, so a display that only knows page
 	 * 2 gets the range in the first rotation, not after 30 s. */
 	lev->since_page_2 = RADIANT_PROFILE_LEV_PAGE_2_EVERY;
@@ -640,6 +698,14 @@ void radiant_profile_lev_set_page5(struct radiant_profile_lev *lev,
 	}
 }
 
+void radiant_profile_lev_set_ebike(struct radiant_profile_lev *lev,
+			   const struct radiant_profile_lev_ebike *p)
+{
+	if (lev != NULL && p != NULL) {
+		lev->ebike = *p;
+	}
+}
+
 int radiant_profile_lev_request(struct radiant_profile_lev *lev, uint8_t page, uint8_t count)
 {
 	if (lev == NULL) {
@@ -656,6 +722,11 @@ int radiant_profile_lev_request(struct radiant_profile_lev *lev, uint8_t page, u
 	case RADIANT_PROFILE_COMMON_PAGE_80:
 	case RADIANT_PROFILE_COMMON_PAGE_81:
 		break;
+	case RADIANT_PROFILE_LEV_PAGE_EBIKE:
+		if (lev->cfg.send_ebike) {
+			break;
+		}
+		return -ENOTSUP;
 	default:
 		return -ENOTSUP;
 	}
@@ -733,7 +804,11 @@ enum radiant_profile_slot_kind radiant_profile_lev_next(struct radiant_profile_l
 
 	if (lev->slot == RADIANT_PROFILE_LEV_ROTATION_SLOTS - 1u &&
 	    kind != RADIANT_PROFILE_SLOT_COMMON_80 && kind != RADIANT_PROFILE_SLOT_COMMON_81) {
-		lev->page_5_next = !lev->page_5_next;
+		/* Pages 4 and 5 take turns in the slots page 0xFB leaves them. */
+		if (body[0] != RADIANT_PROFILE_LEV_PAGE_EBIKE) {
+			lev->page_5_next = !lev->page_5_next;
+		}
+		lev->ebike_next = !lev->ebike_next;
 	}
 	lev->slot = (uint8_t)((lev->slot + 1u) % RADIANT_PROFILE_LEV_ROTATION_SLOTS);
 	return kind;
@@ -814,6 +889,7 @@ void radiant_profile_lev_view_init(struct radiant_profile_lev_view *v)
 	memset(v, 0, sizeof(*v));
 	v->page1.error = RADIANT_PROFILE_LEV_ERROR_NONE;
 	v->page3.assist_pct = RADIANT_PROFILE_LEV_ASSIST_PCT_UNKNOWN;
+	v->ebike.motor_w = RADIANT_PROFILE_LEV_MOTOR_W_UNKNOWN;
 	v->id.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8;
 	v->id.serial_number = RADIANT_PROFILE_COMMON_INVALID_U32;
 }
@@ -828,6 +904,8 @@ static void view_state(struct radiant_profile_lev_view *v, uint8_t travel_mode,
 
 int radiant_profile_lev_view_rx(struct radiant_profile_lev_view *v, const uint8_t *body)
 {
+	int rc;
+
 	if (v == NULL || body == NULL) {
 		return -EINVAL;
 	}
@@ -863,6 +941,12 @@ int radiant_profile_lev_view_rx(struct radiant_profile_lev_view *v, const uint8_
 		(void)radiant_profile_lev_decode_page5(body, &v->page5);
 		v->seen |= RADIANT_PROFILE_LEV_SEEN_PAGE5;
 		return 0;
+	case RADIANT_PROFILE_LEV_PAGE_EBIKE:
+		rc = radiant_profile_lev_decode_ebike(body, &v->ebike);
+		if (rc == 0) {
+			v->seen |= RADIANT_PROFILE_LEV_SEEN_EBIKE;
+		}
+		return rc;
 	case RADIANT_PROFILE_COMMON_PAGE_80:
 		v->id.hw_revision = body[3];
 		v->id.manufacturer_id = (uint16_t)(body[4] | ((uint16_t)body[5] << 8));

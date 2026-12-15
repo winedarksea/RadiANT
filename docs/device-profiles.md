@@ -137,7 +137,7 @@ registry that records only its successes invites the same proposal again.
 | `0x0B` | Bicycle Power | 8182 | pages `0x10`, `0x11`, `0x12`, `0x20` |
 | `0x10` | Controls | 8192 | pages `0x10`, `0x49` (command surface only) |
 | `0x11` | Fitness Equipment (FE-C) | 8192 | pages `0x10`, `0x11`, `0x12`, `0x13`, `0x30`–`0x33`, `0x36`, `0x37`, `0x46`, `0x47` |
-| `0x14` | Light Electric Vehicle (LEV) | 8192 | pages `0x01`-`0x05`, `0x10`, `0x22` (C `radiant_profile_lev.c`, §3.6) |
+| `0x14` | Light Electric Vehicle (LEV) | 8192 | pages `0x01`-`0x05`, `0x10`, `0x22`, and RadiANT's provisional `0xFB` (C `radiant_profile_lev.c`, §3.6) |
 | `0x19` | Environment | 65535 | no — decoded in C only, `radiant/src/profiles/radiant_profile_env.c` |
 | `0x1E` | Running Dynamics | 4096 | pages `0x00`, `0x01`, `0x10`, `0x20`, `0x4A` |
 | `0x22` | Shifting | 8192 | pages `0x01`-`0x05`, `0x46`, `0x4E`, `0x4F` (§3.20) |
@@ -1217,18 +1217,25 @@ sending its first common page immediately on detecting the LEV.
   held back by an acked page goes on the next message regardless.
   `radiant_profile_lev_disp_request()` enforces section 5.11.2: 1..4
   broadcast replies, command type 1.
+- **Page `0xFB`** (below, provisional) is off unless `send_ebike` is set, and
+  without it the rotation is the ANT+ one alone. With it, the LEV sends the
+  page in the second and fourth of the four fourth-slots a common page leaves
+  free, answers a request for it, and sends no motor power until it is given
+  one. The view decodes it always and returns `-ENOTSUP` for a `0xFB` with
+  another marker or version. `radiant_profile_lev_motor_energy_delta_j()`
+  takes the signed difference.
 - **Encoders refuse** reserved bits (travel mode 7..6, system 7..5, command
   15..10, modes supported 7..6) and the reserved temperature levels 6 and 7.
 
 No app or bridge uses the profile yet; it is a library for one.
 
-#### RadiANT additions to LEV (provisional, not implemented)
+#### RadiANT additions to LEV (provisional)
 
 LEV does not carry rider power, motor power in watts, walk assist or the
 charger's state. A RadiANT LEV covers them with a second channel and one
 optional page. Every page above stays exactly as ANT+ defines it
-([ADR 0008](decisions.md#adr-0008)). **No code sends or decodes page `0xFB`
-yet, and no e-bike has verified it**; its bytes may change until one has.
+([ADR 0008](decisions.md#adr-0008)). **No app sends page `0xFB` yet,
+and no e-bike has verified it**; its bytes may change until one has.
 
 **The complete e-bike is several standard channels**, each of them a
 published ANT+ profile that a head unit can already support:
