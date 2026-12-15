@@ -1457,6 +1457,33 @@ ZTEST(radiant_gate, test_the_elastic_class_keeps_the_full_extension_margin)
 }
 
 /*
+ * The longest window the gate reports must be placeable with the largest
+ * follow-on the core asks for: the scheduler fills a search chunk up to
+ * caps.max_window_us, and a search that may send carries the reserve. When the
+ * two disagreed (3000 us allowed for, 4150 asked), every full-length chunk was
+ * refused as too long and the search listened 3 % of the time.
+ */
+ZTEST(radiant_gate, test_the_longest_window_fits_with_the_largest_follow_on)
+{
+	radiant_time_t from = radiant_radio_now() + WIN_LEAD_US;
+	/* The HAL's t_to is the last frame's end, FRAME_TAIL_US past t_close. */
+	radiant_time_t to = from + (radiant_time_t)gate_max_window_us() + 300u;
+
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_RX, from, to,
+				   RADIANT_RADIO_FOLLOW_ON_MAX_US,
+				   RADIANT_GATE_PRIO_NORMAL),
+		      "the gate refused the longest window it reports");
+	k_msleep(WORK_MS);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_START), NULL);
+	gate_release();
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_END,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0), NULL);
+	assert_invariant();
+}
+
+/*
  * The release backstop, per class. gate_release() re-places CC0 just ahead of
  * the counter and, if that write loses the race, restores a BACKSTOP compare -
  * which has to be the same one SIGNAL_START armed, i.e. this grant's own

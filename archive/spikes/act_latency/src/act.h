@@ -38,6 +38,7 @@ enum act_link {
 	LINK_B1,        /* BLE connection, remote = peripheral */
 	LINK_B3,        /* BLE advertising burst, component scans */
 	LINK_RI,        /* receiver-initiated: open on press, queue ack before sync, close */
+	LINK_BW,        /* BLE connection, bonded; the remote writes the Control Point */
 	LINK_COUNT
 };
 
@@ -94,6 +95,10 @@ void ble_remote_stop(void);
 int ble_remote_send(uint32_t ctr);
 void ble_status(const struct shell *sh);
 int ble_comp_report(uint8_t rep);
+/* Component, bw: a command was executed (leaves the BLE standby). */
+void ble_comp_input(void);
+/* Remote, bw: the write was answered (rc 0) or failed. */
+void remote_bw_done(int rc);
 #endif
 
 /* Component: a command arrived and was authenticated, `ctr` is the remote's

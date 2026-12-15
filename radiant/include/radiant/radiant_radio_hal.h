@@ -415,6 +415,15 @@ struct radiant_tx_req {
 	uint16_t                     follow_on_us;
 };
 
+/*
+ * The largest follow_on_us the core puts on any operation: a slave's data in
+ * the reply slot and its ACK window (API_FOLLOW_ON_TRACK_US, 4150 us). An
+ * arbitrated backend takes it off the longest window it reports
+ * (caps.max_window_us), because it must place window and follow-on in one
+ * grant. A window that carries a larger one would be refused every time.
+ */
+#define RADIANT_RADIO_FOLLOW_ON_MAX_US 4200u
+
 /* Close the window as soon as one frame is accepted. Saves receive current on
  * a tracked single-master window; must NOT be set on a merged window or a
  * search window, where more than one master may transmit inside one window.
@@ -466,8 +475,9 @@ struct radiant_rx_req {
 	 * Unconditional on a tracked window, not conservatism: any tracked
 	 * frame can become a transmit 1.56 ms later depending on a payload byte
 	 * that doesn't exist yet when this request is built, so there's nothing
-	 * to condition on. Zero on a search window or an ED sweep, which cannot
-	 * be followed by a transmit at a fixed instant.
+	 * to condition on. Zero on an ED sweep. A search window carries it when
+	 * a searching slave may send: its held command answers the first frame
+	 * it hears (Phase 3R), so a full-length search window carries the most.
 	 * A listening master's turnaround also reserves its ACK reply;
 	 * slave-originated data followed by ACK may need a longer exchange reserve.
 	 */

@@ -338,6 +338,19 @@ static int send_once(uint32_t c)
 	return 0;
 }
 
+static uint64_t bw_t0;
+
+void remote_bw_done(int rc)
+{
+	if (rc == 0) {
+		r_ok++;
+		stats_add((uint32_t)(act_now_us() - bw_t0));
+	} else {
+		r_gaveup++;
+		r_last_rc = rc;
+	}
+}
+
 static void worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -355,6 +368,16 @@ static void worker(void *a, void *b, void *c)
 		t0 = t_edge;
 		r_press++;
 
+		if (link == LINK_BW) {
+#if defined(CONFIG_ACT_BLE)
+			/* remote_bw_done() counts the answer. */
+			bw_t0 = t0;
+			if (ble_remote_send(cur) != 0) {
+				r_gaveup++;
+			}
+#endif
+			continue;
+		}
 		if (link == LINK_B1 || link == LINK_B3) {
 #if defined(CONFIG_ACT_BLE)
 			if (ble_remote_send(cur) == 0) {
@@ -486,11 +509,14 @@ static int cmd_link(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 #if defined(CONFIG_ACT_BLE)
-		ble_remote_stop();
+		/* `act link ri keep`: the BLE link stays up beside ri. */
+		if (argc < 3 || strcmp(argv[2], "keep") != 0) {
+			ble_remote_stop();
+		}
 #endif
 		close_channel();
 		link = (enum act_link)l;
-		if (l == LINK_B1 || l == LINK_B3) {
+		if (l == LINK_B1 || l == LINK_B3 || l == LINK_BW) {
 #if defined(CONFIG_ACT_BLE)
 			int rc = ble_remote_start(link);
 
@@ -674,7 +700,8 @@ SHELL_SUBCMD_ADD((act), auto, NULL, "[min_ms [max_ms]]: press by itself (0 = off
 SHELL_SUBCMD_ADD((act), stats, NULL, "[reset]: press-to-ACK on the lever's clock", cmd_stats,
 		 1, 1);
 SHELL_SUBCMD_ADD((act), dump, NULL, "every sample, us", cmd_dump, 1, 0);
-SHELL_SUBCMD_ADD((act), link, NULL, "[name]: ack|burst2|burst3|cold|b1|b3|ri", cmd_link, 1, 1);
+SHELL_SUBCMD_ADD((act), link, NULL, "[name [keep]]: ack|burst2|burst3|cold|b1|b3|ri|bw",
+		 cmd_link, 1, 2);
 SHELL_SUBCMD_ADD((act), status, NULL, "[reset]: remote counters", cmd_status, 1, 1);
 SHELL_SUBCMD_ADD((act), busy, NULL, "[on|off]: RadiANT slave open during BLE arms", cmd_busy, 1, 1);
 SHELL_SUBCMD_ADD((act), r1, NULL, "[on|off]: report direction (line becomes an output)", cmd_r1,

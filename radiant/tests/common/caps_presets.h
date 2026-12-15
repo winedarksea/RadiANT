@@ -43,8 +43,8 @@
 #define CAPS_PRESET_MPSL_GATE_LEAD_US    24250u
 /* gate_max_window_us(): MPSL_TIMESLOT_LENGTH_MAX_US 100000 less
  * GRANT_OVERHEAD_US (250 head + 250 tail + 2000 extend end + 300 frame tail
- * + 3000 follow-on). */
-#define CAPS_PRESET_MPSL_MAX_WINDOW_US   94200u
+ * + RADIANT_RADIO_FOLLOW_ON_MAX_US 4200). */
+#define CAPS_PRESET_MPSL_MAX_WINDOW_US   93000u
 
 /* ---- CC26x2 (radiant_radio_cc26xx.c) ---- */
 

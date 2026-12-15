@@ -1,5 +1,5 @@
 ﻿param($Com, $Uf2, $Label)
-$py='C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'; $t='C:\wt_act0b\archive\spikes\act_latency\tools\sh.py'
+$py='C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'; $t="$PSScriptRoot\sh.py"
 try { & $py $t $Com "act uf2" 2>$null | Out-Null } catch {}
 $d=$null; for ($i=0; $i -lt 40 -and -not $d; $i++) { Start-Sleep -Milliseconds 500; $d = Get-Volume | Where-Object { $_.FileSystemLabel -eq $Label -and $_.DriveLetter } | Select-Object -First 1 }
 if (-not $d) { "no drive $Label"; exit 1 }
