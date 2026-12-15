@@ -4971,6 +4971,48 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
 #endif
 }
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t every)
+{
+	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
+	radiant_time_t lead = RADIANT_TRANSFER_ARM_SLACK_US;
+	radiant_ant_err_t rc;
+	unsigned int key;
+	bool moved;
+
+	if (!api_ch_valid(channel)) {
+		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
+	}
+	if (caps != NULL) {
+		lead += (radiant_time_t)caps->min_arm_lead_us;
+	}
+
+	k_mutex_lock(&api_lock, K_FOREVER);
+	if (radiant_sec_channel_is_secured(channel)) {
+		k_mutex_unlock(&api_lock);
+		return (radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE;
+	}
+	key = radiant_event_crit_enter();
+	rc = radiant_channel_slot_every_set(channel, every,
+					    radiant_radio_now() + lead, &moved);
+	/* Only the staged broadcast is taken back: it is at least a period away.
+	 * A turnaround or a transfer (the acknowledgement of the message that
+	 * woke the host, say) runs on, and its completion posts the moved slot. */
+	if (moved && api_ch[channel].slot_kind == (uint8_t)API_SLOT_MASTER_TX &&
+	    radiant_transfer_is_idle(&api_xfer[channel])) {
+		(void)radiant_sched_cancel(channel);
+		api_bind_rejected(channel);
+	}
+	radiant_event_crit_exit(key);
+	if (moved) {
+		api_pump_kick_locked();
+	}
+	k_mutex_unlock(&api_lock);
+
+	return rc;
+}
+#endif
+
 radiant_ant_err_t radiant_ant_channel_radio_freq_set(uint8_t channel, uint8_t freq)
 {
 	return radiant_channel_rf_freq_set(channel, freq);
@@ -5491,6 +5533,12 @@ static radiant_time_t api_xfer_t_sync_for(uint8_t ch)
 		radiant_time_t period = radiant_channel_counts_to_us(period_counts);
 		unsigned int   guard;
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+		/* A thinned master slips to the next slot it keeps: one period
+		 * on is a slot its standby listeners do not hear, and the send
+		 * would re-anchor the thinned grid there. */
+		period = radiant_channel_slot_step_us(ch);
+#endif
 		/* A loop, since one period may not clear the arm lead at a short
 		 * period. Bounded: radiant_time_t wraps, so the comparison is not a
 		 * true ordering near the wrap. */

@@ -498,6 +498,21 @@ radiant_channel_err_t radiant_channel_id_get(uint8_t channel,
 radiant_channel_err_t radiant_channel_period_set(uint8_t channel, uint16_t period);
 radiant_channel_err_t radiant_channel_period_get(uint8_t channel, uint16_t *out);
 
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+/* radiant_ant_master_slot_every_set(). Going faster moves the due slot back by
+ * whole periods, never before `earliest`, and sets *moved: the caller then
+ * takes back a transmit already posted for the later slot. Legal on an open
+ * channel; kept until the channel is assigned again or unassigned.
+ * Returns OK, INVALID_MESSAGE, WRONG_STATE (not an assigned master) or
+ * INVALID_PARAM (0). */
+radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t every,
+						     radiant_time_t earliest,
+						     bool *moved);
+
+/* From one kept slot to the next: one period, or a thinned master's N. */
+radiant_time_t radiant_channel_slot_step_us(uint8_t channel);
+#endif
+
 /* radiant_ant_channel_radio_freq_set(): an index, 0..124, meaning 2400+N MHz.
  * Returns OK, INVALID_MESSAGE, WRONG_STATE, or INVALID_PARAM (> 124). */
 radiant_channel_err_t radiant_channel_rf_freq_set(uint8_t channel, uint8_t freq);

@@ -1,0 +1,4 @@
+﻿  . unsolicited 0x4E 0010140004ffffffff
+  . response ch=0 to 0x01 code=7
+    0.75 s  acquired after 0.75 s
+OBSERVER heard=238 rx_fail=1 losses=0 seconds=60 expected=240

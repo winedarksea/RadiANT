@@ -1734,6 +1734,20 @@ config RADIANT_API_IDLE_WAKE_MS
 	  60000 (one wake a minute) costs nothing measurable. Lower it only
 	  to see those log lines more often on an idle bench.
 
+config RADIANT_MASTER_STANDBY
+	bool "a master can thin its slots while open (standby beacon)"
+	depends on RADIANT_ANT_API
+	default n
+	help
+	  Adds radiant_ant_master_slot_every_set(): an open master transmits in
+	  one of every N of its slots, and goes back to every slot at once. The
+	  slots it keeps stay on the same grid, so a slave tracking at N times
+	  the period keeps the master when it goes back to every slot. A period
+	  change needs a close and a reopen, which loses every slave.
+
+	  For an actuator that beacons fast while in use and slowly between
+	  (docs/radiant-shifting.md section 8). One byte of RAM per channel.
+
 config RADIANT_MASTER_REPLY_EARLY_US
 	int "master turnaround: listen this long before the slave reply (us)"
 	depends on RADIANT_ANT_API

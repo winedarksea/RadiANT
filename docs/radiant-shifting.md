@@ -235,11 +235,13 @@ not ask for, or lose one the rider did.
    keep-alive cannot start it again.
 7. **A restart is not a sleep.** A kept session does not make a sleeping
    radio hear a press. A gear changer declares whether a lever's
-   transmission wakes it, and whether the press that woke it is acted on
-   (section 5.3). After a change of session a lever sends a press again
-   only when the answer was *rejected: stale session*, which says it was
-   not executed, and only while the press is still fresh. A press whose
-   outcome is not known is never sent into a new session.
+   transmission wakes it, whether the press that woke it is acted on, and
+   how often it beacons in standby, which says how long a lever keeps a
+   press alive (sections 5.3 and 8). After a change of session a lever
+   sends a press again only when the answer was *rejected: stale
+   session*, which says it was not executed, and only while the press is
+   still fresh. A press whose outcome is not known is never sent into a
+   new session.
 
 ### 3.5 The input map
 
@@ -545,10 +547,34 @@ with what each control will do.
 
 ### 5.1 Channel
 
-A gear changer is the channel master, as every component is. The period,
-and how a lever's input reaches it within the latency class, follow the
-actuator plan's transport experiment (Phase 0B). Section 8 states what
-shifting asks of it, and what the bench found. One finding bears on the
+A gear changer is the channel master, as every component is. A lever is
+closed between presses and answers the first beacon it hears, so the beacon
+rate is the press latency (section 8):
+
+| State | Period | When |
+|---|---|---|
+| Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
+| Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command |
+
+- **The channel stays open.** Standby leaves slots out. It is not a
+  different period, which would need a close and a reopen and would lose
+  every listener. The first accepted input brings every slot back, and its
+  own acknowledgement goes out as usual.
+- **Observers use 8190 counts**: displays, and a group member that listens
+  to another. That is every 30th slot awake and every slot in standby. An
+  observer keeps the gear changer when it wakes. When it goes to standby,
+  an observer that had locked on to a slot that is now left out loses it and
+  searches once (2.3 s on the bench). Nothing is being shifted at that
+  moment.
+- **The page rotation moves on once every 30 slots**, and the slots between
+  repeat the page. If it moved on at every slot, an observer at 4 Hz could
+  meet the same page each time and never see the others. New state goes out
+  in the next slot, and stays for 30.
+- **Only an accepted input or command counts.** A frame that fails its tag,
+  a replay or a repeat does not wake a gear changer or keep it awake, so a
+  stranger cannot drain its battery that way.
+
+One finding of the transport experiment (Phase 0B) bears on the
 channel itself: two fast gear changers sharing an RF channel collide. So the
 RF frequency probably has to be chosen per drivetrain at pairing rather than
 fixed. That is open for the owner (section 8).
@@ -596,7 +622,7 @@ New quantity ids, after the 18-25 the strength draft proposes:
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
 | 16 | Gear changer (M) | 2 type: 0 other, 1 rear derailleur, 2 front derailleur, 3 internal gear hub, 4 gearbox, 5 two-speed hub or crank, 6 continuously variable, `0xF0`-`0xFC` manufacturer. 3 bit 0 shifts while stationary; bit 1 shifts under full load; bit 2 has a local control; bit 3 primary function; bit 4 holds its gear with no power (0 = it may move); bit 5 accepts shifts routed by a primary; bits 6-7 reserved. 4 the most gears the hardware supports. 5 the most gears one command may change. 6-7 nominal time of a single shift, uint16, 1 ms |
-| 17 | Wake and hold (M) | 2 wake sources: bit 0 motion, bit 1 a lever's transmission, bit 2 its own button, bit 3 always awake, bit 4 the press that wakes it is acted on (0 = that press is lost). 3 time awake after the last wake source, uint8, 1 s. 4 hold keep-alive interval, uint8, 10 ms. 5 the most steps that may wait behind the one in progress (section 3.9), uint8, at least 1. 6-7 reserved |
+| 17 | Wake and hold (M) | 2 wake sources: bit 0 motion, bit 1 a lever's transmission, bit 2 its own button, bit 3 always awake, bit 4 the press that wakes it is acted on (0 = that press is lost). 3 time awake after the last wake source, uint8, 10 s, rounded up (`0xFC` = 42 minutes or more). 4 hold keep-alive interval, uint8, 10 ms. 5 the most steps that may wait behind the one in progress (section 3.9), uint8, at least 1. 6 time between standby beacons, uint8, 5 ms, rounded up: 1-100 (500 ms), 0 = none, so only a wake source other than a lever wakes it; the rest reserved. 7 reserved |
 | 18 | Gear table entry (O) | 2 gear. 3 number of entries. 4 what the value is: 0 teeth, 1 ratio. 5-6 value: uint16, teeth, or ratio in 0.001. 7 reserved. One record per gear |
 | 19 | Trim (C, with trim) | 2 steps available each way. 3-4 size of a step, uint16, 0.01 mm of cage travel (`0xFFFD` if the maker states none). 5-7 reserved |
 
@@ -771,9 +797,23 @@ Phase 0B of the actuator plan chooses for the dropper.
 - **The lever is a coin-cell device** with a life measured in years (one to
   four in the products found). It transmits only when pressed, in short
   frames, and stops at the input's maximum age.
-- **The gear changer listens all the time it is awake.** That is its main
-  radio cost, and it is why shipping derailleurs sleep. The wake sources
-  and the awake time are declared (section 5.3).
+- **The gear changer beacons and listens in every slot while it is awake.**
+  That is its main radio cost, and it is why shipping derailleurs sleep. The
+  wake sources and the awake time are declared (section 5.3).
+- **Standby** (owner ruling 2026-12-15). The recommended gear changer needs
+  no sensor: it stays awake for **30 minutes after the last accepted input**
+  and then beacons at **4 Hz**. So nearly every shift of a ride is a fast
+  one. The first shift, and one after half an hour without any, waits for a
+  standby beacon. On an indoor trainer each shift restarts the time, as
+  anywhere else. Both figures are defaults: a maker declares its own.
+  **Whether a gear changer has a motion sensor is the maker's decision**,
+  and not a matter for this protocol. One that has it may declare motion as
+  a wake source too. A lever needs to know nothing about it.
+- **A lever keeps a press alive for at least four standby beacons**, and
+  never for less than 1 s: the input's maximum age is the larger of the two.
+  Four, because a beacon can be missed and the acknowledgement can be lost.
+  It reads the interval from the declaration when it pairs. For a gear
+  changer that declares none it uses 1 s.
 - **Many systems side by side.** A start line has a hundred drivetrains in
   radio range. The SRAM patent has the lever listen first and add jitter to
   its repeats. Phase 0B runs its remote test once with several pairs on
@@ -839,8 +879,10 @@ Phase 0B of the actuator plan chooses for the dropper.
     its own channel, which the front derailleur tracks for trim anyway. A
     second channel on the primary, searching for the member, did not sync
     beside a 120 Hz master.
-  - The first press after sleep is bounded by the sleep grid: P95 134 ms on
-    an 8 Hz grid and 251 ms on a 4 Hz grid.
+  - A press that finds the gear changer in standby waits for its beacon:
+    P95 243 ms and at most 644 ms at 4 Hz (0 missed of 400), P95 121 ms at
+    8 Hz (0 of 200). Awake, the gear changer's radio is on for 9.9 % of the time,
+    and in 4 Hz standby for 0.33 %.
   - **Two 120 Hz gear changers on the same RF channel collide** for tens of
     seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
     were lost. On separate RF channels they do not disturb each other. So
@@ -900,8 +942,9 @@ A **lever** must: pair in a window; have at least one shift control that
 can be assigned; give every control a fixed id; keep its counter across a
 battery swap (actuator section 6); send *pressed*, *held* and *released*
 with the press id, and no *held* before its *pressed* is answered; send
-its control description when it pairs; and stop retrying at the maximum
-age.
+its control description when it pairs; and keep a press alive for at least
+four of the gear changer's standby beacons (section 8), and no longer than
+its maximum age.
 
 Simulated reference devices, each on both radios, with scenario traces as
 in future-components section 6:
@@ -1003,6 +1046,12 @@ needed the owner:
 | 13 | The chord: on by default, or only by an explicit setup step | **No front gear changer, no chord and no wait.** With one, the default stays (ruling 5), made stable: decided once, written as an entry that names its two controls, and changed only by a setup action. The owner called this acceptable, not preferred (section 3.5) |
 | 14 | 50 ms as a pass criterion | **Recorded, not a gate** (ruling 9 stands). The bench records the review's full breakdown (section 8) |
 | 15 | Assigning controls with buttons alone | **Optional, with one standard grammar** fixed at Phase 1 (section 4) |
+
+**After the lever link was built** (2026-12-15):
+
+| # | Question | Ruling |
+|---|---|---|
+| 16 | What wakes a gear changer | **A standby beacon, and fast after a shift**: 4 Hz in standby and 120 Hz for 30 minutes after the last input, as recommended defaults (sections 5.1, 8). A motion sensor is **the maker's decision**, not the protocol's |
 
 Taken from the review without a ruling, because they are corrections or
 make the behaviour definite: a control id for every button and a map keyed

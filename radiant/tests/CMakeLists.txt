@@ -253,6 +253,9 @@ target_sources(app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_scale.c"
   # Shifting (0x22): page codecs plus a leader. Listed for the same reason.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_shift.c"
+  # Standby beacon policy (docs/radiant-shifting.md section 8): no radiant
+  # header. Suite: src/test_profile_standby.c.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_standby.c"
   # Running dynamics. Listed here for the same reason as its two neighbours -
   # src/test_profile_rd.c is in this application's test sources, so leaving the
   # implementation out is a link error, not a missing test. It was exactly that
