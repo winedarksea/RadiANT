@@ -467,6 +467,7 @@ rule this registry already states for device types.
 | `0x14` | `0x46` | Request Data Page | `radiant/src/profiles/radiant_profile_lev.c` | Common page 70, display → LEV only, acknowledged. The reply goes out on the next channel period and **resets the 4-page rotation** |
 | `0x14` | `0x50` | Common page 80, manufacturer | `ant_pages.encode_common_80` | Byte-exact ANT+; alternates with 81 roughly every 20th channel period |
 | `0x14` | `0x51` | Common page 81, product | `ant_pages.encode_common_81` | The other half of the alternation |
+| `0x14` | `0xFB` | RadiANT e-bike status | `docs/device-profiles.md` 3.6 | Manufacturer range, additive (ADR 0008). **Provisional, not implemented.** Optional, LEV → display, 2 in 20 channel periods or on request: byte 1 `0x52`, byte 2 version 1, byte 3 charger state and walk assist, bytes 4-5 motor power (sint16, 1 W), bytes 6-7 net motor energy (10 J accumulator) |
 | `0x7C` | `0x01` | Default Data | `ant_pages.encode_sdm_default` | Time (1/200 s), distance (1 m + 1/16 m), speed (m/s nibble + 1/256 m/s), **stride count**, update latency (1/32 s). Byte 4 is two nibbles |
 | `0x7C` | `0x02` | Base | `ant_pages.encode_sdm_supplementary` | Cadence (1/16 strides/min), speed, status byte. Reserved bytes are **`0x00`**, not `0xFF` |
 | `0x7C` | `0x03` | Calories | `ant_pages.encode_sdm_supplementary` | The page 2 template with accumulated calories in byte 6 — the only byte that differs |
