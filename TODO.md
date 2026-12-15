@@ -1430,20 +1430,10 @@ is closed between presses, hears its gear changer's beacon once per press and an
 that beacon's reply slot. Some faster or cheaper options were left out on purpose. Revisit
 them on these dates; the reasons are not recorded here.
 
-- [ ] **Before the Phase 1 byte freeze: bench BLE against `ri`, to choose the default link** for
-  two parts that both have both radios (owner, 2026-12-15; docs/radiant-dual-radio.md section
-  5.5). Better means lower battery use, a faster connection and easy setup. If the results are
-  split, the remote's battery life decides. Same two boards,
-  same presses, each link with the other radio quiet and then busy:
-  - remote: radio time (or current) per hour idle and per press;
-  - component: radio time awake and in standby;
-  - awake press P50/P95/P99 and missed presses;
-  - first press after idle, the BLE reconnect included (never measured);
-  - two pairs side by side;
-  - once pairing is built: time and success of a pairing.
-  Run BLE at 7.5 ms, and once with Shorter Connection Intervals (Bluetooth 6.2,
-  `CONFIG_BT_SHORTER_CONNECTION_INTERVALS`, docs/radiant-shifting.md section 8). The remote
-  writes the Control Point: Phase 0B had it notify.
+- [ ] **Before the Phase 1 byte freeze: choose the default link** for two parts that both have
+  both radios (owner; docs/radiant-dual-radio.md section 5.5). Benched 2026-12-15, BLE against
+  `ri`: [record](docs/evidence/bench/2026-12-15-act-link.md). Not measured: two BLE pairs side
+  by side, charge with a current meter, and the time and success of a pairing (once it is built).
 - [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon
   at a low rate for a short while after a shift, so the next shift in a burst skips the
   search (about half a beacon period less per press) and the lever can send on any change

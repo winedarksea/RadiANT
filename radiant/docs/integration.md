@@ -75,6 +75,63 @@ Assign the channel as `RADIANT_WIRE_CHANNEL_TYPE_MASTER`, give it your own devic
 open it, and supply each next page when `RADIANT_WIRE_EVENT_TX` arrives. See
 [`samples/hr_transmitter`](../samples/hr_transmitter/).
 
+### Send a command from a control that sleeps
+
+A coin-cell button or shift lever keeps its channel **closed** and spends nothing
+between presses. On a press it opens a slave channel and queues the command at
+once. RadiANT holds the command, and sends it in the reply slot of the first
+frame it hears from the other part (the receiver-initiated link, `ri`, of
+[section 5.4](../../docs/radiant-dual-radio.md#54-mixing-controllers-and-components)
+of the dual-radio guideline).
+
+```c
+/* On a press. period is the master's awake period: 273 counts is 120 Hz. */
+radiant_ant_channel_assign(CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE, NET, 0);
+radiant_ant_channel_id_set(CH, paired_device_number, paired_device_type, 0);
+radiant_ant_channel_period_set(CH, 273);
+radiant_ant_channel_radio_freq_set(CH, paired_rf);
+radiant_ant_channel_search_timeout_set(CH, 255);      /* you end it, below */
+radiant_ant_channel_open(CH);
+radiant_ant_acknowledge_message_tx(CH, 8, command);   /* now: do not wait for sync */
+```
+
+Then follow the events on `CH`:
+
+| Event | Do |
+|---|---|
+| `RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED` | The other part has it. Close the channel |
+| `RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED` | Send the same command again, with the same press counter, until the press is too old to act on. Then close |
+| `RADIANT_WIRE_EVENT_CHANNEL_CLOSED` | Call `radiant_ant_channel_unassign()`, and only then open it for the next press |
+
+- **The receiver drops repeats by the press counter.** An acknowledgement can be
+  lost after the command arrived, so a retry may be a second copy.
+- **How long a press lives** is the receiver's to say: at least four of its
+  standby beacons, and at least 1 s
+  (`radiant_profile_standby_press_ms()`).
+- **Put your own tag in the payload.** A channel secured by the link layer does
+  not send from the first frame it hears.
+
+The other part is a master that listens in every slot it sends. At 120 Hz it uses
+`radiant_profile_standby` and `radiant_ant_master_slot_every_set()`
+(`CONFIG_RADIANT_MASTER_STANDBY`) to go to 4 Hz when nobody is pressing.
+
+**Beside Bluetooth, a 120 Hz master needs a shorter placement lead.** The default,
+24 ms, is for images that also run Thread. It is longer than the 8.3 ms slot, so
+the master would leave slots out without any error. For an image with Bluetooth and
+no Thread, set:
+
+```
+CONFIG_RADIANT_GATE_MPSL_PLACE_LEAD_US=3000
+CONFIG_RADIANT_GATE_MPSL_PLACE_MIN_US=2250
+```
+
+With these, every slot goes out while Bluetooth is quiet. Count
+`RADIANT_WIRE_EVENT_TX` for a few seconds to check your own build: it should be
+120 a second. A Bluetooth connection at a 7.5 ms interval takes about half of the
+slots (61 a second were left on the
+[bench](../../docs/evidence/bench/2026-12-15-act-link.md)), and a press then waits
+for the next one that goes out.
+
 ### Decode profiles
 
 For anything beyond a heart-rate byte, set `CONFIG_RADIANT_PROFILES=y` to get the

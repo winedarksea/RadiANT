@@ -97,6 +97,8 @@ void ble_status(const struct shell *sh);
 int ble_comp_report(uint8_t rep);
 /* Component, bw: a command was executed (leaves the BLE standby). */
 void ble_comp_input(void);
+/* Component, bw: the link runs at its standby rate. */
+bool ble_comp_slow(void);
 /* Remote, bw: the write was answered (rc 0) or failed. */
 void remote_bw_done(int rc);
 #endif

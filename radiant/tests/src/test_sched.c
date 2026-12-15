@@ -2934,6 +2934,110 @@ ZTEST(radiant_sched, test_a_denied_arm_is_reported_as_denied_and_consumed)
 	finish();
 }
 
+/* test_event.c's radiant_event_wakeup() counter. */
+uint32_t test_event_wakeups(void);
+
+/* 120 Hz: the gear changer's slot, the shortest period in use. */
+#define FAST_PERIOD_US 8331u
+
+/*
+ * An arbiter that cannot take a request right now (the MPSL gate with both of
+ * its requests still unanswered) refuses at the arm call, whatever instant is
+ * asked for. The owner answers a refusal with its next slot, from the done
+ * callback, so offering that one at once was refused as well, and so on to the
+ * pass's step limit: one busy moment cost a 120 Hz master its next 75 slots,
+ * 0.6 s of silence (bench, 2026-12-15). One refusal may cost one slot. The next
+ * one is held and tried again a little later.
+ */
+ZTEST(radiant_sched, test_a_busy_arbiter_costs_a_fast_channel_slots_not_seconds)
+{
+	const uint32_t refusals = 12u;
+	radiant_time_t base;
+	radiant_time_t last;
+	uint32_t       wakes;
+
+	bring_up();
+	base = radiant_radio_now() + 20000u;
+	log.repost = true;
+	log.repost_period_us = FAST_PERIOD_US;
+	log.next_open[0] = base;
+
+	wakes = test_event_wakeups();
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EDENIED, refusals);
+	post_track(0u, base, base + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+
+	zassert_equal(1u, log.denied_count[0], "%u slots given up in one pass",
+		      log.denied_count[0]);
+	zassert_equal(base + FAST_PERIOD_US, log.next_open[0]);
+	zassert_true(radiant_sched_pending(0u), "the next slot was not held");
+	zassert_equal(1u, test_event_wakeups() - wakes,
+		      "the owner's thread was not told to come back");
+
+	/* The owner's thread, which sleeps on recheck_at(). */
+	for (uint32_t i = 2u; i < refusals; i++) {
+		radiant_time_t at = radiant_sched_recheck_at();
+
+		zassert_true(at > radiant_radio_now(),
+			     "held, but the owner is left on its slow tick");
+		zassert_true(at <= radiant_radio_now() + 2000u, "retry too late");
+		fake_radio_advance_to(at);
+		zassert_ok(radiant_sched_tick());
+	}
+	zassert_equal(1u, test_event_wakeups() - wakes,
+		      "a retry rang the thread that made it: a spin");
+	last = radiant_radio_now();
+	zassert_equal(base + FAST_PERIOD_US, log.next_open[0],
+		      "%u more slots given up while the arbiter was busy",
+		      (uint32_t)((log.next_open[0] - base) / FAST_PERIOD_US) - 1u);
+
+	/* The arbiter has room again: the slot being held goes out. */
+	fake_radio_advance_to(radiant_sched_recheck_at());
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(last + 4u * FAST_PERIOD_US);
+	zassert_true(log.ok_count[0] >= 1u, "nothing was armed afterwards");
+	zassert_equal(0u, log.missed_count[0], NULL);
+
+	log.repost = false;
+	fake_radio_advance_to(last + 8u * FAST_PERIOD_US);
+	assert_every_window_bounded();
+	finish();
+}
+
+/* A held slot that runs out of time was still refused by the arbiter: DENIED,
+ * never MISSED, which a channel counts towards losing its sensor. */
+ZTEST(radiant_sched, test_a_held_slot_that_expires_is_denied_not_missed)
+{
+	radiant_time_t base;
+
+	bring_up();
+	base = radiant_radio_now() + 20000u;
+	log.repost = true;
+	log.repost_period_us = FAST_PERIOD_US;
+	log.next_open[0] = base;
+
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EDENIED, 1000u);
+	post_track(0u, base, base + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	while (radiant_radio_now() < base + 10u * FAST_PERIOD_US) {
+		fake_radio_advance_to(radiant_sched_recheck_at());
+		zassert_ok(radiant_sched_tick());
+	}
+	zassert_equal(0u, log.missed_count[0], "%u refused slots reported MISSED",
+		      log.missed_count[0]);
+	/* One slot each, as time passes: no faster and no slower. */
+	zassert_within(log.denied_count[0], 11u, 1u, "%u slots in ten periods",
+		       log.denied_count[0]);
+
+	log.repost = false;
+	fake_radio_force_arm_repeat(RADIANT_RADIO_OK_RC, 0u);
+	fake_radio_advance_to(radiant_sched_recheck_at());
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(radiant_radio_now() + 4u * FAST_PERIOD_US);
+	assert_every_window_bounded();
+	finish();
+}
+
 /* The same fact arriving late: accepted, then never granted. This is the
  * ordinary MPSL shape - the request is placed, the other stack wins the slot,
  * BLOCKED comes back after the window should have opened - and it must reach
@@ -4194,9 +4298,6 @@ ZTEST(radiant_sched, test_d2_an_orphan_booking_is_counted_apart_from_a_late_slot
 	zassert_ok(radiant_sched_cancel(SHAPE_SCAN_CH));
 	finish();
 }
-
-/* test_event.c's radiant_event_wakeup() counter. */
-uint32_t test_event_wakeups(void);
 
 /*
  * The owner's thread sleeps on a booked request's stale bound, trusting

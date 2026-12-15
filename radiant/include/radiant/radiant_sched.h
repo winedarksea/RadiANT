@@ -175,6 +175,14 @@ extern "C" {
  */
 #define RADIANT_SCHED_ARMED_STALE_US 100000u
 
+/*
+ * How soon a held request is tried again: one an arbiter refused at the arm
+ * call straight after refusing the same channel's last (struct
+ * radiant_sched_stats::arm_held). Short beside the shortest slot in use
+ * (8.3 ms, 120 Hz), since MPSL answers a request within a few milliseconds.
+ */
+#define RADIANT_SCHED_HELD_RETRY_US 1000u
+
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 /*
  * ADR 0018 (d2): what a scan chunk leaves in front of a BOOKED committed
@@ -507,6 +515,10 @@ struct radiant_sched_stats {
 				     * different fixes: too-short a grant to hold
 				     * the reservation, vs. lost to the other
 				     * stack's scheduler */
+	uint32_t arm_held;          /* bounded requests refused right after the
+				     * same channel's last one, and kept for another
+				     * try instead of consumed. Not in `denied`
+				     * unless they then expire */
 	uint32_t preempted;         /* running operations cut short for a nearer
 				     * deadline */
 	uint32_t replans;           /* windows rebuilt before opening - free, lets
@@ -698,7 +710,9 @@ int radiant_sched_tick(void);
  *                        that book_due did not arm (refused; book_due then
  *                        rings radiant_event_wakeup()). Only a tick retries
  *                        it.
- *   an instant           the armed operation's terminal is owed by its end;
+ *   an instant           a request refused twice over is held, and tried again
+ *                        then (RADIANT_SCHED_HELD_RETRY_US). Or:
+ *                        the armed operation's terminal is owed by its end;
  *                        just past RADIANT_SCHED_ARMED_STALE_US after it, a
  *                        pass reclaims it (armed_stale). With nothing armed:
  *                        the earliest instant a booked request expires at if

@@ -8,11 +8,16 @@ component/remote pair and save every latency sample.
 
 An arm is link:period:presses[:gapmin:gapmax[:timeout]] (ms). b1/b3 arms ignore
 the period. Writes DIR/<tag>.json with the stats line, remote counters and
-every sample in microseconds, and appends a line to DIR/summary.csv.
+every sample in microseconds, and appends a line to DIR/summary.csv. An arm
+with 0 presses only measures radio time, for gapmin seconds.
+
+--comp-pre / --rem-pre lines go out before the link is chosen (master on/off,
+BLE connection parameters).
 
 --comp-cmd / --rem-cmd lines are sent before each arm's presses start (after
 the link and period), e.g. --comp-cmd "act shift 40 60". The component's
-SHIFT/SLEEP/FWD lines and the remote's STATS/PWR/RI lines go to
+SHIFT/SLEEP/FWD lines, the remote's STATS/PWR/RI lines and the METER (radio
+on-time, either stack) of both go to
 DIR/extras.csv beside summary.csv.
 """
 import csv
@@ -52,7 +57,7 @@ def grab(text, key):
             return line.strip()
     return ""
 
-def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
+def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=(), comp_pre=(), rem_pre=()):
     parts = arm.split(":")
     link, period, n = parts[0], int(parts[1]), int(parts[2])
     gmin, gmax = (int(parts[3]), int(parts[4])) if len(parts) > 4 else (150, 450)
@@ -60,14 +65,19 @@ def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
     tag = f"{link}_{period}_{n}{tag_extra}"
     print(f"== arm {tag}", flush=True)
     r1 = link.startswith("r1")
-    base = {"r1": "ack", "r1b1": "b1"}.get(link, link)
+    base = {"r1": "ack", "r1b1": "b1", "rikeep": "ri"}.get(link, link)
+    sel = "ri keep" if link == "rikeep" else base   # the BLE link of --*-pre stays up
     comp.cmd("act stop")
     # the line: remote back to input before the component drives it
     rem.cmd("act r1 off")
     comp.cmd("act r1 off")
-    comp.cmd(f"act link {base}", wait=1.5)
-    rem.cmd(f"act link {base}", wait=1.5)
-    if base not in ("b1", "b3"):
+    for c in comp_pre:
+        print("   comp:", comp.cmd(c, wait=2.0).strip().splitlines()[1:2])
+    for c in rem_pre:
+        print("   rem:", rem.cmd(c, wait=2.0).strip().splitlines()[1:2])
+    comp.cmd(f"act link {sel}", wait=1.5)
+    rem.cmd(f"act link {sel}", wait=1.5)
+    if base not in ("b1", "b3", "bw"):
         print(comp.cmd(f"act period {period}", wait=3.0).strip().splitlines()[-2:])
         print(rem.cmd(f"act period {period}", wait=3.0).strip().splitlines()[-2:])
     # settle: synced (RadiANT) or connected+subscribed (b1)
@@ -80,25 +90,31 @@ def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
             break
         if base in ("cold", "b3", "ri"):
             break
-        if base == "b1" and ble.get("notify") == "1":
+        if base in ("b1", "bw") and ble.get("notify") == "1":
             break
         time.sleep(1)
     else:
         print("   not ready after 30 s:", st.strip())
     for c in comp_cmds:
-        print("   comp:", comp.cmd(c, wait=1.5).strip().splitlines()[1:2])
+        print("   comp:", comp.cmd(c, wait=16 if c.startswith("act rate") else 1.5).strip().splitlines()[1:2])
     for c in rem_cmds:
         print("   rem:", rem.cmd(c, wait=1.5).strip().splitlines()[1:2])
-    time.sleep(2)
+    time.sleep(2 if n else 8)
     comp.cmd("act status reset")
     rem.cmd("act status reset")
+    comp.cmd("act meter reset", wait=0.3)
+    rem.cmd("act meter reset", wait=0.3)
     if r1:
         comp.cmd("act r1 on")    # component input first
         rem.cmd("act r1 on")     # then the remote drives
-    comp.cmd(f"act run {n} {gmin} {gmax} {tmo}")
+    if n:
+        comp.cmd(f"act run {n} {gmin} {gmax} {tmo}")
+    else:
+        comp.cmd("act stats reset")
+        time.sleep(gmin)
     t_start = time.time()
     while True:
-        time.sleep(5)
+        time.sleep(5 if n else 0)
         kv = parse_kv(comp.cmd("act stats"), "STATS")
         done = int(kv.get("ok", 0)) + int(kv.get("lost", 0))
         print(f"   {done}/{n} {kv.get('p95','-')} us p95", flush=True)
@@ -107,6 +123,7 @@ def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
     if r1:
         rem.cmd("act r1 off")
         comp.cmd("act r1 off")
+    meters = [parse_kv(x.cmd("act meter", wait=0.4), "METER") for x in (comp, rem)]
     time.sleep(1.5)   # the remote's power snapshot is published once a second
     stats_txt = comp.cmd("act stats")
     comp_status = comp.cmd("act status")
@@ -122,6 +139,7 @@ def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
         "gap_ms": [gmin, gmax], "timeout_ms": tmo, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "stats": parse_kv(stats_txt, "STATS"), "comp_status": comp_status.strip(),
         "remote_status": rem_status.strip(), "samples_us": samples,
+        "comp_meter": meters[0], "remote_meter": meters[1],
     }
     with open(os.path.join(out, tag + ".json"), "w") as f:
         json.dump(rec, f, indent=1)
@@ -136,13 +154,17 @@ def run_arm(comp, rem, arm, out, tag_extra, comp_cmds=(), rem_cmds=()):
         f.write(line + "\n")
     ex = [tag, " | ".join(comp_cmds), grab(comp_status, "SHIFT"), grab(comp_status, "SLEEP"),
           grab(comp_status, "FWD"), grab(comp_status, "SLOTS"), grab(rem_stats, "STATS"),
-          grab(rem_status, "PWR"), grab(rem_status, "RI")]
+          grab(rem_status, "PWR"), grab(rem_status, "RI"),
+          "METER " + " ".join(f"{k}={v}" for k, v in meters[0].items()),
+          "METER " + " ".join(f"{k}={v}" for k, v in meters[1].items()),
+          grab(comp_status, "BSB"), grab(rem_status, "BW")]
     new = not os.path.exists(os.path.join(out, "extras.csv"))
     with open(os.path.join(out, "extras.csv"), "a", newline="") as f:
         w = csv.writer(f)
         if new:
             w.writerow(["tag", "comp_cmds", "shift", "sleep", "fwd", "slots", "lever_stats",
-                        "lever_pwr", "lever_ri"])
+                        "lever_pwr", "lever_ri", "comp_meter", "lever_meter", "comp_bsb",
+                        "lever_bw"])
         w.writerow(ex)
     for x in ex[2:]:
         if x:
@@ -158,11 +180,13 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument("--comp-cmd", action="append", default=[])
     ap.add_argument("--rem-cmd", action="append", default=[])
+    ap.add_argument("--comp-pre", action="append", default=[])
+    ap.add_argument("--rem-pre", action="append", default=[])
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     comp, rem = Shell(a.comp), Shell(a.remote)
     for arm in a.arm:
-        run_arm(comp, rem, arm, a.out, a.tag, a.comp_cmd, a.rem_cmd)
+        run_arm(comp, rem, arm, a.out, a.tag, a.comp_cmd, a.rem_cmd, a.comp_pre, a.rem_pre)
 
 if __name__ == "__main__":
     main()

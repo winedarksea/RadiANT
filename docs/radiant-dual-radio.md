@@ -290,12 +290,20 @@ component more than that, the rule gives way, not the BLE link.
 it keeps while the bike is in use. With peripheral latency it sleeps through
 most connection events and can still send at the next one after a press. Only
 the Bluetooth *peripheral* can do that, so the remote is the peripheral and
-the component the central, the reverse of a phone link. That is how the bench
-ran it (P95 16-17 ms,
-[record](evidence/bench/2026-12-14-act-0b-transport.md)), except that there
-the remote sent a notification and not a Control Point write. Phase 1 fixes
-the roles and how the two find each other, because two makers must agree on
-them. A simple example of this remote is part of the plan (Phase 4).
+the component the central, the reverse of a phone link. The bench ran it
+that way ([record](evidence/bench/2026-12-15-act-link.md)): P95 10 ms, and
+16 ms with the component's other radio busy. Phase 1 fixes the roles and how
+the two find each other, because two makers must agree on them. A simple
+example of this remote is part of the plan (Phase 4).
+
+What the bench adds for such a link:
+
+- **Keep it while the component is in standby**, at a slow interval (250 ms)
+  or with connection subrating. A first press is then as fast as over `ri`,
+  for far less radio time than scanning for a remote that has disconnected.
+- **Connect at peripheral latency 0 and raise it after encryption.** A remote
+  that sleeps through events while the link is being encrypted can miss a
+  packet and then sleep for seconds.
 
 **A component that speaks RadiANT:**
 
@@ -405,10 +413,12 @@ A remote with no light relies on the component's.
 **One link when both parts have both radios.** Each side sees from the call
 that the other has both, and both use the **standard default link**. It is
 one answer for every maker, or each part could wait on a different radio. It
-is **not chosen yet** (owner ruling 2026-12-15): the bench decides, by
+is **not chosen yet** (owner ruling 2026-12-15): the bench informs it, by
 battery life, speed and ease of setup, and Phase 1 freezes the result. If
-the results are split, **the remote's battery life decides**. A part with
-one radio pairs on that one.
+the results are split, **the remote's battery life decides**. The bench has
+[compared the two](evidence/bench/2026-12-15-act-link.md): BLE is faster and
+costs the component about an eighth of the radio time, and for the remote
+the two are close. A part with one radio pairs on that one.
 
 **Which remote joins.** One per window, and then the window closes. The
 component collects calls for 1 s. If it finds two remotes, it shows *failed*
