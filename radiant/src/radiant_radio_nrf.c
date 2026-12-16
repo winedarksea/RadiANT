@@ -226,8 +226,10 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) ||
  * from a disabled default are byte-identical to ones from an "okay" chosen node.
  *
  * The defaults, each a TIMER the family's radio stacks leave alone:
- *   nRF52        timer4   Only TIMER3/4 have five CC channels; MPSL takes
- *                         TIMER0, the 802.15.4 driver TIMER0/1.
+ *   nRF52        timer4   MPSL takes TIMER0, the 802.15.4 driver TIMER0/1.
+ *                         TIMER3/4 have six CC channels, the others four. A
+ *                         part without TIMER4 takes timer3, and one without
+ *                         either (nRF52805/810) timer2.
  *   nRF54L       timer20  What every nRF54L board file in this repo names.
  *                         MPSL's timer is TIMER10 (mpsl_hwres.h, and the only
  *                         TIMER address in libmpsl); mpsl.rst also lists
@@ -235,8 +237,7 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) ||
  *   nRF5340 net  timer2   mpsl.rst reserves TIMER0 and TIMER1 on nRF53 and the
  *                         802.15.4 driver uses TIMER0/1. (The dongle's cpunet
  *                         overlay names timer1, safe there because BT is off.)
- * A part without the default's label (nRF52805/810/811/820) and the nRF5340
- * application core (no radio) get the "needs a timer" #error.
+ * The nRF5340 application core (no radio) gets the "needs a timer" #error.
  */
 #if DT_HAS_CHOSEN(radiant_radio_timer)
 #define RADIANT_TIMER_NODE  DT_CHOSEN(radiant_radio_timer)
@@ -251,12 +252,20 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) ||
 #define RADIANT_TIMER_DEFAULT       DT_NODELABEL(timer2)
 #define RADIANT_TIMER_DEFAULT_NAME  "timer2"
 #elif defined(CONFIG_SOC_COMPATIBLE_NRF52X)
+#if DT_NODE_EXISTS(DT_NODELABEL(timer4))
 #define RADIANT_TIMER_DEFAULT       DT_NODELABEL(timer4)
 #define RADIANT_TIMER_DEFAULT_NAME  "timer4"
+#elif DT_NODE_EXISTS(DT_NODELABEL(timer3))
+#define RADIANT_TIMER_DEFAULT       DT_NODELABEL(timer3)
+#define RADIANT_TIMER_DEFAULT_NAME  "timer3"
+#else
+#define RADIANT_TIMER_DEFAULT       DT_NODELABEL(timer2)
+#define RADIANT_TIMER_DEFAULT_NAME  "timer2"
+#endif
 #endif
 #if !defined(RADIANT_TIMER_DEFAULT) || !DT_NODE_EXISTS(RADIANT_TIMER_DEFAULT)
 #error "radiant_radio_nrf needs a timer and this SoC has no default one. Add to \
-the board overlay, naming a TIMER with at least five CC channels:\n\
+the board overlay, naming a TIMER with at least five CC channels (four on nRF52):\n\
     / { chosen { radiant,radio-timer = &timer3; }; };\n\
     &timer3 { status = \"okay\"; };\n\
 It must be a TIMER this backend owns outright - it runs at 1 MHz forever and \
@@ -277,21 +286,49 @@ BUILD_ASSERT(DT_NODE_HAS_STATUS(RADIANT_TIMER_DEFAULT, disabled),
 #define TIMER_ADDR      ((NRF_TIMER_Type *)DT_REG_ADDR(RADIANT_TIMER_NODE))
 
 /*
+ * Nordic's NFC tag library runs its own workaround TIMER, TIMER4 on nRF52 unless
+ * overridden, and claims it outside devicetree. Two owners of one TIMER fail
+ * silently on both sides, so the build stops here instead.
+ */
+#if defined(CONFIG_SOC_COMPATIBLE_NRF52X) && \
+	(defined(CONFIG_NFC_T2T_NRFXLIB) || defined(CONFIG_NFC_T4T_NRFXLIB)) && \
+	defined(NRFX_NFCT_CONFIG_TIMER_INSTANCE_ID)
+BUILD_ASSERT(!(NRFX_NFCT_CONFIG_TIMER_INSTANCE_ID == 4 &&
+	       DT_SAME_NODE(RADIANT_TIMER_NODE, DT_NODELABEL(timer4))),
+	     "Nordic's NFC library uses TIMER4, and so does radiant here. Give "
+	     "radiant TIMER3 in the board overlay: "
+	     "/ { chosen { radiant,radio-timer = &timer3; }; }; "
+	     "&timer3 { status = \"okay\"; };");
+#endif
+
+/*
  * Five compares. An event publishes to one DPPI channel only, so RX-start and
- * TX-start cannot share a connection. Detach/reattach per arm was rejected:
+ * TX-start cannot share a compare there. Detach/reattach per arm was rejected:
  * the arm path runs in interrupt context with an 80 us budget.
+ *
+ * PPI (nRF52) has no such limit: conn_start and conn_start_tx are separate PPI
+ * channels that may listen to one compare event. So a four-channel TIMER, all
+ * the nRF52805/810 have, starts both directions from CC_START. Only the armed
+ * direction's channel is ever enabled (one operation in flight, and every
+ * terminal disables both), so the compare cannot fire the other task. A TIMER
+ * with five or more channels keeps the separate compares.
  */
 #define CC_SYNC     0u   /* captured from RADIO EVENTS_ADDRESS by (D)PPI */
 #define CC_START    1u   /* fires TASKS_RXEN at the start of an RX window */
 #define CC_CLOSE    2u   /* fires TASKS_DISABLE at the end of an RX window */
 #define CC_NOW      3u   /* software captures here to read the counter */
+#if defined(RADIANT_TIMER_NODE) && !defined(DPPIC_PRESENT) && \
+	DT_PROP_OR(RADIANT_TIMER_NODE, cc_num, 0) == 4
+#define CC_TXSTART  CC_START   /* fires TASKS_TXEN, on its own PPI channel */
+#else
 #define CC_TXSTART  4u   /* fires TASKS_TXEN */
 
 #if defined(RADIANT_TIMER_NODE) && DT_PROP_OR(RADIANT_TIMER_NODE, cc_num, 0) < 5
-#error "radiant,radio-timer names a TIMER with fewer than 5 CC channels (or a \
+#error "radiant,radio-timer names a TIMER with too few CC channels (or a \
 binding with no cc-num). This backend needs five: t_sync capture, RX start, \
-window close, software now-capture, and TX start. On nRF52 that means TIMER3 or \
-TIMER4; every nRF54L TIMER has at least six."
+window close, software now-capture, and TX start; four are enough on nRF52, \
+where PPI lets the two starts share one. Every nRF54L TIMER has at least six."
+#endif
 #endif
 
 /*
@@ -676,8 +713,9 @@ with the bench measurement that produced them, or select a different backend."
 
 /*
  * Maximum transmit power differs by part. nRF52840 and nRF54L15 have the full
- * +2..+8 dBm ladder. The nRF5340 network core has no positive setting, so 0 dBm
- * is its silicon ceiling. Feature-detected on the MDK symbol, not the SoC name.
+ * +2..+8 dBm ladder, and nRF52832/810/805 only +3 and +4 dBm. The nRF5340 network
+ * core has no positive setting, so 0 dBm is its silicon ceiling.
+ * Feature-detected on the MDK symbol, not the SoC name.
  *
  * This matters on the bench: an nRF5340 endpoint transmits up to 8 dB below an
  * nRF52840 at the same request, so loss figures are not comparable without
@@ -687,6 +725,8 @@ with the bench measurement that produced them, or select a different backend."
  */
 #if defined(RADIO_TXPOWER_TXPOWER_Pos8dBm)
 #define RADIANT_NRF_TXP_MAX_DBM 8
+#elif defined(RADIO_TXPOWER_TXPOWER_Pos4dBm)
+#define RADIANT_NRF_TXP_MAX_DBM 4
 #else
 #define RADIANT_NRF_TXP_MAX_DBM 0
 #endif
@@ -915,6 +955,55 @@ static void pack_address(const uint8_t *addr, uint8_t addr_len,
 	*prefix = rev8(addr[addr_len - 1u]);
 }
 
+/*
+ * ---- nRF52832 receive errata ----
+ *
+ * 102, 106 and 107 (revision 1): lost END events and CRC errors on some
+ * addresses. 143 (revision 2 on): every frame received on logical address 0
+ * fails its CRC when logical 0 and any of 1..7, enabled or not, share the prefix
+ * and the upper base bytes. One undocumented register write works around all of
+ * them, and Nordic puts its cost at 3 dB of sensitivity. So revision 1 pays it
+ * at init, and later revisions only for a filter set filters_prepare() cannot
+ * arrange to avoid 143. Never undone: Nordic documents no way back.
+ *
+ * Anomaly 182, which makes the revision 2 fixes take effect, is applied by the
+ * MDK's SystemInit().
+ *
+ * NRF52_ERRATA_102_PRESENT is the MDK's "this image may run on an nRF52832",
+ * which the nRF52 DK's nrf52810 and nrf52805 targets do. The MDK's 143 symbol
+ * would also take in the nRF52840, where only an engineering sample has it.
+ */
+#if defined(NRF52_ERRATA_102_PRESENT)
+#if NRF52_ERRATA_102_PRESENT
+#define RADIANT_NRF_ERRATA_143 1
+#endif
+#endif
+#ifndef RADIANT_NRF_ERRATA_143
+#define RADIANT_NRF_ERRATA_143 0
+#endif
+
+#if RADIANT_NRF_ERRATA_143
+#ifndef RADIANT_NRF_ERRATA_RX_FILTER_REG
+#define RADIANT_NRF_ERRATA_RX_FILTER_REG (*(volatile uint32_t *)0x40001774u)
+#endif
+
+static void errata_rx_filter_write(void)
+{
+	RADIANT_NRF_ERRATA_RX_FILTER_REG =
+		(RADIANT_NRF_ERRATA_RX_FILTER_REG & 0xFFFFFFFEu) | 0x01000000u;
+}
+
+/*
+ * The base bytes 143 compares, for a hardware address of hw_len bytes: the upper
+ * two at five bytes and the upper one at four (Nordic's two examples). Shorter
+ * addresses are not documented, so one byte there, the cautious reading.
+ */
+static uint32_t errata_143_base_mask(uint8_t hw_len)
+{
+	return (hw_len >= 5u) ? 0xFFFF0000u : 0xFF000000u;
+}
+#endif /* RADIANT_NRF_ERRATA_143 */
+
 /* ---- Operation state: one operation in flight (HAL contract) ---- */
 
 enum op_kind { OP_NONE = 0, OP_TX, OP_RX, OP_ED };
@@ -1021,7 +1110,7 @@ static struct {
 	 */
 	nrfx_gppi_handle_t conn_sync;
 	nrfx_gppi_handle_t conn_start;    /* CC_START -> TASKS_RXEN */
-	nrfx_gppi_handle_t conn_start_tx; /* CC_START -> TASKS_TXEN */
+	nrfx_gppi_handle_t conn_start_tx; /* CC_TXSTART -> TASKS_TXEN */
 	nrfx_gppi_handle_t conn_close;
 	/*
 	 * RXREADY -> TASKS_RSSISTART: one RSSI sample as soon as the receiver is live,
@@ -1070,6 +1159,9 @@ struct nrf_filt_regs {
 	uint32_t prefix0;
 	uint32_t prefix1;
 	uint32_t rxaddresses;
+#if RADIANT_NRF_ERRATA_143
+	uint32_t e143;        /* the set needs errata_rx_filter_write() */
+#endif
 };
 
 /* Everything a receive window programs that depends on its format and filters. */
@@ -1738,7 +1830,7 @@ static void format_write(const struct nrf_fmt_regs *r)
  * at an unrelated power with no error. Map through the part's MDK symbols; a part
  * that names a power differently then fails to compile instead of guessing.
  *
- * The positive rows are guarded by one threshold, so a part missing any of them
+ * The positive rows are guarded by two thresholds, so a part missing any of them
  * still fails to compile. A shorter table is safe: apply_power() picks the nearest
  * row, and a missing symbol removes a row rather than writing a wrong value.
  */
@@ -1753,8 +1845,12 @@ static const struct radiant_txp radiant_txp_table[] = {
 	{   7, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_Pos7dBm  },
 	{   6, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_Pos6dBm  },
 	{   5, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_Pos5dBm  },
+#endif
+#if RADIANT_NRF_TXP_MAX_DBM >= 4
 	{   4, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_Pos4dBm  },
 	{   3, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_Pos3dBm  },
+#endif
+#if RADIANT_NRF_TXP_MAX_DBM >= 8
 	{   2, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_Pos2dBm  },
 #endif
 	{   0, (nrf_radio_txpower_t)RADIO_TXPOWER_TXPOWER_0dBm     },
@@ -1854,6 +1950,22 @@ static int filters_prepare(const struct radiant_rx_filter *filters, uint8_t n,
 				 * set too. Without it the eighth filter matches prefix 0x00 and silently
 				 * drops every eighth device number in a wildcard sweep.
 				 */
+#if RADIANT_NRF_ERRATA_143
+				/*
+				 * Under a short match the eighth may repeat one of the seven. Logical 0
+				 * would then meet 143, so it shares the earlier filter's logical address;
+				 * radiant_addr_split_match() tells them apart either way.
+				 */
+				uint8_t dup = 1u;
+
+				while (dup <= 7u && prefixes[dup] != p) {
+					dup++;
+				}
+				if (dup <= 7u) {
+					slot_of[i] = dup;
+					continue;
+				}
+#endif
 				if (lone >= 0) {
 					return RADIANT_RADIO_ENOTSUP;
 				}
@@ -1884,6 +1996,26 @@ static int filters_prepare(const struct radiant_rx_filter *filters, uint8_t n,
 		base0 = ~base1;
 		prefixes[0] = (uint8_t)~prefixes[1];
 	}
+
+#if RADIANT_NRF_ERRATA_143
+	/*
+	 * 143 counts disabled logical addresses too, and those hold prefix 0. Repeat
+	 * logical 1's prefix in them, so only a real filter can collide with logical 0.
+	 */
+	for (uint8_t i = n_base1 + 1u; i < ARRAY_SIZE(prefixes); i++) {
+		prefixes[i] = prefixes[1];
+	}
+	out->e143 = 0u;
+	if (lone >= 0 &&
+	    ((base0 ^ base1) & errata_143_base_mask(hw_len)) == 0u) {
+		/* Same device number and type on two networks: no order avoids it. */
+		for (uint8_t i = 1u; i <= n_base1; i++) {
+			if (prefixes[i] == prefixes[0]) {
+				out->e143 = 1u;
+			}
+		}
+	}
+#endif
 
 	/* The packing loop above decides the filter-to-address mapping and is the only part that can refuse the set. */
 	out->base0   = base0;
@@ -2050,6 +2182,11 @@ static void filters_write(const struct nrf_filt_regs *r, const uint8_t slot_map[
 	NRF_RADIO->PREFIX0     = r->prefix0;
 	NRF_RADIO->PREFIX1     = r->prefix1;
 	NRF_RADIO->RXADDRESSES = r->rxaddresses;
+#if RADIANT_NRF_ERRATA_143
+	if (r->e143 != 0u && nrf52_errata_143()) {
+		errata_rx_filter_write();
+	}
+#endif
 #if RADIANT_NRF_REG_SHADOW
 	reg_shadow.filt = *r;
 	reg_shadow.filt_valid = true;
@@ -2786,6 +2923,13 @@ int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
 		LOG_ERR("fast ramp-up did not take; every timing constant in "
 			"this backend is now ~100 us optimistic");
 		return RADIANT_RADIO_EIO;
+	}
+#endif
+
+#if RADIANT_NRF_ERRATA_143
+	if (nrf52_errata_102() || nrf52_errata_106() || nrf52_errata_107()) {
+		errata_rx_filter_write();
+		LOG_INF("nRF52832 revision 1: RADIO errata workaround on (-3 dB receive)");
 	}
 #endif
 

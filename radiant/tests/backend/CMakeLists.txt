@@ -62,6 +62,13 @@ else()
   if(BACKEND_SHORT_MATCH)
     target_compile_definitions(app PRIVATE BACKEND_SHORT_MATCH=1)
   endif()
+  # -DBACKEND_CC4=1 (scenario radiant.backend.cc4): the same suite on a TIMER
+  # with four compare channels, plus src_cc4/.
+  if(BACKEND_CC4)
+    target_compile_definitions(app PRIVATE BACKEND_CC4=1)
+    file(GLOB cc4_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src_cc4/*.c")
+    list(APPEND suite_sources ${cc4_sources})
+  endif()
 endif()
 target_sources(app PRIVATE ${suite_sources})
 target_sources(app PRIVATE

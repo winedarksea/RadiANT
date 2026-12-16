@@ -106,7 +106,19 @@ int      backend_init_call(int which);
 int      backend_abort_uninited(void);
 
 struct radiant_rx_req;
+struct radiant_rx_filter;
 struct radiant_tx_req;
+
+/* radiant.backend.cc4 only (src_cc4/test_cc4.c). backend_filters() prepares and
+ * writes a filter set matched on its first hw_len bytes. */
+void     backend_cc4_ready(bool errata_143);
+int      backend_program_rx_at(uint32_t d_us, uint32_t step);
+bool     backend_rx_conn_live(void);
+uint32_t backend_start_compare(void);
+bool     backend_starts_share_a_compare(void);
+uint32_t backend_errata_reg(void);
+int      backend_filters(const struct radiant_rx_filter *f, uint8_t n, uint8_t hw_len,
+			 uint8_t slot[8]);
 int      backend_rx(const struct radiant_rx_req *req);
 int      backend_tx(const struct radiant_tx_req *req);
 int      backend_grant_rx(const struct radiant_rx_req *req);

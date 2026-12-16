@@ -42,6 +42,23 @@ static const uint32_t SystemCoreClock = 64000000u;
 #define CONFIG_RADIANT_SEARCH_SHORT_MATCH 1
 #endif
 
+/* -DBACKEND_CC4=1 (scenario radiant.backend.cc4): a TIMER with four compare
+ * channels on a PPI part (nRF52805/810), so both starts share CC_START, and the
+ * nRF52832 receive errata compiled in against a register in RAM. */
+#if defined(BACKEND_CC4)
+#define FAKE_TIMER_CC_NUM 4
+#define NRF52_ERRATA_102_PRESENT 1
+static bool fake_errata_143 = true;
+static uint32_t fake_errata_reg;
+static inline bool nrf52_errata_102(void) { return false; }
+static inline bool nrf52_errata_106(void) { return false; }
+static inline bool nrf52_errata_107(void) { return false; }
+static inline bool nrf52_errata_143(void) { return fake_errata_143; }
+#define RADIANT_NRF_ERRATA_RX_FILTER_REG fake_errata_reg
+#else
+#define FAKE_TIMER_CC_NUM 6
+#endif
+
 #undef DT_CHOSEN
 #undef DT_NODE_EXISTS
 #undef DT_NODE_HAS_STATUS
@@ -53,7 +70,7 @@ static const uint32_t SystemCoreClock = 64000000u;
 #define DT_NODE_EXISTS(x)         1
 #define DT_NODE_HAS_STATUS(x, y)  1
 #define DT_REG_ADDR(x)            (&fake_timer_regs)
-#define DT_PROP_OR(x, p, d)       6
+#define DT_PROP_OR(x, p, d)       FAKE_TIMER_CC_NUM
 #define DEVICE_DT_GET_ONE(x)      NULL
 #define IRQ_CONNECT(...)
 
@@ -458,6 +475,61 @@ int backend_program_tx(uint32_t d_us, uint32_t step)
 	direct_programme_grant();
 	return program_tx(&req, &fmt_regs);
 }
+
+#if defined(BACKEND_CC4)
+#define BACKEND_CONN_RX 6u
+
+void backend_cc4_ready(bool errata_143)
+{
+	backend_arm_ready();
+	radiant_op.conn_start = BACKEND_CONN_RX;
+	radiant_op.conn_start_tx = BACKEND_CONN_TX;
+	radiant_op.conn_close = 7u;
+	radiant_op.conn_rssi = 8u;
+	fake_errata_143 = errata_143;
+	fake_errata_reg = 1u;
+}
+
+/* program_rx() on a window whose RXEN compare is d_us ahead; see backend_program_tx(). */
+int backend_program_rx_at(uint32_t d_us, uint32_t step)
+{
+	struct radiant_rx_req req;
+	struct nrf_rx_prep prep;
+	int rc;
+
+	fake_hw.counter_step = step;
+	memset(&req, 0, sizeof(req));
+	req.fmt = radiant_frame_format(RADIANT_FRAME_CFG_TRACKING);
+	req.filters = &bfilt;
+	req.n_filters = 1u;
+	req.t_open = radiant_radio_now() +
+		     air_lead_us(req.fmt->phy, req.fmt->addr_len) + d_us;
+	req.t_close = req.t_open + 1000u;
+	rc = rx_prepare(&req, &prep);
+	if (rc == RADIANT_RADIO_OK_RC) {
+		direct_programme_grant();
+		rc = program_rx(&req, &prep);
+	}
+	return rc;
+}
+
+bool backend_rx_conn_live(void) { return (fake_hw.conn_on & (1u << BACKEND_CONN_RX)) != 0u; }
+uint32_t backend_start_compare(void) { return fake_hw.cc[CC_START]; }
+bool backend_starts_share_a_compare(void) { return CC_TXSTART == CC_START; }
+uint32_t backend_errata_reg(void) { return fake_errata_reg; }
+
+int backend_filters(const struct radiant_rx_filter *f, uint8_t n, uint8_t hw_len,
+		    uint8_t slot[8])
+{
+	struct nrf_filt_regs r;
+	int rc = filters_prepare(f, n, f[0].addr_len, hw_len, &r, slot);
+
+	if (rc == RADIANT_RADIO_OK_RC) {
+		filters_write(&r, slot);
+	}
+	return rc;
+}
+#endif /* BACKEND_CC4 */
 
 bool backend_tx_conn_live(void) { return (fake_hw.conn_on & (1u << BACKEND_CONN_TX)) != 0u; }
 uint32_t backend_shorts(void) { return fake_hw.shorts; }

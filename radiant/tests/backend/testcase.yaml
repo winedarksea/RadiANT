@@ -39,6 +39,18 @@ tests:
       - native_sim
     extra_args:
       - BACKEND_SHORT_MATCH=1
+  radiant.backend.cc4:
+    # A TIMER with four compare channels (nRF52805/810): receive start and
+    # transmit start share one compare. The whole suite, plus src_cc4/'s shared
+    # compare and nRF52832 erratum 143 cases.
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_CC4=1
   radiant.backend.lp:
     # CONFIG_RADIANT_NRF_LOW_POWER (power plan pass B3): the backend's HFXO
     # release and two-edge wake against a simulated GRTC, HFXO and TIMER.
