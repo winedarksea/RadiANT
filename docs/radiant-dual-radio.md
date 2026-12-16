@@ -69,6 +69,28 @@ sender the same for one receiver or twenty. This is where a design starts,
 not a limit: a part with one radio does both jobs on it, so a RadiANT
 component still takes commands (section 5.4), and a BLE one still notifies.
 
+### 1.1 Cost: RadiANT only is the cheaper build
+
+RadiANT has no membership, listing or per-product fee. A product with BLE
+needs Bluetooth SIG membership (the basic tier is free) and a qualification
+under the seller's own account, which costs
+[12,000 USD at the basic tier](https://www.bluetooth.com/fee-schedule/)
+(December 2026). Later products of the same company on the same unmodified
+design are not charged again. A pre-qualified chip or module saves testing,
+not the seller's own qualification.
+
+So where the lowest cost matters most, build the part with RadiANT only and
+let a head unit or bridge provide BLE to phones. Radio approvals (FCC, CE)
+apply either way. Pre-certified modules can reduce the approvals needed.
+
+**A note for small makers.** "Bluetooth" and its logo are licensed
+trademarks. Keep them out of product names, listings and packaging unless
+the product is qualified; "wireless" describes it well enough. The wording
+does not change whether a product with BLE needs
+[qualification](https://www.bluetooth.com/develop-with-bluetooth/qualify/).
+
+This is a summary, not legal advice.
+
 ## 2. Three layers
 
 Every profile in scope is specified in three layers.
