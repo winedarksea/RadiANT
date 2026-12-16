@@ -388,14 +388,15 @@ matrix does them:
 
 - **Bluetooth SIG qualification:** the product listing and its QDID. The tools
   in §5 follow the FTMS test suite's shape, but they are not a qualification run.
-- **ANT+ interoperability testing**, for each device profile the product
-  claims, against the receivers its buyers use. Garmin closed the ANT+
-  membership and certification programs on 2025-06-30, so there is no
-  certification to apply for. The device profiles are still published, and
-  the ANT+ adopter terms, including the use of the ANT+ network key, still
-  apply to the product. A device type or page outside the published profiles
-  is claimed in this project's public [profile registry](profile-registry.md)
-  ([ADR 0005](decisions.md#adr-0005)).
+- **Interoperability testing**, for each device profile the product claims,
+  against the receivers its buyers use. A product built on RadiANT is ANT+
+  *compatible*. It is not an ANT+ device, so it needs no ANT+ licence or
+  certification, and Garmin closed the ANT+ membership and certification
+  programs on 2025-06-30 in any case. Describe it as "ANT+ compatible", and
+  do not use the ANT+ logo or call it certified
+  ([ADR 0003](decisions.md#adr-0003)). A device type or page outside the
+  published profiles is claimed in this project's public
+  [profile registry](profile-registry.md) ([ADR 0005](decisions.md#adr-0005)).
 - **Regulatory testing** (FCC, ISED, CE/RED, and the rest) for the product's
   radio, antenna and enclosure.
 
