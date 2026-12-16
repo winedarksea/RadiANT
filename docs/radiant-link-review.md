@@ -6,17 +6,38 @@ Engineering review, 2026-12-16, against revision `2aa3ea7c`. The experiments
 below are proposals. This report makes no wire allocations or changes to
 [existing decisions](decisions.md).
 
-**Start with the cost of a first product.** Direction (owner, 2026-12-16):
-hobbyists and small startups should be able to sell a RadiANT product with as
-few certification and licence fees as possible. One change of radio mode may let
-them use an off-the-shelf BLE module without a new radio approval in the US.
-The same change should help very cheap BLE chips work in an ANT+ compatible way.
-See the [low-cost route](#the-low-cost-route-for-small-makers).
+## The goal
 
-**Then fix the timing of fast beacons.** The strongest link evidence is a pair of
-gear changers that repeatedly collided on one frequency. A small timing offset,
-different in each device, should end those long collisions with no pairing
-step, no clock and no page change. After that, move the fast beacons off 2457 MHz,
+**A small maker can sell a low-risk product, such as a bike light, with no licence
+or certification fees**. The product:
+
+1. uses RadiANT for all communication between devices, with no Bluetooth;
+2. uses an NFC tap if it needs a phone at all;
+3. runs on a pre-certified BLE module, inside what that module was tested for;
+4. is checked carefully by its maker, who then signs the declaration for the
+   electronics other than the radio.
+
+This is the US goal. The radio relies on the module's approval, because a maker
+cannot sign for a radio there. We still suggest
+[one paid lab session](#testing-and-declaring-it-yourself) for most makers, but the
+design should not be what makes it necessary.
+
+| Needed for the goal | State on 2026-12-16 | Next step |
+|---|---|---|
+| No licence fees, no Bluetooth | Ready. The library builds without BLE | None |
+| A light in an ANT+ compatible network | A Garmin Edge pairs with our light on the bench. One Varia light ignored our connect commands, cause unknown | Find the cause |
+| ANT frames with BLE's modulation | Not built. **The module route depends on it** | [Bench plan](#bench-plan-and-decision-criteria), item 1 |
+| Proof on a certified module | Method written. No test firmware or capture script | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
+| A product to start from | `apps/bike_light` is a bench fixture | [Starter light](#the-light-needs-no-phone) |
+| Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
+
+The change of modulation should also help very cheap BLE chips work in an ANT+
+compatible way. Details are in the [low-cost route](#the-low-cost-route-for-small-makers).
+
+**Link quality comes next: fix the timing of fast beacons.** The strongest link
+evidence is a pair of gear changers that repeatedly collided on one frequency. A
+small timing offset, different in each device, should end those long collisions
+with no pairing step, no clock and no page change. After that, move the fast beacons off 2457 MHz,
 where every sensor is.
 
 ## Suggested priorities
@@ -28,11 +49,12 @@ else waits for a product that needs it.
 | Priority | Work | What it gives | Effort |
 |---:|---|---|---|
 | 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: a US product on a pre-certified BLE module with no radio approval of its own, and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | Low to build, medium to test |
-| 2 | Timing offset on fast beacons | Ends long collisions between two drivetrains | Low |
-| 3 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | Low–medium |
-| 4 | Home beacon on RF 57, fast beacons on a computed frequency | Keeps 120 Hz traffic away from sensors. Displays and pairing unchanged | Medium |
-| 5 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Medium |
-| 6 | One comparison with BLE periodic advertising | Shows where the broadcast design is better and where it is not | Medium |
+| 2 | A starter light with recommended module settings | A small maker has a product to copy. Starts once item 1 passes | Low–medium |
+| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains | Low |
+| 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | Low–medium |
+| 5 | Home beacon on RF 57, fast beacons on a computed frequency | Keeps 120 Hz traffic away from sensors. Displays and pairing unchanged | Medium |
+| 6 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Medium |
+| 7 | One comparison with BLE periodic advertising | Shows where the broadcast design is better and where it is not | Medium |
 
 **Waiting for a need:** [channel selection](#channel-selection-later-and-simple),
 [fragments with parity and bursts beside BLE](#larger-messages), and asking a
@@ -74,6 +96,10 @@ is something to set from a phone, such as a custom flash pattern.
 begin with an nRF52840 module such as the Raytac MDBT50Q. The cheaper nRF52832
 modules would need a port first.
 
+**It is a bench fixture, not yet a product.** It has a debug shell and switches its
+LEDs fully on or off. A starter light needs a button, dimming, no shell, and
+a one-page guide that takes a maker from the module to the signed declaration.
+
 ### Use the module inside what was tested
 
 For modules using the digital modulation route under
@@ -107,11 +133,16 @@ uses a ±250 kHz setting, and a Garmin stick
 in four short runs. That was one receiver at short range, so weak signals are
 the open question.
 
-Firmware for this route must also:
+**Recommended settings for this route:**
 
 - stay on RF 2-80, the 2402-2480 MHz band on the module's grant;
 - stay at or below the transmit power on that grant;
 - leave out the long-range coded mode, unless the module was tested with it.
+
+Give these as an example configuration with the starter light. **RadiANT does not
+enforce them.** A lock in the library would add risk to radio code that works
+today, before the route itself is proven. Consider one later only if makers leave
+these settings by mistake.
 
 The proposed fast beacons use BLE channel centres. RF 57 is inside the
 band, halfway between two of them. Keep it there for compatibility and

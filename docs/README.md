@@ -41,7 +41,7 @@ below is what keeps it.
 
 | Document | What it is for |
 |---|---|
-| [`radiant-link-review.md`](radiant-link-review.md) | Engineering review of RadiANT-to-RadiANT improvements while preserving ANT+ interoperability. Covers the low-cost route for small makers (pre-certified modules and very cheap BLE chips), controller collisions, the frequency of fast beacons, phone setup by NFC, what was dropped and why, and the next bench experiments |
+| [`radiant-link-review.md`](radiant-link-review.md) | Engineering review of RadiANT-to-RadiANT improvements while preserving ANT+ interoperability. Leads with the goal that a small maker can sell a low-risk product with no licence or certification fees (pre-certified modules, very cheap BLE chips, self-testing). Also covers controller collisions, the frequency of fast beacons, phone setup by NFC, what was dropped and why, and the next bench experiments |
 | [`backends.md`](backends.md) | The `core` (shipping) / `sdk_ant` (A/B reference) / `stub` radio seam, the nRF backend and its direct and MPSL gates, the HAL contract, the CC26x2 backend, the USB and UART transports, the per-board build targets, and the optional ANT features each backend can do |
 | [`sdk-ant-contract.md`](sdk-ant-contract.md) | The ~50 functions the bridge calls. This is the specification `radiant` must satisfy — not a description of sdk-ant, a statement of what has to exist to replace it |
 | [`ant-serial-protocol.md`](ant-serial-protocol.md) | The host↔dongle serial protocol: framing, the SYNC-in-checksum rule with a worked XOR, the generated message tables, the RadiANT extension messages `0xF1`-`0xF8`, and the capabilities reply `080800b23200fd8d0f` decoded bit by bit |
