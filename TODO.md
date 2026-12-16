@@ -1433,9 +1433,15 @@ them on these dates; the reasons are not recorded here.
 The default link for two parts that both have both radios is BLE (owner, 2026-12-15;
 docs/radiant-dual-radio.md section 5.5, [bench record](docs/evidence/bench/2026-12-15-act-link.md)).
 
-- [ ] **Before the Phase 1 byte freeze: the link between two gear changers** that both have both
-  radios (owner). [Benched 2026-12-16](docs/evidence/bench/2026-12-16-act-forward.md): speed is a
-  tie, and BLE needs about a quarter of the rear gear changer's radio time.
+The same holds between two gear changers (owner, 2026-12-16;
+[bench record](docs/evidence/bench/2026-12-16-act-forward.md)). Expect many parts with RadiANT only,
+so the RadiANT command link matters as much.
+
+- [ ] **Before the Phase 1 byte freeze: keep two bikes' RadiANT levers apart.** Two awake 120 Hz gear
+  changers on one RF channel collide for tens of seconds and lost 1 % of presses
+  (docs/radiant-shifting.md section 8). More RadiANT-only levers make this more common.
+- [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
+  one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
   and the time and success of a pairing (once it is built).
 - [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon

@@ -56,10 +56,11 @@ and the design-check appendix) follows in Phase 1.
 
 Manufacturers need BLE because phones only speak BLE. RadiANT gives a bike
 what BLE does not: many sensors heard by many receivers at once, without
-connections, on coin cells. A component in scope speaks both. A controller
-uses whichever radio it has, and one state machine on the device serves both
-radios. That is the pattern the existing dual products already use (one
-`radiant_sensor_power` report feeds the `0x0B` master and the CPS snapshot).
+connections, on coin cells. A profile in scope is defined on both, and a
+product ships with either or both. A controller uses whichever radio it has,
+and in a product with both, one state machine serves them. That is the
+pattern the existing dual products already use (one `radiant_sensor_power`
+report feeds the `0x0B` master and the CPS snapshot).
 
 **The usual split** (owner, 2026-12-15): **BLE for connections and commands,
 RadiANT for sending data out.** A command goes between two parts that know
@@ -82,6 +83,12 @@ not the seller's own qualification.
 So where the lowest cost matters most, build the part with RadiANT only and
 let a head unit or bridge provide BLE to phones. Radio approvals (FCC, CE)
 apply either way. Pre-certified modules can reduce the approvals needed.
+
+**What to expect on a bike** (owner, 2026-12-16). BLE will mostly be in parts
+that a rider sets up or reads from a phone, such as a derailleur. Many parts
+that no phone needs to reach, such as a lever, will have RadiANT only. So
+expect plenty of pairs with BLE at one end only. Those link over RadiANT, which
+makes the RadiANT command link an everyday path and not a fallback.
 
 **A note for small makers.** "Bluetooth" and its logo are licensed
 trademarks. Keep them out of product names, listings and packaging unless
@@ -304,11 +311,12 @@ battery life, without having to know how the two are linked.
 **The rule: a component accepts every link its radios allow, and requires
 none.** A controller picks the one that suits its battery.
 
-**BLE controllers are expected to be the common case**, because nearly every
-microcontroller has BLE. So `ri` support has to stay cheap: it may not slow a
-component's BLE response, shorten its battery life when no RadiANT remote is
-paired, or add a mode or a setting. If one of the rules below ever costs a
-component more than that, the rule gives way, not the BLE link.
+**Expect both kinds of controller** (owner, 2026-12-16, revising the earlier
+view that BLE would be the common case). BLE is a good link and many makers
+will use it. Many others will leave it out to save its fees (section 1.1). So a
+component needs a good `ri` link as much as a good BLE one, and neither may
+spoil the other: `ri` support may not slow a component's BLE response, shorten
+its battery life when no RadiANT remote is paired, or add a mode or a setting.
 
 | Controller's link | How it works | Suits |
 |---|---|---|
@@ -380,11 +388,13 @@ What the bench adds for such a link:
   also has both it pairs over BLE, the standard default link (section 5.5),
   and it uses the link it paired on.
 
-**What the rider sees.** Both radios in both parts is the recommended build,
-and such a part works with everything. A part with one radio says which on
-the product. The only pair that cannot work is a RadiANT-only part with a
-BLE-only part. `ri` is never a compatibility mark or a setting: every
-RadiANT component accepts it, so there is nothing to check.
+**What the rider sees.** A part with both radios works with everything, and
+that is the recommended build for a part that has BLE at all. A part with one
+radio says which on the product. The only pair that cannot work is a
+RadiANT-only part with a BLE-only part. With many RadiANT-only parts about, a
+component that ships BLE only shuts out many remotes. `ri` is never a
+compatibility mark or a setting: every RadiANT component accepts it, so there
+is nothing to check.
 
 ### 5.5 Pairing a controller with a component
 
@@ -468,6 +478,11 @@ part could wait on a different radio. On the
 component about an eighth of the radio time. For the remote the two are
 close, as long as the link closes when the bike is not in use (section 5.4).
 If either part has only one radio, they pair on the one they share.
+
+**The same rule holds between two components**, such as a rear and a front gear
+changer (owner ruling 2026-12-16): BLE when both have it, otherwise RadiANT. It
+is applied to each pair by itself. A RadiANT-only lever and a BLE link between
+the two gear changers it drives can be on one bike.
 
 **Which remote joins.** One per window, and then the window closes. The
 component collects calls for 1 s. If it finds two remotes, it shows *failed*

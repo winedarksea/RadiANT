@@ -361,6 +361,16 @@ second:
    worth a look only if the transport experiment shows the forwarding hop
    to be a problem.
 
+**Which link the primary forwards on** (owner ruling 2026-12-16). **BLE when
+both gear changers have it, otherwise RadiANT.** Expect both cases: a phone has
+no part in this link, so a maker adds BLE to a gear changer for setup from a
+phone, and many will leave it out (guideline
+[section 1.1](radiant-dual-radio.md#11-cost-radiant-only-is-the-cheaper-build)).
+The lever's link does not matter to the choice. On BLE the primary is to the
+member what a BLE remote is to a component, and the link is held and ended in
+the same way (guideline
+[section 5.4](radiant-dual-radio.md#54-mixing-controllers-and-components)).
+
 Rules of forwarding, so that a mixed pair behaves one way:
 
 - **One route for each control.** A map entry names one target. A lever
@@ -931,8 +941,10 @@ Phase 0B of the actuator plan chooses for the dropper.
   Beside a phone link a front shift takes P95 48-50 ms over BLE and 43-49 ms
   over RadiANT, and none were lost. The rear gear changer's radio is on for
   1.6 % of the time with BLE and 5.9 % with RadiANT, which needs its 120 Hz
-  beacon. Which one two gear changers with both radios use is the owner's
-  open question.
+  beacon. Two gear changers that both have BLE use it (ruling 18).
+  **The saving needs the lever on BLE too.** A RadiANT-only lever keeps the
+  rear gear changer's 120 Hz beacon running whatever the second link is.
+  That mix has not been benched.
 
 ---
 
@@ -1094,6 +1106,12 @@ needed the owner:
 |---|---|---|
 | 16 | What wakes a gear changer | **A standby beacon, and fast after a shift**: 4 Hz in standby and 120 Hz for 30 minutes after the last input, as recommended defaults (sections 5.1, 8). A motion sensor is **the maker's decision**, not the protocol's |
 | 17 | The default link when both parts have both radios | **BLE**, held while in use and ended after a period without use that the maker sets, for example 20 minutes. Every gear changer that speaks RadiANT still accepts an `ri` lever (section 8) |
+
+**After the forwarding bench** (2026-12-16):
+
+| # | Question | Ruling |
+|---|---|---|
+| 18 | The link between two gear changers | **BLE when both have it, otherwise RadiANT** (section 3.6). Plenty of parts are expected to have BLE at one end only or not at all, because RadiANT alone avoids the cost of BLE qualification, so the RadiANT path gets the same care |
 
 Taken from the review without a ruling, because they are corrections or
 make the behaviour definite: a control id for every button and a map keyed
