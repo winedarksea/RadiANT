@@ -12,7 +12,9 @@
  *   - a grant placed while skipping asks only for the fixed end margin, and
  *     that margin is the grant's own: it can never reach ACTION_EXTEND, even if
  *     the skip lapses while it runs;
- *   - gate_init() forgets the whole thing.
+ *   - gate_init() forgets the whole thing;
+ *   - a chunk with a follow-on reserve asks that much earlier (Phase 3R), and a
+ *     refusal then leaves the air up to the grant's real end in our hands.
  *
  * Every case runs on one session: the skip is not tied to the booking design.
  */
@@ -263,6 +265,61 @@ ZTEST(radiant_gate_ext_skip, test_gate_init_forgets_the_skip)
 		      "the skip survived gate_init()");
 	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_END,
 		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_EXTEND_FAILED), NULL);
+	k_msleep(WORK_MS);
+	assert_invariant();
+}
+
+/* A 4150 us reserve plus the gate's 500 us of slack, ahead of the bite's real
+ * end at 8000. */
+#define FOLLOW_ON_US 4150u
+#define RUNWAY_US    4650u
+#define STEP_US      1000u
+
+/* A reply armed into held air must still have it after a refused extension: the
+ * refusal answers a question asked early, and the grant runs to its real end. */
+ZTEST(radiant_gate_ext_skip, test_a_refused_extension_keeps_the_runway)
+{
+	radiant_time_t from = radiant_radio_now() + LEAD_US;
+	radiant_time_t held;
+	uint32_t       ends;
+
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_RX, from, from + CHUNK_US, FOLLOW_ON_US,
+				   RADIANT_GATE_PRIO_NORMAL), NULL);
+	k_msleep(WORK_MS);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_START), NULL);
+	zassert_equal(BITE_EXTEND_CC_US - RUNWAY_US, fake_mpsl_timer0.cc[0],
+		      "the first extension is not asked for a runway early");
+	held = gate_held_until();
+	zassert_not_equal(0u, held, NULL);
+
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_EXTEND,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0), NULL);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_EXTEND_SUCCEEDED), NULL);
+	zassert_equal(BITE_EXTEND_CC_US - RUNWAY_US + STEP_US,
+		      fake_mpsl_timer0.cc[0], "the runway was not kept");
+	held += STEP_US;
+	zassert_equal(held, gate_held_until(), NULL);
+
+	gate_probe_read(&p);
+	ends = p.grant_end_calls;
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_EXTEND,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0), NULL);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_EXTEND_FAILED),
+		      "a refusal gave the runway back");
+	zassert_equal(BITE_EXTEND_CC_US + STEP_US, fake_mpsl_timer0.cc[0],
+		      "the compare is not at the grant's real end");
+	zassert_equal(held, gate_held_until(), "the held air moved");
+	gate_probe_read(&p);
+	zassert_equal(ends, p.grant_end_calls, "the radio was handed back early");
+
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_END,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0),
+		      "the chain asked again after it had stopped");
+	zassert_equal(0u, gate_held_until(), "air is held after the end");
 	k_msleep(WORK_MS);
 	assert_invariant();
 }

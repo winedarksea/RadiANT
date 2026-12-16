@@ -1966,11 +1966,13 @@ void radiant_channel_catch_up(uint8_t channel, radiant_time_t earliest)
 		return;
 	}
 
-	p = (radiant_time_t)period_us(c);
+	/* A thinned master steps to the next slot it keeps: any other is one its
+	 * standby listeners do not hear, and its grid would stay there. */
+	p = step_us(c);
 	if (p == 0u) {
 		return;
 	}
-	/* Whole periods, in one step: the phase stays the master's. */
+	/* Whole steps, all at once: the phase stays the master's. */
 	n = (earliest - c->t_next + p - 1u) / p;
 	c->t_next += n * p;
 	/* Charged to the guard only (radiant_channel_guard_us()), never as a

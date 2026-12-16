@@ -450,9 +450,13 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
  * Call it from a thread. A message received in a slot is still acknowledged
  * when this is called before the acknowledgement has gone out.
  *
+ * A channel secured by the link layer expects every slot, so it takes only 1.
+ * Securing a thinned master does not end its thinning: set 1 first. Set
+ * afterwards, the change can wait for the thinned slot already due.
+ *
  * Returns 0, RADIANT_WIRE_INVALID_MESSAGE (channel out of range),
- * RADIANT_WIRE_CHANNEL_IN_WRONG_STATE (not an assigned master, or a channel
- * secured by the link layer, whose counter expects every slot) or
+ * RADIANT_WIRE_CHANNEL_IN_WRONG_STATE (not an assigned master, or a secured
+ * channel and a value other than 1) or
  * RADIANT_WIRE_INVALID_PARAMETER_PROVIDED (0).
  */
 radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t every);

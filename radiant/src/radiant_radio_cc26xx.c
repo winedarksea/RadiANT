@@ -2513,8 +2513,9 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 		/*
 		 * The scheduler's endTime, which adds follow_on_us to the hardware end
 		 * trigger. A tracked frame may become a transmit up to follow_on_us
-		 * later, so the reservation applies to every window (zero for search
-		 * and ED sweeps).
+		 * later, so the reservation applies to every window. A sweep for a
+		 * slave that may send carries it too (api_search_follow_on()); a scan,
+		 * a receive-only or secured slave's sweep and an ED sweep carry zero.
 		 */
 		end_rat + us_to_rat(req->follow_on_us),
 		/*

@@ -185,6 +185,7 @@ void z_nrf_clock_control_lf_on(enum nrf_lfclk_start_mode start_mode)
 /* ---- The gate, as an in-grant arm sees it ---- */
 
 bool gate_held(void) { return true; }
+radiant_time_t gate_held_until(void) { return 0u; }
 /* True while a simulated zero-latency signal runs (lmt_preempt_after_capture()). */
 static bool lmt_in_signal;
 bool gate_in_signal(void) { return lmt_in_signal; }

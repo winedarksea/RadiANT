@@ -94,6 +94,7 @@ static struct {
 static void pre_at_acquire(void);
 
 bool gate_held(void) { return fg.held; }
+radiant_time_t gate_held_until(void) { return 0u; }
 bool gate_in_signal(void) { return fg.in_signal; }
 uint32_t gate_grant_gen(void) { return fg.gen; }
 bool gate_request_pending(void) { return fg.req_pending; }

@@ -11890,6 +11890,24 @@ ZTEST(api, test_a_thinned_masters_late_data_waits_for_the_next_kept_slot)
 	end_of_test();
 }
 
+/* An inbound burst that outlasts the next kept slot: the clock steps to the one
+ * after it. One period on is off the thinned grid, and it would stay off. */
+ZTEST(api, test_a_thinned_master_steps_over_a_long_burst_on_its_grid)
+{
+	radiant_time_t due;
+
+	(void)master_with_next_slot_posted();
+	zassert_ok(radiant_ant_master_slot_every_set(CH, EVERY));
+	due = send_staged() + EVERY * PERIOD_US;
+	zassert_equal(due, radiant_channel_next_slot(CH));
+
+	radiant_channel_catch_up(CH, due + 1u);
+	zassert_equal(due + EVERY * PERIOD_US, radiant_channel_next_slot(CH),
+		      "the clock left the kept grid by %d us",
+		      (int)(radiant_channel_next_slot(CH) - due));
+	end_of_test();
+}
+
 /* A refusal changes nothing, and an assign starts at every slot again. */
 ZTEST(api, test_thinning_is_for_masters_and_ends_with_the_assignment)
 {

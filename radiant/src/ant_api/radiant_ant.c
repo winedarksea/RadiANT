@@ -4990,7 +4990,11 @@ radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t eve
 	}
 
 	k_mutex_lock(&api_lock, K_FOREVER);
-	if (radiant_sec_channel_is_secured(channel)) {
+	/* Every slot stays allowed: a channel keyed while thinned has to be able
+	 * to leave standby. If its far slot was already built, the slots before
+	 * it are withheld (radiant_sec_tx_transform() never goes back), so it
+	 * wakes at that slot at the latest. */
+	if (every != 1u && radiant_sec_channel_is_secured(channel)) {
 		k_mutex_unlock(&api_lock);
 		return (radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE;
 	}

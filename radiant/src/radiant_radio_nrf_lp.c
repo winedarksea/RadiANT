@@ -2058,6 +2058,12 @@ bool gate_held(void)
 	return false;
 }
 
+radiant_time_t gate_held_until(void)
+{
+	/* No arbiter, so no grant, as on the direct gate. */
+	return 0u;
+}
+
 bool gate_in_signal(void)
 {
 	return false;

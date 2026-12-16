@@ -905,7 +905,8 @@ bool radiant_channel_on_slot_denied(uint8_t channel, radiant_time_t now);
 /*
  * The channel spent its slots on something that was not a slot: an inbound
  * burst, whose packets the owner must not re-anchor on and during which it
- * posts no tracked work. Steps the slot clock forward by whole periods until
+ * posts no tracked work. Steps the slot clock forward by whole periods (a
+ * thinned master: by whole kept slots) until
  * t_next is at or after `earliest`, on the channel's own grid, charging
  * neither a miss nor a denial, since the peer was there the whole time.
  * Without it a burst longer than a period left t_next in the past, and every
