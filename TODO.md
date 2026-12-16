@@ -1433,8 +1433,6 @@ them on these dates; the reasons are not recorded here.
 The default link for two parts that both have both radios is BLE (owner, 2026-12-15;
 docs/radiant-dual-radio.md section 5.5, [bench record](docs/evidence/bench/2026-12-15-act-link.md)).
 
-- [ ] **Before the Phase 1 byte freeze: how the BLE link ends after a ride**: which side ends it,
-  and when.
 - [ ] **Before the Phase 1 byte freeze: the link between two gear changers** that both have both
   radios. Forwarded front shifts were only benched over RadiANT, and they keep the primary at
   120 Hz (9.8 % radio time) even when its lever is on BLE.

@@ -862,9 +862,10 @@ Phase 0B of the actuator plan chooses for the dropper.
     idle. Bluetooth lets a peripheral skip at most 499 events in a row, so
     it must wake at least every 0.6 s at 1.25 ms, against up to 3.75 s at
     7.5 ms. In standby the link goes to a slow interval (250 ms), or uses
-    subrating. The link ends after the ride, not after each shift: a press
-    on a closed link makes it again, and the gear changer has to scan for
-    it, which costs it far more than a held link.
+    subrating. The link ends after a period without use that the maker
+    sets, for example 20 minutes, and not after each shift: a press on a
+    closed link makes it again, and the gear changer has to scan for it,
+    which costs it far more than a held link.
   - A gear changer that also runs RadiANT picks an interval that leaves room
     for its RadiANT slots, or stays at 7.5 ms.
   - The gain is a few milliseconds. On the bench a press took P50 3.5 and
@@ -1085,7 +1086,7 @@ needed the owner:
 | # | Question | Ruling |
 |---|---|---|
 | 16 | What wakes a gear changer | **A standby beacon, and fast after a shift**: 4 Hz in standby and 120 Hz for 30 minutes after the last input, as recommended defaults (sections 5.1, 8). A motion sensor is **the maker's decision**, not the protocol's |
-| 17 | The default link when both parts have both radios | **BLE**, held through the ride and ended after it. Every gear changer that speaks RadiANT still accepts an `ri` lever (section 8) |
+| 17 | The default link when both parts have both radios | **BLE**, held while in use and ended after a period without use that the maker sets, for example 20 minutes. Every gear changer that speaks RadiANT still accepts an `ri` lever (section 8) |
 
 Taken from the review without a ruling, because they are corrections or
 make the behaviour definite: a control id for every button and a map keyed

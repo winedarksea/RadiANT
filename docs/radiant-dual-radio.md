@@ -309,10 +309,17 @@ What the bench adds for such a link:
 - **Keep it while the component is in standby**, at a slow interval (250 ms)
   or with connection subrating. A first press is then as fast as over `ri`,
   for far less radio time than scanning for a remote that has disconnected.
-- **End it after the ride** (owner ruling 2026-12-15), not after each press.
-  Held day and night it would use an estimated tenth of a coin cell a year.
-  The first press of the next ride makes the link again, which took P95
-  0.3-0.5 s on the bench. Phase 1 fixes which side ends it and when.
+- **End it after a period without use, not after each press** (owner ruling
+  2026-12-15). A ride has no defined end: riders stop and resume, and nobody
+  tells the parts that they are done. The maker sets the time, for example
+  20 minutes without an input. Either side may end the link, and neither
+  treats that as a fault. Held day and night it would use an estimated tenth
+  of the remote's coin cell a year. Any other way to notice that the bike is
+  put away, such as a motion sensor, is the maker's own.
+- **The next press makes the link again.** The component scans for its
+  remotes while the link is closed, and how often it scans sets both its
+  sleeping battery use and the wait for that press: P95 0.3-0.5 s on the
+  bench, scanning four times a second.
 - **Connect at peripheral latency 0 and raise it after encryption.** A remote
   that sleeps through events while the link is being encrypted can miss a
   packet and then sleep for seconds.
@@ -431,8 +438,8 @@ BLE** (owner ruling 2026-12-15). It is one answer for every maker, or each
 part could wait on a different radio. On the
 [bench](evidence/bench/2026-12-15-act-link.md) BLE was faster and cost the
 component about an eighth of the radio time. For the remote the two are
-close, as long as it ends the link after the ride (section 5.4). If either
-part has only one radio, they pair on the one they share.
+close, as long as the link closes when the bike is not in use (section 5.4).
+If either part has only one radio, they pair on the one they share.
 
 **Which remote joins.** One per window, and then the window closes. The
 component collects calls for 1 s. If it finds two remotes, it shows *failed*
