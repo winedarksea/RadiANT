@@ -371,11 +371,11 @@ tag) belongs to the reliable-command page (`docs/radiant-telemetry.md` section
 outside `{2, 4, 8}`, and the telemetry descriptor parser refuses encoding 0 on
 a data page.
 
-**An unverifiable window is delivered, marked `unverified`. It is not
-discarded.** Discarding costs W packets for every one lost — a 3.2% delivered-
-data loss at W=8 against a 0.4% floor — and hands an attacker a W-for-1 denial
-of service, where one injected frame destroys W legitimate ones. Delivering with
-a verdict costs nothing and keeps the choice with the receiver's application.
+**By default, data is delivered as `unverified` before the verdict.** A single
+missing packet can prevent verification of two windows. At W=8 and 0.4%
+independent loss, strict delivery would lose about 6.2% of transmitted data
+(section 7.5). Immediate delivery lets the application choose how to handle
+provisional readings.
 
 **The verdict reaches the host per window, not per message, and only if it
 asks.** A packet's verdict does not exist when the packet is delivered - it
@@ -1518,15 +1518,16 @@ is a different claim.
 Both of these are properties of the construction, not of the implementation, and
 both are stated as numbers.
 
-**Detection latency and loss amplification.** W packets of forged data are
-accepted before the window's tag fails, and one lost packet makes its whole
-window unverifiable:
+**Detection latency and loss amplification.** With immediate delivery a
+receiver can see a whole window of forged data before its tag fails. For a
+continuous stream of secured packets, verification requires all W packets of
+the data window and all W packets carrying its tag in the next window.
 
-| W | Tag length | Detection latency at 4 Hz | Unverifiable fraction against a 0.4% loss floor |
+| W | Tag length | Detection latency at 4 Hz | Sent samples missing under strict delivery at 0.4% independent loss |
 |---|---|---|---|
-| 2 (default) | 16 bits | 0.5–0.75 s | ~0.8% |
-| 4 | 32 bits | 1.0–1.75 s | ~1.6% |
-| 8 | 64 bits | 2.0–3.75 s | ~3.2% |
+| 2 (default) | 16 bits | 0.5–0.75 s | 1.59% |
+| 4 | 32 bits | 1.0–1.75 s | 3.16% |
+| 8 | 64 bits | 2.0–3.75 s | 6.21% |
 
 The latency is a range and not a single number because the tag lags one window
 (section 3.2): a forgery in window *k* is detected when window *k+1* completes,
@@ -1535,10 +1536,14 @@ first: window *k+1*'s last packet is counter *kW+2W-1*. The same range is
 the drop policy's added delivery latency, and the delay before a `0xF8`
 window-verdict event (section 9) can follow the packets it judges.
 
-The amplification factor is **W**, and it is why the default is W=2 and why an
-unverifiable window is delivered rather than discarded (section 3.2). Discarding
-would turn a 0.4% loss floor into a 3.2% data loss at W=8 *and* give an attacker
-a W-for-1 denial of service.
+For independent packet loss probability `p`, the table uses
+`1 - (1-p)^(2W)`. Among packets **already received**, the fraction that
+cannot verify is `1 - (1-p)^(2W-1)` (5.83% at W=8). The two-window condition
+is the oracle in `lossy_case()` in [test_sec.c](../radiant/tests/src/test_sec.c).
+These are steady-state estimates. An isolated loss can affect up to 2W sent
+samples, adjacent losses can overlap, and a session's last window has no
+following tag. Use the slot measurements in section 3.2 for clear pages
+and scheduler denials.
 
 **Forgery bound.** At the default W=2 the tag is **16 bits**, the same size as
 the reliable-command page's inline tag on a standard frame, which
@@ -1705,13 +1710,12 @@ covers no payload, so a delivered Tier I page verifies whatever else was lost:
 That is the property a window CMAC cannot have at any length, and it is the
 whole reason this tier exists.
 
-**Tier II keeps the amplification the spread MAC's W has and multiplies it by
-N.** One injected or suppressed page unverifies `N-1` legitimate ones, N is
-simultaneously the airtime cost, the verification latency and the DoS
-amplification factor, and deliver-as-unverified (section 3.2) is what stops that
-becoming data loss. This is the honest regression against the spread tag, which
-resynchronises after a loss and does not, and it is why Tier II is off by
-default.
+**Tier II has its own loss model.** A nominal group has `N-1` covered
+messages and one dedicated tag page. Losing any of the N pages can cost
+verification of the whole group. The table estimates this as `1 - (1-p)^N`
+at independent loss `p`, ignoring delayed tags around common pages and
+resynchronisation after a lost tag (section 11.4). Legacy receivers can
+still use each clear reading they receive.
 
 **In the default configuration a compat node spends 2.0% of its slots on
 RadiANT** — 0.8% beacon plus 1.2% Tier I — against the **1.65%** ANT+ itself

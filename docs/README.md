@@ -41,6 +41,7 @@ below is what keeps it.
 
 | Document | What it is for |
 |---|---|
+| [`radiant-link-review.md`](radiant-link-review.md) | Engineering review of RadiANT-to-RadiANT improvements while preserving ANT+ interoperability. Covers controller collisions, connectionless telemetry, bulk transfers and the next bench experiments |
 | [`backends.md`](backends.md) | The `core` (shipping) / `sdk_ant` (A/B reference) / `stub` radio seam, the nRF backend and its direct and MPSL gates, the HAL contract, the CC26x2 backend, the USB and UART transports, the per-board build targets, and the optional ANT features each backend can do |
 | [`sdk-ant-contract.md`](sdk-ant-contract.md) | The ~50 functions the bridge calls. This is the specification `radiant` must satisfy — not a description of sdk-ant, a statement of what has to exist to replace it |
 | [`ant-serial-protocol.md`](ant-serial-protocol.md) | The host↔dongle serial protocol: framing, the SYNC-in-checksum rule with a worked XOR, the generated message tables, the RadiANT extension messages `0xF1`-`0xF8`, and the capabilities reply `080800b23200fd8d0f` decoded bit by bit |
@@ -86,6 +87,7 @@ numbers.
 |---|---|
 | [`radiant-security.md`](radiant-security.md) | Sections 1-10: threat model, the two payload switches (`X_AUTH`, `X_CONF`), the identity tiers that replace `X_PRIV`, key establishment, the host messages, and the honest limits |
 | [`radiant-security-compat.md`](radiant-security-compat.md) | Section 11: compat mode, the same primitives on an ANT+ device type — the capability beacon, the two attestation tiers, the private-mode switch, receiver enrolment and the compat page allocation |
+| [`radiant-eu-review.md`](radiant-eu-review.md) | Product design review for EU fitness sensors. Covers deliberate open broadcasting, private groups, verification delay, manufacturer evidence and post-quantum migration |
 | [`radiant-provenance-spec.md`](radiant-provenance-spec.md) | Section 12, normative: device provenance — signed statements, verifier sessions, the verifier and race-server rules, the ANT and Bluetooth LE carriages |
 | [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md) | Device provenance for a manufacturer: which images have it, the factory provisioning step, the measurement-source and vouch policy a product driver supplies, the shells a provenance image refuses, the flash and RAM cost, and PSA key store sizing |
 | [`provenance-registry.md`](provenance-registry.md) | The trust side of provenance: who may issue certificates, the issuer registry under `registry/provenance/`, the verifier's policy file, revocation, and the trust fixtures |

@@ -1816,9 +1816,8 @@ drop_time:
 		/* D6: delivered, marked, not discarded - genuinely unverified
 		 * at this instant; the verdict follows via
 		 * radiant_sec_window_verdict() once the tagging window
-		 * completes. Discarding instead would cost W packets per one
-		 * lost (3.2% loss at W=8 vs. the ~0.4% floor) and hand an
-		 * attacker a W-for-1 denial of service. */
+		 * completes. A lost packet can cost both its own window and
+		 * the preceding one whose tag it carries (section 7.5). */
 		c->last_verdict = RADIANT_SEC_VERDICT_UNVERIFIED;
 		radiant_sec_deliver(c->ch, pkt->pay, pkt->len,
 				    RADIANT_SEC_VERDICT_UNVERIFIED,
