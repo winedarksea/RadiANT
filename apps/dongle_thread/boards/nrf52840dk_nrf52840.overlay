@@ -21,10 +21,10 @@
 	chosen {
 		/*
 		 * The TIMER radiant's nrf backend owns outright. Five CC
-		 * channels are required (t_sync capture, RX start, window
-		 * close, software now-capture, TX start), which on nRF52 means
-		 * TIMER3 or TIMER4 - TIMER0/1/2 have four. TIMER0 is also
-		 * MPSL's on this family, so it could not be used here anyway.
+		 * channels are used (t_sync capture, RX start, window close,
+		 * software now-capture, TX start), which on nRF52 means TIMER3
+		 * or TIMER4. TIMER0/1/2 have four, which the backend can manage
+		 * with; TIMER0 is MPSL's on this family and cannot be used.
 		 *
 		 * Naming it in devicetree rather than in the source is what
 		 * makes a second user a devicetree conflict instead of two

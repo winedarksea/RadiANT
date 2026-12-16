@@ -712,12 +712,16 @@ with the bench measurement that produced them, or select a different backend."
 #endif
 
 /*
- * "The receiver is live". nRF52832/810/805 have no RXREADY, only READY, which
+ * "The receiver is live". nRF52832/810 have no RXREADY, only READY, which
  * transmit ramp-up raises too. That is safe in its place: conn_rssi is enabled
  * only for a receive window, the interrupt is unmasked only for an ED sweep, and
  * the ISR tests the operation's kind. Comments below say RXREADY for both.
+ *
+ * The MDK gives the nRF52805 an RXREADY, but the nRF52 DK runs that target on an
+ * nRF52832 (DEVELOP_IN_NRF52832), where it would never fire.
  */
-#if defined(CONFIG_SOC_COMPATIBLE_NRF52X) && !defined(RADIO_INTENSET_RXREADY_Msk)
+#if defined(CONFIG_SOC_COMPATIBLE_NRF52X) && \
+	(!defined(RADIO_INTENSET_RXREADY_Msk) || defined(DEVELOP_IN_NRF52832))
 #define RX_READY_EVENT         NRF_RADIO_EVENT_READY
 #define RX_READY_INT_MASK      NRF_RADIO_INT_READY_MASK
 #else
@@ -984,7 +988,8 @@ static void pack_address(const uint8_t *addr, uint8_t addr_len,
  * MDK's SystemInit().
  *
  * NRF52_ERRATA_102_PRESENT is the MDK's "this image may run on an nRF52832",
- * which the nRF52 DK's nrf52810 and nrf52805 targets do. The MDK's 143 symbol
+ * which the nRF52 DK's nrf52810 and nrf52805 targets do (they define
+ * DEVELOP_IN_NRF52832). The MDK's 143 symbol
  * would also take in the nRF52840, where only an engineering sample has it.
  */
 #if defined(NRF52_ERRATA_102_PRESENT)

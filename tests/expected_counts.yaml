@@ -140,7 +140,8 @@
 # lights), through `-T app/apps/dongle_thread/tests`.
 # 2026-12-12 (merge of wip/csc-sensor): 66, radiant.unit.ch4 and radiant.api.ch4 (CONFIG_RADIANT_MAX_CHANNELS=4:
 # the stack sized for a sensor).
-min_scenarios: 66
+# 2026-12-16 (bluefin nrf52b): 67, radiant.backend.cc4 (the nRF backend on a TIMER with four compares).
+min_scenarios: 67
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -544,7 +545,8 @@ min_scenarios: 66
 # policy (7 cases in each unit scenario) and thinned master slots (5 in each api
 # scenario); the rest is earlier coverage whose floors had not been raised.
 # 2026-12-15 (bluefin sb6, 30390 executed): +9 (a wake during a thinned beacon x 9 radiant.api scenarios).
-min_testcases: 28513
+# 2026-12-16 (bluefin nrf52b, 30513 executed): +81 (radiant.backend.cc4, new).
+min_testcases: 28594
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -853,6 +855,9 @@ min_cases.radiant.backend.d2: 70
 # (ADR 0022, the shipping default), so test_caps_parity.c compares the shipping
 # nRF rows (filter_wildcard_dev true). 70, the observed count (2026-11-21).
 min_cases.radiant.backend.short_match: 70
+# radiant.backend.cc4 (2026-12-16): the 70 radiant.backend cases on a four-CC TIMER,
+# plus 11 in src_cc4/test_cc4.c: the shared start compare and the nRF52832 errata.
+min_cases.radiant.backend.cc4: 81
 min_cases.hrm_ble.sim_sched: 4
 # hrm_ble.publish (2026-11-27): apps/hrm_ble/tests/publish - radiant_ble_hrs_encode()
 # (flags, RR packing, MTU cap), the beat ring (N coalesced beats give N

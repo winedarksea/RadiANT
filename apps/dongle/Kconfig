@@ -271,8 +271,8 @@ config ANT_DONGLE_TX_POWER_BOOST
 	  observe the difference except as better range.
 
 	  What "maximum" comes to per part, on the radiant backend: +8 dBm on
-	  the nRF52840 and nRF54L15, 0 dBm on the nRF5340 network core (its
-	  ceiling), +5 dBm on CC26xx. On the sdk-ant backend LVL_5 exists only on
+	  the nRF52840 and nRF54L15, +4 dBm on the nRF52832, 0 dBm on the
+	  nRF5340 network core (its ceiling), +5 dBm on CC26xx. On the sdk-ant backend LVL_5 exists only on
 	  the nRF52820/33/40, and other parts settle at LVL_4.
 
 config ANT_DONGLE_BCD_DEVICE

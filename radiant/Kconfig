@@ -236,7 +236,7 @@ config RADIANT_BACKEND_CC26XX
 	  west.yml carries the project for a workspace built from this
 	  manifest. A build without it fails at the first <ti/drivers/rf/RF.h>.
 
-	  NO TIMER AND NO CHOSEN NODE, unlike the nrf backend. The nRF's five
+	  NO TIMER AND NO CHOSEN NODE, unlike the nrf backend. The nRF's
 	  TIMER compares and five (D)PPI connections exist to build, in
 	  hardware, the thing the RF core gives away: a radio operation with an
 	  absolute start time. CMD_PROP_RX/CMD_PROP_TX with startTrigger =

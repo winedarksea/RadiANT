@@ -62,7 +62,7 @@ tests:
   # and until this entry existed only the nRF54L half was ever compiled - so the
   # profile + node + BLE combination had never been built on the family most
   # existing ANT+ silicon actually is. boards/nrf52840dk_nrf52840.overlay names
-  # TIMER4, because the backend needs five CC channels and on nRF52 only TIMER3
+  # TIMER4, because the backend prefers five CC channels and on nRF52 only TIMER3
   # and TIMER4 have more than four.
   #
   # BUILD-VERIFIED ONLY, and the overlay says so at more length: nothing on an

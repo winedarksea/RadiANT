@@ -57,11 +57,12 @@ CONFIG_RADIANT_ANT_API=y
 ```
 
 No devicetree overlay is needed. On nRF the radio owns one hardware timer, and
-when your board names none RadiANT takes a default: TIMER4 on nRF52, TIMER20 on
-nRF54L, TIMER2 on the nRF5340 network core. If your board already enables that
+when your board names none RadiANT takes a default: TIMER4 on nRF52 (TIMER3 or
+TIMER2 on parts without it), TIMER20 on nRF54L, TIMER2 on the nRF5340 network
+core. If your board already enables that
 timer for something else, the build stops and asks you to name another. To name
 one, add an overlay like this, with any TIMER that has five or more compare
-channels (TIMER3 here is an nRF52 example; on nRF54L, TIMER21 would do):
+channels, or four on nRF52 (TIMER3 here is an nRF52 example; on nRF54L, TIMER21 would do):
 
 ```dts
 / { chosen { radiant,radio-timer = &timer3; }; };
@@ -91,9 +92,14 @@ Nordic Connect SDK. To see which backend you got, read
 | Hardware | Backend | Status |
 |---|---|---|
 | nRF52840 | `nrf` | Used on air by the RadiANT dongle on three boards. Samples build for the nRF52840 DK; the transmitter also for the Pro Micro and NRF52840 dongle |
+| nRF52832 | `nrf` | On-air verified on the nRF52 DK: dongle over UART and the samples. +4 dBm at most |
+| nRF52810, nRF52805 | `nrf` | Checked on the nRF52 DK in emulation: an nRF52832 running the smaller part's build. Not run on either chip. One-channel sensors, without the low-power option |
 | nRF54L15, nRF54LM20 | `nrf` | nRF54L15 on-air verified, including both samples on the nRF54L15 DK |
 | nRF5340 network core | `nrf` | On-air verified, with TIMER1 named by an overlay; the TIMER2 default is build-checked only |
 | TI CC13x2 / CC26x2 | `cc26xx` | On-air verified on the CC2652P. Needs the `hal_ti` module. No sample overlay |
+
+For a new design, prefer the nRF54L series. The small nRF52 parts are listed for
+boards that already have one.
 
 Builds are verified on Nordic Connect SDK v3.4.3 and on stock Zephyr v4.4.2, where
 CI compiles both samples. On-air testing has been on the Nordic Connect SDK.

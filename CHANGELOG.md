@@ -11,6 +11,21 @@ reads.
 
 ## [Unreleased]
 
+### Added
+
+- nRF52832 support: the dongle over UART and the module's samples, checked on air
+  on the nRF52 DK. nRF52810 and nRF52805 build too, checked on the same DK in
+  emulation, not on their own chips. The nRF backend now works on a TIMER with
+  four compare channels on nRF52 and applies the nRF52832's receive errata.
+  Transmit power stops at +4 dBm on these parts, and the low-power option is not
+  offered on the nRF52810 and nRF52805.
+
+### Changed
+
+- nRF52 builds that turn on Nordic's NFC tag library stop with an error when
+  RadiANT would use TIMER4, which that library claims outside devicetree. The
+  message gives the overlay that moves RadiANT to TIMER3.
+
 ## [1.3.1] - 2026-12-13
 
 ### Changed

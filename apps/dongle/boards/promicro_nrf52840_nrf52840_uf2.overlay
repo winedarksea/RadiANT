@@ -24,14 +24,15 @@
 		 * instead of two drivers reprogramming each other's prescaler.
 		 *
 		 * TIMER4, the same one the Feather overlay beside this takes,
-		 * and for the same reason from both ends. The backend needs
+		 * and for the same reason from both ends. The backend uses
 		 * FIVE compare/capture channels - t_sync capture, RX start,
 		 * window close, software now-capture, TX start - and on nRF52
 		 * only TIMER3 and TIMER4 have more than four (TIMER0-2 have
 		 * four, and are conventionally the SoftDevice's). Both are free
 		 * on this board; TIMER4 keeps the two nRF52840 boards
-		 * identical. Fewer than five CCs is a compile-time #error in
-		 * radiant_radio_nrf.c, not something to discover on the air.
+		 * identical. On a four-CC TIMER, nRF52 shares one between RX
+		 * start and TX start; on the other families fewer than five is
+		 * a compile-time #error in radiant_radio_nrf.c.
 		 *
 		 * Without this property the nrf backend does not COMPILE for
 		 * this board, which is exactly why it was missing: every core

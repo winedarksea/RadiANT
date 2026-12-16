@@ -599,6 +599,11 @@ jobs:
             -d build -p always -- -DEXTRA_CONF_FILE=ant.conf
           grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' build/zephyr/.config
           grep -qx 'CONFIG_RADIANT_MAX_CHANNELS=1' build/zephyr/.config
+          # The smallest part: 192 KB flash, 24 KB RAM and four-channel TIMERs,
+          # so the radio's two starts share a compare.
+          west build app/radiant/samples/csc_sensor -b nrf52dk/nrf52805 \
+            -d build -p always -- -DEXTRA_CONF_FILE=ant.conf
+          grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' build/zephyr/.config
           # The transmitter's battery fragment, here on stock Zephyr so a
           # symbol only NCS defines (NCS_BOOT_BANNER, say) cannot creep into
           # it. The read-back proves the fragment reached the image.

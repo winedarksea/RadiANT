@@ -555,7 +555,7 @@ Byte 1 of MESG_RADIO_TX_POWER (device-wide) and byte 1 of MESG_CHANNEL_RADIO_TX_
 | `RADIANT_WIRE_RADIO_TX_POWER_LVL_2` | `0x02` | -4 dBm. | bridge |
 | `RADIANT_WIRE_RADIO_TX_POWER_LVL_3` | `0x03` | 0 dBm. The ANT default. Honoured as a true 0 dBm when a host sends it explicitly; a host that never sets power gets the bridge's boosted default instead (CONFIG_ANT_DONGLE_TX_POWER_BOOST), not this. | bridge |
 | `RADIANT_WIRE_RADIO_TX_POWER_LVL_4` | `0x04` | +4 dBm. The ceiling on the nRF51422 inside the stick being impersonated, so a host asking for it is asking for everything the hardware has - with the boost on, the bridge raises it to the part's maximum. | bridge |
-| `RADIANT_WIRE_RADIO_TX_POWER_LVL_5` | `0x05` | +8 dBm. No host will ever request it by name, because no retail stick has ever had it. The radiant backend accepts it on every part and rounds it to the part's ceiling (+8 nRF52840/nRF54L15, 0 nRF5340 net core, +5 CC26xx); sdk-ant accepts it only on the nRF52820, nRF52833 and nRF52840. | bridge |
+| `RADIANT_WIRE_RADIO_TX_POWER_LVL_5` | `0x05` | +8 dBm. No host will ever request it by name, because no retail stick has ever had it. The radiant backend accepts it on every part and rounds it to the part's ceiling (+8 nRF52840/nRF54L15, +4 nRF52832, 0 nRF5340 net core, +5 CC26xx); sdk-ant accepts it only on the nRF52820, nRF52833 and nRF52840. | bridge |
 | `RADIANT_WIRE_RADIO_TX_POWER_LVL_CUSTOM` | `0x80` | Names a raw register value rather than a level, so it is passed through untouched. | bridge |
 
 ## Library configuration bits

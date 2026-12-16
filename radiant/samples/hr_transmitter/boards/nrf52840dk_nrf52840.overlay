@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * The timer RadiANT's nRF backend uses. It needs five compare channels, which
- * on nRF52 means TIMER3 or TIMER4.
+ * The timer RadiANT's nRF backend uses. TIMER4 is what it takes on nRF52
+ * with no overlay at all; naming it here makes a second user a build error.
  */
 / {
 	chosen {

@@ -151,7 +151,7 @@ the only SoC-conditional line in that tree is a stack-size default (§8.2).
 Two files make the board target work:
 `apps/dongle_thread/boards/nrf52840dk_nrf52840.overlay` (the `radiant,radio-timer`
 chosen node on `timer4` — TIMER0/1/2 have only four CC channels and the backend
-needs five, and TIMER0 is MPSL's on this family anyway; the `ant-uart` alias on
+prefers five, and TIMER0 is MPSL's on this family anyway; the `ant-uart` alias on
 `uart1`; four unused peripherals off) and
 `apps/dongle_thread/boards/nrf52840dk_nrf52840.conf` (UART transport, console and
 log on the J-Link VCOM instead of RTT). **`radiant/Kconfig` needed no change** —

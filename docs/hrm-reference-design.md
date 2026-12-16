@@ -288,13 +288,13 @@ compiled in CI, with the ISR-context rules spelled out inline.
 There is no board file that will be right for your hardware, so the checklist is
 worth more than any of the three in `apps/hrm_ble/boards/`.
 
-1. **The radio TIMER, which must have at least five CC channels.** The backend
-   needs `t_sync` capture, RX start, window close, a software now-capture and TX
-   start; receive-start and transmit-start cannot share a compare, because a DPPI
-   event may publish to only one channel. On nRF52 that means **TIMER3 or
-   TIMER4** and it is a compile-time `#error` otherwise. With no
+1. **The radio TIMER, which must have at least five CC channels, or four on
+   nRF52.** The backend needs `t_sync` capture, RX start, window close, a
+   software now-capture and TX start. Receive-start and transmit-start cannot
+   share a compare on nRF53 and nRF54L, because a DPPI event may publish to only
+   one channel; nRF52's PPI lets them. Too few is a compile-time `#error`. With no
    `chosen { radiant,radio-timer }` the backend takes a per-family default -
-   TIMER4 on nRF52, TIMER20 on nRF54L, TIMER2 on the nRF5340 network core - as
+   TIMER4 on nRF52 (TIMER3 or TIMER2 on a part without it), TIMER20 on nRF54L, TIMER2 on the nRF5340 network core - as
    long as that node is still `status = "disabled"`, i.e. no Zephyr driver owns
    it; a board that enables it for anything else gets a build error asking for
    the chosen node. Name it explicitly (chosen node plus `status = "okay"`, which is

@@ -177,6 +177,8 @@ $targets = @(
     @{ dir='promicro_synth'; board='promicro_nrf52840/nrf52840/uf2';         artifact='radiant_dongle_promicro_synth.uf2';    pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='synth.conf';  release=$true; assert_config=@('CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y') }
     @{ dir='feather_next';   board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_usbd.uf2';      pkg='uf2'; offset=0x26000; transport='USB_NEXT';   conf='next.conf';   release=$false }
     @{ dir='l15';            board='nrf54l15dk/nrf54l15/cpuapp';             artifact='radiant_dongle_nrf54l15dk.hex';        pkg='hex'; offset=0x0;     transport='UART';       conf=$null;         release=$false }
+    # One UART and no USB: ANT over the J-Link's COM port, no console or log.
+    @{ dir='nrf52dk';        board='nrf52dk/nrf52832';                       artifact='radiant_dongle_nrf52dk.hex';           pkg='hex'; offset=0x0;     transport='UART';       conf=$null;         release=$false; assert_config=@('# CONFIG_CONSOLE is not set') }
     @{ dir='lm20';           board='nrf54lm20dk/nrf54lm20a/cpuapp';          artifact='radiant_dongle_nrf54lm20dk.hex';       pkg='hex'; offset=0x0;     transport='USB_NEXT';   conf=$null;         release=$false }
     # Seeed XIAO nRF54LM20A: the nRF's USB is not wired, so ANT leaves over
     # uart20 through the on-board SAMD11's USB serial bridge, at 57600. The
@@ -562,7 +564,7 @@ $sampleTargets = @(
 # ---- The speed/cadence sensor sample -----------------------------------------
 #
 # radiant/samples/csc_sensor, the module-level dual-radio example: ANT+ only,
-# BLE only and both, on both DKs, with sysbuild and the image-scoped
+# BLE only and both, on both DKs (ANT+ only also on the nRF52 DK), with sysbuild and the image-scoped
 # csc_sensor_EXTRA_CONF_FILE the README tells a user to type. Asserted below:
 # the HAL (nrf with the live-radio check on the ANT+ presets; none on the BLE
 # one, which links no radio backend), one channel on the ANT+ presets, the
@@ -577,6 +579,10 @@ $cscDualAsserts = $cscAntAsserts + $cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NR
 $cscTargets = @(
     @{ dir='csc_ant';        board='nrf54l15dk/nrf54l15/cpuapp'; conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
     @{ dir='csc_ant_52840';  board='nrf52840dk/nrf52840';        conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
+    # The nRF52 DK, as itself and standing in for the two 192 KB / 24 KB parts.
+    @{ dir='csc_ant_52832';  board='nrf52dk/nrf52832';           conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
+    @{ dir='csc_ant_52810';  board='nrf52dk/nrf52810';           conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
+    @{ dir='csc_ant_52805';  board='nrf52dk/nrf52805';           conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
     @{ dir='csc_ble';        board='nrf54l15dk/nrf54l15/cpuapp'; conf='ble.conf';  assert_config=$cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NONE=y', '# CONFIG_CSC_SENSOR_ANT is not set') }
     @{ dir='csc_ble_52840';  board='nrf52840dk/nrf52840';        conf='ble.conf';  assert_config=$cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NONE=y', '# CONFIG_CSC_SENSOR_ANT is not set') }
     @{ dir='csc_dual';       board='nrf54l15dk/nrf54l15/cpuapp'; conf='dual.conf'; assert_config=$cscDualAsserts }

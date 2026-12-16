@@ -1122,7 +1122,8 @@ PHY). All three are satisfied on this core. What is specific to it:
 2. **`depends on … || SOC_COMPATIBLE_NRF53X`** in `radiant/Kconfig`.
 3. **Transmit power**, the only genuine hardware *gap*. This core's RADIO has
    **no positive TXPOWER setting at all** — `0dBm` and then only negative,
-   where nRF52840 and nRF54L15 both carry the full +2…+8 dBm ladder.
+   where nRF52840 and nRF54L15 both carry the full +2…+8 dBm ladder and
+   nRF52832, nRF52810 and nRF52805 stop at +4 dBm.
    `RADIANT_NRF_TXP_MAX_DBM` feeds both the table and `caps.tx_power_max_dbm`,
    because the core clamps requested power against caps and a caps value of 8
    on a part whose ceiling is 0 would report success at a power never
