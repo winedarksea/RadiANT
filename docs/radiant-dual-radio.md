@@ -300,7 +300,8 @@ most connection events and can still send at the next one after a press. Only
 the Bluetooth *peripheral* can do that, so the remote is the peripheral and
 the component the central, the reverse of a phone link. The bench ran it
 that way ([record](evidence/bench/2026-12-15-act-link.md)): P95 10 ms, and
-16 ms with the component's other radio busy. Phase 1 fixes the roles and how
+about 24 ms beside a busy phone link
+([estimate](evidence/bench/2026-12-16-act-forward.md#connection-event-length)). Phase 1 fixes the roles and how
 the two find each other, because two makers must agree on them. A simple
 example of this remote is part of the plan (Phase 4).
 
@@ -318,8 +319,13 @@ What the bench adds for such a link:
   put away, such as a motion sensor, is the maker's own.
 - **The next press makes the link again.** The component scans for its
   remotes while the link is closed, and how often it scans sets both its
-  sleeping battery use and the wait for that press: P95 0.3-0.5 s on the
-  bench, scanning four times a second.
+  sleeping battery use and the wait for that press. On the
+  [bench](evidence/bench/2026-12-16-act-forward.md#scanning-more-slowly-for-a-closed-link)
+  P95 was 0.5 s with a scan every 0.5 s, and 2 s with one every 2 s, which costs
+  about as much as a 4 Hz RadiANT beacon.
+- **Reserve a short connection event** (2.5 ms) in a component that holds more
+  than one link, or a link beside a fast RadiANT beacon. A controller that
+  reserves the whole interval makes its links collide for minutes at a time.
 - **Connect at peripheral latency 0 and raise it after encryption.** A remote
   that sleeps through events while the link is being encrypted can miss a
   packet and then sleep for seconds.

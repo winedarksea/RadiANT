@@ -132,6 +132,17 @@ slots (61 a second were left on the
 [bench](../../docs/evidence/bench/2026-12-15-act-link.md)), and a press then waits
 for the next one that goes out.
 
+**Beside more than one Bluetooth link, reserve short connection events too.**
+Nordic's controller sets 7.5 ms aside for each event by default, so a phone link, a
+lever link and a 120 Hz master collide for minutes at a time. With 2.5 ms, the slowest
+1 % of forwarded presses went from 249 ms to 57 ms
+([bench](../../docs/evidence/bench/2026-12-16-act-forward.md#connection-event-length)):
+
+```
+CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT_OVERRIDE=y
+CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT=2500
+```
+
 ### Decode profiles
 
 For anything beyond a heart-rate byte, set `CONFIG_RADIANT_PROFILES=y` to get the

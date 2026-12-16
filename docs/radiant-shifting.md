@@ -926,6 +926,13 @@ Phase 0B of the actuator plan chooses for the dropper.
   `ri`. The lever's is on for 0.9 s an idle hour and 0.35 ms a press over BLE, and
   for nothing and 5.3 ms over `ri`. BLE is the default for parts that have
   both (ruling 17).
+- **Forwarding over BLE or RadiANT** (2026-12-16,
+  [record](evidence/bench/2026-12-16-act-forward.md)), with the lever on BLE.
+  Beside a phone link a front shift takes P95 48-50 ms over BLE and 43-49 ms
+  over RadiANT, and none were lost. The rear gear changer's radio is on for
+  1.6 % of the time with BLE and 5.9 % with RadiANT, which needs its 120 Hz
+  beacon. Which one two gear changers with both radios use is the owner's
+  open question.
 
 ---
 

@@ -1,0 +1,7 @@
+tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us
+bw_0_100_d800,bw,0,100,100,0,0,0,0,318512,521179,549102,564422
+bw_0_0_idle_d800,bw,0,0,0,0,0,0,0,None,None,None,None
+bw_0_100_d1600,bw,0,100,100,0,0,0,0,531128,1009948,1043853,1052215
+bw_0_0_idle_d1600,bw,0,0,0,0,0,0,0,None,None,None,None
+bw_0_100_d3200,bw,0,100,100,0,0,0,0,1450104,2000458,2050689,2066589
+bw_0_0_idle_d3200,bw,0,0,0,0,0,0,0,None,None,None,None

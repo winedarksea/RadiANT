@@ -89,6 +89,12 @@ int line_irq(bool on, void (*cb)(void));
 /* Component side */
 int ble_comp_start(enum act_link link);
 void ble_comp_stop(void);
+/* Component, the forward hop of a primary: it is the peripheral and GATT client
+ * of its member, as a lever is of a gear changer. */
+int ble_fwd_start(void);
+void ble_fwd_drop(void);
+int ble_fwd_send(uint32_t ctr);      /* answered by fwd_ble_done() */
+void fwd_ble_done(int rc);
 /* Remote side */
 int ble_remote_start(enum act_link link);
 void ble_remote_stop(void);
