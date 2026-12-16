@@ -1610,46 +1610,54 @@ ZTEST(api, test_sec_a_direct_set_key_does_not_flush)
 }
 
 #if defined(CONFIG_RADIANT_MASTER_STANDBY)
-static uint32_t sec_broadcasts_sent_since(radiant_time_t t)
-{
-	uint32_t n = 0u;
-
-	for (uint32_t i = 0u; i < fake_radio_arm_count(); i++) {
-		const struct fake_radio_arm *a = fake_radio_arm(i);
-
-		if (a != NULL && a->kind == FAKE_RADIO_ARM_TX && a->terminated &&
-		    a->rc == RADIANT_RADIO_OK_RC &&
-		    a->terminal_status == RADIANT_RADIO_STATUS_OK &&
-		    a->body[1] == RADIANT_CTRL_BROADCAST && a->t_sync_at >= t) {
-			n++;
-		}
-	}
-	return n;
-}
-
 /* Keying a thinned master does not end its thinning, so the way back to every
  * slot must stay open. Refused, it was stuck in standby until a reassign. The
- * slots before the one already built are withheld, then every slot goes out. */
+ * slots before the one already built are withheld, that one goes out with the
+ * bytes it had, and then every slot does. */
 ZTEST(api, test_sec_a_master_keyed_in_standby_can_leave_it)
 {
 	const uint8_t  every = 4u;
+	const uint32_t period = (uint32_t)radiant_channel_counts_to_us(
+		RADIANT_CHANNEL_PERIOD_ANT_PLUS);
+	const struct fake_radio_arm *tx;
+	uint8_t        built[8];
 	radiant_time_t t;
 
 	sec_open((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
 	sec_host_ok(radiant_ant_master_slot_every_set(SEC_CH, every), "thin");
 	sec_host_armed(SEC_SW_AC, 0x01u, 0x0Fu);
-	sec_periods(9);
+	t = sec_staged()->t_sync_at;
+	sec_run_slot();
+	sec_write();
+	tx = sec_last_tx();
+	zassert_equal(t + every * period, tx->t_sync_at, "setup: not thinned");
+	t = tx->t_sync_at;
+	memcpy(built, &tx->body[SEC_BODY_D0], sizeof(built));
+
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE,
 		      radiant_ant_master_slot_every_set(SEC_CH, 2u),
 		      "a secured channel was thinned");
-
 	sec_host_ok(radiant_ant_master_slot_every_set(SEC_CH, 1u), "wake");
-	sec_periods(every);
-	t = radiant_radio_now();
-	sec_periods(8);
-	zassert_true(sec_broadcasts_sent_since(t) >= 7u,
-		     "%u broadcasts in 8 periods after waking",
-		     (unsigned)sec_broadcasts_sent_since(t));
+	zassert_true(tx->terminated, "the far slot was not taken back");
+
+	/* Half periods, so no slot falls between two pumps. */
+	for (uint32_t i = 0u; i < 2u * every && sec_last_tx()->terminated; i++) {
+		fake_radio_advance(period / 2u);
+		sec_write();
+	}
+	tx = sec_last_tx();
+	zassert_false(tx->terminated, "nothing was staged after waking");
+	zassert_equal(t, tx->t_sync_at, "woke %d us from the built slot",
+		      (int)(tx->t_sync_at - t));
+	zassert_mem_equal(built, &tx->body[SEC_BODY_D0], sizeof(built),
+			  "a second ciphertext under one counter");
+
+	for (uint32_t i = 1u; i <= 4u; i++) {
+		sec_run_slot();
+		sec_write();
+		zassert_equal(t + i * period, sec_last_tx()->t_sync_at,
+			      "slot %u after waking was left out", (unsigned)i);
+	}
 	sec_assert_encrypted_on_air();
 	sec_close();
 
