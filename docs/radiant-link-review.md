@@ -2,7 +2,7 @@
 
 Checked by: nothing — treat as narrative.
 
-Engineering review, 2026-12-16, against revision `333246fd`. The experiments
+Engineering review, 2026-12-16, against revision `2aa3ea7c`. The experiments
 below are proposals. This report makes no wire allocations or changes to
 [existing decisions](decisions.md).
 
@@ -60,7 +60,7 @@ and licences, so this route is not designed around them.
 | RadiANT | A clean-room design under Apache-2.0, with no membership, certification or per-unit fee. The product is a RadiANT device that is ANT+ *compatible*. It is not an ANT+ device, and it uses no Garmin stack or ANT+ logo ([ADR 0003](decisions.md#adr-0003)) | Nothing |
 | Bluetooth | No BLE in the firmware, and no Bluetooth name or logo. Use [NFC](#phone-setup-by-nfc-tap) if a phone is needed | Nothing. With BLE, [12,000 USD](radiant-dual-radio.md#11-cost-radiant-only-is-the-cheaper-build) |
 | US radio approval | A pre-certified BLE module, used as described below | The module, and a short check of the finished product |
-| US test of the other electronics (Part 15 Subpart B) | Self-declared, with no FCC ID | One emissions test. The party that signs must be [in the US](https://www.law.cornell.edu/cfr/text/47/2.1077) |
+| US test of the other electronics (Part 15 Subpart B) | [Self-declared](#testing-and-declaring-it-yourself), with no FCC ID | One emissions test. The party that signs must be [in the US](https://www.law.cornell.edu/cfr/text/47/2.1077) |
 
 ### The light needs no phone
 
@@ -76,10 +76,10 @@ modules would need a port first.
 
 ### Use the module inside what was tested
 
-A BLE module is normally approved under
-[FCC 15.247](https://www.law.cornell.edu/cfr/text/47/15.247), which requires a
-6 dB bandwidth of at least 500 kHz. **Our nRF build does not meet that today.**
-It uses Nordic's proprietary 1 Mbit/s mode, which is narrower than BLE:
+For modules using the digital modulation route under
+[FCC 15.247(a)(2)](https://www.law.cornell.edu/cfr/text/47/15.247), the
+minimum 6 dB bandwidth is 500 kHz. The simulation puts today's nRF mode
+below that figure and BLE's 1 Mbit/s mode comfortably above it.
 
 | Radio mode | Frequency deviation | 6 dB bandwidth, simulated for an ANT heart-rate frame |
 |---|---:|---:|
@@ -95,6 +95,12 @@ modulation.** The address, CRC and lack of whitening stay as they are, because
 an ANT+ display needs them. The result is an ANT frame in a BLE-shaped signal,
 not a BLE packet.
 
+**Keep this choice inside the radio backend.** Try changing transmit mode
+alone first. A receiver can keep the demodulator that hears stock sensors
+best, provided it can switch in time for a reply. Neither end should need
+to know the other's chip or negotiate a mode. A single broadcast must still
+serve old and new displays together.
+
 There is good reason to expect ANT+ receivers to accept it. Our TI build already
 uses a ±250 kHz setting, and a Garmin stick
 [lost 0-0.68% of its frames](../archive/benchmarks/2026-11-13-ti-todo/README.md)
@@ -107,15 +113,17 @@ Firmware for this route must also:
 - stay at or below the transmit power on that grant;
 - leave out the long-range coded mode, unless the module was tested with it.
 
-Everything else in this review fits. The fast beacon frequencies are BLE's own
-channel centres. RF 57 is inside the band, halfway between two of them.
+The proposed fast beacons use BLE channel centres. RF 57 is inside the
+band, halfway between two of them. Keep it there for compatibility and
+include it explicitly in the [module comparison](#how-strong-the-argument-is).
 
 ### The same change opens very cheap BLE chips
 
-**One question decides both: do stock ANT+ devices hear an ANT frame sent with
-BLE's modulation?** If they do, a certified module can stay inside what was
-tested, and a chip whose radio is built for BLE can still talk to ANT+ devices.
-An nRF board can answer it now, before any cheap chip is on the bench.
+**Both routes start with the same question.** Do stock ANT+ devices hear an
+ANT frame sent with BLE's modulation, even near the limit of reception?
+**If they do, one result opens both:** a certified module can stay inside what
+was tested, and a chip whose radio is built for BLE can talk to ANT+ devices.
+An nRF board can test that now, before any cheap chip is on the bench.
 
 Modulation is only half of what a cheap chip needs. It must also send a packet
 that is not a BLE packet. The ANT frame is well suited to that:
@@ -162,15 +170,17 @@ disassemble the closed libraries ([ADR 0002](decisions.md#adr-0002)). An
 independent [Rust project for the PHY6222](https://github.com/kralonur/phy6222-rs)
 may be a better reference, once its origins are checked.
 
-Neither chip needs a change to the ANT frame. Keep it that way: a new RadiANT
-1 Mbit/s format should also fit a 4-byte sync word and a fixed length.
+Neither chip needs a change to the ANT frame. Keep it that way. **By default, a
+new RadiANT 1 Mbit/s format also fits a 4-byte sync word and a fixed length**
+(owner, 2026-12-16). A later decision can override this for a recorded reason.
 
 ### How strong the argument is
 
 [47 CFR 2.1043(a)](https://www.law.cornell.edu/cfr/text/47/2.1043) lets someone
 other than the module maker change its software, with no filing, when the change
 does not affect the radio emissions. With the same modulation, band and power,
-a maker can reasonably take that position. **It is a reasoned position, not an
+only the packet contents change, so a small maker can reasonably take the
+position that no filing is needed. **It is a reasoned position, not an
 approval.** Three limits to state openly:
 
 - We found no FCC text that addresses a different protocol on a certified module.
@@ -178,9 +188,12 @@ approval.** Three limits to state openly:
   firmware, so a new radio mode can need one.
 - The maker is responsible for the finished product. RadiANT cannot take that on.
 
-**What RadiANT can do is make the evidence once, for everyone.** Publish the
-measured bandwidth, power density and band edges of BLE and RadiANT on the same
-module, side by side. A maker then keeps a thin file:
+**What RadiANT can do is make the evidence once, for everyone.** Publish
+one repeatable build per tested module with its radio settings, power limit
+and allowed frequencies. Compare bandwidth, power density and band edges with
+BLE on the same module. Include several payloads, since the data is not
+whitened and different bit patterns can produce different spectra. A maker can
+then keep a thin file:
 
 1. the module's FCC ID, grant and integration instructions;
 2. our published plots, and the firmware version they apply to;
@@ -190,6 +203,39 @@ module, side by side. A maker then keeps a thin file:
    Subpart B test;
 4. the "Contains FCC ID" label, and the module's antenna and
    distance-from-the-body conditions.
+
+#### Measure it with a low-cost analyser
+
+**Direction** (owner, 2026-12-16): measure both modules we have, the Raytac
+module on the Feather nRF52840 and the PB-03F, and look for major concerns. Use a
+[tinySA Ultra](https://www.tinysa.org/wiki/), so that a hobbyist can repeat the
+check. Publish the method and scripts with the plots. The original tinySA
+[stops at 960 MHz](https://www.tinysa.org/wiki/pmwiki.php?n=TinySA4.Comparison)
+and cannot do this.
+
+**Compare, and do not rely on absolute levels.** Send BLE and then RadiANT from the
+same module, at the same power, in the same position. An error in the analyser or
+antenna then affects both. Each step needs a test build that sends
+frames back to back, because the analyser can miss short bursts.
+
+| Check | tinySA Ultra setting | Looking for |
+|---|---|---|
+| 6 dB bandwidth | 100 kHz filter, max hold | RadiANT above 500 kHz and close to BLE |
+| Power density | 3 kHz filter, max hold | RadiANT no higher than BLE, for every payload |
+| Band edges | 100 kHz filter, at RF 2 and RF 80 | No more energy outside the band than BLE |
+| Second harmonic, about 4.9 GHz | Ultra mode | No stronger than BLE. The third, about 7.4 GHz, is above its calibrated range |
+
+**First check that the analyser can be trusted here.** Its makers warn that
+[signals wider than about 600 kHz can read wrongly](https://www.tinysa.org/wiki/pmwiki.php?n=TinySA4.Limitations)
+in Ultra mode, and BLE should measure about 670 kHz. Measure BLE and today's
+`Nrf_1Mbit` mode first. If they do not come out near 670 and 470 kHz, do not use its
+bandwidth figure. Keep the input well below its +6 dBm limit.
+
+**What this gives a maker:** an inexpensive way to find a problem early, and plots
+for the file. It does not certify a radio, and the finished product still needs its
+spot check and Subpart B test.
+
+#### If it does not work
 
 If the plots or the reception test fail, this route closes. The maker would then
 need an approval of its own, probably under
@@ -203,6 +249,39 @@ a kit.
 **This covers the US only.** Europe has no module approval to inherit: the maker
 declares the whole product, as the [EU review](radiant-eu-review.md) describes.
 None of this is legal advice.
+
+### Testing and declaring it yourself
+
+**The most useful form is a check before a paid lab test.** A maker finds and fixes
+problems at home, then pays for one lab session. Signing from home measurements
+alone is possible in the US for part of the product, but we do not recommend it as
+the usual route.
+
+| Part of the product | May the maker test and declare it? (US) |
+|---|---|
+| The electronics other than the radio (Part 15 Subpart B) | Yes. Under a [Supplier's Declaration of Conformity](https://www.law.cornell.edu/cfr/text/47/2.906) the responsible party makes the measurements. No accredited lab is required, and nothing is filed unless the FCC asks |
+| The 2.4 GHz radio | No. It [must be certified](https://www.law.cornell.edu/cfr/text/47/15.201), with tests from an [accredited lab](https://www.law.cornell.edu/cfr/text/47/2.948). A certified module already has this |
+
+**Suggested steps for a small batch:**
+
+1. **Check at home** with the [tinySA Ultra](#measure-it-with-a-low-cost-analyser).
+   Compare the product switched on and off, then with its LED driver, cables and
+   charger each in use. Look for strong peaks, and compare again after each fix.
+2. **Book a lab session** for the Subpart B test and the radio spot check. Vendor
+   pages suggest about [1,500-2,500 USD](https://www.digi.com/support/knowledge-base/fcc-modular-approval)
+   for a small product with a certified module. Get a quote.
+3. **Sign the declaration** from the lab's results. Keep the
+   [test report and records](https://www.law.cornell.edu/cfr/text/47/2.938), and supply
+   the [compliance statement](https://www.law.cornell.edu/cfr/text/47/2.1077) with the product.
+
+**Why not skip the lab?** A home check shows what changed, not whether the product
+is under the limit. That needs a calibrated antenna, a known distance and a test
+site [shown to measure correctly](https://www.law.cornell.edu/cfr/text/47/2.948).
+A maker who signs without the lab needs all of these, and the same test report.
+
+**In Europe** the maker can declare the radio as well, with no outside approval
+body, if it [applies the harmonised standards in full](https://www.legislation.gov.uk/eudr/2014/53/article/17).
+The product must still meet them, and a US module grant does not show that it does.
 
 ## Compatibility in both directions
 
@@ -231,15 +310,32 @@ optional native stream, the receiver uses the features it understands.
 | Native eight-byte pages | Ignore | Read known profiles | Read known profiles |
 | Fast beacons for a paired remote | Never hears them | Never hears them | Uses them if paired, falls back to RF 57 |
 
-One sensor can serve many passive observers without tracking them. One
-receiver can follow many independent sensors without a connection to each.
-Bound memory per source and the total number of incomplete samples.
+### Connectionless by default
+
+**One to many.** Adding a passive listener costs the sensor no extra airtime,
+memory or change in schedule. For new telemetry, favour a current value or
+cumulative counter that is useful after a gap. Prefer a fixed layout. If a
+stream needs a descriptor, repeat it often enough for a late listener to
+join without asking for it.
+Keep acknowledgements and controller state confined to features that need
+them, such as light commands.
+
+**Many to one.** Share [discovery](decisions.md#adr-0022), then track each
+selected source locally by network and full channel ID (device number,
+device type and transmission type). No session with the sensor is needed.
+Bound memory per source and the total number of incomplete samples. If a
+source disappears, mark its readings stale and reacquire it without silently
+switching to a stronger neighbour.
+
+**Across manufacturers.** Include a short stream in each profile's test
+vectors. Give the expected readings when a listener starts halfway through,
+misses a packet and, where applicable, sees a counter wrap. Run the same
+vectors on every backend. Keep standard profiles usable with all extensions
+absent.
 
 Keep the basic build small enough for inexpensive sensors. Measure flash,
 RAM and charge with each option disabled and enabled. Maintain an openly
 implementable baseline under the [clean-room policy](decisions.md#adr-0002).
-This engineering review makes no licensing or certification determination. The
-[low-cost route](#how-strong-the-argument-is) is an argument to test.
 
 ### Private groups and open receivers
 
@@ -264,6 +360,13 @@ latency (P99) reached 775.4 ms. Moving the second pair to RF 66 gave 0 of
 The [two-pair experiment](evidence/bench/2026-12-14-act-0b-transport.md#several-pairs-and-sensors-on-air)
 supports separating nearby fast transmitters. It cannot predict performance
 among 200 cyclists or establish RF 66 as a suitable default.
+
+The [repeat with 36 random alignments per case](evidence/bench/2026-12-16-two-pairs.md)
+found 14 missed actions in 1,440 presses for wired pair A at 120 Hz on
+one frequency. P95 was 21.7 ms but P99 reached 699 ms. The lever gave up
+38 times, so a missing acknowledgement often hid a successful action.
+Mixed rates lost none in 2,880 presses, but two bikes can still pick the
+same rate. Use these runs as the baseline for the offset experiment.
 
 **Indoor interference.** The [four-frequency comparison](evidence/adr/0012.md)
 found similar loss across the band in one sitting. There was no clear gain
@@ -318,14 +421,13 @@ find the source.
 
 ## Fast beacons that do not collide for long
 
-Two 120 Hz gear changers on one frequency stay aligned for tens of seconds
-once their beacons meet, and every retry fails with them. **Send each fast
-beacon 0 to 1 ms late**, by an amount that depends on the device number and on
-the beacon's place (1-29) between two 4 Hz beacons. The pattern repeats every
-250 ms. Two devices have different patterns, so they separate within a few
-beacons. BLE advertisers avoid each other in a similar way.
-
-This is the smallest change that works:
+Two 120 Hz gear changers on one frequency can stay aligned across many
+retries. **Try delaying each fast beacon by 0 to 1 ms** from its nominal
+slot. Derive the delay from the device number and slot (1–29) between
+home beacons. Two devices then have different patterns, so they separate within
+a few beacons. Keep slot 0 fixed so offsets never accumulate. The model
+uses independent random patterns. Test the actual function with adjacent
+device numbers and with two devices that generate the same pattern.
 
 - **A remote needs to know nothing.** It is closed between presses, listens
   until it hears a beacon and answers 2190 µs later, as now.
@@ -334,9 +436,10 @@ This is the smallest change that works:
 - **Displays see no change.** The 4 Hz beacon keeps its exact period.
 - Nothing is agreed at pairing, and no page carries anything new.
 
-The [model below](#timing-model) gives the time from a press to the end of the
-acknowledgement. It is pessimistic: every device is in range and any overlap
-loses the exchange.
+The [model below](#timing-model) times a press through acknowledgement.
+It treats every overlap as a loss and keeps trying on the fast frequency.
+It omits the return to RF 57 described below. Compare its estimates with
+lever acknowledgements, and measure actual execution separately.
 
 | Other awake gear changers | Offset | P50 | P95 | P99 | Lost after 1 s |
 |---|---|---:|---:|---:|---:|
@@ -365,6 +468,15 @@ no paired device needs them.
 number and keep adding a controller easy. In practice only controllers with a
 pairing are expected to leave the default. Most sensors stay on RF 57.
 
+**Scope** (owner, 2026-12-16): a separate frequency for a fast mode generally makes
+sense between controllers and components. Standard sensors, such as a heart rate
+monitor, keep the stock frequency that displays expect. Other RadiANT products may
+use the pattern, but we do not expect it in traditional fitness profiles.
+
+[ADR 0012](decisions.md#adr-0012) says that a node moves once, announces it and
+stays, so this pattern needs an amendment. **Write it only after the bench shows
+that the pattern is useful.**
+
 A gear changer sends every 30th beacon in standby and all 30 while awake.
 Split those two jobs by frequency:
 
@@ -385,11 +497,14 @@ This solves several problems at once:
   RF 2-80 in steps of 2 MHz, without the two next to RF 57, gives 38.
 - **Losing the fast frequency is never fatal.** The remote goes back to RF 57.
 
-**What a remote does.** On a press it listens on the fast frequency for one
-longest gap, 16.7 ms. If it hears nothing, it moves to RF 57 and waits for a
-home beacon. A first press from standby therefore takes up to 16.7 ms longer
-than today. Awake, leaving out one fast slot in 30 raises the mean wait from
-4.17 to **4.44 ms**. A remote that takes only the home beacon still works.
+**What a remote does.** On a press it listens on the fast frequency for
+the longest gap. Skipping the home slot gives two 273-tick periods
+(16.66 ms), plus up to 1 ms between the earliest and latest offsets.
+Allow 17.67 ms plus radio startup, drift and frame reception. If it hears
+nothing, it returns to RF 57. Missing a home beacon during that first listen
+can cost nearly a full 250 ms in standby. Measure that case separately.
+Awake, before offsets and losses, skipping one fast slot in 30 raises
+the mean wait from 4.17 to **4.44 ms**.
 
 **Adding another controller stays a two-button job.** The
 [pairing steps](radiant-dual-radio.md#55-pairing-a-controller-with-a-component)
@@ -398,9 +513,10 @@ The frequency does not depend on who is paired, so a second remote, or the
 removal of one, never disturbs the first. The rider sees no channel number,
 no scan and no setting.
 
-**Two bikes can still compute the same frequency.** The timing offset covers
-that, so nothing has to measure or negotiate. A quiet frequency found at home
-would say little about a start line in any case.
+**Two bikes can still compute the same frequency.** Derive the timing pattern
+from the full device number, independently of the frequency index. Otherwise
+every pair that shares a frequency could also share a pattern. Publish test
+vectors for two numbers that select the same frequency but different offsets.
 
 ### Channel selection, later and simple
 
@@ -483,7 +599,8 @@ the slot, role, limits and removal stay as they are.
   has. No rider needs a phone, and no maker has to fit NFC.
 - **A tap counts as pressing the pairing button, and no more.** Reading changes
   nothing. To write, the app pairs first and gets its own slot. Its later
-  commands carry the usual tag.
+  commands carry the usual tag. Anyone who can touch a parked bike could do this,
+  but they could press the button too (owner ruling, 2026-12-16).
 - **Use the messages that exist.** The tag carries the same commands and
   the same X25519 exchange as the other routes, so a listener nearby does
   not learn the key. There is no NFC-only setting or command.
@@ -501,6 +618,10 @@ the slot, role, limits and removal stay as they are.
 So put one ordinary web link on the tag as well. A phone without the app then
 opens the maker's setup page.
 
+**RadiANT provides one open setup page for Chrome on Android** (owner ruling,
+2026-12-16), so a small maker needs no app of its own there. iPhone setup needs a
+maker's app, or the button steps.
+
 **What the part needs.** The nRF52832, nRF52833, nRF52840, nRF5340 and nRF54L
 have the tag interface. The nRF52810 and our TI parts do not, and the PHY6252 and
 CH572 datasheets mention none. Those would need a separate tag chip. The board needs an
@@ -515,8 +636,8 @@ The whole product still needs its radio approvals, and advice on how a tag is
 classed varies, so ask the test lab.
 
 **First test:** Nordic's writable-tag sample on a development kit, with an iPhone and
-an Android phone. Find out whether the app can read, pair and write in one
-hold, and whether it works from fully off. Then try a loop inside a
+an Android phone. Find out whether an app, and a web page in Chrome, can read,
+pair and write in one hold, and whether it works from fully off. Then try a loop inside a
 lever-sized housing beside metal. Specify the records only after that.
 
 ## Larger messages
@@ -543,17 +664,19 @@ part uses BLE for them.
 1. **BLE modulation.** Build it as an option and compare it with today's mode,
    off/on/off in one placement. Send to stock ANT+ displays and receive from
    stock sensors, at strong and weak signal levels, including acknowledged
-   messages and bursts. Recheck the receive timing. Then measure the bandwidth,
-   power density and band edges of both modes on a certified module. Adopt it
-   if the bandwidth clears 500 kHz with margin and stock devices lose no
-   meaningful range. The reception result also decides whether to go on with
-   [cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips). When the
-   PB-03F kit arrives, send one fixed ANT frame on 2457 MHz and check that an
-   nRF board and a stock receiver both decode it. Then receive a stock sensor,
-   and last measure the 2190 µs reply.
-2. **Timing offset.** Repeat the wired two-pair test on one frequency with and
-   without the offset, then with six sensors and a busy BLE link. Report
-   press-to-execution P50/P95/P99, lost, expired and duplicate actions. Adopt
+   messages and bursts. Recheck the receive timing. Then
+   [measure both modes](#measure-it-with-a-low-cost-analyser) on the Feather's
+   Raytac module. The module route works if the bandwidth clears 500 kHz with
+   margin and stock devices lose no meaningful range. Which nRF builds use
+   the mode is decided after this test. The reception result also decides whether to go on with
+   [cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips). The
+   PB-03F kit is in hand. Send one fixed ANT frame from it on 2457 MHz and check
+   that an nRF board and a stock receiver both decode it. Run the same analyser
+   comparison. Then receive a stock sensor, and last measure the 2190 µs reply.
+2. **Timing offset.** Repeat the randomised two-pair test on one frequency
+   with and without the offset, then with six sensors and a busy BLE link.
+   Compare segments. Report press-to-execution P50/P95/P99, lost, expired
+   and duplicate actions, and missing acknowledgements separately. Adopt
    it if the long outages go and a lone press is no slower.
 3. **Two remotes.** Press both together, at equal and at very different signal
    levels, with and without the retry and confirmation changes.
@@ -564,7 +687,11 @@ part uses BLE for them.
    RadiANT and RadiANT sensors into a stock receiver at the same time. Alternate
    the change off/on/off in one placement. Check values, page cadence, discovery
    and FE-C commands. Reject a change that degrades the baseline beyond
-   repeat-run variation.
+   repeat-run variation. Add and restart a passive listener midstream and
+   check that the sensor sends no extra frames. On one receiver, track HR,
+   power and cadence while discovering a second HR strap. Drop and restore
+   the selected strap. Report time to first usable value, longest gap and
+   recovery per source, with no readings attributed to the wrong sensor.
 6. **NFC and BLE comparison**, as described in their sections.
 
 Count local scheduling losses apart from missed packets. Publish results
