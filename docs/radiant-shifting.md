@@ -924,7 +924,9 @@ Phase 0B of the actuator plan chooses for the dropper.
     seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
     were lost. On separate RF channels they do not disturb each other. So
     this link needs an RF channel per drivetrain, chosen at pairing, or a
-    rule that moves a master off a neighbour's phase.
+    rule that moves a master off a neighbour's phase. A second run with 72
+    random alignments lost the same 1 %
+    ([record](evidence/bench/2026-12-16-two-pairs.md)).
   - The lever's radio time per awake press is about 5 ms of receive and
     one frame of transmit.
   - No missed press, extra step or wrong direction in any arm on its own

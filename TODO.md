@@ -1439,7 +1439,9 @@ so the RadiANT command link matters as much.
 
 - [ ] **Before the Phase 1 byte freeze: keep two bikes' RadiANT levers apart.** Two awake 120 Hz gear
   changers on one RF channel collide for tens of seconds and lost 1 % of presses
-  (docs/radiant-shifting.md section 8). More RadiANT-only levers make this more common.
+  ([record](docs/evidence/bench/2026-12-16-two-pairs.md)). More RadiANT-only levers make this more
+  common. Next: run the same test with the
+  [timing offset](docs/radiant-link-review.md#fast-beacons-that-do-not-collide-for-long).
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
