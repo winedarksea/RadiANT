@@ -712,6 +712,20 @@ with the bench measurement that produced them, or select a different backend."
 #endif
 
 /*
+ * "The receiver is live". nRF52832/810/805 have no RXREADY, only READY, which
+ * transmit ramp-up raises too. That is safe in its place: conn_rssi is enabled
+ * only for a receive window, the interrupt is unmasked only for an ED sweep, and
+ * the ISR tests the operation's kind. Comments below say RXREADY for both.
+ */
+#if defined(CONFIG_SOC_COMPATIBLE_NRF52X) && !defined(RADIO_INTENSET_RXREADY_Msk)
+#define RX_READY_EVENT         NRF_RADIO_EVENT_READY
+#define RX_READY_INT_MASK      NRF_RADIO_INT_READY_MASK
+#else
+#define RX_READY_EVENT         NRF_RADIO_EVENT_RXREADY
+#define RX_READY_INT_MASK      NRF_RADIO_INT_RXREADY_MASK
+#endif
+
+/*
  * Maximum transmit power differs by part. nRF52840 and nRF54L15 have the full
  * +2..+8 dBm ladder, and nRF52832/810/805 only +3 and +4 dBm. The nRF5340 network
  * core has no positive setting, so 0 dBm is its silicon ceiling.
@@ -1569,6 +1583,8 @@ static int format_prepare(const struct radiant_pkt_format *fmt,
 	}
 	out->frequency = 2400u + (uint32_t)rf_index;
 
+	/* Compiled out with the PHY: a part without it names none of these fields. */
+#if RADIANT_NRF_HAS_LR
 	if (lr) {
 		/*
 		 * Every PCNF0 field is required. PLEN=LongRange is the 80 us coded preamble.
@@ -1595,7 +1611,9 @@ static int format_prepare(const struct radiant_pkt_format *fmt,
 			((uint32_t)(fmt->addr_len - 1u) << RADIO_PCNF1_BALEN_Pos) |
 			(RADIO_PCNF1_ENDIAN_Big         << RADIO_PCNF1_ENDIAN_Pos) |
 			(RADIO_PCNF1_WHITEEN_Disabled   << RADIO_PCNF1_WHITEEN_Pos);
-	} else {
+	} else
+#endif
+	{
 		out->pcnf0 = 0u;
 		out->pcnf1 =
 			((uint32_t)sizeof(radiant_rx_buf) << RADIO_PCNF1_MAXLEN_Pos) |
@@ -3000,7 +3018,7 @@ int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
 		  nrf_radio_task_address_get(NRF_RADIO, NRF_RADIO_TASK_DISABLE),
 		  &radiant_op.conn_close },
 		{ "rssi (RADIO RXREADY -> RADIO RSSISTART)", false,
-		  nrf_radio_event_address_get(NRF_RADIO, NRF_RADIO_EVENT_RXREADY),
+		  nrf_radio_event_address_get(NRF_RADIO, RX_READY_EVENT),
 		  nrf_radio_task_address_get(NRF_RADIO, NRF_RADIO_TASK_RSSISTART),
 		  &radiant_op.conn_rssi },
 	};
@@ -3252,7 +3270,7 @@ int radiant_radio_disable(void)
 	if (IS_ENABLED(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)) {
 		nrf_radio_int_disable(NRF_RADIO, NRF_RADIO_INT_END_MASK |
 						 NRF_RADIO_INT_DISABLED_MASK |
-						 NRF_RADIO_INT_RXREADY_MASK);
+						 RX_READY_INT_MASK);
 	} else {
 		nrf_radio_int_disable(NRF_RADIO, ~0u);
 	}
@@ -3655,7 +3673,7 @@ static int program_rx(const struct radiant_rx_req *req,
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_ADDRESS);
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_DISABLED);
 	/* Cleared here too: a (D)PPI connection fires on the flag, so a stale RXREADY would sample before this receiver is live. */
-	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_RXREADY);
+	nrf_radio_event_clear(NRF_RADIO, RX_READY_EVENT);
 
 	/*
 	 * Both window edges in hardware: open is a compare firing TASKS_RXEN; close
@@ -4040,7 +4058,7 @@ static void ed_enter_index(uint8_t rf_index)
 {
 	nrf_radio_frequency_set(NRF_RADIO, (uint16_t)(2400u + rf_index));
 	/* Cleared before the task: a stale RXREADY would be taken for this index before the receiver ramped. */
-	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_RXREADY);
+	nrf_radio_event_clear(NRF_RADIO, RX_READY_EVENT);
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_DISABLED);
 	nrf_radio_task_trigger(NRF_RADIO, NRF_RADIO_TASK_RXEN);
 }
@@ -4303,7 +4321,7 @@ static void program_ed(const struct radiant_ed_req *req)
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_END);
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_ADDRESS);
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_DISABLED);
-	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_RXREADY);
+	nrf_radio_event_clear(NRF_RADIO, RX_READY_EVENT);
 	nrf_radio_frequency_set(NRF_RADIO,
 				(uint16_t)(2400u + radiant_op.ed_cur));
 
@@ -4311,7 +4329,7 @@ static void program_ed(const struct radiant_ed_req *req)
 	 * RXREADY is an interrupt for this operation only, removed again in deliver_terminal().
 	 * Left enabled it would add an interrupt to every ordinary receive window.
 	 */
-	nrf_radio_int_enable(NRF_RADIO, NRF_RADIO_INT_RXREADY_MASK);
+	nrf_radio_int_enable(NRF_RADIO, RX_READY_INT_MASK);
 
 	start_cc = clock_counter_at(req->t_start - (radiant_time_t)RAMP_UP_US);
 	radiant_op.ed_deadline_cc = start_cc + req->dwell_us;
@@ -4604,7 +4622,7 @@ void radiant_nrf_gate_on_grant_end(void)
 	 */
 	nrf_radio_int_disable(NRF_RADIO, NRF_RADIO_INT_END_MASK |
 					 NRF_RADIO_INT_DISABLED_MASK |
-					 NRF_RADIO_INT_RXREADY_MASK);
+					 RX_READY_INT_MASK);
 #if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
 	/*
 	 * And our (D)PPI connections into it. Every terminal disables them already;
@@ -4983,7 +5001,7 @@ static void deliver_terminal(enum radiant_radio_status st)
 		 * INTENCLR00 is the arbiter's register between grants. */
 		if (RADIO_IS_OURS()) {
 			nrf_radio_int_disable(NRF_RADIO,
-					      NRF_RADIO_INT_RXREADY_MASK);
+					      RX_READY_INT_MASK);
 		}
 
 		memset(&evt, 0, sizeof(evt));
@@ -5133,8 +5151,8 @@ static void radio_isr(const void *arg)
 	 * interrupts. The kind test is still needed: a stale RXREADY can be pending after
 	 * the operation has retired, and a burst would then sample a receiver that is off.
 	 */
-	if (nrf_radio_event_check(NRF_RADIO, NRF_RADIO_EVENT_RXREADY)) {
-		nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_RXREADY);
+	if (nrf_radio_event_check(NRF_RADIO, RX_READY_EVENT)) {
+		nrf_radio_event_clear(NRF_RADIO, RX_READY_EVENT);
 		if (radiant_op.kind == OP_ED && !radiant_op.terminal_sent) {
 			ed_dwell();
 		}

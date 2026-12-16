@@ -87,9 +87,10 @@ ZTEST(radiant_backend_cc4, test_a_late_rx_after_a_fired_tx_start_is_etime)
 	zassert_false(backend_tx_conn_live(), NULL);
 }
 
+/* A receive reads the counter once more than a transmit (its close), hence +35. */
 ZTEST(radiant_backend_cc4, test_a_compare_passed_after_its_write_is_live_both_ways)
 {
-	zassert_equal(RADIANT_RADIO_OK_RC, backend_program_rx_at(25u, 10u));
+	zassert_equal(RADIANT_RADIO_OK_RC, backend_program_rx_at(35u, 10u));
 	zassert_true(backend_rx_conn_live(), NULL);
 	backend_reset();
 	backend_cc4_ready(true);

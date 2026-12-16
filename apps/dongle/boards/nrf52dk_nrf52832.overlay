@@ -1,0 +1,21 @@
+/*
+ * nRF52 DK (nRF52832) - ANT serial on uart0, the J-Link's virtual COM port.
+ *
+ * The board definition makes uart0 the console; this build has no console (see
+ * the .conf), so the chosen console nodes are cleared and uart0 belongs to ANT
+ * alone. The radio TIMER is the backend's default, TIMER4.
+ */
+
+/ {
+	aliases {
+		ant-uart = &uart0;
+	};
+
+	chosen {
+		/delete-property/ zephyr,console;
+		/delete-property/ zephyr,shell-uart;
+		/delete-property/ zephyr,uart-mcumgr;
+		/delete-property/ zephyr,bt-mon-uart;
+		/delete-property/ zephyr,bt-c2h-uart;
+	};
+};
