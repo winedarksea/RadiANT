@@ -143,6 +143,10 @@ CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT_OVERRIDE=y
 CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT=2500
 ```
 
+A sensor with one phone link and 4 Hz masters does not need this: the treadmill app
+gained nothing from it
+([bench](../../docs/evidence/bench/2026-12-16-conn-event-len.md)).
+
 ### Decode profiles
 
 For anything beyond a heart-rate byte, set `CONFIG_RADIANT_PROFILES=y` to get the
