@@ -17,7 +17,7 @@
  *     master sends one slot in `every` (radiant_profile_standby); a command
  *     brings every slot back. The channel stays open and keeps its grid. (The
  *     Phase 0B `act sleep` closed and reopened the channel instead.)
- *   - `act fwd ri|track|off [devnum]`: the primary forwards every action to a
+ *   - `act fwd ri|track|master|ble|off [devnum]`: the primary forwards every action to a
  *     member (a front derailleur, another component image) over channel 1;
  *     the latency recorded is press edge to the member's acknowledgement.
  */
@@ -88,7 +88,8 @@ static uint32_t n_sb_enter, n_sb_wake, n_sb_err;
 /* FWD_MASTER: the member tracks this master's channel (it listens to it for
  * trim anyway) and the forwarded shift goes out as master acknowledged data
  * on channel 0; no second channel on the primary. */
-enum fwd_mode { FWD_OFF = 0, FWD_RI, FWD_TRACK, FWD_MASTER };
+enum fwd_mode { FWD_OFF = 0, FWD_RI, FWD_TRACK, FWD_MASTER, FWD_BLE };
+static const char *const fwd_names[] = { "off", "ri", "track", "master", "ble" };
 static atomic_t fwd_busy;
 static enum fwd_mode fwd_mode;
 static uint16_t fwd_dev = 30002u;
@@ -288,6 +289,13 @@ static void fwd_close_ch(void)
 	atomic_set(&fwd_synced, 0);
 }
 
+#if defined(CONFIG_ACT_BLE)
+void fwd_ble_done(int rc)
+{
+	k_event_post(&fwd_ev, rc == 0 ? EV_FWD_DONE : EV_FWD_FAIL);
+}
+#endif
+
 static void fwd_worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -302,7 +310,7 @@ static void fwd_worker(void *a, void *b, void *c)
 		(void)k_event_wait(&fwd_ev, EV_FWD_GO, false, K_FOREVER);
 		k_event_clear(&fwd_ev, EV_FWD_GO);
 		t0 = fwd_t_act;
-		if (fwd_mode != FWD_MASTER && !atomic_get(&fwd_open)) {
+		if (fwd_mode < FWD_MASTER && !atomic_get(&fwd_open)) {
 			(void)fwd_open_ch();
 		}
 		p[0] = (uint8_t)(ACT_OP_FWD | (fwd_dir_q > 0 ? 1u : 0u));
@@ -320,6 +328,10 @@ static void fwd_worker(void *a, void *b, void *c)
 			if (fwd_mode == FWD_MASTER) {
 				atomic_set(&fwd_busy, 1);
 				rc = radiant_ant_acknowledge_message_tx(ACT_CH, 8u, p);
+#if defined(CONFIG_ACT_BLE)
+			} else if (fwd_mode == FWD_BLE) {
+				rc = ble_fwd_send(fwd_ctr_q);
+#endif
 			} else {
 				rc = radiant_ant_acknowledge_message_tx(ACT_CH_FWD, 8u, p);
 			}
@@ -871,7 +883,7 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	if (fwd_mode != FWD_OFF) {
 		shell_print(sh, "FWD mode=%s dev=%u ok=%u fail=%u retry=%u hop_mean=%u hop_max=%u "
 			    "open=%ld synced=%ld",
-			    fwd_mode == FWD_RI ? "ri" : fwd_mode == FWD_TRACK ? "track" : "master",
+			    fwd_names[fwd_mode],
 			    fwd_dev, fwd_ok, fwd_fail,
 			    fwd_retry, fwd_ok ? (uint32_t)(fwd_sum_us / fwd_ok) : 0u, fwd_max_us,
 			    atomic_get(&fwd_open), atomic_get(&fwd_synced));
@@ -1020,8 +1032,16 @@ static int cmd_fwd(const struct shell *sh, size_t argc, char **argv)
 			fwd_mode = FWD_TRACK;
 		} else if (strcmp(argv[1], "master") == 0) {
 			fwd_mode = FWD_MASTER;
-		} else {
+#if defined(CONFIG_ACT_BLE)
+		} else if (strcmp(argv[1], "ble") == 0) {
+			fwd_mode = FWD_BLE;
+			(void)ble_fwd_start();
+		} else if (strcmp(argv[1], "drop") == 0) {
 			fwd_mode = FWD_OFF;
+			ble_fwd_drop();
+#endif
+		} else {
+			fwd_mode = FWD_OFF;   /* a BLE link to the member stays up */
 		}
 		if (argc > 2) {
 			fwd_dev = (uint16_t)strtoul(argv[2], NULL, 0);
@@ -1033,9 +1053,7 @@ static int cmd_fwd(const struct shell *sh, size_t argc, char **argv)
 			(void)fwd_open_ch();
 		}
 	}
-	shell_print(sh, "fwd %s dev %u freq %u", fwd_mode == FWD_RI ? "ri" :
-		    fwd_mode == FWD_TRACK ? "track" : fwd_mode == FWD_MASTER ? "master" : "off",
-		    fwd_dev, fwd_freq);
+	shell_print(sh, "fwd %s dev %u freq %u", fwd_names[fwd_mode], fwd_dev, fwd_freq);
 	return 0;
 }
 
@@ -1056,7 +1074,7 @@ SHELL_SUBCMD_ADD((act), shift, NULL, "[off | chord_ms [move_ms]]: gear changer m
 SHELL_SUBCMD_ADD((act), standby, NULL,
 		 "[on | every [idle_ms]]: one slot in every after idle_ms (0 = off)", cmd_standby, 1,
 		 2);
-SHELL_SUBCMD_ADD((act), fwd, NULL, "[ri|track|master|off [devnum [freq]]]: forward to a member",
+SHELL_SUBCMD_ADD((act), fwd, NULL, "[ri|track|master|ble|off|drop [devnum [freq]]]: forward to a member",
 		 cmd_fwd, 1, 3);
 
 static int cmd_freq(const struct shell *sh, size_t argc, char **argv)

@@ -1,0 +1,7 @@
+tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us
+bw_0_900_awake,bw,0,900,900,0,0,0,0,20172,31219,36102,43549
+bw_0_0_idle,bw,0,0,0,0,0,0,0,None,None,None,None
+bw_0_400_leveronly,bw,0,400,400,0,0,0,0,6408,9796,13916,23468
+bw_0_900_awake_phone,bw,0,900,900,0,0,0,0,35431,63355,83130,133240
+bw_0_60_standby,bw,0,60,60,0,0,0,0,485382,856171,954040,954040
+bw_0_400_awake_phone15,bw,0,400,400,0,0,0,0,47058,67566,84412,98419

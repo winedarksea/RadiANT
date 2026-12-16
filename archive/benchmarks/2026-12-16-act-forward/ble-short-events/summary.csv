@@ -1,0 +1,4 @@
+tag,link,period,presses,ok,lost,dup,late,badtag,p50_us,p95_us,p99_us,max_us
+bw_0_400_awake,bw,0,400,400,0,0,0,0,19226,30426,35614,43457
+bw_0_900_awake_phone,bw,0,900,900,0,0,0,0,34606,50385,56213,72235
+bw_0_900_awake_phone15,bw,0,900,900,0,0,0,0,28687,47546,58898,90820
