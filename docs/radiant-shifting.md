@@ -556,6 +556,9 @@ rate is the press latency (section 8):
 | Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command |
 
+- **The awake rate is for links that wait on a beacon**: a paired RadiANT
+  lever, or a member that takes routed shifts over RadiANT. A gear changer
+  with neither, such as one whose lever is on BLE, stays at the standby rate.
 - **The channel stays open.** Standby leaves slots out. It is not a
   different period, which would need a close and a reopen and would lose
   every listener. The first accepted input brings every slot back, and its
@@ -830,9 +833,11 @@ Phase 0B of the actuator plan chooses for the dropper.
   the bench at once, and records the result. It is not a gate.
 - **A primary's forwarding hop** adds to a front shift, which is the slow
   shift anyway. It is measured once and recorded, not tuned.
-- **Which radio** (owner, 2026-12-14). RadiANT is preferred. BLE is
-  allowed because almost every microcontroller has it, though it allows
-  fewer connections and bonds. **A product with both links pairs with
+- **Which radio** (owner, 2026-12-15). **A lever and a gear changer that
+  both have both radios pair over BLE** (guideline
+  [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component)).
+  The gear changer still broadcasts its state over RadiANT, for displays
+  and for other components. **A product with both links pairs with
   everything**, and that is the recommended build: mixing freely is the
   least confusing for riders. A maker may ship one radio only. It must
   then say which on the product and declare it, because a rider cannot
@@ -857,9 +862,9 @@ Phase 0B of the actuator plan chooses for the dropper.
     idle. Bluetooth lets a peripheral skip at most 499 events in a row, so
     it must wake at least every 0.6 s at 1.25 ms, against up to 3.75 s at
     7.5 ms. In standby the link goes to a slow interval (250 ms), or uses
-    subrating. Disconnecting after each ride saves more, but not after each
-    shift: a first press then makes the link again, and the gear changer
-    has to scan for it, which costs it far more than a held link.
+    subrating. The link ends after the ride, not after each shift: a press
+    on a closed link makes it again, and the gear changer has to scan for
+    it, which costs it far more than a held link.
   - A gear changer that also runs RadiANT picks an interval that leaves room
     for its RadiANT slots, or stays at 7.5 ms.
   - The gain is a few milliseconds. On the bench a press took P50 3.5 and
@@ -918,9 +923,8 @@ Phase 0B of the actuator plan chooses for the dropper.
   takes P50 6.3 and P95 9.8 ms, over `ri` in the same sitting 10.9 and 16.3 ms.
   The gear changer's radio is on for 1.3 % of the time over BLE and 9.8 % over
   `ri`. The lever's is on for 0.9 s an idle hour and 0.35 ms a press over BLE, and
-  for nothing and 5.3 ms over `ri`. Which of them is the default for parts that
-  have both is open (guideline
-  [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component)).
+  for nothing and 5.3 ms over `ri`. BLE is the default for parts that have
+  both (ruling 17).
 
 ---
 
@@ -1071,7 +1075,7 @@ needed the owner:
 
 | # | Question | Ruling |
 |---|---|---|
-| 12 | One mandatory lever link at both ends | **No single link is mandatory.** RadiANT is preferred, BLE is allowed, and a product with both is recommended because it pairs with everything. A maker may ship one radio and must then say so (section 8) |
+| 12 | One mandatory lever link at both ends | **No single link is mandatory.** RadiANT is preferred, BLE is allowed, and a product with both is recommended because it pairs with everything. A maker may ship one radio and must then say so (section 8). The preference for RadiANT is replaced by ruling 17 |
 | 13 | The chord: on by default, or only by an explicit setup step | **No front gear changer, no chord and no wait.** With one, the default stays (ruling 5), made stable: decided once, written as an entry that names its two controls, and changed only by a setup action. The owner called this acceptable, not preferred (section 3.5) |
 | 14 | 50 ms as a pass criterion | **Recorded, not a gate** (ruling 9 stands). The bench records the review's full breakdown (section 8) |
 | 15 | Assigning controls with buttons alone | **Optional, with one standard grammar** fixed at Phase 1 (section 4) |
@@ -1081,6 +1085,7 @@ needed the owner:
 | # | Question | Ruling |
 |---|---|---|
 | 16 | What wakes a gear changer | **A standby beacon, and fast after a shift**: 4 Hz in standby and 120 Hz for 30 minutes after the last input, as recommended defaults (sections 5.1, 8). A motion sensor is **the maker's decision**, not the protocol's |
+| 17 | The default link when both parts have both radios | **BLE**, held through the ride and ended after it. Every gear changer that speaks RadiANT still accepts an `ri` lever (section 8) |
 
 Taken from the review without a ruling, because they are corrections or
 make the behaviour definite: a control id for every button and a map keyed

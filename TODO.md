@@ -1430,10 +1430,16 @@ is closed between presses, hears its gear changer's beacon once per press and an
 that beacon's reply slot. Some faster or cheaper options were left out on purpose. Revisit
 them on these dates; the reasons are not recorded here.
 
-- [ ] **Before the Phase 1 byte freeze: choose the default link** for two parts that both have
-  both radios (owner; docs/radiant-dual-radio.md section 5.5). Benched 2026-12-15, BLE against
-  `ri`: [record](docs/evidence/bench/2026-12-15-act-link.md). Not measured: two BLE pairs side
-  by side, charge with a current meter, and the time and success of a pairing (once it is built).
+The default link for two parts that both have both radios is BLE (owner, 2026-12-15;
+docs/radiant-dual-radio.md section 5.5, [bench record](docs/evidence/bench/2026-12-15-act-link.md)).
+
+- [ ] **Before the Phase 1 byte freeze: how the BLE link ends after a ride**: which side ends it,
+  and when.
+- [ ] **Before the Phase 1 byte freeze: the link between two gear changers** that both have both
+  radios. Forwarded front shifts were only benched over RadiANT, and they keep the primary at
+  120 Hz (9.8 % radio time) even when its lever is on BLE.
+- [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
+  and the time and success of a pairing (once it is built).
 - [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon
   at a low rate for a short while after a shift, so the next shift in a burst skips the
   search (about half a beacon period less per press) and the lever can send on any change

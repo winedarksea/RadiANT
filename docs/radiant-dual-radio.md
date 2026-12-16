@@ -61,6 +61,14 @@ uses whichever radio it has, and one state machine on the device serves both
 radios. That is the pattern the existing dual products already use (one
 `radiant_sensor_power` report feeds the `0x0B` master and the CPS snapshot).
 
+**The usual split** (owner, 2026-12-15): **BLE for connections and commands,
+RadiANT for sending data out.** A command goes between two parts that know
+each other, and a BLE connection does that fastest and for the least radio
+time. Data is for whoever is listening, and a RadiANT broadcast costs the
+sender the same for one receiver or twenty. This is where a design starts,
+not a limit: a part with one radio does both jobs on it, so a RadiANT
+component still takes commands (section 5.4), and a BLE one still notifies.
+
 ## 2. Three layers
 
 Every profile in scope is specified in three layers.
@@ -301,6 +309,10 @@ What the bench adds for such a link:
 - **Keep it while the component is in standby**, at a slow interval (250 ms)
   or with connection subrating. A first press is then as fast as over `ri`,
   for far less radio time than scanning for a remote that has disconnected.
+- **End it after the ride** (owner ruling 2026-12-15), not after each press.
+  Held day and night it would use an estimated tenth of a coin cell a year.
+  The first press of the next ride makes the link again, which took P95
+  0.3-0.5 s on the bench. Phase 1 fixes which side ends it and when.
 - **Connect at peripheral latency 0 and raise it after encryption.** A remote
   that sleeps through events while the link is being encrypted can miss a
   packet and then sleep for seconds.
@@ -319,16 +331,19 @@ What the bench adds for such a link:
   controller that keeps the channel open;
 - declares its latency class for an `ri` press while awake, and its standby
   beacon interval, which sets how long a first press waits;
-- beacons at its fast rate only while a RadiANT remote is paired and the
-  component is awake. With only BLE controllers paired it beacons no faster
-  than its telemetry needs, so nobody pays for a link they do not use.
+- beacons at its fast rate only while it is awake and something paired needs
+  it: a RadiANT remote, or a group member that takes forwarded inputs over
+  RadiANT ([radiant-shifting.md](radiant-shifting.md) section 3.6). With only
+  BLE controllers paired it beacons no faster than its telemetry needs, so
+  nobody pays for a link they do not use.
 
 **A controller:**
 
 - sends each press on **one** link. Press counters belong to a controller
   slot, so a relative command sent on both radios would act twice;
-- that has both radios needs no choice from the rider: it pairs on the
-  standard default link (section 5.5), and uses the link it paired on.
+- that has both radios needs no choice from the rider: with a component that
+  also has both it pairs over BLE, the standard default link (section 5.5),
+  and it uses the link it paired on.
 
 **What the rider sees.** Both radios in both parts is the recommended build,
 and such a part works with everything. A part with one radio says which on
@@ -411,14 +426,13 @@ A remote with no light relies on the component's.
   stranger's device could have connected.
 
 **One link when both parts have both radios.** Each side sees from the call
-that the other has both, and both use the **standard default link**. It is
-one answer for every maker, or each part could wait on a different radio. It
-is **not chosen yet** (owner ruling 2026-12-15): the bench informs it, by
-battery life, speed and ease of setup, and Phase 1 freezes the result. If
-the results are split, **the remote's battery life decides**. The bench has
-[compared the two](evidence/bench/2026-12-15-act-link.md): BLE is faster and
-costs the component about an eighth of the radio time, and for the remote
-the two are close. A part with one radio pairs on that one.
+that the other has both, and both use the **standard default link, which is
+BLE** (owner ruling 2026-12-15). It is one answer for every maker, or each
+part could wait on a different radio. On the
+[bench](evidence/bench/2026-12-15-act-link.md) BLE was faster and cost the
+component about an eighth of the radio time. For the remote the two are
+close, as long as it ends the link after the ride (section 5.4). If either
+part has only one radio, they pair on the one they share.
 
 **Which remote joins.** One per window, and then the window closes. The
 component collects calls for 1 s. If it finds two remotes, it shows *failed*
