@@ -13,6 +13,12 @@ reads.
 
 ### Added
 
+- `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` (experimental, default off): nRF transmits
+  1 Mbit/s ANT frames with BLE's modulation; receiving is unchanged. On the bench a
+  Garmin stick needed about 3 dB less power for the same loss, with acknowledged
+  data, bursts and timing unchanged
+  ([record](docs/evidence/bench/2026-12-16-ble-modulation.md)).
+
 - nRF52832 support: the dongle over UART and the module's samples, checked on air
   on the nRF52 DK. nRF52810 and nRF52805 build too, checked on the same DK in
   emulation, not on their own chips. The nRF backend now works on a TIMER with

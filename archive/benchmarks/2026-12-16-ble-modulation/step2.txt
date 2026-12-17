@@ -1,0 +1,57 @@
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+300 s: garmin=944 l15=1211 nrf52dk=1200
+600 s: garmin=1854 l15=2420 nrf52dk=2406
+900 s: garmin=2769 l15=3633 nrf52dk=3612
+1200 s: garmin=3749 l15=4839 nrf52dk=4798
+1500 s: garmin=4516 l15=6029 nrf52dk=5969
+1800 s: garmin=5383 l15=7218 nrf52dk=7159
+2100 s: garmin=6281 l15=8409 nrf52dk=8355
+2400 s: garmin=7255 l15=9596 nrf52dk=9550
+  . unsolicited 0x4E 00001a268400dc6e78e0b952780520ce808dc9
+  . unsolicited 0x4E 00001a268400dc6e78e0b952780520d180375e
+run=0 null=0 acked=0 seq=9756 queued=4878/4878 armed=4879/4878 txev=9756 err=0 ok=0/0 fail=0/0 rx=0/0
+step2.json: dev 21177 null=False acked=False ack_back=None  run=0 null=0 acked=0 seq=9756 queued=4878/4878 armed=4879/4878 txev=9756 err=0 ok=0/0 fail=0/0 rx=0/0
+  schedule Nrf/Ble 4878/4878; MODE register at the arm 4879/4878
+  garmin: 7256 heard of 9745, 0 out of lock, 0 repeats
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      6.9     8.9    17.5    28.6    49.0    69.8   (n 812)
+    Ble %      4.3     7.8    11.8    16.0    32.1    53.8   (n 813)
+    5 % above floor: Nrf -4.2 dBm [-5.8, -2.0], Ble -7.5; Ble needs -3.35 dB [-3.96, -2.80]; floor 5.9 % (82 blocks)
+    strong loss Ble-Nrf -1.85 points [-3.73, +0.37]
+  l15: 9596 heard of 9747, 0 out of lock, 0 repeats
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.9     1.7     3.7     5.7   (n 813)
+    Ble %      0.0     0.0     0.1     0.1     2.3     4.1   (n 813)
+    5 % above floor: Nrf -18.4 dBm [-19.4, -17.3], Ble -21.3; Ble needs -2.86 dB [-5.23, -1.21]; floor 0.0 % (82 blocks)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf -0.12 us +- 0.36 (9552 frames)
+  nrf52dk: 9550 heard of 9747, 0 out of lock, 0 repeats
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.1     0.4     2.3     5.2     7.9   (n 813)
+    Ble %      0.0     0.0     0.2     0.1     2.6     5.4   (n 813)
+    5 % above floor: Nrf -17.0 dBm [-17.9, -16.2], Ble -20.0; Ble needs -2.93 dB [-4.80, -1.63]; floor 0.0 % (82 blocks)
+    strong loss Ble-Nrf -0.06 points [-0.19, +0.00]
+    arrival Ble-Nrf +0.05 us +- 0.36 (9504 frames)

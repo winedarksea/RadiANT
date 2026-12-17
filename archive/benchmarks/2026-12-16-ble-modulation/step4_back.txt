@@ -1,0 +1,21 @@
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+300 s: garmin=1163
+600 s: garmin=2320
+run=0 null=0 acked=0 seq=3056 queued=1528/1528 armed=2239/2240 txev=3056 err=0 ok=0/0 fail=0/0 rx=710/712
+step4_back.json: dev 21177 null=False acked=False ack_back=garmin  run=0 null=0 acked=0 seq=3056 queued=1528/1528 armed=2239/2240 txev=3056 err=0 ok=0/0 fail=0/0 rx=710/712
+  schedule Nrf/Ble 1528/1528; MODE register at the arm 2239/2240
+  garmin: 2894 heard of 3048, 0 out of lock, 0 repeats
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      4.2     6.3       -       -       -       -   (n 763)
+    Ble %      3.7     6.0       -       -       -       -   (n 762)
+    strong loss Ble-Nrf -0.39 points [-1.74, +1.19]
+  slave to master: failed Nrf 45/727 = 6.2 %, Ble 25/719 = 3.5 %, difference -2.7 points [-4.9, -0.5]
+    acks the master heard in another slot than attributed: 0 of 1422
+    of those the master heard (its reply's loss): failed Nrf 28/710 = 3.9 %, Ble 17/711 = 2.4 %, difference -1.6 points [-3.4, +0.3]

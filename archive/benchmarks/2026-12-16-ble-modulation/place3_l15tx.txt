@@ -1,0 +1,33 @@
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  . unsolicited 0x4E 0000e3028d00068378e0b952780520cf808791
+run=0 null=0 acked=0 seq=741 queued=370/371 armed=371/371 txev=741 err=0 ok=0/0 fail=0/0 rx=0/0
+place3_l15tx.json: dev 21177 null=False acked=False ack_back=None  run=0 null=0 acked=0 seq=741 queued=370/371 armed=371/371 txev=741 err=0 ok=0/0 fail=0/0 rx=0/0
+  schedule Nrf/Ble 370/371; MODE register at the arm 371/371
+  garmin: 666 heard of 733, 0 out of lock, 0 repeats
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      3.3     0.0    11.5    15.0    13.1    19.7   (n 61)
+    Ble %      0.0     1.7    14.5     6.6    14.5     9.8   (n 62)
+    5 % above floor: Nrf -2.2 dBm [-6.8, 4.5], Ble -5.7; Ble needs -3.58 dB [-12.70, +2.88]; floor 0.0 % (7 blocks)
+    strong loss Ble-Nrf -0.82 points [-3.23, +2.17]
+  nrf52dk: 725 heard of 732, 0 out of lock, 0 repeats
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     1.7     0.0     8.2   (n 61)
+    Ble %      0.0     0.0     0.0     0.0     0.0     1.7   (n 62)
+    5 % above floor: Nrf -18.8 dBm [-22.4, -18.1], Ble -23.6; Ble needs -4.75 dB [-26.22, -0.54]; floor 0.0 % (7 blocks)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf -0.24 us +- 1.21 (720 frames)

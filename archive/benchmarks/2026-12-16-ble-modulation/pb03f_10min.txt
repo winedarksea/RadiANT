@@ -1,0 +1,12 @@
+  . response ch=0 to 0x4C code=0
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=7
+  . unsolicited 0x4E 0104ff006c006f2550e0bf52780520e2808010
+garmin  
+   events (channel, code): {(1, 9): 962, (1, 2): 5}
+   feather NOT HEARD 0
+   pb03f: 1469 heard of 2435, loss 39.67 %, longest gap 0.99 s, last heard 0.0 s before the end, span 599 s, wrong {}, pages {4: 1448, 2: 10, 3: 11}
+nrf52dk  
+   events (channel, code): {(1, 2): 1}
+   feather NOT HEARD 0
+   pb03f: 2436 heard of 2437, loss 0.04 %, longest gap 0.49 s, last heard 0.0 s before the end, span 600 s, wrong {}, pages {4: 2399, 3: 19, 2: 18}, rssi -30.3
