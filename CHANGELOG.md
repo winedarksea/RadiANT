@@ -26,6 +26,11 @@ reads.
   RadiANT would use TIMER4, which that library claims outside devicetree. The
   message gives the overlay that moves RadiANT to TIMER3.
 
+### Fixed
+
+- Nordic's NFC tag library stopped answering phones once RadiANT started, because
+  RadiANT took the crystal oscillator in a way that locked the library out.
+
 ## [1.3.1] - 2026-12-13
 
 ### Changed

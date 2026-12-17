@@ -2885,6 +2885,14 @@ int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
 #if defined(CONFIG_RADIANT_NRF_LOW_POWER)
 	/* Through the HFXO's onoff manager, which every later request uses. */
 	err = lp_hfxo_boot();
+#elif defined(CONFIG_CLOCK_CONTROL_NRF) && \
+	(defined(CONFIG_NFC_T2T_NRFXLIB) || defined(CONFIG_NFC_T4T_NRFXLIB))
+	/*
+	 * Nordic's NFC tag library requests the HFXO through the onoff manager when
+	 * a phone's field arrives. Taking it here with clock_control_on() would make
+	 * that request fail with -EPERM and leave the manager in its error state.
+	 */
+	err = hfxo_onoff_hold();
 #else
 	err = clock_control_on(clk, CLOCK_CONTROL_NRF_SUBSYS_HF);
 #if defined(CONFIG_CLOCK_CONTROL_NRF)
