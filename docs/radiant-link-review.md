@@ -26,7 +26,7 @@ design should not be what makes it necessary.
 |---|---|---|
 | No licence fees, no Bluetooth | Ready. The library builds without BLE | None |
 | A light in an ANT+ compatible network | A Garmin Edge pairs with our light on the bench. One Varia light ignored our connect commands, cause unknown | Find the cause |
-| ANT frames with BLE's modulation | Not built. **The module route depends on it** | [Bench plan](#bench-plan-and-decision-criteria), item 1 |
+| ANT frames with BLE's modulation | Built as an option, default off. Stock receivers decode it, about 3 dB better than today's mode ([bench](evidence/bench/2026-12-16-ble-modulation.md)). Bandwidth not yet measured | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
 | Proof on a certified module | Method written. No test firmware or capture script | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
 | A product to start from | `apps/bike_light` is a bench fixture | [Starter light](#the-light-needs-no-phone) |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
@@ -57,7 +57,8 @@ else waits for a product that needs it.
 | 7 | One comparison with BLE periodic advertising | Shows where the broadcast design is better and where it is not | Medium |
 
 **Waiting for a need:** [channel selection](#channel-selection-later-and-simple),
-[fragments with parity and bursts beside BLE](#larger-messages), and asking a
+[fragments with parity and bursts beside BLE](#larger-messages), a
+[Wi-Fi home bridge](#a-home-bridge-over-wi-fi), and asking a
 module maker to add ANT to its own approval. That would be the cleanest answer,
 but RadiANT is too small today to be worth a module maker's time.
 
@@ -69,6 +70,7 @@ but RadiANT is too small today to be worth a module maker's time.
 | Choosing or moving to a quiet frequency | Needs measurement, an authenticated announcement and recovery. The bench found no better part of the band |
 | Separate reply slots for each remote | The component would listen through empty slots for a case that retries can solve |
 | A 2 Mbit/s format | Costs about 3 dB of sensitivity to save about 2 µA ([earlier finding](evidence/backends/history.md)), and no profile needs the data rate |
+| IEEE 802.15.4 in place of BLE's modulation | It [cannot form an ANT frame](#ieee-802154-cannot-take-bles-place), so no ANT+ device would hear it |
 | True 16- and 24-byte ANT packets | No known device needs them from us. They stay in [TODO](../TODO.md#bursts-and-acknowledged-transfers) |
 
 ## The low-cost route for small makers
@@ -93,8 +95,9 @@ module and an LED driver. It needs neither NFC nor BLE. Add NFC only when there
 is something to set from a phone, such as a custom flash pattern.
 
 `apps/bike_light` is the starting point. It runs on nRF52840 boards today, so
-begin with an nRF52840 module such as the Raytac MDBT50Q. The cheaper nRF52832
-modules would need a port first.
+begin with an nRF52840 module such as the Raytac MDBT50Q. RadiANT also runs on the
+cheaper nRF52832, checked on air on Nordic's nRF52 DK, so a module with that chip
+needs a board file rather than a port.
 
 **It is a bench fixture, not yet a product.** It has a debug shell and switches its
 LEDs fully on or off. A starter light needs a button, dimming, no shell, and
@@ -133,6 +136,13 @@ uses a ±250 kHz setting, and a Garmin stick
 in four short runs. That was one receiver at short range, so weak signals are
 the open question.
 
+**The bench answered it on 2026-12-16** ([record](evidence/bench/2026-12-16-ble-modulation.md)). Sending with
+`Ble_1Mbit`, a Garmin stick needed 3.35 to 3.65 dB *less* power for the same
+loss, and two nRF receivers 2.5 to 2.9 dB less. Received power was the same in
+both modes. Acknowledged data, bursts and arrival time did not change, and a
+heart-rate display stayed steady near and far. The option is
+`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`.
+
 **Recommended settings for this route:**
 
 - stay on RF 2-80, the 2402-2480 MHz band on the module's grant;
@@ -169,14 +179,16 @@ that is not a BLE packet. The ANT frame is well suited to that:
 | Even frequencies | 2457 MHz | Needs 1 MHz steps |
 
 Two chips look promising. This comes from public datasheets, headers and
-examples read on 2026-12-16. **Nothing has been tested on either.**
+examples read on 2026-12-16. **The PB-03F has since sent ANT frames on the bench**
+([record](evidence/bench/2026-12-16-ble-modulation.md#pb-03f)): a Garmin stick tracked it for 10 minutes and lost 0.16 %.
+Its chip reports itself as a PHY6222. The CH572 is untested.
 
 | | PHY6252 (PB-03F module) | CH572 |
 |---|---|---|
-| Needs BLE's modulation | Probably. No deviation setting was found | No. It also [documents narrower settings](https://github.com/openwch/ch570/blob/main/EVT/EXAM/RF/LIB/CH572rf.h), so BLE's shape is a choice |
-| Packet that is not BLE | 4-byte sync, fixed length and no CRC, from [example code](https://github.com/SoCXin/PHY6222/tree/master/src/PHY62XX_SDK_3.1.1/example/PhyPlusPhy/smart_rf/source) | A "2.4G" mode with a 3, 4 or 5-byte address, 2-byte CRC and no whitening |
-| 2457 MHz | Yes, 1 MHz steps | Unclear. The header gives a range in kHz, the examples use small channel numbers |
-| Whitening off | Not confirmed | Yes |
+| Needs BLE's modulation | Yes, sent in its BLE 1 Mbit/s mode. No deviation setting was found | No. It also [documents narrower settings](https://github.com/openwch/ch570/blob/main/EVT/EXAM/RF/LIB/CH572rf.h), so BLE's shape is a choice |
+| Packet that is not BLE | **Tested:** 4-byte sync, fixed length, no header and no CRC, bits reversed, CRC in software. From [example code](https://github.com/SoCXin/PHY6222/tree/master/src/PHY62XX_SDK_3.1.1/example/PhyPlusPhy/smart_rf/source) | A "2.4G" mode with a 3, 4 or 5-byte address, 2-byte CRC and no whitening |
+| 2457 MHz | Yes, tested | Unclear. The header gives a range in kHz, the examples use small channel numbers |
+| Whitening off | Yes, tested: seed register 0 | Yes |
 | Reply at 2190 µs | Not confirmed | Not confirmed |
 | Memory | 64 KB RAM, 256 KB flash | 12 KB RAM, 256 KB flash |
 | Certified module | [FCC ID 2ATPO-PB03](https://fccid.io/2ATPO-PB03), 2402-2480 MHz | None found |
@@ -204,6 +216,34 @@ may be a better reference, once its origins are checked.
 Neither chip needs a change to the ANT frame. Keep it that way. **By default, a
 new RadiANT 1 Mbit/s format also fits a 4-byte sync word and a fixed length**
 (owner, 2026-12-16). A later decision can override this for a recorded reason.
+
+### IEEE 802.15.4 cannot take BLE's place
+
+The Raytac module's grant covers
+[both BLE and IEEE 802.15.4](https://fccid.io/SH6MDBT50Q), with a test report for
+each. 802.15.4 is the radio layer under Thread and Zigbee. **It still cannot carry
+an ANT+ compatible signal:**
+
+- **It cannot spell an ANT frame.** It sends 4 bits as one of 16 fixed patterns,
+  each 16 µs long. An ANT frame needs any of 65,536 patterns in that time.
+- **The signal is a different shape.** It switches at 2 Mbit/s with about ±500 kHz
+  deviation. ANT uses 1 Mbit/s and about ±170 kHz.
+
+A stock ANT+ device would hear noise. Sending an ANT frame from the same chip means
+leaving 802.15.4 mode, so its test report would no longer describe the signal. BLE's
+1 Mbit/s mode is the closest tested match.
+
+**It could carry a RadiANT-only link**, with its own frame format, between two of our
+own devices:
+
+| Mode on the nRF52840 | Sensitivity, Nordic's figures | Airtime for an eight-byte reading, calculated | Heard by ANT+ displays |
+|---|---:|---:|---|
+| BLE 1 Mbit/s modulation | -95 dBm | 144 µs | Yes, [tested](evidence/bench/2026-12-16-ble-modulation.md) |
+| 802.15.4 | -100 dBm | About 740 µs | No |
+| [Long-range coded mode](backends.md#the-long-range-coded-phy), already built | -103 dBm | 1296 µs | No |
+
+Its one advantage is that a maker could have more range on a module tested for
+802.15.4 but not for the coded mode. No product needs that today, so it waits.
 
 ### How strong the argument is
 
@@ -272,6 +312,12 @@ If the plots or the reception test fail, this route closes. The maker would then
 need an approval of its own, probably under
 [15.249](https://www.law.cornell.edu/cfr/text/47/15.249).
 
+**One module may offer a second chance.** The
+[u-blox NINA-B31 grant](https://fccid.io/XPYNINAB31) lists BLE, 802.15.4 and "a
+2.4 GHz proprietary mode as documented", with a separate test report for that mode.
+We could not open the report. If the mode is `Nrf_1Mbit`, today's signal may already
+be covered on that module. Read the report before buying one.
+
 **A hobbyist building for personal use** has an easier rule.
 [47 CFR 15.23](https://www.law.cornell.edu/cfr/text/47/15.23) needs no
 authorization for up to five home-built devices that are not sold or made from
@@ -313,6 +359,83 @@ A maker who signs without the lab needs all of these, and the same test report.
 **In Europe** the maker can declare the radio as well, with no outside approval
 body, if it [applies the harmonised standards in full](https://www.legislation.gov.uk/eudr/2014/53/article/17).
 The product must still meet them, and a US module grant does not show that it does.
+
+### A home bridge over Wi-Fi
+
+**The idea:** a bridge that puts ANT+ readings into a smart home over Wi-Fi, to avoid
+Thread's licence. Today's [bridge](radiant-bridge.md) uses Thread.
+
+**Wi-Fi avoids the fees, with MQTT or with uncertified Matter.** The product still
+needs its [regulatory approvals](#testing-and-declaring-it-yourself), which a
+pre-certified Wi-Fi module helps with. Wi-Fi Alliance and Matter certification are
+industry programmes, not legal conditions of sale (owner, 2026-12-16). Without them,
+leave their logos and "certified" claims off the product.
+
+| Route | Programme fees | What the user sees |
+|---|---|---|
+| MQTT over Wi-Fi | None | Needs an MQTT broker. Suits Home Assistant and similar systems |
+| Matter over Wi-Fi, uncertified | None, if setup does not use Bluetooth | A warning in most systems. Home Assistant refuses it today unless a setting is changed |
+| Matter over Wi-Fi, certified | Matter, [7,500 USD a year plus 3,000 per product](https://csa-iot.org/become-member/), and Wi-Fi Alliance, [6,000 a year, or 2,575 introductory for a small business](https://www.wi-fi.org/node/34835) | No warning, and the Matter logo |
+
+**Three things to check before choosing uncertified Matter:**
+
+- **Which systems accept it.** Home Assistant, the likeliest first user, refuses by
+  default today. Since Matter Server 9.0, beside Home Assistant 2026.7, a device with
+  test credentials fails to join unless the user turns on the server-wide
+  ["Test-Net DCL" option](https://github.com/home-assistant/addons/blob/master/matter_server/MIGRATION_FAQ.md).
+  An [open proposal](https://github.com/OpenHomeFoundation/roadmap/issues/177) would
+  ask the user about each device instead. On 2026-12-16 it had no linked code and no
+  date. The same issue says Apple Home, Google Home, Alexa and SmartThings warn and let
+  the user continue. We have not tested any of them.
+- **Which credentials it carries.** The proposal treats the CSA's shared test
+  credentials as the easy case. A maker's own self-made certificate is harder, and may
+  stay refused. So use the test credentials, as our hobby Matter build
+  [already does](decisions.md#adr-0027). They are public, so they do not prove who made
+  the device.
+- **Setup without Bluetooth.** Matter devices usually join Wi-Fi through BLE, which
+  brings back the [Bluetooth fee](radiant-dual-radio.md#11-cost-radiant-only-is-the-cheaper-build).
+  [Matter 1.4.2](https://csa-iot.org/newsroom/matter-1-4-2-enhancing-security-and-scalability-for-smart-homes/)
+  added setup over Wi-Fi alone, but phones and hubs must support it. Otherwise, let
+  the user enter the Wi-Fi details on a page the bridge serves, then add it over the
+  home network.
+
+**Start with MQTT, because it fits the data better.** Matter
+[has no place for heart rate](radiant-bridge.md), so our bridge design already
+sends it by MQTT. The bridge needs Matter mainly
+[to get onto a Thread network](radiant-bridge.md#so-matter-commissioning-is-mandatory-not-an-optimisation),
+and on Wi-Fi that reason goes away. The cost is reach: MQTT suits Home Assistant and
+similar systems, and its user must run a broker. Apple Home and Google Home need Matter,
+so it is the second step.
+
+**Use two chips.** A Wi-Fi chip talks over a serial port to a separate radio running
+our dongle firmware, which already has a UART build for the nRF54L15.
+
+| Hardware | ANT+ radio | Verdict |
+|---|---|---|
+| ESP32 plus an nRF54L15 board | Our UART build, as it is. An nRF52840 module needs a board configuration first | **Try first.** Espressif also has a [Matter bridge example](https://github.com/espressif/esp-matter/tree/main/examples) |
+| Pico W plus the same radio | The same | Works for MQTT in principle. We found no Matter port |
+| nRF54LM20 plus nRF7002 | Our firmware, beside Matter | [Supported by Nordic](https://nrfconnectdocs.nordicsemi.com/addons/ncs-matter/latest/matter/overview/integration.html) for Matter over Wi-Fi. Memory with RadiANT added is not measured |
+| ESP32 alone | Its own BLE radio | Shown to work, but closed to us. See below |
+| Pico W alone | Its own BLE radio | No. The radio runs closed firmware, and we found no raw mode |
+
+**An ESP32 alone can do it, but not by a route we can use.** Researchers
+[received and sent ANT+ frames](https://s3.eurecom.fr/docs/woot23_cayre.pdf) on the
+ESP32, ESP32-S3 and ESP32-C3. They did it by reverse engineering and patching
+Espressif's closed Bluetooth library. [ADR 0002](decisions.md#adr-0002) rules out
+building on that, and a library update could break it. We found no supported interface
+for such packets. Revisit this if Espressif publishes one.
+
+**This does not depend on the BLE modulation test.** A bridge that only listens sends
+no ANT frames, so an nRF module can keep today's receive mode. The test matters only
+if the bridge also sends commands, to a trainer or lights, or if a
+[cheaper radio chip](#the-same-change-opens-very-cheap-ble-chips) replaces the nRF. A
+cheaper chip would also have to search for unknown sensors, its hardest job, unless
+the user enters their device numbers.
+
+**Not built:** the ESP32 side, which must drive the radio over serial, decode the
+profiles and publish to MQTT. Our [MQTT code](../apps/dongle_thread/src/mqtt_sink.c) is
+written for the Thread build and would need a port. **First test:** an ESP32 board wired
+to a board running the UART dongle, with one heart rate strap showing in Home Assistant.
 
 ## Compatibility in both directions
 
