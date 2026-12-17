@@ -1,10 +1,11 @@
 # Strength Training (`0x66`, provisional): rep counters, velocity sensors and resistance machines (draft)
 
-**Status (2026-12-14): draft with the owner's rulings folded in (section 9).
+**Status (2026-12-17): draft with the owner's rulings folded in (section 9).
 Nothing here is built, and no device type is claimed.** The byte layouts are
 provisional, but every page fits a RadiANT page, so a prototype can start
-from them. An interoperability review is
-folded in: section 9 says what was taken from it and what was not.
+from them. An interoperability review (2026-12-14) and an engineering
+review (2026-12-17) are folded in: section 9 says what was taken from each
+and what was not.
 
 This is the rep counter that the design guideline
 ([radiant-dual-radio.md](radiant-dual-radio.md)) and the actuator plan list
@@ -82,9 +83,10 @@ planned for now.
 | 3 | Linear position transducer | Displacement and velocity, directly | No (told by the app) | GymAware |
 | 4 | Flywheel (isoinertial) sensor | Angular velocity, power, concentric and eccentric, force, ROM | Inertia, not a mass | Exxentric kMeter on kBox/kPulley |
 | 5 | Motorised resistance machine | Force and cable position per side, so everything above | Yes: it produces the load | Vitruvian, Tonal, Speediance, Beyond Power Voltra, OxeFit (with force plates), Kabata (motor-selected dumbbells) |
-| 6 | Instrumented or motor-set gym machine | Stack or lever position, the load | Yes, if motor-set | EGYM Smart Strength, Technogym Biostrength |
+| 6 | Instrumented, motor-set or pneumatic gym machine | Stack or lever position, the load; on a pneumatic machine also velocity, power and force per rep | Yes, if motor-set, sensed or pneumatic | EGYM Smart Strength, Technogym Biostrength, Keiser A400 and A420 (pneumatic) |
+| 7 | Isometric force gauge or dynamometer | Force over a hold: peak and mean force, hold time | No: it measures force, not a load | Tindeq Progressor (climbing), Hawkin TruStrength |
 
-One profile serves all six. A device announces what it measures by feature
+One profile serves all seven. A device announces what it measures by feature
 bits (section 4.4), and a receiver reads the bits before it uses a field.
 
 ### 1.3 Device type, service and kind
@@ -117,6 +119,11 @@ for free, and so does the control part later. What a separate service would
 buy is a phone scanning by service UUID for "a strength sensor". The kind in
 the Feature characteristic and the advertised Appearance give that too, as
 the actuator specification says of its own kinds (section 5).
+
+The SIG itself adopts one service per domain, not a service shared by brakes
+and cable machines. So, for the quality goal of section 1.1, nothing in the strength
+pages, groups, opcodes or records may depend on a bicycle concept. Wrapping
+them in a separate service would then be mechanical, if it is ever wanted.
 
 ### 1.4 Requirement levels
 
@@ -185,11 +192,14 @@ So the profile is built in two layers:
 
 | Term | Definition |
 |---|---|
-| Attempt | One movement cycle: an eccentric phase, a concentric phase, and the pauses between them, in the order the exercise uses (a squat starts eccentric, a deadlift concentric). Every finalized cycle is an attempt, counted or not (section 3.5) |
+| Attempt | One movement cycle: an eccentric phase, a concentric phase, and the pauses between them, in the order the exercise uses (a squat starts eccentric, a deadlift concentric). Or one hold. Every finalized cycle or hold is an attempt, counted or not (section 3.5) |
+| Hold | An isometric attempt: force against a resistance that does not move (an isometric pull, a plank, a grip or finger-board hang, a machine's isometric mode). It has no concentric phase, so no MCV. Its main measures are its time, its peak force and its mean force. Attempt flag *hold* |
 | Rep | A counted attempt |
 | Concentric phase | The part of a rep where the load moves against its resistance (the lift). Starts when velocity in the lifting direction crosses the device's start threshold, and ends at zero velocity |
 | Eccentric phase | The part where the load moves with its resistance (the lowering) |
-| Isometric time | Time at near-zero velocity inside a rep (bottom and top pauses), summed |
+| Isometric time | Time at near-zero velocity inside a rep (bottom and top pauses), summed. For a hold, the hold's own duration |
+| Mean force | Mean force over the concentric phase, or over the whole hold |
+| Mean and peak eccentric power | Force times velocity over the eccentric phase, as magnitudes: the power the user absorbs. The defining measure of flywheel (isoinertial) training, where eccentric overload means eccentric power above concentric |
 | Set | A run of attempts with no gap longer than the rest timeout (a parameter), or as started and ended by a controller or at the device. Its boundaries in time are in section 3.8 |
 | Load | The external resistance: the mass on the bar, the pinned stack, or the force a motor is commanded to produce, expressed as an equivalent mass (force / 9.80665 m/s²). Always the total, with the sides explicit (section 3.7) |
 | Mean concentric velocity (MCV) | Mean velocity over the whole concentric phase, in m/s. **The primary velocity metric** |
@@ -198,7 +208,7 @@ So the profile is built in two layers:
 | Range of motion (ROM) | Displacement from the start to the end of the concentric phase, in the direction of motion |
 | Mean and peak concentric power | Force times velocity over the concentric phase, mean and highest instant. A device that does not measure force computes the force from the load as m (g + a) |
 | Velocity loss (VL) | `(V_ref - V_last) / V_ref`, in percent, with V_ref the **fastest** rep's MCV in the set (the reference most studies use). A device may declare the first rep as its reference instead (declaration 20). Never below 0. The exact rules are in section 3.6 |
-| Attempt flags | Partial (ROM below the device's threshold), assisted (the machine reduced the load during the rep), failed (the concentric phase stalled and did not finish; always also not counted), not counted (a failed attempt, or a calibration or warm-up rep the device does not count, the "pre-reps" of some machines), unilateral side (left or right) |
+| Attempt flags | Partial (ROM below the device's threshold), assisted (the machine reduced the load during the rep), failed (the concentric phase stalled and did not finish; always also not counted), not counted (a failed attempt, or a calibration or warm-up rep the device does not count, the "pre-reps" of some machines), unilateral side (left or right), hold (an isometric attempt) |
 
 Estimated 1RM, the minimum velocity threshold and load-velocity profiles
 are **not** defined here. They are computed by apps from MCV and load
@@ -215,18 +225,19 @@ guideline section 2.1. Saturation as in future-components section 2.3.
 | Velocity, mean or peak | uint16, 1 mm/s | 0-65.5 m/s | Concentric magnitudes |
 | Velocity, live | sint16, 1 mm/s | ±32.7 m/s | Positive in the lifting direction |
 | Displacement, ROM | uint16, 1 mm | 0-65.5 m | |
-| Position, live | uint16, 1 mm | | From the device's zero (cable fully in, bar at the start) |
+| Position, live | sint16, 1 mm | ±32.7 m | From the device's zero (cable fully in, bar at the start). Signed, because a bar zeroed at the top of a squat or a jump goes below its zero |
 | Force | uint16, 1 N | 0-65.5 kN | Force plates reach several kN |
-| Power | uint16, 1 W | | Concentric. Eccentric (absorbed) power is also a magnitude |
+| Power | uint16, 1 W | | Concentric, or eccentric (absorbed) power, both as magnitudes |
 | Phase duration | uint16, 1 ms | 0-65.5 s | |
+| Isometric time | uint16, 10 ms, saturating | 0-655 s | Also a hold's duration |
 | Set duration | uint24, 1 ms | 0-4.6 h | FIT `duration` (scale 1000) |
-| Set start age | uint24, 0.1 s, saturating | 0-19.4 days | How long ago the set started, at the moment of sending (section 3.8) |
-| Rest before a set | uint16, 1 s | | |
+| Set start age | uint24, 0.1 s, saturating | 0-19.4 days | How long ago the set started, at the moment of sending (section 3.8). Saturated means "this or more", which dates nothing |
+| Rest before a set | uint16, 1 s, saturating | 0-18.2 h | Saturated means "this or more", which is no rest length (section 8.2) |
 | Attempt ID, set ID | uint16 | 0-65535 | Section 3.5. Never reused within a session, so no sentinels |
 | Attempts in set, reps counted | uint8 | 0-252 | Exact, never saturated: a set closes at 252 attempts (section 3.5) |
 | Velocity loss | uint8, 1 % | 0-100 | Section 3.6 |
 | Balance | uint8, 1 % | 0-100 | The left side's share of the mean concentric force, 50 = even |
-| Exercise category, subtype | uint16 each | | FIT `exercise_category` and `<category>_exercise_name` values. FIT's own *unknown* (65534) would read as *not available* here, so it is sent as the *unknown* sentinel `0xFFFF`. With no exercise set, page 12 carries *unknown* in both (rule 4 of 2.3 is met by the feature bit and the sentinel) |
+| Exercise category, subtype | uint16 each | | FIT `exercise_category` and `<category>_exercise_name` values. FIT's own *unknown* (65534) would read as *not available* here, so it is sent as the *unknown* sentinel `0xFFFF`. With no exercise set, page 12 carries *unknown* in both (rule 4 of 2.3 is met by the feature bit and the sentinel). `0xF000`-`0xFFFC` in either field is the **manufacturer's** (rule 3 of 2.3, read for a uint16), for a movement FIT has no code for: a rehab protocol, a grip, a jump test. Its meaning is the maker's, named by page 80. A manufacturer subtype may sit under a FIT category |
 
 ### 3.4 Set flags and set end reasons
 
@@ -306,7 +317,7 @@ counted total of a set. A receiver's own tally never overrides it.
 |---|---|
 | The same record again (same session, same ID) | It fills fields that were missing. It never adds a rep or a set |
 | Two copies that disagree | The first is kept and a diagnostic is raised. The device never changes a finalized record |
-| A detail page with only the low byte of an ID (section 4.2) | It belongs to the head page with that low byte received within the last 64 messages (8 s). With no such head page it is discarded |
+| A detail page with only the low byte of an ID (section 4.2) | It belongs to the head page with that low byte received within the last 64 messages (8 s). With no such head page it is discarded. The device sends no detail page before the last copy of its head page (section 4.6), so a lost first copy never orphans a detail that the second copy could have joined, and the receiver needs no buffer |
 | A gap in attempt IDs | The missing attempts are marked *missing*. They are not guessed from totals. A paired controller may ask for them (section 4.6) |
 | A new session id | Every unfinished join is dropped. Records of the old session are kept under the old session id |
 | Joined in the middle of a set | The set is *incomplete* until page 9 arrives, and stays marked so if earlier attempts were never received |
@@ -331,6 +342,8 @@ So that two devices given the same reps report the same set:
   The rule in force is a bit in the set record (section 3.4) and
   declaration 20. With no eligible attempt, or V_ref of zero, velocity loss
   is *not available*.
+- **A hold is never eligible.** It has no MCV, so a set of holds has no
+  velocity loss and no set velocity.
 - **Angular speed stays angular.** A device that cannot determine linear
   travel (a flywheel without a known spool radius) sends the linear
   velocity fields as *not supported* and reports angular velocity as a
@@ -391,8 +404,9 @@ therefore fixes one meaning (owner ruling 2026-12-14):
   from its own time. The error is the transport delay, at most a message
   period or two. A stored set whose age the device no longer knows (it lost
   power and has no clock) carries *unknown*, and a receiver leaves that set
-  undated. **A receiver never dates a set by when it happened to receive
-  it.**
+  undated. A **saturated** age (19.4 days or more, encoding rule 2) is
+  treated the same: it says the set is old, not when it was. **A receiver
+  never dates a set by when it happened to receive it.**
 
 ---
 
@@ -434,7 +448,7 @@ So the channel guarantees the essentials and fits the rest in as it can
 | 12 | Set summary | Exercise and load | C: bit 24 or 25, or told the exercise |
 | 13 | Set summary | Set velocity | C: bit 16 |
 | 14 | Primary state, machine | Reserved for section 7 | |
-| 15 | | Reserved for this kind | |
+| 15 | Attempt detail | Eccentric power and mean force | C: bit 30 or 18 |
 | 32, 33 | Control, results | Configuration commands (section 4.7); motion commands on a machine (section 7) | M |
 | 34 | Events | Set ended, calibration, faults; a machine's guard interventions (section 7.5) | M |
 | 48, 49 | Discovery | Common layout: kind 6, feature bits, session id, revisions, command set | M |
@@ -451,7 +465,7 @@ an `X_AUTH` secured range, as the brake does.
 | Byte | Field |
 |---|---|
 | 0 | 1 |
-| 1 | Bits 0-3 SEQ. Bits 4-7 phase: 0 idle, 1 eccentric, 2 bottom pause, 3 concentric, 4 top pause, 5 resting between sets, 6-13 reserved, 14 manufacturer, 15 unknown |
+| 1 | Bits 0-3 SEQ. Bits 4-7 phase: 0 idle, 1 eccentric, 2 bottom pause, 3 concentric, 4 top pause, 5 resting between sets, 6 holding (a hold in progress), 7-13 reserved, 14 manufacturer, 15 unknown |
 | 2 | Attempt ID of the last finalized attempt, low byte |
 | 3 | Set ID of the current (or last) set, low byte |
 | 4 | Reps counted in the current (or last) set |
@@ -472,19 +486,26 @@ application number.
 | 0 | 2 |
 | 1-2 | Attempt ID |
 | 3-4 | Set ID |
-| 5 | Attempt flags: bit 0 partial, bit 1 assisted, bit 2 failed, bit 3 not counted, bits 4-5 side (0 both, 1 left, 2 right, 3 unknown), bit 6 stored (sent in answer to a history request, not live), bit 7 reserved |
-| 6-7 | MCV, mm/s (*not supported* without feature bit 16) |
+| 5 | Attempt flags: bit 0 partial, bit 1 assisted, bit 2 failed, bit 3 not counted, bits 4-5 side (0 both, 1 left, 2 right, 3 unknown), bit 6 stored (sent in answer to a history request, not live), bit 7 hold (an isometric attempt) |
+| 6-7 | MCV, mm/s (*not supported* without feature bit 16; *not available* for a hold) |
 
-**Pages 3-7, attempt detail.** Each carries the low byte of the attempt ID
-in byte 1 and belongs to the head page with that low byte (section 3.5).
+**Pages 3-7 and 15, attempt detail.** Each carries the low byte of the
+attempt ID in byte 1 and belongs to the head page with that low byte
+(section 3.5).
 
 | Page | Bytes 2-3 | Bytes 4-5 | Bytes 6-7 |
 |---|---|---|---|
 | 3 | Peak velocity, mm/s | ROM, mm | MPV, mm/s (*not supported* without bit 21) |
-| 4 | Concentric duration, ms | Eccentric duration, ms | Byte 6 isometric time, uint8, 10 ms, saturating. Byte 7 reserved |
+| 4 | Concentric duration, ms | Eccentric duration, ms | Isometric time, 10 ms, saturating (0-655 s): a rep's pauses, or a hold's duration |
 | 5 | Mean concentric power, W | Peak concentric power, W | Peak force, N |
 | 6 | Total load, concentric, 1/16 kg | Left side's load, 1/16 kg (*not supported* on a one-sided device, *unknown* if the split is not known) | Total load, eccentric, 1/16 kg (differs from concentric under eccentric overload) |
 | 7 | Time to peak velocity from the start of the concentric phase, ms | Mean eccentric velocity, mm/s | Byte 6 balance, % left. Byte 7 reserved |
+| 15 | Mean eccentric power, W (*not supported* without bit 30) | Peak eccentric power, W (*not supported* without bit 30) | Mean force, N (*not supported* without bit 18) |
+
+A hold sends the same pages as any other attempt, as its feature bits
+decide. Its velocities and powers are *not available*, and its ROM is 0.
+Its time is the isometric time on page 4, and its forces are on pages 5
+and 15.
 
 A device that measures ROM but not velocity (bit 17 without bit 16) sends
 page 3 with the two velocities as *not supported*, and page 2 with MCV as
@@ -508,14 +529,14 @@ Proposed ids, to be added to the shared quantity dictionary:
 
 | Id | Quantity | Type, unit |
 |---|---|---|
-| 18 | Position (bar or cable) | uint16, 1 mm |
+| 18 | Position (bar or cable) | sint16, 1 mm |
 | 19 | Velocity, live | sint16, 1 mm/s |
 | 20 | Force, left | uint16, 1 N |
 | 21 | Force, right | uint16, 1 N |
 | 22 | Force, total | uint16, 1 N |
 | 23 | Flywheel moment of inertia | uint16, 0.00001 kg·m² (0-0.655) |
 | 24 | Flywheel angular velocity | uint16, 0.01 rad/s |
-| 25 | Position, right side (the left uses id 18) | uint16, 1 mm |
+| 25 | Position, right side (the left uses id 18) | sint16, 1 mm |
 
 The units match what a deployed machine already sends: the Vitruvian
 monitor record carries each cable's position in mm, velocity in mm/s and
@@ -538,7 +559,7 @@ Of those, a strength device uses bit 2 (adjustable parameters) and bit 6
 |---|---|
 | 16 | Velocity (MCV on page 2, page 3, page 13) |
 | 17 | Range of motion (page 3) |
-| 18 | Force measured |
+| 18 | Force measured (peak force on page 5, mean force on page 15) |
 | 19 | Power (measured, or computed from a known load; declaration 16 says which) |
 | 20 | Two sides (left load, balance) |
 | 21 | Extra velocity metrics (MPV, time to peak velocity, eccentric velocity) |
@@ -550,7 +571,15 @@ Of those, a strength device uses bit 2 (adjustable parameters) and bit 6
 | 27 | Resistance control: the Motion class of section 7 |
 | 28 | Stored history for a paired controller (section 4.6) |
 | 29 | Phase timing (page 4) |
-| 30-31 | Reserved |
+| 30 | Eccentric power (page 15) |
+| 31 | Reserved |
+
+**Bits are not the way the profile grows.** Bit 31 is the last one, and it
+stays reserved. Resistance control needs only bit 27: what a machine
+supports under it (programmes, limits, ramp rates, guards) is in
+declarations (section 7), as FTMS keeps its supported ranges apart from its
+feature bits. A later strength capability is a declaration too, or a field
+that is *not supported* inside a group that already has a bit.
 
 **Unsupported, absent and lost are three different things.** A clear
 feature bit means the group is never sent. With the bit set, the group
@@ -569,17 +598,24 @@ the vehicle, is sent as *not set*). This profile's own:
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
-| 16 | Measurement method | 2: 0 other, 1 IMU on the bar or implement, 2 IMU on the body, 3 linear position transducer, 4 motor encoder, 5 flywheel encoder, 6 weight-stack sensor, 7 force plate, 8 camera. 3: mount (0 not set, 1 bar, 2 handle, 3 stack, 4 wrist, 5 other body). 4: movement axis (0 not set, 1 vertical, 2 along the cable or guide, 3 magnitude in three dimensions, 4 angular). 5: power basis (0 no power, 1 measured force, 2 a model from the told mass, m (g + a), 3 motor estimate) |
+| 16 | Measurement method | 2: 0 other, 1 IMU on the bar or implement, 2 IMU on the body, 3 linear position transducer, 4 motor encoder, 5 flywheel encoder, 6 weight-stack sensor, 7 force plate, 8 camera, 9 load cell in line with a strap, cable or hold. 3: mount (0 not set, 1 bar, 2 handle, 3 stack, 4 wrist, 5 other body, 6 anchor or strap). 4: movement axis (0 not set, 1 vertical, 2 along the cable or guide, 3 magnitude in three dimensions, 4 angular). 5: power basis (0 no power, 1 measured force, 2 a model from the told external load alone, m (g + a), 3 motor estimate, 4 a model from the system mass: the user's body mass plus the external load). Values 2 and 4 can differ several times over (a jump squat with a 20 kg bar and an 80 kg user: five times), so a receiver never compares them |
 | 17 | Velocity sampling | 2-3 sample rate, Hz. 4-5 stated velocity accuracy, mm/s (*unknown* if the maker states none) |
 | 18 | Limits | 2-3 the highest load the device can produce or measure, 1/16 kg. 4-5 the highest force, N |
 | 19 | Display unit | 2: 0 other, 1 kg, 2 lb (FIT `weight_display_unit`) |
 | 20 | Velocity-loss reference | 2: 0 fastest rep, 1 first rep |
 | 21 | Detection thresholds | 2-3 concentric start threshold, mm/s. 4-5 pause criterion: the time below the threshold that ends a phase, ms. 6 partial-ROM threshold, % of the set's reference ROM. Where one of these is also a parameter, this shows its present value |
-| 22 | Load basis | 2: 0 not known, 1 entered by the user or an app, 2 selected stack or plates, 3 equivalent mass of a commanded force, 4 measured resistance. 3: where it is taken (0 not set, 1 at the implement, 2 at the stack, 3 at the motor or cable) |
+| 22 | Load basis | 2: 0 not known, 1 entered by the user or an app, 2 selected stack or plates, 3 equivalent mass of a commanded force, 4 measured resistance. 3: where it is taken (0 not set, 1 at the implement, 2 at the stack, 3 at the motor or cable). 4: resistance source (0 not set, 1 gravity: free weight, plates or a stack, 2 motor, 3 flywheel inertia, 4 pneumatic, 5 elastic or spring, 6 hydraulic, 7 magnetic or eddy-current brake, 8 body weight alone, `0xF0`-`0xFC` manufacturer) |
 | 23 | Schedule and storage | 2 the fastest attempt rate at which the guarantees of section 4.6 hold, attempts per minute (at least 120). 3 reserved. 4-5 stored sets kept. 6-7 stored attempts kept (0 in both without feature bit 28) |
 
 Declarations 16 and 21 are what tells a coaching app whether two devices'
 numbers are comparable. The power bit alone does not.
+
+**Load that is not a weight.** On a pneumatic, elastic, hydraulic or
+magnetic machine the load field is the equivalent mass of the force the
+device states (load basis 3 or 4), and declaration 22 byte 4 says that its
+source is not gravity. A receiver does not treat it as a barbell's load:
+an elastic load changes with position and a hydraulic one with speed. A
+machine whose resistance has no one value sends *unknown*.
 
 ### 4.6 Schedule and history
 
@@ -598,8 +634,10 @@ the literature, section 10.4):
 
 Everything else uses the messages that are left, in this order: a second
 copy of the head page; set pages 12 and 13 and second copies of 9-11; the
-detail pages 3-7 of the newest attempt, then of the one before; live
-measurement records.
+detail pages 3-7 and 15 of the newest attempt, then of the one before; live
+measurement records. **No detail page goes before the last copy of its
+head page**, so a receiver that hears either copy can join every detail
+that follows (section 3.5).
 
 What is dropped first, when there is no room: live records, which are
 never queued; then the detail pages of any attempt once two newer attempts
@@ -608,7 +646,7 @@ favour of a detail page.
 
 What that means in practice, with every optional metric enabled:
 
-| Time per attempt | Messages | Page 1 | Head, two copies | Left for five detail pages |
+| Time per attempt | Messages | Page 1 | Head, two copies | Left for six detail pages |
 |---|---:|---:|---:|---:|
 | 0.5 s | 4 | 2 | 1 (one copy) | 1 |
 | 1 s | 8 | 3 | 2 | 3 |
@@ -616,7 +654,7 @@ What that means in practice, with every optional metric enabled:
 
 These are counts of messages, not measurements. At one rep a second a
 receiver gets every rep's identity, flags and MCV, and about three of the
-five detail pages. At two seconds it gets everything. **A receiver that missed a broadcast has missed it**, as with
+six detail pages. At two seconds it gets everything. **A receiver that missed a broadcast has missed it**, as with
 any ANT+ sensor: the profile does not re-broadcast on request to the
 public (owner ruling 2026-12-14).
 
@@ -638,6 +676,13 @@ came next).
   names records by ID: one attempt, one set with its attempts, or
   everything from an ID onwards. Its page 70 layout is the common model's
   history request, fixed at Phase 1.
+- **RadiANT history is of the current session.** Its pages carry no session
+  id, so IDs can only mean this session. Records of earlier sessions (a
+  sensor that rebooted, or logged in a bag with no phone) download over BLE
+  only, through RACP (section 6.2), which fits the dual-radio split: BLE
+  for connections, RadiANT for data out (owner ruling 2026-12-17). A page
+  naming an earlier session is additive, if a RadiANT-only logger ever
+  needs it.
 - A stored record that the device has since overwritten is answered *no
   records*. It is never filled in from totals.
 - The storage limit is declared in sets and in attempts (declaration 23).
@@ -699,29 +744,37 @@ ended by an app's velocity-loss rule records it.
 One table for implementers. M, C and O as in section 1.4. Blank means not
 applicable.
 
-| Item | Rep counter (1) | Velocity sensor (2, 3) | Flywheel (4) | Machine (5) | Gym machine (6) |
-|---|---|---|---|---|---|
-| Pages 1, 2, 9, 10, 11 | M | M | M | M | M |
-| Sets with no controller (bit 23, or a means at the device) | M | M | M | M | M |
-| Velocity: MCV on page 2, pages 3 and 13 (bit 16) | | M | M, if linear travel is known (section 3.6) | M | O |
-| ROM on page 3 (bit 17) | O | M | M | M | O |
-| Phase timing, page 4 (bit 29) | O | O | O | O | O |
-| Power or force, page 5 (bits 18, 19) | | C: power when it knows the load | M (power) | M | O |
-| Load, pages 6 and 12 (bit 24) | O | C: when it accepts Record External Load | | M | M, if motor-set or sensed |
-| Two sides, left load and balance (bit 20) | | O | O | M, if two cables | O |
-| Measurement records, page 8 | | O | M (ids 23, 24) | O | O |
-| Exercise on page 12 | C: when told or recognised | C | C | C | C |
-| Discovery 48, 49; declarations 16, 22, 23 | M | M | M | M | M |
-| Declarations 17, 21 | | M | M | M | O |
-| Declaration 18 (limits) | | | | M | M |
-| Mandatory core of the actuator model | M | M | M | M | M |
-| Each configuration command (section 4.7) | O | O (Record External Load recommended) | O | O | O |
-| Parameters, pages 50, 51 (bit 2) | O | O | O | O | O |
-| Stored history (bit 28) | O | O | O | O | O |
-| Resistance control (section 7) | | | | v2 | v2 |
+| Item | Rep counter (1) | Velocity sensor (2, 3) | Flywheel (4) | Machine (5) | Gym machine (6) | Force gauge (7) |
+|---|---|---|---|---|---|---|
+| Pages 1, 2, 9, 10, 11 | M | M | M | M | M | M |
+| Sets with no controller (bit 23, or a means at the device) | M | M | M | M | M | M |
+| Velocity: MCV on page 2, pages 3 and 13 (bit 16) | | M | M, if linear travel is known (section 3.6) | M | O | |
+| ROM on page 3 (bit 17) | O | M | M | M | O | |
+| Phase timing, page 4 (bit 29) | O | O | O | O | O | M (the hold time) |
+| Power or force, page 5 (bits 18, 19) | | C: power when it knows the load | M (power) | M | O | M (force) |
+| Eccentric power, page 15 (bit 30) | | O | M | O | O | |
+| Holds (attempt flag bit 7) | O | O | | O | O | M |
+| Load, pages 6 and 12 (bit 24) | O | C: when it accepts Record External Load | | M | M, if motor-set, sensed or pneumatic | |
+| Two sides, left load and balance (bit 20) | | O | O | M, if two cables | O | |
+| Measurement records, page 8 | | O | M (ids 23, 24) | O | O | O (id 22) |
+| Exercise on page 12 | C: when told or recognised | C | C | C | C | C |
+| Discovery 48, 49; declarations 16, 22, 23 | M | M | M | M | M | M |
+| Declarations 17, 21 | | M | M | M | O | |
+| Declaration 18 (limits) | | | | M | M | O |
+| Mandatory core of the actuator model | M | M | M | M | M | M |
+| Each configuration command (section 4.7) | O | O (Record External Load recommended) | O | O | O | O |
+| Parameters, pages 50, 51 (bit 2) | O | O | O | O | O | O |
+| Stored history (bit 28) | O | O | O | O | O | O |
+| Resistance control (section 7) | | | | v2 | v2 | |
 
 A flywheel has no load in kilograms. It leaves feature bit 24 clear and
 declares its inertia as record 23.
+
+A force gauge has no load either: what it measures is the force. Each hold
+is an attempt with the *hold* flag. Its time is on page 4, its peak force
+on page 5 and its mean force on page 15 (feature bit 18). A grip or a
+finger-board hang that FIT has no code for is a manufacturer exercise
+(section 3.3).
 
 A velocity sensor that is told no load still reports velocity. Its power
 fields are *not available* until it is told one.
@@ -739,13 +792,15 @@ Event. The kind adds:
 
 | Characteristic | Properties | Content |
 |---|---|---|
-| Strength Data | Read, Notify | Page 1's fields. Notified on a change of phase or set state, and **once at subscription**, so a phone that connects in the middle of a set has the state at once |
+| Strength Data | Read, Notify | Page 1's fields. Notified on a change of phase or set state. **A client reads it once after enabling notifications**, so a phone that connects in the middle of a set has the state at once. The device may also notify once at subscription, but no client relies on that, as in the SIG's own services |
 | Strength Attempt Data | Notify | One record per attempt |
 | Strength Set Data | Notify | One record per set |
-| Strength Live Data | Notify, optional | Flags, then position, velocity and force per side, at the device's declared rate. Several samples per notification, with a sample count and interval, so a whole force curve can reach a phone (section 4.3) |
+| Strength Live Data | Notify, optional | Flags; a sample sequence number (uint16, the index of the notification's first sample, a wrapping counter as rule 1 of 2.3); the low bytes of the current set ID and of the last finalized attempt ID, as on page 1; then position, velocity and force per side, at the device's declared rate. Several samples per notification, with a sample count and interval, so a whole force curve can reach a phone (section 4.3). A device drops samples from its own queue under congestion, and the sequence number shows the gap. The samples before the attempt byte changes belong to the attempt that was then in progress |
 
 Attribute security as the guideline's section 3: everything is readable
-and notifiable without encryption except the Control Point and RACP.
+and notifiable without encryption except the Control Point and RACP. Both
+of those are written and **indicated**, as the guideline's Control Point and
+the SIG's RACP are, never notified.
 
 ### 6.2 Record layouts
 
@@ -764,7 +819,7 @@ Header, 6 bytes for an attempt and 4 for a set:
 
 | Bytes | Field |
 |---|---|
-| 0-1 | Flags, uint16. Bit 0 **More Data**: 1 if further notifications of this record follow, 0 on the last (the guideline's rule, section 3, as in FTMS). Bit 1 stored. Bits 2-3 the notification's index within the record, from 0. Bits 4-10 group present, in the order of the tables below. Bit 11 extension block present. Bits 12-15 reserved |
+| 0-1 | Flags, uint16. Bit 0 **More Data**: 1 if further notifications of this record follow, 0 on the last (the guideline's rule, section 3, as in FTMS). Bit 1 stored. Bits 2-5 the notification's index within the record, from 0 (up to 16 notifications). Bits 6-13 group present, in the order of the tables below. Bit 14 extension block present. Bit 15 reserved |
 | 2-3 | Attempt ID (attempt record) or set ID (set record) |
 | 4-5 | Set ID (attempt record only) |
 
@@ -772,33 +827,38 @@ Groups of an attempt record, in order:
 
 | Flag bit | Group | Bytes | Fields |
 |---|---|---:|---|
-| 4 | Head (always, in notification 0) | 3 | Attempt flags, MCV |
-| 5 | Motion | 6 | Peak velocity, ROM, MPV |
-| 6 | Timing | 5 | Concentric duration, eccentric duration, isometric time |
-| 7 | Power | 6 | Mean power, peak power, peak force |
-| 8 | Load | 6 | Total load concentric, left load, total load eccentric |
-| 9 | Extra | 5 | Time to peak velocity, mean eccentric velocity, balance |
-| 10 | Session | 4 | Session id, only in a stored record from an earlier session |
+| 6 | Head (always, in notification 0) | 3 | Attempt flags, MCV |
+| 7 | Motion | 6 | Peak velocity, ROM, MPV |
+| 8 | Timing | 6 | Concentric duration, eccentric duration, isometric time |
+| 9 | Power | 6 | Mean power, peak power, peak force |
+| 10 | Eccentric | 6 | Mean eccentric power, peak eccentric power, mean force (page 15) |
+| 11 | Load | 6 | Total load concentric, left load, total load eccentric |
+| 12 | Extra | 5 | Time to peak velocity, mean eccentric velocity, balance |
+| 13 | Session | 4 | Session id, only in a stored record from an earlier session |
 
 Groups of a set record, in order:
 
 | Flag bit | Group | Bytes | Fields |
 |---|---|---:|---|
-| 4 | Close (always, in notification 0) | 5 | First attempt ID, attempts, reps counted, end reason |
-| 5 | Time | 6 | Start age, duration |
-| 6 | Result | 5 | Rest before, set flags, velocity loss, set index |
-| 7 | Exercise and load | 6 | Category, subtype, load |
-| 8 | Velocity | 6 | Fastest MCV, mean MCV, the fastest attempt's ID in full (uint16) |
-| 9 | Reserved | | |
-| 10 | Session | 4 | As above |
+| 6 | Close (always, in notification 0) | 5 | First attempt ID, attempts, reps counted, end reason |
+| 7 | Time | 6 | Start age, duration |
+| 8 | Result | 5 | Rest before, set flags, velocity loss, set index |
+| 9 | Exercise and load | 6 | Category, subtype, load |
+| 10 | Velocity | 6 | Fastest MCV, mean MCV, the fastest attempt's ID in full (uint16) |
+| 11, 12 | Reserved | | |
+| 13 | Session | 4 | As above |
 
-An **extension block** follows the groups when bit 11 is set: one length
+An **extension block** follows the groups when bit 14 is set: one length
 byte, then that many bytes. A decoder that does not know it skips it by
-its length.
+its length. It obeys the rule for groups: it is never split, so it is **at
+most 13 bytes**, which fits one notification beside an attempt's header at
+MTU 23. More than that is a new group, under a reserved bit.
 
-A full attempt is 31 bytes of groups: three notifications at MTU 23
-(6 + 14 at most each), one at an MTU of 40 or more. A device packs as many
-whole groups as fit, in order.
+A full attempt is 38 bytes of groups: four notifications at MTU 23
+(6 + 14 at most each), one at an MTU of 47 or more. A full set is 28
+bytes: two notifications at MTU 23. A device packs as many whole groups as
+fit, in order. The 4-bit index leaves room for twelve more notifications,
+so growth does not hit the header.
 
 **Reassembly.** A record is complete when the notification with More Data
 0 has arrived and no index was skipped. Groups of a skipped notification
@@ -815,7 +875,8 @@ first, last. Delete is not supported. The filter type is 1 for attempt ID
 and 2 for set ID, of the current session. Records come oldest first,
 through Attempt Data and Set Data with the *stored* bit, a set after its
 attempts. *All* also returns records of earlier sessions, each with its
-Session group. A request for records that have been overwritten is
+Session group. That is BLE's alone: RadiANT history is of the current
+session (section 4.6, owner ruling 2026-12-17). A request for records that have been overwritten is
 answered *No records found*. If storage moves on during a transfer, the
 transfer ends with *Procedure not completed*.
 
@@ -826,7 +887,7 @@ the same. The parity test of the guideline (section 2) applies: the page
 vectors and the GATT vectors of one attempt, and of one set, decode to the
 same record. Vectors are published at MTU 23 and at an MTU that takes a
 whole record. Strength Live Data has no RadiANT form and is outside the
-test.
+test, and so are records of earlier sessions, which only RACP returns.
 
 ---
 
@@ -862,22 +923,46 @@ of Strength Data, and on RadiANT in state page 14. Its load commands use
 their own opcodes (`0x30`-`0x3F`, section 4.7), never the logging command
 Record External Load.
 
-**Load programme.** The machine holds one programme: a mode and its
-parameters, per side where the machine has two.
+**Load programme.** The machine holds one programme, per side where the
+machine has two. It is a **resistance envelope** of a few parameters, not
+a choice among exclusive modes, so that settings can combine: chains with
+eccentric overload, a damper on a curve. Voltra lists Eccentric, Chains and
+Inverse Chains as *modifiers* of its weight-training mode, not as modes of
+their own (section 10.6). Whether two can be on at once is unconfirmed for
+Voltra and for Tonal. The envelope says either case, and it is fewer
+parameters than the modes it replaces.
+
+| Envelope parameter | Meaning | A weight stack |
+|---|---|---|
+| Concentric load, at the start and at the end of the ROM | Linear in position between the two. Further curve points are a manufacturer extension until two makers agree | Both the stack's load |
+| Eccentric load, at the start and at the end of the ROM | The same, on the way down | As the concentric |
+| Damping, N per m/s | Force added in proportion to speed | 0 |
+| Speed cap, mm/s | The machine lets the cable move no faster, and resists with whatever force the user applies up to the ceiling. 0 holds the cable still | None |
+| Force ceiling, N | Never exceeded, whatever the other parameters ask | The machine's limit |
+
+The familiar modes are settings of it:
+
+| Mode | Envelope |
+|---|---|
+| Constant | One load everywhere |
+| Eccentric-weighted | Eccentric loads above the concentric |
+| Chains, reverse chains, band | The end load above the start (chains: heavier at the top), or below it (reverse chains: lighter at the top) |
+| Velocity-dependent (damper) | Damping, loads 0 |
+| Speed-limited (isokinetic) | A speed cap and a ceiling, loads 0 |
+| Isometric | A speed cap of 0 at a position, and a ceiling |
+
+Three programmes are not an envelope, and stay modes beside it:
 
 | Mode | Parameters | Behaviour |
 |---|---|---|
-| Constant | Load | A weight stack |
-| Eccentric-weighted | Concentric load, eccentric load (or a ratio) | Heavier on the way down |
-| Position curve | Load at the start and at the end of the ROM (chains: heavier at the top; reverse chains: lighter at the top; band) | Linear in position. Further curve points are a manufacturer extension until two makers agree |
-| Velocity-dependent (damper) | Coefficient, N per m/s | Force rises with speed |
-| Speed-limited (isokinetic) | Speed limit, mm/s; force limit | The machine caps the speed and resists with whatever force the user applies, up to the limit |
 | Effort-matched | Eccentric load as a percentage of the force the user produced in the concentric phase; a ceiling | The load follows the user's own effort, rep by rep |
-| Isometric | Position, force limit | Holds the cable still |
-| Per-rep progression | A load step per rep, up or down, and a floor and ceiling | Applied by the machine at each rep boundary, as programmed. A fixed programme, not a decision |
+| Per-rep progression | An envelope, a load step per rep, up or down, and a floor and ceiling | Applied by the machine at each rep boundary, as programmed. A fixed programme, not a decision |
 | Manufacturer | | `0xF0`-`0xFC` |
 
-**Modes are defined by behaviour, never by a vendor's name.** The names
+What a machine supports (which parameters, their ranges, the modes) is
+declared, not given feature bits (section 4.4).
+
+**Settings are defined by behaviour, never by a vendor's name.** The names
 disagree: Speediance's *Chain* mode is heavier at the bottom and lighter at
 lockout: the opposite of Tonal's Chains, and what other machines call
 inverse or reverse chains. A
@@ -886,11 +971,11 @@ range, and a display shows the shape. How the machines researched map
 (section 10.3; a vendor name with no clear published behaviour is a
 manufacturer mode):
 
-| Profile mode | Vendor names |
+| Envelope setting or mode | Vendor names |
 |---|---|
 | Constant | Speediance Standard; Voltra Weight Training; Vitruvian Old School; EGYM Classic |
 | Eccentric-weighted | Tonal Eccentric; Speediance Eccentric (120-150 %); Voltra eccentric; Vitruvian Eccentric Only; EGYM Eccentric; Technogym eccentric overload |
-| Position curve | Tonal Chains; Speediance Chain (reverse chains by this profile's definition); Voltra Resistance Band and Custom Curves; Technogym elastic |
+| Chains, reverse chains, band | Tonal Chains; Speediance Chain (reverse chains by this profile's definition); Voltra Resistance Band and Custom Curves; Technogym elastic |
 | Velocity-dependent | Voltra Damper; Technogym viscous |
 | Speed-limited | Speediance Constant or Fixed Speed; Voltra Isokinetic (0.1-1.0 m/s); EGYM Isokinetic |
 | Effort-matched | Vitruvian Echo (eccentric 0-150 %) |
@@ -902,15 +987,26 @@ manufacturer mode):
 
 | Class | Commands |
 |---|---|
-| Motion | `ENGAGE`, `DISENGAGE`, `SET_RESISTANCE` (concentric, eccentric, per side), `ADJUST_RESISTANCE` (a step up or down, with the request sequence of a relative command, for a dial) |
+| Motion | `ENGAGE`, `DISENGAGE`, `SET_RESISTANCE` (concentric, eccentric, per side), `ADJUST_RESISTANCE` (a number of steps up or down, with the request sequence of a relative command, for a dial) |
 | Mode | `SET_PROGRAMME`, `SET_MODE` (training, setup, service, storage), `APPLY_PRESET`. The inhibit is not a mode: it is the separate lock of section 7.4, so it means the same in every mode |
 | Configuration | Guard parameters, limits, communication-loss behaviour |
 | Service, Controllers, Query | As the actuator specification |
 
-**Load state** replaces the riding state: *engaged*, *disengaged* or
-*unknown*, and **unknown counts as engaged**. Every rule that refuses
-something "while riding" refuses it while engaged. So a programme or a
-limit is never changed under a loaded cable.
+**A dial counts steps, not kilograms.** `ADJUST_RESISTANCE` carries a
+number of steps. The step is the machine's own increment in the user's
+display unit (declaration 19), and the machine applies it to its current
+target and rounds to that unit. A dial that sent kilograms would drift: a
+1 lb step rounded to 1/16 kg (7/16 kg, 0.96 lb) loses about 0.35 lb in
+ten clicks. A controller that knows the exact value it wants sends
+`SET_RESISTANCE`.
+
+**Load state** replaces the riding state: *engaged*, *ramping* (the load
+coming on or going off at the declared rate, or a low pre-tension that
+keeps the cable taut before a set), *disengaged* or *unknown*. **Ramping
+and unknown count as engaged.** Every rule that refuses something "while
+riding" refuses it while engaged. So a programme or a limit is never
+changed under a loaded cable, and a display can still show that the load
+is only on its way.
 
 ### 7.4 Guards the machine always enforces
 
@@ -1041,7 +1137,10 @@ Rules for an exporter:
 - A set with an *unknown* start age is written without a time, or not at
   all if the destination requires one (Health Connect does). It is never
   given the time it was received.
-- An *unknown* rest is left out. No rest record is invented.
+- A *saturated* start age is treated as *unknown*.
+- An *unknown* or *saturated* rest is left out. No rest record is invented.
+- A manufacturer exercise code (section 3.3) is written as FIT's own
+  *unknown* (65534). The maker's name for it may go in a developer field.
 - FIT writes a rest as its own `set` message after the active one (section
   10.4). The exporter makes it from this profile's rest-before of the
   **next** set.
@@ -1110,7 +1209,7 @@ How each review point was handled:
 | 1. A stable component identity across radios | **Adopted in part.** The existing session id serves: a bridge joins the two radios only when paired to both and the session ids match. No new field |
 | 1. History replies with their own full-ID context; replay scoped to a workout and cleared on handoff | **Not adopted** (ruling 8). History is for a paired controller, so there is no public replay to scope. Kept: the *stored* bit, original IDs, a storage limit in attempts as well as sets, and the 252-attempt cap that keeps counts exact |
 | 2. A budget for continuous use | **Adopted** (sections 4.1, 4.6): guarantees, an order for the rest, what is dropped first, a declared fastest rate |
-| 3. A BLE binding that works at MTU 23 | **Adopted** (section 6.2): byte layouts, whole groups, an index and More Data in every notification, an extension length, a snapshot at subscription, vectors at two MTUs |
+| 3. A BLE binding that works at MTU 23 | **Adopted** (section 6.2): byte layouts, whole groups, an index and More Data in every notification, an extension length, a snapshot at subscription (since 2026-12-17, a read after subscribing, section 6.1), vectors at two MTUs |
 | 4. Load semantics | **Adopted** (section 3.7, ruling 10) |
 | 4. Velocity rules | **Adopted** as proposed (section 3.6) |
 | 4. Measurement method | **Adopted** (declarations 16, 21, 22) |
@@ -1135,6 +1234,42 @@ direction of fitness support:
 | 12 | FTMS in a strength machine's cardio mode | **Recommended**, beside the strength service (section 8.1) |
 | 13 | A proposal to the Bluetooth SIG | **Build to SIG approval quality, with no approval process for now** (section 1.1) |
 | 14 | Narrow the first build because adoption is uncertain | **No. The scope stays**: the first-version sets of section 5, with motor control later (ruling 5) |
+
+**After the engineering review** (2026-12-17). The review found layout
+bugs, missing measures and v2 hazards, and asked whether the profile
+should grow past strength machines. Four points needed the owner:
+
+| # | Question | Ruling |
+|---|---|---|
+| 15 | Grow past strength machines | **No new domain and no rename**: continuous cardio stays FTMS (ruling 12). Equipment with the same set-and-attempt model is brought in where the research confirms it is a good long-term fit: **holds** (isometric attempts), a **resistance source** in declaration 22, a **manufacturer range** of exercise codes (sections 3.2, 3.3, 4.5), and with them device class 7, the **isometric force gauge**, and pneumatic machines in class 6 (section 1.2). What the research did not support stays out (section 10.6) |
+| 16 | Eccentric power and mean force | **Attempt detail page 15** and feature bit 30 (sections 4.2, 4.4) |
+| 17 | History of earlier sessions | **Over BLE only, documented.** RadiANT history is of the current session (section 4.6) |
+| 18 | The v2 load programme | **A composable envelope**, with three programmes left as modes (section 7.2) |
+
+How each review point was handled:
+
+| Review point | Handling |
+|---|---|
+| A1. Isometric time saturates at 2.52 s | **Adopted**: uint16 in 10 ms on page 4 (0-655 s, long enough for a hold), and a 6-byte Timing group. The unit is kept, so only the width changed |
+| A2. Set start age and rest should go *unknown* on overflow, not saturate | **Adopted in substance.** The common rule stays (a saturated value means "this or more", encoding rule 2), and a saturated age or rest dates nothing and makes no rest record (sections 3.3, 3.8, 8.2) |
+| A3. A 2-bit notification index; extension blocks larger than a notification | **Adopted**: a 4-bit index, and an extension block of at most 13 bytes (section 6.2). The wider Timing group and the new Eccentric group already need four notifications at MTU 23 |
+| A4. Detail pages orphaned when the first head copy is lost | **Adopted by a device rule, not a receiver buffer**: no detail page goes before the last copy of its head page (sections 3.5, 4.6). That removes the case. A receiver buffer would only add state |
+| A5. Live position unsigned | **Adopted**: sint16 (section 3.3, records 18 and 25) |
+| A6. History parity across sessions | Ruling 17 |
+| B1. Eccentric power, mean force | Ruling 16 |
+| B2. Attempt offset from the set start | **Not adopted.** It needs a page of its own. A cluster or rest-pause set can be sent as separate sets, as FIT and logging apps keep them, and live alignment between two sensors is by time of receipt. Additive later as a new page if a device needs it |
+| B3. Power from system mass or external load | **Adopted**: declaration 16 power basis 2 is the external load alone, and 4 the system mass (section 4.5) |
+| B4. Live Data sequence number and attempt link | **Adopted** (section 6.1) |
+| C1. Feature bits nearly spent | **Adopted as a rule, not a flag.** Bit 30 goes to eccentric power and bit 31 stays reserved. Control capabilities and later ones are declarations (section 4.4). A "more bits elsewhere" flag would add a mechanism the declarations already provide |
+| C2. Exercise codes outside FIT | **Adopted** (ruling 15) |
+| C3. Control Point and RACP indicated; snapshot by read; a service per domain | **Adopted** (sections 6.1, 1.3) |
+| D1. Composable resistance | Ruling 18 |
+| D2. A pre-tension or ramping load state | **Adopted**: *ramping*, counted as engaged (section 7.3) |
+| D3. Rounding drift of a pound dial | **Adopted**: `ADJUST_RESISTANCE` counts steps of the display unit (section 7.3) |
+| Scope: isometric gauges, pneumatic machines, elastic machines | **Adopted** (ruling 15): class 7, class 6 widened, resistance sources. The research found the Tindeq Progressor's force samples and Keiser's per-rep power, velocity and ROM, all of which the existing fields carry |
+| Scope: angular measures (torque, joint angle) for rehab dynamometers | **Not adopted.** The dynamometers researched have analog outputs only, and no Bluetooth device was found that reports torque or angle per rep (section 10.6). New record ids are additive when one appears |
+| Scope: impulse and rate of force development | **Not adopted.** Force-plate makers report them in several windows (0-50, 0-100, 0-200 ms and more) on net or gross force, with no one definition, and they are test metrics of a force plate's own software. Peak and mean force cover a hold. Additive later as a page of their own |
+| Keiser's eccentric ROM | **Not adopted.** ROM here is the concentric displacement. One maker reports both |
 
 Still open, for the bench: whether 8 Hz holds its guarantees on air, and
 how much detail is received live at one rep a second.
@@ -1364,3 +1499,61 @@ SIG's own document before relying on a detail.**
   (https://www.bluetooth.com/specifications/specifications-in-development/).
   That page shows only part of more than 50 projects, so a strength or FTMS
   work item remains **unconfirmed** either way.
+
+### 10.6 Adjacent equipment, for the engineering review (Sonnet web research, 2026-12-17)
+
+Marks as above. The research could not open PDFs or PubMed, so no paper
+was read.
+
+- **Keiser pneumatic machines**, confirmed: the A400 and A420 report per
+  rep mean and peak power, mean and peak velocity, concentric and eccentric
+  ROM and left and right data, with a drop-off threshold (80 % of peak
+  power as the example), and per exercise the resistance
+  (https://www.keiser.com/lp/a420-performance-testing,
+  https://www.keiser.com/lp/a420-mpp). The A400 captures "force, velocity,
+  power, and range of motion" over 40-662 lb (18-300 kg) in 1 lb or 1 kg
+  steps, and exports CSV through the Keiser Manager app
+  (https://www.keiser.com/fitness-equipment/strength-training/a400-squat).
+  No units or Bluetooth protocol are published for the strength machines.
+  Keiser's published BLE protocol covers only its M Series bikes
+  (https://dev.keiser.com/mseries/direct).
+- **Tindeq Progressor**, confirmed: a BLE service with a Control Point and
+  a Data Point, TLV encoded, little-endian (https://tindeq.com/progressor_api/).
+  Tindeq's sample client gives the commands (tare, start and stop weight,
+  peak rate of force development, battery) and the weight sample: float32
+  kg and a uint32 timestamp in µs
+  (https://github.com/blims/Tindeq-Progressor-API). No per-hold summary is
+  documented. The sample rate (80 Hz) is third-party.
+- **Hawkin Dynamics**, confirmed: IMTP metrics are peak force, net peak
+  force, and RFD and impulse over 0-50, 0-100 and 0-200 ms
+  (https://www.hawkindynamics.com/hawkin-metric-database). The TruStrength
+  dynamometer adds mean force, total and net impulse, time to peak force
+  and net force at 50 to 250 ms
+  (https://www.hawkindynamics.com/hawkin-metric-database-trustrength).
+- **VALD ForceDecks**, confirmed: default isometric metrics are peak force,
+  peak force per body mass, RFD at 100 ms, force at 100 ms and time to 80 %
+  of net peak force
+  (https://valdhealth.com/news/smarter-defaults-for-aligned-decision-making-in-forcedecks).
+  Peak force is "often a practitioner's typical 'first-tier' metric", and an
+  IMTP trial lasts 3-5 s
+  (https://valdperformance.com/news/imtp-vs-iso-squat).
+- **Isokinetic dynamometers**, confirmed: Biodex and HUMAC NORM give
+  torque, velocity and position as analog voltages for external recorders,
+  torque in ft-lb (https://www.noraxon.com/article/biodex-integration-guide/,
+  https://www.noraxon.com/article/humac-norm-guide/). No digital or wireless
+  output is described. Their per-rep reports (peak torque, angle of peak
+  torque, work) are **unconfirmed**. No Bluetooth device reporting torque or
+  joint angle per rep was found.
+- **EGYM** has a partner REST API for strength workouts, confirmed
+  (https://developer.egym.com/equipment/partner-api). Its fields were not read.
+- **Smart Pilates reformers and bands**: the Reform RX reports power,
+  calories and heart rate, with resistance set at 10-65 kg (third-party,
+  https://www.healthclubmanagement.co.uk/health-club-management-products/Meet-the-RX-a-smart-Pilates-reformer-with-biometric-feedback/350932).
+  No protocol or per-rep record was found for any reformer or band.
+- **Combined modes**, unconfirmed: Voltra lists Eccentric, Chains and
+  Inverse Chains as modifiers in one menu of its weight-training mode
+  (https://help.beyond-power.com/en/articles/14247276-weight-training-mode),
+  but does not say whether two can be on together. Tonal says "by combining
+  these modes" but gives no rule
+  (https://knowledge.tonal.com/s/article/Intelligence-Dynamic-Weight-Modes).
+  A device test or the vendor would settle it.
