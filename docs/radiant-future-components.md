@@ -1,13 +1,17 @@
 # Future bicycle components: Brake, Active Aero, Tire Pressure Actuator (draft)
 
-**Status (2026-12-14, owner rulings folded in): extensible draft. Not built
+**Status (2026-12-17, owner rulings folded in): extensible draft. Not built
 yet; device types are provisional.** The actuator plan builds a first
 version of each kind (the mandatory set plus the optional parts it names, on
 both radios, with simulated reference devices). The owner answered every
 question of this draft on 2026-12-14 (section 9). What remains for the
 plan's Phase 1 is to claim the device types as provisional and to freeze the
 v1 byte layouts. The byte layouts here are provisional, but every one of
-them fits a RadiANT page, so implementation can start from them.
+them fits a RadiANT page, so implementation can start from them. A second
+external review (2026-12-17) is folded in, with four owner rulings of that
+date (section 10.2). A third review of the same day compared the model
+with the CAN bus; its clear gains are folded in, with three more rulings
+(section 10.3).
 
 Brakes and active aero do not exist today as electronic products that speak
 a radio protocol. A few tire pressure actuators have shipped, each with its
@@ -17,8 +21,8 @@ interoperable prototypes today, however different their mechanics. Section
 2 gives the rules shared by all three kinds: how the profile grows, where
 decisions are made, the encoding rules and the page categories. Facts from
 the web research are marked as such in section 11, with sources. Everything
-else is design. Section 10 lists how each point of the external review was
-handled.
+else is design. Section 10 lists how each point of the three external
+reviews was handled.
 
 All three are new **component kinds** of the *Equipment Component Service*
 of [radiant-actuator.md](radiant-actuator.md) (owner rulings 2026-12-14: one
@@ -88,6 +92,25 @@ The alternative, one shared component type with the kind on page 48, was
 turned down. It needs one claim for all future kinds, but a receiver would
 have to open a channel to learn what it found.
 
+**On BLE the kind is in the advertising** (owner ruling 2026-12-17). Every
+kind shares the one Equipment Component Service UUID, so without it a
+scanner would have to connect to each component and read Feature to learn
+what it is. A component advertising the service **must** include service
+data under the service's UUID, as FTMS advertises its machine type:
+
+| Byte | Field |
+|---|---|
+| 0 | Component kind (section 1.1) |
+| 1 | Bit 0 pairing window open (*ready to pair*, guideline section 5.5); bit 1 also has RadiANT; bits 2-7 reserved |
+| 2-3 | Position: scheme and value, as bytes 2-3 of common declaration 1 (section 2.12) |
+
+Under the 128-bit RadiANT base UUID this takes 22 of the 31 bytes of a
+legacy advertisement (AD type `0x21`), so a service UUID list, if one is
+sent, goes in the scan response. With a SIG-assigned 16-bit UUID (guideline
+section 5.1) it would take 8 (AD type `0x16`). This is the identity part
+only. The connectionless data broadcast of the guideline (section 3) stays
+optional and is not defined here.
+
 ### 1.3 Feature bits
 
 Bits 0-15 keep their meaning from section 4 of the actuator specification.
@@ -95,6 +118,16 @@ Bits 0-15 keep their meaning from section 4 of the actuator specification.
 The dropper keeps 16-23 and suspension keeps 24-31 as drafted, so nothing
 changes for them. Brake, Aero and Tire define their own 16-31 (sections
 3.10, 4.10 and 5.12).
+
+**Feature bits are for structure only** (second review, 2026-12-17). A bit
+announces an optional page, field group or command group: something a
+receiver must know about to parse what it hears or to command the
+component. Anything descriptive or for display is a declaration (section
+2.12). With version 1 kept and retire-and-replace (section 2.1), a bit is
+never reused, so this rule is what keeps 16 bits enough. Bit 31 of every
+kind stays reserved. A kind that runs out grows by declarations, not by an
+"extended bits" flag, as strength already rules
+([radiant-strength.md](radiant-strength.md) section 4.4).
 
 ### 1.4 Requirement levels
 
@@ -116,6 +149,13 @@ each kind.
 ---
 
 ## 2. Rules shared by all three kinds
+
+These rules are also the shared layer that other kinds reuse (strength and
+shifting refer to them). So their normative terms are not tied to a bicycle
+(owner ruling 2026-12-17): the **operator** is the person using the
+equipment, and the **activity state** (section 2.9) says whether it is in
+use. On the kinds of this document the operator is the rider, and the
+activity state is the riding state. Examples keep saying *rider*.
 
 ### 2.1 How the profile grows: early devices first, expansion later
 
@@ -156,6 +196,17 @@ to grow without breaking a receiver that knows only the first version.
    standardised.
 7. **Feedback has a path.** The event ring, the counters, and the reserved
    *recording sessions* group (bit 8) are where field data comes from.
+8. **A BLE Data characteristic grows only at its end** (second review,
+   2026-12-17; proposed for the guideline at Phase 1). Its fields are
+   packed with no length headers, so a receiver cannot step over a field it
+   does not know. As in the SIG's own packed characteristics: a new flag
+   bit's field goes after every existing field, in wire order; a receiver
+   parses the fields of the bits it knows, in order, and stops at the first
+   set bit it does not know, keeping what it has parsed; and a list (the
+   measurement records) carries its element count and fixed-size elements,
+   so its length is known. Rule 1's "ignores it" means this on BLE. There
+   is no "extended flags" bit: a kind that has used its flag bits grows by
+   measurement records and declarations, which take any number of new ids.
 
 ### 2.2 Where decisions are made
 
@@ -175,7 +226,7 @@ What the profile does standardise:
 | The data a decision needs | Measurement records: a value with its source, age and validity, so a decision maker never mistakes a stale input for a fresh one | 2.5 |
 | The commands that act on it | The kind's commands, with roles and authority as for every actuator | 3.9, 4.9, 5.6 |
 | Why something changed | A decision reason on every automatic change, and a **command reason** a controller may attach to its own commands ("terrain", "speed"), recorded in the event log | 2.6 |
-| What a component always enforces itself | Guards that do not depend on anyone's algorithm: limits, the lock, valves normally closed, the rider wins, a stale input never trusted | 4.6, 5.8 |
+| What a component always enforces itself | Guards that do not depend on anyone's algorithm: limits, the lock, valves normally closed, the operator wins, a stale input never trusted | 4.6, 5.8 |
 
 **Who decides, in practice** (owner ruling 2026-12-14):
 
@@ -183,8 +234,9 @@ What the profile does standardise:
    already hears the bike's sensors, on either radio. It decides, and it
    commands the component as an ordinary controller, with a slot and a
    role, through the same commands a rider uses. No sensor data has to be
-   passed on to the component for this. The rider-wins rule (actuator
-   section 8) applies to it as to any automation.
+   passed on to the component for this. The operator-wins rule (the
+   actuator specification's rider-wins rule, section 8) applies to it as to
+   any automation.
 2. **The secondary path is direct listening.** A component maker's app
    (most likely on BLE) pairs with the component, scans for the bike's
    other sensors and binds the component to them. The component then
@@ -237,13 +289,13 @@ A RadiANT page is 8 bytes. With the page number in byte 0, **7 bytes
 remain**, and a page in an `X_AUTH` secured range loses byte 7 to the tag
 byte ([radiant-security.md](radiant-security.md) section 3.2). The secured
 range is one contiguous run of page numbers per channel (section 5.5 of
-that document; pages 1-15 by default). Of the pages in this draft only
-brake page 1 leaves byte 7 free. So a brake that turns `X_AUTH` on sets the
-range to **page 1 alone**, and its other pages keep their byte 7. Aero and
-tire state pages use byte 7 and cannot be secured this way in v1. A
-controller that needs an authenticated aero or tire state reads it with a
-Query command, whose response is tagged towards that controller (actuator
-section 10.1), or over a bonded BLE link. Every page
+that document; pages 1-15 by default). **Every kind's page 1 leaves byte 7
+free** for the tag (owner ruling 2026-12-17). So a component that turns
+`X_AUTH` on sets the range to **page 1 alone**, and its other pages keep
+their byte 7. The live state a display needs is then verifiable the same
+way on every kind. A controller that needs another page authenticated
+reads it with a Query command, whose response is tagged towards that
+controller (actuator section 10.1), or over a bonded BLE link. Every page
 in this draft fits. Fields that did not fit in the first draft were split
 across pages or moved into measurement records.
 
@@ -273,6 +325,12 @@ unambiguous: SEQ advances at most once per message, and an extended page is
 sent within 15 messages of its snapshot, or not at all (it waits for the
 next one). On BLE one notification is one snapshot, so SEQ is not needed
 there.
+
+**Page 33 carries the SEQ current when it is sent**, and its progress and
+time remaining are computed from that snapshot. A repeat of page 33 takes
+the latest SEQ, never the one of the change that started the procedure, so
+it obeys the 15-message rule however long it is repeated. The procedure
+number, not SEQ, says which procedure it is.
 
 ### 2.5 Measurement records
 
@@ -316,11 +374,28 @@ layer 1 holds it from Phase 1):
 | 15 | Ambient pressure | uint16, 1 hPa, absolute |
 | 16 | Actuator current | uint16, 1 mA |
 | 17 | Actuator temperature | sint16, 0.01 °C |
-| 18-239 | Reserved | |
+| 18-27 | Proposed by the strength (18-25) and shifting (26-27) drafts | |
+| 28-239 | Reserved | |
+
+The dictionary is one list for every kind, so a brake, a strength machine
+and a later kind share one id for the same quantity. Ids are allocated in
+order. Blocks by physical domain were considered (second review) and not
+used: they would spend ids and tell a parser nothing. Which ids a
+component's record pages rotate through is common declaration 3 (section
+2.12).
 
 Each input a component uses carries **its own** source, age and validity.
 A fresh speed and a stale wind reading can sit side by side, and a decision
 maker sees which is which.
+
+**Age counts from the original measurement**, not from when the packet was
+built or when the value reached the component that reports it. This holds
+for every measurement age in this draft, such as the tire's (section 5.3).
+A component that passes on a value from a wired bus or another radio adds
+the time the value has already spent on the way. When the source goes
+quiet, the age keeps growing, and past the input's timeout the value is
+*stale*. A value with no age field of its own becomes *not available*. The
+last value heard is never repeated as if it were fresh.
 
 ### 2.6 Decision reasons and command reasons
 
@@ -330,7 +405,7 @@ measurement record, the input that triggered it. The event that logs it
 records the triggering input's value at the moment of decision.
 
 A controller may attach a **command reason** (one byte, optional) to a
-Motion or Mode command. Its high nibble is a class (rider, preset, external
+Motion or Mode command. Its high nibble is a class (operator, preset, external
 automation, service) and its low nibble a detail (for external automation:
 speed, terrain, route, schedule, other). The component does not act on it.
 It records it in the procedure and in the event, so "pressure dropped to
@@ -341,7 +416,10 @@ in slot 3". This is how decisions made outside RadiANT stay explainable.
 
 **Last procedure** (1 byte on a primary page): bits 0-3 the lifecycle state
 of actuator section 7 (15 = none since boot), bits 4-7 the controller slot
-(15 = none). The full identity is on page 33.
+(15 = none). The full identity is on page 33. A primary page with no byte
+to spare carries the **state alone** in 4 bits (15 = none since boot), as
+aero page 1 does, so an observer that missed page 33 still sees how the
+last procedure ended.
 
 **Page 33, procedure status** (provisional; the broadcast form, which is
 untagged. The form tagged towards one controller is longer, and its
@@ -356,6 +434,19 @@ carriage is chosen in Phase 0B):
 | 5 | Progress, % (0-100; `0xFF` unknown, `0xFD` not supported) |
 | 6 | Estimated time remaining, uint8, 1 s, saturating at `0xFC` (`0xFF` unknown, `0xFD` not supported) |
 | 7 | Bits 0-3 SEQ; bits 4-7 the class of the command reason (section 2.6) |
+
+**Too hot (a common reason).** A component that pauses to cool says so with
+the reason *too hot*, so a display can show "cooling down, 18 s" and not a
+device that looks stuck:
+
+- Before the change starts, the procedure is *pending: too hot*. Like any
+  pending procedure, it expires at the command's maximum age.
+- During the change, it stays *executing*, with the reason *too hot*. The
+  time remaining (byte 6) includes the pause, and the pause counts towards
+  the execution limit where a kind has one.
+
+A pause to cool is normal operation, not a fault. A component that can no
+longer do its job because of heat reports a fault (section 2.14).
 
 ### 2.8 Completion basis
 
@@ -374,30 +465,43 @@ with no position feedback, cannot know that. So *Completed* carries a
 A head unit can then show "100 %" for a measured position and "100 % (not
 confirmed)" for an assumed one.
 
-### 2.9 Riding state
+### 2.9 Activity state (the riding state)
 
 The actuator specification says "while riding" means riding mode plus
 motion of the component in the last 60 s. That works for suspension. It
 does not work for an aero element, a tire or a brake, whose own inactivity
-says nothing about whether the bike is moving. So every component has a
-**riding state**:
+says nothing about whether the bike is moving. So every component has an
+**activity state**: whether the equipment is in use. On the kinds of this
+document it is the **riding state**, and *active* means the bike is
+moving. Another kind names its own instance with the same rules, as
+strength's *load state* does ([radiant-strength.md](radiant-strength.md)
+section 7.3).
 
 | Value | Meaning |
 |---|---|
-| Stationary | A declared source says the bike is not moving |
-| Riding | A declared source says it is moving |
+| Stationary | A declared source says the equipment is not in use (here: the bike is not moving) |
+| Active | A declared source says it is in use (here: *riding*) |
 | Unknown | No source, or the source is stale |
 
 The component declares its sources: its own wheel sensor, its own IMU, or
 a speed sensor it is bound to and hears directly (section 2.13), with that
-reading's age. **Unknown counts as riding** for every rule that refuses
-something "while riding". So a component with no source refuses
-configuration until the rider confirms at the component. The physical
-action that opens the pairing window is that confirmation, so a first
-setup, which happens inside the window, needs no second press. A
+reading's age. **Unknown counts as active** for every rule that refuses
+something "while active" (in this document, "while riding"). So a
+component with no source refuses configuration until the operator confirms
+at the component.
+
+**Confirming *stationary* is not pairing** (second review, 2026-12-17). A
+component with no source has a **confirmation action** at the component: a
+short local action, such as a short press of the button whose long press
+opens the pairing window. It confirms *stationary* and opens nothing, so
+unlocking an aero element at a trailhead does not open a pairing window.
+The action that opens the pairing window confirms *stationary* as well, so
+a first setup, which happens inside the window, needs no second press. A
 confirmation holds *stationary* for a declared time (a parameter, 60 s by
-default) or until a source says *riding*. The riding state is shown on
-page 52 and in Status.
+default) or until a source says *active*. A component with neither a
+source nor any control at the component is never stationary, and so can
+never be configured: such a design needs one of the two. The activity
+state is shown on page 52 and in Status.
 
 ### 2.10 Security defaults for these kinds
 
@@ -455,14 +559,29 @@ and one procedure per member.
   reason or basis), on its result topic and in the host tool. A head unit
   can then show "front 2.0 bar, rear waiting for speed".
 - Each member's own page 33 and Status carry its own procedure as usual.
+- **The members are the configured ones**, not the ones heard at the
+  moment. A configured member that does not answer ends as *failed: member
+  missing*, so a group never reads *Completed* over a silent member.
 
 ### 2.12 Declaration records
 
 A kind's declarations (what the component is, and what it can do) need more
 room than the feature bits give. On RadiANT they are sent as **declaration
 records** on page 57, one per page, in the discovery rotation and on
-request (page 70, naming page 57 and the id). A new declaration needs a new
-id, not a new page. Pages 58 and 59 stay reserved for the kinds.
+request. A new declaration needs a new id, not a new page. Pages 58 and 59
+stay reserved for the kinds.
+
+**Caching.** A controller may keep a component's declarations, parameter
+descriptors and limits for as long as the configuration revision (pages 48
+and 49, or Feature) is unchanged. The component raises that revision
+whenever any of them changes, a calibration included.
+
+**Several records under one id.** A declaration that is a list (the aero
+position list, id 19; shifting's gear table) sends one record per entry,
+and byte 2 of each record says which entry it is. A page 70 request names
+page 57, the id in descriptor byte 1, and the entry in descriptor byte 2
+(`0xFF` for every entry, and for a declaration with one record). So one
+lost entry can be asked for alone.
 
 | Byte | Field |
 |---|---|
@@ -474,11 +593,30 @@ Common ids:
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
-| 1 | Position on the vehicle | 2 position, uint8, with the values of the SIG TPMS *Sensor Position*: 0 not set, 1 centre front, 2 centre rear, 7-30 by axle and side. A bicycle or a motorcycle uses 1 and 2. A component that is not at a wheel (a helmet vent) sends 0. 3-7 reserved |
-| 2 | Riding-state sources (section 2.9) | 2 bit 0 own wheel sensor, bit 1 own IMU, bit 2 a bound speed sensor (section 2.13), bits 3-7 reserved. 3-4 how long a confirmation at the component holds *stationary*, uint16, 1 s. 5-7 reserved |
+| 1 | Position | 2 position scheme: 0 unspecified (byte 3 is then 0), 1 wheel or axle, 2 body, 3 frame, 4 station, `0xF0`-`0xFC` manufacturer. 3 the position in that scheme (below). 4-7 reserved |
+| 2 | Activity-state sources (section 2.9) | 2 bit 0 own wheel sensor, bit 1 own IMU, bit 2 a bound speed sensor (section 2.13), bit 3 a confirmation action at the component, apart from pairing; bits 4-7 reserved. 3-4 how long a confirmation at the component holds *stationary*, uint16, 1 s. 5-7 reserved |
+| 3 | Measured quantities (C: with a measurement record page) | 2 record index, from 0. 3 number of records. 4-7 up to four quantity ids (section 2.5) that the record page rotates through, manufacturer ids included; `0xFF` unused. One record per four ids |
+
+**Position schemes** (owner ruling 2026-12-17). A wheeled vehicle stays
+exactly SIG TPMS. The other schemes let a component that is not at a wheel
+say where it is, instead of *not set*:
+
+| Scheme | Byte 3 |
+|---|---|
+| 1 Wheel or axle | The SIG TPMS *Sensor Position* values: 0 not set, 1 centre front, 2 centre rear, 7-30 by axle and side. A bicycle or a motorcycle uses 1 and 2 |
+| 2 Body (worn) | Bits 0-3 the part: 0 not set, 1 head, 2 torso, 3 arm, 4 hand or wrist, 5 leg, 6 foot, 14 other. Bits 4-5 side: 0 centre or none, 1 left, 2 right. Bits 6-7 reserved |
+| 3 Frame | Bits 0-1 along: 0 centre, 1 front, 2 rear. Bits 2-3 across: 0 centre, 1 left, 2 right. Bits 4-5 height: 0 middle, 1 top, 2 bottom. Bits 6-7 reserved. The value 3 of each pair is reserved |
+| 4 Station | An index from 1, counted from the front (a rowing seat from the bow), or as the machine numbers its stations or cables. 0 not set |
+
+A helmet vent sends scheme 2, head. A component told apart by its type
+alone (a derailleur) may send scheme 0.
 
 On BLE the same records, 7 bytes each (the id and the value), follow the
-feature bits in the Feature characteristic.
+feature bits in the Feature characteristic. Feature is a static table, and
+a client reads it with GATT Read Long when it is longer than one ATT
+payload. An aero element with 16 positions sends about 20 records, some
+150 bytes. The 512-byte limit of an attribute value holds about 70
+records.
 
 ### 2.13 Inputs from other sensors: direct listening
 
@@ -504,6 +642,67 @@ It becomes a standard parameter group once two makers have done it (section
 2.1, rule 3). A source may be any sensor the component's radio can hear: a
 RadiANT or ANT+ master (a bike speed sensor, a brake component), or a BLE
 peripheral.
+
+### 2.14 Faults
+
+Page 1 of every kind has a fault bit. **Page 53 says what is wrong**, in
+terms a display can show for a maker it has never met. It is **mandatory**
+for every component that can set its fault bit (owner ruling 2026-12-17).
+A simple component may send one fixed record, with the part and the failure
+type *unknown*.
+
+**Page 53, one record per fault:**
+
+| Byte | Field |
+|---|---|
+| 0 | 53 |
+| 1 | Bits 0-3 reserved. Bits 4-7 record type: 0 fault (this layout), 1 the failed-tag counts of actuator section 10.1 (laid out at Phase 1), 2-15 reserved |
+| 2 | Bits 0-3 index of this record, from 0. Bits 4-7 number of records, 0-15 |
+| 3 | Severity: 0 notice, 1 degraded (it works, with less capability or accuracy), 2 not working. 3-254 reserved. `0xFF` no fault |
+| 4 | Part (below) |
+| 5 | Failure type (below) |
+| 6 | Maker's code, 0-254, for the maker's own app. `0xFF` none |
+| 7 | Reserved |
+
+| Value | Part | Failure type |
+|---|---|---|
+| 0 | Other | Other |
+| 1 | Battery or supply | Too high |
+| 2 | Actuator (motor, servo, pump) | Too low |
+| 3 | Valve | Disconnected, or no signal |
+| 4 | Sensor | Implausible or erratic |
+| 5 | Mechanism (linkage, lock) | Jammed or stalled |
+| 6 | Radio or bus | Not calibrated |
+| 7 | Storage or configuration | Too hot |
+| 8 | Consumable (pads, reservoir) | Leaking |
+| 9 | Control system (ABS) | Worn or used up |
+| 10 | Reserved | Internal error (electronics or firmware) |
+| 11-239 | Reserved | Reserved |
+| `0xF0`-`0xFC` | Manufacturer | Manufacturer |
+| `0xFF` | Unknown | Unknown |
+
+- **Present faults only** (owner ruling 2026-12-17). A record goes when its
+  fault goes. A fault that needs `CLEAR_FAULT` or a restart is present
+  until then. Past faults are in the event history, where the component has
+  one.
+- **The fault bit means a real fault** (owner ruling 2026-12-17): it is set
+  while any record is *degraded* or *not working*. A *notice*, such as pads
+  getting low, is on page 53 and in the events, and does not set the bit.
+- **Order**: the most severe first. A component with nothing wrong answers
+  a request with one record: count 0 and bytes 3-6 `0xFF`.
+- **When it is sent**: when the list changes, in the slow rotation while
+  the list is not empty, and on request (page 70).
+- **A value a receiver does not know** is shown as *other*. An unknown
+  severity counts as *degraded*. The maker's code adds detail, and never
+  replaces the part and the failure type.
+- **A fault event** carries bytes 3-6 of the record, so live faults and
+  history read the same way.
+- **On BLE**, bytes 2-6 are an *Equipment Component Status* notification
+  when the list changes, and the answer to a Control Point query.
+
+Examples: a brake's wheel-speed sensor unplugged is *degraded, sensor,
+disconnected*. A vent that cannot move is *not working, mechanism, jammed*.
+A fading tire battery is *notice, battery, too low*.
 
 ---
 
@@ -575,6 +774,13 @@ The **application signal** is engagement if the brake senses it, and demand
 otherwise. The application count, the change age and the application
 summaries follow it.
 
+**Fallback** (second review, 2026-12-17). While engagement is *not
+available* (its sensor faulted or calibrating), the application signal is
+demand, if demand is available, so a brake light still follows the lever.
+A receiver sees the fallback from the two fields on page 1 and needs no
+flag. With neither available, the application signal is not available, and
+the relay of section 3.8 treats that brake as silent.
+
 ### 3.4 Who uses the data
 
 | Consumer | What it uses | Latency that matters |
@@ -594,15 +800,15 @@ summaries follow it.
 | Control | **M** | Query (feature, declarations, state, parameters) |
 | | **O** | Configuration (thresholds, wheel circumference, ABS mode); service (calibration, counter reset) |
 | Declarations | **M** | Position; demand source; engagement source; report refresh interval |
-| | **C** | Effort source and full scale (if effort is reported) |
+| | **C** | Effort source and full scale (if effort is reported); measured quantities (with page 6) |
 | Common | **M** | Fault, battery, discovery, session id |
 | Later | | Recording sessions (high-rate traces), braking work (layout fixed on page 5), advanced diagnostics |
 
 ### 3.6 Pages
 
-**Page 1, brake state (M).** Byte 7 is kept free so page 1 can be put in an
-`X_AUTH` secured range, for a consumer that wants to verify it (section
-3.8).
+**Page 1, brake state (M).** Byte 7 is kept free, as on every kind's page
+1, so page 1 can be put in an `X_AUTH` secured range, for a consumer that
+wants to verify it (sections 2.4 and 3.8).
 
 | Byte | Field |
 |---|---|
@@ -621,8 +827,8 @@ as separate signals.
 
 | Byte | Field |
 |---|---|
-| 1 | Bits 0-3 SEQ; bits 4-7 reserved |
-| 2 | ABS mode: the manufacturer's mode number. Names come from the parameter descriptors, so a head unit can show "Trail" without a table of its own |
+| 1 | Bits 0-3 SEQ. Bits 4-7 ABS mode category: 0 other, 1 road or all-round, 2 off-road or trail, 3 low grip (wet, snow), 4 heavy load (cargo, touring), 14 manufacturer, 15 unknown. *Off* is ABS state 4 on page 1, not a category |
+| 2 | ABS mode: the manufacturer's mode number. Names come from the parameter descriptors, so a head unit can show "Trail" without a table of its own. The category of byte 1 lets it show an icon before it has fetched them |
 | 3-4 | ABS episode count, uint16, wrapping. An **episode** is one continuous intervention, from the first pressure release to the end of control |
 | 5-6 | Modulation cycle count, uint16, wrapping. One release-and-reapply cycle within an episode |
 | 7 | Wheel-lift count, uint8, wrapping |
@@ -636,7 +842,7 @@ pages of one summary share the application number.
 
 | Page | Bytes 1-7 |
 |---|---|
-| 3, timing | 1-2 application number (the count value it started with); 3-5 start, uint24, 10 ms of device uptime (the session id says which boot); 6-7 duration, uint16, 10 ms, saturating at `0xFFFC` (655 s or more). A summary is sent only after its application has ended, so the duration is always known |
+| 3, timing | 1-2 application number (the count value it started with); 3-5 start, uint24, 10 ms of device uptime (the session id says which boot), wrapping (section 2.3 rule 1). It wraps every 46.6 h, which a brake that sleeps between rides instead of restarting reaches within one session. A receiver uses it to order and space applications: the wrapped difference of two starts is exact while they are less than 46.6 h apart; 6-7 duration, uint16, 10 ms, saturating at `0xFFFC` (655 s or more). A summary is sent only after its application has ended, so the duration is always known |
 | 4, result | 1 application number, low byte; 2 peak effort, %; 3 ABS episodes during it, uint8, saturating; 4-5 entry speed, uint16, 0.01 m/s; 6-7 exit speed, same unit (speeds need a speed source, **C**) |
 | 5, distance and work | 1 application number, low byte; 2-3 distance, uint16, 0.1 m (what the Bosch Kiox shows); 4-5 braking work, uint16, 10 J (layout fixed now; a device without it sends *not supported*); 6-7 reserved |
 
@@ -754,14 +960,14 @@ Declared in Feature and as declaration records (section 2.12):
   supported.
 - **Effort source and full scale** (C): lever travel (%), line pressure
   (bar), force (N), torque (N·m).
-- **Measured quantities** (O): the measurement ids page 6 rotates through.
+- **Measured quantities** (C, with page 6): the measurement ids page 6
+  rotates through, as common declaration 3 (section 2.12).
 - **Report refresh interval** (M).
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
 | 16 | Sources (M) | 2 demand source: 0 other, 1 lever switch, 2 lever position sensor, `0xFD` not supported. 3 engagement source: 0 other, 1 line pressure threshold, 2 caliper force, 3 rotor torque, `0xFD` not supported. 4 effort source: 0 other, 1 lever travel, 2 line pressure, 3 force, 4 torque, `0xFD` not supported. 5 report refresh interval, uint8, 10 ms. 6-7 reserved |
 | 17 | Effort full scale (C) | 2 the quantity id of the effort source (section 2.5: 8, 9, 10 or 11). 3-4 the value that reads as 100 % effort, in that quantity's type and unit. 5-7 reserved |
-| 18 | Measured quantities (O) | 2-7 a 48-bit mask, little-endian: bit *n*-1 set means page 6 sends quantity id *n* |
 
 Kind-specific feature bits: 16 ABS detail, 17 application summaries, 18
 distance and work, 19 measurement records, 20-31 reserved.
@@ -827,7 +1033,7 @@ about it:
 | Element type | M | Vent, fairing or panel, spoiler or wing, airbrake, cockpit position, other; manufacturer range |
 | Position range | M | 0-100 %. 0 % is the declared **home** end (for most elements the lowest profile); the declaration says which physical end it is |
 | Supported positions | M | Continuous (with a resolution in %), or a list of discrete positions |
-| Position list | C (discrete) | Up to 16 entries: position %, a **semantic id** (Home, Deployed, Intermediate, Open, Closed, Custom *n*), and a manufacturer name through the parameter descriptors |
+| Position list | C (discrete) | Up to 16 entries: position %, a **semantic id** (Home, Deployed, Intermediate, Open, Closed, Custom *n*), and a manufacturer name through the parameter descriptors. A semantic id other than Custom appears at most once in a list, so `SET_POSITION` is never ambiguous: a second intermediate stop is Custom *n* |
 | Effects | M | Two bitmasks, *rises when moving towards 100 %* and *falls when moving towards 100 %*, over: drag, cooling, side force (crosswind sensitivity), stability, downforce, noise, other. A vent: cooling and drag rise. A fairing: drag falls, side force rises |
 | Feedback | M | None (open loop), estimated (counted steps or a model, with a reference routine), measured (a sensor) |
 | Motion time | M | Two values in ms: home to 100 %, and 100 % to home. Asymmetric times are allowed from the start |
@@ -835,15 +1041,16 @@ about it:
 | Fallback position | M | Where the element goes when **commanded** to fall back (communication loss, an input lost, low battery): a position %, or *hold*. **No default**: a maker must declare it. A vent may fall back open, because open is the cooling-safe state |
 | Lock position | M | Where the element holds while locked: a position %, or *where it is*. It must be a position the element can ride in indefinitely |
 
-The declaration records (section 2.12), besides the common position (which
-is 0 for a helmet):
+The declaration records (section 2.12), besides the common position (scheme
+2, head, for a helmet):
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
 | 16 | Element (M) | 2 element type: 0 other, 1 vent, 2 fairing or panel, 3 spoiler or wing, 4 airbrake, 5 cockpit position, `0xF0`-`0xFC` manufacturer. 3 bits 0-1 feedback: 0 none, 1 estimated, 2 measured; bits 2-3 power-loss behaviour: 0 holds, 1 returns to home, 2 goes to 100 %, 3 unknown; bit 4 discrete positions (0 = continuous); bit 5 the fallback is *hold*; bit 6 the lock position is *where it is*; bit 7 home is the lowest-profile end. 4 resolution, % (continuous), or the number of positions (discrete). 5 fallback position, % (when bit 5 is 0). 6 lock position, % (when bit 6 is 0). 7 reserved |
 | 17 | Effects (M) | 2 the mask *rises towards 100 %*. 3 the mask *falls towards 100 %*. In both: bit 0 drag, 1 cooling, 2 side force, 3 stability, 4 downforce, 5 noise, 6 other, 7 reserved. 4-7 reserved |
 | 18 | Motion times (M) | 2-3 home to 100 %, uint16, 1 ms, saturating. 4-5 100 % to home, the same. 6-7 reserved |
-| 19 | Position list entry (C, discrete) | 2 entry index, 0-15. 3 number of entries. 4 position, %. 5 semantic id: 0 home, 1 deployed, 2 intermediate, 3 open, 4 closed, 16-31 custom 1-16, `0xF0`-`0xFC` manufacturer. 6-7 reserved. One record per entry |
+| 19 | Position list entry (C, discrete) | 2 entry index, 0-15. 3 number of entries. 4 position, %. 5 semantic id: 0 home, 1 deployed, 2 intermediate, 3 open, 4 closed, 16-31 custom 1-16, `0xF0`-`0xFC` manufacturer; ids 0-4 at most once per list. 6-7 reserved. One record per entry |
+| 20 | Automatic triggers (O, with automatic mode) | 2 the triggers the maker's automation uses, for display only: bit 0 speed, 1 braking, 2 cornering, 3 crosswind, 4 gradient, 5 temperature, 6 other, 7 reserved. 3-7 reserved |
 
 ### 4.4 Position: requested, estimated, measured
 
@@ -938,11 +1145,12 @@ thresholds as a pair with hysteresis.
 
 | | Level | Items |
 |---|---|---|
-| Live data | **M** | Mode, requested position, position and its basis, moving, lock state, fault, last procedure (page 1) |
+| Live data | **M** | Mode, requested position, position and its basis, moving, lock state, fault, last procedure state (page 1) |
 | | **C** | Decision reason and input records on page 2 (with automatic mode) |
 | Control | **M** | `MOVE_TO(%)` and `SET_POSITION(semantic id)`, `STOP`, `LOCK`, `UNLOCK` |
 | | **O** | `SET_MODE(MANUAL \| AUTO)`, `APPLY_PRESET`, `CALIBRATE` (reference run), `CLEAR_FAULT` |
 | Declarations | **M** | Element type, range, supported positions, effects, feedback, motion times, power-loss behaviour, fallback position, lock position |
+| | **O** | Automatic triggers (declaration 20, with automatic mode) |
 | Common | **M** | Fault, battery, discovery, authenticated control |
 | Later | | Signed lock state; cycle counter. Actuator current and temperature exist now as **O** measurement ids 16-17 |
 
@@ -956,9 +1164,9 @@ thresholds as a pair with hysteresis.
 | 2 | Requested position, % (0-100). Meaningful only when *request present* is 1 (section 2.3, rule 4) |
 | 3 | Position, % (0-100; `0xFF` unknown, `0xFE` not available) |
 | 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bit 6 request present (a position has been requested since boot). Bit 7 reserved |
-| 5 | Bits 0-2 lock state (section 4.5: 0 unlocked to 5 lock failed; 7 unknown). Bits 3-7 reserved |
+| 5 | Bits 0-2 lock state (section 4.5: 0 unlocked to 5 lock failed; 7 unknown). Bits 3-6 last procedure, the state alone (section 2.7; the slot is on page 33). Bit 7 reserved |
 | 6 | Decision reason of the last automatic change (section 4.6; `0xF0`-`0xFC` manufacturer) |
-| 7 | Last procedure (section 2.7) |
+| 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
 
 The semantic position is not sent: a receiver derives it from the position
 and the declared position list.
@@ -991,9 +1199,9 @@ rotating through the inputs the element uses.
 
 ### 4.10 Feature bits
 
-16 input records page; 17-23 reserved; 24-31 automatic triggers the maker's
-automation uses (speed, braking, cornering, crosswind, gradient,
-temperature, two reserved), for display only.
+16 input records page; 17-31 reserved. Which triggers a maker's automation
+uses is display information, so it is declaration 20, not feature bits
+(section 1.3).
 
 ---
 
@@ -1049,7 +1257,7 @@ as CTIS does. So measurement quality is part of the mandatory set.
 | Item | Where | Level | Purpose |
 |---|---|---|---|
 | Measurement validity | Page 1 | M | 0 valid; 1 provisional (settling, or measured while flowing); 2 unavailable (for example mid-change on a device that cannot measure then); 3 faulted |
-| Measurement age | Page 1 | M | Time since the reading was taken, so a stale value is visible |
+| Measurement age | Page 2, joined to page 1 by SEQ | M | Time since the reading was taken, so a stale value is visible |
 | Last verified pressure, and its age | Page 2 | M | The last reading taken static and settled, kept apart from provisional readings |
 | Accuracy | Declaration | M | ± hPa, or ± % of reading, as the maker states it (bicycle sensors are published at ±1-2 %) |
 | Resolution | Declaration | M | hPa. Targets are taken at this resolution |
@@ -1110,9 +1318,9 @@ The declaration records (section 2.12), besides the common position:
 | Command | Class | Level | Meaning |
 |---|---|---|---|
 | `SET_PRESSURE(target)` | Motion | M | Absolute: go to *target* hPa. The primary command. Safe to repeat |
-| `HOLD` | Motion | M | Close the valves, stop the pump, and set the target to the last valid pressure |
-| `CANCEL` | Motion | M | End the current procedure; the same as `HOLD` for this kind |
-| `STEP(up \| down)` | Motion | O | Move the **target** by the configured step (the up and down steps may differ). Carries the request sequence of actuator section 6 |
+| `HOLD` | Motion | M | Close the valves, stop the pump, and set the target to the last valid pressure. In Maintain mode the target is the maintained setpoint, so `HOLD` sets it there: "stop here" |
+| `CANCEL` | Motion | M | End the current procedure; the same as `HOLD` for this kind, **in every mode** (owner ruling 2026-12-17). In Maintain mode the pressure reached becomes the setpoint, so nothing tops it back up afterwards |
+| `STEP(up \| down)` | Motion | O | Set a new target one configured step from its base (the up and down steps may differ; the base is in the table below). Carries the request sequence of actuator section 6 |
 | `APPLY_PRESET(n)` | Mode | O | A stored pressure (Road, Gravel, Cobbles, Wet, Custom *n*) |
 | `SET_MODE(MANUAL \| MAINTAIN)` | Mode | O | Section 5.7 |
 | `LOCK`, `UNLOCK` | Mode, Configuration | O | Section 5.7 |
@@ -1127,13 +1335,14 @@ The declaration records (section 2.12), besides the common position:
 | Target finer than the resolution | Taken at the nearest resolution step, and the accepted target is reported |
 | Installation limits not set | *Blocked: not configured* |
 | Target already within tolerance | *Completed* at once, basis *already there* |
-| First `STEP` with no target set | Based on the current pressure, if valid and no older than the step basis age (a parameter). Otherwise *blocked: measurement stale* |
+| What `STEP` steps from | In Maintain mode, the target (the setpoint). In Manual mode, the target while a change is executing or pending, so quick presses stack; otherwise the **current pressure**, if valid and no older than the step basis age (a parameter), and if not, *blocked: measurement stale*. A target left over from a finished change is never the base, so a tire that has drifted or been let down by hand steps from where it is (second review, 2026-12-17) |
 | Duplicate request (same procedure identity) | The existing procedure's result is returned; nothing runs again (actuator section 6) |
 | New command during an active change | The common supersession rule: the old procedure ends *superseded*, and the new target applies from the current state |
 | Measurement invalid or stale when a change would start | *Blocked: measurement stale*. The device may first take a static reading, inside the command's validity |
 | Sensor fails during a change | Valves close; the procedure ends *failed: sensor*; a fault is raised |
 | Waiting for wheel speed (a wheel-driven pump) longer than the command's validity | *Expired*. While waiting it is *pending* with the reason *waiting for wheel speed*: waiting is not failing |
 | A change runs past its execution limit | Valves close; *failed: timeout* |
+| The pump must cool before or during a change | Valves closed while it waits. *Pending* or *executing* with the reason *too hot* (section 2.7). If the pause outlasts the execution limit, *failed: too hot* |
 | Reservoir or cartridge exhausted mid-change | Valves close; *failed: reservoir empty*, with the pressure reached |
 
 **Order of checks.** Two implementations must give the same answer when
@@ -1209,7 +1418,7 @@ These are guards the component enforces itself, whoever commands it.
 
 | | Level | Items |
 |---|---|---|
-| Live data | **M** | Pressure, validity, measurement age, target and *target set*, activity, mode, fault (page 1); last verified pressure, last procedure (page 2); effective limits (page 3) |
+| Live data | **M** | Pressure, validity, target and *target set*, activity, mode, fault (page 1); measurement age, last verified pressure, last procedure (page 2); effective limits (page 3) |
 | | **C** | Reservoir page 4 (reservoir or cartridge source) |
 | | **O** | Thermal and rates page 5; measurement records page 6; estimated time remaining (page 33) and inflation capacity (page 4) |
 | Control | **M** | `SET_PRESSURE`, `HOLD`, `CANCEL`; installation limits |
@@ -1242,7 +1451,10 @@ a vent can pass several hundred.
 | 2-3 | Pressure, hPa |
 | 4-5 | Target, hPa. Meaningful only when *target set* is 1 |
 | 6 | Bits 0-1 measurement validity (section 5.3). Bit 2 target set. Bit 3 fault present. Bit 4 locked. Bits 5-7 mode: 0 manual, 1 maintain, 2 transport, 3 service, 4 degraded, 5 storage, 7 unknown |
-| 7 | Measurement age, uint8, 0.25 s, saturating at `0xFC` (63 s or more) |
+| 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
+
+The validity on page 1 already says when a reading cannot be trusted. Its
+age is on page 2, which joins page 1 by SEQ.
 
 **Page 2, verification and procedure (M).**
 
@@ -1253,7 +1465,7 @@ a vent can pass several hundred.
 | 4 | Age of the verified pressure, uint8, 1 s, saturating at `0xFC` |
 | 5 | Last procedure (section 2.7) |
 | 6 | Bit 0 installation limits set. Bits 1-7 reserved |
-| 7 | Reserved |
+| 7 | Measurement age of the pressure on page 1 of the same SEQ, uint8, 0.25 s, saturating at `0xFC` (63 s or more) |
 
 **Page 3, effective limits (M).**
 
@@ -1281,7 +1493,7 @@ a vent can pass several hundred.
 | 1 | Bits 0-3 SEQ; bits 4-7 reserved |
 | 2-3 | Tire air temperature, sint16, 0.01 °C (GATT Temperature). Pressure rises about 0.17 bar per 10 °C |
 | 4-5 | Rate, sint16, 0.1 hPa/s, measured while changing, saturating |
-| 6-7 | Leak rate, sint16, hPa/min, estimated at rest; positive means loss |
+| 6-7 | Leak rate, sint16, 0.1 hPa/min, estimated at rest; positive means loss; saturating (about 3.3 bar/min). A tubeless slow leak of 1 bar a day is about 7; the smallest step is 0.14 bar a day |
 
 **Page 6, measurement records (O, bit 22)**: section 2.5's format, for
 ambient pressure (id 15) and later quantities.
@@ -1296,7 +1508,7 @@ Progress and the estimated time remaining of a change are on page 33
   Page 33 and Status carry progress and the estimated time remaining at a
   declared interval, so a head unit can draw it. Failure reasons: out of
   range, direction not supported, not configured, measurement stale,
-  reservoir empty, leak, sensor, timeout.
+  reservoir empty, leak, sensor, too hot, timeout.
 - **Latency class** covers the start of the change, not its end. C (150 ms)
   is enough for a bar button. The rates are a separate declaration.
 - **Parameters**: installation floor and ceiling (M); operating floor and
@@ -1354,7 +1566,19 @@ cover:
 - duplicate and out-of-order commands;
 - supersession during a running change;
 - partially completed group operations;
-- the lock across a power cycle.
+- the lock across a power cycle;
+- forward compatibility: a BLE Data notification with a flag bit and field
+  the receiver does not know (section 2.1, rule 8), and a page 70 request
+  for one lost entry of a multi-entry declaration (section 2.12);
+- a tire `STEP` after the pressure drifted from a finished target, and
+  `CANCEL` in Maintain mode (section 5.6);
+- a brake whose engagement sensor fails while the lever is held (section
+  3.3), with its page 53 record appearing and going;
+- a notice that leaves the fault bit clear, and a second, more severe fault
+  that takes the first place in the list (section 2.14);
+- a relayed measurement whose source goes quiet (section 2.5);
+- a pump that pauses to cool during a change (section 2.7);
+- a group with one configured member switched off (section 2.11).
 
 **Acceptance criterion for the v1 draft:** for every trace, the RadiANT and
 BLE implementations **decode to identical logical records and produce
@@ -1391,8 +1615,11 @@ specification and the guideline, made at their Phase 1:
    (section 2.6).
 10. **The one-byte last procedure and the page 33 layout** (section 2.7).
 11. **The completion basis** on *Completed* (section 2.8).
-12. **A riding state** with *unknown* counted as riding (section 2.9). This
-    replaces the 60 s motion rule of actuator section 8 for every kind.
+12. **An activity state** with *unknown* counted as active, and a
+    confirmation of *stationary* at the component apart from pairing
+    (section 2.9). Bicycle kinds call it the riding state, strength the load
+    state. This replaces the 60 s motion rule of actuator section 8 for
+    every kind.
 13. **Group outcomes per member** (section 2.11).
 14. **A report direction with no command behind it**, best effort, with a
     declared refresh interval and a change age (section 3.7), and a **kind
@@ -1413,13 +1640,36 @@ specification and the guideline, made at their Phase 1:
     a kind has them (section 5.4).
 21. **Declaration records** on page 57, and the page ranges a kind may use:
     state pages 1-15 and kind declarations 57-59 (sections 2.4 and 2.12).
-22. **A position declaration** with the SIG TPMS position values, in place
-    of "front, rear, other" (section 2.12).
+22. **A position declaration** with a scheme: the SIG TPMS position values
+    for a wheel or axle, and body, frame and station schemes, in place of
+    "front, rear, other" (section 2.12).
 23. **Direct listening**: a component bound to another sensor reports what
     it hears as measurement records. The binding stays a manufacturer
     matter in v1 (section 2.13).
 24. **The service name**: *Equipment Component Service*, so the model is
     not tied to bicycles (owner ruling 2026-12-14).
+25. **Domain-neutral terms** in the shared rules: *operator* and *activity
+    state* (section 2; owner ruling 2026-12-17).
+26. **Kind, position and pairing window in BLE service data**, mandatory
+    for the service (section 1.2). The guideline's conventions table keeps
+    the connectionless data broadcast optional.
+27. **Feature bits for structure only**, bit 31 reserved, no extension flag
+    (section 1.3); and **BLE Data grows only at its end**, a receiver
+    stopping at the first unknown flag (section 2.1, rule 8).
+28. **Byte 7 of every page 1 free** for the `X_AUTH` tag (section 2.4), and
+    page 33 carrying the current SEQ.
+29. **Measured quantities as a common declaration** (id 3), and **page 70
+    naming an entry** of a multi-entry declaration (section 2.12).
+30. **A standard fault record** on page 53: severity, part, failure type and
+    a maker's code, mandatory for every kind that can set its fault bit,
+    dropper, suspension, strength and shifting included (section 2.14). The
+    failed-tag counts of actuator section 10.1 become a second record type
+    on that page.
+31. **Age from the original measurement**, across every hop (section 2.5).
+32. **The reason *too hot***, common to every kind (section 2.7).
+33. **Two clarifications**: declarations may be cached while the
+    configuration revision is unchanged (section 2.12), and a group's
+    members are the configured ones (section 2.11).
 
 ## 8. Owner rulings this draft relies on
 
@@ -1437,10 +1687,17 @@ All of 2026-12-14 unless dated.
 - **Verifying sensor data is optional** (section 2.10). Commands stay
   authenticated.
 - **Equipment Component Service** is the service's name.
+- **Domain-neutral shared terms and position schemes** (2026-12-17;
+  sections 2, 2.9 and 2.12).
+- **Kind in BLE advertising, mandatory** (2026-12-17; section 1.2).
+- **Byte 7 free on every page 1** (2026-12-17; section 2.4).
+- **Tire `CANCEL` is `HOLD` in every mode** (2026-12-17; section 5.6).
+- **The fault record is mandatory, lists present faults only, and a notice
+  does not set the fault bit** (2026-12-17; section 2.14).
 
 No departure from an earlier ruling remains in this draft.
 
-## 9. The draft's questions, as the owner ruled (2026-12-14)
+## 9. The draft's questions, as the owner ruled (2026-12-14 and 2026-12-17)
 
 | # | Question | Ruling | External review |
 |---|---|---|---|
@@ -1459,8 +1716,15 @@ No departure from an earlier ruling remains in this draft.
 | 13 | Service name | *Equipment Component Service* | New, from the owner |
 | 14 | Tire pressure format | uint16 hPa, gauge, on both radios, not the SIG TPMS format (section 5.10) | New, from the 2026-12-14 research |
 | 15 | Inputs from other sensors | No command carries sensor data. A head unit decides and commands, or a component listens directly (sections 2.2 and 2.13) | New, from the review of this draft |
+| 16 | Scope of the shared layer (2026-12-17) | Domain-neutral terms (*operator*, *activity state*) and position schemes. Kinds stay concrete; the quantity dictionary is not regrouped | Second review: proposed |
+| 17 | BLE advertising (2026-12-17) | Service data with kind, flags and position, mandatory (section 1.2) | Second review: proposed |
+| 18 | `X_AUTH` on page 1 (2026-12-17) | Byte 7 free on every kind's page 1: aero keeps the last procedure state in spare bits, tire moves its measurement age to page 2 | Second review: proposed |
+| 19 | Tire `CANCEL` in Maintain (2026-12-17) | The same as `HOLD`: the pressure reached becomes the setpoint | Second review: asked to state it |
+| 20 | Fault record (2026-12-17) | Mandatory for a component that can set its fault bit; present faults only, with past ones in the event history; a notice does not set the bit (section 2.14) | Third review: proposed a record with active, latched and historical states |
 
-## 10. External review (2026-12-14) and how it was handled
+## 10. External reviews and how they were handled
+
+### 10.1 First review (2026-12-14)
 
 | Review point | Handling |
 |---|---|
@@ -1486,6 +1750,40 @@ No departure from an earlier ruling remains in this draft.
 | A small first release per kind | **Adopted** (sections 3.5, 4.7, 5.9) |
 | Answers to the ten questions | Recorded beside each ruling (section 9) |
 | Conformance simulator, identical outcomes on both radios | **Adopted** (section 6), with a seventh device (deflate-only) |
+
+### 10.2 Second review (2026-12-17)
+
+| Review point | Handling |
+|---|---|
+| A1. Feature bits spent on display hints; add a bit-31 escape hatch | **Adopted as a rule** (section 1.3): bits for structure only, aero's automatic triggers moved to declaration 20, bit 31 reserved. The escape-hatch flag is **not adopted**, as for strength (its review point C1): declarations already grow without limit |
+| A2. Brake's 48-bit quantity mask, not shared, blind to manufacturer ids | **Adopted** as common declaration 3, a list of ids in records of four (section 2.12) |
+| A3. BLE packed flags cannot skip an unknown field | **Adopted** (section 2.1, rule 8): append only, stop at the first unknown set bit, lists carry a count. The "extended flags" bit is **not adopted**, for the reason in A1 |
+| B4. Kind in BLE advertising service data | **Adopted, mandatory** (owner ruling; section 1.2) |
+| B5. Byte 7 free on aero and tire page 1 | **Adopted** (owner ruling; section 2.4). Aero keeps the last procedure's state in byte 5's spare bits; the tire's measurement age moves to page 2 |
+| B6. Page 70 cannot ask for one entry of a list; Feature size | **Adopted** (section 2.12): descriptor byte 2 names the entry; Feature is read with Read Long |
+| B7. SEQ on a repeated page 33 | **Adopted** (section 2.4): page 33 carries the current SEQ |
+| C8. Tire `STEP` from a stale target | **Adopted** (section 5.6), without a time window: in Manual mode the target is the base only while a change is executing or pending |
+| C9. Leak rate too coarse | **Adopted**: 0.1 hPa/min (section 5.10) |
+| C10. Tire `CANCEL` in Maintain mode | **Stated** (owner ruling): the same as `HOLD` in every mode (section 5.6) |
+| C11. Ambiguous aero semantic ids | **Adopted** (section 4.3): ids other than Custom at most once per list |
+| C12. Brake start-time wrap; failover to demand; ABS mode category | **Adopted** (sections 3.3, 3.6). The start is a wrapping counter; the application signal falls back to demand; page 2 byte 1 carries a 4-bit mode category |
+| C13. Confirming *stationary* opens the pairing window | **Adopted** (section 2.9): a separate confirmation action, declared in common declaration 2 |
+| Part 2. Scope: personal mobility and sports equipment, not general IoT; FTMS not stretched | **Agreed**, as the service name already implies (section 1.1). Shared terms and position schemes adopted (owner ruling). Grouping the quantity dictionary by physical domain is **not adopted** (section 2.5). Kinds stay concrete |
+
+### 10.3 Third review: lessons from the CAN bus (2026-12-17)
+
+The aim was not to copy CAN, only to take what is clearly worth having.
+
+| Review point | Handling |
+|---|---|
+| 1. Structured faults (as J1939) | **Adopted, trimmed** (section 2.14): severity, part, failure type and a maker's code. **Not adopted**: a *latched* state (a fault is present until cleared), past faults on the page (the event history has them), a subject that is either a part or a quantity id (one byte with two meanings), and an occurrence count |
+| 2. Gateways: age across hops, no repeating of old values | **Adopted** for every component (section 2.5), without a gateway concept |
+| 2. Gateways: a multi-component advertising bit | **Not adopted.** A controller finds every service instance when it connects. To be looked at again with a real product |
+| 3. A configuration revision counter | **Already in the mandatory core** (actuator section 3). What a controller may cache is now stated (section 2.12) |
+| 4. Cooling down and derating | The reason *too hot* is **adopted** (section 2.7). A *derated* state is **not adopted**: severity *degraded* with *too hot* says it |
+| 5. A *fault reaction active* state | **Not adopted.** Fault and moving are separate bits already, and aero also has *at fallback by rule* |
+| 6. Expected group members | **Already covered** by the outcome per member and *member missing*. Now stated (section 2.11) |
+| Leave out: dynamic page mapping, real-time control, raw diagnostic sessions | **Agreed.** None is in the draft |
 
 ## 11. Research basis (Sonnet web research, 2026-12-14)
 

@@ -649,8 +649,8 @@ New quantity ids, after the 18-25 the strength draft proposes:
 | 18 | Gear table entry (O) | 2 gear. 3 number of entries. 4 what the value is: 0 teeth, 1 ratio. 5-6 value: uint16, teeth, or ratio in 0.001. 7 reserved. One record per gear |
 | 19 | Trim (C, with trim) | 2 steps available each way. 3-4 size of a step, uint16, 0.01 mm of cage travel (`0xFFFD` if the maker states none). 5-7 reserved |
 
-The common position declaration (id 1) is 0: a gear changer is told apart
-by its type.
+The common position declaration (id 1) is scheme 0, unspecified: a gear
+changer is told apart by its type.
 
 Kind-specific feature bits: 16 gear table, 17 trim, 18 measurement records,
 19 primary function, 20 local control, 21 recover after an impact release,

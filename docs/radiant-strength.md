@@ -146,8 +146,9 @@ Taken as they stand from [radiant-future-components.md](radiant-future-component
 
 What differs:
 
-1. **No riding state.** It means nothing here. Its place in the control
-   part is the **load state** (section 7.3).
+1. **No riding state.** It means nothing here. This kind's instance of the
+   common activity state (future-components section 2.9) is the **load
+   state** (section 7.3).
 2. **Two record IDs besides SEQ.** A rep and a set are events, not samples.
    The pages of one attempt carry its **attempt ID**, and the pages of one
    set its **set ID**, as the brake's application summary pages carry the
@@ -453,7 +454,8 @@ So the channel guarantees the essentials and fits the rest in as it can
 | 34 | Events | Set ended, calibration, faults; a machine's guard interventions (section 7.5) | M |
 | 48, 49 | Discovery | Common layout: kind 6, feature bits, session id, revisions, command set | M |
 | 50, 51 | Parameters | Rest timeout, thresholds (section 4.7) | C: bit 2 |
-| 52-56 | Sessions, diagnostics, coordination, statistics | As the actuator page map. Coordination (55) is not used | O |
+| 52, 54-56 | Sessions, diagnostics, coordination, statistics | As the actuator page map. Coordination (55) is not used | O |
+| 53 | Faults | The common fault record ([radiant-future-components.md](radiant-future-components.md) section 2.14) | C: it can set the fault bit |
 | 57 | Declarations | Section 4.5 | M |
 | 70 | Request | Common page requests; history for a paired controller (section 4.6) | M |
 | 80, 81, 82 | Common | Manufacturer, product, battery | M (82: C, battery powered) |
@@ -593,8 +595,9 @@ A manufacturer capability is a manufacturer declaration (page 57,
 
 ### 4.5 Declarations (page 57)
 
-Common ids 1-15 as in future-components section 2.12 (id 1, position on
-the vehicle, is sent as *not set*). This profile's own:
+Common ids 1-15 as in future-components section 2.12 (id 1, position, is
+sent with scheme 0, unspecified, or scheme 4 by a machine that numbers its
+stations or cables). This profile's own:
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
@@ -1000,7 +1003,8 @@ target and rounds to that unit. A dial that sent kilograms would drift: a
 ten clicks. A controller that knows the exact value it wants sends
 `SET_RESISTANCE`.
 
-**Load state** replaces the riding state: *engaged*, *ramping* (the load
+**Load state** is this kind's activity state (future-components section
+2.9), in place of the riding state: *engaged*, *ramping* (the load
 coming on or going off at the declared rate, or a low pre-tension that
 keeps the cable taut before a set), *disengaged* or *unknown*. **Ramping
 and unknown count as engaged.** Every rule that refuses something "while
