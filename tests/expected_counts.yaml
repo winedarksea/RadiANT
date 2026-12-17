@@ -141,7 +141,8 @@
 # 2026-12-12 (merge of wip/csc-sensor): 66, radiant.unit.ch4 and radiant.api.ch4 (CONFIG_RADIANT_MAX_CHANNELS=4:
 # the stack sized for a sensor).
 # 2026-12-16 (bluefin nrf52b): 67, radiant.backend.cc4 (the nRF backend on a TIMER with four compares).
-min_scenarios: 67
+# 2026-12-16: 68, radiant.backend.ble_1mbit (transmits in BLE's modulation).
+min_scenarios: 68
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -547,7 +548,8 @@ min_scenarios: 67
 # 2026-12-15 (bluefin sb6, 30390 executed): +9 (a wake during a thinned beacon x 9 radiant.api scenarios).
 # 2026-12-16 (bluefin nrf52b, 30513 executed): +81 (radiant.backend.cc4, new).
 # 2026-12-16: +4 (radiant.backend, .d2, .short_match and .cc4: test_die_temp.c).
-min_testcases: 28598
+# 2026-12-16: +72 (radiant.backend.ble_1mbit, new).
+min_testcases: 28670
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -859,6 +861,9 @@ min_cases.radiant.backend.short_match: 71
 # radiant.backend.cc4 (2026-12-16): the 70 radiant.backend cases on a four-CC TIMER,
 # plus 11 in src_cc4/test_cc4.c: the shared start compare and the nRF52832 errata.
 min_cases.radiant.backend.cc4: 82
+# radiant.backend.ble_1mbit (2026-12-16): the 71 radiant.backend cases but the two
+# caps parity ones, plus 3 in src_ble_1mbit/ (the mode each direction writes).
+min_cases.radiant.backend.ble_1mbit: 72
 min_cases.hrm_ble.sim_sched: 4
 # hrm_ble.publish (2026-11-27): apps/hrm_ble/tests/publish - radiant_ble_hrs_encode()
 # (flags, RR packing, MTU cap), the beat ring (N coalesced beats give N

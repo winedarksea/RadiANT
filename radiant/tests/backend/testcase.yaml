@@ -51,6 +51,19 @@ tests:
       - native_sim
     extra_args:
       - BACKEND_CC4=1
+  radiant.backend.ble_1mbit:
+    # CONFIG_RADIANT_NRF_TX_BLE_1MBIT: the suite (but its caps rows) with transmits in BLE's
+    # modulation, plus src_ble_1mbit/'s cases (which mode each direction and
+    # the coded PHY write).
+    tags:
+      - radiant
+      - mpsl
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_BLE_1MBIT=1
   radiant.backend.lp:
     # CONFIG_RADIANT_NRF_LOW_POWER (power plan pass B3): the backend's HFXO
     # release and two-edge wake against a simulated GRTC, HFXO and TIMER.

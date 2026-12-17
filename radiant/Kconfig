@@ -797,6 +797,17 @@ config RADIANT_NRF_SLIP_GUARD_RUN
 	  short match itself costs), 7 or fewer nothing measurable. 9 flags
 	  about 5 % of device numbers, 8 about 10 %.
 
+config RADIANT_NRF_TX_BLE_1MBIT
+	bool "EXPERIMENTAL: transmit 1 Mbit/s frames with BLE's modulation"
+	depends on RADIANT_BACKEND_NRF
+	help
+	  Transmit with the RADIO in Ble_1Mbit mode instead of Nrf_1Mbit. The
+	  frame's bits and its bit rate stay the same; only the frequency
+	  deviation is wider, as a BLE module's own transmissions are.
+	  Receiving is unchanged (Nrf_1Mbit), and so is the coded PHY.
+
+	  n (default): transmit in Nrf_1Mbit.
+
 config RADIANT_NRF_RX_DIAG
 	bool "DIAGNOSTIC: classify every tracked receive window's outcome"
 	depends on RADIANT_BACKEND_NRF

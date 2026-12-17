@@ -3366,6 +3366,12 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	if (rc != RADIANT_RADIO_OK_RC) {
 		goto fail;
 	}
+#if defined(CONFIG_RADIANT_NRF_TX_BLE_1MBIT)
+	/* This transmit's own copy: the memo and the receive path keep Nrf_1Mbit. */
+	if (fmt_regs.mode == (uint32_t)NRF_RADIO_MODE_NRF_1MBIT) {
+		fmt_regs.mode = (uint32_t)NRF_RADIO_MODE_BLE_1MBIT;
+	}
+#endif
 	/*
 	 * Static length: the format's own length is the only one allowed. Length-from-body:
 	 * STATLEN is 0, so the RADIO sends body[0] bytes with nothing checking them against

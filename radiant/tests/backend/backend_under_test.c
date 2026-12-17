@@ -42,6 +42,14 @@ static const uint32_t SystemCoreClock = 64000000u;
 #define CONFIG_RADIANT_SEARCH_SHORT_MATCH 1
 #endif
 
+/* -DBACKEND_BLE_1MBIT=1 (scenario radiant.backend.ble_1mbit): transmits in
+ * BLE's modulation, with the coded PHY compiled in to show it is left alone. */
+#if defined(BACKEND_BLE_1MBIT)
+#define CONFIG_RADIANT_NRF_TX_BLE_1MBIT 1
+#define CONFIG_RADIANT_PHY_LR_CODED 1
+#define RADIO_MODE_MODE_Ble_LR125Kbit 1
+#endif
+
 /* -DBACKEND_CC4=1 (scenario radiant.backend.cc4): a TIMER with four compare
  * channels on a PPI part (nRF52805/810), so both starts share CC_START, and the
  * nRF52832 receive errata compiled in against a register in RAM. */
