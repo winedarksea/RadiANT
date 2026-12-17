@@ -34,7 +34,7 @@ design should not be what makes it necessary.
 | A light in an ANT+ compatible network | A Garmin Edge pairs with our light on the bench. One Varia light ignored our connect commands, cause unknown | Find the cause |
 | ANT frames with BLE's modulation | Built as an option, default off. Stock receivers decode it, about 3 dB better than today's mode ([bench](evidence/bench/2026-12-16-ble-modulation.md)). Bandwidth not yet measured | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
 | Proof on a certified module | Method written. No test firmware or capture script | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
-| A product to start from | `apps/bike_light` is a bench fixture | [Starter light](#the-light-needs-no-phone) |
+| A product to start from | `apps/bike_light` is a bench fixture. It dims on boards with a PWM LED | [Starter light](#the-light-needs-no-phone) |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
 
 The change of modulation should also help very cheap BLE chips work in an ANT+
@@ -105,9 +105,13 @@ begin with an nRF52840 module such as the Raytac MDBT50Q. RadiANT also runs on t
 cheaper nRF52832, checked on air on Nordic's nRF52 DK, so a module with that chip
 needs a board file rather than a port.
 
-**It is a bench fixture, not yet a product.** It has a debug shell and switches its
-LEDs fully on or off. A starter light needs a button, dimming, no shell, and
-a one-page guide that takes a maker from the module to the signed declaration.
+**It is a bench fixture, not yet a product.** It has a debug shell. With
+`CONFIG_BIKE_LIGHT_PWM` it dims one PWM LED, by the pattern's level, the
+intensity a controller sets and the steady 80/60/40/20 % modes, and a brake
+is always full bright. The duty rule is a plain header that a light on
+another chip can reuse. The default build still switches its LEDs fully on or
+off. A starter light also needs a button, no shell, and a one-page guide that
+takes a maker from the module to the signed declaration.
 
 ### Use the module inside what was tested
 

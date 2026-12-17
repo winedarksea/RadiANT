@@ -48,7 +48,8 @@ config BIKE_LIGHT_INITIAL_MODE
 	help
 	  One of the modes the light advertises (src/light_glue.h): 0 off,
 	  1 steady, 6 slow flash, 7 fast flash, 62 Beacon + steady, 63
-	  Beacon. Any other fails the build (a BUILD_ASSERT in src/main.c):
+	  Beacon, and with BIKE_LIGHT_PWM also 2-5 (steady 80/60/40/20 %).
+	  Any other fails the build (a BUILD_ASSERT in src/main.c):
 	  radiant_light_master_init() would refuse it and the light would
 	  never open its channel.
 
@@ -70,6 +71,22 @@ config BIKE_LIGHT_BRAKE_TIMEOUT_MS
 	  Bike Lights Rev 2.0 (7.18.7) gives a forced brake event no length.
 	  It lasts until a cancel, or this long after the last force, so a
 	  lost cancel cannot leave the brake light on.
+
+config BIKE_LIGHT_PWM
+	bool "Dim the light: drive the board's pwm-led0 at a duty cycle"
+	depends on $(dt_alias_enabled,pwm-led0)
+	select PWM
+	help
+	  The light then dims (src/light_duty.h): page 2 reports it intensity
+	  capable, it advertises the steady 80/60/40/20 % modes, and LOW and
+	  MED segments and a controller's intensity set the duty at a 1 kHz
+	  period. A brake is always full bright. led0 and led1 are left
+	  alone, as pwm-led0 shares a pin with one of them on the nRF52840
+	  DK, the nRF54L15 DK and the XIAO nRF54LM20A.
+
+	  Off by default: the blink-sync gates time the GPIO build's LED
+	  edges with a logic analyser, and under PWM a LOW or MED segment is
+	  a 1 kHz chop, not one edge. The XIAO's board .conf turns it on.
 
 config BIKE_LIGHT_AUTO_INTENSITY
 	bool "Advertise Auto Intensity (page 2) and take page 34's setting"

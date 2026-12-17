@@ -26,10 +26,19 @@
 #include "light_clock.h"
 
 /* The modes the light advertises: steady, slow flash, fast flash (Table
- * 5-1's 1, 6, 7), and the RadiANT Beacon pair 63/62. */
+ * 5-1's 1, 6, 7), and the RadiANT Beacon pair 63/62. A light that dims
+ * (CONFIG_BIKE_LIGHT_PWM, light_duty.h) adds steady 80/60/40/20 % (2-5),
+ * which radiant_light_master gives those intensities. */
+#if defined(CONFIG_BIKE_LIGHT_PWM)
+#define BIKE_LIGHT_DIM_MODES                                                                   \
+	(RADIANT_PROFILE_LIGHT_MODE_BIT(2) | RADIANT_PROFILE_LIGHT_MODE_BIT(3) |               \
+	 RADIANT_PROFILE_LIGHT_MODE_BIT(4) | RADIANT_PROFILE_LIGHT_MODE_BIT(5))
+#else
+#define BIKE_LIGHT_DIM_MODES 0
+#endif
 #define BIKE_LIGHT_STD_MODES                                                                   \
 	(RADIANT_PROFILE_LIGHT_MODE_BIT(1) | RADIANT_PROFILE_LIGHT_MODE_BIT(6) |               \
-	 RADIANT_PROFILE_LIGHT_MODE_BIT(7))
+	 RADIANT_PROFILE_LIGHT_MODE_BIT(7) | BIKE_LIGHT_DIM_MODES)
 #define BIKE_LIGHT_BEACON_MODES true
 
 /* A constant expression: radiant_light_master_init() takes `m` as the

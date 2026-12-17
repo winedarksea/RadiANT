@@ -14,19 +14,40 @@ west build -b nrf54l15dk/nrf54l15/cpuapp apps/bike_light -- \
     -DCONFIG_BIKE_LIGHT_MANUFACTURER_ID=1
 ```
 
-Builds for `nrf54l15dk/nrf54l15/cpuapp` and `nrf52840dk/nrf52840`
-(`sample.yaml`). The Pro Micro is not a target: it has no LED in its board
-file and takes only images that can reboot to its bootloader over USB.
+Builds for `nrf54l15dk/nrf54l15/cpuapp`, `nrf52840dk/nrf52840` (also
+dimmable, `_pwm`) and the Seeed XIAO nRF54LM20A
+(`xiao_nrf54lm20a/nrf54lm20a/cpuapp`, with `-DBOARD_ROOT=<repo>`; its console
+is the SAMD11's serial port at 115200) (`sample.yaml`). The Pro Micro is not
+a target: it has no LED in its board file and takes only images that can
+reboot to its bootloader over USB.
 
 **Settings** (`Kconfig`): device number (one per board), transmission type
 (`0x05`; the shared channel uses its upper nibble with `6`), light type
 (taillight), manufacturer ID (255; give the boards of the blink gate
 different ones), and the mode at power-up: one the light advertises (0
-off, 1, 6, 7, 62 or 63, `src/light_glue.h`); any other fails the build.
+off, 1, 6, 7, 62 or 63, and 2–5 when it dims, `src/light_glue.h`); any
+other fails the build.
 
-**LEDs.** `led0` is lit at any level but off. `led1`, if the board has one,
-is lit at HIGH only, so Beacon + steady (mode 62) shows its base on `led0`
-and its 100 ms pulse on `led1`. Put the logic analyser on these pins.
+**LEDs.** In the default build, `led0` is lit at any level but off. `led1`,
+if the board has one, is lit at HIGH only, so Beacon + steady (mode 62)
+shows its base on `led0` and its 100 ms pulse on `led1`. Put the logic
+analyser on these pins.
+
+With `CONFIG_BIKE_LIGHT_PWM` the light dims: the board's `pwm-led0` alone
+shows it, at a 1 kHz duty cycle set by `src/light_duty.h`. Off is dark. A
+brake (page 34's or `light brake on`) is full bright whatever the intensity.
+Anything else is 255 × intensity % × the level's weight (LOW ⅓, MED ⅔,
+HIGH 1), linear, never rounding a lit level to dark. Intensity is the
+mode's (steady 80/60/40/20 % for modes 2–5, which the light then
+advertises) or a controller's Light Settings adjustment; the auto and
+invalid sentinels count as 100 %. Page 2 reports the light intensity
+capable. `led0` and `led1` are left alone, since `pwm-led0` is one of their
+pins on the nRF52840 DK, the nRF54L15 DK and the XIAO. The XIAO turns this
+on in its board `.conf` (its red LED); on the DKs it is off by default
+because the blink-sync gates time the GPIO edges, and under PWM a LOW or
+MED segment is a chop, not one edge. `light_duty.h` needs only radiant's
+headers, so a light on another part reuses the rule and writes its own PWM
+(never with interrupts masked).
 
 **Shell** (the console VCOM): `light status` prints the role, index, mode,
 secondaries and network count; `light mode <0-63>` sets the mode as a Light

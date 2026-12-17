@@ -1,0 +1,23 @@
+/*
+ * Seeed XIAO nRF54LM20A - the bike light on the board's red LED, dimmed
+ * through its own pwm-led0 (pwm20 OUT0, P1.22; CONFIG_BIKE_LIGHT_PWM in the
+ * .conf). Board definition: boards/seeed/xiao_nrf54lm20a, built with
+ * -DBOARD_ROOT=<repo>. The console and shell stay on uart20, the SAMD11's
+ * USB serial bridge (COM13 on this bench, 115200).
+ *
+ * The board's pwm-led0 period is 20 ms; src/main.c sets 1 ms at every write,
+ * so nothing here overrides it.
+ */
+/ {
+	chosen {
+		/*
+		 * The TIMER radiant's nrf backend owns outright, as in
+		 * apps/dongle/boards/xiao_nrf54lm20a_nrf54lm20a_cpuapp.overlay.
+		 */
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&timer20 {
+	status = "okay";
+};

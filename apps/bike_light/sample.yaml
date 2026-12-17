@@ -24,3 +24,20 @@ tests:
       - nrf52840dk/nrf52840
     extra_args:
       - RADIANT_BACKEND=nrf
+
+  # The dimmable light (CONFIG_BIKE_LIGHT_PWM) on the DK's pwm-led0 (LED1).
+  bike_light.ant_nrf52840_pwm:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - CONFIG_BIKE_LIGHT_PWM=y
+
+  # Seeed XIAO nRF54LM20A, dimmable on its red LED (the board .conf sets
+  # CONFIG_BIKE_LIGHT_PWM). A board this repository defines: twister needs
+  # --board-root <repo>, as apps/dongle's xiao_nrf54lm20a row.
+  bike_light.ant_xiao_lm20a:
+    platform_allow:
+      - xiao_nrf54lm20a/nrf54lm20a/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf

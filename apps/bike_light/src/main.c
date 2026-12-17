@@ -26,7 +26,9 @@
  *
  * LEDs: led0 is lit at any level but off, led1 (if the board has one) at
  * HIGH only, so Beacon + steady shows its base on led0 and its pulse on
- * led1.
+ * led1. With CONFIG_BIKE_LIGHT_PWM, pwm-led0 alone shows the light, dimmed
+ * by level, intensity and brake (light_duty.h), and led0/led1 are left
+ * alone: pwm-led0 is one of their pins on the boards this runs on.
  */
 
 #include <errno.h>
@@ -531,6 +533,54 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 
 /* ── LEDs ─────────────────────────────────────────────────────────────── */
 
+#if defined(CONFIG_BIKE_LIGHT_PWM)
+#include <zephyr/drivers/pwm.h>
+
+#include "light_duty.h"
+
+static const struct pwm_dt_spec pwm_led = PWM_DT_SPEC_GET(DT_ALIAS(pwm_led0));
+/* 1 kHz, not the boards' 20 ms: 50 Hz on a small LED flickers visibly at
+ * low duty (apps/dongle/rgb_xiao_nrf54lm20a.overlay). Polarity is the
+ * devicetree's. */
+#define LED_PWM_PERIOD PWM_MSEC(1)
+
+/* apply()'s intensity (% or a 0xFD-0xFF sentinel), under lock. */
+static uint8_t shown_intensity;
+
+/* Samples the light as the GPIO thread does and writes the duty only when
+ * it changes. The PWM write never masks interrupts (light_duty.h); the
+ * nrfx driver's one wait, for the peripheral to stop at 0 or 100 %, is at
+ * most one period. */
+static void led_thread_fn(void *a, void *b, void *c)
+{
+	int last = -1;
+
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	if (!pwm_is_ready_dt(&pwm_led)) {
+		LOG_ERR("pwm-led0 (%s) not ready: the light stays dark", pwm_led.dev->name);
+		return;
+	}
+	for (;;) {
+		k_spinlock_key_t key = k_spin_lock(&lock);
+		uint8_t level = radiant_light_master_output(&lm, light_clock_since(&clk, now_us()));
+		uint8_t duty = light_duty(level, shown_intensity,
+					  radiant_light_master_overrides(&lm));
+
+		k_spin_unlock(&lock, key);
+		if ((int)duty != last) {
+			uint32_t pulse = (uint32_t)(((uint64_t)LED_PWM_PERIOD * duty) /
+						    LIGHT_DUTY_MAX);
+
+			if (pwm_set_dt(&pwm_led, LED_PWM_PERIOD, pulse) == 0) {
+				last = duty;
+			}
+		}
+		k_usleep(LED_POLL_US);
+	}
+}
+#else
 #if DT_NODE_HAS_STATUS(DT_ALIAS(led0), okay)
 static const struct gpio_dt_spec led_on = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 #define HAVE_LED_ON 1
@@ -567,6 +617,7 @@ static void led_thread_fn(void *a, void *b, void *c)
 		k_usleep(LED_POLL_US);
 	}
 }
+#endif /* CONFIG_BIKE_LIGHT_PWM */
 
 /* Started by main() once the master is made: it would otherwise sample a
  * half-made one. */
@@ -807,11 +858,17 @@ SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
 /* radiant_light_master_init() refuses a power-up mode the light does not
  * advertise, and the light would never reach the air. */
 BUILD_ASSERT(BIKE_LIGHT_MODE_ADVERTISED(CONFIG_BIKE_LIGHT_INITIAL_MODE),
-	     "CONFIG_BIKE_LIGHT_INITIAL_MODE must be 0, 1, 6, 7, 62 or 63 (light_glue.h)");
+	     "CONFIG_BIKE_LIGHT_INITIAL_MODE must be a mode the light advertises: 0, 1, 6, 7, "
+	     "62 or 63, and 2-5 with CONFIG_BIKE_LIGHT_PWM (light_glue.h)");
 
+/* Called by the light with `lock` held (every caller of the master's entry
+ * points holds it). */
 static void apply(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity)
 {
 	ARG_UNUSED(ctx);
+#if defined(CONFIG_BIKE_LIGHT_PWM)
+	shown_intensity = intensity;
+#endif
 	LOG_INF("mode %u%s, intensity %u", mode, high_beam ? ", high beam" : "", intensity);
 }
 
@@ -839,6 +896,7 @@ int main(void)
 	cfg.group_sync = IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC);
 	cfg.sync_brake = IS_ENABLED(CONFIG_BIKE_LIGHT_SYNC_BRAKE);
 	cfg.auto_intensity = IS_ENABLED(CONFIG_BIKE_LIGHT_AUTO_INTENSITY);
+	cfg.intensity_capable = IS_ENABLED(CONFIG_BIKE_LIGHT_PWM);
 	cfg.brake_timeout_ms = CONFIG_BIKE_LIGHT_BRAKE_TIMEOUT_MS;
 	cfg.apply = apply;
 	(void)atomic_set(&closed_seen, 0);
@@ -847,6 +905,10 @@ int main(void)
 		LOG_ERR("radiant_light_master_init: %d", err);
 		return 0;
 	}
+#if defined(CONFIG_BIKE_LIGHT_PWM)
+	/* init() calls no apply(): the power-up mode's intensity. */
+	shown_intensity = lm.intensity;
+#endif
 	k_thread_start(led_thread);
 	LOG_INF("RadiANT bike light: ANT+ 0x23 #%u tt 0x%02x, manufacturer %u",
 		CONFIG_BIKE_LIGHT_DEVICE_NUMBER, CONFIG_BIKE_LIGHT_TRANS_TYPE,
