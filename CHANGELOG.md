@@ -31,6 +31,13 @@ reads.
 - Nordic's NFC tag library stopped answering phones once RadiANT started, because
   RadiANT took the crystal oscillator in a way that locked the library out.
 
+- nRF52840 and nRF52833 reported signal strength 1 dB too low with the chip
+  between 11 and 30 degC, and 2 dB too low from 31 to 50 degC. The die
+  temperature was read ten times too small, so the chip's RSSI temperature
+  correction always used its cold setting. Proximity search compares the same
+  value, so it now accepts sensors that were 1 to 2 dB below its threshold. The
+  logged die temperature is right on every nRF part.
+
 ## [1.3.1] - 2026-12-13
 
 ### Changed

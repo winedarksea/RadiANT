@@ -16,7 +16,7 @@ typedef struct {
 		 TXPOWER, MODE, FREQUENCY, TXADDRESS;
 } NRF_RADIO_Type;
 typedef struct { uint32_t unused; } NRF_TIMER_Type;
-typedef struct { uint32_t unused; } NRF_TEMP_Type;
+typedef struct { int32_t TEMP; } NRF_TEMP_Type;
 
 extern NRF_RADIO_Type fake_radio_regs;
 extern NRF_TIMER_Type fake_timer_regs;
@@ -237,7 +237,7 @@ static inline uint32_t nrf_timer_task_address_get(NRF_TIMER_Type *t, nrf_timer_t
 static inline void nrf_temp_task_trigger(NRF_TEMP_Type *t, nrf_temp_task_t k) { (void)t; (void)k; }
 static inline bool nrf_temp_event_check(NRF_TEMP_Type *t, nrf_temp_event_t e) { (void)t; (void)e; return true; }
 static inline void nrf_temp_event_clear(NRF_TEMP_Type *t, nrf_temp_event_t e) { (void)t; (void)e; }
-static inline int32_t nrf_temp_result_get(NRF_TEMP_Type *t) { (void)t; return 100; }
+static inline int32_t nrf_temp_result_get(NRF_TEMP_Type *t) { return t->TEMP; }
 
 static inline uint32_t NVIC_GetEnableIRQ(int n) { (void)n; return 0u; }
 static inline void NVIC_EnableIRQ(int n) { (void)n; }

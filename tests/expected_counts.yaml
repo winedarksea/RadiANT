@@ -546,7 +546,8 @@ min_scenarios: 67
 # scenario); the rest is earlier coverage whose floors had not been raised.
 # 2026-12-15 (bluefin sb6, 30390 executed): +9 (a wake during a thinned beacon x 9 radiant.api scenarios).
 # 2026-12-16 (bluefin nrf52b, 30513 executed): +81 (radiant.backend.cc4, new).
-min_testcases: 28594
+# 2026-12-16: +4 (radiant.backend, .d2, .short_match and .cc4: test_die_temp.c).
+min_testcases: 28598
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -843,21 +844,21 @@ min_cases.radiant.gate: 106
 # 33 with the review's search-window edge case.
 # +2 (item 7): the direct and MPSL caps rows of caps_presets.h.
 # 2026-11-24: raised to the observed count on 430562b (was 35).
-min_cases.radiant.backend: 70
+min_cases.radiant.backend: 71
 # radiant.backend.d2: the same suite with CONFIG_RADIANT_GATE_MPSL_D2 (the
 # staged branches run d2_settle_now()). 54, the observed count (2026-11-20).
 # 55 with the review's case (as radiant.backend).
 # 67 with item 5's remaining 12 (as radiant.backend).
 # 68 with the review's search-window edge case.
 # +2 (item 7): caps parity, as radiant.backend.
-min_cases.radiant.backend.d2: 70
+min_cases.radiant.backend.d2: 71
 # radiant.backend.short_match: the same suite with CONFIG_RADIANT_SEARCH_SHORT_MATCH
 # (ADR 0022, the shipping default), so test_caps_parity.c compares the shipping
 # nRF rows (filter_wildcard_dev true). 70, the observed count (2026-11-21).
-min_cases.radiant.backend.short_match: 70
+min_cases.radiant.backend.short_match: 71
 # radiant.backend.cc4 (2026-12-16): the 70 radiant.backend cases on a four-CC TIMER,
 # plus 11 in src_cc4/test_cc4.c: the shared start compare and the nRF52832 errata.
-min_cases.radiant.backend.cc4: 81
+min_cases.radiant.backend.cc4: 82
 min_cases.hrm_ble.sim_sched: 4
 # hrm_ble.publish (2026-11-27): apps/hrm_ble/tests/publish - radiant_ble_hrs_encode()
 # (flags, RR packing, MTU cap), the beat ring (N coalesced beats give N

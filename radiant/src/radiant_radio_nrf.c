@@ -4919,9 +4919,10 @@ int radiant_radio_nrf_die_temp_c(int16_t *out)
 	nrf_temp_event_clear(NRF_TEMP, NRF_TEMP_EVENT_DATARDY);
 
 	/* TEMP is 2's-complement, 0.25 degC steps (hal/nrf_temp.h). *25 turns
-	 * quarter-degrees into centi-degrees without an intermediate float. */
+	 * quarter-degrees into centi-degrees without an intermediate float.
+	 * The part's -40 to +105 degC is -4000 to 10500, well inside int16_t. */
 	raw = nrf_temp_result_get(NRF_TEMP);
-	*out = (int16_t)(raw * 25 / 10);
+	*out = (int16_t)(raw * 25);
 
 	nrf_temp_task_trigger(NRF_TEMP, NRF_TEMP_TASK_STOP);
 	return RADIANT_RADIO_OK_RC;
