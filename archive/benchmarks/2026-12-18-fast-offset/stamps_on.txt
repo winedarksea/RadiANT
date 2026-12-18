@@ -1,0 +1,4 @@
+#30001 tt 5: 3092 frames over 30.0 s (103.1/s of 120)
+  vector pattern: best rotation 2, rms 19.3 us (drift -11.1 us/s); next-best rotation rms 362.3 us
+  no offset (flat): rms 296.9 us
+  VERDICT: matches the vectors
