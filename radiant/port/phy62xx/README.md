@@ -7,7 +7,11 @@ frames directly. This folder holds:
 - a radio backend for those chips (`radiant_radio_phy62xx.c`);
 - the board code an image needs (`phy62xx_board.c`: start-up, clock, watchdog, UART console, a GPIO);
 - **a complete bike light** (`light/`), which a maker can build for their own
-  module by changing a few settings.
+  module by changing a few settings;
+- a **RAM loader** (`loader/`): from the light's console, another image is loaded
+  into RAM and run, with no button and nothing written to flash;
+- **spectrum_tx** (`spectrum_tx/`): back-to-back ANT frames for a spectrum
+  analyser, loaded into RAM through that loader.
 
 It was built and tested on the **Ai-Thinker PB-03F** module (QFN32 package; the
 chip reports itself as a PHY6222). That module has a US grant,
@@ -51,8 +55,9 @@ much of the RAM they use.
 
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
-58 KB. The light uses about 54 KB with link-time optimisation, which the build
-turns on, and 3.7 KB is left for the stack (about 1.6 KB used on the bench). A bigger product would need code
+58 KB. The light uses about 55.5 KB with link-time optimisation, which the build
+turns on, and 2.4 KB is left for the stack (about 1.7 KB used on the bench; the
+link refuses less than 2 KB). A bigger product would need code
 in flash run in place (XIP), as the vendor's own images do. That is not done yet.
 
 ## Make it your light
@@ -95,6 +100,8 @@ The console takes one command per line:
 | `m <mode>` | Set a mode, as a controller's Settings for every light would |
 | `b 1` / `b 0` | Brake light on / off |
 | `R` | Reset |
+| `q` | Quiet: close the light's channels and stop, for the loader (only `R` brings the light back) |
+| `L <len> <sum>`, `J` | Take a stage 2 into the loader window, start it (quiet only; [loader/README.md](loader/README.md)) |
 
 ## Load it
 
@@ -127,9 +134,18 @@ stick playing controller and other light (RF 57, period 4084, device number 2319
 | From flash, with a Garmin Edge and a Varia | Paired as a new light; main on its own; with the Varia on, moved into the Varia's network as light 2 and followed the Edge's modes without dropping |
 | Secondary's slot move (forced crossing) | Under a main one count fast, 15 min: 8 moves, each landing half a period from the shared slot; the main never lost |
 
-Record: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidence/bench/2026-12-17-phy62xx-light.md).
-Not yet tested: flash timing against the network clock, range, and the
-bandwidth measurement.
+Records: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidence/bench/2026-12-17-phy62xx-light.md),
+and with a Zephyr light in the same network,
+[docs/evidence/bench/2026-12-18-mixed-light-network.md](../../../docs/evidence/bench/2026-12-18-mixed-light-network.md).
+
+Not yet tested:
+
+- flash timing against the network clock;
+- range;
+- the bandwidth measurement (spectrum_tx and the analyser script are ready);
+- the RAM loader and spectrum_tx on the module: they are built but not
+  flashed. The light in flash (8c2de878) has no loader, and only the boot ROM
+  can replace it, which needs a button press.
 
 ## Notes for the next port
 

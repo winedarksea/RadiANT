@@ -443,6 +443,104 @@ static void led_update(radiant_time_t now)
 	phy62xx_gpio_set(LIGHT_LED_GPIO, pos * LIGHT_DUTY_MAX < (uint32_t)duty * PWM_PERIOD_US);
 }
 
+/* ── Quiet and RAM loader (console q, L, J) ───────────────────────────── */
+
+#if LIGHT_CONSOLE
+/* `q`: the light stops being a light, so that `L` and `J` have the radio and
+ * the stack to themselves (loader/README.md). Only a reset (`R`) brings it
+ * back. */
+static bool quiet;
+
+static bool channels_closed(void)
+{
+	uint8_t a = 0xFFu, b = 0xFFu;
+
+	/* Channel status bits 1:0: 0 unassigned, 1 assigned, 2 searching,
+	 * 3 tracking. Anything below 2 is not on the air. */
+	(void)radiant_ant_channel_status_get(LIGHT_CH, &a);
+	(void)radiant_ant_channel_status_get(SHARED_CH, &b);
+	return (a & 3u) < 2u && (b & 3u) < 2u;
+}
+
+static void go_quiet(void)
+{
+	if (!quiet) {
+		quiet = true;
+		rephasing = false;      /* a CLOSED event must not reopen 0x23 */
+		open_kind = SH_NONE;    /* nor count as the main light lost */
+		shared_due = NEVER;
+		secondary_due = NEVER;
+		(void)radiant_ant_channel_close(LIGHT_CH);
+		if (cur_kind != SH_NONE) {
+			(void)radiant_ant_channel_close(SHARED_CH);
+		}
+		phy62xx_gpio_set(LIGHT_LED_GPIO, false);
+	}
+	phy62xx_uart_printf("quiet, channels %s (R to reset)\r\n",
+			    channels_closed() ? "closed" : "closing");
+}
+
+/* `L <len> <sum>` (hex, as the bench's s2load.py sends them) and `J`. */
+static void console_loader(char c, const uint32_t *a, int n)
+{
+	int rc;
+
+	if (!quiet || !channels_closed()) {
+		phy62xx_uart_puts("L/J: refused unless quiet (q first)\r\n");
+		return;
+	}
+	if (c == 'L') {
+		if (n != 2) {
+			phy62xx_uart_puts("L <len> <sum>, hex\r\n");
+			return;
+		}
+		rc = phy62xx_loader_take(a[0], a[1]);
+		phy62xx_uart_printf("%s %d\r\n", rc == 0 ? "ok" : "bad", rc);
+		return;
+	}
+	(void)radiant_radio_disable();
+	phy62xx_uart_puts("jump\r\n");
+	rc = phy62xx_loader_jump();
+	/* Refused: the radio stays off; `R` brings the light back. */
+	phy62xx_uart_printf("bad %d\r\n", rc);
+}
+
+/* Up to `max` numbers in `base` from p. */
+static int parse_nums(const char *p, uint32_t *out, int max, uint32_t base)
+{
+	int n = 0;
+
+	while (*p != '\0' && n < max) {
+		uint32_t v = 0u;
+		bool any = false;
+
+		while (*p == ' ') {
+			p++;
+		}
+		for (;; p++) {
+			uint32_t d;
+
+			if (*p >= '0' && *p <= '9') {
+				d = (uint32_t)(*p - '0');
+			} else if (base == 16u && *p >= 'a' && *p <= 'f') {
+				d = (uint32_t)(*p - 'a' + 10);
+			} else if (base == 16u && *p >= 'A' && *p <= 'F') {
+				d = (uint32_t)(*p - 'A' + 10);
+			} else {
+				break;
+			}
+			v = v * base + d;
+			any = true;
+		}
+		if (!any) {
+			break;
+		}
+		out[n++] = v;
+	}
+	return n;
+}
+#endif
+
 /* ── Console ──────────────────────────────────────────────────────────── */
 
 #if LIGHT_CONSOLE
@@ -536,8 +634,19 @@ static void console_line(const char *l)
 	case 'R':
 		phy62xx_reset();
 		break;
+	case 'q':
+		go_quiet();
+		break;
+	case 'L':
+	case 'J': {
+		uint32_t a[2];
+
+		console_loader(l[0], a, parse_nums(l + 1, a, 2, 16u));
+		break;
+	}
 	default:
-		phy62xx_uart_puts("s status, c counts, m <mode>, b 1|0 brake, R reset\r\n");
+		phy62xx_uart_puts("s status, c counts, k sched, m <mode>, b 1|0 brake, R reset, "
+				  "q quiet, L <len> <sum>, J\r\n");
 		break;
 	}
 }
@@ -640,6 +749,13 @@ int main(void)
 		if (now - t_poll > poll_max_us) {
 			poll_max_us = (uint32_t)(now - t_poll);
 		}
+#if LIGHT_CONSOLE
+		if (quiet) {
+			console_poll();
+			phy62xx_uart_drain();
+			continue;
+		}
+#endif
 		if (shared_due <= now) {
 			shared_work();
 		}
