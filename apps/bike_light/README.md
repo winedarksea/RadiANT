@@ -88,6 +88,19 @@ timing counting each message exactly once. The LED thread
 samples `radiant_light_master_level()` every 500 us, so an edge is late by
 up to 0.5 ms plus the event thread's latency.
 
+**A secondary's own slot.** A secondary keeps sending on its `0x23`
+channel, on its own crystal, while its main's shared slot runs on the
+main's, at the same period, so the two slots slide through each other.
+Met, the radio serves one of them: both lose frames for minutes and the
+secondary can lose its main (a PB-03F under a Varia, 2026-12-17). Once a
+second, on a `0x23` transmission, the light measures the gap between its
+last `0x23` frame and the last shared frame it heard; within a sixth of a
+period (about 21 ms) a work item closes the `0x23` channel and reopens it
+half a period from the shared slot, with an open offset, and loads a page
+for its first frame. That costs one silent period, at most about every 17
+minutes at 40 ppm (`src/light_slot.h`, tested in `tests/clock`, with a
+two-hour drift run). `light counts` shows the moves.
+
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
 `prj.conf`, `docs/device-profiles.md` §3.21). The light sends page `0xF9`
 every 8th message of its `0x23` rotation, its position stamped for the

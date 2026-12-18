@@ -125,10 +125,11 @@ stick playing controller and other light (RF 57, period 4084, device number 2319
 | Secondary light | Connect as index 2 under another main light: found the main's shared channel, answered 248 polls, took forwarded and broadcast Settings, left on Disconnect |
 | Main light silent for 4 s | The secondary searched again and relocked. After 30 s of silence it gives up and returns to unconnected |
 | From flash, with a Garmin Edge and a Varia | Paired as a new light; main on its own; with the Varia on, moved into the Varia's network as light 2 and followed the Edge's modes without dropping |
+| Secondary's slot move (forced crossing) | Under a main one count fast, 15 min: 8 moves, each landing half a period from the shared slot; the main never lost |
 
 Record: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidence/bench/2026-12-17-phy62xx-light.md).
-Not yet tested: the secondary's slot move on air (below), flash timing against
-the network clock, range, and the bandwidth measurement.
+Not yet tested: flash timing against the network clock, range, and the
+bandwidth measurement.
 
 ## Notes for the next port
 
@@ -136,7 +137,9 @@ the network clock, range, and the bandwidth measurement.
   the main's, at one period, so they slide through each other. Met, both lose
   frames and the secondary loses its main (bench, under a Varia). The light
   reopens its 0x23 channel half a period from the shared slot when they come
-  within a sixth of a period (`phase_check()` in `light/main.c`).
+  within a sixth of a period (`phase_check()` in `light/main.c`, the
+  arithmetic in `apps/bike_light/src/light_slot.h`, which the Zephyr light
+  shares).
 - The CPU runs at 48 MHz from the DLL (`PHY62XX_SYS_CLK`). At 16 MHz the stack
   is too slow to acknowledge in ANT's 1.56 ms turnaround.
 - Interrupts go through the ROM's jump table at 0x1fff0000 (entry 224 + IRQ

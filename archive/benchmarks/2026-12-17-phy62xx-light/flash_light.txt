@@ -1,0 +1,42 @@
+waiting
+PHY62x2/TG7100B: Release RST_N if RTS is not connected...
+ST17H66B: Turn on the power...
+Chip Reset Ok. Response: b'cmd>>:'
+Revision: b'001340c4 6222M005'
+FlashID: 1340c4, size: 512 kbytes
+PHY6222 - connected Ok
+---- Segments Table -------------------------------------
+Segment: 1fff0000 <- Flash addr: 00005000, Size: 00000400
+Segment: 1fff1838 <- Flash addr: 00005400, Size: 0000c0dc
+Segment: 1fffd918 <- Flash addr: 000114dc, Size: 000000e8
+write 002000 304 bytes
+Erase sector Flash at 0x00002000... ok
+Write 0x00000130 bytes to Flash at 0x00002000... ok
+write 005000 1024 bytes
+Erase sector Flash at 0x00005000... ok
+Write 0x00000400 bytes to Flash at 0x00005000... ok
+write 005400 49372 bytes
+Erase sector Flash at 0x00006000... ok
+Erase sector Flash at 0x00007000... ok
+Erase sector Flash at 0x00008000... ok
+Erase sector Flash at 0x00009000... ok
+Erase sector Flash at 0x0000a000... ok
+Erase sector Flash at 0x0000b000... ok
+Erase sector Flash at 0x0000c000... ok
+Erase sector Flash at 0x0000d000... ok
+Erase sector Flash at 0x0000e000... ok
+Erase sector Flash at 0x0000f000... ok
+Erase sector Flash at 0x00010000... ok
+Erase sector Flash at 0x00011000... ok
+Write 0x00002000 bytes to Flash at 0x00005400... ok
+Write 0x00002000 bytes to Flash at 0x00007400... ok
+Write 0x00002000 bytes to Flash at 0x00009400... ok
+Write 0x00002000 bytes to Flash at 0x0000b400... ok
+Write 0x00002000 bytes to Flash at 0x0000d400... ok
+Write 0x00002000 bytes to Flash at 0x0000f400... ok
+Write 0x000000dc bytes to Flash at 0x00011400... ok
+write 0114dc 232 bytes
+Write 0x000000e8 bytes to Flash at 0x000114dc... ok
+readback bad words: 0
+b'\r\nRadiANT light on PHY62xx: #23199 tt 0x05 type 2\r\n0x23 open\r\n'
+b'#23199 tt 0x05: unconnected, index 0, mode 0, 0 secondaries, count 12, shared none\r\n'

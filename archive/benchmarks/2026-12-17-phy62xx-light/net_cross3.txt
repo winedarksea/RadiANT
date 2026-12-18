@@ -1,0 +1,51 @@
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+   0.00 main #4321 period 4084, light #23199 period 4084
+   4.04 SEND connect index 2 under main 4321
+   4.17 connect -> TX_COMPLETED
+  10.02 10 s: shared replies 46, 0x23 heard 81, longest 0x23 silence 126 ms
+  20.07 10 s: shared replies 80, 0x23 heard 80, longest 0x23 silence 126 ms
+  30.04 10 s: shared replies 77, 0x23 heard 80, longest 0x23 silence 127 ms
+  40.01 10 s: shared replies 78, 0x23 heard 80, longest 0x23 silence 134 ms
+  50.03 10 s: shared replies 81, 0x23 heard 81, longest 0x23 silence 128 ms
+  60.00 10 s: shared replies 69, 0x23 heard 79, longest 0x23 silence 249 ms
+  70.04 10 s: shared replies 71, 0x23 heard 80, longest 0x23 silence 127 ms
+  80.01 10 s: shared replies 80, 0x23 heard 80, longest 0x23 silence 128 ms
+  90.04 10 s: shared replies 75, 0x23 heard 81, longest 0x23 silence 135 ms
+ 100.01 10 s: shared replies 70, 0x23 heard 79, longest 0x23 silence 249 ms
+ 110.04 10 s: shared replies 77, 0x23 heard 80, longest 0x23 silence 126 ms
+ 120.01 10 s: shared replies 70, 0x23 heard 79, longest 0x23 silence 250 ms
+ 130.04 10 s: shared replies 72, 0x23 heard 81, longest 0x23 silence 128 ms
+ 140.01 10 s: shared replies 76, 0x23 heard 80, longest 0x23 silence 157 ms
+ 150.03 10 s: shared replies 76, 0x23 heard 80, longest 0x23 silence 126 ms
+ 160.00 10 s: shared replies 80, 0x23 heard 80, longest 0x23 silence 128 ms
+ 170.05 10 s: shared replies 76, 0x23 heard 81, longest 0x23 silence 126 ms
+ 180.02 10 s: shared replies 80, 0x23 heard 79, longest 0x23 silence 250 ms
+ 190.03 10 s: shared replies 79, 0x23 heard 80, longest 0x23 silence 126 ms
+ 200.00 10 s: shared replies 60, 0x23 heard 80, longest 0x23 silence 129 ms
+ 210.05 10 s: shared replies 80, 0x23 heard 81, longest 0x23 silence 126 ms
+ 220.02 10 s: shared replies 63, 0x23 heard 79, longest 0x23 silence 249 ms
+ 230.03 10 s: shared replies 69, 0x23 heard 80, longest 0x23 silence 126 ms
+ 240.00 10 s: shared replies 68, 0x23 heard 78, longest 0x23 silence 250 ms
+ 250.06 10 s: shared replies 69, 0x23 heard 81, longest 0x23 silence 140 ms
+ 260.05 10 s: shared replies 68, 0x23 heard 80, longest 0x23 silence 142 ms
+ 270.00 10 s: shared replies 80, 0x23 heard 77, longest 0x23 silence 250 ms
+ 280.00 10 s: shared replies 79, 0x23 heard 80, longest 0x23 silence 126 ms
+ 290.07 10 s: shared replies 80, 0x23 heard 81, longest 0x23 silence 131 ms
+ 300.04 10 s: shared replies 80, 0x23 heard 80, longest 0x23 silence 126 ms
+ 310.01 10 s: shared replies 80, 0x23 heard 78, longest 0x23 silence 250 ms
+ 320.00 SEND disconnect all
+ 320.00 10 s: shared replies 80, 0x23 heard 79, longest 0x23 silence 248 ms
+END shared replies 2371 0x23 heard 2604 longest 0x23 silence 250 ms

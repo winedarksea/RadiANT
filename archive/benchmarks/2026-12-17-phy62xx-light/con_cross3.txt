@@ -1,0 +1,68 @@
+  7.066 shared slave open: #4321 tt 0x06
+ 10.027 >> c
+ 10.116 0x23 tx 11202 moved 11, 0x24 tx 9088 failed 0 rx 9210 | radio tx 20293/9 rx 9213 crc 51 other 2 drop 101 late 0 lost 0
+ 10.116 irqs radio 42078 alarm 41730, aborts 133 spurious 0 busy 0 toolate 0 empty 0, longest poll 445 us, stack never used 1172 B
+ 25.037 >> c
+ 25.122 0x23 tx 11322 moved 11, 0x24 tx 9209 failed 0 rx 9331 | radio tx 20534/9 rx 9334 crc 51 other 2 drop 101 late 0 lost 0
+ 25.122 irqs radio 42560 alarm 42212, aborts 133 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+ 40.005 >> c
+ 40.090 0x23 tx 11442 moved 11, 0x24 tx 9324 failed 0 rx 9446 | radio tx 20769/9 rx 9449 crc 51 other 2 drop 102 late 0 lost 0
+ 40.090 irqs radio 43036 alarm 42687, aborts 133 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+ 55.019 >> c
+ 55.106 0x23 tx 11563 moved 11, 0x24 tx 9444 failed 0 rx 9566 | radio tx 21010/9 rx 9569 crc 51 other 2 drop 102 late 0 lost 0
+ 55.106 irqs radio 43518 alarm 43169, aborts 133 spurious 0 busy 0 toolate 0 empty 0, longest poll 616 us, stack never used 1172 B
+ 70.023 >> c
+ 70.109 0x23 tx 11683 moved 11, 0x24 tx 9545 failed 0 rx 9669 | radio tx 21231/9 rx 9672 crc 53 other 2 drop 104 late 0 lost 0
+ 70.109 irqs radio 43989 alarm 43631, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+ 85.037 >> c
+ 85.116 0x23 tx 11804 moved 11, 0x24 tx 9665 failed 0 rx 9789 | radio tx 21472/9 rx 9792 crc 53 other 2 drop 104 late 0 lost 0
+ 85.116 irqs radio 44471 alarm 44113, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+100.001 >> c
+100.085 0x23 tx 11924 moved 11, 0x24 tx 9772 failed 0 rx 9896 | radio tx 21699/9 rx 9899 crc 53 other 2 drop 106 late 0 lost 0
+100.085 irqs radio 44940 alarm 44580, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+115.015 >> c
+115.092 0x23 tx 12044 moved 11, 0x24 tx 9889 failed 0 rx 10013 | radio tx 21936/9 rx 10016 crc 53 other 2 drop 107 late 0 lost 0
+115.092 irqs radio 45419 alarm 45058, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+130.032 >> c
+130.113 0x23 tx 12165 moved 11, 0x24 tx 9996 failed 0 rx 10120 | radio tx 22164/9 rx 10123 crc 53 other 2 drop 109 late 0 lost 0
+130.113 irqs radio 45890 alarm 45527, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+145.042 >> c
+145.117 0x23 tx 12285 moved 11, 0x24 tx 10104 failed 0 rx 10228 | radio tx 22392/9 rx 10231 crc 53 other 2 drop 112 late 0 lost 0
+145.117 irqs radio 46362 alarm 45996, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+160.045 >> c
+160.129 0x23 tx 12405 moved 11, 0x24 tx 10223 failed 0 rx 10347 | radio tx 22632/9 rx 10350 crc 53 other 2 drop 112 late 0 lost 0
+160.129 irqs radio 46842 alarm 46476, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+175.045 >> c
+175.129 0x23 tx 12526 moved 11, 0x24 tx 10338 failed 0 rx 10462 | radio tx 22867/9 rx 10465 crc 53 other 2 drop 113 late 0 lost 0
+175.129 irqs radio 47319 alarm 46952, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+190.025 >> c
+190.100 0x23 tx 12646 moved 11, 0x24 tx 10459 failed 0 rx 10583 | radio tx 23108/9 rx 10586 crc 53 other 2 drop 113 late 0 lost 0
+190.100 irqs radio 47801 alarm 47434, aborts 135 spurious 0 busy 0 toolate 0 empty 0, longest poll 616 us, stack never used 1172 B
+205.024 >> c
+205.114 0x23 tx 12766 moved 11, 0x24 tx 10559 failed 0 rx 10685 | radio tx 23328/9 rx 10688 crc 54 other 2 drop 114 late 0 lost 0
+205.114 irqs radio 48267 alarm 47894, aborts 137 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+220.029 >> c
+220.106 0x23 tx 12887 moved 11, 0x24 tx 10664 failed 0 rx 10791 | radio tx 23554/9 rx 10794 crc 55 other 2 drop 116 late 0 lost 0
+220.106 irqs radio 48738 alarm 48361, aborts 138 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+235.037 >> c
+235.119 0x23 tx 13007 moved 11, 0x24 tx 10769 failed 0 rx 10896 | radio tx 23779/9 rx 10899 crc 55 other 2 drop 121 late 0 lost 0
+235.119 irqs radio 49209 alarm 48827, aborts 138 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+250.010 >> c
+250.088 0x23 tx 13127 moved 11, 0x24 tx 10869 failed 0 rx 10997 | radio tx 23999/9 rx 11000 crc 56 other 2 drop 124 late 0 lost 0
+250.088 irqs radio 49674 alarm 49287, aborts 139 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+265.028 >> c
+265.110 0x23 tx 13248 moved 11, 0x24 tx 10978 failed 0 rx 11107 | radio tx 24229/9 rx 11110 crc 56 other 2 drop 124 late 0 lost 0
+265.110 irqs radio 50147 alarm 49759, aborts 140 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+280.035 >> c
+280.117 0x23 tx 13368 moved 11, 0x24 tx 11098 failed 0 rx 11227 | radio tx 24469/9 rx 11230 crc 56 other 2 drop 124 late 0 lost 0
+280.117 irqs radio 50627 alarm 50239, aborts 140 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+295.047 >> c
+295.123 0x23 tx 13489 moved 11, 0x24 tx 11218 failed 0 rx 11348 | radio tx 24710/9 rx 11351 crc 56 other 2 drop 124 late 0 lost 0
+295.123 irqs radio 51110 alarm 50722, aborts 140 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+310.006 >> c
+310.085 0x23 tx 13609 moved 11, 0x24 tx 11339 failed 0 rx 11468 | radio tx 24951/9 rx 11471 crc 56 other 2 drop 124 late 0 lost 0
+310.085 irqs radio 51591 alarm 51203, aborts 140 spurious 0 busy 0 toolate 0 empty 0, longest poll 616 us, stack never used 1172 B
+323.208 shared channel closed
+325.013 >> c
+325.092 0x23 tx 13729 moved 11, 0x24 tx 11443 failed 0 rx 11573 | radio tx 25175/9 rx 11576 crc 56 other 2 drop 124 late 0 lost 0
+325.092 irqs radio 52040 alarm 51652, aborts 140 spurious 0 busy 0 toolate 0 empty 0, longest poll 616 us, stack never used 1172 B

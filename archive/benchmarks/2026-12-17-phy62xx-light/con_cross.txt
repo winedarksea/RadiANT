@@ -1,0 +1,259 @@
+  7.990 mode 1, intensity 100
+  7.990 shared slave open: #4321 tt 0x06
+  8.988 0x23 moved half a period from the shared slot
+ 10.032 >> c
+ 10.111 0x23 tx 184 moved 1, 0x24 tx 16 failed 0 rx 17 | radio tx 201/0 rx 18 crc 0 other 0 drop 0 late 0 lost 0
+ 10.111 irqs radio 403 alarm 402, aborts 2 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+ 20.002 >> s
+ 20.063 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 264, shared slave
+ 25.040 >> c
+ 25.125 0x23 tx 304 moved 1, 0x24 tx 137 failed 0 rx 138 | radio tx 442/0 rx 139 crc 0 other 0 drop 0 late 0 lost 0
+ 25.125 irqs radio 885 alarm 884, aborts 2 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+ 40.033 >> c
+ 40.117 0x23 tx 425 moved 1, 0x24 tx 257 failed 0 rx 258 | radio tx 683/0 rx 259 crc 0 other 0 drop 0 late 0 lost 0
+ 40.117 irqs radio 1367 alarm 1366, aborts 2 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+ 50.007 >> s
+ 50.067 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 505, shared slave
+ 55.046 >> c
+ 55.135 0x23 tx 545 moved 1, 0x24 tx 378 failed 0 rx 379 | radio tx 924/0 rx 380 crc 0 other 0 drop 0 late 0 lost 0
+ 55.135 irqs radio 1849 alarm 1848, aborts 2 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+ 70.029 >> c
+ 70.115 0x23 tx 665 moved 1, 0x24 tx 498 failed 0 rx 499 | radio tx 1164/0 rx 500 crc 0 other 0 drop 0 late 0 lost 0
+ 70.115 irqs radio 2329 alarm 2328, aborts 2 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+ 80.011 >> s
+ 80.071 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 746, shared slave
+ 85.047 >> c
+ 85.128 0x23 tx 786 moved 1, 0x24 tx 619 failed 0 rx 620 | radio tx 1406/0 rx 621 crc 0 other 0 drop 0 late 0 lost 0
+ 85.128 irqs radio 2813 alarm 2812, aborts 2 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+100.018 >> c
+100.105 0x23 tx 906 moved 1, 0x24 tx 726 failed 0 rx 728 | radio tx 1633/0 rx 729 crc 1 other 0 drop 5 late 0 lost 0
+100.105 irqs radio 3287 alarm 3279, aborts 3 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+102.991 0x23 moved half a period from the shared slot
+110.044 >> s
+110.106 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 987, shared slave
+115.031 >> c
+115.118 0x23 tx 1026 moved 2, 0x24 tx 836 failed 0 rx 839 | radio tx 1863/1 rx 840 crc 1 other 0 drop 6 late 0 lost 0
+115.118 irqs radio 3760 alarm 3749, aborts 5 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+130.048 >> c
+130.135 0x23 tx 1146 moved 2, 0x24 tx 957 failed 0 rx 960 | radio tx 2104/1 rx 961 crc 1 other 0 drop 6 late 0 lost 0
+130.135 irqs radio 4242 alarm 4231, aborts 5 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+140.020 >> s
+140.080 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 1228, shared slave
+145.010 >> c
+145.097 0x23 tx 1266 moved 2, 0x24 tx 1057 failed 0 rx 1062 | radio tx 2324/1 rx 1063 crc 1 other 0 drop 10 late 0 lost 0
+145.097 irqs radio 4710 alarm 4691, aborts 7 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+160.038 >> c
+160.115 0x23 tx 1387 moved 2, 0x24 tx 1168 failed 0 rx 1174 | radio tx 2556/1 rx 1175 crc 1 other 0 drop 10 late 0 lost 0
+160.115 irqs radio 5185 alarm 5164, aborts 8 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+170.018 >> s
+170.081 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 1469, shared slave
+175.004 >> c
+175.080 0x23 tx 1507 moved 2, 0x24 tx 1272 failed 0 rx 1279 | radio tx 2780/1 rx 1280 crc 1 other 0 drop 12 late 0 lost 0
+175.080 irqs radio 5654 alarm 5629, aborts 9 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+190.009 >> c
+190.083 0x23 tx 1627 moved 2, 0x24 tx 1377 failed 0 rx 1386 | radio tx 3005/1 rx 1387 crc 1 other 0 drop 14 late 0 lost 0
+190.083 irqs radio 6125 alarm 6094, aborts 11 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+200.029 >> s
+200.093 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 1709, shared slave
+205.023 >> c
+205.099 0x23 tx 1748 moved 2, 0x24 tx 1496 failed 0 rx 1505 | radio tx 3245/1 rx 1506 crc 3 other 0 drop 14 late 0 lost 0
+205.099 irqs radio 6609 alarm 6576, aborts 11 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+220.041 >> c
+220.120 0x23 tx 1868 moved 2, 0x24 tx 1598 failed 0 rx 1609 | radio tx 3467/1 rx 1610 crc 3 other 0 drop 14 late 0 lost 0
+220.120 irqs radio 7073 alarm 7038, aborts 13 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+224.980 0x23 moved half a period from the shared slot
+230.000 >> s
+230.068 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 1950, shared slave
+235.037 >> c
+235.125 0x23 tx 1987 moved 3, 0x24 tx 1707 failed 0 rx 1719 | radio tx 3695/2 rx 1720 crc 5 other 0 drop 14 late 0 lost 0
+235.125 irqs radio 7543 alarm 7505, aborts 15 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+250.004 >> c
+250.082 0x23 tx 2107 moved 3, 0x24 tx 1809 failed 0 rx 1823 | radio tx 3917/2 rx 1824 crc 6 other 0 drop 16 late 0 lost 0
+250.082 irqs radio 8013 alarm 7968, aborts 17 spurious 0 busy 0 toolate 0 empty 0, longest poll 619 us, stack never used 1172 B
+260.024 >> s
+260.097 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 2191, shared slave
+265.035 >> c
+265.109 0x23 tx 2228 moved 3, 0x24 tx 1920 failed 0 rx 1935 | radio tx 4149/2 rx 1936 crc 6 other 0 drop 16 late 0 lost 0
+265.109 irqs radio 8488 alarm 8441, aborts 18 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+280.043 >> c
+280.121 0x23 tx 2348 moved 3, 0x24 tx 2041 failed 0 rx 2056 | radio tx 4390/2 rx 2057 crc 6 other 0 drop 16 late 0 lost 0
+280.121 irqs radio 8970 alarm 8923, aborts 18 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+290.012 >> s
+290.076 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 2432, shared slave
+295.050 >> c
+295.140 0x23 tx 2468 moved 3, 0x24 tx 2161 failed 0 rx 2176 | radio tx 4630/2 rx 2177 crc 6 other 0 drop 16 late 0 lost 0
+295.140 irqs radio 9450 alarm 9403, aborts 18 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+310.008 >> c
+310.081 0x23 tx 2588 moved 3, 0x24 tx 2263 failed 0 rx 2280 | radio tx 4852/2 rx 2281 crc 7 other 0 drop 16 late 0 lost 0
+310.081 irqs radio 9915 alarm 9865, aborts 20 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+320.031 >> s
+320.098 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 2673, shared slave
+325.022 >> c
+325.102 0x23 tx 2709 moved 3, 0x24 tx 2353 failed 0 rx 2373 | radio tx 5063/2 rx 2374 crc 7 other 0 drop 22 late 0 lost 0
+325.102 irqs radio 10377 alarm 10318, aborts 23 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+340.037 >> c
+340.114 0x23 tx 2829 moved 3, 0x24 tx 2455 failed 0 rx 2477 | radio tx 5285/2 rx 2478 crc 7 other 0 drop 25 late 0 lost 0
+340.114 irqs radio 10844 alarm 10780, aborts 25 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+343.980 0x23 moved half a period from the shared slot
+350.018 >> s
+350.090 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 2913, shared slave
+355.018 >> c
+355.107 0x23 tx 2949 moved 4, 0x24 tx 2575 failed 0 rx 2597 | radio tx 5525/2 rx 2598 crc 7 other 0 drop 25 late 0 lost 0
+355.107 irqs radio 11323 alarm 11259, aborts 26 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+370.025 >> c
+370.109 0x23 tx 3069 moved 4, 0x24 tx 2696 failed 0 rx 2718 | radio tx 5766/2 rx 2719 crc 7 other 0 drop 25 late 0 lost 0
+370.109 irqs radio 11805 alarm 11741, aborts 26 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+380.022 >> s
+380.085 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 3154, shared slave
+385.028 >> c
+385.116 0x23 tx 3190 moved 4, 0x24 tx 2807 failed 0 rx 2830 | radio tx 5998/2 rx 2831 crc 7 other 0 drop 27 late 0 lost 0
+385.116 irqs radio 12282 alarm 12214, aborts 27 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+400.042 >> c
+400.126 0x23 tx 3310 moved 4, 0x24 tx 2927 failed 0 rx 2950 | radio tx 6238/2 rx 2951 crc 8 other 0 drop 27 late 0 lost 0
+400.126 irqs radio 12764 alarm 12695, aborts 27 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+410.024 >> s
+410.093 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 3395, shared slave
+415.012 >> c
+415.091 0x23 tx 3430 moved 4, 0x24 tx 3028 failed 0 rx 3053 | radio tx 6459/2 rx 3054 crc 9 other 0 drop 31 late 0 lost 0
+415.091 irqs radio 13233 alarm 13156, aborts 29 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+430.022 >> c
+430.101 0x23 tx 3551 moved 4, 0x24 tx 3149 failed 0 rx 3174 | radio tx 6701/2 rx 3175 crc 9 other 0 drop 31 late 0 lost 0
+430.101 irqs radio 13717 alarm 13640, aborts 29 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+440.049 >> s
+440.113 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 3636, shared slave
+442.981 0x23 moved half a period from the shared slot
+445.040 >> c
+445.128 0x23 tx 3670 moved 5, 0x24 tx 3260 failed 0 rx 3286 | radio tx 6931/3 rx 3287 crc 9 other 0 drop 31 late 0 lost 0
+445.128 irqs radio 14187 alarm 14109, aborts 31 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+460.002 >> c
+460.081 0x23 tx 3790 moved 5, 0x24 tx 3371 failed 0 rx 3398 | radio tx 7162/3 rx 3399 crc 9 other 0 drop 32 late 0 lost 0
+460.081 irqs radio 14661 alarm 14580, aborts 32 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+470.040 >> s
+470.115 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 3877, shared slave
+475.001 >> c
+475.077 0x23 tx 3910 moved 5, 0x24 tx 3491 failed 0 rx 3518 | radio tx 7402/3 rx 3519 crc 10 other 0 drop 32 late 0 lost 0
+475.077 irqs radio 15142 alarm 15061, aborts 32 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+490.006 >> c
+490.095 0x23 tx 4030 moved 5, 0x24 tx 3584 failed 0 rx 3614 | radio tx 7615/3 rx 3615 crc 10 other 0 drop 32 late 0 lost 0
+490.095 irqs radio 15601 alarm 15514, aborts 35 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+500.032 >> s
+500.097 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 4117, shared slave
+505.014 >> c
+505.101 0x23 tx 4151 moved 5, 0x24 tx 3691 failed 0 rx 3722 | radio tx 7843/3 rx 3723 crc 11 other 0 drop 34 late 0 lost 0
+505.101 irqs radio 16074 alarm 15983, aborts 36 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+520.042 >> c
+520.118 0x23 tx 4271 moved 5, 0x24 tx 3811 failed 0 rx 3842 | radio tx 8083/3 rx 3843 crc 11 other 0 drop 35 late 0 lost 0
+520.118 irqs radio 16556 alarm 16464, aborts 36 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+530.021 >> s
+530.087 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 4358, shared slave
+535.005 >> c
+535.085 0x23 tx 4391 moved 5, 0x24 tx 3895 failed 0 rx 3930 | radio tx 8287/3 rx 3931 crc 12 other 0 drop 35 late 0 lost 0
+535.085 irqs radio 17005 alarm 16908, aborts 40 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+550.014 >> c
+550.100 0x23 tx 4512 moved 5, 0x24 tx 4016 failed 0 rx 4051 | radio tx 8529/3 rx 4052 crc 12 other 0 drop 35 late 0 lost 0
+550.100 irqs radio 17489 alarm 17392, aborts 40 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+557.982 0x23 moved half a period from the shared slot
+560.038 >> s
+560.104 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 4599, shared slave
+565.031 >> c
+565.109 0x23 tx 4631 moved 6, 0x24 tx 4116 failed 0 rx 4153 | radio tx 8748/4 rx 4154 crc 12 other 1 drop 37 late 0 lost 0
+565.109 irqs radio 17952 alarm 17850, aborts 43 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+580.050 >> c
+580.132 0x23 tx 4751 moved 6, 0x24 tx 4210 failed 0 rx 4250 | radio tx 8962/4 rx 4251 crc 12 other 1 drop 38 late 0 lost 0
+580.132 irqs radio 18414 alarm 18305, aborts 46 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+590.030 >> s
+590.090 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 4840, shared slave
+595.006 >> c
+595.092 0x23 tx 4871 moved 6, 0x24 tx 4320 failed 0 rx 4360 | radio tx 9192/4 rx 4361 crc 12 other 2 drop 42 late 0 lost 0
+595.092 irqs radio 18889 alarm 18775, aborts 46 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+610.030 >> c
+610.112 0x23 tx 4992 moved 6, 0x24 tx 4439 failed 0 rx 4479 | radio tx 9432/4 rx 4480 crc 12 other 2 drop 43 late 0 lost 0
+610.112 irqs radio 19371 alarm 19256, aborts 46 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+620.045 >> s
+620.113 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 5081, shared slave
+625.032 >> c
+625.109 0x23 tx 5112 moved 6, 0x24 tx 4560 failed 0 rx 4600 | radio tx 9673/4 rx 4601 crc 12 other 2 drop 43 late 0 lost 0
+625.109 irqs radio 19853 alarm 19738, aborts 46 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+640.036 >> c
+640.111 0x23 tx 5233 moved 6, 0x24 tx 4680 failed 0 rx 4720 | radio tx 9914/4 rx 4721 crc 12 other 2 drop 43 late 0 lost 0
+640.111 irqs radio 20335 alarm 20220, aborts 46 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+650.014 >> s
+650.074 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 5321, shared slave
+655.050 >> c
+655.138 0x23 tx 5353 moved 6, 0x24 tx 4801 failed 0 rx 4841 | radio tx 10155/4 rx 4842 crc 12 other 2 drop 43 late 0 lost 0
+655.138 irqs radio 20817 alarm 20702, aborts 46 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+670.006 >> c
+670.086 0x23 tx 5473 moved 6, 0x24 tx 4912 failed 0 rx 4953 | radio tx 10386/4 rx 4954 crc 13 other 2 drop 43 late 0 lost 0
+670.086 irqs radio 21290 alarm 21173, aborts 47 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+670.976 0x23 moved half a period from the shared slot
+680.025 >> s
+680.092 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 5562, shared slave
+685.011 >> c
+685.096 0x23 tx 5592 moved 7, 0x24 tx 5007 failed 0 rx 5050 | radio tx 10600/5 rx 5051 crc 13 other 2 drop 48 late 0 lost 0
+685.096 irqs radio 21752 alarm 21626, aborts 50 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+700.017 >> c
+700.093 0x23 tx 5712 moved 7, 0x24 tx 5104 failed 0 rx 5150 | radio tx 10817/5 rx 5151 crc 14 other 2 drop 49 late 0 lost 0
+700.093 irqs radio 22218 alarm 22084, aborts 53 spurious 0 busy 0 toolate 0 empty 0, longest poll 616 us, stack never used 1172 B
+710.036 >> s
+710.102 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 5803, shared slave
+715.022 >> c
+715.099 0x23 tx 5833 moved 7, 0x24 tx 5224 failed 0 rx 5270 | radio tx 11058/5 rx 5271 crc 14 other 2 drop 49 late 0 lost 0
+715.099 irqs radio 22700 alarm 22566, aborts 53 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+730.023 >> c
+730.108 0x23 tx 5953 moved 7, 0x24 tx 5345 failed 0 rx 5391 | radio tx 11299/5 rx 5392 crc 14 other 2 drop 49 late 0 lost 0
+730.108 irqs radio 23182 alarm 23048, aborts 53 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+740.042 >> s
+740.111 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 6044, shared slave
+745.047 >> c
+745.124 0x23 tx 6073 moved 7, 0x24 tx 5456 failed 0 rx 5503 | radio tx 11530/5 rx 5504 crc 14 other 2 drop 49 late 0 lost 0
+745.124 irqs radio 23655 alarm 23519, aborts 54 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+760.003 >> c
+760.093 0x23 tx 6193 moved 7, 0x24 tx 5551 failed 0 rx 5600 | radio tx 11745/5 rx 5601 crc 17 other 2 drop 50 late 0 lost 0
+760.093 irqs radio 24116 alarm 23974, aborts 56 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+770.038 >> s
+770.101 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 6285, shared slave
+775.033 >> c
+775.121 0x23 tx 6314 moved 7, 0x24 tx 5660 failed 0 rx 5711 | radio tx 11975/5 rx 5712 crc 17 other 2 drop 51 late 0 lost 0
+775.121 irqs radio 24591 alarm 24446, aborts 58 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+790.000 >> c
+790.087 0x23 tx 6434 moved 7, 0x24 tx 5753 failed 0 rx 5807 | radio tx 12188/5 rx 5808 crc 18 other 2 drop 51 late 0 lost 0
+790.087 irqs radio 25048 alarm 24899, aborts 61 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+793.981 0x23 moved half a period from the shared slot
+800.036 >> s
+800.104 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 6526, shared slave
+805.047 >> c
+805.128 0x23 tx 6553 moved 8, 0x24 tx 5847 failed 0 rx 5904 | radio tx 12401/6 rx 5905 crc 20 other 2 drop 51 late 0 lost 0
+805.128 irqs radio 25508 alarm 25352, aborts 65 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+820.010 >> c
+820.093 0x23 tx 6673 moved 8, 0x24 tx 5950 failed 0 rx 6008 | radio tx 12624/6 rx 6009 crc 20 other 2 drop 54 late 0 lost 0
+820.093 irqs radio 25976 alarm 25815, aborts 66 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+830.040 >> s
+830.105 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 6766, shared slave
+835.028 >> c
+835.105 0x23 tx 6794 moved 8, 0x24 tx 6041 failed 0 rx 6102 | radio tx 12836/6 rx 6103 crc 21 other 2 drop 55 late 0 lost 0
+835.105 irqs radio 26436 alarm 26268, aborts 69 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+850.008 >> c
+850.086 0x23 tx 6914 moved 8, 0x24 tx 6130 failed 0 rx 6194 | radio tx 13045/6 rx 6195 crc 23 other 2 drop 61 late 0 lost 0
+850.086 irqs radio 26900 alarm 26718, aborts 72 spurious 0 busy 0 toolate 0 empty 0, longest poll 618 us, stack never used 1172 B
+860.036 >> s
+860.112 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 7007, shared slave
+865.025 >> c
+865.114 0x23 tx 7034 moved 8, 0x24 tx 6200 failed 0 rx 6269 | radio tx 13235/6 rx 6270 crc 25 other 2 drop 66 late 0 lost 0
+865.114 irqs radio 27347 alarm 27148, aborts 77 spurious 0 busy 0 toolate 0 empty 0, longest poll 619 us, stack never used 1172 B
+880.043 >> c
+880.123 0x23 tx 7155 moved 8, 0x24 tx 6315 failed 0 rx 6385 | radio tx 13471/6 rx 6386 crc 25 other 2 drop 66 late 0 lost 0
+880.123 irqs radio 27827 alarm 27626, aborts 78 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+890.031 >> s
+890.095 #23199 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 7248, shared slave
+895.013 >> c
+895.097 0x23 tx 7275 moved 8, 0x24 tx 6426 failed 0 rx 6497 | radio tx 13702/6 rx 6498 crc 25 other 2 drop 67 late 0 lost 0
+895.097 irqs radio 28300 alarm 28097, aborts 79 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+904.048 shared channel closed
+910.013 >> c
+910.088 0x23 tx 7395 moved 8, 0x24 tx 6497 failed 0 rx 6569 | radio tx 13893/6 rx 6570 crc 25 other 2 drop 67 late 0 lost 0
+910.088 irqs radio 28683 alarm 28480, aborts 79 spurious 0 busy 0 toolate 0 empty 0, longest poll 617 us, stack never used 1172 B
+920.039 >> s
+920.103 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 7489, shared none
+925.031 >> c
+925.106 0x23 tx 7516 moved 8, 0x24 tx 6497 failed 0 rx 6569 | radio tx 14014/6 rx 6570 crc 25 other 2 drop 67 late 0 lost 0
+925.106 irqs radio 28925 alarm 28722, aborts 79 spurious 0 busy 0 toolate 0 empty 0, longest poll 415 us, stack never used 1172 B
