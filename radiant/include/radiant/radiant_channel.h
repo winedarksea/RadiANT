@@ -513,6 +513,20 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 radiant_time_t radiant_channel_slot_step_us(uint8_t channel);
 #endif
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+/* radiant_ant_fast_offset_set(): the fast-beacon offset on this channel
+ * (radiant_fast_offset.h). Legal on any assigned channel, open or not; kept
+ * until the channel is assigned again or unassigned. Returns OK,
+ * INVALID_MESSAGE or WRONG_STATE (not assigned). */
+radiant_channel_err_t radiant_channel_fast_offset_set(uint8_t channel, bool on);
+#endif
+
+/* The instant of the slot `n` steps after the next one (n = 0 is
+ * radiant_channel_next_slot()), with its fast-beacon offset if the channel
+ * has one, or RADIANT_TIME_NEVER. A step is radiant_channel_slot_step_us()
+ * where there is a standby divisor, else one period. */
+radiant_time_t radiant_channel_slot_after(uint8_t channel, uint32_t n);
+
 /* radiant_ant_channel_radio_freq_set(): an index, 0..124, meaning 2400+N MHz.
  * Returns OK, INVALID_MESSAGE, WRONG_STATE, or INVALID_PARAM (> 124). */
 radiant_channel_err_t radiant_channel_rf_freq_set(uint8_t channel, uint8_t freq);

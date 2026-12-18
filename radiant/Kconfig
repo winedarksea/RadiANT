@@ -1763,6 +1763,27 @@ config RADIANT_MASTER_STANDBY
 	  For an actuator that beacons fast while in use and slowly between
 	  (docs/radiant-shifting.md section 8). One byte of RAM per channel.
 
+config RADIANT_FAST_SLOT_OFFSET
+	bool "fast-beacon timing offset (per channel, set by the app)"
+	depends on RADIANT_MASTER_STANDBY
+	default n
+	help
+	  Adds radiant_ant_fast_offset_set(): on a channel the app enables, a
+	  master delays each slot of its every-slot grid by 0 to 1 ms, by a
+	  pattern of 30 slots derived from its device number
+	  (radiant_fast_offset.h), so two fast masters on one frequency do not
+	  stay aligned. Slot 0 of the cycle, the slot a thinned master keeps,
+	  is never delayed, and a thinned master sends no offsets at all. The
+	  grid itself stays exact: offsets never accumulate.
+
+	  A slave on an enabled channel finds its master's place in the
+	  pattern from the gaps between frames, then expects each frame at its
+	  offset, so its window guard does not grow. Until then its window is
+	  1 ms wider on each side.
+
+	  An experiment (docs/radiant-link-review.md priority 3), off by
+	  default. About 160 B of RAM for 32 channels.
+
 config RADIANT_MASTER_REPLY_EARLY_US
 	int "master turnaround: listen this long before the slave reply (us)"
 	depends on RADIANT_ANT_API
