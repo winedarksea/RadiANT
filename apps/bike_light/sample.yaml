@@ -33,6 +33,14 @@ tests:
       - RADIANT_BACKEND=nrf
       - CONFIG_BIKE_LIGHT_PWM=y
 
+  # The nRF52 DK (nRF52832): the second Zephyr light on the bench beside
+  # the PB-03F (mixed network). Console on uart0.
+  bike_light.ant_nrf52832:
+    platform_allow:
+      - nrf52dk/nrf52832
+    extra_args:
+      - RADIANT_BACKEND=nrf
+
   # Seeed XIAO nRF54LM20A, dimmable on its red LED (the board .conf sets
   # CONFIG_BIKE_LIGHT_PWM). A board this repository defines: twister needs
   # --board-root <repo>, as apps/dongle's xiao_nrf54lm20a row.

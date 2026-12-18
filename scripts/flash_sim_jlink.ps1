@@ -49,6 +49,12 @@
 .PARAMETER ReadbackBytes
     How much to save with -ReadbackPath. Default 0x17D000 (nRF54L15 RRAM).
 
+.PARAMETER BaseAddress
+    Flash start for -ReadbackPath and for programming a .bin. Default 0x0.
+    The nRF5340 network core's flash starts at 0x01000000: with
+    -Device nRF5340_xxAA_NET pass -BaseAddress 0x01000000, or the readback
+    silently returns the application core's flash.
+
 .PARAMETER Serial
     Probe serial number, for when more than one J-Link is attached. With two
     DKs on the bench J-Link cannot choose and fails every command with
@@ -77,7 +83,8 @@ param(
     [string]$Serial,
     [switch]$Erase,
     [string]$ReadbackPath,
-    [int]$ReadbackBytes = 0x17D000
+    [int]$ReadbackBytes = 0x17D000,
+    [int]$BaseAddress = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -164,14 +171,14 @@ if ($Erase) {
 if ($ReadbackPath) {
     $ReadbackPath = [System.IO.Path]::GetFullPath($ReadbackPath)
     $lines += @(
-        ('savebin {0} 0x0 0x{1:X}' -f $ReadbackPath, $ReadbackBytes),
+        ('savebin {0} 0x{2:X} 0x{1:X}' -f $ReadbackPath, $ReadbackBytes, $BaseAddress),
         'r',
         'g',
         'q'
     )
 } elseif ($HexPath -like '*.bin') {
-    # A readback (above) restores at address 0.
-    $lines += @("loadbin $HexPath 0x0", 'r', 'g', 'q')
+    # A readback (above) restores at the address it was read from.
+    $lines += @(('loadbin {0} 0x{1:X}' -f $HexPath, $BaseAddress), 'r', 'g', 'q')
 } else {
     $lines += @(
         "loadfile $HexPath",
@@ -184,7 +191,7 @@ if ($ReadbackPath) {
 Set-Content -Path $script -Value $lines -Encoding ascii
 
 if ($ReadbackPath) {
-    Write-Host ('Reading 0x{0:X} bytes of {1} into {2}' -f $ReadbackBytes, $Device, $ReadbackPath)
+    Write-Host ('Reading 0x{0:X} bytes at 0x{3:X} of {1} into {2}' -f $ReadbackBytes, $Device, $ReadbackPath, $BaseAddress)
 } else {
     $sizeKb = [math]::Round((Get-Item $HexPath).Length / 1KB, 1)
     Write-Host "Flashing $HexPath ($sizeKb KB) to $Device at $Speed kHz"
