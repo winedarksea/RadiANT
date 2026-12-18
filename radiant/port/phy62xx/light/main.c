@@ -42,6 +42,7 @@
 #include "light_clock.h"
 #include "light_duty.h"
 #include "light_glue.h"
+#include "light_slot.h"
 
 #define LIGHT_CH  0u
 #define SHARED_CH 1u
@@ -56,15 +57,6 @@
 /* Software PWM: 500 Hz. */
 #define PWM_PERIOD_US 2000u
 #define NEVER RADIANT_TIME_NEVER
-/* A secondary's own 0x23 slot and its main's shared slot repeat at one
- * period on two clocks, so they slide through each other at the crystals'
- * difference; met, both lose frames for minutes and the secondary loses
- * its main (bench, 2026-12-17: under a Varia, 16 misses, then search).
- * Within PHASE_GUARD_US the 0x23 channel is reopened half a period from
- * the shared slot: one silent period, at most every ~17 min at 40 ppm. */
-#define PHASE_GUARD_US (LIGHT_CLOCK_PERIOD_US / 6u)
-#define PHASE_CHECK_US 1000000u
-#define PHASE_SHARED_FRESH_US 10000000u
 
 _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
 	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63");
@@ -246,28 +238,15 @@ static void shared_work(void)
 
 /* ── A secondary's 0x23 slot, away from its main's shared slot ───────── */
 
-/* Distance between two slot grids of one period: 0 to half a period. The
- * two times are seconds apart (phase_check()), so 32 bits hold the
- * difference: the M0 has no divider, and 64-bit division costs 1 KB. */
-static uint32_t slot_gap_us(radiant_time_t a, radiant_time_t b)
-{
-	int32_t  d = (int32_t)(uint32_t)(a - b) % (int32_t)LIGHT_CLOCK_PERIOD_US;
-	uint32_t g = (uint32_t)(d < 0 ? d + (int32_t)LIGHT_CLOCK_PERIOD_US : d);
-
-	return g > LIGHT_CLOCK_PERIOD_US / 2u ? LIGHT_CLOCK_PERIOD_US - g : g;
-}
-
-/* Once a second: a skipped slot keeps its grid, so the last frame of each
- * channel still places it. */
+/* Once a second (light_slot.h): a skipped slot keeps its grid, so the
+ * last frame of each channel still places it. */
 static void phase_check(radiant_time_t now)
 {
 	if (open_kind != SH_SLAVE || rephasing || now < phase_check_due) {
 		return;
 	}
-	phase_check_due = now + PHASE_CHECK_US;
-	if (shared_rx_at == 0u || now - shared_rx_at > PHASE_SHARED_FRESH_US ||
-	    light_tx_at == 0u || now - light_tx_at > PHASE_SHARED_FRESH_US ||
-	    slot_gap_us(light_tx_at, shared_rx_at) >= PHASE_GUARD_US) {
+	phase_check_due = now + LIGHT_SLOT_CHECK_US;
+	if (!light_slot_crossing((uint32_t)now, (uint32_t)light_tx_at, (uint32_t)shared_rx_at)) {
 		return;
 	}
 	if (radiant_ant_channel_close(LIGHT_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR) {
@@ -279,25 +258,25 @@ static void phase_check(radiant_time_t now)
  * it opens, plus the offset (radiant_channel.h). */
 static void light_reopen(void)
 {
-	radiant_time_t now = radiant_radio_now();
-	radiant_time_t at = shared_rx_at + LIGHT_CLOCK_PERIOD_US / 2u;
+	uint8_t body[8];
 	uint32_t off_us;
 
 	if (!rephasing) {
 		return;
 	}
 	rephasing = false;
-	while (at < now + LIGHT_CLOCK_PERIOD_US + SHARED_PHASE_SLACK_US) {
-		at += LIGHT_CLOCK_PERIOD_US;
-	}
-	off_us = (uint32_t)(at - now - LIGHT_CLOCK_PERIOD_US); /* < a period + slack */
+	off_us = light_slot_reopen_us((uint32_t)radiant_radio_now(), (uint32_t)shared_rx_at);
 	light_tx_at = 0u;
 	rephases++;
-	if (radiant_ant_channel_open_with_offset(LIGHT_CH,
-						 (uint16_t)(off_us * 4096u / 125000u)) !=
+	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
 	    RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		(void)radiant_ant_channel_open(LIGHT_CH);
 	}
+	/* A page for the first frame, as at start-up (main()). */
+	radiant_light_master_next(&lm, body);
+	take_action();
+	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
+	kick();
 	phy62xx_uart_puts("0x23 moved half a period from the shared slot\r\n");
 }
 

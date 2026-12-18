@@ -16,7 +16,9 @@
  * feeds the light and loads the next page; a work item makes the channel
  * changes; a timer ticks a secondary's pattern clock between the frames it
  * hears; the LED thread samples radiant_light_master_level() every 500 us;
- * a second work item runs group sync and opens and closes the scan.
+ * a second work item runs group sync and opens and closes the scan; a
+ * third moves a secondary's 0x23 slot away from its main's shared slot
+ * (light_slot.h).
  * Times are on the radio's clock (radiant_radio_now()), which received
  * frames are stamped on.
  * `lock` covers the light, the clock, open_kind and the secondary's timer.
@@ -51,6 +53,7 @@
 
 #include "light_clock.h"
 #include "light_glue.h"
+#include "light_slot.h"
 
 LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 
@@ -101,6 +104,15 @@ static bool closing;                     /* the work item's: a close started */
 static atomic_t closed_seen;             /* EVENT_CHANNEL_CLOSED since then */
 static uint8_t close_waits;
 static bool kick_wanted;                 /* under lock: the work item must run */
+/* A secondary's 0x23 slot (light_slot.h), under lock: the last 0x23 frame
+ * sent, the last shared frame heard, the last check. */
+static uint32_t light_tx_at;
+static uint32_t shared_rx_at;
+static uint32_t slot_checked_at;
+static atomic_t slot_moving;             /* the 0x23 channel is closing to move */
+static atomic_t light_closed;            /* its EVENT_CHANNEL_CLOSED came */
+static uint8_t slot_waits;               /* the slot work item's */
+static atomic_t n_slot_moves;
 
 static void shared_work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(shared_work, shared_work_fn);
@@ -226,6 +238,7 @@ static void shared_work_fn(struct k_work *w)
 			key = k_spin_lock(&lock);
 			lost = open_kind == SH_NONE; /* the slave closed itself */
 			open_kind = SH_NONE;         /* 0x23 is the reference again */
+			shared_rx_at = 0u; /* the old main's grid is not the next one's */
 			k_timer_stop(&secondary_timer);
 			k_spin_unlock(&lock, key);
 			if (!lost) {
@@ -254,6 +267,71 @@ static void shared_work_fn(struct k_work *w)
 			(void)k_work_reschedule(&shared_work, K_MSEC(SHARED_RETRY_MS));
 		}
 	}
+}
+
+/* ── A secondary's 0x23 slot, away from its main's shared slot ───────── */
+
+enum slot_step { SLOT_IDLE = 0, SLOT_CLOSING, SLOT_OPENING };
+
+static enum slot_step slot_step; /* the slot work item's */
+
+static void slot_work_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(slot_work, slot_work_fn);
+
+/* on_light_tx() found the 0x23 slot on the main's shared slot: close the
+ * channel, then, once its EVENT_CHANNEL_CLOSED came, open it again half a
+ * period from the shared slot (light_slot.h). One silent period. */
+static void slot_work_fn(struct k_work *w)
+{
+	uint8_t body[8];
+	uint32_t sh;
+	uint32_t off_us;
+	k_spinlock_key_t key;
+
+	ARG_UNUSED(w);
+	if (atomic_get(&slot_moving) == 0) {
+		return;
+	}
+	if (slot_step == SLOT_IDLE) {
+		(void)atomic_set(&light_closed, 0);
+		if (radiant_ant_channel_close(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			(void)atomic_set(&slot_moving, 0);
+			return;
+		}
+		slot_step = SLOT_CLOSING;
+		slot_waits = 0u;
+	}
+	if (slot_step == SLOT_CLOSING) {
+		if (atomic_get(&light_closed) == 0 && slot_waits++ < CLOSE_WAIT_STEPS) {
+			(void)k_work_reschedule(&slot_work, K_MSEC(50));
+			return;
+		}
+		slot_step = SLOT_OPENING;
+	}
+	key = k_spin_lock(&lock);
+	sh = shared_rx_at;
+	k_spin_unlock(&lock, key);
+	off_us = light_slot_reopen_us(now_us(), sh);
+	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
+		    RADIANT_WIRE_RESPONSE_NO_ERROR &&
+	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		/* The light is off the air until it opens: keep trying. */
+		LOG_ERR("0x23 channel reopen refused");
+		(void)k_work_reschedule(&slot_work, K_MSEC(SHARED_RETRY_MS));
+		return;
+	}
+	/* A page for the first frame, as at start-up (main()). */
+	key = k_spin_lock(&lock);
+	light_tx_at = 0u;
+	radiant_light_master_next(&lm, body);
+	take_action();
+	k_spin_unlock(&lock, key);
+	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
+	kick();
+	slot_step = SLOT_IDLE;
+	atomic_inc(&n_slot_moves);
+	(void)atomic_set(&slot_moving, 0);
+	LOG_INF("0x23 moved half a period from the shared slot");
 }
 
 /* ── Pattern clock ────────────────────────────────────────────────────── */
@@ -293,6 +371,8 @@ static void clock_tx(void)
 static void on_light_tx(void)
 {
 	uint8_t body[8];
+	bool move = false;
+	uint32_t now = now_us();
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
 	/* The 0x23 channel is the reference while there is no shared master
@@ -302,9 +382,20 @@ static void on_light_tx(void)
 	}
 	radiant_light_master_next_at(&lm, body, light_group_tx_us(&clk, now_us()));
 	take_action();
+	/* A secondary: once a second, is its slot on its main's? */
+	light_tx_at = now;
+	if (open_kind == SH_SLAVE && atomic_get(&slot_moving) == 0 &&
+	    (uint32_t)(now - slot_checked_at) >= LIGHT_SLOT_CHECK_US) {
+		slot_checked_at = now;
+		move = light_slot_crossing(now, light_tx_at, shared_rx_at);
+	}
 	k_spin_unlock(&lock, key);
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
+	if (move) {
+		(void)atomic_set(&slot_moving, 1);
+		(void)k_work_reschedule(&slot_work, K_NO_WAIT);
+	}
 }
 
 static void on_shared_master_tx(void)
@@ -344,6 +435,7 @@ static void on_shared_rx(const uint8_t *frame)
 		return;
 	}
 	if (open_kind == SH_SLAVE) {
+		shared_rx_at = now_us();
 		/* Its message counted, then the frame (light_glue.h). */
 		(void)light_secondary_rx(&lm, &clk, now_us(), frame);
 	} else {
@@ -494,6 +586,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			on_shared_master_tx();
 		} else if (ch == SCAN_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			(void)atomic_set(&scan_closed, 1);
+		} else if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
+			(void)atomic_set(&light_closed, 1);
+			if (atomic_get(&slot_moving) != 0) {
+				(void)k_work_reschedule(&slot_work, K_NO_WAIT);
+			}
 		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -503,6 +600,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				 * is gone (5.2.5). */
 				LOG_INF("shared slave lost the main light");
 				open_kind = SH_NONE;
+				shared_rx_at = 0u;
 				k_timer_stop(&secondary_timer);
 				radiant_light_master_shared_lost(&lm);
 				take_action();
@@ -660,9 +758,9 @@ static int cmd_counts(const struct shell *sh, size_t argc, char **argv)
 {
 	uint32_t ms = k_uptime_get_32() - (uint32_t)atomic_get(&counts_since);
 
-	shell_print(sh, "%u ms: 0x23 tx %ld, 0x24 tx %ld failed %ld, 0x24 rx %ld", ms,
-		    atomic_get(&n_light_tx), atomic_get(&n_shared_tx), atomic_get(&n_shared_fail),
-		    atomic_get(&n_shared_rx));
+	shell_print(sh, "%u ms: 0x23 tx %ld moved %ld, 0x24 tx %ld failed %ld, 0x24 rx %ld", ms,
+		    atomic_get(&n_light_tx), atomic_get(&n_slot_moves), atomic_get(&n_shared_tx),
+		    atomic_get(&n_shared_fail), atomic_get(&n_shared_rx));
 	if (argc > 1 && strcmp(argv[1], "reset") == 0) {
 		atomic_set(&n_light_tx, 0);
 		atomic_set(&n_shared_tx, 0);

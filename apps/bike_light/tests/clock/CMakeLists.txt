@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bike_light_clock)
 
-target_sources(app PRIVATE src/main.c src/glue.c src/net.c src/group.c src/duty.c)
+target_sources(app PRIVATE src/main.c src/glue.c src/net.c src/group.c src/duty.c src/slot.c)
 target_include_directories(app PRIVATE ../../src ../../../../radiant/include)
 # light_glue.h runs radiant_light_master: the light and what it links against.
 target_sources(app PRIVATE
