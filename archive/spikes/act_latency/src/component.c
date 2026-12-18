@@ -114,6 +114,24 @@ static K_WORK_DELAYABLE_DEFINE(standby_work, standby_fn);
 static int open_channel(void);
 static int close_channel(void);
 
+/* The gap is drawn with the lock held and from the timers' ISRs, where
+ * sys_rand32_get() may not be called: on the nRF52832 it is the RNG
+ * driver's thread API, which waits on a semaphore (it hung remote.c's
+ * lever, 13ba857b). A xorshift seeded once from thread context (cmd_run)
+ * is plenty for press timing. */
+static uint32_t gap_rng = 0x9E3779B9u;
+
+static uint32_t gap_rand(void)
+{
+	uint32_t x = gap_rng;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	gap_rng = x;
+	return x;
+}
+
 /* Called with the lock held. */
 static void schedule_next_locked(void)
 {
@@ -123,7 +141,7 @@ static void schedule_next_locked(void)
 		return;
 	}
 	span_us = (gap_max_ms - gap_min_ms) * 1000u;
-	gap_us = gap_min_ms * 1000u + ((span_us != 0u) ? sys_rand32_get() % span_us : 0u);
+	gap_us = gap_min_ms * 1000u + ((span_us != 0u) ? gap_rand() % span_us : 0u);
 	k_timer_start(&press_timer, K_USEC(gap_us), K_NO_WAIT);
 }
 
@@ -800,6 +818,7 @@ static int cmd_run(const struct shell *sh, size_t argc, char **argv)
 	k_timer_stop(&press_timer);
 	k_timer_stop(&timeout_timer);
 	stats_reset();
+	gap_rng = sys_rand32_get() | 1u;   /* thread context, before the lock */
 	k = k_spin_lock(&lock);
 	remaining = (argc > 1) ? strtoul(argv[1], NULL, 0) : 100u;
 	if (argc > 3) {
