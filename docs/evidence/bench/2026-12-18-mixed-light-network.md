@@ -70,7 +70,7 @@ Counts are from the consoles between 61 s and 2641 s:
 | Shared frames sent / heard | 20658 sent | 20701 heard |
 | Poll replies sent / heard | 17956 heard | 17995 sent |
 | Acknowledged forwards to the secondary that failed | 43 (A1: 9 in 10 min) | - |
-| Slot moves | 0 | 3 (at about 250, 1460 and 2670 s) |
+| Slot moves | 0 | 3 (at 252, 1463 and 2675 s on `net_mix.py`'s clock, when the stick's ch1 went to search; the console's once-a-minute count steps at its next sample, 301, 1501 and 2701 s) |
 | Late or lost radio operations | 0 / 0 | - |
 
 **Settings.** Every Settings reached both lights, in 0.25-0.87 s. The main's
