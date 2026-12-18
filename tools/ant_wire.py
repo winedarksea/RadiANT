@@ -681,8 +681,9 @@ RADIO_TX_POWER_LVL_4 = 0x04
 
 # +8 dBm. No host will ever request it by name, because no retail stick has
 # ever had it. The radiant backend accepts it on every part and rounds it to
-# the part's ceiling (+8 nRF52840/nRF54L15, 0 nRF5340 net core, +5 CC26xx);
-# sdk-ant accepts it only on the nRF52820, nRF52833 and nRF52840. [bridge]
+# the part's ceiling (+8 nRF52840/nRF54L15, +4 nRF52832, 0 nRF5340 net core, +5
+# CC26xx); sdk-ant accepts it only on the nRF52820, nRF52833 and nRF52840.
+# [bridge]
 RADIO_TX_POWER_LVL_5 = 0x05
 
 # Names a raw register value rather than a level, so it is passed through

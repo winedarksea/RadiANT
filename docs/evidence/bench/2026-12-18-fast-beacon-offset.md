@@ -131,8 +131,8 @@ limit compares like with like.
 
 Component A on `fo_cmp_l15m` (placement lead 3000, minimum 2250, `act
 phone` advertising throughout), arms 1, 2 and 6, 36 segments.
-[`report_mpsl.txt`](../../../archive/benchmarks/2026-12-18-fast-offset/mpsl/report_mpsl.txt),
-[`gate_deltas.txt`](../../../archive/benchmarks/2026-12-18-fast-offset/mpsl/gate_deltas.txt):
+Raw segments:
+[`mpsl/segments.jsonl`](../../../archive/benchmarks/2026-12-18-fast-offset/mpsl/segments.jsonl).
 
 | Arm | Presses | Lost | P50 ms | P95 ms | P99 ms | Max ms | Slots placed | Blocked | Denied | Missed | Late |
 |---|---|---|---|---|---|---|---|---|---|---|---|
