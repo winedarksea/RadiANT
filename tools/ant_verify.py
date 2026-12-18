@@ -2101,14 +2101,18 @@ def extended_fields(body: bytes) -> dict:
         at += 4
 
     if flags & EXT_FLAG_RSSI:
-        if len(body) < at + 3:
+        # AN16's dBm form is type 0x20 in three bytes; Garmin's ANTUSB-m
+        # sends type 0x10 in FOUR, so a fixed 3 put rx_ticks a byte early
+        # there (ant_record.py's RSSI_FIELD_LEN, the same table).
+        n = 4 if len(body) > at and body[at] == 0x10 else 3
+        if len(body) < at + n:
             return fields
         # The one RSSI measurement type that carries dBm - anything else is a
         # proprietary scale, worse than no number at all.
         if body[at] == RSSI_MEASUREMENT_TYPE_DBM:
             fields["rssi_dbm"] = body[at + 1] - 256 if body[at + 1] > 127 \
                 else body[at + 1]
-        at += 3
+        at += n
 
     if flags & EXT_FLAG_RX_TIMESTAMP:
         if len(body) < at + 2:

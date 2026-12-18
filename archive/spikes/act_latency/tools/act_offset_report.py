@@ -64,8 +64,7 @@ def judge(arms):
     a1, a2, a5, a6 = (arms.get(k) for k in "1256")
     if not all((a1, a2, a5, a6)):
         return [("arms 1, 2, 5 and 6 all present", False, "missing")]
-    lim = max(1, round(a2["presses"] / 1440))
-    out.append(("arm 2 loses at most 1 press in 1440", a2["lost"] <= lim,
+    out.append(("arm 2 loses at most 1 press in 1440", a2["lost"] * 1440 <= a2["presses"],
                 f"{a2['lost']} of {a2['presses']}"))
     out.append(("arm 2 P99 under 50 ms", a2["p99"] is not None and a2["p99"] < SLOW_US,
                 f"P99 {a2['p99'] / 1000:.1f} ms"))
