@@ -377,7 +377,9 @@ int radiant_profile_handoff_from_channel(uint8_t channel, radiant_time_t t_carri
 		return -EINVAL;
 	}
 
-	t_next = radiant_channel_next_slot(channel);
+	/* The grid, not the next slot: with a fast-beacon offset the next slot
+	 * is up to 1 ms off it, and the phase published here is the grid's. */
+	t_next = radiant_channel_grid_slot(channel);
 	if (t_next == RADIANT_TIME_NEVER || period == 0u) {
 		return -ENOTCONN;
 	}

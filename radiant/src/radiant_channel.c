@@ -194,8 +194,10 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
  * fo_n: a slave's steps from the last frame it heard to t_next (0 = none). */
 #define FO_ALL      ((1u << RADIANT_FAST_OFFSET_SLOTS) - 1u)
 /* A locked slave whose frame lands further than this from where the pattern
- * puts it has the wrong place in the pattern: it starts again. */
-#define FO_SLIP_US  200u
+ * puts it has the wrong place in the pattern: it starts again. The guard
+ * floor (RADIANT_CHANNEL_GUARD_MIN_US): a frame further out than that is one
+ * the window was not meant to need. */
+#define FO_SLIP_US  100u
 /* How close a gap must be to the one a candidate predicts to keep it:
  * receive jitter, plus the clock's drift per step since the last frame. */
 #define FO_TOL_US   50u
@@ -1781,6 +1783,13 @@ radiant_channel_err_t radiant_channel_fast_offset_set(uint8_t channel, bool on)
 	return RADIANT_CH_OK;
 }
 #endif
+
+radiant_time_t radiant_channel_grid_slot(uint8_t channel)
+{
+	radiant_time_t t = radiant_channel_next_slot(channel);
+
+	return (t == RADIANT_TIME_NEVER) ? t : channels[channel].t_next;
+}
 
 radiant_time_t radiant_channel_slot_after(uint8_t channel, uint32_t n)
 {

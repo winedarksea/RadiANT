@@ -140,6 +140,21 @@ ZTEST(api, test_fast_offset_master_missed_slots_keep_the_pattern)
 	fch_done();
 }
 
+/* The grid instant (what a handoff publishes as the phase) carries no offset. */
+ZTEST(api, test_fast_offset_grid_slot_is_the_grid)
+{
+	radiant_time_t g0;
+
+	k_sched_lock();
+	fch_master_open();
+	g0 = radiant_channel_grid_slot(FCH);
+	for (uint32_t k = 0u; k < CYCLE; k++) {
+		zassert_equal(g0 + k * fper_us(), radiant_channel_grid_slot(FCH));
+		zassert_equal(g0 + k * fper_us() + off(k), send_due(0));
+	}
+	fch_done();
+}
+
 /* Into standby on slot 7, whose transmit was already staged at its offset: it
  * goes out there, and every kept slot after it is exact, on the grid, 30 apart. */
 ZTEST(api, test_fast_offset_standby_slots_are_exact)

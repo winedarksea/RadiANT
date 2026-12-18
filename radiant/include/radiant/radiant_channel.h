@@ -527,6 +527,10 @@ radiant_channel_err_t radiant_channel_fast_offset_set(uint8_t channel, bool on);
  * where there is a standby divisor, else one period. */
 radiant_time_t radiant_channel_slot_after(uint8_t channel, uint32_t n);
 
+/* radiant_channel_next_slot() without a fast-beacon offset: the grid instant
+ * of the next slot. The same value when the channel has no offset. */
+radiant_time_t radiant_channel_grid_slot(uint8_t channel);
+
 /* radiant_ant_channel_radio_freq_set(): an index, 0..124, meaning 2400+N MHz.
  * Returns OK, INVALID_MESSAGE, WRONG_STATE, or INVALID_PARAM (> 124). */
 radiant_channel_err_t radiant_channel_rf_freq_set(uint8_t channel, uint8_t freq);
