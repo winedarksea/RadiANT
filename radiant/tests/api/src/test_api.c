@@ -11780,6 +11780,42 @@ ZTEST(api, test_a_thinned_master_wakes_at_the_next_grid_slot)
 	end_of_test();
 }
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+#include <radiant/radiant_fast_offset.h>
+
+/* The fast-beacon offset end to end: each broadcast the scheduler stages goes
+ * out at its slot of the pattern, and the master's turnaround window moves
+ * with it (it is timed from the achieved t_sync). The slot staged when the
+ * option is turned on becomes index 0. */
+ZTEST(api, test_a_fast_offset_master_sends_and_listens_at_its_offsets)
+{
+	radiant_time_t t0 = master_with_next_slot_posted();
+	uint32_t missed = radiant_api_stats_get()->slots_missed;
+
+	zassert_ok(radiant_ant_fast_offset_set(CH, true));
+	/* One cycle and a bit: the suite's message log holds 64. */
+	for (uint32_t k = 0u; k < RADIANT_FAST_OFFSET_SLOTS + 3u; k++) {
+		radiant_time_t want = t0 + (k + 1u) * PERIOD_US +
+				      radiant_fast_offset_us(DEVNUM, TRANSTYPE,
+							     (uint8_t)(k % RADIANT_FAST_OFFSET_SLOTS));
+		radiant_time_t t = send_staged();
+		const struct fake_radio_arm *turn = last_arm_of(FAKE_RADIO_ARM_RX);
+
+		zassert_equal(want, t, "slot %u went out %lld us from its place", k,
+			      (long long)((int64_t)t - (int64_t)want));
+		zassert_not_null(turn);
+		zassert_equal(t + RADIANT_TRANSFER_SLOT_REPLY_US - CONFIG_RADIANT_MASTER_REPLY_EARLY_US,
+			      turn->t_open, "slot %u: the turnaround did not move with it", k);
+	}
+	zassert_equal(missed, radiant_api_stats_get()->slots_missed);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE,
+		      radiant_ant_fast_offset_set(RADIANT_CHANNEL_COUNT, true));
+	end_of_test();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE,
+		      radiant_ant_fast_offset_set(CH + 1u, true), "an unassigned channel");
+}
+#endif
+
 /* The press that wakes it. The host hears the command and asks for every slot
  * before the acknowledgement has gone out: the acknowledgement still goes out,
  * at its own instant, and the next slot is one period after the beacon the

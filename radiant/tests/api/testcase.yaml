@@ -44,6 +44,22 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_DIAG_COUNTERS=y
 
+  # The fast-beacon timing offset (CONFIG_RADIANT_FAST_SLOT_OFFSET, default
+  # n): src/test_api_fast_offset.c (published vectors, the grid over 10,000
+  # slots, standby, waking, a following slave's guard) and one end-to-end
+  # case in test_api.c. Every other case must pass with the code compiled in
+  # and no channel enabled.
+  radiant.api.fast_offset:
+    tags:
+      - radiant
+      - radiant_api
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_FAST_SLOT_OFFSET=y
+
   # The master turnaround narrowed through its Stream E2 knobs
   # (CONFIG_RADIANT_MASTER_REPLY_EARLY_US / _LATE_US, default 250 each):
   # test_api.c's turnaround case asserts the window it arms against the

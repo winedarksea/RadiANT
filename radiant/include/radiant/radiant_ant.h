@@ -478,6 +478,25 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
 radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t every);
 #endif
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+/**
+ * The fast-beacon timing offset on one channel (CONFIG_RADIANT_FAST_SLOT_OFFSET,
+ * radiant_fast_offset.h). An experiment, off unless an app turns it on.
+ *
+ * On a master: each slot of the every-slot grid goes out 0 to 1 ms late, by a
+ * 30-slot pattern from the channel's device number; slot 0 of the pattern,
+ * and every slot while the master is thinned, goes out on time. On a slave of
+ * such a master: frames are expected where the pattern puts them, once the
+ * slave has found its place in it.
+ *
+ * Set after assign (assign clears it), before or after open.
+ *
+ * Returns 0, RADIANT_WIRE_INVALID_MESSAGE (channel out of range) or
+ * RADIANT_WIRE_CHANNEL_IN_WRONG_STATE (not assigned).
+ */
+radiant_ant_err_t radiant_ant_fast_offset_set(uint8_t channel, bool on);
+#endif
+
 /**
  * Set the channel's RF frequency as an offset from 2400 MHz.
  *

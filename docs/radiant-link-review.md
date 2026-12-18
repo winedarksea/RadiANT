@@ -56,7 +56,7 @@ else waits for a product that needs it.
 |---:|---|---|---|
 | 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: a US product on a pre-certified BLE module with no radio approval of its own, and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | Low to build, medium to test |
 | 2 | A starter light with recommended module settings | A small maker has a product to copy. Starts once item 1 passes | Low–medium |
-| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains | Low |
+| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. **Built and benched 2026-12-18** (`CONFIG_RADIANT_FAST_SLOT_OFFSET`, default n): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. Adoption waits on the owner: one pre-set limit failed on a single observer event | Done, awaiting adoption |
 | 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | Low–medium |
 | 5 | Home beacon on RF 57, one computed fast frequency per component | Moves 29 of 30 awake slots off RF 57. No channel choice for the rider | Medium |
 | 6 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Medium |
@@ -565,6 +565,18 @@ one frequency. P95 was 21.7 ms but P99 reached 699 ms. The lever gave up
 Mixed rates lost none in 2,880 presses, but two bikes can still pick the
 same rate. Use these runs as the baseline for the offset experiment.
 
+**The fast-beacon offset** ([2026-12-18](evidence/bench/2026-12-18-fast-beacon-offset.md)),
+36 random alignments per arm. With two 120 Hz gear changers on one
+frequency, offset off on both lost 26 of 1530 presses, P99 180 ms. With the
+offset on both, 0 of 1529 were lost, P99 22.4 ms, and none took over 50 ms.
+The offset on only one of the two also lost none. With the other gear
+changer silent, the offset changed P50 and P95 by under 0.2 ms. The MPSL
+build with BLE advertising placed the uneven slots with no denials or late
+slots. The stick's receive timestamps match the published pattern to 19 µs.
+Four of the five limits set before the run passed. The fifth failed: a 4 Hz
+display stand-in lost track once with the offset on and never without, while
+the other lost track 7 times without it and never with it.
+
 **Indoor interference.** The [four-frequency comparison](evidence/adr/0012.md)
 found similar loss across the band in one sitting. There was no clear gain
 from leaving RF 57 there. A controlled test needs measured Wi-Fi traffic
@@ -649,8 +661,17 @@ lever acknowledgements, and measure actual execution separately.
 | 100 spread over 38 frequencies | None | 9.3 ms | 200.5 ms | 245.9 ms | 3.6% |
 | | 0-1 ms | 9.6 ms | **27.4 ms** | **48.0 ms** | 0 |
 
-Check on the bench that a following member keeps its lock and that the MPSL
-build can schedule the uneven slots. These are proposed changes to the
+**On the bench (2026-12-18):** built as `CONFIG_RADIANT_FAST_SLOT_OFFSET`
+(default n, per channel, under the standby option), the
+[record](evidence/bench/2026-12-18-fast-beacon-offset.md) gives 0 lost
+presses in 1529 with both gear changers on one frequency, against 26 in 1530
+without, P99 22.4 ms against 180 ms, and no cost with the channel to itself.
+The MPSL build places the uneven slots. A following member was not tested.
+Open from the same run: a master without the offset keeps a grid about
+251 ppm short of its period (about 2 µs early each slot), seen on the
+stick's receive clock. The offset path keeps an exact grid.
+
+Check on the bench that a following member keeps its lock. These are proposed changes to the
 [shifting draft](radiant-shifting.md#51-channel) only. Leave ANT+ timing alone.
 
 **Timing does not create airtime.** With the [144 µs standard frame](../radiant/tests/src/test_lr.c),

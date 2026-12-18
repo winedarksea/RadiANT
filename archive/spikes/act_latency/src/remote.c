@@ -84,13 +84,30 @@ static uint32_t auto_min_ms, auto_max_ms;
 static void auto_fn(struct k_timer *t);
 static K_TIMER_DEFINE(auto_timer, auto_fn, NULL);
 
+/* The gap is drawn in the timer's ISR, where sys_rand32_get() may not be
+ * called: on the nRF52832 it is the RNG driver's thread API, which waits on a
+ * semaphore, and the lever went silent at its first random gap. A xorshift
+ * seeded once from thread context (cmd_auto) is plenty for press timing. */
+static uint32_t auto_rng = 0x9E3779B9u;
+
+static uint32_t auto_rand(void)
+{
+	uint32_t x = auto_rng;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	auto_rng = x;
+	return x;
+}
+
 static void auto_next(void)
 {
 	uint32_t span = auto_max_ms - auto_min_ms;
 
 	if (auto_max_ms != 0u) {
 		k_timer_start(&auto_timer,
-			      K_MSEC(auto_min_ms + (span ? sys_rand32_get() % span : 0u)), K_NO_WAIT);
+			      K_MSEC(auto_min_ms + (span ? auto_rand() % span : 0u)), K_NO_WAIT);
 	}
 }
 
@@ -222,6 +239,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	}
 }
 
+/* `act offset`: track a master that sends the fast-beacon timing offset
+ * (CONFIG_RADIANT_FAST_SLOT_OFFSET). Kept across reopens. */
+static bool act_offset;
+
 static int open_channel(void)
 {
 	int rc = radiant_ant_channel_assign(ACT_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE, ACT_NET, 0u);
@@ -229,6 +250,11 @@ static int open_channel(void)
 	if (rc == 0) {
 		rc = radiant_ant_channel_id_set(ACT_CH, act_dev_num, ACT_DEV_TYPE, 0u);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0) {
+		rc = radiant_ant_fast_offset_set(ACT_CH, act_offset);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(ACT_CH, period);
 	}
@@ -677,6 +703,7 @@ static int cmd_auto(const struct shell *sh, size_t argc, char **argv)
 		if (auto_max_ms < auto_min_ms) {
 			auto_max_ms = auto_min_ms;
 		}
+		auto_rng = sys_rand32_get() | 1u;   /* thread context: may block */
 		auto_next();
 	}
 	shell_print(sh, "auto %u..%u ms", auto_min_ms, auto_max_ms);
@@ -701,6 +728,21 @@ static int cmd_dump(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+static int cmd_offset(const struct shell *sh, size_t argc, char **argv)
+{
+	int rc = 0;
+
+	if (argc > 1) {
+		act_offset = strcmp(argv[1], "on") == 0;
+		rc = radiant_ant_fast_offset_set(ACT_CH, act_offset);
+	}
+	shell_print(sh, "offset %s (rc %d)", act_offset ? "on" : "off", rc);
+	return rc;
+}
+SHELL_SUBCMD_ADD((act), offset, NULL, "[on|off]: the master sends the fast-beacon timing offset",
+		 cmd_offset, 1, 1);
+#endif
 SHELL_SUBCMD_ADD((act), period, NULL, "[counts]: channel period (reopens)", cmd_period, 1, 1);
 SHELL_SUBCMD_ADD((act), devnum, NULL, "[n]: device number of the master", cmd_devnum, 1, 1);
 SHELL_SUBCMD_ADD((act), freq, NULL, "[rf]: RF channel", cmd_freq, 1, 1);

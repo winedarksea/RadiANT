@@ -160,6 +160,7 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB src/node/ra
 # A node with a key baked in and no serial host has no use for the 0xF1-0xF5
 # messages and should not link them, so those have their own symbol.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ANT_API src/ant_api/radiant_ant.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_FAST_SLOT_OFFSET src/radiant_fast_offset.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_HOST_MESSAGES src/ant_api/radiant_ant_sec.c)
 
 # Library code a project opts into. One switch each rather than one per profile:

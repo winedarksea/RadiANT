@@ -1,0 +1,11 @@
+#30001 tt 5: 3077 frames over 30.0 s (102.6/s of 120)
+  vector pattern: best rotation 19, rms 2123.5 us (drift 160.0 us/s); next-best rotation rms 2124.2 us
+  no offset (flat): rms 2106.7 us
+  VERDICT: no match
+
+Refit with the period taken from the data (consecutive gaps, least squares):
+stamps_off.csv period 272.9314 ticks (-251 ppm vs 273) rms 17.0 us
+stamps_on.csv  period 272.9970 ticks (-11 ppm vs 273) rms 296.9 us flat (19.3 us on the vector pattern)
+fo_stamps.py assumes period 273 exactly, so the offset-off master's 251 ppm
+short grid walks k out of step within 30 s: the "no match" above is right,
+its rms is not a jitter figure.

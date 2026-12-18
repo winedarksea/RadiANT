@@ -1,0 +1,10 @@
+/* nRF54L15 DK: the radiant nrf backend owns TIMER20. Shell on uart20. */
+/ {
+	chosen {
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&timer20 {
+	status = "okay";
+};

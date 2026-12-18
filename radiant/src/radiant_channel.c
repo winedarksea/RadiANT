@@ -175,6 +175,39 @@ static struct chan channels[RADIANT_CHANNEL_COUNT];
 static uint8_t slot_every[RADIANT_CHANNEL_COUNT];
 #endif
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+#include <radiant/radiant_fast_offset.h>
+
+_Static_assert(RADIANT_CHANNEL_COUNT <= 32u, "fo_on is one 32-bit mask");
+_Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
+
+/* The fast-beacon offset (radiant_fast_offset.h), beside the record for the
+ * same reason as slot_every. t_next always stays on the exact grid; the offset
+ * is added where the slot is handed out (radiant_channel_next_slot()), so it
+ * can never accumulate.
+ *
+ * fo_cand: the slot indexes (bit k = index k of the 30-slot cycle) that the
+ * slot at t_next can be. A master knows its own: exactly one bit. A slave
+ * starts with all 30 and narrows them from the gaps between frames it hears;
+ * it applies offsets only once one bit is left (locked).
+ *
+ * fo_n: a slave's steps from the last frame it heard to t_next (0 = none). */
+#define FO_ALL      ((1u << RADIANT_FAST_OFFSET_SLOTS) - 1u)
+/* A locked slave whose frame lands further than this from where the pattern
+ * puts it has the wrong place in the pattern: it starts again. The guard
+ * floor (RADIANT_CHANNEL_GUARD_MIN_US): a frame further out than that is one
+ * the window was not meant to need. */
+#define FO_SLIP_US  100u
+/* How close a gap must be to the one a candidate predicts to keep it:
+ * receive jitter, plus the clock's drift per step since the last frame. */
+#define FO_TOL_US   50u
+#define FO_TOL_STEP_US 2u
+
+static uint32_t fo_on;
+static uint32_t fo_cand[RADIANT_CHANNEL_COUNT];
+static uint8_t fo_n[RADIANT_CHANNEL_COUNT];
+#endif
+
 /* Raised by radiant_sched.c at init from caps.min_arm_lead_us. The protocol floor
  * is the default and is also the minimum a caller can set. */
 static uint16_t period_floor = RADIANT_CHANNEL_PERIOD_MIN_COUNTS;
@@ -232,6 +265,133 @@ static radiant_time_t step_us(const struct chan *c)
 #endif
 	return period_us(c);
 }
+
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+static uint32_t every_of(const struct chan *c)
+{
+	uint8_t every = slot_every[c - channels];
+
+	return (every > 1u) ? every : 1u;
+}
+
+static bool fo_enabled(const struct chan *c)
+{
+	return (fo_on & (1u << (uint32_t)(c - channels))) != 0u;
+}
+
+static bool fo_is_master(const struct chan *c)
+{
+	return (c->type & RADIANT_CH_TYPE_MASTER_BIT) != 0u;
+}
+
+/* Rotate a candidate mask by k slots of the cycle (the index moves k on). */
+static uint32_t fo_rot(uint32_t m, uint32_t k)
+{
+	k %= RADIANT_FAST_OFFSET_SLOTS;
+	if (k == 0u) {
+		return m;
+	}
+	return ((m << k) | (m >> (RADIANT_FAST_OFFSET_SLOTS - k))) & FO_ALL;
+}
+
+static bool fo_locked(const struct chan *c)
+{
+	uint32_t m = fo_cand[c - channels];
+
+	return m != 0u && (m & (m - 1u)) == 0u;
+}
+
+static uint8_t fo_idx(const struct chan *c)
+{
+	return (uint8_t)__builtin_ctz(fo_cand[c - channels]);
+}
+
+/* The offset of cycle index `idx` on this channel. A thinned master sends none:
+ * its slots are its standby beacon. */
+static uint32_t fo_off_at(const struct chan *c, uint32_t idx)
+{
+	bool acq = !fo_is_master(c) && (c->flags & CHF_ACQUIRED) != 0u;
+
+	if (every_of(c) > 1u) {
+		return 0u;
+	}
+	return radiant_fast_offset_us(acq ? c->acq_device_number : c->device_number,
+				      acq ? c->acq_trans_type : c->trans_type,
+				      (uint8_t)(idx % RADIANT_FAST_OFFSET_SLOTS));
+}
+
+/* The offset of the slot at t_next: 0 unless enabled and the place is known. */
+static radiant_time_t fo_now_off(const struct chan *c)
+{
+	if (!fo_enabled(c) || !fo_locked(c)) {
+		return 0u;
+	}
+	return (radiant_time_t)fo_off_at(c, fo_idx(c));
+}
+
+/* t_next moved `steps` steps of step_us() on. */
+static void fo_step(const struct chan *c, uint32_t steps)
+{
+	uint8_t i = (uint8_t)(c - channels);
+
+	fo_cand[i] = fo_rot(fo_cand[i], (steps % RADIANT_FAST_OFFSET_SLOTS) * every_of(c));
+	if (fo_n[i] != 0u) {
+		fo_n[i] = (uint8_t)((fo_n[i] + steps > 255u) ? 255u : fo_n[i] + steps);
+	}
+}
+
+/* Fresh state: a master's slot at t_next is index 0, a slave knows nothing. */
+static void fo_reset(const struct chan *c)
+{
+	uint8_t i = (uint8_t)(c - channels);
+
+	fo_cand[i] = fo_is_master(c) ? 1u : FO_ALL;
+	fo_n[i] = 0u;
+}
+
+/* A slave not yet locked heard a frame at t_sync, fo_n steps after the last
+ * one, while t_next is that last frame's instant plus those steps: the gap
+ * left over is off(now) - off(then). Keep the candidates that predict it; with
+ * none left, start again from this frame. Returns true when locked. */
+static bool fo_narrow(struct chan *c, radiant_time_t t_sync)
+{
+	uint8_t i = (uint8_t)(c - channels);
+	uint32_t n = fo_n[i];
+	int64_t d = (int64_t)(t_sync - c->t_next);
+	uint32_t keep = 0u;
+	uint32_t tol;
+	uint32_t k;
+
+	if (n == 0u || n >= RADIANT_FAST_OFFSET_SLOTS) {
+		fo_cand[i] = FO_ALL;
+		return false;
+	}
+	tol = FO_TOL_US + FO_TOL_STEP_US * n;
+	for (k = 0u; k < RADIANT_FAST_OFFSET_SLOTS; k++) {
+		int64_t pred;
+		int64_t err;
+
+		if ((fo_cand[i] & (1u << k)) == 0u) {
+			continue;
+		}
+		pred = (int64_t)fo_off_at(c, k) -
+		       (int64_t)fo_off_at(c, (k + RADIANT_FAST_OFFSET_SLOTS - n) %
+						     RADIANT_FAST_OFFSET_SLOTS);
+		err = d - pred;
+		if (err <= (int64_t)tol && err >= -(int64_t)tol) {
+			keep |= 1u << k;
+		}
+	}
+	fo_cand[i] = (keep != 0u) ? keep : FO_ALL;
+	return fo_locked(c);
+}
+#else
+static inline radiant_time_t fo_now_off(const struct chan *c)
+{
+	(void)c;
+	return 0u;
+}
+#endif
 
 /* ---------------------------------------------------------------------------
  * The window-guard estimator. Integer only: this code runs inside the radio
@@ -385,6 +545,11 @@ static void chan_defaults(struct chan *c)
 	memset(c, 0, sizeof(*c));
 #if defined(CONFIG_RADIANT_MASTER_STANDBY)
 	slot_every[c - channels] = 0u;
+#endif
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	fo_on &= ~(1u << (uint32_t)(c - channels));
+	fo_cand[c - channels] = 0u;
+	fo_n[c - channels] = 0u;
 #endif
 
 	c->state = RADIANT_CH_STATE_UNASSIGNED;
@@ -685,6 +850,9 @@ radiant_channel_err_t radiant_channel_open(uint8_t channel, uint16_t offset,
 	c->denied_count = 0u;
 	skip_set(c, 0u);
 	c->flags &= (uint8_t)~(CHF_ACQUIRED | CHF_CLOSING_FROM_TRACKING);
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	fo_reset(c);
+#endif
 
 	return RADIANT_CH_OK;
 }
@@ -1437,8 +1605,13 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel)
 	    c->state != RADIANT_CH_STATE_TRACKING) {
 		return RADIANT_TIME_NEVER;
 	}
+	if (c->t_next == RADIANT_TIME_NEVER) {
+		return RADIANT_TIME_NEVER;
+	}
 
-	return c->t_next;
+	/* The grid slot plus its fast-beacon offset, if any: added here, never
+	 * folded into t_next. */
+	return c->t_next + fo_now_off(c);
 }
 
 #if defined(CONFIG_RADIANT_MASTER_STANDBY)
@@ -1470,6 +1643,14 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 
 	old = slot_every[channel];
 	slot_every[channel] = every;
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	/* Into standby: the slot already due is the one kept, so it becomes
+	 * index 0 of the cycle, whose offset is 0. A slot already staged at its
+	 * old offset still goes out there; the grid does not move with it. */
+	if (every > 1u && old <= 1u) {
+		fo_cand[channel] = 1u;
+	}
+#endif
 
 	/* Thinning needs nothing more: the slot already due goes out and the
 	 * next one is N later. Going faster pulls the due slot back to the first
@@ -1480,14 +1661,23 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 	}
 	p = period_us(c);
 	if (c->t_next >= earliest + p) {
-		c->t_next -= ((c->t_next - earliest) / p) * p;
+		radiant_time_t back = (c->t_next - earliest) / p;
+
+		c->t_next -= back * p;
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+		/* The index moves back with it, so the kept slot is index 0 again
+		 * when the grid reaches it. */
+		fo_cand[channel] = fo_rot(fo_cand[channel],
+					  RADIANT_FAST_OFFSET_SLOTS -
+						  (uint32_t)(back % RADIANT_FAST_OFFSET_SLOTS));
+#endif
 		*moved = true;
 	}
 	return RADIANT_CH_OK;
 }
 #endif
 
-uint32_t radiant_channel_guard_us(uint8_t channel)
+static uint32_t guard_core_us(uint8_t channel)
 {
 	const struct chan *c;
 	uint32_t guard;
@@ -1557,6 +1747,90 @@ uint32_t radiant_channel_guard_us(uint8_t channel)
 	if (guard > guard_ceiling_us(c)) {
 		guard = guard_ceiling_us(c);
 	}
+	return guard;
+}
+
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+radiant_channel_err_t radiant_channel_fast_offset_set(uint8_t channel, bool on)
+{
+	struct chan *c;
+	uint32_t bit;
+
+	if (!ch_valid(channel)) {
+		return RADIANT_CH_ERR_INVALID_MESSAGE;
+	}
+	c = &channels[channel];
+	if (!state_assigned(c->state)) {
+		return RADIANT_CH_ERR_WRONG_STATE;
+	}
+	bit = 1u << channel;
+	if (!on) {
+		fo_on &= ~bit;
+		return RADIANT_CH_OK;
+	}
+	if ((fo_on & bit) != 0u) {
+		return RADIANT_CH_OK;
+	}
+	fo_on |= bit;
+	/* A master's slot at t_next becomes index 0 if it had none (opened
+	 * before this); a slave finds its place from the next two frames. */
+	if (!fo_is_master(c)) {
+		fo_cand[channel] = FO_ALL;
+		fo_n[channel] = 0u;
+	} else if (!fo_locked(c)) {
+		fo_cand[channel] = 1u;
+	}
+	return RADIANT_CH_OK;
+}
+#endif
+
+radiant_time_t radiant_channel_grid_slot(uint8_t channel)
+{
+	radiant_time_t t = radiant_channel_next_slot(channel);
+
+	return (t == RADIANT_TIME_NEVER) ? t : channels[channel].t_next;
+}
+
+radiant_time_t radiant_channel_slot_after(uint8_t channel, uint32_t n)
+{
+	const struct chan *c;
+	radiant_time_t t = radiant_channel_next_slot(channel);
+	radiant_time_t step;
+
+	if (t == RADIANT_TIME_NEVER || n == 0u) {
+		return t;
+	}
+	c = &channels[channel];
+	step = step_us(c);
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (fo_enabled(c) && fo_locked(c)) {
+		uint32_t idx = (fo_idx(c) + (n % RADIANT_FAST_OFFSET_SLOTS) * every_of(c)) %
+			       RADIANT_FAST_OFFSET_SLOTS;
+
+		return c->t_next + (radiant_time_t)n * step + (radiant_time_t)fo_off_at(c, idx);
+	}
+#endif
+	return t + (radiant_time_t)n * step;
+}
+
+uint32_t radiant_channel_guard_us(uint8_t channel)
+{
+	uint32_t guard = guard_core_us(channel);
+
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	/* A slave on an enabled channel that has not found its master's place
+	 * in the pattern expects each frame on the last one's instant plus a
+	 * step, and the frame can land anywhere within the largest offset of
+	 * that on either side. */
+	if (ch_valid(channel)) {
+		const struct chan *c = &channels[channel];
+
+		if (fo_enabled(c) && !fo_is_master(c) &&
+		    c->state == RADIANT_CH_STATE_TRACKING && !fo_locked(c)) {
+			guard += RADIANT_FAST_OFFSET_MAX_US;
+		}
+	}
+#endif
 	return guard;
 }
 
@@ -1714,6 +1988,68 @@ int radiant_channel_op_owner(uint32_t op)
 	return -1;
 }
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+/* radiant_channel_on_slot() on a channel with the fast-beacon offset. */
+static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
+{
+	uint8_t i = (uint8_t)(c - channels);
+	radiant_time_t step = step_us(c);
+	bool clean = c->miss_count == 0u && c->denied_count == 0u && skip_get(c) == 0u &&
+		     c->t_next != RADIANT_TIME_NEVER;
+
+	if (fo_is_master(c)) {
+		/* A MASTER DOES NOT RE-ANCHOR ON ITS OWN t_sync HERE. Its t_sync is
+		 * the grid plus whichever offset that slot was staged with, and
+		 * re-anchoring on it would add the offset to the grid for good.
+		 * The grid moves on by whole steps from the slot this transmit
+		 * belonged to: the nearest one (a transfer may have gone a few
+		 * slots ahead). */
+		radiant_time_t k = 0u;
+
+		if (c->t_next != RADIANT_TIME_NEVER && step != 0u && t_sync + step / 2u > c->t_next) {
+			k = (t_sync + step / 2u - c->t_next) / step;
+		}
+		if (c->t_next != RADIANT_TIME_NEVER) {
+			c->t_next += (k + 1u) * step;
+		} else {
+			c->t_next = t_sync + step;
+		}
+		fo_step(c, (uint32_t)(k + 1u));
+	} else if (fo_locked(c)) {
+		radiant_time_t off = (radiant_time_t)fo_off_at(c, fo_idx(c));
+		radiant_time_t want = c->t_next + off;
+		radiant_time_t r = (t_sync > want) ? (t_sync - want) : (want - t_sync);
+
+		if (r > FO_SLIP_US) {
+			/* Not where the pattern puts it: the wrong place in the
+			 * pattern (or a master that stopped sending offsets). Start
+			 * again from this frame, on its raw instant. */
+			fo_cand[i] = FO_ALL;
+			c->t_next = t_sync + step;
+		} else {
+			if (clean) {
+				guard_observe(c, r);
+			}
+			c->t_next = t_sync - off + step;
+		}
+		fo_step(c, 1u);
+	} else {
+		/* Still finding its place: the gap is the pattern, not the clock,
+		 * so the estimator is not fed. */
+		if (fo_narrow(c, t_sync)) {
+			c->t_next = t_sync - (radiant_time_t)fo_off_at(c, fo_idx(c)) + step;
+		} else {
+			c->t_next = t_sync + step;
+		}
+		fo_step(c, 1u);
+	}
+	fo_n[i] = 1u;
+	c->miss_count = 0u;
+	c->denied_count = 0u;
+	skip_set(c, 0u);
+}
+#endif
+
 void radiant_channel_on_slot(uint8_t channel, radiant_time_t t_sync)
 {
 	struct chan *c;
@@ -1726,6 +2062,13 @@ void radiant_channel_on_slot(uint8_t channel, radiant_time_t t_sync)
 	if (c->state != RADIANT_CH_STATE_TRACKING) {
 		return;
 	}
+
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (fo_enabled(c)) {
+		fo_on_slot(c, t_sync);
+		return;
+	}
+#endif
 
 	/*
 	 * The residual, measured before the re-anchor throws away the
@@ -1794,6 +2137,12 @@ void radiant_channel_on_acquired(uint8_t channel, const struct radiant_channel_i
 	c->state = RADIANT_CH_STATE_TRACKING;
 	c->t_search_start = RADIANT_TIME_NEVER;
 	c->t_next = t_sync + period_us(c);
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	/* t_next is this frame's raw instant plus one step: the first gap the
+	 * slave can narrow its place in the pattern from. */
+	fo_cand[channel] = FO_ALL;
+	fo_n[channel] = 1u;
+#endif
 	c->miss_count = 0u;
 	c->denied_count = 0u;
 	skip_set(c, 0u);
@@ -1823,6 +2172,9 @@ bool radiant_channel_on_slot_missed(uint8_t channel, radiant_time_t now)
 
 	if (c->t_next != RADIANT_TIME_NEVER) {
 		c->t_next += step_us(c);
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+		fo_step(c, 1u);
+#endif
 	}
 
 	/*
@@ -1870,6 +2222,9 @@ bool radiant_channel_on_slot_missed(uint8_t channel, radiant_time_t now)
 	/* An average built while the channel knew where the master was is not
 	 * evidence about wherever it turns up next. */
 	guard_reset(c);
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	fo_reset(c);
+#endif
 
 	radiant_channel_event_out(channel, RADIANT_CH_EVENT_RX_FAIL_GO_TO_SEARCH);
 
@@ -1880,6 +2235,10 @@ bool radiant_channel_on_slot_denied(uint8_t channel, radiant_time_t now)
 {
 	struct chan *c;
 	radiant_time_t t_before;
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	uint32_t cand_before;
+	uint8_t n_before;
+#endif
 
 	if (!ch_valid(channel)) {
 		return false;
@@ -1892,6 +2251,10 @@ bool radiant_channel_on_slot_denied(uint8_t channel, radiant_time_t now)
 	}
 
 	t_before = c->t_next;
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	cand_before = fo_cand[channel];
+	n_before = fo_n[channel];
+#endif
 
 	/*
 	 * THE CLOCK MOVES, AND IT MOVES FROM THE SLOT THAT WAS LOST - identical
@@ -1907,6 +2270,9 @@ bool radiant_channel_on_slot_denied(uint8_t channel, radiant_time_t now)
 	 */
 	if (c->t_next != RADIANT_TIME_NEVER) {
 		c->t_next += step_us(c);
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+		fo_step(c, 1u);
+#endif
 	}
 
 	/* A master has nothing to hear, so the accounting below - which is
@@ -1943,6 +2309,10 @@ bool radiant_channel_on_slot_denied(uint8_t channel, radiant_time_t now)
 	 */
 	c->denied_count = 0u;
 	c->t_next = t_before;
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	fo_cand[channel] = cand_before;
+	fo_n[channel] = n_before;
+#endif
 	c->miss_count = (uint8_t)(RADIANT_CHANNEL_RX_FAIL_TO_SEARCH - 1u);
 	return radiant_channel_on_slot_missed(channel, now);
 }
@@ -1975,6 +2345,14 @@ void radiant_channel_catch_up(uint8_t channel, radiant_time_t earliest)
 	/* Whole steps, all at once: the phase stays the master's. */
 	n = (earliest - c->t_next + p - 1u) / p;
 	c->t_next += n * p;
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	fo_step(c, (uint32_t)(n % RADIANT_FAST_OFFSET_SLOTS));
+	/* fo_step() counted only n mod 30 of them: a gap past the cycle is no
+	 * gap to narrow from. */
+	if (fo_n[channel] != 0u && n >= RADIANT_FAST_OFFSET_SLOTS) {
+		fo_n[channel] = 255u;
+	}
+#endif
 	/* Charged to the guard only (radiant_channel_guard_us()), never as a
 	 * miss: each period stepped over is one more of extrapolation. */
 	skip_set(c, skip_get(c) + (uint32_t)((n > CHF_SKIP_MAX) ? CHF_SKIP_MAX : n));

@@ -1,0 +1,11 @@
+/* nRF5340 DK network core: the radiant nrf backend owns TIMER1, as in
+ * apps/dongle. Shell on the net core's uart0. */
+/ {
+	chosen {
+		radiant,radio-timer = &timer1;
+	};
+};
+
+&timer1 {
+	status = "okay";
+};

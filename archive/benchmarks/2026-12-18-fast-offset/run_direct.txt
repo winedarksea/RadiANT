@@ -1,0 +1,332 @@
+   act stop -> stopped
+   act fwd off -> fwd off dev 30002 freq 57
+   act r1 off -> r1 off
+   act standby 0 -> standby every 0 idle 0 ms now 0
+   act shift 0 60 -> shift on chord 0 ms move 60 ms
+   act period 273 -> period 273 (120.02 Hz) reopen rc 0
+   act devnum 30001 -> devnum 30001 reopen rc 0
+   act freq 57 -> freq 57 reopen rc 0
+   act offset off -> offset off (rc 0)
+   act link ri -> link ri
+   act master on -> master on rc 0
+   act stop -> stopped
+   act fwd off -> fwd off dev 30002 freq 57
+   act r1 off -> r1 off
+   act standby 0 -> standby every 0 idle 0 ms now 0
+   act period 273 -> period 273 (120.02 Hz) reopen rc 0
+   act devnum 30003 -> devnum 30003 reopen rc 0
+   act freq 57 -> freq 57 reopen rc 0
+   act offset off -> offset off (rc 0)
+   act link ri -> link ri
+   act master on -> master on rc 0
+   act auto 0 -> auto 0..0 ms
+   act r1 off -> r1 off reports=0
+   act drop 0 -> act - Phase 0B transport spike
+   act period 273 -> period 273 reopen rc 0
+   act devnum 30001 -> devnum 30001
+   act freq 57 -> freq 57
+   act offset off -> offset off (rc 21)
+   act link ri -> link ri
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 0010a90006ffffffff
+  . unsolicited 0x4E 0010c70006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010210006ffffffff
+  . unsolicited 0x4E 00103f0006ffffffff
+  . unsolicited 0x4E 00105d0006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010b70006ffffffff
+  . unsolicited 0x4E 0010d50006ffffffff
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 00104d0006ffffffff
+  . unsolicited 0x4E 00106b0006ffffffff
+  . unsolicited 0x4E 0010890006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010e30006ffffffff
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 00101f0006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 0010970006ffffffff
+  . unsolicited 0x4E 0010b50006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 00100f0006ffffffff
+  . unsolicited 0x4E 00102d0006ffffffff
+  . unsolicited 0x4E 00104b0006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010a50006ffffffff
+  . unsolicited 0x4E 0010c30006ffffffff
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 00103b0006ffffffff
+  . unsolicited 0x4E 0010590006ffffffff
+  . unsolicited 0x4E 0010770006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010d10006ffffffff
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 00100d0006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 0010850006ffffffff
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010920006ffffffff
+  . unsolicited 0x4E 0010b00006ffffffff
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=8
+  . unsolicited 0x4E 0010720006ffffffff
+  . unsolicited 0x4E 0010900006ffffffff
+  . response ch=0 to 0x01 code=9
+  . response ch=0 to 0x01 code=9
+  . unsolicited 0x4E 0010ea0006ffffffff
+  . unsolicited 0x4E 0010080006ffffffff
+  . response ch=0 to 0x01 code=52
+  . unsolicited 0x4E 0010260006ffffffff
+  0 arm 6 presses=43 exec=43 ok=43 lost=0 p50=9063 p95=12512 max=13489 | obs A 36 B 0 / 56 losses 0/0
+  0 arm 5 presses=44 exec=44 ok=44 lost=0 p50=8423 p95=12787 max=16723 | obs A 32 B 0 / 50 losses 0/0
+  0 arm 3 presses=41 exec=42 ok=41 lost=0 p50=9094 p95=12482 max=15656 | obs A 55 B 61 / 50 losses 0/0
+  0 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8149 p95=12146 max=12634 | obs A 56 B 61 / 53 losses 0/0
+  0 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8453 p95=12360 max=13001 | obs A 53 B 66 / 56 losses 0/0
+  0 arm 1 presses=41 exec=41 ok=41 lost=0 p50=10163 p95=12756 max=14038 | obs A 52 B 58 / 50 losses 0/0
+  1 arm 6 presses=42 exec=42 ok=42 lost=0 p50=7385 p95=12787 max=26763 | obs A 37 B 0 / 53 losses 0/0
+  1 arm 5 presses=42 exec=42 ok=42 lost=0 p50=8392 p95=12207 max=12603 | obs A 38 B 0 / 56 losses 0/0
+  1 arm 1 presses=41 exec=38 ok=38 lost=3 p50=8789 p95=12391 max=16540 | obs A 53 B 58 / 53 losses 0/0
+  1 arm 2 presses=42 exec=42 ok=42 lost=0 p50=9643 p95=12634 max=13001 | obs A 58 B 65 / 56 losses 0/0
+  1 arm 3 presses=42 exec=42 ok=42 lost=0 p50=8790 p95=16480 max=16723 | obs A 49 B 57 / 53 losses 1/0
+  1 arm 4 presses=43 exec=43 ok=43 lost=0 p50=9400 p95=12542 max=12726 | obs A 50 B 59 / 50 losses 0/0
+  2 arm 3 presses=42 exec=43 ok=42 lost=0 p50=9156 p95=15716 max=17334 | obs A 45 B 60 / 53 losses 1/0
+  2 arm 1 presses=43 exec=43 ok=43 lost=0 p50=7812 p95=150757 max=469788 | obs A 46 B 57 / 56 losses 1/0
+  2 arm 2 presses=43 exec=43 ok=43 lost=0 p50=8728 p95=18677 max=19653 | obs A 48 B 63 / 53 losses 0/0
+  2 arm 5 presses=41 exec=41 ok=41 lost=0 p50=9796 p95=12573 max=18920 | obs A 40 B 0 / 53 losses 0/0
+  2 arm 6 presses=43 exec=43 ok=43 lost=0 p50=9064 p95=12878 max=14069 | obs A 34 B 0 / 53 losses 0/0
+  2 arm 4 presses=44 exec=44 ok=44 lost=0 p50=8942 p95=12298 max=12420 | obs A 53 B 60 / 50 losses 0/0
+  3 arm 4 presses=41 exec=41 ok=41 lost=0 p50=9948 p95=12481 max=13061 | obs A 55 B 62 / 53 losses 0/0
+  3 arm 6 presses=42 exec=42 ok=42 lost=0 p50=9216 p95=12146 max=16205 | obs A 39 B 0 / 53 losses 0/0
+  3 arm 2 presses=45 exec=45 ok=45 lost=0 p50=9095 p95=18585 max=24048 | obs A 59 B 68 / 58 losses 0/0
+  3 arm 1 presses=42 exec=39 ok=39 lost=3 p50=9613 p95=248840 max=618561 | obs A 59 B 57 / 53 losses 0/0
+  3 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9186 p95=16662 max=22339 | obs A 60 B 61 / 53 losses 0/0
+  3 arm 5 presses=43 exec=44 ok=43 lost=0 p50=7721 p95=12573 max=15076 | obs A 37 B 0 / 53 losses 0/0
+  4 arm 4 presses=43 exec=43 ok=43 lost=0 p50=9186 p95=12879 max=19897 | obs A 56 B 63 / 53 losses 0/0
+  4 arm 5 presses=43 exec=43 ok=43 lost=0 p50=9155 p95=12757 max=15564 | obs A 36 B 0 / 50 losses 0/0
+  4 arm 6 presses=43 exec=44 ok=43 lost=0 p50=8606 p95=12635 max=21667 | obs A 35 B 0 / 56 losses 0/0
+  4 arm 1 presses=42 exec=42 ok=42 lost=0 p50=7996 p95=12238 max=18006 | obs A 63 B 64 / 56 losses 0/0
+  4 arm 2 presses=42 exec=44 ok=42 lost=0 p50=9521 p95=17701 max=26031 | obs A 58 B 55 / 50 losses 0/0
+  4 arm 3 presses=42 exec=43 ok=42 lost=0 p50=8941 p95=12604 max=19654 | obs A 59 B 60 / 53 losses 0/0
+  5 arm 2 presses=43 exec=43 ok=43 lost=0 p50=9704 p95=12756 max=13122 | obs A 61 B 65 / 56 losses 0/0
+  5 arm 4 presses=43 exec=43 ok=43 lost=0 p50=7874 p95=12634 max=13459 | obs A 57 B 61 / 50 losses 0/0
+  5 arm 6 presses=47 exec=47 ok=47 lost=0 p50=7538 p95=11628 max=13611 | obs A 40 B 0 / 50 losses 0/0
+  5 arm 3 presses=42 exec=43 ok=42 lost=0 p50=9918 p95=18219 max=48767 | obs A 58 B 61 / 53 losses 0/0
+  5 arm 1 presses=43 exec=43 ok=43 lost=0 p50=9522 p95=228608 max=371064 | obs A 44 B 55 / 53 losses 1/0
+  5 arm 5 presses=43 exec=43 ok=43 lost=0 p50=7263 p95=12238 max=12879 | obs A 43 B 0 / 53 losses 0/0
+  6 arm 5 presses=42 exec=42 ok=42 lost=0 p50=8545 p95=12634 max=12817 | obs A 34 B 0 / 53 losses 0/0
+  6 arm 6 presses=43 exec=44 ok=43 lost=0 p50=10163 p95=12451 max=19073 | obs A 32 B 0 / 53 losses 0/0
+  6 arm 1 presses=43 exec=43 ok=43 lost=0 p50=8515 p95=11383 max=11963 | obs A 55 B 58 / 50 losses 0/0
+  6 arm 2 presses=42 exec=42 ok=42 lost=0 p50=9430 p95=12299 max=12909 | obs A 60 B 61 / 53 losses 0/0
+  6 arm 3 presses=43 exec=43 ok=43 lost=0 p50=10010 p95=12481 max=12909 | obs A 52 B 60 / 50 losses 0/0
+  6 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8972 p95=12268 max=13244 | obs A 55 B 60 / 50 losses 0/0
+  7 arm 2 presses=43 exec=43 ok=43 lost=0 p50=9186 p95=12176 max=12878 | obs A 60 B 61 / 53 losses 0/0
+  7 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8636 p95=12665 max=15961 | obs A 62 B 65 / 56 losses 0/0
+  7 arm 1 presses=42 exec=39 ok=39 lost=3 p50=10071 p95=20874 max=180176 | obs A 65 B 60 / 58 losses 0/0
+  7 arm 3 presses=42 exec=43 ok=42 lost=0 p50=8789 p95=12451 max=16876 | obs A 58 B 63 / 53 losses 0/0
+  7 arm 5 presses=43 exec=43 ok=43 lost=0 p50=9063 p95=12604 max=12787 | obs A 40 B 0 / 53 losses 0/0
+  7 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8819 p95=12665 max=12970 | obs A 35 B 0 / 50 losses 0/0
+  8 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8148 p95=12268 max=12787 | obs A 31 B 0 / 50 losses 0/0
+  8 arm 3 presses=42 exec=43 ok=42 lost=0 p50=7904 p95=12482 max=13489 | obs A 41 B 53 / 53 losses 0/0
+  8 arm 5 presses=42 exec=42 ok=42 lost=0 p50=9216 p95=12207 max=12634 | obs A 43 B 0 / 50 losses 0/0
+  8 arm 1 presses=41 exec=42 ok=41 lost=0 p50=7415 p95=12238 max=14099 | obs A 60 B 66 / 56 losses 0/0
+  8 arm 2 presses=41 exec=41 ok=41 lost=0 p50=9674 p95=12360 max=12848 | obs A 56 B 58 / 50 losses 0/0
+  8 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8636 p95=12970 max=13336 | obs A 61 B 62 / 53 losses 0/0
+  9 arm 2 presses=43 exec=43 ok=43 lost=0 p50=10376 p95=13062 max=13733 | obs A 63 B 63 / 56 losses 0/0
+  9 arm 5 presses=41 exec=42 ok=41 lost=0 p50=8789 p95=12665 max=19226 | obs A 38 B 0 / 53 losses 0/0
+  9 arm 4 presses=43 exec=43 ok=43 lost=0 p50=7843 p95=12574 max=14770 | obs A 58 B 61 / 50 losses 0/0
+  9 arm 1 presses=42 exec=43 ok=42 lost=0 p50=7782 p95=12146 max=19226 | obs A 58 B 61 / 50 losses 0/0
+  9 arm 3 presses=41 exec=41 ok=41 lost=0 p50=9613 p95=16541 max=20538 | obs A 53 B 55 / 53 losses 0/0
+  9 arm 6 presses=42 exec=42 ok=42 lost=0 p50=9338 p95=12482 max=13215 | obs A 38 B 0 / 53 losses 0/0
+ 10 arm 5 presses=43 exec=44 ok=43 lost=0 p50=9857 p95=12664 max=20416 | obs A 38 B 0 / 56 losses 0/0
+ 10 arm 4 presses=43 exec=43 ok=43 lost=0 p50=9796 p95=12818 max=16998 | obs A 63 B 65 / 56 losses 0/0
+ 10 arm 1 presses=44 exec=44 ok=44 lost=0 p50=8667 p95=11902 max=12879 | obs A 58 B 66 / 56 losses 0/0
+ 10 arm 3 presses=43 exec=43 ok=43 lost=0 p50=9491 p95=12848 max=15381 | obs A 53 B 58 / 53 losses 0/0
+ 10 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8453 p95=13214 max=19684 | obs A 56 B 60 / 50 losses 0/0
+ 10 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8545 p95=12482 max=17334 | obs A 40 B 0 / 53 losses 0/0
+ 11 arm 1 presses=42 exec=39 ok=39 lost=3 p50=9674 p95=18829 max=247131 | obs A 58 B 55 / 56 losses 0/0
+ 11 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8484 p95=12634 max=13520 | obs A 53 B 63 / 53 losses 0/0
+ 11 arm 6 presses=42 exec=43 ok=42 lost=0 p50=8881 p95=13580 max=17151 | obs A 36 B 0 / 53 losses 0/0
+ 11 arm 2 presses=42 exec=42 ok=42 lost=0 p50=7538 p95=12787 max=13184 | obs A 58 B 62 / 53 losses 0/0
+ 11 arm 3 presses=41 exec=41 ok=41 lost=0 p50=9400 p95=12817 max=12909 | obs A 54 B 62 / 53 losses 0/0
+ 11 arm 5 presses=43 exec=43 ok=43 lost=0 p50=9430 p95=12878 max=18890 | obs A 40 B 0 / 58 losses 0/0
+ 12 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8941 p95=12451 max=13672 | obs A 49 B 60 / 50 losses 0/0
+ 12 arm 6 presses=42 exec=43 ok=42 lost=0 p50=9552 p95=13031 max=16144 | obs A 34 B 0 / 53 losses 0/0
+ 12 arm 2 presses=43 exec=43 ok=43 lost=0 p50=11505 p95=28321 max=36926 | obs A 56 B 64 / 53 losses 0/0
+ 12 arm 1 presses=43 exec=44 ok=43 lost=0 p50=8392 p95=15137 max=18646 | obs A 61 B 66 / 56 losses 0/0
+ 12 arm 3 presses=41 exec=41 ok=41 lost=0 p50=7935 p95=14008 max=15381 | obs A 55 B 60 / 56 losses 1/0
+ 12 arm 5 presses=42 exec=42 ok=42 lost=0 p50=9003 p95=12177 max=12817 | obs A 41 B 0 / 53 losses 0/0
+ 13 arm 5 presses=42 exec=43 ok=42 lost=0 p50=9858 p95=12665 max=19470 | obs A 37 B 0 / 56 losses 0/0
+ 13 arm 2 presses=44 exec=44 ok=44 lost=0 p50=10102 p95=12665 max=18829 | obs A 53 B 52 / 50 losses 0/1
+ 13 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8118 p95=12330 max=21667 | obs A 56 B 62 / 53 losses 0/0
+ 13 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8483 p95=12574 max=13153 | obs A 38 B 0 / 53 losses 0/0
+ 13 arm 3 presses=42 exec=45 ok=42 lost=0 p50=9979 p95=21912 max=43121 | obs A 54 B 61 / 53 losses 1/0
+ 13 arm 1 presses=42 exec=42 ok=42 lost=0 p50=9399 p95=12909 max=18769 | obs A 49 B 50 / 50 losses 0/0
+ 14 arm 6 presses=43 exec=43 ok=43 lost=0 p50=9064 p95=12268 max=21393 | obs A 37 B 0 / 53 losses 0/0
+ 14 arm 1 presses=42 exec=42 ok=42 lost=0 p50=8118 p95=12543 max=12787 | obs A 60 B 61 / 50 losses 0/0
+ 14 arm 2 presses=43 exec=44 ok=43 lost=0 p50=9644 p95=13520 max=15930 | obs A 56 B 65 / 56 losses 0/0
+ 14 arm 5 presses=42 exec=42 ok=42 lost=0 p50=8545 p95=12665 max=18067 | obs A 37 B 0 / 53 losses 0/0
+ 14 arm 3 presses=42 exec=43 ok=42 lost=0 p50=8271 p95=12848 max=20508 | obs A 45 B 63 / 53 losses 1/0
+ 14 arm 4 presses=42 exec=42 ok=42 lost=0 p50=7812 p95=12024 max=12329 | obs A 60 B 66 / 56 losses 0/0
+ 15 arm 5 presses=44 exec=45 ok=44 lost=0 p50=9674 p95=13397 max=19532 | obs A 38 B 0 / 53 losses 0/0
+ 15 arm 6 presses=42 exec=42 ok=42 lost=0 p50=9216 p95=12878 max=14221 | obs A 36 B 0 / 56 losses 0/0
+ 15 arm 3 presses=43 exec=43 ok=43 lost=0 p50=8576 p95=12420 max=12909 | obs A 51 B 50 / 50 losses 0/0
+ 15 arm 1 presses=44 exec=44 ok=44 lost=0 p50=9491 p95=104645 max=173615 | obs A 38 B 51 / 50 losses 1/0
+ 15 arm 2 presses=43 exec=43 ok=43 lost=0 p50=10162 p95=15289 max=36407 | obs A 58 B 62 / 53 losses 0/0
+ 15 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8636 p95=12451 max=12939 | obs A 54 B 62 / 53 losses 0/0
+ 16 arm 3 presses=42 exec=42 ok=42 lost=0 p50=8698 p95=12786 max=18738 | obs A 47 B 58 / 53 losses 1/0
+ 16 arm 5 presses=41 exec=41 ok=41 lost=0 p50=7568 p95=12573 max=12787 | obs A 37 B 0 / 56 losses 0/0
+ 16 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8728 p95=12970 max=19684 | obs A 54 B 59 / 50 losses 0/0
+ 16 arm 6 presses=42 exec=46 ok=42 lost=0 p50=8392 p95=17273 max=33599 | obs A 41 B 0 / 56 losses 0/0
+ 16 arm 1 presses=44 exec=44 ok=44 lost=0 p50=9064 p95=12542 max=16327 | obs A 44 B 55 / 56 losses 1/0
+ 16 arm 4 presses=42 exec=42 ok=42 lost=0 p50=9125 p95=12329 max=20752 | obs A 58 B 65 / 56 losses 0/0
+ 17 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9338 p95=18463 max=20111 | obs A 50 B 57 / 53 losses 1/0
+ 17 arm 4 presses=42 exec=43 ok=42 lost=0 p50=7721 p95=12513 max=20630 | obs A 51 B 63 / 53 losses 0/0
+ 17 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8758 p95=19775 max=21331 | obs A 58 B 65 / 56 losses 0/0
+ 17 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8575 p95=12207 max=13153 | obs A 39 B 0 / 56 losses 0/0
+ 17 arm 5 presses=43 exec=44 ok=43 lost=0 p50=8667 p95=12879 max=17120 | obs A 34 B 0 / 53 losses 0/0
+ 17 arm 1 presses=43 exec=43 ok=43 lost=0 p50=9948 p95=12390 max=12909 | obs A 45 B 60 / 50 losses 0/0
+ 18 arm 3 presses=42 exec=42 ok=42 lost=0 p50=8850 p95=19409 max=28076 | obs A 50 B 58 / 53 losses 0/0
+ 18 arm 2 presses=42 exec=42 ok=42 lost=0 p50=9124 p95=19226 max=20935 | obs A 57 B 63 / 53 losses 0/0
+ 18 arm 1 presses=42 exec=42 ok=42 lost=0 p50=8667 p95=175812 max=501221 | obs A 38 B 52 / 53 losses 1/0
+ 18 arm 6 presses=41 exec=41 ok=41 lost=0 p50=8881 p95=12665 max=12909 | obs A 39 B 0 / 53 losses 0/0
+ 18 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8423 p95=13306 max=17761 | obs A 58 B 64 / 53 losses 0/0
+ 18 arm 5 presses=44 exec=46 ok=44 lost=0 p50=8087 p95=12360 max=25757 | obs A 31 B 0 / 56 losses 0/0
+ 19 arm 3 presses=42 exec=42 ok=42 lost=0 p50=10041 p95=20172 max=35858 | obs A 54 B 50 / 53 losses 1/0
+ 19 arm 1 presses=42 exec=42 ok=42 lost=0 p50=9857 p95=12909 max=19593 | obs A 50 B 57 / 53 losses 0/0
+ 19 arm 6 presses=41 exec=42 ok=41 lost=0 p50=8789 p95=12787 max=18677 | obs A 37 B 0 / 50 losses 0/0
+ 19 arm 5 presses=44 exec=45 ok=44 lost=0 p50=9278 p95=12848 max=16998 | obs A 28 B 0 / 53 losses 0/0
+ 19 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8056 p95=12757 max=18616 | obs A 56 B 63 / 53 losses 0/0
+ 19 arm 4 presses=43 exec=44 ok=43 lost=0 p50=7843 p95=12299 max=18006 | obs A 55 B 63 / 53 losses 0/0
+ 20 arm 5 presses=43 exec=43 ok=43 lost=0 p50=8301 p95=12726 max=14801 | obs A 22 B 0 / 56 losses 1/0
+ 20 arm 3 presses=44 exec=45 ok=44 lost=0 p50=10162 p95=12726 max=17792 | obs A 17 B 44 / 53 losses 2/0
+ 20 arm 4 presses=41 exec=41 ok=41 lost=0 p50=9155 p95=12787 max=13581 | obs A 49 B 59 / 50 losses 0/0
+ 20 arm 1 presses=44 exec=44 ok=44 lost=0 p50=8209 p95=12634 max=12787 | obs A 47 B 58 / 50 losses 0/0
+ 20 arm 6 presses=41 exec=41 ok=41 lost=0 p50=7995 p95=12452 max=19318 | obs A 34 B 0 / 53 losses 0/0
+ 20 arm 2 presses=42 exec=43 ok=42 lost=0 p50=9002 p95=12786 max=20416 | obs A 54 B 62 / 53 losses 0/0
+ 21 arm 1 presses=43 exec=40 ok=40 lost=3 p50=9369 p95=12604 max=43732 | obs A 59 B 64 / 61 losses 0/0
+ 21 arm 6 presses=43 exec=43 ok=43 lost=0 p50=7935 p95=11689 max=12573 | obs A 39 B 0 / 56 losses 0/0
+ 21 arm 2 presses=42 exec=43 ok=42 lost=0 p50=9552 p95=12573 max=13214 | obs A 52 B 60 / 50 losses 0/0
+ 21 arm 4 presses=41 exec=41 ok=41 lost=0 p50=9033 p95=12482 max=12726 | obs A 51 B 60 / 50 losses 0/0
+ 21 arm 5 presses=43 exec=43 ok=43 lost=0 p50=7477 p95=11352 max=12543 | obs A 33 B 0 / 50 losses 0/0
+ 21 arm 3 presses=44 exec=44 ok=44 lost=0 p50=8606 p95=12146 max=14130 | obs A 55 B 63 / 53 losses 0/0
+ 22 arm 5 presses=42 exec=43 ok=42 lost=0 p50=7935 p95=12298 max=15136 | obs A 42 B 0 / 58 losses 0/0
+ 22 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8270 p95=12024 max=12665 | obs A 33 B 0 / 50 losses 0/0
+ 22 arm 1 presses=43 exec=44 ok=43 lost=0 p50=9857 p95=14679 max=20935 | obs A 46 B 52 / 50 losses 1/0
+ 22 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8209 p95=12451 max=15839 | obs A 55 B 61 / 53 losses 0/0
+ 22 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9338 p95=24506 max=35217 | obs A 51 B 63 / 58 losses 1/0
+ 22 arm 2 presses=45 exec=45 ok=45 lost=0 p50=9583 p95=12238 max=12695 | obs A 50 B 60 / 50 losses 0/0
+ 23 arm 6 presses=43 exec=43 ok=43 lost=0 p50=8789 p95=12573 max=14770 | obs A 42 B 0 / 58 losses 0/0
+ 23 arm 3 presses=41 exec=41 ok=41 lost=0 p50=8545 p95=12391 max=20355 | obs A 52 B 61 / 50 losses 0/0
+ 23 arm 2 presses=43 exec=44 ok=43 lost=0 p50=9460 p95=13092 max=18127 | obs A 55 B 61 / 53 losses 0/0
+ 23 arm 4 presses=42 exec=43 ok=42 lost=0 p50=8240 p95=12940 max=16632 | obs A 54 B 61 / 53 losses 0/0
+ 23 arm 5 presses=43 exec=43 ok=43 lost=0 p50=9613 p95=12482 max=12848 | obs A 37 B 0 / 53 losses 0/0
+ 23 arm 1 presses=42 exec=39 ok=39 lost=3 p50=8850 p95=188263 max=598938 | obs A 63 B 58 / 58 losses 0/0
+ 24 arm 5 presses=42 exec=42 ok=42 lost=0 p50=7935 p95=12512 max=16724 | obs A 40 B 0 / 53 losses 0/0
+ 24 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8148 p95=12268 max=13306 | obs A 58 B 63 / 53 losses 0/0
+ 24 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9948 p95=15686 max=20904 | obs A 45 B 56 / 50 losses 1/0
+ 24 arm 6 presses=43 exec=43 ok=43 lost=0 p50=9888 p95=12696 max=13123 | obs A 40 B 0 / 50 losses 0/0
+ 24 arm 1 presses=43 exec=43 ok=42 lost=1 p50=9552 p95=14130 max=15686 | obs A 62 B 56 / 58 losses 0/0
+ 24 arm 2 presses=41 exec=41 ok=41 lost=0 p50=9094 p95=12665 max=17273 | obs A 54 B 59 / 53 losses 0/0
+ 25 arm 1 presses=42 exec=39 ok=39 lost=3 p50=9430 p95=15595 max=183899 | obs A 61 B 62 / 58 losses 0/0
+ 25 arm 2 presses=41 exec=41 ok=41 lost=0 p50=9827 p95=14221 max=20661 | obs A 53 B 59 / 50 losses 0/0
+ 25 arm 5 presses=42 exec=42 ok=42 lost=0 p50=8453 p95=12360 max=12787 | obs A 39 B 0 / 50 losses 0/0
+ 25 arm 3 presses=42 exec=42 ok=42 lost=0 p50=8698 p95=12055 max=12513 | obs A 55 B 55 / 50 losses 0/0
+ 25 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8026 p95=12634 max=20385 | obs A 57 B 59 / 53 losses 0/0
+ 25 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8850 p95=12634 max=13031 | obs A 41 B 0 / 58 losses 0/0
+ 26 arm 2 presses=43 exec=43 ok=43 lost=0 p50=7995 p95=12146 max=12573 | obs A 56 B 63 / 53 losses 0/0
+ 26 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8728 p95=13183 max=20660 | obs A 61 B 63 / 53 losses 0/0
+ 26 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8117 p95=11596 max=12116 | obs A 42 B 0 / 56 losses 0/0
+ 26 arm 5 presses=41 exec=41 ok=41 lost=0 p50=9186 p95=12421 max=12665 | obs A 35 B 0 / 53 losses 0/0
+ 26 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9094 p95=12817 max=15015 | obs A 48 B 55 / 50 losses 1/0
+ 26 arm 1 presses=42 exec=42 ok=42 lost=0 p50=8576 p95=12574 max=12665 | obs A 54 B 62 / 53 losses 0/0
+ 27 arm 4 presses=43 exec=44 ok=43 lost=0 p50=9247 p95=12664 max=20142 | obs A 61 B 65 / 56 losses 0/0
+ 27 arm 6 presses=42 exec=43 ok=42 lost=0 p50=9094 p95=12177 max=18982 | obs A 42 B 0 / 53 losses 0/0
+ 27 arm 5 presses=43 exec=43 ok=43 lost=0 p50=8270 p95=12603 max=12909 | obs A 31 B 0 / 50 losses 0/0
+ 27 arm 2 presses=43 exec=44 ok=43 lost=0 p50=8484 p95=13092 max=18493 | obs A 60 B 66 / 56 losses 0/0
+ 27 arm 1 presses=43 exec=41 ok=41 lost=2 p50=8850 p95=15350 max=985413 | obs A 57 B 58 / 56 losses 0/0
+ 27 arm 3 presses=43 exec=43 ok=43 lost=0 p50=7691 p95=11901 max=12909 | obs A 56 B 62 / 53 losses 0/0
+ 28 arm 1 presses=42 exec=39 ok=39 lost=3 p50=10193 p95=16632 max=88868 | obs A 63 B 64 / 61 losses 0/0
+ 28 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8026 p95=12818 max=14190 | obs A 55 B 63 / 53 losses 0/0
+ 28 arm 5 presses=42 exec=46 ok=42 lost=0 p50=8911 p95=14618 max=21302 | obs A 40 B 0 / 50 losses 0/0
+ 28 arm 3 presses=41 exec=41 ok=41 lost=0 p50=9522 p95=16540 max=42267 | obs A 53 B 57 / 50 losses 0/0
+ 28 arm 4 presses=43 exec=43 ok=43 lost=0 p50=9430 p95=12848 max=13092 | obs A 55 B 60 / 50 losses 0/0
+ 28 arm 6 presses=43 exec=43 ok=43 lost=0 p50=9796 p95=12604 max=13214 | obs A 38 B 0 / 53 losses 0/0
+ 29 arm 2 presses=42 exec=42 ok=42 lost=0 p50=8972 p95=12298 max=12787 | obs A 56 B 64 / 53 losses 0/0
+ 29 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8178 p95=12115 max=13366 | obs A 58 B 63 / 53 losses 0/0
+ 29 arm 5 presses=43 exec=43 ok=43 lost=0 p50=9094 p95=12359 max=12848 | obs A 38 B 0 / 53 losses 0/0
+ 29 arm 3 presses=42 exec=42 ok=42 lost=0 p50=8301 p95=12177 max=12787 | obs A 57 B 63 / 53 losses 0/0
+ 29 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8362 p95=12329 max=12970 | obs A 42 B 0 / 53 losses 0/0
+ 29 arm 1 presses=41 exec=41 ok=41 lost=0 p50=9339 p95=12604 max=21149 | obs A 54 B 61 / 50 losses 0/0
+ 30 arm 1 presses=42 exec=42 ok=42 lost=0 p50=9338 p95=12482 max=15197 | obs A 48 B 40 / 56 losses 0/0
+ 30 arm 4 presses=43 exec=43 ok=43 lost=0 p50=8972 p95=12024 max=14038 | obs A 57 B 63 / 53 losses 0/0
+ 30 arm 2 presses=42 exec=43 ok=42 lost=0 p50=10864 p95=19623 max=32532 | obs A 55 B 60 / 53 losses 0/0
+ 30 arm 6 presses=41 exec=41 ok=41 lost=0 p50=9369 p95=12452 max=21332 | obs A 39 B 0 / 53 losses 0/0
+ 30 arm 3 presses=41 exec=42 ok=41 lost=0 p50=9521 p95=17731 max=20020 | obs A 49 B 58 / 53 losses 1/0
+ 30 arm 5 presses=41 exec=41 ok=41 lost=0 p50=8393 p95=12664 max=17853 | obs A 37 B 0 / 50 losses 0/0
+ 31 arm 6 presses=43 exec=43 ok=43 lost=0 p50=8667 p95=12726 max=13305 | obs A 32 B 0 / 53 losses 0/0
+ 31 arm 1 presses=43 exec=43 ok=43 lost=0 p50=8880 p95=12329 max=12848 | obs A 50 B 62 / 53 losses 0/0
+ 31 arm 2 presses=43 exec=43 ok=43 lost=0 p50=8606 p95=12542 max=12879 | obs A 52 B 60 / 50 losses 0/0
+ 31 arm 4 presses=45 exec=45 ok=45 lost=0 p50=8697 p95=12909 max=19867 | obs A 57 B 66 / 56 losses 0/0
+ 31 arm 5 presses=42 exec=42 ok=42 lost=0 p50=8545 p95=12482 max=20263 | obs A 38 B 0 / 56 losses 0/0
+ 31 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9369 p95=24994 max=45594 | obs A 58 B 60 / 50 losses 0/0
+ 32 arm 4 presses=42 exec=42 ok=42 lost=0 p50=8545 p95=13061 max=20417 | obs A 51 B 63 / 53 losses 0/0
+ 32 arm 6 presses=43 exec=44 ok=43 lost=0 p50=8911 p95=13244 max=18585 | obs A 36 B 0 / 56 losses 0/0
+ 32 arm 5 presses=45 exec=45 ok=45 lost=0 p50=9582 p95=12940 max=21118 | obs A 0 B 0 / 50 losses 0/0
+ 32 arm 3 presses=42 exec=42 ok=42 lost=0 p50=9552 p95=12757 max=16846 | obs A 59 B 65 / 56 losses 0/0
+ 32 arm 1 presses=43 exec=43 ok=43 lost=0 p50=8789 p95=12817 max=19836 | obs A 49 B 65 / 56 losses 0/0
+ 32 arm 2 presses=42 exec=42 ok=42 lost=0 p50=9216 p95=22857 max=27100 | obs A 56 B 62 / 53 losses 0/0
+ 33 arm 5 presses=44 exec=44 ok=44 lost=0 p50=8239 p95=12329 max=12847 | obs A 29 B 0 / 50 losses 0/0
+ 33 arm 3 presses=43 exec=43 ok=43 lost=0 p50=8271 p95=12420 max=12604 | obs A 55 B 60 / 50 losses 0/0
+ 33 arm 6 presses=42 exec=42 ok=42 lost=0 p50=8240 p95=13245 max=19532 | obs A 39 B 0 / 50 losses 0/0
+ 33 arm 1 presses=44 exec=45 ok=44 lost=0 p50=8941 p95=37171 max=198792 | obs A 44 B 56 / 56 losses 1/0
+ 33 arm 4 presses=44 exec=44 ok=44 lost=0 p50=7904 p95=11811 max=16265 | obs A 51 B 62 / 53 losses 0/0
+ 33 arm 2 presses=44 exec=44 ok=44 lost=0 p50=9522 p95=16236 max=21729 | obs A 61 B 68 / 58 losses 0/0
+ 34 arm 2 presses=42 exec=42 ok=42 lost=0 p50=9247 p95=19776 max=22277 | obs A 50 B 63 / 53 losses 0/0
+ 34 arm 4 presses=43 exec=44 ok=43 lost=0 p50=8270 p95=12420 max=16419 | obs A 54 B 60 / 50 losses 0/0
+ 34 arm 6 presses=43 exec=45 ok=43 lost=0 p50=9888 p95=13337 max=19196 | obs A 39 B 0 / 56 losses 0/0
+ 34 arm 5 presses=45 exec=45 ok=45 lost=0 p50=8331 p95=12787 max=12848 | obs A 36 B 0 / 56 losses 0/0
+ 34 arm 1 presses=42 exec=42 ok=42 lost=0 p50=7721 p95=12787 max=13946 | obs A 56 B 64 / 56 losses 0/0
+ 34 arm 3 presses=41 exec=42 ok=41 lost=0 p50=9491 p95=19684 max=24170 | obs A 57 B 58 / 53 losses 1/0
+ 35 arm 3 presses=44 exec=44 ok=44 lost=0 p50=9216 p95=13366 max=23896 | obs A 55 B 62 / 53 losses 0/0
+ 35 arm 1 presses=43 exec=44 ok=43 lost=0 p50=9277 p95=12726 max=13886 | obs A 49 B 62 / 56 losses 0/0
+ 35 arm 2 presses=41 exec=42 ok=41 lost=0 p50=9064 p95=20752 max=25574 | obs A 48 B 60 / 53 losses 0/0
+ 35 arm 4 presses=42 exec=43 ok=42 lost=0 p50=7995 p95=13153 max=25787 | obs A 43 B 60 / 50 losses 0/0
+ 35 arm 6 presses=42 exec=42 ok=42 lost=0 p50=9369 p95=12573 max=12756 | obs A 35 B 0 / 53 losses 0/0
+ 35 arm 5 presses=42 exec=42 ok=42 lost=0 p50=9064 p95=16022 max=19806 | obs A 28 B 0 / 50 losses 0/0
+ALLDONE

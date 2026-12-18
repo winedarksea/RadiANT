@@ -5076,6 +5076,25 @@ radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t eve
 }
 #endif
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+radiant_ant_err_t radiant_ant_fast_offset_set(uint8_t channel, bool on)
+{
+	radiant_channel_err_t rc;
+	unsigned int key;
+
+	if (!api_ch_valid(channel)) {
+		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
+	}
+	k_mutex_lock(&api_lock, K_FOREVER);
+	key = radiant_event_crit_enter();
+	rc = radiant_channel_fast_offset_set(channel, on);
+	radiant_event_crit_exit(key);
+	k_mutex_unlock(&api_lock);
+
+	return (radiant_ant_err_t)rc;
+}
+#endif
+
 radiant_ant_err_t radiant_ant_channel_radio_freq_set(uint8_t channel, uint8_t freq)
 {
 	return radiant_channel_rf_freq_set(channel, freq);
@@ -5565,6 +5584,7 @@ static radiant_time_t api_xfer_t_sync_for(uint8_t ch)
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
 	radiant_time_t                   slot = radiant_channel_next_slot(ch);
+	radiant_time_t                   reply = 0u;
 	radiant_time_t                   earliest;
 	uint16_t                         period_counts = 0u;
 	uint32_t                         lead;
@@ -5578,7 +5598,8 @@ static radiant_time_t api_xfer_t_sync_for(uint8_t ch)
 	/* A slave replies in its master's reply window: the master's expected
 	 * t_sync plus the 2190 us turnaround. */
 	if (!radiant_channel_is_master(ch)) {
-		slot += (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
+		reply = (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
+		slot += reply;
 	}
 
 	/*
@@ -5593,20 +5614,17 @@ static radiant_time_t api_xfer_t_sync_for(uint8_t ch)
 	if (slot < earliest &&
 	    radiant_channel_period_get(ch, &period_counts) == RADIANT_CH_OK &&
 	    period_counts != 0u) {
-		radiant_time_t period = radiant_channel_counts_to_us(period_counts);
-		unsigned int   guard;
+		uint32_t n;
 
-#if defined(CONFIG_RADIANT_MASTER_STANDBY)
-		/* A thinned master slips to the next slot it keeps: one period
-		 * on is a slot its standby listeners do not hear, and the send
-		 * would re-anchor the thinned grid there. */
-		period = radiant_channel_slot_step_us(ch);
-#endif
-		/* A loop, since one period may not clear the arm lead at a short
-		 * period. Bounded: radiant_time_t wraps, so the comparison is not a
-		 * true ordering near the wrap. */
-		for (guard = 0u; guard < 16u && slot < earliest; guard++) {
-			slot += period;
+		/* Whole steps of the channel's own grid (radiant_channel_slot_after()):
+		 * a thinned master slips to the next slot it keeps, since one period
+		 * on is a slot its standby listeners do not hear and the send would
+		 * re-anchor the thinned grid there; and a slot with a fast-beacon
+		 * offset has its own. A loop, since one step may not clear the arm
+		 * lead at a short period. Bounded: radiant_time_t wraps, so the
+		 * comparison is not a true ordering near the wrap. */
+		for (n = 1u; n <= 16u && slot < earliest; n++) {
+			slot = radiant_channel_slot_after(ch, n) + reply;
 		}
 	}
 

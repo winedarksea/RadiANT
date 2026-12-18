@@ -1,0 +1,10 @@
+/* nRF52 DK (nRF52832): the radiant nrf backend owns TIMER4. Shell on uart0. */
+/ {
+	chosen {
+		radiant,radio-timer = &timer4;
+	};
+};
+
+&timer4 {
+	status = "okay";
+};
