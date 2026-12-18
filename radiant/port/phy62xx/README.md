@@ -124,13 +124,19 @@ stick playing controller and other light (RF 57, period 4084, device number 2319
 | Main light | Connect as main with one secondary: shared channel opened, 209 polls, 202 answers heard, the secondary's page relayed on the light's channel, Settings forwarded to it acknowledged, Settings for all, Disconnect back to unconnected. No missed slots |
 | Secondary light | Connect as index 2 under another main light: found the main's shared channel, answered 248 polls, took forwarded and broadcast Settings, left on Disconnect |
 | Main light silent for 4 s | The secondary searched again and relocked. After 30 s of silence it gives up and returns to unconnected |
+| From flash, with a Garmin Edge and a Varia | Paired as a new light; main on its own; with the Varia on, moved into the Varia's network as light 2 and followed the Edge's modes without dropping |
 
 Record: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidence/bench/2026-12-17-phy62xx-light.md).
-Not yet tested: a Garmin Edge with this image (the earlier test firmware passed),
-flash timing against the network clock, range, and the bandwidth measurement.
+Not yet tested: the secondary's slot move on air (below), flash timing against
+the network clock, range, and the bandwidth measurement.
 
 ## Notes for the next port
 
+- A secondary's own 0x23 slot runs on its clock and the main's shared slot on
+  the main's, at one period, so they slide through each other. Met, both lose
+  frames and the secondary loses its main (bench, under a Varia). The light
+  reopens its 0x23 channel half a period from the shared slot when they come
+  within a sixth of a period (`phase_check()` in `light/main.c`).
 - The CPU runs at 48 MHz from the DLL (`PHY62XX_SYS_CLK`). At 16 MHz the stack
   is too slow to acknowledge in ANT's 1.56 ms turnaround.
 - Interrupts go through the ROM's jump table at 0x1fff0000 (entry 224 + IRQ

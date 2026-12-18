@@ -1,0 +1,65 @@
+ 30.028 >> s
+ 30.099 #23199 tt 0x05: unconnected, index 0, mode 2, 0 secondaries, count 945, shared none
+ 37.587 mode 1, intensity 100
+ 37.649 shared master open: #23199 tt 0x06
+ 38.088 mode 1, intensity 100
+ 59.400 mode 3, intensity 60
+ 60.026 mode 3, intensity 60
+ 60.047 >> s
+ 60.119 #23199 tt 0x05: main, index 1, mode 3, 1 secondaries, count 1187, shared master
+ 60.521 mode 3, intensity 60
+ 62.514 mode 3, intensity 60
+ 64.504 mode 3, intensity 60
+ 64.752 mode 3, intensity 60
+ 66.496 mode 3, intensity 60
+ 67.376 mode 7, intensity 100
+ 67.875 mode 7, intensity 100
+ 90.046 >> s
+ 90.107 #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 1427, shared master
+ 93.677 mode 3, intensity 60
+ 94.160 mode 3, intensity 60
+ 94.536 mode 3, intensity 60
+ 96.531 mode 3, intensity 60
+ 98.531 mode 3, intensity 60
+100.525 mode 3, intensity 60
+100.900 mode 1, intensity 100
+101.399 mode 1, intensity 100
+102.524 mode 7, intensity 100
+107.010 mode 1, intensity 100
+107.260 mode 1, intensity 100
+108.009 mode 3, intensity 60
+109.624 mode 7, intensity 100
+111.243 mode 0, intensity 0
+112.239 mode 1, intensity 100
+112.490 mode 1, intensity 100
+120.019 >> s
+120.092 #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 1668, shared master
+120.341 mode 3, intensity 60
+120.840 mode 3, intensity 60
+121.089 mode 3, intensity 60
+121.586 mode 7, intensity 100
+122.213 mode 7, intensity 100
+150.010 >> s
+150.075 #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 1909, shared master
+180.028 >> s
+180.097 #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 2149, shared master
+210.001 >> s
+210.064 #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 2390, shared master
+240.021 >> s
+240.093 #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 2631, shared master
+270.047 >> s
+270.112 #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 2872, shared master
+283.102 mode 0, intensity 0
+283.351 mode 0, intensity 0
+300.018 >> s
+300.091 #23199 tt 0x05: main, index 1, mode 0, 1 secondaries, count 3112, shared master
+330.031 >> s
+330.096 #23199 tt 0x05: main, index 1, mode 0, 1 secondaries, count 3353, shared master
+360.040 >> s
+360.104 #23199 tt 0x05: main, index 1, mode 0, 1 secondaries, count 3594, shared master
+390.023 >> s
+390.087 #23199 tt 0x05: main, index 1, mode 0, 1 secondaries, count 3834, shared master
+420.007 >> s
+420.068 #23199 tt 0x05: main, index 1, mode 0, 1 secondaries, count 4075, shared master
+450.044 >> s
+450.106 #23199 tt 0x05: main, index 1, mode 0, 1 secondaries, count 4316, shared master

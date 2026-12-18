@@ -1,0 +1,26 @@
+# One session: wait for the bootloader, write the segments, read every word back, reset, show the banner.
+import sys, io, struct, time
+src=open(sys.argv[1],encoding="utf-8").read().replace("ttcl = 250","ttcl = 40000")
+ns={"__name__":"rdwr"}; exec(compile(src,"rdwr",'exec'),ns)
+hp=ns["ParseHexFile"](sys.argv[3])
+phy=ns["phyflasher"](sys.argv[2]); print("waiting",flush=True)
+if phy.Connect(115200) is False: raise SystemExit("no connection")
+hp[0][1]=phy.HexfHeader(hp)
+assert phy.SpifsInit(); phy.SetAutoErase(True); assert phy.ExpFlashSize()
+for a,d,f in hp:
+    assert f in (0x2000,0x5000) or 0x5000<f<0x7c000, hex(f)
+    print(f"write {f:06x} {len(d)} bytes",flush=True); assert phy.WriteBlockFlash(io.BytesIO(bytes(d)),f,len(d),0)
+s=phy._port; s.timeout=0.2; bad=0
+for a,d,f in hp:
+    d=bytes(d)+b"\xff"*(-len(d)%4)
+    for i in range(0,len(d),4):
+        for k in range(10):
+            s.write(b"rdreg%08x"%(0x11000000+f+i)); r=s.read(17)
+            if len(r)==17 and r[:3]==b"=0x": break
+            time.sleep(.05); s.reset_input_buffer()
+        else: bad+=1; print("no reply",hex(f+i)); continue
+        if int(r[1:11],16)!=struct.unpack("<I",d[i:i+4])[0]: bad+=1; print("differs",hex(f+i),r)
+print("readback bad words:",bad,flush=True)
+if bad: raise SystemExit("readback failed: not reset")
+phy.SendResetCmd(); time.sleep(.2); s.baudrate=115200; s.timeout=1.5; print(s.read(200),flush=True)
+s.write(b"s\r"); print(s.read(400))

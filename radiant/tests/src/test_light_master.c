@@ -665,6 +665,95 @@ ZTEST(radiant_light_master, test_main_network_grows_and_forwards_connect)
 	zassert_equal(radiant_light_master_rx(&lm, c), -ENOTSUP);
 }
 
+/* The Edge's own Connect for index 2 naming another main light (here the
+ * bench's Varia, 1717, shared tt 0xE6), sent to a light it made a main with
+ * no Disconnect first (bench, 2026-12-17): the light moves into that
+ * network. The same from another controller keeps 7.17.1: the main stays. */
+static const uint8_t edge_connect_varia[8] = {0x21, 0x02, 0xFF, 0x04, 0x58, 0xB5, 0x06, 0xE6};
+
+ZTEST(radiant_light_master, test_own_controller_moves_main_into_another_network)
+{
+	struct radiant_light_action_args a;
+	uint8_t c[8];
+
+	init_tail(&lm);
+	connect_main(&lm, 1u);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER);
+
+	memcpy(c, edge_connect_varia, 8u);
+	c[3] = 9u; /* another rider's Edge: 7.17.1, forwarded to light 2 */
+	zassert_equal(radiant_light_master_rx(&lm, c), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_MAIN, "another controller cannot move it");
+	zassert_equal(lm.index, 1u);
+
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_varia), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_SECONDARY);
+	zassert_equal(lm.index, 2u);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_SLAVE);
+	zassert_equal(a.device_number, 1717u);
+	zassert_equal(a.trans_type, 0xE6u);
+}
+
+/* A main whose secondary answered tells it to disconnect first (7.16.1) and
+ * refuses the move for now; the Edge's next Connect joins. */
+ZTEST(radiant_light_master, test_move_tells_secondaries_first)
+{
+	struct radiant_light_action_args a;
+	uint8_t body[8];
+	uint8_t reply[8];
+	bool    acked;
+
+	init_tail(&lm);
+	init_tail(&lm2);
+	connect_main(&lm, 1u);
+	zassert_equal(radiant_light_master_rx(&lm2, edge_connect_sec), 0);
+	(void)radiant_light_master_action(&lm, &a);
+	(void)radiant_light_master_action(&lm2, &a);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	zassert_equal(radiant_light_master_next_shared(&lm2, reply, &acked), 0);
+	zassert_equal(radiant_light_master_rx_shared(&lm, reply), 0);
+
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_varia), -EAGAIN);
+	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+	for (int i = 0; i < RADIANT_LIGHT_DISCONNECT_REPEATS; i++) {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+		zassert_equal(body[1], RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT);
+	}
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), -EAGAIN);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_varia), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_SECONDARY);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_SLAVE);
+	zassert_equal(a.device_number, 1717u);
+}
+
+/* A secondary its controller puts under another main follows it there. */
+ZTEST(radiant_light_master, test_own_controller_moves_secondary)
+{
+	struct radiant_light_action_args a;
+	uint8_t c[8];
+
+	init_tail(&lm);
+	memcpy(c, edge_connect_varia, 8u);
+	c[5] = 0x10u; /* main 0x0610 first */
+	zassert_equal(radiant_light_master_rx(&lm, c), 0);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_SLAVE);
+	zassert_equal(radiant_light_master_rx(&lm, c), 0, "same network: applied, no move");
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE);
+
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_varia), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_SECONDARY);
+	zassert_equal(lm.main_device, 1717u);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_SLAVE);
+	zassert_equal(a.device_number, 1717u);
+	zassert_equal(a.trans_type, 0xE6u);
+}
+
 /* While the main still tells its secondaries to disconnect, a new Connect
  * is refused; once the shared channel closes it is taken. */
 ZTEST(radiant_light_master, test_connect_waits_for_the_disconnect_window)

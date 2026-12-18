@@ -702,6 +702,39 @@ static void forward(struct radiant_light_master *m, const uint8_t *body, bool ac
 
 static bool has_phase(const struct radiant_light_master *m);
 
+/* A Connect for a secondary index that names a main light other than the
+ * one this light's network runs on, from the controller that connected
+ * this light: it moves the light into that network. A Garmin Edge does
+ * this without the Disconnect 5.2.2.2 asks for first, when the main light
+ * it remembers comes on after it made this light a main (bench,
+ * 2026-12-17). Another controller (another rider's) keeps 7.17.1. */
+static bool moves_network(const struct radiant_light_master *m,
+			  const struct radiant_profile_light_connect *c)
+{
+	uint16_t dev = m->main_device;
+	uint8_t  tt = m->main_trans;
+
+	if (m->role == RADIANT_LIGHT_UNCONNECTED || c->controller_id != m->controller_id ||
+	    c->main_device == 0u || c->main_trans == 0u) {
+		return false;
+	}
+	if (m->role == RADIANT_LIGHT_MAIN) {
+		dev = m->cfg.device_number;
+		tt = (uint8_t)((m->cfg.trans_type & 0xF0u) | RADIANT_PROFILE_LIGHT_SHARED_TT_LSN);
+	}
+	return c->main_device != dev || c->main_trans != tt;
+}
+
+static bool any_secondary_heard(const struct radiant_light_master *m)
+{
+	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
+		if (m->sec[i].index != 0u && m->sec[i].heard) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 {
 	struct radiant_profile_light_connect c;
@@ -751,6 +784,19 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 			m->n_secondaries = n;
 		}
 	} else if (c.light_index >= 2u && c.light_index <= RADIANT_PROFILE_LIGHT_INDEX_MAX) {
+		if (moves_network(m, &c)) {
+			bool tell = m->role == RADIANT_LIGHT_MAIN && any_secondary_heard(m);
+
+			to_unconnected(m, tell);
+			if (tell) {
+				/* Its secondaries hear the Disconnects first
+				 * (7.16.1); the controller's next Connect
+				 * finds this light unconnected. */
+				return -EAGAIN;
+			}
+			/* Unconnected now: joins below. The shared channel's
+			 * close gives way to the new one's open (one action). */
+		}
 		if (m->role == RADIANT_LIGHT_MAIN) {
 			/* 7.17.1: a Connect for a secondary reaching the main
 			 * is forwarded to it. */

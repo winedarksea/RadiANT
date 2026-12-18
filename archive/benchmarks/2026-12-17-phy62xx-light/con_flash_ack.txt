@@ -1,0 +1,13 @@
+ 10.013 mode 1, intensity 100
+ 11.261 mode 2, intensity 80
+ 12.505 mode 1, intensity 100
+ 13.753 mode 2, intensity 80
+ 15.004 mode 1, intensity 100
+ 16.241 mode 2, intensity 80
+ 17.493 mode 1, intensity 100
+ 18.739 mode 2, intensity 80
+ 20.029 >> c
+ 20.112 0x23 tx 256, 0x24 tx 0 failed 0 rx 0 | radio tx 264/0 rx 8 crc 0 other 0 drop 0 late 0 lost 0
+ 20.112 irqs radio 520 alarm 520, aborts 8 spurious 0 busy 0 toolate 0 empty 0, longest poll 455 us, stack never used 2092 B
+ 21.036 >> s
+ 21.106 #23199 tt 0x05: unconnected, index 0, mode 2, 0 secondaries, count 18, shared none

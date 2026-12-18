@@ -317,7 +317,9 @@ void radiant_light_master_next_at(struct radiant_light_master *m, uint8_t *body,
  * Connect, Light Settings, Disconnect, page 70 (and any other page, which
  * still counts as a controller message). 0 when acted on, -ENOTSUP for a
  * command the light ignores by rule (7.17.1, 7.18.9), -EINVAL for a page
- * that does not decode. */
+ * that does not decode, -EAGAIN for a Connect from its own controller into
+ * another network while it still tells its secondaries to disconnect (the
+ * light is unconnected after that: the controller's next Connect joins). */
 int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body);
 
 /* Next page for the 0x24 shared channel, SHARED layout. Main: call once per

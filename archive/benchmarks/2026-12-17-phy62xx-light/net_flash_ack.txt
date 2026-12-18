@@ -1,0 +1,72 @@
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00f952015b50d95909
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 00f95201fbcfd95909
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 00f952019b4fd95909
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00f952013bcfd95909
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 00f95201db4ed95909
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 00f952017bced9590a
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 00f952011b4ed9590a
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . unsolicited 0x4E 0050ffff01ff000100
+  . unsolicited 0x4E 0051ffff01d9590000
+  . unsolicited 0x4E 000100480052ff0c1e
+  . unsolicited 0x4E 00f95201bbcdd9590a
+  . unsolicited 0x4E 00020024ffc8fe8004
+  . response ch=0 to 0x01 code=52
+  . unsolicited 0x4E 0050ffff01ff000100
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+pages 144 (first at 0.06 s, 18.1/s over the first 8 s)
+acked Settings: ['OK', 'OK', 'OK', 'OK', 'OK', 'OK', 'OK', 'OK']

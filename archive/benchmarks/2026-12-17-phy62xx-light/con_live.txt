@@ -1,0 +1,127 @@
+  0.722 mode 3, intensity 60
+  0.847 mode 3, intensity 60
+  2.717 mode 3, intensity 60
+  2.843 mode 3, intensity 60
+  4.708 mode 3, intensity 60
+  4.848 mode 3, intensity 60
+  6.716 mode 3, intensity 60
+  6.841 mode 3, intensity 60
+  8.710 mode 3, intensity 60
+  8.834 mode 3, intensity 60
+ 10.025 >> c
+ 10.110 0x23 tx 2487, 0x24 tx 1657 failed 0 rx 1772 | radio tx 4151/0 rx 1903 crc 880 other 0 drop 74 late 0 lost 0
+ 10.110 irqs radio 10981 alarm 8993, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 678 us, stack never used 2076 B
+ 10.703 mode 3, intensity 60
+ 10.827 mode 3, intensity 60
+ 12.696 mode 3, intensity 60
+ 12.820 mode 3, intensity 60
+ 14.687 mode 3, intensity 60
+ 14.812 mode 3, intensity 60
+ 16.687 mode 3, intensity 60
+ 16.811 mode 3, intensity 60
+ 18.678 mode 3, intensity 60
+ 18.803 mode 3, intensity 60
+ 20.002 >> c
+ 20.081 0x23 tx 2567, 0x24 tx 1734 failed 0 rx 1852 | radio tx 4308/0 rx 1983 crc 880 other 0 drop 74 late 0 lost 0
+ 20.081 irqs radio 11298 alarm 9310, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 619 us, stack never used 2076 B
+ 20.798 mode 3, intensity 60
+ 20.924 mode 3, intensity 60
+ 22.782 mode 3, intensity 60
+ 22.906 mode 3, intensity 60
+ 24.779 mode 3, intensity 60
+ 24.901 mode 3, intensity 60
+ 26.771 mode 3, intensity 60
+ 26.898 mode 3, intensity 60
+ 28.773 mode 3, intensity 60
+ 28.898 mode 3, intensity 60
+ 30.035 >> c
+ 30.112 0x23 tx 2647, 0x24 tx 1811 failed 0 rx 1932 | radio tx 4465/0 rx 2063 crc 880 other 0 drop 74 late 0 lost 0
+ 30.112 irqs radio 11615 alarm 9627, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 619 us, stack never used 2076 B
+ 30.765 mode 3, intensity 60
+ 30.890 mode 3, intensity 60
+ 32.760 mode 3, intensity 60
+ 32.884 mode 3, intensity 60
+ 34.751 mode 3, intensity 60
+ 34.875 mode 3, intensity 60
+ 36.741 mode 3, intensity 60
+ 36.865 mode 3, intensity 60
+ 38.736 mode 3, intensity 60
+ 38.860 mode 3, intensity 60
+ 40.008 >> c
+ 40.084 0x23 tx 2727, 0x24 tx 1888 failed 0 rx 2012 | radio tx 4622/0 rx 2143 crc 880 other 0 drop 74 late 0 lost 0
+ 40.084 irqs radio 11932 alarm 9944, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 679 us, stack never used 2076 B
+ 40.737 mode 3, intensity 60
+ 40.860 mode 3, intensity 60
+ 42.730 mode 3, intensity 60
+ 42.855 mode 3, intensity 60
+ 44.729 mode 3, intensity 60
+ 44.855 mode 3, intensity 60
+ 46.846 mode 3, intensity 60
+ 46.971 mode 3, intensity 60
+ 48.711 mode 3, intensity 60
+ 48.835 mode 3, intensity 60
+ 50.037 >> c
+ 50.126 0x23 tx 2808, 0x24 tx 1966 failed 0 rx 2093 | radio tx 4781/0 rx 2224 crc 880 other 0 drop 74 late 0 lost 0
+ 50.126 irqs radio 12253 alarm 10265, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 679 us, stack never used 2076 B
+ 50.702 mode 3, intensity 60
+ 50.826 mode 3, intensity 60
+ 52.695 mode 3, intensity 60
+ 52.821 mode 3, intensity 60
+ 54.690 mode 3, intensity 60
+ 54.814 mode 3, intensity 60
+ 56.687 mode 3, intensity 60
+ 56.812 mode 3, intensity 60
+ 58.683 mode 3, intensity 60
+ 58.808 mode 3, intensity 60
+ 60.017 >> c
+ 60.102 0x23 tx 2888, 0x24 tx 2043 failed 0 rx 2173 | radio tx 4938/0 rx 2304 crc 880 other 0 drop 74 late 0 lost 0
+ 60.102 irqs radio 12570 alarm 10582, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 679 us, stack never used 2076 B
+ 60.804 mode 3, intensity 60
+ 60.928 mode 3, intensity 60
+ 62.797 mode 3, intensity 60
+ 62.921 mode 3, intensity 60
+ 64.786 mode 3, intensity 60
+ 64.908 mode 3, intensity 60
+ 66.781 mode 3, intensity 60
+ 66.904 mode 3, intensity 60
+ 68.772 mode 3, intensity 60
+ 68.896 mode 3, intensity 60
+ 70.015 >> c
+ 70.098 0x23 tx 2968, 0x24 tx 2119 failed 0 rx 2253 | radio tx 5094/0 rx 2384 crc 880 other 0 drop 74 late 0 lost 0
+ 70.098 irqs radio 12886 alarm 10898, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 619 us, stack never used 2076 B
+ 70.770 mode 3, intensity 60
+ 70.895 mode 3, intensity 60
+ 72.766 mode 3, intensity 60
+ 72.890 mode 3, intensity 60
+ 74.760 mode 3, intensity 60
+ 74.887 mode 3, intensity 60
+ 76.756 mode 3, intensity 60
+ 76.880 mode 3, intensity 60
+ 78.738 mode 3, intensity 60
+ 78.862 mode 3, intensity 60
+ 80.002 >> c
+ 80.093 0x23 tx 3048, 0x24 tx 2193 failed 0 rx 2330 | radio tx 5248/0 rx 2461 crc 880 other 0 drop 76 late 0 lost 0
+ 80.093 irqs radio 13202 alarm 11212, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 619 us, stack never used 2076 B
+ 80.731 mode 3, intensity 60
+ 80.854 mode 3, intensity 60
+ 82.725 mode 3, intensity 60
+ 82.849 mode 3, intensity 60
+ 84.716 mode 3, intensity 60
+ 84.842 mode 3, intensity 60
+ 86.712 mode 3, intensity 60
+ 86.838 mode 3, intensity 60
+ 88.707 mode 3, intensity 60
+ 88.834 mode 3, intensity 60
+ 90.038 >> c
+ 90.126 0x23 tx 3129, 0x24 tx 2271 failed 0 rx 2411 | radio tx 5407/0 rx 2542 crc 880 other 0 drop 76 late 0 lost 0
+ 90.126 irqs radio 13523 alarm 11533, aborts 9 spurious 0 busy 0 toolate 341 empty 0, longest poll 678 us, stack never used 2076 B
+ 90.703 mode 3, intensity 60
+ 90.831 mode 3, intensity 60
+ 91.045 >> s
+ 91.114 #23199 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 3414, shared slave
+ 92.003 >> k
+ 92.080 sched: tx 5436 win 6157 missed 1114 ebusy 0 rej 341 enotsup 0 preempt 0 held 0 stale 9 | status 0x13 0x23
+ 92.702 mode 3, intensity 60
+ 92.827 mode 3, intensity 60
+ 94.696 mode 3, intensity 60
+ 94.819 mode 3, intensity 60
