@@ -11793,7 +11793,8 @@ ZTEST(api, test_a_fast_offset_master_sends_and_listens_at_its_offsets)
 	uint32_t missed = radiant_api_stats_get()->slots_missed;
 
 	zassert_ok(radiant_ant_fast_offset_set(CH, true));
-	for (uint32_t k = 0u; k < 2u * RADIANT_FAST_OFFSET_SLOTS + 3u; k++) {
+	/* One cycle and a bit: the suite's message log holds 64. */
+	for (uint32_t k = 0u; k < RADIANT_FAST_OFFSET_SLOTS + 3u; k++) {
 		radiant_time_t want = t0 + (k + 1u) * PERIOD_US +
 				      radiant_fast_offset_us(DEVNUM, TRANSTYPE,
 							     (uint8_t)(k % RADIANT_FAST_OFFSET_SLOTS));
