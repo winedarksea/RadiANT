@@ -13,6 +13,17 @@ reads.
 
 ### Added
 
+- Each release carries a software bill of materials, `radiant_sbom.spdx.json`
+  (SPDX 2.3): this repository, every project of the commit-pinned west
+  workspace, the toolchain and the vendored third-party code. It lists
+  sources, not what one image links ([note](docs/eu/sbom.md)).
+
+- [`docs/eu/`](docs/eu/README.md): fill-in documents for a manufacturer
+  selling a RadiANT product in the EU under the Cyber Resilience Act. Risk
+  assessments for a bike light, a speed or cadence sensor and a heart-rate
+  strap, user information, vulnerability handling, a test record, the
+  declaration of conformity and a technical file index.
+
 - `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` (experimental, default off): nRF transmits
   1 Mbit/s ANT frames with BLE's modulation; receiving is unchanged. On the bench a
   Garmin stick needed about 3 dB less power for the same loss, with acknowledged
@@ -27,6 +38,11 @@ reads.
   offered on the nRF52810 and nRF52805.
 
 ### Changed
+
+- The heart-rate strap preset (`apps/hrm_ble/dual.conf`) no longer sends a
+  serial number: ANT+ page 81 and HR page 2 carry "not supplied" and Bluetooth
+  Device Information has no Serial Number. Pairing is unchanged. Set
+  `CONFIG_RADIANT_PRODUCT_PRIVACY=n` in `product.conf` to show it.
 
 - nRF52 builds that turn on Nordic's NFC tag library stop with an error when
   RadiANT would use TIMER4, which that library claims outside devicetree. The

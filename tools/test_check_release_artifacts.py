@@ -68,7 +68,7 @@ def make_artifact(root, name, data=None, files=None):
 
 
 class ParseTest(unittest.TestCase):
-    def test_real_workflow_has_the_eight_shipping_images(self):
+    def test_real_workflow_has_the_nine_shipping_files(self):
         names = cra.release_artifacts(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(names, [
             "radiant_dongle.uf2",
@@ -79,6 +79,7 @@ class ParseTest(unittest.TestCase):
             "radiant_dongle_promicro_security.uf2",
             "radiant_matter_xiao_nrf54lm20a.hex",
             "radiant_matter_xiao_nrf54lm20a.ota",
+            "radiant_sbom.spdx.json",
         ])
 
     def test_publisher_downloads_only_the_shipping_job_outputs(self):

@@ -401,7 +401,9 @@ what you still check.
     DIS, and a phone's device screen shows it. Manufacturer Name and Model
     Number come from `CONFIG_RADIANT_PRODUCT_MANUFACTURER_NAME` /
     `_MODEL_NAME`, the revisions from the product record, and the Serial Number
-    from the unit's 32-bit serial (absent under `RADIANT_PRODUCT_PRIVACY`).
+    from the unit's 32-bit serial (absent under `RADIANT_PRODUCT_PRIVACY`,
+    which `dual.conf` sets; put `CONFIG_RADIANT_PRODUCT_PRIVACY=n` in
+    `product.conf` to show it).
     Check them in nRF Connect on a real unit; strict mode refuses only the
     placeholders it can recognise.
 11. **Contact support and contact status.** Set `contact_supported` in your

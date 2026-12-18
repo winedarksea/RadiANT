@@ -18,6 +18,11 @@ The clean-room rules that this table is an inventory *for* live in
 [`decisions.md#adr-0002`](decisions.md#adr-0002).
 Where the two disagree, the ADR wins.
 
+The machine-readable list of what a release is built from, with each
+project's pinned commit, is the release SBOM ([`eu/sbom.md`](eu/sbom.md)).
+`scripts/gen_sbom.py` keeps its own short list of the vendored components
+in the table below; update both together.
+
 ---
 
 ## Summary

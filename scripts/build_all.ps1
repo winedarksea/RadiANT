@@ -291,6 +291,8 @@ $hrmDualAsserts = @(
     '# CONFIG_BT_HRS is not set',
     'CONFIG_BT_DIS=y',
     'CONFIG_RADIANT_PRODUCT_STRICT=y',
+    'CONFIG_RADIANT_PRODUCT_PRIVACY=y',
+    '# CONFIG_BT_DIS_SERIAL_NUMBER is not set',
     'CONFIG_BT_DEVICE_APPEARANCE=833'
 )
 # The battery preset (docs/battery-builds.md), shared by the hrm_ble and

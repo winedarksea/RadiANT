@@ -1236,6 +1236,95 @@ jobs:
             dist/${{ env.ARTIFACT_OTA }}
             dist/${{ env.ARTIFACT_OTA }}.sha256
 
+  # THE BILL OF MATERIALS, shipped like an image. scripts/gen_sbom.py writes
+  # one SPDX 2.3 JSON document: this repository at the released commit, every
+  # project of .github/west-release-frozen.yml (the workspace every ship-* job
+  # builds from, each project by commit), the Zephyr SDK pinned in this file,
+  # and the third-party code vendored in the repository.
+  #
+  # IT IS A SOURCE-LEVEL LIST, not a per-image link map: the workspace holds
+  # more than any one image links. docs/eu/sbom.md says so and tells a
+  # manufacturer how to make the SBOM of their own build with `west spdx`.
+  #
+  # A ship-* job on purpose: check_release_artifacts.py takes the expected
+  # release files from the ship-* jobs' ARTIFACT settings, so the SBOM gets
+  # the same sidecar, the same exact-set check and the same attestation as
+  # the images, with no second list to keep in step.
+  #
+  # No build, no west, no pip: standard-library Python reading three files
+  # of this checkout. --created is the commit's own time, so a re-run of the
+  # same commit writes the same bytes.
+  ship-sbom:
+    name: "sbom: spdx bill of materials"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs: *shipping-outputs
+    env:
+      ARTIFACT: radiant_sbom.spdx.json
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Write the SPDX bill of materials
+        run: |
+          set -euo pipefail
+          created="$(TZ=UTC git -C app log -1 \
+            --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "${GITHUB_SHA}")"
+          python app/scripts/gen_sbom.py \
+            --commit "${GITHUB_SHA}" \
+            --created "${created}" \
+            --out "dist/${ARTIFACT}"
+          python app/scripts/gen_sbom.py --check "dist/${ARTIFACT}"
+
+      - name: Publish SHA-256 of the artifact
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum "${ARTIFACT}" | tee "${ARTIFACT}.sha256"
+          {
+            echo "### ${ARTIFACT}"
+            echo ''
+            echo '```'
+            cat "${ARTIFACT}.sha256"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          if-no-files-found: error
+          path: |
+            dist/${{ env.ARTIFACT }}
+            dist/${{ env.ARTIFACT }}.sha256
+
+      - name: Tag agrees with VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python app/scripts/version_int.py --check-tag "${GITHUB_REF_NAME}"
+
+      - name: Hand the bill of materials to the publish job
+        id: release-upload
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ env.ARTIFACT }}
+          if-no-files-found: error
+          path: |
+            dist/${{ env.ARTIFACT }}
+            dist/${{ env.ARTIFACT }}.sha256
+
   # apps/dongle_thread and apps/dongle_ti - the two products Stage 6 of the
   # reorg plan adds. Neither needs sdk-ant (both build -DANT_RADIO=core), so
   # like build-core this runs on forks with no secret.
@@ -2122,6 +2211,10 @@ jobs:
               CONFIG_HRM=y
               # CONFIG_BT_HRS is not set
               CONFIG_BT_DEVICE_APPEARANCE=833
+              # No serial on either radio (dual.conf): page 81 sends
+              # 0xFFFFFFFF and DIS has no Serial Number characteristic.
+              CONFIG_RADIANT_PRODUCT_PRIVACY=y
+              # CONFIG_BT_DIS_SERIAL_NUMBER is not set
               # The bench control for M1's contact-bit check.
               CONFIG_HRM_SENSOR_SIM_CONTACT_BUTTON=y
           - name: "hrm_ble: dual preset, test identity (nRF52840)"
@@ -2143,6 +2236,10 @@ jobs:
               CONFIG_HRM=y
               # CONFIG_BT_HRS is not set
               CONFIG_BT_DEVICE_APPEARANCE=833
+              # No serial on either radio (dual.conf): page 81 sends
+              # 0xFFFFFFFF and DIS has no Serial Number characteristic.
+              CONFIG_RADIANT_PRODUCT_PRIVACY=y
+              # CONFIG_BT_DIS_SERIAL_NUMBER is not set
           - name: "hrm_ble: dual preset without an identity is refused"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: dual.conf
@@ -4845,6 +4942,7 @@ jobs:
       - ship-promicro-synth
       - ship-promicro-security
       - ship-xiao-matter
+      - ship-sbom
       - build-new-apps
       - build-node
       - build-treadmill
@@ -4889,8 +4987,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Eight uploads from seven jobs: the Matter job ships a hex and an .ota.
-      - name: Require all eight shipping upload IDs
+      # Nine uploads from eight jobs: the Matter job ships a hex and an .ota,
+      # and ship-sbom ships the bill of materials.
+      - name: Require all nine shipping upload IDs
         id: shipping
         env:
           ARTIFACT_IDS: >-
@@ -4901,16 +5000,17 @@ jobs:
             ${{ needs.ship-promicro-synth.outputs.artifact-id }},
             ${{ needs.ship-promicro-security.outputs.artifact-id }},
             ${{ needs.ship-xiao-matter.outputs.artifact-id }},
-            ${{ needs.ship-xiao-matter.outputs.artifact-id-ota }}
+            ${{ needs.ship-xiao-matter.outputs.artifact-id-ota }},
+            ${{ needs.ship-sbom.outputs.artifact-id }}
         run: |
           set -euo pipefail
-          if [[ ! "${ARTIFACT_IDS}" =~ ^([1-9][0-9]*,\ ){7}[1-9][0-9]*$ ]]; then
-            echo "::error::Expected one numeric artifact ID for each of the eight shipping images"
+          if [[ ! "${ARTIFACT_IDS}" =~ ^([1-9][0-9]*,\ ){8}[1-9][0-9]*$ ]]; then
+            echo "::error::Expected one numeric artifact ID for each of the nine shipping files"
             exit 1
           fi
           IFS=', ' read -r -a ids <<< "${ARTIFACT_IDS}"
-          if [[ "$(printf '%s\n' "${ids[@]}" | sort -u | wc -l)" -ne 8 ]]; then
-            echo "::error::The eight shipping upload IDs must be distinct"
+          if [[ "$(printf '%s\n' "${ids[@]}" | sort -u | wc -l)" -ne 9 ]]; then
+            echo "::error::The nine shipping upload IDs must be distinct"
             exit 1
           fi
           echo "artifact-ids=${ARTIFACT_IDS}" >> "${GITHUB_OUTPUT}"

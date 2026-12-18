@@ -342,9 +342,10 @@ passcode, deliberately and visibly ([ADR 0027](decisions.md#adr-0027),
 
 ## 7. Shipping configurations
 
-A release attaches eight files from seven `ship-*` jobs in
+A release attaches nine files from eight `ship-*` jobs in
 `.github/workflows/release.yml`, and the `publish` job refuses to run without
-every one of them. Six are USB dongle images, which build `apps/dongle` with
+every one of them. Eight are firmware. The ninth is the bill of materials,
+`radiant_sbom.spdx.json`, from `ship-sbom` ([SBOM note](eu/sbom.md)). Six are USB dongle images, which build `apps/dongle` with
 `-DANT_RADIO=core` on the legacy USB stack (`TRANSPORT: USB_LEGACY`). The
 seventh job builds the Matter bridge (`apps/dongle_thread`) for the Seeed XIAO
 nRF54LM20A and ships two files: a merged hex with MCUboot, and the same image

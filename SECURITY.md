@@ -71,6 +71,12 @@ So the honest guarantee is integrity-on-download, not authenticity-at-flash:
   the release.
 - Compare the sum before flashing (`sha256sum -c <artifact>.sha256` beside the
   downloaded file). If it does not match, do not flash it.
+- Releases made after 2026-12-18 also carry `radiant_sbom.spdx.json`,
+  an SPDX 2.3 bill of materials with the same sidecar and attestation as the
+  images. It lists this repository, every project of the commit-pinned west
+  workspace, the toolchain and the vendored third-party code. It is a list of
+  sources and not of what one image links
+  ([`docs/eu/sbom.md`](docs/eu/sbom.md)).
 - The job that builds the shipping images (`build-core` in
   [`.github/workflows/release.yml`](.github/workflows/release.yml)) restores
   no cache and pins its inputs:
