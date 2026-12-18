@@ -1,0 +1,11 @@
+['', 'pb03f ant v3z 00000000']
+['ready']
+[]
+['jump', '', 's2 ready']
+1fff0000   1024 B: ['ok 1fff0000 00000400']
+1fff1838  48768 B: ['ok 1fff1838 0000be80']
+loaded in 8.6 s
+ 0.059 go
+ 0.231 
+ 0.231 RadiANT light on PHY62xx: #23199 tt 0x05 type 2
+ 0.231 0x23 open

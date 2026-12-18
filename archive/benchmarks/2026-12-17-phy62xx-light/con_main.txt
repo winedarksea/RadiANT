@@ -1,0 +1,11 @@
+  4.960 mode 1, intensity 100
+  4.960 shared master open: #23199 tt 0x06
+ 25.205 mode 6, intensity 100
+ 35.908 shared channel closed
+ 47.001 >> c
+ 47.078 0x23 tx 596, 0x24 tx 248 failed 0 rx 202 | radio tx 855/0 rx 214 crc 6 other 0 drop 0 late 0 lost 0
+ 47.078 irqs radio 1702 alarm 1697, aborts 13 spurious 0 busy 0 toolate 0 empty 0, longest poll 641 us, stack never used 2068 B
+ 47.304 >> k
+ 47.374 sched: tx 858 win 846 missed 0 ebusy 0 rej 0 enotsup 0 preempt 0 held 0 stale 13 | status 0x13 0x00
+ 47.606 >> s
+ 47.668 #23199 tt 0x05: unconnected, index 0, mode 6, 0 secondaries, count 452, shared none

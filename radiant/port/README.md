@@ -1,0 +1,110 @@
+# RadiANT without an operating system
+
+RadiANT is a Zephyr module, but its core does not need Zephyr. The scheduler,
+channels, frames, bursts, acknowledgements, search and profiles use only
+`CONFIG_` values and a handful of kernel calls in one file. This folder builds
+that core in a plain main loop, for chips whose vendor offers no Zephyr port.
+
+| Folder | What it is |
+|---|---|
+| [`baremetal/`](baremetal/) | What any bare-metal build needs: header shims for the few Zephyr calls the core makes, the configuration defaults Kconfig would give, the port hooks, and a CMake file that adds the core and the chosen profiles to an image |
+| [`phy62xx/`](phy62xx/) | The first port: the PHY6222/PHY6252 BLE chip (Ai-Thinker PB-03F module), with a complete bike light image. [Its README](phy62xx/README.md) covers building, loading and what was tested |
+
+## How the core runs
+
+There is one context besides interrupts: the main loop. Each time round it calls
+`radiant_ant_poll()`, which does what the Zephyr build's event thread does: it
+delivers the radio's events, calls `radiant_ant_on_message()` for every message,
+and plans the next radio operations. The radio backend's interrupts ring a
+doorbell (a `k_sem` in the shim). `radiant_ant_poll()` returns the time of the
+next pass it needs, or 0 when the doorbell rang during the pass.
+
+```c
+int main(void)
+{
+	board_init();               /* clocks, timer, UART: the port's own */
+	radiant_ant_init();
+	/* ... assign, set and open channels with the radiant_ant_* calls ... */
+	for (;;) {
+		watchdog_feed();
+		(void)radiant_ant_poll();
+		/* the product's own work: LEDs, buttons, console */
+	}
+}
+```
+
+A loop that sleeps can sleep until the returned time or the next interrupt.
+The PHY62xx light does not sleep yet.
+
+Because `radiant_ant_on_message()` runs inside `radiant_ant_poll()`, the
+application and the stack never run at the same time, and the application needs
+no locks. Calling `radiant_ant_*` functions from inside `radiant_ant_on_message()`
+is allowed, as in the Zephyr build.
+
+**Speed matters.** An acknowledged message must be answered 1.56 ms after it
+arrives, and the answer is armed from the main loop. The loop must get round,
+including one pass of `radiant_ant_poll()` after the frame, well inside that.
+On the PHY6222's Cortex-M0, one pass takes about 1.2 ms at 16 MHz, which failed
+every acknowledgement, and about 0.6 ms at 48 MHz, which passed. Keep the
+application's own work in the loop short, and print through a buffer.
+
+## What a port supplies
+
+1. **A radio backend**: the functions in
+   [`radiant_radio_hal.h`](../include/radiant/radiant_radio_hal.h). Read that
+   header's contract. Each operation ends with exactly one terminal event;
+   `radiant_radio_abort()` delivers ABORTED before it returns; callbacks run in
+   interrupt context; `radiant_radio_now()` is a 64-bit microsecond clock that
+   never goes backwards. Two lessons from the PHY62xx:
+   - advertise a worst-case `min_arm_lead_us` for planning, but refuse an arm
+     (ETIME) only when its trigger can no longer be met. The core plans from a
+     `now` read earlier in its pass, so checking the advertised figure refuses
+     every arm placed at the earliest instant;
+   - a backend with one hardware address filter and no wildcard (`max_filters
+     = 1`, `filter_wildcard_dev = false`) still runs every channel type. Only a
+     search for any device number is lost.
+2. **The port hooks** in
+   [`baremetal/include/radiant/radiant_port.h`](baremetal/include/radiant/radiant_port.h):
+   `radiant_port_uptime_ms()` is required. A Cortex-M part defines
+   `RADIANT_PORT_CORTEX_M` and gets the interrupt lock inline (PRIMASK); any
+   other CPU supplies `radiant_port_irq_lock()`, `radiant_port_irq_unlock()` and
+   `radiant_port_in_isr()`. Logging, the device ID, a busy wait and the fatal
+   handler have weak defaults to override.
+3. **A configuration header**, forced into every file with `-include`. It sets
+   what the product changes and then includes
+   [`radiant_baremetal_config.h`](baremetal/include/radiant/radiant_baremetal_config.h)
+   for the rest. Set `CONFIG_RADIANT_MAX_CHANNELS` to what the product opens: the
+   default, 32, is a dongle's. An example:
+   [`phy62xx/light/radiant_config.h`](phy62xx/light/radiant_config.h).
+4. **Start-up, clocks and a link** for the chip, as for any bare-metal image.
+
+## Building
+
+[`baremetal/radiant_baremetal.cmake`](baremetal/radiant_baremetal.cmake) adds
+the core, the API layer and the chosen profiles to a CMake target:
+
+```cmake
+include(<radiant>/port/baremetal/radiant_baremetal.cmake)
+add_executable(my_image main.c my_radio_backend.c my_board.c)
+radiant_baremetal_add(my_image PROFILES light
+	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
+```
+
+Profiles so far: `light`. Others follow the same pattern: list the profile's
+`src/profiles/` files in the CMake file.
+
+## Size
+
+The PHY62xx light, with three channels, the light profile, a console and the
+backend: about 47 KB of code and 7 KB of data with link-time optimisation
+(`-Os -flto`), about 6 KB more without it. The API layer
+(`src/ant_api/radiant_ant.c`) is the largest part, at about 13 KB.
+
+## What the shims cover, and what they do not
+
+`baremetal/include/zephyr/` holds the Zephyr headers the core includes,
+reduced to what it uses. `k_mutex` and `k_sem` only count, because nothing
+ever waits: the main loop is the only thread. `k_sem_take()` with a timeout
+other than `K_NO_WAIT` returns at once. The Zephyr-only features stay off in a
+bare-metal build: the security layer, the Bluetooth bridge, Matter, and the
+event thread itself.

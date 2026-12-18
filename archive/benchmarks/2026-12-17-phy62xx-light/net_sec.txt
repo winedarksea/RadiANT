@@ -1,0 +1,29 @@
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  0.28 LIGHT page1 0100480052ff1864 index 0 seq 82 mode 6
+  4.02 SEND connect index 2 under main 4321 2102ff5258e11006
+  4.15 connect index 2 under main 4321 -> TX_COMPLETED
+  4.37 SHARED from PB 0201480052ff0464 index 2 page 1 seq 82 mode 1
+  4.39 LIGHT page1 0102480052ff0464 index 2 seq 82 mode 1
+ 16.08 SEND shared: settings index 2 fast flash 0222f01452001cff
+ 16.21 shared: settings index 2 fast flash -> TX_COMPLETED
+ 16.33 SHARED from PB 0201480014ff1c64 index 2 page 1 seq 20 mode 7
+ 16.36 LIGHT page1 0102480014ff1c64 index 2 seq 20 mode 7
+ 26.05 SEND shared: settings all slow flash 0022f015520018ff
+ 26.45 LIGHT page1 0102480015ff1864 index 2 seq 21 mode 6
+ 26.55 SHARED from PB 0201480015ff1864 index 2 page 1 seq 21 mode 6
+ 36.02 SEND shared: disconnect all 0020520000000000
+ 36.42 LIGHT page1 0100480052ff1864 index 0 seq 82 mode 6
+END shared replies 248 acked results [True, True]

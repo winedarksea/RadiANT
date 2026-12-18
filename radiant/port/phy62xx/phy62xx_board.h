@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * phy62xx_board.h - the little a bare-metal PHY62xx image needs around
+ * RadiANT: start-up, clock, watchdog, a UART for a console and logs, and
+ * one GPIO. Written for the Ai-Thinker PB-03F kit; another board changes
+ * the pins in its build (PHY62XX_UART_TX_PIN and friends below).
+ */
+
+#ifndef PHY62XX_BOARD_H_
+#define PHY62XX_BOARD_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Pins are GPIO numbers, the SDK's numbering, which is NOT the pin name:
+ * on the PB-03F kit P7 (red LED) is GPIO 4, P9 is 5, P10 is 6, P11 (green)
+ * is 7, P18 (blue) is 12, P0 is 0, P34 is 22 (bench, 2026-12-17).
+ *
+ * UART0: P9 TX, P10 RX, the kit's USB serial.
+ */
+#ifndef PHY62XX_UART_TX_GPIO
+#define PHY62XX_UART_TX_GPIO 5
+#endif
+#ifndef PHY62XX_UART_RX_GPIO
+#define PHY62XX_UART_RX_GPIO 6
+#endif
+#ifndef PHY62XX_UART_BAUD
+#define PHY62XX_UART_BAUD 115200u
+#endif
+
+/*
+ * The CPU clock: the SDK's sysclk_t value and its MHz. 48 MHz from the DLL by
+ * default. At the crystal's 16 MHz the API layer takes about 1.2 ms to
+ * handle one frame, too slow to acknowledge acknowledged data inside ANT's
+ * 1.56 ms turnaround (bench, 2026-12-17). The radio's own clock and the
+ * 4 MHz timers do not change with it.
+ */
+#ifndef PHY62XX_SYS_CLK
+#define PHY62XX_SYS_CLK SYS_CLK_DLL_48M
+#define PHY62XX_HCLK_MHZ 48u
+#endif
+
+/* Clocks, watchdog (resets after about 2 s without a feed), the radio's
+ * timebase, UART0. Call first thing in main(). */
+void phy62xx_board_init(void);
+
+/* Feed the watchdog. The main loop calls it every time round. */
+void phy62xx_wdt_feed(void);
+
+/* Reset the chip. */
+void phy62xx_reset(void);
+
+/* Bytes of stack never used since start: the stack is all SRAM the image
+ * leaves (phy62xx.ld), and interrupts share it. */
+uint32_t phy62xx_stack_unused(void);
+
+/* GPIO number `gpio` as an output, driven high when on. */
+void phy62xx_gpio_out_init(uint8_t gpio);
+void phy62xx_gpio_set(uint8_t gpio, bool on);
+
+/* UART: output is buffered (phy62xx_uart_drain() sends it whenever the loop
+ * comes round), so printing never moves the radio's timing. */
+void phy62xx_uart_puts(const char *s);
+void phy62xx_uart_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void phy62xx_uart_drain(void);
+/* One received character, or -1. */
+int phy62xx_uart_getc(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PHY62XX_BOARD_H_ */

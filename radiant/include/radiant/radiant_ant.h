@@ -258,6 +258,22 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg);
  */
 radiant_ant_err_t radiant_ant_init(void);
 
+#if defined(CONFIG_RADIANT_PORT_BAREMETAL)
+/**
+ * Bare-metal builds only (radiant/port/README.md): the event thread's work,
+ * run from the main loop. Delivers every queued message to
+ * radiant_ant_on_message() and runs the housekeeping the stack's timers
+ * need. Call it whenever the loop comes round; it returns at once when
+ * nothing is due.
+ *
+ * Returns the radio-clock instant (radiant_radio_now()) by which it must be
+ * called again, 0 to call again at once, or RADIANT_TIME_NEVER before
+ * radiant_ant_init(). A radio interrupt that queues a message makes it due
+ * at once, so a loop that sleeps must wake on interrupts.
+ */
+uint64_t radiant_ant_poll(void);
+#endif
+
 /**
  * Reset the protocol stack to its power-on defaults.
  *

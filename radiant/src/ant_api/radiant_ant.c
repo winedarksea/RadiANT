@@ -467,10 +467,17 @@ bool radiant_ant_provenance_radio_quiet(void)
  * is api_wait_locked()'s. */
 static K_SEM_DEFINE(api_event_sem, 0, 1);
 
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 /* Created in radiant_ant_init(), not K_THREAD_DEFINE: the drain calls
  * radiant_ant_on_message(), which must not run before radiant_ant_init() returns. */
 K_THREAD_STACK_DEFINE(api_event_stack, API_EVENT_STACK_SIZE);
 static struct k_thread api_event_thread_data;
+#else
+/* A bare-metal build has no event thread: the main loop calls
+ * radiant_ant_poll(), which runs the same pass (radiant/port/README.md).
+ * When that pass is next due, on the radio clock; 0 = at once. */
+static radiant_time_t api_poll_due;
+#endif
 
 #if defined(CONFIG_ZTEST)
 /* The fake radio clock stands still while a test sleeps, so a wait computed
@@ -482,7 +489,9 @@ void radiant_ant_test_kick(void)
 }
 #endif
 
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 static void api_event_thread(void *a, void *b, void *c);
+#endif
 static void api_pump_locked(void);
 static void api_pump_kick_locked(void);
 static void api_ack_pending_lost_track(uint8_t ch);
@@ -4426,6 +4435,47 @@ BUILD_ASSERT((int)API_WAIT_TICK == RADIANT_ANT_TEST_WAIT_TICK &&
 	     "the test view of the event thread's wait drifted");
 #endif
 
+/* Why the event pass woke, counted by the reason the last pass chose. */
+static void api_count_wake(bool rung, enum api_wait mode)
+{
+	if (rung) {
+		api_stats.wakes_event++;
+	} else if (mode == API_WAIT_TICK) {
+		api_stats.wakes_tick++;
+	} else if (mode == API_WAIT_DEADLINE) {
+		api_stats.wakes_deadline++;
+	} else {
+		api_stats.wakes_idle++;
+	}
+}
+
+/* One pass of the event loop: pump, drain, housekeep. Returns how long until
+ * the next pass is due, and in *mode why. */
+static k_timeout_t api_event_pass(enum api_wait *mode)
+{
+	uint32_t n;
+
+	/* RX crypto runs under api_lock before the drain, so packets are in
+	 * the ring when the drain delivers them. The lock keeps unassign from
+	 * wiping state mid-pump. */
+#if defined(CONFIG_RADIANT_SEC)
+	k_mutex_lock(&api_lock, K_FOREVER);
+	radiant_sec_pump();
+	k_mutex_unlock(&api_lock);
+#endif
+
+	/* Drain outside api_lock: the drain calls radiant_ant_on_message(), and
+	 * holding a lock across that can deadlock. */
+	n = radiant_event_drain(0u);
+	if (n != 0u) {
+		api_stats.drains++;
+		api_stats.delivered += n;
+	}
+
+	return api_housekeep(mode);
+}
+
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 static void api_event_thread(void *a, void *b, void *c)
 {
 	(void)a;
@@ -4436,40 +4486,38 @@ static void api_event_thread(void *a, void *b, void *c)
 	enum api_wait mode = API_WAIT_TICK;
 
 	for (;;) {
-		uint32_t n;
-
 		/* The doorbell, or the wait api_wait_locked() chose: radiant_sched.c
 		 * has no timer of its own. */
-		if (k_sem_take(&api_event_sem, wait) == 0) {
-			api_stats.wakes_event++;
-		} else if (mode == API_WAIT_TICK) {
-			api_stats.wakes_tick++;
-		} else if (mode == API_WAIT_DEADLINE) {
-			api_stats.wakes_deadline++;
-		} else {
-			api_stats.wakes_idle++;
-		}
-
-		/* RX crypto runs under api_lock before the drain, so packets are in
-		 * the ring when the drain delivers them. The lock keeps unassign from
-		 * wiping state mid-pump. */
-#if defined(CONFIG_RADIANT_SEC)
-		k_mutex_lock(&api_lock, K_FOREVER);
-		radiant_sec_pump();
-		k_mutex_unlock(&api_lock);
-#endif
-
-		/* Drain outside api_lock: the drain calls radiant_ant_on_message(), and
-		 * holding a lock across that can deadlock. */
-		n = radiant_event_drain(0u);
-		if (n != 0u) {
-			api_stats.drains++;
-			api_stats.delivered += n;
-		}
-
-		wait = api_housekeep(&mode);
+		api_count_wake(k_sem_take(&api_event_sem, wait) == 0, mode);
+		wait = api_event_pass(&mode);
 	}
 }
+#else
+static enum api_wait api_poll_mode = API_WAIT_TICK;
+
+radiant_time_t radiant_ant_poll(void)
+{
+	bool rung;
+
+	if (!api_inited) {
+		return RADIANT_TIME_NEVER;
+	}
+	/* The doorbell, or the wait the last pass chose. */
+	rung = k_sem_take(&api_event_sem, K_NO_WAIT) == 0;
+	if (!rung && radiant_radio_now() < api_poll_due) {
+		return api_poll_due;
+	}
+	api_count_wake(rung, api_poll_mode);
+	(void)api_event_pass(&api_poll_mode);
+	/* The instant the pass computed, read under the lock it was set under. */
+	k_mutex_lock(&api_lock, K_FOREVER);
+	api_poll_due = api_wake_at;
+	k_mutex_unlock(&api_lock);
+	/* A doorbell rung during the pass (a message queued by the radio, a
+	 * kick from radiant_ant_on_message()) wants another pass at once. */
+	return (k_sem_count_get(&api_event_sem) != 0u) ? 0u : api_poll_due;
+}
+#endif
 
 /* ---------------------------------------------------------------------------
  * Initialisation and stack lifecycle
@@ -4604,11 +4652,16 @@ radiant_ant_err_t radiant_ant_init(void)
 		}
 	}
 #endif
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 	(void)k_thread_create(&api_event_thread_data, api_event_stack,
 			      K_THREAD_STACK_SIZEOF(api_event_stack),
 			      api_event_thread, NULL, NULL, NULL,
 			      API_EVENT_PRIORITY, 0, K_NO_WAIT);
 	(void)k_thread_name_set(&api_event_thread_data, "radiant_event");
+#else
+	api_poll_due = 0u;
+	api_poll_mode = API_WAIT_TICK;
+#endif
 
 	LOG_INF("radiant up: %u channels, %u filters/window, %u search sets",
 		(unsigned int)API_CHANNELS,
@@ -4661,6 +4714,9 @@ radiant_ant_err_t radiant_ant_stack_reset(void)
 	 * which would wait for itself. Bounded so a wedged delivery cannot hang
 	 * the reset; that drain is normally one message from done.
 	 */
+	/* A bare-metal build has one context: either this call is inside the
+	 * drain (and must not wait for it) or no drain is running. */
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 	if (k_current_get() != &api_event_thread_data) {
 		k_timepoint_t end = sys_timepoint_calc(K_MSEC(API_RESET_DRAIN_WAIT_MS));
 
@@ -4673,6 +4729,7 @@ radiant_ant_err_t radiant_ant_stack_reset(void)
 			k_sleep(K_TICKS(1));
 		}
 	}
+#endif
 
 	/* "Returns 0. There is no failure case a host could act on." */
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;

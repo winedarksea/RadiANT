@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The PHY62xx platform for a bare-metal RadiANT image: the radio backend,
+# the board start-up, the vendor's SDK for its headers and two of its files,
+# and the link (port/phy62xx/README.md).
+#
+#   include(<radiant>/port/phy62xx/phy62xx.cmake)
+#   phy62xx_image(my_image)
+#
+# The SDK is not in this repository and is never copied into it: the
+# PHY62xx SDK is the vendor's, under its own licence. Point at a copy:
+#
+#   cmake -DPHY62XX_SDK_DIR=<.../bthome_phy6222/SDK> ...
+#
+# (pvvx/THB2's bthome_phy6222/SDK is the copy this was built against.)
+
+get_filename_component(PHY62XX_PORT_DIR "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
+
+set(PHY62XX_SDK_DIR "$ENV{PHY62XX_SDK_DIR}" CACHE PATH "The PHY62xx SDK (its misc/, components/, lib/)")
+if(NOT PHY62XX_SDK_DIR OR NOT EXISTS "${PHY62XX_SDK_DIR}/misc/bb_rom_sym_m0.gcc")
+	message(FATAL_ERROR "Set PHY62XX_SDK_DIR to the PHY62xx SDK (the folder with misc/, components/ and lib/)")
+endif()
+
+# The ROM's functions and data: the SDK's symbol list, each as PROVIDE(), so
+# the link only names those this image uses and does not define itself.
+set(PHY62XX_ROM_LD "${CMAKE_BINARY_DIR}/phy62xx_rom.ld")
+file(STRINGS "${PHY62XX_SDK_DIR}/misc/bb_rom_sym_m0.gcc" _rom_lines)
+set(_rom_out "/* Generated from the SDK's misc/bb_rom_sym_m0.gcc. */\n")
+foreach(l ${_rom_lines})
+	if(l MATCHES "^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(0x[0-9a-fA-F]+)[ \t]*;")
+		string(APPEND _rom_out "PROVIDE(${CMAKE_MATCH_1} = ${CMAKE_MATCH_2});\n")
+	endif()
+endforeach()
+file(WRITE "${PHY62XX_ROM_LD}" "${_rom_out}")
+
+function(phy62xx_image target)
+	target_sources(${target} PRIVATE
+		${PHY62XX_PORT_DIR}/radiant_radio_phy62xx.c
+		${PHY62XX_PORT_DIR}/phy62xx_board.c
+		# The vendor's radio set-up, compiled from the SDK, not copied.
+		${PHY62XX_SDK_DIR}/lib/ble_controller/rf_phy_driver.c)
+	set_source_files_properties(${PHY62XX_SDK_DIR}/lib/ble_controller/rf_phy_driver.c
+		PROPERTIES COMPILE_OPTIONS "-w")
+
+	file(GLOB_RECURSE _hdrs LIST_DIRECTORIES false "${PHY62XX_SDK_DIR}/components/*.h")
+	set(_dirs "")
+	foreach(h ${_hdrs})
+		get_filename_component(d "${h}" DIRECTORY)
+		list(APPEND _dirs "${d}")
+	endforeach()
+	list(REMOVE_DUPLICATES _dirs)
+	# Ours first: sdk_config/config.h answers the SDK's #include "config.h".
+	target_include_directories(${target} PRIVATE
+		${PHY62XX_PORT_DIR}
+		${PHY62XX_PORT_DIR}/sdk_config
+		${PHY62XX_SDK_DIR}/misc
+		${PHY62XX_SDK_DIR}/misc/CMSIS/include
+		${PHY62XX_SDK_DIR}/misc/CMSIS/device/phyplus
+		${PHY62XX_SDK_DIR}/lib/ble_controller
+		${_dirs})
+	target_compile_definitions(${target} PRIVATE
+		__GCC ARMCM0 PHY_MCU_TYPE=MCU_BUMBEE_M0 CFG_SLEEP_MODE=PWR_MODE_NO_SLEEP
+		DEBUG_INFO=0 HOST_CONFIG=4 MAX_NUM_LL_CONN=1)
+	# Link-time optimisation: the whole image runs from SRAM, and a light
+	# fits there only with it (about 54.5 of 57 KB; 60.6 KB without).
+	target_compile_options(${target} PRIVATE
+		-mcpu=cortex-m0 -mthumb -Os -g -std=gnu11 -funsigned-char -flto
+		-ffunction-sections -fdata-sections -fms-extensions -fno-strict-aliasing)
+	target_link_options(${target} PRIVATE
+		-mcpu=cortex-m0 -mthumb -Os -flto -flto-partition=one
+		-nostartfiles -nostdlib -Wl,--gc-sections
+		-T${PHY62XX_PORT_DIR}/phy62xx.ld -Wl,-Map=$<TARGET_FILE:${target}>.map
+		-Wl,--print-memory-usage ${PHY62XX_ROM_LD})
+	target_link_libraries(${target} PRIVATE gcc)
+	set_target_properties(${target} PROPERTIES SUFFIX ".elf"
+		LINK_DEPENDS "${PHY62XX_PORT_DIR}/phy62xx.ld")
+	add_custom_command(TARGET ${target} POST_BUILD
+		COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${target}> $<TARGET_FILE_DIR:${target}>/${target}.hex
+		COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${target}>
+		VERBATIM)
+endfunction()

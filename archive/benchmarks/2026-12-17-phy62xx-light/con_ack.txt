@@ -1,0 +1,12 @@
+  8.921 mode 1, intensity 100
+ 10.164 mode 2, intensity 80
+ 11.410 mode 1, intensity 100
+ 13.909 mode 1, intensity 100
+ 15.154 mode 2, intensity 80
+ 16.400 mode 1, intensity 100
+ 17.647 mode 2, intensity 80
+ 22.003 >> c
+ 22.083 0x23 tx 185, 0x24 tx 0 failed 0 rx 0 | radio tx 192/0 rx 7 crc 1 other 0 drop 0 late 0 lost 0
+ 22.083 irqs radio 378 alarm 377, aborts 7 spurious 0 busy 0 toolate 0 empty 0, longest poll 418 us, stack never used 2100 B
+ 22.305 >> k
+ 22.375 sched: tx 195 win 187 missed 0 ebusy 0 rej 0 enotsup 0 preempt 0 held 0 stale 7 | status 0x13 0x00

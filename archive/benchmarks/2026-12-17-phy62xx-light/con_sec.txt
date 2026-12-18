@@ -1,0 +1,14 @@
+  4.891 mode 1, intensity 100
+  4.891 shared slave open: #4321 tt 0x06
+ 16.941 mode 7, intensity 100
+ 17.063 mode 7, intensity 100
+ 27.033 mode 6, intensity 100
+ 27.172 mode 6, intensity 100
+ 37.064 shared channel closed
+ 47.022 >> c
+ 47.103 0x23 tx 1014, 0x24 tx 497 failed 0 rx 456 | radio tx 1524/0 rx 469 crc 6 other 0 drop 0 late 0 lost 0
+ 47.103 irqs radio 3051 alarm 3042, aborts 15 spurious 0 busy 0 toolate 0 empty 0, longest poll 705 us, stack never used 2068 B
+ 47.324 >> k
+ 47.401 sched: tx 1528 win 1523 missed 0 ebusy 0 rej 0 enotsup 0 preempt 0 held 0 stale 15 | status 0x13 0x00
+ 47.628 >> s
+ 47.700 #23199 tt 0x05: unconnected, index 0, mode 6, 0 secondaries, count 871, shared none

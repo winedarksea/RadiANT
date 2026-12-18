@@ -219,6 +219,7 @@ command and a sensor sample through the individual source files, and
 | `apps/sim/` | Standalone ANT+ sensor firmware for the nRF54L15 DK. Not a dongle build — it is the reference transmitter every bench measurement is made against |
 | `apps/` (the rest) | The Thread and TI dongle variants, and the sensor and trainer applications |
 | `radiant/` | The clean-room ANT-compatible link layer, as a Zephyr module. `include/radiant/` is its public surface, and `tests/` runs under ztest in CI as a standalone application that consumes the module the way a third party would |
+| `radiant/port/` | RadiANT without Zephyr: a bare-metal build of the core, and a port to the PHY6222/PHY6252 (Ai-Thinker PB-03F module) with a complete bike light. See [`radiant/port/README.md`](radiant/port/README.md) |
 | `protocol/` | `ant_wire.yaml`, the single source of truth for protocol constants. `scripts/gen_ant_wire.py` generates `radiant/include/radiant/radiant_wire.h`, `tools/ant_wire.py` and a marked region of the protocol doc from it |
 | `tools/` | Host-side Python: probe, scan, session, bench, features, sim, verify, and the `test_*.py` that run in CI |
 | `boards/` | One `.conf` and one `.overlay` per board: output format, code partition, and moving the console off the USB device the dongle needs |
