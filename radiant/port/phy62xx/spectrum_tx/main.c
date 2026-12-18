@@ -207,7 +207,11 @@ static int parse_nums(const char *p, uint32_t *out, int max)
 			p++;
 		}
 		for (; *p >= '0' && *p <= '9'; p++) {
-			v = v * 10u + (uint32_t)(*p - '0');
+			uint32_t d = (uint32_t)(*p - '0');
+
+			/* Saturate, so an overlong number fails the range checks
+			 * instead of wrapping into them. */
+			v = (v > (UINT32_MAX - d) / 10u) ? UINT32_MAX : v * 10u + d;
 			any = true;
 		}
 		if (!any) {

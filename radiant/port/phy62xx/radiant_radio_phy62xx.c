@@ -179,7 +179,7 @@ static struct {
 	uint32_t flags;
 	uint64_t air_tick;      /* engine trigger of the current hardware receive */
 	bool engine_busy;       /* triggered, its done interrupt not yet taken */
-	bool ended_engine;      /* an abandoned receive still running in hardware */
+	bool ended_engine;      /* an abandoned operation still running in hardware */
 	uint64_t ended_tick;    /* when it was abandoned */
 
 	/* Transmit calibration codes: RF 57 averaged, and the two points the
@@ -980,9 +980,16 @@ int radiant_radio_abort(void)
 			while ((ll_hw_get_irq_status() & LIRQ_MD) == 0u &&
 			       (int64_t)(end - ticks_now()) > 0) {
 			}
-			ll_hw_clr_irq();
-			NVIC_ClearPendingIRQ((IRQn_Type)BB_IRQn);
-			g.engine_busy = false;
+			if ((ll_hw_get_irq_status() & LIRQ_MD) != 0u) {
+				ll_hw_clr_irq();
+				NVIC_ClearPendingIRQ((IRQn_Type)BB_IRQn);
+				g.engine_busy = false;
+			} else {
+				/* Its end never came: still running for all we
+				 * know. Ignore its end when it comes, as for a
+				 * receive, so it cannot end the next operation. */
+				abandon_engine();
+			}
 		} else {
 			/* A receive cannot be stopped; shorten what is left and
 			 * ignore its end. New arms wait for it (EBUSY). */

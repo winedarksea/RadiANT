@@ -285,4 +285,52 @@ ZTEST(api, test_fast_offset_slave_without_the_option_loses_frames)
 	zassert_true(outside > 0u, "a slave without the option kept every offset frame");
 	k_sched_unlock();
 }
+/* A locked slave keeps its place when a frame after a run of misses lands
+ * off by the drift those periods allow (6 misses: 6 x 25 us on top of the
+ * 100 us slip limit), and still starts again when a frame with no misses
+ * before it lands further out than the slip limit. Unlocked shows as the
+ * guard widened by the largest offset. */
+ZTEST(api, test_fast_offset_lock_survives_drift_after_misses)
+{
+	struct radiant_channel_id id = {FDEV, FTYPE, FTT};
+	radiant_time_t g0 = T0 + 100000u;
+	uint32_t i;
+
+	k_sched_lock();
+	zassert_equal(RADIANT_CH_OK, radiant_channel_assign(FCH, 0u, 0u, 0u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_id_set(FCH, FDEV, FTYPE, FTT));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_period_set(FCH, FPER));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_fast_offset_set(FCH, true));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(FCH, 0u, T0));
+	radiant_channel_on_acquired(FCH, &id, g0 + off(0u));
+	for (i = 1u; i <= 60u; i++) {
+		radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i));
+	}
+	zassert_true(radiant_channel_guard_us(FCH) <= RADIANT_CHANNEL_GUARD_MAX_US,
+		     "not locked after 60 clean frames");
+
+	for (uint32_t m = 0u; m < 6u; m++, i++) {
+		radiant_time_t w = radiant_channel_next_slot(FCH);
+
+		(void)radiant_channel_on_slot_missed(FCH, w + radiant_channel_guard_us(FCH));
+	}
+	zassert_true(radiant_channel_guard_us(FCH) >= 200u, "window too narrow for the case");
+	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 200u);
+	i++;
+	zassert_true(radiant_channel_guard_us(FCH) <= RADIANT_CHANNEL_GUARD_MAX_US,
+		     "lock dropped by drift after 6 misses");
+
+	/* The clock moved 200 us: the next frame on that clock, then one
+	 * 300 us out with no miss before it. */
+	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 200u);
+	i++;
+	zassert_true(radiant_channel_guard_us(FCH) <= RADIANT_CHANNEL_GUARD_MAX_US);
+	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 500u);
+	zassert_true(radiant_channel_guard_us(FCH) > RADIANT_CHANNEL_GUARD_MAX_US,
+		     "a frame 300 us out with no misses kept the lock");
+
+	(void)radiant_channel_close(FCH, T0);
+	(void)radiant_channel_unassign(FCH);
+	k_sched_unlock();
+}
 #endif /* CONFIG_RADIANT_FAST_SLOT_OFFSET */

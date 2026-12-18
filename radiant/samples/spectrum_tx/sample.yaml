@@ -14,12 +14,8 @@ common:
     - nrf52dk/nrf52832
 tests:
   # Nrf_1Mbit, as every RadiANT product transmits today.
-  sample.radiant.spectrum_tx:
-    extra_args:
-      - RADIANT_BACKEND=nrf
+  sample.radiant.spectrum_tx: {}
   # The same frames in BLE's modulation (radiant/Kconfig).
   sample.radiant.spectrum_tx.ble_1mbit:
-    extra_args:
-      - RADIANT_BACKEND=nrf
     extra_configs:
       - CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y
