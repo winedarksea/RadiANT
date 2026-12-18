@@ -90,7 +90,8 @@ static radiant_time_t light_tx_at;
 /* A secondary: the main's last shared frame, and the 0x23 move. */
 static radiant_time_t shared_rx_at;
 static radiant_time_t phase_check_due;
-static bool rephasing;
+static bool rephasing;       /* 0x23 closed (or closing) to move */
+static radiant_time_t reopen_due; /* then: open it by this time anyway */
 static unsigned int rephases;
 
 static struct {
@@ -238,11 +239,51 @@ static void shared_work(void)
 
 /* ── A secondary's 0x23 slot, away from its main's shared slot ───────── */
 
+/* EVENT_CHANNEL_CLOSED on 0x23, or the wait for it timed out, or an open
+ * was refused: open the channel again. A master's first frame is a period
+ * after it opens, plus the offset (radiant_channel.h). Refused (still
+ * closing), it is tried again a second later: the light must not stay off
+ * the air. */
+static void light_reopen(void)
+{
+	uint8_t body[8];
+	uint32_t off_us;
+	radiant_time_t now = radiant_radio_now();
+
+	if (!rephasing) {
+		return;
+	}
+	off_us = light_slot_reopen_us((uint32_t)now, (uint32_t)shared_rx_at);
+	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
+		    RADIANT_WIRE_RESPONSE_NO_ERROR &&
+	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		reopen_due = now + SHARED_RETRY_US;
+		phy62xx_uart_puts("0x23 reopen refused\r\n");
+		return;
+	}
+	rephasing = false;
+	light_tx_at = 0u;
+	rephases++;
+	/* A page for the first frame, as at start-up (main()). */
+	radiant_light_master_next(&lm, body);
+	take_action();
+	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
+	kick();
+	phy62xx_uart_puts("0x23 moved half a period from the shared slot\r\n");
+}
+
 /* Once a second (light_slot.h): a skipped slot keeps its grid, so the
- * last frame of each channel still places it. */
+ * last frame of each channel still places it. A move under way is seen
+ * through even if the shared channel has gone meanwhile. */
 static void phase_check(radiant_time_t now)
 {
-	if (open_kind != SH_SLAVE || rephasing || now < phase_check_due) {
+	if (rephasing) {
+		if (now >= reopen_due) {
+			light_reopen();
+		}
+		return;
+	}
+	if (open_kind != SH_SLAVE || now < phase_check_due) {
 		return;
 	}
 	phase_check_due = now + LIGHT_SLOT_CHECK_US;
@@ -251,33 +292,10 @@ static void phase_check(radiant_time_t now)
 	}
 	if (radiant_ant_channel_close(LIGHT_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		rephasing = true;
+		/* EVENT_CHANNEL_CLOSED reopens it; if that event is lost,
+		 * this does, as the shared channel's close does. */
+		reopen_due = now + (radiant_time_t)CLOSE_WAIT_STEPS * CLOSE_WAIT_US;
 	}
-}
-
-/* EVENT_CHANNEL_CLOSED on 0x23: a master's first frame is a period after
- * it opens, plus the offset (radiant_channel.h). */
-static void light_reopen(void)
-{
-	uint8_t body[8];
-	uint32_t off_us;
-
-	if (!rephasing) {
-		return;
-	}
-	rephasing = false;
-	off_us = light_slot_reopen_us((uint32_t)radiant_radio_now(), (uint32_t)shared_rx_at);
-	light_tx_at = 0u;
-	rephases++;
-	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
-	    RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		(void)radiant_ant_channel_open(LIGHT_CH);
-	}
-	/* A page for the first frame, as at start-up (main()). */
-	radiant_light_master_next(&lm, body);
-	take_action();
-	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
-	kick();
-	phy62xx_uart_puts("0x23 moved half a period from the shared slot\r\n");
 }
 
 /* ── Radio events ─────────────────────────────────────────────────────── */
