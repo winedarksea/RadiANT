@@ -56,9 +56,10 @@
 #define CONFIG_RADIANT_LOG_LEVEL 0
 #endif
 
-/* radiant_ant_serial_number_get() reads radiant_port_device_id(). */
-#ifndef CONFIG_HWINFO
-#define CONFIG_HWINFO 1
-#endif
+/* CONFIG_HWINFO is left undefined: radiant_ant_serial_number_get() then
+ * answers INVALID_MESSAGE, as it does when there is no id to give. A port
+ * that implements radiant_port_device_id() defines CONFIG_HWINFO in its
+ * radiant_config.h. The PHY62xx port does not: the PB-03F's chip-id words in
+ * flash (0x11000800) are blank. */
 
 #endif /* RADIANT_BAREMETAL_CONFIG_H_ */
