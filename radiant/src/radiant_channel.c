@@ -196,7 +196,10 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
 /* A locked slave whose frame lands further than this from where the pattern
  * puts it has the wrong place in the pattern: it starts again. The guard
  * floor (RADIANT_CHANNEL_GUARD_MIN_US): a frame further out than that is one
- * the window was not meant to need. */
+ * the window was not meant to need. fo_slip_us() adds the clock drift that
+ * periods with no fresh sync can build up, and only that: the window itself
+ * cannot be the limit, since every frame heard lands inside it, and a wrong
+ * place would then never be noticed. */
 #define FO_SLIP_US  100u
 /* How close a gap must be to the one a candidate predicts to keep it:
  * receive jitter, plus the clock's drift per step since the last frame. */
@@ -1989,6 +1992,18 @@ int radiant_channel_op_owner(uint32_t op)
 }
 
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+/* How far a locked slave's frame may land from its predicted instant and
+ * still be its place in the pattern: FO_SLIP_US, plus the drift the guard
+ * charges for each period extrapolated since the last frame heard (missed,
+ * denied or stepped over). A frame after a run of misses is late or early by
+ * that drift, not lost in the pattern. */
+static radiant_time_t fo_slip_us(const struct chan *c)
+{
+	uint32_t n = (uint32_t)c->miss_count + (uint32_t)c->denied_count + skip_get(c);
+
+	return (radiant_time_t)FO_SLIP_US + (radiant_time_t)n * drift_worst_us(c);
+}
+
 /* radiant_channel_on_slot() on a channel with the fast-beacon offset. */
 static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
 {
@@ -2020,7 +2035,7 @@ static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
 		radiant_time_t want = c->t_next + off;
 		radiant_time_t r = (t_sync > want) ? (t_sync - want) : (want - t_sync);
 
-		if (r > FO_SLIP_US) {
+		if (r > fo_slip_us(c)) {
 			/* Not where the pattern puts it: the wrong place in the
 			 * pattern (or a master that stopped sending offsets). Start
 			 * again from this frame, on its raw instant. */
