@@ -26,7 +26,10 @@ class TestParseSteps(unittest.TestCase):
             lc.parse_steps("brake:force,brake:cancel@2,auto:on@0,auto:off"),
             [("brake", 1, None), ("brake", 2, 2), ("auto", 2, 0), ("auto", 1, None)],
             "the number is page 34's field")
-        for bad in ("mode", "mode:0", "mode:64", "off:1", "dance", "wait:x",
+        self.assertEqual(lc.parse_steps("intensity:30,intensity:0@2"),
+                         [("intensity", 30, None), ("intensity", 0, 2)])
+        for bad in ("intensity", "intensity:101", "intensity:x", "intensity:30@64",
+                    "mode", "mode:0", "mode:64", "off:1", "dance", "wait:x",
                     "mode:6@64", "connect@1", "off@x", "wait:3@2", "sync",
                     "sync:1", "sync:on@64", "brake", "brake:on", "brake:1",
                     "brake:force@64", "auto", "auto:force", "auto:2",
@@ -146,6 +149,17 @@ class TestLightSession(unittest.TestCase):
         self.assertEqual(self.step(("connect", 0, None)), ap.LGT_CTRL_OK)
         self.assertEqual(self.step(("brake", 1, None)), ap.LGT_CTRL_OK)
         self.assertEqual(self.sent[-1][1], 1, "addressed to the main light")
+
+    def test_intensity_step(self):
+        self.light = ap.LightMaster(2, (1 << 1) | (1 << 6), battery=2, device_number=25738,
+                                    trans_type=0x75, initial_mode=6, intensity_capable=True)
+        self.assertEqual(self.step(("intensity", 30, None)), ap.LGT_CTRL_OK)
+        b = ap.decode_lgt_settings(self.sent[-1])
+        self.assertEqual((b["adjust_intensity"], b["adjustment"], b["brake_setting"],
+                          b["auto_setting"], self.sent[-1][6]), (True, 30, 0, 0, 0))
+        self.assertEqual(self.light.mode, 6, "the mode stays")
+        self.assertEqual(self.light.intensity, 30)
+        self.assertEqual(self.s.ctl.state["intensity"], 30)
 
     def test_sends_only_after_a_broadcast(self):
         self.tick()

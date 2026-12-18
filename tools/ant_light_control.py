@@ -40,8 +40,11 @@ Steps (--do, comma separated):
     brake:cancel[@I]   page 34 Brake Override 2: cancel it
     auto:on[@I]        page 34 Auto Intensity 2: enable
     auto:off[@I]       page 34 Auto Intensity 1: disable
-                       The brake and auto steps change nothing else: mode
-                       0 and beam 0, no change.
+    intensity:N[@I]    page 34 Adjust Intensity, N % (0-100): a light that
+                       is intensity capable and on takes it until its next
+                       mode change
+                       The brake, auto and intensity steps change nothing
+                       else: mode 0 and beam 0, no change.
                        One light: to itself. Several: through the main
                        light, to light index I (default 0, every light).
     disconnect         page 32, index 0, to the main light (every light)
@@ -93,21 +96,24 @@ def parse_steps(text: str) -> list[tuple[str, int, int | None]]:
         index = None
         name, _, arg = part.partition(":")
         if at:
-            if name not in ("mode", "off", "sync", "brake", "auto") \
+            if name not in ("mode", "off", "sync", "brake", "auto", "intensity") \
                     or not where.isdigit() or not 0 <= int(where) <= ap.LGT_INDEX_MAX:
                 raise ValueError(
-                    f"@index 0-63 on mode/off/sync/brake/auto only: {part}@{where}")
+                    f"@index 0-63 on mode/off/sync/brake/auto/intensity only: "
+                    f"{part}@{where}")
             index = int(where)
         if name in ("connect", "off", "disconnect"):
             if arg:
                 raise ValueError(f"{name} takes no argument")
             steps.append((name, 0, index))
-        elif name in ("mode", "wait"):
+        elif name in ("mode", "wait", "intensity"):
             if not arg.isdigit():
                 raise ValueError(f"{name} needs a number: {part}")
             n = int(arg)
             if name == "mode" and not 1 <= n <= 63:
                 raise ValueError(f"mode {n}: 1-63 (off for 0)")
+            if name == "intensity" and n > 100:
+                raise ValueError(f"intensity {n}: 0-100 %")
             steps.append((name, n, index))
         elif name == "sync":
             if arg not in ("on", "off"):
@@ -230,11 +236,13 @@ class Lights:
         elif name == "connect":
             s = self.sessions[0]
             self.queue.append((s, s.ctl.connect))
-        elif name in ("mode", "off", "brake", "auto"):
-            # brake/auto: mode 0 and beam 0 (keep), only their own field.
+        elif name in ("mode", "off", "brake", "auto", "intensity"):
+            # brake/auto/intensity: mode 0 and beam 0 (keep), only their
+            # own field.
             kw = (dict(beam=ap.LGT_BEAM_LOW, mode=n) if name == "mode"
                   else dict(beam=ap.LGT_BEAM_OFF) if name == "off"
                   else dict(brake_setting=n) if name == "brake"
+                  else dict(adjust_intensity=True, adjustment=n) if name == "intensity"
                   else dict(auto_setting=n))
             if len(self.sessions) > 1:
                 s = self.main()
@@ -408,7 +416,7 @@ def run(dev, reader, steps, controller_id: int, lights,
             result = net.poll()
         if result is None:
             result = "no result"
-        label = step[0] + (f":{step[1]}" if step[0] == "mode" else "") \
+        label = step[0] + (f":{step[1]}" if step[0] in ("mode", "intensity") else "") \
             + ((":on" if step[1] else ":off") if step[0] == "sync" else "") \
             + (f"@{step[2]}" if step[2] is not None else "")
         print(f"  {label}: {result}")
@@ -418,7 +426,7 @@ def run(dev, reader, steps, controller_id: int, lights,
             st = s.ctl.state or {}
             print(f"    ch {ch}: first send {took} ms ago, {s.ctl.sends} send(s); "
                   f"page 1 index {st.get('light_index')} mode {st.get('mode')} "
-                  f"seq {st.get('seq')}")
+                  f"intensity {st.get('intensity')} seq {st.get('seq')}")
         all_ok &= result == ap.LGT_CTRL_OK
         if net.lost():
             print("  a light was lost")
