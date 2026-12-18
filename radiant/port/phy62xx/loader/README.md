@@ -71,10 +71,13 @@ A `T` test-transmit command in the light itself would have cost about 900 B
 more and broken the 2 KB stack floor. So spectrum_tx is a separate image,
 loaded with this loader.
 
-## Not tested
+## On the bench (2026-12-18)
 
-The loader has not been run on a PB-03F. The PB-03F on the bench carries the
-light from 8c2de878, which has no loader, and the only way to flash a new one
-is the boot ROM, which needs a button press. It is built, linked against the
-checks above and reviewed, and waits for that press (`flash.py` in the
-12-17 bench scripts, pressing reset while it handshakes).
+The light with the loader (47d6456d) was written to the PB-03F's flash through
+the boot ROM (one reset press, `flash.py` from the 12-17 bench scripts), and
+every word read back. It boots as light #23199.
+
+Then, with no press, `ramload.py` loaded spectrum_tx into RAM: `q`, `L`, `J`
+and both segments were taken in 1.8 s. `T 57 3 0` sent 1306 frames a second
+on RF 57 for 7.8 s with none failed or refused, `H` stopped it, and `R` reset
+the module back into the light in flash.

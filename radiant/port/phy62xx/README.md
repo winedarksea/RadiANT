@@ -142,10 +142,9 @@ Not yet tested:
 
 - flash timing against the network clock;
 - range;
-- the bandwidth measurement (spectrum_tx and the analyser script are ready);
-- the RAM loader and spectrum_tx on the module: they are built but not
-  flashed. The light in flash (8c2de878) has no loader, and only the boot ROM
-  can replace it, which needs a button press.
+- the bandwidth measurement (spectrum_tx and the analyser script are ready;
+  the light in flash, 47d6456d since 2026-12-18, loads spectrum_tx with no
+  press, see [loader/README.md](loader/README.md)).
 
 ## Notes for the next port
 
