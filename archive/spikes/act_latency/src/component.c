@@ -692,6 +692,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	}
 }
 
+/* `act offset`: the fast-beacon timing offset on the master channel
+ * (CONFIG_RADIANT_FAST_SLOT_OFFSET, radiant_fast_offset.h). Kept across
+ * reopens; assign clears it in the core, so open_channel() sets it again. */
+static bool act_offset;
+
 static int open_channel(void)
 {
 	int rc = radiant_ant_channel_assign(ACT_CH, RADIANT_WIRE_CHANNEL_TYPE_MASTER, ACT_NET, 0u);
@@ -699,6 +704,11 @@ static int open_channel(void)
 	if (rc == 0) {
 		rc = radiant_ant_channel_id_set(ACT_CH, act_dev_num, ACT_DEV_TYPE, ACT_TX_TYPE);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0) {
+		rc = radiant_ant_fast_offset_set(ACT_CH, act_offset);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(ACT_CH, period);
 	}
@@ -1089,6 +1099,22 @@ static int cmd_freq(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 SHELL_SUBCMD_ADD((act), freq, NULL, "[rf]: RF channel of the master (reopens)", cmd_freq, 1, 1);
+
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+static int cmd_offset(const struct shell *sh, size_t argc, char **argv)
+{
+	int rc = 0;
+
+	if (argc > 1) {
+		act_offset = strcmp(argv[1], "on") == 0;
+		rc = radiant_ant_fast_offset_set(ACT_CH, act_offset);
+	}
+	shell_print(sh, "offset %s (rc %d)", act_offset ? "on" : "off", rc);
+	return rc;
+}
+SHELL_SUBCMD_ADD((act), offset, NULL, "[on|off]: fast-beacon timing offset on the master",
+		 cmd_offset, 1, 1);
+#endif
 
 /* The BLE arms measure the link alone: no master beside it. */
 static int cmd_master(const struct shell *sh, size_t argc, char **argv)
