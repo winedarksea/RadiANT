@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: RadiANT back-to-back transmitter for a spectrum analyser
+common:
+  tags:
+    - radiant
+  build_only: true
+  platform_allow:
+    - nrf52dk/nrf52832
+    - nrf54l15dk/nrf54l15/cpuapp
+    - adafruit_feather_nrf52840/nrf52840/uf2
+  integration_platforms:
+    - nrf52dk/nrf52832
+tests:
+  # Nrf_1Mbit, as every RadiANT product transmits today.
+  sample.radiant.spectrum_tx:
+    extra_args:
+      - RADIANT_BACKEND=nrf
+  # The same frames in BLE's modulation (radiant/Kconfig).
+  sample.radiant.spectrum_tx.ble_1mbit:
+    extra_args:
+      - RADIANT_BACKEND=nrf
+    extra_configs:
+      - CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y

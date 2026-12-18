@@ -1,0 +1,16 @@
+['uart:~$']
+rf  2 zero  decoded   64 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 1 | Nrf_1Mbit, rf 2, 0 dBm, pay zero, running | sent 15020 failed 0 refused 0 (last 0) | 2993 frames/s over 5017 ms, lead 198 us
+rf  2 ones  decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 2, 0 dBm, pay ones, running | sent 15006 failed 0 refused 0 (last 0) | 2994 frames/s over 5012 ms, lead 198 us
+rf  2 alt   decoded   64 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 1 | Nrf_1Mbit, rf 2, 0 dBm, pay alt, running | sent 15014 failed 0 refused 0 (last 0) | 2993 frames/s over 5015 ms, lead 198 us
+rf  2 prbs  decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 2, 0 dBm, pay prbs, running | sent 14782 failed 0 refused 0 (last 0) | 2949 frames/s over 5012 ms, lead 198 us
+rf  2 hr    decoded   62 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 3 | Nrf_1Mbit, rf 2, 0 dBm, pay hr, running | sent 15022 failed 0 refused 0 (last 0) | 2993 frames/s over 5018 ms, lead 198 us
+rf 57 zero  decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 57, 0 dBm, pay zero, running | sent 15007 failed 0 refused 0 (last 0) | 2993 frames/s over 5013 ms, lead 198 us
+rf 57 ones  decoded   61 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 4 | Nrf_1Mbit, rf 57, 0 dBm, pay ones, running | sent 15003 failed 0 refused 0 (last 0) | 2994 frames/s over 5011 ms, lead 198 us
+rf 57 alt   decoded   63 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 2 | Nrf_1Mbit, rf 57, 0 dBm, pay alt, running | sent 15018 failed 0 refused 0 (last 0) | 2994 frames/s over 5016 ms, lead 198 us
+rf 57 prbs  decoded   63 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 2 | Nrf_1Mbit, rf 57, 0 dBm, pay prbs, running | sent 14777 failed 0 refused 0 (last 0) | 2949 frames/s over 5010 ms, lead 198 us
+rf 57 hr    decoded   64 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 1 | Nrf_1Mbit, rf 57, 0 dBm, pay hr, running | sent 15023 failed 0 refused 0 (last 0) | 2993 frames/s over 5018 ms, lead 198 us
+rf 80 zero  decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 80, 0 dBm, pay zero, running | sent 15022 failed 0 refused 0 (last 0) | 2994 frames/s over 5017 ms, lead 198 us
+rf 80 ones  decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 80, 0 dBm, pay ones, running | sent 14997 failed 0 refused 0 (last 0) | 2994 frames/s over 5009 ms, lead 198 us
+rf 80 alt   decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 80, 0 dBm, pay alt, running | sent 15015 failed 0 refused 0 (last 0) | 2994 frames/s over 5015 ms, lead 198 us
+rf 80 prbs  decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 1 | Nrf_1Mbit, rf 80, 0 dBm, pay prbs, running | sent 14967 failed 0 refused 0 (last 0) | 2949 frames/s over 5074 ms, lead 198 us
+rf 80 hr    decoded   65 in 4 s (period 2048, 64 slots), payload mismatches 0, rx_fail 0 | Nrf_1Mbit, rf 80, 0 dBm, pay hr, running | sent 15006 failed 0 refused 0 (last 0) | 2994 frames/s over 5012 ms, lead 198 us

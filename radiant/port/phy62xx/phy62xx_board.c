@@ -135,7 +135,9 @@ static void wdt_init(void)
 
 /* ── UART ───────────────────────────────────────────────────────────────── */
 
-#define RING 1024u
+/* The console's longest burst (`c`, `k` and `s` at once) is about 450 bytes;
+ * 512 leaves the stack the RAM the loader's window needs (phy62xx.ld). */
+#define RING 512u
 static char ring[RING];
 static volatile uint32_t ring_head;
 static uint32_t ring_tail;
@@ -167,6 +169,122 @@ void phy62xx_uart_puts(const char *s)
 int phy62xx_uart_getc(void)
 {
 	return (AP_UART0->LSR & 1u) != 0u ? (int)(AP_UART0->RBR & 0xFFu) : -1;
+}
+
+void phy62xx_uart_flush(void)
+{
+	while (ring_head != ring_tail) {
+		phy62xx_wdt_feed();
+		phy62xx_uart_drain();
+	}
+	while ((AP_UART0->LSR & 0x40u) == 0u) {
+		phy62xx_wdt_feed();
+	}
+}
+
+/* ── RAM loader (loader/README.md) ──────────────────────────────────────── */
+
+/* loader/phy62xx_loader.ld, through phy62xx.ld. */
+extern uint8_t phy62xx_loader_window[];
+extern uint8_t PHY62XX_LOADER_SIZE[];
+#define LOADER_SIZE ((uint32_t)(uintptr_t)PHY62XX_LOADER_SIZE)
+/* Frames the loader itself may still need below the caller's. */
+#define LOADER_SP_MARGIN 256u
+
+static uint32_t loader_len;
+static uint32_t loader_sum;
+
+static uint32_t byte_sum(const uint8_t *p, uint32_t n)
+{
+	uint32_t s = 0u;
+
+	while (n-- != 0u) {
+		s += *p++;
+	}
+	return s;
+}
+
+/* A byte, or -1 after about half a second without one. */
+static int getc_wait(void)
+{
+	for (uint32_t n = 0u; n < 4000000u; n++) {
+		int c;
+
+		phy62xx_wdt_feed();
+		c = phy62xx_uart_getc();
+		if (c >= 0) {
+			return c;
+		}
+	}
+	return -1;
+}
+
+int phy62xx_loader_take(uint32_t len, uint32_t sum)
+{
+	uint8_t *w = phy62xx_loader_window;
+	uintptr_t sp;
+	uint32_t s = 0u;
+
+	loader_len = 0u;
+	if (len < 8u || len > LOADER_SIZE || (len & 3u) != 0u) {
+		return PHY62XX_LOADER_ERANGE;
+	}
+	/* The window is stack: refuse if the frames live now reach it. */
+	__asm volatile("mov %0, sp" : "=r"(sp));
+	if (sp < (uintptr_t)w + LOADER_SIZE + LOADER_SP_MARGIN) {
+		return PHY62XX_LOADER_EDEEP;
+	}
+	phy62xx_uart_puts("ready\r\n");
+	phy62xx_uart_flush();
+	for (uint32_t i = 0u; i < len; i++) {
+		int c = getc_wait();
+
+		if (c < 0) {
+			return PHY62XX_LOADER_ETIMEOUT;
+		}
+		w[i] = (uint8_t)c;
+		s += (uint32_t)c;
+	}
+	if (s != sum) {
+		return PHY62XX_LOADER_ESUM;
+	}
+	loader_len = len;
+	loader_sum = sum;
+	return 0;
+}
+
+int phy62xx_loader_jump(void)
+{
+	const uint32_t *v = (const uint32_t *)(void *)phy62xx_loader_window;
+	const uint32_t lo = (uint32_t)(uintptr_t)phy62xx_loader_window;
+	uint32_t sp, entry;
+
+	/* Interrupts off first: an interrupt between the checks and the jump
+	 * could otherwise write the window after it was checked. */
+	phy62xx_uart_flush();
+	__asm volatile("cpsid i" : : : "memory");
+	/* Taken whole, and still as taken (nothing since has run that deep). */
+	if (loader_len == 0u || byte_sum(phy62xx_loader_window, loader_len) != loader_sum) {
+		__asm volatile("cpsie i" : : : "memory");
+		return PHY62XX_LOADER_ESUM;
+	}
+	sp = v[0];
+	entry = v[1];
+	/* [stack, entry] as stage2.c lays them out: a stack above the code,
+	 * at most the top of SRAM, and a Thumb entry inside what was taken. */
+	if ((sp & 3u) != 0u || sp < lo + loader_len || sp > 0x20000000u ||
+	    (entry & 1u) == 0u || (entry & ~1u) < lo + 8u || (entry & ~1u) >= lo + loader_len) {
+		__asm volatile("cpsie i" : : : "memory");
+		return PHY62XX_LOADER_EVECTOR;
+	}
+	NVIC->ICER[0] = 0xFFFFFFFFu;
+	NVIC->ICPR[0] = 0xFFFFFFFFu;
+	__asm volatile("msr msp, %0\n"
+		       "bx %1\n"
+		       :
+		       : "r"(sp), "r"(entry)
+		       : "memory");
+	return PHY62XX_LOADER_EVECTOR; /* not reached */
 }
 
 static void uart_init(void)

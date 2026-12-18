@@ -69,13 +69,41 @@ function(phy62xx_image target)
 	target_link_options(${target} PRIVATE
 		-mcpu=cortex-m0 -mthumb -Os -flto -flto-partition=one
 		-nostartfiles -nostdlib -Wl,--gc-sections
+		-L${PHY62XX_PORT_DIR}/loader
 		-T${PHY62XX_PORT_DIR}/phy62xx.ld -Wl,-Map=$<TARGET_FILE:${target}>.map
 		-Wl,--print-memory-usage ${PHY62XX_ROM_LD})
 	target_link_libraries(${target} PRIVATE gcc)
 	set_target_properties(${target} PROPERTIES SUFFIX ".elf"
-		LINK_DEPENDS "${PHY62XX_PORT_DIR}/phy62xx.ld")
+		LINK_DEPENDS "${PHY62XX_PORT_DIR}/phy62xx.ld;${PHY62XX_PORT_DIR}/loader/phy62xx_loader.ld")
 	add_custom_command(TARGET ${target} POST_BUILD
 		COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${target}> $<TARGET_FILE_DIR:${target}>/${target}.hex
 		COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${target}>
+		VERBATIM)
+endfunction()
+
+# The RAM loader's stage 2 (loader/README.md): phy62xx_stage2.bin, which an
+# image's console `L` takes into the loader window and `J` starts.
+function(phy62xx_stage2)
+	add_executable(phy62xx_stage2 ${PHY62XX_PORT_DIR}/loader/stage2.c)
+	target_include_directories(phy62xx_stage2 PRIVATE
+		${PHY62XX_PORT_DIR}/sdk_config
+		${PHY62XX_SDK_DIR}/components/inc
+		${PHY62XX_SDK_DIR}/components/arch/cm0
+		${PHY62XX_SDK_DIR}/misc
+		${PHY62XX_SDK_DIR}/misc/CMSIS/include
+		${PHY62XX_SDK_DIR}/misc/CMSIS/device/phyplus)
+	target_compile_definitions(phy62xx_stage2 PRIVATE __GCC ARMCM0 PHY_MCU_TYPE=MCU_BUMBEE_M0)
+	target_compile_options(phy62xx_stage2 PRIVATE
+		-mcpu=cortex-m0 -mthumb -Os -g -std=gnu11 -ffreestanding -Wall
+		-ffunction-sections -fms-extensions)
+	target_link_options(phy62xx_stage2 PRIVATE
+		-mcpu=cortex-m0 -mthumb -nostartfiles -nostdlib -Wl,--gc-sections
+		-L${PHY62XX_PORT_DIR}/loader -T${PHY62XX_PORT_DIR}/loader/stage2.ld
+		-Wl,-Map=$<TARGET_FILE:phy62xx_stage2>.map -Wl,--print-memory-usage)
+	set_target_properties(phy62xx_stage2 PROPERTIES SUFFIX ".elf"
+		LINK_DEPENDS "${PHY62XX_PORT_DIR}/loader/stage2.ld;${PHY62XX_PORT_DIR}/loader/phy62xx_loader.ld")
+	add_custom_command(TARGET phy62xx_stage2 POST_BUILD
+		COMMAND ${CMAKE_OBJCOPY} -O binary -j .text $<TARGET_FILE:phy62xx_stage2>
+			$<TARGET_FILE_DIR:phy62xx_stage2>/phy62xx_stage2.bin
 		VERBATIM)
 endfunction()
