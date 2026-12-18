@@ -70,6 +70,26 @@ void phy62xx_uart_printf(const char *fmt, ...) __attribute__((format(printf, 1, 
 void phy62xx_uart_drain(void);
 /* One received character, or -1. */
 int phy62xx_uart_getc(void);
+/* Send everything buffered and wait until the last bit is out. Blocks. */
+void phy62xx_uart_flush(void);
+
+/*
+ * RAM loader (loader/README.md). Both block and are for a console that has
+ * first made the image quiet (no radio work, no channel open):
+ *
+ * phy62xx_loader_take() says "ready", then reads `len` bytes from UART0 into
+ * the loader window (a multiple of 4, at most its 512 bytes) and checks their
+ * byte sum. phy62xx_loader_jump() starts what was taken, with interrupts off,
+ * if it is still intact and starts [stack, entry] as stage2.c does; it
+ * returns only if it refuses. Nothing is written to flash.
+ */
+#define PHY62XX_LOADER_ERANGE   (-1)
+#define PHY62XX_LOADER_EDEEP    (-2)
+#define PHY62XX_LOADER_ETIMEOUT (-3)
+#define PHY62XX_LOADER_ESUM     (-4)
+#define PHY62XX_LOADER_EVECTOR  (-5)
+int phy62xx_loader_take(uint32_t len, uint32_t sum);
+int phy62xx_loader_jump(void);
 
 #ifdef __cplusplus
 }

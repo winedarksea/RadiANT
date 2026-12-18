@@ -1,0 +1,558 @@
+   0.509 >> Z light counts reset
+   0.546 Z  light counts reset
+   0.546 Z  632404 ms: 0x23 tx 5073 moved 10, 0x24 tx 2234 failed 0, 0x24 rx 2240
+   1.013 >> P c
+   1.092 PB 0x23 tx 72855 moved 0, 0x24 tx 10850 failed 11 rx 10597 | radio tx 83754/0 rx 10626 crc 12 other 6 drop 7 late 0 lost 0
+   1.092 PB irqs radio 168236 alarm 168180, aborts 52 spurious 0 busy 1 toolate 4 empty 0, longest poll 455 us, stack never used 1076 B
+   1.265 >> P k
+   1.327 PB sched: tx 83757 win 84440 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 52 | status 0x13 0x00
+   1.516 >> P s
+   1.591 PB #23199 tt 0x05: unconnected, index 0, mode 63, 0 secondaries, count 7328, shared none
+   1.767 >> Z light counts
+   1.796 Z  1251 ms: 0x23 tx 10 moved 10, 0x24 tx 0 failed 0, 0x24 rx 0
+   2.017 >> Z light status
+   2.046 Z  #23001 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, network count 7336, shared none
+   4.896 PB mode 1, intensity 100
+   4.896 PB shared master open: #23199 tt 0x06
+  44.831 PB mode 7, intensity 100
+  61.038 >> P c
+  61.123 PB 0x23 tx 73337 moved 0, 0x24 tx 11301 failed 11 rx 10919 | radio tx 84689/0 rx 10950 crc 12 other 6 drop 7 late 0 lost 0
+  61.123 PB irqs radio 170104 alarm 170048, aborts 54 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+  61.289 >> P k
+  61.356 PB sched: tx 84694 win 85375 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 54 | status 0x13 0x33
+  61.539 >> P s
+  61.607 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 7811, shared master
+  61.790 >> Z light counts
+  61.842 Z  61273 ms: 0x23 tx 492 moved 10, 0x24 tx 328 failed 0, 0x24 rx 378
+  62.040 >> Z light status
+  62.093 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 7815, shared slave
+ 104.899 PB mode 63, intensity 100
+ 121.013 >> P c
+ 121.094 PB 0x23 tx 73818 moved 0, 0x24 tx 11781 failed 12 rx 11337 | radio tx 85653/0 rx 11370 crc 12 other 6 drop 7 late 0 lost 0
+ 121.094 PB irqs radio 172029 alarm 171973, aborts 57 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 121.264 >> P k
+ 121.330 PB sched: tx 85658 win 86337 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 57 | status 0x13 0x33
+ 121.514 >> P s
+ 121.579 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 8292, shared master
+ 121.765 >> Z light counts
+ 121.782 Z  121246 ms: 0x23 tx 973 moved 10, 0x24 tx 747 failed 0, 0x24 rx 859
+ 122.016 >> Z light status
+ 122.036 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 8296, shared slave
+ 164.855 PB mode 1, intensity 100
+ 181.011 >> P c
+ 181.099 PB 0x23 tx 74300 moved 0, 0x24 tx 12261 failed 13 rx 11755 | radio tx 86618/0 rx 11790 crc 12 other 6 drop 7 late 0 lost 0
+ 181.099 PB irqs radio 173956 alarm 173900, aborts 60 spurious 0 busy 1 toolate 4 empty 0, longest poll 720 us, stack never used 1076 B
+ 181.262 >> P k
+ 181.333 PB sched: tx 86623 win 87300 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 60 | status 0x13 0x33
+ 181.512 >> P s
+ 181.583 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 8773, shared master
+ 181.763 >> Z light counts
+ 181.784 Z  181243 ms: 0x23 tx 1454 moved 10, 0x24 tx 1164 failed 0, 0x24 rx 1340
+ 182.014 >> Z light status
+ 182.035 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 8777, shared slave
+ 224.795 PB mode 6, intensity 100
+ 241.030 >> P c
+ 241.119 PB 0x23 tx 74781 moved 0, 0x24 tx 12742 failed 14 rx 12173 | radio tx 87583/0 rx 12210 crc 12 other 6 drop 7 late 0 lost 0
+ 241.119 PB irqs radio 175883 alarm 175827, aborts 63 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 241.281 >> P k
+ 241.355 PB sched: tx 87588 win 88263 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 63 | status 0x13 0x33
+ 241.532 >> P s
+ 241.605 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 9255, shared master
+ 241.783 >> Z light counts
+ 241.852 Z  241261 ms: 0x23 tx 1936 moved 10, 0x24 tx 1583 failed 0, 0x24 rx 1822
+ 242.034 >> Z light status
+ 242.102 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 9259, shared slave
+ 296.468 PB mode 7, intensity 100
+ 301.024 >> P c
+ 301.103 PB 0x23 tx 75263 moved 0, 0x24 tx 13222 failed 15 rx 12590 | radio tx 88548/0 rx 12629 crc 13 other 6 drop 7 late 0 lost 0
+ 301.103 PB irqs radio 177811 alarm 177754, aborts 66 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 301.275 >> P k
+ 301.352 PB sched: tx 88553 win 89226 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 66 | status 0x13 0x33
+ 301.525 >> P s
+ 301.586 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 9736, shared master
+ 301.776 >> Z light counts
+ 301.789 Z  301252 ms: 0x23 tx 2417 moved 11, 0x24 tx 2001 failed 0, 0x24 rx 2303
+ 302.026 >> Z light status
+ 302.041 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 9740, shared slave
+ 344.819 PB mode 63, intensity 100
+ 361.012 >> P c
+ 361.096 PB 0x23 tx 75744 moved 0, 0x24 tx 13702 failed 16 rx 13007 | radio tx 89512/0 rx 13048 crc 13 other 6 drop 7 late 0 lost 0
+ 361.096 PB irqs radio 179736 alarm 179679, aborts 69 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 361.263 >> P k
+ 361.332 PB sched: tx 89517 win 90188 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 69 | status 0x13 0x33
+ 361.514 >> P s
+ 361.583 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 10217, shared master
+ 361.765 >> Z light counts
+ 361.817 Z  361241 ms: 0x23 tx 2898 moved 11, 0x24 tx 2420 failed 0, 0x24 rx 2785
+ 362.016 >> Z light status
+ 362.069 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 10222, shared slave
+ 404.887 PB mode 1, intensity 100
+ 421.005 >> P c
+ 421.094 PB 0x23 tx 76225 moved 0, 0x24 tx 14183 failed 17 rx 13425 | radio tx 90477/0 rx 13468 crc 14 other 6 drop 7 late 0 lost 0
+ 421.094 PB irqs radio 181663 alarm 181606, aborts 72 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 421.256 >> P k
+ 421.332 PB sched: tx 90482 win 91151 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 72 | status 0x13 0x33
+ 421.507 >> P s
+ 421.566 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 10699, shared master
+ 421.757 >> Z light counts
+ 421.772 Z  421231 ms: 0x23 tx 3379 moved 11, 0x24 tx 2839 failed 0, 0x24 rx 3266
+ 422.008 >> Z light status
+ 422.023 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 10703, shared slave
+ 464.841 PB mode 6, intensity 100
+ 481.006 >> P c
+ 481.097 PB 0x23 tx 76707 moved 0, 0x24 tx 14663 failed 18 rx 13843 | radio tx 91442/0 rx 13888 crc 14 other 6 drop 7 late 0 lost 0
+ 481.097 PB irqs radio 183590 alarm 183533, aborts 75 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 481.257 >> P k
+ 481.334 PB sched: tx 91447 win 92114 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 75 | status 0x13 0x33
+ 481.508 >> P s
+ 481.571 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 11180, shared master
+ 481.759 >> Z light counts
+ 481.824 Z  481231 ms: 0x23 tx 3861 moved 11, 0x24 tx 3258 failed 0, 0x24 rx 3747
+ 482.010 >> Z light status
+ 482.076 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 11184, shared slave
+ 525.036 PB mode 7, intensity 100
+ 541.047 >> P c
+ 541.128 PB 0x23 tx 77189 moved 0, 0x24 tx 15144 failed 19 rx 14261 | radio tx 92408/0 rx 14308 crc 15 other 6 drop 7 late 0 lost 0
+ 541.128 PB irqs radio 185520 alarm 185462, aborts 78 spurious 0 busy 1 toolate 4 empty 0, longest poll 552 us, stack never used 1076 B
+ 541.298 >> P k
+ 541.366 PB sched: tx 92413 win 93078 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 78 | status 0x13 0x33
+ 541.549 >> P s
+ 541.621 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 11662, shared master
+ 541.800 >> Z light counts
+ 541.843 Z  541271 ms: 0x23 tx 4343 moved 11, 0x24 tx 3676 failed 0, 0x24 rx 4229
+ 542.051 >> Z light status
+ 542.094 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 11666, shared slave
+ 584.847 PB mode 63, intensity 100
+ 601.010 >> P c
+ 601.085 PB 0x23 tx 77670 moved 0, 0x24 tx 15624 failed 20 rx 14678 | radio tx 93372/0 rx 14727 crc 16 other 6 drop 7 late 0 lost 0
+ 601.085 PB irqs radio 187446 alarm 187387, aborts 81 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 601.260 >> P k
+ 601.337 PB sched: tx 93377 win 94040 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 81 | status 0x13 0x33
+ 601.511 >> P s
+ 601.573 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 12143, shared master
+ 601.762 >> Z light counts
+ 601.778 Z  601231 ms: 0x23 tx 4824 moved 11, 0x24 tx 4094 failed 0, 0x24 rx 4710
+ 602.013 >> Z light status
+ 602.031 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 12147, shared slave
+ 644.794 PB mode 1, intensity 100
+ 661.021 >> P c
+ 661.109 PB 0x23 tx 78151 moved 0, 0x24 tx 16105 failed 21 rx 15096 | radio tx 94337/0 rx 15147 crc 16 other 6 drop 7 late 0 lost 0
+ 661.109 PB irqs radio 189373 alarm 189314, aborts 84 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 661.272 >> P k
+ 661.345 PB sched: tx 94342 win 95003 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 84 | status 0x13 0x33
+ 661.523 >> P s
+ 661.597 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 12625, shared master
+ 661.775 >> Z light counts
+ 661.834 Z  661242 ms: 0x23 tx 5305 moved 11, 0x24 tx 4513 failed 0, 0x24 rx 5192
+ 662.026 >> Z light status
+ 662.086 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 12629, shared slave
+ 704.877 PB mode 6, intensity 100
+ 721.050 >> P c
+ 721.131 PB 0x23 tx 78633 moved 0, 0x24 tx 16585 failed 22 rx 15513 | radio tx 95302/0 rx 15566 crc 16 other 6 drop 7 late 0 lost 0
+ 721.131 PB irqs radio 191300 alarm 191241, aborts 87 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 721.301 >> P k
+ 721.368 PB sched: tx 95307 win 95966 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 87 | status 0x13 0x33
+ 721.552 >> P s
+ 721.620 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 13106, shared master
+ 721.803 >> Z light counts
+ 721.840 Z  721269 ms: 0x23 tx 5787 moved 11, 0x24 tx 4931 failed 0, 0x24 rx 5673
+ 722.054 >> Z light status
+ 722.092 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 13110, shared slave
+ 764.810 PB mode 7, intensity 100
+ 781.002 >> P c
+ 781.080 PB 0x23 tx 79114 moved 0, 0x24 tx 17065 failed 23 rx 15930 | radio tx 96266/0 rx 15985 crc 16 other 6 drop 7 late 0 lost 0
+ 781.080 PB irqs radio 193225 alarm 193166, aborts 90 spurious 0 busy 1 toolate 4 empty 0, longest poll 538 us, stack never used 1076 B
+ 781.253 >> P k
+ 781.318 PB sched: tx 96271 win 96928 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 90 | status 0x13 0x33
+ 781.504 >> P s
+ 781.574 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 13587, shared master
+ 781.755 >> Z light counts
+ 781.796 Z  781219 ms: 0x23 tx 6268 moved 11, 0x24 tx 5350 failed 0, 0x24 rx 6154
+ 782.007 >> Z light status
+ 782.049 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 13591, shared slave
+ 824.889 PB mode 63, intensity 100
+ 841.022 >> P c
+ 841.106 PB 0x23 tx 79595 moved 0, 0x24 tx 17546 failed 24 rx 16349 | radio tx 97231/0 rx 16406 crc 16 other 6 drop 7 late 0 lost 0
+ 841.106 PB irqs radio 195152 alarm 195093, aborts 93 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 841.273 >> P k
+ 841.344 PB sched: tx 97236 win 97891 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 93 | status 0x13 0x33
+ 841.524 >> P s
+ 841.598 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 14069, shared master
+ 841.775 >> Z light counts
+ 841.820 Z  841237 ms: 0x23 tx 6749 moved 11, 0x24 tx 5768 failed 0, 0x24 rx 6636
+ 842.025 >> Z light status
+ 842.073 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 14073, shared slave
+ 884.826 PB mode 1, intensity 100
+ 901.037 >> P c
+ 901.121 PB 0x23 tx 80077 moved 0, 0x24 tx 18027 failed 25 rx 16767 | radio tx 98197/0 rx 16826 crc 16 other 6 drop 7 late 0 lost 0
+ 901.121 PB irqs radio 197081 alarm 197022, aborts 96 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 901.289 >> P k
+ 901.360 PB sched: tx 98202 win 98855 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 96 | status 0x13 0x33
+ 901.540 >> P s
+ 901.615 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 14551, shared master
+ 901.791 >> Z light counts
+ 901.820 Z  901251 ms: 0x23 tx 7231 moved 11, 0x24 tx 6187 failed 0, 0x24 rx 7118
+ 902.041 >> Z light status
+ 902.074 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 14555, shared slave
+ 944.900 PB mode 6, intensity 100
+ 961.017 >> P c
+ 961.100 PB 0x23 tx 80558 moved 0, 0x24 tx 18507 failed 26 rx 17184 | radio tx 99161/0 rx 17245 crc 16 other 6 drop 7 late 0 lost 0
+ 961.100 PB irqs radio 199006 alarm 198947, aborts 99 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+ 961.269 >> P k
+ 961.337 PB sched: tx 99166 win 99817 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 99 | status 0x13 0x33
+ 961.520 >> P s
+ 961.589 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 15032, shared master
+ 961.771 >> Z light counts
+ 961.794 Z  961230 ms: 0x23 tx 7712 moved 11, 0x24 tx 6605 failed 0, 0x24 rx 7599
+ 962.022 >> Z light status
+ 962.046 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 15036, shared slave
+1004.858 PB mode 7, intensity 100
+1021.017 >> P c
+1021.105 PB 0x23 tx 81040 moved 0, 0x24 tx 18987 failed 27 rx 17601 | radio tx 100126/0 rx 17664 crc 16 other 6 drop 7 late 0 lost 0
+1021.105 PB irqs radio 200933 alarm 200874, aborts 102 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1021.267 >> P k
+1021.340 PB sched: tx 100131 win 100780 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 102 | status 0x13 0x33
+1021.518 >> P s
+1021.590 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 15513, shared master
+1021.768 >> Z light counts
+1021.794 Z  1021226 ms: 0x23 tx 8194 moved 11, 0x24 tx 7023 failed 0, 0x24 rx 8080
+1022.019 >> Z light status
+1022.044 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 15517, shared slave
+1064.800 PB mode 63, intensity 100
+1081.001 >> P c
+1081.086 PB 0x23 tx 81521 moved 0, 0x24 tx 19468 failed 28 rx 18019 | radio tx 101091/0 rx 18084 crc 16 other 7 drop 7 late 0 lost 0
+1081.086 PB irqs radio 202861 alarm 202801, aborts 105 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1081.252 >> P k
+1081.320 PB sched: tx 101096 win 101743 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 105 | status 0x13 0x33
+1081.503 >> P s
+1081.573 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 15995, shared master
+1081.754 >> Z light counts
+1081.793 Z  1081210 ms: 0x23 tx 8675 moved 11, 0x24 tx 7443 failed 0, 0x24 rx 8562
+1082.005 >> Z light status
+1082.047 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 15999, shared slave
+1124.878 PB mode 1, intensity 100
+1141.024 >> P c
+1141.115 PB 0x23 tx 82003 moved 0, 0x24 tx 19948 failed 29 rx 18437 | radio tx 102056/0 rx 18504 crc 16 other 7 drop 7 late 0 lost 0
+1141.115 PB irqs radio 204788 alarm 204728, aborts 108 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1141.275 >> P k
+1141.349 PB sched: tx 102061 win 102706 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 108 | status 0x13 0x33
+1141.526 >> P s
+1141.601 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 16476, shared master
+1141.777 >> Z light counts
+1141.806 Z  1141231 ms: 0x23 tx 9156 moved 11, 0x24 tx 7862 failed 0, 0x24 rx 9043
+1142.028 >> Z light status
+1142.059 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 16480, shared slave
+1184.816 PB mode 6, intensity 100
+1201.010 >> P c
+1201.098 PB 0x23 tx 82484 moved 0, 0x24 tx 20428 failed 30 rx 18854 | radio tx 103020/0 rx 18923 crc 16 other 7 drop 7 late 0 lost 0
+1201.098 PB irqs radio 206713 alarm 206653, aborts 111 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1201.261 >> P k
+1201.332 PB sched: tx 103025 win 103668 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 111 | status 0x13 0x33
+1201.512 >> P s
+1201.582 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 16957, shared master
+1201.762 >> Z light counts
+1201.775 Z  1201216 ms: 0x23 tx 9638 moved 11, 0x24 tx 8279 failed 0, 0x24 rx 9525
+1202.013 >> Z light status
+1202.029 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 16962, shared slave
+1244.891 PB mode 7, intensity 100
+1261.050 >> P c
+1261.134 PB 0x23 tx 82966 moved 0, 0x24 tx 20909 failed 31 rx 19272 | radio tx 103986/0 rx 19343 crc 16 other 7 drop 7 late 0 lost 0
+1261.134 PB irqs radio 208642 alarm 208582, aborts 114 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1261.301 >> P k
+1261.373 PB sched: tx 103991 win 104632 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 114 | status 0x13 0x33
+1261.552 >> P s
+1261.612 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 17439, shared master
+1261.802 >> Z light counts
+1261.863 Z  1261253 ms: 0x23 tx 10119 moved 11, 0x24 tx 8698 failed 0, 0x24 rx 10006
+1262.053 >> Z light status
+1262.121 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 17443, shared slave
+1304.842 PB mode 63, intensity 100
+1321.038 >> P c
+1321.116 PB 0x23 tx 83447 moved 0, 0x24 tx 21390 failed 32 rx 19690 | radio tx 104951/0 rx 19763 crc 17 other 7 drop 7 late 0 lost 0
+1321.116 PB irqs radio 210570 alarm 210509, aborts 117 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1321.289 >> P k
+1321.352 PB sched: tx 104956 win 105595 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 117 | status 0x13 0x33
+1321.540 >> P s
+1321.605 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 17921, shared master
+1321.791 >> Z light counts
+1321.825 Z  1321241 ms: 0x23 tx 10601 moved 11, 0x24 tx 9117 failed 0, 0x24 rx 10488
+1322.043 >> Z light status
+1322.078 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 17925, shared slave
+1364.907 PB mode 1, intensity 100
+1381.045 >> P c
+1381.129 PB 0x23 tx 83929 moved 0, 0x24 tx 21870 failed 33 rx 20108 | radio tx 105916/0 rx 20183 crc 18 other 7 drop 7 late 0 lost 0
+1381.129 PB irqs radio 212498 alarm 212436, aborts 120 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1381.296 >> P k
+1381.368 PB sched: tx 105921 win 106558 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 120 | status 0x13 0x33
+1381.547 >> P s
+1381.622 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 18402, shared master
+1381.799 >> Z light counts
+1381.812 Z  1381246 ms: 0x23 tx 11082 moved 11, 0x24 tx 9536 failed 0, 0x24 rx 10969
+1382.050 >> Z light status
+1382.063 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 18406, shared slave
+1424.849 PB mode 6, intensity 100
+1441.045 >> P c
+1441.130 PB 0x23 tx 84410 moved 0, 0x24 tx 22350 failed 34 rx 20525 | radio tx 106880/0 rx 20602 crc 18 other 7 drop 7 late 0 lost 0
+1441.130 PB irqs radio 214423 alarm 214361, aborts 123 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1441.296 >> P k
+1441.369 PB sched: tx 106885 win 107520 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 123 | status 0x13 0x33
+1441.547 >> P s
+1441.622 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 18883, shared master
+1441.798 >> Z light counts
+1441.841 Z  1441245 ms: 0x23 tx 11564 moved 11, 0x24 tx 9955 failed 0, 0x24 rx 11451
+1442.049 >> Z light status
+1442.092 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 18888, shared slave
+1501.021 >> P c
+1501.108 PB 0x23 tx 84891 moved 0, 0x24 tx 22831 failed 35 rx 20946 | radio tx 107844/0 rx 21024 crc 18 other 7 drop 7 late 0 lost 0
+1501.108 PB irqs radio 216349 alarm 216287, aborts 125 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1501.273 >> P k
+1501.344 PB sched: tx 107849 win 108483 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 125 | status 0x13 0x33
+1501.524 >> P s
+1501.599 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 19365, shared master
+1501.775 >> Z light counts
+1501.788 Z  1501219 ms: 0x23 tx 12044 moved 12, 0x24 tx 10375 failed 0, 0x24 rx 11932
+1502.025 >> Z light status
+1502.043 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 19369, shared slave
+1506.984 PB mode 7, intensity 100
+1544.870 PB mode 63, intensity 100
+1544.996 PB mode 63, intensity 100
+1561.029 >> P c
+1561.108 PB 0x23 tx 85373 moved 0, 0x24 tx 23311 failed 36 rx 21360 | radio tx 108811/0 rx 21442 crc 18 other 7 drop 7 late 0 lost 0
+1561.108 PB irqs radio 218278 alarm 218216, aborts 130 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1561.280 >> P k
+1561.358 PB sched: tx 108816 win 109446 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 130 | status 0x13 0x33
+1561.531 >> P s
+1561.610 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 19846, shared master
+1561.791 >> Z light counts
+1561.846 Z  1561234 ms: 0x23 tx 12526 moved 12, 0x24 tx 10790 failed 0, 0x24 rx 12413
+1562.043 >> Z light status
+1562.099 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 19850, shared slave
+1604.813 PB mode 1, intensity 100
+1621.036 >> P c
+1621.113 PB 0x23 tx 85854 moved 0, 0x24 tx 23792 failed 37 rx 21778 | radio tx 109776/0 rx 21862 crc 18 other 8 drop 7 late 0 lost 0
+1621.113 PB irqs radio 220206 alarm 220143, aborts 133 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1621.287 >> P k
+1621.354 PB sched: tx 109781 win 110409 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 133 | status 0x13 0x33
+1621.538 >> P s
+1621.609 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 20328, shared master
+1621.789 >> Z light counts
+1621.799 Z  1621230 ms: 0x23 tx 13007 moved 12, 0x24 tx 11209 failed 0, 0x24 rx 12895
+1622.039 >> Z light status
+1622.053 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 20332, shared slave
+1664.888 PB mode 6, intensity 100
+1681.015 >> P c
+1681.097 PB 0x23 tx 86335 moved 0, 0x24 tx 24272 failed 38 rx 22195 | radio tx 110740/0 rx 22281 crc 19 other 8 drop 7 late 0 lost 0
+1681.097 PB irqs radio 222132 alarm 222068, aborts 136 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1681.266 >> P k
+1681.334 PB sched: tx 110745 win 111371 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 136 | status 0x13 0x33
+1681.517 >> P s
+1681.588 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 20809, shared master
+1681.768 >> Z light counts
+1681.796 Z  1681207 ms: 0x23 tx 13488 moved 12, 0x24 tx 11627 failed 0, 0x24 rx 13376
+1682.019 >> Z light status
+1682.049 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 20813, shared slave
+1724.829 PB mode 7, intensity 100
+1741.029 >> P c
+1741.112 PB 0x23 tx 86817 moved 0, 0x24 tx 24752 failed 39 rx 22612 | radio tx 111705/0 rx 22700 crc 19 other 8 drop 7 late 0 lost 0
+1741.113 PB irqs radio 224059 alarm 223995, aborts 139 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1741.281 >> P k
+1741.350 PB sched: tx 111710 win 112334 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 139 | status 0x13 0x33
+1741.531 >> P s
+1741.602 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 21290, shared master
+1741.783 >> Z light counts
+1741.822 Z  1741221 ms: 0x23 tx 13970 moved 12, 0x24 tx 12046 failed 0, 0x24 rx 13858
+1742.034 >> Z light status
+1742.077 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 21295, shared slave
+1784.912 PB mode 63, intensity 100
+1801.028 >> P c
+1801.118 PB 0x23 tx 87298 moved 0, 0x24 tx 25233 failed 40 rx 23030 | radio tx 112670/0 rx 23120 crc 19 other 8 drop 7 late 0 lost 0
+1801.118 PB irqs radio 225986 alarm 225922, aborts 142 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1801.279 >> P k
+1801.353 PB sched: tx 112675 win 113297 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 142 | status 0x13 0x33
+1801.530 >> P s
+1801.593 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 21772, shared master
+1801.781 >> Z light counts
+1801.814 Z  1801216 ms: 0x23 tx 14451 moved 12, 0x24 tx 12465 failed 0, 0x24 rx 14339
+1802.031 >> Z light status
+1802.066 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 21776, shared slave
+1844.847 PB mode 1, intensity 100
+1861.044 >> P c
+1861.119 PB 0x23 tx 87780 moved 0, 0x24 tx 25713 failed 41 rx 23448 | radio tx 113635/0 rx 23540 crc 19 other 8 drop 7 late 0 lost 0
+1861.119 PB irqs radio 227913 alarm 227849, aborts 145 spurious 0 busy 1 toolate 4 empty 0, longest poll 557 us, stack never used 1076 B
+1861.295 >> P k
+1861.358 PB sched: tx 113640 win 114260 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 145 | status 0x13 0x33
+1861.546 >> P s
+1861.612 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 22253, shared master
+1861.797 >> Z light counts
+1861.867 Z  1861232 ms: 0x23 tx 14933 moved 12, 0x24 tx 12882 failed 0, 0x24 rx 14820
+1862.049 >> Z light status
+1862.120 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 22258, shared slave
+1904.794 PB mode 6, intensity 100
+1921.023 >> P c
+1921.105 PB 0x23 tx 88261 moved 0, 0x24 tx 26194 failed 42 rx 23866 | radio tx 114600/0 rx 23960 crc 19 other 8 drop 7 late 0 lost 0
+1921.105 PB irqs radio 229840 alarm 229776, aborts 148 spurious 0 busy 1 toolate 4 empty 0, longest poll 544 us, stack never used 1076 B
+1921.274 >> P k
+1921.341 PB sched: tx 114605 win 115223 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 148 | status 0x13 0x33
+1921.524 >> P s
+1921.593 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 22735, shared master
+1921.776 >> Z light counts
+1921.798 Z  1921208 ms: 0x23 tx 15414 moved 12, 0x24 tx 13301 failed 0, 0x24 rx 15302
+1922.027 >> Z light status
+1922.051 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 22739, shared slave
+1964.874 PB mode 7, intensity 100
+1981.005 >> P c
+1981.087 PB 0x23 tx 88742 moved 0, 0x24 tx 26674 failed 43 rx 24281 | radio tx 115564/0 rx 24377 crc 20 other 9 drop 7 late 0 lost 0
+1981.087 PB irqs radio 231767 alarm 231701, aborts 151 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+1981.256 >> P k
+1981.323 PB sched: tx 115569 win 116185 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 151 | status 0x13 0x33
+1981.507 >> P s
+1981.576 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 23216, shared master
+1981.758 >> Z light counts
+1981.783 Z  1981188 ms: 0x23 tx 15895 moved 12, 0x24 tx 13719 failed 0, 0x24 rx 15783
+1982.009 >> Z light status
+1982.035 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 23220, shared slave
+2024.822 PB mode 63, intensity 100
+2041.015 >> P c
+2041.101 PB 0x23 tx 89224 moved 0, 0x24 tx 27154 failed 44 rx 24698 | radio tx 116529/0 rx 24796 crc 20 other 9 drop 7 late 0 lost 0
+2041.101 PB irqs radio 233694 alarm 233628, aborts 154 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2041.266 >> P k
+2041.338 PB sched: tx 116534 win 117148 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 154 | status 0x13 0x33
+2041.517 >> P s
+2041.590 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 23697, shared master
+2041.768 >> Z light counts
+2041.812 Z  2041195 ms: 0x23 tx 16377 moved 12, 0x24 tx 14138 failed 0, 0x24 rx 16265
+2042.018 >> Z light status
+2042.065 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 23702, shared slave
+2084.888 PB mode 1, intensity 100
+2101.012 >> P c
+2101.097 PB 0x23 tx 89705 moved 0, 0x24 tx 27635 failed 45 rx 25116 | radio tx 117494/0 rx 25216 crc 20 other 9 drop 7 late 0 lost 0
+2101.097 PB irqs radio 235621 alarm 235555, aborts 157 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2101.263 >> P k
+2101.331 PB sched: tx 117499 win 118111 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 157 | status 0x13 0x33
+2101.515 >> P s
+2101.582 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 24179, shared master
+2101.766 >> Z light counts
+2101.834 Z  2101190 ms: 0x23 tx 16858 moved 12, 0x24 tx 14557 failed 0, 0x24 rx 16746
+2102.017 >> Z light status
+2102.085 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 24183, shared slave
+2144.842 PB mode 6, intensity 100
+2161.010 >> P c
+2161.098 PB 0x23 tx 90187 moved 0, 0x24 tx 28115 failed 46 rx 25534 | radio tx 118459/0 rx 25636 crc 20 other 10 drop 7 late 0 lost 0
+2161.098 PB irqs radio 237549 alarm 237482, aborts 160 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2161.260 >> P k
+2161.334 PB sched: tx 118464 win 119074 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 160 | status 0x13 0x33
+2161.511 >> P s
+2161.585 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 24660, shared master
+2161.763 >> Z light counts
+2161.791 Z  2161184 ms: 0x23 tx 17340 moved 12, 0x24 tx 14976 failed 0, 0x24 rx 17227
+2162.013 >> Z light status
+2162.044 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 24664, shared slave
+2204.913 PB mode 7, intensity 100
+2221.011 >> P c
+2221.091 PB 0x23 tx 90668 moved 0, 0x24 tx 28596 failed 47 rx 25952 | radio tx 119424/0 rx 26056 crc 20 other 11 drop 7 late 0 lost 0
+2221.091 PB irqs radio 239477 alarm 239409, aborts 163 spurious 0 busy 1 toolate 4 empty 0, longest poll 715 us, stack never used 1076 B
+2221.263 >> P k
+2221.327 PB sched: tx 119429 win 120037 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 163 | status 0x13 0x33
+2221.514 >> P s
+2221.580 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 25142, shared master
+2221.766 >> Z light counts
+2221.831 Z  2221184 ms: 0x23 tx 17821 moved 12, 0x24 tx 15394 failed 0, 0x24 rx 17709
+2222.016 >> Z light status
+2222.086 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 25146, shared slave
+2264.856 PB mode 63, intensity 100
+2281.013 >> P c
+2281.101 PB 0x23 tx 91150 moved 0, 0x24 tx 29076 failed 48 rx 26369 | radio tx 120389/0 rx 26475 crc 20 other 11 drop 7 late 0 lost 0
+2281.101 PB irqs radio 241404 alarm 241336, aborts 166 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2281.264 >> P k
+2281.340 PB sched: tx 120394 win 121000 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 166 | status 0x13 0x33
+2281.515 >> P s
+2281.577 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 25623, shared master
+2281.765 >> Z light counts
+2281.816 Z  2281181 ms: 0x23 tx 18302 moved 12, 0x24 tx 15812 failed 0, 0x24 rx 18190
+2282.016 >> Z light status
+2282.067 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 25627, shared slave
+2324.809 PB mode 1, intensity 100
+2341.015 >> P c
+2341.093 PB 0x23 tx 91631 moved 0, 0x24 tx 29557 failed 49 rx 26787 | radio tx 121354/0 rx 26895 crc 20 other 12 drop 7 late 0 lost 0
+2341.093 PB irqs radio 243332 alarm 243263, aborts 169 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2341.266 >> P k
+2341.330 PB sched: tx 121359 win 121963 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 169 | status 0x13 0x33
+2341.518 >> P s
+2341.585 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 26105, shared master
+2341.769 >> Z light counts
+2341.789 Z  2341182 ms: 0x23 tx 18784 moved 12, 0x24 tx 16231 failed 0, 0x24 rx 18672
+2342.020 >> Z light status
+2342.040 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 26109, shared slave
+2384.876 PB mode 6, intensity 100
+2401.049 >> P c
+2401.136 PB 0x23 tx 92113 moved 0, 0x24 tx 30037 failed 50 rx 27204 | radio tx 122319/0 rx 27314 crc 20 other 12 drop 7 late 0 lost 0
+2401.136 PB irqs radio 245259 alarm 245190, aborts 172 spurious 0 busy 1 toolate 4 empty 0, longest poll 669 us, stack never used 1076 B
+2401.300 >> P k
+2401.373 PB sched: tx 122324 win 122926 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 172 | status 0x13 0x33
+2401.551 >> P s
+2401.611 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 26586, shared master
+2401.802 >> Z light counts
+2401.849 Z  2401212 ms: 0x23 tx 19266 moved 12, 0x24 tx 16649 failed 0, 0x24 rx 19153
+2402.052 >> Z light status
+2402.101 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 26590, shared slave
+2444.827 PB mode 7, intensity 100
+2461.002 >> P c
+2461.084 PB 0x23 tx 92594 moved 0, 0x24 tx 30517 failed 51 rx 27621 | radio tx 123283/0 rx 27733 crc 20 other 13 drop 7 late 0 lost 0
+2461.084 PB irqs radio 247185 alarm 247115, aborts 175 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2461.253 >> P k
+2461.320 PB sched: tx 123288 win 123888 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 175 | status 0x13 0x33
+2461.504 >> P s
+2461.573 PB #23199 tt 0x05: main, index 1, mode 7, 1 secondaries, count 27067, shared master
+2461.755 >> Z light counts
+2461.793 Z  2461163 ms: 0x23 tx 19747 moved 12, 0x24 tx 17068 failed 0, 0x24 rx 19634
+2462.006 >> Z light status
+2462.047 Z  #23001 tt 0x05: secondary, index 2, mode 7, 0 secondaries, network count 27071, shared slave
+2504.892 PB mode 63, intensity 100
+2521.045 >> P c
+2521.136 PB 0x23 tx 93076 moved 0, 0x24 tx 30998 failed 52 rx 28040 | radio tx 124249/0 rx 28154 crc 20 other 13 drop 7 late 0 lost 0
+2521.136 PB irqs radio 249114 alarm 249044, aborts 178 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2521.296 >> P k
+2521.359 PB sched: tx 124254 win 124852 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 178 | status 0x13 0x33
+2521.546 >> P s
+2521.614 PB #23199 tt 0x05: main, index 1, mode 63, 1 secondaries, count 27549, shared master
+2521.797 >> Z light counts
+2521.869 Z  2521203 ms: 0x23 tx 20228 moved 12, 0x24 tx 17486 failed 0, 0x24 rx 20116
+2522.048 >> Z light status
+2522.059 Z  #23001 tt 0x05: secondary, index 2, mode 63, 0 secondaries, network count 27553, shared slave
+2564.849 PB mode 1, intensity 100
+2581.043 >> P c
+2581.133 PB 0x23 tx 93557 moved 0, 0x24 tx 31478 failed 53 rx 28457 | radio tx 125213/0 rx 28573 crc 20 other 14 drop 7 late 0 lost 0
+2581.133 PB irqs radio 251040 alarm 250969, aborts 181 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2581.293 >> P k
+2581.369 PB sched: tx 125218 win 125814 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 181 | status 0x13 0x33
+2581.545 >> P s
+2581.620 PB #23199 tt 0x05: main, index 1, mode 1, 1 secondaries, count 28031, shared master
+2581.795 >> Z light counts
+2581.858 Z  2581199 ms: 0x23 tx 20710 moved 12, 0x24 tx 17905 failed 0, 0x24 rx 20598
+2582.046 >> Z light status
+2582.111 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 28035, shared slave
+2624.926 PB mode 6, intensity 100
+2641.024 >> P c
+2641.104 PB 0x23 tx 94038 moved 0, 0x24 tx 31959 failed 54 rx 28875 | radio tx 126178/0 rx 28993 crc 20 other 14 drop 7 late 0 lost 0
+2641.104 PB irqs radio 252967 alarm 252896, aborts 184 spurious 0 busy 1 toolate 4 empty 0, longest poll 538 us, stack never used 1076 B
+2641.275 >> P k
+2641.341 PB sched: tx 126183 win 126777 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 184 | status 0x13 0x33
+2641.526 >> P s
+2641.597 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 28512, shared master
+2641.778 >> Z light counts
+2641.788 Z  2641178 ms: 0x23 tx 21191 moved 12, 0x24 tx 18323 failed 0, 0x24 rx 21079
+2642.029 >> Z light status
+2642.041 Z  #23001 tt 0x05: secondary, index 2, mode 6, 0 secondaries, network count 28516, shared slave
+2701.042 >> P c
+2701.117 PB 0x23 tx 94520 moved 0, 0x24 tx 32439 failed 55 rx 29294 | radio tx 127142/0 rx 29413 crc 20 other 14 drop 7 late 0 lost 0
+2701.118 PB irqs radio 254893 alarm 254822, aborts 186 spurious 0 busy 1 toolate 4 empty 0, longest poll 539 us, stack never used 1076 B
+2701.293 >> P k
+2701.369 PB sched: tx 127147 win 127740 missed 8 ebusy 1 rej 4 enotsup 0 preempt 0 held 0 stale 186 | status 0x13 0x33
+2701.544 >> P s
+2701.605 PB #23199 tt 0x05: main, index 1, mode 6, 1 secondaries, count 28993, shared master
+2701.795 >> Z light counts
+2701.811 Z  2701193 ms: 0x23 tx 21672 moved 13, 0x24 tx 18743 failed 0, 0x24 rx 21560
+2702.046 >> Z light status
+2702.067 Z  #23001 tt 0x05: secondary, index 2, mode 1, 0 secondaries, network count 28997, shared slave
+2718.273 PB mode 7, intensity 100
+2719.871 PB shared channel closed

@@ -1,0 +1,109 @@
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+   0.00 main #4321 period 4083, light #23001 period 4084
+   4.04 SEND connect index 2 under main 4321
+   4.17 connect -> TX_COMPLETED
+  10.02 10 s: shared replies 19, 0x23 heard 72, longest 0x23 silence 375 ms
+  20.07 10 s: shared replies 68, 0x23 heard 72, longest 0x23 silence 373 ms
+  30.03 10 s: shared replies 69, 0x23 heard 71, longest 0x23 silence 374 ms
+  40.06 10 s: shared replies 70, 0x23 heard 75, longest 0x23 silence 374 ms
+  50.03 10 s: shared replies 64, 0x23 heard 73, longest 0x23 silence 383 ms
+  60.01 10 s: shared replies 61, 0x23 heard 67, longest 0x23 silence 378 ms
+  70.02 10 s: shared replies 72, 0x23 heard 71, longest 0x23 silence 375 ms
+  80.07 10 s: shared replies 73, 0x23 heard 75, longest 0x23 silence 374 ms
+  90.04 10 s: shared replies 66, 0x23 heard 74, longest 0x23 silence 374 ms
+ 100.01 10 s: shared replies 66, 0x23 heard 71, longest 0x23 silence 373 ms
+ 110.01 10 s: shared replies 69, 0x23 heard 71, longest 0x23 silence 374 ms
+ 120.07 10 s: shared replies 72, 0x23 heard 71, longest 0x23 silence 376 ms
+ 130.05 10 s: shared replies 74, 0x23 heard 73, longest 0x23 silence 375 ms
+ 140.02 10 s: shared replies 70, 0x23 heard 70, longest 0x23 silence 374 ms
+ 150.00 10 s: shared replies 73, 0x23 heard 67, longest 0x23 silence 376 ms
+ 160.04 10 s: shared replies 78, 0x23 heard 69, longest 0x23 silence 2325 ms
+ 170.01 10 s: shared replies 73, 0x23 heard 70, longest 0x23 silence 503 ms
+ 180.02 10 s: shared replies 69, 0x23 heard 70, longest 0x23 silence 375 ms
+ 190.08 10 s: shared replies 80, 0x23 heard 75, longest 0x23 silence 375 ms
+ 200.05 10 s: shared replies 56, 0x23 heard 78, longest 0x23 silence 257 ms
+ 210.03 10 s: shared replies 66, 0x23 heard 75, longest 0x23 silence 368 ms
+ 220.02 10 s: shared replies 78, 0x23 heard 76, longest 0x23 silence 254 ms
+ 230.09 10 s: shared replies 74, 0x23 heard 76, longest 0x23 silence 256 ms
+ 240.05 10 s: shared replies 72, 0x23 heard 76, longest 0x23 silence 249 ms
+ 250.04 10 s: shared replies 72, 0x23 heard 60, longest 0x23 silence 2327 ms
+ 260.02 10 s: shared replies 68, 0x23 heard 74, longest 0x23 silence 264 ms
+ 270.05 10 s: shared replies 71, 0x23 heard 77, longest 0x23 silence 257 ms
+ 280.02 10 s: shared replies 71, 0x23 heard 74, longest 0x23 silence 250 ms
+ 290.03 10 s: shared replies 74, 0x23 heard 74, longest 0x23 silence 374 ms
+ 300.00 10 s: shared replies 71, 0x23 heard 72, longest 0x23 silence 376 ms
+ 310.06 10 s: shared replies 73, 0x23 heard 77, longest 0x23 silence 382 ms
+ 320.03 10 s: shared replies 73, 0x23 heard 76, longest 0x23 silence 255 ms
+ 330.02 10 s: shared replies 75, 0x23 heard 75, longest 0x23 silence 250 ms
+ 340.09 10 s: shared replies 70, 0x23 heard 74, longest 0x23 silence 374 ms
+ 350.06 10 s: shared replies 53, 0x23 heard 76, longest 0x23 silence 250 ms
+ 360.05 10 s: shared replies 71, 0x23 heard 58, longest 0x23 silence 2327 ms
+ 370.02 10 s: shared replies 74, 0x23 heard 76, longest 0x23 silence 373 ms
+ 380.06 10 s: shared replies 74, 0x23 heard 76, longest 0x23 silence 252 ms
+ 390.03 10 s: shared replies 67, 0x23 heard 72, longest 0x23 silence 369 ms
+ 400.00 10 s: shared replies 66, 0x23 heard 73, longest 0x23 silence 374 ms
+ 410.01 10 s: shared replies 63, 0x23 heard 74, longest 0x23 silence 375 ms
+ 420.07 10 s: shared replies 53, 0x23 heard 75, longest 0x23 silence 250 ms
+ 430.04 10 s: shared replies 71, 0x23 heard 75, longest 0x23 silence 249 ms
+ 440.01 10 s: shared replies 56, 0x23 heard 71, longest 0x23 silence 374 ms
+ 450.00 10 s: shared replies 54, 0x23 heard 71, longest 0x23 silence 375 ms
+ 460.07 10 s: shared replies 72, 0x23 heard 76, longest 0x23 silence 250 ms
+ 470.04 10 s: shared replies 71, 0x23 heard 61, longest 0x23 silence 374 ms
+ 480.03 10 s: shared replies 72, 0x23 heard 69, longest 0x23 silence 2327 ms
+ 490.02 10 s: shared replies 72, 0x23 heard 72, longest 0x23 silence 380 ms
+ 500.04 10 s: shared replies 75, 0x23 heard 78, longest 0x23 silence 255 ms
+ 510.01 10 s: shared replies 76, 0x23 heard 77, longest 0x23 silence 249 ms
+ 520.02 10 s: shared replies 72, 0x23 heard 72, longest 0x23 silence 375 ms
+ 530.08 10 s: shared replies 74, 0x23 heard 75, longest 0x23 silence 250 ms
+ 540.05 10 s: shared replies 73, 0x23 heard 71, longest 0x23 silence 375 ms
+ 550.02 10 s: shared replies 73, 0x23 heard 74, longest 0x23 silence 250 ms
+ 560.01 10 s: shared replies 72, 0x23 heard 61, longest 0x23 silence 374 ms
+ 570.04 10 s: shared replies 65, 0x23 heard 71, longest 0x23 silence 2316 ms
+ 580.01 10 s: shared replies 68, 0x23 heard 76, longest 0x23 silence 267 ms
+ 590.03 10 s: shared replies 66, 0x23 heard 74, longest 0x23 silence 250 ms
+ 600.00 10 s: shared replies 78, 0x23 heard 77, longest 0x23 silence 249 ms
+ 610.05 10 s: shared replies 73, 0x23 heard 76, longest 0x23 silence 250 ms
+ 620.02 10 s: shared replies 75, 0x23 heard 78, longest 0x23 silence 249 ms
+ 630.02 10 s: shared replies 76, 0x23 heard 72, longest 0x23 silence 250 ms
+ 640.09 10 s: shared replies 78, 0x23 heard 79, longest 0x23 silence 249 ms
+ 650.06 10 s: shared replies 75, 0x23 heard 60, longest 0x23 silence 250 ms
+ 660.04 10 s: shared replies 74, 0x23 heard 75, longest 0x23 silence 2327 ms
+ 670.00 10 s: shared replies 62, 0x23 heard 76, longest 0x23 silence 250 ms
+ 680.05 10 s: shared replies 72, 0x23 heard 77, longest 0x23 silence 255 ms
+ 690.02 10 s: shared replies 74, 0x23 heard 71, longest 0x23 silence 373 ms
+ 700.02 10 s: shared replies 64, 0x23 heard 69, longest 0x23 silence 374 ms
+ 710.09 10 s: shared replies 43, 0x23 heard 64, longest 0x23 silence 499 ms
+ 720.06 10 s: shared replies 50, 0x23 heard 61, longest 0x23 silence 374 ms
+ 730.04 10 s: shared replies 30, 0x23 heard 43, longest 0x23 silence 2452 ms
+ 740.00 10 s: shared replies 44, 0x23 heard 66, longest 0x23 silence 499 ms
+ 750.05 10 s: shared replies 49, 0x23 heard 58, longest 0x23 silence 375 ms
+ 760.02 10 s: shared replies 45, 0x23 heard 69, longest 0x23 silence 373 ms
+ 770.03 10 s: shared replies 66, 0x23 heard 75, longest 0x23 silence 249 ms
+ 780.09 10 s: shared replies 61, 0x23 heard 75, longest 0x23 silence 373 ms
+ 790.06 10 s: shared replies 48, 0x23 heard 75, longest 0x23 silence 251 ms
+ 800.03 10 s: shared replies 76, 0x23 heard 76, longest 0x23 silence 251 ms
+ 810.00 10 s: shared replies 76, 0x23 heard 71, longest 0x23 silence 250 ms
+ 820.06 10 s: shared replies 78, 0x23 heard 64, longest 0x23 silence 2326 ms
+ 830.03 10 s: shared replies 73, 0x23 heard 76, longest 0x23 silence 250 ms
+ 840.04 10 s: shared replies 66, 0x23 heard 77, longest 0x23 silence 250 ms
+ 850.01 10 s: shared replies 74, 0x23 heard 77, longest 0x23 silence 250 ms
+ 860.06 10 s: shared replies 76, 0x23 heard 75, longest 0x23 silence 374 ms
+ 870.03 10 s: shared replies 75, 0x23 heard 77, longest 0x23 silence 250 ms
+ 880.00 10 s: shared replies 67, 0x23 heard 76, longest 0x23 silence 250 ms
+ 890.01 10 s: shared replies 75, 0x23 heard 75, longest 0x23 silence 374 ms
+ 900.07 SEND disconnect all
+ 900.07 10 s: shared replies 76, 0x23 heard 77, longest 0x23 silence 250 ms
+END shared replies 6103 0x23 heard 6537 longest 0x23 silence 2452 ms

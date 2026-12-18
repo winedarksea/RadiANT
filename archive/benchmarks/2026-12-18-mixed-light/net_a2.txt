@@ -1,0 +1,154 @@
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+   0.00 23:42:53 main #23001, secondary #23199, settings every 30 s, 22 sends
+   0.13 23:42:54 PAGE1 sec index 0 mode 63 seq 82 (0100480052fffc64)
+   0.28 23:42:54 PAGE1 main index 0 mode 63 seq 82 (0100480052fffcff)
+   4.02 23:42:57 SEND connect main index 1, 1 secondary 2101015258d95906
+   4.15 23:42:58 connect main index 1, 1 secondary -> TX_COMPLETED
+   4.40 23:42:58 PAGE1 main index 1 mode 1 seq 82 (0101480052ff04ff)
+  14.09 23:43:08 SEND connect sec index 2 under main 23001 2102ff5258d95906
+  14.22 23:43:08 connect sec index 2 under main 23001 -> TX_COMPLETED
+  14.71 23:43:08 PAGE1 sec index 2 mode 1 seq 82 (0102480052ff0464)
+  16.86 23:43:10 PAGE1 relay index 2 mode 1 seq 82 (0102480052ff0464)
+  44.00 23:43:37 SEND settings all mode 7 2200f01e52001cff
+  44.03 23:43:37 settings all mode 7 -> TX_COMPLETED
+  44.28 23:43:38 PAGE1 main index 1 mode 7 seq 30 (010148001eff1cff)
+  44.38 23:43:38 PAGE1 sec index 2 mode 7 seq 30 (010248001eff1c64)
+  44.38 23:43:38 CHECK settings all mode 7: applied (main 7, sec 7 via sec) in 0.35 s
+  45.03 23:43:38 PAGE1 relay index 2 mode 7 seq 30 (010248001eff1c64)
+  60.08 23:43:53 60 s: ch0 450 ch1 478 shared 424 (polls idx2 369)
+  74.04 23:44:07 SEND settings index 2 mode 6 2202f01f520018ff
+  74.07 23:44:07 settings index 2 mode 6 -> TX_COMPLETED
+  74.42 23:44:08 PAGE1 sec index 2 mode 6 seq 31 (010248001fff1864)
+  74.42 23:44:08 CHECK settings index 2 mode 6: applied (main 7, sec 6 via sec) in 0.36 s
+  75.31 23:44:09 PAGE1 relay index 2 mode 6 seq 31 (010248001fff1864)
+ 104.07 23:44:37 SEND settings all mode 63 2200f0205200fcff
+ 104.11 23:44:38 settings all mode 63 -> TX_COMPLETED
+ 104.35 23:44:38 PAGE1 main index 1 mode 63 seq 32 (0101480020fffcff)
+ 104.45 23:44:38 PAGE1 sec index 2 mode 63 seq 32 (0102480020fffc64)
+ 104.45 23:44:38 CHECK settings all mode 63: applied (main 63, sec 63 via sec) in 0.34 s
+ 104.97 23:44:38 PAGE1 relay index 2 mode 63 seq 32 (0102480020fffc64)
+ 120.03 23:44:53 60 s: ch0 460 ch1 476 shared 457 (polls idx2 395)
+ 134.01 23:45:07 SEND settings index 2 mode 7 2202f02152001cff
+ 134.14 23:45:08 settings index 2 mode 7 -> TX_COMPLETED
+ 134.48 23:45:08 PAGE1 sec index 2 mode 7 seq 33 (0102480021ff1c64)
+ 134.48 23:45:08 CHECK settings index 2 mode 7: applied (main 63, sec 7 via sec) in 0.34 s
+ 135.39 23:45:09 PAGE1 relay index 2 mode 7 seq 33 (0102480021ff1c64)
+ 164.02 23:45:37 SEND settings all mode 1 2200f022520004ff
+ 164.05 23:45:37 settings all mode 1 -> TX_COMPLETED
+ 164.30 23:45:38 PAGE1 main index 1 mode 1 seq 34 (0101480022ff04ff)
+ 164.39 23:45:38 PAGE1 sec index 2 mode 1 seq 34 (0102480022ff0464)
+ 164.39 23:45:38 CHECK settings all mode 1: applied (main 1, sec 1 via sec) in 0.34 s
+ 164.92 23:45:38 PAGE1 relay index 2 mode 1 seq 34 (0102480022ff0464)
+ 180.00 23:45:53 60 s: ch0 448 ch1 477 shared 445 (polls idx2 383)
+ 194.06 23:46:07 SEND settings index 2 mode 63 2202f0235200fcff
+ 194.09 23:46:08 settings index 2 mode 63 -> TX_COMPLETED
+ 194.43 23:46:08 PAGE1 sec index 2 mode 63 seq 35 (0102480023fffc64)
+ 194.43 23:46:08 CHECK settings index 2 mode 63: applied (main 1, sec 63 via sec) in 0.34 s
+ 195.33 23:46:09 PAGE1 relay index 2 mode 63 seq 35 (0102480023fffc64)
+ 224.03 23:46:37 SEND settings all mode 6 2200f024520018ff
+ 224.17 23:46:38 settings all mode 6 -> TX_COMPLETED
+ 224.39 23:46:38 PAGE1 main index 1 mode 6 seq 36 (0101480024ff18ff)
+ 224.47 23:46:38 PAGE1 sec index 2 mode 6 seq 36 (0102480024ff1864)
+ 224.47 23:46:38 CHECK settings all mode 6: applied (main 6, sec 6 via sec) in 0.30 s
+ 224.87 23:46:38 PAGE1 relay index 2 mode 6 seq 36 (0102480024ff1864)
+ 240.04 23:46:53 60 s: ch0 451 ch1 480 shared 452 (polls idx2 394)
+ 254.00 23:47:07 SEND settings index 2 mode 1 2202f025520004ff
+ 254.04 23:47:07 settings index 2 mode 1 -> TX_COMPLETED
+ 254.38 23:47:08 PAGE1 sec index 2 mode 1 seq 37 (0102480025ff0464)
+ 254.38 23:47:08 CHECK settings index 2 mode 1: applied (main 6, sec 1 via sec) in 0.34 s
+ 255.28 23:47:09 PAGE1 relay index 2 mode 1 seq 37 (0102480025ff0464)
+ 284.05 23:47:37 SEND settings all mode 7 2200f02652001cff
+ 284.11 23:47:38 settings all mode 7 -> TX_COMPLETED
+ 284.34 23:47:38 PAGE1 main index 1 mode 7 seq 38 (0101480026ff1cff)
+ 284.41 23:47:38 PAGE1 sec index 2 mode 7 seq 38 (0102480026ff1c64)
+ 284.41 23:47:38 CHECK settings all mode 7: applied (main 7, sec 7 via sec) in 0.30 s
+ 284.99 23:47:38 PAGE1 relay index 2 mode 7 seq 38 (0102480026ff1c64)
+ 300.03 23:47:53 60 s: ch0 447 ch1 480 shared 447 (polls idx2 386)
+ 314.07 23:48:07 SEND settings index 2 mode 6 2202f027520018ff
+ 314.11 23:48:08 settings index 2 mode 6 -> TX_COMPLETED
+ 314.45 23:48:08 PAGE1 sec index 2 mode 6 seq 39 (0102480027ff1864)
+ 314.45 23:48:08 CHECK settings index 2 mode 6: applied (main 7, sec 6 via sec) in 0.34 s
+ 315.23 23:48:09 PAGE1 relay index 2 mode 6 seq 39 (0102480027ff1864)
+ 344.02 23:48:37 SEND settings all mode 63 2200f0285200fcff
+ 344.15 23:48:38 settings all mode 63 -> TX_COMPLETED
+ 344.39 23:48:38 PAGE1 main index 1 mode 63 seq 40 (0101480028fffcff)
+ 344.48 23:48:38 PAGE1 sec index 2 mode 63 seq 40 (0102480028fffc64)
+ 344.48 23:48:38 CHECK settings all mode 63: applied (main 63, sec 63 via sec) in 0.33 s
+ 344.89 23:48:38 PAGE1 relay index 2 mode 63 seq 40 (0102480028fffc64)
+ 360.06 23:48:53 60 s: ch0 452 ch1 481 shared 446 (polls idx2 385)
+ 374.02 23:49:07 SEND settings index 2 mode 7 2202f02952001cff
+ 374.06 23:49:07 settings index 2 mode 7 -> TX_COMPLETED
+ 374.39 23:49:08 PAGE1 sec index 2 mode 7 seq 41 (0102480029ff1c64)
+ 374.39 23:49:08 CHECK settings index 2 mode 7: applied (main 63, sec 7 via sec) in 0.33 s
+ 375.18 23:49:09 PAGE1 relay index 2 mode 7 seq 41 (0102480029ff1c64)
+ 404.05 23:49:37 SEND settings all mode 1 2200f02a520004ff
+ 404.10 23:49:38 settings all mode 1 -> TX_COMPLETED
+ 404.34 23:49:38 PAGE1 main index 1 mode 1 seq 42 (010148002aff04ff)
+ 404.43 23:49:38 PAGE1 sec index 2 mode 1 seq 42 (010248002aff0464)
+ 404.43 23:49:38 CHECK settings all mode 1: applied (main 1, sec 1 via sec) in 0.33 s
+ 404.84 23:49:38 PAGE1 relay index 2 mode 1 seq 42 (010248002aff0464)
+ 420.01 23:49:53 60 s: ch0 440 ch1 481 shared 446 (polls idx2 387)
+ 434.01 23:50:07 SEND settings index 2 mode 63 2202f02b5200fcff
+ 434.13 23:50:08 settings index 2 mode 63 -> TX_FAILED
+ 434.13 23:50:08 SEND settings index 2 mode 63 2202f02b5200fcff
+ 434.26 23:50:08 settings index 2 mode 63 -> TX_COMPLETED
+ 434.46 23:50:08 PAGE1 sec index 2 mode 63 seq 43 (010248002bfffc64)
+ 434.46 23:50:08 CHECK settings index 2 mode 63: applied (main 1, sec 63 via sec) in 0.21 s
+ 435.25 23:50:09 PAGE1 relay index 2 mode 63 seq 43 (010248002bfffc64)
+ 464.02 23:50:37 SEND settings all mode 6 2200f02c520018ff
+ 464.09 23:50:38 settings all mode 6 -> TX_COMPLETED
+ 464.29 23:50:38 PAGE1 main index 1 mode 6 seq 44 (010148002cff18ff)
+ 464.38 23:50:38 PAGE1 sec index 2 mode 6 seq 44 (010248002cff1864)
+ 464.38 23:50:38 CHECK settings all mode 6: applied (main 6, sec 6 via sec) in 0.29 s
+ 464.92 23:50:38 PAGE1 relay index 2 mode 6 seq 44 (010248002cff1864)
+ 480.00 23:50:53 60 s: ch0 435 ch1 479 shared 447 (polls idx2 390)
+ 494.04 23:51:07 SEND settings index 2 mode 1 2202f02d520004ff
+ 494.08 23:51:07 settings index 2 mode 1 -> TX_COMPLETED
+ 494.41 23:51:08 PAGE1 sec index 2 mode 1 seq 45 (010248002dff0464)
+ 494.41 23:51:08 CHECK settings index 2 mode 1: applied (main 6, sec 1 via sec) in 0.33 s
+ 495.32 23:51:09 PAGE1 relay index 2 mode 1 seq 45 (010248002dff0464)
+ 524.07 23:51:37 SEND settings all mode 7 2200f02e52001cff
+ 524.12 23:51:38 settings all mode 7 -> TX_COMPLETED
+ 524.36 23:51:38 PAGE1 main index 1 mode 7 seq 46 (010148002eff1cff)
+ 524.45 23:51:38 PAGE1 sec index 2 mode 7 seq 46 (010248002eff1c64)
+ 524.45 23:51:38 CHECK settings all mode 7: applied (main 7, sec 7 via sec) in 0.33 s
+ 524.86 23:51:38 PAGE1 relay index 2 mode 7 seq 46 (010248002eff1c64)
+ 540.04 23:51:53 60 s: ch0 444 ch1 479 shared 444 (polls idx2 384)
+ 554.03 23:52:07 SEND settings index 2 mode 6 2202f02f520018ff
+ 554.15 23:52:08 settings index 2 mode 6 -> TX_COMPLETED
+ 554.48 23:52:08 PAGE1 sec index 2 mode 6 seq 47 (010248002fff1864)
+ 554.48 23:52:08 CHECK settings index 2 mode 6: applied (main 7, sec 6 via sec) in 0.33 s
+ 555.90 23:52:09 PAGE1 relay index 2 mode 6 seq 47 (010248002fff1864)
+ 584.02 23:52:37 SEND settings all mode 63 2200f0305200fcff
+ 584.07 23:52:37 settings all mode 63 -> TX_COMPLETED
+ 584.31 23:52:38 PAGE1 main index 1 mode 63 seq 48 (0101480030fffcff)
+ 584.39 23:52:38 PAGE1 sec index 2 mode 63 seq 48 (0102480030fffc64)
+ 584.39 23:52:38 CHECK settings all mode 63: applied (main 63, sec 63 via sec) in 0.33 s
+ 584.81 23:52:38 PAGE1 relay index 2 mode 63 seq 48 (0102480030fffc64)
+ 600.02 23:52:53 SEND disconnect all 2000520000000000
+ 600.02 23:52:53 60 s: ch0 444 ch1 480 shared 442 (polls idx2 382)
+ 600.18 23:52:54 disconnect all -> TX_COMPLETED
+ 600.40 23:52:54 PAGE1 main index 0 mode 63 seq 82 (0100480052fffcff)
+ 600.48 23:52:54 PAGE1 sec index 0 mode 63 seq 82 (0100480052fffc64)
+ 602.90 23:52:56 ch2 go to search
+ 620.04 23:53:13 END settings applied 19 of 19; acked sends {'ok': 22, 'fail': 1}; frames ch0 4583 ch1 4913 shared 4455; polls for index 2 seen 3856; longest shared silence 393 ms; shared silent for the last 19.4 s
+ 620.04 23:53:13 END modes main 63 sec 63 relay 63, indexes {'main': 0, 'sec': 0}

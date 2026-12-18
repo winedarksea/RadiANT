@@ -16,10 +16,15 @@
  *             layout uses SRAM to its top the same way). Interrupts share
  *             it; phy62xx_stack_unused() reports what was never touched.
  *
+ * The RAM loader's window (loader/phy62xx_loader.ld) is 512 bytes inside
+ * the stack's guaranteed 2 KB, used only while the image is quiet (`L`).
+ *
  * The ROM's functions are named in a second, generated linker script from
  * the SDK's misc/bb_rom_sym_m0.gcc, every one as PROVIDE(): it only names
  * what this image uses and does not define itself (CMakeLists.txt).
  */
+
+INCLUDE phy62xx_loader.ld
 
 MEMORY
 {
@@ -56,6 +61,12 @@ SECTIONS
 	PHY62XX_STACK_MIN = 2048;
 	ASSERT(_ebss + PHY62XX_STACK_MIN <= _stack_top,
 	       "phy62xx.ld: less than PHY62XX_STACK_MIN of SRAM is left for the stack")
+	/* The loader's window: above everything the image holds, with 1 KB of
+	 * stack above it for the frames live while it is taken. */
+	ASSERT(_ebss <= phy62xx_loader_window,
+	       "phy62xx.ld: the image reaches the RAM loader's window")
+	ASSERT(phy62xx_loader_window + PHY62XX_LOADER_SIZE + 1024 <= _stack_top,
+	       "phy62xx.ld: less than 1 KB of stack above the RAM loader's window")
 
 	/DISCARD/ : { *(.ARM.*) *(.comment) }
 }
