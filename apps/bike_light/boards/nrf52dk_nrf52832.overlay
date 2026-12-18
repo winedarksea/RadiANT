@@ -1,0 +1,14 @@
+/*
+ * nRF52 DK (nRF52832): the radiant nrf backend owns TIMER4, as in
+ * apps/dongle/boards. Console and shell stay on uart0, the J-Link's
+ * virtual COM port (COM15 on this bench; it needs DTR).
+ */
+/ {
+	chosen {
+		radiant,radio-timer = &timer4;
+	};
+};
+
+&timer4 {
+	status = "okay";
+};
