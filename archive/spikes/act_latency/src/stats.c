@@ -10,7 +10,7 @@
 
 #include "act.h"
 
-#define MAX_SAMPLES 4000u
+#define MAX_SAMPLES ((uint32_t)CONFIG_ACT_MAX_SAMPLES)
 
 static uint32_t samples[MAX_SAMPLES];   /* microseconds */
 static uint32_t n_samples;

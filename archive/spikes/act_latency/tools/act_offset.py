@@ -172,6 +172,11 @@ def segment(a, comp, rem, comp_b, obs, name, rnd, cur):
         "observers": observers,
         "obs_expected": round(secs * 32768 / OBS_PERIOD, 1),
     }
+    if a.mpsl:
+        # The MPSL gate logs its counters every 5 s (D2STAT, D2BOOK, ...):
+        # keep the first full set after the segment.
+        txt = comp.cmd("", wait=5.5)
+        rec["gate_log"] = [l.strip() for l in txt.splitlines() if " D2" in l or "UNPEND" in l]
     with open(os.path.join(a.out, "segments.jsonl"), "a") as f:
         f.write(json.dumps(rec) + "\n")
     la, st, ca = rec["lever_a"], rec["stats_a"], rec["comp_a"]
@@ -196,6 +201,10 @@ def main():
     ap.add_argument("--gap", type=int, nargs=2, default=[150, 450])
     ap.add_argument("--arms", default=",".join(ARMS))
     ap.add_argument("--seed", type=int)
+    ap.add_argument("--mpsl", action="store_true",
+                    help="component A is the MPSL build: keep its gate log per segment")
+    ap.add_argument("--comp-extra", action="append", default=[],
+                    help="more component A setup lines, e.g. \"act phone\" (BLE advertising)")
     a = ap.parse_args()
     random.seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
@@ -203,7 +212,7 @@ def main():
     setup = (
         (comp, ["act stop", "act fwd off", "act r1 off", "act standby 0", "act shift 0 60",
                 f"act period {PERIOD}", f"act devnum {a.dev_a}", "act freq 57", "act offset off",
-                "act link ri", "act master on"]),
+                "act link ri", "act master on"] + a.comp_extra),
         (comp_b, ["act stop", "act fwd off", "act r1 off", "act standby 0",
                   f"act period {PERIOD}", f"act devnum {a.dev_b}", "act freq 57",
                   "act offset off", "act link ri", "act master on"]),

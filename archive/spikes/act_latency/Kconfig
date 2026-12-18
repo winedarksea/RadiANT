@@ -20,6 +20,13 @@ config ACT_PRESS_PIN
 	default 7 if ACT_ROLE_COMPONENT
 	default 17
 
+config ACT_MAX_SAMPLES
+	int "latency samples kept between resets"
+	default 4000
+	help
+	  Two arrays of this many words (samples and their sorted copy). The
+	  64 KB-RAM boards (nRF52832, nRF5340 net core) take 1000.
+
 config ACT_BLE
 	bool "BLE candidates (B1 connection, B3 advertising) beside RadiANT"
 	depends on BT
