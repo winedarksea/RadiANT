@@ -58,7 +58,10 @@ def capture(a):
         f = av.extended_fields(p)
         if f.get("device_number") != a.dev or "rx_ticks" not in f:
             continue
-        t, ts = time.monotonic(), f["rx_ticks"]
+        # The timestamp is the body's last two bytes. ant_verify reads it
+        # after a 3-byte RSSI field (AN16), but the Garmin USB-m sends 4
+        # (type 0x10), so its rx_ticks is one byte early there.
+        t, ts = time.monotonic(), p[-2] | (p[-1] << 8)
         if last is not None:      # the 16-bit counter wraps every 2 s
             exp = (t - last[0]) * 32768
             dt = (ts - last[1]) % 65536
