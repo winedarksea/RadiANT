@@ -90,7 +90,7 @@ and licences, so this route is not designed around them.
 | RadiANT | A clean-room design under Apache-2.0, with no membership, certification or per-unit fee. The product is a RadiANT device that is ANT+ *compatible*. It is not an ANT+ device, and it uses no Garmin stack or ANT+ logo ([ADR 0003](decisions.md#adr-0003)) | Nothing |
 | Bluetooth | No BLE in the firmware, and no Bluetooth name or logo. Use [NFC](#phone-setup-by-nfc-tap) if a phone is needed | Nothing. With BLE, [12,000 USD](radiant-dual-radio.md#11-cost-radiant-only-is-the-cheaper-build) |
 | US radio approval | A pre-certified BLE module, used as described below | The module, and a short check of the finished product |
-| US test of the other electronics (Part 15 Subpart B) | [Self-declared](#testing-and-declaring-it-yourself), with no FCC ID | One emissions test. The party that signs must be [in the US](https://www.law.cornell.edu/cfr/text/47/2.1077) |
+| US test of the other electronics (Part 15 Subpart B) | [Self-declared](#testing-and-declaring-it-yourself), with no FCC ID | One emissions test. The party that signs must be [in the US](https://www.law.cornell.edu/cfr/text/47/2.1077). A product used only on a bicycle or e-bike, such as this light, may be [exempt from this test](radiant-fcc-exemptions.md). The radio module's grant is still needed |
 
 ### The light needs no phone
 
@@ -398,6 +398,8 @@ the usual route.
 is under the limit. That needs a calibrated antenna, a known distance and a test
 site [shown to measure correctly](https://www.law.cornell.edu/cfr/text/47/2.948).
 A maker who signs without the lab needs all of these, and the same test report.
+[Declaring from home measurements](radiant-home-emc-testing.md) goes through
+each gap, how to close it, and what the EU accepts instead.
 
 **In Europe** the maker can declare the radio as well, with no outside approval
 body, if it [applies the harmonised standards in full](https://www.legislation.gov.uk/eudr/2014/53/article/17).

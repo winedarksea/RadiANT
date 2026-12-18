@@ -2852,6 +2852,13 @@ descriptor set, and with `X_AUTH` mandatory they will not verify either.
 
 ### 5.2 Smart fan, device type `0x62`
 
+> **Likely to be replaced (2026-12-18).** A fan kind of the Equipment
+> Component Service is drafted in
+> [radiant-future-components.md](radiant-future-components.md) section 12.
+> It keeps `0x62`, adds a BLE service and authenticated commands, and would
+> replace this section. Nothing implements this profile, so the owner ruled
+> that it may be deleted.
+
 | Parameter | Value |
 |---|---|
 | Device type | `0x62` |

@@ -1,4 +1,4 @@
-# Future bicycle components: Brake, Active Aero, Tire Pressure Actuator (draft)
+# Future components: Brake, Active Aero, Tire Pressure Actuator, Fan (draft)
 
 **Status (2026-12-17, owner rulings folded in): extensible draft. Not built
 yet; device types are provisional.** The actuator plan builds a first
@@ -12,6 +12,13 @@ external review (2026-12-17) is folded in, with four owner rulings of that
 date (section 10.2). A third review of the same day compared the model
 with the CAN bus; its clear gains are folded in, with three more rulings
 (section 10.3).
+
+**2026-12-18: a fourth kind, the fan (kind 8, section 12), was added.** It
+would replace the smart fan profile `0x62` of
+[device-profiles.md](device-profiles.md) section 5.2, which nothing uses.
+It has not been reviewed, and its questions are open (section 12.13).
+Everything else in this document is about the first three kinds unless it
+says otherwise.
 
 Brakes and active aero do not exist today as electronic products that speak
 a radio protocol. A few tire pressure actuators have shipped, each with its
@@ -40,6 +47,7 @@ says nothing, the actuator specification applies as it stands.
 | Brake | A disc brake that reports what the rider asks of it and what it does, and an ABS unit's state | Configuration and query only. No command applies or releases braking force | Suspension (reports travel and decisions) |
 | Active Aero | An aerodynamic element that moves between positions, on a command or by its maker's firmware | Position, stop, lock, mode, configuration | Suspension (semantic positions, automatic mode, decision reasons) |
 | Tire Pressure Actuator | A device that inflates or deflates a tire, or only one of the two, by a pump, a reservoir or a vent | Set pressure, hold, step, mode, configuration | Dropper (a target reached over time; some devices move only one way) |
+| Fan (section 12, added 2026-12-18) | A fan that moves air at the operator: a trainer, treadmill or desk fan | Speed, stop, step, mode, oscillation | Aero (a requested and a current setting, open loop allowed) |
 
 ---
 
@@ -59,7 +67,8 @@ kind**. Provisional values:
 | 5 | Tire pressure actuator |
 | 6 | Strength: rep counters, velocity sensors and resistance machines. Not a bicycle part, so drafted apart, in [radiant-strength.md](radiant-strength.md) |
 | 7 | Gear changer (controlled shifting): derailleurs, hub gears and gearboxes, shifted by any paired lever. Drafted apart, in [radiant-shifting.md](radiant-shifting.md) |
-| 8-239 | Reserved for future kinds (a derailleur clutch, a height-adjustable stem, ...) |
+| 8 | Fan: trainer, treadmill and desk fans (section 12, added 2026-12-18) |
+| 9-239 | Reserved for future kinds (a derailleur clutch, a height-adjustable stem, ...) |
 | 240-252 | Manufacturer |
 | 253-255 | Sentinels (section 2.3) |
 
@@ -87,6 +96,8 @@ claim a type once its fields have settled, and it has no provisional status
 today. Phase 1 adds one: a **provisional** claim reserves the number and
 publishes the v1 schema, so prototypes can use it, and it may be withdrawn
 (section 2.1, rule 4). The three claims become final when the beta ends.
+The fan would keep `0x62`, the type of the profile it replaces (section
+12.1).
 
 The alternative, one shared component type with the kind on page 48, was
 turned down. It needs one claim for all future kinds, but a receiver would
@@ -143,8 +154,8 @@ levels:
 
 A maker can build a useful subset: the **M** items, plus any **O** items it
 wants, each announced on its own. Nobody has to claim a whole group to use
-one field of it. Sections 3.5, 4.7 and 5.9 list the first-version set of
-each kind.
+one field of it. Sections 3.5, 4.7, 5.9 and 12.7 list the first-version
+set of each kind.
 
 ---
 
@@ -1694,6 +1705,9 @@ All of 2026-12-14 unless dated.
 - **Tire `CANCEL` is `HOLD` in every mode** (2026-12-17; section 5.6).
 - **The fault record is mandatory, lists present faults only, and a notice
   does not set the fault bit** (2026-12-17; section 2.14).
+- **The fan joins as a component kind, replacing the `0x62` smart fan
+  profile, which may be deleted** because nothing uses it and it is in beta
+  (2026-12-18; section 12).
 
 No departure from an earlier ruling remains in this draft.
 
@@ -2091,3 +2105,312 @@ Pairing and security:
   removed entirely" (<https://www.rfc-editor.org/rfc/rfc8126.html>).
 - Inference: a default of windowed pairing is what every comparable product
   ships. Open pairing stays a maker's declared choice (owner ruling).
+
+---
+
+## 12. Fan (kind 8)
+
+**Added 2026-12-18. Draft, not yet reviewed; the questions in section 12.13
+are open.** The fan comes after the research section because it was added
+to this document after the first three kinds. Its numbers keep the other
+sections where they were.
+
+### 12.1 Scope, and the profile it replaces
+
+A **fan** moves air at a person using equipment: a fan in front of an
+indoor trainer, treadmill or rower, or a pedestal or desk fan beside the
+operator. One fan head that is controlled on its own is one component. A
+unit with two heads controlled separately exposes two service instances,
+as a box that drives fork and shock does (actuator section 5). A fan may
+be mains-powered or battery-powered.
+
+A fan is not a bicycle part. It is in this document, and not in a document
+of its own as strength and shifting are, because it is small and reuses the
+shared rules of section 2 as they stand.
+
+**This kind would replace the smart fan profile, device type `0x62`**
+([device-profiles.md](device-profiles.md) section 5.2). That profile was
+drafted on 2026-08-11, before the Equipment Component Service existed. It
+puts the fan on the Generic Telemetry envelope `0x60`, with page `0x10`
+commands. It has no BLE service, so it misses the rule that every
+RadiANT-defined profile also has one. It only recommends authenticated
+commands, and a controller shares no code with the other kinds. Nothing
+implements it, and no device or receiver uses it. It is in beta, so the
+owner ruled that it may be deleted (2026-12-18).
+
+| | Profile `0x62` (2026-08-11) | Fan, kind 8 |
+|---|---|---|
+| Speed | Current and target, 0-100 % | The same, as *speed* and *requested speed* (section 12.3) |
+| Control loop | The head unit's; the fan holds no thresholds | The same (section 12.2) |
+| Fan mode | One 4-bit enumeration: off, manual, sleep, oscillate | A mode (manual, automatic, manufacturer). Oscillation is separate, and off is speed 0 (section 12.3) |
+| Radios | RadiANT only, the `0x60` envelope | RadiANT pages, and the Equipment Component Service on BLE |
+| Commands | Page `0x10` *set level* and *set mode*. `X_AUTH` recommended | Page 32 and the Control Point, always authenticated (actuator section 10) |
+| Battery | Page 82 optional for a mains fan | Conditional on a battery (section 12.6) |
+| Device type | `0x62` | `0x62`, kept (section 12.13, question 1) |
+
+When this draft is adopted, a pointer to this section replaces three
+things: device-profiles.md section 5.2 with its `pagemap-0x62` table, and
+the `0x62` row of [profile-registry.md](profile-registry.md).
+[radiant-bridge.md](radiant-bridge.md) section 8.4a names the old profile's
+page `0x10` as the last hop to a RadiANT fan, so it is updated at the same
+time.
+
+**Keeping `0x62`.** Rule 4 of section 2.1 says a withdrawn type is not
+reused, so that an early device is never misread. No device has ever sent
+`0x62`, so nothing can be misread. The number is also in the claim range
+`0x60`-`0x6F`, next to the other component types.
+
+### 12.2 Who decides the speed
+
+Section 2.2 applies unchanged. The fan is an actuator from 0 to 100 % with a
+mode. It does not receive heart rate, power or speed, and it holds no
+thresholds. The old profile reached the same conclusion for the same
+reason.
+
+- **The usual decision maker is the head unit, watch or training app.** It
+  already hears heart rate, power and speed. It sends `SET_SPEED` with the
+  command reason *external automation* (section 2.6). A controller that
+  follows a live signal sends a new target when the target changes, not
+  with every sample.
+- **Direct listening is the secondary path** (section 2.13). A fan whose
+  maker's app binds it to a heart rate strap or a speed sensor runs its
+  own automatic mode (common bit 1). The fan reports each input it hears
+  as a measurement record and gives each automatic change a decision
+  reason. The profile does not define the curve from input to speed.
+- **The RadiANT bridge drives a kind-8 fan as an ordinary controller,**
+  holding a slot with the head unit role. That is the "RadiANT fan" sink
+  of radiant-bridge.md section 8.4a. The Matter fan of that section is a
+  different fan, with no ANT radio, and nothing here changes it.
+
+### 12.3 Speed, steps and oscillation
+
+- **Speed is a percentage of the fan's own maximum**, uint8, 0-100 (section
+  2.3, rule 5). 0 is off. There is no separate off state: the old
+  profile's *off* is speed 0.
+- **Requested and current speed are reported separately**, so a head unit
+  can show a fan spinning up rather than report a lag as an error. A *changing* bit
+  is set while the fan spins up or down.
+- **The current speed has a basis**, as an aero position has (section
+  4.4): *measured* (a tachometer), *estimated* (a model), *assumed* (open
+  loop, for example a triac or PWM drive with no tachometer: the requested
+  speed once the declared spin time has passed) or *unknown*.
+- **A stepped fan rounds up.** Most mains fans have a few fixed speeds. A
+  fan with *N* running speeds maps a percentage to a step as the Matter Fan
+  Control cluster does: step = ceil(*N* × percent / 100). It reports a step
+  back as floor(step × 100 / *N*) %. On a three-speed fan, 1-33 % is step 1
+  and reads back as 33 %. Every target from 0 to 100 is valid on every fan,
+  so a head unit's heart rate loop works on a fan whose steps it has never
+  read. The requested speed on page 1 is the value after rounding.
+- **The lowest running speed rounds up too.** A continuous fan that cannot
+  turn slower than some speed declares it (declaration 16). It takes any
+  target from 1 % up to that speed as that speed.
+- **Why rounding is not a clamp.** Section 7, item 20, refuses an
+  out-of-limit absolute target and never clamps it, so that a head unit
+  never shows a value the component will not reach. Rounding keeps that
+  promise, because the value the fan accepts is the one it reports. It
+  rounds up so that a nonzero request never turns a fan off. Section
+  12.13, question 2, asks whether this exception is acceptable.
+- **Oscillation (O, bit 16)** is on or off, separate from speed and mode,
+  like Matter's Rock setting. Version 1 does not tell left-right from
+  up-down or round rocking.
+- **Not in v1:** Matter's sleep and natural wind patterns, and reverse
+  airflow. A maker may offer a pattern as a manufacturer mode (mode 14,
+  level **X**).
+
+**Modes** use aero's page 1 values, so a receiver needs one table: 0
+manual (the default: changes only on a command or at the fan's own
+controls), 1 automatic (the maker's automation, common bit 1), 3 service, 4
+degraded, 14 manufacturer, 15 unknown. Transport (2) and storage (5) do not
+apply to a fan.
+
+**The fan's own controls rank as the rider remote.** That means its
+buttons, its dial and a remote shipped with it. Under rule 1 of actuator
+section 8 they override automation and a head unit, and *operator override*
+is shown on page 1. While the override lasts, a head unit's `SET_SPEED` is
+*blocked: overridden*. It ends as rule 2 of that section says. The
+override timeout defaults there to 0 (until told otherwise), which would
+leave a head unit's loop locked out for good. So a fan sets a timeout of its
+own (section 12.13, question 4).
+
+### 12.4 Declarations
+
+Declaration records (section 2.12), besides the common ones:
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 16 | Fan (M) | 2 bits 0-1 feedback: 0 none (open loop), 1 estimated, 2 measured; bits 2-3 power source: 0 mains, 1 battery, 2 both; bit 4 stepped (0 = continuous); bits 5-7 reserved. 3 running speeds (stepped: 1-100), or resolution in % (continuous). 4 lowest running speed, % (continuous; `0xFD` when stepped, where step 1 is the lowest). 5-7 reserved |
+| 17 | Spin times (M) | 2-3 from stopped to 100 %, uint16, 1 ms, saturating. 4-5 from 100 % to stopped (coasting), the same. 6-7 reserved |
+
+The common position declaration (id 1) is optional for a fan. A fan aimed at
+the operator may use scheme 3, read relative to the operator's equipment.
+A fan in front of a trainer is *front*, and one at its side is *centre*
+along and *left* or *right* across.
+
+Communication-loss behaviour is in the common discovery data (actuator
+section 9), not in a fan declaration.
+
+### 12.5 Commands
+
+| Command | Class | Level | Meaning |
+|---|---|---|---|
+| `SET_SPEED(%)` | Motion | M | Go to the speed, rounded as section 12.3 says. 0 stops the fan. Safe to repeat |
+| `STOP` | Motion | M | Speed 0. Only authentication and role are checked, so it is always obeyed |
+| `CANCEL` | Motion | M | Ends the current procedure. The speed reached becomes the requested speed |
+| `STEP(up \| down)` | Motion | O, bit 18 | One step on a stepped fan, or the configured step on a continuous one (a parameter, 10 % by default). The base is the requested speed, so quick presses add up. No wrap: up from 0 goes to the lowest running speed, down from the lowest running speed stops the fan, and the ends saturate (Matter's Step command without its wrap) |
+| `SET_MODE(MANUAL \| AUTO \| manufacturer n)` | Mode | O | Section 12.3 |
+| `SET_OSCILLATION(on \| off)` | Mode | O, bit 16 | Section 12.3 |
+| `SET_PARAMETER` | Configuration | O | Step size, override timeout, communication-loss time |
+| `CLEAR_FAULT` | Service | O | |
+
+- **Completion.** A procedure is *executing* until the speed reaches the
+  requested speed, and then *completed* with its basis (section 2.8). An
+  open-loop fan completes after the declared spin time, with the basis
+  *assumed*.
+- **Latency class**, declared for each radio, covers the start of the
+  change and not the spin-up, as for the tire (section 5.11). Class D (1 s)
+  is enough for a fan. A fan on a 4 Hz RadiANT channel answers within one
+  period, 250 ms. Class C (150 ms) needs 8 Hz, or BLE.
+- **Events**: speed change (the reason, and for an automatic change the
+  input that triggered it, with its value), mode change, override start and
+  end, fallback entered, fault.
+
+### 12.6 Activity state, communication loss, power
+
+- **A fan's activity state is always *stationary*.** Nothing a fan does is
+  unsafe to configure while it runs. So no fan operation waits for a
+  confirmation at the fan, and declaration 2 lists no sources. This is the
+  first kind with no operation gated on activity (section 12.13, question
+  3).
+- **Communication loss**: *Hold* is the default (actuator section 9). A fan
+  may instead declare *safe position after T*, where the safe position is
+  stopped. Holding keeps a rider's air through a head unit restart, but it
+  also leaves a fan running after the rider has walked away. So a head
+  unit or app that drives a fan sends `STOP` when its activity ends.
+- **Battery is conditional.** A mains fan sends neither page 82 nor the
+  Battery Service. It says so with the power source in declaration 16, so a
+  head unit shows no battery instead of an unknown one. A battery fan below
+  its low threshold refuses increases (*blocked: battery*) and still obeys
+  decreases and `STOP`.
+- **Faults** use page 53 (section 2.14). For example: a blocked blade is
+  *not working, mechanism, jammed or stalled*. A failed tachometer is
+  *degraded, sensor, disconnected*, and the basis falls to *assumed*. A
+  thermal cut-out is *not working, actuator, too hot*. A motor that pauses
+  to cool reports the reason *too hot* (section 2.7).
+
+### 12.7 What a first fan must have
+
+| | Level | Items |
+|---|---|---|
+| Live data | **M** | Mode, requested speed, speed and its basis, changing, fault, operator override, last procedure state (page 1) |
+| | **C** | Decision reason (page 1, with automatic mode); input records on page 2 (with direct listening) |
+| | **O** | Oscillation state |
+| Control | **M** | `SET_SPEED`, `STOP`, `CANCEL` |
+| | **O** | `STEP`, `SET_MODE`, `SET_OSCILLATION`, `SET_PARAMETER`, `CLEAR_FAULT` |
+| Declarations | **M** | Fan (feedback, power source, steps or resolution, lowest running speed), spin times |
+| | **O** | Position |
+| Common | **M** | Fault, discovery, authenticated control |
+| | **C** | Battery (battery-powered fans) |
+| Later | | Reverse airflow, wind patterns, measured air speed at the operator, power drawn |
+
+### 12.8 Pages
+
+**Page 1, fan state (M).**
+
+| Byte | Field |
+|---|---|
+| 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.3) |
+| 2 | Requested speed, % (0-100), after rounding. Meaningful only when *request present* is 1 (section 2.3, rule 4) |
+| 3 | Speed, % (0-100; `0xFF` unknown) |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 operator override active. Bit 5 at fallback by rule (stopped after communication loss). Bit 6 request present. Bit 7 oscillating (0 when bit 16 is not set) |
+| 5 | Bits 0-3 last procedure, the state alone (section 2.7; the slot is on page 33). Bits 4-7 reserved |
+| 6 | Decision reason of the last automatic change: 0 other, 1 heart rate, 2 power, 3 speed, 4 temperature, 5 schedule, 6 operator, 7 input lost, `0xF0`-`0xFC` manufacturer, `0xFF` none since boot |
+| 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
+
+**Page 2, input records (C, direct listening; bit 17)**: section 2.5's
+format, rotating through the inputs the fan's automation hears. The
+quantity dictionary has no heart rate or power yet. Phase 1 adds them if a
+first fan with direct listening needs them, and until then a maker uses
+manufacturer ids.
+
+The common pages apply as for every kind: 33 (procedure status), 48 and 49
+(discovery), 53 (faults), 57 (declarations), 70 (request), 80 and 81, and
+82 only on a battery fan.
+
+**On BLE**, the *Fan Data* characteristic carries page 1. Its fields are,
+in order: flags (uint16), mode, requested speed, speed, the status bits of
+byte 4, and the last procedure state. Then come the fields that the flags
+announce: bit 0 the decision reason, and bit 1 the input records (a count,
+then the elements of section 2.5). Bits 2-15 are reserved, and the
+characteristic grows only at its end (section 2.1, rule 8). A fan has no
+range characteristic, because its range is always 0-100 %. The kind (8)
+is in the advertising service data, as for every kind (section 1.2).
+
+### 12.9 Feature bits
+
+16 oscillation, 17 input records page, 18 relative steps, 19-30 reserved,
+31 reserved (section 1.3). Automatic mode is common bit 1.
+
+### 12.10 Security
+
+Section 2.10's model, with a fan's floors:
+
+| Operation | Minimum |
+|---|---|
+| Read live telemetry | Public |
+| Read history and the controller table | A slot |
+| Speed, stop, step, mode, oscillation | A slot whose role may send Motion and Mode (actuator section 8) |
+| Parameters | A configuration app or service tool. A fan is always *stationary* (section 12.6) |
+
+Commands are authenticated, as on every kind. Open pairing is the maker's
+choice, as on every kind. On a fan it costs least: a stranger in open
+pairing can change how fast a fan turns, and nothing else.
+
+### 12.11 Changes to the common model
+
+These are additions to section 7. None changes a byte of an existing kind.
+
+1. **Battery conditional on a battery.** Actuator core item 5 makes the
+   battery mandatory. A mains-powered component of any kind omits page 82
+   and the Battery Service, and declares that it has no battery.
+2. **Rounding up on a stepped or floored scale.** An absolute target on a
+   kind whose range is continuous to the controller, but stepped or
+   floored at the component, is rounded up and reported. This is a stated
+   exception to item 20 (section 12.3).
+3. **A kind with no activity gating**: its activity state is always
+   *stationary* (section 12.6).
+
+### 12.12 Conformance
+
+When the fan is adopted, the simulator of section 6 gains an eighth
+reference device: **a three-speed mains fan, open loop**. It exercises
+rounding up (a target of 10 % becomes step 1, read back as 33 %), no
+battery, `STEP` at both ends, an override from the fan's own controls that
+blocks a head unit until its timeout, and *stop after T* on communication
+loss.
+
+### 12.13 Questions for the owner
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Keep device type `0x62` for the fan kind? | Yes. No device ever sent it (section 12.1) |
+| 2 | Round stepped and floored targets up, as Matter does, instead of refusing them? | Yes. A head unit's loop then works on any fan, and the value accepted is reported (section 12.3) |
+| 3 | Make a fan's activity state always *stationary*? | Yes. Nothing on a fan needs a stationary check (section 12.6) |
+| 4 | What should end an override from the fan's own controls? | A timeout set by the fan, with 10 min suggested, so a head unit's loop comes back on its own. Actuator section 8 is unchanged |
+
+### 12.14 Research basis (2026-12-18)
+
+- Fact: the Matter Fan Control cluster, read in the connectedhomeip copy of
+  NCS v3.4.3 (`src/app/clusters/fan-control-server/fan-control-server.cpp`
+  and `src/app/zap-templates/zcl/data-model/chip/fan-control-cluster.xml`).
+  Percent to speed is `ceil(SpeedMax × percent / 100)`, and speed to
+  percent is `floor(speed / SpeedMax × 100)`. FanMode is Off, Low, Medium,
+  High, On, Auto or Smart. The Rock bitmap has left-right, up-down and round. The Wind
+  bitmap has sleep and natural wind. Airflow direction is forward or
+  reverse. A Step command takes increase or decrease.
+- Fact: the dongle already drives a Matter fan through On/Off and Level
+  Control client bindings ([radiant-bridge.md](radiant-bridge.md) section
+  8.4).
+- Not researched: how today's smart trainer fans are controlled. An
+  unverified recollection, not a loaded source: some, such as Wahoo's KICKR
+  Headwind, follow heart rate or speed by pairing the sensor themselves.
+  That is the direct listening path of section 12.2.
