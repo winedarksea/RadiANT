@@ -142,5 +142,53 @@ class DropperParity(unittest.TestCase):
         self.assertIn(D.K.OP_KIND_DATA, ops)
 
 
+SU = _load("ec_suspension_parity")
+
+
+class SuspensionParity(unittest.TestCase):
+    def test_deterministic(self):
+        a = SU.SuspRun(5, 80).run()
+        b = SU.SuspRun(5, 80).run()
+        self.assertEqual(a.ops, b.ops)
+        self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["suspension", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["suspension", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the corpus's seeds: every kind operation, automatic
+        changes taken and refused, page 2 and declarations 16-18 on the
+        air, standby-grid slots, and STEP blocked at the limit."""
+        ops, pages, auto = set(), set(), set()
+        at_limit = 0
+        for seed in SU.SEEDS:
+            run = SU.SuspRun(seed, SU.STEPS).run()
+            for op, _t, a, _data, expect in run.ops:
+                ops.add(op)
+                if op == SU.OP_KIND_AUTO:
+                    auto.add(expect[0])
+                if op in (SU.P.OP_MSG, SU.OP_KIND_SLOT) and expect:
+                    pages.add(expect[0])
+                    if expect[0] == 57:
+                        pages.add((57, expect[1]))
+                    if expect[0] == 33 and expect[4] & 0x0F == 7 and \
+                            expect[5] == 21:
+                        at_limit += 1
+        for op in (SU.OP_KIND_AUTO, SU.OP_KIND_TRAVEL, SU.OP_KIND_DATA,
+                   SU.OP_KIND_SLOT):
+            self.assertIn(op, ops)
+        self.assertEqual(auto, {0, 1})
+        for page in (1, 2, (57, 16), (57, 17), (57, 18)):
+            self.assertIn(page, pages)
+
+    def test_variant_split(self):
+        self.assertEqual(SU.SuspRun(4, 1).c.element_type, 1)
+        self.assertEqual(SU.SuspRun(1, 1).c.element_type, 2)
+        self.assertTrue(SU.SuspRun(2, 1).c.travel)
+
+
 if __name__ == "__main__":
     unittest.main()

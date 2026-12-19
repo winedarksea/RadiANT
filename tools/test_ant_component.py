@@ -898,6 +898,71 @@ class SuspensionTests(unittest.TestCase):
         self.ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 3})
         self.assertEqual(self.ctl.result(a)[0], A.SUPERSEDED)
 
+    def test_power_loss_drops_the_target(self):
+        """A restart drops the change with its procedure: page 1 shows no
+        change in progress that nothing would finish (actuator 9)."""
+        run(self.c, self.ctl, {"opcode": A.OP_SET_POSITION, "semantic": 3})
+        self.assertEqual(self.c.target, 3)
+        self.c.power_loss(0)
+        self.assertIsNone(self.c.target)
+        p1 = self.c.kind_page(1)
+        self.assertEqual(p1[3], 0xFF)
+        self.assertEqual(p1[4] & 0x44, 0)
+        self.c.advance(500)
+        self.assertEqual(self.c.setting, 0)
+
+    def test_automation_waits_for_a_change_in_flight(self):
+        """The automation does not overtake a change in flight, whose
+        completion would overwrite its setting with no event."""
+        c = make("suspension")
+        ctl = radiant(c, window=A.WINDOW_APP)   # not the rider: no override
+        c.mode = A.MODE_AUTOMATIC
+        run(c, ctl, {"opcode": A.OP_SET_POSITION, "semantic": 2})
+        self.assertEqual(c.target, 2)
+        self.assertFalse(c.automatic_change(1, 19))
+        c.advance(500)
+        self.assertEqual(c.setting, 2)
+        self.assertTrue(c.automatic_change(1, 19))
+        self.assertEqual(c.setting, 1)
+
+    def test_toggle_without_open_is_not_supported(self):
+        """An element without *open* has nothing to toggle (as the C)."""
+        c = make("suspension", settings=((1, 0), (2, 1)))
+        st = run(c, radiant(c), {"opcode": A.OP_TOGGLE})
+        self.assertEqual(st, (A.REJECTED, A.R_NOT_SUPPORTED))
+
+    def test_element_type_and_declaration_16(self):
+        """The shock declares element type 2 (25.1; ec_reference)."""
+        ref = _load("ec_reference")
+        shock = ref.build("suspension-shock")
+        recs = {r[1]: r for r in shock.declarations()}
+        self.assertEqual(recs[16], bytes.fromhex("391002030000FFFF"))
+        fork = ref.build("suspension-fork")
+        self.assertEqual({r[1]: r for r in fork.declarations()}[16],
+                         bytes.fromhex("391001040000FFFF"))
+        c = make("suspension", power_loss=1, total_travel=1500)
+        self.assertEqual({r[1]: r for r in c.declarations()}[16],
+                         bytes.fromhex("391001040100DC05"))
+
+    def test_travel_page_and_data(self):
+        """Feature bit 16: page 2 one message in 8, the Data travel group;
+        a reading moves no SEQ."""
+        c = make("suspension", travel=True, total_travel=1500)
+        self.assertTrue(c.features & A.FB_SUSP_TRAVEL)
+        self.assertIsNone(self.c.kind_page(2))
+        self.assertEqual(c.kind_rotation(4), 2)
+        self.assertEqual(c.kind_rotation(5), 1)
+        seq = c.seq
+        c.travel_sensor(420)
+        self.assertEqual(c.seq, seq)
+        p2 = c.kind_page(2)
+        self.assertEqual(p2[2:7], bytes.fromhex("1CA401DC05"))
+        d = c.data_value()
+        self.assertEqual(d[0], 1)
+        self.assertEqual(d[8:], bytes.fromhex("1CA401DC05"))
+        c.travel_sensor(None)
+        self.assertEqual(c.kind_page(2)[2:5], bytes.fromhex("FFFFFF"))
+
 
 class BrakeTests(unittest.TestCase):
     def test_no_motion(self):
