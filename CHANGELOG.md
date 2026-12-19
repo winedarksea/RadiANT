@@ -13,6 +13,49 @@ reads.
 
 ### Added
 
+- The Equipment Component Service (`docs/radiant-actuator.md`, provisional
+  device types `0x62`-`0x67`, `0x73`, `0x74`): one control model for eight
+  kinds of component, on RadiANT and on BLE. `CONFIG_RADIANT_ACT` is the
+  kernel-free component core (procedures, authority and roles, the
+  controller table, events, parameters, faults, inputs), its keys and tags
+  (`radiant_act_auth`, section 28 pairing with X25519 inside a button
+  window) and the controller side (`CONFIG_RADIANT_ACT_CONTROLLER`).
+  Commands travel as a 2-3 packet RadiANT burst, or a one-frame `ri` input
+  from a lever. `CONFIG_RADIANT_BLE_ECOMP` is the GATT service: Feature,
+  the kind's Data, Control Point, Status, Event and RACP, LE Secure
+  Connections only, one bond per controller slot. Everything is off by
+  default; default images are unchanged.
+
+- `apps/equipment` builds any kind on any reference device
+  (`<kind>_<device>.conf`) with RadiANT (`ant.conf`), BLE (`ble.conf`) or
+  both (`dual.conf`), for the nRF54L15 DK, the nRF52840 DK, the Feather and
+  the Pro Micro. `apps/remote` builds levers and remotes: the gear levers,
+  a pod with several pairings (`CONFIG_REMOTE_MULTI`) and a BLE lever
+  (`shift_lever_ble.conf`, with `ble_remote.conf` on the component).
+
+- Gear changers group: a rear primary forwards the front functions to its
+  front member over RadiANT (`CONFIG_EQUIPMENT_SHIFTING_LINK`), keeps a
+  stock `0x22` leader beside it (`CONFIG_EQUIPMENT_SHIFTING_LEADER`), and
+  the two are grouped by their buttons
+  (`CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`).
+
+- The MQTT bridge as an Equipment Component controller
+  (`apps/dongle_thread/ecomp.conf`, `CONFIG_ANT_DONGLE_ECOMP_CONTROL`): a
+  slot per bound component, its state and command results on MQTT,
+  groups and presets across kinds with an outcome per member, a bound
+  brake relayed to the bike lights, and bridge adapters per kind. The
+  bridge's rules drive a paired fan (`CONFIG_RADIANT_BRIDGE_FAN_SINK`),
+  in place of the old page `0x10` path that was never built.
+
+- Multi-packet bursts on MPSL builds: `CONFIG_RADIANT_GATE_MPSL_EXTEND`
+  grows a grant on demand for a burst's next packet, in both directions,
+  and `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD` lets a 120 Hz master place
+  its slots with short notice. Both are off by default.
+  `apps/equipment/dual.conf` and `apps/dongle_thread/ecomp.conf` turn on
+  grant extension, and the dropper, suspension and gear changer builds of
+  `dual.conf` get the adaptive lead, until bench block B0 has measured
+  them on air.
+
 - Equipment Component host tools: `tools/ant_component_control.py`
   (pairing, every command, history, presets and groups over RadiANT
   through an ANT stick), `tools/ble_component.py` (a BLE conformance run,
@@ -102,6 +145,15 @@ reads.
   `CONFIG_REMOTE_SIDE` for a one-button pod).
 
 ### Changed
+
+- Device type `0x62` is now the Equipment Component fan (kind 8). The old
+  `0x62` registry row and its device-profiles section are replaced.
+
+- `CONFIG_RADIANT_SEC` is split. The crypto primitives
+  (`CONFIG_RADIANT_SEC_CRYPTO`) and X25519 (`CONFIG_RADIANT_SEC_X25519`)
+  build without the per-channel link security, and the Equipment
+  Component Service selects only those. Images with `CONFIG_RADIANT_SEC`
+  are unchanged.
 
 - The heart-rate strap preset (`apps/hrm_ble/dual.conf`) no longer sends a
   serial number: ANT+ page 81 and HR page 2 carry "not supplied" and Bluetooth
