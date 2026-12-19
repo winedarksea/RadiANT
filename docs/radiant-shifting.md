@@ -1073,6 +1073,12 @@ implementations must produce identical outcomes for every trace.
 11. **Teach by buttons**, with one grammar (section 4), and room kept in
     the controller table by role.
 
+**Folded in (Phase 1a, 2026-12-18).** Items 1-11 are normative in
+[radiant-actuator.md](radiant-actuator.md): 1 in sections 8, 16.1 and 16.3;
+2 in 16.4; 3 in 12.10; 4 in 12.3; 5 in 12.21 and 15.5; 6 in 12.14; 7 in
+12.20; 8 in 16.1, 16.2 and 14.4; 9 in 6 and 12.14; 10 in 12.7 and 12.10;
+11 in 16.6 (the grammar) and 12.20. Section 27 there maps them all.
+
 ## 13. Owner rulings (2026-12-14)
 
 The ten questions of the first draft, and one the owner added, as the
