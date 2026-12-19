@@ -629,7 +629,13 @@ min_scenarios: 91
 # (test_act_pairing_build.c), radiant.ble_ecomp +2 (open link reads Feature only,
 # RACP invalid operator): 31257 + 8.
 # merge (wip/ec-6b over aca88931): 31273 + 8.
-min_testcases: 31281
+# 2026-12-19 (bluefin r6r, wip/ec-6r): review 03/04/07/08/09 (apps/remote), +15:
+# remote.link +6 (a late tap never handed over, expiry behind a slow transfer, a retry
+# with its age, a seen press keeps its release, release while rejoining, release outside
+# ready), remote.ble +8 (reboot vs reconnect continuity x4, an expired tap at the write
+# boundary, late responses drained or the link reset x3), remote.multi +1 (release while
+# a pairing rejoins): 31281 + 15.
+min_testcases: 31296
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1623,13 +1629,18 @@ min_cases.equipment.fwd: 8
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
 # 2026-12-19 (bluefin gear): 11, the side in the control description.
-min_cases.remote.link: 11
+# 2026-12-19 (bluefin r6r): 17, review 03 and 09 (input age before every hand-over, holds
+# across a session change and a release while rejoining).
+min_cases.remote.link: 17
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
-min_cases.remote.multi: 9
+# 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
+min_cases.remote.multi: 10
 # remote.ble (2026-12-19, bluefin gcx1): the BLE lever link (rm_ble) and its inactivity end,
 # with the lever route vectors of tools/gen_lever_route_vectors.py.
-min_cases.remote.ble: 15
+# 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence
+# and press id continuity over a reboot, late responses drained or the link reset).
+min_cases.remote.ble: 23
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay

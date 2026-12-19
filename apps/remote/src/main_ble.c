@@ -369,10 +369,13 @@ static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *c
 	const char *next;
 
 	if (settings_name_steq(name, "ble", &next) && next == NULL) {
-		if (len != sizeof(stored)) {
+		/* a record from before the press id ends: its first bytes, the
+		 * ends 0 (the same version; beta structures stay at v1) */
+		if (len != sizeof(stored) && len != RM_BLE_RECORD_BASE_LEN) {
 			return -EINVAL;
 		}
-		stored_have = read_cb(cb_arg, &stored, sizeof(stored)) == (ssize_t)sizeof(stored);
+		memset(&stored, 0, sizeof(stored));
+		stored_have = read_cb(cb_arg, &stored, len) == (ssize_t)len;
 		return stored_have ? 0 : -EIO;
 	}
 	return -ENOENT;
@@ -541,12 +544,13 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "state %s%s; joined %u, described rev %u, next seq %u, idle end %u s",
 		    state_names[ble.state < ARRAY_SIZE(state_names) ? ble.state : 0],
 		    ble.pairing ? " (pairing call)" : "", ble.r.joined, ble.r.described,
-		    ble.r.seq, ble.idle_ms / 1000u);
+		    ble.seq, ble.idle_ms / 1000u);
 	shell_print(sh, "presses %u writes %u resends %u results %u refused %u (last 0x%02x) "
-		    "expired %u dropped %u; connects %u idle ends %u lost %u; queue full %u",
+		    "expired %u dropped %u; connects %u idle ends %u lost %u resets %u drained %u; "
+		    "queue full %u",
 		    ble.n.presses, ble.n.writes, ble.n.resends, ble.n.results, ble.n.refused,
 		    ble.last_result, ble.n.expired, ble.n.dropped, ble.n.connects, ble.n.idle_ends,
-		    ble.n.lost, (uint32_t)atomic_get(&queue_full));
+		    ble.n.lost, ble.n.resets, ble.n.drained, (uint32_t)atomic_get(&queue_full));
 	k_mutex_unlock(&rm_mutex);
 	return 0;
 }

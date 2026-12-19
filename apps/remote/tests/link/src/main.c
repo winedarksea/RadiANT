@@ -43,6 +43,12 @@ static struct {
 	int sent_bursts;
 	struct rm_pairing stored;
 	int persists;
+	bool refuse;            /* the radio refuses every start */
+	bool refuse_on_drop;    /* ... from the first lost acknowledgement on */
+	int ri_frames;          /* page 35 frames delivered */
+	int released_frames;    /* ... of them *released* */
+	uint8_t last_age;       /* the age code of the last page 35 delivered */
+	uint16_t last_counter_lo; /* ... and its counter's low 12 bits */
 } air;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -57,7 +63,7 @@ static uint32_t rnd(void *user, uint8_t bits)
 static int send_frame(void *user, const uint8_t frame[8])
 {
 	(void)user;
-	if (air.frame || air.burst) {
+	if (air.refuse || air.frame || air.burst) {
 		return -EBUSY;
 	}
 	memcpy(air.f, frame, 8);
@@ -114,10 +120,20 @@ static void period(bool remote_listens)
 		if (air.frame) {
 			air.frame = false;
 			air.sent_frames++;
+			if (air.f[0] == RADIANT_ACT_PAGE_INPUT) {
+				struct radiant_act_p35 h;
+
+				(void)radiant_act_p35_decode(air.f, &h);
+				air.ri_frames++;
+				air.released_frames += h.action == RADIANT_ACT_ACTION_RELEASED;
+				air.last_age = h.age_code;
+				air.last_counter_lo = h.counter_lo;
+			}
 			if (air.drop_next > 0) {
 				/* it arrived, the acknowledgement did not */
 				(void)eq_glue_frame(&g, now, air.f);
 				air.drop_next--;
+				air.refuse = air.refuse || air.refuse_on_drop;
 				rm_link_sent(&l, now, false);
 			} else {
 				(void)eq_glue_frame(&g, now, air.f);
@@ -379,4 +395,152 @@ ZTEST(rm_link, test_unpaired_input_refused)
 	zassert_equal(rm_link_input(&l, now, 0, true), -ENOTCONN);
 	zassert_false(rm_link_busy(&l));
 	zassert_equal(rm_link_input(&l, now, 9, true), -EINVAL);
+}
+
+/* Review 03: the radio refuses to start for 2 s around a 50 ms tap. The
+ * tap is past its maximum age before the radio is free: nothing of it is
+ * handed over, the control is not left down, and the next press works. */
+ZTEST(rm_link, test_busy_radio_never_sends_a_late_tap)
+{
+	pair();
+	air.refuse = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now + 50, 0, false));
+	periods(8);
+	air.refuse = false;
+	periods(8);
+	zassert_equal(stub_state()->position, 0, "the late tap never moved the stub");
+	zassert_equal(air.ri_frames, 0, "nothing of it went to the radio");
+	zassert_equal(l.n.expired, 2u, "the press and its release");
+	zassert_false(l.down[0]);
+	zassert_false(rm_link_busy(&l));
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "a fresh press goes");
+}
+
+/* Review 03: an input queued behind a transfer the radio holds past the
+ * input's maximum age is dropped when that transfer completes, not handed
+ * over; a press dropped unsent leaves no hold behind it. */
+ZTEST(rm_link, test_input_expires_behind_a_slow_transfer)
+{
+	pair();
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_true(air.frame, "the first press is with the radio");
+	zassert_ok(rm_link_input(&l, now, 1, true));
+	for (int i = 0; i < 6; i++) {
+		period(false); /* the radio holds the first frame 1.5 s */
+	}
+	/* released before the first press lands, so the component sees a
+	 * tap (a hold would repeat at its 500 ms hold delay) */
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	period(true);
+	periods(8);
+	zassert_equal(stub_state()->position, 1, "Increase ran, the late Decrease never");
+	zassert_true(l.n.expired >= 1u);
+	zassert_false(l.down[1], "the dropped press holds nothing");
+	zassert_ok(rm_link_input(&l, now, 1, false), "a release of nothing");
+	periods(4);
+	zassert_equal(stub_state()->position, 1);
+	zassert_false(rm_link_busy(&l));
+}
+
+/* Review 03: a retry that is still inside its age goes with the age it has
+ * when it is handed over, under its own counter (the component verifies
+ * it and answers the repeat; test_lost_ack_runs_once shows it runs once).
+ * Control 2 (Primary) has no default action on the stub: no hold repeat. */
+ZTEST(rm_link, test_retry_carries_its_age)
+{
+	uint32_t counter_lo;
+
+	pair();
+	air.drop_next = 1;
+	air.refuse_on_drop = true;
+	zassert_ok(rm_link_input(&l, now, 2, true));
+	period(true); /* arrives, its acknowledgement lost, the radio busy */
+	zassert_equal(air.ri_frames, 1);
+	zassert_equal(air.last_age, 0u, "the first copy at once");
+	counter_lo = air.last_counter_lo;
+	period(true);
+	air.refuse = false;
+	air.refuse_on_drop = false;
+	period(true); /* handed over 500 ms after the press */
+	zassert_equal(air.ri_frames, 2);
+	zassert_equal(air.last_counter_lo, counter_lo, "the same counter");
+	zassert_equal(air.last_age, 5u, "500 ms, in 100 ms units");
+	zassert_equal(l.n.expired, 0u);
+	zassert_ok(rm_link_input(&l, now, 2, false));
+	periods(8);
+	zassert_false(rm_link_busy(&l));
+}
+
+/* Review 03: a press the component may have seen (it went, its
+ * acknowledgements did not come back) keeps its release after it expires,
+ * so the component's gesture ends. */
+ZTEST(rm_link, test_seen_press_keeps_its_release)
+{
+	pair();
+	air.drop_next = 5;
+	zassert_ok(rm_link_input(&l, now, 2, true));
+	periods(5);
+	zassert_true(l.n.expired >= 1u, "the press expired unacknowledged");
+	zassert_true(l.down[2], "the component may hold it");
+	zassert_ok(rm_link_input(&l, now, 2, false));
+	periods(8);
+	zassert_true(air.released_frames >= 1, "the release went");
+	zassert_false(rm_link_busy(&l));
+}
+
+/* Review 09: the component restarts while a control is held. The new
+ * session clears the old hold at once, the release during the rejoin is
+ * a release of nothing, and once ready nothing more is sent for it; a fresh
+ * press holds again. */
+ZTEST(rm_link, test_release_while_rejoining)
+{
+	struct eq_nvm_slot rec;
+	uint8_t slot;
+	int frames;
+
+	pair();
+	zassert_ok(rm_link_input(&l, now, 2, true));
+	periods(2);
+	slot = l.p.slot;
+	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
+	component_start();
+	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
+	for (int i = 0; i < 30 && l.state == RM_READY; i++) {
+		period(true);
+	}
+	zassert_equal(l.state, RM_JOINING);
+	zassert_false(l.down[2], "a session change clears the old hold");
+	zassert_ok(rm_link_input(&l, now, 2, false));
+	periods(20);
+	zassert_equal(l.state, RM_READY);
+	frames = air.ri_frames;
+	periods(20);
+	zassert_equal(air.ri_frames, frames, "no keep-alive for the old hold");
+	zassert_false(rm_link_busy(&l));
+	zassert_ok(rm_link_input(&l, now, 2, true));
+	periods(4);
+	zassert_true(air.ri_frames >= frames + 3, "a fresh press holds");
+	zassert_ok(rm_link_input(&l, now, 2, false));
+	periods(8);
+	zassert_false(rm_link_busy(&l));
+}
+
+/* Review 09: a release while the link is not ready clears the local hold
+ * and its unsent keep-alives, though it cannot be sent. */
+ZTEST(rm_link, test_release_outside_ready_clears_hold)
+{
+	pair();
+	air.refuse = true;
+	zassert_ok(rm_link_input(&l, now, 2, true));
+	periods(2); /* keep-alives queue behind the press */
+	l.state = RM_JOINING;
+	zassert_equal(rm_link_input(&l, now, 2, false), -ENOTCONN);
+	zassert_false(l.down[2]);
+	for (uint8_t k = 0; k < l.q_n; k++) {
+		const struct rm_item *it = &l.q[(l.q_head + k) % RM_QUEUE];
+
+		zassert_false(it->kind == RM_ITEM_RI && it->action == 2u, "no keep-alive left");
+	}
 }

@@ -70,8 +70,43 @@ static int enqueue(struct rm_link *l, uint8_t kind, const uint8_t *data, uint8_t
 	memcpy(it->data, data, len);
 	it->counter = counter;
 	it->t0 = now;
+	it->tried = false;
 	l->q_n++;
 	return 0;
+}
+
+enum drop_what {
+	DROP_HELD,   /* the *held* keep-alives of `control` */
+	DROP_PRESS,  /* every frame of press `press` of `control` */
+	DROP_ALL,    /* every page 35 frame */
+};
+
+/* Drop queued page 35 frames; the one outstanding, if any, stays. Returns
+ * how many went. */
+static uint8_t drop_ri(struct rm_link *l, enum drop_what what, uint8_t control, uint8_t press)
+{
+	struct rm_item keep[RM_QUEUE];
+	uint8_t n = 0u;
+	uint8_t dropped;
+
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+		bool drop = !(k == 0u && l->busy) && it->kind == RM_ITEM_RI;
+
+		if (drop && what == DROP_HELD) {
+			drop = it->action == 2u && it->control == control;
+		} else if (drop && what == DROP_PRESS) {
+			drop = it->control == control && it->press == press;
+		}
+		if (!drop) {
+			keep[n++] = *it;
+		}
+	}
+	dropped = (uint8_t)(l->q_n - n);
+	memcpy(l->q, keep, sizeof(keep[0]) * n);
+	l->q_head = 0u;
+	l->q_n = n;
+	return dropped;
 }
 
 /* A *held* keep-alive not yet on the air is worth nothing once the control
@@ -80,21 +115,17 @@ static int enqueue(struct rm_link *l, uint8_t kind, const uint8_t *data, uint8_t
  * (16.2). Drop those; the one outstanding, if any, stays. */
 static void drop_held(struct rm_link *l, uint8_t control)
 {
-	struct rm_item keep[RM_QUEUE];
-	uint8_t n = 0u;
+	(void)drop_ri(l, DROP_HELD, control, 0u);
+}
 
-	for (uint8_t k = 0; k < l->q_n; k++) {
-		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
-
-		if (!(k == 0u && l->busy) && it->kind == RM_ITEM_RI && it->action == 2u &&
-		    it->control == control) {
-			continue;
-		}
-		keep[n++] = *it;
-	}
-	memcpy(l->q, keep, sizeof(keep[0]) * n);
-	l->q_head = 0u;
-	l->q_n = n;
+/* No hold survives a session change: the new session has no gesture of
+ * the old one, and the old session's unsent frames (sealed under its key)
+ * can never be answered. The controls count as up; a fresh press holds
+ * again. */
+static void clear_held(struct rm_link *l)
+{
+	memset(l->down, 0, sizeof(l->down));
+	(void)drop_ri(l, DROP_ALL, 0u, 0u);
 }
 
 static bool held_queued(const struct rm_link *l, uint8_t control)
@@ -109,18 +140,74 @@ static bool held_queued(const struct rm_link *l, uint8_t control)
 	return false;
 }
 
-static void pump(struct rm_link *l)
+/* The head input gives up: past its maximum age, or sealed under a session
+ * that is no longer the controller's. A press never handed to the radio
+ * cannot have been seen, so nothing of it may follow (a lone *released*
+ * would run as a short press, late); a press that went keeps its control
+ * down, so its release still ends the gesture the component may hold. */
+static void expire_head(struct rm_link *l)
 {
 	struct rm_item *it = head(l);
+	uint8_t control = it->control;
+	uint8_t press = it->press;
+	bool unseen_press = !it->tried && it->action == 1u;
+
+	l->n.expired++;
+	pop(l);
+	if (unseen_press) {
+		l->n.expired += drop_ri(l, DROP_PRESS, control, press);
+		if (l->press_id[control] == press) {
+			l->down[control] = false;
+		}
+	}
+}
+
+/* Whether the head input may be handed over now: inside its maximum age
+ * and its session, its frame carrying its age so far (age code and tag
+ * again under its own counter when the code has moved). */
+static bool ri_ready(struct rm_link *l, struct rm_item *it, int64_t now)
+{
+	struct radiant_act_peer peer;
+	uint8_t code;
+
+	if (now - it->t0 >= RM_INPUT_MAX_AGE_MS || !l->ctl.have_session ||
+	    it->session != l->ctl.session_id) {
+		return false;
+	}
+	code = radiant_act_ri_age_code(it->age_ms + (uint32_t)(now > it->t0 ? now - it->t0 : 0));
+	if (code == (it->data[3] >> 4)) {
+		return true;
+	}
+	it->data[3] = (uint8_t)((it->data[3] & 0x0Fu) | (code << 4));
+	peer.device_type = l->ctl.device_type;
+	peer.devnum = l->ctl.devnum;
+	peer.session_id = l->ctl.session_id;
+	peer.slot = l->ctl.slot;
+	return radiant_act_ri_seal(&l->ctl.k_sess, &peer, it->counter, it->data) == 0;
+}
+
+/* Hand the head to the radio. An input's age is checked here, before every
+ * submission: the first, one after a refused start, and the next after a
+ * transfer completes. */
+static void pump(struct rm_link *l, int64_t now)
+{
+	struct rm_item *it;
 	int rc;
 
-	if (l->busy || it == NULL) {
+	if (l->busy) {
+		return;
+	}
+	while ((it = head(l)) != NULL && it->kind == RM_ITEM_RI && !ri_ready(l, it, now)) {
+		expire_head(l);
+	}
+	if (it == NULL) {
 		return;
 	}
 	rc = it->len == 24u ? l->io.send_burst(l->io.user, it->data)
 			    : l->io.send_frame(l->io.user, it->data);
 	if (rc == 0) {
 		l->busy = true;
+		it->tried = true;
 	}
 }
 
@@ -450,6 +537,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 			if (l->p.valid) {
 				persist(l);
 			}
+			clear_held(l);
 			if (l->state == RM_READY) {
 				/* A new session has no control session for this
 				 * slot: Request Control again before any input
@@ -494,7 +582,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		}
 	}
 #endif
-	pump(l);
+	pump(l, now);
 }
 
 void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
@@ -521,12 +609,10 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 	case RM_ITEM_RI:
 		if (ok) {
 			pop(l);
-		} else if (now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
-			l->n.expired++;
-			pop(l);
 		}
-		/* else the same frame goes again: a repeat by counter is
-		 * answered, never run twice */
+		/* else the same counter goes again with its age so far, or
+		 * expires, as pump() decides: a repeat by counter is answered,
+		 * never run twice */
 		break;
 	case RM_ITEM_COMMAND:
 		if (ok || radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
@@ -538,7 +624,7 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 		pop(l);
 		break;
 	}
-	pump(l);
+	pump(l, now);
 }
 
 /* ── Inputs ─────────────────────────────────────────────────────────────── */
@@ -558,6 +644,9 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 
 		it->control = i;
 		it->action = action;
+		it->press = l->press_id[i];
+		it->age_ms = age_ms;
+		it->session = l->ctl.session_id;
 	}
 	return rc;
 }
@@ -569,6 +658,15 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	if (index >= l->ncontrols) {
 		return -EINVAL;
 	}
+	if (!pressed) {
+		if (!l->down[index]) {
+			return 0;
+		}
+		/* The control is up whatever the link can do: no keep-alive
+		 * may go for it once the link is back. */
+		l->down[index] = false;
+		drop_held(l, index);
+	}
 	if (l->state != RM_READY || !l->ctl_ready) {
 		return -ENOTCONN;
 	}
@@ -578,22 +676,22 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		l->press_t0[index] = now;
 		l->held_t[index] = now;
 		l->n.presses++;
-	} else if (!l->down[index]) {
-		return 0;
-	} else {
-		l->down[index] = false;
-		drop_held(l, index);
 	}
 	if (!l->ctl.have_session) {
 		/* Not sent: no *held* or *released* may follow it. */
 		l->down[index] = false;
 		ask_session(l, now);
-		pump(l);
+		pump(l, now);
 		return -EAGAIN;
 	}
 	rc = send_ri(l, now, index, pressed ? 1u : 0u,
 		     pressed ? 0u : (uint32_t)(now - l->press_t0[index]));
-	pump(l);
+	if (rc != 0 && pressed) {
+		/* not queued: no *held* may follow it (rm_multi routes no
+		 * release to a refused press) */
+		l->down[index] = false;
+	}
+	pump(l, now);
 	return rc;
 }
 
@@ -638,7 +736,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 			ask_session(l, now);
 		}
 	}
-	pump(l);
+	pump(l, now);
 }
 
 bool rm_link_busy(const struct rm_link *l)

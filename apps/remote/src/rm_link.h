@@ -19,10 +19,17 @@
  *     answer confirms the slot (28.1.6).
  *   - Inputs: a press, a hold and a release of a control are page 35
  *     frames (radiant_act_ctl_ri), one per reply slot, *held* at the
- *     keep-alive interval while the control is down. A frame not
- *     acknowledged goes again, unchanged, until the input's maximum age.
+ *     keep-alive interval while the control is down. Each input's age is
+ *     checked before every hand-over to the radio: past RM_INPUT_MAX_AGE_MS
+ *     it is dropped, never sent late; inside it, the frame carries its age
+ *     so far (the same counter, the age code and tag again). A frame not
+ *     acknowledged goes again that way until its maximum age. A press
+ *     dropped before it ever went takes its keep-alives and release with
+ *     it; one that went keeps its release.
  *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the
- *     remote asks for page 48 with page 70 before it sends an input.
+ *     remote asks for page 48 with page 70 before it sends an input. A new
+ *     session clears every hold and the old session's unsent inputs; a
+ *     release clears its hold even while the link is not ready.
  *   - Persistence through io.persist: the pairing, the counter block end
  *     (advance before use), the last session id and the root.
  *
@@ -108,8 +115,12 @@ struct rm_item {
 	uint8_t len;        /* 8 or 24 */
 	uint8_t control;    /* RM_ITEM_RI: the control index and the action */
 	uint8_t action;
+	uint8_t press;      /* RM_ITEM_RI: the full press id */
+	bool tried;         /* handed to the radio at least once */
 	uint8_t data[24];
 	uint32_t counter;
+	uint32_t age_ms;    /* RM_ITEM_RI: its age when queued */
+	uint32_t session;   /* RM_ITEM_RI: the session it is sealed under */
 	int64_t t0;
 };
 
@@ -201,7 +212,8 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 /* The outstanding frame or burst ended: acknowledged (`ok`) or not. */
 void rm_link_sent(struct rm_link *l, int64_t now, bool ok);
 /* Control `index` (into `controls`): 1 pressed, 0 released. -ENOTCONN
- * unpaired, -EAGAIN not ready yet (it still asks for the session). */
+ * unpaired or not ready (a release still clears the control's hold),
+ * -EAGAIN no session yet (it still asks for the session). */
 int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed);
 /* Run what is due: the pairer, the join, keep-alives, resends, the queue. */
 void rm_link_tick(struct rm_link *l, int64_t now);
