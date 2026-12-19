@@ -6208,6 +6208,9 @@ class Brake(Component):
         self.params[21] = proc.fields["abs_mode"]
         self.abs_state = 4 if proc.fields["abs_mode"] == 0 else 1
         self.config_rev = (self.config_rev + 1) & 0xFF
+        # Page 1 byte 6 changed: a new snapshot (actuator 12.5).
+        self.state_page_changed()
+        self.notify_data()
         self._done(proc)
 
     def reset_counters(self, group):

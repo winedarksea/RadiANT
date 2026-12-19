@@ -919,6 +919,15 @@ class BrakeTests(unittest.TestCase):
         self.assertEqual(A.from_le(ev[4:6]), 1)
         self.assertEqual(A.from_le(ev[6:8]), 73)
 
+    def test_abs_mode_change_advances_seq(self):
+        # actuator 12.5: page 1 byte 6 changed, a new snapshot
+        c = make("brake")
+        app = ble(c)
+        seq = c.seq
+        app.send({"opcode": A.OP_BRAKE_SET_ABS_MODE, "abs_mode": 2})
+        self.assertEqual(c.abs_state, 1)
+        self.assertNotEqual(c.seq, seq)
+
     def test_page2_category_follows_the_mode(self):
         # FC 3.6 page 2 byte 1 bits 4-7: the mode's category (Trail: 2)
         c = make("brake")

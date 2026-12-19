@@ -855,6 +855,9 @@ static bool handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 	put_param(c, B(P_ABS_MODE), mode);
 	b->abs_state = mode == 0 ? B(ABS_OFF) : B(ABS_READY);
 	c->config_rev++;
+	/* Page 1 byte 6 changed: a new snapshot (actuator 12.5). */
+	radiant_act_state_page_changed(c);
+	notify(c, b);
 	if (c->io.nvm_write != NULL) {
 		(void)c->io.nvm_write(c->io.user, RADIANT_ACT_NVM_PARAMS, 0);
 	}

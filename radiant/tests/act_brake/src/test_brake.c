@@ -369,6 +369,7 @@ ZTEST(act_brake, test_set_abs_mode_refused_while_riding)
 	uint8_t cp = 0;
 	uint8_t page[8];
 	struct radiant_act_brake_p2 a;
+	uint8_t seq;
 	int slot;
 
 	start(2);
@@ -380,10 +381,13 @@ ZTEST(act_brake, test_set_abs_mode_refused_while_riding)
 	zassert_equal(p->reason, RADIANT_ACT_R_NOT_STATIONARY);
 	radiant_act_set_sensor(&fx.core, fx.now, 0);
 	step_to(fx.now + 10);
+	seq = fx.core.seq;
 	p = ble(slot, set2, sizeof(set2), &cp);
 	zassert_not_null(p);
 	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "state %u reason %u",
 		      p->state, p->reason);
+	/* page 1 byte 6 changed: a new snapshot advances SEQ (12.5) */
+	zassert_not_equal(fx.core.seq, seq);
 	zassert_true(radiant_act_brake_ops.kind_page(&fx.core, 2, page));
 	zassert_ok(radiant_act_brake_p2_decode(page, &a));
 	zassert_equal(a.abs_mode, 2u);
