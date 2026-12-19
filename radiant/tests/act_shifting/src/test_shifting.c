@@ -1,8 +1,808 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The gear changer kind (radiant_act_shifting.c) on radiant_act_core: the
+ * cases of docs/radiant-shifting.md and of the model's GearChangerTests
+ * (tools/test_ant_component.py), written out against the C API. The
+ * random transcripts are test_shifting_parity.c's; the bytes are
+ * test_shifting_vectors.c's.
+ */
+#include <errno.h>
+#include <string.h>
+
 #include <zephyr/ztest.h>
 
-ZTEST(act_shifting, test_placeholder)
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_act_shifting.h>
+#include <radiant/radiant_profile_actuator.h>
+
+static const uint8_t ADDR[6] = { 1, 2, 3, 4, 5, 0xC0 };
+static const uint8_t ADDR2[6] = { 6, 7, 8, 9, 10, 0xC0 };
+
+struct fake_member {
+	bool reachable;
+	bool answer;            /* a result for the newest handle */
+	uint8_t state;
+	uint8_t reason;
+	uint8_t n;
+	uint8_t body[8];
+	size_t len;
+	int64_t max_age;
+};
+
+struct fx {
+	struct radiant_act_core core;
+	struct radiant_act_shifting gc;
+	struct radiant_act_shifting_config sc;
+	struct radiant_act_config cfg;
+	int64_t now;
+	uint32_t rng;
+	int notifies;
+	uint8_t note[RADIANT_ACT_SHIFTING_DATA_MAX];
+	size_t note_len;
+	uint32_t protect_mask;
+	uint8_t seq;
+	int slot;
+	struct fake_member member;
+};
+
+static struct fx fx;
+
+static uint32_t rnd(void *user, uint8_t bits)
 {
+	struct fx *f = user;
+
+	f->rng ^= f->rng << 13;
+	f->rng ^= f->rng >> 17;
+	f->rng ^= f->rng << 5;
+	return bits >= 32 ? f->rng : (f->rng & ((1u << bits) - 1u));
+}
+
+static void note(void *user, const uint8_t *v, size_t len)
+{
+	struct fx *f = user;
+
+	f->notifies++;
+	memcpy(f->note, v, len);
+	f->note_len = len;
+}
+
+static bool protect(void *user, uint8_t g)
+{
+	struct fx *f = user;
+
+	return g < 32u && ((f->protect_mask >> g) & 1u) != 0u;
+}
+
+static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+
+static bool m_send(void *user, const uint8_t *body, size_t len,
+		   int64_t max_age_ms, uint32_t *handle)
+{
+	struct fake_member *m = user;
+
+	if (!m->reachable) {
+		return false;
+	}
+	zassert_true(len <= sizeof(m->body));
+	memcpy(m->body, body, len);
+	m->len = len;
+	m->max_age = max_age_ms;
+	m->n++;
+	*handle = m->n;
+	return true;
+}
+
+static bool m_result(void *user, uint32_t handle, uint8_t *state,
+		     uint8_t *reason)
+{
+	struct fake_member *m = user;
+
+	if (!m->answer || handle != m->n) {
+		return false;
+	}
+	*state = m->state;
+	*reason = m->reason;
+	return true;
+}
+
+static bool m_retransmit(void *user, uint32_t handle)
+{
+	struct fake_member *m = user;
+
+	(void)handle;
+	return m->reachable;
+}
+
+static const struct radiant_act_shifting_link LINK = {
+	.send = m_send, .result = m_result, .retransmit = m_retransmit,
+};
+
+/* The model's make("gear_changer", gear_count=11, gear=4): a configured
+ * 11-gear rear at gear 4. */
+static void defaults(void)
+{
+	memset(&fx, 0, sizeof(fx));
+	fx.rng = 0x2468ACE1u;
+	fx.now = 1000;
+	radiant_act_shifting_config_defaults(&fx.sc);
+	fx.sc.gear_count = 11;
+	fx.sc.gear = 4;
+}
+
+static void begin(void)
+{
+	zassert_ok(radiant_act_shifting_init(&fx.gc, &fx.sc));
+	fx.gc.notify = note;
+	fx.gc.notify_user = &fx;
+	fx.gc.protection = protect;
+	fx.gc.protection_user = &fx;
+	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_GEAR_CHANGER);
+	radiant_act_shifting_configure(&fx.sc, &fx.cfg);
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg,
+					 &radiant_act_shifting_ops, &fx.gc, &IO,
+					 fx.now));
+	radiant_act_shifting_start(&fx.core);
+}
+
+static void step_to(int64_t t)
+{
+	while (fx.now < t) {
+		fx.now += (t - fx.now) < 5 ? (t - fx.now) : 5;
+		radiant_act_advance(&fx.core, fx.now);
+	}
+}
+
+static void advance(int64_t ms)
+{
+	step_to(fx.now + ms);
+}
+
+/* A bond on BLE in `window` and Request Control: the slot. */
+static int pair(uint8_t window, const uint8_t addr[6])
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+	int slot;
+
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, window,
+					   RADIANT_ACT_LOCAL));
+	slot = radiant_act_ble_pair(&fx.core, fx.now, addr);
+	zassert_true(slot >= 0, "pair %d", slot);
+	p = radiant_act_ble_command(&fx.core, fx.now, (uint8_t)slot, request,
+				    sizeof(request), &cp);
+	zassert_not_null(p, "Request Control: cp %u", cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "Request Control: %u/%u",
+		      p->state, p->reason);
+	return slot;
+}
+
+static void start(void)
+{
+	begin();
+	fx.slot = pair(RADIANT_ACT_WINDOW_REMOTE, ADDR);
+}
+
+static struct radiant_act_proc *cmd_on(int slot, const uint8_t *body,
+				       size_t len, uint8_t *cp)
+{
+	uint8_t dummy;
+
+	return radiant_act_ble_command(&fx.core, fx.now, (uint8_t)slot, body,
+				       len, cp != NULL ? cp : &dummy);
+}
+
+static struct radiant_act_proc *cmd(const uint8_t *body, size_t len)
+{
+	return cmd_on(fx.slot, body, len, NULL);
+}
+
+static struct radiant_act_proc *shift(int8_t n)
+{
+	uint8_t b[4];
+	size_t len = radiant_act_shifting_shift_body(++fx.seq, n, 0xFF, b);
+
+	return cmd(b, len);
+}
+
+static struct radiant_act_proc *set_gear(uint8_t g)
+{
+	uint8_t b[3];
+	size_t len = radiant_act_shifting_set_gear_body(g, 0xFF, b);
+
+	return cmd(b, len);
+}
+
+static struct radiant_act_proc *input(uint8_t control, uint8_t function,
+				      uint8_t action, uint8_t press_id)
+{
+	uint8_t b[7];
+	size_t len = radiant_act_shifting_input_body(++fx.seq, control,
+						      function, action,
+						      press_id, 0, b);
+
+	return cmd(b, len);
+}
+
+static void tap(uint8_t control, uint8_t function, uint8_t press_id)
+{
+	(void)input(control, function, RADIANT_ACT_ACTION_PRESSED, press_id);
+	(void)input(control, function, RADIANT_ACT_ACTION_RELEASED, press_id);
+}
+
+static void expect(const struct radiant_act_proc *p, uint8_t state,
+		   uint8_t reason)
+{
+	zassert_not_null(p);
+	zassert_equal(p->state, state, "state %u, want %u (reason %u)",
+		      p->state, state, p->reason);
+	zassert_equal(p->reason, reason, "reason %u, want %u", p->reason,
+		      reason);
+}
+
+static int events(uint8_t code, uint8_t last[8])
+{
+	int n = 0;
+
+	for (uint8_t i = 0; i < fx.core.ring_n; i++) {
+		const uint8_t *e = fx.core.ring[(fx.core.ring_head + i) %
+						RADIANT_ACT_EVENT_RING];
+
+		if (e[3] == code) {
+			n++;
+			if (last != NULL) {
+				memcpy(last, e, 8);
+			}
+		}
+	}
+	return n;
+}
+
+static struct radiant_act_shifting_p2 page2(void)
+{
+	uint8_t raw[8];
+	struct radiant_act_shifting_p2 p;
+
+	radiant_act_shifting_page2_raw(&fx.core, raw);
+	zassert_ok(radiant_act_shifting_p2_decode(raw, &p));
+	return p;
+}
+
+static struct radiant_act_shifting_p1 page1(void)
+{
+	uint8_t raw[8];
+	struct radiant_act_shifting_p1 p;
+
+	radiant_act_shifting_page1_raw(&fx.core, raw);
+	zassert_ok(radiant_act_shifting_p1_decode(raw, &p));
+	return p;
+}
+
+static void set_param(int slot, uint8_t pid, uint8_t value, uint8_t state,
+		      uint8_t reason)
+{
+	const uint8_t b[3] = { RADIANT_ACT_OP_SET_PARAMETER, pid, value };
+
+	expect(cmd_on(slot, b, sizeof(b), NULL), state, reason);
+}
+
+/* ── 3.9: steps, limits, the wait ────────────────────────────────────────── */
+
+ZTEST(act_shifting, test_not_configured)
+{
+	defaults();
+	fx.sc.gear_count = 0xFF;
+	start();
+	zassert_equal(radiant_act_shifting_count(&fx.core), -1);
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_NOT_CONFIGURED);
+}
+
+ZTEST(act_shifting, test_quick_taps_add_to_the_target)
+{
+	struct radiant_act_proc *a, *b;
+
+	defaults();
+	start();
+	a = shift(1);
+	expect(a, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(30);
+	b = shift(1);
+	expect(b, RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	zassert_equal(fx.gc.target, 6);
+	advance(500);
+	zassert_equal(fx.gc.gear, 6);
+	zassert_equal(a->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(b->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.target, -1);
+	zassert_equal(page1().shift_count, 2);
+}
+
+ZTEST(act_shifting, test_limits)
+{
+	defaults();
+	start();
+	fx.gc.gear = 10;
+	/* a command at the limit: rejected, not counted (5.2) */
+	expect(shift(1), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	expect(set_gear(11), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	zassert_equal(page2().refused_harder, 0);
+}
+
+ZTEST(act_shifting, test_direct_press_at_the_limit_is_blocked_and_counted)
+{
+	defaults();
+	start();
+	fx.gc.gear = 10;
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 10);
+	zassert_equal(page2().refused_harder, 1);
+	zassert_equal(page2().refused_easier, 0);
+}
+
+ZTEST(act_shifting, test_reverse_tap_cancels_waiting)
+{
+	struct radiant_act_proc *w, *r;
+
+	defaults();
+	start();
+	(void)shift(1);
+	w = shift(1);
+	r = shift(-1);
+	expect(w, RADIANT_ACT_CANCELLED, RADIANT_ACT_R_REVERSED);
+	expect(r, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ALREADY);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5);
+}
+
+ZTEST(act_shifting, test_the_wait_is_bounded_busy_event_17)
+{
+	uint8_t e[8];
+
+	defaults();
+	start();          /* two waiting steps */
+	(void)shift(1);
+	expect(shift(1), RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	expect(shift(1), RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BUSY);
+	zassert_equal(events(RADIANT_ACT_SHIFTING_EV_BUSY, e), 1);
+	zassert_equal(e[5], 8, "the gear it would have reached");
+	advance(1000);
+	zassert_equal(fx.gc.gear, 7);
+}
+
+ZTEST(act_shifting, test_protection_blocks_event_18)
+{
+	uint8_t e[8];
+
+	defaults();
+	start();
+	fx.protect_mask = 1u << 5;
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_PROTECTION);
+	zassert_equal(events(RADIANT_ACT_SHIFTING_EV_PROTECTION, e), 1);
+	zassert_equal(e[5], 5);
+	expect(set_gear(5), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_PROTECTION);
+	expect(shift(-1), RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+}
+
+ZTEST(act_shifting, test_set_gear_supersedes)
+{
+	struct radiant_act_proc *a, *w, *g;
+
+	defaults();
+	start();
+	a = shift(1);
+	w = shift(1);
+	g = set_gear(8);
+	zassert_equal(w->state, RADIANT_ACT_SUPERSEDED);
+	zassert_equal(a->state, RADIANT_ACT_SUPERSEDED);
+	expect(g, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(1000);
+	zassert_equal(fx.gc.gear, 8);
+	zassert_equal(g->state, RADIANT_ACT_COMPLETED);
+	/* the gear it has: completed, already */
+	expect(set_gear(8), RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ALREADY);
+}
+
+ZTEST(act_shifting, test_a_step_after_stop_follows_the_stopped_move)
+{
+	static const uint8_t stop[] = { RADIANT_ACT_OP_STOP };
+	struct radiant_act_proc *late;
+
+	defaults();
+	start();
+	(void)set_gear(8);
+	advance(30);
+	(void)cmd(stop, sizeof(stop));
+	zassert_equal(fx.gc.target, 5);
+	late = shift(1);
+	expect(late, RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	advance(500);
+	zassert_equal(late->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 6);
+	zassert_equal(fx.gc.target, -1);
+}
+
+/* ── TOGGLE, RECOVER, TRIM ──────────────────────────────────────────────── */
+
+ZTEST(act_shifting, test_toggle_needs_two_gears)
+{
+	uint8_t b[3];
+	size_t len;
+	uint8_t cp = 0;
+	struct radiant_act_proc *p;
+
+	defaults();
+	start();
+	len = radiant_act_shifting_toggle_body(1, 0xFF, b);
+	p = cmd_on(fx.slot, b, len, &cp);
+	zassert_true(p == NULL ? cp == RADIANT_ACT_CP_NOT_SUPPORTED
+			       : p->reason == RADIANT_ACT_R_NOT_SUPPORTED,
+		     "cp %u", cp);
+
+	defaults();
+	fx.sc.type = RADIANT_ACT_SHIFTING_TWO_SPEED;
+	fx.sc.gear_count = 2;
+	fx.sc.gear = 0;
+	start();
+	len = radiant_act_shifting_toggle_body(1, 0xFF, b);
+	p = cmd(b, len);
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(fx.gc.gear, 1);
+}
+
+ZTEST(act_shifting, test_impact_and_recover)
+{
+	static const uint8_t rec[] = { RADIANT_ACT_SHIFTING_OP_RECOVER };
+
+	defaults();
+	start();
+	radiant_act_shifting_impact(&fx.core, fx.now);
+	zassert_true(radiant_act_fault_bit(&fx.core));
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_POSITION_UNKNOWN);
+	expect(cmd(rec, sizeof(rec)), RADIANT_ACT_COMPLETED,
+	       RADIANT_ACT_BASIS_ESTIMATED);
+	advance(500);
+	expect(shift(1), RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(500);
+	/* RECOVER with the position known: already */
+	expect(cmd(rec, sizeof(rec)), RADIANT_ACT_COMPLETED,
+	       RADIANT_ACT_BASIS_ALREADY);
+}
+
+ZTEST(act_shifting, test_impact_during_a_shift_counts_a_failed_shift)
+{
+	struct radiant_act_proc *a, *w;
+
+	defaults();
+	start();
+	a = shift(1);
+	w = shift(1);
+	radiant_act_shifting_impact(&fx.core, fx.now);
+	expect(a, RADIANT_ACT_FAILED, RADIANT_ACT_R_POSITION_UNKNOWN);
+	expect(w, RADIANT_ACT_FAILED, RADIANT_ACT_R_POSITION_UNKNOWN);
+	zassert_equal(page2().failed, 1);
+	zassert_equal(fx.gc.target, -1);
+}
+
+ZTEST(act_shifting, test_page2_counters_restart_with_a_new_session)
+{
+	defaults();
+	start();
+	fx.gc.refused_harder = 3;
+	fx.gc.failed = 2;
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_equal(page2().refused_harder, 0);
+	zassert_equal(page2().failed, 0);
+	zassert_false(page2().automatic_seen);
+}
+
+ZTEST(act_shifting, test_trim_parameter_is_the_trim)
+{
+	int app;
+	uint8_t b[4];
+	int64_t v;
+
+	defaults();
+	fx.sc.type = RADIANT_ACT_SHIFTING_FRONT;
+	fx.sc.gear_count = 2;
+	fx.sc.gear = 0;
+	fx.sc.trim_steps = 3;
+	begin();
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	app = pair(RADIANT_ACT_WINDOW_APP, ADDR);
+	fx.slot = app;
+	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 4, RADIANT_ACT_REJECTED,
+		  RADIANT_ACT_R_OUT_OF_RANGE);
+	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 2, RADIANT_ACT_COMPLETED,
+		  RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.gc.trim, 2);
+	expect(cmd(b, radiant_act_shifting_trim_body(1, -1, 0xFF, b)),
+	       RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_true(radiant_act_param(&fx.core, RADIANT_ACT_SHIFTING_P_TRIM,
+				       &v));
+	zassert_equal(v, 1);
+	zassert_equal(page2().trim, 1);
+	expect(cmd(b, radiant_act_shifting_trim_body(2, 3, 0xFF, b)),
+	       RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+
+	/* a rear without trim */
+	defaults();
+	begin();
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	app = pair(RADIANT_ACT_WINDOW_APP, ADDR);
+	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 1, RADIANT_ACT_REJECTED,
+		  RADIANT_ACT_R_NOT_SUPPORTED);
+	zassert_equal(page2().trim, -126, "0x82: no trim");
+}
+
+ZTEST(act_shifting, test_low_battery_parameter)
+{
+	int app;
+
+	defaults();
+	start();
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	app = pair(RADIANT_ACT_WINDOW_APP, ADDR2);
+	set_param(app, RADIANT_ACT_SHIFTING_P_LOW_BATTERY, 30,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	radiant_act_set_battery(&fx.core, 25);
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BATTERY);
+}
+
+/* ── 3.8: automation ────────────────────────────────────────────────────── */
+
+ZTEST(act_shifting, test_automatic_shift_guards)
+{
+	uint8_t e[8];
+
+	defaults();
+	start();
+	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 6, 1),
+		      "manual mode");
+	zassert_true(radiant_act_set_mode(&fx.core, RADIANT_ACT_MODE_AUTOMATIC,
+					  RADIANT_ACT_LOCAL, 0));
+	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 11, 1),
+		      "out of range");
+	fx.protect_mask = 1u << 7;
+	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 7, 1),
+		      "protected");
+	zassert_true(radiant_act_shifting_automatic(&fx.core, fx.now, 6, 3));
+	zassert_equal(events(RADIANT_ACT_EV_AUTOMATIC_CHANGE, e), 1);
+	zassert_equal(e[4], 3);
+	zassert_equal(e[5], 4);
+	zassert_equal(e[6], 6);
+	advance(500);
+	zassert_equal(fx.gc.gear, 6);
+	radiant_act_shifting_impact(&fx.core, fx.now);
+	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 5, 1),
+		      "position lost");
+}
+
+/* ── Section 10: Gear Changer Data ──────────────────────────────────────── */
+
+ZTEST(act_shifting, test_data_notified_on_change)
+{
+	struct radiant_act_shifting_data d;
+	uint8_t v[RADIANT_ACT_SHIFTING_DATA_MAX];
+	int n;
+
+	defaults();
+	start();
+	n = radiant_act_shifting_data(&fx.core, v, sizeof(v));
+	zassert_true(n >= (int)RADIANT_ACT_SHIFTING_DATA_FIXED, "%d", n);
+	zassert_ok(radiant_act_shifting_data_decode(v, (size_t)n, &d));
+	zassert_equal(d.gear, 4);
+	zassert_equal(d.gear_count, 11);
+	(void)shift(1);
+	advance(300);
+	zassert_true(fx.notifies > 0);
+	zassert_ok(radiant_act_shifting_data_decode(fx.note, fx.note_len, &d));
+	zassert_equal(d.gear, 5);
+	n = fx.notifies;
+	advance(1000);
+	zassert_equal(fx.notifies, n, "no change, no notification");
+}
+
+/* ── 3.5: the default input map ─────────────────────────────────────────── */
+
+ZTEST(act_shifting, test_input_functions_step)
+{
+	defaults();
+	start();
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5);
+	tap(1, RADIANT_ACT_SHIFTING_FN_EASIER, 2);
+	advance(300);
+	zassert_equal(fx.gc.gear, 4);
+	/* a front press on a lone rear: no action (event 16) */
+	tap(2, RADIANT_ACT_SHIFTING_FN_FRONT_HARDER, 3);
+	zassert_equal(events(RADIANT_ACT_SHIFTING_EV_NO_ACTION, NULL), 1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 4);
+}
+
+/* OWNER-PENDING: first-press-id */
+/* After a session change there is no previous press id: the first press
+ * is new whatever its id (the model). */
+ZTEST(act_shifting, test_first_press_after_a_new_session_is_new)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+
+	defaults();
+	start();
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	advance(100);
+	expect(cmd(request, sizeof(request)), RADIANT_ACT_COMPLETED,
+	       RADIANT_ACT_R_NONE);
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 6, "the same id after the restart is new");
+}
+
+/* ── 3.6, 3.7: the group ────────────────────────────────────────────────── */
+
+static void primary_with_front(void)
+{
+	defaults();
+	fx.sc.primary = true;
+	start();
+	fx.member.reachable = true;
+	zassert_ok(radiant_act_shifting_attach_member(
+		&fx.core, 1, RADIANT_ACT_SHIFTING_FRONT, true, &LINK,
+		&fx.member));
+}
+
+ZTEST(act_shifting, test_primary_forwards_a_front_press)
+{
+	struct radiant_act_proc *p;
+
+	primary_with_front();
+	p = input(2, RADIANT_ACT_SHIFTING_FN_FRONT_HARDER,
+		  RADIANT_ACT_ACTION_PRESSED, 1);
+	advance(10);
+	zassert_equal(fx.member.n, 1, "sent to the member");
+	zassert_equal(fx.member.len, 4);
+	zassert_equal(fx.member.body[0], RADIANT_ACT_SHIFTING_OP_SHIFT);
+	zassert_equal((int8_t)fx.member.body[2], 1);
+	zassert_equal(fx.member.body[3], RADIANT_ACT_CR_FORWARDED << 4,
+		      "the reason: forwarded");
+	zassert_true(fx.member.max_age >= 10);
+	expect(p, RADIANT_ACT_PENDING, RADIANT_ACT_R_WAIT_MEMBER);
+	fx.member.answer = true;
+	fx.member.state = RADIANT_ACT_COMPLETED;
+	fx.member.reason = RADIANT_ACT_BASIS_ASSUMED;
+	advance(50);
+	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+	zassert_equal(fx.gc.gear, 4, "the rear did not move");
+}
+
+ZTEST(act_shifting, test_forward_times_out)
+{
+	struct radiant_act_proc *p;
+
+	primary_with_front();
+	p = input(2, RADIANT_ACT_SHIFTING_FN_FRONT_EASIER,
+		  RADIANT_ACT_ACTION_PRESSED, 1);
+	advance(1500);
+	expect(p, RADIANT_ACT_PENDING, RADIANT_ACT_R_WAIT_MEMBER);
+	advance(600);
+	expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
+}
+
+ZTEST(act_shifting, test_forward_member_unreachable)
+{
+	struct radiant_act_proc *p;
+
+	primary_with_front();
+	fx.member.reachable = false;
+	p = input(2, RADIANT_ACT_SHIFTING_FN_FRONT_HARDER,
+		  RADIANT_ACT_ACTION_PRESSED, 1);
+	advance(10);
+	expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_MEMBER_MISSING);
+}
+
+ZTEST(act_shifting, test_front_trim_from_the_heard_rear)
+{
+	struct radiant_act_shifting_p1 r = {
+		.gear = 4, .requested_gear = 0xFF, .gear_count = 12,
+	};
+	uint8_t raw[8];
+
+	defaults();
+	fx.sc.type = RADIANT_ACT_SHIFTING_FRONT;
+	fx.sc.gear_count = 2;
+	fx.sc.gear = 0;
+	start();
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), -1,
+		      "nothing heard");
+	radiant_act_shifting_p1_encode(&r, raw);
+	radiant_act_shifting_hear_member(&fx.core, fx.now, raw, 0);
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), 4);
+	advance(1000);
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), 4);
+	advance(1100);
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), -1,
+		      "stale: neutral");
+	r.gear = 9;
+	radiant_act_shifting_p1_encode(&r, raw);
+	radiant_act_shifting_hear_member(&fx.core, fx.now, raw, 3000);
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), -1,
+		      "heard too long ago");
+	radiant_act_shifting_hear_member(&fx.core, fx.now, raw, 0);
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), 9);
+	zassert_equal(fx.gc.gear, 0, "listening moves nothing");
+}
+
+ZTEST(act_shifting, test_members_bounded)
+{
+	defaults();
+	fx.sc.primary = true;
+	start();
+	zassert_ok(radiant_act_shifting_attach_member(
+		&fx.core, 1, RADIANT_ACT_SHIFTING_FRONT, true, &LINK,
+		&fx.member));
+	zassert_ok(radiant_act_shifting_attach_member(
+		&fx.core, 2, RADIANT_ACT_SHIFTING_HUB, true, &LINK, &fx.member));
+	zassert_equal(radiant_act_shifting_attach_member(
+			      &fx.core, 3, RADIANT_ACT_SHIFTING_HUB, true, &LINK,
+			      &fx.member),
+		      -ENOMEM);
+	/* the same index replaces */
+	zassert_ok(radiant_act_shifting_attach_member(
+		&fx.core, 2, RADIANT_ACT_SHIFTING_HUB, false, &LINK,
+		&fx.member));
+	radiant_act_shifting_detach_member(&fx.core, 2);
+	zassert_ok(radiant_act_shifting_attach_member(
+		&fx.core, 3, RADIANT_ACT_SHIFTING_HUB, true, &LINK, &fx.member));
+}
+
+/* ── Declarations and set-up ────────────────────────────────────────────── */
+
+ZTEST(act_shifting, test_declarations_16_and_17)
+{
+	uint8_t p[8];
+	struct radiant_act_shifting_decl16 d16 = { 0 };
+	struct radiant_act_shifting_decl17 d17 = { 0 };
+	bool seen16 = false, seen17 = false;
+
+	defaults();
+	start();
+	for (uint8_t i = 0; radiant_act_declaration(&fx.core, i, p); i++) {
+		if (p[1] == 16u) {
+			zassert_ok(radiant_act_shifting_decl16_decode(p, &d16));
+			seen16 = true;
+		} else if (p[1] == 17u) {
+			zassert_ok(radiant_act_shifting_decl17_decode(p, &d17));
+			seen17 = true;
+		}
+	}
+	zassert_true(seen16 && seen17);
+	zassert_equal(d16.type, RADIANT_ACT_SHIFTING_REAR);
+	zassert_equal(d16.max_gears, fx.sc.max_gears);
+	zassert_equal(d16.max_per_command, fx.sc.max_per_command);
+	zassert_equal(d16.shift_time_ms, fx.sc.shift_time_ms);
+	zassert_equal(d17.max_waiting, fx.sc.max_waiting);
+}
+
+ZTEST(act_shifting, test_init_refuses_bad_config)
+{
+	struct radiant_act_shifting s;
+
+	defaults();
+	fx.sc.max_waiting = RADIANT_ACT_SHIFTING_WAITING_MAX + 1u;
+	zassert_equal(radiant_act_shifting_init(&s, &fx.sc), -EINVAL);
+	defaults();
+	fx.sc.gear_count = (uint8_t)(fx.sc.max_gears + 1u);
+	zassert_equal(radiant_act_shifting_init(&s, &fx.sc), -EINVAL);
+	defaults();
+	fx.sc.shift_time_ms = 0;
+	zassert_equal(radiant_act_shifting_init(&s, &fx.sc), -EINVAL);
 }
 
 ZTEST_SUITE(act_shifting, NULL, NULL, NULL, NULL, NULL);
