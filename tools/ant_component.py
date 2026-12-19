@@ -7793,6 +7793,9 @@ class Strength(Component):
         within 4; then the fill order."""
         self.n = n
         sc = self.sched
+        got = self.s28.pick(self, n)          # page 60: the even messages
+        if got is not None:
+            return self._other(got)
         if sc["since1"] >= 2:
             return self._sent1()
         for h in sc["heads"]:

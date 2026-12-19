@@ -757,6 +757,22 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 45 | **Teach by buttons** has one grammar (section 16.6): open, choose, press, confirm, at most 30 s, no motion while it runs. Its result is an ordinary input map entry | 16.6 |
 | 46 | Strength's *set in progress* is strength's kind reason 64, a refinement of *blocked: busy* | 15.5 |
 | 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
+| 48 | Phase 2 clarification: a **second configuration session** while another holds configuration is *rejected* reason 30, Control Point `0x05` (section 15.3), not *blocked* | 12.13, 15.3 |
+| 49 | Phase 2 clarification: an **override** starts with a rider-rank Motion or Mode command while automation is on or a lower rank set the target; further rider commands renew it; it ends at its timeout (cause 0), a rider preset (2), or the rider's `SET_MODE` or Release Control (1) | 12.6 |
+| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4; any command before `Request Control` in the session is *rejected* reason 1, on both radios | 12.9, 15.5 |
+| 51 | Phase 2 clarification: `Request Control` with description revision `0xFF` is a controller that has no description, and is accepted | 15.1, 16.4 |
+| 52 | Phase 2 clarification: event 1 (procedure) is logged only for Motion and Mode procedures that executed | 20.3 |
+| 53 | Phase 2 clarification: a repeated `ri` frame is recognised against the last 4 accepted counters of its slot: it is answered and not run again, and is not counted as a bad tag | 14.4 |
+| 54 | Phase 2 clarification: suspension `STEP` saturates at the last setting, and is *blocked: at limit* only when no setting is left in that direction | Part 3 |
+| 55 | Phase 2 clarification: the teach list's *adjust* item, and the adjust modifier, are input-map action 4 (trim) with value 0 | 16.6 |
+| 56 | Phase 2 clarification: an *Input* that is *held*, *released* or ignored by rule 3 is answered *completed*, basis 3 | 16.2 |
+| 57 | Phase 2 clarification: event 0 (end of a transfer) answers a Query or RACP request and is not kept in the event ring | 20.3 |
+| 58 | Phase 2 clarification: a RadiANT RACP-style request is answered with the Query answer pages, tagged to the requester | 17, 20.3 |
+| 59 | Phase 2 clarification: a **pending slot** (section 28.1.6) answers any command other than `Request Control` *rejected* reason 2 | 28.1.6 |
+| 60 | Phase 2 clarification: a complete page 61 set whose set check fails ends the window *failed* (status 1), as a second sender would | 28.1.5 |
+| 61 | Phase 2 clarification: with `X_AUTH` on, the wrapped root goes after every accepted `Request Control` of a RadiANT slot (paired in a window or added by the app), one slot's delivery at a time, so a controller that missed it gets it by asking again | 28.2.4 |
+| 62 | Phase 2 clarification, **for owner review**: the wrap keys take the root's full 32-bit generation G, but the air carries only its low 4 bits (subpage 3), so a controller cannot know G. The reference model tries generations with those low bits, upward from the last it knew (0 at first), up to 256 tries, and takes the one whose MAC verifies. Carrying G in the wrap (or a fixed G for the wrap keys) would remove the search | 28.2.4, 28.2.5 |
+| 63 | Phase 2 clarification: the reference model sends its routine pages in one window in eight when `X_AUTH` is on (section 28.2.6 leaves the share to the maker). Strength keeps its own schedule (strength section 4.6), so its windows may have holes; in a pairing window its page 60 takes the even messages and the 4.6 schedule the odd ones | 28.2.6 |
 
 ### 11.1 Owner rulings at the Phase 1 checkpoint (2026-12-18)
 

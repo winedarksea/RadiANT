@@ -1282,6 +1282,13 @@ class PairingTests(unittest.TestCase):
             step(c)
         self.assertEqual(c.s28.win["status"], A.PAIR_INCOMPLETE)
 
+    def test_strength_pairs_too(self):
+        c = make("strength")
+        c.open_window(A.WINDOW_REMOTE)
+        p = S28.RadiantPairer(c.clock, A.WINDOW_REMOTE)
+        state, _ = pair_over_air(c, p)
+        self.assertEqual(state, "joined")
+
     def test_page61_outside_a_window_is_counted(self):
         c = make("dropper")
         c.radiant_receive(A.encode_key_frame(61, 0, bytes(32)))

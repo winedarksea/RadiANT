@@ -14,6 +14,15 @@ interface; it loads this module on first use.
   component gets ``ComponentSection28()`` (pairing on, X_AUTH off).
 - ``RadiantPairer``: the controller side of a window (28.1.2-28.1.6).
 - ``XAuthReceiver``: a keyed receiver of page 1 (28.2.7).
+
+PROVISIONAL (2026-12-18): a second revision of section 28 after its
+security review will change the X_AUTH key or nonce (W bound in), how the
+generation G is delivered (authenticated, monotonic), the anchor and floor
+rules, and the pending-slot confirmation. This module follows the text at
+b58037a1 for those parts (``k_p1``, ``xauth_window_tag``, ``bcast_wrap``,
+``XAuthReceiver``, ``RadiantPairer._unwrap``,
+``ComponentSection28.request_control_accepted``); the window's frames and
+its collection rules are the stable part.
 """
 
 from __future__ import annotations
