@@ -39,7 +39,8 @@
  *     answered *blocked: overridden*, or page 1 showing *operator override*,
  *     stops the sink: it sends nothing until page 1 shows the override has
  *     ended (the fan's override timeout, 10 min by default), and then sends
- *     the target it holds now, once. Without page 1 it tries again after
+ *     the target it holds now, once. Refused as overridden with no page 1
+ *     showing the override, it tries again once after
  *     RADIANT_FAN_SINK_OVERRIDE_RETRY_MS.
  *   - Any other refusal (battery, fault, mode, ...) is not repeated: the
  *     same target is not sent again until it changes or the fan's session
@@ -72,7 +73,9 @@
  *
  * The struct API below is kernel-free and takes the time as milliseconds;
  * the native_sim tests drive it directly. The radiant_fan_sink_* calls with
- * no struct are the bus sink's one instance, behind a mutex.
+ * no struct are the bus sink's one instance, behind a mutex: thread context
+ * only, and io.send and the controller's persist hook run with it held, so
+ * they must not block for long or call back into the sink.
  */
 #ifndef RADIANT_FAN_SINK_H_
 #define RADIANT_FAN_SINK_H_

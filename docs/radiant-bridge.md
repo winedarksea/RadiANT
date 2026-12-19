@@ -1616,7 +1616,7 @@ a head unit would:
   percentage and never treats the rounded value it reads back as a mismatch.
 - **Only on a change, rate limited.** A speed goes out when the rule's target
   differs from the one the fan last took, never per sample (§12.2), and no two
-  commands are closer than `_MIN_INTERVAL_S` (10 s): a target that moves inside
+  speed or stop commands are closer than `_MIN_INTERVAL_S` (10 s): a target that moves inside
   the interval is sent once, as its newest value, when the interval ends. One
   command is in flight at a time, retransmitted each fan period (250 ms) until
   a tagged page 33 answers it or the controller gives it up at 2.52 s.
@@ -1625,7 +1625,10 @@ a head unit would:
   sink stops on either sign — page 1 byte 4 bit 4 (*operator override*), or a
   `SET_SPEED` answered *blocked: overridden* — and sends nothing until page 1
   shows the override ended; then it sends the target it holds now, once.
-  With no page 1 heard it tries once more 630 s after the refusal. Any other
+  Refused with no page 1 showing the override, it tries once more 630 s
+  after the refusal. (The fan core renews an override on each press at the
+  fan, so it ends at the timeout or a mode change, not at the rider's next
+  press.) Any other
   refusal (battery, fault, mode) is not repeated for the same target.
 - **Stop after *T*.** §12.6: a head unit that drives a fan sends `STOP` when
   its activity ends. Once no strap has been worn for `_STOP_AFTER_S` (60 s) —
@@ -1640,7 +1643,8 @@ a head unit would:
   `Request Control` if needed and the current target, once. A command left
   unanswered makes the next one wait the minimum interval, doubling to 5 min
   while nothing answers, so a fan the bridge hears but cannot reach is not
-  sent a burst train.
+  sent a burst train. A `STOP` given up that way is still owed and goes
+  again when the hold ends.
 - **The application's part.** The sink owns no radio and no keys. The
   application pairs the fan with the head-unit role, keeps its
   `struct radiant_act_ctl`, opens the fan's channel, and calls

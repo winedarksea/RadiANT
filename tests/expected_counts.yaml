@@ -584,8 +584,8 @@ min_scenarios: 84
 # 2026-12-19 (bluefin dropper, EC plan 4 wave B): +27 (radiant.dropper, new): 30975 + 27.
 # 2026-12-19 (bluefin susp, EC plan 4 wave B): +21 (radiant.act_suspension, new): 31002 + 21.
 # 2026-12-19 (bluefin aero, EC plan 4 wave B): +30 (radiant.act_aero, new): 31023 + 30.
-# 2026-12-19 (bluefin fansink, EC plan 5b): +17 (radiant.fan_sink, new): 31053 + 17.
-min_testcases: 31070
+# 2026-12-19 (bluefin fansink, EC plan 5b): +19 (radiant.fan_sink, new): 31053 + 19.
+min_testcases: 31072
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1284,8 +1284,8 @@ min_cases.radiant.act_aero: 30
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
 # override by page 1 and by result, stop after T, link loss, restart, fallback,
-# refusals, heart rate to fan, the persist hook.
-min_cases.radiant.fan_sink: 17
+# refusals, heart rate to fan, the persist hook, a STOP given up, a renewed override.
+min_cases.radiant.fan_sink: 19
 # radiant.dropper (2026-12-19, bluefin dropper, EC plan 4 wave B): radiant/tests/dropper -
 # every tests/vectors/ecomp/dropper.json vector byte-exact (1), the section 24
 # cases and the dropper traces hand-ported (24), and the dropper model's parity

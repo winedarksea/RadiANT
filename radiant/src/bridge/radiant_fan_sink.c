@@ -116,12 +116,16 @@ void radiant_fan_sink_init(struct radiant_fan_sink *fs,
 }
 
 /* The controller's resend after *rejected: stale session* (its io.send):
- * out through the application's channel like every other burst. */
+ * out through the application's channel like every other burst. The resend
+ * is the same command under a new counter, and the sink has at most one in
+ * flight, so that is the counter whose answer it now waits for. */
 static void ctl_resend(void *user, const uint8_t burst[24], uint32_t counter)
 {
 	struct radiant_fan_sink *fs = user;
 
-	(void)counter;
+	if (fs->pending) {
+		fs->pend_counter = counter;
+	}
 	if (!fs->lost && fs->io.send != NULL) {
 		fs->io.send(fs->io.user, burst);
 	}
@@ -148,7 +152,9 @@ void radiant_fan_sink_attach(struct radiant_fan_sink *fs,
 		memset(&fs->io, 0, sizeof(fs->io));
 	}
 	if (ctl != NULL) {
-		fs->app_io = ctl->io;
+		if (ctl->io.send != ctl_resend) {
+			fs->app_io = ctl->io; /* not a second attach */
+		}
 		ctl->io.user = fs;
 		ctl->io.persist = ctl_persist;
 		ctl->io.send = ctl_resend;
@@ -204,6 +210,19 @@ static bool command(struct radiant_fan_sink *fs, int64_t now,
 	return true;
 }
 
+/* Nothing useful came back: the next command waits the minimum interval,
+ * doubling each time, to RADIANT_FAN_SINK_BACKOFF_MAX_MS. */
+static void back_off(struct radiant_fan_sink *fs, int64_t now)
+{
+	fs->backoff_ms = fs->backoff_ms == 0u
+				 ? (fs->cfg.min_interval_ms != 0u
+					    ? fs->cfg.min_interval_ms
+					    : RADIANT_FAN_SINK_RETRY_MS)
+				 : MIN(2u * fs->backoff_ms,
+				       (uint32_t)RADIANT_FAN_SINK_BACKOFF_MAX_MS);
+	fs->hold_until_ms = now + fs->backoff_ms;
+}
+
 static bool is_speed_op(uint8_t op)
 {
 	return op == RADIANT_ACT_OP_MOVE_TO || op == RADIANT_ACT_OP_STOP;
@@ -214,15 +233,19 @@ static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 		   uint8_t reason)
 {
 	fs->pending = false;
-	fs->backoff_ms = 0u; /* it answered */
 	fs->st.last_opcode = fs->pend_op;
 	fs->st.last_state = state;
 	fs->st.last_reason = reason;
 
 	if (fs->pend_op == RADIANT_ACT_OP_REQUEST_CONTROL) {
+		fs->backoff_ms = 0u; /* it answered */
 		if (state <= RADIANT_ACT_COMPLETED) {
 			fs->controlling = true;
 			fs->rc_refused = false;
+		} else if (state == RADIANT_ACT_FAILED &&
+			   reason == RADIANT_ACT_R_RESTART) {
+			/* a restart, not a refusal: the new session's Request
+			 * Control goes at once */
 		} else {
 			fs->rc_refused = true;
 			fs->rc_refused_ms = now;
@@ -273,10 +296,13 @@ static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 		fs->sent = -1;
 		break;
 	default:
-		/* cancelled, expired, partial: unknown where it stands */
+		/* cancelled, expired, partial: unknown where it stands, and
+		 * not a reason to answer at the full rate */
 		fs->sent = -1;
-		break;
+		back_off(fs, now);
+		return;
 	}
+	fs->backoff_ms = 0u; /* a real answer */
 }
 
 /* A result the controller holds for the command in flight. */
@@ -378,13 +404,10 @@ static void retransmit(struct radiant_fan_sink *fs, int64_t now)
 	fs->pending = false;
 	fs->sent = -1;
 	fs->controlling = false;
-	fs->backoff_ms = fs->backoff_ms == 0u
-				 ? (fs->cfg.min_interval_ms != 0u
-					    ? fs->cfg.min_interval_ms
-					    : RADIANT_FAN_SINK_RETRY_MS)
-				 : MIN(2u * fs->backoff_ms,
-				       (uint32_t)RADIANT_FAN_SINK_BACKOFF_MAX_MS);
-	fs->hold_until_ms = now + fs->backoff_ms;
+	if (fs->pend_op == RADIANT_ACT_OP_STOP) {
+		fs->had_rider = true; /* the STOP is still owed */
+	}
+	back_off(fs, now);
 }
 
 static bool rate_ok(const struct radiant_fan_sink *fs, int64_t now)
@@ -430,9 +453,10 @@ void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
 	    now_ms < fs->hold_until_ms) {
 		return;
 	}
-	if (fs->overridden &&
+	if (fs->overridden && !fs->p1_override &&
 	    now_ms - fs->overridden_ms >= RADIANT_FAN_SINK_OVERRIDE_RETRY_MS) {
-		/* no page 1 said it ended: try once more */
+		/* refused as overridden, and no page 1 heard saying so: try
+		 * once more */
 		fs->overridden = false;
 		fs->sent = -1;
 	}

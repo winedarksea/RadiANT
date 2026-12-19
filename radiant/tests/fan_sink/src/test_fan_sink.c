@@ -337,6 +337,7 @@ ZTEST(fan_sink, test_procedure_carries_reason_class)
 {
 	uint8_t state;
 	uint8_t slot;
+	int found = 0;
 
 	run_ms(1000);
 	rider(0, RADIANT_FAN_LEVEL_ZONE3);
@@ -349,8 +350,10 @@ ZTEST(fan_sink, test_procedure_carries_reason_class)
 		    p->slot == (uint8_t)fx.slot) {
 			zassert_equal(p->reason_class, 2u);
 			zassert_equal(p->f.reason, RADIANT_FAN_REASON_PHYSIOLOGY);
+			found++;
 		}
 	}
+	zassert_true(found > 0, "no SET_SPEED procedure at the fan");
 	radiant_act_last(&fx.core, &state, &slot);
 	zassert_equal(slot, (uint8_t)fx.slot);
 	zassert_equal(fx.fan.requested, 100);
@@ -770,4 +773,47 @@ ZTEST(fan_sink, test_persist_hook_kept)
 	radiant_fan_sink_detach_ctl();
 	zassert_equal(fx.ctl.io.user, (void *)&fx);
 	zassert_equal(fx.ctl.io.persist, persist);
+}
+
+/* A STOP the fan never answered is still owed: sent again once the hold
+ * after the give-up ends and the fan can hear the bridge again. */
+ZTEST(fan_sink, test_stop_given_up_is_sent_again)
+{
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	run_ms(55000);
+	fx.up_to_fan = false;      /* the fan is heard but does not hear */
+	run_ms(8000);
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP) > 0, true);
+	zassert_equal(fx.fan.requested, 66, "the STOP reached the fan");
+	fx.up_to_fan = true;
+	run_ms(30000);
+	zassert_equal(fx.fan.requested, 0);
+	zassert_false(status().fan_heard == false);
+	zassert_equal(status().last_opcode, RADIANT_ACT_OP_STOP);
+}
+
+/* Refused as overridden while page 1 still shows the override past the
+ * sink's own retry time (an override renewed at the fan): no retry. */
+ZTEST(fan_sink, test_no_retry_while_page1_shows_override)
+{
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	run_ms(4000);
+	zassert_true(status().overridden);
+	n = distinct();
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	/* the rider presses the fan's button every 5 minutes: renewed */
+	for (int i = 0; i < 4; i++) {
+		run_ms(5 * 60 * 1000);
+		(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	}
+	zassert_equal(distinct(), n, "sent during a renewed override");
+	zassert_true(status().overridden);
 }
