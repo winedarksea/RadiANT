@@ -80,6 +80,24 @@ the same outcome and decode the same state page after every step.
 | `strength_schedule` | `messages`, `attempt_every`, `set_size`, `rest_messages`, `details` |
 | `check` | nothing: only `expect` |
 
+### Levers (`describe` with `lever`)
+
+The lever models the traces name, from `tools/ec_reference.py` `LEVERS`.
+Control ids are those of the Describe records (actuator section 16.4);
+the functions are the shifting section 3.4 values. Side is byte 2 bits 0-1
+of record 0: 0 not stated, 1 left, 2 right.
+
+| Lever | From | Side | Controls (id: function) |
+|---|---|---|---|
+| `lever-two-button` | shifting 11, device 1 | 2 right | 0: `0x10` harder; 1: `0x11` easier |
+| `lever-one-button-left` | shifting 11, device 2 | 1 left | 0: `0x00` unassigned |
+| `lever-one-button-right` | shifting 11, device 2 | 2 right | 0: `0x00` unassigned |
+| `lever-one-button-none` | shifting 11, trial 1 | 0 not stated | 0: `0x00` unassigned |
+| `lever-four-button` | shifting 11, trial 2 | 2 right | 0: `0x10` harder; 1: `0x11` easier; 2: `0x12` front harder; 3: `0x13` front easier |
+
+A `press` or `tap` without `press_id` uses the next id of that control,
+starting at 1.
+
 ### Expectations (`expect`)
 
 | Key | Meaning |

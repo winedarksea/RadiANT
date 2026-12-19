@@ -2089,6 +2089,7 @@ class Review1c41bae2Tests(unittest.TestCase):
 
     def test_f26_strength_statistics(self):
         c = make("strength")
+        c.features |= 1 << 16        # page 13 and MCV need bit 16 (ST 4.4)
         for m in (500, 600, 800, 450):
             c.attempt(mcv=m, counted=m != 800)
         c.end_set(A.SET_END_COMMAND)
@@ -2124,6 +2125,106 @@ class Review1c41bae2Tests(unittest.TestCase):
                 break
         self.assertEqual(r.results[n], (A.FAILED, A.R_RESTART))
         self.assertNotIn(n, r.outstanding)
+
+
+class ExitCheckTests(unittest.TestCase):
+    """The clean-room exit check's class C items: the model and traces
+    disagreed with clear spec text (tools/ec_exitcheck)."""
+
+    @staticmethod
+    def ref(name):
+        return _load("ec_reference").build(name, clock=A.FakeClock(1000.0))
+
+    def test_c1_strength_velocity_loss_after_one_eligible_attempt(self):
+        """ST 3.6: one counted attempt with a valid MCV is eligible, so
+        the loss is 0 %, not *not available*; 0xFD without bit 16, whose
+        MCV is *not supported*."""
+        c = self.ref("strength-bar-imu")
+        self.assertEqual(A.decode_page(c.kind, c.page1())["velocity_loss"],
+                         0xFE)                        # no set yet
+        c.attempt(mcv=520)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["velocity_loss"], 0)
+        self.assertEqual(c.data_value()[-1], 0)
+        c.attempt(mcv=600)
+        c.attempt(mcv=450)                            # ref fastest 600
+        self.assertEqual(A.decode_page(c.kind, c.page1())["velocity_loss"],
+                         25)
+        c.end_set(A.SET_END_LOCAL)
+        self.assertEqual(A.decode_page(c.kind, c._set_page(c.sets[-1], 11))
+                         ["velocity_loss"], 25)
+        c.attempt(mcv=500, counted=False)             # a new set, none eligible
+        self.assertEqual(A.decode_page(c.kind, c.page1())["velocity_loss"],
+                         0xFE)
+        g = self.ref("strength-rep-counter")          # no bit 16
+        g.attempt(mcv=520)
+        self.assertEqual(A.decode_page(g.kind, g.page1())["velocity_loss"],
+                         0xFD)
+        self.assertEqual(A.decode_page(g.kind, g._head(g.last_attempt))
+                         ["mcv"], 0xFFFD)
+
+    def test_c2_mains_declares_mains(self):
+        """A 12.13, A 21 decl 4: a mains component declares source 2."""
+        c = self.ref("fan-three-speed")
+        decl = [A.decode_page(c.kind, p) for p in c.declarations()]
+        d4 = next(d for d in decl if d["id"] == 4)
+        self.assertEqual((d4["source"], d4["page82"]), (2, 0))
+
+    def test_c3_discrete_aero_declares_its_position_count(self):
+        """FC 4.3 decl 16 byte 4: the number of positions of a discrete
+        element, as many as declaration 19 lists."""
+        c = self.ref("aero-helmet-vent")
+        recs = c.declarations()
+        d16 = next(p for p in recs if p[1] == 16)
+        n19 = sum(1 for p in recs if p[1] == 19)
+        self.assertEqual(n19, 2)
+        self.assertEqual(d16[4], n19)
+
+    def test_c6_failed_change_leaves_a_consistent_target(self):
+        """FC 2.3 rule 4, FC 5.10 bytes 4-5: target set 1 always comes with
+        a target. A change that fails leaves the target as it was."""
+        c = self.ref("tire-reservoir")
+        ctl = radiant(c)
+        c.measure(3200)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(2000)
+        c.measure(valid=False)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_SENSOR))
+        p1 = A.decode_page(c.kind, c.page1())
+        self.assertEqual((p1["target_set"], p1["target"]), (0, 0xFFFF))
+        # with an earlier target, that target comes back
+        c.measure(3200)
+        c.clear_faults()
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.advance(60000)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+        c.measure(3500)                               # a fresh reading
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(1000)
+        c.measure(valid=False)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_SENSOR))
+        p1 = A.decode_page(c.kind, c.page1())
+        self.assertEqual((p1["target_set"], p1["target"]), (1, 3500))
+
+    def test_c7_gear_source_is_the_lever(self):
+        """SH 5.2 page 2 byte 7: a gear reached by a lever tap has source
+        1 (lever input); one reached by SHIFT has 2 (shift command)."""
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.confirm_stationary()
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["source"], 0)
+        ctl = lever(c)
+        press(ctl, 0, A.ACT_PRESSED, 1)
+        press(ctl, 0, A.ACT_RELEASED, 1)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["source"],
+                         A.GS_LEVER)
+        app = radiant(c, key=KEY2)
+        app.send({"opcode": A.OP_GC_SHIFT, "request_sequence": 1, "n": 1})
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["source"],
+                         A.GS_COMMAND)
+
 
 if __name__ == "__main__":
     unittest.main()

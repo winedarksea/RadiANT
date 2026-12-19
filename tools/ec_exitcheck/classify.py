@@ -19,18 +19,6 @@ RULES = [
     ("fan page 1: trace asserts 'requested'", "C",
      "FC 12.8 byte 2: requested speed is meaningful only when request present is 1; trace shows bit 6 = 0 "
      "yet checks requested = 33"),
-    ("declaration 4: no page 82", "C",
-     "A 12.13: a mains component declares its power source in declaration 4; A 21 decl 4 byte 2 has 2 mains; "
-     "trace (scenario 'declaration 4 says mains') sends 0xFF unknown"),
-    ("aero decl 16 byte 4", "C",
-     "FC 4.3 decl 16 byte 4: the number of positions (discrete); the trace's decl 19 has 2 entries, decl 16 says 5"),
-    ("tire page 1: target set is 1", "C",
-     "FC 2.3 rule 4 and FC 5.10 page 1 bytes 4-5: with target set = 1 the target is a value; trace sends 0xFFFF"),
-    ("shifting page 2 byte 7", "C",
-     "SH 5.2 page 2 byte 7: source of the current gear; gear 11 was reached by a lever tap (1), trace has 0 none"),
-    ("strength page 1 byte 6", "C",
-     "ST 3.6: one counted attempt with a valid MCV is eligible, loss = 0 %; page 1 byte 6 0xFE is only "
-     "'no eligible attempt yet, or no set' (ST 4.2, ST 11 item 3)"),
 ]
 
 
