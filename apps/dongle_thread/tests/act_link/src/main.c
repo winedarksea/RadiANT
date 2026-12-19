@@ -625,6 +625,84 @@ ZTEST(act_link, test_held_command_asked_again_completes)
 	zassert_equal(fan_state.requested, 45);
 }
 
+/* The same through the real controller's page-48 candidate rule: the
+ * command runs but its answer is not heard, and a forged untagged *stale
+ * session* refusal and a forged page 48 with another id make the controller
+ * hold it (its retransmission refused, -ENOENT). The component's own page 48
+ * and its tagged answer to Request Control confirm the id it went under, the
+ * controller asks it again under its own counter through io.send, the link
+ * sends it, and the component answers with the result it kept: completed,
+ * not a false timeout. */
+ZTEST(act_link, test_held_by_candidate_rule_completes)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_ctl_proc *p;
+	struct radiant_act_p33 st;
+	struct radiant_act_p48 p48 = { .kind = RADIANT_ACT_KIND_FAN };
+	uint8_t page[8];
+	uint32_t counter;
+	uint32_t sid;
+	uint32_t resends;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	sid = c->l.ctl.session_id;
+	c->on = false;
+	zassert_ok(command(c, "move_to 25", 73));
+	zassert_true(c->burst);
+	c->burst = false;                 /* it runs; its answer is not heard */
+	(void)eq_glue_burst(&c->g, now, 0, false, &c->b[0]);
+	(void)eq_glue_burst(&c->g, now, 1, false, &c->b[8]);
+	(void)eq_glue_burst(&c->g, now, 2, true, &c->b[16]);
+	act_link_sent(&c->l, now, true);
+	counter = c->l.cmds[0].counter;
+	for (int i = 0; i < 6; i++) {     /* its tagged answers go unheard */
+		struct radiant_act_tx tx;
+
+		(void)eq_glue_slot(&c->g, now, &tx);
+		now += c->period_ms;
+		radiant_act_advance(&c->g.core, now);
+		act_link_tick(&c->l, now);
+	}
+	resends = c->l.n.resends;
+	memset(&st, 0, sizeof(st));
+	st.state = RADIANT_ACT_REJECTED;
+	st.slot = c->l.p.slot;
+	st.procedure = (uint16_t)(counter & 0xFFFFu);
+	st.reason = RADIANT_ACT_R_STALE_SESSION;
+	st.progress = 0xFF;
+	st.remaining = 0xFF;
+	st.reason_class = RADIANT_ACT_CR_NONE;
+	radiant_act_p33_encode(&st, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	p48.session_id = sid ^ 0x000101u;   /* forged */
+	radiant_act_p48_encode(&p48, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	if (c->burst) {                      /* Request Control under it: lost */
+		c->burst = false;
+		act_link_sent(&c->l, now, true);
+	}
+	p48.session_id = sid;                /* the component's own */
+	radiant_act_p48_encode(&p48, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	zassert_false(c->l.ctl.confirmed, "a candidate until a tagged answer");
+	p = proc_of(c, counter);
+	zassert_not_null(p);
+	zassert_true(p->held, "held for the confirmation");
+	{
+		uint8_t out[24];
+
+		zassert_equal(radiant_act_ctl_retransmit(&c->l.ctl, now, counter, out), -ENOENT);
+	}
+	c->on = true;
+	c->next = now;
+	wait_final(c, 200);
+	zassert_equal(c->tag, 73);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u (held %u)", c->state,
+		      c->reason, c->l.n.held);
+	zassert_equal(fan_state.requested, 25);
+	zassert_true(c->l.n.resends > resends, "asked again through io.send");
+}
+
 /* Held past its answer time: kept for ACT_LINK_HOLD_MS, then *unknown*. */
 ZTEST(act_link, test_held_command_kept_then_unknown)
 {
