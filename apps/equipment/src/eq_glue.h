@@ -96,6 +96,14 @@ bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx);
 uint8_t eq_glue_every(struct eq_glue *g);
 void eq_glue_set_every(struct eq_glue *g, uint8_t every);
 
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+/* The battery source's reading (eq_battery_percent(), eq_kind.h): 0-100 %
+ * goes to the core (radiant_act_set_battery: page 82 and the low-battery
+ * rule of 9 and 12.13, which ends a motion in flight); anything else is
+ * "no battery, or not known" and changes nothing. True when it went in. */
+bool eq_glue_battery(struct eq_glue *g, int percent);
+#endif
+
 /* One packet of an inbound burst: `seq` the burst sequence (0 the first
  * packet), `last` the last packet. A complete 3-packet burst goes to the
  * core. Returns the procedure the core ran or answered, or NULL. */

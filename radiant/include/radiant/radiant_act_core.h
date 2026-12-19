@@ -476,6 +476,11 @@ struct radiant_act_kind_ops {
 	/* The kind's declaration records, i = 0, 1, ...: false ends. */
 	bool (*declaration)(struct radiant_act_core *c, uint8_t i,
 			    uint8_t out[8]);
+	/* True while the kind still refers to procedure `index` (the
+	 * dropper's release in progress): the pool then reclaims it only when
+	 * nothing else is left, as it does the core's own references (the
+	 * model's kind_proc_referenced). */
+	bool (*proc_referenced)(const struct radiant_act_core *c, uint8_t index);
 };
 
 /* ── Configuration and hooks ────────────────────────────────────────────── */
@@ -839,6 +844,11 @@ struct radiant_act_proc *radiant_act_proc_at(struct radiant_act_core *c,
 					     uint8_t index);
 uint8_t radiant_act_proc_index(const struct radiant_act_core *c,
 			       const struct radiant_act_proc *p);
+/* True while something refers to procedure `index` (the motion, the last
+ * procedure, a slot's remembered results, a press, or the kind's
+ * proc_referenced hook): the pool takes it only when nothing else is left. */
+bool radiant_act_proc_referenced(const struct radiant_act_core *c,
+				 uint8_t index);
 uint8_t radiant_act_used_slots(const struct radiant_act_core *c);
 uint8_t radiant_act_room_for(const struct radiant_act_core *c, uint8_t role);
 uint32_t radiant_act_observer_period(const struct radiant_act_core *c);

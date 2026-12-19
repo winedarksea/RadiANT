@@ -1021,4 +1021,61 @@ ZTEST(dropper_kind, test_m1_lock_ends_a_release)
 	expect(r, ST(FAILED), R(LOCKED));
 }
 
+/* The release in progress is referenced through the kind's hook
+ * (radiant_act_kind_ops.proc_referenced, the model's
+ * kind_proc_referenced): with nothing else in the core pointing at it and
+ * every other pool entry busy and newer, a new procedure takes one of
+ * those, never the release. */
+ZTEST(dropper_kind, test_release_is_referenced_by_the_kind)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	struct radiant_act_proc *r;
+	struct radiant_act_proc *q;
+	uint8_t slot;
+	uint8_t ri;
+
+	start(passive, NULL);
+	slot = rider();
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	expect(r, ST(EXECUTING), R(NONE));
+	ri = radiant_act_proc_index(&fx.core, r);
+	zassert_true(radiant_act_proc_referenced(&fx.core, ri));
+	/* the core's own references gone: the kind's is left */
+	fx.core.motion = RADIANT_ACT_NO_PROC;
+	fx.core.last_proc = RADIANT_ACT_NO_PROC;
+	for (uint8_t s = 0; s < RADIANT_ACT_SLOTS; s++) {
+		fx.core.slots[s].nresults = 0;
+	}
+	zassert_true(radiant_act_proc_referenced(&fx.core, ri),
+		     "the release is the kind's");
+	zassert_false(radiant_act_proc_referenced(&fx.core, RADIANT_ACT_PROCS));
+	for (uint8_t i = 0; i < RADIANT_ACT_PROCS; i++) {
+		if (i != ri) {
+			fx.core.procs[i].used = true;
+			fx.core.procs[i].state = ST(EXECUTING);
+			fx.core.procs[i].serial = r->serial + 1u + i;
+			zassert_false(radiant_act_proc_referenced(&fx.core, i));
+		}
+	}
+	q = cmd(slot, request, sizeof(request));
+	zassert_not_equal(q, r, "the pool took the release");
+	zassert_equal(radiant_act_dropper_release_proc(&fx.core), r);
+	expect(r, ST(EXECUTING), R(NONE));
+	/* the stand-ins go again */
+	for (uint8_t i = 0; i < RADIANT_ACT_PROCS; i++) {
+		if (i != ri && &fx.core.procs[i] != q) {
+			memset(&fx.core.procs[i], 0, sizeof(fx.core.procs[i]));
+		}
+	}
+	/* ended, it is no longer the kind's */
+	(void)hold(slot);
+	zassert_is_null(radiant_act_dropper_release_proc(&fx.core));
+	fx.core.motion = RADIANT_ACT_NO_PROC;
+	fx.core.last_proc = RADIANT_ACT_NO_PROC;
+	for (uint8_t s = 0; s < RADIANT_ACT_SLOTS; s++) {
+		fx.core.slots[s].nresults = 0;
+	}
+	zassert_false(radiant_act_proc_referenced(&fx.core, ri));
+}
+
 ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, NULL, NULL);

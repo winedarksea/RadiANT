@@ -321,8 +321,11 @@ uint8_t radiant_act_proc_index(const struct radiant_act_core *c,
 	return p == NULL ? NO_PROC : (uint8_t)(p - c->procs);
 }
 
-static bool proc_referenced(const struct radiant_act_core *c, uint8_t i)
+bool radiant_act_proc_referenced(const struct radiant_act_core *c, uint8_t i)
 {
+	if (i >= RADIANT_ACT_PROCS) {
+		return false;
+	}
 	if (c->motion == i || c->last_proc == i) {
 		return true;
 	}
@@ -344,7 +347,9 @@ static bool proc_referenced(const struct radiant_act_core *c, uint8_t i)
 			return true;
 		}
 	}
-	return false;
+	/* the kind's own (the dropper's release in progress) */
+	return c->kind != NULL && c->kind->proc_referenced != NULL &&
+	       c->kind->proc_referenced(c, i);
 }
 
 /* A free procedure: an unused one, else the oldest finished one nothing
@@ -366,7 +371,7 @@ static struct radiant_act_proc *proc_new(struct radiant_act_core *c)
 			if (pass == 0 && !radiant_act_proc_terminal(p)) {
 				continue;
 			}
-			if (pass < 2 && proc_referenced(c, i)) {
+			if (pass < 2 && radiant_act_proc_referenced(c, i)) {
 				continue;
 			}
 			if (pick < 0 || p->serial < c->procs[pick].serial) {

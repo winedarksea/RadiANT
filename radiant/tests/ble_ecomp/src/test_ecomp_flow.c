@@ -339,6 +339,45 @@ ZTEST(ecomp_flow, test_remove_controller_deletes_its_bond)
 	zassert_true(radiant_ble_ecomp_may_pair(&fx.e, fx.now, a2) < 0);
 }
 
+/* 28.1.6: any role removes its own slot. The answer still goes to the
+ * requester (the model's proc.conn): the Control Point response, Success,
+ * and the Status record of the procedure, though the slot is gone by the
+ * time the core reports - and only then is the bond deleted. */
+ZTEST(ecomp_flow, test_remove_own_slot_is_answered)
+{
+	uint8_t a1[6];
+	uint8_t rm[] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 1 };
+	int i;
+
+	fx_init(NULL);
+	fx_addr(1, a1);
+	zassert_equal(fx_pair(0, 2, RADIANT_ACT_WINDOW_APP), 0);
+	zassert_equal(fx_pair(1, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	zassert_equal(fx_request_control(1), RADIANT_ACT_CP_SUCCESS);
+	fx_clear();
+	zassert_equal(fx_write(1, CHR(CP), rm, sizeof(rm)), ATT(OK));
+	(void)fx_drain();
+	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 1), -1, "slot gone");
+	i = fx_find(1, CHR(CP), 0);
+	zassert_true(i >= 0, "no Control Point response to the requester");
+	zassert_equal(fx.out[i].data[0], RADIANT_ACT_CP_RESPONSE);
+	zassert_equal(fx.out[i].data[1], RADIANT_ACT_OP_REMOVE_CONTROLLER);
+	zassert_equal(fx.out[i].data[2], RADIANT_ACT_CP_SUCCESS);
+	zassert_equal(last_state(1, RADIANT_ACT_OP_REMOVE_CONTROLLER),
+		      RADIANT_ACT_COMPLETED, "no Status record to the requester");
+	zassert_equal(count(0, CHR(CP)), 0, "the other link got an answer");
+	zassert_equal(fx.nunpaired, 1, "its bond goes");
+	zassert_mem_equal(fx.unpaired[0], a1, 6);
+	/* the answer is not left on for a later procedure of that slot */
+	zassert_false(fx.e.req_active);
+	fx_clear();
+	zassert_equal(fx_write(1, CHR(CP), rm, sizeof(rm)), ATT(OK));
+	(void)fx_drain();
+	i = fx_find(1, CHR(CP), 0);
+	zassert_equal(fx.out[i].data[2], RADIANT_ACT_CP_NOT_PERMITTED);
+	zassert_equal(count(1, CHR(STATUS)), 0);
+}
+
 ZTEST(ecomp_flow, test_deleted_bond_removes_its_slot)
 {
 	uint8_t a1[6];
