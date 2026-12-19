@@ -305,7 +305,7 @@ struct radiant_act_s28 {
 	uint32_t holes[RADIANT_ACT_XAUTH_KEEP];
 	uint8_t holes_n;
 	bool has_last_stale;
-	uint32_t last_stale;
+	int32_t last_stale;        /* <= 0 when carried into a new epoch */
 	/* the window (28.1) */
 	uint8_t win;               /* enum radiant_act_win_state */
 	uint8_t scalar[32];

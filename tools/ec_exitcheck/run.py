@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Phase 2 exit check: a counterpart implemented from the specs alone,
 replayed against tests/vectors/ecomp/*.json and the scenario traces.
 

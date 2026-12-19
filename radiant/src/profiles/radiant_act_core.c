@@ -3945,6 +3945,42 @@ static void s28_clear_pages(struct radiant_act_s28 *s)
 	s->holes_n = 0;
 }
 
+/* Whole message periods since the key epoch began (28.2.2), unclamped to
+ * the index range: m = floor((d * 32768000 + counts) / (counts * 10^6)). */
+static int64_t s28_periods(const struct radiant_act_core *c)
+{
+	int64_t counts = radiant_act_observer_period(c);
+	int64_t d = c->now - c->s28.epoch_t0;
+
+	if (d < 0) {
+		d = 0;
+	}
+	if (d > (int64_t)1 << 37) {
+		d = (int64_t)1 << 37;  /* past any index */
+	}
+	return (d * 32768000 + counts) / (counts * 1000000);
+}
+
+/* A new key epoch restarts the index at 0, and one stale-session window
+ * in any 4W messages (28.2.6) counts message periods: the last answer
+ * keeps its distance as an index at or below 0, and one 4W or more back
+ * is forgotten. As the model's _carry_stale. */
+static void s28_carry_stale(struct radiant_act_core *c)
+{
+	struct radiant_act_s28 *s = &c->s28;
+	int64_t gap;
+
+	if (!s->has_last_stale) {
+		return;
+	}
+	gap = s28_periods(c) - (int64_t)s->last_stale;
+	if (gap < (int64_t)(4u * s->w)) {
+		s->last_stale = (int32_t)-gap;
+	} else {
+		s->has_last_stale = false;
+	}
+}
+
 static void s28_rotate(struct radiant_act_core *c)
 {
 	struct radiant_act_s28 *s = &c->s28;
@@ -3953,6 +3989,7 @@ static void s28_rotate(struct radiant_act_core *c)
 	s->has_root = true;
 	s->generation++;
 	s->epoch = 0;
+	s28_carry_stale(c);
 	s->epoch_t0 = c->now;
 	s28_clear_pages(s);
 	s->rootq_n = 0;
@@ -3975,6 +4012,7 @@ static void s28_new_epoch(struct radiant_act_core *c)
 		s28_rotate(c);
 		return;
 	}
+	s28_carry_stale(c);
 	s->epoch_t0 = c->now;
 	s28_clear_pages(s);
 	c->wake493 = true;
@@ -3985,17 +4023,8 @@ static void s28_new_epoch(struct radiant_act_core *c)
  * / 32.768 ms, so m = floor((d * 32768000 + counts) / (counts * 10^6)). */
 static uint32_t s28_message_index(struct radiant_act_core *c)
 {
-	int64_t counts = radiant_act_observer_period(c);
-	int64_t d = c->now - c->s28.epoch_t0;
-	int64_t m;
+	int64_t m = s28_periods(c);
 
-	if (d < 0) {
-		d = 0;
-	}
-	if (d > (int64_t)1 << 37) {
-		d = (int64_t)1 << 37;  /* past any index: a new epoch below */
-	}
-	m = (d * 32768000 + counts) / (counts * 1000000);
 	if (m >= (int64_t)INDEX_LIMIT) {
 		s28_new_epoch(c);
 		m = 0;
@@ -4374,16 +4403,15 @@ static bool s28_stale_answer_allowed(struct radiant_act_core *c)
 	{
 		uint32_t m = s28_message_index(c);
 
-		/* Signed, as the model compares: the index restarts with each
-		 * key epoch and the last answer's index is kept across it, so
-		 * an index below it refuses until it has passed it by 4W. */
+		/* Signed: a new key epoch carries the last answer over as an
+		 * index at or below 0 (s28_carry_stale). */
 		if (c->s28.has_last_stale &&
 		    (int64_t)m - (int64_t)c->s28.last_stale <
 		    (int64_t)(4u * c->s28.w)) {
 			return false;
 		}
 		c->s28.has_last_stale = true;
-		c->s28.last_stale = m;
+		c->s28.last_stale = (int32_t)m;
 		return true;
 	}
 }

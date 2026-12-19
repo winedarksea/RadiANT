@@ -216,15 +216,29 @@ class ComponentSection28(A.Section28Hooks):
         self.epoch += 1
         if self.epoch >= EPOCH_LIMIT:
             return self._rotate(c)
+        self._carry_stale(c)
         self.epoch_t0 = c.now
         self._pages, self._holes = {}, set()
         c.wake493 = True
+
+    def _carry_stale(self, c):
+        """Rebase the last stale-session answer onto the index of the epoch
+        that starts now. The index restarts at 0, and one window in any 4W
+        messages (28.2.6) counts message periods, not indexes: the answer
+        keeps its distance as an index at or below 0, and one 4W or more
+        back is forgotten."""
+        if self._last_stale is None:
+            return
+        old = int((c.now - self.epoch_t0) / c.observer_period_ms() + 1e-6)
+        gap = old - self._last_stale
+        self._last_stale = -gap if gap < 4 * self.w else None
 
     def _rotate(self, c):
         """A new K_bcast (28.2.5): G + 1, E = 0, one record."""
         self.k_bcast = bytes(c.rng.getrandbits(8) for _ in range(16))
         self.generation = (self.generation + 1) & 0xFFFFFFFF
         self.epoch = 0
+        self._carry_stale(c)
         self.epoch_t0 = c.now
         self._pages, self._holes = {}, set()
         self.root_queue, self.root_frames = [], []
