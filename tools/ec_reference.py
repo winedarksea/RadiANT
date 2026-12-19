@@ -303,13 +303,13 @@ REFERENCE = {
         "suspension", AC, "§25 (element type 1)",
         "A fork with open, pedal, firm and lock settings",
         dict(settings=((0, 0), (1, 1), (2, 2), (3, 3)),
-             fallback_setting=A.SEM_OPEN),
+             fallback_setting=A.SEM_OPEN, element_type=1),
         script=_suspension),
     "suspension-shock": Reference(
         "suspension", AC, "§25 (element type 2)",
         "A rear shock with open, pedal and firm",
         dict(settings=((0, 0), (1, 1), (2, 2)), fallback_setting=A.SEM_OPEN,
-             devnum=0x1235),
+             element_type=2, devnum=0x1235),
         script=_suspension),
     # strength 1.2 ----------------------------------------------------
     "strength-rep-counter": Reference(

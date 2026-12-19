@@ -126,6 +126,22 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;dropper_passive.conf;dropper_ble.conf"
+
+  # The suspension (actuator section 25): the reference fork on RadiANT,
+  # the shock with its travel sensor on BLE alone.
+  equipment.ant_suspension:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;suspension_fork.conf"
+  equipment.ble_suspension:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;suspension_shock.conf;suspension_ble.conf"
   # The active aero element (kind 4): the helmet vent (device 3) on RadiANT,
   # the panel (device 4) with its speed sensor heard directly on RadiANT, the
   # panel on BLE (with aero_ble.conf).

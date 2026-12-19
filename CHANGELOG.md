@@ -74,6 +74,13 @@ reads.
   two reference devices: a two-position helmet vent (`aero_helmet_vent.conf`)
   and a measured panel with a sample speed automation (`aero_panel.conf`),
   which can listen to one ANT+ speed sensor directly.
+- Equipment Component suspension (kind 2, device type `0x74`, provisional):
+  `CONFIG_RADIANT_ACT_SUSPENSION` runs a fork or a rear shock with discrete
+  settings: SET_POSITION, STEP by firmness rank (blocked at the limit),
+  TOGGLE, the lock, automatic mode, a fallback setting on communication
+  loss and an optional travel page, on RadiANT and as BLE Suspension Data.
+  `apps/equipment` builds the reference fork (`suspension_fork.conf`) and
+  shock (`suspension_shock.conf`), each with a scripted automatic mode.
 
 ### Changed
 

@@ -19,6 +19,7 @@ class Dropper), in tools/ec_dropper_parity.py, and the aero element
     python tools/ec_kind_parity.py strength [--check | --seed 3 --print]
     python tools/ec_kind_parity.py aero [--check | --seed 3 --print [--ble]]
     python tools/ec_kind_parity.py dropper [--check | --seed 3 --print [--ble]]
+    python tools/ec_kind_parity.py suspension [--check | --seed 3 --print]
 
 The machinery is tools/ec_core_parity.py's (Run, BleRun: the transcript of
 every frame, time step, local action, random draw and message); this file
@@ -437,6 +438,8 @@ def main(argv=None):
         return _load("ec_aero_parity").main(argv[1:])
     if argv[:1] == ["dropper"]:
         return _load("ec_dropper_parity").main(argv[1:])
+    if argv[:1] == ["suspension"]:
+        return _load("ec_suspension_parity").main(argv[1:])
     if argv[:1] == ["fan"]:
         argv = argv[1:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])

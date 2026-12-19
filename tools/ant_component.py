@@ -6009,6 +6009,7 @@ class Dropper(_Moving):
 # --------------------------------------------------------------------------
 
 SEM_OPEN, SEM_SUPPORT, SEM_FIRM, SEM_LOCK = 0, 1, 2, 3
+FB_SUSP_TRAVEL = 1 << 16          # 25.1: the travel page (page 2)
 
 
 class Suspension(_Moving):
@@ -6024,22 +6025,29 @@ class Suspension(_Moving):
     latency = (LATENCY_B, LATENCY_C)
 
     def __init__(self, settings=((0, 0), (1, 1), (2, 2), (3, 3)),
-                 fallback_setting=SEM_OPEN, change_ms=150.0, **kw):
+                 fallback_setting=SEM_OPEN, change_ms=150.0, element_type=1,
+                 power_loss=0, total_travel=0xFFFF, travel=False, **kw):
         self.settings = list(settings)          # [(semantic, rank)]
         self.fallback_setting = fallback_setting
         self.change_ms = change_ms
+        self.element_type = element_type        # declaration 16 byte 2
+        self.power_loss_behaviour = power_loss  # declaration 16 byte 4
+        self.total_travel = total_travel        # 0.1 mm, 0xFFFF unknown
+        self.travel = travel                    # bit 16: page 2, Data bit 0
+        self.travel_in_use = None               # 0.1 mm, None unknown
         self.setting = self.settings[0][0]
         self.target = None
         super().__init__(**kw)
 
     def default_features(self):
-        return FB_PARAMETERS | FB_HISTORY | FB_AUTOMATIC
+        return FB_PARAMETERS | FB_HISTORY | FB_AUTOMATIC | \
+            (FB_SUSP_TRAVEL if self.travel else 0)
 
     def kind_declarations(self):
-        out = [(16, {"type": 1, "settings": len(self.settings),
-                     "power_loss": 0, "fallback_hold": 0,
+        out = [(16, {"type": self.element_type, "settings": len(self.settings),
+                     "power_loss": self.power_loss_behaviour, "fallback_hold": 0,
                      "fallback_setting": self.fallback_setting,
-                     "total_travel": 0xFFFF}),
+                     "total_travel": self.total_travel}),
                (17, {"wake_sources": 0b10011, "awake_10s": 180,
                      "keepalive_10ms": 10, "max_waiting": 0xFF,
                      "standby_5ms": 50})]
@@ -6108,6 +6116,9 @@ class Suspension(_Moving):
         self.do_toggle(proc)
 
     def do_toggle(self, proc):
+        if SEM_OPEN not in [s for s, _r in self.settings]:
+            # nothing to toggle between without *open* (as the C)
+            return self._set(proc, REJECTED, R_NOT_SUPPORTED)
         base = self.target if self.target is not None else self.setting
         self._change(proc, self.toggle_setting() if base == SEM_OPEN
                      else SEM_OPEN)
@@ -6115,11 +6126,33 @@ class Suspension(_Moving):
     def stop_motion(self):
         self.target = None
 
+    def _drop_procedures(self):
+        """A restart drops the change in progress with its procedure: the
+        target goes too, or page 1 would show *changing* with nothing left
+        to finish it (actuator 9; the gear changer's rule)."""
+        _Moving._drop_procedures(self)
+        self.target = None
+
+    def travel_sensor(self, travel):
+        """The travel sensor (bit 16): travel in use, 0.1 mm, or None.
+        A measurement, not a state change: SEQ stays."""
+        self.travel_in_use = travel
+
+    def travel_fields(self):
+        t, total = self.travel_in_use, self.total_travel
+        pct = 0xFF if t is None or total in (0, 0xFFFF) else \
+            min(100, t * 100 // total)
+        return {"travel_pct": pct, "travel": 0xFFFF if t is None else t,
+                "total": total}
+
     def automatic_change(self, setting, reason):
         """The maker's automation (mode automatic): blocked by the lock and
         by a rider override. Returns True if it changed."""
         if self.mode != MODE_AUTOMATIC or self.locked or \
-                self._override_active() or setting == self.setting:
+                self._override_active() or setting == self.setting or \
+                self.target is not None:
+            # a change in flight is not overtaken: its completion would
+            # overwrite the automation's setting with no event
             return False
         before = self.setting
         self.setting = setting
@@ -6162,14 +6195,23 @@ class Suspension(_Moving):
                 "locked": int(self.locked), "last_state": last_state,
                 "last_slot": last_slot, "decision_reason": self.decision_reason},
                 page=1)
+        if page == 2 and self.travel:
+            return encode_page(self.kind, dict(self.travel_fields(),
+                                               seq=self.seq), page=2)
         return None
+
+    def kind_rotation(self, n):
+        return 2 if self.travel and n % 8 == 4 else 1
 
     def data_value(self):
         p1 = self.kind_page(1)
-        return encode_data("Suspension Data", {
-            "flags": 0, "mode": self.mode, "setting": p1[2],
-            "requested": p1[3], "status": p1[4], "last_procedure": p1[5],
-            "decision_reason": self.decision_reason})
+        fields = {"flags": int(self.travel), "mode": self.mode,
+                  "setting": p1[2], "requested": p1[3], "status": p1[4],
+                  "last_procedure": p1[5],
+                  "decision_reason": self.decision_reason}
+        if self.travel:
+            fields.update(self.travel_fields())
+        return encode_data("Suspension Data", fields)
 
 
 # --------------------------------------------------------------------------

@@ -15,6 +15,7 @@
 The dropper's header has its own layout (per-selector field order, the
 codecs checked both ways) and its generator is tools/ec_dropper_vectors.py,
 to which the dropper is dispatched.
+    python tools/gen_ecomp_kind_vectors.py suspension [--check]
 
 Brake: every vector of tests/vectors/ecomp/brake.json (pages 1-5, page 57
 declarations 16 and 17, Brake Data, the SET_ABS_MODE Control Point
@@ -28,10 +29,17 @@ fields: the C test decodes it and checks those (decode only). A trace
 way. Written to radiant/tests/act_brake/src/brake_vectors.h for
 test_brake_vectors.c.
 
-Aero: the same, for tests/vectors/ecomp/aero.json and traces/aero.json
-(pages 1, 2 and 57 declarations 16-20, Aero Element Data, the MOVE_TO
-Control Point body), with one addition: a trace field given by name
-("BASIS_ASSUMED", "LOCK_MOVING", "DR_SPEED") is resolved through
+Suspension: every vector of tests/vectors/ecomp/suspension.json (pages 1
+and 2, declarations 16 and 18, Suspension Data, the SET_POSITION and STEP
+Control Point bodies), plus the suspension byte strings of the
+suspension scenarios of tests/vectors/ecomp/traces/actuator.json (the
+dropper's share of that file is the dropper's). Written to
+radiant/tests/act_suspension/src/susp_vectors.h for test_susp_vectors.c.
+
+Aero: the same as the brake, for tests/vectors/ecomp/aero.json and
+traces/aero.json (pages 1, 2 and 57 declarations 16-20, Aero Element Data,
+the MOVE_TO Control Point body), with one addition: a trace field given by
+name ("BASIS_ASSUMED", "LOCK_MOVING", "DR_SPEED") is resolved through
 tools/ant_component.py and checked too. Written to
 radiant/tests/act_aero/src/aero_vectors.h for test_aero_vectors.c.
 """
@@ -50,19 +58,30 @@ KINDS = {
     "brake": (VEC / "brake.json", VEC / "traces" / "brake.json",
               REPO / "radiant" / "tests" / "act_brake" / "src" /
               "brake_vectors.h"),
+    "suspension": (VEC / "suspension.json",
+                   VEC / "traces" / "actuator.json",
+                   REPO / "radiant" / "tests" / "act_suspension" / "src" /
+                   "susp_vectors.h"),
     "aero": (VEC / "aero.json", VEC / "traces" / "aero.json",
              REPO / "radiant" / "tests" / "act_aero" / "src" /
              "aero_vectors.h"),
 }
-# per kind: its own pages, its page 57 declarations, its Data
-# characteristic, and whether trace fields given by name are resolved
-KIND_OWN = {
-    "brake": ((1, 2, 3, 4, 5, 57), (16, 17), "Brake Data", False),
-    "aero": ((1, 2, 57), (16, 17, 18, 19, 20), "Aero Element Data", True),
-}
 
-# trace page entries kept: the kind's own pages (KIND_OWN); common pages
-# are the core's and checked by radiant/tests/act
+# Per kind: the trace pages kept, the declaration ids, the Data
+# characteristic's name, and the trace devices that are the kind's (None:
+# every scenario of the file).
+TRACE_FILTER = {
+    "brake": ((1, 2, 3, 4, 5, 57), (16, 17), "Brake Data", None),
+    "suspension": ((1, 2, 57), (16, 17, 18), "Suspension Data",
+                   "suspension-"),
+    "aero": ((1, 2, 57), (16, 17, 18, 19, 20), "Aero Element Data", None),
+}
+# kinds whose trace fields given by name are resolved through the model
+BY_NAME = ("aero",)
+
+# trace page entries kept (the brake's own pages; common pages are the
+# core's and checked by radiant/tests/act)
+BRAKE_PAGES = (1, 2, 3, 4, 5, 57)
 DATA_CHARS = ("notify", "data")
 
 
@@ -98,10 +117,19 @@ def _resolved(fields, model):
     return out
 
 
+def _kind_scenario(sc, prefix):
+    if prefix is None:
+        return True
+    devs = [sc.get("device")] + list(sc.get("devices", {}).values())
+    return any(isinstance(d, str) and d.startswith(prefix) or
+               isinstance(d, dict) and str(d.get("ref", "")).startswith(prefix)
+               for d in devs)
+
+
 def entries(vec_path, trace_path, kind="brake"):
     """(name, page, gatt, hex, fields, complete) in file order."""
-    pages, decls, data_name, by_name = KIND_OWN[kind]
-    model = _names() if by_name else None
+    pages, decls, data_name, prefix = TRACE_FILTER[kind]
+    model = _names() if kind in BY_NAME else None
     out = []
     doc = json.loads(vec_path.read_text(encoding="utf-8"))
     for v in doc["vectors"]:
@@ -109,6 +137,8 @@ def entries(vec_path, trace_path, kind="brake"):
                     v["hex"], v["fields"], True))
     trace = json.loads(trace_path.read_text(encoding="utf-8"))
     for sc in trace["scenarios"]:
+        if not _kind_scenario(sc, prefix):
+            continue
         for i, step in enumerate(sc["steps"]):
             where = "%s, step %d" % (sc["name"][:60], i + 1)
             exp = step.get("expect", {})
@@ -142,7 +172,7 @@ def header(kind):
         " * The %s's reference vectors (tests/vectors/ecomp/%s.json) and the"
         % (kind, kind),
         " * %s byte strings of its traces, for test_%s_vectors.c. */"
-        % (kind, kind),
+        % (kind, "susp" if kind == "suspension" else kind),
         "#ifndef %s_VECTORS_H_" % kind.upper(),
         "#define %s_VECTORS_H_" % kind.upper(),
         "",

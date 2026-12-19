@@ -188,6 +188,9 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_AERO
 # The dropper seatpost kind (actuator section 24).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_DROPPER
   src/profiles/radiant_act_dropper.c)
+# The suspension kind (actuator section 25).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_SUSPENSION
+  src/profiles/radiant_act_suspension.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through

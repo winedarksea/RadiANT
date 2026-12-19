@@ -127,4 +127,16 @@ config RADIANT_ACT_DROPPER
 	  (release ended), extended after T, pages 1 and 2, Seatpost Data and
 	  declarations 16 and 17.
 
+config RADIANT_ACT_SUSPENSION
+	bool "the suspension kind (kind 2, device type 0x74)"
+	default n
+	help
+	  src/profiles/radiant_act_suspension.c: the suspension element of
+	  docs/radiant-actuator.md section 25 (a fork, a rear shock) on the
+	  component core: settings by semantic id and firmness rank,
+	  SET_POSITION, STEP (blocked at the limit), TOGGLE and the toggle
+	  setting, STOP, CANCEL, the lock, automatic changes with a decision
+	  reason, the fallback setting on communication loss, the travel page
+	  (feature bit 16), page 1, Suspension Data and declarations 16-18.
+
 endif # RADIANT_ACT
