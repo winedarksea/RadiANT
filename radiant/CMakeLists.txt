@@ -464,6 +464,12 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_wss.c
   )
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_BCS src/ble/radiant_ble_bcs_encode.c)
+  # The Equipment Component Service on BLE. radiant_ble_ecomp_core.c is
+  # kernel-free and also compiled, unmodified, by radiant/tests/ble_ecomp.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_ECOMP
+    src/ble/radiant_ble_ecomp_core.c
+    src/ble/radiant_ble_ecomp.c
+  )
 endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────

@@ -66,6 +66,16 @@ bt_addr_le_t loop_central_connect(void);
  * and let the controller connect (bt_conn_le_create_auto); no scan loop. */
 void loop_central_connect_auto(const bt_addr_le_t *peer);
 
+/* The advertising data of the peer loop_central_connect() chose: its
+ * length, copied into buf[cap]. */
+size_t loop_central_adv(uint8_t *buf, size_t cap);
+
+/* True while a link is up. */
+bool loop_central_is_connected(void);
+
+/* Wait for the peer to end the link (fails after 10 s). */
+void loop_central_wait_disconnected(void);
+
 /* Disconnect and wait for the disconnected callback. */
 void loop_central_disconnect(void);
 
@@ -80,6 +90,14 @@ void loop_central_wait_security(bt_security_t level);
 /* Discover the primary service `uuid16` and its characteristics. Fails the
  * test if it is absent. */
 void loop_central_discover(uint16_t uuid16, struct loop_svc *svc);
+
+/* The same for a 128-bit service UUID (which must outlive the call). Its
+ * 128-bit characteristics are recorded by their alias, bits 0-15 of the
+ * UUID's first 32-bit word (a vendor base such as RadiANT's), so
+ * loop_central_chrc() finds them by alias. */
+struct bt_uuid;
+void loop_central_discover_uuid(const struct bt_uuid *uuid, uint16_t alias,
+				struct loop_svc *svc);
 
 /* The value handle of characteristic `uuid16` in `svc`; fails if absent. */
 uint16_t loop_central_chrc(const struct loop_svc *svc, uint16_t uuid16);

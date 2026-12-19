@@ -179,6 +179,36 @@ bool radiant_ble_pairing_window_is_open(void);
 /* Delete every bond on the default identity. Returns bt_unpair()'s result. */
 int radiant_ble_bonds_forget_all(void);
 
+/* ── Hooks (CONFIG_RADIANT_BLE_PAIRING_HOOKS) ─────────────────────────────────
+ *
+ * A service that ties bonds to something of its own (the Equipment Component
+ * Service's controller slots, docs/radiant-actuator.md 10.2) takes over three
+ * decisions. Every hook is optional. Addresses are bt_addr_le_t bytes.
+ *
+ *   - accept: whether a Pairing Request may proceed, in place of the window
+ *     check (`window_open` is that check's answer; `peer_sc` the request
+ *     asks for LE Secure Connections). A refusal costs no bond.
+ *   - bonded: a pairing completed bonded; false deletes that bond at once,
+ *     before the least recently used one would be evicted for it.
+ *   - protect: true keeps a bond out of the LRU eviction - never silently
+ *     revoked. With every other bond protected the spare key slot stays
+ *     used and the next Pairing Request is dropped by the host: the
+ *     service refuses that pairing in `accept` first.
+ *   - deleted: a bond was deleted, whatever deleted it.
+ */
+struct bt_conn;
+
+struct radiant_ble_pairing_hooks {
+	bool (*accept)(struct bt_conn *conn, bool window_open, bool peer_sc);
+	bool (*bonded)(struct bt_conn *conn,
+		       const uint8_t identity[RADIANT_BLE_ADDR_BYTES]);
+	bool (*protect)(const uint8_t identity[RADIANT_BLE_ADDR_BYTES]);
+	void (*deleted)(const uint8_t identity[RADIANT_BLE_ADDR_BYTES]);
+};
+
+/* Install (or with NULL remove) the hooks. One set at a time. */
+void radiant_ble_pairing_set_hooks(const struct radiant_ble_pairing_hooks *h);
+
 #ifdef __cplusplus
 }
 #endif

@@ -66,6 +66,50 @@ static K_WORK_DEFINE(room_work, room_work_fn);
 static void lru_work_fn(struct k_work *w);
 static K_WORK_DEFINE(lru_work, lru_work_fn);
 
+#if defined(CONFIG_RADIANT_BLE_PAIRING_HOOKS)
+static const struct radiant_ble_pairing_hooks *hooks;
+
+void radiant_ble_pairing_set_hooks(const struct radiant_ble_pairing_hooks *h)
+{
+	hooks = h;
+}
+
+/* Bonds a hook refused when they completed, deleted on the work queue. */
+#define REFUSED_N 4
+static uint8_t refused[REFUSED_N][RADIANT_BLE_ADDR_BYTES];
+static uint8_t refused_n;
+
+static void refuse_work_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	for (;;) {
+		uint8_t addr[RADIANT_BLE_ADDR_BYTES];
+		k_spinlock_key_t key = k_spin_lock(&lock);
+
+		if (refused_n == 0u) {
+			k_spin_unlock(&lock, key);
+			return;
+		}
+		refused_n--;
+		memcpy(addr, refused[refused_n], sizeof(addr));
+		k_spin_unlock(&lock, key);
+		int err = bt_unpair(BT_ID_DEFAULT, (const bt_addr_le_t *)addr);
+
+		if (err != 0) {
+			LOG_ERR("deleting a refused bond: bt_unpair %d", err);
+		}
+	}
+}
+static K_WORK_DEFINE(refuse_work, refuse_work_fn);
+
+static bool protected_bond(const uint8_t addr[RADIANT_BLE_ADDR_BYTES])
+{
+	const struct radiant_ble_pairing_hooks *h = hooks;
+
+	return h != NULL && h->protect != NULL && h->protect(addr);
+}
+#endif
+
 static bool window_allows_now(void)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -193,6 +237,11 @@ static void room_work_fn(struct k_work *w)
 				BT_ID_DEFAULT, (const bt_addr_le_t *)bonds.addr[i]);
 
 			connected[i] = c != NULL;
+#if defined(CONFIG_RADIANT_BLE_PAIRING_HOOKS)
+			/* a protected bond is never the victim: skipped as a
+			 * connected peer's is */
+			connected[i] = connected[i] || protected_bond(bonds.addr[i]);
+#endif
 			if (c != NULL) {
 				bt_conn_unref(c);
 			}
@@ -295,6 +344,22 @@ static void on_pairing_complete(struct bt_conn *conn, bool bonded)
 	if (!bonded) {
 		return;
 	}
+#if defined(CONFIG_RADIANT_BLE_PAIRING_HOOKS)
+	const struct radiant_ble_pairing_hooks *h = hooks;
+
+	if (h != NULL && h->bonded != NULL && !h->bonded(conn, (const uint8_t *)dst)) {
+		/* refused: delete it, and evict nothing for it */
+		k_spinlock_key_t rkey = k_spin_lock(&lock);
+
+		if (refused_n < REFUSED_N) {
+			memcpy(refused[refused_n++], dst, RADIANT_BLE_ADDR_BYTES);
+		}
+		k_spin_unlock(&lock, rkey);
+		(void)k_work_submit(&refuse_work);
+		LOG_WRN("bond refused by its service: deleted");
+		return;
+	}
+#endif
 
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -315,6 +380,13 @@ static void on_bond_deleted(uint8_t id, const bt_addr_le_t *peer)
 	radiant_ble_lru_forget(lru, LRU_N, (const uint8_t *)peer);
 	k_spin_unlock(&lock, key);
 	(void)k_work_submit(&lru_work);
+#if defined(CONFIG_RADIANT_BLE_PAIRING_HOOKS)
+	const struct radiant_ble_pairing_hooks *h = hooks;
+
+	if (h != NULL && h->deleted != NULL) {
+		h->deleted((const uint8_t *)peer);
+	}
+#endif
 }
 
 static struct bt_conn_auth_info_cb auth_info_cb = {
@@ -330,6 +402,21 @@ static enum bt_security_err pairing_accept(struct bt_conn *conn,
 	ARG_UNUSED(conn);
 	ARG_UNUSED(feat);
 
+#if defined(CONFIG_RADIANT_BLE_PAIRING_HOOKS)
+	const struct radiant_ble_pairing_hooks *h = hooks;
+
+	if (h != NULL && h->accept != NULL) {
+		/* AuthReq bit 3: the peer asks for LE Secure Connections */
+		bool sc = feat != NULL && (feat->auth_req & 0x08u) != 0u;
+
+		if (h->accept(conn, window_allows_now(), sc)) {
+			LOG_INF("pairing accepted by its service");
+			return BT_SECURITY_ERR_SUCCESS;
+		}
+		LOG_WRN("pairing refused by its service");
+		return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+	}
+#endif
 	if (window_allows_now()) {
 		LOG_INF("pairing accepted: the pairing window is open");
 		return BT_SECURITY_ERR_SUCCESS;

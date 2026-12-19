@@ -22,7 +22,8 @@ if(CONFIG_RADIANT_BLE_CENTRAL)
   # side; src/central_rc_tests.c says why it is a separate image.
   target_sources(app PRIVATE src/central_rc_tests.c)
 else()
-  target_sources(app PRIVATE src/central_tests.c src/loop_central.c)
+  target_sources(app PRIVATE src/central_tests.c src/central_ecomp_tests.c
+    src/loop_central.c)
 endif()
 target_include_directories(app PRIVATE ../common)
 
