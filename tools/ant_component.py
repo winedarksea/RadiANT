@@ -30,6 +30,13 @@ Two layers:
      ``key_id``, ``k_session``, ``b0``.
    - The burst carriage: ``burst_split(data) -> [(seq, last, payload)]`` and
      ``BurstAssembler``.
+   - Section 28 frames (the stable part): ``encode_pairing_beacon``,
+     ``encode_pairing_result``, ``encode_key_frame``, ``encode_root_frame``
+     (from the wrapped bytes), ``encode_pairing_frame(page, fields)``,
+     ``decode_pairing_frame(data)`` (alias ``decode_pairing_beacon``; it
+     selects the frame by page and byte 1: beacon, result, key or root),
+     ``pairing_key_set`` / ``key_set_ok`` and ``KeySetAssembler``; page 49
+     subpage 3 (``w``, ``message_index``) through ``encode_page``.
 
 2. **State machines**, driven by an injected clock so every run is
    deterministic:
@@ -61,10 +68,10 @@ RadiANT (the component is the channel master):
 - ``component.radiant_receive(data) -> None``: what a controller sent in a
   reply slot: a 24-byte page 32 burst (or its three packets joined), an
   8-byte page 35 frame, or an 8-byte page 70.
-- Pairing (the channel and beacon bytes are designed elsewhere, so this is a
-  hook): ``component.open_window(WINDOW_REMOTE | WINDOW_APP)``, then
+- Pairing: ``component.open_window(WINDOW_REMOTE | WINDOW_APP)``, then
   ``component.pair_radiant(k_slot, identity=..., route=ROUTE_WINDOW)`` returns
-  the slot or a refusal reason.
+  the slot or a refusal reason as a negative number. This is the hook the
+  section 28 exchange will call once it is settled (see below).
 
 BLE:
 
@@ -80,10 +87,19 @@ BLE:
 
 Recording: every byte the component sends or takes is appended to
 ``component.trace`` as a ``TraceRecord(t, radio, direction, what, data)``.
-Hooks for the parts designed elsewhere (Phase 2c): ``x_auth`` (a callable
-``(page_bytes) -> int`` for page 1 byte 7, default 0xFF), ``encode_pairing_beacon``
-and ``decode_pairing_beacon`` (raise NotImplementedError), and
-``Component.app_route_remote`` (None).
+Hooks for the parts not settled yet:
+
+- ``Section28Hooks``: section 28 is under revision (key confirmation before
+  the slot, a replay floor on the X_AUTH index, a broadcast-only rotating
+  root for page 1). A component takes ``section28=<Section28Hooks
+  subclass>``; the default leaves section 28 off (no page 60, page 1 byte 7
+  0xFF, no subpage 3, page 61 frames counted in ``pair_counts["ignored"]``).
+  The hooks: ``window_opened``, ``window_closed``, ``pick`` (page 60 in the
+  rotation), ``receive`` (page 61), ``tick``, ``keeps_awake``,
+  ``x_auth_declared``, ``page1_byte7``, ``subpage3`` and ``note_sent``.
+  ``component.pairing_beacon()`` builds frame 0 from the component's state
+  and ``component.room_for(role)`` gives its room byte.
+- ``Component.app_route_remote`` (None).
 
 Local actions at the component (a button, a dial, a teach step) are methods:
 ``confirm_stationary()``, ``local_teach(step)``, and each kind's own
@@ -2497,16 +2513,20 @@ def encode_pairing_frame(page, fields) -> bytes:
     raise ValueError("no pairing frame %r" % frame)
 
 
-def k_auth(k_root: bytes, session_id: int, devnum: int) -> bytes:
-    """K_auth = radiant_sec_kdf(K_root, "auth", session_id, devnum)."""
+def _frozen28_k_auth(k_root: bytes, session_id: int, devnum: int) -> bytes:
+    """K_auth as section 28.2 was frozen at 5157435b, kept only to check
+    that text's reference vectors. Section 28 is under revision (a
+    broadcast-only rotating root replaces K_root for page 1): the state
+    machines do not use this; Section28Hooks stands in for them."""
     return CRYPTO.kdf(bytes(k_root), "auth", session_id, devnum)
 
 
-def xauth_window_tag(key: bytes, devnum: int, window_start: int,
-                     packets) -> bytes:
-    """trunc_8W(CMAC(K_auth, nonce || p_0[0..6] || ...)) with the window's
-    first message index split over the epoch (high 16) and counter (low
-    16) fields, domain 0x02 (28.2.5)."""
+def _frozen28_xauth_tag(key: bytes, devnum: int, window_start: int,
+                        packets) -> bytes:
+    """The X_AUTH window tag as frozen at 5157435b (vector checking only):
+    trunc_8W(CMAC(K_auth, nonce || p_0[0..6] || ...)), the window's first
+    message index split over the epoch (high 16) and counter (low 16)
+    fields, domain 0x02."""
     message = CRYPTO.nonce_block(window_start >> 16, devnum,
                                  window_start & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
     for packet in packets:
@@ -2514,47 +2534,53 @@ def xauth_window_tag(key: bytes, devnum: int, window_start: int,
     return CRYPTO.cmac(bytes(key), message)[:len(packets)]
 
 
-class XAuthVerifier:
-    """A keyed receiver of page 1 X_AUTH (28.2): it numbers each message
-    from time (the subpage 3 anchor plus elapsed periods), collects a
-    window of page 1 and checks the next window's byte 7 against its tag.
-    verdicts: [(window_start, True|False)]."""
+class Section28Hooks:
+    """The parts of section 28 still under revision, as hooks. The frame
+    codecs (pages 60 and 61), their selectors and the page 49 subpage 3
+    layout are implemented above; the pairing-window state machine (who
+    gets a slot and when, key confirmation, the root) and page 1 X_AUTH
+    (its key, anchor, replay floor and verification) are not. A component
+    calls these; the defaults leave section 28 off, so the component
+    behaves as before it: no page 60 on the air, page 1 byte 7 0xFF, no
+    subpage 3, and page 61 frames counted and dropped. Subclass and pass
+    as ``make_component(..., section28=hooks)`` to model the revision."""
 
-    def __init__(self, key, devnum, period_ms, w=XAUTH_W_DEFAULT):
-        self.key, self.devnum, self.period = key, devnum, period_ms
-        self.w = w
-        self.anchor = None            # (index, time)
-        self.windows = {}             # start -> {offset: page}
-        self.verdicts = []
+    def window_opened(self, component):
+        """A pairing window opened (the RadiANT side may start beaconing)."""
 
-    def hear(self, page, now):
-        page = bytes(page)
-        if page[0] == PAGE_DISCOVERY_2 and page[1] == 3:
-            sub = unpack(PAGE49[3], page)
-            if self.anchor is None:
-                self.anchor = (sub["message_index"], now)
-            self.w = sub["w"]
-            return None
-        if self.anchor is None:
-            return None
-        index = self.anchor[0] + int(round((now - self.anchor[1]) / self.period))
-        start = index - index % self.w
-        if page[0] != 1:
-            self.windows.setdefault(start, {})["hole"] = True
-            return None
-        win = self.windows.setdefault(start, {})
-        win[index - start] = page
-        prev = self.windows.get(start - self.w)
-        if prev is None or prev.get("hole") or len(
-                [k2 for k2 in prev if k2 != "hole"]) < self.w:
-            return None
-        want = xauth_window_tag(self.key, self.devnum, start - self.w,
-                                [prev[i] for i in range(self.w)])
-        ok = page[7] == want[index - start]
-        prev.setdefault("checked", []).append(ok)
-        if len(prev["checked"]) == 1:
-            self.verdicts.append((start - self.w, ok))
-        return ok
+    def window_closed(self, component):
+        """The window closed, timed out or a controller joined."""
+
+    def pick(self, component, n):
+        """Page bytes to send as message n instead of the rotation, or None."""
+        return None
+
+    def receive(self, component, data):
+        """A page 61 frame from a reply slot."""
+        component.pair_counts["ignored"] += 1
+
+    def tick(self, component):
+        """Called from Component.tick() (timers of the window)."""
+
+    def keeps_awake(self, component):
+        """True while the window keeps the component off the standby grid."""
+        return False
+
+    def x_auth_declared(self, component):
+        """Page 49 subpage 1 byte 2 bit 7 (and the beacon's x_auth bit)."""
+        return False
+
+    def page1_byte7(self, component, page):
+        """Page 1 byte 7 for this message (0xFF when X_AUTH is off)."""
+        return 0xFF
+
+    def subpage3(self, component):
+        """Page 49 subpage 3 fields {"w", "message_index"}, or None to leave
+        subpage 3 out of the discovery cycle."""
+        return None
+
+    def note_sent(self, component, page):
+        """Every page the component sent (for window bookkeeping)."""
 
 
 # --------------------------------------------------------------------------
@@ -2584,13 +2610,14 @@ def encode_vector(kind: int, vec: dict) -> bytes:
                                   bytes.fromhex(fields["pub_a"]),
                                   bytes.fromhex(fields["pub_b"]))
         if what == "K_auth, component":
-            return k_auth(bytes.fromhex(fields["k_root"]), fields["session_id"],
-                          fields["devnum"])
+            return _frozen28_k_auth(bytes.fromhex(fields["k_root"]),
+                                    fields["session_id"], fields["devnum"])
         if what == "X_AUTH window tag, component":
-            key = k_auth(bytes.fromhex(fields["k_root"]), fields["session_id"],
-                         fields["devnum"])
-            return xauth_window_tag(key, fields["devnum"], fields["window_start"],
-                                    [bytes.fromhex(x) for x in fields["pages"]])
+            key = _frozen28_k_auth(bytes.fromhex(fields["k_root"]),
+                                   fields["session_id"], fields["devnum"])
+            return _frozen28_xauth_tag(
+                key, fields["devnum"], fields["window_start"],
+                [bytes.fromhex(x) for x in fields["pages"]])
         if what == "B0":
             return b0(fields["direction"], int(fields["device_type"], 16),
                       fields["devnum"], fields["session_id"], fields["slot"],
@@ -2986,8 +3013,8 @@ class Component:
                  has_radiant=True, ble_level4=False, comm_loss=COMM_HOLD,
                  comm_loss_t_s=30, features=None, activity_gated=None,
                  retains_ram=True, room=None, resume_after_override=False,
-                 battery=80, low_battery=10, position=0, x_auth_root=None,
-                 xauth_w=XAUTH_W_DEFAULT, **kind_config):
+                 battery=80, low_battery=10, position=0, section28=None,
+                 **kind_config):
         self.clock = clock or FakeClock()
         self.devnum = devnum
         self.device_type = DEVICE_TYPES.get(self.kind, 0)
@@ -3004,13 +3031,8 @@ class Component:
         self.battery = battery
         self.low_battery = low_battery
         self.position_decl = position
-        self.x_auth_root = bytes(x_auth_root) if x_auth_root else None
-        self.xauth_w = xauth_w
-        self.pairing = None
-        self.pair_counts = {"opened": 0, "completed": 0, "failed_two": 0,
-                            "ignored": 0}
-        self._xauth_pages = {}
-        self._xauth_holes = set()
+        self.s28 = section28 if section28 is not None else Section28Hooks()
+        self.pair_counts = {"ignored": 0}
         if activity_gated is not None:
             self.activity_gated = activity_gated
         self.features = self.default_features() if features is None else features
@@ -3029,7 +3051,6 @@ class Component:
         # Recording
         self.trace = []
         self.ble_out = []
-        self.x_auth = lambda page: 0xFF
         self.app_route_remote = None
         # Radio state
         self.conns = {}
@@ -3122,9 +3143,7 @@ class Component:
     def _new_session(self, cause):
         self.session_id = self.rng.getrandbits(32)
         self.session_t0 = self.now
-        self._xauth_pages = {}
-        self._xauth_holes = set()
-        self.wake493 = self.x_auth_root is not None
+        self.wake493 = True
         self.event_number = 0
         self.event_ring = collections.deque(maxlen=EVENT_RING)
         self.tagged_q = collections.deque()
@@ -3162,7 +3181,7 @@ class Component:
         self.asleep = False
         if retained is None:
             retained = self.retains_ram
-        self.wake493 = self.x_auth_root is not None
+        self.wake493 = True
         if not retained:
             self._drop_procedures()
             self._new_session(3)
@@ -3283,7 +3302,7 @@ class Component:
         self.window = window
         self.window_until = self.now + WINDOW_MS
         if self.has_radiant:
-            self._pairing_open()
+            self.s28.window_opened(self)
         if slot == LOCAL:
             self.confirm_stationary()
         self._status_record(ST_SESSIONS)
@@ -3291,8 +3310,8 @@ class Component:
     def _close_window(self):
         self.window = WINDOW_CLOSED
         self.window_until = None
-        if self.pairing is not None and self.pairing.get("result") is None:
-            self.pairing = None
+        if self.has_radiant:
+            self.s28.window_closed(self)
         self._status_record(ST_SESSIONS)
 
     def used_slots(self):
@@ -4641,7 +4660,7 @@ class Component:
         self._override_active()
         self._tick_gestures()
         self._tick_comm_loss()
-        self._pairing_tick()
+        self.s28.tick(self)
         self.tick_kind()
         self._expire_waiting()
 
@@ -4673,7 +4692,8 @@ class Component:
             self.tick()
 
     # ------------------------------------------------------------------
-    # Section 28.1: the pairing window on the component's own channel
+    # Section 28.1, the stable part: the beacon's room and frame 0 (the
+    # window's state machine is Section28Hooks until the revision lands)
     # ------------------------------------------------------------------
 
     def room_for(self, role):
@@ -4686,18 +4706,6 @@ class Component:
                 needed += max(0, count - have)
         return max(0, free - needed)
 
-    def _pairing_open(self):
-        """A fresh key pair per window (28.1.4); page 60 joins the rotation."""
-        scalar = bytes(self.rng.getrandbits(8) for _ in range(32))
-        self.pairing = {"scalar": scalar, "pub": x25519_public(scalar),
-                        "frame": 0, "sets": [], "first_t": None,
-                        "asm": KeySetAssembler(PAGE_PAIRING_REPLY),
-                        "result": None, "result_until": None, "slot": None,
-                        "root": [], "msg": 0}
-        self.pair_counts["opened"] += 1
-        self.wake48 = True
-        self._keep_awake()
-
     def _pairing_role_now(self):
         return ROLE_RIDER if self.window == WINDOW_REMOTE else ROLE_CONFIG_APP
 
@@ -4707,149 +4715,17 @@ class Component:
         return encode_pairing_beacon({
             "kind": self.kind, "window": self.window,
             "has_ble": int(self.has_ble),
-            "x_auth": int(self.x_auth_root is not None),
+            "x_auth": int(bool(self.s28.x_auth_declared(self))),
             "position": self.position_decl & 0xFFFF,
             "room": min(0xFF, self.room_for(self._pairing_role_now())),
             "remaining_s": min(0xFF, left)})
 
-    def _pairing_pick(self, n):
-        """Page 60 takes every second message while a window is open (or
-        its result is on the air); page 48 every 32nd message."""
-        pr = self.pairing
-        pr["msg"] += 1
-        if pr["msg"] % 32 == 0:
-            return self.page48(), None, None
-        if self.tagged_q:
-            slot, counter, page = self.tagged_q.popleft()
-            return page, slot, counter
-        for q in (self.status_q, self.event_q):
-            if q:
-                item = q[0]
-                item[1] -= 1
-                if item[1] <= 0:
-                    q.popleft()
-                return item[0], None, None
-        if pr["msg"] % 2:
-            return self.page1(), None, None
-        if pr["result"] is not None:
-            if pr["root"] and pr.get("send_root"):
-                return pr["root"].pop(0), None, None
-            pr["send_root"] = True
-            return pr["result"], None, None
-        frame = PAIR_FRAME_ORDER[pr["frame"] % len(PAIR_FRAME_ORDER)]
-        pr["frame"] += 1
-        if frame == 0:
-            return self.pairing_beacon(), None, None
-        return encode_key_frame(PAGE_PAIRING, frame, pr["pub"]), None, None
-
-    def _rx_pairing(self, data):
-        pr = self.pairing
-        if pr is None or pr["result"] is not None or self.window == WINDOW_CLOSED:
-            self.pair_counts["ignored"] += 1
-            return None
-        frame = decode_pairing_beacon(data)
-        if frame["frame"] != "key":
-            return None
-        if pr["sets"]:
-            first = pairing_key_set(pr["sets"][0])
-            i = frame["index"]
-            if first[6 * i:6 * i + 6] == bytes.fromhex(frame["chunk"]):
-                return None                    # a repeat of the first set
-        got = pr["asm"].feed(data)
-        if got:
-            pr["asm"] = KeySetAssembler(PAGE_PAIRING_REPLY)
-            if got not in pr["sets"]:
-                pr["sets"].append(got)
-                if pr["first_t"] is None:
-                    pr["first_t"] = self.now
-        return None
-
-    def _pairing_tick(self):
-        pr = self.pairing
-        if pr is None:
-            return
-        if pr["result"] is not None:
-            slot = self.slot_of(pr["slot"]) if pr["slot"] is not None else None
-            joined = slot is not None and slot.session_active
-            if (self.now >= pr["result_until"] or joined) and not pr["root"]:
-                self.pairing = None
-                self.window = WINDOW_CLOSED
-                self.window_until = None
-            return
-        if len(pr["sets"]) > 1:
-            self.pair_counts["failed_two"] += 1
-            return self._pairing_result(PAIR_FAILED)
-        if pr["first_t"] is not None and self.now - pr["first_t"] >= PAIR_COLLECT_MS:
-            peer = pr["sets"][0]
-            dh = x25519(pr["scalar"], peer)
-            key = k_slot_from_dh(dh, pr["pub"], peer)
-            index = self.pair_radiant(key, identity=None, route=ROUTE_WINDOW)
-            if index < 0:
-                return self._pairing_result(
-                    PAIR_TABLE_FULL if -index == R_CONTROLLERS_FULL
-                    else PAIR_REFUSED)
-            self.pair_counts["completed"] += 1
-            self._pairing_result(PAIR_JOINED, index, key_id(key))
-            if self.x_auth_root is not None:
-                wrapped = CRYPTO.pair_wrap_root(dh, pr["pub"], peer,
-                                                self.x_auth_root)
-                pr["root"] = [encode_root_frame(i, wrapped)
-                              for _ in range(PAIR_ROOT_PASSES)
-                              for i in range(PAIR_ROOT_FRAMES)]
-
-    def _pairing_result(self, status, slot=0xFF, kid=0xFFFFFFFF):
-        pr = self.pairing
-        pr["result"] = encode_pairing_result(status, slot, kid)
-        pr["slot"] = None if slot == 0xFF else slot
-        pr["result_until"] = self.now + PAIR_RESULT_MS
-        self.window = WINDOW_CLOSED
-        self.window_until = None
-
-    # ------------------------------------------------------------------
-    # Section 28.2: page 1 X_AUTH counted by the message index
-    # ------------------------------------------------------------------
-
     def observer_period_ms(self):
+        """The period an observer counts messages by (the standby grid's
+        for the kinds that sleep on it)."""
         if self.kind in STANDBY_GRID_KINDS:
             return period_ms(PERIOD_STANDBY)
         return period_ms(CHANNEL_PERIODS.get(self.kind, 8192))
-
-    def message_index(self):
-        """Message periods since the session id was drawn (28.2.2)."""
-        return int((self.now - self.session_t0) / self.observer_period_ms()
-                   + 1e-6)
-
-    def k_auth(self):
-        return k_auth(self.x_auth_root, self.session_id, self.devnum)
-
-    def _xauth_byte(self, page):
-        """Byte m mod W of the previous window's tag; 0x00 in the first
-        window of a session or after a window with a hole."""
-        m = self.message_index()
-        w = self.xauth_w
-        self._xauth_pages.setdefault(m, page)
-        start = m - m % w
-        prev = start - w
-        if prev < 0:
-            return 0x00
-        pages = [self._xauth_pages.get(i) for i in range(prev, start)]
-        if any(p is None for p in pages) or any(
-                i in self._xauth_holes for i in range(prev, start)):
-            return 0x00
-        tag_bytes = xauth_window_tag(self.k_auth(), self.devnum, prev, pages)
-        for old in [i for i in self._xauth_pages if i < prev]:
-            del self._xauth_pages[old]
-        return tag_bytes[m - start]
-
-    def _routine_window(self):
-        """With X_AUTH on, routine pages go in whole windows: one window in
-        eight is a routine window (a Phase 2 model choice)."""
-        m = self.message_index()
-        return (m // self.xauth_w) % 8 == 7
-
-    def _note_xauth_hole(self, page):
-        if self.x_auth_root is not None and page[0] != 1:
-            self._xauth_holes.add(self.message_index())
 
     # ------------------------------------------------------------------
     # RadiANT: receive (14)
@@ -4875,7 +4751,7 @@ class Component:
         if len(data) == 8 and data[0] == PAGE_INPUT:
             return self._rx_ri(data)
         if len(data) == 8 and data[0] == PAGE_PAIRING_REPLY:
-            return self._rx_pairing(data)
+            return self.s28.receive(self, data)
         if len(data) == 8 and data[0] == PAGE_REQUEST:
             req = decode_page(self.kind, data)
             if req.get("command_type") != REQ_DATA_PAGE:
@@ -4996,7 +4872,7 @@ class Component:
                 "button_window": 1, "app_route": int(self.has_ble),
                 "ble_level4": int(self.ble_level4), "has_ble": int(self.has_ble),
                 "has_radiant": int(self.has_radiant),
-                "x_auth": int(self.x_auth_root is not None),
+                "x_auth": int(bool(self.s28.x_auth_declared(self))),
                 "open_role": self.open_role,
                 "latency_radiant": self.latency[0] if self.has_radiant
                 else LATENCY_ABSENT,
@@ -5020,7 +4896,7 @@ class Component:
         elif sub == 1:
             f = self.policy_fields()
         elif sub == 3:
-            f = {"w": self.xauth_w, "message_index": self.message_index()}
+            f = dict(self.s28.subpage3(self))
         else:
             a, b, c = self.command_bitmaps()
             f = {"set_00": a, "set_10": b, "set_20": c}
@@ -5115,10 +4991,7 @@ class Component:
 
     def page1(self):
         page = bytearray(self.kind_page(1))
-        if self.x_auth_root is not None:
-            page[7] = self._xauth_byte(bytes(page))
-        else:
-            page[7] = self.x_auth(bytes(page)) & 0xFF
+        page[7] = self.s28.page1_byte7(self, bytes(page)) & 0xFF
         return bytes(page)
 
     def _cadence_page(self, n):
@@ -5131,7 +5004,7 @@ class Component:
         if k % 2 == 0:
             return self.page48()
         cycle = [self.page49(0), self.page49(1), self.page49(2)] + (
-            [self.page49(3)] if self.x_auth_root is not None else []) + \
+            [self.page49(3)] if self.s28.subpage3(self) else []) + \
             self.declarations()
         i = self.discovery_cycle % len(cycle)
         self.discovery_cycle += 1
@@ -5147,13 +5020,13 @@ class Component:
         if self.wake48:
             self.wake48 = False
             return self.page48(), None, None
-        if self.wake493 and self.x_auth_root is not None:
+        if self.wake493:
             self.wake493 = False
-            return self.page49(3), None, None
-        if self.pairing is not None:
-            got = self._pairing_pick(n)
-            if got is not None:
-                return got
+            if self.s28.subpage3(self):
+                return self.page49(3), None, None
+        got = self.s28.pick(self, n)
+        if got is not None:
+            return got, None, None
         if self.tagged_q:
             slot, counter, page = self.tagged_q.popleft()
             return page, slot, counter
@@ -5166,8 +5039,6 @@ class Component:
                 if item[1] <= 0:
                     q.popleft()
                 return item[0], None, None
-        if self.x_auth_root is not None and not self._routine_window():
-            return self.page1(), None, None
         if n % 64 == 63:
             return self._discovery_page(), None, None
         cad = self._cadence_page(n)
@@ -5201,14 +5072,14 @@ class Component:
         else:
             packets = [page]
         tx = RadiantTx(packets, page[0], slot)
-        self._note_xauth_hole(page)
+        self.s28.note_sent(self, page)
         for p in packets:
             self._trace("radiant", "tx", page[0], p)
         return tx
 
     @property
     def standby(self):
-        if self.pairing is not None:
+        if self.s28.keeps_awake(self):
             return False
         return self.awake_until is not None and self.now >= self.awake_until
 
@@ -8233,123 +8104,6 @@ class BleController:
         return self.last.get(opcode)
 
 
-class RadiantPairer:
-    """The controller side of a RadiANT pairing (28.1.2-28.1.6), fed with
-    what it hears: candidate(devnum) when a search acquires a master,
-    hear(devnum, page) for each page, acked(ok) for each page 61 frame.
-    `state`: searching, matched, sending, waiting, joined, failed,
-    table full, stopped."""
-
-    def __init__(self, clock, window=WINDOW_REMOTE, kind=0, scalar=None,
-                 rng=None):
-        self.clock = clock
-        self.window = window
-        self.kind = kind
-        rng = rng or random.Random(7)
-        self.scalar = scalar or bytes(rng.getrandbits(8) for _ in range(32))
-        self.pub = x25519_public(self.scalar)
-        self.started = clock.now
-        self.exclude = set()
-        self.devnum = None
-        self.cand_t = None
-        self.state = "searching"
-        self.asm = KeySetAssembler(PAGE_PAIRING)
-        self.peer = None
-        self.k_slot = None
-        self.slot = None
-        self.frame = 0
-        self.tries = 0
-        self.last_ack = None
-        self.root = {}
-        self.k_root = None
-
-    def tick(self):
-        now = self.clock.now
-        if self.state in ("joined", "failed", "table full", "stopped"):
-            return self.state
-        if self.state == "searching" and now - self.started >= PAIR_READY_MS:
-            self.state = "stopped"
-        elif self.state == "matched" and self.devnum is not None and \
-                self.cand_t is not None and self.peer is None and \
-                now - self.started >= PAIR_READY_MS:
-            self.state = "stopped"
-        elif self.state == "searching" and self.devnum is not None and \
-                now - self.cand_t >= PAIR_CANDIDATE_WAIT_MS:
-            self.exclude.add(self.devnum)
-            self.devnum = None
-        elif self.state == "waiting" and now - self.last_ack >= \
-                PAIR_RESULT_WAIT_MS:
-            self.state = "failed"
-        return self.state
-
-    def candidate(self, devnum):
-        """The search acquired a master (not on the exclusion list)."""
-        if devnum in self.exclude or self.state != "searching":
-            return False
-        self.devnum = devnum
-        self.cand_t = self.clock.now
-        return True
-
-    def hear(self, devnum, page):
-        page = bytes(page)
-        if devnum != self.devnum or page[0] != PAGE_PAIRING:
-            return self.state
-        frame = decode_pairing_beacon(page)
-        if frame["frame"] == "beacon" and self.state == "searching":
-            if frame["window"] != self.window or (
-                    self.kind and frame["kind"] != self.kind):
-                return self.state
-            if frame["room"] == 0:
-                self.state = "table full"
-            else:
-                self.state = "matched"
-        elif frame["frame"] == "key" and self.state == "matched":
-            got = self.asm.feed(page)
-            if got:
-                self.peer = got
-                self.state = "sending"
-        elif frame["frame"] == "result" and self.state in ("sending", "waiting"):
-            if frame["status"] != PAIR_JOINED:
-                self.state = {PAIR_TABLE_FULL: "table full"}.get(
-                    frame["status"], "failed")
-                return self.state
-            dh = x25519(self.scalar, self.peer)
-            self.dh = dh
-            self.k_slot = k_slot_from_dh(dh, self.pub, self.peer)
-            if key_id(self.k_slot) != frame["key_id"]:
-                self.state = "failed"
-            else:
-                self.slot = frame["slot"]
-                self.state = "joined"
-        elif frame["frame"] == "root" and self.k_slot is not None:
-            self.root[frame["index"]] = bytes.fromhex(frame["chunk"])
-            if len(self.root) == PAIR_ROOT_FRAMES:
-                wrapped = b"".join(self.root[i] for i in range(PAIR_ROOT_FRAMES))
-                self.k_root = CRYPTO.pair_unwrap_root(self.dh, self.pub,
-                                                      self.peer, wrapped)
-        return self.state
-
-    def next_reply(self):
-        """The page 61 frame to send now, or None."""
-        if self.state != "sending" or self.frame >= PAIR_KEY_FRAMES:
-            return None
-        return encode_key_frame(PAGE_PAIRING_REPLY, self.frame, self.pub)
-
-    def acked(self, ok):
-        if self.state != "sending":
-            return
-        if ok:
-            self.frame += 1
-            self.tries = 0
-            self.last_ack = self.clock.now
-            if self.frame >= PAIR_KEY_FRAMES:
-                self.state = "waiting"
-        else:
-            self.tries += 1
-            if self.tries > PAIR_FRAME_RETRIES:
-                self.state = "failed"
-
-
 KIND_CLASSES = {
     KIND_DROPPER: Dropper, KIND_SUSPENSION: Suspension, KIND_BRAKE: Brake,
     KIND_AERO: Aero, KIND_TIRE: Tire, KIND_STRENGTH: Strength,
@@ -8365,4 +8119,3 @@ def make_component(kind_name, clock=None, **config):
     return KIND_CLASSES[kind](clock=clock or FakeClock(), **config)
 
 
-# ==== END OF CODECS ====
