@@ -110,7 +110,7 @@ struct act_view_record {
 struct act_view {
 	const struct act_kind *kind;
 	bool have[2];
-	uint8_t page[2][8];        /* page 1, and the newest other kind page */
+	uint8_t page[2][8];        /* pages 1 and 2 (the kinds' state pages) */
 	struct act_view_record rec[ACT_VIEW_RECORDS];
 	bool have48;
 	uint32_t session_id;

@@ -57,7 +57,7 @@ LOG_MODULE_REGISTER(act_ctrl, LOG_LEVEL_INF);
 #define STATE_MIN_MS 1000   /* a state document at most this often */
 #define REPOST_MS    10000u /* adapter: unchanged values again after this */
 #define SILENT_MS    3000u  /* adapter: "available" 0 after this */
-#define JSON_MAX     480u
+#define JSON_MAX     768u
 
 /* ── The tap's side (event thread) ──────────────────────────────────────── */
 
@@ -558,9 +558,9 @@ static void start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
 				   s->kind->period, role);
 	}
 	memset(scalar, 0, sizeof(scalar));
-	if (rc == 0 && !act_link_candidate(&s->l, now, s->devnum)) {
-		rc = -EINVAL;
-	}
+	/* The candidate is named when the component offers its window
+	 * (page 60, poll_slot()): the pairer gives a candidate 2.5 s to
+	 * show it and then excludes it for good. */
 	LOG_INF("%016llx: pairing %s (%d)", (unsigned long long)s->uuid,
 		rc == 0 ? "started" : "not started", rc);
 #else
@@ -655,6 +655,12 @@ static void poll_slot(uint8_t i, int64_t now)
 
 	for (uint8_t k = 0u; k < nrx; k++) {
 		act_view_hear(&s->view, now, rx[k]);
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+		if (rx[k][0] == RADIANT_ACT_PAGE_PAIRING && s->l.state == ACT_PAIRING &&
+		    s->l.pairer_on && s->l.pairer.state == RADIANT_ACT_PAIRER_SEARCHING) {
+			(void)act_link_candidate(&s->l, now, s->devnum);
+		}
+#endif
 		act_link_hear(&s->l, now, s->devnum, rx[k], 8u);
 	}
 	for (uint8_t k = 0u; k < ntag; k++) {
@@ -800,13 +806,14 @@ static void component_req(const struct ec_in *in, int64_t now)
 	}
 	for (uint8_t i = 0u; i < ACT_LINK_CMDS; i++) {
 		if (!s->cmds[i].used) {
+			/* In place first: a result can come back inside the call. */
+			s->cmds[i] = (struct ec_cmd){ .tag = id, .opcode = r.body[0], .used = true };
 			rc = act_link_command(&s->l, now, r.body, r.len, id);
 			if (rc != 0) {
+				s->cmds[i].used = false;
 				out_push(s->uuid, id, r.body[0], 0u, 0u,
 					 rc == -ENOTCONN ? "not_paired" : "busy");
-				return;
 			}
-			s->cmds[i] = (struct ec_cmd){ .tag = id, .opcode = r.body[0], .used = true };
 			return;
 		}
 	}
@@ -847,6 +854,16 @@ static void group_req(const struct ec_in *in)
 		LOG_WRN("group %u: \"%.*s\" refused (%d)", in->group, (int)MIN(in->len, 40u),
 			in->text, rc);
 	}
+}
+
+static bool __maybe_unused feeding(void)
+{
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		if (slots[i].out_owned && slots[i].out_next < 3u) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool __maybe_unused busy(void)
@@ -900,9 +917,15 @@ void act_ctrl_idle(uint32_t ms)
 		}
 		step = (uint32_t)MIN(rem, (int64_t)POLL_MS);
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
-		/* The light controller's own wait, a poll at a time. */
-		light_ctrl_idle(step);
-		(void)k_sem_take(&wake, K_NO_WAIT);
+		if (feeding()) {
+			/* A burst's last block waits for NEXT_DATA_BLOCK: at
+			 * once, not at the light controller's next poll. */
+			(void)k_sem_take(&wake, K_MSEC(MIN(step, 5u)));
+		} else {
+			/* The light controller's own wait, a poll at a time. */
+			light_ctrl_idle(step);
+			(void)k_sem_take(&wake, K_NO_WAIT);
+		}
 #else
 		(void)k_sem_take(&wake, busy() ? K_MSEC(step) : K_MSEC(rem));
 #endif
@@ -1018,6 +1041,9 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 		if (act_view_json(&s->view, now, link_name(&s->l), s->l.p.role, json,
 				  sizeof(json)) > 0) {
 			(void)publish(topic, json, true);
+		} else {
+			LOG_WRN("%s: state document over %u bytes, not published", uuid,
+				JSON_MAX);
 		}
 	}
 	k_mutex_unlock(&ec_lock);

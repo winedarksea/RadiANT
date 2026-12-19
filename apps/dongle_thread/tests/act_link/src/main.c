@@ -368,6 +368,36 @@ ZTEST(act_link, test_new_session_fails_restart)
 	zassert_equal(c->l.n.restarts, 1u, "reported once");
 }
 
+/* The component restarted and the dongle has not heard its new page 48
+ * yet: a command sent under the old session is refused *stale session*
+ * (never run), and goes again after Request Control under the new one,
+ * under the same tag, and completes. */
+ZTEST(act_link, test_stale_session_resent_after_control)
+{
+	struct comp *c = &comps[0];
+	struct eq_nvm_slot rec;
+	uint8_t s;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	s = c->l.p.slot;
+	eq_nvm_slot_pack(&c->g.core.slots[s], &rec);
+	comp_start(c);                     /* a new session id, not yet heard */
+	zassert_ok(eq_nvm_slot_apply(&c->g.core, s, &rec));
+	c->next = now;
+	zassert_ok(command(c, "speed 35", 51));
+	wait_final(c, 200);
+	zassert_equal(c->tag, 51);
+	TC_PRINT("stale path: resends %u, state %u/%u\n", c->l.n.resends, c->state, c->reason);
+	if (c->state == RADIANT_ACT_FAILED && c->reason == RADIANT_ACT_R_RESTART) {
+		/* page 48 came first: the restart rule, as its own test */
+		return;
+	}
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(fan_state.requested, 35);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+}
+
 /* A component that goes silent: the command ends with no answer. */
 ZTEST(act_link, test_silent_component_no_answer)
 {

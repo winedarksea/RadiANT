@@ -133,6 +133,7 @@ struct act_link_counts {
 	uint32_t frames;        /* sent and acknowledged */
 	uint32_t failed;        /* sent and not acknowledged */
 	uint32_t dropped;       /* queue full */
+	uint32_t resends;       /* stale-session resends, re-issued after the join */
 };
 
 /* The join's steps. */

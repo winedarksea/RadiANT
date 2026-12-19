@@ -110,8 +110,14 @@ static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 {
 	struct act_link *l = user;
 
-	/* A resend after *rejected: stale session*, under the new id. */
-	(void)enqueue(l, ACT_ITEM_COMMAND, burst, 24u, counter);
+	/* The controller's resend of a command answered *rejected: stale
+	 * session*, under the new id. Not sent from here: a new session
+	 * needs Request Control first (a command before it is refused again),
+	 * and this link would not know the new counter. restale() marks the
+	 * command unsent instead; send_waiting() issues it after the join. */
+	(void)burst;
+	(void)counter;
+	l->n.resends++;
 }
 
 static void ctl_start(struct act_link *l)
@@ -471,6 +477,29 @@ static void sweep(struct act_link *l)
 	}
 }
 
+/* A command the component refused *stale session* (it never ran) whose
+ * proc the controller retired for a resend: send it again, as a new
+ * command, once control is asked for under the new session. */
+static void restale(struct act_link *l)
+{
+	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
+		struct act_cmd *c = &l->cmds[i];
+
+		if (!c->used || !c->sent) {
+			continue;
+		}
+		for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+			const struct radiant_act_ctl_proc *p = &l->ctl.procs[k];
+
+			if (p->used && p->counter == c->counter && !p->outstanding &&
+			    !p->has_result && !p->stale) {
+				c->sent = false;
+				c->counter = 0u;
+			}
+		}
+	}
+}
+
 static void new_session(struct act_link *l, uint32_t sid)
 {
 	l->p.have_session = 1u;
@@ -536,6 +565,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		}
 	}
 	if (l->ctl_ready) {
+		restale(l);
 		sweep(l);
 	}
 #if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)

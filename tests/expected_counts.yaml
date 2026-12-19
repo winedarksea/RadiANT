@@ -159,7 +159,9 @@
 # 2026-12-19 (bluefin susp, EC plan 4 wave B): 82, radiant.act_suspension (the suspension kind).
 # 2026-12-19 (bluefin aero, EC plan 4 wave B): 83, radiant.act_aero (the aero kind).
 # 2026-12-19 (bluefin gear, EC plan 4 wave B): 84, radiant.act_shifting (the gear changer kind).
-min_scenarios: 84
+# 2026-12-19 (bluefin dng, EC plan 5a): 86, dongle_thread.act_ctrl and dongle_thread.act_link
+# (the dongle's Equipment Component control).
+min_scenarios: 86
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -587,7 +589,9 @@ min_scenarios: 84
 # 2026-12-19 (bluefin gear, EC plan 4 wave B): +30 (radiant.act_shifting, new): 31053 + 30;
 # +1 remote.link (a one-button gear pod states its side), +6 radiant.act_shifting
 # (the review's cases): 31090.
-min_testcases: 31090
+# 2026-12-19 (bluefin dng, EC plan 5a): +31 (dongle_thread.act_ctrl 23, dongle_thread.act_link 8,
+# new): 31090 + 31.
+min_testcases: 31121
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1542,3 +1546,11 @@ min_cases.equipment.glue: 10
 # acknowledgement, a stored pairing, a new session at the component.
 # 2026-12-19 (bluefin gear): 11, the side in the control description.
 min_cases.remote.link: 11
+# dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
+# kinds (page values, records, command words, gear changer included), the coordinator's
+# group outcome, the brake-light relay and the MQTT text.
+min_cases.dongle_thread.act_ctrl: 23
+# dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
+# the component core over a simulated channel - pairing, the join and role, results,
+# restart, no answer, a stored pairing, a group preset over two kinds with a member missing.
+min_cases.dongle_thread.act_link: 8

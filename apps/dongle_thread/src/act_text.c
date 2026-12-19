@@ -379,8 +379,10 @@ void act_view_hear(struct act_view *v, int64_t now, const uint8_t page[8])
 		hear_record(v, now, page);
 		return;
 	}
-	if (page[0] >= 1u && page[0] <= 15u) {
-		uint8_t i = page[0] == RADIANT_ACT_PAGE_STATE ? 0u : 1u;
+	/* Pages 1 and 2 only: the pages state_json() reads. A kind's other
+	 * pages (summaries, history) would push page 2 out. */
+	if (page[0] == RADIANT_ACT_PAGE_STATE || page[0] == 2u) {
+		uint8_t i = page[0] - 1u;
 
 		if (!v->have[i] || memcmp(v->page[i], page, 8) != 0) {
 			memcpy(v->page[i], page, 8);
