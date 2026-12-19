@@ -5347,6 +5347,18 @@ void radiant_act_ble_link_lost(struct radiant_act_core *c,
 	}
 }
 
+#if defined(CONFIG_RADIANT_BLE_ECOMP)
+/* Only the BLE binding calls it: off, the core's object is unchanged. */
+bool radiant_act_ble_unpaired(struct radiant_act_core *c, radiant_act_ms_t now,
+			      const uint8_t address[6])
+{
+	int slot = radiant_act_ble_slot(c, address);
+
+	c->now = now;
+	return slot >= 0 && remove_slot(c, (uint8_t)slot, 1);
+}
+#endif
+
 /* ── Sessions, sleep and power (6) ──────────────────────────────────────── */
 
 static void drop_procedures(struct radiant_act_core *c)

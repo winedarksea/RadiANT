@@ -31,3 +31,14 @@ tests:
       - CONFIG_BT_MAX_CONN=2
     harness_config:
       bsim_exe_name: radiant_bsim_peripheral_two_links
+  # The Equipment Component Service (ecomp.sh, ecomp_two.sh): the test kind
+  # on radiant_act_core, two links, three controller slots (at most
+  # BT_MAX_PAIRED - 1).
+  radiant.bsim.peripheral_ecomp:
+    extra_configs:
+      - CONFIG_RADIANT_ACT=y
+      - CONFIG_RADIANT_ACT_SLOTS=3
+      - CONFIG_RADIANT_BLE_ECOMP=y
+      - CONFIG_BT_MAX_CONN=2
+    harness_config:
+      bsim_exe_name: radiant_bsim_peripheral_ecomp

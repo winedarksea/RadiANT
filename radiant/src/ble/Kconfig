@@ -703,6 +703,9 @@ config RADIANT_BLE_BCS
 	  already carries hydration and body fat; a product that wants BCS
 	  beside WSS builds its own service around radiant_ble_bcs_encode().
 
+# The Equipment Component Service on BLE.
+orsource "Kconfig.ecomp"
+
 module = RADIANT_BLE
 module-str = radiant BLE layer
 source "subsys/logging/Kconfig.template.log_config"

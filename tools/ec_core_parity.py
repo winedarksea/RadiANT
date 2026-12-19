@@ -45,10 +45,36 @@ What a run exercises (the C test's coverage is exactly this list):
 - time: 5 ms ticks between messages, idle gaps to 3 s, message periods of
   the kind (250 ms).
 
-Not covered here (the ztest suites cover them directly, or Phase 3c/4
-will): BLE (the C core's BLE entry points), the pairing window's X25519
-exchange (test_act_core.c runs it end to end), an input map written by
-Set Parameter, teach, the standby grid.
+Not covered here (the ztest suites cover them directly, or Phase 4
+will): the pairing window's X25519 exchange (test_act_core.c runs it end
+to end), an input map written by Set Parameter, teach, the standby grid.
+
+`--ble` writes a second corpus, radiant/tests/ble_ecomp/src/
+ble_parity_corpus.h, for the BLE binding (BleRun below): the same kind and
+RadiANT traffic, plus BLE links driven through the model's ble_connect,
+ble_pair, ble_write and ble_disconnect, and the C side is the core *and*
+radiant_ble_ecomp_core.c. Each step also carries every notification and
+indication the model sent during it (ble_out), and the C test checks its
+outbound queue gives the same values to the same links in the same order.
+What a BLE run adds:
+
+- links: bonded controllers paired in an app window (configuration app)
+  and a remote window (rider remote), under open pairing on every fourth
+  seed (the declared role); an unencrypted link and an encrypted link
+  that is not bonded; disconnects and reconnects;
+- Control Point writes: the RadiANT command menu, INPUT with request
+  sequences and repeats of them (answered, never re-run), Add Controller
+  (RadiANT key, BLE address), Remove Controller (a BLE slot too), Open
+  Pairing Window, Query, an empty write; level 4 declared on every fourth
+  seed (a level 2 link is refused);
+- RACP: Report, Report Number, Abort and Delete, operators 0-6, the
+  event filter and a kind stream filter;
+- Feature (Read Long's whole value) and the advertising service data.
+
+One rule is the binding's, not the model's: a procedure's later Control
+Point and Status values go to the link its controller holds now (the
+model keeps the link that wrote it, which may have closed); BleRun maps a
+closed link's values onto the same controller's open link, or drops them.
 """
 
 from __future__ import annotations
@@ -521,7 +547,11 @@ def main(argv=None):
     ap.add_argument("--seeds", type=int, default=0,
                     help="with --out: seeds 1..N instead of the corpus's")
     ap.add_argument("--out", help="write a header elsewhere (a soak run)")
+    ap.add_argument("--ble", action="store_true",
+                    help="the BLE binding's corpus (ble_parity_corpus.h)")
     args = ap.parse_args(argv)
+    if args.ble:
+        return ble_main(args)
     if args.out:
         seeds = tuple(range(1, args.seeds + 1)) if args.seeds else SEEDS
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
@@ -546,6 +576,382 @@ def main(argv=None):
     print("%s: %d runs" % (OUT, len(SEEDS)))
     return 0
 
+
+# --------------------------------------------------------------------------
+# The BLE binding (radiant_ble_ecomp_core.c): --ble
+# --------------------------------------------------------------------------
+
+BLE_OUT = REPO / "radiant" / "tests" / "ble_ecomp" / "src" / \
+    "ble_parity_corpus.h"
+BLE_SEEDS = tuple(range(1, 9))
+BLE_STEPS = 240
+
+OP_OPEN_WINDOW, OP_BLE_CONNECT, OP_BLE_PAIR, OP_BLE_WRITE, \
+    OP_BLE_DISCONNECT, OP_BLE_FEATURE, OP_BLE_ADV = range(14, 21)
+
+# enum radiant_ble_ecomp_chr
+BLE_CHR = {A.CHAR_CONTROL_POINT: 0, A.CHAR_STATUS: 1, A.CHAR_EVENT: 2,
+           A.CHAR_RACP: 3}
+BLE_ALL = 0xFF
+
+# run flags (the C replay's configuration)
+F_X_AUTH, F_LEVEL4, F_OPEN = 1, 2, 4
+
+
+def ble_flags(seed):
+    f = F_X_AUTH if seed % 2 == 0 else 0
+    if seed % 4 == 3:
+        f |= F_LEVEL4
+    if seed % 4 == 1:
+        f |= F_OPEN
+    return f
+
+
+def make_ble(seed, flags):
+    saved = A.random
+    rec = Recorder(seed)
+
+    class _R:
+        @staticmethod
+        def Random(_seed):
+            return rec
+    A.random = _R
+    try:
+        kw = {}
+        if flags & F_OPEN:
+            kw.update(policy=A.POLICY_OPEN, open_role=A.ROLE_HEAD_UNIT)
+        c = ParityKind(clock=A.FakeClock(1000.0), seed=seed,
+                       ble_level4=bool(flags & F_LEVEL4),
+                       section28=S28.ComponentSection28(
+                           x_auth=bool(flags & F_X_AUTH)), **kw)
+    finally:
+        A.random = saved
+    return c, rec
+
+
+class BleRun(Run):
+    """Run's RadiANT traffic and local actions, plus BLE links."""
+
+    def __init__(self, seed, steps):
+        self.seed = seed
+        self.rnd = random.Random(2000 + seed)
+        self.flags = ble_flags(seed)
+        self.x_auth = bool(self.flags & F_X_AUTH)
+        self.c, self.rec = make_ble(seed, self.flags)
+        self.ops = []       # (op, t, a, data, expect, ble)
+        self.ctl = []
+        self.steps = steps
+        self.seen = len(self.c.ble_out)
+        self.addr_of = {}   # handle -> address (hex), every link ever
+        self.links = {}     # open handle -> "bonded" | "plain" | "open"
+        self.seq = {}       # address -> (last request sequence, fields)
+        self.ble_ids = []   # addresses that were given a slot
+        self.fresh = 0
+
+    def _address(self):
+        self.fresh += 1
+        return "C0FFEE%06X" % (self.seed << 12 | self.fresh)
+
+    def _remap(self, tx):
+        if tx.conn is None:
+            return BLE_ALL
+        if tx.conn in self.c.conns:
+            return tx.conn
+        addr = self.addr_of.get(tx.conn)
+        for h, c in self.c.conns.items():
+            if c.address == addr and c.bonded:
+                return h
+        return None
+
+    def emit(self, op, a=0, data=b"", expect=b""):
+        blob = bytearray()
+        for tx in self.c.ble_out[self.seen:]:
+            link = self._remap(tx)
+            if link is None:
+                continue
+            blob += bytes([link, BLE_CHR[tx.char], len(tx.value)]) + tx.value
+        self.seen = len(self.c.ble_out)
+        self.ops.append((op, int(self.c.now), a, bytes(data), bytes(expect),
+                         bytes(blob)))
+
+    # -- links ------------------------------------------------------------
+
+    def connect(self, address, bonded, encrypted=False, level=1):
+        h = self.c.ble_connect(address, bonded=bonded, encrypted=encrypted,
+                               level=level)
+        conn = self.c.conns[h]
+        self.addr_of[h] = address
+        self.links[h] = "bonded" if conn.bonded else \
+            ("plain" if not conn.encrypted else "open")
+        self.emit(OP_BLE_CONNECT, h, bytes.fromhex(address) + bytes(
+            [int(conn.bonded), int(conn.encrypted), conn.level]))
+        return h
+
+    def pair(self, h, level):
+        got = self.c.ble_pair(h, level=level)
+        if got >= 0:
+            self.links[h] = "bonded"
+            if self.addr_of[h] not in self.ble_ids:
+                self.ble_ids.append(self.addr_of[h])
+        self.emit(OP_BLE_PAIR, h, bytes([level]), bytes([got & 0xFF]))
+
+    def disconnect(self, h):
+        self.c.ble_disconnect(h)
+        del self.links[h]
+        self.emit(OP_BLE_DISCONNECT, h)
+
+    def write(self, h, char, value):
+        att = self.c.ble_write(h, char, value)
+        self.emit(OP_BLE_WRITE, h, bytes([BLE_CHR[char]]) + bytes(value),
+                  bytes([att]))
+
+    def window(self, w):
+        self.c.open_window(w)
+        self.emit(OP_OPEN_WINDOW, w)
+
+    def bonded_links(self):
+        return [h for h, k in self.links.items() if k == "bonded"]
+
+    def new_controller(self):
+        r = self.rnd
+        level = 4 if (self.flags & F_LEVEL4) and r.random() < 0.6 else 2
+        if not (self.flags & F_OPEN) or r.random() < 0.4:
+            self.window(r.choice((A.WINDOW_APP, A.WINDOW_REMOTE)))
+        h = self.connect(self._address(), False)
+        self.pair(h, level)
+
+    def reconnect(self):
+        open_addrs = {self.addr_of[h] for h in self.links}
+        idle = [a for a in self.ble_ids if a not in open_addrs]
+        if not idle:
+            return
+        self.connect(self.rnd.choice(idle), True, True, 2)
+
+    # -- writes -----------------------------------------------------------
+
+    def cp_fields(self):
+        r = self.rnd
+        roll = r.random()
+        if roll < 0.25:
+            return {"opcode": A.OP_INPUT, "control_id": r.randrange(3),
+                    "function": r.choice((1, 2, 9)),
+                    "action": r.choice((1, 1, 0, 2)),
+                    "press_id": r.randrange(1, 8), "press_age_10ms": 0}
+        if roll < 0.29:
+            return {"opcode": A.OP_REMOVE_CONTROLLER,
+                    "slot": r.randrange(0, 9)}
+        if roll < 0.32:
+            if r.random() < 0.5:
+                return {"opcode": A.OP_ADD_CONTROLLER,
+                        "role": r.choice((0, 2, 4)), "transport": 0,
+                        "k_slot": bytes(r.getrandbits(8)
+                                        for _ in range(16)).hex()}
+            return {"opcode": A.OP_ADD_CONTROLLER, "role": 0, "transport": 1,
+                    "address_type": 0, "address": self._address()}
+        if roll < 0.34:
+            return {"opcode": A.OP_OPEN_WINDOW,
+                    "window": r.choice((1, 2))}
+        if roll < 0.37:
+            return {"opcode": A.OP_QUERY,
+                    "query": bytes([0xFF, 0xFF, r.randrange(0, 12), 0xFF,
+                                    r.choice((48, 49, 52, 57)), 1,
+                                    1]).hex()}
+        return self.fields()
+
+    def cp_write(self):
+        r = self.rnd
+        if not self.links:
+            return
+        h = r.choice(list(self.links))
+        addr = self.addr_of[h]
+        if r.random() < 0.1 and self.seq.get(addr):
+            # a repeat of the last INPUT: answered, never run again
+            fields = dict(self.seq[addr][1])
+        else:
+            try:
+                fields = self.cp_fields()
+            except (ValueError, KeyError):
+                return
+            if fields["opcode"] in self.c.relative_ops:
+                n = (self.seq.get(addr, (0, None))[0] + 1) & 0xFF
+                fields["request_sequence"] = n
+                self.seq[addr] = (n, fields)
+        try:
+            value = A.encode_control_point(self.c.kind, fields)
+        except (ValueError, KeyError):
+            return
+        if r.random() < 0.02:
+            value = b""
+        self.write(h, A.CHAR_CONTROL_POINT, value)
+
+    def racp_write(self):
+        r = self.rnd
+        if not self.links:
+            return
+        h = r.choice(list(self.links))
+        op = r.choice((1, 1, 1, 4, 4, 3, 2))
+        value = bytearray([op, r.randrange(0, 7)])
+        if r.random() < 0.6:
+            value.append(r.choice((1, 1, 1, 0x10)))
+            if r.random() < 0.7:
+                value += r.randrange(0, 40).to_bytes(2, "little")
+        self.write(h, A.CHAR_RACP, bytes(value))
+
+    def run(self):
+        r = self.rnd
+        for role in (A.ROLE_RIDER, A.ROLE_HEAD_UNIT):
+            Run.pair(self, role)
+        for _ in range(2):
+            self.new_controller()
+        self.connect(self._address(), False)                 # plain
+        self.connect(self._address(), False, True, 2)        # encrypted
+        self.message()
+        for _ in range(self.steps):
+            roll = r.random()
+            if roll < 0.25:
+                self.message()
+            elif roll < 0.50:
+                self.cp_write()
+            elif roll < 0.58:
+                self.racp_write()
+            elif roll < 0.64:
+                self.command()
+            elif roll < 0.66:
+                self.ri()
+            elif roll < 0.69:
+                self.emit(OP_BLE_FEATURE, 0, b"", self.c.feature_value())
+            elif roll < 0.71:
+                self.emit(OP_BLE_ADV, 0, b"", self.c.advertising())
+            elif roll < 0.74:
+                links = self.bonded_links()
+                if links:
+                    self.disconnect(r.choice(links))
+            elif roll < 0.77:
+                self.reconnect()
+            elif roll < 0.79:
+                self.new_controller()
+            elif roll < 0.83:
+                self.local()
+            else:
+                self.advance(r.choice((5, 10, 60, 250, 1000)))
+        for _ in range(4):
+            self.message()
+        return self
+
+
+def ble_header(seeds=BLE_SEEDS, steps=BLE_STEPS):
+    lines = [
+        "/* SPDX-License-Identifier: Apache-2.0 */",
+        "/* Generated by tools/ec_core_parity.py --ble - do not edit. The",
+        " * reference model's BLE transcripts for test_ecomp_parity.c. */",
+        "#ifndef BLE_PARITY_CORPUS_H_",
+        "#define BLE_PARITY_CORPUS_H_",
+        "",
+        "#include <stdint.h>",
+        "",
+        "enum ble_parity_op {",
+        "\tB_RX, B_MSG, B_STEP, B_SLEEP, B_WAKE, B_POWER, B_LOCK, B_SENSOR,",
+        "\tB_CONFIRM, B_BATTERY, B_FAULT, B_CLEAR_FAULTS, B_PAIR, B_FLASH,",
+        "\tB_OPEN_WINDOW, B_CONNECT, B_BLE_PAIR, B_WRITE, B_DISCONNECT,",
+        "\tB_FEATURE, B_ADV,",
+        "};",
+        "",
+        "#define BF_X_AUTH %d" % F_X_AUTH,
+        "#define BF_LEVEL4 %d" % F_LEVEL4,
+        "#define BF_OPEN   %d" % F_OPEN,
+        "",
+        "/* `ble`: what the model sent on BLE during the step, each value as",
+        " * link (0xFF every subscriber), enum radiant_ble_ecomp_chr, length,",
+        " * the bytes. */",
+        "struct ble_step {",
+        "\tuint8_t op;",
+        "\tuint8_t a;",
+        "\tuint8_t n;",
+        "\tuint8_t m;",
+        "\tuint16_t nb;",
+        "\tint32_t t;",
+        "\tconst uint8_t *data;",
+        "\tconst uint8_t *expect;",
+        "\tconst uint8_t *ble;",
+        "};",
+        "",
+        "struct ble_draw {",
+        "\tuint8_t bits;",
+        "\tuint32_t value;",
+        "};",
+        "",
+        "struct ble_run {",
+        "\tuint32_t seed;",
+        "\tuint8_t flags;",
+        "\tuint16_t nsteps;",
+        "\tuint16_t ndraws;",
+        "\tconst struct ble_step *steps;",
+        "\tconst struct ble_draw *draws;",
+        "};",
+        "",
+    ]
+    table = []
+    pool = {}
+
+    def blob(data):
+        if not data:
+            return "NULL"
+        key = bytes(data)
+        if key not in pool:
+            name = "bb%d" % len(pool)
+            pool[key] = name
+            lines.append("static const uint8_t %s[] = { %s };"
+                         % (name, c_bytes(key)))
+        return pool[key]
+
+    for seed in seeds:
+        run = BleRun(seed, steps).run()
+        rows = []
+        for op, t, a, data, expect, ble in run.ops:
+            rows.append("\t{ %d, %d, %d, %d, %d, %d, %s, %s, %s }," % (
+                op, a & 0xFF, len(data), len(expect), len(ble), t,
+                blob(data), blob(expect), blob(ble)))
+        lines.append("static const struct ble_step bs%d[] = {" % seed)
+        lines.extend(rows)
+        lines.append("};")
+        lines.append("static const struct ble_draw bd%d[] = {" % seed)
+        for bits, v in run.rec.draws:
+            lines.append("\t{ %d, 0x%XU }," % (bits, v))
+        if not run.rec.draws:
+            lines.append("\t{ 0, 0 },")
+        lines.append("};")
+        table.append("\t{ %d, %d, %d, %d, bs%d, bd%d }," % (
+            seed, run.flags, len(run.ops), len(run.rec.draws), seed, seed))
+    lines.append("")
+    lines.append("static const struct ble_run ble_runs[] = {")
+    lines.extend(table)
+    lines.append("};")
+    lines.append("")
+    lines.append("#define BLE_RUNS %d" % len(table))
+    lines.append("")
+    lines.append("#endif /* BLE_PARITY_CORPUS_H_ */")
+    return "\n".join(lines) + "\n"
+
+
+def ble_main(args):
+    if args.print:
+        run = BleRun(args.seed, args.steps).run()
+        for op, t, a, data, expect, ble in run.ops:
+            print(t, op, a, data.hex().upper(), expect.hex().upper(),
+                  ble.hex().upper())
+        return 0
+    text = ble_header()
+    if args.check:
+        have = BLE_OUT.read_text(encoding="utf-8").replace("\r\n", "\n") \
+            if BLE_OUT.exists() else None
+        if have != text:
+            print("%s is stale: run tools/ec_core_parity.py --ble" % BLE_OUT)
+            return 1
+        return 0
+    with open(BLE_OUT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print("%s: %d runs" % (BLE_OUT, len(BLE_SEEDS)))
+    return 0
 
 if __name__ == "__main__":
     sys.exit(main())

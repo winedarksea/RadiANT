@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
@@ -30,6 +31,10 @@ static K_SEM_DEFINE(sem_proc, 0, 1);
  * it started even if another came first. */
 static atomic_t sec_events;
 static volatile enum bt_security_err sec_err;
+
+/* The advertising data of the peer connected to last. */
+static uint8_t last_ad[31];
+static size_t last_ad_len;
 
 K_MSGQ_DEFINE(value_q, sizeof(struct loop_value), 16, 4);
 
@@ -93,10 +98,11 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 	int err;
 
 	ARG_UNUSED(rssi);
-	ARG_UNUSED(ad);
 	if (conn != NULL || type != BT_GAP_ADV_TYPE_ADV_IND) {
 		return;
 	}
+	last_ad_len = MIN(ad->len, sizeof(last_ad));
+	memcpy(last_ad, ad->data, last_ad_len);
 	err = bt_le_scan_stop();
 	LOOP_CHECK(err == 0, "bt_le_scan_stop %d", err);
 	bt_addr_le_copy(&peer_addr, addr);
@@ -126,6 +132,30 @@ void loop_central_connect_auto(const bt_addr_le_t *peer)
 	err = bt_conn_le_create_auto(BT_CONN_LE_CREATE_CONN, BT_LE_CONN_PARAM_DEFAULT);
 	LOOP_CHECK(err == 0, "bt_conn_le_create_auto %d", err);
 	WAIT(sem_connected, "auto connect");
+}
+
+size_t loop_central_adv(uint8_t *buf, size_t cap)
+{
+	size_t n = MIN(cap, last_ad_len);
+
+	memcpy(buf, last_ad, n);
+	return n;
+}
+
+bool loop_central_is_connected(void)
+{
+	return conn != NULL;
+}
+
+void loop_central_wait_disconnected(void)
+{
+	int64_t deadline = k_uptime_get() + 10000;
+
+	while (conn != NULL) {
+		LOOP_CHECK(k_uptime_get() < deadline, "timed out: peer disconnect");
+		k_sleep(K_MSEC(10));
+	}
+	loop_central_flush();
 }
 
 void loop_central_disconnect(void)
@@ -204,12 +234,21 @@ static uint8_t discover_cb(struct bt_conn *c, const struct bt_gatt_attr *attr,
 			e->uuid16 = BT_UUID_16(ch->uuid)->val;
 			e->value_handle = ch->value_handle;
 			e->properties = ch->properties;
+		} else if (ch->uuid->type == BT_UUID_TYPE_128 &&
+			   disc_svc->n_chrc < LOOP_CHRC_MAX) {
+			/* a vendor base: recorded by its 16-bit alias, the
+			 * low half of bytes 12-15 (loop_central_discover_uuid) */
+			struct loop_chrc *e = &disc_svc->chrc[disc_svc->n_chrc++];
+
+			e->uuid16 = sys_get_le16(&BT_UUID_128(ch->uuid)->val[12]);
+			e->value_handle = ch->value_handle;
+			e->properties = ch->properties;
 		}
 	}
 	return BT_GATT_ITER_CONTINUE;
 }
 
-void loop_central_discover(uint16_t uuid16, struct loop_svc *svc)
+static void discover(const struct bt_uuid *uuid, uint16_t uuid16, struct loop_svc *svc)
 {
 	int err;
 
@@ -217,9 +256,8 @@ void loop_central_discover(uint16_t uuid16, struct loop_svc *svc)
 	svc->uuid16 = uuid16;
 	disc_svc = svc;
 
-	disc_uuid = (struct bt_uuid_16)BT_UUID_INIT_16(uuid16);
 	memset(&disc, 0, sizeof(disc));
-	disc.uuid = &disc_uuid.uuid;
+	disc.uuid = uuid;
 	disc.func = discover_cb;
 	disc.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
 	disc.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
@@ -241,6 +279,18 @@ void loop_central_discover(uint16_t uuid16, struct loop_svc *svc)
 	WAIT(sem_proc, "characteristic discovery");
 	printk("central: service 0x%04x at 0x%04x..0x%04x, %u characteristics\n", uuid16,
 	       svc->start, svc->end, svc->n_chrc);
+}
+
+void loop_central_discover(uint16_t uuid16, struct loop_svc *svc)
+{
+	disc_uuid = (struct bt_uuid_16)BT_UUID_INIT_16(uuid16);
+	discover(&disc_uuid.uuid, uuid16, svc);
+}
+
+void loop_central_discover_uuid(const struct bt_uuid *uuid, uint16_t alias,
+				struct loop_svc *svc)
+{
+	discover(uuid, alias, svc);
 }
 
 uint16_t loop_central_chrc(const struct loop_svc *svc, uint16_t uuid16)

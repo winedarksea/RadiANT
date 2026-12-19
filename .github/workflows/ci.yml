@@ -399,6 +399,10 @@ jobs:
       # transcripts, regenerated and diffed.
       - run: python tools/gen_ecomp_c_vectors.py --check
       - run: python tools/ec_core_parity.py --check
+      # ... and the BLE binding's (radiant/tests/ble_ecomp): the GATT vectors
+      # as a header, the model's BLE parity transcripts.
+      - run: python tools/gen_ecomp_gatt_vectors.py --check
+      - run: python tools/ec_core_parity.py --ble --check
 
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a

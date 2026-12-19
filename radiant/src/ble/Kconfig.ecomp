@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Equipment Component Service on BLE (docs/radiant-actuator.md section
+# 23 and the security of 10.2). orsourced from src/ble/Kconfig, inside
+# `if RADIANT_BLE`.
+
+config RADIANT_BLE_PAIRING_HOOKS
+	bool
+	default n
+	depends on RADIANT_BLE_PAIRING_WINDOW
+	help
+	  radiant_ble_pairing_set_hooks(): a service decides which pairings
+	  proceed, which completed bonds stay, and which bonds the LRU must
+	  never evict. Selected by RADIANT_BLE_ECOMP; off, radiant_ble_pairing
+	  compiles exactly as before.
+
+config RADIANT_BLE_ECOMP
+	bool "Equipment Component Service on BLE (radiant_ble_ecomp.h)"
+	default n
+	depends on RADIANT_ACT && BT_PERIPHERAL && BT_SMP
+	depends on RADIANT_BLE_PAIRING_WINDOW
+	select RADIANT_BLE_PAIRING_HOOKS
+	help
+	  The GATT binding of radiant_act_core: Feature (Read Long), the
+	  Control Point, Status, Event, the SIG Record Access Control Point
+	  and the kind's Data characteristic(s), under the RadiANT base UUID
+	  CCA4xxxx-D02F-4955-9D18-249D5C55801B; the advertising service data;
+	  and the bonding of 10.2 through radiant_ble_pairing's hooks: LE
+	  Secure Connections only, level 4 checked in the write handler when
+	  the component declares it, a bond tied to a controller slot (never
+	  evicted by the LRU), the slot's removal deleting the bond with
+	  bt_unpair. CONFIG_RADIANT_ACT_SLOTS must be at most
+	  CONFIG_BT_MAX_PAIRED - 1. See <radiant/radiant_ble_ecomp.h>.
+
+if RADIANT_BLE_ECOMP
+
+config RADIANT_BLE_ECOMP_KIND
+	int "component kind (its Data characteristic's UUID alias)"
+	range 0 254
+	default 1
+	help
+	  The kind k of section 12.1: the Data characteristic is alias
+	  0x0100 + 16 k (1 seatpost 0x0110, 2 suspension 0x0120, ... 8 fan
+	  0x0180; a manufacturer kind 240-254 0x1000-0x10E0). It must be the
+	  kind the core runs (its configuration's kind).
+
+config RADIANT_BLE_ECOMP_EXTRA_DATA
+	int "extra Data characteristics after the kind's Data (notify only)"
+	range 0 3
+	default 3 if RADIANT_BLE_ECOMP_KIND = 6
+	default 0
+	help
+	  Aliases Data + 1 .. Data + 3: strength's Attempt, Set and Live Data
+	  (0x0161-0x0163).
+
+config RADIANT_BLE_ECOMP_QUEUE
+	int "outbound notifications and indications queued"
+	range 8 255
+	default 32
+
+config RADIANT_BLE_ECOMP_FEATURE_MAX
+	int "largest Feature or Data value, bytes"
+	range 25 512
+	default 256
+	help
+	  Feature is 25 bytes and 7 per declaration record (23.7); it is
+	  read with Read Long.
+
+endif # RADIANT_BLE_ECOMP

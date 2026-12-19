@@ -17,6 +17,12 @@ add_subdirectory(${ZEPHYR_BASE}/tests/bsim/babblekit babblekit)
 target_link_libraries(app PRIVATE babblekit)
 
 target_sources(app PRIVATE src/main.c src/periph.c)
+if(CONFIG_RADIANT_BLE_ECOMP)
+  # radiant.bsim.peripheral_ecomp: the Equipment Component Service with
+  # the test kind of radiant/tests/act on radiant_act_core.
+  target_sources(app PRIVATE src/ecomp.c ../../act/src/test_kind.c)
+  target_include_directories(app PRIVATE ../../act/src)
+endif()
 target_include_directories(app PRIVATE ../common)
 
 zephyr_include_directories(
