@@ -247,6 +247,40 @@ class Commands(unittest.TestCase):
         self.assertIsNotNone(r.outcome)
 
 
+class Shifting(unittest.TestCase):
+    """The gear changer (kind 7, docs/radiant-shifting.md): its own
+    opcodes by name, on a rear, a front and a hub."""
+
+    def run_steps(self, reference, *texts):
+        c, _, s = paired(reference)
+        return c, [s.command(C.parse_step(c.kind, t).fields) for t in texts]
+
+    def test_rear(self):
+        c, (up, down, gear) = self.run_steps("shift-rear-primary", "shift:1",
+                                             "shift:-1", "set_gear:3")
+        for r in (up, down, gear):
+            self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["gear"], 3)
+
+    def test_front_toggle_and_trim(self):
+        c, rs = self.run_steps("shift-front-other-maker", "gc_toggle",
+                               "trim:1")
+        for r in rs:
+            self.assertIsNotNone(r.outcome, r)
+            self.assertNotEqual(r.outcome, (A.REJECTED, A.R_NOT_SUPPORTED))
+
+    def test_hub_and_history(self):
+        c, _, s = paired("shift-hub")
+        r = s.command(C.parse_step(c.kind, "set_gear:2").fields)
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        h = s.history()
+        self.assertTrue(C._record_end(h.answers[-1]))
+
+    def test_rear_refuses_front_only_ops(self):
+        _, (toggle,) = self.run_steps("shift-rear-primary", "gc_toggle")
+        self.assertEqual(toggle.outcome[0], A.REJECTED)
+
+
 class History(unittest.TestCase):
     def test_records_then_end_of_transfer(self):
         c, _, s = paired()

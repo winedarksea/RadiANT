@@ -130,6 +130,7 @@ class Checks(unittest.TestCase):
     def test_every_kind_passes(self):
         for ref in ("dropper-powered", "brake-hydraulic-abs", "tire-reservoir",
                     "strength-machine", "shift-rear-primary",
+                    "shift-front-other-maker", "shift-hub",
                     "fan-three-speed"):
             with self.subTest(ref):
                 checks = self.run_checks(model(ref))
