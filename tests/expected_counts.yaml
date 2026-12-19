@@ -624,7 +624,9 @@ min_scenarios: 91
 # unknown, persist failure, stale-answer rejoin twice, held commands twice): 31225 + 15.
 # merge (wip/ec-5d): 31257 + 15; +1 (act_link: held through the real controller's
 # page-48 candidate rule, after the merge): 31273.
-min_testcases: 31273
+# 2026-12-19 (bluefin g6p1, wip/ec-6g): grouping by buttons (owner ruling 20), +13:
+# equipment.fwd's eq_gpair suite (src/eq_gpair.c): 31273 + 13.
+min_testcases: 31286
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1609,7 +1611,11 @@ min_cases.equipment.glue: 11
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
 # once, lost bursts timing out, a member restart, the leader's front side, upstream retries.
-min_cases.equipment.fwd: 8
+# 2026-12-19 (bluefin g6p1, wip/ec-6g): 21, the eq_gpair suite - grouping by buttons, the
+# forwarding on it, riding, the window timed out, a gear changer without a window skipped,
+# a remote window, two rears, table full, regrouping (and a reused slot), the member's slot,
+# a front gone quiet during the keys and during the join.
+min_cases.equipment.fwd: 21
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
