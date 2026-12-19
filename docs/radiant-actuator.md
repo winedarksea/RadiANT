@@ -2264,7 +2264,7 @@ README, never a real key.
 
 ## 28. Pairing on RadiANT, page 1 `X_AUTH`, and a remote's settings
 
-**Status (2026-12-18): frozen v1.** Ruling 5 of section 11.1 left three
+**Status (2026-12-18): frozen v1, after five security-review rounds (rulings 12 and 13).** Ruling 5 of section 11.1 left three
 gaps for Phase 2: the RadiANT pairing channel and beacon bytes, the
 `X_AUTH` counter on a component's page 1, and how app-route commands reach
 a remote. The owner ruled on all three on 2026-12-18 (rulings 6-11 of
@@ -2763,10 +2763,12 @@ mismatch it heard. It keeps the floor's `E` in flash where it can.
    unverified.
 3. **The generation.** Once the receiver hears any subpage 3 whose
    generation is not the low 8 bits of its root's G, it gives **no
-   verified verdict** until the suspension ends. A **slot holder** ends it
-   only with a root set of its own G that answers a `Request Control` sent
+   verified verdict** until the suspension ends. A **slot holder** (a slot
+   that may be sent the root, so not one keyed by `K_open`) ends it only
+   with a root set of its own G that answers a `Request Control` sent
    after the mismatch (section 28.2.4); it has no timeout, since the holder
-   can always ask. A **listener with no slot** ends it 1024 message periods
+   can always ask. Any other receiver, a **listener with no slot**
+   included, ends it 1024 message periods
    after the last such subpage 3 it heard, or by being re-keyed. After a
    real rotation the component shows the new generation every 256
    messages, a pairing window included (section 28.1.1), so a listener
@@ -2806,7 +2808,10 @@ mismatch it heard. It keeps the floor's `E` in flash where it can.
    per window, one chance in 2^8W (2^-32 at W = 4) of a verified forged
    window, whatever the number of candidates; it needs one such window to
    have a forged anchor adopted, and two in a row under it to raise the
-   floor.
+   floor. Once the anchor's judgement has failed in a window, the anchor
+   takes its turn with the candidates from then on, still one charged
+   judgement per window, so a stale anchor (after the component's power
+   cycle starts a new key epoch) cannot starve the new epoch's candidate.
 9. **Anchor life.** After **1200 message periods** without a verified
    window (300 s at 4 Hz, 150 s at 8 Hz) the anchor is dropped, and rule 5
    applies again; the floor stays. Two clocks within 100 ppm each drift at
@@ -2880,7 +2885,9 @@ Accepted limits:
    and the root. There is no fingerprint, because a remote has no screen.
 8. **No confidentiality.** Page 1 stays public, as all telemetry is.
 9. **Holders between a rotation and their next `Request Control`** see
-   page 1 unverified, unless the suspension has lapsed (limit 3).
+   page 1 unverified, unless they have not yet heard the new generation:
+   up to 256 message periods after a rotation they missed, while their
+   anchor is still alive, a removed controller's forgery verifies.
 
 ### 28.3 A remote's settings
 
