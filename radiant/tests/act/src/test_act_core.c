@@ -616,6 +616,128 @@ ZTEST(act_core, test_pairing_window_with_root)
 	pair_window(true);
 }
 
+static const uint8_t SCALAR[32] = { 9, 8, 7, 6, 5, 4, 3, 2, 1 };
+
+ZTEST(act_core, test_pairer_table_full_and_timeouts)
+{
+	struct radiant_act_pairer p;
+	struct radiant_act_p60_beacon b = {
+		.kind = 0, .window = RADIANT_ACT_WINDOW_REMOTE, .room = 0,
+		.remaining_s = 50,
+	};
+	uint8_t page[8];
+
+	/* a beacon with no room: table full */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	radiant_act_p60_beacon_encode(&b, page);
+	zassert_equal(radiant_act_pairer_hear(&p, 10, 0x1234, page),
+		      RADIANT_ACT_PAIRER_TABLE_FULL);
+
+	/* a candidate that never beacons is excluded, then the search
+	 * gives up after 30 s */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	zassert_equal(radiant_act_pairer_tick(&p, 2500),
+		      RADIANT_ACT_PAIRER_SEARCHING);
+	zassert_false(radiant_act_pairer_candidate(&p, 2600, 0x1234));
+	zassert_true(radiant_act_pairer_candidate(&p, 2600, 0x1235));
+	zassert_equal(radiant_act_pairer_tick(&p, 30000),
+		      RADIANT_ACT_PAIRER_FAILED);
+
+	/* keys that never complete: failed after 10 s */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	b.room = 2;
+	radiant_act_p60_beacon_encode(&b, page);
+	zassert_equal(radiant_act_pairer_hear(&p, 10, 0x1234, page),
+		      RADIANT_ACT_PAIRER_KEYS);
+	zassert_equal(radiant_act_pairer_tick(&p, 10010),
+		      RADIANT_ACT_PAIRER_FAILED);
+
+	/* a beacon of another window is not ours */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_APP, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	zassert_equal(radiant_act_pairer_hear(&p, 10, 0x1234, page),
+		      RADIANT_ACT_PAIRER_MATCHING);
+}
+
+ZTEST(act_core, test_pairer_keeps_highest_generation)
+{
+	static const uint8_t k_slot[16] = { 1, 2, 3 };
+	static const uint8_t root_a[16] = { 0xAA };
+	static const uint8_t root_b[16] = { 0xBB };
+	struct radiant_act_root restored = { .have = true, .generation = 5,
+					     .w = 4 };
+	struct radiant_act_root_bind bind = { .session_id = 77, .counter = 9,
+					      .slot = 2 };
+	struct radiant_act_pairer p;
+	uint8_t set[30];
+	uint8_t page[8];
+
+	memcpy(restored.k_bcast, root_a, 16);
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, &restored, NULL));
+	/* joined by hand: the window's outcome */
+	p.state = RADIANT_ACT_PAIRER_JOINED;
+	p.have_devnum = true;
+	p.devnum = 0x1234;
+	p.slot = 2;
+	p.x_auth = true;
+	memcpy(p.k_slot, k_slot, 16);
+	radiant_act_pairer_request_sent(&p, 100, 77, 9);
+
+	/* G 4 is below the G 5 held: refused */
+	zassert_ok(radiant_act_root_wrap(k_slot, 4, 0x1234, root_b, 4, &bind,
+					 set));
+	for (uint8_t i = 0; i < 5; i++) {
+		zassert_ok(radiant_act_root_frame_encode(i, set, page));
+		radiant_act_pairer_hear(&p, 200, 0x1234, page);
+	}
+	zassert_mem_equal(p.root.k_bcast, root_a, 16);
+	zassert_equal(p.root.generation, 5);
+
+	/* G 6 answering another Request Control: refused */
+	bind.counter = 10;
+	zassert_ok(radiant_act_root_wrap(k_slot, 6, 0x1234, root_b, 4, &bind,
+					 set));
+	for (uint8_t i = 0; i < 5; i++) {
+		zassert_ok(radiant_act_root_frame_encode(i, set, page));
+		radiant_act_pairer_hear(&p, 300, 0x1234, page);
+	}
+	zassert_equal(p.root.generation, 5);
+
+	/* G 6 answering ours: taken */
+	bind.counter = 9;
+	zassert_ok(radiant_act_root_wrap(k_slot, 6, 0x1234, root_b, 8, &bind,
+					 set));
+	for (uint8_t i = 0; i < 5; i++) {
+		zassert_ok(radiant_act_root_frame_encode(i, set, page));
+		radiant_act_pairer_hear(&p, 400, 0x1234, page);
+	}
+	zassert_equal(p.root.generation, 6);
+	zassert_equal(p.root.w, 8);
+	zassert_mem_equal(p.root.k_bcast, root_b, 16);
+
+	/* no further ask while the root is held; a generation mismatch on
+	 * page 49 subpage 3 asks again, once per 256 periods */
+	zassert_false(radiant_act_pairer_needs_root(&p, 100000, 250));
+	{
+		struct radiant_act_p49 sub = { .subpage = 3 };
+
+		sub.anchor.generation = 7;
+		zassert_ok(radiant_act_p49_encode(&sub, page));
+		radiant_act_pairer_hear(&p, 500, 0x1234, page);
+	}
+	zassert_true(radiant_act_pairer_needs_root(&p, 600, 250));
+	zassert_false(radiant_act_pairer_needs_root(&p, 700, 250));
+	zassert_true(radiant_act_pairer_needs_root(&p, 600 + 256 * 250, 250));
+}
+
 #endif
 
 ZTEST_SUITE(act_core, NULL, NULL, NULL, NULL, NULL);
