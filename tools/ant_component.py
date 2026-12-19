@@ -7558,6 +7558,7 @@ class GearChanger(_Moving):
         self.heard = None               # (rear gear, time) of the group
         self.stop_at_next = False
         self.gear_source = GS_NONE      # page 2 byte 7 (SH 5.2)
+        self._notified = None           # Data bytes 2-6 last notified
         kw.setdefault("room", {ROLE_RIDER: 2, ROLE_CONFIG_APP: 1})
         super().__init__(**kw)
         self.params[16] = gear_count
@@ -7724,6 +7725,27 @@ class GearChanger(_Moving):
         self.failed_count = 0
         self.decision_reason = DR_NONE
 
+    # --- Gear Changer Data notifications (section 10) ---
+
+    def _maybe_notify(self):
+        """Notify on a change of gear, target, mode or state bits (Data
+        bytes 2-6), checked after every procedure change and every tick."""
+        if not (self.has_ble and self.data_name):
+            return
+        value = self.data_value()
+        if value[2:7] != self._notified:
+            self._notified = value[2:7]
+            self._notify(None, DATA_CHARS.get(self.kind, 0), value)
+
+    def _set(self, proc, state, reason=None, progress=None, remaining=None):
+        if proc.terminal:
+            return
+        Component._set(self, proc, state, reason, progress, remaining)
+        self._maybe_notify()
+
+    def on_mode_changed(self):
+        self._maybe_notify()
+
     def _gc_gate(self, proc):
         if self.count is None:
             return BLOCKED, R_NOT_CONFIGURED
@@ -7751,7 +7773,7 @@ class GearChanger(_Moving):
         if not 0 <= new < self.count:
             if command:
                 return self._set(proc, REJECTED, R_OUT_OF_RANGE)
-            self.refused[sign] = min(0xFF, self.refused[sign] + 1)
+            self.refused[sign] = (self.refused[sign] + 1) & 0xFF  # wrapping (5.2)
             return self._set(proc, BLOCKED, R_AT_LIMIT)
         if self.protection is not None and self.protection(new):
             self.log_event(EV_GC_PROTECTION, [proc.slot & 0xFF, new])
@@ -7925,6 +7947,10 @@ class GearChanger(_Moving):
         self.stop_at_next = False
 
     def tick_kind(self):
+        self._tick_kind()
+        self._maybe_notify()
+
+    def _tick_kind(self):
         self._tick_forwards()
         m = self.motion
         if m is None or m.terminal or self.step_t is None:
@@ -7972,10 +7998,22 @@ class GearChanger(_Moving):
         if self.mode != MODE_AUTOMATIC or self._override_active() or \
                 self.count is None or not 0 <= gear < self.count:
             return False
+        # Section 6: the guards hold whoever decides (a lost position, the
+        # lock, a fault, a low battery, protection).
+        if self.position_lost or self.locked or self.fault_bit or \
+                self.battery_low() or (self.protection is not None and
+                                       self.protection(gear)):
+            return False
         before = self.gear
         proc = Procedure(COMPONENT, 0, OP_GC_SET_GEAR, CLS_MOTION,
                          TRANSPORT_RADIANT, {"gear": gear}, arrived=self.now,
                          reported=True, rank=RANK_AUTOMATION)
+        # An absolute change, as SET_GEAR (3.9): what waits and the move in
+        # progress end superseded.
+        while self.waiting:
+            self._set(self.waiting.popleft(), SUPERSEDED, R_NONE)
+        if self.motion is not None and not self.motion.terminal:
+            self._set(self.motion, SUPERSEDED, R_NONE)
         self._start(proc, gear)
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION
