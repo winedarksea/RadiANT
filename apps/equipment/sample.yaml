@@ -142,3 +142,32 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;suspension_shock.conf;suspension_ble.conf"
+
+  # The gear changer (docs/radiant-shifting.md): device 3, the primary rear
+  # with its in-process front member, on RadiANT and on BLE alone; the
+  # front (device 4) and the hub (device 5) on RadiANT.
+  equipment.ant_shifting_rear:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_rear.conf"
+  equipment.ble_shifting_rear:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;shifting_rear.conf;shifting_ble.conf"
+  equipment.ant_shifting_front:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_front.conf"
+  equipment.ant_shifting_hub:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_hub.conf"

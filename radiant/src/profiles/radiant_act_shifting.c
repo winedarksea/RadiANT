@@ -1910,9 +1910,13 @@ void radiant_act_shifting_start(struct radiant_act_core *c)
 {
 	struct radiant_act_shifting *s = st(c);
 
-	if (s->cfg.gear_count != 0xFFu) {
+	/* A value restored from storage (a configuration app's) is kept. */
+	if (s->cfg.gear_count != 0xFFu &&
+	    !radiant_act_param(c, SH(P_GEAR_COUNT), NULL)) {
 		put_param(c, SH(P_GEAR_COUNT), s->cfg.gear_count);
 	}
 	/* Parameter 26 is the battery threshold of section 6 rule 2. */
-	put_param(c, SH(P_LOW_BATTERY), c->cfg.low_battery);
+	if (!radiant_act_param(c, SH(P_LOW_BATTERY), NULL)) {
+		put_param(c, SH(P_LOW_BATTERY), c->cfg.low_battery);
+	}
 }

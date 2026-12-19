@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The gear changer kind (src/kind_shifting.c; docs/radiant-shifting.md):
+# kind 7, device type 0x67, the protocol in
+# radiant/src/profiles/radiant_act_shifting.c (RADIANT_ACT_SHIFTING). The
+# mechanism is simulated (a gear takes the declared shift time); the
+# reference devices 3-5 of tools/ec_reference.py are its overlays.
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_SHIFTING
+	bool "gear changer (kind 7, device type 0x67)"
+	select RADIANT_ACT_SHIFTING
+	help
+	  A rear or front derailleur or a hub gear: SHIFT, SET_GEAR, TOGGLE,
+	  RECOVER and TRIM, steps that add to the target with a bounded
+	  wait, the default input map (harder, easier, the front functions,
+	  the side of a one-button lever), teach by buttons, automatic mode,
+	  an impact release, on the 273/8190 standby grid (120 Hz awake for
+	  30 min after a wake, then the 4 Hz standby beacon). Its overlays:
+	  shifting_rear.conf, shifting_front.conf and shifting_hub.conf
+	  (and shifting_ble.conf on BLE).
+
+endchoice
+
+if EQUIPMENT_KIND_SHIFTING
+
+choice EQUIPMENT_SHIFTING_DEVICE
+	prompt "which reference gear changer"
+	default EQUIPMENT_SHIFTING_REAR
+
+config EQUIPMENT_SHIFTING_REAR
+	bool "device 3: a 12-speed rear derailleur with the primary function"
+	help
+	  tools/ec_reference.py shift-rear-primary: 12 gears, three a
+	  command, the group's primary (it forwards the front functions to
+	  its front member).
+
+config EQUIPMENT_SHIFTING_FRONT
+	bool "device 4: a front derailleur taking routed shifts, with trim"
+	help
+	  tools/ec_reference.py shift-front-other-maker: two gears, three
+	  trim steps, accepts routed commands, trims by the heard rear gear.
+
+config EQUIPMENT_SHIFTING_HUB
+	bool "device 5: an 8-speed hub with a ratio table"
+	help
+	  tools/ec_reference.py shift-hub: 8 gears of 14, 150 ms a gear,
+	  shifts while stationary, declaration 18 per gear.
+
+endchoice
+
+config EQUIPMENT_SHIFTING_SIM_FRONT
+	bool "an in-process front member (device 3: forwarding without a second board)"
+	depends on EQUIPMENT_SHIFTING_REAR
+	help
+	  The primary's group gets member 1, a simulated two-gear front
+	  reached through a loopback link: a forwarded front press is sent
+	  to it (the body and its max age as on the air), it moves after
+	  100 ms and answers *completed* (or *rejected: out of range* at a
+	  limit). `eq gear` shows its gear; `eq gear link off` makes it
+	  unreachable.
+
+config EQUIPMENT_SHIFTING_DATA_MS
+	int "Gear Changer Data notified at most every, ms (BLE)"
+	range 10 10000
+	default 20
+	help
+	  With CONFIG_EQUIPMENT_BLE: the Gear Changer Data characteristic
+	  (0x0170) is notified when its value changed, at most this often
+	  (class A: within 20 ms of the change).
+
+endif

@@ -261,7 +261,8 @@ int radiant_act_shifting_init(struct radiant_act_shifting *s,
 void radiant_act_shifting_configure(const struct radiant_act_shifting_config *gc,
 				    struct radiant_act_config *cfg);
 /* After radiant_act_core_init(): the starting gear count (parameter 16)
- * and the low-battery threshold (parameter 26) as the core's values. */
+ * and the low-battery threshold (parameter 26) as the core's values, each
+ * unless it was restored already (the app's stored parameters). */
 void radiant_act_shifting_start(struct radiant_act_core *c);
 
 /* The gear count, or -1 when not configured. */
