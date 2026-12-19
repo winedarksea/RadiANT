@@ -260,6 +260,8 @@ jobs:
           # and BCS encoders (BLE plan Phase 5).
           # app/apps/bike_light/tests is the bike light fixture's pattern-clock
           # lock (src/light_clock.h).
+          # app/apps/equipment/tests is the Equipment Component app's glue, and
+          # app/apps/remote/tests the remote's link against it (EC plan 3d).
           "${zephyr_base}/scripts/twister" \
             -T app/radiant/tests \
             -T app/apps/hrm_ble/tests \
@@ -270,6 +272,8 @@ jobs:
             -T app/apps/power_meter/tests \
             -T app/apps/scale/tests \
             -T app/apps/bike_light/tests \
+            -T app/apps/equipment/tests \
+            -T app/apps/remote/tests \
             -p native_sim \
             --inline-logs \
             -v

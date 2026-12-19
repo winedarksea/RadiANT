@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The stub kind (src/kind_stub.c): no hardware. The worked example of a
+# kind's Kconfig: extend the choice, then the kind's own options under it.
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_STUB
+	bool "stub: no hardware (manufacturer kind 240)"
+	help
+	  One motion verb (MOVE_TO), a lock and the Input class on a position
+	  0-100, so the app pairs and runs before a Phase 4 kind exists.
+	  Development only.
+
+endchoice
+
+if EQUIPMENT_KIND_STUB
+
+config EQUIPMENT_STUB_DEVICE_TYPE
+	hex "the stub's device type"
+	range 0x01 0x7f
+	default 0x7d
+	help
+	  A manufacturer kind has no device type of its own (section 12.1).
+	  0x7D is unclaimed (profile-registry.md: available, beside the dense
+	  ANT+ block); a development value, not a claim.
+
+config EQUIPMENT_STUB_GRID
+	bool "run the stub on the standby grid (273 / 8190)"
+	help
+	  As the dropper, suspension and gear changer: 273 counts awake, one
+	  slot in 30 in standby. Off: the fan's 4 Hz (8192).
+
+endif

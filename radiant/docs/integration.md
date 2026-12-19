@@ -524,3 +524,20 @@ the native_sim suites; see `docs/testing.md`, "BabbleSim GATT loop tests".
   as a `struct radiant_zbus_sample` (the sample plus its binding's transport),
   so a UI adds a zbus listener instead of a sink. Only the drain publishes;
   the sensor path never touches zbus.
+
+## Equipment Components and remotes
+
+The Equipment Component core (`radiant_act_core.h`, `CONFIG_RADIANT_ACT`) and
+its controller side (`radiant_act_controller.h`, `CONFIG_RADIANT_ACT_CONTROLLER`)
+are kernel-free; two apps put them on a board:
+
+- `apps/equipment` is one app for every component kind. The kind comes from
+  Kconfig (`choice EQUIPMENT_KIND`), the radios from an overlay: `ant.conf`,
+  `ble.conf` or `dual.conf`, plus `<kind>_<device>.conf` for a kind on a
+  device, passed under sysbuild as
+  `-Dequipment_EXTRA_CONF_FILE="ant.conf;<kind>_<device>.conf"`. A new kind
+  adds `src/Kconfig.kind_<x>`, `src/kind_<x>.c` (defining the one
+  `struct eq_kind`) and its overlay, and touches nothing else in the app;
+  its `README.md` has the steps.
+- `apps/remote` is a lever or button pod: it pairs with a component, joins
+  it and sends each press as an `ri` frame.

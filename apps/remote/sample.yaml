@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The remote: build_only (its link logic is tests/link on native_sim,
+# against apps/equipment's glue and stub kind).
+sample:
+  name: RadiANT remote
+common:
+  build_only: true
+  sysbuild: true
+  tags:
+    - radiant
+    - remote
+
+tests:
+  remote.ant:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf

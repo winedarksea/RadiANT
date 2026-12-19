@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_kind.h - the contract between apps/equipment and one component kind.
+ *
+ * Provenance: this project's own specification (docs/radiant-actuator.md);
+ * no ANT+ document was read for it.
+ *
+ * The app is one firmware for every kind of the Equipment Component Service.
+ * A kind is added by adding files, never by editing the app:
+ *
+ *   src/Kconfig.kind_<x>  extends `choice EQUIPMENT_KIND` with
+ *                         EQUIPMENT_KIND_<X> (the Kconfig sources every
+ *                         src/Kconfig.kind_* it finds);
+ *   src/kind_<x>.c        compiled always (CMake globs src/kind_*.c), its
+ *                         body inside `#if defined(CONFIG_EQUIPMENT_KIND_<X>)`,
+ *                         defines `const struct eq_kind eq_kind`;
+ *   <x>_<device>.conf     the overlay that picks it, at the app root.
+ *
+ * The Kconfig choice lets exactly one kind be selected, and the linker
+ * enforces it a second time: two kinds compiled in are a duplicate
+ * definition of eq_kind, none an undefined reference.
+ *
+ * The kind's protocol behaviour is a struct radiant_act_kind_ops, normally
+ * in the radiant module (radiant/src/profiles/radiant_act_<kind>.c, under
+ * its own Kconfig); kind_<x>.c is the board half: it points at those ops,
+ * adjusts the configuration, and drives the hardware.
+ *
+ * Kernel-free: this header is included by the native_sim tests too.
+ */
+#ifndef EQ_KIND_H_
+#define EQ_KIND_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <radiant/radiant_act_core.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct eq_kind {
+	/* For the shell and the log: "stub", "fan", "dropper", ... */
+	const char *name;
+	/* RADIANT_ACT_KIND_*, or a manufacturer kind 240-252. */
+	uint8_t kind;
+	/* The channel's device type; 0 takes radiant_act_device_type(kind). */
+	uint8_t device_type;
+	const struct radiant_act_kind_ops *ops;
+	/* The ops' kind_state (radiant_act_core.kind_state). */
+	void *state;
+	/* After radiant_act_config_defaults(cfg, kind) and before the app sets
+	 * the device number and the radios: the kind's lock, motion opcodes,
+	 * features, modes, observer period and so on. May be NULL. */
+	void (*configure)(struct radiant_act_config *cfg);
+	/* Once, after the core is up and its stored records are restored, and
+	 * before the channel opens: hardware, the kind's own state. 0 or a
+	 * negative errno (the app then stays off the air). May be NULL. */
+	int (*init)(struct radiant_act_core *c);
+};
+
+/* Defined by exactly one src/kind_<x>.c. */
+extern const struct eq_kind eq_kind;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EQ_KIND_H_ */

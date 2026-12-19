@@ -1,0 +1,101 @@
+# RadiANT Equipment Component
+
+One app for every Equipment Component kind (`docs/radiant-actuator.md`): a
+seat post, a fan, a light, a shifter, a strength machine. The protocol is
+`radiant_act_core` (`radiant/include/radiant/radiant_act_core.h`); this app
+is the board around it: the component's own RadiANT master channel, the
+retained session block, the settings records, a shell, and the kind's
+hardware. Which kind it is comes from Kconfig; which radios from an overlay.
+
+```
+west build -b nrf54l15dk/nrf54l15/cpuapp apps/equipment -- \
+    -DRADIANT_BACKEND=nrf -Dequipment_EXTRA_CONF_FILE=ant.conf
+```
+
+Under sysbuild the overlays go in as `equipment_EXTRA_CONF_FILE` (a plain
+`-DEXTRA_CONF_FILE` is not passed to the app's image). Built for
+`nrf52840dk/nrf52840`, `nrf54l15dk/nrf54l15/cpuapp` and the Adafruit
+Feather nRF52840 (`adafruit_feather_nrf52840/nrf52840/uf2`, whose board
+`.conf` adds UF2 output and `eq uf2`, a reboot to the bootloader over USB).
+The Pro Micro has the same board files: only images that reboot over USB.
+
+## Overlays
+
+| file | what it adds |
+| --- | --- |
+| `ant.conf` | RadiANT only: the master channel, the standby grid in the radio (`CONFIG_RADIANT_MASTER_STANDBY`) |
+| `ble.conf` | BLE only. **A placeholder**: the GATT side is Phase 3c's (`radiant/src/ble/radiant_ble_ecomp*`); `src/eq_ble.c` returns `-ENOTSUP` until its symbols land |
+| `dual.conf` | both, through the MPSL gate (two timeslot sessions) |
+| `<kind>_<device>.conf` | a kind on a device: `CONFIG_EQUIPMENT_KIND_<X>=y` and its options, e.g. `stub_devkit.conf` |
+
+A build takes one radio overlay and at most one kind overlay:
+`-Dequipment_EXTRA_CONF_FILE="ant.conf;stub_devkit.conf"`. With no kind
+overlay the stub kind is built.
+
+## The channel
+
+The component is the master, on its own device number
+(`CONFIG_EQUIPMENT_DEVICE_NUMBER`, 0 = folded from the chip's id), its
+device type, transmission type `0x05`, RF 57, the ANT+ network key. The
+period is the kind's observer period (`struct radiant_act_config`):
+
+| kind's period | channel period | messages |
+| --- | --- | --- |
+| 8190 (standby grid: seat post, shifter) | 273 | every slot awake; one slot in 30 in standby |
+| 4096 (8 Hz) | 4096 | every period |
+| 8192 (fan, the default) | 8192 | every period |
+
+`src/eq_glue.c` maps one to the other (`eq_glue_period`) and turns the
+core's slots into a broadcast or a two-packet tagged burst; it is
+kernel-free and tested on native_sim (`tests/glue`).
+
+## Adding a kind
+
+A kind is three files in this app, plus its protocol half under
+`radiant/src/profiles/` (Phase 4):
+
+1. **`src/Kconfig.kind_<x>`** extends the kind choice (the app's Kconfig
+   picks these up with `orsource "src/Kconfig.kind_*"`):
+
+   ```
+   choice EQUIPMENT_KIND
+   config EQUIPMENT_KIND_<X>
+   	bool "<x>"
+   endchoice
+   ```
+
+   Options of the kind go below it, `depends on EQUIPMENT_KIND_<X>`, each
+   default n (or a number).
+
+2. **`src/kind_<x>.c`** (CMake globs `src/kind_*.c`) is wrapped in
+   `#if defined(CONFIG_EQUIPMENT_KIND_<X>)` and defines the one
+   `const struct eq_kind eq_kind` (`src/eq_kind.h`): its name, component
+   kind, device type, the `radiant_act_kind_ops`, a `configure` hook that
+   fills the kind's part of `struct radiant_act_config` (observer period,
+   motion ops, lock, ...) and an `init` hook for the hardware. Two kinds in
+   one build fail at the link (two `eq_kind`).
+
+3. **`<x>_<device>.conf`** at the app root selects it on a device.
+
+`src/kind_stub.c` is the worked example: a manufacturer kind that moves a
+number 0–100 (`eq stub` in the shell) and answers every class the core
+leaves to the kind. A kind's own ztests belong beside its ops in
+`radiant/tests/`; add a case to `tests/glue` only for what the app adds.
+
+## What the app keeps
+
+- **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session
+  block (`radiant_act_retain`), sealed, rewritten after each message that
+  ran, so a reset without a power loss keeps the session and its counters.
+  The core does not retain *session active*; `eq_glue_resume` sets it again
+  on the slots that held a counter.
+- **Settings** (`CONFIG_EQUIPMENT_SETTINGS`, subtree `eq/`): the core's NVM
+  records (each slot, parameters, input map, lock, X_AUTH), written from a
+  work item after the core asks. A failed X_AUTH write tells the core the
+  flash is not OK.
+- **Shell** (`CONFIG_EQUIPMENT_SHELL`): `eq status`, `eq pair [remote|app]`
+  (opens the pairing window, as the component's own button would),
+  `eq sessions`, `eq faults [clear|raise <s> <p> <f>]`, `eq uf2`.
+
+Every bool symbol of the app defaults to n; `prj.conf` turns on what a build
+needs.

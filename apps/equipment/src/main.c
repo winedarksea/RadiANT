@@ -1,0 +1,432 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/equipment - one firmware for every kind of the Equipment Component
+ * Service (docs/radiant-actuator.md): the kind-agnostic core
+ * (radiant_act_core) on the kind eq_kind (src/kind_<x>.c), the component's
+ * own RadiANT master channel, the stored records and the retained session.
+ *
+ * Provenance: this project's own specification; nothing here derives from
+ * sdk-ant or an ANT+ document. Standard Zephyr application structure after
+ * apps/bike_light.
+ *
+ * Contexts (eq_app.h): radiant's event thread runs radiant_ant_on_message(),
+ * which copies each event into `evq` and returns; the `eq` thread takes
+ * them in order, runs the core under `core_mutex`, and loads the radio after
+ * it lets go. Between events it ticks the core every EQUIPMENT_TICK_MS.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
+#include <zephyr/drivers/hwinfo.h>
+
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_wire.h>
+
+#include "eq_app.h"
+
+LOG_MODULE_REGISTER(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+
+#define EQ_CH  0u
+#define EQ_NET 0u
+
+static K_MUTEX_DEFINE(core_mutex);
+static struct eq_glue glue;
+static struct eq_radio_counts counts;
+static uint16_t devnum;
+
+#if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
+/* Section 6: the session id and the last counter of each slot, kept through
+ * a warm reset. __noinit: the C runtime leaves it as the last image left it,
+ * and its check value tells a real block from power-up noise. */
+static __noinit struct radiant_act_retained retained;
+#endif
+
+struct eq_glue *eq_lock(void)
+{
+	(void)k_mutex_lock(&core_mutex, K_FOREVER);
+	return &glue;
+}
+
+void eq_unlock(void)
+{
+	(void)k_mutex_unlock(&core_mutex);
+}
+
+int64_t eq_now(void)
+{
+	return k_uptime_get();
+}
+
+const struct eq_radio_counts *eq_radio_counts(void)
+{
+	return &counts;
+}
+
+uint16_t eq_devnum(void)
+{
+	return devnum;
+}
+
+static uint32_t io_random(void *user, uint8_t bits)
+{
+	uint32_t v = 0;
+
+	ARG_UNUSED(user);
+	if (sys_csrand_get(&v, sizeof(v)) != 0) {
+		/* No CSPRNG: refuse to run on a predictable session id. */
+		k_panic();
+	}
+	return bits >= 32u ? v : (v & ((1u << bits) - 1u));
+}
+
+static uint16_t pick_devnum(void)
+{
+	uint8_t id[16];
+	ssize_t n;
+	uint16_t v = 0;
+
+	if (CONFIG_EQUIPMENT_DEVICE_NUMBER != 0) {
+		return (uint16_t)CONFIG_EQUIPMENT_DEVICE_NUMBER;
+	}
+	n = hwinfo_get_device_id(id, sizeof(id));
+	for (ssize_t i = 0; i + 1 < n; i += 2) {
+		v ^= (uint16_t)(id[i] | ((uint16_t)id[i + 1] << 8));
+	}
+	return v != 0u ? v : 1u;
+}
+
+/* ── The radio (EQUIPMENT_ANT) ──────────────────────────────────────────── */
+
+enum ev_type {
+	EV_TICK = 0,   /* eq_kick(): run the core now */
+	EV_SLOT,       /* EVENT_TX: a slot went by */
+	EV_XFER_END,   /* our tagged burst ended (completed or failed) */
+	EV_NEXT_BLOCK, /* the radio took the burst's first block */
+	EV_FRAME,      /* an 8-byte frame from a controller */
+	EV_BURST,      /* one packet of a controller's burst */
+};
+
+struct ev {
+	uint8_t type;
+	uint8_t seq;
+	uint8_t last;
+	uint8_t data[8];
+};
+
+K_MSGQ_DEFINE(evq, sizeof(struct ev), 32, 4);
+static atomic_t xfer_end_lost;
+
+void eq_kick(void)
+{
+	struct ev e = { .type = EV_TICK };
+
+	(void)k_msgq_put(&evq, &e, K_NO_WAIT);
+}
+
+void radiant_ant_on_message(const struct radiant_ant_msg *msg)
+{
+	struct ev e = { 0 };
+
+	if (!IS_ENABLED(CONFIG_EQUIPMENT_ANT) || msg == NULL || msg->data == NULL ||
+	    msg->len < 1u) {
+		return;
+	}
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
+	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE &&
+	    msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID) {
+		if (msg->data[0] != EQ_CH) {
+			return;
+		}
+		switch (msg->data[2]) {
+		case RADIANT_WIRE_EVENT_TX:
+			e.type = EV_SLOT;
+			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
+			e.type = EV_XFER_END;
+			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
+			e.type = EV_NEXT_BLOCK;
+			break;
+		default:
+			return;
+		}
+	} else if (msg->len >= 9u &&
+		   (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) == EQ_CH) {
+		if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
+		    msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID) {
+			e.type = EV_FRAME;
+		} else if (msg->id == RADIANT_WIRE_MESG_BURST_DATA_ID) {
+			e.type = EV_BURST;
+			e.seq = (uint8_t)((msg->data[0] >> RADIANT_WIRE_BURST_HEADER_SEQ_SHIFT) &
+					  RADIANT_WIRE_BURST_HEADER_SEQ_MASK);
+			e.last = (msg->data[0] & RADIANT_WIRE_BURST_HEADER_LAST) != 0u;
+		} else {
+			return;
+		}
+		memcpy(e.data, &msg->data[1], 8u);
+	} else {
+		return;
+	}
+	if (k_msgq_put(&evq, &e, K_NO_WAIT) != 0) {
+		counts.queue_full++;
+		if (e.type == EV_XFER_END) {
+			/* the eq thread picks it up, or the burst stays busy */
+			(void)atomic_set(&xfer_end_lost, 1);
+		}
+	}
+}
+
+#if defined(CONFIG_EQUIPMENT_ANT)
+
+static const uint8_t ant_plus_key[8] = {
+	0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45,
+};
+
+/* A tagged message: its two packets as one burst. The radio owns the blocks
+ * from an accepted burst_tx() until the transfer's end (radiant_ant.h, the
+ * buffer contract), so they are static and one burst is in flight at most.
+ * Only the eq thread touches these. */
+static uint8_t tx_blk[2][8];
+static bool burst_busy;
+static bool blk1_pending;
+
+static void load(const struct radiant_act_tx *tx)
+{
+	int rc;
+
+	if (tx->npackets == 1u) {
+		rc = radiant_ant_broadcast_message_tx(EQ_CH, 8u, (uint8_t *)tx->packets[0]);
+	} else if (tx->npackets == 2u && !burst_busy) {
+		memcpy(tx_blk, tx->packets, sizeof(tx_blk));
+		rc = radiant_ant_burst_tx(EQ_CH, 8u, tx_blk[0], RADIANT_ANT_BURST_SEGMENT_START);
+		if (rc == 0) {
+			burst_busy = true;
+			rc = radiant_ant_burst_tx(EQ_CH, 8u, tx_blk[1],
+						  RADIANT_ANT_BURST_SEGMENT_END);
+			if (rc == RADIANT_WIRE_TRANSFER_IN_PROGRESS) {
+				blk1_pending = true; /* after NEXT_DATA_BLOCK */
+				rc = 0;
+			}
+		}
+	} else {
+		rc = -EBUSY;
+	}
+	if (rc == 0) {
+		counts.loaded++;
+	} else {
+		counts.load_refused++;
+	}
+}
+
+static int open_channel(void)
+{
+	struct radiant_act_tx tx;
+	bool have;
+	int rc;
+
+	rc = radiant_ant_init();
+	if (rc == 0) {
+		rc = radiant_ant_network_address_set(EQ_NET, ant_plus_key);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_assign(EQ_CH, RADIANT_WIRE_CHANNEL_TYPE_MASTER, EQ_NET, 0u);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_id_set(EQ_CH, devnum, glue.core.device_type,
+						EQ_TRANS_TYPE);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_period_set(EQ_CH, glue.period);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_radio_freq_set(EQ_CH, EQ_RF_CHANNEL);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_open(EQ_CH);
+	}
+	if (rc != 0) {
+		return rc;
+	}
+	/* The first payload once it is open (a write before is refused). */
+	(void)eq_lock();
+	have = eq_glue_slot(&glue, k_uptime_get(), &tx);
+	eq_unlock();
+	if (have) {
+		load(&tx);
+	}
+	return 0;
+}
+
+static void set_every(uint8_t want)
+{
+#if defined(CONFIG_RADIANT_MASTER_STANDBY)
+	if (radiant_ant_master_slot_every_set(EQ_CH, want) == 0) {
+		(void)eq_lock();
+		eq_glue_set_every(&glue, want);
+		eq_unlock();
+		counts.every_set++;
+	}
+#else
+	ARG_UNUSED(want);
+#endif
+}
+
+#endif /* CONFIG_EQUIPMENT_ANT */
+
+static void eq_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	for (;;) {
+		struct ev e;
+		struct radiant_act_tx tx;
+		struct radiant_act_proc *p = NULL;
+		bool have = false;
+		uint8_t want;
+		uint8_t now_every;
+		int64_t now;
+		int rc = k_msgq_get(&evq, &e, K_MSEC(CONFIG_EQUIPMENT_TICK_MS));
+
+		now = k_uptime_get();
+		(void)eq_lock();
+		if (rc != 0) {
+			e.type = EV_TICK;
+		}
+		if (atomic_set(&xfer_end_lost, 0) != 0 && e.type != EV_XFER_END) {
+#if defined(CONFIG_EQUIPMENT_ANT)
+			burst_busy = false;
+			blk1_pending = false;
+#endif
+		}
+		switch (e.type) {
+		case EV_SLOT:
+			counts.slot_events++;
+			have = eq_glue_slot(&glue, now, &tx);
+			break;
+		case EV_XFER_END:
+#if defined(CONFIG_EQUIPMENT_ANT)
+			burst_busy = false;
+			blk1_pending = false;
+#endif
+			counts.slot_events++;
+			have = eq_glue_slot(&glue, now, &tx);
+			break;
+		case EV_FRAME:
+			p = eq_glue_frame(&glue, now, e.data);
+			break;
+		case EV_BURST:
+			p = eq_glue_burst(&glue, now, e.seq, e.last != 0u, e.data);
+			break;
+		case EV_NEXT_BLOCK:
+		case EV_TICK:
+		default:
+			radiant_act_advance(&glue.core, now);
+			break;
+		}
+#if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
+		if (p != NULL) {
+			/* A command ran: the slot's last counter moved. */
+			radiant_act_retain(&glue.core, &retained);
+		}
+#else
+		ARG_UNUSED(p);
+#endif
+		want = eq_glue_every(&glue);
+		now_every = glue.every;
+		eq_unlock();
+
+#if defined(CONFIG_EQUIPMENT_ANT)
+		if (e.type == EV_NEXT_BLOCK && blk1_pending) {
+			if (radiant_ant_burst_tx(EQ_CH, 8u, tx_blk[1],
+						 RADIANT_ANT_BURST_SEGMENT_END) == 0) {
+				blk1_pending = false;
+			}
+		}
+		if (have) {
+			load(&tx);
+		}
+		if (want != now_every) {
+			set_every(want);
+		}
+#else
+		ARG_UNUSED(have);
+		ARG_UNUSED(want);
+		ARG_UNUSED(now_every);
+#endif
+	}
+}
+
+K_THREAD_DEFINE(eq_thread, 4096, eq_thread_fn, NULL, NULL, NULL, K_PRIO_PREEMPT(2), 0,
+		SYS_FOREVER_MS);
+
+int main(void)
+{
+	struct radiant_act_config cfg;
+	struct radiant_act_io io = { .user = NULL, .random = io_random };
+	int rc;
+
+	devnum = pick_devnum();
+	eq_glue_config(&eq_kind, &cfg);
+	cfg.devnum = devnum;
+	cfg.has_radiant = IS_ENABLED(CONFIG_EQUIPMENT_ANT);
+	cfg.has_ble = false;
+#if defined(CONFIG_EQUIPMENT_BLE)
+	cfg.has_ble = eq_ble_init() == 0;
+#endif
+	cfg.retains_ram = IS_ENABLED(CONFIG_EQUIPMENT_RETAINED_RAM);
+#if defined(CONFIG_EQUIPMENT_SETTINGS)
+	io.nvm_write = eq_store_note;
+	rc = eq_store_load(&cfg);
+	if (rc != 0) {
+		LOG_WRN("settings: load %d, starting unpaired", rc);
+	}
+#endif
+	if (!cfg.has_radiant && !cfg.has_ble) {
+		LOG_WRN("no transport: build with ant.conf, ble.conf or dual.conf");
+	}
+
+	(void)eq_lock();
+	rc = eq_glue_init(&glue, &eq_kind, &cfg, &io, k_uptime_get());
+	if (rc == 0) {
+#if defined(CONFIG_EQUIPMENT_SETTINGS)
+		eq_store_apply(&glue.core);
+#endif
+#if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
+		counts.resumed = eq_glue_resume(&glue, &retained) ? 1u : 0u;
+		radiant_act_retain(&glue.core, &retained);
+#endif
+		if (eq_kind.init != NULL) {
+			rc = eq_kind.init(&glue.core);
+		}
+	}
+	eq_unlock();
+	if (rc != 0) {
+		LOG_ERR("%s: start failed (%d), staying off the air", eq_kind.name, rc);
+		return 0;
+	}
+
+#if defined(CONFIG_EQUIPMENT_ANT)
+	rc = open_channel();
+	if (rc != 0) {
+		LOG_ERR("RadiANT channel refused (0x%02x)", rc);
+		return 0;
+	}
+#endif
+#if defined(CONFIG_EQUIPMENT_BLE)
+	if (cfg.has_ble) {
+		(void)eq_ble_start(&glue);
+	}
+#endif
+	k_thread_start(eq_thread);
+	LOG_INF("equipment: kind %s (%u), device type 0x%02x #%u, period %u%s, session %08x%s",
+		eq_kind.name, eq_kind.kind, glue.core.device_type, devnum, glue.period,
+		glue.grid ? " (standby grid)" : "", glue.core.session_id,
+		counts.resumed ? " (resumed)" : "");
+	return 0;
+}

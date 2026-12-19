@@ -1,0 +1,195 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_glue.h - the kernel-free half of apps/equipment: between the component
+ * core (radiant_act_core.h) and a RadiANT master channel, and between the
+ * core's NVM records and flat stored blobs.
+ *
+ * Provenance: this project's own specification, docs/radiant-actuator.md
+ * sections 6 (retained session), 13.1 (channel and periods), 13.3 (the
+ * message as one rotation step), 14.1 (the page 32 burst) and 28.1.1 (a
+ * window keeps the fast rate). No ANT+ document was read for it.
+ *
+ * The channel (13.1): ANT+ network, RF 57, transmission type 0x05, the
+ * kind's device type and the component's own device number, master.
+ *   - The standby grid (dropper, suspension, gear changer; an observer
+ *     period of 8190): period 273 awake, one slot in 30 in standby. The
+ *     core runs per slot (radiant_act_radiant_slot); when the radio is
+ *     thinned to one slot in 30 every radio slot stands for 30 core slots.
+ *   - Every other kind: the observer period is the channel period (4096
+ *     for 8 Hz, 8192 for the fan's 4 Hz), and one radio slot is one message
+ *     (radiant_act_radiant_message).
+ * A message is one 8-byte broadcast, or a tagged page and its tag packet,
+ * which go as one 2-packet burst.
+ *
+ * Inbound: a page 32 command is a 3-packet burst of 24 bytes; page 35, 61
+ * and 70 are single 8-byte frames (acknowledged or broadcast data from the
+ * controller in a reply slot).
+ *
+ * Everything here runs under the caller's lock; nothing here sleeps, logs or
+ * touches the radio.
+ */
+#ifndef EQ_GLUE_H_
+#define EQ_GLUE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#include "eq_kind.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define EQ_RF_CHANNEL      57u
+#define EQ_TRANS_TYPE      0x05u
+#define EQ_GRID_EVERY      30u     /* the standby grid keeps 1 slot in 30 */
+
+struct eq_glue_counts {
+	uint32_t slots;        /* core slots run */
+	uint32_t messages;     /* payloads handed to the radio */
+	uint32_t tagged;       /* of which a tagged 2-packet burst */
+	uint32_t left_out;     /* slots the core left out (standby) */
+	uint32_t rx_bursts;    /* complete 24-byte page 32 bursts */
+	uint32_t rx_frames;    /* single 8-byte frames */
+	uint32_t rx_broken;    /* a burst that ended short or out of order */
+	uint32_t rx_ran;       /* receives the core ran or answered */
+};
+
+struct eq_glue {
+	struct radiant_act_core core;
+	const struct eq_kind *kind;
+	uint16_t period;       /* channel period, counts */
+	bool grid;             /* the standby grid */
+	uint8_t every;         /* the slot divisor the radio has now */
+	uint8_t burst[24];
+	uint8_t burst_n;       /* packets held, 0-3 */
+	struct eq_glue_counts n;
+};
+
+/* The channel period for an observer period, and whether it is the standby
+ * grid (273 awake, one slot in 30 in standby). */
+uint16_t eq_glue_period(uint32_t observer_period, bool *grid);
+
+/* The kind's configuration: radiant_act_config_defaults() for its kind, its
+ * device type, then its configure() hook. */
+void eq_glue_config(const struct eq_kind *k, struct radiant_act_config *cfg);
+
+/* Start the core for `k` with `cfg` (from eq_glue_config, then the app's
+ * device number, radios and stored X_AUTH root). The radio starts at every
+ * slot. 0 or the core's -EINVAL. */
+int eq_glue_init(struct eq_glue *g, const struct eq_kind *k,
+		 const struct radiant_act_config *cfg,
+		 const struct radiant_act_io *io, int64_t now);
+
+/* One radio slot went by (EVENT_TX, or the end of a burst in it): the next
+ * payload in `tx`. False: nothing new, the radio repeats what it has (a slot
+ * standby leaves out, while the radio still has every slot). */
+bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx);
+
+/* The slot divisor the radio should have now: 1, or EQ_GRID_EVERY on the
+ * standby grid in standby. The caller sets it on the radio and then records
+ * it with eq_glue_set_every(). */
+uint8_t eq_glue_every(struct eq_glue *g);
+void eq_glue_set_every(struct eq_glue *g, uint8_t every);
+
+/* One packet of an inbound burst: `seq` the burst sequence (0 the first
+ * packet), `last` the last packet. A complete 3-packet burst goes to the
+ * core. Returns the procedure the core ran or answered, or NULL. */
+struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
+				       uint8_t seq, bool last,
+				       const uint8_t data[8]);
+/* A single 8-byte frame from a controller (page 35, 61 or 70). */
+struct radiant_act_proc *eq_glue_frame(struct eq_glue *g, int64_t now,
+				       const uint8_t data[8]);
+
+/* radiant_act_resume() for a core whose slots came back from stored records
+ * (eq_nvm_slot_apply) after a reset that lost RAM: the session id and the
+ * last counters resume, and so does the control session of each slot that
+ * has a retained counter, which the stored record does not carry. Without
+ * that a resumed session refuses every command *stale session* while page
+ * 48 shows the same id, and no controller ever asks again. */
+bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block);
+
+/* ── Stored records (the core's radiant_act_io.nvm_write) ───────────────── */
+
+#define EQ_NVM_VERSION 1u
+
+/* One controller slot: what survives power loss (no session state, no
+ * K_sess, which is derived again from K_slot and the session id). */
+struct eq_nvm_slot {
+	uint8_t version;
+	uint8_t used;
+	uint8_t role;
+	uint8_t transport;
+	uint8_t route;
+	uint8_t pending;
+	uint8_t has_key;
+	uint8_t id_type;
+	uint8_t k_slot[16];
+	uint32_t key_id;
+	uint8_t address[6];
+	uint8_t id[16];
+	uint8_t desc[RADIANT_ACT_DESC_RECORDS][7];
+	uint8_t desc_have;
+	uint8_t has_desc_rev;
+	uint8_t desc_rev;
+	uint8_t battery;
+	uint8_t battery_status;
+};
+
+struct eq_nvm_params {
+	uint8_t version;
+	uint32_t set;
+	int64_t values[RADIANT_ACT_PARAM_VALUES];
+};
+
+struct eq_nvm_map {
+	uint8_t version;
+	uint16_t used;
+	uint8_t entries[RADIANT_ACT_MAP_ENTRIES][5];
+};
+
+struct eq_nvm_lock {
+	uint8_t version;
+	uint8_t locked;
+};
+
+/* 28.2.5: the root, its generation and the key epoch, one record. */
+struct eq_nvm_xauth {
+	uint8_t version;
+	uint8_t has_root;
+	uint8_t k_bcast[16];
+	uint32_t generation;
+	int32_t epoch;
+};
+
+void eq_nvm_slot_pack(const struct radiant_act_slot *s, struct eq_nvm_slot *r);
+/* Restore slot `index` after radiant_act_core_init(): the record, a fresh
+ * session state, and K_sess under the current session id. -EINVAL for a
+ * record of another version or an index past the table. */
+int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
+		      const struct eq_nvm_slot *r);
+
+void eq_nvm_params_pack(const struct radiant_act_core *c,
+			struct eq_nvm_params *r);
+int eq_nvm_params_apply(struct radiant_act_core *c,
+			const struct eq_nvm_params *r);
+void eq_nvm_map_pack(const struct radiant_act_core *c, struct eq_nvm_map *r);
+int eq_nvm_map_apply(struct radiant_act_core *c, const struct eq_nvm_map *r);
+void eq_nvm_lock_pack(const struct radiant_act_core *c, struct eq_nvm_lock *r);
+int eq_nvm_lock_apply(struct radiant_act_core *c, const struct eq_nvm_lock *r);
+void eq_nvm_xauth_pack(const struct radiant_act_core *c,
+		       struct eq_nvm_xauth *r);
+/* Before radiant_act_core_init(): the stored root into the configuration. */
+int eq_nvm_xauth_config(struct radiant_act_config *cfg,
+			const struct eq_nvm_xauth *r);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EQ_GLUE_H_ */

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Equipment Component app: build_only (its behaviour needs a radio and a
+# controller; the glue's logic is tests/glue on native_sim). Overlays go in
+# as equipment_EXTRA_CONF_FILE under sysbuild (README.md).
+sample:
+  name: RadiANT Equipment Component
+common:
+  build_only: true
+  sysbuild: true
+  tags:
+    - radiant
+    - equipment
+
+tests:
+  equipment.ant:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - equipment_EXTRA_CONF_FILE=ant.conf
+
+  # The stub kind on the standby grid, RadiANT and the BLE placeholder
+  # together (MPSL gate).
+  equipment.dual_stub:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;stub_devkit.conf"

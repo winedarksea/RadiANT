@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/equipment: one firmware for every kind of the Equipment Component
+# Service (docs/radiant-actuator.md). README.md has the overlay convention
+# and how a kind is added.
+
+menu "Equipment Component"
+
+choice EQUIPMENT_KIND
+	prompt "component kind"
+	default EQUIPMENT_KIND_STUB
+	help
+	  Exactly one kind. Each src/Kconfig.kind_<x> adds its own entry to
+	  this choice, and src/kind_<x>.c defines the kind under it
+	  (src/eq_kind.h). A <kind>_<device>.conf overlay picks one.
+
+endchoice
+
+# Every kind's Kconfig: a kind is added by adding files, never by editing
+# this one. orsource, not osource: osource silently loads nothing for a
+# path relative to this directory.
+orsource "src/Kconfig.kind_*"
+
+config EQUIPMENT_ANT
+	bool "RadiANT: the component's own master channel"
+	depends on RADIANT_ANT_API
+	help
+	  The component is the master of its own channel (section 13.1): ANT+
+	  network, RF 57, transmission type 0x05, the kind's device type and
+	  this component's device number. The standby-grid kinds run at 273
+	  counts awake and keep one slot in 30 in standby; the others at
+	  their observer period (4096, or 8192 for the fan). ant.conf turns it
+	  on; dual.conf with EQUIPMENT_BLE.
+
+config EQUIPMENT_BLE
+	bool "BLE: the Equipment Component GATT service"
+	depends on BT && BT_PERIPHERAL
+	# The interlock apps/power_meter states: CONFIG_BT without the MPSL
+	# gate silently falls back to the null radio backend.
+	select RADIANT_BACKEND_NRF_GATE_MPSL if EQUIPMENT_ANT
+	select BT_LL_SOFTDEVICE
+	help
+	  PLACEHOLDER until the BLE glue (Phase 3c, radiant/src/ble/
+	  radiant_ble_ecomp*) is merged: the Bluetooth stack is built and
+	  src/eq_ble.c says at boot that no GATT service runs, and the core
+	  declares no BLE transport, so page 49 never claims one that is not
+	  there. Phase 3c replaces src/eq_ble.c's body and adds its own
+	  symbols to ble.conf and dual.conf.
+
+config EQUIPMENT_DEVICE_NUMBER
+	int "device number (0: from the chip's id)"
+	range 0 65535
+	default 0
+	help
+	  The component's own device number, its channel's and page 48's.
+	  0 takes the low 16 bits of the hardware id (never 0). A product
+	  provisions it (profile-registry.md).
+
+config EQUIPMENT_SETTINGS
+	bool "keep slots, parameters, the input map, the lock and the root"
+	depends on SETTINGS
+	help
+	  The core's NVM records (radiant_act_io.nvm_write) in the settings
+	  subtree "eq": eq/slot/<n>, eq/params, eq/map, eq/lock, eq/xauth.
+	  Writes go from a work item, not from the radio's context; a failed
+	  write of the X_AUTH record turns section 28's flash state off, so
+	  page 1 X_AUTH fails closed (28.2.4).
+
+config EQUIPMENT_RETAINED_RAM
+	bool "keep the session id and the last counters through a warm reset"
+	help
+	  The core's retained block (radiant_act_retain, section 6) in a
+	  __noinit variable with its check value, written after every
+	  accepted receive and read back at boot: a warm reset (sys_reboot,
+	  a watchdog) resumes the session, so a controller's commands keep
+	  verifying. A cold start finds no valid block and draws a new
+	  session id. System OFF on the nRF52 needs the RAM section retained
+	  too (not configured here).
+
+config EQUIPMENT_SHELL
+	bool "the `eq` shell: status, pair window, sessions, faults"
+	depends on SHELL
+
+config EQUIPMENT_TICK_MS
+	int "core tick, milliseconds"
+	range 5 1000
+	default 20
+	help
+	  How often radiant_act_advance() runs between radio slots: gesture
+	  timing, momentary keep-alives, a kind's motion. Every radio slot
+	  runs the core too.
+
+config EQUIPMENT_UF2_REBOOT
+	bool "Shell command `eq uf2`: reboot into the UF2 bootloader"
+	depends on SOC_NRF52840 && EQUIPMENT_SHELL
+	select REBOOT
+	help
+	  Writes 0x57 (DFU_MAGIC_UF2_RESET) to GPREGRET and reboots, so the
+	  Adafruit nRF52 bootloader on a Feather or Pro Micro mounts its
+	  drive without a RESET button. Bench boards only.
+
+module = EQUIPMENT
+module-str = equipment
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu
+
+source "Kconfig.zephyr"

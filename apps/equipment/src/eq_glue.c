@@ -1,0 +1,319 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_glue.c - see eq_glue.h.
+ *
+ * Provenance: this project's own specification (docs/radiant-actuator.md);
+ * no ANT+ document was read for it.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <radiant/radiant_act_auth.h>
+
+#include "eq_glue.h"
+
+uint16_t eq_glue_period(uint32_t observer_period, bool *grid)
+{
+	bool g = observer_period == RADIANT_ACT_PERIOD_STANDBY;
+
+	if (grid != NULL) {
+		*grid = g;
+	}
+	if (g) {
+		return RADIANT_ACT_PERIOD_AWAKE;
+	}
+	if (observer_period < RADIANT_ACT_PERIOD_AWAKE || observer_period > 65535u) {
+		return 8192u; /* the fan's 4 Hz: no kind declares outside the range */
+	}
+	return (uint16_t)observer_period;
+}
+
+void eq_glue_config(const struct eq_kind *k, struct radiant_act_config *cfg)
+{
+	radiant_act_config_defaults(cfg, k->kind);
+	if (k->device_type != 0u) {
+		cfg->device_type = k->device_type;
+	}
+	if (k->configure != NULL) {
+		k->configure(cfg);
+	}
+}
+
+int eq_glue_init(struct eq_glue *g, const struct eq_kind *k,
+		 const struct radiant_act_config *cfg,
+		 const struct radiant_act_io *io, int64_t now)
+{
+	int rc;
+
+	memset(g, 0, sizeof(*g));
+	g->kind = k;
+	rc = radiant_act_core_init(&g->core, cfg, k->ops, k->state, io, now);
+	if (rc != 0) {
+		return rc;
+	}
+	g->period = eq_glue_period(radiant_act_observer_period(&g->core), &g->grid);
+	g->every = 1u;
+	return 0;
+}
+
+static void note(struct eq_glue *g, const struct radiant_act_tx *tx)
+{
+	g->n.messages++;
+	if (tx->npackets == 2u) {
+		g->n.tagged++;
+	}
+}
+
+bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
+{
+	bool have = false;
+
+	if (!g->grid) {
+		radiant_act_radiant_message(&g->core, now, tx);
+		g->n.slots++;
+		note(g, tx);
+		return true;
+	}
+	/* A thinned radio slot stands for EQ_GRID_EVERY core slots: run them
+	 * all, so the core's own count of the grid stays whole, and send the
+	 * newest payload (in standby exactly one of them has one). */
+	for (uint8_t i = 0; i < g->every; i++) {
+		struct radiant_act_tx one;
+
+		radiant_act_radiant_slot(&g->core, now, &one);
+		g->n.slots++;
+		if (one.npackets == 0u) {
+			g->n.left_out++;
+			continue;
+		}
+		*tx = one;
+		have = true;
+	}
+	if (have) {
+		note(g, tx);
+	}
+	return have;
+}
+
+uint8_t eq_glue_every(struct eq_glue *g)
+{
+	if (!g->grid) {
+		return 1u;
+	}
+	return radiant_act_standby(&g->core) ? EQ_GRID_EVERY : 1u;
+}
+
+void eq_glue_set_every(struct eq_glue *g, uint8_t every)
+{
+	g->every = every == 0u ? 1u : every;
+}
+
+struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
+				       uint8_t seq, bool last,
+				       const uint8_t data[8])
+{
+	struct radiant_act_proc *p = NULL;
+
+	if (seq == 0u) {
+		if (g->burst_n != 0u) {
+			g->n.rx_broken++; /* a new burst before the last ended */
+		}
+		g->burst_n = 0u;
+	} else if (g->burst_n == 0u || g->burst_n >= 3u) {
+		/* A continuation with no start, or past three packets: drop
+		 * until the next start. */
+		g->n.rx_broken++;
+		g->burst_n = 0xFFu;
+	}
+	if (g->burst_n == 0xFFu) {
+		if (last) {
+			g->burst_n = 0u;
+		}
+		return NULL;
+	}
+	memcpy(&g->burst[g->burst_n * 8u], data, 8u);
+	g->burst_n++;
+	if (!last) {
+		return NULL;
+	}
+	if (g->burst_n == 3u) {
+		g->n.rx_bursts++;
+		p = radiant_act_radiant_receive(&g->core, now, g->burst, 24u);
+		if (p != NULL) {
+			g->n.rx_ran++;
+		}
+	} else {
+		g->n.rx_broken++;
+	}
+	g->burst_n = 0u;
+	return p;
+}
+
+struct radiant_act_proc *eq_glue_frame(struct eq_glue *g, int64_t now,
+				       const uint8_t data[8])
+{
+	struct radiant_act_proc *p;
+
+	g->n.rx_frames++;
+	p = radiant_act_radiant_receive(&g->core, now, data, 8u);
+	if (p != NULL) {
+		g->n.rx_ran++;
+	}
+	return p;
+}
+
+bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block)
+{
+	if (!radiant_act_resume(&g->core, block)) {
+		return false;
+	}
+	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
+		struct radiant_act_slot *s = &g->core.slots[i];
+
+		if (s->used && s->has_last_counter) {
+			s->session_active = true;
+		}
+	}
+	return true;
+}
+
+/* ── Stored records ─────────────────────────────────────────────────────── */
+
+void eq_nvm_slot_pack(const struct radiant_act_slot *s, struct eq_nvm_slot *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->version = EQ_NVM_VERSION;
+	r->used = s->used;
+	if (!s->used) {
+		return; /* a freed slot stores as empty */
+	}
+	r->role = s->role;
+	r->transport = s->transport;
+	r->route = s->route;
+	r->pending = s->pending;
+	r->has_key = s->has_key;
+	r->id_type = s->id_type;
+	memcpy(r->k_slot, s->k_slot, sizeof(r->k_slot));
+	r->key_id = s->key_id;
+	memcpy(r->address, s->address, sizeof(r->address));
+	memcpy(r->id, s->id, sizeof(r->id));
+	memcpy(r->desc, s->desc, sizeof(r->desc));
+	r->desc_have = s->desc_have;
+	r->has_desc_rev = s->has_desc_rev;
+	r->desc_rev = s->desc_rev;
+	r->battery = s->battery;
+	r->battery_status = s->battery_status;
+}
+
+int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
+		      const struct eq_nvm_slot *r)
+{
+	struct radiant_act_slot *s;
+
+	if (r->version != EQ_NVM_VERSION || index >= c->cfg.table_size) {
+		return -EINVAL;
+	}
+	s = &c->slots[index];
+	memset(s, 0, sizeof(*s));
+	s->index = index;
+	if (!r->used) {
+		return 0;
+	}
+	s->used = true;
+	s->role = r->role;
+	s->transport = r->transport;
+	s->route = r->route;
+	s->pending = r->pending != 0u;
+	s->has_key = r->has_key != 0u;
+	s->id_type = r->id_type;
+	memcpy(s->k_slot, r->k_slot, sizeof(s->k_slot));
+	s->key_id = r->key_id;
+	memcpy(s->address, r->address, sizeof(s->address));
+	memcpy(s->id, r->id, sizeof(s->id));
+	memcpy(s->desc, r->desc, sizeof(s->desc));
+	s->desc_have = r->desc_have;
+	s->has_desc_rev = r->has_desc_rev != 0u;
+	s->desc_rev = r->desc_rev;
+	s->battery = r->battery;
+	s->battery_status = r->battery_status;
+	s->last_used = c->now;
+	if (s->has_key &&
+	    radiant_act_k_sess(s->k_slot, c->session_id, c->cfg.devnum, &s->k_sess) != 0) {
+		s->has_key = false; /* unusable: commands from it fail their tag */
+		return -EIO;
+	}
+	return 0;
+}
+
+void eq_nvm_params_pack(const struct radiant_act_core *c, struct eq_nvm_params *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->version = EQ_NVM_VERSION;
+	r->set = c->params_set;
+	memcpy(r->values, c->params, sizeof(r->values));
+}
+
+int eq_nvm_params_apply(struct radiant_act_core *c, const struct eq_nvm_params *r)
+{
+	if (r->version != EQ_NVM_VERSION) {
+		return -EINVAL;
+	}
+	c->params_set = r->set;
+	memcpy(c->params, r->values, sizeof(c->params));
+	return 0;
+}
+
+void eq_nvm_map_pack(const struct radiant_act_core *c, struct eq_nvm_map *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->version = EQ_NVM_VERSION;
+	r->used = c->map_used;
+	memcpy(r->entries, c->input_map, sizeof(r->entries));
+}
+
+int eq_nvm_map_apply(struct radiant_act_core *c, const struct eq_nvm_map *r)
+{
+	if (r->version != EQ_NVM_VERSION) {
+		return -EINVAL;
+	}
+	c->map_used = r->used;
+	memcpy(c->input_map, r->entries, sizeof(c->input_map));
+	return 0;
+}
+
+void eq_nvm_lock_pack(const struct radiant_act_core *c, struct eq_nvm_lock *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->version = EQ_NVM_VERSION;
+	r->locked = c->locked;
+}
+
+int eq_nvm_lock_apply(struct radiant_act_core *c, const struct eq_nvm_lock *r)
+{
+	if (r->version != EQ_NVM_VERSION) {
+		return -EINVAL;
+	}
+	c->locked = r->locked != 0u;
+	return 0;
+}
+
+void eq_nvm_xauth_pack(const struct radiant_act_core *c, struct eq_nvm_xauth *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->version = EQ_NVM_VERSION;
+	r->has_root = c->s28.has_root;
+	memcpy(r->k_bcast, c->s28.k_bcast, sizeof(r->k_bcast));
+	r->generation = c->s28.generation;
+	r->epoch = c->s28.epoch;
+}
+
+int eq_nvm_xauth_config(struct radiant_act_config *cfg, const struct eq_nvm_xauth *r)
+{
+	if (r->version != EQ_NVM_VERSION) {
+		return -EINVAL;
+	}
+	cfg->has_root = r->has_root != 0u;
+	memcpy(cfg->k_bcast, r->k_bcast, sizeof(cfg->k_bcast));
+	cfg->generation = r->generation;
+	return 0;
+}

@@ -1,0 +1,291 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/remote's kernel-free half (rm_link.c) on native_sim, end to end
+ * against apps/equipment's (eq_glue.c and the stub kind) over a simulated
+ * channel: the pairing window, the join (Request Control, *not
+ * configured*, the description, Request Control again), `ri` inputs that
+ * move the stub, a lost acknowledgement, the stored pairing after a reboot
+ * of the remote, and a new session at the component.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include "eq_glue.h"
+#include "kind_stub.h"
+#include "rm_link.h"
+
+#define DEVNUM    0x5151u
+#define PERIOD_MS 250     /* the stub's 8192 counts */
+
+static const struct rm_control CONTROLS[] = {
+	{ 0u, RADIANT_ACT_FN_INCREASE },
+	{ 1u, RADIANT_ACT_FN_DECREASE },
+	{ 2u, RADIANT_ACT_FN_PRIMARY },
+	{ 3u, RADIANT_ACT_FN_MODE },
+};
+
+static struct eq_glue g;
+static struct rm_link l;
+static int64_t now;
+static uint32_t rng = 0x13579BDFu;
+
+/* The air: what the remote queued for the next reply slot. */
+static struct {
+	bool frame;
+	uint8_t f[8];
+	bool burst;
+	uint8_t b[24];
+	int drop_next;          /* acknowledgements to lose */
+	int sent_frames;
+	int sent_bursts;
+	struct rm_pairing stored;
+	int persists;
+} air;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	(void)user;
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return bits >= 32 ? rng : (rng & ((1u << bits) - 1u));
+}
+
+static int send_frame(void *user, const uint8_t frame[8])
+{
+	(void)user;
+	if (air.frame || air.burst) {
+		return -EBUSY;
+	}
+	memcpy(air.f, frame, 8);
+	air.frame = true;
+	return 0;
+}
+
+static int send_burst(void *user, const uint8_t burst[24])
+{
+	(void)user;
+	if (air.frame || air.burst) {
+		return -EBUSY;
+	}
+	memcpy(air.b, burst, 24);
+	air.burst = true;
+	return 0;
+}
+
+static void persist(void *user, const struct rm_pairing *p)
+{
+	(void)user;
+	air.stored = *p;
+	air.persists++;
+}
+
+static const struct rm_io RM_IO = {
+	.send_frame = send_frame, .send_burst = send_burst, .persist = persist,
+};
+
+static void component_start(void)
+{
+	static const struct radiant_act_io io = { .random = rnd };
+	struct radiant_act_config cfg;
+
+	eq_glue_config(&eq_kind, &cfg);
+	cfg.devnum = DEVNUM;
+	zassert_ok(eq_glue_init(&g, &eq_kind, &cfg, &io, now));
+	zassert_ok(eq_kind.init(&g.core));
+}
+
+/* One channel period: the component's message, the remote hears it, and
+ * whatever the remote queued goes in the reply slot. */
+static void period(bool remote_listens)
+{
+	struct radiant_act_tx tx;
+	uint8_t buf[16];
+
+	if (eq_glue_slot(&g, now, &tx) && remote_listens) {
+		memcpy(buf, tx.packets[0], 8);
+		if (tx.npackets == 2u) {
+			memcpy(&buf[8], tx.packets[1], 8);
+		}
+		rm_link_hear(&l, now, DEVNUM, buf, 8u * tx.npackets);
+		if (air.frame) {
+			air.frame = false;
+			air.sent_frames++;
+			if (air.drop_next > 0) {
+				/* it arrived, the acknowledgement did not */
+				(void)eq_glue_frame(&g, now, air.f);
+				air.drop_next--;
+				rm_link_sent(&l, now, false);
+			} else {
+				(void)eq_glue_frame(&g, now, air.f);
+				rm_link_sent(&l, now, true);
+			}
+		} else if (air.burst) {
+			air.burst = false;
+			air.sent_bursts++;
+			(void)eq_glue_burst(&g, now, 0, false, &air.b[0]);
+			(void)eq_glue_burst(&g, now, 1, false, &air.b[8]);
+			(void)eq_glue_burst(&g, now, 2, true, &air.b[16]);
+			rm_link_sent(&l, now, true);
+		}
+	}
+	now += PERIOD_MS;
+	radiant_act_advance(&g.core, now);
+	rm_link_tick(&l, now);
+}
+
+static void periods(int n)
+{
+	for (int i = 0; i < n; i++) {
+		period(true);
+	}
+}
+
+static void pair(void)
+{
+	uint8_t scalar[32];
+
+	for (int i = 0; i < 32; i++) {
+		scalar[i] = (uint8_t)rnd(NULL, 8);
+	}
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, NULL);
+	zassert_ok(rm_link_pair(&l, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar,
+				g.core.device_type, 8192u));
+	zassert_true(rm_link_candidate(&l, now, DEVNUM));
+	for (int i = 0; i < 1200 && l.state != RM_READY && l.state != RM_FAILED; i++) {
+		period(true);
+	}
+	zassert_equal(l.state, RM_READY, "state %d", l.state);
+}
+
+/* A tap: pressed and released within one period. The stub runs at 4 Hz,
+ * so a press held across a period reaches the component's 500 ms hold
+ * delay with its release still queued behind a *held*, and repeats. */
+static int press(uint8_t index, int hold_periods)
+{
+	int rc = rm_link_input(&l, now, index, true);
+
+	periods(hold_periods);
+	if (rc == 0) {
+		rc = rm_link_input(&l, now, index, false);
+	}
+	periods(8);
+	return rc;
+}
+
+static void before(void *f)
+{
+	(void)f;
+	memset(&air, 0, sizeof(air));
+	now = 1000;
+	component_start();
+}
+
+ZTEST_SUITE(rm_link, NULL, NULL, before, NULL, NULL);
+
+ZTEST(rm_link, test_period_per_device_type)
+{
+	zassert_equal(rm_period_for(0x73, 1), RADIANT_ACT_PERIOD_STANDBY);
+	zassert_equal(rm_period_for(0x67, 1), RADIANT_ACT_PERIOD_STANDBY);
+	zassert_equal(rm_period_for(0x63, 1), 4096);
+	zassert_equal(rm_period_for(0x62, 1), 8192);
+	zassert_equal(rm_period_for(0x7D, 1234), 1234);
+}
+
+/* The window, the join with its description, and the slot at the
+ * component: rider, keyed, its description revision held. */
+ZTEST(rm_link, test_pair_and_join)
+{
+	const struct radiant_act_slot *s;
+
+	pair();
+	zassert_true(air.stored.valid, "the pairing is stored");
+	zassert_equal(air.stored.devnum, DEVNUM);
+	zassert_equal(radiant_act_used_slots(&g.core), 1);
+	s = &g.core.slots[l.p.slot];
+	zassert_true(s->used && s->has_key);
+	zassert_false(s->pending, "Request Control confirmed the slot");
+	zassert_true(s->session_active);
+	zassert_true(s->has_desc_rev);
+	zassert_equal(s->desc_rev, 1);
+	zassert_true(air.sent_bursts >= 3, "RC, the description, RC");
+}
+
+/* Increase and Decrease step the stub through `ri` frames. */
+ZTEST(rm_link, test_inputs_move_the_stub)
+{
+	pair();
+	zassert_equal(stub_state()->position, 0);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "Increase steps +1");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 2);
+	zassert_ok(press(1, 0));
+	zassert_equal(stub_state()->position, 1, "Decrease steps -1");
+	zassert_true(l.n.results >= 3);
+}
+
+/* A lost acknowledgement: the same frame again, run once. */
+ZTEST(rm_link, test_lost_ack_runs_once)
+{
+	pair();
+	air.drop_next = 1;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	periods(2); /* the press, then the same press again */
+	zassert_true(l.n.failed >= 1);
+	zassert_true(air.sent_frames >= 2);
+	zassert_equal(stub_state()->position, 1, "the repeat is answered, not run again");
+	/* The release, queued behind the repeat, lands at the 500 ms hold
+	 * delay of this 4 Hz stub: not asserted here. */
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(8);
+}
+
+/* The remote reboots: its stored pairing, session and counter block. */
+ZTEST(rm_link, test_stored_pairing_resumes)
+{
+	struct rm_pairing saved;
+
+	pair();
+	zassert_ok(press(0, 0));
+	saved = air.stored;
+	zassert_true(saved.counter_end > l.ctl.counter - 1u, "the block was stored before use");
+
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, &saved);
+	zassert_equal(l.state, RM_READY);
+	zassert_true(l.ctl.counter >= saved.counter_end, "a restart begins past the block");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 2);
+}
+
+/* The component power-cycles: a new session. The remote's first input
+ * fails its tag; it hears page 48 and the next input goes through. */
+ZTEST(rm_link, test_new_session_at_component)
+{
+	struct eq_nvm_slot rec;
+	uint8_t slot;
+
+	pair();
+	slot = l.p.slot;
+	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
+	component_start();
+	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
+	(void)press(0, 0);
+	periods(4); /* page 48 goes in the first messages after the start */
+	zassert_equal(l.ctl.session_id, g.core.session_id);
+	zassert_ok(press(0, 0));
+	zassert_true(stub_state()->position >= 1);
+}
+
+/* Unpaired, an input is refused at once and nothing is sent. */
+ZTEST(rm_link, test_unpaired_input_refused)
+{
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 1u, NULL);
+	zassert_equal(rm_link_input(&l, now, 0, true), -ENOTCONN);
+	zassert_false(rm_link_busy(&l));
+	zassert_equal(rm_link_input(&l, now, 9, true), -EINVAL);
+}

@@ -1,0 +1,660 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * rm_link.c - see rm_link.h.
+ *
+ * Provenance: this project's own specification (docs/radiant-actuator.md);
+ * no ANT+ document was read for it.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include "rm_link.h"
+
+#define STEP_RC        0xFFu
+#define STEP_GIVE_UP_MS 2600   /* past radiant_act_ctl_retransmit's 2.52 s */
+#define SESSION_ASK_MS 2000
+
+uint16_t rm_period_for(uint8_t device_type, uint16_t fallback)
+{
+	switch (device_type) {
+	case 0x73: /* dropper */
+	case 0x74: /* suspension */
+	case 0x67: /* gear changer */
+		return RADIANT_ACT_PERIOD_STANDBY;
+	case 0x63: /* brake */
+	case 0x64: /* aero */
+	case 0x65: /* tire */
+	case 0x66: /* strength */
+		return 4096u;
+	case 0x62: /* fan */
+		return 8192u;
+	default:
+		return fallback;
+	}
+}
+
+static void persist(struct rm_link *l)
+{
+	if (l->io.persist != NULL) {
+		l->io.persist(l->io.user, &l->p);
+	}
+}
+
+/* ── The transmit queue ─────────────────────────────────────────────────── */
+
+static struct rm_item *head(struct rm_link *l)
+{
+	return l->q_n != 0u ? &l->q[l->q_head] : NULL;
+}
+
+static void pop(struct rm_link *l)
+{
+	if (l->q_n != 0u) {
+		l->q_head = (uint8_t)((l->q_head + 1u) % RM_QUEUE);
+		l->q_n--;
+	}
+}
+
+static int enqueue(struct rm_link *l, uint8_t kind, const uint8_t *data, uint8_t len,
+		   uint32_t counter, int64_t now)
+{
+	struct rm_item *it;
+
+	if (l->q_n == RM_QUEUE) {
+		l->n.dropped++;
+		return -ENOMEM;
+	}
+	it = &l->q[(l->q_head + l->q_n) % RM_QUEUE];
+	it->kind = kind;
+	it->len = len;
+	memcpy(it->data, data, len);
+	it->counter = counter;
+	it->t0 = now;
+	l->q_n++;
+	return 0;
+}
+
+/* A *held* keep-alive not yet on the air is worth nothing once the control
+ * is released, and only delays the release: at a 4 Hz beacon a queued held
+ * can push a short press past the component's hold delay, where it repeats
+ * (16.2). Drop those; the one outstanding, if any, stays. */
+static void drop_held(struct rm_link *l, uint8_t control)
+{
+	struct rm_item keep[RM_QUEUE];
+	uint8_t n = 0u;
+
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+
+		if (!(k == 0u && l->busy) && it->kind == RM_ITEM_RI && it->action == 2u &&
+		    it->control == control) {
+			continue;
+		}
+		keep[n++] = *it;
+	}
+	memcpy(l->q, keep, sizeof(keep[0]) * n);
+	l->q_head = 0u;
+	l->q_n = n;
+}
+
+static bool held_queued(const struct rm_link *l, uint8_t control)
+{
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+
+		if (it->kind == RM_ITEM_RI && it->action == 2u && it->control == control) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void pump(struct rm_link *l)
+{
+	struct rm_item *it = head(l);
+	int rc;
+
+	if (l->busy || it == NULL) {
+		return;
+	}
+	rc = it->len == 24u ? l->io.send_burst(l->io.user, it->data)
+			    : l->io.send_frame(l->io.user, it->data);
+	if (rc == 0) {
+		l->busy = true;
+	}
+}
+
+/* ── The controller's hooks ─────────────────────────────────────────────── */
+
+static int ctl_persist(void *user, uint32_t end)
+{
+	struct rm_link *l = user;
+
+	l->p.counter_end = end;
+	persist(l);
+	return 0;
+}
+
+static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
+{
+	struct rm_link *l = user;
+
+	/* A resend after *rejected: stale session*, under the new id. */
+	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, 0);
+}
+
+static void ctl_start(struct rm_link *l)
+{
+	const struct radiant_act_ctl_io io = {
+		.user = l, .persist = ctl_persist, .send = ctl_send,
+	};
+
+	radiant_act_ctl_init(&l->ctl, l->p.k_slot, l->p.slot, l->p.device_type, l->p.devnum,
+			     l->p.counter_end, &io);
+	if (l->p.have_session) {
+		(void)radiant_act_ctl_set_session(&l->ctl, l->p.session_id);
+	}
+	l->ctl_ready = true;
+}
+
+void rm_link_init(struct rm_link *l, const struct rm_io *io,
+		  const struct rm_control *controls, uint8_t ncontrols,
+		  uint8_t revision, uint32_t identity,
+		  const struct rm_pairing *restored)
+{
+	memset(l, 0, sizeof(*l));
+	l->io = *io;
+	l->controls = controls;
+	l->ncontrols = ncontrols > RM_CONTROLS_MAX ? RM_CONTROLS_MAX : ncontrols;
+	l->revision = revision;
+	l->identity = identity;
+	l->manufacturer = 255u; /* the development id, as page 80's */
+	l->model = 0u;
+	l->keepalive_ms = 100u;
+	if (restored != NULL && restored->version == RM_PAIRING_VERSION && restored->valid) {
+		l->p = *restored;
+		ctl_start(l);
+		l->state = RM_READY;
+		l->described = true;
+	}
+}
+
+void rm_link_forget(struct rm_link *l)
+{
+	memset(&l->p, 0, sizeof(l->p));
+	l->p.version = RM_PAIRING_VERSION;
+	l->ctl_ready = false;
+	l->state = RM_UNPAIRED;
+	l->q_n = 0u;
+	l->busy = false;
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	l->pairer_on = false;
+	l->pairer_reply_out = false;
+#endif
+	memset(l->down, 0, sizeof(l->down));
+	persist(l);
+}
+
+/* ── The join ───────────────────────────────────────────────────────────── */
+
+static uint8_t description(const struct rm_link *l, uint8_t record, uint8_t body[8])
+{
+	memset(body, 0xFF, 8);
+	body[0] = RADIANT_ACT_OP_DESCRIBE;
+	body[1] = record;
+	if (record == 0u) {
+		body[2] = l->revision;
+		body[3] = (uint8_t)(l->ncontrols << 2); /* side not stated */
+		body[4] = (uint8_t)l->manufacturer;
+		body[5] = (uint8_t)(l->manufacturer >> 8);
+		body[6] = (uint8_t)l->model;
+		body[7] = (uint8_t)(l->model >> 8);
+	} else if (record == 7u) {
+		body[2] = (uint8_t)l->identity;
+		body[3] = (uint8_t)(l->identity >> 8);
+		body[4] = (uint8_t)(l->identity >> 16);
+		body[5] = (uint8_t)(l->identity >> 24);
+	} else {
+		for (uint8_t k = 0; k < 3u; k++) {
+			uint8_t c = (uint8_t)(3u * (record - 1u) + k);
+
+			if (c < l->ncontrols) {
+				body[2u + 2u * k] = l->controls[c].id;
+				body[3u + 2u * k] = l->controls[c].function;
+			}
+		}
+	}
+	return 8u;
+}
+
+static void plan_description(struct rm_link *l)
+{
+	uint8_t records = (uint8_t)((l->ncontrols + 2u) / 3u);
+
+	l->plan_n = 0u;
+	l->plan[l->plan_n++] = 0u;
+	for (uint8_t r = 1; r <= records && l->plan_n < RM_JOIN_STEPS - 2u; r++) {
+		l->plan[l->plan_n++] = r;
+	}
+	l->plan[l->plan_n++] = 7u;
+	l->plan[l->plan_n++] = STEP_RC;
+	l->plan_i = 0u;
+	l->described = true;
+}
+
+static int send_command(struct rm_link *l, int64_t now, const uint8_t *body, size_t len,
+			uint32_t *counter)
+{
+	uint8_t burst[24];
+	int rc = radiant_act_ctl_command(&l->ctl, now, body, len, 0u, burst, counter);
+
+	if (rc == 0) {
+		l->n.commands++;
+		rc = enqueue(l, RM_ITEM_COMMAND, burst, 24u, *counter, now);
+	}
+	return rc;
+}
+
+static void ask_session(struct rm_link *l, int64_t now)
+{
+	struct radiant_act_p70 r = {
+		.command_type = 1u,
+		.serial = 0xFFFFu,
+		.descriptor_1 = 0xFFu,
+		.descriptor_2 = 0xFFu,
+		.page = RADIANT_ACT_PAGE_DISCOVERY,
+		.times = 2u,
+	};
+	uint8_t frame[8];
+
+	if (l->asked_session_t != 0 && now - l->asked_session_t < SESSION_ASK_MS) {
+		return;
+	}
+	if (radiant_act_p70_encode(&r, frame) == 0 &&
+	    enqueue(l, RM_ITEM_FRAME, frame, 8u, 0u, now) == 0) {
+		l->asked_session_t = now;
+		l->n.session_asks++;
+	}
+}
+
+static void join_step(struct rm_link *l, int64_t now)
+{
+	uint8_t body[8];
+	size_t len;
+	uint8_t step;
+
+	if (l->step_out) {
+		if (now - l->step_t < STEP_GIVE_UP_MS) {
+			return;
+		}
+		l->step_out = false; /* no answer in its whole age: ask again */
+	}
+	if (l->plan_i >= l->plan_n) {
+		return;
+	}
+	if (!l->ctl.have_session) {
+		ask_session(l, now);
+		return;
+	}
+	step = l->plan[l->plan_i];
+	if (step == STEP_RC) {
+		body[0] = RADIANT_ACT_OP_REQUEST_CONTROL;
+		body[1] = l->revision;
+		body[2] = 0xFFu; /* battery unknown */
+		body[3] = 0xFFu;
+		len = 4u;
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+		if (l->pairer_on) {
+			radiant_act_pairer_request_sent(&l->pairer, now, l->ctl.session_id,
+							l->ctl.counter);
+		}
+#endif
+	} else {
+		len = description(l, step, body);
+	}
+	if (send_command(l, now, body, len, &l->step_counter) == 0) {
+		l->step_out = true;
+		l->step_t = now;
+	}
+}
+
+static void joined(struct rm_link *l)
+{
+	l->state = RM_READY;
+	l->p.version = RM_PAIRING_VERSION;
+	l->p.valid = 1u;
+	persist(l);
+}
+
+static void join_result(struct rm_link *l, uint8_t state, uint8_t reason)
+{
+	uint8_t step = l->plan[l->plan_i];
+
+	l->step_out = false;
+	if (step == STEP_RC) {
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+		if (!l->first_rc_answered && l->pairer_on) {
+			/* Any verified answer confirms the slot (28.1.6). */
+			radiant_act_pairer_answered(&l->pairer, true);
+		}
+#endif
+		l->first_rc_answered = true;
+		if (state == RADIANT_ACT_COMPLETED) {
+			joined(l);
+		} else if (reason == RADIANT_ACT_R_NOT_CONFIGURED && !l->described) {
+			plan_description(l);
+		} else {
+			l->state = RM_FAILED;
+		}
+		return;
+	}
+	if (state == RADIANT_ACT_COMPLETED) {
+		l->plan_i++;
+	} else {
+		l->state = RM_FAILED;
+	}
+}
+
+/* ── Pairing ────────────────────────────────────────────────────────────── */
+
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+
+static void keep_root(void *user, const struct radiant_act_root *root)
+{
+	struct rm_link *l = user;
+
+	l->p.has_root = root->have;
+	l->p.w = root->w;
+	l->p.generation = root->generation;
+	memcpy(l->p.k_bcast, root->k_bcast, sizeof(l->p.k_bcast));
+	if (l->p.valid) {
+		persist(l);
+	}
+}
+
+int rm_link_pair(struct rm_link *l, int64_t now, uint8_t window, uint8_t kind,
+		 const uint8_t scalar[32], uint8_t device_type, uint16_t period)
+{
+	const struct radiant_act_pairer_io pio = { .user = l, .persist_root = keep_root };
+	int rc;
+
+	rm_link_forget(l);
+	rc = radiant_act_pairer_init(&l->pairer, now, window, kind, scalar, NULL, &pio);
+	if (rc != 0) {
+		return rc;
+	}
+	l->p.device_type = device_type;
+	l->p.period = period;
+	l->pairer_on = true;
+	l->pairer_reply_out = false;
+	l->first_rc_answered = false;
+	l->described = false;
+	l->state = RM_PAIRING;
+	return 0;
+}
+
+bool rm_link_candidate(struct rm_link *l, int64_t now, uint16_t devnum)
+{
+	if (!l->pairer_on || l->state != RM_PAIRING) {
+		return false;
+	}
+	if (!radiant_act_pairer_candidate(&l->pairer, now, devnum)) {
+		return false;
+	}
+	l->p.devnum = devnum;
+	l->p.have_session = 0u;
+	return true;
+}
+
+static void pairer_state(struct rm_link *l, enum radiant_act_pair_state st)
+{
+	if (st == RADIANT_ACT_PAIRER_FAILED || st == RADIANT_ACT_PAIRER_TABLE_FULL) {
+		if (l->state == RM_PAIRING || l->state == RM_JOINING) {
+			l->state = RM_FAILED;
+		}
+		l->pairer_on = false;
+		return;
+	}
+	if (st == RADIANT_ACT_PAIRER_CONFIRMING && l->state == RM_PAIRING) {
+		memcpy(l->p.k_slot, l->pairer.k_slot, sizeof(l->p.k_slot));
+		l->p.slot = l->pairer.slot;
+		l->p.counter_end = 0u;
+		ctl_start(l);
+		l->plan[0] = STEP_RC;
+		l->plan_n = 1u;
+		l->plan_i = 0u;
+		l->step_out = false;
+		l->state = RM_JOINING;
+	}
+}
+
+#endif /* CONFIG_RADIANT_SEC_PAIRING_X25519 */
+
+/* ── Hearing the component ──────────────────────────────────────────────── */
+
+void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
+		  const uint8_t *data, size_t len)
+{
+	uint32_t counter;
+
+	if (len < 8u || (l->p.devnum != 0u && devnum != l->p.devnum)) {
+		return;
+	}
+	if (data[0] == RADIANT_ACT_PAGE_DISCOVERY && len == 8u) {
+		struct radiant_act_p48 p48;
+
+		if (radiant_act_p48_decode(data, &p48) == 0 &&
+		    (!l->p.have_session || p48.session_id != l->p.session_id)) {
+			l->p.have_session = 1u;
+			l->p.session_id = p48.session_id;
+			if (l->p.valid) {
+				persist(l);
+			}
+			if (l->state == RM_READY) {
+				/* A new session has no control session for this
+				 * slot: Request Control again before any input
+				 * (the core refuses one *stale session*). */
+				l->plan[0] = STEP_RC;
+				l->plan_n = 1u;
+				l->plan_i = 0u;
+				l->step_out = false;
+				l->state = RM_JOINING;
+			}
+		}
+	}
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	if (l->pairer_on && len == 8u) {
+		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
+	}
+#endif
+	if (l->ctl_ready && radiant_act_ctl_hear(&l->ctl, now, data, len, &counter) == 1) {
+		uint8_t state = RADIANT_ACT_STATE_NONE;
+		uint8_t reason = 0u;
+
+		(void)radiant_act_ctl_result(&l->ctl, counter, &state, &reason);
+		l->n.results++;
+		l->last_state = state;
+		l->last_reason = reason;
+		if (state != RADIANT_ACT_COMPLETED) {
+			l->n.refused++;
+		}
+		if (l->state == RM_JOINING && l->step_out && counter == l->step_counter) {
+			join_result(l, state, reason);
+		}
+	}
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	if (l->pairer_on && !l->pairer_reply_out) {
+		uint8_t frame[8];
+
+		/* The pairer's next page 61 frame, for the reply slot of the
+		 * message just heard. */
+		if (radiant_act_pairer_next_reply(&l->pairer, frame) &&
+		    enqueue(l, RM_ITEM_PAIR, frame, 8u, 0u, now) == 0) {
+			l->pairer_reply_out = true;
+		}
+	}
+#endif
+	pump(l);
+}
+
+void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
+{
+	struct rm_item *it = head(l);
+
+	if (!l->busy || it == NULL) {
+		return;
+	}
+	l->busy = false;
+	if (ok) {
+		l->n.frames++;
+	} else {
+		l->n.failed++;
+	}
+	switch (it->kind) {
+	case RM_ITEM_PAIR:
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+		radiant_act_pairer_acked(&l->pairer, now, ok);
+		l->pairer_reply_out = false;
+#endif
+		pop(l);
+		break;
+	case RM_ITEM_RI:
+		if (ok) {
+			pop(l);
+		} else if (now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
+			l->n.expired++;
+			pop(l);
+		}
+		/* else the same frame goes again: a repeat by counter is
+		 * answered, never run twice */
+		break;
+	case RM_ITEM_COMMAND:
+		if (ok || radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
+			pop(l);
+		}
+		break;
+	case RM_ITEM_FRAME:
+	default:
+		pop(l);
+		break;
+	}
+	pump(l);
+}
+
+/* ── Inputs ─────────────────────────────────────────────────────────────── */
+
+static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, uint32_t age_ms)
+{
+	uint8_t frame[8];
+	uint32_t counter;
+	int rc = radiant_act_ctl_ri(&l->ctl, now, l->controls[i].id, action, l->press_id[i],
+				    age_ms, frame, &counter);
+
+	if (rc == 0) {
+		rc = enqueue(l, RM_ITEM_RI, frame, 8u, counter, now);
+	}
+	if (rc == 0) {
+		struct rm_item *it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
+
+		it->control = i;
+		it->action = action;
+	}
+	return rc;
+}
+
+int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
+{
+	int rc;
+
+	if (index >= l->ncontrols) {
+		return -EINVAL;
+	}
+	if (l->state != RM_READY || !l->ctl_ready) {
+		return -ENOTCONN;
+	}
+	if (pressed) {
+		l->press_id[index]++;
+		l->down[index] = true;
+		l->press_t0[index] = now;
+		l->held_t[index] = now;
+		l->n.presses++;
+	} else if (!l->down[index]) {
+		return 0;
+	} else {
+		l->down[index] = false;
+		drop_held(l, index);
+	}
+	if (!l->ctl.have_session) {
+		/* Not sent: no *held* or *released* may follow it. */
+		l->down[index] = false;
+		ask_session(l, now);
+		pump(l);
+		return -EAGAIN;
+	}
+	rc = send_ri(l, now, index, pressed ? 1u : 0u,
+		     pressed ? 0u : (uint32_t)(now - l->press_t0[index]));
+	pump(l);
+	return rc;
+}
+
+void rm_link_tick(struct rm_link *l, int64_t now)
+{
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	if (l->pairer_on) {
+		uint32_t period_ms = (uint32_t)l->p.period * 1000u / 32768u;
+
+		pairer_state(l, radiant_act_pairer_tick(&l->pairer, now));
+		if (l->pairer_on && l->ctl_ready &&
+		    radiant_act_pairer_needs_root(&l->pairer, now, period_ms ? period_ms : 250u)) {
+			static const uint8_t rc_body[4] = {
+				RADIANT_ACT_OP_REQUEST_CONTROL, 0xFFu, 0xFFu, 0xFFu,
+			};
+			uint32_t counter;
+
+			radiant_act_pairer_request_sent(&l->pairer, now, l->ctl.session_id,
+							l->ctl.counter);
+			(void)send_command(l, now, rc_body, sizeof(rc_body), &counter);
+		}
+		/* Done once joined with the root, or joined without X_AUTH. */
+		if (l->pairer.state == RADIANT_ACT_PAIRER_JOINED && l->state == RM_READY &&
+		    (!l->pairer.x_auth || l->pairer.root.have)) {
+			l->pairer_on = false;
+		}
+	}
+#endif
+	if (l->state == RM_JOINING) {
+		join_step(l, now);
+	}
+	if (l->state == RM_READY) {
+		for (uint8_t i = 0; i < l->ncontrols; i++) {
+			if (l->down[i] && now - l->held_t[i] >= (int64_t)l->keepalive_ms) {
+				l->held_t[i] = now;
+				if (l->ctl.have_session && !held_queued(l, i)) {
+					(void)send_ri(l, now, i, 2u, 0u);
+				}
+			}
+		}
+		if (!l->ctl.have_session && (l->q_n != 0u || rm_link_busy(l))) {
+			ask_session(l, now);
+		}
+	}
+	pump(l);
+}
+
+bool rm_link_busy(const struct rm_link *l)
+{
+	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->q_n != 0u || l->busy) {
+		return true;
+	}
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	if (l->pairer_on) {
+		return true; /* joined, still collecting the root */
+	}
+#endif
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		if (l->down[i]) {
+			return true;
+		}
+	}
+	return false;
+}

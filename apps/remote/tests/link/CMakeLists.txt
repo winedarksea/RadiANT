@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/remote/tests/link - the remote's kernel-free half (src/rm_link.c) end
+# to end against apps/equipment's (src/eq_glue.c, the stub kind) on
+# native_sim, with the radiant module's Equipment Component core and
+# controller compiled unmodified. Reached by the ztest job's
+# `-T app/apps/remote/tests`.
+
+cmake_minimum_required(VERSION 3.20.0)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(remote_link_tests)
+
+set(radiant ../../../../radiant)
+set(equipment ../../../equipment)
+target_sources(app PRIVATE
+  src/main.c
+  ../../src/rm_link.c
+  ${equipment}/src/eq_glue.c
+  ${equipment}/src/kind_stub.c
+  ${radiant}/src/profiles/radiant_profile_actuator.c
+  ${radiant}/src/profiles/radiant_act_auth.c
+  ${radiant}/src/profiles/radiant_act_core.c
+  ${radiant}/src/profiles/radiant_act_controller.c
+  ${radiant}/src/radiant_sec_aes.c
+  ${radiant}/src/ext/radiant_x25519.c
+)
+target_include_directories(app PRIVATE ${radiant}/include ../../src ${equipment}/src)
+target_compile_definitions(app PRIVATE
+  CONFIG_RADIANT_SEC=1
+  CONFIG_RADIANT_SEC_PAIRING_X25519=1
+  CONFIG_RADIANT_ACT_SLOTS=8
+  CONFIG_EQUIPMENT_KIND_STUB=1
+)
