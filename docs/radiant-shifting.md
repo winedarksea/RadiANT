@@ -738,8 +738,9 @@ carriage wraps ([radiant-actuator.md](radiant-actuator.md), page 32). The
 response is the common one (`0x80`, the request opcode, a result code),
 with no response parameters for any command of this kind. The maximum age,
 the command reason and the procedure identity travel as the common model
-carries them. A **relative** command carries its request sequence in byte 1
-(actuator section 6): on BLE it is what tells a resend from a new command;
+carries them. A **relative** command carries its request sequence in byte 1 of the
+body, the byte after the opcode (parameter 0 in the numbering of actuator
+section 15.1; actuator section 6): on BLE it is what tells a resend from a new command;
 on RadiANT the procedure counter does that, and the byte is sent (the low
 byte of the counter) but not used.
 
@@ -1582,7 +1583,8 @@ option, and the one closer to ANT+ practice:
    `INPUT`, `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and `Request
    Control` are the common model's. No command of this kind has response
    parameters.
-7. **The request sequence is byte 1 of every relative command** (`INPUT`,
+7. **The request sequence is byte 1 of every relative command**, the byte
+   after the opcode (actuator section 15.1 numbers it parameter 0) (`INPUT`,
    `SHIFT`, `TOGGLE`, `TRIM`) on both radios, so the body is the same; on
    RadiANT it is the low byte of the counter and is not used.
 8. **`INPUT` body**: request sequence, control id, function, action (0

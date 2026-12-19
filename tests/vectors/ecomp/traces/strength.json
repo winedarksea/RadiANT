@@ -429,7 +429,7 @@
         {
           "do": "messages",
           "count": 24,
-          "expect": {"heard": [{"page": 9, "min": 1, "hex": "0900000000010102"}]}
+          "expect": {"heard": [{"page": 9, "min": 1, "hex": "0900000000010109"}]}
         }
       ]
     }

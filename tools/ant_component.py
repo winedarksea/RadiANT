@@ -508,6 +508,7 @@ ATT_INSUFFICIENT_ENCRYPTION = 0x0F
 ATT_INSUFFICIENT_AUTHENTICATION = 0x05
 ATT_CCCD_IMPROPER = 0xFD
 ATT_PROCEDURE_IN_PROGRESS = 0xFE
+ATT_INVALID_LENGTH = 0x0D          # Invalid Attribute Value Length
 
 
 def uuid(alias: int) -> str:
@@ -1555,19 +1556,27 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
     out = {"opcode": opcode}
     rest = body[1:]
     if opcode == OP_SET_PARAMETER:
+        if not rest:
+            return dict(out, incomplete=True)
         pid = rest[0]
         out["parameter"] = pid
         spec = parameter_spec(kind, pid)
         pos = 1
         if spec and spec[2]:          # a list: the index follows the id
+            if len(rest) < 2:
+                return dict(out, incomplete=True)
             out["index"] = rest[1]
             pos = 2
         width = spec[1] if spec else len(rest) - pos
+        if len(rest) < pos + width:
+            out["incomplete"] = True  # a value shorter than its type
         out["value"] = from_le(rest[pos:pos + width],
                                signed=bool(spec and spec[0] in TYPE_SIGNED))
         out["value_length"] = width
         return out
     if opcode == OP_GET_PARAMETER:
+        if not rest:
+            return dict(out, incomplete=True)
         out["parameter"] = rest[0]
         spec = parameter_spec(kind, rest[0])
         if len(rest) > 1 and (spec is None or spec[2]) and not (
@@ -1575,6 +1584,9 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
             out["index"] = rest[1]
         return out
     if opcode == OP_ADD_CONTROLLER:
+        if len(rest) < 2 or len(rest) < (
+                18 if rest[1] == TRANSPORT_RADIANT else 41):
+            return dict(out, incomplete=True)
         out["role"], out["transport"] = rest[0], rest[1]
         if rest[1] == TRANSPORT_RADIANT:
             out["k_slot"] = rest[2:18].hex().upper()
@@ -1589,8 +1601,10 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
         out["raw"] = rest.hex().upper()
         return out
     pos = 0
-    for name, width, signed, _optional in layout:
+    for name, width, signed, optional in layout:
         if pos + width > len(rest):
+            if not optional:
+                out["incomplete"] = True    # a required field is missing
             break
         chunk = rest[pos:pos + width]
         out[name] = chunk.hex().upper() if name == "query" else from_le(chunk, signed)
@@ -2040,6 +2054,9 @@ def pack_strength_record(attempt: bool, fields: dict, mtu=23,
             used = 0
         notes[-1].append(name)
         used += size
+    if "extension" in fields and used + 1 + len(
+            bytes.fromhex(fields["extension"])) > room:
+        notes.append([])        # the whole extension, last, on its own
     order = {name: bit for bit, name, _ in table}
     out = []
     for i, names in enumerate(notes):
@@ -2474,11 +2491,15 @@ def decode_pairing_beacon(data) -> dict:
     elif page == PAGE_PAIRING and b1 == 0x00:
         out["frame"] = "result"
         out.update(unpack(PAGE60_RESULT, data))
-    elif page == PAGE_PAIRING and count == PAIR_BEACON_COUNT:
+    # Key and root frames only with an index their set has (28.1.4-28.2.4).
+    elif page == PAGE_PAIRING and count == PAIR_BEACON_COUNT and \
+            1 <= index <= PAIR_KEY_FRAMES:
         out.update(frame="key", index=index, chunk=data[2:8].hex().upper())
-    elif page == PAGE_PAIRING and count == PAIR_ROOT_FRAMES:
+    elif page == PAGE_PAIRING and count == PAIR_ROOT_FRAMES and \
+            index < PAIR_ROOT_FRAMES:
         out.update(frame="root", index=index, chunk=data[2:8].hex().upper())
-    elif page == PAGE_PAIRING_REPLY and count == PAIR_KEY_FRAMES:
+    elif page == PAGE_PAIRING_REPLY and count == PAIR_KEY_FRAMES and \
+            index < PAIR_KEY_FRAMES:
         out.update(frame="key", index=index, chunk=data[2:8].hex().upper())
     else:
         out["frame"] = None
@@ -2614,7 +2635,12 @@ class Section28Hooks:
         return page
 
     def stale_answer_allowed(self, component):
-        """Whether a stale-session answer may take a window now (28.2.6)."""
+        """Whether a stale-session answer may take a window now: at most
+        one window in any 4W messages, W = 4 without X_AUTH (14.1)."""
+        m, last = component.msg_index, component._last_stale_msg
+        if last is not None and m - last < 4 * 4:
+            return False
+        component._last_stale_msg = m
         return True
 
     def session_started(self, component):
@@ -3607,6 +3633,11 @@ class Component:
         if slot is not None and slot.pending and opcode != OP_REQUEST_CONTROL:
             return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
         if proc.cls == CLS_SESSION:
+            if proc.age(self.now) > proc.max_age_ms:     # 14.1 check 7
+                if opcode == OP_REQUEST_CONTROL and slot.pending and \
+                        slot.transport == TRANSPORT_RADIANT:
+                    self.s28.confirm(self, slot)   # whatever its result (28.1.6)
+                return self._refuse(proc, EXPIRED, R_NONE)
             return self._session_command(slot, proc)
         if not slot.session_active:
             return self._refuse(proc, REJECTED, R_STALE_SESSION)
@@ -3625,6 +3656,8 @@ class Component:
             return self._refuse(proc, BLOCKED, R_NOT_STATIONARY)
         if verdict == IN_SERVICE and self.mode != MODE_SERVICE:
             return self._refuse(proc, BLOCKED, R_MODE)
+        if proc.age(self.now) > proc.max_age_ms:
+            return self._refuse(proc, EXPIRED, R_NONE)
         if proc.cls == CLS_CONFIG:
             holder = self.config_holder
             if holder and holder[0] != slot_index and \
@@ -3633,8 +3666,6 @@ class Component:
                     self.slot_of(holder[0]).session_active:
                 return self._refuse(proc, REJECTED, R_CONFIG_HELD)
             self.config_holder = (slot_index, self.now)
-        if proc.age(self.now) > proc.max_age_ms:
-            return self._refuse(proc, EXPIRED, R_NONE)
         if self.teach is not None and proc.cls in (CLS_MOTION, CLS_INPUT) and \
                 not (proc.cls == CLS_INPUT and self._teach_capture(proc)):
             if proc.terminal:
@@ -4173,6 +4204,8 @@ class Component:
             if pd is None:
                 return None
             if pd.is_list:
+                if d2 != 0xFF and d2 >= pd.list_length:
+                    return None             # as Get Parameter: no such entry
                 rng = range(pd.list_length) if d2 == 0xFF else [d2]
                 return [self.page51(d1, i) for i in rng]
             return [self.page51(d1)]
@@ -4447,6 +4480,8 @@ class Component:
             if not press_is_new(q, newest):
                 return self._done(proc, BASIS_ALREADY)     # rule 3: counted
             s.newest_press[control] = q
+            if g is not None and self._double_second(g, proc):
+                return
             if g is not None:
                 self._gesture_end(g, cause=0)                # rule 4
             g = Gesture(slot, control, q, function, self.now, proc)
@@ -4476,6 +4511,21 @@ class Component:
             return
         self._done(proc, BASIS_ALREADY)
 
+    def _double_second(self, g, proc):
+        """A press inside the double press window of a released first press
+        (shifting 3.5, parameter 25): the double entry acts on the first
+        press's procedure and the second press is used up."""
+        w = g.waiting
+        if w is None or not w["double"] or w.get("released_at") is None or \
+                self.now - w["released_at"] >= self.input_timing()[5]:
+            return False
+        e = next(e for _i, p, e in w["entries"] if p == PAT_DOUBLE)
+        g.waiting = None
+        self._gesture_end(g, cause=1)
+        self._act(g, g.proc, (e[3], e[4], e[3] >> 4))
+        self._done(proc, BASIS_ALREADY)
+        return True
+
     def _patterns_for(self, g):
         entries = self.map_entries(g.slot, g.control, g.function)
         return entries
@@ -4496,6 +4546,8 @@ class Component:
         chord = self._chord_partner(g, entries)
         if chord == "done":
             return
+        if chord is None:
+            chord = self._chord_naming(g)   # the second control of an entry
         if patterns - {PAT_PRESS} or chord:
             g.waiting = {"long": PAT_LONG in patterns,
                          "double": PAT_DOUBLE in patterns,
@@ -4539,6 +4591,18 @@ class Component:
                 return "done"
         return None
 
+    def _chord_naming(self, g):
+        """A chord entry that names this control as its second control: a
+        press on it waits for the chord window too (shifting 3.5 rule 5)."""
+        for e in self.input_map:
+            if e is None or e[0] >> 6 != PAT_CHORD or (e[0] >> 4) & 3 != \
+                    SEL_CONTROL:
+                continue
+            partner_slot = e[0] & 0x0F if e[2] >> 4 == 15 else e[2] >> 4
+            if (partner_slot, e[2] & 0x0F) == (g.slot, g.control):
+                return e
+        return None
+
     def _gesture_released(self, g, proc):
         if g.chord_used:
             self._done(proc, BASIS_ALREADY)
@@ -4563,7 +4627,7 @@ class Component:
         entries = self._patterns_for(g)
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not entries:
+        if not [x for x in entries if x[1] != PAT_CHORD]:
             d = self.default_action(g.slot, g.control, g.function)
             entry = (d[0], d[1], 0) if d else None
         if entry and entry[0] & 0x0F == A_MOMENTARY:
@@ -4584,6 +4648,8 @@ class Component:
             self.input_without_action(g, proc)
             return
         action, value, target = entry[0] & 0x0F, entry[1], entry[2]
+        if self._input_overridden(proc, action):
+            return self._set(proc, BLOCKED, R_OVERRIDDEN)
         if target not in (0, None):
             return self.forward_action(g, proc, action, value, target)
         if action == A_NOTHING:
@@ -4601,6 +4667,13 @@ class Component:
         if action == A_STEP and not short:
             g.steps = 1
             g.last_step = self.now
+
+    def _input_overridden(self, proc, action):
+        """An input ranks as its sender (section 8): the action it resolves
+        to is refused during a rider override like a direct command of a
+        lower rank. Stop and no action are not refused."""
+        return action not in (A_NOTHING, A_STOP) and \
+            proc.rank < RANK_RIDER and self._override_active()
 
     def input_without_action(self, g, proc):
         self._done(proc, BASIS_ALREADY)
@@ -4710,6 +4783,8 @@ class Component:
                          fields=dict(g.proc.fields), arrived=self.now,
                          max_age_ms=g.proc.max_age_ms, rank=g.proc.rank,
                          reported=True)
+        if self._input_overridden(proc, A_STEP):
+            return
         self.do_step(proc, n)
 
     # ------------------------------------------------------------------
@@ -5113,6 +5188,7 @@ class Component:
     discovery_count = 0
     discovery_cycle = 0
     _removed_keys = {}
+    _last_stale_msg = None
     _discovery_due = 0
     _cadence_due = None
     _fault_due = False
@@ -5204,6 +5280,8 @@ class Component:
         i = self.slot_index
         self.slot_index += 1
         if self.standby and i % STANDBY_EVERY:
+            if self.held_left > 0:          # the hold counts physical slots:
+                self.held_left -= 1         # one message per 30-slot step
             return None
         if self.held_page is not None and self.held_left > 0 and \
                 not self._something_new():
@@ -5327,10 +5405,16 @@ class Component:
             return self._racp(c, slot, value)
         if char != CHAR_CONTROL_POINT:
             return ATT_INSUFFICIENT_ENCRYPTION
+        if not value:
+            return ATT_INVALID_LENGTH
         fields = decode_control_point(self.kind, value)
         if slot is None:
             self._indicate(conn, CHAR_CONTROL_POINT, encode_cp_response(
                 fields["opcode"], CP_NOT_PERMITTED))
+            return ATT_OK
+        if fields.get("incomplete"):           # a required field is missing
+            self._indicate(conn, CHAR_CONTROL_POINT, encode_cp_response(
+                fields["opcode"], CP_INVALID_PARAMETER))
             return ATT_OK
         seq = fields.get("request_sequence") if fields["opcode"] in \
             self.relative_ops else None
@@ -5355,7 +5439,9 @@ class Component:
                 "response_code": RACP_OPCODE_NOT_SUPPORTED}))
             return ATT_OK
         ftype = req.get("filter_type", FILTER_EVENT)
-        if req["opcode"] == RACP_ABORT:
+        if req["opcode"] not in (RACP_REPORT, RACP_ABORT, RACP_REPORT_NUMBER):
+            code = RACP_OPCODE_NOT_SUPPORTED       # delete among them (23.6)
+        elif req["opcode"] == RACP_ABORT:
             code = RACP_SUCCESS
         elif ftype == FILTER_EVENT:
             pages = self._select_events(req.get("operator", RACP_OP_ALL),
@@ -6137,7 +6223,7 @@ class Brake(Component):
         elif self.application is not None:
             a = self.application
             a["duration"] = self.now - a["start"]
-            self.summaries.append([a, 2])
+            self.summaries.append([a, 2, 0])    # passes left, next page
             self.log_event(EV_BRAKE_SUMMARY, list(le(a["number"], 2)) +
                            [a["peak"], a["episodes"]])
             self.application = None
@@ -6215,18 +6301,35 @@ class Brake(Component):
         if self.edge_left and not (self.wake48 or self.tagged_q):
             self.edge_left -= 1
             return self.page1(), None, None
-        if self.summaries and n % 4 == 2:
+        if self.summaries and n % 4 == 2 and self.features >> 17 & 3:
+            # Pages 3 and 4 with feature bit 17, page 5 with bit 18 (3.6).
+            pages = [p for p, bit in ((3, 17), (4, 17), (5, 18))
+                     if self.features >> bit & 1]
             item = self.summaries[0]
-            a = item[0]
-            which = item.append(0) if False else None
-            item[1] -= 1
-            if item[1] <= 0:
-                self.summaries.pop(0)
+            a, page = item[0], pages[item[2]]
+            item[2] += 1
+            if item[2] >= len(pages):
+                item[1] -= 1
+                item[2] = 0
+                if item[1] <= 0:
+                    self.summaries.pop(0)
+            return self._summary_page(a, page), None, None
+        return Component._pick(self, n)
+
+    def _summary_page(self, a, page):
+        if page == 3:
             return encode_page(self.kind, {
                 "application": a["number"], "start": int(a["start"] // 10)
                 & 0xFFFFFF, "duration": min(0xFFFC, int(a["duration"] // 10))},
-                page=3), None, None
-        return Component._pick(self, n)
+                page=3)
+        if page == 4:       # no speed source: speeds not supported
+            return encode_page(self.kind, {
+                "application_lo": a["number"] & 0xFF, "peak_effort": a["peak"],
+                "episodes": min(0xFF, a["episodes"]), "entry_speed": 0xFFFD,
+                "exit_speed": 0xFFFD}, page=4)
+        return encode_page(self.kind, {
+            "application_lo": a["number"] & 0xFF, "distance": 0xFFFD,
+            "work": 0xFFFD}, page=5)
 
     def kind_page(self, page):
         if page == 1:
@@ -6278,8 +6381,10 @@ class Aero(_Moving):
     def __init__(self, discrete=None, resolution=5, lock_position=0,
                  fallback_position=0, feedback=1, rate_pct_ms=0.1,
                  power_loss_moves_to=None, rate_home_pct_ms=None,
-                 element_type=0, input_records=False, **kw):
+                 element_type=0, input_records=False,
+                 effects=(0x03, 0x00), **kw):
         self.discrete = list(discrete) if discrete else None
+        self.effects = effects      # declaration 17: (rises, falls) masks
         self.resolution = resolution
         self.lock_position = lock_position
         self.fallback_position = fallback_position
@@ -6314,12 +6419,18 @@ class Aero(_Moving):
                      "resolution": self.resolution,
                      "fallback_position": self.fallback_position,
                      "lock_position": self.lock_position}),
-               (18, {"home_to_full_ms": min(0xFFFF, int(100 / self.rate)),
-                     "full_to_home_ms": min(0xFFFF, int(100 / self.rate_home))})]
+               (17, {"rises": self.effects[0], "falls": self.effects[1]}),
+               (18, {"home_to_full_ms": self._full_travel_ms(self.rate),
+                     "full_to_home_ms": self._full_travel_ms(self.rate_home)})]
         for i, (sem, pos) in enumerate(self.discrete or []):
             out.append((19, {"index": i, "count": len(self.discrete),
                              "position": pos, "semantic": sem}))
         return out
+
+    @staticmethod
+    def _full_travel_ms(rate):
+        """Declaration 18: a full travel at `rate` %/ms in ms, saturating."""
+        return min(0xFFFF, int(100 / rate)) if rate > 0 else 0xFFFF
 
     def lock_state(self):
         return self.lock
@@ -6647,8 +6758,13 @@ class Tire(_Moving):
                  hw_floor=500, hw_ceiling=8000, resolution=10,
                  inflate_rate=20.0, deflate_rate=50.0, min_wheel_speed=0xFD,
                  static_only=False, settle_ms=0xFFFD, pressure=3000.0,
-                 has_lock=False, **kw):
+                 has_lock=False, quality=(20, 0xFD, 10, 20), inflate_per_km=100,
+                 **kw):
         self.inflate = inflate
+        self.inflate_per_km = inflate_per_km    # hPa/km, a wheel-driven pump
+        # Declaration 18: accuracy fixed (hPa), accuracy scaling (0.1 %),
+        # resolution (hPa), minimum tolerance (hPa).
+        self.quality = quality
         self.deflate = deflate
         self.source = source
         self.hw = (hw_floor, hw_ceiling)
@@ -6672,6 +6788,8 @@ class Tire(_Moving):
                           "cartridges": 0xFF, "capacity": 0xFFFF}
         super().__init__(**kw)
         self.measured_t = self.now
+        self.verified = self.pressure      # last static, settled reading (5.3)
+        self.verified_t = self.now
 
     def default_features(self):
         return FB_PARAMETERS | FB_HISTORY | FB_POSITION_SENSING | \
@@ -6684,6 +6802,15 @@ class Tire(_Moving):
                       "valves_closed": 1, "static_only": int(self.static_only),
                       "min_wheel_speed": self.min_wheel_speed,
                       "settle_ms": self.settle_ms}),
+                (17, {"inflate_rate": min(0xFFFC, int(round(10 * self.rates[0])))
+                      if self.inflate else 0xFFFD,
+                      "deflate_rate": min(0xFFFC, int(round(10 * self.rates[1])))
+                      if self.deflate else 0xFFFD,
+                      "inflate_per_km": self.inflate_per_km
+                      if self.source == SRC_WHEEL_PUMP and self.inflate
+                      else 0xFFFD}),
+                (18, dict(zip(("accuracy_fixed", "accuracy_pct", "resolution",
+                               "min_tolerance"), self.quality))),
                 (19, {"floor": self.hw[0], "ceiling": self.hw[1]})]
 
     # --- measurement ---
@@ -6695,10 +6822,28 @@ class Tire(_Moving):
         self.valid = valid
         if valid:
             self.measured_t = self.now
+            if self.motion is None or self.motion.state != EXECUTING:
+                self._verify()
         elif self.motion is not None and self.motion.state == EXECUTING:
             self.target = None
             self._set(self.motion, FAILED, R_SENSOR)
             self.raise_fault(severity=2, part=2, failure=2)
+
+    def _verify(self):
+        self.verified = self.pressure
+        self.verified_t = self.now
+
+    def tire_activity(self):
+        """Page 1 byte 1 bits 4-7 (5.10): what the pump is doing."""
+        m = self.motion
+        if m is None or m.terminal:
+            return 0
+        if m.state != EXECUTING:
+            return 4
+        if self.target is not None and self.pressure == self.target:
+            return 3                    # at the target, settling
+        return 1 if self.target is not None and self.target > self.pressure \
+            else 2
 
     def fresh(self):
         age = 1000.0 * (self.params.get(23) or 10)
@@ -6764,20 +6909,27 @@ class Tire(_Moving):
         up = target > self.pressure
         if up and not self.inflate or not up and not self.deflate:
             return self._set(proc, REJECTED, R_DIRECTION)
+        old = self.motion
+        if old is not None and not old.terminal and "prev_target" in old.data \
+                and old.data.get("t_run") is None:
+            prev = old.data["prev_target"]
+        else:
+            prev = (self.target, self.target_set)
         self._supersede_motion(proc)
-        proc.data["before"] = (self.target, self.target_set)
         self.target = float(target)
         self.target_set = True
-        proc.data.update(start=self.pressure, t_run=None, run_ms=0.0)
+        proc.data.update(start=self.pressure, t_run=None, run_ms=0.0,
+                         prev_target=prev)
         self._advance_state(proc)
 
-    def on_expire(self, proc):
-        """A change that never started leaves the target it would have
-        replaced: page 1 does not show a target nothing pursues, and
-        Maintain does not top up towards it."""
-        Component.on_expire(self, proc)
-        if proc is self.motion and "before" in proc.data:
-            self.target, self.target_set = proc.data["before"]
+    def _set(self, proc, state, reason=None, progress=None, remaining=None):
+        """A change that never started and ends expired or blocked leaves
+        the target (the Maintain setpoint) as it was (actuator 6)."""
+        was_terminal = proc.terminal
+        super()._set(proc, state, reason, progress, remaining)
+        if not was_terminal and state in (EXPIRED, BLOCKED) and \
+                "prev_target" in proc.data and proc.data.get("t_run") is None:
+            self.target, self.target_set = proc.data.pop("prev_target")
 
     def _execution_limit_ms(self, proc):
         limit = self.params.get(25) or 0
@@ -6799,6 +6951,9 @@ class Tire(_Moving):
             return False
         if proc.state != EXECUTING or proc.reason != R_NONE:
             if proc.data.get("t_run") is None:
+                if not self.fresh():          # 5.8 rule 7, at the start
+                    self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
+                    return False
                 proc.data["t_run"] = self.now
             self._set(proc, EXECUTING, R_NONE, progress=self._progress(proc),
                       remaining=self._remaining(proc))
@@ -6884,7 +7039,8 @@ class Tire(_Moving):
         self._last_tick = self.now
         if self.leak_rate and dt > 0:
             self.pressure -= self.leak_rate * dt / 1000.0
-            if self.leak_rate * 10 > (self.params.get(27) or 1000) / 10.0:
+            # hPa/s to parameter 27's 0.1 hPa/min (5.14)
+            if self.leak_rate * 600 > (self.params.get(27) or 1000):
                 if not any(f[2] == 3 for f in self.faults):
                     self.raise_fault(severity=1, part=3, failure=3,
                                      degraded=False)
@@ -6917,6 +7073,7 @@ class Tire(_Moving):
                 m.data["settled"] = self.now
             if self.static_only and self.now - m.data["settled"] < self.settle_ms:
                 return
+            self._verify()
             self._set(m, COMPLETED, BASIS_MEASURED)
         else:
             self.pressure += step if up else -step
@@ -6932,6 +7089,11 @@ class Tire(_Moving):
             proc = Procedure(COMPONENT, 0, OP_TIRE_SET_PRESSURE, CLS_MOTION,
                              TRANSPORT_RADIANT, {}, arrived=self.now,
                              reported=True, rank=RANK_AUTOMATION)
+            # The guards of any change (5.8 rules 5 and 8, 5.6).
+            if self.motion_gate(proc) is not None or self.too_hot or \
+                    self.reservoir_empty or self.source == SRC_WHEEL_PUMP and \
+                    self.wheel_speed < self.min_wheel_speed:
+                return
             target = self.target
             self.motion = proc
             proc.data.update(start=self.pressure, t_run=self.now)
@@ -6947,17 +7109,20 @@ class Tire(_Moving):
                                                  else V_INVALID)
         if page == 1:
             return encode_page(self.kind, {
-                "seq": self.seq, "activity": self.activity,
+                "seq": self.seq, "activity": self.tire_activity(),
                 "pressure": int(round(self.pressure)),
                 "target": int(self.target) if self.target is not None else 0xFFFF,
                 "validity": validity, "target_set": int(self.target_set),
                 "fault": int(self.fault_bit), "locked": int(self.locked),
                 "mode": self.mode if self.mode < 7 else 7}, page=1)
         if page == 2:
-            age = min(0xFC, int((self.now - self.measured_t) // 1000))
+            # Byte 4 in 1 s, byte 7 in 0.25 s (5.10).
+            verified_age = min(0xFC, int((self.now - self.verified_t) // 1000))
+            age = min(0xFC, int((self.now - self.measured_t) // 250))
             return encode_page(self.kind, {
-                "seq": self.seq, "source": 0, "verified": int(self.pressure),
-                "verified_age": age, "last_state": last_state,
+                "seq": self.seq, "source": 0,
+                "verified": int(round(self.verified)),
+                "verified_age": verified_age, "last_state": last_state,
                 "last_slot": last_slot, "limits_set": int(lim is not None),
                 "measurement_age": age}, page=2)
         if page == 3:
@@ -7144,8 +7309,13 @@ class Fan(_Moving):
         proc = Procedure(COMPONENT, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {}, arrived=self.now, reported=True,
                          rank=RANK_AUTOMATION)
+        target = self.accepted(target)
+        # The guards of _go: an increase on low battery is refused (12.6).
+        if self.battery_low() and target > self.requested or self.motion_gate(
+                proc, powered=False, to_safe=target <= self.speed) is not None:
+            return False
         self._supersede_motion(proc)
-        self.requested = self.accepted(target)
+        self.requested = target
         proc.state = EXECUTING
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION
@@ -7390,8 +7560,11 @@ class GearChanger(_Moving):
         if op == OP_GC_TOGGLE and self.count is not None and self.count != 2:
             proc.opcode_unknown = True
             return REJECTED, R_NOT_SUPPORTED
-        if op == OP_SET_PARAMETER and f["parameter"] == 16 and \
-                not 1 <= f["value"] <= self.max_gears:
+        return None
+
+    def validate_parameter(self, pid, value):
+        """Gear count: 1 to declaration 16 byte 4 (5.5)."""
+        if pid == 16 and not 1 <= value <= self.max_gears:
             return REJECTED, R_OUT_OF_RANGE
         return None
 
@@ -7455,6 +7628,10 @@ class GearChanger(_Moving):
         if bad is not None:
             return self._set(proc, *bad)
         g = proc.fields["gear"]
+        if g != self.gear and self.protection is not None and \
+                self.protection(g):                       # 5.4, as a step
+            self.log_event(EV_GC_PROTECTION, [proc.slot & 0xFF, g])
+            return self._set(proc, BLOCKED, R_PROTECTION)
         while self.waiting:
             self._set(self.waiting.popleft(), SUPERSEDED, R_NONE)
         proc.executed = True
@@ -7561,8 +7738,31 @@ class GearChanger(_Moving):
             if not 0 <= dest < self.count:
                 self._set(nxt, BLOCKED, R_AT_LIMIT)
                 continue
-            return self._start(nxt, dest)
+            bad = self._gc_gate(nxt)            # 3.9: checked again
+            if bad is not None:
+                self._set(nxt, *bad)
+                continue
+            self._start(nxt, dest)
+            # The target stays the aggregate of what still waits (3.9).
+            self.target = dest + sum(w.data["n"] for w in self.waiting)
+            return
         self.target = None
+
+    def _on_fault(self, rec):
+        """A fault ends every waiting step (3.9)."""
+        if rec[0]:
+            while self.waiting:
+                self._set(self.waiting.popleft(), BLOCKED, R_FAULT)
+
+    def _drop_procedures(self):
+        """A restart without retained state: no move, waiting step, target
+        or forwarding outlives the session (actuator 9)."""
+        _Moving._drop_procedures(self)
+        self.waiting.clear()
+        self.forwards = []
+        self.target = None
+        self.step_t = None
+        self.stop_at_next = False
 
     def tick_kind(self):
         self._tick_forwards()
@@ -7776,8 +7976,9 @@ class GearChanger(_Moving):
 # --------------------------------------------------------------------------
 
 EV_SET_CLOSED, EV_TARE_DONE = 16, 17
-SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_LOCAL, SET_END_VL_STOP = 0, 1, 2, 3
-SET_END_SESSION, SET_END_CAP = 7, 8
+# Set-end causes (strength section 3), apart from the dropper's END_* causes.
+SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_VL_STOP = 0, 1, 3
+SET_END_SESSION, SET_END_CAP, SET_END_LOCAL = 7, 8, 9
 ATTEMPT_CAP = 252
 NA16 = 0xFFFE
 DETAIL_PAGES = (3, 4, 5, 6, 7, 15)
@@ -7812,8 +8013,10 @@ class Strength(Component):
     def _on_new_session(self):
         self.next_attempt = 0
         self.next_set = 0
-        self.attempts = []           # stored attempts (this session)
-        self.sets = []
+        self.set_count = 0           # sets since the exercise changed (p. 11)
+        if not hasattr(self, "attempts"):
+            self.attempts = []       # stored attempts, every session (4.6)
+            self.sets = []
         self.current = None          # the set in progress
         self.last_attempt = None
         self.phase = 0
@@ -7868,8 +8071,13 @@ class Strength(Component):
         f = proc.fields
         ex = None if (f["category"], f["subtype"]) == (0xFFFF, 0xFFFF) else \
             (f["category"], f["subtype"])
+        if ex != self.exercise:          # page 11: the index starts again
+            self.set_count = 0
         if self.current is not None and not self.current["attempts"]:
             self.current["exercise"] = ex
+            if ex != self.exercise:
+                self.current["index"] = 0
+                self.set_count = 1
         self.exercise = ex
         self._done(proc)
 
@@ -7902,7 +8110,9 @@ class Strength(Component):
         self.current = {"set_id": set_id, "attempts": [], "start": self.now,
                         "target": target_reps, "flags": self.next_flags,
                         "exercise": self.exercise, "last_t": self.now,
-                        "index": len(self.sets)}
+                        "index": self.set_count,
+                        "session_id": self.session_id}
+        self.set_count += 1
         self.next_flags = 0
         self.phase = 1
         self.state_page_changed()
@@ -7936,7 +8146,7 @@ class Strength(Component):
              "partial": int(partial), "assisted": 0, "failed": int(failed),
              "not_counted": int(failed or not counted), "side": 3,
              "hold": int(hold), "mcv": mcv, "end": self.now, "details": details,
-             "load": load}
+             "load": load, "session_id": self.session_id}
         self.current["attempts"].append(a)
         self.current["last_t"] = self.now
         self.last_attempt = a
@@ -8035,25 +8245,36 @@ class Strength(Component):
             return encode_page(self.kind, {"set_lo": lo, "category": cat,
                                            "subtype": sub, "load": 0xFFFD},
                                page=12)
-        mcvs = [a["mcv"] for a in s["attempts"] if not a["not_counted"]]
-        fastest = max(s["attempts"], key=lambda a: a["mcv"]) if s["attempts"] \
-            else None
+        fastest, mean = self._set_stats(s)
         return encode_page(self.kind, {
-            "set_lo": lo, "fastest_mcv": max(mcvs) if mcvs else NA16,
-            "mean_mcv": sum(mcvs) // len(mcvs) if mcvs else NA16,
-            "fastest_attempt_lo": fastest["attempt_id"] & 0xFF if fastest
-            else 0xFF}, page=13)
+            "set_lo": lo, "fastest_mcv": fastest["mcv"] if fastest else NA16,
+            "mean_mcv": mean, "fastest_attempt_lo": fastest["attempt_id"] & 0xFF
+            if fastest else 0xFF}, page=13)
+
+    @staticmethod
+    def _set_stats(s):
+        """Section 3.6: the eligible attempts are the counted ones with a
+        valid MCV; the fastest is the earliest of the highest, the mean is
+        rounded once, halves up."""
+        ok = [a for a in s["attempts"] if not a["not_counted"] and
+              a["mcv"] is not None and a["mcv"] < NA16]
+        if not ok:
+            return None, NA16
+        fastest = max(ok, key=lambda a: a["mcv"])     # the first on a tie
+        total = sum(a["mcv"] for a in ok)
+        return fastest, (2 * total + len(ok)) // (2 * len(ok))
 
     def kind_page(self, page):
         if page == 1:
             a = self.last_attempt
             cur = self.current
+            sets = self._session_sets()
             reps = sum(1 for x in cur["attempts"] if not x["not_counted"]) if cur \
-                else (self.sets[-1]["reps"] if self.sets else 0)
+                else (sets[-1]["reps"] if sets else 0)
             return encode_page(self.kind, {
                 "seq": self.seq, "phase": self.phase,
                 "last_attempt_lo": a["attempt_id"] & 0xFF if a else 0xFF,
-                "set_lo": ((cur or (self.sets[-1] if self.sets else None))
+                "set_lo": ((cur or (sets[-1] if sets else None))
                            or {"set_id": 0xFF})["set_id"] & 0xFF,
                 "reps": reps, "set_in_progress": int(cur is not None),
                 "load_engaged": 0, "fault": int(self.fault_bit),
@@ -8066,6 +8287,9 @@ class Strength(Component):
 
     def page1(self):
         return Component.page1(self)
+
+    def _session_sets(self):
+        return [s for s in self.sets if s["session_id"] == self.session_id]
 
     def _pick(self, n):
         """The schedule of 4.6: page 1 never more than two messages in a
@@ -8146,9 +8370,15 @@ class Strength(Component):
 
     # --- history (4.6): a paired controller only ---
 
-    def _select(self, ftype, operator, operand):
+    def _select(self, ftype, operator, operand, operand_2=None,
+                every_session=False):
+        """Records of the current session; BLE's *all* (every_session)
+        also returns those of earlier sessions (6.2)."""
         recs = self.attempts if ftype == FILTER_ATTEMPT else self.sets
         key = "attempt_id" if ftype == FILTER_ATTEMPT else "set_id"
+        if operator == RACP_OP_ALL and every_session:
+            return list(recs)
+        recs = [r for r in recs if r["session_id"] == self.session_id]
         if operator == RACP_OP_ALL:
             return list(recs)
         if operator == RACP_OP_FIRST:
@@ -8159,6 +8389,8 @@ class Strength(Component):
             return [r for r in recs if r[key] >= operand]
         if operator == RACP_OP_LE:
             return [r for r in recs if r[key] <= operand]
+        if operator == RACP_OP_RANGE and operand_2 is not None:
+            return [r for r in recs if operand <= r[key] <= operand_2]
         return None
 
     def kind_records_request(self, proc, req):
@@ -8189,20 +8421,32 @@ class Strength(Component):
 
     def _attempt_fields(self, a):
         fields = {"record_id": a["attempt_id"], "set_id": a["set_id"],
-                  "groups": ["head", "session"],
+                  "groups": ["head"] + self._session_group(a),
                   "head.flags": a["partial"] | a["assisted"] << 1 |
                   a["failed"] << 2 | a["not_counted"] << 3 | a["side"] << 4 |
                   a["hold"] << 7, "head.mcv": a["mcv"],
-                  "session.session_id": self.session_id}
+                  "session.session_id": a["session_id"]}
         return fields
 
     def _set_fields(self, s):
         first = s["attempts"][0]["attempt_id"] if s["attempts"] else 0
-        return {"record_id": s["set_id"], "groups": ["close", "session"],
+        return {"record_id": s["set_id"],
+                "groups": ["close", "time", "result"] + self._session_group(s),
                 "close.first_attempt_id": first,
                 "close.attempts": len(s["attempts"]),
                 "close.reps": s["reps"], "close.end_reason": s["end_reason"],
-                "session.session_id": self.session_id}
+                "time.start_age_100ms": min(0xFFFFFC, int(
+                    (self.now - s["start"]) // 100)),
+                "time.duration_ms": min(0xFFFFFC, int(s["duration"])),
+                "result.rest_s": 0xFFFF, "result.set_flags": s["flags"],
+                "result.velocity_loss": 0xFE,
+                "result.set_index": min(0xFC, s["index"]),
+                "session.session_id": s["session_id"]}
+
+    def _session_group(self, rec):
+        """The Session group: only in a stored record of an earlier
+        session (6.2)."""
+        return ["session"] if rec["session_id"] != self.session_id else []
 
     def _notify_record(self, attempt, rec, conn=None, stored=False):
         if not self.has_ble:
@@ -8222,7 +8466,8 @@ class Strength(Component):
         if ftype not in (FILTER_ATTEMPT, FILTER_SET):
             return RACP_OPERAND_NOT_SUPPORTED
         recs = self._select(ftype, req.get("operator", RACP_OP_ALL),
-                            req.get("operand", 0))
+                            req.get("operand", 0), req.get("operand_2"),
+                            every_session=True)
         if recs is None:
             return RACP_OPERATOR_NOT_SUPPORTED
         if req["opcode"] == RACP_REPORT_NUMBER:
@@ -8243,11 +8488,12 @@ class Strength(Component):
     def data_value(self):
         a = self.last_attempt
         cur = self.current
+        sets = self._session_sets()
         return encode_data("Strength Data", {
             "more_data": 0, "phase": self.phase,
             "last_attempt_id": a["attempt_id"] if a else 0xFFFF,
-            "set_id": (cur or (self.sets[-1] if self.sets else {"set_id":
-                                                               0xFFFF}))["set_id"],
+            "set_id": (cur or (sets[-1] if sets else {"set_id":
+                                                      0xFFFF}))["set_id"],
             "reps": self.kind_page(1)[4], "state": self.kind_page(1)[5] & 0x7F,
             "velocity_loss": 0xFE})
 
@@ -8328,12 +8574,23 @@ class RadiantController:
             bytes(tx)[i:i + 8] for i in range(0, len(tx), 8)]
         page = packets[0]
         if page[0] == PAGE_DISCOVERY:
-            self.session_id = from_le(page[2:6])
+            sid = from_le(page[2:6])
+            if self.session_id is not None and sid != self.session_id:
+                # 9: what was outstanding in the old session is failed:
+                # restart (a stale-session answer is resent below).
+                for counter in list(self.outstanding):
+                    if counter in self.stale:
+                        continue
+                    old = self.results.get(counter)
+                    if old is None or old[0] not in TERMINAL:
+                        self.results[counter] = (FAILED, R_RESTART)
+                    self.outstanding.pop(counter)
+            self.session_id = sid
             for counter in list(self.stale):
                 self.stale.remove(counter)
                 o = self.outstanding.pop(counter, None)
                 if o is not None and "fields" in o:
-                    self.send(o["fields"])
+                    self._resend(counter, o)
             return None
         if page[0] != PAGE_STATUS:
             return None
@@ -8369,6 +8626,27 @@ class RadiantController:
             self.pump()
         return counter
 
+    def _resend(self, old_counter, o):
+        """Resend a command answered *rejected: stale session* under the
+        new id (section 6): the original age and maximum age go with it
+        (14.1), and one past its maximum, or past 2.52 s, is not sent."""
+        age_ms = self.clock.now - o["t0"]
+        code = o["max_age_code"]
+        if code and age_ms > max_age_ms(code, 0.0) or \
+                age_so_far_byte(age_ms) >= MAX_AGE_SO_FAR:
+            self.results[old_counter] = (EXPIRED, R_NONE)
+            return None
+        counter = self.counter
+        self.counter += 1
+        burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
+                                     self.session_id, self.slot, code, counter,
+                                     age_so_far_byte(age_ms), o["body"])
+        self.outstanding[counter] = dict(o)
+        if self.component is not None:
+            self.component.radiant_receive(burst)
+            self.pump()
+        return counter
+
     def pump(self, messages=8):
         """Hear the component's next messages (in-process use)."""
         for _ in range(messages):
@@ -8385,17 +8663,30 @@ class RadiantController:
 
 class BleController:
     """A BLE controller bound to a component in-process: connects, writes
-    the Control Point, and reads its own indications and Status."""
+    the Control Point, and reads its own indications and Status. Its
+    request sequence carries on across reconnects in one session of the
+    component (the component keeps the slot's sequences, actuator 6)."""
 
     def __init__(self, component, address, bonded=True):
         self.component = component
         self.address = address
         self.conn = component.ble_connect(address, bonded=bonded,
                                           encrypted=bonded, level=2)
-        self.seq = 0
+        self.seq = self._seqs().get(self._seq_key(), 0)
         self.seen = 0
         self.handles = {}
         self.last = {}
+
+    def _seqs(self):
+        """The last sequence per (address, session id), kept beside the
+        component it was used with."""
+        c = self.component
+        if not hasattr(c, "_ble_ctl_seqs"):
+            c._ble_ctl_seqs = {}
+        return c._ble_ctl_seqs
+
+    def _seq_key(self):
+        return (self.address, self.component.session_id)
 
     def pair(self, level=2):
         return self.component.ble_pair(self.conn, level=level)
@@ -8405,6 +8696,7 @@ class BleController:
         if fields["opcode"] in self.component.relative_ops and \
                 "request_sequence" not in fields:
             self.seq = (self.seq + 1) & 0xFF
+            self._seqs()[self._seq_key()] = self.seq
             fields = dict(fields, request_sequence=self.seq)
         return self.component.ble_write(self.conn, CHAR_CONTROL_POINT,
                                         encode_control_point(kind, fields))

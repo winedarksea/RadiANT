@@ -1190,7 +1190,9 @@ def pair_over_air(c, pairer, others=(), confirm=True, limit=600):
         if pairer.state == "confirming" and confirm and ctl is None:
             ctl = A.RadiantController(pairer.k_slot, pairer.slot, c.device_type,
                                       c.devnum, c.clock, component=c)
-            pairer.answered(request_control(c, pairer, ctl)[0] == A.COMPLETED)
+            result = request_control(c, pairer, ctl)
+            if result is not None:              # a verified tagged answer
+                pairer.answered(result[0] == A.COMPLETED)
         if pairer.state in ("failed", "table full"):
             break
         if pairer.state == "confirming" and not confirm:
@@ -1684,6 +1686,444 @@ class AntPagesWrapperTests(unittest.TestCase):
         self.assertEqual([pages.ecomp_kind(k) for k in ("tire", 0x65)], [5, 5])
         with self.assertRaises(KeyError):
             pages.ecomp_kind(0x78)
+
+
+def _review_wheel():
+    """A wheel-pump tire in Maintain with a 3500 hPa change waiting for
+    wheel speed (review 1c41bae2, findings 10, 11, 13)."""
+    c = make("tire", source=A.SRC_WHEEL_PUMP, min_wheel_speed=20)
+    c.params.update({16: 1500, 17: 5000})
+    app = ble(c)
+    c.confirm_stationary()
+    run(c, app, dict(opcode=A.OP_SET_MODE, mode=A.TIRE_MAINTAIN))
+    run(c, app, dict(opcode=A.OP_TIRE_SET_PRESSURE, target=3500))
+    return c
+
+
+def _review_group():
+    """A primary rear with a lever and a front member: the default chord
+    entry of shifting 3.5 rule 5 (review 1c41bae2, finding 07)."""
+    rear = make("gear_changer", primary=True, gear_count=11, gear=4)
+    rider = lever(rear)
+    front = make("gear_changer", gc_type=A.GC_FRONT, gear_count=2, gear=0)
+    rear.attach_member(1, radiant(front, KEY2))
+    return rear, rider, front
+
+
+class Review1c41bae2Tests(unittest.TestCase):
+    """Regressions for the findings of the 1c41bae2 review, by finding ID."""
+
+    def test_f02_stale_resend_keeps_its_age(self):
+        c = make("suspension")
+        r = radiant(c)
+        c.power_loss()
+        r.send(dict(opcode=A.OP_STEP, request_sequence=2, steps=1), max_age_ms=10)
+        c.advance(3000)
+        r.send(REQUEST)
+        for _ in range(150):
+            tx = c.radiant_message()
+            r.hear(tx)
+            if tx.page == 48:
+                break
+        c.advance(200)
+        self.assertEqual(c.setting, 0)
+
+    def test_f03_session_command_checks_age(self):
+        c = make("suspension")
+        r = radiant(c)
+        n = r.counter
+        r.command(dict(opcode=A.OP_RELEASE_CONTROL), max_age_code=1)
+        c.advance(500)
+        r.retransmit(n)
+        self.assertEqual(c.slots[r.slot].results[n].state, A.EXPIRED)
+        self.assertTrue(c.slots[r.slot].session_active)
+
+    def test_f10_expired_change_not_maintained(self):
+        c = _review_wheel()
+        original = c.motion
+        c.advance(1100)
+        self.assertEqual(original.state, A.EXPIRED)
+        c.set_wheel_speed(30)
+        c.advance(200)
+        self.assertEqual(c.pressure, 3000)
+
+    def test_f10_low_battery_blocks_top_up(self):
+        c = _review_wheel()
+        c.set_battery(2)
+        c.measure(2900)
+        c.set_wheel_speed(30)
+        c.advance(200)
+        self.assertEqual(c.pressure, 2900)
+
+    def test_f11_invalid_measurement_blocks_start(self):
+        c = _review_wheel()
+        m = c.motion
+        c.measure(valid=False)
+        c.set_wheel_speed(30)
+        c.advance(200)
+        self.assertEqual(c.pressure, 3000)
+        self.assertEqual((m.state, m.reason), (A.BLOCKED, A.R_MEASUREMENT_STALE))
+
+    def test_f12_leak_threshold_units(self):
+        c = make("tire")
+        c.leak_rate = 2.0               # 120 hPa/min > 100 hPa/min default
+        c.advance(2000)
+        self.assertTrue(c.fault_bit)
+        c = make("tire")
+        c.leak_rate = 1.5               # 90 hPa/min
+        c.advance(2000)
+        self.assertFalse(c.fault_bit)
+
+    def test_f13_tire_activity_pending(self):
+        c = _review_wheel()
+        self.assertEqual(A.decode_page(c.kind, c.page1())["activity"], 4)
+        c.set_wheel_speed(30)
+        c.advance(100)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["activity"], 1)
+
+    def test_f13_static_verification_and_ages(self):
+        c = make("tire", static_only=True, settle_ms=500)
+        c.params.update({16: 1500, 17: 5000})
+        run(c, radiant(c), dict(opcode=A.OP_TIRE_SET_PRESSURE, target=3500))
+        c.advance(1500)
+        p2 = A.decode_page(c.kind, c.kind_page(2))
+        self.assertLessEqual(p2["verified"], 3000)
+        self.assertEqual(p2["measurement_age"], 0)
+        c.advance(25000)                # 3500 reached, settled
+        p2 = A.decode_page(c.kind, c.kind_page(2))
+        self.assertEqual(p2["verified"], 3500)
+        c.measure()                     # a static reading, now
+        c.advance(2000)
+        p2 = A.decode_page(c.kind, c.kind_page(2))
+        self.assertEqual(p2["measurement_age"], 8)     # 0.25 s units
+        self.assertEqual(p2["verified_age"], 2)        # 1 s units
+
+    def test_f15_fan_automatic_increase_on_low_battery(self):
+        c = make("fan", battery=5)
+        run(c, radiant(c), dict(opcode=A.OP_SET_MODE, mode=A.MODE_AUTOMATIC))
+        self.assertFalse(c.automatic_change(80, A.DR_OTHER))
+        c.advance(500)
+        self.assertEqual(c.speed, 0)
+
+    def test_f16_end_causes_per_profile(self):
+        self.assertEqual((A.END_COMMAND, A.END_RELEASED_INPUT), (0, 1))
+        self.assertEqual((A.SET_END_REST_TIMEOUT, A.SET_END_COMMAND,
+                          A.SET_END_VL_STOP, A.SET_END_SESSION, A.SET_END_CAP,
+                          A.SET_END_LOCAL), (0, 1, 3, 7, 8, 9))
+        c = make("dropper")
+        r = radiant(c)
+        run(c, r, dict(opcode=A.OP_DROPPER_RELEASE, release_kind=A.REL_LATCHED,
+                       argument=65535))
+        c.advance(500)
+        run(c, r, dict(opcode=A.OP_HOLD))
+        self.assertEqual(events(c, A.EV_RELEASE_ENDED)[-1][5], 0)
+
+    def test_f17_brake_peak_effort(self):
+        c = make("brake")
+        c.apply(True, 10)
+        c.advance(100)
+        c.apply(True, 75)
+        c.apply(False, 0)
+        self.assertEqual(events(c, A.EV_BRAKE_SUMMARY)[-1][6], 75)
+
+    def test_f17_brake_summary_pages(self):
+        c = make("brake")
+        c.apply(True, 10)
+        c.apply(False, 0)
+        pages = [step(c) for _ in range(128)]
+        self.assertTrue({3, 4, 5} <= {tx.page for tx in pages})
+        p4 = next(tx for tx in pages if tx.page == 4)
+        self.assertEqual(A.decode_page(c.kind, p4.packets[0])["peak_effort"], 10)
+
+    def test_f29_aero_tire_mandatory_declarations(self):
+        for kind in ("tire", "aero"):
+            with self.subTest(kind=kind):
+                ids = {p[1] for p in make(kind).declarations()}
+                self.assertTrue({17, 18} <= ids, ids)
+
+    def test_f01_mapped_input_ranks_as_sender(self):
+        c = make("suspension")
+        r, app = radiant(c), ble(c)
+        c.confirm_stationary()
+        c.mode = A.MODE_AUTOMATIC
+        run(c, r, dict(opcode=A.OP_STEP, request_sequence=1, steps=1))
+        direct = run(c, app, dict(opcode=A.OP_SET_POSITION, semantic=2))
+        self.assertEqual(direct, (A.BLOCKED, A.R_OVERRIDDEN))
+        mapped = run(c, app, dict(opcode=A.OP_INPUT, control_id=0,
+                                  function=A.FN_INCREASE, action=A.ACT_PRESSED,
+                                  press_id=1, press_age_10ms=0))
+        self.assertEqual(mapped, (A.BLOCKED, A.R_OVERRIDDEN))
+        c.advance(200)
+        self.assertEqual(c.setting, 1)
+
+    def test_f04_restart_drops_waiting_shifts(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        for q in (1, 2):
+            press(r, 0, A.ACT_PRESSED, q)
+        c.power_loss()
+        r.session_id = c.session_id
+        r.send(REQUEST)
+        press(r, 0, A.ACT_PRESSED, 1)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+
+    def test_f05_fault_ends_waiting_shifts(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        for q in (1, 2):
+            press(r, 0, A.ACT_PRESSED, q)
+        waiting = list(c.waiting)
+        c.raise_fault(severity=2)
+        c.advance(300)
+        self.assertLessEqual(c.gear, 5)
+        self.assertEqual([(p.state, p.reason) for p in waiting],
+                         [(A.BLOCKED, A.R_FAULT)])
+
+    def test_f06_target_is_the_aggregate(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        for q in (1, 2, 3):
+            press(r, 0, A.ACT_PRESSED, q)
+        c.advance(65)
+        self.assertEqual((c.gear, c.target), (5, 7))
+        press(r, 1, A.ACT_PRESSED, 1)               # a reverse tap
+        self.assertEqual(c.target, 6)
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+
+    def test_f07_chord_member_presses_alone(self):
+        c, r, front = _review_group()
+        press(r, 0, A.ACT_PRESSED, 1)
+        c.advance(20)
+        press(r, 0, A.ACT_RELEASED, 1)
+        c.advance(200)
+        self.assertEqual(c.gear, 5)
+        press(r, 1, A.ACT_PRESSED, 1)
+        c.advance(200)                              # window ends: rear easier
+        self.assertEqual(c.gear, 4)
+
+    def test_f07_chord_either_order(self):
+        for first, second in ((1, 0), (0, 1)):
+            with self.subTest(first=first):
+                c, r, front = _review_group()
+                press(r, first, A.ACT_PRESSED, 1)
+                c.advance(20)
+                press(r, second, A.ACT_PRESSED, 1)
+                c.advance(200)
+                front.advance(200)
+                self.assertEqual((c.gear, front.gear), (4, 1))
+
+    def test_f08_double_press(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        c.input_map[0] = bytes([r.slot, 0, 255, A.A_STEP, 1])
+        c.input_map[1] = bytes([r.slot | A.PAT_DOUBLE << 6, 0, 255, A.A_GOTO, 0])
+        procs = []
+        for q in (1, 2):
+            press(r, 0, A.ACT_PRESSED, q)
+            procs.append(c.gestures.get((r.slot, 0)))
+            c.advance(35)
+            press(r, 0, A.ACT_RELEASED, q)
+            c.advance(50)
+        c.advance(600)
+        self.assertEqual(c.gear, 0)
+        self.assertTrue(procs[0].proc.terminal)
+
+    def test_f09_gear_count_within_hardware(self):
+        c = make("gear_changer", gear_count=11, max_gears=11)
+        app = ble(c)
+        c.confirm_stationary()
+        got = run(c, app, dict(opcode=A.OP_SET_PARAMETER, parameter=16, value=20))
+        self.assertEqual(got, (A.REJECTED, A.R_OUT_OF_RANGE))
+        self.assertEqual(c.count, 11)
+
+    def test_f33_set_gear_takes_protection(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = radiant(c)
+        c.protection = lambda dest: dest == 5
+        got = run(c, r, dict(opcode=A.OP_GC_SET_GEAR, gear=5))
+        self.assertEqual(got, (A.BLOCKED, A.R_PROTECTION))
+        self.assertTrue(events(c, A.EV_GC_PROTECTION))
+        c.advance(200)
+        self.assertEqual(c.gear, 4)
+
+    def test_f18_standby_steps_one_message_each(self):
+        c = make("dropper")
+        c.awake_until = c.now - 1
+        pages = []
+        for _ in range(130 * 30):
+            tx = c.radiant_slot()
+            if tx is not None:
+                pages.append(tx.page)
+            c.clock.advance(c.observer_period_ms() / 30)
+        self.assertIn(48, pages[1:129])
+
+    def test_f19_reply_index_outside_its_set(self):
+        c = make("dropper")
+        c.open_window()
+        for i in (0, 1, 2, 3, 4, 6):
+            c.radiant_receive(bytes([61, i << 4 | 5]) + bytes(6))
+        self.assertIsNone(A.decode_pairing_frame(bytes([61, 0x65]) + bytes(6))
+                          ["frame"])
+        self.assertIsNone(A.decode_pairing_frame(bytes([60, 0x76]) + bytes(6))
+                          ["frame"])
+        self.assertIsNone(A.decode_pairing_frame(bytes([60, 0x54]) + bytes(6))
+                          ["frame"])
+
+    def test_f20_page_request_index_bounds(self):
+        c = make("suspension")
+        c.radiant_receive(bytes([70, 255, 255, 9, 16, 1, 51, 1]))
+        self.assertFalse(c.public_q)
+        c.radiant_receive(bytes([70, 255, 255, 9, 255, 1, 51, 1]))
+        self.assertEqual(len(c.public_q), 16)
+
+    def test_f21_truncated_writes(self):
+        c = make("suspension")
+        r = ble(c, window=A.WINDOW_REMOTE)
+        c.ble_write(r.conn, A.CHAR_CONTROL_POINT, bytes([A.OP_SET_POSITION]))
+        cp = A.decode_cp_response(c.kind, c.ble_out[-1].value)
+        self.assertEqual(cp["result"], A.CP_INVALID_PARAMETER)
+        c = make("suspension")
+        app = ble(c)
+        c.confirm_stationary()
+        c.ble_write(app.conn, A.CHAR_CONTROL_POINT,
+                    bytes([A.OP_SET_PARAMETER, 1, 5]))
+        self.assertEqual(c.param(1), 0)
+        self.assertEqual(A.decode_cp_response(c.kind, c.ble_out[-1].value)
+                         ["result"], A.CP_INVALID_PARAMETER)
+
+    def test_f22_root_after_tagged_answer(self):
+        c = make("tire", section28=S28.ComponentSection28(x_auth=True))
+        c.open_window()
+        for _ in range(3):
+            step(c)
+        slot = c.pair_radiant(KEY1)
+        r = A.RadiantController(KEY1, slot, c.device_type, c.devnum, c.clock,
+                                component=c)
+        c.radiant_receive(r.command(REQUEST))
+        for _ in range(10):
+            tx = step(c)
+            if tx.page in (33, 60):
+                self.assertEqual((tx.page, tx.tagged_to), (33, slot))
+                return
+        self.fail("no Request Control answer")
+
+    def test_f30_ble_sequence_survives_reconnect(self):
+        c = make("suspension")
+        r = ble(c, window=A.WINDOW_REMOTE)
+        run(c, r, dict(opcode=A.OP_STEP, steps=1))
+        c.advance(300)
+        c.ble_disconnect(r.conn)
+        r = A.BleController(c, r.address)
+        r.send(REQUEST)
+        run(c, r, dict(opcode=A.OP_STEP, steps=1))
+        c.advance(300)
+        self.assertEqual(c.setting, 2)
+
+    def test_f31_verified_answer_confirms_whatever_its_result(self):
+        c = make("suspension", section28=S28.ComponentSection28(x_auth=True))
+        c.open_window(A.WINDOW_REMOTE)
+        p = S28.RadiantPairer(c.clock)
+        pair_over_air(c, p, confirm=False, limit=200)
+        ctl = A.RadiantController(p.k_slot, p.slot, c.device_type, c.devnum,
+                                  c.clock, component=c)
+        result = request_control(c, p, ctl, dict(REQUEST, description_revision=3))
+        self.assertFalse(c.slots[p.slot].pending)
+        self.assertEqual(result, (A.REJECTED, A.R_NOT_CONFIGURED))
+        p.answered(result[0] == A.COMPLETED)
+        self.assertEqual(p.state, "joined")
+
+    def test_f32_stale_answer_budget_without_x_auth(self):
+        c = make("tire")
+        r = radiant(c)
+        r.session_id ^= 1
+        for _ in range(5):
+            c.radiant_receive(r.command(REQUEST))
+        pages = [step(c).page for _ in range(16)]
+        self.assertLessEqual(pages.count(33) + pages.count(48), 4, pages)
+
+    def test_f23_strength_racp_range_and_delete(self):
+        c = make("strength")
+        app = ble(c)
+        c.attempt()
+        c.attempt()
+        c.attempt()
+        c.ble_write(app.conn, A.CHAR_RACP, A.encode_racp(dict(
+            opcode=A.RACP_REPORT_NUMBER, operator=A.RACP_OP_RANGE,
+            filter_type=A.FILTER_ATTEMPT, operand=0, operand_2=1)))
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value).get("count"), 2)
+        before = len(c.ble_out)
+        c.ble_write(app.conn, A.CHAR_RACP,
+                    bytes([A.RACP_DELETE, A.RACP_OP_ALL, A.FILTER_ATTEMPT]))
+        self.assertEqual(len(c.ble_out), before + 1)    # no records sent
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value)["response_code"],
+                         A.RACP_OPCODE_NOT_SUPPORTED)
+
+    def test_f24_earlier_sessions_on_ble_all_only(self):
+        c = make("strength")
+        app = ble(c)
+        c.attempt()
+        c.end_set(A.SET_END_COMMAND)
+        c.power_loss()
+        app = A.BleController(c, app.address)
+        app.send(REQUEST)
+        c.ble_write(app.conn, A.CHAR_RACP,
+                    bytes([4, A.RACP_OP_ALL, A.FILTER_ATTEMPT]))
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value).get("count"), 1)
+        c.ble_write(app.conn, A.CHAR_RACP, A.encode_racp(dict(
+            opcode=A.RACP_REPORT_NUMBER, operator=A.RACP_OP_GE,
+            filter_type=A.FILTER_ATTEMPT, operand=0)))
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value).get("count"), 0)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["set_started"], 0)
+
+    def test_f25_strength_set_groups(self):
+        c = make("strength")
+        c.attempt()
+        c.end_set(A.SET_END_COMMAND)
+        notes = [A.decode_strength_notification(False, t.value) for t in c.ble_out
+                 if t.char == A.CHAR_STRENGTH_SET]
+        groups = {g for note in notes for g in note["groups"]}
+        self.assertTrue({"time", "close", "result"} <= groups, groups)
+        self.assertNotIn("session", groups)
+
+    def test_f26_strength_statistics(self):
+        c = make("strength")
+        for m in (500, 600, 800, 450):
+            c.attempt(mcv=m, counted=m != 800)
+        c.end_set(A.SET_END_COMMAND)
+        p = A.decode_page(c.kind, c._set_page(c.sets[-1], 13))
+        self.assertEqual((p["fastest_mcv"], p["fastest_attempt_lo"], p["mean_mcv"]),
+                         (600, 1, 517))
+
+    def test_f27_set_index_is_a_count(self):
+        c = make("strength", stored_sets=2)
+        for _ in range(5):
+            c.attempt()
+            c.end_set(A.SET_END_COMMAND)
+        self.assertEqual(A.decode_page(c.kind, c._set_page(c.sets[-1], 11))
+                         ["set_index"], 4)
+
+    def test_f28_extension_fits_the_mtu(self):
+        fields = {"record_id": 0, "set_id": 0, "groups": ["head"], "head.flags": 0,
+                  "head.mcv": 500, "extension": "AB" * 13}
+        notes = A.pack_strength_record(True, fields, mtu=23)
+        self.assertLessEqual(max(map(len, notes)), 20)
+        last = A.decode_strength_notification(True, notes[-1])
+        self.assertEqual(last["extension"], "AB" * 13)
+
+    def test_f02_outstanding_fails_on_restart(self):
+        c = make("suspension")
+        r = radiant(c)
+        n = r.counter
+        r.command(dict(opcode=A.OP_STEP, request_sequence=3, steps=1))
+        c.power_loss()
+        for _ in range(10):
+            if r.hear(c.radiant_message()) is None and r.session_id == \
+                    c.session_id:
+                break
+        self.assertEqual(r.results[n], (A.FAILED, A.R_RESTART))
+        self.assertNotIn(n, r.outstanding)
 
 if __name__ == "__main__":
     unittest.main()
