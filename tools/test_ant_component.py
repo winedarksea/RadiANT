@@ -1409,5 +1409,23 @@ class XAuthTests(unittest.TestCase):
         self.assertEqual(c.s28.root_frames, [])
 
 
+
+class AntPagesWrapperTests(unittest.TestCase):
+    def test_kinds_agree_with_ant_component(self):
+        pages = _load("ant_pages")
+        for name, (kind, device_type, period) in pages.ECOMP_KINDS.items():
+            self.assertEqual(A.KIND_BY_NAME[name], kind)
+            self.assertEqual(A.DEVICE_TYPES[kind], device_type)
+            self.assertEqual(A.CHANNEL_PERIODS[kind], period)
+        self.assertEqual(pages.ECOMP_KINDS["fan"][1:],
+                         (pages.FAN_DEVICE_TYPE, pages.FAN_PERIOD))
+
+    def test_wrappers_round_trip(self):
+        pages = _load("ant_pages")
+        raw = bytes.fromhex("0100b80bffff00ff")
+        for kind in ("tire", 5, 0x65):
+            fields = pages.decode_ecomp_page(kind, raw)
+            self.assertEqual(pages.encode_ecomp_page(kind, fields), raw)
+
 if __name__ == "__main__":
     unittest.main()

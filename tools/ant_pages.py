@@ -8505,3 +8505,70 @@ PROFILES = {
     },
 }
 
+
+
+# ---------------------------------------------------------------------------
+# Equipment Component Service (docs/radiant-actuator.md and the kinds'
+# documents): thin wrappers over tools/ant_component.py, which owns the
+# codecs and the state machines. A dict rather than *_DEVICE_TYPE and
+# *_PERIOD names, because scripts/check_profile_registry.py cross-checks
+# those names against the registry; the fan's FAN_DEVICE_TYPE and
+# FAN_PERIOD above stay as they are.
+# ---------------------------------------------------------------------------
+
+def _ecomp():
+    import importlib.util
+    import os
+    import sys
+    name = "ant_component"
+    if name not in sys.modules:
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            name, os.path.join(here, "ant_component.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+# Kind name -> (kind number, device type, channel period in counts). The
+# standby-grid kinds list their awake period (273); asleep they keep every
+# 30th slot (8190 counts between messages).
+ECOMP_KINDS = {
+    "dropper": (1, 0x73, 273),
+    "suspension": (2, 0x74, 273),
+    "brake": (3, 0x63, 4096),
+    "aero": (4, 0x64, 4096),
+    "tire": (5, 0x65, 4096),
+    "strength": (6, 0x66, 4096),
+    "gear_changer": (7, 0x67, 273),
+    "fan": (8, 0x62, 8192),
+}
+
+
+def ecomp_kind(name_or_device_type) -> int:
+    """The kind number of a kind name or an Equipment Component device type."""
+    if isinstance(name_or_device_type, str):
+        return ECOMP_KINDS[name_or_device_type][0]
+    for kind, device_type, _period in ECOMP_KINDS.values():
+        if device_type == name_or_device_type:
+            return kind
+    raise KeyError("no Equipment Component kind for device type 0x%02X"
+                   % name_or_device_type)
+
+
+def _as_kind(kind) -> int:
+    """A kind name, a kind number (0-15) or a device type -> kind number."""
+    if isinstance(kind, str) or kind > 0x0F:
+        return ecomp_kind(kind)
+    return kind
+
+
+def encode_ecomp_page(kind, fields: dict, page: int | None = None) -> bytes:
+    """An Equipment Component page (kind pages 1-15, common pages 33-82);
+    `kind` is a name, a kind number or a device type."""
+    return _ecomp().encode_page(_as_kind(kind), fields, page)
+
+
+def decode_ecomp_page(kind, payload: bytes) -> dict:
+    return _ecomp().decode_page(_as_kind(kind), payload)
