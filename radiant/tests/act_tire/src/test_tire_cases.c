@@ -306,9 +306,9 @@ ZTEST(tire_cases, test_step_base)
 	EXPECT(tf_step(-1), S(BLOCKED), R(MEASUREMENT_STALE));
 	/* the configured steps differ up and down */
 	measure(3400);
-	kind_param(RADIANT_ACT_TIRE_P_STEP_DOWN, 50);
-	EXPECT(tf_step(-2), S(EXECUTING), R(NONE));
-	zassert_equal(tire()->target, 3300, "target %d", tire()->target);
+	kind_param(RADIANT_ACT_TIRE_P_STEP_DOWN, 150);
+	EXPECT(tf_step(-1), S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3250, "target %d", tire()->target);
 }
 
 /* A duplicate relative command (same request sequence) runs once. */
@@ -745,6 +745,120 @@ ZTEST(tire_cases, test_ble_data_hook)
 	zassert_mem_equal(a, b, 21);
 	zassert_equal(radiant_act_tire_ble_data(&tf.core, 1, a, sizeof(a)), 0);
 	zassert_true(radiant_act_tire_ble_data(&tf.core, 0, a, 20) < 0);
+}
+
+/* Review H1 (5.4, 5.8 rules 2-3): the limits are checked on every change,
+ * as they are now; lowered under a change in flight, the change fails. */
+ZTEST(tire_cases, test_h1_limits_lowered_mid_change)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(500);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	kind_param(RADIANT_ACT_TIRE_P_INST_CEILING, 3500);
+	tf_advance(100);
+	EXPECT(p, S(FAILED), R(OUT_OF_RANGE));
+	zassert_true(radiant_act_tire_pressure(&tf.core) < 3200);
+}
+
+/* Review H1: Maintain makes no top-up to a setpoint now outside the
+ * limits. */
+ZTEST(tire_cases, test_h1_maintain_no_top_up_outside_limits)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(13000);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(tf_mode(RADIANT_ACT_TIRE_MAINTAIN)->state, S(COMPLETED));
+	kind_param(RADIANT_ACT_TIRE_P_INST_CEILING, 3500);
+	measure(3000);
+	tf_advance(5000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3000);
+}
+
+static void real_sensor(struct radiant_act_tire_config *tc)
+{
+	tc->simulated_sensor = false;
+	tc->static_only = false;
+}
+
+/* Review H4 (5.6): with no reading the pressure is unknown, never the
+ * configured start; H2: a change on a real sensor completes on a reading
+ * and fails *sensor* when the readings stop. */
+ZTEST(tire_cases, test_h2_h4_real_sensor)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(5, real_sensor);
+	tf_control();
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_INVALID);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 0);
+	EXPECT(tf_set_pressure(3500, 0xFF), S(BLOCKED), R(MEASUREMENT_STALE));
+	measure(3000);
+	p = tf_set_pressure(3500, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(2000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3000,
+		      "nothing dead-reckoned");
+	measure(3500);
+	tf_advance(50);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+	p = tf_set_pressure(4000, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(11000);
+	EXPECT(p, S(FAILED), R(SENSOR));
+	zassert_true(has_fault(RADIANT_ACT_TIRE_FAULT_SENSOR_SEV,
+			       RADIANT_ACT_TIRE_FAULT_SENSOR_PART,
+			       RADIANT_ACT_TIRE_FAULT_SENSOR_FAIL));
+}
+
+/* Review M4 (5.3) and L5 (5.8 rule 4): a tolerance below the declared
+ * minimum, and a communication-loss behaviour other than Hold, refused. */
+ZTEST(tire_cases, test_m4_l5_parameter_refusals)
+{
+	tf_control();
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_TOLERANCE,
+			tire()->cfg.min_tolerance - 1u),
+	       S(REJECTED), R(OUT_OF_RANGE));
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_TOLERANCE, tire()->cfg.min_tolerance),
+	       S(COMPLETED), 0);
+	/* the behaviour is one byte: tf_param's two would be malformed */
+	zassert_equal(tf_write((const uint8_t[]){
+				       RADIANT_ACT_OP_SET_PARAMETER,
+				       RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR,
+				       RADIANT_ACT_COMM_SAFE_AFTER_T }, 3),
+		      RADIANT_BLE_ECOMP_ATT_OK);
+	EXPECT(tf_last(), S(REJECTED), R(NOT_SUPPORTED));
+	zassert_equal(tf_write((const uint8_t[]){
+				       RADIANT_ACT_OP_SET_PARAMETER,
+				       RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR,
+				       RADIANT_ACT_COMM_HOLD }, 3),
+		      RADIANT_BLE_ECOMP_ATT_OK);
+	EXPECT(tf_last(), S(COMPLETED), 0);
+}
+
+/* Review L2 (5.14): STEP's n is +1 or -1. */
+ZTEST(tire_cases, test_l2_step_one)
+{
+	tf_control();
+	EXPECT(tf_step(2), S(REJECTED), R(OUT_OF_RANGE));
+	EXPECT(tf_step(-3), S(REJECTED), R(OUT_OF_RANGE));
+}
+
+/* Review L4 (5.6): HOLD with an invalid reading holds the last valid
+ * pressure; L12: declaration 18's resolution is the one targets use. */
+ZTEST(tire_cases, test_l4_hold_last_valid_l12_resolution)
+{
+	measure(3200);
+	radiant_act_tire_measure(&tf.core, tf.now, -1, false);
+	tf_control();
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_HOLD), S(COMPLETED), 0);
+	zassert_equal(tire()->target, 3200);
+	zassert_equal(tire()->cfg.quality_resolution, tire()->cfg.resolution);
 }
 
 ZTEST_SUITE(tire_cases, NULL, NULL, tire_before, NULL, NULL);

@@ -112,6 +112,11 @@ uint8_t radiant_act_fan_round_up(uint8_t target, uint8_t steps, uint8_t lowest);
 uint8_t radiant_act_fan_percent_to_step(uint8_t target, uint8_t steps);
 uint8_t radiant_act_fan_accepted(const struct radiant_act_fan *f,
 				 uint8_t target);
+/* The highest value the fan accepts at or below `speed` (what CANCEL
+ * keeps): a step's read-back, a whole percent from the lowest running
+ * speed up, else 0. */
+uint8_t radiant_act_fan_accepted_below(const struct radiant_act_fan *f,
+				       double speed);
 
 /* The fan's own controls (12.3: the rider remote's rank): go to `target`,
  * an override when it overrides automation or a head unit. The procedure

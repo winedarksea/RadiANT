@@ -447,7 +447,11 @@ static void signals_changed(struct radiant_act_core *c, int effort)
 	struct radiant_act_brake *b = st(c);
 	int sig;
 
-	if (effort >= 0 && b->effort_source != B(SRC_NONE)) {
+	/* 3.6 byte 5: 0-100 %, 0xFE not available, 0xFF unknown; any other
+	 * value is no reading */
+	if (effort >= 0 && (effort <= 100 || effort == B(EFFORT_NA) ||
+			    effort == 0xFF) &&
+	    b->effort_source != B(SRC_NONE)) {
 		b->effort = (uint8_t)effort;
 	}
 	sig = radiant_act_brake_application_signal(b);
@@ -495,7 +499,7 @@ static bool available(uint8_t sig)
 
 static void peak(struct radiant_act_brake *b, int effort)
 {
-	if (b->application.used && effort >= 0 &&
+	if (b->application.used && effort >= 0 && effort <= 100 &&
 	    (uint8_t)effort > b->application.peak) {
 		b->application.peak = (uint8_t)effort;
 	}
@@ -563,9 +567,10 @@ void radiant_act_brake_engagement_sensor(struct radiant_act_core *c,
 	} else {
 		/* As the model: engagement resumes at the lever's state. */
 		b->engagement = available(b->demand) ? b->demand : B(RELEASED);
+		/* unknown until the sensor's next reading (3.6 byte 5) */
 		if (effort_too && b->effort_source != B(SRC_NONE) &&
 		    b->effort == B(EFFORT_NA)) {
-			b->effort = 0u;
+			b->effort = 0xFFu;
 		}
 		(void)radiant_act_clear_fault(c, &rec);
 	}
@@ -594,9 +599,10 @@ void radiant_act_brake_abs_cycle(struct radiant_act_core *c,
 		if (b->application.used && b->application.episodes < 0xFFu) {
 			b->application.episodes++;
 		}
-		radiant_act_state_page_changed(c);
 	}
 	b->cycles = (uint16_t)(b->cycles + 1u);
+	/* page 2's counts: a new snapshot (actuator 12.5) */
+	radiant_act_state_page_changed(c);
 }
 
 void radiant_act_brake_abs_end(struct radiant_act_core *c, radiant_act_ms_t now)
@@ -631,6 +637,19 @@ void radiant_act_brake_wheel_lift(struct radiant_act_core *c)
 
 	if (b->abs_fitted) {
 		b->wheel_lift = (uint8_t)(b->wheel_lift + 1u);
+		radiant_act_state_page_changed(c); /* page 2 byte 7 (12.5) */
+	}
+}
+
+void radiant_act_brake_calibration_needed(struct radiant_act_core *c,
+					  bool needed)
+{
+	struct radiant_act_brake *b = st(c);
+
+	if (b->calibration_needed != needed) {
+		b->calibration_needed = needed;
+		radiant_act_state_page_changed(c);
+		notify(c, b);
 	}
 }
 
@@ -811,9 +830,9 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 		}
 		break;
 	case RADIANT_ACT_OP_CALIBRATE:
-		/* routine 1 effort zero, 2 effort full scale */
+		/* routine 1 effort zero, 2 effort full scale (3.12) */
 		v = fp(f, 0, 0);
-		if (v < 0 || v > 2) {
+		if (v != 1 && v != 2) {
 			*state = ST(REJECTED);
 			*reason = R(NOT_SUPPORTED);
 			return true;
@@ -834,12 +853,45 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 	return false;
 }
 
+/* Brake.op_calibrate: routines 1 and 2 run on the device's own effort
+ * sensor (the calibrate hook), which stores the result. Without an effort
+ * source or the hook the routine is *rejected: not supported*; a routine
+ * that fails ends *failed: sensor*. The common event and the configuration
+ * revision follow a success only. */
+static void calibrate(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	struct radiant_act_brake *b = st(c);
+	uint8_t routine = (uint8_t)fp(&p->f, 0, 0);
+	uint8_t ev[2] = { routine, 0u };
+
+	if (b->effort_source == B(SRC_NONE) || b->calibrate == NULL) {
+		radiant_act_set(c, p, ST(REJECTED), R(NOT_SUPPORTED), -1, -1);
+		return;
+	}
+	if (b->calibrate(b->calibrate_user, routine) != 0) {
+		radiant_act_set(c, p, ST(FAILED), R(SENSOR), -1, -1);
+		return;
+	}
+	c->config_rev++;
+	(void)radiant_act_log_event(c, RADIANT_ACT_EV_CALIBRATION, ev, sizeof(ev));
+	if (b->calibration_needed) {
+		b->calibration_needed = false;
+		radiant_act_state_page_changed(c);
+		notify(c, b);
+	}
+	radiant_act_done(c, p, ST(BASIS_MEASURED));
+}
+
 /* Set ABS Mode: a Mode command, refused while riding (3.12). */
 static bool handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_brake *b = st(c);
 	int32_t mode;
 
+	if (p->opcode == RADIANT_ACT_OP_CALIBRATE) {
+		calibrate(c, p);
+		return true;
+	}
 	if (p->opcode != B(OP_SET_ABS_MODE) || !b->abs_fitted) {
 		return false;
 	}
@@ -873,6 +925,7 @@ static void reset_counters(struct radiant_act_core *c, uint8_t group)
 	b->episodes = 0u;
 	b->cycles = 0u;
 	b->wheel_lift = 0u;
+	radiant_act_state_page_changed(c); /* page 2's counts (12.5) */
 }
 
 static const struct radiant_act_layout abs_layout = {
@@ -918,7 +971,8 @@ int radiant_act_brake_init(struct radiant_act_brake *b, bool abs_fitted,
 	b->demand = demand_source == B(SRC_NONE) ? B(NOT_SUPPORTED) : B(RELEASED);
 	b->engagement = engagement_source == B(SRC_NONE) ? B(NOT_SUPPORTED)
 							  : B(RELEASED);
-	b->effort = effort_source == B(SRC_NONE) ? B(EFFORT_NS) : 0u;
+	/* unknown until the sensor's first reading (3.6 byte 5) */
+	b->effort = effort_source == B(SRC_NONE) ? B(EFFORT_NS) : 0xFFu;
 	b->abs_state = abs_fitted ? B(ABS_READY) : B(ABS_NOT_FITTED);
 	return 0;
 }

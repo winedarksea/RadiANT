@@ -78,6 +78,7 @@ static void start(void (*kind)(void), void (*tweak)(void))
 	fx.rng = 0x13579BDFu;
 	fx.now = 1000;
 	radiant_act_dropper_config_defaults(&fx.dc);
+	fx.dc.simulated = true; /* the model's post */
 	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_DROPPER);
 	kind();
 	if (tweak != NULL) {
@@ -885,7 +886,7 @@ ZTEST(dropper_kind, test_trace_passive)
 	zassert_true(position() >= 59 && position() <= 61);
 	zassert_true(release_ended(d));
 	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
-	targeted = rel(slot, REL(TARGETED), 80);
+	targeted = rel(slot, REL(TARGETED), 0xFF50);
 	expect(targeted, ST(EXECUTING), R(NONE));
 	advance(200);
 	expect(targeted, ST(COMPLETED), ST(BASIS_MEASURED));
@@ -902,6 +903,122 @@ ZTEST(dropper_kind, test_trace_passive)
 	expect(latched, ST(COMPLETED), ST(BASIS_MEASURED));
 	zassert_true(release_ended(d));
 	zassert_equal(fx.post.release, 0);
+}
+
+/* Review H3 (24.3): a release supersedes a powered move's target. */
+ZTEST(dropper_kind, test_h3_release_clears_the_target)
+{
+	uint8_t slot;
+
+	start(powered, NULL);
+	slot = rider();
+	expect(move_to(slot, 40), ST(EXECUTING), R(NONE));
+	zassert_true(fx.post.has_target);
+	expect(rel(slot, REL(LATCHED), 0xFFFF), ST(EXECUTING), R(NONE));
+	zassert_false(fx.post.has_target);
+}
+
+static void not_simulated(void)
+{
+	fx.dc.simulated = false;
+}
+
+/* Review H3/M6 (24.2): a sensing post with no reading yet reads unknown
+ * (0xFF, basis 3), refuses a target it cannot judge, and knows its
+ * position from the first reading. */
+ZTEST(dropper_kind, test_m6_unknown_until_measured)
+{
+	struct radiant_act_dropper_page1 p;
+	uint8_t slot;
+
+	start(passive, not_simulated);
+	slot = rider();
+	page1(&p, NULL);
+	zassert_equal(p.position, 0xFF);
+	zassert_equal(p.basis, 3);
+	expect(rel(slot, REL(TARGETED), 0xFF32), ST(BLOCKED),
+	       R(MEASUREMENT_STALE));
+	radiant_act_dropper_measure(&fx.core, fx.now, 70);
+	zassert_equal(position(), 70);
+	expect(rel(slot, REL(TARGETED), 0xFF32), ST(EXECUTING), R(NONE));
+}
+
+/* Review M2 (9, 12.12): a low battery ends a powered lowering. */
+ZTEST(dropper_kind, test_m2_low_battery_ends_a_lowering)
+{
+	struct radiant_act_proc *m;
+	uint8_t slot;
+
+	start(powered, NULL);
+	slot = rider();
+	radiant_act_set_battery(&fx.core, 90);
+	m = move_to(slot, 20);
+	expect(m, ST(EXECUTING), R(NONE));
+	advance(50);
+	radiant_act_set_battery(&fx.core, 5);
+	expect(m, ST(FAILED), R(BATTERY));
+}
+
+/* Review L1 (9): a move to extended, the safe state, passes a fault; a
+ * move elsewhere is blocked. */
+ZTEST(dropper_kind, test_l1_move_to_extended_passes_a_fault)
+{
+	struct radiant_act_fault f = { .severity = 2, .part = 1, .failure = 1,
+				       .maker_code = 0xFF };
+	uint8_t slot;
+
+	start(powered, NULL);
+	slot = rider();
+	expect(move_to(slot, 30), ST(EXECUTING), R(NONE));
+	advance(2000);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	expect(move_to(slot, 100), ST(EXECUTING), R(NONE));
+	expect(move_to(slot, 50), ST(BLOCKED), R(FAULT));
+}
+
+/* Review L8: a targeted release the force holds at the far end settles
+ * there and ends (OWNER-PENDING cause: condition met). */
+ZTEST(dropper_kind, test_l8_targeted_release_held_at_the_end)
+{
+	uint8_t slot;
+	uint8_t d[4];
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	clear_events();
+	expect(rel(slot, REL(TARGETED), 0xFF32), ST(EXECUTING), R(NONE));
+	advance(3000);
+	zassert_is_null(radiant_act_dropper_release_proc(&fx.core));
+	zassert_true(release_ended(d));
+	zassert_equal(d[1], END(CONDITION));
+}
+
+/* Review L9 (24.3): a targeted or conditional argument's byte 2 is 0xFF. */
+ZTEST(dropper_kind, test_l9_argument_byte_2)
+{
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	expect(rel(slot, REL(TARGETED), 0x0032), ST(REJECTED),
+	       R(INVALID_PARAMETER));
+	expect(rel(slot, REL(CONDITIONAL), 0x0001), ST(REJECTED),
+	       R(INVALID_PARAMETER));
+}
+
+/* Review M1 (12.12): the lock ends a release in flight. */
+ZTEST(dropper_kind, test_m1_lock_ends_a_release)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	expect(r, ST(EXECUTING), R(NONE));
+	radiant_act_lock_now(&fx.core, RADIANT_ACT_LOCAL);
+	expect(r, ST(FAILED), R(LOCKED));
 }
 
 ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, NULL, NULL);

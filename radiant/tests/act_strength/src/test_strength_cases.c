@@ -258,7 +258,7 @@ ZTEST(strength_cases, test_end_set_finalizes_an_attempt_in_progress)
 	rig_init(&rig, VELOCITY, NULL);
 	(void)rig_bond(&rig, 0);
 	(void)rig_attempt(&rig, 500, true);
-	radiant_act_strength_begin_attempt(&rig.core);
+	radiant_act_strength_begin_attempt(&rig.core, rig.now);
 	zassert_equal(rig_command(&rig, 0, end, sizeof(end), NULL, NULL), 1);
 	zassert_equal(last_set()->attempts, 2);
 	zassert_equal(last_set()->reps, 1);
@@ -677,12 +677,214 @@ ZTEST(strength_cases, test_live_data_encoding)
 
 	/* both sides, position only: two samples of two values */
 	zassert_equal(radiant_act_strength_live_encode(0x03, 9, 7, 42, 100,
-						       samples, 2, out,
+						       samples, 4, 2, out,
 						       sizeof(out)), 16);
 	zassert_mem_equal(out, ((uint8_t[]){ 3, 9, 0, 7, 42, 2, 100, 0, 100, 0,
 					     0xFB, 0xFF, 200, 0, 7, 0 }), 16);
 	zassert_equal(radiant_act_strength_live_encode(0x03, 9, 7, 42, 100,
-						       samples, 2, out, 10), -1);
+						       samples, 4, 2, out, 10), -1);
+}
+
+/* ── Phase 4 review ─────────────────────────────────────────────────────── */
+
+/* T1 (3.8): a set's recorded start is its first attempt's first movement,
+ * a controller's Start Set too; the rest runs up to it. */
+ZTEST(strength_cases, test_t1_set_start_is_the_first_movement)
+{
+	int64_t end, t0;
+
+	rig_init(&rig, VELOCITY, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	(void)end_set(RADIANT_STRENGTH_END_COMMAND);
+	end = rig.now;
+	rig_advance(&rig, 5000);
+	(void)radiant_act_strength_start_set(&rig.core, rig.now, 0);
+	rig_advance(&rig, 3000);
+	radiant_act_strength_begin_attempt(&rig.core, rig.now);
+	t0 = rig.now;
+	rig_advance(&rig, 2000);
+	(void)rig_attempt(&rig, 500, true);
+	zassert_equal(rig.st.current.start, t0);
+	zassert_equal(rig.st.current.rest_s, (uint16_t)((t0 - end) / 1000));
+	(void)end_set(RADIANT_STRENGTH_END_COMMAND);
+	zassert_equal(last_set()->duration_ms, 2000);
+}
+
+/* T4: an attempt begun and never ended belongs to no later set; T5: the
+ * ID roll comes first (no empty set); T3 (OWNER-PENDING): with no ID left
+ * at End Set the partial is dropped and the session rolls. */
+ZTEST(strength_cases, test_t3_t4_t5_attempt_ids)
+{
+	uint16_t nsets;
+	uint16_t natt;
+	uint32_t sid;
+
+	rig_init(&rig, VELOCITY, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	radiant_act_strength_begin_attempt(&rig.core, rig.now);
+	rig_advance(&rig, 120000);
+	zassert_false(rig.st.has_current, "the rest timeout closed it");
+	zassert_false(rig.st.in_attempt);
+	rig.st.next_attempt = 0x10000u;
+	nsets = rig.st.nsets;
+	zassert_equal(rig_attempt(&rig, 500, true), 0);
+	zassert_equal(rig.st.nsets, nsets, "no empty set");
+	rig.st.next_attempt = 0x10000u;
+	radiant_act_strength_begin_attempt(&rig.core, rig.now);
+	sid = rig.core.session_id;
+	natt = rig.st.natt;
+	(void)end_set(RADIANT_STRENGTH_END_COMMAND);
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_SESSION);
+	zassert_not_equal(rig.core.session_id, sid);
+	zassert_equal(rig.st.natt, natt, "no partial");
+}
+
+/* T6 (4.2): a hold's ROM is 0; T7 (3.7): an eccentric load not known is
+ * unknown, never the concentric. */
+ZTEST(strength_cases, test_t6_t7_hold_rom_and_eccentric_load)
+{
+	struct radiant_strength_attempt_in in;
+
+	rig_init(&rig, STRENGTH_BASE | RADIANT_STRENGTH_FB_VELOCITY |
+		 RADIANT_STRENGTH_FB_ROM | RADIANT_STRENGTH_FB_LOAD, NULL);
+	(void)attempt_hold();
+	zassert_equal(rig.st.att[rig.st.natt - 1u].d[RADIANT_STRENGTH_D_MOTION][1],
+		      0);
+	radiant_act_strength_attempt_init(&in);
+	in.d[RADIANT_STRENGTH_D_LOAD][0] = 1600;
+	(void)radiant_act_strength_attempt(&rig.core, rig.now, &in);
+	zassert_equal(rig.st.att[rig.st.natt - 1u].d[RADIANT_STRENGTH_D_LOAD][2],
+		      0xFFFF);
+}
+
+/* T8 (6.2): a stored attempt's head group is page 2 byte 5, the stored
+ * bit with it; a live one has it clear. */
+ZTEST(strength_cases, test_t8_stored_head_keeps_the_stored_bit)
+{
+	static const uint8_t all[] = { 1, 1, RADIANT_STRENGTH_FILTER_ATTEMPT };
+	struct radiant_ble_ecomp_msg m;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0);
+	rig_drain(&rig);
+	(void)rig_attempt(&rig, 500, true);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_DATA_X1, &m));
+	zassert_equal(m.data[6] & 0x40u, 0u, "live");
+	rig_drain(&rig);
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, all,
+				sizeof(all)), 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_DATA_X1, &m));
+	zassert_equal(m.data[0] & 2u, 2u);
+	zassert_equal(m.data[6] & 0x40u, 0x40u, "stored");
+}
+
+/* T10: a reply the BLE queue cannot hold whole is answered Procedure Not
+ * Completed with no record sent. */
+ZTEST(strength_cases, test_t10_racp_overflow_sends_nothing)
+{
+	static const uint8_t all[] = { 1, 1, RADIANT_STRENGTH_FILTER_ATTEMPT };
+	static const uint8_t filler[] = { 0xEE, 0xEE, 0xEE };
+	struct radiant_ble_ecomp_msg m;
+	uint32_t fill;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0);
+	for (int i = 0; i < 40; i++) {
+		(void)rig_attempt(&rig, 500, true);
+	}
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	rig_drain(&rig);
+	zassert_equal(rig.st.natt, 40u);
+	/* fill the queue until it has room for 40 of the 41 messages the
+	 * reply needs (40 records and the response) */
+	while (rig.e.q_n < RADIANT_BLE_ECOMP_QUEUE - 40u) {
+		zassert_equal(radiant_ble_ecomp_stored(&rig.e, 0, 3, filler,
+						       sizeof(filler)), 0);
+	}
+	fill = rig.e.q_n;
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, all,
+				sizeof(all)), 0);
+	for (uint32_t i = 0; i < fill; i++) {
+		zassert_true(rig_pop(&rig, &m));
+		zassert_equal(m.data[0], filler[0], "filler %u", i);
+	}
+	zassert_true(rig_pop(&rig, &m));
+	zassert_equal(m.chr, RADIANT_BLE_ECOMP_CHR_RACP,
+		      "nothing before it: chr %u len %u %02x %02x %02x %02x",
+		      m.chr, m.len, m.data[0], m.data[1], m.data[2], m.data[3]);
+	zassert_equal(m.data[3], 8u, "procedure not completed");
+	zassert_false(rig_pop(&rig, &m));
+	/* with one more slot free the same request fits and succeeds */
+	while (rig.e.q_n < RADIANT_BLE_ECOMP_QUEUE - 41u) {
+		zassert_equal(radiant_ble_ecomp_stored(&rig.e, 0, 3, filler,
+						       sizeof(filler)), 0);
+	}
+	fill = rig.e.q_n;
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, all,
+				sizeof(all)), 0);
+	for (uint32_t i = 0; i < fill + 40u; i++) {
+		zassert_true(rig_pop(&rig, &m));
+	}
+	zassert_true(rig_pop(&rig, &m));
+	zassert_equal(m.chr, RADIANT_BLE_ECOMP_CHR_RACP);
+	zassert_equal(m.data[3], RADIANT_ACT_RACP_SUCCESS);
+	zassert_false(rig_pop(&rig, &m));
+}
+
+/* T12: the live encoder reads no further than the samples given. */
+ZTEST(strength_cases, test_t12_live_encode_checks_the_samples)
+{
+	static const int16_t samples[] = { 100, -5, 200 };
+	uint8_t out[32];
+
+	zassert_equal(radiant_act_strength_live_encode(0x03, 9, 7, 42, 100,
+						       samples, 3, 2, out,
+						       sizeof(out)), -1);
+	zassert_equal(radiant_act_strength_live_encode(0x03, 9, 7, 42, 100,
+						       samples, 3, 1, out,
+						       sizeof(out)), 12);
+}
+
+/* T2 (4.6): behind a long history reply, a command result (page 33) goes
+ * within 4 messages and the set pages within 16. */
+ZTEST(strength_cases, test_t2_page33_and_set_pages_before_a_reply)
+{
+	struct radiant_act_pick out;
+	struct radiant_act_queue *q = &rig.core.tagged_q;
+	bool p33 = false, p9 = false, p10 = false, p11 = false;
+	uint32_t n;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	for (int i = 0; i < 20; i++) {
+		struct radiant_act_queued *e =
+			&rig.core.tagged[(q->head + q->n) % RADIANT_ACT_TAGGED_Q];
+
+		memset(e, 0, sizeof(*e));
+		e->page[0] = 2;
+		e->slot = 1;
+		q->n++;
+	}
+	(void)rig_attempt(&rig, 500, true);
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	{
+		struct radiant_act_queued *e =
+			&rig.core.tagged[(q->head + q->n) % RADIANT_ACT_TAGGED_Q];
+
+		memset(e, 0, sizeof(*e));
+		e->page[0] = 33;
+		e->slot = 1;
+		q->n++;
+	}
+	n = rig.st.n;
+	for (int i = 0; i < 16; i++) {
+		zassert_true(radiant_act_strength_ops.pick(&rig.core, ++n, &out));
+		p33 |= i < 4 && out.page[0] == 33u;
+		p9 |= out.page[0] == 9u;
+		p10 |= out.page[0] == 10u;
+		p11 |= out.page[0] == 11u;
+	}
+	zassert_true(p33, "page 33 within 4");
+	zassert_true(p9 && p10 && p11, "set pages within 16");
 }
 
 ZTEST_SUITE(strength_cases, NULL, NULL, NULL, NULL, NULL);

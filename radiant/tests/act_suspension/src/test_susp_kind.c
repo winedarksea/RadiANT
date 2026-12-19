@@ -427,6 +427,7 @@ static void no_open(struct fx *f)
 	f->sc.nsettings = 2;
 	f->sc.settings[0] = (struct radiant_act_susp_setting){ SUPPORT, 0 };
 	f->sc.settings[1] = (struct radiant_act_susp_setting){ FIRM, 1 };
+	f->sc.fallback_setting = SUPPORT;  /* the fallback is one listed */
 }
 
 ZTEST(act_susp_kind, test_toggle_without_firm)
@@ -522,6 +523,23 @@ ZTEST(act_susp_kind, test_lock_mode_battery_guards)
 }
 
 /* ── Automatic mode and the rider override (section 8) ──────────────────── */
+
+/* Phase 4 review S2 (9): a setting change is powered, so the automation
+ * makes none below the battery threshold. */
+ZTEST(act_susp_kind, test_automation_waits_on_low_battery)
+{
+	uint8_t head;
+
+	start(radiant_act_susp_config_fork, NULL);
+	head = pair(RADIANT_ACT_WINDOW_APP, 1);
+	radiant_act_slot_of(&fx.core, head)->role = RADIANT_ACT_ROLE_HEAD_UNIT;
+	expect(set_mode(head, ST(MODE_AUTOMATIC)), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	radiant_act_set_battery(&fx.core, 5);
+	zassert_false(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));
+	radiant_act_set_battery(&fx.core, 90);
+	zassert_true(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));
+}
 
 ZTEST(act_susp_kind, test_automation_and_rider_override)
 {
@@ -841,6 +859,18 @@ ZTEST(act_susp_kind, test_configuration)
 	sc.settings[3].semantic = RADIANT_ACT_SUSP_CUSTOM(1);
 	sc.settings[2].semantic = RADIANT_ACT_SUSP_CUSTOM(1);
 	zassert_ok(radiant_act_susp_init(&s, &sc), "custom ids may repeat");
+	/* 25.1 row 18: ids 4-15 and 32-0xEF are no semantic id (S3) */
+	sc.settings[2].semantic = 4;
+	zassert_equal(radiant_act_susp_init(&s, &sc), -EINVAL, "id 4");
+	sc.settings[2].semantic = 0x20;
+	zassert_equal(radiant_act_susp_init(&s, &sc), -EINVAL, "id 0x20");
+	sc.settings[2].semantic = 0xF0;
+	zassert_ok(radiant_act_susp_init(&s, &sc), "a manufacturer id");
+	/* the fallback is one of the settings, unless it is hold */
+	sc.fallback_setting = 0x1F;
+	zassert_equal(radiant_act_susp_init(&s, &sc), -EINVAL, "fallback unlisted");
+	sc.fallback_hold = true;
+	zassert_ok(radiant_act_susp_init(&s, &sc), "hold needs no setting");
 }
 
 /* ── Input actions (16.3) ───────────────────────────────────────────────── */

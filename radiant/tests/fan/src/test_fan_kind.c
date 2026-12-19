@@ -426,11 +426,13 @@ ZTEST(fan_kind, test_stop_cancel_and_basis)
 	cancel = cmd(slot, (const uint8_t[]){ RADIANT_ACT_OP_CANCEL }, 1);
 	expect(cancel, ST(COMPLETED), ST(BASIS_MEASURED));
 	expect(go, ST(CANCELLED), R(NONE));
-	zassert_equal(fx.fan.requested, 50, "the speed reached: %u",
+	/* the accepted value at or below the speed reached, which is just
+	 * under 50 % after 1.5 s */
+	zassert_equal(fx.fan.requested, 49, "the speed reached: %u",
 		      fx.fan.requested);
 	advance(100, 5);
 	page1(&p, NULL);
-	zassert_equal(p.speed, 50);
+	zassert_equal(p.speed, 49);
 	zassert_equal(p.basis, ST(BASIS_MEASURED));
 	go = set_speed(slot, 70);
 	advance(1000, 5);
@@ -783,6 +785,117 @@ ZTEST(fan_kind, test_data_flags)
 	zassert_ok(radiant_act_fan_data_decode(grown, sizeof(grown), &g));
 	zassert_equal(g.decision_reason, 16);
 	zassert_equal(radiant_act_fan_data_decode(grown, 6, &g), -EINVAL);
+}
+
+/* Review 1 (actuator 9): *at fallback* is a current state; a rider-rank
+ * command clears it and the timer runs again from there. */
+ZTEST(fan_kind, test_stop_after_t_rearms)
+{
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(remote, 100), ST(EXECUTING), R(NONE));
+	advance(31000, 100);
+	zassert_true(fx.core.at_fallback);
+	expect(set_speed(remote, 100), ST(EXECUTING), R(NONE));
+	zassert_false(fx.core.at_fallback);
+	clear_events();
+	advance(31000, 100);
+	zassert_true(fx.core.at_fallback);
+	zassert_true(event_logged(RADIANT_ACT_EV_FALLBACK));
+	zassert_equal(fx.fan.requested, 0);
+}
+
+/* Review 2 (actuator 8): a press the fan refuses starts no override. */
+ZTEST(fan_kind, test_refused_press_starts_no_override)
+{
+	struct radiant_act_fan_page1 p;
+	struct radiant_act_proc *press;
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(slot, 60), ST(EXECUTING), R(NONE));
+	advance(3000, 5);
+	radiant_act_set_battery(&fx.core, 5);
+	press = radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	expect(press, ST(BLOCKED), R(BATTERY));
+	page1(&p, NULL);
+	zassert_false(p.override);
+	zassert_false(event_logged(RADIANT_ACT_EV_OVERRIDE_STARTED));
+}
+
+/* Review 3 (12.3, OWNER-PENDING basis): CANCEL keeps the highest accepted
+ * value at or below the speed reached, completed with the fan's basis. */
+ZTEST(fan_kind, test_cancel_keeps_an_accepted_value)
+{
+	struct radiant_act_proc *cancel;
+	uint8_t slot;
+
+	start(three_speed, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(slot, 100), ST(EXECUTING), R(NONE));
+	advance(1500, 5);
+	zassert_true(fx.fan.speed > 33.0 && fx.fan.speed < 66.0, "speed %d",
+		     (int)fx.fan.speed);
+	cancel = cmd(slot, (const uint8_t[]){ RADIANT_ACT_OP_CANCEL }, 1);
+	zassert_equal(cancel->state, ST(COMPLETED));
+	zassert_equal(fx.fan.requested, 33);
+}
+
+/* Review 13 (12.13): RAM is gone at a power loss and the fan stops. */
+ZTEST(fan_kind, test_power_loss_stops)
+{
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(slot, 80), ST(EXECUTING), R(NONE));
+	advance(5000, 5);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_equal(fx.fan.requested, 0);
+	zassert_equal(fx.fan.speed, 0.0);
+}
+
+/* The common rule (12.12) with the fan's hook: a degrading fault ends an
+ * increase in flight; the speed reached is kept. */
+ZTEST(fan_kind, test_fault_ends_an_increase)
+{
+	struct radiant_act_fault f = { .severity = 2, .part = 1, .failure = 1,
+				       .maker_code = 0xFF };
+	struct radiant_act_proc *go;
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	go = set_speed(slot, 100);
+	advance(300, 5);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	expect(go, ST(FAILED), R(FAULT));
+	zassert_true((double)fx.fan.requested <= fx.fan.speed);
+}
+
+/* The fan's hook: a decrease in flight goes on under a fault (12.6). */
+ZTEST(fan_kind, test_fault_keeps_a_decrease)
+{
+	struct radiant_act_fault f = { .severity = 2, .part = 1, .failure = 1,
+				       .maker_code = 0xFF };
+	struct radiant_act_proc *go;
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(slot, 100), ST(EXECUTING), R(NONE));
+	advance(20000, 5);
+	go = set_speed(slot, 30);
+	expect(go, ST(EXECUTING), R(NONE));
+	advance(100, 5);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	expect(go, ST(EXECUTING), R(NONE));
+	advance(20000, 5);
+	zassert_equal(go->state, ST(COMPLETED));
+	zassert_equal(fx.fan.requested, 30);
 }
 
 ZTEST_SUITE(fan_kind, NULL, NULL, NULL, NULL, NULL);

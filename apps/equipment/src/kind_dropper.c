@@ -56,6 +56,7 @@ static void post_config(struct radiant_act_dropper_config *dc)
 	dc->max_release = CONFIG_EQUIPMENT_DROPPER_MAX_RELEASE;
 	dc->default_release = CONFIG_EQUIPMENT_DROPPER_DEFAULT_RELEASE;
 	dc->rate_pct_ms = (double)CONFIG_EQUIPMENT_DROPPER_RATE / 1000.0;
+	dc->simulated = true; /* a development kit has no post: simulated */
 }
 
 static void configure(struct radiant_act_config *cfg)

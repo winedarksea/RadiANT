@@ -75,6 +75,20 @@ int radiant_act_susp_init(struct radiant_act_susp *s,
 				return -EINVAL;  /* 25.1: ids 0-3 at most once */
 			}
 			seen |= (uint8_t)(1u << sem);
+		} else if (!(sem >= 16u && sem <= 31u) &&
+			   !(sem >= 0xF0u && sem <= 0xFCu)) {
+			return -EINVAL;  /* 25.1 row 18: no semantic id */
+		}
+	}
+	/* declaration 16 byte 5: the fallback is one of the settings */
+	{
+		bool found = false;
+
+		for (uint8_t i = 0; i < sc->nsettings; i++) {
+			found |= sc->settings[i].semantic == sc->fallback_setting;
+		}
+		if (!sc->fallback_hold && !found) {
+			return -EINVAL;
 		}
 	}
 	memset(s, 0, sizeof(*s));
@@ -341,6 +355,17 @@ static void drop_procedures(struct radiant_act_core *c)
 	susp_of(c)->has_target = false;
 }
 
+/* Suspension.motion_survives: the common rule (12.12, 9); the element's
+ * own fallback to its safe setting goes on under a fault or a low
+ * battery. */
+static bool motion_survives(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p, uint8_t reason)
+{
+	(void)c;
+	return p->slot == RADIANT_ACT_COMPONENT &&
+	       (reason == R(FAULT) || reason == R(BATTERY));
+}
+
 /* Suspension.fallback: communication loss with *safe after T* goes to the
  * fallback setting, as the component's own procedure (no report). */
 static void fallback(struct radiant_act_core *c)
@@ -402,9 +427,11 @@ bool radiant_act_susp_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 	/* a change in flight (a command or the fallback) is not overtaken:
 	 * its completion would overwrite the automation's setting with no
 	 * event (ambiguity, the model follows) */
+	/* a setting change is powered: below the threshold it waits (9) */
 	if (c->mode != ST(MODE_AUTOMATIC) || c->locked ||
 	    radiant_act_override_active(c) || semantic == s->setting ||
-	    !radiant_act_susp_has(s, semantic) || s->has_target) {
+	    !radiant_act_susp_has(s, semantic) || s->has_target ||
+	    radiant_act_battery_low(c)) {
 		return false;
 	}
 	ev[0] = reason;
@@ -796,6 +823,7 @@ const struct radiant_act_kind_ops radiant_act_susp_ops = {
 	.action = action,
 	.default_action = default_action,
 	.stop_motion = stop_motion,
+	.motion_survives = motion_survives,
 	.fallback = fallback,
 	.on_drop_procedures = drop_procedures,
 	.tick = tick,

@@ -339,7 +339,7 @@ static void replay(const struct sp_run *run)
 			break;
 		}
 		case S_BEGIN:
-			radiant_act_strength_begin_attempt(&core);
+			radiant_act_strength_begin_attempt(&core, now);
 			break;
 		case S_START_SET:
 			(void)radiant_act_strength_start_set(&core, now, s->a);

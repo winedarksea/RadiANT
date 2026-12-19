@@ -208,7 +208,26 @@ static void stop(struct radiant_act_core *c, struct radiant_act_proc *p)
 			remaining_s(spin_ms(f, 0)));
 }
 
-/* Fan.op_cancel: the speed reached becomes the requested speed. */
+uint8_t radiant_act_fan_accepted_below(const struct radiant_act_fan *f,
+				       double speed)
+{
+	int32_t whole = (int32_t)(speed + 1e-9);
+
+	if (f->cfg.steps != 0u) {
+		for (int32_t s = f->cfg.steps; s > 0; s--) {
+			if (s * 100 / f->cfg.steps <= whole) {
+				return (uint8_t)(s * 100 / f->cfg.steps);
+			}
+		}
+		return 0;
+	}
+	return whole >= f->cfg.lowest ? (uint8_t)whole : 0u;
+}
+
+/* Fan.op_cancel: the speed reached becomes the requested speed, the
+ * accepted value at or below it, completed with the fan's own basis.
+ * OWNER-PENDING: CANCEL basis and step (the fan CANCEL item; the
+ * coordinator's recommendation, 2026-12-19). */
 static void cancel(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_fan *f = fan_of(c);
@@ -217,8 +236,40 @@ static void cancel(struct radiant_act_core *c, struct radiant_act_proc *p)
 	if (m != NULL && !radiant_act_proc_terminal(m)) {
 		radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
 	}
-	f->requested = round_speed(f->speed);
-	radiant_act_done(c, p, ST(BASIS_MEASURED));
+	f->requested = radiant_act_fan_accepted_below(f, f->speed);
+	radiant_act_done(c, p, completion_basis(f));
+}
+
+/* Fan.stop_motion: the common rule ended the motion (lock, fault, battery):
+ * the speed reached becomes the requested speed, as CANCEL. */
+static void stop_motion(struct radiant_act_core *c)
+{
+	struct radiant_act_fan *f = fan_of(c);
+
+	f->requested = radiant_act_fan_accepted_below(f, f->speed);
+}
+
+/* Fan.motion_survives: a fault or a low battery refuses increases only
+ * (12.6); a decrease goes on. */
+static bool motion_survives(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p, uint8_t reason)
+{
+	const struct radiant_act_fan *f = fan_of(c);
+
+	(void)p;
+	return (reason == R(FAULT) || reason == R(BATTERY)) &&
+	       (double)f->requested <= f->speed;
+}
+
+/* Fan._on_power_loss: RAM is gone and an unpowered fan stops (12.13). */
+static void on_power_loss(struct radiant_act_core *c)
+{
+	struct radiant_act_fan *f = fan_of(c);
+
+	f->speed = 0.0;
+	f->requested = 0;
+	f->oscillating = false;
+	f->last_on = 50;
 }
 
 /* Fan.do_step: no wrap; up from 0 to the lowest running speed, down from
@@ -429,20 +480,25 @@ static void tick(struct radiant_act_core *c)
 		f->speed = (double)f->requested;
 		radiant_act_state_page_changed(c);
 		if (m != NULL && !radiant_act_proc_terminal(m)) {
-			if (m->slot == RADIANT_ACT_COMPONENT ||
-			    m->slot == RADIANT_ACT_LOCAL) {
-				/* the fan's own: no report (the model) */
-				m->state = ST(COMPLETED);
-				c->motion = RADIANT_ACT_NO_PROC;
-			} else {
-				radiant_act_set(c, m, ST(COMPLETED),
-						completion_basis(f), -1, -1);
-			}
+			/* the fan's own (its controls, automation, fallback)
+			 * are reported too */
+			radiant_act_set(c, m, ST(COMPLETED), completion_basis(f),
+					-1, -1);
 		}
-	} else if ((double)f->requested > f->speed) {
-		f->speed += stepv;
 	} else {
-		f->speed -= stepv;
+		uint8_t shown = round_speed(f->speed);
+		bool changing = fabs_(f->speed - (double)f->requested) >= 0.5;
+
+		if ((double)f->requested > f->speed) {
+			f->speed += stepv;
+		} else {
+			f->speed -= stepv;
+		}
+		/* 12.5: page 1's speed or changing bit is a new snapshot */
+		if (round_speed(f->speed) != shown ||
+		    (fabs_(f->speed - (double)f->requested) >= 0.5) != changing) {
+			radiant_act_state_page_changed(c);
+		}
 	}
 }
 
@@ -460,7 +516,10 @@ struct radiant_act_proc *radiant_act_fan_local_speed(struct radiant_act_core *c,
 	p->f.p[0] = target;
 	p->f.present = 1u;
 	go(c, p, radiant_act_fan_accepted(fan_of(c), target));
-	radiant_act_override_note(c, p);
+	/* as the common pipeline: a refused press starts no override */
+	if (!radiant_act_proc_terminal(p) || p->state == ST(COMPLETED)) {
+		radiant_act_override_note(c, p);
+	}
 	return p;
 }
 
@@ -508,6 +567,7 @@ bool radiant_act_fan_automatic(struct radiant_act_core *c, radiant_act_ms_t now,
 	ev[1] = before;
 	ev[2] = f->requested;
 	(void)radiant_act_log_event(c, RADIANT_ACT_EV_AUTOMATIC_CHANGE, ev, 3);
+	radiant_act_state_page_changed(c); /* page 1's requested speed (12.5) */
 	return true;
 }
 
@@ -791,6 +851,9 @@ const struct radiant_act_kind_ops radiant_act_fan_ops = {
 	.action = action,
 	.default_action = default_action,
 	.fallback = fallback,
+	.stop_motion = stop_motion,
+	.motion_survives = motion_survives,
+	.on_power_loss = on_power_loss,
 	.tick = tick,
 	.page1 = page1,
 	.declaration = declaration,

@@ -253,6 +253,13 @@ struct radiant_act_brake {
 	 * connection). NULL without BLE. Called with the core's lock held. */
 	void (*notify)(void *user, const uint8_t *v, size_t len);
 	void *notify_user;
+	/* Calibrate (3.12): runs routine 1 (effort zero) or 2 (effort full
+	 * scale) on the device's effort sensor and stores the result, 0 on
+	 * success. NULL: the device cannot, and Calibrate is *rejected: not
+	 * supported* (never a measured success for a routine not run). Called
+	 * with the core's lock held. */
+	int (*calibrate)(void *user, uint8_t routine);
+	void *calibrate_user;
 };
 
 /* The kind's ops: kind_state is a struct radiant_act_brake. */
@@ -291,6 +298,10 @@ void radiant_act_brake_abs_cycle(struct radiant_act_core *c,
 				 radiant_act_ms_t now);
 void radiant_act_brake_abs_end(struct radiant_act_core *c, radiant_act_ms_t now);
 void radiant_act_brake_wheel_lift(struct radiant_act_core *c);
+/* Page 1 byte 6 bit 4: the effort sensor needs calibration (cleared by a
+ * successful Calibrate). */
+void radiant_act_brake_calibration_needed(struct radiant_act_core *c,
+					  bool needed);
 
 /* 0 released, 1 applied, -1 neither demand nor engagement available. */
 int radiant_act_brake_application_signal(const struct radiant_act_brake *b);

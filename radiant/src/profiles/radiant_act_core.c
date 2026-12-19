@@ -668,6 +668,9 @@ void radiant_act_raise_fault(struct radiant_act_core *c,
 	if (c->kind != NULL && c->kind->on_fault != NULL) {
 		c->kind->on_fault(c, f);
 	}
+	if (f->severity != 0u && degraded) {
+		radiant_act_end_motion_for(c, R(FAULT));
+	}
 }
 
 void radiant_act_clear_faults(struct radiant_act_core *c)
@@ -765,8 +768,11 @@ void radiant_act_set_battery(struct radiant_act_core *c, uint8_t percent)
 {
 	c->has_battery = true;
 	c->battery = percent;
-	if (radiant_act_battery_low(c) && c->kind != NULL &&
-	    c->kind->on_low_battery != NULL) {
+	if (!radiant_act_battery_low(c)) {
+		return;
+	}
+	radiant_act_end_motion_for(c, R(BATTERY));
+	if (c->kind != NULL && c->kind->on_low_battery != NULL) {
 		c->kind->on_low_battery(c);
 	}
 }
@@ -1714,6 +1720,7 @@ void radiant_act_lock_now(struct radiant_act_core *c, uint8_t slot)
 	radiant_act_status_record(c, RADIANT_ACT_ST_MODE);
 	radiant_act_state_page_changed(c);
 	nvm(c, RADIANT_ACT_NVM_LOCK, 0);
+	radiant_act_end_motion_for(c, R(LOCKED));
 }
 
 static void op_set_mode(struct radiant_act_core *c, struct radiant_act_proc *p)
@@ -1924,6 +1931,12 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 		s->last_used = c->now;
 		if (p->rank == RADIANT_ACT_RANK_RIDER) {
 			c->last_rider_heard = c->now;
+			/* 9: *at fallback* is a current state, and the timer
+			 * that set it runs again from here */
+			if (c->at_fallback) {
+				c->at_fallback = false;
+				radiant_act_state_page_changed(c);
+			}
 		}
 	}
 	keep_awake(c);
@@ -2065,6 +2078,31 @@ bool radiant_act_motion_gate(struct radiant_act_core *c,
 	}
 	set_rs(c, p, ST(BLOCKED), reason);
 	return true;
+}
+
+/* Component._end_motion_for: the lock, a fault that degrades the component
+ * and a low battery end the motion in flight (12.12, 9), *failed* with the
+ * gate's reason, unless the kind lets it go on (the motion to the lock
+ * position, a move to the safe state). A command checked the gate when it
+ * started; this is the same gate for the one already running. */
+void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
+{
+	struct radiant_act_proc *m = radiant_act_motion(c);
+
+	if (!c->cfg.moving || m == NULL || radiant_act_proc_terminal(m)) {
+		return;
+	}
+	if (c->kind != NULL && c->kind->motion_survives != NULL &&
+	    c->kind->motion_survives(c, m, reason)) {
+		return;
+	}
+	if (c->kind != NULL && c->kind->stop_motion != NULL) {
+		c->kind->stop_motion(c);
+	}
+	m = radiant_act_motion(c);
+	if (m != NULL && !radiant_act_proc_terminal(m)) {
+		set_rs(c, m, ST(FAILED), reason);
+	}
 }
 
 /* _Moving.op_stop: always obeyed after authentication and role. */
@@ -3949,10 +3987,12 @@ static void tick(struct radiant_act_core *c)
 	tick_gestures(c);
 	tick_comm_loss(c);
 	s28_tick(c);
+	/* 14.1: a command past its maximum age expires before the kind's tick
+	 * could start it */
+	expire_waiting(c);
 	if (c->kind != NULL && c->kind->tick != NULL) {
 		c->kind->tick(c);
 	}
-	expire_waiting(c);
 }
 
 void radiant_act_advance(struct radiant_act_core *c, radiant_act_ms_t now)

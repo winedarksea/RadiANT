@@ -927,7 +927,7 @@ class SuspensionTests(unittest.TestCase):
 
     def test_toggle_without_open_is_not_supported(self):
         """An element without *open* has nothing to toggle (as the C)."""
-        c = make("suspension", settings=((1, 0), (2, 1)))
+        c = make("suspension", settings=((1, 0), (2, 1)), fallback_setting=1)
         st = run(c, radiant(c), {"opcode": A.OP_TOGGLE})
         self.assertEqual(st, (A.REJECTED, A.R_NOT_SUPPORTED))
 
@@ -2742,6 +2742,427 @@ def _page48(c):
         if tx.page == A.PAGE_DISCOVERY:
             return tx
     raise AssertionError("no page 48")
+
+
+class Phase4ReviewTests(unittest.TestCase):
+    """Regressions for the Phase 4 kind review (fan, brake, tire, dropper,
+    suspension, strength and the common rule), by finding ID."""
+
+    # --- the common rule: lock, a degrading fault, a low battery (M1/S1) --
+
+    def _susp_moving(self, **kw):
+        c = make("suspension", change_ms=1000.0, **kw)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_SET_POSITION, "semantic": 2})
+        m = c.motion
+        self.assertEqual(m.state, A.EXECUTING)
+        return c, m
+
+    def test_m1_lock_ends_the_motion_in_flight(self):
+        c, m = self._susp_moving()
+        c.lock_now()
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_LOCKED))
+
+    def test_m1_degrading_fault_ends_the_motion_a_notice_does_not(self):
+        c, m = self._susp_moving()
+        c.raise_fault(severity=0, part=1, failure=1)
+        self.assertEqual(m.state, A.EXECUTING)
+        c.raise_fault(severity=2, part=1, failure=2)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_FAULT))
+
+    def test_s1_low_battery_ends_the_motion(self):
+        c, m = self._susp_moving(battery=90, low_battery=20)
+        c.set_battery(10)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_BATTERY))
+
+    def test_fan1_at_fallback_rearms_when_the_rider_is_heard(self):
+        c = make("fan", steps=3)
+        ctl = radiant(c)
+        c.params[A.P_COMM_LOSS_BEHAVIOUR] = A.COMM_SAFE_AFTER_T
+        c.params[A.P_COMM_LOSS_T] = 2
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(3000)
+        self.assertTrue(c.at_fallback)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        self.assertFalse(c.at_fallback)
+        c.advance(3000)
+        self.assertTrue(c.at_fallback)
+        self.assertEqual(len(events(c, A.EV_FALLBACK)), 2)
+
+    # --- fan ---
+
+    def test_fan2_a_refused_press_starts_no_override(self):
+        c = make("fan", steps=3, battery=90, low_battery=60)
+        app = ble(c)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": 0, "role": A.ROLE_HEAD_UNIT})
+        app.send({"opcode": A.OP_MOVE_TO, "target": 60})
+        c.advance(10000)
+        c.set_battery(50)
+        p = c.local_speed(100)
+        self.assertEqual((p.state, p.reason), (A.BLOCKED, A.R_BATTERY))
+        self.assertEqual(events(c, A.EV_OVERRIDE_STARTED), [])
+        app.send({"opcode": A.OP_MOVE_TO, "target": 10})
+        self.assertEqual(app.result(A.OP_MOVE_TO)[0], A.EXECUTING)
+
+    def test_fan3_cancel_keeps_an_accepted_value_with_the_fans_basis(self):
+        c = make("fan", steps=3, feedback=0)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(1500)
+        self.assertTrue(33 < c.speed < 66, c.speed)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_CANCEL}),
+                         (A.COMPLETED, A.BASIS_ASSUMED))
+        self.assertEqual(c.requested, 33)
+        c2 = make("fan", steps=0, lowest=20)
+        ctl2 = radiant(c2)
+        run(c2, ctl2, {"opcode": A.OP_MOVE_TO, "target": 100})
+        c2.advance(100)
+        self.assertLess(c2.speed, 20)
+        run(c2, ctl2, {"opcode": A.OP_CANCEL})
+        self.assertEqual(c2.requested, 0)       # below the lowest: off
+
+    def test_fan7_spin_and_automatic_changes_advance_seq(self):
+        c = make("fan", steps=0)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        seq = c.seq
+        c.advance(200)
+        self.assertNotEqual(c.seq, seq)
+        c.advance(20000)
+        c.mode = A.MODE_AUTOMATIC
+        seq = c.seq
+        self.assertTrue(c.automatic_change(50, 0))
+        self.assertNotEqual(c.seq, seq)
+
+    def test_fan8_own_completions_are_reported(self):
+        c = make("fan", steps=3)
+        p = c.local_speed(100)
+        c.advance(10000)
+        self.assertEqual(p.state, A.COMPLETED)
+        ended = [e for e in events(c, A.EV_PROCEDURE_ENDED)]
+        self.assertTrue(ended)
+
+    def test_fan13_power_loss_stops_the_fan(self):
+        c = make("fan", steps=3)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(10000)
+        c.power_loss()
+        self.assertEqual((c.speed, c.requested), (0.0, 0))
+
+    def test_fan_fault_ends_an_increase_keeps_a_decrease(self):
+        c = make("fan", steps=0)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        m = c.motion
+        c.advance(300)
+        c.raise_fault(severity=2, part=1, failure=1)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_FAULT))
+        self.assertLessEqual(c.requested, c.speed)
+        # a decrease goes on under the fault (12.6)
+        c = make("fan", steps=0)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(20000)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 30})
+        m = c.motion
+        c.advance(100)
+        c.raise_fault(severity=2, part=1, failure=1)
+        self.assertEqual(m.state, A.EXECUTING)
+        c.advance(20000)
+        self.assertEqual((m.state, c.speed), (A.COMPLETED, 30.0))
+
+    # --- brake ---
+
+    def _brake_service(self, **kw):
+        c = make("brake", **kw)
+        app = ble(c)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": 0, "role": A.ROLE_SERVICE})
+        return c, app
+
+    def test_brake4_calibrate_runs_the_device_hook(self):
+        c, app = self._brake_service()
+        self.assertEqual(run(c, app, {"opcode": A.OP_CALIBRATE, "routine": 1}),
+                         (A.REJECTED, A.R_NOT_SUPPORTED))
+        ran = []
+        c.calibrator = lambda routine: ran.append(routine) or True
+        c.set_calibration_needed(True)
+        rev = c.config_rev
+        self.assertEqual(run(c, app, {"opcode": A.OP_CALIBRATE, "routine": 2})[0],
+                         A.COMPLETED)
+        self.assertEqual((ran, c.config_rev, c.calibration_needed),
+                         ([2], (rev + 1) & 0xFF, False))
+        self.assertEqual(len(events(c, A.EV_CALIBRATION)), 1)
+        self.assertEqual(run(c, app, {"opcode": A.OP_CALIBRATE, "routine": 3})[0],
+                         A.REJECTED)
+        c.calibrator = lambda routine: False
+        self.assertEqual(run(c, app, {"opcode": A.OP_CALIBRATE, "routine": 1}),
+                         (A.FAILED, A.R_SENSOR))
+
+    def test_brake9_page2_counts_advance_seq(self):
+        c = make("brake")
+        for change in (c.abs_cycle, c.abs_cycle, c.wheel_lift_seen):
+            seq = c.seq
+            change()
+            self.assertNotEqual(c.seq, seq, change.__name__)
+
+    def test_brake10_effort_starts_unknown(self):
+        c = make("brake")
+        self.assertEqual(c.effort, 0xFF)
+
+    # --- tire ---
+
+    def _tire(self, **kw):
+        c = make("tire", **kw)
+        c.params.update({16: 1500, 17: 5000})
+        ctl = radiant(c)
+        c.confirm_stationary()
+        return c, ctl
+
+    def test_h1_limits_lowered_mid_change_fail_it(self):
+        c, ctl = self._tire()
+        run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4500})
+        m = c.motion
+        c.advance(500)
+        self.assertEqual(m.state, A.EXECUTING)
+        c.params[17] = 3500
+        c.advance(100)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_OUT_OF_RANGE))
+
+    def test_h1_maintain_makes_no_top_up_outside_the_limits(self):
+        c, ctl = self._tire()
+        app = ble(c)
+        run(c, app, {"opcode": A.OP_SET_MODE, "mode": A.TIRE_MAINTAIN})
+        run(c, app, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(60000, step=50)
+        self.assertAlmostEqual(c.pressure, 4000, delta=30)
+        c.params[17] = 3500
+        c.measure(3000)
+        c.advance(5000, step=50)
+        self.assertAlmostEqual(c.pressure, 3000, delta=1)
+
+    def test_h2_h4_real_sensor(self):
+        c, ctl = self._tire(simulated_sensor=False)
+        self.assertEqual((c.valid, c.pressure), (False, 0.0))
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE,
+                                      "target": 3500}),
+                         (A.BLOCKED, A.R_MEASUREMENT_STALE))
+        c.measure(3000)
+        run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        m = c.motion
+        c.advance(2000)
+        self.assertEqual(c.pressure, 3000)          # nothing dead-reckoned
+        c.measure(3500)
+        c.advance(50)
+        self.assertEqual(m.state, A.COMPLETED)
+        run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        m = c.motion
+        c.advance(11000, step=50)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_SENSOR))
+        self.assertIn(A.TIRE_FAULT_SENSOR, [f[:3] for f in c.faults])
+
+    def test_m4_tolerance_below_the_minimum_refused(self):
+        c, _ctl = self._tire()
+        self.assertEqual(c.validate_parameter(22, c.quality[3] - 1),
+                         (A.REJECTED, A.R_OUT_OF_RANGE))
+        self.assertIsNone(c.validate_parameter(22, c.quality[3]))
+
+    def test_l2_step_is_one_up_or_down(self):
+        c, ctl = self._tire()
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_STEP,
+                                      "request_sequence": 1, "steps": 2}),
+                         (A.REJECTED, A.R_OUT_OF_RANGE))
+
+    def test_l4_hold_uses_the_last_valid_pressure(self):
+        c, ctl = self._tire()
+        c.measure(3200)
+        c.measure(valid=False)
+        run(c, ctl, {"opcode": A.OP_HOLD})
+        self.assertEqual(c.target, 3200)
+
+    def test_l5_comm_loss_behaviour_is_hold_only(self):
+        c, _ctl = self._tire()
+        self.assertEqual(c.validate_parameter(A.P_COMM_LOSS_BEHAVIOUR,
+                                              A.COMM_SAFE_AFTER_T),
+                         (A.REJECTED, A.R_NOT_SUPPORTED))
+
+    def test_l12_quality_resolution_is_the_resolution(self):
+        c = make("tire", resolution=50, quality=(20, 0xFD, 10, 20))
+        self.assertEqual(c.quality[2], 50)
+
+    # --- dropper ---
+
+    def _dropper(self, **kw):
+        c = make("dropper", **kw)
+        return c, radiant(c)
+
+    def rel(self, c, ctl, kind, arg=0xFFFF):
+        return run(c, ctl, {"opcode": A.OP_DROPPER_RELEASE,
+                            "release_kind": kind, "argument": arg})
+
+    def test_h3_a_release_clears_the_powered_target(self):
+        c, ctl = self._dropper(post_type=3)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 40})
+        self.assertIsNotNone(c.target)
+        self.rel(c, ctl, A.REL_LATCHED)
+        self.assertIsNone(c.target)
+
+    def test_h3_m6_unknown_position_blocks_and_reads_unknown(self):
+        c, ctl = self._dropper(simulated=False)
+        self.assertEqual(self.rel(c, ctl, A.REL_TARGETED, 0xFF00 | 50),
+                         (A.BLOCKED, A.R_MEASUREMENT_STALE))
+        page = A.decode_page(c.kind, c.page1())
+        self.assertEqual(page["position"], 0xFF)
+        self.assertEqual(self.rel(c, ctl, A.REL_LATCHED)[0], A.EXECUTING)
+        c.measure(70)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["position"], 70)
+
+    def test_m2_low_battery_ends_a_powered_lowering(self):
+        c, ctl = self._dropper(post_type=3, battery=90, low_battery=20)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 20})
+        m = c.motion
+        c.advance(50)
+        c.set_battery(10)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_BATTERY))
+
+    def test_l1_a_move_to_extended_passes_a_fault(self):
+        c, ctl = self._dropper(post_type=3)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 30})
+        c.advance(2000)
+        c.raise_fault(severity=2, part=1, failure=1)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})[0],
+                         A.EXECUTING)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 50}),
+                         (A.BLOCKED, A.R_FAULT))
+
+    def test_l8_targeted_release_held_at_the_end_ends(self):
+        c, ctl = self._dropper()
+        c.set_force(1)                       # the spring: up
+        self.rel(c, ctl, A.REL_TARGETED, 0xFF00 | 50)   # 50 % is below
+        c.advance(3000)
+        self.assertIsNone(c.release_proc)
+        self.assertEqual(release_cause(c), A.END_CONDITION)
+
+    def test_l9_targeted_argument_byte_2_is_0xff(self):
+        c, ctl = self._dropper()
+        self.assertEqual(self.rel(c, ctl, A.REL_TARGETED, 50),
+                         (A.REJECTED, A.R_INVALID_PARAMETER))
+
+    # --- suspension ---
+
+    def test_s2_automatic_change_waits_on_low_battery(self):
+        c = make("suspension", battery=10, low_battery=20)
+        c.mode = A.MODE_AUTOMATIC
+        self.assertFalse(c.automatic_change(2, 0))
+
+    def test_s3_settings_and_fallback_checked(self):
+        with self.assertRaises(ValueError):
+            make("suspension", settings=((0, 0), (4, 1)))
+        with self.assertRaises(ValueError):
+            make("suspension", settings=((1, 0), (2, 1)))   # fallback 0
+        make("suspension", settings=((1, 0), (0xF0, 1)), fallback_setting=1)
+
+    # --- strength ---
+
+    def _strength(self, *bits):
+        out = A.FB_PARAMETERS | A.FB_HISTORY | (1 << 23) | (1 << 28)
+        for b in bits:
+            out |= 1 << b
+        return make("strength", features=out)
+
+    def test_t1_set_start_is_the_first_movement(self):
+        c = self._strength()
+        c.attempt()
+        c.end_set(A.SET_END_COMMAND)
+        end = c.now
+        c.advance(5000)
+        c.start_set()                        # a controller's Start Set
+        c.advance(3000)
+        c.begin_attempt()
+        t0 = c.now
+        c.advance(2000)
+        c.attempt()
+        cur = c.current
+        self.assertEqual(cur["start"], t0)
+        self.assertEqual(cur["rest_s"], int(t0 - end) // 1000)
+        c.end_set(A.SET_END_COMMAND)
+        self.assertEqual(cur["duration"], 2000)
+
+    def test_t2_page33_and_set_pages_go_before_a_long_history_reply(self):
+        c = self._strength()
+        for _ in range(3):
+            for _ in range(3):
+                c.attempt()
+            c.end_set(A.SET_END_COMMAND)
+        for _ in range(40):
+            c.radiant_message()
+        reply = [(1, 1, bytes([2] + [0] * 7)) for _ in range(30)]
+        c.tagged_q.extend(reply)
+        c.attempt()
+        c.end_set(A.SET_END_COMMAND)
+        c.tagged_q.append((1, 2, bytes([A.PAGE_STATUS] + [0] * 7)))
+        seen = [c._pick(c.n + 1)[0][0] for _ in range(20)]
+        self.assertIn(A.PAGE_STATUS, seen[:4])
+        for p in (9, 10, 11):
+            self.assertIn(p, seen[:16])
+
+    def test_t3_t4_t5_ids_and_stale_attempts(self):
+        c = self._strength()
+        c.attempt()
+        c.begin_attempt()
+        c.advance(31000, step=500)           # the rest timeout closes it
+        self.assertIsNone(c.current)
+        self.assertFalse(c.in_attempt)       # T4
+        c.next_attempt = 0x10000
+        sets = len(c.sets)
+        c.attempt()                          # T5: the roll first
+        self.assertEqual(len(c.sets), sets)
+        self.assertEqual(c.attempts[-1]["attempt_id"], 0)
+        c.next_attempt = 0x10000
+        c.begin_attempt()
+        sid = c.session_id
+        n = len(c.attempts)
+        c.end_set(A.SET_END_COMMAND)         # T3: no ID left for the partial
+        self.assertEqual(c.sets[-1]["end_reason"], A.SET_END_SESSION)
+        self.assertNotEqual(c.session_id, sid)
+        self.assertEqual(len(c.attempts), n)
+
+    def test_t6_a_holds_rom_is_0(self):
+        c = self._strength(16, 17)
+        c.attempt(hold=True, rom=400)
+        self.assertEqual(c._detail_fields(c.attempts[-1], 3)["rom"], 0)
+
+    def test_t7_eccentric_load_not_known_is_unknown(self):
+        c = self._strength(24)
+        c.attempt(load_concentric=1600)
+        self.assertEqual(c._detail_fields(c.attempts[-1], 6)["load_eccentric"],
+                         0xFFFF)
+
+    def test_aero_fault_ends_a_move_the_lock_motion_goes_on(self):
+        """The common rule on aero: a controller's move ends on a degrading
+        fault; the motion to the lock position is spared (12.12)."""
+        c = make("aero", lock_position=100)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 50})
+        m = c.motion
+        c.advance(50)
+        c.raise_fault(severity=2, part=1, failure=1)
+        self.assertEqual((m.state, m.reason), (A.FAILED, A.R_FAULT))
+        c = make("aero", lock_position=100)
+        c.lock_now()
+        lock = c.motion
+        c.raise_fault(severity=2, part=1, failure=1)
+        self.assertFalse(lock.terminal)
+        c.advance(2000)
+        self.assertEqual(c.lock_state(), A.LOCK_VERIFIED)
+
+    def test_t8_stored_attempt_head_keeps_the_stored_bit(self):
+        c = self._strength()
+        c.attempt()
+        self.assertEqual(c._attempt_fields(c.attempts[-1], True)["head.flags"]
+                         & 0x40, 0x40)
+        self.assertEqual(c._attempt_fields(c.attempts[-1])["head.flags"]
+                         & 0x40, 0)
 
 
 if __name__ == "__main__":

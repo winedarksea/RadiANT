@@ -567,7 +567,8 @@ int radiant_act_strength_attempt_record(const struct radiant_act_core *c,
 
 	memset(g, 0, sizeof(g));
 	g[ng].bit = 6;
-	g[ng].v[0] = a->flags;
+	/* 6.2: the head group is page 2 byte 5, the stored bit with it */
+	g[ng].v[0] = (uint8_t)(a->flags | (stored ? RADIANT_STRENGTH_AF_STORED : 0u));
 	g[ng].v[1] = a->mcv;
 	ng++;
 	/* the detail groups the feature bits allow, in flag-bit order */
@@ -674,15 +675,15 @@ static void notify_set(struct radiant_act_core *c, const struct radiant_strength
 int radiant_act_strength_live_encode(uint8_t flags, uint16_t sequence,
 				     uint8_t set_lo, uint8_t attempt_lo,
 				     uint16_t interval_01ms,
-				     const int16_t *samples, uint8_t n,
-				     uint8_t *out, size_t cap)
+				     const int16_t *samples, size_t nsamples,
+				     uint8_t n, uint8_t *out, size_t cap)
 {
 	uint8_t sides = (flags & 1u) != 0u ? 2u : 1u;
 	uint8_t per = (uint8_t)(((flags >> 1) & 1u) + ((flags >> 2) & 1u) +
 				((flags >> 3) & 1u));
 	size_t len = 8u + (size_t)n * sides * per * 2u;
 
-	if (n == 0u || len > cap) {
+	if (n == 0u || len > cap || nsamples < (size_t)n * sides * per) {
 		return -1;
 	}
 	out[0] = flags;
@@ -896,6 +897,20 @@ static uint16_t start_set(struct radiant_act_core *c, uint8_t target)
 	return id;
 }
 
+/* 3.8: a set's recorded start is the first movement of its first attempt,
+ * whoever opened it, and its rest (page 11) runs up to that movement. */
+static void first_movement(struct radiant_act_core *c, radiant_act_ms_t t)
+{
+	struct radiant_strength *s = ST(c);
+	struct radiant_strength_set *cur = &s->current;
+
+	if (!s->has_current || cur->attempts != 0u) {
+		return;
+	}
+	cur->start = t;
+	cur->rest_s = s->has_last_end ? sat16((t - s->last_end) / 1000, 0xFFFC) : UNK16;
+}
+
 /* The attempt's wire form from what the hardware measured. */
 static void build_attempt(struct radiant_act_core *c,
 			  const struct radiant_strength_attempt_in *in,
@@ -939,6 +954,10 @@ static void build_attempt(struct radiant_act_core *c,
 			}
 		}
 	}
+	/* 4.2: a hold's ROM is 0 */
+	if (in->hold && fb(c, 17)) {
+		a->d[RADIANT_STRENGTH_D_MOTION][1] = 0;
+	}
 	/* 3.7: the total always; the left side's on a two-sided device */
 	if (told) {
 		a->d[RADIANT_STRENGTH_D_LOAD][0] = s->told_total;
@@ -951,7 +970,8 @@ static void build_attempt(struct radiant_act_core *c,
 		a->d[RADIANT_STRENGTH_D_LOAD][0] = total;
 		a->d[RADIANT_STRENGTH_D_LOAD][1] =
 			s->cfg.two_sided ? in->d[RADIANT_STRENGTH_D_LOAD][1] : NS16;
-		a->d[RADIANT_STRENGTH_D_LOAD][2] = ecc == UNK16 ? total : ecc;
+		/* 3.7: an eccentric load not known is unknown, never inferred */
+		a->d[RADIANT_STRENGTH_D_LOAD][2] = ecc;
 	}
 }
 
@@ -1032,6 +1052,8 @@ static int32_t end_set(struct radiant_act_core *c, uint8_t reason)
 	struct radiant_strength *s = ST(c);
 	struct radiant_strength_set *cur = &s->current;
 	uint8_t ev[4];
+	bool roll = false;
+	uint16_t id;
 
 	if (!s->has_current) {
 		return -1;
@@ -1039,9 +1061,19 @@ static int32_t end_set(struct radiant_act_core *c, uint8_t reason)
 	if (s->in_attempt && (reason == RADIANT_STRENGTH_END_COMMAND ||
 			      reason == RADIANT_STRENGTH_END_LOCAL)) {
 		/* 3.8: finalized partial, not counted, in the set being closed */
-		s->in_attempt = false;
-		finalize_partial(c);
+		if (s->next_attempt > 0xFFFFu) {
+			/* OWNER-PENDING ID exhaustion at End Set: no attempt ID
+			 * is left for the partial, so it is dropped, the set
+			 * closes for a new session and the session rolls */
+			reason = RADIANT_STRENGTH_END_SESSION;
+			roll = true;
+		} else {
+			first_movement(c, s->attempt_start);
+			finalize_partial(c);
+		}
 	}
+	/* an attempt begun and never ended belongs to no later set */
+	s->in_attempt = false;
 	cur->end_reason = reason;
 	/* 3.8: the set ends when its last attempt ends (an empty set at its
 	 * start): the rest timeout only confirms it, the wait is rest */
@@ -1064,7 +1096,11 @@ static int32_t end_set(struct radiant_act_core *c, uint8_t reason)
 	radiant_act_state_page_changed(c);
 	notify_data(c);
 	notify_set(c, &s->last_set);
-	return s->last_set.id;
+	id = s->last_set.id;
+	if (roll) {
+		radiant_act_new_session(c, 2);
+	}
+	return id;
 }
 
 void radiant_act_strength_attempt_init(struct radiant_strength_attempt_in *in)
@@ -1094,17 +1130,19 @@ int32_t radiant_act_strength_attempt(struct radiant_act_core *c,
 	uint16_t id;
 	int64_t stop = 0;
 	uint8_t vl;
+	radiant_act_ms_t first = s->in_attempt ? s->attempt_start : now;
 
 	c->now = now;
-	if (!s->has_current) {
-		(void)start_set(c, 0);
-	}
+	/* the roll first, so no empty set is opened only to be closed */
 	if (s->next_attempt > 0xFFFFu) {
 		(void)end_set(c, RADIANT_STRENGTH_END_SESSION);
 		radiant_act_new_session(c, 2);
+	}
+	if (!s->has_current) {
 		(void)start_set(c, 0);
 	}
 	s->in_attempt = false;
+	first_movement(c, first);
 	id = (uint16_t)s->next_attempt++;
 	build_attempt(c, in, id, &a);
 	finalize(c, &a);
@@ -1123,9 +1161,12 @@ int32_t radiant_act_strength_attempt(struct radiant_act_core *c,
 	return id;
 }
 
-void radiant_act_strength_begin_attempt(struct radiant_act_core *c)
+void radiant_act_strength_begin_attempt(struct radiant_act_core *c,
+					radiant_act_ms_t now)
 {
+	c->now = now;
 	ST(c)->in_attempt = true;
+	ST(c)->attempt_start = now;
 }
 
 uint16_t radiant_act_strength_start_set(struct radiant_act_core *c,
@@ -1698,6 +1739,34 @@ static bool head_waiting(const struct radiant_strength *s, uint16_t id)
 	return false;
 }
 
+/* The first page 33 in the tagged queue moves to its front, the pages
+ * before it one place back: true when there is one. */
+static bool tagged_33_first(struct radiant_act_core *c)
+{
+	struct radiant_act_queue *q = &c->tagged_q;
+	uint16_t k;
+
+	for (k = 0; k < q->n; k++) {
+		if (c->tagged[(q->head + k) % RADIANT_ACT_TAGGED_Q].page[0] == 33u) {
+			break;
+		}
+	}
+	if (k == q->n) {
+		return false;
+	}
+	{
+		struct radiant_act_queued item =
+			c->tagged[(q->head + k) % RADIANT_ACT_TAGGED_Q];
+
+		for (; k > 0u; k--) {
+			c->tagged[(q->head + k) % RADIANT_ACT_TAGGED_Q] =
+				c->tagged[(q->head + k - 1u) % RADIANT_ACT_TAGGED_Q];
+		}
+		c->tagged[q->head % RADIANT_ACT_TAGGED_Q] = item;
+	}
+	return true;
+}
+
 static bool hook_pick(struct radiant_act_core *c, uint32_t n, struct radiant_act_pick *out)
 {
 	struct radiant_strength *s = ST(c);
@@ -1727,6 +1796,14 @@ static bool hook_pick(struct radiant_act_core *c, uint32_t n, struct radiant_act
 		c->wake48 = false;
 		radiant_act_page48(c, out->page);
 		return other(s);
+	}
+	/* 4.6: a command result (page 33) within 4 and the set pages 9-11
+	 * within 16 even behind a long history reply: a page 33 anywhere in
+	 * the tagged queue goes first, then the set pages, then the reply */
+	if (c->tagged_q.n != 0u && tagged_33_first(c)) {
+		/* the page 33 is now at the front */
+	} else if (c->tagged_q.n != 0u && s->nsetq != 0u) {
+		return send_set_page(c, s->setq, &s->nsetq, out);
 	}
 	if (c->tagged_q.n != 0u) {
 		struct radiant_act_queued *q =
@@ -2022,6 +2099,14 @@ static void ble_stored(void *ctx, uint8_t which, const uint8_t *v, size_t len)
 	(void)radiant_ble_ecomp_stored(b->e, b->link, which, v, len);
 }
 
+static void ble_count(void *ctx, uint8_t which, const uint8_t *v, size_t len)
+{
+	(void)which;
+	(void)v;
+	(void)len;
+	(*(uint32_t *)ctx)++;
+}
+
 static void ble_number(void *ctx, uint16_t count)
 {
 	struct ble_racp *b = ctx;
@@ -2038,6 +2123,22 @@ uint8_t radiant_act_strength_ble_racp(void *user, struct radiant_ble_ecomp *e,
 	uint32_t dropped = e->dropped;
 	uint8_t code;
 
+	if (req->opcode == RADIANT_ACT_RACP_REPORT) {
+		/* the reply must fit the queue whole, with its response: one
+		 * that would not is answered Procedure Not Completed with
+		 * nothing sent */
+		uint32_t need = 0;
+
+		code = radiant_act_strength_racp(c, req->opcode, req->op,
+						 req->filter_type,
+						 req->has_operand ? req->operand : 0u,
+						 req->has_operand_2, req->operand_2, 23,
+						 ble_count, NULL, &need);
+		if ((code == RADIANT_ACT_RACP_SUCCESS) &&
+		    (uint32_t)e->q_n + need + 1u > RADIANT_BLE_ECOMP_QUEUE) {
+			return 8u;
+		}
+	}
 	code = radiant_act_strength_racp(c, req->opcode, req->op, req->filter_type,
 					 req->has_operand ? req->operand : 0u,
 					 req->has_operand_2, req->operand_2, 23,

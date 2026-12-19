@@ -121,7 +121,7 @@
           "expect": {
             "pages": [
               {"page": 1, "fields": {"demand": 1, "engagement": 1, "effort": 62, "abs": 2, "count": 1}},
-              {"page": 2, "fields": {"episodes": 1, "cycles": 3}, "hex": "0214010100030000"}
+              {"page": 2, "fields": {"episodes": 1, "cycles": 3}, "hex": "0216010100030000"}
             ]
           }
         },

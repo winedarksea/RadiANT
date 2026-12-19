@@ -78,7 +78,7 @@
           "do": "command",
           "as": "rider",
           "id": "targeted",
-          "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": "REL_TARGETED", "argument": 80},
+          "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": "REL_TARGETED", "argument": 65360},
           "expect": {"result": ["EXECUTING", "R_NONE"]}
         },
         {
