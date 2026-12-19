@@ -201,7 +201,8 @@ ZTEST(tire_cases, test_order_of_checks)
 	radiant_act_tire_measure(&tf.core, tf.now, -1, false);
 	EXPECT(tf_set_pressure(3520, 0xFF), S(BLOCKED),
 	       R(MEASUREMENT_STALE));
-	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_INVALID);
+	/* 5.3: no valid reading and no fault raised: unavailable */
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_UNAVAILABLE);
 	measure(3500);
 	/* 6 before 7: inside the tolerance, a deflate-only device completes */
 	EXPECT(tf_set_pressure(3520, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
@@ -269,10 +270,12 @@ ZTEST(tire_cases, test_device6_wheel_speed)
 	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
 	tf_advance(5100);
 	EXPECT(p, S(EXPIRED), R(NONE));
-	/* OWNER-PENDING (expired, never started): the target it would
-	 * have replaced */
-	zassert_equal(tire()->target, 2700);
-	zassert_equal(p1().target, 2700);
+	/* expired, never started: the tire rests where it is, and the target
+	 * it would have replaced is not put back (owner ruling 2026-12-19,
+	 * 5.6) */
+	zassert_false(tire()->has_target);
+	zassert_false(tire()->target_set);
+	zassert_equal(p1().target, 0xFFFF);
 	EXPECT(tf_set_pressure(2000, 0xFF), S(REJECTED), R(DIRECTION));
 	EXPECT(tf_step(-1), S(REJECTED), R(DIRECTION));
 }
@@ -510,7 +513,7 @@ ZTEST(tire_cases, test_execution_limit)
 	EXPECT(p, S(EXECUTING), R(NONE));
 	tf_advance(200);
 	EXPECT(p, S(FAILED), R(TIMEOUT));
-	/* OWNER-PENDING: no target before it, so none now */
+	/* the tire rests where it is (owner ruling 2026-12-19, 5.6) */
 	zassert_false(tire()->has_target);
 	zassert_false(tire()->target_set);
 	/* valves closed: the pressure stays where it got to */
@@ -538,7 +541,8 @@ ZTEST(tire_cases, test_sensor_stale_reservoir)
 			       RADIANT_ACT_TIRE_FAULT_SENSOR_PART,
 			       RADIANT_ACT_TIRE_FAULT_SENSOR_FAIL));
 	s = p1();
-	zassert_equal(s.validity, RADIANT_ACT_TIRE_V_INVALID);
+	/* 5.3: the sensor fault raised: faulted */
+	zassert_equal(s.validity, RADIANT_ACT_TIRE_V_FAULTED);
 	zassert_true(s.fault);
 	zassert_false(s.target_set);
 	measure(3200);
@@ -546,7 +550,9 @@ ZTEST(tire_cases, test_sensor_stale_reservoir)
 	zassert_equal(tf.core.nfaults, 0);
 	tf_advance(11000);
 	EXPECT(tf_set_pressure(4000, 0xFF), S(BLOCKED), R(MEASUREMENT_STALE));
-	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_STALE);
+	/* a valid reading grown old is still valid on page 1: its age goes on
+	 * page 2 (triage 2026-12-19) */
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_VALID);
 	measure(3200);
 	p = tf_set_pressure(4000, 0xFF);
 	tf_advance(1000);
@@ -558,20 +564,30 @@ ZTEST(tire_cases, test_sensor_stale_reservoir)
 }
 
 /* Trace "a leak faster than the threshold" (5.8 rule 6): the leak event
- * 17 and fault (degraded, other, leaking); inflation stops when the loss
- * outruns the pump; a slow leak raises nothing. */
+ * 17 and fault (degraded, other, leaking); a loss that outruns the pump
+ * keeps it inflating for the leak effort (owner ruling 2026-12-19, 120 s by
+ * default, past the execution limit), then the change fails *leak* with
+ * event 18 and the tire rests; a slow leak raises nothing. */
 ZTEST(tire_cases, test_leak)
 {
 	struct radiant_act_proc *p;
 
 	zassert_equal(tf.cfg.features, 9371717u);
+	zassert_equal(tf.tc.leak_effort_s, 120);
 	tf_control();
 	p = tf_set_pressure(4000, 0xFF);
 	EXPECT(p, S(EXECUTING), R(NONE));
 	tf_advance(1000);
 	radiant_act_tire_set_leak(&tf.core, 1500);
 	tf_advance(100);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 0);
+	tf_advance(119800);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(200);
 	EXPECT(p, S(FAILED), R(LEAK));
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 1);
+	zassert_false(tire()->has_target);
 	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LEAK), 1);
 	zassert_true(count_events(S(EV_FAULT_RAISED)) >= 1);
 	zassert_true(has_fault(RADIANT_ACT_TIRE_FAULT_LEAK_SEV,
@@ -795,7 +811,7 @@ ZTEST(tire_cases, test_h2_h4_real_sensor)
 
 	tf_init(5, real_sensor);
 	tf_control();
-	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_INVALID);
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_UNAVAILABLE);
 	zassert_equal(radiant_act_tire_pressure(&tf.core), 0);
 	EXPECT(tf_set_pressure(3500, 0xFF), S(BLOCKED), R(MEASUREMENT_STALE));
 	measure(3000);

@@ -292,6 +292,14 @@ STATIONARY, ACTIVE, UNKNOWN = 0, 1, 2
 
 # Communication-loss behaviour (9, page 49 subpage 1 byte 5)
 COMM_HOLD, COMM_SAFE_AFTER_T, COMM_END_MOMENTARY = 0, 1, 2
+# STOP and CANCEL meet a motion in flight (owner ruling 2026-12-19, actuator
+# section 9): stay where it got to; go back to where it began at once;
+# finish it; finish it, then go back.
+STOP_KEEP, STOP_RETURN, STOP_FINISH, STOP_FINISH_RETURN = 0, 1, 2, 3
+# Page 53's notice for a battery whose reading is lost (owner ruling
+# 2026-12-19): severity 0 notice, part 1 battery or supply, failure 3 no
+# signal, no maker code. A notice sets no fault bit and refuses nothing.
+BATTERY_FAULT_NO_READING = (0, 1, 3, 0xFF)
 COMM_NOT_APPLICABLE = 14
 
 # Pairing (page 49 subpage 1, page 52 byte 6)
@@ -3138,6 +3146,7 @@ class Component:
         self.room = dict(room or {})
         self.resume_after_override = resume_after_override
         self.battery = battery
+        self.battery_unknown = False    # a battery whose reading is lost
         self.low_battery = low_battery
         self.position_decl = position
         self.s28 = section28 if section28 is not None else \
@@ -3716,7 +3725,14 @@ class Component:
         if proc.cls == CLS_SESSION:
             return self._session_command(slot, proc)
         if not slot.session_active:
-            return self._refuse(proc, REJECTED, R_STALE_SESSION)
+            if proc.cls != CLS_INPUT:
+                return self._refuse(proc, REJECTED, R_STALE_SESSION)
+            # The first press after a restart is delivered with no added
+            # latency (owner ruling 2026-12-19): an input verified under
+            # this session opens the slot's control session, as Request
+            # Control would, instead of waiting behind it.
+            slot.session_active = True
+            self._status_record(ST_SESSIONS)
         verdict = permission(slot.role, proc.cls)
         if opcode == OP_REMOVE_CONTROLLER and \
                 proc.fields.get("slot") == slot_index:
@@ -4917,10 +4933,29 @@ class Component:
         pass
 
     def set_battery(self, percent):
+        if self.battery_unknown:
+            self.battery_unknown = False
+            self.clear_fault(BATTERY_FAULT_NO_READING)
         self.battery = percent
         if self.battery_low():
             self._end_motion_for(R_BATTERY)
             self.on_low_battery()
+
+    def battery_unavailable(self):
+        """The battery's reading is lost while the component runs (its
+        sensor failed): owner ruling 2026-12-19. The component keeps
+        working and refuses nothing for it (the low-battery rule of 9 and
+        12.13 does not fire: the level is unknown, not low), but reports a
+        LOW battery so a head unit prompts "check battery": page 82 with
+        the level unknown and the battery status *low*, and a notice on
+        page 53 (battery, no signal) that says why. A level heard again
+        ends it. Only a battery-powered component calls it: one that never
+        heard a level (a sensor dead at boot) becomes battery-powered."""
+        if self.battery_unknown:
+            return
+        self.battery_unknown = True
+        self.battery = 0xFF
+        self.raise_fault(*BATTERY_FAULT_NO_READING[:3], degraded=False)
 
     def battery_low(self):
         return self.battery is not None and self.battery < self.low_battery
@@ -5272,7 +5307,10 @@ class Component:
         if page == PAGE_PRODUCT:
             return bytes([81, 0xFF, 0xFF, 1]) + le(self.devnum, 4)
         level = 0xFF if self.battery is None else self.battery
-        return bytes([82, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, level, 0xFF])
+        # A lost reading: the level unknown, the status *low* (bits 4-6 of
+        # byte 7, common page 82's 4), so a display says "check battery".
+        status = 0xCF if self.battery_unknown else 0xFF
+        return bytes([82, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, level, status])
 
     def kind_page(self, page):
         """A kind page's bytes (the state page and its extended pages)."""
@@ -5780,10 +5818,21 @@ class _Moving(Component):
         return out
 
     def op_stop(self, proc):
-        """Always obeyed after authentication and role."""
-        if self.motion is not None and not self.motion.terminal:
-            self.stop_motion()
-            self._set(self.motion, CANCELLED, R_NONE)
+        """Always obeyed after authentication and role. What it does to the
+        motion in flight is the kind's STOP policy (owner ruling 2026-12-19,
+        actuator section 9): never left part way by default. The kind's
+        default (stop_default) can be overridden by the manufacturer
+        (`stop_policy`, radiant_act_stop_policy in C): None, or a callable
+        (component, proc, kind_default) returning one of STOP_KEEP,
+        STOP_RETURN, STOP_FINISH, STOP_FINISH_RETURN."""
+        m = self.motion
+        if m is not None and not m.terminal:
+            policy = self.stop_default(m)
+            if self.stop_policy is not None:
+                policy = self.stop_policy(self, m, policy)
+            if not self.stop_as(m, policy):
+                self.stop_motion()
+                self._set(self.motion, CANCELLED, R_NONE)
         self._done(proc)
 
     def op_cancel(self, proc):
@@ -5791,6 +5840,24 @@ class _Moving(Component):
 
     def stop_motion(self):
         pass
+
+    # The manufacturer's override of stop_default (see op_stop).
+    stop_policy = None
+
+    def stop_default(self, proc):
+        """The kind's STOP policy for the motion `proc` (see op_stop)."""
+        return STOP_KEEP
+
+    def stop_as(self, proc, policy):
+        """Carry out `policy` on the motion `proc`; False: stop it where it
+        is (stop_motion) and end it *cancelled*, the core's own."""
+        return False
+
+    def _own_motion(self, opcode, fields=None):
+        """A motion procedure of the component's own (a STOP's return, a
+        move that finishes for nobody): slot COMPONENT, reported."""
+        return Procedure(COMPONENT, 0, opcode, CLS_MOTION, TRANSPORT_RADIANT,
+                         dict(fields or {}), arrived=self.now, reported=True)
 
 
 def _remaining_s(ms):
@@ -5891,7 +5958,8 @@ class Dropper(_Moving):
             if rk == REL_DEFAULT:
                 rk = self.params.get(16, REL_LATCHED)
             if rk > REL_CONDITIONAL:
-                return REJECTED, R_NOT_SUPPORTED
+                # a reserved enumeration value (15.3): invalid parameter
+                return REJECTED, R_INVALID_PARAMETER
             arg = f.get("argument", 0xFFFF)
             if rk == REL_TARGETED:
                 if not self.sensing:
@@ -6079,12 +6147,66 @@ class Dropper(_Moving):
             return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
         if self.release_proc is not None:
             self._end_release(END_COMMAND, proc.slot)
+        start = self._from(proc)
         self._supersede_motion(proc)
         self.target = target
         if abs(self.position - target) < 0.5:
             self.target = None
             return self._done(proc, BASIS_ALREADY)
-        proc.data["from"] = self.position
+        proc.data["from"] = start
+        self._set(proc, EXECUTING, R_NONE, progress=0,
+                  remaining=_remaining_s(abs(self.position - target) / self.rate))
+
+    def _from(self, proc):
+        """Where a powered move begins, for a STOP's return (actuator 9):
+        the start of the move it supersedes, else the position now."""
+        old = self.motion
+        if old is not None and old is not proc and not old.terminal and \
+                old.data.get("from") is not None:
+            return old.data["from"]
+        return int(round(self.position))
+
+    # --- STOP and CANCEL (owner ruling 2026-12-19, actuator 9) ---
+
+    def stop_default(self, proc):
+        """A release ends where the post is, as letting go of a lever does
+        (the core's stop). A powered move stays where it got to: every
+        height is a rideable height, and a post that moved again after a
+        STOP would surprise the rider. OWNER-PENDING: the powered post's
+        default (KEEP; RETURN goes back to the height it began from). A
+        STOP's own move finishes."""
+        if proc.data.get("return"):
+            return STOP_FINISH
+        return STOP_KEEP
+
+    def stop_as(self, proc, policy):
+        if proc is self.release_proc or not self.powered or \
+                policy == STOP_KEEP:
+            return False
+        if policy == STOP_FINISH:
+            return True
+        start, target = proc.data.get("from"), self.target
+        self.stop_motion()
+        self._set(proc, CANCELLED, R_NONE)
+        if policy == STOP_RETURN and start is not None:
+            self._own_move(start)
+        elif policy == STOP_FINISH_RETURN and target is not None:
+            self._own_move(target, then=start)
+        return True
+
+    def _own_move(self, target, then=None):
+        """A STOP's own powered move (slot COMPONENT): to `target`, then
+        (if given) back to `then`. No gate: the move it replaces passed it,
+        and the gate's own rule ends a motion it closes on."""
+        if abs(self.position - target) < 0.5:
+            if then is not None:
+                self._own_move(then)
+            return
+        proc = self._own_motion(OP_MOVE_TO, {"target": target})
+        self._supersede_motion(proc)
+        self.target = target
+        proc.data.update({"from": int(round(self.position)), "then": then,
+                          "return": True})
         self._set(proc, EXECUTING, R_NONE, progress=0,
                   remaining=_remaining_s(abs(self.position - target) / self.rate))
 
@@ -6135,8 +6257,8 @@ class Dropper(_Moving):
                     self.force < 0 and self.position <= 0.0) and \
                     self._condition(COND_SETTLED):
                 # settled at the end the force holds it against, away from
-                # the target: the release ends there (it never would).
-                # OWNER-PENDING: its cause, 5 *condition met* here.
+                # the target: the release ends there (it never would), cause
+                # 5 *condition met* (the post settled; triage 2026-12-19)
                 self._end_release(END_CONDITION)
             elif kind == REL_CONDITIONAL and self._condition(d["condition"]):
                 self._end_release(END_CONDITION)
@@ -6155,6 +6277,8 @@ class Dropper(_Moving):
                 self.target = None
                 self._set(m, COMPLETED, BASIS_MEASURED if self.sensing
                           else BASIS_ASSUMED)
+                if m.data.get("then") is not None:
+                    self._own_move(m.data["then"])
             elif self._reckons():
                 self.position += step if self.target > self.position else -step
 
@@ -6351,6 +6475,36 @@ class Suspension(_Moving):
     def stop_motion(self):
         self.target = None
 
+    # --- STOP and CANCEL (owner ruling 2026-12-19, actuator 9) ---
+
+    def stop_default(self, proc):
+        """A damper left between two settings is in none the rider chose.
+        The setting changes only when a change completes, so a change
+        stopped goes back to the setting it began from at once (the valve
+        drives back); a STOP's own change finishes."""
+        return STOP_FINISH if proc.data.get("return") else STOP_RETURN
+
+    def stop_as(self, proc, policy):
+        """KEEP and RETURN are one here (the reported setting is the one the
+        change began from until it completes): the core's stop."""
+        if policy == STOP_FINISH:
+            return True
+        if policy != STOP_FINISH_RETURN or self.target is None:
+            return False
+        target, start, t0 = self.target, self.setting, proc.data["t0"]
+        self.stop_motion()
+        self._set(proc, CANCELLED, R_NONE)
+        self._own_change(target, t0, then=start)
+        return True
+
+    def _own_change(self, target, t0, then=None):
+        """A STOP's own change (slot COMPONENT), from `t0`; then back."""
+        proc = self._own_motion(OP_SET_POSITION)
+        self._supersede_motion(proc)
+        self.target = target
+        proc.data.update({"t0": t0, "then": then, "return": True})
+        proc.state = EXECUTING
+
     def _drop_procedures(self):
         """A restart drops the change in progress with its procedure: the
         target goes too, or page 1 would show *changing* with nothing left
@@ -6413,6 +6567,9 @@ class Suspension(_Moving):
             self.state_page_changed()
             if m.slot == COMPONENT:
                 self.motion = None
+                then = m.data.get("then")
+                if then is not None and then != self.setting:
+                    self._own_change(then, self.now)
             else:
                 self._set(m, COMPLETED, BASIS_ASSUMED)
 
@@ -6881,10 +7038,22 @@ class Aero(_Moving):
         return proc is self.lock_proc or (
             proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY))
 
-    def _basis(self):
+    def _basis(self, done=False):
+        """Page 1's position basis; `done`: a completion's basis, where 3
+        is *already* and an unknown position is reported *assumed*."""
         if self.lock == LOCK_NOT_VERIFIED or self.feedback == 0:
             return BASIS_ASSUMED
+        if self.feedback == 1 and getattr(self, "_no_reference", False):
+            # 4.4: before its reference run (triage 2026-12-19)
+            return BASIS_ASSUMED if done else BASIS_UNKNOWN
         return BASIS_MEASURED if self.feedback == 2 else BASIS_ESTIMATED
+
+    def reference_done(self):
+        """The element's own reference run (4.4) finished: an estimated
+        position is known again."""
+        if getattr(self, "_no_reference", False):
+            self._no_reference = False
+            self.state_page_changed()
 
     def validate_kind(self, proc):
         f = proc.fields
@@ -6920,7 +7089,9 @@ class Aero(_Moving):
     def _move(self, proc, target, lock_motion=False):
         if not lock_motion and self._gate_or_refuse(proc):
             return
+        start = self._from(proc)
         self._supersede_motion(proc)
+        proc.data["from"] = start
         self.target = target
         if abs(self.position - target) < 0.5:
             self.target = None
@@ -6935,6 +7106,64 @@ class Aero(_Moving):
     def _rate_to(self, target):
         """Motion times may differ by direction (4.3, declaration 18)."""
         return self.rate if target > self.position else self.rate_home
+
+    def _from(self, proc):
+        """Where a motion begins, for a STOP's return (actuator 9): the
+        start of the motion it supersedes, else the position now."""
+        old = self.motion
+        if old is not None and old is not proc and not old.terminal and \
+                old.data.get("from") is not None:
+            return old.data["from"]
+        return int(round(self.position))
+
+    # --- STOP and CANCEL (owner ruling 2026-12-19, actuator 9) ---
+
+    def stop_default(self, proc):
+        """Every position of an aero element is ride-safe (4.3), but one
+        left part way is none the rider chose, and a lock left part way
+        would hold the element still until a stationary unlock. So the lock
+        motion finishes (the element locks), a STOP's own return finishes,
+        and any other move goes back to where it began at once."""
+        if proc is self.lock_proc or proc.data.get("return"):
+            return STOP_FINISH
+        return STOP_RETURN
+
+    def stop_as(self, proc, policy):
+        lock = proc is self.lock_proc
+        if policy == STOP_FINISH:
+            return True                 # it goes on to its end
+        if policy == STOP_KEEP and not lock:
+            return False
+        start, target = proc.data.get("from"), self.target
+        if lock:
+            # The lock is given up, never left *moving to lock position*
+            # with nothing moving (4.5): the element is unlocked.
+            self.lock_proc = None
+            self.locked = False
+            self.lock = LOCK_UNLOCKED
+            self.log_event(EV_LOCK_CHANGED, [self.lock, COMPONENT])
+            self.state_page_changed()
+        self.stop_motion()
+        self._set(proc, CANCELLED, R_NONE)
+        if policy == STOP_RETURN and start is not None:
+            self._own_move(start)
+        elif policy == STOP_FINISH_RETURN and target is not None:
+            self._own_move(target, then=start)
+        return True
+
+    def _own_move(self, target, then=None):
+        """A STOP's own motion (slot COMPONENT): to `target`, then (if
+        given) back to `then`."""
+        if abs(self.position - target) < 0.5:
+            if then is not None:
+                self._own_move(then)
+            return
+        proc = self._own_motion(OP_MOVE_TO, {"target": target})
+        self._supersede_motion(proc)
+        proc.data.update({"from": int(round(self.position)), "then": then,
+                          "return": True})
+        self.target = target
+        proc.state = EXECUTING
 
     # --- input records (2.5, 4.6) ---
 
@@ -7003,7 +7232,7 @@ class Aero(_Moving):
         self.target = None
         if proc is not None and not proc.terminal and proc.slot != COMPONENT:
             proc.executed = True
-            self._set(proc, COMPLETED, self._basis())
+            self._set(proc, COMPLETED, self._basis(done=True))
         elif proc is not None and self.motion is proc:
             self.motion = None
         self.state_page_changed()
@@ -7057,9 +7286,18 @@ class Aero(_Moving):
         self.state_page_changed()
         self._done(proc)
 
+    def op_clear_fault(self, proc):
+        """A jam is a fault that needs CLEAR_FAULT or a restart (2.14):
+        both end it, so the element moves again."""
+        if self.faults:
+            self.jam = False
+        Component.op_clear_fault(self, proc)
+
     def _on_power_loss(self):
         """Power loss is mechanical; a locked element re-locks at restart.
-        Power-up: no automatic move until the inputs are fresh."""
+        Power-up: no automatic move until the inputs are fresh. A jam ends
+        with the restart (2.14)."""
+        self.jam = False
         if self.power_loss_moves_to is not None:
             self.position = float(self.power_loss_moves_to)
         self.target = None
@@ -7112,7 +7350,9 @@ class Aero(_Moving):
         proc = Procedure(COMPONENT, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_AUTOMATION)
+        start = self._from(proc)
         self._supersede_motion(proc)
+        proc.data["from"] = start
         self.target = target
         proc.state = EXECUTING
         self.last_auto = self.now
@@ -7151,6 +7391,14 @@ class Aero(_Moving):
         self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False)
 
     def stop_motion(self):
+        """The motion stops where it is. The lock motion stopped by the
+        gate rule (a manufacturer's motion_policy) is *lock failed* (4.5),
+        never *moving to lock position* with nothing moving."""
+        if self.lock_proc is not None and self.motion is self.lock_proc and \
+                self.lock == LOCK_MOVING:
+            self.lock = LOCK_FAILED
+            self.lock_proc = None
+            self.log_event(EV_LOCK_CHANGED, [self.lock, COMPONENT])
         self.target = None
 
     def jam_now(self):
@@ -7186,8 +7434,10 @@ class Aero(_Moving):
                 return self._lock_reached()
             if m.slot == COMPONENT:
                 self.motion = None
+                if m.data.get("then") is not None:
+                    self._own_move(m.data["then"])
             else:
-                self._set(m, COMPLETED, self._basis())
+                self._set(m, COMPLETED, self._basis(done=True))
         else:
             self.position += step if self.target > self.position else -step
 
@@ -7235,14 +7485,16 @@ class Aero(_Moving):
 SRC_OTHER, SRC_WHEEL_PUMP, SRC_ELECTRIC_PUMP, SRC_RESERVOIR, SRC_CARTRIDGE = \
     range(5)
 TIRE_MAINTAIN = MODE_AUTOMATIC
-V_VALID, V_STALE, V_INVALID = 0, 1, 2
+# Page 1 measurement validity, FC 5.3: valid, provisional (settling, or
+# measured while flowing), unavailable, faulted. Staleness is page 2's age.
+V_VALID, V_PROVISIONAL, V_UNAVAILABLE, V_FAULTED = 0, 1, 2, 3
 # Page 53 records (severity, part, failure) of FC 2.14's table.
 TIRE_FAULT_SENSOR = (2, 4, 3)    # not working, sensor, no signal
 # Without a simulated sensor, the ages before the first reading: both page
 # 2 ages saturate (radiant_act_tire.h RADIANT_ACT_TIRE_NO_READING_MS).
 TIRE_NO_READING_MS = 252000.0
 TIRE_FAULT_LEAK = (1, 0, 8)      # degraded, other, leaking
-EV_TIRE_COMPLETED, EV_TIRE_LEAK = 16, 17
+EV_TIRE_COMPLETED, EV_TIRE_LEAK, EV_TIRE_PUNCTURE = 16, 17, 18
 EV_TIRE_REFUSED_BY_LIMIT, EV_TIRE_LIMITS_CHANGED = 21, 22
 
 
@@ -7267,8 +7519,12 @@ class Tire(_Moving):
                  inflate_rate=20.0, deflate_rate=50.0, min_wheel_speed=0xFD,
                  static_only=False, settle_ms=0xFFFD, pressure=3000.0,
                  has_lock=False, quality=(20, 0xFD, 10, 20), inflate_per_km=100,
-                 simulated_sensor=True, **kw):
+                 simulated_sensor=True, leak_effort_s=120, **kw):
         self.inflate = inflate
+        # 5.8 rule 6 (owner ruling 2026-12-19): how long the pump keeps
+        # inflating against a leak it cannot outrun, s (the maker's, for
+        # its battery and heat); 0 stops at once
+        self.leak_effort_ms = 1000.0 * leak_effort_s
         self.inflate_per_km = inflate_per_km    # hPa/km, a wheel-driven pump
         # Declaration 18: accuracy fixed (hPa), accuracy scaling (0.1 %),
         # resolution (hPa, the one targets are taken at), minimum
@@ -7365,6 +7621,18 @@ class Tire(_Moving):
     def _verify(self):
         self.verified = self.pressure
         self.verified_t = self.now
+
+    def validity(self):
+        """Page 1's measurement validity, FC 5.3's table: faulted with the
+        sensor fault raised, unavailable with no valid reading, provisional
+        while a change flows or settles, else valid. How old the reading
+        is goes on page 2 (its measurement age), not here."""
+        if not self.valid:
+            return V_FAULTED if TIRE_FAULT_SENSOR in [
+                f[:3] for f in self.faults] else V_UNAVAILABLE
+        if self.tire_activity() in (1, 2, 3):
+            return V_PROVISIONAL
+        return V_VALID
 
     def tire_activity(self):
         """Page 1 byte 1 bits 4-7 (5.10): what the pump is doing."""
@@ -7475,23 +7743,29 @@ class Tire(_Moving):
         self._advance_state(proc)
 
     def _set(self, proc, state, reason=None, progress=None, remaining=None):
-        """A change that never started and ends expired or blocked leaves
-        the target (the Maintain setpoint) as it was (actuator 6)."""
+        """A change that never started and ends expired or blocked rests
+        where the tire is (_rest): no target is put back (owner ruling
+        2026-12-19, FC 5.6)."""
         was_terminal = proc.terminal
         super()._set(proc, state, reason, progress, remaining)
         if not was_terminal and state in (EXPIRED, BLOCKED) and \
                 "prev_target" in proc.data and proc.data.get("t_run") is None:
-            self.target, self.target_set = proc.data.pop("prev_target")
+            proc.data.pop("prev_target")
+            self._rest()
+
+    def _rest(self):
+        """After a failed or expired change or Maintain top-up the tire
+        rests where it is (owner ruling 2026-12-19, FC 5.6): no target, so
+        nothing restores an older one and Maintain never retries on its
+        own; a new command sets the next. A low battery is HOLD's rule
+        instead (on_low_battery: the target becomes the pressure)."""
+        self.target, self.target_set = None, False
 
     def _fail(self, proc, reason):
-        """A change that fails leaves the target as it was before the
-        change, as one that never started does (_set). A failed automatic
-        Maintain top-up (no prev_target) keeps the model's earlier rule and
-        drops the setpoint, so Maintain stops trying; it now also clears
-        *target set*, so page 1 never shows *target set* 1 with an unknown
-        target (FC 2.3 rule 4, FC 5.10 bytes 4-5)."""
-        self.target, self.target_set = proc.data.pop("prev_target",
-                                                     (None, False))
+        """A change or a Maintain top-up that fails: the tire rests where
+        it is (_rest)."""
+        proc.data.pop("prev_target", None)
+        self._rest()
         self._set(proc, FAILED, reason)
 
     def _execution_limit_ms(self, proc):
@@ -7596,10 +7870,10 @@ class Tire(_Moving):
         return None
 
     def stop_motion(self):
-        """The common rule ended the change (the lock, a fault): the target
-        as it was before the change, as a failed change leaves it."""
-        m = self.motion
-        self.target, self.target_set = m.data.pop("prev_target", (None, False))
+        """The common rule ended the change (the lock, a fault): the tire
+        rests where it is, as after a failed change (_rest)."""
+        self.motion.data.pop("prev_target", None)
+        self._rest()
 
     def motion_survives(self, proc, reason):
         """A low battery is the tire's own (on_low_battery, 5.8 rule 5: it
@@ -7651,8 +7925,9 @@ class Tire(_Moving):
             return
         if m.state != EXECUTING:
             return
-        if m.data.get("t_run") is not None and self.now - m.data["t_run"] >= \
-                self._execution_limit_ms(m):
+        if m.data.get("leak_t") is None and m.data.get("t_run") is not None \
+                and self.now - m.data["t_run"] >= self._execution_limit_ms(m):
+            # (the leak effort below has its own bound)
             return self._fail(m, R_TOO_HOT if self.too_hot else R_TIMEOUT)
         # 5.4, 5.8 rules 2 and 3: the limits as they are now, every change
         if not self.target_allowed(self.target, m.data["start"]):
@@ -7666,7 +7941,21 @@ class Tire(_Moving):
             return self._fail(m, R_RESERVOIR_EMPTY)
         rate = self.rates[0] if up else self.rates[1]
         if up and self.leak_rate >= rate:
-            return self._fail(m, R_LEAK)
+            # 5.8 rule 6 (owner ruling 2026-12-19): a leak the pump cannot
+            # outrun. It keeps inflating for the maker's leak effort, so the
+            # pressure falls more slowly and the rider has time to react,
+            # then stops and rests where it is, *failed: leak*, with event
+            # 18 (puncture suspected) for the head unit's warning.
+            if m.data.get("leak_t") is None:
+                m.data["leak_t"] = self.now
+            if self.now - m.data["leak_t"] >= self.leak_effort_ms:
+                net = max(-0x7FFF, min(0x7FFF, int(round(
+                    10.0 * (rate - self.leak_rate)))))
+                self.log_event(EV_TIRE_PUNCTURE, list(
+                    _u16(self.pressure) + le(net & 0xFFFF, 2)))
+                return self._fail(m, R_LEAK)
+        else:
+            m.data.pop("leak_t", None)
         step = rate * dt / 1000.0
         if abs(self.target - self.pressure) <= step:
             self.pressure = self.target
@@ -7741,8 +8030,7 @@ class Tire(_Moving):
     def kind_page(self, page):
         lim = self.limits()
         last_state, last_slot = self.last_byte()
-        validity = V_VALID if self.fresh() else (V_STALE if self.valid
-                                                 else V_INVALID)
+        validity = self.validity()
         if page == 1:
             return encode_page(self.kind, {
                 "seq": self.seq, "activity": self.tire_activity(),
@@ -9502,11 +9790,16 @@ class Strength(Component):
         self.n = n
         sc = self.sched
         if n % 64 == 63:
-            # OWNER-PENDING discovery gap: due, not lost: page 1 and a
-            # first head copy may go first, so one gap can reach 65
+            # 4.6: discovery is due, not lost: page 1 and a first head
+            # copy may go first, so one gap can reach 65 ("at least once
+            # per 64, up to one late"; triage 2026-12-19)
             sc["discovery_due"] = True
-        # OWNER-PENDING page 1 in a window: page 60 goes first on the even
-        # messages, so inside a pairing window the page 1 bound is 3
+        # 4.6 (owner ruling 2026-12-19): page 60 goes first on the even
+        # messages, so page 1 may be three messages in a row late only
+        # while a pairing window is open; outside one (root sets on the
+        # air) page 1 keeps its bound of two and page 60 waits a message
+        if getattr(self.s28, "win", None) is None and sc["since1"] >= 2:
+            return self._sent1()
         got = self.s28.pick(self, n)          # page 60: the even messages
         if got is not None:
             return self._other(got)
@@ -9868,8 +10161,36 @@ class RadiantController:
                           self.session_id, self.slot, control, action, press_id,
                           counter, ri_age_code(age_ms))
         self.outstanding[counter] = {"t0": self.clock.now, "ri": True,
-                                     "sid": self.session_id}
+                                     "sid": self.session_id,
+                                     "press": (control, action, press_id,
+                                               age_ms)}
         return frame
+
+    # A press lost to a restart is sent again only inside this age (the
+    # component's own floor for an input, actuator 14.4).
+    RI_RESEND_MS = 1000.0
+
+    def _resend_ri(self, old_counter, o):
+        """A *pressed* or *released* sent under a session that has since
+        changed, never answered: the component restarted before it ran, so
+        it goes again under the new id (owner ruling 2026-12-19, the first
+        press after a restart is delivered), once the new id is confirmed
+        (the page 48 ruling: no resend on an untagged id). Its press id
+        goes with it, and the new session takes it as new; its age grows
+        by the time it waited.
+        One older than RI_RESEND_MS is not sent."""
+        control, action, press_id, age_ms = o["press"]
+        waited = self.clock.now - o["t0"]
+        if waited > self.RI_RESEND_MS:
+            self.results[old_counter] = (EXPIRED, R_NONE)
+            return None
+        age = age_ms + waited
+        counter = self.counter
+        frame = self.ri(control, action, press_id, age)
+        if self.component is not None:
+            self.component.radiant_receive(frame)
+            self.pump()
+        return counter
 
     def hear(self, tx):
         """A message of the component (RadiantTx or 8/16 raw bytes)."""
@@ -9886,6 +10207,11 @@ class RadiantController:
                     if counter in self.stale:
                         continue
                     old = self.results.get(counter)
+                    o = self.outstanding[counter]
+                    if old is None and o.get("ri") and o["press"][1] != 2:
+                        # a press never answered: held for its resend
+                        self.stale.append(counter)
+                        continue
                     if old is None or old[0] not in TERMINAL:
                         self.results[counter] = (FAILED, R_RESTART)
                     self.outstanding.pop(counter)
@@ -9983,6 +10309,8 @@ class RadiantController:
         self.outstanding.pop(counter)
         if "fields" in o:
             self._resend(counter, o)
+        elif o.get("ri"):
+            self._resend_ri(counter, o)
 
     def send(self, fields, max_age_ms=None):
         """Send to the bound component now; returns the counter."""

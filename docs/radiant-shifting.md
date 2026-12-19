@@ -249,11 +249,16 @@ not ask for, or lose one the rider did.
    radio hear a press. A gear changer declares whether a lever's
    transmission wakes it, whether the press that woke it is acted on, and
    how often it beacons in standby, which says how long a lever keeps a
-   press alive (sections 5.3 and 8). After a change of session a lever
-   sends a press again only when the answer was *rejected: stale
-   session*, which says it was not executed, and only while the press is
-   still fresh. A press whose outcome is not known is never sent into a
-   new session.
+   press alive (sections 5.3 and 8). **The first press after a restart is
+   delivered** (owner ruling 2026-12-19). A press made once the lever has
+   heard the new session goes at once: it opens the control session, so it
+   never waits for `Request Control`. A *pressed* or *released* sent just
+   before the lever heard the new id, never answered, was lost to the
+   restart: the lever sends it again under the new id once a tagged answer
+   has confirmed the id (actuator section 6), and only while it is less
+   than 1 s old. The rare case this costs: a press that ran just before the
+   restart and whose answer was lost runs a second time. The owner prefers
+   that to a lost shift.
 
 ### 3.5 The input map
 
@@ -758,9 +763,11 @@ byte of the counter) but not used.
 
 **The press id** is 8 bits, raised by one at every press of a control and
 wrapping from 255 to 0. The gear changer keeps, per slot and control, the
-newest press id it has accepted, P, and forgets it at a change of session.
-A press id q is **new** when (q - P) mod 256 is 1-127, and otherwise
-**used** (it was seen, or is older). Rule 5 of section 3.4 then reads: a
+newest press id it has accepted, P. A new session starts with no P, so the
+first press of each control in a new session is new, whatever its id
+(owner ruling 2026-12-19). After that a press id q is **new** when
+(q - P) mod 256 is 1-127, and otherwise **used** (it was seen, or is
+older). Rule 5 of section 3.4 then reads: a
 *released* with a new press id and a press age inside the maximum age
 counts as one short press, and makes q the newest. A control cannot be
 pressed 128 times inside one maximum age, so the window never wraps onto a
@@ -862,8 +869,9 @@ common model's ([radiant-actuator.md](radiant-actuator.md) section
 
 `Request Control`, the first command of every session, then carries only
 the description's revision and the lever's battery (a level in % and a
-status: ok, low, critical). So the first press after a restart is not
-held up by maker and model data.
+status: ok, low, critical). It runs in the background: the first press
+after a restart is not held up by it, nor by maker and model data (owner
+ruling 2026-12-19).
 
 **The gear changer answers with the resolved assignments**: for each
 control, the action, the target gear changer and the patterns it listens

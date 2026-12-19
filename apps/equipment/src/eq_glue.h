@@ -99,8 +99,12 @@ void eq_glue_set_every(struct eq_glue *g, uint8_t every);
 #if defined(CONFIG_EQUIPMENT_BATTERY)
 /* The battery source's reading (eq_battery_percent(), eq_kind.h): 0-100 %
  * goes to the core (radiant_act_set_battery: page 82 and the low-battery
- * rule of 9 and 12.13, which ends a motion in flight); anything else is
- * "no battery, or not known" and changes nothing. True when it went in. */
+ * rule of 9 and 12.13, which ends a motion in flight); -ENOTSUP is "no
+ * battery source" and changes nothing; any other negative errno or a value
+ * past 100 is a reading lost while the component runs (owner ruling
+ * 2026-12-19): radiant_act_battery_unavailable(), so the component keeps
+ * working, refuses nothing for it, and reports a LOW battery with the
+ * reason on page 53. True when a level went in. */
 bool eq_glue_battery(struct eq_glue *g, int percent);
 #endif
 
@@ -166,6 +170,20 @@ struct eq_nvm_lock {
 	uint8_t locked;
 };
 
+/* A kind's list parameter that persists (the tire's presets, parameter 29):
+ * every entry's value bytes as the kind reads them back, all 0xFF for one
+ * never written. One record: a component has one kind. A list longer or
+ * wider than this (the gear changer's gear table) is not stored. */
+#define EQ_KLIST_ENTRIES 16u
+#define EQ_KLIST_LEN     4u
+struct eq_nvm_klist {
+	uint8_t version;
+	uint8_t pid;
+	uint8_t n;
+	uint8_t len;
+	uint8_t entries[EQ_KLIST_ENTRIES][EQ_KLIST_LEN];
+};
+
 /* 28.2.5: the root, its generation and the key epoch, one record. */
 struct eq_nvm_xauth {
 	uint8_t version;
@@ -190,6 +208,14 @@ void eq_nvm_map_pack(const struct radiant_act_core *c, struct eq_nvm_map *r);
 int eq_nvm_map_apply(struct radiant_act_core *c, const struct eq_nvm_map *r);
 void eq_nvm_lock_pack(const struct radiant_act_core *c, struct eq_nvm_lock *r);
 int eq_nvm_lock_apply(struct radiant_act_core *c, const struct eq_nvm_lock *r);
+/* -ENOTSUP for a parameter that is no persisting list of the kind's, or one
+ * the record cannot hold. */
+int eq_nvm_klist_pack(struct radiant_act_core *c, uint8_t pid,
+		      struct eq_nvm_klist *r);
+/* After radiant_act_core_init(): the entries written go back through the
+ * kind's set_list_param. -EINVAL for another version, kind or layout. */
+int eq_nvm_klist_apply(struct radiant_act_core *c,
+		       const struct eq_nvm_klist *r);
 void eq_nvm_xauth_pack(const struct radiant_act_core *c,
 		       struct eq_nvm_xauth *r);
 /* Before radiant_act_core_init(): the stored root into the configuration. */

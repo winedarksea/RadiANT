@@ -43,6 +43,10 @@ config EQUIPMENT_AERO_FEEDBACK
 	help
 	  Declaration 16 and the basis of the position, of each completion
 	  and of the lock (an open-loop lock is never verified, 4.5).
+	  An estimated element reports its position basis unknown after a
+	  boot until its reference run (4.4): this sample has none, so a
+	  port with one calls radiant_act_aero_reference_done() when it
+	  ends.
 
 config EQUIPMENT_AERO_TYPE
 	int "element type (declaration 16): 1 vent, 2 fairing, 3 spoiler, ..."

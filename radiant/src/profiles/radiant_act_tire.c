@@ -7,7 +7,7 @@
  * tools/ant_component.py, class Tire; each function names the model's
  * method it ports, and tools/ec_kind_parity.py tire checks the two against
  * each other byte for byte. Points the owner has not ruled on follow the
- * model and are marked OWNER-PENDING.
+ * model and are marked OWNER-PENDING; the owner's rulings name their date.
  *
  * The pressure is a double, as the model's float: every expression keeps
  * the model's order of operations, and the roundings the model does with
@@ -138,6 +138,7 @@ void radiant_act_tire_defaults(struct radiant_act_tire_config *tc)
 	tc->min_tolerance = 20;
 	tc->inflate_per_km = 100;
 	tc->position = 0;
+	tc->leak_effort_s = 120;
 }
 
 int radiant_act_tire_reference(struct radiant_act_tire_config *tc,
@@ -486,49 +487,45 @@ static void change_begin(struct radiant_act_core *c, struct radiant_act_proc *p)
 	t->ch_start = t->pressure;
 	t->ch_has_t_run = false;
 	t->ch_has_settled = false;
+	t->ch_has_leak_t = false;
 }
 
-/* Tire._fail: the target as it was before the change. */
+/* Tire._rest: after a failed or expired change or Maintain top-up the tire
+ * rests where it is (owner ruling 2026-12-19, FC 5.6): no target, so
+ * nothing restores an older one and Maintain never retries on its own; a
+ * new command sets the next. A low battery is HOLD's rule instead
+ * (on_low_battery: the target becomes the pressure). */
+static void rest(struct radiant_act_tire *t)
+{
+	t->has_target = false;
+	t->target_set = false;
+}
+
+/* Tire._fail: a change or a Maintain top-up that fails rests (rest). */
 static void fail(struct radiant_act_core *c, struct radiant_act_proc *p,
 		 uint8_t reason)
 {
 	struct radiant_act_tire *t = T(c);
 
-	/* OWNER-PENDING: failed change restores the previous target (a failed
-	 * SET_PRESSURE - sensor, timeout, reservoir, leak - puts back the
-	 * target held before it; the alternatives keep the commanded target
-	 * or clear it). */
-	if (is_change(c, p) && t->ch_has_prev) {
-		t->has_target = t->ch_prev_has_target;
-		t->target = t->ch_prev_target;
-		t->target_set = t->ch_prev_set;
+	if (is_change(c, p)) {
 		t->ch_has_prev = false;
-	} else {
-		/* OWNER-PENDING: failed Maintain top-up drops the setpoint (no
-		 * previous target: Maintain stops trying, and *target set*
-		 * clears with it; a reviewer suggested keeping it). */
-		t->has_target = false;
-		t->target_set = false;
 	}
+	rest(t);
 	radiant_act_set(c, p, ST(FAILED), reason, -1, -1);
 }
 
-/* Tire._set: a change that never started and ends expired or blocked
- * leaves the target (the Maintain setpoint) as it was. */
+/* Tire._set: a change that never started and ends expired or blocked rests
+ * where the tire is (rest): no target is put back. */
 static void on_set(struct radiant_act_core *c, struct radiant_act_proc *p,
 		   bool was_terminal)
 {
 	struct radiant_act_tire *t = T(c);
 
 	(void)was_terminal;
-	/* OWNER-PENDING: expired never-started change keeps the previous
-	 * target. */
 	if ((p->state == ST(EXPIRED) || p->state == ST(BLOCKED)) &&
 	    is_change(c, p) && t->ch_has_prev && !t->ch_has_t_run) {
-		t->has_target = t->ch_prev_has_target;
-		t->target = t->ch_prev_target;
-		t->target_set = t->ch_prev_set;
 		t->ch_has_prev = false;
+		rest(t);
 	}
 }
 
@@ -864,21 +861,15 @@ static void on_parameter(struct radiant_act_core *c, uint8_t pid)
 }
 
 /* Tire.stop_motion: the common rule ended the change (the lock, a fault):
- * the target as it was before the change, as a failed change leaves it. */
+ * the tire rests where it is, as after a failed change (rest). */
 static void stop_motion(struct radiant_act_core *c)
 {
 	struct radiant_act_tire *t = T(c);
-	struct radiant_act_proc *m = radiant_act_motion(c);
 
-	if (is_change(c, m) && t->ch_has_prev) {
-		t->has_target = t->ch_prev_has_target;
-		t->target = t->ch_prev_target;
-		t->target_set = t->ch_prev_set;
+	if (is_change(c, radiant_act_motion(c))) {
 		t->ch_has_prev = false;
-	} else {
-		t->has_target = false;
-		t->target_set = false;
 	}
+	rest(t);
 }
 
 /* Tire.motion_survives: a low battery is the tire's own (on_low_battery,
@@ -1092,8 +1083,9 @@ static void tick(struct radiant_act_core *c)
 	if (m->state != ST(EXECUTING)) {
 		return;
 	}
-	/* 5.8 rule 2: bounded in time */
-	if (t->ch_has_t_run &&
+	/* 5.8 rule 2: bounded in time (the leak effort below has its own
+	 * bound) */
+	if (!t->ch_has_leak_t && t->ch_has_t_run &&
 	    (double)(c->now - t->ch_t_run) >= execution_limit_ms(c)) {
 		fail(c, m, t->too_hot ? R(TOO_HOT) : R(TIMEOUT));
 		return;
@@ -1117,10 +1109,32 @@ static void tick(struct radiant_act_core *c)
 		return;
 	}
 	rate = up ? inflate_rate(t) : deflate_rate(t);
-	/* 5.8 rule 6: a loss that outruns the inflation stops it */
+	/* 5.8 rule 6 (owner ruling 2026-12-19): a leak the pump cannot outrun.
+	 * It keeps inflating for the maker's leak effort, so the pressure
+	 * falls more slowly and the rider has time to react, then stops and
+	 * rests where it is, *failed: leak*, with event 18 (puncture
+	 * suspected) for the head unit's warning. */
 	if (up && t->leak_rate >= rate) {
-		fail(c, m, R(LEAK));
-		return;
+		if (!t->ch_has_leak_t) {
+			t->ch_has_leak_t = true;
+			t->ch_leak_t = c->now;
+		}
+		if ((double)(c->now - t->ch_leak_t) >=
+		    1000.0 * (double)t->cfg.leak_effort_s) {
+			int64_t net = round_even(10.0 * (rate - t->leak_rate));
+			uint8_t ev[4];
+
+			net = net > 0x7FFF ? 0x7FFF : (net < -0x7FFF ? -0x7FFF : net);
+			put_u16(ev, t->pressure);
+			radiant_act_put_le(&ev[2], (uint64_t)(uint16_t)(int16_t)net,
+					   2);
+			(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_PUNCTURE,
+						    ev, 4);
+			fail(c, m, R(LEAK));
+			return;
+		}
+	} else {
+		t->ch_has_leak_t = false;
 	}
 	stepv = rate * (double)dt / 1000.0;
 	if (dabs((double)t->target - t->pressure) <= stepv) {
@@ -1251,12 +1265,31 @@ uint8_t radiant_act_tire_activity(const struct radiant_act_core *c)
 		       : RADIANT_ACT_TIRE_DEFLATING;
 }
 
+/* Tire.validity: FC 5.3's table. Faulted with the sensor fault raised,
+ * unavailable with no valid reading, provisional while a change flows or
+ * settles, else valid. How old the reading is goes on page 2. */
 uint8_t radiant_act_tire_validity(const struct radiant_act_core *c)
 {
-	if (fresh(c)) {
-		return RADIANT_ACT_TIRE_V_VALID;
+	uint8_t activity;
+
+	if (!T(c)->valid) {
+		for (uint8_t i = 0; i < c->nfaults; i++) {
+			if (c->faults[i].severity ==
+				    RADIANT_ACT_TIRE_FAULT_SENSOR_SEV &&
+			    c->faults[i].part == RADIANT_ACT_TIRE_FAULT_SENSOR_PART &&
+			    c->faults[i].failure ==
+				    RADIANT_ACT_TIRE_FAULT_SENSOR_FAIL) {
+				return RADIANT_ACT_TIRE_V_FAULTED;
+			}
+		}
+		return RADIANT_ACT_TIRE_V_UNAVAILABLE;
 	}
-	return T(c)->valid ? RADIANT_ACT_TIRE_V_STALE : RADIANT_ACT_TIRE_V_INVALID;
+	activity = radiant_act_tire_activity(c);
+	if (activity >= RADIANT_ACT_TIRE_INFLATING &&
+	    activity <= RADIANT_ACT_TIRE_MEASURING) {
+		return RADIANT_ACT_TIRE_V_PROVISIONAL;
+	}
+	return RADIANT_ACT_TIRE_V_VALID;
 }
 
 void radiant_act_tire_p1_encode(const struct radiant_act_tire_p1 *p,

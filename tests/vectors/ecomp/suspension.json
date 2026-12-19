@@ -4,26 +4,26 @@
   "spec": "docs/radiant-actuator.md",
   "vectors": [
     {
-      "name": "page 1: fork in support, completed",
+      "name": "page 1: fork in support, completed (no request outstanding)",
       "section": "§25.2",
       "page": 1,
       "fields": {
         "seq": 1,
         "mode": 0,
         "setting": 1,
-        "requested": 1,
+        "requested": 255,
         "basis": 2,
         "changing": 0,
         "fault": 0,
         "override": 0,
         "at_fallback": 0,
-        "request_present": 1,
+        "request_present": 0,
         "locked": 0,
         "last_state": 3,
         "last_slot": 0,
         "decision_reason": 255
       },
-      "hex": "010101014203FFFF"
+      "hex": "010101FF0203FFFF"
     },
     {
       "name": "page 1: automatic, firming for the gradient",

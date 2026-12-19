@@ -34,6 +34,25 @@ struct fx {
 
 static struct fx fx;
 
+/* The manufacturer's STOP policy (radiant_act_stop_policy, owner ruling
+ * 2026-12-19): -1 takes the kind's default, as the core's weak one does. */
+static int stop_override = -1;
+
+uint8_t radiant_act_stop_policy(struct radiant_act_core *c,
+				const struct radiant_act_proc *p,
+				uint8_t kind_default)
+{
+	(void)c;
+	(void)p;
+	return stop_override >= 0 ? (uint8_t)stop_override : kind_default;
+}
+
+static void no_override(void *fixture)
+{
+	(void)fixture;
+	stop_override = -1;
+}
+
 static uint32_t rnd(void *user, uint8_t bits)
 {
 	struct fx *f = user;
@@ -75,6 +94,7 @@ static void advance(int64_t ms);
 static void start(void (*kind)(void), void (*tweak)(void))
 {
 	memset(&fx, 0, sizeof(fx));
+	stop_override = -1;
 	fx.rng = 0x13579BDFu;
 	fx.now = 1000;
 	radiant_act_dropper_config_defaults(&fx.dc);
@@ -424,9 +444,10 @@ ZTEST(dropper_kind, test_reserved_release_kind)
 
 	start(passive, NULL);
 	slot = rider();
-	/* OWNER-PENDING (reserved enumeration reason): 11, the traces' */
-	expect(rel(slot, 7, 0xFFFF), ST(REJECTED), R(NOT_SUPPORTED));
-	expect(rel(slot, 5, 0xFFFF), ST(REJECTED), R(NOT_SUPPORTED));
+	/* a reserved enumeration value: invalid parameter (29), triage
+	 * 2026-12-19 */
+	expect(rel(slot, 7, 0xFFFF), ST(REJECTED), R(INVALID_PARAMETER));
+	expect(rel(slot, 5, 0xFFFF), ST(REJECTED), R(INVALID_PARAMETER));
 	expect(rel(slot, REL(CONDITIONAL), 0xFF03), ST(REJECTED),
 	       R(NOT_SUPPORTED));
 	expect(rel(slot, REL(TARGETED), 0xFF65), ST(REJECTED), R(OUT_OF_RANGE));
@@ -721,6 +742,70 @@ ZTEST(dropper_kind, test_powered_moves)
 	expect_end(slot, END(COMMAND), 0);
 }
 
+/* Owner ruling 2026-12-19 (actuator 9): STOP keeps a powered move where it
+ * got to (every height rideable; OWNER-PENDING the default), a STOP's own
+ * move finishes, and the manufacturer's RETURN goes back to the start. */
+ZTEST(dropper_kind, test_stop_keeps_a_powered_move)
+{
+	struct radiant_act_proc *m;
+	uint8_t slot;
+	int at;
+
+	start(powered, NULL);
+	slot = rider();
+	m = move_to(slot, 30);
+	advance(100);
+	expect(simple(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	expect(m, ST(CANCELLED), R(NONE));
+	zassert_is_null(radiant_act_motion(&fx.core));
+	at = position();
+	zassert_true(at > 30 && at < 100, "%d", at);
+	advance(500);
+	zassert_equal(position(), at);
+}
+
+ZTEST(dropper_kind, test_stop_policy_return)
+{
+	struct radiant_act_proc *m;
+	struct radiant_act_proc *own;
+	uint8_t slot;
+
+	start(powered, NULL);
+	stop_override = RADIANT_ACT_STOP_RETURN;
+	slot = rider();
+	m = move_to(slot, 30);
+	advance(100);
+	expect(simple(slot, RADIANT_ACT_OP_CANCEL), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	expect(m, ST(CANCELLED), R(NONE));
+	own = radiant_act_motion(&fx.core);
+	zassert_not_null(own, "the post's own return");
+	expect(own, ST(EXECUTING), R(NONE));
+	zassert_equal(fx.post.target, 100);
+	advance(500);
+	zassert_equal(position(), 100);
+	zassert_is_null(radiant_act_motion(&fx.core));
+}
+
+/* A release ends where the post is whatever the policy (letting go). */
+ZTEST(dropper_kind, test_stop_policy_leaves_a_release)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	stop_override = RADIANT_ACT_STOP_FINISH_RETURN;
+	slot = rider();
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	expect(r, ST(EXECUTING), R(NONE));
+	advance(50);
+	expect(simple(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	expect(r, ST(CANCELLED), R(NONE));
+	zassert_is_null(radiant_act_motion(&fx.core));
+}
+
 ZTEST(dropper_kind, test_gates)
 {
 	uint8_t slot;
@@ -862,7 +947,7 @@ ZTEST(dropper_kind, test_trace_powered)
 	expect(up, ST(COMPLETED), ST(BASIS_MEASURED));
 	zassert_equal(position(), 100);
 	expect(move_to(slot, 120), ST(REJECTED), R(OUT_OF_RANGE));
-	expect(rel(slot, 7, 0xFFFF), ST(REJECTED), R(NOT_SUPPORTED));
+	expect(rel(slot, 7, 0xFFFF), ST(REJECTED), R(INVALID_PARAMETER));
 }
 
 ZTEST(dropper_kind, test_trace_passive)
@@ -1078,4 +1163,4 @@ ZTEST(dropper_kind, test_release_is_referenced_by_the_kind)
 	zassert_false(radiant_act_proc_referenced(&fx.core, ri));
 }
 
-ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, no_override, NULL);

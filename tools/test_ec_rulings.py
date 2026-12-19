@@ -11,7 +11,13 @@ radiant/tests/act_motion/src/test_motion.c:
   it confirms it; a command refused *stale session* is resent only then;
 - the communication-loss keep-alive: any role that may command motion while
   riding keeps *safe position after T* from firing;
-- RadiantController's persist hook reserves counter blocks before use.
+- RadiantController's persist hook reserves counter blocks before use;
+- the fourth batch (R10-R16): strength page 1 in a pairing window, the tire
+  at rest after a failed change and its leak effort, *request present* is
+  an outstanding change, communication loss holds what the rider chose,
+  STOP and CANCEL never freeze a motion part way, the first press after a
+  restart is delivered, a lost battery reading reports low and refuses
+  nothing; and the triage fixes (aero basis and jam, dropper reason 29).
 """
 
 from __future__ import annotations
@@ -263,6 +269,296 @@ class PersistTests(unittest.TestCase):
             ctl.command({"opcode": A.OP_STOP})
         self.assertEqual(ctl.counter, first)
         self.assertEqual(ctl.outstanding, {})
+
+
+STOP = {"opcode": A.OP_STOP}
+
+
+def move(ctl, target):
+    return ctl.send({"opcode": A.OP_MOVE_TO, "target": target})
+
+
+class StrengthPageOneTests(unittest.TestCase):
+    """R10: page 1 up to three messages late only in a pairing window."""
+
+    class Page60(A.Section28Hooks):
+        def __init__(self, window):
+            self.win = {"state": "taking"} if window else None
+            self.msg = 0
+
+        def pick(self, component, n):
+            self.msg += 1
+            return bytes([60] + [0] * 7) if self.msg % 2 == 0 else None
+
+    def worst_gap(self, window):
+        c = make("strength")
+        c.s28 = self.Page60(window)
+        gap = worst = 0
+        for n in range(1, 400):
+            page = c._pick(n)[0]
+            gap = 0 if page[0] == 1 else gap + 1
+            worst = max(worst, gap)
+        return worst
+
+    def test_outside_a_window_two(self):
+        self.assertEqual(self.worst_gap(False), 2)
+
+    def test_inside_a_window_three(self):
+        self.assertLessEqual(self.worst_gap(True), 3)
+
+
+class TireRestTests(unittest.TestCase):
+    """R11: no target restored, no endless retry; the leak effort."""
+
+    @staticmethod
+    def ref(name, **kw):
+        return _load("ec_reference").build(name, clock=A.FakeClock(1000.0),
+                                           **kw)
+
+    def test_leak_effort_zero_stops_at_once(self):
+        c = self.ref("tire-reservoir")
+        c.leak_effort_ms = 0.0
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(1000)
+        c.leak_rate = 150.0
+        c.advance(100)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_LEAK))
+        self.assertIn(A.EV_TIRE_PUNCTURE,
+                      [A.decode_page(0, e)["code"] for e in c.event_ring])
+        self.assertIsNone(c.target)
+        self.assertFalse(c.target_set)
+        c.advance(60000)
+        self.assertIsNone(c.motion if c.motion is None or c.motion.terminal
+                          else c.motion.state)     # Maintain does not retry
+
+    def test_low_battery_holds_the_pressure(self):
+        c = self.ref("tire-reservoir")
+        ctl = paired(c)
+        ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(500)
+        c.set_battery(1)
+        self.assertEqual(c.target, int(round(c.pressure)))
+
+    def test_validity_follows_5_3(self):
+        c = self.ref("tire-reservoir")
+        self.assertEqual(c.validity(), A.V_VALID)
+        c.measure(valid=False)
+        self.assertEqual(c.validity(), A.V_UNAVAILABLE)
+        c.raise_fault(*A.TIRE_FAULT_SENSOR)
+        self.assertEqual(c.validity(), A.V_FAULTED)
+
+
+class RequestPresentTests(unittest.TestCase):
+    """R12: set only while a requested change is outstanding."""
+
+    def test_clears_when_the_move_ends(self):
+        for kind, cmd in (("aero", {"opcode": A.OP_MOVE_TO, "target": 50}),
+                          ("suspension", {"opcode": A.OP_SET_POSITION,
+                                          "semantic": 2})):
+            with self.subTest(kind):
+                c = make(kind)
+                ctl = paired(c)
+                ctl.send(cmd)
+                c.advance(10)
+                p1 = A.decode_page(c.kind, c.page1())
+                self.assertEqual(p1["request_present"], 1)
+                c.advance(3000)
+                p1 = A.decode_page(c.kind, c.page1())
+                self.assertEqual(p1["request_present"], 0)
+
+
+class CommLossHoldsTests(unittest.TestCase):
+    """R13: a released passive post stays released at T."""
+
+    def test_released_post_stays_released(self):
+        c = make("dropper", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=2)
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_DROPPER_RELEASE,
+                      "release_kind": A.REL_LATCHED, "argument": 0xFFFF})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.advance(5000)
+        self.assertNotEqual(c.release, 0)
+        self.assertIs(c.release_proc.state, A.EXECUTING)
+
+
+class StopPolicyTests(unittest.TestCase):
+    """R14: STOP never leaves a motion part way by default."""
+
+    def test_aero_move_returns(self):
+        c = make("aero")
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(500)
+        ctl.send(STOP)
+        self.assertEqual(c.motion.slot, A.COMPONENT)
+        self.assertEqual(c.target, 0)
+        c.advance(2000)
+        self.assertEqual(c.position, 0.0)
+        self.assertIsNone(c.target)
+
+    def test_aero_lock_motion_finishes(self):
+        c = make("aero")
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(1500)
+        ctl.send({"opcode": A.OP_LOCK})
+        c.advance(300)
+        self.assertEqual(c.lock, A.LOCK_MOVING)
+        ctl.send(STOP)
+        c.advance(2000)
+        self.assertIn(c.lock, (A.LOCK_VERIFIED, A.LOCK_NOT_VERIFIED))
+
+    def test_aero_keep_on_the_lock_unlocks(self):
+        c = make("aero")
+        c.stop_policy = lambda comp, proc, default: A.STOP_KEEP
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(1500)
+        ctl.send({"opcode": A.OP_LOCK})
+        c.advance(300)
+        at = c.position
+        ctl.send(STOP)
+        c.advance(2000)
+        self.assertEqual(c.lock, A.LOCK_UNLOCKED)
+        self.assertFalse(c.locked)
+        self.assertEqual(c.position, at)
+
+    def test_suspension_returns(self):
+        c = make("suspension")
+        ctl = paired(c)
+        start = c.setting
+        n = ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 2})
+        c.advance(50)
+        ctl.send(STOP)
+        self.assertEqual(ctl.result(n)[0], A.CANCELLED)
+        c.advance(1000)
+        self.assertEqual(c.setting, start)
+
+    def test_suspension_finish_then_return(self):
+        c = make("suspension")
+        c.stop_policy = lambda comp, proc, default: A.STOP_FINISH_RETURN
+        ctl = paired(c)
+        start = c.setting
+        ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 2})
+        c.advance(50)
+        ctl.send(STOP)
+        c.advance(120)
+        self.assertEqual(c.setting, 2)
+        c.advance(1000)
+        self.assertEqual(c.setting, start)
+
+    def test_powered_dropper_keeps_or_returns(self):
+        for policy, back in ((None, False), (A.STOP_RETURN, True)):
+            with self.subTest(policy=policy):
+                c = make("dropper", post_type=3)
+                if policy is not None:
+                    c.stop_policy = lambda comp, proc, d, p=policy: p
+                ctl = paired(c)
+                move(ctl, 0)
+                c.advance(200)
+                at = c.position
+                ctl.send(STOP)
+                c.advance(2000)
+                if back:
+                    self.assertEqual(c.position, 100.0)
+                else:
+                    self.assertEqual(c.position, at)
+
+
+class FirstPressTests(unittest.TestCase):
+    """R15: the first press after a restart is delivered."""
+
+    def gc(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.confirm_stationary()
+        return c, _load("test_ant_component").lever(c)
+
+    def test_input_opens_the_session(self):
+        c, ctl = self.gc()
+        c.power_loss()
+        ctl.hear(page48(c))
+        self.assertEqual(ctl.session_id, c.session_id)
+        c.radiant_receive(ctl.ri(0, A.ACT_PRESSED, 1))
+        c.radiant_receive(ctl.ri(0, A.ACT_RELEASED, 1, 50))
+        c.advance(300)
+        self.assertNotEqual(c.gear, 4)
+
+    def test_press_lost_to_a_restart_goes_again(self):
+        c, ctl = self.gc()
+        c.power_loss()
+        c.radiant_receive(ctl.ri(0, A.ACT_PRESSED, 1))     # old session
+        c.radiant_receive(ctl.ri(0, A.ACT_RELEASED, 1, 50))
+        c.advance(300)
+        self.assertEqual(c.gear, 4)
+        ctl.hear(page48(c))
+        self.assertEqual(len(ctl.held), 2)
+        ctl.send(REQUEST)                       # confirms: the press goes
+        c.advance(300)
+        self.assertNotEqual(c.gear, 4)
+
+    def test_an_old_press_expires(self):
+        c, ctl = self.gc()
+        c.power_loss()
+        c.radiant_receive(ctl.ri(0, A.ACT_PRESSED, 1))
+        old = ctl.counter - 1
+        c.advance(1500)
+        ctl.hear(page48(c))
+        ctl.send(REQUEST)
+        c.advance(300)
+        self.assertEqual(c.gear, 4)
+        self.assertEqual(ctl.results[old], (A.EXPIRED, A.R_NONE))
+
+
+class BatteryUnknownTests(unittest.TestCase):
+    """R16: a lost reading reports low and refuses nothing."""
+
+    def test_reports_low_and_keeps_working(self):
+        c = make("suspension")
+        ctl = paired(c)
+        c.battery_unavailable()
+        page = c.common_page(82)
+        self.assertEqual((page[6], page[7]), (0xFF, 0xCF))
+        self.assertIn(A.BATTERY_FAULT_NO_READING,
+                      [tuple(f) for f in c.faults])
+        self.assertFalse(c.fault_bit)
+        n = ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 2})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.set_battery(60)
+        self.assertEqual(c.common_page(82)[7], 0xFF)
+        self.assertEqual(c.faults, [])
+
+
+class TriageTests(unittest.TestCase):
+    def test_aero_basis_unknown_before_reference(self):
+        c = make("aero", feedback=1)
+        c.power_loss()
+        self.assertEqual(A.decode_page(c.kind, c.page1())["basis"],
+                         A.BASIS_UNKNOWN)
+        c.reference_done()
+        self.assertEqual(A.decode_page(c.kind, c.page1())["basis"],
+                         A.BASIS_ESTIMATED)
+
+    def test_aero_jam_cleared_by_clear_fault(self):
+        c = make("aero")
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(100)
+        c.jam_now()
+        self.assertTrue(c.jam)
+        service = paired(c, role=A.ROLE_SERVICE)
+        service.send({"opcode": A.OP_CLEAR_FAULT})
+        self.assertFalse(c.jam)
+        n = move(ctl, 100)
+        c.advance(2000)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+
+    def test_dropper_reserved_release_kind(self):
+        c = make("dropper")
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_DROPPER_RELEASE, "release_kind": 7,
+                      "argument": 0xFFFF})
+        self.assertEqual(ctl.result(n), (A.REJECTED, A.R_INVALID_PARAMETER))
 
 
 if __name__ == "__main__":

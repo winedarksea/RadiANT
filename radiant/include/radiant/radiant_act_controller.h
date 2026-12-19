@@ -57,7 +57,17 @@ struct radiant_act_ctl_io {
 	/* A resend after *rejected: stale session*: the burst to send, under
 	 * the new `counter`; ctl->resend_from is the counter it replaces. */
 	void (*send)(void *user, const uint8_t burst[24], uint32_t counter);
+	/* A *pressed* or *released* (page 35) sent under a session that has
+	 * since changed and never answered, sent again under the confirmed new
+	 * id (owner ruling 2026-12-19: the first press after a component
+	 * restart is delivered): the frame to send, under the new `counter`;
+	 * ctl->resend_from is the counter it replaces. NULL: not sent. */
+	void (*send_ri)(void *user, const uint8_t frame[8], uint32_t counter);
 };
+
+/* A press lost to a component restart is sent again only inside this age
+ * (the component's own floor for an input, actuator 14.4). */
+#define RADIANT_ACT_CTL_RI_RESEND_MS 1000u
 
 struct radiant_act_ctl_proc {
 	bool used;
@@ -73,6 +83,11 @@ struct radiant_act_ctl_proc {
 	uint8_t max_age_code;
 	uint8_t body_len;
 	uint8_t body[8];
+	/* an ri: what radiant_act_ctl_ri() was given, for its resend */
+	uint8_t ri_control;
+	uint8_t ri_action;
+	uint8_t ri_press;
+	uint32_t ri_age_ms;
 	uint32_t counter;
 	uint32_t session_id; /* the session it was sent under */
 	uint32_t serial;     /* insertion order, for eviction */
@@ -122,7 +137,11 @@ int radiant_act_ctl_command(struct radiant_act_ctl *c, int64_t now_ms,
  * retired counter, -ETIMEDOUT past 2.52 s. */
 int radiant_act_ctl_retransmit(struct radiant_act_ctl *c, int64_t now_ms,
 			       uint32_t counter, uint8_t out[24]);
-/* A page 35 frame: `press_id` the full press id (its low two bits go). */
+/* A page 35 frame: `press_id` the full press id (its low two bits go). A
+ * *pressed* or *released* never answered when page 48 shows a new id is
+ * held, as a command refused stale is, and once the id is confirmed goes
+ * again through io.send_ri under it with the same press id and its age grown
+ * by the wait (or expires past RADIANT_ACT_CTL_RI_RESEND_MS). */
 int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 		       uint8_t control, uint8_t action, uint8_t press_id,
 		       uint32_t age_ms, uint8_t out[8], uint32_t *counter);

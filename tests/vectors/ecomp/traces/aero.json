@@ -337,6 +337,7 @@
     },
     {
       "name": "packet loss: a lost cancel is sent again with its age and still cancels",
+      "notes": "A cancelled move goes back to where it began, never left part way (owner ruling 2026-12-19, actuator 9).",
       "covers": ["§6 packet loss: a lost cancel"],
       "device": "aero-panel",
       "steps": [
@@ -358,10 +359,10 @@
           "id": "cancel",
           "expect": {
             "outcome": {"cancel": ["COMPLETED", 0], "go": ["CANCELLED", "R_NONE"]},
-            "state": {"target": null, "position": {"min": 25, "max": 35}}
+            "state": {"target": 0, "position": {"min": 25, "max": 35}}
           }
         },
-        {"do": "advance", "ms": 500, "expect": {"state": {"position": {"min": 25, "max": 35}}}}
+        {"do": "advance", "ms": 500, "expect": {"state": {"target": null, "position": 0.0}}}
       ]
     },
     {

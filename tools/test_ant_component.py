@@ -2694,7 +2694,8 @@ class ExitCheckTests(unittest.TestCase):
 
     def test_c6_failed_change_leaves_a_consistent_target(self):
         """FC 2.3 rule 4, FC 5.10 bytes 4-5: target set 1 always comes with
-        a target. A change that fails leaves the target as it was."""
+        a target. A change that fails rests where the tire is: no target,
+        and never the one before it (owner ruling 2026-12-19, FC 5.6)."""
         c = self.ref("tire-reservoir")
         ctl = radiant(c)
         c.measure(3200)
@@ -2704,7 +2705,7 @@ class ExitCheckTests(unittest.TestCase):
         self.assertEqual(ctl.result(n), (A.FAILED, A.R_SENSOR))
         p1 = A.decode_page(c.kind, c.page1())
         self.assertEqual((p1["target_set"], p1["target"]), (0, 0xFFFF))
-        # with an earlier target, that target comes back
+        # with an earlier target, that target does not come back
         c.measure(3200)
         c.clear_faults()
         n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
@@ -2716,7 +2717,7 @@ class ExitCheckTests(unittest.TestCase):
         c.measure(valid=False)
         self.assertEqual(ctl.result(n), (A.FAILED, A.R_SENSOR))
         p1 = A.decode_page(c.kind, c.page1())
-        self.assertEqual((p1["target_set"], p1["target"]), (1, 3500))
+        self.assertEqual((p1["target_set"], p1["target"]), (0, 0xFFFF))
 
     def test_c7_gear_source_is_the_lever(self):
         """SH 5.2 page 2 byte 7: a gear reached by a lever tap has source

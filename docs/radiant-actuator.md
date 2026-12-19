@@ -285,11 +285,14 @@ identified by **(controller slot, session id, procedure counter)**.
   **This adds no latency to any command.** The normal path (a command in
   the current session, its retransmissions, its answer) is unchanged:
   nothing waits for a confirmation there. And the gated path costs
-  nothing either: a new session refuses every command from a slot before
-  that slot's `Request Control` (section 8), so a resend sent before the
-  `Request Control` answer would itself be refused *stale session*; the
-  resend goes in the same message the answer is heard, the earliest
-  moment the component could have taken it. A forged page 48 can still
+  nothing either: a new session refuses every command but an `INPUT` from
+  a slot before that slot's `Request Control` (section 8), so a resend
+  sent before the `Request Control` answer would itself be refused *stale
+  session*; the resend goes in the same message the answer is heard, the
+  earliest moment the component could have taken it. A press is the
+  exception that proves the rule (owner ruling 2026-12-19): a new press
+  goes at once and opens the control session, and only a press lost to the
+  restart waits for the confirmation (section 9). A forged page 48 can still
   fail commands in flight (*failed: restart*, a denial of service, as
   jamming is); it can no longer make one run twice.
 - **Procedure counter, RadiANT.** The controller numbers its commands with
@@ -446,6 +449,26 @@ its discovery data:
 | Hold (default) | Stay as it is. A latched release stays released |
 | Safe position after T | After T seconds without a valid command or keep-alive from any controller whose role may command motion while riding (rider remote, bike coordinator, head unit; owner ruling 2026-12-19), go to the declared safe state (a post extends; suspension opens). T is declared |
 | End momentary | Only a momentary release ends. Everything else holds |
+| Not applicable (14) | Nothing moves: the brake (future-components sections 3.9 and 3.12) |
+
+**Hold what the rider chose** (owner ruling 2026-12-19). A lost link is no
+reason to change anything the rider can feel: communication loss holds the
+current state whenever the component is fine in it for the long term, and
+*safe position after T* is for a state that is not. So *Hold* is every
+kind's default, and a released passive post **stays released** under *safe
+position after T* too (stuck unreleased would annoy a rider; an unexpected
+drop could hurt one): only a post that holds is released to extend.
+
+| Kind | Default | May declare | Note |
+|---|---|---|---|
+| Dropper | Hold | Safe position after T (extended) | A released passive post stays released at T; a powered post moves up |
+| Suspension | Hold | Safe position after T (the declared fallback setting) | |
+| Aero | Hold | Safe position after T (the declared fallback position) | A locked element holds (future-components 4.5) |
+| Fan | Hold | Safe position after T (stopped) | A head unit sends `STOP` when its activity ends (future-components 12.6) |
+| Gear changer | Hold: the gear stays | No | Shifting section 6 |
+| Tire | Hold: no new changes, an executing change finishes | No | Future-components 5.8 rule 4 |
+| Strength | Its own three (strength section 7.4 rule 6) | | Nothing engages on a lost link |
+| Brake | Not applicable (14) | | |
 
 **Dropper releases.**
 
@@ -491,14 +514,50 @@ overrides it with `radiant_act_motion_policy` (a weak function; the model's
 | Fan | A decrease goes on under a fault or a low battery; an increase, and anything under the lock, stops | Slowing a faulty or starved motor is safe, speeding it up is not |
 | Brake, strength | No motion procedure | Their commands start no motion that could be in flight |
 
+**STOP and CANCEL never freeze a motion part way by default** (owner ruling
+2026-12-19). `STOP` and `CANCEL` are always obeyed, and the procedure they
+end is *cancelled*. What happens to the mechanism is one of four policies:
+*keep* (stay where it got to), *return* (go back to where the motion began,
+at once), *finish* (complete the motion), *finish then return*. Each kind
+has a default, chosen so the rider is never left in a state nobody chose;
+a manufacturer may choose another per kind or per motion: the reference
+core takes the kind's default from its `stop_default` hook and a product
+overrides it with `radiant_act_stop_policy` (a weak function; the model's
+`stop_policy`), as `radiant_act_motion_policy` does for the table above. A
+return is a motion of the component's own (slot *component*), reported on
+page 1 and ended by a later command like any other; a `STOP` during it
+lets it finish.
+
+| Kind | Default | Why | What a manufacturer may choose |
+|---|---|---|---|
+| Aero | **Return** for a move; the lock motion **finishes** (the element locks) | Every position is ride-safe (4.3), but one left part way is none the rider chose. A lock left part way would hold the element still until a stationary unlock, a race nuisance | All four. *Keep* or *return* on the lock motion gives up the lock: the element is unlocked, never left *moving to lock position* with nothing moving |
+| Suspension | **Return** (the setting it began from) | A damper between two settings is in none the rider chose; the reported setting changes only when a change completes | All four (*keep* acts as *return*) |
+| Dropper, powered | **Keep**. OWNER-PENDING: *return* is the alternative | Every height is rideable, and a post that moves again after a `STOP` would surprise the rider | All four |
+| Dropper, a release | Ends where the post is, as letting go of a lever does | | Fixed |
+| Tire | **Keep**: the pressure reached (5.6, the same as `HOLD`) | A pressure held is safe; a tire is not pumped back | Fixed |
+| Fan | `STOP`: speed 0. `CANCEL`: the speed reached | Future-components section 12 | Fixed |
+| Gear changer | **Finishes** at the next gear | A chain cannot rest between two sprockets (shifting section 5.4) | Fixed |
+| Brake, strength | No motion procedure | | |
+
 **Component restart with a procedure outstanding.** The new session id makes
 every old procedure unknown. A controller that sees the session id change
 treats its outstanding procedures as *failed: restart* and reads the actual
-state before acting again.
+state before acting again. One exception (owner ruling 2026-12-19): **the
+first press after a component restart is delivered.** A *pressed* or
+*released* the remote sent just before it heard the new id, and never saw
+answered, was lost to the restart, not refused: the remote sends it again
+under the new id, with its press id and its age grown by the wait, once a
+tagged answer has confirmed the id (section 6), and only while it is less
+than 1 s old. A press made after the remote heard the new id goes at once:
+an `INPUT` (page 35 or 32) opens the slot's control session as `Request
+Control` would (section 8), so it never waits behind it.
 
 **Battery.** Below the declared low threshold a component refuses powered
 movement (*blocked: battery*) but still obeys a release to the safe state. A
-component that cannot reach its target ends *failed: battery*.
+component that cannot reach its target ends *failed: battery*. A battery
+whose reading is lost (its sensor failed) is not a low battery: the
+component keeps working and refuses nothing for it, and reports a low
+battery so a display prompts "check battery" (section 12.13).
 
 **Faults.** A fault puts the component in *degraded* mode. The fault field and
 a fault event say what failed. Degraded mode refuses motion commands it
@@ -841,7 +900,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
 | 48 | Phase 2 clarification: a **second configuration session** while another holds configuration is *rejected* reason 30, Control Point `0x05` (section 15.3), not *blocked* | 12.13, 15.3 |
 | 49 | Phase 2 clarification: an **override** starts with a rider-rank Motion or Mode command while automation is on or a lower rank set the target; further rider commands renew it; it ends at its timeout (cause 0), a rider preset (2), or the rider's `SET_MODE` or Release Control (1) | 12.6 |
-| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4; any command before `Request Control` in the session is *rejected* reason 1, on both radios | 12.9, 15.5 |
+| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4; any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press after a restart is delivered with no added latency) | 12.9, 15.5 |
 | 51 | Phase 2 clarification: `Request Control` with description revision `0xFF` is a controller that has no description, and is accepted | 15.1, 16.4 |
 | 52 | Phase 2 clarification: event 1 (procedure) is logged only for Motion and Mode procedures that executed | 20.3 |
 | 53 | Phase 2 clarification: a repeated `ri` frame is recognised against the last 4 accepted counters of its slot: it is answered and not run again, and is not counted as a bad tag | 14.4 |
@@ -1208,6 +1267,15 @@ called *inhibit*; there is no inhibit mode.
   any kind sends neither page 82 nor the Battery Service, and declares its
   power source in common declaration 4, so a display shows no battery
   instead of an unknown one.
+- **A battery whose reading is lost** (owner ruling 2026-12-19): the
+  component keeps working, for as long as it runs, and refuses nothing for
+  it. The low-battery rule of section 9 does not fire on a level nobody
+  knows. It reports a **low** battery so a head unit prompts "check
+  battery": page 82 with the level unknown (`0xFF`) and the battery status
+  *low* (byte 7 bits 4-6 = 4), and a page 53 notice (severity 0 notice,
+  part 1 battery or supply, failure 3 no signal) that says why. A notice
+  sets no fault bit and degrades nothing. The next level read ends both
+  (`radiant_act_battery_unavailable`, the model's `battery_unavailable`).
 
 ### 12.14 Targets: direction, limits, rounding and relative steps
 
@@ -1731,9 +1799,11 @@ a dropper describes itself once.
   command with its own counter (or request sequence on BLE).
 - **The press id** is 8 bits, raised by one at every press of a control and
   wrapping. The component keeps, per slot and control, the newest press id
-  it has accepted, P, and forgets it at a change of session. A press id q is
-  **new** when (q - P) mod 256 is 1-127, and otherwise **used**
-  ([radiant-shifting.md](radiant-shifting.md) section 5.4).
+  it has accepted, P. A new session starts with no P, so **the first press
+  of each control in a new session is new**, whatever its id (owner ruling
+  2026-12-19: the first press after a restart is delivered). After that a
+  press id q is **new** when (q - P) mod 256 is 1-127, and otherwise
+  **used** ([radiant-shifting.md](radiant-shifting.md) section 5.4).
 - **The press age** (`INPUT` parameter 5) is the time since the press began,
   sent on *released* and 0 on *pressed* and *held*. A *released* with a new
   press id and a press age inside the maximum age counts as one short press

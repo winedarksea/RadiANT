@@ -142,6 +142,7 @@
     },
     {
       "name": "device 6: pending while waiting for wheel speed, then running; expired when the speed never comes",
+      "notes": "An expired change rests where the tire is: no target, never the one before it (owner ruling 2026-12-19, 5.6).",
       "covers": ["§6 device 6", "§5.8 rule 8 waiting is not failing", "§5.6 validity and execution are separate limits"],
       "steps": [
         {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
@@ -172,7 +173,7 @@
         {
           "do": "advance",
           "ms": 5100,
-          "expect": {"outcome": {"never": ["EXPIRED", "R_NONE"]}, "state": {"pressure": 2700, "target": 2700}}
+          "expect": {"outcome": {"never": ["EXPIRED", "R_NONE"]}, "state": {"pressure": 2700, "target": null, "target_set": 0}}
         },
         {
           "do": "command",
@@ -320,6 +321,7 @@
     },
     {
       "name": "a sensor that fails mid-change; a stale reading; an empty reservoir",
+      "notes": "Page 1 validity follows the frozen 5.3 table: 3 faulted with the sensor fault raised; a stale but valid reading is 0, its age on page 2 (triage 2026-12-19).",
       "covers": ["§6 stale and invalid measurements", "§5.6 sensor fails during a change", "§5.6 reservoir exhausted"],
       "device": "tire-reservoir",
       "steps": [
@@ -338,7 +340,7 @@
           "expect": {
             "outcome": {"up": ["FAILED", "R_SENSOR"]},
             "faults": [[2, 4, 3, 255]],
-            "pages": [{"page": 1, "fields": {"validity": 2, "fault": 1, "target_set": 0}, "hex": "0103800CFFFF8AFF"}]
+            "pages": [{"page": 1, "fields": {"validity": 3, "fault": 1, "target_set": 0}, "hex": "0103800CFFFF8BFF"}]
           }
         },
         {"do": "local", "call": "measure", "args": [3200]},
@@ -349,7 +351,7 @@
           "as": "rider",
           "id": "stale",
           "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000},
-          "expect": {"result": ["BLOCKED", "R_MEASUREMENT_STALE"], "pages": [{"page": 1, "fields": {"validity": 1}}]}
+          "expect": {"result": ["BLOCKED", "R_MEASUREMENT_STALE"], "pages": [{"page": 1, "fields": {"validity": 0}}, {"page": 2, "fields": {"measurement_age": 44}}]}
         },
         {"do": "local", "call": "measure", "args": [3200]},
         {
@@ -371,8 +373,9 @@
       ]
     },
     {
-      "name": "a leak faster than the threshold: the leak event and a fault; a change stops when the loss outruns the pump",
-      "covers": ["§5.8 rule 6 leaks", "§5.12 feature bits", "§2.14 faults", "§5.14 event 17"],
+      "name": "a leak faster than the threshold: the leak event and a fault; a change outrun by the loss keeps trying for the leak effort, then stops",
+      "notes": "Owner ruling 2026-12-19 (5.8 rule 6): the pump keeps inflating for the maker's leak effort (120 s on this device) so the pressure falls more slowly, then stops, rests where it is (no target) and raises event 18.",
+      "covers": ["§5.8 rule 6 leaks", "§5.12 feature bits", "§2.14 faults", "§5.14 event 17", "§5.14 event 18"],
       "device": "tire-reservoir",
       "steps": [
         {"do": "advance", "ms": 0, "expect": {"state": {"features": 9371717}}},
@@ -390,16 +393,26 @@
           "do": "advance",
           "ms": 100,
           "expect": {
-            "outcome": {"up": ["FAILED", "R_LEAK"]},
+            "outcome": {"up": ["EXECUTING", "R_NONE"]},
             "events": ["EV_TIRE_LEAK", "EV_FAULT_RAISED"],
             "faults": [[1, 0, 8, 255]],
+            "state": {"mode": 0, "target_set": 1}
+          }
+        },
+        {"do": "advance", "ms": 119800, "expect": {"outcome": {"up": ["EXECUTING", "R_NONE"]}}},
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {
+            "outcome": {"up": ["FAILED", "R_LEAK"]},
+            "events": ["EV_TIRE_PUNCTURE"],
             "state": {"mode": 0, "target_set": 0}
           }
         },
         {
           "do": "command",
           "as": "rider",
-          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3000},
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 1500},
           "expect": {"result": ["BLOCKED", "R_FAULT"]}
         }
       ]

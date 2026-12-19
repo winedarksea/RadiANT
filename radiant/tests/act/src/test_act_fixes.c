@@ -796,4 +796,46 @@ ZTEST(act_fixes, test_at_fallback_rearms)
 	zassert_true(f.core.at_fallback);
 }
 
+/* Owner ruling R16 (2026-12-19, actuator 12.13): a battery whose reading is
+ * lost while the component is powered reports *low* on page 82 (byte 7
+ * 0xCF), a page 53 notice (no fault bit) says why, and nothing is refused
+ * for it; a reading again clears both. */
+ZTEST(act_fixes, test_battery_reading_lost)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+	struct radiant_act_tx tx;
+	struct radiant_act_proc *p;
+	bool seen = false;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	radiant_act_battery_unavailable(&f.core);
+	zassert_true(f.core.has_battery);
+	zassert_true(f.core.battery_unknown);
+	zassert_false(radiant_act_battery_low(&f.core), "nothing refused");
+	zassert_equal(f.core.nfaults, 1);
+	zassert_equal(f.core.faults[0].severity, 0, "a notice");
+	zassert_equal(f.core.faults[0].part, 1, "battery or supply");
+	zassert_equal(f.core.faults[0].failure, 3, "no signal");
+	zassert_equal(f.core.mode, RADIANT_ACT_MODE_MANUAL, "not degraded");
+	/* the second call changes nothing */
+	radiant_act_battery_unavailable(&f.core);
+	zassert_equal(f.core.nfaults, 1);
+	p = run(mv, sizeof(mv), 0);
+	zassert_equal(p->state, RADIANT_ACT_EXECUTING, "%u/%u", p->state,
+		      p->reason);
+	for (int i = 0; i < 400 && !seen; i++) {
+		message(&tx);
+		if (tx.page == RADIANT_ACT_PAGE_BATTERY) {
+			zassert_equal(tx.packets[0][7], 0xCF);
+			seen = true;
+		}
+	}
+	zassert_true(seen, "page 82 sent");
+	radiant_act_set_battery(&f.core, 80);
+	zassert_false(f.core.battery_unknown);
+	zassert_equal(f.core.nfaults, 0);
+	zassert_equal(f.core.battery, 80);
+}
+
 ZTEST_SUITE(act_fixes, NULL, NULL, NULL, NULL, NULL);

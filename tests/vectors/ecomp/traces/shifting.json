@@ -157,7 +157,7 @@
         {
           "do": "advance",
           "ms": 300,
-          "expect": {"state": {"gear": 6}, "outcome": {"after restart.p": ["REJECTED", "R_STALE_SESSION"]}}
+          "expect": {"state": {"gear": 7}, "outcome": {"after restart.p": ["COMPLETED", "BASIS_ASSUMED"]}}
         },
         {
           "do": "command",
@@ -170,17 +170,17 @@
         {
           "do": "advance",
           "ms": 300,
-          "expect": {"state": {"gear": 7}, "outcome": {"first after restart.p": ["COMPLETED", "BASIS_ASSUMED"]}}
+          "expect": {"state": {"gear": 8}, "outcome": {"first after restart.p": ["COMPLETED", "BASIS_ASSUMED"]}}
         },
-        {"do": "advance", "ms": 600000, "expect": {"state": {"gear": 7}}},
+        {"do": "advance", "ms": 600000, "expect": {"state": {"gear": 8}}},
         {"do": "tap", "as": "lever", "id": "after sleep", "control": 1},
         {
           "do": "advance",
           "ms": 300,
-          "expect": {"state": {"gear": 6}, "outcome": {"after sleep.p": ["COMPLETED", "BASIS_ASSUMED"]}}
+          "expect": {"state": {"gear": 7}, "outcome": {"after sleep.p": ["COMPLETED", "BASIS_ASSUMED"]}}
         }
       ],
-      "notes": "The first press after the gear changer restarts is refused (stale session) and moves nothing; the lever asks for control again and its next press shifts. The delay of the first press that shifts is one Request Control."
+      "notes": "The first press after the gear changer restarts is delivered with no added latency (owner ruling 2026-12-19): a verified input opens the lever's control session, so it shifts without waiting for Request Control; the lever's Request Control after it is harmless and its next press shifts too."
     },
     {
       "name": "device 2 / trial 1: two one-button pods with sides declared take opposite directions; with none, no usable assignment",

@@ -302,8 +302,14 @@ void radiant_act_aero_inputs(struct radiant_act_core *c, radiant_act_ms_t now,
 bool radiant_act_aero_automatic(struct radiant_act_core *c, radiant_act_ms_t now,
 				uint8_t target, uint8_t reason, int trigger);
 /* The mechanism jams: the motion fails, a lock in progress fails, and a
- * fault (critical, actuator, jammed) is raised. */
+ * fault (critical, actuator, jammed) is raised. CLEAR_FAULT or a restart
+ * ends the jam, and the element moves again (2.14). */
 void radiant_act_aero_jam(struct radiant_act_core *c, radiant_act_ms_t now);
+/* The element's own reference run finished (4.4): an estimated position is
+ * known again. Until then, after a restart, an element with estimated
+ * feedback reports its position basis *unknown* (3). */
+void radiant_act_aero_reference_done(struct radiant_act_core *c,
+				    radiant_act_ms_t now);
 
 /* ── A maker's automation, the sample (4.6 recommended defaults) ────────── */
 

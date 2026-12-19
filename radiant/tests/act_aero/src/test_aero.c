@@ -28,6 +28,26 @@ struct fx {
 
 static struct fx fx;
 
+/* The manufacturer's STOP policy (radiant_act_stop_policy, owner ruling
+ * 2026-12-19): -1 takes the kind's default, as the core's weak one does;
+ * the parity and vector suites of this binary never set it. */
+static int stop_override = -1;
+
+uint8_t radiant_act_stop_policy(struct radiant_act_core *c,
+				const struct radiant_act_proc *p,
+				uint8_t kind_default)
+{
+	(void)c;
+	(void)p;
+	return stop_override >= 0 ? (uint8_t)stop_override : kind_default;
+}
+
+static void no_override(void *fixture)
+{
+	(void)fixture;
+	stop_override = -1;
+}
+
 static uint32_t rnd(void *user, uint8_t bits)
 {
 	struct fx *f = user;
@@ -77,6 +97,7 @@ static void plain(void)
 static void start(void (*kind)(void), void (*tweak)(void))
 {
 	memset(&fx, 0, sizeof(fx));
+	stop_override = -1;
 	fx.rng = 0x2468ACE1u;
 	fx.now = 1000;
 	radiant_act_aero_config_defaults(&fx.ac);
@@ -473,24 +494,131 @@ ZTEST(aero_kind, test_supersession)
 }
 
 /* "packet loss: a lost cancel ... still cancels" (the retransmit is the
- * core's: here, CANCEL stops where the element is) */
-ZTEST(aero_kind, test_cancel_stops_where_it_is)
+ * core's). Owner ruling 2026-12-19 (actuator 9): CANCEL never leaves the
+ * element part way; the aero default goes back to where the move began. */
+ZTEST(aero_kind, test_cancel_returns_to_the_start)
 {
 	uint8_t slot;
 	struct radiant_act_proc *go;
+	struct radiant_act_proc *m;
 	uint8_t at;
 
 	start(panel, NULL);
 	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	go = move_to(slot, 100);
 	advance(300);
-	expect(op(slot, RADIANT_ACT_OP_CANCEL), ST(COMPLETED), ST(BASIS_MEASURED));
-	expect(go, ST(CANCELLED), R(NONE));
-	zassert_false(fx.aero.has_target);
 	at = page1().position;
 	zassert_true(at >= 25 && at <= 35, "%u", at);
+	expect(op(slot, RADIANT_ACT_OP_CANCEL), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(go, ST(CANCELLED), R(NONE));
+	m = radiant_act_motion(&fx.core);
+	zassert_not_null(m, "the element's own return");
+	zassert_equal(m->slot, RADIANT_ACT_COMPONENT);
+	zassert_true(fx.aero.has_target);
+	zassert_equal(fx.aero.target, 0);
+	advance(500);
+	zassert_equal(page1().position, 0);
+	zassert_false(fx.aero.has_target);
+	zassert_is_null(radiant_act_motion(&fx.core));
+	/* a STOP of the return itself: the return finishes */
+	go = move_to(slot, 100);
+	advance(300);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	advance(20);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_true(fx.aero.has_target, "the return goes on");
+	advance(500);
+	zassert_equal(page1().position, 0);
+}
+
+/* The manufacturer's KEEP (radiant_act_stop_policy): the element stops
+ * where it is, as before the ruling. */
+ZTEST(aero_kind, test_stop_policy_keep_stops_where_it_is)
+{
+	uint8_t slot;
+	struct radiant_act_proc *go;
+	uint8_t at;
+
+	start(panel, NULL);
+	stop_override = RADIANT_ACT_STOP_KEEP;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	go = move_to(slot, 100);
+	advance(300);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(go, ST(CANCELLED), R(NONE));
+	zassert_false(fx.aero.has_target);
+	zassert_is_null(radiant_act_motion(&fx.core));
+	at = page1().position;
 	advance(500);
 	zassert_equal(page1().position, at);
+}
+
+/* The manufacturer's FINISH_RETURN: on to the target, then back. */
+ZTEST(aero_kind, test_stop_policy_finish_then_return)
+{
+	uint8_t slot;
+	struct radiant_act_proc *go;
+
+	start(panel, NULL);
+	stop_override = RADIANT_ACT_STOP_FINISH_RETURN;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	go = move_to(slot, 100);
+	advance(300);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(go, ST(CANCELLED), R(NONE));
+	zassert_equal(fx.aero.target, 100);
+	advance(650);
+	zassert_true(page1().position >= 90, "%u", page1().position);
+	advance(1000);
+	zassert_equal(page1().position, 0);
+	zassert_is_null(radiant_act_motion(&fx.core));
+}
+
+/* A STOP meets the lock motion: by default it finishes (no element left
+ * *moving to lock position* with nothing moving, 4.5). */
+ZTEST(aero_kind, test_stop_during_the_lock_motion_finishes)
+{
+	uint8_t slot;
+	struct radiant_act_proc *lock;
+
+	start(plain, NULL);
+	fx.aero.cfg.lock_position = 100;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	lock = op(slot, RADIANT_ACT_OP_LOCK);
+	advance(200);
+	zassert_equal(fx.aero.lock, LK(MOVING));
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(lock, ST(EXECUTING), R(NONE));
+	advance(2000);
+	zassert_equal(page1().position, 100);
+	zassert_equal(fx.aero.lock, LK(VERIFIED));
+	zassert_equal(lock->state, ST(COMPLETED));
+	zassert_true(fx.core.locked);
+}
+
+/* A manufacturer's KEEP on the lock motion gives the lock up: unlocked,
+ * never a lock state stuck at *moving* (owner ruling 2026-12-19). */
+ZTEST(aero_kind, test_stop_policy_keep_unlocks_the_lock_motion)
+{
+	uint8_t slot;
+	struct radiant_act_proc *lock;
+	uint8_t at;
+
+	start(plain, NULL);
+	stop_override = RADIANT_ACT_STOP_KEEP;
+	fx.aero.cfg.lock_position = 100;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	lock = op(slot, RADIANT_ACT_OP_LOCK);
+	advance(200);
+	expect(op(slot, RADIANT_ACT_OP_CANCEL), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(lock, ST(CANCELLED), R(NONE));
+	zassert_false(fx.core.locked);
+	zassert_equal(fx.aero.lock, LK(UNLOCKED));
+	zassert_equal(page1().lock, LK(UNLOCKED));
+	at = page1().position;
+	advance(2000);
+	zassert_equal(page1().position, at);
+	zassert_equal(fx.aero.lock, LK(UNLOCKED));
 }
 
 /* "device 4: automatic mode on input records, its own sensor and a bound
@@ -704,6 +832,72 @@ ZTEST(aero_kind, test_jam_fails_the_lock)
 	zassert_true(page1().fault);
 	zassert_equal(fx.core.mode, ST(MODE_DEGRADED));
 	zassert_equal(events(RADIANT_ACT_EV_FAULT_RAISED), 1);
+}
+
+/* A jam ends with CLEAR_FAULT (triage 2026-12-19): the element moves
+ * again. */
+ZTEST(aero_kind, test_jam_cleared_by_clear_fault)
+{
+	static const uint8_t clear[] = { RADIANT_ACT_OP_CLEAR_FAULT };
+	uint8_t slot;
+	uint8_t svc;
+	struct radiant_act_proc *p;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	svc = pair(RADIANT_ACT_WINDOW_APP, 2);
+	radiant_act_slot_of(&fx.core, svc)->role = RADIANT_ACT_ROLE_SERVICE;
+	(void)move_to(slot, 100);
+	advance(200);
+	radiant_act_aero_jam(&fx.core, fx.now);
+	zassert_true(fx.aero.jam);
+	p = cmd(svc, clear, sizeof(clear));
+	zassert_equal(p->state, ST(COMPLETED), "state %u reason %u", p->state,
+		      p->reason);
+	zassert_false(fx.aero.jam);
+	zassert_false(page1().fault);
+	(void)move_to(slot, 60);
+	advance(1000);
+	zassert_equal(page1().position, 60, "it moves again");
+}
+
+/* A jam ends with the restart (2.14). */
+ZTEST(aero_kind, test_jam_cleared_by_restart)
+{
+	uint8_t slot;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(200);
+	radiant_act_aero_jam(&fx.core, fx.now);
+	zassert_true(fx.aero.jam);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_false(fx.aero.jam);
+}
+
+/* 4.4 (triage 2026-12-19): an estimated element reports its position basis
+ * unknown (3) from a restart until its reference run, then estimated; a
+ * completion meanwhile is *assumed* (3 there is *already*). */
+ZTEST(aero_kind, test_basis_unknown_before_the_reference_run)
+{
+	uint8_t slot;
+	struct radiant_act_proc *go;
+
+	start(plain, NULL);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_true(fx.aero.no_reference);
+	zassert_equal(page1().basis, 3u);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	go = move_to(slot, 40);
+	advance(2000);
+	expect(go, ST(COMPLETED), ST(BASIS_ASSUMED));
+	radiant_act_aero_reference_done(&fx.core, fx.now);
+	zassert_false(fx.aero.no_reference);
+	zassert_equal(page1().basis, ST(BASIS_ESTIMATED));
+	go = move_to(slot, 80);
+	advance(2000);
+	expect(go, ST(COMPLETED), ST(BASIS_ESTIMATED));
 }
 
 /* An element whose lock holds where it is (declaration 16 bit 6). */
@@ -922,4 +1116,4 @@ ZTEST(aero_kind, test_declaration_18_exact_times)
 	hex_is(d, "391253000B00FFFF", 8);
 }
 
-ZTEST_SUITE(aero_kind, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(aero_kind, NULL, NULL, NULL, no_override, NULL);

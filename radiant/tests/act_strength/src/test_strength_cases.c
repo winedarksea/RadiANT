@@ -501,7 +501,8 @@ ZTEST(strength_cases, test_schedule_guarantees)
 		zassert_true(since1 <= 2, "message %d: page 1 gap", i);
 		since_discovery = (p[0] == 48 || p[0] == 49 || p[0] == 57)
 					  ? 0 : since_discovery + 1;
-		/* OWNER-PENDING discovery gap: one in 64 average, single 65 */
+		/* 4.6: at least once per 64, up to one late (triage
+		 * 2026-12-19) */
 		zassert_true(since_discovery <= 65, "message %d: discovery", i);
 		if (p[0] == 2 && (p[1] | p[2] << 8) == attempt) {
 			head_wait = -1;
@@ -523,6 +524,35 @@ ZTEST(strength_cases, test_schedule_guarantees)
 		}
 	}
 	zassert_equal(rig.st.dropped, 0);
+}
+
+/* 4.6 (owner ruling 2026-12-19): outside a pairing window, root sets on
+ * the air (section 28 frames on the even messages) leave page 1 its bound
+ * of two; the frames wait a message. */
+ZTEST(strength_cases, test_page1_bound_outside_a_window)
+{
+	uint32_t since1 = 0;
+	uint32_t worst = 0;
+	int roots = 0;
+	uint8_t p[8];
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	zassert_equal(rig.core.s28.win, RADIANT_ACT_WIN_NONE);
+	for (int i = 0; i < 400; i++) {
+		if (rig.core.s28.root_i >= rig.core.s28.root_n) {
+			/* a root set to send, as after a pairing, all of it */
+			memset(rig.core.s28.root_frames, 0xEE,
+			       sizeof(rig.core.s28.root_frames));
+			rig.core.s28.root_i = 0;
+			rig.core.s28.root_n = 8;
+		}
+		msg(p);
+		roots += p[0] == 0xEE;
+		since1 = p[0] == 1 ? 0 : since1 + 1;
+		worst = since1 > worst ? since1 : worst;
+	}
+	zassert_true(roots > 50, "root frames sent: %d", roots);
+	zassert_true(worst <= 2, "page 1 gap %u", worst);
 }
 
 ZTEST(strength_cases, test_live_record_is_never_queued)
