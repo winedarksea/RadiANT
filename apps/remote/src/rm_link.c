@@ -585,6 +585,8 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		drop_held(l, index);
 	}
 	if (!l->ctl.have_session) {
+		/* Not sent: no *held* or *released* may follow it. */
+		l->down[index] = false;
 		ask_session(l, now);
 		pump(l);
 		return -EAGAIN;

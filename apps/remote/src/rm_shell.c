@@ -67,14 +67,15 @@ static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-static void release_fn(struct k_work *w);
-static K_WORK_DELAYABLE_DEFINE(release_work, release_fn);
-static uint8_t release_index;
+/* One release per control, so overlapping presses each end. */
+static struct k_work_delayable release_work[RM_CONTROLS_MAX];
+static bool release_ready;
 
 static void release_fn(struct k_work *w)
 {
-	ARG_UNUSED(w);
-	rm_post_input(release_index, false);
+	struct k_work_delayable *d = k_work_delayable_from_work(w);
+
+	rm_post_input((uint8_t)(d - release_work), false);
 }
 
 static int cmd_press(const struct shell *sh, size_t argc, char **argv)
@@ -86,9 +87,14 @@ static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "control 0-%u", rm_controls() - 1u);
 		return -EINVAL;
 	}
-	release_index = i;
+	if (!release_ready) {
+		for (uint8_t k = 0; k < RM_CONTROLS_MAX; k++) {
+			k_work_init_delayable(&release_work[k], release_fn);
+		}
+		release_ready = true;
+	}
 	rm_post_input(i, true);
-	(void)k_work_reschedule(&release_work, K_MSEC(ms));
+	(void)k_work_reschedule(&release_work[i], K_MSEC(ms));
 	shell_print(sh, "control %u pressed for %u ms", i, ms);
 	return 0;
 }

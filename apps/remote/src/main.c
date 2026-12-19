@@ -98,10 +98,20 @@ struct ev {
 
 K_MSGQ_DEFINE(evq, sizeof(struct ev), 24, 4);
 
+/* A terminal or a close the full queue could not take: the rm thread
+ * picks it up from here, or the link would wait on it for ever. */
+static atomic_t lost_end;    /* 1 sent, 2 failed */
+static atomic_t lost_close;
+
 static void post(const struct ev *e)
 {
 	if (k_msgq_put(&evq, e, K_NO_WAIT) != 0) {
 		counts.queue_full++;
+		if (e->type == EV_SENT || e->type == EV_FAILED) {
+			(void)atomic_set(&lost_end, e->type == EV_SENT ? 1 : 2);
+		} else if (e->type == EV_CLOSED) {
+			(void)atomic_set(&lost_close, 1);
+		}
 	}
 }
 
@@ -175,6 +185,9 @@ static uint8_t in_n;
 static uint8_t out_blk[3][8];
 static uint8_t out_next;
 static uint8_t frame_buf[8];
+/* frame_buf or out_blk is the radio's until its terminal (or the close):
+ * nothing is copied into them before, whatever rm_link thinks. */
+static bool out_owned;
 
 static void burst_feed(void)
 {
@@ -196,11 +209,15 @@ static int io_send_frame(void *user, const uint8_t frame[8])
 	if (!ch_open || ch_closing) {
 		return -ENOTCONN;
 	}
+	if (out_owned) {
+		return -EBUSY;
+	}
 	memcpy(frame_buf, frame, sizeof(frame_buf));
 	if (radiant_ant_acknowledge_message_tx(RM_CH, 8u, frame_buf) != 0) {
 		counts.refused++;
 		return -EBUSY;
 	}
+	out_owned = true;
 	return 0;
 }
 
@@ -210,11 +227,15 @@ static int io_send_burst(void *user, const uint8_t burst[24])
 	if (!ch_open || ch_closing) {
 		return -ENOTCONN;
 	}
+	if (out_owned) {
+		return -EBUSY;
+	}
 	memcpy(out_blk, burst, sizeof(out_blk));
 	if (radiant_ant_burst_tx(RM_CH, 8u, out_blk[0], RADIANT_ANT_BURST_SEGMENT_START) != 0) {
 		counts.refused++;
 		return -EBUSY;
 	}
+	out_owned = true;
 	out_next = 1u;
 	burst_feed();
 	return 0;
@@ -456,6 +477,32 @@ static uint32_t identity(void)
 
 /* ── The rm thread ──────────────────────────────────────────────────────── */
 
+/* A terminal of ours. One with nothing out (a late one, after the close
+ * already handed the frame back) is not the current item's. */
+static void out_ended(int64_t now, bool ok)
+{
+	if (!out_owned) {
+		return;
+	}
+	out_owned = false;
+	out_next = 3u;
+	rm_link_sent(&link, now, ok);
+}
+
+static void ch_closed(int64_t now)
+{
+	(void)radiant_ant_channel_unassign(RM_CH);
+	ch_open = false;
+	ch_closing = false;
+	counts.closes++;
+	counts.open = false;
+	if (out_owned) {
+		out_owned = false; /* the unassign hands every block back */
+		out_next = 3u;
+		rm_link_sent(&link, now, false); /* whatever was out is lost */
+	}
+}
+
 static void rm_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -473,6 +520,22 @@ static void rm_thread_fn(void *a, void *b, void *c)
 		}
 		now = k_uptime_get();
 		(void)rm_lock();
+		if (atomic_set(&lost_close, 0) != 0) {
+			(void)atomic_set(&lost_end, 0);
+			if (ch_open) {
+				ch_closed(now);
+			}
+		}
+		switch (atomic_set(&lost_end, 0)) {
+		case 1:
+			out_ended(now, true);
+			break;
+		case 2:
+			out_ended(now, false);
+			break;
+		default:
+			break;
+		}
 		switch (e.type) {
 		case EV_INPUT:
 			linger_until = now + CONFIG_REMOTE_LINGER_MS;
@@ -502,19 +565,13 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		case EV_SENT:
 		case EV_FAILED:
-			out_next = 3u;
-			rm_link_sent(&link, now, e.type == EV_SENT);
+			out_ended(now, e.type == EV_SENT);
 			break;
 		case EV_NEXT_BLOCK:
 			burst_feed();
 			break;
 		case EV_CLOSED:
-			(void)radiant_ant_channel_unassign(RM_CH);
-			ch_open = false;
-			ch_closing = false;
-			counts.closes++;
-			counts.open = false;
-			rm_link_sent(&link, now, false); /* whatever was out is lost */
+			ch_closed(now);
 			break;
 		case EV_REOPEN:
 			if (ch_open && !ch_closing) {

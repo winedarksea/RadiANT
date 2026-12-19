@@ -117,6 +117,7 @@ struct ev {
 };
 
 K_MSGQ_DEFINE(evq, sizeof(struct ev), 32, 4);
+static atomic_t xfer_end_lost;
 
 void eq_kick(void)
 {
@@ -172,6 +173,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	}
 	if (k_msgq_put(&evq, &e, K_NO_WAIT) != 0) {
 		counts.queue_full++;
+		if (e.type == EV_XFER_END) {
+			/* the eq thread picks it up, or the burst stays busy */
+			(void)atomic_set(&xfer_end_lost, 1);
+		}
 	}
 }
 
@@ -292,6 +297,12 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		(void)eq_lock();
 		if (rc != 0) {
 			e.type = EV_TICK;
+		}
+		if (atomic_set(&xfer_end_lost, 0) != 0 && e.type != EV_XFER_END) {
+#if defined(CONFIG_EQUIPMENT_ANT)
+			burst_busy = false;
+			blk1_pending = false;
+#endif
 		}
 		switch (e.type) {
 		case EV_SLOT:
