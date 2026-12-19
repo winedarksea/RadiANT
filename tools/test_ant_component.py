@@ -1190,7 +1190,9 @@ def pair_over_air(c, pairer, others=(), confirm=True, limit=600):
         if pairer.state == "confirming" and confirm and ctl is None:
             ctl = A.RadiantController(pairer.k_slot, pairer.slot, c.device_type,
                                       c.devnum, c.clock, component=c)
-            pairer.answered(request_control(c, pairer, ctl)[0] == A.COMPLETED)
+            result = request_control(c, pairer, ctl)
+            if result is not None:              # a verified tagged answer
+                pairer.answered(result[0] == A.COMPLETED)
         if pairer.state in ("failed", "table full"):
             break
         if pairer.state == "confirming" and not confirm:
@@ -1844,6 +1846,170 @@ class Review1c41bae2Tests(unittest.TestCase):
         self.assertTrue(events(c, A.EV_GC_PROTECTION))
         c.advance(200)
         self.assertEqual(c.gear, 4)
+
+    def test_f18_standby_steps_one_message_each(self):
+        c = make("dropper")
+        c.awake_until = c.now - 1
+        pages = []
+        for _ in range(130 * 30):
+            tx = c.radiant_slot()
+            if tx is not None:
+                pages.append(tx.page)
+            c.clock.advance(c.observer_period_ms() / 30)
+        self.assertIn(48, pages[1:129])
+
+    def test_f19_reply_index_outside_its_set(self):
+        c = make("dropper")
+        c.open_window()
+        for i in (0, 1, 2, 3, 4, 6):
+            c.radiant_receive(bytes([61, i << 4 | 5]) + bytes(6))
+        self.assertIsNone(A.decode_pairing_frame(bytes([61, 0x65]) + bytes(6))
+                          ["frame"])
+        self.assertIsNone(A.decode_pairing_frame(bytes([60, 0x76]) + bytes(6))
+                          ["frame"])
+        self.assertIsNone(A.decode_pairing_frame(bytes([60, 0x54]) + bytes(6))
+                          ["frame"])
+
+    def test_f20_page_request_index_bounds(self):
+        c = make("suspension")
+        c.radiant_receive(bytes([70, 255, 255, 9, 16, 1, 51, 1]))
+        self.assertFalse(c.public_q)
+        c.radiant_receive(bytes([70, 255, 255, 9, 255, 1, 51, 1]))
+        self.assertEqual(len(c.public_q), 16)
+
+    def test_f21_truncated_writes(self):
+        c = make("suspension")
+        r = ble(c, window=A.WINDOW_REMOTE)
+        c.ble_write(r.conn, A.CHAR_CONTROL_POINT, bytes([A.OP_SET_POSITION]))
+        cp = A.decode_cp_response(c.kind, c.ble_out[-1].value)
+        self.assertEqual(cp["result"], A.CP_INVALID_PARAMETER)
+        c = make("suspension")
+        app = ble(c)
+        c.confirm_stationary()
+        c.ble_write(app.conn, A.CHAR_CONTROL_POINT,
+                    bytes([A.OP_SET_PARAMETER, 1, 5]))
+        self.assertEqual(c.param(1), 0)
+        self.assertEqual(A.decode_cp_response(c.kind, c.ble_out[-1].value)
+                         ["result"], A.CP_INVALID_PARAMETER)
+
+    def test_f22_root_after_tagged_answer(self):
+        c = make("tire", section28=S28.ComponentSection28(x_auth=True))
+        c.open_window()
+        for _ in range(3):
+            step(c)
+        slot = c.pair_radiant(KEY1)
+        r = A.RadiantController(KEY1, slot, c.device_type, c.devnum, c.clock,
+                                component=c)
+        c.radiant_receive(r.command(REQUEST))
+        for _ in range(10):
+            tx = step(c)
+            if tx.page in (33, 60):
+                self.assertEqual((tx.page, tx.tagged_to), (33, slot))
+                return
+        self.fail("no Request Control answer")
+
+    def test_f30_ble_sequence_survives_reconnect(self):
+        c = make("suspension")
+        r = ble(c, window=A.WINDOW_REMOTE)
+        run(c, r, dict(opcode=A.OP_STEP, steps=1))
+        c.advance(300)
+        c.ble_disconnect(r.conn)
+        r = A.BleController(c, r.address)
+        r.send(REQUEST)
+        run(c, r, dict(opcode=A.OP_STEP, steps=1))
+        c.advance(300)
+        self.assertEqual(c.setting, 2)
+
+    def test_f31_verified_answer_confirms_whatever_its_result(self):
+        c = make("suspension", section28=S28.ComponentSection28(x_auth=True))
+        c.open_window(A.WINDOW_REMOTE)
+        p = S28.RadiantPairer(c.clock)
+        pair_over_air(c, p, confirm=False, limit=200)
+        ctl = A.RadiantController(p.k_slot, p.slot, c.device_type, c.devnum,
+                                  c.clock, component=c)
+        result = request_control(c, p, ctl, dict(REQUEST, description_revision=3))
+        self.assertFalse(c.slots[p.slot].pending)
+        self.assertEqual(result, (A.REJECTED, A.R_NOT_CONFIGURED))
+        p.answered(result[0] == A.COMPLETED)
+        self.assertEqual(p.state, "joined")
+
+    def test_f32_stale_answer_budget_without_x_auth(self):
+        c = make("tire")
+        r = radiant(c)
+        r.session_id ^= 1
+        for _ in range(5):
+            c.radiant_receive(r.command(REQUEST))
+        pages = [step(c).page for _ in range(16)]
+        self.assertLessEqual(pages.count(33) + pages.count(48), 4, pages)
+
+    def test_f23_strength_racp_range_and_delete(self):
+        c = make("strength")
+        app = ble(c)
+        c.attempt()
+        c.attempt()
+        c.attempt()
+        c.ble_write(app.conn, A.CHAR_RACP, A.encode_racp(dict(
+            opcode=A.RACP_REPORT_NUMBER, operator=A.RACP_OP_RANGE,
+            filter_type=A.FILTER_ATTEMPT, operand=0, operand_2=1)))
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value).get("count"), 2)
+        before = len(c.ble_out)
+        c.ble_write(app.conn, A.CHAR_RACP,
+                    bytes([A.RACP_DELETE, A.RACP_OP_ALL, A.FILTER_ATTEMPT]))
+        self.assertEqual(len(c.ble_out), before + 1)    # no records sent
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value)["response_code"],
+                         A.RACP_OPCODE_NOT_SUPPORTED)
+
+    def test_f24_earlier_sessions_on_ble_all_only(self):
+        c = make("strength")
+        app = ble(c)
+        c.attempt()
+        c.end_set(A.SET_END_COMMAND)
+        c.power_loss()
+        app = A.BleController(c, app.address)
+        app.send(REQUEST)
+        c.ble_write(app.conn, A.CHAR_RACP,
+                    bytes([4, A.RACP_OP_ALL, A.FILTER_ATTEMPT]))
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value).get("count"), 1)
+        c.ble_write(app.conn, A.CHAR_RACP, A.encode_racp(dict(
+            opcode=A.RACP_REPORT_NUMBER, operator=A.RACP_OP_GE,
+            filter_type=A.FILTER_ATTEMPT, operand=0)))
+        self.assertEqual(A.decode_racp(c.ble_out[-1].value).get("count"), 0)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["set_started"], 0)
+
+    def test_f25_strength_set_groups(self):
+        c = make("strength")
+        c.attempt()
+        c.end_set(A.SET_END_COMMAND)
+        notes = [A.decode_strength_notification(False, t.value) for t in c.ble_out
+                 if t.char == A.CHAR_STRENGTH_SET]
+        groups = {g for note in notes for g in note["groups"]}
+        self.assertTrue({"time", "close", "result"} <= groups, groups)
+        self.assertNotIn("session", groups)
+
+    def test_f26_strength_statistics(self):
+        c = make("strength")
+        for m in (500, 600, 800, 450):
+            c.attempt(mcv=m, counted=m != 800)
+        c.end_set(A.SET_END_COMMAND)
+        p = A.decode_page(c.kind, c._set_page(c.sets[-1], 13))
+        self.assertEqual((p["fastest_mcv"], p["fastest_attempt_lo"], p["mean_mcv"]),
+                         (600, 1, 517))
+
+    def test_f27_set_index_is_a_count(self):
+        c = make("strength", stored_sets=2)
+        for _ in range(5):
+            c.attempt()
+            c.end_set(A.SET_END_COMMAND)
+        self.assertEqual(A.decode_page(c.kind, c._set_page(c.sets[-1], 11))
+                         ["set_index"], 4)
+
+    def test_f28_extension_fits_the_mtu(self):
+        fields = {"record_id": 0, "set_id": 0, "groups": ["head"], "head.flags": 0,
+                  "head.mcv": 500, "extension": "AB" * 13}
+        notes = A.pack_strength_record(True, fields, mtu=23)
+        self.assertLessEqual(max(map(len, notes)), 20)
+        last = A.decode_strength_notification(True, notes[-1])
+        self.assertEqual(last["extension"], "AB" * 13)
 
 if __name__ == "__main__":
     unittest.main()

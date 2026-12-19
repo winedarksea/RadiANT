@@ -414,6 +414,9 @@ class ComponentSection28(A.Section28Hooks):
                 win["status"] == A.PAIR_ACCEPTED and win["confirmed"]):
             return win["result"]
         if not self.root_frames and self.root_queue:
+            index, _sid, counter = self.root_queue[0]
+            if any(q[0] == index and q[1] == counter for q in c.tagged_q):
+                return None     # the tagged answer goes first (28.2.4)
             self.root_frames = self._root_frames_for(c, self.root_queue.pop(0))
         if self.root_frames:
             return self.root_frames.pop(0)
@@ -430,7 +433,7 @@ class ComponentSection28(A.Section28Hooks):
     def stale_answer_allowed(self, c):
         """At most one stale-session window in any 4W messages (28.2.6)."""
         if not self.keyed:
-            return True
+            return A.Section28Hooks.stale_answer_allowed(self, c)
         m = self.message_index(c)
         if self._last_stale is not None and m - self._last_stale < 4 * self.w:
             return False
@@ -496,7 +499,8 @@ class RadiantPairer:
       then ``acked(ok)`` with that frame's outcome;
     - ``request_sent(session_id, counter)`` for each Request Control it
       sends on the slot (the root set answers one), and ``answered(ok)``
-      with the first one's outcome;
+      when the tagged answer to the first one arrives, `ok` its success
+      (a verified answer confirms the slot whatever its result, 28.1.6);
     - ``tick()`` after moving the clock.
 
     ``state``: searching, matching, keys, sending, result, confirming,
@@ -637,8 +641,12 @@ class RadiantPairer:
         self.asked = (session_id, counter, self.clock.now)
 
     def answered(self, ok):
+        """The tagged answer to the first Request Control arrived. It
+        verifies under K_slot, so the slot is confirmed whatever its result
+        (28.1.6); `ok` False (for example *rejected: not configured*) means
+        describe the controller and ask again, not a failed pairing."""
         if self.state == "confirming":
-            self.state = "joined" if ok else "failed"
+            self.state = "joined"
 
     def needs_root(self, period_ms):
         """True when the controller should send Request Control again: no

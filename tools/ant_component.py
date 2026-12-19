@@ -508,6 +508,7 @@ ATT_INSUFFICIENT_ENCRYPTION = 0x0F
 ATT_INSUFFICIENT_AUTHENTICATION = 0x05
 ATT_CCCD_IMPROPER = 0xFD
 ATT_PROCEDURE_IN_PROGRESS = 0xFE
+ATT_INVALID_LENGTH = 0x0D          # Invalid Attribute Value Length
 
 
 def uuid(alias: int) -> str:
@@ -1555,19 +1556,27 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
     out = {"opcode": opcode}
     rest = body[1:]
     if opcode == OP_SET_PARAMETER:
+        if not rest:
+            return dict(out, incomplete=True)
         pid = rest[0]
         out["parameter"] = pid
         spec = parameter_spec(kind, pid)
         pos = 1
         if spec and spec[2]:          # a list: the index follows the id
+            if len(rest) < 2:
+                return dict(out, incomplete=True)
             out["index"] = rest[1]
             pos = 2
         width = spec[1] if spec else len(rest) - pos
+        if len(rest) < pos + width:
+            out["incomplete"] = True  # a value shorter than its type
         out["value"] = from_le(rest[pos:pos + width],
                                signed=bool(spec and spec[0] in TYPE_SIGNED))
         out["value_length"] = width
         return out
     if opcode == OP_GET_PARAMETER:
+        if not rest:
+            return dict(out, incomplete=True)
         out["parameter"] = rest[0]
         spec = parameter_spec(kind, rest[0])
         if len(rest) > 1 and (spec is None or spec[2]) and not (
@@ -1575,6 +1584,9 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
             out["index"] = rest[1]
         return out
     if opcode == OP_ADD_CONTROLLER:
+        if len(rest) < 2 or len(rest) < (
+                18 if rest[1] == TRANSPORT_RADIANT else 41):
+            return dict(out, incomplete=True)
         out["role"], out["transport"] = rest[0], rest[1]
         if rest[1] == TRANSPORT_RADIANT:
             out["k_slot"] = rest[2:18].hex().upper()
@@ -1589,8 +1601,10 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
         out["raw"] = rest.hex().upper()
         return out
     pos = 0
-    for name, width, signed, _optional in layout:
+    for name, width, signed, optional in layout:
         if pos + width > len(rest):
+            if not optional:
+                out["incomplete"] = True    # a required field is missing
             break
         chunk = rest[pos:pos + width]
         out[name] = chunk.hex().upper() if name == "query" else from_le(chunk, signed)
@@ -2040,6 +2054,9 @@ def pack_strength_record(attempt: bool, fields: dict, mtu=23,
             used = 0
         notes[-1].append(name)
         used += size
+    if "extension" in fields and used + 1 + len(
+            bytes.fromhex(fields["extension"])) > room:
+        notes.append([])        # the whole extension, last, on its own
     order = {name: bit for bit, name, _ in table}
     out = []
     for i, names in enumerate(notes):
@@ -2474,11 +2491,15 @@ def decode_pairing_beacon(data) -> dict:
     elif page == PAGE_PAIRING and b1 == 0x00:
         out["frame"] = "result"
         out.update(unpack(PAGE60_RESULT, data))
-    elif page == PAGE_PAIRING and count == PAIR_BEACON_COUNT:
+    # Key and root frames only with an index their set has (28.1.4-28.2.4).
+    elif page == PAGE_PAIRING and count == PAIR_BEACON_COUNT and \
+            1 <= index <= PAIR_KEY_FRAMES:
         out.update(frame="key", index=index, chunk=data[2:8].hex().upper())
-    elif page == PAGE_PAIRING and count == PAIR_ROOT_FRAMES:
+    elif page == PAGE_PAIRING and count == PAIR_ROOT_FRAMES and \
+            index < PAIR_ROOT_FRAMES:
         out.update(frame="root", index=index, chunk=data[2:8].hex().upper())
-    elif page == PAGE_PAIRING_REPLY and count == PAIR_KEY_FRAMES:
+    elif page == PAGE_PAIRING_REPLY and count == PAIR_KEY_FRAMES and \
+            index < PAIR_KEY_FRAMES:
         out.update(frame="key", index=index, chunk=data[2:8].hex().upper())
     else:
         out["frame"] = None
@@ -2614,7 +2635,12 @@ class Section28Hooks:
         return page
 
     def stale_answer_allowed(self, component):
-        """Whether a stale-session answer may take a window now (28.2.6)."""
+        """Whether a stale-session answer may take a window now: at most
+        one window in any 4W messages, W = 4 without X_AUTH (14.1)."""
+        m, last = component.msg_index, component._last_stale_msg
+        if last is not None and m - last < 4 * 4:
+            return False
+        component._last_stale_msg = m
         return True
 
     def session_started(self, component):
@@ -4165,6 +4191,8 @@ class Component:
             if pd is None:
                 return None
             if pd.is_list:
+                if d2 != 0xFF and d2 >= pd.list_length:
+                    return None             # as Get Parameter: no such entry
                 rng = range(pd.list_length) if d2 == 0xFF else [d2]
                 return [self.page51(d1, i) for i in rng]
             return [self.page51(d1)]
@@ -5139,6 +5167,7 @@ class Component:
     discovery_count = 0
     discovery_cycle = 0
     _removed_keys = {}
+    _last_stale_msg = None
     _discovery_due = 0
     _cadence_due = None
     _fault_due = False
@@ -5230,6 +5259,8 @@ class Component:
         i = self.slot_index
         self.slot_index += 1
         if self.standby and i % STANDBY_EVERY:
+            if self.held_left > 0:          # the hold counts physical slots:
+                self.held_left -= 1         # one message per 30-slot step
             return None
         if self.held_page is not None and self.held_left > 0 and \
                 not self._something_new():
@@ -5353,10 +5384,16 @@ class Component:
             return self._racp(c, slot, value)
         if char != CHAR_CONTROL_POINT:
             return ATT_INSUFFICIENT_ENCRYPTION
+        if not value:
+            return ATT_INVALID_LENGTH
         fields = decode_control_point(self.kind, value)
         if slot is None:
             self._indicate(conn, CHAR_CONTROL_POINT, encode_cp_response(
                 fields["opcode"], CP_NOT_PERMITTED))
+            return ATT_OK
+        if fields.get("incomplete"):           # a required field is missing
+            self._indicate(conn, CHAR_CONTROL_POINT, encode_cp_response(
+                fields["opcode"], CP_INVALID_PARAMETER))
             return ATT_OK
         seq = fields.get("request_sequence") if fields["opcode"] in \
             self.relative_ops else None
@@ -5381,7 +5418,9 @@ class Component:
                 "response_code": RACP_OPCODE_NOT_SUPPORTED}))
             return ATT_OK
         ftype = req.get("filter_type", FILTER_EVENT)
-        if req["opcode"] == RACP_ABORT:
+        if req["opcode"] not in (RACP_REPORT, RACP_ABORT, RACP_REPORT_NUMBER):
+            code = RACP_OPCODE_NOT_SUPPORTED       # delete among them (23.6)
+        elif req["opcode"] == RACP_ABORT:
             code = RACP_SUCCESS
         elif ftype == FILTER_EVENT:
             pages = self._select_events(req.get("operator", RACP_OP_ALL),
@@ -7754,8 +7793,10 @@ class Strength(Component):
     def _on_new_session(self):
         self.next_attempt = 0
         self.next_set = 0
-        self.attempts = []           # stored attempts (this session)
-        self.sets = []
+        self.set_count = 0           # sets since the exercise changed (p. 11)
+        if not hasattr(self, "attempts"):
+            self.attempts = []       # stored attempts, every session (4.6)
+            self.sets = []
         self.current = None          # the set in progress
         self.last_attempt = None
         self.phase = 0
@@ -7810,8 +7851,13 @@ class Strength(Component):
         f = proc.fields
         ex = None if (f["category"], f["subtype"]) == (0xFFFF, 0xFFFF) else \
             (f["category"], f["subtype"])
+        if ex != self.exercise:          # page 11: the index starts again
+            self.set_count = 0
         if self.current is not None and not self.current["attempts"]:
             self.current["exercise"] = ex
+            if ex != self.exercise:
+                self.current["index"] = 0
+                self.set_count = 1
         self.exercise = ex
         self._done(proc)
 
@@ -7844,7 +7890,9 @@ class Strength(Component):
         self.current = {"set_id": set_id, "attempts": [], "start": self.now,
                         "target": target_reps, "flags": self.next_flags,
                         "exercise": self.exercise, "last_t": self.now,
-                        "index": len(self.sets)}
+                        "index": self.set_count,
+                        "session_id": self.session_id}
+        self.set_count += 1
         self.next_flags = 0
         self.phase = 1
         self.state_page_changed()
@@ -7867,7 +7915,7 @@ class Strength(Component):
              "partial": int(partial), "assisted": 0, "failed": int(failed),
              "not_counted": int(failed or not counted), "side": 3,
              "hold": 0, "mcv": mcv, "end": self.now, "details": details,
-             "load": load}
+             "load": load, "session_id": self.session_id}
         self.current["attempts"].append(a)
         self.current["last_t"] = self.now
         self.last_attempt = a
@@ -7966,25 +8014,36 @@ class Strength(Component):
             return encode_page(self.kind, {"set_lo": lo, "category": cat,
                                            "subtype": sub, "load": 0xFFFD},
                                page=12)
-        mcvs = [a["mcv"] for a in s["attempts"] if not a["not_counted"]]
-        fastest = max(s["attempts"], key=lambda a: a["mcv"]) if s["attempts"] \
-            else None
+        fastest, mean = self._set_stats(s)
         return encode_page(self.kind, {
-            "set_lo": lo, "fastest_mcv": max(mcvs) if mcvs else NA16,
-            "mean_mcv": sum(mcvs) // len(mcvs) if mcvs else NA16,
-            "fastest_attempt_lo": fastest["attempt_id"] & 0xFF if fastest
-            else 0xFF}, page=13)
+            "set_lo": lo, "fastest_mcv": fastest["mcv"] if fastest else NA16,
+            "mean_mcv": mean, "fastest_attempt_lo": fastest["attempt_id"] & 0xFF
+            if fastest else 0xFF}, page=13)
+
+    @staticmethod
+    def _set_stats(s):
+        """Section 3.6: the eligible attempts are the counted ones with a
+        valid MCV; the fastest is the earliest of the highest, the mean is
+        rounded once, halves up."""
+        ok = [a for a in s["attempts"] if not a["not_counted"] and
+              a["mcv"] is not None and a["mcv"] < NA16]
+        if not ok:
+            return None, NA16
+        fastest = max(ok, key=lambda a: a["mcv"])     # the first on a tie
+        total = sum(a["mcv"] for a in ok)
+        return fastest, (2 * total + len(ok)) // (2 * len(ok))
 
     def kind_page(self, page):
         if page == 1:
             a = self.last_attempt
             cur = self.current
+            sets = self._session_sets()
             reps = sum(1 for x in cur["attempts"] if not x["not_counted"]) if cur \
-                else (self.sets[-1]["reps"] if self.sets else 0)
+                else (sets[-1]["reps"] if sets else 0)
             return encode_page(self.kind, {
                 "seq": self.seq, "phase": self.phase,
                 "last_attempt_lo": a["attempt_id"] & 0xFF if a else 0xFF,
-                "set_lo": ((cur or (self.sets[-1] if self.sets else None))
+                "set_lo": ((cur or (sets[-1] if sets else None))
                            or {"set_id": 0xFF})["set_id"] & 0xFF,
                 "reps": reps, "set_in_progress": int(cur is not None),
                 "load_engaged": 0, "fault": int(self.fault_bit),
@@ -7997,6 +8056,9 @@ class Strength(Component):
 
     def page1(self):
         return Component.page1(self)
+
+    def _session_sets(self):
+        return [s for s in self.sets if s["session_id"] == self.session_id]
 
     def _pick(self, n):
         """The schedule of 4.6: page 1 never more than two messages in a
@@ -8072,9 +8134,15 @@ class Strength(Component):
 
     # --- history (4.6): a paired controller only ---
 
-    def _select(self, ftype, operator, operand):
+    def _select(self, ftype, operator, operand, operand_2=None,
+                every_session=False):
+        """Records of the current session; BLE's *all* (every_session)
+        also returns those of earlier sessions (6.2)."""
         recs = self.attempts if ftype == FILTER_ATTEMPT else self.sets
         key = "attempt_id" if ftype == FILTER_ATTEMPT else "set_id"
+        if operator == RACP_OP_ALL and every_session:
+            return list(recs)
+        recs = [r for r in recs if r["session_id"] == self.session_id]
         if operator == RACP_OP_ALL:
             return list(recs)
         if operator == RACP_OP_FIRST:
@@ -8085,6 +8153,8 @@ class Strength(Component):
             return [r for r in recs if r[key] >= operand]
         if operator == RACP_OP_LE:
             return [r for r in recs if r[key] <= operand]
+        if operator == RACP_OP_RANGE and operand_2 is not None:
+            return [r for r in recs if operand <= r[key] <= operand_2]
         return None
 
     def kind_records_request(self, proc, req):
@@ -8115,20 +8185,32 @@ class Strength(Component):
 
     def _attempt_fields(self, a):
         fields = {"record_id": a["attempt_id"], "set_id": a["set_id"],
-                  "groups": ["head", "session"],
+                  "groups": ["head"] + self._session_group(a),
                   "head.flags": a["partial"] | a["assisted"] << 1 |
                   a["failed"] << 2 | a["not_counted"] << 3 | a["side"] << 4 |
                   a["hold"] << 7, "head.mcv": a["mcv"],
-                  "session.session_id": self.session_id}
+                  "session.session_id": a["session_id"]}
         return fields
 
     def _set_fields(self, s):
         first = s["attempts"][0]["attempt_id"] if s["attempts"] else 0
-        return {"record_id": s["set_id"], "groups": ["close", "session"],
+        return {"record_id": s["set_id"],
+                "groups": ["close", "time", "result"] + self._session_group(s),
                 "close.first_attempt_id": first,
                 "close.attempts": len(s["attempts"]),
                 "close.reps": s["reps"], "close.end_reason": s["end_reason"],
-                "session.session_id": self.session_id}
+                "time.start_age_100ms": min(0xFFFFFC, int(
+                    (self.now - s["start"]) // 100)),
+                "time.duration_ms": min(0xFFFFFC, int(s["duration"])),
+                "result.rest_s": 0xFFFF, "result.set_flags": s["flags"],
+                "result.velocity_loss": 0xFE,
+                "result.set_index": min(0xFC, s["index"]),
+                "session.session_id": s["session_id"]}
+
+    def _session_group(self, rec):
+        """The Session group: only in a stored record of an earlier
+        session (6.2)."""
+        return ["session"] if rec["session_id"] != self.session_id else []
 
     def _notify_record(self, attempt, rec, conn=None, stored=False):
         if not self.has_ble:
@@ -8148,7 +8230,8 @@ class Strength(Component):
         if ftype not in (FILTER_ATTEMPT, FILTER_SET):
             return RACP_OPERAND_NOT_SUPPORTED
         recs = self._select(ftype, req.get("operator", RACP_OP_ALL),
-                            req.get("operand", 0))
+                            req.get("operand", 0), req.get("operand_2"),
+                            every_session=True)
         if recs is None:
             return RACP_OPERATOR_NOT_SUPPORTED
         if req["opcode"] == RACP_REPORT_NUMBER:
@@ -8169,11 +8252,12 @@ class Strength(Component):
     def data_value(self):
         a = self.last_attempt
         cur = self.current
+        sets = self._session_sets()
         return encode_data("Strength Data", {
             "more_data": 0, "phase": self.phase,
             "last_attempt_id": a["attempt_id"] if a else 0xFFFF,
-            "set_id": (cur or (self.sets[-1] if self.sets else {"set_id":
-                                                               0xFFFF}))["set_id"],
+            "set_id": (cur or (sets[-1] if sets else {"set_id":
+                                                      0xFFFF}))["set_id"],
             "reps": self.kind_page(1)[4], "state": self.kind_page(1)[5] & 0x7F,
             "velocity_loss": 0xFE})
 
@@ -8332,17 +8416,24 @@ class RadiantController:
 
 class BleController:
     """A BLE controller bound to a component in-process: connects, writes
-    the Control Point, and reads its own indications and Status."""
+    the Control Point, and reads its own indications and Status. Its
+    request sequence carries on across reconnects in one session of the
+    component (the component keeps the slot's sequences, actuator 6)."""
+
+    _last_seq = {}          # (component id, address, session id) -> seq
 
     def __init__(self, component, address, bonded=True):
         self.component = component
         self.address = address
         self.conn = component.ble_connect(address, bonded=bonded,
                                           encrypted=bonded, level=2)
-        self.seq = 0
+        self.seq = self._last_seq.get(self._seq_key(), 0)
         self.seen = 0
         self.handles = {}
         self.last = {}
+
+    def _seq_key(self):
+        return (id(self.component), self.address, self.component.session_id)
 
     def pair(self, level=2):
         return self.component.ble_pair(self.conn, level=level)
@@ -8352,6 +8443,7 @@ class BleController:
         if fields["opcode"] in self.component.relative_ops and \
                 "request_sequence" not in fields:
             self.seq = (self.seq + 1) & 0xFF
+            self._last_seq[self._seq_key()] = self.seq
             fields = dict(fields, request_sequence=self.seq)
         return self.component.ble_write(self.conn, CHAR_CONTROL_POINT,
                                         encode_control_point(kind, fields))
