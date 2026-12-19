@@ -290,6 +290,7 @@ struct radiant_strength {
 	uint8_t phase;
 	bool calibrating;
 	bool in_attempt;           /* an attempt has started, not yet ended */
+	radiant_act_ms_t attempt_start; /* its first movement (3.8) */
 	bool has_exercise;
 	uint16_t ex_category;
 	uint16_t ex_subtype;
@@ -361,8 +362,12 @@ void radiant_act_strength_attempt_init(struct radiant_strength_attempt_in *in);
 int32_t radiant_act_strength_attempt(struct radiant_act_core *c,
 				     radiant_act_ms_t now,
 				     const struct radiant_strength_attempt_in *in);
-/* An attempt has started (End Set then finalizes it partial, not counted). */
-void radiant_act_strength_begin_attempt(struct radiant_act_core *c);
+/* An attempt has started at `now`, its first movement (End Set then
+ * finalizes it partial, not counted). A set's recorded start is its first
+ * attempt's first movement (3.8); an attempt that ends without a begin
+ * counts its end as its start. */
+void radiant_act_strength_begin_attempt(struct radiant_act_core *c,
+					radiant_act_ms_t now);
 /* A set starts at the device (a button): its ID. With a set already in
  * progress nothing starts and that set's ID is returned (3.8). */
 uint16_t radiant_act_strength_start_set(struct radiant_act_core *c,
@@ -439,13 +444,14 @@ int radiant_act_strength_set_record(const struct radiant_act_core *c,
 				    radiant_strength_emit_fn emit, void *ctx);
 
 /* Strength Live Data (6.2): `flags` bits 0-3, `n` samples of `per` values
- * each (per side: position, velocity, force as the flags say). Returns the
- * length, or -1 when it does not fit `cap`. */
+ * each (per side: position, velocity, force as the flags say), read from
+ * `samples`, which holds `nsamples` values. Returns the length, or -1 when
+ * `samples` is too short or the record does not fit `cap`. */
 int radiant_act_strength_live_encode(uint8_t flags, uint16_t sequence,
 				     uint8_t set_lo, uint8_t attempt_lo,
 				     uint16_t interval_01ms,
-				     const int16_t *samples, uint8_t n,
-				     uint8_t *out, size_t cap);
+				     const int16_t *samples, size_t nsamples,
+				     uint8_t n, uint8_t *out, size_t cap);
 
 /* BLE RACP for the kind's streams (6.2): the response code, or 0 after a
  * Report Number (its count went out through `number`). The records go out
