@@ -27,10 +27,10 @@ config RADIANT_BLE_ECOMP
 	  CCA4xxxx-D02F-4955-9D18-249D5C55801B; the advertising service data;
 	  and the bonding of 10.2 through radiant_ble_pairing's hooks: LE
 	  Secure Connections only, a security level per operation (10.2:
-	  Feature and Data reads and the Status, Event and Data
-	  subscriptions open; the Control Point and RACP subscriptions level
-	  2; their writes level 2, or 4 where the component declares it; Add
-	  Controller level 4 always), a bond tied to a controller slot (never
+	  the Feature read open; the Data reads and every subscription level
+	  2; the Control Point and RACP writes level 2, or 4 where the
+	  component declares it; Add Controller level 4 always), a bond tied
+	  to a controller slot (never
 	  evicted by the LRU), the slot's removal deleting the bond with
 	  bt_unpair. CONFIG_RADIANT_ACT_SLOTS must be at most
 	  CONFIG_BT_MAX_PAIRED - 1. See <radiant/radiant_ble_ecomp.h>.

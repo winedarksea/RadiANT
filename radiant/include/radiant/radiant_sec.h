@@ -221,11 +221,11 @@ int radiant_sec_rng(uint8_t *out, size_t len);
  *
  * Declared and defined when CONFIG_RADIANT_SEC_X25519 is on: the primitive
  * alone, selected by CONFIG_RADIANT_SEC_PAIRING_X25519 (the 0xF5 pairing
- * below, which CONFIG_RADIANT_ACT_PAIRING selects today).
+ * below) and, without RADIANT_SEC, by CONFIG_RADIANT_ACT_PAIRING.
  * caps.has_x25519 says whether one exists. A caller must check the cap, since
  * "not built" and "not supported by this backend" look the same from above.
- * The test builds that configure by hand name only the pairing symbol, which
- * in Kconfig always brings the primitive, so either declares it.
+ * A test build that configures by hand and names only the pairing symbol
+ * (which in Kconfig always brings the primitive) still declares it.
  */
 #define RADIANT_SEC_X25519_BYTES 32
 
@@ -1289,6 +1289,16 @@ static inline bool radiant_sec_channel_is_secured(uint8_t ch)
 }
 
 #endif /* CONFIG_RADIANT_SEC */
+
+/*
+ * Outside RADIANT_SEC there is no lock check: an image with the primitives
+ * alone (RADIANT_SEC_CRYPTO, RADIANT_SEC_X25519; an Equipment Component build)
+ * has no api_lock, and its callers serialise on their own lock. The X25519
+ * entry point (src/ext/radiant_x25519.c) still names the check.
+ */
+#ifndef RADIANT_SEC_ASSERT_LOCKED
+#define RADIANT_SEC_ASSERT_LOCKED() ((void)0)
+#endif
 
 #ifdef __cplusplus
 }

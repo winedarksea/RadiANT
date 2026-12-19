@@ -333,7 +333,8 @@ static void fe_pack(uint8_t *out, fe t, fe m)
  * NOT RE-ENTRANT - radiant serialises every call with api_lock, and the entry
  * point asserts it (RADIANT_SEC_ASSERT_LOCKED) in a lock-checked build, as
  * radiant_sec_aes.c does for the shared key schedule. Only built with
- * CONFIG_RADIANT_SEC_PAIRING_X25519, so no other image pays for the RAM.
+ * CONFIG_RADIANT_SEC_X25519 (the 0xF5 pairing, or RADIANT_ACT_PAIRING), so no
+ * other image pays for the RAM.
  */
 static struct {
 	fe x1, x2, z2, x3, z3;

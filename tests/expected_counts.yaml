@@ -624,9 +624,15 @@ min_scenarios: 91
 # unknown, persist failure, stale-answer rejoin twice, held commands twice): 31225 + 15.
 # merge (wip/ec-5d): 31257 + 15; +1 (act_link: held through the real controller's
 # page-48 candidate rule, after the merge): 31273.
+# 2026-12-19 (bluefin b6r2, wip/ec-6b): RADIANT_SEC split, BLE display at level 2,
+# RACP Invalid Operator, +8: radiant.act +3 and radiant.act.production_queues +3
+# (test_act_pairing_build.c), radiant.ble_ecomp +2 (open link reads Feature only,
+# RACP invalid operator): 31257 + 8.
+# merge (wip/ec-6b over aca88931): 31273 + 8.
 # 2026-12-19 (bluefin g6p1, wip/ec-6g): grouping by buttons (owner ruling 20), +13:
 # equipment.fwd's eq_gpair suite (src/eq_gpair.c): 31273 + 13.
-min_testcases: 31286
+# merge (wip/ec-6g over 9585df27): 31281 + 13.
+min_testcases: 31294
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1285,12 +1291,15 @@ min_cases.radiant.ftms: 34
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the end-motion rule and the at-fallback re-arm).
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +6, test_act_rulings.c (page 48 trust, the
 # communication-loss keep-alive by role).
-min_cases.radiant.act: 45
+# 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, test_act_pairing_build.c (the suite is
+# built as a pairing build without RADIANT_SEC; the exchange and the pairer exist).
+min_cases.radiant.act: 48
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +6, the same test_act_rulings.c cases.
-min_cases.radiant.act.production_queues: 44
+# 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, the same test_act_pairing_build.c cases.
+min_cases.radiant.act.production_queues: 47
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1298,7 +1307,8 @@ min_cases.radiant.act.production_queues: 44
 # reference model's BLE parity transcripts replayed (1).
 # +1 (2026-12-19, fx1): a link removing its own slot is answered.
 # +5 (2026-12-19, s6r1): levels per operation (2 GATT, 3 flow).
-min_cases.radiant.ble_ecomp: 29
+# +2 (2026-12-19, b6r2): an open link reads Feature only; RACP Invalid Operator.
+min_cases.radiant.ble_ecomp: 31
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on

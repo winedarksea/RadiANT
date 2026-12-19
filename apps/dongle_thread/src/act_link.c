@@ -227,7 +227,7 @@ void act_link_forget(struct act_link *l)
 	l->state = ACT_UNPAIRED;
 	l->q_n = 0u;
 	l->busy = false;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
 #endif
@@ -364,7 +364,7 @@ static void join_step(struct act_link *l, int64_t now)
 		body[2] = 0xFDu; /* no battery: a mains or USB dongle */
 		body[3] = 0xFFu;
 		len = 4u;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (l->pairer_on) {
 			radiant_act_pairer_request_sent(&l->pairer, now, l->ctl.session_id,
 							l->ctl.counter);
@@ -397,7 +397,7 @@ static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t 
 	(void)reason;
 	l->step_out = false;
 	if (l->step == ACT_STEP_RC) {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (!l->first_rc_answered && l->pairer_on) {
 			/* Any verified answer confirms the slot (28.1.6). */
 			radiant_act_pairer_answered(&l->pairer, true);
@@ -435,7 +435,7 @@ static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t 
 
 /* ── Pairing ────────────────────────────────────────────────────────────── */
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 
 static void keep_root(void *user, const struct radiant_act_root *root)
 {
@@ -507,7 +507,7 @@ static void pairer_state(struct act_link *l, enum radiant_act_pair_state st)
 	}
 }
 
-#endif /* CONFIG_RADIANT_SEC_PAIRING_X25519 */
+#endif /* CONFIG_RADIANT_SEC_X25519 */
 
 /* ── Hearing the component ──────────────────────────────────────────────── */
 
@@ -639,7 +639,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 			new_session(l, p48.session_id);
 		}
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && len == 8u) {
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
@@ -695,7 +695,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		restale(l);
 		sweep(l);
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && !l->pairer_reply_out) {
 		uint8_t frame[8];
 
@@ -726,7 +726,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 	}
 	switch (it->kind) {
 	case ACT_ITEM_PAIR:
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		radiant_act_pairer_acked(&l->pairer, now, ok);
 		l->pairer_reply_out = false;
 #endif
@@ -755,7 +755,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 void act_link_tick(struct act_link *l, int64_t now)
 {
 	l->now = now;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on) {
 		uint32_t period_ms = (uint32_t)l->p.period * 1000u / 32768u;
 
@@ -835,7 +835,7 @@ bool act_link_busy(const struct act_link *l)
 	    (l->state == ACT_READY && l->step != ACT_STEP_DONE)) {
 		return true;
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on) {
 		return true;
 	}

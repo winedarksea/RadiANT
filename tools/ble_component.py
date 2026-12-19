@@ -24,23 +24,31 @@ Checks, in order (each PASS, FAIL or SKIP with the reason):
  1. service       the Equipment Component Service is present
  2. feature       Feature (Read Long): the fixed part, kind, profile
                   version 1, whole 7-byte declaration records (23.7)
- 3. data          the kind's Data characteristic reads and decodes (23.2)
- 4. unencrypted   a Control Point write on the unencrypted link is refused
+ 3. unencrypted   a Control Point write on the unencrypted link is refused
                   (Insufficient Encryption or Authentication); SKIP if the
                   link came up already encrypted (a bond Windows still
                   holds: remove the device in Settings and run again)
+ 4. display       on that link, a read of the kind's Data and a
+                  subscription to Status (asked before check 3) are
+                  refused (Insufficient Encryption or Authentication):
+                  display needs level 2 (10.2, 23.3). FAIL if taken on a
+                  link check 3 proved unencrypted; SKIP if the link came
+                  up already encrypted
  5. bonding       LE Secure Connections bonding inside the app window
                   (Bleak pair(); Bleak cannot show the pairing method, so
                   this is "bonded and encrypted", LESC by the component's
                   own refusal of legacy pairing), at --level (2 by
                   default; 4 for a component that declares level 4)
+ 5a. data         on the bonded link, the kind's Data characteristic reads
+                  and decodes (23.2)
 
-Reads and the subscriptions need no security by default (10.2: display is
-open). A component built with level 4 for everything
-(CONFIG_RADIANT_BLE_ECOMP_L4_ALL) refuses the open Feature read: the run
-then says so, bonds first (check 5, which needs --level 4), reads Feature
-and Data on the bonded link, and skips check 4. The subscriptions are made
-after bonding in either case.
+Feature alone is readable before pairing, for discovery; the other reads
+and every subscription need level 2 (10.2, owner ruling 2026-12-19: a
+display-only head unit holds a level-2 link). A component built with level
+4 for everything (CONFIG_RADIANT_BLE_ECOMP_L4_ALL) refuses even Feature:
+the run then says so, bonds first (check 5, which needs --level 4), reads
+Feature and Data on the bonded link, and skips checks 3 and 4. The
+subscriptions are made after bonding in either case.
  6. control point Request Control: indication 0x80 / success, then Status
  7. status        the Status notification decodes as procedure record 1
                   with the request opcode, a terminal state
@@ -215,6 +223,39 @@ async def _bond(client, add, pair_level):
         return False
 
 
+async def _stop_notify(client, uuid):
+    """Undo a subscription a non-conforming component took on the
+    unencrypted link (nothing to undo on a refusal)."""
+    try:
+        await client.stop_notify(uuid)
+    except Exception:                      # noqa: BLE001 - never subscribed
+        pass
+
+
+# In check 3's list: the operation was taken (not refused).
+TAKEN = "taken"
+
+
+def _display_check(display, link_open):
+    """Check 3 from [(what, TAKEN or the refusal's ATT code, None when the
+    error named none)]: on a link the Control Point write proved
+    unencrypted, anything taken is a FAIL; on a link that came up
+    encrypted the check cannot be made (SKIP)."""
+    taken = [w for w, code in display if code == TAKEN]
+    wrong = [f"{w}: refused, but not by encryption ("
+             + ("no ATT code" if code is None else f"0x{code:02X}") + ")"
+             for w, code in display
+             if code != TAKEN and code not in ATT_REFUSALS]
+    if taken and not link_open:
+        return Check("display", None, f"{', '.join(taken)} taken: the link "
+                     "was already encrypted (as check 4)")
+    if taken:
+        return Check("display", False, f"{', '.join(taken)} taken on the "
+                     "unencrypted link: display needs level 2 (10.2)")
+    return Check("display", not wrong, "; ".join(wrong) or ", ".join(
+        f"{w} {ATT_REFUSALS[code]}" for w, code in display))
+
+
 async def conformance(client, kind=None, sleep=asyncio.sleep,
                       pair_level=2, racp_delete_all=False):
     """The checks of the module doc against a connected Bleak client.
@@ -272,6 +313,44 @@ async def conformance(client, kind=None, sleep=asyncio.sleep,
     if kind not in A.DATA_CHARS:
         return checks
 
+    inbox = Inbox()
+    rc = A.encode_control_point(kind, {
+        "opcode": A.OP_REQUEST_CONTROL, "description_revision": 0xFF,
+        "battery": 0xFD, "battery_status": 0xFF})
+    if l4_all:
+        add(Check("display", None, "bonded before the first read"))
+        add(Check("unencrypted", None, "bonded before the first read"))
+    else:
+        # 10.2: display needs level 2; Feature alone was open. Asked first,
+        # judged after the Control Point write below tells whether the link
+        # really is unencrypted.
+        display = []
+        for what, call in (
+                ("Data read", lambda: client.read_gatt_char(data_uuid(kind))),
+                ("Status subscription", lambda: client.start_notify(
+                    STATUS, inbox.handler(A.CHAR_STATUS)))):
+            try:
+                await call()
+                display.append((what, TAKEN))
+            except Exception as exc:       # noqa: BLE001 - backend errors
+                display.append((what, att_code(exc)))
+        await _stop_notify(client, STATUS)
+        try:
+            await client.write_gatt_char(CONTROL_POINT, rc, response=True)
+            link_open = False
+            add(Check("unencrypted", None, "the write was taken: the link "
+                      "was already encrypted (a stale bond? remove the "
+                      "device in Windows Settings and run again)"))
+        except Exception as exc:           # noqa: BLE001 - backend errors
+            code = att_code(exc)
+            link_open = code in ATT_REFUSALS
+            add(Check("unencrypted", link_open,
+                      ATT_REFUSALS.get(code, f"refused, but not by "
+                                       f"encryption: {exc}")))
+        add(_display_check(display, link_open))
+        if not await _bond(client, add, pair_level):
+            return checks
+
     try:
         value = bytes(await client.read_gatt_char(data_uuid(kind)))
         fields = A.decode_data(A.DATA_NAMES[kind], value)
@@ -280,28 +359,8 @@ async def conformance(client, kind=None, sleep=asyncio.sleep,
     except Exception as exc:               # noqa: BLE001
         add(Check("data", False, str(exc)))
 
-    inbox = Inbox()
-    rc = A.encode_control_point(kind, {
-        "opcode": A.OP_REQUEST_CONTROL, "description_revision": 0xFF,
-        "battery": 0xFD, "battery_status": 0xFF})
-    if l4_all:
-        add(Check("unencrypted", None, "bonded before the first read"))
-    else:
-        try:
-            await client.write_gatt_char(CONTROL_POINT, rc, response=True)
-            add(Check("unencrypted", None, "the write was taken: the link "
-                      "was already encrypted (a stale bond? remove the "
-                      "device in Windows Settings and run again)"))
-        except Exception as exc:           # noqa: BLE001 - backend errors
-            code = att_code(exc)
-            add(Check("unencrypted", code in ATT_REFUSALS,
-                      ATT_REFUSALS.get(code, f"refused, but not by "
-                                       f"encryption: {exc}")))
-        if not await _bond(client, add, pair_level):
-            return checks
-
-    # after bonding: the Control Point and RACP subscriptions need level 2
-    # (10.2), every one level 4 under level 4 for everything
+    # after bonding: every subscription needs level 2 (10.2), level 4
+    # under level 4 for everything
     for uuid, char in ((CONTROL_POINT, A.CHAR_CONTROL_POINT),
                        (STATUS, A.CHAR_STATUS), (EVENT, A.CHAR_EVENT),
                        (RACP, A.CHAR_RACP)):

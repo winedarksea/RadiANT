@@ -498,11 +498,14 @@ ZTEST(ecomp_gatt, test_access_levels)
 ZTEST(ecomp_gatt, test_access_no_link)
 {
 	fx_init(NULL);
-	/* display is open even before a link is known (a read callback that
-	 * races the connected callback) */
+	/* Feature is open even before a link is known (a read callback that
+	 * races the connected callback); display is not */
 	zassert_equal(radiant_ble_ecomp_access(&fx.e, 7, RADIANT_BLE_ECOMP_CHR_FEATURE,
 					       RADIANT_BLE_ECOMP_OP_READ),
 		      RADIANT_BLE_ECOMP_ATT_OK);
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 7, RADIANT_BLE_ECOMP_CHR_DATA,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      RADIANT_BLE_ECOMP_ATT_ENCRYPTION);
 	fx.e.l4_all = true;
 	zassert_equal(radiant_ble_ecomp_access(&fx.e, 7, RADIANT_BLE_ECOMP_CHR_FEATURE,
 					       RADIANT_BLE_ECOMP_OP_READ),

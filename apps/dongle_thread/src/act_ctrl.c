@@ -764,7 +764,7 @@ static bool channel_draining(uint8_t ch)
 
 static int start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
 {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	uint8_t scalar[32];
 	int rc = sys_csrand_get(scalar, sizeof(scalar));
 
@@ -873,7 +873,7 @@ static void poll_slot(uint8_t i, int64_t now)
 
 	for (uint8_t k = 0u; k < nrx; k++) {
 		act_view_hear(&s->view, now, rx[k]);
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (rx[k][0] == RADIANT_ACT_PAGE_PAIRING && s->l.state == ACT_PAIRING &&
 		    s->l.pairer_on && s->l.pairer.state == RADIANT_ACT_PAIRER_SEARCHING) {
 			(void)act_link_candidate(&s->l, now, s->devnum);

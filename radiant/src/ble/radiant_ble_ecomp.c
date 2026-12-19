@@ -205,9 +205,9 @@ static ssize_t ccc_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			 uint16_t value);
 static bool ccc_match(struct bt_conn *conn, const struct bt_gatt_attr *attr);
 
-/* The CCCD of every characteristic: its static permission as before, and
- * the level per operation (10.2) checked on a write that subscribes and
- * on every broadcast notification. */
+/* The CCCD of every characteristic: its static permission (a write needs
+ * level 2, 23.3), and the level per operation (10.2) checked on a write
+ * that subscribes and on every broadcast notification. */
 #define ECOMP_CCC(perm)                                                       \
 	BT_GATT_CCC_MANAGED(((struct bt_gatt_ccc_managed_user_data[]){         \
 		BT_GATT_CCC_MANAGED_USER_DATA_INIT(ccc_noop, ccc_write,        \
@@ -218,7 +218,7 @@ static bool ccc_match(struct bt_conn *conn, const struct bt_gatt_attr *attr);
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(DATA_ALIAS + 1 + (n)),               \
 			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL,   \
 			       NULL, (void *)(uintptr_t)(1 + (n))),            \
-	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 
 BT_GATT_SERVICE_DEFINE(
 	radiant_ecomp_svc,
@@ -237,15 +237,17 @@ BT_GATT_SERVICE_DEFINE(
 			       NULL, write_cp, NULL),
 	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 
+	/* 10.2: display (Status, Event, Data) needs level 2; Feature alone
+	 * is open, for discovery before pairing */
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_STATUS),
 			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
-	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_EVENT),
 			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
-	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 
 	/* 23.6: the SIG Record Access Control Point, inside the service */
 	BT_GATT_CHARACTERISTIC(BT_UUID_RECORD_ACCESS_CONTROL_POINT,
@@ -256,9 +258,9 @@ BT_GATT_SERVICE_DEFINE(
 	/* 23.2: the kind's Data, then its extra characteristics */
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(DATA_ALIAS),
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_READ, read_data, NULL,
+			       BT_GATT_PERM_READ_ENCRYPT, read_data, NULL,
 			       (void *)(uintptr_t)0),
-	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 	LISTIFY(EXTRAS, DATA_CHAR, ())
 );
 

@@ -2246,8 +2246,8 @@ config RADIANT_SEC_X25519
 	  (radiant_sec_x25519(), the base point, the degenerate-result
 	  check) and its 896 B static workspace, without the pairing logic
 	  of src/radiant_sec_pair.c. Selected by RADIANT_SEC_PAIRING_X25519
-	  today; RADIANT_ACT_PAIRING, which needs only the exchange, can
-	  select it alone once its pairing code is guarded by it.
+	  and, alone, by RADIANT_ACT_PAIRING, whose pairing code (the
+	  library's and the applications') is guarded by this symbol.
 
 config RADIANT_SEC
 	bool "per-channel payload security (X_AUTH, X_CONF)"

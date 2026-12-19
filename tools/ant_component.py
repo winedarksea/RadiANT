@@ -1719,6 +1719,15 @@ def encode_event_char(page34: bytes) -> bytes:
     return bytes(page34[1:8])
 
 
+def racp_operator_valid(opcode, operator) -> bool:
+    """The SIG RACP's operator rule (23.6): Abort takes Null; a report
+    takes all, less or equal, greater or equal, within range, first or
+    last (1-6). Anything else, RFU values included, is Invalid Operator."""
+    if opcode == RACP_ABORT:
+        return operator == RACP_OP_NULL
+    return RACP_OP_ALL <= operator <= RACP_OP_LAST
+
+
 def encode_racp(fields) -> bytes:
     """An RACP value: a request (1-4), or the device's 5 and 6 indications."""
     op = fields["opcode"]
@@ -5627,6 +5636,8 @@ class Component:
         ftype = req.get("filter_type", FILTER_EVENT)
         if req["opcode"] not in (RACP_REPORT, RACP_ABORT, RACP_REPORT_NUMBER):
             code = RACP_OPCODE_NOT_SUPPORTED       # delete among them (23.6)
+        elif not racp_operator_valid(req["opcode"], req.get("operator", 0)):
+            code = RACP_INVALID_OPERATOR           # SIG 0x03
         elif req["opcode"] == RACP_ABORT:
             code = RACP_SUCCESS
         elif ftype == FILTER_EVENT:
@@ -5677,20 +5688,19 @@ class Component:
 
     def ble_level_needed(self, char, op, opcode=None):
         """The security level an operation needs (10.2): 1 open, 2
-        encrypted, 4 authenticated LE Secure Connections. Display (reads,
-        the Status, Event and Data subscriptions) is open; the Control
-        Point and RACP subscriptions need 2; their writes 2, or 4 where
-        the component declares it; Add Controller, which carries a key,
-        4 always."""
+        encrypted, 4 authenticated LE Secure Connections. Feature is open,
+        for discovery before pairing; display (the other reads and every
+        subscription) needs 2, the level of a display-only head unit's
+        link (owner ruling 2026-12-19; 23.3 for the CCCDs); the Control
+        Point and RACP writes 2, or 4 where the component declares it;
+        Add Controller, which carries a key, 4 always."""
         if self.ble_l4_all:
             return 4
         if op == ACCESS_WRITE:
             if char == CHAR_CONTROL_POINT and opcode == OP_ADD_CONTROLLER:
                 return 4
             return 4 if self.ble_level4 else 2
-        if op == ACCESS_SUBSCRIBE and char in (CHAR_CONTROL_POINT, CHAR_RACP):
-            return 2
-        return 1
+        return 1 if char == CHAR_FEATURE else 2
 
     def ble_access(self, conn, char, op):
         """The ATT outcome of the security floor alone for a read or a

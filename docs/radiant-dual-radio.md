@@ -298,6 +298,18 @@ remote on whichever link the Phase 0B transport experiment selects. A
 dual device must hold its declared class with the other radio busy.
 The 1 s connection-interval floor that dual products apply
 (`RADIANT_BLE_CONN_MIN_INTERVAL_UNITS`) does not apply to a class A or B link.
+The interval is set **per kind, by its latency class** (owner ruling
+2026-12-19):
+
+| Kinds | Interval the component asks for (PPCP) | Floor |
+|---|---|---|
+| Gear changer, dropper, suspension, aero element (class A or B) | 15 ms | None: the central's choice, down to 7.5 ms; a BLE remote keeps the peripheral latency it asks for |
+| Tire, fan, strength, brake summary | 1 s | 1 s: a central's request below it, with peripheral latency or with a short timeout is rewritten to 1 s, latency 0 (`RADIANT_BLE_CONN_POLICY`) |
+
+`apps/equipment` takes both from the kind
+(`CONFIG_EQUIPMENT_BLE_CONN_INTERVAL_UNITS`, its default from
+`EQUIPMENT_BLE_FAST_LINK`); a maker may raise the short interval to save
+battery.
 A class A or B link may also use Bluetooth 6.2 Shorter Connection Intervals
 when both ends support them. The declared class must hold without them
 ([radiant-shifting.md](radiant-shifting.md) section 8).

@@ -608,7 +608,9 @@ ZTEST(strength_cases, test_racp_every_session_and_overwritten)
 	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, null_op,
 				sizeof(null_op)), 0);
 	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_RACP, &m));
-	zassert_equal(m.data[3], 4, "operator not supported");
+	/* Null on a report: the SIG's Invalid Operator (23.6), before the kind */
+	zassert_equal(m.data[3], RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR,
+		      "invalid operator");
 }
 
 ZTEST(strength_cases, test_racp_needs_a_bond)
