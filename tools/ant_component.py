@@ -2883,6 +2883,8 @@ GESTURE_INTERVALS = 3            # section 9: a momentary ends after 3
 # controls, and a forwarded rider input from the primary) outrank every
 # other controller; automation ranks lowest.
 RANK_AUTOMATION, RANK_CONTROLLER, RANK_RIDER = 0, 1, 2
+# Source of the current gear (shifting 5.2, page 2 byte 7)
+GS_NONE, GS_LEVER, GS_COMMAND, GS_PRIMARY, GS_AUTOMATION, GS_LOCAL = range(6)
 
 # The permission table (section 8). NOT_RIDING: refused unless stationary
 # (blocked: not stationary); IN_SERVICE: refused outside service mode
@@ -5129,7 +5131,9 @@ class Component:
         recs = [encode_page(self.kind, {"id": 1, "scheme": 0,
                                         "position": self.position_decl & 0xFF},
                             page=PAGE_DECLARATION),
-                encode_page(self.kind, {"id": 4, "source": 0xFF if
+                # A 12.13, A 21 decl 4: battery None is a mains component,
+                # which declares mains (2), not unknown
+                encode_page(self.kind, {"id": 4, "source": 2 if
                                         self.battery is None else 1,
                                         "page82": int(self.battery is not None)},
                             page=PAGE_DECLARATION)]
@@ -6416,7 +6420,10 @@ class Aero(_Moving):
                      "power_loss": 0,
                      "discrete": int(bool(self.discrete)), "fallback_hold": 0,
                      "lock_where_it_is": 0, "home_lowest": 1,
-                     "resolution": self.resolution,
+                     # FC 4.3 decl 16 byte 4: resolution, or the number
+                     # of positions of a discrete element
+                     "resolution": len(self.discrete) if self.discrete
+                     else self.resolution,
                      "fallback_position": self.fallback_position,
                      "lock_position": self.lock_position}),
                (17, {"rises": self.effects[0], "falls": self.effects[1]}),
@@ -6825,8 +6832,7 @@ class Tire(_Moving):
             if self.motion is None or self.motion.state != EXECUTING:
                 self._verify()
         elif self.motion is not None and self.motion.state == EXECUTING:
-            self.target = None
-            self._set(self.motion, FAILED, R_SENSOR)
+            self._fail(self.motion, R_SENSOR)
             self.raise_fault(severity=2, part=2, failure=2)
 
     def _verify(self):
@@ -6930,6 +6936,17 @@ class Tire(_Moving):
         if not was_terminal and state in (EXPIRED, BLOCKED) and \
                 "prev_target" in proc.data and proc.data.get("t_run") is None:
             self.target, self.target_set = proc.data.pop("prev_target")
+
+    def _fail(self, proc, reason):
+        """A change that fails leaves the target as it was before the
+        change, as one that never started does (_set). A failed automatic
+        Maintain top-up (no prev_target) keeps the model's earlier rule and
+        drops the setpoint, so Maintain stops trying; it now also clears
+        *target set*, so page 1 never shows *target set* 1 with an unknown
+        target (FC 2.3 rule 4, FC 5.10 bytes 4-5)."""
+        self.target, self.target_set = proc.data.pop("prev_target",
+                                                     (None, False))
+        self._set(proc, FAILED, reason)
 
     def _execution_limit_ms(self, proc):
         limit = self.params.get(25) or 0
@@ -7053,18 +7070,15 @@ class Tire(_Moving):
             return
         if m.data.get("t_run") is not None and self.now - m.data["t_run"] >= \
                 self._execution_limit_ms(m):
-            self.target = None
-            return self._set(m, FAILED, R_TOO_HOT if self.too_hot else R_TIMEOUT)
+            return self._fail(m, R_TOO_HOT if self.too_hot else R_TIMEOUT)
         if not self._advance_state(m):
             return
         up = self.target > self.pressure
         if up and self.reservoir_empty:
-            self.target = None
-            return self._set(m, FAILED, R_RESERVOIR_EMPTY)
+            return self._fail(m, R_RESERVOIR_EMPTY)
         rate = self.rates[0] if up else self.rates[1]
         if up and self.leak_rate >= rate:
-            self.target = None
-            return self._set(m, FAILED, R_LEAK)
+            return self._fail(m, R_LEAK)
         step = rate * dt / 1000.0
         if abs(self.target - self.pressure) <= step:
             self.pressure = self.target
@@ -7434,6 +7448,7 @@ class GearChanger(_Moving):
         self.forwards = []              # (proc, controller, counter, t)
         self.heard = None               # (rear gear, time) of the group
         self.stop_at_next = False
+        self.gear_source = GS_NONE      # page 2 byte 7 (SH 5.2)
         kw.setdefault("room", {ROLE_RIDER: 2, ROLE_CONFIG_APP: 1})
         super().__init__(**kw)
         self.params[16] = gear_count
@@ -7776,6 +7791,7 @@ class GearChanger(_Moving):
             if self.gear == dest:
                 break
             self.gear += 1 if dest > self.gear else -1
+            self.gear_source = self._gear_source(m)
             self.shift_count = (self.shift_count + 1) & 0x0F
             self.step_t += self.shift_time
             self.state_page_changed()
@@ -7791,6 +7807,21 @@ class GearChanger(_Moving):
             self.motion = None
             self._set(m, COMPLETED, basis)
             self._pick_next()
+
+    def _gear_source(self, proc):
+        """SH 5.2 page 2 byte 7: who asked for the gear this move reaches.
+        The component's own procedure is its automation; an input is a
+        lever's, or local control's from the component's own controls; a
+        command the primary forwarded for a rider is the primary's; any
+        other command is a shift command."""
+        if proc.slot == COMPONENT:
+            return GS_AUTOMATION
+        if proc.reason_class == CR_FORWARDED and \
+                proc.slot == self.primary_slot:
+            return GS_PRIMARY
+        if proc.opcode == OP_INPUT:
+            return GS_LOCAL if proc.slot == LOCAL else GS_LEVER
+        return GS_COMMAND
 
     def automatic_change(self, gear, reason):
         if self.mode != MODE_AUTOMATIC or self._override_active() or \
@@ -7949,7 +7980,8 @@ class GearChanger(_Moving):
                 "refused_easier": self.refused[-1],
                 "refused_harder": self.refused[1],
                 "failed": self.failed_count,
-                "decision_reason": self.decision_reason, "source": 0}, page=2)
+                "decision_reason": self.decision_reason,
+                "source": self.gear_source}, page=2)
         return None
 
     def kind_rotation(self, n):
@@ -7981,6 +8013,7 @@ SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_VL_STOP = 0, 1, 3
 SET_END_SESSION, SET_END_CAP, SET_END_LOCAL = 7, 8, 9
 ATTEMPT_CAP = 252
 NA16 = 0xFFFE
+NS16 = 0xFFFD
 DETAIL_PAGES = (3, 4, 5, 6, 7, 15)
 DETAIL_DROP_MSGS = 32
 
@@ -8142,6 +8175,8 @@ class Strength(Component):
         self.next_attempt += 1
         load = self.load_told if self.load_told and aid >= self.load_told[2] \
             else None
+        if not self.features >> 16 & 1 and not hold:
+            mcv = NS16          # page 2 bytes 6-7: without feature bit 16
         a = {"attempt_id": aid, "set_id": self.current["set_id"],
              "partial": int(partial), "assisted": 0, "failed": int(failed),
              "not_counted": int(failed or not counted), "side": 3,
@@ -8238,7 +8273,8 @@ class Strength(Component):
         if page == 11:
             return encode_page(self.kind, {
                 "set_lo": lo, "rest_s": 0xFFFF, "set_flags": s["flags"],
-                "velocity_loss": 0xFE, "set_index": min(0xFC, s["index"])},
+                "velocity_loss": self._velocity_loss(s),
+                "set_index": min(0xFC, s["index"])},
                 page=11)
         if page == 12:
             cat, sub = s["exercise"] or (0xFFFF, 0xFFFF)
@@ -8251,13 +8287,37 @@ class Strength(Component):
             "mean_mcv": mean, "fastest_attempt_lo": fastest["attempt_id"] & 0xFF
             if fastest else 0xFF}, page=13)
 
+    def _velocity_loss(self, s):
+        """Section 3.6: (V_ref - V_last) / V_ref over the eligible
+        attempts, rounded once, halves up, never below 0; V_ref the
+        fastest, or the first when the set says so (set flag bit 5,
+        declaration 20). *Not available* (0xFE) with no set, no eligible
+        attempt or V_ref of zero; 0xFD without feature bit 16."""
+        if not self.features >> 16 & 1:
+            return 0xFD
+        if s is None:
+            return 0xFE
+        ok = self._eligible(s)
+        if not ok:
+            return 0xFE
+        ref = ok[0] if s["flags"] >> 5 & 1 else self._set_stats(s)[0]
+        v_ref, v_last = ref["mcv"], ok[-1]["mcv"]
+        if v_ref == 0:
+            return 0xFE
+        loss = max(0, v_ref - v_last)
+        return min(100, (200 * loss + v_ref) // (2 * v_ref))
+
+    @staticmethod
+    def _eligible(s):
+        return [a for a in s["attempts"] if not a["not_counted"] and
+                a["mcv"] is not None and a["mcv"] < NS16]
+
     @staticmethod
     def _set_stats(s):
         """Section 3.6: the eligible attempts are the counted ones with a
         valid MCV; the fastest is the earliest of the highest, the mean is
         rounded once, halves up."""
-        ok = [a for a in s["attempts"] if not a["not_counted"] and
-              a["mcv"] is not None and a["mcv"] < NA16]
+        ok = Strength._eligible(s)
         if not ok:
             return None, NA16
         fastest = max(ok, key=lambda a: a["mcv"])     # the first on a tie
@@ -8281,7 +8341,9 @@ class Strength(Component):
                 "calibrating": int(self.calibrating),
                 "last_not_counted": a["not_counted"] if a else 0,
                 "attempt_finalized": int(a is not None),
-                "set_started": int(self.next_set > 0), "velocity_loss": 0xFE},
+                "set_started": int(self.next_set > 0),
+                "velocity_loss": self._velocity_loss(
+                    cur or (sets[-1] if sets else None))},
                 page=1)
         return None
 
@@ -8439,7 +8501,7 @@ class Strength(Component):
                     (self.now - s["start"]) // 100)),
                 "time.duration_ms": min(0xFFFFFC, int(s["duration"])),
                 "result.rest_s": 0xFFFF, "result.set_flags": s["flags"],
-                "result.velocity_loss": 0xFE,
+                "result.velocity_loss": self._velocity_loss(s),
                 "result.set_index": min(0xFC, s["index"]),
                 "session.session_id": s["session_id"]}
 
@@ -8495,7 +8557,7 @@ class Strength(Component):
             "set_id": (cur or (sets[-1] if sets else {"set_id":
                                                       0xFFFF}))["set_id"],
             "reps": self.kind_page(1)[4], "state": self.kind_page(1)[5] & 0x7F,
-            "velocity_loss": 0xFE})
+            "velocity_loss": self.kind_page(1)[6]})
 
 
 # --------------------------------------------------------------------------

@@ -67,7 +67,7 @@
           "expect": {
             "state": {"gear": 11},
             "outcome": {"t3.p": ["COMPLETED", "BASIS_ASSUMED"]},
-            "pages": [{"page": 2, "fields": {"refused_harder": 1, "refused_easier": 0}, "hex": "020F00000100FF00"}]
+            "pages": [{"page": 2, "fields": {"refused_harder": 1, "refused_easier": 0, "source": 1}, "hex": "020F00000100FF01"}]
           }
         }
       ]
