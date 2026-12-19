@@ -8055,7 +8055,8 @@ class GearChanger(_Moving):
 
 EV_SET_CLOSED, EV_TARE_DONE = 16, 17
 # Set-end causes (strength section 3), apart from the dropper's END_* causes.
-SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_VL_STOP = 0, 1, 3
+SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_TARGET, SET_END_VL_STOP = \
+    0, 1, 2, 3
 SET_END_SESSION, SET_END_CAP, SET_END_LOCAL = 7, 8, 9
 ATTEMPT_CAP = 252
 NA16 = 0xFFFE
@@ -8081,9 +8082,18 @@ class Strength(Component):
     latency = (LATENCY_D, LATENCY_D)
 
     def __init__(self, stored_sets=8, stored_attempts=64, two_sided=False,
-                 **kw):
+                 vl_first=False, never_partial=False, max_rate=120,
+                 declarations=None, **kw):
+        """`declarations`: {id: fields} of 16-19 and 22 (4.5), and 20 or
+        21 with {} (their fields are the device's state: the V_ref rule,
+        parameters 19, 20 and 17). 23 is always declared. `vl_first`: the
+        first rep is V_ref (declaration 20, set flag bit 5)."""
         self.stored_cap = (stored_sets, stored_attempts)
         self.two_sided = two_sided
+        self.vl_first = vl_first
+        self.never_partial = never_partial
+        self.max_rate = max_rate
+        self.declared = dict(declarations or {})
         super().__init__(**kw)
 
     def default_features(self):
@@ -8097,19 +8107,44 @@ class Strength(Component):
             self.attempts = []       # stored attempts, every session (4.6)
             self.sets = []
         self.current = None          # the set in progress
+        self.last_set = None         # the last closed set of this session
+        self.last_end = None         # its close, for the next rest (p. 11)
         self.last_attempt = None
         self.phase = 0
         self.exercise = None
         self.load_told = None
         self.next_flags = 0
         self.calibrating = False
+        self.in_attempt = False
         self.sched = {"since1": 0, "heads": [], "sets": [], "details": [],
                       "set_extra": [], "live": None, "page33": 0}
         self.n = 0
 
+    def _feature(self, *bits):
+        return any(self.features >> b & 1 for b in bits)
+
     def kind_declarations(self):
-        return [(23, {"max_rate": 120, "stored_sets": self.stored_cap[0],
-                      "stored_attempts": self.stored_cap[1]})]
+        """4.5, in id order: 16-19 and 22 as configured, 20 (with bit 16)
+        and 21 from the device's state, 23 always."""
+        out = []
+        for did in sorted(set(self.declared) | {23}):
+            if did == 20:
+                if not self._feature(16):
+                    continue
+                fields = {"reference": int(self.vl_first)}
+            elif did == 21:
+                fields = {"start_threshold": self.params.get(19) or 0,
+                          "pause_ms": self.params.get(20) or 0,
+                          "partial_rom_pct": 0xFD if self.never_partial
+                          else self.params.get(17) or 0}
+            elif did == 23:
+                fields = {"max_rate": self.max_rate,
+                          "stored_sets": self.stored_cap[0],
+                          "stored_attempts": self.stored_cap[1]}
+            else:
+                fields = self.declared[did]
+            out.append((did, fields))
+        return out
 
     # --- sets and attempts ---
 
@@ -8124,6 +8159,9 @@ class Strength(Component):
                     return REJECTED, R_INVALID_PARAMETER
         if op == OP_STRENGTH_RECORD_LOAD:
             total, left = f["total"], f["left"]
+            # 4.7: the total is 0-0xFFFC, or 0xFFFF to forget
+            if total in (0xFFFD, 0xFFFE):
+                return REJECTED, R_INVALID_PARAMETER
             if f["first_attempt_id"] < self.next_attempt:
                 return REJECTED, R_INVALID_PARAMETER
             if left not in (0xFFFD, 0xFFFF) and (total == 0xFFFF or left > total):
@@ -8169,7 +8207,8 @@ class Strength(Component):
     def kop_14(self, proc):
         flags = proc.fields["set_flags"]
         if self.current is not None:
-            self.current["flags"] = flags
+            # bit 5 is the device's V_ref rule, not the command's (3.4)
+            self.current["flags"] = (self.current["flags"] & 0x20) | flags
         else:
             self.next_flags = flags
         self._done(proc)
@@ -8186,30 +8225,50 @@ class Strength(Component):
             self._new_session(2)
         set_id = self.next_set
         self.next_set += 1
+        # page 11: the rest since the last set of this session closed
+        rest = 0xFFFF if self.last_end is None else \
+            min(0xFFFC, int(self.now - self.last_end) // 1000)
         self.current = {"set_id": set_id, "attempts": [], "start": self.now,
-                        "target": target_reps, "flags": self.next_flags,
+                        "target": target_reps,
+                        "flags": self.next_flags | int(self.vl_first) << 5,
                         "exercise": self.exercise, "last_t": self.now,
-                        "index": self.set_count,
+                        "index": self.set_count, "rest_s": rest,
                         "session_id": self.session_id}
         self.set_count += 1
         self.next_flags = 0
         self.phase = 1
         self.state_page_changed()
+        self.notify_data()               # 6.1: a change of set state
         return set_id
+
+    def set_phase(self, phase):
+        """The device's phase (page 1 byte 1): Strength Data notifies."""
+        if phase != self.phase:
+            self.phase = phase
+            self.state_page_changed()
+            self.notify_data()
+
+    def begin_attempt(self):
+        """An attempt has started: End Set finalizes it (3.8)."""
+        self.in_attempt = True
+
+    def live_record(self, quantity, value):
+        """A live measurement record (4.3) for page 8: only the newest
+        waits, never queued (4.6)."""
+        self.sched["live"] = (quantity, value, self.now)
 
     def detail_pages(self):
         """The detail pages the feature bits allow (4.4: a clear bit means
         the group is never sent): 3 velocity or ROM, 4 phase timing, 5
-        force or power, 6 load, 7 extra velocity metrics, 15 eccentric
-        power or mean force."""
-        f = self.features
-        bit = lambda *b: any(f & (1 << x) for x in b)
+        force or power, 6 load, 7 balance or extra velocity metrics, 15
+        eccentric power or mean force."""
+        bit = self._feature
         wanted = {3: bit(16, 17), 4: bit(29), 5: bit(18, 19), 6: bit(24),
-                  7: bit(21), 15: bit(30, 18)}
+                  7: bit(20, 21), 15: bit(30, 18)}
         return [p for p in DETAIL_PAGES if wanted[p]]
 
     def attempt(self, mcv=500, counted=True, partial=False, failed=False,
-                hold=False, **details):
+                hold=False, assisted=False, side=3, **details):
         """An attempt ends (the device's own detection). Returns its ID."""
         if self.current is None:
             self.start_set()
@@ -8217,19 +8276,25 @@ class Strength(Component):
             self.end_set(SET_END_SESSION)
             self._new_session(2)
             self.start_set()
+        self.in_attempt = False
         aid = self.next_attempt
         self.next_attempt += 1
         load = self.load_told if self.load_told and aid >= self.load_told[2] \
             else None
-        if not self.features >> 16 & 1 and not hold:
+        if hold:
+            # OWNER-PENDING hold MCV: 0xFFFE even without feature bit 16
+            mcv = NA16
+        elif not self.features >> 16 & 1:
             mcv = NS16          # page 2 bytes 6-7: without feature bit 16
         a = {"attempt_id": aid, "set_id": self.current["set_id"],
-             "partial": int(partial), "assisted": 0, "failed": int(failed),
-             "not_counted": int(failed or not counted), "side": 3,
-             "hold": int(hold), "mcv": mcv, "end": self.now, "details": details,
-             "load": load, "session_id": self.session_id}
-        self.current["attempts"].append(a)
-        self.current["last_t"] = self.now
+             "partial": int(partial), "assisted": int(assisted),
+             "failed": int(failed), "not_counted": int(failed or not counted),
+             # OWNER-PENDING one-sided side: 3 (unknown) by default
+             "side": side, "hold": int(hold), "mcv": mcv, "end": self.now,
+             "details": details, "load": load, "session_id": self.session_id}
+        cur = self.current
+        cur["attempts"].append(a)
+        cur["last_t"] = self.now
         self.last_attempt = a
         self.attempts.append(a)
         self._trim_store()
@@ -8243,7 +8308,14 @@ class Strength(Component):
         self.state_page_changed()
         self.notify_data()
         self._notify_record(True, a)
-        if len(self.current["attempts"]) >= ATTEMPT_CAP:
+        reps = sum(1 for x in cur["attempts"] if not x["not_counted"])
+        stop = self.params.get(18) or 0
+        vl = self._velocity_loss(cur)
+        if cur["target"] and reps >= cur["target"]:
+            self.end_set(SET_END_TARGET)
+        elif stop and vl <= 100 and vl >= stop:
+            self.end_set(SET_END_VL_STOP)
+        elif len(cur["attempts"]) >= ATTEMPT_CAP:
             self.end_set(SET_END_CAP)
         return aid
 
@@ -8251,28 +8323,79 @@ class Strength(Component):
         cur = self.current
         if cur is None:
             return None
+        if self.in_attempt and reason in (SET_END_COMMAND, SET_END_LOCAL):
+            # 3.8: an attempt in progress is finalized partial, not counted,
+            # in the set being closed
+            self.in_attempt = False
+            self._finalize_partial(cur)
         cur["end_reason"] = reason
-        cur["duration"] = self.now - cur["start"]
-        cur["reps"] = sum(1 for a in cur["attempts"] if not a["not_counted"])
+        # 3.8: the set ends when its last attempt ends (an empty set at its
+        # start): the rest timeout only confirms it, the wait is rest
+        cur["duration"] = cur["last_t"] - cur["start"]
+        counted = [a for a in cur["attempts"] if not a["not_counted"]]
+        cur["reps"] = len(counted)
+        loads = [self._total_load(a) for a in counted]
+        if len(set(loads)) > 1:
+            cur["flags"] |= 0x40         # 3.4 bit 6: the load varied
         self.sets.append(cur)
         self._trim_store()
         self.current = None
+        self.last_set = cur
+        self.last_end = cur["last_t"]
         self.phase = 0
         self.sched["sets"].append({"s": cur, "pages": [9, 10, 11],
                                    "deadline": self.n + 16})
-        self.sched["set_extra"].append({"s": cur, "pages": [12, 13, 9, 10, 11]})
+        self.sched["set_extra"].append(
+            {"s": cur, "pages": self._set_extra_pages(cur) + [9, 10, 11]})
         self.log_event(EV_SET_CLOSED, list(le(cur["set_id"], 2)) +
                        [reason, cur["reps"]])
         self.state_page_changed()
+        self.notify_data()               # 6.1: a change of set state
         self._notify_record(False, cur)
         return cur["set_id"]
 
+    def _finalize_partial(self, cur):
+        """The attempt in progress at End Set: partial, not counted, MCV
+        not available, every measured detail not available."""
+        aid = self.next_attempt
+        self.next_attempt += 1
+        load = self.load_told if self.load_told and aid >= self.load_told[2] \
+            else None
+        mcv = NA16 if self.features >> 16 & 1 else NS16
+        a = {"attempt_id": aid, "set_id": cur["set_id"], "partial": 1,
+             "assisted": 0, "failed": 0, "not_counted": 1, "side": 3,
+             "hold": 0, "mcv": mcv, "end": self.now, "details": {},
+             "load": load, "session_id": self.session_id}
+        cur["attempts"].append(a)
+        cur["last_t"] = self.now
+        self.last_attempt = a
+        self.attempts.append(a)
+        self._trim_store()
+        sc = self.sched
+        sc["heads"].append({"a": a, "copies": 2, "deadline": self.n + 2})
+        sc["details"].append({"a": a, "pages": self.detail_pages(),
+                              "born": self.n, "newer": 0})
+        for d in sc["details"][:-1]:
+            d["newer"] += 1
+        self._notify_record(True, a)
+
+    def _set_extra_pages(self, s):
+        """4.2: page 12 with bit 24 or 25 or an exercise told for the set;
+        page 13 with bit 16."""
+        out = []
+        if self._feature(24, 25) or s["exercise"] is not None:
+            out.append(12)
+        if self._feature(16):
+            out.append(13)
+        return out
+
     def _trim_store(self):
+        """4.6: the oldest records go first, a set together with its
+        attempts."""
         while len(self.sets) > self.stored_cap[0]:
             old = self.sets.pop(0)
-            ids = {a["attempt_id"] for a in old["attempts"]}
-            self.attempts = [a for a in self.attempts if a["attempt_id"]
-                             not in ids]
+            gone = {id(a) for a in old["attempts"]}
+            self.attempts = [a for a in self.attempts if id(a) not in gone]
         while len(self.attempts) > self.stored_cap[1]:
             self.attempts.pop(0)
 
@@ -8290,18 +8413,65 @@ class Strength(Component):
                                   "failed", "not_counted", "side", "hold",
                                   "mcv")}, stored=int(stored)), page=2)
 
-    def _detail(self, a, page):
+    # The detail fields and the feature bits each needs (4.2): a field the
+    # bits leave out is *not supported*, one the device did not measure
+    # this time *not available*.
+    DETAIL_FIELDS = {
+        3: (("peak_velocity", 16), ("rom", 17), ("mpv", 21)),
+        4: (("concentric_ms", None), ("eccentric_ms", None),
+            ("isometric_10ms", None)),
+        5: (("mean_power", 19), ("peak_power", 19), ("peak_force", 18)),
+        7: (("time_to_peak_ms", 21), ("mean_eccentric_velocity", 21),
+            ("balance", 20)),
+        15: (("mean_eccentric_power", 30), ("peak_eccentric_power", 30),
+             ("mean_force", 18)),
+    }
+
+    def _detail_fields(self, a, page):
         d = a["details"]
-        layout = KIND_PAGES[KIND_STRENGTH][page]
-        fields = {name: d.get(name, NA16 if item.width == 16 else 0xFE)
-                  for item in layout if isinstance(item, F)
-                  for name in [item.name]}
+        if page == 6:
+            # 3.7: the total always; the left side's on a two-sided device
+            # (0xFFFD one-sided, 0xFFFF a split not known); unknown, never 0
+            if a["load"]:
+                total, left = a["load"][0], a["load"][1]
+                ecc = total
+                if not self.two_sided:
+                    left = NS16
+            else:
+                total = d.get("load_concentric", 0xFFFF)
+                left = d.get("load_left", 0xFFFF) if self.two_sided else NS16
+                ecc = d.get("load_eccentric", total)
+            return {"load_concentric": total, "load_left": left,
+                    "load_eccentric": ecc}
+        out = {}
+        for name, bit in self.DETAIL_FIELDS[page]:
+            narrow = name == "balance"
+            if bit is not None and not self.features >> bit & 1:
+                out[name] = 0xFD if narrow else NS16
+            else:
+                out[name] = d.get(name, 0xFE if narrow else NA16)
+        return out
+
+    def _detail(self, a, page):
+        fields = self._detail_fields(a, page)
         fields["attempt_lo"] = a["attempt_id"] & 0xFF
-        if page == 6 and a["load"]:
-            fields["load_concentric"] = a["load"][0]
-            fields["load_eccentric"] = a["load"][0]
-            fields["load_left"] = a["load"][1]
         return encode_page(self.kind, fields, page=page)
+
+    @staticmethod
+    def _total_load(a):
+        if a["load"]:
+            return a["load"][0]
+        return a["details"].get("load_concentric", 0xFFFF)
+
+    def _set_load(self, s):
+        """3.7: the highest known total load among the counted attempts;
+        0xFFFF unknown, 0xFFFD without feature bit 24."""
+        if not self._feature(24):
+            return NS16
+        loads = [self._total_load(a) for a in s["attempts"]
+                 if not a["not_counted"]]
+        loads = [x for x in loads if x <= 0xFFFC]
+        return max(loads) if loads else 0xFFFF
 
     def _set_page(self, s, page):
         lo = s["set_id"] & 0xFF
@@ -8318,14 +8488,16 @@ class Strength(Component):
                 "duration_ms": min(0xFFFFFC, int(s["duration"]))}, page=10)
         if page == 11:
             return encode_page(self.kind, {
-                "set_lo": lo, "rest_s": 0xFFFF, "set_flags": s["flags"],
+                "set_lo": lo, "rest_s": s.get("rest_s", 0xFFFF),
+                "set_flags": s["flags"],
                 "velocity_loss": self._velocity_loss(s),
                 "set_index": min(0xFC, s["index"])},
                 page=11)
         if page == 12:
             cat, sub = s["exercise"] or (0xFFFF, 0xFFFF)
             return encode_page(self.kind, {"set_lo": lo, "category": cat,
-                                           "subtype": sub, "load": 0xFFFD},
+                                           "subtype": sub,
+                                           "load": self._set_load(s)},
                                page=12)
         fastest, mean = self._set_stats(s)
         return encode_page(self.kind, {
@@ -8342,6 +8514,7 @@ class Strength(Component):
         if not self.features >> 16 & 1:
             return 0xFD
         if s is None:
+            # OWNER-PENDING page 1 byte 6: 0xFE with no set (0xFD w/o bit 16)
             return 0xFE
         ok = self._eligible(s)
         if not ok:
@@ -8374,22 +8547,20 @@ class Strength(Component):
         if page == 1:
             a = self.last_attempt
             cur = self.current
-            sets = self._session_sets()
+            last = self.last_set
             reps = sum(1 for x in cur["attempts"] if not x["not_counted"]) if cur \
-                else (sets[-1]["reps"] if sets else 0)
+                else (last["reps"] if last else 0)
             return encode_page(self.kind, {
                 "seq": self.seq, "phase": self.phase,
                 "last_attempt_lo": a["attempt_id"] & 0xFF if a else 0xFF,
-                "set_lo": ((cur or (sets[-1] if sets else None))
-                           or {"set_id": 0xFF})["set_id"] & 0xFF,
+                "set_lo": ((cur or last) or {"set_id": 0xFF})["set_id"] & 0xFF,
                 "reps": reps, "set_in_progress": int(cur is not None),
                 "load_engaged": 0, "fault": int(self.fault_bit),
                 "calibrating": int(self.calibrating),
                 "last_not_counted": a["not_counted"] if a else 0,
                 "attempt_finalized": int(a is not None),
                 "set_started": int(self.next_set > 0),
-                "velocity_loss": self._velocity_loss(
-                    cur or (sets[-1] if sets else None))},
+                "velocity_loss": self._velocity_loss(cur or last)},
                 page=1)
         return None
 
@@ -8407,9 +8578,11 @@ class Strength(Component):
         self.n = n
         sc = self.sched
         if n % 64 == 63:
-            # due, not lost: page 1 and a first head copy may go first, so
-            # discovery waits at most their two messages
+            # OWNER-PENDING discovery gap: due, not lost: page 1 and a
+            # first head copy may go first, so one gap can reach 65
             sc["discovery_due"] = True
+        # OWNER-PENDING page 1 in a window: page 60 goes first on the even
+        # messages, so inside a pairing window the page 1 bound is 3
         got = self.s28.pick(self, n)          # page 60: the even messages
         if got is not None:
             return self._other(got)
@@ -8460,7 +8633,19 @@ class Strength(Component):
             if d["a"]["attempt_id"] in heads_left:
                 continue
             return self._other(self._detail(d["a"], d["pages"].pop(0)))
+        if sc["live"] is not None:
+            qid, value, t = sc["live"]
+            sc["live"] = None
+            return self._other(self._live_page(qid, value, t))
         return self._sent1()
+
+    def _live_page(self, qid, value, t):
+        """Page 8 (4.3): the common record, SEQ in byte 7."""
+        return encode_page(self.kind, {
+            "quantity": qid, "value": value, "validity": 0, "source": 0,
+            "calibration": 0, "used_now": 0, "triggered_last": 0,
+            "age": min(0xFFFC, int(self.now - t)), "seq": self.seq},
+            page=8)
 
     def _sent1(self):
         self.sched["since1"] = 0
@@ -8501,6 +8686,12 @@ class Strength(Component):
             return [r for r in recs if operand <= r[key] <= operand_2]
         return None
 
+    def _stored_of(self, s):
+        """The attempts of a stored set that are still stored (4.6: an
+        overwritten record is never filled in)."""
+        kept = {id(a) for a in self.attempts}
+        return [a for a in s["attempts"] if id(a) in kept]
+
     def kind_records_request(self, proc, req):
         ftype = req.get("filter_type")
         if ftype not in (FILTER_ATTEMPT, FILTER_SET) or req.get("operator") \
@@ -8516,9 +8707,10 @@ class Strength(Component):
             if ftype == FILTER_ATTEMPT:
                 pages += self._attempt_pages(r)
             else:
-                for a in r["attempts"]:
+                for a in self._stored_of(r):
                     pages += self._attempt_pages(a)
-                pages += [self._set_page(r, p) for p in (9, 10, 11, 12, 13)]
+                pages += [self._set_page(r, p) for p in
+                          [9, 10, 11] + self._set_extra_pages(r)]
         end = self._end_of_transfer(RACP_REPORT, RACP_SUCCESS if recs else
                                     RACP_NO_RECORDS, len(recs))
         self._answer_pages(proc, pages + [end], whole=True)
@@ -8527,29 +8719,57 @@ class Strength(Component):
         return [self._head(a, stored=True)] + [self._detail(a, p)
                                                for p in self.detail_pages()]
 
+    GROUP_OF_PAGE = {3: "motion", 4: "timing", 5: "power", 6: "load",
+                     7: "extra", 15: "eccentric"}
+
     def _attempt_fields(self, a):
+        """6.2: Head, the detail groups the feature bits allow, Session
+        only for an earlier session's record."""
         fields = {"record_id": a["attempt_id"], "set_id": a["set_id"],
-                  "groups": ["head"] + self._session_group(a),
                   "head.flags": a["partial"] | a["assisted"] << 1 |
                   a["failed"] << 2 | a["not_counted"] << 3 | a["side"] << 4 |
                   a["hold"] << 7, "head.mcv": a["mcv"],
                   "session.session_id": a["session_id"]}
+        groups = ["head"]
+        for page in self.detail_pages():
+            name = self.GROUP_OF_PAGE[page]
+            groups.append(name)
+            for k2, v in self._detail_fields(a, page).items():
+                fields[name + "." + k2] = v
+        fields["groups"] = groups + self._session_group(a)
         return fields
 
     def _set_fields(self, s):
         first = s["attempts"][0]["attempt_id"] if s["attempts"] else 0
-        return {"record_id": s["set_id"],
-                "groups": ["close", "time", "result"] + self._session_group(s),
-                "close.first_attempt_id": first,
-                "close.attempts": len(s["attempts"]),
-                "close.reps": s["reps"], "close.end_reason": s["end_reason"],
-                "time.start_age_100ms": min(0xFFFFFC, int(
-                    (self.now - s["start"]) // 100)),
-                "time.duration_ms": min(0xFFFFFC, int(s["duration"])),
-                "result.rest_s": 0xFFFF, "result.set_flags": s["flags"],
-                "result.velocity_loss": self._velocity_loss(s),
-                "result.set_index": min(0xFC, s["index"]),
-                "session.session_id": s["session_id"]}
+        fields = {"record_id": s["set_id"],
+                  "close.first_attempt_id": first,
+                  "close.attempts": len(s["attempts"]),
+                  "close.reps": s["reps"], "close.end_reason": s["end_reason"],
+                  "time.start_age_100ms": min(0xFFFFFC, int(
+                      (self.now - s["start"]) // 100)),
+                  "time.duration_ms": min(0xFFFFFC, int(s["duration"])),
+                  "result.rest_s": s.get("rest_s", 0xFFFF),
+                  "result.set_flags": s["flags"],
+                  "result.velocity_loss": self._velocity_loss(s),
+                  "result.set_index": min(0xFC, s["index"]),
+                  "session.session_id": s["session_id"]}
+        groups = ["close", "time", "result"]
+        extra = self._set_extra_pages(s)
+        if 12 in extra:
+            cat, sub = s["exercise"] or (0xFFFF, 0xFFFF)
+            groups.append("exercise")
+            fields.update({"exercise.category": cat, "exercise.subtype": sub,
+                           "exercise.load": self._set_load(s)})
+        if 13 in extra:
+            fastest, mean = self._set_stats(s)
+            groups.append("velocity")
+            fields.update({
+                "velocity.fastest_mcv": fastest["mcv"] if fastest else NA16,
+                "velocity.mean_mcv": mean,
+                "velocity.fastest_attempt_id": fastest["attempt_id"]
+                if fastest else 0xFFFF})
+        fields["groups"] = groups + self._session_group(s)
+        return fields
 
     def _session_group(self, rec):
         """The Session group: only in a stored record of an earlier
@@ -8580,7 +8800,7 @@ class Strength(Component):
             return RACP_OPERATOR_NOT_SUPPORTED
         if req["opcode"] == RACP_REPORT_NUMBER:
             count = len(recs) if ftype == FILTER_ATTEMPT else len(recs) + sum(
-                len(s["attempts"]) for s in recs)
+                len(self._stored_of(s)) for s in recs)
             self._indicate(c.handle, CHAR_RACP, encode_racp({
                 "opcode": RACP_NUMBER_RESPONSE, "count": count}))
             return None
@@ -8588,7 +8808,7 @@ class Strength(Component):
             if ftype == FILTER_ATTEMPT:
                 self._notify_record(True, r, c.handle, stored=True)
             else:
-                for a in r["attempts"]:
+                for a in self._stored_of(r):
                     self._notify_record(True, a, c.handle, stored=True)
                 self._notify_record(False, r, c.handle, stored=True)
         return RACP_SUCCESS if recs else RACP_NO_RECORDS
@@ -8596,14 +8816,14 @@ class Strength(Component):
     def data_value(self):
         a = self.last_attempt
         cur = self.current
-        sets = self._session_sets()
+        last = self.last_set
+        page = self.kind_page(1)
         return encode_data("Strength Data", {
             "more_data": 0, "phase": self.phase,
             "last_attempt_id": a["attempt_id"] if a else 0xFFFF,
-            "set_id": (cur or (sets[-1] if sets else {"set_id":
-                                                      0xFFFF}))["set_id"],
-            "reps": self.kind_page(1)[4], "state": self.kind_page(1)[5] & 0x7F,
-            "velocity_loss": self.kind_page(1)[6]})
+            "set_id": (cur or last or {"set_id": 0xFFFF})["set_id"],
+            "reps": page[4], "state": page[5] & 0x7F,
+            "velocity_loss": page[6]})
 
 
 # --------------------------------------------------------------------------

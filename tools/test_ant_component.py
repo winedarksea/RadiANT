@@ -1117,6 +1117,145 @@ class StrengthTests(unittest.TestCase):
         self.assertIsNone(c.current)
 
 
+class StrengthSpecRuleTests(unittest.TestCase):
+    """The rules of docs/radiant-strength.md the Phase 4 C port found the
+    model short of; each case is one rule."""
+
+    def _bits(self, *bits):
+        out = A.FB_PARAMETERS | A.FB_HISTORY | (1 << 23) | (1 << 28)
+        for b in bits:
+            out |= 1 << b
+        return out
+
+    def test_unsupported_detail_fields_are_0xfffd(self):
+        c = make("strength", features=self._bits(16, 17, 29))
+        aid = c.attempt(mcv=500, peak_velocity=900, rom=600, mpv=450)
+        a = c.attempts[-1]
+        self.assertEqual(aid, 0)
+        page3 = c._detail(a, 3)
+        self.assertEqual(page3[6:8], b"\xFD\xFF")      # MPV needs bit 21
+        self.assertEqual(c.detail_pages(), [3, 4])
+
+    def test_record_load_total_sentinels_refused(self):
+        import types
+        c = make("strength", features=self._bits(24))
+        for total, ok in ((0xFFFC, True), (0xFFFD, False), (0xFFFE, False),
+                          (0xFFFF, True)):
+            proc = types.SimpleNamespace(
+                opcode=A.OP_STRENGTH_RECORD_LOAD,
+                fields={"total": total, "left": 0xFFFD,
+                        "first_attempt_id": 0})
+            r = c.validate_kind(proc)
+            self.assertEqual(r is None or r[0] != A.REJECTED, ok, hex(total))
+
+    def test_page7_with_bit_20_or_21(self):
+        self.assertIn(7, make("strength", features=self._bits(20))
+                      .detail_pages())
+        self.assertIn(7, make("strength", features=self._bits(21))
+                      .detail_pages())
+        self.assertNotIn(7, make("strength", features=self._bits(16))
+                         .detail_pages())
+
+    def test_page6_unknown_load_and_one_sided_left(self):
+        c = make("strength", features=self._bits(24))
+        c.attempt()
+        self.assertEqual(c._detail(c.attempts[-1], 6)[2:8],
+                         bytes.fromhex("FFFFFDFFFFFF"))
+
+    def test_page12_load_and_13_with_bit_16(self):
+        c = make("strength", features=self._bits(16, 24))
+        c.attempt(mcv=500, load_concentric=1600)
+        c.attempt(mcv=600, load_concentric=1800, counted=False)
+        c.end_set(A.SET_END_LOCAL)
+        s = c.sets[-1]
+        self.assertEqual(c._set_extra_pages(s), [12, 13])
+        self.assertEqual(c._set_page(s, 12)[6:8], (1600).to_bytes(2, "little"))
+        self.assertEqual(c._set_extra_pages(dict(s, exercise=None)), [12, 13])
+        plain = make("strength", features=self._bits())
+        plain.attempt()
+        plain.end_set(A.SET_END_LOCAL)
+        self.assertEqual(plain._set_extra_pages(plain.sets[-1]), [])
+
+    def test_load_varied_sets_bit_6(self):
+        c = make("strength", features=self._bits(24))
+        c.attempt(load_concentric=1600)
+        c.attempt(load_concentric=1800)
+        c.end_set(A.SET_END_LOCAL)
+        self.assertEqual(c.sets[-1]["flags"] & 0x40, 0x40)
+
+    def test_set_type_keeps_the_vref_bit(self):
+        c = make("strength", features=self._bits(16), vl_first=True)
+        app = ble(c)
+        c.start_set()
+        app.send({"opcode": A.OP_STRENGTH_SET_TYPE, "set_flags": 0x01})
+        self.assertEqual(c.current["flags"], 0x21)
+
+    def test_target_and_velocity_loss_stop_close_the_set(self):
+        c = make("strength", features=self._bits(16))
+        c.start_set(2)
+        c.attempt()
+        c.attempt()
+        self.assertEqual(c.sets[-1]["end_reason"], A.SET_END_TARGET)
+        c.params[18] = 20
+        c.attempt(mcv=1000)
+        c.attempt(mcv=700)
+        self.assertEqual(c.sets[-1]["end_reason"], A.SET_END_VL_STOP)
+
+    def test_end_set_finalizes_an_attempt_in_progress(self):
+        c = make("strength", features=self._bits(16))
+        c.attempt()
+        c.begin_attempt()
+        c.end_set(A.SET_END_COMMAND)
+        a = c.attempts[-1]
+        self.assertEqual((a["partial"], a["not_counted"], a["mcv"]),
+                         (1, 1, 0xFFFE))
+        self.assertEqual(c.sets[-1]["reps"], 1)
+
+    def test_hold_mcv_is_not_available(self):
+        c = make("strength", features=self._bits(18))
+        c.attempt(hold=True)
+        self.assertEqual(c.attempts[-1]["mcv"], 0xFFFE)
+
+    def test_duration_excludes_the_rest_timeout_and_rest_follows(self):
+        c = make("strength")
+        c.attempt()
+        c.advance(2000)
+        c.attempt()
+        c.advance(31000, step=500)
+        s = c.sets[-1]
+        self.assertEqual(s["end_reason"], A.SET_END_REST_TIMEOUT)
+        self.assertEqual(s["duration"], 2000)
+        c.advance(4000)
+        c.start_set()
+        self.assertEqual(c.current["rest_s"], 35)
+
+    def test_declarations(self):
+        c = make("strength", features=self._bits(16), max_rate=90,
+                 declarations={16: {"method": 1, "mount": 1, "axis": 1,
+                                    "power_basis": 2}, 20: {}, 21: {}})
+        decl = dict(c.kind_declarations())
+        self.assertEqual(sorted(decl), [16, 20, 21, 23])
+        self.assertEqual(decl[21], {"start_threshold": 100, "pause_ms": 200,
+                                    "partial_rom_pct": 80})
+        self.assertEqual(decl[23]["max_rate"], 90)
+        no16 = make("strength", declarations={20: {}})
+        self.assertEqual([d for d, _ in no16.kind_declarations()], [23])
+
+    def test_trimmed_attempts_are_not_resent(self):
+        c = make("strength", stored_sets=8, stored_attempts=2)
+        for _ in range(3):
+            c.attempt()
+        c.end_set(A.SET_END_LOCAL)
+        self.assertEqual([a["attempt_id"] for a in c._stored_of(c.sets[-1])],
+                         [1, 2])
+
+    def test_live_record_on_page_8(self):
+        c = make("strength", features=self._bits(22))
+        c.live_record(19, 640)
+        seen = [c.radiant_message().packets[0] for _ in range(6)]
+        self.assertIn(8, [p[0] for p in seen])
+
+
 class MoreKindTests(unittest.TestCase):
     def test_tire_order_of_checks(self):
         c = make("tire", pressure=3000)

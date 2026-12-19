@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The strength kind (src/kind_strength.c; docs/radiant-strength.md): kind
+# 6, device type 0x66, the protocol in radiant_act_strength.c. The
+# reference devices of section 1.2 (classes 1-7) are built from one
+# option; the sensing is simulated (`eq strength ...` in the shell, and an
+# optional timed rep or hold pattern).
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_STRENGTH
+	bool "strength (kind 6, device type 0x66)"
+	select RADIANT_ACT_STRENGTH
+	help
+	  A strength-training sensor or machine: attempts and sets, the
+	  4.6 schedule, the commands 0x10-0x15 and history for a paired
+	  controller. Its overlays are strength_<class>.conf, one per
+	  reference device of docs/radiant-strength.md 1.2.
+
+endchoice
+
+if EQUIPMENT_KIND_STRENGTH
+
+config EQUIPMENT_STRENGTH_CLASS
+	int "reference device class of section 1.2"
+	range 1 7
+	default 1
+	help
+	  1 rep counter, 2 bar IMU, 3 linear position transducer, 4 flywheel,
+	  5 motorised machine (two-sided), 6 pneumatic machine, 7 isometric
+	  force gauge (holds). The class sets the feature bits and the
+	  declarations 16-22 (tools/ec_reference.py strength-*).
+
+config EQUIPMENT_STRENGTH_VL_FIRST
+	bool "the first rep is the velocity-loss reference (declaration 20)"
+	help
+	  Off: the fastest rep of the set is V_ref.
+
+config EQUIPMENT_STRENGTH_SIM
+	bool "simulated attempts on a timer"
+	help
+	  No sensor: the reference model's pattern runs from the core's
+	  tick. Classes 1-6: an attempt every 0.5 s for 5 s, then the set
+	  ends at the device (sets of 10, 5 s rest). Class 7: a 5 s hold
+	  every 6 s for 12 s, then the set ends. `eq strength sim on|off`
+	  switches it at run time.
+
+endif

@@ -172,6 +172,21 @@ def _sbits(*bits):
     return out
 
 
+def _sdecl(method, basis, rate=None, limits=None):
+    """Declarations 16 and 22 (M), 17, 20 and 21 for a velocity device
+    (`rate`: sample rate and accuracy), 18 for a machine (`limits`: load in
+    1/16 kg, force in N); 23 is the model's own (strength 4.5, 5)."""
+    out = {16: dict(zip(("method", "mount", "axis", "power_basis"), method)),
+           22: dict(zip(("basis", "where", "source"), basis))}
+    if rate is not None:
+        out[17] = {"sample_rate_hz": rate[0], "velocity_accuracy": rate[1]}
+        out[20] = {}
+        out[21] = {}
+    if limits is not None:
+        out[18] = {"max_load": limits[0], "max_force": limits[1]}
+    return out
+
+
 REFERENCE = {
     # future-components section 6 -------------------------------------
     "brake-lever-switch": Reference(
@@ -299,36 +314,49 @@ REFERENCE = {
     "strength-rep-counter": Reference(
         "strength", ST, "§1.2 class 1",
         "Reps and sets from motion; knows no load",
-        dict(features=_sbits(17)), script=_strength_reps),
+        dict(features=_sbits(17), declarations=_sdecl(
+            (6, 3, 2, 0), (0, 0, 1))), script=_strength_reps),
     "strength-bar-imu": Reference(
         "strength", ST, "§1.2 class 2",
         "Velocity, ROM and phase timing from an IMU; told the load",
-        dict(features=_sbits(16, 17, 21, 29)), script=_strength_reps),
+        dict(features=_sbits(16, 17, 21, 29), declarations=_sdecl(
+            (1, 1, 1, 2), (1, 1, 1), rate=(500, 0xFFFF))),
+        script=_strength_reps),
     "strength-lpt": Reference(
         "strength", ST, "§1.2 class 3",
         "A linear position transducer: displacement and velocity directly; "
         "accepts Record External Load",
-        dict(features=_sbits(16, 17, 19, 21, 24)), script=_strength_reps),
+        dict(features=_sbits(16, 17, 19, 21, 24), declarations=_sdecl(
+            (3, 1, 1, 2), (1, 1, 1), rate=(50, 0xFFFF))),
+        script=_strength_reps),
     "strength-flywheel": Reference(
         "strength", ST, "§1.2 class 4",
         "A flywheel sensor: power concentric and eccentric, no load in kg",
-        dict(features=_sbits(16, 17, 19, 26, 30)), script=_strength_reps),
+        dict(features=_sbits(16, 17, 19, 26, 30), declarations=_sdecl(
+            (5, 6, 2, 1), (0, 0, 3), rate=(1000, 0xFFFF))),
+        script=_strength_reps),
     "strength-machine": Reference(
         "strength", ST, "§1.2 class 5",
         "A motorised machine (no control in v1): force and position per "
         "side, the load it produces",
-        dict(features=_sbits(16, 17, 18, 19, 20, 24), two_sided=True),
+        dict(features=_sbits(16, 17, 18, 19, 20, 24), two_sided=True,
+             declarations=_sdecl((4, 2, 2, 3), (3, 3, 2), rate=(100, 0xFFFF),
+                                 limits=(3520, 2200))),
         script=_strength_reps),
     "strength-pneumatic": Reference(
         "strength", ST, "§1.2 class 6",
         "A pneumatic gym machine: velocity, power and force per rep, the "
         "load it sets",
-        dict(features=_sbits(16, 18, 19, 24)), script=_strength_reps),
+        dict(features=_sbits(16, 18, 19, 24), declarations=_sdecl(
+            (0, 3, 2, 1), (4, 2, 4), limits=(4800, 3000))),
+        script=_strength_reps),
     "strength-force-gauge": Reference(
         "strength", ST, "§1.2 class 7",
         "An isometric force gauge: each hold an attempt, peak and mean "
         "force, hold time",
-        dict(features=_sbits(18, 29)), script=_strength_holds),
+        dict(features=_sbits(18, 29), never_partial=True,
+             declarations=_sdecl((9, 6, 0, 0), (0, 0, 0))),
+        script=_strength_holds),
 }
 
 # The levers of shifting section 11 (controller side). Controls are
