@@ -615,8 +615,8 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 			join_result(l, state, reason);
 		}
 	}
-	if (n_remake != 0u && l->ctl_ready) {
-		remake_after(l, remake, n_remake); /* under the new id now */
+	if (n_remake != 0u) {
+		remake_after(l, remake, n_remake); /* under the new id, or expired */
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && !l->pairer_reply_out) {
@@ -715,7 +715,7 @@ static void remake_after(struct rm_link *l, const struct rm_remake *remake, uint
 		if (i == failed) {
 			continue; /* its *pressed* did not go: nor does this */
 		}
-		if (!l->ctl.have_session ||
+		if (!l->ctl_ready || !l->ctl.have_session ||
 		    send_ri(l, l->hear_t, i, remake[k].action, remake[k].age_ms) != 0) {
 			if (remake[k].action == RADIANT_ACT_ACTION_PRESSED) {
 				failed = i;

@@ -948,7 +948,9 @@ ZTEST(aero_kind, test_basis_unknown_from_the_first_boot)
 	advance(1000);
 	zassert_equal(fx.aero.lock, LK(NOT_VERIFIED));
 	radiant_act_aero_reference_done(&fx.core, fx.now);
-	zassert_equal(page1().basis, ST(BASIS_ESTIMATED));
+	zassert_false(fx.aero.no_reference);
+	/* referenced, but the lock is still not verified: assumed */
+	zassert_equal(page1().basis, ST(BASIS_ASSUMED));
 
 	cold_boot = true;
 	start(panel, NULL);
