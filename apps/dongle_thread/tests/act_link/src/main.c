@@ -82,6 +82,7 @@ struct comp {
 	uint8_t b[24];
 	struct act_pairing stored;
 	int persists;
+	bool persist_fails;     /* the store refuses */
 	/* the last result the link reported */
 	int results;
 	uint32_t tag;
@@ -128,12 +129,16 @@ static int send_burst(void *user, const uint8_t burst[24])
 	return 0;
 }
 
-static void persist(void *user, const struct act_pairing *p)
+static int persist(void *user, const struct act_pairing *p)
 {
 	struct comp *c = user;
 
+	if (c->persist_fails) {
+		return -EIO;
+	}
 	c->stored = *p;
 	c->persists++;
+	return 0;
 }
 
 static void result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
@@ -453,7 +458,8 @@ ZTEST(act_link, test_fan_sink_shares_the_link)
 	c->l.io.hear_ctl = NULL;
 }
 
-/* A component that goes silent: the command ends with no answer. */
+/* A component that goes silent: the command went out and ends with no
+ * answer, *unknown* (ACT_LINK_UNANSWERED): it may have run. */
 ZTEST(act_link, test_silent_component_no_answer)
 {
 	struct comp *c = &comps[0];
@@ -463,8 +469,264 @@ ZTEST(act_link, test_silent_component_no_answer)
 	zassert_ok(command(c, "move_to 50", 31));
 	wait_final(c, 40);
 	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
-	zassert_equal(c->reason, RADIANT_ACT_R_TIMEOUT);
+	zassert_equal(c->reason, ACT_LINK_UNANSWERED);
 	zassert_equal(c->l.n.no_answer, 1u);
+	zassert_equal(c->l.n.not_sent, 0u);
+}
+
+/* A command that never went out (control asked for and never granted, the
+ * component gone): *lost* (ACT_LINK_NOT_SENT), not *unknown*. */
+ZTEST(act_link, test_never_sent_is_lost)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;
+	c->l.step = ACT_STEP_RC;          /* control to ask for again first */
+	c->l.step_out = false;
+	zassert_ok(command(c, "move_to 50", 32));
+	wait_final(c, 40);
+	zassert_equal(c->tag, 32);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_NOT_SENT, "reason %u", c->reason);
+	zassert_equal(c->l.n.not_sent, 1u);
+	zassert_equal(c->l.n.no_answer, 0u);
+}
+
+/* The store refuses the next counter block: the command that needs it is
+ * refused (lost, never sent), the record keeps the stored end, and no
+ * counter of the unstored block is used. */
+ZTEST(act_link, test_counter_persist_failure_refuses)
+{
+	struct comp *c = &comps[0];
+	uint32_t end;
+	uint32_t next;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	end = c->l.p.counter_end;
+	c->l.ctl.counter = c->l.ctl.reserved_end; /* the block is used up */
+	next = c->l.ctl.counter;
+	c->persist_fails = true;
+	zassert_ok(command(c, "move_to 50", 33));
+	zassert_true(c->final_seen, "refused at once");
+	zassert_equal(c->tag, 33);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_NOT_SENT);
+	zassert_equal(c->l.p.counter_end, end, "the record keeps the stored end");
+	zassert_equal(c->l.ctl.counter, next, "no counter of the unstored block");
+	zassert_false(c->burst, "nothing went out");
+	c->persist_fails = false;
+	zassert_ok(command(c, "move_to 50", 34));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+	zassert_true(c->stored.counter_end > next, "the new block stored");
+}
+
+/* The review's restore case: a stored pairing resumes under the session it
+ * knew, but the component has no control session for the slot. Its tagged
+ * *rejected: stale session* sends the link back to Request Control, and the
+ * command goes once more after it, and completes. */
+ZTEST(act_link, test_restored_stale_answer_requests_control)
+{
+	struct comp *c = &comps[0];
+	struct act_pairing saved;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	saved = c->stored;
+	link_start(c, &saved);
+	zassert_equal(c->l.state, ACT_READY);
+	zassert_equal(c->l.step, ACT_STEP_DONE, "restored straight to ready");
+	c->g.core.slots[c->l.p.slot].session_active = false;
+	zassert_ok(command(c, "move_to 65", 35));
+	wait_final(c, 200);
+	zassert_equal(c->tag, 35);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(c->l.n.rejoins, 1u);
+	zassert_equal(fan_state.requested, 65);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+}
+
+/* The same, with the component off the air for longer than a command's
+ * answer time while control is asked for again: the command waits for the
+ * join (ACT_LINK_HOLD_MS), not ACT_LINK_ANSWER_MS, and still completes. */
+ZTEST(act_link, test_rejoin_slower_than_answer_time)
+{
+	struct comp *c = &comps[0];
+	struct act_pairing saved;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	saved = c->stored;
+	link_start(c, &saved);
+	c->g.core.slots[c->l.p.slot].session_active = false;
+	zassert_ok(command(c, "move_to 55", 36));
+	for (int i = 0; i < 100 && c->l.n.rejoins == 0u; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->l.n.rejoins, 1u);
+	c->on = false;                    /* Request Control goes unheard */
+	ticks((ACT_LINK_ANSWER_MS + 500) / TICK_MS);
+	zassert_false(c->final_seen, "not given up while the join runs");
+	c->on = true;
+	c->next = now;
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(fan_state.requested, 55);
+}
+
+static struct radiant_act_ctl_proc *proc_of(struct comp *c, uint32_t counter)
+{
+	for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+		if (c->l.ctl.procs[k].used && c->l.ctl.procs[k].counter == counter) {
+			return &c->l.ctl.procs[k];
+		}
+	}
+	return NULL;
+}
+
+/* A command sent and lost on the air, then held by the controller (refused
+ * *stale session* under a page 48 id not yet confirmed: the page-48
+ * candidate rule). Held, it is not timed out; when the controller asks it
+ * again under its own counter through io.send (the id was confirmed as the
+ * one it went under), the link sends it, and its answer completes it. */
+ZTEST(act_link, test_held_command_asked_again_completes)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_ctl_proc *p;
+	uint8_t out[24];
+	uint32_t counter;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;
+	zassert_ok(command(c, "move_to 45", 71));
+	zassert_true(c->burst);
+	c->burst = false;                 /* lost on the air, though acknowledged */
+	act_link_sent(&c->l, now, true);
+	counter = c->l.cmds[0].counter;
+	p = proc_of(c, counter);
+	zassert_not_null(p);
+	p->stale = true;                  /* held */
+	ticks(8);
+	zassert_false(c->final_seen);
+	zassert_equal(c->l.n.held, 1u);
+	p->stale = false;                 /* the controller's release_one() */
+	zassert_ok(radiant_act_ctl_retransmit(&c->l.ctl, now, counter, out));
+	c->l.ctl.io.send(c->l.ctl.io.user, out, counter);
+	act_link_tick(&c->l, now);        /* (inside act_link_hear(), its pump) */
+	zassert_true(c->burst, "asked again on the link");
+	zassert_false(c->final_seen);
+	c->on = true;
+	c->next = now;
+	wait_final(c, 200);
+	zassert_equal(c->tag, 71);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(fan_state.requested, 45);
+}
+
+/* The same through the real controller's page-48 candidate rule: the
+ * command runs but its answer is not heard, and a forged untagged *stale
+ * session* refusal and a forged page 48 with another id make the controller
+ * hold it (its retransmission refused, -ENOENT). The component's own page 48
+ * and its tagged answer to Request Control confirm the id it went under, the
+ * controller asks it again under its own counter through io.send, the link
+ * sends it, and the component answers with the result it kept: completed,
+ * not a false timeout. */
+ZTEST(act_link, test_held_by_candidate_rule_completes)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_ctl_proc *p;
+	struct radiant_act_p33 st;
+	struct radiant_act_p48 p48 = { .kind = RADIANT_ACT_KIND_FAN };
+	uint8_t page[8];
+	uint32_t counter;
+	uint32_t sid;
+	uint32_t resends;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	sid = c->l.ctl.session_id;
+	c->on = false;
+	zassert_ok(command(c, "move_to 25", 73));
+	zassert_true(c->burst);
+	c->burst = false;                 /* it runs; its answer is not heard */
+	(void)eq_glue_burst(&c->g, now, 0, false, &c->b[0]);
+	(void)eq_glue_burst(&c->g, now, 1, false, &c->b[8]);
+	(void)eq_glue_burst(&c->g, now, 2, true, &c->b[16]);
+	act_link_sent(&c->l, now, true);
+	counter = c->l.cmds[0].counter;
+	for (int i = 0; i < 6; i++) {     /* its tagged answers go unheard */
+		struct radiant_act_tx tx;
+
+		(void)eq_glue_slot(&c->g, now, &tx);
+		now += c->period_ms;
+		radiant_act_advance(&c->g.core, now);
+		act_link_tick(&c->l, now);
+	}
+	resends = c->l.n.resends;
+	memset(&st, 0, sizeof(st));
+	st.state = RADIANT_ACT_REJECTED;
+	st.slot = c->l.p.slot;
+	st.procedure = (uint16_t)(counter & 0xFFFFu);
+	st.reason = RADIANT_ACT_R_STALE_SESSION;
+	st.progress = 0xFF;
+	st.remaining = 0xFF;
+	st.reason_class = RADIANT_ACT_CR_NONE;
+	radiant_act_p33_encode(&st, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	p48.session_id = sid ^ 0x000101u;   /* forged */
+	radiant_act_p48_encode(&p48, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	if (c->burst) {                      /* Request Control under it: lost */
+		c->burst = false;
+		act_link_sent(&c->l, now, true);
+	}
+	p48.session_id = sid;                /* the component's own */
+	radiant_act_p48_encode(&p48, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	zassert_false(c->l.ctl.confirmed, "a candidate until a tagged answer");
+	p = proc_of(c, counter);
+	zassert_not_null(p);
+	zassert_true(p->held, "held for the confirmation");
+	{
+		uint8_t out[24];
+
+		zassert_equal(radiant_act_ctl_retransmit(&c->l.ctl, now, counter, out), -ENOENT);
+	}
+	c->on = true;
+	c->next = now;
+	wait_final(c, 200);
+	zassert_equal(c->tag, 73);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u (held %u)", c->state,
+		      c->reason, c->l.n.held);
+	zassert_equal(fan_state.requested, 25);
+	zassert_true(c->l.n.resends > resends, "asked again through io.send");
+}
+
+/* Held past its answer time: kept for ACT_LINK_HOLD_MS, then *unknown*. */
+ZTEST(act_link, test_held_command_kept_then_unknown)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_ctl_proc *p;
+	int64_t t0;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;
+	zassert_ok(command(c, "move_to 45", 72));
+	c->burst = false;
+	act_link_sent(&c->l, now, true);
+	p = proc_of(c, c->l.cmds[0].counter);
+	zassert_not_null(p);
+	p->stale = true;
+	t0 = now;
+	while (now - t0 < ACT_LINK_ANSWER_MS + 1000) {
+		ticks(1);
+	}
+	zassert_false(c->final_seen, "held: not timed out at its answer time");
+	wait_final(c, ACT_LINK_HOLD_MS / TICK_MS + 2);
+	zassert_true(now - t0 >= ACT_LINK_HOLD_MS);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_UNANSWERED, "it went out: unknown");
 }
 
 /* The dongle restarts: the stored pairing resumes and commands run. */

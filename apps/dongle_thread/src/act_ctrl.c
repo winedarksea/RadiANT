@@ -21,9 +21,7 @@
 #include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
-#if defined(CONFIG_SETTINGS)
 #include <zephyr/settings/settings.h>
-#endif
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_binding.h>
@@ -62,6 +60,8 @@ LOG_MODULE_REGISTER(act_ctrl, LOG_LEVEL_INF);
 #define REPOST_MS    10000u /* adapter: unchanged values again after this */
 #define SILENT_MS    3000u  /* adapter: "available" 0 after this */
 #define JSON_MAX     768u
+#define CLEAR_RING   (SLOTS + 2u) /* retained state documents to clear */
+#define GROUP_WORD   16u
 
 /* ── The tap's side (event thread) ──────────────────────────────────────── */
 
@@ -82,6 +82,8 @@ struct ec_tap {
 
 /* Per binding, the bridge adapter (event thread) and what the relay reads. */
 struct ec_adapter {
+	/* under adapter_lock: the event thread's, act_ctrl_source_bound()'s
+	 * (self_channels.c's thread) and silence_poll()'s (the self thread) */
 	uint8_t page[2][8];     /* page 1, page 2: posted when changed */
 	bool have[2];
 	bool avail;
@@ -89,11 +91,13 @@ struct ec_adapter {
 	atomic_t heard;         /* k_uptime_get_32() of the last page */
 	atomic_t applied;       /* brake page 1: -1, 0 or 1 */
 	atomic_t applied_seq;
+	atomic_t refresh;       /* brake: the declared refresh interval, ms; 0 */
 };
 
 static struct ec_tap taps[SLOTS];
 static struct ec_adapter adapters[RADIANT_BINDING_MAX];
 static struct k_spinlock tap_lock;
+static struct k_spinlock adapter_lock;
 static K_SEM_DEFINE(wake, 0, 1);
 
 /* ── The self thread's side (under ec_lock) ─────────────────────────────── */
@@ -121,6 +125,9 @@ struct ec_slot {
 	bool state_due;
 	int64_t state_t;
 	uint8_t last_link;
+	/* a "pair" on MQTT: its end goes on act/result */
+	bool pair_watch;
+	int32_t pair_id;
 };
 
 struct ec_out {
@@ -131,6 +138,12 @@ struct ec_out {
 	uint8_t reason;
 	const char *transport;  /* lost, busy, no_component, refused; NULL */
 };
+
+static bool out_terminal(const struct ec_out *o)
+{
+	return o->transport != NULL || o->state == RADIANT_ACT_STATE_NONE ||
+	       radiant_act_state_terminal(o->state);
+}
 
 struct ec_in {
 	uint8_t group;          /* 0xFF: a component's topic */
@@ -143,12 +156,17 @@ static K_MUTEX_DEFINE(ec_lock);
 static struct ec_slot slots[SLOTS];
 static struct ec_out outq[OUT_RING];
 static uint8_t out_n;
-static uint32_t out_lost;
+static uint32_t out_lost;       /* progress results superseded or dropped */
+static uint64_t clears[CLEAR_RING];
+static uint8_t clear_n;
 static struct act_coord coord;
 static bool group_due[ACT_COORD_GROUPS];
 static bool group_final[ACT_COORD_GROUPS];
+static int group_refused[ACT_COORD_GROUPS];     /* the error, 0 none */
+static char group_word[ACT_COORD_GROUPS][GROUP_WORD];
 static struct act_relay relay;
 static uint32_t brake_seq[RADIANT_BINDING_MAX];
+static bool brake_extra_logged;
 static uint32_t cmd_id;
 static uint8_t text_seq;
 K_MSGQ_DEFINE(in_q, sizeof(struct ec_in), IN_DEPTH, 8);
@@ -181,11 +199,16 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 	uint32_t now = k_uptime_get_32();
 	uint64_t t_us = ant_bridge_now_us();
 	struct act_value v[12];
+	k_spinlock_key_t key;
+	bool fresh;
 	uint8_t n;
 
 	(void)atomic_set(&a->heard, (atomic_val_t)now);
-	if (!a->avail) {
-		a->avail = true;
+	key = k_spin_lock(&adapter_lock);
+	fresh = !a->avail;
+	a->avail = true;
+	k_spin_unlock(&adapter_lock, key);
+	if (fresh) {
 		post(source, ACT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 1, t_us);
 	}
 	if (k->record_page != 0u && body[0] == k->record_page) {
@@ -196,6 +219,13 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 		}
 		return;
 	}
+	if (k == &act_kind_brake && body[0] == RADIANT_ACT_PAGE_DECLARATION) {
+		uint16_t ms = act_relay_refresh_of(body);
+
+		if (ms != 0u) {
+			(void)atomic_set(&a->refresh, ms); /* declaration 16 */
+		}
+	}
 	if (body[0] == RADIANT_ACT_PAGE_STATE && k->applied != NULL) {
 		(void)atomic_set(&a->applied, k->applied(body));
 		(void)atomic_inc(&a->applied_seq);
@@ -203,13 +233,18 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 	if (body[0] == 1u || body[0] == 2u) {
 		uint8_t i = body[0] - 1u;
 
-		if (a->have[i] && memcmp(a->page[i], body, 8) == 0 &&
-		    (uint32_t)(now - a->posted[i]) < REPOST_MS) {
+		key = k_spin_lock(&adapter_lock);
+		fresh = !a->have[i] || memcmp(a->page[i], body, 8) != 0 ||
+			(uint32_t)(now - a->posted[i]) >= REPOST_MS;
+		if (fresh) {
+			memcpy(a->page[i], body, 8);
+			a->have[i] = true;
+			a->posted[i] = now;
+		}
+		k_spin_unlock(&adapter_lock, key);
+		if (!fresh) {
 			return;
 		}
-		memcpy(a->page[i], body, 8);
-		a->have[i] = true;
-		a->posted[i] = now;
 		n = k->values(body, v, ARRAY_SIZE(v));
 		for (uint8_t j = 0u; j < n; j++) {
 			post(source, v[j].field_id, v[j].field_type, v[j].exp, v[j].raw, t_us);
@@ -221,6 +256,7 @@ void act_ctrl_source_bound(uint32_t source)
 {
 	if (source < RADIANT_BINDING_MAX) {
 		struct ec_adapter *a = &adapters[source];
+		k_spinlock_key_t key = k_spin_lock(&adapter_lock);
 
 		memset(a->page, 0, sizeof(a->page));
 		a->have[0] = false;
@@ -228,6 +264,8 @@ void act_ctrl_source_bound(uint32_t source)
 		a->avail = false;
 		(void)atomic_set(&a->heard, 0);
 		(void)atomic_set(&a->applied, -1);
+		(void)atomic_set(&a->refresh, 0);
+		k_spin_unlock(&adapter_lock, key);
 	}
 }
 
@@ -344,21 +382,55 @@ void act_ctrl_on_event(const struct radiant_ant_msg *msg)
 
 /* ── Results out (ec_lock held) ─────────────────────────────────────────── */
 
+/* A result for act/result. Full: a terminal one takes the place of the
+ * newest progress result waiting (a later state supersedes it anyway); a
+ * progress result, or a terminal one with only terminal ones waiting, is
+ * dropped with a warning, never silently. */
 static void out_push(uint64_t uuid, const char *name, int32_t id, uint8_t state,
 		     uint8_t reason, const char *transport)
 {
-	struct ec_out *o;
-
-	if (out_n >= OUT_RING) {
-		out_lost++;
-		return;
-	}
-	o = &outq[out_n++];
-	*o = (struct ec_out){
+	struct ec_out n = {
 		.uuid = uuid, .id = id, .state = state, .reason = reason,
 		.transport = transport,
 	};
-	(void)strncpy(o->name, name, sizeof(o->name) - 1u);
+
+	(void)strncpy(n.name, name, sizeof(n.name) - 1u);
+	if (out_n >= OUT_RING) {
+		int k = -1;
+
+		if (out_terminal(&n)) {
+			for (int i = (int)out_n - 1; i >= 0 && k < 0; i--) {
+				if (!out_terminal(&outq[i])) {
+					k = i;
+				}
+			}
+		}
+		out_lost++;
+		if (k < 0) {
+			LOG_WRN("%016llx: result \"%s\" %u/%u dropped, %u waiting",
+				(unsigned long long)uuid, n.name, state, reason, OUT_RING);
+			return;
+		}
+		memmove(&outq[k], &outq[k + 1], (size_t)(out_n - 1u - (uint8_t)k) * sizeof(outq[0]));
+		out_n--;
+	}
+	outq[out_n++] = n;
+}
+
+/* An empty retained act/state for `uuid`: its old document is cleared. */
+static void clear_push(uint64_t uuid)
+{
+	for (uint8_t i = 0u; i < clear_n; i++) {
+		if (clears[i] == uuid) {
+			return;
+		}
+	}
+	if (clear_n >= CLEAR_RING) {
+		LOG_WRN("%016llx: retained state not cleared, %u waiting", (unsigned long long)uuid,
+			CLEAR_RING);
+		return;
+	}
+	clears[clear_n++] = uuid;
 }
 
 /* ── A slot's radio (self thread) ───────────────────────────────────────── */
@@ -444,7 +516,6 @@ static bool tx_events(struct ec_slot *s, bool *ok)
 	return act_tx_terminal(&s->tx, (uint8_t)atomic_set(&t->released, 0));
 }
 
-#if defined(CONFIG_SETTINGS)
 static void key_of(uint64_t uuid, char out[24])
 {
 	char hex[17];
@@ -452,11 +523,12 @@ static void key_of(uint64_t uuid, char out[24])
 	act_text_uuid(uuid, hex);
 	(void)snprintf(out, 24, "ecomp/%s", hex);
 }
-#endif
 
-static void io_persist(void *user, const struct act_pairing *p)
+/* The pairing record, the counter block's end with it: a failure goes
+ * back to act_link (a command needing a new block is then refused, never
+ * sent under a counter the store does not cover). */
+static int io_persist(void *user, const struct act_pairing *p)
 {
-#if defined(CONFIG_SETTINGS)
 	struct ec_slot *s = user;
 	char key[24];
 	int rc;
@@ -466,10 +538,7 @@ static void io_persist(void *user, const struct act_pairing *p)
 	if (rc != 0) {
 		LOG_ERR("%s: pairing not stored (%d)", key, rc);
 	}
-#else
-	ARG_UNUSED(user);
-	ARG_UNUSED(p);
-#endif
+	return rc;
 }
 
 static void io_result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
@@ -497,7 +566,6 @@ static void io_result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
 	}
 }
 
-#if defined(CONFIG_SETTINGS)
 static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
 		   void *param)
 {
@@ -509,7 +577,6 @@ static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *
 	}
 	return 0;
 }
-#endif
 
 static void slot_link_start(struct ec_slot *s, bool restore)
 {
@@ -520,7 +587,6 @@ static void slot_link_start(struct ec_slot *s, bool restore)
 	struct act_pairing p;
 
 	memset(&p, 0, sizeof(p));
-#if defined(CONFIG_SETTINGS)
 	if (restore) {
 		char key[24];
 
@@ -530,9 +596,6 @@ static void slot_link_start(struct ec_slot *s, bool restore)
 			p.valid = 0u; /* another device under this uuid */
 		}
 	}
-#else
-	ARG_UNUSED(restore);
-#endif
 	act_link_init(&s->l, &io, p.valid ? &p : NULL);
 	memset(&p, 0, sizeof(p)); /* the slot key */
 }
@@ -645,6 +708,11 @@ static void drop_slot(uint8_t i, int64_t now)
 	s->l.io = io;
 	act_link_forget(&s->l);
 	LOG_INF("%016llx: released", (unsigned long long)s->uuid);
+	clear_push(s->uuid);
+	if (s->pair_watch) {
+		out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_FAILED, 0u, NULL);
+		s->pair_watch = false;
+	}
 	s->src = RADIANT_BINDING_NONE;
 	s->uuid = 0u;
 	s->kind = NULL;
@@ -694,7 +762,7 @@ static bool channel_draining(uint8_t ch)
 	return false;
 }
 
-static void start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
+static int start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
 {
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	uint8_t scalar[32];
@@ -710,10 +778,12 @@ static void start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
 	 * show it and then excludes it for good. */
 	LOG_INF("%016llx: pairing %s (%d)", (unsigned long long)s->uuid,
 		rc == 0 ? "started" : "not started", rc);
+	return rc;
 #else
 	ARG_UNUSED(s);
 	ARG_UNUSED(now);
 	ARG_UNUSED(role);
+	return -ENOTSUP;
 #endif
 }
 
@@ -776,7 +846,7 @@ static void assign(int64_t now)
 		/* Bound in the pairing window and not paired yet: pair now
 		 * (the component's configuration window must be open too). */
 		if (slots[free_i].l.state != ACT_READY && self_channels_pairing_window_open()) {
-			start_pairing(&slots[free_i], now, RADIANT_ACT_ROLE_HEAD_UNIT);
+			(void)start_pairing(&slots[free_i], now, RADIANT_ACT_ROLE_HEAD_UNIT);
 		}
 	}
 }
@@ -818,6 +888,16 @@ static void poll_slot(uint8_t i, int64_t now)
 		act_link_sent(&s->l, now, ok);
 	}
 	act_link_tick(&s->l, now);
+	if (s->pair_watch) {
+		/* a "pair" from MQTT: its end on act/result */
+		if (s->l.state == ACT_READY && s->l.step == ACT_STEP_DONE) {
+			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_COMPLETED, 0u, NULL);
+			s->pair_watch = false;
+		} else if (s->l.state == ACT_FAILED || s->l.state == ACT_UNPAIRED) {
+			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_FAILED, 0u, NULL);
+			s->pair_watch = false;
+		}
+	}
 	if (s->view.changed || s->l.state != s->last_link) {
 		s->last_link = (uint8_t)s->l.state;
 		s->state_due = true;
@@ -843,16 +923,30 @@ static void relay_poll(int64_t now)
 		seq = (uint32_t)atomic_get(&adapters[src].applied_seq);
 		if (seq != brake_seq[src]) {
 			brake_seq[src] = seq;
-			act_relay_brake(&relay, src, now, (int)atomic_get(&adapters[src].applied),
-					ACT_RELAY_DEFAULT_REFRESH_MS);
+			/* the refresh interval the brake declared (16), or 0:
+			 * the default */
+			if (!act_relay_brake(&relay, src, now,
+					     (int)atomic_get(&adapters[src].applied),
+					     (uint16_t)atomic_get(&adapters[src].refresh)) &&
+			    !brake_extra_logged) {
+				brake_extra_logged = true;
+				LOG_WRN("brake on binding %u not relayed: %u brakes already are",
+					src, ACT_RELAY_BRAKES);
+			}
 		}
 	}
 	a = act_relay_tick(&relay, now);
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
-	if (a == ACT_RELAY_FORCE) {
-		(void)light_ctrl_brake(RADIANT_PROFILE_LIGHT_BRAKE_FORCE);
-	} else if (a == ACT_RELAY_CANCEL) {
-		(void)light_ctrl_brake(RADIANT_PROFILE_LIGHT_BRAKE_CANCEL);
+	if (a != ACT_RELAY_NONE) {
+		int rc = light_ctrl_brake(a == ACT_RELAY_FORCE ? RADIANT_PROFILE_LIGHT_BRAKE_FORCE
+							      : RADIANT_PROFILE_LIGHT_BRAKE_CANCEL);
+
+		if (rc == -EBUSY) {
+			/* every main light's controller busy: again soon */
+			act_relay_missed(&relay, now, a);
+		} else if (rc == 0) {
+			LOG_DBG("brake relay: no main light connected");
+		}
 	}
 #else
 	ARG_UNUSED(a);
@@ -866,9 +960,15 @@ static void silence_poll(void)
 
 	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
 		struct ec_adapter *a = &adapters[src];
+		k_spinlock_key_t key = k_spin_lock(&adapter_lock);
+		bool gone = a->avail &&
+			    (uint32_t)(now - (uint32_t)atomic_get(&a->heard)) > SILENT_MS;
 
-		if (a->avail && (uint32_t)(now - (uint32_t)atomic_get(&a->heard)) > SILENT_MS) {
+		if (gone) {
 			a->avail = false;
+		}
+		k_spin_unlock(&adapter_lock, key);
+		if (gone) {
 			post(src, ACT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0,
 			     ant_bridge_now_us());
 		}
@@ -937,12 +1037,27 @@ static void component_req(const struct ec_in *in, int64_t now)
 	switch (r.op) {
 	case ACT_TEXT_PAIR:
 		fan_detach((int)(s - slots));
-		start_pairing(s, now, r.role);
+		if (s->pair_watch) {
+			/* the pairing this one replaces */
+			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_SUPERSEDED, 0u, NULL);
+		}
+		rc = start_pairing(s, now, r.role);
+		s->pair_watch = rc == 0;
+		s->pair_id = r.id;
+		out_push(s->uuid, r.name, r.id, rc == 0 ? RADIANT_ACT_ACCEPTED : RADIANT_ACT_FAILED,
+			 0u, NULL);
 		s->state_due = true;
 		return;
 	case ACT_TEXT_FORGET:
 		fan_detach((int)(s - slots));
+		if (s->pair_watch) {
+			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_CANCELLED, 0u, NULL);
+			s->pair_watch = false;
+		}
 		act_link_forget(&s->l);
+		out_push(s->uuid, r.name, r.id, RADIANT_ACT_COMPLETED, 0u, NULL);
+		/* the old document said paired: cleared, then the new one */
+		clear_push(s->uuid);
 		s->state_due = true;
 		return;
 	case ACT_TEXT_COMMAND:
@@ -987,20 +1102,35 @@ static void group_req(const struct ec_in *in)
 			}
 			break;
 		case ACT_TEXT_APPLY:
+		case ACT_TEXT_DO: {
+			bool was = group_final[in->group];
+
 			group_final[in->group] = false;
-			rc = act_coord_apply(&coord, in->group, r.preset);
+			rc = r.op == ACT_TEXT_APPLY
+				     ? act_coord_apply(&coord, in->group, r.preset)
+				     : act_coord_do_each(&coord, in->group, r.bodies);
+			if (rc != 0) {
+				group_final[in->group] = was; /* the running one's */
+			}
 			break;
-		case ACT_TEXT_DO:
-			group_final[in->group] = false;
-			rc = act_coord_do_each(&coord, in->group, r.bodies);
-			break;
+		}
 		default:
 			break;
 		}
 	}
 	if (rc != 0) {
+		size_t n = MIN((size_t)in->len, (size_t)GROUP_WORD - 1u);
+
 		LOG_WRN("group %u: \"%.*s\" refused (%d)", in->group, (int)MIN(in->len, 40u),
 			in->text, rc);
+		/* on the group's result topic (act_text_group_refused()) */
+		if (group_refused[in->group] != 0) {
+			LOG_WRN("group %u: refusal of \"%s\" (%d) superseded, not published",
+				in->group, group_word[in->group], group_refused[in->group]);
+		}
+		memcpy(group_word[in->group], in->text, n);
+		group_word[in->group][n] = '\0';
+		group_refused[in->group] = rc;
 	}
 }
 
@@ -1050,6 +1180,7 @@ static void poll(void)
 			drain_slot(i, now);
 		}
 	}
+	act_coord_tick(&coord);  /* group members the full queue held back */
 	relay_poll(now);
 	silence_poll();
 #ifdef CONFIG_RADIANT_BRIDGE_FAN_SINK
@@ -1171,6 +1302,29 @@ static bool next_out(int64_t now, char *topic, size_t tcap, char *json, size_t j
 		    0) {
 			return true;
 		}
+		LOG_WRN("%s: result \"%s\" %u/%u not formatted", uuid, o.name, o.state, o.reason);
+	}
+	for (uint8_t g = 0u; g < ACT_COORD_GROUPS; g++) {
+		if (group_refused[g] == 0) {
+			continue;
+		}
+		(void)snprintf(topic, tcap, "radiant/%s/act/group/%u/result",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, g);
+		if (act_text_group_refused(g, group_word[g], group_refused[g], json, jcap) > 0) {
+			group_refused[g] = 0;
+			return true;
+		}
+		group_refused[g] = 0;
+	}
+	if (clear_n > 0u) {
+		act_text_uuid(clears[0], uuid);
+		clear_n--;
+		memmove(&clears[0], &clears[1], (size_t)clear_n * sizeof(clears[0]));
+		(void)snprintf(topic, tcap, "radiant/%s/%s/act/state",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
+		json[0] = '\0';     /* empty and retained: the broker forgets it */
+		*retain = true;
+		return true;
 	}
 	for (uint8_t g = 0u; g < ACT_COORD_GROUPS; g++) {
 		if (!group_due[g]) {
@@ -1200,7 +1354,11 @@ static bool next_out(int64_t now, char *topic, size_t tcap, char *json, size_t j
 			*retain = true;
 			return true;
 		}
-		LOG_WRN("%s: state document over %u bytes, not published", uuid, JSON_MAX);
+		/* the old one would stand for it: cleared instead */
+		LOG_WRN("%s: state document over %u bytes, retained one cleared", uuid, JSON_MAX);
+		json[0] = '\0';
+		*retain = true;
+		return true;
 	}
 	return false;
 }
@@ -1215,6 +1373,7 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 	for (;;) {
 		bool retain;
 		bool due;
+		int rc;
 
 		/* Formatted under the lock, published without it: a slow broker
 		 * write must not hold up the self thread's radio work. */
@@ -1224,7 +1383,11 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 		if (!due) {
 			break;
 		}
-		(void)publish(topic, json, retain);
+		rc = publish(topic, json, retain);
+		if (rc != 0) {
+			/* not silent: a result lost here is logged with its text */
+			LOG_WRN("%s \"%s\": not published (%d)", topic, json, rc);
+		}
 	}
 }
 

@@ -34,6 +34,10 @@
  * is NOT sent again, since a relative command must not run twice; the link asks for
  * control again before the next one. The session id itself is taken as
  * radiant_act_controller takes it (owner question C2/C3 is open there).
+ *
+ * A command that went out and never answered is reported "unknown" (it may
+ * have run); one that never went out "lost" (tools/example_aero_automation
+ * .py's CONTRACT). A client resends neither blindly if it is relative.
  */
 #ifndef ACT_CTRL_H_
 #define ACT_CTRL_H_

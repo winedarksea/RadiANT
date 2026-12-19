@@ -167,6 +167,9 @@ static void update(struct act_coord *c, uint8_t group)
 		reasons[n] = g->m[i].reason;
 		n++;
 	}
+	if (g->starting) {
+		return; /* start() updates once all are sent */
+	}
 	act_coord_aggregate(states, reasons, n, &g->state, &g->reason);
 	if (final) {
 		g->running = false;
@@ -176,11 +179,33 @@ static void update(struct act_coord *c, uint8_t group)
 	}
 }
 
-static void member_missing(struct act_coord_member *m)
+static void member_failed(struct act_coord_member *m, uint8_t reason)
 {
 	m->state = RADIANT_ACT_FAILED;
-	m->reason = RADIANT_ACT_R_MEMBER_MISSING;
+	m->reason = reason;
 	m->done = true;
+	m->retry.len = 0u;
+}
+
+/* Member `i`'s body to its link. `again`: this is the retry, so a full
+ * queue now ends it *failed: busy* (owner ruling 19). */
+static void send_member(struct act_coord *c, uint8_t group, uint8_t i,
+			const struct act_coord_body *b, bool again)
+{
+	struct act_coord_group *g = &c->g[group];
+	struct act_coord_member *m = &g->m[i];
+	int rc;
+
+	m->retry.len = 0u;
+	rc = c->io.send(c->io.user, m->uuid, b->body, b->len, tag_of(g->op_seq, group, i));
+	if (rc == 0 || m->done) {
+		return; /* sent; or it ended inside the call */
+	}
+	if (rc == -EBUSY && !again) {
+		m->retry = *b;
+		return;
+	}
+	member_failed(m, rc == -EBUSY ? RADIANT_ACT_R_BUSY : RADIANT_ACT_R_MEMBER_MISSING);
 }
 
 static int start(struct act_coord *c, uint8_t group, uint8_t op,
@@ -195,27 +220,63 @@ static int start(struct act_coord *c, uint8_t group, uint8_t op,
 	for (uint8_t i = 0u; i < g->n; i++) {
 		struct act_coord_member *m = &g->m[i];
 
-		m->involved = bodies[i].len != 0u;
+		m->involved = bodies[i].len != 0u || bodies[i].fail != 0u;
 		m->done = false;
+		m->unknown = false;
 		m->state = RADIANT_ACT_STATE_NONE;
 		m->reason = RADIANT_ACT_R_NONE;
+		m->retry.len = 0u;
 		any = any || m->involved;
 	}
 	if (!any) {
 		g->running = false;
 		return -ENOENT;
 	}
+	/* A result can come back inside io.send: kept, and the outcome
+	 * reported once, after every member was tried. */
+	g->starting = true;
 	for (uint8_t i = 0u; i < g->n; i++) {
 		struct act_coord_member *m = &g->m[i];
 
-		if (m->involved &&
-		    c->io.send(c->io.user, m->uuid, bodies[i].body, bodies[i].len,
-			       tag_of(g->op_seq, group, i)) != 0) {
-			member_missing(m);
+		if (!m->involved) {
+			continue;
+		}
+		if (bodies[i].fail != 0u) {
+			member_failed(m, bodies[i].fail);
+		} else {
+			send_member(c, group, i, &bodies[i], false);
 		}
 	}
+	g->starting = false;
 	update(c, group);
 	return 0;
+}
+
+void act_coord_tick(struct act_coord *c)
+{
+	for (uint8_t group = 0u; group < ACT_COORD_GROUPS; group++) {
+		struct act_coord_group *g = &c->g[group];
+		bool sent = false;
+
+		if (!g->used || !g->running) {
+			continue;
+		}
+		g->starting = true;
+		for (uint8_t i = 0u; i < g->n; i++) {
+			struct act_coord_member *m = &g->m[i];
+
+			if (m->involved && !m->done && m->retry.len != 0u) {
+				struct act_coord_body b = m->retry;
+
+				send_member(c, group, i, &b, true);
+				sent = true;
+			}
+		}
+		g->starting = false;
+		if (sent) {
+			update(c, group);
+		}
+	}
 }
 
 int act_coord_apply(struct act_coord *c, uint8_t group, uint8_t preset)
@@ -297,8 +358,11 @@ bool act_coord_member_result(struct act_coord *c, uint32_t tag, uint8_t state, u
 		return true;
 	}
 	if (state == RADIANT_ACT_STATE_NONE) {
-		/* never answered: the configured member is missing */
-		member_missing(m);
+		/* No state heard. Sent (a timeout): unknown, since it may have
+		 * run unheard; never sent: missing. Either way *failed: member
+		 * missing* for the group, never completed over it (2.11). */
+		member_failed(m, RADIANT_ACT_R_MEMBER_MISSING);
+		m->unknown = reason == RADIANT_ACT_R_TIMEOUT;
 	} else {
 		m->state = state;
 		m->reason = reason;
@@ -335,6 +399,15 @@ int act_coord_outcome_json(uint8_t group, const struct act_coord_group *g, bool 
 		const char *rn;
 
 		if (!m->involved) {
+			continue;
+		}
+		if (m->unknown) {
+			/* sent, never answered: it may have run (2.11) */
+			(void)snprintf(tmp, sizeof(tmp), "%s{\"uuid\":\"%08x%08x\",\"state\":"
+				       "\"unknown\",\"reason\":\"timeout\"}", first ? "" : ",",
+				       (unsigned int)(m->uuid >> 32), (unsigned int)m->uuid);
+			act_json_raw(&j, tmp);
+			first = false;
 			continue;
 		}
 		if (m->state == RADIANT_ACT_COMPLETED) {

@@ -618,11 +618,18 @@ min_scenarios: 91
 # +5 (the level table, no link, a display link at level 2, Add Controller at level 4,
 # level 4 for everything): 31184 + 8.
 # merge (wip/ec-int): 31249 + 8.
+# 2026-12-19 (bluefin d5d1, wip/ec-5d): the dongle controller's review fixes and owner
+# rulings 9 and 19, +15: dongle_thread.act_ctrl +9 (coordinator unknown/busy/unfit/
+# in-send, relay hold/refresh/retry, group refusal), dongle_thread.act_link +6 (lost vs
+# unknown, persist failure, stale-answer rejoin twice, held commands twice): 31225 + 15.
+# merge (wip/ec-5d): 31257 + 15; +1 (act_link: held through the real controller's
+# page-48 candidate rule, after the merge): 31273.
 # 2026-12-19 (bluefin b6r2, wip/ec-6b): RADIANT_SEC split, BLE display at level 2,
 # RACP Invalid Operator, +8: radiant.act +3 and radiant.act.production_queues +3
 # (test_act_pairing_build.c), radiant.ble_ecomp +2 (open link reads Feature only,
 # RACP invalid operator): 31257 + 8.
-min_testcases: 31265
+# merge (wip/ec-6b over aca88931): 31273 + 8.
+min_testcases: 31281
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1627,9 +1634,12 @@ min_cases.remote.ble: 15
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
 # and the MQTT text of tools/example_aero_automation.py's CONTRACT; 28 with the transmit
-# buffers kept until the radio hands them back (a slot dropped mid-burst).
-min_cases.dongle_thread.act_ctrl: 28
+# buffers kept until the radio hands them back (a slot dropped mid-burst); 37 with
+# wip/ec-5d (unknown vs member missing, busy members, the relay's n/a hold).
+min_cases.dongle_thread.act_ctrl: 37
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
-# restart, no answer, a stored pairing, a group preset over two kinds with a member missing.
-min_cases.dongle_thread.act_link: 10
+# restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
+# 17 with wip/ec-5d (lost vs unknown, persist failure, stale-answer rejoin, held commands,
+# held through the controller's page-48 candidate rule).
+min_cases.dongle_thread.act_link: 17

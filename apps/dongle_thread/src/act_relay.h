@@ -18,7 +18,16 @@
  *   4. Release, or silence, clears it: when every brake is released, or has
  *      not been heard for 3 of its refresh intervals, *cancel* three times.
  *      If all three are lost the light's own cap (5 s on a RadiANT light)
- *      ends it.
+ *      ends it. The refresh interval is the one the brake declares
+ *      (declaration 16 byte 5: act_relay_refresh_of()), else
+ *      ACT_RELAY_DEFAULT_REFRESH_MS.
+ * A page 1 with neither demand nor engagement available (owner ruling 9)
+ * holds that brake's last state: it neither lights nor cancels, and it is
+ * not a report, so after 3 of its refresh intervals with nothing else the
+ * brake is silent and rule 4 cancels.
+ * A light that misses a command (its controller busy) is sent it again:
+ * a force at the next ACT_RELAY_CANCEL_GAP_MS, a cancel up to
+ * ACT_RELAY_CANCELS more times (act_relay_missed()).
  * Page 1 is acted on as heard, unverified (3.8): a forged brake light only
  * annoys, and rule 4 and the cap bound it.
  *
@@ -52,10 +61,10 @@ enum act_relay_action {
 
 struct act_relay_brake {
 	bool used;
-	bool applied;
+	bool applied;              /* the last state reported (held over n/a) */
 	uint32_t id;               /* the caller's: a binding index */
 	uint16_t refresh_ms;
-	int64_t heard;             /* the last page 1 */
+	int64_t heard;             /* the last page 1 with a state */
 };
 
 struct act_relay {
@@ -63,16 +72,25 @@ struct act_relay {
 	bool lit;                  /* forced, not yet cancelled */
 	int64_t last_force;
 	uint8_t cancels_left;
+	uint8_t cancel_retries;    /* cancels sent again for a busy light */
 	int64_t last_cancel;
 	uint32_t forces;           /* sent, for the log */
 	uint32_t cancels;
 };
 
 void act_relay_init(struct act_relay *r);
-/* A brake's page 1: `applied` 1, 0, or -1 (not available: not applied).
- * `refresh_ms` its declared refresh interval, 0 unknown. */
-void act_relay_brake(struct act_relay *r, uint32_t id, int64_t now, int applied,
+/* A brake's page 1: `applied` 1, 0, or -1 (neither signal available: its
+ * last state holds). `refresh_ms` its declared refresh interval, 0
+ * unknown. False when ACT_RELAY_BRAKES other brakes already have the
+ * slots: this one is not relayed. */
+bool act_relay_brake(struct act_relay *r, uint32_t id, int64_t now, int applied,
 		     uint16_t refresh_ms);
+/* The refresh interval a brake declares (declaration 16 byte 5, 10 ms) on
+ * page 57, in ms; 0 when `page` is not that declaration or declares none. */
+uint16_t act_relay_refresh_of(const uint8_t page[8]);
+/* The action act_relay_tick() just gave reached no light (each one's
+ * controller busy): it goes again. */
+void act_relay_missed(struct act_relay *r, int64_t now, enum act_relay_action a);
 /* The brake is no longer the bike's (unpaired, unbound). */
 void act_relay_forget(struct act_relay *r, uint32_t id);
 /* True while some brake counts as applied now (rules 2 and 4). */

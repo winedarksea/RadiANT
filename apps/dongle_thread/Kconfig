@@ -860,6 +860,10 @@ config ANT_DONGLE_ECOMP_CONTROL
 	select RADIANT_ACT_DROPPER
 	select RADIANT_ACT_SUSPENSION
 	select RADIANT_ACT_SHIFTING
+	# The pairing and the counter block's end are stored before a counter
+	# is used (docs/radiant-actuator.md section 6): without settings a
+	# reboot would reuse counters under the same session key.
+	select SETTINGS
 	help
 	  src/act_ctrl.c: the dongle as a RadiANT controller of the Equipment
 	  Components it binds (docs/radiant-actuator.md,
