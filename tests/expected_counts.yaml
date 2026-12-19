@@ -629,7 +629,11 @@ min_scenarios: 91
 # (test_act_pairing_build.c), radiant.ble_ecomp +2 (open link reads Feature only,
 # RACP invalid operator): 31257 + 8.
 # merge (wip/ec-6b over aca88931): 31273 + 8.
-min_testcases: 31281
+# 2026-12-19 (bluefin d6d1, wip/ec-6d): review aca88931 finding 02, +4 in
+# dongle_thread.act_link (radio busy: lost and never sent late; a late burst
+# carries its age; a rejoin's resend keeps the original age; giving up leaves
+# the radio's burst) and the rejoin test renamed: 31281 + 4.
+min_testcases: 31285
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1642,4 +1646,7 @@ min_cases.dongle_thread.act_ctrl: 37
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
 # 17 with wip/ec-5d (lost vs unknown, persist failure, stale-answer rejoin, held commands,
 # held through the controller's page-48 candidate rule).
-min_cases.dongle_thread.act_link: 17
+# 21 with wip/ec-6d (review aca88931 finding 02: a command never reaches the radio
+# after its result or past the age a burst can say; lost vs unknown by what the
+# radio took).
+min_cases.dongle_thread.act_link: 21

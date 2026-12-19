@@ -20,11 +20,18 @@
  *   - Commands: one body (opcode first, 1-8 bytes) per call, under a caller's
  *     tag. Each state heard for it goes to io.result; the terminal one ends
  *     it. Two ends carry RADIANT_ACT_STATE_NONE, no state heard:
- *     ACT_LINK_UNANSWERED (it went out and no tagged answer came within
- *     ACT_LINK_ANSWER_MS of its last send: it may have run unheard, MQTT
- *     "unknown"), and ACT_LINK_NOT_SENT (it never went out: no session or
- *     control in its whole age, the counter block not stored, the pairing
- *     forgotten first: MQTT "lost").
+ *     ACT_LINK_UNANSWERED (the radio took a burst of it and no tagged
+ *     answer came within ACT_LINK_ANSWER_MS of its last send: it may have
+ *     run unheard, MQTT "unknown"), and ACT_LINK_NOT_SENT (the radio never
+ *     took a burst of it: no session or control, a radio busy, the counter
+ *     block not stored, the pairing forgotten first: MQTT "lost").
+ *   - A command's age runs from act_link_command() - through a rejoin's
+ *     resend too - and every page 32 burst is built again with its age so
+ *     far just before it goes to the radio. One that a burst can no longer
+ *     carry (2.52 s, RADIANT_ACT_MAX_AGE_SO_FAR) is not handed over: a
+ *     queued copy is dropped, and a command not yet taken by the radio, or
+ *     waiting for a rejoin, ends then. A command that ends drops its queued
+ *     copies first, so nothing of it reaches the radio after its result.
  *   - A command the controller holds (refused *stale session* under a page
  *     48 id not yet confirmed: radiant_act_ctl_hear()) is kept, not timed
  *     out, for up to ACT_LINK_HOLD_MS; what the controller then sends for it
@@ -32,7 +39,8 @@
  *     the confirmed id) goes out on this link.
  *   - A tagged *rejected: stale session* (the component has no control
  *     session for this slot, as after a restored pairing) asks for control
- *     again and sends the command once more after it.
+ *     again and sends the command once more after it, with its original
+ *     age (above): a rejoin slower than that ends it, unknown.
  *   - The session: page 48 sets it. A new id makes radiant_act_ctl_hear()
  *     fail what was outstanding with *restart* (section 9); this link reports
  *     each such command once, failed: restart, and does NOT send it again (a
@@ -142,7 +150,7 @@ struct act_item {
 struct act_cmd {
 	bool used;
 	bool sent;          /* handed to the controller (it has a counter) */
-	bool ever_sent;     /* went out at least once */
+	bool ever_sent;     /* the radio took a burst of it at least once */
 	bool rejoined;      /* control asked for again for it once */
 	uint8_t len;
 	uint8_t body[RADIANT_ACT_BODY_MAX];
@@ -150,6 +158,7 @@ struct act_cmd {
 	uint32_t tag;
 	uint32_t counter;
 	int64_t t_sent;     /* the last send, or the last state heard */
+	int64_t t_enq;      /* act_link_command(): its age runs from here */
 	int64_t t_held;     /* held by the controller since, 0 not held */
 };
 
@@ -167,6 +176,7 @@ struct act_link_counts {
 	uint32_t failed;        /* sent and not acknowledged */
 	uint32_t dropped;       /* queue full */
 	uint32_t resends;       /* the controller's io.send: resends and re-asks */
+	uint32_t unqueued;      /* queued bursts dropped: too old, or retired */
 };
 
 /* The join's steps. */
@@ -197,6 +207,7 @@ struct act_link {
 	uint8_t q_head;
 	uint8_t q_n;
 	bool busy;
+	bool head_retired;       /* the busy head's command ended: not resent */
 	int64_t asked_session_t;
 
 	struct act_cmd cmds[ACT_LINK_CMDS];
