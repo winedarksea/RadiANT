@@ -556,3 +556,45 @@ void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok)
 	m->up_head = (uint8_t)((m->up_head + 1u) % EQ_FWD_UP);
 	m->up_n--;
 }
+
+/* ── The member's listening lock ────────────────────────────────────────── */
+
+static bool locked_to(const struct eq_fwd_lock *k, uint8_t slot)
+{
+	return k->devnum != 0u && slot != 0xFFu && k->slot == slot;
+}
+
+uint16_t eq_fwd_lock_devnum(const struct eq_fwd_lock *k, uint8_t slot,
+			    uint16_t unlocked)
+{
+	return locked_to(k, slot) ? k->devnum : unlocked;
+}
+
+bool eq_fwd_lock_learn(struct eq_fwd_lock *k, uint8_t slot,
+		       const struct radiant_act_proc *p, uint16_t devnum)
+{
+	/* only a page 32 of the primary's own slot: verified under its key
+	 * (radiant_act_radiant_receive() answers nothing else with a
+	 * procedure), so not a rear that merely transmits nearby */
+	if (p == NULL || slot == 0xFFu || devnum == 0u || p->slot != slot ||
+	    p->transport != RADIANT_ACT_TRANSPORT_RADIANT || !p->has_counter) {
+		return false;
+	}
+	if (locked_to(k, slot) && k->devnum == devnum) {
+		return false;
+	}
+	k->devnum = devnum;
+	k->slot = slot;
+	k->reserved = 0u;
+	return true;
+}
+
+bool eq_fwd_lock_follow(struct eq_fwd_lock *k, uint8_t slot)
+{
+	if (k->devnum == 0u || locked_to(k, slot)) {
+		return false;
+	}
+	memset(k, 0, sizeof(*k));
+	k->slot = 0xFFu;
+	return true;
+}
