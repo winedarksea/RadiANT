@@ -102,8 +102,8 @@ COMMON_PAGES = {
     49.2: [k(1, 0, 8, 2), f("set_00", 2, 0, 16), f("set_10", 4, 0, 16),
            f("set_20", 6, 0, 16)],
     # Section 28 (Phase 2).
-    49.3: [k(1, 0, 8, 3), f("w", 2, 0, 4), f("generation", 2, 4, 4),
-           f("key_epoch", 3, 0, 16), f("message_index", 5, 0, 24)],
+    49.3: [k(1, 0, 8, 3), f("generation", 2), f("key_epoch", 3, 0, 16),
+           f("message_index", 5, 0, 24)],
     60.0: [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
            f("has_ble", 3, 2, 1), f("x_auth", 3, 3, 1), k(3, 4, 4, 0),
            f("position", 4, 0, 16), f("room", 6), f("remaining_s", 7)],
@@ -216,10 +216,6 @@ KIND_PAGES = {
     },
 }
 
-# Fields a layout gained in section 28 (Phase 2): absent means 0, so the
-# vectors written before it still encode.
-OPTIONAL = {"x_auth"}
-
 # A page 1 leaves byte 7 to X_AUTH: no layout may touch it.
 PAGE1_FREE_BYTE = 7
 
@@ -238,9 +234,7 @@ def encode(layout, fields, page, length=8, errors=None, used=None):
             _, byte, bit, width, value = item
         else:
             name, byte, bit, width = item
-            if name not in fields and name in OPTIONAL:
-                value = 0
-            elif name not in fields:
+            if name not in fields:
                 errors.append("missing field %r" % name)
                 continue
             else:
@@ -413,7 +407,7 @@ def check_tagged(vec, raw, errors):
 SLOT_LABEL = b"RADIANT-act-slot\x00"
 KEY_SET_FRAMES = 6
 BEACON_COUNT = 1 + KEY_SET_FRAMES          # frame 0, then the key set
-ROOT_FRAMES = 4
+ROOT_FRAMES = 5                            # 4 wrapped, then G and W
 
 
 def key_set(pubkey):
@@ -429,17 +423,20 @@ def k_slot(shared, pub1, pub2):
 
 # Section 28.2.4: the broadcast root, wrapped to one confirmed slot. The
 # enrolment wrap construction (CTR, then trunc64 CMAC, domain 0x06), keyed
-# from K_slot and the root's full generation, so no key and nonce repeat.
+# from K_slot and the root's full generation G, so no key and nonce repeat,
+# with G and W also under the MAC: the root set's frame 4 carries them.
 def bcast_wrap_keys(k_slot_value, generation, base_devnum):
     return (CRYPTO.kdf(k_slot_value, "bkw", generation, base_devnum),
             CRYPTO.kdf(k_slot_value, "bkm", generation, base_devnum))
 
 
-def bcast_wrap(k_slot_value, generation, base_devnum, root):
+def bcast_wrap(k_slot_value, generation, base_devnum, root, w):
+    """The 30-byte root set: ct (16) || tag (8) || G (4 LE) || W || 0xFF."""
     k_wrap, k_mac = bcast_wrap_keys(k_slot_value, generation, base_devnum)
     n = CRYPTO.nonce_block(0, base_devnum, 0, 0x06)
     ct = CRYPTO.ctr_xor(k_wrap, n, root)
-    return ct + CRYPTO.cmac(k_mac, n + ct)[:8]
+    tail = le(generation, 4) + bytes([w])
+    return ct + CRYPTO.cmac(k_mac, n + ct + tail)[:8] + tail + b"\xFF"
 
 
 def k_p1(fields):
@@ -488,9 +485,9 @@ def check_pairing(vec, raw, errors):
         index = fields["index"]
         wrapped = bcast_wrap(bytes.fromhex(fields["k_slot"]),
                              fields["generation"], fields["base_devnum"],
-                             bytes.fromhex(fields["k_bcast"]))
+                             bytes.fromhex(fields["k_bcast"]), fields["w"])
         if not 0 <= index < ROOT_FRAMES:
-            errors.append("a root frame is index 0-3")
+            errors.append("a root frame is index 0-4")
             return
         out[1] = (index << 4) | (ROOT_FRAMES - 1)
         out[2:8] = wrapped[6 * index:6 * index + 6]
@@ -526,7 +523,8 @@ def check_crypto(vec, errors):
             errors.append("kdf_block computed %s" % block.hex().upper())
     elif what == "broadcast root wrap":
         out = bcast_wrap(bytes.fromhex(fields["k_slot"]), fields["generation"],
-                         fields["base_devnum"], bytes.fromhex(fields["k_bcast"]))
+                         fields["base_devnum"], bytes.fromhex(fields["k_bcast"]),
+                         fields["w"])
     elif what == "X_AUTH window tag, component":
         k_auth = k_p1(fields)
         start = fields["window_start"]
@@ -537,11 +535,29 @@ def check_crypto(vec, errors):
             errors.append("a component window holds page 1 alone")
         if not 0 <= start < (1 << 24):
             errors.append("the message index is 24 bits")
-        message = CRYPTO.nonce_block(start >> 16, fields["devnum"],
-                                     start & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
-        for pkt in packets:
-            message += pkt[:7]
-        out = CRYPTO.cmac(k_auth, message)[:len(packets)]
+        def tag_of(first, pkts):
+            msg = CRYPTO.nonce_block(first >> 16, fields["devnum"],
+                                     first & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
+            for pkt in pkts:
+                msg += pkt[:7]
+            return CRYPTO.cmac(k_auth, msg)[:len(pkts)]
+        out = tag_of(start, packets)
+        # Byte 7 of each page is the previous window's tag byte, or 0x00 in
+        # the first window of a key epoch (section 28.2.6).
+        if start == 0:
+            want7 = bytes(len(packets))
+        elif "previous_pages" in fields:
+            prev = [bytes.fromhex(x) for x in fields["previous_pages"]]
+            want7 = tag_of(start - len(prev), prev)
+        else:
+            want7 = None
+            errors.append("a window after the first needs previous_pages")
+        if want7 is not None:
+            for i, pkt in enumerate(packets):
+                if pkt[7] != want7[(start + i) % len(packets)]:
+                    errors.append("page %d byte 7 is %02X, not the previous "
+                                  "window's tag byte %02X"
+                                  % (i, pkt[7], want7[(start + i) % len(packets)]))
         if len(packets) not in (2, 4, 8):
             errors.append("W must be 2, 4 or 8")
         elif start < 0x10000:
