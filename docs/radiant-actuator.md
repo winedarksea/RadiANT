@@ -2033,7 +2033,7 @@ Each notification is one record: a code byte, then its fields.
 | Code | Record | Fields |
 |---|---|---|
 | `0x01` | Procedure | Slot; procedure id, uint16; request opcode; lifecycle state; reason or completion basis; progress, %; time remaining, uint8, 1 s (as page 33) |
-| `0x02` | Faults changed | Page 53 bytes 2-6 of the most severe present fault (count 0 and `0xFF` x3 when none) |
+| `0x02` | Faults changed | Page 53 bytes 2-6 of the most severe present fault (count 0 and `0xFF` x4 when none) |
 | `0x03` | Sessions | Page 52 summary bytes 2-6 |
 | `0x04` | Mode or lock | Mode; lock state (the kind's, `0xFF` none); slot that changed it |
 | `0x05` | Revisions | Session id, uint32; configuration revision; state revision |

@@ -21,7 +21,7 @@ tests:
       - RADIANT_BACKEND=nrf
       - equipment_EXTRA_CONF_FILE=ant.conf
 
-  # The stub kind on the standby grid, RadiANT and the BLE placeholder
+  # The stub kind on the standby grid, RadiANT and the BLE GATT service
   # together (MPSL gate).
   equipment.dual_stub:
     platform_allow:

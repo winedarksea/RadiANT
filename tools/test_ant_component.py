@@ -1793,10 +1793,15 @@ class XAuthTests(unittest.TestCase):
         before = len(c.status_q)
         good = ctl.session_id
         ctl.session_id ^= 0xFF
-        for _ in range(3):
+        c.radiant_receive(ctl.command({"opcode": A.OP_STOP}))
+        # the answer is held for its own clear window, not queued
+        self.assertIsNotNone(c._stale)
+        held = dict(c._stale)
+        for _ in range(2):
             c.radiant_receive(ctl.command({"opcode": A.OP_STOP}))
         ctl.session_id = good
-        self.assertEqual(len(c.status_q), before + 1)
+        self.assertEqual(len(c.status_q), before)
+        self.assertEqual(c._stale, held, "one window for the three")
 
 
 class Phase2bClarificationTests(unittest.TestCase):
@@ -2063,6 +2068,18 @@ class Review1c41bae2Tests(unittest.TestCase):
         self.assertTrue({3, 4, 5} <= {tx.page for tx in pages})
         p4 = next(tx for tx in pages if tx.page == 4)
         self.assertEqual(A.decode_page(c.kind, p4.packets[0])["peak_effort"], 10)
+
+    def test_x4_position_declaration_scheme(self):
+        """FC 2.12 common declaration 1: byte 2 the scheme, byte 3 the
+        position in it; the beacon and the service data carry the same two
+        bytes. A rear brake is scheme 1 (wheel), 2 centre rear."""
+        c = make("brake", position=0x0201)
+        rec = next(r for r in c.declarations() if r[1] == 1)
+        self.assertEqual((rec[2], rec[3]), (1, 2))
+        self.assertEqual(A.decode_adv_service_data(
+            c.advertising())["position"], 0x0201)
+        rec = next(r for r in make("fan").declarations() if r[1] == 1)
+        self.assertEqual((rec[2], rec[3]), (0, 0), "unspecified: byte 3 is 0")
 
     def test_f29_aero_tire_mandatory_declarations(self):
         for kind in ("tire", "aero"):

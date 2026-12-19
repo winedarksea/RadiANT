@@ -80,9 +80,9 @@ PERIOD_MS = 125          # the brake's 8 Hz (4096 counts)
 DEVICES = {
     # future-components section 6, devices 1 and 2 (tools/ec_reference.py)
     1: dict(abs_fitted=False, demand_source=1, engagement_source=0xFD,
-            effort_source=0xFD, position=2),
+            effort_source=0xFD, position=0x0201),
     2: dict(abs_fitted=True, demand_source=1, engagement_source=1,
-            effort_source=2, effort_full_scale=8000, position=1),
+            effort_source=2, effort_full_scale=8000, position=0x0101),
 }
 
 
