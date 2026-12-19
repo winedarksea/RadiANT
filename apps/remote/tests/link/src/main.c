@@ -296,7 +296,8 @@ ZTEST(rm_link, test_new_session_at_component)
 	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
 	(void)press(0, 0);
 	zassert_equal(l.ctl.session_id, g.core.session_id);
-	zassert_equal(stub_state()->position, 1, "the lost press is delivered, once");
+	zassert_equal(stub_state()->position, 1, "the lost press is delivered, once (%u, sent %d)",
+		      stub_state()->position, air.sent_frames);
 	periods(8);
 	zassert_equal(stub_state()->position, 1, "and only once");
 	zassert_ok(press(0, 0));

@@ -176,6 +176,7 @@ struct rm_link {
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
+	uint32_t rel_sid[RM_CONTROLS_MAX]; /* the id a *released* went under */
 
 	uint8_t last_state;      /* the newest result heard */
 	uint8_t last_reason;

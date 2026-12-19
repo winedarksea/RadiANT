@@ -598,7 +598,10 @@ ZTEST(tire_cases, test_leak)
 	zassert_equal(tf.core.mode, RADIANT_ACT_MODE_MANUAL);
 	zassert_false(tire()->target_set);
 	/* two minutes on: the bike is still at rest (the stationary hold is
-	 * 60 s), so the refusal is the fault's */
+	 * 60 s) and the tire pumped back by hand, so the refusal is the
+	 * fault's */
+	radiant_act_tire_set_leak(&tf.core, 0);
+	measure(2900);
 	radiant_act_confirm_stationary(&tf.core, tf.now);
 	EXPECT(tf_set_pressure(3000, 0xFF), S(BLOCKED), R(FAULT));
 	/* the event and fault are raised once */

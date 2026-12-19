@@ -161,11 +161,11 @@ static void ctl_send_ri(void *user, const uint8_t frame[8], uint32_t counter)
 	if (action != RADIANT_ACT_ACTION_PRESSED) {
 		return;
 	}
-	/* The lever was let go since (its *released* may already have gone
-	 * under the new id, ahead of this press): a *released* of this press
-	 * follows it, so the component never holds a momentary action for a
-	 * lever that is up. A second *released* of one press is answered and
-	 * changes nothing. */
+	/* The lever was let go after the restart: its *released* went under
+	 * the new id, ahead of this press. A *released* of this press follows
+	 * it, so the component never holds a momentary action for a lever that
+	 * is up. One let go before the restart has its own *released* held
+	 * and sent again after this press: nothing more. */
 	for (uint8_t i = 0; i < l->ncontrols; i++) {
 		uint8_t out[8];
 		uint32_t n;
@@ -173,8 +173,9 @@ static void ctl_send_ri(void *user, const uint8_t frame[8], uint32_t counter)
 		if (l->controls[i].id != (frame[1] & 0x0Fu)) {
 			continue;
 		}
-		if (l->down[i] && (l->press_id[i] & 3u) == press) {
-			return; /* still held: its own *released* follows */
+		if (l->down[i] || (l->press_id[i] & 3u) != press ||
+		    l->rel_sid[i] != l->ctl.session_id) {
+			return; /* held, or its own *released* follows */
 		}
 		if (radiant_act_ctl_ri(&l->ctl, l->hear_t, l->controls[i].id,
 				       RADIANT_ACT_ACTION_RELEASED, press, 0u, out,
@@ -611,6 +612,9 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 
 	if (rc == 0) {
 		rc = enqueue(l, RM_ITEM_RI, frame, 8u, counter, now);
+	}
+	if (rc == 0 && action == RADIANT_ACT_ACTION_RELEASED) {
+		l->rel_sid[i] = l->ctl.session_id;
 	}
 	if (rc == 0) {
 		struct rm_item *it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
