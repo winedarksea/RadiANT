@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The dropper seatpost kind (src/kind_dropper.c; docs/radiant-actuator.md
+# section 24): kind 1, device type 0x73, the protocol in
+# radiant_act_dropper.c. The post's mechanics are simulated: the reference
+# model's (a released passive post moves under the rider's weight or its
+# spring, a powered post moves to its target), with the force on the post
+# in the shell (`eq dropper`).
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_DROPPER
+	bool "dropper seatpost (kind 1, device type 0x73)"
+	select RADIANT_ACT_DROPPER
+	help
+	  A dropper seatpost, powered or passive: RELEASE (latched,
+	  momentary, timed, targeted, conditional), HOLD, KEEP_ALIVE,
+	  SET_POSITION, MOVE_TO, a momentary release from a lever's primary
+	  button, event 16 (release ended) and extended after T. Its
+	  overlays: dropper_powered.conf and dropper_passive.conf (the
+	  reference posts of tools/ec_reference.py).
+
+endchoice
+
+if EQUIPMENT_KIND_DROPPER
+
+config EQUIPMENT_DROPPER_TYPE
+	int "post type: 1 hydraulic (electric valve), 2 mechanical, 3 powered"
+	range 1 3
+	default 1
+	help
+	  Declaration 16 byte 2. Types 1 and 2 release only: the rider's
+	  weight or the spring moves the post. Type 3 moves both ways and
+	  declares common feature bit 3 (powered).
+
+config EQUIPMENT_DROPPER_SENSING
+	bool "position sensing (common feature bit 0, targeted release)"
+	default y
+	help
+	  Without it the position is assumed when held and unknown while
+	  released, a targeted release and MOVE_TO on a passive post are
+	  refused (not supported), and page 2 has no height.
+
+config EQUIPMENT_DROPPER_TRAVEL
+	int "travel, 0.1 mm (declaration 16, page 2)"
+	range 1 65534
+	default 1500
+
+config EQUIPMENT_DROPPER_MAX_RELEASE
+	int "maximum release time, 0.1 s, 0 none (parameter 18's start)"
+	range 0 65532
+	default 0
+
+config EQUIPMENT_DROPPER_DEFAULT_RELEASE
+	int "default release kind: 0 latched, 1 momentary, 2 timed, 3 targeted, 4 conditional"
+	range 0 4
+	default 0
+	help
+	  Parameter 16's start and declaration 16 byte 3: what a RELEASE
+	  with kind 0xFF does.
+
+config EQUIPMENT_DROPPER_RATE
+	int "speed of the simulated post, % of travel per second"
+	range 1 1000
+	default 200
+	help
+	  The reference model's 0.2 % per ms.
+
+config EQUIPMENT_DROPPER_EXTEND_AFTER_T
+	bool "communication loss: safe position after T (extended)"
+	help
+	  Section 9 and 24: the safe position of a post is extended; a
+	  powered post moves up, a passive post is released until fully
+	  extended. Otherwise it holds.
+
+config EQUIPMENT_DROPPER_COMM_LOSS_T_S
+	int "communication loss T, s"
+	range 1 65532
+	default 30
+
+config EQUIPMENT_DROPPER_DATA_MS
+	int "Seatpost Data notified at most every, ms (BLE)"
+	range 20 10000
+	default 100
+	help
+	  With CONFIG_EQUIPMENT_BLE: the Seatpost Data characteristic
+	  (0x0110) is notified when its value changed, at most this often.
+
+endif

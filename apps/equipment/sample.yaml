@@ -45,3 +45,19 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;fan_continuous.conf;fan_ble.conf"
+
+  # The dropper seatpost (kind 1): the powered reference post on RadiANT,
+  # the passive post on BLE (with dropper_ble.conf).
+  equipment.dropper_powered:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;dropper_powered.conf"
+  equipment.dropper_passive_ble:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;dropper_passive.conf;dropper_ble.conf"

@@ -60,4 +60,15 @@ config RADIANT_ACT_FAN
 	  automatic changes, stop after T, page 1, Fan Data and declarations
 	  16 and 17.
 
+config RADIANT_ACT_DROPPER
+	bool "the dropper seatpost kind (kind 1, device type 0x73)"
+	default n
+	help
+	  src/profiles/radiant_act_dropper.c: the dropper seatpost of
+	  docs/radiant-actuator.md section 24 on the component core: powered
+	  and passive posts, RELEASE (latched, momentary, timed, targeted,
+	  conditional), HOLD, KEEP_ALIVE, SET_POSITION, MOVE_TO, event 16
+	  (release ended), extended after T, pages 1 and 2, Seatpost Data and
+	  declarations 16 and 17.
+
 endif # RADIANT_ACT

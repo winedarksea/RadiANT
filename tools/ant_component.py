@@ -5775,8 +5775,10 @@ class Dropper(_Moving):
             proc = self.release_proc
             self.release_proc = None
             self.release = 0
-            self.log_event(EV_RELEASE_ENDED, [proc.slot & 0xFF, END_COMMAND,
-                                              0, 0])
+            # 24.4: event 16 carries the release's duration (it was 0 here)
+            duration = int((self.now - proc.data["start"]) // 100)
+            self.log_event(EV_RELEASE_ENDED, [proc.slot & 0xFF, END_COMMAND] +
+                           list(le(min(0xFFFF, duration), 2)))
         self.target = None
 
     def on_link_lost(self, slot):

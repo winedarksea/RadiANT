@@ -174,6 +174,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_CONTROLLER
 # The kinds (Phase 4), each on its own symbol.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_FAN
   src/profiles/radiant_act_fan.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_DROPPER
+  src/profiles/radiant_act_dropper.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through

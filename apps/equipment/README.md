@@ -92,6 +92,13 @@ continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
 `eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
 [reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
+`src/kind_dropper.c` is the dropper seatpost (kind 1, `0x73`; ops in
+`radiant/src/profiles/radiant_act_dropper.c`). `dropper_powered.conf` is the
+powered post that extends after T; `dropper_passive.conf` the hydraulic
+post with an electric valve (release only). Add `dropper_ble.conf` after
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq dropper` and
+`eq dropper force <down|up|none>` (what moves a released passive post).
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session
