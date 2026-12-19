@@ -544,3 +544,12 @@ are kernel-free; two apps put them on a board:
   its `README.md` has the steps.
 - `apps/remote` is a lever or button pod: it pairs with a component, joins
   it and sends each press as an `ri` frame.
+
+`apps/dongle_thread` is a controller too: its `ecomp.conf` overlay
+(`CONFIG_ANT_DONGLE_ECOMP_CONTROL`, on an MQTT bridge build) commands the
+components it binds. Their pairing (`CONFIG_RADIANT_ACT_PAIRING`) selects the
+X25519 and AES primitives only (`CONFIG_RADIANT_SEC_X25519`), not
+`CONFIG_RADIANT_SEC`, so an `ecomp.conf` image does not answer the host
+security messages `0xF1`-`0xF5` (owner ruling 25, 2026-12-19). Host security
+is opt-in: layer `apps/dongle/security.conf` as well
+(`../dongle/security.conf` from `apps/dongle_thread`).
