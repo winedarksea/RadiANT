@@ -425,9 +425,11 @@ measurement record, the input that triggered it. The event that logs it
 records the triggering input's value at the moment of decision.
 
 A controller may attach a **command reason** (one byte, optional) to a
-Motion or Mode command. Its high nibble is a class (operator, preset, external
-automation, service) and its low nibble a detail (for external automation:
-speed, terrain, route, schedule, other). The component does not act on it.
+Motion or Mode command. Its high nibble is a class and its low nibble a
+detail, with the values of the common table
+([radiant-actuator.md](radiant-actuator.md) section 12.7: for external
+automation 0 other, 1 speed, 2 terrain, 3 route, 4 schedule, 5
+physiology). The component does not act on it.
 It records it in the procedure and in the event, so "pressure dropped to
 2.1 bar" in the log can say "external automation: terrain, by the head unit
 in slot 3". This is how decisions made outside RadiANT stay explainable.
@@ -1014,7 +1016,7 @@ common model ([radiant-actuator.md](radiant-actuator.md) Part 3):
 | Parameters | 16 engagement threshold, uint8, % of effort. 17 wheel circumference, uint16, 1 mm. 18 report refresh interval, uint8, 10 ms. 19 pad-wear warning level, uint16, 0.01 mm. 20 over-temperature warning level, sint16, 0.1 °C. 21 ABS mode, enumeration with the maker's mode names (read; set with `0x10`) |
 | Events | 16 application summary (application number, uint16; peak effort, %; ABS episodes, uint8). 17 ABS episode (episode count, uint16; duration, uint16, 10 ms). 18 pad wear low (pad remaining, uint16, 0.01 mm; `0xFF` x2). 19 over-temperature (rotor temperature, sint16, 0.1 °C; `0xFF` x2). ABS faults and sensor faults are the common fault events; calibration is common event 9 |
 | Communication loss | Declared *not applicable* (14) |
-| Brake Data (`0x0130`) | Flags (uint16); page 1 byte 1 bits 4-7 (demand, engagement); application count (uint16); change age; effort; page 1 byte 6. Bit 0: ABS detail (page 2 bytes 1 bits 4-7, 2-7: 7 bytes). Bit 1: application summary (pages 3 and 4 bytes 1-7, 13 bytes: number uint16, start uint24, duration uint16, peak effort, episodes, entry and exit speed uint16). Bit 2: distance and work (4 bytes). Bit 3: measurement records. Bits 4-15 reserved |
+| Brake Data (`0x0130`) | Flags (uint16); page 1 byte 1 bits 4-7 (demand, engagement); application count (uint16); change age; effort; page 1 byte 6. Bit 0: ABS detail (page 2 bytes 1 bits 4-7, 2-7: 7 bytes). Bit 1: application summary, 13 bytes: page 3 bytes 1-7 (number uint16, start uint24, duration uint16), then page 4 bytes 2-7 (peak effort, episodes, entry and exit speed uint16); page 4's application-number byte is not repeated. Bit 2: distance and work (4 bytes). Bit 3: measurement records. Bits 4-15 reserved |
 | Page map | [device-profiles.md](device-profiles.md) section 3.24 |
 | Vectors | `tests/vectors/ecomp/brake.json` |
 

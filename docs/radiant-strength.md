@@ -111,8 +111,8 @@ bits (section 4.4), and a receiver reads the bits before it uses a field.
 - **Report first, like the brake.** Every strength device reports on its
   own, with no controller. The configuration commands of section 4.7 are
   each optional and announced one by one (owner ruling 2026-12-14). Only a
-  motorised machine announces the Motion class (feature bit 27), and its
-  commands are those of section 7.
+  motorised machine will announce the Motion class (feature bit 27, v2),
+  and its commands are those of section 7.
 
 Why a kind and not a separate *Strength Training Service* (considered, and
 ruled by the owner 2026-12-14): the configuration commands need the actuator command protocol
@@ -152,7 +152,11 @@ What differs:
 
 1. **No riding state.** It means nothing here. This kind's instance of the
    common activity state (future-components section 2.9) is the **load
-   state** (section 7.3).
+   state** (section 7.3), which comes with resistance control (v2). **In
+   v1 a strength device has no activity gating**, as the fan has none
+   (actuator section 12.9): its activity state is always *stationary* and
+   it declares no sources. A set in progress is not an activity state; the
+   commands it blocks say so themselves (reason 64).
 2. **Two record IDs besides SEQ.** A rep and a set are events, not samples.
    The pages of one attempt carry its **attempt ID**, and the pages of one
    set its **set ID**, as the brake's application summary pages carry the
@@ -254,7 +258,9 @@ reserved. Bits 0-4 clear means a normal working set. FIT's own `set_type`
 (active or rest) is implied: every set record is *active*, and the rest
 before it is a field (section 3.3).
 
-**Set end reason** (uint8 enumeration):
+**Set end reason** (uint8 enumeration). This is its own table, not a
+reason code: the common reason codes (actuator section 15.5) never appear
+in this field, and a receiver never reads it through that table.
 
 | Value | Reason |
 |---|---|
@@ -460,7 +466,8 @@ So the channel guarantees the essentials and fits the rest in as it can
 | 34 | Component event | Set ended, tare done; calibration and faults as the common events; a machine's guard interventions (section 7.5) | M |
 | 48, 49 | Component discovery | Common layout: kind 6, feature bits, session id, revisions, command set | M |
 | 50, 51 | Parameter descriptor, value | Rest timeout, thresholds (section 4.7) | C: bit 2 |
-| 52, 54-56 | Sessions, usage and service, coordination and presets, statistics | As the actuator page map. Coordination and presets (55) is not used | O |
+| 52 | Sessions | As the actuator page map | M |
+| 54-56 | Usage and service, coordination and presets, statistics | As the actuator page map. Coordination and presets (55) is not used | O |
 | 53 | Faults | The common fault record ([radiant-future-components.md](radiant-future-components.md) section 2.14) | C: it can set the fault bit |
 | 57 | Declarations | Section 4.5 | M |
 | 70 | Request | Common page requests; history for a paired controller (section 4.6) | M |
@@ -478,7 +485,11 @@ ignored. An ID field has no sentinel: it is meaningful only where the page
 says so.
 
 **Page 1, primary state.** Byte 7 is left free so that page 1 alone can be
-an `X_AUTH` secured range, as the brake does.
+an `X_AUTH` secured range, as the brake does. **Page 1 has no mode field
+and no last-procedure byte**, an exemption from actuator sections 12.7 and
+12.8: in v1 a strength device is always *manual* and takes no `SET_MODE`,
+and the last procedure is on page 33 only. Resistance control (v2) adds
+both on page 14.
 
 | Byte | Bits | Field | Unit, range | Invalid |
 |---|---|---|---|---|
@@ -619,8 +630,9 @@ RadiANT counterpart, so it is outside the parity test (section 6.3).
 
 Bits 0-15 keep their meaning from the actuator specification (section 4).
 Of those, a strength device uses bit 2 (adjustable parameters) and bit 6
-(event history), and a machine also bit 3 (powered movement) and bit 4
-(presets). Bits 16-31 are kind-specific (future-components section 1.3):
+(event history). Bit 3 (powered movement) and bit 4 (presets) come with
+resistance control in v2; a v1 device leaves them clear, so page 55 is not
+used. Bits 16-31 are kind-specific (future-components section 1.3):
 
 | Bit | Capability |
 |---|---|
@@ -635,7 +647,7 @@ Of those, a strength device uses bit 2 (adjustable parameters) and bit 6
 | 24 | Load capable: the device produces, measures or can be told the load (section 3.7) |
 | 25 | Exercise recognition by the device itself |
 | 26 | Flywheel quantities (ids 23, 24) |
-| 27 | Resistance control: the Motion class of section 7 |
+| 27 | Reserved for resistance control (section 7, v2): 0 in v1 |
 | 28 | Stored history for a paired controller (section 4.6) |
 | 29 | Phase timing (page 4) |
 | 30 | Eccentric power (page 15) |
@@ -662,7 +674,8 @@ A manufacturer capability is a manufacturer declaration (page 57,
 
 Common ids 1-15 as in future-components section 2.12 (id 1, position, is
 sent with scheme 0, unspecified, or scheme 4 by a machine that numbers its
-stations or cables). This profile's own:
+stations or cables), and common id 4, power source (M), of actuator
+section 21. This profile's own:
 
 Every record is page 57 of future-components section 2.12: byte 0 is 57,
 byte 1 the id, bytes 2-7 as below. Bytes marked reserved, and bytes a
@@ -766,7 +779,13 @@ came next).
 
 - It is optional (feature bit 28). A device without it keeps nothing.
 - It needs a controller slot on RadiANT and a bonded, encrypted link on
-  BLE (RACP, section 6.2), as actuator history does.
+  BLE (RACP, section 6.2), as actuator history does. On RadiANT the
+  request is the `Query` command carrying the page 70 record request
+  (actuator decision 38), and every page of the reply is in the tagged
+  form of actuator section 14.3 for that slot, so the controller knows it
+  is genuine. The tag does not hide the pages: like the live attempt
+  pages, they are readable on the air while they are sent. Only a paired
+  controller can cause them to be sent.
 - A reply re-sends the stored pages. Every head page in it has the
   *stored* bit set, carries its original IDs, and is followed by that
   attempt's detail pages. A set is re-sent as pages 9-13. The request
@@ -866,7 +885,7 @@ codes. The common layout carries the code and its data:
 
 | Code | Event | Data |
 |---|---|---|
-| 16 | Set closed | Set ID, uint16; end reason, uint8; reps counted, uint8 |
+| 16 | Set closed | Set ID, uint16; set end reason, uint8 (section 3.4's table, not a reason code); reps counted, uint8 |
 | 17 | Tare or zero done | None |
 
 A calibration's result is the common event 9 *calibration changed* (0
@@ -894,7 +913,9 @@ applicable.
 | Two sides, left load and balance (bit 20) | | O | O | M, if two cables | O | |
 | Measurement records, page 8 | | O | M (ids 23, 24) | O | O | O (id 22) |
 | Exercise on page 12 | C: when told or recognised | C | C | C | C | C |
-| Discovery 48, 49; declarations 16, 22, 23 | M | M | M | M | M | M |
+| Discovery 48, 49; declarations 4 (power source, common), 16, 22, 23 | M | M | M | M | M | M |
+| Declaration 19 (display unit) | O | O | O | O | O | O |
+| Declaration 20 (velocity-loss reference) | | O | O | O | O | |
 | Declarations 17, 21 | | M | M | M | O | |
 | Declaration 18 (limits) | | | | M | M | O |
 | Mandatory core of the actuator model | M | M | M | M | M | M |
@@ -934,7 +955,11 @@ Event. The kind adds:
 | Strength Live Data | Notify, optional (feature bit 22; layout in section 6.2) | Flags; a sample sequence number (uint16, the index of the notification's first sample, a wrapping counter as rule 1 of 2.3); the low bytes of the current set ID and of the last finalized attempt ID, as on page 1; then position, velocity and force per side, at the device's declared rate. Several samples per notification, with a sample count and interval, so a whole force curve can reach a phone (section 4.3). A device drops samples from its own queue under congestion, and the sequence number shows the gap. The samples before the attempt byte changes belong to the attempt that was then in progress |
 
 Attribute security as the guideline's section 3: everything is readable
-and notifiable without encryption except the Control Point and RACP. Both
+and notifiable without encryption except the Control Point and RACP, and
+except stored records: **a record with the *stored* bit is notified only on
+the connection whose RACP request asked for it, and only while that link
+is bonded and encrypted.** No other subscriber of Attempt Data or Set Data
+receives it (ruling 8: history is for a paired controller). Both
 of those are written and **indicated**, as the guideline's Control Point and
 the SIG's RACP are, never notified.
 
@@ -1064,7 +1089,7 @@ filter-type byte names the stream, and without it they mean events.
 - Filter type `0x10` returns attempt records only. `0x11` returns sets,
   each after its own attempts.
 - Records come oldest first, through Attempt Data and Set Data with the
-  *stored* bit.
+  *stored* bit, on the requesting connection alone (section 6.1).
 - *All* also returns records of earlier sessions, each with its Session
   group. That is BLE's alone: RadiANT history is of the current session
   (section 4.6, owner ruling 2026-12-17).

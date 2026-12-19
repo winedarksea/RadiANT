@@ -118,7 +118,14 @@ speaks this one, or an adapter.
 
 Setting the gear changer up (the number of sprockets, the per-gear index,
 the limits) is done with **Configuration** commands, stationary, by a
-configuration app. The standard parameters are in section 5.5. The
+configuration app. **Activity state** is the common one (actuator section
+12.9): a gear changer declares its sources in common declaration 2 (its own
+motion sensing, a bound speed sensor). With none, it is *unknown*, which
+counts as active, except for the hold (common parameter 5, 60 s by
+default) after the confirmation action at the gear changer or the action
+that opens a pairing window, which confirms *stationary*. So a gear
+changer with no source is configured right after a local action, never
+while it might be ridden. The standard parameters are in section 5.5. The
 mechanical calibration procedure itself is the maker's.
 
 Until the gear count is set, every shift is *blocked: not configured*, as
@@ -676,7 +683,10 @@ group was formed.
 Every record is page 57 of future-components section 2.12: byte 0 is 57,
 byte 1 the id, bytes 2-7 as below, with unused and reserved bytes `0xFF`
 and reserved bits 0. In every enumeration, values not listed are reserved,
-`0xF0`-`0xFC` are the manufacturer's and `0xFF` is *unknown*.
+`0xF0`-`0xFC` are the manufacturer's and `0xFF` is *unknown*. Besides the
+kind's ids below, a gear changer sends common declaration 4, power source
+(M, actuator section 21), and common declaration 2, its activity-state
+sources (section 3.1).
 
 | Id | Declaration | Byte | Field |
 |---|---|---|---|
@@ -743,6 +753,7 @@ byte of the counter) but not used.
 | `0x14` | `TRIM(n)` | Request sequence, uint8; n, sint8, in trim steps | n = 0, or a result beyond declaration 19 byte 2: *Invalid Parameter*. Without bit 17: *Op Code Not Supported* |
 | Common | `STOP` `0x05`, `CANCEL` `0x06`, `SET_MODE` `0x07`, `SET_PARAMETER` `0x22` and the parameter queries `0x20`-`0x21`, `Request Control` `0x00` | As the common model | `SET_MODE` takes the page 1 mode values 0 manual and 1 automatic |
 | `0x15`-`0x1F` | Reserved | | *Op Code Not Supported* |
+| `0x28`-`0x2C` | The common motion verbs (`MOVE_TO`, `SET_POSITION`, `STEP`, `TOGGLE`, `HOLD`) | | Not used by a gear changer: *Op Code Not Supported*. `SHIFT`, `SET_GEAR` and the kind's `TOGGLE` (`0x12`) are its verbs (actuator decision 13) |
 
 **The press id** is 8 bits, raised by one at every press of a control and
 wrapping from 255 to 0. The gear changer keeps, per slot and control, the
@@ -1135,7 +1146,7 @@ radio a lever uses is the maker's choice, with both recommended (section
 | Control | **M** | `INPUT` with the default map and the gesture rules of section 3.4, `SHIFT`, `SET_GEAR`, `STOP`, steps added to the target (section 3.9), gear count |
 | | **O** | `TRIM`, automatic mode, the chord, input map entries beyond the default map, a local control, teach by buttons, the `0x22` leader |
 | | **C** | `RECOVER` (with an impact release); `TOGGLE` (with two gears); the primary function (to forward); accepting routed shifts (to be a member) |
-| Declarations | **M** | Gear changer, wake and hold |
+| Declarations | **M** | Gear changer, wake and hold (16, 17), power source (common 4) |
 | Guards | **M** | Section 6. Whether a local control is fitted is declared |
 | Common | **M** | Fault, battery, discovery, authenticated control, the controller table |
 

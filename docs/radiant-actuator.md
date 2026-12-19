@@ -37,7 +37,7 @@ structure are in `tests/vectors/ecomp/` (section 26).
 |---|---|---|
 | Common page map, channel rules, rotation | | section 13 |
 | Page 1 of every kind: byte 7 left free for the `X_AUTH` tag | 8 | section 12.5; each kind's page 1 |
-| Page 32, command: 3-packet burst, 13-byte trailer (slot, counter, 64-bit tag) | 24 | section 14.1 |
+| Page 32, command: 3-packet burst; slot and maximum age, session check, counter, age so far, 64-bit tag | 24 | section 14.1 |
 | The command tag: `B0`, `K_sess`, `K_open`, key id | | section 14.2 (and 10.1) |
 | Page 33, procedure status: broadcast form, and tagged form (2-packet burst, 64-bit tag) | 8 / 16 | section 14.3 |
 | Page 35, *Input*, one-frame `ri` form, 32-bit tag | 8 | section 14.4 |
@@ -59,8 +59,8 @@ structure are in `tests/vectors/ecomp/` (section 26).
 | GATT: UUID aliases, characteristics, permissions | | section 23.1-23.2 |
 | Control Point, Status, Event, RACP, Feature (Read Long) | | sections 23.3-23.7 |
 | Advertising service data (kind, window, position) and the controller's pairing call | 4 / 1 | section 23.8 |
-| Dropper (kind 1, `0x73`): pages 1-3, declaration 16, `RELEASE`, Seatpost Data | | section 24 |
-| Suspension (kind 2, `0x74`): pages 1-3, declaration 16, Suspension Data | | section 25 |
+| Dropper (kind 1, `0x73`): pages 1-3, declarations 16-17, `RELEASE`, Seatpost Data | | section 24 |
+| Suspension (kind 2, `0x74`): pages 1-3, declarations 16-18, Suspension Data | | section 25 |
 | Brake (kind 3, `0x63`) | | [radiant-future-components.md](radiant-future-components.md) 3.6, 3.10, 3.12 |
 | Aero element (kind 4, `0x64`) | | that document, 4.3, 4.8, 4.11 |
 | Tire actuator (kind 5, `0x65`) | | that document, 5.5, 5.10, 5.14 |
@@ -123,7 +123,7 @@ What follows from this:
 | Latency class | A, B, C or D: the P95 from the controller's input to the actuator. Declared by the component |
 | Communication-loss behaviour | What the component does when its controllers go quiet. Declared by the component |
 | Release kind | How a dropper's release ends: latched, momentary, timed, targeted or conditional |
-| Mode | The component's operating mode: riding, transport, inhibit, setup, service, storage, degraded |
+| Mode | The component's operating mode (section 12.7): manual, automatic, transport, service, degraded, setup, storage. The lock is separate (section 12.12) |
 | Event | A numbered entry in the component's ring of 16: a release, a fault, an automatic change |
 | Open pairing | A manufacturer policy: any controller may join, with a declared default role |
 
@@ -200,7 +200,8 @@ remote takes the same code as a rider's.
 
 - **What is shared is most of it.** Feature, Control Point, Status, RACP and
   Event are the same for every component kind. Only the Data characteristic
-  and the range characteristics differ (`Seatpost Data`, `Suspension Data`).
+  differs (`Seatpost Data`, `Suspension Data`); ranges are declarations
+  (decision 18).
   FTMS is the precedent: one service, a Data characteristic per machine type.
 - **A future kind adds a characteristic, not a service.** An electronic
   derailleur clutch, a height-adjustable stem: a new Data characteristic, one
@@ -309,7 +310,7 @@ identified by **(controller slot, session id, procedure counter)**.
 | 4 | Cancelled | yes | Ended by `CANCEL` or `STOP` |
 | 5 | Superseded | yes | A newer motion command replaced it |
 | 6 | Expired | yes | Older than its maximum age when it could have run |
-| 7 | Blocked | yes | Valid, but the mode or authority forbids it now (inhibit, transport, rider override) |
+| 7 | Blocked | yes | Valid, but the mode, the lock or authority forbids it now (transport, locked, rider override) |
 | 8 | Rejected | yes | Never accepted: bad parameter, stale session, unknown opcode, not permitted |
 | 9 | Failed | yes | Started and did not reach the target (jammed, battery, fault) |
 | 10 | Partially completed | yes | A group or multi-step command where some parts succeeded |
@@ -347,7 +348,7 @@ A controller's **role** is fixed in its slot. The **command classes** are:
 | Class | Examples |
 |---|---|
 | Motion | `RELEASE`, `HOLD`, `EXTEND_FULL`, `RETRACT_FULL`, `MOVE_TO`, `MOVE_BY`, `SET_POSITION`, `STOP`, `CANCEL` |
-| Mode | `SET_MODE` (riding, automatic, transport, inhibit), `APPLY_PRESET`, `RESTORE_PREVIOUS` |
+| Mode | `SET_MODE` (the modes of section 12.7: manual, automatic, transport, ...), `APPLY_PRESET`, `RESTORE_PREVIOUS`, `LOCK` |
 | Configuration | `SET_PARAMETER`, preset editing, pairing policy, communication-loss behaviour |
 | Service | Calibration, service and storage modes, counters reset |
 | Controllers | Add, change or remove slots; open the pairing window |
@@ -419,7 +420,8 @@ its discovery data:
 - *Latched* (default): released until `HOLD` or another release ends it.
   There is no automatic relock by default. A manufacturer may declare a
   **maximum release time** (0 = none). When it expires, the procedure ends
-  *completed* with reason *timeout*.
+  *completed* with its completion basis (section 12.8), and the dropper's
+  release-ended event (16) names the cause.
 - *Momentary*: released while the controller keeps sending keep-alives at the
   declared interval. A missing keep-alive ends the release exactly as a button
   release does, after 3 intervals. A BLE link loss ends it at once.
@@ -472,7 +474,13 @@ component to its own rider.
   over-air enrolment (`radiant_profile_enrol`), but the agreed secret becomes
   the slot key, instead of wrapping the group root. `K_slot =
   CMAC_PRK("RADIANT-act-slot\0" || PK_lo || PK_hi)`, the PRK construction
-  enrolment already uses. Like enrolment, the exchange is unauthenticated
+  enrolment already uses: PRK = `CMAC(0^128, DH output)`, the label's 16
+  ASCII bytes and its terminating zero, and PK_lo, PK_hi the two 32-byte
+  X25519 public keys ordered by unsigned byte-wise comparison, lower first,
+  exactly as over-air enrolment orders them (`enrol_order` in
+  `radiant_sec_pair.c`). It has no nonces and no roles, as enrolment has
+  none; `0xF5` pairing's `RADIANT-pair-root` construction (with Na, Nb) is
+  not used here. Like enrolment, the exchange is unauthenticated
   apart from physical presence and the one-sided fingerprint
   ([radiant-security.md](radiant-security.md) section 7.4).
 - *Open-pairing key*: with an open-pairing policy, a controller may take a
@@ -511,7 +519,9 @@ at offset 0. The domain byte goes into the `RADIANT_SEC_DOM_*` list in
 `radiant_sec.h` when the code is written (Phase 3), so nobody reuses it.
 
 **Size and carriage** (owner ruling 2026-12-18). Body plus the trailer
-(slot 1 byte, counter 4 bytes, tag 8 bytes) does not fit one 8-byte page.
+(the slot, in bits 0-3 of a byte it shares with the maximum-age code; a
+session check byte; a 4-byte counter; an age byte; an 8-byte tag: 15 bytes)
+does not fit one 8-byte page.
 It travels as an **ANT burst**, in both directions, because a stock ANT
 chip can send one: a command is a 3-packet burst (section 14.1), and a
 tagged response a 2-packet burst (section 14.3).
@@ -587,8 +597,9 @@ because the session key changed.
 - **Bond to slot.** When a pairing completes bonded, the component creates a
   controller slot keyed by the peer's identity address (with the IRK, so a
   phone's rotating address maps to the same slot). Its role is
-  - the role the window was opened for (a remote window or an app window,
-    guideline section 5.5), or
+  - the role the window was opened for (a remote window grants *rider
+    remote*; an app window is the configuration window and grants
+    *configuration app*; guideline section 5.5), or
   - the declared default role under open pairing.
 
   **Possession is the authority** (owner ruling 2026-12-14, with the
@@ -694,7 +705,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 
 | # | Decision | Section |
 |---|---|---|
-| 1 | A command is always a **3-packet burst** (24 bytes). A tagged response is a **2-packet burst**. A 2-packet command would leave 2 bytes beside the page byte and the 13-byte trailer, too few for any command | 14.1, 14.3 |
+| 1 | A command is always a **3-packet burst** (24 bytes). A tagged response is a **2-packet burst**. A 2-packet command would leave no byte beside the page byte and the 15-byte trailer (section 14.1), too few for any command | 14.1, 14.3 |
 | 2 | A command body is **at most 8 bytes** (opcode and 7 parameter bytes) on both radios, so every opcode travels on both. The one exception is *Add Controller*, which carries a key and exists on BLE only | 15.1 |
 | 3 | The maximum age is a **4-bit code** (10 ms x 2^(n-1), 0 = the component's default); the age so far is a uint8 in 10 ms. A controller does not retransmit a command whose age would pass 2.52 s. A BLE command always takes the default maximum age (common parameter 6) | 14.1 |
 | 4 | A burst names the **low byte of the session id** it was made for. A mismatch is answered *rejected: stale session* in the broadcast form of page 33, untagged and without a tag check, and page 48 follows. An `ri` frame has no room for it, so there a stale command is a bad tag | 6, 14.1, 14.4 |
@@ -706,7 +717,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 10 | **Every kind's primary state page is page 1**, the suspension's too (the first draft had 16). State pages are 1-15; 16-31 are reserved for every kind. No old ANT+ page number is kept | 13.2 |
 | 11 | Page 84 (ANT+ subfield data) is not used | 13.2 |
 | 12 | **Opcode ranges**: common `0x00`-`0x0F` and `0x20`-`0x2F`; **`0x10`-`0x1F` and `0x30`-`0x3F` are local to each kind**, so every kind numbers its own commands from `0x10` and the same number means different commands on different kinds (the kind byte of page 48 and Feature says which). `0x80` is the Control Point's response opcode and is never a command. No strength or gear changer opcode moved | 15.1 |
-| 13 | **Motion verbs shared by several kinds are common opcodes**: `MOVE_TO(%)`, `SET_POSITION(id)`, `STEP(n)`, `TOGGLE`, `HOLD`, `STOP`, `CANCEL`. The dropper's `EXTEND_FULL` and `RETRACT_FULL` are `SET_POSITION(extended)` and `SET_POSITION(lowered)`; `MOVE_BY` is `STEP`; the fan's `SET_SPEED` is `MOVE_TO`. The gear changer keeps its own `SHIFT` and `TOGGLE` (kind opcodes `0x10`, `0x12`), as Phase 1b froze them | 15.1 |
+| 13 | **Motion verbs shared by several kinds are common opcodes**: `MOVE_TO(%)`, `SET_POSITION(id)`, `STEP(n)`, `TOGGLE`, `HOLD`, `STOP`, `CANCEL`. The dropper's `EXTEND_FULL` and `RETRACT_FULL` are `SET_POSITION(extended)` and `SET_POSITION(lowered)`; `MOVE_BY` is `STEP`; the fan's `SET_SPEED` is `MOVE_TO`. The gear changer keeps its own `SHIFT` and `TOGGLE` (kind opcodes `0x10`, `0x12`), as Phase 1b froze them, and answers the common `0x28`-`0x2C` *Op Code Not Supported* | 15.1 |
 | 14 | **No profile result codes.** The Control Point indication is `0x80`, opcode, base result code, and on *Success* the command's response parameters only (no procedure id). The lifecycle state and the one reason byte go in the Status notification that follows every result | 15.3 |
 | 15 | **One reason table, one decision-reason table, one mode list** for every kind. Mode 5 is *setup* and 6 is *storage*, so the tire's *storage* moves from 5 to 6 and the gear changer keeps its 5. The decision-reason table starts with the gear changer's values as Phase 1b froze them (0 other, 1 sequential, 2 compensating, 3 cadence, 4 gradient, 5 speed, 6 protection) and continues from 7 | 12.7, 15.5, 15.6 |
 | 16 | *Completed* carries only its basis. The dropper's maximum release time ends a release *Completed*, and the dropper's release-ended event (16) names the cause | 15.5, 24.4 |
@@ -739,8 +750,8 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 43 | **Pages `0x20`-`0x23` are common component pages on every component type, and the security envelope keeps `0x24`-`0x2F`** there. A component does not run the telemetry envelope's descriptor: its commands are tagged by the keys of section 10, and its broadcast state takes `X_AUTH` in page 1 byte 7. The envelope's two named future uses (epoch announcement, TESLA key disclosure) fit in the 12 pages kept. The registry checker requires `0x24-0x2F` on a component type instead of `0x20-0x2F` | 13.2 |
 | 44 | Device types of the Equipment Component Service have the registry status **`provisional`** | [profile-registry.md](profile-registry.md) |
 | 45 | **Teach by buttons** has one grammar (section 16.6): open, choose, press, confirm, at most 30 s, no motion while it runs. Its result is an ordinary input map entry | 16.6 |
-| 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
 | 46 | Strength's *set in progress* is strength's kind reason 64, a refinement of *blocked: busy* | 15.5 |
+| 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
 
 ## 12. Common rules
 
@@ -840,8 +851,8 @@ the bottom three of a signed one), with five rules:
    counter restarts at 0 only when the session id changes. A device that
    does not keep a counter says so by its feature bit or flag.
 2. **Saturating fields stop below the sentinels**: a uint8 at `0xFC`, a
-   uint16 at `0xFFFC`, a sint16 at `0x8003` and `0x7FFF`, meaning "this
-   value or more".
+   uint16 at `0xFFFC`, meaning "this value or more"; a sint16 at `0x7FFF`
+   ("this value or more") and at `0x8003` ("this value or less").
 3. **Enumerations reserve `0xF0`-`0xFC` for manufacturers.** A 4-bit
    enumeration uses 15 as *unknown* and 14 as *manufacturer*. A 2- or 3-bit
    field defines its own top value.
@@ -958,14 +969,19 @@ gear changer's page 2) uses the flag instead of `0xFF`.
 0 manual (the default: changes only on a command or at the component's own
 controls), 1 automatic (the tire calls it *maintain*), 2 transport, 3
 service, 4 degraded, 5 setup, 6 storage, 7-13 reserved, 14 manufacturer, 15
-unknown (7 in a 3-bit field). A kind lists the modes it uses.
+unknown (7 in a 3-bit field). A kind lists the modes it uses. Strength's
+page 1 has no mode field: in v1 a strength device is always *manual* and
+takes no `SET_MODE` ([radiant-strength.md](radiant-strength.md) section
+4.2).
 `SET_MODE` takes the same values.
 
 ### 12.8 Last procedure, page 33 and the completion basis
 
 - **Last procedure**, one byte on a primary page: bits 0-3 the lifecycle
   state (15 = none since boot), bits 4-7 the controller slot (15 = none). A
-  page with no byte to spare carries the state alone in 4 bits.
+  page with no byte to spare carries the state alone in 4 bits. Strength's
+  page 1 has no room at all: its last procedure is on page 33 only
+  ([radiant-strength.md](radiant-strength.md) section 4.2).
 - **Page 33** carries the current SEQ, progress and time remaining
   (section 14.3).
 - **Completion basis**, in the reason byte of *Completed*: 0 measured, 1
@@ -1270,8 +1286,13 @@ are packet 0, 8-15 packet 1, 16-23 packet 2.
      result, tagged, and runs nothing. A counter at or below the last
      accepted, and not among those 4, is dropped silently as a replay. A
      higher one starts a new procedure.
-  7. The age. A command whose age so far already exceeds its maximum age
-     ends *expired*.
+  7. The age. A command's age is its age so far at arrival plus the time
+     it has since waited at the component. A command whose age exceeds its
+     maximum age at arrival, or at any moment before it starts (a
+     *pending* wait included, section 12.15), ends *expired*. An age so far
+     of `0xFC` counts as 2.52 s: a controller never retransmits past it,
+     so a maximum age above 2.52 s (codes 9-15) is spent only by that
+     wait.
 - Then the lifecycle of section 7 applies, and the opcode's own checks.
 
 ### 14.2 The tag
@@ -1282,8 +1303,8 @@ counter-mode KDF `radiant_sec_kdf()`):
 
 | Item | Value |
 |---|---|
-| `K_slot` | 16 bytes per slot, in NVM on both sides. From the pairing exchange: `CMAC_PRK("RADIANT-act-slot\0" \|\| PK_lo \|\| PK_hi)`, PRK = `CMAC(0^128, DH)` as `radiant_sec_pair` already does; or from the app route (section 15.1, *Add Controller*) |
-| `K_open` | `CMAC(0^128, "RADIANT-act-open")`, the 16 ASCII bytes, no terminator: `f1b78d9eb0ab46c26cfb62cf767c501f` (vector `kdf-open-key`) |
+| `K_slot` | 16 bytes per slot, in NVM on both sides. From the pairing exchange: `CMAC_PRK("RADIANT-act-slot\0" \|\| PK_lo \|\| PK_hi)`, PRK = `CMAC(0^128, DH)` as `radiant_sec_pair` already does, the public keys ordered as section 10.1 says; or from the app route (section 15.1, *Add Controller*) |
+| `K_open` | `CMAC(0^128, "RADIANT-act-open")`, the 16 ASCII bytes, no terminator: `f1b78d9eb0ab46c26cfb62cf767c501f` (vector *K_open, the open-pairing slot key* in `common.json`) |
 | Key id | Bytes 0-3 of `CMAC(K_slot, "id")`, the 2 ASCII bytes, as a uint32 LE (page 52) |
 | `K_sess` | `radiant_sec_kdf(K_slot, "act", session_id, devnum)`: the KDF block `0x01 \|\| "act" \|\| 0x00 \|\| session_id[4 LE] \|\| devnum[2 LE] \|\| 0x00 0x80` |
 | `B0` | 16 bytes, section 10.1. Byte 0 `0x08`, byte 1 the direction, byte 2 the device type, bytes 3-4 the device number, 5-8 the session id, 9 the slot, 10-13 the full counter, 14-15 the age field as sent |
@@ -1329,7 +1350,7 @@ is one 8-byte frame in a beacon's reply slot.
 | Byte | Field |
 |---|---|
 | 0 | 35 |
-| 1 | Bits 0-3 control id (0-15). Bits 4-5 action: 0 released, 1 pressed, 2 held, 3 reserved. Bits 6-7 bits 0-1 of the press id |
+| 1 | Bits 0-3 control id (0-15). Bits 4-5 action: 0 released, 1 pressed, 2 held, 3 reserved (a frame with 3 is answered *rejected: invalid parameter*, as `INPUT` is). Bits 6-7 bits 0-1 of the press id |
 | 2-3 | uint16. Bits 0-11: bits 0-11 of the procedure counter. Bits 12-15: age code, 100 ms steps rounded up, 15 = 1.5 s or more. For *pressed* and *held*, the age of this message; for *released*, the age of its press |
 | 4-7 | Tag: bytes 0-3 of `CMAC(K_sess, B0 \|\| bytes 0-3)` |
 
@@ -1347,6 +1368,10 @@ is one 8-byte frame in a beacon's reply slot.
   *released* whose press was lost) the first id 1-4 ahead of P. A remote
   using this form keeps at most 3 presses of one control unanswered; one
   that has more uses page 32.
+- **The age code stands for two burst fields.** On *pressed* and *held*
+  it is the message's age, the burst's age so far (byte 7 of page 32), and
+  the press age of `INPUT` parameter 5 is then 0, as on page 32. On
+  *released* it is the press age, and the message's own age counts as 0.
 - **The function** is the one the remote's control description gave for
   that control (section 16.4).
 - **The maximum age** is the component's own for an input: the larger of
@@ -1390,10 +1415,10 @@ Parameters are numbered from 0, the byte after the opcode.
 | `0x20` | Get Parameter Descriptor | Query | 0 parameter id. 1 subpage (absent or `0xFF`: all). 2 entry, for a name subpage (absent or `0xFF`: the parameter itself) |
 | `0x21` | Get Parameter | Query | 0 parameter id. 1 index, for a list parameter only |
 | `0x22` | Set Parameter | Configuration, or the class the descriptor names | 0 parameter id. Then, for a list parameter only, the index, uint8. Then the value, 1-5 bytes, little-endian, its length fixed by the parameter's type (section 19) |
-| `0x23` | Add Controller | Controllers. **BLE only** (it carries a key) | 0 role (section 15.6). 1 transport: 0 RadiANT, 1 BLE. RadiANT: 2-17 `K_slot`. BLE: 2 address type, 3-8 identity address, 9-24 LE Secure Connections OOB confirmation, 25-40 OOB random. Written with a GATT long write when longer than the ATT MTU allows. The response adds the slot, uint8 |
+| `0x23` | Add Controller | Controllers. **Written over BLE only** (it carries a key); it may create a slot for either radio | 0 role (section 15.6). 1 transport of the new slot: 0 RadiANT (the app hands the controller the same `K_slot` by its own means), 1 BLE. RadiANT: 2-17 `K_slot`. BLE: 2 address type, 3-8 identity address, 9-24 LE Secure Connections OOB confirmation, 25-40 OOB random. Written with a GATT long write when longer than the ATT MTU allows. The response adds the slot, uint8 |
 | `0x24` | Remove Controller | Controllers | 0 slot. A BLE slot's bond is deleted |
 | `0x25` | Set Controller Role | Controllers | 0 slot. 1 role |
-| `0x26` | Open Pairing Window | Controllers | 0 window: 0 remote, 1 app |
+| `0x26` | Open Pairing Window | Controllers | 0 window: 1 remote (grants *rider remote*), 2 app (the configuration window: grants *configuration app*), as page 52 byte 6 numbers them; others *Invalid Parameter* |
 | `0x27` | Teach | Configuration | 0 step: 0 open, 1 choose, 2 confirm, 3 abandon. 1 for *choose*, the entry's action byte (section 16.3, byte 3). 2 for *choose*, its value (section 16.6) |
 | `0x28` | Move To | Motion | 0 target, % (0-100), the kind's main percentage. 1 [reason] |
 | `0x29` | Set Position | Motion | 0 semantic id (the kind's table). 1 [reason] |
@@ -1447,7 +1472,7 @@ for `0x03` bytes 0-7 of each page answered, one indication per page; for
 | `0x01` Success | Accepted, or a state reached at once |
 | `0x02` Op Code Not Supported | Rejected, reason 11, for an opcode |
 | `0x03` Invalid Parameter | Rejected: 3 out of range, 11 not supported (a value), 12 direction not supported, 29 invalid parameter |
-| `0x04` Operation Failed | Expired; Blocked (any reason); Rejected: 1 stale session (a write before `Request Control` in this session), 28 controllers full |
+| `0x04` Operation Failed | Expired; Blocked (any reason); Rejected: 1 stale session (a write before `Request Control` in this session), 13 not configured (a control description the component does not hold, section 16.4), 28 controllers full |
 | `0x05` Control Not Permitted | Rejected: 2 not permitted (role), 30 configuration held by another controller |
 
 **The reason travels in Status.** Every result, refusals included, is
@@ -1569,7 +1594,7 @@ takes more than its default map).
 
 | Byte | Field |
 |---|---|
-| 0 | Bits 0-3 controller slot (15 = any controller). Bits 4-5 selector: 0 byte 1 is a control id, 1 byte 1 is a function id. Bits 6-7 pattern: 0 press, 1 long press, 2 double press, 3 chord |
+| 0 | Bits 0-3 controller slot (15 = any controller). Bits 4-5 selector: 0 byte 1 is a control id, 1 byte 1 is a function id, 2 reserved, 3 only in an empty entry (byte 0 `0xFF`). Bits 6-7 pattern: 0 press, 1 long press, 2 double press, 3 chord |
 | 1 | The control id (0-15) or the function id (section 16.1) |
 | 2 | For a chord: bits 0-3 the second control id, bits 4-7 its slot (15 = the same slot). `0xFF` for any other pattern |
 | 3 | Bits 0-3 action: 0 nothing (an event only), 1 step by *n*, 2 go to *g* (`SET_POSITION` or the kind's absolute command), 3 toggle, 4 trim by *n*, 5 set mode *m*, 6 apply preset *p*, 7 stop, 8 the kind's momentary action (dropper: release while held), 9 front toggle (gear changer), 10-13 reserved, 14 manufacturer, 15 reserved. Bits 4-7 target: 0 this component, 1-14 the member with that index in its group (page 55), 15 reserved |
@@ -1800,7 +1825,7 @@ of section 14.1 (no such slot) counts in the total only.
 
 ### 20.3 Page 54, usage and service (O)
 
-| Byte 2 record | Bytes 3-7 |
+| Byte 1, record | Bytes 2-7 |
 |---|---|
 | Byte 1 = 0, usage | 2-3 operating time, uint16, 1 h, saturating. 4-6 motions completed, uint24, wrapping. 7 reserved |
 | Byte 1 = 1, service | 2-3 days since the last service, uint16. 4-5 service interval, days (`0xFFFF` none). 6-7 days since the last calibration (`0xFFFF` never) |
@@ -1876,14 +1901,18 @@ entry selector in its descriptor bytes:
 | 3 | RACP opcode (SIG): 1 report stored records, 3 abort, 4 report number of stored records |
 | 4 | Operator (SIG): 1 all, 3 greater than or equal to the operand, 5 first, 6 last. *Less than or equal* and *within range* are BLE only |
 | 5 | Requested transmission response, as above |
-| 6 | Filter type: `0x01` event number; the kind's streams from `0x10` |
+| 6 | Filter type: `0x01` event number; the kind's streams from `0x10`. Always present on page 70; a BLE request without the byte means `0x01` (section 23.6) |
 | 7 | `0x40` |
 
 The answer is the records (page 34 for events, the kind's pages for its
 streams), then event 0 *end of a record transfer*. A record request needs a
-slot. A controller sends page 70 by itself only for public pages; through
-the `Query` command (`0x03`, parameters = bytes 1-7) the answer is tagged and
-private pages are allowed.
+slot, so it is sent only inside the `Query` command (`0x03`, parameters =
+bytes 1-7), and every page of its answer is in the tagged form of section
+14.3; a bare page 70 with command type `0x40` is ignored. A controller
+sends page 70 by itself only for public pages; through `Query` the answer
+is tagged and private pages are allowed. A tag authenticates the answer to
+the controller; it does not hide it, and RadiANT pages are readable on the
+air.
 
 ## 23. The GATT service
 
@@ -1959,7 +1988,10 @@ the filter types `0x01` event number and `0x10` onwards the kind's streams.
 An operator without an operand may carry one filter-type byte to name the
 stream; with none it means events. The records go out as Event
 notifications (events) or the kind's Data with its *stored* flag (streams).
-A write needs a slot.
+A write needs a slot. **Stored records go to the requester only**: they are
+notified only on the connection whose RACP write asked for them, and only
+while that link is bonded and encrypted; no other subscriber receives
+them.
 
 ### 23.7 Feature
 
