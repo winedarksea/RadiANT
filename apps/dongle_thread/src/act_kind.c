@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * act_kind.c - the kind table, the common command words, the names of
+ * act_kind.c - the kind table, the common commands, the names of
  * states and reasons, and the JSON and record helpers (act_kind.h).
  *
  * Provenance: this project's own specification (docs/radiant-actuator.md
@@ -116,155 +116,253 @@ bool act_token(const char **p, size_t *len, const char **tok, size_t *tlen)
 	return true;
 }
 
-static int hex_nibble(char c)
+/* A decimal as Python's int() takes it: an optional sign, digits. */
+static int parse_i64(const char *p, size_t len, int64_t *out)
 {
-	if (c >= '0' && c <= '9') {
-		return c - '0';
-	}
-	if (c >= 'a' && c <= 'f') {
-		return c - 'a' + 10;
-	}
-	if (c >= 'A' && c <= 'F') {
-		return c - 'A' + 10;
-	}
-	return -1;
-}
+	bool neg = false;
+	uint64_t v = 0u;
+	size_t i = 0u;
 
-/* The word's single argument as an integer in [lo, hi]. */
-static int one_arg(const char *args, size_t alen, int32_t lo, int32_t hi, int32_t *v)
-{
-	const char *tok;
-	size_t tlen;
-
-	if (!act_token(&args, &alen, &tok, &tlen) || act_token(&args, &alen, &tok, &tlen)) {
-		/* none, or more than one */
+	if (len > 0u && (p[0] == '-' || p[0] == '+')) {
+		neg = p[0] == '-';
+		i = 1u;
+	}
+	if (i == len || len - i > 15u) {
 		return -EINVAL;
 	}
-	return act_parse_int(tok, tlen, lo, hi, v);
-}
-
-static bool no_args(const char *args, size_t alen)
-{
-	const char *tok;
-	size_t tlen;
-
-	return !act_token(&args, &alen, &tok, &tlen);
-}
-
-static int common(const char *w, size_t wl, const char *a, size_t al, uint8_t reason,
-		  uint8_t seq, uint8_t *b)
-{
-	static const struct {
-		const char *word;
-		uint8_t op;
-		bool reason;
-	} plain[] = {
-		{ "stop", RADIANT_ACT_OP_STOP, true },
-		{ "cancel", RADIANT_ACT_OP_CANCEL, true },
-		{ "hold", RADIANT_ACT_OP_HOLD, true },
-		{ "lock", RADIANT_ACT_OP_LOCK, true },
-		{ "restore", RADIANT_ACT_OP_RESTORE_PREVIOUS, true },
-		{ "unlock", RADIANT_ACT_OP_UNLOCK, false },
-		{ "clear_fault", RADIANT_ACT_OP_CLEAR_FAULT, false },
-		{ "release_control", RADIANT_ACT_OP_RELEASE_CONTROL, false },
-	};
-	int32_t v;
-
-	for (size_t i = 0u; i < sizeof(plain) / sizeof(plain[0]); i++) {
-		if (act_word_is(w, wl, plain[i].word)) {
-			if (!no_args(a, al)) {
-				return -EINVAL;
-			}
-			b[0] = plain[i].op;
-			if (plain[i].reason) {
-				b[1] = reason;
-				return 2;
-			}
-			return 1;
-		}
-	}
-	if (act_word_is(w, wl, "toggle")) {
-		if (!no_args(a, al)) {
+	for (; i < len; i++) {
+		if (p[i] < '0' || p[i] > '9') {
 			return -EINVAL;
 		}
-		b[0] = RADIANT_ACT_OP_TOGGLE;
-		b[1] = seq;
-		b[2] = reason;
+		v = v * 10u + (uint64_t)(p[i] - '0');
+	}
+	*out = neg ? -(int64_t)v : (int64_t)v;
+	return 0;
+}
+
+/* "<key><decimal>" in [0, hi]: 1 it is one, 0 not this key, -EINVAL bad. */
+static int keyed(const char *tok, size_t tl, const char *key, int64_t hi, int64_t *v)
+{
+	size_t kl = strlen(key);
+
+	if (tl < kl || memcmp(tok, key, kl) != 0) {
+		return 0;
+	}
+	if (parse_i64(tok + kl, tl - kl, v) != 0 || *v < 0 || *v > hi) {
+		return -EINVAL;
+	}
+	return 1;
+}
+
+/* `v` little-endian in `w` bytes, if it fits. A negative value is two's
+ * complement, as Python's le() writes it, signed parameter or not. */
+static bool put_le(uint8_t *b, uint8_t w, bool sgn, int64_t v)
+{
+	int64_t lo = -((int64_t)1 << (8u * w - 1u));
+	int64_t hi = sgn ? ((int64_t)1 << (8u * w - 1u)) - 1 : ((int64_t)1 << (8u * w)) - 1;
+
+	if (v < lo || v > hi) {
+		return false;
+	}
+	for (uint8_t i = 0u; i < w; i++) {
+		b[i] = (uint8_t)((uint64_t)v >> (8u * i));
+	}
+	return true;
+}
+
+/* The common commands (actuator 15.1). request_control and add_controller
+ * are the link's; query, get_parameter and set_parameter are special. */
+#define R  (ACT_P_REASON | ACT_P_OPTIONAL | 1u)
+#define Q  (ACT_P_SEQ | 1u)
+#define O1 (ACT_P_OPTIONAL | 1u)
+static const struct act_op common_ops[] = {
+	{ "release_control", 0x01u, 0u, 0, { 0 } },
+	{ "describe", 0x02u, 0u, 7, { 1u, 1u, 1u, 1u, 1u, 1u, 1u } },
+	{ "keep_alive", 0x04u, 0u, 1, { 2u } },
+	{ "stop", 0x05u, 0u, 1, { R } },
+	{ "cancel", 0x06u, 0u, 1, { R } },
+	{ "set_mode", 0x07u, 0u, 2, { 1u, R } },
+	{ "input", 0x08u, 0u, 6, { Q, 1u, 1u, 1u, 1u, 1u } },
+	{ "apply_preset", 0x09u, 0u, 2, { 1u, R } },
+	{ "restore_previous", 0x0Au, 0u, 1, { R } },
+	{ "lock", 0x0Bu, 0u, 1, { R } },
+	{ "unlock", 0x0Cu, 0u, 0, { 0 } },
+	{ "clear_fault", 0x0Du, 0u, 0, { 0 } },
+	{ "calibrate", 0x0Eu, 0u, 1, { 1u } },
+	{ "reset_counters", 0x0Fu, 0u, 1, { 1u } },
+	{ "get_descriptor", 0x20u, 0u, 3, { 1u, O1, O1 } },
+	{ "remove_controller", 0x24u, 0u, 1, { 1u } },
+	{ "set_role", 0x25u, 0u, 2, { 1u, 1u } },
+	{ "open_window", 0x26u, 0u, 1, { 1u } },
+	{ "teach", 0x27u, 0u, 3, { 1u, O1, O1 } },
+	{ "move_to", 0x28u, 0u, 2, { 1u, R } },
+	{ "set_position", 0x29u, 0u, 2, { 1u, R } },
+	{ "step", 0x2Au, 0u, 3, { Q, ACT_P_SIGNED | 1u, R } },
+	{ "toggle", 0x2Bu, 0u, 2, { Q, R } },
+	{ "hold", 0x2Cu, 0u, 1, { R } },
+};
+#undef R
+#undef Q
+#undef O1
+
+/* The common parameters' value lengths, ids 1-10 (actuator 19.3). */
+static const uint8_t common_param_w[] = { 2u, 2u, 1u, 1u, 2u, 2u, 2u, 1u, 5u, 4u };
+
+static const struct act_op *find_op(const struct act_kind *k, const char *w, size_t wl)
+{
+	if (k != NULL && k->ops != NULL) {
+		size_t pl = k->prefix != NULL ? strlen(k->prefix) : 0u;
+		bool prefixed = pl != 0u && wl > pl + 1u && memcmp(w, k->prefix, pl) == 0 &&
+				w[pl] == '_';
+
+		for (uint8_t i = 0u; i < k->nops; i++) {
+			const struct act_op *o = &k->ops[i];
+
+			if ((prefixed && act_word_is(w + pl + 1u, wl - pl - 1u, o->name)) ||
+			    ((o->flags & ACT_OP_PREFIXED) == 0u && act_word_is(w, wl, o->name))) {
+				return o;
+			}
+		}
+	}
+	for (size_t i = 0u; i < sizeof(common_ops) / sizeof(common_ops[0]); i++) {
+		if (act_word_is(w, wl, common_ops[i].name)) {
+			return &common_ops[i];
+		}
+	}
+	return NULL;
+}
+
+static uint8_t param_width(const struct act_kind *k, int64_t pid)
+{
+	if (pid >= 1 && pid <= 10) {
+		return common_param_w[pid - 1];
+	}
+	if (k != NULL && k->param_w != NULL && pid >= 16 && pid - 16 < k->nparam_w) {
+		return k->param_w[pid - 16];
+	}
+	return 0u;
+}
+
+static bool byte_ok(int64_t v)
+{
+	return v >= 0 && v <= 0xFF;
+}
+
+/* query <page> [<d1> [<d2>]]: page 70 bytes 1-7, a data page request with
+ * serial 0xFFFF, sent once, unacknowledged
+ * (tools/ant_component_control.py query_hex()). */
+static int query_body(const int64_t *a, uint8_t na, uint8_t *body)
+{
+	if (na < 1u || na > 3u || !byte_ok(a[0]) || (na >= 2u && !byte_ok(a[1])) ||
+	    (na == 3u && !byte_ok(a[2]))) {
+		return -EINVAL;
+	}
+	body[0] = RADIANT_ACT_OP_QUERY;
+	body[1] = 0xFFu;
+	body[2] = 0xFFu;
+	body[3] = na >= 2u ? (uint8_t)a[1] : 0xFFu;
+	body[4] = na == 3u ? (uint8_t)a[2] : 0xFFu;
+	body[5] = 1u;
+	body[6] = (uint8_t)a[0];
+	body[7] = 1u;
+	return 8;
+}
+
+/* get_parameter <id> [<index>]; set_parameter <id> <value>. */
+static int parameter_body(const struct act_kind *k, bool set, const int64_t *a, uint8_t na,
+			  uint8_t *body)
+{
+	uint8_t pw;
+
+	if (na < 1u || a[0] < 1 || !byte_ok(a[0])) {
+		return -EINVAL;
+	}
+	body[1] = (uint8_t)a[0];
+	if (!set) {
+		body[0] = RADIANT_ACT_OP_GET_PARAMETER;
+		if (na == 1u) {
+			return 2;
+		}
+		if (na != 2u || !byte_ok(a[1])) {
+			return -EINVAL;
+		}
+		body[2] = (uint8_t)a[1];
 		return 3;
 	}
-	if (act_word_is(w, wl, "mode") || act_word_is(w, wl, "preset") ||
-	    act_word_is(w, wl, "move") || act_word_is(w, wl, "position")) {
-		static const struct {
-			const char *word;
-			uint8_t op;
-			int32_t hi;
-		} one[] = {
-			{ "mode", RADIANT_ACT_OP_SET_MODE, 15 },
-			{ "preset", RADIANT_ACT_OP_APPLY_PRESET, 14 },
-			{ "move", RADIANT_ACT_OP_MOVE_TO, 100 },
-			{ "position", RADIANT_ACT_OP_SET_POSITION, 255 },
-		};
-
-		for (size_t i = 0u; i < sizeof(one) / sizeof(one[0]); i++) {
-			if (act_word_is(w, wl, one[i].word)) {
-				if (one_arg(a, al, 0, one[i].hi, &v) != 0) {
-					return -EINVAL;
-				}
-				b[0] = one[i].op;
-				b[1] = (uint8_t)v;
-				b[2] = reason;
-				return 3;
-			}
-		}
+	body[0] = RADIANT_ACT_OP_SET_PARAMETER;
+	pw = param_width(k, a[0]);
+	if (na != 2u || pw == 0u || 2u + pw > RADIANT_ACT_BODY_MAX ||
+	    !put_le(&body[2], pw, false, a[1])) {
+		return -EINVAL;
 	}
-	if (act_word_is(w, wl, "step")) {
-		if (one_arg(a, al, -128, 127, &v) != 0 || v == 0) {
-			return -EINVAL;
-		}
-		b[0] = RADIANT_ACT_OP_STEP;
-		b[1] = seq;
-		b[2] = (uint8_t)(int8_t)v;
-		b[3] = reason;
-		return 4;
-	}
-	if (act_word_is(w, wl, "calibrate")) {
-		v = 0;
-		if (!no_args(a, al) && one_arg(a, al, 0, 255, &v) != 0) {
-			return -EINVAL;
-		}
-		b[0] = RADIANT_ACT_OP_CALIBRATE;
-		b[1] = (uint8_t)v;
-		return 2;
-	}
-	if (act_word_is(w, wl, "raw")) {
-		const char *tok;
-		size_t tlen;
-
-		if (!act_token(&a, &al, &tok, &tlen) || !no_args(a, al) || tlen < 2u ||
-		    tlen > 2u * RADIANT_ACT_BODY_MAX || (tlen % 2u) != 0u) {
-			return -EINVAL;
-		}
-		for (size_t i = 0u; i < tlen / 2u; i++) {
-			int hi = hex_nibble(tok[2u * i]);
-			int lo = hex_nibble(tok[2u * i + 1u]);
-
-			if (hi < 0 || lo < 0) {
-				return -EINVAL;
-			}
-			b[i] = (uint8_t)((hi << 4) | lo);
-		}
-		return (int)(tlen / 2u);
-	}
-	return -EINVAL;
+	return 2 + pw;
 }
 
+/* An ordinary command: its parameters in order. */
+static int op_body(const struct act_op *o, const int64_t *a, uint8_t na, bool have_reason,
+		   int64_t given_reason, uint8_t dflt_reason, uint8_t seq, uint8_t *body)
+{
+	uint8_t n = 1u;
+	uint8_t ai = 0u;
+	uint8_t nargs = 0u;
+
+	for (uint8_t i = 0u; i < o->np; i++) {
+		nargs += (o->p[i] & ACT_P_SEQ) == 0u ? 1u : 0u;
+	}
+	if (na > nargs) {
+		return -EINVAL;
+	}
+	body[0] = o->op;
+	for (uint8_t i = 0u; i < o->np; i++) {
+		uint8_t f = o->p[i];
+		uint8_t pw = f & ACT_P_WIDTH;
+		int64_t v;
+
+		if ((f & ACT_P_SEQ) != 0u) {
+			v = seq;
+		} else if ((f & ACT_P_REASON) != 0u && have_reason) {
+			v = given_reason;
+		} else if (ai < na) {
+			v = a[ai++];
+		} else if ((f & ACT_P_REASON) != 0u && dflt_reason != 0xFFu) {
+			v = dflt_reason;
+		} else if ((f & ACT_P_OPTIONAL) != 0u) {
+			break; /* left out, and everything after it */
+		} else {
+			return -EINVAL; /* a parameter missing */
+		}
+		if (n + pw > RADIANT_ACT_BODY_MAX ||
+		    !put_le(&body[n], pw, (f & ACT_P_SIGNED) != 0u, v)) {
+			return -EINVAL;
+		}
+		n += pw;
+	}
+	return ai == na ? (int)n : -EINVAL;
+}
+
+#define ARGS_MAX 8u
+
 int act_kind_command(const struct act_kind *k, const char *p, size_t len, uint8_t reason,
-		     uint8_t seq, uint8_t body[RADIANT_ACT_BODY_MAX])
+		     uint8_t seq, uint8_t body[RADIANT_ACT_BODY_MAX], char name[ACT_NAME_MAX],
+		     int32_t *id)
 {
 	const char *w;
 	size_t wl;
-	int rc;
+	const char *tok;
+	size_t tl;
+	int64_t args[ARGS_MAX];
+	uint8_t na = 0u;
+	int64_t v;
+	bool have_reason = false;
+	int64_t given_reason = 0;
+	const struct act_op *o;
 
+	if (id != NULL) {
+		*id = -1;
+	}
+	if (name != NULL) {
+		name[0] = '\0';
+	}
 	if (p == NULL || body == NULL) {
 		return -EINVAL;
 	}
@@ -274,41 +372,78 @@ int act_kind_command(const struct act_kind *k, const char *p, size_t len, uint8_
 	if (!act_token(&p, &len, &w, &wl)) {
 		return -EINVAL;
 	}
-	memset(body, 0xFF, RADIANT_ACT_BODY_MAX);
-	if (k != NULL && k->command != NULL) {
-		rc = k->command(w, wl, p, len, reason, seq, body);
-		if (rc != -ENOENT) {
-			return rc;
-		}
-		memset(body, 0xFF, RADIANT_ACT_BODY_MAX);
+	if (name != NULL) {
+		size_t c = wl < ACT_NAME_MAX - 1u ? wl : ACT_NAME_MAX - 1u;
+
+		memcpy(name, w, c);
+		name[c] = '\0';
 	}
-	return common(w, wl, p, len, reason, seq, body);
+	/* id= first: a refusal still carries it */
+	{
+		const char *q = p;
+		size_t ql = len;
+
+		while (act_token(&q, &ql, &tok, &tl)) {
+			if (keyed(tok, tl, "id=", 0xFFFF, &v) > 0 && id != NULL) {
+				*id = (int32_t)v;
+			}
+		}
+	}
+	while (act_token(&p, &len, &tok, &tl)) {
+		int r = keyed(tok, tl, "reason=", 0xFF, &v);
+
+		if (r > 0) {
+			have_reason = true;
+			given_reason = v;
+			continue;
+		}
+		if (r == 0) {
+			r = keyed(tok, tl, "id=", 0xFFFF, &v);
+			if (r > 0) {
+				continue;
+			}
+		}
+		if (r < 0 || na == ARGS_MAX || parse_i64(tok, tl, &args[na]) != 0) {
+			return -EINVAL;
+		}
+		na++;
+	}
+	memset(body, 0xFF, RADIANT_ACT_BODY_MAX);
+	if (act_word_is(w, wl, "query")) {
+		return query_body(args, na, body);
+	}
+	if (act_word_is(w, wl, "get_parameter") || act_word_is(w, wl, "set_parameter")) {
+		return parameter_body(k, w[0] == 's', args, na, body);
+	}
+	o = find_op(k, w, wl);
+	if (o == NULL) {
+		return -EINVAL;
+	}
+	return op_body(o, args, na, have_reason, given_reason, reason, seq, body);
 }
 
-const char *act_kind_op_name(uint8_t opcode, char buf[8])
+int act_kind_page1_json(const struct act_kind *k, const uint8_t page[8], char *out, size_t cap)
 {
-	switch (opcode) {
-	case RADIANT_ACT_OP_REQUEST_CONTROL: return "request_control";
-	case RADIANT_ACT_OP_RELEASE_CONTROL: return "release_control";
-	case RADIANT_ACT_OP_STOP:            return "stop";
-	case RADIANT_ACT_OP_CANCEL:          return "cancel";
-	case RADIANT_ACT_OP_SET_MODE:        return "mode";
-	case RADIANT_ACT_OP_APPLY_PRESET:    return "preset";
-	case RADIANT_ACT_OP_RESTORE_PREVIOUS: return "restore";
-	case RADIANT_ACT_OP_LOCK:            return "lock";
-	case RADIANT_ACT_OP_UNLOCK:          return "unlock";
-	case RADIANT_ACT_OP_CLEAR_FAULT:     return "clear_fault";
-	case RADIANT_ACT_OP_CALIBRATE:       return "calibrate";
-	case RADIANT_ACT_OP_MOVE_TO:         return "move";
-	case RADIANT_ACT_OP_SET_POSITION:    return "position";
-	case RADIANT_ACT_OP_STEP:            return "step";
-	case RADIANT_ACT_OP_TOGGLE:          return "toggle";
-	case RADIANT_ACT_OP_HOLD:            return "hold";
-	case RADIANT_ACT_OP_SET_ROLE:        return "set_role";
-	default:
-		(void)snprintf(buf, 8, "op_%02x", opcode);
-		return buf;
+	struct act_json j;
+
+	act_json_init(&j, out, cap);
+	for (uint8_t i = 0u; k != NULL && i < k->npage1; i++) {
+		const struct act_field *f = &k->page1[i];
+		uint8_t nb = (uint8_t)((f->bit + f->width + 7u) / 8u);
+		uint64_t word = 0u;
+		int64_t val;
+
+		for (uint8_t b = 0u; b < nb && f->byte + b < 8u; b++) {
+			word |= (uint64_t)page[f->byte + b] << (8u * b);
+		}
+		word = (word >> f->bit) & ((1ull << f->width) - 1u);
+		val = (int64_t)word;
+		if (f->sgn && (word >> (f->width - 1u)) != 0u) {
+			val -= (int64_t)1 << f->width;
+		}
+		act_json_int(&j, f->name, val);
 	}
+	return act_json_end(&j);
 }
 
 /* ── Names ──────────────────────────────────────────────────────────────── */
@@ -318,7 +453,7 @@ const char *act_state_name(uint8_t state)
 	static const char *const names[] = {
 		"accepted", "pending", "executing", "completed", "cancelled",
 		"superseded", "expired", "blocked", "rejected", "failed",
-		"partially_completed",
+		"partial",
 	};
 
 	if (state < sizeof(names) / sizeof(names[0])) {

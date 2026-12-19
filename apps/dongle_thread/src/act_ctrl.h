@@ -11,8 +11,9 @@
  *     configuration window, then Request Control and Set Controller Role
  *     (head unit by default, or bike coordinator); the pairing is kept in
  *     settings under "ecomp/<uuid>";
- *   - MQTT, on the topics act_text.h lists: commands and their results,
- *     the component's state document (measurement records with age and
+ *   - MQTT, on the topics act_text.h lists (tools/example_aero_automation.py's
+ *     CONTRACT): commands and their results, the component's retained
+ *     state document (page 1, and the measurement records with age and
  *     validity), groups and presets across kinds (act_coord.h);
  *   - the brake-light relay of future-components 3.8 (act_relay.h) onto the
  *     main lights src/light_ctrl.c connected, when that is on too;
@@ -29,8 +30,8 @@
  *
  * A RESTART result (a component that power-cycled answers with a new
  * page 48 session id while a command was outstanding): the command is
- * reported once as {"state":"failed","reason":"restart"} and is NOT sent
- * again, since a relative command must not run twice; the link asks for
+ * reported once on act/result as "<command> failed 10" (10: restart) and
+ * is NOT sent again, since a relative command must not run twice; the link asks for
  * control again before the next one. The session id itself is taken as
  * radiant_act_controller takes it (owner question C2/C3 is open there).
  */

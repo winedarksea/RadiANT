@@ -50,7 +50,8 @@ ZTEST(act_kind, test_table_by_device_type)
 
 		zassert_not_null(k, "0x%02x", types[i]);
 		zassert_equal(radiant_act_device_type(k->kind), types[i], "%s", k->name);
-		zassert_not_null(k->state_json);
+		zassert_not_null(k->page1);
+		zassert_true(k->npage1 >= 8u, "%s", k->name);
 		zassert_not_null(k->values);
 		zassert_true(k->period == 4096u || k->period == 8192u ||
 			     k->period == RADIANT_ACT_PERIOD_STANDBY);
@@ -86,18 +87,18 @@ ZTEST(act_kind, test_fan_page1)
 	zassert_equal(find_value(v, n, ACT_FIELD_REQUESTED)->raw, 60);
 	zassert_equal(find_value(v, n, ACT_FIELD_MOVING)->raw, 1);
 	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0)->raw, 1, "oscillating");
-	len = act_kind_fan.state_json(page, json, sizeof(json));
+	len = act_kind_page1_json(&act_kind_fan, page, json, sizeof(json));
 	zassert_true(len > 0);
 	zassert_not_null(strstr(json, "\"speed\":42"), "%s", json);
-	zassert_not_null(strstr(json, "\"basis\":\"estimated\""), "%s", json);
+	zassert_not_null(strstr(json, "\"basis\":1"), "%s", json);
+	zassert_is_null(strstr(json, "\"seq\""), "the sequence nibble left out: %s", json);
 	zassert_not_equal(json[len - 1], ',', "no trailing comma: %s", json);
-	/* another page shows nothing */
+	/* another page shows no values */
 	page[0] = 48;
 	zassert_equal(act_kind_fan.values(page, v, ACT_VALUES_MAX), 0);
-	zassert_equal(act_kind_fan.state_json(page, json, sizeof(json)), 0);
 	/* a short buffer */
 	page[0] = 1;
-	zassert_equal(act_kind_fan.state_json(page, json, 10), -1);
+	zassert_equal(act_kind_page1_json(&act_kind_fan, page, json, 10), -1);
 }
 
 ZTEST(act_kind, test_brake_applied_and_values)
@@ -178,38 +179,33 @@ ZTEST(act_kind, test_other_page1s)
 	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0)->raw, 3);
 	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0 + 1u)->raw, 1);
 	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0 + 2u)->raw, 12);
-	zassert_true(act_kind_strength.state_json(strength, json, sizeof(json)) > 0);
-	zassert_not_null(strstr(json, "\"phase\":\"concentric\""), "%s", json);
-	zassert_not_null(strstr(json, "\"set_id_lo\":2"), "%s", json);
+	zassert_true(act_kind_page1_json(&act_kind_strength, strength, json, sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "\"phase\":3"), "%s", json);
+	zassert_not_null(strstr(json, "\"set_lo\":2"), "%s", json);
 }
 
 static void cmd_ok(const struct act_kind *k, const char *text, const uint8_t *want, size_t n)
 {
 	uint8_t body[RADIANT_ACT_BODY_MAX];
-	int len = act_kind_command(k, text, strlen(text), 0x00, 7, body);
+	int len = act_kind_command(k, text, strlen(text), ACT_REASON_NONE, 7, body, NULL, NULL);
 
 	zassert_equal(len, (int)n, "\"%s\": %d", text, len);
 	zassert_mem_equal(body, want, n, "\"%s\"", text);
+	for (size_t i = n; i < RADIANT_ACT_BODY_MAX; i++) {
+		zassert_equal(body[i], 0xFF, "\"%s\": padding", text);
+	}
 }
 
-static void cmd_bad(const struct act_kind *k, const char *text)
-{
-	uint8_t body[RADIANT_ACT_BODY_MAX];
-
-	zassert_true(act_kind_command(k, text, strlen(text), 0x00, 7, body) < 0, "\"%s\"", text);
-}
-
-/* The gear changer: page 1 and 2 values, its words. */
+/* The gear changer: page 1 values. */
 ZTEST(act_kind, test_gear_changer)
 {
 	struct radiant_act_shifting_p1 p = {
 		.gear = 7, .requested_gear = 9, .request_present = true, .gear_count = 12,
 		.moving = true, .basis = 1, .last_procedure = RADIANT_ACT_EXECUTING,
 	};
-	struct radiant_act_shifting_p2 p2 = { .trim = -2, .refused_harder = 3 };
 	uint8_t page[8];
 	struct act_value v[ACT_VALUES_MAX];
-	char json[256];
+	char json[320];
 	uint8_t n;
 
 	radiant_act_shifting_p1_encode(&p, page);
@@ -218,86 +214,226 @@ ZTEST(act_kind, test_gear_changer)
 	zassert_equal(find_value(v, n, ACT_FIELD_REQUESTED)->raw, 9);
 	zassert_equal(find_value(v, n, ACT_FIELD_MOVING)->raw, 1);
 	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0)->raw, 12, "gear count");
-	zassert_true(act_kind_shifting.state_json(page, json, sizeof(json)) > 0);
-	zassert_not_null(strstr(json, "\"gear\":7,\"requested\":9,\"gear_count\":12"), "%s",
-			 json);
+	zassert_true(act_kind_page1_json(&act_kind_shifting, page, json, sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "\"gear\":7,\"requested_gear\":9,\"gear_count\":12"),
+			 "%s", json);
 	/* a lost position (0xFE) is no gear */
 	p.gear = 0xFE;
 	radiant_act_shifting_p1_encode(&p, page);
 	n = act_kind_shifting.values(page, v, ACT_VALUES_MAX);
 	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
-	radiant_act_shifting_p2_encode(&p2, page);
-	zassert_true(act_kind_shifting.state_json(page, json, sizeof(json)) > 0);
-	zassert_not_null(strstr(json, "\"trim\":-2"), "%s", json);
-	zassert_not_null(strstr(json, "\"refused_harder\":3"), "%s", json);
-
-	cmd_ok(&act_kind_shifting, "shift 2", (const uint8_t[]){ 0x10, 7, 2, 0x00 }, 4);
-	cmd_ok(&act_kind_shifting, "shift -1", (const uint8_t[]){ 0x10, 7, 0xFF, 0x00 }, 4);
-	cmd_ok(&act_kind_shifting, "gear 5", (const uint8_t[]){ 0x11, 5, 0x00 }, 3);
-	cmd_ok(&act_kind_shifting, "front_toggle", (const uint8_t[]){ 0x12, 7, 0x00 }, 3);
-	cmd_ok(&act_kind_shifting, "recover", (const uint8_t[]){ 0x13, 0x00 }, 2);
-	cmd_ok(&act_kind_shifting, "trim -3", (const uint8_t[]){ 0x14, 7, 0xFD, 0x00 }, 4);
-	cmd_bad(&act_kind_shifting, "shift 0");
-	cmd_bad(&act_kind_shifting, "gear 0");
-	cmd_bad(&act_kind_shifting, "shift 200");
-	cmd_bad(&act_kind_shifting, "recover now");
 }
 
-ZTEST(act_kind, test_common_words)
-{
-	cmd_ok(NULL, "stop", (const uint8_t[]){ 0x05, 0x00 }, 2);
-	cmd_ok(NULL, "mode 1\r\n", (const uint8_t[]){ 0x07, 1, 0x00 }, 3);
-	cmd_ok(NULL, "preset 2", (const uint8_t[]){ 0x09, 2, 0x00 }, 3);
-	cmd_ok(NULL, "move 100", (const uint8_t[]){ 0x28, 100, 0x00 }, 3);
-	cmd_ok(NULL, "position 17", (const uint8_t[]){ 0x29, 17, 0x00 }, 3);
-	cmd_ok(NULL, "step -2", (const uint8_t[]){ 0x2A, 7, 0xFE, 0x00 }, 4);
-	cmd_ok(NULL, "toggle", (const uint8_t[]){ 0x2B, 7, 0x00 }, 3);
-	cmd_ok(NULL, "unlock", (const uint8_t[]){ 0x0C }, 1);
-	cmd_ok(NULL, "raw 2201ff", (const uint8_t[]){ 0x22, 0x01, 0xFF }, 3);
-	cmd_bad(NULL, "");
-	cmd_bad(NULL, "move 101");
-	cmd_bad(NULL, "move");
-	cmd_bad(NULL, "move 5 6");
-	cmd_bad(NULL, "step 0");
-	cmd_bad(NULL, "raw 2");
-	cmd_bad(NULL, "raw 00112233445566778");
-	cmd_bad(NULL, "stop now");
-	cmd_bad(NULL, "speed 40");   /* the fan's word, no kind given */
-}
+/* The commands against tools/ant_component_control.py: each text through
+ * example_aero_automation.parse_command, parse_step and
+ * encode_control_point, request sequence 7 (generated; see the commit). */
+struct cmd_vector {
+	const struct act_kind *k;
+	const char *text;
+	uint8_t n;
+	uint8_t body[RADIANT_ACT_BODY_MAX];
+};
 
-ZTEST(act_kind, test_kind_words)
-{
-	cmd_ok(&act_kind_fan, "speed 40", (const uint8_t[]){ 0x28, 40, 0x00 }, 3);
-	cmd_ok(&act_kind_fan, "oscillation on", (const uint8_t[]){ 0x10, 1, 0x00 }, 3);
-	cmd_ok(&act_kind_fan, "stop", (const uint8_t[]){ 0x05, 0x00 }, 2);
-	cmd_bad(&act_kind_fan, "oscillation maybe");
-	cmd_ok(&act_kind_brake, "abs 2", (const uint8_t[]){ 0x10, 2, 0x00 }, 3);
-	cmd_ok(&act_kind_tire, "pressure 2200", (const uint8_t[]){ 0x10, 0x98, 0x08, 0x00 }, 4);
-	cmd_bad(&act_kind_tire, "pressure 70000");
-	cmd_ok(&act_kind_strength, "start_set 10", (const uint8_t[]){ 0x10, 10 }, 2);
-	cmd_ok(&act_kind_strength, "start_set", (const uint8_t[]){ 0x10, 0 }, 2);
-	cmd_ok(&act_kind_strength, "end_set", (const uint8_t[]){ 0x11 }, 1);
-	cmd_ok(&act_kind_strength, "exercise 1 258",
-	       (const uint8_t[]){ 0x12, 1, 0, 2, 1 }, 5);
-	cmd_ok(&act_kind_strength, "tare", (const uint8_t[]){ 0x15 }, 1);
-	cmd_bad(&act_kind_strength, "start_set 253");
-	cmd_ok(&act_kind_suspension, "setting 2", (const uint8_t[]){ 0x29, 2, 0x00 }, 3);
-	cmd_ok(&act_kind_dropper, "drop", (const uint8_t[]){ 0x29, 0, 0x00 }, 3);
-	cmd_ok(&act_kind_dropper, "extend", (const uint8_t[]){ 0x29, 1, 0x00 }, 3);
-	{
-		uint8_t want[5];
-		size_t n = radiant_act_dropper_release_body(RADIANT_ACT_DROPPER_REL_TIMED, 30,
-							    0x00, want);
+struct bad_vector {
+	const struct act_kind *k;
+	const char *text;
+};
 
-		cmd_ok(&act_kind_dropper, "release timed 30", want, n);
-		n = radiant_act_dropper_release_body(RADIANT_ACT_DROPPER_REL_TARGETED, 0xFF40u,
-						     0x00, want);
-		cmd_ok(&act_kind_dropper, "release targeted 64", want, n);
+struct page_vector {
+	const struct act_kind *k;
+	uint8_t page[8];
+	const char *json;
+};
+
+/* generated by tools: ant_component_control.parse_step + encode_control_point */
+static const struct cmd_vector cmd_vectors[] = {
+	{ &act_kind_dropper, "release 1 30", 4, { 0x10, 0x01, 0x1E, 0x00 } },
+	{ &act_kind_dropper, "dropper_release 2 65344 reason=33", 5, { 0x10, 0x02, 0x40, 0xFF, 0x21 } },
+	{ &act_kind_dropper, "move_to 50", 2, { 0x28, 0x32 } },
+	{ &act_kind_dropper, "set_position 1 16", 3, { 0x29, 0x01, 0x10 } },
+	{ &act_kind_suspension, "set_position 2", 2, { 0x29, 0x02 } },
+	{ &act_kind_suspension, "step -1", 3, { 0x2A, 0x07, 0xFF } },
+	{ &act_kind_suspension, "toggle reason=0", 3, { 0x2B, 0x07, 0x00 } },
+	{ &act_kind_brake, "set_abs_mode 2 reason=0", 3, { 0x10, 0x02, 0x00 } },
+	{ &act_kind_brake, "brake_set_abs_mode 1", 2, { 0x10, 0x01 } },
+	{ &act_kind_brake, "calibrate 3", 2, { 0x0E, 0x03 } },
+	{ &act_kind_aero, "move_to 100 reason=33 id=7", 3, { 0x28, 0x64, 0x21 } },
+	{ &act_kind_aero, "set_position 1", 2, { 0x29, 0x01 } },
+	{ &act_kind_aero, "lock", 1, { 0x0B } },
+	{ &act_kind_aero, "lock reason=32", 2, { 0x0B, 0x20 } },
+	{ &act_kind_aero, "unlock", 1, { 0x0C } },
+	{ &act_kind_aero, "set_mode 1 0", 3, { 0x07, 0x01, 0x00 } },
+	{ &act_kind_aero, "stop", 1, { 0x05 } },
+	{ &act_kind_aero, "cancel 5", 2, { 0x06, 0x05 } },
+	{ &act_kind_aero, "apply_preset 2", 2, { 0x09, 0x02 } },
+	{ &act_kind_aero, "restore_previous", 1, { 0x0A } },
+	{ &act_kind_aero, "hold", 1, { 0x2C } },
+	{ &act_kind_aero, "clear_fault", 1, { 0x0D } },
+	{ &act_kind_aero, "reset_counters 1", 2, { 0x0F, 0x01 } },
+	{ &act_kind_aero, "get_descriptor 3", 2, { 0x20, 0x03 } },
+	{ &act_kind_aero, "get_descriptor 3 1 2", 4, { 0x20, 0x03, 0x01, 0x02 } },
+	{ &act_kind_aero, "remove_controller 2", 2, { 0x24, 0x02 } },
+	{ &act_kind_aero, "set_role 1 2", 3, { 0x25, 0x01, 0x02 } },
+	{ &act_kind_aero, "open_window 1", 2, { 0x26, 0x01 } },
+	{ &act_kind_aero, "teach 1", 2, { 0x27, 0x01 } },
+	{ &act_kind_aero, "teach 1 2 3", 4, { 0x27, 0x01, 0x02, 0x03 } },
+	{ &act_kind_aero, "input 1 2 3 4 5", 7, { 0x08, 0x07, 0x01, 0x02, 0x03, 0x04, 0x05 } },
+	{ &act_kind_aero, "keep_alive 513", 3, { 0x04, 0x01, 0x02 } },
+	{ &act_kind_aero, "describe 1 2 3 4 5 6 7", 8, { 0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 } },
+	{ &act_kind_aero, "release_control", 1, { 0x01 } },
+	{ &act_kind_aero, "query 48", 8, { 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x30, 0x01 } },
+	{ &act_kind_aero, "query 2 3 4", 8, { 0x03, 0xFF, 0xFF, 0x03, 0x04, 0x01, 0x02, 0x01 } },
+	{ &act_kind_aero, "query 1 2", 8, { 0x03, 0xFF, 0xFF, 0x02, 0xFF, 0x01, 0x01, 0x01 } },
+	{ &act_kind_aero, "get_parameter 3", 2, { 0x21, 0x03 } },
+	{ &act_kind_aero, "get_parameter 9 1", 3, { 0x21, 0x09, 0x01 } },
+	{ &act_kind_aero, "set_parameter 1 300", 4, { 0x22, 0x01, 0x2C, 0x01 } },
+	{ &act_kind_aero, "set_parameter 16 513", 4, { 0x22, 0x10, 0x01, 0x02 } },
+	{ &act_kind_aero, "set_parameter 17 4", 3, { 0x22, 0x11, 0x04 } },
+	{ &act_kind_tire, "set_pressure 2200", 3, { 0x10, 0x98, 0x08 } },
+	{ &act_kind_tire, "tire_set_pressure 2200 reason=1", 4, { 0x10, 0x98, 0x08, 0x01 } },
+	{ &act_kind_tire, "set_parameter 29 5", 4, { 0x22, 0x1D, 0x05, 0x00 } },
+	{ &act_kind_strength, "start_set 10", 2, { 0x10, 0x0A } },
+	{ &act_kind_strength, "end_set", 1, { 0x11 } },
+	{ &act_kind_strength, "set_exercise 1 258", 5, { 0x12, 0x01, 0x00, 0x02, 0x01 } },
+	{ &act_kind_strength, "record_load 1000 500 7", 7, { 0x13, 0xE8, 0x03, 0xF4, 0x01, 0x07, 0x00 } },
+	{ &act_kind_strength, "set_type 3", 2, { 0x14, 0x03 } },
+	{ &act_kind_strength, "tare", 1, { 0x15 } },
+	{ &act_kind_strength, "strength_tare", 1, { 0x15 } },
+	{ &act_kind_shifting, "shift 2", 3, { 0x10, 0x07, 0x02 } },
+	{ &act_kind_shifting, "shift -1 reason=0", 4, { 0x10, 0x07, 0xFF, 0x00 } },
+	{ &act_kind_shifting, "gc_shift 1", 3, { 0x10, 0x07, 0x01 } },
+	{ &act_kind_shifting, "set_gear 5", 2, { 0x11, 0x05 } },
+	{ &act_kind_shifting, "gc_toggle", 2, { 0x12, 0x07 } },
+	{ &act_kind_shifting, "toggle", 2, { 0x2B, 0x07 } },
+	{ &act_kind_shifting, "recover", 1, { 0x13 } },
+	{ &act_kind_shifting, "trim -3", 3, { 0x14, 0x07, 0xFD } },
+	{ &act_kind_shifting, "set_parameter 17 1099511627775", 7, { 0x22, 0x11, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } },
+	{ &act_kind_fan, "set_oscillation 1", 2, { 0x10, 0x01 } },
+	{ &act_kind_fan, "fan_set_oscillation 0 reason=0", 3, { 0x10, 0x00, 0x00 } },
+	{ &act_kind_fan, "move_to 40", 2, { 0x28, 0x28 } },
+	{ &act_kind_fan, "step 2", 3, { 0x2A, 0x07, 0x02 } },
+};
+static const struct bad_vector bad_vectors[] = {
+	{ &act_kind_aero, "" },
+	{ &act_kind_aero, "fly" },
+	{ &act_kind_aero, "move_to" },
+	{ &act_kind_aero, "move_to 256" },
+	{ &act_kind_aero, "move_to 5 6 7" },
+	{ &act_kind_aero, "set_position 1 300" },
+	{ &act_kind_aero, "reason=3" },
+	{ &act_kind_aero, "lock reason=256" },
+	{ &act_kind_aero, "move_to x" },
+	{ &act_kind_aero, "set_parameter 99 1" },
+	{ &act_kind_aero, "set_parameter 1" },
+	{ &act_kind_aero, "query 1 2 3 4" },
+	{ &act_kind_aero, "release 1 2" },
+	{ &act_kind_aero, "set_oscillation 1" },
+	{ &act_kind_aero, "gc_toggle" },
+	{ &act_kind_aero, "query 256" },
+	{ &act_kind_aero, "move_to 5 id=70000" },
+	{ &act_kind_shifting, "shift 200" },
+	{ &act_kind_shifting, "shift" },
+	{ &act_kind_shifting, "toggle_gc" },
+	{ &act_kind_strength, "start_set" },
+	{ &act_kind_strength, "set_exercise 1" },
+	{ &act_kind_fan, "oscillation 1" },
+};
+static const struct page_vector page_vectors[] = {
+	{ &act_kind_dropper, { 0x01, 0x82, 0xB7, 0x0E, 0xEE, 0x7F, 0x1A, 0x50 }, "{\"mode\":8,\"position\":183,\"requested\":14,\"release\":6,\"moving\":1,\"fault\":0,\"override\":1,\"request_present\":1,\"locked\":1,\"last_state\":15,\"last_slot\":7,\"basis\":2,\"at_fallback\":0}" },
+	{ &act_kind_dropper, { 0x01, 0x39, 0xBE, 0xF0, 0x7E, 0xC2, 0x34, 0x7F }, "{\"mode\":3,\"position\":190,\"requested\":240,\"release\":6,\"moving\":1,\"fault\":1,\"override\":1,\"request_present\":1,\"locked\":0,\"last_state\":2,\"last_slot\":12,\"basis\":0,\"at_fallback\":1}" },
+	{ &act_kind_dropper, { 0x01, 0x06, 0x6E, 0xD0, 0x8F, 0x5D, 0xC7, 0x51 }, "{\"mode\":0,\"position\":110,\"requested\":208,\"release\":7,\"moving\":1,\"fault\":0,\"override\":0,\"request_present\":0,\"locked\":1,\"last_state\":13,\"last_slot\":5,\"basis\":3,\"at_fallback\":1}" },
+	{ &act_kind_suspension, { 0x01, 0x24, 0x47, 0xE3, 0x40, 0x43, 0x00, 0x02 }, "{\"mode\":2,\"setting\":71,\"requested\":227,\"basis\":0,\"changing\":0,\"fault\":0,\"override\":0,\"at_fallback\":0,\"request_present\":1,\"locked\":0,\"last_state\":3,\"last_slot\":4,\"decision_reason\":0}" },
+	{ &act_kind_suspension, { 0x01, 0x6B, 0x6E, 0x54, 0x55, 0x94, 0xA0, 0x65 }, "{\"mode\":6,\"setting\":110,\"requested\":84,\"basis\":1,\"changing\":1,\"fault\":0,\"override\":1,\"at_fallback\":0,\"request_present\":1,\"locked\":0,\"last_state\":4,\"last_slot\":9,\"decision_reason\":160}" },
+	{ &act_kind_suspension, { 0x01, 0x68, 0x5D, 0x64, 0xC4, 0x98, 0x0B, 0xB8 }, "{\"mode\":6,\"setting\":93,\"requested\":100,\"basis\":0,\"changing\":1,\"fault\":0,\"override\":0,\"at_fallback\":0,\"request_present\":1,\"locked\":1,\"last_state\":8,\"last_slot\":9,\"decision_reason\":11}" },
+	{ &act_kind_brake, { 0x01, 0xD4, 0x54, 0x4A, 0x87, 0x21, 0xA9, 0x9A }, "{\"demand\":1,\"engagement\":3,\"count\":19028,\"change_age\":135,\"effort\":33,\"abs\":1,\"fault\":1,\"calibration_needed\":0}" },
+	{ &act_kind_brake, { 0x01, 0x01, 0xAD, 0x21, 0x9E, 0xB5, 0x9C, 0xF6 }, "{\"demand\":0,\"engagement\":0,\"count\":8621,\"change_age\":158,\"effort\":181,\"abs\":4,\"fault\":1,\"calibration_needed\":1}" },
+	{ &act_kind_brake, { 0x01, 0xA1, 0x5E, 0xF6, 0xF1, 0x5A, 0x1D, 0x83 }, "{\"demand\":2,\"engagement\":2,\"count\":63070,\"change_age\":241,\"effort\":90,\"abs\":5,\"fault\":1,\"calibration_needed\":1}" },
+	{ &act_kind_aero, { 0x01, 0x0B, 0xB7, 0xCE, 0x09, 0xD6, 0xBB, 0xC0 }, "{\"mode\":0,\"requested\":183,\"position\":206,\"basis\":1,\"moving\":0,\"fault\":1,\"override\":0,\"at_fallback\":0,\"request_present\":0,\"lock\":6,\"last_state\":10,\"decision_reason\":187}" },
+	{ &act_kind_aero, { 0x01, 0x04, 0xE7, 0x17, 0x5C, 0x64, 0x3C, 0x7D }, "{\"mode\":0,\"requested\":231,\"position\":23,\"basis\":0,\"moving\":1,\"fault\":1,\"override\":1,\"at_fallback\":0,\"request_present\":1,\"lock\":4,\"last_state\":12,\"decision_reason\":60}" },
+	{ &act_kind_aero, { 0x01, 0xEC, 0xB0, 0xB5, 0x80, 0xEC, 0x37, 0xBC }, "{\"mode\":14,\"requested\":176,\"position\":181,\"basis\":0,\"moving\":0,\"fault\":0,\"override\":0,\"at_fallback\":0,\"request_present\":0,\"lock\":4,\"last_state\":13,\"decision_reason\":55}" },
+	{ &act_kind_tire, { 0x01, 0x97, 0x12, 0xDD, 0x2E, 0x6A, 0xAE, 0xB9 }, "{\"activity\":9,\"pressure\":56594,\"target\":27182,\"validity\":2,\"target_set\":1,\"fault\":1,\"locked\":0,\"mode\":5}" },
+	{ &act_kind_tire, { 0x01, 0x4B, 0xAE, 0x8D, 0x2F, 0x9F, 0xA2, 0x9C }, "{\"activity\":4,\"pressure\":36270,\"target\":40751,\"validity\":2,\"target_set\":0,\"fault\":0,\"locked\":0,\"mode\":5}" },
+	{ &act_kind_tire, { 0x01, 0x5A, 0x28, 0x4C, 0x9E, 0xF7, 0x52, 0x18 }, "{\"activity\":5,\"pressure\":19496,\"target\":63390,\"validity\":2,\"target_set\":0,\"fault\":0,\"locked\":1,\"mode\":2}" },
+	{ &act_kind_strength, { 0x01, 0x29, 0xCF, 0x10, 0x79, 0xB0, 0x80, 0xE9 }, "{\"phase\":2,\"last_attempt_lo\":207,\"set_lo\":16,\"reps\":121,\"set_in_progress\":0,\"load_engaged\":0,\"fault\":0,\"calibrating\":0,\"last_not_counted\":1,\"attempt_finalized\":1,\"set_started\":0,\"velocity_loss\":128}" },
+	{ &act_kind_strength, { 0x01, 0xD7, 0x4A, 0x1C, 0x10, 0xFC, 0xAB, 0x6A }, "{\"phase\":13,\"last_attempt_lo\":74,\"set_lo\":28,\"reps\":16,\"set_in_progress\":0,\"load_engaged\":0,\"fault\":1,\"calibrating\":1,\"last_not_counted\":1,\"attempt_finalized\":1,\"set_started\":1,\"velocity_loss\":171}" },
+	{ &act_kind_strength, { 0x01, 0x42, 0x43, 0xD3, 0x36, 0x56, 0xDE, 0xBE }, "{\"phase\":4,\"last_attempt_lo\":67,\"set_lo\":211,\"reps\":54,\"set_in_progress\":0,\"load_engaged\":1,\"fault\":1,\"calibrating\":0,\"last_not_counted\":1,\"attempt_finalized\":0,\"set_started\":1,\"velocity_loss\":222}" },
+	{ &act_kind_shifting, { 0x01, 0x4C, 0x1E, 0xD7, 0x96, 0x48, 0xE8, 0x56 }, "{\"mode\":4,\"gear\":30,\"requested_gear\":215,\"gear_count\":150,\"basis\":0,\"moving\":0,\"fault\":1,\"rider_override\":0,\"request_present\":0,\"hold_active\":1,\"shift_count\":8,\"last_procedure\":14}" },
+	{ &act_kind_shifting, { 0x01, 0xE8, 0xF9, 0xA2, 0xF5, 0x8C, 0x95, 0xF0 }, "{\"mode\":14,\"gear\":249,\"requested_gear\":162,\"gear_count\":245,\"basis\":0,\"moving\":1,\"fault\":1,\"rider_override\":0,\"request_present\":0,\"hold_active\":0,\"shift_count\":5,\"last_procedure\":9}" },
+	{ &act_kind_shifting, { 0x01, 0xCE, 0x4B, 0x39, 0xC1, 0x5B, 0xFF, 0xAD }, "{\"mode\":12,\"gear\":75,\"requested_gear\":57,\"gear_count\":193,\"basis\":3,\"moving\":0,\"fault\":1,\"rider_override\":1,\"request_present\":0,\"hold_active\":1,\"shift_count\":15,\"last_procedure\":15}" },
+	{ &act_kind_fan, { 0x01, 0x5C, 0x2D, 0xFB, 0x8B, 0xB8, 0x20, 0xB6 }, "{\"mode\":5,\"requested\":45,\"speed\":251,\"basis\":3,\"changing\":0,\"fault\":1,\"override\":0,\"at_fallback\":0,\"request_present\":0,\"oscillating\":1,\"last_state\":8,\"decision_reason\":32}" },
+	{ &act_kind_fan, { 0x01, 0x11, 0x9C, 0xBA, 0x8F, 0xF8, 0x87, 0x96 }, "{\"mode\":1,\"requested\":156,\"speed\":186,\"basis\":3,\"changing\":1,\"fault\":1,\"override\":0,\"at_fallback\":0,\"request_present\":0,\"oscillating\":1,\"last_state\":8,\"decision_reason\":135}" },
+	{ &act_kind_fan, { 0x01, 0xAE, 0x5B, 0x05, 0xF2, 0x80, 0xA6, 0x8C }, "{\"mode\":10,\"requested\":91,\"speed\":5,\"basis\":2,\"changing\":0,\"fault\":0,\"override\":1,\"at_fallback\":1,\"request_present\":1,\"oscillating\":1,\"last_state\":0,\"decision_reason\":166}" },
+};
+
+ZTEST(act_kind, test_commands_match_the_tool)
+{
+	for (size_t i = 0u; i < ARRAY_SIZE(cmd_vectors); i++) {
+		cmd_ok(cmd_vectors[i].k, cmd_vectors[i].text, cmd_vectors[i].body,
+		       cmd_vectors[i].n);
 	}
-	cmd_bad(&act_kind_dropper, "release sideways");
-	/* aero has no word of its own: the common ones */
-	cmd_ok(&act_kind_aero, "move 30", (const uint8_t[]){ 0x28, 30, 0x00 }, 3);
-	cmd_bad(&act_kind_aero, "speed 30");
+}
+
+/* Refused. The tool takes four of these (a reason past 255 masked, an
+ * unknown parameter as one byte, a fourth query argument ignored, shift
+ * 200 as an unsigned byte); the dongle is stricter. */
+ZTEST(act_kind, test_commands_refused)
+{
+	uint8_t body[RADIANT_ACT_BODY_MAX];
+
+	for (size_t i = 0u; i < ARRAY_SIZE(bad_vectors); i++) {
+		const char *t = bad_vectors[i].text;
+
+		zassert_true(act_kind_command(bad_vectors[i].k, t, strlen(t), ACT_REASON_NONE, 7,
+					      body, NULL, NULL) < 0, "\"%s\"", t);
+	}
+}
+
+ZTEST(act_kind, test_command_name_id_and_default_reason)
+{
+	uint8_t body[RADIANT_ACT_BODY_MAX];
+	char name[ACT_NAME_MAX];
+	int32_t id;
+
+	zassert_equal(act_kind_command(&act_kind_aero, S("move_to 30 id=12\r\n"), 0x10, 7, body,
+				       name, &id), 3);
+	zassert_equal(strcmp(name, "move_to"), 0);
+	zassert_equal(id, 12);
+	zassert_equal(body[2], 0x10, "the default reason fills a reason left out");
+	zassert_equal(act_kind_command(&act_kind_aero, S("move_to 30 reason=33"), 0x10, 7, body,
+				       name, &id), 3);
+	zassert_equal(body[2], 0x21, "reason= wins");
+	zassert_equal(id, -1);
+	/* a refusal still names the command and its id */
+	zassert_true(act_kind_command(&act_kind_aero, S("fly 3 id=9"), ACT_REASON_NONE, 7, body,
+				      name, &id) < 0);
+	zassert_equal(strcmp(name, "fly"), 0);
+	zassert_equal(id, 9);
+	/* no kind: the common commands only */
+	zassert_equal(act_kind_command(NULL, S("stop"), ACT_REASON_NONE, 7, body, NULL, NULL), 1);
+	zassert_true(act_kind_command(NULL, S("set_oscillation 1"), ACT_REASON_NONE, 7, body,
+				      NULL, NULL) < 0);
+	zassert_true(act_kind_command(NULL, S("set_parameter 16 1"), ACT_REASON_NONE, 7, body,
+				      NULL, NULL) < 0, "a kind parameter needs the kind");
+}
+
+/* Page 1 against tools/ant_component.py decode_page (page_number and seq
+ * left out), on random pages. */
+ZTEST(act_kind, test_page1_matches_the_tool)
+{
+	char json[400];
+
+	for (size_t i = 0u; i < ARRAY_SIZE(page_vectors); i++) {
+		int n;
+
+		json[0] = '{';
+		n = act_kind_page1_json(page_vectors[i].k, page_vectors[i].page, json + 1,
+					sizeof(json) - 2u);
+		zassert_true(n > 0);
+		json[1 + n] = '}';
+		json[2 + n] = '\0';
+		zassert_equal(strcmp(json, page_vectors[i].json), 0, "%s\n%s", json,
+			      page_vectors[i].json);
+	}
 }
 
 ZTEST(act_kind, test_records)
@@ -438,7 +574,7 @@ ZTEST(act_coord, test_preset_partial_and_member_missing)
 	zassert_true(co.final);
 	zassert_equal(co.state, RADIANT_ACT_PARTIAL, "completed over a missing member is partial");
 	zassert_true(act_coord_outcome_json(0, &coord.g[0], true, json, sizeof(json)) > 0);
-	zassert_not_null(strstr(json, "\"state\":\"partially_completed\""), "%s", json);
+	zassert_not_null(strstr(json, "\"state\":\"partial\""), "%s", json);
 	zassert_not_null(strstr(json, "\"reason\":\"member_missing\""), "%s", json);
 	zassert_not_null(strstr(json, "\"op\":\"preset 1\""), "%s", json);
 	zassert_is_null(strstr(json, "0000000000002222"), "member 1 took no part: %s", json);
@@ -582,20 +718,22 @@ ZTEST(act_text, test_topics)
 	uint64_t uuid;
 	uint8_t g;
 
-	zassert_ok(act_text_topic_component(S("radiant/br0/0123456789abcdef/ecomp/set"), "br0",
+	zassert_ok(act_text_topic_component(S("radiant/br0/0123456789abcdef/act/set"), "br0",
 					    &uuid));
 	zassert_equal(uuid, 0x0123456789abcdefull);
 	zassert_equal(act_text_topic_component(S("radiant/br0/0123456789abcdef/light/set"),
 					       "br0", &uuid), -EINVAL);
-	zassert_equal(act_text_topic_component(S("radiant/br1/0123456789abcdef/ecomp/set"),
+	zassert_equal(act_text_topic_component(S("radiant/br0/0123456789abcdef/act/state"),
 					       "br0", &uuid), -EINVAL);
-	zassert_equal(act_text_topic_component(S("radiant/br0/0123456789ABCDEF/ecomp/set"),
+	zassert_equal(act_text_topic_component(S("radiant/br1/0123456789abcdef/act/set"),
 					       "br0", &uuid), -EINVAL);
-	zassert_ok(act_text_topic_group(S("radiant/br0/ecomp/group/1/set"), "br0", &g));
+	zassert_equal(act_text_topic_component(S("radiant/br0/0123456789ABCDEF/act/set"),
+					       "br0", &uuid), -EINVAL);
+	zassert_ok(act_text_topic_group(S("radiant/br0/act/group/1/set"), "br0", &g));
 	zassert_equal(g, 1);
-	zassert_equal(act_text_topic_group(S("radiant/br0/ecomp/group/9/set"), "br0", &g),
+	zassert_equal(act_text_topic_group(S("radiant/br0/act/group/9/set"), "br0", &g),
 		      -EINVAL, "past ACT_COORD_GROUPS");
-	zassert_equal(act_text_topic_group(S("radiant/br0/ecomp/group/12/set"), "br0", &g),
+	zassert_equal(act_text_topic_group(S("radiant/br0/act/group/12/set"), "br0", &g),
 		      -EINVAL);
 }
 
@@ -611,12 +749,17 @@ ZTEST(act_text, test_component_payloads)
 	zassert_equal(act_text_component(S("pair observer"), NULL, 0, &r), -EINVAL);
 	zassert_ok(act_text_component(S("forget"), NULL, 0, &r));
 	zassert_equal(r.op, ACT_TEXT_FORGET);
-	zassert_ok(act_text_component(S("speed 30"), &act_kind_fan, 0, &r));
+	zassert_ok(act_text_component(S("move_to 30 id=4"), &act_kind_fan, 5, &r));
 	zassert_equal(r.op, ACT_TEXT_COMMAND);
-	zassert_equal(r.len, 3);
+	zassert_equal(r.len, 2, "no reason: left out");
 	zassert_equal(r.body[0], RADIANT_ACT_OP_MOVE_TO);
-	zassert_equal(r.body[2], ACT_REASON_OPERATOR);
-	zassert_equal(act_text_component(S("speed 30"), &act_kind_tire, 0, &r), -EINVAL);
+	zassert_equal(r.body[2], 0xFF);
+	zassert_equal(strcmp(r.name, "move_to"), 0);
+	zassert_equal(r.id, 4);
+	zassert_equal(act_text_component(S("set_oscillation 1 id=5"), &act_kind_tire, 0, &r),
+		      -EINVAL);
+	zassert_equal(strcmp(r.name, "set_oscillation"), 0, "named for the refusal");
+	zassert_equal(r.id, 5);
 }
 
 static const struct act_kind *kind_of(void *user, uint64_t uuid)
@@ -631,8 +774,8 @@ ZTEST(act_text, test_group_payloads)
 {
 	struct act_text_req r;
 	struct act_coord_group g;
-	static const char preset[] = "preset 2 0000000000000001=setting 3; "
-				     "0000000000000002=extend";
+	static const char preset[] = "preset 2 0000000000000001=set_position 3; "
+				     "0000000000000002=release 1 30";
 
 	zassert_ok(act_text_group(S("members 0000000000000001 0000000000000002"), NULL, kind_of,
 				  NULL, 0, &r));
@@ -653,72 +796,100 @@ ZTEST(act_text, test_group_payloads)
 	zassert_equal(r.bodies[0].body[0], RADIANT_ACT_OP_SET_POSITION);
 	zassert_equal(r.bodies[0].body[1], 3);
 	zassert_equal(r.bodies[0].body[2], ACT_REASON_PRESET, "a preset's command reason");
-	zassert_equal(r.bodies[1].body[1], 1, "extended");
+	zassert_equal(r.bodies[1].body[0], RADIANT_ACT_DROPPER_OP_RELEASE);
+	zassert_equal(r.bodies[1].body[4], ACT_REASON_PRESET);
 	zassert_equal(act_text_group(S("preset 2 0000000000000009=stop"), &g, kind_of, NULL, 0,
 				     &r), -EINVAL, "not a member");
-	zassert_equal(act_text_group(S("preset 2 0000000000000001=extend"), &g, kind_of, NULL,
-				     0, &r), -EINVAL, "the dropper's word on a suspension");
+	zassert_equal(act_text_group(S("preset 2 0000000000000001=release 1 30"), &g, kind_of,
+				     NULL, 0, &r), -EINVAL, "the dropper's command on a suspension");
 
 	zassert_ok(act_text_group(S("apply 3"), &g, kind_of, NULL, 0, &r));
 	zassert_equal(r.preset, 3);
-	zassert_ok(act_text_group(S("do setting 1"), &g, kind_of, NULL, 0, &r));
+	zassert_ok(act_text_group(S("do release 1 30"), &g, kind_of, NULL, 0, &r));
 	zassert_equal(r.op, ACT_TEXT_DO);
-	zassert_equal(r.bodies[0].len, 3, "the suspension takes it");
-	zassert_equal(r.bodies[1].len, 0, "the dropper has no part");
-	zassert_ok(act_text_group(S("do lock"), &g, kind_of, NULL, 0, &r));
+	zassert_equal(r.bodies[0].len, 0, "the suspension has no part");
+	zassert_equal(r.bodies[1].len, 4, "the dropper takes it");
+	zassert_ok(act_text_group(S("do lock reason=0"), &g, kind_of, NULL, 0, &r));
 	zassert_equal(r.n, 2);
+	zassert_equal(r.bodies[0].body[1], 0x00);
 	zassert_equal(act_text_group(S("do fly"), &g, kind_of, NULL, 0, &r), -EINVAL);
 }
 
-ZTEST(act_text, test_result_json)
+/* tools/example_aero_automation.py parse_result: words 0-2, then id=. */
+ZTEST(act_text, test_results)
 {
-	char out[160];
+	char out[80];
 
-	zassert_true(act_text_result_json(4, 0x28, RADIANT_ACT_COMPLETED, 0, NULL, out,
-					  sizeof(out)) > 0);
-	zassert_equal(strcmp(out, "{\"id\":4,\"cmd\":\"move\",\"state\":\"completed\","
-			     "\"basis\":\"measured\",\"final\":true}"), 0, "%s", out);
-	zassert_true(act_text_result_json(5, 0x28, RADIANT_ACT_FAILED, RADIANT_ACT_R_RESTART,
-					  NULL, out, sizeof(out)) > 0);
-	zassert_not_null(strstr(out, "\"reason\":\"restart\""), "%s", out);
-	zassert_true(act_text_result_json(6, 0x10, RADIANT_ACT_STATE_NONE, 8, NULL, out,
-					  sizeof(out)) > 0);
-	zassert_not_null(strstr(out, "\"state\":\"no_answer\""), "%s", out);
-	zassert_not_null(strstr(out, "\"cmd\":\"op_10\""), "%s", out);
-	zassert_true(act_text_result_json(7, 0x05, 0, 0, "not_paired", out, sizeof(out)) > 0);
-	zassert_not_null(strstr(out, "\"state\":\"refused\",\"reason\":\"not_paired\""), "%s",
-			 out);
-	zassert_equal(act_text_result_json(7, 0x05, 3, 0, NULL, out, 20), -1);
+	zassert_true(act_text_result("move_to", RADIANT_ACT_COMPLETED, 0, NULL, 4, out,
+				     sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "move_to completed 0 id=4"), 0, "%s", out);
+	zassert_true(act_text_result("move_to", RADIANT_ACT_FAILED, RADIANT_ACT_R_RESTART, NULL,
+				     -1, out, sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "move_to failed 10"), 0, "%s", out);
+	zassert_true(act_text_result("trim", RADIANT_ACT_PARTIAL, 3, NULL, 2, out,
+				     sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "trim partial 3 id=2"), 0, "%s", out);
+	zassert_true(act_text_result("stop", RADIANT_ACT_STATE_NONE, 8, NULL, 6, out,
+				     sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "stop lost 0 id=6"), 0, "never answered: %s", out);
+	zassert_true(act_text_result("fly", 0, 9, "refused", 7, out, sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "fly refused 0 id=7"), 0, "%s", out);
+	zassert_true(act_text_result("", 0, 0, "refused", -1, out, sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "? refused 0"), 0, "an empty payload: %s", out);
+	zassert_equal(act_text_result("move_to", 3, 0, NULL, 4, out, 10), -1);
 }
 
-ZTEST(act_text, test_view_json_records_age)
+/* The CONTRACT's state document: kind, devnum, page1 (decode_page names),
+ * age_ms; then the dongle's own members. */
+ZTEST(act_text, test_view_json)
 {
 	struct act_view v;
-	struct radiant_act_fan_page1 p = { .speed = 30, .last_state = 3 };
-	struct radiant_act_p48 d = { .kind = 8, .session_id = 0xABCD, .config_rev = 2 };
+	struct radiant_act_aero_page1 p = { .position = 30, .requested = 40, .mode = 1,
+					    .request_present = true, .last_state = 3 };
+	struct radiant_act_p48 d = { .kind = 4, .session_id = 0xABCD, .config_rev = 2 };
 	struct radiant_act_record rec = { .quantity = 7, .value = 2150, .validity = 0,
 					  .age_ms = 400 };
 	uint8_t page[8];
-	char out[512];
+	char out[700];
 
-	act_view_init(&v, &act_kind_fan);
-	radiant_act_fan_page1_encode(&p, page);
-	act_view_hear(&v, 1000, page);
-	radiant_act_p48_encode(&d, page);
-	act_view_hear(&v, 1000, page);
-	radiant_act_record_encode(2, &rec, page);
+	act_view_init(&v, &act_kind_aero);
+	zassert_true(act_view_json(&v, 0, 0x1234, "pairing", RADIANT_ACT_ROLE_NONE, out,
+				   sizeof(out)) > 0);
+	zassert_equal(strncmp(out, "{\"kind\":4,\"devnum\":4660,\"link\":\"pairing\"", 40), 0,
+		      "no page1 before one is heard: %s", out);
+	radiant_act_aero_page1_encode(&p, page);
 	act_view_hear(&v, 1000, page);
 	zassert_true(v.changed);
-	zassert_true(act_view_json(&v, 1500, "ready", RADIANT_ACT_ROLE_HEAD_UNIT, out,
+	zassert_true(act_view_json(&v, 1200, 0x1234, "ready", RADIANT_ACT_ROLE_HEAD_UNIT, out,
 				   sizeof(out)) > 0);
 	zassert_false(v.changed);
-	zassert_not_null(strstr(out, "\"kind\":\"fan\""), "%s", out);
-	zassert_not_null(strstr(out, "\"speed\":30"), "%s", out);
+	zassert_equal(strncmp(out, "{\"kind\":4,\"devnum\":4660,\"page1\":{\"mode\":1,"
+			      "\"requested\":40,\"position\":30,", 66), 0, "%s", out);
+	zassert_not_null(strstr(out, "\"request_present\":1,\"lock\":0,\"last_state\":3,"
+				     "\"decision_reason\":0},\"age_ms\":200,\"link\":\"ready\","
+				     "\"role\":2,"), "%s", out);
+	/* the same page 1 again is no change; a different one is */
+	act_view_hear(&v, 1500, page);
+	zassert_false(v.changed);
+	p.position = 31;
+	radiant_act_aero_page1_encode(&p, page);
+	act_view_hear(&v, 1600, page);
+	zassert_true(v.changed);
+	radiant_act_p48_encode(&d, page);
+	act_view_hear(&v, 1600, page);
+	radiant_act_record_encode(2, &rec, page);
+	act_view_hear(&v, 1600, page);
+	zassert_true(act_view_json(&v, 2100, 0x1234, "ready", RADIANT_ACT_ROLE_HEAD_UNIT, out,
+				   sizeof(out)) > 0);
 	zassert_not_null(strstr(out, "\"session\":43981"), "%s", out);
 	zassert_not_null(strstr(out, "\"q\":7,\"value\":2150,\"validity\":\"valid\""), "%s", out);
-	zassert_not_null(strstr(out, "\"age_ms\":900"), "carried age plus time since: %s", out);
+	zassert_not_null(strstr(out, "\"source\":0,\"age_ms\":900}"),
+			 "carried age plus time since: %s", out);
+	/* the same record value again is no change */
+	act_view_hear(&v, 2200, page);
+	zassert_false(v.changed);
 	/* not heard again for 10 s: stale */
-	zassert_true(act_view_json(&v, 12000, "ready", RADIANT_ACT_ROLE_NONE, out,
+	zassert_true(act_view_json(&v, 13000, 0x1234, "ready", RADIANT_ACT_ROLE_NONE, out,
 				   sizeof(out)) > 0);
 	zassert_not_null(strstr(out, "\"validity\":\"stale\""), "%s", out);
 	zassert_is_null(strstr(out, "\"role\""), "%s", out);

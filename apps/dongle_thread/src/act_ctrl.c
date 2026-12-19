@@ -57,7 +57,7 @@ LOG_MODULE_REGISTER(act_ctrl, LOG_LEVEL_INF);
 #define OUT_RING     8u     /* results waiting for the keepalive thread */
 #define IN_DEPTH     2u
 #define IN_TEXT      160u
-#define STATE_MIN_MS 1000   /* a state document at most this often */
+#define STATE_MIN_MS 250    /* a state document at most this often */
 #define REPOST_MS    10000u /* adapter: unchanged values again after this */
 #define SILENT_MS    3000u  /* adapter: "available" 0 after this */
 #define JSON_MAX     768u
@@ -98,7 +98,8 @@ static K_SEM_DEFINE(wake, 0, 1);
 
 struct ec_cmd {
 	uint32_t tag;
-	uint8_t opcode;
+	int32_t id;             /* the id= token, -1 none */
+	char name[ACT_NAME_MAX];
 	bool used;
 };
 
@@ -124,11 +125,11 @@ struct ec_slot {
 
 struct ec_out {
 	uint64_t uuid;
-	uint32_t id;
-	uint8_t opcode;
+	int32_t id;
+	char name[ACT_NAME_MAX];
 	uint8_t state;
 	uint8_t reason;
-	const char *refused;
+	const char *transport;  /* lost, busy, no_component, refused; NULL */
 };
 
 struct ec_in {
@@ -341,17 +342,21 @@ void act_ctrl_on_event(const struct radiant_ant_msg *msg)
 
 /* ── Results out (ec_lock held) ─────────────────────────────────────────── */
 
-static void out_push(uint64_t uuid, uint32_t id, uint8_t opcode, uint8_t state,
-		     uint8_t reason, const char *refused)
+static void out_push(uint64_t uuid, const char *name, int32_t id, uint8_t state,
+		     uint8_t reason, const char *transport)
 {
+	struct ec_out *o;
+
 	if (out_n >= OUT_RING) {
 		out_lost++;
 		return;
 	}
-	outq[out_n++] = (struct ec_out){
-		.uuid = uuid, .id = id, .opcode = opcode, .state = state,
-		.reason = reason, .refused = refused,
+	o = &outq[out_n++];
+	*o = (struct ec_out){
+		.uuid = uuid, .id = id, .state = state, .reason = reason,
+		.transport = transport,
 	};
+	(void)strncpy(o->name, name, sizeof(o->name) - 1u);
 }
 
 /* ── A slot's radio (self thread) ───────────────────────────────────────── */
@@ -453,7 +458,7 @@ static void io_result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
 		struct ec_cmd *c = &s->cmds[i];
 
 		if (c->used && c->tag == tag) {
-			out_push(s->uuid, tag, c->opcode, state, reason, NULL);
+			out_push(s->uuid, c->name, c->id, state, reason, NULL);
 			if (state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state)) {
 				c->used = false;
 			}
@@ -859,12 +864,14 @@ static void component_req(const struct ec_in *in, int64_t now)
 	uint32_t id = ++cmd_id & ~ACT_COORD_TAG_BIT;
 	int rc;
 
+	rc = act_text_component(in->text, in->len, s != NULL ? s->kind : NULL, ++text_seq, &r);
 	if (s == NULL) {
-		out_push(in->uuid, id, 0xFFu, 0u, 0u, "not_bound");
+		/* no component bound on that uuid: named and numbered all the same */
+		out_push(in->uuid, r.name, r.id, 0u, 0u, "no_component");
 		return;
 	}
-	if (act_text_component(in->text, in->len, s->kind, ++text_seq, &r) != 0) {
-		out_push(s->uuid, id, 0xFFu, 0u, 0u, "bad_command");
+	if (rc != 0) {
+		out_push(s->uuid, r.name, r.id, 0u, 0u, "refused");
 		return;
 	}
 	switch (r.op) {
@@ -886,17 +893,19 @@ static void component_req(const struct ec_in *in, int64_t now)
 	for (uint8_t i = 0u; i < ACT_LINK_CMDS; i++) {
 		if (!s->cmds[i].used) {
 			/* In place first: a result can come back inside the call. */
-			s->cmds[i] = (struct ec_cmd){ .tag = id, .opcode = r.body[0], .used = true };
+			s->cmds[i] = (struct ec_cmd){ .tag = id, .id = r.id, .used = true };
+			memcpy(s->cmds[i].name, r.name, sizeof(r.name));
 			rc = act_link_command(&s->l, now, r.body, r.len, id);
 			if (rc != 0) {
 				s->cmds[i].used = false;
-				out_push(s->uuid, id, r.body[0], 0u, 0u,
-					 rc == -ENOTCONN ? "not_paired" : "busy");
+				/* not paired: no slot reaches the component */
+				out_push(s->uuid, r.name, r.id, 0u, 0u,
+					 rc == -ENOTCONN ? "no_component" : "busy");
 			}
 			return;
 		}
 	}
-	out_push(s->uuid, id, r.body[0], 0u, 0u, "busy");
+	out_push(s->uuid, r.name, r.id, 0u, 0u, "busy");
 }
 
 static void group_req(const struct ec_in *in)
@@ -1023,9 +1032,9 @@ static char sub_group[64];
 const char *act_ctrl_mqtt_sub(uint8_t i)
 {
 	if (sub_component[0] == '\0') {
-		(void)snprintf(sub_component, sizeof(sub_component), "radiant/%s/+/ecomp/set",
+		(void)snprintf(sub_component, sizeof(sub_component), "radiant/%s/+/act/set",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
-		(void)snprintf(sub_group, sizeof(sub_group), "radiant/%s/ecomp/group/+/set",
+		(void)snprintf(sub_group, sizeof(sub_group), "radiant/%s/act/group/+/set",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
 	}
 	return i == 0u ? sub_component : i == 1u ? sub_group : NULL;
@@ -1089,10 +1098,10 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 		const struct ec_out *o = &outq[i];
 
 		act_text_uuid(o->uuid, uuid);
-		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/ecomp/result",
+		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/act/result",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
-		if (act_text_result_json(o->id, o->opcode, o->state, o->reason, o->refused, json,
-					 sizeof(json)) > 0) {
+		if (act_text_result(o->name, o->state, o->reason, o->transport, o->id, json,
+				    sizeof(json)) > 0) {
 			(void)publish(topic, json, false);
 		}
 	}
@@ -1102,7 +1111,7 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 			continue;
 		}
 		group_due[g] = false;
-		(void)snprintf(topic, sizeof(topic), "radiant/%s/ecomp/group/%u/result",
+		(void)snprintf(topic, sizeof(topic), "radiant/%s/act/group/%u/result",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, g);
 		if (act_coord_outcome_json(g, &coord.g[g], group_final[g], json, sizeof(json)) > 0) {
 			(void)publish(topic, json, false);
@@ -1118,9 +1127,9 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 		s->state_due = false;
 		s->state_t = now;
 		act_text_uuid(s->uuid, uuid);
-		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/ecomp/state",
+		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/act/state",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
-		if (act_view_json(&s->view, now, link_name(&s->l), s->l.p.role, json,
+		if (act_view_json(&s->view, now, s->devnum, link_name(&s->l), s->l.p.role, json,
 				  sizeof(json)) > 0) {
 			(void)publish(topic, json, true);
 		} else {

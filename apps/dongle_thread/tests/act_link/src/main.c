@@ -301,21 +301,22 @@ ZTEST(act_link, test_pair_join_and_role)
 	zassert_equal(c->l.p.role, RADIANT_ACT_ROLE_HEAD_UNIT);
 }
 
-/* "speed 40" runs, completes with its basis, and page 1 shows it. */
+/* "move_to 40" runs, completes with its basis, and page 1 shows it. */
 ZTEST(act_link, test_command_completes)
 {
 	struct comp *c = &comps[0];
 	char json[512];
 
 	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
-	zassert_ok(command(c, "speed 40", 11));
+	zassert_ok(command(c, "move_to 40", 11));
 	wait_final(c, 200);
 	zassert_equal(c->tag, 11);
 	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
 		      c->reason);
 	zassert_true(c->results >= 2, "a progress state before the end (%d)", c->results);
 	ticks(40);            /* page 1 comes round between the status pages */
-	zassert_true(act_view_json(&c->view, now, "ready", c->l.p.role, json, sizeof(json)) > 0);
+	zassert_true(act_view_json(&c->view, now, c->devnum, "ready", c->l.p.role, json,
+				   sizeof(json)) > 0);
 	zassert_not_null(strstr(json, "\"speed\":40"), "%s", json);
 	zassert_false(act_link_busy(&c->l));
 }
@@ -326,7 +327,9 @@ ZTEST(act_link, test_command_refused)
 	struct comp *c = &comps[0];
 
 	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
-	zassert_ok(command(c, "raw 1f", 12));     /* an opcode the fan has not */
+	/* an opcode the fan has not (no step name reaches it: as a body) */
+	c->final_seen = false;
+	zassert_ok(act_link_command(&c->l, now, (const uint8_t[]){ 0x1F }, 1u, 12));
 	wait_final(c, 100);
 	zassert_equal(c->state, RADIANT_ACT_REJECTED);
 	zassert_equal(c->reason, RADIANT_ACT_R_NOT_SUPPORTED);
@@ -347,7 +350,7 @@ ZTEST(act_link, test_new_session_fails_restart)
 	s = c->l.p.slot;
 	eq_nvm_slot_pack(&c->g.core.slots[s], &rec);
 	c->on = false;                     /* off the air */
-	zassert_ok(command(c, "speed 70", 21));
+	zassert_ok(command(c, "move_to 70", 21));
 	ticks(2);
 	zassert_false(c->final_seen);
 	comp_start(c);                     /* back, with a new session id */
@@ -362,7 +365,7 @@ ZTEST(act_link, test_new_session_fails_restart)
 	ticks(40);
 	zassert_equal(fan_state.requested, 0, "the failed command never ran");
 	zassert_equal(c->l.step, ACT_STEP_DONE, "control asked for again");
-	zassert_ok(command(c, "speed 30", 22));
+	zassert_ok(command(c, "move_to 30", 22));
 	wait_final(c, 200);
 	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
 		      c->reason);
@@ -385,7 +388,7 @@ ZTEST(act_link, test_stale_session_resent_after_control)
 	comp_start(c);                     /* a new session id, not yet heard */
 	zassert_ok(eq_nvm_slot_apply(&c->g.core, s, &rec));
 	c->next = now;
-	zassert_ok(command(c, "speed 35", 51));
+	zassert_ok(command(c, "move_to 35", 51));
 	wait_final(c, 200);
 	zassert_equal(c->tag, 51);
 	TC_PRINT("stale path: resends %u, state %u/%u\n", c->l.n.resends, c->state, c->reason);
@@ -436,7 +439,7 @@ ZTEST(act_link, test_fan_sink_shares_the_link)
 	}
 	zassert_equal(fan_state.requested, cfg.speed[RADIANT_FAN_LEVEL_ZONE2], "%u after %d",
 		      fan_state.requested, i);
-	zassert_ok(command(c, "oscillation on", 61));
+	zassert_ok(command(c, "set_oscillation 1", 61));
 	for (i = 0; i < 200 && !c->final_seen; i++) {
 		radiant_fan_sink_tick(&fsink, now, RADIANT_FAN_LEVEL_ZONE2);
 		ticks(1);
@@ -457,7 +460,7 @@ ZTEST(act_link, test_silent_component_no_answer)
 
 	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
 	c->on = false;
-	zassert_ok(command(c, "speed 50", 31));
+	zassert_ok(command(c, "move_to 50", 31));
 	wait_final(c, 40);
 	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
 	zassert_equal(c->reason, RADIANT_ACT_R_TIMEOUT);
@@ -471,14 +474,14 @@ ZTEST(act_link, test_stored_pairing_resumes)
 	struct act_pairing saved;
 
 	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
-	zassert_ok(command(c, "speed 20", 41));
+	zassert_ok(command(c, "move_to 20", 41));
 	wait_final(c, 200);
 	saved = c->stored;
 	zassert_true(saved.counter_end > c->l.ctl.counter - 1u, "the block before use");
 	link_start(c, &saved);
 	zassert_equal(c->l.state, ACT_READY);
 	zassert_true(c->l.ctl.counter >= saved.counter_end, "past the stored block");
-	zassert_ok(command(c, "speed 60", 42));
+	zassert_ok(command(c, "move_to 60", 42));
 	wait_final(c, 200);
 	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
 }
@@ -535,7 +538,7 @@ static const struct act_kind *kind_of(void *user, uint64_t uuid)
 ZTEST(act_link, test_group_preset_two_kinds_member_missing)
 {
 	static const struct act_coord_io io = { .send = coord_send, .outcome = coord_outcome };
-	static const char preset[] = "preset 0 0000000000006201=speed 50;"
+	static const char preset[] = "preset 0 0000000000006201=move_to 50;"
 				     "0000000000006601=start_set 8;0000000000000000dead=stop";
 	const uint64_t members[3] = { 0x6201u, 0x6601u, MISSING_UUID };
 	struct act_text_req r;
@@ -561,9 +564,9 @@ ZTEST(act_link, test_group_preset_two_kinds_member_missing)
 	/* the third item names a uuid of 20 digits: refused whole */
 	zassert_equal(act_text_group(preset, sizeof(preset) - 1u, g, kind_of, NULL, 1, &r),
 		      -EINVAL);
-	zassert_ok(act_text_group("preset 0 0000000000006201=speed 50;"
+	zassert_ok(act_text_group("preset 0 0000000000006201=move_to 50;"
 				  "0000000000006601=start_set 8;000000000000dead=stop",
-				  strlen("preset 0 0000000000006201=speed 50;"
+				  strlen("preset 0 0000000000006201=move_to 50;"
 					 "0000000000006601=start_set 8;000000000000dead=stop"),
 				  g, kind_of, NULL, 1, &r));
 	for (uint8_t i = 0; i < g->n; i++) {

@@ -871,8 +871,9 @@ config ANT_DONGLE_ECOMP_CONTROL
 	  configuration window (started when it binds in the pairing window,
 	  or by "pair" on MQTT), then Request Control and Set Controller Role
 	  (head unit, or bike coordinator); commands, results and a retained
-	  state document on radiant/<bridge>/<uuid>/ecomp/...; groups and
-	  presets across kinds on radiant/<bridge>/ecomp/group/<g>/...; page
+	  state document on radiant/<bridge>/<uuid>/act/set|result|state
+	  (tools/example_aero_automation.py's CONTRACT); groups and presets
+	  across kinds on radiant/<bridge>/act/group/<g>/...; page
 	  values and measurement records on the sample bus. With
 	  ANT_DONGLE_BIKE_LIGHT_CONTROL, a bound brake lights the main lights
 	  the dongle connected (the relay of future-components 3.8).

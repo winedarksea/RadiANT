@@ -55,7 +55,7 @@ static const char *after_bridge(const char *t, size_t len, const char *bridge, s
 
 int act_text_topic_component(const char *t, size_t len, const char *bridge, uint64_t *uuid)
 {
-	static const char tail[] = "/ecomp/set";
+	static const char tail[] = "/act/set";
 	size_t tl = sizeof(tail) - 1u;
 	size_t rest;
 	const char *p = after_bridge(t, len, bridge, &rest);
@@ -68,7 +68,7 @@ int act_text_topic_component(const char *t, size_t len, const char *bridge, uint
 
 int act_text_topic_group(const char *t, size_t len, const char *bridge, uint8_t *group)
 {
-	static const char head[] = "ecomp/group/";
+	static const char head[] = "act/group/";
 	static const char tail[] = "/set";
 	size_t hl = sizeof(head) - 1u;
 	size_t tl = sizeof(tail) - 1u;
@@ -91,6 +91,8 @@ void act_text_uuid(uint64_t uuid, char out[17])
 
 /* ── Payloads ───────────────────────────────────────────────────────────── */
 
+#define MIN_LEN(a, b) ((a) < (b) ? (a) : (b))
+
 static size_t trim(const char *p, size_t len)
 {
 	while (len > 0u && (p[len - 1u] == ' ' || p[len - 1u] == '\r' || p[len - 1u] == '\n')) {
@@ -112,11 +114,13 @@ int act_text_component(const char *p, size_t len, const struct act_kind *k, uint
 		return -EINVAL;
 	}
 	memset(r, 0, sizeof(*r));
+	r->id = -1;
 	len = trim(p, len);
 	rl = len;
 	if (!act_token(&rest, &rl, &w, &wl)) {
 		return -EINVAL;
 	}
+	(void)snprintf(r->name, sizeof(r->name), "%.*s", (int)MIN_LEN(wl, sizeof(r->name) - 1u), w);
 	if (act_word_is(w, wl, "forget")) {
 		r->op = ACT_TEXT_FORGET;
 		return act_token(&rest, &rl, &w, &wl) ? -EINVAL : 0;
@@ -136,7 +140,7 @@ int act_text_component(const char *p, size_t len, const struct act_kind *k, uint
 		}
 		return 0;
 	}
-	n = act_kind_command(k, p, len, ACT_REASON_OPERATOR, seq, r->body);
+	n = act_kind_command(k, p, len, ACT_REASON_NONE, seq, r->body, r->name, &r->id);
 	if (n <= 0) {
 		return -EINVAL;
 	}
@@ -206,7 +210,8 @@ static int parse_preset(const char *rest, size_t rl, const struct act_coord_grou
 			return -EINVAL; /* only a configured member takes part */
 		}
 		n = act_kind_command(kind_of != NULL ? kind_of(user, uuid) : NULL, item + 17,
-				     il - 17u, ACT_REASON_PRESET, seq, r->bodies[m].body);
+				     il - 17u, ACT_REASON_PRESET, seq, r->bodies[m].body, NULL,
+				     NULL);
 		if (n <= 0) {
 			return -EINVAL;
 		}
@@ -265,8 +270,8 @@ int act_text_group(const char *p, size_t len, const struct act_coord_group *g,
 		r->op = ACT_TEXT_DO;
 		for (uint8_t i = 0u; i < g->n; i++) {
 			int n = act_kind_command(kind_of != NULL ? kind_of(user, g->m[i].uuid) : NULL,
-						 rest, rl, ACT_REASON_OPERATOR, seq,
-						 r->bodies[i].body);
+						 rest, rl, ACT_REASON_NONE, seq,
+						 r->bodies[i].body, NULL, NULL);
 
 			/* a word this member's kind does not take: no part */
 			r->bodies[i].len = n > 0 ? (uint8_t)n : 0u;
@@ -279,39 +284,27 @@ int act_text_group(const char *p, size_t len, const struct act_coord_group *g,
 	return -EINVAL;
 }
 
-int act_text_result_json(uint32_t id, uint8_t opcode, uint8_t state, uint8_t reason,
-			 const char *refused, char *out, size_t cap)
+int act_text_result(const char *name, uint8_t state, uint8_t reason, const char *transport,
+		    int32_t id, char *out, size_t cap)
 {
-	struct act_json j;
-	char buf[8];
-	const char *rn;
+	const char *sn = transport;
+	int n;
 
-	act_json_init(&j, out, cap);
-	act_json_raw(&j, "{");
-	act_json_int(&j, "id", id);
-	act_json_str(&j, "cmd", act_kind_op_name(opcode, buf));
-	if (refused != NULL) {
-		act_json_str(&j, "state", "refused");
-		act_json_str(&j, "reason", refused);
-	} else if (state == RADIANT_ACT_STATE_NONE) {
-		act_json_str(&j, "state", "no_answer");
+	if (sn == NULL && state != RADIANT_ACT_STATE_NONE) {
+		sn = act_state_name(state);
 	} else {
-		act_json_str(&j, "state", act_state_name(state));
-		if (state == RADIANT_ACT_COMPLETED) {
-			act_json_str(&j, "basis", act_basis_name(reason));
-		} else {
-			rn = act_reason_name(reason);
-			if (rn != NULL) {
-				act_json_str(&j, "reason", rn);
-			} else {
-				act_json_int(&j, "reason", reason);
-			}
-		}
-		act_json_bool(&j, "final", radiant_act_state_terminal(state));
+		sn = sn != NULL ? sn : "lost"; /* never answered */
+		reason = 0u;
 	}
-	(void)act_json_end(&j);
-	act_json_raw(&j, "}");
-	return j.overflow ? -1 : (int)j.len;
+	if (name == NULL || name[0] == '\0') {
+		name = "?";
+	}
+	if (id >= 0) {
+		n = snprintf(out, cap, "%s %s %u id=%ld", name, sn, reason, (long)id);
+	} else {
+		n = snprintf(out, cap, "%s %s %u", name, sn, reason);
+	}
+	return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
 /* ── The view ───────────────────────────────────────────────────────────── */
@@ -349,10 +342,14 @@ static void hear_record(struct act_view *v, int64_t now, const uint8_t page[8])
 			}
 		}
 	}
+	/* a new value or validity is a change; the same one again is not */
+	if (!slot->used || slot->r.quantity != r.quantity || slot->r.value != r.value ||
+	    slot->r.validity != r.validity) {
+		v->changed = true;
+	}
 	slot->used = true;
 	slot->r = r;
 	slot->heard = now;
-	v->changed = true;
 }
 
 void act_view_hear(struct act_view *v, int64_t now, const uint8_t page[8])
@@ -379,52 +376,46 @@ void act_view_hear(struct act_view *v, int64_t now, const uint8_t page[8])
 		hear_record(v, now, page);
 		return;
 	}
-	/* Pages 1 and 2 only: the pages state_json() reads. A kind's other
-	 * pages (summaries, history) would push page 2 out. */
-	if (page[0] == RADIANT_ACT_PAGE_STATE || page[0] == 2u) {
-		uint8_t i = page[0] - 1u;
-
-		if (!v->have[i] || memcmp(v->page[i], page, 8) != 0) {
-			memcpy(v->page[i], page, 8);
-			v->have[i] = true;
+	if (page[0] == RADIANT_ACT_PAGE_STATE) {
+		v->heard1 = now;
+		if (!v->have1 || memcmp(v->page1, page, 8) != 0) {
+			memcpy(v->page1, page, 8);
+			v->have1 = true;
 			v->changed = true;
 		}
 	}
 }
 
-int act_view_json(struct act_view *v, int64_t now, const char *link, uint8_t role, char *out,
-		  size_t cap)
+int act_view_json(struct act_view *v, int64_t now, uint16_t devnum, const char *link,
+		  uint8_t role, char *out, size_t cap)
 {
 	struct act_json j;
 	bool first = true;
 
 	act_json_init(&j, out, cap);
 	act_json_raw(&j, "{");
-	act_json_str(&j, "kind", v->kind != NULL ? v->kind->name : "unknown");
+	act_json_int(&j, "kind", v->kind != NULL ? v->kind->kind : 0);
+	act_json_int(&j, "devnum", devnum);
+	if (v->have1) {
+		int n;
+
+		act_json_raw(&j, "\"page1\":{");
+		n = j.overflow ? -1 : act_kind_page1_json(v->kind, v->page1, &j.buf[j.len],
+							   j.cap - j.len);
+		if (n < 0) {
+			j.overflow = true;
+		} else {
+			j.len += (size_t)n;
+		}
+		act_json_raw(&j, "},");
+		act_json_int(&j, "age_ms", now - v->heard1);
+	}
 	act_json_str(&j, "link", link != NULL ? link : "unpaired");
 	if (role != RADIANT_ACT_ROLE_NONE) {
 		act_json_int(&j, "role", role);
 	}
 	if (v->have48) {
 		act_json_int(&j, "session", v->session_id);
-		act_json_int(&j, "config_rev", v->config_rev);
-	}
-	if (v->last_heard != 0) {
-		act_json_int(&j, "heard_ms", now - v->last_heard);
-	}
-	for (uint8_t i = 0u; i < 2u && v->kind != NULL && v->kind->state_json != NULL; i++) {
-		int n;
-
-		if (!v->have[i] || j.overflow) {
-			continue;
-		}
-		n = v->kind->state_json(v->page[i], &j.buf[j.len], j.cap - j.len);
-		if (n < 0) {
-			j.overflow = true;
-		} else if (n > 0) {
-			j.len += (size_t)n;
-			act_json_raw(&j, ",");
-		}
 	}
 	act_json_raw(&j, "\"records\":[");
 	for (uint8_t i = 0u; i < ACT_VIEW_RECORDS; i++) {

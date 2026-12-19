@@ -584,7 +584,7 @@ static void light_service(void)
 
 /* -- Equipment Components (CONFIG_ANT_DONGLE_ECOMP_CONTROL) -----------------
  *
- * In: radiant/<bridge>/<uuid>/ecomp/set and radiant/<bridge>/ecomp/group/<g>/set
+ * In: radiant/<bridge>/<uuid>/act/set and radiant/<bridge>/act/group/<g>/set
  * (act_text.h), read here and queued to act_ctrl.c. Out: whatever act_ctrl.c
  * has due (results, group outcomes, retained state documents), published by
  * this file's keepalive thread.

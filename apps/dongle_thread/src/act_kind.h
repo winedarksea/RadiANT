@@ -12,9 +12,12 @@
  * A kind gives:
  *   - its identity: kind, device type, observer period (actuator 13.1) and
  *     the page its measurement records ride (future-components 2.5);
- *   - its pages as MQTT state (JSON members) and as sample bus values (the
- *     bridge adapter, docs/radiant-bridge.md section 3);
- *   - its command words, on top of the common ones (act_kind_command());
+ *   - page 1's fields by tools/ant_component.py's names (the MQTT state)
+ *     and its pages as sample bus values (the bridge adapter,
+ *     docs/radiant-bridge.md section 3);
+ *   - its Control Point commands by tools/ant_component_control.py's step
+ *     names, on top of the common ones (act_kind_command()), and its
+ *     parameters' value lengths;
  *   - for a brake, whether page 1 reports it applied (the relay of
  *     future-components 3.8).
  *
@@ -33,6 +36,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define ARRAY_LEN(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
 
 /* A value for the sample bus (struct radiant_sample without the source and
  * the time). */
@@ -75,25 +80,53 @@ static inline void act_value_put(struct act_value *out, uint8_t *n, uint8_t cap,
 	}
 }
 
+/* A page field (tools/ant_component.py's layout item): `width` bits from
+ * bit `bit` of the little-endian word at byte `byte`. */
+struct act_field {
+	const char *name;
+	uint8_t byte;
+	uint8_t bit;
+	uint8_t width;
+	bool sgn;
+};
+
+/* A Control Point parameter: its length in bytes (1-7) and these flags. */
+#define ACT_P_WIDTH    0x07u
+#define ACT_P_REASON   0x08u   /* the command reason (reason=, or the last arg) */
+#define ACT_P_SIGNED   0x10u
+#define ACT_P_OPTIONAL 0x20u
+#define ACT_P_SEQ      0x40u   /* the request sequence: filled in, never an arg */
+#define ACT_OP_PREFIXED 0x01u  /* only as "<prefix>_<name>" (gc_toggle) */
+
+/* A Control Point command by its tools/ant_component_control.py step name. */
+struct act_op {
+	const char *name;
+	uint8_t op;
+	uint8_t flags;
+	uint8_t np;
+	uint8_t p[7];
+};
+
 struct act_kind {
-	const char *name;        /* "fan": the MQTT and log name */
+	const char *name;        /* "fan": the log name */
 	uint8_t kind;            /* RADIANT_ACT_KIND_* */
 	uint8_t device_type;
 	uint16_t period;         /* the observer period, counts */
 	uint8_t record_page;     /* the measurement record page, 0 none */
-	/* A kind page (1-15, not the record page) as JSON members, no braces:
-	 * the length written, 0 for a page it does not show, -1 when `cap`
-	 * is short. */
-	int (*state_json)(const uint8_t page[8], char *out, size_t cap);
-	/* The same page as sample bus values: the count, at most `cap`. */
+	/* Page 1's fields, for the MQTT state document. */
+	const struct act_field *page1;
+	uint8_t npage1;
+	/* The kind's own commands (opcodes 0x10-0x1F), also by
+	 * "<prefix>_<name>". NULL: none. */
+	const char *prefix;
+	const struct act_op *ops;
+	uint8_t nops;
+	/* The value length of each parameter 16, 17, ... (Set Parameter). */
+	const uint8_t *param_w;
+	uint8_t nparam_w;
+	/* A kind page (1-15, not the record page) as sample bus values: the
+	 * count, at most `cap`. */
 	uint8_t (*values)(const uint8_t page[8], struct act_value *out, uint8_t cap);
-	/* A word of the kind (`word`, then its arguments, `args` up to the
-	 * end, may be empty): the body length; -ENOENT not the kind's word
-	 * (the common words are tried next); -EINVAL a bad argument.
-	 * `reason` the command reason byte (0xFF none), `seq` a request
-	 * sequence for the commands that take one. May be NULL. */
-	int (*command)(const char *word, size_t wlen, const char *args, size_t alen,
-		       uint8_t reason, uint8_t seq, uint8_t body[RADIANT_ACT_BODY_MAX]);
 	/* A brake's page 1: 1 applied, 0 released, -1 not a page 1 or the
 	 * application signal not available. NULL for every other kind. */
 	int (*applied)(const uint8_t page[8]);
@@ -114,31 +147,40 @@ extern const size_t act_kind_count;
 const struct act_kind *act_kind_for_device_type(uint8_t device_type);
 const struct act_kind *act_kind_by_name(const char *name, size_t len);
 
-/* ── The command text (MQTT .../ecomp/set) ──────────────────────────────── */
+/* ── The command text (MQTT .../act/set) ────────────────────────────────── */
 
 /*
- * One command per payload: a word and its arguments, separated by spaces;
- * trailing spaces, CR and LF ignored. The kind's words first, then these:
+ * One command per payload (tools/example_aero_automation.py's CONTRACT):
  *
- *   stop | cancel | hold | toggle | lock | unlock | restore
- *   clear_fault | release_control
- *   mode <0-15>            SET_MODE (actuator 12.7)
- *   preset <0-14>          APPLY_PRESET (the component's own, page 55)
- *   move <0-100>           MOVE_TO, the kind's main percentage
- *   position <0-255>       SET_POSITION, the kind's semantic id
- *   step <-128..127, !0>   STEP
- *   calibrate [routine]    CALIBRATE
- *   raw <2-16 hex digits>  any body, opcode first (service, parameters)
+ *   <command> [<arg> ...] [reason=<0-255>] [id=<0-65535>]
  *
- * The body length, or -EINVAL. `reason`: the command reason byte the
- * Motion and Mode commands carry (0x00 operator, 0x10 preset; 0xFF none).
+ * <command> a Control Point command by its tools/ant_component_control.py
+ * step name: the common ones (stop, cancel, set_mode, apply_preset,
+ * restore_previous, lock, unlock, clear_fault, calibrate, reset_counters,
+ * describe, query, keep_alive, input, get_descriptor, get_parameter,
+ * set_parameter, remove_controller, set_role, open_window, teach, move_to,
+ * set_position, step, toggle, hold, release_control) and the kind's own,
+ * short or "<prefix>_<name>". The args are the parameters in order, as
+ * decimals; the request sequence is filled in (`seq`); the reason is the
+ * last parameter or reason=, and with neither `reason` (0xFF: none, the
+ * parameter left out) is used. query takes <page> [<d1> <d2>] (page 70,
+ * a data page request); get_parameter <id> [<index>]; set_parameter <id>
+ * <value>, its length the parameter's. request_control and add_controller
+ * are the link's, not a command here.
+ *
+ * The body length (opcode first, the rest 0xFF), or -EINVAL. `name` (may
+ * be NULL) gets the command word as written, at most ACT_NAME_MAX - 1
+ * characters; `id` (may be NULL) the id= token, -1 none.
  */
-int act_kind_command(const struct act_kind *k, const char *p, size_t len, uint8_t reason,
-		     uint8_t seq, uint8_t body[RADIANT_ACT_BODY_MAX]);
+#define ACT_NAME_MAX 24u
 
-/* The opcode's name for a result ("move", "speed" is "move"), or "op_XX"
- * written into `buf`. */
-const char *act_kind_op_name(uint8_t opcode, char buf[8]);
+int act_kind_command(const struct act_kind *k, const char *p, size_t len, uint8_t reason,
+		     uint8_t seq, uint8_t body[RADIANT_ACT_BODY_MAX], char name[ACT_NAME_MAX],
+		     int32_t *id);
+
+/* Page 1 as JSON members, no braces, by the kind's field names: the
+ * length written, or -1 when `cap` is short. */
+int act_kind_page1_json(const struct act_kind *k, const uint8_t page[8], char *out, size_t cap);
 
 /* Parsing helpers the kinds share. */
 bool act_word_is(const char *p, size_t len, const char *w);
@@ -150,8 +192,8 @@ bool act_token(const char **p, size_t *len, const char **tok, size_t *tlen);
 
 /* ── Names for the result and state text ────────────────────────────────── */
 
-/* "accepted" ... "partially_completed", "none" for 15 and "no_answer" never
- * comes from here (the caller says it). */
+/* "accepted" ... "failed", "partial" (tools/example_aero_automation.py's
+ * result states), "none" for 15. */
 const char *act_state_name(uint8_t state);
 /* The reason code's name (actuator 15.5), or NULL for a kind or unknown
  * code. For *completed* the byte is the completion basis: act_basis_name. */
