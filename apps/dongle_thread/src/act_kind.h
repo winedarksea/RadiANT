@@ -106,6 +106,7 @@ extern const struct act_kind act_kind_strength;
 extern const struct act_kind act_kind_aero;
 extern const struct act_kind act_kind_dropper;
 extern const struct act_kind act_kind_suspension;
+extern const struct act_kind act_kind_shifting;
 
 /* Every kind this image knows, and the one for a device type (NULL). */
 extern const struct act_kind *const act_kind_table[];

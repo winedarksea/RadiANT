@@ -14,6 +14,7 @@
 #include <radiant/radiant_act_brake.h>
 #include <radiant/radiant_act_dropper.h>
 #include <radiant/radiant_act_fan.h>
+#include <radiant/radiant_act_shifting.h>
 #include <radiant/radiant_act_suspension.h>
 #include <radiant/radiant_act_tire.h>
 #include <radiant/radiant_bridge.h>
@@ -41,7 +42,7 @@ ZTEST_SUITE(act_kind, NULL, NULL, NULL, NULL, NULL);
 
 ZTEST(act_kind, test_table_by_device_type)
 {
-	static const uint8_t types[] = { 0x62, 0x63, 0x64, 0x65, 0x66, 0x73, 0x74 };
+	static const uint8_t types[] = { 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x73, 0x74 };
 
 	zassert_equal(act_kind_count, ARRAY_SIZE(types));
 	for (size_t i = 0u; i < ARRAY_SIZE(types); i++) {
@@ -56,6 +57,7 @@ ZTEST(act_kind, test_table_by_device_type)
 	}
 	zassert_is_null(act_kind_for_device_type(0x78));
 	zassert_equal_ptr(act_kind_by_name(S("tire")), &act_kind_tire);
+	zassert_equal_ptr(act_kind_by_name(S("gear_changer")), &act_kind_shifting);
 	zassert_is_null(act_kind_by_name(S("gear")));
 	/* only the brake feeds the relay */
 	for (size_t i = 0u; i < act_kind_count; i++) {
@@ -195,6 +197,50 @@ static void cmd_bad(const struct act_kind *k, const char *text)
 	uint8_t body[RADIANT_ACT_BODY_MAX];
 
 	zassert_true(act_kind_command(k, text, strlen(text), 0x00, 7, body) < 0, "\"%s\"", text);
+}
+
+/* The gear changer: page 1 and 2 values, its words. */
+ZTEST(act_kind, test_gear_changer)
+{
+	struct radiant_act_shifting_p1 p = {
+		.gear = 7, .requested_gear = 9, .request_present = true, .gear_count = 12,
+		.moving = true, .basis = 1, .last_procedure = RADIANT_ACT_EXECUTING,
+	};
+	struct radiant_act_shifting_p2 p2 = { .trim = -2, .refused_harder = 3 };
+	uint8_t page[8];
+	struct act_value v[ACT_VALUES_MAX];
+	char json[256];
+	uint8_t n;
+
+	radiant_act_shifting_p1_encode(&p, page);
+	n = act_kind_shifting.values(page, v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 7);
+	zassert_equal(find_value(v, n, ACT_FIELD_REQUESTED)->raw, 9);
+	zassert_equal(find_value(v, n, ACT_FIELD_MOVING)->raw, 1);
+	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0)->raw, 12, "gear count");
+	zassert_true(act_kind_shifting.state_json(page, json, sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "\"gear\":7,\"requested\":9,\"gear_count\":12"), "%s",
+			 json);
+	/* a lost position (0xFE) is no gear */
+	p.gear = 0xFE;
+	radiant_act_shifting_p1_encode(&p, page);
+	n = act_kind_shifting.values(page, v, ACT_VALUES_MAX);
+	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
+	radiant_act_shifting_p2_encode(&p2, page);
+	zassert_true(act_kind_shifting.state_json(page, json, sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "\"trim\":-2"), "%s", json);
+	zassert_not_null(strstr(json, "\"refused_harder\":3"), "%s", json);
+
+	cmd_ok(&act_kind_shifting, "shift 2", (const uint8_t[]){ 0x10, 7, 2, 0x00 }, 4);
+	cmd_ok(&act_kind_shifting, "shift -1", (const uint8_t[]){ 0x10, 7, 0xFF, 0x00 }, 4);
+	cmd_ok(&act_kind_shifting, "gear 5", (const uint8_t[]){ 0x11, 5, 0x00 }, 3);
+	cmd_ok(&act_kind_shifting, "front_toggle", (const uint8_t[]){ 0x12, 7, 0x00 }, 3);
+	cmd_ok(&act_kind_shifting, "recover", (const uint8_t[]){ 0x13, 0x00 }, 2);
+	cmd_ok(&act_kind_shifting, "trim -3", (const uint8_t[]){ 0x14, 7, 0xFD, 0x00 }, 4);
+	cmd_bad(&act_kind_shifting, "shift 0");
+	cmd_bad(&act_kind_shifting, "gear 0");
+	cmd_bad(&act_kind_shifting, "shift 200");
+	cmd_bad(&act_kind_shifting, "recover now");
 }
 
 ZTEST(act_kind, test_common_words)

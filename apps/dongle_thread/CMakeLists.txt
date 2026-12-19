@@ -409,7 +409,8 @@ if(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_strength.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_aero.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_dropper.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_suspension.c")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_suspension.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_shifting.c")
 endif()
 
 # ── The hostless node's identity (compat-C6) ────────────────────────────────

@@ -24,6 +24,7 @@ target_sources(app PRIVATE
   ${src}/act_kind_aero.c
   ${src}/act_kind_dropper.c
   ${src}/act_kind_suspension.c
+  ${src}/act_kind_shifting.c
   ${src}/act_coord.c
   ${src}/act_relay.c
   ${src}/act_text.c
@@ -37,6 +38,7 @@ target_sources(app PRIVATE
   ${radiant}/src/profiles/radiant_act_aero.c
   ${radiant}/src/profiles/radiant_act_dropper.c
   ${radiant}/src/profiles/radiant_act_suspension.c
+  ${radiant}/src/profiles/radiant_act_shifting.c
   ${radiant}/src/radiant_sec_aes.c
 )
 target_include_directories(app PRIVATE ${radiant}/include ${src})

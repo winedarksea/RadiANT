@@ -2,8 +2,8 @@
 /*
  * act_ctrl.h - the dongle as a RadiANT controller of bound Equipment
  * Components (CONFIG_ANT_DONGLE_ECOMP_CONTROL): a fan, brake, tire, aero
- * element, strength machine, dropper or suspension element that
- * src/self_channels.c bound and pinned to a self channel.
+ * element, strength machine, dropper, suspension element or gear changer
+ * that src/self_channels.c bound and pinned to a self channel.
  *
  * What it adds, on the kernel-free modules beside it:
  *   - a controller slot per component (CONFIG_ANT_DONGLE_ECOMP_SLOTS), each

@@ -25,6 +25,7 @@ const struct act_kind *const act_kind_table[] = {
 	&act_kind_tire,
 	&act_kind_strength,
 	&act_kind_fan,
+	&act_kind_shifting,
 };
 
 const size_t act_kind_count = sizeof(act_kind_table) / sizeof(act_kind_table[0]);

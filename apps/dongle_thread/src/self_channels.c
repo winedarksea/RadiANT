@@ -232,8 +232,8 @@ static const struct self_profile self_profiles[] = {
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 	/* RadiANT Equipment Components (docs/radiant-actuator.md 13.1, the
 	 * observer periods; act_link_period_for()): the fan at 8192, brake,
-	 * aero, tire and strength at 4096, the dropper and the suspension
-	 * element on the standby grid, opened at 8190 (every 30th 273-count
+	 * aero, tire and strength at 4096, the dropper, the suspension
+	 * element and the gear changer on the standby grid, opened at 8190 (every 30th 273-count
 	 * slot). RF 57 and the public network, as every row here. */
 	{ 0x62u, 8192u, SELF_SEARCH_TICKS_25_S, "fan" },
 	{ 0x63u, 4096u, SELF_SEARCH_TICKS_25_S, "brake" },
@@ -242,6 +242,7 @@ static const struct self_profile self_profiles[] = {
 	{ 0x66u, 4096u, SELF_SEARCH_TICKS_25_S, "strength" },
 	{ 0x73u, 8190u, SELF_SEARCH_TICKS_25_S, "dropper" },
 	{ 0x74u, 8190u, SELF_SEARCH_TICKS_25_S, "suspension" },
+	{ 0x67u, 8190u, SELF_SEARCH_TICKS_25_S, "gear changer" },
 #endif
 };
 
