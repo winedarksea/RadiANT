@@ -1570,6 +1570,11 @@ def decode_control_point(kind: int, body: bytes, radiant=False) -> dict:
         width = spec[1] if spec else len(rest) - pos
         if len(rest) < pos + width:
             out["incomplete"] = True  # a value shorter than its type
+        elif spec and any(not radiant or b != 0xFF
+                          for b in rest[pos + width:]):
+            # longer than its type: more bytes on BLE, or a byte other
+            # than the 0xFF padding after the value on RadiANT (15.1)
+            out["incomplete"] = True
         out["value"] = from_le(rest[pos:pos + width],
                                signed=bool(spec and spec[0] in TYPE_SIGNED))
         out["value_length"] = width
@@ -2419,6 +2424,7 @@ PAIR_FRAME_RETRIES = 4
 PAIR_ROOT_PASSES = 3
 PAIR_FRAME_ORDER = (0, 1, 2, 3, 0, 4, 5, 6)   # page 60 frames, 28.1.1
 XAUTH_W_DEFAULT = 4
+STALE_MESSAGES = 4   # a stale-session window without X_AUTH (14.1 check 3)
 
 PAGE60_BEACON = [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
                  f("has_ble", 3, 2, 1), f("x_auth", 3, 3, 1), k(3, 4, 4, 0),
@@ -2633,6 +2639,14 @@ class Section28Hooks:
     def frozen_page1(self, component, page):
         """Page 1 as sent: every copy in one period the same (28.2.2)."""
         return page
+
+    def stale_window_index(self, component):
+        """(message index, W) when stale-session windows align to page 1's
+        X_AUTH windows (28.2.6), or None: any 4 consecutive messages."""
+        return None
+
+    def power_lost(self, component):
+        """RAM is gone: the window, its key pair and the root sets with it."""
 
     def stale_answer_allowed(self, component):
         """Whether a stale-session answer may take a window now: at most
@@ -3231,6 +3245,7 @@ class Component:
         self.public_q = collections.deque()
         self.status_q = collections.deque()
         self.event_q = collections.deque()
+        self._stale = None
         self.wake48 = True
         self.failed_total = 0
         self.rate_capped = 0
@@ -3274,6 +3289,10 @@ class Component:
         """Power loss (0), a battery swap (1) or a fault reset (2): RAM is
         gone, NVM (the table, persisting parameters, the lock) stays."""
         self._drop_procedures()
+        if self.window != WINDOW_CLOSED:
+            self.window = WINDOW_CLOSED     # a window is RAM: it ends unseen
+            self.window_until = None
+        self.s28.power_lost(self)
         self.mode = MODE_MANUAL
         self.override = None
         self.at_fallback = False
@@ -3634,12 +3653,14 @@ class Component:
             return self._refuse(proc, REJECTED, R_NOT_SUPPORTED)
         if slot is not None and slot.pending and opcode != OP_REQUEST_CONTROL:
             return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
+        if proc.age(self.now) > proc.max_age_ms:         # 14.1 check 7
+            # before the role, the parameters and the state: the age is
+            # the last of 14.1's checks, ahead of the opcode's own
+            if opcode == OP_REQUEST_CONTROL and slot is not None and \
+                    slot.pending and slot.transport == TRANSPORT_RADIANT:
+                self.s28.confirm(self, slot)   # whatever its result (28.1.6)
+            return self._refuse(proc, EXPIRED, R_NONE)
         if proc.cls == CLS_SESSION:
-            if proc.age(self.now) > proc.max_age_ms:     # 14.1 check 7
-                if opcode == OP_REQUEST_CONTROL and slot.pending and \
-                        slot.transport == TRANSPORT_RADIANT:
-                    self.s28.confirm(self, slot)   # whatever its result (28.1.6)
-                return self._refuse(proc, EXPIRED, R_NONE)
             return self._session_command(slot, proc)
         if not slot.session_active:
             return self._refuse(proc, REJECTED, R_STALE_SESSION)
@@ -3658,8 +3679,6 @@ class Component:
             return self._refuse(proc, BLOCKED, R_NOT_STATIONARY)
         if verdict == IN_SERVICE and self.mode != MODE_SERVICE:
             return self._refuse(proc, BLOCKED, R_MODE)
-        if proc.age(self.now) > proc.max_age_ms:
-            return self._refuse(proc, EXPIRED, R_NONE)
         if proc.cls == CLS_CONFIG:
             holder = self.config_holder
             if holder and holder[0] != slot_index and \
@@ -3746,6 +3765,8 @@ class Component:
             return REJECTED, R_NOT_SUPPORTED
         if not pd.writable:
             return REJECTED, R_NOT_SUPPORTED
+        if f.get("incomplete"):        # not the length its type fixes (15.1)
+            return REJECTED, R_INVALID_PARAMETER
         value = f["value"]
         if pd.is_list:
             if f.get("index", 0xFF) >= pd.list_length:
@@ -4950,8 +4971,10 @@ class Component:
                                    "reason": R_STALE_SESSION, "progress": 0xFF,
                                    "remaining": 0xFF, "seq": self.seq,
                                    "reason_class": CR_NONE}, page=PAGE_STATUS)
-            self.status_q.append([page, 2])
-            self.wake48 = True
+            # one whole clear window of page 48 and this answer (14.1
+            # check 3, 28.2.6): see _stale_pick
+            self._stale = {"page": page, "on": False, "left": STALE_MESSAGES,
+                           "end": None, "i": 0}
             return None
         if not self._rate_ok():
             return None
@@ -5121,9 +5144,10 @@ class Component:
                              page=PAGE_FAULTS)]
         for s in self.used_slots():
             if s.transport == TRANSPORT_RADIANT:
+                # byte 6 is the total row's only: 0xFF in a slot row (20.2)
                 pages.append(encode_page(self.kind, {
                     "record_type": 1, "slot": s.index, "failed": s.failed_tags,
-                    "rate_capped": self.rate_capped}, page=PAGE_FAULTS))
+                    "rate_capped": 0xFF}, page=PAGE_FAULTS))
         return pages
 
     def declarations(self):
@@ -5193,6 +5217,7 @@ class Component:
     discovery_cycle = 0
     _removed_keys = {}
     _last_stale_msg = None
+    _stale = None
     _discovery_due = 0
     _cadence_due = None
     _fault_due = False
@@ -5243,12 +5268,44 @@ class Component:
         data = self.page1() if page == 1 else self.kind_page(page)
         return data, None, None
 
+    def _stale_pick(self):
+        """A stale-session answer's whole clear window (14.1 check 3,
+        28.2.6): page 48 and the answer alternate, nothing else, for W
+        message periods starting at a window boundary with X_AUTH, else
+        for 4 consecutive messages."""
+        st = self._stale
+        if st is None:
+            return None
+        aligned = self.s28.stale_window_index(self)
+        if aligned is not None:
+            m, w = aligned
+            if not st["on"]:
+                if m % w:
+                    return None
+                st["on"], st["end"] = True, m + w
+            elif m >= st["end"] or m < st["end"] - w:
+                self._stale = None
+                return None
+        else:
+            if st["left"] <= 0:
+                self._stale = None
+                return None
+            st["on"] = True
+            st["left"] -= 1
+        page = self.page48() if st["i"] % 2 == 0 else st["page"]
+        st["i"] += 1
+        return page
+
     def radiant_message(self):
         """The next message of the broadcast (one per channel period)."""
         self.tick()
         n = self.msg_index
         self.msg_index += 1
-        page, slot, counter = self._pick(n)
+        stale = self._stale_pick()
+        if stale is not None:
+            page, slot, counter = stale, None, None
+        else:
+            page, slot, counter = self._pick(n)
         if slot is not None:
             s = self.slot_of(slot)
             k_sess = s.k_sess if s is not None else \
@@ -5274,7 +5331,8 @@ class Component:
 
     def _something_new(self):
         return bool(self.wake48 or self.tagged_q or self.public_q or
-                    self.status_q or self.event_q)
+                    self.status_q or self.event_q or
+                    (self._stale is not None and self._stale["on"]))
 
     def radiant_slot(self):
         """One slot of the standby grid (dropper, suspension, gear changer):

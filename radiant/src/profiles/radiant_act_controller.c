@@ -112,6 +112,15 @@ static int burst(struct radiant_act_ctl *c, uint32_t counter, uint8_t code,
 	return radiant_act_burst_seal(&c->k_sess, &peer, out);
 }
 
+void radiant_act_ctl_destroy(struct radiant_act_ctl *c)
+{
+	if (c == NULL) {
+		return;
+	}
+	radiant_sec_key_destroy(&c->k_sess);
+	radiant_sec_wipe(c, sizeof(*c));
+}
+
 void radiant_act_ctl_init(struct radiant_act_ctl *c, const uint8_t k_slot[16],
 			  uint8_t slot, uint8_t device_type, uint16_t devnum,
 			  uint32_t restored_end,
@@ -442,6 +451,7 @@ static void pair_fail(struct radiant_act_pairer *p,
 		      enum radiant_act_pair_state why)
 {
 	p->state = why;
+	radiant_sec_wipe(p->scalar, sizeof(p->scalar)); /* the window is over */
 }
 
 int radiant_act_pairer_init(struct radiant_act_pairer *p, int64_t now_ms,
@@ -592,6 +602,9 @@ enum radiant_act_pair_state radiant_act_pairer_hear(
 			pair_fail(p, RADIANT_ACT_PAIRER_FAILED); /* refused key */
 			break;
 		}
+		/* one exchange per window: the private key is spent (its
+		 * public set, sent on every try, stays in my_set) */
+		radiant_sec_wipe(p->scalar, sizeof(p->scalar));
 		p->state = RADIANT_ACT_PAIRER_SENDING;
 		p->reply_index = 0;
 		p->tries = 0;

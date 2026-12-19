@@ -444,6 +444,26 @@ class ComponentSection28(A.Section28Hooks):
             return (m // self.w) % ROUTINE_EVERY == ROUTINE_EVERY - 1
         return True
 
+    def stale_window_index(self, c):
+        if not self.keyed:
+            return None
+        return self.message_index(c), self.w
+
+    def power_lost(self, c):
+        """RAM is gone: an open window ends unseen (no result frame), its
+        key pair with it; a pending slot it made is freed, not removed
+        (28.2.5); the root sets queued are dropped."""
+        win = self.win
+        if win is not None and win.get("slot") is not None:
+            slot = c.slot_of(win["slot"])
+            if slot is not None and slot.pending:
+                self._freeing = True
+                c._remove_slot(win["slot"], cause=0)
+                self._freeing = False
+                self._count(c, "pending_freed")
+        self.win = None
+        self.root_queue, self.root_frames = [], []
+
     def stale_answer_allowed(self, c):
         """At most one stale-session window in any 4W messages (28.2.6)."""
         if not self.keyed:

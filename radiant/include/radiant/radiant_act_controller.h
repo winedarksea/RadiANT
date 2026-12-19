@@ -98,6 +98,8 @@ void radiant_act_ctl_init(struct radiant_act_ctl *c, const uint8_t k_slot[16],
 			  const struct radiant_act_ctl_io *io);
 int radiant_act_ctl_set_session(struct radiant_act_ctl *c,
 				uint32_t session_id);
+/* Unpaired, or done with: K_slot and K_sess wiped, the whole state zeroed. */
+void radiant_act_ctl_destroy(struct radiant_act_ctl *c);
 
 /* A new command: the 24-byte burst and its counter. -EAGAIN with no session,
  * -EINVAL for a body of 0 or more than 8 bytes, -EIO when the counter block
