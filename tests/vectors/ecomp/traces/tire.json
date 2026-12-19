@@ -1,0 +1,496 @@
+{
+  "spec": "docs/radiant-future-components.md",
+  "section": "§6 devices 5-7, §5, §2.7, §2.11",
+  "scenarios": [
+    {
+      "name": "device 5: both directions, the reservoir page, a static-only reading after the settle time",
+      "covers": ["§6 device 5", "§5.8 rule 7 measure before trusting", "§5.10 page 4"],
+      "device": "tire-reservoir",
+      "steps": [
+        {
+          "do": "check",
+          "expect": {
+            "pages": [
+              {
+                "page": 57,
+                "sub": 16,
+                "fields": {"inflation_source": 3, "deflation_method": 1, "static_only": 1, "settle_ms": 2000},
+                "hex": "3910030103FDD007"
+              }
+            ]
+          }
+        },
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "pages": [{"page": 1, "fields": {"target": 4000}}]}
+        },
+        {
+          "do": "messages",
+          "count": 32,
+          "expect": {"heard": [{"page": 4, "fields": {"level": 100}, "min": 1, "hex": "040164204EFFFFFF"}]}
+        },
+        {
+          "do": "advance",
+          "ms": 6500,
+          "expect": {"outcome": {"up": ["EXECUTING", "R_NONE"]}, "state": {"pressure": {"approx": 4000, "tol": 1}}}
+        },
+        {
+          "do": "advance",
+          "ms": 2000,
+          "expect": {
+            "outcome": {"up": ["COMPLETED", "BASIS_MEASURED"]},
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"pressure": 4000, "target": 4000, "target_set": 1},
+                "hex": "0102A00FA00F04FF"
+              }
+            ],
+            "gatt": [
+              {
+                "char": "data",
+                "fields": {"pressure": 4000, "target": 4000},
+                "hex": "000000A00FA00F0400A00F00030100DC0570173200"
+              }
+            ]
+          }
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "down",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 2000},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {"do": "advance", "ms": 13000, "expect": {"outcome": {"down": ["COMPLETED", "BASIS_MEASURED"]}}},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "fine",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 2003},
+          "expect": {"result": ["COMPLETED", "BASIS_ALREADY"]}
+        }
+      ]
+    },
+    {
+      "name": "the order of checks: the first row that applies answers",
+      "covers": [
+        "§5.6 order of checks",
+        "§6 device 7 direction not supported on inflate",
+        "§6 stale and invalid measurements"
+      ],
+      "device": "tire-deflate-vent",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {"do": "set", "params": {"16": null}},
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 9000},
+          "expect": {"result": ["BLOCKED", "R_NOT_CONFIGURED"]}
+        },
+        {"do": "set", "params": {"16": 1500}},
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 9000},
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"]}
+        },
+        {"do": "local", "call": "measure", "kwargs": {"valid": false}},
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3520},
+          "expect": {"result": ["BLOCKED", "R_MEASUREMENT_STALE"], "pages": [{"page": 1, "fields": {"validity": 2}}]}
+        },
+        {"do": "local", "call": "measure", "args": [3500]},
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3520},
+          "expect": {"result": ["COMPLETED", "BASIS_ALREADY"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3600},
+          "expect": {"result": ["REJECTED", "R_DIRECTION"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["REJECTED", "R_DIRECTION"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "let down",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3000},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {"do": "advance", "ms": 10500, "expect": {"outcome": {"let down": ["COMPLETED", "BASIS_MEASURED"]}}}
+      ]
+    },
+    {
+      "name": "device 6: pending while waiting for wheel speed, then running; expired when the speed never comes",
+      "covers": ["§6 device 6", "§5.8 rule 8 waiting is not failing", "§5.6 validity and execution are separate limits"],
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 2700},
+          "expect": {"result": ["PENDING", "R_WAIT_WHEEL_SPEED"]}
+        },
+        {"do": "advance", "ms": 2000, "expect": {"outcome": {"up": ["PENDING", "R_WAIT_WHEEL_SPEED"]}}},
+        {"do": "local", "call": "set_wheel_speed", "args": [40]},
+        {"do": "advance", "ms": 100, "expect": {"outcome": {"up": ["EXECUTING", "R_NONE"]}}},
+        {
+          "do": "advance",
+          "ms": 10500,
+          "expect": {"outcome": {"up": ["COMPLETED", "BASIS_MEASURED"]}, "state": {"pressure": 2700}}
+        },
+        {"do": "local", "call": "set_wheel_speed", "args": [0]},
+        {"do": "local", "call": "measure"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "never",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3000},
+          "expect": {"result": ["PENDING", "R_WAIT_WHEEL_SPEED"]}
+        },
+        {
+          "do": "advance",
+          "ms": 5100,
+          "expect": {"outcome": {"never": ["EXPIRED", "R_NONE"]}, "state": {"pressure": 2700, "target": 2700}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 2000},
+          "expect": {"result": ["REJECTED", "R_DIRECTION"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_STEP", "steps": -1},
+          "expect": {"result": ["REJECTED", "R_DIRECTION"]}
+        }
+      ],
+      "devices": {"dut": {"ref": "tire-wheel-pump", "params": {"6": 500}}}
+    },
+    {
+      "name": "a tire STEP after the pressure drifted from a finished target steps from the pressure",
+      "covers": ["§6 a tire STEP after the pressure drifted from a finished target", "§5.6 what STEP steps from"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "set",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3500}
+        },
+        {"do": "advance", "ms": 8000, "expect": {"outcome": {"set": ["COMPLETED", "BASIS_MEASURED"]}}},
+        {"do": "local", "call": "measure", "args": [3200]},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "step",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "pages": [{"page": 1, "fields": {"pressure": 3200, "target": 3300}}]
+          }
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "stack",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "outcome": {"step": ["SUPERSEDED", "R_NONE"]},
+            "state": {"target": 3400}
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 5000,
+          "expect": {"outcome": {"stack": ["COMPLETED", "BASIS_MEASURED"]}, "state": {"pressure": 3400}}
+        }
+      ]
+    },
+    {
+      "name": "CANCEL in Maintain mode: the pressure reached becomes the setpoint",
+      "covers": ["§6 CANCEL in Maintain mode", "§5.6 CANCEL", "§5.7 Maintain"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "set",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000}
+        },
+        {"do": "advance", "ms": 13000, "expect": {"outcome": {"set": ["COMPLETED", "BASIS_MEASURED"]}}},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "maintain",
+          "fields": {"opcode": "OP_SET_MODE", "mode": "TIRE_MAINTAIN"},
+          "expect": {"result": ["COMPLETED", 0], "state": {"mode": "TIRE_MAINTAIN"}}
+        },
+        {"do": "local", "call": "measure", "args": [3900]},
+        {
+          "do": "advance",
+          "ms": 100,
+          "expect": {"events": ["EV_AUTOMATIC_CHANGE"], "state": {"motion.state": "EXECUTING", "target": 4000}}
+        },
+        {"do": "advance", "ms": 200},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "cancel",
+          "fields": {"opcode": "OP_CANCEL"},
+          "expect": {"result": ["COMPLETED", 0], "state": {"target": {"min": 3920, "max": 3940}}}
+        },
+        {
+          "do": "advance",
+          "ms": 5000,
+          "expect": {"state": {"pressure": {"min": 3920, "max": 3940}}, "no_events": ["EV_AUTOMATIC_CHANGE"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "step",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": {"min": 4020, "max": 4040}}}
+        }
+      ]
+    },
+    {
+      "name": "a pump that pauses to cool during a change; a pause that outlasts the execution limit",
+      "covers": ["§6 a pump that pauses to cool during a change", "§2.7 too hot", "§5.6 the pump must cool"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000}
+        },
+        {"do": "advance", "ms": 3000},
+        {"do": "set", "attrs": {"too_hot": true}},
+        {"do": "advance", "ms": 100, "expect": {"outcome": {"up": ["EXECUTING", "R_TOO_HOT"]}}},
+        {"do": "advance", "ms": 3000, "expect": {"state": {"pressure": {"min": 3290, "max": 3320}}}},
+        {"do": "set", "attrs": {"too_hot": false}},
+        {"do": "advance", "ms": 100, "expect": {"outcome": {"up": ["EXECUTING", "R_NONE"]}}},
+        {"do": "advance", "ms": 10000, "expect": {"outcome": {"up": ["COMPLETED", "BASIS_MEASURED"]}}},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "hot start",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3000},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {"do": "set", "attrs": {"too_hot": true}, "params": {"25": 5}},
+        {"do": "advance", "ms": 100, "expect": {"outcome": {"hot start": ["EXECUTING", "R_TOO_HOT"]}}},
+        {"do": "advance", "ms": 5000, "expect": {"outcome": {"hot start": ["FAILED", "R_TOO_HOT"]}}},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "waits",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3000},
+          "expect": {"result": ["PENDING", "R_TOO_HOT"]}
+        }
+      ]
+    },
+    {
+      "name": "a sensor that fails mid-change; a stale reading; an empty reservoir",
+      "covers": ["§6 stale and invalid measurements", "§5.6 sensor fails during a change", "§5.6 reservoir exhausted"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000}
+        },
+        {"do": "advance", "ms": 2000},
+        {
+          "do": "local",
+          "call": "measure",
+          "kwargs": {"valid": false},
+          "expect": {
+            "outcome": {"up": ["FAILED", "R_SENSOR"]},
+            "faults": [[2, 2, 2, 255]],
+            "pages": [{"page": 1, "fields": {"validity": 2, "fault": 1}, "hex": "0103800CFFFF8EFF"}]
+          }
+        },
+        {"do": "local", "call": "measure", "args": [3200]},
+        {"do": "local", "call": "clear_faults", "expect": {"events": ["EV_FAULT_CLEARED"], "faults": []}},
+        {"do": "advance", "ms": 11000},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "stale",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000},
+          "expect": {"result": ["BLOCKED", "R_MEASUREMENT_STALE"], "pages": [{"page": 1, "fields": {"validity": 1}}]}
+        },
+        {"do": "local", "call": "measure", "args": [3200]},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "empty",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000}
+        },
+        {"do": "advance", "ms": 1000},
+        {"do": "set", "attrs": {"reservoir_empty": true}},
+        {
+          "do": "advance",
+          "ms": 100,
+          "expect": {
+            "outcome": {"empty": ["FAILED", "R_RESERVOIR_EMPTY"]},
+            "state": {"pressure": {"min": 3290, "max": 3320}}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a duplicate relative command runs once on both bindings",
+      "covers": ["§6 duplicate and out-of-order commands", "§5.6 duplicate request", "actuator §6 request sequence"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "step",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": 3100}}
+        },
+        {
+          "do": "retransmit",
+          "as": "rider",
+          "id": "step",
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": 3100}}
+        },
+        {"do": "advance", "ms": 3500, "expect": {"outcome": {"step": ["COMPLETED", "BASIS_MEASURED"]}}}
+      ]
+    },
+    {
+      "name": "out of order on RadiANT: an older counter is dropped silently; a repeat is answered",
+      "covers": ["§6 duplicate and out-of-order commands", "§5.6 duplicate request", "actuator §6 counters"],
+      "bindings": ["radiant"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "first",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3500},
+          "lost": true
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "second",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3300},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "retransmit",
+          "as": "rider",
+          "id": "first",
+          "expect": {"no_answer": true, "state": {"target": 3300}}
+        },
+        {"do": "advance", "ms": 6000, "expect": {"outcome": {"second": ["COMPLETED", "BASIS_MEASURED"]}}},
+        {
+          "do": "retransmit",
+          "as": "rider",
+          "id": "second",
+          "expect": {"result": ["COMPLETED", "BASIS_MEASURED"], "state": {"target": 3300}}
+        }
+      ]
+    },
+    {
+      "name": "a preset over devices 6 and 7 that completes partially",
+      "covers": ["§6 device 7 a preset with device 6 that completes partially", "§2.11 group operations"],
+      "devices": {
+        "rear": {"ref": "tire-wheel-pump", "params": {"29.0": 3000}},
+        "front": {"ref": "tire-deflate-vent", "config": {"devnum": 4661}, "params": {"29.0": 3000}}
+      },
+      "steps": [
+        {"do": "pair", "on": "rear", "as": "rear", "window": "WINDOW_REMOTE"},
+        {"do": "pair", "on": "front", "as": "front", "window": "WINDOW_REMOTE"},
+        {
+          "do": "group",
+          "id": "road",
+          "members": [
+            {"as": "rear", "fields": {"opcode": "OP_APPLY_PRESET", "preset": 0}},
+            {"as": "front", "fields": {"opcode": "OP_APPLY_PRESET", "preset": 0}}
+          ],
+          "expect": {
+            "outcome": {"rear:road.rear": ["PENDING", "R_WAIT_WHEEL_SPEED"], "front:road.front": ["EXECUTING", "R_NONE"]},
+            "group": {"road": ["PENDING", "R_NONE"]}
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 1100,
+          "expect": {"outcome": {"rear:road.rear": ["EXPIRED", "R_NONE"]}, "group": {"road": ["EXECUTING", "R_NONE"]}}
+        },
+        {
+          "do": "advance",
+          "ms": 10000,
+          "expect": {
+            "outcome": {"front:road.front": ["COMPLETED", "BASIS_MEASURED"]},
+            "group": {"road": ["PARTIAL", "R_NONE"]},
+            "state": {"front:pressure": 3000, "rear:pressure": 2500}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a group with one configured member switched off",
+      "covers": ["§6 a group with one configured member switched off", "§2.11 the members are the configured ones"],
+      "devices": {
+        "rear": {"ref": "tire-wheel-pump", "attrs": {"wheel_speed": 40}},
+        "front": {"ref": "tire-reservoir", "config": {"devnum": 4661}}
+      },
+      "steps": [
+        {"do": "pair", "on": "rear", "as": "rear", "window": "WINDOW_REMOTE"},
+        {"do": "pair", "on": "front", "as": "front", "window": "WINDOW_REMOTE"},
+        {"do": "switch", "on": "rear"},
+        {
+          "do": "group",
+          "id": "both",
+          "members": [
+            {"as": "rear", "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 2700}},
+            {"as": "front", "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3500}}
+          ],
+          "expect": {"outcome": {"front:both.front": ["EXECUTING", "R_NONE"]}}
+        },
+        {
+          "do": "advance",
+          "ms": 8000,
+          "expect": {
+            "outcome": {"front:both.front": ["COMPLETED", "BASIS_MEASURED"], "rear:both.rear": null},
+            "group": {"both": ["PARTIAL", "R_NONE"]},
+            "state": {"rear:pressure": 2500, "rear:motion": null}
+          }
+        }
+      ]
+    }
+  ]
+}

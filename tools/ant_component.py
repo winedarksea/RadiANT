@@ -6763,10 +6763,19 @@ class Tire(_Moving):
         if up and not self.inflate or not up and not self.deflate:
             return self._set(proc, REJECTED, R_DIRECTION)
         self._supersede_motion(proc)
+        proc.data["before"] = (self.target, self.target_set)
         self.target = float(target)
         self.target_set = True
         proc.data.update(start=self.pressure, t_run=None, run_ms=0.0)
         self._advance_state(proc)
+
+    def on_expire(self, proc):
+        """A change that never started leaves the target it would have
+        replaced: page 1 does not show a target nothing pursues, and
+        Maintain does not top up towards it."""
+        Component.on_expire(self, proc)
+        if proc is self.motion and "before" in proc.data:
+            self.target, self.target_set = proc.data["before"]
 
     def _execution_limit_ms(self, proc):
         limit = self.params.get(25) or 0
@@ -7765,8 +7774,8 @@ class GearChanger(_Moving):
 # --------------------------------------------------------------------------
 
 EV_SET_CLOSED, EV_TARE_DONE = 16, 17
-END_REST_TIMEOUT, END_COMMAND, END_LOCAL, END_VL_STOP = 0, 1, 2, 3
-END_SESSION, END_CAP = 7, 8
+SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_LOCAL, SET_END_VL_STOP = 0, 1, 2, 3
+SET_END_SESSION, SET_END_CAP = 7, 8
 ATTEMPT_CAP = 252
 NA16 = 0xFFFE
 DETAIL_PAGES = (3, 4, 5, 6, 7, 15)
@@ -7850,7 +7859,7 @@ class Strength(Component):
     def kop_11(self, proc):
         if self.current is None:
             return self._done(proc, BASIS_ALREADY)
-        self.end_set(END_COMMAND)
+        self.end_set(SET_END_COMMAND)
         self._done(proc)
 
     def kop_12(self, proc):
@@ -7914,7 +7923,7 @@ class Strength(Component):
         if self.current is None:
             self.start_set()
         if self.next_attempt > 0xFFFF:
-            self.end_set(END_SESSION)
+            self.end_set(SET_END_SESSION)
             self._new_session(2)
             self.start_set()
         aid = self.next_attempt
@@ -7942,7 +7951,7 @@ class Strength(Component):
         self.notify_data()
         self._notify_record(True, a)
         if len(self.current["attempts"]) >= ATTEMPT_CAP:
-            self.end_set(END_CAP)
+            self.end_set(SET_END_CAP)
         return aid
 
     def end_set(self, reason):
@@ -7978,7 +7987,7 @@ class Strength(Component):
         cur = self.current
         rest = self.params.get(16) or 0
         if cur is not None and rest and self.now - cur["last_t"] >= 1000.0 * rest:
-            self.end_set(END_REST_TIMEOUT)
+            self.end_set(SET_END_REST_TIMEOUT)
 
     # --- pages ---
 

@@ -37,6 +37,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import collections
 import dataclasses
 import importlib.util
 import json
@@ -116,6 +117,14 @@ def matches(expected, got):
     return expected == got
 
 
+def param_key(pid):
+    """A parameter id of a trace: "16", or "29.2" for entry 2 of list
+    parameter 29."""
+    if "." in str(pid):
+        return tuple(int(x) for x in str(pid).split("."))
+    return int(pid)
+
+
 def get_path(obj, path):
     """`a.b.0.c` on attributes, dict keys and list indexes."""
     for part in str(path).split("."):
@@ -123,8 +132,8 @@ def get_path(obj, path):
             key = int(part) if part.lstrip("-").isdigit() and \
                 int(part) in obj else part
             obj = obj.get(key)
-        elif isinstance(obj, (list, tuple)):
-            obj = obj[int(part)]
+        elif isinstance(obj, (list, tuple, bytes, collections.deque)):
+            obj = list(obj)[int(part)]
         else:
             obj = getattr(obj, part)
         if callable(obj) and not isinstance(obj, type):
@@ -325,7 +334,7 @@ class Runner:
             else:
                 c = A.make_component(spec["kind"], clock=self.clock, **config)
             for pid, value in resolve(spec.get("params", {})).items():
-                c.params[int(pid)] = value
+                c.params[param_key(pid)] = value
             for attr, value in resolve(spec.get("attrs", {})).items():
                 setattr(c, attr, value)
             if spec.get("stationary"):
@@ -666,7 +675,7 @@ class Runner:
         for attr, value in resolve(step.get("attrs", {})).items():
             setattr(c, attr, value)
         for pid, value in resolve(step.get("params", {})).items():
-            c.params[int(pid)] = value
+            c.params[param_key(pid)] = value
 
     def do_messages(self, step):
         """N messages of the broadcast, one channel period apart."""
@@ -988,7 +997,7 @@ class Runner:
                 made[aid] = i
                 n_in_set += 1
                 if n_in_set >= size:
-                    sid = c.end_set(A.END_LOCAL)
+                    sid = c.end_set(A.SET_END_LOCAL)
                     closed[sid] = i
                     n_in_set, resting = 0, rest
             tx = c.radiant_message()

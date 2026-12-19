@@ -125,7 +125,7 @@ def _strength_reps(c, t):
     if cycle < 5.0 and _every(c, t, 0.5, "rep"):
         c.attempt(mcv=500 + int(50 * cycle), hold=c.kind_hold)
     elif cycle >= 5.0 and c.current is not None:
-        c.end_set(A.END_LOCAL)
+        c.end_set(A.SET_END_LOCAL)
 
 
 def _strength_holds(c, t):
@@ -134,7 +134,7 @@ def _strength_holds(c, t):
         c.attempt(mcv=0xFFFE, hold=True, isometric_10ms=500, peak_force=650,
                   mean_force=480)
     elif cycle >= 12.0 and c.current is not None:
-        c.end_set(A.END_LOCAL)
+        c.end_set(A.SET_END_LOCAL)
 
 
 def _gc_from_lever(c, t):
