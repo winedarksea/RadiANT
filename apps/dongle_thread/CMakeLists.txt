@@ -402,6 +402,7 @@ if(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_coord.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_relay.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_text.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_tx.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_fan.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_brake.c"

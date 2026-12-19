@@ -37,6 +37,7 @@
 #include "act_link.h"
 #include "act_relay.h"
 #include "act_text.h"
+#include "act_tx.h"
 #include "ant_serial_bridge.h"
 #include "bridge_app.h"
 #ifdef CONFIG_RADIANT_BRIDGE_FAN_SINK
@@ -68,7 +69,8 @@ struct ec_tap {
 	atomic_t src;           /* binding index, or RADIANT_BINDING_NONE */
 	atomic_t ch;
 	atomic_t tx_res;        /* 0 none, 1 completed, 2 failed */
-	atomic_t next_block;    /* NEXT_DATA_BLOCK events not yet fed */
+	atomic_t released;      /* the terminal's blocks_released */
+	atomic_t next_block;    /* NEXT_DATA_BLOCK events not yet counted */
 	uint8_t rx[RX_RING][8];
 	uint8_t rx_n;
 	uint8_t tagged[TAGGED_RING][16];
@@ -112,11 +114,9 @@ struct ec_slot {
 	struct act_link l;
 	struct act_view view;
 	struct ec_cmd cmds[ACT_LINK_CMDS];
-	/* the radio's until its terminal */
-	bool out_owned;
-	uint8_t out_next;
-	uint8_t out_blk[3][8];
-	uint8_t frame_buf[8];
+	/* the transmit buffers, the radio's until it hands them back */
+	struct act_tx tx;
+	bool draining;          /* dropped while the radio held them */
 	/* the state document */
 	bool state_due;
 	int64_t state_t;
@@ -323,10 +323,12 @@ void act_ctrl_on_event(const struct radiant_ant_msg *msg)
 		}
 		switch (msg->data[2]) {
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
+			(void)atomic_add(&t->released, msg->blocks_released);
 			(void)atomic_set(&t->tx_res, 1);
 			k_sem_give(&wake);
 			break;
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
+			(void)atomic_add(&t->released, msg->blocks_released);
 			(void)atomic_set(&t->tx_res, 2);
 			k_sem_give(&wake);
 			break;
@@ -361,61 +363,85 @@ static void out_push(uint64_t uuid, const char *name, int32_t id, uint8_t state,
 
 /* ── A slot's radio (self thread) ───────────────────────────────────────── */
 
-static void burst_feed(struct ec_slot *s)
+static int radio_burst(void *user, uint8_t *block, uint8_t index)
 {
-	while (s->out_next < 3u) {
-		uint8_t seg = s->out_next == 0u ? RADIANT_ANT_BURST_SEGMENT_START
-			      : s->out_next == 2u ? RADIANT_ANT_BURST_SEGMENT_END
-						  : RADIANT_ANT_BURST_SEGMENT_CONTINUE;
+	struct ec_slot *s = user;
+	uint8_t seg = index == 0u ? RADIANT_ANT_BURST_SEGMENT_START
+		      : index == 2u ? RADIANT_ANT_BURST_SEGMENT_END
+				    : RADIANT_ANT_BURST_SEGMENT_CONTINUE;
 
-		if (radiant_ant_burst_tx(s->ch, 8u, s->out_blk[s->out_next], seg) != 0) {
-			return; /* the rest after NEXT_DATA_BLOCK */
-		}
-		s->out_next++;
-	}
+	return radiant_ant_burst_tx(s->ch, 8u, block, seg) != 0 ? -EBUSY : 0;
+}
+
+static int radio_frame(void *user, const uint8_t frame[8])
+{
+	struct ec_slot *s = user;
+
+	/* copied before it returns (radiant_ant.h) */
+	return radiant_ant_acknowledge_message_tx(s->ch, 8u, (uint8_t *)frame) != 0 ? -EBUSY : 0;
+}
+
+static struct act_tx_io tx_io(struct ec_slot *s)
+{
+	return (struct act_tx_io){ .user = s, .burst = radio_burst, .frame = radio_frame };
+}
+
+static void tap_tx_reset(uint8_t i)
+{
+	(void)atomic_set(&taps[i].tx_res, 0);
+	(void)atomic_set(&taps[i].released, 0);
+	(void)atomic_set(&taps[i].next_block, 0);
 }
 
 static int io_send_frame(void *user, const uint8_t frame[8])
 {
 	struct ec_slot *s = user;
+	struct act_tx_io io = tx_io(s);
 
-	if (s->ch == NO_CHANNEL) {
+	if (s->ch == NO_CHANNEL || s->draining) {
 		return -ENOTCONN;
 	}
-	if (s->out_owned) {
-		return -EBUSY;
+	if (act_tx_free(&s->tx)) {
+		tap_tx_reset((uint8_t)(s - slots));
 	}
-	memcpy(s->frame_buf, frame, sizeof(s->frame_buf));
-	(void)atomic_set(&taps[s - slots].tx_res, 0);
-	if (radiant_ant_acknowledge_message_tx(s->ch, 8u, s->frame_buf) != 0) {
-		return -EBUSY;
-	}
-	s->out_owned = true;
-	s->out_next = 3u;
-	return 0;
+	return act_tx_frame(&s->tx, &io, frame);
 }
 
 static int io_send_burst(void *user, const uint8_t burst[24])
 {
 	struct ec_slot *s = user;
-	struct ec_tap *t = &taps[s - slots];
+	struct act_tx_io io = tx_io(s);
 
-	if (s->ch == NO_CHANNEL) {
+	if (s->ch == NO_CHANNEL || s->draining) {
 		return -ENOTCONN;
 	}
-	if (s->out_owned) {
-		return -EBUSY;
+	if (act_tx_free(&s->tx)) {
+		tap_tx_reset((uint8_t)(s - slots));
 	}
-	memcpy(s->out_blk, burst, sizeof(s->out_blk));
-	(void)atomic_set(&t->tx_res, 0);
-	(void)atomic_set(&t->next_block, 0);
-	if (radiant_ant_burst_tx(s->ch, 8u, s->out_blk[0], RADIANT_ANT_BURST_SEGMENT_START) != 0) {
-		return -EBUSY;
+	return act_tx_burst(&s->tx, &io, burst);
+}
+
+/* The radio's events for the slot's buffers: blocks back, the terminal.
+ * True when a terminal came that is the link's (`ok` its outcome). */
+static bool tx_events(struct ec_slot *s, bool *ok)
+{
+	struct ec_tap *t = &taps[s - slots];
+	struct act_tx_io io = tx_io(s);
+	atomic_val_t n = atomic_set(&t->next_block, 0);
+	atomic_val_t res;
+
+	while (n-- > 0) {
+		act_tx_next_block(&s->tx);
 	}
-	s->out_owned = true;
-	s->out_next = 1u;
-	burst_feed(s);
-	return 0;
+	if (act_tx_feeding(&s->tx)) {
+		act_tx_feed(&s->tx, &io);
+	}
+	res = atomic_set(&t->tx_res, 0);
+	if (res == 0) {
+		return false;
+	}
+	*ok = res == 1;
+	return act_tx_terminal(&s->tx, (uint8_t)atomic_set(&t->released, 0));
 }
 
 #if defined(CONFIG_SETTINGS)
@@ -521,8 +547,7 @@ static void set_tap(uint8_t i, uint32_t src, uint8_t ch)
 	taps[i].tagged_n = 0u;
 	taps[i].burst_n = 0u;
 	k_spin_unlock(&tap_lock, key);
-	(void)atomic_set(&taps[i].tx_res, 0);
-	(void)atomic_set(&taps[i].next_block, 0);
+	tap_tx_reset(i);
 }
 
 static uint8_t channel_of(uint32_t source)
@@ -606,7 +631,7 @@ static inline void fan_detach(int i)
 }
 #endif
 
-static void drop_slot(uint8_t i)
+static void drop_slot(uint8_t i, int64_t now)
 {
 	struct ec_slot *s = &slots[i];
 	struct act_link_io io;
@@ -619,14 +644,54 @@ static void drop_slot(uint8_t i)
 	io.persist = NULL;
 	s->l.io = io;
 	act_link_forget(&s->l);
-	set_tap(i, RADIANT_BINDING_NONE, NO_CHANNEL);
 	LOG_INF("%016llx: released", (unsigned long long)s->uuid);
 	s->src = RADIANT_BINDING_NONE;
-	s->ch = NO_CHANNEL;
 	s->uuid = 0u;
 	s->kind = NULL;
-	s->out_owned = false;
 	memset(s->cmds, 0, sizeof(s->cmds));
+	if (act_tx_drop(&s->tx, now)) {
+		set_tap(i, RADIANT_BINDING_NONE, NO_CHANNEL);
+		s->ch = NO_CHANNEL;
+		return;
+	}
+	/* The radio still holds a block or owes a terminal (radiant_ant.h
+	 * B1-B5): the tap keeps the channel for its events, pages go nowhere,
+	 * and the slot is not reused until drain_slot() frees it. */
+	{
+		k_spinlock_key_t key = k_spin_lock(&tap_lock);
+
+		(void)atomic_set(&taps[i].src, (atomic_val_t)RADIANT_BINDING_NONE);
+		k_spin_unlock(&tap_lock, key);
+	}
+	s->draining = true;
+}
+
+/* A dropped slot whose buffers the radio still had: feed what is left of
+ * the burst, count blocks back, and free it once all is back. */
+static void drain_slot(uint8_t i, int64_t now)
+{
+	struct ec_slot *s = &slots[i];
+	bool ok;
+
+	(void)tx_events(s, &ok); /* a dropped slot's result is no one's */
+	if (act_tx_drained(&s->tx, now)) {
+		act_tx_init(&s->tx);
+		set_tap(i, RADIANT_BINDING_NONE, NO_CHANNEL);
+		s->ch = NO_CHANNEL;
+		s->draining = false;
+		LOG_DBG("slot %u drained", i);
+	}
+}
+
+/* A channel a draining slot still listens on is not given to another. */
+static bool channel_draining(uint8_t ch)
+{
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		if (slots[i].draining && slots[i].ch == ch) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static void start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
@@ -665,7 +730,7 @@ static void assign(int64_t now)
 		b = radiant_binding_get(s->src);
 		if (b == NULL || b->uuid != s->uuid || b->devnum != s->devnum ||
 		    channel_of(s->src) != s->ch) {
-			drop_slot(i);
+			drop_slot(i, now);
 		}
 	}
 	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
@@ -685,12 +750,13 @@ static void assign(int64_t now)
 		for (uint8_t i = 0u; i < SLOTS; i++) {
 			if (slots[i].src == src) {
 				have = true;
-			} else if (slots[i].src == RADIANT_BINDING_NONE && free_i == 0xFFu) {
+			} else if (slots[i].src == RADIANT_BINDING_NONE && !slots[i].draining &&
+				   free_i == 0xFFu) {
 				free_i = i;
 			}
 		}
 		ch = channel_of(src);
-		if (have || ch == NO_CHANNEL || free_i == 0xFFu) {
+		if (have || ch == NO_CHANNEL || free_i == 0xFFu || channel_draining(ch)) {
 			continue;
 		}
 		slots[free_i].src = src;
@@ -698,7 +764,7 @@ static void assign(int64_t now)
 		slots[free_i].devnum = b->devnum;
 		slots[free_i].ch = ch;
 		slots[free_i].kind = k;
-		slots[free_i].out_owned = false;
+		act_tx_init(&slots[free_i].tx);
 		slots[free_i].state_due = true;
 		slots[free_i].last_link = 0xFFu;
 		memset(slots[free_i].cmds, 0, sizeof(slots[free_i].cmds));
@@ -724,7 +790,7 @@ static void poll_slot(uint8_t i, int64_t now)
 	uint8_t nrx;
 	uint8_t ntag;
 	k_spinlock_key_t key;
-	atomic_val_t res;
+	bool ok;
 
 	key = k_spin_lock(&tap_lock);
 	nrx = t->rx_n;
@@ -748,14 +814,8 @@ static void poll_slot(uint8_t i, int64_t now)
 	for (uint8_t k = 0u; k < ntag; k++) {
 		act_link_hear(&s->l, now, s->devnum, tagged[k], 16u);
 	}
-	if (s->out_owned && s->out_next < 3u && atomic_set(&t->next_block, 0) != 0) {
-		burst_feed(s);
-	}
-	res = atomic_set(&t->tx_res, 0);
-	if (res != 0 && s->out_owned) {
-		s->out_owned = false;
-		s->out_next = 3u;
-		act_link_sent(&s->l, now, res == 1);
+	if (tx_events(s, &ok)) {
+		act_link_sent(&s->l, now, ok);
 	}
 	act_link_tick(&s->l, now);
 	if (s->view.changed || s->l.state != s->last_link) {
@@ -947,7 +1007,7 @@ static void group_req(const struct ec_in *in)
 static bool __maybe_unused feeding(void)
 {
 	for (uint8_t i = 0u; i < SLOTS; i++) {
-		if (slots[i].out_owned && slots[i].out_next < 3u) {
+		if (act_tx_feeding(&slots[i].tx)) {
 			return true;
 		}
 	}
@@ -960,8 +1020,9 @@ static bool __maybe_unused busy(void)
 		return true;
 	}
 	for (uint8_t i = 0u; i < SLOTS; i++) {
-		if (slots[i].src != RADIANT_BINDING_NONE &&
-		    (slots[i].out_owned || act_link_busy(&slots[i].l))) {
+		if (slots[i].draining || (slots[i].src != RADIANT_BINDING_NONE &&
+					  (!act_tx_free(&slots[i].tx) ||
+					   act_link_busy(&slots[i].l)))) {
 			return true;
 		}
 	}
@@ -985,6 +1046,8 @@ static void poll(void)
 	for (uint8_t i = 0u; i < SLOTS; i++) {
 		if (slots[i].src != RADIANT_BINDING_NONE) {
 			poll_slot(i, now);
+		} else if (slots[i].draining) {
+			drain_slot(i, now);
 		}
 	}
 	relay_poll(now);
@@ -1086,35 +1149,38 @@ static const char *link_name(const struct act_link *l)
 	}
 }
 
-void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bool retain))
+/* The next thing due, formatted into `topic` and `json` (ec_lock held):
+ * false when nothing is. Results first, then group outcomes, then state
+ * documents. Taken off its queue or flag here, so the caller publishes
+ * with the lock released. */
+static bool next_out(int64_t now, char *topic, size_t tcap, char *json, size_t jcap,
+		     bool *retain)
 {
-	static char json[JSON_MAX];
-	static char topic[80];
 	char uuid[17];
-	int64_t now = k_uptime_get();
 
-	k_mutex_lock(&ec_lock, K_FOREVER);
-	for (uint8_t i = 0u; i < out_n; i++) {
-		const struct ec_out *o = &outq[i];
+	*retain = false;
+	while (out_n > 0u) {
+		struct ec_out o = outq[0];
 
-		act_text_uuid(o->uuid, uuid);
-		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/act/result",
+		out_n--;
+		memmove(&outq[0], &outq[1], (size_t)out_n * sizeof(outq[0]));
+		act_text_uuid(o.uuid, uuid);
+		(void)snprintf(topic, tcap, "radiant/%s/%s/act/result",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
-		if (act_text_result(o->name, o->state, o->reason, o->transport, o->id, json,
-				    sizeof(json)) > 0) {
-			(void)publish(topic, json, false);
+		if (act_text_result(o.name, o.state, o.reason, o.transport, o.id, json, jcap) >
+		    0) {
+			return true;
 		}
 	}
-	out_n = 0u;
 	for (uint8_t g = 0u; g < ACT_COORD_GROUPS; g++) {
 		if (!group_due[g]) {
 			continue;
 		}
 		group_due[g] = false;
-		(void)snprintf(topic, sizeof(topic), "radiant/%s/act/group/%u/result",
+		(void)snprintf(topic, tcap, "radiant/%s/act/group/%u/result",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, g);
-		if (act_coord_outcome_json(g, &coord.g[g], group_final[g], json, sizeof(json)) > 0) {
-			(void)publish(topic, json, false);
+		if (act_coord_outcome_json(g, &coord.g[g], group_final[g], json, jcap) > 0) {
+			return true;
 		}
 	}
 	for (uint8_t i = 0u; i < SLOTS; i++) {
@@ -1127,17 +1193,39 @@ void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bo
 		s->state_due = false;
 		s->state_t = now;
 		act_text_uuid(s->uuid, uuid);
-		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/act/state",
+		(void)snprintf(topic, tcap, "radiant/%s/%s/act/state",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
 		if (act_view_json(&s->view, now, s->devnum, link_name(&s->l), s->l.p.role, json,
-				  sizeof(json)) > 0) {
-			(void)publish(topic, json, true);
-		} else {
-			LOG_WRN("%s: state document over %u bytes, not published", uuid,
-				JSON_MAX);
+				  jcap) > 0) {
+			*retain = true;
+			return true;
 		}
+		LOG_WRN("%s: state document over %u bytes, not published", uuid, JSON_MAX);
 	}
-	k_mutex_unlock(&ec_lock);
+	return false;
+}
+
+void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bool retain))
+{
+	/* this thread's alone (mqtt_sink.c's keepalive thread) */
+	static char json[JSON_MAX];
+	static char topic[80];
+	int64_t now = k_uptime_get();
+
+	for (;;) {
+		bool retain;
+		bool due;
+
+		/* Formatted under the lock, published without it: a slow broker
+		 * write must not hold up the self thread's radio work. */
+		k_mutex_lock(&ec_lock, K_FOREVER);
+		due = next_out(now, topic, sizeof(topic), json, sizeof(json), &retain);
+		k_mutex_unlock(&ec_lock);
+		if (!due) {
+			break;
+		}
+		(void)publish(topic, json, retain);
+	}
 }
 
 /* ── Start ──────────────────────────────────────────────────────────────── */
@@ -1149,6 +1237,7 @@ static int act_ctrl_init(void)
 	for (uint8_t i = 0u; i < SLOTS; i++) {
 		slots[i].src = RADIANT_BINDING_NONE;
 		slots[i].ch = NO_CHANNEL;
+		act_tx_init(&slots[i].tx);
 		(void)atomic_set(&taps[i].src, (atomic_val_t)RADIANT_BINDING_NONE);
 		(void)atomic_set(&taps[i].ch, NO_CHANNEL);
 	}
