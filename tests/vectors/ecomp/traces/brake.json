@@ -1,0 +1,354 @@
+{
+  "spec": "docs/radiant-future-components.md",
+  "section": "§6 devices 1-2, §3",
+  "scenarios": [
+    {
+      "name": "device 1: a lever switch alone; engagement and effort not supported",
+      "covers": ["§6 device 1", "§3.3 a lever switch alone is a complete minimum implementation"],
+      "device": "brake-lever-switch",
+      "steps": [
+        {
+          "do": "check",
+          "expect": {
+            "pages": [
+              {
+                "page": 57,
+                "sub": 16,
+                "fields": {"demand_source": 1, "engagement_source": 253, "effort_source": 253},
+                "hex": "391001FDFD0AFFFF"
+              },
+              {
+                "page": 1,
+                "fields": {"demand": 0, "engagement": 3, "effort": 253, "count": 0, "abs": 0},
+                "hex": "01C00000FCFD00FF"
+              }
+            ],
+            "gatt": [{"char": "feature", "fields": {"kind": "KIND_BRAKE"}}]
+          }
+        },
+        {"do": "messages", "count": 3},
+        {
+          "do": "local",
+          "call": "lever",
+          "args": [true],
+          "expect": {
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"demand": 1, "engagement": 3, "effort": 253, "count": 1, "change_age": 0},
+                "hex": "01D1010000FD00FF"
+              }
+            ],
+            "gatt": [{"char": "notify", "fields": {"count": 1, "effort": 253}, "hex": "00000D010000FD00"}]
+          }
+        },
+        {
+          "do": "messages",
+          "count": 3,
+          "expect": {"heard": [{"page": 1, "fields": {"demand": 1, "count": 1}, "min": 3}]}
+        },
+        {"do": "local", "call": "lever", "args": [false], "expect": {"events": ["EV_BRAKE_SUMMARY"]}},
+        {
+          "do": "messages",
+          "count": 8,
+          "expect": {
+            "heard": [
+              {"page": 1, "fields": {"demand": 0, "count": 1}, "min": 3},
+              {"page": 3, "fields": {"application": 0}, "min": 1}
+            ]
+          }
+        },
+        {"do": "check", "expect": {"pages": [{"page": 2, "absent": true}]}}
+      ]
+    },
+    {
+      "name": "packet loss: a short press between two pages is still counted",
+      "covers": ["§6 packet loss: a press missed between pages", "§3.6 application count"],
+      "device": "brake-lever-switch",
+      "steps": [
+        {"do": "messages", "count": 6, "expect": {"heard": [{"page": 1, "fields": {"count": 0}}]}},
+        {"do": "local", "call": "lever", "args": [true]},
+        {"do": "advance", "ms": 60},
+        {"do": "local", "call": "lever", "args": [false]},
+        {"do": "advance", "ms": 40},
+        {
+          "do": "messages",
+          "count": 2,
+          "expect": {
+            "heard": [{"page": 1, "fields": {"count": 1, "demand": 0, "change_age": {"min": 4, "max": 30}}, "min": 2}],
+            "state": {"count": 1}
+          }
+        }
+      ]
+    },
+    {
+      "name": "device 2: demand, engagement and effort apart; an ABS episode with three cycles; the summary",
+      "covers": ["§6 device 2", "§3.3 under ABS, demand stays on", "§3.6 pages 2 and 3"],
+      "device": "brake-hydraulic-abs",
+      "steps": [
+        {"do": "pair", "as": "app", "window": "WINDOW_APP"},
+        {
+          "do": "local",
+          "call": "lever",
+          "args": [true],
+          "expect": {"pages": [{"page": 1, "fields": {"demand": 1, "engagement": 0, "count": 0}}]}
+        },
+        {
+          "do": "local",
+          "call": "engage",
+          "args": [true],
+          "kwargs": {"effort": 35},
+          "expect": {
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"demand": 1, "engagement": 1, "effort": 35, "count": 1, "abs": 1},
+                "hex": "01520100002301FF"
+              }
+            ]
+          }
+        },
+        {
+          "do": "local",
+          "call": "abs_cycle",
+          "expect": {"pages": [{"page": 1, "fields": {"abs": 2}}, {"page": 2, "fields": {"episodes": 1, "cycles": 1}}]}
+        },
+        {"do": "local", "call": "abs_cycle"},
+        {"do": "local", "call": "engage", "args": [true], "kwargs": {"effort": 62}},
+        {
+          "do": "local",
+          "call": "abs_cycle",
+          "expect": {
+            "pages": [
+              {"page": 1, "fields": {"demand": 1, "engagement": 1, "effort": 62, "abs": 2, "count": 1}},
+              {"page": 2, "fields": {"episodes": 1, "cycles": 3}, "hex": "0214010100030000"}
+            ]
+          }
+        },
+        {
+          "do": "local",
+          "call": "abs_end",
+          "expect": {"events": ["EV_ABS_EPISODE"], "pages": [{"page": 1, "fields": {"abs": 1}}]}
+        },
+        {
+          "do": "local",
+          "call": "apply",
+          "args": [false],
+          "kwargs": {"effort": 0},
+          "expect": {
+            "events": ["EV_BRAKE_SUMMARY"],
+            "pages": [{"page": 1, "fields": {"demand": 0, "engagement": 0, "count": 1}}]
+          }
+        },
+        {
+          "do": "messages",
+          "count": 8,
+          "expect": {"heard": [{"page": 3, "fields": {"application": 0}, "min": 1}]}
+        },
+        {
+          "do": "check",
+          "expect": {"gatt": [{"char": "data", "fields": {"count": 1, "effort": 0}, "hex": "0000000100640001"}]}
+        }
+      ]
+    },
+    {
+      "name": "ABS mode is a Mode command, refused while riding",
+      "covers": ["§3.9 Set ABS mode refused while riding", "§2.9 activity state"],
+      "device": "brake-hydraulic-abs",
+      "steps": [
+        {"do": "pair", "as": "app", "window": "WINDOW_APP"},
+        {"do": "local", "call": "set_sensor", "args": [true]},
+        {
+          "do": "command",
+          "as": "app",
+          "id": "abs",
+          "fields": {"opcode": "OP_BRAKE_SET_ABS_MODE", "abs_mode": 2},
+          "expect": {"result": ["BLOCKED", "R_NOT_STATIONARY"]}
+        },
+        {"do": "local", "call": "set_sensor", "args": [false]},
+        {
+          "do": "command",
+          "as": "app",
+          "id": "abs2",
+          "fields": {"opcode": "OP_BRAKE_SET_ABS_MODE", "abs_mode": 2},
+          "expect": {"result": ["COMPLETED", 0], "pages": [{"page": 2, "fields": {"abs_mode": 2}}]}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "move",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 10},
+          "expect": {
+            "result": ["REJECTED", "R_NOT_SUPPORTED"],
+            "ble": {"gatt": [{"char": "cp", "fields": {"result": "CP_NOT_SUPPORTED"}}]}
+          }
+        }
+      ]
+    },
+    {
+      "name": "the engagement sensor fails while the lever is held: not available, demand carries the signal, page 53 comes and goes",
+      "covers": [
+        "§6 a brake whose engagement sensor fails while the lever is held",
+        "§3.3 fallback",
+        "§2.14 present faults only"
+      ],
+      "device": "brake-hydraulic-abs",
+      "steps": [
+        {
+          "do": "local",
+          "call": "apply",
+          "args": [true],
+          "kwargs": {"effort": 50},
+          "expect": {"state": {"count": 1, "app_signal": 1}}
+        },
+        {
+          "do": "local",
+          "call": "engagement_sensor",
+          "args": [false],
+          "expect": {
+            "events": ["EV_FAULT_RAISED"],
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"demand": 1, "engagement": 2, "effort": 254, "fault": 1, "count": 1},
+                "hex": "0192010000FE09FF"
+              },
+              {
+                "page": 53,
+                "sub": 0,
+                "fields": {"count": 1, "severity": 1, "part": 4, "failure": 3},
+                "hex": "350010010403FFFF"
+              }
+            ],
+            "state": {"app_signal": 1, "count": 1}
+          }
+        },
+        {
+          "do": "messages",
+          "count": 40,
+          "expect": {"heard": [{"page": 53, "fields": {"severity": 1}, "min": 1}]}
+        },
+        {
+          "do": "local",
+          "call": "lever",
+          "args": [false],
+          "expect": {
+            "events": ["EV_BRAKE_SUMMARY"],
+            "state": {"app_signal": 0, "count": 1},
+            "pages": [{"page": 1, "fields": {"demand": 0, "engagement": 2}}]
+          }
+        },
+        {
+          "do": "local",
+          "call": "engagement_sensor",
+          "args": [true],
+          "expect": {
+            "events": ["EV_FAULT_CLEARED"],
+            "pages": [
+              {"page": 1, "fields": {"demand": 0, "engagement": 0, "fault": 0}},
+              {"page": 53, "sub": 0, "fields": {"count": 0, "severity": 255}, "hex": "350000FFFFFFFFFF"}
+            ],
+            "faults": []
+          }
+        },
+        {"do": "messages", "count": 64, "expect": {"heard": [{"page": 53, "min": 0, "max": 0}]}}
+      ]
+    },
+    {
+      "name": "a notice leaves the fault bit clear; a more severe fault takes the first place",
+      "covers": ["§6 a notice that leaves the fault bit clear, and a second, more severe fault", "§2.14 order"],
+      "device": "brake-hydraulic-abs",
+      "steps": [
+        {
+          "do": "local",
+          "call": "raise_fault",
+          "kwargs": {"severity": 0, "part": 8, "failure": 9},
+          "expect": {
+            "events": ["EV_FAULT_RAISED"],
+            "faults": [[0, 8, 9, 255]],
+            "pages": [
+              {"page": 1, "fields": {"fault": 0}},
+              {
+                "page": 53,
+                "sub": 0,
+                "fields": {"count": 1, "index": 0, "severity": 0, "part": 8},
+                "hex": "350010000809FFFF"
+              }
+            ],
+            "gatt": [{"char": "status", "fields": {"code": "ST_FAULTS", "severity": 0}, "any_binding": true}]
+          }
+        },
+        {
+          "do": "local",
+          "call": "raise_fault",
+          "kwargs": {"severity": 2, "part": 9, "failure": 10, "degraded": false},
+          "expect": {
+            "faults": [[2, 9, 10, 255], [0, 8, 9, 255]],
+            "pages": [
+              {"page": 1, "fields": {"fault": 1}},
+              {
+                "page": 53,
+                "sub": 0,
+                "fields": {"count": 2, "index": 0, "severity": 2, "part": 9},
+                "hex": "35002002090AFFFF"
+              },
+              {
+                "page": 53,
+                "sub": 1,
+                "fields": {"count": 2, "index": 1, "severity": 0, "part": 8},
+                "hex": "350021000809FFFF"
+              }
+            ]
+          }
+        },
+        {
+          "do": "request",
+          "page": 53,
+          "d1": 0,
+          "expect": {
+            "heard": [
+              {"page": 53, "fields": {"index": 0, "severity": 2}},
+              {"page": 53, "fields": {"index": 1, "severity": 0}}
+            ]
+          }
+        },
+        {
+          "do": "local",
+          "call": "clear_fault",
+          "args": [[2, 9, 10, 255]],
+          "expect": {"faults": [[0, 8, 9, 255]], "pages": [{"page": 1, "fields": {"fault": 0}}]}
+        }
+      ]
+    },
+    {
+      "name": "forward compatibility: a Brake Data notification with a flag bit and a field the receiver does not know",
+      "covers": [
+        "§6 forward compatibility: a BLE Data notification with a flag bit and field the receiver does not know",
+        "§2.1 rule 8"
+      ],
+      "device": "brake-hydraulic-abs",
+      "steps": [
+        {
+          "do": "decode",
+          "gatt": "Brake Data",
+          "hex": "11000507000C2801010102000900003412",
+          "notes": "flags bit 0 (ABS group, known) and bit 4 (unknown), and two trailing bytes of the unknown field",
+          "expect": {
+            "decoded": {"count": 7, "effort": 40, "episodes": 2, "cycles": 9, "unknown_flag": 4},
+            "decoded_absent": ["application", "distance"]
+          }
+        },
+        {
+          "do": "decode",
+          "gatt": "Brake Data",
+          "hex": "10000507000C28013412",
+          "notes": "only the unknown bit set: the fixed fields are kept, nothing after them is read",
+          "expect": {
+            "decoded": {"signals": 5, "count": 7, "change_age": 12, "status": 1, "unknown_flag": 4},
+            "decoded_absent": ["category", "episodes"]
+          }
+        }
+      ]
+    }
+  ]
+}

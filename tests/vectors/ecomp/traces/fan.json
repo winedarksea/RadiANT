@@ -1,0 +1,316 @@
+{
+  "spec": "docs/radiant-future-components.md",
+  "section": "§12.12",
+  "device": "fan-three-speed",
+  "scenarios": [
+    {
+      "name": "rounding up: a target of 10 % is step 1, read back as 33 %",
+      "covers": ["§12.12 rounding up", "§12.3 a stepped fan rounds up"],
+      "device": "fan-three-speed",
+      "steps": [
+        {
+          "do": "pair",
+          "as": "app",
+          "window": "WINDOW_APP",
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "set10",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 10},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "state": {"requested": 33},
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"requested": 33, "changing": 1, "basis": "BASIS_ASSUMED"},
+                "hex": "010121004602FFFF"
+              }
+            ]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 1200,
+          "expect": {
+            "outcome": {"set10": ["COMPLETED", "BASIS_ASSUMED"]},
+            "state": {"speed": 33},
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"requested": 33, "speed": 33, "changing": 0, "last_state": "COMPLETED"},
+                "hex": "010321210203FFFF"
+              }
+            ],
+            "gatt": [
+              {
+                "char": "data",
+                "fields": {"requested": 33, "speed": 33},
+                "hex": "01000021210203FF"
+              }
+            ]
+          }
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "set34",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 34},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 66}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "set0",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 0},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "outcome": {"set34": ["SUPERSEDED", "R_NONE"]},
+            "state": {"requested": 0}
+          }
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "set101",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 101},
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"]}
+        }
+      ]
+    },
+    {
+      "name": "no battery: declaration 4 says mains, page 82 is never sent",
+      "covers": ["§12.12 no battery", "§12.6 battery is conditional"],
+      "device": "fan-three-speed",
+      "steps": [
+        {
+          "do": "messages",
+          "count": 200,
+          "expect": {
+            "heard": [{"page": 82, "min": 0, "max": 0}],
+            "pages": [
+              {"page": 57, "sub": 4, "fields": {"source": 255, "page82": 0}},
+              {
+                "page": 57,
+                "sub": 16,
+                "fields": {"stepped": 1, "steps": 3, "lowest": 253, "feedback": 0},
+                "hex": "39101003FDFFFFFF"
+              }
+            ]
+          }
+        },
+        {
+          "do": "request",
+          "page": 57,
+          "d1": 4,
+          "expect": {
+            "heard": [
+              {
+                "page": 57,
+                "fields": {"id": 4, "source": 255, "page82": 0},
+                "hex": "3904FF00FFFFFFFF"
+              }
+            ]
+          }
+        },
+        {
+          "do": "request",
+          "page": 82,
+          "expect": {"heard": [{"page": 82, "min": 0, "max": 0}]},
+          "notes": "A page 70 request for page 82 on a mains device goes unanswered: 12.6 says a mains fan sends no page 82."
+        }
+      ]
+    },
+    {
+      "name": "STEP at both ends: up from 0 is step 1, the ends saturate",
+      "covers": ["§12.12 STEP at both ends", "§12.5 STEP"],
+      "notes": "Spec defect D1 (see README): 12.5 says the ends saturate with no refusal named; actuator decision 54 makes a saturated suspension STEP blocked: at limit. This trace encodes the reading that a fan STEP at an end is completed, already there.",
+      "device": "fan-three-speed",
+      "steps": [
+        {"do": "pair", "as": "app", "window": "WINDOW_APP"},
+        {
+          "do": "command",
+          "as": "app",
+          "id": "down0",
+          "fields": {"opcode": "OP_STEP", "steps": -1},
+          "expect": {"result": ["COMPLETED", "BASIS_ALREADY"], "state": {"requested": 0}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "up1",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 33}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "up2",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"state": {"requested": 66}, "outcome": {"up1": ["SUPERSEDED", "R_NONE"]}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "up3",
+          "fields": {"opcode": "OP_STEP", "steps": 2},
+          "expect": {"state": {"requested": 100}}
+        },
+        {
+          "do": "advance",
+          "ms": 3500,
+          "expect": {"outcome": {"up3": ["COMPLETED", "BASIS_ASSUMED"]}, "state": {"speed": 100}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "top",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["COMPLETED", "BASIS_ALREADY"], "state": {"requested": 100}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "dn",
+          "fields": {"opcode": "OP_STEP", "steps": -1},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 66}}
+        }
+      ]
+    },
+    {
+      "name": "the fan's own controls override a head unit until the 10 minute timeout",
+      "covers": [
+        "§12.12 an override from the fan's own controls",
+        "§12.3 the fan's own controls rank as the rider remote"
+      ],
+      "device": "fan-three-speed",
+      "steps": [
+        {"do": "pair", "as": "head", "window": "WINDOW_APP"},
+        {
+          "do": "command",
+          "as": "head",
+          "id": "role",
+          "fields": {"opcode": "OP_SET_ROLE", "slot": "$slot:head", "role": "ROLE_HEAD_UNIT"},
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {
+          "do": "command",
+          "as": "head",
+          "id": "hu30",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 30},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 33}}
+        },
+        {"do": "advance", "ms": 2000},
+        {
+          "do": "local",
+          "call": "local_speed",
+          "args": [100],
+          "expect": {
+            "events": ["EV_OVERRIDE_STARTED"],
+            "state": {"requested": 100},
+            "pages": [{"page": 1, "fields": {"override": 1, "requested": 100}}]
+          }
+        },
+        {
+          "do": "command",
+          "as": "head",
+          "id": "blocked",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 10},
+          "expect": {"result": ["BLOCKED", "R_OVERRIDDEN"], "state": {"requested": 100}}
+        },
+        {
+          "do": "command",
+          "as": "head",
+          "id": "stop",
+          "fields": {"opcode": "OP_STOP"},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 0}}
+        },
+        {
+          "do": "local",
+          "call": "local_speed",
+          "args": [66],
+          "expect": {"state": {"requested": 66}}
+        },
+        {
+          "do": "advance",
+          "ms": 599000,
+          "step": 1000,
+          "expect": {"pages": [{"page": 1, "fields": {"override": 1}}]}
+        },
+        {
+          "do": "advance",
+          "ms": 2000,
+          "step": 500,
+          "expect": {"events": ["EV_OVERRIDE_ENDED"], "pages": [{"page": 1, "fields": {"override": 0}}]}
+        },
+        {
+          "do": "command",
+          "as": "head",
+          "id": "after",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 10},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 33}}
+        }
+      ]
+    },
+    {
+      "name": "stop after T on communication loss",
+      "covers": ["§12.12 stop after T on communication loss", "§12.6 communication loss"],
+      "device": "fan-three-speed",
+      "steps": [
+        {
+          "do": "check",
+          "expect": {
+            "pages": [
+              {
+                "page": 49,
+                "sub": 1,
+                "fields": {"comm_loss": "COMM_SAFE_AFTER_T", "t_s": 30},
+                "hex": "31016CFF23011E00"
+              }
+            ]
+          }
+        },
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "remote",
+          "id": "go",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 70},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"requested": 100}}
+        },
+        {
+          "do": "advance",
+          "ms": 20000,
+          "step": 100,
+          "expect": {"state": {"speed": 100, "at_fallback": false}}
+        },
+        {
+          "do": "command",
+          "as": "remote",
+          "id": "keep",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 100},
+          "expect": {"result": ["COMPLETED", "BASIS_ALREADY"]}
+        },
+        {
+          "do": "advance",
+          "ms": 29000,
+          "step": 100,
+          "expect": {"state": {"requested": 100, "at_fallback": false}}
+        },
+        {
+          "do": "advance",
+          "ms": 2000,
+          "step": 100,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"requested": 0, "at_fallback": true},
+            "pages": [{"page": 1, "fields": {"requested": 0, "at_fallback": 1}}]
+          }
+        },
+        {"do": "advance", "ms": 6000, "step": 100, "expect": {"state": {"speed": 0}}}
+      ]
+    }
+  ]
+}
