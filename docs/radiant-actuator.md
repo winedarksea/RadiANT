@@ -64,7 +64,7 @@ structure are in `tests/vectors/ecomp/` (section 26).
 | Brake (kind 3, `0x63`) | | [radiant-future-components.md](radiant-future-components.md) 3.6, 3.10, 3.12 |
 | Aero element (kind 4, `0x64`) | | that document, 4.3, 4.8, 4.11 |
 | Tire actuator (kind 5, `0x65`) | | that document, 5.5, 5.10, 5.14 |
-| Fan (kind 8, `0x62`) | | that document, 12.4, 12.8 |
+| Fan (kind 8, `0x62`) | | that document, 12.4, 12.8, 12.15 |
 | Strength (kind 6, `0x66`), gear changer (kind 7, `0x67`) | | Phase 1b: [radiant-strength.md](radiant-strength.md), [radiant-shifting.md](radiant-shifting.md) |
 | Page maps of every kind, and their registry rows | | [device-profiles.md](device-profiles.md) 3.22-3.29; [profile-registry.md](profile-registry.md) |
 

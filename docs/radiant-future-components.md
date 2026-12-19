@@ -20,8 +20,9 @@ with the CAN bus; its clear gains are folded in, with three more rulings
 (section 10.3).
 
 **2026-12-18: a fourth kind, the fan (kind 8, section 12), was added.** It
-would replace the smart fan profile `0x62` of
-[device-profiles.md](device-profiles.md) section 5.2, which nothing uses.
+replaces the smart fan profile `0x62` of
+[device-profiles.md](device-profiles.md) section 5.2, which nothing used
+(withdrawn 2026-12-18; the fan's page map is section 3.27 there).
 The owner accepted all four of its recommendations on 2026-12-18 (section
 12.13).
 Everything else in this document is about the first three kinds unless it
@@ -2189,7 +2190,7 @@ of its own as strength and shifting are, because it is small and reuses the
 shared rules of section 2 as they stand.
 
 **This kind replaces the smart fan profile, device type `0x62`** (formerly
-device-profiles.md section 5.2, deleted on 2026-12-18). That profile was
+device-profiles.md section 5.2, withdrawn on 2026-12-18). That profile was
 drafted on 2026-08-11, before the Equipment Component Service existed. It
 puts the fan on the Generic Telemetry envelope `0x60`, with page `0x10`
 commands. It has no BLE service, so it misses the rule that every
