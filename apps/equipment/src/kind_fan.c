@@ -69,7 +69,8 @@ static void configure(struct radiant_act_config *cfg)
 #if defined(CONFIG_EQUIPMENT_FAN_BATTERY)
 	cfg->has_battery = true;
 #else
-	cfg->has_battery = false;      /* mains: declaration 4 says so */
+	cfg->has_battery = false;      /* mains (12.12): no page 82; declaration 4
+				 * is the core's (2 for mains once ec-3r lands) */
 #endif
 #if defined(CONFIG_EQUIPMENT_FAN_STOP_AFTER_T)
 	cfg->comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
@@ -160,7 +161,7 @@ static int percent_arg(const struct shell *sh, const char *s, uint8_t *out)
 	char *end;
 	long v = strtol(s, &end, 10);
 
-	if (*end != '\0' || v < 0 || v > 100) {
+	if (end == s || *end != '\0' || v < 0 || v > 100) {
 		shell_error(sh, "a percentage 0-100");
 		return -EINVAL;
 	}
@@ -224,7 +225,14 @@ static int cmd_auto(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 	if (argc > 2) {
-		why = (uint8_t)strtoul(argv[2], NULL, 0);
+		char *end;
+		unsigned long r = strtoul(argv[2], &end, 0);
+
+		if (end == argv[2] || *end != '\0' || r > 0xFFu) {
+			shell_error(sh, "a reason 0-255");
+			return -EINVAL;
+		}
+		why = (uint8_t)r;
 	}
 	g = eq_lock();
 	ok = radiant_act_fan_automatic(&g->core, eq_now(), pct, why);
