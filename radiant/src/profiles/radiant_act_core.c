@@ -5431,6 +5431,19 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	return 0;
 }
 
+/* ── For the kinds: procedures of the component's own ───────────────────── */
+
+struct radiant_act_proc *radiant_act_proc_new(struct radiant_act_core *c)
+{
+	return proc_new(c);
+}
+
+void radiant_act_override_note(struct radiant_act_core *c,
+			       struct radiant_act_proc *p)
+{
+	override_note(c, p);
+}
+
 /* ── For a kind's own schedule (strength 4.6) ───────────────────────────── */
 
 bool radiant_act_pick_s28(struct radiant_act_core *c, uint8_t out[8])
