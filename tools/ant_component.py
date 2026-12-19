@@ -7158,9 +7158,11 @@ class Tire(_Moving):
                 "last_slot": last_slot, "limits_set": int(lim is not None),
                 "measurement_age": age}, page=2)
         if page == 3:
+            # FC 5.10 page 3: 0xFFFE *not available* until the
+            # installation limits are set
             return encode_page(self.kind, {
-                "seq": self.seq, "floor": lim[0] if lim else 0xFFFF,
-                "ceiling": lim[1] if lim else 0xFFFF,
+                "seq": self.seq, "floor": lim[0] if lim else 0xFFFE,
+                "ceiling": lim[1] if lim else 0xFFFE,
                 "tolerance": self.tolerance()}, page=3)
         if page == 4 and self.source == SRC_RESERVOIR and self.inflate:
             return encode_page(self.kind, dict(self.reservoir, seq=self.seq),

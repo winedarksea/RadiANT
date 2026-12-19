@@ -91,7 +91,7 @@
           "do": "command",
           "as": "rider",
           "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 9000},
-          "expect": {"result": ["BLOCKED", "R_NOT_CONFIGURED"]}
+          "expect": {"result": ["BLOCKED", "R_NOT_CONFIGURED"], "pages": [{"page": 3, "fields": {"floor": 65534, "ceiling": 65534}}]}
         },
         {"do": "set", "params": {"16": 1500}},
         {
