@@ -2717,7 +2717,9 @@ class Phase3bFollowUpTests(unittest.TestCase):
                                    "seq": c.seq, "reason_class": A.CR_NONE},
                                page=A.PAGE_STATUS)
         ctl.hear(forged)
-        self.assertIn(n, ctl.stale)
+        # answered (tagged) already: the untagged refusal is not about it
+        # (owner ruling 2026-12-19)
+        self.assertNotIn(n, ctl.stale)
         ctl.hear(_page48(c))            # the same session id
         c.advance(300)
         self.assertEqual(c.setting, 1)            # not resent

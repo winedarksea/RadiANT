@@ -219,20 +219,31 @@ static int count_op(uint8_t op)
 	return n;
 }
 
-/* The distinct commands (a retransmit repeats a counter). */
-static int distinct(void)
+/* The distinct commands of opcode `op` (-1: any but a Query; a retransmit
+ * repeats a counter). The keep-alive's queries (page 49 subpage 1) are
+ * counted apart, by count_op(). */
+static int distinct_op(int op)
 {
 	int n = 0;
 
 	for (int i = 0; i < fx.nlog; i++) {
 		bool seen = false;
 
+		if (op < 0 ? fx.log[i].body[0] == RADIANT_ACT_OP_QUERY
+			   : fx.log[i].body[0] != (uint8_t)op) {
+			continue;
+		}
 		for (int j = 0; j < i; j++) {
 			seen = seen || fx.log[j].h.counter == fx.log[i].h.counter;
 		}
 		n += !seen;
 	}
 	return n;
+}
+
+static int distinct(void)
+{
+	return distinct_op(-1);
 }
 
 static const struct sent *last_of(uint8_t op)
@@ -816,4 +827,263 @@ ZTEST(fan_sink, test_no_retry_while_page1_shows_override)
 	}
 	zassert_equal(distinct(), n, "sent during a renewed override");
 	zassert_true(status().overridden);
+}
+
+/* ── Owner rulings and review fixes of 2026-12-19 ───────────────────────── */
+
+/* The controller's procedure of `counter`, for a result the test sets (an
+ * answer the real fan cannot be made to give). */
+static struct radiant_act_ctl_proc *ctl_proc(uint32_t counter)
+{
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		if (fx.ctl.procs[i].used && fx.ctl.procs[i].counter == counter) {
+			return &fx.ctl.procs[i];
+		}
+	}
+	return NULL;
+}
+
+static void answer(uint32_t counter, uint8_t state, uint8_t reason)
+{
+	struct radiant_act_ctl_proc *p = ctl_proc(counter);
+
+	zassert_not_null(p, "no procedure %u", counter);
+	p->has_result = true;
+	p->state = state;
+	p->reason = reason;
+}
+
+/* A page 1 of the fan heard by the sink, with `seq` and the override bit. */
+static void inject_page1(uint8_t seq, bool override)
+{
+	struct radiant_act_fan_page1 p1;
+	uint8_t page[8];
+
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	p1.seq = seq & 0x0Fu;
+	p1.override = override;
+	radiant_act_fan_page1_encode(&p1, page);
+	(void)radiant_fan_sink_heard(fx.now, page, 8, NULL);
+}
+
+/* Ruling 3: a head unit keeps the fan's communication-loss timer alive. A fan
+ * declaring *safe position after T* (30 s) driven only by the bridge stays at
+ * its zone speed for minutes: the sink keeps it alive with page 49 subpage 1
+ * queries while nothing else goes out (whose answers teach it the policy). */
+ZTEST(fan_sink, test_keepalive_holds_zone_speed_past_comm_loss)
+{
+	struct radiant_act_fan_page1 p1;
+	int moves;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(3000);
+	zassert_equal(fx.fan.requested, 66);
+	moves = count_op(RADIANT_ACT_OP_MOVE_TO);
+	run_ms(5 * 60 * 1000);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_false(p1.at_fallback, "fell back with the bridge driving it");
+	zassert_false(fx.core.at_fallback);
+	zassert_equal(fx.fan.requested, 66);
+	zassert_equal(count_op(RADIANT_ACT_OP_MOVE_TO), moves,
+		      "kept alive by resending the speed");
+	zassert_true(status().keepalives >= 20, "%u keep-alives",
+		     status().keepalives);
+	zassert_true(count_op(RADIANT_ACT_OP_QUERY) <= 40, "%d queries",
+		     count_op(RADIANT_ACT_OP_QUERY));
+
+	/* the rider goes: no keep-alive, and STOP after T as before */
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	run_ms(70000);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_STOP), 1);
+	zassert_equal(fx.fan.requested, 0);
+}
+
+/* A fan that holds on communication loss is sent no keep-alive: one query
+ * at most, which asks the policy. */
+ZTEST(fan_sink, test_no_keepalive_for_a_holding_fan)
+{
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(3 * 60 * 1000);
+	zassert_true(status().keepalives <= 1u, "%u", status().keepalives);
+	zassert_true(count_op(RADIANT_ACT_OP_QUERY) <= 1);
+	zassert_equal(fx.fan.requested, 66);
+}
+
+/* A1: a refused STOP is no refused target: REST (0 %) is still sent later. */
+ZTEST(fan_sink, test_refused_stop_does_not_block_rest)
+{
+	const struct sent *stop;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	run_ms(59000);
+	fx.up_to_fan = false;        /* the STOP goes out and is not heard */
+	run_ms(1500);
+	stop = last_of(RADIANT_ACT_OP_STOP);
+	zassert_not_null(stop);
+	answer(stop->h.counter, RADIANT_ACT_REJECTED,
+	       RADIANT_ACT_R_NOT_PERMITTED);
+	period();
+	zassert_equal(status().last_opcode, RADIANT_ACT_OP_STOP);
+	zassert_equal(status().last_state, RADIANT_ACT_REJECTED);
+	fx.up_to_fan = true;
+	run_ms(30000);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_STOP), 1,
+		      "a refused STOP repeated");
+
+	/* the rider is back, at rest: 0 % goes */
+	rider(0, RADIANT_FAN_LEVEL_REST);
+	run_ms(12000);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 0);
+	zassert_equal(fx.fan.requested, 0);
+}
+
+/* A2: a STOP lost to a restart of the fan is owed again in the new session,
+ * after Request Control. */
+ZTEST(fan_sink, test_stop_lost_to_restart_is_sent_again)
+{
+	uint8_t sc;
+	bool found = false;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	run_ms(59000);
+	fx.up_to_fan = false;
+	run_ms(2000);                /* the STOP goes and is not heard */
+	zassert_true(count_op(RADIANT_ACT_OP_STOP) > 0);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100); /* by hand */
+	fx.up_to_fan = true;
+	run_ms(30000);
+	sc = (uint8_t)(fx.core.session_id & 0xFFu);
+	for (int i = 0; i < fx.nlog; i++) {
+		found = found || (fx.log[i].body[0] == RADIANT_ACT_OP_STOP &&
+				  fx.log[i].h.session_check == sc &&
+				  fx.log[i].reached);
+	}
+	zassert_true(found, "no STOP in the new session");
+	zassert_equal(fx.fan.requested, 0);
+}
+
+/* A5: after a restart Request Control goes first in the new session; the
+ * command in flight is not resent ahead of it. */
+ZTEST(fan_sink, test_restart_control_before_target)
+{
+	uint32_t sid;
+	uint8_t sc;
+	int first = -1;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(12000);
+	fx.up_to_bridge = false;     /* the next answer is lost */
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(500);
+	sid = fx.core.session_id;
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_not_equal(fx.core.session_id, sid);
+	fx.up_to_bridge = true;
+	run_ms(15000);
+	sc = (uint8_t)(fx.core.session_id & 0xFFu);
+	for (int i = 0; i < fx.nlog && first < 0; i++) {
+		if (fx.log[i].h.session_check == sc) {
+			first = i;
+		}
+	}
+	zassert_true(first >= 0);
+	zassert_equal(fx.log[first].body[0], RADIANT_ACT_OP_REQUEST_CONTROL,
+		      "opcode 0x%02x first in the new session",
+		      fx.log[first].body[0]);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 100);
+	zassert_equal(fx.fan.requested, 100);
+}
+
+/* A6: a SET_SPEED answered *superseded* is asserted again. */
+ZTEST(fan_sink, test_superseded_is_asserted_again)
+{
+	const struct sent *mv;
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(12000);
+	fx.up_to_fan = false;
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(500);
+	mv = last_of(RADIANT_ACT_OP_MOVE_TO);
+	expect_speed_cmd(mv, 60);
+	answer(mv->h.counter, RADIANT_ACT_SUPERSEDED, RADIANT_ACT_R_NONE);
+	period();
+	zassert_equal(status().last_state, RADIANT_ACT_SUPERSEDED);
+	zassert_equal(status().sent, -1, "superseded taken as the speed");
+	fx.up_to_fan = true;
+	n = distinct();
+	run_ms(12000);
+	zassert_equal(distinct(), n + 1);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 60);
+	zassert_equal(fx.fan.requested, 66);
+}
+
+/* A7: an override learned from a refusal ends only on a page 1 newer than
+ * the refusal; an old page 1 (the same SEQ) does not start a refusal loop. */
+ZTEST(fan_sink, test_override_from_refusal_needs_newer_page1)
+{
+	const struct sent *mv;
+	struct radiant_act_fan_page1 p1;
+	uint8_t seq;
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(12000);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	seq = p1.seq;
+	inject_page1(seq, false);
+	fx.up_to_fan = false;
+	fx.up_to_bridge = false;
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	(void)radiant_bridge_drain();
+	radiant_fan_sink_run(fx.now);
+	mv = last_of(RADIANT_ACT_OP_MOVE_TO);
+	expect_speed_cmd(mv, 60);
+	answer(mv->h.counter, RADIANT_ACT_BLOCKED, RADIANT_ACT_R_OVERRIDDEN);
+	radiant_fan_sink_run(fx.now);
+	zassert_true(status().overridden);
+	n = distinct();
+
+	/* a page 1 as old as the refusal: still overridden, nothing sent */
+	for (int i = 0; i < 12; i++) {
+		fx.now += 1000;
+		inject_page1(seq, false);
+		radiant_fan_sink_run(fx.now);
+	}
+	zassert_true(status().overridden, "ended by an old page 1");
+	zassert_equal(distinct(), n, "a refusal loop");
+
+	/* a newer one (SEQ moved on) ends it: the target goes once */
+	fx.now += 1000;
+	inject_page1((uint8_t)(seq + 1u), false);
+	radiant_fan_sink_run(fx.now);
+	zassert_false(status().overridden);
+	zassert_equal(distinct(), n + 1);
+}
+
+/* A8: the bus sink's reset gives the controller its own io back. */
+ZTEST(fan_sink, test_reset_keeps_the_application_io)
+{
+	radiant_fan_sink_reset();
+	zassert_equal(fx.ctl.io.user, (void *)&fx);
+	zassert_equal(fx.ctl.io.persist, persist);
+	radiant_fan_sink_attach_ctl(&fx.ctl, &SINK_IO);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(2000);
+	zassert_true(fx.persists >= 1, "the persist hook was lost");
 }

@@ -182,7 +182,8 @@ class Pairing(unittest.TestCase):
             store.put(s.key)
             again = C.KeyStore(Path(d) / "keys.json").get(c.kind, c.devnum)
             self.assertEqual(again.k_slot, s.key.k_slot)
-            self.assertEqual(again.counter, s.ctl.counter)
+            # the reserved block's end (B1): never below the next counter
+            self.assertGreaterEqual(again.counter, s.ctl.counter)
             # A later run with the stored key: its counter carries on, so
             # the component does not take it for a replay.
             s2 = C.ComponentSession(link, c.kind, key=again)
@@ -191,6 +192,129 @@ class Pairing(unittest.TestCase):
             self.assertTrue(store.drop(c.kind, c.devnum))
             self.assertIsNone(C.KeyStore(Path(d) / "keys.json")
                               .get(c.kind, c.devnum))
+
+
+class KeyStoreReview(unittest.TestCase):
+    """Review findings B1-B3, B5 (2026-12-19)."""
+
+    def test_counter_block_stored_before_use(self):
+        """B1: a run that dies mid-block leaves the stored counter above
+        every counter it used."""
+        c, link, s = paired()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "keys.json"
+            store = C.KeyStore(path)
+            store.put(s.key)
+            s2 = C.ComponentSession(link, c.kind, key=store.get(c.kind,
+                                                                c.devnum),
+                                    store=store, out=lambda *_: None)
+            r = s2.command({"opcode": A.OP_MOVE_TO, "target": 30})
+            self.assertEqual(r.outcome[0], A.COMPLETED)
+            used = r.counter
+            # no explicit save: what is on disk already covers it
+            on_disk = C.KeyStore(path).get(c.kind, c.devnum)
+            self.assertGreater(on_disk.counter, used)
+
+    def test_two_runs_merge_and_never_go_back(self):
+        """B2: a second store's save keeps the first's entries, and the
+        higher counter for the same key."""
+        c, _, s = paired()
+        other = C.Key(A.KIND_FAN, 77, bytes(16), 1, counter=5)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "keys.json"
+            first = C.KeyStore(path)
+            second = C.KeyStore(path)
+            first.put(s.key)
+            second.put(other)                  # must keep first's entry
+            both = C.KeyStore(path)
+            self.assertIsNotNone(both.get(c.kind, c.devnum))
+            self.assertIsNotNone(both.get(A.KIND_FAN, 77))
+            # first moves on; second, stale, saves a lower counter
+            hi = dataclasses_replace(s.key, counter=s.key.counter + 500)
+            first.put(hi)
+            second.put(dataclasses_replace(s.key, counter=2))
+            self.assertEqual(C.KeyStore(path).get(c.kind, c.devnum).counter,
+                             hi.counter)
+            # a key forgotten by one run is not brought back by another
+            # that holds it unchanged
+            third = C.KeyStore(path)
+            first.drop(A.KIND_FAN, 77)
+            third.save()
+            self.assertIsNone(C.KeyStore(path).get(A.KIND_FAN, 77))
+            self.assertFalse((Path(d) / "keys.json.lock").exists())
+
+    def test_repairing_elsewhere_is_kept(self):
+        """B2: a device paired again by another run (a new K_slot) is not
+        put back to the old key by a run that only held it."""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "keys.json"
+            C.KeyStore(path).put(C.Key(A.KIND_FAN, 5, bytes(16), 1,
+                                       counter=9))
+            holder = C.KeyStore(path)
+            C.KeyStore(path).put(C.Key(A.KIND_FAN, 5, bytes([1]) * 16, 2,
+                                       counter=3))
+            holder.put(C.Key(A.KIND_FAN, 6, bytes(16), 1, counter=3))
+            got = C.KeyStore(path).get(A.KIND_FAN, 5)
+            self.assertEqual(got.k_slot, bytes([1]) * 16)
+            self.assertEqual(got.counter, 3)
+
+    def test_key_without_counter_is_refused(self):
+        """B3: no counter stored is no counter 1."""
+        c, _, s = paired()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "keys.json"
+            entry = s.key.to_json()
+            del entry["counter"]
+            path.write_text(C.json.dumps({"keys": [entry]}), encoding="utf-8")
+            store = C.KeyStore(path)
+            with self.assertRaises(ValueError) as e:
+                store.get(c.kind, c.devnum)
+            self.assertIn("no counter", str(e.exception))
+            with self.assertRaises(ValueError):
+                C.Key.from_json(entry)
+            # kept untouched until forgotten
+            store.put(C.Key(A.KIND_FAN, 9, bytes(16), 1, counter=3))
+            self.assertEqual(len(C.json.loads(path.read_text())["keys"]), 2)
+            self.assertTrue(store.drop(c.kind, c.devnum))
+            self.assertEqual(len(C.json.loads(path.read_text())["keys"]), 1)
+
+    def test_device_zero_needs_a_name_with_two_keys(self):
+        """B5: with keys for two components of the kind, device 0 (the
+        first heard) is refused; pairing still may use it."""
+        with tempfile.TemporaryDirectory() as d:
+            keys = Path(d) / "k.json"
+            store = C.KeyStore(keys)
+            for n in (11, 12):
+                store.put(C.Key(A.KIND_FAN, n, bytes(16), 1, counter=3))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), \
+                    self.assertRaises(SystemExit):
+                C.main(["--kind", "fan", "--keys", str(keys), "status"])
+            self.assertIn("name the device", err.getvalue())
+
+    def test_restart_mid_command_takes_control_again(self):
+        """A restart the session has not seen yet: the command is refused
+        stale and page 48 shows a new id; the session sends Request
+        Control, whose tagged answer confirms the id, and the command goes
+        again (owner ruling 2026-12-19)."""
+        c, link, s = paired()
+        c.power_loss()
+        result = s.command({"opcode": A.OP_MOVE_TO, "target": 70})
+        if result.outcome[0] == A.FAILED:
+            # page 48 heard before the refusal: failed *restart* (section
+            # 9), and the next command takes control first
+            self.assertEqual(result.outcome, (A.FAILED, A.R_RESTART))
+            result = s.command({"opcode": A.OP_MOVE_TO, "target": 70})
+        self.assertEqual(result.outcome[0], A.COMPLETED, result)
+        self.assertEqual(s.ctl.session_id, c.session_id)
+        self.assertTrue(s.ctl.confirmed)
+        self.assertTrue(s.ctl.confirmed)
+        self.assertEqual(s.ctl.session_id, c.session_id)
+
+
+def dataclasses_replace(key, **kw):
+    import dataclasses
+    return dataclasses.replace(key, **kw)
 
 
 class Commands(unittest.TestCase):
@@ -341,7 +465,9 @@ class Groups(unittest.TestCase):
         g, members = C.Group([front, rear]).command(
             {"opcode": A.OP_STOP}, timeout_s=3)
         self.assertEqual(members[1][0], 102)
-        self.assertEqual(members[1][1], (A.FAILED, A.R_MEMBER_MISSING))
+        # sent, never answered: unknown (it may have run), not *failed*
+        self.assertIsNone(members[1][1])
+        self.assertEqual(members[1][2].error, "no answer")
         # 2.11: one completed, one silent: partially completed.
         self.assertEqual(members[0][1][0], A.COMPLETED)
         self.assertEqual(g, (A.PARTIAL, A.R_NONE))

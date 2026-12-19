@@ -239,7 +239,8 @@ identified by **(controller slot, session id, procedure counter)**.
   its discovery data (page 48, the Feature characteristic). A command names
   the session id it was sent for. A command for any other session is
   answered *rejected: stale session*, and the controller reads the new id
-  and resends. So a component restart can never re-execute a command from
+  and resends, once a tagged answer under that id has confirmed it (*a new
+  session id is a candidate*, below). So a component restart can never re-execute a command from
   before the restart, and the component keeps no per-controller counter in
   flash. A random id rather than a boot counter: a boot counter on the air
   is a fingerprint (the reason [ADR 0008](decisions.md#adr-0008) gives for not
@@ -266,6 +267,31 @@ identified by **(controller slot, session id, procedure counter)**.
   stale command fails its tag like a forged one, and the remote reads page
   48 before it tries again (section 14.4). Phase 0B measured the cold-start
   case.
+- **A new session id is a candidate until a tagged answer confirms it**
+  (owner ruling 2026-12-19). Page 48 and the stale-session refusal are
+  untagged: anyone can send them. A controller that sees a new id on page
+  48 uses it for its next commands at once, but a command refused *stale
+  session* under another id is resent only after a page 33 answer, tagged
+  under the new id's `K_sess`, has proven that the id is the component's
+  own. Until then the command is **held**: not retransmitted, not
+  resent. When the confirmed id is the one the held command was sent
+  under (a forged page 48 that came and went, or a forged refusal), the
+  command is asked again under **its own counter**, and the component
+  answers it from its result (a repeat) instead of running it again; only
+  a command sent under another id is resent under a new counter. A
+  command the component has already answered (tagged) is never marked
+  stale by an untagged refusal. `Request Control` itself is not held: it
+  runs twice harmlessly, and its tagged answer is the confirmation.
+  **This adds no latency to any command.** The normal path (a command in
+  the current session, its retransmissions, its answer) is unchanged:
+  nothing waits for a confirmation there. And the gated path costs
+  nothing either: a new session refuses every command from a slot before
+  that slot's `Request Control` (section 8), so a resend sent before the
+  `Request Control` answer would itself be refused *stale session*; the
+  resend goes in the same message the answer is heard, the earliest
+  moment the component could have taken it. A forged page 48 can still
+  fail commands in flight (*failed: restart*, a denial of service, as
+  jamming is); it can no longer make one run twice.
 - **Procedure counter, RadiANT.** The controller numbers its commands with
   a 32-bit counter, per slot and session id. It is also the authentication
   counter (section 10.1). The component accepts a counter only above the last
@@ -418,7 +444,7 @@ its discovery data:
 | Behaviour | Meaning |
 |---|---|
 | Hold (default) | Stay as it is. A latched release stays released |
-| Safe position after T | After T seconds without a valid command or keep-alive from any rider-class controller, go to the declared safe state (a post extends; suspension opens). T is declared |
+| Safe position after T | After T seconds without a valid command or keep-alive from any controller whose role may command motion while riding (rider remote, bike coordinator, head unit; owner ruling 2026-12-19), go to the declared safe state (a post extends; suspension opens). T is declared |
 | End momentary | Only a momentary release ends. Everything else holds |
 
 **Dropper releases.**
@@ -433,6 +459,37 @@ its discovery data:
   release does, after 3 intervals. A BLE link loss ends it at once.
 - *Timed*, *targeted*, *conditional*: as declared; Phase 1 gives the
   parameters.
+
+**Who keeps communication loss away** (owner ruling 2026-12-19). Any
+valid command from a slot whose role may command motion while riding
+(section 8: rider, bike coordinator, head unit) restarts T, whatever the
+command: a Query of page 1 is a keep-alive. A head unit that holds a fan at
+its zone speed sends nothing on a change-only basis, so it sends such a
+query whenever nothing else went out for T/3 (the bridge's fan sink does,
+[radiant-bridge.md](radiant-bridge.md) section 8.4a). OWNER-PENDING: a
+configuration app (motion only when not riding) and a service tool (motion
+only in service mode) do not keep it alive, so a bench session that goes
+quiet still falls back; the alternative is any slot with motion permission
+in some state.
+
+**Motion in flight when a gate closes** (owner ruling 2026-12-19). The
+lock, a fault that degrades the component, and a low battery end a motion
+in progress *failed* with the gate's reason, unless stopping would do more
+harm than finishing: **whatever is least likely to cause damage**. That is
+the kind's choice, and in the end the manufacturer's: the reference core
+takes the kind's default from its `motion_survives` hook, and a product
+overrides it with `radiant_act_motion_policy` (a weak function; the model's
+`motion_policy`). New commands are refused by the gate either way.
+
+| Kind | Default | Why |
+|---|---|---|
+| Shifting | **Finishes** the shift in progress | It lasts a few hundred ms, and a derailleur stopped between two sprockets drops or skips the chain under load |
+| Tire | **Stops** | A change runs for seconds; a pressure held is safe where one driven on through a fault (a leak, a pump) is not. A low battery stops it as HOLD does (the kind's own rule) |
+| Dropper | Stops, except a release (no powered motion) and a move to extended (the safe state) under a fault or a low battery | A post held where it is cannot hurt; a drive pushed on through a fault can |
+| Suspension | Stops a commanded change; the element's own fallback to its safe setting goes on under a fault or a low battery | A damper between two settings is still rideable; a faulty valve drive pushed on is not |
+| Aero | Stops a commanded move; the move to the lock position, and the fallback move to the safe position under a fault or a low battery, go on | Where stopping would have to go anyway |
+| Fan | A decrease goes on under a fault or a low battery; an increase, and anything under the lock, stops | Slowing a faulty or starved motor is safe, speeding it up is not |
+| Brake, strength | No motion procedure | Their commands start no motion that could be in flight |
 
 **Component restart with a procedure outstanding.** The new session id makes
 every old procedure unknown. A controller that sees the session id change
@@ -1066,7 +1123,9 @@ refuses something "while active" (including "while riding", section 8).
 - **The coordinator reports each member's outcome** (component, state,
   reason or basis).
 - **The members are the configured ones**, not the ones heard: a silent
-  configured member ends *failed: member missing*.
+  configured member counts as *failed: member missing* for the group, which
+  so never reads *Completed* over it; its own report should say *unknown*
+  when its command was sent (future-components 2.11).
 - **A coordinator may be hosted in a component** (a primary gear changer):
   it holds a *bike coordinator* slot on each other member, exactly as the
   dongle's coordinator does, and forwards with the command reason
@@ -1088,7 +1147,9 @@ locked, except the one motion to its lock position. `LOCK` is a Mode
 command; `UNLOCK` is a Configuration command, refused unless the activity
 state is *stationary*. **The lock persists across power loss** (NVM) and
 **beats the commanded fallback**: a locked component holds through
-communication loss, a lost input and low battery. A kind declares whether
+communication loss, a lost input and low battery. A motion in flight when
+the lock comes ends or finishes as the kind chooses (section 9, *motion in
+flight when a gate closes*). A kind declares whether
 it has a lock and what its states are. The lock is what the first draft
 called *inhibit*; there is no inhibit mode.
 
@@ -1335,7 +1396,8 @@ are packet 0, 8-15 packet 1, 16-23 packet 2.
      check the tag, and it
      does not count the frame as a bad tag. A controller acts on an
      untagged stale-session answer only by reading page 48 and resending
-     under the id it shows.
+     under the id it shows, after a tagged answer under that id has
+     confirmed it (section 6: the new id is a candidate until then).
   4. The verification rate cap: at most 200 frames per second per
      component are verified. A frame over the cap is dropped and counted.
   5. The tag. A bad tag is dropped and counted, per slot and in total

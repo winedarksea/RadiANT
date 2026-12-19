@@ -44,14 +44,32 @@
  *     RADIANT_FAN_SINK_OVERRIDE_RETRY_MS.
  *   - Any other refusal (battery, fault, mode, ...) is not repeated: the
  *     same target is not sent again until it changes or the fan's session
- *     does.
+ *     does. A SET_SPEED answered *superseded* (only the fan's own controls
+ *     supersede the bridge's slot) is asserted again; page 1's override
+ *     then holds the sink as above. An override learned from a refusal ends
+ *     only on a page 1 newer than the refusal (its SEQ moved on).
  *   - Stop after T (12.6: "a head unit or app that drives a fan sends STOP
  *     when its activity ends"): once no strap has been worn for T - the
  *     strap was taken off, or went off the air, which radiant_rules.c turns
  *     into Worn false at once - the sink sends STOP (0x05, reason 0x20:
  *     external automation, other), once. Only after it has driven the fan
  *     for a rider: a bridge that boots with nobody there leaves alone a fan
- *     someone switched on by hand.
+ *     someone switched on by hand. A STOP the fan never ran (given up, lost
+ *     to a restart or a new session, refused *stale session*, or blocked as
+ *     overridden) is owed again; a STOP refused otherwise is not repeated,
+ *     and never stops a later target of 0 % from being sent.
+ *   - Keep-alive (owner ruling 2026-12-19: any controller whose role may
+ *     command motion keeps the fan's communication-loss timer alive). A fan
+ *     that declares *safe position after T* on page 49 stops by rule when
+ *     nothing comes from its controllers for T, and the sink sends only on a
+ *     change; so while a strap is worn and the sink holds control it sends a
+ *     Query of page 49 subpage 1 (no motion, no record, nothing a fan does
+ *     differently) whenever nothing else has gone out for T/3 (at least 250 ms).
+ *     The fan stays at its zone speed. The query's answer is the policy
+ *     itself: until one is heard (page 49 subpage 1 comes only every few
+ *     minutes in the rotation) the sink asks every
+ *     RADIANT_FAN_SINK_POLICY_ASK_MS. A fan that holds on communication loss
+ *     is sent no keep-alive.
  *   - A command is retransmitted every RADIANT_FAN_SINK_RETRY_MS until the
  *     fan answers it (any tagged page 33) or the controller gives it up at
  *     2.52 s; after one given up the next waits the minimum interval,
@@ -59,6 +77,12 @@
  *     and starts with Request Control. A fan unheard for RADIANT_FAN_SINK_LOST_MS is lost: nothing is
  *     sent until it is heard again, and then its current target is sent
  *     again once (after a fallback stop, or a restart's Request Control).
+ *   - A new session of the fan: the command in flight is dropped, Request
+ *     Control goes first, and then the target that holds then, as a new
+ *     command. The controller's own resend of a sink command after
+ *     *rejected: stale session* is never sent (it would repeat that target
+ *     or send a stale one); a resend of the application's commands on a
+ *     shared controller goes out through io as before.
  *
  * THE APPLICATION'S PART. The sink owns no radio and no keys. The
  * application pairs the fan (head-unit role), keeps its struct
@@ -111,6 +135,14 @@ extern "C" {
 #define RADIANT_FAN_SINK_RC_BACKOFF_MS     30000 /* a refused Request Control */
 /* An unanswered command waits the minimum interval, doubling to this. */
 #define RADIANT_FAN_SINK_BACKOFF_MAX_MS    300000
+/* The keep-alive of a fan with *safe position after T*: every T / this,
+ * and never more often than RADIANT_FAN_SINK_KEEPALIVE_MIN_MS. */
+#define RADIANT_FAN_SINK_KEEPALIVE_DIV     3
+#define RADIANT_FAN_SINK_KEEPALIVE_MIN_MS  250   /* one fan period */
+/* The policy not yet heard: the keep-alive query asks for it this often. */
+#define RADIANT_FAN_SINK_POLICY_ASK_MS     5000
+/* The sink's own recent counters, to tell its resends from the app's. */
+#define RADIANT_FAN_SINK_OWN               4
 /* The fan's override timeout (12.3, 600 s by default) and a margin: when no
  * page 1 tells the sink the override ended. */
 #define RADIANT_FAN_SINK_OVERRIDE_RETRY_MS 630000
@@ -148,6 +180,7 @@ struct radiant_fan_sink_status {
 	uint8_t last_reason;
 	uint32_t commands;     /* speed and stop commands sent (not retries) */
 	uint32_t retries;
+	uint32_t keepalives;   /* page 49 queries sent to keep the fan's timer */
 };
 
 struct radiant_fan_sink {
@@ -169,6 +202,8 @@ struct radiant_fan_sink {
 	int16_t pend_value;      /* speed, 0 for STOP */
 	int64_t pend_last_tx_ms;
 	bool pend_answered;
+	uint32_t own[RADIANT_FAN_SINK_OWN]; /* the sink's newest counters */
+	uint8_t own_i;
 
 	uint32_t backoff_ms;     /* after an unanswered command, 0 none */
 	int64_t hold_until_ms;
@@ -180,8 +215,20 @@ struct radiant_fan_sink {
 
 	bool overridden;
 	int64_t overridden_ms;
+	bool ov_by_refusal;      /* learned from *blocked: overridden* */
+	bool ov_have_seq;
+	uint8_t ov_seq;          /* page 1's SEQ when that refusal came */
 	bool p1_override;        /* page 1 byte 4 bit 4, as last heard */
 	bool p1_fallback;        /* bit 5 */
+	bool have_p1_seq;
+	uint8_t p1_seq;          /* byte 1 bits 0-3, as last heard */
+
+	/* page 49 subpage 1: the fan's communication-loss behaviour */
+	bool comm_known;         /* heard since attach */
+	bool comm_safe;          /* *safe position after T* */
+	uint16_t comm_t_s;
+	bool have_tx;
+	int64_t last_tx_ms;      /* the last command first sent, any kind */
 
 	bool heard;
 	int64_t heard_ms;
@@ -201,6 +248,8 @@ void radiant_fan_sink_cfg_defaults(struct radiant_fan_sink_cfg *cfg);
 /* The level of one source's inputs (RADIANT_FAN_IN_* bits). */
 uint8_t radiant_fan_sink_level(uint8_t inputs);
 
+/* Not on a sink that is attached: detach it first (init zeroes the
+ * application's io it holds). */
 void radiant_fan_sink_init(struct radiant_fan_sink *fs,
 			   const struct radiant_fan_sink_cfg *cfg);
 /* Drive the fan behind `ctl` (paired with the head-unit role, initialised by

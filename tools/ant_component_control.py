@@ -18,8 +18,8 @@ presets and groups, and a status/monitor mode.
         history history:op=ge,from=10 history:number
 
     # A group (actuator 12.10): one command per configured member, the
-    # outcome per member and for the group (a silent member is *failed:
-    # member missing*)
+    # outcome per member and for the group (a silent member is *unknown*,
+    # and the group is never *completed* over it)
     python tools/ant_component_control.py --kind tire --device 101,102 \\
         set_pressure:2400
 
@@ -421,45 +421,148 @@ class Key:
 
     @classmethod
     def from_json(cls, d):
+        """A stored key. One with no counter is refused (ValueError): a
+        counter of 1 would be below the component's last accepted, and
+        every command dropped unanswered as a replay (14.1)."""
+        if not isinstance(d.get("counter"), int) or d["counter"] < 1:
+            raise ValueError(f"the key of kind {d.get('kind')} device "
+                             f"{d.get('devnum')} has no counter: forget it "
+                             "and pair again")
         return cls(d["kind"], d["devnum"], bytes.fromhex(d["k_slot"]),
-                   d["slot"], d.get("counter", 1),
+                   d["slot"], d["counter"],
                    bytes.fromhex(d["k_bcast"]) if d.get("k_bcast") else None,
                    d.get("generation"), d.get("w"))
+
+
+def _entry_id(d):
+    return (d.get("kind"), d.get("devnum"))
 
 
 class KeyStore:
     """The slots this PC holds: one entry per (kind, device number). The
     file holds K_slot, so it is written owner-only where the OS allows. A
-    path of None keeps the keys in memory (a dry run)."""
+    path of None keeps the keys in memory (a dry run).
+
+    Several runs may share the file (one per component, or a group and a
+    single run): save() takes a lock file, reads the file again and merges,
+    entry by entry. An entry this run did not touch is kept as it is on
+    disk; for one with the same K_slot on both sides the higher counter
+    wins, so a counter never moves backwards (actuator 6: a counter at or
+    below the component's last accepted is dropped as a replay). An entry
+    that cannot be used (no counter) is kept untouched until forgotten or
+    paired again; get() refuses it."""
+
+    LOCK_WAIT_S = 10.0
+    LOCK_STALE_S = 60.0
 
     def __init__(self, path=None):
         self.path = Path(path) if path else None
         self.keys = {}
-        if self.path and self.path.is_file():
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            for d in data.get("keys", []):
-                k = Key.from_json(d)
-                self.keys[(k.kind, k.devnum)] = k
+        self.bad = {}                 # (kind, devnum) -> (raw entry, error)
+        self.touched = set()          # put or dropped by this run
+        for d in self._read():
+            self._load(d)
+
+    def _read(self):
+        if not (self.path and self.path.is_file()):
+            return []
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        return [d for d in data.get("keys", []) if isinstance(d, dict)]
+
+    def _load(self, d):
+        try:
+            k = Key.from_json(d)
+        except (ValueError, KeyError, TypeError) as e:
+            self.bad[_entry_id(d)] = (d, str(e))
+            return
+        self.keys[(k.kind, k.devnum)] = k
 
     def get(self, kind, devnum):
+        bad = self.bad.get((kind, devnum))
+        if bad is not None:
+            raise ValueError(bad[1])
         return self.keys.get((kind, devnum))
 
+    def count(self, kind):
+        """Keys held for components of this kind (usable or not)."""
+        return sum(1 for k in self.keys if k[0] == kind) + \
+            sum(1 for k in self.bad if k[0] == kind)
+
     def put(self, key):
-        self.keys[(key.kind, key.devnum)] = key
+        ident = (key.kind, key.devnum)
+        self.keys[ident] = key
+        self.bad.pop(ident, None)
+        self.touched.add(ident)
         self.save()
 
     def drop(self, kind, devnum):
-        if self.keys.pop((kind, devnum), None) is not None:
+        ident = (kind, devnum)
+        found = self.keys.pop(ident, None) is not None
+        found |= self.bad.pop(ident, None) is not None
+        if found:
+            self.touched.add(ident)
             self.save()
-            return True
-        return False
+        return found
+
+    @contextlib.contextmanager
+    def _locked(self):
+        lock = self.path.with_name(self.path.name + ".lock")
+        end = time.monotonic() + self.LOCK_WAIT_S
+        while True:
+            try:
+                fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                break
+            except FileExistsError:
+                with contextlib.suppress(OSError):
+                    if time.time() - lock.stat().st_mtime > self.LOCK_STALE_S:
+                        os.unlink(lock)      # left by a run that died
+                        continue
+                if time.monotonic() >= end:
+                    raise RuntimeError(f"key store locked: {lock}") from None
+                time.sleep(0.05)
+        try:
+            os.close(fd)
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(lock)
+
+    def _merge(self):
+        """The file as it is now, under this run's changes."""
+        disk = self._read()
+        on_disk = {_entry_id(d) for d in disk}
+        for ident in [i for i in list(self.keys) + list(self.bad)
+                      if i not in on_disk and i not in self.touched]:
+            self.keys.pop(ident, None)       # forgotten by another run
+            self.bad.pop(ident, None)
+        for d in disk:
+            ident = _entry_id(d)
+            mine = self.keys.get(ident)
+            if mine is None:
+                if ident not in self.touched:
+                    self._load(d)            # another run's, or untouched
+                continue
+            counter = d.get("counter")
+            if d.get("k_slot") != mine.k_slot.hex():
+                if ident not in self.touched:
+                    self.keys.pop(ident)
+                    self._load(d)            # paired again by another run
+                continue                     # ours is the newer pairing
+            if isinstance(counter, int) and counter > mine.counter:
+                mine.counter = counter       # never backwards
 
     def save(self):
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps({"keys": [k.to_json() for k in self.keys.values()]},
-                          indent=1).encode("utf-8")
+        with self._locked():
+            self._merge()
+            self._write()
+
+    def _write(self):
+        entries = [k.to_json() for k in self.keys.values()] + \
+            [raw for raw, _ in self.bad.values()]
+        text = json.dumps({"keys": entries}, indent=1).encode("utf-8")
         # A new file, created owner-only before a byte of key goes in, under
         # a name nobody could have planted (O_EXCL). Windows ignores the
         # mode: the file inherits the user profile's ACL.
@@ -782,10 +885,16 @@ class CommandResult:
 
 
 class ComponentSession:
-    """The host side of one component on one link."""
+    """The host side of one component on one link. With a `store`, a block
+    of counters is written to it before any of the block is used
+    (RadiantController's persist hook), so a run that dies mid-block never
+    leaves a stored counter at or below one the component accepted."""
 
-    def __init__(self, link, kind, key=None, out=print):
+    def __init__(self, link, kind, key=None, out=print, store=None):
         self.link = link
+        self.store = store
+        self._rc_sid = None           # control taken (answered) under this id
+        self._rc_ask = None           # (id, counter) of one asked in a loop
         self.kind = kind
         self.clock = link.clock
         self.device_type = A.DEVICE_TYPES[kind]
@@ -811,7 +920,42 @@ class ComponentSession:
                                        self.devnum, self.clock,
                                        component=_LinkShim(self.link,
                                                            self.session_id),
-                                       counter=key.counter)
+                                       counter=key.counter,
+                                       persist=self._persist)
+
+    def _persist(self, end):
+        """The first counter not reserved, stored before the block is used.
+        A key not yet in the store (pairing) is stored when pairing ends."""
+        key = self.key
+        key.counter = max(key.counter, end)
+        if self.store is None:
+            return
+        try:
+            held = self.store.get(key.kind, key.devnum)
+        except ValueError:
+            held = None
+        if held is not None and held.k_slot == key.k_slot:
+            try:
+                self.store.put(key)
+            except OSError as e:
+                raise RuntimeError(f"cannot store the counter: {e}") from e
+
+    def _rc_settle(self):
+        """A Request Control asked in a command's loop, once answered."""
+        if self._rc_ask is None:
+            return
+        sid, n = self._rc_ask
+        r = self.ctl.results.get(n)
+        if r is not None and r[0] == A.COMPLETED:
+            self._rc_sid = sid
+            self._rc_ask = None
+        # otherwise kept: not asked again in this loop (the next command
+        # asks, since _rc_sid is still another id)
+
+    def _sync_counter(self):
+        """The key's counter: never below the controller's next."""
+        if self.key is not None and self.ctl is not None:
+            self.key.counter = max(self.key.counter, self.ctl.counter)
 
     # --- receive -------------------------------------------------------
 
@@ -909,6 +1053,7 @@ class ComponentSession:
                     self.ctl.session_id = self.session_id
                     rc_counter = self.ctl.counter
                     pr.request_sent(self.session_id, rc_counter)
+                    self._rc_sid = self.session_id   # answered: pairing
                     self.ctl.send(dict(RC_FIELDS))
                 if rc_counter is not None and pr.state == "confirming":
                     r = self.ctl.results.get(rc_counter)
@@ -937,7 +1082,7 @@ class ComponentSession:
                 raise RuntimeError(f"pairing timed out ({pr.state})")
         finally:
             self.pairer = None
-        self.key.counter = self.ctl.counter
+        self._sync_counter()
         self.key.k_bcast = pr.k_bcast
         self.key.generation = pr.generation
         self.key.w = pr.w
@@ -965,6 +1110,19 @@ class ComponentSession:
             return CommandResult(fields, None, [], [], "no key: pair first")
         if self.ensure_session() is None:
             return CommandResult(fields, None, [], [], "no session id (page 48)")
+        if self._rc_sid is not None and self._rc_sid != self.ctl.session_id \
+                and fields["opcode"] != A.OP_REQUEST_CONTROL:
+            # The component restarted since control was taken (a new id on
+            # page 48): its new session refuses everything before Request
+            # Control.
+            sid = self.ctl.session_id
+            rc = yield from self.command_steps(dict(RC_FIELDS), timeout_s)
+            if not rc.ok:
+                # not taken: the next command asks again
+                return CommandResult(fields, None, rc.states, [],
+                                     "Request Control after a restart: "
+                                     + (rc.error or outcome_text(rc.outcome)))
+            self._rc_sid = sid
         if fields["opcode"] in RELATIVE_OPS and \
                 "request_sequence" not in fields:
             fields["request_sequence"] = self.ctl.counter & 0xFF
@@ -996,6 +1154,19 @@ class ComponentSession:
                     quiet = quiet + 1 if got is None or len(got) == 8 else 0
                     if quiet >= QUERY_QUIET_MESSAGES:
                         break
+                self._rc_settle()
+                if self.ctl.held and not self.ctl.confirmed and \
+                        self._rc_sid != self.ctl.session_id and \
+                        (self._rc_ask is None or
+                         self._rc_ask[0] != self.ctl.session_id):
+                    # A new session id (page 48): the command refused stale
+                    # waits for a tagged answer under it (owner ruling
+                    # 2026-12-19), and the new session takes Request
+                    # Control first anyway. Once per id here; one not
+                    # answered *completed* is asked again by the next
+                    # command.
+                    self._rc_ask = (self.ctl.session_id, self.ctl.counter)
+                    self.ctl.send(dict(RC_FIELDS))
                 if r is None and not ans and since >= RETRY_MESSAGES:
                     since = 0
                     self.ctl.retransmit(counter)
@@ -1004,8 +1175,7 @@ class ComponentSession:
         finally:
             self.answers.pop(counter, None)
             self.ctl.outstanding.pop(counter, None)
-            if self.key is not None:
-                self.key.counter = self.ctl.counter
+            self._sync_counter()
         error = None
         if not states and not answers:
             error = "no answer"
@@ -1073,7 +1243,10 @@ def record_end_fields(page: bytes) -> dict:
 
 def group_outcome(outcomes):
     """The group's state from its members' (state, reason), None for a
-    member that never answered (it counts as *failed: member missing*)."""
+    member that never answered. For the group such a member counts as
+    *failed: member missing*, so a group never reads *Completed* over a
+    silent member; the member itself is reported *unknown* (Group.command),
+    since its command may have run unheard (future-components 2.11)."""
     states = [o if o is not None else (A.FAILED, A.R_MEMBER_MISSING)
               for o in outcomes]
     if not states:
@@ -1102,7 +1275,10 @@ class Group:
     def command(self, fields, timeout_s=COMMAND_TIMEOUT_S):
         """(group outcome, [(devnum, outcome, CommandResult)]). Each member's
         command goes out in the first round, then each is followed in turn, a
-        message at a time, until all have ended."""
+        message at a time, until all have ended. A member's outcome is None
+        (*unknown*) when its command went out and nothing answered: it may
+        have run. One never sent (no key, no session id) is *failed: member
+        missing*."""
         running = [s.command_steps(fields, timeout_s) for s in self.sessions]
         results = [None] * len(running)
         while any(r is None for r in results):
@@ -1116,8 +1292,8 @@ class Group:
         members = []
         for s, r in zip(self.sessions, results, strict=True):
             o = r.outcome
-            if o is None:
-                o = (A.FAILED, A.R_MEMBER_MISSING)
+            if o is None and r.counter is None:
+                o = (A.FAILED, A.R_MEMBER_MISSING)     # never sent
             members.append((s.devnum, o, r))
         return group_outcome([m[1] for m in members]), members
 
@@ -1179,7 +1355,12 @@ class Runner:
             # component's last accepted counter is dropped unanswered
             # (14.1).
             for s in self.sessions:
-                if s.key is not None and self.store.get(s.kind, s.devnum):
+                try:
+                    held = self.store.get(s.kind, s.devnum)
+                except ValueError:
+                    held = None
+                if s.key is not None and held is not None:
+                    s._sync_counter()
                     self.store.put(s.key)
         return ok
 
@@ -1257,9 +1438,11 @@ class Runner:
         self.out(f"  {label} (group of {len(members)}): "
                  f"{outcome_text(outcome)}")
         for devnum, o, r in members:
-            self.out(f"    #{devnum}: {outcome_text(o)}"
+            text = "unknown: sent, no answer (it may have run)" \
+                if o is None else outcome_text(o)
+            self.out(f"    #{devnum}: {text}"
                      + (f" [{r.error}]" if r.error and r.outcome is None
-                        else ""))
+                        and o is not None else ""))
         return outcome is not None and outcome[0] == A.COMPLETED
 
     def _print_command(self, s, label, r):
@@ -1363,7 +1546,8 @@ def self_test(out=print) -> bool:
                     pair_scalar=bytes(range(1, 33))).run(steps)
         ok &= s.key is not None and s.key.k_bcast is not None
         # A group of two of the same kind, the second switched off: the
-        # group is *failed* with the silent member *member missing*.
+        # silent member is *unknown* (sent, no answer), the group *partially
+        # completed*.
         c2 = build_model(name, devnum=c.devnum + 1)
         link2 = ModelLink(c2)
         s2 = ComponentSession(link2, c2.kind, out=lines.append)
@@ -1373,7 +1557,7 @@ def self_test(out=print) -> bool:
                                                            "get_parameter",
                                                            "6"),
                                             timeout_s=2.0)
-        ok &= members[1][1] == (A.FAILED, A.R_MEMBER_MISSING)
+        ok &= members[1][1] is None
         ok &= members[0][1][0] == A.COMPLETED
         ok &= g == (A.PARTIAL, A.R_NONE)          # 2.11
         out(f"self-test {name}: {'PASS' if ok else 'FAIL'}")
@@ -1450,7 +1634,16 @@ def main(argv=None) -> int:
         steps = [parse_step(kind, "status")]
 
     keys_path = args.keys or (None if args.dry_run else DEFAULT_KEYS)
-    store = KeyStore(keys_path)
+    try:
+        store = KeyStore(keys_path)
+    except (OSError, ValueError) as e:
+        ap.error(f"key store {keys_path}: {e}")
+    if devices == [0] and steps[0].name != "pair" and \
+            store.count(kind) > 1:
+        # Device 0 takes the first component of the kind heard: with keys
+        # for several, a command could go to the one not meant.
+        ap.error(f"--device: keys are held for {store.count(kind)} "
+                 f"{A.KIND_NAMES[kind]} components; name the device")
     links = []
     dev = None
     try:
@@ -1468,9 +1661,14 @@ def main(argv=None) -> int:
                 links.append(StickLink(dev, reader, ch, kind, d, args.period))
                 print(f"channel {ch}: {A.KIND_NAMES[kind]} "
                       f"#{links[-1].devnum}")
-        sessions = [ComponentSession(link, kind,
-                                     key=store.get(kind, link.devnum))
-                    for link in links]
+        try:
+            sessions = [ComponentSession(link, kind,
+                                         key=store.get(kind, link.devnum),
+                                         store=store)
+                        for link in links]
+        except ValueError as e:
+            print(f"key store {keys_path}: {e}")
+            return 2
         ok = Runner(sessions, store, timeout_s=args.timeout).run(steps)
         return 0 if ok else 1
     finally:

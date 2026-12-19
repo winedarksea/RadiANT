@@ -933,6 +933,9 @@ static const struct radiant_act_layout abs_layout = {
 	     { 1u, RADIANT_ACT_PF_OPTIONAL | RADIANT_ACT_PF_REASON } }
 };
 
+/* No motion_survives (owner ruling 2026-12-19, motion in flight): the brake
+ * commands no motion (its one command, ABS mode, is a Mode command), so the
+ * lock, a fault or a low battery has nothing in flight to finish or stop. */
 const struct radiant_act_kind_ops radiant_act_brake_ops = {
 	.kind_op_class = { [0] = RADIANT_ACT_CLS_MODE },
 	.kind_layouts = { [0] = &abs_layout },

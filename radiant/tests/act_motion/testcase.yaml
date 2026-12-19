@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A motion in flight under the lock, a fault or a low battery: each kind's
+# least-damage default and the manufacturer's override. Reached by the
+# ztest job's `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.act_motion:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

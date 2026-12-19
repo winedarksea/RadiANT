@@ -429,7 +429,10 @@ struct radiant_act_kind_ops {
 	 * degraded mode (R_FAULT) and a low battery (R_BATTERY) end the motion
 	 * in flight (12.12, 9): stop_motion, then *failed* with the reason.
 	 * True lets this one go on: the motion to the lock position, a move to
-	 * the safe state. NULL: every motion ends. */
+	 * the safe state. NULL: every motion ends. The choice is the kind's,
+	 * for the least damage (owner ruling 2026-12-19; the shifting kind
+	 * finishes a shift, the tire stops), and radiant_act_motion_policy()
+	 * lets a manufacturer override it. */
 	bool (*motion_survives)(struct radiant_act_core *c,
 				const struct radiant_act_proc *p, uint8_t reason);
 	void (*fallback)(struct radiant_act_core *c);
@@ -644,6 +647,8 @@ struct radiant_act_core {
 	bool override_auto_before;
 	bool has_target_rank;
 	uint8_t target_rank;
+	/* the last command of a rider-rank or motion-capable controller: the
+	 * communication-loss timer (9) */
 	radiant_act_ms_t last_rider_heard;
 	uint8_t primary_slot;      /* 0xFF none (a group's primary, 12.10) */
 	bool has_battery;
@@ -888,6 +893,17 @@ struct radiant_act_proc *radiant_act_motion(struct radiant_act_core *c);
  * the kind's motion_survives keeps it. The core calls it itself; a kind
  * may call it for a cause of its own. */
 void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason);
+/* The manufacturer's say over that motion (owner ruling 2026-12-19: fail it
+ * only if that is the safer outcome; the kind's default and its reason are in
+ * docs/radiant-actuator.md section 9). `kind_default` is the kind's choice
+ * (its motion_survives); return true to let the motion go on, false to stop
+ * it and end it *failed* with `reason` (R_LOCKED, R_FAULT, R_BATTERY). The
+ * core's definition is weak and returns `kind_default`: a product defines
+ * its own to override it, per kind (c->cfg.kind) or per motion. A kind's own
+ * rule that runs after it (the tire's low battery, a HOLD) still applies. */
+bool radiant_act_motion_policy(struct radiant_act_core *c,
+			       const struct radiant_act_proc *p, uint8_t reason,
+			       bool kind_default);
 /* The common refusals of a motion (_Moving.motion_gate): true and the
  * procedure refused. */
 bool radiant_act_motion_gate(struct radiant_act_core *c,

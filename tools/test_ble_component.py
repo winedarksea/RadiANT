@@ -119,13 +119,77 @@ class WithFakeBleak(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
-    def run_checks(self, c, kind=None):
+    def run_checks(self, c, kind=None, client_hook=None, **kw):
         async def go():
             client = B.ModelBleakClient(c, ADDRESS)
+            if client_hook is not None:
+                client_hook(client)
             async with client:
                 return await B.conformance(client, kind=kind,
-                                           sleep=client.sleep)
+                                           sleep=client.sleep, **kw)
         return {x.name: x for x in asyncio.run(go())}
+
+    def test_delete_by_default_matches_no_record(self):
+        """B8: on a device the delete check names records past the last,
+        so one that wrongly takes it deletes nothing; operator all only
+        when asked."""
+        for delete_all in (False, True):
+            c = model()
+            c.log_event(A.EV_CALIBRATION, [1, 0])
+            sent = []
+            real = c._racp
+
+            def spy(conn, slot, value, real=real, sent=sent):
+                if value[0] == A.RACP_DELETE:
+                    sent.append(A.decode_racp(value))
+                return real(conn, slot, value)
+            c._racp = spy
+            checks = self.run_checks(c, racp_delete_all=delete_all)
+            self.assertTrue(checks["racp delete"].ok)
+            self.assertEqual(len(sent), 1)
+            if delete_all:
+                self.assertEqual(sent[0]["operator"], A.RACP_OP_ALL)
+            else:
+                self.assertEqual(sent[0]["operator"], A.RACP_OP_GE)
+                # past both events the report check saw
+                self.assertGreater(sent[0]["operand"], 1)
+
+    def test_feature_read_failure_is_a_fail(self):
+        """B9: a backend error reading Feature is a FAIL, not a crash."""
+        def hook(client):
+            real = client.read_gatt_char
+
+            async def read(uuid):
+                if str(uuid).lower() == B.FEATURE:
+                    raise OSError("GATT read failed")
+                return await real(uuid)
+            client.read_gatt_char = read
+        checks = self.run_checks(model(), client_hook=hook)
+        self.assertFalse(checks["feature"].ok)
+        self.assertIn("read failed", checks["feature"].detail)
+
+    def test_request_control_write_failure_is_a_fail(self):
+        """B9: the Request Control write after bonding refused is a FAIL."""
+        def hook(client):
+            real = client.write_gatt_char
+
+            async def write(uuid, data, response=True):
+                if client.paired_once and str(uuid).lower() == \
+                        B.CONTROL_POINT:
+                    raise OSError("write failed")
+                return await real(uuid, data, response)
+            real_pair = client.pair
+            client.paired_once = False
+
+            async def pair(**kw):
+                got = await real_pair(**kw)
+                client.paired_once = True
+                return got
+            client.write_gatt_char = write
+            client.pair = pair
+        checks = self.run_checks(model(), client_hook=hook)
+        self.assertFalse(checks["control point"].ok)
+        self.assertNotIn("racp report", checks)
 
     def test_every_kind_passes(self):
         for ref in ("dropper-powered", "brake-hydraulic-abs", "tire-reservoir",
@@ -192,6 +256,16 @@ class Checks(unittest.TestCase):
         self.assertEqual(B.att_code(Exception("Insufficient Authentication")),
                          A.ATT_INSUFFICIENT_AUTHENTICATION)
         self.assertIsNone(B.att_code(Exception("timeout")))
+        # B10: parsed, not a substring
+        self.assertEqual(B.att_code(Exception(
+            "org.bluez.Error.Failed: ATT error: 0x05")),
+            A.ATT_INSUFFICIENT_AUTHENTICATION)
+        self.assertEqual(B.att_code(Exception(
+            "write to handle 0x0F55 failed: error 0x0e")), 0x0E)
+        self.assertIsNone(B.att_code(Exception("timeout after 0x0f05 ms")))
+        e = Exception("Protocol Error 0x0F")
+        e.att_code = 0x05
+        self.assertEqual(B.att_code(e), 0x05)
 
     def test_uuids(self):
         self.assertEqual(B.char_of(B.CONTROL_POINT), A.CHAR_CONTROL_POINT)

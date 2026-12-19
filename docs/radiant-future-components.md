@@ -582,8 +582,13 @@ and one procedure per member.
   can then show "front 2.0 bar, rear waiting for speed".
 - Each member's own page 33 and Status carry its own procedure as usual.
 - **The members are the configured ones**, not the ones heard at the
-  moment. A configured member that does not answer ends as *failed: member
-  missing*, so a group never reads *Completed* over a silent member.
+  moment. For the group's state, a configured member that does not answer
+  counts as *failed: member missing*, so a group never reads *Completed*
+  over a silent member. The member's own report should say *unknown* when
+  its command went out and nothing came back (it may have run unheard), and
+  *failed: member missing* when nothing was sent to it (the host tool
+  does; OWNER-PENDING: the dongle's coordinator, `act_coord.c`, still
+  reports *member missing* for both).
 
 ### 2.12 Declaration records
 
@@ -2350,6 +2355,10 @@ section 9), not in a fan declaration.
   stopped. Holding keeps a rider's air through a head unit restart, but it
   also leaves a fan running after the rider has walked away. So a head
   unit or app that drives a fan sends `STOP` when its activity ends.
+  Against a fan that declares *safe position after T*, a head unit that
+  holds a speed with nothing to change keeps the timer alive: any of its
+  commands does, a Query included (actuator section 9, owner ruling
+  2026-12-19), sent when nothing else went out for T/3.
 - **Battery is conditional.** A mains fan sends neither page 82 nor the
   Battery Service. It says so with the power source in common declaration
   4, so a

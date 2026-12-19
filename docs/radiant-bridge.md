@@ -1626,10 +1626,40 @@ a head unit would:
   `SET_SPEED` answered *blocked: overridden* — and sends nothing until page 1
   shows the override ended; then it sends the target it holds now, once.
   Refused with no page 1 showing the override, it tries once more 630 s
-  after the refusal. (The fan core renews an override on each press at the
+  after the refusal. An override learned from a refusal ends only on a page 1
+  newer than the refusal (its SEQ moved on): a page 1 still in flight from
+  before would end it at once, and the next speed be refused again every
+  minimum interval. (The fan core renews an override on each press at the
   fan, so it ends at the timeout or a mode change, not at the rider's next
   press.) Any other
-  refusal (battery, fault, mode) is not repeated for the same target.
+  refusal of a speed (battery, fault, mode) is not repeated for the same
+  target. A refused `STOP` is no refused target: a later 0 % still goes.
+- **Answers that are not refusals.** *Superseded* means a newer command
+  (the fan's own controls, another controller) took the fan: the target is
+  asserted again, rate limited as any change. *Rejected: stale session* and
+  *failed: restart* mean the fan restarted: control is taken again and the
+  target goes once.
+- **A `STOP` is owed until the fan answers it.** One lost to a restart, a
+  new session, a stale-session refusal, an override refusal or an
+  unanswered burst goes again when the hold ends; only a `STOP` the fan
+  answered (or refused for good: mode, not permitted) is settled.
+- **Keep-alive** (owner ruling 2026-12-19). A fan that declares *safe
+  position after T* (page 49 subpage 1) stops by rule when no controller
+  whose role may command motion has sent anything for T; the sink sends
+  only on a change. So while a strap is worn and the sink holds control,
+  it sends a Query of page 49 subpage 1 whenever nothing else has gone out
+  for T/3 (at least one fan period, 250 ms). The query moves nothing and is recorded nowhere;
+  its tagged answer is the policy itself. The rotation carries subpage 1
+  only every few minutes, so until it has been heard the query asks for it
+  every 5 s. A fan that holds is sent no keep-alive; with no strap worn
+  none is sent, and *T* runs out as it should.
+- **A new session of the fan** (page 48 shows another id). The command in
+  flight belongs to the old session and is dropped (a `STOP` stays owed);
+  the sink takes control again and sends its target as a new command. The
+  controller's resend of a command refused *stale session* waits for a
+  tagged answer under the new id (`radiant-actuator.md` §6); the sink drops
+  its own resends, since it sends the target afresh, and passes on the
+  application's.
 - **Stop after *T*.** §12.6: a head unit that drives a fan sends `STOP` when
   its activity ends. Once no strap has been worn for `_STOP_AFTER_S` (60 s) —
   taken off, or off the air, which liveness and the rule evaluator turn into
@@ -1650,7 +1680,8 @@ a head unit would:
   `struct radiant_act_ctl`, opens the fan's channel, and calls
   `radiant_fan_sink_attach_ctl()`, `radiant_fan_sink_heard()` with every page
   of the fan (in place of `radiant_act_ctl_hear()`), and `radiant_fan_sink_run()`
-  once a fan period; it sends each burst the sink hands it. In
+  once a fan period; it sends each burst the sink hands it. Resetting the
+  sink keeps the application's I/O: an attached sink is detached first. In
   `apps/dongle_thread` that is the Equipment Component controller of
   `act_ctrl.c` for its kind-8 component.
 

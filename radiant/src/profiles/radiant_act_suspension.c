@@ -357,7 +357,9 @@ static void drop_procedures(struct radiant_act_core *c)
 
 /* Suspension.motion_survives: the common rule (12.12, 9); the element's
  * own fallback to its safe setting goes on under a fault or a low
- * battery. */
+ * battery. Default for the least damage (owner ruling 2026-12-19): a
+ * commanded change stops, since a damper between two settings is still
+ * rideable and a faulty valve drive pushed on is not. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
