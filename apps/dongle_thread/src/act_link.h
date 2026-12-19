@@ -36,7 +36,10 @@
  *     48 id not yet confirmed: radiant_act_ctl_hear()) is kept, not timed
  *     out, for up to ACT_LINK_HOLD_MS; what the controller then sends for it
  *     through its io.send (the same counter asked again, or a resend under
- *     the confirmed id) goes out on this link.
+ *     the confirmed id) goes out on this link. Only a command the refusal
+ *     says never ran is resent under a new counter (owner ruling 23,
+ *     2026-12-19); one asked again under its own counter that the
+ *     component no longer takes ends unanswered (unknown), never resent.
  *   - A tagged *rejected: stale session* (the component has no control
  *     session for this slot, as after a restored pairing) asks for control
  *     again and sends the command once more after it, with its original

@@ -667,9 +667,9 @@ static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
 /* Dropper.stop_default (owner ruling 2026-12-19, actuator 9): a release
  * ends where the post is, as letting go of a lever does (the core's stop).
  * A powered move stays where it got to: every height is a rideable height,
- * and a post that moved again after a STOP would surprise the rider.
- * OWNER-PENDING: the powered post's default (KEEP; RETURN goes back to the
- * height it began from). A STOP's own move finishes. */
+ * and a post that moved again after a STOP would surprise the rider (owner
+ * ruling 24, 2026-12-19: KEEP; a maker may override it, as with every
+ * kind). A STOP's own move finishes. */
 static uint8_t stop_default(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p)
 {

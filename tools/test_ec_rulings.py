@@ -17,7 +17,12 @@ radiant/tests/act_motion/src/test_motion.c:
   an outstanding change, communication loss holds what the rider chose,
   STOP and CANCEL never freeze a motion part way, the first press after a
   restart is delivered, a lost battery reading reports low and refuses
-  nothing; and the triage fixes (aero basis and jam, dropper reason 29).
+  nothing; and the triage fixes (aero basis and jam, dropper reason 29);
+- rulings 22-24 and the accepted follow-ups: no fault in the battery part
+  that is not the battery's, no press of unknown fate sent again, the
+  powered dropper's STOP keeps, an estimated aero element unknown from the
+  first boot, page 60 held over a standby step, the room kept checked on
+  Set Controller Role, and RACP *within range* on events not supported.
 """
 
 from __future__ import annotations
@@ -481,7 +486,9 @@ class StopPolicyTests(unittest.TestCase):
 
 
 class FirstPressTests(unittest.TestCase):
-    """R15: the first press after a restart is delivered."""
+    """R15 as owner ruling 23 (2026-12-19) left it: a press made after a
+    restart goes at once; a press whose fate is unknown is never sent
+    again (a lost tap over a double shift)."""
 
     def gc(self):
         c = make("gear_changer", gear_count=11, gear=4)
@@ -498,30 +505,82 @@ class FirstPressTests(unittest.TestCase):
         c.advance(300)
         self.assertNotEqual(c.gear, 4)
 
-    def test_press_lost_to_a_restart_goes_again(self):
+    def test_press_of_unknown_fate_is_not_sent_again(self):
+        """Changed by ruling 23: the press sent under the old id and never
+        answered was held and resent once the new id was confirmed (R15).
+        Its fate is unknown, so it now fails with *restart* at once, as
+        every procedure of the old session does, and nothing goes again;
+        the rider presses again."""
         c, ctl = self.gc()
         c.power_loss()
+        p = ctl.counter
         c.radiant_receive(ctl.ri(0, A.ACT_PRESSED, 1))     # old session
+        r = ctl.counter
         c.radiant_receive(ctl.ri(0, A.ACT_RELEASED, 1, 50))
         c.advance(300)
         self.assertEqual(c.gear, 4)
         ctl.hear(page48(c))
-        self.assertEqual(len(ctl.held), 2)
-        ctl.send(REQUEST)                       # confirms: the press goes
+        self.assertEqual(ctl.held, [])
+        self.assertEqual(ctl.results[p], (A.FAILED, A.R_RESTART))
+        self.assertEqual(ctl.results[r], (A.FAILED, A.R_RESTART))
+        ctl.send(REQUEST)                       # confirms: nothing goes
         c.advance(300)
-        self.assertNotEqual(c.gear, 4)
+        self.assertEqual(c.gear, 4)
+        # the rider presses again: one shift
+        c.radiant_receive(ctl.ri(0, A.ACT_PRESSED, 2))
+        c.radiant_receive(ctl.ri(0, A.ACT_RELEASED, 2, 50))
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
 
-    def test_an_old_press_expires(self):
+    def test_a_press_that_ran_never_runs_twice(self):
+        """The case ruling 23 closes: the press ran, the component
+        restarted before its answer was heard. Under R15 it ran again
+        within 1 s of the confirmation; now it runs once."""
         c, ctl = self.gc()
-        c.power_loss()
         c.radiant_receive(ctl.ri(0, A.ACT_PRESSED, 1))
-        old = ctl.counter - 1
-        c.advance(1500)
+        c.radiant_receive(ctl.ri(0, A.ACT_RELEASED, 1, 50))
+        drain(c)                                # its answers are lost
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        c.power_loss()
         ctl.hear(page48(c))
         ctl.send(REQUEST)
         c.advance(300)
-        self.assertEqual(c.gear, 4)
-        self.assertEqual(ctl.results[old], (A.EXPIRED, A.R_NONE))
+        self.assertEqual(c.gear, 5)             # once
+
+    def test_a_refusal_naming_a_press_is_ignored(self):
+        """A page 35 frame has no session byte (14.4), so an untagged
+        *rejected: stale session* naming its counter is not about it."""
+        c, ctl = self.gc()
+        n = ctl.counter
+        ctl.ri(0, A.ACT_PRESSED, 1)             # never heard
+        ctl.hear(forged_stale(c, ctl, n))
+        self.assertEqual(ctl.stale, [])
+
+    def test_an_input_refused_stale_is_resent(self):
+        """Known not to have run: an INPUT command (page 32) refused
+        *stale session* under another id goes again under the confirmed
+        id, within its age (section 6)."""
+        c, ctl = self.gc()
+        c.power_loss()
+        n = ctl.counter
+        c.radiant_receive(ctl.command({
+            "opcode": A.OP_INPUT, "control_id": 0, "function": A.FN_HARDER,
+            "action": A.ACT_PRESSED, "press_id": 1, "press_age_10ms": 0},
+            max_age_code=10))
+        stale = p48 = None
+        for tx in drain(c, 40):
+            if tx.page == A.PAGE_DISCOVERY and p48 is None:
+                p48 = tx.packets[0]
+            if tx.page == A.PAGE_STATUS and len(tx.packets) == 1:
+                stale = tx.packets[0]
+        ctl.hear(stale)
+        ctl.hear(p48)
+        self.assertIn(n, ctl.held)
+        ctl.send(REQUEST)
+        self.assertNotIn(n, ctl.held)
+        self.assertNotIn(n, ctl.outstanding)    # resent under a new counter
+        self.assertEqual(max(ctl.outstanding), ctl.counter - 1)
 
 
 class BatteryUnknownTests(unittest.TestCase):
@@ -580,6 +639,173 @@ class TriageTests(unittest.TestCase):
                       "argument": 0xFFFF})
         self.assertEqual(ctl.result(n), (A.REJECTED, A.R_INVALID_PARAMETER))
 
+
+
+class FaultPartTests(unittest.TestCase):
+    """Ruling 22: a fault is filed under its own part; part 1 is the
+    battery or supply only (future components 2.14)."""
+
+    def test_aero_jam_is_mechanism_jammed(self):
+        c = make("aero")
+        c.jam_now()
+        self.assertEqual([tuple(f[:3]) for f in c.faults], [(2, 5, 5)])
+
+    def test_gear_changer_impact_is_mechanism_disconnected(self):
+        self.assertEqual(A.GC_FAULT_IMPACT, (2, 5, 3, 0xFF))
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.impact()
+        self.assertIn(A.GC_FAULT_IMPACT, [tuple(f) for f in c.faults])
+
+    def test_only_battery_faults_name_part_one(self):
+        """Every fault tuple the model raises, against the 2.14 table:
+        severity 0-2, part 0-10, failure 0-10, and part 1 (battery or
+        supply) only for the battery's own fault."""
+        records = {"battery": A.BATTERY_FAULT_NO_READING[:3],
+                   "tire sensor": A.TIRE_FAULT_SENSOR,
+                   "tire leak": A.TIRE_FAULT_LEAK,
+                   "impact": A.GC_FAULT_IMPACT[:3],
+                   "brake engagement sensor": (1, 4, 3)}
+        c = make("aero")
+        c.jam_now()
+        records["aero jam"] = tuple(c.faults[0][:3])
+        for name, (sev, part, fail) in records.items():
+            with self.subTest(name):
+                self.assertIn(sev, (0, 1, 2))
+                self.assertLessEqual(part, 10)
+                self.assertLessEqual(fail, 10)
+                self.assertEqual(part == 1, name == "battery")
+
+
+class DropperStopTests(unittest.TestCase):
+    """Ruling 24: the powered post's STOP keeps where it is."""
+
+    def test_powered_stop_default_is_keep(self):
+        c = make("dropper", post_type=3)
+        ctl = paired(c)
+        move(ctl, 0)
+        c.advance(100)
+        proc = c.motion
+        self.assertIsNotNone(proc)
+        self.assertEqual(c.stop_default(proc), A.STOP_KEEP)
+
+
+class AeroColdBootTests(unittest.TestCase):
+    """Accepted follow-up: an estimated element reports its basis unknown
+    from the first boot, not only after a restart."""
+
+    def basis(self, c):
+        return A.decode_page(c.kind, c.page1())["basis"]
+
+    def test_estimated_unknown_from_boot(self):
+        c = make("aero", feedback=1)
+        self.assertEqual(self.basis(c), A.BASIS_UNKNOWN)
+        c.reference_done()
+        self.assertEqual(self.basis(c), A.BASIS_ESTIMATED)
+
+    def test_measured_and_open_loop_unchanged(self):
+        self.assertEqual(self.basis(make("aero", feedback=2)),
+                         A.BASIS_MEASURED)
+        self.assertEqual(self.basis(make("aero", feedback=0)),
+                         A.BASIS_ASSUMED)
+
+
+class PageSixtyHoldTests(unittest.TestCase):
+    """Accepted follow-up (28.1.1): page 60 is held over a standby step,
+    so a search at 8190 counts (one slot in 30) meets frame 0 whichever
+    slot of the step it lands on."""
+
+    def test_every_phase_meets_frame_zero(self):
+        for phase in (0, 1, 13, 29):
+            with self.subTest(phase=phase):
+                c = make("gear_changer", gear_count=11, gear=4)
+                c.open_window(A.WINDOW_REMOTE)
+                seen = []
+                for i in range(30 * 40):
+                    tx = c.radiant_slot()
+                    c.advance(1000.0 * 273 / 32768)
+                    if i % 30 == phase and tx is not None and \
+                            tx.page == A.PAGE_PAIRING:
+                        seen.append(A.decode_pairing_beacon(
+                            tx.packets[0]).get("frame"))
+                self.assertIn("beacon", seen)
+
+    def test_a_frame_repeats_over_the_step(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.open_window(A.WINDOW_REMOTE)
+        runs = []
+        last = None
+        for _ in range(30 * 20):
+            tx = c.radiant_slot()
+            c.advance(1000.0 * 273 / 32768)
+            page = bytes(tx.packets[0]) if tx is not None else None
+            if page is not None and page[0] == A.PAGE_PAIRING:
+                if page == last:
+                    runs[-1] += 1
+                else:
+                    runs.append(1)
+            last = page
+        self.assertTrue(runs)
+        self.assertEqual(max(runs), 30)
+
+
+class SetRoleRoomTests(unittest.TestCase):
+    """Accepted follow-up (12.20): the room kept by role holds on Set
+    Controller Role too."""
+
+    def fill(self, c, app=False):
+        """Riders until one slot is left for an app; with `app`, an app
+        slot too and the last slot free."""
+        n = 0
+        while c.room_for(A.ROLE_CONFIG_APP) > (2 if app else 1):
+            assert c.pair_radiant(bytes([0x30 + n]) * 16, route=A.ROUTE_APP,
+                                  role=A.ROLE_RIDER) >= 0
+            n += 1
+        if app:
+            assert c.pair_radiant(bytes([0x77]) * 16, route=A.ROUTE_APP,
+                                  role=A.ROLE_CONFIG_APP) >= 0
+
+    def test_refused_when_it_takes_the_app_room(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        self.fill(c)
+        self.assertEqual(c.room_for(A.ROLE_CONFIG_APP), 1)
+        app = paired(c, role=A.ROLE_CONFIG_APP)
+        n = app.send({"opcode": A.OP_SET_ROLE, "slot": app.slot,
+                      "role": A.ROLE_COORDINATOR})
+        self.assertEqual(app.result(n), (A.REJECTED, A.R_CONTROLLERS_FULL))
+        self.assertEqual(c.slots[app.slot].role, A.ROLE_CONFIG_APP)
+
+    def test_allowed_when_an_app_holds_its_room(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        self.fill(c, app=True)
+        self.assertEqual(c.room_for(A.ROLE_CONFIG_APP), 1)
+        app = paired(c, role=A.ROLE_CONFIG_APP)
+        n = app.send({"opcode": A.OP_SET_ROLE, "slot": app.slot,
+                      "role": A.ROLE_COORDINATOR})
+        self.assertEqual(app.result(n)[0], A.COMPLETED)
+        self.assertEqual(c.slots[app.slot].role, A.ROLE_COORDINATOR)
+
+
+class RacpRangeTests(unittest.TestCase):
+    """Accepted follow-up: *within range* on the event store is Operator
+    Not Supported (0x04) on BLE, Report and Report Number alike."""
+
+    def test_within_range_not_supported(self):
+        ble = _load("test_ant_component").ble
+        c = make("suspension")
+        app = ble(c)
+        for opcode in (A.RACP_REPORT, A.RACP_REPORT_NUMBER):
+            with self.subTest(opcode=opcode):
+                c.ble_out.clear()
+                c.ble_write(app.conn, A.CHAR_RACP, A.encode_racp({
+                    "opcode": opcode, "operator": A.RACP_OP_RANGE,
+                    "filter_type": A.FILTER_EVENT, "operand": 0,
+                    "operand_2": 10}))
+                self.assertEqual([t.char for t in c.ble_out], [A.CHAR_RACP])
+                got = A.decode_racp(c.ble_out[-1].value)
+                self.assertEqual((got["opcode"], got["response_code"]),
+                                 (A.RACP_RESPONSE,
+                                  A.RACP_OPERATOR_NOT_SUPPORTED))
+        self.assertEqual(A.RACP_OPERATOR_NOT_SUPPORTED, 0x04)
 
 if __name__ == "__main__":
     unittest.main()

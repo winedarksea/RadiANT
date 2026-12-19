@@ -28,11 +28,14 @@
  *     it; one that went keeps its release.
  *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the
  *     remote asks for page 48 with page 70 before it sends an input. A new
- *     session drops the old session's unsent page 35 frames (the
- *     controller sends an unanswered *pressed* or *released* again under the
- *     new id); a control still held stays held, its *released* going
- *     under the new id. A release clears its hold even while the link is
- *     not ready.
+ *     session drops the old session's unsent page 35 frames. A *pressed*
+ *     the radio never took is made again under the new id (it cannot have
+ *     run), with its *released*; one the radio took is not sent again, nor
+ *     is its *released*: it may have run before the restart (owner ruling
+ *     23, 2026-12-19: a lost tap over a double shift; the rider presses
+ *     again). A control still held stays held, its keep-alives going under
+ *     the new id. A release clears its hold even while the link is not
+ *     ready.
  *   - Persistence through io.persist: the pairing, the counter block end
  *     (advance before use), the last session id and the root.
  *
@@ -171,7 +174,7 @@ struct rm_link {
 	bool described;
 	/* READY, and Request Control again in the background after the
 	 * component's new session: inputs go on meanwhile (owner ruling
-	 * 2026-12-19: the first press after a component restart is delivered
+	 * 2026-12-19: the first press made after a component restart goes
 	 * with no added latency; the core opens the slot's control session on
 	 * a verified input) */
 	bool rejoin;
@@ -190,7 +193,9 @@ struct rm_link {
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
-	uint32_t rel_sid[RM_CONTROLS_MAX]; /* the id a *released* went under */
+	/* the id a *pressed* went under: its *released* goes only under the
+	 * same id (owner ruling 23, 2026-12-19) */
+	uint32_t press_sid[RM_CONTROLS_MAX];
 
 	uint8_t last_state;      /* the newest result heard */
 	uint8_t last_reason;
@@ -227,8 +232,8 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok);
  * unpaired or not ready (a release still clears the control's hold),
  * -EAGAIN no session yet (it still asks for the session). Sent at once
  * also while Request Control runs again after a new session at the
- * component; a press sent just before that restart and never answered goes
- * again under the new id once it is confirmed (radiant_act_ctl_ri). */
+ * component. A press the radio took just before that restart is not sent
+ * again, and its release sends nothing (owner ruling 23, 2026-12-19). */
 int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed);
 /* Run what is due: the pairer, the join, keep-alives, resends, the queue. */
 void rm_link_tick(struct rm_link *l, int64_t now);

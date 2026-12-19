@@ -21,6 +21,8 @@ enum step {
 	STEP_RC_OLD,            /* the old slot still answers its key */
 	STEP_REMOVE_OLD,        /* Remove Controller of it, from the new slot */
 	STEP_SET_ROLE,          /* the new slot becomes the coordinator */
+	STEP_REMOVE_SELF,       /* Set Role refused, controllers full: the
+				 * slot gives the front's app room back */
 	STEP_DONE,
 };
 
@@ -247,7 +249,7 @@ static void next_step(struct eq_gpair *g, uint8_t step)
 }
 
 /* A verified answer to the step out. */
-static void step_answered(struct eq_gpair *g, uint8_t state)
+static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 {
 	bool ok = state == RADIANT_ACT_COMPLETED;
 
@@ -271,11 +273,19 @@ static void step_answered(struct eq_gpair *g, uint8_t state)
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_SET_ROLE:
-		if (!ok) {
+		if (state == RADIANT_ACT_REJECTED &&
+		    reason == RADIANT_ACT_R_CONTROLLERS_FULL) {
+			/* the front checks the room it keeps (12.20): this
+			 * slot would take its app's room */
+			next_step(g, STEP_REMOVE_SELF);
+		} else if (!ok) {
 			finish(g, EQ_GPAIR_FAILED);
 		} else {
 			next_step(g, STEP_DONE);
 		}
+		break;
+	case STEP_REMOVE_SELF:
+		finish(g, EQ_GPAIR_TABLE_FULL);
 		break;
 	default:
 		break;
@@ -290,6 +300,9 @@ static void step_gave_up(struct eq_gpair *g)
 	case STEP_REMOVE_OLD:
 		/* the old slot stays: an app or the hold removes it */
 		next_step(g, STEP_SET_ROLE);
+		break;
+	case STEP_REMOVE_SELF:
+		finish(g, EQ_GPAIR_TABLE_FULL);
 		break;
 	default:
 		finish(g, EQ_GPAIR_FAILED);
@@ -324,22 +337,9 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 		}
 	}
 	if (g->pairing && len == 8u) {
-		if (g->pairer.state == RADIANT_ACT_PAIRER_MATCHING &&
-		    data[0] == RADIANT_ACT_PAGE_PAIRING) {
-			struct radiant_act_pair_decoded fr;
-
-			radiant_act_pair_decode(data, &fr);
-			if (fr.frame == RADIANT_ACT_PF_BEACON &&
-			    fr.beacon.window == RADIANT_ACT_WINDOW_APP &&
-			    fr.beacon.kind == RADIANT_ACT_KIND_GEAR_CHANGER &&
-			    fr.beacon.room != 0u &&
-			    fr.beacon.room < EQ_GPAIR_MIN_ROOM) {
-				/* room for an app, none left after it for
-				 * the room the front keeps (EQ_GPAIR_MIN_ROOM) */
-				finish(g, EQ_GPAIR_TABLE_FULL);
-				return;
-			}
-		}
+		/* any room from 1: the front checks the room it keeps on Set
+		 * Controller Role (STEP_SET_ROLE); room 0 is the pairer's own
+		 * table full */
 		pairer_moved(g, radiant_act_pairer_hear(&g->pairer, now, devnum,
 							data),
 			     before);
@@ -356,7 +356,7 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 
 		if (radiant_act_ctl_result(&g->ctl, counter, &state, &reason) &&
 		    radiant_act_state_terminal(state)) {
-			step_answered(g, state);
+			step_answered(g, state, reason);
 		}
 	}
 	if (g->old_on && running(g) &&
@@ -368,7 +368,7 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 
 		if (radiant_act_ctl_result(&g->old, counter, &state, &reason) &&
 		    radiant_act_state_terminal(state)) {
-			step_answered(g, state);
+			step_answered(g, state, reason);
 		}
 	}
 }
@@ -393,6 +393,10 @@ static size_t step_body(const struct eq_gpair *g, uint8_t body[4])
 		body[1] = g->pairer.slot;
 		body[2] = RADIANT_ACT_ROLE_COORDINATOR;
 		return 3u;
+	case STEP_REMOVE_SELF:
+		body[0] = RADIANT_ACT_OP_REMOVE_CONTROLLER;
+		body[1] = g->pairer.slot;
+		return 2u;
 	default:
 		return 0u;
 	}

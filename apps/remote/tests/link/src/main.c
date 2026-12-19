@@ -296,10 +296,11 @@ ZTEST(rm_link, test_stored_pairing_resumes)
 }
 
 /* The component power-cycles: a new session. The remote's first input
- * fails its tag under the old one; the remote hears page 48, Request
- * Control's tagged answer confirms the new id, and the press lost to the
- * restart goes again under it, once (owner ruling 2026-12-19: the first
- * press after a component restart is delivered). The next input runs. */
+ * fails its tag under the old one, and the remote hears page 48. Changed by
+ * owner ruling 23 (2026-12-19): the press went to the radio, so its fate is
+ * unknown (it may have run before a restart), and it is no longer sent
+ * again under the new id, nor is its release; the rider presses again, and
+ * that input runs, once. */
 ZTEST(rm_link, test_new_session_at_component)
 {
 	struct eq_nvm_slot rec;
@@ -312,16 +313,46 @@ ZTEST(rm_link, test_new_session_at_component)
 	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
 	(void)press(0, 0);
 	zassert_equal(l.ctl.session_id, g.core.session_id);
-	zassert_equal(stub_state()->position, 1, "the lost press is delivered, once (%u, sent %d)",
-		      stub_state()->position, air.sent_frames);
 	periods(8);
-	zassert_equal(stub_state()->position, 1, "and only once");
+	zassert_equal(stub_state()->position, 0, "not sent again (%u, sent %d)",
+		      stub_state()->position, air.sent_frames);
 	zassert_ok(press(0, 0));
-	zassert_equal(stub_state()->position, 2, "the next input runs, once");
+	zassert_equal(stub_state()->position, 1, "the next input runs, once");
 }
 
-/* A press older than RADIANT_ACT_CTL_RI_RESEND_MS when the new id is
- * confirmed is not sent again: the rider has moved on. */
+/* Ruling 23: a press known not to have run goes again. The radio refused
+ * the press and its release (never handed over) when page 48 told the new
+ * id: they are made again under it, with their age, and run once. */
+ZTEST(rm_link, test_unsent_press_is_made_again)
+{
+	struct eq_nvm_slot rec;
+	uint8_t slot;
+	uint32_t expired;
+
+	pair();
+	slot = l.p.slot;
+	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
+	component_start();
+	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
+	air.refuse = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	expired = l.n.expired;
+	for (int i = 0; i < 30 && !l.rejoin; i++) {
+		period(true);
+	}
+	zassert_true(l.rejoin, "page 48 heard");
+	zassert_equal(l.n.expired, expired, "nothing given up");
+	air.refuse = false;
+	periods(8);
+	zassert_equal(stub_state()->position, 1, "made again, run once (%u)",
+		      stub_state()->position);
+	periods(8);
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* A press lost to a restart and older than its maximum age is not sent
+ * again either (none is since ruling 23): the rider has moved on. */
 ZTEST(rm_link, test_new_session_old_press_expires)
 {
 	struct eq_nvm_slot rec;
@@ -548,11 +579,12 @@ ZTEST(rm_link, test_seen_press_keeps_its_release)
 	zassert_false(rm_link_busy(&l));
 }
 
-/* Review 09 with the rejoin of owner ruling R15: the component restarts
- * while a control is held. Page 48's new id drops the old session's unsent
- * frames (its keep-alives); the release during the rejoin is sent under the
- * new id and clears the hold, and once rejoined nothing more is sent for
- * it; a fresh press holds again. */
+/* Review 09, as owner ruling 23 (2026-12-19) left it: the component
+ * restarts while a control is held. Page 48's new id drops the old
+ * session's unsent frames (its keep-alives); the release during the rejoin
+ * clears the hold, and nothing more is sent for it; a fresh press holds
+ * again. Changed by ruling 23: the release is no longer sent under the new
+ * id, where it would run as a short press for a press of unknown fate. */
 ZTEST(rm_link, test_release_while_rejoining)
 {
 	struct eq_nvm_slot rec;
@@ -584,7 +616,9 @@ ZTEST(rm_link, test_release_while_rejoining)
 	zassert_false(l.down[2]);
 	periods(20);
 	zassert_false(l.rejoin, "Request Control answered");
-	zassert_true(air.released_frames > released, "the release went, under the new id");
+	zassert_equal(air.released_frames, released,
+		      "no release for a press of the old session");
+	zassert_equal(stub_state()->position, 0, "nothing ran for it");
 	frames = air.ri_frames;
 	periods(20);
 	zassert_equal(air.ri_frames, frames, "no keep-alive for the old hold");

@@ -486,6 +486,14 @@ ZTEST(act_shifting, test_recover_keeps_an_unrelated_fault)
 	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_FAULT);
 	radiant_act_shifting_impact(&fx.core, fx.now);
 	zassert_equal(fx.core.nfaults, 2);
+	/* ruling 22: not working, mechanism, disconnected (2.14) */
+	zassert_true(fx.core.faults[0].part == 5u || fx.core.faults[1].part == 5u);
+	for (uint8_t i = 0; i < 2u; i++) {
+		if (fx.core.faults[i].part == 5u) {
+			zassert_equal(fx.core.faults[i].severity, 2u);
+			zassert_equal(fx.core.faults[i].failure, 3u);
+		}
+	}
 	expect(cmd(rec, sizeof(rec)), RADIANT_ACT_COMPLETED,
 	       RADIANT_ACT_BASIS_ESTIMATED);
 	zassert_false(fx.gc.position_lost, "the mechanism re-engaged");

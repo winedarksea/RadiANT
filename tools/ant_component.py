@@ -3188,6 +3188,7 @@ class Component:
         self.slot_index = 0
         self.held_page = None
         self.held_left = 0
+        self.held_p60 = None
         self.awake_until = None
         self.asleep = False
         self.window = WINDOW_CLOSED
@@ -4154,7 +4155,13 @@ class Component:
 
     def op_set_role(self, proc):
         s = self.slot_of(proc.fields["slot"])
-        s.role = proc.fields["role"]
+        role = proc.fields["role"]
+        # The room kept by role (12.20) holds here too: a new role may not
+        # leave less free than the other roles keep (follow-up accepted
+        # 2026-12-19). The slot is counted as its new role.
+        if role != s.role and self._room_refuses(role, replacing=s):
+            return self._set(proc, REJECTED, R_CONTROLLERS_FULL)
+        s.role = role
         self.state_rev = (self.state_rev + 1) & 0xFF
         self._done(proc)
 
@@ -4380,12 +4387,12 @@ class Component:
         ftype = req.get("filter_type", FILTER_EVENT)
         if ftype != FILTER_EVENT:
             return self.kind_records_request(proc, req)
+        # RadiANT keeps its empty answer for an operator with no case
         pages = self._select_events(req.get("operator", RACP_OP_ALL),
-                                    req.get("operand"))
+                                    req.get("operand")) or []
         if req.get("racp_opcode") == RACP_REPORT_NUMBER:
+            count = len(pages)
             pages = []
-            count = len(self._select_events(req.get("operator", RACP_OP_ALL),
-                                            req.get("operand")))
         else:
             count = len(pages)
         code = RACP_SUCCESS if count or req.get("racp_opcode") == \
@@ -4419,7 +4426,7 @@ class Component:
             return [p for p in ring if from_le(p[1:3]) >= (operand or 0)]
         if operator == RACP_OP_LE:
             return [p for p in ring if from_le(p[1:3]) <= (operand or 0)]
-        return []
+        return None         # no case (within range): Operator Not Supported
 
     # --- Teach (16.6) ---
 
@@ -5492,16 +5499,25 @@ class Component:
                 self.held_left -= 1         # one message per 30-slot step
             return None
         if self.held_page is not None and self.held_left > 0 and \
-                not self._something_new():
+                not self._something_new() and \
+                not (self.held_page == PAGE_PAIRING and
+                     self.window == WINDOW_CLOSED):
             self.held_left -= 1
-            page = self.page1() if self.held_page == 1 else \
-                self.kind_page(self.held_page) or self.page1()
+            if self.held_page == PAGE_PAIRING:
+                page = self.held_p60        # the same frame (28.1.1)
+            else:
+                page = self.page1() if self.held_page == 1 else \
+                    self.kind_page(self.held_page) or self.page1()
             for_tx = RadiantTx([page], page[0], None)
             self._trace("radiant", "tx", page[0], page)
             return for_tx
         tx = self.radiant_message()
-        if tx.tagged_to is None and tx.page < 32:
+        if tx.tagged_to is None and (tx.page < 32 or tx.page == PAGE_PAIRING):
+            # a page repeats over the 30 slots of a step; page 60 too, so a
+            # search at 8190 counts meets each window frame (28.1.1)
             self.held_page, self.held_left = tx.page, STANDBY_EVERY - 1
+            if tx.page == PAGE_PAIRING:
+                self.held_p60 = tx.packets[0]
         else:
             self.held_page, self.held_left = None, 0
         return tx
@@ -5685,6 +5701,11 @@ class Component:
             code = RACP_INVALID_OPERATOR           # SIG 0x03
         elif req["opcode"] == RACP_ABORT:
             code = RACP_SUCCESS
+        elif ftype == FILTER_EVENT and self._select_events(
+                req.get("operator", RACP_OP_ALL), req.get("operand")) is None:
+            # a valid operator the event store has no case for (within
+            # range): Operator Not Supported, not an empty answer
+            code = RACP_OPERATOR_NOT_SUPPORTED     # SIG 0x04
         elif ftype == FILTER_EVENT:
             pages = self._select_events(req.get("operator", RACP_OP_ALL),
                                         req.get("operand"))
@@ -6189,9 +6210,9 @@ class Dropper(_Moving):
         """A release ends where the post is, as letting go of a lever does
         (the core's stop). A powered move stays where it got to: every
         height is a rideable height, and a post that moved again after a
-        STOP would surprise the rider. OWNER-PENDING: the powered post's
-        default (KEEP; RETURN goes back to the height it began from). A
-        STOP's own move finishes."""
+        STOP would surprise the rider (owner ruling 24, 2026-12-19: KEEP;
+        a maker may override it, as with every kind). A STOP's own move
+        finishes."""
         if proc.data.get("return"):
             return STOP_FINISH
         return STOP_KEEP
@@ -7039,6 +7060,9 @@ class Aero(_Moving):
         self.last_auto = None
         self.auto_moves = collections.deque()
         self.jam = False
+        # 4.4: an estimated position is unknown from the first boot too,
+        # until the reference run (follow-up accepted 2026-12-19)
+        self._no_reference = feedback != 2
         super().__init__(**kw)
 
     def default_features(self):
@@ -7464,7 +7488,8 @@ class Aero(_Moving):
             if m.slot != COMPONENT:
                 self._set(m, FAILED, R_FAULT)
             self.motion = None
-        self.raise_fault(severity=2, part=1, failure=1)
+        # not working, mechanism, jammed (2.14; owner ruling 22)
+        self.raise_fault(severity=2, part=5, failure=5)
 
     def tick_kind(self):
         dt = self.now - getattr(self, "_last_tick", self.now)
@@ -8417,7 +8442,9 @@ FORWARD_TIMEOUT_MS = 1000.0
 # The impact release's fault (SH 6 rule 4): page 53 (severity, part,
 # failure, maker code) as impact() has always raised it.
 # RECOVER clears this one alone; any other fault stays (review 01).
-GC_FAULT_IMPACT = (2, 1, 4, 0xFF)
+# not working, mechanism, disconnected: the motor let go of the linkage
+# (future components 2.14; owner ruling 22 of 2026-12-19)
+GC_FAULT_IMPACT = (2, 5, 3, 0xFF)
 
 
 class GearChanger(_Moving):
@@ -10145,7 +10172,11 @@ class RadiantController:
     own procedures, and resends after *rejected: stale session* under the
     id page 48 shows, once a tagged answer under that id has confirmed it
     (owner ruling 2026-12-19: page 48 and the refusal are untagged, so a
-    new id is only a candidate). Bound to a component in-process
+    new id is only a candidate). Only a command the refusal says never ran
+    is resent: a press (page 35) never answered when the id changes fails
+    with *restart* like any other procedure and is not sent again, since it
+    may have run before the restart (owner ruling 23, 2026-12-19: a lost
+    tap over a double shift). Bound to a component in-process
     (`component`) or driven by hand (command() and hear()).
 
     `persist(end)`, if given, stores the first counter not yet reserved
@@ -10227,36 +10258,8 @@ class RadiantController:
                           self.session_id, self.slot, control, action, press_id,
                           counter, ri_age_code(age_ms))
         self.outstanding[counter] = {"t0": self.clock.now, "ri": True,
-                                     "sid": self.session_id,
-                                     "press": (control, action, press_id,
-                                               age_ms)}
+                                     "sid": self.session_id}
         return frame
-
-    # A press lost to a restart is sent again only inside this age (the
-    # component's own floor for an input, actuator 14.4).
-    RI_RESEND_MS = 1000.0
-
-    def _resend_ri(self, old_counter, o):
-        """A *pressed* or *released* sent under a session that has since
-        changed, never answered: the component restarted before it ran, so
-        it goes again under the new id (owner ruling 2026-12-19, the first
-        press after a restart is delivered), once the new id is confirmed
-        (the page 48 ruling: no resend on an untagged id). Its press id
-        goes with it, and the new session takes it as new; its age grows
-        by the time it waited.
-        One older than RI_RESEND_MS is not sent."""
-        control, action, press_id, age_ms = o["press"]
-        waited = self.clock.now - o["t0"]
-        if waited > self.RI_RESEND_MS:
-            self.results[old_counter] = (EXPIRED, R_NONE)
-            return None
-        age = age_ms + waited
-        counter = self.counter
-        frame = self.ri(control, action, press_id, age)
-        if self.component is not None:
-            self.component.radiant_receive(frame)
-            self.pump()
-        return counter
 
     def hear(self, tx):
         """A message of the component (RadiantTx or 8/16 raw bytes)."""
@@ -10268,16 +10271,13 @@ class RadiantController:
             if self.session_id is not None and sid != self.session_id:
                 # 9: what was outstanding in the old session is failed:
                 # restart (a stale-session answer, held or not, is the
-                # resend's below).
+                # resend's below). A press never answered fails too: it may
+                # have run before the restart, so it is not sent again
+                # (owner ruling 23, 2026-12-19).
                 for counter in list(self.outstanding):
                     if counter in self.stale:
                         continue
                     old = self.results.get(counter)
-                    o = self.outstanding[counter]
-                    if old is None and o.get("ri") and o["press"][1] != 2:
-                        # a press never answered: held for its resend
-                        self.stale.append(counter)
-                        continue
                     if old is None or old[0] not in TERMINAL:
                         self.results[counter] = (FAILED, R_RESTART)
                     self.outstanding.pop(counter)
@@ -10312,9 +10312,12 @@ class RadiantController:
             if f["state"] == REJECTED and f["reason"] == R_STALE_SESSION and \
                     f["slot"] == self.slot:
                 # Untagged: a hint only. A command the component answered
-                # (tagged) took its counter, so the refusal is not about it.
-                for counter in self.outstanding:
+                # (tagged) took its counter, so the refusal is not about it;
+                # nor about a page 35 frame, which has no session byte to
+                # refuse (14.4).
+                for counter, o in self.outstanding.items():
                     if counter & 0xFFFF == f["procedure"] and \
+                            not o.get("ri") and \
                             counter not in self.results and \
                             counter not in self.stale:
                         self.stale.append(counter)
@@ -10351,9 +10354,14 @@ class RadiantController:
 
     def _release_held(self):
         """The held commands, in the order they were sent: each resent under
-        the confirmed id; or, if that is the id it was sent under, asked
-        again under its own counter, which is idempotent (the component
-        answers a counter it has seen with its result)."""
+        the confirmed id (refused under another id, so it never ran); or, if
+        that is the id it was sent under, asked again under its own counter,
+        which is idempotent (the component answers a counter it has seen
+        with its result). That one is never resent under a new counter
+        (owner ruling 23, 2026-12-19): the refusal that held it was not the
+        component's, so it may have run with its answer lost; one that never
+        reached the component, which has since taken a higher counter, is
+        dropped there and ends unanswered."""
         for counter in sorted(self.held):
             self._release(counter)
 
@@ -10369,14 +10377,10 @@ class RadiantController:
         if o.get("sid") == self.session_id:
             # asked again under its own counter (its retransmissions were
             # withheld while held): answered from the component's result
-            if not o.get("ri"):
-                self.retransmit(counter)
+            self.retransmit(counter)
             return
         self.outstanding.pop(counter)
-        if "fields" in o:
-            self._resend(counter, o)
-        elif o.get("ri"):
-            self._resend_ri(counter, o)
+        self._resend(counter, o)
 
     def send(self, fields, max_age_ms=None):
         """Send to the bound component now; returns the counter."""
@@ -10391,7 +10395,8 @@ class RadiantController:
     def _resend(self, old_counter, o):
         """Resend a command answered *rejected: stale session* under the
         new id (section 6): the original age and maximum age go with it
-        (14.1), and one past its maximum, or past 2.52 s, is not sent."""
+        (14.1), and one past its maximum, or past 2.52 s, is not sent. The
+        refusal says it never ran (owner ruling 23)."""
         age_ms = self.clock.now - o["t0"]
         code = o["max_age_code"]
         if code and age_ms > max_age_ms(code, 0.0) or \

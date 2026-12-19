@@ -27,10 +27,9 @@
 #include "eq_gpair.h"
 
 #define SLOT_MS   8            /* the awake grid's slot, about 120 Hz */
-/* The rear's search channel runs at the awake slot (273 counts): page 60
- * goes in one slot of the grid, not held over a 30-slot step as page 1 is
- * (radiant_act_radiant_slot), so an 8190-count search would see it once in
- * 31 steps. */
+/* The rear's search channel runs at the awake slot (273 counts). Page 60
+ * is held over a 30-slot step as page 1 is (radiant_act_radiant_slot, since
+ * 2026-12-19), so an 8190-count search would meet every frame too. */
 #define HEAR_MS   SLOT_MS
 #define FRONT_A   4242u
 #define FRONT_B   4343u
@@ -426,8 +425,11 @@ ZTEST(eq_gpair, test_two_rears_in_one_window_both_fail)
 }
 
 /* A front with room for an app but none left for the room it keeps after a
- * coordinator (EQ_GPAIR_MIN_ROOM), and a full one: *table full* before any
- * key is exchanged. */
+ * coordinator, and a full one: *table full*. Changed 2026-12-19: room 1 is
+ * no longer refused before the keys (the rear asked for room 2). The rear
+ * joins, the front refuses Set Role *controllers full* (the room kept, now
+ * checked there), and the rear removes its own slot again: the table is as
+ * it was. Room 0 is still refused before any key is exchanged. */
 ZTEST(eq_gpair, test_table_full)
 {
 	uint8_t key[16];
@@ -466,6 +468,35 @@ ZTEST(eq_gpair, test_table_full)
 	until_done(40000, false);
 	zassert_equal(gp.state, EQ_GPAIR_TABLE_FULL);
 	zassert_equal(radiant_act_used_slots(&fa.core), (uint8_t)(n + 1));
+}
+
+/* Room 1 on a front whose app already holds its room (2026-12-19): frame 0
+ * cannot say so, and the rear asked for room 2 and refused it. Now the
+ * front checks on Set Role, which fits, and the grouping is made. */
+ZTEST(eq_gpair, test_room_one_with_the_app_present_groups)
+{
+	struct eq_gpair_old res;
+	uint8_t key[16];
+	int n = 0;
+
+	for (uint8_t i = 0; i < 16u &&
+	     radiant_act_room_for(&fa.core, RADIANT_ACT_ROLE_CONFIG_APP) > 2u; i++) {
+		memset(key, 0x30 + i, sizeof(key));
+		zassert_true(radiant_act_pair_radiant(&fa.core, now, key,
+						      RADIANT_ACT_ROUTE_APP,
+						      RADIANT_ACT_ROLE_RIDER,
+						      false) >= 0);
+		n++;
+	}
+	memset(key, 0x77, sizeof(key));
+	zassert_true(radiant_act_pair_radiant(&fa.core, now, key,
+					      RADIANT_ACT_ROUTE_APP,
+					      RADIANT_ACT_ROLE_CONFIG_APP,
+					      false) >= 0);
+	zassert_equal(radiant_act_room_for(&fa.core, RADIANT_ACT_ROLE_CONFIG_APP), 1);
+	group(&res, NULL);
+	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
+	zassert_equal(radiant_act_used_slots(&fa.core), (uint8_t)(n + 2));
 }
 
 /* Grouping again with the same front replaces the old grouping: the old

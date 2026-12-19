@@ -282,6 +282,18 @@ identified by **(controller slot, session id, procedure counter)**.
   command the component has already answered (tagged) is never marked
   stale by an untagged refusal. `Request Control` itself is not held: it
   runs twice harmlessly, and its tagged answer is the confirmation.
+- **Only a command known not to have run is resent** (owner ruling 23,
+  2026-12-19). A refusal *stale session* under another id says the command
+  did not run, so it goes again under a new counter, within its age. A
+  command asked again under its own counter (its id was the confirmed one
+  after all) may have run with its answer lost, since the refusal that
+  held it was not the component's: it is never resent under a new
+  counter. If it never reached the component, which has since accepted a
+  higher counter from the slot, the component drops it as a replay and
+  the controller ends it unanswered (*unknown*). A page 35 frame has no
+  session byte and is never refused *stale*, so a press never answered
+  when the id changes is never resent (section 9). A lost command, which
+  the rider or the app sends again, is preferred to one run twice.
   **This adds no latency to any command.** The normal path (a command in
   the current session, its retransmissions, its answer) is unchanged:
   nothing waits for a confirmation there. And the gated path costs
@@ -291,8 +303,7 @@ identified by **(controller slot, session id, procedure counter)**.
   session*; the resend goes in the same message the answer is heard, the
   earliest moment the component could have taken it. A press is the
   exception that proves the rule (owner ruling 2026-12-19): a new press
-  goes at once and opens the control session, and only a press lost to the
-  restart waits for the confirmation (section 9). A forged page 48 can still
+  goes at once and opens the control session. A forged page 48 can still
   fail commands in flight (*failed: restart*, a denial of service, as
   jamming is); it can no longer make one run twice.
 - **Procedure counter, RadiANT.** The controller numbers its commands with
@@ -535,7 +546,7 @@ the lock position, so *finish then return* on the lock motion is *return*.
 |---|---|---|---|
 | Aero | **Return** for a move; the lock motion **finishes** (the element locks) | Every position is ride-safe (4.3), but one left part way is none the rider chose. A lock left part way would hold the element still until a stationary unlock, a race nuisance | All four. *Keep*, *return* or *finish then return* on the lock motion gives up the lock: the element is unlocked, never left *moving to lock position* with nothing moving |
 | Suspension | **Return** (the setting it began from) | A damper between two settings is in none the rider chose; the reported setting changes only when a change completes | All four (*keep* acts as *return*) |
-| Dropper, powered | **Keep**. OWNER-PENDING: *return* is the alternative | Every height is rideable, and a post that moves again after a `STOP` would surprise the rider | All four |
+| Dropper, powered | **Keep**, where the post is (owner ruling 24, 2026-12-19) | Every height is rideable, and a post that moves again after a `STOP` would surprise the rider | All four |
 | Dropper, a release | Ends where the post is, as letting go of a lever does | | Fixed |
 | Tire | **Keep**: the pressure reached (5.6, the same as `HOLD`) | A pressure held is safe; a tire is not pumped back | Fixed |
 | Fan | `STOP`: speed 0. `CANCEL`: the speed reached | Future-components section 12 | Fixed |
@@ -545,15 +556,19 @@ the lock position, so *finish then return* on the lock motion is *return*.
 **Component restart with a procedure outstanding.** The new session id makes
 every old procedure unknown. A controller that sees the session id change
 treats its outstanding procedures as *failed: restart* and reads the actual
-state before acting again. One exception (owner ruling 2026-12-19): **the
-first press after a component restart is delivered.** A *pressed* or
+state before acting again. **A press is no exception** (owner ruling 23,
+2026-12-19, replacing the resend of the same day): a *pressed* or
 *released* the remote sent just before it heard the new id, and never saw
-answered, was lost to the restart, not refused: the remote sends it again
-under the new id, with its press id and its age grown by the wait, once a
-tagged answer has confirmed the id (section 6), and only while it is less
-than 1 s old. A press made after the remote heard the new id goes at once:
-an `INPUT` (page 35 or 32) opens the slot's control session as `Request
-Control` would (section 8), so it never waits behind it.
+answered, may have run before the restart with its answer lost, so it is
+not sent again, and the rider presses again. Nor is the *released* of such
+a press sent under the new id: there it would count as a short press
+(section 16.2). Only a press known not to have run goes again within its
+age: one the remote's radio never took, made again under the new id as a
+new press, or an `INPUT` command refused *stale session* (section 6). A
+lost tap costs a second press; a double shift would surprise the rider.
+**The first press made after a restart goes at once**: an `INPUT` (page 35
+or 32) opens the slot's control session as `Request Control` would
+(section 8), so it never waits behind it.
 
 **Battery.** Below the declared low threshold a component refuses powered
 movement (*blocked: battery*) but still obeys a release to the safe state. A
@@ -904,7 +919,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
 | 48 | Phase 2 clarification: a **second configuration session** while another holds configuration is *rejected* reason 30, Control Point `0x05` (section 15.3), not *blocked* | 12.13, 15.3 |
 | 49 | Phase 2 clarification: an **override** starts with a rider-rank Motion or Mode command while automation is on or a lower rank set the target; further rider commands renew it; it ends at its timeout (cause 0), a rider preset (2), or the rider's `SET_MODE` or Release Control (1) | 12.6 |
-| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4; any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press after a restart is delivered with no added latency) | 12.9, 15.5 |
+| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4; any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press made after a restart goes with no added latency) | 12.9, 15.5 |
 | 51 | Phase 2 clarification: `Request Control` with description revision `0xFF` is a controller that has no description, and is accepted | 15.1, 16.4 |
 | 52 | Phase 2 clarification: event 1 (procedure) is logged only for Motion and Mode procedures that executed | 20.3 |
 | 53 | Phase 2 clarification: a repeated `ri` frame is recognised against the last 4 accepted counters of its slot: it is answered and not run again, and is not counted as a bad tag | 14.4 |
@@ -1368,7 +1383,10 @@ The bicycle kinds keep saying *rider* and *riding state*.
 - **Room is kept by role.** A component keeps room in its table for the
   controllers it cannot work without (two rider remotes and one
   configuration app on a gear changer) and refuses a lower role that would
-  take the last of that room.
+  take the last of that room. The same check holds on *Set Controller
+  Role* (`0x25`): a slot whose new role would leave less free than the
+  other roles keep is refused, *rejected: controllers full* (reason 28),
+  and keeps its role (2026-12-19).
 - **Teach by buttons** is optional, with one grammar for every kind
   (section 16.6). The result is an ordinary input map entry.
 
@@ -1810,8 +1828,8 @@ a dropper describes itself once.
   wrapping. The component keeps, per slot and control, the newest press id
   it has accepted, P. A new session starts with no P, so **the first press
   of each control in a new session is new**, whatever its id (owner ruling
-  2026-12-19: the first press after a restart is delivered). After that a
-  press id q is **new** when (q - P) mod 256 is 1-127, and otherwise
+  2026-12-19: the first press made after a restart goes at once). After
+  that a press id q is **new** when (q - P) mod 256 is 1-127, and otherwise
   **used** ([radiant-shifting.md](radiant-shifting.md) section 5.4).
 - **The press age** (`INPUT` parameter 5) is the time since the press began,
   sent on *released* and 0 on *pressed* and *held*. A *released* with a new
@@ -2242,7 +2260,10 @@ the filter types `0x01` event number and `0x10` onwards the kind's streams.
 An operator without an operand may carry one filter-type byte to name the
 stream; with none it means events. An operator the opcode does not take is
 answered *Invalid Operator* (`0x03`, the SIG code): *Null* or an RFU value
-on a report, anything but *Null* on *Abort*. The records go out as Event
+on a report, anything but *Null* on *Abort*. A valid operator the store
+cannot select by is answered *Operator Not Supported* (`0x04`): on the
+event store that is *within range* (2026-12-19; it was answered *no
+records*). The records go out as Event
 notifications (events) or the kind's Data with its *stored* flag (streams).
 A write needs a slot. **Stored records go to the requester only**: they are
 notified only on the connection whose RACP write asked for them, and only
@@ -2550,7 +2571,10 @@ it. The frames are those of `radiant_profile_enrol`, as section 10.1 asks.
   page 1 the others. A *message* is one step of the rotation (section 13.3):
   on the standby grid one 8190-count step (4 Hz, awake or not, because a
   page is repeated over the 30 slots of a step), and one frame on every
-  other kind. Page 60's frames go in the order 0, 1, 2, 3, 0, 4, 5, 6 and
+  other kind. A page 60 frame is repeated over its step too, so a
+  controller searching at 8190 counts meets every frame, whichever slot of
+  the step it lands on (the reference held only pages below 32 until
+  2026-12-19). Page 60's frames go in the order 0, 1, 2, 3, 0, 4, 5, 6 and
   then again: frame 0 every eighth message.
 
   | Message rate | Kinds | Frame 0 every | Whole key set every |

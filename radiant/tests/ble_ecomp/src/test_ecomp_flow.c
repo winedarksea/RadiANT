@@ -474,6 +474,40 @@ ZTEST(ecomp_flow, test_racp_invalid_operator)
 	zassert_equal(fx.out[i].data[0], RADIANT_BLE_ECOMP_RACP_NUMBER_RESPONSE);
 }
 
+/* *Within range* (4) is a valid operator the event store has no case for:
+ * Operator Not Supported (0x04), for a report and for Report Number, with
+ * nothing else sent and no transfer started (follow-up accepted
+ * 2026-12-19; it was an empty answer, *no records*). */
+ZTEST(ecomp_flow, test_racp_within_range_not_supported)
+{
+	static const uint8_t opcodes[] = { RADIANT_ACT_RACP_REPORT,
+					   RADIANT_ACT_RACP_REPORT_NUMBER };
+	int i;
+
+	zassert_equal(RADIANT_BLE_ECOMP_RACP_OPERATOR_UNSUPPORTED, 0x04u);
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	(void)radiant_act_log_event(&fx.core, RADIANT_ACT_EV_CALIBRATION, NULL, 0);
+	for (size_t k = 0; k < ARRAY_SIZE(opcodes); k++) {
+		const uint8_t req[] = { opcodes[k], 4u, RADIANT_ACT_FILTER_EVENT,
+					0, 0, 10, 0 };
+
+		fx_clear();
+		zassert_equal(fx_write(0, CHR(RACP), req, sizeof(req)), ATT(OK));
+		(void)fx_drain();
+		zassert_equal(count(0, CHR(EVENT)), 0, "case %u", (unsigned)k);
+		zassert_equal(count(0, CHR(RACP)), 1, "case %u", (unsigned)k);
+		i = fx_find(0, CHR(RACP), 0);
+		zassert_true(i >= 0);
+		zassert_equal(fx.out[i].data[0], RADIANT_BLE_ECOMP_RACP_RESPONSE);
+		zassert_equal(fx.out[i].data[2], opcodes[k]);
+		zassert_equal(fx.out[i].data[3],
+			      RADIANT_BLE_ECOMP_RACP_OPERATOR_UNSUPPORTED,
+			      "case %u", (unsigned)k);
+		zassert_false(fx.e.racp_active, "no transfer started");
+	}
+}
+
 ZTEST(ecomp_flow, test_remove_controller_deletes_its_bond)
 {
 	uint8_t a1[6];

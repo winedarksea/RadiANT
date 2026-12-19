@@ -120,15 +120,44 @@ static void drop_held(struct rm_link *l, uint8_t control)
 
 /* A session change: the old session's unsent page 35 frames (sealed under
  * its key) can never be answered, and its keep-alives are worth nothing.
- * They go. A *pressed* or *released* among them is not lost: the controller
- * holds it and sends it again under the new id once that is confirmed
- * (ctl_send_ri). A control still down stays down: the rider still holds
- * it, its keep-alives go on under the new id, and its *released* goes
- * under the new id too, which is what lets a resent press be followed by
- * one (the rejoin of owner ruling R15). */
-static void drop_old_session(struct rm_link *l)
+ * They go. A *pressed* the radio never took cannot have run, so it is made
+ * again under the new id once the controller has it (remake_after()), with
+ * its *released* if that was waiting too: a new input, inside its age. One
+ * the radio took may have run before the restart: it is not sent again
+ * (owner ruling 23, 2026-12-19: a lost tap over a double shift), and
+ * neither is its *released* (press_sid). A control still down stays down:
+ * the rider still holds it, and its keep-alives go on under the new id. */
+struct rm_remake {
+	uint8_t control;
+	uint8_t action;
+	uint32_t age_ms;
+	int64_t t0;
+};
+
+static void remake_after(struct rm_link *l, const struct rm_remake *remake, uint8_t n);
+
+static uint8_t drop_old_session(struct rm_link *l, struct rm_remake remake[RM_QUEUE])
 {
+	uint8_t n = 0u;
+
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+		bool own_press = n > 0u && remake[n - 1u].control == it->control &&
+				 remake[n - 1u].action == RADIANT_ACT_ACTION_PRESSED;
+
+		if (it->kind == RM_ITEM_RI && !it->tried && it->control < l->ncontrols &&
+		    it->press == l->press_id[it->control] &&
+		    (it->action == RADIANT_ACT_ACTION_PRESSED ||
+		     (it->action == RADIANT_ACT_ACTION_RELEASED && own_press))) {
+			remake[n].control = it->control;
+			remake[n].action = it->action;
+			remake[n].age_ms = it->age_ms;
+			remake[n].t0 = it->t0;
+			n++;
+		}
+	}
 	(void)drop_ri(l, DROP_ALL, 0u, 0u);
+	return n;
 }
 
 static bool held_queued(const struct rm_link *l, uint8_t control)
@@ -158,23 +187,11 @@ static void expire_head(struct rm_link *l)
 	l->n.expired++;
 	pop(l);
 	if (unseen_press) {
-		/* (a resend's frames carry control 0xFF and the low press bits) */
 		l->n.expired += drop_ri(l, DROP_PRESS, control, press);
 		if (control < l->ncontrols && l->press_id[control] == press) {
 			l->down[control] = false;
 		}
 	}
-}
-
-/* A page 35 item's own fields, as pump() reads them. */
-static void ri_item(struct rm_link *l, struct rm_item *it, uint8_t control, uint8_t action,
-		    uint8_t press, uint32_t age_ms)
-{
-	it->control = control;
-	it->action = action;
-	it->press = press;
-	it->age_ms = age_ms;
-	it->session = l->ctl.session_id;
 }
 
 /* Whether the head input may be handed over now: inside its maximum age
@@ -245,64 +262,10 @@ static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, l->hear_t);
 }
 
-static void ctl_send_ri(void *user, const uint8_t frame[8], uint32_t counter)
-{
-	struct rm_link *l = user;
-	struct rm_item *it;
-
-	uint8_t action = (uint8_t)((frame[1] >> 4) & 3u);
-	uint8_t press = (uint8_t)(frame[1] >> 6);
-
-	/* A press lost to the component's restart, under the new id. */
-	if (enqueue(l, RM_ITEM_RI, frame, 8u, counter, l->hear_t) != 0) {
-		return;
-	}
-	it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
-	/* control 0xFF: never a *held*, drop_held leaves it. Its age (in the
-	 * frame, grown by the wait) counts against the input's maximum age:
-	 * a *pressed*'s is the press's own, so its queue time starts that far
-	 * back; a *released*'s is the press's length, which grows on. */
-	if (action == RADIANT_ACT_ACTION_PRESSED) {
-		it->t0 -= 100 * (int64_t)(frame[3] >> 4);
-		ri_item(l, it, 0xFFu, action, press, 0u);
-	} else {
-		ri_item(l, it, 0xFFu, action, press, 100u * (uint32_t)(frame[3] >> 4));
-	}
-	if (action != RADIANT_ACT_ACTION_PRESSED) {
-		return;
-	}
-	/* The lever was let go after the restart: its *released* went under
-	 * the new id, ahead of this press. A *released* of this press follows
-	 * it, so the component never holds a momentary action for a lever that
-	 * is up. One let go before the restart has its own *released* held
-	 * and sent again after this press: nothing more. */
-	for (uint8_t i = 0; i < l->ncontrols; i++) {
-		uint8_t out[8];
-		uint32_t n;
-
-		if (l->controls[i].id != (frame[1] & 0x0Fu)) {
-			continue;
-		}
-		if (l->down[i] || (l->press_id[i] & 3u) != press ||
-		    l->rel_sid[i] != l->ctl.session_id) {
-			return; /* held, or its own *released* follows */
-		}
-		if (radiant_act_ctl_ri(&l->ctl, l->hear_t, l->controls[i].id,
-				       RADIANT_ACT_ACTION_RELEASED, press, 0u, out,
-				       &n) == 0 &&
-		    enqueue(l, RM_ITEM_RI, out, 8u, n, l->hear_t) == 0) {
-			it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
-			ri_item(l, it, 0xFFu, RADIANT_ACT_ACTION_RELEASED, press, 0u);
-		}
-		return;
-	}
-}
-
 static void ctl_start(struct rm_link *l)
 {
 	const struct radiant_act_ctl_io io = {
 		.user = l, .persist = ctl_persist, .send = ctl_send,
-		.send_ri = ctl_send_ri,
 	};
 
 	radiant_act_ctl_init(&l->ctl, l->p.k_slot, l->p.slot, l->p.device_type, l->p.devnum,
@@ -598,6 +561,8 @@ static void pairer_state(struct rm_link *l, enum radiant_act_pair_state st)
 void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		  const uint8_t *data, size_t len)
 {
+	struct rm_remake remake[RM_QUEUE];
+	uint8_t n_remake = 0u;
 	uint32_t counter;
 
 	if (len < 8u || (l->p.devnum != 0u && devnum != l->p.devnum)) {
@@ -613,15 +578,13 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 			if (l->p.valid) {
 				persist(l);
 			}
-			drop_old_session(l);
+			n_remake = drop_old_session(l, remake);
 			if (l->state == RM_READY) {
 				/* A new session has no control session for this
 				 * slot: Request Control again, in the background.
 				 * Inputs are not held back for it (owner ruling
 				 * 2026-12-19): the core takes a verified input as
-				 * opening the slot's control session, and the
-				 * answer to Request Control confirms the new id
-				 * for what the restart left unanswered. */
+				 * opening the slot's control session. */
 				l->plan[0] = STEP_RC;
 				l->plan_n = 1u;
 				l->plan_i = 0u;
@@ -651,6 +614,9 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		    counter == l->step_counter) {
 			join_result(l, state, reason);
 		}
+	}
+	if (n_remake != 0u && l->ctl_ready) {
+		remake_after(l, remake, n_remake); /* under the new id now */
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && !l->pairer_reply_out) {
@@ -721,8 +687,8 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 	if (rc == 0) {
 		rc = enqueue(l, RM_ITEM_RI, frame, 8u, counter, now);
 	}
-	if (rc == 0 && action == RADIANT_ACT_ACTION_RELEASED) {
-		l->rel_sid[i] = l->ctl.session_id;
+	if (rc == 0 && action == RADIANT_ACT_ACTION_PRESSED) {
+		l->press_sid[i] = l->ctl.session_id;
 	}
 	if (rc == 0) {
 		struct rm_item *it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
@@ -734,6 +700,32 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 		it->session = l->ctl.session_id;
 	}
 	return rc;
+}
+
+/* What drop_old_session() kept, made again under the new id, each with its
+ * own age and queue time: a new input that never went, so pump() still
+ * expires it at its maximum age. */
+static void remake_after(struct rm_link *l, const struct rm_remake *remake, uint8_t n)
+{
+	uint8_t failed = 0xFFu;
+
+	for (uint8_t k = 0; k < n; k++) {
+		uint8_t i = remake[k].control;
+
+		if (i == failed) {
+			continue; /* its *pressed* did not go: nor does this */
+		}
+		if (!l->ctl.have_session ||
+		    send_ri(l, l->hear_t, i, remake[k].action, remake[k].age_ms) != 0) {
+			if (remake[k].action == RADIANT_ACT_ACTION_PRESSED) {
+				failed = i;
+				l->down[i] = false; /* no *held* may follow it */
+			}
+			l->n.expired++;
+			continue;
+		}
+		l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE].t0 = remake[k].t0;
+	}
 }
 
 int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
@@ -768,6 +760,14 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		ask_session(l, now);
 		pump(l, now);
 		return -EAGAIN;
+	}
+	if (!pressed && l->press_sid[index] != l->ctl.session_id) {
+		/* Its *pressed* went under a session that has since changed:
+		 * it may have run before the restart. A lone *released* would
+		 * run in the new session as a short press (16.2), so nothing
+		 * goes (owner ruling 23, 2026-12-19). */
+		pump(l, now);
+		return 0;
 	}
 	rc = send_ri(l, now, index, pressed ? 1u : 0u,
 		     pressed ? 0u : (uint32_t)(now - l->press_t0[index]));

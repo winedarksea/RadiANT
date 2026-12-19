@@ -12,8 +12,12 @@
  *   far, believes only tagged answers to its own procedures (page 33 in its
  *   tagged form), and resends a command answered *rejected: stale session*
  *   under the id page 48 then shows, once a tagged answer under that id has
- *   confirmed it (owner ruling 2026-12-19, below). A new session id fails
- *   what was outstanding with *restart* (section 9).
+ *   confirmed it (owner ruling 2026-12-19, below): the refusal says it never
+ *   ran. A new session id fails what was outstanding with *restart*
+ *   (section 9), a page 35 press included: its fate is unknown (it may have
+ *   run, its answer lost to the restart), so it is never sent again, and
+ *   the rider presses again (owner ruling 23, 2026-12-19: a lost tap over a
+ *   double shift).
  *   The procedure counter is reserved in blocks of 64: the block's end goes
  *   through io.persist before the first counter of the block is used, and a
  *   restart begins at the persisted end (section 6, the advance-before-use
@@ -55,24 +59,16 @@ struct radiant_act_ctl_io {
 	 * block is stored. NULL: nothing is stored (a test, or RAM-only). */
 	int (*persist)(void *user, uint32_t end);
 	/* A resend after *rejected: stale session*: the burst to send, under
-	 * the new `counter`; ctl->resend_from is the counter it replaces. */
+	 * the new `counter`; ctl->resend_from is the counter it replaces. A
+	 * held command asked again under its own counter comes here too, with
+	 * `counter` its own. */
 	void (*send)(void *user, const uint8_t burst[24], uint32_t counter);
-	/* A *pressed* or *released* (page 35) sent under a session that has
-	 * since changed and never answered, sent again under the confirmed new
-	 * id (owner ruling 2026-12-19: the first press after a component
-	 * restart is delivered): the frame to send, under the new `counter`;
-	 * ctl->resend_from is the counter it replaces. NULL: not sent. */
-	void (*send_ri)(void *user, const uint8_t frame[8], uint32_t counter);
 };
-
-/* A press lost to a component restart is sent again only inside this age
- * (the component's own floor for an input, actuator 14.4). */
-#define RADIANT_ACT_CTL_RI_RESEND_MS 1000u
 
 struct radiant_act_ctl_proc {
 	bool used;
 	bool outstanding;    /* sent and not retired by a new session */
-	bool is_ri;
+	bool is_ri;          /* a page 35 frame: never stale, never resent */
 	bool stale;          /* answered rejected: stale session */
 	/* stale and sent under a session other than the one page 48 now
 	 * shows: waits for a tagged answer under the new id (confirmed) */
@@ -83,11 +79,6 @@ struct radiant_act_ctl_proc {
 	uint8_t max_age_code;
 	uint8_t body_len;
 	uint8_t body[8];
-	/* an ri: what radiant_act_ctl_ri() was given, for its resend */
-	uint8_t ri_control;
-	uint8_t ri_action;
-	uint8_t ri_press;
-	uint32_t ri_age_ms;
 	uint32_t counter;
 	uint32_t session_id; /* the session it was sent under */
 	uint32_t serial;     /* insertion order, for eviction */
@@ -137,11 +128,12 @@ int radiant_act_ctl_command(struct radiant_act_ctl *c, int64_t now_ms,
  * retired counter, -ETIMEDOUT past 2.52 s. */
 int radiant_act_ctl_retransmit(struct radiant_act_ctl *c, int64_t now_ms,
 			       uint32_t counter, uint8_t out[24]);
-/* A page 35 frame: `press_id` the full press id (its low two bits go). A
- * *pressed* or *released* never answered when page 48 shows a new id is
- * held, as a command refused stale is, and once the id is confirmed goes
- * again through io.send_ri under it with the same press id and its age grown
- * by the wait (or expires past RADIANT_ACT_CTL_RI_RESEND_MS). */
+/* A page 35 frame: `press_id` the full press id (its low two bits go). One
+ * never answered when page 48 shows a new id fails with *restart*, as any
+ * outstanding command does (section 9), and is not sent again: a frame the
+ * radio took may have run before the restart (owner ruling 23,
+ * 2026-12-19). A frame the radio never took is the caller's to make again
+ * under the new id, as a new input (apps/remote rm_link.c). */
 int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 		       uint8_t control, uint8_t action, uint8_t press_id,
 		       uint32_t age_ms, uint8_t out[8], uint32_t *counter);
@@ -156,9 +148,13 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
  * page 33 under the new id - normally the answer to Request Control, which
  * a new session needs before any command - confirms it. A held command whose
  * own id turns out to be the confirmed one was never stale: it stays
- * outstanding under its counter, which is idempotent. So a forged page 48
- * and a forged refusal cannot make a relative command run twice, and no
- * command that goes out in a known session waits for anything new. */
+ * outstanding under its counter, which is idempotent. Its fate is unknown
+ * (the refusal that held it was forged), so it is never resent under a new
+ * counter (owner ruling 23): if it never ran and the component has since
+ * taken a higher counter, the component drops it, and it ends unanswered,
+ * as the caller times it out. So a forged page 48 and a forged refusal
+ * cannot make a relative command run twice, and no command that goes out
+ * in a known session waits for anything new. */
 int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 			 const uint8_t *data, size_t len, uint32_t *counter);
 
