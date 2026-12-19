@@ -1,0 +1,537 @@
+{
+  "spec": "docs/radiant-future-components.md",
+  "section": "§6 devices 3-4, §4",
+  "scenarios": [
+    {
+      "name": "device 3: the vent is open loop with two discrete positions",
+      "covers": ["§6 device 3", "§4.9 a discrete element accepts only its positions", "§2.8 basis assumed"],
+      "device": "aero-helmet-vent",
+      "steps": [
+        {
+          "do": "check",
+          "expect": {
+            "pages": [
+              {
+                "page": 57,
+                "sub": 16,
+                "fields": {"type": 1, "feedback": 0, "discrete": 1, "fallback_position": 100, "lock_position": 100},
+                "hex": "39100190056464FF"
+              },
+              {
+                "page": 57,
+                "sub": 19,
+                "entry": 0,
+                "fields": {"index": 0, "count": 2, "position": 0, "semantic": 4},
+                "hex": "391300020004FFFF"
+              },
+              {
+                "page": 57,
+                "sub": 19,
+                "entry": 1,
+                "fields": {"index": 1, "count": 2, "position": 100, "semantic": 3},
+                "hex": "391301026403FFFF"
+              }
+            ]
+          }
+        },
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "half",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 50},
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"], "state": {"position": 100}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "close",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 4},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "pages": [{"page": 1, "fields": {"requested": 0, "moving": 1, "basis": "BASIS_ASSUMED"}}]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 600,
+          "expect": {
+            "outcome": {"close": ["COMPLETED", "BASIS_ASSUMED"]},
+            "state": {"position": 0},
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"position": 0, "moving": 0, "basis": "BASIS_ASSUMED", "last_state": "COMPLETED"},
+                "hex": "0104FF000218FFFF"
+              }
+            ],
+            "gatt": [{"char": "data", "fields": {"position": 0}, "hex": "010000FF000218FF"}]
+          }
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "unknown",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 1},
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"]}
+        }
+      ]
+    },
+    {
+      "name": "a page 70 request for one lost entry of the position list",
+      "covers": [
+        "§6 a page 70 request for one lost entry of a multi-entry declaration",
+        "§2.12 several records under one id"
+      ],
+      "device": "aero-helmet-vent",
+      "steps": [
+        {
+          "do": "request",
+          "page": 57,
+          "d1": 19,
+          "d2": 1,
+          "expect": {
+            "heard": [
+              {
+                "page": 57,
+                "fields": {"id": 19, "index": 1, "position": 100},
+                "min": 1,
+                "max": 1,
+                "hex": "391301026403FFFF"
+              },
+              {"page": 57, "fields": {"id": 19, "index": 0}, "min": 0, "max": 0}
+            ]
+          }
+        },
+        {
+          "do": "request",
+          "page": 57,
+          "d1": 19,
+          "expect": {
+            "heard": [
+              {"page": 57, "fields": {"id": 19, "index": 0}, "min": 1, "max": 1},
+              {"page": 57, "fields": {"id": 19, "index": 1}, "min": 1, "max": 1}
+            ]
+          }
+        },
+        {
+          "do": "request",
+          "page": 57,
+          "d1": 16,
+          "d2": 255,
+          "expect": {"heard": [{"page": 57, "fields": {"id": 16}, "min": 1, "max": 1}]}
+        }
+      ]
+    },
+    {
+      "name": "the lock: the vent locks open (assumed, not verified) and blocks motion",
+      "covers": ["§6 device 3 lock", "§4.5 the lock"],
+      "device": "aero-helmet-vent",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "close",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 4}
+        },
+        {"do": "advance", "ms": 600},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "lock",
+          "fields": {"opcode": "OP_LOCK"},
+          "expect": {"events": ["EV_LOCK_CHANGED"], "pages": [{"page": 1, "fields": {"lock": "LOCK_MOVING"}}]}
+        },
+        {
+          "do": "advance",
+          "ms": 600,
+          "expect": {
+            "outcome": {"lock": ["COMPLETED", "BASIS_ASSUMED"]},
+            "state": {"position": 100, "lock": "LOCK_NOT_VERIFIED"},
+            "pages": [{"page": 1, "fields": {"lock": "LOCK_NOT_VERIFIED", "position": 100}, "hex": "0107FF64021CFFFF"}]
+          }
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "move",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 4},
+          "expect": {"result": ["BLOCKED", "R_LOCKED"]}
+        }
+      ]
+    },
+    {
+      "name": "the lock across a power cycle: the element re-locks at restart, the session is new",
+      "covers": ["§6 the lock across a power cycle", "§6 restarts: a new session id; counters reset"],
+      "device": "aero-helmet-vent",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {"do": "command", "as": "rider", "id": "lock", "fields": {"opcode": "OP_LOCK"}},
+        {"do": "advance", "ms": 100, "expect": {"state": {"locked": true}}},
+        {
+          "do": "power_loss",
+          "cause": 0,
+          "expect": {
+            "state": {"locked": true, "lock": "LOCK_NOT_VERIFIED", "slots.0.session_active": false},
+            "events": ["EV_SESSION_STARTED"],
+            "heard": [{"page": 48}]
+          }
+        },
+        {
+          "do": "ctl_set",
+          "as": "rider",
+          "counter": 1,
+          "bindings": ["radiant"],
+          "notes": "the controller's counter restarts with the new session (the component forgot the old ones)"
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "stale",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 4},
+          "expect": {"result": ["REJECTED", "R_STALE_SESSION"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "rc",
+          "fields": {"opcode": "OP_REQUEST_CONTROL", "description_revision": 255, "battery": 90, "battery_status": 0},
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "move",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 4},
+          "expect": {"result": ["BLOCKED", "R_LOCKED"]}
+        },
+        {"do": "pair", "as": "app", "window": "WINDOW_APP"},
+        {
+          "do": "command",
+          "as": "app",
+          "id": "unlock",
+          "fields": {"opcode": "OP_UNLOCK"},
+          "expect": {"result": ["COMPLETED", 0], "state": {"locked": false, "lock": "LOCK_UNLOCKED"}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "move2",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 4},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        }
+      ]
+    },
+    {
+      "name": "restart with a procedure outstanding: it is gone, page 48 shows the new session",
+      "covers": ["§6 restarts: a new session id with a procedure outstanding"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "go",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 100},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {"do": "advance", "ms": 300},
+        {
+          "do": "power_loss",
+          "cause": 0,
+          "expect": {
+            "heard": [{"page": 48}],
+            "state": {"motion": null, "target": null},
+            "pages": [{"page": 1, "fields": {"moving": 0, "request_present": 0, "last_state": 15}}]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 1000,
+          "expect": {"outcome": {"go": ["EXECUTING", "R_NONE"]}, "state": {"position": {"min": 25, "max": 35}}},
+          "notes": "no answer ever ends the old procedure: the controller learns of its loss from the new session id"
+        }
+      ]
+    },
+    {
+      "name": "device 4: measured position and asymmetric motion times",
+      "covers": ["§6 device 4: measured position, asymmetric motion times", "§4.3 motion time"],
+      "device": "aero-panel",
+      "steps": [
+        {
+          "do": "check",
+          "expect": {
+            "pages": [
+              {
+                "page": 57,
+                "sub": 18,
+                "fields": {"home_to_full_ms": 1000, "full_to_home_ms": 500},
+                "hex": "3912E803F401FFFF"
+              }
+            ]
+          }
+        },
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 100},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "advance",
+          "ms": 600,
+          "expect": {
+            "outcome": {"up": ["EXECUTING", "R_NONE"]},
+            "state": {"position": {"min": 55, "max": 65}},
+            "pages": [{"page": 1, "fields": {"basis": "BASIS_MEASURED", "moving": 1}}]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 500,
+          "expect": {"outcome": {"up": ["COMPLETED", "BASIS_MEASURED"]}, "state": {"position": 100}}
+        },
+        {"do": "command", "as": "rider", "id": "down", "fields": {"opcode": "OP_MOVE_TO", "target": 0}},
+        {
+          "do": "advance",
+          "ms": 600,
+          "expect": {"outcome": {"down": ["COMPLETED", "BASIS_MEASURED"]}, "state": {"position": 0}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "res",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 37},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": 37}}
+        }
+      ]
+    },
+    {
+      "name": "supersession during a running change",
+      "covers": ["§6 supersession during a running change"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {"do": "command", "as": "rider", "id": "a", "fields": {"opcode": "OP_MOVE_TO", "target": 100}},
+        {"do": "advance", "ms": 400},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "b",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 20},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "outcome": {"a": ["SUPERSEDED", "R_NONE"]},
+            "seen": {"a": ["EXECUTING", "SUPERSEDED"]}
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {"outcome": {"b": ["COMPLETED", "BASIS_MEASURED"]}, "state": {"position": 20}}
+        }
+      ]
+    },
+    {
+      "name": "packet loss: a lost cancel is sent again with its age and still cancels",
+      "covers": ["§6 packet loss: a lost cancel"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {"do": "command", "as": "rider", "id": "go", "fields": {"opcode": "OP_MOVE_TO", "target": 100}},
+        {"do": "advance", "ms": 200},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "cancel",
+          "fields": {"opcode": "OP_CANCEL"},
+          "lost": true,
+          "expect": {"no_answer": true, "outcome": {"go": ["EXECUTING", "R_NONE"]}}
+        },
+        {"do": "advance", "ms": 100},
+        {
+          "do": "retransmit",
+          "as": "rider",
+          "id": "cancel",
+          "expect": {
+            "outcome": {"cancel": ["COMPLETED", 0], "go": ["CANCELLED", "R_NONE"]},
+            "state": {"target": null, "position": {"min": 25, "max": 35}}
+          }
+        },
+        {"do": "advance", "ms": 500, "expect": {"state": {"position": {"min": 25, "max": 35}}}}
+      ]
+    },
+    {
+      "name": "device 4: automatic mode on input records, its own sensor and a bound speed sensor",
+      "covers": [
+        "§6 device 4: a maker's automatic mode with input records",
+        "§2.5 measurement records",
+        "§2.13 direct listening"
+      ],
+      "device": "aero-panel",
+      "steps": [
+        {
+          "do": "set",
+          "params": {"7": 500},
+          "notes": "input timeout 5 s (common parameter 7), so the inputs stay fresh through the rotation below"
+        },
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "auto",
+          "fields": {"opcode": "OP_SET_MODE", "mode": "MODE_AUTOMATIC"},
+          "expect": {"result": ["COMPLETED", 0], "state": {"mode": "MODE_AUTOMATIC"}}
+        },
+        {
+          "do": "local",
+          "call": "automatic_change",
+          "args": [80, "DR_SPEED"],
+          "expect": {"returns": false},
+          "notes": "4.6 rule 4: no automatic move until the inputs are fresh"
+        },
+        {"do": "local", "call": "hear_input", "args": [1, 1250], "kwargs": {"source": 1, "age_ms": 40}},
+        {"do": "local", "call": "hear_input", "args": [4, 120], "kwargs": {"source": 0, "age_ms": 0}},
+        {
+          "do": "local",
+          "call": "automatic_change",
+          "args": [80, "DR_SPEED"],
+          "kwargs": {"trigger": 1},
+          "expect": {
+            "returns": true,
+            "events": ["EV_AUTOMATIC_CHANGE"],
+            "pages": [
+              {
+                "page": 1,
+                "fields": {"mode": "MODE_AUTOMATIC", "requested": 80, "decision_reason": "DR_SPEED"}
+              },
+              {
+                "page": 2,
+                "sub": 1,
+                "fields": {
+                  "quantity": 1,
+                  "value": 1250,
+                  "validity": 0,
+                  "source": 1,
+                  "used": 1,
+                  "triggered": 1,
+                  "age_ms": 40
+                },
+                "hex": "0201E204F4280002"
+              },
+              {
+                "page": 2,
+                "sub": 4,
+                "fields": {"quantity": 4, "value": 120, "validity": 0, "source": 0, "triggered": 0},
+                "hex": "0204780070000002"
+              }
+            ]
+          }
+        },
+        {
+          "do": "messages",
+          "count": 24,
+          "expect": {"heard": [{"page": 2, "fields": {"quantity": 1}}, {"page": 2, "fields": {"quantity": 4}}]}
+        },
+        {
+          "do": "check",
+          "expect": {"gatt": [{"char": "data", "fields": {"flags": 3, "decision_reason": "DR_SPEED"}}]}
+        },
+        {
+          "do": "local",
+          "call": "automatic_change",
+          "args": [20, "DR_SPEED"],
+          "expect": {"returns": false},
+          "notes": "4.6 rule 3: the minimum dwell (parameter 16) holds the next change; the model's default dwell"
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "rider",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 40},
+          "expect": {
+            "result": ["EXECUTING", "R_NONE"],
+            "events": ["EV_OVERRIDE_STARTED"],
+            "state": {"mode": "MODE_MANUAL"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a relayed measurement whose source goes quiet: the age grows, it goes stale, the element falls back",
+      "covers": [
+        "§6 a relayed measurement whose source goes quiet",
+        "§6 stale and invalid measurements and inputs",
+        "§4.6 rule 1"
+      ],
+      "device": "aero-panel",
+      "steps": [
+        {
+          "do": "set",
+          "params": {"16": 0},
+          "notes": "no minimum dwell, so the fallback's own move does not hold the next change"
+        },
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "auto",
+          "fields": {"opcode": "OP_SET_MODE", "mode": "MODE_AUTOMATIC"}
+        },
+        {"do": "local", "call": "hear_input", "args": [1, 1250], "kwargs": {"source": 1, "age_ms": 300}},
+        {
+          "do": "local",
+          "call": "automatic_change",
+          "args": [60, "DR_SPEED"],
+          "kwargs": {"trigger": 1},
+          "expect": {"returns": true}
+        },
+        {
+          "do": "advance",
+          "ms": 1000,
+          "expect": {
+            "pages": [{"page": 2, "sub": 1, "fields": {"validity": 0, "age_ms": 1300}}],
+            "state": {"position": 60}
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 1000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"decision_reason": "DR_INPUT_LOST"},
+            "pages": [
+              {
+                "page": 2,
+                "sub": 1,
+                "fields": {"validity": 2, "value": 1250, "age_ms": {"min": 2001, "max": 2400}},
+                "hex": "0201E204F6FC0804"
+              },
+              {"page": 1, "fields": {"decision_reason": "DR_INPUT_LOST"}}
+            ]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 1000,
+          "expect": {
+            "state": {"position": 0},
+            "pages": [{"page": 2, "sub": 1, "fields": {"validity": 2, "age_ms": {"min": 3001, "max": 3400}}}]
+          }
+        },
+        {"do": "local", "call": "automatic_change", "args": [60, "DR_SPEED"], "expect": {"returns": false}},
+        {
+          "do": "local",
+          "call": "hear_input",
+          "args": [1, 1300],
+          "kwargs": {"source": 1, "age_ms": 20},
+          "expect": {"pages": [{"page": 2, "sub": 1, "fields": {"validity": 0, "age_ms": 20}}]}
+        },
+        {"do": "local", "call": "automatic_change", "args": [60, "DR_SPEED"], "expect": {"returns": true}}
+      ]
+    }
+  ]
+}

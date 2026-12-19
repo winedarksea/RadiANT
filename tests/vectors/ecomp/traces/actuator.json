@@ -1,0 +1,222 @@
+{
+  "spec": "docs/radiant-actuator.md",
+  "section": "§24 dropper, §25 suspension, §6 request sequence",
+  "scenarios": [
+    {
+      "name": "powered dropper: moves both ways to a target, measured",
+      "covers": ["actuator §24 post type 3", "actuator §6 absolute commands"],
+      "device": "dropper-powered",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "down",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 30},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {
+            "outcome": {"down": ["COMPLETED", "BASIS_MEASURED"]},
+            "state": {"position": 30},
+            "pages": [{"page": 1, "hex": "01021EFF000300FF"}]
+          }
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": 1},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {"outcome": {"up": ["COMPLETED", "BASIS_MEASURED"]}, "state": {"position": 100}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_MOVE_TO", "target": 120},
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"]}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": 7, "argument": 65535},
+          "expect": {"result": ["REJECTED", "R_NOT_SUPPORTED"]}
+        }
+      ]
+    },
+    {
+      "name": "passive dropper: a timed release under the rider's weight, a targeted release on the spring, a latched release ended by HOLD",
+      "covers": ["actuator §24 post type 1", "actuator §9 releases", "actuator event 16 release ended"],
+      "device": "dropper-passive",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {"do": "local", "call": "set_force", "args": [-1]},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "timed",
+          "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": "REL_TIMED", "argument": 2},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "advance",
+          "ms": 250,
+          "expect": {
+            "outcome": {"timed": ["COMPLETED", "BASIS_MEASURED"]},
+            "state": {"position": {"min": 59, "max": 61}},
+            "events": ["EV_RELEASE_ENDED"]
+          }
+        },
+        {"do": "local", "call": "set_force", "args": [1]},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "targeted",
+          "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": "REL_TARGETED", "argument": 80},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {
+            "outcome": {"targeted": ["COMPLETED", "BASIS_MEASURED"]},
+            "state": {"position": {"min": 79, "max": 81}}
+          }
+        },
+        {"do": "local", "call": "set_force", "args": [0]},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "latched",
+          "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": "REL_LATCHED", "argument": 65535},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "pages": [{"page": 1, "hex": "010750FF010200FF"}]}
+        },
+        {"do": "advance", "ms": 1000, "expect": {"outcome": {"latched": ["EXECUTING", "R_NONE"]}}},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "hold",
+          "fields": {"opcode": "OP_HOLD"},
+          "expect": {
+            "result": ["COMPLETED", 0],
+            "outcome": {"latched": ["COMPLETED", "BASIS_MEASURED"]},
+            "events": ["EV_RELEASE_ENDED"],
+            "state": {"release": 0}
+          }
+        }
+      ]
+    },
+    {
+      "name": "suspension: STEP by firmness rank; a repeated STEP steps once; at the end, blocked: at limit",
+      "covers": ["actuator §25.3 STEP", "actuator decision 54", "actuator §6 request sequence", "§6 duplicate commands"],
+      "device": "suspension-fork",
+      "steps": [
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "firmer",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": "SEM_SUPPORT"}}
+        },
+        {
+          "do": "retransmit",
+          "as": "rider",
+          "id": "firmer",
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": "SEM_SUPPORT"}}
+        },
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {"outcome": {"firmer": ["COMPLETED", "BASIS_ASSUMED"]}, "state": {"setting": "SEM_SUPPORT"}}
+        },
+        {
+          "do": "retransmit",
+          "as": "rider",
+          "id": "firmer",
+          "expect": {"result": ["COMPLETED", "BASIS_ASSUMED"], "state": {"setting": "SEM_SUPPORT"}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "two",
+          "fields": {"opcode": "OP_STEP", "steps": 2},
+          "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": "SEM_LOCK"}}
+        },
+        {"do": "advance", "ms": 200},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "past the end",
+          "fields": {"opcode": "OP_STEP", "steps": 1},
+          "expect": {"result": ["BLOCKED", "R_AT_LIMIT"], "state": {"setting": "SEM_LOCK"}}
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "open",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_OPEN"},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {
+            "outcome": {"open": ["COMPLETED", "BASIS_ASSUMED"]},
+            "pages": [{"page": 1, "hex": "010A00FF0203FFFF"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "fork and shock as a group: firm on both; then with the shock switched off",
+      "covers": ["§2.11 group operations", "§6 a group with one configured member switched off"],
+      "devices": {"fork": "suspension-fork", "shock": "suspension-shock"},
+      "steps": [
+        {"do": "pair", "on": "fork", "as": "fork", "window": "WINDOW_REMOTE"},
+        {"do": "pair", "on": "shock", "as": "shock", "window": "WINDOW_REMOTE"},
+        {
+          "do": "group",
+          "id": "climb",
+          "members": [
+            {"as": "fork", "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_FIRM"}},
+            {"as": "shock", "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_FIRM"}}
+          ],
+          "expect": {"group": {"climb": ["EXECUTING", "R_NONE"]}}
+        },
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {
+            "group": {"climb": ["COMPLETED", "R_NONE"]},
+            "state": {"fork:setting": "SEM_FIRM", "shock:setting": "SEM_FIRM"}
+          }
+        },
+        {"do": "switch", "on": "shock"},
+        {
+          "do": "group",
+          "id": "descend",
+          "members": [
+            {"as": "fork", "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_OPEN"}},
+            {"as": "shock", "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_OPEN"}}
+          ]
+        },
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {
+            "group": {"descend": ["PARTIAL", "R_NONE"]},
+            "outcome": {"shock:descend.shock": null},
+            "state": {"fork:setting": "SEM_OPEN", "shock:setting": "SEM_FIRM"}
+          }
+        }
+      ]
+    }
+  ]
+}

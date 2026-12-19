@@ -3366,6 +3366,19 @@ class Component:
             self._set_mode(MODE_MANUAL, COMPONENT, CR_NONE)
         self._status_record(ST_FAULTS)
 
+    def clear_fault(self, rec):
+        """One present fault goes (the component's own recovery, 2.14);
+        the others stay in their order."""
+        rec = tuple(rec)
+        if rec not in self.faults:
+            return False
+        self.faults.remove(rec)
+        self.log_event(EV_FAULT_CLEARED, rec)
+        if self.mode == MODE_DEGRADED and not self.fault_bit:
+            self._set_mode(MODE_MANUAL, COMPONENT, CR_NONE)
+        self._status_record(ST_FAULTS)
+        return True
+
     @property
     def fault_bit(self):
         return any(r[0] for r in self.faults)
@@ -4212,7 +4225,14 @@ class Component:
             recs = self.declarations()
             if d1 != 0xFF:
                 recs = [r for r in recs if r[1] == d1]
+                # Descriptor byte 2 names one entry of a list declaration
+                # (future-components 2.12): byte 2 of each record is its
+                # entry index. A declaration with one record has no entry.
+                if d2 != 0xFF and len(recs) > 1:
+                    recs = [r for r in recs if r[2] == d2]
             return recs or None
+        if page == PAGE_BATTERY and self.battery is None:
+            return None                     # mains: no page 82 (fc 12.6)
         if page in (PAGE_MANUFACTURER, PAGE_PRODUCT, PAGE_BATTERY):
             return [self.common_page(page)]
         if page is not None and page < 32:
@@ -4515,8 +4535,9 @@ class Component:
         patterns = {p for _i, p, _e in entries}
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         g.entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not [x for x in entries if x[1] != PAT_CHORD]:
-            # A chord entry keeps the control's own press (shifting 3.5).
+        if press is None:
+            # A chord, long or double entry adds a pattern; the press
+            # itself keeps its default action (shifting 3.5)
             d = self.default_action(g.slot, g.control, g.function)
             g.entry = (d[0], d[1], 0) if d else None
         if g.entry and g.entry[0] & 0x0F == A_TRIM and g.entry[1] == 0:
@@ -6089,6 +6110,7 @@ class Suspension(_Moving):
 # --------------------------------------------------------------------------
 
 EV_BRAKE_SUMMARY, EV_ABS_EPISODE, EV_PAD_WEAR, EV_OVER_TEMPERATURE = 16, 17, 18, 19
+SIG_RELEASED, SIG_APPLIED, SIG_NOT_AVAILABLE, SIG_NOT_SUPPORTED = range(4)
 
 
 class Brake(Component):
@@ -6101,11 +6123,17 @@ class Brake(Component):
     latency = (LATENCY_NO_COMMAND, LATENCY_NO_COMMAND)
     REPEAT_AFTER_EDGE = 3
 
-    def __init__(self, abs_fitted=True, **kw):
+    def __init__(self, abs_fitted=True, demand_source=1, engagement_source=1,
+                 effort_source=1, refresh_10ms=10, **kw):
         self.abs_fitted = abs_fitted
-        self.demand = 0
-        self.engagement = 0
-        self.effort = 0
+        self.sources = (demand_source, engagement_source, effort_source)
+        self.refresh_10ms = refresh_10ms
+        # Signals (3.3, page 1 byte 1): 0 released, 1 applied, 2 not
+        # available, 3 not supported.
+        self.demand = SIG_NOT_SUPPORTED if demand_source == 0xFD else 0
+        self.engagement = SIG_NOT_SUPPORTED if engagement_source == 0xFD else 0
+        self.effort = 0xFD if effort_source == 0xFD else 0
+        self.app_signal = 0
         self.count = 0
         self.change_t = None
         self.application = None
@@ -6115,6 +6143,7 @@ class Brake(Component):
         self.episodes = 0
         self.cycles = 0
         self.wheel_lift = 0
+        self.in_episode = False
         self.calibration_needed = False
         super().__init__(**kw)
 
@@ -6133,9 +6162,10 @@ class Brake(Component):
         return COMM_NOT_APPLICABLE
 
     def kind_declarations(self):
-        return [(16, {"demand_source": 1, "engagement_source": 1,
-                      "effort_source": 1,
-                      "refresh_10ms": self.params.get(18, 10)})]
+        return [(16, {"demand_source": self.sources[0],
+                      "engagement_source": self.sources[1],
+                      "effort_source": self.sources[2],
+                      "refresh_10ms": self.params.get(18, self.refresh_10ms)})]
 
     def validate_kind(self, proc):
         f = proc.fields
@@ -6162,22 +6192,33 @@ class Brake(Component):
     def reset_counters(self, group):
         self.episodes = self.cycles = self.wheel_lift = 0
 
-    def apply(self, applied=True, effort=None):
-        """The brake's own sensor: the application signal changes."""
-        signal = 1 if applied else 0
-        if effort is not None:
+    # --- the three signals (3.3) ---
+
+    def application_signal(self):
+        """Engagement if the brake senses it and it is available, else
+        demand if available (the fallback of 3.3), else None."""
+        if self.engagement in (0, 1):
+            return self.engagement
+        if self.demand in (0, 1):
+            return self.demand
+        return None
+
+    def _signals_changed(self, effort=None):
+        if effort is not None and self.sources[2] != 0xFD:
             self.effort = effort
-        if signal == self.engagement:
-            if applied and self.application is not None:
-                self.application["peak"] = max(self.application["peak"],
-                                               self.effort)
+        signal = self.application_signal()
+        signal = 0 if signal is None else signal
+        if signal == self.app_signal:
+            self.state_page_changed()
+            self.notify_data()
             return
-        self.demand = self.engagement = signal
+        self.app_signal = signal
         self.change_t = self.now
         self.edge_left = self.REPEAT_AFTER_EDGE
-        if applied:
+        if signal:
             self.application = {"number": self.count, "start": self.now,
-                                "peak": self.effort, "episodes": 0}
+                                "peak": self.effort if self.effort <= 100
+                                else 0, "episodes": 0}
             self.count = (self.count + 1) & 0xFFFF
         elif self.application is not None:
             a = self.application
@@ -6188,6 +6229,73 @@ class Brake(Component):
             self.application = None
         self.state_page_changed()
         self.notify_data()
+
+    def lever(self, pressed, effort=None):
+        """The demand sensor (a lever switch or position sensor)."""
+        if self.demand in (0, 1):
+            self.demand = 1 if pressed else 0
+        self._signals_changed(effort)
+
+    def engage(self, engaged, effort=None):
+        """The engagement sensor (line pressure, caliper force, torque)."""
+        if self.engagement in (0, 1):
+            self.engagement = 1 if engaged else 0
+        if self.application is not None and effort is not None:
+            self.application["peak"] = max(self.application["peak"], effort)
+        self._signals_changed(effort)
+
+    def apply(self, applied=True, effort=None):
+        """Lever and brake together: both sensors see the application."""
+        if self.demand in (0, 1):
+            self.demand = 1 if applied else 0
+        if self.engagement in (0, 1):
+            self.engagement = 1 if applied else 0
+        self._signals_changed(effort)
+        if self.application is not None and effort is not None:
+            self.application["peak"] = max(self.application["peak"], effort)
+
+    def engagement_sensor(self, ok, effort_too=True):
+        """The engagement sensor faults (False) or recovers (True): the
+        signal is *not available* meanwhile, page 53 holds the fault, and
+        the application signal falls back to demand (3.3)."""
+        if self.sources[1] == 0xFD:
+            return
+        rec = (1, 4, 3, 0xFF)              # degraded, sensor, disconnected
+        if not ok:
+            self.engagement = SIG_NOT_AVAILABLE
+            if effort_too and self.sources[2] != 0xFD:
+                self.effort = 0xFE
+            self.raise_fault(*rec, degraded=False)
+        else:
+            self.engagement = self.demand if self.demand in (0, 1) else 0
+            if effort_too and self.sources[2] != 0xFD and self.effort == 0xFE:
+                self.effort = 0
+            self.clear_fault(rec)
+        self._signals_changed()
+
+    def abs_cycle(self):
+        """One release-and-reapply cycle; the first starts an episode."""
+        if not self.abs_fitted:
+            return
+        if not self.in_episode:
+            self.in_episode = True
+            self.abs_state = 2
+            self.episodes = (self.episodes + 1) & 0xFFFF
+            if self.application is not None:
+                self.application["episodes"] = min(
+                    0xFF, self.application["episodes"] + 1)
+            self.state_page_changed()
+        self.cycles = (self.cycles + 1) & 0xFFFF
+
+    def abs_end(self):
+        """The end of control: the episode is logged."""
+        if not self.in_episode:
+            return
+        self.in_episode = False
+        self.abs_state = 1
+        self.log_event(EV_ABS_EPISODE, list(le(self.episodes, 2)) +
+                       [min(0xFF, self.cycles)])
+        self.state_page_changed()
 
     def _pick(self, n):
         if self.edge_left and not (self.wake48 or self.tagged_q):
@@ -6272,14 +6380,21 @@ class Aero(_Moving):
 
     def __init__(self, discrete=None, resolution=5, lock_position=0,
                  fallback_position=0, feedback=1, rate_pct_ms=0.1,
-                 power_loss_moves_to=None, effects=(0x03, 0x00), **kw):
+                 power_loss_moves_to=None, rate_home_pct_ms=None,
+                 element_type=0, input_records=False,
+                 effects=(0x03, 0x00), **kw):
         self.discrete = list(discrete) if discrete else None
         self.effects = effects      # declaration 17: (rises, falls) masks
         self.resolution = resolution
         self.lock_position = lock_position
         self.fallback_position = fallback_position
         self.feedback = feedback            # 0 open loop, 1 estimated, 2 measured
-        self.rate = rate_pct_ms
+        self.element_type = element_type
+        self.rate = rate_pct_ms             # towards 100 %
+        self.rate_home = rate_home_pct_ms or rate_pct_ms   # towards home
+        self.records_page = input_records   # page 2 and feature bit 16
+        self.input_records = collections.OrderedDict()   # qid -> dict
+        self.record_n = 0
         self.power_loss_moves_to = power_loss_moves_to
         self.position = float(fallback_position)
         self.target = None
@@ -6293,27 +6408,29 @@ class Aero(_Moving):
 
     def default_features(self):
         return FB_PARAMETERS | FB_HISTORY | FB_AUTOMATIC | \
-            (FB_POSITION_SENSING if self.feedback == 2 else 0)
+            (FB_POSITION_SENSING if self.feedback == 2 else 0) | \
+            ((1 << 16) if self.records_page else 0)
 
     def kind_declarations(self):
-        out = [(16, {"type": 0, "feedback": self.feedback, "power_loss": 0,
+        out = [(16, {"type": self.element_type, "feedback": self.feedback,
+                     "power_loss": 0,
                      "discrete": int(bool(self.discrete)), "fallback_hold": 0,
                      "lock_where_it_is": 0, "home_lowest": 1,
                      "resolution": self.resolution,
                      "fallback_position": self.fallback_position,
                      "lock_position": self.lock_position}),
                (17, {"rises": self.effects[0], "falls": self.effects[1]}),
-               (18, {"home_to_full_ms": self._full_travel_ms(),
-                     "full_to_home_ms": self._full_travel_ms()})]
+               (18, {"home_to_full_ms": self._full_travel_ms(self.rate),
+                     "full_to_home_ms": self._full_travel_ms(self.rate_home)})]
         for i, (sem, pos) in enumerate(self.discrete or []):
             out.append((19, {"index": i, "count": len(self.discrete),
                              "position": pos, "semantic": sem}))
         return out
 
-    def _full_travel_ms(self):
-        """Declaration 18: 0 to 100 % in ms, saturating."""
-        return min(0xFFFF, int(round(100 / self.rate))) if self.rate > 0 \
-            else 0xFFFF
+    @staticmethod
+    def _full_travel_ms(rate):
+        """Declaration 18: a full travel at `rate` %/ms in ms, saturating."""
+        return min(0xFFFF, int(100 / rate)) if rate > 0 else 0xFFFF
 
     def lock_state(self):
         return self.lock
@@ -6367,7 +6484,50 @@ class Aero(_Moving):
         if not proc.reported or proc.state != EXECUTING:
             self._set(proc, EXECUTING, R_NONE, progress=0,
                       remaining=_remaining_s(abs(self.position - target) /
-                                             self.rate))
+                                             self._rate_to(target)))
+
+    def _rate_to(self, target):
+        """Motion times may differ by direction (4.3, declaration 18)."""
+        return self.rate if target > self.position else self.rate_home
+
+    # --- input records (2.5, 4.6) ---
+
+    def input_timeout_ms(self):
+        return 10.0 * (self.params.get(P_LISTEN_TIMEOUT) or 200)
+
+    def hear_input(self, quantity, value, source=1, age_ms=0.0, used=True):
+        """An input the automation uses: its own sensor (source 0) or
+        another sensor heard directly (1, section 2.13). The age counts
+        from the original measurement (2.5)."""
+        self.input_records[quantity] = {
+            "value": value, "t": self.now - age_ms, "source": source,
+            "used": used}
+        if self._inputs_all_fresh():
+            self.inputs(True)
+
+    def input_validity(self, quantity):
+        rec = self.input_records[quantity]
+        return 0 if self.now - rec["t"] <= self.input_timeout_ms() else 2
+
+    def _inputs_all_fresh(self):
+        used = [q for q, r in self.input_records.items() if r["used"]]
+        return bool(used) and all(self.input_validity(q) == 0 for q in used)
+
+    def input_record_page(self, quantity):
+        rec = self.input_records[quantity]
+        value = rec["value"] if self.input_validity(quantity) != 3 else 0xFFFF
+        return encode_page(self.kind, {
+            "quantity": quantity, "value": value,
+            "validity": self.input_validity(quantity), "source": rec["source"],
+            "calibration": 3, "used": int(rec["used"]),
+            "triggered": int(quantity == getattr(self, "trigger_q", None)),
+            "age_ms": min(0xFFFC, int(self.now - rec["t"])),
+            "seq": self.seq}, page=2)
+
+    def kind_rotation(self, n):
+        if self.records_page and self.input_records and n % 4 == 2:
+            return 2
+        return 1
 
     def op_lock(self, proc):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
@@ -6438,13 +6598,15 @@ class Aero(_Moving):
             self.log_event(EV_FALLBACK, [1, self.param(P_COMM_LOSS_BEHAVIOUR)])
             self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False)
 
-    def automatic_change(self, target, reason):
+    def automatic_change(self, target, reason, trigger=None):
         """A change the maker's automation wants. Refused (False) when not
         automatic, locked, overridden, inputs stale, inside the minimum
         dwell, or over the moves-per-minute limit."""
         if self.mode != MODE_AUTOMATIC or self.locked or \
                 self._override_active() or self.inputs_fresh_t is None:
             return False
+        if trigger is not None:
+            self.trigger_q = trigger
         return self._auto_move(target, reason, guard=True)
 
     def _auto_move(self, target, reason, guard):
@@ -6469,6 +6631,19 @@ class Aero(_Moving):
         self.target_rank = RANK_AUTOMATION
         self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, target])
         return True
+
+    def local_move(self, target):
+        """The element's own control (a button on a helmet vent): the rank
+        of the rider (actuator section 8, rule 1)."""
+        proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
+                         {"target": target}, arrived=self.now, reported=True,
+                         rank=RANK_RIDER)
+        bad = self.motion_gate(proc)
+        if bad is not None:
+            return None
+        self._move(proc, self.accepted_target(target))
+        self._override_note(proc)
+        return proc
 
     def on_low_battery(self):
         if not self.locked:
@@ -6500,10 +6675,13 @@ class Aero(_Moving):
     def tick_kind(self):
         dt = self.now - getattr(self, "_last_tick", self.now)
         self._last_tick = self.now
+        if self.input_records and self.inputs_fresh_t is not None and \
+                not self._inputs_all_fresh():
+            self.inputs(False)              # 4.6 rule 1: an input went stale
         m = self.motion
         if m is None or self.target is None or self.jam:
             return
-        step = self.rate * dt
+        step = self._rate_to(self.target) * dt
         if abs(self.target - self.position) <= step:
             self.position = float(self.target)
             self.target = None
@@ -6517,7 +6695,7 @@ class Aero(_Moving):
         else:
             self.position += step if self.target > self.position else -step
 
-    def kind_page(self, page):
+    def _aero_page1(self, page):
         last_state, _ = self.last_byte()
         if page == 1:
             return encode_page(self.kind, {
@@ -6532,12 +6710,27 @@ class Aero(_Moving):
                 "decision_reason": self.decision_reason}, page=1)
         return None
 
+    def kind_page(self, page):
+        if page == 2:
+            if not self.input_records:
+                return None
+            qids = list(self.input_records)
+            q = qids[self.record_n % len(qids)]
+            self.record_n += 1
+            return self.input_record_page(q)
+        return self._aero_page1(page)
+
     def data_value(self):
         p1 = self.kind_page(1)
-        return encode_data("Aero Element Data", {
-            "flags": 1, "mode": self.mode, "requested": p1[2],
-            "position": p1[3], "status": p1[4], "lock_and_last": p1[5],
-            "decision_reason": self.decision_reason})
+        fields = {"flags": 1, "mode": self.mode, "requested": p1[2],
+                  "position": p1[3], "status": p1[4], "lock_and_last": p1[5],
+                  "decision_reason": self.decision_reason}
+        if self.records_page and self.input_records:
+            fields["flags"] |= 2
+            fields["records"] = [
+                unpack(_record_layout_for(self.kind, q),
+                       self.input_record_page(q)) for q in self.input_records]
+        return encode_data("Aero Element Data", fields)
 
 
 # --------------------------------------------------------------------------
@@ -6590,6 +6783,9 @@ class Tire(_Moving):
         self.target_set = False
         self.has_lock = has_lock
         self.leak_rate = 0.0
+        # The reservoir (page 4, source 3): level %, pressure hPa, capacity
+        self.reservoir = {"level": 100, "reservoir_pressure": 20000,
+                          "cartridges": 0xFF, "capacity": 0xFFFF}
         super().__init__(**kw)
         self.measured_t = self.now
         self.verified = self.pressure      # last static, settled reading (5.3)
@@ -6934,9 +7130,14 @@ class Tire(_Moving):
                 "seq": self.seq, "floor": lim[0] if lim else 0xFFFF,
                 "ceiling": lim[1] if lim else 0xFFFF,
                 "tolerance": self.tolerance()}, page=3)
+        if page == 4 and self.source == SRC_RESERVOIR and self.inflate:
+            return encode_page(self.kind, dict(self.reservoir, seq=self.seq),
+                               page=4)
         return None
 
     def kind_rotation(self, n):
+        if self.source == SRC_RESERVOIR and self.inflate and n % 16 == 8:
+            return 4
         return {4: 2, 12: 3}.get(n % 16, 1)
 
     def data_value(self):
@@ -7203,8 +7404,12 @@ class GearChanger(_Moving):
     def __init__(self, gc_type=GC_REAR, max_gears=12, max_per_command=3,
                  shift_time_ms=60, max_waiting=2, trim_steps=0, primary=False,
                  accepts_routed=False, local_control=False, recover=True,
-                 gear_count=None, gear=0, measured=False, **kw):
+                 gear_count=None, gear=0, measured=False,
+                 stationary_shift=True, gear_table=None, **kw):
         self.gc_type = gc_type
+        self.stationary_shift = stationary_shift
+        # Declaration 18: [(value_kind 0 teeth / 1 ratio, value)] per gear
+        self.gear_table = list(gear_table) if gear_table else None
         self.max_gears = max_gears
         self.max_per_command = max_per_command
         self.shift_time = float(shift_time_ms)
@@ -7244,6 +7449,8 @@ class GearChanger(_Moving):
             f |= 1 << 20
         if self.recover:
             f |= 1 << 21
+        if self.gear_table:
+            f |= 1 << 16
         return f
 
     def command_set(self):
@@ -7269,7 +7476,8 @@ class GearChanger(_Moving):
         return self.params.get(16)
 
     def kind_declarations(self):
-        caps = 1 | (int(self.local_control) << 2) | (int(self.primary) << 3) | \
+        caps = int(self.stationary_shift) | (int(self.local_control) << 2) | \
+            (int(self.primary) << 3) | \
             (1 << 4) | (int(self.accepts_routed) << 5)
         out = [(16, {"type": self.gc_type, "capabilities": caps,
                      "max_gears": self.max_gears,
@@ -7280,6 +7488,9 @@ class GearChanger(_Moving):
                      "standby_5ms": 50})]
         if self.trim_steps:
             out.append((19, {"steps": self.trim_steps, "step_size": 0xFFFD}))
+        for i, (vk, value) in enumerate(self.gear_table or []):
+            out.append((18, {"gear": i, "entries": len(self.gear_table),
+                             "value_kind": vk, "value": value}))
         return out
 
     # --- the default map (3.5) ---
@@ -7907,8 +8118,19 @@ class Strength(Component):
         self.state_page_changed()
         return set_id
 
+    def detail_pages(self):
+        """The detail pages the feature bits allow (4.4: a clear bit means
+        the group is never sent): 3 velocity or ROM, 4 phase timing, 5
+        force or power, 6 load, 7 extra velocity metrics, 15 eccentric
+        power or mean force."""
+        f = self.features
+        bit = lambda *b: any(f & (1 << x) for x in b)
+        wanted = {3: bit(16, 17), 4: bit(29), 5: bit(18, 19), 6: bit(24),
+                  7: bit(21), 15: bit(30, 18)}
+        return [p for p in DETAIL_PAGES if wanted[p]]
+
     def attempt(self, mcv=500, counted=True, partial=False, failed=False,
-                **details):
+                hold=False, **details):
         """An attempt ends (the device's own detection). Returns its ID."""
         if self.current is None:
             self.start_set()
@@ -7923,7 +8145,7 @@ class Strength(Component):
         a = {"attempt_id": aid, "set_id": self.current["set_id"],
              "partial": int(partial), "assisted": 0, "failed": int(failed),
              "not_counted": int(failed or not counted), "side": 3,
-             "hold": 0, "mcv": mcv, "end": self.now, "details": details,
+             "hold": int(hold), "mcv": mcv, "end": self.now, "details": details,
              "load": load, "session_id": self.session_id}
         self.current["attempts"].append(a)
         self.current["last_t"] = self.now
@@ -7933,7 +8155,7 @@ class Strength(Component):
         # the schedule (4.6)
         sc = self.sched
         sc["heads"].append({"a": a, "copies": 2, "deadline": self.n + 2})
-        sc["details"].append({"a": a, "pages": list(DETAIL_PAGES),
+        sc["details"].append({"a": a, "pages": self.detail_pages(),
                               "born": self.n, "newer": 0})
         for d in sc["details"][:-1]:
             d["newer"] += 1
@@ -8076,6 +8298,10 @@ class Strength(Component):
         within 4; then the fill order."""
         self.n = n
         sc = self.sched
+        if n % 64 == 63:
+            # due, not lost: page 1 and a first head copy may go first, so
+            # discovery waits at most their two messages
+            sc["discovery_due"] = True
         got = self.s28.pick(self, n)          # page 60: the even messages
         if got is not None:
             return self._other(got)
@@ -8098,7 +8324,8 @@ class Strength(Component):
                 if item[1] <= 0:
                     q.popleft()
                 return self._other(item[0])
-        if n % 64 == 63:
+        if sc.get("discovery_due"):
+            sc["discovery_due"] = False
             return self._other(self._discovery_page())
         if sc["sets"]:
             s = sc["sets"][0]
@@ -8190,7 +8417,7 @@ class Strength(Component):
 
     def _attempt_pages(self, a):
         return [self._head(a, stored=True)] + [self._detail(a, p)
-                                               for p in DETAIL_PAGES]
+                                               for p in self.detail_pages()]
 
     def _attempt_fields(self, a):
         fields = {"record_id": a["attempt_id"], "set_id": a["set_id"],

@@ -122,3 +122,7 @@ SP 800-108 counter-mode KDF of `radiant_sec_kdf()`), computed here by
 A tagged page vector carries `k_slot`, `session_id`, `devnum` and
 `device_type` among its fields, and for page 32 the command `body` (opcode
 and parameters, as the Control Point carries them) as hex.
+
+The scenario traces of future-components section 6 (timed inputs, outcomes
+and bytes on both bindings) are in [traces/](traces/README.md), replayed by
+`tools/ec_trace_runner.py`.

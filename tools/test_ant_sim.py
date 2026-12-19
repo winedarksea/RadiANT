@@ -1501,3 +1501,60 @@ class TestBikeLightSensor(unittest.TestCase):
         s.on_rx(bytes([0x21, 0x01, 0xFF, 0x04, 0x58, 0x8A, 0x64, 0x76]))
         self.assertEqual(s.master.role, ap.LGT_MAIN)
         self.assertEqual(ap.decode_lgt_state(s.next_payload())["light_index"], 1)
+
+
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestEquipmentComponentProfiles(unittest.TestCase):
+    """The ec-* profiles: tools/ec_reference.py's devices on the air, every
+    payload a page tools/ant_component.py decodes for that kind."""
+
+    def test_every_reference_device_has_a_profile(self):
+        import ec_reference
+        self.assertEqual(
+            sorted(n for n in ant_sim.SENSORS if n.startswith("ec-")),
+            sorted("ec-" + n for n in ec_reference.REFERENCE))
+        self.assertEqual(len(ec_reference.REFERENCE), 24)
+
+    def test_dry_run_decodes_on_every_profile(self):
+        import ant_component as A
+        for name in sorted(n for n in ant_sim.SENSORS if n.startswith("ec-")):
+            with self.subTest(name):
+                s = build(name)
+                records = ant_sim.dry_run([s], 20.0)
+                self.assertTrue(records)
+                kind = s.component.kind
+                self.assertEqual(s.device_type, s.component.device_type)
+                self.assertEqual(s.period, A.CHANNEL_PERIODS[kind])
+                pages = {p[0] for _t, _d, _n, p in records}
+                self.assertIn(1, pages)
+                self.assertIn(48, pages)
+                for _t, dt, dn, payload in records:
+                    self.assertEqual((dt, dn, len(payload)),
+                                     (s.device_type, 0x3A17, 8))
+                    A.decode_page(kind, payload)       # raises if malformed
+
+    def test_scripts_move_the_devices(self):
+        s = build("ec-shift-lever-two-button")
+        gears = set()
+        for _ in range(int(8 / s.period_s)):
+            s.next_payload()
+            gears.add(s.component.gear)
+        self.assertGreater(len(gears), 1)              # the lever tapped
+        s = build("ec-strength-rep-counter")
+        heads = [p for p in (s.next_payload() for _ in range(80))
+                 if p is not None and p[0] == 2]
+        self.assertTrue(heads)                         # reps went out
+
+    def test_a_page_70_request_reaches_the_component(self):
+        import ant_component as A
+        s = build("ec-aero-helmet-vent")
+        for _ in range(4):
+            s.next_payload()
+        s.on_rx(A.encode_page(s.component.kind, {
+            "command_type": A.REQ_DATA_PAGE, "serial": 0xFFFF,
+            "descriptor_1": 19, "descriptor_2": 1, "times": 1,
+            "acknowledged": 0, "page": 57}, page=A.PAGE_REQUEST))
+        got = [p for p in (s.next_payload() for _ in range(8))
+               if p is not None and p[0] == 57]
+        self.assertTrue(got)
+        self.assertEqual((got[0][1], got[0][2]), (19, 1))

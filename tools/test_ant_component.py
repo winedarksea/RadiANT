@@ -1570,6 +1570,107 @@ class XAuthTests(unittest.TestCase):
         self.assertEqual(len(c.status_q), before + 1)
 
 
+class Phase2bClarificationTests(unittest.TestCase):
+    """The model clarifications the Phase 2b traces needed."""
+
+    def req(self, page, d1=0xFF, d2=0xFF):
+        return {"page": page, "descriptor_1": d1, "descriptor_2": d2}
+
+    def test_clear_fault_removes_one_and_keeps_the_order(self):
+        c = make("tire")
+        c.raise_fault(severity=1, part=3, failure=3, degraded=False)
+        c.raise_fault(severity=2, part=2, failure=2)
+        self.assertEqual(c.mode, A.MODE_DEGRADED)
+        recs = list(c.faults)
+        self.assertTrue(c.clear_fault(recs[0]))
+        self.assertEqual(c.faults, recs[1:])
+        self.assertFalse(c.clear_fault(recs[0]))
+        self.assertTrue(c.clear_fault(recs[1]))
+        self.assertEqual(c.mode, A.MODE_MANUAL)
+        self.assertEqual(len(events(c, A.EV_FAULT_CLEARED)), 2)
+
+    def test_page57_entry_selector(self):
+        c = make("aero", discrete=[(4, 0), (3, 100)])
+        got = c.requested_pages(self.req(57, 19, 1))
+        self.assertEqual([(p[1], p[2]) for p in got], [(19, 1)])
+        self.assertEqual(len(c.requested_pages(self.req(57, 19))), 2)
+
+    def test_no_page82_on_mains(self):
+        self.assertIsNone(make("fan", battery=None).requested_pages(
+            self.req(82)))
+
+    def test_tire_reservoir_page_and_expired_target(self):
+        c = make("tire", source=A.SRC_RESERVOIR)
+        self.assertIn(4, [c.kind_rotation(n) for n in range(16)])
+        self.assertEqual(c.kind_page(4)[0], 4)
+        w = make("tire", source=A.SRC_WHEEL_PUMP, deflate=False,
+                 min_wheel_speed=30, pressure=2500.0)
+        w.params.update({16: 1500, 17: 6000})
+        ctl = radiant(w)
+        self.assertEqual(run(w, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE,
+                                      "target": 3000}),
+                         (A.PENDING, A.R_WAIT_WHEEL_SPEED))
+        w.advance(1100)
+        self.assertEqual(ctl.result(ctl.counter - 1)[0], A.EXPIRED)
+        self.assertIsNone(w.target)              # not 3000: nothing pursues it
+
+    def test_brake_engagement_sensor_fault(self):
+        c = make("brake", engagement_source=1)
+        c.engagement_sensor(False)
+        self.assertIn((1, 4, 3, 0xFF), c.faults)
+        c.engagement_sensor(True)
+        self.assertNotIn((1, 4, 3, 0xFF), c.faults)
+
+    def test_gear_table_declaration(self):
+        c = make("gear_changer", gear_count=3,
+                 gear_table=[(1, 500), (1, 600), (1, 700)])
+        recs = [r for r in c.declarations() if r[1] == 18]
+        self.assertEqual([r[2] for r in recs], [0, 1, 2])
+        self.assertTrue(c.features & (1 << 16))
+
+    def test_strength_detail_pages_follow_the_feature_bits(self):
+        c = make("strength", features=0)
+        self.assertEqual(c.detail_pages(), [])
+        c.features = 1 << 17 | 1 << 29
+        self.assertEqual(c.detail_pages(), [3, 4])
+
+    def test_strength_discovery_is_due_not_lost(self):
+        c = make("strength")
+        last, gaps = None, []
+        for i in range(640):
+            if i % 4 == 0:
+                c.attempt(mcv=500)
+            page = c.radiant_message().packets[0]
+            c.clock.advance(A.period_ms(4096))
+            if page[0] in (48, 49, 57):
+                if last is not None:
+                    gaps.append(i - last)
+                last = i
+        self.assertLessEqual(max(gaps), 65)
+        self.assertGreaterEqual(len(gaps), 8)
+
+    def test_dropper_hold_logs_cause_command(self):
+        self.assertEqual(A.END_COMMAND, 0)       # not strength's set-end 1
+        c = make("dropper")
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_DROPPER_RELEASE,
+                     "release_kind": A.REL_LATCHED, "argument": 0xFFFF})
+        run(c, ctl, {"opcode": A.OP_HOLD})
+        self.assertEqual(events(c, A.EV_RELEASE_ENDED)[-1][5], 0)
+
+    def test_a_chord_entry_keeps_the_press_default(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.confirm_stationary()
+        ctl = lever(c)
+        c.input_map[0] = bytes([ctl.slot | A.PAT_CHORD << 6, 0, 0xF1,
+                                A.A_GOTO, 0])
+        press(ctl, 0, A.ACT_PRESSED, 1)
+        c.advance(100)                           # past the 60 ms window
+        press(ctl, 0, A.ACT_RELEASED, 1)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)              # harder, as by default
+
+
 class AntPagesWrapperTests(unittest.TestCase):
     def test_kinds_agree_with_ant_component(self):
         pages = _load("ant_pages")
