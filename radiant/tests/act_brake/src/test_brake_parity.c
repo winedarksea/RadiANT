@@ -115,6 +115,8 @@ static void replay(const struct parity_run *run)
 						  RADIANT_ACT_BRAKE_EFFORT_PRESSURE,
 						  8000));
 	}
+	/* device 3: device 2 with its maker's ABS off by command (3.1) */
+	brake.abs_off_by_command = run->device == 3u;
 	brake.notify = note;
 	brake.notify_user = &rp;
 	radiant_act_config_defaults(&cfg, RADIANT_ACT_KIND_BRAKE);

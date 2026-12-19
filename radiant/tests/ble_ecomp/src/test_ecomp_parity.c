@@ -172,6 +172,8 @@ static void replay(const struct ble_run *run)
 	zassert_ok(radiant_act_core_init(&core, &cfg, &test_kind_ops, &kind, &io,
 					 now));
 	radiant_ble_ecomp_attach(&ecomp, &core);
+	/* the maker's level 4 for everything (10.2) */
+	ecomp.l4_all = (run->flags & BF_L4_ALL) != 0;
 	while (radiant_ble_ecomp_pop(&ecomp, &m)) {
 		/* the first session's event: the model's came before its
 		 * transcript began */

@@ -118,8 +118,12 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ED_SCAN src/radiant_chanmap.c)
 #
 # The unit-test application reaches the primitives by selecting
 # CONFIG_RADIANT_SEC=y in its own prj.conf, which is the same door a real
-# application uses.
-zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC src/radiant_sec_aes.c)
+# application uses. The primitives alone are CONFIG_RADIANT_SEC_CRYPTO,
+# which RADIANT_SEC selects and RADIANT_ACT selects without it (the
+# Equipment Component Service needs no link-security state); the order of
+# the two lines is the order of the link, so a RADIANT_SEC image is
+# unchanged.
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_CRYPTO src/radiant_sec_aes.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC src/radiant_sec.c)
 
 # The optional entropy backend (ADR 0009). Its own symbol, default n, and the
@@ -523,8 +527,10 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_SETTINGS
 # algorithm rather than RadiANT protocol logic - the directory is the signal
 # that a PKA backend may replace the whole file. Default n: most deployments
 # should pair out of band (a QR code, a typed key), which needs no protocol and
-# has no attack surface during pairing at all.
-zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PAIRING_X25519
+# has no attack surface during pairing at all. CONFIG_RADIANT_SEC_X25519 is the
+# primitive alone, selected by RADIANT_SEC_PAIRING_X25519 (and meant for
+# RADIANT_ACT_PAIRING, which needs the exchange and not the pairing below).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_X25519
 			     src/ext/radiant_x25519.c)
 
 # The pairing logic is ours and stays out of src/ext/, which holds only the

@@ -239,7 +239,8 @@ identified by **(controller slot, session id, procedure counter)**.
   its discovery data (page 48, the Feature characteristic). A command names
   the session id it was sent for. A command for any other session is
   answered *rejected: stale session*, and the controller reads the new id
-  and resends. So a component restart can never re-execute a command from
+  and resends, once a tagged answer under that id has confirmed it (*a new
+  session id is a candidate*, below). So a component restart can never re-execute a command from
   before the restart, and the component keeps no per-controller counter in
   flash. A random id rather than a boot counter: a boot counter on the air
   is a fingerprint (the reason [ADR 0008](decisions.md#adr-0008) gives for not
@@ -266,6 +267,31 @@ identified by **(controller slot, session id, procedure counter)**.
   stale command fails its tag like a forged one, and the remote reads page
   48 before it tries again (section 14.4). Phase 0B measured the cold-start
   case.
+- **A new session id is a candidate until a tagged answer confirms it**
+  (owner ruling 2026-12-19). Page 48 and the stale-session refusal are
+  untagged: anyone can send them. A controller that sees a new id on page
+  48 uses it for its next commands at once, but a command refused *stale
+  session* under another id is resent only after a page 33 answer, tagged
+  under the new id's `K_sess`, has proven that the id is the component's
+  own. Until then the command is **held**: not retransmitted, not
+  resent. When the confirmed id is the one the held command was sent
+  under (a forged page 48 that came and went, or a forged refusal), the
+  command is asked again under **its own counter**, and the component
+  answers it from its result (a repeat) instead of running it again; only
+  a command sent under another id is resent under a new counter. A
+  command the component has already answered (tagged) is never marked
+  stale by an untagged refusal. `Request Control` itself is not held: it
+  runs twice harmlessly, and its tagged answer is the confirmation.
+  **This adds no latency to any command.** The normal path (a command in
+  the current session, its retransmissions, its answer) is unchanged:
+  nothing waits for a confirmation there. And the gated path costs
+  nothing either: a new session refuses every command from a slot before
+  that slot's `Request Control` (section 8), so a resend sent before the
+  `Request Control` answer would itself be refused *stale session*; the
+  resend goes in the same message the answer is heard, the earliest
+  moment the component could have taken it. A forged page 48 can still
+  fail commands in flight (*failed: restart*, a denial of service, as
+  jamming is); it can no longer make one run twice.
 - **Procedure counter, RadiANT.** The controller numbers its commands with
   a 32-bit counter, per slot and session id. It is also the authentication
   counter (section 10.1). The component accepts a counter only above the last
@@ -418,7 +444,7 @@ its discovery data:
 | Behaviour | Meaning |
 |---|---|
 | Hold (default) | Stay as it is. A latched release stays released |
-| Safe position after T | After T seconds without a valid command or keep-alive from any rider-class controller, go to the declared safe state (a post extends; suspension opens). T is declared |
+| Safe position after T | After T seconds without a valid command or keep-alive from any controller whose role may command motion while riding (rider remote, bike coordinator, head unit; owner ruling 2026-12-19), go to the declared safe state (a post extends; suspension opens). T is declared |
 | End momentary | Only a momentary release ends. Everything else holds |
 
 **Dropper releases.**
@@ -433,6 +459,37 @@ its discovery data:
   release does, after 3 intervals. A BLE link loss ends it at once.
 - *Timed*, *targeted*, *conditional*: as declared; Phase 1 gives the
   parameters.
+
+**Who keeps communication loss away** (owner ruling 2026-12-19). Any
+valid command from a slot whose role may command motion while riding
+(section 8: rider, bike coordinator, head unit) restarts T, whatever the
+command: a Query of page 1 is a keep-alive. A head unit that holds a fan at
+its zone speed sends nothing on a change-only basis, so it sends such a
+query whenever nothing else went out for T/3 (the bridge's fan sink does,
+[radiant-bridge.md](radiant-bridge.md) section 8.4a). OWNER-PENDING: a
+configuration app (motion only when not riding) and a service tool (motion
+only in service mode) do not keep it alive, so a bench session that goes
+quiet still falls back; the alternative is any slot with motion permission
+in some state.
+
+**Motion in flight when a gate closes** (owner ruling 2026-12-19). The
+lock, a fault that degrades the component, and a low battery end a motion
+in progress *failed* with the gate's reason, unless stopping would do more
+harm than finishing: **whatever is least likely to cause damage**. That is
+the kind's choice, and in the end the manufacturer's: the reference core
+takes the kind's default from its `motion_survives` hook, and a product
+overrides it with `radiant_act_motion_policy` (a weak function; the model's
+`motion_policy`). New commands are refused by the gate either way.
+
+| Kind | Default | Why |
+|---|---|---|
+| Shifting | **Finishes** the shift in progress | It lasts a few hundred ms, and a derailleur stopped between two sprockets drops or skips the chain under load |
+| Tire | **Stops** | A change runs for seconds; a pressure held is safe where one driven on through a fault (a leak, a pump) is not. A low battery stops it as HOLD does (the kind's own rule) |
+| Dropper | Stops, except a release (no powered motion) and a move to extended (the safe state) under a fault or a low battery | A post held where it is cannot hurt; a drive pushed on through a fault can |
+| Suspension | Stops a commanded change; the element's own fallback to its safe setting goes on under a fault or a low battery | A damper between two settings is still rideable; a faulty valve drive pushed on is not |
+| Aero | Stops a commanded move; the move to the lock position, and the fallback move to the safe position under a fault or a low battery, go on | Where stopping would have to go anyway |
+| Fan | A decrease goes on under a fault or a low battery; an increase, and anything under the lock, stops | Slowing a faulty or starved motor is safe, speeding it up is not |
+| Brake, strength | No motion procedure | Their commands start no motion that could be in flight |
 
 **Component restart with a procedure outstanding.** The new session id makes
 every old procedure unknown. A controller that sees the session id change
@@ -589,15 +646,35 @@ because the session key changed.
   Just Works. Instead, the pairing layer checks the SC flag when pairing
   completes and unpairs a legacy bond at once. No code in the repo enables
   LESC policy yet.
-- **Levels.** Control Point and RACP writes, and their CCCDs, need security
-  mode 1 level 2 (`BT_GATT_PERM_WRITE_ENCRYPT`, as FTMS uses today). A
-  component that can pair with numeric comparison, passkey or out-of-band
-  data requires level 4, and the Feature characteristic declares it. Level 4
-  is checked in the write handler (`bt_conn_get_security() >=
-  BT_SECURITY_L4`). Zephyr's `BT_GATT_PERM_WRITE_LESC` is not enough on its
-  own: it only checks that the bond is an SC bond, so a Just Works SC bond
-  passes it (`subsys/bluetooth/host/gatt.c`, the `BT_GATT_PERM_LESC_MASK`
-  check).
+- **Levels, per operation** (owner ruling 2026-12-19). The likely setup is
+  a component bonded at level 4 to the controller that commands it, and a
+  head unit on a separate level-2 bond that only displays: it reads and
+  subscribes, and never writes a command. So display needs no more than
+  level 2, and only what changes state or carries a key needs level 4:
+
+  | Operation | Security mode 1 level needed |
+  |---|---|
+  | Read Feature or a Data characteristic; subscribe to Status, Event or Data | None (level 1). Feature is read before pairing, and the same values are public on RadiANT and in advertising |
+  | Subscribe to the Control Point or RACP | 2 (`BT_GATT_PERM_WRITE_ENCRYPT`, as FTMS uses today) |
+  | Write the Control Point or RACP | 2, LE Secure Connections; **4 when the component declares it** (page 49 subpage 1 byte 2 bit 4, Feature) |
+  | *Add Controller* (`0x23`, it carries a key) | **4, always**, whether or not the component declares level 4. A component that cannot pair with numeric comparison, passkey or out-of-band data has no app route |
+
+  A component that can pair with numeric comparison, passkey or
+  out-of-band data declares level 4. A bond below level 4 on such a
+  component is kept, with its slot and role, so a display-only head unit
+  can bond at level 2; its writes are refused at the gate with
+  *Insufficient Authentication*. Level 4 is checked in the write handler
+  (`bt_conn_get_security() >= BT_SECURITY_L4`). Zephyr's
+  `BT_GATT_PERM_WRITE_LESC` is not enough on its own: it only checks that
+  the bond is an SC bond, so a Just Works SC bond passes it
+  (`subsys/bluetooth/host/gatt.c`, the `BT_GATT_PERM_LESC_MASK` check).
+- **Level 4 for everything, a manufacturer option**
+  (`CONFIG_RADIANT_BLE_ECOMP_L4_ALL`, default off). A maker that wants no
+  lower-level link at all builds with it: every read, subscription and
+  write needs level 4 (*Insufficient Authentication* below it, Feature
+  included), a bond below level 4 is refused when pairing completes and
+  deleted, and the component must declare level 4. Nothing new goes on the
+  air: a controller learns it from the refusal of its first read.
 - **The steps, signals and messages** of a pairing are the same for every
   kind: guideline
   [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
@@ -861,6 +938,27 @@ place.
 - **Retire and replace.** A wrong v1 item is retired: its bit, page or id
   is never reused, and the correction takes a new one. A wrong kind has its
   provisional device type withdrawn.
+- **Not offered is one case** (owner ruling 2026-12-19). An optional item
+  a component lacks and an item its maker leaves out because it is unsafe
+  for that design are the same thing to a controller. The component
+  declares what it offers with what it already sends, and adds nothing to
+  say why:
+  - an opcode, by the command set (page 49 subpage 2; Feature);
+  - an optional page, field group or command group, by its feature bit;
+  - a parameter, by its descriptor (none for a parameter it lacks;
+    *writable* clear for one no command may set);
+  - one value of a command that the kind singles out, by a kind feature
+    bit (the brake's *ABS off by command*,
+    [radiant-future-components.md](radiant-future-components.md) section
+    3.1). A kind adds such a bit only for a value with a safety reason to
+    be withheld.
+
+  Every one is refused the same way: *rejected*, reason 11 *not supported*
+  (on BLE, *Op Code Not Supported* for an opcode and *Invalid Parameter*
+  for a value, section 15.3). A value outside a parameter's declared range
+  is a different case and stays *out of range* (3). No feature bit,
+  declaration or reason tells "optional" from "disabled for this design";
+  a controller needs neither.
 - **Experiments go to the manufacturer ranges first** (`0xF0`-`0xFC` for
   ids and enumerations, `0xF0`-`0xFF` for pages and opcodes), and are
   promoted to a standard id once settled, never in place.
@@ -1066,7 +1164,9 @@ refuses something "while active" (including "while riding", section 8).
 - **The coordinator reports each member's outcome** (component, state,
   reason or basis).
 - **The members are the configured ones**, not the ones heard: a silent
-  configured member ends *failed: member missing*.
+  configured member counts as *failed: member missing* for the group, which
+  so never reads *Completed* over it; its own report should say *unknown*
+  when its command was sent (future-components 2.11).
 - **A coordinator may be hosted in a component** (a primary gear changer):
   it holds a *bike coordinator* slot on each other member, exactly as the
   dongle's coordinator does, and forwards with the command reason
@@ -1088,7 +1188,9 @@ locked, except the one motion to its lock position. `LOCK` is a Mode
 command; `UNLOCK` is a Configuration command, refused unless the activity
 state is *stationary*. **The lock persists across power loss** (NVM) and
 **beats the commanded fallback**: a locked component holds through
-communication loss, a lost input and low battery. A kind declares whether
+communication loss, a lost input and low battery. A motion in flight when
+the lock comes ends or finishes as the kind chooses (section 9, *motion in
+flight when a gate closes*). A kind declares whether
 it has a lock and what its states are. The lock is what the first draft
 called *inhibit*; there is no inhibit mode.
 
@@ -1335,7 +1437,8 @@ are packet 0, 8-15 packet 1, 16-23 packet 2.
      check the tag, and it
      does not count the frame as a bad tag. A controller acts on an
      untagged stale-session answer only by reading page 48 and resending
-     under the id it shows.
+     under the id it shows, after a tagged answer under that id has
+     confirmed it (section 6: the new id is a candidate until then).
   4. The verification rate cap: at most 200 frames per second per
      component are verified. A frame over the cap is dropped and counted.
   5. The tag. A bad tag is dropped and counted, per slot and in total
@@ -2033,7 +2136,8 @@ bytes.
 A write is one command body: the opcode and its parameters, exactly as
 bytes 8-15 of page 32 carry them, without the `0xFF` padding. The
 indication is section 15.3's. The CCCD and the write need security mode 1
-level 2 (level 4 where page 49 says so; section 10.2).
+level 2 (the write level 4 where page 49 says so, and *Add Controller*
+level 4 always; section 10.2, which gives the level of every operation).
 
 ### 23.4 Status
 

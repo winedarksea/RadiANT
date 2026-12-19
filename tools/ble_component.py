@@ -32,7 +32,15 @@ Checks, in order (each PASS, FAIL or SKIP with the reason):
  5. bonding       LE Secure Connections bonding inside the app window
                   (Bleak pair(); Bleak cannot show the pairing method, so
                   this is "bonded and encrypted", LESC by the component's
-                  own refusal of legacy pairing)
+                  own refusal of legacy pairing), at --level (2 by
+                  default; 4 for a component that declares level 4)
+
+Reads and the subscriptions need no security by default (10.2: display is
+open). A component built with level 4 for everything
+(CONFIG_RADIANT_BLE_ECOMP_L4_ALL) refuses the open Feature read: the run
+then says so, bonds first (check 5, which needs --level 4), reads Feature
+and Data on the bonded link, and skips check 4. The subscriptions are made
+after bonding in either case.
  6. control point Request Control: indication 0x80 / success, then Status
  7. status        the Status notification decodes as procedure record 1
                   with the request opcode, a terminal state
@@ -44,7 +52,11 @@ Checks, in order (each PASS, FAIL or SKIP with the reason):
 11. racp first/last/ge/le  opcode 1 with operators 5, 6, 3, 2
 12. racp number   opcode 4: the count equals the records of check 10
 13. racp abort    opcode 3: Success
-14. racp delete   opcode 2: refused, *Op Code not supported* (23.6)
+14. racp delete   opcode 2: refused, *Op Code not supported* (23.6). On a
+                  device it asks to delete records past the last one (a
+                  filter no record matches), so a non-conforming device
+                  that takes it deletes nothing; operator *all* only with
+                  --racp-delete-all (the self-test uses it)
 
 Exit status 0 only if no check failed. Codecs come from
 tools/ant_component.py.
@@ -61,6 +73,7 @@ import argparse
 import asyncio
 import dataclasses
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -150,15 +163,30 @@ class Inbox:
         return got
 
 
+# An ATT error code in a backend's message: "Protocol Error 0x0F: ..."
+# (WinRT), "ATT error: 0x0f" (BlueZ). Exactly two hex digits, so 0x0F5 or a
+# handle 0x050F is not one.
+_ATT_CODE_RE = re.compile(r"(?<![0-9a-z])0x([0-9a-f]{2})(?![0-9a-z])", re.I)
+
+
 def att_code(exc) -> int | None:
-    """The ATT error code a Bleak error names, if any (WinRT and BlueZ put
-    it in the message: "Protocol Error 0x0F: Insufficient Encryption")."""
-    text = str(exc)
-    for code, name in ATT_REFUSALS.items():
-        if name.lower() in text.lower() or f"0x{code:02x}" in text.lower():
-            return code
+    """The ATT error code a Bleak error carries: its own attribute, else
+    the code its message names after "error", else a refusal named in
+    words (WinRT and BlueZ put it in the message)."""
     code = getattr(exc, "att_code", None)
-    return code
+    if isinstance(code, int):
+        return code
+    text = str(exc)
+    low = text.lower()
+    at = low.find("error")
+    if at >= 0:
+        m = _ATT_CODE_RE.search(text, at)
+        if m:
+            return int(m.group(1), 16)
+    for code, name in ATT_REFUSALS.items():
+        if re.search(r"\b" + re.escape(name.lower()) + r"\b", low):
+            return code
+    return None
 
 
 async def _wait(inbox, char, sleep, until, timeout=ANSWER_WAIT_S, step=0.05):
@@ -173,9 +201,26 @@ async def _wait(inbox, char, sleep, until, timeout=ANSWER_WAIT_S, step=0.05):
         t += step
 
 
+async def _bond(client, add, pair_level):
+    try:
+        bonded = await client.pair(protection_level=pair_level)
+        add(Check("bonding", bool(bonded) is not False,
+                  "bonded, encrypted" if bonded is not False else
+                  "pair() returned False (is the app window open?)"))
+        return bonded is not False
+    except Exception as exc:               # noqa: BLE001
+        add(Check("bonding", False, f"{exc} (is the app window open? "
+                  f"level {pair_level}: a component that needs level 4 "
+                  f"refuses a lower bond)"))
+        return False
+
+
 async def conformance(client, kind=None, sleep=asyncio.sleep,
-                      pair_level=2):
-    """The checks of the module doc against a connected Bleak client."""
+                      pair_level=2, racp_delete_all=False):
+    """The checks of the module doc against a connected Bleak client.
+    `racp_delete_all`: check 14 with operator *all*; otherwise with a
+    filter past the last record, which deletes nothing on a device that
+    wrongly takes it."""
     checks = []
     add = checks.append
 
@@ -186,7 +231,22 @@ async def conformance(client, kind=None, sleep=asyncio.sleep,
     if not has:
         return checks
 
-    raw = bytes(await client.read_gatt_char(FEATURE))
+    l4_all = False
+    try:
+        raw = bytes(await client.read_gatt_char(FEATURE))
+    except Exception as exc:               # noqa: BLE001 - backend errors
+        code = att_code(exc)
+        if code not in ATT_REFUSALS:
+            add(Check("feature", False, f"read failed: {exc}"))
+            return checks
+        # 10.2: the maker's level 4 for everything refuses even Feature
+        l4_all = True
+        add(Check("open read", None, f"Feature refused before bonding "
+                  f"({ATT_REFUSALS[code]}): level 4 for all access, "
+                  f"bonding first"))
+        if not await _bond(client, add, pair_level):
+            return checks
+        raw = bytes(await client.read_gatt_char(FEATURE))
     feat = None
     try:
         feat = A.decode_feature(raw)
@@ -221,37 +281,42 @@ async def conformance(client, kind=None, sleep=asyncio.sleep,
         add(Check("data", False, str(exc)))
 
     inbox = Inbox()
+    rc = A.encode_control_point(kind, {
+        "opcode": A.OP_REQUEST_CONTROL, "description_revision": 0xFF,
+        "battery": 0xFD, "battery_status": 0xFF})
+    if l4_all:
+        add(Check("unencrypted", None, "bonded before the first read"))
+    else:
+        try:
+            await client.write_gatt_char(CONTROL_POINT, rc, response=True)
+            add(Check("unencrypted", None, "the write was taken: the link "
+                      "was already encrypted (a stale bond? remove the "
+                      "device in Windows Settings and run again)"))
+        except Exception as exc:           # noqa: BLE001 - backend errors
+            code = att_code(exc)
+            add(Check("unencrypted", code in ATT_REFUSALS,
+                      ATT_REFUSALS.get(code, f"refused, but not by "
+                                       f"encryption: {exc}")))
+        if not await _bond(client, add, pair_level):
+            return checks
+
+    # after bonding: the Control Point and RACP subscriptions need level 2
+    # (10.2), every one level 4 under level 4 for everything
     for uuid, char in ((CONTROL_POINT, A.CHAR_CONTROL_POINT),
                        (STATUS, A.CHAR_STATUS), (EVENT, A.CHAR_EVENT),
                        (RACP, A.CHAR_RACP)):
         await client.start_notify(uuid, inbox.handler(char))
+    inbox.take(A.CHAR_CONTROL_POINT)
+    inbox.take(A.CHAR_STATUS)
 
-    rc = A.encode_control_point(kind, {
-        "opcode": A.OP_REQUEST_CONTROL, "description_revision": 0xFF,
-        "battery": 0xFD, "battery_status": 0xFF})
     try:
         await client.write_gatt_char(CONTROL_POINT, rc, response=True)
-        add(Check("unencrypted", None, "the write was taken: the link was "
-                  "already encrypted (a stale bond? remove the device in "
-                  "Windows Settings and run again)"))
-        inbox.take(A.CHAR_CONTROL_POINT)
-        inbox.take(A.CHAR_STATUS)
     except Exception as exc:               # noqa: BLE001 - backend errors
-        code = att_code(exc)
-        add(Check("unencrypted", code in ATT_REFUSALS,
-                  ATT_REFUSALS.get(code, f"refused, but not by encryption: "
-                                   f"{exc}")))
-
-    try:
-        bonded = await client.pair(protection_level=pair_level)
-        add(Check("bonding", bool(bonded) is not False,
-                  "bonded, encrypted" if bonded is not False else
-                  "pair() returned False (is the app window open?)"))
-    except Exception as exc:               # noqa: BLE001
-        add(Check("bonding", False, f"{exc} (is the app window open?)"))
+        add(Check("control point", False, f"Request Control write "
+                  f"refused after bonding: {exc} (bonded at level "
+                  f"{pair_level}: a component that declares level 4 takes "
+                  f"commands at level 4 only, --level 4)"))
         return checks
-
-    await client.write_gatt_char(CONTROL_POINT, rc, response=True)
     cp = await _wait(inbox, A.CHAR_CONTROL_POINT, sleep, lambda g: g)
     ok = bool(cp) and cp[0][:3] == bytes([A.CP_RESPONSE, A.OP_REQUEST_CONTROL,
                                           A.CP_SUCCESS])
@@ -343,8 +408,18 @@ async def conformance(client, kind=None, sleep=asyncio.sleep,
     add(Check("racp abort", response_ok(resp, A.RACP_ABORT,
                                         (A.RACP_SUCCESS,)), str(resp)))
 
-    resp, got = await racp({"opcode": A.RACP_DELETE,
-                            "operator": A.RACP_OP_ALL})
+    if not racp_delete_all and numbers and max(numbers) >= 0xFFFF:
+        add(Check("racp delete", None, "no record number past the last "
+                  "(0xFFFF): skipped; --racp-delete-all to run it"))
+        return checks
+    if racp_delete_all:
+        delete = {"opcode": A.RACP_DELETE, "operator": A.RACP_OP_ALL}
+    else:
+        # past the last record: nothing matches, nothing could go
+        delete = {"opcode": A.RACP_DELETE, "operator": A.RACP_OP_GE,
+                  "filter_type": A.FILTER_EVENT,
+                  "operand": (max(numbers) + 1) if numbers else 0xFFFF}
+    resp, got = await racp(delete)
     add(Check("racp delete", response_ok(resp, A.RACP_DELETE, (
         A.RACP_OPCODE_NOT_SUPPORTED,)) and not got, str(resp)))
     return checks
@@ -422,6 +497,10 @@ class ModelBleakClient:
         self.seen = len(out)
 
     async def read_gatt_char(self, uuid):
+        att = self.component.ble_access(self.conn, char_of(uuid),
+                                        A.ACCESS_READ)
+        if att != A.ATT_OK:
+            raise ModelAttError(att)
         return bytearray(self.component.ble_read(char_of(uuid)))
 
     async def write_gatt_char(self, uuid, data, response=True):
@@ -431,6 +510,10 @@ class ModelBleakClient:
         self._deliver()
 
     async def start_notify(self, uuid, callback, **_kw):
+        att = self.component.ble_access(self.conn, char_of(uuid),
+                                        A.ACCESS_SUBSCRIBE)
+        if att != A.ATT_OK:
+            raise ModelAttError(att)
         self.handlers[char_of(uuid)] = callback
 
     async def stop_notify(self, uuid):
@@ -460,11 +543,14 @@ def report(checks, out=print):
     return not failed
 
 
-async def run_model(reference, out=print):
+async def run_model(reference, out=print, l4_all=False):
     """The conformance run against a reference device in-process: its app
-    window opened as the button would."""
+    window opened as the button would. `l4_all`: built with level 4 for
+    everything (and so declaring level 4), bonded at level 4."""
     import ec_reference as R
     c = R.build(reference, clock=A.FakeClock(1000.0))
+    if l4_all:
+        c.ble_l4_all = c.ble_level4 = True
     c.confirm_stationary()
     client = ModelBleakClient(c)
     async with client:
@@ -472,11 +558,14 @@ async def run_model(reference, out=print):
         # A record for the RACP checks: one event at least.
         c.log_event(A.EV_CALIBRATION, [0, 0])
         c.log_event(A.EV_CALIBRATION, [1, 0])
-        checks = await conformance(client, sleep=client.sleep)
+        checks = await conformance(client, sleep=client.sleep,
+                                   racp_delete_all=True,
+                                   pair_level=4 if l4_all else 2)
     return checks
 
 
-async def run_device(address, kind=None, timeout=30.0, out=print):
+async def run_device(address, kind=None, timeout=30.0, out=print,
+                     racp_delete_all=False, pair_level=2):
     """The conformance run against a real component, found by address."""
     bleak = load_bleak()
     device = await bleak.BleakScanner.find_device_by_address(address,
@@ -485,7 +574,9 @@ async def run_device(address, kind=None, timeout=30.0, out=print):
         out(f"{address} not found in {timeout:g} s (advertising? in range?)")
         return None
     async with bleak.BleakClient(device, timeout=timeout) as client:
-        return await conformance(client, kind=kind)
+        return await conformance(client, kind=kind,
+                                 racp_delete_all=racp_delete_all,
+                                 pair_level=pair_level)
 
 
 def main(argv=None) -> int:
@@ -494,6 +585,16 @@ def main(argv=None) -> int:
                     "on hardware: never a UUID-only scan)")
     ap.add_argument("--kind", help="expected kind (default: Feature's)")
     ap.add_argument("--timeout", type=float, default=30.0)
+    ap.add_argument("--racp-delete-all", action="store_true",
+                    help="check 14 with operator all: a device that wrongly "
+                         "takes it deletes its whole history (default: a "
+                         "filter no record matches)")
+    ap.add_argument("--level", type=int, choices=(2, 4), default=2,
+                    help="the security level to bond at (4 for a "
+                    "component that declares level 4)")
+    ap.add_argument("--l4-all", action="store_true",
+                    help="self-test: the reference built with level 4 for "
+                    "everything")
     ap.add_argument("--self-test", action="store_true",
                     help="no hardware: reference components in-process")
     ap.add_argument("--reference", help="self-test: one tools/ec_reference.py "
@@ -507,7 +608,7 @@ def main(argv=None) -> int:
         ok = True
         for name in names:
             print(f"== {name}")
-            ok &= report(asyncio.run(run_model(name)))
+            ok &= report(asyncio.run(run_model(name, l4_all=args.l4_all)))
         return 0 if ok else 1
     if not args.address:
         ap.error("--address is required (a UUID-only scan once hit a real "
@@ -517,7 +618,9 @@ def main(argv=None) -> int:
         if args.kind not in A.KIND_BY_NAME:
             ap.error("--kind: " + ", ".join(sorted(A.KIND_BY_NAME)))
         kind = A.KIND_BY_NAME[args.kind]
-    checks = asyncio.run(run_device(args.address, kind, args.timeout))
+    checks = asyncio.run(run_device(args.address, kind, args.timeout,
+                                    racp_delete_all=args.racp_delete_all,
+                                    pair_level=args.level))
     if checks is None:
         return 1
     return 0 if report(checks) else 1

@@ -148,7 +148,11 @@ int radiant_act_ctl_set_session(struct radiant_act_ctl *c,
 
 	if (err != 0) {
 		c->have_session = false;
+		c->confirmed = false;
 		return err;
+	}
+	if (!c->have_session || c->session_id != session_id) {
+		c->confirmed = false; /* a candidate until a tagged answer */
 	}
 	c->session_id = session_id;
 	c->have_session = true;
@@ -208,8 +212,9 @@ int radiant_act_ctl_retransmit(struct radiant_act_ctl *c, int64_t now_ms,
 	struct radiant_act_ctl_proc *p = find(c, counter);
 	uint8_t age;
 
-	if (p == NULL || !p->outstanding || p->is_ri || !c->have_session) {
-		return -ENOENT;
+	if (p == NULL || !p->outstanding || p->is_ri || p->held ||
+	    !c->have_session) {
+		return -ENOENT;  /* a held command waits for the confirmation */
 	}
 	age = radiant_act_age_so_far_byte(age_of(now_ms, p->t0_ms));
 	if (age >= RADIANT_ACT_MAX_AGE_SO_FAR) {
@@ -300,14 +305,69 @@ static void resend(struct radiant_act_ctl *c, int64_t now_ms,
 	}
 }
 
+/* The held commands, once the session is confirmed: in the order they were
+ * sent (by serial), each resent under the confirmed id; or, if that id is the
+ * one it was sent under (a forged page 48, a forged refusal, or a lost answer
+ * across a bounce), asked again under its own counter through io.send (its
+ * retransmissions were withheld while it was held), which is idempotent: the
+ * component answers a counter it has seen with its result. */
+static void release_one(struct radiant_act_ctl *c, int64_t now_ms,
+			struct radiant_act_ctl_proc *p)
+{
+	uint8_t out[24];
+
+	p->held = false;
+	p->stale = false;
+	if (p->session_id == c->session_id) {
+		/* never stale: it stays outstanding, asked again */
+		if (!p->is_ri && c->io.send != NULL &&
+		    radiant_act_ctl_retransmit(c, now_ms, p->counter, out) == 0) {
+			c->resend_from = p->counter;
+			c->io.send(c->io.user, out, p->counter);
+			c->resend_from = 0;
+		}
+		return;
+	}
+	p->outstanding = false;
+	if (!p->is_ri && c->have_session) {
+		c->resend_from = p->counter;
+		resend(c, now_ms, p);
+		c->resend_from = 0;
+	}
+}
+
+static void release_held(struct radiant_act_ctl *c, int64_t now_ms)
+{
+	uint32_t held[RADIANT_ACT_CTL_PROCS];
+	size_t n_held = 0;
+
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		if (c->procs[i].used && c->procs[i].held) {
+			size_t j = n_held++;
+
+			while (j > 0 && find(c, held[j - 1])->serial >
+					c->procs[i].serial) {
+				held[j] = held[j - 1];
+				j--;
+			}
+			held[j] = c->procs[i].counter;
+		}
+	}
+	for (size_t i = 0; i < n_held; i++) {
+		struct radiant_act_ctl_proc *p = find(c, held[i]);
+
+		if (p != NULL && p->held) {
+			release_one(c, now_ms, p);
+		}
+	}
+}
+
 static void hear_session(struct radiant_act_ctl *c, int64_t now_ms,
 			 uint32_t sid)
 {
-	uint32_t stale[RADIANT_ACT_CTL_PROCS];
-	size_t n_stale = 0;
-
 	if (c->have_session && sid != c->session_id) {
-		/* section 9: what was outstanding in the old session failed */
+		/* section 9: what was outstanding in the old session failed; a
+		 * command refused stale (held or not) is the resend's below */
 		for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
 			struct radiant_act_ctl_proc *p = &c->procs[i];
 
@@ -326,35 +386,41 @@ static void hear_session(struct radiant_act_ctl *c, int64_t now_ms,
 	if (!c->have_session || sid != c->session_id) {
 		(void)radiant_act_ctl_set_session(c, sid);
 	}
-	/* resend in the order they were sent (by serial) */
 	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
-		if (c->procs[i].used && c->procs[i].stale) {
-			size_t j = n_stale++;
+		struct radiant_act_ctl_proc *p = &c->procs[i];
 
-			while (j > 0 && find(c, stale[j - 1])->serial >
-					c->procs[i].serial) {
-				stale[j] = stale[j - 1];
-				j--;
-			}
-			stale[j] = c->procs[i].counter;
-		}
-	}
-	for (size_t i = 0; i < n_stale; i++) {
-		struct radiant_act_ctl_proc *p = find(c, stale[i]);
-
-		if (p == NULL) {
+		if (!p->used || !p->stale || p->held) {
 			continue;
 		}
-		p->stale = false;
 		if (p->session_id == sid) {
 			/* the id has not changed: the refusal was not about
 			 * this command (or was forged); it stays outstanding */
+			p->stale = false;
 			continue;
 		}
-		p->outstanding = false;
-		if (!p->is_ri && c->have_session) {
-			resend(c, now_ms, p);
+		/* page 48 is untagged: the resend waits for a tagged answer
+		 * under the new id (owner ruling 2026-12-19). Request Control
+		 * alone goes at once: it runs twice harmlessly, the new session
+		 * refuses everything else until it, and its tagged answer is
+		 * the confirmation. */
+		p->held = true;
+		if (p->body_len > 0 &&
+		    p->body[0] == RADIANT_ACT_OP_REQUEST_CONTROL) {
+			release_one(c, now_ms, p);
 		}
+	}
+	if (c->confirmed) {
+		release_held(c, now_ms);
+	}
+}
+
+/* A verified tagged answer under the current id: the candidate is the
+ * component's session, and what was held goes. */
+static void confirm(struct radiant_act_ctl *c, int64_t now_ms)
+{
+	if (!c->confirmed) {
+		c->confirmed = true;
+		release_held(c, now_ms);
 	}
 }
 
@@ -363,6 +429,7 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 {
 	struct radiant_act_p33 f;
 	struct radiant_act_peer peer;
+	uint32_t got;
 
 	if (data == NULL || (len != 8 && len != 16)) {
 		return -EINVAL;
@@ -386,7 +453,11 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 			for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
 				struct radiant_act_ctl_proc *p = &c->procs[i];
 
+				/* untagged: a hint only. A command the
+				 * component answered (tagged) took its
+				 * counter, so the refusal is not about it */
 				if (p->used && p->outstanding &&
+				    !p->has_result &&
 				    (p->counter & 0xFFFFu) == f.procedure) {
 					p->stale = true;
 				}
@@ -409,15 +480,23 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 						    p->counter, data)) {
 			continue;
 		}
+		/* tagged under this session's key: the component holds K_slot,
+		 * so the session is the component's own, and this command was
+		 * heard under its counter (a refusal naming it was not about it) */
+		p->stale = false;
+		p->held = false;
 		if (p->has_result && radiant_act_state_terminal(p->state) &&
 		    !radiant_act_state_terminal(f.state)) {
+			confirm(c, now_ms);
 			return 0;        /* a late progress after the end */
 		}
 		p->has_result = true;
 		p->state = f.state;
 		p->reason = f.reason;
+		got = p->counter;
+		confirm(c, now_ms);
 		if (counter != NULL) {
-			*counter = p->counter;
+			*counter = got;
 		}
 		return 1;
 	}

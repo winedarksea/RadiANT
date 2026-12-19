@@ -28,21 +28,29 @@ The rules it keeps (an external decision maker's share of 4.6):
 - at most one command per --dwell seconds, and one at a time (it waits for
   the result);
 - nothing while the speed is stale (older than --stale s, or its sensor
-  offline), the panel's state unknown (none yet, or its status
-  offline: act/state is published on change only), locked (any lock state but
-  unlocked), in a rider override (page 1 byte 4 bit 4: the rider wins), in
-  a fault, or not in manual mode (in automatic mode the element's own
-  automation decides);
+  offline), not a finite number, or negative; the panel's state unknown
+  (none yet, its status offline: act/state is published on change only,
+  a page 1 already older than --stale when it was published, or a state
+  that is not the contract's: any field the rules read missing or not a
+  number), locked (any lock state but unlocked), in a rider override (page
+  1 byte 4 bit 4: the rider wins), in a fault, or not in manual mode (in
+  automatic mode the element's own automation decides). Fail closed: what
+  it cannot read, it does not act on;
 - a result of *unknown* (the command went out and nothing came back: it
   may have run) ends the wait like any terminal one. This automation's
   commands are absolute (move_to, set_position), so it may send again; a
   relative one would wait for the next act/state first (may_resend());
 - the element's own guards still apply: it refuses what it must.
 
-Anyone who can publish to ``act/set`` moves the component through the
-dongle's slot: the broker is the trust boundary. Use a broker with
-authentication and TLS (--user, --password, --tls) and an ACL that lets
-only the automation publish there.
+The broker is the trust boundary, both ways. Anyone who can publish to
+``act/set`` moves the component through the dongle's slot; anyone who can
+publish to the speed, ``status``, ``act/state`` or ``act/result`` topics
+feeds this automation its inputs (a false speed moves the panel as surely
+as a false command). Use a broker with authentication and TLS (--user,
+the password from RADIANT_MQTT_PASSWORD or --password-file, --tls) and an
+ACL that lets only the automation publish ``act/set`` and only the dongle
+publish ``act/state``, ``act/result``, ``status`` and the bridge's sample
+topics; the automation needs read access to those and nothing else.
 
 THE MQTT CONTRACT is the ``CONTRACT`` table below, and it is the one place
 it is written. Phase 5a's act_ctrl publishes and subscribes the same
@@ -59,6 +67,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
 import os
 import sys
 import time
@@ -129,6 +138,12 @@ REASON_SPEED = A.CR_AUTOMATION << 4 | 1      # 0x21: external automation, speed
 
 def topic(name, **kw) -> str:
     return CONTRACT[name].format(**kw)
+
+
+def _number(v) -> bool:
+    """A JSON number (bool is not one), finite."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and \
+        math.isfinite(v)
 
 
 def format_command(command, args=(), reason=None, token=None) -> str:
@@ -305,6 +320,17 @@ class Settings:
     result_wait_s: float = 10.0
 
     def check(self):
+        for name in ("bridge", "panel", "speed_uuid", "speed_field"):
+            value = getattr(self, name)
+            # A topic level: a wildcard or a separator would subscribe to,
+            # or publish on, topics that are not this component's.
+            if not value or any(ch in value for ch in "+#/\0"):
+                raise ValueError(f"--{name.replace('_', '-')}: one topic "
+                                 "level, no '+', '#' or '/'")
+        for name in ("high_kmh", "low_kmh", "dwell_s", "stale_s",
+                     "result_wait_s"):
+            if not math.isfinite(getattr(self, name)):
+                raise ValueError(f"{name}: a finite number")
         if self.low_kmh >= self.high_kmh:
             raise ValueError("--low must be below --high (the hysteresis)")
         if self.above not in ("stow", "deploy"):
@@ -325,6 +351,7 @@ class AeroAutomation:
         self.speed_t = None
         self.speed_online = True
         self.state = None
+        self.state_age_ms = None      # page 1's age when act/state was sent
         self.component_online = True
         self.want = None              # "stow" / "deploy": the hysteresis memory
         self.pending = None           # (token, command text, sent at)
@@ -351,6 +378,11 @@ class AeroAutomation:
             mps = float(payload.decode())
         except (UnicodeDecodeError, ValueError):
             return
+        if not math.isfinite(mps) or mps < 0 or \
+                not math.isfinite(mps * 3.6):
+            # "nan" and "inf" parse as floats: neither is a speed, and the
+            # last good one goes stale rather than stand for it
+            return
         self.speed_kmh = mps * 3.6
         self.speed_t = self.clock.now
 
@@ -360,15 +392,29 @@ class AeroAutomation:
     def _on_component_status(self, _t, payload):
         self.component_online = payload.strip() == b"online"
 
+    # The page 1 fields the rules read: each must be there, and a number.
+    STATE_FIELDS = ("lock", "override", "fault", "mode", "position",
+                    "requested", "request_present")
+
     def _on_state(self, _t, payload):
+        """act/state. One that is not the contract's (not a JSON object,
+        page1 not an object, a field the rules read missing or not a
+        number, no age) leaves the state unknown: fail closed."""
         try:
             doc = json.loads(payload.decode())
-            page1 = doc["page1"]
-        except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        except (UnicodeDecodeError, ValueError):
+            doc = None
+        if not isinstance(doc, dict) or doc.get("kind") != A.KIND_AERO:
+            self.state = None
             return
-        if doc.get("kind") != A.KIND_AERO:
+        page1 = doc.get("page1")
+        age = doc.get("age_ms")
+        if not isinstance(page1, dict) or not _number(age) or age < 0 or \
+                not all(_number(page1.get(k)) for k in self.STATE_FIELDS):
+            self.state = None
             return
         self.state = page1
+        self.state_age_ms = age
         self.await_state = False
 
     def _on_result(self, _t, payload):
@@ -396,16 +442,18 @@ class AeroAutomation:
             return "speed stale"
         if self.state is None or not self.component_online:
             return "panel state unknown"
+        if self.state_age_ms > self.s.stale_s * 1000:
+            return "panel state stale"
         if self.await_state:
             return "last result unknown"
         st = self.state
-        if st.get("lock", 0) != A.LOCK_UNLOCKED:
+        if st["lock"] != A.LOCK_UNLOCKED:
             return "locked"
-        if st.get("override"):
+        if st["override"]:
             return "rider override"
-        if st.get("fault"):
+        if st["fault"]:
             return "fault"
-        if st.get("mode") != A.MODE_MANUAL:
+        if st["mode"] != A.MODE_MANUAL:
             return "not in manual mode"
         return None
 
@@ -592,7 +640,11 @@ def main(argv=None) -> int:
     ap.add_argument("--broker", help="MQTT broker host")
     ap.add_argument("--port", type=int, default=1883)
     ap.add_argument("--user", help="broker user name")
-    ap.add_argument("--password", help="broker password")
+    ap.add_argument("--password-file",
+                    help="a file holding the broker password (default: the "
+                         "RADIANT_MQTT_PASSWORD environment variable; never "
+                         "on the command line, where other users of the "
+                         "machine can read it)")
     ap.add_argument("--tls", action="store_true", help="TLS to the broker")
     ap.add_argument("--bridge", help="the dongle's bridge id "
                     "(CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID)")
@@ -649,8 +701,17 @@ def main(argv=None) -> int:
         def now(self):
             return time.monotonic() * 1000.0
 
+    password = os.environ.get("RADIANT_MQTT_PASSWORD")
+    if args.password_file:
+        try:
+            password = Path(args.password_file).read_text(
+                encoding="utf-8").rstrip("\r\n")
+        except OSError as e:
+            ap.error(f"--password-file: {e}")
+    if password and not args.user:
+        ap.error("a password needs --user")
     client = PahoClient(args.broker, args.port, user=args.user,
-                        password=args.password, tls=args.tls)
+                        password=password, tls=args.tls)
     auto = AeroAutomation(client, s, Clock())
     print(f"watching {auto.topics['speed']} and {auto.topics['state']}; "
           f"commands to {auto.topics['set']}")

@@ -1741,6 +1741,20 @@ static bool declaration(struct radiant_act_core *c, uint8_t i, uint8_t out[8])
 	return false;
 }
 
+/* GearChanger.motion_survives: a shift in motion when the lock, a fault or
+ * a low battery arrives finishes (owner ruling 2026-12-19, the least
+ * damage): it lasts a few hundred ms, and a derailleur stopped between two
+ * sprockets drops or skips the chain. A manufacturer may say otherwise
+ * (radiant_act_motion_policy). New shifts are still refused. */
+static bool motion_survives(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p, uint8_t reason)
+{
+	(void)c;
+	(void)p;
+	(void)reason;
+	return true;
+}
+
 static const uint8_t gc_teach[][2] = {
 	{ RADIANT_ACT_A_STEP, 1 },             /* harder */
 	{ RADIANT_ACT_A_STEP, 0xFF },          /* easier */
@@ -1771,6 +1785,7 @@ const struct radiant_act_kind_ops radiant_act_shifting_ops = {
 	.input_timing = input_timing,
 	.can_repeat = can_repeat,
 	.forwardable = forwardable,
+	.motion_survives = motion_survives,
 	.on_mode_changed = on_mode_changed,
 	.on_parameter = on_parameter,
 	.on_new_session = on_new_session,

@@ -95,6 +95,7 @@ static void forget_fan_state(struct radiant_fan_sink *fs)
 	fs->sent = -1;
 	fs->refused = -1;
 	fs->overridden = false;
+	fs->ov_by_refusal = false;
 }
 
 void radiant_fan_sink_init(struct radiant_fan_sink *fs,
@@ -115,16 +116,32 @@ void radiant_fan_sink_init(struct radiant_fan_sink *fs,
 	forget_fan_state(fs);
 }
 
-/* The controller's resend after *rejected: stale session* (its io.send):
- * out through the application's channel like every other burst. The resend
- * is the same command under a new counter, and the sink has at most one in
- * flight, so that is the counter whose answer it now waits for. */
+static bool own_counter(const struct radiant_fan_sink *fs, uint32_t counter)
+{
+	for (size_t i = 0; i < RADIANT_FAN_SINK_OWN; i++) {
+		if (fs->own[i] != 0u && fs->own[i] == counter) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The controller's resend after *rejected: stale session* (its io.send),
+ * which it makes only once a tagged answer under the new session confirmed
+ * it. One of the sink's own commands is not sent: the new session dropped
+ * it (sync_session), and the sink sends Request Control and then the target
+ * that holds then as a new command, so the resend would repeat that target
+ * or send a stale one (and would go out ahead of Request Control). The
+ * application's commands on a shared controller go out through the
+ * application's channel like every other burst, and are not the sink's to
+ * wait for. */
 static void ctl_resend(void *user, const uint8_t burst[24], uint32_t counter)
 {
 	struct radiant_fan_sink *fs = user;
 
-	if (fs->pending) {
-		fs->pend_counter = counter;
+	(void)counter;
+	if (fs->ctl != NULL && own_counter(fs, fs->ctl->resend_from)) {
+		return;
 	}
 	if (!fs->lost && fs->io.send != NULL) {
 		fs->io.send(fs->io.user, burst);
@@ -170,6 +187,10 @@ void radiant_fan_sink_attach(struct radiant_fan_sink *fs,
 	fs->p1_fallback = false;
 	fs->had_rider = false;
 	fs->absent = false;
+	fs->have_p1_seq = false;
+	fs->comm_known = false;
+	fs->comm_safe = false;
+	fs->have_tx = false;
 	forget_fan_state(fs);
 }
 
@@ -200,6 +221,10 @@ static bool command(struct radiant_fan_sink *fs, int64_t now,
 				    &counter) != 0) {
 		return false;
 	}
+	fs->own[fs->own_i] = counter;
+	fs->own_i = (uint8_t)((fs->own_i + 1u) % RADIANT_FAN_SINK_OWN);
+	fs->have_tx = true;
+	fs->last_tx_ms = now;
 	fs->pending = true;
 	fs->pend_counter = counter;
 	fs->pend_op = body[0];
@@ -226,6 +251,25 @@ static void back_off(struct radiant_fan_sink *fs, int64_t now)
 static bool is_speed_op(uint8_t op)
 {
 	return op == RADIANT_ACT_OP_MOVE_TO || op == RADIANT_ACT_OP_STOP;
+}
+
+/* A refusal that is not repeated: the speed refused, so the same target is
+ * not sent again. A STOP refused is no target: it never holds back a later
+ * target of 0 % (REST). */
+static void refused(struct radiant_fan_sink *fs)
+{
+	if (fs->pend_op == RADIANT_ACT_OP_MOVE_TO) {
+		fs->refused = fs->pend_value;
+	}
+	fs->sent = -1;
+}
+
+/* A STOP the fan never ran is still owed (stop_due needs had_rider). */
+static void stop_owed(struct radiant_fan_sink *fs)
+{
+	if (fs->pend_op == RADIANT_ACT_OP_STOP) {
+		fs->had_rider = true;
+	}
 }
 
 /* The result of the command in flight. */
@@ -260,40 +304,60 @@ static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 	case RADIANT_ACT_PENDING:
 	case RADIANT_ACT_EXECUTING:
 	case RADIANT_ACT_COMPLETED:
-	case RADIANT_ACT_SUPERSEDED:
 		/* Taken. A procedure the fan's own controls later supersede
 		 * is page 1's business (override), not a reason to resend. */
 		fs->sent = fs->pend_value;
 		fs->refused = -1;
 		break;
+	case RADIANT_ACT_SUPERSEDED:
+		/* Answered superseded before it was taken: only the fan's own
+		 * controls supersede the bridge's slot, so it is not the speed
+		 * the fan holds. Assert the target again; page 1's override,
+		 * if the fan shows one, holds the sink meanwhile. */
+		fs->sent = -1;
+		fs->refused = -1;
+		break;
 	case RADIANT_ACT_BLOCKED:
 		if (reason == RADIANT_ACT_R_OVERRIDDEN) {
-			/* 12.3: the fan's own controls hold it. Wait. */
+			/* 12.3: the fan's own controls hold it. Wait; the
+			 * override ends on a page 1 newer than this refusal. */
 			fs->overridden = true;
 			fs->overridden_ms = now;
+			fs->ov_by_refusal = true;
+			fs->ov_have_seq = fs->have_p1_seq;
+			fs->ov_seq = fs->p1_seq;
 			fs->sent = -1;
+			if (fs->pend_op == RADIANT_ACT_OP_STOP) {
+				/* STOP is obeyed through an override (12.5);
+				 * a fan that blocks it anyway is asked again,
+				 * backing off */
+				stop_owed(fs);
+				back_off(fs, now);
+				return;
+			}
 			break;
 		}
-		fs->refused = fs->pend_value;
-		fs->sent = -1;
+		refused(fs);
 		break;
 	case RADIANT_ACT_REJECTED:
 		if (reason == RADIANT_ACT_R_STALE_SESSION) {
-			/* no Request Control in this session after all */
+			/* no Request Control in this session after all: never
+			 * ran */
 			fs->controlling = false;
 			fs->sent = -1;
+			stop_owed(fs);
 			break;
 		}
-		fs->refused = fs->pend_value;
-		fs->sent = -1;
+		refused(fs);
 		break;
 	case RADIANT_ACT_FAILED:
 		if (reason == RADIANT_ACT_R_RESTART) {
-			fs->sent = -1; /* the new session is sync_session()'s */
+			/* the new session is sync_session()'s */
+			fs->sent = -1;
+			stop_owed(fs);
 			break;
 		}
-		fs->refused = fs->pend_value;
-		fs->sent = -1;
+		refused(fs);
 		break;
 	default:
 		/* cancelled, expired, partial: unknown where it stands, and
@@ -320,7 +384,9 @@ static void check_pending(struct radiant_fan_sink *fs, int64_t now)
 }
 
 /* A new session of the fan (a restart, a sleep that lost its RAM): Request
- * Control again, and what the fan held is unknown. */
+ * Control again, and what the fan held is unknown. The command in flight
+ * belongs to the old session: dropped (a STOP stays owed), and its target
+ * goes again after Request Control, as a new command. */
 static void sync_session(struct radiant_fan_sink *fs)
 {
 	if (!fs->ctl->have_session) {
@@ -328,6 +394,10 @@ static void sync_session(struct radiant_fan_sink *fs)
 	}
 	if (fs->have_sid && fs->sid == fs->ctl->session_id) {
 		return;
+	}
+	if (fs->have_sid && fs->pending) {
+		fs->pending = false;
+		stop_owed(fs);
 	}
 	fs->have_sid = true;
 	fs->sid = fs->ctl->session_id;
@@ -358,14 +428,34 @@ int radiant_fan_sink_hear(struct radiant_fan_sink *fs, int64_t now_ms,
 	if (data[0] == RADIANT_ACT_PAGE_STATE && len >= 8u) {
 		bool ov = (data[FAN_P1_STATUS_BYTE] & FAN_P1_OVERRIDE) != 0u;
 		bool fb = (data[FAN_P1_STATUS_BYTE] & FAN_P1_FALLBACK) != 0u;
+		uint8_t seq = data[1] & 0x0Fu;
+		/* An override learned from a refusal ends only on a page 1
+		 * newer than the refusal (its SEQ moved on): an older one,
+		 * still in flight, would end it at once and the next speed be
+		 * refused again, every minimum interval. */
+		bool newer;
+
+		if (fs->ov_by_refusal && !fs->ov_have_seq) {
+			/* no page 1 heard before the refusal: this one may be
+			 * older than it, so it is the reference, not the end */
+			fs->ov_have_seq = true;
+			fs->ov_seq = seq;
+		}
+		/* one channel delivers in order: a page 1 whose SEQ moved on
+		 * from the one at the refusal was made after it */
+		newer = !fs->ov_by_refusal || seq != fs->ov_seq;
 
 		if (ov && !fs->overridden) {
 			fs->overridden = true;
 			fs->overridden_ms = now_ms;
-		} else if (!ov && fs->overridden) {
+			fs->ov_by_refusal = false;
+		} else if (ov) {
+			fs->ov_by_refusal = false; /* page 1 shows it now */
+		} else if (fs->overridden && newer) {
 			/* the override ended (its timeout, or the rider's
 			 * next command): the head unit's loop comes back */
 			fs->overridden = false;
+			fs->ov_by_refusal = false;
 			fs->sent = -1;
 		}
 		if (fb && !fs->p1_fallback) {
@@ -373,6 +463,21 @@ int radiant_fan_sink_hear(struct radiant_fan_sink *fs, int64_t now_ms,
 		}
 		fs->p1_override = ov;
 		fs->p1_fallback = fb;
+		fs->have_p1_seq = true;
+		fs->p1_seq = seq;
+	}
+	if (data[0] == RADIANT_ACT_PAGE_DISCOVERY_2 && len >= 8u &&
+	    data[1] == 1u) {
+		struct radiant_act_p49 p49;
+
+		if (radiant_act_p49_decode(data, &p49) == 0) {
+			fs->comm_known = true;
+			fs->comm_safe = p49.policy.comm_loss ==
+						RADIANT_ACT_COMM_SAFE_AFTER_T &&
+					p49.policy.t_s != 0u &&
+					p49.policy.t_s != 0xFFFFu;
+			fs->comm_t_s = p49.policy.t_s;
+		}
 	}
 	check_pending(fs, now_ms);
 	return r;
@@ -414,6 +519,63 @@ static bool rate_ok(const struct radiant_fan_sink *fs, int64_t now)
 {
 	return !fs->have_cmd ||
 	       now - fs->last_cmd_ms >= (int64_t)fs->cfg.min_interval_ms;
+}
+
+/* Owner ruling 2026-12-19: a head unit's commands keep the fan's
+ * communication-loss timer alive. A fan with *safe position after T* (page 49)
+ * stops by rule after T without one, and the sink sends only on a change; so
+ * while a rider is there it sends a Query of page 49 subpage 1 (no motion,
+ * nothing the fan records) whenever nothing else went out for T/3. Its answer
+ * is the policy itself, heard like any page 49: the rotation carries subpage 1
+ * only every few minutes, so until it is known the query asks for it every
+ * RADIANT_FAN_SINK_POLICY_ASK_MS. Not waited for. */
+static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
+{
+	struct radiant_act_p70 q = {
+		.command_type = RADIANT_ACT_REQ_DATA_PAGE,
+		.serial = 0xFFFFu,
+		.descriptor_1 = 1u, /* subpage 1: communication loss */
+		.descriptor_2 = 0xFFu,
+		.page = RADIANT_ACT_PAGE_DISCOVERY_2,
+		.times = 1u,
+	};
+	uint8_t page[8];
+	uint8_t body[8];
+	uint8_t burst[24];
+	uint32_t counter;
+	uint32_t every;
+
+	if ((fs->comm_known && !fs->comm_safe) || !fs->controlling ||
+	    target < 0) {
+		return;
+	}
+	if (!fs->comm_known) {
+		every = RADIANT_FAN_SINK_POLICY_ASK_MS;
+	} else {
+		every = (uint32_t)fs->comm_t_s * 1000u /
+			RADIANT_FAN_SINK_KEEPALIVE_DIV;
+		if (every < RADIANT_FAN_SINK_KEEPALIVE_MIN_MS) {
+			every = RADIANT_FAN_SINK_KEEPALIVE_MIN_MS;
+		}
+	}
+	if (fs->have_tx && now - fs->last_tx_ms < (int64_t)every) {
+		return;
+	}
+	if (radiant_act_p70_encode(&q, page) != 0) {
+		return;
+	}
+	body[0] = RADIANT_ACT_OP_QUERY;
+	memcpy(&body[1], &page[1], 7);
+	if (radiant_act_ctl_command(fs->ctl, now, body, sizeof(body), 0, burst,
+				    &counter) != 0) {
+		return;
+	}
+	fs->own[fs->own_i] = counter;
+	fs->own_i = (uint8_t)((fs->own_i + 1u) % RADIANT_FAN_SINK_OWN);
+	fs->have_tx = true;
+	fs->last_tx_ms = now;
+	fs->st.keepalives++;
+	send_burst(fs, burst);
 }
 
 void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
@@ -469,6 +631,7 @@ void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
 	speed_due = target >= 0 && !fs->overridden && target != fs->sent &&
 		    target != fs->refused;
 	if ((!stop_due && !speed_due) || !rate_ok(fs, now_ms)) {
+		keep_alive(fs, now_ms, target);
 		return;
 	}
 	if (!fs->controlling) {
@@ -690,6 +853,12 @@ void radiant_fan_sink_reset(void)
 {
 	k_mutex_lock(&lock, K_FOREVER);
 	(void)atomic_set(&inputs, 0);
+	/* the controller gets its own io back first: init would zero the
+	 * application's io the sink holds while the controller still points
+	 * here (its persist hook lost) */
+	if (inst_ready) {
+		radiant_fan_sink_detach(&inst);
+	}
 	radiant_fan_sink_init(&inst, NULL);
 	inst_ready = true;
 	k_mutex_unlock(&lock);

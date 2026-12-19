@@ -219,14 +219,18 @@ int radiant_sec_rng(uint8_t *out, size_t len);
  * where hardware earns its keep (milliseconds vs. microseconds for AES), so
  * this seam is the most likely to be taken up.
  *
- * Declared whenever CONFIG_RADIANT_SEC is on, defined only when something
- * provides it (CONFIG_RADIANT_SEC_PAIRING_X25519 selects the software one);
- * caps.has_x25519 says whether any exists. A caller must check the cap, since
+ * Declared and defined when CONFIG_RADIANT_SEC_X25519 is on: the primitive
+ * alone, selected by CONFIG_RADIANT_SEC_PAIRING_X25519 (the 0xF5 pairing
+ * below, which CONFIG_RADIANT_ACT_PAIRING selects today).
+ * caps.has_x25519 says whether one exists. A caller must check the cap, since
  * "not built" and "not supported by this backend" look the same from above.
+ * The test builds that configure by hand name only the pairing symbol, which
+ * in Kconfig always brings the primitive, so either declares it.
  */
 #define RADIANT_SEC_X25519_BYTES 32
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519) || \
+	defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 
 /* The u-coordinate 9, RFC 7748's base point. Pass as `point` to turn a private
  * scalar into the public key that goes on the air. */
@@ -260,6 +264,10 @@ int radiant_sec_x25519(uint8_t *out, const uint8_t *scalar,
  * anyone who can inject one packet fix the group key to a value they know.
  */
 bool radiant_sec_x25519_is_degenerate(const uint8_t *shared);
+
+#endif /* CONFIG_RADIANT_SEC_X25519 || CONFIG_RADIANT_SEC_PAIRING_X25519 */
+
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 
 /*
  * ── Pairing ────────────────────────────────────────────────────────────────

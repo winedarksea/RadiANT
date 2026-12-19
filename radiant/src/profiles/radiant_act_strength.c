@@ -2213,6 +2213,9 @@ static const struct radiant_act_layout lay_none = { 0, { { 0, 0 } } };
 static const struct radiant_act_layout lay_2x16 = { 2, { { 2, 0 }, { 2, 0 } } };
 static const struct radiant_act_layout lay_3x16 = { 3, { { 2, 0 }, { 2, 0 }, { 2, 0 } } };
 
+/* No motion_survives (owner ruling 2026-12-19, motion in flight): a strength
+ * machine commands no motion (its commands are Configuration), so the lock, a
+ * fault or a low battery has nothing in flight to finish or stop. */
 const struct radiant_act_kind_ops radiant_act_strength_ops = {
 	.kind_op_class = {
 		RADIANT_ACT_CLS_CONFIG, RADIANT_ACT_CLS_CONFIG, RADIANT_ACT_CLS_CONFIG,

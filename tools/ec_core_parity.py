@@ -77,7 +77,9 @@ What a BLE run adds:
   sequences and repeats of them (answered, never re-run), Add Controller
   (RadiANT key, BLE address), Remove Controller (a BLE slot too), Open
   Pairing Window, Query, an empty write; level 4 declared on every fourth
-  seed (a level 2 link is refused);
+  seed (a level 2 link is refused), Add Controller refused below level 4
+  on every seed (it carries a key, 10.2), and the maker's level 4 for
+  everything on seeds 9 and 10 (a bond below level 4 refused);
 - RACP: Report, Report Number, Abort and Delete, operators 0-6, the
   event filter and a kind stream filter;
 - Feature (Read Long's whole value) and the advertising service data.
@@ -737,7 +739,7 @@ def main(argv=None):
 
 BLE_OUT = REPO / "radiant" / "tests" / "ble_ecomp" / "src" / \
     "ble_parity_corpus.h"
-BLE_SEEDS = tuple(range(1, 9))
+BLE_SEEDS = tuple(range(1, 11))
 BLE_STEPS = 240
 
 OP_OPEN_WINDOW, OP_BLE_CONNECT, OP_BLE_PAIR, OP_BLE_WRITE, \
@@ -749,7 +751,11 @@ BLE_CHR = {A.CHAR_CONTROL_POINT: 0, A.CHAR_STATUS: 1, A.CHAR_EVENT: 2,
 BLE_ALL = 0xFF
 
 # run flags (the C replay's configuration)
-F_X_AUTH, F_LEVEL4, F_OPEN = 1, 2, 4
+F_X_AUTH, F_LEVEL4, F_OPEN, F_L4_ALL = 1, 2, 4, 8
+# The core's own BLE runs only (the kinds' BLE runs take ble_flags alone):
+# the maker's level 4 for everything (10.2, CONFIG_RADIANT_BLE_ECOMP_L4_ALL),
+# which declares level 4 as well.
+L4_ALL_SEEDS = (9, 10)
 
 
 def ble_flags(seed):
@@ -780,6 +786,7 @@ def make_ble(seed, flags):
                            x_auth=bool(flags & F_X_AUTH)), **kw)
     finally:
         A.random = saved
+    c.ble_l4_all = bool(flags & F_L4_ALL)
     return c, rec
 
 
@@ -790,6 +797,8 @@ class BleRun(Run):
         self.seed = seed
         self.rnd = random.Random(2000 + seed)
         self.flags = ble_flags(seed)
+        if seed in L4_ALL_SEEDS:
+            self.flags |= F_L4_ALL | F_LEVEL4
         self.x_auth = bool(self.flags & F_X_AUTH)
         self.c, self.rec = make_ble(seed, self.flags)
         self.ops = []       # (op, t, a, data, expect, ble)
@@ -879,7 +888,10 @@ class BleRun(Run):
         idle = [a for a in self.ble_ids if a not in open_addrs]
         if not idle:
             return
-        self.connect(self.rnd.choice(idle), True, True, 2)
+        # a bond comes back at its level: level 4 is the only one under
+        # F_L4_ALL; elsewhere 2 (a level 4 bond's writes then refused)
+        self.connect(self.rnd.choice(idle), True, True,
+                     4 if self.flags & F_L4_ALL else 2)
 
     # -- writes -----------------------------------------------------------
 
@@ -1037,6 +1049,7 @@ def ble_header(seeds=BLE_SEEDS, steps=BLE_STEPS):
         "#define BF_X_AUTH %d" % F_X_AUTH,
         "#define BF_LEVEL4 %d" % F_LEVEL4,
         "#define BF_OPEN   %d" % F_OPEN,
+        "#define BF_L4_ALL %d" % F_L4_ALL,
         "",
         "/* `ble`: what the model sent on BLE during the step, each value as",
         " * link (0xFF every subscriber), enum radiant_ble_ecomp_chr, length,",

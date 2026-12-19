@@ -10,6 +10,8 @@
 # - test_act_vectors.c: every vector of tests/vectors/ecomp/common.json
 #   (generated header, tools/gen_ecomp_c_vectors.py), section 28's included.
 # - test_act_core.c: the core against the controller, end to end.
+# - test_act_rulings.c: the owner rulings of 2026-12-19 (page 48 trust,
+#   the communication-loss keep-alive).
 # - test_act_parity.c: the reference model's transcripts
 #   (tools/ec_core_parity.py) replayed byte for byte.
 
@@ -23,6 +25,7 @@ target_sources(app PRIVATE
   src/test_act_vectors.c
   src/test_act_core.c
   src/test_act_fixes.c
+  src/test_act_rulings.c
   ../../src/profiles/radiant_profile_actuator.c
   ../../src/profiles/radiant_act_auth.c
   ../../src/profiles/radiant_act_core.c

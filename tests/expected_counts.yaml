@@ -165,7 +165,10 @@
 # 2026-12-19 (bluefin gcx1, wip/ec-gcx): 90, remote.multi and remote.ble (apps/remote/tests:
 # the multi-pairing pod and the BLE lever link) and equipment.fwd (apps/equipment/tests/fwd:
 # the gear changer's forwarding link over RadiANT).
-min_scenarios: 90
+# 2026-12-19 (bluefin p5r, wip/ec-5r): 88, radiant.act_motion (the motion in flight
+# when a gate closes: kind defaults and the manufacturer's hook).
+# merge (wip/ec-int): 87 + 3 + 1.
+min_scenarios: 91
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -606,11 +609,21 @@ min_scenarios: 90
 # remote.ble 15 (new), equipment.fwd 8 (new), radiant.act_shifting +6 (the 0x22 leader):
 # 31184 + 38.
 # merge: 31184 + 3 + 38.
+# 2026-12-19 (bluefin p5r, wip/ec-5r): owner rulings and review fixes, +24:
+# radiant.act +6 and radiant.act.production_queues +6 (test_act_rulings.c),
+# radiant.fan_sink +8, radiant.act_motion +4 (new): 31184 + 24.
+# merge (wip/ec-int): 31225 + 24.
+# 2026-12-19 (bluefin s6r1, wip/ec-6s): owner rulings, +8: radiant.act_brake +3 (ABS
+# off not offered by default, taken with bit 20, the bit needs ABS), radiant.ble_ecomp
+# +5 (the level table, no link, a display link at level 2, Add Controller at level 4,
+# level 4 for everything): 31184 + 8.
+# merge (wip/ec-int): 31249 + 8.
 # 2026-12-19 (bluefin d5d1, wip/ec-5d): the dongle controller's review fixes and owner
 # rulings 9 and 19, +15: dongle_thread.act_ctrl +9 (coordinator unknown/busy/unfit/
 # in-send, relay hold/refresh/retry, group refusal), dongle_thread.act_link +6 (lost vs
 # unknown, persist failure, stale-answer rejoin twice, held commands twice): 31225 + 15.
-min_testcases: 31240
+# merge (wip/ec-5d): 31257 + 15.
+min_testcases: 31272
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1267,18 +1280,22 @@ min_cases.radiant.ftms: 34
 # against the controller end to end incl. the pairing window and the root set
 # (19), and the reference model's parity transcripts replayed (1).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the end-motion rule and the at-fallback re-arm).
-min_cases.radiant.act: 39
+# 2026-12-19 (bluefin p5r, wip/ec-5r): +6, test_act_rulings.c (page 48 trust, the
+# communication-loss keep-alive by role).
+min_cases.radiant.act: 45
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
-min_cases.radiant.act.production_queues: 38
+# 2026-12-19 (bluefin p5r, wip/ec-5r): +6, the same test_act_rulings.c cases.
+min_cases.radiant.act.production_queues: 44
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
 # gate, CP, RACP, bond to slot, revocation, contention (17), and the
 # reference model's BLE parity transcripts replayed (1).
 # +1 (2026-12-19, fx1): a link removing its own slot is answered.
-min_cases.radiant.ble_ecomp: 24
+# +5 (2026-12-19, s6r1): levels per operation (2 GATT, 3 flow).
+min_cases.radiant.ble_ecomp: 29
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1291,7 +1308,8 @@ min_cases.radiant.fan: 30
 # every brake.json vector and trace byte string (2), and the model's brake parity
 # transcripts replayed (1).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (calibrate hook, effort unknown and count SEQ).
-min_cases.radiant.act_brake: 20
+# 2026-12-19 (bluefin s6r1, wip/ec-6s): +3, ABS off is the maker's choice (feature bit 20).
+min_cases.radiant.act_brake: 23
 # radiant.act_tire (2026-12-19, bluefin tire, EC plan 4 wave A):
 # radiant/tests/act_tire - every tests/vectors/ecomp/tire.json vector, the
 # reference devices' declarations, Feature bits and Tire Data byte-exact
@@ -1318,7 +1336,14 @@ min_cases.radiant.act_aero: 30
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
 # override by page 1 and by result, stop after T, link loss, restart, fallback,
 # refusals, heart rate to fan, the persist hook, a STOP given up, a renewed override.
-min_cases.radiant.fan_sink: 19
+# 2026-12-19 (bluefin p5r, wip/ec-5r): +8, the keep-alive (two) and review fixes
+# A1, A2, A5, A6, A7, A8.
+min_cases.radiant.fan_sink: 27
+# radiant.act_motion (2026-12-19, bluefin p5r, wip/ec-5r): radiant/tests/act_motion -
+# the motion in flight under the lock, a fault and a low battery: a shift finishes,
+# a tire change stops, and the manufacturer's radiant_act_motion_policy overrides
+# either.
+min_cases.radiant.act_motion: 4
 # radiant.dropper (2026-12-19, bluefin dropper, EC plan 4 wave B): radiant/tests/dropper -
 # every tests/vectors/ecomp/dropper.json vector byte-exact (1), the section 24
 # cases and the dropper traces hand-ported (24), and the dropper model's parity

@@ -245,6 +245,82 @@ class Decisions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 E.Settings(**dict(S, **bad)).check()
 
+    # Review findings D1-D7 (2026-12-19): fail closed on what it cannot read
+
+    def test_malformed_state_fails_closed(self):
+        """D1, D3: page1 not an object, a field not a number, a field the
+        rules read missing: the state is unknown, nothing is sent."""
+        bad_docs = [
+            {"kind": A.KIND_AERO, "devnum": 1, "page1": [1, 2], "age_ms": 0},
+            {"kind": A.KIND_AERO, "devnum": 1, "page1": "x", "age_ms": 0},
+            {"kind": A.KIND_AERO, "devnum": 1,
+             "page1": page1(position=100, lock="0"), "age_ms": 0},
+            {"kind": A.KIND_AERO, "devnum": 1,
+             "page1": page1(position=100, fault=None), "age_ms": 0},
+            {"kind": A.KIND_AERO, "devnum": 1,
+             "page1": page1(position=100, override=True), "age_ms": 0},
+            [1, 2, 3],
+        ]
+        for missing in ("lock", "override", "fault", "mode"):
+            p = page1(position=100)
+            del p[missing]
+            bad_docs.append({"kind": A.KIND_AERO, "devnum": 1, "page1": p,
+                             "age_ms": 0})
+        for doc in bad_docs:
+            with self.subTest(doc=doc):
+                r = Rig()
+                r.state(position=100)               # a good one first
+                r.broker.publish(r.t["state"], json.dumps(doc), retain=True)
+                self.assertIsNone(r.at(0, 40))
+                self.assertEqual(r.auto.hold_reason(), "panel state unknown")
+
+    def test_old_page1_is_stale(self):
+        """D2: a page 1 already older than --stale when act/state was sent
+        is not acted on; age_ms is required."""
+        r = Rig(stale_s=3)
+        r.broker.publish(r.t["state"], json.dumps(
+            {"kind": A.KIND_AERO, "devnum": 1, "page1": page1(position=100),
+             "age_ms": 4000}), retain=True)
+        self.assertIsNone(r.at(0, 40))
+        self.assertEqual(r.auto.hold_reason(), "panel state stale")
+        r.broker.publish(r.t["state"], json.dumps(
+            {"kind": A.KIND_AERO, "devnum": 1, "page1": page1(position=100)}),
+            retain=True)
+        self.assertEqual(r.auto.hold_reason(), "panel state unknown")
+        r.state(position=100)
+        self.assertIsNotNone(r.at(1, 40))
+
+    def test_nan_and_inf_speeds_are_no_speed(self):
+        """D4."""
+        for text in ("nan", "inf", "-inf", "-3"):
+            with self.subTest(text):
+                r = Rig(stale_s=3)
+                r.state(position=100)
+                r.broker.publish(r.t["speed"], text)
+                self.assertIsNone(r.auto.speed_kmh)
+                self.assertIsNone(r.at(0))
+        r = Rig(stale_s=3)
+        r.state(position=0)
+        r.at(0, 20)
+        r.broker.publish(r.t["speed"], "inf")
+        self.assertAlmostEqual(r.auto.speed_kmh, 20, places=1)  # kept
+
+    def test_topic_levels_checked(self):
+        """D6: a wildcard or a separator in a topic level is refused."""
+        for name in ("bridge", "panel", "speed_uuid", "speed_field"):
+            for bad in ("+", "#", "a/b", "", "a+"):
+                with self.subTest(name=name, bad=bad), \
+                        self.assertRaises(ValueError):
+                    E.Settings(**dict(S, **{name: bad})).check()
+
+    def test_password_never_on_the_command_line(self):
+        """D7: --password is gone; the password comes from a file or the
+        environment."""
+        with contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            E.main(["--broker", "h", "--bridge", "b", "--panel", "p",
+                    "--speed-uuid", "s", "--password", "x"])
+
     def test_it_only_publishes_commands(self):
         r = Rig()
         r.state(position=100)

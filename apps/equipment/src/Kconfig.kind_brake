@@ -39,6 +39,17 @@ config EQUIPMENT_BRAKE_HYDRAULIC_ABS
 
 endchoice
 
+config EQUIPMENT_BRAKE_ABS_OFF_BY_COMMAND
+	bool "ABS off by command (Set ABS Mode 0; the maker's choice)"
+	depends on EQUIPMENT_BRAKE_HYDRAULIC_ABS
+	help
+	  A manufacturer setting, off by default (3.1). Off: Set ABS Mode 0
+	  is refused *rejected: not supported*, and ABS goes off only by the
+	  maker's own route (its app over NFC or BLE), which page 1 then
+	  shows as ABS state 4. On: feature bit 20 is set and Off is a Mode
+	  command like the others (the role's permission, stationary only).
+	  No automation or advisory input turns ABS off either way.
+
 config EQUIPMENT_BRAKE_SIM
 	bool "simulate the brake's sensors (the reference scripts)"
 	help

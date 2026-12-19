@@ -523,7 +523,9 @@ static void stop_motion(struct radiant_act_core *c)
 /* Dropper.motion_survives: the common rule (12.12, 9). A release is no
  * powered motion and goes to the safe state, so a fault or a low battery
  * leaves it; a powered move to extended (the safe state) goes on too. The
- * lock ends both. */
+ * lock ends both. Default for the least damage (owner ruling 2026-12-19):
+ * any other powered move stops, since a post held where it is cannot hurt
+ * and a drive pushed on through a fault can. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {

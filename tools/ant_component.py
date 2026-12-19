@@ -510,6 +510,9 @@ ATT_CCCD_IMPROPER = 0xFD
 ATT_PROCEDURE_IN_PROGRESS = 0xFE
 ATT_INVALID_LENGTH = 0x0D          # Invalid Attribute Value Length
 
+# 10.2: the operations whose security level the binding sets one by one.
+ACCESS_READ, ACCESS_SUBSCRIBE, ACCESS_WRITE = 0, 1, 2
+
 # 23.2: every link starts at ATT_MTU 23, which holds a 20-byte value. A
 # longer value (the tire's 21-byte Data; the binding queues up to
 # BLE_VALUE_MAX) goes only to a link whose ATT_MTU holds it, link by link;
@@ -3683,7 +3686,13 @@ class Component:
         if slot is not None:
             slot.last_used = self.now
             slot.last_heard = self.now
-            if proc.rank == RANK_RIDER:
+            # 9: any controller whose role may command motion while
+            # riding (rider remote, bike coordinator, head unit) keeps the
+            # communication-loss timer alive, not the rider rank alone
+            # (owner ruling 2026-12-19): a bridge driving a fan from a
+            # head-unit slot holds it as a rider remote would.
+            if proc.rank == RANK_RIDER or \
+                    permission(slot.role, CLS_MOTION) == YES:
                 self.last_rider_heard = self.now
                 # 9: *at fallback* is a current state, and the timer that
                 # set it runs again from here
@@ -4030,9 +4039,20 @@ class Component:
         """The lock, a fault that degrades the component and a low battery
         end the motion in flight (12.12, 9), *failed* with the gate's
         reason, unless the kind lets it go on (motion_survives: the motion
-        to the lock position, a move to the safe state)."""
+        to the lock position, a move to the safe state).
+
+        Whether it goes on is "whatever is least likely to cause damage"
+        (owner ruling 2026-12-19): the kind's choice, and in the end the
+        manufacturer's, through `motion_policy` (radiant_act_motion_policy
+        in C): None, or a callable (component, proc, reason, kind_default)
+        returning True to let the motion go on."""
         m = self.motion
-        if m is None or m.terminal or self.motion_survives(m, reason):
+        if m is None or m.terminal:
+            return
+        keep = bool(self.motion_survives(m, reason))
+        if self.motion_policy is not None:
+            keep = bool(self.motion_policy(self, m, reason, keep))
+        if keep:
             return
         stop = getattr(self, "stop_motion", None)
         if stop is not None:
@@ -4043,6 +4063,9 @@ class Component:
 
     def motion_survives(self, proc, reason):
         return False
+
+    # The manufacturer's override of motion_survives (see _end_motion_for).
+    motion_policy = None
 
     def lock_state(self):
         return 1 if self.locked else 0
@@ -5460,7 +5483,9 @@ class Component:
         c = self.conns[conn]
         route = ROUTE_WINDOW if self.window != WINDOW_CLOSED else ROUTE_OPEN
         role = self._pairing_role(route, role)
-        if role is None:
+        # 10.2: with level 4 for everything, a bond below it is refused
+        # (and deleted) like a legacy one
+        if role is None or (self.ble_l4_all and level < 4):
             self.log_event(EV_PAIRING_REFUSED, [0xFF, R_NOT_PERMITTED,
                                                 TRANSPORT_BLE])
             return -R_NOT_PERMITTED
@@ -5556,7 +5581,8 @@ class Component:
             return ATT_INSUFFICIENT_ENCRYPTION
         if not c.encrypted or c.level < 2:
             return ATT_INSUFFICIENT_ENCRYPTION
-        if self.ble_level4 and c.level < 4:
+        if c.level < self.ble_level_needed(char, ACCESS_WRITE,
+                                           value[0] if value else None):
             return ATT_INSUFFICIENT_AUTHENTICATION
         if char not in c.subscribed:
             return ATT_CCCD_IMPROPER
@@ -5644,6 +5670,41 @@ class Component:
 
     def data_value(self):
         return b""
+
+    # 10.2, owner ruling 2026-12-19: the maker's option of level 4 for
+    # every read, subscription and write (CONFIG_RADIANT_BLE_ECOMP_L4_ALL).
+    ble_l4_all = False
+
+    def ble_level_needed(self, char, op, opcode=None):
+        """The security level an operation needs (10.2): 1 open, 2
+        encrypted, 4 authenticated LE Secure Connections. Display (reads,
+        the Status, Event and Data subscriptions) is open; the Control
+        Point and RACP subscriptions need 2; their writes 2, or 4 where
+        the component declares it; Add Controller, which carries a key,
+        4 always."""
+        if self.ble_l4_all:
+            return 4
+        if op == ACCESS_WRITE:
+            if char == CHAR_CONTROL_POINT and opcode == OP_ADD_CONTROLLER:
+                return 4
+            return 4 if self.ble_level4 else 2
+        if op == ACCESS_SUBSCRIBE and char in (CHAR_CONTROL_POINT, CHAR_RACP):
+            return 2
+        return 1
+
+    def ble_access(self, conn, char, op):
+        """The ATT outcome of the security floor alone for a read or a
+        subscription on `conn` (a write's is ble_write's gate)."""
+        need = self.ble_level_needed(char, op)
+        c = self.conns.get(conn)
+        level = c.level if c is not None and c.encrypted else 1
+        if need <= 1:
+            return ATT_OK
+        if level < 2:
+            return ATT_INSUFFICIENT_ENCRYPTION
+        if level < need:
+            return ATT_INSUFFICIENT_AUTHENTICATION
+        return ATT_OK
 
     def ble_read(self, char):
         if char == CHAR_FEATURE:
@@ -5954,7 +6015,9 @@ class Dropper(_Moving):
         """The common rule (12.12, 9): a release is no powered motion and
         goes to the safe state, so a fault or a low battery leaves it; a
         powered move to extended (the safe state) goes on too. The lock
-        ends both."""
+        ends both. Default for the least damage (owner ruling 2026-12-19):
+        any other powered move stops, since a post held where it is cannot
+        hurt and a drive pushed on through a fault can."""
         if reason == R_LOCKED:
             return False
         return proc is self.release_proc or self.target == 100
@@ -6327,7 +6390,10 @@ class Suspension(_Moving):
 
     def motion_survives(self, proc, reason):
         """The common rule (12.12, 9): the element's own fallback to its
-        safe setting goes on under a fault or a low battery."""
+        safe setting goes on under a fault or a low battery. Default for the
+        least damage (owner ruling 2026-12-19): a commanded change stops,
+        since a damper between two settings is still rideable and a faulty
+        valve drive pushed on is not."""
         return proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY)
 
     def fallback(self):
@@ -6406,10 +6472,16 @@ class Brake(Component):
     EFFORT_QUANTITY = {1: 8, 2: 9, 3: 10, 4: 11}
     EFFORT_FULL_SCALE = {1: 10000, 2: 8000, 3: 1000, 4: 1000}
 
+    # Kind feature bit 20 (3.1, 3.10): Set ABS Mode 0 (Off) is taken.
+    FB_ABS_OFF = 1 << 20
+
     def __init__(self, abs_fitted=True, demand_source=1, engagement_source=1,
                  effort_source=1, refresh_10ms=10, effort_full_scale=None,
-                 **kw):
+                 abs_off_by_command=False, **kw):
         self.abs_fitted = abs_fitted
+        # The maker's choice, off by default (owner ruling 2026-12-19):
+        # off, ABS goes off only through the maker's own app.
+        self.abs_off_by_command = abs_fitted and abs_off_by_command
         self.sources = (demand_source, engagement_source, effort_source)
         self.effort_full_scale = effort_full_scale
         self.refresh_10ms = refresh_10ms
@@ -6436,7 +6508,8 @@ class Brake(Component):
 
     def default_features(self):
         return FB_PARAMETERS | FB_HISTORY | (1 << 17) | (1 << 18) | \
-            ((1 << 16) if self.abs_fitted else 0)
+            ((1 << 16) if self.abs_fitted else 0) | \
+            (self.FB_ABS_OFF if self.abs_off_by_command else 0)
 
     def command_set(self):
         ops = Component.command_set(self)
@@ -6466,6 +6539,11 @@ class Brake(Component):
         f = proc.fields
         if proc.opcode == OP_BRAKE_SET_ABS_MODE and f["abs_mode"] > 3:
             return REJECTED, R_OUT_OF_RANGE
+        # 3.1: Off lowers a safety margin; not offered without bit 20, and
+        # refused as everything not offered is (actuator 12.2)
+        if proc.opcode == OP_BRAKE_SET_ABS_MODE and f["abs_mode"] == 0 and \
+                not self.abs_off_by_command:
+            return REJECTED, R_NOT_SUPPORTED
         if proc.opcode == OP_CALIBRATE and f.get("routine", 0) not in (1, 2):
             return REJECTED, R_NOT_SUPPORTED
         if proc.opcode == OP_RESET_COUNTERS and f.get("group", 0xFF) not in (
@@ -6796,7 +6874,10 @@ class Aero(_Moving):
     def motion_survives(self, proc, reason):
         """The common rule (12.12, 9) spares the one motion to the lock
         position (it passes no gate) and the element's own fallback move to
-        its safe position under a fault or a low battery."""
+        its safe position under a fault or a low battery. Default for the
+        least damage (owner ruling 2026-12-19): a commanded move stops; a
+        move to the lock or the safe position goes on, because that is
+        where stopping would have to go anyway."""
         return proc is self.lock_proc or (
             proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY))
 
@@ -7521,7 +7602,11 @@ class Tire(_Moving):
         self.target, self.target_set = m.data.pop("prev_target", (None, False))
 
     def motion_survives(self, proc, reason):
-        """A low battery is the tire's own (on_low_battery, 5.8 rule 5)."""
+        """A low battery is the tire's own (on_low_battery, 5.8 rule 5: it
+        stops as HOLD does); the lock and a fault end the change. Default
+        for the least damage (owner ruling 2026-12-19): a change STOPS, since
+        it can run for seconds and a pressure held is safe where one driven
+        on through a fault (a leak, a pump) is not."""
         return reason == R_BATTERY
 
     def on_low_battery(self):
@@ -7854,7 +7939,9 @@ class Fan(_Moving):
 
     def motion_survives(self, proc, reason):
         """A fault or a low battery refuses increases only (12.6): a
-        decrease goes on."""
+        decrease goes on. Default for the least damage (owner ruling
+        2026-12-19): slowing a faulty or starved motor is safe, speeding it
+        up is not; the lock stops either."""
         return reason in (R_FAULT, R_BATTERY) and self.requested <= self.speed
 
     def _on_power_loss(self):
@@ -8374,6 +8461,13 @@ class GearChanger(_Moving):
 
     def can_repeat(self):
         return (self.motion is None or self.motion.terminal) and not self.waiting
+
+    def motion_survives(self, proc, reason):
+        """A shift in motion when the lock, a fault or a low battery
+        arrives finishes (owner ruling 2026-12-19, the least damage): it
+        lasts a few hundred ms, and a derailleur stopped between two
+        sprockets drops or skips the chain. New shifts are still refused."""
+        return True
 
     def impact(self):
         """An impact release: a fault, basis unknown, every waiting step and
@@ -9690,11 +9784,20 @@ class RadiantController:
     """A RadiANT controller of one slot: numbers and tags its commands,
     retransmits with the age so far, believes only tagged answers to its
     own procedures, and resends after *rejected: stale session* under the
-    id page 48 shows. Bound to a component in-process (`component`) or
-    driven by hand (command() and hear())."""
+    id page 48 shows, once a tagged answer under that id has confirmed it
+    (owner ruling 2026-12-19: page 48 and the refusal are untagged, so a
+    new id is only a candidate). Bound to a component in-process
+    (`component`) or driven by hand (command() and hear()).
+
+    `persist(end)`, if given, stores the first counter not yet reserved
+    before any counter of a new block of RESERVE_BLOCK is used (actuator 6,
+    radiant_act_controller.c's io.persist); an exception from it refuses
+    the command and uses no counter."""
+
+    RESERVE_BLOCK = 64
 
     def __init__(self, k_slot, slot, device_type, devnum, clock, component=None,
-                 counter=1):
+                 counter=1, persist=None):
         self.k_slot = bytes(k_slot)
         self.slot = slot
         self.device_type = device_type
@@ -9702,11 +9805,26 @@ class RadiantController:
         self.clock = clock
         self.component = component
         self.counter = counter
+        self.reserved_end = counter         # counters below are reserved
+        self.persist = persist
         self.session_id = component.session_id if component else None
+        self.confirmed = False      # the session confirmed by a tagged answer
         self.outstanding = {}       # counter -> {"burst", "t0", "fields", ...}
         self.results = {}           # counter -> (state, reason)
         self.stale = []             # counters answered rejected: stale session
+        self.held = []              # stale under another id: wait to confirm
         self.press = {}             # control -> last press id
+
+    def _next_counter(self):
+        """The next counter, its block reserved through persist() first."""
+        if self.counter >= self.reserved_end:
+            end = min(self.counter + self.RESERVE_BLOCK, 0xFFFFFFFF)
+            if self.persist is not None:
+                self.persist(end)
+            self.reserved_end = end
+        counter = self.counter
+        self.counter += 1
+        return counter
 
     def k_sess(self):
         return k_session(self.k_slot, self.session_id, self.devnum)
@@ -9714,8 +9832,7 @@ class RadiantController:
     def command(self, fields, max_age_code=0, counter=None):
         """The 24-byte burst of a new command (or of `counter`)."""
         if counter is None:
-            counter = self.counter
-            self.counter += 1
+            counter = self._next_counter()
         body = encode_control_point(KIND_BY_DEVICE_TYPE.get(self.device_type, 0),
                                     fields)
         burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
@@ -9730,8 +9847,8 @@ class RadiantController:
     def retransmit(self, counter):
         """The same command again with its age so far; None past 2.52 s."""
         o = self.outstanding.get(counter)
-        if o is None:
-            return None
+        if o is None or counter in self.held:
+            return None             # a held command waits for the confirmation
         age_ms = self.clock.now - o["t0"]
         age = age_so_far_byte(age_ms)
         if age >= MAX_AGE_SO_FAR:
@@ -9746,8 +9863,7 @@ class RadiantController:
 
     def ri(self, control, action, press_id, age_ms=0.0):
         """A page 35 frame (a remote that answers one beacon)."""
-        counter = self.counter
-        self.counter += 1
+        counter = self._next_counter()
         frame = encode_ri(self.k_sess(), self.device_type, self.devnum,
                           self.session_id, self.slot, control, action, press_id,
                           counter, ri_age_code(age_ms))
@@ -9764,7 +9880,8 @@ class RadiantController:
             sid = from_le(page[2:6])
             if self.session_id is not None and sid != self.session_id:
                 # 9: what was outstanding in the old session is failed:
-                # restart (a stale-session answer is resent below).
+                # restart (a stale-session answer, held or not, is the
+                # resend's below).
                 for counter in list(self.outstanding):
                     if counter in self.stale:
                         continue
@@ -9772,18 +9889,29 @@ class RadiantController:
                     if old is None or old[0] not in TERMINAL:
                         self.results[counter] = (FAILED, R_RESTART)
                     self.outstanding.pop(counter)
+            if sid != self.session_id:
+                self.confirmed = False      # a candidate until a tagged answer
             self.session_id = sid
             for counter in list(self.stale):
-                self.stale.remove(counter)
+                if counter in self.held:
+                    continue
                 o = self.outstanding.get(counter)
-                if o is not None and o.get("sid") == sid:
+                if o is None or o.get("sid") == sid:
                     # The id has not changed: the untagged refusal was not
                     # about this command (or was forged). It stays
                     # outstanding, as the C controller.
+                    self.stale.remove(counter)
                     continue
-                self.outstanding.pop(counter, None)
-                if o is not None and "fields" in o:
-                    self._resend(counter, o)
+                # Page 48 is untagged: the resend waits for a tagged answer
+                # under the new id (owner ruling 2026-12-19). Request Control
+                # alone goes at once: it runs twice harmlessly, the new
+                # session refuses everything else until it, and its tagged
+                # answer is the confirmation.
+                self.held.append(counter)
+                if o.get("body", b"\xff")[0] == OP_REQUEST_CONTROL:
+                    self._release(counter)
+            if self.confirmed:
+                self._release_held()
             return None
         if page[0] != PAGE_STATUS:
             return None
@@ -9791,8 +9919,12 @@ class RadiantController:
         if len(packets) == 1:
             if f["state"] == REJECTED and f["reason"] == R_STALE_SESSION and \
                     f["slot"] == self.slot:
+                # Untagged: a hint only. A command the component answered
+                # (tagged) took its counter, so the refusal is not about it.
                 for counter in self.outstanding:
-                    if counter & 0xFFFF == f["procedure"]:
+                    if counter & 0xFFFF == f["procedure"] and \
+                            counter not in self.results and \
+                            counter not in self.stale:
                         self.stale.append(counter)
             return None
         for counter in list(self.outstanding) + list(self.results):
@@ -9801,13 +9933,56 @@ class RadiantController:
             if verify_tagged_page(self.k_sess(), self.device_type, self.devnum,
                                   self.session_id, self.slot, counter,
                                   page + packets[1]):
+                # Tagged under this session's key: the session is the
+                # component's own, and this command was heard under its
+                # counter (a refusal naming it was not about it).
+                if counter in self.stale:
+                    self.stale.remove(counter)
+                if counter in self.held:
+                    self.held.remove(counter)
                 old = self.results.get(counter)
                 if old is not None and old[0] in TERMINAL and \
                         f["state"] not in TERMINAL:
+                    self._confirm()
                     return None
                 self.results[counter] = (f["state"], f["reason"])
+                self._confirm()
                 return counter
         return None
+
+    def _confirm(self):
+        """A verified tagged answer under the current id: the candidate is
+        the component's session, and what was held goes."""
+        if not self.confirmed:
+            self.confirmed = True
+            self._release_held()
+
+    def _release_held(self):
+        """The held commands, in the order they were sent: each resent under
+        the confirmed id; or, if that is the id it was sent under, asked
+        again under its own counter, which is idempotent (the component
+        answers a counter it has seen with its result)."""
+        for counter in sorted(self.held):
+            self._release(counter)
+
+    def _release(self, counter):
+        """One held command released (see _release_held)."""
+        if counter in self.held:
+            self.held.remove(counter)
+        if counter in self.stale:
+            self.stale.remove(counter)
+        o = self.outstanding.get(counter)
+        if o is None:
+            return
+        if o.get("sid") == self.session_id:
+            # asked again under its own counter (its retransmissions were
+            # withheld while held): answered from the component's result
+            if not o.get("ri"):
+                self.retransmit(counter)
+            return
+        self.outstanding.pop(counter)
+        if "fields" in o:
+            self._resend(counter, o)
 
     def send(self, fields, max_age_ms=None):
         """Send to the bound component now; returns the counter."""
@@ -9829,8 +10004,7 @@ class RadiantController:
                 age_so_far_byte(age_ms) >= MAX_AGE_SO_FAR:
             self.results[old_counter] = (EXPIRED, R_NONE)
             return None
-        counter = self.counter
-        self.counter += 1
+        counter = self._next_counter()
         burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
                                      self.session_id, self.slot, code, counter,
                                      age_so_far_byte(age_ms), o["body"])

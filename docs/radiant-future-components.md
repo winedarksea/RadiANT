@@ -582,8 +582,14 @@ and one procedure per member.
   can then show "front 2.0 bar, rear waiting for speed".
 - Each member's own page 33 and Status carry its own procedure as usual.
 - **The members are the configured ones**, not the ones heard at the
-  moment. A configured member that does not answer ends as *failed: member
-  missing*, so a group never reads *Completed* over a silent member.
+  moment. For the group's state, a configured member that does not answer
+  counts as *failed: member missing*, so a group never reads *Completed*
+  over a silent member. The member's own report should say *unknown* when
+  its command went out and nothing came back (it may have run unheard), and
+  *failed: member missing* when nothing was sent to it (the host tool and
+  the dongle's coordinator, `act_coord.c`, both do). A member whose send
+  finds the dongle's command queue full is tried again once and then ends
+  *failed: busy* (owner ruling 19).
 
 ### 2.12 Declaration records
 
@@ -753,6 +759,22 @@ and a safety case first. No command class or opcode is allocated. One rule
 is recorded for any future proposal: an input may only **raise** a safety
 margin ("low grip ahead: use the more sensitive ABS mode"), never lower
 one, and never apply or release a brake.
+
+**ABS off by a command is the maker's choice, off by default** (owner
+ruling 2026-12-19). Turning ABS off lowers a safety margin, which the rule
+above forbids to an input, yet *Set ABS Mode* (section 3.12) names *Off*
+as mode 0. The two meet here: a brake refuses *Set ABS Mode* 0 with
+*rejected: not supported* (reason 11) unless its maker sets kind feature
+bit 20, *ABS off by command* (section 3.10). Bit 20 is clear by default. A
+maker that leaves it clear typically lets the rider turn ABS off only
+through its own app (NFC or BLE), outside this profile; page 1 then reports
+ABS state 4 *off by rider* as for any other way it was turned off. With bit
+20 set, mode 0 is a Mode command like the others: from a role the
+permission table allows, and only while *stationary*. No automation and no
+advisory input turns ABS off either way. This is the common rule for
+anything a component does not offer
+([radiant-actuator.md](radiant-actuator.md) section 12.2): the feature bit
+declares it, and the refusal is the one every unoffered item gets.
 
 ### 3.2 One component per brake
 
@@ -992,7 +1014,8 @@ Declared in Feature and as declaration records (section 2.12):
 | 17 | Effort full scale (C) | 2 the quantity id of the effort source (section 2.5: 8, 9, 10 or 11). 3-4 the value that reads as 100 % effort, in that quantity's type and unit. 5-7 reserved |
 
 Kind-specific feature bits: 16 ABS detail, 17 application summaries, 18
-distance and work, 19 measurement records, 20-31 reserved.
+distance and work, 19 measurement records, 20 ABS off by command (*Set ABS
+Mode* 0 is taken; only with bit 16; section 3.1), 21-31 reserved.
 
 ### 3.11 Security notes
 
@@ -1009,7 +1032,7 @@ common model ([radiant-actuator.md](radiant-actuator.md) Part 3):
 
 | Item | v1 |
 |---|---|
-| Kind opcode `0x10` | `SET_ABS_MODE`: 0 the maker's ABS mode number (parameter 21's enumeration); 1 [reason]. Mode class; refused while riding (*blocked: not stationary*). Without bit 16: *Op Code Not Supported* |
+| Kind opcode `0x10` | `SET_ABS_MODE`: 0 the maker's ABS mode number (parameter 21's enumeration); 1 [reason]. Mode class; refused while riding (*blocked: not stationary*). Without bit 16: *Op Code Not Supported*. Mode 0 (*Off*) without bit 20: *rejected: not supported* (11; on BLE *Invalid Parameter*), checked after the range (a mode above the last is *out of range*) and before the activity (section 3.1) |
 | Calibrate (`0x0E`) | Routine 1 effort zero, 2 effort full scale |
 | Reset Counters (`0x0F`) | Group 1 the service counters (pages 2-5 counts) |
 | Command set | Query, Configuration and Service only: no Motion class; latency class *no command class* on page 49 |
@@ -2350,6 +2373,10 @@ section 9), not in a fan declaration.
   stopped. Holding keeps a rider's air through a head unit restart, but it
   also leaves a fan running after the rider has walked away. So a head
   unit or app that drives a fan sends `STOP` when its activity ends.
+  Against a fan that declares *safe position after T*, a head unit that
+  holds a speed with nothing to change keeps the timer alive: any of its
+  commands does, a Query included (actuator section 9, owner ruling
+  2026-12-19), sent when nothing else went out for T/3.
 - **Battery is conditional.** A mains fan sends neither page 82 nor the
   Battery Service. It says so with the power source in common declaration
   4, so a

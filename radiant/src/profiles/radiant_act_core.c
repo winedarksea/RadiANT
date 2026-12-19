@@ -1934,7 +1934,13 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	p->rank = rank_of(c, slot_index, p);
 	if (s != NULL) {
 		s->last_used = c->now;
-		if (p->rank == RADIANT_ACT_RANK_RIDER) {
+		/* 9: any controller whose role may command motion while riding
+		 * (rider remote, bike coordinator, head unit) keeps the
+		 * communication-loss timer alive, not the rider rank alone
+		 * (owner ruling 2026-12-19): a bridge driving a fan from a
+		 * head-unit slot holds it as a rider remote would. */
+		if (p->rank == RADIANT_ACT_RANK_RIDER ||
+		    permission(s->role, CLS(MOTION)) == V_YES) {
 			c->last_rider_heard = c->now;
 			/* 9: *at fallback* is a current state, and the timer
 			 * that set it runs again from here */
@@ -2089,16 +2095,33 @@ bool radiant_act_motion_gate(struct radiant_act_core *c,
  * and a low battery end the motion in flight (12.12, 9), *failed* with the
  * gate's reason, unless the kind lets it go on (the motion to the lock
  * position, a move to the safe state). A command checked the gate when it
- * started; this is the same gate for the one already running. */
+ * started; this is the same gate for the one already running.
+ *
+ * Whether the motion goes on is "whatever is least likely to cause damage"
+ * (owner ruling 2026-12-19): the kind's choice (kind ops motion_survives,
+ * each kind's default and its reason in docs/radiant-actuator.md section 9),
+ * and in the end the manufacturer's, through radiant_act_motion_policy(). */
+__attribute__((weak)) bool radiant_act_motion_policy(
+	struct radiant_act_core *c, const struct radiant_act_proc *p,
+	uint8_t reason, bool kind_default)
+{
+	(void)c;
+	(void)p;
+	(void)reason;
+	return kind_default;
+}
+
 void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
 {
 	struct radiant_act_proc *m = radiant_act_motion(c);
+	bool keep;
 
 	if (!c->cfg.moving || m == NULL || radiant_act_proc_terminal(m)) {
 		return;
 	}
-	if (c->kind != NULL && c->kind->motion_survives != NULL &&
-	    c->kind->motion_survives(c, m, reason)) {
+	keep = c->kind != NULL && c->kind->motion_survives != NULL &&
+	       c->kind->motion_survives(c, m, reason);
+	if (radiant_act_motion_policy(c, m, reason, keep)) {
 		return;
 	}
 	if (c->kind != NULL && c->kind->stop_motion != NULL) {

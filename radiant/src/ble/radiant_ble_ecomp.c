@@ -34,6 +34,7 @@ LOG_MODULE_DECLARE(radiant_ble_adv, CONFIG_RADIANT_BLE_LOG_LEVEL);
 #define KIND   CONFIG_RADIANT_BLE_ECOMP_KIND
 #define EXTRAS CONFIG_RADIANT_BLE_ECOMP_EXTRA_DATA
 #define CHR(x) RADIANT_BLE_ECOMP_CHR_##x
+#define ATT(x) RADIANT_BLE_ECOMP_ATT_##x
 
 BUILD_ASSERT(RADIANT_BLE_ECOMP_LINKS >= CONFIG_BT_MAX_CONN,
 	     "a link per connection");
@@ -108,6 +109,28 @@ static void wake(void *user)
 
 /* ── The service ────────────────────────────────────────────────────────── */
 
+/* Levels per operation (10.2): 0, or the BT_GATT_ERR of a read of `chr`
+ * on `conn`. Under the lock. */
+static ssize_t access_err(struct bt_conn *conn, uint8_t chr)
+{
+	uint8_t att = radiant_ble_ecomp_access(&ecomp, bt_conn_index(conn),
+					       chr, RADIANT_BLE_ECOMP_OP_READ);
+
+	return att == ATT(OK) ? 0 : BT_GATT_ERR(att);
+}
+
+/* True when `conn` is at the level a subscription to `chr` needs: a
+ * notification or indication goes only there (10.2). Without the lock
+ * (it may run inside a send, which holds it, and the lock may be the
+ * application's own non-recursive one): reads only constants. */
+static bool level_ok(struct bt_conn *conn, uint8_t chr)
+{
+	return (uint8_t)bt_conn_get_security(conn) >=
+	       radiant_ble_ecomp_level_needed(&ecomp, chr,
+					      RADIANT_BLE_ECOMP_OP_SUBSCRIBE,
+					      0xFFu);
+}
+
 static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			    void *buf, uint16_t len, uint16_t offset)
 {
@@ -120,6 +143,11 @@ static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *att
 	 * snapshot per Read Long (23.7: no torn value): taken at offset 0,
 	 * and again only when another link reads. */
 	radiant_ble_ecomp_svc_lock();
+	r = access_err(conn, RADIANT_BLE_ECOMP_CHR_FEATURE);
+	if (r != 0) {
+		radiant_ble_ecomp_svc_unlock();
+		return r;
+	}
 	if (offset == 0u || owner != conn || n < 0) {
 		n = ready ? radiant_ble_ecomp_feature(&ecomp, value, sizeof(value))
 			  : -ENODEV;
@@ -143,6 +171,11 @@ static ssize_t read_data(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	ssize_t r;
 
 	radiant_ble_ecomp_svc_lock();
+	r = access_err(conn, CHR(DATA) + which);
+	if (r != 0) {
+		radiant_ble_ecomp_svc_unlock();
+		return r;
+	}
 	if (ready && ecomp.kind != NULL && ecomp.kind->data != NULL) {
 		n = ecomp.kind->data(ecomp.kind->user, which, value, sizeof(value));
 		n = MIN(n, (int)sizeof(value));
@@ -167,11 +200,25 @@ static void ccc_noop(const struct bt_gatt_attr *attr, uint16_t value)
 	ARG_UNUSED(value);
 }
 
+static uint8_t chr_of_ccc(const struct bt_gatt_attr *ccc);
+static ssize_t ccc_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			 uint16_t value);
+static bool ccc_match(struct bt_conn *conn, const struct bt_gatt_attr *attr);
+
+/* The CCCD of every characteristic: its static permission as before, and
+ * the level per operation (10.2) checked on a write that subscribes and
+ * on every broadcast notification. */
+#define ECOMP_CCC(perm)                                                       \
+	BT_GATT_CCC_MANAGED(((struct bt_gatt_ccc_managed_user_data[]){         \
+		BT_GATT_CCC_MANAGED_USER_DATA_INIT(ccc_noop, ccc_write,        \
+						   ccc_match)}),               \
+			    perm)
+
 #define DATA_CHAR(n, _)                                                       \
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(DATA_ALIAS + 1 + (n)),               \
 			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL,   \
 			       NULL, (void *)(uintptr_t)(1 + (n))),            \
-	BT_GATT_CCC(ccc_noop, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 
 BT_GATT_SERVICE_DEFINE(
 	radiant_ecomp_svc,
@@ -188,30 +235,30 @@ BT_GATT_SERVICE_DEFINE(
 			       BT_GATT_PERM_WRITE_ENCRYPT |
 				       BT_GATT_PERM_PREPARE_WRITE,
 			       NULL, write_cp, NULL),
-	BT_GATT_CCC(ccc_noop, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_STATUS),
 			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
-	BT_GATT_CCC(ccc_noop, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_EVENT),
 			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
-	BT_GATT_CCC(ccc_noop, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 
 	/* 23.6: the SIG Record Access Control Point, inside the service */
 	BT_GATT_CHARACTERISTIC(BT_UUID_RECORD_ACCESS_CONTROL_POINT,
 			       BT_GATT_CHRC_WRITE | BT_GATT_CHRC_INDICATE,
 			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_racp, NULL),
-	BT_GATT_CCC(ccc_noop, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 
 	/* 23.2: the kind's Data, then its extra characteristics */
 	BT_GATT_CHARACTERISTIC(ECOMP_UUID(DATA_ALIAS),
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
 			       BT_GATT_PERM_READ, read_data, NULL,
 			       (void *)(uintptr_t)0),
-	BT_GATT_CCC(ccc_noop, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	ECOMP_CCC(BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 	LISTIFY(EXTRAS, DATA_CHAR, ())
 );
 
@@ -251,6 +298,43 @@ static const struct bt_gatt_attr *chr_attr(uint8_t chr)
 static bool indicates(uint8_t chr)
 {
 	return chr == CHR(CP) || chr == CHR(RACP);
+}
+
+/* The characteristic a CCCD belongs to (its value attribute is the one
+ * before it), or CHR(COUNT). */
+static uint8_t chr_of_ccc(const struct bt_gatt_attr *ccc)
+{
+	for (uint8_t c = 0; c < CHR(COUNT); c++) {
+		const struct bt_gatt_attr *a = chr_attr(c);
+
+		if (a != NULL && a == ccc - 1) {
+			return c;
+		}
+	}
+	return CHR(COUNT);
+}
+
+static ssize_t ccc_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			 uint16_t value)
+{
+	uint8_t chr = chr_of_ccc(attr);
+	uint8_t att = ATT(OK);
+
+	/* turning off is always allowed */
+	if (value != 0u && chr < CHR(COUNT)) {
+		radiant_ble_ecomp_svc_lock();
+		att = radiant_ble_ecomp_access(&ecomp, bt_conn_index(conn), chr,
+					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE);
+		radiant_ble_ecomp_svc_unlock();
+	}
+	return att == ATT(OK) ? (ssize_t)sizeof(value) : BT_GATT_ERR(att);
+}
+
+static bool ccc_match(struct bt_conn *conn, const struct bt_gatt_attr *attr)
+{
+	uint8_t chr = chr_of_ccc(attr);
+
+	return chr >= CHR(COUNT) || level_ok(conn, chr);
 }
 
 /* ── Links ──────────────────────────────────────────────────────────────── */
@@ -459,10 +543,12 @@ static int send_one(struct bt_conn *conn, const struct radiant_ble_ecomp_msg *m)
 	if (attr == NULL) {
 		return 0;
 	}
+	/* a send to one link skips ccc_match: the level is checked here */
 	if (conn != NULL &&
-	    !bt_gatt_is_subscribed(conn, attr,
-				   indicates(m->chr) ? BT_GATT_CCC_INDICATE
-						     : BT_GATT_CCC_NOTIFY)) {
+	    (!bt_gatt_is_subscribed(conn, attr,
+				    indicates(m->chr) ? BT_GATT_CCC_INDICATE
+						      : BT_GATT_CCC_NOTIFY) ||
+	     !level_ok(conn, m->chr))) {
 		return 0;
 	}
 	if (!indicates(m->chr)) {
@@ -752,8 +838,15 @@ int radiant_ble_ecomp_svc_attach(struct radiant_act_core *core)
 	if (core == NULL) {
 		return -EINVAL;
 	}
+	/* level 4 for everything needs a component that declares level 4
+	 * (10.2): otherwise nothing could pair at the level it asks for */
+	if (IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL) && !core->cfg.ble_level4) {
+		LOG_ERR("Equipment Component: L4_ALL without ble_level4");
+		return -EINVAL;
+	}
 	radiant_ble_ecomp_svc_lock();
 	radiant_ble_ecomp_attach(&ecomp, core);
+	ecomp.l4_all = IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL);
 	/* a BLE slot whose bond is gone (the bonds were reset while off)
 	 * goes now; settings must be loaded */
 	bt_foreach_bond(BT_ID_DEFAULT, bond_seen, have);
