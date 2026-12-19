@@ -61,6 +61,23 @@ config EQUIPMENT_SHIFTING_SIM_FRONT
 	  limit). `eq gear` shows its gear; `eq gear link off` makes it
 	  unreachable.
 
+config EQUIPMENT_SHIFTING_LISTEN
+	bool "device 4: hear the rear gear changer's page 1 directly (3.7)"
+	depends on EQUIPMENT_SHIFTING_FRONT && EQUIPMENT_ANT
+	help
+	  A slave channel (channel 1) on the rear's channel: device type
+	  0x67, transmission type 0x05, RF 57. It follows its primary at
+	  8190 counts (the rear's standby beacon) and at 273 once it sees a
+	  shift (the shift count on page 1 changed), back to 8190 once it
+	  loses the rear (owner ruling). Each page 1 heard is the trim's rear
+	  gear; a stale one trims neutral.
+
+config EQUIPMENT_SHIFTING_REAR_DEVNUM
+	int "the rear's device number to listen to (0: the first found)"
+	range 0 65535
+	default 0
+	depends on EQUIPMENT_SHIFTING_LISTEN
+
 config EQUIPMENT_SHIFTING_DATA_MS
 	int "Gear Changer Data notified at most every, ms (BLE)"
 	range 10 10000

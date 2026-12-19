@@ -23,6 +23,10 @@
  *   eq gear wake                   a motion wake (the optional IMU)
  *   eq gear link on|off            the in-process front member reachable
  *
+ * Device 4 with CONFIG_EQUIPMENT_SHIFTING_LISTEN hears the rear's page 1 on
+ * a slave channel (3.7): at 8190 counts, at 273 once it sees a shift, back
+ * to 8190 once it loses the rear.
+ *
  * With CONFIG_EQUIPMENT_BLE the GATT service gets Gear Changer Data
  * (0x0170): read, and notified when it changes.
  */
@@ -180,6 +184,162 @@ static const struct radiant_act_shifting_link front_link = {
 };
 #endif /* CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT */
 
+/* ── Device 4: the rear's page 1, heard directly (3.7) ────────────────── */
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_wire.h>
+
+#define LST_CH 1u
+
+enum lst_what { LST_PAGE, LST_LOST, LST_CLOSED };
+
+struct lst_ev {
+	uint8_t what;
+	uint8_t body[8];
+};
+
+K_MSGQ_DEFINE(lst_q, sizeof(struct lst_ev), 8, 4);
+static uint16_t lst_period;      /* the period open (0: not open) */
+static uint16_t lst_want = RADIANT_ACT_PERIOD_STANDBY;
+static int lst_last_count = -1;  /* the rear's last shift count heard */
+static uint32_t lst_heard;
+static uint32_t lst_dropped;
+static int lst_rc;
+
+static void lst_open_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(lst_open_work, lst_open_fn);
+
+static void lst_open_fn(struct k_work *w)
+{
+	int rc;
+
+	ARG_UNUSED(w);
+	(void)radiant_ant_channel_unassign(LST_CH);
+	rc = radiant_ant_channel_assign(LST_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
+					0u, 0u);
+	if (rc == 0) {
+		rc = radiant_ant_channel_id_set(LST_CH,
+						CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM,
+						RADIANT_ACT_SHIFTING_DEVICE_TYPE,
+						EQ_TRANS_TYPE);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_period_set(LST_CH, lst_want);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_radio_freq_set(LST_CH, EQ_RF_CHANNEL);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_search_timeout_set(LST_CH, 0xFFu);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_open(LST_CH);
+	}
+	lst_rc = rc;
+	if (rc == 0) {
+		lst_period = lst_want;
+	} else {
+		lst_period = 0;
+		(void)k_work_reschedule(&lst_open_work, K_SECONDS(5));
+	}
+}
+
+/* A change of period: close; the reopen follows EVENT_CHANNEL_CLOSED. */
+static void lst_follow(uint16_t period)
+{
+	lst_want = period;
+	if (lst_period != 0u && lst_period != period) {
+		(void)radiant_ant_channel_close(LST_CH);
+	}
+}
+
+static void lst_fn(struct k_work *w)
+{
+	struct lst_ev e;
+
+	ARG_UNUSED(w);
+	while (k_msgq_get(&lst_q, &e, K_NO_WAIT) == 0) {
+		struct eq_glue *g;
+		int count;
+
+		switch (e.what) {
+		case LST_CLOSED:
+			lst_period = 0;
+			(void)k_work_reschedule(&lst_open_work, K_NO_WAIT);
+			break;
+		case LST_LOST:
+			lst_last_count = -1;
+			lst_follow(RADIANT_ACT_PERIOD_STANDBY);
+			break;
+		default:
+			if (e.body[0] != 1u) {
+				break;           /* only page 1 carries the gear */
+			}
+			lst_heard++;
+			g = eq_lock();
+			radiant_act_shifting_hear_member(&g->core, eq_now(), e.body,
+							 0);
+			eq_unlock();
+			count = e.body[6] & 0x0F;
+			if (lst_last_count >= 0 && count != lst_last_count) {
+				lst_follow(273u);   /* it shifted: awake */
+			}
+			lst_last_count = count;
+			break;
+		}
+	}
+}
+
+static K_WORK_DEFINE(lst_work, lst_fn);
+
+static bool ant_message(const struct radiant_ant_msg *msg)
+{
+	struct lst_ev e = { 0 };
+
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
+		if (msg->len < RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE ||
+		    msg->data[0] != LST_CH) {
+			return false;
+		}
+		if (msg->data[1] != RADIANT_WIRE_MESG_EVENT_ID) {
+			return true;
+		}
+		if (msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
+			e.what = LST_CLOSED;
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH) {
+			e.what = LST_LOST;
+		} else {
+			return true;
+		}
+	} else if (msg->len >= 9u &&
+		   (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) == LST_CH) {
+		if (msg->id != RADIANT_WIRE_MESG_BROADCAST_DATA_ID) {
+			return true;
+		}
+		e.what = LST_PAGE;
+		memcpy(e.body, &msg->data[1], 8u);
+	} else {
+		return false;
+	}
+	if (k_msgq_put(&lst_q, &e, K_NO_WAIT) != 0) {
+		lst_dropped++;
+	}
+	(void)k_work_submit(&lst_work);
+	return true;
+}
+
+static void ant_opened(void)
+{
+	(void)k_work_reschedule(&lst_open_work, K_NO_WAIT);
+}
+#define GC_ANT_OPENED  ant_opened
+#define GC_ANT_MESSAGE ant_message
+#else
+#define GC_ANT_OPENED  NULL
+#define GC_ANT_MESSAGE NULL
+#endif /* CONFIG_EQUIPMENT_SHIFTING_LISTEN */
+
 #if defined(CONFIG_EQUIPMENT_BLE)
 #include <radiant/radiant_ble_ecomp.h>
 
@@ -282,6 +442,8 @@ const struct eq_kind eq_kind = {
 	.configure = configure,
 	.init = init,
 	.ble = GC_BLE,
+	.ant_opened = GC_ANT_OPENED,
+	.ant_message = GC_ANT_MESSAGE,
 };
 
 #if defined(CONFIG_EQUIPMENT_SHELL)
@@ -326,6 +488,10 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "trim %d, refused easier %u harder %u, failed %u, "
 		    "source %u, heard gear %d", p2.trim, p2.refused_easier,
 		    p2.refused_harder, p2.failed, p2.source, trim);
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
+	shell_print(sh, "listening: period %u, %u pages heard, %u dropped, "
+		    "open rc %d", lst_period, lst_heard, lst_dropped, lst_rc);
+#endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
 	shell_print(sh, "front member: gear %u%s, %u sent", front.gear,
 		    front.reachable ? "" : " (unreachable)", front.n);
