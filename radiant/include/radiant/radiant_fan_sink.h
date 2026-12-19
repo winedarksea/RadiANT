@@ -1,0 +1,244 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_fan_sink.h - the bridge's RadiANT fan sink: the rule evaluator's
+ * heart-rate zones drive a fan of the Equipment Component Service (kind 8,
+ * device type 0x62) as an ordinary head-unit controller
+ * (docs/radiant-bridge.md section 8.4a; docs/radiant-future-components.md
+ * section 12.2).
+ *
+ * Provenance: this project's own specification. No ANT+ document was read.
+ *
+ * WHAT IT IS. A bus sink (CONFIG_RADIANT_BRIDGE_FAN_SINK) that reads the
+ * DERIVED occupancy outputs radiant_rules.c posts - Worn, At Rest, Zone 2,
+ * Zone 3 - turns them into one speed, and sends that speed to the fan through
+ * a radiant_act_controller slot the application paired with the head-unit
+ * role. The Matter fan of section 8.4a is a different fan and a different
+ * sink; nothing here touches it.
+ *
+ * THE RULE. The highest level any worn strap reaches (or the one source
+ * named in the configuration) picks a speed:
+ *
+ *   no strap worn      -> nothing sent; STOP after T (below)
+ *   worn, at rest      -> speed[RADIANT_FAN_LEVEL_REST]   (default 0 %)
+ *   worn, below zone 2 -> speed[RADIANT_FAN_LEVEL_EASY]   (default 30 %)
+ *   zone 2             -> speed[RADIANT_FAN_LEVEL_ZONE2]  (default 60 %)
+ *   zone 3             -> speed[RADIANT_FAN_LEVEL_ZONE3]  (default 100 %)
+ *
+ * WHAT IT SENDS, and the rules it keeps (future-components 12.2-12.6 and
+ * the actuator common model, sections 8, 9 and 12.7):
+ *   - Request Control first in every session of the fan (description
+ *     revision 0xFF: none; battery 0xFD: the bridge has none).
+ *   - SET_SPEED (MOVE_TO 0x28) with the command reason 0x25: class 2,
+ *     external automation, detail 5, physiology. Only when the target
+ *     changes, never per sample, and no closer together than the minimum
+ *     interval: a target that moves inside the interval is sent once, as its
+ *     newest value, when the interval ends. The fan rounds a stepped or
+ *     floored target up (12.3); the sink sends the percentage and never
+ *     compares it with the rounded value the fan reports.
+ *   - The fan's own controls override a head unit (12.3). A SET_SPEED
+ *     answered *blocked: overridden*, or page 1 showing *operator override*,
+ *     stops the sink: it sends nothing until page 1 shows the override has
+ *     ended (the fan's override timeout, 10 min by default), and then sends
+ *     the target it holds now, once. Refused as overridden with no page 1
+ *     showing the override, it tries again once after
+ *     RADIANT_FAN_SINK_OVERRIDE_RETRY_MS.
+ *   - Any other refusal (battery, fault, mode, ...) is not repeated: the
+ *     same target is not sent again until it changes or the fan's session
+ *     does.
+ *   - Stop after T (12.6: "a head unit or app that drives a fan sends STOP
+ *     when its activity ends"): once no strap has been worn for T - the
+ *     strap was taken off, or went off the air, which radiant_rules.c turns
+ *     into Worn false at once - the sink sends STOP (0x05, reason 0x20:
+ *     external automation, other), once. Only after it has driven the fan
+ *     for a rider: a bridge that boots with nobody there leaves alone a fan
+ *     someone switched on by hand.
+ *   - A command is retransmitted every RADIANT_FAN_SINK_RETRY_MS until the
+ *     fan answers it (any tagged page 33) or the controller gives it up at
+ *     2.52 s; after one given up the next waits the minimum interval,
+ *     doubling while nothing answers (to RADIANT_FAN_SINK_BACKOFF_MAX_MS),
+ *     and starts with Request Control. A fan unheard for RADIANT_FAN_SINK_LOST_MS is lost: nothing is
+ *     sent until it is heard again, and then its current target is sent
+ *     again once (after a fallback stop, or a restart's Request Control).
+ *
+ * THE APPLICATION'S PART. The sink owns no radio and no keys. The
+ * application pairs the fan (head-unit role), keeps its struct
+ * radiant_act_ctl (K_slot, the counter blocks), opens the fan's channel, and:
+ *   - radiant_fan_sink_attach() once the controller is initialised;
+ *   - radiant_fan_sink_heard() with every page it receives from the fan, IN
+ *     PLACE OF radiant_act_ctl_hear() (the sink calls it, once; the return
+ *     value and counter are that call's, for the application's own
+ *     commands on the same controller);
+ *   - radiant_fan_sink_run() once a channel period or so;
+ *   - sends each 24-byte burst io.send is given as a page 32 burst.
+ *
+ * The struct API below is kernel-free and takes the time as milliseconds;
+ * the native_sim tests drive it directly. The radiant_fan_sink_* calls with
+ * no struct are the bus sink's one instance, behind a mutex: thread context
+ * only, and io.send and the controller's persist hook run with it held, so
+ * they must not block for long or call back into the sink.
+ */
+#ifndef RADIANT_FAN_SINK_H_
+#define RADIANT_FAN_SINK_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_act_controller.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Levels, the index of radiant_fan_sink_cfg.speed. */
+#define RADIANT_FAN_LEVEL_NONE  0xFFu /* no strap worn: no target */
+#define RADIANT_FAN_LEVEL_REST  0u
+#define RADIANT_FAN_LEVEL_EASY  1u
+#define RADIANT_FAN_LEVEL_ZONE2 2u
+#define RADIANT_FAN_LEVEL_ZONE3 3u
+#define RADIANT_FAN_LEVELS      4u
+
+/* Command reasons (actuator 12.7): class << 4 | detail. */
+#define RADIANT_FAN_REASON_PHYSIOLOGY 0x25u /* external automation, physiology */
+#define RADIANT_FAN_REASON_OTHER      0x20u /* external automation, other */
+
+/* Any source: the highest level over every source. */
+#define RADIANT_FAN_SINK_ANY_SOURCE 0xFFFFFFFFu
+
+/* Timing that is not configuration. */
+#define RADIANT_FAN_SINK_RETRY_MS          250   /* one fan period (8192 counts) */
+#define RADIANT_FAN_SINK_LOST_MS           5000  /* 20 fan periods unheard */
+#define RADIANT_FAN_SINK_RC_BACKOFF_MS     30000 /* a refused Request Control */
+/* An unanswered command waits the minimum interval, doubling to this. */
+#define RADIANT_FAN_SINK_BACKOFF_MAX_MS    300000
+/* The fan's override timeout (12.3, 600 s by default) and a margin: when no
+ * page 1 tells the sink the override ended. */
+#define RADIANT_FAN_SINK_OVERRIDE_RETRY_MS 630000
+
+/* The derived inputs of one source, as bits (radiant_fan_sink_level()). */
+#define RADIANT_FAN_IN_WORN  0x1u
+#define RADIANT_FAN_IN_REST  0x2u
+#define RADIANT_FAN_IN_ZONE2 0x4u
+#define RADIANT_FAN_IN_ZONE3 0x8u
+
+struct radiant_fan_sink_cfg {
+	uint8_t speed[RADIANT_FAN_LEVELS]; /* %, 0-100 */
+	uint32_t min_interval_ms;          /* between two speed commands */
+	uint32_t stop_after_ms;            /* T: no strap worn, then STOP */
+	uint32_t source;                   /* RADIANT_FAN_SINK_ANY_SOURCE or one */
+};
+
+struct radiant_fan_sink_io {
+	void *user;
+	/* Send a page 32 burst to the fan (the application's channel). */
+	void (*send)(void *user, const uint8_t burst[24]);
+};
+
+/* What the sink last did, for a status line or MQTT. */
+struct radiant_fan_sink_status {
+	bool attached;
+	bool controlling;      /* Request Control completed in this session */
+	bool fan_heard;        /* heard within RADIANT_FAN_SINK_LOST_MS */
+	bool overridden;       /* waiting for the fan's own controls to let go */
+	uint8_t level;         /* RADIANT_FAN_LEVEL_* */
+	int16_t target;        /* the rule's speed now, -1 none */
+	int16_t sent;          /* the speed last accepted by the fan, -1 none */
+	uint8_t last_opcode;   /* of the last command answered */
+	uint8_t last_state;    /* its result (enum radiant_act_state) */
+	uint8_t last_reason;
+	uint32_t commands;     /* speed and stop commands sent (not retries) */
+	uint32_t retries;
+};
+
+struct radiant_fan_sink {
+	struct radiant_fan_sink_cfg cfg;
+	struct radiant_act_ctl *ctl;
+	struct radiant_fan_sink_io io;
+	struct radiant_act_ctl_io app_io; /* the controller's, before attach */
+
+	bool have_sid;
+	uint32_t sid;            /* the session the sink last acted in */
+	bool controlling;
+	bool rc_refused;
+	int64_t rc_refused_ms;
+
+	/* the command in flight: one at a time */
+	bool pending;
+	uint32_t pend_counter;
+	uint8_t pend_op;
+	int16_t pend_value;      /* speed, 0 for STOP */
+	int64_t pend_last_tx_ms;
+	bool pend_answered;
+
+	uint32_t backoff_ms;     /* after an unanswered command, 0 none */
+	int64_t hold_until_ms;
+
+	bool have_cmd;
+	int64_t last_cmd_ms;     /* the last speed or stop command first sent */
+	int16_t sent;            /* the speed the fan took, -1 unknown */
+	int16_t refused;         /* a speed refused (not overridden), -1 none */
+
+	bool overridden;
+	int64_t overridden_ms;
+	bool p1_override;        /* page 1 byte 4 bit 4, as last heard */
+	bool p1_fallback;        /* bit 5 */
+
+	bool heard;
+	int64_t heard_ms;
+	bool lost;
+
+	uint8_t level;
+	bool had_rider;          /* a rider since the last STOP */
+	bool absent;
+	int64_t absent_ms;       /* when the last strap stopped being worn */
+
+	struct radiant_fan_sink_status st;
+};
+
+/* The Kconfig defaults (or the documented ones without Kconfig). */
+void radiant_fan_sink_cfg_defaults(struct radiant_fan_sink_cfg *cfg);
+
+/* The level of one source's inputs (RADIANT_FAN_IN_* bits). */
+uint8_t radiant_fan_sink_level(uint8_t inputs);
+
+void radiant_fan_sink_init(struct radiant_fan_sink *fs,
+			   const struct radiant_fan_sink_cfg *cfg);
+/* Drive the fan behind `ctl` (paired with the head-unit role, initialised by
+ * the application). The controller's io is taken over while attached: a
+ * resend after a stale session goes out through `io`, and io.persist still
+ * reaches the application's hook with its own user pointer. Detach gives
+ * the controller its io back. */
+void radiant_fan_sink_attach(struct radiant_fan_sink *fs,
+			     struct radiant_act_ctl *ctl,
+			     const struct radiant_fan_sink_io *io);
+void radiant_fan_sink_detach(struct radiant_fan_sink *fs);
+/* A page of the fan (8 bytes, or 16 for a tagged one): radiant_act_ctl_hear()
+ * once, its return value and counter. */
+int radiant_fan_sink_hear(struct radiant_fan_sink *fs, int64_t now_ms,
+			  const uint8_t *data, size_t len, uint32_t *counter);
+/* Run the rule at `level` (RADIANT_FAN_LEVEL_*): send what is due. */
+void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
+			   uint8_t level);
+void radiant_fan_sink_get_status(const struct radiant_fan_sink *fs,
+				 struct radiant_fan_sink_status *out);
+
+/* ── The bus sink's instance (CONFIG_RADIANT_BRIDGE_FAN_SINK) ────────────── */
+
+/* The level the rule outputs give now (the configured source, or the
+ * highest over every source). */
+uint8_t radiant_fan_sink_input_level(void);
+void radiant_fan_sink_attach_ctl(struct radiant_act_ctl *ctl,
+				 const struct radiant_fan_sink_io *io);
+void radiant_fan_sink_detach_ctl(void);
+int radiant_fan_sink_heard(int64_t now_ms, const uint8_t *data, size_t len,
+			   uint32_t *counter);
+void radiant_fan_sink_run(int64_t now_ms);
+void radiant_fan_sink_status_now(struct radiant_fan_sink_status *out);
+/* Test hook: the inputs and the instance back to boot. */
+void radiant_fan_sink_reset(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RADIANT_FAN_SINK_H_ */

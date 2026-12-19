@@ -1795,6 +1795,67 @@ config RADIANT_ZBUS_SINK_TIMEOUT_MS
 	  or subscriber holds it). A sample that times out is dropped and
 	  counted in radiant_zbus_sink_dropped().
 
+config RADIANT_BRIDGE_FAN_SINK
+	bool "the RadiANT fan sink (radiant_fan_sink.c): heart-rate zones drive a kind-8 fan"
+	depends on RADIANT_BRIDGE_RULES
+	depends on RADIANT_BRIDGE_RULES_OUT_WORN && RADIANT_BRIDGE_RULES_OUT_AT_REST
+	depends on RADIANT_BRIDGE_RULES_OUT_ZONE2 && RADIANT_BRIDGE_RULES_OUT_ZONE3
+	select RADIANT_ACT
+	select RADIANT_ACT_CONTROLLER
+	help
+	  docs/radiant-bridge.md section 8.4a: the rule evaluator's Worn,
+	  At Rest, Zone 2 and Zone 3 outputs pick a fan speed, sent to a fan
+	  of the Equipment Component Service (kind 8, device type 0x62) as
+	  SET_SPEED with the command reason "external automation,
+	  physiology", through a radiant_act_controller slot with the
+	  head-unit role. Only on a change, rate limited; an override by the
+	  fan's own controls is waited out; STOP once no strap has been worn
+	  for a while. The application owns the radio and the controller
+	  (radiant_fan_sink.h). The Matter fan path is separate and
+	  unchanged. Registers radiant_fan_sink.
+
+if RADIANT_BRIDGE_FAN_SINK
+
+config RADIANT_BRIDGE_FAN_SINK_SPEED_REST
+	int "fan speed at rest, %"
+	range 0 100
+	default 0
+
+config RADIANT_BRIDGE_FAN_SINK_SPEED_EASY
+	int "fan speed worn, below zone 2, %"
+	range 0 100
+	default 30
+
+config RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE2
+	int "fan speed in zone 2, %"
+	range 0 100
+	default 60
+
+config RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE3
+	int "fan speed in zone 3, %"
+	range 0 100
+	default 100
+
+config RADIANT_BRIDGE_FAN_SINK_MIN_INTERVAL_S
+	int "least time between two fan speed commands, s"
+	range 1 600
+	default 10
+	help
+	  A target that changes inside the interval is sent once, as its
+	  newest value, when the interval ends. The zones already dwell 3 s.
+
+config RADIANT_BRIDGE_FAN_SINK_STOP_AFTER_S
+	int "STOP the fan this long after the last strap stops being worn, s"
+	range 0 3600
+	default 60
+	help
+	  future-components 12.6: a head unit that drives a fan sends STOP
+	  when its activity ends. A strap taken off or off the air clears
+	  Worn at once (radiant_rules.c), so this is the whole wait. Only
+	  after the sink drove the fan for a rider.
+
+endif # RADIANT_BRIDGE_FAN_SINK
+
 endif # RADIANT_BRIDGE
 
 config RADIANT_ANT_API

@@ -1567,8 +1567,8 @@ two different fans, and which one applies is decided by the fan, not by us.**
 
 | The fan speaks | Where RadiANT firmware runs | Last hop | Specified in |
 |---|---|---|---|
-| **RadiANT** — device type `0x62`, component kind 8 | **on the fan itself.** The fan is an Equipment Component: a RadiANT master with state pages, and the same service on BLE | An authenticated command: on RadiANT a page 32 burst (`MOVE_TO`, `0x28`, the speed in %; `SET_MODE`, `0x07`), on BLE the same body on the Control Point. The bridge holds a controller slot with the *head unit* role | `radiant-future-components.md` §12, `radiant-actuator.md` §14-15 |
-| **Matter, but not RadiANT** — an ordinary smart fan | **on the bridge only.** The fan has no ANT radio and never hears of RadiANT | Matter `On/Off` and `Level Control`, client-side, over Thread | this section |
+| **RadiANT** — device type `0x62`, component kind 8 | **on the fan itself.** The fan is an Equipment Component: a RadiANT master with state pages, and the same service on BLE | An authenticated command: on RadiANT a page 32 burst (`SET_SPEED` = `MOVE_TO`, `0x28`, the speed in %; `STOP`, `0x05`), on BLE the same body on the Control Point. The bridge holds a controller slot with the *head unit* role. Sink: `radiant_fan_sink.c` (`CONFIG_RADIANT_BRIDGE_FAN_SINK`), below | `radiant-future-components.md` §12, `radiant-actuator.md` §14-15 |
+| **Matter, but not RadiANT** — an ordinary smart fan | **on the bridge only.** The fan has no ANT radio and never hears of RadiANT | Matter `On/Off` and `Level Control`, client-side, over Thread (§8.4, unchanged) | this section |
 
 Two consequences worth stating, because each is easy to get backwards:
 
@@ -1592,6 +1592,71 @@ binding table (§5), and the same rule evaluator (§6) producing the same derive
 booleans. Only the final carrier differs, which is what the sink registry of
 section 4 is for — a `0x62` fan and a Matter fan are two sinks, not two
 architectures.
+
+**The RadiANT fan sink** (`radiant/src/bridge/radiant_fan_sink.c`,
+`<radiant/radiant_fan_sink.h>`, `CONFIG_RADIANT_BRIDGE_FAN_SINK`, default
+off). Implemented 2026-12-19. It reads only the rule evaluator's own outputs
+— the DERIVED occupancy samples *Worn*, *At Rest*, *Zone 2* and *Zone 3*
+(§6.1-6.2) — and drives the fan through `radiant_act_controller`, exactly as
+a head unit would:
+
+| The highest level over every worn strap | Speed (Kconfig default) |
+|---|---|
+| no strap worn | nothing sent; `STOP` after *T* (below) |
+| worn, at rest | `_SPEED_REST`, 0 % |
+| worn, below zone 2 | `_SPEED_EASY`, 30 % |
+| zone 2 | `_SPEED_ZONE2`, 60 % |
+| zone 3 | `_SPEED_ZONE3`, 100 % |
+
+- **Commands.** `Request Control` first in every session of the fan
+  (description revision `0xFF`, battery `0xFD`: the bridge has none), then
+  `SET_SPEED` with the command reason `0x25` (class 2 *external automation*,
+  detail 5 *physiology*; `radiant-actuator.md` §12.7). The fan rounds a
+  stepped or floored target up (future-components §12.3); the sink sends the
+  percentage and never treats the rounded value it reads back as a mismatch.
+- **Only on a change, rate limited.** A speed goes out when the rule's target
+  differs from the one the fan last took, never per sample (§12.2), and no two
+  speed or stop commands are closer than `_MIN_INTERVAL_S` (10 s): a target that moves inside
+  the interval is sent once, as its newest value, when the interval ends. One
+  command is in flight at a time, retransmitted each fan period (250 ms) until
+  a tagged page 33 answers it or the controller gives it up at 2.52 s.
+- **Override.** The fan's own controls rank as the rider remote and override
+  the bridge for the fan's override timeout (10 min by default, §12.3). The
+  sink stops on either sign — page 1 byte 4 bit 4 (*operator override*), or a
+  `SET_SPEED` answered *blocked: overridden* — and sends nothing until page 1
+  shows the override ended; then it sends the target it holds now, once.
+  Refused with no page 1 showing the override, it tries once more 630 s
+  after the refusal. (The fan core renews an override on each press at the
+  fan, so it ends at the timeout or a mode change, not at the rider's next
+  press.) Any other
+  refusal (battery, fault, mode) is not repeated for the same target.
+- **Stop after *T*.** §12.6: a head unit that drives a fan sends `STOP` when
+  its activity ends. Once no strap has been worn for `_STOP_AFTER_S` (60 s) —
+  taken off, or off the air, which liveness and the rule evaluator turn into
+  *Worn* false at once — the sink sends `STOP` (reason `0x20`), once. Only
+  after it drove the fan for a rider, so a bridge booting with nobody there
+  leaves alone a fan switched on by hand. `STOP` is obeyed during an
+  override (§12.5), which is the point: the rider has gone.
+- **The fan's link.** A fan unheard for 5 s is lost: nothing is sent to it.
+  Heard again — or restarted with a new session id, or showing page 1's
+  *at fallback* bit after its own *safe position after T* — it gets
+  `Request Control` if needed and the current target, once. A command left
+  unanswered makes the next one wait the minimum interval, doubling to 5 min
+  while nothing answers, so a fan the bridge hears but cannot reach is not
+  sent a burst train. A `STOP` given up that way is still owed and goes
+  again when the hold ends.
+- **The application's part.** The sink owns no radio and no keys. The
+  application pairs the fan with the head-unit role, keeps its
+  `struct radiant_act_ctl`, opens the fan's channel, and calls
+  `radiant_fan_sink_attach_ctl()`, `radiant_fan_sink_heard()` with every page
+  of the fan (in place of `radiant_act_ctl_hear()`), and `radiant_fan_sink_run()`
+  once a fan period; it sends each burst the sink hands it. In
+  `apps/dongle_thread` that is the Equipment Component controller of
+  `act_ctrl.c` for its kind-8 component.
+
+The withdrawn smart fan profile (device-profiles.md §5.2: the `0x60` envelope
+with page `0x10` *set level* commands) had no implementation, so nothing was
+removed with it: this sink is the first code on that path.
 
 **Neither is the generic case, and v1 does not attempt one.** An ANT+ device
 sending a generic command that the bridge relays to an arbitrary Matter actuator
