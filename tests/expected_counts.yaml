@@ -634,7 +634,11 @@ min_scenarios: 91
 # radiant.act_suspension +1, radiant.act_strength +1, equipment.glue +2, remote.link +2:
 # 31257 + 25.
 # merge (wip/ec-6k over 9585df27): 31281 + 25.
-min_testcases: 31306
+# 2026-12-19 (bluefin g6p1, wip/ec-6g): grouping by buttons (owner ruling 20), +13:
+# equipment.fwd's eq_gpair suite (src/eq_gpair.c): 31273 + 13.
+# merge (wip/ec-6g over 9585df27): 31281 + 13.
+# merge (wip/ec-6k over ffe26a82): 31294 + 25.
+min_testcases: 31319
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1636,7 +1640,11 @@ min_cases.equipment.glue: 13
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
 # once, lost bursts timing out, a member restart, the leader's front side, upstream retries.
-min_cases.equipment.fwd: 8
+# 2026-12-19 (bluefin g6p1, wip/ec-6g): 21, the eq_gpair suite - grouping by buttons, the
+# forwarding on it, riding, the window timed out, a gear changer without a window skipped,
+# a remote window, two rears, table full, regrouping (and a reused slot), the member's slot,
+# a front gone quiet during the keys and during the join.
+min_cases.equipment.fwd: 21
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

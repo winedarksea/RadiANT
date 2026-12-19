@@ -421,6 +421,88 @@ Rules of forwarding, so that a mixed pair behaves one way:
 A primary that runs the optional `0x22` leader runs it for the whole
 drivetrain, and reports its levers there (section 9).
 
+### 3.6.1 Grouping the rear and the front by buttons
+
+**The rear pairs, as a controller does** (owner ruling 20, 2026-12-19). The
+front opens a window and the rear is the pairer, with the pairing of
+actuator section 28.1 unchanged: the window, page 60 and page 61, X25519,
+the result frame and key confirmation. A rider or a shop groups the two
+with buttons alone. The hand handover of a slot and its key over a wire or
+a shell stays for factory pairing.
+
+**The steps:**
+
+1. **The front.** Hold its button (or use its configuration app, which
+   sends *Open Pairing Window* 2): it opens its **configuration window**
+   (page 60 byte 3 window 2) for 60 s and shows *pairing open, app*. The
+   action confirms *stationary* at the front (actuator section 12.9).
+2. **The rear.** Hold its button. It confirms *stationary*, and refuses at
+   once (*not stationary*) if its activity state is still not *stationary*
+   (a source says *active*): grouping is configuration, never done while
+   riding. Otherwise it runs a controller's pairing action (actuator
+   section 28.1.2) for a gear changer's configuration window: device type
+   `0x67`, any device number, proximity search, its transmit power
+   lowered. It searches at the awake slot (273 counts), because page 60
+   is sent in one slot of the grid and a search at 8190 counts would
+   rarely meet frame 0.
+3. **The keys** go as for any controller (28.1.4-28.1.6). The rear gets a
+   *configuration app* slot, pending.
+4. **Request Control** on the slot confirms it (28.1.6). Both sides show
+   *joined* once it is answered.
+5. **The old grouping goes**, if the rear had one with the **same front**:
+   it sends Request Control on its old slot under the old key, and when
+   that is answered *completed*, *Remove Controller* of the old slot on the
+   new one (a configuration app may remove any slot, actuator section 8).
+   Only the holder of the old key gets an answer, so a slot index the
+   front has since given to someone else is never touched. No answer
+   within the step's tries: the old slot is left for an app or the hold
+   to remove.
+6. **Set Controller Role** of its own slot to *bike coordinator*. From
+   then on it is the coordinator slot of the forwarding link (section 3.6,
+   actuator section 12.10), and the configuration room is free again for
+   an app. The rear stores the device number, the slot, `K_slot` and the
+   end of its counter block. The front's member follows the **newest**
+   coordinator slot it holds, so the link starts at the next burst.
+
+**What can go wrong, and what each side does:**
+
+| Case | Rear | Front |
+|---|---|---|
+| The rear is not stationary | Refuses at once, *not stationary*. Nothing goes on the air | Unchanged |
+| No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out after 2.5 s and the search goes on; after 30 s *failed: no window* | Unchanged |
+| Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
+| Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
+| The front's table is full | Frame 0 with room 0, or room 1, ends the attempt with *table full* before any key is exchanged | Unchanged |
+| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays | A pending slot is freed after 10 s. A confirmed slot that never became the coordinator stays a configuration app slot |
+| Grouping again | Replaces its grouping only once the new one is made; a failure keeps the old one | Follows the new coordinator slot; the old one is removed (step 5) |
+
+**Room.** Page 60 byte 6 counts the room for the window's role, the
+configuration app. The slot becomes a coordinator, after which the front
+needs a free slot again for the app room it keeps (section 4, *Room is
+kept*). So the rear asks for room 2.
+OWNER-PENDING: the component does not check the room kept on *Set
+Controller Role*, and frame 0 cannot say whether an app already holds a
+slot, so room 1 is refused even where it would fit. Recommended: the
+component checks the room on *Set Controller Role* (the reason *Controllers
+full*), and the rear then takes room 1.
+
+**Feedback.** The rear shows *looking for the window*, *exchanging keys*,
+*joining*, *grouped*, *failed*, *failed: no window*, *table full* and *not
+stationary*; the front *pairing open, app*, *joined* when it follows the
+new slot, and *the window ended, no primary joined*. With one light, the
+patterns of the guideline (dual-radio section 5.5).
+
+**Timers:** those of section 28.1.6; a step of the join sent again after
+1 s, 4 tries, given up 4 s after its first try whether or not the front
+still sends (its maximum age, 5 s, covers every try); and 60 s for the
+whole action, which also ends one whose front went quiet while page 61
+was going. With no page 48 heard yet, the rear asks for it with page 70
+once a second.
+
+**Reference:** `apps/equipment/src/eq_gpair.c` (the rear's side and the
+member's choice of slot), `CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`; tests
+in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
+
 ### 3.7 Front trim: hearing the other gear changer
 
 A front derailleur's cage position depends on the rear gear, and a
@@ -519,6 +601,8 @@ first, and opens its own only if it finds none.
 The one whose window was open becomes the member, and the other its
 primary, if it has that function. If neither has it, the two are grouped
 for trim only (section 3.7), and each needs its own lever pairing.
+A rear with the primary function is the pairer and the front opens the
+window (owner ruling 20): section 3.6.1.
 
 **Rules, each from a lesson of section 2:**
 
