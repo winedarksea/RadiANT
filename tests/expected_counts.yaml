@@ -556,8 +556,8 @@ min_scenarios: 72
 # 2026-12-18 (bluefin fbo3, 30863 executed): +215 (radiant.api.fast_offset, new).
 # 2026-12-19 (bluefin ec3a, EC plan 3a): +1871 (radiant.unit.mpsl_ext 1750 and
 # radiant.gate.ext 121, both new).
-# 2026-12-19 (bluefin ec3b, EC plan 3b): +21 (radiant.act, new).
-min_testcases: 30777
+# 2026-12-19 (bluefin ec3b, EC plan 3b): +22 (radiant.act, new).
+min_testcases: 30778
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1212,8 +1212,8 @@ min_cases.radiant.ftms: 34
 # radiant.act (2026-12-19, bluefin ec3b, EC plan 3b): radiant/tests/act - every
 # tests/vectors/ecomp/common.json vector and the section 28 subset (2), the core
 # against the controller end to end incl. the pairing window and the root set
-# (18), and the reference model's parity transcripts replayed (1).
-min_cases.radiant.act: 21
+# (19), and the reference model's parity transcripts replayed (1).
+min_cases.radiant.act: 22
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

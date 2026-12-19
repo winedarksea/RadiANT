@@ -351,6 +351,38 @@ ZTEST(act_core, test_stale_session_is_resent)
 		    RADIANT_ACT_BASIS_MEASURED);
 }
 
+ZTEST(act_core, test_forged_stale_refusal_is_not_resent)
+{
+	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, 70 };
+	uint8_t burst[24];
+	uint8_t page[8];
+	struct radiant_act_p33 st = {
+		.state = RADIANT_ACT_REJECTED,
+		.reason = RADIANT_ACT_R_STALE_SESSION,
+		.progress = 0xFF, .remaining = 0xFF,
+		.reason_class = 15,
+	};
+	struct radiant_act_p48 p48 = { .kind = 0 };
+	uint32_t n;
+
+	start(false);
+	st.slot = (uint8_t)slot_paired();
+	request_control();
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, body, 2, 0, burst,
+					   &n));
+	/* an untagged refusal naming it, then page 48 with the same id: the
+	 * id has not changed, so nothing is resent */
+	st.procedure = (uint16_t)n;
+	radiant_act_p33_encode(&st, page);
+	radiant_act_ctl_hear(&fx.ctl, fx.now, page, 8, NULL);
+	p48.session_id = fx.core.session_id;
+	radiant_act_p48_encode(&p48, page);
+	radiant_act_ctl_hear(&fx.ctl, fx.now, page, 8, NULL);
+	zassert_equal(fx.sends, 0);
+	/* still outstanding: a retransmission goes */
+	zassert_ok(radiant_act_ctl_retransmit(&fx.ctl, fx.now + 10, n, burst));
+}
+
 ZTEST(act_core, test_new_session_fails_outstanding)
 {
 	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, 70 };

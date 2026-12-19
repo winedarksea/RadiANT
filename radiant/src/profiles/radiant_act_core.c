@@ -426,7 +426,9 @@ static void slot_reset_session(struct radiant_act_slot *s)
 	s->newest_n = 0;
 }
 
-static void slot_remember(struct radiant_act_slot *s, uint32_t key, uint8_t proc)
+static void slot_remember(struct radiant_act_core *c,
+			  struct radiant_act_slot *s, uint32_t key,
+			  uint8_t proc)
 {
 	if (s->nresults == RADIANT_ACT_RESULTS_KEPT) {
 		memmove(&s->results[0], &s->results[1],
@@ -435,7 +437,18 @@ static void slot_remember(struct radiant_act_slot *s, uint32_t key, uint8_t proc
 	}
 	s->results[s->nresults].key = key;
 	s->results[s->nresults].proc = proc;
+	s->results[s->nresults].serial = c->procs[proc].serial;
 	s->nresults++;
+}
+
+/* A remembered result's procedure, or NULL when the pool entry has since
+ * been reused (an exhausted pool takes a referenced entry last). */
+static struct radiant_act_proc *result_proc(struct radiant_act_core *c,
+					    const struct radiant_act_result_ref *r)
+{
+	struct radiant_act_proc *p = &c->procs[r->proc];
+
+	return p->used && p->serial == r->serial ? p : NULL;
 }
 
 static struct radiant_act_proc *slot_result(struct radiant_act_core *c,
@@ -444,7 +457,7 @@ static struct radiant_act_proc *slot_result(struct radiant_act_core *c,
 {
 	for (uint8_t r = 0; r < s->nresults; r++) {
 		if (s->results[r].key == key) {
-			return &c->procs[s->results[r].proc];
+			return result_proc(c, &s->results[r]);
 		}
 	}
 	return NULL;
@@ -3979,6 +3992,9 @@ static uint32_t s28_message_index(struct radiant_act_core *c)
 	if (d < 0) {
 		d = 0;
 	}
+	if (d > (int64_t)1 << 37) {
+		d = (int64_t)1 << 37;  /* past any index: a new epoch below */
+	}
 	m = (d * 32768000 + counts) / (counts * 1000000);
 	if (m >= (int64_t)INDEX_LIMIT) {
 		s28_new_epoch(c);
@@ -4605,7 +4621,7 @@ static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 		    radiant_act_max_age_ms(data[1] >> 4,
 					   (uint32_t)default_max_age(c)),
 		    (uint16_t)(counter & 0xFFFFu));
-	slot_remember(s, counter, radiant_act_proc_index(c, p));
+	slot_remember(c, s, counter, radiant_act_proc_index(c, p));
 	return p;
 }
 
@@ -4648,7 +4664,7 @@ static struct radiant_act_proc *ri_accepted(struct radiant_act_core *c,
 	p = command(c, s->index, RADIANT_ACT_TRANSPORT_RADIANT, &f, true, counter,
 		    h->action == RADIANT_ACT_ACTION_RELEASED ? 0 : age,
 		    ri_max > 1000 ? ri_max : 1000, (uint16_t)(counter & 0xFFFFu));
-	slot_remember(s, counter, radiant_act_proc_index(c, p));
+	slot_remember(c, s, counter, radiant_act_proc_index(c, p));
 	return p;
 }
 
@@ -4676,9 +4692,13 @@ static struct radiant_act_proc *rx_ri(struct radiant_act_core *c,
 
 			if ((k & 0xFFFu) == h.counter_lo &&
 			    radiant_act_ri_verify(&s->k_sess, &peer, k, data)) {
-				struct radiant_act_proc *p = &c->procs[s->results[r].proc];
+				struct radiant_act_proc *p =
+					result_proc(c, &s->results[r]);
 				uint8_t page[8];
 
+				if (p == NULL) {
+					continue;
+				}
 				page33(c, p, page);
 				tag_push(c, s->index, k, page);
 				return p;
@@ -4686,7 +4706,8 @@ static struct radiant_act_proc *rx_ri(struct radiant_act_core *c,
 		}
 		counter = radiant_act_ri_full_counter(h.counter_lo, s->has_last_counter,
 						      s->last_counter);
-		if (!radiant_act_ri_verify(&s->k_sess, &peer, counter, data)) {
+		if (counter == 0u ||
+		    !radiant_act_ri_verify(&s->k_sess, &peer, counter, data)) {
 			continue;
 		}
 		return ri_accepted(c, s, &h, counter);
@@ -5074,7 +5095,7 @@ struct radiant_act_proc *radiant_act_ble_command(struct radiant_act_core *c,
 	p = command(c, slot, RADIANT_ACT_TRANSPORT_BLE, &f, false, 0, 0,
 		    default_max_age(c), c->ble_proc_id);
 	if (has_seq) {
-		slot_remember(s, key, radiant_act_proc_index(c, p));
+		slot_remember(c, s, key, radiant_act_proc_index(c, p));
 	}
 	return p;
 }

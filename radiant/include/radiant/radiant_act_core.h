@@ -162,6 +162,8 @@ static inline bool radiant_act_proc_terminal(const struct radiant_act_proc *p)
 struct radiant_act_result_ref {
 	uint32_t key;          /* RadiANT counter, or BLE (opcode << 8 | seq) */
 	uint8_t proc;          /* index in the pool */
+	uint32_t serial;       /* that procedure's serial: a reused entry is
+				* not this result */
 };
 
 struct radiant_act_slot {

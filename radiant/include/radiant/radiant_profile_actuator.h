@@ -366,7 +366,8 @@ uint8_t radiant_act_ri_press_id(uint8_t low2, uint8_t action, bool have_p,
 				uint8_t p, bool have_open, uint8_t open_press);
 
 /* 14.4: the smallest counter above `last` (or above -1 with none) whose low
- * 12 bits are `low12`: 1 to 4096 above it. */
+ * 12 bits are `low12`: 1 to 4096 above it; 0 when that would pass
+ * 2^32 - 1 (the counter space is used up). */
 uint32_t radiant_act_ri_full_counter(uint16_t low12, bool have_last,
 				     uint32_t last);
 

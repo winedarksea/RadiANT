@@ -138,8 +138,9 @@ uint32_t radiant_act_ri_full_counter(uint16_t low12, bool have_last,
 				     uint32_t last)
 {
 	/* Python: base = (last + 1) & ~0xFFF; cand = base | low12; cand +=
-	 * 0x1000 when cand <= last. 64-bit so last = 0xFFFFFFFF cannot wrap
-	 * into a smaller counter. */
+	 * 0x1000 when cand <= last. Past 2^32 - 1 there is no such counter:
+	 * 0, which no controller uses (counters start at 1), and the caller
+	 * refuses it. */
 	int64_t l = have_last ? (int64_t)last : -1;
 	int64_t base = (l + 1) & ~(int64_t)0xFFF;
 	int64_t cand = base | (int64_t)(low12 & 0xFFFu);
@@ -147,7 +148,7 @@ uint32_t radiant_act_ri_full_counter(uint16_t low12, bool have_last,
 	if (cand <= l) {
 		cand += 0x1000;
 	}
-	return (uint32_t)cand;
+	return cand > (int64_t)UINT32_MAX ? 0u : (uint32_t)cand;
 }
 
 /* ── Ages ───────────────────────────────────────────────────────────────── */

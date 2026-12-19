@@ -171,6 +171,7 @@ int radiant_act_ctl_command(struct radiant_act_ctl *c, int64_t now_ms,
 	}
 	p = alloc(c);
 	p->counter = n;
+	p->session_id = c->session_id;
 	p->outstanding = true;
 	p->t0_ms = now_ms;
 	p->max_age_code = max_age_code;
@@ -239,6 +240,7 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 	}
 	p = alloc(c);
 	p->counter = n;
+	p->session_id = c->session_id;
 	p->outstanding = true;
 	p->is_ri = true;
 	p->t0_ms = now_ms;
@@ -278,6 +280,7 @@ static void resend(struct radiant_act_ctl *c, int64_t now_ms,
 	}
 	p = alloc(c);
 	p->counter = n;
+	p->session_id = c->session_id;
 	p->outstanding = true;
 	p->t0_ms = copy.t0_ms;
 	p->max_age_code = code;
@@ -314,10 +317,17 @@ static void hear_session(struct radiant_act_ctl *c, int64_t now_ms,
 	if (!c->have_session || sid != c->session_id) {
 		(void)radiant_act_ctl_set_session(c, sid);
 	}
-	/* resend in the order they were marked stale (by serial) */
+	/* resend in the order they were sent (by serial) */
 	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
 		if (c->procs[i].used && c->procs[i].stale) {
-			stale[n_stale++] = c->procs[i].counter;
+			size_t j = n_stale++;
+
+			while (j > 0 && find(c, stale[j - 1])->serial >
+					c->procs[i].serial) {
+				stale[j] = stale[j - 1];
+				j--;
+			}
+			stale[j] = c->procs[i].counter;
 		}
 	}
 	for (size_t i = 0; i < n_stale; i++) {
@@ -327,6 +337,11 @@ static void hear_session(struct radiant_act_ctl *c, int64_t now_ms,
 			continue;
 		}
 		p->stale = false;
+		if (p->session_id == sid) {
+			/* the id has not changed: the refusal was not about
+			 * this command (or was forged); it stays outstanding */
+			continue;
+		}
 		p->outstanding = false;
 		if (!p->is_ri && c->have_session) {
 			resend(c, now_ms, p);
@@ -502,6 +517,7 @@ static void root_unwrap(struct radiant_act_pairer *p)
 		return;                       /* not ours, or not this answer */
 	}
 	if (p->root.have && got.generation < p->root.generation) {
+		memset(&got, 0, sizeof(got));
 		return;                       /* never below the highest G */
 	}
 	p->root = got;

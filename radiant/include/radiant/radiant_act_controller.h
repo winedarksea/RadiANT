@@ -69,6 +69,7 @@ struct radiant_act_ctl_proc {
 	uint8_t body_len;
 	uint8_t body[8];
 	uint32_t counter;
+	uint32_t session_id; /* the session it was sent under */
 	uint32_t serial;     /* insertion order, for eviction */
 	int64_t t0_ms;
 };
@@ -118,7 +119,10 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
  * the counter whose result a verified tagged page 33 just set, 0 otherwise.
  * Page 48 sets the session (failing the old session's outstanding commands
  * with *restart*) and resends each command answered *rejected: stale session*
- * through io.send, or expires it past its maximum age or 2.52 s. */
+ * through io.send, or expires it past its maximum age or 2.52 s. The
+ * refusal is untagged, so a command is resent only when page 48 shows an id
+ * other than the one it was sent under: a forged refusal cannot make a
+ * relative command run twice (the reference model resends on any page 48). */
 int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 			 const uint8_t *data, size_t len, uint32_t *counter);
 
