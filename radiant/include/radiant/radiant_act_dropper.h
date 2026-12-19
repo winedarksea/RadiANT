@@ -111,6 +111,12 @@ struct radiant_act_dropper_config {
 	uint16_t max_release;     /* parameter 18's value at the start, 0.1 s */
 	uint8_t default_release;  /* parameter 16's value at the start */
 	double rate_pct_ms;       /* the post's speed, % per ms */
+	/* The library simulates the post: its dead reckoning is the position
+	 * and it starts extended (the model, the reference devices). False
+	 * on a post with position sensing: the position is known only from
+	 * radiant_act_dropper_measure(), unknown (0xFF, basis 3) until the
+	 * first reading (24.2), and what needs it waits for it. */
+	bool simulated;
 };
 
 /* The kind's state (radiant_act_core.kind_state). */
@@ -138,6 +144,7 @@ struct radiant_act_dropper {
 	bool has_last_tick;
 	radiant_act_ms_t last_tick;
 	bool defaults_applied;    /* parameters 16 and 18 from the config */
+	bool known;               /* the position is known (24.2) */
 };
 
 extern const struct radiant_act_kind_ops radiant_act_dropper_ops;
@@ -155,6 +162,10 @@ void radiant_act_dropper_init(struct radiant_act_dropper *d,
 void radiant_act_dropper_configure(const struct radiant_act_dropper_config *dc,
 				   struct radiant_act_config *cfg);
 
+/* The position sensor's reading, %, 0-100 (a post with position sensing
+ * that is not simulated). */
+void radiant_act_dropper_measure(struct radiant_act_core *c,
+				 radiant_act_ms_t now, uint8_t pct);
 /* What moves a released passive post (set_force): -1 the rider's weight,
  * +1 the spring, 0 nothing. */
 void radiant_act_dropper_set_force(struct radiant_act_core *c,

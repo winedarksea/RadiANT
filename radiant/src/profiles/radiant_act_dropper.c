@@ -96,6 +96,15 @@ void radiant_act_dropper_init(struct radiant_act_dropper *d,
 	d->position = 100.0;
 	d->force = 1;
 	d->rp = RADIANT_ACT_NO_PROC;
+	/* 24.2: a real sensing post knows nothing until its first reading */
+	d->known = dc->simulated || !dc->position_sensing;
+}
+
+/* Dead reckoning moves the position: a simulated post, or one with no
+ * position sensing (its basis is *assumed*). */
+static bool reckons(const struct radiant_act_dropper *d)
+{
+	return d->cfg.simulated || !d->cfg.position_sensing;
 }
 
 void radiant_act_dropper_configure(const struct radiant_act_dropper_config *dc,
@@ -212,7 +221,16 @@ static void release(struct radiant_act_core *c, struct radiant_act_proc *p,
 	if (radiant_act_motion_gate(c, p, false, true, false)) {
 		return;
 	}
+	/* a target or an end needs the position (24.2) */
+	if (!d->known && (rk == REL(TARGETED) ||
+			  (rk == REL(CONDITIONAL) &&
+			   (arg & 0xFFu) != RADIANT_ACT_DROPPER_COND_SETTLED))) {
+		radiant_act_set(c, p, ST(BLOCKED), R(MEASUREMENT_STALE), -1, -1);
+		return;
+	}
 	d->r_kind = rk;
+	/* a release supersedes a move: its target goes with it */
+	d->has_target = false;
 	if (rk == REL(TIMED)) {
 		int64_t tenths = arg != 0xFFFFu
 					 ? (int64_t)arg
@@ -258,7 +276,13 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 {
 	struct radiant_act_dropper *d = post_of(c);
 
-	if (radiant_act_motion_gate(c, p, true, false, false)) {
+	/* 9: a move to the safe state (extended) is obeyed on a fault or a
+	 * low battery */
+	if (radiant_act_motion_gate(c, p, true, target == 100u, false)) {
+		return;
+	}
+	if (!d->known) {
+		radiant_act_set(c, p, ST(BLOCKED), R(MEASUREMENT_STALE), -1, -1);
 		return;
 	}
 	if (radiant_act_dropper_release_proc(c) != NULL) {
@@ -401,6 +425,13 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 			*reason = R(NOT_SUPPORTED);
 			return true;
 		}
+		/* 24.3: a targeted or conditional argument is byte 1; byte 2
+		 * is 0xFF */
+		if ((rk == REL(TARGETED) || rk == REL(CONDITIONAL)) &&
+		    (p->f.p[1] >> 8) != 0xFF) {
+			*reason = R(INVALID_PARAMETER);
+			return true;
+		}
 	}
 	if (p->opcode == OP(SET_POSITION) && p->f.p[0] != 0 && p->f.p[0] != 1) {
 		/* the model's: lowered and extended only, no preset heights */
@@ -476,6 +507,24 @@ static void stop_motion(struct radiant_act_core *c)
 						    : (uint16_t)duration);
 	}
 	d->has_target = false;
+}
+
+/* Dropper.motion_survives: the common rule (12.12, 9). A release is no
+ * powered motion and goes to the safe state, so a fault or a low battery
+ * leaves it; a powered move to extended (the safe state) goes on too. The
+ * lock ends both. */
+static bool motion_survives(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p, uint8_t reason)
+{
+	const struct radiant_act_dropper *d = post_of(c);
+
+	if (reason == R(LOCKED)) {
+		return false;
+	}
+	if (is_release(c, p)) {
+		return true;
+	}
+	return d->has_target && d->target == 100u;
 }
 
 static void on_link_lost(struct radiant_act_core *c, uint8_t slot)
@@ -562,6 +611,16 @@ static bool gesture_holds(const struct radiant_act_core *c, uint8_t rp)
 	return false;
 }
 
+/* The post has not moved for the settle time (parameter 19). */
+static bool condition_met_settled(struct radiant_act_core *c,
+				  const struct radiant_act_dropper *d)
+{
+	double settle = 10.0 * (double)param_or(c, RADIANT_ACT_DROPPER_P_SETTLE,
+						 30);
+
+	return d->has_settled && (double)(c->now - d->settled_since) >= settle;
+}
+
 static bool condition_met(struct radiant_act_core *c,
 			  const struct radiant_act_dropper *d)
 {
@@ -597,7 +656,7 @@ static void tick(struct radiant_act_core *c)
 	d->has_last_tick = true;
 	d->last_tick = c->now;
 	rp = radiant_act_dropper_release_proc(c);
-	if (rp != NULL && !powered(d) && d->force != 0 && dt > 0) {
+	if (rp != NULL && !powered(d) && d->force != 0 && dt > 0 && reckons(d)) {
 		double before = d->position;
 		double x = d->position +
 			   (double)d->force * d->cfg.rate_pct_ms * (double)dt;
@@ -627,6 +686,16 @@ static void tick(struct radiant_act_core *c)
 			if ((d->position <= (double)d->r_target) == d->r_above ||
 			    fabs_(d->position - (double)d->r_target) < 0.5) {
 				end_release(c, END(TARGET), -1);
+			} else if (((d->force > 0 && d->position >= 100.0) ||
+				    (d->force < 0 && d->position <= 0.0)) &&
+				   condition_met_settled(c, d)) {
+				/* the post has settled at the end the force
+				 * holds it against, away from the target: the
+				 * release ends there (it never would).
+				 * OWNER-PENDING: the cause of a targeted release
+				 * that settles short: 5 *condition met* (the post
+				 * settled) here; 24.4 has no cause for it. */
+				end_release(c, END(CONDITION), -1);
 			}
 			break;
 		case REL(CONDITIONAL):
@@ -654,19 +723,42 @@ static void tick(struct radiant_act_core *c)
 	m = radiant_act_motion(c);
 	if (powered(d) && m != NULL && m->state == ST(EXECUTING) &&
 	    d->has_target) {
-		double step = d->cfg.rate_pct_ms * (double)dt;
+		/* a real sensing post arrives on a reading */
+		double step = reckons(d) ? d->cfg.rate_pct_ms * (double)dt : 0.5;
 
-		if (fabs_((double)d->target - d->position) <= step) {
+		if (fabs_((double)d->target - d->position) <= step ||
+		    (!reckons(d) &&
+		     fabs_((double)d->target - d->position) < 0.5)) {
 			d->position = (double)d->target;
 			d->has_target = false;
 			radiant_act_set(c, m, ST(COMPLETED), completion_basis(d), -1,
 					-1);
+		} else if (!reckons(d)) {
+			/* the motor runs; the sensor reports */
 		} else if ((double)d->target > d->position) {
 			d->position += step;
 		} else {
 			d->position -= step;
 		}
 	}
+}
+
+void radiant_act_dropper_measure(struct radiant_act_core *c,
+				 radiant_act_ms_t now, uint8_t pct)
+{
+	struct radiant_act_dropper *d = post_of(c);
+	double v = pct > 100u ? 100.0 : (double)pct;
+
+	if (now > c->now) {
+		c->now = now;
+	}
+	if (!d->known || v != d->position) {
+		d->has_settled = true;
+		d->settled_since = c->now;
+		radiant_act_state_page_changed(c);
+	}
+	d->position = v;
+	d->known = true;
 }
 
 static void reset_counters(struct radiant_act_core *c, uint8_t group)
@@ -769,8 +861,8 @@ void radiant_act_dropper_page1_now(struct radiant_act_core *c,
 	radiant_act_last(c, &state, &slot);
 	p->seq = c->seq;
 	p->mode = c->mode;
-	p->position = d->cfg.position_sensing ||
-				      d->release == RADIANT_ACT_DROPPER_HOLDING
+	p->position = d->known && (d->cfg.position_sensing ||
+				   d->release == RADIANT_ACT_DROPPER_HOLDING)
 			      ? round_pct(d->position)
 			      : 0xFFu;
 	p->requested = d->has_target ? d->target : 0xFFu;
@@ -787,7 +879,9 @@ void radiant_act_dropper_page1_now(struct radiant_act_core *c,
 	p->locked = c->locked;
 	p->last_state = state;
 	p->last_slot = slot;
-	if (d->cfg.position_sensing) {
+	if (!d->known) {
+		p->basis = 3u; /* unknown (24.2) */
+	} else if (d->cfg.position_sensing) {
 		p->basis = ST(BASIS_MEASURED);
 	} else {
 		p->basis = d->release == RADIANT_ACT_DROPPER_HOLDING
@@ -836,10 +930,11 @@ void radiant_act_dropper_page2_now(struct radiant_act_core *c,
 	struct radiant_act_dropper *d = post_of(c);
 
 	p->seq = c->seq;
-	p->height = d->cfg.position_sensing
-			    ? (uint16_t)(int64_t)(d->position *
-						  (double)d->cfg.travel / 100.0)
-			    : 0xFFFDu;
+	p->height = !d->cfg.position_sensing ? 0xFFFDu
+		    : !d->known		     ? 0xFFFFu
+					     : (uint16_t)(int64_t)(d->position *
+							   (double)d->cfg.travel /
+							   100.0);
 	p->travel = d->cfg.travel;
 	p->release_count = d->release_count;
 	p->decision_reason = c->decision_reason;
@@ -1078,6 +1173,7 @@ const struct radiant_act_kind_ops radiant_act_dropper_ops = {
 	.end_momentary = end_momentary,
 	.default_action = default_action,
 	.stop_motion = stop_motion,
+	.motion_survives = motion_survives,
 	.fallback = fallback,
 	.on_new_session = on_new_session,
 	.on_link_lost = on_link_lost,

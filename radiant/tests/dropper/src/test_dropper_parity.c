@@ -171,6 +171,7 @@ static void build(const struct dropper_run *run, bool ble)
 	dc.travel = v->travel;
 	dc.max_release = v->max_release;
 	dc.default_release = v->default_release;
+	dc.simulated = true; /* the model's post */
 	radiant_act_dropper_init(&post, &dc);
 	radiant_act_config_defaults(&cfg, RADIANT_ACT_KIND_DROPPER);
 	radiant_act_dropper_configure(&dc, &cfg);
