@@ -2720,7 +2720,7 @@ Normative text: [radiant-actuator.md](radiant-actuator.md) section 24; the commo
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -2773,7 +2773,7 @@ Normative text: [radiant-actuator.md](radiant-actuator.md) section 25; the commo
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -2829,7 +2829,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -2881,7 +2881,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -2937,7 +2937,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -2989,7 +2989,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -3056,7 +3056,7 @@ section is its summary in the profile list.
 | `0x38` | Statistics | Common page 56 |
 | `0x39` | Declarations | Common page 57; kind ids 16-23 |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70; history for a paired controller |
@@ -3117,7 +3117,7 @@ no channel.
 | `0x38` | Statistics | Common page 56 |
 | `0x39` | Declarations | Common page 57; kind ids 16-19 |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
-| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
 | `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70 |

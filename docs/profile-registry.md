@@ -574,7 +574,7 @@ rule this registry already states for device types.
 | `0x62` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56, layout only |
 | `0x62` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57: one declaration record per page |
 | `0x62` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused in v1 |
-| `0x62` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x62` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x62` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x62` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x62` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -609,7 +609,7 @@ rule this registry already states for device types.
 | `0x63` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56, layout only |
 | `0x63` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57: one declaration record per page |
 | `0x63` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused in v1 |
-| `0x63` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x63` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x63` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x63` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x63` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -640,7 +640,7 @@ rule this registry already states for device types.
 | `0x64` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56, layout only |
 | `0x64` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57: one declaration record per page |
 | `0x64` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused in v1 |
-| `0x64` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x64` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x64` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x64` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x64` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -675,7 +675,7 @@ rule this registry already states for device types.
 | `0x65` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56, layout only |
 | `0x65` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57: one declaration record per page |
 | `0x65` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused in v1 |
-| `0x65` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x65` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x65` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x65` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x65` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -718,7 +718,7 @@ rule this registry already states for device types.
 | `0x66` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56 |
 | `0x66` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57; kind ids 16-23 |
 | `0x66` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused by this kind |
-| `0x66` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x66` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x66` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x66` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x66` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70; history for a paired controller |
@@ -749,7 +749,7 @@ rule this registry already states for device types.
 | `0x67` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56 |
 | `0x67` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57; kind ids 16-19 |
 | `0x67` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused by this kind |
-| `0x67` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x67` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x67` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x67` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x67` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70 |
@@ -781,7 +781,7 @@ rule this registry already states for device types.
 | `0x73` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56, layout only |
 | `0x73` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57: one declaration record per page |
 | `0x73` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused in v1 |
-| `0x73` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x73` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x73` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x73` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x73` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70: ANT+ request with an entry selector, or a record request |
@@ -813,7 +813,7 @@ rule this registry already states for device types.
 | `0x74` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56, layout only |
 | `0x74` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57: one declaration record per page |
 | `0x74` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused in v1 |
-| `0x74` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x74` | `0x3C` | Pairing | `docs/radiant-actuator.md` 28.1 | Common page 60: the open pairing window, the component's key set, the result, the wrapped broadcast root |
 | `0x74` | `0x3D` | Pairing answer | `docs/radiant-actuator.md` 28.1 | Common page 61: the controller's key set, acknowledged data |
 | `0x74` | `0x3E-0x45` | Reserved | — | Unassigned |
 | `0x74` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70: ANT+ request with an entry selector, or a record request |

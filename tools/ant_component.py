@@ -30,13 +30,15 @@ Two layers:
      ``key_id``, ``k_session``, ``b0``.
    - The burst carriage: ``burst_split(data) -> [(seq, last, payload)]`` and
      ``BurstAssembler``.
-   - Section 28 frames (the stable part): ``encode_pairing_beacon``,
+   - Section 28 frames: ``encode_pairing_beacon``,
      ``encode_pairing_result``, ``encode_key_frame``, ``encode_root_frame``
      (from the wrapped bytes), ``encode_pairing_frame(page, fields)``,
      ``decode_pairing_frame(data)`` (alias ``decode_pairing_beacon``; it
      selects the frame by page and byte 1: beacon, result, key or root),
      ``pairing_key_set`` / ``key_set_ok`` and ``KeySetAssembler``; page 49
-     subpage 3 (``w``, ``message_index``) through ``encode_page``.
+     subpage 3 (``w``, ``generation``, ``key_epoch``, ``message_index``)
+     through ``encode_page``. The section 28 keys (``k_p1``, ``bcast_wrap``,
+     ``xauth_window_tag``) are in tools/ant_section28.py.
 
 2. **State machines**, driven by an injected clock so every run is
    deterministic:
@@ -87,19 +89,24 @@ BLE:
 
 Recording: every byte the component sends or takes is appended to
 ``component.trace`` as a ``TraceRecord(t, radio, direction, what, data)``.
-Hooks for the parts not settled yet:
+Section 28 (pairing on RadiANT, page 1 X_AUTH) lives in
+tools/ant_section28.py, so a revision touches one file; this module calls
+it through ``Section28Hooks``. A component takes ``section28=`` an
+``ant_section28.ComponentSection28(x_auth=False, w=4)``; without one it
+gets pairing on and X_AUTH off. The simulator side:
 
-- ``Section28Hooks``: section 28 is under revision (key confirmation before
-  the slot, a replay floor on the X_AUTH index, a broadcast-only rotating
-  root for page 1). A component takes ``section28=<Section28Hooks
-  subclass>``; the default leaves section 28 off (no page 60, page 1 byte 7
-  0xFF, no subpage 3, page 61 frames counted in ``pair_counts["ignored"]``).
-  The hooks: ``window_opened``, ``window_closed``, ``pick`` (page 60 in the
-  rotation), ``receive`` (page 61), ``tick``, ``keeps_awake``,
-  ``x_auth_declared``, ``page1_byte7``, ``subpage3`` and ``note_sent``.
-  ``component.pairing_beacon()`` builds frame 0 from the component's state
-  and ``component.room_for(role)`` gives its room byte.
-- ``Component.app_route_remote`` (None).
+- A window: ``component.open_window(WINDOW_REMOTE)`` puts page 60 in the
+  even messages; ``ant_section28.RadiantPairer`` is the controller (feed it
+  ``candidate``/``hear``/``next_reply``/``acked``/``answered``/``tick``);
+  its page 61 frames go to ``component.radiant_receive``. The slot is
+  pending until the controller's Request Control is accepted.
+- X_AUTH: ``ant_section28.XAuthReceiver(k_bcast, generation, devnum,
+  period_ms)`` judges page 1 windows; ``component.s28`` holds the root,
+  generation, key epoch and ``message_index(component)``.
+- Counters: ``component.pair_counts`` (opened, completed, failed_two,
+  pending_freed, ignored, rotations).
+
+Other hooks: ``Component.app_route_remote`` (None).
 
 Local actions at the component (a button, a dial, a teach step) are methods:
 ``confirm_stationary()``, ``local_teach(step)``, and each kind's own
@@ -2375,7 +2382,12 @@ PAGE_PAIRING_REPLY = 61
 PAIR_KEY_FRAMES = 6
 PAIR_BEACON_COUNT = 1 + PAIR_KEY_FRAMES      # frame 0, then the key set
 PAIR_ROOT_FRAMES = 4
-PAIR_JOINED, PAIR_FAILED, PAIR_TABLE_FULL, PAIR_REFUSED = 0, 1, 2, 3
+# Result status (28.1.6): 0 accepted (the slot is pending key confirmation),
+# 1 failed (two senders), 2 table full, 3 window ended with a set incomplete
+PAIR_ACCEPTED, PAIR_FAILED, PAIR_TABLE_FULL, PAIR_INCOMPLETE = 0, 1, 2, 3
+PAIR_PENDING_MS = 10000.0          # a pending slot unconfirmed is freed
+PAIR_KEYS_WAIT_MS = 10000.0        # controller: six key frames after frame 0
+PAIR_ANSWER_WAIT_MS = 5000.0       # controller: Request Control answered
 PAIR_WINDOW_MS = 60000.0
 PAIR_CANDIDATE_WAIT_MS = 2500.0
 PAIR_COLLECT_MS = 1000.0
@@ -2392,7 +2404,8 @@ PAGE60_BEACON = [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
                  f("position", 4, 0, 16), f("room", 6), f("remaining_s", 7)]
 PAGE60_RESULT = [k(1, 0, 8, 0x00), f("status", 2), f("slot", 3),
                  f("key_id", 4, 0, 32)]
-PAGE49[3] = [k(1, 0, 8, 3), f("w", 2), f("message_index", 3, 0, 32)]
+PAGE49[3] = [k(1, 0, 8, 3), f("w", 2, 0, 4), f("generation", 2, 4, 4),
+             f("key_epoch", 3, 0, 16), f("message_index", 5, 0, 24)]
 # Section 28.2.1: page 49 subpage 1 byte 2 bit 7 declares page 1 X_AUTH.
 PAGE49[1] = [f("x_auth", 2, 7, 1) if isinstance(item, K) and item.byte == 2
              and item.bit == 7 else item for item in PAGE49[1]]
@@ -2491,8 +2504,8 @@ class KeySetAssembler:
 
 def encode_pairing_frame(page, fields) -> bytes:
     """A page 60 or 61 frame from fields: `frame` beacon, result, key
-    (index, pubkey) or root (index, and `wrapped` hex or the pairing's
-    shared, pub_a, pub_b and k_root)."""
+    (index, pubkey) or root (index, and `wrapped` hex or k_slot,
+    generation, base_devnum and k_bcast, section 28.2.4)."""
     frame = fields.get("frame")
     if frame == "beacon":
         return encode_pairing_beacon(fields)
@@ -2506,44 +2519,35 @@ def encode_pairing_frame(page, fields) -> bytes:
         if "wrapped" in fields:
             wrapped = bytes.fromhex(fields["wrapped"])
         else:
-            wrapped = CRYPTO.pair_wrap_root(
-                bytes.fromhex(fields["shared"]), bytes.fromhex(fields["pub_a"]),
-                bytes.fromhex(fields["pub_b"]), bytes.fromhex(fields["k_root"]))
+            wrapped = section28().bcast_wrap(
+                bytes.fromhex(fields["k_slot"]), fields["generation"],
+                fields["base_devnum"], bytes.fromhex(fields["k_bcast"]))
         return encode_root_frame(fields["index"], wrapped)
     raise ValueError("no pairing frame %r" % frame)
 
 
-def _frozen28_k_auth(k_root: bytes, session_id: int, devnum: int) -> bytes:
-    """K_auth as section 28.2 was frozen at 5157435b, kept only to check
-    that text's reference vectors. Section 28 is under revision (a
-    broadcast-only rotating root replaces K_root for page 1): the state
-    machines do not use this; Section28Hooks stands in for them."""
-    return CRYPTO.kdf(bytes(k_root), "auth", session_id, devnum)
-
-
-def _frozen28_xauth_tag(key: bytes, devnum: int, window_start: int,
-                        packets) -> bytes:
-    """The X_AUTH window tag as frozen at 5157435b (vector checking only):
-    trunc_8W(CMAC(K_auth, nonce || p_0[0..6] || ...)), the window's first
-    message index split over the epoch (high 16) and counter (low 16)
-    fields, domain 0x02."""
-    message = CRYPTO.nonce_block(window_start >> 16, devnum,
-                                 window_start & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
-    for packet in packets:
-        message += bytes(packet)[:7]
-    return CRYPTO.cmac(bytes(key), message)[:len(packets)]
+def section28():
+    """tools/ant_section28.py: the section 28 keys, the pairing window and
+    the page 1 X_AUTH logic, kept in one module so a revision touches one
+    file. Loaded on first use (it imports this module)."""
+    name = "ant_section28"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, _HERE / "ant_section28.py")
+        module = importlib.util.module_from_spec(spec)
+        module._AC = sys.modules[__name__]
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 
 
 class Section28Hooks:
-    """The parts of section 28 still under revision, as hooks. The frame
-    codecs (pages 60 and 61), their selectors and the page 49 subpage 3
-    layout are implemented above; the pairing-window state machine (who
-    gets a slot and when, key confirmation, the root) and page 1 X_AUTH
-    (its key, anchor, replay floor and verification) are not. A component
-    calls these; the defaults leave section 28 off, so the component
-    behaves as before it: no page 60 on the air, page 1 byte 7 0xFF, no
-    subpage 3, and page 61 frames counted and dropped. Subclass and pass
-    as ``make_component(..., section28=hooks)`` to model the revision."""
+    """The interface between a component and section 28. The frame codecs
+    (pages 60 and 61, page 49 subpage 3) are above; the window's state
+    machine and page 1 X_AUTH are tools/ant_section28.py's
+    ComponentSection28, which implements these. This base class is
+    section 28 switched off: no page 60, page 1 byte 7 0xFF, no subpage 3,
+    page 61 frames counted and dropped."""
 
     def window_opened(self, component):
         """A pairing window opened (the RadiANT side may start beaconing)."""
@@ -2582,6 +2586,21 @@ class Section28Hooks:
     def note_sent(self, component, page):
         """Every page the component sent (for window bookkeeping)."""
 
+    def routine_allowed(self, component, n):
+        """False sends page 1 where a routine page would go (28.1.1: routine
+        pages pause while page 60 is on; 28.2.6: whole windows)."""
+        return True
+
+    def request_control_accepted(self, component, slot):
+        """A RadiANT slot's Request Control was accepted (key confirmation,
+        root delivery, 28.1.6 and 28.2.4-28.2.5)."""
+
+    def slot_removed(self, component, slot, cause):
+        """A slot was freed; cause 2 is a replacement (28.2.5)."""
+
+    def session_started(self, component):
+        """A new session id was drawn (the key epoch advances, 28.2.4)."""
+
 
 # --------------------------------------------------------------------------
 # Reference vectors (tests/vectors/ecomp): one encoder and one decoder
@@ -2609,13 +2628,23 @@ def encode_vector(kind: int, vec: dict) -> bytes:
             return k_slot_from_dh(bytes.fromhex(fields["shared"]),
                                   bytes.fromhex(fields["pub_a"]),
                                   bytes.fromhex(fields["pub_b"]))
-        if what == "K_auth, component":
-            return _frozen28_k_auth(bytes.fromhex(fields["k_root"]),
-                                    fields["session_id"], fields["devnum"])
+        if what == "K_p1":
+            s28 = section28()
+            if fields.get("kdf_block") and fields["kdf_block"] != \
+                    CRYPTO.kdf_block("pg1", fields["key_epoch"],
+                                     fields["base_devnum"]).hex().upper():
+                raise ValueError("kdf_block does not match")
+            return s28.k_p1(bytes.fromhex(fields["k_bcast"]),
+                            fields["key_epoch"], fields["base_devnum"])
+        if what == "broadcast root wrap":
+            return section28().bcast_wrap(
+                bytes.fromhex(fields["k_slot"]), fields["generation"],
+                fields["base_devnum"], bytes.fromhex(fields["k_bcast"]))
         if what == "X_AUTH window tag, component":
-            key = _frozen28_k_auth(bytes.fromhex(fields["k_root"]),
-                                   fields["session_id"], fields["devnum"])
-            return _frozen28_xauth_tag(
+            s28 = section28()
+            key = s28.k_p1(bytes.fromhex(fields["k_bcast"]),
+                           fields["key_epoch"], fields["base_devnum"])
+            return s28.xauth_window_tag(
                 key, fields["devnum"], fields["window_start"],
                 [bytes.fromhex(x) for x in fields["pages"]])
         if what == "B0":
@@ -2741,8 +2770,8 @@ def check_vector(kind: int, vec: dict) -> list:
     for key, want in vec["fields"].items():
         if tagged and key in VECTOR_ALIASES:
             continue
-        if pairing and key in ("pubkey", "k_slot", "shared", "pub_a", "pub_b",
-                               "k_root", "wrapped"):
+        if pairing and key in ("pubkey", "k_slot", "wrapped", "generation",
+                               "base_devnum", "k_bcast"):
             continue
         if key in ("max_age_code", "age") and vec.get("page") == PAGE_COMMAND:
             pass
@@ -2906,6 +2935,8 @@ class Slot:
         self.desc_held = False
         self.battery = 0xFF
         self.battery_status = 0xFF
+        self.pending = False             # 28.1.6: Request Control only
+        self.root_gen = None             # 28.2.4: generation of root sent
         self.reset_session()
 
     def reset_session(self):
@@ -3031,7 +3062,8 @@ class Component:
         self.battery = battery
         self.low_battery = low_battery
         self.position_decl = position
-        self.s28 = section28 if section28 is not None else Section28Hooks()
+        self.s28 = section28 if section28 is not None else \
+            globals()["section28"]().ComponentSection28()
         self.pair_counts = {"ignored": 0}
         if activity_gated is not None:
             self.activity_gated = activity_gated
@@ -3164,6 +3196,7 @@ class Component:
             self._teach_end(written=False)
         self.config_holder = None
         self._on_new_session()
+        self.s28.session_started(self)
         self.log_event(EV_SESSION_STARTED, [cause])
 
     def _on_new_session(self):
@@ -3383,11 +3416,13 @@ class Component:
         self.state_rev = (self.state_rev + 1) & 0xFF
         self.log_event(EV_CONTROLLER_REMOVED, [index, slot.role, cause])
         self._status_record(ST_SESSIONS)
+        self.s28.slot_removed(self, slot, cause)
         return True
 
     def pair_radiant(self, k_slot, identity=None, route=ROUTE_WINDOW,
-                     role=None):
-        """The pairing hook (the RadiANT pairing exchange is Phase 2c's):
+                     role=None, pending=False):
+        """Give a RadiANT controller a slot (the section 28 exchange calls
+        this with pending=True; a test or a simulator may call it directly):
         returns the new slot index, or a refusal reason (28 or 2) as a
         negative number."""
         role = self._pairing_role(route, role)
@@ -3399,6 +3434,7 @@ class Component:
                              identity=identity)
         if isinstance(got, int):
             return -got
+        got.pending = pending
         if route == ROUTE_WINDOW:
             self._close_window()
         return got.index
@@ -3531,6 +3567,8 @@ class Component:
                 opcode == OP_ADD_CONTROLLER and transport != TRANSPORT_BLE):
             proc.opcode_unknown = True
             return self._refuse(proc, REJECTED, R_NOT_SUPPORTED)
+        if slot is not None and slot.pending and opcode != OP_REQUEST_CONTROL:
+            return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
         if proc.cls == CLS_SESSION:
             return self._session_command(slot, proc)
         if not slot.session_active:
@@ -3703,6 +3741,8 @@ class Component:
             slot.battery_status = f.get("battery_status", 0xFF)
             self._status_record(ST_SESSIONS)
             self._done(proc)
+            if slot.transport == TRANSPORT_RADIANT:
+                self.s28.request_control_accepted(self, slot)
         elif proc.opcode == OP_RELEASE_CONTROL:
             slot.session_active = False
             self._end_slot_activity(slot.index, cause_override=1)
@@ -4692,8 +4732,8 @@ class Component:
             self.tick()
 
     # ------------------------------------------------------------------
-    # Section 28.1, the stable part: the beacon's room and frame 0 (the
-    # window's state machine is Section28Hooks until the revision lands)
+    # Section 28.1: the beacon's room and frame 0 from the component's
+    # state (the window's state machine is in tools/ant_section28.py)
     # ------------------------------------------------------------------
 
     def room_for(self, role):
@@ -5039,6 +5079,8 @@ class Component:
                 if item[1] <= 0:
                     q.popleft()
                 return item[0], None, None
+        if not self.s28.routine_allowed(self, n):
+            return self.page1(), None, None
         if n % 64 == 63:
             return self._discovery_page(), None, None
         cad = self._cadence_page(n)
