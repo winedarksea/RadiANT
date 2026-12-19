@@ -1042,6 +1042,58 @@ class StrengthTests(unittest.TestCase):
         self.assertIsNone(c.current)
 
 
+class MoreKindTests(unittest.TestCase):
+    def test_tire_order_of_checks(self):
+        c = make("tire", pressure=3000)
+        ctl = radiant(c)
+        setp = lambda t: run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE,
+                                      "target": t})
+        self.assertEqual(setp(3500), (A.BLOCKED, A.R_NOT_CONFIGURED))
+        c.params[16], c.params[17] = 1500, 5000
+        self.assertEqual(setp(6000), (A.REJECTED, A.R_OUT_OF_RANGE))
+
+    def test_fan_step_has_no_wrap(self):
+        c = make("fan", steps=0, lowest=20)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_STEP, "request_sequence": 1, "steps": 1})
+        self.assertEqual(c.requested, 20)
+        run(c, ctl, {"opcode": A.OP_STEP, "request_sequence": 2, "steps": -1})
+        self.assertEqual(c.requested, 0)
+
+    def test_fan_stop(self):
+        c = make("fan", steps=3)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        run(c, ctl, {"opcode": A.OP_STOP})
+        self.assertEqual(c.requested, 0)
+
+    def test_gear_changer_busy_bound(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        ctl = radiant(c)
+        ns = [ctl.send({"opcode": A.OP_GC_SHIFT, "request_sequence": i + 1,
+                        "n": 1}) for i in range(6)]
+        self.assertIn((A.BLOCKED, A.R_BUSY), [ctl.result(n) for n in ns])
+        self.assertTrue(events(c, A.EV_GC_BUSY))
+
+    def test_dropper_momentary_needs_keepalives(self):
+        c = make("dropper")
+        ctl = radiant(c)
+        n = ctl.send({"opcode": A.OP_DROPPER_RELEASE, "release_kind": 1,
+                      "argument": 0xFFFF})
+        for _ in range(3):
+            c.advance(100)
+            ctl.send({"opcode": A.OP_KEEP_ALIVE, "procedure": n & 0xFFFF})
+        self.assertIsNotNone(c.release_proc)
+        c.advance(500)
+        self.assertEqual(release_cause(c), A.END_KEEPALIVE_LOST)
+
+    def test_strength_refusals(self):
+        c = make("strength")
+        app = ble(c)
+        app.send({"opcode": A.OP_STRENGTH_SET_TYPE, "set_flags": 0x20})
+        self.assertEqual(app.result(A.OP_STRENGTH_SET_TYPE)[0], A.REJECTED)
+
+
 # --------------------------------------------------------------------------
 # Section 28: pairing on RadiANT and page 1 X_AUTH (tools/ant_section28.py)
 # --------------------------------------------------------------------------
