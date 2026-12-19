@@ -89,6 +89,7 @@ static void sim_fn(struct k_work *w)
 	if (n != last) {
 		last = n;
 		g = eq_lock();
+		now = eq_now();	/* after the lock: time never runs back */
 #if defined(CONFIG_EQUIPMENT_BRAKE_HYDRAULIC_ABS)
 		if (n % 2 == 1) {
 			radiant_act_brake_apply(&g->core, now, true, 60);
@@ -162,9 +163,17 @@ static int on_off(const struct shell *sh, const char *arg, bool *out)
 	return 0;
 }
 
+/* The optional effort, 0-100 %; -1 none, -2 out of range. */
 static int effort_arg(size_t argc, char **argv)
 {
-	return argc > 2 ? atoi(argv[2]) : -1;
+	char *end;
+	long v;
+
+	if (argc <= 2) {
+		return -1;
+	}
+	v = strtol(argv[2], &end, 10);
+	return (*end != '\0' || v < 0 || v > 100) ? -2 : (int)v;
 }
 
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
@@ -193,11 +202,17 @@ static int cmd_signal(const struct shell *sh, size_t argc, char **argv,
 	struct eq_glue *g;
 	bool on;
 
+	int effort = effort_arg(argc, argv);
+
 	if (on_off(sh, argv[1], &on) != 0) {
 		return -EINVAL;
 	}
+	if (effort == -2) {
+		shell_error(sh, "effort 0-100");
+		return -EINVAL;
+	}
 	g = eq_lock();
-	fn(&g->core, eq_now(), on, effort_arg(argc, argv));
+	fn(&g->core, eq_now(), on, effort);
 	eq_unlock();
 	eq_kick();
 	return 0;
