@@ -264,6 +264,7 @@ if(CONFIG_RADIANT_BRIDGE)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_LIVENESS src/bridge/radiant_liveness.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_MATTER_MAP src/bridge/radiant_matter.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_ZBUS_SINK src/bridge/radiant_zbus_sink.c)
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_FAN_SINK src/bridge/radiant_fan_sink.c)
   # Without this the sink list's start and end symbols do not exist.
   zephyr_linker_sources(SECTIONS src/bridge/radiant_bridge_sections.ld)
 endif()

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bridge's RadiANT fan sink (docs/radiant-bridge.md section 8.4a): the
+# rule evaluator's zones driving a real kind-8 fan through
+# radiant_act_controller over a simulated channel. Reached by the ztest job's
+# `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.fan_sink:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

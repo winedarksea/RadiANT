@@ -1,0 +1,754 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The bridge's RadiANT fan sink (radiant_fan_sink.c) against a real fan:
+ * radiant_act_fan.c on radiant_act_core.c, commanded through
+ * radiant_act_controller.c, the frames carried by a simulated channel that a
+ * test can cut in either direction, and the sink fed by the sample bus.
+ *
+ * - the rule's command bytes: Request Control, then SET_SPEED (MOVE_TO
+ *   0x28) with the command reason 0x25, on the head-unit slot, once;
+ * - the rate limit and "only on a change";
+ * - the fan's own controls: page 1's override stops the sink, and a
+ *   SET_SPEED answered *blocked: overridden* is not repeated until the
+ *   override ends (future-components 12.3, 10 minutes);
+ * - stop after T: STOP once, T after the last strap stopped being worn
+ *   (12.6), and never for a fan the sink did not drive;
+ * - the fan link: retransmits end at 2.52 s, nothing is sent to a lost
+ *   fan, and a fan heard again (or restarted) gets its target once more;
+ * - end to end from heart-rate samples through radiant_rules.c.
+ */
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_fan.h>
+#include <radiant/radiant_bridge.h>
+#include <radiant/radiant_fan_sink.h>
+#include <radiant/radiant_profile_actuator.h>
+#include <radiant/radiant_rules.h>
+
+#define PERIOD_MS 250   /* the fan: 8192 counts, 4 Hz */
+#define CORE_STEP 50
+#define LOG_MAX   256
+
+static const uint8_t K_SLOT[16] = {
+	0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE,
+	0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+};
+
+struct sent {
+	struct radiant_act_cmd_head h;
+	uint8_t body[8];
+	bool reached;            /* delivered to the fan */
+};
+
+struct fx {
+	struct radiant_act_core core;
+	struct radiant_act_fan fan;
+	struct radiant_act_fan_config fc;
+	struct radiant_act_config cfg;
+	struct radiant_act_ctl ctl;
+	int slot;
+	int64_t now;
+	uint32_t rng;
+	bool up_to_fan;          /* bridge -> fan */
+	bool up_to_bridge;       /* fan -> bridge */
+	bool drop_page1;         /* fan -> bridge: page 1 lost */
+	struct sent log[LOG_MAX];
+	int nlog;
+	int persists;
+	uint32_t beats;
+};
+
+static struct fx fx;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	struct fx *f = user;
+
+	f->rng ^= f->rng << 13;
+	f->rng ^= f->rng >> 17;
+	f->rng ^= f->rng << 5;
+	return bits >= 32 ? f->rng : (f->rng & ((1u << bits) - 1u));
+}
+
+static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+
+static int persist(void *user, uint32_t end)
+{
+	struct fx *f = user;
+
+	(void)end;
+	f->persists++;
+	return 0;
+}
+
+static const struct radiant_act_ctl_io CTL_IO = {
+	.user = &fx, .persist = persist,
+};
+
+static void send(void *user, const uint8_t burst[24])
+{
+	struct fx *f = user;
+	struct sent *s;
+
+	zassert_true(f->nlog < LOG_MAX, "more bursts than the log holds");
+	s = &f->log[f->nlog++];
+	zassert_ok(radiant_act_cmd_decode(burst, 24, &s->h));
+	memcpy(s->body, &burst[8], 8);
+	s->reached = f->up_to_fan;
+	if (f->up_to_fan) {
+		(void)radiant_act_radiant_receive(&f->core, f->now, burst, 24);
+	}
+}
+
+static const struct radiant_fan_sink_io SINK_IO = { .user = &fx, .send = send };
+
+/* The reference fan of 12.12: three speeds, open loop, mains. */
+static void start_fan(bool safe_after_t)
+{
+	memset(&fx, 0, sizeof(fx));
+	fx.rng = 0x13572468u;
+	fx.now = 1000;
+	fx.up_to_fan = true;
+	fx.up_to_bridge = true;
+	radiant_act_fan_config_defaults(&fx.fc);
+	fx.fc.steps = 3;
+	fx.fc.feedback = RADIANT_ACT_FAN_FEEDBACK_NONE;
+	fx.fc.oscillation = false;
+	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_FAN);
+	radiant_act_fan_configure(&fx.fc, &fx.cfg);
+	if (safe_after_t) {
+		fx.cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+		fx.cfg.comm_loss_t_s = 30;
+	}
+	radiant_act_fan_init(&fx.fan, &fx.fc);
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &radiant_act_fan_ops,
+					 &fx.fan, &IO, fx.now));
+
+	radiant_bridge_reset();
+	radiant_rules_reset();
+	radiant_fan_sink_reset();
+
+	/* The bridge's slot, paired by the application with the head-unit
+	 * role (section 8.4a). */
+	fx.slot = radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
+					   RADIANT_ACT_ROUTE_APP,
+					   RADIANT_ACT_ROLE_HEAD_UNIT, false);
+	zassert_true(fx.slot >= 0, "pair_radiant %d", fx.slot);
+	radiant_act_ctl_init(&fx.ctl, K_SLOT, (uint8_t)fx.slot,
+			     fx.core.device_type, fx.cfg.devnum, 0, &CTL_IO);
+	radiant_fan_sink_attach_ctl(&fx.ctl, &SINK_IO);
+}
+
+/* One fan period: the fan's message (heard by the bridge if the channel
+ * carries it), the bus drained, the sink run, the fan's clock moved. */
+static void period(void)
+{
+	struct radiant_act_tx tx;
+	uint8_t buf[16];
+	int64_t end = fx.now + PERIOD_MS;
+
+	radiant_act_radiant_message(&fx.core, fx.now, &tx);
+	if (tx.npackets > 0 && fx.up_to_bridge &&
+	    !(fx.drop_page1 && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE)) {
+		memcpy(buf, tx.packets[0], 8);
+		if (tx.npackets == 2) {
+			memcpy(&buf[8], tx.packets[1], 8);
+		}
+		(void)radiant_fan_sink_heard(fx.now, buf, 8u * tx.npackets,
+					     NULL);
+	}
+	(void)radiant_bridge_drain();
+	radiant_fan_sink_run(fx.now);
+	while (fx.now < end) {
+		fx.now += CORE_STEP;
+		radiant_act_advance(&fx.core, fx.now);
+	}
+}
+
+static void run_ms(int64_t ms)
+{
+	int64_t end = fx.now + ms;
+
+	while (fx.now < end) {
+		period();
+	}
+}
+
+/* A derived rule output, as radiant_rules.c posts it. */
+static void derived(uint32_t source, uint8_t field_id, bool on)
+{
+	struct radiant_sample s = {
+		.source = source,
+		.field_id = field_id,
+		.field_type = RADIANT_FIELD_OCCUPANCY,
+		.flags = RADIANT_SAMPLE_DERIVED,
+		.raw = on ? 1 : 0,
+		.t_us = (uint64_t)fx.now * 1000u,
+	};
+
+	radiant_bridge_post(&s);
+}
+
+static void rider(uint32_t source, uint8_t level)
+{
+	derived(source, RADIANT_RULE_FIELD_WORN, level != RADIANT_FAN_LEVEL_NONE);
+	derived(source, RADIANT_RULE_FIELD_AT_REST, level == RADIANT_FAN_LEVEL_REST);
+	derived(source, RADIANT_RULE_FIELD_ZONE2, level == RADIANT_FAN_LEVEL_ZONE2 ||
+						  level == RADIANT_FAN_LEVEL_ZONE3);
+	derived(source, RADIANT_RULE_FIELD_ZONE3, level == RADIANT_FAN_LEVEL_ZONE3);
+}
+
+static struct radiant_fan_sink_status status(void)
+{
+	struct radiant_fan_sink_status st;
+
+	radiant_fan_sink_status_now(&st);
+	return st;
+}
+
+static int count_op(uint8_t op)
+{
+	int n = 0;
+
+	for (int i = 0; i < fx.nlog; i++) {
+		n += fx.log[i].body[0] == op;
+	}
+	return n;
+}
+
+/* The distinct commands (a retransmit repeats a counter). */
+static int distinct(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < fx.nlog; i++) {
+		bool seen = false;
+
+		for (int j = 0; j < i; j++) {
+			seen = seen || fx.log[j].h.counter == fx.log[i].h.counter;
+		}
+		n += !seen;
+	}
+	return n;
+}
+
+static const struct sent *last_of(uint8_t op)
+{
+	for (int i = fx.nlog - 1; i >= 0; i--) {
+		if (fx.log[i].body[0] == op) {
+			return &fx.log[i];
+		}
+	}
+	return NULL;
+}
+
+static void expect_speed_cmd(const struct sent *s, uint8_t pct)
+{
+	zassert_not_null(s);
+	zassert_equal(s->body[0], RADIANT_ACT_OP_MOVE_TO);
+	zassert_equal(s->body[1], pct, "speed %u, want %u", s->body[1], pct);
+	zassert_equal(s->body[2], RADIANT_FAN_REASON_PHYSIOLOGY);
+	zassert_equal(s->body[3], 0xFF, "padding");
+}
+
+static void before(void *f)
+{
+	(void)f;
+	start_fan(false);
+}
+
+ZTEST_SUITE(fan_sink, NULL, NULL, before, NULL, NULL);
+
+/* No strap: nothing is sent, not even Request Control, and no STOP ever
+ * reaches a fan the sink never drove. */
+ZTEST(fan_sink, test_idle_sends_nothing)
+{
+	run_ms(5 * 60 * 1000);
+	zassert_equal(fx.nlog, 0, "%d bursts", fx.nlog);
+	zassert_true(status().fan_heard);
+	zassert_true(fx.ctl.have_session);
+}
+
+ZTEST(fan_sink, test_rule_to_command_bytes)
+{
+	const struct sent *rc;
+	const struct sent *mv;
+	struct radiant_act_fan_page1 p1;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(3000);
+
+	/* Request Control first in the session (15.1): no description, no
+	 * battery. */
+	rc = &fx.log[0];
+	zassert_equal(rc->body[0], RADIANT_ACT_OP_REQUEST_CONTROL);
+	zassert_equal(rc->body[1], 0xFF);
+	zassert_equal(rc->body[2], 0xFD);
+	zassert_equal(rc->body[3], 0xFF);
+	/* page 32's head: the head-unit slot, the session's low byte */
+	zassert_equal(rc->h.slot, (uint8_t)fx.slot);
+	zassert_equal(rc->h.session_check, (uint8_t)(fx.core.session_id & 0xFFu));
+
+	mv = last_of(RADIANT_ACT_OP_MOVE_TO);
+	expect_speed_cmd(mv, 60);
+	zassert_equal(mv->h.slot, (uint8_t)fx.slot);
+	zassert_true(mv->h.counter > rc->h.counter);
+	zassert_equal(distinct(), 2, "RC and one SET_SPEED, %d", distinct());
+
+	/* the fan rounded 60 % up to step 2 of 3 (12.3) and took it from the
+	 * head unit's slot, with the reason class "external automation" */
+	zassert_equal(fx.fan.requested, 66);
+	zassert_equal(status().sent, 60);
+	zassert_true(status().controlling);
+	zassert_true(status().last_state <= RADIANT_ACT_COMPLETED,
+		     "state %u", status().last_state);
+	run_ms(5000);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_equal(p1.speed, 66);
+	zassert_false(p1.override);
+
+	/* nothing more while the target holds: no per-sample resend */
+	{
+		int n = fx.nlog;
+
+		for (int i = 0; i < 20; i++) {
+			rider(0, RADIANT_FAN_LEVEL_ZONE2);
+			run_ms(1000);
+		}
+		zassert_equal(fx.nlog, n, "resent an unchanged target");
+	}
+}
+
+ZTEST(fan_sink, test_procedure_carries_reason_class)
+{
+	uint8_t state;
+	uint8_t slot;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(500);
+	/* page 33 of the fan's last procedure: class 2 (external automation) */
+	for (size_t i = 0; i < ARRAY_SIZE(fx.core.procs); i++) {
+		const struct radiant_act_proc *p = &fx.core.procs[i];
+
+		if (p->used && p->opcode == RADIANT_ACT_OP_MOVE_TO &&
+		    p->slot == (uint8_t)fx.slot) {
+			zassert_equal(p->reason_class, 2u);
+			zassert_equal(p->f.reason, RADIANT_FAN_REASON_PHYSIOLOGY);
+		}
+	}
+	radiant_act_last(&fx.core, &state, &slot);
+	zassert_equal(slot, (uint8_t)fx.slot);
+	zassert_equal(fx.fan.requested, 100);
+}
+
+ZTEST(fan_sink, test_levels_map_to_speeds)
+{
+	static const struct {
+		uint8_t level;
+		uint8_t pct;
+		uint8_t fan; /* after rounding on three speeds */
+	} rows[] = {
+		{ RADIANT_FAN_LEVEL_EASY, 30, 33 },
+		{ RADIANT_FAN_LEVEL_ZONE2, 60, 66 },
+		{ RADIANT_FAN_LEVEL_ZONE3, 100, 100 },
+		{ RADIANT_FAN_LEVEL_REST, 0, 0 },
+	};
+
+	run_ms(1000);
+	for (size_t i = 0; i < ARRAY_SIZE(rows); i++) {
+		rider(0, rows[i].level);
+		run_ms(11000);
+		expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), rows[i].pct);
+		zassert_equal(fx.fan.requested, rows[i].fan, "row %u", i);
+	}
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP), 0);
+}
+
+/* The highest level over every bound strap drives the fan. */
+ZTEST(fan_sink, test_highest_source_wins)
+{
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	rider(3, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(2000);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 100);
+	zassert_equal(radiant_fan_sink_input_level(), RADIANT_FAN_LEVEL_ZONE3);
+	rider(3, RADIANT_FAN_LEVEL_NONE);
+	run_ms(11000);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 30);
+}
+
+ZTEST(fan_sink, test_rate_limit_sends_newest_once)
+{
+	int64_t t0;
+	int before_n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(1000);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 30);
+	t0 = fx.now;
+	before_n = distinct();
+
+	/* three changes inside the 10 s interval */
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(3000);
+	rider(0, RADIANT_FAN_LEVEL_REST);
+	run_ms(3000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(2000);
+	zassert_equal(distinct(), before_n, "sent inside the interval");
+
+	/* when it ends: the newest target, once */
+	while (fx.now - t0 < 10000 + PERIOD_MS) {
+		period();
+	}
+	zassert_equal(distinct(), before_n + 1);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 100);
+	run_ms(30000);
+	zassert_equal(distinct(), before_n + 1, "repeated");
+	zassert_equal(fx.fan.requested, 100);
+}
+
+/* 12.3: the fan's own controls override a head unit. Page 1 shows it, and
+ * the sink sends nothing until the 10 minute override ends; then the
+ * target it holds now, once. */
+ZTEST(fan_sink, test_override_from_page1_waits_out_timeout)
+{
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	zassert_equal(fx.fan.requested, 66);
+
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 33);
+	run_ms(1000);
+	zassert_true(radiant_act_override_active(&fx.core));
+	zassert_true(status().overridden);
+	n = fx.nlog;
+
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(9 * 60 * 1000);
+	zassert_equal(fx.nlog, n, "sent during the override");
+	zassert_equal(fx.fan.requested, 33, "the rider's speed held");
+
+	run_ms(70 * 1000); /* past 600 s */
+	zassert_false(radiant_act_override_active(&fx.core));
+	zassert_false(status().overridden);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 100);
+	zassert_equal(fx.fan.requested, 100);
+	zassert_equal(distinct(), 3, "RC, 60, then 100 once: %d", distinct());
+}
+
+/* Without page 1 the sink learns of the override from its result:
+ * *blocked: overridden*, not repeated. */
+ZTEST(fan_sink, test_blocked_overridden_not_repeated)
+{
+	struct radiant_fan_sink_status st;
+	int n;
+
+	fx.drop_page1 = true;
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	run_ms(11000);
+
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(2000);
+	st = status();
+	zassert_equal(st.last_opcode, RADIANT_ACT_OP_MOVE_TO);
+	zassert_equal(st.last_state, RADIANT_ACT_BLOCKED);
+	zassert_equal(st.last_reason, RADIANT_ACT_R_OVERRIDDEN);
+	zassert_true(st.overridden);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 30);
+	n = distinct();
+
+	/* more changes: still nothing while it waits */
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(60 * 1000);
+	rider(0, RADIANT_FAN_LEVEL_REST);
+	run_ms(5 * 60 * 1000);
+	zassert_equal(distinct(), n, "repeated a blocked command");
+	zassert_equal(fx.fan.requested, 100, "the rider's speed held");
+
+	/* RADIANT_FAN_SINK_OVERRIDE_RETRY_MS after the refusal: once more,
+	 * and the fan (its 600 s override over) takes it */
+	run_ms(RADIANT_FAN_SINK_OVERRIDE_RETRY_MS - 6 * 60 * 1000 + 1000);
+	zassert_equal(distinct(), n + 1);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 0);
+	zassert_equal(fx.fan.requested, 0);
+	zassert_false(status().overridden);
+}
+
+/* 12.6: the strap goes (off the air: radiant_rules.c clears Worn at once),
+ * and T later the sink sends STOP, once. */
+ZTEST(fan_sink, test_stop_after_t_once)
+{
+	const struct sent *stop;
+	int64_t gone;
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(2000);
+	zassert_equal(fx.fan.requested, 100);
+
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	gone = fx.now;
+	while (fx.now - gone < 59000) {
+		period();
+	}
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP), 0, "STOP before T");
+	run_ms(2000);
+	stop = last_of(RADIANT_ACT_OP_STOP);
+	zassert_not_null(stop);
+	zassert_equal(stop->body[1], RADIANT_FAN_REASON_OTHER);
+	zassert_equal(stop->body[2], 0xFF);
+	zassert_equal(fx.fan.requested, 0);
+	n = distinct();
+	run_ms(10 * 60 * 1000);
+	zassert_equal(distinct(), n, "more after the STOP");
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP), 1);
+
+	/* a rider again: the fan starts again */
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(1000);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 30);
+	zassert_equal(fx.fan.requested, 33);
+}
+
+/* A strap back inside T: no STOP. */
+ZTEST(fan_sink, test_rider_back_before_t_no_stop)
+{
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	run_ms(40000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(5 * 60 * 1000);
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP), 0);
+	zassert_equal(fx.fan.requested, 66);
+	zassert_equal(distinct(), 2, "%d", distinct());
+}
+
+/* STOP goes through an override (12.5: always obeyed): the rider left. */
+ZTEST(fan_sink, test_stop_after_t_during_override)
+{
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	run_ms(1000);
+	zassert_true(status().overridden);
+	rider(0, RADIANT_FAN_LEVEL_NONE);
+	run_ms(62000);
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP), 1);
+	zassert_equal(fx.fan.requested, 0);
+}
+
+/* The fan link fails both ways: retransmits stop at 2.52 s, nothing goes to
+ * a lost fan, and once heard again it gets the current target. */
+ZTEST(fan_sink, test_fan_link_loss_and_return)
+{
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	zassert_equal(fx.fan.requested, 66);
+	run_ms(10000);
+
+	fx.up_to_fan = false;
+	fx.up_to_bridge = false;
+	n = fx.nlog;
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(60000);
+	/* one command, retransmitted each period until the controller gave
+	 * it up at 2.52 s; then nothing to a lost fan */
+	zassert_equal(distinct(), 3);
+	zassert_true(fx.nlog - n <= 12, "%d bursts while down", fx.nlog - n);
+	zassert_false(status().fan_heard);
+	n = fx.nlog;
+	run_ms(5 * 60 * 1000);
+	zassert_equal(fx.nlog, n, "sent to a lost fan");
+
+	fx.up_to_fan = true;
+	fx.up_to_bridge = true;
+	run_ms(3000);
+	zassert_true(status().fan_heard);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 100);
+	zassert_equal(fx.fan.requested, 100);
+}
+
+/* The fan restarts (a new session id): Request Control again, and the
+ * target again. */
+ZTEST(fan_sink, test_fan_restart_takes_control_again)
+{
+	uint32_t sid;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(12000);
+	sid = fx.core.session_id;
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_not_equal(fx.core.session_id, sid);
+	zassert_equal(fx.fan.requested, 0, "a restarted fan is stopped");
+	run_ms(12000);
+	zassert_equal(count_op(RADIANT_ACT_OP_REQUEST_CONTROL), 2);
+	zassert_equal(fx.ctl.session_id, fx.core.session_id);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 60);
+	zassert_equal(fx.fan.requested, 66);
+}
+
+/* A fan declaring *safe position after T* (12.6) stops itself when the
+ * bridge goes quiet. Back on the air, the sink sees page 1's fallback bit
+ * and sends its target once - not on every page. */
+ZTEST(fan_sink, test_fan_fallback_stop_then_target_again)
+{
+	struct radiant_act_fan_page1 p1;
+	int n;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(2000);
+	zassert_equal(fx.fan.requested, 66);
+
+	fx.up_to_fan = false;
+	fx.up_to_bridge = false;
+	run_ms(40000);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_true(p1.at_fallback);
+	zassert_equal(fx.fan.requested, 0);
+
+	fx.up_to_fan = true;
+	fx.up_to_bridge = true;
+	run_ms(15000);
+	zassert_equal(fx.fan.requested, 66);
+	n = distinct();
+	run_ms(5 * 60 * 1000);
+	zassert_equal(distinct(), n, "re-sent on every fallback page");
+}
+
+/* A refusal other than an override is not repeated for the same target.
+ * The fan's fault blocks the increase (degraded mode refuses motion it
+ * cannot complete safely, actuator section 9). */
+ZTEST(fan_sink, test_other_refusal_not_repeated)
+{
+	const struct radiant_act_fault f = {
+		.severity = 2, .part = 3, .failure = 1,
+	};
+	int n;
+
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(2000);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(12000);
+	zassert_true(radiant_act_state_terminal(status().last_state));
+	zassert_not_equal(status().last_state, RADIANT_ACT_COMPLETED);
+	zassert_equal(status().sent, -1);
+	n = distinct();
+	run_ms(5 * 60 * 1000);
+	zassert_equal(distinct(), n, "repeated a refused target");
+	/* a new target is tried */
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	run_ms(1000);
+	zassert_equal(distinct(), n + 1);
+}
+
+/* ── End to end: heart-rate samples through radiant_rules.c ──────────── */
+
+/* One heart-rate message at 4 Hz: the beat count advances once a second
+ * and the computed bpm, as radiant_hr_adapter.c posts them. */
+static void hr_message(uint8_t bpm, bool stale)
+{
+	struct radiant_sample beat = {
+		.source = 2,
+		.field_id = 1,
+		.field_type = RADIANT_FIELD_EVENT_COUNT,
+		.flags = RADIANT_SAMPLE_ACCUMULATING |
+			 (stale ? RADIANT_SAMPLE_STALE : 0u),
+		.raw = fx.beats,
+		.t_us = (uint64_t)fx.now * 1000u,
+	};
+	struct radiant_sample hr = {
+		.source = 2,
+		.field_id = 0,
+		.field_type = RADIANT_FIELD_HEART_RATE,
+		.raw = bpm,
+		.t_us = (uint64_t)fx.now * 1000u,
+	};
+
+	if ((fx.now / PERIOD_MS) % 4 == 0) {
+		fx.beats++;
+	}
+	beat.raw = fx.beats;
+	radiant_bridge_post(&beat);
+	if (!stale) {
+		radiant_bridge_post(&hr);
+	}
+}
+
+static void ride_ms(int64_t ms, uint8_t bpm)
+{
+	int64_t end = fx.now + ms;
+
+	while (fx.now < end) {
+		hr_message(bpm, false);
+		period();
+	}
+}
+
+ZTEST(fan_sink, test_end_to_end_heart_rate_to_fan)
+{
+	struct radiant_act_fan_page1 p1;
+
+	run_ms(1000);
+	/* 140 bpm: zone 2 with the default prior (>= 134, < 146) */
+	ride_ms(15000, 140);
+	zassert_equal(radiant_fan_sink_input_level(), RADIANT_FAN_LEVEL_ZONE2);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 60);
+	zassert_equal(fx.fan.requested, 66);
+
+	/* 150 bpm: zone 3 */
+	ride_ms(15000, 150);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 100);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_equal(p1.requested, 100);
+	zassert_equal(p1.speed, 100);
+
+	/* the strap goes off the air: liveness marks it STALE, Worn clears
+	 * at once, and T later the fan stops */
+	hr_message(0, true);
+	period();
+	zassert_equal(radiant_fan_sink_input_level(), RADIANT_FAN_LEVEL_NONE);
+	run_ms(70000);
+	zassert_equal(count_op(RADIANT_ACT_OP_STOP), 1);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_equal(p1.requested, 0);
+	zassert_equal(p1.speed, 0);
+	zassert_equal(distinct(), 4, "RC, 60, 100, STOP: %d", distinct());
+}
+
+/* The application's counter-block hook still runs with its own user
+ * pointer while the sink holds the controller's io. */
+ZTEST(fan_sink, test_persist_hook_kept)
+{
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(2000);
+	zassert_true(fx.persists >= 1);
+	radiant_fan_sink_detach_ctl();
+	zassert_equal(fx.ctl.io.user, (void *)&fx);
+	zassert_equal(fx.ctl.io.persist, persist);
+}

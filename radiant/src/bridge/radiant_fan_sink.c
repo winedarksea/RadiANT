@@ -1,0 +1,674 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_fan_sink.c - the bridge's RadiANT fan sink. See radiant_fan_sink.h.
+ *
+ * Two halves. The first is kernel-free (struct radiant_fan_sink, the time
+ * passed in): the rule, the command pacing and the results. The second, under
+ * CONFIG_RADIANT_BRIDGE_FAN_SINK, is the bus sink that feeds it the rule
+ * outputs and the one instance the application drives.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_fan_sink.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+
+/* Kconfig, with the documented defaults for a build without it. */
+#ifndef CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_REST
+#define CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_REST 0
+#endif
+#ifndef CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_EASY
+#define CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_EASY 30
+#endif
+#ifndef CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE2
+#define CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE2 60
+#endif
+#ifndef CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE3
+#define CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE3 100
+#endif
+#ifndef CONFIG_RADIANT_BRIDGE_FAN_SINK_MIN_INTERVAL_S
+#define CONFIG_RADIANT_BRIDGE_FAN_SINK_MIN_INTERVAL_S 10
+#endif
+#ifndef CONFIG_RADIANT_BRIDGE_FAN_SINK_STOP_AFTER_S
+#define CONFIG_RADIANT_BRIDGE_FAN_SINK_STOP_AFTER_S 60
+#endif
+
+/* The fan's page 1 (future-components 12.8), byte 4: bit 4 operator
+ * override active, bit 5 at fallback by rule. Spelled here rather than taken
+ * from radiant_act_fan.h's decoder: that file is the fan itself, on the
+ * component core, and a controller links neither. */
+#define FAN_P1_STATUS_BYTE 4u
+#define FAN_P1_OVERRIDE    0x10u
+#define FAN_P1_FALLBACK    0x20u
+
+/* Request Control (actuator 15.1): description revision 0xFF (none),
+ * battery 0xFD (no battery: the bridge is mains powered), status 0xFF. */
+static const uint8_t RC_BODY[4] = {
+	RADIANT_ACT_OP_REQUEST_CONTROL, 0xFFu, 0xFDu, 0xFFu,
+};
+
+void radiant_fan_sink_cfg_defaults(struct radiant_fan_sink_cfg *cfg)
+{
+	cfg->speed[RADIANT_FAN_LEVEL_REST] = CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_REST;
+	cfg->speed[RADIANT_FAN_LEVEL_EASY] = CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_EASY;
+	cfg->speed[RADIANT_FAN_LEVEL_ZONE2] = CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE2;
+	cfg->speed[RADIANT_FAN_LEVEL_ZONE3] = CONFIG_RADIANT_BRIDGE_FAN_SINK_SPEED_ZONE3;
+	cfg->min_interval_ms = 1000u * CONFIG_RADIANT_BRIDGE_FAN_SINK_MIN_INTERVAL_S;
+	cfg->stop_after_ms = 1000u * CONFIG_RADIANT_BRIDGE_FAN_SINK_STOP_AFTER_S;
+	cfg->source = RADIANT_FAN_SINK_ANY_SOURCE;
+}
+
+uint8_t radiant_fan_sink_level(uint8_t inputs)
+{
+	/* Zone 2 and 3 are gated on Worn by radiant_rules.c already; the test
+	 * is repeated so a stray zone sample on an unworn source drives
+	 * nothing. */
+	if ((inputs & RADIANT_FAN_IN_WORN) == 0u) {
+		return RADIANT_FAN_LEVEL_NONE;
+	}
+	if ((inputs & RADIANT_FAN_IN_ZONE3) != 0u) {
+		return RADIANT_FAN_LEVEL_ZONE3;
+	}
+	if ((inputs & RADIANT_FAN_IN_ZONE2) != 0u) {
+		return RADIANT_FAN_LEVEL_ZONE2;
+	}
+	if ((inputs & RADIANT_FAN_IN_REST) != 0u) {
+		return RADIANT_FAN_LEVEL_REST;
+	}
+	return RADIANT_FAN_LEVEL_EASY;
+}
+
+/* ── The kernel-free half ───────────────────────────────────────────────── */
+
+static void forget_fan_state(struct radiant_fan_sink *fs)
+{
+	fs->controlling = false;
+	fs->rc_refused = false;
+	fs->sent = -1;
+	fs->refused = -1;
+	fs->overridden = false;
+}
+
+void radiant_fan_sink_init(struct radiant_fan_sink *fs,
+			   const struct radiant_fan_sink_cfg *cfg)
+{
+	memset(fs, 0, sizeof(*fs));
+	if (cfg != NULL) {
+		fs->cfg = *cfg;
+	} else {
+		radiant_fan_sink_cfg_defaults(&fs->cfg);
+	}
+	for (size_t i = 0; i < RADIANT_FAN_LEVELS; i++) {
+		if (fs->cfg.speed[i] > 100u) {
+			fs->cfg.speed[i] = 100u;
+		}
+	}
+	fs->level = RADIANT_FAN_LEVEL_NONE;
+	forget_fan_state(fs);
+}
+
+/* The controller's resend after *rejected: stale session* (its io.send):
+ * out through the application's channel like every other burst. */
+static void ctl_resend(void *user, const uint8_t burst[24], uint32_t counter)
+{
+	struct radiant_fan_sink *fs = user;
+
+	(void)counter;
+	if (!fs->lost && fs->io.send != NULL) {
+		fs->io.send(fs->io.user, burst);
+	}
+}
+
+/* The application's counter-block hook, under its own user pointer. */
+static int ctl_persist(void *user, uint32_t end)
+{
+	struct radiant_fan_sink *fs = user;
+
+	return fs->app_io.persist != NULL
+		       ? fs->app_io.persist(fs->app_io.user, end)
+		       : 0;
+}
+
+void radiant_fan_sink_attach(struct radiant_fan_sink *fs,
+			     struct radiant_act_ctl *ctl,
+			     const struct radiant_fan_sink_io *io)
+{
+	fs->ctl = ctl;
+	if (io != NULL) {
+		fs->io = *io;
+	} else {
+		memset(&fs->io, 0, sizeof(fs->io));
+	}
+	if (ctl != NULL) {
+		fs->app_io = ctl->io;
+		ctl->io.user = fs;
+		ctl->io.persist = ctl_persist;
+		ctl->io.send = ctl_resend;
+	}
+	fs->have_sid = false;
+	fs->pending = false;
+	fs->backoff_ms = 0u;
+	fs->hold_until_ms = 0;
+	fs->have_cmd = false;
+	fs->heard = false;
+	fs->lost = false;
+	fs->p1_override = false;
+	fs->p1_fallback = false;
+	fs->had_rider = false;
+	fs->absent = false;
+	forget_fan_state(fs);
+}
+
+void radiant_fan_sink_detach(struct radiant_fan_sink *fs)
+{
+	if (fs->ctl != NULL && fs->ctl->io.user == fs) {
+		fs->ctl->io = fs->app_io;
+	}
+	fs->ctl = NULL;
+	fs->pending = false;
+}
+
+static void send_burst(struct radiant_fan_sink *fs, const uint8_t burst[24])
+{
+	if (fs->io.send != NULL) {
+		fs->io.send(fs->io.user, burst);
+	}
+}
+
+/* One new command; false when the controller refused to make it. */
+static bool command(struct radiant_fan_sink *fs, int64_t now,
+		    const uint8_t *body, size_t len, int16_t value)
+{
+	uint8_t burst[24];
+	uint32_t counter;
+
+	if (radiant_act_ctl_command(fs->ctl, now, body, len, 0, burst,
+				    &counter) != 0) {
+		return false;
+	}
+	fs->pending = true;
+	fs->pend_counter = counter;
+	fs->pend_op = body[0];
+	fs->pend_value = value;
+	fs->pend_last_tx_ms = now;
+	fs->pend_answered = false;
+	send_burst(fs, burst);
+	return true;
+}
+
+static bool is_speed_op(uint8_t op)
+{
+	return op == RADIANT_ACT_OP_MOVE_TO || op == RADIANT_ACT_OP_STOP;
+}
+
+/* The result of the command in flight. */
+static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
+		   uint8_t reason)
+{
+	fs->pending = false;
+	fs->backoff_ms = 0u; /* it answered */
+	fs->st.last_opcode = fs->pend_op;
+	fs->st.last_state = state;
+	fs->st.last_reason = reason;
+
+	if (fs->pend_op == RADIANT_ACT_OP_REQUEST_CONTROL) {
+		if (state <= RADIANT_ACT_COMPLETED) {
+			fs->controlling = true;
+			fs->rc_refused = false;
+		} else {
+			fs->rc_refused = true;
+			fs->rc_refused_ms = now;
+		}
+		return;
+	}
+	if (!is_speed_op(fs->pend_op)) {
+		return;
+	}
+	switch (state) {
+	case RADIANT_ACT_ACCEPTED:
+	case RADIANT_ACT_PENDING:
+	case RADIANT_ACT_EXECUTING:
+	case RADIANT_ACT_COMPLETED:
+	case RADIANT_ACT_SUPERSEDED:
+		/* Taken. A procedure the fan's own controls later supersede
+		 * is page 1's business (override), not a reason to resend. */
+		fs->sent = fs->pend_value;
+		fs->refused = -1;
+		break;
+	case RADIANT_ACT_BLOCKED:
+		if (reason == RADIANT_ACT_R_OVERRIDDEN) {
+			/* 12.3: the fan's own controls hold it. Wait. */
+			fs->overridden = true;
+			fs->overridden_ms = now;
+			fs->sent = -1;
+			break;
+		}
+		fs->refused = fs->pend_value;
+		fs->sent = -1;
+		break;
+	case RADIANT_ACT_REJECTED:
+		if (reason == RADIANT_ACT_R_STALE_SESSION) {
+			/* no Request Control in this session after all */
+			fs->controlling = false;
+			fs->sent = -1;
+			break;
+		}
+		fs->refused = fs->pend_value;
+		fs->sent = -1;
+		break;
+	case RADIANT_ACT_FAILED:
+		if (reason == RADIANT_ACT_R_RESTART) {
+			fs->sent = -1; /* the new session is sync_session()'s */
+			break;
+		}
+		fs->refused = fs->pend_value;
+		fs->sent = -1;
+		break;
+	default:
+		/* cancelled, expired, partial: unknown where it stands */
+		fs->sent = -1;
+		break;
+	}
+}
+
+/* A result the controller holds for the command in flight. */
+static void check_pending(struct radiant_fan_sink *fs, int64_t now)
+{
+	uint8_t state;
+	uint8_t reason;
+
+	if (!fs->pending ||
+	    !radiant_act_ctl_result(fs->ctl, fs->pend_counter, &state,
+				    &reason)) {
+		return;
+	}
+	settle(fs, now, state, reason);
+}
+
+/* A new session of the fan (a restart, a sleep that lost its RAM): Request
+ * Control again, and what the fan held is unknown. */
+static void sync_session(struct radiant_fan_sink *fs)
+{
+	if (!fs->ctl->have_session) {
+		return;
+	}
+	if (fs->have_sid && fs->sid == fs->ctl->session_id) {
+		return;
+	}
+	fs->have_sid = true;
+	fs->sid = fs->ctl->session_id;
+	forget_fan_state(fs);
+}
+
+int radiant_fan_sink_hear(struct radiant_fan_sink *fs, int64_t now_ms,
+			  const uint8_t *data, size_t len, uint32_t *counter)
+{
+	int r;
+
+	if (fs->ctl == NULL) {
+		return -ENODEV;
+	}
+	r = radiant_act_ctl_hear(fs->ctl, now_ms, data, len, counter);
+	if (r < 0) {
+		return r;
+	}
+	fs->heard = true;
+	fs->heard_ms = now_ms;
+	if (fs->lost) {
+		/* Back after a gap: whatever it did meanwhile (a fallback stop
+		 * after T, a restart), send the current target again once. */
+		fs->lost = false;
+		fs->sent = -1;
+	}
+	sync_session(fs);
+	if (data[0] == RADIANT_ACT_PAGE_STATE && len >= 8u) {
+		bool ov = (data[FAN_P1_STATUS_BYTE] & FAN_P1_OVERRIDE) != 0u;
+		bool fb = (data[FAN_P1_STATUS_BYTE] & FAN_P1_FALLBACK) != 0u;
+
+		if (ov && !fs->overridden) {
+			fs->overridden = true;
+			fs->overridden_ms = now_ms;
+		} else if (!ov && fs->overridden) {
+			/* the override ended (its timeout, or the rider's
+			 * next command): the head unit's loop comes back */
+			fs->overridden = false;
+			fs->sent = -1;
+		}
+		if (fb && !fs->p1_fallback) {
+			fs->sent = -1; /* stopped by rule: not our speed */
+		}
+		fs->p1_override = ov;
+		fs->p1_fallback = fb;
+	}
+	check_pending(fs, now_ms);
+	return r;
+}
+
+static void retransmit(struct radiant_fan_sink *fs, int64_t now)
+{
+	uint8_t burst[24];
+	int r;
+
+	if (now - fs->pend_last_tx_ms < RADIANT_FAN_SINK_RETRY_MS) {
+		return;
+	}
+	r = radiant_act_ctl_retransmit(fs->ctl, now, fs->pend_counter, burst);
+	if (r == 0) {
+		fs->pend_last_tx_ms = now;
+		if (!fs->lost) {
+			fs->st.retries++;
+			send_burst(fs, burst);
+		}
+		return;
+	}
+	/* Given up (2.52 s), or retired by a resend under a new session: the
+	 * fan's answer never came, and nothing is known about it. Perhaps it
+	 * dropped the session, so control is taken again before the next
+	 * command; and the next waits, doubling each time nothing answers, so
+	 * a fan that is heard but does not hear us is not sent a burst train
+	 * every 2.5 s. */
+	fs->pending = false;
+	fs->sent = -1;
+	fs->controlling = false;
+	fs->backoff_ms = fs->backoff_ms == 0u
+				 ? (fs->cfg.min_interval_ms != 0u
+					    ? fs->cfg.min_interval_ms
+					    : RADIANT_FAN_SINK_RETRY_MS)
+				 : MIN(2u * fs->backoff_ms,
+				       (uint32_t)RADIANT_FAN_SINK_BACKOFF_MAX_MS);
+	fs->hold_until_ms = now + fs->backoff_ms;
+}
+
+static bool rate_ok(const struct radiant_fan_sink *fs, int64_t now)
+{
+	return !fs->have_cmd ||
+	       now - fs->last_cmd_ms >= (int64_t)fs->cfg.min_interval_ms;
+}
+
+void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
+			   uint8_t level)
+{
+	int16_t target;
+	bool stop_due;
+	bool speed_due;
+
+	if (fs->ctl == NULL) {
+		return;
+	}
+	if (level >= RADIANT_FAN_LEVELS) {
+		level = RADIANT_FAN_LEVEL_NONE;
+	}
+	fs->level = level;
+	target = level == RADIANT_FAN_LEVEL_NONE ? -1
+						 : (int16_t)fs->cfg.speed[level];
+	if (level != RADIANT_FAN_LEVEL_NONE) {
+		fs->had_rider = true;
+		fs->absent = false;
+	} else if (!fs->absent) {
+		fs->absent = true;
+		fs->absent_ms = now_ms;
+	}
+	if (fs->heard && !fs->lost &&
+	    now_ms - fs->heard_ms >= RADIANT_FAN_SINK_LOST_MS) {
+		fs->lost = true;
+	}
+	sync_session(fs);
+	check_pending(fs, now_ms);
+	if (fs->pending) {
+		retransmit(fs, now_ms);
+		return; /* one command at a time */
+	}
+	if (!fs->heard || fs->lost || !fs->ctl->have_session ||
+	    now_ms < fs->hold_until_ms) {
+		return;
+	}
+	if (fs->overridden &&
+	    now_ms - fs->overridden_ms >= RADIANT_FAN_SINK_OVERRIDE_RETRY_MS) {
+		/* no page 1 said it ended: try once more */
+		fs->overridden = false;
+		fs->sent = -1;
+	}
+
+	/* 12.6: activity ended - no strap worn for T - so STOP, once. STOP is
+	 * obeyed during an override too (12.5), which is the point: the rider
+	 * has gone. */
+	stop_due = target < 0 && fs->had_rider && fs->absent &&
+		   now_ms - fs->absent_ms >= (int64_t)fs->cfg.stop_after_ms;
+	speed_due = target >= 0 && !fs->overridden && target != fs->sent &&
+		    target != fs->refused;
+	if ((!stop_due && !speed_due) || !rate_ok(fs, now_ms)) {
+		return;
+	}
+	if (!fs->controlling) {
+		if (fs->rc_refused &&
+		    now_ms - fs->rc_refused_ms < RADIANT_FAN_SINK_RC_BACKOFF_MS) {
+			return;
+		}
+		(void)command(fs, now_ms, RC_BODY, sizeof(RC_BODY), -1);
+		return;
+	}
+	if (stop_due) {
+		const uint8_t body[2] = { RADIANT_ACT_OP_STOP,
+					  RADIANT_FAN_REASON_OTHER };
+
+		if (command(fs, now_ms, body, sizeof(body), 0)) {
+			fs->had_rider = false;
+			fs->have_cmd = true;
+			fs->last_cmd_ms = now_ms;
+			fs->st.commands++;
+		}
+		return;
+	}
+	{
+		/* SET_SPEED is the common MOVE_TO (12.15): percent, reason. */
+		const uint8_t body[3] = { RADIANT_ACT_OP_MOVE_TO, (uint8_t)target,
+					  RADIANT_FAN_REASON_PHYSIOLOGY };
+
+		if (command(fs, now_ms, body, sizeof(body), target)) {
+			fs->have_cmd = true;
+			fs->last_cmd_ms = now_ms;
+			fs->st.commands++;
+		}
+	}
+}
+
+void radiant_fan_sink_get_status(const struct radiant_fan_sink *fs,
+				 struct radiant_fan_sink_status *out)
+{
+	*out = fs->st;
+	out->attached = fs->ctl != NULL;
+	out->controlling = fs->controlling;
+	out->fan_heard = fs->heard && !fs->lost;
+	out->overridden = fs->overridden;
+	out->level = fs->level;
+	out->target = fs->level == RADIANT_FAN_LEVEL_NONE
+			      ? -1
+			      : (int16_t)fs->cfg.speed[fs->level];
+	out->sent = fs->sent;
+}
+
+/* ── The bus sink (CONFIG_RADIANT_BRIDGE_FAN_SINK) ──────────────────────── */
+
+#if defined(CONFIG_RADIANT_BRIDGE_FAN_SINK)
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
+
+#include <radiant/radiant_binding.h>
+#include <radiant/radiant_bridge.h>
+#include <radiant/radiant_rules.h>
+
+#define IN_BITS 4u
+BUILD_ASSERT(RADIANT_BINDING_MAX * IN_BITS <= 32u,
+	     "the rule inputs are one atomic_t");
+
+/* RADIANT_FAN_IN_* of every source, IN_BITS each. Written by the pump thread
+ * (publish), read by whoever runs the instance: one word, no lock. */
+static atomic_t inputs;
+
+static K_MUTEX_DEFINE(lock);
+static struct radiant_fan_sink inst;
+static bool inst_ready;
+
+static void ready_locked(void)
+{
+	if (!inst_ready) {
+		radiant_fan_sink_init(&inst, NULL);
+		inst_ready = true;
+	}
+}
+
+static uint8_t input_bit(uint8_t field_id)
+{
+	switch (field_id) {
+	case RADIANT_RULE_FIELD_WORN:
+		return RADIANT_FAN_IN_WORN;
+	case RADIANT_RULE_FIELD_AT_REST:
+		return RADIANT_FAN_IN_REST;
+	case RADIANT_RULE_FIELD_ZONE2:
+		return RADIANT_FAN_IN_ZONE2;
+	case RADIANT_RULE_FIELD_ZONE3:
+		return RADIANT_FAN_IN_ZONE3;
+	default:
+		return 0u;
+	}
+}
+
+static bool fan_want(const struct radiant_sample *s)
+{
+	/* Only radiant_rules.c's own outputs: DERIVED occupancy on a bound
+	 * source's index. The source's raw samples are the rule's business. */
+	return (s->flags & RADIANT_SAMPLE_DERIVED) != 0u &&
+	       s->field_type == RADIANT_FIELD_OCCUPANCY &&
+	       s->source < RADIANT_BINDING_MAX && input_bit(s->field_id) != 0u;
+}
+
+static void fan_publish(const struct radiant_sample *s)
+{
+	uint8_t bit;
+	atomic_val_t mask;
+
+	if (!fan_want(s)) {
+		return; /* a caller that skipped want() (the tests) */
+	}
+	bit = input_bit(s->field_id);
+	mask = (atomic_val_t)bit << (s->source * IN_BITS);
+	if (s->raw != 0) {
+		(void)atomic_or(&inputs, mask);
+	} else {
+		(void)atomic_and(&inputs, ~mask);
+	}
+}
+
+static void fan_binding_changed(uint32_t source, const struct radiant_binding *b)
+{
+	ARG_UNUSED(b);
+	if (source < RADIANT_BINDING_MAX) {
+		/* radiant_rules.c starts the source afresh too */
+		(void)atomic_and(&inputs, ~((atomic_val_t)0xFu
+					    << (source * IN_BITS)));
+	}
+}
+
+RADIANT_SINK_DEFINE(radiant_fan_sink, fan_want, fan_publish,
+		    fan_binding_changed);
+
+static uint8_t level_of(uint32_t source, atomic_val_t all)
+{
+	uint8_t in = (uint8_t)((all >> (source * IN_BITS)) & 0xFu);
+
+	return radiant_fan_sink_level(in);
+}
+
+uint8_t radiant_fan_sink_input_level(void)
+{
+	atomic_val_t all = atomic_get(&inputs);
+	uint32_t source;
+	uint8_t best = RADIANT_FAN_LEVEL_NONE;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	ready_locked();
+	source = inst.cfg.source;
+	k_mutex_unlock(&lock);
+
+	if (source != RADIANT_FAN_SINK_ANY_SOURCE) {
+		return source < RADIANT_BINDING_MAX ? level_of(source, all)
+						    : RADIANT_FAN_LEVEL_NONE;
+	}
+	for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
+		uint8_t l = level_of(i, all);
+
+		if (l != RADIANT_FAN_LEVEL_NONE &&
+		    (best == RADIANT_FAN_LEVEL_NONE || l > best)) {
+			best = l;
+		}
+	}
+	return best;
+}
+
+void radiant_fan_sink_attach_ctl(struct radiant_act_ctl *ctl,
+				 const struct radiant_fan_sink_io *io)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	ready_locked();
+	radiant_fan_sink_attach(&inst, ctl, io);
+	k_mutex_unlock(&lock);
+}
+
+void radiant_fan_sink_detach_ctl(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	ready_locked();
+	radiant_fan_sink_detach(&inst);
+	k_mutex_unlock(&lock);
+}
+
+int radiant_fan_sink_heard(int64_t now_ms, const uint8_t *data, size_t len,
+			   uint32_t *counter)
+{
+	int r;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	ready_locked();
+	r = radiant_fan_sink_hear(&inst, now_ms, data, len, counter);
+	k_mutex_unlock(&lock);
+	return r;
+}
+
+void radiant_fan_sink_run(int64_t now_ms)
+{
+	uint8_t level = radiant_fan_sink_input_level();
+
+	k_mutex_lock(&lock, K_FOREVER);
+	ready_locked();
+	radiant_fan_sink_tick(&inst, now_ms, level);
+	k_mutex_unlock(&lock);
+}
+
+void radiant_fan_sink_status_now(struct radiant_fan_sink_status *out)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	ready_locked();
+	radiant_fan_sink_get_status(&inst, out);
+	k_mutex_unlock(&lock);
+}
+
+void radiant_fan_sink_reset(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	(void)atomic_set(&inputs, 0);
+	radiant_fan_sink_init(&inst, NULL);
+	inst_ready = true;
+	k_mutex_unlock(&lock);
+}
+
+#endif /* CONFIG_RADIANT_BRIDGE_FAN_SINK */
