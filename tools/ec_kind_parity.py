@@ -2,42 +2,44 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: clean-room.
 """Randomized, seedable parity between a Phase 4 kind in C and its class in
-the reference model (tools/ant_component.py). Today: the brake.
+the reference model (tools/ant_component.py), on both bindings. Today: the
+fan (radiant/src/profiles/radiant_act_fan.c, class Fan), here, and the
+brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py.
 
-    python tools/ec_kind_parity.py brake            write the corpus header
-    python tools/ec_kind_parity.py brake --check    fail if it is stale
-    python tools/ec_kind_parity.py brake --seed 3 --print
+    python tools/ec_kind_parity.py                 write both corpus headers
+    python tools/ec_kind_parity.py --check         fail if either is stale
+    python tools/ec_kind_parity.py --seed 3 --print [--ble]
+    python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
 
-It is tools/ec_core_parity.py's run (the same transcript format, the same
-recorded random draws, the same C replay pattern) with the kind's class in
-place of ParityKind, the kind's commands added to the command menu, and
-the kind's local actions (its sensors) added to the local menu. The C side
-is radiant_act_core.c plus the kind's radiant_act_<kind>.c, replayed by
-radiant/tests/act_<kind>/src/test_<kind>_parity.c on native_sim.
+The machinery is tools/ec_core_parity.py's (Run, BleRun: the transcript of
+every frame, time step, local action, random draw and message); this file
+swaps its ParityKind for the kind, gives each seed one of the kind's
+configurations (VARIANTS), adds the kind's commands to the menu, and adds
+the kind's local actions as transcript operations:
 
-Brake (radiant/tests/act_brake/src/brake_parity_corpus.h): odd seeds run
-reference device 2 (hydraulic brake with ABS: demand, engagement and
-effort apart, effort from line pressure), even seeds device 1 (a lever
-switch alone). A run adds to the core's:
+- OP_KIND_LOCAL: the fan's own controls, Fan.local_speed(target) (rank of
+  the rider remote: an override);
+- OP_KIND_AUTO: an automatic change, Fan.automatic_change(target, reason)
+  (taken or refused, the result recorded);
+- OP_KIND_DATA: the Fan Data value (BLE 0x0180) read, compared whole.
 
-- the sensors: lever, engage, apply (both), the engagement sensor failing
-  and recovering (the 3.3 fallback, page 53), ABS cycles, the end of an
-  episode, a wheel lift; efforts 0-100 or no reading;
-- commands: SET_ABS_MODE (modes 0-4, riding and stationary), Calibrate
-  (routines 0-3), Reset Counters (groups 1, 2, 0xFF), Get and Set
-  Parameter on the brake's parameters 16-21 (in and out of range, 21 read
-  only), on page 32 bursts;
-- page 70 requests for pages 1, 2, 3 and 57 besides the common ones;
-- every message byte for byte, so page 1 (change age, the edge repeats),
-  page 2, the summaries (pages 3-5 on every fourth message, two passes),
-  the declarations (16 and 17) and the events (16, 17) all agree;
-- BLE: after each sensor call, the number of Brake Data notifications the
-  model made and the last value, byte for byte (the C kind's notify hook),
-  and the Data value a read would return.
+The headers are radiant/tests/fan/src/fan_parity_corpus.h (RadiANT: the
+core and the fan) and fan_ble_parity_corpus.h (the BLE binding on top),
+replayed by radiant/tests/fan's test_fan_parity.c.
 
-Not covered here: the BLE Control Point path for the kind opcode (the
-ztests run SET_ABS_MODE through radiant_act_ble_command directly), and
-links (tools/ec_core_parity.py --ble covers the binding itself).
+What a fan run exercises beyond the core's runs: SET_SPEED (MOVE_TO) with
+targets that round (stepped and floored fans), out of range (101, 150),
+STEP up and down by 1-3 with the ends, STOP, CANCEL mid-spin,
+SET_OSCILLATION (on, off, out of range, and refused on a fan without bit
+16), SET_MODE (automatic, service, unsupported modes), the step-size
+parameter (in and out of range) and the override timeout, the fan's own
+controls and its automation, low battery, faults, communication loss with
+*stop after T* (variants 0 and 3), the spin model's float speed through
+completion, and Fan Data.
+
+Not covered: mains variants. The core still declares a mains component's
+power source as 0xFF where the model (and actuator section 21) says 2; the
+Phase 3 fix-up corrects the core, and MAINS_VARIANTS turns them on then.
 """
 
 from __future__ import annotations
@@ -50,6 +52,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+OUT = REPO / "radiant" / "tests" / "fan" / "src" / "fan_parity_corpus.h"
+BLE_OUT = REPO / "radiant" / "tests" / "fan" / "src" / \
+    "fan_ble_parity_corpus.h"
 
 
 def _load(name):
@@ -62,36 +67,47 @@ def _load(name):
     return module
 
 
-A = _load("ant_component")
-S28 = _load("ant_section28")
-CP = _load("ec_core_parity")
+P = _load("ec_core_parity")
+A = P.A
+S28 = P.S28
 
-# The kind's transcript operations, after the core's (0-13).
-OP_LEVER, OP_ENGAGE, OP_APPLY, OP_SENSOR_OK, OP_ABS_CYCLE, OP_ABS_END, \
-    OP_WHEEL_LIFT, OP_DATA = range(32, 40)
+OP_KIND_LOCAL, OP_KIND_AUTO, OP_KIND_DATA = 21, 22, 23
 
-BRAKE_OUT = REPO / "radiant" / "tests" / "act_brake" / "src" / \
-    "brake_parity_corpus.h"
 SEEDS = tuple(range(1, 13))
-STEPS = 300
-PERIOD_MS = 125          # the brake's 8 Hz (4096 counts)
+STEPS = 260
+BLE_SEEDS = tuple(range(1, 9))
+BLE_STEPS = 240
 
-DEVICES = {
-    # future-components section 6, devices 1 and 2 (tools/ec_reference.py)
-    1: dict(abs_fitted=False, demand_source=1, engagement_source=0xFD,
-            effort_source=0xFD, position=2),
-    2: dict(abs_fitted=True, demand_source=1, engagement_source=1,
-            effort_source=2, effort_full_scale=8000, position=1),
-}
+# The fan as built, one per seed (seed % len). The C replay builds the same
+# fan from the run's row.
+VARIANTS = (
+    # the reference three-speed fan, open loop, stop after T (here 20 s)
+    dict(steps=3, lowest=0xFD, spin_up_ms=3000, spin_down_ms=5000,
+         feedback=0, oscillation=False, battery=80, low_battery=10,
+         comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=20),
+    # a continuous fan with a tachometer, lowest 20 %
+    dict(steps=0, lowest=20, spin_up_ms=3000, spin_down_ms=5000,
+         feedback=2, oscillation=True, battery=80, low_battery=10,
+         comm_loss=A.COMM_HOLD, comm_loss_t_s=30),
+    # five speeds, estimated, a battery near its threshold
+    dict(steps=5, lowest=0xFD, spin_up_ms=1500, spin_down_ms=4000,
+         feedback=1, oscillation=True, battery=12, low_battery=15,
+         comm_loss=A.COMM_HOLD, comm_loss_t_s=30),
+    # a quick continuous fan, lowest 10 %, stop after 5 s
+    dict(steps=0, lowest=10, spin_up_ms=800, spin_down_ms=1200,
+         feedback=0, oscillation=True, battery=80, low_battery=10,
+         comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5),
+)
+MAINS_VARIANTS = ()        # see the module docstring
 
 
-def device_of(seed):
-    return 2 if seed % 2 else 1
+def variant(seed):
+    return VARIANTS[seed % len(VARIANTS)]
 
 
-def make_brake(seed, x_auth):
+def _recorded(seed, build):
     saved = A.random
-    rec = CP.Recorder(seed)
+    rec = P.Recorder(seed)
 
     class _R:
         @staticmethod
@@ -99,58 +115,59 @@ def make_brake(seed, x_auth):
             return rec
     A.random = _R
     try:
-        c = A.Brake(clock=A.FakeClock(1000.0), seed=seed,
-                    section28=S28.ComponentSection28(x_auth=x_auth),
-                    **DEVICES[device_of(seed)])
+        c = build()
     finally:
         A.random = saved
-    notes = {"n": 0, "last": b""}
-    original = c.notify_data
-
-    def counted():
-        notes["n"] += 1
-        notes["last"] = c.data_value()
-        original()
-    c.notify_data = counted
-    return c, rec, notes
+    return c, rec
 
 
-class BrakeRun(CP.Run):
-    def __init__(self, seed, steps):
-        self.seed = seed
-        self.rnd = random.Random(2000 + seed)
-        self.x_auth = (seed // 2) % 2 == 0
-        self.c, self.rec, self.notes = make_brake(seed, self.x_auth)
-        self.ops = []
-        self.ctl = []
-        self.steps = steps
+def make_fan(seed, x_auth, **extra):
+    v = variant(seed)
+    return _recorded(seed, lambda: A.Fan(
+        clock=A.FakeClock(1000.0), seed=seed,
+        section28=S28.ComponentSection28(x_auth=x_auth), **v, **extra))
 
-    def message(self):
-        tx = self.c.radiant_message()
-        data = b"".join(bytes(p) for p in tx.packets)
-        self.emit(CP.OP_MSG, len(tx.packets), b"", data)
-        self.advance(PERIOD_MS)
+
+class FanMenu:
+    """The fan's commands and local actions, mixed into Run and BleRun."""
 
     def fields(self):
         r = self.rnd
-        if r.random() < 0.5:
-            return CP.Run.fields(self)
-        pid = r.randrange(15, 23)
-        pd = A.param_def(A.KIND_BRAKE, pid)
-        width = pd.value_length if pd is not None else 1
         menu = [
-            (6, lambda: {"opcode": A.OP_BRAKE_SET_ABS_MODE,
-                         "abs_mode": r.randrange(0, 5)}),
-            (2, lambda: {"opcode": A.OP_CALIBRATE,
-                         "routine": r.randrange(0, 4)}),
-            (2, lambda: {"opcode": A.OP_RESET_COUNTERS,
-                         "group": r.choice((1, 2, 0xFF))}),
-            (3, lambda: {"opcode": A.OP_GET_PARAMETER, "parameter": pid}),
-            (4, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": pid,
-                         "value": r.choice((0, 1, 10, 50, 100, 101, 500,
-                                            2100, 3000, 3600)) &
-                         ((1 << (8 * width)) - 1),
-                         "value_length": width}),
+            (6, lambda: {"opcode": A.OP_REQUEST_CONTROL,
+                         "description_revision": 0xFF,
+                         "battery": r.choice((90, 5, 0xFF)),
+                         "battery_status": 0}),
+            (2, lambda: {"opcode": A.OP_RELEASE_CONTROL}),
+            (12, lambda: {"opcode": A.OP_MOVE_TO, "target": r.choice(
+                (0, 1, 9, 10, 20, 33, 34, 50, 66, 67, 99, 100, 101, 150))}),
+            (6, lambda: {"opcode": A.OP_STEP,
+                         "request_sequence": r.randrange(256),
+                         "steps": r.choice((-3, -2, -1, -1, 1, 1, 2, 3))}),
+            (3, lambda: {"opcode": A.OP_STOP}),
+            (2, lambda: {"opcode": A.OP_CANCEL}),
+            (2, lambda: {"opcode": A.OP_FAN_SET_OSCILLATION,
+                         "on": r.choice((0, 1, 1, 2))}),
+            (3, lambda: {"opcode": A.OP_SET_MODE,
+                         "mode": r.choice((0, 1, 1, 3, 4))}),
+            (2, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 16,
+                         "value": r.choice((0, 1, 10, 25, 100, 101)),
+                         "value_length": 1}),
+            (1, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 1,
+                         "value": r.choice((0, 2, 600)),
+                         "value_length": 2}),
+            (1, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 3,
+                         "value": r.randrange(0, 3), "value_length": 1}),
+            (2, lambda: {"opcode": A.OP_GET_PARAMETER,
+                         "parameter": r.choice((1, 2, 3, 16, 17))}),
+            (1, lambda: {"opcode": A.OP_CLEAR_FAULT}),
+            (1, lambda: {"opcode": A.OP_DESCRIBE,
+                         "record": r.randrange(0, 9), "b1": 1, "b2": 9,
+                         "b3": 0xFF, "b4": 0, "b5": 1, "b6": 0}),
+            (1, lambda: {"opcode": A.OP_LOCK}),
+            (1, lambda: {"opcode": A.OP_TOGGLE,
+                         "request_sequence": r.randrange(256)}),
+            (1, lambda: {"opcode": A.OP_SET_POSITION, "semantic": 1}),
         ]
         total = sum(w for w, _ in menu)
         pick = r.randrange(total)
@@ -160,138 +177,112 @@ class BrakeRun(CP.Run):
             pick -= w
         raise AssertionError
 
-    def request(self):
-        if self.rnd.random() < 0.5:
-            return CP.Run.request(self)
-        r = self.rnd
-        fields = {"command_type": A.REQ_DATA_PAGE, "serial": 0xFFFF,
-                  # page 57: a declaration id (16 and 17 the brake's) or
-                  # 0xFF for every one
-                  "descriptor_1": r.choice((0, 1, 2, 16, 17, 0xFF)),
-                  "descriptor_2": r.choice((0, 1, 0xFF)),
-                  "times": r.randrange(1, 3), "acknowledged": 0,
-                  "page": r.choice((1, 2, 3, 57))}
-        self.rx(A.encode_page(0, fields, page=A.PAGE_REQUEST))
-
-    def _data(self, before):
-        """The notifications of the last call, and the value a read gets."""
-        c = self.c
-        n = self.notes["n"] - before
-        self.emit(OP_DATA, n, c.data_value(),
-                  self.notes["last"] if n else b"")
-
-    def sensor(self):
+    def local(self):
         r = self.rnd
         c = self.c
-        before = self.notes["n"]
-        effort = r.choice((None, 0, 20, 45, 62, 100))
-        e = b"\xFF" if effort is None else bytes([effort])
-        pick = r.randrange(10)
-        if pick < 3:
-            v = r.random() < 0.55
-            c.lever(v, effort=effort)
-            self.emit(OP_LEVER, int(v), e)
-        elif pick < 5:
-            v = r.random() < 0.55
-            c.engage(v, effort=effort)
-            self.emit(OP_ENGAGE, int(v), e)
-        elif pick < 7:
-            v = r.random() < 0.55
-            c.apply(v, effort=effort)
-            self.emit(OP_APPLY, int(v), e)
-        elif pick == 7:
-            ok = r.random() < 0.6
-            too = r.random() < 0.8
-            c.engagement_sensor(ok, effort_too=too)
-            self.emit(OP_SENSOR_OK, int(ok), bytes([int(too)]))
-        elif pick == 8:
-            c.abs_cycle()
-            self.emit(OP_ABS_CYCLE)
+        pick = r.randrange(4)
+        if pick == 0:
+            target = r.choice((0, 10, 33, 50, 67, 100))
+            c.local_speed(target)
+            self.emit(OP_KIND_LOCAL, target)
+        elif pick == 1:
+            target = r.choice((0, 15, 40, 80, 100))
+            reason = r.choice((A.DR_HEART_RATE, A.DR_POWER, A.DR_SPEED))
+            ok = c.automatic_change(target, reason)
+            self.emit(OP_KIND_AUTO, target, bytes([reason]),
+                      bytes([int(bool(ok))]))
+        elif pick == 2:
+            self.emit(OP_KIND_DATA, 0, b"", c.data_value())
         else:
-            if r.random() < 0.5:
-                c.abs_end()
-                self.emit(OP_ABS_END)
-            else:
-                c.wheel_lift_seen()
-                self.emit(OP_WHEEL_LIFT)
-        self._data(before)
-
-    def run(self):
-        r = self.rnd
-        for role in (A.ROLE_RIDER, A.ROLE_HEAD_UNIT, A.ROLE_SERVICE):
-            self.pair(role)
-        for _ in range(2):
-            self.message()
-        calm = self.seed % 3 == 0
-        for _ in range(self.steps):
-            roll = r.random()
-            if calm and r.random() < 0.5:
-                self.message()
-                continue
-            if roll < 0.36:
-                self.message()
-            elif roll < 0.52:
-                self.command()
-            elif roll < 0.55:
-                self.repeat()
-            elif roll < 0.56:
-                self.kind_opcode()
-            elif roll < 0.62:
-                self.request()
-            elif roll < 0.85:
-                self.sensor()
-            elif roll < 0.89:
-                self.local()
-            else:
-                self.advance(r.choice((5, 10, 60, 125, 400)))
-        for _ in range(8):
-            self.message()
-        return self
+            super().local()
 
 
-def header(seeds=SEEDS, steps=STEPS):
+class FanRun(FanMenu, P.Run):
+    def __init__(self, seed, steps):
+        self.seed = seed
+        self.rnd = random.Random(3000 + seed)
+        self.x_auth = seed % 2 == 0
+        self.c, self.rec = make_fan(seed, self.x_auth)
+        self.ops = []
+        self.ctl = []
+        self.steps = steps
+
+
+class FanBleRun(FanMenu, P.BleRun):
+    def __init__(self, seed, steps):
+        self.seed = seed
+        self.rnd = random.Random(4000 + seed)
+        self.flags = P.ble_flags(seed)
+        self.x_auth = bool(self.flags & P.F_X_AUTH)
+        kw = {"ble_level4": bool(self.flags & P.F_LEVEL4)}
+        if self.flags & P.F_OPEN:
+            kw.update(policy=A.POLICY_OPEN, open_role=A.ROLE_HEAD_UNIT)
+        self.c, self.rec = make_fan(seed, self.x_auth, **kw)
+        self.ops = []
+        self.ctl = []
+        self.steps = steps
+        self.seen = len(self.c.ble_out)
+        self.addr_of = {}
+        self.links = {}
+        self.seq = {}
+        self.ble_ids = []
+        self.fresh = 0
+
+
+# --------------------------------------------------------------------------
+# The headers
+# --------------------------------------------------------------------------
+
+def _variant_rows():
+    rows = []
+    for v in VARIANTS:
+        rows.append("\t{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d }," % (
+            v["steps"], v["lowest"], v["spin_up_ms"], v["spin_down_ms"],
+            v["feedback"], int(v["oscillation"]),
+            v["battery"] if v["battery"] is not None else 0xFF,
+            v["low_battery"], v["comm_loss"], v["comm_loss_t_s"]))
+    return rows
+
+
+COMMON = [
+    "struct fan_variant {",
+    "\tuint8_t steps;",
+    "\tuint8_t lowest;",
+    "\tuint16_t spin_up_ms;",
+    "\tuint16_t spin_down_ms;",
+    "\tuint8_t feedback;",
+    "\tuint8_t oscillation;",
+    "\tuint8_t battery;      /* 0xFF mains */",
+    "\tuint8_t low_battery;",
+    "\tuint8_t comm_loss;",
+    "\tuint16_t comm_loss_t_s;",
+    "};",
+    "",
+]
+
+
+def header(seeds=SEEDS, steps=STEPS, ble=False):
+    guard = "FAN_BLE_PARITY_CORPUS_H_" if ble else "FAN_PARITY_CORPUS_H_"
+    pre = "fb" if ble else "fp"
     lines = [
         "/* SPDX-License-Identifier: Apache-2.0 */",
-        "/* Generated by tools/ec_kind_parity.py brake - do not edit. The",
-        " * reference model's transcripts for test_brake_parity.c. */",
-        "#ifndef BRAKE_PARITY_CORPUS_H_",
-        "#define BRAKE_PARITY_CORPUS_H_",
+        "/* Generated by tools/ec_kind_parity.py%s - do not edit. The" % (
+            " --ble" if ble else ""),
+        " * reference model's fan transcripts for test_fan_parity.c. */",
+        "#ifndef %s" % guard,
+        "#define %s" % guard,
         "",
         "#include <stdint.h>",
         "",
-        "enum parity_op {",
-        "\tP_RX, P_MSG, P_STEP, P_SLEEP, P_WAKE, P_POWER, P_LOCK, P_SENSOR,",
-        "\tP_CONFIRM, P_BATTERY, P_FAULT, P_CLEAR_FAULTS, P_PAIR, P_FLASH,",
-        "\tP_LEVER = 32, P_ENGAGE, P_APPLY, P_SENSOR_OK, P_ABS_CYCLE,",
-        "\tP_ABS_END, P_WHEEL_LIFT, P_DATA,",
-        "};",
-        "",
-        "struct parity_step {",
-        "\tuint8_t op;",
-        "\tuint8_t a;",
-        "\tuint8_t n;          /* data bytes */",
-        "\tuint8_t m;          /* expected bytes */",
-        "\tint32_t t;          /* the model's clock, ms */",
-        "\tconst uint8_t *data;",
-        "\tconst uint8_t *expect;",
-        "};",
-        "",
-        "struct parity_draw {",
-        "\tuint8_t bits;",
-        "\tuint32_t value;",
-        "};",
-        "",
-        "struct parity_run {",
-        "\tuint32_t seed;",
-        "\tuint8_t x_auth;",
-        "\tuint8_t device;     /* future-components section 6: 1 or 2 */",
-        "\tuint16_t nsteps;",
-        "\tuint16_t ndraws;",
-        "\tconst struct parity_step *steps;",
-        "\tconst struct parity_draw *draws;",
-        "};",
+        "#include \"fan_parity_types.h\"",
         "",
     ]
+    if not ble:
+        lines.append("static const struct fan_variant fan_variants[] = {")
+        lines.extend(_variant_rows())
+        lines.append("};")
+        lines.append("#define FAN_VARIANTS %d" % len(VARIANTS))
+        lines.append("")
     table = []
     pool = {}
 
@@ -300,78 +291,152 @@ def header(seeds=SEEDS, steps=STEPS):
             return "NULL"
         key = bytes(data)
         if key not in pool:
-            name = "pb%d" % len(pool)
+            name = "%sb%d" % (pre, len(pool))
             pool[key] = name
             lines.append("static const uint8_t %s[] = { %s };"
-                         % (name, CP.c_bytes(key)))
+                         % (name, P.c_bytes(key)))
         return pool[key]
 
+    cls = FanBleRun if ble else FanRun
     for seed in seeds:
-        run = BrakeRun(seed, steps).run()
+        run = cls(seed, steps).run()
         rows = []
-        for op, t, a, data, expect in run.ops:
-            rows.append("\t{ %d, %d, %d, %d, %d, %s, %s }," % (
-                op, a & 0xFF, len(data), len(expect), t, blob(data),
-                blob(expect)))
-        lines.append("static const struct parity_step ps%d[] = {" % seed)
+        for op in run.ops:
+            if ble:
+                o, t, a, data, expect, bl = op
+            else:
+                (o, t, a, data, expect), bl = op, b""
+            rows.append("\t{ %d, %d, %d, %d, %d, %d, %s, %s, %s }," % (
+                o, a & 0xFF, len(data), len(expect), len(bl), t,
+                blob(data), blob(expect), blob(bl)))
+        lines.append("static const struct fan_step %ss%d[] = {" % (pre, seed))
         lines.extend(rows)
         lines.append("};")
-        lines.append("static const struct parity_draw pd%d[] = {" % seed)
+        lines.append("static const struct fan_draw %sd%d[] = {" % (pre, seed))
         for bits, v in run.rec.draws:
             lines.append("\t{ %d, 0x%XU }," % (bits, v))
         if not run.rec.draws:
             lines.append("\t{ 0, 0 },")
         lines.append("};")
-        table.append("\t{ %d, %d, %d, %d, %d, ps%d, pd%d }," % (
-            seed, int(run.x_auth), device_of(seed), len(run.ops),
-            len(run.rec.draws), seed, seed))
+        flags = run.flags if ble else (P.F_X_AUTH if run.x_auth else 0)
+        table.append("\t{ %d, %d, %d, %d, %d, %ss%d, %sd%d }," % (
+            seed, flags, seed % len(VARIANTS), len(run.ops),
+            len(run.rec.draws), pre, seed, pre, seed))
     lines.append("")
-    lines.append("static const struct parity_run parity_runs[] = {")
+    name = "fan_ble_runs" if ble else "fan_runs"
+    lines.append("static const struct fan_run %s[] = {" % name)
     lines.extend(table)
     lines.append("};")
     lines.append("")
-    lines.append("#define PARITY_RUNS %d" % len(table))
+    lines.append("#define %s %d" % ("FAN_BLE_RUNS" if ble else "FAN_RUNS",
+                                    len(table)))
     lines.append("")
-    lines.append("#endif /* BRAKE_PARITY_CORPUS_H_ */")
+    lines.append("#endif /* %s */" % guard)
     return "\n".join(lines) + "\n"
 
 
+TYPES = REPO / "radiant" / "tests" / "fan" / "src" / "fan_parity_types.h"
+
+
+def types_header():
+    return "\n".join([
+        "/* SPDX-License-Identifier: Apache-2.0 */",
+        "/* Generated by tools/ec_kind_parity.py - do not edit. The types",
+        " * of the fan transcripts (fan_parity_corpus.h, fan_ble_parity_",
+        " * corpus.h). */",
+        "#ifndef FAN_PARITY_TYPES_H_",
+        "#define FAN_PARITY_TYPES_H_",
+        "",
+        "#include <stdint.h>",
+        "",
+        "/* tools/ec_core_parity.py's operations, then the kind's. */",
+        "enum fan_parity_op {",
+        "\tF_RX, F_MSG, F_STEP, F_SLEEP, F_WAKE, F_POWER, F_LOCK, F_SENSOR,",
+        "\tF_CONFIRM, F_BATTERY, F_FAULT, F_CLEAR_FAULTS, F_PAIR, F_FLASH,",
+        "\tF_OPEN_WINDOW, F_CONNECT, F_BLE_PAIR, F_WRITE, F_DISCONNECT,",
+        "\tF_FEATURE, F_ADV, F_KIND_LOCAL, F_KIND_AUTO, F_KIND_DATA,",
+        "};",
+        "",
+        "#define FF_X_AUTH %d" % P.F_X_AUTH,
+        "#define FF_LEVEL4 %d" % P.F_LEVEL4,
+        "#define FF_OPEN   %d" % P.F_OPEN,
+        "",
+    ] + COMMON + [
+        "/* `ble`: what the model sent on BLE during the step, each value as",
+        " * link (0xFF every subscriber), enum radiant_ble_ecomp_chr, length,",
+        " * the bytes (BLE runs only). */",
+        "struct fan_step {",
+        "\tuint8_t op;",
+        "\tuint8_t a;",
+        "\tuint8_t n;",
+        "\tuint8_t m;",
+        "\tuint16_t nb;",
+        "\tint32_t t;",
+        "\tconst uint8_t *data;",
+        "\tconst uint8_t *expect;",
+        "\tconst uint8_t *ble;",
+        "};",
+        "",
+        "struct fan_draw {",
+        "\tuint8_t bits;",
+        "\tuint32_t value;",
+        "};",
+        "",
+        "struct fan_run {",
+        "\tuint32_t seed;",
+        "\tuint8_t flags;",
+        "\tuint8_t variant;",
+        "\tuint16_t nsteps;",
+        "\tuint16_t ndraws;",
+        "\tconst struct fan_step *steps;",
+        "\tconst struct fan_draw *draws;",
+        "};",
+        "",
+        "#endif /* FAN_PARITY_TYPES_H_ */",
+    ]) + "\n"
+
+
+def _write_or_check(path, text, check):
+    if check:
+        have = path.read_text(encoding="utf-8").replace("\r\n", "\n") \
+            if path.exists() else None
+        if have != text:
+            print("%s is stale: run tools/ec_kind_parity.py" % path)
+            return 1
+        return 0
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print("%s written" % path)
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["brake"]:
+        return _load("ec_brake_parity").main(argv[1:])
+    if argv[:1] == ["fan"]:
+        argv = argv[1:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("kind", choices=("brake",))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--print", action="store_true",
                     help="print one run's transcript")
+    ap.add_argument("--ble", action="store_true", help="with --print")
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--steps", type=int, default=STEPS)
-    ap.add_argument("--seeds", type=int, default=0,
-                    help="with --out: seeds 1..N instead of the corpus's")
-    ap.add_argument("--out", help="write a header elsewhere (a soak run)")
+    ap.add_argument("--steps", type=int, default=0)
     args = ap.parse_args(argv)
-    if args.out:
-        seeds = tuple(range(1, args.seeds + 1)) if args.seeds else SEEDS
-        with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-            f.write(header(seeds, args.steps))
-        return 0
     if args.print:
-        run = BrakeRun(args.seed, args.steps).run()
-        for op, t, a, data, expect in run.ops:
-            print(t, op, a, data.hex().upper(), expect.hex().upper())
+        cls = FanBleRun if args.ble else FanRun
+        steps = args.steps or (BLE_STEPS if args.ble else STEPS)
+        run = cls(args.seed, steps).run()
+        for op in run.ops:
+            print(op[1], op[0], op[2], *(x.hex().upper() for x in op[3:]))
         print("draws", run.rec.draws)
         return 0
-    text = header()
-    if args.check:
-        have = BRAKE_OUT.read_text(encoding="utf-8").replace("\r\n", "\n") \
-            if BRAKE_OUT.exists() else None
-        if have != text:
-            print("%s is stale: run tools/ec_kind_parity.py brake" % BRAKE_OUT)
-            return 1
-        return 0
-    BRAKE_OUT.parent.mkdir(parents=True, exist_ok=True)
-    with open(BRAKE_OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    print("%s: %d runs" % (BRAKE_OUT, len(SEEDS)))
-    return 0
+    rc = _write_or_check(TYPES, types_header(), args.check)
+    rc |= _write_or_check(OUT, header(), args.check)
+    rc |= _write_or_check(BLE_OUT, header(BLE_SEEDS, BLE_STEPS, ble=True),
+                          args.check)
+    return rc
 
 
 if __name__ == "__main__":

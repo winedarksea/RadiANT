@@ -59,9 +59,8 @@ struct eq_kind {
 	 * before the channel opens: hardware, the kind's own state. 0 or a
 	 * negative errno (the app then stays off the air). May be NULL. */
 	int (*init)(struct radiant_act_core *c);
-	/* BLE (CONFIG_EQUIPMENT_BLE): the kind's Data characteristic and RACP
-	 * streams (radiant_ble_ecomp.h), given to the service by eq_ble.c.
-	 * May be NULL (an empty Data value). */
+	/* The kind's BLE half (its Data characteristic, its RACP streams),
+	 * given to the GATT service (CONFIG_EQUIPMENT_BLE). May be NULL. */
 	const struct radiant_ble_ecomp_kind *ble;
 };
 

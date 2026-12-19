@@ -76,6 +76,8 @@ A kind is three files in this app, plus its protocol half under
    motion ops, lock, ...), an `init` hook for the hardware and, on BLE, `ble`:
    the kind's Data characteristic (`struct radiant_ble_ecomp_kind`). Two kinds in
    one build fail at the link (two `eq_kind`).
+   A kind with its own GATT Data characteristic also sets `.ble` to its
+   `struct radiant_ble_ecomp_kind` (NULL: the binding's default).
 
 3. **`<x>_<device>.conf`** at the app root selects it on a device.
 
@@ -83,6 +85,14 @@ A kind is three files in this app, plus its protocol half under
 number 0–100 (`eq stub` in the shell) and answers every class the core
 leaves to the kind. A kind's own ztests belong beside its ops in
 `radiant/tests/`; add a case to `tests/glue` only for what the app adds.
+
+`src/kind_fan.c` is the fan (kind 8, `0x62`; ops in
+`radiant/src/profiles/radiant_act_fan.c`). `fan_three_speed.conf` is the
+three-speed open-loop fan that stops after T; `fan_continuous.conf` the
+continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq fan`,
+`eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
+[reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
 ## What the app keeps
 

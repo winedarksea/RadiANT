@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: clean-room.
-"""tools/ec_kind_parity.py and tools/gen_ecomp_kind_vectors.py (the brake):
+"""tools/ec_brake_parity.py (through tools/ec_kind_parity.py) and tools/gen_ecomp_kind_vectors.py (the brake):
 the transcripts are deterministic, the committed headers
 (radiant/tests/act_brake/src/) are current, and a run exercises what the C
 replay relies on.
@@ -26,7 +26,8 @@ def _load(name):
     return module
 
 
-P = _load("ec_kind_parity")
+P = _load("ec_brake_parity")
+K = _load("ec_kind_parity")
 G = _load("gen_ecomp_kind_vectors")
 
 
@@ -38,7 +39,7 @@ class BrakeParity(unittest.TestCase):
         self.assertEqual(a.rec.draws, b.rec.draws)
 
     def test_corpus_current(self):
-        self.assertEqual(P.main(["brake", "--check"]), 0)
+        self.assertEqual(K.main(["brake", "--check"]), 0)
 
     def test_vector_header_current(self):
         self.assertEqual(G.main(["brake", "--check"]), 0)

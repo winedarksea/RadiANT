@@ -848,6 +848,15 @@ void radiant_act_tag_page(struct radiant_act_core *c,
 			  const struct radiant_act_proc *p,
 			  const uint8_t page[8]);
 void radiant_act_status_record(struct radiant_act_core *c, uint8_t code);
+/* A procedure of the component's own, outside the command pipeline (its
+ * controls, its automation, its fallback: slot RADIANT_ACT_LOCAL or
+ * RADIANT_ACT_COMPONENT): a fresh pool entry, ACCEPTED, that the kind fills
+ * (opcode, class, rank, transport, ...). */
+struct radiant_act_proc *radiant_act_proc_new(struct radiant_act_core *c);
+/* The override rule of section 8 for such a procedure once it ran (a
+ * rider-rank control at the component starts or renews an override). */
+void radiant_act_override_note(struct radiant_act_core *c,
+			       struct radiant_act_proc *p);
 
 #ifdef __cplusplus
 }

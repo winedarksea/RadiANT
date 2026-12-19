@@ -13,6 +13,10 @@ reads.
 
 ### Added
 
+- The fan (Equipment Component kind 8, device type `0x62`, provisional):
+  `CONFIG_RADIANT_ACT_FAN` and `apps/equipment` `EQUIPMENT_KIND_FAN`, on
+  RadiANT and BLE, with a three-speed and a continuous reference fan.
+
 - Each release carries a software bill of materials, `radiant_sbom.spdx.json`
   (SPDX 2.3): this repository, every project of the commit-pinned west
   workspace, the toolchain and the vendored third-party code. It lists

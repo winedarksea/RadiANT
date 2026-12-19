@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The fan kind (src/kind_fan.c; docs/radiant-future-components.md section
+# 12): kind 8, device type 0x62, the protocol in radiant_act_fan.c. The fan's
+# motor is simulated: the spin model of the reference model, with the
+# fan's own controls, its automation and its tachometer in the shell
+# (`eq fan`).
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_FAN
+	bool "fan (kind 8, device type 0x62)"
+	select RADIANT_ACT_FAN
+	help
+	  A fan in front of a trainer, treadmill or rower: speed 0-100 %,
+	  rounded up on a stepped or floored fan, STEP, STOP, CANCEL, the
+	  fan's own controls with a 10 minute override, automatic mode,
+	  oscillation (optional) and stop after T. Its overlays:
+	  fan_three_speed.conf (the reference fan of 12.12) and
+	  fan_continuous.conf (a continuous fan with a tachometer).
+
+endchoice
+
+if EQUIPMENT_KIND_FAN
+
+config EQUIPMENT_FAN_STEPS
+	int "running speeds of a stepped fan (0: continuous)"
+	range 0 100
+	default 3
+	help
+	  A stepped fan maps a target to step ceil(N x % / 100) and reports
+	  it as floor(step x 100 / N) % (12.3).
+
+config EQUIPMENT_FAN_LOWEST
+	int "lowest running speed of a continuous fan, %"
+	range 1 100
+	default 20
+	help
+	  A target from 1 % up to it runs at it (12.3). Ignored by a stepped
+	  fan, whose step 1 is the lowest.
+
+config EQUIPMENT_FAN_SPIN_UP_MS
+	int "spin time from stopped to 100 %, ms (declaration 17)"
+	range 1 65535
+	default 3000
+
+config EQUIPMENT_FAN_SPIN_DOWN_MS
+	int "coasting time from 100 % to stopped, ms (declaration 17)"
+	range 1 65535
+	default 5000
+
+config EQUIPMENT_FAN_FEEDBACK
+	int "speed feedback: 0 none (open loop), 1 estimated, 2 a tachometer"
+	range 0 2
+	default 0
+	help
+	  Declaration 16 and the basis of the speed and of each completion:
+	  assumed, estimated or measured (12.3, 12.5).
+
+config EQUIPMENT_FAN_OSCILLATION
+	bool "oscillates (feature bit 16, SET_OSCILLATION)"
+
+config EQUIPMENT_FAN_BATTERY
+	bool "battery-powered (otherwise mains: no page 82, no battery declared)"
+
+config EQUIPMENT_FAN_STOP_AFTER_T
+	bool "communication loss: stop after T (otherwise hold)"
+	help
+	  Section 12.6: hold is the default; a fan may declare safe position
+	  after T, the safe position being stopped.
+
+config EQUIPMENT_FAN_COMM_LOSS_T_S
+	int "communication loss T, s"
+	range 1 65532
+	default 30
+
+config EQUIPMENT_FAN_DATA_MS
+	int "Fan Data notified at most every, ms (BLE)"
+	range 50 10000
+	default 250
+	help
+	  With CONFIG_EQUIPMENT_BLE: the Fan Data characteristic (0x0180) is
+	  notified when its value changed, at most this often.
+
+endif
