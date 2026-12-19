@@ -50,6 +50,7 @@ static void configure(struct radiant_act_config *cfg)
 {
 	struct radiant_act_tire_config tc;
 
+	/* 5-7, the Kconfig range: cannot fail */
 	(void)radiant_act_tire_reference(&tc, CONFIG_EQUIPMENT_TIRE_DEVICE);
 	radiant_act_tire_configure(&tc, cfg);
 	/* the tire's state before the core starts (its kind_state) */
@@ -164,7 +165,7 @@ static int num_arg(const struct shell *sh, const char *s, long lo, long hi,
 		   long *out)
 {
 	char *end;
-	long v = strtol(s, &end, 0);
+	long v = strtol(s, &end, 10);
 
 	if (end == s || *end != '\0' || v < lo || v > hi) {
 		shell_error(sh, "a number %ld-%ld", lo, hi);
@@ -195,7 +196,8 @@ static int cmd_tire(const struct shell *sh, size_t argc, char **argv)
 	bool has_target, target_set;
 	int32_t target;
 	int64_t lo = 0, hi = 0;
-	bool limits;
+	bool limits, hot, empty, failed;
+	uint16_t wheel;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
@@ -207,16 +209,18 @@ static int cmd_tire(const struct shell *sh, size_t argc, char **argv)
 	has_target = tire.has_target;
 	target = tire.target;
 	target_set = tire.target_set;
+	wheel = tire.wheel_speed;
+	hot = tire.too_hot;
+	empty = tire.reservoir_empty;
+	failed = sensor_failed;
 	eq_unlock();
 	shell_print(sh, "tire (device %d): %u hPa, validity %u, activity %u, "
 		    "target %d%s, limits %s%lld-%lld, wheel %u, %s%s%s",
 		    CONFIG_EQUIPMENT_TIRE_DEVICE, pressure, validity, activity,
 		    has_target ? (int)target : -1,
 		    target_set ? " (set)" : "", limits ? "" : "not set ",
-		    (long long)lo, (long long)hi, tire.wheel_speed,
-		    tire.too_hot ? "hot " : "",
-		    tire.reservoir_empty ? "empty " : "",
-		    sensor_failed ? "sensor failed" : "");
+		    (long long)lo, (long long)hi, wheel, hot ? "hot " : "",
+		    empty ? "empty " : "", failed ? "sensor failed" : "");
 	return 0;
 }
 
@@ -226,19 +230,20 @@ static int cmd_read(const struct shell *sh, size_t argc, char **argv)
 	int32_t p = -1;
 	long v;
 
+	bool failed = false;
+
 	ARG_UNUSED(argc);
 	if (strcmp(argv[1], "invalid") == 0) {
-		sensor_failed = true;
-	} else if (strcmp(argv[1], "ok") == 0) {
-		sensor_failed = false;
-	} else {
+		failed = true;
+	} else if (strcmp(argv[1], "ok") != 0) {
 		if (num_arg(sh, argv[1], 0, 0xFFFC, &v) != 0) {
 			return -EINVAL;
 		}
 		p = (int32_t)v;
-		sensor_failed = false;
 	}
 	g = eq_lock();
+	/* sensor_failed is read by read_fn under the same lock */
+	sensor_failed = failed;
 	radiant_act_tire_measure(&g->core, eq_now(), p, !sensor_failed);
 	eq_unlock();
 	eq_kick();
@@ -247,14 +252,15 @@ static int cmd_read(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_wheel(const struct shell *sh, size_t argc, char **argv)
 {
+	struct eq_glue *g;
 	long v;
 
 	ARG_UNUSED(argc);
 	if (num_arg(sh, argv[1], 0, 0xFFFF, &v) != 0) {
 		return -EINVAL;
 	}
-	(void)eq_lock();
-	radiant_act_tire_set_wheel_speed(core, (uint16_t)v);
+	g = eq_lock();
+	radiant_act_tire_set_wheel_speed(&g->core, (uint16_t)v);
 	eq_unlock();
 	eq_kick();
 	return 0;
@@ -262,14 +268,15 @@ static int cmd_wheel(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_hot(const struct shell *sh, size_t argc, char **argv)
 {
+	struct eq_glue *g;
 	bool on;
 
 	ARG_UNUSED(argc);
 	if (on_off(sh, argv[1], &on) != 0) {
 		return -EINVAL;
 	}
-	(void)eq_lock();
-	radiant_act_tire_set_too_hot(core, on);
+	g = eq_lock();
+	radiant_act_tire_set_too_hot(&g->core, on);
 	eq_unlock();
 	eq_kick();
 	return 0;
@@ -277,14 +284,15 @@ static int cmd_hot(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_empty(const struct shell *sh, size_t argc, char **argv)
 {
+	struct eq_glue *g;
 	bool on;
 
 	ARG_UNUSED(argc);
 	if (on_off(sh, argv[1], &on) != 0) {
 		return -EINVAL;
 	}
-	(void)eq_lock();
-	radiant_act_tire_set_reservoir_empty(core, on);
+	g = eq_lock();
+	radiant_act_tire_set_reservoir_empty(&g->core, on);
 	eq_unlock();
 	eq_kick();
 	return 0;
@@ -292,14 +300,15 @@ static int cmd_empty(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_leak(const struct shell *sh, size_t argc, char **argv)
 {
+	struct eq_glue *g;
 	long v;
 
 	ARG_UNUSED(argc);
 	if (num_arg(sh, argv[1], 0, 100000, &v) != 0) {
 		return -EINVAL;
 	}
-	(void)eq_lock();
-	radiant_act_tire_set_leak(core, (int32_t)v);
+	g = eq_lock();
+	radiant_act_tire_set_leak(&g->core, (int32_t)v);
 	eq_unlock();
 	eq_kick();
 	return 0;
@@ -307,6 +316,7 @@ static int cmd_leak(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_reservoir(const struct shell *sh, size_t argc, char **argv)
 {
+	struct eq_glue *g;
 	long level, pressure, cartridges = 0xFF, capacity = 0xFFFF;
 
 	if (num_arg(sh, argv[1], 0, 100, &level) != 0 ||
@@ -315,8 +325,8 @@ static int cmd_reservoir(const struct shell *sh, size_t argc, char **argv)
 	    (argc > 4 && num_arg(sh, argv[4], 0, 0xFFFF, &capacity) != 0)) {
 		return -EINVAL;
 	}
-	(void)eq_lock();
-	radiant_act_tire_set_reservoir(core, (uint8_t)level, (uint16_t)pressure,
+	g = eq_lock();
+	radiant_act_tire_set_reservoir(&g->core, (uint8_t)level, (uint16_t)pressure,
 				       (uint8_t)cartridges,
 				       (uint16_t)capacity);
 	eq_unlock();

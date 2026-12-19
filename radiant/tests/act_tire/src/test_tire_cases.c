@@ -79,6 +79,25 @@ static struct radiant_act_tire_p1 p1(void)
 	return p;
 }
 
+/* The newest event `code`'s data: true if there is one. */
+static bool last_event(uint8_t code, uint8_t data[4])
+{
+	bool found = false;
+
+	for (uint8_t i = 0; i < tf.core.ring_n; i++) {
+		struct radiant_act_p34 ev;
+
+		radiant_act_p34_decode(
+			tf.core.ring[(tf.core.ring_head + i) %
+				     RADIANT_ACT_EVENT_RING], &ev);
+		if (ev.code == code) {
+			memcpy(data, ev.data, 4);
+			found = true;
+		}
+	}
+	return found;
+}
+
 static void tire_before(void *f)
 {
 	ARG_UNUSED(f);
@@ -89,6 +108,7 @@ static void tire_before(void *f)
  * reading after the settle time (5.8 rule 7). */
 ZTEST(tire_cases, test_device5_static_settle)
 {
+	uint8_t ev[4];
 	struct radiant_act_proc *up;
 	struct radiant_act_proc *down;
 
@@ -107,6 +127,9 @@ ZTEST(tire_cases, test_device5_static_settle)
 	tf_advance(2000);
 	EXPECT(up, S(COMPLETED), S(BASIS_MEASURED));
 	zassert_equal(p1().pressure, 4000);
+	/* 5.14 event 16: from 3000, to 4000 */
+	zassert_true(last_event(RADIANT_ACT_TIRE_EV_COMPLETED, ev));
+	zassert_mem_equal(ev, ((uint8_t[]){ 0xB8, 0x0B, 0xA0, 0x0F }), 4);
 	zassert_true(p1().target_set);
 	down = tf_set_pressure(2000, 0xFF);
 	EXPECT(down, S(EXECUTING), R(NONE));
@@ -164,9 +187,16 @@ ZTEST(tire_cases, test_order_of_checks)
 		zassert_equal(p3.ceiling, 0xFFFE);
 	}
 	kind_param(RADIANT_ACT_TIRE_P_INST_FLOOR, 1500);
-	/* 3: out of range, never clamped */
+	/* 3: out of range, never clamped; 5.14 event 21 (target 9000, the
+	 * ceiling 6000 it crossed) */
 	EXPECT(tf_set_pressure(9000, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
 	zassert_false(tire()->has_target);
+	{
+		uint8_t ev[4];
+
+		zassert_true(last_event(RADIANT_ACT_TIRE_EV_REFUSED_BY_LIMIT, ev));
+		zassert_mem_equal(ev, ((uint8_t[]){ 0x28, 0x23, 0x70, 0x17 }), 4);
+	}
 	/* 5: an invalid reading */
 	radiant_act_tire_measure(&tf.core, tf.now, -1, false);
 	EXPECT(tf_set_pressure(3520, 0xFF), S(BLOCKED),
@@ -555,6 +585,15 @@ ZTEST(tire_cases, test_leak)
 	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LEAK), 1);
 }
 
+/* Gauge pressure: a tire leaks down to ambient, never below 0. */
+ZTEST(tire_cases, test_leak_to_ambient)
+{
+	radiant_act_tire_set_leak(&tf.core, 2500);
+	tf_advance(13000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 0);
+	zassert_equal(p1().pressure, 0);
+}
+
 ZTEST(tire_cases, test_slow_leak)
 {
 	uint16_t before;
@@ -636,6 +675,15 @@ ZTEST(tire_cases, test_limit_parameters)
 	EXPECT(tf_param(RADIANT_ACT_TIRE_P_OP_FLOOR, 1000), S(REJECTED),
 	       R(OUT_OF_RANGE));
 	EXPECT(tf_param(RADIANT_ACT_TIRE_P_OP_FLOOR, 2000), S(COMPLETED), 0);
+	/* 5.14 event 22 on an installation limit, not an operating one */
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LIMITS_CHANGED), 0);
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_INST_FLOOR, 1600), S(COMPLETED), 0);
+	{
+		uint8_t ev[4];
+
+		zassert_true(last_event(RADIANT_ACT_TIRE_EV_LIMITS_CHANGED, ev));
+		zassert_mem_equal(ev, ((uint8_t[]){ 0x40, 0x06, 0x70, 0x17 }), 4);
+	}
 	EXPECT(tf_param(RADIANT_ACT_TIRE_P_OP_CEILING, 5000), S(COMPLETED), 0);
 	zassert_true(radiant_act_tire_limits(&tf.core, &lo, &hi));
 	zassert_equal(lo, 2000);

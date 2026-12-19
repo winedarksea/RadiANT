@@ -106,6 +106,8 @@ extern "C" {
 /* Events (5.14). */
 #define RADIANT_ACT_TIRE_EV_COMPLETED 16u
 #define RADIANT_ACT_TIRE_EV_LEAK      17u
+#define RADIANT_ACT_TIRE_EV_REFUSED_BY_LIMIT 21u
+#define RADIANT_ACT_TIRE_EV_LIMITS_CHANGED   22u
 
 /* Page 53 records (2.14) this kind raises: (severity, part, failure). */
 #define RADIANT_ACT_TIRE_FAULT_SENSOR_SEV  2u  /* not working */

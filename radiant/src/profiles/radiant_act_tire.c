@@ -85,6 +85,15 @@ static struct radiant_act_tire *T(const struct radiant_act_core *c)
 	return (struct radiant_act_tire *)c->kind_state;
 }
 
+/* An event's pressure: uint16 hPa inside 0-0xFFFC (the model's _u16). */
+static void put_u16(uint8_t out[2], double v)
+{
+	int64_t p = round_even(v);
+
+	p = p < 0 ? 0 : (p > 0xFFFC ? 0xFFFC : p);
+	radiant_act_put_le(out, (uint64_t)p, 2);
+}
+
 static double inflate_rate(const struct radiant_act_tire *t)
 {
 	return (double)t->cfg.inflate_rate / 10.0;
@@ -590,9 +599,19 @@ static void set_pressure(struct radiant_act_core *c, struct radiant_act_proc *p,
 		 (int64_t)t->cfg.resolution;
 	/* 3: inside the effective limits, never clamped; 5.8 rule 2, at most
 	 * the maximum change per command */
-	if (target < lo || target > hi ||
-	    dabs((double)target - t->pressure) >
-		    (double)param_or(c, P(MAX_CHANGE), 0xFFFC)) {
+	if (target < lo || target > hi) {
+		uint8_t ev[4];
+
+		/* 5.14 event 21: the target and the limit it crossed */
+		put_u16(ev, (double)target);
+		put_u16(&ev[2], (double)(target < lo ? lo : hi));
+		(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_REFUSED_BY_LIMIT,
+					    ev, 4);
+		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
+		return;
+	}
+	if (dabs((double)target - t->pressure) >
+	    (double)param_or(c, P(MAX_CHANGE), 0xFFFC)) {
 		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
 		return;
 	}
@@ -773,6 +792,25 @@ static bool override_exempt(struct radiant_act_core *c, uint8_t opcode)
 	return opcode == RADIANT_ACT_OP_HOLD || opcode == RADIANT_ACT_OP_CANCEL;
 }
 
+/* Tire.on_parameter: 5.14 event 22, the installation limits changed
+ * (floor, ceiling; 0xFFFE one not set). */
+static void on_parameter(struct radiant_act_core *c, uint8_t pid)
+{
+	uint8_t ev[4] = { 0xFE, 0xFF, 0xFE, 0xFF };
+	int64_t v;
+
+	if (pid != P(INST_FLOOR) && pid != P(INST_CEILING)) {
+		return;
+	}
+	if (radiant_act_param(c, P(INST_FLOOR), &v)) {
+		put_u16(ev, (double)v);
+	}
+	if (radiant_act_param(c, P(INST_CEILING), &v)) {
+		put_u16(&ev[2], (double)v);
+	}
+	(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_LIMITS_CHANGED, ev, 4);
+}
+
 /* Tire.on_low_battery: 5.8 rule 5, stop as HOLD does. */
 static void on_low_battery(struct radiant_act_core *c)
 {
@@ -882,7 +920,11 @@ static void tick(struct radiant_act_core *c)
 	t->has_last_tick = true;
 	t->last_tick = c->now;
 	if (t->leak_rate != 0.0 && dt > 0) {
+		/* gauge pressure: a tire empties to ambient, never below */
 		t->pressure -= t->leak_rate * (double)dt / 1000.0;
+		if (t->pressure < 0.0) {
+			t->pressure = 0.0;
+		}
 		/* hPa/s against parameter 27's 0.1 hPa/min (5.14) */
 		if (t->leak_rate * 600.0 > (double)param_or(c, P(LEAK), 1000) &&
 		    !leak_fault_present(c)) {
@@ -937,8 +979,19 @@ static void tick(struct radiant_act_core *c)
 		    c->now - t->ch_settled < (radiant_act_ms_t)t->cfg.settle_ms) {
 			return;
 		}
-		verify(c);
-		radiant_act_set(c, m, ST(COMPLETED), ST(BASIS_MEASURED), -1, -1);
+		{
+			double from = t->ch_start;
+			uint8_t ev[4];
+
+			verify(c);
+			radiant_act_set(c, m, ST(COMPLETED), ST(BASIS_MEASURED),
+					-1, -1);
+			/* 5.14 event 16: from, to */
+			put_u16(ev, from);
+			put_u16(&ev[2], t->pressure);
+			(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_COMPLETED,
+						    ev, 4);
+		}
 	} else {
 		t->pressure += up ? stepv : -stepv;
 		t->measured_t = c->now;
@@ -955,7 +1008,11 @@ void radiant_act_tire_measure(struct radiant_act_core *c, radiant_act_ms_t now,
 	struct radiant_act_tire *t = T(c);
 	struct radiant_act_proc *m;
 
-	c->now = now;
+	/* never backwards: a caller that read its clock before it took the
+	 * app's lock may be a little behind the core's tick */
+	if (now > c->now) {
+		c->now = now;
+	}
 	if (pressure >= 0) {
 		t->pressure = (double)pressure;
 	}
@@ -1427,6 +1484,7 @@ const struct radiant_act_kind_ops radiant_act_tire_ops = {
 	.action = action,
 	.override_exempt = override_exempt,
 	.on_low_battery = on_low_battery,
+	.on_parameter = on_parameter,
 	.on_set = on_set,
 	.tick = tick,
 	.list_param = list_param,

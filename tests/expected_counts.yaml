@@ -565,8 +565,8 @@ min_scenarios: 77
 # 2026-12-19 (bluefin ec3d, EC plan 3d): +16 (equipment.glue 9 and remote.link 7, new).
 # 2026-12-19 (bluefin ec3c, EC plan 3c): +23 (radiant.ble_ecomp, new).
 # 2026-12-19 (bluefin fan, EC plan 4 wave A): +23 (radiant.fan, new).
-# 2026-12-19 (bluefin tire, EC plan 4 wave A): +30 (radiant.act_tire, new).
-min_testcases: 30870
+# 2026-12-19 (bluefin tire, EC plan 4 wave A): +31 (radiant.act_tire, new).
+min_testcases: 30871
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1239,9 +1239,9 @@ min_cases.radiant.fan: 23
 # radiant/tests/act_tire - every tests/vectors/ecomp/tire.json vector, the
 # reference devices' declarations, Feature bits and Tire Data byte-exact
 # (4), the cases of future-components 5.6 and 5.8, Maintain, presets,
-# limits, pages and the tire traces hand-ported (25), and the tire model's
+# limits, pages, events 16/21/22 and the tire traces hand-ported (26), and the tire model's
 # parity transcripts on both bindings with the Maintain drills (1).
-min_cases.radiant.act_tire: 30
+min_cases.radiant.act_tire: 31
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

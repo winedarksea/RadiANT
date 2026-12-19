@@ -6752,6 +6752,12 @@ V_VALID, V_STALE, V_INVALID = 0, 1, 2
 TIRE_FAULT_SENSOR = (2, 4, 3)    # not working, sensor, no signal
 TIRE_FAULT_LEAK = (1, 0, 8)      # degraded, other, leaking
 EV_TIRE_COMPLETED, EV_TIRE_LEAK = 16, 17
+EV_TIRE_REFUSED_BY_LIMIT, EV_TIRE_LIMITS_CHANGED = 21, 22
+
+
+def _u16(v):
+    """A pressure as an event's uint16 (hPa, inside 0-0xFFFC)."""
+    return le(max(0, min(0xFFFC, int(round(v)))), 2)
 
 
 class Tire(_Moving):
@@ -6913,8 +6919,12 @@ class Tire(_Moving):
         if lim is None:
             return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
         target = int(round(target / float(self.resolution))) * self.resolution
-        if not lim[0] <= target <= lim[1] or \
-                abs(target - self.pressure) > (self.params.get(24) or 0xFFFC):
+        if not lim[0] <= target <= lim[1]:
+            # FC 5.14 event 21: the target and the limit it crossed
+            self.log_event(EV_TIRE_REFUSED_BY_LIMIT, list(
+                _u16(target) + _u16(lim[0] if target < lim[0] else lim[1])))
+            return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+        if abs(target - self.pressure) > (self.params.get(24) or 0xFFFC):
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         if self._gate_or_refuse(proc):
             return
@@ -7064,11 +7074,22 @@ class Tire(_Moving):
     def set_wheel_speed(self, speed):
         self.wheel_speed = speed
 
+    def on_parameter(self, pid):
+        """FC 5.14 event 22: the installation limits changed (floor,
+        ceiling; 0xFFFE one not set)."""
+        if pid in (16, 17):
+            lo, hi = self.params.get(16), self.params.get(17)
+            self.log_event(EV_TIRE_LIMITS_CHANGED, list(
+                (_u16(lo) if lo is not None else b"\xFE\xFF") +
+                (_u16(hi) if hi is not None else b"\xFE\xFF")))
+
     def tick_kind(self):
         dt = self.now - getattr(self, "_last_tick", self.now)
         self._last_tick = self.now
         if self.leak_rate and dt > 0:
-            self.pressure -= self.leak_rate * dt / 1000.0
+            # gauge pressure: a tire empties to ambient, never below
+            self.pressure = max(0.0, self.pressure -
+                                self.leak_rate * dt / 1000.0)
             # hPa/s to parameter 27's 0.1 hPa/min (5.14)
             if self.leak_rate * 600 > (self.params.get(27) or 1000):
                 if not any(f[1:3] == TIRE_FAULT_LEAK[1:] for f in self.faults):
@@ -7107,6 +7128,9 @@ class Tire(_Moving):
                 return
             self._verify()
             self._set(m, COMPLETED, BASIS_MEASURED)
+            # FC 5.14 event 16: from, to
+            self.log_event(EV_TIRE_COMPLETED, list(
+                _u16(m.data["start"]) + _u16(self.pressure)))
         else:
             self.pressure += step if up else -step
             self.measured_t = self.now
