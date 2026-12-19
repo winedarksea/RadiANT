@@ -170,8 +170,17 @@ static int pair_app(void)
 	zassert_ok(radiant_act_open_window(&fx.core, fx.now,
 					   RADIANT_ACT_WINDOW_APP,
 					   RADIANT_ACT_LOCAL));
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+
 	slot = radiant_act_ble_pair(&fx.core, fx.now, ADDR);
 	zassert_true(slot >= 0, "pair %d", slot);
+	p = radiant_act_ble_command(&fx.core, fx.now, (uint8_t)slot, request,
+				    sizeof(request), &cp);
+	zassert_not_null(p, "Request Control: cp %u", cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "Request Control: %u/%u",
+		      p->state, p->reason);
 	return slot;
 }
 
@@ -367,7 +376,7 @@ ZTEST(act_brake, test_set_abs_mode_refused_while_riding)
 	radiant_act_set_sensor(&fx.core, fx.now, 1);
 	p = ble(slot, set2, sizeof(set2), &cp);
 	zassert_not_null(p);
-	zassert_equal(p->state, RADIANT_ACT_BLOCKED);
+	zassert_equal(p->state, RADIANT_ACT_BLOCKED, "%u/%u", p->state, p->reason);
 	zassert_equal(p->reason, RADIANT_ACT_R_NOT_STATIONARY);
 	radiant_act_set_sensor(&fx.core, fx.now, 0);
 	step_to(fx.now + 10);
@@ -422,8 +431,15 @@ ZTEST(act_brake, test_service_commands)
 	radiant_act_brake_abs_cycle(&fx.core, fx.now);
 	radiant_act_brake_wheel_lift(&fx.core);
 	radiant_act_brake_abs_end(&fx.core, fx.now);
+	/* service commands are the service tool's, not the app's (8) */
 	p = ble(slot, cal1, sizeof(cal1), &cp);
-	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_not_null(p, "cp %u", cp);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
+	radiant_act_slot_of(&fx.core, (uint8_t)slot)->role = RADIANT_ACT_ROLE_SERVICE;
+	step_to(fx.now + 10);
+	p = ble(slot, cal1, sizeof(cal1), &cp);
+	zassert_not_null(p, "cp %u", cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "%u/%u", p->state, p->reason);
 	zassert_equal(events(RADIANT_ACT_EV_CALIBRATION, NULL), 1);
 	p = ble(slot, cal3, sizeof(cal3), &cp);
 	zassert_equal(p->state, RADIANT_ACT_REJECTED);

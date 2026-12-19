@@ -165,7 +165,9 @@ class BrakeRun(CP.Run):
             return CP.Run.request(self)
         r = self.rnd
         fields = {"command_type": A.REQ_DATA_PAGE, "serial": 0xFFFF,
-                  "descriptor_1": r.randrange(0, 3),
+                  # page 57: a declaration id (16 and 17 the brake's) or
+                  # 0xFF for every one
+                  "descriptor_1": r.choice((0, 1, 2, 16, 17, 0xFF)),
                   "descriptor_2": r.choice((0, 1, 0xFF)),
                   "times": r.randrange(1, 3), "acknowledged": 0,
                   "page": r.choice((1, 2, 3, 57))}
@@ -234,9 +236,9 @@ class BrakeRun(CP.Run):
                 self.repeat()
             elif roll < 0.56:
                 self.kind_opcode()
-            elif roll < 0.60:
+            elif roll < 0.62:
                 self.request()
-            elif roll < 0.84:
+            elif roll < 0.85:
                 self.sensor()
             elif roll < 0.89:
                 self.local()
