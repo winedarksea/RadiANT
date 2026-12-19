@@ -77,6 +77,21 @@ config EQUIPMENT_BLE_FAST_LINK
 	  1 s floor. Drives the defaults of EQUIPMENT_BLE_CONN_INTERVAL_UNITS
 	  and of the shared connection-parameter policy below.
 
+config EQUIPMENT_MPSL_FAST_MASTER
+	bool
+	default y if EQUIPMENT_KIND_DROPPER || EQUIPMENT_KIND_SUSPENSION || \
+		     EQUIPMENT_KIND_SHIFTING || EQUIPMENT_STUB_GRID
+	depends on EQUIPMENT_ANT && RADIANT_BACKEND_NRF_GATE_MPSL
+	imply RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+	help
+	  A standby-grid master (dropper, suspension, gear changer, the stub
+	  with EQUIPMENT_STUB_GRID) on the MPSL gate (dual.conf): its awake
+	  grid is 273 counts, about 8.3 ms, under the gate's 24 ms placement
+	  lead, so the adaptive transmit lead is implied (owner ruling 21,
+	  2026-12-19: on in these builds pending bench B0; set
+	  CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=n to take it back out).
+	  Single-radio builds and the slower kinds are unchanged.
+
 config EQUIPMENT_BLE_CONN_INTERVAL_UNITS
 	int "BLE connection interval the component asks for, 1.25 ms units"
 	depends on EQUIPMENT_BLE

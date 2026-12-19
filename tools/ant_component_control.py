@@ -1110,17 +1110,28 @@ class ComponentSession:
             return CommandResult(fields, None, [], [], "no key: pair first")
         if self.ensure_session() is None:
             return CommandResult(fields, None, [], [], "no session id (page 48)")
-        if self._rc_sid is not None and self._rc_sid != self.ctl.session_id \
-                and fields["opcode"] != A.OP_REQUEST_CONTROL:
-            # The component restarted since control was taken (a new id on
-            # page 48): its new session refuses everything before Request
-            # Control.
+        # one deadline for the command, Request Control ahead of it included
+        end = self.clock.now + timeout_s * 1000.0
+        if self._rc_sid != self.ctl.session_id and \
+                fields["opcode"] != A.OP_REQUEST_CONTROL:
+            # Control is not known to be held under this id: the component
+            # restarted since control was taken (a new id on page 48), or
+            # the key was restored and this session has not taken control
+            # yet - the component may have lost power since the key was
+            # last used. A new session refuses everything before Request
+            # Control (*rejected: stale session*), so it is asked once
+            # here, before the command, within the command's own deadline.
+            # A component that still holds control answers it completed
+            # all the same (it runs twice harmlessly).
+            why = "after a restart" if self._rc_sid is not None \
+                else "for a restored key"
             sid = self.ctl.session_id
-            rc = yield from self.command_steps(dict(RC_FIELDS), timeout_s)
+            rc = yield from self.command_steps(
+                dict(RC_FIELDS), max(0.0, (end - self.clock.now) / 1000.0))
             if not rc.ok:
                 # not taken: the next command asks again
                 return CommandResult(fields, None, rc.states, [],
-                                     "Request Control after a restart: "
+                                     f"Request Control {why}: "
                                      + (rc.error or outcome_text(rc.outcome)))
             self._rc_sid = sid
         if fields["opcode"] in RELATIVE_OPS and \
@@ -1133,10 +1144,10 @@ class ComponentSession:
                 fields.get("query", "FF" * 7)).ljust(7, b"\xFF"))\
             .get("command_type") == A.REQ_RECORDS
         counter = self.ctl.counter
+        sent_sid = self.ctl.session_id
         self.answers[counter] = []
         self.ctl.send(fields, max_age_ms)
         states, quiet, since = [], 0, 0
-        end = self.clock.now + timeout_s * 1000.0
         try:
             while self.clock.now < end and not self.link.lost:
                 got = self.pump()
@@ -1179,6 +1190,10 @@ class ComponentSession:
         error = None
         if not states and not answers:
             error = "no answer"
+        if fields["opcode"] == A.OP_REQUEST_CONTROL and states and \
+                states[-1][0] == A.COMPLETED and \
+                self.ctl.session_id == sent_sid:
+            self._rc_sid = sent_sid     # control taken: not asked again
         return CommandResult(fields, counter, states, answers, error)
 
     def _follow(self, counter, fields):

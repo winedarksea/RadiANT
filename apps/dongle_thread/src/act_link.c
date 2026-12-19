@@ -58,6 +58,7 @@ static void pop(struct act_link *l)
 		l->q_head = (uint8_t)((l->q_head + 1u) % ACT_LINK_QUEUE);
 		l->q_n--;
 	}
+	l->head_retired = false;
 }
 
 static int enqueue(struct act_link *l, uint8_t kind, const uint8_t *data, uint8_t len,
@@ -78,18 +79,89 @@ static int enqueue(struct act_link *l, uint8_t kind, const uint8_t *data, uint8_
 	return 0;
 }
 
+/* Past the age a page 32 burst can say (2.52 s, RADIANT_ACT_MAX_AGE_SO_FAR):
+ * the controller's own bound for a retransmission or a resend. */
+static bool past_age(int64_t now, int64_t t0)
+{
+	int64_t d = now - t0;
+
+	return d > 0 && radiant_act_age_so_far_byte(d > 0x7FFFFFFF ? 0x7FFFFFFFu : (uint32_t)d) >=
+				RADIANT_ACT_MAX_AGE_SO_FAR;
+}
+
+/* The command of this link sent under `counter`, or NULL. */
+static struct act_cmd *cmd_of(struct act_link *l, uint32_t counter)
+{
+	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
+		struct act_cmd *c = &l->cmds[i];
+
+		if (c->used && c->sent && c->counter == counter) {
+			return c;
+		}
+	}
+	return NULL;
+}
+
+/* Drop the queued copies of `counter`'s burst. The head while `busy` is the
+ * radio's (act_link_sent() ends it), so it stays. */
+static void unqueue(struct act_link *l, uint32_t counter)
+{
+	uint8_t keep = 0u;
+
+	for (uint8_t i = 0; i < l->q_n; i++) {
+		const struct act_item *it = &l->q[(l->q_head + i) % ACT_LINK_QUEUE];
+
+		if (i == 0u && l->busy && it->kind == ACT_ITEM_COMMAND &&
+		    it->counter == counter) {
+			l->head_retired = true; /* never sent again */
+		}
+		if ((i == 0u && l->busy) || it->kind != ACT_ITEM_COMMAND ||
+		    it->counter != counter) {
+			if (keep != i) {
+				l->q[(l->q_head + keep) % ACT_LINK_QUEUE] = *it;
+			}
+			keep++;
+		} else {
+			l->n.unqueued++;
+		}
+	}
+	l->q_n = keep;
+}
+
+/* A page 32 burst, at the moment it goes to the radio: built again with its
+ * age so far from the controller (whose t0 is the command's own enqueue
+ * time, act_link_command()), or dropped - retired, held, or past the age a
+ * burst can say. Never handed over with the age it had when it was queued. */
+static bool refresh(struct act_link *l, struct act_item *it)
+{
+	return l->ctl_ready &&
+	       radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
+}
+
 static void pump(struct act_link *l)
 {
-	struct act_item *it = head(l);
+	struct act_item *it;
 	int rc;
 
-	if (l->busy || it == NULL) {
+	while (!l->busy && (it = head(l)) != NULL) {
+		if (it->kind == ACT_ITEM_COMMAND && !refresh(l, it)) {
+			l->n.unqueued++;
+			pop(l);
+			continue;
+		}
+		rc = it->len == 24u ? l->io.send_burst(l->io.user, it->data)
+				    : l->io.send_frame(l->io.user, it->data);
+		if (rc == 0) {
+			l->busy = true;
+			if (it->kind == ACT_ITEM_COMMAND) {
+				struct act_cmd *c = cmd_of(l, it->counter);
+
+				if (c != NULL) {
+					c->ever_sent = true; /* the radio took it */
+				}
+			}
+		}
 		return;
-	}
-	rc = it->len == 24u ? l->io.send_burst(l->io.user, it->data)
-			    : l->io.send_frame(l->io.user, it->data);
-	if (rc == 0) {
-		l->busy = true;
 	}
 }
 
@@ -174,10 +246,14 @@ static void ctl_start(struct act_link *l)
 	l->ctl_ready = true;
 }
 
-/* A command ends with no state heard: unknown if it went out (it may have
- * run unheard), lost if it never did. */
+/* A command ends with no state heard: unknown if the radio ever took a
+ * burst of it (it may have run unheard), lost if it never did. Its queued
+ * copies go first: nothing of it reaches the radio after this report. */
 static void give_up(struct act_link *l, struct act_cmd *c)
 {
+	if (c->sent) {
+		unqueue(l, c->counter);
+	}
 	if (c->ever_sent) {
 		l->n.no_answer++;
 		report(l, c, RADIANT_ACT_STATE_NONE, ACT_LINK_UNANSWERED);
@@ -226,6 +302,7 @@ void act_link_forget(struct act_link *l)
 	l->ctl_ready = false;
 	l->state = ACT_UNPAIRED;
 	l->q_n = 0u;
+	l->head_retired = false;
 	l->busy = false;
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	l->pairer_on = false;
@@ -236,11 +313,13 @@ void act_link_forget(struct act_link *l)
 
 /* ── Sending ────────────────────────────────────────────────────────────── */
 
-static int send_body(struct act_link *l, int64_t now, const uint8_t *body, size_t len,
+/* `t0`: when the body was asked for - its age runs from there, through a
+ * rejoin's resend too. */
+static int send_body(struct act_link *l, int64_t t0, const uint8_t *body, size_t len,
 		     uint32_t *counter)
 {
 	uint8_t burst[24];
-	int rc = radiant_act_ctl_command(&l->ctl, now, body, len, ACT_LINK_MAX_AGE_CODE,
+	int rc = radiant_act_ctl_command(&l->ctl, t0, body, len, ACT_LINK_MAX_AGE_CODE,
 					 burst, counter);
 
 	if (rc == 0) {
@@ -285,13 +364,13 @@ static void send_waiting(struct act_link *l, int64_t now)
 		struct act_cmd *c = &l->cmds[i];
 		int rc;
 
-		if (!c->used || c->sent) {
-			continue;
+		if (!c->used || c->sent || past_age(now, c->t_enq)) {
+			continue; /* too old to go: act_link_tick() ends it */
 		}
-		rc = send_body(l, now, c->body, c->len, &c->counter);
+		rc = send_body(l, c->t_enq, c->body, c->len, &c->counter);
 		if (rc == 0) {
+			/* ever_sent once the radio takes it (pump()) */
 			c->sent = true;
-			c->ever_sent = true;
 			c->t_sent = now;
 			c->t_held = 0;
 		} else if (rc != -ENOMEM) {
@@ -330,6 +409,7 @@ int act_link_command(struct act_link *l, int64_t now, const uint8_t *body, size_
 	memcpy(c->body, body, len);
 	c->last_state = RADIANT_ACT_STATE_NONE;
 	c->t_sent = now;
+	c->t_enq = now;
 	if (!l->ctl.have_session) {
 		ask_session(l, now);
 	}
@@ -595,9 +675,15 @@ static void restale(struct act_link *l)
 
 int act_link_send_raw(struct act_link *l, const uint8_t burst[24])
 {
+	bool first = l->q_n == 0u;
 	int rc = enqueue(l, ACT_ITEM_FRAME, burst, 24u, 0u);
 
-	pump(l);
+	/* Offered at once only when it is the head: a command queued ahead
+	 * of it is checked against its age at the time of an act_link_*()
+	 * call that knows the time (l->now may be a poll old here). */
+	if (first) {
+		pump(l);
+	}
 	return rc;
 }
 
@@ -680,6 +766,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 					 * lost it). It never ran: Request Control
 					 * again, then the command once more. */
 					c->rejoined = true;
+					unqueue(l, c->counter);
 					c->sent = false;
 					c->counter = 0u;
 					l->n.rejoins++;
@@ -739,7 +826,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		 * radiant_act_controller.h) is refused here (-ENOENT): it
 		 * leaves the queue but stays outstanding (act_link_tick()), and
 		 * goes again through ctl_send() once the controller lets it. */
-		if (ok || !l->ctl_ready ||
+		if (ok || !l->ctl_ready || l->head_retired ||
 		    radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
 			pop(l);
 		}
@@ -812,17 +899,21 @@ void act_link_tick(struct act_link *l, int64_t now)
 		} else {
 			c->t_held = 0;
 		}
-		/* One sent before and waiting to go again after the join (a
-		 * stale refusal, a new session) has the join's own bound: an
-		 * RC retry is ACT_LINK_STEP_MS after the first. */
-		if (now - c->t_sent >= (c->last_state != RADIANT_ACT_STATE_NONE ? ACT_LINK_RUN_MS
-					: !c->sent && c->ever_sent    ? ACT_LINK_HOLD_MS
-								      : ACT_LINK_ANSWER_MS)) {
-			/* Sent and never answered in its whole age (unknown),
-			 * or never sent (no session, no control) for as long
-			 * (lost); or accepted and then silent for
-			 * ACT_LINK_RUN_MS (page 33 goes at every change of
-			 * state, section 7: unknown). */
+		/* Never taken by the radio, or waiting to go again after the
+		 * join, and now older than a burst can say: it can no longer
+		 * go out, so it ends now - lost, or unknown if a burst of it
+		 * went before. */
+		if ((!c->sent || !c->ever_sent) && past_age(now, c->t_enq)) {
+			give_up(l, c);
+			continue;
+		}
+		/* Taken by the radio: never answered within
+		 * ACT_LINK_ANSWER_MS of its last send (unknown), or accepted
+		 * and then silent for ACT_LINK_RUN_MS (page 33 goes at every
+		 * change of state, section 7: unknown). */
+		if (c->sent &&
+		    now - c->t_sent >= (c->last_state != RADIANT_ACT_STATE_NONE ? ACT_LINK_RUN_MS
+										 : ACT_LINK_ANSWER_MS)) {
 			give_up(l, c);
 		}
 	}

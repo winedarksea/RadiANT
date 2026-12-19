@@ -35,3 +35,7 @@ target_compile_definitions(app PRIVATE
   # the battery source's glue (eq_glue_battery), off in a default build
   CONFIG_EQUIPMENT_BATTERY=1
 )
+# equipment.glue.l4_all: the app built with level 4 for every BLE operation
+if(EQ_L4_ALL)
+  target_compile_definitions(app PRIVATE CONFIG_RADIANT_BLE_ECOMP_L4_ALL=1)
+endif()

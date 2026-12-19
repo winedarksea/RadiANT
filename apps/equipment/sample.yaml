@@ -29,6 +29,15 @@ tests:
     extra_args:
       - RADIANT_BACKEND=nrf
       - "equipment_EXTRA_CONF_FILE=dual.conf;stub_devkit.conf"
+  # Level 4 for every BLE operation (CONFIG_RADIANT_BLE_ECOMP_L4_ALL, 10.2):
+  # the app declares level 4 with it (eq_glue_config).
+  equipment.ble_l4_all:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - equipment_EXTRA_CONF_FILE=ble.conf
+      - equipment_CONFIG_RADIANT_BLE_ECOMP_L4_ALL=y
 
   # The fan kind (kind 8): the three-speed open-loop fan on RadiANT, the
   # continuous fan with a tachometer on BLE (with fan_ble.conf).

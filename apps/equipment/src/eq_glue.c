@@ -37,6 +37,21 @@ void eq_glue_config(const struct eq_kind *k, struct radiant_act_config *cfg)
 	if (k->configure != NULL) {
 		k->configure(cfg);
 	}
+#if defined(CONFIG_RADIANT_BLE_ECOMP_L4_ALL)
+	eq_glue_ble_level(cfg, true);
+#endif
+}
+
+void eq_glue_ble_level(struct radiant_act_config *cfg, bool l4_all)
+{
+	if (l4_all) {
+		cfg->ble_level4 = true;
+	}
+}
+
+void eq_glue_ble_down(struct eq_glue *g)
+{
+	g->core.cfg.has_ble = false;
 }
 
 int eq_glue_init(struct eq_glue *g, const struct eq_kind *k,

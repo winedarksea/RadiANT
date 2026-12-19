@@ -80,6 +80,11 @@ struct comp {
 	uint8_t f[8];
 	bool burst;
 	uint8_t b[24];
+	bool radio_busy;        /* the radio refuses every burst */
+	int bursts;             /* bursts the radio took */
+	/* the last burst the radio took: its head and when */
+	struct radiant_act_cmd_head taken;
+	int64_t taken_t;
 	struct act_pairing stored;
 	int persists;
 	bool persist_fails;     /* the store refuses */
@@ -89,6 +94,8 @@ struct comp {
 	uint8_t state;
 	uint8_t reason;
 	bool final_seen;
+	int64_t final_t;        /* when the final result came */
+	uint8_t final_q;        /* the link's queue then */
 };
 
 static struct comp comps[2];
@@ -121,11 +128,14 @@ static int send_burst(void *user, const uint8_t burst[24])
 {
 	struct comp *c = user;
 
-	if (c->frame || c->burst) {
+	if (c->frame || c->burst || c->radio_busy) {
 		return -EBUSY;
 	}
 	memcpy(c->b, burst, 24);
 	c->burst = true;
+	c->bursts++;
+	(void)radiant_act_cmd_decode(burst, 24, &c->taken);
+	c->taken_t = now;
 	return 0;
 }
 
@@ -155,6 +165,8 @@ static void result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
 	c->reason = reason;
 	if (state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state)) {
 		c->final_seen = true;
+		c->final_t = now;
+		c->final_q = c->l.q_n;
 	}
 }
 
@@ -547,32 +559,163 @@ ZTEST(act_link, test_restored_stale_answer_requests_control)
 	zassert_equal(c->l.step, ACT_STEP_DONE);
 }
 
-/* The same, with the component off the air for longer than a command's
- * answer time while control is asked for again: the command waits for the
- * join (ACT_LINK_HOLD_MS), not ACT_LINK_ANSWER_MS, and still completes. */
-ZTEST(act_link, test_rejoin_slower_than_answer_time)
+/* The same, with the component off the air while control is asked for
+ * again for longer than a burst can carry the command's age (2.52 s from
+ * act_link_command()): it ends then, *unknown* (a burst of it went out),
+ * and its body never reaches the radio again - not after the join either. */
+ZTEST(act_link, test_rejoin_slower_than_age_ends_unknown)
 {
 	struct comp *c = &comps[0];
 	struct act_pairing saved;
+	int64_t t0;
 
 	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
 	saved = c->stored;
 	link_start(c, &saved);
 	c->g.core.slots[c->l.p.slot].session_active = false;
+	t0 = now;
 	zassert_ok(command(c, "move_to 55", 36));
 	for (int i = 0; i < 100 && c->l.n.rejoins == 0u; i++) {
 		ticks(1);
 	}
 	zassert_equal(c->l.n.rejoins, 1u);
 	c->on = false;                    /* Request Control goes unheard */
-	ticks((ACT_LINK_ANSWER_MS + 500) / TICK_MS);
-	zassert_false(c->final_seen, "not given up while the join runs");
-	c->on = true;
+	wait_final(c, ACT_LINK_ANSWER_MS / TICK_MS);
+	zassert_equal(c->tag, 36);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_UNANSWERED, "it went out once: unknown");
+	zassert_true(c->final_t - t0 >= 2510 && c->final_t - t0 < 2510 + 2 * TICK_MS,
+		     "ended at its age, %lld ms", (long long)(c->final_t - t0));
+	c->on = true;                     /* the join completes */
 	c->next = now;
+	ticks(40);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+	zassert_not_equal(fan_state.requested, 55, "the expired body never went");
+	zassert_equal(c->results, 1, "one result only");
+}
+
+/* The review's probe: the radio refuses every burst. The command ends when
+ * no burst can carry its age any more, *lost* (the radio never took it) -
+ * not *unknown* - with nothing of it left in the queue, and once the radio
+ * frees up nothing of it reaches it. */
+ZTEST(act_link, test_radio_busy_command_lost_never_sent_late)
+{
+	struct comp *c = &comps[0];
+	int64_t t0;
+	int bursts;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->radio_busy = true;
+	bursts = c->bursts;
+	t0 = now;
+	zassert_ok(command(c, "move_to 50", 81));
+	zassert_equal(c->l.q_n, 1u, "queued");
+	wait_final(c, ACT_LINK_ANSWER_MS / TICK_MS + 2);
+	zassert_equal(c->tag, 81);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_NOT_SENT, "never taken by the radio: lost");
+	zassert_equal(c->l.n.not_sent, 1u);
+	zassert_equal(c->l.n.no_answer, 0u);
+	zassert_false(c->l.cmds[0].ever_sent);
+	zassert_true(c->final_t - t0 < ACT_LINK_ANSWER_MS, "at its age, before the answer time");
+	zassert_equal(c->final_q, 0u, "its queued burst went with the report");
+	c->radio_busy = false;
+	ticks(16);
+	zassert_equal(c->bursts, bursts, "nothing of it reached the radio");
+	zassert_not_equal(fan_state.requested, 50);
+	zassert_equal(c->results, 1);
+}
+
+/* A command whose burst the radio still holds when the link gives it up
+ * (its terminal never came): the report does not take the queue's head from
+ * the radio - act_link_sent() still ends that transfer, and the queue and
+ * the link are free after it. */
+ZTEST(act_link, test_give_up_leaves_the_radios_burst)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;                    /* the transfer never ends */
+	zassert_ok(command(c, "move_to 30", 83));
+	zassert_true(c->burst);
+	zassert_true(c->l.busy);
+	wait_final(c, ACT_LINK_ANSWER_MS / TICK_MS + 2);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_UNANSWERED, "the radio took it: unknown");
+	zassert_equal(c->final_q, 1u, "the radio's burst stays at the head");
+	zassert_true(c->l.busy);
+	c->burst = false;
+	act_link_sent(&c->l, now, false);
+	zassert_equal(c->l.q_n, 0u, "too old to go again: dropped");
+	zassert_false(c->l.busy);
+	zassert_false(c->burst, "not handed over again");
+	zassert_false(act_link_busy(&c->l));
+}
+
+/* The radio busy for a while, then free: the burst it is handed carries the
+ * command's age so far from act_link_command() (not the 0 it was queued
+ * with), so the component judges it against its maximum age (1 s by
+ * default) and expires it rather than moving late. */
+ZTEST(act_link, test_late_burst_carries_its_age)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_cmd_head h;
+	int64_t t0;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->radio_busy = true;
+	t0 = now;
+	zassert_ok(command(c, "move_to 40", 82));
+	while (now - t0 < 1500) {
+		ticks(1);
+	}
+	zassert_false(c->final_seen);
+	zassert_false(c->l.cmds[0].ever_sent, "not taken yet");
+	c->radio_busy = false;
+	act_link_tick(&c->l, now);
+	zassert_true(c->burst, "handed over once the radio frees up");
+	zassert_true(c->l.cmds[0].ever_sent, "taken: sent from here");
+	zassert_ok(radiant_act_cmd_decode(c->b, 24, &h));
+	zassert_equal(h.counter, c->l.cmds[0].counter);
+	zassert_true(h.age * 10 >= now - t0 - 10 && h.age * 10 <= now - t0 + 10,
+		     "age %u0 ms after %lld ms", h.age, (long long)(now - t0));
 	wait_final(c, 200);
-	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
-		      c->reason);
-	zassert_equal(fan_state.requested, 55);
+	zassert_equal(c->tag, 82);
+	zassert_equal(c->state, RADIANT_ACT_EXPIRED, "state %u reason %u", c->state, c->reason);
+	zassert_not_equal(fan_state.requested, 40, "not moved late");
+}
+
+/* A stale-session refusal's resend after Request Control carries the
+ * command's original age (section 6, as the controller's own resend), not
+ * a fresh 0. */
+ZTEST(act_link, test_rejoin_resend_keeps_original_age)
+{
+	struct comp *c = &comps[0];
+	struct act_pairing saved;
+	struct radiant_act_cmd_head h = { 0 };
+	int64_t t0;
+	int64_t sent_at = -1;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	saved = c->stored;
+	link_start(c, &saved);
+	c->g.core.slots[c->l.p.slot].session_active = false;
+	t0 = now;
+	zassert_ok(command(c, "move_to 65", 37));
+	for (int i = 0; i < 200 && !c->final_seen && sent_at < 0; i++) {
+		ticks(1);
+		if (c->l.n.rejoins == 1u && c->l.cmds[0].used && c->l.cmds[0].sent &&
+		    c->taken.counter == c->l.cmds[0].counter) {
+			h = c->taken;
+			sent_at = c->taken_t;
+		}
+	}
+	zassert_true(sent_at > t0, "the resend went");
+	zassert_true(h.age > 0u && h.age * 10 >= sent_at - t0 - 10 && h.age * 10 <= sent_at - t0 + 10,
+		     "age %u0 ms, %lld ms after the command", h.age, (long long)(sent_at - t0));
+	wait_final(c, 200);
+	zassert_equal(c->tag, 37);
+	TC_PRINT("rejoin resend: age %u0 ms, state %u\n", h.age, c->state);
 }
 
 static struct radiant_act_ctl_proc *proc_of(struct comp *c, uint32_t counter)
