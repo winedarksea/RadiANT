@@ -89,7 +89,7 @@ and licences, so this route is not designed around them.
 |---|---|---|
 | RadiANT | A clean-room design under Apache-2.0, with no membership, certification or per-unit fee. The product is a RadiANT device that is ANT+ *compatible*. It is not an ANT+ device, and it uses no Garmin stack or ANT+ logo ([ADR 0003](decisions.md#adr-0003)) | Nothing |
 | Bluetooth | No BLE in the firmware, and no Bluetooth name or logo. Use [NFC](#phone-setup-by-nfc-tap) if a phone is needed | Nothing. With BLE, [12,000 USD](radiant-dual-radio.md#11-cost-radiant-only-is-the-cheaper-build) |
-| US radio approval | A pre-certified BLE module, used as described below | The module, and a short check of the finished product |
+| US radio approval | A certified module whose grant covers the actual radio configuration. Confirm the [firmware and integration conditions](radiant-home-emc-testing.md#check-the-radio-before-designing-the-board) | The module and any evidence missing for the finished product |
 | US test of the other electronics (Part 15 Subpart B) | [Self-declared](#testing-and-declaring-it-yourself), with no FCC ID | One emissions test. The party that signs must be [in the US](https://www.law.cornell.edu/cfr/text/47/2.1077). A product used only on a bicycle or e-bike, such as this light, may be [exempt from this test](radiant-fcc-exemptions.md). The radio module's grant is still needed |
 
 ### The light needs no phone
@@ -276,12 +276,12 @@ Its one advantage is that a maker could have more range on a module tested for
 
 ### How strong the argument is
 
-[47 CFR 2.1043(a)](https://www.law.cornell.edu/cfr/text/47/2.1043) lets someone
-other than the module maker change its software, with no filing, when the change
-does not affect the radio emissions. With the same modulation, band and power,
-only the packet contents change, so a small maker can reasonably take the
-position that no filing is needed. **It is a reasoned position, not an
-approval.** Three limits to state openly:
+[47 CFR 2.1043(a)](https://www.law.cornell.edu/cfr/text/47/2.1043) permits
+software changes by someone other than the grantee without further filing
+when the change does not affect RF emissions. The BLE modulation proposal
+still uses different packet contents, whitening and timing. Compare emissions
+and confirm that the shipping configuration remains covered before relying
+on the grant. Three points matter here.
 
 - We found no FCC text that addresses a different protocol on a certified module.
 - Raytac [filed a change](https://fccid.io/SH6MDBT42Q) when it added BT 5.0 by
@@ -292,17 +292,14 @@ approval.** Three limits to state openly:
 one repeatable build per tested module with its radio settings, power limit
 and allowed frequencies. Compare bandwidth, power density and band edges with
 BLE on the same module. Include several payloads, since the data is not
-whitened and different bit patterns can produce different spectra. A maker can
-then keep a thin file:
+whitened and different bit patterns can produce different spectra. A maker
+can use these results in the radio integration file.
 
-1. the module's FCC ID, grant and integration instructions;
-2. our published plots, and the firmware version they apply to;
-3. a spot check of the finished product with its radio running, which the
-   [FCC's integration guide](https://community.infineon.com/gfawx74859/attachments/gfawx74859/WICEDStudioWiFiCombo/5721/1/FCC%20modular%20guide.pdf)
-   (2019 copy) asks for even with a certified module. Book it with the
-   Subpart B test;
-4. the "Contains FCC ID" label, and the module's antenna and
-   distance-from-the-body conditions.
+1. Save the module's FCC ID, grant and integration instructions.
+2. Match our published plots to the firmware version and actual configuration.
+3. Record the [recommended composite investigation](radiant-home-emc-testing.md#how-far-to-scan)
+   with the radio running. It can share a session with any Subpart B test.
+4. Verify the applicable module label, antenna and body separation conditions.
 
 #### Measure it with a low-cost analyser
 
@@ -347,7 +344,7 @@ bandwidth figure. Keep the input well below its +6 dBm limit.
 
 **What this gives a maker:** an inexpensive way to find a problem early, and plots
 for the file. It does not certify a radio, and the finished product still needs its
-spot check and Subpart B test.
+integration review and any applicable Subpart B test.
 
 #### If it does not work
 
@@ -372,38 +369,26 @@ None of this is legal advice.
 
 ### Testing and declaring it yourself
 
-**The most useful form is a check before a paid lab test.** A maker finds and fixes
-problems at home, then pays for one lab session. Signing from home measurements
-alone is possible in the US for part of the product, but we do not recommend it as
-the usual route.
+**Start with the [small-batch guide](radiant-home-emc-testing.md).** Check
+whether the digital portion qualifies for an exemption. For a non-exempt
+host, a maker may use a suitable shared facility for SDoC and pay only for
+any missing capabilities. A home comparison helps identify those gaps.
 
 | Part of the product | May the maker test and declare it? (US) |
 |---|---|
 | The electronics other than the radio (Part 15 Subpart B) | Yes. Under a [Supplier's Declaration of Conformity](https://www.law.cornell.edu/cfr/text/47/2.906) the responsible party makes the measurements. No accredited lab is required, and nothing is filed unless the FCC asks |
 | The 2.4 GHz radio | No. It [must be certified](https://www.law.cornell.edu/cfr/text/47/15.201), with tests from an [accredited lab](https://www.law.cornell.edu/cfr/text/47/2.948). A certified module already has this |
 
-**Suggested steps for a small batch:**
+For a small batch, [screen the design at home](radiant-home-emc-testing.md#home-measurements-that-are-worth-keeping)
+before finalising the enclosure. Compare the product on and off, then with
+the driver, cables and charger in each supported state. For SDoC, obtain
+the [measurements and records](radiant-home-emc-testing.md#us-measurements-and-records)
+for the shipping configuration and supply the required compliance information.
+A paid lab is one option when equipment or a validated site is unavailable.
 
-1. **Check at home** with the [tinySA Ultra](#measure-it-with-a-low-cost-analyser).
-   Compare the product switched on and off, then with its LED driver, cables and
-   charger each in use. Look for strong peaks, and compare again after each fix.
-2. **Book a lab session** for the Subpart B test and the radio spot check. Vendor
-   pages suggest about [1,500-2,500 USD](https://www.digi.com/support/knowledge-base/fcc-modular-approval)
-   for a small product with a certified module. Get a quote.
-3. **Sign the declaration** from the lab's results. Keep the
-   [test report and records](https://www.law.cornell.edu/cfr/text/47/2.938), and supply
-   the [compliance statement](https://www.law.cornell.edu/cfr/text/47/2.1077) with the product.
-
-**Why not skip the lab?** A home check shows what changed, not whether the product
-is under the limit. That needs a calibrated antenna, a known distance and a test
-site [shown to measure correctly](https://www.law.cornell.edu/cfr/text/47/2.948).
-A maker who signs without the lab needs all of these, and the same test report.
-[Declaring from home measurements](radiant-home-emc-testing.md) goes through
-each gap, how to close it, and what the EU accepts instead.
-
-**In Europe** the maker can declare the radio as well, with no outside approval
-body, if it [applies the harmonised standards in full](https://www.legislation.gov.uk/eudr/2014/53/article/17).
-The product must still meet them, and a US module grant does not show that it does.
+In the EU, check [RED Module A eligibility](radiant-home-emc-testing.md#eu-internal-production-control)
+separately for EMC, safety, spectrum and applicable cybersecurity requirements.
+Keep the reports that justify reuse in the finished product.
 
 ### A home bridge over Wi-Fi
 
