@@ -656,6 +656,33 @@ class BleTests(unittest.TestCase):
         self.assertEqual(A.decode_racp(c.ble_out[-1].value)["response_code"],
                          A.RACP_SUCCESS)
 
+    def test_racp_invalid_operator(self):
+        """23.6, the SIG RACP: an operator the opcode does not take (Null
+        or an RFU value on a report, anything but Null on Abort) is
+        answered Invalid Operator (0x03), and nothing is sent."""
+        c = make("suspension")
+        app = ble(c)
+        for opcode, operator in ((A.RACP_REPORT, A.RACP_OP_NULL),
+                                 (A.RACP_REPORT, 7),
+                                 (A.RACP_REPORT_NUMBER, 0xFF),
+                                 (A.RACP_ABORT, A.RACP_OP_ALL)):
+            with self.subTest(opcode=opcode, operator=operator):
+                c.ble_out.clear()
+                self.assertEqual(c.ble_write(app.conn, A.CHAR_RACP,
+                                             bytes([opcode, operator])),
+                                 A.ATT_OK)
+                self.assertEqual([t.char for t in c.ble_out], [A.CHAR_RACP])
+                got = A.decode_racp(c.ble_out[-1].value)
+                self.assertEqual((got["opcode"], got["request_opcode"],
+                                  got["response_code"]),
+                                 (A.RACP_RESPONSE, opcode,
+                                  A.RACP_INVALID_OPERATOR))
+                self.assertEqual(A.RACP_INVALID_OPERATOR, 0x03)
+        # the valid ones still answer
+        self.assertTrue(A.racp_operator_valid(A.RACP_ABORT, A.RACP_OP_NULL))
+        for op in range(A.RACP_OP_ALL, A.RACP_OP_LAST + 1):
+            self.assertTrue(A.racp_operator_valid(A.RACP_REPORT, op))
+
 
 # --------------------------------------------------------------------------
 # The Input class (16) and teaching

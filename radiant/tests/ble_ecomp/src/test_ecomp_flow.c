@@ -194,14 +194,53 @@ ZTEST(ecomp_flow, test_display_link_at_level2)
 		      ATT(AUTHENTICATION));
 	zassert_equal(fx_write(0, CHR(RACP), (const uint8_t[]){ 1, 1 }, 2),
 		      ATT(AUTHENTICATION));
-	/* an open link reads and takes Status, but not the CP indications */
+	/* an open link reads Feature, and display needs level 2 */
 	fx_link(1, 9, false, 1);
 	zassert_equal(radiant_ble_ecomp_access(&fx.e, 1, CHR(STATUS),
 					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
-		      ATT(OK));
+		      ATT(ENCRYPTION));
 	zassert_equal(radiant_ble_ecomp_access(&fx.e, 1, CHR(CP),
 					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
 		      ATT(ENCRYPTION));
+}
+
+/* 10.2 and 23.3 (owner ruling 2026-12-19, accepted as recommended):
+ * Feature alone is readable before pairing, for discovery; every other
+ * read and every subscription needs an encrypted link (level 2), declared
+ * level 4 or not. */
+ZTEST(ecomp_flow, test_open_link_reads_feature_only)
+{
+	fx_init(NULL);
+	fx_link(0, 9, false, 1);
+	zassert_equal(radiant_ble_ecomp_level_needed(&fx.e,
+						     RADIANT_BLE_ECOMP_CHR_FEATURE,
+						     RADIANT_BLE_ECOMP_OP_READ, 0xFFu),
+		      1u);
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(OK));
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, CHR(DATA),
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(ENCRYPTION));
+	for (uint8_t c = CHR(CP); c <= CHR(DATA); c++) {
+		zassert_equal(radiant_ble_ecomp_level_needed(
+				      &fx.e, c, RADIANT_BLE_ECOMP_OP_SUBSCRIBE, 0xFFu),
+			      2u, "subscribe %u", c);
+		zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, c,
+						       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
+			      ATT(ENCRYPTION), "subscribe %u open", c);
+	}
+	/* encrypted at level 2: display is open to it, Feature too */
+	radiant_ble_ecomp_security(&fx.e, 0, 2, true, false);
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, CHR(DATA),
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(OK));
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, CHR(EVENT),
+					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
+		      ATT(OK));
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(OK));
 }
 
 /* Add Controller carries a key: level 4 always, declared or not (10.2). */
@@ -389,6 +428,50 @@ ZTEST(ecomp_flow, test_racp_operators)
 	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
 	(void)fx_drain();
 	zassert_equal(count(0, CHR(EVENT)) + count(0, CHR(RACP)), 0);
+}
+
+/* 23.6, the SIG RACP: an operator the opcode does not take is answered
+ * Invalid Operator (0x03): Null or an RFU value on a report, anything but
+ * Null on Abort. Nothing else is sent, and no transfer starts. */
+ZTEST(ecomp_flow, test_racp_invalid_operator)
+{
+	static const uint8_t bad[][2] = {
+		{ RADIANT_ACT_RACP_REPORT, RADIANT_BLE_ECOMP_RACP_OP_NULL },
+		{ RADIANT_ACT_RACP_REPORT, 7 },
+		{ RADIANT_ACT_RACP_REPORT_NUMBER, 0xFF },
+		{ RADIANT_ACT_RACP_ABORT, RADIANT_ACT_RACP_OP_ALL },
+	};
+	static const uint8_t number_all[] = { RADIANT_ACT_RACP_REPORT_NUMBER,
+					      RADIANT_ACT_RACP_OP_ALL };
+	int i;
+
+	zassert_equal(RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR, 0x03u);
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	(void)radiant_act_log_event(&fx.core, RADIANT_ACT_EV_CALIBRATION, NULL, 0);
+	for (size_t k = 0; k < ARRAY_SIZE(bad); k++) {
+		fx_clear();
+		zassert_equal(fx_write(0, CHR(RACP), bad[k], 2), ATT(OK));
+		(void)fx_drain();
+		zassert_equal(count(0, CHR(EVENT)), 0, "case %u", (unsigned)k);
+		zassert_equal(count(0, CHR(RACP)), 1, "case %u", (unsigned)k);
+		i = fx_find(0, CHR(RACP), 0);
+		zassert_true(i >= 0);
+		zassert_equal(fx.out[i].data[0], RADIANT_BLE_ECOMP_RACP_RESPONSE);
+		zassert_equal(fx.out[i].data[2], bad[k][0]);
+		zassert_equal(fx.out[i].data[3],
+			      RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR, "case %u",
+			      (unsigned)k);
+		zassert_false(fx.e.racp_active, "no transfer started");
+	}
+	/* a valid one is still answered */
+	fx_clear();
+	zassert_equal(fx_write(0, CHR(RACP), number_all, sizeof(number_all)),
+		      ATT(OK));
+	(void)fx_drain();
+	i = fx_find(0, CHR(RACP), 0);
+	zassert_true(i >= 0);
+	zassert_equal(fx.out[i].data[0], RADIANT_BLE_ECOMP_RACP_NUMBER_RESPONSE);
 }
 
 ZTEST(ecomp_flow, test_remove_controller_deletes_its_bond)

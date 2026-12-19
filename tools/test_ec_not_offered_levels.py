@@ -105,11 +105,12 @@ class Levels(unittest.TestCase):
         c = self.comp()
         data = A.DATA_CHARS[A.KIND_DROPPER]
         need = c.ble_level_needed
+        # Feature alone is open (discovery); display needs level 2 (owner
+        # ruling 2026-12-19, 23.3)
         self.assertEqual(need(A.CHAR_FEATURE, A.ACCESS_READ), 1)
-        self.assertEqual(need(data, A.ACCESS_READ), 1)
-        for ch in (A.CHAR_STATUS, A.CHAR_EVENT, data):
-            self.assertEqual(need(ch, A.ACCESS_SUBSCRIBE), 1)
-        for ch in (A.CHAR_CONTROL_POINT, A.CHAR_RACP):
+        self.assertEqual(need(data, A.ACCESS_READ), 2)
+        for ch in (A.CHAR_STATUS, A.CHAR_EVENT, data,
+                   A.CHAR_CONTROL_POINT, A.CHAR_RACP):
             self.assertEqual(need(ch, A.ACCESS_SUBSCRIBE), 2)
         self.assertEqual(need(A.CHAR_CONTROL_POINT, A.ACCESS_WRITE,
                               A.OP_REQUEST_CONTROL), 2)
@@ -149,16 +150,20 @@ class Levels(unittest.TestCase):
             A.OP_REQUEST_CONTROL, 0xFF, 0xFD, 0xFF])),
             A.ATT_INSUFFICIENT_AUTHENTICATION)
 
-    def test_open_link_reads_but_cannot_subscribe_to_cp(self):
+    def test_open_link_reads_feature_only(self):
+        """An unencrypted link reads Feature and nothing else: the Data
+        read and every subscription are Insufficient Encryption."""
         c = self.comp()
         h = c.ble_connect("C0FFEE000003")
         self.assertEqual(c.ble_access(h, A.CHAR_FEATURE, A.ACCESS_READ),
                          A.ATT_OK)
-        self.assertEqual(c.ble_access(h, A.CHAR_STATUS, A.ACCESS_SUBSCRIBE),
-                         A.ATT_OK)
-        self.assertEqual(c.ble_access(h, A.CHAR_CONTROL_POINT,
-                                      A.ACCESS_SUBSCRIBE),
+        self.assertEqual(c.ble_access(h, A.DATA_CHARS[A.KIND_DROPPER],
+                                      A.ACCESS_READ),
                          A.ATT_INSUFFICIENT_ENCRYPTION)
+        for ch in (A.CHAR_STATUS, A.CHAR_EVENT, A.DATA_CHARS[A.KIND_DROPPER],
+                   A.CHAR_CONTROL_POINT, A.CHAR_RACP):
+            self.assertEqual(c.ble_access(h, ch, A.ACCESS_SUBSCRIBE),
+                             A.ATT_INSUFFICIENT_ENCRYPTION)
 
     def test_add_controller_needs_level4_always(self):
         c = self.comp()

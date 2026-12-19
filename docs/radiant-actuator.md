@@ -649,13 +649,14 @@ because the session key changed.
 - **Levels, per operation** (owner ruling 2026-12-19). The likely setup is
   a component bonded at level 4 to the controller that commands it, and a
   head unit on a separate level-2 bond that only displays: it reads and
-  subscribes, and never writes a command. So display needs no more than
-  level 2, and only what changes state or carries a key needs level 4:
+  subscribes, and never writes a command. So display needs level 2, and
+  only what changes state or carries a key needs level 4. Feature alone is
+  open, because discovery reads it before pairing:
 
   | Operation | Security mode 1 level needed |
   |---|---|
-  | Read Feature or a Data characteristic; subscribe to Status, Event or Data | None (level 1). Feature is read before pairing, and the same values are public on RadiANT and in advertising |
-  | Subscribe to the Control Point or RACP | 2 (`BT_GATT_PERM_WRITE_ENCRYPT`, as FTMS uses today) |
+  | Read Feature | None (level 1). Feature is read before pairing, and the same values are public on RadiANT and in advertising |
+  | Read a Data characteristic; subscribe to Status, Event, Data, the Control Point or RACP | 2, an encrypted link (`BT_GATT_PERM_READ_ENCRYPT`, `BT_GATT_PERM_WRITE_ENCRYPT` on the CCCD, section 23.3). Below it: *Insufficient Encryption* |
   | Write the Control Point or RACP | 2, LE Secure Connections; **4 when the component declares it** (page 49 subpage 1 byte 2 bit 4, Feature) |
   | *Add Controller* (`0x23`, it carries a key) | **4, always**, whether or not the component declares level 4. A component that cannot pair with numeric comparison, passkey or out-of-band data has no app route |
 
@@ -2161,7 +2162,9 @@ Page 34 bytes 1-7: event number, code, data.
 The SIG Record Access Control Point, with the operators of section 22 and
 the filter types `0x01` event number and `0x10` onwards the kind's streams.
 An operator without an operand may carry one filter-type byte to name the
-stream; with none it means events. The records go out as Event
+stream; with none it means events. An operator the opcode does not take is
+answered *Invalid Operator* (`0x03`, the SIG code): *Null* or an RFU value
+on a report, anything but *Null* on *Abort*. The records go out as Event
 notifications (events) or the kind's Data with its *stored* flag (streams).
 A write needs a slot. **Stored records go to the requester only**: they are
 notified only on the connection whose RACP write asked for them, and only
