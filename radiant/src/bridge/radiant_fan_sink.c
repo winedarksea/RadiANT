@@ -2,6 +2,10 @@
 /*
  * radiant_fan_sink.c - the bridge's RadiANT fan sink. See radiant_fan_sink.h.
  *
+ * Provenance: this project's own specification (docs/radiant-bridge.md
+ * 8.4a, docs/radiant-future-components.md section 12). No ANT+ document
+ * was read.
+ *
  * Two halves. The first is kernel-free (struct radiant_fan_sink, the time
  * passed in): the rule, the command pacing and the results. The second, under
  * CONFIG_RADIANT_BRIDGE_FAN_SINK, is the bus sink that feeds it the rule

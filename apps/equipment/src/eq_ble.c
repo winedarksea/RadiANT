@@ -5,6 +5,9 @@
  * section 23) on this app's core, with its advertising service data (23.8)
  * and the bonding of 10.2 through radiant_ble_pairing's hooks.
  *
+ * Provenance: this project's own specification (docs/radiant-actuator.md
+ * 10.2, 23 and 23.8); no ANT+ document was read.
+ *
  * eq_ble_init(), before the core starts: the Bluetooth stack and its bonds
  * (settings), so a slot whose bond was lost can be told at attach. 0 means
  * the service will run and the core declares BLE (has_ble).
