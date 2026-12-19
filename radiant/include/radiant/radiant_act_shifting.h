@@ -203,6 +203,8 @@ struct radiant_act_shifting_forward {
 	uint8_t member;          /* index into members[] */
 	uint32_t handle;
 	radiant_act_ms_t t0;
+	bool asked_again;        /* retransmit() asked, once, after 1 s */
+	bool resent;             /* and it went */
 };
 
 /* The kind's state (radiant_act_core.kind_state). */

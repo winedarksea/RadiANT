@@ -739,6 +739,8 @@ static void set_gear(struct radiant_act_core *c, struct radiant_act_proc *p,
 		s->target = (int16_t)g;
 		p->data[0] = g;
 		p->data[1] = 0;
+		/* a STOP before it ended the move it superseded, not this one */
+		s->stop_at_next = false;
 		radiant_act_set(c, p, ST(EXECUTING), R(NONE), -1, -1);
 		return;
 	}
@@ -755,7 +757,11 @@ static void do_goto(struct radiant_act_core *c, struct radiant_act_proc *p,
 {
 	int n = count_of(c);
 
-	if (n < 0 || value >= n) {
+	if (n < 0) {                         /* 3.1: every shift blocked */
+		radiant_act_set(c, p, ST(BLOCKED), R(NOT_CONFIGURED), -1, -1);
+		return;
+	}
+	if (value >= n) {
 		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
 		return;
 	}
@@ -767,6 +773,10 @@ static void do_toggle(struct radiant_act_core *c, struct radiant_act_proc *p)
 	struct radiant_act_shifting *s = st(c);
 	int32_t base;
 
+	if (count_of(c) < 0) {               /* 3.1: every shift blocked */
+		radiant_act_set(c, p, ST(BLOCKED), R(NOT_CONFIGURED), -1, -1);
+		return;
+	}
 	if (count_of(c) != 2) {
 		radiant_act_set(c, p, ST(REJECTED), R(NOT_SUPPORTED), -1, -1);
 		return;
@@ -899,6 +909,8 @@ static void forward(struct radiant_act_core *c, struct radiant_act_proc *p,
 	s->fwd[fi].member = (uint8_t)mi;
 	s->fwd[fi].handle = handle;
 	s->fwd[fi].t0 = c->now;
+	s->fwd[fi].asked_again = false;
+	s->fwd[fi].resent = false;
 	s->nfwd++;
 	radiant_act_set(c, p, ST(PENDING), R(WAIT_MEMBER), -1, -1);
 }
@@ -936,10 +948,13 @@ static void tick_forwards(struct radiant_act_core *c)
 			s->nfwd--;
 			radiant_act_set(c, p, state, reason, -1, -1);
 		} else if (c->now - f->t0 >= SH(FORWARD_TIMEOUT_MS)) {
-			bool resent = m->link->retransmit != NULL &&
-				      m->link->retransmit(m->user, f->handle);
-
-			if (resent &&
+			if (!f->asked_again) {     /* once (3.6) */
+				f->asked_again = true;
+				f->resent = m->link->retransmit != NULL &&
+					    m->link->retransmit(m->user,
+								f->handle);
+			}
+			if (f->resent &&
 			    c->now - f->t0 < 2 * SH(FORWARD_TIMEOUT_MS)) {
 				continue;
 			}
@@ -1171,8 +1186,8 @@ int radiant_act_shifting_front_trim(struct radiant_act_core *c,
 	struct radiant_act_shifting *s = st(c);
 	int64_t timeout = param(c, RADIANT_ACT_P_LISTEN_TIMEOUT, 0);
 
-	if (!s->has_heard) {
-		return -1;
+	if (!s->has_heard || s->heard_gear >= 0xFEu) {
+		return -1;                     /* a rear that lost its gear */
 	}
 	timeout = 10 * (timeout != 0 ? timeout : 200);
 	if (now - s->heard_t > timeout) {
@@ -1600,7 +1615,8 @@ void radiant_act_shifting_page1_raw(struct radiant_act_core *c, uint8_t out[8])
 	radiant_act_last(c, &last_state, &last_slot);
 	p.seq = c->seq;
 	p.mode = c->mode;
-	p.gear = s->position_lost ? 0xFFu : s->gear;
+	/* 5.2 byte 2: 0xFE not available (the position was lost) */
+	p.gear = s->position_lost ? 0xFEu : s->gear;
 	p.requested_gear = s->target >= 0 ? (uint8_t)s->target : 0xFFu;
 	p.gear_count = n >= 0 ? (uint8_t)n : 0xFFu;
 	p.basis = s->position_lost ? 3u
@@ -1865,7 +1881,7 @@ int radiant_act_shifting_init(struct radiant_act_shifting *s,
 			      const struct radiant_act_shifting_config *gc)
 {
 	if (gc->max_gears == 0u || gc->max_gears > 252u ||
-	    gc->max_waiting > SH(WAITING_MAX) || gc->shift_time_ms == 0u ||
+	    gc->max_waiting == 0u || gc->max_waiting > SH(WAITING_MAX) || gc->shift_time_ms == 0u ||
 	    (gc->gear_count != 0xFFu &&
 	     (gc->gear_count == 0u || gc->gear_count > gc->max_gears)) ||
 	    gc->trim_steps > 127u || (gc->table == NULL && gc->table_n != 0u) ||

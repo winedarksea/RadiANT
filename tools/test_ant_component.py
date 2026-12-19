@@ -1231,6 +1231,55 @@ class GearChangerTests(unittest.TestCase):
         self.assertEqual(self.ctl.result(self.shift(1)),
                          (A.BLOCKED, A.R_BATTERY))
 
+    # Phase 4 C port review (shifting 3.1, 3.6, 3.7, 3.9, 5.2)
+
+    def test_set_gear_after_stop_is_not_cancelled_by_it(self):
+        """STOP ends the move in progress; a SET_GEAR after it supersedes
+        that move and runs to its gear (it used to end at the next gear,
+        cancelled by the earlier STOP)."""
+        self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 6})
+        self.c.advance(30)
+        self.ctl.send({"opcode": A.OP_STOP})
+        n = self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 9})
+        self.c.advance(1000)
+        self.assertEqual(self.ctl.result(n)[0], A.COMPLETED)
+        self.assertEqual(self.c.gear, 9)
+
+    def test_lost_position_reads_0xfe(self):
+        self.c.impact()
+        self.assertEqual(self.c.kind_page(1)[2], 0xFE)
+
+    def test_unconfigured_toggle_and_goto_are_blocked(self):
+        c = make("gear_changer")
+        ctl = radiant(c)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_GC_TOGGLE,
+                                      "request_sequence": 1}),
+                         (A.BLOCKED, A.R_NOT_CONFIGURED))
+
+    def test_a_rear_that_lost_its_gear_trims_neutral(self):
+        c = make("gear_changer", gear_count=2, trim_steps=3, gc_type=A.GC_FRONT)
+        c.hear_member(bytes([1, 0, 0xFE, 0xFF, 12, 0, 0, 0xFF]))
+        self.assertIsNone(c.front_trim())
+        c.hear_member(bytes([1, 0, 7, 0xFF, 12, 0, 0, 0xFF]))
+        self.assertEqual(c.front_trim(), 7)
+
+    def test_a_forward_is_asked_again_once(self):
+        class Member:
+            asked = 0
+
+            def result(self, handle):
+                return None
+
+            def retransmit(self, handle):
+                Member.asked += 1
+                return True
+        c = self.c
+        proc = type("P", (), {})()
+        c.forwards.append([proc, Member(), 1, c.now])
+        c._set = lambda *a, **k: None
+        c.advance(1500)
+        self.assertEqual(Member.asked, 1)
+
     def test_a_step_after_stop_follows_the_stopped_move(self):
         """3.9: STOP ends the move at the next gear and what waits; a step
         that comes after it adds to that gear and runs once the move ends

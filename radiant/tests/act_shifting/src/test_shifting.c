@@ -803,6 +803,121 @@ ZTEST(act_shifting, test_init_refuses_bad_config)
 	defaults();
 	fx.sc.shift_time_ms = 0;
 	zassert_equal(radiant_act_shifting_init(&s, &fx.sc), -EINVAL);
+	defaults();
+	fx.sc.max_waiting = 0;          /* declaration 17 byte 5: 1-252 */
+	zassert_equal(radiant_act_shifting_init(&s, &fx.sc), -EINVAL);
+}
+
+/* ── Review fixes (3.1, 3.6, 3.7, 3.9, 5.2, 5.4) ────────────────────────── */
+
+ZTEST(act_shifting, test_set_gear_after_stop_runs_to_its_gear)
+{
+	static const uint8_t stop[] = { RADIANT_ACT_OP_STOP };
+	struct radiant_act_proc *g;
+
+	defaults();
+	start();
+	(void)set_gear(6);
+	advance(30);
+	(void)cmd(stop, sizeof(stop));
+	g = set_gear(9);
+	expect(g, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(1000);
+	zassert_equal(g->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 9);
+}
+
+ZTEST(act_shifting, test_lost_position_reads_0xfe)
+{
+	uint8_t raw[8];
+
+	defaults();
+	start();
+	radiant_act_shifting_impact(&fx.core, fx.now);
+	radiant_act_shifting_page1_raw(&fx.core, raw);
+	zassert_equal(raw[2], 0xFE, "5.2: not available, the position lost");
+}
+
+ZTEST(act_shifting, test_unconfigured_toggle_and_goto_are_blocked)
+{
+	uint8_t b[3];
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+
+	defaults();
+	fx.sc.gear_count = 0xFF;
+	start();
+	p = cmd_on(fx.slot, b, radiant_act_shifting_toggle_body(1, 0xFF, b),
+		   &cp);
+	zassert_not_null(p, "cp %u", cp);
+	expect(p, RADIANT_ACT_BLOCKED, RADIANT_ACT_R_NOT_CONFIGURED);
+}
+
+ZTEST(act_shifting, test_trim_without_trim_is_not_supported)
+{
+	uint8_t b[4];
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+
+	defaults();
+	start();
+	zassert_false(radiant_act_takes(&fx.core, RADIANT_ACT_SHIFTING_OP_TRIM));
+	p = cmd_on(fx.slot, b, radiant_act_shifting_trim_body(1, 1, 0xFF, b),
+		   &cp);
+	zassert_true(p == NULL ? cp == RADIANT_ACT_CP_NOT_SUPPORTED
+			       : p->reason == RADIANT_ACT_R_NOT_SUPPORTED,
+		     "cp %u", cp);
+}
+
+ZTEST(act_shifting, test_a_rear_that_lost_its_gear_trims_neutral)
+{
+	struct radiant_act_shifting_p1 r = {
+		.gear = 0xFE, .requested_gear = 0xFF, .gear_count = 12,
+	};
+	uint8_t raw[8];
+
+	defaults();
+	fx.sc.type = RADIANT_ACT_SHIFTING_FRONT;
+	fx.sc.gear_count = 2;
+	fx.sc.gear = 0;
+	start();
+	radiant_act_shifting_p1_encode(&r, raw);
+	radiant_act_shifting_hear_member(&fx.core, fx.now, raw, 0);
+	zassert_equal(radiant_act_shifting_front_trim(&fx.core, fx.now), -1);
+}
+
+static int asked;
+
+static bool m_retransmit_count(void *user, uint32_t handle)
+{
+	(void)user;
+	(void)handle;
+	asked++;
+	return true;
+}
+
+ZTEST(act_shifting, test_a_forward_is_asked_again_once)
+{
+	static const struct radiant_act_shifting_link link = {
+		.send = m_send, .result = m_result,
+		.retransmit = m_retransmit_count,
+	};
+	struct radiant_act_proc *p;
+
+	defaults();
+	fx.sc.primary = true;
+	start();
+	fx.member.reachable = true;
+	zassert_ok(radiant_act_shifting_attach_member(
+		&fx.core, 1, RADIANT_ACT_SHIFTING_FRONT, true, &link,
+		&fx.member));
+	asked = 0;
+	p = input(2, RADIANT_ACT_SHIFTING_FN_FRONT_HARDER,
+		  RADIANT_ACT_ACTION_PRESSED, 1);
+	advance(1900);
+	zassert_equal(asked, 1, "asked again %d times", asked);
+	advance(200);
+	expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
 }
 
 ZTEST_SUITE(act_shifting, NULL, NULL, NULL, NULL, NULL);

@@ -7957,6 +7957,8 @@ class GearChanger(_Moving):
             self.target = g
             proc.data["dest"] = g
             proc.data["n"] = 0
+            # a STOP before it ended the move it superseded, not this one
+            self.stop_at_next = False
             return self._set(proc, EXECUTING, R_NONE)
         if g == self.gear:
             self.target = None
@@ -7964,7 +7966,9 @@ class GearChanger(_Moving):
         self._start(proc, g)
 
     def do_goto(self, proc, value):
-        if self.count is None or value >= self.count:
+        if self.count is None:                  # 3.1: every shift blocked
+            return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
+        if value >= self.count:
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         proc.fields = dict(proc.fields, gear=value)
         self.kop_11(proc)
@@ -7973,6 +7977,8 @@ class GearChanger(_Moving):
         self.do_toggle(proc)
 
     def do_toggle(self, proc):
+        if self.count is None:                  # 3.1: every shift blocked
+            return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
         if self.count != 2:
             return self._set(proc, REJECTED, R_NOT_SUPPORTED)
         base = self.target if self.target is not None else self.gear
@@ -8173,8 +8179,8 @@ class GearChanger(_Moving):
 
     def front_trim(self):
         """The rear gear the front trims by, or None (neutral) when stale."""
-        if self.heard is None:
-            return None
+        if self.heard is None or self.heard[0] >= 0xFE:
+            return None                    # a rear that lost its gear: neutral
         timeout = 10.0 * (self.params.get(P_LISTEN_TIMEOUT) or 200)
         if self.now - self.heard[1] > timeout:
             return None
@@ -8221,15 +8227,16 @@ class GearChanger(_Moving):
 
     def _tick_forwards(self):
         for item in list(self.forwards):
-            proc, ctl, handle, t0 = item
+            proc, ctl, handle, t0 = item[:4]
             result = ctl.result(handle)
             if result is not None and result[0] in TERMINAL:
                 self.forwards.remove(item)
                 self._set(proc, result[0], result[1])
             elif self.now - t0 >= FORWARD_TIMEOUT_MS:
-                resent = ctl.retransmit(handle) if hasattr(ctl, "retransmit") \
-                    else None
-                if resent and self.now - t0 < 2 * FORWARD_TIMEOUT_MS:
+                if len(item) == 4:          # asked again once (3.6)
+                    item.append(bool(ctl.retransmit(handle))
+                                if hasattr(ctl, "retransmit") else False)
+                if item[4] and self.now - t0 < 2 * FORWARD_TIMEOUT_MS:
                     continue
                 self.forwards.remove(item)
                 self._set(proc, FAILED, R_TIMEOUT)
@@ -8288,7 +8295,8 @@ class GearChanger(_Moving):
         if page == 1:
             return encode_page(self.kind, {
                 "seq": self.seq, "mode": self.mode,
-                "gear": 0xFF if self.position_lost else self.gear,
+                # 5.2 byte 2: 0xFE not available (the position was lost)
+                "gear": 0xFE if self.position_lost else self.gear,
                 "requested_gear": self.target if self.target is not None
                 else 0xFF,
                 "gear_count": self.count if self.count is not None else 0xFF,
