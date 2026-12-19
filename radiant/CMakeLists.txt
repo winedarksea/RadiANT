@@ -179,6 +179,9 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
   src/profiles/radiant_act_brake.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
+# The active aero element (future-components section 4).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_AERO
+  src/profiles/radiant_act_aero.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through

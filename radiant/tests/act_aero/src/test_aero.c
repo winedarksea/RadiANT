@@ -1,0 +1,896 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The active aero element (radiant_act_aero.c) on the component core:
+ * docs/radiant-future-components.md section 4 case by case, its reference
+ * devices 3 (the two-position helmet vent) and 4 (the continuous panel) of
+ * section 6, the scenarios of tests/vectors/ecomp/traces/aero.json step for
+ * step (their bytes where a trace gives them and they do not depend on the
+ * pairing path), and the sample automation.
+ */
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_aero.h>
+
+#define ST(x) RADIANT_ACT_##x
+#define R(x)  RADIANT_ACT_R_##x
+#define LK(x) RADIANT_ACT_AERO_LOCK_##x
+
+struct fx {
+	struct radiant_act_core core;
+	struct radiant_act_aero aero;
+	struct radiant_act_aero_config ac;
+	struct radiant_act_config cfg;
+	int64_t now;
+	uint32_t rng;
+};
+
+static struct fx fx;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	struct fx *f = user;
+
+	f->rng ^= f->rng << 13;
+	f->rng ^= f->rng >> 17;
+	f->rng ^= f->rng << 5;
+	return bits >= 32 ? f->rng : (f->rng & ((1u << bits) - 1u));
+}
+
+static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+
+/* Section 6 device 3 (tools/ec_reference.py aero-helmet-vent). */
+static void vent(void)
+{
+	fx.ac.npositions = 2;
+	fx.ac.positions[0].semantic = RADIANT_ACT_AERO_SEM_CLOSED;
+	fx.ac.positions[0].position = 0;
+	fx.ac.positions[1].semantic = RADIANT_ACT_AERO_SEM_OPEN;
+	fx.ac.positions[1].position = 100;
+	fx.ac.feedback = RADIANT_ACT_AERO_FEEDBACK_NONE;
+	fx.ac.fallback_position = 100;
+	fx.ac.lock_position = 100;
+	fx.ac.element_type = RADIANT_ACT_AERO_TYPE_VENT;
+	fx.ac.home_to_full_ms = 500;
+	fx.ac.full_to_home_ms = 500;
+}
+
+/* Section 6 device 4 (aero-panel). */
+static void panel(void)
+{
+	fx.ac.feedback = RADIANT_ACT_AERO_FEEDBACK_MEASURED;
+	fx.ac.resolution = 1;
+	fx.ac.home_to_full_ms = 1000;
+	fx.ac.full_to_home_ms = 500;
+	fx.ac.element_type = RADIANT_ACT_AERO_TYPE_FAIRING;
+	fx.ac.input_records = true;
+	fx.ac.fallback_position = 0;
+	fx.ac.lock_position = 0;
+}
+
+/* The model's default element (continuous at 5 %, estimated). */
+static void plain(void)
+{
+}
+
+static void start(void (*kind)(void), void (*tweak)(void))
+{
+	memset(&fx, 0, sizeof(fx));
+	fx.rng = 0x2468ACE1u;
+	fx.now = 1000;
+	radiant_act_aero_config_defaults(&fx.ac);
+	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_AERO);
+	kind();
+	radiant_act_aero_configure(&fx.ac, &fx.cfg);
+	if (tweak != NULL) {
+		tweak();
+	}
+	radiant_act_aero_init(&fx.aero, &fx.ac);
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &radiant_act_aero_ops,
+					 &fx.aero, &IO, fx.now));
+}
+
+static void advance(int64_t ms)
+{
+	int64_t end = fx.now + ms;
+
+	while (fx.now < end) {
+		fx.now += (end - fx.now) < 5 ? (end - fx.now) : 5;
+		radiant_act_advance(&fx.core, fx.now);
+	}
+}
+
+/* A BLE controller paired in a window (remote: the rider; app: the
+ * configuration app), its session started. */
+static uint8_t pair(uint8_t window, uint8_t id)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, id };
+	uint8_t cp;
+	int slot;
+	struct radiant_act_proc *p;
+
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, window,
+					   RADIANT_ACT_LOCAL));
+	slot = radiant_act_ble_pair(&fx.core, fx.now, addr);
+	zassert_true(slot >= 0, "pair %d", slot);
+	p = radiant_act_ble_command(&fx.core, fx.now, (uint8_t)slot, request,
+				    sizeof(request), &cp);
+	zassert_not_null(p);
+	zassert_equal(p->state, ST(COMPLETED));
+	return (uint8_t)slot;
+}
+
+static struct radiant_act_proc *cmd(uint8_t slot, const uint8_t *body,
+				    size_t len)
+{
+	uint8_t cp;
+	struct radiant_act_proc *p = radiant_act_ble_command(
+		&fx.core, fx.now, slot, body, len, &cp);
+
+	zassert_not_null(p, "no procedure (CP %u)", cp);
+	return p;
+}
+
+static struct radiant_act_proc *move_to(uint8_t slot, uint8_t pct)
+{
+	uint8_t b[3];
+	size_t n = radiant_act_aero_move_to_body(pct, 0xFF, b);
+
+	return cmd(slot, b, n);
+}
+
+static struct radiant_act_proc *set_position(uint8_t slot, uint8_t sem)
+{
+	uint8_t b[3];
+	size_t n = radiant_act_aero_set_position_body(sem, 0xFF, b);
+
+	return cmd(slot, b, n);
+}
+
+static struct radiant_act_proc *op(uint8_t slot, uint8_t opcode)
+{
+	return cmd(slot, &opcode, 1);
+}
+
+static void set_param(uint8_t slot, uint8_t pid, uint16_t v, uint8_t len)
+{
+	uint8_t b[4] = { RADIANT_ACT_OP_SET_PARAMETER, pid, (uint8_t)v,
+			 (uint8_t)(v >> 8) };
+	struct radiant_act_proc *p = cmd(slot, b, 2u + len);
+
+	zassert_equal(p->state, ST(COMPLETED), "set %u: state %u reason %u", pid,
+		      p->state, p->reason);
+}
+
+static void expect(const struct radiant_act_proc *p, uint8_t state,
+		   uint8_t reason)
+{
+	zassert_equal(p->state, state, "state %u (reason %u), want %u", p->state,
+		      p->reason, state);
+	zassert_equal(p->reason, reason, "reason %u, want %u", p->reason, reason);
+}
+
+static struct radiant_act_aero_page1 page1(void)
+{
+	struct radiant_act_aero_page1 p;
+
+	radiant_act_aero_page1_now(&fx.core, &p);
+	return p;
+}
+
+static int events(uint8_t code)
+{
+	int n = 0;
+
+	for (uint8_t i = 0; i < fx.core.ring_n; i++) {
+		const uint8_t *e = fx.core.ring[(fx.core.ring_head + i) %
+						RADIANT_ACT_EVENT_RING];
+
+		n += e[3] == code;
+	}
+	return n;
+}
+
+static void record(uint8_t quantity, struct radiant_act_record *r)
+{
+	for (uint8_t i = 0; i < fx.aero.ninputs; i++) {
+		if (fx.aero.inputs[i].quantity == quantity) {
+			radiant_act_aero_record_now(&fx.core, i, r);
+			return;
+		}
+	}
+	zassert_unreachable("no input %u", quantity);
+}
+
+static void declaration(uint8_t id, uint8_t entry, uint8_t out[8])
+{
+	for (uint8_t i = 0; i < 64; i++) {
+		if (!radiant_act_declaration(&fx.core, i, out)) {
+			break;
+		}
+		if (out[1] == id && (id != RADIANT_ACT_AERO_DECL_POSITION ||
+				     out[2] == entry)) {
+			return;
+		}
+	}
+	zassert_unreachable("no declaration %u", id);
+}
+
+static void hex_is(const uint8_t *got, const char *want, size_t n)
+{
+	static const char h[] = "0123456789ABCDEF";
+
+	for (size_t i = 0; i < n; i++) {
+		zassert_true(want[2 * i] == h[got[i] >> 4] &&
+				     want[2 * i + 1] == h[got[i] & 15],
+			     "byte %u differs from %s", (unsigned int)i, want);
+	}
+}
+
+/* ── Device 3: the helmet vent ──────────────────────────────────────────── */
+
+/* traces/aero.json "device 3: the vent is open loop with two discrete
+ * positions" */
+ZTEST(aero_kind, test_device3_discrete_open_loop)
+{
+	uint8_t slot;
+	uint8_t d[8];
+	uint8_t v[RADIANT_ACT_AERO_DATA_MAX];
+	struct radiant_act_proc *close;
+	struct radiant_act_aero_page1 p;
+
+	start(vent, NULL);
+	declaration(16, 0, d);
+	hex_is(d, "39100190026464FF", 8);
+	declaration(19, 0, d);
+	hex_is(d, "391300020004FFFF", 8);
+	declaration(19, 1, d);
+	hex_is(d, "391301026403FFFF", 8);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(move_to(slot, 50), ST(REJECTED), R(OUT_OF_RANGE));
+	zassert_equal(page1().position, 100);
+	close = set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED);
+	expect(close, ST(EXECUTING), R(NONE));
+	p = page1();
+	zassert_equal(p.requested, 0);
+	zassert_true(p.moving);
+	zassert_equal(p.basis, ST(BASIS_ASSUMED));
+	advance(600);
+	expect(close, ST(COMPLETED), ST(BASIS_ASSUMED));
+	p = page1();
+	zassert_equal(p.position, 0);
+	zassert_false(p.moving);
+	zassert_equal(p.last_state, ST(COMPLETED));
+	zassert_equal(radiant_act_aero_data(&fx.core, v, sizeof(v)), 8);
+	hex_is(v, "010000FF000218FF", 8);
+	expect(set_position(slot, RADIANT_ACT_AERO_SEM_DEPLOYED), ST(REJECTED),
+	       R(OUT_OF_RANGE));
+}
+
+/* "a page 70 request for one lost entry of the position list" */
+ZTEST(aero_kind, test_page70_one_position_entry)
+{
+	const struct radiant_act_p70 req = {
+		.command_type = RADIANT_ACT_REQ_DATA_PAGE, .serial = 0xFFFF,
+		.descriptor_1 = 19, .descriptor_2 = 1, .times = 1,
+		.page = RADIANT_ACT_PAGE_DECLARATION,
+	};
+	uint8_t page[8];
+	int entry1 = 0;
+	int entry0 = 0;
+
+	start(vent, NULL);
+	zassert_ok(radiant_act_p70_encode(&req, page));
+	(void)radiant_act_radiant_receive(&fx.core, fx.now, page, 8);
+	for (int i = 0; i < 12; i++) {
+		struct radiant_act_tx tx;
+
+		radiant_act_radiant_message(&fx.core, fx.now, &tx);
+		if (tx.packets[0][0] == 57 && tx.packets[0][1] == 19) {
+			if (tx.packets[0][2] == 1) {
+				hex_is(tx.packets[0], "391301026403FFFF", 8);
+				entry1++;
+			} else {
+				entry0++;
+			}
+		}
+		fx.now += 125;
+	}
+	zassert_equal(entry1, 1);
+	zassert_equal(entry0, 0);
+}
+
+/* "the lock: the vent locks open (assumed, not verified) and blocks
+ * motion" */
+ZTEST(aero_kind, test_device3_lock_not_verified)
+{
+	uint8_t slot;
+	struct radiant_act_proc *lock;
+	struct radiant_act_aero_page1 p;
+	int before;
+
+	start(vent, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED);
+	advance(600);
+	before = events(RADIANT_ACT_EV_LOCK_CHANGED);
+	lock = op(slot, RADIANT_ACT_OP_LOCK);
+	expect(lock, ST(EXECUTING), R(NONE));
+	zassert_equal(events(RADIANT_ACT_EV_LOCK_CHANGED), before + 1);
+	zassert_equal(page1().lock, LK(MOVING));
+	zassert_true(fx.core.locked);
+	advance(600);
+	expect(lock, ST(COMPLETED), ST(BASIS_ASSUMED));
+	p = page1();
+	zassert_equal(p.lock, LK(NOT_VERIFIED));
+	zassert_equal(p.position, 100);
+	zassert_equal(radiant_act_aero_lock_state(&fx.aero), LK(NOT_VERIFIED));
+	expect(set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED), ST(BLOCKED),
+	       R(LOCKED));
+	/* LOCK again: already */
+	expect(op(slot, RADIANT_ACT_OP_LOCK), ST(COMPLETED), ST(BASIS_ALREADY));
+}
+
+/* "the lock across a power cycle: the element re-locks at restart, the
+ * session is new" */
+ZTEST(aero_kind, test_lock_across_power_cycle)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	uint8_t slot;
+	uint8_t app;
+	uint32_t sid;
+	struct radiant_act_proc *p;
+
+	start(vent, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)op(slot, RADIANT_ACT_OP_LOCK);
+	advance(100);
+	zassert_true(fx.core.locked);
+	sid = fx.core.session_id;
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_true(fx.core.locked);
+	zassert_equal(fx.aero.lock, LK(NOT_VERIFIED), "open loop: not verified");
+	zassert_not_equal(fx.core.session_id, sid);
+	zassert_equal(events(RADIANT_ACT_EV_SESSION_STARTED), 1);
+	expect(set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED), ST(REJECTED),
+	       R(STALE_SESSION));
+	p = cmd(slot, request, sizeof(request));
+	expect(p, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED), ST(BLOCKED),
+	       R(LOCKED));
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	expect(op(app, RADIANT_ACT_OP_UNLOCK), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_false(fx.core.locked);
+	zassert_equal(fx.aero.lock, LK(UNLOCKED));
+	expect(set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED), ST(EXECUTING),
+	       R(NONE));
+}
+
+/* 4.5: power loss is mechanical; a locked element returns to its lock
+ * position at restart, then reports verified or not. */
+ZTEST(aero_kind, test_restart_relock_after_the_mechanism_moved)
+{
+	static void (*const moved)(void);
+
+	ARG_UNUSED(moved);
+	start(plain, NULL);
+	fx.aero.cfg.lock_position = 50;
+	fx.aero.cfg.power_loss_moves_to = 0;
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	advance(1000);
+	zassert_equal(fx.aero.lock, LK(VERIFIED), "estimated, referenced");
+	zassert_equal(page1().position, 50);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_equal(page1().position, 0, "the mechanism went home");
+	zassert_equal(fx.aero.lock, LK(MOVING));
+	zassert_equal(page1().lock, LK(MOVING));
+	advance(1000);
+	zassert_equal(page1().position, 50);
+	zassert_equal(fx.aero.lock, LK(NOT_VERIFIED),
+		      "estimated, no reference since the restart");
+	zassert_equal(page1().basis, ST(BASIS_ASSUMED));
+}
+
+/* ── Device 4: the panel ────────────────────────────────────────────────── */
+
+/* "restart with a procedure outstanding: it is gone" */
+ZTEST(aero_kind, test_restart_with_a_procedure_outstanding)
+{
+	uint8_t slot;
+	struct radiant_act_proc *go;
+	struct radiant_act_aero_page1 p;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	go = move_to(slot, 100);
+	expect(go, ST(EXECUTING), R(NONE));
+	advance(300);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	p = page1();
+	zassert_false(p.moving);
+	zassert_false(p.request_present);
+	zassert_equal(p.last_state, 15);
+	zassert_equal(radiant_act_motion(&fx.core), NULL);
+	advance(1000);
+	zassert_true(p.position >= 25 && p.position <= 35, "%u", p.position);
+	zassert_equal(page1().position, p.position, "nothing moves it");
+}
+
+/* "device 4: measured position and asymmetric motion times" */
+ZTEST(aero_kind, test_device4_asymmetric_motion_times)
+{
+	uint8_t slot;
+	uint8_t d[8];
+	struct radiant_act_proc *up;
+	struct radiant_act_proc *down;
+	struct radiant_act_aero_page1 p;
+
+	start(panel, NULL);
+	declaration(18, 0, d);
+	hex_is(d, "3912E803F401FFFF", 8);
+	zassert_true(fx.cfg.features & RADIANT_ACT_FB_POSITION_SENSING);
+	zassert_true(fx.cfg.features & RADIANT_ACT_AERO_FB_INPUT_RECORDS);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	up = move_to(slot, 100);
+	expect(up, ST(EXECUTING), R(NONE));
+	zassert_equal(up->remaining, 1);
+	advance(600);
+	expect(up, ST(EXECUTING), R(NONE));
+	p = page1();
+	zassert_true(p.position >= 55 && p.position <= 65, "%u", p.position);
+	zassert_equal(p.basis, ST(BASIS_MEASURED));
+	zassert_true(p.moving);
+	advance(500);
+	expect(up, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(page1().position, 100);
+	down = move_to(slot, 0);
+	advance(600);
+	expect(down, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(page1().position, 0);
+	expect(move_to(slot, 37), ST(EXECUTING), R(NONE));
+	zassert_equal(fx.aero.target, 37, "1 %% resolution");
+}
+
+/* "supersession during a running change" */
+ZTEST(aero_kind, test_supersession)
+{
+	uint8_t slot;
+	struct radiant_act_proc *a;
+	struct radiant_act_proc *b;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	a = move_to(slot, 100);
+	advance(400);
+	b = move_to(slot, 20);
+	expect(b, ST(EXECUTING), R(NONE));
+	expect(a, ST(SUPERSEDED), R(NONE));
+	advance(400);
+	expect(b, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(page1().position, 20);
+}
+
+/* "packet loss: a lost cancel ... still cancels" (the retransmit is the
+ * core's: here, CANCEL stops where the element is) */
+ZTEST(aero_kind, test_cancel_stops_where_it_is)
+{
+	uint8_t slot;
+	struct radiant_act_proc *go;
+	uint8_t at;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	go = move_to(slot, 100);
+	advance(300);
+	expect(op(slot, RADIANT_ACT_OP_CANCEL), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(go, ST(CANCELLED), R(NONE));
+	zassert_false(fx.aero.has_target);
+	at = page1().position;
+	zassert_true(at >= 25 && at <= 35, "%u", at);
+	advance(500);
+	zassert_equal(page1().position, at);
+}
+
+/* "device 4: automatic mode on input records, its own sensor and a bound
+ * speed sensor" */
+ZTEST(aero_kind, test_device4_automation_on_input_records)
+{
+	static const uint8_t automatic[] = { RADIANT_ACT_OP_SET_MODE, 1 };
+	uint8_t slot;
+	uint8_t v[RADIANT_ACT_AERO_DATA_MAX];
+	struct radiant_act_record r;
+	struct radiant_act_aero_page1 p;
+	struct radiant_act_aero_data d;
+	uint8_t page[8];
+	int n;
+	int seen1 = 0;
+	int seen4 = 0;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	set_param(pair(RADIANT_ACT_WINDOW_APP, 2), RADIANT_ACT_P_LISTEN_TIMEOUT,
+		  500, 2);
+	expect(cmd(slot, automatic, sizeof(automatic)), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	zassert_equal(fx.core.mode, ST(MODE_AUTOMATIC));
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 80,
+						 RADIANT_ACT_AERO_DR_SPEED, -1),
+		      "4.6 rule 4: no move until the inputs are fresh");
+	zassert_true(radiant_act_aero_hear_input(&fx.core, fx.now, 1, 1250,
+						 RADIANT_ACT_AERO_SRC_HEARD, 40,
+						 true));
+	zassert_true(radiant_act_aero_hear_input(&fx.core, fx.now, 4, 120,
+						 RADIANT_ACT_AERO_SRC_OWN, 0, true));
+	n = events(RADIANT_ACT_EV_AUTOMATIC_CHANGE);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 80,
+						RADIANT_ACT_AERO_DR_SPEED, 1));
+	zassert_equal(events(RADIANT_ACT_EV_AUTOMATIC_CHANGE), n + 1);
+	p = page1();
+	zassert_equal(p.mode, ST(MODE_AUTOMATIC));
+	zassert_equal(p.requested, 80);
+	zassert_equal(p.decision_reason, RADIANT_ACT_AERO_DR_SPEED);
+	record(1, &r);
+	radiant_act_record_encode(2, &r, page);
+	hex_is(page, "0201E204F42800", 7);
+	record(4, &r);
+	radiant_act_record_encode(2, &r, page);
+	hex_is(page, "02047800700000", 7);
+	/* page 2 rotates through both inputs */
+	for (int i = 0; i < 24; i++) {
+		struct radiant_act_tx tx;
+
+		radiant_act_radiant_message(&fx.core, fx.now, &tx);
+		if (tx.packets[0][0] == 2) {
+			seen1 += tx.packets[0][1] == 1;
+			seen4 += tx.packets[0][1] == 4;
+		}
+		advance(125);
+	}
+	zassert_true(seen1 > 0 && seen4 > 0, "%d %d", seen1, seen4);
+	n = radiant_act_aero_data(&fx.core, v, sizeof(v));
+	zassert_ok(radiant_act_aero_data_decode(v, (size_t)n, &d));
+	zassert_equal(d.flags, 3);
+	zassert_equal(d.decision_reason, RADIANT_ACT_AERO_DR_SPEED);
+	zassert_equal(d.nrecords, 2);
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 20,
+						 RADIANT_ACT_AERO_DR_SPEED, -1),
+		      "4.6 rule 3: the minimum dwell");
+	n = events(RADIANT_ACT_EV_OVERRIDE_STARTED);
+	expect(move_to(slot, 40), ST(EXECUTING), R(NONE));
+	zassert_equal(events(RADIANT_ACT_EV_OVERRIDE_STARTED), n + 1,
+		      "4.6 rule 2: the rider wins");
+	zassert_equal(fx.core.mode, ST(MODE_MANUAL));
+}
+
+/* "a relayed measurement whose source goes quiet: the age grows, it goes
+ * stale, the element falls back" */
+ZTEST(aero_kind, test_stale_input_falls_back)
+{
+	static const uint8_t automatic[] = { RADIANT_ACT_OP_SET_MODE, 1 };
+	uint8_t slot;
+	struct radiant_act_record r;
+	uint8_t page[8];
+	int fallbacks;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	set_param(pair(RADIANT_ACT_WINDOW_APP, 2), RADIANT_ACT_AERO_P_MIN_DWELL,
+		  0, 2);
+	(void)cmd(slot, automatic, sizeof(automatic));
+	zassert_true(radiant_act_aero_hear_input(&fx.core, fx.now, 1, 1250, 1,
+						 300, true));
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 60,
+						RADIANT_ACT_AERO_DR_SPEED, 1));
+	advance(1000);
+	record(1, &r);
+	zassert_equal(r.validity, 0);
+	zassert_equal(r.age_ms, 1300);
+	zassert_equal(page1().position, 60);
+	fallbacks = events(RADIANT_ACT_EV_FALLBACK);
+	advance(1000);
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), fallbacks + 1);
+	zassert_equal(fx.core.decision_reason, RADIANT_ACT_AERO_DR_INPUT_LOST);
+	zassert_equal(page1().decision_reason, RADIANT_ACT_AERO_DR_INPUT_LOST);
+	record(1, &r);
+	zassert_equal(r.validity, 2);
+	zassert_equal(r.value, 1250);
+	zassert_true(r.age_ms >= 2001 && r.age_ms <= 2400, "%u", r.age_ms);
+	radiant_act_record_encode(2, &r, page);
+	hex_is(page, "0201E204F6FC08", 7);
+	advance(1000);
+	zassert_equal(page1().position, 0, "at its fallback position");
+	record(1, &r);
+	zassert_true(r.age_ms >= 3001 && r.age_ms <= 3400, "%u", r.age_ms);
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 60,
+						 RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_true(radiant_act_aero_hear_input(&fx.core, fx.now, 1, 1300, 1,
+						 20, true));
+	record(1, &r);
+	zassert_equal(r.validity, 0);
+	zassert_equal(r.age_ms, 20);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 60,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+}
+
+/* ── The lock (4.5) ─────────────────────────────────────────────────────── */
+
+/* OWNER-PENDING (RADIANT_ACT_AERO_UNLOCK_DURING_LOCK_MOTION, CANCEL):
+ * UNLOCK during the lock motion cancels it and the state is Unlocked. */
+ZTEST(aero_kind, test_unlock_during_the_lock_motion)
+{
+	uint8_t slot;
+	uint8_t app;
+	struct radiant_act_proc *lock;
+	uint8_t at;
+
+	start(plain, NULL);
+	fx.aero.cfg.lock_position = 100;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	lock = op(slot, RADIANT_ACT_OP_LOCK);
+	expect(lock, ST(EXECUTING), R(NONE));
+	advance(200);
+	zassert_equal(fx.aero.lock, LK(MOVING));
+	expect(op(app, RADIANT_ACT_OP_UNLOCK), ST(COMPLETED), ST(BASIS_MEASURED));
+#if RADIANT_ACT_AERO_UNLOCK_DURING_LOCK_MOTION == RADIANT_ACT_AERO_UNLOCK_CANCEL
+	expect(lock, ST(CANCELLED), R(NONE));
+	zassert_false(fx.core.locked);
+	zassert_equal(fx.aero.lock, LK(UNLOCKED));
+	at = page1().position;
+	advance(2000);
+	zassert_equal(page1().position, at, "the lock motion stopped");
+	zassert_equal(fx.aero.lock, LK(UNLOCKED), "never locked, verified");
+#else
+	ARG_UNUSED(at);
+#endif
+}
+
+/* The element's own lock control runs the lock motion (the model's
+ * Aero.lock_now). */
+ZTEST(aero_kind, test_local_lock_runs_the_lock_motion)
+{
+	start(plain, NULL);
+	fx.aero.cfg.lock_position = 100;
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	zassert_true(fx.core.locked);
+	zassert_equal(fx.aero.lock, LK(MOVING));
+	advance(2000);
+	zassert_equal(page1().position, 100);
+	zassert_equal(fx.aero.lock, LK(VERIFIED));
+	zassert_equal(page1().last_state, ST(COMPLETED));
+}
+
+/* 4.5: the lock beats the commanded fallback; UNLOCK only stationary. */
+ZTEST(aero_kind, test_lock_beats_the_fallback)
+{
+	uint8_t app;
+
+	start(panel, NULL);
+	fx.aero.cfg.lock_position = 40;
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	advance(1000);
+	zassert_equal(fx.aero.lock, LK(VERIFIED), "measured");
+	radiant_act_set_battery(&fx.core, 5);
+	zassert_false(fx.core.at_fallback);
+	(void)radiant_act_set_mode(&fx.core, ST(MODE_AUTOMATIC),
+				   RADIANT_ACT_LOCAL, ST(CR_NONE));
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 900, 1, 0, true);
+	advance(3000);   /* the input goes stale */
+	zassert_equal(page1().position, 40, "a locked element holds");
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 80,
+						 RADIANT_ACT_AERO_DR_SPEED, -1));
+	radiant_act_set_sensor(&fx.core, fx.now, 1);
+	expect(op(app, RADIANT_ACT_OP_UNLOCK), ST(BLOCKED), R(NOT_STATIONARY));
+	zassert_true(fx.core.locked);
+}
+
+/* A jam during the lock motion: lock failed, the motion failed, a fault. */
+ZTEST(aero_kind, test_jam_fails_the_lock)
+{
+	uint8_t slot;
+	struct radiant_act_proc *lock;
+
+	start(plain, NULL);
+	fx.aero.cfg.lock_position = 100;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	lock = op(slot, RADIANT_ACT_OP_LOCK);
+	advance(200);
+	radiant_act_aero_jam(&fx.core, fx.now);
+	expect(lock, ST(FAILED), R(FAULT));
+	zassert_equal(fx.aero.lock, LK(FAILED));
+	zassert_true(page1().fault);
+	zassert_equal(fx.core.mode, ST(MODE_DEGRADED));
+	zassert_equal(events(RADIANT_ACT_EV_FAULT_RAISED), 1);
+}
+
+/* An element whose lock holds where it is (declaration 16 bit 6). */
+ZTEST(aero_kind, test_lock_where_it_is)
+{
+	uint8_t slot;
+	uint8_t d[8];
+
+	start(panel, NULL);
+	fx.aero.cfg.lock_where_it_is = true;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 30);
+	advance(400);
+	expect(op(slot, RADIANT_ACT_OP_LOCK), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(fx.aero.lock, LK(VERIFIED));
+	zassert_equal(page1().position, 30);
+	declaration(16, 0, d);
+	zassert_true(d[3] & 0x40);
+}
+
+/* ── Guards, fallback, range (4.6, 4.9) ─────────────────────────────────── */
+
+ZTEST(aero_kind, test_continuous_takes_the_nearest_step)
+{
+	uint8_t slot;
+
+	start(plain, NULL);       /* 5 % resolution */
+	zassert_equal(radiant_act_aero_accepted(&fx.aero, 37), 35);
+	zassert_equal(radiant_act_aero_accepted(&fx.aero, 38), 40);
+	zassert_equal(radiant_act_aero_accepted(&fx.aero, 98), 100);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(move_to(slot, 101), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(move_to(slot, 37), ST(EXECUTING), R(NONE));
+	zassert_equal(page1().requested, 35, "the accepted target is reported");
+	expect(move_to(slot, 0), ST(COMPLETED), ST(BASIS_ALREADY));
+	expect(set_position(slot, 1), ST(REJECTED), R(OUT_OF_RANGE));
+	/* STEP is no aero opcode (4.11 lists it O; this element omits it) */
+	zassert_false(radiant_act_takes(&fx.core, RADIANT_ACT_OP_STEP));
+	zassert_true(radiant_act_takes(&fx.core, RADIANT_ACT_OP_SET_POSITION));
+	zassert_true(radiant_act_takes(&fx.core, RADIANT_ACT_OP_LOCK));
+}
+
+ZTEST(aero_kind, test_moves_per_minute)
+{
+	uint8_t app;
+
+	start(panel, NULL);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	set_param(app, RADIANT_ACT_AERO_P_MIN_DWELL, 0, 2);
+	set_param(app, RADIANT_ACT_AERO_P_MAX_MOVES, 3, 1);
+	(void)radiant_act_set_mode(&fx.core, ST(MODE_AUTOMATIC),
+				   RADIANT_ACT_LOCAL, ST(CR_NONE));
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 900, 1, 0, true);
+	set_param(app, RADIANT_ACT_P_LISTEN_TIMEOUT, 0xFFFC, 2);
+	for (int i = 0; i < 3; i++) {
+		zassert_true(radiant_act_aero_automatic(&fx.core, fx.now,
+							(uint8_t)(20 * i + 20), 5,
+							1), "move %d", i);
+		advance(1000);
+	}
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 90, 5, 1),
+		      "the fourth in a minute");
+	advance(58000);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 90, 5, 1));
+}
+
+ZTEST(aero_kind, test_low_battery_falls_back)
+{
+	uint8_t slot;
+
+	start(vent, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED);
+	advance(600);
+	radiant_act_set_battery(&fx.core, 5);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(fx.core.decision_reason, RADIANT_ACT_AERO_DR_BATTERY);
+	advance(600);
+	zassert_equal(page1().position, 100, "the vent falls back open");
+	zassert_true(page1().at_fallback);
+	expect(set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED), ST(BLOCKED),
+	       R(BATTERY));
+}
+
+ZTEST(aero_kind, test_comm_loss_safe_after_t)
+{
+	uint8_t slot;
+	int before;
+
+	start(panel, NULL);
+	fx.core.params[RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR - 1] =
+		ST(COMM_SAFE_AFTER_T);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	set_param(pair(RADIANT_ACT_WINDOW_APP, 2), RADIANT_ACT_P_COMM_LOSS_T, 2,
+		  2);
+	set_param(pair(RADIANT_ACT_WINDOW_APP, 3),
+		  RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, ST(COMM_SAFE_AFTER_T), 1);
+	(void)move_to(slot, 50);
+	advance(1000);
+	zassert_equal(page1().position, 50);
+	before = events(RADIANT_ACT_EV_FALLBACK);
+	advance(2000);
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), before + 1);
+	advance(1000);
+	zassert_equal(page1().position, 0, "the fallback position");
+	zassert_equal(fx.core.decision_reason, RADIANT_ACT_AERO_DR_INPUT_LOST);
+}
+
+/* 4.6 rule 4 after a restart: no automatic move until the inputs are
+ * fresh again. */
+ZTEST(aero_kind, test_power_up_waits_for_fresh_inputs)
+{
+	start(panel, NULL);
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 900, 1, 0, true);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	(void)radiant_act_set_mode(&fx.core, ST(MODE_AUTOMATIC),
+				   RADIANT_ACT_LOCAL, ST(CR_NONE));
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 80, 5, 1));
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 950, 1, 0, true);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 80, 5, 1));
+}
+
+/* The element's own control is the rider's rank: it overrides automation. */
+ZTEST(aero_kind, test_local_control_overrides_automation)
+{
+	struct radiant_act_proc *p;
+
+	start(vent, NULL);
+	(void)radiant_act_set_mode(&fx.core, ST(MODE_AUTOMATIC),
+				   RADIANT_ACT_LOCAL, ST(CR_NONE));
+	p = radiant_act_aero_local_move(&fx.core, fx.now, 0);
+	zassert_not_null(p);
+	zassert_true(page1().override);
+	zassert_equal(fx.core.mode, ST(MODE_MANUAL));
+	advance(600);
+	expect(p, ST(COMPLETED), ST(BASIS_ASSUMED));
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	zassert_is_null(radiant_act_aero_local_move(&fx.core, fx.now, 0),
+			"locked: refused");
+}
+
+/* ── The sample automation ──────────────────────────────────────────────── */
+
+ZTEST(aero_kind, test_sample_automation_hysteresis)
+{
+	struct radiant_act_aero_sample s;
+	uint8_t app;
+
+	start(panel, NULL);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	set_param(app, RADIANT_ACT_AERO_P_MIN_DWELL, 0, 2);
+	(void)radiant_act_set_mode(&fx.core, ST(MODE_AUTOMATIC),
+				   RADIANT_ACT_LOCAL, ST(CR_NONE));
+	radiant_act_aero_sample_init(&s, 833, 556, 100, 0);   /* 30 / 20 km/h */
+	zassert_false(radiant_act_aero_sample_run(&s, &fx.core, fx.now),
+		      "no speed heard");
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 700, 1, 0, true);
+	zassert_false(radiant_act_aero_sample_run(&s, &fx.core, fx.now),
+		      "inside the band, side unknown");
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 900, 1, 0, true);
+	zassert_true(radiant_act_aero_sample_run(&s, &fx.core, fx.now));
+	zassert_equal(fx.aero.target, 100);
+	zassert_equal(page1().decision_reason, RADIANT_ACT_AERO_DR_SPEED);
+	zassert_false(radiant_act_aero_sample_run(&s, &fx.core, fx.now),
+		      "already going there");
+	advance(1100);
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 700, 1, 0, true);
+	zassert_false(radiant_act_aero_sample_run(&s, &fx.core, fx.now),
+		      "hysteresis: stays deployed");
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 500, 1, 0, true);
+	zassert_true(radiant_act_aero_sample_run(&s, &fx.core, fx.now));
+	zassert_equal(fx.aero.target, 0);
+	advance(3000);   /* the speed goes stale: the guard falls back */
+	zassert_false(radiant_act_aero_sample_run(&s, &fx.core, fx.now));
+}
+
+ZTEST(aero_kind, test_declaration_20_when_triggers_declared)
+{
+	uint8_t d[8];
+
+	start(panel, NULL);
+	fx.aero.cfg.triggers = RADIANT_ACT_AERO_TRIG_SPEED |
+			       RADIANT_ACT_AERO_TRIG_BRAKING;
+	declaration(20, 0, d);
+	hex_is(d, "391403FFFFFFFFFF", 8);
+	declaration(17, 0, d);
+	hex_is(d, "391103", 3);
+}
+
+ZTEST_SUITE(aero_kind, NULL, NULL, NULL, NULL, NULL);
