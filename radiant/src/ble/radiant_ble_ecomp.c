@@ -572,6 +572,7 @@ static void drain_fn(struct k_work *w)
 			conn = conn_of(pending.link, pending_gen);
 			if (conn == NULL) {
 				/* that connection is gone: dropped */
+				tries = 0;
 				have_pending = false;
 				radiant_ble_ecomp_svc_unlock();
 				continue;
@@ -618,8 +619,13 @@ static void drain_fn(struct k_work *w)
 		}
 	}
 	radiant_ble_ecomp_svc_lock();
-	do_sweep = ready && ecomp.sweep;
-	ecomp.sweep = false;
+	/* the sweep deletes slotless bonds, a self-removed requester's
+	 * among them: it waits for the same gate as the revocation above */
+	do_sweep = ready && ecomp.sweep && !have_pending &&
+		   atomic_get(&ind_busy) == 0;
+	if (do_sweep) {
+		ecomp.sweep = false;
+	}
 	radiant_ble_ecomp_svc_unlock();
 	if (do_sweep) {
 		sweep();

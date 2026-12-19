@@ -590,7 +590,10 @@ min_scenarios: 85
 # (the review's cases): 31090.
 # 2026-12-19 (bluefin fansink, EC plan 5b): +19 (radiant.fan_sink, new): 31090 + 19.
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +33 across the eight suites below (33136 executed).
-min_testcases: 31142
+# 2026-12-19 (bluefin fx1, wip/ec-fx): EC follow-ups, +7: radiant.ble_ecomp +1 (self-remove
+# answered), radiant.dropper +1 (release referenced), radiant.act_strength +4 (T11
+# low-byte history), equipment.glue +1 (battery source): 31142 + 7.
+min_testcases: 31149
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1257,7 +1260,8 @@ min_cases.radiant.act.production_queues: 38
 # advertising service data and Status records (5), the BLE flows: security
 # gate, CP, RACP, bond to slot, revocation, contention (17), and the
 # reference model's BLE parity transcripts replayed (1).
-min_cases.radiant.ble_ecomp: 23
+# +1 (2026-12-19, fx1): a link removing its own slot is answered.
+min_cases.radiant.ble_ecomp: 24
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1285,7 +1289,8 @@ min_cases.radiant.act_tire: 37
 # (2), the docs/radiant-strength.md cases and traces hand-ported (27), and
 # the strength model's parity transcripts on both bindings replayed (1).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (T1, T2, T3-T5, T6-T7, T8, T10, T12).
-min_cases.radiant.act_strength: 37
+# +4 (2026-12-19, fx1): T11, the 3.5 low-byte history.
+min_cases.radiant.act_strength: 41
 # radiant.act_aero (2026-12-19, bluefin aero, EC plan 4 wave B): radiant/tests/act_aero -
 # the aero kind on the core: the section 4 cases, devices 3 and 4 and the aero traces
 # written out (26), every aero.json vector and trace byte string (2), and the aero
@@ -1302,7 +1307,8 @@ min_cases.radiant.fan_sink: 19
 # cases and the dropper traces hand-ported (24), and the dropper model's parity
 # transcripts on both bindings replayed (2).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (H3, M1, M2, M6, L1, L8, L9).
-min_cases.radiant.dropper: 34
+# +1 (2026-12-19, fx1): the release procedure is referenced by the kind.
+min_cases.radiant.dropper: 35
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
@@ -1553,7 +1559,8 @@ min_cases.radiant.gate.ext: 121
 # equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM
 # records across a power cycle, the retained session block - with the stub kind.
-min_cases.equipment.glue: 10
+# +1 (2026-12-19, fx1): the battery source (CONFIG_EQUIPMENT_BATTERY).
+min_cases.equipment.glue: 11
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
