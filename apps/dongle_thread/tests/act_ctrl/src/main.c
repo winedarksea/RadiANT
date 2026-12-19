@@ -891,24 +891,30 @@ ZTEST(act_relay, test_silence_clears)
 	struct act_relay r;
 	int64_t t = 0;
 	int cancels = 0;
+	int64_t first_cancel = -1;
 	bool forced_late = false;
 
 	act_relay_init(&r);
-	/* declared refresh 100 ms: silent for 300 ms clears it */
+	/* declared refresh 100 ms, under the 250 ms floor (review 10): silent
+	 * for 3 x 250 ms clears it */
 	act_relay_brake(&r, 1, t, 1, 100);
+	zassert_equal(r.b[0].refresh_ms, ACT_RELAY_MIN_REFRESH_MS);
 	zassert_equal(act_relay_tick(&r, t), ACT_RELAY_FORCE);
 	for (int64_t s = 50; s < 2000; s += 50) {
 		enum act_relay_action a = act_relay_tick(&r, s);
 
 		if (a == ACT_RELAY_CANCEL) {
 			cancels++;
-			zassert_true(s >= 300, "not before 3 intervals (%d)", (int)s);
+			if (first_cancel < 0) {
+				first_cancel = s;
+			}
 		}
 		if (a == ACT_RELAY_FORCE) {
 			forced_late = true;
 		}
 	}
 	zassert_equal(cancels, 3);
+	zassert_equal(first_cancel, 750, "3 intervals of the floor (%d)", (int)first_cancel);
 	zassert_false(forced_late, "a silent brake is not refreshed");
 	zassert_false(act_relay_applied(&r, 2000));
 }
@@ -939,19 +945,19 @@ ZTEST(act_relay, test_not_available_holds_then_silence_cancels)
 	int forces = 0;
 
 	act_relay_init(&r);
-	zassert_true(act_relay_brake(&r, 1, 0, 1, 200));
+	zassert_true(act_relay_brake(&r, 1, 0, 1, 250));
 	zassert_equal(act_relay_tick(&r, 0), ACT_RELAY_FORCE);
 	for (int64_t s = 50; s < 3000; s += 50) {
 		enum act_relay_action a;
 
-		zassert_true(act_relay_brake(&r, 1, s, -1, 200), "n/a, every 50 ms");
+		zassert_true(act_relay_brake(&r, 1, s, -1, 250), "n/a, every 50 ms");
 		a = act_relay_tick(&r, s);
 		if (a == ACT_RELAY_CANCEL && first_cancel < 0) {
 			first_cancel = s;
 		}
 		forces += a == ACT_RELAY_FORCE ? 1 : 0;
 	}
-	zassert_equal(first_cancel, 600, "held for 3 x 200 ms, then cancelled (%d)",
+	zassert_equal(first_cancel, 750, "held for 3 x 250 ms, then cancelled (%d)",
 		      (int)first_cancel);
 	zassert_equal(forces, 0, "no new force inside the hold");
 	zassert_false(act_relay_busy(&r));
@@ -963,6 +969,66 @@ ZTEST(act_relay, test_not_available_holds_then_silence_cancels)
 		zassert_true(act_relay_brake(&r, 1, s, -1, 0));
 		zassert_equal(act_relay_tick(&r, s), ACT_RELAY_NONE);
 	}
+}
+
+/* Review 10, end to end: a lever-switch brake (radiant_act_brake.c) on its
+ * 8 Hz channel, every message heard, through act_kind_brake and the relay
+ * with the interval it declares. A press, a release and a held second
+ * press (the reviewer's probe: the event and summary pages after the
+ * release used to starve page 1 past 3 x 100 ms) never cancel while the
+ * lever is down; silence then cancels within 3 intervals. */
+ZTEST(act_relay, test_brake_held_is_not_cancelled)
+{
+	static struct radiant_act_core core;
+	static struct radiant_act_brake b;
+	static const struct radiant_act_io io = { .random = tire_random };
+	struct radiant_act_config cfg;
+	struct radiant_act_tx tx;
+	struct act_relay r;
+	uint8_t page[8];
+	uint16_t refresh = 0u;
+	int64_t now = 1000;
+	int64_t heard = -1;
+	int64_t cancel_at = -1;
+	int cancels_held = 0;
+
+	zassert_ok(radiant_act_brake_init(&b, false, RADIANT_ACT_BRAKE_DEMAND_SWITCH,
+					  RADIANT_ACT_BRAKE_SRC_NONE, RADIANT_ACT_BRAKE_SRC_NONE, 0));
+	radiant_act_config_defaults(&cfg, RADIANT_ACT_KIND_BRAKE);
+	radiant_act_brake_configure(&b, &cfg);
+	zassert_ok(radiant_act_core_init(&core, &cfg, &radiant_act_brake_ops, &b, &io, now));
+	for (uint8_t i = 0u; radiant_act_declaration(&core, i, page) && refresh == 0u; i++) {
+		refresh = act_relay_refresh_of(page);
+	}
+	zassert_equal(refresh, 250u, "an interval 2 messages of 8 Hz meet");
+	act_relay_init(&r);
+	for (int i = 0; i < 260; i++, now += 125) {
+		radiant_act_advance(&core, now);
+		if (i == 0 || i == 6) {
+			radiant_act_brake_lever(&core, now, true, -1);
+		}
+		if (i == 3 || i == 200) {
+			radiant_act_brake_lever(&core, now, false, -1);
+		}
+		radiant_act_radiant_message(&core, now, &tx);
+		/* from message 180 the brake is lost (out of range): nothing heard */
+		if (i < 180 && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE) {
+			act_relay_brake(&r, 0u, now, act_kind_brake.applied(tx.packets[0]), refresh);
+			heard = now;
+		}
+		if (act_relay_tick(&r, now) == ACT_RELAY_CANCEL) {
+			if (i > 6 && i < 180) {
+				cancels_held++;
+			}
+			if (i >= 180 && cancel_at < 0) {
+				cancel_at = now;
+			}
+		}
+	}
+	zassert_equal(cancels_held, 0, "no cancel while the lever is down");
+	zassert_true(cancel_at > heard, "silence cancels");
+	zassert_true(cancel_at - heard <= 3 * 250 + 125, "within 3 intervals (%d ms)",
+		     (int)(cancel_at - heard));
 }
 
 ZTEST(act_relay, test_declared_refresh_and_fifth_brake)

@@ -44,6 +44,9 @@ bool act_relay_brake(struct act_relay *r, uint32_t id, int64_t now, int applied,
 		return false; /* more brakes than slots: the first ones keep it */
 	}
 	b->refresh_ms = refresh_ms != 0u ? refresh_ms : ACT_RELAY_DEFAULT_REFRESH_MS;
+	if (b->refresh_ms < ACT_RELAY_MIN_REFRESH_MS) {
+		b->refresh_ms = ACT_RELAY_MIN_REFRESH_MS; /* review 10 */
+	}
 	if (applied < 0) {
 		/* Neither signal available (owner ruling 9): the last state
 		 * holds, and this is no report, so the silence rule still

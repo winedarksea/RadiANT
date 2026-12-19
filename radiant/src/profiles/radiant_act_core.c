@@ -5095,11 +5095,30 @@ static uint8_t cadence_page(uint32_t n)
 	}
 }
 
+void radiant_act_pick_due(struct radiant_act_core *c, uint32_t n)
+{
+	uint8_t cad;
+
+	if (n % 64u == 63u) {
+		c->discovery_due++;
+	}
+	cad = cadence_page(n);
+	if (cad != 0u) {
+		if (c->cadence_q.n == RADIANT_ACT_CADENCE_Q) {
+			c->cadence_q.head = (uint16_t)((c->cadence_q.head + 1u) %
+						       RADIANT_ACT_CADENCE_Q);
+			c->cadence_q.n--;
+			c->dropped++;
+		}
+		c->cadence[(c->cadence_q.head + c->cadence_q.n) % RADIANT_ACT_CADENCE_Q] = cad;
+		c->cadence_q.n++;
+	}
+}
+
 void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 			      struct radiant_act_pick *out)
 {
 	struct radiant_act_p49 sub;
-	uint8_t cad;
 
 	out->slot = 0xFF;
 	out->counter = 0;
@@ -5147,20 +5166,7 @@ void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 		}
 		return;
 	}
-	if (n % 64u == 63u) {
-		c->discovery_due++;
-	}
-	cad = cadence_page(n);
-	if (cad != 0u) {
-		if (c->cadence_q.n == RADIANT_ACT_CADENCE_Q) {
-			c->cadence_q.head = (uint16_t)((c->cadence_q.head + 1u) %
-						       RADIANT_ACT_CADENCE_Q);
-			c->cadence_q.n--;
-			c->dropped++;
-		}
-		c->cadence[(c->cadence_q.head + c->cadence_q.n) % RADIANT_ACT_CADENCE_Q] = cad;
-		c->cadence_q.n++;
-	}
+	radiant_act_pick_due(c, n);
 	if (!s28_routine_allowed(c)) {
 		radiant_act_page1(c, out->page); /* due pages wait (28.2.6) */
 		return;

@@ -2312,7 +2312,7 @@ KIND_PARAMS = {
                 name="engagement threshold"),
         17: _pd(17, T_U16, U_MM, minimum=500, maximum=3500, default=2100,
                 name="wheel circumference"),
-        18: _pd(18, T_U8, U_10MS, minimum=1, maximum=100, default=10,
+        18: _pd(18, T_U8, U_10MS, minimum=25, maximum=100, default=25,
                 name="refresh interval"),
         19: _pd(19, T_U16, U_001MM, minimum=0, maximum=0xFFFC, default=100,
                 name="pad wear warning"),
@@ -5385,13 +5385,7 @@ class Component:
                 if item[1] <= 0:
                     q.popleft()
                 return item[0], None, None
-        if n % 64 == 63:
-            self._discovery_due += 1
-        cad = self._cadence_page(n)
-        if cad is not None:
-            if self._cadence_due is None:
-                self._cadence_due = collections.deque()
-            self._cadence_due.append(cad)
+        self._pick_due(n)
         if not self.s28.routine_allowed(self, n):
             return self.page1(), None, None   # due pages wait (28.2.6)
         if self._discovery_due:
@@ -5406,6 +5400,19 @@ class Component:
         page = self.kind_rotation(n)
         data = self.page1() if page == 1 else self.kind_page(page)
         return data, None, None
+
+    def _pick_due(self, n):
+        """What message n makes due in _pick's schedule (a discovery page
+        each 64 messages, the cadence pages), for a kind that sends its
+        own page in n's place and keeps these for later (the brake's page
+        1 while applied)."""
+        if n % 64 == 63:
+            self._discovery_due += 1
+        cad = self._cadence_page(n)
+        if cad is not None:
+            if self._cadence_due is None:
+                self._cadence_due = collections.deque()
+            self._cadence_due.append(cad)
 
     def _stale_pick(self):
         """A stale-session answer's whole clear window (14.1 check 3,
@@ -6633,6 +6640,11 @@ class Brake(Component):
     kind_ops = {OP_BRAKE_SET_ABS_MODE: CLS_MODE}
     latency = (LATENCY_NO_COMMAND, LATENCY_NO_COMMAND)
     REPEAT_AFTER_EDGE = 3
+    # While applied, page 1 at least every this many messages (3.7, review
+    # 10). The refresh interval's least value and default, 25 (250 ms), is
+    # that many messages of the 8 Hz channel, so the declared interval is
+    # one the brake meets.
+    P1_EVERY = 2
 
     # Declaration 17 (3.10): the quantity id of each effort source (2.5:
     # lever position, line pressure, force, torque) and a full scale for a
@@ -6644,7 +6656,7 @@ class Brake(Component):
     FB_ABS_OFF = 1 << 20
 
     def __init__(self, abs_fitted=True, demand_source=1, engagement_source=1,
-                 effort_source=1, refresh_10ms=10, effort_full_scale=None,
+                 effort_source=1, refresh_10ms=25, effort_full_scale=None,
                  abs_off_by_command=False, **kw):
         self.abs_fitted = abs_fitted
         # The maker's choice, off by default (owner ruling 2026-12-19):
@@ -6665,6 +6677,7 @@ class Brake(Component):
         self.application = None
         self.summaries = []
         self.edge_left = 0
+        self.since_p1 = 0               # messages since page 1 went
         self.abs_state = 1 if abs_fitted else 0
         self.episodes = 0
         self.cycles = 0
@@ -6897,6 +6910,22 @@ class Brake(Component):
     ABS_CATEGORY = {0: 0, 1: 1, 2: 2, 3: 3}
 
     def _pick(self, n):
+        """3.7: while applied, page 1 at least every P1_EVERY messages
+        (review 10: the declared refresh interval is met whatever else is
+        due); page 1 after an edge; a summary page every fourth message;
+        then the common schedule."""
+        if self.app_signal and self.since_p1 + 1 >= self.P1_EVERY:
+            self._pick_due(n)           # the core's due pages go later
+            got = self.page1(), None, None
+        else:
+            got = self._pick_page(n)
+        if got[1] is None and got[0][0] == 1:
+            self.since_p1 = 0
+        else:
+            self.since_p1 = min(0xFF, self.since_p1 + 1)
+        return got
+
+    def _pick_page(self, n):
         if self.edge_left and not (self.wake48 or self.tagged_q):
             self.edge_left -= 1
             return self.page1(), None, None

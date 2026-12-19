@@ -76,7 +76,10 @@ OP_LEVER, OP_ENGAGE, OP_APPLY, OP_SENSOR_OK, OP_ABS_CYCLE, OP_ABS_END, \
 
 BRAKE_OUT = REPO / "radiant" / "tests" / "act_brake" / "src" / \
     "brake_parity_corpus.h"
-SEEDS = tuple(range(1, 13))
+# Seed 31 (device 3) asks for declaration 17 on the air: with page 1 held
+# every other message while applied (review 10) seeds 1-12 no longer do,
+# and test_ec_kind_parity.BrakeParity.test_runs_reach_the_kind wants it.
+SEEDS = tuple(range(1, 13)) + (31,)
 STEPS = 300
 PERIOD_MS = 125          # the brake's 8 Hz (4096 counts)
 

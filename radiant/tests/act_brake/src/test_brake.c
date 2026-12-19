@@ -209,7 +209,7 @@ ZTEST(act_brake, test_device1_lever_switch_alone)
 			break;
 		}
 	}
-	expect_hex(p, "391001FDFD0AFFFF", 8);
+	expect_hex(p, "391001FDFD19FFFF", 8); /* 250 ms (review 10) */
 	page1(p);
 	expect_hex(p, "01C00000FCFD00FF", 8);
 	zassert_false(radiant_act_declaration(&fx.core, 99, p));
@@ -669,7 +669,8 @@ ZTEST(act_brake, test_declarations_and_policy)
 			zassert_equal(p[2], 1u);
 			zassert_equal(p[3], 1u);
 			zassert_equal(p[4], 2u);
-			zassert_equal(p[5], 10u);
+			zassert_equal(p[5], RADIANT_ACT_BRAKE_REFRESH_MIN_10MS,
+				      "250 ms: one the brake meets (review 10)");
 			have16 = true;
 		}
 		if (p[1] == 17u) {
@@ -695,7 +696,10 @@ ZTEST(act_brake, test_parameters)
 
 	start(2);
 	zassert_true(radiant_act_param(&fx.core, RADIANT_ACT_BRAKE_P_REFRESH, &v));
-	zassert_equal(v, 10);
+	zassert_equal(v, 25);
+	pd = radiant_act_param_def(&fx.core, RADIANT_ACT_BRAKE_P_REFRESH);
+	zassert_equal(pd->minimum, 25, "nothing shorter than 2 messages");
+	zassert_true(pd->minimum * 10 >= RADIANT_ACT_BRAKE_P1_EVERY * PERIOD_MS);
 	zassert_true(radiant_act_param(&fx.core, RADIANT_ACT_BRAKE_P_ABS_MODE, &v));
 	zassert_equal(v, 1);
 	pd = radiant_act_param_def(&fx.core, RADIANT_ACT_BRAKE_P_ABS_MODE);
@@ -785,6 +789,50 @@ ZTEST(act_brake, test_effort_unknown_and_count_seq)
 	seq = p1().seq;
 	radiant_act_brake_wheel_lift(&fx.core);
 	zassert_not_equal(p1().seq, seq);
+}
+
+/* Review 10 (3.7): while applied, page 1 goes at least every P1_EVERY
+ * messages, whatever else is due (an event burst, a summary, page 2), so
+ * the declared refresh interval is met with no packet lost: a press, a
+ * release and a held second press, as the reviewer's relay probe. */
+ZTEST(act_brake, test_page1_meets_the_refresh_interval_while_applied)
+{
+	uint8_t p[8];
+	uint8_t decl[8];
+	int64_t last = -1;
+	int64_t worst = 0;
+	int64_t refresh_ms = 0;
+
+	start(1);
+	for (uint8_t i = 0; radiant_act_declaration(&fx.core, i, decl); i++) {
+		if (decl[1] == 16u) {
+			refresh_ms = (int64_t)decl[5] * 10;
+		}
+	}
+	zassert_equal(refresh_ms, 250);
+	for (int i = 0; i < 200; i++) {
+		if (i == 0 || i == 6) {
+			radiant_act_brake_lever(&fx.core, fx.now, true, -1);
+		}
+		if (i == 3) {
+			radiant_act_brake_lever(&fx.core, fx.now, false, -1);
+		}
+		int64_t now = fx.now;
+
+		message(p);
+		if (i < 6) {
+			continue;
+		}
+		if (p[0] == RADIANT_ACT_PAGE_STATE) {
+			if (last >= 0 && now - last > worst) {
+				worst = now - last;
+			}
+			last = now;
+		}
+	}
+	zassert_true(worst <= RADIANT_ACT_BRAKE_P1_EVERY * PERIOD_MS,
+		     "page 1 gap %d ms while applied", (int)worst);
+	zassert_true(worst <= refresh_ms);
 }
 
 ZTEST_SUITE(act_brake, NULL, NULL, NULL, NULL, NULL);

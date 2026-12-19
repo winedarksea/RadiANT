@@ -913,7 +913,12 @@ light is worth having, and it is not required.
 What a brake does, so that the loop is as short as its link allows:
 
 - It declares a **report refresh interval**: how often page 1 is sent while
-  the brake is applied.
+  the brake is applied. The declared interval must be one the brake keeps.
+  While applied, page 1 goes at least every second message, whatever else
+  is due, such as an event burst or a summary. The interval's least value
+  and default is therefore 250 ms, two messages of the 8 Hz channel
+  (review 2026-12-19: a 100 ms default could not be met, and a relay
+  cancelled while the lever was still down).
 - It sends a change of the application signal at its next transmit
   opportunity, and repeats it on the following messages. One lost packet
   then costs one period, not a whole application.
@@ -955,8 +960,10 @@ existing light command. It is best effort and deliberately simple.
    least every 1 s, so a long application stays lit past a light's override
    cap.
 4. **Release, or silence, clears it.** When every brake is released, or has
-   not been heard for 3 of its refresh intervals, the coordinator sends
-   *cancel* three times. If all three are lost, the light's own cap ends the
+   not been heard for 3 of its refresh intervals (a declared interval under
+   250 ms counts as 250 ms, the shortest a brake's page 1 keeps), the
+   coordinator sends *cancel* three times. A held lever therefore keeps the
+   light on until the brake falls silent. If all three are lost, the light's own cap ends the
    override: 5 s in RadiANT lights
    ([device-profiles.md](device-profiles.md) section 3.21). The ANT+ profile
    gives the override no length, so a foreign light's cap is unknown, which
@@ -1037,7 +1044,7 @@ common model ([radiant-actuator.md](radiant-actuator.md) Part 3):
 | Calibrate (`0x0E`) | Routine 1 effort zero, 2 effort full scale |
 | Reset Counters (`0x0F`) | Group 1 the service counters (pages 2-5 counts) |
 | Command set | Query, Configuration and Service only: no Motion class; latency class *no command class* on page 49 |
-| Parameters | 16 engagement threshold, uint8, % of effort. 17 wheel circumference, uint16, 1 mm. 18 report refresh interval, uint8, 10 ms. 19 pad-wear warning level, uint16, 0.01 mm. 20 over-temperature warning level, sint16, 0.1 °C. 21 ABS mode, enumeration with the maker's mode names (read; set with `0x10`) |
+| Parameters | 16 engagement threshold, uint8, % of effort. 17 wheel circumference, uint16, 1 mm. 18 report refresh interval, uint8, 10 ms, 25-100, default 25 (250 ms: section 3.7). 19 pad-wear warning level, uint16, 0.01 mm. 20 over-temperature warning level, sint16, 0.1 °C. 21 ABS mode, enumeration with the maker's mode names (read; set with `0x10`) |
 | Events | 16 application summary (application number, uint16; peak effort, %; ABS episodes, uint8). 17 ABS episode (episode count, uint16; duration, uint16, 10 ms). 18 pad wear low (pad remaining, uint16, 0.01 mm; `0xFF` x2). 19 over-temperature (rotor temperature, sint16, 0.1 °C; `0xFF` x2). ABS faults and sensor faults are the common fault events; calibration is common event 9 |
 | Communication loss | Declared *not applicable* (14) |
 | Brake Data (`0x0130`) | Flags (uint16); page 1 byte 1 bits 4-7 (demand, engagement); application count (uint16); change age; effort; page 1 byte 6. Bit 0: ABS detail (page 2 bytes 1 bits 4-7, 2-7: 7 bytes). Bit 1: application summary, 13 bytes: page 3 bytes 1-7 (number uint16, start uint24, duration uint16), then page 4 bytes 2-7 (peak effort, episodes, entry and exit speed uint16); page 4's application-number byte is not repeated. Bit 2: distance and work (4 bytes). Bit 3: measurement records. Bits 4-15 reserved |

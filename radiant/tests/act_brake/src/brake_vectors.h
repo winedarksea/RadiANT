@@ -48,8 +48,8 @@ static const uint8_t kv10_hex[] = { 0x00, 0x00, 0x05, 0x0D, 0x04, 0x0C, 0x2D, 0x
 static const struct kv_field kv10_f[] = { { "flags", 0 }, { "signals", 5 }, { "count", 1037 }, { "change_age", 12 }, { "effort", 45 }, { "status", 1 } };
 static const uint8_t kv11_hex[] = { 0x07, 0x00, 0x00, 0x0D, 0x04, 0x28, 0x00, 0x01, 0x02, 0x02, 0x0E, 0x00, 0xDC, 0x00, 0x01, 0x0C, 0x04, 0x40, 0x7E, 0x05, 0xB4, 0x00, 0x3E, 0x01, 0xFD, 0xFF, 0xFD, 0xFF, 0xFD, 0xFF, 0xFD, 0xFF };
 static const struct kv_field kv11_f[] = { { "flags", 7 }, { "signals", 0 }, { "count", 1037 }, { "change_age", 40 }, { "effort", 0 }, { "status", 1 }, { "category", 2 }, { "abs_mode", 2 }, { "episodes", 14 }, { "cycles", 220 }, { "wheel_lift", 1 }, { "application", 1036 }, { "start", 360000 }, { "duration", 180 }, { "peak_effort", 62 }, { "abs_episodes", 1 }, { "entry_speed", 65533 }, { "exit_speed", 65533 }, { "distance", 65533 }, { "work", 65533 } };
-static const uint8_t kv12_hex[] = { 0x39, 0x10, 0x01, 0xFD, 0xFD, 0x0A, 0xFF, 0xFF };
-static const struct kv_field kv12_f[] = { { "demand_source", 1 }, { "engagement_source", 253 }, { "effort_source", 253 }, { "id", 16 } };
+static const uint8_t kv12_hex[] = { 0x39, 0x10, 0x01, 0xFD, 0xFD, 0x19, 0xFF, 0xFF };
+static const struct kv_field kv12_f[] = { { "demand_source", 1 }, { "engagement_source", 253 }, { "effort_source", 253 }, { "refresh_10ms", 25 }, { "id", 16 } };
 static const uint8_t kv13_hex[] = { 0x01, 0xC0, 0x00, 0x00, 0xFC, 0xFD, 0x00, 0xFF };
 static const struct kv_field kv13_f[] = { { "demand", 0 }, { "engagement", 3 }, { "effort", 253 }, { "count", 0 }, { "abs", 0 } };
 static const uint8_t kv14_hex[] = { 0x01, 0xD1, 0x01, 0x00, 0x00, 0xFD, 0x00, 0xFF };
@@ -82,7 +82,7 @@ static const struct kv brake_vectors[] = {
 	{ "page 57: declaration 17, effort full scale 80.00 bar line pressure", 57, "", kv9_hex, 8, true, kv9_f, 3 },
 	{ "Brake Data: page 1's fields only", 0, "Brake Data", kv10_hex, 8, true, kv10_f, 6 },
 	{ "Brake Data: ABS detail, application summary, distance and work", 0, "Brake Data", kv11_hex, 32, true, kv11_f, 20 },
-	{ "trace: device 1: a lever switch alone; engagement and effort not su, step 1", 57, "", kv12_hex, 8, false, kv12_f, 4 },
+	{ "trace: device 1: a lever switch alone; engagement and effort not su, step 1", 57, "", kv12_hex, 8, false, kv12_f, 5 },
 	{ "trace: device 1: a lever switch alone; engagement and effort not su, step 1", 1, "", kv13_hex, 8, false, kv13_f, 5 },
 	{ "trace: device 1: a lever switch alone; engagement and effort not su, step 3", 1, "", kv14_hex, 8, false, kv14_f, 5 },
 	{ "trace: device 1: a lever switch alone; engagement and effort not su, step 3", 0, "Brake Data", kv15_hex, 8, false, kv15_f, 2 },

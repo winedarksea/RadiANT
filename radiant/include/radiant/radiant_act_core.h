@@ -783,6 +783,11 @@ bool radiant_act_standby(struct radiant_act_core *c);
 /* The core's schedule (13.3), for a kind's own pick hook to fall back on. */
 void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 			      struct radiant_act_pick *out);
+/* What message n makes due in that schedule (a discovery page each 64
+ * messages, the cadence pages), queued as radiant_act_pick_default() does,
+ * for a kind's pick that sends its own page in n's place and keeps the
+ * core's pages for later (the brake's page 1 while applied). */
+void radiant_act_pick_due(struct radiant_act_core *c, uint32_t n);
 /* Pieces of that schedule for a kind's own pick (strength 4.6): section
  * 28's page 60 on the even messages (true: `out` is the page), the next
  * discovery page (48, 49 or 57), and a new session (a kind's IDs ran out). */

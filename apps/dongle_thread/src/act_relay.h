@@ -20,7 +20,10 @@
  *      If all three are lost the light's own cap (5 s on a RadiANT light)
  *      ends it. The refresh interval is the one the brake declares
  *      (declaration 16 byte 5: act_relay_refresh_of()), else
- *      ACT_RELAY_DEFAULT_REFRESH_MS.
+ *      ACT_RELAY_DEFAULT_REFRESH_MS, and never less than
+ *      ACT_RELAY_MIN_REFRESH_MS: a brake that declares an interval its
+ *      channel cannot carry is not cancelled while it still reports
+ *      (review 10: the light holds until the brake is silent).
  * A page 1 with neither demand nor engagement available (owner ruling 9)
  * holds that brake's last state: it neither lights nor cancels, and it is
  * not a report, so after 3 of its refresh intervals with nothing else the
@@ -52,6 +55,10 @@ extern "C" {
 /* A brake that has not declared its refresh interval (declaration 16):
  * its channel at 8 Hz with page 1 in most messages. */
 #define ACT_RELAY_DEFAULT_REFRESH_MS 250u
+/* The shortest refresh interval the silence rule uses: two messages of the
+ * 8 Hz brake channel, the gap a brake's page 1 keeps while applied
+ * (RADIANT_ACT_BRAKE_P1_EVERY). A shorter declaration is taken as this. */
+#define ACT_RELAY_MIN_REFRESH_MS 250u
 
 enum act_relay_action {
 	ACT_RELAY_NONE = 0,

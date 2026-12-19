@@ -14,8 +14,8 @@
               {
                 "page": 57,
                 "sub": 16,
-                "fields": {"demand_source": 1, "engagement_source": 253, "effort_source": 253},
-                "hex": "391001FDFD0AFFFF"
+                "fields": {"demand_source": 1, "engagement_source": 253, "effort_source": 253, "refresh_10ms": 25},
+                "hex": "391001FDFD19FFFF"
               },
               {
                 "page": 1,

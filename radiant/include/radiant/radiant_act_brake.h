@@ -97,6 +97,14 @@ extern "C" {
 
 /* The messages after an edge that carry page 1 (3.7). */
 #define RADIANT_ACT_BRAKE_REPEAT_AFTER_EDGE 3u
+/* While applied, page 1 goes at least every this many messages, whatever
+ * else is due (3.7, review 10): an event burst or a summary takes at most
+ * the other one. */
+#define RADIANT_ACT_BRAKE_P1_EVERY 2u
+/* The report refresh interval (parameter 18, declaration 16 byte 5), 10 ms:
+ * its default and least value, P1_EVERY messages of the 8 Hz channel
+ * (2 x 125 ms), so the declared interval is one the brake meets. */
+#define RADIANT_ACT_BRAKE_REFRESH_MIN_10MS 25u
 /* Each summary goes out in two passes (pages 3-5 each pass). */
 #define RADIANT_ACT_BRAKE_SUMMARY_PASSES 2u
 /* Summaries waiting for their passes; a host build may raise it (the
@@ -242,6 +250,8 @@ struct radiant_act_brake {
 	bool has_change;
 	radiant_act_ms_t change_t;
 	uint8_t edge_left;
+	/* messages since page 1 went (saturating), for P1_EVERY */
+	uint8_t since_p1;
 	/* the application in progress, and the summaries still to send */
 	struct radiant_act_brake_app application;
 	struct radiant_act_brake_app summaries[RADIANT_ACT_BRAKE_SUMMARIES];

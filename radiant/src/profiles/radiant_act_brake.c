@@ -352,8 +352,8 @@ static const struct radiant_act_param_def brake_params[] = {
 	{ B(P_WHEEL), RADIANT_ACT_T_U16, U_MM, PD_S, RADIANT_ACT_SETCLS_CONFIG,
 	  0, 2, 500, 3500, 0, 2100, "wheel circumference", NULL },
 	{ B(P_REFRESH), RADIANT_ACT_T_U8, RADIANT_ACT_U_10MS, PD_S,
-	  RADIANT_ACT_SETCLS_CONFIG, 0, 1, 1, 100, 0, 10, "refresh interval",
-	  NULL },
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 1, B(REFRESH_MIN_10MS), 100, 0,
+	  B(REFRESH_MIN_10MS), "refresh interval", NULL },
 	{ B(P_PAD_WEAR), RADIANT_ACT_T_U16, U_001MM, PD_S,
 	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0xFFFC, 0, 100, "pad wear warning",
 	  NULL },
@@ -732,10 +732,36 @@ static void summary_page(const struct radiant_act_brake_app *a, uint8_t page,
 	radiant_act_brake_summary_encode(&s, page, out);
 }
 
-/* The brake's schedule (3.7): page 1 on the messages after an edge, then a
- * summary page on every fourth message, then the core's. */
+static bool pick_page(struct radiant_act_core *c, uint32_t n,
+		      struct radiant_act_pick *out);
+
+/* The brake's schedule (3.7): while applied, page 1 at least every
+ * P1_EVERY messages (review 10: the declared refresh interval is met
+ * whatever else is due); page 1 on the messages after an edge; a summary
+ * page on every fourth message; then the core's. Brake._pick. */
 static bool pick(struct radiant_act_core *c, uint32_t n,
 		 struct radiant_act_pick *out)
+{
+	struct radiant_act_brake *b = st(c);
+
+	if (b->app_signal != 0u && b->since_p1 + 1u >= B(P1_EVERY)) {
+		radiant_act_pick_due(c, n); /* the core's due pages go later */
+		radiant_act_page1(c, out->page);
+		out->slot = 0xFFu;
+		out->counter = 0u;
+	} else if (!pick_page(c, n, out)) {
+		radiant_act_pick_default(c, n, out);
+	}
+	if (out->slot == 0xFFu && out->page[0] == RADIANT_ACT_PAGE_STATE) {
+		b->since_p1 = 0u;
+	} else if (b->since_p1 < 0xFFu) {
+		b->since_p1++;
+	}
+	return true;
+}
+
+static bool pick_page(struct radiant_act_core *c, uint32_t n,
+		      struct radiant_act_pick *out)
 {
 	struct radiant_act_brake *b = st(c);
 	uint32_t f = c->cfg.features;
@@ -793,7 +819,8 @@ static bool declaration(struct radiant_act_core *c, uint8_t i, uint8_t out[8])
 			.demand = b->demand_source,
 			.engagement = b->engagement_source,
 			.effort = b->effort_source,
-			.refresh_10ms = (uint8_t)param(c, B(P_REFRESH), 10),
+			.refresh_10ms = (uint8_t)param(c, B(P_REFRESH),
+						      B(REFRESH_MIN_10MS)),
 		};
 
 		radiant_act_brake_decl16_encode(&s, out);
