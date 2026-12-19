@@ -542,6 +542,7 @@ ZTEST(aero_kind, test_device4_automation_on_input_records)
 		struct radiant_act_tx tx;
 
 		radiant_act_radiant_message(&fx.core, fx.now, &tx);
+		TC_PRINT("%02X %02X\n", tx.packets[0][0], tx.packets[0][1]);
 		if (tx.packets[0][0] == 2) {
 			seen1 += tx.packets[0][1] == 1;
 			seen4 += tx.packets[0][1] == 4;
@@ -788,19 +789,19 @@ ZTEST(aero_kind, test_low_battery_falls_back)
 	       R(BATTERY));
 }
 
+static void safe_after_2s(void)
+{
+	fx.cfg.comm_loss = ST(COMM_SAFE_AFTER_T);
+	fx.cfg.comm_loss_t_s = 2;
+}
+
 ZTEST(aero_kind, test_comm_loss_safe_after_t)
 {
 	uint8_t slot;
 	int before;
 
-	start(panel, NULL);
-	fx.core.params[RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR - 1] =
-		ST(COMM_SAFE_AFTER_T);
+	start(panel, safe_after_2s);
 	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
-	set_param(pair(RADIANT_ACT_WINDOW_APP, 2), RADIANT_ACT_P_COMM_LOSS_T, 2,
-		  2);
-	set_param(pair(RADIANT_ACT_WINDOW_APP, 3),
-		  RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, ST(COMM_SAFE_AFTER_T), 1);
 	(void)move_to(slot, 50);
 	advance(1000);
 	zassert_equal(page1().position, 50);

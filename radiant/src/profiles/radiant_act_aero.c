@@ -873,8 +873,11 @@ static uint8_t rotation(struct radiant_act_core *c, uint32_t n)
 {
 	struct radiant_act_aero *a = aero_of(c);
 
-	return a->cfg.input_records && a->ninputs != 0u && n % 4u == 2u ? 2u
-									  : 1u;
+	if (a->cfg.input_records && a->ninputs != 0u && n % 4u == 2u) {
+		a->record_n++; /* the next input; kind_page(2) does not step */
+		return 2u;
+	}
+	return 1u;
 }
 
 /* ── Pages ──────────────────────────────────────────────────────────────── */
@@ -982,9 +985,13 @@ static bool kind_page(struct radiant_act_core *c, uint8_t page, uint8_t out[8])
 		if (a->ninputs == 0u) {
 			return false;
 		}
-		radiant_act_aero_record_now(c, (uint8_t)(a->record_n % a->ninputs),
-					    &r);
-		a->record_n++;
+		/* the record the rotation last stepped to: no side effect, so
+		 * the core may build a requested page twice (a dry run) */
+		radiant_act_aero_record_now(
+			c,
+			(uint8_t)(a->record_n == 0u ? a->ninputs - 1u
+						    : (a->record_n - 1u) % a->ninputs),
+			&r);
 		radiant_act_record_encode(2, &r, out);
 		return true;
 	}

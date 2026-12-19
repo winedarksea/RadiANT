@@ -6629,6 +6629,10 @@ class Aero(_Moving):
 
     def kind_rotation(self, n):
         if self.records_page and self.input_records and n % 4 == 2:
+            # The rotation steps through the inputs; a requested page 2
+            # (page 70) shows the record the rotation last sent and does
+            # not step it, so building an answer twice changes nothing.
+            self.record_n += 1
             return 2
         return 1
 
@@ -6856,8 +6860,7 @@ class Aero(_Moving):
             if not self.input_records:
                 return None
             qids = list(self.input_records)
-            q = qids[self.record_n % len(qids)]
-            self.record_n += 1
+            q = qids[(self.record_n - 1) % len(qids)]
             return self.input_record_page(q)
         return self._aero_page1(page)
 
