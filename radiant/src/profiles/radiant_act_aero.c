@@ -797,6 +797,17 @@ static void fallback(struct radiant_act_core *c)
 	fallback_move(c, RADIANT_ACT_AERO_DR_INPUT_LOST);
 }
 
+/* Aero.motion_survives: the common rule (12.12, 9) spares the one motion to
+ * the lock position (it passes no gate) and the element's own fallback move
+ * to its safe position under a fault or a low battery. */
+static bool motion_survives(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p, uint8_t reason)
+{
+	return is_lock_motion(c, p) ||
+	       (p->slot == RADIANT_ACT_COMPONENT &&
+		(reason == R(FAULT) || reason == R(BATTERY)));
+}
+
 static void on_low_battery(struct radiant_act_core *c)
 {
 	if (!c->locked) {
@@ -1314,6 +1325,7 @@ const struct radiant_act_kind_ops radiant_act_aero_ops = {
 	.handle = handle,
 	.action = action,
 	.stop_motion = stop_motion,
+	.motion_survives = motion_survives,
 	.fallback = fallback,
 	.on_low_battery = on_low_battery,
 	.on_power_loss = on_power_loss,
