@@ -4,7 +4,7 @@
   "scenarios": [
     {
       "name": "device 5: both directions, the reservoir page, a static-only reading after the settle time",
-      "covers": ["§6 device 5", "§5.8 rule 7 measure before trusting", "§5.10 page 4"],
+      "covers": ["§6 device 5", "§5.8 rule 7 measure before trusting", "§5.10 page 4", "§5.14 events 16 and 21"],
       "device": "tire-reservoir",
       "steps": [
         {
@@ -56,7 +56,8 @@
                 "fields": {"pressure": 4000, "target": 4000},
                 "hex": "000000A00FA00F0400A00F00030102DC0570173200"
               }
-            ]
+            ],
+            "events": ["EV_TIRE_COMPLETED"]
           }
         },
         {
@@ -91,14 +92,17 @@
           "do": "command",
           "as": "rider",
           "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 9000},
-          "expect": {"result": ["BLOCKED", "R_NOT_CONFIGURED"]}
+          "expect": {
+            "result": ["BLOCKED", "R_NOT_CONFIGURED"],
+            "pages": [{"page": 3, "fields": {"floor": 65534, "ceiling": 65534}}]
+          }
         },
         {"do": "set", "params": {"16": 1500}},
         {
           "do": "command",
           "as": "rider",
           "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 9000},
-          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"]}
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"], "events": ["EV_TIRE_REFUSED_BY_LIMIT"]}
         },
         {"do": "local", "call": "measure", "kwargs": {"valid": false}},
         {
@@ -333,7 +337,7 @@
           "kwargs": {"valid": false},
           "expect": {
             "outcome": {"up": ["FAILED", "R_SENSOR"]},
-            "faults": [[2, 2, 2, 255]],
+            "faults": [[2, 4, 3, 255]],
             "pages": [{"page": 1, "fields": {"validity": 2, "fault": 1, "target_set": 0}, "hex": "0103800CFFFF8AFF"}]
           }
         },
@@ -363,6 +367,40 @@
             "outcome": {"empty": ["FAILED", "R_RESERVOIR_EMPTY"]},
             "state": {"pressure": {"min": 3290, "max": 3320}}
           }
+        }
+      ]
+    },
+    {
+      "name": "a leak faster than the threshold: the leak event and a fault; a change stops when the loss outruns the pump",
+      "covers": ["§5.8 rule 6 leaks", "§5.12 feature bits", "§2.14 faults", "§5.14 event 17"],
+      "device": "tire-reservoir",
+      "steps": [
+        {"do": "advance", "ms": 0, "expect": {"state": {"features": 9371717}}},
+        {"do": "pair", "as": "rider", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "rider",
+          "id": "up",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 4000},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        },
+        {"do": "advance", "ms": 1000},
+        {"do": "set", "attrs": {"leak_rate": 150.0}},
+        {
+          "do": "advance",
+          "ms": 100,
+          "expect": {
+            "outcome": {"up": ["FAILED", "R_LEAK"]},
+            "events": ["EV_TIRE_LEAK", "EV_FAULT_RAISED"],
+            "faults": [[1, 0, 8, 255]],
+            "state": {"mode": 0, "target_set": 0}
+          }
+        },
+        {
+          "do": "command",
+          "as": "rider",
+          "fields": {"opcode": "OP_TIRE_SET_PRESSURE", "target": 3000},
+          "expect": {"result": ["BLOCKED", "R_FAULT"]}
         }
       ]
     },

@@ -177,6 +177,9 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_FAN
 # The brake kind (future-components section 3).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
   src/profiles/radiant_act_brake.c)
+# The tire kind (future-components section 5).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_TIRE
+  src/profiles/radiant_act_tire.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
 # The dropper seatpost kind (actuator section 24).

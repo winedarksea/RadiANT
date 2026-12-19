@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The tire kind (src/kind_tire.c; docs/radiant-future-components.md section
+# 5): kind 5, device type 0x65, the protocol in radiant_act_tire.c. The
+# pump, valves and pressure sensor are simulated (the reference model's
+# rates in the protocol ops); the board's inputs are in the shell
+# (`eq tire`).
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_TIRE
+	bool "tire pressure (kind 5, device type 0x65)"
+	select RADIANT_ACT_TIRE
+	help
+	  A tire pressure actuator: SET_PRESSURE in hPa gauge, HOLD, CANCEL,
+	  STEP, presets, Maintain, the safety rules of 5.8. Its overlays are
+	  the reference devices of section 6: tire_reservoir.conf (device 5),
+	  tire_wheel_pump.conf (device 6) and tire_deflate_vent.conf
+	  (device 7).
+
+endchoice
+
+if EQUIPMENT_KIND_TIRE
+
+config EQUIPMENT_TIRE_DEVICE
+	int "reference device of future-components section 6 (5, 6 or 7)"
+	range 5 7
+	default 5
+	help
+	  5: a reservoir, both directions, static-only reading with a 2 s
+	  settle; 6: a wheel-driven pump (inflate only, 3 m/s minimum);
+	  7: a vent (deflate only).
+
+config EQUIPMENT_TIRE_LIMITS
+	bool "installation limits 1500-6000 hPa set at first start"
+	default y
+	help
+	  Parameters 16 and 17 as tools/ec_reference.py sets them, written
+	  once when no stored value exists. Without them every change is
+	  blocked, not configured (5.6), until a controller sets them.
+
+config EQUIPMENT_TIRE_READ_MS
+	int "the simulated sensor's reading period, ms"
+	range 100 60000
+	default 1000
+
+config EQUIPMENT_TIRE_DATA_MS
+	int "Tire Data notified at most every, ms (BLE)"
+	range 50 10000
+	default 1000
+	help
+	  With CONFIG_EQUIPMENT_BLE: Tire Data (21 bytes) is notified when its
+	  value changed, at most this often, when the GATT service's value
+	  size allows it (RADIANT_BLE_ECOMP_VALUE_MAX, 20 by default: then it
+	  is read only).
+
+endif

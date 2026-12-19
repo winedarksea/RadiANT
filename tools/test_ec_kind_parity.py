@@ -76,6 +76,42 @@ class BrakeParity(unittest.TestCase):
         self.assertEqual(c.sources, (1, 0xFD, 0xFD))
 
 
+class TireParity(unittest.TestCase):
+    """tools/ec_tire_parity.py (ec_kind_parity.py tire) and
+    tools/ec_tire_vectors.py (gen_ecomp_kind_vectors.py tire)."""
+
+    def setUp(self):
+        self.T = _load("ec_tire_parity")
+
+    def test_deterministic(self):
+        for cls in (self.T.TireRun, self.T.TireBleRun):
+            a = cls(4, 80).run()
+            b = cls(4, 80).run()
+            self.assertEqual(a.ops, b.ops)
+            self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["tire", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["tire", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the RadiANT seeds: all three devices and every board
+        input the C replay handles."""
+        T = self.T
+        ops = set()
+        devices = set()
+        for seed in T.TIRE_SEEDS + T.TIRE_CLEAN_SEEDS:
+            run = T.TireRun(seed, T.TIRE_STEPS).run()
+            devices.add(run.device)
+            ops.update(o[0] for o in run.ops)
+        self.assertEqual(devices, {5, 6, 7})
+        for op in (T.OP_TIRE_MEASURE, T.OP_TIRE_WHEEL, T.OP_TIRE_HOT,
+                   T.OP_TIRE_LEAK, T.OP_TIRE_DATA, T.OP_TIRE_PAGE):
+            self.assertIn(op, ops)
+
+
 D = _load("ec_dropper_parity")
 
 

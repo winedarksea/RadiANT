@@ -5,6 +5,7 @@
 the reference model (tools/ant_component.py), on both bindings. Today: the
 fan (radiant/src/profiles/radiant_act_fan.c, class Fan), here, the
 brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py,
+the tire (radiant_act_tire.c, class Tire), in tools/ec_tire_parity.py,
 strength (radiant_act_strength.c, class Strength), in
 tools/ec_strength_parity.py, and the dropper (radiant_act_dropper.c,
 class Dropper), in tools/ec_dropper_parity.py.
@@ -13,6 +14,7 @@ class Dropper), in tools/ec_dropper_parity.py.
     python tools/ec_kind_parity.py --check         fail if either is stale
     python tools/ec_kind_parity.py --seed 3 --print [--ble]
     python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
+    python tools/ec_kind_parity.py tire [--check | --seed 3 --print [--ble]]
     python tools/ec_kind_parity.py strength [--check | --seed 3 --print]
     python tools/ec_kind_parity.py dropper [--check | --seed 3 --print [--ble]]
 
@@ -425,6 +427,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["brake"]:
         return _load("ec_brake_parity").main(argv[1:])
+    if argv[:1] == ["tire"]:
+        return _load("ec_tire_parity").main(argv[1:])
     if argv[:1] == ["strength"]:
         return _load("ec_strength_parity").main(argv[1:])
     if argv[:1] == ["dropper"]:
