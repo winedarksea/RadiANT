@@ -8338,7 +8338,18 @@ class RadiantController:
             bytes(tx)[i:i + 8] for i in range(0, len(tx), 8)]
         page = packets[0]
         if page[0] == PAGE_DISCOVERY:
-            self.session_id = from_le(page[2:6])
+            sid = from_le(page[2:6])
+            if self.session_id is not None and sid != self.session_id:
+                # 9: what was outstanding in the old session is failed:
+                # restart (a stale-session answer is resent below).
+                for counter in list(self.outstanding):
+                    if counter in self.stale:
+                        continue
+                    old = self.results.get(counter)
+                    if old is None or old[0] not in TERMINAL:
+                        self.results[counter] = (FAILED, R_RESTART)
+                    self.outstanding.pop(counter)
+            self.session_id = sid
             for counter in list(self.stale):
                 self.stale.remove(counter)
                 o = self.outstanding.pop(counter, None)

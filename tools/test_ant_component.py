@@ -2011,5 +2011,18 @@ class Review1c41bae2Tests(unittest.TestCase):
         last = A.decode_strength_notification(True, notes[-1])
         self.assertEqual(last["extension"], "AB" * 13)
 
+    def test_f02_outstanding_fails_on_restart(self):
+        c = make("suspension")
+        r = radiant(c)
+        n = r.counter
+        r.command(dict(opcode=A.OP_STEP, request_sequence=3, steps=1))
+        c.power_loss()
+        for _ in range(10):
+            if r.hear(c.radiant_message()) is None and r.session_id == \
+                    c.session_id:
+                break
+        self.assertEqual(r.results[n], (A.FAILED, A.R_RESTART))
+        self.assertNotIn(n, r.outstanding)
+
 if __name__ == "__main__":
     unittest.main()
