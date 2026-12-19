@@ -1646,7 +1646,6 @@ min_cases.radiant.gate.ext: 121
 # +1 (2026-12-19, fx1): the battery source (CONFIG_EQUIPMENT_BATTERY).
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +2 (a lost battery reading, the tire's
 # presets persisted in "eq/klist").
-min_cases.equipment.glue: 13
 # +3 (2026-12-19, m6m1, wip/ec-6m): level 4 follows CONFIG_RADIANT_BLE_ECOMP_L4_ALL, the
 # level helper, BLE not declared after the service failed to start.
 min_cases.equipment.glue: 16
