@@ -1554,6 +1554,16 @@ a vent can pass several hundred.
 The validity on page 1 already says when a reading cannot be trusted. Its
 age is on page 2, which joins page 1 by SEQ.
 
+A coordinator that passes the pressure on as a measurement, such as the
+dongle's bridge adapter (`apps/dongle_thread/src/act_kind_tire.c`), does
+so only when it is valid or provisional, and only when page 2's
+measurement age, plus the time since that page 2 arrived, is within 10 s.
+That is the default step basis age (parameter 23), the age at which the
+tire itself calls its reading stale. Until a page 2 arrives, the pressure
+waits. A stale, unavailable or faulted reading is not posted again as a
+new sample. The raw validity is still posted, for diagnostics (review
+2026-12-19).
+
 **Page 2, verification and procedure (M).**
 
 | Byte | Field |

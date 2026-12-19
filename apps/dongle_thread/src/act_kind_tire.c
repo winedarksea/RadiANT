@@ -20,6 +20,11 @@ static bool pressure_known(uint16_t v)
 	return v < 0xFFFDu;
 }
 
+/* How old a reading may be and still go on the sample bus as the tire's
+ * pressure: the step basis age's default (parameter 23, 10 s), the age at
+ * which the tire itself calls its reading *stale* (5.6). */
+#define TIRE_FRESH_MS 10000u
+
 static uint8_t values(const uint8_t page[8], struct act_value *out, uint8_t cap)
 {
 	struct radiant_act_tire_p1 p;
@@ -28,8 +33,11 @@ static uint8_t values(const uint8_t page[8], struct act_value *out, uint8_t cap)
 	if (page[0] != RADIANT_ACT_PAGE_STATE || radiant_act_tire_p1_decode(page, &p) != 0) {
 		return 0u;
 	}
-	/* hPa is 10^2 Pa; a stale or invalid measurement posts nothing. */
-	if (pressure_known(p.pressure) && p.validity <= 1u) {
+	/* hPa is 10^2 Pa. FC 5.3's validity: a valid or provisional reading
+	 * is a measurement, an unavailable or faulted one is not (its age is
+	 * main_fresh()'s, from page 2). The raw validity goes either way. */
+	if (pressure_known(p.pressure) && (p.validity == RADIANT_ACT_TIRE_V_VALID ||
+					   p.validity == RADIANT_ACT_TIRE_V_PROVISIONAL)) {
 		act_value_put(out, &n, cap, ACT_FIELD_MAIN, RADIANT_FIELD_PRESSURE, 2, p.pressure);
 	}
 	if (p.target_set && pressure_known(p.target)) {
@@ -41,6 +49,21 @@ static uint8_t values(const uint8_t page[8], struct act_value *out, uint8_t cap)
 	act_value_put(out, &n, cap, ACT_FIELD_LOCKED, RADIANT_FIELD_BOOLEAN_STATE, 0, p.locked);
 	act_value_put(out, &n, cap, ACT_FIELD_KIND_0, RADIANT_FIELD_ENUM_GENERIC, 0, p.validity);
 	return n;
+}
+
+/* Page 1's pressure is a fresh measurement only with page 2's measurement
+ * age (5.10 byte 7, 0.25 s, 0xFC saturated) plus the time since that page
+ * within TIRE_FRESH_MS; with no page 2 heard yet, it waits (review 12: a
+ * reading the tire no longer refreshes is not reposted as new). */
+static bool main_fresh(const uint8_t *age_page, uint32_t since_ms)
+{
+	struct radiant_act_tire_p2 p;
+
+	if (age_page == NULL || radiant_act_tire_p2_decode(age_page, &p) != 0 ||
+	    p.measurement_age >= 0xFCu) {
+		return false;
+	}
+	return (uint64_t)p.measurement_age * 250u + since_ms <= TIRE_FRESH_MS;
 }
 
 /* Page 1 by tools/ant_component.py's decode_page names (the MQTT state
@@ -79,4 +102,5 @@ const struct act_kind act_kind_tire = {
 	.param_w = param_w,
 	.nparam_w = ARRAY_LEN(param_w),
 	.values = values,
+	.main_fresh = main_fresh,
 };

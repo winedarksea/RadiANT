@@ -88,6 +88,7 @@ struct ec_adapter {
 	bool have[2];
 	bool avail;
 	uint32_t posted[2];
+	uint32_t heard2;        /* k_uptime_get_32() of the last page 2 */
 	atomic_t heard;         /* k_uptime_get_32() of the last page */
 	atomic_t applied;       /* brake page 1: -1, 0 or 1 */
 	atomic_t applied_seq;
@@ -232,6 +233,9 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 	}
 	if (body[0] == 1u || body[0] == 2u) {
 		uint8_t i = body[0] - 1u;
+		uint8_t p2[8];
+		bool have2;
+		uint32_t since2;
 
 		key = k_spin_lock(&adapter_lock);
 		fresh = !a->have[i] || memcmp(a->page[i], body, 8) != 0 ||
@@ -241,11 +245,19 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 			a->have[i] = true;
 			a->posted[i] = now;
 		}
+		if (i == 1u) {
+			a->heard2 = now;
+		}
+		have2 = a->have[1];
+		memcpy(p2, a->page[1], sizeof(p2));
+		since2 = now - a->heard2;
 		k_spin_unlock(&adapter_lock, key);
 		if (!fresh) {
 			return;
 		}
-		n = k->values(body, v, ARRAY_SIZE(v));
+		/* page 1's headline only while page 2 says it is fresh, for a
+		 * kind that has its age there (the tire, review 12) */
+		n = act_kind_page_values(k, body, have2 ? p2 : NULL, since2, v, ARRAY_SIZE(v));
 		for (uint8_t j = 0u; j < n; j++) {
 			post(source, v[j].field_id, v[j].field_type, v[j].exp, v[j].raw, t_us);
 		}

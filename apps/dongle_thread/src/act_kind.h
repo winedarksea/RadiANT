@@ -127,6 +127,12 @@ struct act_kind {
 	/* A kind page (1-15, not the record page) as sample bus values: the
 	 * count, at most `cap`. */
 	uint8_t (*values)(const uint8_t page[8], struct act_value *out, uint8_t cap);
+	/* A kind whose headline measurement has its age on another page (the
+	 * tire: page 2's measurement age, future-components 5.3 and 5.10):
+	 * whether page 1's ACT_FIELD_MAIN may go on the sample bus, given that
+	 * page as last heard (NULL: not heard yet) and the ms since it came.
+	 * NULL: always. act_kind_page_values() applies it. */
+	bool (*main_fresh)(const uint8_t *age_page, uint32_t since_ms);
 	/* A brake's page 1: 1 applied, 0 released, -1 not a page 1 or the
 	 * application signal not available. NULL for every other kind. */
 	int (*applied)(const uint8_t page[8]);
@@ -146,6 +152,15 @@ extern const struct act_kind *const act_kind_table[];
 extern const size_t act_kind_count;
 const struct act_kind *act_kind_for_device_type(uint8_t device_type);
 const struct act_kind *act_kind_by_name(const char *name, size_t len);
+
+/* A kind page as sample bus values (k->values()), with page 1's
+ * ACT_FIELD_MAIN left out when k->main_fresh() says the measurement is
+ * stale: `age_page` the kind's page 2 as last heard (NULL: none),
+ * `since_ms` how long ago. The other values, the raw validity among them,
+ * still go (review 12). */
+uint8_t act_kind_page_values(const struct act_kind *k, const uint8_t page[8],
+			     const uint8_t *age_page, uint32_t since_ms,
+			     struct act_value *out, uint8_t cap);
 
 /* ── The command text (MQTT .../act/set) ────────────────────────────────── */
 

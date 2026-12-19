@@ -142,9 +142,109 @@ ZTEST(act_kind, test_tire_pressure_in_pa)
 	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->exp, 2, "hPa");
 	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 2150);
 	zassert_equal(find_value(v, n, ACT_FIELD_REQUESTED)->raw, 2200);
-	p.validity = 2; /* stale: not repeated as fresh */
+	/* FC 5.3's table: 1 provisional is a measurement; 2 unavailable and
+	 * 3 faulted are not, and their raw validity still goes (review 12) */
+	p.validity = RADIANT_ACT_TIRE_V_PROVISIONAL;
 	radiant_act_tire_p1_encode(&p, page);
 	n = act_kind_tire.values(page, v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 2150, "provisional");
+	for (uint8_t validity = RADIANT_ACT_TIRE_V_UNAVAILABLE;
+	     validity <= RADIANT_ACT_TIRE_V_FAULTED; validity++) {
+		p.validity = validity;
+		radiant_act_tire_p1_encode(&p, page);
+		n = act_kind_tire.values(page, v, ACT_VALUES_MAX);
+		zassert_is_null(find_value(v, n, ACT_FIELD_MAIN), "validity %u", validity);
+		zassert_equal(find_value(v, n, ACT_FIELD_KIND_0)->raw, validity, "raw kept");
+	}
+}
+
+/* Review 12: page 1's pressure goes on the bus only while page 2's
+ * measurement age (0.25 s) plus the time since that page is within 10 s;
+ * a reading the tire stopped refreshing is not reposted as new. */
+ZTEST(act_kind, test_tire_stale_pressure_not_posted)
+{
+	struct radiant_act_tire_p1 p = { .pressure = 3100, .validity = 0 };
+	struct radiant_act_tire_p2 q = { .measurement_age = 4 }; /* 1 s */
+	uint8_t page[8];
+	uint8_t page2[8];
+	struct act_value v[ACT_VALUES_MAX];
+	uint8_t n;
+
+	radiant_act_tire_p1_encode(&p, page);
+	radiant_act_tire_p2_encode(&q, page2);
+	n = act_kind_page_values(&act_kind_tire, page, page2, 500u, v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 3100, "fresh");
+	n = act_kind_page_values(&act_kind_tire, page, page2, 9000u, v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 3100, "1 s + 9 s: the limit");
+	n = act_kind_page_values(&act_kind_tire, page, page2, 9001u, v, ACT_VALUES_MAX);
+	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN), "past 10 s");
+	zassert_equal(find_value(v, n, ACT_FIELD_KIND_0)->raw, 0, "validity still posted");
+	zassert_not_null(find_value(v, n, ACT_FIELD_MODE));
+	q.measurement_age = 44; /* 11 s, the reviewer's case */
+	radiant_act_tire_p2_encode(&q, page2);
+	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
+	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
+	q.measurement_age = 0xFC; /* saturated */
+	radiant_act_tire_p2_encode(&q, page2);
+	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
+	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
+	n = act_kind_page_values(&act_kind_tire, page, NULL, 0u, v, ACT_VALUES_MAX);
+	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN), "no page 2 heard yet");
+	/* page 2 itself, and a kind with no age page, pass unchanged */
+	zassert_equal(act_kind_page_values(&act_kind_tire, page2, NULL, 0u, v, ACT_VALUES_MAX),
+		      act_kind_tire.values(page2, v, ACT_VALUES_MAX));
+	zassert_is_null(act_kind_fan.main_fresh);
+}
+
+static uint32_t tire_random(void *user, uint8_t bits)
+{
+	static uint32_t x = 1u;
+
+	ARG_UNUSED(user);
+	x = x * 1103515245u + 12345u;
+	return bits >= 32u ? x : (x >> 3) & ((1u << bits) - 1u);
+}
+
+/* A tire (radiant_act_tire.c) on its own core, at time 0. */
+static void tire_core(struct radiant_act_core *core, struct radiant_act_tire *t,
+		      const struct radiant_act_tire_config *tc)
+{
+	static const struct radiant_act_io io = { .random = tire_random };
+	struct radiant_act_config cfg;
+
+	radiant_act_config_defaults(&cfg, RADIANT_ACT_KIND_TIRE);
+	radiant_act_tire_configure(tc, &cfg);
+	radiant_act_tire_init(t, tc, 0);
+	zassert_ok(radiant_act_core_init(core, &cfg, &radiant_act_tire_ops, t, &io, 0));
+}
+
+/* Review 12, end to end: the tire producer with a real sensor and no
+ * reading for 11 s still reports validity 0 (5.3: the age is page 2's),
+ * and the adapter keeps that pressure off the bus. */
+ZTEST(act_kind, test_tire_producer_stale_reading)
+{
+	static struct radiant_act_core core;
+	static struct radiant_act_tire t;
+	struct radiant_act_tire_config tc;
+	uint8_t page[8];
+	uint8_t page2[8];
+	struct act_value v[ACT_VALUES_MAX];
+	uint8_t n;
+
+	radiant_act_tire_defaults(&tc);
+	tc.simulated_sensor = false;
+	tire_core(&core, &t, &tc);
+	radiant_act_tire_measure(&core, 1000, 3100, true);
+	core.now = 2000;
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 1, page));
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 2, page2));
+	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 3100);
+	core.now = 12000;
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 1, page));
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 2, page2));
+	zassert_equal(page[6] & 3u, RADIANT_ACT_TIRE_V_VALID);
+	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
 	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
 }
 

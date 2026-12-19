@@ -50,6 +50,24 @@ const struct act_kind *act_kind_by_name(const char *name, size_t len)
 	return NULL;
 }
 
+uint8_t act_kind_page_values(const struct act_kind *k, const uint8_t page[8],
+			     const uint8_t *age_page, uint32_t since_ms,
+			     struct act_value *out, uint8_t cap)
+{
+	uint8_t n = k->values(page, out, cap);
+	uint8_t kept = 0u;
+
+	if (page[0] != 1u || k->main_fresh == NULL || k->main_fresh(age_page, since_ms)) {
+		return n;
+	}
+	for (uint8_t i = 0u; i < n; i++) {
+		if (out[i].field_id != ACT_FIELD_MAIN) {
+			out[kept++] = out[i];
+		}
+	}
+	return kept;
+}
+
 /* ── Parsing ────────────────────────────────────────────────────────────── */
 
 bool act_word_is(const char *p, size_t len, const char *w)
