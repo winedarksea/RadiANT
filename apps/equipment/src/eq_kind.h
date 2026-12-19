@@ -77,13 +77,16 @@ struct eq_kind {
 extern const struct eq_kind eq_kind;
 
 /* The battery source (CONFIG_EQUIPMENT_BATTERY): the level in percent,
- * 0-100, or a negative errno when the component has no battery or does not
- * know its level. The app's default is weak and says -ENODATA (no battery,
- * unknown: the core's low-battery rule never fires); a kind_<x>.c or a
- * board file that measures one defines its own. The app calls it from its
- * thread at start and every CONFIG_EQUIPMENT_BATTERY_MS, outside the
- * core's lock (it may sleep on an ADC), and gives a level to the core
- * (radiant_act_set_battery). */
+ * 0-100; -ENOTSUP when there is no battery source (the app's weak default:
+ * the core never hears a level); any other negative errno when the level
+ * cannot be read now (the sensor failed). A lost reading keeps the
+ * component working and reports a LOW battery, page 82 status *low* with
+ * page 53's notice (battery, no signal) as the reason; the core's
+ * low-battery rule does not fire on it (owner ruling 2026-12-19, eq_glue.h
+ * eq_glue_battery). A kind_<x>.c or a board file that measures one defines
+ * its own. The app calls it from its thread at start and every
+ * CONFIG_EQUIPMENT_BATTERY_MS, outside the core's lock (it may sleep on an
+ * ADC). */
 int eq_battery_percent(void);
 
 #ifdef __cplusplus

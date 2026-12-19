@@ -321,11 +321,11 @@ static void set_every(uint8_t want)
 #endif /* CONFIG_EQUIPMENT_ANT */
 
 #if defined(CONFIG_EQUIPMENT_BATTERY)
-/* The default battery source: no battery, or its level not known
- * (eq_kind.h). A kind or the board that measures one overrides it. */
+/* The default battery source: none (-ENOTSUP, eq_kind.h). A kind or the
+ * board that measures one overrides it. */
 __weak int eq_battery_percent(void)
 {
-	return -ENODATA;
+	return -ENOTSUP;
 }
 #endif
 
@@ -352,7 +352,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #endif
 		int rc = k_msgq_get(&evq, &e, K_MSEC(CONFIG_EQUIPMENT_TICK_MS));
 #if defined(CONFIG_EQUIPMENT_BATTERY)
-		int battery = -ENODATA;
+		int battery = -ENOTSUP;
 		bool battery_read;
 #endif
 

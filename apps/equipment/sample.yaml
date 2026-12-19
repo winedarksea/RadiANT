@@ -209,3 +209,16 @@ tests:
     extra_args:
       - RADIANT_BACKEND=nrf
       - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_front.conf;shifting_front_link.conf"
+  # Grouping the two by buttons (CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR).
+  equipment.ant_shifting_rear_button_pair:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_rear.conf;shifting_rear_link.conf;shifting_button_pair.conf"
+  equipment.ant_shifting_front_button_pair:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_front.conf;shifting_front_link.conf;shifting_button_pair.conf"

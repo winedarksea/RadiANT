@@ -14,6 +14,8 @@
 #include <radiant/radiant_act_aero.h>
 
 #define ST(x)  RADIANT_ACT_##x
+/* page 1's 2-bit position basis: not known (24.2) */
+#define POS_BASIS_UNKNOWN 3u
 #define R(x)   RADIANT_ACT_R_##x
 #define OP(x)  RADIANT_ACT_OP_##x
 #define CLS(x) RADIANT_ACT_CLS_##x
@@ -181,11 +183,18 @@ static bool semantic_position(const struct radiant_act_aero *a,
 	return false;
 }
 
-static uint8_t basis(const struct radiant_act_aero *a)
+/* Aero._basis: page 1's position basis; `done`, a completion's, where 3 is
+ * *already* and an unknown position is reported *assumed*. */
+static uint8_t basis(const struct radiant_act_aero *a, bool done)
 {
 	if (a->lock == LOCK(NOT_VERIFIED) ||
 	    a->cfg.feedback == RADIANT_ACT_AERO_FEEDBACK_NONE) {
 		return ST(BASIS_ASSUMED);
+	}
+	if (a->cfg.feedback == RADIANT_ACT_AERO_FEEDBACK_ESTIMATED &&
+	    a->no_reference) {
+		/* 4.4: before its reference run (triage 2026-12-19) */
+		return done ? ST(BASIS_ASSUMED) : POS_BASIS_UNKNOWN;
 	}
 	return a->cfg.feedback == RADIANT_ACT_AERO_FEEDBACK_MEASURED
 		       ? ST(BASIS_MEASURED)
@@ -247,16 +256,41 @@ static double rate_to(const struct radiant_act_aero *a, uint8_t target)
 	return (double)target > a->position ? a->rate_up : a->rate_home;
 }
 
+/* A motion's own scratch (p->data) for a STOP (owner ruling 2026-12-19,
+ * actuator 9): where it began + 1 (0 not known), where a STOP's own motion
+ * goes after it + 1 (0 nowhere), and whether it is a STOP's own motion. */
+#define D_FROM   0
+#define D_THEN   1
+#define D_RETURN 2
+
+/* Aero._from: where a motion begins, for a STOP's return: the start of the
+ * motion it supersedes, else the position now. */
+static int32_t from_of(struct radiant_act_core *c,
+		       const struct radiant_act_proc *p)
+{
+	const struct radiant_act_proc *old = radiant_act_motion(c);
+
+	if (old != NULL && old != p && !radiant_act_proc_terminal(old) &&
+	    old->data[D_FROM] != 0) {
+		return old->data[D_FROM] - 1;
+	}
+	return round_pos(aero_of(c)->position);
+}
+
 /* Aero._move: the motion guards, supersession, then the new target. */
 static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 		 uint8_t target, bool lock_motion)
 {
 	struct radiant_act_aero *a = aero_of(c);
 
+	int32_t start;
+
 	if (!lock_motion && radiant_act_motion_gate(c, p, true, false, false)) {
 		return;
 	}
+	start = from_of(c, p);
 	radiant_act_supersede_motion(c, p);
+	p->data[D_FROM] = start + 1;
 	a->has_target = true;
 	a->target = target;
 	if (fabs_(a->position - (double)target) < 0.5) {
@@ -290,7 +324,7 @@ static void lock_reached(struct radiant_act_core *c)
 	if (p != NULL && !radiant_act_proc_terminal(p) &&
 	    p->slot != RADIANT_ACT_COMPONENT) {
 		p->executed = true;
-		radiant_act_set(c, p, ST(COMPLETED), basis(a), -1, -1);
+		radiant_act_set(c, p, ST(COMPLETED), basis(a, true), -1, -1);
 	} else if (p != NULL && radiant_act_motion(c) == p) {
 		c->motion = RADIANT_ACT_NO_PROC;
 	}
@@ -427,6 +461,7 @@ static bool auto_move(struct radiant_act_core *c, uint8_t target,
 	struct radiant_act_aero *a = aero_of(c);
 	struct radiant_act_proc *p;
 	uint8_t ev[3];
+	int32_t start;
 
 	if (guard) {
 		int64_t dwell = 100 * param_or(c, RADIANT_ACT_AERO_P_MIN_DWELL, 0);
@@ -452,7 +487,9 @@ static bool auto_move(struct radiant_act_core *c, uint8_t target,
 		     RADIANT_ACT_RANK_AUTOMATION);
 	p->f.p[0] = target;
 	p->f.present = 1u;
+	start = from_of(c, p);
 	radiant_act_supersede_motion(c, p);
+	p->data[D_FROM] = start + 1;
 	a->has_target = true;
 	a->target = target;
 	p->state = ST(EXECUTING);
@@ -640,9 +677,8 @@ void radiant_act_aero_jam(struct radiant_act_core *c, radiant_act_ms_t now)
 	};
 
 	c->now = now;
-	/* OWNER-PENDING: when a jam ends. The model never clears it (not on
-	 * CLEAR_FAULT, not on a power loss): after the fault is cleared the
-	 * element accepts motions that then never move. Follows the model. */
+	/* A jam ends with CLEAR_FAULT (handle) or a restart (on_power_loss),
+	 * triage 2026-12-19: the element then moves again. */
 	a->jam = true;
 	if (m != NULL && !radiant_act_proc_terminal(m)) {
 		if (is_lock_motion(c, m)) {
@@ -657,6 +693,18 @@ void radiant_act_aero_jam(struct radiant_act_core *c, radiant_act_ms_t now)
 		c->motion = RADIANT_ACT_NO_PROC;
 	}
 	radiant_act_raise_fault(c, &fault, true);
+}
+
+void radiant_act_aero_reference_done(struct radiant_act_core *c,
+				    radiant_act_ms_t now)
+{
+	struct radiant_act_aero *a = aero_of(c);
+
+	c->now = now;
+	if (a->no_reference) {
+		a->no_reference = false;
+		radiant_act_state_page_changed(c);
+	}
 }
 
 /* ── The sample automation ──────────────────────────────────────────────── */
@@ -761,6 +809,13 @@ static bool handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 	case OP(UNLOCK):
 		op_unlock(c, p);
 		return true;
+	case OP(CLEAR_FAULT):
+		/* Aero.op_clear_fault: the jam is a fault CLEAR_FAULT ends (2.14);
+		 * the core clears the record */
+		if (c->nfaults != 0u) {
+			a->jam = false;
+		}
+		return false;
 	default:
 		return false;
 	}
@@ -784,12 +839,99 @@ static bool action(struct radiant_act_core *c, struct radiant_act_proc *p,
 	return true;
 }
 
+/* Aero.stop_motion: the motion stops where it is. The lock motion stopped
+ * by the common rule (a manufacturer's motion_policy) is *lock failed*
+ * (4.5), never *moving to lock position* with nothing moving. */
 static void stop_motion(struct radiant_act_core *c)
 {
-	/* OWNER-PENDING: STOP or CANCEL during the lock motion: as in the
-	 * model, the motion ends (cancelled) and the lock state stays *moving
-	 * to lock position* while the element stays locked. */
-	aero_of(c)->has_target = false;
+	struct radiant_act_aero *a = aero_of(c);
+	struct radiant_act_proc *m = radiant_act_motion(c);
+
+	if (m != NULL && is_lock_motion(c, m) && a->lock == LOCK(MOVING)) {
+		a->lock = LOCK(FAILED);
+		a->lock_proc = RADIANT_ACT_NO_PROC;
+		lock_event(c, RADIANT_ACT_COMPONENT);
+	}
+	a->has_target = false;
+}
+
+/* Aero._own_move: a STOP's own motion (slot COMPONENT) to `target`, then
+ * (`then` >= 0) back to `then`. */
+static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
+{
+	struct radiant_act_aero *a = aero_of(c);
+	struct radiant_act_proc *p;
+
+	if (fabs_(a->position - (double)target) < 0.5) {
+		if (then >= 0) {
+			own_move(c, (uint8_t)then, -1);
+		}
+		return;
+	}
+	p = own_proc(c, RADIANT_ACT_COMPONENT, OP(MOVE_TO), CLS(MOTION),
+		     RADIANT_ACT_RANK_CONTROLLER);
+	p->f.p[0] = target;
+	p->f.present = 1u;
+	radiant_act_supersede_motion(c, p);
+	p->data[D_FROM] = round_pos(a->position) + 1;
+	p->data[D_THEN] = then + 1;
+	p->data[D_RETURN] = 1;
+	a->has_target = true;
+	a->target = target;
+	p->state = ST(EXECUTING);
+}
+
+/* Aero.stop_default (owner ruling 2026-12-19, actuator 9): every position
+ * is ride-safe (4.3), but one left part way is none the rider chose, and a
+ * lock left part way would hold the element still until a stationary
+ * unlock. The lock motion finishes, a STOP's own return finishes, any other
+ * move goes back to where it began at once. */
+static uint8_t stop_default(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p)
+{
+	if (is_lock_motion(c, p) || p->data[D_RETURN] != 0) {
+		return RADIANT_ACT_STOP_FINISH;
+	}
+	return RADIANT_ACT_STOP_RETURN;
+}
+
+static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
+		    uint8_t policy)
+{
+	struct radiant_act_aero *a = aero_of(c);
+	bool lock = is_lock_motion(c, p);
+	int32_t start = p->data[D_FROM] - 1;
+	int32_t target = a->has_target ? a->target : -1;
+
+	if (policy == RADIANT_ACT_STOP_FINISH) {
+		return true;                    /* it goes on to its end */
+	}
+	if (policy == RADIANT_ACT_STOP_KEEP && !lock) {
+		return false;
+	}
+	if (lock) {
+		/* the lock is given up, never left *moving to lock position*
+		 * with nothing moving (4.5): the element is unlocked. A lock
+		 * given up is not driven on to the lock position first: a
+		 * FINISH_RETURN there is a RETURN. */
+		if (policy == RADIANT_ACT_STOP_FINISH_RETURN) {
+			policy = RADIANT_ACT_STOP_RETURN;
+		}
+		a->lock_proc = RADIANT_ACT_NO_PROC;
+		c->locked = false;
+		nvm_lock(c);
+		a->lock = LOCK(UNLOCKED);
+		lock_event(c, RADIANT_ACT_COMPONENT);
+		radiant_act_state_page_changed(c);
+	}
+	a->has_target = false;                  /* stop_motion */
+	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
+	if (policy == RADIANT_ACT_STOP_RETURN && start >= 0) {
+		own_move(c, (uint8_t)start, -1);
+	} else if (policy == RADIANT_ACT_STOP_FINISH_RETURN && target >= 0) {
+		own_move(c, (uint8_t)target, start);
+	}
+	return true;
 }
 
 static void fallback(struct radiant_act_core *c)
@@ -827,6 +969,7 @@ static void on_power_loss(struct radiant_act_core *c)
 {
 	struct radiant_act_aero *a = aero_of(c);
 
+	a->jam = false;         /* a jam ends with the restart (2.14) */
 	if (a->cfg.power_loss_moves_to != 0xFFu) {
 		a->position = (double)a->cfg.power_loss_moves_to;
 	}
@@ -886,9 +1029,15 @@ static void tick(struct radiant_act_core *c)
 			return;
 		}
 		if (m->slot == RADIANT_ACT_COMPONENT) {
+			/* the element's own (the fallback, a STOP's): no
+			 * report, but over, as the suspension's */
+			m->state = ST(COMPLETED);
 			c->motion = RADIANT_ACT_NO_PROC;
+			if (m->data[D_THEN] != 0) {
+				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1);
+			}
 		} else {
-			radiant_act_set(c, m, ST(COMPLETED), basis(a), -1, -1);
+			radiant_act_set(c, m, ST(COMPLETED), basis(a, true), -1, -1);
 		}
 	} else if ((double)a->target > a->position) {
 		a->position += step;
@@ -965,17 +1114,14 @@ void radiant_act_aero_page1_now(struct radiant_act_core *c,
 	p->mode = c->mode;
 	p->requested = a->has_target ? a->target : 0xFFu;
 	p->position = round_pos(a->position);
-	p->basis = basis(a);
+	p->basis = basis(a, false);
 	p->moving = a->has_target;
 	p->fault = radiant_act_fault_bit(c);
 	p->override = radiant_act_override_active(c);
 	p->at_fallback = c->at_fallback;
-	/* OWNER-PENDING: page 1 "request present": FC 4.8 says "a position has
-	 * been requested since boot", but the model and the traces
-	 * (traces/aero.json: device 3's completed close, "restart with a
-	 * procedure outstanding") clear it, and byte 2 with it, once a move
-	 * ends; aero.json's page 1 vector has it set at rest. Follows the
-	 * model. */
+	/* page 1 "request present": a requested change is outstanding (owner
+	 * ruling 2026-12-19, FC 4.8); it clears, and byte 2 with it, once the
+	 * move ends */
 	p->request_present = a->has_target;
 	p->lock = a->lock;
 	p->last_state = state;
@@ -1330,6 +1476,8 @@ const struct radiant_act_kind_ops radiant_act_aero_ops = {
 	.action = action,
 	.stop_motion = stop_motion,
 	.motion_survives = motion_survives,
+	.stop_default = stop_default,
+	.stop_as = stop_as,
 	.fallback = fallback,
 	.on_low_battery = on_low_battery,
 	.on_power_loss = on_power_loss,

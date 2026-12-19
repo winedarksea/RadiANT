@@ -654,9 +654,8 @@ void radiant_act_fan_page1_now(struct radiant_act_core *c,
 	p->fault = radiant_act_fault_bit(c);
 	p->override = radiant_act_override_active(c);
 	p->at_fallback = c->at_fallback;
-	/* OWNER-PENDING: page 1 "request present": set while the fan is on its
-	 * way (the traces and the model); the vectors keep it set once a
-	 * request was made, and disagree today. */
+	/* page 1 "request present": a requested change is outstanding (owner
+	 * ruling 2026-12-19): set while the fan is on its way */
 	p->request_present = changing;
 	p->oscillating = f->oscillating;
 	p->last_state = state;

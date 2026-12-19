@@ -4,26 +4,26 @@
   "spec": "docs/radiant-actuator.md",
   "vectors": [
     {
-      "name": "page 1: holding at 100 %, last procedure completed by slot 1",
+      "name": "page 1: holding at 100 %, last procedure completed by slot 1 (no request outstanding)",
       "section": "§24.2",
       "page": 1,
       "fields": {
         "seq": 3,
         "mode": 0,
         "position": 100,
-        "requested": 100,
+        "requested": 255,
         "release": 0,
         "moving": 0,
         "fault": 0,
         "override": 0,
-        "request_present": 1,
+        "request_present": 0,
         "locked": 0,
         "last_state": 3,
         "last_slot": 1,
         "basis": 0,
         "at_fallback": 0
       },
-      "hex": "01036464401300FF"
+      "hex": "010364FF001300FF"
     },
     {
       "name": "page 1: momentary release, moving down",

@@ -296,7 +296,10 @@ ZTEST(rm_link, test_stored_pairing_resumes)
 }
 
 /* The component power-cycles: a new session. The remote's first input
- * fails its tag; it hears page 48 and the next input goes through. */
+ * fails its tag under the old one; the remote hears page 48, Request
+ * Control's tagged answer confirms the new id, and the press lost to the
+ * restart goes again under it, once (owner ruling 2026-12-19: the first
+ * press after a component restart is delivered). The next input runs. */
 ZTEST(rm_link, test_new_session_at_component)
 {
 	struct eq_nvm_slot rec;
@@ -308,11 +311,66 @@ ZTEST(rm_link, test_new_session_at_component)
 	component_start();
 	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
 	(void)press(0, 0);
-	zassert_equal(stub_state()->position, 0, "the old session's input is not run");
-	periods(4); /* page 48 goes in the first messages after the start */
 	zassert_equal(l.ctl.session_id, g.core.session_id);
+	zassert_equal(stub_state()->position, 1, "the lost press is delivered, once (%u, sent %d)",
+		      stub_state()->position, air.sent_frames);
+	periods(8);
+	zassert_equal(stub_state()->position, 1, "and only once");
 	zassert_ok(press(0, 0));
-	zassert_equal(stub_state()->position, 1, "the next input runs, once");
+	zassert_equal(stub_state()->position, 2, "the next input runs, once");
+}
+
+/* A press older than RADIANT_ACT_CTL_RI_RESEND_MS when the new id is
+ * confirmed is not sent again: the rider has moved on. */
+ZTEST(rm_link, test_new_session_old_press_expires)
+{
+	struct eq_nvm_slot rec;
+	uint8_t slot;
+
+	pair();
+	slot = l.p.slot;
+	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
+	component_start();
+	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	/* the remote does not listen for 2 s: the press is lost and old */
+	for (int i = 0; i < 8; i++) {
+		period(false);
+	}
+	/* page 48 (discovery, at least once per 64 messages) tells the new id */
+	periods(80);
+	zassert_equal(l.ctl.session_id, g.core.session_id);
+	zassert_equal(stub_state()->position, 0, "a press past 1 s is not sent again");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* After the component's new session the remote asks Request Control again
+ * in the background; an input meanwhile is sent at once, not refused, and
+ * the core takes it as opening the slot's control session (owner ruling
+ * 2026-12-19: no added latency). */
+ZTEST(rm_link, test_input_while_rejoining)
+{
+	struct eq_nvm_slot rec;
+	uint8_t slot;
+	int i;
+
+	pair();
+	slot = l.p.slot;
+	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
+	component_start();
+	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
+	for (i = 0; i < 16 && !l.rejoin; i++) {
+		period(true);
+	}
+	zassert_true(l.rejoin, "page 48 heard: Request Control again");
+	zassert_equal(l.state, RM_READY, "inputs are not held back");
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(8);
+	zassert_equal(stub_state()->position, 1);
+	zassert_false(l.rejoin, "Request Control answered");
 }
 
 /* An input with no session is refused (-EAGAIN), never sent, and leaves no
@@ -490,15 +548,17 @@ ZTEST(rm_link, test_seen_press_keeps_its_release)
 	zassert_false(rm_link_busy(&l));
 }
 
-/* Review 09: the component restarts while a control is held. The new
- * session clears the old hold at once, the release during the rejoin is
- * a release of nothing, and once ready nothing more is sent for it; a fresh
- * press holds again. */
+/* Review 09 with the rejoin of owner ruling R15: the component restarts
+ * while a control is held. Page 48's new id drops the old session's unsent
+ * frames (its keep-alives); the release during the rejoin is sent under the
+ * new id and clears the hold, and once rejoined nothing more is sent for
+ * it; a fresh press holds again. */
 ZTEST(rm_link, test_release_while_rejoining)
 {
 	struct eq_nvm_slot rec;
 	uint8_t slot;
 	int frames;
+	int released;
 
 	pair();
 	zassert_ok(rm_link_input(&l, now, 2, true));
@@ -507,14 +567,24 @@ ZTEST(rm_link, test_release_while_rejoining)
 	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
 	component_start();
 	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
-	for (int i = 0; i < 30 && l.state == RM_READY; i++) {
+	for (int i = 0; i < 30 && !l.rejoin; i++) {
 		period(true);
 	}
-	zassert_equal(l.state, RM_JOINING);
-	zassert_false(l.down[2], "a session change clears the old hold");
+	zassert_true(l.rejoin, "page 48 heard: Request Control again");
+	zassert_equal(l.state, RM_READY, "inputs are not held back");
+	for (uint8_t k = 0; k < l.q_n; k++) {
+		const struct rm_item *it = &l.q[(l.q_head + k) % RM_QUEUE];
+
+		zassert_false(it->kind == RM_ITEM_RI && !(k == 0u && l.busy) &&
+			      it->session != l.ctl.session_id,
+			      "no frame of the old session left to send");
+	}
+	released = air.released_frames;
 	zassert_ok(rm_link_input(&l, now, 2, false));
+	zassert_false(l.down[2]);
 	periods(20);
-	zassert_equal(l.state, RM_READY);
+	zassert_false(l.rejoin, "Request Control answered");
+	zassert_true(air.released_frames > released, "the release went, under the new id");
 	frames = air.ri_frames;
 	periods(20);
 	zassert_equal(air.ri_frames, frames, "no keep-alive for the old hold");

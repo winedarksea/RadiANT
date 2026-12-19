@@ -39,6 +39,12 @@
  *   eq gear member <devnum> <slot> <key>    (device 3) the member: device
  *                                           number, that slot and key
  *
+ * With CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR the two are grouped by their
+ * buttons instead (src/eq_gpair.c, shifting 3.6.1):
+ *
+ *   eq gear pair            (device 4) the configuration window; (device 3)
+ *                           the pairing action that groups them
+ *
  * With CONFIG_EQUIPMENT_SHIFTING_LEADER a second master channel runs the
  * stock ANT+ Shifting leader (device type 0x22, shifting section 9).
  */
@@ -301,6 +307,55 @@ static uint8_t coordinator_slot(const struct radiant_act_core *c)
 	return 0xFF;
 }
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+/* ── Device 4: grouping by buttons, the front's side (3.6.1) ────────────── */
+#define GPAIR_FRONT 1
+#include <zephyr/logging/log.h>
+
+#include "eq_gpair.h"
+
+LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+
+/* Under the core lock: the coordinator slots seen, and whether a primary
+ * joined since the last window opened by `eq gear pair`. */
+static uint16_t gp_seen;
+static bool gp_joined;
+
+/* A grouping just made (Set Controller Role on the rear's new slot), or a
+ * removed one: the member moves to the newest coordinator slot. */
+static void mem_follow(struct radiant_act_core *c)
+{
+	uint8_t slot = eq_gpair_follow(&gp_seen, c, mem.slot);
+
+	if (slot == mem.slot) {
+		return;
+	}
+	radiant_act_shifting_set_primary_slot(c, slot);
+	eq_fwd_member_init(&mem, slot);
+	if (slot != 0xFFu) {
+		gp_joined = true;
+		LOG_INF("gear grouping: joined, the primary's slot is %u", slot);
+	} else {
+		LOG_INF("gear grouping: no primary");
+	}
+}
+
+static void gp_window_fn(struct k_work *w)
+{
+	bool joined;
+
+	ARG_UNUSED(w);
+	(void)eq_lock();
+	joined = gp_joined;
+	eq_unlock();
+	if (!joined) {
+		LOG_WRN("gear grouping: the window ended, no primary joined");
+	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(gp_window_work, gp_window_fn);
+#endif
+
 static void mem_done(bool ok)
 {
 	if (!up_busy) {
@@ -328,6 +383,9 @@ static void mem_reply(void)
 		return;
 	}
 	g = eq_lock();
+#if defined(GPAIR_FRONT)
+	mem_follow(&g->core);
+#endif
 	eq_fwd_member_poll(&mem, &g->core, eq_now());
 	have = eq_fwd_member_take(&mem, up_blk, &len);
 	eq_unlock();
@@ -391,6 +449,9 @@ static void lst_fn(struct k_work *w)
 			struct radiant_act_proc *p;
 
 			g = eq_lock();
+#if defined(GPAIR_FRONT)
+			mem_follow(&g->core);
+#endif
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
 			eq_unlock();
@@ -657,6 +718,445 @@ static bool fwd_message(const struct radiant_ant_msg *msg)
 	}
 	return true;
 }
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+/* ── Device 3: grouping by buttons, the rear as the pairer (3.6.1) ──────── */
+#define GPAIR_REAR 1
+#include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
+
+#include "eq_gpair.h"
+
+LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+
+#define GP_CH      1u            /* the search channel, while grouping */
+#define GP_NET     0u            /* the component's network */
+#define GP_TICK_MS 100
+
+enum gp_what { GP_PAGE, GP_BURST, GP_SENT, GP_FAILED, GP_NEXT, GP_LOST,
+	       GP_CLOSED };
+
+struct gp_ev {
+	uint8_t what;
+	uint8_t seq;
+	uint8_t last;
+	uint8_t body[8];
+};
+
+K_MSGQ_DEFINE(gp_q, sizeof(struct gp_ev), 8, 4);
+static struct eq_gpair gp;       /* under the core lock */
+static bool gp_paused;           /* under the core lock: fwd held for it */
+static int gp_store_rc;
+static uint32_t gp_dropped;
+/* The gp work item only. */
+static enum eq_gpair_state gp_shown;
+static bool gp_open;
+static bool gp_closing;
+static int gp_rc;
+static uint16_t gp_master;       /* the master tracked, 0 not known yet */
+static uint8_t gp_in[16];
+static uint8_t gp_in_n;
+/* gp_out is the radio's from an accepted transmit until its end */
+static uint8_t gp_out[24];
+static uint8_t gp_next = 3u;
+static bool gp_owned;
+
+static void gp_fn(struct k_work *w);
+static K_WORK_DEFINE(gp_work, gp_fn);
+static void gp_tick_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(gp_tick_work, gp_tick_fn);
+
+static void gp_tick_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	(void)k_work_submit(&gp_work);
+}
+
+static bool gp_message(const struct radiant_ant_msg *msg)
+{
+	struct gp_ev e = { 0 };
+
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
+		if (msg->len < RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE ||
+		    msg->data[0] != GP_CH) {
+			return false;
+		}
+		if (msg->data[1] != RADIANT_WIRE_MESG_EVENT_ID) {
+			return true;
+		}
+		switch (msg->data[2]) {
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
+			e.what = GP_SENT;
+			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
+			e.what = GP_FAILED;
+			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
+			e.what = GP_NEXT;
+			break;
+		case RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH:
+			e.what = GP_LOST;
+			break;
+		case RADIANT_WIRE_EVENT_CHANNEL_CLOSED:
+			e.what = GP_CLOSED;
+			break;
+		default:
+			return true;
+		}
+	} else if (msg->len >= 9u &&
+		   (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) == GP_CH) {
+		if (msg->id == RADIANT_WIRE_MESG_BURST_DATA_ID) {
+			e.what = GP_BURST;
+			e.seq = (uint8_t)((msg->data[0] >>
+					   RADIANT_WIRE_BURST_HEADER_SEQ_SHIFT) &
+					  RADIANT_WIRE_BURST_HEADER_SEQ_MASK);
+			e.last = (msg->data[0] & RADIANT_WIRE_BURST_HEADER_LAST) != 0u;
+		} else if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
+			   msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID) {
+			e.what = GP_PAGE;
+		} else {
+			return true;
+		}
+		memcpy(e.body, &msg->data[1], 8u);
+	} else {
+		return false;
+	}
+	if (k_msgq_put(&gp_q, &e, K_NO_WAIT) != 0) {
+		gp_dropped++;
+	}
+	(void)k_work_submit(&gp_work);
+	return true;
+}
+
+/* Wildcard device number, the gear changer's device type, any transmission
+ * type, at the awake slot: page 60 is in one slot of the front's grid (the
+ * standby step holds only pages below 32), so a search at 8190 counts
+ * would see it once in 31 steps. Proximity and a lowered power (28.1.2). */
+static int gp_chan_open(void)
+{
+	uint16_t ex[RADIANT_ACT_PAIRER_EXCLUDE];
+	const uint16_t *list;
+	uint8_t n;
+	int rc;
+
+	(void)eq_lock();
+	n = eq_gpair_excluded(&gp, &list);
+	memcpy(ex, list, sizeof(ex[0]) * n);
+	eq_unlock();
+	(void)radiant_ant_channel_unassign(GP_CH);
+	rc = radiant_ant_channel_assign(GP_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
+					GP_NET, 0u);
+	if (rc == 0) {
+		rc = radiant_ant_channel_id_set(GP_CH, 0u,
+						RADIANT_ACT_SHIFTING_DEVICE_TYPE,
+						0u);
+	}
+	for (uint8_t i = 0; rc == 0 && i < n; i++) {
+		uint8_t id[4] = { (uint8_t)ex[i], (uint8_t)(ex[i] >> 8),
+				  RADIANT_ACT_SHIFTING_DEVICE_TYPE, 0u };
+
+		rc = radiant_ant_id_list_add(GP_CH, id, i);
+	}
+	if (rc == 0 && n != 0u) {
+		rc = radiant_ant_id_list_config(GP_CH, n, 1u); /* exclude */
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_period_set(GP_CH,
+						    RADIANT_ACT_PERIOD_AWAKE);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_radio_freq_set(GP_CH, EQ_RF_CHANNEL);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_search_timeout_set(GP_CH, 12u); /* 30 s */
+	}
+	if (rc == 0) {
+		/* best effort: a radio that cannot lower its power or filter
+		 * by RSSI still groups, only from further away */
+		(void)radiant_ant_channel_radio_tx_power_set(
+			GP_CH, CONFIG_EQUIPMENT_SHIFTING_PAIR_TX_LEVEL, 0u);
+		if (CONFIG_EQUIPMENT_SHIFTING_PAIR_PROX_BIN != 0 &&
+		    radiant_ant_prox_search_set(
+			    GP_CH, CONFIG_EQUIPMENT_SHIFTING_PAIR_PROX_BIN,
+			    0u) != 0) {
+			LOG_WRN("gear grouping: no proximity search here");
+		}
+		rc = radiant_ant_channel_open(GP_CH);
+	}
+	if (rc != 0) {
+		(void)radiant_ant_channel_unassign(GP_CH);
+		return rc;
+	}
+	gp_open = true;
+	gp_closing = false;
+	gp_master = 0u;
+	gp_in_n = 0u;
+	return 0;
+}
+
+static void gp_chan_close(void)
+{
+	if (radiant_ant_channel_close(GP_CH) == 0) {
+		gp_closing = true;
+	} else {
+		/* a search that timed out is closed already */
+		(void)radiant_ant_channel_unassign(GP_CH);
+		gp_open = false;
+	}
+}
+
+/* The end of what gp_out carried. */
+static void gp_ended(int64_t now, bool ok)
+{
+	if (!gp_owned) {
+		return;
+	}
+	gp_owned = false;
+	gp_next = 3u;
+	(void)eq_lock();
+	eq_gpair_sent(&gp, now, ok);
+	eq_unlock();
+}
+
+static void gp_feed(void)
+{
+	while (gp_owned && gp_next < 3u) {
+		uint8_t seg = gp_next == 2u ? RADIANT_ANT_BURST_SEGMENT_END
+					    : RADIANT_ANT_BURST_SEGMENT_CONTINUE;
+
+		if (radiant_ant_burst_tx(GP_CH, 8u, &gp_out[8u * gp_next],
+					 seg) != 0) {
+			return;  /* the rest after NEXT_DATA_BLOCK */
+		}
+		gp_next++;
+	}
+}
+
+static void gp_send(int64_t now, uint8_t len)
+{
+	int rc;
+
+	if (len == 8u) {
+		rc = radiant_ant_acknowledge_message_tx(GP_CH, 8u, gp_out);
+	} else {
+		rc = radiant_ant_burst_tx(GP_CH, 8u, gp_out,
+					  RADIANT_ANT_BURST_SEGMENT_START);
+	}
+	gp_owned = true;
+	gp_next = len == 24u ? 1u : 3u;
+	if (rc != 0) {
+		gp_ended(now, false);
+	} else if (len == 24u) {
+		gp_feed();
+	}
+}
+
+/* A message of the master: who it is, then the pairer hears it, and what
+ * goes in the reply slot. */
+static void gp_heard(int64_t now, const uint8_t *data, uint8_t len)
+{
+	uint8_t out = 0;
+	bool ok;
+
+	if (gp_closing) {
+		return;
+	}
+	if (gp_master == 0u) {
+		uint16_t dn;
+		uint8_t type;
+		uint8_t tt;
+
+		if (radiant_ant_channel_id_get(GP_CH, &dn, &type, &tt) != 0 ||
+		    dn == 0u) {
+			return;
+		}
+		(void)eq_lock();
+		ok = eq_gpair_candidate(&gp, now, dn);
+		eq_unlock();
+		if (!ok) {
+			gp_chan_close(); /* reopened without it */
+			return;
+		}
+		gp_master = dn;
+	}
+	(void)eq_lock();
+	eq_gpair_hear(&gp, now, gp_master, data, len);
+	if (!gp_owned) {
+		out = eq_gpair_take(&gp, now, gp_out);
+	}
+	eq_unlock();
+	if (out != 0u) {
+		gp_send(now, out);
+	}
+}
+
+/* The grouping made: what `eq gear member` stores, and forwarding starts
+ * on it (under the core lock). Not stored: it runs from RAM, and the first
+ * counter block it reserves stores it (fwd_persist). */
+static void gp_apply(const struct eq_gpair_old *res)
+{
+	struct fwd_rec r = {
+		.devnum = res->devnum, .slot = res->slot, .end = res->end,
+	};
+
+	memcpy(r.key, res->key, sizeof(r.key));
+	gp_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
+	fwd_rec = r;
+	fwd_have = true;
+	fwd_start(core);
+	memset(&r, 0, sizeof(r));
+}
+
+static void gp_step(int64_t now)
+{
+	struct eq_gpair_old res;
+	enum eq_gpair_state st;
+	bool active;
+	bool reopen;
+
+	(void)eq_lock();
+	st = eq_gpair_tick(&gp, now);
+	active = eq_gpair_active(&gp);
+	/* the pairer dropped its candidate (no window in 2.5 s) */
+	reopen = gp_master != 0u && eq_gpair_searching(&gp);
+	if (st == EQ_GPAIR_GROUPED && eq_gpair_result(&gp, &res)) {
+		gp_paused = false;
+		gp_apply(&res);
+		eq_gpair_wipe(&gp);
+		memset(&res, 0, sizeof(res));
+	} else if (!active && gp_paused) {
+		/* the old grouping goes on, from the end its record holds: the
+		 * old slot's own steps may have used counters past the RAM
+		 * counter of fwd, and stored their block there (fwd_persist) */
+		gp_paused = false;
+		if (fwd_have) {
+			fwd_start(core);
+		}
+	}
+	eq_unlock();
+	if (st != gp_shown) {
+		gp_shown = st;
+		if (st == EQ_GPAIR_GROUPED) {
+			LOG_INF("gear grouping: grouped, member #%u slot %u%s "
+				"(store %d)", fwd_rec.devnum, fwd_rec.slot,
+				gp.old_removed ? ", old slot removed" : "",
+				gp_store_rc);
+		} else {
+			LOG_INF("gear grouping: %s", eq_gpair_state_name(st));
+		}
+	}
+	if (active) {
+		if (reopen && gp_open && !gp_closing) {
+			gp_chan_close();
+		} else if (!gp_open) {
+			gp_rc = gp_chan_open();
+		}
+		(void)k_work_reschedule(&gp_tick_work, K_MSEC(GP_TICK_MS));
+	} else if (gp_open && !gp_closing) {
+		gp_chan_close();
+	}
+}
+
+static void gp_fn(struct k_work *w)
+{
+	struct gp_ev e;
+
+	ARG_UNUSED(w);
+	while (k_msgq_get(&gp_q, &e, K_NO_WAIT) == 0) {
+		int64_t now = eq_now();
+
+		switch (e.what) {
+		case GP_PAGE:
+			gp_heard(now, e.body, 8u);
+			break;
+		case GP_BURST:
+			/* a tagged page and its tag packet (14.3) */
+			if (e.seq == 0u) {
+				gp_in_n = 0u;
+			}
+			if (gp_in_n < 2u && e.seq == gp_in_n) {
+				memcpy(&gp_in[8u * gp_in_n], e.body, 8u);
+				gp_in_n++;
+			} else {
+				gp_in_n = 3u;
+			}
+			if (e.last != 0u) {
+				if (gp_in_n == 2u) {
+					gp_heard(now, gp_in, 16u);
+				}
+				gp_in_n = 0u;
+			}
+			break;
+		case GP_SENT:
+		case GP_FAILED:
+			gp_ended(now, e.what == GP_SENT);
+			break;
+		case GP_NEXT:
+			gp_feed();
+			break;
+		case GP_LOST:
+			gp_master = 0u;         /* who it finds next is asked */
+			break;
+		case GP_CLOSED:
+			(void)radiant_ant_channel_unassign(GP_CH);
+			gp_open = false;
+			gp_closing = false;
+			gp_master = 0u;
+			gp_ended(now, false);   /* whatever was out is lost */
+			break;
+		default:
+			break;
+		}
+	}
+	gp_step(eq_now());
+}
+
+/* The rear's button (`eq gear pair`): confirm stationary, hold the old
+ * grouping's link, and start. */
+static int gp_start(void)
+{
+	struct eq_gpair_old old;
+	uint8_t scalar[32];
+	struct eq_glue *g;
+	int64_t now;
+	int rc;
+
+	if (sys_csrand_get(scalar, sizeof(scalar)) != 0) {
+		return -EIO;
+	}
+	g = eq_lock();
+	if (eq_gpair_active(&gp)) {
+		eq_unlock();
+		memset(scalar, 0, sizeof(scalar));
+		return -EALREADY;
+	}
+	now = eq_now();
+	radiant_act_confirm_stationary(&g->core, now);
+	if (fwd_have) {
+		/* its controller stops; the old slot's own counters go on
+		 * from where it stopped */
+		old.devnum = fwd_rec.devnum;
+		old.slot = fwd_rec.slot;
+		memcpy(old.key, fwd_rec.key, sizeof(old.key));
+		old.end = fwd.ctl.reserved_end > fwd_rec.end
+				  ? fwd.ctl.reserved_end
+				  : fwd_rec.end;
+		fwd.ready = false;
+		gp_paused = true;
+	}
+	rc = eq_gpair_start(&gp, now, scalar, radiant_act_activity(&g->core),
+			    fwd_have ? &old : NULL, fwd_persist, NULL);
+	if (rc != 0 && gp_paused) {
+		gp_paused = false;
+		fwd.ready = true;
+	}
+	eq_unlock();
+	memset(&old, 0, sizeof(old));
+	memset(scalar, 0, sizeof(scalar));
+	(void)k_work_submit(&gp_work);
+	return rc;
+}
+#endif /* CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR */
 #endif /* CONFIG_EQUIPMENT_SHIFTING_LINK && CONFIG_EQUIPMENT_SHIFTING_REAR */
 
 /* ── The stock 0x22 leader (CONFIG_EQUIPMENT_SHIFTING_LEADER, section 9) ── */
@@ -919,6 +1419,11 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 		return true;
 	}
 #endif
+#if defined(GPAIR_REAR)
+	if (gp_message(msg)) {
+		return true;
+	}
+#endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
 	if (ldr_message(msg)) {
 		return true;
@@ -1131,6 +1636,11 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	} else {
 		shell_print(sh, "no member: eq gear member <devnum> <slot> <key>");
 	}
+#if defined(GPAIR_REAR)
+	shell_print(sh, "grouping: %s, search channel %s (rc %d), %u dropped",
+		    eq_gpair_state_name(gp.state), gp_open ? "open" : "closed",
+		    gp_rc, gp_dropped);
+#endif
 	eq_unlock();
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
@@ -1138,6 +1648,14 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "primary's slot %u: %u commands, %u sent up, %u failed, "
 		    "%u dropped", mem.slot, mem.n.received, mem.n.relayed,
 		    mem.n.up_failed, mem.n.up_dropped);
+#if defined(GPAIR_FRONT)
+	if (core->window == RADIANT_ACT_WINDOW_APP && core->window_until > eq_now()) {
+		shell_print(sh, "grouping: app window open, %lld s left",
+			    (long long)((core->window_until - eq_now()) / 1000));
+	} else {
+		shell_print(sh, "grouping: %s", gp_joined ? "joined" : "no window");
+	}
+#endif
 	eq_unlock();
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
@@ -1336,6 +1854,76 @@ static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
+#if defined(GPAIR_REAR)
+/* The rear's button: look for the front's open app window and group;
+ * `eq gear pair stop` ends a grouping under way (the old one goes on). */
+static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
+{
+	enum eq_gpair_state st;
+	int rc;
+
+	if (argc > 1) {
+		if (strcmp(argv[1], "stop") != 0) {
+			shell_error(sh, "stop, or nothing");
+			return -EINVAL;
+		}
+		(void)eq_lock();
+		eq_gpair_cancel(&gp);
+		eq_unlock();
+		(void)k_work_submit(&gp_work);
+		shell_print(sh, "grouping stopped");
+		return 0;
+	}
+	rc = gp_start();
+	(void)eq_lock();
+	st = gp.state;
+	eq_unlock();
+	if (rc == -EALREADY) {
+		shell_print(sh, "grouping: %s", eq_gpair_state_name(st));
+		return 0;
+	}
+	if (rc != 0) {
+		shell_error(sh, "grouping refused: %s (%d)",
+			    eq_gpair_state_name(st), rc);
+		return rc;
+	}
+	shell_print(sh, "grouping: looking for the front's window for %d s "
+		    "(`eq gear pair` on the front first); `eq gear` shows it",
+		    RADIANT_ACT_PAIRER_READY_MS / 1000);
+	return 0;
+}
+#elif defined(GPAIR_FRONT)
+/* The front's button: its configuration window, for the rear to group. */
+static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
+{
+	struct eq_glue *g;
+	int rc;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	g = eq_lock();
+	/* RADIANT_ACT_LOCAL: at the component, which confirms stationary */
+	rc = radiant_act_open_window(&g->core, eq_now(), RADIANT_ACT_WINDOW_APP,
+				     RADIANT_ACT_LOCAL);
+	if (rc == 0) {
+		gp_joined = false;
+	}
+	eq_unlock();
+	eq_kick();
+	if (rc != 0) {
+		shell_error(sh, "window refused (%d)", rc);
+		return rc;
+	}
+	/* the window, then at most 10 s of a pending slot (28.1.6), and
+	 * 2 s for the join after it */
+	(void)k_work_reschedule(&gp_window_work,
+				K_MSEC(RADIANT_ACT_WINDOW_MS + 12000));
+	shell_print(sh, "grouping: app window open for %u s; now `eq gear pair` "
+		    "on the rear", RADIANT_ACT_WINDOW_MS / 1000u);
+	return 0;
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD(impact, NULL, "an impact release", cmd_impact),
 	SHELL_CMD_ARG(auto, NULL, "<gear> [reason]: an automatic shift",
@@ -1358,6 +1946,12 @@ SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD(coordinator, NULL,
 		  "a coordinator slot for the primary: its slot and key",
 		  cmd_coordinator),
+#endif
+#if defined(GPAIR_REAR) || defined(GPAIR_FRONT)
+	SHELL_CMD_ARG(pair, NULL,
+		      "[stop]: group the front and the rear by buttons (front "
+		      "first)",
+		      cmd_gpair, 1, 1),
 #endif
 	SHELL_SUBCMD_SET_END);
 SHELL_SUBCMD_ADD((eq), gear, &gear_cmds,

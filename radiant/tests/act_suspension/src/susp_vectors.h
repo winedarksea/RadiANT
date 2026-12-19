@@ -24,8 +24,8 @@ struct kv {
 	uint8_t nf;
 };
 
-static const uint8_t kv0_hex[] = { 0x01, 0x01, 0x01, 0x01, 0x42, 0x03, 0xFF, 0xFF };
-static const struct kv_field kv0_f[] = { { "seq", 1 }, { "mode", 0 }, { "setting", 1 }, { "requested", 1 }, { "basis", 2 }, { "changing", 0 }, { "fault", 0 }, { "override", 0 }, { "at_fallback", 0 }, { "request_present", 1 }, { "locked", 0 }, { "last_state", 3 }, { "last_slot", 0 }, { "decision_reason", 255 } };
+static const uint8_t kv0_hex[] = { 0x01, 0x01, 0x01, 0xFF, 0x02, 0x03, 0xFF, 0xFF };
+static const struct kv_field kv0_f[] = { { "seq", 1 }, { "mode", 0 }, { "setting", 1 }, { "requested", 255 }, { "basis", 2 }, { "changing", 0 }, { "fault", 0 }, { "override", 0 }, { "at_fallback", 0 }, { "request_present", 0 }, { "locked", 0 }, { "last_state", 3 }, { "last_slot", 0 }, { "decision_reason", 255 } };
 static const uint8_t kv1_hex[] = { 0x01, 0x12, 0x00, 0x02, 0x44, 0xF2, 0x04, 0xFF };
 static const struct kv_field kv1_f[] = { { "seq", 2 }, { "mode", 1 }, { "setting", 0 }, { "requested", 2 }, { "basis", 0 }, { "changing", 1 }, { "fault", 0 }, { "override", 0 }, { "at_fallback", 0 }, { "request_present", 1 }, { "locked", 0 }, { "last_state", 2 }, { "last_slot", 15 }, { "decision_reason", 4 } };
 static const uint8_t kv2_hex[] = { 0x02, 0x01, 0x1C, 0xA4, 0x01, 0xDC, 0x05, 0xFF };
@@ -43,7 +43,7 @@ static const struct kv_field kv7_f[] = { { "flags", 1 }, { "mode", 0 }, { "setti
 static const uint8_t kv8_hex[] = { 0x01, 0x0A, 0x00, 0xFF, 0x02, 0x03, 0xFF, 0xFF };
 
 static const struct kv suspension_vectors[] = {
-	{ "page 1: fork in support, completed", 1, "", kv0_hex, 8, true, kv0_f, 14 },
+	{ "page 1: fork in support, completed (no request outstanding)", 1, "", kv0_hex, 8, true, kv0_f, 14 },
 	{ "page 1: automatic, firming for the gradient", 1, "", kv1_hex, 8, true, kv1_f, 14 },
 	{ "page 2: 28 % of 150 mm", 2, "", kv2_hex, 8, true, kv2_f, 4 },
 	{ "page 57: declaration 16, fork, 4 settings, opens on power loss", 57, "", kv3_hex, 8, true, kv3_f, 7 },

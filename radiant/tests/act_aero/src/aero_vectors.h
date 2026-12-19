@@ -24,8 +24,8 @@ struct kv {
 	uint8_t nf;
 };
 
-static const uint8_t kv0_hex[] = { 0x01, 0x12, 0x3C, 0x3C, 0x41, 0x18, 0x0A, 0xFF };
-static const struct kv_field kv0_f[] = { { "seq", 2 }, { "mode", 1 }, { "requested", 60 }, { "position", 60 }, { "basis", 1 }, { "moving", 0 }, { "fault", 0 }, { "override", 0 }, { "at_fallback", 0 }, { "request_present", 1 }, { "lock", 0 }, { "last_state", 3 }, { "decision_reason", 10 } };
+static const uint8_t kv0_hex[] = { 0x01, 0x12, 0xFF, 0x3C, 0x01, 0x18, 0x0A, 0xFF };
+static const struct kv_field kv0_f[] = { { "seq", 2 }, { "mode", 1 }, { "requested", 255 }, { "position", 60 }, { "basis", 1 }, { "moving", 0 }, { "fault", 0 }, { "override", 0 }, { "at_fallback", 0 }, { "request_present", 0 }, { "lock", 0 }, { "last_state", 3 }, { "decision_reason", 10 } };
 static const uint8_t kv1_hex[] = { 0x39, 0x13, 0x01, 0x03, 0x64, 0x01, 0xFF, 0xFF };
 static const struct kv_field kv1_f[] = { { "id", 19 }, { "index", 1 }, { "count", 3 }, { "position", 100 }, { "semantic", 1 } };
 static const uint8_t kv2_hex[] = { 0x28, 0x3C };
@@ -54,7 +54,7 @@ static const uint8_t kv13_hex[] = { 0x02, 0x01, 0xE2, 0x04, 0xF6, 0xFC, 0x08, 0x
 static const struct kv_field kv13_f[] = { { "validity", 2 }, { "value", 1250 } };
 
 static const struct kv aero_vectors[] = {
-	{ "page 1: vent at 60 %, automatic, temperature", 1, "", kv0_hex, 8, true, kv0_f, 13 },
+	{ "page 1: vent at 60 %, automatic, temperature, at rest (no request outstanding)", 1, "", kv0_hex, 8, true, kv0_f, 13 },
 	{ "page 57: declaration 19, entry 1 of 3: deployed at 100 %", 57, "", kv1_hex, 8, true, kv1_f, 5 },
 	{ "MOVE_TO 60 %", 0, "Control Point", kv2_hex, 2, true, kv2_f, 2 },
 	{ "Aero Element Data with the decision reason", 0, "Aero Element Data", kv3_hex, 8, true, kv3_f, 7 },

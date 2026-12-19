@@ -12,6 +12,10 @@
  * - the communication-loss keep-alive: any controller whose role may
  *   command motion while riding (rider remote, bike coordinator, head unit)
  *   keeps *safe position after T* from firing; a configuration app does not.
+ * - the first press after a component restart is delivered (R15): a
+ *   *pressed* never answered when page 48 shows a new id is held, and once
+ *   the id is confirmed goes again with its press id and its age grown, or
+ *   expires past RADIANT_ACT_CTL_RI_RESEND_MS.
  */
 #include <errno.h>
 #include <string.h>
@@ -40,6 +44,8 @@ static struct {
 	int64_t now;
 	uint32_t rng;
 	int sends;
+	int ri_sends;
+	uint8_t ri_frame[8];
 	bool deaf;               /* the controller hears nothing */
 } r;
 
@@ -61,8 +67,18 @@ static void send(void *user, const uint8_t burst[24], uint32_t counter)
 	radiant_act_radiant_receive(&r.core, r.now, burst, 24);
 }
 
+/* io.send_ri: a press sent again after a restart (kept, not delivered). */
+static void send_ri(void *user, const uint8_t frame[8], uint32_t counter)
+{
+	(void)user;
+	(void)counter;
+	r.ri_sends++;
+	memcpy(r.ri_frame, frame, 8);
+}
+
 static const struct radiant_act_io IO = { .random = rnd };
-static const struct radiant_act_ctl_io CTL_IO = { .send = send };
+static const struct radiant_act_ctl_io CTL_IO = { .send = send,
+						  .send_ri = send_ri };
 
 static void start(uint8_t comm_loss, uint16_t t_s)
 {
@@ -414,4 +430,84 @@ ZTEST(act_rulings, test_head_unit_silent_falls_back)
 	zassert_false(r.core.at_fallback);
 	messages(12);
 	zassert_true(r.core.at_fallback);
+}
+
+/* ── The first press after a restart (R15) ──────────────────────────────── */
+
+/* A press sent just as the component restarted, its answer never heard:
+ * held while the new id is only a candidate, then sent again under the
+ * confirmed id, with the same press id and its age grown by the wait. */
+ZTEST(act_rulings, test_press_lost_to_a_restart_goes_again)
+{
+	uint8_t frame[8];
+	uint32_t n;
+	uint32_t old;
+	uint8_t state = 0;
+
+	start(RADIANT_ACT_COMM_HOLD, 30);
+	(void)paired_as(RADIANT_ACT_ROLE_RIDER);
+	request_control();
+	old = r.core.session_id;
+	radiant_act_power_loss(&r.core, r.now, 0);
+	zassert_not_equal(r.core.session_id, old);
+	zassert_ok(radiant_act_ctl_ri(&r.ctl, r.now, 3,
+				      RADIANT_ACT_ACTION_PRESSED, 0x15, 0,
+				      frame, &n));
+	step_to(r.now + 100);
+	forged_p48(r.core.session_id);   /* the restart's page 48, a candidate */
+	zassert_equal(r.ri_sends, 0, "held while the id is a candidate");
+	zassert_false(radiant_act_ctl_result(&r.ctl, n, &state, NULL) &&
+		      radiant_act_state_terminal(state));
+	request_control();
+	zassert_true(r.ctl.confirmed);
+	zassert_equal(r.ri_sends, 1, "sent again once confirmed");
+	zassert_equal(r.ri_frame[0], RADIANT_ACT_PAGE_INPUT);
+	zassert_equal(r.ri_frame[1], frame[1],
+		      "the same control, action and press id");
+	zassert_not_equal(memcmp(r.ri_frame, frame, 8), 0,
+			  "under the new id");
+}
+
+/* One older than RADIANT_ACT_CTL_RI_RESEND_MS when the id is confirmed
+ * expires: never a press delivered late. */
+ZTEST(act_rulings, test_press_lost_to_a_restart_expires)
+{
+	uint8_t frame[8];
+	uint32_t n;
+	uint8_t state = 0;
+
+	start(RADIANT_ACT_COMM_HOLD, 30);
+	(void)paired_as(RADIANT_ACT_ROLE_RIDER);
+	request_control();
+	radiant_act_power_loss(&r.core, r.now, 0);
+	zassert_ok(radiant_act_ctl_ri(&r.ctl, r.now, 3,
+				      RADIANT_ACT_ACTION_PRESSED, 0x15, 0,
+				      frame, &n));
+	forged_p48(r.core.session_id);
+	step_to(r.now + RADIANT_ACT_CTL_RI_RESEND_MS + 250);
+	request_control();
+	zassert_true(r.ctl.confirmed);
+	zassert_equal(r.ri_sends, 0);
+	zassert_true(radiant_act_ctl_result(&r.ctl, n, &state, NULL));
+	zassert_equal(state, RADIANT_ACT_EXPIRED);
+}
+
+/* A *held* is not a press: it is never sent again (its state is the
+ * lever's now, sent fresh by the remote). */
+ZTEST(act_rulings, test_held_is_not_resent)
+{
+	uint8_t frame[8];
+	uint32_t n;
+
+	start(RADIANT_ACT_COMM_HOLD, 30);
+	(void)paired_as(RADIANT_ACT_ROLE_RIDER);
+	request_control();
+	radiant_act_power_loss(&r.core, r.now, 0);
+	zassert_ok(radiant_act_ctl_ri(&r.ctl, r.now, 3,
+				      RADIANT_ACT_ACTION_HELD, 0x15, 0,
+				      frame, &n));
+	forged_p48(r.core.session_id);
+	request_control();
+	zassert_true(r.ctl.confirmed);
+	zassert_equal(r.ri_sends, 0);
 }

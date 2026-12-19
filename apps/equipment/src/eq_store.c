@@ -9,6 +9,7 @@
  *   eq/params    struct eq_nvm_params   every parameter value (19)
  *   eq/map       struct eq_nvm_map      the input map (16.3)
  *   eq/lock      struct eq_nvm_lock     the lock (12.12)
+ *   eq/klist     struct eq_nvm_klist    a kind's persisting list (19)
  *   eq/xauth     struct eq_nvm_xauth    root, generation, epoch (28.2.5)
  *   eq/pairctr   uint32_t               the pairing-scalar counter (28.1.4)
  *
@@ -48,6 +49,8 @@ static struct {
 	bool map_have;
 	struct eq_nvm_lock lock;
 	bool lock_have;
+	struct eq_nvm_klist klist;
+	bool klist_have;
 	uint32_t pair_counter; /* kept after eq_store_apply(): no secret */
 	struct eq_nvm_xauth xauth;
 	bool xauth_have;
@@ -57,9 +60,11 @@ static struct {
 #define DIRTY_PARAMS BIT(RADIANT_ACT_SLOTS + 0)
 #define DIRTY_MAP    BIT(RADIANT_ACT_SLOTS + 1)
 #define DIRTY_LOCK   BIT(RADIANT_ACT_SLOTS + 2)
-BUILD_ASSERT(RADIANT_ACT_SLOTS + 3 <= 32, "dirty bits");
+#define DIRTY_KLIST  BIT(RADIANT_ACT_SLOTS + 3)
+BUILD_ASSERT(RADIANT_ACT_SLOTS + 4 <= 32, "dirty bits");
 
 static atomic_t dirty;
+static atomic_t klist_pid; /* the list parameter DIRTY_KLIST writes */
 static uint32_t failures;
 static uint32_t pair_counter;
 
@@ -102,6 +107,11 @@ static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *c
 	if (settings_name_steq(name, "lock", &next) && next == NULL) {
 		rc = read_exact(read_cb, cb_arg, len, &loaded.lock, sizeof(loaded.lock));
 		loaded.lock_have = rc == 0;
+		return rc;
+	}
+	if (settings_name_steq(name, "klist", &next) && next == NULL) {
+		rc = read_exact(read_cb, cb_arg, len, &loaded.klist, sizeof(loaded.klist));
+		loaded.klist_have = rc == 0;
 		return rc;
 	}
 	if (settings_name_steq(name, "pairctr", &next) && next == NULL) {
@@ -148,6 +158,9 @@ void eq_store_apply(struct radiant_act_core *c)
 	if (loaded.lock_have) {
 		(void)eq_nvm_lock_apply(c, &loaded.lock);
 	}
+	if (loaded.klist_have && eq_nvm_klist_apply(c, &loaded.klist) != 0) {
+		LOG_WRN("settings: eq/klist not restored");
+	}
 	pair_counter = loaded.pair_counter;
 	memset(&loaded, 0, sizeof(loaded)); /* K_slot does not linger in RAM */
 }
@@ -189,6 +202,7 @@ union rec {
 	struct eq_nvm_params params;
 	struct eq_nvm_map map;
 	struct eq_nvm_lock lock;
+	struct eq_nvm_klist klist;
 };
 
 static void write_one(uint32_t bit)
@@ -211,6 +225,14 @@ static void write_one(uint32_t bit)
 		eq_nvm_lock_pack(&g->core, &r.lock);
 		len = sizeof(r.lock);
 		strcpy(key, "eq/lock");
+	} else if (bit == DIRTY_KLIST) {
+		if (eq_nvm_klist_pack(&g->core, (uint8_t)atomic_get(&klist_pid),
+				      &r.klist) != 0) {
+			eq_unlock();
+			return; /* no list of the kind's this record holds */
+		}
+		len = sizeof(r.klist);
+		strcpy(key, "eq/klist");
 	} else {
 		uint8_t i = (uint8_t)(31u - __builtin_clz(bit));
 
@@ -283,6 +305,10 @@ int eq_store_note(void *user, uint8_t record, uint8_t index)
 		break;
 	case RADIANT_ACT_NVM_LOCK:
 		bit = DIRTY_LOCK;
+		break;
+	case RADIANT_ACT_NVM_KIND_LIST:
+		(void)atomic_set(&klist_pid, index);
+		bit = DIRTY_KLIST;
 		break;
 	default:
 		return -EINVAL;

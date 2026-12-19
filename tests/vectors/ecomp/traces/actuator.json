@@ -46,7 +46,7 @@
           "do": "command",
           "as": "rider",
           "fields": {"opcode": "OP_DROPPER_RELEASE", "release_kind": 7, "argument": 65535},
-          "expect": {"result": ["REJECTED", "R_NOT_SUPPORTED"]}
+          "expect": {"result": ["REJECTED", "R_INVALID_PARAMETER"]}
         }
       ]
     },
