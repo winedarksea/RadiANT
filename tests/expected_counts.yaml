@@ -640,12 +640,16 @@ min_scenarios: 92
 # equipment.fwd's eq_gpair suite (src/eq_gpair.c): 31273 + 13.
 # merge (wip/ec-6g over 9585df27): 31281 + 13.
 # merge (wip/ec-6k over ffe26a82): 31294 + 25.
-min_testcases: 31319
 # 2026-12-19 (bluefin m6m1, wip/ec-6m): review finding 14 (L4_ALL attach), +17:
 # equipment.glue +3 (level 4 follows L4_ALL, the helper, BLE not declared after a
 # failed start) and equipment.glue.l4_all 14 (new): 31281 + 17.
 # merge (wip/ec-6m over aaa4ff13): 31319 + 17.
-min_testcases: 31336
+# 2026-12-19 (bluefin d6d1, wip/ec-6d): review aca88931 finding 02, +4 in
+# dongle_thread.act_link (radio busy: lost and never sent late; a late burst
+# carries its age; a rejoin's resend keeps the original age; giving up leaves
+# the radio's burst) and the rejoin test renamed: 31281 + 4.
+# merge (wip/ec-6d into wip/ec-6m over aaa4ff13): 31336 + 4.
+min_testcases: 31340
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1683,4 +1687,7 @@ min_cases.dongle_thread.act_ctrl: 37
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
 # 17 with wip/ec-5d (lost vs unknown, persist failure, stale-answer rejoin, held commands,
 # held through the controller's page-48 candidate rule).
-min_cases.dongle_thread.act_link: 17
+# 21 with wip/ec-6d (review aca88931 finding 02: a command never reaches the radio
+# after its result or past the age a burst can say; lost vs unknown by what the
+# radio took).
+min_cases.dongle_thread.act_link: 21
