@@ -8369,6 +8369,10 @@ EV_GC_NO_ACTION, EV_GC_BUSY, EV_GC_PROTECTION = 16, 17, 18
 SIDE_LEFT, SIDE_RIGHT = 1, 2
 FRONT_FUNCTIONS = (FN_FRONT_HARDER, FN_FRONT_EASIER, FN_FRONT_TOGGLE)
 FORWARD_TIMEOUT_MS = 1000.0
+# The impact release's fault (SH 6 rule 4): page 53 (severity, part,
+# failure, maker code) as impact() has always raised it.
+# RECOVER clears this one alone; any other fault stays (review 01).
+GC_FAULT_IMPACT = (2, 1, 4, 0xFF)
 
 
 class GearChanger(_Moving):
@@ -8718,7 +8722,9 @@ class GearChanger(_Moving):
         if not self.position_lost:
             return self._done(proc, BASIS_ALREADY)
         self.position_lost = False
-        self.clear_faults()
+        # Only the impact's own fault goes (2.14): another fault, a sensor
+        # say, keeps its record and its motion gate (review 01).
+        self.clear_fault(GC_FAULT_IMPACT)
         proc.executed = True
         self._done(proc, BASIS_ESTIMATED)
 
@@ -8785,7 +8791,7 @@ class GearChanger(_Moving):
         self.waiting.clear()
         self.motion = None
         self.target = None
-        self.raise_fault(severity=2, part=1, failure=4)
+        self.raise_fault(*GC_FAULT_IMPACT)
 
     def _pick_next(self):
         while self.waiting:

@@ -785,7 +785,17 @@ static void do_toggle(struct radiant_act_core *c, struct radiant_act_proc *p)
 	set_gear(c, p, 1 - base);
 }
 
-/* RECOVER: re-engage after an impact release. */
+/* The impact release's fault, the one RECOVER clears. */
+static const struct radiant_act_fault impact_fault = {
+	.severity = SH(FAULT_IMPACT_SEV),
+	.part = SH(FAULT_IMPACT_PART),
+	.failure = SH(FAULT_IMPACT_FAIL),
+	.maker_code = 0xFFu,
+};
+
+/* RECOVER: re-engage after an impact release. Only the impact's own fault
+ * goes (2.14): another fault, a sensor say, keeps its record and its
+ * motion gate (review 01). */
 static void recover(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_shifting *s = st(c);
@@ -795,7 +805,7 @@ static void recover(struct radiant_act_core *c, struct radiant_act_proc *p)
 		return;
 	}
 	s->position_lost = false;
-	radiant_act_clear_faults(c);
+	(void)radiant_act_clear_fault(c, &impact_fault);
 	p->executed = true;
 	radiant_act_done(c, p, ST(BASIS_ESTIMATED));
 }
@@ -1808,7 +1818,6 @@ void radiant_act_shifting_impact(struct radiant_act_core *c, radiant_act_ms_t no
 	struct radiant_act_shifting *s = st(c);
 	struct radiant_act_proc *m = radiant_act_motion(c);
 	struct radiant_act_proc *p;
-	const struct radiant_act_fault f = { 2u, 1u, 4u, 0xFFu };
 
 	c->now = now;
 	s->position_lost = true;
@@ -1824,7 +1833,7 @@ void radiant_act_shifting_impact(struct radiant_act_core *c, radiant_act_ms_t no
 	}
 	c->motion = NO_PROC;
 	s->target = -1;
-	radiant_act_raise_fault(c, &f, true);
+	radiant_act_raise_fault(c, &impact_fault, true);
 }
 
 bool radiant_act_shifting_automatic(struct radiant_act_core *c,

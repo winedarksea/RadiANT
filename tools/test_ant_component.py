@@ -1267,6 +1267,30 @@ class GearChangerTests(unittest.TestCase):
         self.c.advance(500)
         self.assertEqual(self.ctl.result(self.shift(1, 2))[0], A.EXECUTING)
 
+    def test_recover_keeps_an_unrelated_fault(self):
+        """Review 01: RECOVER clears the impact's own fault and no other;
+        the sensor fault keeps its record, the degraded mode and the motion
+        gate, and the gear stays until that fault itself clears."""
+        sensor = (2, 4, 3, 0xFF)
+        self.c.raise_fault(*sensor)
+        self.assertEqual(self.ctl.result(self.shift(1)),
+                         (A.BLOCKED, A.R_FAULT))
+        self.c.impact()
+        self.assertEqual(len(self.c.faults), 2)
+        self.ctl.send({"opcode": A.OP_GC_RECOVER})
+        self.assertFalse(self.c.position_lost)
+        self.assertEqual(self.c.faults, [sensor])
+        self.assertEqual(self.c.mode, A.MODE_DEGRADED)
+        n = self.shift(1, 2)
+        self.c.advance(500)
+        self.assertEqual(self.ctl.result(n), (A.BLOCKED, A.R_FAULT))
+        self.assertEqual(self.c.gear, 4)
+        self.assertTrue(self.c.clear_fault(sensor))
+        n = self.shift(1, 3)
+        self.c.advance(500)
+        self.assertEqual(self.ctl.result(n)[0], A.COMPLETED)
+        self.assertEqual(self.c.gear, 5)
+
     # Phase 4 model fixes (shifting 5.2, 5.4, 5.5, section 6)
 
     def test_impact_during_a_shift_counts_a_failed_shift(self):

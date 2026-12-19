@@ -471,6 +471,39 @@ ZTEST(act_shifting, test_impact_and_recover)
 	       RADIANT_ACT_BASIS_ALREADY);
 }
 
+/* Review 01: RECOVER clears the impact's own fault and no other. A sensor
+ * fault raised before the impact keeps its record, the degraded mode and
+ * its motion gate; a shift goes once that fault itself clears. */
+ZTEST(act_shifting, test_recover_keeps_an_unrelated_fault)
+{
+	static const uint8_t rec[] = { RADIANT_ACT_SHIFTING_OP_RECOVER };
+	const struct radiant_act_fault sensor = { 2u, 4u, 3u, 0xFFu };
+	struct radiant_act_proc *p;
+
+	defaults();
+	start();
+	radiant_act_raise_fault(&fx.core, &sensor, true);
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_FAULT);
+	radiant_act_shifting_impact(&fx.core, fx.now);
+	zassert_equal(fx.core.nfaults, 2);
+	expect(cmd(rec, sizeof(rec)), RADIANT_ACT_COMPLETED,
+	       RADIANT_ACT_BASIS_ESTIMATED);
+	zassert_false(fx.gc.position_lost, "the mechanism re-engaged");
+	zassert_equal(fx.core.nfaults, 1, "only the impact fault cleared");
+	zassert_equal(fx.core.faults[0].part, 4u, "the sensor fault stays");
+	zassert_equal(fx.core.mode, RADIANT_ACT_MODE_DEGRADED);
+	p = shift(1);
+	advance(500);
+	expect(p, RADIANT_ACT_BLOCKED, RADIANT_ACT_R_FAULT);
+	zassert_equal(fx.gc.gear, 4, "no shift past the sensor fault");
+	zassert_true(radiant_act_clear_fault(&fx.core, &sensor));
+	zassert_equal(fx.core.mode, RADIANT_ACT_MODE_MANUAL);
+	p = shift(1);
+	advance(500);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 5);
+}
+
 ZTEST(act_shifting, test_impact_during_a_shift_counts_a_failed_shift)
 {
 	struct radiant_act_proc *a, *w;

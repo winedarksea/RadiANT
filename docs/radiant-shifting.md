@@ -816,7 +816,7 @@ Kind-specific feature bits: 16 gear table, 17 trim, 18 measurement records,
 | `SET_GEAR(g)` | Motion | M | Go to gear *g*. Safe to repeat |
 | `TOGGLE` | Motion | C (two gears) | Go to the other gear. The gear changer decides which that is. Carries the request sequence |
 | `STOP`, `CANCEL` | Motion | M | End a multi-gear shift at the next gear |
-| `RECOVER` | Motion | C (bit 21) | Re-engage after an impact release, and find the position again |
+| `RECOVER` | Motion | C (bit 21) | Re-engage after an impact release, and find the position again. It clears the impact's own fault and no other: a fault raised for another reason, a sensor say, stays, and so does its motion gate (review 2026-12-19) |
 | `TRIM(n)` | Mode | O (bit 17) | Move the trim offset by *n* steps. Allowed while riding, as every groupset allows it. With the *adjust* function held, *harder* and *easier* inputs do the same |
 | `SET_MODE(MANUAL \| AUTO)` | Mode | O | The maker's automatic mode |
 | `SET_PARAMETER` | Configuration | M | Gear count at least. Refused unless stationary |
@@ -991,6 +991,10 @@ The gear changer enforces these itself, whoever commands it.
 4. **Impact release.** A gear changer that disengages its motor on impact
    raises a fault, reports the basis *unknown*, and refuses shifts until
    `RECOVER`, or a local control where one is fitted, re-engages it.
+   Recovery clears that fault alone (the record severity 2, part 1,
+   failure 4 the gear changer raises on impact).
+   Any other present fault stays, and the shifts it blocks stay blocked
+   until it clears.
 5. **Every shift is bounded**: by the most gears one command may change,
    and by the hold rule. There is no "keep shifting until told to stop".
 6. **The rider wins.** A lever's input overrides automation, a coordinator
