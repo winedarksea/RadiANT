@@ -28,9 +28,9 @@ procedure".
 2. **The rest of the product:** an exemption from this document, so that no
    Subpart B test or SDoC is needed.
 
-With both, the maker pays for no lab test of the finished product. What is left
-is the module's integration conditions, the "Contains FCC ID" label and the
-obligations listed under [what an exemption still leaves](#what-an-exemption-still-leaves).
+With both, the maker may avoid outside test fees. Check the
+[finished host and radio configuration](radiant-home-emc-testing.md#check-the-radio-before-designing-the-board)
+and the obligations listed under [what an exemption still leaves](#what-an-exemption-still-leaves).
 A chip-down design, which has no certified module, still pays for a full
 Subpart C certification. An exemption saves it only the Subpart B part.
 
@@ -123,7 +123,7 @@ the following to the rule's text.
 
 | Exemption | Can a RadiANT product use it? |
 |---|---|
-| (a) transportation vehicle | **Yes, for the bicycle, e-bike, e-scooter and boat products below.** This is the main route. The FCC's guidance names watercraft |
+| (a) transportation vehicle | **Candidate for exclusive vehicle use.** The FCC's guidance names watercraft. Applying it to bicycles, e-bikes and e-scooters is our interpretation |
 | (d) appliance | **Rarely.** The FCC limits it to housekeeping and room-climate machines, and names exercise equipment as not exempt. Treadmills, trainers, rowers and strength machines are out. A fan is the only candidate, see [below](#built-into-an-appliance-15103d) |
 | §15.3(k) radio-only digital logic | A sensor whose processor only takes a reading and sends it. A partly separate route, see [below](#the-other-route-153k) |
 | (f) 6 nW | **No.** It limits the whole device's power consumption, not the radio's output or its duty-cycled average. An nRF52 in System OFF draws about 0.3-0.4 µA at 3 V, about 1 µW. With its RTC running, it draws about 4.5 µW. Both are roughly a thousand times the limit before the radio ever runs |
@@ -139,11 +139,9 @@ the following to the rule's text.
   vehicles and aircraft" gives examples. It is not a closed list. A bicycle,
   e-bike, e-scooter or boat carries a person from place to place, which is the
   ordinary meaning of a transportation vehicle.
-- **The FCC already counts a vehicle with no motor.** KDB 772105 adds
-  "watercraft" to the examples without asking for a motor, so a rowing boat, a
-  kayak or a sailing dinghy is covered. A human-powered vehicle is therefore
-  inside the FCC's own reading, and a bicycle is the land version of a rowing
-  boat.
+- **Watercraft provide an analogy.** KDB 772105 lists watercraft without
+  specifying how they are propelled. That supports an argument for including
+  human-powered vehicles. We found no FCC determination on bicycles.
 - **The FCC's two tests fit bike products well.** FAQ question 6 asks whether
   the product is marketed for any use other than in the vehicle, and whether it
   operates "primarily when the vehicle is in motion, such as on a road". A
@@ -177,10 +175,8 @@ or test the charging path.
 
 ## Device by device
 
-Grades:
-
-- **Strong:** the rule's text and the FCC's guidance both support the claim,
-  provided the product is marketed only for the vehicle.
+These grades assume the FCC accepts the underlying classification.
+- **Strong** means the product closely fits the exclusive use described.
 - **Good:** the claim is reasonable, but some sold variants or uses fall
   outside it.
 - **Arguable:** there is a plausible reading, but it is untested. Ask before
@@ -301,20 +297,15 @@ declares its digital electronics under a Supplier's Declaration of Conformity
   "at no cost" when it asks.
 - **No FCC logo is needed.** Question 5. The compliance statement is still
   required.
-- **The radio raises the top of the test range.** Question 10: "A host product
-  subject to SDoC that also uses certified transmitter modules" is treated as
-  a composite system. Its digital electronics are measured up to a frequency
-  set by the highest frequency anywhere in the product, and that is the radio.
-  [§15.33(b)(1)](https://www.law.cornell.edu/cfr/text/47/15.33) sets that
-  range at the fifth harmonic of the highest frequency. For a 2.4 GHz radio
-  that is about 12.4 GHz. Without the radio, the nRF's 64 MHz clock would set
-  the top at 1 GHz.
-- **The 24 GHz search belongs to the radio's certification.**
-  [§15.33(a)(1)](https://www.law.cornell.edu/cfr/text/47/15.33) searches a
-  radio's emissions to its tenth harmonic, about 24.8 GHz at 2.48 GHz. The
-  module maker did that test for its grant, so a product built on a certified
-  module does not repeat it. A chip-down design pays for it as part of its own
-  certification.
+- **Include the radio in the frequency calculation.** FAQ question 10
+  distinguishes the intentional and unintentional portions of a composite
+  system. With a highest frequency of 2.480 GHz, [§15.33](https://www.law.cornell.edu/cfr/text/47/15.33)
+  gives 12.4 GHz under (b)(1) for the digital portion and 24.8 GHz under
+  (a)(1) and (5) for the transmitter. The FAQ's overall 24 GHz example uses
+  2.4 GHz. For a certified module used within its grant, KDB 996369 D04 v02
+  §3.2 recommends the (b) range as the minimum for the additional host
+  investigation. See [how far to scan](radiant-home-emc-testing.md#how-far-to-scan)
+  before planning a test.
 - **A product that only receives still needs an SDoC.** Question 14: a receiver
   above 960 MHz is exempt from the receiver rules, but "a receiver, regardless
   of the frequency of operation, that uses digital circuitry is classified as a
@@ -334,7 +325,8 @@ declares its digital electronics under a Supplier's Declaration of Conformity
 - **Everything else is still required:** the radio module's grant, its
   integration conditions and its "Contains FCC ID" label. §15.103(j) also
   denies the exemption to equipment from an entity on the FCC's Covered List,
-  so check the module maker.
+  so check the equipment
+  producer as well as the module and its grant.
 - **Write the claim down.** Record which paragraph applies and why, with the
   marketing text that limits the product to the vehicle. Keep it with the
   product records, as an SDoC would be kept.
@@ -347,23 +339,16 @@ declares its digital electronics under a Supplier's Declaration of Conformity
 
 The planned pre-certification checks keep their value for exempt products:
 
-- **They show §15.5 is met.** An exempt product must not interfere, and a
-  before-and-after emissions sweep
-  ([Measure it with a low-cost analyser](radiant-link-review.md#measure-it-with-a-low-cost-analyser))
-  shows it does not.
-- **They show the module is used inside its grant.** Bandwidth, output power
-  and duty cycle, which [§15.247/§15.249](radiant-link-review.md#use-the-module-inside-what-was-tested)
-  limit.
-- **EU and other markets need the measurements anyway.**
-- **They screen, but they do not replace the lab sweep.** An SDoC test of a
-  product with no exemption searches to about 12.4 GHz
-  ([above](#when-no-exemption-applies)). The low-cost analyser is calibrated
-  only to below the third harmonic, which is about 7.4 GHz
-  ([Measure it with a low-cost analyser](radiant-link-review.md#measure-it-with-a-low-cost-analyser)).
-
-For a product that may be exempt, the checks should report "within limits" or
-"over limits by N dB", not "pass" or "fail". The same measurements then serve
-both an exempt US product and an EU declaration.
+- **Look for interference risks.** Compare the product on and off and check
+  nearby receivers. A quiet sweep cannot establish that interference will
+  never occur.
+- **Look for changes from the certified mode.** Compare power, bandwidth,
+  timing and band edges. Confirm actual coverage against the grant.
+- **Record missing evidence.** Report the measured margin only where the
+  setup supports it. Mark unknown, masked and unmeasured ranges. The
+  [home screening procedure](radiant-home-emc-testing.md#home-measurements-that-are-worth-keeping)
+  explains what can be shared with the EU assessment and where the test
+  methods differ.
 
 ## Open questions
 

@@ -1,482 +1,546 @@
-# Declaring a RadiANT product from home measurements
+# Selling a small batch of RadiANT devices without paying a test lab
 
 Checked by: nothing — treat as narrative.
 
-Product review, written 2026-12-18 against `43c4c280`. It asks whether a small
-maker can declare a RadiANT product's EMC, in the US and the EU, from a
-[tinySA Ultra](https://tinysa.org/wiki/) and an open-air setup, and pay no lab
-at all. The rule texts below were read in the sources linked. ANSI C63.4 is
-sold by IEEE and was not read. This review cannot establish compliance and is
-not legal advice.
+Review date 2026-12-18. The example is a battery-powered 2.4 GHz sensor with
+one radio, no external cables and no safety function. This is a design and
+evidence plan. No particular build, module grant or home site has been cleared
+for sale. Check the rules and standards in force for the actual release.
 
-**The short answer:**
+**Decide what you will sell and choose the radio and firmware before laying
+out the board.** Ask for the grant, integration manual, test reports and
+access to the test modes first. A supplier that shares those
+may save more than a cheaper module. Batch size and a “beta” label give no
+general relief in either market.
 
-| Part | Home measurements enough? |
+| What you want to ship | Route worth trying | What could stop it |
+|---|---|---|
+| A finished product in the US | Use a [certified module within its grant](#check-the-radio-before-designing-the-board). Check separately whether the [digital electronics qualify for an exclusion or exemption](#us-digital-electronics). | A different radio mode, unsupported antenna or body-worn use can defeat grant reuse. An extra digital function can defeat an exemption. |
+| A non-exempt US digital device with that module | The US responsible party can use a Supplier's Declaration of Conformity (SDoC) with its own or shared [measurement facilities](#us-measurements-and-records). | An unvalidated site, incompatible receiver or gaps in frequency coverage leave the measurements incomplete. |
+| A finished product in the EU | The manufacturer can use [internal production control (Module A)](#eu-internal-production-control) for safety and EMC. It can also do so for spectrum and applicable Article 3(3) requirements with full applicable harmonised coverage. | Missing coverage for those latter requirements triggers a notified body route. A module's CE mark alone supplies no such coverage. |
+| A development board or a field trial | [Classify the transaction first](#what-can-go-to-a-customer-before-release). Some development kits may be sold to qualifying buyers. | General retail, a finished device or a customer keeping a working trial unit can change the answer. |
+
+**You can avoid outside testing fees if you can obtain the evidence yourself.**
+Options include borrowing a suitable facility and reusing applicable results.
+Equipment, calibration, standards access and other obligations may still cost
+money. A [tinySA Ultra](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Specification)
+is useful for [finding problems at home](#home-measurements-that-are-worth-keeping).
+We have no basis for declaring a new finished sensor from those traces alone.
+
+## What can go to a customer before release
+
+Start with what the buyer receives, why they receive it and who controls
+its use. Keep the offer, agreement, intended user, serial numbers and
+disposition with the project. The two markets have different rules.
+
+### United States
+
+[47 CFR §2.803](https://www.ecfr.gov/current/title-47/section-2.803)
+covers marketing, including offers and advertising for sale.
+[§2.805](https://www.ecfr.gov/current/title-47/section-2.805) separately
+covers operation before authorisation. Permission for one activity does
+not imply permission for the other. Imports have [separate conditions](https://www.law.cornell.edu/cfr/text/47/2.1204).
+
+| Activity | Conditions that matter |
 |---|---|
-| US, the radio | **No.** It [must be certified](https://www.law.cornell.edu/cfr/text/47/15.201). Use a module that has a grant |
-| US, the other electronics (Part 15 Subpart B) | **First try an [exemption](radiant-fcc-exemptions.md).** If none applies, a self-tested SDoC is legal and needs no accredited lab. But the rules expect ANSI C63.4 on a validated site, and the FCC's FAQ has the finished product searched to about 24 GHz. An open-air tinySA setup is neither. [Closing the gaps](#us-closing-the-gaps) makes it defensible. We grade it **Arguable**|
-| EU, EMC (RED Article 3(1)(b)) | **Yes.** Self-declaration under Module A is always allowed for EMC, and harmonised standards are voluntary. Your own measurements plus a written assessment are a documented route. For a battery-only product, the harmonised immunity tests are only ESD and an RF field, so the [immunity assessment](#the-immunity-assessment) is short |
-| EU, the radio (Article 3(2)) | **Not with the tinySA alone.** The harmonised standards measure the finished product's emissions in EN 300 328, a radio standard, up to 12.75 GHz. Article 3(2) needs a notified body unless that standard is applied in full. The tinySA Ultra reaches about 6 GHz. Leaning on the module's report above that is **Arguable**. A rented analyser and horn for 6-12.75 GHz [close the gap](#emissions-in-the-eu) with no lab |
-| EU, cybersecurity, safety, RF exposure | Not covered here. See [what this leaves out](#what-this-leaves-out) |
+| Sell an evaluation kit | Meet the sole-purpose [§2.1 definition](https://www.law.cornell.edu/cfr/text/47/2.1) for component evaluation or end-product software development. Under §2.803(d)(2)(iv), limit sales to product developers, software developers and system integrators. Include the prescribed notice **and** label verbatim. Design the transmitter to meet all relevant technical rules. Establish a lawful basis for operation too. |
+| Supply a subassembly to another manufacturer | [§15.101(d)(1) and (e)](https://www.law.cornell.edu/cfr/text/47/15.101) provide narrow routes for further fabrication and qualifying digital subassemblies. Identify the actual integrator and what remains to be built. Address the transmitter separately. A bare board can still be a finished device. |
+| Evaluate a pre-production Part 15 device in the field | For §2.805(d), comply with the operating rules, use a listed purpose, apply the required off-site labelling and retrieve or disable units at the end. For example, loan numbered sensors to riders for a defined test and log returns. This provision alone gives no right to sell them. For contained experiments see §2.805(c). |
+| Take conditional orders | Follow §2.803(d)(2)(i), including prominent disclosures, ownership and 60-month records. No end-user delivery before authorisation. For SDoC, even transfer to other entities under this route must wait. Certification has separate, limited pre-sale logistics provisions. |
+| Make up to five for personal use | [§15.23](https://www.law.cornell.edu/cfr/text/47/15.23) requires personal use, no marketing and no construction from a kit. Zero of those five may be marketed under this exception. |
 
-Products that are AC-powered, safety-related or medical are outside this
-review. See [which products suit this route](#which-products-suit-this-route).
+The [§15.103(c) test-equipment exemption](https://www.law.cornell.edu/cfr/text/47/15.103)
+concerns what the instrument does exclusively in industrial, commercial or
+medical testing. A sensor **being tested** does not qualify on that basis.
 
-## Who may do the testing
+### European Union
 
-**US.** Testing for a Supplier's Declaration of Conformity (SDoC) needs no
-accredited lab:
+Under the [Radio Equipment Directive (RED), Articles 2, 6 and 10](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:02014L0053-20260530),
+commercial supply can include giving a unit away. A first sale to a business
+can count. An [online offer targeting EU end users](https://eur-lex.europa.eu/eli/reg/2019/1020/oj/eng)
+can already count as making equipment available (Regulation 2019/1020,
+Article 6). Do not copy the US conditional-order approach into an EU shop.
 
-- [§2.948(a)](https://www.law.cornell.edu/cfr/text/47/2.948) requires an
-  accredited lab only for "equipment authorized under the certification
-  procedure".
-- The FCC's [2017 order](https://docs.fcc.gov/public/attachments/FCC-17-93A1.pdf)
-  (FCC 17-93, paragraph 11) says: "We adopt our proposal to permit testing under
-  the SDoC process to be performed by laboratories that have not obtained
-  accreditation."
-- The FCC's SDoC FAQ (KDB 896810 D02, question 3, as quoted in
-  [radiant-fcc-exemptions.md](radiant-fcc-exemptions.md#when-no-exemption-applies))
-  agrees: "it is not necessary to have testing performed at an accredited
-  testing laboratory."
-- [§2.938(b)(1)(ii)](https://www.law.cornell.edu/cfr/text/47/2.938) lets the
-  test record name "the test laboratory, company, or individual performing the
-  testing".
-- **The FCC can ask to see the testing.** Paragraph 8 of the order says "we can
-  demand for review the testing upon which self-certification relies".
+- **Custom evaluation kit.** RED Article 1(2) and Annex I point 4 exclude
+  custom-built kits for professionals solely for R&D at R&D facilities.
+  The Commission's [RED Guide](https://ec.europa.eu/docsroom/documents/33162)
+  §1.7.3.6 describes a specific customer or joint project. Keep its design
+  brief and use restrictions. A stock board sold repeatedly to developers
+  or a consumer assembly kit generally falls outside this exclusion. Check
+  other applicable legislation and spectrum rules separately.
+- **Genuine validation.** The [Blue Guide §2.3](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:52022XC0629(04))
+  distinguishes transfer for testing or validation while still in manufacture
+  from placing completed units on the market. Define the unfinished work,
+  test protocol, custody and return. Check national permission to transmit
+  before field use (RED Guide, footnote 16). Calling a retail shipment a
+  trial or retaining title alone does not establish this case.
+- **Demonstration.** RED Article 9(2) allows display at fairs and similar
+  events with a visible notice restricting supply and use until compliant.
+  Demonstration also requires the Member State's measures against interference,
+  electromagnetic disturbance and health or safety risks.
 
-**EU.** The [RED](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32014L0053),
-Article 17(2), lets the manufacturer use "internal production control set out
-in Annex II" (Module A) for every essential requirement in Article 3(1). That
-includes 3(1)(b), EMC. No notified body is involved. The Commission's
-[RED Guide](https://ec.europa.eu/docsroom/documents/33162) (October 2026
-edition, section 2.8(b)) says: "for the essential requirements set out in
-Article 3.1.a, 3.1.b and 3.4 of the RED, the possibility to demonstrate
-conformity with these essential requirements by means other than using the
-harmonised standards is not linked to the involvement of a notified body,
-because the manufacturer has always the discretion to use Module A". The
-manufacturer "may seek the assistance of a third party (e.g. laboratory)", but
-does not have to.
+**Example.** A company commissions a custom sensor board to develop receiver
+software in its R&D facility. Assess the two kit routes independently. If the
+next batch is 20 finished sensors for riders to keep, use the finished-product
+routes below, even if every rider agrees to send bug reports.
 
-## US: what a self-tested SDoC must meet
+## Check the radio before designing the board
 
-Quoted from the Cornell LII copy of 47 CFR.
+For the US Part 15 transmitters here, [§15.201](https://www.law.cornell.edu/cfr/text/47/15.201)
+normally requires certification. A suitable [§15.212 modular approval](https://www.law.cornell.edu/cfr/text/47/15.212)
+can avoid a fresh transmitter application. A development board, a chip and a
+module with a valid modular grant are different purchases.
 
-- **The procedure.** [§15.31(a)(4)](https://www.law.cornell.edu/cfr/text/47/15.31):
-  "Unintentional radiators are to be measured for compliance using ... ANSI
-  C63.4-2014".
-- **Another procedure is allowed, with a duty attached.** §15.31(b): parties
-  "are urged to use these measurement procedures. Any party using other
-  procedures should ensure that such other procedures can be relied on to
-  produce measurement results compatible with the FCC measurement procedures."
-  The procedure and the equipment list are kept with the SDoC data.
-  [§2.947(a)(3)](https://www.law.cornell.edu/cfr/text/47/2.947): "Any
-  measurement procedure acceptable to the Commission may be used".
-- **The site.** §15.31(d): "to the extent possible, on an open area test site.
-  Test sites other than open area test sites may be employed if they are
-  properly calibrated so that the measurement results correspond to what would
-  be obtained from an open area test site."
-- **The facility record.** [§2.948(b)](https://www.law.cornell.edu/cfr/text/47/2.948)
-  requires anyone measuring for an SDoC to "compile a description of the
-  measurement facilities employed". The responsible party keeps it and gives it
-  to the FCC on request. For radiated emissions, (b)(1)(vii) asks for "a plot of
-  site attenuation data". §2.948(d) applies C63.4's site-attenuation clauses
-  "when the measurement method used requires the testing of radiated emissions
-  on a validated test site", with revalidation at least every three years.
-- **The detector.** [§15.35(a)](https://www.law.cornell.edu/cfr/text/47/15.35):
-  below 1 GHz the limits assume a CISPR quasi-peak detector. The responsible
-  party "may demonstrate compliance ... using measuring equipment employing a
-  peak detector function" with the same bandwidths. Above 1 GHz, §15.35(b)
-  uses an average detector with "a minimum resolution bandwidth of 1 MHz", and a
-  peak limit 20 dB above the average limit.
-- **The distance.** §15.31(f)(1): at or above 30 MHz, another distance is
-  allowed if the measurement is not in the near field and the equipment can
-  detect the levels. Results are extrapolated at 20 dB per decade.
-- **The frequency range.** [§15.33(b)(1)](https://www.law.cornell.edu/cfr/text/47/15.33)
-  sets the top of the scan from the highest frequency used in the device: up to
-  108 MHz scans to 1 GHz, and 108-500 MHz scans to 2 GHz.
-- **The limits.** [§15.109(a)](https://www.law.cornell.edu/cfr/text/47/15.109),
-  Class B at 3 m: 100 µV/m (40 dBµV/m) at 30-88 MHz, 150 (43.5) at 88-216 MHz,
-  200 (46) at 216-960 MHz and 500 (54) above 960 MHz.
-- **Battery-only products skip the conducted test.** [§15.107(a)](https://www.law.cornell.edu/cfr/text/47/15.107)
-  applies to "equipment that is designed to be connected to the public utility
-  (AC) power line". A product charged from a mains adapter is usually tested
-  with it.
-- **The 2.4 GHz receiver is not the issue.** [§15.101(b)](https://www.law.cornell.edu/cfr/text/47/15.101):
-  receivers above 960 MHz "are exempt from complying with the technical
-  provisions of this part". The processor and its clocks are what Subpart B
-  measures.
+1. Match the exact part, revision and FCC ID to the [FCC authorisation
+   records](https://www.fcc.gov/oet/ea/fccid), grant notes, exhibits and
+   integration instructions. Check whether approval is limited to specific
+   hosts or installations. Verify the grant remains usable.
+2. Compare antenna type and gain, layout and keep-out, supply, shielding,
+   enclosure, simultaneous transmitters and RF exposure in final use. A
+   separation condition that works on a bench may rule out a wearable.
+3. Compare **every enabled mode**, frequencies, data rate, modulation,
+   power, packet timing and update paths. Save the build hash and settings.
+   [§2.1043(a)](https://www.law.cornell.edu/cfr/text/47/2.1043) allows software
+   changes without further filing where they do not affect RF emissions.
+   [RadiANT's BLE modulation experiment](radiant-link-review.md#use-the-module-inside-what-was-tested)
+   changes the packet format relative to BLE. Matching the PHY setting or
+   passing a bandwidth check alone cannot establish unchanged emissions.
+   Prefer a module with a documented matching proprietary mode. If uncertain,
+   take the exact differences to the grantee before relying on the grant.
+   Change the design or obtain the necessary authorisation if outside it.
+4. For Europe, request the EU declaration **and underlying reports**, including
+   the antenna, test firmware and operating configurations. Record which
+   results [apply to the finished product](#reusing-module-results). Ask for
+   permission to retain the evidence and, separately, to publish any shared
+   data. A supplier's US grant cannot answer this question.
 
-**How far to scan.** The clocks alone set a low range. An nRF52 runs its CPU at
-64 MHz, so it scans to 1 GHz. An nRF54L or the nRF5340's application core runs
-at 128 MHz, so it scans to 2 GHz. Count every clock, including USB's 48 MHz.
-**But the FCC treats the product as one system with its radio.** The SDoC FAQ,
-question 10, has a host that contains a certified module tested as a composite
-system, and for a 2.4 GHz radio the search runs to the tenth harmonic, about
-24 GHz ([as quoted](radiant-fcc-exemptions.md#when-no-exemption-applies)).
-Everything above the tinySA's reach is the radio's own harmonics. See
-[above 6 GHz](#above-6-ghz).
+**Check the 1 mW US exposure exemption.** For a single RF source,
+[§1.1307(b)(3)(i)(A)](https://www.law.cornell.edu/cfr/text/47/1.1307)
+allows exemption from routine RF exposure evaluation at any separation if
+available maximum time-averaged power is at most 1 mW. Document the worst
+permitted operating mode and tolerances. A nominal 0 dBm setting alone is
+insufficient. For multiple sources see (b)(3)(ii). Exposure limits, grant
+conditions and transmitter certification still apply.
 
-## US: closing the gaps
+If the business can sell an **unchanged, already compliant finished device**
+with a separate accessory, first consider acting as a distributor. Keep its
+identity, instructions and approved configuration intact. Check importer and
+distributor duties. Own-brand sales, modified firmware or integration into a
+new product need fresh analysis under RED Articles 12–14 and
+[FCC §2.909](https://www.law.cornell.edu/cfr/text/47/2.909) and
+[§2.924](https://www.law.cornell.edu/cfr/text/47/2.924).
 
-C63.4 describes a site with a metal ground plane, a turntable and an antenna
-raised from 1 to 4 m to find the strongest reading. It also asks for a
-quasi-peak receiver and a calibrated antenna. An open-air tinySA setup differs
-from it at each step. Treat each difference as a stated deviation under
-§15.31(b). Close it so that the result can only read high, never low.
+## US digital electronics
 
-| C63.4 or the rule | tinySA open-air setup | How to close the gap |
+Consider each function of the finished design. Keep a short written case
+against the actual hardware, firmware, mounting, manual and sales page.
+
+- [§15.3(k)](https://www.law.cornell.edu/cfr/text/47/15.3) excludes digital
+  logic solely enabling radio operation with no additional functions.
+  A separate sensor calculation, logging or LED controller needs scrutiny.
+  We have no FCC determination that taking a sensor reading qualifies.
+- [§15.103(a), (i) and (j)](https://www.law.cornell.edu/cfr/text/47/15.103)
+  cover exclusive transportation-vehicle use, mixed functions and Covered
+  List restrictions. A road-bike-only wheel sensor is a candidate by analogy.
+  We found no FCC ruling specifically accepting bicycles. A trainer mode
+  undermines exclusivity. The [product grades](radiant-fcc-exemptions.md)
+  are engineering judgements. Ask the [FCC Knowledge Database (KDB)](https://apps.fcc.gov/kdb/)
+  about a borderline case or plan for SDoC.
+- A supported exemption can eliminate the digital test and SDoC. Preserve
+  transmitter compliance, integration and labelling, and the obligations under
+  [§15.5](https://www.law.cornell.edu/cfr/text/47/15.5) and
+  [§15.29](https://www.law.cornell.edu/cfr/text/47/15.29) concerning interference
+  and inspection. Otherwise check [§15.101](https://www.law.cornell.edu/cfr/text/47/15.101)
+  for the applicable authorisation route.
+
+**Design out a test where practical.** A replaceable cell with no provision
+for AC-connected operation avoids AC line conducted measurements under
+[§15.107(d)](https://www.law.cornell.edu/cfr/text/47/15.107) and
+[§15.207(c)](https://www.law.cornell.edu/cfr/text/47/15.207). Operation while
+charging, an AC adapter or indirect power through a mains-connected host can
+bring them back. Record the power paths, including service and USB modes.
+
+## US measurements and records
+
+[§2.906](https://www.ecfr.gov/current/title-47/section-2.906) permits the US
+[responsible party](https://www.law.cornell.edu/cfr/text/47/2.909) to perform
+SDoC measurements. No routine FCC filing or accredited test lab is needed for
+that procedure. Screen both equipment producer and measurement facility for
+the restrictions in §2.906(a) and (d). New FCC certification has different
+[accreditation requirements](https://www.law.cornell.edu/cfr/text/47/2.948).
+
+### How far to scan
+
+Suppose the highest frequency generated or used anywhere in the product is
+**2.480 GHz**. Verify this against actual clocks, synthesisers, tuning ranges
+and modes. Use [§15.33](https://www.law.cornell.edu/cfr/text/47/15.33) and
+[§2.947(f)](https://www.law.cornell.edu/cfr/text/47/2.947) together.
+
+| Question | Upper frequency in this example | Basis |
 |---|---|---|
-| A ground-plane site, with a site-attenuation plot | Grass, and no plot | **Lay a metal ground plane** ([the site](#the-site)). The reflection is then the one C63.4's limits assume, and no allowance is needed. Only the missing plot remains a deviation. Without a plane, add **6 dB** to the height-scan maximum: that is the most a perfect ground reflection can add |
-| The antenna raised from 1 to 4 m, keeping the highest reading | A fixed antenna | **Scan the height** at each emission found, on a non-conductive mast. A fixed height can sit in a reflection null and read low by more than any allowance covers. That is true with or without a ground plane |
-| Quasi-peak, or peak, at the CISPR 120 kHz bandwidth | No 120 kHz setting: [0.2 to 850 kHz](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Specification) in steps, with 100 and 300 kHz either side. Its QUASI PEAK hold mode is not documented as meeting CISPR | Use the peak detector at **300 kHz** with max hold. A wider filter reads the same for a steady tone and higher for broadband noise, so it is conservative. Do not average, and do not use the quasi-peak mode |
-| Above 1 GHz: average detector, 1 MHz | 850 kHz at most | Compare the **peak** reading with the **average** limit. Needed only for a 128 MHz part, which scans to 2 GHz |
-| Scan 30 MHz to 1 GHz | Normal mode stops at [800 MHz](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Specification) (the comparison page says 900 MHz). Ultra mode covers the rest, but above about 750 MHz [its filter is bypassed](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Ultra) and images appear | Normal mode as high as it goes, then Ultra mode with spur removal on. Check each peak above 800 MHz by retuning, and treat one that moves as an image |
-| A calibrated antenna | Whatever antenna is to hand | A half-wave dipole has a calculable factor, ideally about 20·log10(f in MHz) − 31.9 dB/m. Pre-scan with any antenna, then measure each emission found with a dipole cut for its frequency. An antenna sold with a calibration table also works |
-| 3 m | Any distance | Use 3 m. 1 m is allowed under §15.31(f) above about 50 MHz, outside the near field at λ/2π. Subtract 9.5 dB to extrapolate to 3 m, and record that you did |
-| Signals strong enough to detect | ±2 dB absolute accuracy. −102 dBm at 30 kHz without the LNA | Turn the LNA on above about 300 MHz (see below). With the LNA on, the attenuator is out of circuit and the input [overloads easily](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Limitations), so put a 1 GHz low-pass filter ahead of it to keep the product's own 2.4 GHz signal out |
-| The strongest direction | — | Rotate the product through 8 positions on each of 3 faces, in both antenna polarisations, with max hold |
-| A quiet site | Broadcast and phone signals, and the tinySA's own 48 MHz harmonics, which its makers warn about | Sweep first with the product off and keep that trace. Keep the analyser away from the antenna. Retest any emission that falls on an ambient signal at 1 m |
+| What if the only electronics were digital and topped out at 64 MHz? | 1 GHz (2 GHz for 128 MHz) | §15.33(b)(1). A clock-only calculation misses the radio in a composite host. |
+| What range applies to the unintentional portion of this composite and the recommended certified-module host investigation? | **12.4 GHz** | §15.33(b)(1) uses the fifth harmonic above 1 GHz, capped at 40 GHz. Include the transmitter frequency. |
+| What range applies to the intentional transmitter investigation? | **24.8 GHz** | §15.33(a)(1) and (5) use the higher applicable range, here the tenth harmonic. Check what the module grant and report already cover. |
 
-### The site
+The older [KDB 896810 D02 FAQ, Q10](https://www.kiel.re.kr/image/download/fcc_sdoc_faq.pdf#page=4)
+gives a **24 GHz** overall example at 2.4 GHz and distinguishes the two
+portions. For the narrower question of installing an already certified module,
+[KDB 996369 D04 v02 §§3.1–3.2 and note 6](https://studylib.net/doc/25429011/996369-d04-module-integration-guide)
+specifically recommends a composite investigation using §15.33(b) as its
+minimum, with transmitter frequencies included. The [FCC also explains grant
+reuse](https://docs.fcc.gov/public/attachments/FCC-25-71A1.pdf) for compliant
+integration. Check both document numbers in the [FCC KDB](https://apps.fcc.gov/kdb/)
+for revisions. These links to the guidance texts are copies.
 
-**A metal ground plane and three sweeps** bring the setup close to the site
-that C63.4's limits assume. The dimensions below are our suggestions. C63.4
-sets its own, and we have not read it.
+A qualifying installation need not repeat the entire transmitter certification.
+Exercise the finished system with the radios operating together where designed
+to do so. Look for mixing, enclosure effects and new host emissions. Apply
+each part's own limits and the composite rule. Do not compare the wanted
+carrier to a digital Class B limit or assume every signal above 6 GHz came
+from the module. If the grant, integration instructions or operating modes
+leave a gap, identify it explicitly and resolve it with the grantee or FCC.
 
-- **The plane.** Galvanised welded mesh, aluminium sheet or foil-faced board.
-  Keep openings and gaps well under a tenth of the shortest wavelength, which is
-  3 cm at 1 GHz. Overlap the seams and bond them with clamps or conductive tape.
-  Cover the whole area between the product and the antenna, and extend about
-  1 m past each. At 3 m that is roughly 5 by 3 m.
-- **The product** sits on a non-conductive table 80 cm above the plane, the
-  tabletop height usually given for C63.4. Turn it by hand.
-- **The antenna** goes on a non-conductive mast that it can slide up from 1 to
-  4 m.
-- **Clear space** around it, away from buildings, fences, cars and overhead
-  wires.
+### What a shared site must provide
 
-**The three sweeps:**
+- **Method.** [§15.31(a)(4), (b) and (d)](https://www.law.cornell.edu/cfr/text/47/15.31)
+  point to [ANSI C63.4-2014](https://law.resource.org/pub/us/cfr/ibr/inc/ieee/ieee.c63.4.2014.pdf)
+  with [FCC exclusions](https://www.law.cornell.edu/cfr/text/47/15.38).
+  Read the incorporated edition and the exceptions for the selected limits.
+  Clauses 8.3.1 and 8.3.2 distinguish exploration and
+  final measurements. Below 1 GHz the final investigation covers the full
+  required range, with azimuth, antenna height (1–4 m) and both polarisations
+  varied. Re-maximise at the final site. Follow the separate method above
+  1 GHz. Include worst operating modes, cables and accessories under §15.31.
+  For multiple accessory ports, §15.31(i) allows representative accessories
+  with one of each port type exercised, saving a test of every combination.
+- **Site.** An open-area site needs more than a metal plane. For methods
+  requiring a validated site, [§2.948(d)](https://www.ecfr.gov/current/title-47/section-2.948)
+  specifies C63.4-2014 §5.4.4 or C63.4a-2017 for 30 MHz–1 GHz,
+  C63.25.1-2018 for 1–18 GHz and a separate provision above 18 GHz.
+  Revalidate at intervals of at most three years. Check the actual distance,
+  test volume, frequency coverage and dates. Keep the §2.948(b) description,
+  including photos, dimensioned layout, equipment, calibration and site
+  attenuation plot. An independent lab that performed the tests may hold
+  the description under (b)(3)(i).
+- **Receiver.** [§15.35](https://www.law.cornell.edu/cfr/text/47/15.35)
+  generally permits CISPR quasi-peak or **peak at the same bandwidth** through
+  1 GHz. This can save a quasi-peak receiver if the peak results meet the
+  limits. A peak over the limit warrants quasi-peak follow-up. Above 1 GHz
+  the default is average with at least 1 MHz resolution bandwidth (RBW)
+  and a separate peak ceiling 20 dB higher. Account for pulses and retain
+  the averaging method where applicable.
+- **Distance and limits.** For [§15.109(a), (c) Class B](https://www.law.cornell.edu/cfr/text/47/15.109)
+  use 3 m where practicable. The tighter limit applies at a boundary.
+  §15.31(f)(1) permits other distances at or above 30 MHz subject to
+  near-field and detectability conditions, with 20 dB/decade extrapolation.
+  A 1 m trace alone cannot establish those conditions.
 
-1. **Ambient.** The product off, everything else in place. Keep the trace. It
-   also catches the tinySA's own harmonics.
-2. **Pre-scan.** The product on, with any antenna within 1 m. Rotate the
-   product with max hold, and list each frequency that rises above the ambient.
-   This is fast, and it finds the few frequencies worth the slow step.
-3. **Final.** At 3 m over the plane, for each listed frequency:
-   - a narrow span with max hold;
-   - the height scanned from 1 to 4 m;
-   - both polarisations;
-   - the product rotated.
+| Frequency | Class B at 3 m | Approximate field |
+|---|---:|---:|
+| 30–88 MHz | 100 µV/m | 40.0 dBµV/m |
+| 88–216 MHz | 150 µV/m | 43.5 dBµV/m |
+| 216–960 MHz | 200 µV/m | 46.0 dBµV/m |
+| Above 960 MHz | 500 µV/m | 54.0 dBµV/m |
 
-   Keep the maximum, and correct it for the antenna factor and the cable and
-   filter loss. A dipole cut for each listed frequency is practical, because
-   the list is short.
+**An alternative method is worth developing.** Under §15.31(b) demonstrate
+compatible results. [§2.947(a) and (g)](https://www.law.cornell.edu/cfr/text/47/2.947)
+require an acceptable procedure and adequate data for each technical
+requirement, or an FCC-acceptable justification for omitted data. Check for
+specific mandates such as the §15.31(a)(4) note for §15.109(g)(2). Send the
+actual method, paired comparisons, uncertainty and missed-signal analysis
+to the KDB if relying on an unusual approach. A list of deviations or a
+generic reply supplies no evidence of equivalence.
 
-**Can it detect the limit?** For an ideal dipole with no cable loss, the limit
-at 3 m arrives at the analyser as:
+### What the US responsible party keeps
 
-| Frequency | Limit | Dipole factor | Level at the input |
-|---|---|---|---|
-| 50 MHz | 40 dBµV/m | 2 dB/m | −69 dBm |
-| 200 MHz | 43.5 dBµV/m | 14 dB/m | −78 dBm |
-| 900 MHz | 46 dBµV/m | 27 dB/m | −88 dBm |
+Use [§2.938(a)–(f)](https://www.ecfr.gov/current/title-47/section-2.938)
+as the checklist. Keep the design and changes, production controls, results,
+test dates, tester, methods and instruments, unit and support equipment IDs,
+cable types, lengths and arrangements, modifications and all compliance data.
+Include at least two detailed setup drawings or photos documenting the highest
+radiated and, where applicable, line-conducted emissions. Obtain the tester's
+and responsible official's signatures. Include the signed §2.938(b)(2)
+Covered List certification as of first importation or marketing, and check
+the effective wording at release. Retain SDoC records for two years after
+marketing permanently ends, longer for a pending notified proceeding.
 
-The specified floor of −102 dBm at 30 kHz is about −92 dBm at 300 kHz. That is
-enough at 50 MHz but not at 900 MHz, where Ultra mode's floor is not documented.
-With the LNA, the specified −145 dBm at 200 Hz is about −117 dBm at 300 kHz. A
-real dipole and cable lose a few dB more. **Show the noise floor in the record:**
-§15.31(f)(1) asks that "the signal levels needed to be measured at the distance
-employed can be detected".
+Supply the [§2.1077 compliance information](https://www.law.cornell.edu/cfr/text/47/2.1077)
+and retain a copy. Check product identification, the external module reference
+when required (for example, “Contains FCC ID” plus the actual ID), and applicable
+[§15.19 labelling](https://www.law.cornell.edu/cfr/text/47/15.19),
+[§15.21 warnings](https://www.law.cornell.edu/cfr/text/47/15.21) and
+[§15.105 user information](https://www.law.cornell.edu/cfr/text/47/15.105).
+The FCC may [request evidence or samples](https://www.law.cornell.edu/cfr/text/47/2.945).
 
-**Margin.** After adding the antenna factor, cable and filter loss, and the 6 dB
-site allowance when there is no ground plane, we suggest declaring only with at least **6 dB** to the limit.
-The analyser alone is ±2 dB, and the dipole's real factor differs from the ideal
-one. A small battery product with an nRF module and no cables is usually far
-below the limits. The case that fails is an LED driver or motor driver that
-switches fast, and that is the one to fix first.
+**One representative unit can cover an identical run.** Under §2.906(b)
+and [§2.908](https://www.law.cornell.edu/cfr/text/47/2.908), ordinary production
+variation is allowed. Keep a controlled bill of materials, firmware and
+production check. Reassess a new regulator, PCB, radio setting or enclosure
+before extending the result to it.
 
-**The record** ([§2.938(b)](https://www.law.cornell.edu/cfr/text/47/2.938))
-must:
+## EU internal production control
 
-- name the person who tested;
-- describe "how the device was actually tested, identifying the measurement
-  procedure and test equipment";
-- include photographs of the setup for the highest radiated emission;
-- list any changes made to pass;
-- carry the tester's signature and that of the responsible party's official;
-- include the [compliance statement](https://www.law.cornell.edu/cfr/text/47/2.1077)
-  supplied with the product.
+[RED Articles 16–17 and Annex II](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:02014L0053-20260530)
+let the manufacturer perform its own conformity assessment without hiring a
+lab or notified body in the following cases.
 
-Add the facility description from §2.948(b), the list of deviations and the
-reasoning for each, and the margin.
+| Essential requirement | When can the manufacturer choose Module A? |
+|---|---|
+| Article 3(1)(a) health, safety and RF exposure, and 3(1)(b) EMC | Always available under Article 17(2). Alternative technical evidence is allowed. The manufacturer must demonstrate conformity for anything lacking a presumption. |
+| Article 3(2) spectrum and each applicable Article 3(3) requirement, including cybersecurity where triggered | Apply the relevant standards cited in the Official Journal in full for the applicable requirements, taking account of restrictions. Where unavailable, unused or only partly applied, use a notified body for those requirements under Annex III (EU-type examination then internal production control) or IV (full quality assurance). |
 
-**Ask the FCC.** A [KDB inquiry](https://apps.fcc.gov/kdb/) is free. Send the
-procedure above, including [above 6 GHz](#above-6-ghz), and ask whether it is
-acceptable under §2.947(a)(3) and §15.31(b) for an SDoC of a battery-only
-product. A yes moves this route from **Arguable**
-to **Good** but a generic, vague "must follow ANSI" answer is probably all they will give. Until then, a maker who wants certainty pays for one lab session.
-Home measurements still cut that to a single visit.
+Check the [Commission's RED standards list and underlying Journal decisions](https://single-market-economy.ec.europa.eu/single-market/goods/european-standards/harmonised-standards/radio-equipment_en)
+for scope, editions, restrictions and withdrawal dates at release. A justified
+inapplicable clause differs from an applicable test you skipped. Assess all
+intended operating conditions and possible configurations, plus reasonably
+foreseeable conditions for safety. RED governs the radio product's assessment
+and file, even though Article 3(1)(b) draws its protection objectives from
+[EMC Directive Annex I](https://eur-lex.europa.eu/eli/dir/2014/30/oj/eng).
 
-### Above 6 GHz
+### Reusing module results
 
-The tinySA Ultra measures to about 6 GHz, and the Ultra+ to 7.3 GHz. The
-composite search, and the spot check that the FCC's module integration guidance
-asks for ([radiant-link-review.md](radiant-link-review.md#use-the-module-inside-what-was-tested)),
-both run to about 24 GHz. A digital clock of 128 MHz or less puts nothing near
-the limits up there. What is there are the radio's harmonics, which the
-module's grant test measured with the module's own antenna.
+The [RED Guide §2.8(b)](https://ec.europa.eu/docsroom/documents/33162)
+allows reuse of relevant component assessments. **Map each result to the
+finished product.** A good report may save repeat work. Neither conducted
+nor radiated results transfer automatically.
 
-So the record makes the same argument the EU file does:
-
-1. the module's grant and test report;
-2. evidence that the module is used as its grant requires, with the same
-   antenna, power and layout;
-3. a tinySA comparison of the module alone against the finished product, up to
-   6 GHz, including the second harmonic near 4.9 GHz.
-
-This is the largest deviation in the procedure, and it is the main thing the KDB
-inquiry should ask about. A maker who cannot accept the risk buys one lab sweep
-from 6 to 24 GHz.
-
-## EU: Module A from your own measurements
-
-### The rules
-
-- **RED Article 17(4):** for the radio requirements, 3(2) and 3(3), a
-  manufacturer that "has not applied or has applied only in part harmonised
-  standards" must use a notified body (Annex III or IV). There is no such
-  condition for 3(1)(a) safety or 3(1)(b) EMC.
-- **The EMC requirement** (EMCD [2014/30/EU](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32014L0030)
-  Annex I, through RED 3(1)(b)):
-  - emissions must not exceed "the level above which radio and
-    telecommunications equipment or other equipment cannot operate as
-    intended";
-  - the equipment must have "a level of immunity to the electromagnetic
-    disturbance to be expected in its intended use which allows it to operate
-    without unacceptable degradation of its intended use".
-- **The assessment.** EMCD Annex II, point 2: "an electromagnetic compatibility
-  assessment of the apparatus, on the basis of the relevant phenomena". Point 3:
-  the documentation "shall include an adequate analysis and assessment of the
-  risk(s)".
-- **Without harmonised standards:** RED Annex V(d) asks for "descriptions of
-  the solutions adopted to meet the essential requirements". It also asks the
-  manufacturer to say which parts of a harmonised standard were applied.
-- **Harmonised standards are voluntary.** The
-  [Blue Guide](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:52022XC0629(04)),
-  section 4.1.2.3: "Manufacturers can choose whether or not to apply such
-  harmonised standards". Without them, there is no presumption of conformity,
-  and the manufacturer must show conformity "by the use of other means of their
-  own choice".
-
-### What the harmonised standards test on a battery-only product
-
-These standards are free from ETSI. The versions read were
-[EN 301 489-1](https://www.etsi.org/deliver/etsi_en/301400_301499/30148901/)
-V2.2.3, [EN 301 489-17](https://www.etsi.org/deliver/etsi_en/301400_301499/30148917/)
-V3.3.1 and [EN 300 328](https://www.etsi.org/deliver/etsi_en/300300_300399/300328/)
-V2.2.2. The last two are cited in the Official Journal, and 489-17 cites 489-1.
-
-| Test | Applies? | Level and pass criterion |
+| Report covers | Compare with the shipping unit | If different or missing |
 |---|---|---|
-| Enclosure emissions under EN 301 489 | **No.** 489-1, clause 8.1.1: "not required for radio equipment as it is covered by the appropriate standard under article 3.2". 489-17's change history says otherwise, its normative text does not ([below](#emissions-in-the-eu)) | — |
-| ESD (EN 61000-4-2) | Yes, on "all exposed surfaces" | ±4 kV contact, ±8 kV air. A transient phenomenon, so 489-17's criterion B: it may falter during the discharge but must recover. Clause 5.3 asks that "the communications link is maintained and that there is no loss of user control functions or loss of critical stored data", and clause 6.3 forbids unintended transmission |
-| RF field (EN 61000-4-3) | Yes | 3 V/m, 80-6000 MHz, 80 % AM at 1 kHz, excluding 2280-2603.5 MHz around the product's own band. Criterion A: a packet error rate of 10 % or less or, for "equipment transmitting sporadic messages", "no loss of the wireless transmission function" |
-| Fast transients, RF common mode | No: only for cables longer than 3 m | Record that no port was tested and why (489-1 clause 9.4.1) |
-| Surges, dips, mains harmonics, vehicle transients | No: AC mains or vehicle power only | — |
-| Spurious emissions under EN 300 328 | Yes, and this is a **radio** test (3(2)) | See below |
+| Power, power density, occupied bandwidth, out-of-band emissions | Radio revision, supply, firmware, modulation, payloads, timing, channel plan, antenna gain | Obtain matching data or run the affected tests. A BLE report may omit the actual RadiANT mode. |
+| Transmitter and receiver spurious emissions | Test board, antenna, enclosure, PCB return paths, clocks, converters and attached leads | Identify any uncovered cabinet or antenna radiation. Measure the finished configuration where existing data cannot show coverage. |
+| Receiver blocking and performance | Receiver category, packet format, sensitivity, data rate, channel and performance metric | Demonstrate the applicable blocking criterion with the actual receive mode. A quiet emissions plot says nothing about blocking. |
+| EMC, safety and exposure | Ports, housing, touch points, placement on a person, simultaneous modes and fault behaviour | Assess the new risks and test unresolved ones. Keep the rationale for each reuse decision. |
 
-Under 489-1 clause 7.0, "the decision and the justification not to apply any
-particular test to any particular port shall be recorded."
-
-**A note on 489-17.** Its Official Journal entry says the standard "does not
-confer a presumption of conformity" to 3(1)(b) "if its clause 6 is applied". We
-did not find out why. It matters only to a manufacturer claiming the
-presumption. A Module A assessment does not rely on it.
+For every row retain the report ID and page, standard and clause, original
+configuration, differences, reasoning, new data and reviewer. If an applicable
+spectrum clause remains uncovered, complete it or change assessment route.
 
 ### Emissions in the EU
 
-**The law and the standards split emissions differently.**
+For wideband 2.4 GHz equipment within its scope, use
+[ETSI EN 300 328 V2.2.2](https://www.etsi.org/deliver/etsi_en/300300_300399/300328/02.02.02_60/en_300328v020202p.pdf).
+Determine the equipment type under §4.2 first. A fixed-channel RadiANT mode
+should be checked against the non-frequency-hopping (non-FHSS) requirements
+even if the chip also supports hopping. Do not infer scope from band alone.
 
-- **In the directives,** the host's digital emissions are EMC, under 3(1)(b).
-  Module A with your own assessment is allowed for them.
-- **In the harmonised standards,** the finished product's radiated emissions
-  are measured once, as EN 300 328's spurious emissions, under 3(2).
-  EN 300 328 measures everything leaving the enclosure, so the digital noise is
-  included.
+**A real design saving.** For non-FHSS operation, §§4.3.2.4–6 give exclusions
+below **10 dBm e.i.r.p.** for duty cycle and transmission timing, medium
+utilisation and adaptivity as applicable. Set a maximum that includes antenna
+gain and production spread, verify it and prevent higher settings in shipping
+firmware. At exactly 10 dBm the low-power exclusion ends. The other applicable
+requirements, including power density, bandwidth, unwanted emissions and
+receiver blocking, remain. Use Annex A to inventory them.
 
-A maker who wants Module A for the radio must apply EN 300 328 in full, so the
-3(1)(b) freedom does not remove that measurement. Article 17(4) allows no
-partial application of 3(2) without a notified body.
+For integral antennas, tables 12–13 give these non-FHSS spurious limits.
+Use the defined spurious domain for transmit, with separate out-of-band tests.
 
-**On EN 301 489-17 V3.3.1.** Its change history (Annex B) lists "Scope of
-radiated emissions requirements expanded to cover enclosure port of radio
-equipment" against V3.3.1. Its normative text says the opposite. Clause 1 says
-"emissions from the enclosure port of the radio equipment are not included in
-the present document". The note under the emissions table says they "are out of
-scope ... as they are within the scope of the applicable article 3.2 radio
-standard". Annex A, row 1, covers only "Enclosure of ancillary equipment
-measured on a standalone basis". We follow the normative text. Either way, the
-measurement is the same scan.
+| State | Frequency | Radiated power limit |
+|---|---|---|
+| Receive only | 30 MHz–1 GHz | −57 dBm ERP in 100 kHz |
+| Receive only | 1–12.75 GHz | −47 dBm EIRP in 1 MHz |
+| Transmit | 47–74, 87.5–118, 174–230 and 470–694 MHz | −54 dBm ERP in 100 kHz |
+| Transmit | Other bands from 30 MHz to 1 GHz | −36 dBm ERP in 100 kHz |
+| Transmit | 1–12.75 GHz within the spurious domain | −30 dBm EIRP in 1 MHz |
 
-The limits, with our approximate free-space field at 3 m (field in dBµV/m =
-EIRP in dBm + 95.2, and EIRP = ERP + 2.15 dB):
+**Plan the whole search.** Clauses 5.4.9 and 5.4.10 call for transmitter
+and receive-only investigations. For non-FHSS, cover the lowest and highest
+operating channels and the specified worst-case transmit settings. Provide
+test firmware that holds those states and document equivalence to production.
 
-| Mode | Range | Limit | About, at 3 m |
-|---|---|---|---|
-| Receiving or idle | 30 MHz-1 GHz | −57 dBm e.r.p. in 100 kHz | 40 dBµV/m |
-| Receiving or idle | 1-12.75 GHz | −47 dBm e.i.r.p. in 1 MHz | 48 dBµV/m |
-| Transmitting | 30 MHz-1 GHz, broadcast bands (47-74, 87.5-118, 174-230, 470-694 MHz) | −54 dBm e.r.p. | 43 dBµV/m |
-| Transmitting | 30 MHz-1 GHz, elsewhere | −36 dBm e.r.p. | 61 dBµV/m |
-| Transmitting | 1-12.75 GHz | −30 dBm e.i.r.p. in 1 MHz | 65 dBµV/m |
+1. Search the applicable spectrum across **30 MHz–1 GHz and 1–12.75 GHz**.
+   Harmonics near 7.4, 9.9 and 12.4 GHz are useful clues. A three-window
+   search misses other spurs. Signals can also come from the host.
+2. Use the prescribed peak/max-hold pre-scan. RBW/video bandwidth pairs are
+   100/300 kHz and 1/3 MHz respectively. Observe the point counts, filter
+   shape and dwell, especially for infrequent bursts. Aim for a noise floor
+   at least 12 dB below the limits. Individually measure candidates at or
+   above the limit or within 6 dB below it using the specified time-domain
+   RMS procedure. That 6 dB selects candidates for follow-up.
+3. For radiated tests use §§5.4.9.2.2 and 5.4.10.2.2 with Annexes B and C.
+   Account for site, orientations, maximisation, calibration and substitution.
+   **Annex C.4 offers a useful shared-site option.** With fixed measurement
+   antennas and reproducible unit placement, verified site calibration
+   corrections can replace individual substitution measurements. Save the
+   geometry and verified corrections for that setup. A relative fixture
+   alone cannot give absolute radiated power.
 
-The receive limit below 1 GHz is about the same as the FCC's 30-88 MHz Class B
-limit. **The same home scan, with the same corrections, serves both markets.**
-EN 300 328 allows radiated measurements (clause 5.3.5) on an open area site, a
-semi-anechoic room or a fully anechoic room (Annex B). V2.2.2 sets no maximum
-measurement uncertainty that we could find.
-
-**What the tinySA cannot reach is 6 to 12.75 GHz.** That range holds the
-radio's third, fourth and fifth harmonics: about 7.2-7.45, 9.6-9.9 and
-12.0-12.4 GHz. The module's EN 300 328 report measured them, on the module's
-board. The host's ground plane and enclosure can change how strongly they
-radiate.
-
-**Reusing the module's report.** The RED Guide (section 2.8(b)) lets a
-manufacturer "use assessments performed previously for components or parts",
-but warns they "may not be sufficient to demonstrate conformity of the whole
-radio equipment".
-
-- **The conducted results carry over cleanly** when the module is used exactly
-  as its maker instructs, with the approved antenna, layout and power setting.
-  These are output power, bandwidth, hopping, the out-of-band mask and
-  receiver blocking.
-- **Radiated spurious emissions do not carry over.** A market surveillance
-  authority could decide that EN 300 328 was not applied in full to the
-  finished product. Article 17(4) would then require a notified body, and the
-  Module A declaration would not stand.
-
-So with the tinySA alone, the radio side is **Arguable**. The technical file
-then holds:
-
-1. the module's report;
-2. evidence that the module is used as its maker instructs;
-3. a tinySA comparison of the module alone against the finished product, from
-   30 MHz to 6 GHz, showing the host adds nothing new near the limits.
-
-**Close the gap without a lab** by measuring 6 to 12.75 GHz yourself:
-
-- **Rent the equipment for a day:** a spectrum analyser that reaches 13 GHz and
-  a horn antenna with a calibration table.
-- **Only three narrow bands need looking at**, so it is a short session.
-- **The result:** with that scan in the file, EN 300 328's spurious test has
-  been applied in full to the finished product. The radio side is then
-  **Good** for a product whose only addition is a sensor or a button.
-- **A product with an LED or motor driver** stays a step lower, because that
-  is where new emissions come from.
-
-**Declare an output power below 10 dBm e.i.r.p.** EN 300 328 drops the duty
-cycle, medium utilisation and adaptivity tests for power "less than 10 dBm".
-At exactly 10 dBm they apply.
+A borrowed 13 GHz analyser and horn can contribute. Check the rest of the
+chain, site and procedures across **both** bands. A US field-strength plot
+converted to free-space power cannot on its own establish an ETSI result.
+Share the fixture, configuration control and raw data wherever compatible,
+and evaluate each method separately.
 
 ### The immunity assessment
 
-For a battery-only product, the assessment answers the two phenomena in the
-table above, and records why the others do not apply. A defensible one has
-four parts:
+For a cable-free portable sensor, start with
+[EN 301 489-1 V2.2.3](https://www.etsi.org/deliver/etsi_en/301400_301499/30148901/02.02.03_60/en_30148901v020203p.pdf)
+and [EN 301 489-17 V3.3.1](https://www.etsi.org/deliver/etsi_en/301400_301499/30148917/03.03.01_60/en_30148917v030301p.pdf).
+Use the port tables in clause 7 and document exclusions. Revisit them for
+charging, external signal leads, vehicle power, mains or ancillary equipment.
+Part 17's scope and emissions table exclude the radio enclosure emission
+test despite the wording of its change history. Keep the spectrum evidence
+above and separately assess any host disturbance risks under 3(1)(b).
 
-1. **The intended use and what "unacceptable degradation" means for it.** A
-   speed sensor that misses a message and resumes has degraded acceptably. RadiANT
-   already treats a lost message as normal, and the receiver holds the last value.
-   A light that changes mode unprompted, or a derailleur that shifts, has not.
-2. **The design measures:**
-   - ESD diodes on every exposed contact, such as charging pads or a button;
-   - a sealed case, so that air discharge reaches only the seams;
-   - a solid ground plane;
-   - a watchdog that restarts into a safe state;
-   - settings stored with a checksum, so a reset cannot corrupt them;
-   - no cable longer than 3 m.
-3. **Cheap evidence:**
-   - the product running beside a phone in a call and a Wi-Fi router, with the
-     packet error rate logged, which is a realistic field from the intended
-     environment;
-   - discharges to the seams and contacts from an ESD simulator, if one can be
-     borrowed, checking for recovery;
-   - neither replaces the swept tests, and the file should say so.
-4. **The parts of EN 301 489-17 applied**, by clause, and the solutions adopted
-   for the rest. Annex V(d) asks for both.
+| Phenomenon | Useful reference conditions from these editions |
+|---|---|
+| Electrostatic discharge (ESD) | Part 1 §9.3 references EN 61000-4-2, with ±4 kV contact and ±8 kV air, as applicable. Include exposed surfaces and required indirect discharges. Check transient criterion B, recovery, stored data and unintended transmission in standby or receive. |
+| Radiated RF immunity | Part 1 §9.2 references EN 61000-4-3, 3 V/m, normally 80% AM at 1 kHz, 80–6000 MHz. For this band Part 17 §4.3.2 excludes 2280–2603.5 MHz. Observe continuous criterion A and the relevant link performance throughout. |
 
-## Which products suit this route
+**Why objective criteria matter.** [Decision (EU) 2025/893, recital 7 and
+entry 169](https://eur-lex.europa.eu/eli/dec_impl/2025/893/oj/eng) explains
+the restrictions on Part 17. It omits emissions below 9 kHz and uses subjective
+performance criteria. There is no presumption for that omitted parameter,
+and applying clause 6 gives no presumption under Article 3(1)(b). Module A
+remains available. Address both points explicitly in the assessment.
 
-| Product | Fit | Why |
+For a wheel sensor, drive a known pulse sequence and capture the reference,
+received counts, timestamps, resets and settings before, during and after
+exposure. Set acceptable packet loss, maximum stale time, recovery time and
+count error **before** running the test. Justify each against intended use.
+Part 17 clause 6 uses a 10% packet or frame error threshold where supported
+and a functional test otherwise. A receiver holding a stale speed indefinitely
+could hide a failed sensor. Check for unintended transmissions too.
+
+Describe ESD protection, return paths, enclosure seams and recovery design.
+A phone or router nearby can expose a bug, particularly in-band. It cannot
+demonstrate a calibrated swept field. If using alternative EMC evidence,
+explain how it covers the expected disturbances, what remains uncertain and
+why performance is acceptable. Obtain stronger evidence for unresolved risks.
+A safety-related light, actuator, medical product or mains-powered device
+needs a separate assessment beyond this example.
+
+### Before EU supply
+
+- Assess Article 3(1)(a) including battery hazards and RF exposure even at
+  low voltage. Check [cybersecurity scope](radiant-eu-review.md#what-the-rules-say)
+  for the actual functions and date, including indirect internet connectivity
+  and wearables processing personal, location or traffic data. Check any
+  other applicable Article 3 requirements, including common charging rules.
+- Under RED Articles 10 and 21 and Annexes II and V, retain the risk analysis,
+  design and manufacturing details, firmware versions, instructions, standards
+  and clauses applied, alternative solutions, calculations, reports, declaration
+  and production controls. Maintain conformity across changes. Keep the file
+  and declaration for ten years after placing the equipment on the market.
+- Complete CE marking, traceability, contact details, applicable language
+  versions, frequency bands, maximum RF power and restrictions. Supply the
+  full declaration or RED Annex VII simplified declaration with the exact
+  address of the full text. The [repository template](eu/declaration-of-conformity.md)
+  includes Cyber Resilience Act wording. Its CRA-only short form cannot
+  serve as the RED declaration.
+- Check the EU-based economic operator requirement in [Regulation 2019/1020,
+  Article 4](https://eur-lex.europa.eu/eli/reg/2019/1020/oj/eng) and separately
+  assess RoHS, WEEE, battery, product safety and other applicable duties
+  and fees. This review covers only the radio and EMC routes in detail.
+
+## Home measurements that are worth keeping
+
+Use [the spectrum test builds](../radiant/samples/spectrum_tx/README.md)
+and [`tools/tinysa_compare.py`](../tools/tinysa_compare.py) for the BLE
+comparison. For a finished product also compare the same radio on its
+reference board and inside the production enclosure. Keep each run repeatable.
+
+1. **Define the run.** Record the unit, build, battery, channel, payload,
+   event interval, power and operating state. Include receive, sleep/wake,
+   highest traffic, and switching loads at several duty cycles. Photograph
+   the geometry, with distance, height, orientation, cables and antenna.
+2. **Check the chain.** Save a terminated-input trace, a known source check
+   and an ambient sweep with the device off. Record RBW, detector, sweep
+   points, dwell, attenuation, preamp, filters and instrument firmware.
+   Check for overload by varying attenuation and comparing corrected levels.
+   Protect the input from the carrier. A filter only helps inside its known
+   passband. Repeat the reference check at the end.
+3. **Search and repeat.** Sweep overlapping segments, long enough to
+   catch intermittent signals. Rotate the device, vary height and use both
+   polarisations. Hold everything else constant when changing one design
+   feature. Repeat peaks with another span or instrument to check images.
+   Mark masked, overloaded, uncalibrated and unsearched regions explicitly.
+   A quiet trace with insufficient sensitivity is inconclusive.
+4. **Investigate changes.** Use a close probe to locate a source, then
+   repeat at the original distance. Save raw traces including the baseline,
+   settings and photos for each revision. Never subtract an ambient trace
+   to manufacture a clean result. Recheck suspect bands at a quieter site.
+
+### From receiver power to a field estimate
+
+For a matched 50 Ω input, with uncorrected readings and consistent reference
+planes, use the following engineering calculation at each frequency.
+
+```text
+input dBµV  = input dBm + 106.99
+field dBµV/m = input dBµV + antenna factor dB/m
+               + cable and filter loss dB − external preamp gain dB
+```
+
+For example, −88 dBm at 900 MHz with a 27 dB/m antenna factor, 2 dB loss
+and no preamp gives **48 dBµV/m**, about 2 dB above the 3 m Class B reference.
+This hypothetical result merits investigation. Use measured corrections
+at the actual frequency. Do not double-count instrument gain, substitute
+an ideal dipole for calibration or report field strength from a near-field
+probe. Convert the measured floor by the same path.
+
+| Tempting shortcut | What it misses |
+|---|---|
+| Add 6 dB for grass, or declare with 6 dB to spare | Reflections can cancel as well as reinforce. A metal plane alone does not validate a site. No fixed allowance covers a null, overload or missing band. |
+| Use 300 kHz peak instead of CISPR 120 kHz, or compare 850 kHz peak with a 1 MHz average limit | Filter shape, detector response and burst timing matter. Neither is the specified substitution. The [Ultra specifications](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Specification) list filters up to 850 kHz and give sensitivity examples at 30 MHz. Measure sensitivity across the actual band. |
+| Use a 1 m sweep and subtract 9.54 dB automatically | The inverse-distance calculation assumes conditions that the close setup may violate. Keep the raw distance and use it for comparison. |
+| Call the unobserved spectrum clean | The original Ultra's approximately 6 GHz reach leaves gaps for both examples. Max hold cannot recover a burst the sweep missed. |
+
+### A shared facility for makers
+
+For the example above, a community site covering **30 MHz–12.75 GHz** could
+serve both the US certified-module host investigation and the EU spurious
+search with different procedures. It would still need suitable equipment
+for the other tests. Start with one frequency band and publish its limitations.
+
+**First milestone for a shared open-area site.** For 30 MHz–1 GHz under
+[C63.4-2014 §§5.4.1–5.4.4 and Annex D](https://law.resource.org/pub/us/cfr/ibr/inc/ieee/ieee.c63.4.2014.pdf#page=46),
+lay out the clear area and conductive plane from Figure 5 for the chosen
+distance. The standard discourages discontinuities over 3 cm, including
+gaps between electrical bonds. With the mast and turntable in place, measure
+normalised site attenuation in both polarisations and compare with the ideal
+values. The site criterion is ±4 dB. That tolerance applies to the site
+validation, never as a correction to a product reading. Confirm validation
+in the first year for new or changed sites. A separate validation applies
+above 1 GHz under §2.948(d).
+
+**Then build the open measurement workflow.**
+
+1. **Make the site reproducible.** Version the layout, test volume, antenna
+   positions, correction tables, calibration records and validation results
+   by band. Use a repeatable source to check drift each session. A drift
+   check supplements formal site validation.
+2. **Measure what the cheap setup misses.** Run the same units and modes
+   at the home setup and a suitable reference site. Include steady tones,
+   bursts, broadband noise and a switching driver. Remove and reposition
+   between runs. Publish disagreement by band, worst under-reading, missed
+   peaks and repeatability. Reserve other units for independent checks.
+3. **Budget uncertainty.** Include receiver response, antenna calibration,
+   cable loss, gain, mismatch, site, positioning and repeatability. State
+   the decision rule and applicable standard. Investigate disagreement
+   before relying on the method. No universal margin fixes unknown errors.
+4. **Automate the paperwork.** Extend the existing comparison workflow to
+   save raw data and hashes, correction sources and validity ranges, operator,
+   settings, photos, uncertainty, margins and a coverage map by mode and band.
+   Reject extrapolation beyond calibration data, stale calibration and missing inputs.
+   Have software flag gaps and draft reports for review. Keep measured values
+   distinct from predictions and human conclusions.
+
+### Release worksheet
+
+Copy this table for each hardware and firmware combination. Example entries
+are illustrative, with no measured results. For each open item record who
+will resolve it and the evidence needed before relying on that route.
+
+| Decision | Example entry for a replaceable-cell wheel sensor | Evidence to attach |
 |---|---|---|
-| Speed, cadence, power, heart-rate, temperature, TPMS sensors | **Good** | Battery-only, no cables, and a lost message is harmless |
-| Bike light, radar, handlebar remote | **Good**, if a brake or turn signal is not involved | An LED driver is the likeliest new emission. A brake or turn signal that fails is a safety matter, which weakens a written immunity case |
-| Shifting, dropper post, suspension actuators | **Arguable** | An unintended movement is a safety matter, and 489-17 forbids any "loss of user control functions". Pay for the swept immunity tests |
-| E-bike controller, display, battery management | **No** | In the EU a standard e-bike is assessed with EN 15194, which includes its own EMC tests. In the US, use the [vehicle exemption](radiant-fcc-exemptions.md) instead |
-| Mains-powered products: home bridge, treadmill console, fan | **No** | Conducted emissions, surges, transients and dips need a LISN and generators this setup does not have |
-| CGM, blood pressure | **No** | Medical-device rules apply |
-| USB dongle | **Weak** | It is a computer peripheral with a cable port. The FCC treats it as a digital device, and the EU adds its cable tests |
+| Customer and use | 20 riders keep the units. Treat as retail. | Offer, manual, markets, traceable batch and build ID |
+| US transmitter | Proprietary frames on a BLE-capable module. Grant coverage open. | FCC ID, grant notes, mode comparison, antennas, exposure, integration checks |
+| US digital | Also advertised for indoor trainers. Plan for Class B SDoC. | Function analysis, US responsible party, facility record, signed report and user information |
+| EU spectrum | Confirm non-FHSS scope and actual maximum EIRP. | Clause-by-clause report mapping, uncovered tests, final host results and assessment route |
+| EU EMC and safety | Wheel counts and stale readings monitored. | Risk analysis, acceptance criteria, test logs, exposure and battery assessment |
+| Other release duties | Determine applicable cyber and market obligations. | Applicable acts, declarations, labels, instructions, economic operators, production checks and change log |
 
-## What this leaves out
-
-A RadiANT product is radio equipment, so the whole RED applies, not only EMC.
-Two more parts of it apply to every product. Each needs its own assessment in
-the technical file.
-
-- **Cybersecurity, RED Article 3(3)(d), (e) and (f)**, in force from 1 August
-  2025 until the Cyber Resilience Act replaces it.
-  [radiant-eu-review.md](radiant-eu-review.md#what-the-rules-say) covers which
-  RadiANT products it reaches. A wearable such as a heart-rate strap is in
-  scope even offline. It also covers the trap that matches the one above: a
-  product in scope that does not apply EN 18031 in full needs a notified body.
-- **Safety and RF exposure, RED Article 3(1)(a).** It applies "with no voltage
-  limit", so unlike the Low Voltage Directive it covers a coin-cell sensor.
-  Module A applies, so this is also self-declared. The usual standards are
-  EN 62368-1 (battery, heat and enclosure) and EN 62479. EN 62479 lets
-  low-power equipment show RF-exposure compliance without measurement. The
-  [declaration template](eu/declaration-of-conformity.md) already lists both.
-
-RoHS, WEEE, the battery rules and CE-marking duties are also outside this
-review.
-
-## What the pre-certification tools should do
-
-`tools/tinysa_compare.py` compares RadiANT's spectrum with BLE's. A second
-script for emissions should:
-
-- **Load correction tables** for the antenna factor, cable loss and filter
-  loss, and apply them on the host. The tinySA has a 20-point
-  [correction table](https://tinysa.org/wiki/pmwiki.php?n=TinySA4.MenuTree),
-  but whether it can hold an antenna factor is not documented.
-- **Scan in segments:**
-  - normal mode up to its limit;
-  - Ultra mode above that, with every peak above 800 MHz retuned to reject
-    images;
-  - peak detector, 300 kHz, max hold, and no averaging.
-- **Run the [three sweeps](#the-site):**
-  - the ambient, with the product off;
-  - the pre-scan, which lists the frequencies above the ambient;
-  - the final measurement of each frequency, prompting the operator through
-    heights, polarisations and rotations and keeping the maximum;
-  - flag each emission within a few dB of the ambient.
-- **Draw the limit lines:**
-  - FCC §15.109 Class B;
-  - the EN 300 328 receive and transmit limits, converted as above;
-  - extrapolation from 1 m, and the 6 dB site allowance, each switchable and
-    printed on the plot.
-- **Report the margin in dB**, never "pass", together with the noise floor at
-  each frequency.
-- **Write the record:** the §2.938(b) fields, the §2.948(b) facility
-  description, the list of deviations, the photographs the operator supplies,
-  and the module-alone vs finished-product comparison for the EU file.
-
-## Open questions
-
-1. Read ANSI C63.4-2014, and check that the 6 dB allowance and the deviations
-   table match its clauses 4.2 (instrumentation) and 5 (sites).
-2. Measure the tinySA Ultra's noise floor in Ultra mode at 800 MHz to 1 GHz,
-   with and without the LNA.
-3. Why EN 301 489-17 V3.3.1 loses the presumption when its clause 6 is applied,
-   and why its change history claims radiated emissions from radio equipment
-   when its normative text excludes them.
-4. Canada (ISED) and the UK, which this review has not checked.
+With only the example entries, **hold retail release**. A clear record of
+which requirement lacks evidence lets a maker seek just the missing capability,
+borrow it, redesign around it or limit the activity to a genuine development
+route that meets its own conditions.
