@@ -182,6 +182,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_TIRE
   src/profiles/radiant_act_tire.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_SHIFTING
+  src/profiles/radiant_act_shifting.c)
 # The active aero element (future-components section 4).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_AERO
   src/profiles/radiant_act_aero.c)
@@ -264,6 +266,7 @@ if(CONFIG_RADIANT_BRIDGE)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_LIVENESS src/bridge/radiant_liveness.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_MATTER_MAP src/bridge/radiant_matter.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_ZBUS_SINK src/bridge/radiant_zbus_sink.c)
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_FAN_SINK src/bridge/radiant_fan_sink.c)
   # Without this the sink list's start and end symbols do not exist.
   zephyr_linker_sources(SECTIONS src/bridge/radiant_bridge_sections.ld)
 endif()

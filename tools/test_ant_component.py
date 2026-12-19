@@ -1171,6 +1171,130 @@ class GearChangerTests(unittest.TestCase):
         self.c.advance(500)
         self.assertEqual(self.ctl.result(self.shift(1, 2))[0], A.EXECUTING)
 
+    # Phase 4 model fixes (shifting 5.2, 5.4, 5.5, section 6)
+
+    def test_impact_during_a_shift_counts_a_failed_shift(self):
+        self.shift(1)
+        self.c.impact()
+        self.assertEqual(A.decode_page(A.KIND_GEAR_CHANGER,
+                                       self.c.kind_page(2))["failed"], 1)
+
+    def test_page2_trim_without_trim_is_0x82(self):
+        """5.2 byte 2: 0x82, not supported, on a gear changer with no trim
+        (it read 0)."""
+        self.assertEqual(self.c.kind_page(2)[2], 0x82)
+        c = make("gear_changer", gear_count=2, trim_steps=3, gc_type=A.GC_FRONT)
+        self.assertEqual(c.kind_page(2)[2], 0x00)
+
+    def test_page2_counters_restart_with_a_new_session(self):
+        self.c.gear = 10
+        self.c.refused[1] = 3
+        self.c.failed_count = 2
+        self.c.decision_reason = 3
+        self.c.power_loss(0)
+        f = A.decode_page(A.KIND_GEAR_CHANGER, self.c.kind_page(2))
+        self.assertEqual((f["refused_harder"], f["failed"],
+                          f["automatic_seen"]), (0, 0, 0))
+
+    def test_reason_travels_in_a_kind_body(self):
+        body = A.encode_control_point(A.KIND_GEAR_CHANGER, {
+            "opcode": A.OP_GC_SHIFT, "request_sequence": 1, "n": 1,
+            "reason": A.CR_FORWARDED << 4})
+        self.assertEqual(body, bytes([0x10, 1, 1, 0x40]))
+        f = A.decode_control_point(A.KIND_GEAR_CHANGER, body + b"\xFF" * 4,
+                                   radiant=True)
+        self.assertEqual(f["reason"], 0x40)
+
+    def test_trim_parameter_is_the_trim(self):
+        c = make("gear_changer", gear_count=2, trim_steps=3, gc_type=A.GC_FRONT)
+        c.confirm_stationary()
+        ctl = radiant(c)
+        set18 = {"opcode": A.OP_SET_PARAMETER, "parameter": 18,
+                 "value_length": 1}
+        self.assertEqual(run(c, ctl, dict(set18, value=4)),
+                         (A.REJECTED, A.R_OUT_OF_RANGE))
+        self.assertEqual(run(c, ctl, dict(set18, value=2))[0], A.COMPLETED)
+        self.assertEqual(c.trim, 2)
+        ctl.send({"opcode": A.OP_GC_TRIM, "request_sequence": 1, "n": -1})
+        self.assertEqual(c.params[18], 1)
+        self.c.confirm_stationary()
+        self.assertEqual(run(self.c, self.ctl, dict(set18, value=1)),
+                         (A.REJECTED, A.R_NOT_SUPPORTED))
+
+    def test_low_battery_parameter(self):
+        self.c.confirm_stationary()
+        app = radiant(self.c, key=bytes(range(16, 32)), window=A.WINDOW_APP)
+        self.assertEqual(run(self.c, app, {
+            "opcode": A.OP_SET_PARAMETER, "parameter": 26, "value": 30,
+            "value_length": 1})[0], A.COMPLETED)
+        self.c.set_battery(25)
+        self.assertEqual(self.ctl.result(self.shift(1)),
+                         (A.BLOCKED, A.R_BATTERY))
+
+    # Phase 4 C port review (shifting 3.1, 3.6, 3.7, 3.9, 5.2)
+
+    def test_set_gear_after_stop_is_not_cancelled_by_it(self):
+        """STOP ends the move in progress; a SET_GEAR after it supersedes
+        that move and runs to its gear (it used to end at the next gear,
+        cancelled by the earlier STOP)."""
+        self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 6})
+        self.c.advance(30)
+        self.ctl.send({"opcode": A.OP_STOP})
+        n = self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 9})
+        self.c.advance(1000)
+        self.assertEqual(self.ctl.result(n)[0], A.COMPLETED)
+        self.assertEqual(self.c.gear, 9)
+
+    def test_lost_position_reads_0xfe(self):
+        self.c.impact()
+        self.assertEqual(self.c.kind_page(1)[2], 0xFE)
+
+    def test_unconfigured_toggle_and_goto_are_blocked(self):
+        c = make("gear_changer")
+        ctl = radiant(c)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_GC_TOGGLE,
+                                      "request_sequence": 1}),
+                         (A.BLOCKED, A.R_NOT_CONFIGURED))
+
+    def test_a_rear_that_lost_its_gear_trims_neutral(self):
+        c = make("gear_changer", gear_count=2, trim_steps=3, gc_type=A.GC_FRONT)
+        c.hear_member(bytes([1, 0, 0xFE, 0xFF, 12, 0, 0, 0xFF]))
+        self.assertIsNone(c.front_trim())
+        c.hear_member(bytes([1, 0, 7, 0xFF, 12, 0, 0, 0xFF]))
+        self.assertEqual(c.front_trim(), 7)
+
+    def test_a_forward_is_asked_again_once(self):
+        class Member:
+            asked = 0
+
+            def result(self, handle):
+                return None
+
+            def retransmit(self, handle):
+                Member.asked += 1
+                return True
+        c = self.c
+        proc = type("P", (), {})()
+        c.forwards.append([proc, Member(), 1, c.now])
+        c._set = lambda *a, **k: None
+        c.advance(1500)
+        self.assertEqual(Member.asked, 1)
+
+    def test_a_step_after_stop_follows_the_stopped_move(self):
+        """3.9: STOP ends the move at the next gear and what waits; a step
+        that comes after it adds to that gear and runs once the move ends
+        (it used to wait forever, with no target)."""
+        self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 8})
+        self.c.advance(30)
+        self.ctl.send({"opcode": A.OP_STOP})
+        self.assertEqual(self.c.target, 5)
+        late = self.shift(1, 2)
+        self.assertEqual(self.ctl.result(late), (A.ACCEPTED, A.R_NONE))
+        self.c.advance(500)
+        self.assertEqual(self.ctl.result(late)[0], A.COMPLETED)
+        self.assertEqual(self.c.gear, 6)
+        self.assertIsNone(self.c.target)
+
 
 class StrengthTests(unittest.TestCase):
     def setUp(self):

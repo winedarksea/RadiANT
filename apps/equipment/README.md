@@ -147,6 +147,20 @@ mode automatic). Add `suspension_ble.conf` after `ble.conf` or `dual.conf`
 for the BLE kind number. Shell: `eq susp`, `eq susp auto <id> [reason]` and
 `eq susp travel <0.1 mm|none>`.
 
+`src/kind_shifting.c` is the gear changer (kind 7, `0x67`; ops in
+`radiant/src/profiles/radiant_act_shifting.c`, `docs/radiant-shifting.md`).
+`shifting_rear.conf` is device 3, the 12-speed primary rear, with an
+in-process front member (`EQUIPMENT_SHIFTING_SIM_FRONT`) so a forwarded
+front press runs on one board; `shifting_front.conf` device 4, a two-gear
+front with trim that trims by the heard rear gear; `shifting_hub.conf`
+device 5, an 8-speed hub with a ratio table. Add `shifting_ble.conf` after
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq gear`,
+`eq gear impact`, `eq gear auto <gear> [reason]`, `eq gear protect <mask>`,
+`eq gear hear <gear> [age ms]`, `eq gear wake` and `eq gear link on|off`.
+Levers: `apps/remote` with `shift_lever_two_button.conf`,
+`shift_lever_four_button.conf`, `shift_lever_left.conf` or
+`shift_lever_right.conf`.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

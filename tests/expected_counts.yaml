@@ -158,7 +158,9 @@
 # 2026-12-19 (bluefin dropper, EC plan 4 wave B): 81, radiant.dropper (the dropper kind).
 # 2026-12-19 (bluefin susp, EC plan 4 wave B): 82, radiant.act_suspension (the suspension kind).
 # 2026-12-19 (bluefin aero, EC plan 4 wave B): 83, radiant.act_aero (the aero kind).
-min_scenarios: 83
+# 2026-12-19 (bluefin gear, EC plan 4 wave B): 84, radiant.act_shifting (the gear changer kind).
+# 2026-12-19 (bluefin fansink, EC plan 5b): 85, radiant.fan_sink (the bridge's fan sink).
+min_scenarios: 85
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -583,7 +585,11 @@ min_scenarios: 83
 # 2026-12-19 (bluefin dropper, EC plan 4 wave B): +27 (radiant.dropper, new): 30975 + 27.
 # 2026-12-19 (bluefin susp, EC plan 4 wave B): +21 (radiant.act_suspension, new): 31002 + 21.
 # 2026-12-19 (bluefin aero, EC plan 4 wave B): +30 (radiant.act_aero, new): 31023 + 30.
-min_testcases: 31053
+# 2026-12-19 (bluefin gear, EC plan 4 wave B): +30 (radiant.act_shifting, new): 31053 + 30;
+# +1 remote.link (a one-button gear pod states its side), +6 radiant.act_shifting
+# (the review's cases): 31090.
+# 2026-12-19 (bluefin fansink, EC plan 5b): +19 (radiant.fan_sink, new): 31090 + 19.
+min_testcases: 31109
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1278,6 +1284,12 @@ min_cases.radiant.act_strength: 30
 # written out (26), every aero.json vector and trace byte string (2), and the aero
 # model's parity transcripts on both bindings replayed (2).
 min_cases.radiant.act_aero: 30
+# radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
+# the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
+# fan kind on the core, a simulated channel): command bytes, levels, rate limit,
+# override by page 1 and by result, stop after T, link loss, restart, fallback,
+# refusals, heart rate to fan, the persist hook, a STOP given up, a renewed override.
+min_cases.radiant.fan_sink: 19
 # radiant.dropper (2026-12-19, bluefin dropper, EC plan 4 wave B): radiant/tests/dropper -
 # every tests/vectors/ecomp/dropper.json vector byte-exact (1), the section 24
 # cases and the dropper traces hand-ported (24), and the dropper model's parity
@@ -1288,6 +1300,12 @@ min_cases.radiant.dropper: 27
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
 # model's suspension parity transcripts replayed on both bindings (2).
 min_cases.radiant.act_suspension: 21
+# radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
+# the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
+# every shifting.json vector and the trace byte strings, the reason in kind bodies and
+# the Data bounds (3), and the model's gear changer transcripts replayed on both
+# bindings (1). 36 with the review's six cases.
+min_cases.radiant.act_shifting: 36
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -1530,4 +1548,5 @@ min_cases.equipment.glue: 10
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
-min_cases.remote.link: 10
+# 2026-12-19 (bluefin gear): 11, the side in the control description.
+min_cases.remote.link: 11
