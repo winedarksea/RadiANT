@@ -3375,6 +3375,8 @@ class Component:
             self._set_mode(MODE_DEGRADED, COMPONENT, CR_NONE)
         self._status_record(ST_FAULTS)
         self._on_fault(rec)
+        if severity and degraded:
+            self._end_motion_for(R_FAULT)
 
     def _on_fault(self, rec):
         pass
@@ -3646,6 +3648,11 @@ class Component:
             slot.last_heard = self.now
             if proc.rank == RANK_RIDER:
                 self.last_rider_heard = self.now
+                # 9: *at fallback* is a current state, and the timer that
+                # set it runs again from here
+                if self.at_fallback:
+                    self.at_fallback = False
+                    self.state_page_changed()
         self._keep_awake()
         if opcode not in self.command_set() or (
                 opcode == OP_ADD_CONTROLLER and transport != TRANSPORT_BLE):
@@ -3980,6 +3987,25 @@ class Component:
         self.log_event(EV_LOCK_CHANGED, [self.lock_state(), slot & 0xFF])
         self._status_record(ST_MODE)
         self.state_page_changed()
+        self._end_motion_for(R_LOCKED)
+
+    def _end_motion_for(self, reason):
+        """The lock, a fault that degrades the component and a low battery
+        end the motion in flight (12.12, 9), *failed* with the gate's
+        reason, unless the kind lets it go on (motion_survives: the motion
+        to the lock position, a move to the safe state)."""
+        m = self.motion
+        if m is None or m.terminal or self.motion_survives(m, reason):
+            return
+        stop = getattr(self, "stop_motion", None)
+        if stop is not None:
+            stop()
+        m = self.motion
+        if m is not None and not m.terminal:
+            self._set(m, FAILED, reason)
+
+    def motion_survives(self, proc, reason):
+        return False
 
     def lock_state(self):
         return 1 if self.locked else 0
@@ -4833,6 +4859,7 @@ class Component:
     def set_battery(self, percent):
         self.battery = percent
         if self.battery_low():
+            self._end_motion_for(R_BATTERY)
             self.on_low_battery()
 
     def battery_low(self):
@@ -4855,8 +4882,10 @@ class Component:
         self._tick_gestures()
         self._tick_comm_loss()
         self.s28.tick(self)
-        self.tick_kind()
+        # 14.1: a command past its maximum age expires before the kind's
+        # tick could start it
         self._expire_waiting()
+        self.tick_kind()
 
     def tick_kind(self):
         pass
@@ -6249,7 +6278,8 @@ class Brake(Component):
         # available, 3 not supported.
         self.demand = SIG_NOT_SUPPORTED if demand_source == 0xFD else 0
         self.engagement = SIG_NOT_SUPPORTED if engagement_source == 0xFD else 0
-        self.effort = 0xFD if effort_source == 0xFD else 0
+        # unknown until the sensor's first reading (3.6 byte 5)
+        self.effort = 0xFD if effort_source == 0xFD else 0xFF
         self.app_signal = 0
         self.count = 0
         self.change_t = None
@@ -6297,7 +6327,7 @@ class Brake(Component):
         f = proc.fields
         if proc.opcode == OP_BRAKE_SET_ABS_MODE and f["abs_mode"] > 3:
             return REJECTED, R_OUT_OF_RANGE
-        if proc.opcode == OP_CALIBRATE and f.get("routine", 0) not in (0, 1, 2):
+        if proc.opcode == OP_CALIBRATE and f.get("routine", 0) not in (1, 2):
             return REJECTED, R_NOT_SUPPORTED
         if proc.opcode == OP_RESET_COUNTERS and f.get("group", 0xFF) not in (
                 1, 0xFF):
@@ -6320,6 +6350,36 @@ class Brake(Component):
 
     def reset_counters(self, group):
         self.episodes = self.cycles = self.wheel_lift = 0
+        self.state_page_changed()       # page 2's counts (12.5)
+
+    # The device's own calibration (3.12): routine (1 effort zero, 2 full
+    # scale) -> True when it ran and stored its result. None: it cannot.
+    calibrator = None
+
+    def op_calibrate(self, proc):
+        """Routines 1 and 2 run on the device's effort sensor, which stores
+        the result. Without an effort source or a calibrator the routine is
+        *rejected: not supported*; one that fails ends *failed: sensor*.
+        Never a measured success for a routine not run."""
+        routine = proc.fields.get("routine", 0)
+        if self.sources[2] == 0xFD or self.calibrator is None:
+            return self._set(proc, REJECTED, R_NOT_SUPPORTED)
+        if not self.calibrator(routine):
+            return self._set(proc, FAILED, R_SENSOR)
+        self.config_rev = (self.config_rev + 1) & 0xFF
+        self.log_event(EV_CALIBRATION, [routine, 0])
+        if self.calibration_needed:
+            self.calibration_needed = False
+            self.state_page_changed()
+            self.notify_data()
+        self._done(proc)
+
+    def set_calibration_needed(self, needed):
+        """Page 1 byte 6 bit 4 (cleared by a successful Calibrate)."""
+        if self.calibration_needed != needed:
+            self.calibration_needed = needed
+            self.state_page_changed()
+            self.notify_data()
 
     # --- the three signals (3.3) ---
 
@@ -6332,8 +6392,15 @@ class Brake(Component):
             return self.demand
         return None
 
+    @staticmethod
+    def _effort_ok(effort):
+        """3.6 byte 5: 0-100 %, 0xFE not available, 0xFF unknown; any
+        other value is no reading."""
+        return effort is not None and (0 <= effort <= 100 or
+                                       effort in (0xFE, 0xFF))
+
     def _signals_changed(self, effort=None):
-        if effort is not None and self.sources[2] != 0xFD:
+        if self._effort_ok(effort) and self.sources[2] != 0xFD:
             self.effort = effort
         signal = self.application_signal()
         signal = 0 if signal is None else signal
@@ -6369,7 +6436,8 @@ class Brake(Component):
         """The engagement sensor (line pressure, caliper force, torque)."""
         if self.engagement in (0, 1):
             self.engagement = 1 if engaged else 0
-        if self.application is not None and effort is not None:
+        if self.application is not None and effort is not None and \
+                0 <= effort <= 100:
             self.application["peak"] = max(self.application["peak"], effort)
         self._signals_changed(effort)
 
@@ -6380,7 +6448,8 @@ class Brake(Component):
         if self.engagement in (0, 1):
             self.engagement = 1 if applied else 0
         self._signals_changed(effort)
-        if self.application is not None and effort is not None:
+        if self.application is not None and effort is not None and \
+                0 <= effort <= 100:
             self.application["peak"] = max(self.application["peak"], effort)
 
     def engagement_sensor(self, ok, effort_too=True):
@@ -6397,8 +6466,9 @@ class Brake(Component):
             self.raise_fault(*rec, degraded=False)
         else:
             self.engagement = self.demand if self.demand in (0, 1) else 0
+            # unknown until the sensor's next reading (3.6 byte 5)
             if effort_too and self.sources[2] != 0xFD and self.effort == 0xFE:
-                self.effort = 0
+                self.effort = 0xFF
             self.clear_fault(rec)
         self._signals_changed()
 
@@ -6414,8 +6484,8 @@ class Brake(Component):
             if self.application is not None:
                 self.application["episodes"] = min(
                     0xFF, self.application["episodes"] + 1)
-            self.state_page_changed()
         self.cycles = (self.cycles + 1) & 0xFFFF
+        self.state_page_changed()           # page 2's counts (12.5)
 
     def abs_end(self):
         """The end of control: the episode is logged (3.12 event 17: the
@@ -6434,6 +6504,7 @@ class Brake(Component):
         """The ABS unit saw the rear wheel lift (page 2 byte 7, wrapping)."""
         if self.abs_fitted:
             self.wheel_lift = (self.wheel_lift + 1) & 0xFF
+            self.state_page_changed()       # page 2 byte 7 (12.5)
 
     # Page 2 byte 1 bits 4-7: the category of each of the maker's modes
     # (parameter 21's Off, Road, Trail, Wet). Off is ABS state 4 on page 1,
@@ -6581,6 +6652,12 @@ class Aero(_Moving):
 
     def lock_state(self):
         return self.lock
+
+    def motion_survives(self, proc, reason):
+        """Aero ends its own motions: LOCK starts the motion to the lock
+        position, a low battery its fallback, a jam fails the motion
+        (jam_now); the common rule leaves them to it."""
+        return True
 
     def _basis(self):
         if self.lock == LOCK_NOT_VERIFIED or self.feedback == 0:
@@ -7471,12 +7548,43 @@ class Fan(_Moving):
                   remaining=_remaining_s(self._spin_ms(0)))
 
     def op_cancel(self, proc):
-        """The speed reached becomes the requested speed."""
+        """The speed reached becomes the requested speed: the accepted
+        value at or below it, completed with the fan's own basis.
+        OWNER-PENDING: CANCEL basis and step (fan CANCEL item)."""
         m = self.motion
         if m is not None and not m.terminal:
             self._set(m, CANCELLED, R_NONE)
-        self.requested = int(round(self.speed))
-        self._done(proc)
+        self.requested = self.accepted_below(self.speed)
+        self._done(proc, self._basis())
+
+    def accepted_below(self, speed):
+        """The highest value the fan accepts (12.3) at or below `speed`: a
+        step's read-back on a stepped fan, a whole percent from the lowest
+        running speed up on a continuous one, else 0."""
+        whole = int(speed + 1e-9)
+        if self.steps:
+            for step in range(self.steps, 0, -1):
+                if step * 100 // self.steps <= whole:
+                    return step * 100 // self.steps
+            return 0
+        return whole if whole >= self.lowest else 0
+
+    def stop_motion(self):
+        """The common rule ended the motion (lock, fault, battery): the
+        speed reached becomes the requested speed, as CANCEL."""
+        self.requested = self.accepted_below(self.speed)
+
+    def motion_survives(self, proc, reason):
+        """A fault or a low battery refuses increases only (12.6): a
+        decrease goes on."""
+        return reason in (R_FAULT, R_BATTERY) and self.requested <= self.speed
+
+    def _on_power_loss(self):
+        """RAM is gone and an unpowered fan stops (12.13)."""
+        self.speed = 0.0
+        self.requested = 0
+        self.oscillating = False
+        self.params.pop("last_on", None)
 
     def kop_10(self, proc):
         on = bool(proc.fields["on"])
@@ -7492,7 +7600,9 @@ class Fan(_Moving):
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)
         self._go(proc, self.accepted(target))
-        self._override_note(proc)
+        # as the common pipeline: a refused press starts no override
+        if not proc.terminal or proc.state == COMPLETED:
+            self._override_note(proc)
         return proc
 
     def fallback(self):
@@ -7518,6 +7628,7 @@ class Fan(_Moving):
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION
         self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, self.requested])
+        self.state_page_changed()       # page 1's requested speed (12.5)
         return True
 
     def tick_kind(self):
@@ -7540,15 +7651,18 @@ class Fan(_Moving):
             self.speed = float(self.requested)
             self.state_page_changed()
             if m is not None and not m.terminal:
-                if m.slot in (COMPONENT, LOCAL):
-                    m.state = COMPLETED
-                    self.motion = None
-                else:
-                    # completed with its basis (12.5): an estimating fan's
-                    # is estimated, an open-loop fan's assumed
-                    self._set(m, COMPLETED, self._basis())
+                # completed with its basis (12.5): an estimating fan's is
+                # estimated, an open-loop fan's assumed; the fan's own
+                # (its controls, automation, fallback) are reported too
+                self._set(m, COMPLETED, self._basis())
         else:
+            before = (int(round(self.speed)),
+                      abs(self.speed - self.requested) >= 0.5)
             self.speed += step if self.requested > self.speed else -step
+            # 12.5: page 1's speed or changing bit is a new snapshot
+            if (int(round(self.speed)),
+                    abs(self.speed - self.requested) >= 0.5) != before:
+                self.state_page_changed()
 
     def _basis(self):
         return BASIS_MEASURED if self.feedback == 2 else (
