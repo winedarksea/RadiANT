@@ -731,4 +731,69 @@ ZTEST(act_fixes, test_ctl_destroy_wipes)
 	zassert_false(f.ctl.have_session);
 }
 
+/* Phase 4 review M1/S1 (12.12, 9): the lock, a degrading fault and a low
+ * battery end the motion in flight, failed with the reason; a notice and
+ * a fault that does not degrade leave it. */
+ZTEST(act_fixes, test_end_motion_rule)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+	struct radiant_act_fault notice = { .severity = 0, .part = 1,
+					    .failure = 1, .maker_code = 0xFF };
+	struct radiant_act_fault mild = { .severity = 2, .part = 1, .failure = 2,
+					  .maker_code = 0xFF };
+	struct radiant_act_fault bad = { .severity = 2, .part = 1, .failure = 3,
+					 .maker_code = 0xFF };
+	struct radiant_act_proc *p;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	p = run(mv, sizeof(mv), 0);
+	zassert_equal(p->state, RADIANT_ACT_EXECUTING);
+	radiant_act_lock_now(&f.core, RADIANT_ACT_LOCAL);
+	zassert_equal(p->state, RADIANT_ACT_FAILED);
+	zassert_equal(p->reason, RADIANT_ACT_R_LOCKED);
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	p = run(mv, sizeof(mv), 0);
+	radiant_act_raise_fault(&f.core, &notice, true);
+	radiant_act_raise_fault(&f.core, &mild, false);
+	zassert_equal(p->state, RADIANT_ACT_EXECUTING, "%u", p->state);
+	radiant_act_raise_fault(&f.core, &bad, true);
+	zassert_equal(p->state, RADIANT_ACT_FAILED);
+	zassert_equal(p->reason, RADIANT_ACT_R_FAULT);
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	radiant_act_set_battery(&f.core, 90);
+	p = run(mv, sizeof(mv), 0);
+	radiant_act_set_battery(&f.core, 5);
+	zassert_equal(p->state, RADIANT_ACT_FAILED);
+	zassert_equal(p->reason, RADIANT_ACT_R_BATTERY);
+}
+
+/* Phase 4 review fan 1 (9): *at fallback* is a current state; a rider-rank
+ * command clears it, and the timer runs again from there. */
+ZTEST(act_fixes, test_at_fallback_rearms)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+
+	memset(&f, 0, sizeof(f));
+	f.rng = 0x9E3779B9u;
+	f.now = 1000;
+	test_kind_config(&f.cfg);
+	f.cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+	f.cfg.comm_loss_t_s = 2;
+	zassert_ok(radiant_act_core_init(&f.core, &f.cfg, &test_kind_ops, &f.kind,
+					 &IO, f.now));
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	(void)run(mv, sizeof(mv), 0);
+	step_to(f.now + 3000);
+	zassert_true(f.core.at_fallback);
+	(void)run(mv, sizeof(mv), 0);
+	zassert_false(f.core.at_fallback);
+	step_to(f.now + 3000);
+	zassert_true(f.core.at_fallback);
+}
+
 ZTEST_SUITE(act_fixes, NULL, NULL, NULL, NULL, NULL);

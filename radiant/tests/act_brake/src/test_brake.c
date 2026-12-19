@@ -311,7 +311,8 @@ ZTEST(act_brake, test_device2_abs_episode_and_summary)
 	zassert_equal(q.abs, RADIANT_ACT_BRAKE_ABS_INTERVENING);
 	zassert_equal(q.count, 1u, "a modulation cycle is not an application");
 	zassert_true(radiant_act_brake_ops.kind_page(&fx.core, 2, p));
-	expect_hex(p, "0214010100030000", 8);
+	/* SEQ 6: every count change is a new snapshot (12.5) */
+	expect_hex(p, "0216010100030000", 8);
 	radiant_act_brake_abs_end(&fx.core, fx.now);
 	zassert_equal(events(RADIANT_ACT_BRAKE_EV_ABS_EPISODE, ev), 1);
 	zassert_equal(ev[4] | ev[5] << 8, 1, "episode count");
@@ -418,6 +419,22 @@ ZTEST(act_brake, test_set_abs_mode_refused_while_riding)
 }
 
 /* Calibrate routines 1-2 and Reset Counters group 1 (3.12). */
+static int calibrated[3];
+
+static int calibrate_ok(void *user, uint8_t routine)
+{
+	ARG_UNUSED(user);
+	calibrated[routine % 3u]++;
+	return 0;
+}
+
+static int calibrate_fails(void *user, uint8_t routine)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(routine);
+	return -EIO;
+}
+
 ZTEST(act_brake, test_service_commands)
 {
 	static const uint8_t cal1[] = { 0x0E, 1 };
@@ -441,6 +458,7 @@ ZTEST(act_brake, test_service_commands)
 	zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
 	radiant_act_slot_of(&fx.core, (uint8_t)slot)->role = RADIANT_ACT_ROLE_SERVICE;
 	step_to(fx.now + 10);
+	fx.brake.calibrate = calibrate_ok;
 	p = ble(slot, cal1, sizeof(cal1), &cp);
 	zassert_not_null(p, "cp %u", cp);
 	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "%u/%u", p->state, p->reason);
@@ -628,6 +646,67 @@ ZTEST(act_brake, test_no_ble_no_notify)
 	fx.core.cfg.has_ble = false;
 	radiant_act_brake_lever(&fx.core, fx.now, true, -1);
 	zassert_equal(fx.notifies, 0);
+}
+
+/* Review 4 (3.12): Calibrate runs the device's routine through its hook;
+ * without one it is refused, a failing one ends *failed: sensor*, and a
+ * success clears calibration-needed and advances the configuration. */
+ZTEST(act_brake, test_calibrate_hook)
+{
+	static const uint8_t cal1[] = { 0x0E, 1 };
+	static const uint8_t cal2[] = { 0x0E, 2 };
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+	uint8_t rev;
+	int slot;
+
+	start(2);
+	slot = pair_app();
+	radiant_act_slot_of(&fx.core, (uint8_t)slot)->role = RADIANT_ACT_ROLE_SERVICE;
+	step_to(fx.now + 10);
+	p = ble(slot, cal1, sizeof(cal1), &cp);
+	zassert_equal(p->state, RADIANT_ACT_REJECTED);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_SUPPORTED);
+	zassert_equal(events(RADIANT_ACT_EV_CALIBRATION, NULL), 0);
+	fx.brake.calibrate = calibrate_fails;
+	p = ble(slot, cal1, sizeof(cal1), &cp);
+	zassert_equal(p->state, RADIANT_ACT_FAILED);
+	zassert_equal(p->reason, RADIANT_ACT_R_SENSOR);
+	radiant_act_brake_calibration_needed(&fx.core, true);
+	zassert_true(p1().calibration_needed);
+	memset(calibrated, 0, sizeof(calibrated));
+	fx.brake.calibrate = calibrate_ok;
+	rev = fx.core.config_rev;
+	p = ble(slot, cal2, sizeof(cal2), &cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "%u/%u", p->state, p->reason);
+	zassert_equal(calibrated[2], 1);
+	zassert_equal(fx.core.config_rev, (uint8_t)(rev + 1u));
+	zassert_false(p1().calibration_needed);
+	zassert_equal(events(RADIANT_ACT_EV_CALIBRATION, NULL), 1);
+}
+
+/* Review 10 (3.6): effort is unknown until the sensor reads; a value out
+ * of 0-100 and not a sentinel is not stored. Review 9 (12.5): page 2's
+ * counts advance SEQ. */
+ZTEST(act_brake, test_effort_unknown_and_count_seq)
+{
+	uint8_t seq;
+
+	start(2);
+	zassert_equal(fx.brake.effort, 0xFF);
+	radiant_act_brake_apply(&fx.core, fx.now, true, 40);
+	zassert_equal(fx.brake.effort, 40);
+	radiant_act_brake_apply(&fx.core, fx.now, true, 150);
+	zassert_equal(fx.brake.effort, 40);
+	seq = p1().seq;
+	radiant_act_brake_abs_cycle(&fx.core, fx.now);
+	zassert_not_equal(p1().seq, seq);
+	seq = p1().seq;
+	radiant_act_brake_abs_cycle(&fx.core, fx.now);
+	zassert_not_equal(p1().seq, seq);
+	seq = p1().seq;
+	radiant_act_brake_wheel_lift(&fx.core);
+	zassert_not_equal(p1().seq, seq);
 }
 
 ZTEST_SUITE(act_brake, NULL, NULL, NULL, NULL, NULL);
