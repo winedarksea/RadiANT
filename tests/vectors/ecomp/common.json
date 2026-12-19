@@ -642,7 +642,7 @@
       "hex": "3D553E3F1ABD6B1E"
     },
     {
-      "name": "page 60 result: joined, slot 2",
+      "name": "page 60 result: accepted, slot 2 pending key confirmation",
       "section": "§28.1.6",
       "page": 60,
       "fields": {
@@ -667,34 +667,6 @@
       "hex": "3C0001FFFFFFFFFF"
     },
     {
-      "name": "page 60 root frame 0: the component's X_AUTH root, wrapped",
-      "section": "§28.2.4",
-      "page": 60,
-      "fields": {
-        "pub_a": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F",
-        "pub_b": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F",
-        "shared": "606162636465666768696A6B6C6D6E6F707172737475767778797A7B7C7D7E7F",
-        "frame": "root",
-        "index": 0,
-        "k_root": "00112233445566778899AABBCCDDEEFF"
-      },
-      "hex": "3C037CD1CE0924D8"
-    },
-    {
-      "name": "page 60 root frame 3: the component's X_AUTH root, wrapped",
-      "section": "§28.2.4",
-      "page": 60,
-      "fields": {
-        "pub_a": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F",
-        "pub_b": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F",
-        "shared": "606162636465666768696A6B6C6D6E6F707172737475767778797A7B7C7D7E7F",
-        "frame": "root",
-        "index": 3,
-        "k_root": "00112233445566778899AABBCCDDEEFF"
-      },
-      "hex": "3C33DAF2F48B89B6"
-    },
-    {
       "name": "page 49 subpage 1: policy with page 1 X_AUTH declared",
       "section": "§28.2.1",
       "page": 49,
@@ -716,34 +688,90 @@
       "hex": "3101C4FFF100FFFF"
     },
     {
-      "name": "page 49 subpage 3: X_AUTH W 4, message index 70000",
+      "name": "broadcast root wrap to slot key, generation 0",
+      "section": "§28.2.4",
+      "crypto": "broadcast root wrap",
+      "fields": {
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 0,
+        "base_devnum": 4660,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF"
+      },
+      "hex": "9827C870C24D5714D50E6FFACDEB2433D77449DFAAAFB31E"
+    },
+    {
+      "name": "broadcast root wrap after one rotation, generation 1",
+      "section": "§28.2.5",
+      "crypto": "broadcast root wrap",
+      "fields": {
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 1,
+        "base_devnum": 4660,
+        "k_bcast": "F0E1D2C3B4A5968778695A4B3C2D1E0F"
+      },
+      "hex": "ED712433FBA51A6544CE5A8876A60D5DD10A328EF3F4BF90"
+    },
+    {
+      "name": "page 60 root frame 0: the broadcast root wrapped to slot 2, generation 0",
+      "section": "§28.2.4",
+      "page": 60,
+      "fields": {
+        "frame": "root",
+        "index": 0,
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 0,
+        "base_devnum": 4660,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF"
+      },
+      "hex": "3C039827C870C24D"
+    },
+    {
+      "name": "page 60 root frame 3: the broadcast root wrapped to slot 2, generation 0",
+      "section": "§28.2.4",
+      "page": 60,
+      "fields": {
+        "frame": "root",
+        "index": 3,
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 0,
+        "base_devnum": 4660,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF"
+      },
+      "hex": "3C3349DFAAAFB31E"
+    },
+    {
+      "name": "page 49 subpage 3: W 4, generation 1, key epoch 7, message index 70000",
       "section": "§28.2.3",
       "page": 49,
       "fields": {
         "subpage": 3,
         "w": 4,
+        "generation": 1,
+        "key_epoch": 7,
         "message_index": 70000
       },
-      "hex": "31030470110100FF"
+      "hex": "3103140700701101"
     },
     {
-      "name": "K_auth of a component, session 2712847316",
+      "name": "K_p1, the page 1 key, key epoch 7",
       "section": "§28.2.4",
-      "crypto": "K_auth, component",
+      "crypto": "K_p1",
       "fields": {
-        "k_root": "00112233445566778899AABBCCDDEEFF",
-        "session_id": 2712847316,
-        "devnum": 4660
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "key_epoch": 7,
+        "base_devnum": 4660,
+        "kdf_block": "01706731000700000034120080"
       },
-      "hex": "B9F7D7DDBF9D32A6CB7356DAEFF5CCCB"
+      "hex": "B380D9FAB2461BCF41980447D5BD7F65"
     },
     {
-      "name": "X_AUTH window tag, W 4, window at message 12",
-      "section": "§28.2.5",
+      "name": "X_AUTH window tag, W 4, key epoch 7, window at message 12",
+      "section": "§28.2.6",
       "crypto": "X_AUTH window tag, component",
       "fields": {
-        "k_root": "00112233445566778899AABBCCDDEEFF",
-        "session_id": 2712847316,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "key_epoch": 7,
+        "base_devnum": 4660,
         "devnum": 4660,
         "window_start": 12,
         "pages": [
@@ -753,15 +781,16 @@
           "011464FF005200FF"
         ]
       },
-      "hex": "3F18986F"
+      "hex": "1C48A08D"
     },
     {
-      "name": "X_AUTH window tag, W 4, window at message 70000 (high bits in the epoch field)",
-      "section": "§28.2.5",
+      "name": "X_AUTH window tag, W 4, key epoch 7, window at message 70000 (index bits 16-23 in the nonce's epoch field)",
+      "section": "§28.2.6",
       "crypto": "X_AUTH window tag, component",
       "fields": {
-        "k_root": "00112233445566778899AABBCCDDEEFF",
-        "session_id": 2712847316,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "key_epoch": 7,
+        "base_devnum": 4660,
         "devnum": 4660,
         "window_start": 70000,
         "pages": [
@@ -771,7 +800,7 @@
           "011464FF005200FF"
         ]
       },
-      "hex": "699A0E0C"
+      "hex": "E4FC3ED7"
     }
   ]
 }

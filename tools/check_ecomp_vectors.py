@@ -102,7 +102,8 @@ COMMON_PAGES = {
     49.2: [k(1, 0, 8, 2), f("set_00", 2, 0, 16), f("set_10", 4, 0, 16),
            f("set_20", 6, 0, 16)],
     # Section 28 (Phase 2).
-    49.3: [k(1, 0, 8, 3), f("w", 2), f("message_index", 3, 0, 32)],
+    49.3: [k(1, 0, 8, 3), f("w", 2, 0, 4), f("generation", 2, 4, 4),
+           f("key_epoch", 3, 0, 16), f("message_index", 5, 0, 24)],
     60.0: [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
            f("has_ble", 3, 2, 1), f("x_auth", 3, 3, 1), k(3, 4, 4, 0),
            f("position", 4, 0, 16), f("room", 6), f("remaining_s", 7)],
@@ -426,6 +427,27 @@ def k_slot(shared, pub1, pub2):
     return CRYPTO.cmac(prk, SLOT_LABEL + lo + hi)
 
 
+# Section 28.2.4: the broadcast root, wrapped to one confirmed slot. The
+# enrolment wrap construction (CTR, then trunc64 CMAC, domain 0x06), keyed
+# from K_slot and the root's full generation, so no key and nonce repeat.
+def bcast_wrap_keys(k_slot_value, generation, base_devnum):
+    return (CRYPTO.kdf(k_slot_value, "bkw", generation, base_devnum),
+            CRYPTO.kdf(k_slot_value, "bkm", generation, base_devnum))
+
+
+def bcast_wrap(k_slot_value, generation, base_devnum, root):
+    k_wrap, k_mac = bcast_wrap_keys(k_slot_value, generation, base_devnum)
+    n = CRYPTO.nonce_block(0, base_devnum, 0, 0x06)
+    ct = CRYPTO.ctr_xor(k_wrap, n, root)
+    return ct + CRYPTO.cmac(k_mac, n + ct)[:8]
+
+
+def k_p1(fields):
+    """The page 1 key: KDF(K_bcast, "pg1", key epoch, base device number)."""
+    return CRYPTO.kdf(bytes.fromhex(fields["k_bcast"]), "pg1",
+                      fields["key_epoch"], fields["base_devnum"])
+
+
 def check_pairing(vec, raw, errors):
     fields = vec["fields"]
     page = vec["page"]
@@ -464,9 +486,9 @@ def check_pairing(vec, raw, errors):
         out[2:8] = data[6 * chunk:6 * chunk + 6]
     elif page == 60 and frame == "root":
         index = fields["index"]
-        wrapped = CRYPTO.pair_wrap_root(
-            bytes.fromhex(fields["shared"]), bytes.fromhex(fields["pub_a"]),
-            bytes.fromhex(fields["pub_b"]), bytes.fromhex(fields["k_root"]))
+        wrapped = bcast_wrap(bytes.fromhex(fields["k_slot"]),
+                             fields["generation"], fields["base_devnum"],
+                             bytes.fromhex(fields["k_bcast"]))
         if not 0 <= index < ROOT_FRAMES:
             errors.append("a root frame is index 0-3")
             return
@@ -496,18 +518,25 @@ def check_crypto(vec, errors):
         out = k_slot(bytes.fromhex(fields["shared"]),
                      bytes.fromhex(fields["pub_a"]),
                      bytes.fromhex(fields["pub_b"]))
-    elif what == "K_auth, component":
-        out = CRYPTO.kdf(bytes.fromhex(fields["k_root"]), "auth",
-                         fields["session_id"], fields["devnum"])
+    elif what == "K_p1":
+        out = k_p1(fields)
+        block = CRYPTO.kdf_block("pg1", fields["key_epoch"],
+                                 fields["base_devnum"])
+        if fields.get("kdf_block") and fields["kdf_block"] != block.hex().upper():
+            errors.append("kdf_block computed %s" % block.hex().upper())
+    elif what == "broadcast root wrap":
+        out = bcast_wrap(bytes.fromhex(fields["k_slot"]), fields["generation"],
+                         fields["base_devnum"], bytes.fromhex(fields["k_bcast"]))
     elif what == "X_AUTH window tag, component":
-        k_auth = CRYPTO.kdf(bytes.fromhex(fields["k_root"]), "auth",
-                            fields["session_id"], fields["devnum"])
+        k_auth = k_p1(fields)
         start = fields["window_start"]
         packets = [bytes.fromhex(x) for x in fields["pages"]]
         if start % len(packets):
             errors.append("window_start is not a multiple of W")
         if any(pkt[0] != 1 for pkt in packets):
             errors.append("a component window holds page 1 alone")
+        if not 0 <= start < (1 << 24):
+            errors.append("the message index is 24 bits")
         message = CRYPTO.nonce_block(start >> 16, fields["devnum"],
                                      start & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
         for pkt in packets:
