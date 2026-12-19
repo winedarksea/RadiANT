@@ -632,7 +632,7 @@ def header(seeds=SEEDS, steps=STEPS):
         rows = []
         for op, t, a, data, expect, ble in run.ops:
             rows.append("\t{ %d, %d, %d, %d, %d, %d, %s, %s, %s }," % (
-                op, a & 0xFF, len(data), len(expect), len(ble), t,
+                op, a & 0xFFFF, len(data), len(expect), len(ble), t,
                 blob(data), blob(expect), blob(ble)))
         cfg = blob(config_blob(variant_of(seed)))
         lines.append("static const struct gp_step gs%d[] = {" % seed)
