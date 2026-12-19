@@ -395,6 +395,11 @@ static struct radiant_act_proc *proc_new(struct radiant_act_core *c)
 	return p;
 }
 
+struct radiant_act_proc *radiant_act_proc_new(struct radiant_act_core *c)
+{
+	return proc_new(c);
+}
+
 /* ── Slots ──────────────────────────────────────────────────────────────── */
 
 struct radiant_act_slot *radiant_act_slot_of(struct radiant_act_core *c,

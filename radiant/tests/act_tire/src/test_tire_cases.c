@@ -1,0 +1,701 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The tire against future-components section 5 through the BLE Control
+ * Point, one case at a time: the target cases and the order of checks of
+ * 5.6, the safety rules of 5.8, Maintain (5.7), presets and parameters
+ * (5.4, 5.11), the pages (5.10) and the owner-pending rules the reference
+ * model follows. Several tests re-state a scenario of
+ * tests/vectors/ecomp/traces/tire.json (named in each) on the C.
+ */
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include "fixture.h"
+
+#define S(x) RADIANT_ACT_##x
+#define R(x) RADIANT_ACT_R_##x
+
+#define EXPECT(p, st, rs) expect_rs((p), (st), (rs), __LINE__)
+
+static void expect_rs(const struct radiant_act_proc *p, uint8_t st, uint8_t rs,
+		      int line)
+{
+	zassert_equal(p->state, st, "line %d: state %u reason %u, want %u %u",
+		      line, p->state, p->reason, st, rs);
+	zassert_equal(p->reason, rs, "line %d: state %u reason %u, want %u %u",
+		      line, p->state, p->reason, st, rs);
+}
+
+static struct radiant_act_tire *tire(void)
+{
+	return &tf.tire;
+}
+
+static void measure(int32_t p)
+{
+	radiant_act_tire_measure(&tf.core, tf.now, p, true);
+}
+
+static void kind_param(uint8_t pid, int64_t v)
+{
+	zassert_ok(radiant_act_tire_set_param(&tf.core, pid, v, true));
+}
+
+static int count_events(uint8_t code)
+{
+	int n = 0;
+
+	for (uint8_t i = 0; i < tf.core.ring_n; i++) {
+		struct radiant_act_p34 ev;
+
+		radiant_act_p34_decode(
+			tf.core.ring[(tf.core.ring_head + i) %
+				     RADIANT_ACT_EVENT_RING], &ev);
+		n += ev.code == code;
+	}
+	return n;
+}
+
+static bool has_fault(uint8_t sev, uint8_t part, uint8_t failure)
+{
+	for (uint8_t i = 0; i < tf.core.nfaults; i++) {
+		if (tf.core.faults[i].severity == sev &&
+		    tf.core.faults[i].part == part &&
+		    tf.core.faults[i].failure == failure) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static struct radiant_act_tire_p1 p1(void)
+{
+	uint8_t raw[8];
+	struct radiant_act_tire_p1 p;
+
+	tf_page(1, raw);
+	zassert_ok(radiant_act_tire_p1_decode(raw, &p));
+	return p;
+}
+
+static void tire_before(void *f)
+{
+	ARG_UNUSED(f);
+	tf_init(5, NULL);
+}
+
+/* Trace "device 5": both directions, the reservoir page, a static-only
+ * reading after the settle time (5.8 rule 7). */
+ZTEST(tire_cases, test_device5_static_settle)
+{
+	struct radiant_act_proc *up;
+	struct radiant_act_proc *down;
+
+	tf_control();
+	up = tf_set_pressure(4000, 0xFF);
+	EXPECT(up, S(EXECUTING), R(NONE));
+	zassert_equal(p1().target, 4000);
+	zassert_equal(radiant_act_tire_activity(&tf.core),
+		      RADIANT_ACT_TIRE_INFLATING);
+	tf_advance(10500);
+	/* there, but a static-only device verifies after the settle time */
+	EXPECT(up, S(EXECUTING), R(NONE));
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 4000);
+	zassert_equal(radiant_act_tire_activity(&tf.core),
+		      RADIANT_ACT_TIRE_MEASURING);
+	tf_advance(2000);
+	EXPECT(up, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(p1().pressure, 4000);
+	zassert_true(p1().target_set);
+	down = tf_set_pressure(2000, 0xFF);
+	EXPECT(down, S(EXECUTING), R(NONE));
+	zassert_equal(radiant_act_tire_activity(&tf.core),
+		      RADIANT_ACT_TIRE_DEFLATING);
+	tf_advance(13000);
+	EXPECT(down, S(COMPLETED), S(BASIS_MEASURED));
+	/* finer than tolerance from where it is */
+	EXPECT(tf_set_pressure(2003, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+}
+
+/* Progress and time remaining (page 33 bytes): 3000 -> 3500 hPa at
+ * 100 hPa/s. */
+ZTEST(tire_cases, test_progress_and_remaining)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	p = tf_set_pressure(3500, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_equal(p->progress, 0);
+	zassert_equal(p->remaining, 5, "remaining %u s", p->remaining);
+	tf_advance(2000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3200);
+	/* the model's int(): 199.5 of 500 hPa is 39 % */
+	zassert_true(p->progress >= 39 && p->progress <= 40, "progress %u",
+		     p->progress);
+	tf_advance(3000);
+	/* there and settling; the model leaves the last tick's figure */
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_true(p->progress >= 99, "progress %u", p->progress);
+	tf_advance(2000);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+}
+
+/* Trace "the order of checks" on device 7 (deflate only), plus the
+ * battery at check 4. */
+ZTEST(tire_cases, test_order_of_checks)
+{
+	struct radiant_act_proc *p;
+
+	tf_init_unset(7);
+	tf_control();
+	kind_param(RADIANT_ACT_TIRE_P_INST_CEILING, 6000);
+	/* 2: installation limits not set, before the range */
+	EXPECT(tf_set_pressure(9000, 0xFF), S(BLOCKED), R(NOT_CONFIGURED));
+	{
+		uint8_t raw[8];
+		struct radiant_act_tire_p3 p3;
+
+		tf_page(3, raw);
+		zassert_ok(radiant_act_tire_p3_decode(raw, &p3));
+		zassert_equal(p3.floor, 0xFFFE);
+		zassert_equal(p3.ceiling, 0xFFFE);
+	}
+	kind_param(RADIANT_ACT_TIRE_P_INST_FLOOR, 1500);
+	/* 3: out of range, never clamped */
+	EXPECT(tf_set_pressure(9000, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
+	zassert_false(tire()->has_target);
+	/* 5: an invalid reading */
+	radiant_act_tire_measure(&tf.core, tf.now, -1, false);
+	EXPECT(tf_set_pressure(3520, 0xFF), S(BLOCKED),
+	       R(MEASUREMENT_STALE));
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_INVALID);
+	measure(3500);
+	/* 6 before 7: inside the tolerance, a deflate-only device completes */
+	EXPECT(tf_set_pressure(3520, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	/* 7: direction */
+	EXPECT(tf_set_pressure(3600, 0xFF), S(REJECTED), R(DIRECTION));
+	EXPECT(tf_step(1), S(REJECTED), R(DIRECTION));
+	/* 4 after 3: a low battery blocks what is in range */
+	radiant_act_set_battery(&tf.core, 5);
+	EXPECT(tf_set_pressure(9000, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
+	EXPECT(tf_set_pressure(3000, 0xFF), S(BLOCKED), R(BATTERY));
+	radiant_act_set_battery(&tf.core, 80);
+	measure(3500);
+	p = tf_set_pressure(3000, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(10500);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+}
+
+/* 5.6: a target finer than the resolution is taken at the nearest step
+ * (half to even, as the model rounds). */
+ZTEST(tire_cases, test_resolution)
+{
+	tf_control();
+	EXPECT(tf_set_pressure(3504, 0xFF), S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3500);
+	EXPECT(tf_set_pressure(3516, 0xFF), S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3520);
+	zassert_equal(p1().target, 3520);
+}
+
+/* 5.8 rule 2: at most the maximum change per command. */
+ZTEST(tire_cases, test_max_change)
+{
+	tf_control();
+	kind_param(RADIANT_ACT_TIRE_P_MAX_CHANGE, 200);
+	EXPECT(tf_set_pressure(3500, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
+	EXPECT(tf_set_pressure(3200, 0xFF), S(EXECUTING), R(NONE));
+}
+
+/* Trace "device 6": pending while waiting for wheel speed (5.8 rule 8),
+ * then running; expired when the speed never comes, the earlier target
+ * kept. */
+ZTEST(tire_cases, test_device6_wheel_speed)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(6, NULL);
+	tf_control();
+	EXPECT(tf_param(RADIANT_ACT_P_DEFAULT_MAX_AGE, 500), S(COMPLETED), 0);
+	p = tf_set_pressure(2700, 0xFF);
+	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
+	zassert_equal(radiant_act_tire_activity(&tf.core),
+		      RADIANT_ACT_TIRE_PENDING);
+	tf_advance(2000);
+	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
+	radiant_act_tire_set_wheel_speed(&tf.core, 40);
+	tf_advance(100);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(10500);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 2700);
+	radiant_act_tire_set_wheel_speed(&tf.core, 0);
+	measure(-1);
+	p = tf_set_pressure(3000, 0xFF);
+	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
+	tf_advance(5100);
+	EXPECT(p, S(EXPIRED), R(NONE));
+	/* OWNER-PENDING (expired, never started): the target it would
+	 * have replaced */
+	zassert_equal(tire()->target, 2700);
+	zassert_equal(p1().target, 2700);
+	EXPECT(tf_set_pressure(2000, 0xFF), S(REJECTED), R(DIRECTION));
+	EXPECT(tf_step(-1), S(REJECTED), R(DIRECTION));
+}
+
+/* Trace "a tire STEP after the pressure drifted": the base is the
+ * pressure, presses stack on a running change. */
+ZTEST(tire_cases, test_step_base)
+{
+	struct radiant_act_proc *set;
+	struct radiant_act_proc *step;
+	struct radiant_act_proc *stack;
+
+	tf_control();
+	set = tf_set_pressure(3500, 0xFF);
+	tf_advance(8000);
+	EXPECT(set, S(COMPLETED), S(BASIS_MEASURED));
+	measure(3200);
+	step = tf_step(1);
+	EXPECT(step, S(EXECUTING), R(NONE));
+	zassert_equal(p1().pressure, 3200);
+	zassert_equal(p1().target, 3300);
+	stack = tf_step(1);
+	EXPECT(stack, S(EXECUTING), R(NONE));
+	EXPECT(step, S(SUPERSEDED), R(NONE));
+	zassert_equal(tire()->target, 3400);
+	tf_advance(5000);
+	EXPECT(stack, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3400);
+	/* idle and stale: no base */
+	tf_advance(11000);
+	EXPECT(tf_step(-1), S(BLOCKED), R(MEASUREMENT_STALE));
+	/* the configured steps differ up and down */
+	measure(3400);
+	kind_param(RADIANT_ACT_TIRE_P_STEP_DOWN, 50);
+	EXPECT(tf_step(-2), S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3300, "target %d", tire()->target);
+}
+
+/* A duplicate relative command (same request sequence) runs once. */
+ZTEST(tire_cases, test_duplicate_step)
+{
+	static const uint8_t step[] = { RADIANT_ACT_OP_STEP, 0x41, 1 };
+	struct radiant_act_proc *p;
+
+	tf_control();
+	zassert_equal(tf_write(step, sizeof(step)), RADIANT_BLE_ECOMP_ATT_OK);
+	p = tf_last();
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3100);
+	zassert_equal(tf_write(step, sizeof(step)), RADIANT_BLE_ECOMP_ATT_OK);
+	zassert_equal(tf_last(), p);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3100);
+	tf_advance(3500);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+}
+
+/* Supersession: a new target during a change applies from the current
+ * state. */
+ZTEST(tire_cases, test_supersession)
+{
+	struct radiant_act_proc *a;
+	struct radiant_act_proc *b;
+
+	tf_control();
+	a = tf_set_pressure(4000, 0xFF);
+	tf_advance(1000);
+	b = tf_set_pressure(2500, 0x22);
+	EXPECT(a, S(SUPERSEDED), R(NONE));
+	EXPECT(b, S(EXECUTING), R(NONE));
+	zassert_equal(radiant_act_tire_activity(&tf.core),
+		      RADIANT_ACT_TIRE_DEFLATING);
+	tf_advance(5000);
+	EXPECT(b, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 2500);
+}
+
+/* Trace "CANCEL in Maintain mode": the pressure reached becomes the
+ * setpoint; nothing tops it back up. */
+ZTEST(tire_cases, test_cancel_in_maintain)
+{
+	struct radiant_act_proc *p;
+	struct radiant_act_proc *m;
+	int autos;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(13000);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(tf_mode(RADIANT_ACT_TIRE_MAINTAIN)->state, S(COMPLETED));
+	zassert_equal(tf.core.mode, RADIANT_ACT_TIRE_MAINTAIN);
+	measure(3900);
+	tf_advance(100);
+	zassert_equal(count_events(S(EV_AUTOMATIC_CHANGE)), 1);
+	m = radiant_act_motion(&tf.core);
+	zassert_not_null(m);
+	zassert_equal(m->state, S(EXECUTING));
+	zassert_equal(tire()->target, 4000);
+	tf_advance(200);
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_CANCEL), S(COMPLETED), 0);
+	zassert_true(tire()->target >= 3920 && tire()->target <= 3940,
+		     "target %d", tire()->target);
+	autos = count_events(S(EV_AUTOMATIC_CHANGE));
+	tf_advance(5000);
+	zassert_true(radiant_act_tire_pressure(&tf.core) >= 3920 &&
+		     radiant_act_tire_pressure(&tf.core) <= 3940);
+	zassert_equal(count_events(S(EV_AUTOMATIC_CHANGE)), autos);
+	/* in Maintain, STEP steps from the setpoint */
+	EXPECT(tf_step(1), S(EXECUTING), R(NONE));
+	zassert_true(tire()->target >= 4020 && tire()->target <= 4040,
+		     "target %d", tire()->target);
+}
+
+/* Maintain: only an inflate-capable device takes it (5.7). */
+ZTEST(tire_cases, test_maintain_needs_inflate)
+{
+	tf_init(7, NULL);
+	tf_control();
+	EXPECT(tf_mode(RADIANT_ACT_TIRE_MAINTAIN), S(REJECTED),
+	       R(NOT_SUPPORTED));
+	zassert_equal(tf_mode(RADIANT_ACT_MODE_SERVICE)->state, S(COMPLETED));
+}
+
+/* Maintain's guards (5.8 rules 5, 8 and the pump's heat and reservoir):
+ * no top-up while any applies; one when they clear. */
+ZTEST(tire_cases, test_maintain_guards)
+{
+	tf_control();
+	EXPECT(tf_set_pressure(3000, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	zassert_equal(tf_mode(RADIANT_ACT_TIRE_MAINTAIN)->state, S(COMPLETED));
+	radiant_act_tire_set_too_hot(&tf.core, true);
+	measure(2900);
+	tf_advance(100);
+	zassert_is_null(radiant_act_motion(&tf.core));
+	radiant_act_tire_set_too_hot(&tf.core, false);
+	radiant_act_tire_set_reservoir_empty(&tf.core, true);
+	tf_advance(100);
+	zassert_is_null(radiant_act_motion(&tf.core));
+	radiant_act_tire_set_reservoir_empty(&tf.core, false);
+	tf_advance(100);
+	zassert_not_null(radiant_act_motion(&tf.core));
+	zassert_equal(count_events(S(EV_AUTOMATIC_CHANGE)), 1);
+	tf_advance(4000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3000);
+}
+
+/* A wheel-driven pump in Maintain waits for its wheel speed. */
+ZTEST(tire_cases, test_maintain_wheel_speed)
+{
+	tf_init(6, NULL);
+	tf_control();
+	EXPECT(tf_set_pressure(2500, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	zassert_equal(tf_mode(RADIANT_ACT_TIRE_MAINTAIN)->state, S(COMPLETED));
+	measure(2400);
+	tf_advance(100);
+	zassert_is_null(radiant_act_motion(&tf.core));
+	radiant_act_tire_set_wheel_speed(&tf.core, 40);
+	tf_advance(100);
+	zassert_not_null(radiant_act_motion(&tf.core));
+}
+
+/* OWNER-PENDING (a failed Maintain top-up drops the setpoint): the
+ * model's rule, and target set cleared with it. */
+ZTEST(tire_cases, test_maintain_failed_top_up)
+{
+	struct radiant_act_proc *m;
+
+	tf_control();
+	EXPECT(tf_set_pressure(3000, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	zassert_equal(tf_mode(RADIANT_ACT_TIRE_MAINTAIN)->state, S(COMPLETED));
+	measure(2900);
+	tf_advance(100);
+	m = radiant_act_motion(&tf.core);
+	zassert_not_null(m);
+	zassert_true(m->internal);
+	radiant_act_tire_measure(&tf.core, tf.now, -1, false);
+	EXPECT(m, S(FAILED), R(SENSOR));
+	zassert_false(tire()->has_target);
+	zassert_false(p1().target_set);
+	zassert_equal(p1().target, 0xFFFF);
+	radiant_act_clear_faults(&tf.core);
+	measure(2700);
+	tf_advance(1000);
+	zassert_is_null(radiant_act_motion(&tf.core));
+}
+
+/* Trace "a pump that pauses to cool": executing too hot, then on; a
+ * pause past the execution limit fails too hot; a start while hot waits
+ * pending. */
+ZTEST(tire_cases, test_too_hot)
+{
+	struct radiant_act_proc *up;
+	struct radiant_act_proc *hot;
+
+	tf_control();
+	up = tf_set_pressure(4000, 0xFF);
+	tf_advance(3000);
+	radiant_act_tire_set_too_hot(&tf.core, true);
+	tf_advance(100);
+	EXPECT(up, S(EXECUTING), R(TOO_HOT));
+	tf_advance(3000);
+	zassert_true(radiant_act_tire_pressure(&tf.core) >= 3290 &&
+		     radiant_act_tire_pressure(&tf.core) <= 3320);
+	radiant_act_tire_set_too_hot(&tf.core, false);
+	tf_advance(100);
+	EXPECT(up, S(EXECUTING), R(NONE));
+	tf_advance(10000);
+	EXPECT(up, S(COMPLETED), S(BASIS_MEASURED));
+	hot = tf_set_pressure(3000, 0xFF);
+	EXPECT(hot, S(EXECUTING), R(NONE));
+	radiant_act_tire_set_too_hot(&tf.core, true);
+	kind_param(RADIANT_ACT_TIRE_P_EXEC_LIMIT, 5);
+	tf_advance(100);
+	EXPECT(hot, S(EXECUTING), R(TOO_HOT));
+	tf_advance(5000);
+	EXPECT(hot, S(FAILED), R(TOO_HOT));
+	/* OWNER-PENDING (a failed SET_PRESSURE): the target before it */
+	zassert_equal(tire()->target, 4000);
+	measure(-1);
+	EXPECT(tf_set_pressure(3000, 0xFF), S(PENDING), R(TOO_HOT));
+}
+
+/* 5.6: a change past its execution limit fails timeout. */
+ZTEST(tire_cases, test_execution_limit)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(6, NULL);
+	tf_control();
+	radiant_act_tire_set_wheel_speed(&tf.core, 40);
+	kind_param(RADIANT_ACT_TIRE_P_EXEC_LIMIT, 2);
+	p = tf_set_pressure(3000, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(1900);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(200);
+	EXPECT(p, S(FAILED), R(TIMEOUT));
+	/* OWNER-PENDING: no target before it, so none now */
+	zassert_false(tire()->has_target);
+	zassert_false(tire()->target_set);
+	/* valves closed: the pressure stays where it got to */
+	{
+		uint16_t at = radiant_act_tire_pressure(&tf.core);
+
+		tf_advance(1000);
+		zassert_equal(radiant_act_tire_pressure(&tf.core), at);
+	}
+}
+
+/* Trace "a sensor that fails mid-change; a stale reading; an empty
+ * reservoir". */
+ZTEST(tire_cases, test_sensor_stale_reservoir)
+{
+	struct radiant_act_proc *p;
+	struct radiant_act_tire_p1 s;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(2000);
+	radiant_act_tire_measure(&tf.core, tf.now, -1, false);
+	EXPECT(p, S(FAILED), R(SENSOR));
+	zassert_true(has_fault(RADIANT_ACT_TIRE_FAULT_SENSOR_SEV,
+			       RADIANT_ACT_TIRE_FAULT_SENSOR_PART,
+			       RADIANT_ACT_TIRE_FAULT_SENSOR_FAIL));
+	s = p1();
+	zassert_equal(s.validity, RADIANT_ACT_TIRE_V_INVALID);
+	zassert_true(s.fault);
+	zassert_false(s.target_set);
+	measure(3200);
+	radiant_act_clear_faults(&tf.core);
+	zassert_equal(tf.core.nfaults, 0);
+	tf_advance(11000);
+	EXPECT(tf_set_pressure(4000, 0xFF), S(BLOCKED), R(MEASUREMENT_STALE));
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_STALE);
+	measure(3200);
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(1000);
+	radiant_act_tire_set_reservoir_empty(&tf.core, true);
+	tf_advance(100);
+	EXPECT(p, S(FAILED), R(RESERVOIR_EMPTY));
+	zassert_true(radiant_act_tire_pressure(&tf.core) >= 3290 &&
+		     radiant_act_tire_pressure(&tf.core) <= 3320);
+}
+
+/* Trace "a leak faster than the threshold" (5.8 rule 6): the leak event
+ * 17 and fault (degraded, other, leaking); inflation stops when the loss
+ * outruns the pump; a slow leak raises nothing. */
+ZTEST(tire_cases, test_leak)
+{
+	struct radiant_act_proc *p;
+
+	zassert_equal(tf.cfg.features, 9371717u);
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(1000);
+	radiant_act_tire_set_leak(&tf.core, 1500);
+	tf_advance(100);
+	EXPECT(p, S(FAILED), R(LEAK));
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LEAK), 1);
+	zassert_true(count_events(S(EV_FAULT_RAISED)) >= 1);
+	zassert_true(has_fault(RADIANT_ACT_TIRE_FAULT_LEAK_SEV,
+			       RADIANT_ACT_TIRE_FAULT_LEAK_PART,
+			       RADIANT_ACT_TIRE_FAULT_LEAK_FAIL));
+	zassert_equal(tf.core.mode, RADIANT_ACT_MODE_MANUAL);
+	zassert_false(tire()->target_set);
+	EXPECT(tf_set_pressure(3000, 0xFF), S(BLOCKED), R(FAULT));
+	/* the event and fault are raised once */
+	tf_advance(1000);
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LEAK), 1);
+}
+
+ZTEST(tire_cases, test_slow_leak)
+{
+	uint16_t before;
+
+	before = radiant_act_tire_pressure(&tf.core);
+	/* 1 hPa/s = 600 in 0.1 hPa/min, under the default 1000 */
+	radiant_act_tire_set_leak(&tf.core, 10);
+	tf_advance(2000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), before - 2);
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LEAK), 0);
+	zassert_equal(tf.core.nfaults, 0);
+	/* a lower threshold (parameter 27) makes it a leak */
+	kind_param(RADIANT_ACT_TIRE_P_LEAK, 500);
+	tf_advance(100);
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_LEAK), 1);
+}
+
+/* 5.8 rule 5: low battery stops a change (failed: battery), the target
+ * becomes the pressure; new changes are blocked. */
+ZTEST(tire_cases, test_low_battery)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(1000);
+	radiant_act_set_battery(&tf.core, 5);
+	EXPECT(p, S(FAILED), R(BATTERY));
+	zassert_equal(tire()->target, 3100);
+	EXPECT(tf_set_pressure(3500, 0xFF), S(BLOCKED), R(BATTERY));
+	/* HOLD passes only check 1: always obeyed */
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_HOLD), S(COMPLETED), 0);
+}
+
+/* HOLD and STOP: valves closed, the target the last valid pressure;
+ * obeyed with a stale reading. */
+ZTEST(tire_cases, test_hold)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(1000);
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_HOLD), S(COMPLETED), 0);
+	EXPECT(p, S(CANCELLED), R(NONE));
+	zassert_equal(tire()->target, 3100);
+	tf_advance(1000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3100);
+	tf_advance(11000);
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_STOP), S(COMPLETED), 0);
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_CANCEL), S(COMPLETED), 0);
+}
+
+/* Presets (parameter 29, a list) and APPLY_PRESET. */
+ZTEST(tire_cases, test_presets)
+{
+	tf_control();
+	EXPECT(tf_list(RADIANT_ACT_TIRE_P_PRESETS, 1, 4000), S(COMPLETED), 0);
+	EXPECT(tf_preset(1), S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 4000);
+	EXPECT(tf_preset(2), S(REJECTED), R(OUT_OF_RANGE));
+	/* a stored preset outside the limits is still range-checked */
+	EXPECT(tf_list(RADIANT_ACT_TIRE_P_PRESETS, 3, 7000), S(COMPLETED), 0);
+	EXPECT(tf_preset(3), S(REJECTED), R(OUT_OF_RANGE));
+}
+
+/* 5.4: installation limits inside the hardware's, operating inside the
+ * installation's, floor not above ceiling; the effective limits. */
+ZTEST(tire_cases, test_limit_parameters)
+{
+	int64_t lo;
+	int64_t hi;
+
+	tf_control();
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_INST_FLOOR, 400), S(REJECTED),
+	       R(OUT_OF_RANGE));
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_INST_FLOOR, 7000), S(REJECTED),
+	       R(OUT_OF_RANGE));
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_OP_FLOOR, 1000), S(REJECTED),
+	       R(OUT_OF_RANGE));
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_OP_FLOOR, 2000), S(COMPLETED), 0);
+	EXPECT(tf_param(RADIANT_ACT_TIRE_P_OP_CEILING, 5000), S(COMPLETED), 0);
+	zassert_true(radiant_act_tire_limits(&tf.core, &lo, &hi));
+	zassert_equal(lo, 2000);
+	zassert_equal(hi, 5000);
+	EXPECT(tf_set_pressure(1800, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
+	EXPECT(tf_set_pressure(5200, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
+	{
+		uint8_t raw[8];
+		struct radiant_act_tire_p3 p3;
+
+		tf_page(3, raw);
+		zassert_ok(radiant_act_tire_p3_decode(raw, &p3));
+		zassert_equal(p3.floor, 2000);
+		zassert_equal(p3.ceiling, 5000);
+		zassert_equal(p3.tolerance, 50);
+	}
+}
+
+/* 5.10 page 2: byte 4 in 1 s, byte 7 in 0.25 s; page 4 only for a
+ * reservoir; the rotation. */
+ZTEST(tire_cases, test_pages)
+{
+	uint8_t raw[8];
+	struct radiant_act_tire_p2 p2;
+	struct radiant_act_tire_p4 p4;
+
+	tf_advance(3100);
+	tf_page(2, raw);
+	zassert_ok(radiant_act_tire_p2_decode(raw, &p2));
+	zassert_equal(p2.verified, 3000);
+	zassert_equal(p2.verified_age, 3);
+	zassert_equal(p2.measurement_age, 12);
+	zassert_true(p2.limits_set);
+	radiant_act_tire_set_reservoir(&tf.core, 37, 1234, 2, 480);
+	tf_page(4, raw);
+	zassert_ok(radiant_act_tire_p4_decode(raw, &p4));
+	zassert_equal(p4.level, 37);
+	zassert_equal(p4.reservoir_pressure, 1234);
+	zassert_equal(p4.cartridges, 2);
+	zassert_equal(p4.capacity, 480);
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 8), 4);
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 4), 2);
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 12), 3);
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 1), 1);
+	tf_init(6, NULL);
+	zassert_false(radiant_act_tire_ops.kind_page(&tf.core, 4, raw));
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 8), 1);
+	zassert_false(radiant_act_tire_ops.kind_page(&tf.core, 5, raw));
+}
+
+/* Tire Data, through the BLE binding's data hook. */
+ZTEST(tire_cases, test_ble_data_hook)
+{
+	uint8_t a[32];
+	uint8_t b[32];
+
+	zassert_equal(radiant_act_tire_ble_data(&tf.core, 0, a, sizeof(a)), 21);
+	zassert_equal(radiant_act_tire_data(&tf.core, b, sizeof(b)), 21);
+	zassert_mem_equal(a, b, 21);
+	zassert_equal(radiant_act_tire_ble_data(&tf.core, 1, a, sizeof(a)), 0);
+	zassert_true(radiant_act_tire_ble_data(&tf.core, 0, a, 20) < 0);
+}
+
+ZTEST_SUITE(tire_cases, NULL, NULL, tire_before, NULL, NULL);

@@ -48,4 +48,14 @@ config RADIANT_ACT_CONTROLLER
 	  RADIANT_ACT_PAIRING, runs a pairing window and keeps the highest
 	  root generation.
 
+config RADIANT_ACT_TIRE
+	bool "the tire (kind 5)"
+	default n
+	help
+	  src/profiles/radiant_act_tire.c: the tire pressure actuator of
+	  docs/radiant-future-components.md section 5 (device type 0x65) as a
+	  kind of the component core: SET_PRESSURE and the cases of 5.6, the
+	  safety rules of 5.8, Maintain, presets, pages 1-4, declarations
+	  16-19 and the BLE Tire Data value.
+
 endif # RADIANT_ACT

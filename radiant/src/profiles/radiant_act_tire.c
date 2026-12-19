@@ -1,0 +1,1438 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_act_tire.c - the Tire Pressure Actuator kind on radiant_act_core
+ * (docs/radiant-future-components.md section 5). See radiant_act_tire.h.
+ *
+ * Provenance: this project's own specification. The reference model is
+ * tools/ant_component.py, class Tire; each function names the model's
+ * method it ports, and tools/ec_tire_parity.py checks the two against each
+ * other byte for byte. Points the owner has not ruled on follow the model
+ * and are marked OWNER-PENDING.
+ *
+ * The pressure is a double, as the model's float: every expression keeps
+ * the model's order of operations, and the roundings the model does with
+ * Python's round() (half to even), int() (towards zero) and // are done
+ * here without libm.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <radiant/radiant_act_tire.h>
+
+#define ST(x)  RADIANT_ACT_##x
+#define R(x)   RADIANT_ACT_R_##x
+#define P(x)   RADIANT_ACT_TIRE_P_##x
+
+#define NO_PROC RADIANT_ACT_NO_PROC
+
+/* ── Arithmetic as the model's ──────────────────────────────────────────── */
+
+static double dabs(double x)
+{
+	return x < 0.0 ? -x : x;
+}
+
+/* math.floor for |x| < 2^62 */
+static int64_t floor_i(double x)
+{
+	int64_t i = (int64_t)x;
+
+	if ((double)i > x) {
+		i--;
+	}
+	return i;
+}
+
+/* Python's round(x): half to even. */
+static int64_t round_even(double x)
+{
+	int64_t f = floor_i(x);
+	double d = x - (double)f;
+
+	if (d > 0.5) {
+		return f + 1;
+	}
+	if (d < 0.5) {
+		return f;
+	}
+	return (f & 1) != 0 ? f + 1 : f;
+}
+
+/* -(-ms // 1000) for ms >= 0: the exact ceiling of ms / 1000. */
+static int64_t ceil_s(double ms)
+{
+	int64_t k = (int64_t)(ms / 1000.0);
+
+	while (k > 0 && (double)k * 1000.0 > ms) {
+		k--;
+	}
+	while ((double)(k + 1) * 1000.0 <= ms) {
+		k++;
+	}
+	return (double)k * 1000.0 < ms ? k + 1 : k;
+}
+
+/* _remaining_s */
+static uint8_t remaining_s(double ms)
+{
+	int64_t s = ceil_s(ms);
+
+	return (uint8_t)(s > 0xFC ? 0xFC : s);
+}
+
+static struct radiant_act_tire *T(const struct radiant_act_core *c)
+{
+	return (struct radiant_act_tire *)c->kind_state;
+}
+
+static double inflate_rate(const struct radiant_act_tire *t)
+{
+	return (double)t->cfg.inflate_rate / 10.0;
+}
+
+static double deflate_rate(const struct radiant_act_tire *t)
+{
+	return (double)t->cfg.deflate_rate / 10.0;
+}
+
+/* params.get(pid) or dflt (the model's `or`: an unset or zero value takes
+ * the default) */
+static int64_t param_or(const struct radiant_act_core *c, uint8_t pid,
+			int64_t dflt)
+{
+	int64_t v;
+
+	return radiant_act_param(c, pid, &v) && v != 0 ? v : dflt;
+}
+
+/* ── Configuration ──────────────────────────────────────────────────────── */
+
+void radiant_act_tire_defaults(struct radiant_act_tire_config *tc)
+{
+	memset(tc, 0, sizeof(*tc));
+	tc->inflate = true;
+	tc->deflate = true;
+	tc->source = RADIANT_ACT_TIRE_SRC_ELECTRIC_PUMP;
+	tc->hw_floor = 500;
+	tc->hw_ceiling = 8000;
+	tc->resolution = 10;
+	tc->inflate_rate = 200;
+	tc->deflate_rate = 500;
+	tc->min_wheel_speed = 0xFD;
+	tc->static_only = false;
+	tc->settle_ms = 0xFFFD;
+	tc->pressure = 3000;
+	tc->has_lock = false;
+	tc->accuracy_fixed = 20;
+	tc->accuracy_pct = 0xFD;
+	tc->quality_resolution = 10;
+	tc->min_tolerance = 20;
+	tc->inflate_per_km = 100;
+	tc->position = 0;
+}
+
+int radiant_act_tire_reference(struct radiant_act_tire_config *tc,
+			       uint8_t device)
+{
+	radiant_act_tire_defaults(tc);
+	switch (device) {
+	case 5: /* "tire-reservoir" */
+		tc->source = RADIANT_ACT_TIRE_SRC_RESERVOIR;
+		tc->static_only = true;
+		tc->settle_ms = 2000;
+		tc->pressure = 3000;
+		tc->inflate_rate = 1000;
+		tc->deflate_rate = 2000;
+		tc->position = 1;
+		return 0;
+	case 6: /* "tire-wheel-pump" */
+		tc->source = RADIANT_ACT_TIRE_SRC_WHEEL_PUMP;
+		tc->deflate = false;
+		tc->min_wheel_speed = 30;
+		tc->pressure = 2500;
+		tc->inflate_rate = 200;
+		tc->position = 2;
+		return 0;
+	case 7: /* "tire-deflate-vent" */
+		tc->source = RADIANT_ACT_TIRE_SRC_OTHER;
+		tc->inflate = false;
+		tc->pressure = 3500;
+		tc->deflate_rate = 500;
+		tc->position = 1;
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+static bool has_reservoir_page(const struct radiant_act_tire_config *tc)
+{
+	return tc->source == RADIANT_ACT_TIRE_SRC_RESERVOIR && tc->inflate;
+}
+
+void radiant_act_tire_configure(const struct radiant_act_tire_config *tc,
+				struct radiant_act_config *cfg)
+{
+	/* Tire.default_features */
+	cfg->features = RADIANT_ACT_FB_PARAMETERS | RADIANT_ACT_FB_HISTORY |
+			RADIANT_ACT_FB_POSITION_SENSING | RADIANT_ACT_TIRE_FB_STEPS;
+	if (tc->inflate) {
+		cfg->features |= RADIANT_ACT_TIRE_FB_INFLATE |
+				 RADIANT_ACT_TIRE_FB_MAINTAIN;
+	}
+	if (tc->deflate) {
+		cfg->features |= RADIANT_ACT_TIRE_FB_DEFLATE;
+	}
+	if (has_reservoir_page(tc)) {
+		cfg->features |= RADIANT_ACT_TIRE_FB_RESERVOIR;
+	}
+	if (tc->has_lock) {
+		cfg->features |= RADIANT_ACT_TIRE_FB_LOCK;
+	}
+	/* Tire.modes: Manual, Maintain, Service (Maintain is refused by
+	 * validate on a device that cannot inflate) */
+	cfg->modes = (uint16_t)((1u << ST(MODE_MANUAL)) |
+				(1u << RADIANT_ACT_TIRE_MAINTAIN) |
+				(1u << ST(MODE_SERVICE)));
+	cfg->has_lock = tc->has_lock;
+	cfg->moving = true;
+	cfg->latency_radiant = ST(LATENCY_D);
+	cfg->latency_ble = ST(LATENCY_D);
+	cfg->position = tc->position;
+	/* Tire.motion_ops (HOLD, STEP, APPLY_PRESET) and kind_ops (0x10) */
+	cfg->motion_ops_00 = (uint16_t)(1u << RADIANT_ACT_OP_APPLY_PRESET);
+	cfg->motion_ops_20 = (uint16_t)((1u << (RADIANT_ACT_OP_HOLD - 0x20u)) |
+					(1u << (RADIANT_ACT_OP_STEP - 0x20u)));
+	cfg->kind_ops = 1u << (RADIANT_ACT_OP_TIRE_SET_PRESSURE - 0x10u);
+}
+
+void radiant_act_tire_init(struct radiant_act_tire *t,
+			   const struct radiant_act_tire_config *tc,
+			   radiant_act_ms_t now)
+{
+	memset(t, 0, sizeof(*t));
+	t->cfg = *tc;
+	t->pressure = (double)tc->pressure;
+	t->measured_t = now;
+	t->valid = true;
+	t->verified = t->pressure;
+	t->verified_t = now;
+	t->level = 100;
+	t->reservoir_pressure = 20000;
+	t->cartridges = 0xFF;
+	t->capacity = 0xFFFF;
+	t->ch_proc = NO_PROC;
+}
+
+/* ── Parameters (5.14; the model's KIND_PARAMS[KIND_TIRE]) ──────────────── */
+
+#define PD_W   (RADIANT_ACT_PD_WRITABLE | RADIANT_ACT_PD_PERSISTS | \
+		RADIANT_ACT_PD_HAS_MIN | RADIANT_ACT_PD_HAS_MAX)
+#define PD_WS  (PD_W | RADIANT_ACT_PD_STATIONARY)
+#define PD_WD  (PD_W | RADIANT_ACT_PD_HAS_DEF)
+#define PD_WSD (PD_WS | RADIANT_ACT_PD_HAS_DEF)
+
+static const struct radiant_act_param_def tire_params[] = {
+	{ 16, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WS,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0xFFFC, 0, 0,
+	  "installation floor", NULL },
+	{ 17, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WS,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0xFFFC, 0, 0,
+	  "installation ceiling", NULL },
+	{ 18, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WS,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0xFFFC, 0, 0,
+	  "operating floor", NULL },
+	{ 19, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WS,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0xFFFC, 0, 0,
+	  "operating ceiling", NULL },
+	{ 20, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 1, 2000, 0, 100, "step up", NULL },
+	{ 21, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 1, 2000, 0, 100, "step down",
+	  NULL },
+	{ 22, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WSD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 1, 1000, 0, 50, "tolerance", NULL },
+	{ 23, RADIANT_ACT_T_U8, RADIANT_ACT_U_S, PD_WD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 1, 1, 250, 0, 10, "step basis age",
+	  NULL },
+	{ 24, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WSD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 1, 0xFFFC, 0, 2000,
+	  "max change per command", NULL },
+	{ 25, RADIANT_ACT_T_U16, RADIANT_ACT_U_S, PD_WSD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0xFFFC, 0, 0, "execution limit",
+	  NULL },
+	{ 26, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA, PD_WSD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 1, 1000, 0, 50, "maintain band",
+	  NULL },
+	{ 27, RADIANT_ACT_T_S16, RADIANT_ACT_U_NONE, PD_WSD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 1, 0x7FFF, 0, 1000, "leak threshold",
+	  NULL },
+	{ 28, RADIANT_ACT_T_S16, RADIANT_ACT_TIRE_U_01HPA_S, PD_WSD,
+	  RADIANT_ACT_SETCLS_CONFIG, 0, 2, 0, 0x7FFF, 0, 0, "deflation ceiling",
+	  NULL },
+	{ 29, RADIANT_ACT_T_U16, RADIANT_ACT_TIRE_U_HPA,
+	  PD_W | RADIANT_ACT_PD_LIST, RADIANT_ACT_SETCLS_CONFIG,
+	  RADIANT_ACT_TIRE_PRESETS, 2, 0, 0xFFFC, 0, 0, "preset pressure",
+	  NULL },
+};
+
+#define NPARAMS (sizeof(tire_params) / sizeof(tire_params[0]))
+
+int radiant_act_tire_set_param(struct radiant_act_core *c, uint8_t pid,
+			       int64_t value, bool present)
+{
+	/* the core's storage index of a kind parameter: 10 + its index in
+	 * the kind's table (radiant_act_core.c param_slot) */
+	for (uint8_t i = 0; i < NPARAMS; i++) {
+		if (tire_params[i].pid != pid ||
+		    (tire_params[i].flags & RADIANT_ACT_PD_LIST)) {
+			continue;
+		}
+		if (present) {
+			c->params[10u + i] = value;
+			c->params_set |= 1u << (10u + i);
+		} else {
+			c->params_set &= ~(1u << (10u + i));
+		}
+		return 0;
+	}
+	return -EINVAL;
+}
+
+static bool param_get(const struct radiant_act_core *c, uint8_t pid,
+		      int64_t *v)
+{
+	return radiant_act_param(c, pid, v);
+}
+
+/* Tire.limits */
+bool radiant_act_tire_limits(const struct radiant_act_core *c, int64_t *lo,
+			     int64_t *hi)
+{
+	const struct radiant_act_tire *t = T(c);
+	int64_t a;
+	int64_t b;
+	int64_t v;
+
+	if (!param_get(c, P(INST_FLOOR), &a) ||
+	    !param_get(c, P(INST_CEILING), &b)) {
+		return false;
+	}
+	a = a > t->cfg.hw_floor ? a : t->cfg.hw_floor;
+	b = b < t->cfg.hw_ceiling ? b : t->cfg.hw_ceiling;
+	if (param_get(c, P(OP_FLOOR), &v) && v > a) {
+		a = v;
+	}
+	if (param_get(c, P(OP_CEILING), &v) && v < b) {
+		b = v;
+	}
+	*lo = a;
+	*hi = b;
+	return true;
+}
+
+/* Tire.validate_parameter: installation limits inside the hardware's,
+ * operating limits inside the installation's (5.4). */
+static bool validate_parameter(struct radiant_act_core *c, uint8_t pid,
+			       int64_t value, uint8_t *state, uint8_t *reason)
+{
+	const struct radiant_act_tire *t = T(c);
+	int64_t lo;
+	int64_t hi;
+	bool has_lo = param_get(c, P(INST_FLOOR), &lo);
+	bool has_hi = param_get(c, P(INST_CEILING), &hi);
+
+	*state = ST(REJECTED);
+	*reason = R(OUT_OF_RANGE);
+	if (pid == P(INST_FLOOR)) {
+		lo = value;
+		has_lo = true;
+	} else if (pid == P(INST_CEILING)) {
+		hi = value;
+		has_hi = true;
+	}
+	if ((pid == P(INST_FLOOR) || pid == P(INST_CEILING)) &&
+	    (value < t->cfg.hw_floor || value > t->cfg.hw_ceiling)) {
+		return true;
+	}
+	if ((pid == P(OP_FLOOR) || pid == P(OP_CEILING)) &&
+	    (!has_lo || !has_hi || value < lo || value > hi)) {
+		return true;
+	}
+	if (has_lo && has_hi && lo > hi) {
+		return true;
+	}
+	return false;
+}
+
+static void list_param(struct radiant_act_core *c, uint8_t pid, uint8_t index,
+		       uint8_t *out, uint8_t len)
+{
+	const struct radiant_act_tire *t = T(c);
+
+	if (pid != P(PRESETS) || len < 2u) {
+		return;
+	}
+	if (index < RADIANT_ACT_TIRE_PRESETS && ((t->preset_set >> index) & 1u)) {
+		radiant_act_put_le(out, t->preset[index], 2);
+	} else {
+		out[0] = 0xFF;
+		out[1] = 0xFF;
+	}
+}
+
+static void set_list_param(struct radiant_act_core *c, uint8_t pid,
+			   uint8_t index, uint64_t value)
+{
+	struct radiant_act_tire *t = T(c);
+
+	if (pid == P(PRESETS) && index < RADIANT_ACT_TIRE_PRESETS) {
+		t->preset[index] = (uint16_t)value;
+		t->preset_set |= (uint16_t)(1u << index);
+	}
+}
+
+/* ── Measurement ────────────────────────────────────────────────────────── */
+
+/* Tire.fresh */
+static bool fresh(const struct radiant_act_core *c)
+{
+	const struct radiant_act_tire *t = T(c);
+	double age = 1000.0 * (double)param_or(c, P(STEP_AGE), 10);
+
+	return t->valid && (double)(c->now - t->measured_t) <= age;
+}
+
+static int64_t tolerance(const struct radiant_act_core *c)
+{
+	return param_or(c, P(TOLERANCE), 50);
+}
+
+static void verify(struct radiant_act_core *c)
+{
+	struct radiant_act_tire *t = T(c);
+
+	t->verified = t->pressure;
+	t->verified_t = c->now;
+}
+
+/* ── The change in progress (the motion's proc.data) ────────────────────── */
+
+static bool is_change(const struct radiant_act_core *c,
+		      const struct radiant_act_proc *p)
+{
+	const struct radiant_act_tire *t = T(c);
+
+	return p != NULL && t->ch_proc != NO_PROC &&
+	       &c->procs[t->ch_proc] == p && p->serial == t->ch_serial;
+}
+
+static void change_begin(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	struct radiant_act_tire *t = T(c);
+
+	t->ch_proc = radiant_act_proc_index(c, p);
+	t->ch_serial = p->serial;
+	t->ch_has_prev = false;
+	t->ch_start = t->pressure;
+	t->ch_has_t_run = false;
+	t->ch_has_settled = false;
+}
+
+/* Tire._fail: the target as it was before the change. */
+static void fail(struct radiant_act_core *c, struct radiant_act_proc *p,
+		 uint8_t reason)
+{
+	struct radiant_act_tire *t = T(c);
+
+	/* OWNER-PENDING: failed change restores the previous target (a failed
+	 * SET_PRESSURE - sensor, timeout, reservoir, leak - puts back the
+	 * target held before it; the alternatives keep the commanded target
+	 * or clear it). */
+	if (is_change(c, p) && t->ch_has_prev) {
+		t->has_target = t->ch_prev_has_target;
+		t->target = t->ch_prev_target;
+		t->target_set = t->ch_prev_set;
+		t->ch_has_prev = false;
+	} else {
+		/* OWNER-PENDING: failed Maintain top-up drops the setpoint (no
+		 * previous target: Maintain stops trying, and *target set*
+		 * clears with it; a reviewer suggested keeping it). */
+		t->has_target = false;
+		t->target_set = false;
+	}
+	radiant_act_set(c, p, ST(FAILED), reason, -1, -1);
+}
+
+/* Tire._set: a change that never started and ends expired or blocked
+ * leaves the target (the Maintain setpoint) as it was. */
+static void on_set(struct radiant_act_core *c, struct radiant_act_proc *p,
+		   bool was_terminal)
+{
+	struct radiant_act_tire *t = T(c);
+
+	(void)was_terminal;
+	/* OWNER-PENDING: expired never-started change keeps the previous
+	 * target. */
+	if ((p->state == ST(EXPIRED) || p->state == ST(BLOCKED)) &&
+	    is_change(c, p) && t->ch_has_prev && !t->ch_has_t_run) {
+		t->has_target = t->ch_prev_has_target;
+		t->target = t->ch_prev_target;
+		t->target_set = t->ch_prev_set;
+		t->ch_has_prev = false;
+	}
+}
+
+/* Tire._progress */
+static uint8_t progress(const struct radiant_act_core *c)
+{
+	const struct radiant_act_tire *t = T(c);
+	double span = dabs((double)t->target - t->ch_start);
+	int64_t v;
+
+	if (span == 0.0) {
+		return 100;
+	}
+	v = (int64_t)(100.0 * dabs(t->pressure - t->ch_start) / span);
+	return (uint8_t)(v < 0 ? 0 : (v > 100 ? 100 : v));
+}
+
+/* Tire._remaining */
+static uint8_t remaining(const struct radiant_act_core *c)
+{
+	const struct radiant_act_tire *t = T(c);
+	double rate = (double)t->target > t->pressure ? inflate_rate(t)
+						       : deflate_rate(t);
+
+	return remaining_s(1000.0 * dabs((double)t->target - t->pressure) /
+			   rate);
+}
+
+/* Tire._execution_limit_ms */
+static double execution_limit_ms(const struct radiant_act_core *c)
+{
+	const struct radiant_act_tire *t = T(c);
+	int64_t limit = param_or(c, P(EXEC_LIMIT), 0);
+	double rate;
+
+	if (limit != 0) {
+		return 1000.0 * (double)limit;
+	}
+	rate = (double)t->target > t->ch_start ? inflate_rate(t)
+					       : deflate_rate(t);
+	return 2000.0 * dabs((double)t->target - t->ch_start) / rate + 10000.0;
+}
+
+/* Tire._advance_state: false while the change cannot run. */
+static bool advance_state(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	struct radiant_act_tire *t = T(c);
+
+	/* 5.8 rule 8: waiting is not failing */
+	if (t->cfg.source == RADIANT_ACT_TIRE_SRC_WHEEL_PUMP &&
+	    (double)t->target > t->pressure &&
+	    t->wheel_speed < t->cfg.min_wheel_speed) {
+		if (p->state != ST(PENDING) || p->reason != R(WAIT_WHEEL_SPEED)) {
+			radiant_act_set(c, p, ST(PENDING), R(WAIT_WHEEL_SPEED), -1,
+					-1);
+		}
+		return false;
+	}
+	/* 2.7: a pause to cool, valves closed */
+	if (t->too_hot) {
+		uint8_t state = t->ch_has_t_run ? ST(EXECUTING) : ST(PENDING);
+
+		if (p->state != state || p->reason != R(TOO_HOT)) {
+			radiant_act_set(c, p, state, R(TOO_HOT), -1, -1);
+		}
+		return false;
+	}
+	if (p->state != ST(EXECUTING) || p->reason != R(NONE)) {
+		if (!t->ch_has_t_run) {
+			if (!fresh(c)) {       /* 5.8 rule 7, at the start */
+				radiant_act_set(c, p, ST(BLOCKED),
+						R(MEASUREMENT_STALE), -1, -1);
+				return false;
+			}
+			t->ch_has_t_run = true;
+			t->ch_t_run = c->now;
+		}
+		radiant_act_set(c, p, ST(EXECUTING), R(NONE), progress(c),
+				remaining(c));
+	}
+	return true;
+}
+
+/* ── Commands (5.6) ─────────────────────────────────────────────────────── */
+
+/* Tire._set_pressure: the order of checks of 5.6 (check 1, authentication
+ * and role, is the core's). */
+static void set_pressure(struct radiant_act_core *c, struct radiant_act_proc *p,
+			 double target_in)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *old;
+	int64_t lo;
+	int64_t hi;
+	int64_t target;
+	bool prev_has_target;
+	int32_t prev_target;
+	bool prev_set;
+	bool up;
+
+	/* 2: installation limits set */
+	if (!radiant_act_tire_limits(c, &lo, &hi)) {
+		radiant_act_set(c, p, ST(BLOCKED), R(NOT_CONFIGURED), -1, -1);
+		return;
+	}
+	/* taken at the nearest resolution step */
+	target = round_even(target_in / (double)t->cfg.resolution) *
+		 (int64_t)t->cfg.resolution;
+	/* 3: inside the effective limits, never clamped; 5.8 rule 2, at most
+	 * the maximum change per command */
+	if (target < lo || target > hi ||
+	    dabs((double)target - t->pressure) >
+		    (double)param_or(c, P(MAX_CHANGE), 0xFFFC)) {
+		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
+		return;
+	}
+	/* 4: lock, mode and battery */
+	if (radiant_act_motion_gate(c, p, true, false, false)) {
+		return;
+	}
+	/* 5: measurement valid and fresh */
+	if (!fresh(c)) {
+		radiant_act_set(c, p, ST(BLOCKED), R(MEASUREMENT_STALE), -1, -1);
+		return;
+	}
+	/* 6: already within tolerance */
+	if (dabs((double)target - t->pressure) <= (double)tolerance(c)) {
+		radiant_act_supersede_motion(c, p);
+		t->has_target = true;
+		t->target = (int32_t)target;
+		t->target_set = true;
+		radiant_act_done(c, p, ST(BASIS_ALREADY));
+		return;
+	}
+	/* 7: direction */
+	up = (double)target > t->pressure;
+	if ((up && !t->cfg.inflate) || (!up && !t->cfg.deflate)) {
+		radiant_act_set(c, p, ST(REJECTED), R(DIRECTION), -1, -1);
+		return;
+	}
+	/* the target to put back if this change never starts or fails: a
+	 * change superseded before it started passes on its own */
+	old = radiant_act_motion(c);
+	if (old != NULL && !radiant_act_proc_terminal(old) && is_change(c, old) &&
+	    t->ch_has_prev && !t->ch_has_t_run) {
+		prev_has_target = t->ch_prev_has_target;
+		prev_target = t->ch_prev_target;
+		prev_set = t->ch_prev_set;
+	} else {
+		prev_has_target = t->has_target;
+		prev_target = t->target;
+		prev_set = t->target_set;
+	}
+	radiant_act_supersede_motion(c, p);
+	t->has_target = true;
+	t->target = (int32_t)target;
+	t->target_set = true;
+	change_begin(c, p);
+	t->ch_has_prev = true;
+	t->ch_prev_has_target = prev_has_target;
+	t->ch_prev_target = prev_target;
+	t->ch_prev_set = prev_set;
+	t->changes++;
+	(void)advance_state(c, p);
+}
+
+/* Tire.op_hold (and op_cancel, op_stop): close the valves; the target
+ * becomes the last valid pressure (in Maintain, the setpoint). Always
+ * obeyed. */
+static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *m = radiant_act_motion(c);
+
+	if (m != NULL && !radiant_act_proc_terminal(m)) {
+		radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
+	}
+	if (t->valid) {
+		t->has_target = true;
+		t->target = (int32_t)round_even(t->pressure);
+	}
+	radiant_act_done(c, p, ST(BASIS_MEASURED));
+}
+
+/* Tire.do_step: what STEP steps from (5.6). */
+static void step(struct radiant_act_core *c, struct radiant_act_proc *p,
+		 int32_t n)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *m = radiant_act_motion(c);
+	bool running = m != NULL && (m->state == ST(PENDING) ||
+				     m->state == ST(EXECUTING) ||
+				     m->state == ST(ACCEPTED));
+	double base;
+	int64_t size;
+
+	if ((c->mode == RADIANT_ACT_TIRE_MAINTAIN && t->has_target) || running) {
+		base = (double)t->target;
+	} else if (fresh(c)) {
+		base = t->pressure;
+	} else {
+		radiant_act_set(c, p, ST(BLOCKED), R(MEASUREMENT_STALE), -1, -1);
+		return;
+	}
+	size = n > 0 ? param_or(c, P(STEP_UP), 100)
+		     : -param_or(c, P(STEP_DOWN), 100);
+	if ((n > 0 && !t->cfg.inflate) || (n < 0 && !t->cfg.deflate)) {
+		radiant_act_set(c, p, ST(REJECTED), R(DIRECTION), -1, -1);
+		return;
+	}
+	set_pressure(c, p, base + (double)(size * (int64_t)(n < 0 ? -n : n)));
+}
+
+/* Tire.op_apply_preset */
+static void apply_preset(struct radiant_act_core *c, struct radiant_act_proc *p,
+			 int32_t index)
+{
+	struct radiant_act_tire *t = T(c);
+
+	if (index < 0 || index >= (int32_t)RADIANT_ACT_TIRE_PRESETS ||
+	    ((t->preset_set >> index) & 1u) == 0u) {
+		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
+		return;
+	}
+	set_pressure(c, p, (double)t->preset[index]);
+}
+
+#define PRESENT(p, i) ((((p)->f.present) >> (i)) & 1u)
+
+static bool handle(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	switch (p->opcode) {
+	case RADIANT_ACT_OP_TIRE_SET_PRESSURE:
+		set_pressure(c, p, (double)(uint16_t)p->f.p[0]);
+		return true;
+	case RADIANT_ACT_OP_HOLD:
+	case RADIANT_ACT_OP_CANCEL:
+	case RADIANT_ACT_OP_STOP:
+		/* CANCEL is HOLD in every mode (owner ruling 2026-12-17) */
+		hold(c, p);
+		return true;
+	case RADIANT_ACT_OP_STEP:
+		step(c, p, p->f.p[1]);
+		return true;
+	case RADIANT_ACT_OP_APPLY_PRESET:
+		apply_preset(c, p, PRESENT(p, 0) ? p->f.p[0] : 0xFF);
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* The Input class's actions (Component.run_action): a step, a preset, stop
+ * (HOLD); the others are not supported. */
+static bool action(struct radiant_act_core *c, struct radiant_act_proc *p,
+		   uint8_t act, int32_t value)
+{
+	switch (act) {
+	case RADIANT_ACT_A_STEP:
+		step(c, p, value);
+		return true;
+	case RADIANT_ACT_A_PRESET:
+		apply_preset(c, p, value);
+		return true;
+	case RADIANT_ACT_A_STOP:
+		hold(c, p);
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* Tire.validate_kind: Maintain needs a way to inflate. */
+static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
+		     uint8_t *state, uint8_t *reason)
+{
+	if (p->opcode == RADIANT_ACT_OP_SET_MODE && PRESENT(p, 0) &&
+	    p->f.p[0] == (int32_t)RADIANT_ACT_TIRE_MAINTAIN && !T(c)->cfg.inflate) {
+		*state = ST(REJECTED);
+		*reason = R(NOT_SUPPORTED);
+		return true;
+	}
+	return false;
+}
+
+/* HOLD and CANCEL pass only check 1 (5.6): a rider override does not block
+ * them. */
+static bool override_exempt(struct radiant_act_core *c, uint8_t opcode)
+{
+	(void)c;
+	return opcode == RADIANT_ACT_OP_HOLD || opcode == RADIANT_ACT_OP_CANCEL;
+}
+
+/* Tire.on_low_battery: 5.8 rule 5, stop as HOLD does. */
+static void on_low_battery(struct radiant_act_core *c)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *m = radiant_act_motion(c);
+
+	if (m != NULL && !radiant_act_proc_terminal(m)) {
+		radiant_act_set(c, m, ST(FAILED), R(BATTERY), -1, -1);
+	}
+	t->has_target = true;
+	t->target = (int32_t)round_even(t->pressure);
+}
+
+/* ── Time (Tire.tick_kind) ──────────────────────────────────────────────── */
+
+static bool leak_fault_present(const struct radiant_act_core *c)
+{
+	for (uint8_t i = 0; i < c->nfaults; i++) {
+		if (c->faults[i].part == RADIANT_ACT_TIRE_FAULT_LEAK_PART &&
+		    c->faults[i].failure == RADIANT_ACT_TIRE_FAULT_LEAK_FAIL) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void raise_leak(struct radiant_act_core *c)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_fault f = {
+		.severity = RADIANT_ACT_TIRE_FAULT_LEAK_SEV,
+		.part = RADIANT_ACT_TIRE_FAULT_LEAK_PART,
+		.failure = RADIANT_ACT_TIRE_FAULT_LEAK_FAIL,
+		.maker_code = 0xFF,
+	};
+	int64_t rate = round_even(t->leak_rate * 600.0);
+	int64_t p = round_even(t->pressure);
+	uint8_t data[4];
+
+	rate = rate > 0x7FFF ? 0x7FFF : rate;
+	p = p < 0 ? 0 : (p > 0xFFFC ? 0xFFFC : p);
+	radiant_act_put_le(data, (uint64_t)(uint16_t)(int16_t)rate, 2);
+	radiant_act_put_le(&data[2], (uint64_t)p, 2);
+	/* 5.8 rule 6: the leak event (5.14 event 17) and a fault */
+	(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_LEAK, data, 4);
+	radiant_act_raise_fault(c, &f, false);
+}
+
+/* Tire._tick_maintain: the component's own top-up (5.7). */
+static void tick_maintain(struct radiant_act_core *c)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *p;
+	int64_t band;
+	int64_t before;
+	uint8_t data[3];
+
+	if (c->mode != RADIANT_ACT_TIRE_MAINTAIN || !t->has_target || c->locked) {
+		return;
+	}
+	band = param_or(c, P(MAINTAIN_BAND), 50);
+	if (!(t->pressure < (double)(t->target - band) && t->cfg.inflate &&
+	      fresh(c))) {
+		return;
+	}
+	/* The guards of any change (5.8 rules 5 and 8, 5.6), as the model's
+	 * motion_gate(): in Maintain the mode and the lock pass, so the fault
+	 * bit and the battery remain. */
+	if (radiant_act_fault_bit(c) || radiant_act_battery_low(c) || t->too_hot ||
+	    t->reservoir_empty ||
+	    (t->cfg.source == RADIANT_ACT_TIRE_SRC_WHEEL_PUMP &&
+	     t->wheel_speed < t->cfg.min_wheel_speed)) {
+		return;
+	}
+	before = (int64_t)t->pressure;
+	p = radiant_act_proc_new(c);
+	p->slot = RADIANT_ACT_COMPONENT;
+	p->number = 0;
+	p->opcode = RADIANT_ACT_OP_TIRE_SET_PRESSURE;
+	p->cls = RADIANT_ACT_CLS_MOTION;
+	p->transport = RADIANT_ACT_TRANSPORT_RADIANT;
+	p->arrived = c->now;
+	p->reported = true;
+	p->internal = true;
+	p->rank = RADIANT_ACT_RANK_AUTOMATION;
+	p->state = ST(EXECUTING);
+	c->motion = radiant_act_proc_index(c, p);
+	change_begin(c, p);
+	t->ch_has_t_run = true;
+	t->ch_t_run = c->now;
+	t->top_ups++;
+	data[0] = 0;  /* DR_OTHER */
+	data[1] = (uint8_t)((before >> 4) & 0xFF);
+	data[2] = (uint8_t)(((int64_t)t->target >> 4) & 0xFF);
+	(void)radiant_act_log_event(c, RADIANT_ACT_EV_AUTOMATIC_CHANGE, data, 3);
+}
+
+static void tick(struct radiant_act_core *c)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *m;
+	radiant_act_ms_t dt = t->has_last_tick ? c->now - t->last_tick : 0;
+	double rate;
+	double stepv;
+	bool up;
+
+	t->has_last_tick = true;
+	t->last_tick = c->now;
+	if (t->leak_rate != 0.0 && dt > 0) {
+		t->pressure -= t->leak_rate * (double)dt / 1000.0;
+		/* hPa/s against parameter 27's 0.1 hPa/min (5.14) */
+		if (t->leak_rate * 600.0 > (double)param_or(c, P(LEAK), 1000) &&
+		    !leak_fault_present(c)) {
+			raise_leak(c);
+		}
+	}
+	m = radiant_act_motion(c);
+	if (m == NULL || radiant_act_proc_terminal(m) || !t->has_target) {
+		tick_maintain(c);
+		return;
+	}
+	if (!is_change(c, m)) {
+		return;
+	}
+	if (m->state == ST(PENDING) && !advance_state(c, m)) {
+		return;
+	}
+	if (m->state != ST(EXECUTING)) {
+		return;
+	}
+	/* 5.8 rule 2: bounded in time */
+	if (t->ch_has_t_run &&
+	    (double)(c->now - t->ch_t_run) >= execution_limit_ms(c)) {
+		fail(c, m, t->too_hot ? R(TOO_HOT) : R(TIMEOUT));
+		return;
+	}
+	if (!advance_state(c, m)) {
+		return;
+	}
+	up = (double)t->target > t->pressure;
+	if (up && t->reservoir_empty) {
+		fail(c, m, R(RESERVOIR_EMPTY));
+		return;
+	}
+	rate = up ? inflate_rate(t) : deflate_rate(t);
+	/* 5.8 rule 6: a loss that outruns the inflation stops it */
+	if (up && t->leak_rate >= rate) {
+		fail(c, m, R(LEAK));
+		return;
+	}
+	stepv = rate * (double)dt / 1000.0;
+	if (dabs((double)t->target - t->pressure) <= stepv) {
+		t->pressure = (double)t->target;
+		t->measured_t = c->now;
+		if (t->cfg.static_only && !t->ch_has_settled) {
+			t->ch_has_settled = true;
+			t->ch_settled = c->now;
+		}
+		/* 5.8 rule 7: a static-only device verifies after its settle
+		 * time */
+		if (t->cfg.static_only &&
+		    c->now - t->ch_settled < (radiant_act_ms_t)t->cfg.settle_ms) {
+			return;
+		}
+		verify(c);
+		radiant_act_set(c, m, ST(COMPLETED), ST(BASIS_MEASURED), -1, -1);
+	} else {
+		t->pressure += up ? stepv : -stepv;
+		t->measured_t = c->now;
+		m->progress = progress(c);
+	}
+}
+
+/* ── Inputs ─────────────────────────────────────────────────────────────── */
+
+/* Tire.measure */
+void radiant_act_tire_measure(struct radiant_act_core *c, radiant_act_ms_t now,
+			      int32_t pressure, bool valid)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *m;
+
+	c->now = now;
+	if (pressure >= 0) {
+		t->pressure = (double)pressure;
+	}
+	t->valid = valid;
+	m = radiant_act_motion(c);
+	if (valid) {
+		t->measured_t = now;
+		if (m == NULL || m->state != ST(EXECUTING)) {
+			verify(c);
+		}
+	} else if (m != NULL && m->state == ST(EXECUTING)) {
+		struct radiant_act_fault f = {
+			.severity = RADIANT_ACT_TIRE_FAULT_SENSOR_SEV,
+			.part = RADIANT_ACT_TIRE_FAULT_SENSOR_PART,
+			.failure = RADIANT_ACT_TIRE_FAULT_SENSOR_FAIL,
+			.maker_code = 0xFF,
+		};
+
+		/* 5.6: valves close; failed: sensor; a fault */
+		fail(c, m, R(SENSOR));
+		radiant_act_raise_fault(c, &f, true);
+	}
+}
+
+void radiant_act_tire_set_wheel_speed(struct radiant_act_core *c,
+				      uint16_t speed)
+{
+	T(c)->wheel_speed = speed;
+}
+
+void radiant_act_tire_set_too_hot(struct radiant_act_core *c, bool hot)
+{
+	T(c)->too_hot = hot;
+}
+
+void radiant_act_tire_set_reservoir_empty(struct radiant_act_core *c,
+					  bool empty)
+{
+	T(c)->reservoir_empty = empty;
+}
+
+void radiant_act_tire_set_leak(struct radiant_act_core *c, int32_t rate_x10)
+{
+	T(c)->leak_rate = (double)rate_x10 / 10.0;
+}
+
+void radiant_act_tire_set_reservoir(struct radiant_act_core *c, uint8_t level,
+				    uint16_t pressure_10hpa,
+				    uint8_t cartridges, uint16_t capacity)
+{
+	struct radiant_act_tire *t = T(c);
+
+	t->level = level;
+	t->reservoir_pressure = pressure_10hpa;
+	t->cartridges = cartridges;
+	t->capacity = capacity;
+}
+
+/* ── Pages (5.10) ───────────────────────────────────────────────────────── */
+
+uint16_t radiant_act_tire_pressure(const struct radiant_act_core *c)
+{
+	return (uint16_t)round_even(T(c)->pressure);
+}
+
+/* Tire.tire_activity */
+uint8_t radiant_act_tire_activity(const struct radiant_act_core *c)
+{
+	const struct radiant_act_tire *t = T(c);
+	const struct radiant_act_proc *m =
+		c->motion == NO_PROC ? NULL : &c->procs[c->motion];
+
+	if (m == NULL || radiant_act_proc_terminal(m)) {
+		return RADIANT_ACT_TIRE_IDLE;
+	}
+	if (m->state != ST(EXECUTING)) {
+		return RADIANT_ACT_TIRE_PENDING;
+	}
+	if (t->has_target && t->pressure == (double)t->target) {
+		return RADIANT_ACT_TIRE_MEASURING; /* at the target, settling */
+	}
+	return t->has_target && (double)t->target > t->pressure
+		       ? RADIANT_ACT_TIRE_INFLATING
+		       : RADIANT_ACT_TIRE_DEFLATING;
+}
+
+uint8_t radiant_act_tire_validity(const struct radiant_act_core *c)
+{
+	if (fresh(c)) {
+		return RADIANT_ACT_TIRE_V_VALID;
+	}
+	return T(c)->valid ? RADIANT_ACT_TIRE_V_STALE : RADIANT_ACT_TIRE_V_INVALID;
+}
+
+void radiant_act_tire_p1_encode(const struct radiant_act_tire_p1 *p,
+				uint8_t out[8])
+{
+	out[0] = RADIANT_ACT_PAGE_STATE;
+	out[1] = (uint8_t)((p->seq & 0x0Fu) | (uint8_t)(p->activity << 4));
+	radiant_act_put_le(&out[2], p->pressure, 2);
+	radiant_act_put_le(&out[4], p->target, 2);
+	out[6] = (uint8_t)((p->validity & 3u) | (p->target_set ? 4u : 0u) |
+			   (p->fault ? 8u : 0u) | (p->locked ? 0x10u : 0u) |
+			   (uint8_t)((p->mode & 7u) << 5));
+	out[7] = 0xFF;
+}
+
+int radiant_act_tire_p1_decode(const uint8_t in[8],
+			       struct radiant_act_tire_p1 *p)
+{
+	if (in[0] != RADIANT_ACT_PAGE_STATE) {
+		return -EINVAL;
+	}
+	p->seq = in[1] & 0x0Fu;
+	p->activity = in[1] >> 4;
+	p->pressure = (uint16_t)radiant_act_get_le(&in[2], 2);
+	p->target = (uint16_t)radiant_act_get_le(&in[4], 2);
+	p->validity = in[6] & 3u;
+	p->target_set = (in[6] & 4u) != 0u;
+	p->fault = (in[6] & 8u) != 0u;
+	p->locked = (in[6] & 0x10u) != 0u;
+	p->mode = in[6] >> 5;
+	return 0;
+}
+
+void radiant_act_tire_p2_encode(const struct radiant_act_tire_p2 *p,
+				uint8_t out[8])
+{
+	out[0] = 2;
+	out[1] = (uint8_t)((p->seq & 0x0Fu) | (uint8_t)(p->source << 4));
+	radiant_act_put_le(&out[2], p->verified, 2);
+	out[4] = p->verified_age;
+	out[5] = (uint8_t)((p->last_state & 0x0Fu) | (uint8_t)(p->last_slot << 4));
+	out[6] = p->limits_set ? 1u : 0u;
+	out[7] = p->measurement_age;
+}
+
+int radiant_act_tire_p2_decode(const uint8_t in[8],
+			       struct radiant_act_tire_p2 *p)
+{
+	if (in[0] != 2u) {
+		return -EINVAL;
+	}
+	p->seq = in[1] & 0x0Fu;
+	p->source = in[1] >> 4;
+	p->verified = (uint16_t)radiant_act_get_le(&in[2], 2);
+	p->verified_age = in[4];
+	p->last_state = in[5] & 0x0Fu;
+	p->last_slot = in[5] >> 4;
+	p->limits_set = (in[6] & 1u) != 0u;
+	p->measurement_age = in[7];
+	return 0;
+}
+
+void radiant_act_tire_p3_encode(const struct radiant_act_tire_p3 *p,
+				uint8_t out[8])
+{
+	out[0] = 3;
+	out[1] = p->seq & 0x0Fu;
+	radiant_act_put_le(&out[2], p->floor, 2);
+	radiant_act_put_le(&out[4], p->ceiling, 2);
+	radiant_act_put_le(&out[6], p->tolerance, 2);
+}
+
+int radiant_act_tire_p3_decode(const uint8_t in[8],
+			       struct radiant_act_tire_p3 *p)
+{
+	if (in[0] != 3u) {
+		return -EINVAL;
+	}
+	p->seq = in[1] & 0x0Fu;
+	p->floor = (uint16_t)radiant_act_get_le(&in[2], 2);
+	p->ceiling = (uint16_t)radiant_act_get_le(&in[4], 2);
+	p->tolerance = (uint16_t)radiant_act_get_le(&in[6], 2);
+	return 0;
+}
+
+void radiant_act_tire_p4_encode(const struct radiant_act_tire_p4 *p,
+				uint8_t out[8])
+{
+	out[0] = 4;
+	out[1] = p->seq & 0x0Fu;
+	out[2] = p->level;
+	radiant_act_put_le(&out[3], p->reservoir_pressure, 2);
+	out[5] = p->cartridges;
+	radiant_act_put_le(&out[6], p->capacity, 2);
+}
+
+int radiant_act_tire_p4_decode(const uint8_t in[8],
+			       struct radiant_act_tire_p4 *p)
+{
+	if (in[0] != 4u) {
+		return -EINVAL;
+	}
+	p->seq = in[1] & 0x0Fu;
+	p->level = in[2];
+	p->reservoir_pressure = (uint16_t)radiant_act_get_le(&in[3], 2);
+	p->cartridges = in[5];
+	p->capacity = (uint16_t)radiant_act_get_le(&in[6], 2);
+	return 0;
+}
+
+static void p1_now(struct radiant_act_core *c, struct radiant_act_tire_p1 *s)
+{
+	const struct radiant_act_tire *t = T(c);
+
+	s->seq = c->seq;
+	s->activity = radiant_act_tire_activity(c);
+	s->pressure = radiant_act_tire_pressure(c);
+	s->target = t->has_target ? (uint16_t)t->target : 0xFFFFu;
+	s->validity = radiant_act_tire_validity(c);
+	s->target_set = t->target_set;
+	s->fault = radiant_act_fault_bit(c);
+	s->locked = c->locked;
+	s->mode = c->mode < 7u ? c->mode : 7u;
+}
+
+static void p2_now(struct radiant_act_core *c, struct radiant_act_tire_p2 *s)
+{
+	const struct radiant_act_tire *t = T(c);
+	int64_t vage = (c->now - t->verified_t) / 1000;
+	int64_t age = (c->now - t->measured_t) / 250;
+	int64_t lo;
+	int64_t hi;
+
+	s->seq = c->seq;
+	/* NEW-AMBIGUITY: the source of the current target (5.10 page 2 byte 1
+	 * bits 4-7) - the model sends 0, none, always. */
+	s->source = 0;
+	s->verified = (uint16_t)round_even(t->verified);
+	s->verified_age = (uint8_t)(vage > 0xFC ? 0xFC : vage);
+	radiant_act_last(c, &s->last_state, &s->last_slot);
+	s->limits_set = radiant_act_tire_limits(c, &lo, &hi);
+	s->measurement_age = (uint8_t)(age > 0xFC ? 0xFC : age);
+}
+
+static void p3_now(struct radiant_act_core *c, struct radiant_act_tire_p3 *s)
+{
+	int64_t lo;
+	int64_t hi;
+
+	s->seq = c->seq;
+	if (radiant_act_tire_limits(c, &lo, &hi)) {
+		s->floor = (uint16_t)lo;
+		s->ceiling = (uint16_t)hi;
+	} else {
+		s->floor = 0xFFFE;    /* not available */
+		s->ceiling = 0xFFFE;
+	}
+	s->tolerance = (uint16_t)tolerance(c);
+}
+
+static void page1(struct radiant_act_core *c, uint8_t out[8])
+{
+	struct radiant_act_tire_p1 s;
+
+	p1_now(c, &s);
+	radiant_act_tire_p1_encode(&s, out);
+}
+
+static bool kind_page(struct radiant_act_core *c, uint8_t page, uint8_t out[8])
+{
+	const struct radiant_act_tire *t = T(c);
+
+	switch (page) {
+	case 1:
+		page1(c, out);
+		return true;
+	case 2: {
+		struct radiant_act_tire_p2 s;
+
+		p2_now(c, &s);
+		radiant_act_tire_p2_encode(&s, out);
+		return true;
+	}
+	case 3: {
+		struct radiant_act_tire_p3 s;
+
+		p3_now(c, &s);
+		radiant_act_tire_p3_encode(&s, out);
+		return true;
+	}
+	case 4: {
+		struct radiant_act_tire_p4 s = {
+			.seq = c->seq,
+			.level = t->level,
+			.reservoir_pressure = t->reservoir_pressure,
+			.cartridges = t->cartridges,
+			.capacity = t->capacity,
+		};
+
+		if (!has_reservoir_page(&t->cfg)) {
+			return false;
+		}
+		radiant_act_tire_p4_encode(&s, out);
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
+/* Tire.kind_rotation: page 2 and page 3 once in 16, page 4 once in 16 on a
+ * reservoir; page 1 the rest. */
+static uint8_t rotation(struct radiant_act_core *c, uint32_t n)
+{
+	if (has_reservoir_page(&T(c)->cfg) && n % 16u == 8u) {
+		return 4;
+	}
+	switch (n % 16u) {
+	case 4:
+		return 2;
+	case 12:
+		return 3;
+	default:
+		return 1;
+	}
+}
+
+/* ── Declarations 16-19 (5.5) ───────────────────────────────────────────── */
+
+static bool declaration(struct radiant_act_core *c, uint8_t i, uint8_t out[8])
+{
+	const struct radiant_act_tire_config *tc = &T(c)->cfg;
+	uint8_t v[6];
+
+	switch (i) {
+	case 0:
+		v[0] = tc->inflate ? tc->source : 0xFDu;
+		v[1] = tc->deflate ? 1u : 0xFDu;   /* vent to ambient */
+		v[2] = (uint8_t)(1u | (tc->static_only ? 2u : 0u));
+		v[3] = tc->min_wheel_speed;
+		radiant_act_put_le(&v[4], tc->settle_ms, 2);
+		radiant_act_p57_encode(16, v, 6, out);
+		return true;
+	case 1: {
+		uint16_t up = tc->inflate_rate > 0xFFFCu ? 0xFFFCu : tc->inflate_rate;
+		uint16_t down = tc->deflate_rate > 0xFFFCu ? 0xFFFCu
+							   : tc->deflate_rate;
+
+		radiant_act_put_le(v, tc->inflate ? up : 0xFFFDu, 2);
+		radiant_act_put_le(&v[2], tc->deflate ? down : 0xFFFDu, 2);
+		radiant_act_put_le(&v[4],
+				   tc->source == RADIANT_ACT_TIRE_SRC_WHEEL_PUMP &&
+						   tc->inflate
+					   ? tc->inflate_per_km
+					   : 0xFFFDu,
+				   2);
+		radiant_act_p57_encode(17, v, 6, out);
+		return true;
+	}
+	case 2:
+		radiant_act_put_le(v, tc->accuracy_fixed, 2);
+		v[2] = tc->accuracy_pct;
+		v[3] = tc->quality_resolution;
+		radiant_act_put_le(&v[4], tc->min_tolerance, 2);
+		radiant_act_p57_encode(18, v, 6, out);
+		return true;
+	case 3:
+		radiant_act_put_le(v, tc->hw_floor, 2);
+		radiant_act_put_le(&v[2], tc->hw_ceiling, 2);
+		radiant_act_p57_encode(19, v, 4, out);
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* ── Tire Data (BLE, 5.14) ──────────────────────────────────────────────── */
+
+int radiant_act_tire_data_encode(const struct radiant_act_tire_data *d,
+				 uint8_t *out, size_t cap)
+{
+	if (cap < RADIANT_ACT_TIRE_DATA_LEN) {
+		return -EINVAL;
+	}
+	radiant_act_put_le(out, d->flags, 2);
+	out[2] = d->activity;
+	radiant_act_put_le(&out[3], d->pressure, 2);
+	radiant_act_put_le(&out[5], d->target, 2);
+	out[7] = d->status;
+	out[8] = d->source;
+	radiant_act_put_le(&out[9], d->verified, 2);
+	out[11] = d->verified_age;
+	out[12] = d->last_procedure;
+	out[13] = d->limits;
+	out[14] = d->measurement_age;
+	radiant_act_put_le(&out[15], d->floor, 2);
+	radiant_act_put_le(&out[17], d->ceiling, 2);
+	radiant_act_put_le(&out[19], d->tolerance, 2);
+	return RADIANT_ACT_TIRE_DATA_LEN;
+}
+
+int radiant_act_tire_data_decode(const uint8_t *in, size_t len,
+				 struct radiant_act_tire_data *d)
+{
+	if (len < RADIANT_ACT_TIRE_DATA_LEN) {
+		return -EINVAL;
+	}
+	d->flags = (uint16_t)radiant_act_get_le(in, 2);
+	d->activity = in[2];
+	d->pressure = (uint16_t)radiant_act_get_le(&in[3], 2);
+	d->target = (uint16_t)radiant_act_get_le(&in[5], 2);
+	d->status = in[7];
+	d->source = in[8];
+	d->verified = (uint16_t)radiant_act_get_le(&in[9], 2);
+	d->verified_age = in[11];
+	d->last_procedure = in[12];
+	d->limits = in[13];
+	d->measurement_age = in[14];
+	d->floor = (uint16_t)radiant_act_get_le(&in[15], 2);
+	d->ceiling = (uint16_t)radiant_act_get_le(&in[17], 2);
+	d->tolerance = (uint16_t)radiant_act_get_le(&in[19], 2);
+	return RADIANT_ACT_TIRE_DATA_LEN;
+}
+
+/* Tire.data_value */
+int radiant_act_tire_data(struct radiant_act_core *c, uint8_t *out, size_t cap)
+{
+	uint8_t p1[8];
+	uint8_t p2[8];
+	uint8_t p3[8];
+	struct radiant_act_tire_data d;
+
+	page1(c, p1);
+	(void)kind_page(c, 2, p2);
+	(void)kind_page(c, 3, p3);
+	d.flags = 0;
+	d.activity = p1[1] >> 4;
+	d.pressure = (uint16_t)radiant_act_get_le(&p1[2], 2);
+	d.target = (uint16_t)radiant_act_get_le(&p1[4], 2);
+	d.status = p1[6];
+	d.source = p2[1] >> 4;
+	d.verified = (uint16_t)radiant_act_get_le(&p2[2], 2);
+	d.verified_age = p2[4];
+	d.last_procedure = p2[5];
+	d.limits = p2[6];
+	d.measurement_age = p2[7];
+	d.floor = (uint16_t)radiant_act_get_le(&p3[2], 2);
+	d.ceiling = (uint16_t)radiant_act_get_le(&p3[4], 2);
+	d.tolerance = (uint16_t)radiant_act_get_le(&p3[6], 2);
+	return radiant_act_tire_data_encode(&d, out, cap);
+}
+
+int radiant_act_tire_ble_data(void *user, uint8_t which, uint8_t *out,
+			      size_t cap)
+{
+	if (which != 0u) {
+		return 0;
+	}
+	return radiant_act_tire_data((struct radiant_act_core *)user, out, cap);
+}
+
+/* ── The ops ────────────────────────────────────────────────────────────── */
+
+/* SET_PRESSURE (5.14): 0-1 target, uint16, hPa; 2 [reason]. */
+static const struct radiant_act_layout L_SET_PRESSURE = {
+	2, { { 2u, 0u }, { 1u, RADIANT_ACT_PF_OPTIONAL | RADIANT_ACT_PF_REASON } }
+};
+
+const struct radiant_act_kind_ops radiant_act_tire_ops = {
+	.kind_op_class = { [0] = RADIANT_ACT_CLS_MOTION },
+	.kind_layouts = { [0] = &L_SET_PRESSURE },
+	.params = tire_params,
+	.nparams = NPARAMS,
+	.validate = validate,
+	.validate_parameter = validate_parameter,
+	.handle = handle,
+	.action = action,
+	.override_exempt = override_exempt,
+	.on_low_battery = on_low_battery,
+	.on_set = on_set,
+	.tick = tick,
+	.list_param = list_param,
+	.set_list_param = set_list_param,
+	.page1 = page1,
+	.kind_page = kind_page,
+	.rotation = rotation,
+	.declaration = declaration,
+};

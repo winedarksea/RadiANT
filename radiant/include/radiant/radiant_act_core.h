@@ -832,6 +832,11 @@ void radiant_act_done(struct radiant_act_core *c, struct radiant_act_proc *p,
 void radiant_act_supersede_motion(struct radiant_act_core *c,
 				  struct radiant_act_proc *p);
 struct radiant_act_proc *radiant_act_motion(struct radiant_act_core *c);
+/* A fresh procedure from the pool (the oldest finished one that nothing
+ * refers to is reused), for a kind's own internal procedure that no
+ * command started (a tire's Maintain top-up): ACCEPTED, rank controller,
+ * the rest zero; the kind fills it in. */
+struct radiant_act_proc *radiant_act_proc_new(struct radiant_act_core *c);
 /* The common refusals of a motion (_Moving.motion_gate): true and the
  * procedure refused. */
 bool radiant_act_motion_gate(struct radiant_act_core *c,
