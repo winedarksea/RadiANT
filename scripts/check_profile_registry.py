@@ -21,6 +21,16 @@ What it checks:
   * a device type with status `radiant` accounts for all 256 page numbers, and
     keeps 0x20-0x2F reserved for the security envelope - that reservation is
     the part of docs/radiant-security.md that cannot be retrofitted
+  * a device type with status `provisional` (the Equipment Component Service
+    types of docs/radiant-actuator.md, claimed during the beta) does the same,
+    except that it keeps 0x24-0x2F for the envelope: its 0x20-0x23 are the
+    common command pages (actuator decision 43). It owes a page map like a
+    `radiant` type
+  * the GATT UUID alias table (docs/profile-registry.md, marker gatt-uuids):
+    aliases are unique 16-bit values outside 0x0000 and the manufacturer range
+    0xF000-0xFFFF, a type column names `service`, `common`, `reserved` or a
+    claimed `provisional`/`radiant` device type, and every `provisional` type
+    has at least one row (its Data characteristic) at 0x0100 or above
   * EVERY device type with status `radiant` has a page map registered in
     RADIANT_PAGE_MAPS, and that page map agrees with the registry's page rows
     number for number and name for name - 0x60's in docs/radiant-telemetry.md,
@@ -105,7 +115,20 @@ PAGE_COLUMNS = ["type", "page", "name", "schema", "notes"]
 PAGEMAP_COLUMNS = ["page", "name", "summary"]
 ANT_PLUS_COLUMNS = ["type", "name", "period", "implemented in tools/ant_pages.py"]
 
-STATUS_VALUES = {"radiant", "third-party", "ant-plus-reserved"}
+STATUS_VALUES = {"radiant", "provisional", "third-party", "ant-plus-reserved"}
+
+# The statuses whose types RadiANT itself defines, page by page. Both owe a
+# full 256-page partition and a page map.
+RADIANT_DEFINED = {"radiant", "provisional"}
+
+# A provisional type is an Equipment Component Service type. Its pages
+# 0x20-0x23 are the common command pages (docs/radiant-actuator.md section 13.2,
+# decision 43), so the security envelope keeps 0x24-0x2F on it.
+PROVISIONAL_SECURITY_RANGE = "0x24-0x2f"
+
+GATT_COLUMNS = ["alias", "name", "type", "schema"]
+GATT_BASE_UUID = "CCA4xxxx-D02F-4955-9D18-249D5C55801B"
+HEX16 = re.compile(r"^0x([0-9A-Fa-f]{4})$")
 
 # `Adaptive freq` keeps the plain three-value opt-in: a type is on RF 57, it is
 # not, or its nodes each say. There is nothing to budget from the answer.
@@ -439,24 +462,27 @@ def check_pages(path, header, rows, types, problems) -> dict:
     # be a recorded decision, because the unclaimed one is the one two
     # implementations both reach for.
     for device_type, row in types.items():
-        if row.get("status").lower() != "radiant":
+        status = row.get("status").lower()
+        if status not in RADIANT_DEFINED:
             continue
+        reserved_range = (SECURITY_RESERVED_RANGE if status == "radiant"
+                          else PROVISIONAL_SECURITY_RANGE)
         bucket = claimed.get(device_type, {})
         numbers = set(key for key in bucket if key != "none")
         gaps = sorted(set(range(256)) - numbers)
         if gaps:
             problems.add(path, row.line,
-                         "device type 0x%02X has status 'radiant' but does not "
+                         "device type 0x%02X has status '%s' but does not "
                          "account for %d page number(s), first 0x%02X"
-                         % (device_type, len(gaps), gaps[0]))
+                         % (device_type, status, len(gaps), gaps[0]))
         reserved = [candidate for candidate in per_type_rows.get(device_type, [])
-                    if candidate.get("page").lower() == SECURITY_RESERVED_RANGE]
+                    if candidate.get("page").lower() == reserved_range]
         if not reserved:
             problems.add(path, row.line,
-                         "device type 0x%02X has status 'radiant' but does not "
+                         "device type 0x%02X has status '%s' but does not "
                          "reserve %s for the security envelope; see "
                          "docs/radiant-security.md"
-                         % (device_type, SECURITY_RESERVED_RANGE.upper()))
+                         % (device_type, status, reserved_range.upper()))
 
     return per_type_rows
 
@@ -473,17 +499,28 @@ def check_pages(path, header, rows, types, problems) -> dict:
 RADIANT_PAGE_MAPS = {
     0x60: (TELEMETRY, "pagemap"),
     0x61: (PROFILES, "pagemap-0x61"),
+    # The Equipment Component Service types (status `provisional`), in
+    # docs/device-profiles.md 3.22-3.29. 0x62 is the fan kind now; its old
+    # 0x60-envelope smart fan was withdrawn on 2026-12-18.
     0x62: (PROFILES, "pagemap-0x62"),
+    0x63: (PROFILES, "pagemap-0x63"),
+    0x64: (PROFILES, "pagemap-0x64"),
+    0x65: (PROFILES, "pagemap-0x65"),
+    0x66: (PROFILES, "pagemap-0x66"),
+    0x67: (PROFILES, "pagemap-0x67"),
+    0x73: (PROFILES, "pagemap-0x73"),
+    0x74: (PROFILES, "pagemap-0x74"),
 }
 
 
 def check_pagemap(types, per_type_rows, problems) -> None:
     radiant = sorted(device_type for device_type, row in types.items()
-                     if row.get("status").lower() == "radiant")
+                     if row.get("status").lower() in RADIANT_DEFINED)
     for device_type in radiant:
         if device_type not in RADIANT_PAGE_MAPS:
             problems.add(REGISTRY, types[device_type].line,
-                         "device type 0x%02X has status 'radiant' but no page "
+                         "device type 0x%02X has status 'radiant' or "
+                         "'provisional' but no page "
                          "map is registered for it; add it to "
                          "RADIANT_PAGE_MAPS in "
                          "scripts/check_profile_registry.py naming the document "
@@ -498,7 +535,8 @@ def check_pagemap(types, per_type_rows, problems) -> None:
             problems.add(REGISTRY, 0,
                          "RADIANT_PAGE_MAPS expects a page map for device type "
                          "0x%02X at marker '%s' in %s, but no device-type row "
-                         "claims 0x%02X with status 'radiant'"
+                         "claims 0x%02X with status 'radiant' or "
+                         "'provisional'"
                          % (device_type, marker,
                             path.relative_to(REPO), device_type))
 
@@ -546,6 +584,66 @@ def check_one_pagemap(device_type, path, marker, per_type_rows, problems) -> Non
                          "page %s is in the '%s' page map but is not claimed "
                          "for device type 0x%02X in docs/profile-registry.md"
                          % (shown, marker, device_type))
+
+
+def check_gatt_uuids(tables, types, problems) -> None:
+    """The GATT alias table of docs/radiant-dual-radio.md 5.1, from Phase 1."""
+    text = REGISTRY.read_text(encoding="utf-8") if REGISTRY.exists() else ""
+    if GATT_BASE_UUID not in text:
+        problems.add(REGISTRY, 0, "the RadiANT base UUID %s is not stated"
+                     % GATT_BASE_UUID)
+    if "gatt-uuids" not in tables:
+        problems.add(REGISTRY, 0, "no <!-- radiant-registry: gatt-uuids --> table")
+        return
+    header, rows = tables["gatt-uuids"]
+    if not require_columns(REGISTRY, "gatt-uuids", header, GATT_COLUMNS,
+                           problems):
+        return
+    seen = {}
+    covered = set()
+    for row in rows:
+        require_non_empty(REGISTRY, row, GATT_COLUMNS, problems)
+        match = HEX16.match(row.get("alias"))
+        if not match:
+            problems.add(REGISTRY, row.line, "alias %r is not 0xNNNN"
+                         % row.get("alias"))
+            continue
+        alias = int(match.group(1), 16)
+        if alias == 0 or alias >= 0xF000:
+            problems.add(REGISTRY, row.line,
+                         "alias 0x%04X is reserved (0x0000) or the "
+                         "manufacturers' (0xF000-0xFFFF)" % alias)
+        if alias in seen:
+            problems.add(REGISTRY, row.line,
+                         "alias 0x%04X is already allocated at line %d"
+                         % (alias, seen[alias]))
+            continue
+        seen[alias] = row.line
+        kind = row.get("type").lower()
+        if kind in ("service", "common", "reserved"):
+            continue
+        device_type = parse_device_type(row.get("type"))
+        if device_type is None or device_type not in types:
+            problems.add(REGISTRY, row.line,
+                         "type %r is not service, common, reserved or a "
+                         "claimed device type" % row.get("type"))
+            continue
+        if types[device_type].get("status").lower() not in RADIANT_DEFINED:
+            problems.add(REGISTRY, row.line,
+                         "alias 0x%04X names device type 0x%02X, whose status "
+                         "is not radiant or provisional" % (alias, device_type))
+        if alias < 0x0100:
+            problems.add(REGISTRY, row.line,
+                         "alias 0x%04X of a device type's characteristic is "
+                         "below 0x0100, the common range" % alias)
+        covered.add(device_type)
+    for device_type, row in sorted(types.items()):
+        if (row.get("status").lower() == "provisional"
+                and device_type not in covered):
+            problems.add(REGISTRY, row.line,
+                         "provisional device type 0x%02X has no GATT alias "
+                         "(its Data characteristic) in the gatt-uuids table"
+                         % device_type)
 
 
 def check_ant_plus_doc(types, problems) -> None:
@@ -1504,6 +1602,7 @@ def main() -> int:
 
     if types:
         check_pagemap(types, per_type_rows, problems)
+        check_gatt_uuids(tables, types, problems)
         check_ant_plus_doc(types, problems)
         check_against_ant_pages(types, module, problems)
     check_reserved_space(problems)

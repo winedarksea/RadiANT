@@ -1,7 +1,13 @@
-# Future components: Brake, Active Aero, Tire Pressure Actuator, Fan (draft)
+# Future components: Brake, Active Aero, Tire Pressure Actuator, Fan
 
-**Status (2026-12-17, owner rulings folded in): extensible draft. Not built
-yet; device types are provisional.** The actuator plan builds a first
+**Status (2026-12-18): v1 bytes frozen (actuator plan Phase 1a), for owner
+review. Not built yet; device types are provisional.** The frozen bytes of
+each kind are its pages, declarations and the *v1 freeze* subsections
+3.12, 4.11, 5.14 and 12.15; the common model they rely on is
+[radiant-actuator.md](radiant-actuator.md) Part 3. Section 7's additions to the common model, and
+section 12.11's, are folded in there.
+
+**Earlier status (2026-12-17, owner rulings folded in): extensible draft.** The actuator plan builds a first
 version of each kind (the mandatory set plus the optional parts it names, on
 both radios, with simulated reference devices). The owner answered every
 question of this draft on 2026-12-14 (section 9). What remains for the
@@ -14,9 +20,11 @@ with the CAN bus; its clear gains are folded in, with three more rulings
 (section 10.3).
 
 **2026-12-18: a fourth kind, the fan (kind 8, section 12), was added.** It
-would replace the smart fan profile `0x62` of
-[device-profiles.md](device-profiles.md) section 5.2, which nothing uses.
-It has not been reviewed, and its questions are open (section 12.13).
+replaces the smart fan profile `0x62` of
+[device-profiles.md](device-profiles.md) section 5.2, which nothing used
+(withdrawn 2026-12-18; the fan's page map is section 3.27 there).
+The owner accepted all four of its recommendations on 2026-12-18 (section
+12.13).
 Everything else in this document is about the first three kinds unless it
 says otherwise.
 
@@ -73,7 +81,8 @@ kind**. Provisional values:
 | 253-255 | Sentinels (section 2.3) |
 
 Each kind adds one Data characteristic (`Brake Data`, `Aero Element
-Data`, `Tire Data`), its range characteristics and its RadiANT state pages.
+Data`, `Tire Data`) and its RadiANT state pages. There are no range
+characteristics in v1 (actuator decision 18).
 Feature, Control Point, Status, RACP and Event stay shared.
 
 **Why not the Fitness Machine Service.** FTMS describes stationary machines
@@ -416,9 +425,11 @@ measurement record, the input that triggered it. The event that logs it
 records the triggering input's value at the moment of decision.
 
 A controller may attach a **command reason** (one byte, optional) to a
-Motion or Mode command. Its high nibble is a class (operator, preset, external
-automation, service) and its low nibble a detail (for external automation:
-speed, terrain, route, schedule, other). The component does not act on it.
+Motion or Mode command. Its high nibble is a class and its low nibble a
+detail, with the values of the common table
+([radiant-actuator.md](radiant-actuator.md) section 12.7: for external
+automation 0 other, 1 speed, 2 terrain, 3 route, 4 schedule, 5
+physiology). The component does not act on it.
 It records it in the procedure and in the event, so "pressure dropped to
 2.1 bar" in the log can say "external automation: terrain, by the head unit
 in slot 3". This is how decisions made outside RadiANT stay explainable.
@@ -991,6 +1002,24 @@ follows its brakes through the coordinator, which pairs them by device
 number. Brake data is informational, and nothing may depend on it for
 safety (section 3.1).
 
+### 3.12 v1 freeze (Phase 1a)
+
+Pages 1-6 and declarations 16-17 above are v1. The rest, against the
+common model ([radiant-actuator.md](radiant-actuator.md) Part 3):
+
+| Item | v1 |
+|---|---|
+| Kind opcode `0x10` | `SET_ABS_MODE`: 0 the maker's ABS mode number (parameter 21's enumeration); 1 [reason]. Mode class; refused while riding (*blocked: not stationary*). Without bit 16: *Op Code Not Supported* |
+| Calibrate (`0x0E`) | Routine 1 effort zero, 2 effort full scale |
+| Reset Counters (`0x0F`) | Group 1 the service counters (pages 2-5 counts) |
+| Command set | Query, Configuration and Service only: no Motion class; latency class *no command class* on page 49 |
+| Parameters | 16 engagement threshold, uint8, % of effort. 17 wheel circumference, uint16, 1 mm. 18 report refresh interval, uint8, 10 ms. 19 pad-wear warning level, uint16, 0.01 mm. 20 over-temperature warning level, sint16, 0.1 °C. 21 ABS mode, enumeration with the maker's mode names (read; set with `0x10`) |
+| Events | 16 application summary (application number, uint16; peak effort, %; ABS episodes, uint8). 17 ABS episode (episode count, uint16; duration, uint16, 10 ms). 18 pad wear low (pad remaining, uint16, 0.01 mm; `0xFF` x2). 19 over-temperature (rotor temperature, sint16, 0.1 °C; `0xFF` x2). ABS faults and sensor faults are the common fault events; calibration is common event 9 |
+| Communication loss | Declared *not applicable* (14) |
+| Brake Data (`0x0130`) | Flags (uint16); page 1 byte 1 bits 4-7 (demand, engagement); application count (uint16); change age; effort; page 1 byte 6. Bit 0: ABS detail (page 2 bytes 1 bits 4-7, 2-7: 7 bytes). Bit 1: application summary, 13 bytes: page 3 bytes 1-7 (number uint16, start uint24, duration uint16), then page 4 bytes 2-7 (peak effort, episodes, entry and exit speed uint16); page 4's application-number byte is not repeated. Bit 2: distance and work (4 bytes). Bit 3: measurement records. Bits 4-15 reserved |
+| Page map | [device-profiles.md](device-profiles.md) section 3.24 |
+| Vectors | `tests/vectors/ecomp/brake.json` |
+
 ---
 
 ## 4. Active Aero (kind 4)
@@ -1213,6 +1242,22 @@ rotating through the inputs the element uses.
 16 input records page; 17-31 reserved. Which triggers a maker's automation
 uses is display information, so it is declaration 20, not feature bits
 (section 1.3).
+
+### 4.11 v1 freeze (Phase 1a)
+
+Page 1, page 2 and declarations 16-20 above are v1. Page 1 byte 6 takes the
+common decision-reason table (actuator section 12.7; `0xFF` none since
+boot).
+
+| Item | v1 |
+|---|---|
+| Commands | Common only: `MOVE_TO` (`0x28`), `SET_POSITION` (`0x29`, the semantic ids of declaration 19), `STEP` (`0x2A`, O), `STOP`, `CANCEL`, `LOCK`, `UNLOCK`, `SET_MODE`, `INPUT`. No kind opcodes |
+| Parameters | 16 minimum dwell, uint16, 0.1 s. 17 maximum moves per minute, uint8. The input timeout is common parameter 7 |
+| Events | Common only: 2 change, 10 lock, 11 fallback, 9 reference run, 3 and 4 faults (a jam is a fault) |
+| Feature bits | 16 input records page, 17-31 reserved |
+| Aero Element Data (`0x0140`) | Flags (uint16); mode; requested position; position; page 1 byte 4; page 1 byte 5. Bit 0: decision reason. Bit 1: input records. Bits 2-15 reserved |
+| Page map | [device-profiles.md](device-profiles.md) section 3.25 |
+| Vectors | `tests/vectors/ecomp/aero.json` |
 
 ---
 
@@ -1461,7 +1506,7 @@ a vent can pass several hundred.
 | 1 | Bits 0-3 SEQ. Bits 4-7 activity: 0 idle, 1 inflating, 2 deflating, 3 measuring (settling), 4 pending (the reason is on page 33), 14 manufacturer, 15 unknown |
 | 2-3 | Pressure, hPa |
 | 4-5 | Target, hPa. Meaningful only when *target set* is 1 |
-| 6 | Bits 0-1 measurement validity (section 5.3). Bit 2 target set. Bit 3 fault present. Bit 4 locked. Bits 5-7 mode: 0 manual, 1 maintain, 2 transport, 3 service, 4 degraded, 5 storage, 7 unknown |
+| 6 | Bits 0-1 measurement validity (section 5.3). Bit 2 target set. Bit 3 fault present. Bit 4 locked. Bits 5-7 mode: 0 manual, 1 maintain, 2 transport, 3 service, 4 degraded, 6 storage, 7 unknown (the common list in 3 bits; storage moved from 5 to 6 at Phase 1a) |
 | 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
 
 The validity on page 1 already says when a reading cannot be trusted. Its
@@ -1548,6 +1593,20 @@ pressure. The actuator's own pages are authoritative for target, activity
 and mode. This waits for the TPMS plan, which must first pin the `0x30`
 page layout.
 
+### 5.14 v1 freeze (Phase 1a)
+
+Pages 1-6 and declarations 16-19 above are v1.
+
+| Item | v1 |
+|---|---|
+| Kind opcode `0x10` | `SET_PRESSURE`: 0-1 target, uint16, hPa; 2 [reason] |
+| Common commands | `HOLD` (`0x2C`), `CANCEL`, `STEP` (`0x2A`, O: request sequence, then *n* = +1 up or -1 down, by the step parameters), `APPLY_PRESET` (`0x09`), `SET_MODE` (0 manual, 1 maintain), `LOCK`, `UNLOCK`, `SET_PARAMETER` |
+| Parameters | 16 installation floor, 17 installation ceiling, 18 operating floor, 19 operating ceiling (uint16, hPa). 20 step up, 21 step down (uint16, hPa). 22 tolerance (uint16, hPa). 23 step basis age (uint8, 1 s). 24 maximum change per command (uint16, hPa). 25 execution limit (uint16, 1 s; 0 = derived from the declared rate). 26 maintain band (uint16, hPa). 27 leak threshold (sint16, 0.1 hPa/min). 28 deflation speed ceiling (sint16, 0.1 hPa/s; 0 off). 29 preset pressure (list of up to 15, uint16, hPa; names on the descriptor's name subpages) |
+| Events | 16 change completed (from, uint16; to, uint16, hPa). 17 leak detected (leak rate, sint16, 0.1 hPa/min; pressure, uint16). 18 puncture suspected (pressure, uint16; rate, sint16, 0.1 hPa/s). 19 reservoir low (level, %; cartridges left; `0xFF` x2). 20 reservoir empty (`0xFF` x4). 21 refused by limit (target, uint16; the limit it crossed, uint16). 22 installation limits changed (floor, uint16; ceiling, uint16). A valve fault and a pump stall are fault events |
+| Tire Data (`0x0150`) | Flags (uint16); page 1 bytes 1 bits 4-7, 2-6; page 2 bytes 1 bits 4-7, 2-7; page 3 bytes 2-7. Bit 0: reservoir (page 4 bytes 2-7). Bit 1: thermal and rates (page 5 bytes 2-7). Bit 2: measurement records. Bits 3-15 reserved |
+| Page map | [device-profiles.md](device-profiles.md) section 3.26 |
+| Vectors | `tests/vectors/ecomp/tire.json` |
+
 ---
 
 ## 6. Conformance simulator and the acceptance criterion
@@ -1606,81 +1665,85 @@ that model, as the guideline's appendix does for the aerodynamics sensor and
 the rep counter. The check passes, with these additions to the actuator
 specification and the guideline, made at their Phase 1:
 
-1. **The component kind** field in Feature and page 48 (section 1.1).
+**Folded in (Phase 1a, 2026-12-18).** Every item below is now normative in
+[radiant-actuator.md](radiant-actuator.md); each item names its section there, and that
+document's section 27 maps them all.
+
+1. **The component kind** field in Feature and page 48 (section 1.1). *Folded in: actuator section 12.1, 18.1.*
 2. **Kind-specific feature bits 16-31** (section 1.3). This changes no bit
-   of the dropper or suspension.
-3. **Requirement levels M, C, O, X** for every item (section 1.4).
+   of the dropper or suspension. *Folded in: actuator section 12.1, 18.3.*
+3. **Requirement levels M, C, O, X** for every item (section 1.4). *Folded in: actuator section 12.2.*
 4. **Retire-and-replace** as the way out of a wrong early design, with the
-   version kept at 1 (section 2.1).
+   version kept at 1 (section 2.1). *Folded in: actuator section 12.2.*
 5. **Decisions outside RadiANT**: the profile standardises data, commands,
    reporting and guards, not algorithms. A head unit or watch decides and
    commands, and no command carries sensor data to a component (section
-   2.2).
+   2.2). *Folded in: actuator section 12.3.*
 6. **Encoding rules**: wrapping counters without sentinels, saturation below
    the sentinels, manufacturer enumerations at `0xF0`-`0xFC`, absent kept
-   apart from unknown (section 2.3).
-7. **Page categories and the snapshot sequence** (section 2.4).
+   apart from unknown (section 2.3). *Folded in: actuator section 12.4.*
+7. **Page categories and the snapshot sequence** (section 2.4). *Folded in: actuator section 12.5.*
 8. **Measurement records** with a per-input source, age, validity and
-   calibration, and a shared quantity dictionary (section 2.5).
+   calibration, and a shared quantity dictionary (section 2.5). *Folded in: actuator section 12.6.*
 9. **Command reasons** from controllers, recorded with the procedure
-   (section 2.6).
-10. **The one-byte last procedure and the page 33 layout** (section 2.7).
-11. **The completion basis** on *Completed* (section 2.8).
+   (section 2.6). *Folded in: actuator section 12.7.*
+10. **The one-byte last procedure and the page 33 layout** (section 2.7). *Folded in: actuator section 12.8, 14.3.*
+11. **The completion basis** on *Completed* (section 2.8). *Folded in: actuator section 12.8.*
 12. **An activity state** with *unknown* counted as active, and a
     confirmation of *stationary* at the component apart from pairing
     (section 2.9). Bicycle kinds call it the riding state, strength the load
     state. This replaces the 60 s motion rule of actuator section 8 for
-    every kind.
-13. **Group outcomes per member** (section 2.11).
+    every kind. *Folded in: actuator section 12.9.*
+13. **Group outcomes per member** (section 2.11). *Folded in: actuator section 12.10.*
 14. **A report direction with no command behind it**, best effort, with a
     declared refresh interval and a change age (section 3.7), and a **kind
-    with no Motion class** (the brake).
+    with no Motion class** (the brake). *Folded in: actuator section 12.11.*
 15. **An inhibit (lock) independent of the mode**, persisting across power
-    loss and beating the commanded fallback (section 4.5).
+    loss and beating the commanded fallback (section 4.5). *Folded in: actuator section 12.12.*
 16. **Mechanical power-loss behaviour declared apart from the commanded
-    fallback** (section 4.3).
+    fallback** (section 4.3). *Folded in: actuator section 12.13.*
 17. **Direction as a capability** and the reason *direction not supported*
     (section 5.6). A passive dropper post, which only releases, is the same
-    idea in another kind.
+    idea in another kind. *Folded in: actuator section 12.14.*
 18. **Validity and execution limits kept apart**, and *pending* on a
-    physical precondition rather than *failed* (section 5.6).
+    physical precondition rather than *failed* (section 5.6). *Folded in: actuator section 12.15.*
 19. **A consumable** besides the battery, and *reservoir empty* (section
-    5.10).
+    5.10). *Folded in: actuator section 12.13.*
 20. **Limits refused, never clamped**, for every absolute command, and
     **limits layered** (hardware, installation, operating, effective) where
-    a kind has them (section 5.4).
+    a kind has them (section 5.4). *Folded in: actuator section 12.14.*
 21. **Declaration records** on page 57, and the page ranges a kind may use:
-    state pages 1-15 and kind declarations 57-59 (sections 2.4 and 2.12).
+    state pages 1-15 and kind declarations 57-59 (sections 2.4 and 2.12). *Folded in: actuator section 12.1, 12.16, 21.*
 22. **A position declaration** with a scheme: the SIG TPMS position values
     for a wheel or axle, and body, frame and station schemes, in place of
-    "front, rear, other" (section 2.12).
+    "front, rear, other" (section 2.12). *Folded in: actuator section 12.16, 21.*
 23. **Direct listening**: a component bound to another sensor reports what
     it hears as measurement records. The binding stays a manufacturer
-    matter in v1 (section 2.13).
+    matter in v1 (section 2.13). *Folded in: actuator section 12.3.*
 24. **The service name**: *Equipment Component Service*, so the model is
-    not tied to bicycles (owner ruling 2026-12-14).
+    not tied to bicycles (owner ruling 2026-12-14). *Folded in: actuator section 12.1, 23.1.*
 25. **Domain-neutral terms** in the shared rules: *operator* and *activity
-    state* (section 2; owner ruling 2026-12-17).
+    state* (section 2; owner ruling 2026-12-17). *Folded in: actuator section 12.19.*
 26. **Kind, position and pairing window in BLE service data**, mandatory
     for the service (section 1.2). The guideline's conventions table keeps
-    the connectionless data broadcast optional.
+    the connectionless data broadcast optional. *Folded in: actuator section 12.18, 23.8.*
 27. **Feature bits for structure only**, bit 31 reserved, no extension flag
     (section 1.3); and **BLE Data grows only at its end**, a receiver
-    stopping at the first unknown flag (section 2.1, rule 8).
+    stopping at the first unknown flag (section 2.1, rule 8). *Folded in: actuator section 12.1, 12.2.*
 28. **Byte 7 of every page 1 free** for the `X_AUTH` tag (section 2.4), and
-    page 33 carrying the current SEQ.
+    page 33 carrying the current SEQ. *Folded in: actuator section 12.5, 14.3.*
 29. **Measured quantities as a common declaration** (id 3), and **page 70
-    naming an entry** of a multi-entry declaration (section 2.12).
+    naming an entry** of a multi-entry declaration (section 2.12). *Folded in: actuator section 21, 22.*
 30. **A standard fault record** on page 53: severity, part, failure type and
     a maker's code, mandatory for every kind that can set its fault bit,
     dropper, suspension, strength and shifting included (section 2.14). The
     failed-tag counts of actuator section 10.1 become a second record type
-    on that page.
-31. **Age from the original measurement**, across every hop (section 2.5).
-32. **The reason *too hot***, common to every kind (section 2.7).
+    on that page. *Folded in: actuator section 12.17, 20.2.*
+31. **Age from the original measurement**, across every hop (section 2.5). *Folded in: actuator section 12.6.*
+32. **The reason *too hot***, common to every kind (section 2.7). *Folded in: actuator section 12.8, 15.5.*
 33. **Two clarifications**: declarations may be cached while the
     configuration revision is unchanged (section 2.12), and a group's
-    members are the configured ones (section 2.11).
+    members are the configured ones (section 2.11). *Folded in: actuator section 12.10, 12.16.*
 
 ## 8. Owner rulings this draft relies on
 
@@ -2110,8 +2173,8 @@ Pairing and security:
 
 ## 12. Fan (kind 8)
 
-**Added 2026-12-18. Draft, not yet reviewed; the questions in section 12.13
-are open.** The fan comes after the research section because it was added
+**Added 2026-12-18; the owner accepted all four recommendations of section
+12.13 the same day, and Phase 1a froze its v1 bytes (section 12.15).** The fan comes after the research section because it was added
 to this document after the first three kinds. Its numbers keep the other
 sections where they were.
 
@@ -2128,8 +2191,8 @@ A fan is not a bicycle part. It is in this document, and not in a document
 of its own as strength and shifting are, because it is small and reuses the
 shared rules of section 2 as they stand.
 
-**This kind would replace the smart fan profile, device type `0x62`**
-([device-profiles.md](device-profiles.md) section 5.2). That profile was
+**This kind replaces the smart fan profile, device type `0x62`** (formerly
+device-profiles.md section 5.2, withdrawn on 2026-12-18). That profile was
 drafted on 2026-08-11, before the Equipment Component Service existed. It
 puts the fan on the Generic Telemetry envelope `0x60`, with page `0x10`
 commands. It has no BLE service, so it misses the rule that every
@@ -2146,14 +2209,14 @@ owner ruled that it may be deleted (2026-12-18).
 | Radios | RadiANT only, the `0x60` envelope | RadiANT pages, and the Equipment Component Service on BLE |
 | Commands | Page `0x10` *set level* and *set mode*. `X_AUTH` recommended | Page 32 and the Control Point, always authenticated (actuator section 10) |
 | Battery | Page 82 optional for a mains fan | Conditional on a battery (section 12.6) |
-| Device type | `0x62` | `0x62`, kept (section 12.13, question 1) |
+| Device type | `0x62` | `0x62`, kept (owner ruling 2026-12-18) |
 
-When this draft is adopted, a pointer to this section replaces three
-things: device-profiles.md section 5.2 with its `pagemap-0x62` table, and
-the `0x62` row of [profile-registry.md](profile-registry.md).
-[radiant-bridge.md](radiant-bridge.md) section 8.4a names the old profile's
-page `0x10` as the last hop to a RadiANT fan, so it is updated at the same
-time.
+Done at Phase 1a (2026-12-18): device-profiles.md section 5.2 and its
+`pagemap-0x62` table gave way to a pointer and to section 3.27 there, with
+the new page map; the `0x62` rows of
+[profile-registry.md](profile-registry.md) are the fan kind's, status
+`provisional`; and [radiant-bridge.md](radiant-bridge.md) section 8.4a now
+reaches a RadiANT fan through the Control Point and page 32.
 
 **Keeping `0x62`.** Rule 4 of section 2.1 says a withdrawn type is not
 reused, so that an early device is never misread. No device has ever sent
@@ -2208,8 +2271,8 @@ reason.
   out-of-limit absolute target and never clamps it, so that a head unit
   never shows a value the component will not reach. Rounding keeps that
   promise, because the value the fan accepts is the one it reports. It
-  rounds up so that a nonzero request never turns a fan off. Section
-  12.13, question 2, asks whether this exception is acceptable.
+  rounds up so that a nonzero request never turns a fan off. The owner
+  accepted this exception (2026-12-18; actuator section 12.14).
 - **Oscillation (O, bit 16)** is on or off, separate from speed and mode,
   like Matter's Rock setting. Version 1 does not tell left-right from
   up-down or round rocking.
@@ -2220,8 +2283,8 @@ reason.
 **Modes** use aero's page 1 values, so a receiver needs one table: 0
 manual (the default: changes only on a command or at the fan's own
 controls), 1 automatic (the maker's automation, common bit 1), 3 service, 4
-degraded, 14 manufacturer, 15 unknown. Transport (2) and storage (5) do not
-apply to a fan.
+degraded, 14 manufacturer, 15 unknown (the common list, actuator section
+12.7). Transport (2), setup (5) and storage (6) do not apply to a fan.
 
 **The fan's own controls rank as the rider remote.** That means its
 buttons, its dial and a remote shipped with it. Under rule 1 of actuator
@@ -2229,8 +2292,9 @@ section 8 they override automation and a head unit, and *operator override*
 is shown on page 1. While the override lasts, a head unit's `SET_SPEED` is
 *blocked: overridden*. It ends as rule 2 of that section says. The
 override timeout defaults there to 0 (until told otherwise), which would
-leave a head unit's loop locked out for good. So a fan sets a timeout of its
-own (section 12.13, question 4).
+leave a head unit's loop locked out for good. So **a fan sets its own
+override timeout, 10 minutes by default** (common parameter 1 = 600; owner
+ruling 2026-12-18).
 
 ### 12.4 Declarations
 
@@ -2238,7 +2302,7 @@ Declaration records (section 2.12), besides the common ones:
 
 | Id | Declaration | Bytes 2-7 |
 |---|---|---|
-| 16 | Fan (M) | 2 bits 0-1 feedback: 0 none (open loop), 1 estimated, 2 measured; bits 2-3 power source: 0 mains, 1 battery, 2 both; bit 4 stepped (0 = continuous); bits 5-7 reserved. 3 running speeds (stepped: 1-100), or resolution in % (continuous). 4 lowest running speed, % (continuous; `0xFD` when stepped, where step 1 is the lowest). 5-7 reserved |
+| 16 | Fan (M) | 2 bits 0-1 feedback: 0 none (open loop), 1 estimated, 2 measured; bits 2-3 reserved (the power source is common declaration 4, actuator section 21); bit 4 stepped (0 = continuous); bits 5-7 reserved. 3 running speeds (stepped: 1-100), or resolution in % (continuous). 4 lowest running speed, % (continuous; `0xFD` when stepped, where step 1 is the lowest). 5-7 reserved |
 | 17 | Spin times (M) | 2-3 from stopped to 100 %, uint16, 1 ms, saturating. 4-5 from 100 % to stopped (coasting), the same. 6-7 reserved |
 
 The common position declaration (id 1) is optional for a fan. A fan aimed at
@@ -2279,15 +2343,16 @@ section 9), not in a fan declaration.
 - **A fan's activity state is always *stationary*.** Nothing a fan does is
   unsafe to configure while it runs. So no fan operation waits for a
   confirmation at the fan, and declaration 2 lists no sources. This is the
-  first kind with no operation gated on activity (section 12.13, question
-  3).
+  first kind with no operation gated on activity (owner ruling
+  2026-12-18).
 - **Communication loss**: *Hold* is the default (actuator section 9). A fan
   may instead declare *safe position after T*, where the safe position is
   stopped. Holding keeps a rider's air through a head unit restart, but it
   also leaves a fan running after the rider has walked away. So a head
   unit or app that drives a fan sends `STOP` when its activity ends.
 - **Battery is conditional.** A mains fan sends neither page 82 nor the
-  Battery Service. It says so with the power source in declaration 16, so a
+  Battery Service. It says so with the power source in common declaration
+  4, so a
   head unit shows no battery instead of an unknown one. A battery fan below
   its low threshold refuses increases (*blocked: battery*) and still obeys
   decreases and `STOP`.
@@ -2323,7 +2388,7 @@ section 9), not in a fan declaration.
 | 3 | Speed, % (0-100; `0xFF` unknown) |
 | 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 operator override active. Bit 5 at fallback by rule (stopped after communication loss). Bit 6 request present. Bit 7 oscillating (0 when bit 16 is not set) |
 | 5 | Bits 0-3 last procedure, the state alone (section 2.7; the slot is on page 33). Bits 4-7 reserved |
-| 6 | Decision reason of the last automatic change: 0 other, 1 heart rate, 2 power, 3 speed, 4 temperature, 5 schedule, 6 operator, 7 input lost, `0xF0`-`0xFC` manufacturer, `0xFF` none since boot |
+| 6 | Decision reason of the last automatic change, the common table (actuator section 12.7: 16 heart rate, 17 power, 5 speed, 10 temperature, 18 schedule, 11 operator, 12 input lost, ...), `0xF0`-`0xFC` manufacturer, `0xFF` none since boot. The draft's own values 0-7 are withdrawn |
 | 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
 
 **Page 2, input records (C, direct listening; bit 17)**: section 2.5's
@@ -2368,16 +2433,19 @@ pairing can change how fast a fan turns, and nothing else.
 ### 12.11 Changes to the common model
 
 These are additions to section 7. None changes a byte of an existing kind.
+**All three are folded in** (Phase 1a, 2026-12-18), as marked.
 
 1. **Battery conditional on a battery.** Actuator core item 5 makes the
    battery mandatory. A mains-powered component of any kind omits page 82
-   and the Battery Service, and declares that it has no battery.
+   and the Battery Service, and declares that it has no battery. *Folded
+   in: actuator sections 3 (item 5), 12.13 and 21 (common declaration 4).*
 2. **Rounding up on a stepped or floored scale.** An absolute target on a
    kind whose range is continuous to the controller, but stepped or
    floored at the component, is rounded up and reported. This is a stated
-   exception to item 20 (section 12.3).
+   exception to item 20 (section 12.3). *Folded in: actuator section
+   12.14.*
 3. **A kind with no activity gating**: its activity state is always
-   *stationary* (section 12.6).
+   *stationary* (section 12.6). *Folded in: actuator section 12.9.*
 
 ### 12.12 Conformance
 
@@ -2388,14 +2456,16 @@ battery, `STEP` at both ends, an override from the fan's own controls that
 blocks a head unit until its timeout, and *stop after T* on communication
 loss.
 
-### 12.13 Questions for the owner
+### 12.13 Questions for the owner (ruled 2026-12-18)
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Keep device type `0x62` for the fan kind? | Yes. No device ever sent it (section 12.1) |
-| 2 | Round stepped and floored targets up, as Matter does, instead of refusing them? | Yes. A head unit's loop then works on any fan, and the value accepted is reported (section 12.3) |
-| 3 | Make a fan's activity state always *stationary*? | Yes. Nothing on a fan needs a stationary check (section 12.6) |
-| 4 | What should end an override from the fan's own controls? | A timeout set by the fan, with 10 min suggested, so a head unit's loop comes back on its own. Actuator section 8 is unchanged |
+| 1 | Keep device type `0x62` for the fan kind? | Yes. No device ever sent it (section 12.1). **Ruled: yes** |
+| 2 | Round stepped and floored targets up, as Matter does, instead of refusing them? | Yes. A head unit's loop then works on any fan, and the value accepted is reported (section 12.3). **Ruled: yes** |
+| 3 | Make a fan's activity state always *stationary*? | Yes. Nothing on a fan needs a stationary check (section 12.6). **Ruled: yes** |
+| 4 | What should end an override from the fan's own controls? | A timeout set by the fan, with 10 min suggested, so a head unit's loop comes back on its own. Actuator section 8 is unchanged. **Ruled: yes, 10 min by default** |
+
+All four were accepted by the owner on 2026-12-18.
 
 ### 12.14 Research basis (2026-12-18)
 
@@ -2414,3 +2484,22 @@ loss.
   unverified recollection, not a loaded source: some, such as Wahoo's KICKR
   Headwind, follow heart rate or speed by pairing the sensor themselves.
   That is the direct listening path of section 12.2.
+
+### 12.15 v1 freeze (Phase 1a)
+
+The bytes above are v1. The command and number allocations against the
+common model ([radiant-actuator.md](radiant-actuator.md) section 15.1):
+
+| Item | v1 |
+|---|---|
+| `SET_SPEED(%)` | Common `MOVE_TO` (`0x28`) |
+| `STEP(up \| down)` | Common `STEP` (`0x2A`): request sequence, then *n* (+1 up, -1 down) |
+| `STOP`, `CANCEL`, `SET_MODE`, `CLEAR_FAULT`, `SET_PARAMETER` | Common (`0x05`, `0x06`, `0x07`, `0x0D`, `0x22`) |
+| `SET_OSCILLATION` | Kind opcode `0x10`: 0 on (1) or off (0); 1 [reason]. Without bit 16: *Op Code Not Supported* |
+| Parameters | Common 1 (override timeout, default 600 s), 2 and 3 (communication loss). Kind 16: step size of a continuous fan, uint8, %, 1-100, default 10 |
+| Events | Common only: 2 automatic change (speed before and after), 5 mode, 10-13, 3 and 4 faults. No kind events in v1 |
+| Declarations | 16 fan, 17 spin times; common 4 power source (M) |
+| Feature bits | 16 oscillation, 17 input records page, 18 relative steps, 19-31 reserved |
+| Page map | [device-profiles.md](device-profiles.md) section 3.27 |
+| Fan Data (`0x0180`) | Flags (uint16); mode; requested speed; speed; page 1 byte 4; last procedure state (uint8, bits 0-3). Bit 0: decision reason (uint8). Bit 1: input records (count, then 6-byte records). Bits 2-15 reserved |
+| Vectors | `tests/vectors/ecomp/fan.json` |

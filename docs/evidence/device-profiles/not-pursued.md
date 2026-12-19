@@ -28,7 +28,7 @@ invites the same proposal again in a year.
 | Air quality | **`0x60` recipe** | Every field is already in the vocabulary. The composite AQI and VOC index are dropped |
 | Wind / anemometer | **`0x60` recipe** | The registry already ruled this ships on `0x60` first, and the fields are still unsettled |
 | Water sports / paddling | **Not pursued** | Shipping products already solve it on `0x0B` and `0x7A` |
-| Smart fan | **RadiANT device type `0x62`** | A head unit must discover and name an actuator before commanding it |
+| Smart fan | **RadiANT device type `0x62`**, now the fan component kind 8 of the Equipment Component Service ([radiant-future-components.md](../../radiant-future-components.md) section 12); the `0x60`-envelope fan was withdrawn on 2026-12-18 | A head unit must discover and name an actuator before commanding it |
 | CGM | **RadiANT device type `0x61`** | Same discovery argument, plus a receiver may need to gate on the profile before displaying a reading |
 
 ---

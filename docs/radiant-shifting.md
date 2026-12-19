@@ -1,10 +1,13 @@
-# Controlled shifting (`0x67`, provisional): any lever with any gear changer (draft)
+# Controlled shifting (`0x67`, provisional): any lever with any gear changer
 
-**Status (2026-12-14): draft with the owner's rulings folded in (section
-13). Nothing here is built, and no device type is claimed.** The byte
-layouts are provisional, but every page fits a RadiANT page. They freeze
-with the other kinds at Phase 1 of the actuator plan. An interoperability
-review is folded in: section 13 says what was taken from it.
+**Status (2026-12-18): v1 bytes frozen at Phase 1 of the Equipment
+Component Service plan, for the owner's desk review. Nothing here is built,
+and the device type is a provisional claim in the registry.** Pages 1-3,
+declarations 16-19, the command bytes and the input-map timing defaults
+have their final v1 layouts (sections 5.2-5.5 and 10), and section 15
+lists every choice the freeze made where the draft was open. Reference
+vectors are in `tests/vectors/ecomp/shifting.json`. The owner's rulings
+are folded in (section 13), and so is an interoperability review.
 
 The aim: a rider pairs **any shift lever with any front or rear
 derailleur**, from different makers, and they work together. Today every
@@ -50,11 +53,12 @@ leader.
 - **One device type, `0x67`, provisional**, the next free type in the
   recommended claim range of [profile-registry.md](profile-registry.md)
   after the provisional `0x63`-`0x66`. Claimed once the fields settle.
-- **Component kind 7, *gear changer*, provisional.** On BLE one instance of
+- **Component kind 7, *gear changer*.** On BLE one instance of
   the *Equipment Component Service* per gear changer, with a `Gear Changer
-  Data` characteristic. On RadiANT the common component pages: control 32,
-  results 33, events 34, discovery 48-49, parameters 50-51, sessions 52,
-  declarations 57.
+  Data` characteristic. On RadiANT the common component pages: component command
+  32, procedure status 33, component event 34, Input one frame 35,
+  component discovery 48-49, parameter descriptor and value 50-51,
+  sessions 52, declarations 57.
 - A **lever is a controller**, not a component. It holds a slot in the gear
   changer's controller table, in the *rider remote* role, exactly as a
   dropper remote does. It has no channel of its own.
@@ -114,7 +118,14 @@ speaks this one, or an adapter.
 
 Setting the gear changer up (the number of sprockets, the per-gear index,
 the limits) is done with **Configuration** commands, stationary, by a
-configuration app. The standard parameters are in section 5.5. The
+configuration app. **Activity state** is the common one (actuator section
+12.9): a gear changer declares its sources in common declaration 2 (its own
+motion sensing, a bound speed sensor). With none, it is *unknown*, which
+counts as active, except for the hold (common parameter 5, 60 s by
+default) after the confirmation action at the gear changer or the action
+that opens a pairing window, which confirms *stationary*. So a gear
+changer with no source is configured right after a local action, never
+while it might be ridden. The standard parameters are in section 5.5. The
 mechanical calibration procedure itself is the maker's.
 
 Until the gear count is set, every shift is *blocked: not configured*, as
@@ -226,8 +237,9 @@ not ask for, or lose one the rider did.
    press. A *released* for a press never seen, with that age inside the
    maximum age, counts as one short press: one step, never a hold. A press
    id acts once only. This rule is tried against ordered delivery in the
-   Phase 2 traces before the bytes freeze. The width of the press id, how it
-   wraps, and how long a used one is remembered are fixed with the bytes.
+   Phase 2 traces. The press id is 8 bits and wraps, and section 5.4 gives
+   the window that says which ids are used, kept per slot and control
+   until the session changes.
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -528,8 +540,8 @@ for trim only (section 3.7), and each needs its own lever pairing.
   buttons alone: choose a direction at the gear changer, press the
   control, confirm at the gear changer. The result is a map entry for that
   lever's control id. No shift happens during it. A gear changer that
-  offers it follows **one grammar, fixed at Phase 1**, so a rider learns
-  it once. It is how two identical pods with no side get opposite jobs
+  offers it follows **one grammar**, the common model's
+  ([radiant-actuator.md](radiant-actuator.md) section 16.6), so a rider learns it once. It is how two identical pods with no side get opposite jobs
   without an app.
 - **Room is kept.** A gear changer always keeps room for two rider remotes
   and one configuration app. It refuses a coordinator, a head unit or an
@@ -604,50 +616,99 @@ fixed. That is open for the owner (section 8).
 
 ### 5.2 State pages
 
-**Page 1, gear state (M).**
+**Rules for every page of this kind.** All multi-byte fields are
+little-endian, with the guideline's sentinels (section 2.1; for a sint8,
+`0x80` unknown, `0x81` not available, `0x82` not supported). Reserved bits
+are sent as 0 and ignored; reserved and unused bytes are `0xFF`.
 
-| Byte | Field |
-|---|---|
-| 1 | Bits 0-3 SEQ. Bits 4-7 mode: 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 5 setup, 14 manufacturer, 15 unknown |
-| 2 | Current gear, uint8, from 0 (section 3.2). `0xFF` unknown, `0xFE` not available (between gears, or the position was lost) |
-| 3 | Requested gear, uint8. Meaningful only when *request present* is 1 |
-| 4 | Gear count, uint8 (`0xFF` unknown: not configured) |
-| 5 | Bits 0-1 basis of the current gear: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 request present. Bit 6 a hold is active. Bit 7 not configured |
-| 6 | Shift count, uint8, wrapping (no sentinels): +1 at each gear change completed. An observer that missed a page still sees that a shift happened |
-| 7 | Last procedure (future-components section 2.7) |
+**Page 1, gear state (M).** Byte 7 is left free so that page 1 alone can be
+an `X_AUTH` secured range (future-components section 2.4).
+
+| Byte | Bits | Field | Unit, range | Invalid |
+|---|---|---|---|---|
+| 0 | | Page number | 1 | |
+| 1 | 0-3 | SEQ | 0-15, wrapping | |
+| 1 | 4-7 | Mode | 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 5 setup, 6-13 reserved, 14 manufacturer | 15 unknown |
+| 2 | | Current gear, from 0 at the easiest (section 3.2) | uint8, 0 to gear count - 1 | `0xFF` unknown, `0xFE` not available (between gears, or the position was lost) |
+| 3 | | Requested gear: the target of section 3.9 | uint8. Meaningful only when byte 5 bit 5 is set; `0xFF` otherwise | |
+| 4 | | Gear count | uint8, 1-252 | `0xFF` unknown: not configured (section 3.1) |
+| 5 | 0-1 | Basis of the current gear | 0 measured, 1 estimated, 2 assumed | 3 unknown |
+| 5 | 2 | Moving | | |
+| 5 | 3 | Fault present | | |
+| 5 | 4 | Rider override active | | |
+| 5 | 5 | Request present: a move to the requested gear is outstanding | | |
+| 5 | 6 | A hold is active (section 3.5, rule 2) | | |
+| 5 | 7 | Reserved | | |
+| 6 | 0-3 | Shift count, wrapping (no sentinels): +1 at each gear change completed. An observer that missed a page still sees that a shift happened | 0-15 | |
+| 6 | 4-7 | Last procedure, state alone (future-components section 2.7) | Lifecycle state 0-10 | 15 none since boot |
+| 7 | | `X_AUTH` tag byte, or `0xFF` | | |
 
 **Page 2, counters and trim (M).**
 
-| Byte | Field |
-|---|---|
-| 1 | Bits 0-3 SEQ; bits 4-7 reserved |
-| 2 | Trim offset, sint8, in the declared trim steps (`0x82` not supported) |
-| 3 | Presses refused at the easier limit, uint8, wrapping |
-| 4 | Presses refused at the harder limit, uint8, wrapping |
-| 5 | Failed shifts, uint8, wrapping: started and did not reach the gear |
-| 6 | Decision reason of the last automatic shift (section 3.8; `0xFF` none) |
-| 7 | Source of the current gear: 0 none, 1 lever input, 2 shift command, 3 primary, 4 own automation, 5 local control, 6 protection, 14 manufacturer, 15 unknown (low nibble); high nibble reserved |
+| Byte | Bits | Field | Unit, range | Invalid |
+|---|---|---|---|---|
+| 0 | | Page number | 2 | |
+| 1 | 0-3 | SEQ | 0-15, wrapping | |
+| 1 | 4 | An automatic shift has happened in this session (byte 6 is meaningful) | | |
+| 1 | 5-7 | Reserved | | |
+| 2 | | Trim offset, in the declared trim steps (declaration 19) | sint8, ± the steps available | `0x82` not supported (no trim) |
+| 3 | | Presses refused at the easier limit | uint8, wrapping | |
+| 4 | | Presses refused at the harder limit | uint8, wrapping | |
+| 5 | | Failed shifts: started and did not reach the gear | uint8, wrapping | |
+| 6 | | Decision reason of the last automatic shift (section 3.8): 0 other, 1 sequential, 2 compensating, 3 cadence, 4 gradient, 5 speed, 6 protection, 7-239 reserved, `0xF0`-`0xFC` manufacturer | Meaningful only with byte 1 bit 4; `0xFF` otherwise | |
+| 7 | 0-3 | Source of the current gear: 0 none, 1 lever input, 2 shift command, 3 primary, 4 own automation, 5 local control, 6 protection, 7-13 reserved, 14 manufacturer | | 15 unknown |
+| 7 | 4-7 | Reserved | | |
 
 The refused and failed counts are the ones the `0x22` page 1 carries, so
-the leader copies them.
+the leader copies them. The counters restart at 0 only with a new session
+id (encoding rule 1).
 
-**Page 3, measurement records (O)**: the format of future-components
-section 2.5, for what the gear changer hears and what its automation uses.
-New quantity ids, after the 18-25 the strength draft proposes:
+**Page 3, measurement records (O, feature bit 18)**: the format of
+future-components section 2.5, unchanged (SEQ in byte 7), for what the gear
+changer hears and what its automation uses. This kind's quantity ids, after
+the 18-25 of the strength profile:
 
-| Id | Quantity | Type, unit |
-|---|---|---|
-| 26 | Gear of another gear changer of the group, heard directly | uint16: low byte the gear, high byte the gear count |
-| 27 | Cadence | uint16, 0.1 rpm |
+| Id | Quantity | Type, unit | Invalid |
+|---|---|---|---|
+| 26 | Gear of another gear changer of the group, heard directly (section 3.7) | uint16: low byte the gear (page 1 byte 2 of that gear changer), high byte its gear count (its page 1 byte 4) | The uint16 sentinels. A heard *unknown* gear and count read as `0xFFFF`, *unknown* |
+| 27 | Cadence | uint16, 0.1 rpm, 0-6553.2 rpm, saturating | `0xFFFF` unknown, `0xFFFE` not available |
+
+A record of id 26 that is older than its timeout is *stale* (validity 2),
+and section 3.7 forbids using it. With more than one other member in the
+group, common declaration 3 lists one id 26 per member, in the order the
+group was formed.
 
 ### 5.3 Declarations (page 57)
 
-| Id | Declaration | Bytes 2-7 |
-|---|---|---|
-| 16 | Gear changer (M) | 2 type: 0 other, 1 rear derailleur, 2 front derailleur, 3 internal gear hub, 4 gearbox, 5 two-speed hub or crank, 6 continuously variable, `0xF0`-`0xFC` manufacturer. 3 bit 0 shifts while stationary; bit 1 shifts under full load; bit 2 has a local control; bit 3 primary function; bit 4 holds its gear with no power (0 = it may move); bit 5 accepts shifts routed by a primary; bits 6-7 reserved. 4 the most gears the hardware supports. 5 the most gears one command may change. 6-7 nominal time of a single shift, uint16, 1 ms |
-| 17 | Wake and hold (M) | 2 wake sources: bit 0 motion, bit 1 a lever's transmission, bit 2 its own button, bit 3 always awake, bit 4 the press that wakes it is acted on (0 = that press is lost). 3 time awake after the last wake source, uint8, 10 s, rounded up (`0xFC` = 42 minutes or more). 4 hold keep-alive interval, uint8, 10 ms. 5 the most steps that may wait behind the one in progress (section 3.9), uint8, at least 1. 6 time between standby beacons, uint8, 5 ms, rounded up: 1-100 (500 ms), 0 = none, so only a wake source other than a lever wakes it; the rest reserved. 7 reserved |
-| 18 | Gear table entry (O) | 2 gear. 3 number of entries. 4 what the value is: 0 teeth, 1 ratio. 5-6 value: uint16, teeth, or ratio in 0.001. 7 reserved. One record per gear |
-| 19 | Trim (C, with trim) | 2 steps available each way. 3-4 size of a step, uint16, 0.01 mm of cage travel (`0xFFFD` if the maker states none). 5-7 reserved |
+Every record is page 57 of future-components section 2.12: byte 0 is 57,
+byte 1 the id, bytes 2-7 as below, with unused and reserved bytes `0xFF`
+and reserved bits 0. In every enumeration, values not listed are reserved,
+`0xF0`-`0xFC` are the manufacturer's and `0xFF` is *unknown*. Besides the
+kind's ids below, a gear changer sends common declaration 4, power source
+(M, actuator section 21), and common declaration 2, its activity-state
+sources (section 3.1).
+
+| Id | Declaration | Byte | Field |
+|---|---|---|---|
+| 16 | Gear changer (M), one record | 2 | Type: 0 other, 1 rear derailleur, 2 front derailleur, 3 internal gear hub, 4 gearbox, 5 two-speed hub or crank, 6 continuously variable |
+| | | 3 | Bit 0 shifts while stationary; bit 1 shifts under full load; bit 2 has a local control; bit 3 primary function; bit 4 holds its gear with no power (0 = it may move); bit 5 accepts shifts routed by a primary; bits 6-7 reserved |
+| | | 4 | The most gears the hardware supports, uint8, 1-252 |
+| | | 5 | The most gears one command may change, uint8, 1-252 |
+| | | 6-7 | Nominal time of a single shift, uint16, 1 ms (`0xFFFF` unknown) |
+| 17 | Wake and hold (M), one record | 2 | Wake sources: bit 0 motion; bit 1 a lever's transmission; bit 2 its own button; bit 3 always awake; bit 4 the press that wakes it is acted on (0 = that press is lost); bits 5-7 reserved |
+| | | 3 | Time awake after the last wake source, uint8, 10 s, rounded up, 1-252 (`0xFC` = 42 min or more). Recommended 180 (30 min) |
+| | | 4 | Hold keep-alive interval, uint8, 10 ms, 1-100. Recommended 10 (100 ms) |
+| | | 5 | The most steps that may wait behind the one in progress (section 3.9), uint8, 1-252. Recommended 2 |
+| | | 6 | Time between standby beacons, uint8, 5 ms, rounded up, 1-100 (500 ms); 0 = no standby beacon, so only a wake source other than a lever wakes it; 101-255 reserved. Recommended 50 (250 ms, the 8190-count grid) |
+| | | 7 | Reserved |
+| 18 | Gear table entry (O, feature bit 16), one record per gear | 2 | Gear, uint8, from 0 |
+| | | 3 | Number of entries (the gear count) |
+| | | 4 | What the value is: 0 teeth, 1 ratio |
+| | | 5-6 | Value, uint16: teeth, or the ratio in 0.001 (`0xFFFF` unknown) |
+| | | 7 | Reserved |
+| 19 | Trim (C, with feature bit 17), one record | 2 | Steps available each way, uint8, 1-127 |
+| | | 3-4 | Size of a step, uint16, 0.01 mm of cage travel (`0xFFFD` if the maker states none) |
+| | | 5-7 | Reserved |
 
 The common position declaration (id 1) is scheme 0, unspecified: a gear
 changer is told apart by its type.
@@ -671,6 +732,39 @@ Kind-specific feature bits: 16 gear table, 17 trim, 18 measurement records,
 | `SET_MODE(MANUAL \| AUTO)` | Mode | O | The maker's automatic mode |
 | `SET_PARAMETER` | Configuration | M | Gear count at least. Refused unless stationary |
 
+**Bytes.** The body (opcode, then parameters, little-endian) is the same on
+both radios: what the BLE Control Point carries and what the RadiANT
+carriage wraps ([radiant-actuator.md](radiant-actuator.md), page 32). The
+response is the common one (`0x80`, the request opcode, a result code),
+with no response parameters for any command of this kind. The maximum age,
+the command reason and the procedure identity travel as the common model
+carries them. A **relative** command carries its request sequence in byte 1
+(actuator section 6): on BLE it is what tells a resend from a new command;
+on RadiANT the procedure counter does that, and the byte is sent (the low
+byte of the counter) but not used.
+
+| Opcode | Command | Parameters, after the opcode | Rules |
+|---|---|---|---|
+| `0x08` (common) | `INPUT` | Request sequence, uint8; control id, uint8; function, uint8 (section 3.4); action, uint8 (0 released, 1 pressed, 2 held; 3-255 *Invalid Parameter*); press id, uint8; press age, uint8, 10 ms, saturating at `0xFC` (2.52 s or more) | Press age is the time since the press began, sent on *released* and 0 on *pressed* and *held*. The opcode is the common model's |
+| `0x10` | `SHIFT(n)` | Request sequence, uint8; n, sint8 | n = 0, or \|n\| above declaration 16 byte 5: *Invalid Parameter* (*rejected: out of range*) |
+| `0x11` | `SET_GEAR(g)` | g, uint8 | g at or above the gear count: *rejected: out of range*. Absolute, so it carries no request sequence |
+| `0x12` | `TOGGLE` | Request sequence, uint8 | More than two gears: *Op Code Not Supported* |
+| `0x13` | `RECOVER` | None | Without feature bit 21: *Op Code Not Supported* |
+| `0x14` | `TRIM(n)` | Request sequence, uint8; n, sint8, in trim steps | n = 0, or a result beyond declaration 19 byte 2: *Invalid Parameter*. Without bit 17: *Op Code Not Supported* |
+| Common | `STOP` `0x05`, `CANCEL` `0x06`, `SET_MODE` `0x07`, `SET_PARAMETER` `0x22` and the parameter queries `0x20`-`0x21`, `Request Control` `0x00` | As the common model | `SET_MODE` takes the page 1 mode values 0 manual and 1 automatic |
+| `0x15`-`0x1F` | Reserved | | *Op Code Not Supported* |
+| `0x28`-`0x2C` | The common motion verbs (`MOVE_TO`, `SET_POSITION`, `STEP`, `TOGGLE`, `HOLD`) | | Not used by a gear changer: *Op Code Not Supported*. `SHIFT`, `SET_GEAR` and the kind's `TOGGLE` (`0x12`) are its verbs (actuator decision 13) |
+
+**The press id** is 8 bits, raised by one at every press of a control and
+wrapping from 255 to 0. The gear changer keeps, per slot and control, the
+newest press id it has accepted, P, and forgets it at a change of session.
+A press id q is **new** when (q - P) mod 256 is 1-127, and otherwise
+**used** (it was seen, or is older). Rule 5 of section 3.4 then reads: a
+*released* with a new press id and a press age inside the maximum age
+counts as one short press, and makes q the newest. A control cannot be
+pressed 128 times inside one maximum age, so the window never wraps onto a
+live press.
+
 **Every case defined** (the order of checks is that of the tire actuator,
 future-components section 5.6):
 
@@ -690,20 +784,61 @@ future-components section 5.6):
 | Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER`, and a local control where one is fitted, are obeyed |
 | A derailleur asked to shift while the chain is not moving | The cage moves and the procedure is *completed*, basis *assumed* or *estimated*: a derailleur does not know the chain has followed. A gear changer that does know reports *measured* |
 
+**Events** (page 34 and the Event characteristic), in the kind's event
+codes, in the common layout:
+
+| Code | Event | Data |
+|---|---|---|
+| 16 | Input with no action: no map entry, or an auxiliary function (section 3.5) | Slot, uint8; control id, uint8; function, uint8; pattern, uint8 (as the input map's pattern codes) |
+| 17 | Step refused: *blocked: busy* (section 3.9) | Slot, uint8; requested gear, uint8 |
+| 18 | Shift refused: *blocked: protection* | Slot, uint8; requested gear, uint8 |
+
+An automatic shift is the common event 2 *automatic change*: the decision
+reason (page 2 byte 6), the gear before and the gear after. An impact
+release, a lost position and a low battery are faults, and use the common
+fault event.
+
 ### 5.5 Parameters
 
-Standard ids from Phase 1: gear count; teeth or ratio per gear; trim
-offset; hold delay; repeat interval; maximum shifts per hold; chord window
-and chord enable; long press time; double press window; the input map
-(one record per entry of section 3.5: lever slot or *any*, function,
-control id or function, pattern and its second control, action and its
-value, member) with the number of entries the gear changer holds;
-low-battery threshold. The defaults of the hold delay, the repeat
-interval, the cap and the windows are **one common preset**, fixed at
-Phase 1 from the bench, so two makers' gear changers feel alike out of the
-box. Per-gear index
-positions and limit positions are manufacturer parameters in v1, promoted
-once two makers have exposed them (future-components section 2.1, rule 3).
+Standard parameters, in the kind's parameter ids. Each has a descriptor on
+page 50 and a value on page 51, in the common formats. The input map
+itself is the common input-map parameter 9 of
+[radiant-actuator.md](radiant-actuator.md) (section 16.3), with the entries of section
+3.5. Per-gear index positions and limit positions are manufacturer
+parameters in v1, promoted once two makers have exposed them
+(future-components section 2.1, rule 3).
+
+| Id | Parameter | Type, unit | Range | Default |
+|---|---|---|---|---|
+| 16 | Gear count (M) | uint8 | 1 to declaration 16 byte 4 | Not set (`0xFF`): *not configured* |
+| 17 | Gear table entry (O, bit 16): one value per gear, as declaration 18 bytes 2-6 | List | | The maker's |
+| 18 | Trim offset (O, bit 17) | sint8, trim steps | ± declaration 19 byte 2 | 0 |
+| 19 | Hold delay | uint8, 10 ms | 20-200 (0.2-2 s) | **50 (500 ms)** |
+| 20 | Repeat interval | uint8, 10 ms | The keep-alive interval (declaration 17 byte 4) to 100 (1 s) | **20 (200 ms)** |
+| 21 | Maximum shifts per hold, the press's own step included (1 = a hold never repeats) | uint8 | 1 to declaration 16 byte 4 | **3** |
+| 22 | Chord window | uint8, 10 ms | 2-20 (20-200 ms) | **6 (60 ms)** |
+| 23 | Automatic chord entry (section 3.5, rule 5): 0 off, 1 on | uint8 | 0-1 | **1** |
+| 24 | Long press time | uint8, 10 ms | 20-200 (0.2-2 s) | **50 (500 ms)** |
+| 25 | Double press window: from the first press's *released* to the second *pressed* | uint8, 10 ms | 10-100 (0.1-1 s) | **30 (300 ms)** |
+| 26 | Low-battery threshold (section 6, rule 2) | uint8, 1 % | 1-50 | The maker's |
+
+Every timing is measured at the gear changer, on the arrival of the
+messages. **The bold defaults are one common preset** (section 3.5), so two
+makers' gear changers feel alike out of the box. With the keep-alive
+interval of declaration 17 (recommended 100 ms), they are:
+
+| Timing | Default | Where it comes from |
+|---|---|---|
+| Hold keep-alive interval | 100 ms | A *held* costs the lever one beacon wait (5 ms of receive awake, `2026-12-14-act-0b-transport.md`, lever radio time). 100 ms gives every repeat a fresh *held* (section 3.5, rule 2) at a tenth of a press's radio cost per second |
+| End of a gesture with no *held* or *released* | 3 intervals: 300 ms | The momentary rule of actuator section 9 |
+| Hold delay | 500 ms | Well beyond a tap: a tap's press and release arrive with the same link delay, whose spread was at most 11 ms awake (P50 7.4, max 18.3 ms) and 20-28 ms with the gear changer's BLE busy (P95 18-20 ms, `2026-12-14-act-0b-transport.md`; `2026-12-15-act-link.md`). So a radio cannot turn a tap into a hold. 500 ms is also the long press of most platforms |
+| Repeat interval | 200 ms | Longer than a modelled 60 ms gear move plus an awake P99 of 15 ms, so each repeat starts on a settled gear and never queues (section 3.9: a repeat is never stored while busy). Two keep-alives arrive per repeat, so one lost *held* does not stall it |
+| Maximum shifts per hold | 3 | SRAM's middle multi-shift setting (section 14). The cap also bounds a hold whose release is lost, beside the one-step rule of section 3.5, rule 2 |
+| Long press time | 500 ms | The hold delay, so a long press and a hold feel the same |
+| Double press window | 300 ms | The window of the implementations found (section 14, Matter). Off by default: it delays only a function that has a double-press entry |
+| Chord window | 60 ms | The bench showed the window is the whole cost of a chord entry: P95 51.6 ms at 40 ms and 91.6 ms at 80 ms, about 12 ms above the window (`2026-12-14-act-0b-transport.md`, shifting figures). 60 ms gives an expected P95 near 72 ms, and leaves 30-40 ms for the rider's two thumbs after the link's own spread of up to 20-28 ms. Chord reliability itself was not run; bench block B8 records it |
+| Maximum age of an input | The larger of 1 s and four standby intervals: 1 s with the recommended 250 ms | Section 8. The bench's worst first press out of 4 Hz standby was 644 ms (P95 243 ms), and 446 ms with BLE busy |
+| Waiting steps | 2 recommended (at least 1, declaration 17 byte 5) | No step was blocked by the bound at one press every 150-450 ms; two keeps a burst of three fast taps whole |
 
 ### 5.6 What a lever says about itself, and what it is told
 
@@ -720,8 +855,9 @@ only when its revision changes:
 
 The gear changer keeps the description with the slot. A list of functions
 alone could not tell two controls with the same suggestion apart, which is
-why each control has its id. The record bytes and their bounds are fixed at
-Phase 1.
+why each control has its id. The record bytes and their bounds are the
+common model's ([radiant-actuator.md](radiant-actuator.md) section
+16.4).
 
 `Request Control`, the first command of every session, then carries only
 the description's revision and the lever's battery (a level in % and a
@@ -973,8 +1109,29 @@ loses nothing it has today, on a drivetrain that runs the leader.
 ## 10. BLE binding
 
 One *Equipment Component Service* instance per gear changer, kind 7.
-`Gear Changer Data` carries page 1's fields always and the others behind
-flags. The Control Point carries the same opcodes, `INPUT` included, on a
+`Gear Changer Data` (read, notify) carries page 1's fields always and the
+others behind flags. All fields are little-endian, with the units, ranges
+and sentinels of section 5.2; reserved bits are 0. There is no SEQ: one
+notification is one snapshot.
+
+| Bytes | Field |
+|---|---|
+| 0-1 | Flags, uint16. Bit 0 More Data, always 0 (the value is never split). Bit 1 counters group present. Bit 2 measurement records present. Bits 3-15 reserved |
+| 2 | Bits 0-3 mode (page 1 byte 1 bits 4-7). Bits 4-7 reserved |
+| 3 | Current gear (page 1 byte 2) |
+| 4 | Requested gear (page 1 byte 3) |
+| 5 | Gear count (page 1 byte 4) |
+| 6 | State bits (page 1 byte 5) |
+| 7 | Shift count and last procedure (page 1 byte 6) |
+| Counters group, 7 bytes, flag bit 1 | Bit 0: an automatic shift has happened in this session (page 2 byte 1 bit 4), bits 1-7 reserved; trim offset, sint8; refused at the easier limit; refused at the harder limit; failed shifts; decision reason; source (page 2 bytes 2-7) |
+| Records group, flag bit 2 (feature bit 18) | A count n, uint8, then n records of 6 bytes each (page 3 bytes 1-6: quantity id, value, validity, age) |
+
+The fixed part and the counters are 15 bytes. At an ATT MTU of 23 a device
+sends the records group in a notification of its own, beside the fixed
+part. It notifies on a change of gear, target, mode or state bits, and a
+client reads the value once after enabling notifications.
+
+The Control Point carries the same opcodes, `INPUT` included, on a
 bonded link, with no application tag (guideline section 4.1). A phone
 reaches class C or D, so it configures and does not shift in anger. Which
 radio a lever uses is the maker's choice, with both recommended (section
@@ -989,7 +1146,7 @@ radio a lever uses is the maker's choice, with both recommended (section
 | Control | **M** | `INPUT` with the default map and the gesture rules of section 3.4, `SHIFT`, `SET_GEAR`, `STOP`, steps added to the target (section 3.9), gear count |
 | | **O** | `TRIM`, automatic mode, the chord, input map entries beyond the default map, a local control, teach by buttons, the `0x22` leader |
 | | **C** | `RECOVER` (with an impact release); `TOGGLE` (with two gears); the primary function (to forward); accepting routed shifts (to be a member) |
-| Declarations | **M** | Gear changer, wake and hold |
+| Declarations | **M** | Gear changer, wake and hold (16, 17), power source (common 4) |
 | Guards | **M** | Section 6. Whether a local control is fitted is declared |
 | Common | **M** | Fault, battery, discovery, authenticated control, the controller table |
 
@@ -1073,6 +1230,12 @@ implementations must produce identical outcomes for every trace.
 11. **Teach by buttons**, with one grammar (section 4), and room kept in
     the controller table by role.
 
+**Folded in (Phase 1a, 2026-12-18).** Items 1-11 are normative in
+[radiant-actuator.md](radiant-actuator.md): 1 in sections 8, 16.1 and 16.3;
+2 in 16.4; 3 in 12.10; 4 in 12.3; 5 in 12.21 and 15.5; 6 in 12.14; 7 in
+12.20; 8 in 16.1, 16.2 and 14.4; 9 in 6 and 12.14; 10 in 12.7 and 12.10;
+11 in 16.6 (the grammar) and 12.20. Section 27 there maps them all.
+
 ## 13. Owner rulings (2026-12-14)
 
 The ten questions of the first draft, and one the owner added, as the
@@ -1082,7 +1245,7 @@ owner answered them. The text above already says each.
 |---|---|---|
 | 1 | Shape | **Kind 7 *gear changer* on one type `0x67`.** The stock Shifting `0x22` is not extended. Running its leader beside the kind is **the maker's choice** (sections 1, 9) |
 | 2 | What a lever sends | **Raw inputs**: a function, pressed, held or released. The gear changer times and maps them. A lever may still send shift commands (section 3.3) |
-| 3 | The *Input* class | **For every kind**, written into the actuator specification at Phase 1 (section 12) |
+| 3 | The *Input* class | **For every kind**, written into the actuator specification at Phase 1 (its section 16) |
 | 4 | One lever, two gear changers | **An optional primary that forwards, with direct pairing always allowed.** The shared frame is looked at only if the bench shows the hop to be a problem (section 3.6) |
 | 5 | The default map | **As drafted.** A press shifts at once, a hold repeats up to a limit, and the chord is on by default only when the group has a front gear changer and no lever offers a front function (section 3.5) |
 | 6 | Who may configure | **Possession always grants.** A controller gets the role its window was opened for; a configuration window grants the configuration role even when another app holds it; a lever gets the rider remote role, first or not. Replaces *the first paired owns*, for every kind (section 4; actuator section 10.2) |
@@ -1382,3 +1545,80 @@ Second round, for the owner's rulings (2026-12-14):
   derailleur can change its passkey and so keep the owner out until its
   power is cut.
 - Not found: any rule for a change of owner in the SRAM or Shimano apps.
+
+---
+
+## 15. Phase 1 freeze decisions (2026-12-18)
+
+The freeze settled every byte the draft left open. The rulings of section
+13 are unchanged. Where the draft was open, the freeze chose the simpler
+option, and the one closer to ANT+ practice:
+
+1. **Page 1 leaves byte 7 free**, as every kind's page 1 must (owner ruling
+   2026-12-17); the draft had the last procedure there. The last procedure
+   is now its **state alone**, in byte 6 bits 4-7, as aero page 1 does
+   (future-components section 2.7); page 33 keeps the slot. The **shift
+   count is 4 bits** in byte 6 bits 0-3: page 1 reaches an observer at
+   least every quarter second, and 16 gear changes do not fit in that. The
+   draft's *not configured* bit (byte 5 bit 7) is dropped as a copy of
+   *gear count unknown* (`0xFF`), and is reserved.
+2. **Page 1 fields**: requested gear `0xFF` when no request is present;
+   gear count 1-252; mode values 6-13 reserved.
+3. **Page 2**: the draft's *none* (`0xFF`) for the decision reason becomes
+   a flag, byte 1 bit 4 (encoding rule 4: absent is not unknown). Decision
+   reasons numbered 0 other, 1 sequential, 2 compensating, 3 cadence, 4
+   gradient, 5 speed, 6 protection. Source values 7-13 reserved.
+4. **Page 3**: quantity 26 is the heard page 1 bytes 2 and 4, low byte
+   first, so the uint16 *unknown* is a heard unknown. With several other
+   members, declaration 3 lists one id 26 per member in group order.
+   Quantity 27 is cadence in 0.1 rpm.
+5. **Declarations 16-19**: one record each, gear table one per gear. Bounds
+   added (1-252 gears and gears per command, `0xFFFF` unknown shift time
+   and gear table value, trim 1-127 steps). Recommended values in
+   declaration 17: awake 30 min (180), keep-alive 100 ms (10), 2 waiting
+   steps, standby beacon 250 ms (50).
+6. **Opcodes** `0x10` `SHIFT`, `0x11` `SET_GEAR`, `0x12` `TOGGLE`, `0x13`
+   `RECOVER`, `0x14` `TRIM`, in the kind's own range `0x10`-`0x1F`.
+   `INPUT`, `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and `Request
+   Control` are the common model's. No command of this kind has response
+   parameters.
+7. **The request sequence is byte 1 of every relative command** (`INPUT`,
+   `SHIFT`, `TOGGLE`, `TRIM`) on both radios, so the body is the same; on
+   RadiANT it is the low byte of the counter and is not used.
+8. **`INPUT` body**: request sequence, control id, function, action (0
+   released, 1 pressed, 2 held), press id, press age (10 ms, saturating;
+   0 on *pressed* and *held*).
+9. **Press id**: 8 bits, wrapping; *new* when 1-127 ahead of the newest
+   accepted for that slot and control; forgotten at a change of session.
+10. **`SHIFT(0)`, `TRIM(0)`** are *Invalid Parameter*.
+11. **Parameters 16-26** with the input-map timing preset of section 5.5:
+    keep-alive 100 ms, hold delay 500 ms, repeat 200 ms, three shifts per
+    hold (the press's own step included), long press 500 ms, double press
+    300 ms (from the first release), chord window 60 ms, automatic chord
+    entry on, maximum input age 1 s. All timing parameters are in 10 ms.
+12. **Events 16-18**: input with no action, *blocked: busy*, *blocked:
+    protection*. An automatic shift is the common event 2 and faults the
+    common fault events.
+13. **Gear Changer Data**: 8 fixed bytes, a 7-byte counters group and a
+    records group, with the records sent apart at MTU 23.
+
+**Not settled here.** The RF channel of a drivetrain (one per drivetrain,
+chosen at pairing, or a rule that moves a master's phase) stays open for
+the owner (sections 5.1 and 8); the appendix uses RF 57 until then. The
+chord window rests on two benched windows, not on riders: block B8 records
+chord reliability. The teach-by-buttons grammar and the control
+description bytes are the common model's
+([radiant-actuator.md](radiant-actuator.md) sections 16.6 and 16.4).
+
+**Reconciled with the common model** ([radiant-actuator.md](radiant-actuator.md)
+Part 3) at the Phase 1 merge: `INPUT` is the common `0x08` and the `ri`
+one-frame form is page 35 (section 14.4), whose 2 low press-id bits extend
+to this 8-bit press id; `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and
+`Request Control` are the common `0x05`, `0x06`, `0x07`, `0x22` and
+`0x00`; kind opcodes `0x10`-`0x1F` are kind-local; the input-map format and
+its pattern codes are common parameter 9 (section 16.3); parameter ids
+and event codes from 16 are the kind's; pages 32-35, 48-57 and 70 are the
+common layouts; and the reasons used by name (*at limit*, *busy*,
+*protection*, *position unknown*, *not configured*, *reversed*) are common
+reason codes (section 15.5), as *superseded* is a common lifecycle state
+(section 15.4).

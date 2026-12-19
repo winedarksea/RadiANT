@@ -1,0 +1,558 @@
+{
+  "kind": 0,
+  "device_type": "0x73",
+  "spec": "docs/radiant-actuator.md",
+  "vectors": [
+    {
+      "name": "K_open, the open-pairing slot key",
+      "section": "§14.2",
+      "crypto": "K_open",
+      "fields": {
+        "message": "RADIANT-act-open"
+      },
+      "hex": "F1B78D9EB0AB46C26CFB62CF767C501F"
+    },
+    {
+      "name": "K_sess from the test slot key",
+      "section": "§14.2",
+      "crypto": "K_sess",
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "kdf_block": "0161637400D4C3B2A134120080"
+      },
+      "hex": "61482437CF403BF99E5CC056B42EE138"
+    },
+    {
+      "name": "key id of the test slot key",
+      "section": "§14.2",
+      "crypto": "key id",
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F"
+      },
+      "hex": "46FE0443"
+    },
+    {
+      "name": "B0, command, slot 2, counter 1000, age 0",
+      "section": "§10.1",
+      "crypto": "B0",
+      "fields": {
+        "direction": 0,
+        "device_type": "0x73",
+        "devnum": 4660,
+        "session_id": 2712847316,
+        "slot": 2,
+        "counter": 1000,
+        "age": 0
+      },
+      "hex": "0800733412D4C3B2A102E80300000000"
+    },
+    {
+      "name": "page 32, Request Control, first transmission",
+      "section": "§14.1",
+      "page": 32,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "slot": 2,
+        "max_age_code": 0,
+        "counter": 1000,
+        "age": 0,
+        "body": "00025000"
+      },
+      "hex": "2002D4E80300000000025000FFFFFFFFC32F5489DC488F36"
+    },
+    {
+      "name": "page 32, the same command retransmitted 30 ms later",
+      "section": "§14.1",
+      "page": 32,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "slot": 2,
+        "max_age_code": 0,
+        "counter": 1000,
+        "age": 3,
+        "body": "00025000"
+      },
+      "hex": "2002D4E80300000300025000FFFFFFFF99417E0EF448C305"
+    },
+    {
+      "name": "page 32, MOVE_TO 40 %, maximum age 640 ms, operator reason",
+      "section": "§14.1",
+      "page": 32,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "slot": 2,
+        "max_age_code": 7,
+        "counter": 1001,
+        "age": 0,
+        "body": "282800"
+      },
+      "hex": "2072D4E903000000282800FFFFFFFFFF6EACCB90AAB7D25E"
+    },
+    {
+      "name": "page 32, INPUT primary pressed, press id 7",
+      "section": "§14.1, §16",
+      "page": 32,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "slot": 1,
+        "max_age_code": 0,
+        "counter": 77,
+        "age": 0,
+        "body": "084D0009010700"
+      },
+      "hex": "2001D44D00000000084D0009010700FF972D45AEEB31BCE1"
+    },
+    {
+      "name": "page 33 tagged: MOVE_TO completed, measured",
+      "section": "§14.3",
+      "page": 33,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "state": 3,
+        "slot": 2,
+        "counter": 1001,
+        "procedure": 1001,
+        "reason": 0,
+        "progress": 100,
+        "remaining": 0,
+        "seq": 5,
+        "reason_class": 0
+      },
+      "hex": "2123E903006400053756F130D1A5A3E9"
+    },
+    {
+      "name": "page 35, ri input: control 0 pressed, press id 5, counter 4097",
+      "section": "§14.4",
+      "page": 35,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "slot": 1,
+        "control_id": 0,
+        "action": 1,
+        "press_id": 5,
+        "counter": 4097,
+        "age_code": 1
+      },
+      "hex": "23500110A6199BAA"
+    },
+    {
+      "name": "page 35, ri input: released after 400 ms",
+      "section": "§14.4",
+      "page": 35,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x73",
+        "slot": 1,
+        "control_id": 0,
+        "action": 0,
+        "press_id": 5,
+        "counter": 4098,
+        "age_code": 4
+      },
+      "hex": "23400240BDCB48D7"
+    },
+    {
+      "name": "page 33 broadcast: stale session refused",
+      "section": "§14.1, §14.3",
+      "page": 33,
+      "fields": {
+        "state": 8,
+        "slot": 2,
+        "procedure": 1002,
+        "reason": 1,
+        "progress": 255,
+        "remaining": 255,
+        "seq": 5,
+        "reason_class": 15
+      },
+      "hex": "2128EA0301FFFFF5"
+    },
+    {
+      "name": "page 33 broadcast: release pending, waiting for a condition",
+      "section": "§14.3",
+      "page": 33,
+      "fields": {
+        "state": 1,
+        "slot": 0,
+        "procedure": 4660,
+        "reason": 31,
+        "progress": 253,
+        "remaining": 255,
+        "seq": 2,
+        "reason_class": 0
+      },
+      "hex": "210134121FFDFF02"
+    },
+    {
+      "name": "page 34: event 513, procedure ended",
+      "section": "§17",
+      "page": 34,
+      "fields": {
+        "event": 513,
+        "code": 1,
+        "data": "02030028"
+      },
+      "hex": "2201020102030028"
+    },
+    {
+      "name": "page 34: controller added, slot 3, configuration app over BLE",
+      "section": "§17",
+      "page": 34,
+      "fields": {
+        "event": 514,
+        "code": 6,
+        "data": "03030102"
+      },
+      "hex": "2202020603030102"
+    },
+    {
+      "name": "page 48: kind 1, session A1B2C3D4",
+      "section": "§18.1",
+      "page": 48,
+      "fields": {
+        "kind": 1,
+        "session_id": 2712847316,
+        "config_rev": 7,
+        "state_rev": 2
+      },
+      "hex": "3001D4C3B2A10702"
+    },
+    {
+      "name": "page 49 subpage 0: features",
+      "section": "§18.2",
+      "page": 49,
+      "fields": {
+        "subpage": 0,
+        "features": 196613,
+        "profile_version": 1,
+        "table_size": 8
+      },
+      "hex": "3100050003000108"
+    },
+    {
+      "name": "page 49 subpage 1: windowed, both radios, class A / C, hold",
+      "section": "§18.2",
+      "page": 49,
+      "fields": {
+        "subpage": 1,
+        "pairing_policy": 0,
+        "button_window": 1,
+        "app_route": 1,
+        "ble_level4": 0,
+        "has_ble": 1,
+        "has_radiant": 1,
+        "open_role": 255,
+        "latency_radiant": 0,
+        "latency_ble": 2,
+        "comm_loss": 0,
+        "t_s": 65535
+      },
+      "hex": "31016CFF2000FFFF"
+    },
+    {
+      "name": "page 49 subpage 2: command set",
+      "section": "§18.2",
+      "page": 49,
+      "fields": {
+        "subpage": 2,
+        "set_00": 32767,
+        "set_10": 1,
+        "set_20": 8015
+      },
+      "hex": "3102FF7F01004F1F"
+    },
+    {
+      "name": "page 50 subpage 0: common parameter 1, override timeout",
+      "section": "§19.1",
+      "page": 50,
+      "fields": {
+        "parameter": 1,
+        "subpage": 0,
+        "type": 2,
+        "writable": 1,
+        "list": 0,
+        "stationary": 1,
+        "persists": 1,
+        "set_class": 0,
+        "unit": 2,
+        "list_length": 0,
+        "value_length": 2
+      },
+      "hex": "320100020D020002"
+    },
+    {
+      "name": "page 51: common parameter 1 = 600 s",
+      "section": "§19.2",
+      "page": 51,
+      "fields": {
+        "parameter": 1,
+        "index": 255,
+        "data": "5802"
+      },
+      "hex": "3301FF5802FFFFFF"
+    },
+    {
+      "name": "page 51: input map entry 0, slot 1 control 0 press -> momentary release",
+      "section": "§16.3",
+      "page": 51,
+      "fields": {
+        "parameter": 9,
+        "index": 0,
+        "data": "0100FF08FF"
+      },
+      "hex": "3309000100FF08FF"
+    },
+    {
+      "name": "page 52: sessions summary",
+      "section": "§20.1",
+      "page": 52,
+      "fields": {
+        "row": 255,
+        "activity": 0,
+        "used": 3,
+        "total": 8,
+        "authority": 1,
+        "window": 0
+      },
+      "hex": "34FF0003080100FF"
+    },
+    {
+      "name": "page 52: slot 1, rider remote over RadiANT",
+      "section": "§20.1",
+      "page": 52,
+      "fields": {
+        "row": 1,
+        "role": 0,
+        "transport": 0,
+        "session_active": 1,
+        "description_held": 1,
+        "key_id_lo": 23100,
+        "battery": 80,
+        "battery_status": 0,
+        "description_rev": 2
+      },
+      "hex": "3401603C5A500002"
+    },
+    {
+      "name": "page 53 type 0: one fault, not working, mechanism jammed",
+      "section": "§20.2",
+      "page": 53,
+      "fields": {
+        "record_type": 0,
+        "index": 0,
+        "count": 1,
+        "severity": 2,
+        "part": 5,
+        "failure": 5,
+        "maker_code": 255
+      },
+      "hex": "350010020505FFFF"
+    },
+    {
+      "name": "page 53 type 1: failed tags, total",
+      "section": "§20.2",
+      "page": 53,
+      "fields": {
+        "record_type": 1,
+        "slot": 255,
+        "failed": 12,
+        "rate_capped": 0
+      },
+      "hex": "3510FF0C000000FF"
+    },
+    {
+      "name": "page 57: common declaration 4, mains",
+      "section": "§21",
+      "page": 57,
+      "fields": {
+        "id": 4,
+        "source": 2,
+        "page82": 0
+      },
+      "hex": "39040200FFFFFFFF"
+    },
+    {
+      "name": "page 70: ask for parameter 9 entry 3, twice",
+      "section": "§22",
+      "page": 70,
+      "fields": {
+        "command_type": 1,
+        "serial": 65535,
+        "descriptor_1": 9,
+        "descriptor_2": 3,
+        "times": 2,
+        "acknowledged": 0,
+        "page": 51
+      },
+      "hex": "46FFFF0903023301"
+    },
+    {
+      "name": "page 70: RACP, events from number 500",
+      "section": "§22",
+      "page": 70,
+      "fields": {
+        "command_type": 64,
+        "operand": 500,
+        "racp_opcode": 1,
+        "operator": 3,
+        "times": 1,
+        "acknowledged": 0,
+        "filter_type": 1
+      },
+      "hex": "46F4010103010140"
+    },
+    {
+      "name": "Request Control, description revision 2, battery 80 % ok",
+      "section": "§15.1",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 0,
+        "description_revision": 2,
+        "battery": 80,
+        "battery_status": 0
+      },
+      "hex": "00025000"
+    },
+    {
+      "name": "INPUT primary pressed, press 7",
+      "section": "§15.1, §16",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 8,
+        "request_sequence": 77,
+        "control_id": 0,
+        "function": 9,
+        "action": 1,
+        "press_id": 7,
+        "press_age_10ms": 0
+      },
+      "hex": "084D0009010700"
+    },
+    {
+      "name": "Describe Controller record 0: right, 2 controls",
+      "section": "§16.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 2,
+        "record": 0,
+        "b1": 2,
+        "b2": 10,
+        "b3": 255,
+        "b4": 0,
+        "b5": 1,
+        "b6": 0
+      },
+      "hex": "0200020AFF000100"
+    },
+    {
+      "name": "Describe Controller record 1: control 0 primary, control 1 auxiliary 1",
+      "section": "§16.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 2,
+        "record": 1,
+        "b1": 0,
+        "b2": 9,
+        "b3": 1,
+        "b4": 1,
+        "b5": 255,
+        "b6": 255
+      },
+      "hex": "020100090101FFFF"
+    },
+    {
+      "name": "STEP +1, request sequence 12",
+      "section": "§15.1",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 42,
+        "request_sequence": 12,
+        "steps": 1
+      },
+      "hex": "2A0C01"
+    },
+    {
+      "name": "Set Parameter: common 1 override timeout 600 s",
+      "section": "§15.1, §19",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 1,
+        "value": 600,
+        "value_length": 2
+      },
+      "hex": "22015802"
+    },
+    {
+      "name": "Set Parameter: input map entry 2",
+      "section": "§16.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 9,
+        "index": 2,
+        "value": 1095250152223,
+        "value_length": 5
+      },
+      "hex": "2209021F0BFF01FF"
+    },
+    {
+      "name": "Success, no response parameters",
+      "section": "§15.3",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 40,
+        "result": 1
+      },
+      "hex": "802801"
+    },
+    {
+      "name": "Operation Failed",
+      "section": "§15.3",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 40,
+        "result": 4
+      },
+      "hex": "802804"
+    },
+    {
+      "name": "Status: procedure 7 blocked, battery",
+      "section": "§23.4",
+      "gatt": "Equipment Component Status",
+      "fields": {
+        "code": 1,
+        "slot": 3,
+        "procedure": 7,
+        "request_opcode": 40,
+        "state": 7,
+        "reason": 6,
+        "progress": 255,
+        "remaining": 255
+      },
+      "hex": "01030700280706FFFF"
+    }
+  ]
+}

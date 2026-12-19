@@ -3980,6 +3980,10 @@ CGM_DEVICE_TYPE = 0x61
 # retransmitting a value the receiver already has.
 CGM_PERIOD = 65535
 
+# 0x62 is NOT one of those any more: it is the fan, component kind 8 of the
+# Equipment Component Service (docs/radiant-actuator.md, docs/device-profiles.md
+# 3.27), status `provisional`, with its own pages rather than the 0x60
+# envelope. Its old 0x60-envelope smart fan was withdrawn on 2026-12-18.
 FAN_DEVICE_TYPE = 0x62
 # 8192 counts (4.00 Hz), and the reason is latency rather than data rate: an
 # inbound command reaches a node only near that node's own transmit slot, so on

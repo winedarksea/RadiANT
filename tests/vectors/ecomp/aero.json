@@ -1,0 +1,66 @@
+{
+  "kind": 4,
+  "device_type": "0x64",
+  "spec": "docs/radiant-future-components.md",
+  "vectors": [
+    {
+      "name": "page 1: vent at 60 %, automatic, temperature",
+      "section": "future-components §4.8, §4.11",
+      "page": 1,
+      "fields": {
+        "seq": 2,
+        "mode": 1,
+        "requested": 60,
+        "position": 60,
+        "basis": 1,
+        "moving": 0,
+        "fault": 0,
+        "override": 0,
+        "at_fallback": 0,
+        "request_present": 1,
+        "lock": 0,
+        "last_state": 3,
+        "decision_reason": 10
+      },
+      "hex": "01123C3C41180AFF"
+    },
+    {
+      "name": "page 57: declaration 19, entry 1 of 3: deployed at 100 %",
+      "section": "future-components §4.3",
+      "page": 57,
+      "fields": {
+        "id": 19,
+        "index": 1,
+        "count": 3,
+        "position": 100,
+        "semantic": 1
+      },
+      "hex": "391301036401FFFF"
+    },
+    {
+      "name": "MOVE_TO 60 %",
+      "section": "future-components §4.11",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 40,
+        "target": 60
+      },
+      "hex": "283C"
+    },
+    {
+      "name": "Aero Element Data with the decision reason",
+      "section": "future-components §4.11",
+      "gatt": "Aero Element Data",
+      "fields": {
+        "flags": 1,
+        "mode": 1,
+        "requested": 60,
+        "position": 60,
+        "status": 65,
+        "lock_and_last": 24,
+        "decision_reason": 10
+      },
+      "hex": "0100013C3C41180A"
+    }
+  ]
+}

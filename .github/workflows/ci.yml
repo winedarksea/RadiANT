@@ -97,6 +97,14 @@ jobs:
       # of its own.
       - run: python scripts/check_profile_registry.py
 
+      # The Equipment Component Service reference vectors
+      # (tests/vectors/ecomp/) are what firmware tests decode and encode, so a
+      # vector that drifts from its document is a bug shipped twice. This
+      # checks the schema of every file and re-encodes the Phase 1a vectors,
+      # keys and tags; tools/test_ecomp_vectors.py (in the unittest step above)
+      # re-encodes strength and the gear changer. Standard library only.
+      - run: python tools/check_ecomp_vectors.py
+
       # registry/provenance/ is the other coordination point: manufacturers
       # publish provenance roots, batch certificates and signed revocation
       # lists there by PR. Every signature, rollover and the pinned demo root

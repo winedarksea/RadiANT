@@ -121,8 +121,9 @@ registry that records only its successes invites the same proposal again.
   unsettled.
 - **Water sports / paddling: not pursued.** Shipping products already solve it
   on `0x0B` and `0x7A` (section 7.2).
-- **Smart fan: RadiANT device type `0x62`.** A head unit must discover and name
-  an actuator before commanding it.
+- **Fan: device type `0x62`, the fan kind of the Equipment Component
+  Service** (section 3.27). A head unit must discover and name an actuator
+  before commanding it, and command it with authentication on both radios.
 - **CGM: RadiANT device type `0x61`.** The same discovery argument, plus a
   receiver may need to gate on the profile before displaying a reading.
 
@@ -2667,6 +2668,459 @@ bike-light` (the broadcast channel only). Tests:
 vector decodes and re-encodes byte for byte. The C and Python light masters
 share their test cases.
 
+### Equipment Component Service types (3.22-3.29)
+
+Sections 3.22-3.29 are the device types of the *Equipment Component
+Service* ([radiant-actuator.md](radiant-actuator.md)): RadiANT-defined,
+dual-radio, each one component kind, all **provisional** claims in
+[profile-registry.md](profile-registry.md). They share one page map outside
+the kind's own state pages `0x01`-`0x0F`, and one GATT service. Unlike a
+`0x60` profile type they do not run the telemetry envelope: their commands
+are tagged with per-controller keys (actuator section 10), so they keep
+`0x24`-`0x2F` for the security envelope and use `0x20`-`0x23` for the common
+command pages (actuator decision 43).
+
+### 3.22 Dropper seatpost V2, device type `0x73` (kind 1)
+
+Normative text: [radiant-actuator.md](radiant-actuator.md) section 24; the common model is [radiant-actuator.md](radiant-actuator.md) Part 3. A provisional claim (actuator decision 44).
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x73` (provisional) |
+| Component kind | 1 |
+| Channel period | **273** (120 Hz) awake; in standby every 30th slot (8190, 4 Hz). Observers open at **8190** |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| BLE | The Equipment Component Service, Seatpost Data (`0x0110`), and the common characteristics (actuator section 23) |
+| Vectors | `tests/vectors/ecomp/dropper.json` |
+
+<!-- radiant-registry: pagemap-0x73 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Post state | Mode, position, requested position, release state, last procedure, basis; byte 7 free for `X_AUTH` |
+| `0x02` | Height and counts | Height and travel in 0.1 mm, release count, decision reason |
+| `0x03` | Measurement record | Common record format (actuator 12.6) |
+| `0x04-0x0F` | Reserved | Unassigned |
+| `0x10-0x1F` | Reserved | Kind pages 16-31, reserved for every kind |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48: kind, session id, revisions |
+| `0x31` | Component discovery 2 | Common page 49: feature bits, policy, latency, communication loss, command set |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52: summary and controller rows |
+| `0x35` | Faults | Common page 53: fault records and failed-tag counts |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55 |
+| `0x38` | Statistics | Common page 56, layout only |
+| `0x39` | Declarations | Common page 57: one declaration record per page |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+; only with a battery |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterpart:** page 1 and the mandatory kind pages are `Seatpost Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+
+### 3.23 Suspension V2, device type `0x74` (kind 2)
+
+Normative text: [radiant-actuator.md](radiant-actuator.md) section 25; the common model is [radiant-actuator.md](radiant-actuator.md) Part 3. A provisional claim (actuator decision 44).
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x74` (provisional) |
+| Component kind | 2 |
+| Channel period | **273** / 8190, as the dropper |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| BLE | The Equipment Component Service, Suspension Data (`0x0120`), and the common characteristics (actuator section 23) |
+| Vectors | `tests/vectors/ecomp/suspension.json` |
+
+<!-- radiant-registry: pagemap-0x74 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Suspension state | Mode, setting, requested setting, status bits, last procedure, decision reason; byte 7 free for `X_AUTH` |
+| `0x02` | Travel | Travel in use (% and 0.1 mm) and total travel |
+| `0x03` | Measurement record | Common record format (actuator 12.6) |
+| `0x04-0x0F` | Reserved | Unassigned |
+| `0x10-0x1F` | Reserved | Kind pages 16-31, reserved for every kind |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48: kind, session id, revisions |
+| `0x31` | Component discovery 2 | Common page 49: feature bits, policy, latency, communication loss, command set |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52: summary and controller rows |
+| `0x35` | Faults | Common page 53: fault records and failed-tag counts |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55 |
+| `0x38` | Statistics | Common page 56, layout only |
+| `0x39` | Declarations | Common page 57: one declaration record per page |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+; only with a battery |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterpart:** page 1 and the mandatory kind pages are `Suspension Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+
+### 3.24 Brake, device type `0x63` (kind 3)
+
+Normative text: [radiant-future-components.md](radiant-future-components.md) section 3; the common model is [radiant-actuator.md](radiant-actuator.md) Part 3. A provisional claim (actuator decision 44).
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x63` (provisional) |
+| Component kind | 3 |
+| Channel period | **4096** (8 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| BLE | The Equipment Component Service, Brake Data (`0x0130`), and the common characteristics (actuator section 23) |
+| Vectors | `tests/vectors/ecomp/brake.json` |
+
+<!-- radiant-registry: pagemap-0x63 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Brake state | Demand, engagement, application count, change age, effort, ABS state; byte 7 free for `X_AUTH` |
+| `0x02` | ABS detail | ABS mode category and number, episode, cycle and wheel-lift counts |
+| `0x03` | Application timing | Application number, start, duration |
+| `0x04` | Application result | Peak effort, ABS episodes, entry and exit speed |
+| `0x05` | Application distance and work | Distance and braking work |
+| `0x06` | Measurement record | Common record format (actuator 12.6) |
+| `0x07-0x0F` | Reserved | Unassigned |
+| `0x10-0x1F` | Reserved | Kind pages 16-31, reserved for every kind |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48: kind, session id, revisions |
+| `0x31` | Component discovery 2 | Common page 49: feature bits, policy, latency, communication loss, command set |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52: summary and controller rows |
+| `0x35` | Faults | Common page 53: fault records and failed-tag counts |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55 |
+| `0x38` | Statistics | Common page 56, layout only |
+| `0x39` | Declarations | Common page 57: one declaration record per page |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+; only with a battery |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterpart:** page 1 and the mandatory kind pages are `Brake Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+
+### 3.25 Active aero element, device type `0x64` (kind 4)
+
+Normative text: [radiant-future-components.md](radiant-future-components.md) section 4; the common model is [radiant-actuator.md](radiant-actuator.md) Part 3. A provisional claim (actuator decision 44).
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x64` (provisional) |
+| Component kind | 4 |
+| Channel period | **4096** (8 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| BLE | The Equipment Component Service, Aero Element Data (`0x0140`), and the common characteristics (actuator section 23) |
+| Vectors | `tests/vectors/ecomp/aero.json` |
+
+<!-- radiant-registry: pagemap-0x64 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Element state | Mode, requested position, position, status bits, lock state, last procedure, decision reason; byte 7 free for `X_AUTH` |
+| `0x02` | Input records | Common record format, the inputs the automation uses |
+| `0x03-0x0F` | Reserved | Unassigned |
+| `0x10-0x1F` | Reserved | Kind pages 16-31, reserved for every kind |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48: kind, session id, revisions |
+| `0x31` | Component discovery 2 | Common page 49: feature bits, policy, latency, communication loss, command set |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52: summary and controller rows |
+| `0x35` | Faults | Common page 53: fault records and failed-tag counts |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55 |
+| `0x38` | Statistics | Common page 56, layout only |
+| `0x39` | Declarations | Common page 57: one declaration record per page |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+; only with a battery |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterpart:** page 1 and the mandatory kind pages are `Aero Element Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+
+### 3.26 Tire pressure actuator, device type `0x65` (kind 5)
+
+Normative text: [radiant-future-components.md](radiant-future-components.md) section 5; the common model is [radiant-actuator.md](radiant-actuator.md) Part 3. A provisional claim (actuator decision 44).
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x65` (provisional) |
+| Component kind | 5 |
+| Channel period | **4096** (8 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| BLE | The Equipment Component Service, Tire Data (`0x0150`), and the common characteristics (actuator section 23) |
+| Vectors | `tests/vectors/ecomp/tire.json` |
+
+<!-- radiant-registry: pagemap-0x65 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Tire state | Activity, pressure, target, validity, mode; byte 7 free for `X_AUTH` |
+| `0x02` | Verification and procedure | Target source, last verified pressure and its age, last procedure, measurement age |
+| `0x03` | Effective limits | Effective floor and ceiling, tolerance |
+| `0x04` | Reservoir | Level, reservoir pressure, cartridges, capacity |
+| `0x05` | Thermal and rates | Air temperature, rate, leak rate |
+| `0x06` | Measurement record | Common record format (actuator 12.6) |
+| `0x07-0x0F` | Reserved | Unassigned |
+| `0x10-0x1F` | Reserved | Kind pages 16-31, reserved for every kind |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48: kind, session id, revisions |
+| `0x31` | Component discovery 2 | Common page 49: feature bits, policy, latency, communication loss, command set |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52: summary and controller rows |
+| `0x35` | Faults | Common page 53: fault records and failed-tag counts |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55 |
+| `0x38` | Statistics | Common page 56, layout only |
+| `0x39` | Declarations | Common page 57: one declaration record per page |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+; only with a battery |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterpart:** page 1 and the mandatory kind pages are `Tire Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+
+### 3.27 Fan, device type `0x62` (kind 8)
+
+Normative text: [radiant-future-components.md](radiant-future-components.md) section 12; the common model is [radiant-actuator.md](radiant-actuator.md) Part 3. A provisional claim (actuator decision 44).
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x62` (provisional) |
+| Component kind | 8 |
+| Channel period | **8192** (4 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| BLE | The Equipment Component Service, Fan Data (`0x0180`), and the common characteristics (actuator section 23) |
+| Vectors | `tests/vectors/ecomp/fan.json` |
+
+<!-- radiant-registry: pagemap-0x62 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Fan state | Mode, requested speed, speed, basis and status bits, last procedure state, decision reason; byte 7 free for `X_AUTH` |
+| `0x02` | Input records | Common record format, the inputs a fan with direct listening hears |
+| `0x03-0x0F` | Reserved | Unassigned |
+| `0x10-0x1F` | Reserved | Kind pages 16-31, reserved for every kind |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48: kind, session id, revisions |
+| `0x31` | Component discovery 2 | Common page 49: feature bits, policy, latency, communication loss, command set |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52: summary and controller rows |
+| `0x35` | Faults | Common page 53: fault records and failed-tag counts |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55 |
+| `0x38` | Statistics | Common page 56, layout only |
+| `0x39` | Declarations | Common page 57: one declaration record per page |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+; only with a battery |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterpart:** page 1 and the mandatory kind pages are `Fan Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+
+### 3.28 Strength, device type `0x66` (kind 6)
+
+The normative text is [radiant-strength.md](radiant-strength.md). This
+section is its summary in the profile list.
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x66` (provisional) |
+| Component kind | 6, *Strength*, of the Equipment Component Service |
+| Channel period | **4096** (8 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md) |
+| Profile version | 1 |
+| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
+| BLE | The Equipment Component Service, Strength Data (`0x0160`), Strength Attempt Data (`0x0161`), Strength Set Data (`0x0162`) and the optional Strength Live Data (`0x0163`), and the common characteristics ([radiant-actuator.md](radiant-actuator.md) section 23) |
+
+<!-- radiant-registry: pagemap-0x66 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Primary state | Phase, last attempt and set (low bytes), reps, set state bits, live velocity loss; byte 7 free for `X_AUTH` |
+| `0x02` | Attempt head | Attempt ID and set ID in full, attempt flags, MCV |
+| `0x03` | Attempt motion | Peak velocity, ROM, MPV |
+| `0x04` | Attempt timing | Concentric and eccentric durations, isometric time |
+| `0x05` | Attempt power | Mean and peak concentric power, peak force |
+| `0x06` | Attempt load | Total load concentric and eccentric, left load |
+| `0x07` | Attempt extra | Time to peak velocity, mean eccentric velocity, balance |
+| `0x08` | Measurement record | Common record format; quantities 18-25 |
+| `0x09` | Set close | Set ID, first attempt ID, attempts, reps, end reason |
+| `0x0A` | Set time | Start age and duration |
+| `0x0B` | Set result | Rest before, set flags, velocity loss, set index |
+| `0x0C` | Set exercise and load | FIT exercise category and subtype, the set's load |
+| `0x0D` | Set velocity | Fastest and mean MCV, the fastest attempt |
+| `0x0E` | Reserved | Kept for resistance control (strength section 7), not in v1 |
+| `0x0F` | Attempt eccentric | Mean and peak eccentric power, mean force |
+| `0x10-0x1F` | Reserved | Unassigned |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48 |
+| `0x31` | Component discovery 2 | Common page 49 |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52 |
+| `0x35` | Faults | Common page 53 |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55; not used by this kind |
+| `0x38` | Statistics | Common page 56 |
+| `0x39` | Declarations | Common page 57; kind ids 16-23 |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70; history for a paired controller |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterparts** (one Equipment Component Service instance, kind 6):
+page 1 is Strength Data; pages 2-7 and 15 are the groups of Strength
+Attempt Data; pages 9-13 the groups of Strength Set Data; the optional
+Strength Live Data has no page; pages 32-34, 48-57 and 70 are the common
+characteristics. Layouts: strength sections 4.2 and 6.2. Vectors:
+`tests/vectors/ecomp/strength.json`.
+
+### 3.29 Gear changer, device type `0x67` (kind 7)
+
+The normative text is [radiant-shifting.md](radiant-shifting.md). This
+section is its summary in the profile list. A lever is a controller and has
+no channel.
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x67` (provisional) |
+| Component kind | 7, *gear changer*, of the Equipment Component Service |
+| Channel period | **273** (120 Hz) awake; in standby the same channel sends every 30th slot only (8190 counts, 4 Hz). Observers open at **8190** |
+| RF channel | 57 until the owner rules on a channel per drivetrain (shifting section 8) |
+| Transmission type | `0x05` |
+| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md). The page rotation moves on once every 30 slots |
+| Profile version | 1 |
+| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
+| BLE | The Equipment Component Service, Gear Changer Data (`0x0170`), and the common characteristics ([radiant-actuator.md](radiant-actuator.md) section 23) |
+
+<!-- radiant-registry: pagemap-0x67 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Gear state | Mode, current and requested gear, gear count, basis and state bits, shift count, last procedure; byte 7 free for `X_AUTH` |
+| `0x02` | Counters and trim | Trim offset, refused and failed counts, last decision reason, source of the gear |
+| `0x03` | Measurement record | Common record format; quantities 26 (a heard gear) and 27 (cadence) |
+| `0x04-0x1F` | Reserved | Unassigned |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48 |
+| `0x31` | Component discovery 2 | Common page 49 |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52; shows each lever's slot |
+| `0x35` | Faults | Common page 53 |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55; the drivetrain group |
+| `0x38` | Statistics | Common page 56 |
+| `0x39` | Declarations | Common page 57; kind ids 16-19 |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70 |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterparts** (one Equipment Component Service instance per gear
+changer, kind 7): page 1 is the fixed part of Gear Changer Data, page 2 its
+counters group and page 3 its records group; pages 32-34, 48-57 and 70 are
+the common characteristics. Layouts: shifting sections 5.2-5.5 and 10.
+Vectors: `tests/vectors/ecomp/shifting.json`.
+
+**Beside it.** A primary may also run the stock Shifting `0x22` leader on
+its own device number (shifting section 9); that profile is unchanged.
+
 ## 4. Two vocabulary types this document allocates
 
 Both recipes and both device types below need quantities the section 7
@@ -2696,8 +3150,9 @@ different quantities, not different names for this one.
 
 ## 5. RadiANT device types
 
-Both are the `0x60` envelope with a pinned schema, per section 1. Both partition
-all 256 page numbers, because `scripts/check_profile_registry.py` requires it of
+`0x61` is the `0x60` envelope with a pinned schema, per section 1. (`0x62`,
+the smart fan of section 5.2, is withdrawn; the number now belongs to the fan
+kind of section 3.27.) It partitions all 256 page numbers, because `scripts/check_profile_registry.py` requires it of
 any type with status `radiant` and because an unassigned page number should be a
 recorded decision.
 
@@ -2850,96 +3305,18 @@ that decodes on device type alone has no defence against a collision — which i
 the receiver's bug. A foreign profile's bytes will not parse as a valid
 descriptor set, and with `X_AUTH` mandatory they will not verify either.
 
-### 5.2 Smart fan, device type `0x62`
+### 5.2 Smart fan, device type `0x62` (withdrawn)
 
-> **Likely to be replaced (2026-12-18).** A fan kind of the Equipment
-> Component Service is drafted in
-> [radiant-future-components.md](radiant-future-components.md) section 12.
-> It keeps `0x62`, adds a BLE service and authenticated commands, and would
-> replace this section. Nothing implements this profile, so the owner ruled
-> that it may be deleted.
-
-| Parameter | Value |
-|---|---|
-| Device type | `0x62` |
-| Channel period | **8192** (4.00 Hz) |
-| RF channel | 57 |
-| Transmission type | `0x05` |
-| Envelope | `0x60`, version 1 |
-| Transforms | Optional. `X_AUTH` recommended wherever an unauthenticated actuator is a nuisance |
-| Schema id | `0x01` for the field set below |
-
-The period is 4 Hz **because commands arrive near the node's own transmit slot**,
-so the period is the command latency: 8192 counts gives 250 ms. A slower fan
-would be cheaper on battery, and a fan is mains-powered.
-
-<!-- radiant-registry: pagemap-0x62 -->
-
-| Page | Name | Summary |
-|---|---|---|
-| `0x00` | Descriptor | The self-describing schema, sent as a set of consecutive frames |
-| `0x01-0x0F` | Data | Packed field values against the announced schema |
-| `0x10` | Reliable command | Command + sequence + inline tag, receiver -> node |
-| `0x11` | Command acknowledge | Result + sequence + inline tag, node -> receiver |
-| `0x12` | Sync handoff | One receiver tells another where and when a node it already tracks transmits |
-| `0x13` | Frequency move | Target RF index and a countdown; receivers act on expiry, not receipt |
-| `0x14-0x1F` | Reserved | Unassigned; a receiver ignores these |
-| `0x20-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
-| `0x30-0x4F` | Reserved | Unassigned |
-| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
-| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
-| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
-| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
-| `0xF0-0xFF` | Vendor-private | Never registered, never bridged, never assumed to mean anything |
-
-**The mandatory schema**, on page `0x01`:
-
-| Field id | Quantity | Type | Acc | Signed | Width | Exp | Page | Bit offset | Invalid |
-|---|---|---|---|---|---|---|---|---|---|
-| `0x01` | current fan speed | `0x24` | no | no | 8 | 0 | `0x01` | 0 | `0xFF` |
-| `0x02` | target fan speed | `0x24` | no | no | 8 | 0 | `0x01` | 8 | `0xFF` |
-| `0x03` | fan mode | `0x42` | no | no | 4 | 0 | `0x01` | 16 | `0xF` |
-
-Both speeds are 0..100 %. Publishing target alongside current is what lets a UI
-show a fan spooling up rather than reporting a lag as an error.
-
-Commands use pages `0x10` and `0x11` unchanged: **`0x02` set level** with target
-field `0x02`, and **`0x04` set mode / enum** with target field `0x03`. No command
-id is added, and no bespoke command page exists.
-
-#### The auto-mode design hole, and its resolution
-
-The drafted profile had the head unit send the fan an HR threshold — "start at
-120 bpm, full at 170" — and never said where the fan got heart rate from. There
-are only two possibilities and the draft specified neither: the fan opens its own
-ANT channel to an HR strap (and then needs that strap's device number, which was
-in no page), or the head unit runs the loop (and then the thresholds are dead
-bytes).
-
-**Resolved in favour of the head unit owning the control loop.** The fan is a
-0..100 % actuator with a mode. It does not receive heart rate, it does not
-implement a controller, and it has no threshold fields. The head unit already has
-every input — HR, power, speed, and any `0x60` core-temperature node — and is the
-only place all of them exist at once.
-
-That deletes four bytes from the control page and makes the profile
-implementable by a fan vendor with no ANT receiver in the product. The `0x42` fan
-mode field remains because a fan may have modes of its own (off, manual, sleep,
-oscillate) that are not a speed.
-
-#### This profile is for a fan running RadiANT, and the Matter path is a different fan
-
-`docs/radiant-bridge.md` §8.4 also describes driving a fan from a heart rate,
-over Matter, and the two are not competing designs. **This profile is the case
-where RadiANT firmware runs on the fan itself** — the fan is an ANT node with a
-descriptor, a schema and pages `0x10`/`0x11` as its whole control surface, and a
-head unit commands it directly with no Thread, no Matter and no bridge anywhere
-in the path. The bridge's case is an ordinary smart fan that speaks Matter and
-has never heard of RadiANT, which cannot use this profile because it has no ANT
-radio.
-
-`radiant-bridge.md` §8.4a is the comparison in full. Nothing in this section
-depends on it.
+**Withdrawn on 2026-12-18.** The smart fan of 2026-08-11 put a fan on the
+`0x60` envelope with page `0x10` commands, no BLE service and only
+recommended authentication. Nothing implemented it and no device ever sent
+it, so the owner ruled that it be deleted and that `0x62` be kept for the
+**fan kind of the Equipment Component Service**: section 3.27 here, and
+[radiant-future-components.md](radiant-future-components.md) section 12.
+The design rule this section established is kept there: the head unit runs
+the control loop, and the fan holds no thresholds and hears no heart rate.
+The Matter fan of [radiant-bridge.md](radiant-bridge.md) §8.4a is a
+different fan and is unchanged.
 
 ---
 
@@ -3184,10 +3561,12 @@ A recipe becomes a device type when, and only when:
 3. The registry's collision check has been repeated at claim time, not reused
    from the proposal.
 
-`0x61` and `0x62` are claimed against criterion 2 alone, which is a departure
+`0x61` and `0x62` were claimed against criterion 2 alone, which is a departure
 recorded here rather than hidden: neither has shipped. If either fails to ship,
 the registry's rule is that the row stays with its status changed and the number
-is not recycled.
+is not recycled. `0x62` is the one exception, by owner ruling (2026-12-18): no
+device ever sent the smart fan, so nothing can be misread, and the number went
+to the fan kind of the Equipment Component Service (section 3.27).
 
 ---
 
