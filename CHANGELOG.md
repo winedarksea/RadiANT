@@ -13,9 +13,19 @@ reads.
 
 ### Added
 
+- The dropper seatpost (Equipment Component kind 1, device type `0x73`,
+  provisional): `CONFIG_RADIANT_ACT_DROPPER` and `apps/equipment`
+  `EQUIPMENT_KIND_DROPPER`, on RadiANT and BLE, with a powered and a
+  passive reference post and every release kind.
+
 - The fan (Equipment Component kind 8, device type `0x62`, provisional):
   `CONFIG_RADIANT_ACT_FAN` and `apps/equipment` `EQUIPMENT_KIND_FAN`, on
   RadiANT and BLE, with a three-speed and a continuous reference fan.
+
+- The tire pressure actuator (Equipment Component kind 5, device type
+  `0x65`, provisional): `CONFIG_RADIANT_ACT_TIRE` and `apps/equipment`
+  `EQUIPMENT_KIND_TIRE`, on RadiANT and BLE, with reference devices 5-7
+  (reservoir, wheel-driven pump, vent).
 
 - Strength (Equipment Component kind 6, device type `0x66`, provisional):
   `CONFIG_RADIANT_ACT_STRENGTH` and `apps/equipment`

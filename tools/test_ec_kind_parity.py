@@ -76,5 +76,103 @@ class BrakeParity(unittest.TestCase):
         self.assertEqual(c.sources, (1, 0xFD, 0xFD))
 
 
+class TireParity(unittest.TestCase):
+    """tools/ec_tire_parity.py (ec_kind_parity.py tire) and
+    tools/ec_tire_vectors.py (gen_ecomp_kind_vectors.py tire)."""
+
+    def setUp(self):
+        self.T = _load("ec_tire_parity")
+
+    def test_deterministic(self):
+        for cls in (self.T.TireRun, self.T.TireBleRun):
+            a = cls(4, 80).run()
+            b = cls(4, 80).run()
+            self.assertEqual(a.ops, b.ops)
+            self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["tire", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["tire", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the RadiANT seeds: all three devices and every board
+        input the C replay handles."""
+        T = self.T
+        ops = set()
+        devices = set()
+        for seed in T.TIRE_SEEDS + T.TIRE_CLEAN_SEEDS:
+            run = T.TireRun(seed, T.TIRE_STEPS).run()
+            devices.add(run.device)
+            ops.update(o[0] for o in run.ops)
+        self.assertEqual(devices, {5, 6, 7})
+        for op in (T.OP_TIRE_MEASURE, T.OP_TIRE_WHEEL, T.OP_TIRE_HOT,
+                   T.OP_TIRE_LEAK, T.OP_TIRE_DATA, T.OP_TIRE_PAGE):
+            self.assertIn(op, ops)
+
+
+D = _load("ec_dropper_parity")
+
+
+class DropperParity(unittest.TestCase):
+    """tools/ec_dropper_parity.py through tools/ec_kind_parity.py dropper,
+    and tools/gen_ecomp_kind_vectors.py dropper."""
+
+    def test_deterministic(self):
+        a = D.DropperRun(5, 80).run()
+        b = D.DropperRun(5, 80).run()
+        self.assertEqual(a.ops, b.ops)
+        self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["dropper", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["dropper", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the corpus's seeds: the force on the post and Seatpost
+        Data reads, the kind's own transcript operations."""
+        ops = set()
+        for seed in D.DR_SEEDS:
+            run = D.DropperRun(seed, D.DR_STEPS).run()
+            ops.update(op[0] for op in run.ops)
+        self.assertIn(D.K.OP_KIND_LOCAL, ops)
+        self.assertIn(D.K.OP_KIND_DATA, ops)
+
+
+AE = _load("ec_aero_parity")
+
+
+class AeroParity(unittest.TestCase):
+    """tools/ec_aero_parity.py through tools/ec_kind_parity.py aero, and
+    tools/gen_ecomp_kind_vectors.py aero."""
+
+    def test_deterministic(self):
+        for cls in (AE.AeroRun, AE.AeroBleRun):
+            a = cls(3, 80).run()
+            b = cls(3, 80).run()
+            self.assertEqual(a.ops, b.ops)
+            self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["aero", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["aero", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the RadiANT seeds: every element operation the C replay
+        handles."""
+        ops = set()
+        for seed in AE.SEEDS:
+            run = AE.AeroRun(seed, AE.STEPS).run()
+            ops.update(op[0] for op in run.ops)
+        for op in (AE.OP_AERO_LOCAL, AE.OP_AERO_AUTO, AE.OP_AERO_DATA,
+                   AE.OP_AERO_HEAR, AE.OP_AERO_STALE, AE.OP_AERO_MODE):
+            self.assertIn(op, ops)
+
+
 if __name__ == "__main__":
     unittest.main()

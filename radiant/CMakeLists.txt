@@ -177,11 +177,17 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_FAN
 # The brake kind (future-components section 3).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
   src/profiles/radiant_act_brake.c)
+# The tire kind (future-components section 5).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_TIRE
+  src/profiles/radiant_act_tire.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
 # The active aero element (future-components section 4).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_AERO
   src/profiles/radiant_act_aero.c)
+# The dropper seatpost kind (actuator section 24).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_DROPPER
+  src/profiles/radiant_act_dropper.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through

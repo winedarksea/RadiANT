@@ -66,6 +66,18 @@
       "hex": "0309DC05AC0D3200"
     },
     {
+      "name": "page 3: installation limits not set",
+      "section": "future-components §5.4, §5.10",
+      "page": 3,
+      "fields": {
+        "seq": 0,
+        "floor": 65534,
+        "ceiling": 65534,
+        "tolerance": 50
+      },
+      "hex": "0300FEFFFEFF3200"
+    },
+    {
       "name": "SET_PRESSURE 2.40 bar",
       "section": "future-components §5.14",
       "gatt": "Control Point",

@@ -154,8 +154,10 @@
 # 2026-12-19 (bluefin 3r4, EC plan 3r): 78, radiant.act.production_queues (the act
 # suites at the header's queue sizes, the parity replay left out).
 # 2026-12-19 (bluefin strength, EC plan 4 wave A): 79, radiant.act_strength (the strength kind).
-# 2026-12-19 (bluefin aero, EC plan 4 wave B): 80, radiant.act_aero (the aero kind).
-min_scenarios: 80
+# 2026-12-19 (bluefin tire, EC plan 4 wave A): 80, radiant.act_tire (the tire kind).
+# 2026-12-19 (bluefin dropper, EC plan 4 wave B): 81, radiant.dropper (the dropper kind).
+# 2026-12-19 (bluefin aero, EC plan 4 wave B): 82, radiant.act_aero (the aero kind).
+min_scenarios: 82
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -576,8 +578,10 @@ min_scenarios: 80
 # 2026-12-19 (EC plan 3r, X4): +2 (the position declaration's scheme, in radiant.act and
 # radiant.act.production_queues).
 # 2026-12-19 (bluefin strength, EC plan 4 wave A): +30 (radiant.act_strength, new): +30 on the 3r total.
-# 2026-12-19 (bluefin aero, EC plan 4 wave B): +30 (radiant.act_aero, new): +30 on 30944.
-min_testcases: 30974
+# 2026-12-19 (bluefin tire, EC plan 4 wave A): +31 (radiant.act_tire, new): 30944 + 31.
+# 2026-12-19 (bluefin dropper, EC plan 4 wave B): +27 (radiant.dropper, new): 30975 + 27.
+# 2026-12-19 (bluefin aero, EC plan 4 wave B): +30 (radiant.act_aero, new): 31002 + 30.
+min_testcases: 31032
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1254,6 +1258,13 @@ min_cases.radiant.fan: 24
 # every brake.json vector and trace byte string (2), and the model's brake parity
 # transcripts replayed (1).
 min_cases.radiant.act_brake: 18
+# radiant.act_tire (2026-12-19, bluefin tire, EC plan 4 wave A):
+# radiant/tests/act_tire - every tests/vectors/ecomp/tire.json vector, the
+# reference devices' declarations, Feature bits and Tire Data byte-exact
+# (4), the cases of future-components 5.6 and 5.8, Maintain, presets,
+# limits, pages, events 16/21/22 and the tire traces hand-ported (26), and the tire model's
+# parity transcripts on both bindings with the Maintain drills (1).
+min_cases.radiant.act_tire: 31
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -1265,6 +1276,11 @@ min_cases.radiant.act_strength: 30
 # written out (26), every aero.json vector and trace byte string (2), and the aero
 # model's parity transcripts on both bindings replayed (2).
 min_cases.radiant.act_aero: 30
+# radiant.dropper (2026-12-19, bluefin dropper, EC plan 4 wave B): radiant/tests/dropper -
+# every tests/vectors/ecomp/dropper.json vector byte-exact (1), the section 24
+# cases and the dropper traces hand-ported (24), and the dropper model's parity
+# transcripts on both bindings replayed (2).
+min_cases.radiant.dropper: 27
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
