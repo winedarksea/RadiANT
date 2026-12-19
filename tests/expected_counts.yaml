@@ -597,7 +597,11 @@ min_scenarios: 87
 # 2026-12-19 (bluefin fx1, wip/ec-fx): EC follow-ups, +7: radiant.ble_ecomp +1 (self-remove
 # answered), radiant.dropper +1 (release referenced), radiant.act_strength +4 (T11
 # low-byte history), equipment.glue +1 (battery source): 31177 + 7.
-min_testcases: 31184
+# 2026-12-19 (bluefin s6r1, wip/ec-6s): owner rulings, +8: radiant.act_brake +3 (ABS
+# off not offered by default, taken with bit 20, the bit needs ABS), radiant.ble_ecomp
+# +5 (the level table, no link, a display link at level 2, Add Controller at level 4,
+# level 4 for everything): 31184 + 8.
+min_testcases: 31192
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1265,7 +1269,8 @@ min_cases.radiant.act.production_queues: 38
 # gate, CP, RACP, bond to slot, revocation, contention (17), and the
 # reference model's BLE parity transcripts replayed (1).
 # +1 (2026-12-19, fx1): a link removing its own slot is answered.
-min_cases.radiant.ble_ecomp: 24
+# +5 (2026-12-19, s6r1): levels per operation (2 GATT, 3 flow).
+min_cases.radiant.ble_ecomp: 29
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1278,7 +1283,8 @@ min_cases.radiant.fan: 30
 # every brake.json vector and trace byte string (2), and the model's brake parity
 # transcripts replayed (1).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (calibrate hook, effort unknown and count SEQ).
-min_cases.radiant.act_brake: 20
+# 2026-12-19 (bluefin s6r1, wip/ec-6s): +3, ABS off is the maker's choice (feature bit 20).
+min_cases.radiant.act_brake: 23
 # radiant.act_tire (2026-12-19, bluefin tire, EC plan 4 wave A):
 # radiant/tests/act_tire - every tests/vectors/ecomp/tire.json vector, the
 # reference devices' declarations, Feature bits and Tire Data byte-exact

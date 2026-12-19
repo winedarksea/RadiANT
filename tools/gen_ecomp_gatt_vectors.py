@@ -16,6 +16,14 @@ the file's order, and for a Control Point response the response parameter
 bytes the reference model (tools/ant_component.py
 encode_cp_response_fields) puts after the result; the generator checks the
 model gives the vector's bytes before it writes them.
+
+Then the security level of each operation (section 10.2, owner ruling
+2026-12-19), from the model's ble_level_needed and ble_access: with and
+without the component declaring level 4, with and without the maker's level
+4 for everything (CONFIG_RADIANT_BLE_ECOMP_L4_ALL), the level a read, a
+subscription and a write need, and for a read or a subscription the ATT
+outcome on a link at each level. radiant/tests/ble_ecomp replays it against
+radiant_ble_ecomp_level_needed() and radiant_ble_ecomp_access().
 """
 import argparse
 import glob
@@ -73,6 +81,45 @@ def vectors():
             if v.get("gatt") in KINDS:
                 out.append((os.path.basename(path), doc["kind"], v))
     return out
+
+
+# enum radiant_ble_ecomp_chr, and RADIANT_BLE_ECOMP_CHR_FEATURE (Feature
+# names no message)
+ACCESS_CHR_FEATURE = 0xF0
+
+
+def access_rows(a):
+    """(l4_all, level4, chr, op, opcode, level, need, att) for the access
+    table: att is 0xFF on a write row (ble_write's gate has more to it)."""
+    data = a.DATA_CHARS[a.KIND_DROPPER]
+    chars = {a.CHAR_FEATURE: ACCESS_CHR_FEATURE, a.CHAR_CONTROL_POINT: 0,
+             a.CHAR_STATUS: 1, a.CHAR_EVENT: 2, a.CHAR_RACP: 3, data: 4}
+    ops = ([(a.ACCESS_READ, ch, None) for ch in (a.CHAR_FEATURE, data)] +
+           [(a.ACCESS_SUBSCRIBE, ch, None) for ch in (
+               a.CHAR_CONTROL_POINT, a.CHAR_STATUS, a.CHAR_EVENT,
+               a.CHAR_RACP, data)] +
+           [(a.ACCESS_WRITE, a.CHAR_CONTROL_POINT, a.OP_REQUEST_CONTROL),
+            (a.ACCESS_WRITE, a.CHAR_CONTROL_POINT, a.OP_ADD_CONTROLLER),
+            (a.ACCESS_WRITE, a.CHAR_RACP, None)])
+    rows = []
+    for l4_all in (0, 1):
+        for level4 in (0, 1):
+            c = a.Dropper(clock=a.FakeClock(1000.0), ble_level4=bool(level4))
+            c.ble_l4_all = bool(l4_all)
+            for op, ch, opcode in ops:
+                need = c.ble_level_needed(ch, op, opcode)
+                if op == a.ACCESS_WRITE:
+                    rows.append((l4_all, level4, chars[ch], op,
+                                 0xFF if opcode is None else opcode, 0, need,
+                                 0xFF))
+                    continue
+                for level in (1, 2, 3, 4):
+                    h = c.ble_connect("C0FFEE00000%d" % level,
+                                      encrypted=level >= 2, level=level)
+                    rows.append((l4_all, level4, chars[ch], op, 0xFF, level,
+                                 need, c.ble_access(h, ch, op)))
+                    c.ble_disconnect(h)
+    return rows
 
 
 def header():
@@ -139,6 +186,31 @@ def header():
     lines.append("};")
     lines.append("")
     lines.append("#define ECOMP_GATT_COUNT %d" % len(rows))
+    lines.append("")
+    lines.extend([
+        "/* 10.2: the level an operation needs and, for a read (op 0) or a",
+        " * subscription (1), the ATT outcome on a link at `level`; a write",
+        " * (2) row has att 0xFF and opcode its first byte (0xFF none). chr",
+        " * is enum radiant_ble_ecomp_chr, 0xF0 Feature. */",
+        "struct gv_access {",
+        "\tuint8_t l4_all;",
+        "\tuint8_t level4;",
+        "\tuint8_t chr;",
+        "\tuint8_t op;",
+        "\tuint8_t opcode;",
+        "\tuint8_t level;",
+        "\tuint8_t need;",
+        "\tuint8_t att;",
+        "};",
+        "",
+        "static const struct gv_access ecomp_access[] = {",
+    ])
+    access = access_rows(a)
+    for r in access:
+        lines.append("\t{ %d, %d, 0x%02X, %d, 0x%02X, %d, %d, 0x%02X }," % r)
+    lines.append("};")
+    lines.append("")
+    lines.append("#define ECOMP_ACCESS_COUNT %d" % len(access))
     lines.append("")
     lines.append("#endif /* ECOMP_GATT_VECTORS_H_ */")
     return "\n".join(lines) + "\n"

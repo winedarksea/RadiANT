@@ -675,6 +675,43 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 	return ATT(OK);
 }
 
+/* ── Levels per operation (10.2) ───────────────────────────────────────── */
+
+uint8_t radiant_ble_ecomp_level_needed(const struct radiant_ble_ecomp *e,
+				       uint8_t chr, uint8_t op, uint8_t opcode)
+{
+	if (e->l4_all) {
+		return 4u;
+	}
+	if (op == RADIANT_BLE_ECOMP_OP_WRITE) {
+		/* a key goes over the link: level 4 always */
+		if (chr == CHR(CP) && opcode == RADIANT_ACT_OP_ADD_CONTROLLER) {
+			return 4u;
+		}
+		return e->core != NULL && e->core->cfg.ble_level4 ? 4u : 2u;
+	}
+	if (op == RADIANT_BLE_ECOMP_OP_SUBSCRIBE &&
+	    (chr == CHR(CP) || chr == CHR(RACP))) {
+		return 2u;
+	}
+	return 1u;
+}
+
+uint8_t radiant_ble_ecomp_access(const struct radiant_ble_ecomp *e,
+				 uint8_t link, uint8_t chr, uint8_t op)
+{
+	uint8_t need = radiant_ble_ecomp_level_needed(e, chr, op, 0xFFu);
+	uint8_t level = link_live(e, link) ? e->links[link].level : 1u;
+
+	if (need <= 1u) {
+		return ATT(OK);
+	}
+	if (level < 2u) {
+		return ATT(ENCRYPTION);
+	}
+	return level < need ? ATT(AUTHENTICATION) : ATT(OK);
+}
+
 /* ── Writes (10.2, 23.3) ────────────────────────────────────────────────── */
 
 uint8_t radiant_ble_ecomp_write(struct radiant_ble_ecomp *e,
@@ -698,8 +735,10 @@ uint8_t radiant_ble_ecomp_write(struct radiant_ble_ecomp *e,
 		return ATT(AUTHENTICATION);
 	}
 	/* level 4 here, not by BT_GATT_PERM_WRITE_LESC: that passes a Just
-	 * Works SC bond (10.2) */
-	if (e->core->cfg.ble_level4 && l->level < 4u) {
+	 * Works SC bond (10.2). Add Controller carries a key: level 4 always. */
+	if (l->level < radiant_ble_ecomp_level_needed(
+			       e, chr, RADIANT_BLE_ECOMP_OP_WRITE,
+			       data != NULL && len > 0u ? data[0] : 0xFFu)) {
 		return ATT(AUTHENTICATION);
 	}
 	if (chr != CHR(CP) && chr != CHR(RACP)) {
@@ -799,6 +838,12 @@ int radiant_ble_ecomp_bonded(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
 	}
 	if (!sc) {
 		e->refused_legacy++;
+		refused(e);
+		return -(int)RADIANT_ACT_R_NOT_PERMITTED;
+	}
+	/* level 4 for everything: a lower bond is refused (and deleted) */
+	if (e->l4_all && level < 4u) {
+		e->refused_level++;
 		refused(e);
 		return -(int)RADIANT_ACT_R_NOT_PERMITTED;
 	}

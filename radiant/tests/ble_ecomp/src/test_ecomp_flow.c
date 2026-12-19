@@ -172,6 +172,103 @@ ZTEST(ecomp_flow, test_level4_checked_in_the_handler)
 	zassert_true(v[12] & (1u << 4));
 }
 
+/* 10.2, owner ruling 2026-12-19: a head unit on a level 2 bond displays on
+ * a component that declares level 4; it never commands. */
+ZTEST(ecomp_flow, test_display_link_at_level2)
+{
+	fx_init(level4);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0, "the bond stays");
+	radiant_ble_ecomp_security(&fx.e, 0, 2, true, true);
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(OK));
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, CHR(DATA),
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(OK));
+	for (uint8_t c = CHR(CP); c <= CHR(DATA); c++) {
+		zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, c,
+						       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
+			      ATT(OK), "subscribe %u at level 2", c);
+	}
+	zassert_equal(fx_write(0, CHR(CP), MOVE_40, sizeof(MOVE_40)),
+		      ATT(AUTHENTICATION));
+	zassert_equal(fx_write(0, CHR(RACP), (const uint8_t[]){ 1, 1 }, 2),
+		      ATT(AUTHENTICATION));
+	/* an open link reads and takes Status, but not the CP indications */
+	fx_link(1, 9, false, 1);
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 1, CHR(STATUS),
+					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
+		      ATT(OK));
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 1, CHR(CP),
+					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
+		      ATT(ENCRYPTION));
+}
+
+/* Add Controller carries a key: level 4 always, declared or not (10.2). */
+ZTEST(ecomp_flow, test_add_controller_needs_level4)
+{
+	/* role 0, transport 0 (RadiANT), K_slot */
+	uint8_t add[19] = { RADIANT_ACT_OP_ADD_CONTROLLER, 0, 0 };
+
+	for (uint8_t i = 0; i < 16u; i++) {
+		add[3 + i] = i;
+	}
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS,
+		      "other commands at level 2");
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)),
+		      ATT(AUTHENTICATION));
+	radiant_ble_ecomp_security(&fx.e, 0, 4, true, true);
+	fx_clear();
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(fx_find(0, CHR(CP), 0) >= 0, "answered at level 4");
+}
+
+static void level4_all(struct radiant_act_config *cfg)
+{
+	cfg->ble_level4 = true;
+}
+
+/* CONFIG_RADIANT_BLE_ECOMP_L4_ALL: level 4 for every operation; a bond
+ * below it is refused like a legacy one. */
+ZTEST(ecomp_flow, test_level4_for_everything)
+{
+	uint8_t a[6];
+	uint32_t events;
+
+	fx_init(level4_all);
+	fx.e.l4_all = true;
+	fx_addr(3, a);
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	fx_link(0, 3, false, 2);
+	events = fx.core.events_total;
+	zassert_true(radiant_ble_ecomp_bonded(&fx.e, fx.now, 0, a, true, 2) < 0);
+	zassert_equal(radiant_act_ble_slot(&fx.core, a), -1);
+	zassert_equal(fx.e.refused_level, 1);
+	zassert_equal(fx.core.events_total, events + 1, "pairing refused");
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(AUTHENTICATION));
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, CHR(STATUS),
+					       RADIANT_BLE_ECOMP_OP_SUBSCRIBE),
+		      ATT(AUTHENTICATION));
+	/* the window is still open: a level 4 bond is taken */
+	radiant_ble_ecomp_security(&fx.e, 0, 4, true, false);
+	zassert_true(radiant_ble_ecomp_bonded(&fx.e, fx.now, 0, a, true, 4) >= 0);
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 0, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      ATT(OK));
+	zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS);
+	/* and a link that falls below it (a test's view) is refused */
+	radiant_ble_ecomp_security(&fx.e, 0, 3, true, true);
+	zassert_equal(fx_write(0, CHR(CP), MOVE_40, sizeof(MOVE_40)),
+		      ATT(AUTHENTICATION));
+}
+
 ZTEST(ecomp_flow, test_cccd_and_length)
 {
 	fx_init(NULL);

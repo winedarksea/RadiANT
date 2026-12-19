@@ -52,13 +52,15 @@ static void note(void *user, const uint8_t *v, size_t len)
 
 static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
 
-/* Device 1 (a lever switch alone) or device 2 (hydraulic with ABS). */
+/* Device 1 (a lever switch alone) or device 2 (hydraulic with ABS); 3 is
+ * device 2 whose maker lets a command turn ABS off (3.1, bit 20), and 4
+ * device 1 with the same choice (no ABS: nothing to turn off). */
 static void start(int device)
 {
 	memset(&fx, 0, sizeof(fx));
 	fx.rng = 0x2468ACE1u;
 	fx.now = 1000;
-	if (device == 1) {
+	if (device == 1 || device == 4) {
 		zassert_ok(radiant_act_brake_init(&fx.brake, false,
 						  RADIANT_ACT_BRAKE_DEMAND_SWITCH,
 						  RADIANT_ACT_BRAKE_SRC_NONE,
@@ -70,11 +72,12 @@ static void start(int device)
 						  RADIANT_ACT_BRAKE_EFFORT_PRESSURE,
 						  8000));
 	}
+	fx.brake.abs_off_by_command = device >= 3;
 	fx.brake.notify = note;
 	fx.brake.notify_user = &fx;
 	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_BRAKE);
 	radiant_act_brake_configure(&fx.brake, &fx.cfg);
-	fx.cfg.position = device == 1 ? 0x0201u : 0x0101u; /* scheme 1 */
+	fx.cfg.position = device == 1 || device == 4 ? 0x0201u : 0x0101u;
 	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &radiant_act_brake_ops,
 					 &fx.brake, &IO, fx.now));
 }
@@ -408,14 +411,89 @@ ZTEST(act_brake, test_set_abs_mode_refused_while_riding)
 	if (p == NULL) {
 		zassert_equal(cp, RADIANT_ACT_CP_NOT_SUPPORTED, "cp %u", cp);
 	}
-	/* mode 0 is off: ABS state 4 on page 1 */
+	/* mode 0 is off, not offered without the maker's bit 20 (3.1) */
 	{
 		static const uint8_t set0[] = { 0x10, 0 };
 
 		p = ble(slot, set0, sizeof(set0), &cp);
-		zassert_equal(p->state, RADIANT_ACT_COMPLETED);
-		zassert_equal(p1().abs, RADIANT_ACT_BRAKE_ABS_OFF);
+		zassert_equal(p->state, RADIANT_ACT_REJECTED);
+		zassert_equal(p->reason, RADIANT_ACT_R_NOT_SUPPORTED);
+		zassert_equal(p1().abs, RADIANT_ACT_BRAKE_ABS_READY);
 	}
+}
+
+/* ── ABS off by command (3.1, owner ruling 2026-12-19) ──────────────────── */
+
+ZTEST(act_brake, test_abs_off_not_offered_by_default)
+{
+	static const uint8_t set0[] = { 0x10, 0 };
+	static const uint8_t set3[] = { 0x10, 3 };
+	static const uint8_t set4[] = { 0x10, 4 };
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+	int64_t mode;
+	int slot;
+
+	start(2);
+	zassert_false(fx.cfg.features & RADIANT_ACT_BRAKE_FB_ABS_OFF);
+	slot = pair_app();
+	/* stationary, a configuration app: everything else allows it */
+	p = ble(slot, set0, sizeof(set0), &cp);
+	zassert_not_null(p);
+	zassert_equal(p->state, RADIANT_ACT_REJECTED, "%u/%u", p->state,
+		      p->reason);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_SUPPORTED);
+	zassert_equal(p1().abs, RADIANT_ACT_BRAKE_ABS_READY);
+	/* parameter 21 unchanged (unset reads as the maker's default) */
+	zassert_true(!radiant_act_param(&fx.core, RADIANT_ACT_BRAKE_P_ABS_MODE,
+					&mode) || mode != 0);
+	/* a mode past the last is still out of range, before not offered */
+	p = ble(slot, set4, sizeof(set4), &cp);
+	zassert_equal(p->reason, RADIANT_ACT_R_OUT_OF_RANGE);
+	/* the other modes are unaffected */
+	p = ble(slot, set3, sizeof(set3), &cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "%u/%u", p->state,
+		      p->reason);
+}
+
+ZTEST(act_brake, test_abs_off_by_command_with_bit_20)
+{
+	static const uint8_t set0[] = { 0x10, 0 };
+	static const uint8_t set1[] = { 0x10, 1 };
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+	uint8_t page[8];
+	struct radiant_act_p49 d;
+	int slot;
+
+	start(3);
+	radiant_act_page49(&fx.core, 0, page);
+	zassert_ok(radiant_act_p49_decode(page, &d));
+	zassert_true(d.features.features & RADIANT_ACT_BRAKE_FB_ABS_OFF,
+		     "bit 20 declared");
+	slot = pair_app();
+	/* riding: blocked, as every Set ABS Mode */
+	radiant_act_set_sensor(&fx.core, fx.now, 1);
+	p = ble(slot, set0, sizeof(set0), &cp);
+	zassert_equal(p->state, RADIANT_ACT_BLOCKED);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_STATIONARY);
+	radiant_act_set_sensor(&fx.core, fx.now, 0);
+	step_to(fx.now + 10);
+	p = ble(slot, set0, sizeof(set0), &cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "%u/%u", p->state,
+		      p->reason);
+	zassert_equal(p1().abs, RADIANT_ACT_BRAKE_ABS_OFF, "off by rider");
+	p = ble(slot, set1, sizeof(set1), &cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(p1().abs, RADIANT_ACT_BRAKE_ABS_READY);
+}
+
+ZTEST(act_brake, test_abs_off_bit_needs_abs)
+{
+	start(4);
+	zassert_false(fx.cfg.features & RADIANT_ACT_BRAKE_FB_ABS_OFF);
+	zassert_false(radiant_act_takes(&fx.core,
+					RADIANT_ACT_BRAKE_OP_SET_ABS_MODE));
 }
 
 /* Calibrate routines 1-2 and Reset Counters group 1 (3.12). */

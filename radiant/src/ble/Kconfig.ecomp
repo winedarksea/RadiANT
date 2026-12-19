@@ -26,8 +26,11 @@ config RADIANT_BLE_ECOMP
 	  and the kind's Data characteristic(s), under the RadiANT base UUID
 	  CCA4xxxx-D02F-4955-9D18-249D5C55801B; the advertising service data;
 	  and the bonding of 10.2 through radiant_ble_pairing's hooks: LE
-	  Secure Connections only, level 4 checked in the write handler when
-	  the component declares it, a bond tied to a controller slot (never
+	  Secure Connections only, a security level per operation (10.2:
+	  Feature and Data reads and the Status, Event and Data
+	  subscriptions open; the Control Point and RACP subscriptions level
+	  2; their writes level 2, or 4 where the component declares it; Add
+	  Controller level 4 always), a bond tied to a controller slot (never
 	  evicted by the LRU), the slot's removal deleting the bond with
 	  bt_unpair. CONFIG_RADIANT_ACT_SLOTS must be at most
 	  CONFIG_BT_MAX_PAIRED - 1. See <radiant/radiant_ble_ecomp.h>.
@@ -65,5 +68,16 @@ config RADIANT_BLE_ECOMP_FEATURE_MAX
 	help
 	  Feature is 25 bytes and 7 per declaration record (23.7); it is
 	  read with Read Long.
+
+config RADIANT_BLE_ECOMP_L4_ALL
+	bool "level 4 for every operation (a manufacturer option)"
+	default n
+	help
+	  Section 10.2: every read, subscription and write of the service
+	  needs security level 4 (LE Secure Connections, authenticated),
+	  Feature included; a bond made below level 4 is refused and
+	  deleted. The component must declare level 4 (its configuration's
+	  ble_level4, page 49 bit 4): attaching fails otherwise. Nothing new
+	  goes on the air. Off, the default levels per operation apply.
 
 endif # RADIANT_BLE_ECOMP

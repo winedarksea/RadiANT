@@ -19,7 +19,10 @@ radiant/tests/act_<kind>/src/test_<kind>_parity.c on native_sim.
 Brake (radiant/tests/act_brake/src/brake_parity_corpus.h): odd seeds run
 reference device 2 (hydraulic brake with ABS: demand, engagement and
 effort apart, effort from line pressure), even seeds device 1 (a lever
-switch alone). A run adds to the core's:
+switch alone); seeds 3, 7 and 11 run device 2 with its maker's *ABS off by
+command* (feature bit 20, 3.1), so SET_ABS_MODE 0 is taken there and
+refused *not supported* on the other device 2 seeds. A run adds to the
+core's:
 
 - the sensors: lever, engage, apply (both), the engagement sensor failing
   and recovering (the 3.3 fallback, page 53), ABS cycles, the end of an
@@ -83,10 +86,16 @@ DEVICES = {
             effort_source=0xFD, position=0x0201),
     2: dict(abs_fitted=True, demand_source=1, engagement_source=1,
             effort_source=2, effort_full_scale=8000, position=0x0101),
+    # device 2 whose maker lets a command turn ABS off (3.1, bit 20)
+    3: dict(abs_fitted=True, demand_source=1, engagement_source=1,
+            effort_source=2, effort_full_scale=8000, position=0x0101,
+            abs_off_by_command=True),
 }
 
 
 def device_of(seed):
+    if seed % 4 == 3:
+        return 3
     return 2 if seed % 2 else 1
 
 
@@ -285,7 +294,8 @@ def header(seeds=SEEDS, steps=STEPS):
         "struct parity_run {",
         "\tuint32_t seed;",
         "\tuint8_t x_auth;",
-        "\tuint8_t device;     /* future-components section 6: 1 or 2 */",
+        "\tuint8_t device;     /* future-components section 6: 1 or 2;",
+        "\t                     * 3 is 2 with ABS off by command */",
         "\tuint16_t nsteps;",
         "\tuint16_t ndraws;",
         "\tconst struct parity_step *steps;",

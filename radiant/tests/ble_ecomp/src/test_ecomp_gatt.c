@@ -465,4 +465,48 @@ ZTEST(ecomp_gatt, test_status_records)
 						      v, sizeof(v)), -EINVAL);
 }
 
+/* 10.2, owner ruling 2026-12-19: the security level of every operation, as
+ * the reference model gives it (tools/gen_ecomp_gatt_vectors.py). */
+static void access_config(struct radiant_act_config *cfg)
+{
+	cfg->ble_level4 = true;
+}
+
+ZTEST(ecomp_gatt, test_access_levels)
+{
+	for (int i = 0; i < ECOMP_ACCESS_COUNT; i++) {
+		const struct gv_access *v = &ecomp_access[i];
+		uint8_t got;
+
+		fx_init(v->level4 ? access_config : NULL);
+		fx.e.l4_all = v->l4_all != 0;
+		got = radiant_ble_ecomp_level_needed(&fx.e, v->chr, v->op,
+						     v->opcode);
+		zassert_equal(got, v->need, "row %d (chr 0x%02X op %u): need %u, "
+			      "model %u", i, v->chr, v->op, got, v->need);
+		if (v->op == RADIANT_BLE_ECOMP_OP_WRITE) {
+			continue;
+		}
+		fx_link(0, 1, v->level >= 2u, v->level);
+		got = radiant_ble_ecomp_access(&fx.e, 0, v->chr, v->op);
+		zassert_equal(got, v->att, "row %d (chr 0x%02X op %u level %u): "
+			      "ATT 0x%02X, model 0x%02X", i, v->chr, v->op,
+			      v->level, got, v->att);
+	}
+}
+
+ZTEST(ecomp_gatt, test_access_no_link)
+{
+	fx_init(NULL);
+	/* display is open even before a link is known (a read callback that
+	 * races the connected callback) */
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 7, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      RADIANT_BLE_ECOMP_ATT_OK);
+	fx.e.l4_all = true;
+	zassert_equal(radiant_ble_ecomp_access(&fx.e, 7, RADIANT_BLE_ECOMP_CHR_FEATURE,
+					       RADIANT_BLE_ECOMP_OP_READ),
+		      RADIANT_BLE_ECOMP_ATT_ENCRYPTION);
+}
+
 ZTEST_SUITE(ecomp_gatt, NULL, NULL, NULL, NULL, NULL);

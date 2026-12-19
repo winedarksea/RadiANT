@@ -2220,9 +2220,39 @@ config RADIANT_ED_SCAN
 
 	  Default n. Turn it on for bench work on frequency selection.
 
+config RADIANT_SEC_CRYPTO
+	bool
+	help
+	  Hidden. The crypto primitives alone: src/radiant_sec_aes.c (AES-128,
+	  CTR, CMAC, the CMAC KDF, key import and destroy, the nonce block)
+	  and the inline constant-time compare and wipe of radiant_sec.h,
+	  with none of the per-channel link-security state of
+	  src/radiant_sec.c. RADIANT_SEC selects it and adds the transforms;
+	  RADIANT_ACT selects it alone, because the Equipment Component
+	  Service uses only these (owner ruling 2026-12-19: an ACT build
+	  carried the link-security state of radiant_sec.c it never used).
+
+	  radiant_sec_caps() comes with it and reports what this build has:
+	  has_x25519 follows RADIANT_SEC_X25519, has_rng the entropy
+	  backends, which stay RADIANT_SEC's. The lock check
+	  (RADIANT_SEC_LOCK_CHECK) stays RADIANT_SEC's too: ACT callers
+	  serialise on their own lock, not api_lock.
+
+config RADIANT_SEC_X25519
+	bool
+	select RADIANT_SEC_CRYPTO
+	help
+	  Hidden. The X25519 primitive alone, src/ext/radiant_x25519.c
+	  (radiant_sec_x25519(), the base point, the degenerate-result
+	  check) and its 896 B static workspace, without the pairing logic
+	  of src/radiant_sec_pair.c. Selected by RADIANT_SEC_PAIRING_X25519
+	  today; RADIANT_ACT_PAIRING, which needs only the exchange, can
+	  select it alone once its pairing code is guarded by it.
+
 config RADIANT_SEC
 	bool "per-channel payload security (X_AUTH, X_CONF)"
 	default n
+	select RADIANT_SEC_CRYPTO
 	help
 	  src/radiant_sec.c and src/radiant_sec_aes.c: two orthogonal
 	  per-channel payload transforms - X_AUTH (a spread AES-CMAC tag in
@@ -2317,6 +2347,7 @@ config RADIANT_SEC_HOST_MESSAGES
 config RADIANT_SEC_PAIRING_X25519
 	bool "X25519 pairing over the acknowledged/burst path"
 	default n
+	select RADIANT_SEC_X25519
 	help
 	  A clean-room X25519 written from RFC 7748 (src/ext/radiant_x25519.c,
 	  docs/third-party.md), behind a single radiant_sec_x25519() entry
