@@ -17,22 +17,32 @@
  *   radiant/<bridge>/<uuid>/act/result  out: "<command> <state> <reason or
  *                                            basis> [id=<n>]", one per state
  *                                            the procedure reports; <state>
- *                                            accepted ... partial, or lost,
- *                                            busy, no_component, refused
- *                                            when it never reached the
- *                                            component (reason 0)
+ *                                            accepted ... partial; unknown
+ *                                            when it went out and nothing
+ *                                            came back (it may have run);
+ *                                            or lost, busy, no_component,
+ *                                            refused when it never reached
+ *                                            the component (reason 0). The
+ *                                            dongle's "pair" reports
+ *                                            accepted, then completed or
+ *                                            failed; "forget" completed
  *   radiant/<bridge>/<uuid>/act/state   out, retained: {"kind":n,"devnum":n,
  *                                            "page1":{...},"age_ms":n, and
  *                                            the dongle's "link", "role",
  *                                            "session", "records"}
- *                                            (act_view_json())
+ *                                            (act_view_json()); an empty
+ *                                            retained message clears it when
+ *                                            the component is released
+ *
+ * Retained messages on the set topics are not commands: they are dropped.
  *
  * The groups are the dongle's own (not in the CONTRACT):
  *
  *   radiant/<bridge>/act/group/<g>/set    in:  "members <uuid> <uuid>...",
  *                                              "preset <p> <uuid>=<command>;...",
  *                                              "apply <p>", "do <command>"
- *   radiant/<bridge>/act/group/<g>/result out: act_coord_outcome_json()
+ *   radiant/<bridge>/act/group/<g>/result out: act_coord_outcome_json(),
+ *                                              or act_text_group_refused()
  *
  * A command with no reason (reason= or its last argument) carries none; in
  * a group preset it carries *preset* (actuator 12.7, class 1).
@@ -97,18 +107,30 @@ typedef const struct act_kind *(*act_text_kind_of_fn)(void *user, uint64_t uuid)
 
 /* A payload on a group's topic. `g` the group as configured (a preset
  * names members of it); `kind_of` the kind of a member (NULL: not bound,
- * the common words only). For "do", the command is parsed with the first
- * member's kind and bodies[i] holds each member's own parse. 0, -EINVAL. */
+ * the common words only). For "do", bodies[i] holds each member's own
+ * parse; a member whose kind has no such word takes part and fails at once
+ * (bodies[i].fail *not supported*, or *member missing* when it is not
+ * bound), and -EINVAL only when no member takes the word. 0, -EINVAL. */
 int act_text_group(const char *p, size_t len, const struct act_coord_group *g,
 		   act_text_kind_of_fn kind_of, void *user, uint8_t seq,
 		   struct act_text_req *r);
 
 /* A result: "<name> <state> <reason> [id=<id>]". `transport` (lost, busy,
  * no_component, refused) when the command never reached the component,
- * reason 0; else the procedure's state, and STATE_NONE is "lost". `id` -1
- * none. The length, or -1 when `cap` is short. */
+ * reason 0; else the procedure's state. RADIANT_ACT_STATE_NONE (no state
+ * heard) is "unknown" with RADIANT_ACT_R_TIMEOUT (sent, never answered: it
+ * may have run, so a relative command is not sent again blindly) and
+ * "lost" otherwise (never sent), reason 0. `id` -1 none. The length, or -1
+ * when `cap` is short. */
 int act_text_result(const char *name, uint8_t state, uint8_t reason, const char *transport,
 		    int32_t id, char *out, size_t cap);
+
+/* A group command refused before any member was sent to, on the group's
+ * result topic: {"group":g,"op":"<its first word>","state":"refused",
+ * "reason":"invalid"|"busy"|"undefined"|"error","final":true,"members":[]}
+ * for -EINVAL, -EBUSY (an operation runs), -ENOENT (no such preset, or no
+ * members) and anything else. The length, or -1. */
+int act_text_group_refused(uint8_t group, const char *op, int err, char *out, size_t cap);
 
 /* 16 lower-case hex digits and a NUL. */
 void act_text_uuid(uint64_t uuid, char out[17]);

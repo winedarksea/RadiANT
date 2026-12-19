@@ -631,14 +631,18 @@ void light_ctrl_idle(uint32_t ms)
 int light_ctrl_brake(uint8_t setting)
 {
 	int sent = 0;
+	int mains = 0;
 
 	for (size_t i = 0u; i < ARRAY_SIZE(slots); i++) {
 		struct light_slot *l = &slots[i];
 		struct radiant_profile_light_settings s;
 
 		if (l->src == RADIANT_BINDING_NONE ||
-		    l->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN ||
-		    radiant_light_ctrl_busy(&l->ctl) || l->ctl.tx != RADIANT_LIGHT_CTRL_TX_NONE) {
+		    l->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
+			continue;
+		}
+		mains++;
+		if (radiant_light_ctrl_busy(&l->ctl) || l->ctl.tx != RADIANT_LIGHT_CTRL_TX_NONE) {
 			continue;
 		}
 		memset(&s, 0, sizeof(s));
@@ -651,6 +655,6 @@ int light_ctrl_brake(uint8_t setting)
 			sent++;
 		}
 	}
-	return sent;
+	return sent > 0 ? sent : mains > 0 ? -EBUSY : 0;
 }
 #endif

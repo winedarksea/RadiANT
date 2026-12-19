@@ -33,6 +33,10 @@ The rules it keeps (an external decision maker's share of 4.6):
   unlocked), in a rider override (page 1 byte 4 bit 4: the rider wins), in
   a fault, or not in manual mode (in automatic mode the element's own
   automation decides);
+- a result of *unknown* (the command went out and nothing came back: it
+  may have run) ends the wait like any terminal one. This automation's
+  commands are absolute (move_to, set_position), so it may send again; a
+  relative one would wait for the next act/state first (may_resend());
 - the element's own guards still apply: it refuses what it must.
 
 Anyone who can publish to ``act/set`` moves the component through the
@@ -101,8 +105,11 @@ CONTRACT = {
     # procedure reports:
     #   <command> <state> <reason or basis> [id=<token>]
     # <state>: accepted, pending, executing, completed, cancelled,
-    # superseded, expired, blocked, rejected, failed, partial; or, when the
-    # command never reached the component: lost, busy, no_component,
+    # superseded, expired, blocked, rejected, failed, partial; or
+    # unknown (reason 0) when the command went out and nothing came back:
+    # it may have run unheard, so a relative command is not sent again
+    # blindly (an absolute one may be); or, when the command never reached
+    # the component (reason 0): lost (never sent), busy, no_component,
     # refused (an unparsable command).
     "result": "radiant/{bridge}/{uuid}/act/result",
 }
@@ -110,8 +117,13 @@ CONTRACT = {
 RESULT_STATES = ("accepted", "pending", "executing", "completed", "cancelled",
                  "superseded", "expired", "blocked", "rejected", "failed",
                  "partial")
+UNKNOWN_RESULT = "unknown"            # sent, never answered: it may have run
 TRANSPORT_RESULTS = ("lost", "busy", "no_component", "refused")
-TERMINAL_RESULTS = frozenset(RESULT_STATES[3:]) | frozenset(TRANSPORT_RESULTS)
+TERMINAL_RESULTS = frozenset(RESULT_STATES[3:]) | frozenset(TRANSPORT_RESULTS) \
+    | {UNKNOWN_RESULT}
+# Commands that name where to go, not how far: sent twice they end in the
+# same place. This automation sends only these.
+ABSOLUTE_COMMANDS = frozenset({"move_to", "set_position"})
 REASON_SPEED = A.CR_AUTOMATION << 4 | 1      # 0x21: external automation, speed
 
 
@@ -166,6 +178,13 @@ def parse_result(text: str):
 
 def state_name(state: int) -> str:
     return "partial" if state == A.PARTIAL else A.STATE_NAMES[state]
+
+
+def may_resend(command: str, state: str) -> bool:
+    """After a terminal result: may the same command go again without
+    first reading the component's state? Not a relative one whose result
+    is *unknown*: it may have run, and would then run twice."""
+    return state != UNKNOWN_RESULT or command in ABSOLUTE_COMMANDS
 
 
 # ==========================================================================
@@ -309,6 +328,7 @@ class AeroAutomation:
         self.component_online = True
         self.want = None              # "stow" / "deploy": the hysteresis memory
         self.pending = None           # (token, command text, sent at)
+        self.await_state = False      # an unknown relative command: read first
         self.last_cmd_t = None
         self.token = 0
         self.sent = []                # (time, text)
@@ -349,6 +369,7 @@ class AeroAutomation:
         if doc.get("kind") != A.KIND_AERO:
             return
         self.state = page1
+        self.await_state = False
 
     def _on_result(self, _t, payload):
         try:
@@ -361,6 +382,9 @@ class AeroAutomation:
             self.out(f"  [{self.clock.now / 1000:7.1f} s] result: "
                      f"{payload.decode()}")
             self.pending = None
+            if not may_resend(command, state):
+                # it may have run: nothing more until act/state says
+                self.await_state = True
 
     # --- decide ---
 
@@ -372,6 +396,8 @@ class AeroAutomation:
             return "speed stale"
         if self.state is None or not self.component_online:
             return "panel state unknown"
+        if self.await_state:
+            return "last result unknown"
         st = self.state
         if st.get("lock", 0) != A.LOCK_UNLOCKED:
             return "locked"
@@ -496,8 +522,10 @@ class DongleStandIn:
             return
         r = self.session.command(fields, timeout_s=10.0)
         if not r.states:
-            self.client.publish(self.result_topic,
-                                format_result(command, "lost", 0, token))
+            # sent and never answered: unknown; never sent: lost
+            self.client.publish(self.result_topic, format_result(
+                command, UNKNOWN_RESULT if r.counter is not None else "lost",
+                0, token))
         for state, why in r.states:
             self.client.publish(self.result_topic, format_result(
                 command, state_name(state), why, token))

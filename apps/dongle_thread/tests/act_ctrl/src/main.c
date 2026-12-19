@@ -466,12 +466,19 @@ ZTEST(act_kind, test_records)
 
 /* ── Coordinator ────────────────────────────────────────────────────────── */
 
+static struct act_coord coord;
+
 static struct {
 	int sends;
 	uint64_t uuid[8];
 	uint32_t tag[8];
 	uint8_t body0[8];
 	uint64_t missing;     /* this member is not there */
+	uint64_t busy;        /* this member's queue is full ... */
+	int busy_left;        /* ... for this many sends */
+	uint64_t sync;        /* this member answers inside the send */
+	int outcomes_in_send; /* outcomes reported while a send ran */
+	bool in_send;
 	int outcomes;
 	bool final;
 	uint8_t state;
@@ -485,10 +492,19 @@ static int co_send(void *user, uint64_t uuid, const uint8_t *body, size_t len, u
 	if (uuid == co.missing) {
 		return -ENOTCONN;
 	}
+	if (uuid == co.busy && co.busy_left > 0) {
+		co.busy_left--;
+		return -EBUSY;
+	}
 	co.uuid[co.sends] = uuid;
 	co.tag[co.sends] = tag;
 	co.body0[co.sends] = body[0];
 	co.sends++;
+	if (uuid == co.sync) {
+		co.in_send = true;
+		(void)act_coord_member_result(&coord, tag, RADIANT_ACT_COMPLETED, 0);
+		co.in_send = false;
+	}
 	return 0;
 }
 
@@ -497,12 +513,12 @@ static void co_outcome(void *user, uint8_t group, const struct act_coord_group *
 	(void)user;
 	(void)group;
 	co.outcomes++;
+	co.outcomes_in_send += co.in_send ? 1 : 0;
 	co.final = final;
 	co.state = g->state;
 	co.reason = g->reason;
 }
 
-static struct act_coord coord;
 static const uint64_t U[3] = { 0x1111u, 0x2222u, 0x3333u };
 
 static void co_before(void *f)
@@ -601,6 +617,109 @@ ZTEST(act_coord, test_no_answer_is_member_missing)
 	zassert_equal(co.state, RADIANT_ACT_PARTIAL, "never completed over a silent member");
 	zassert_equal(coord.g[0].m[2].state, RADIANT_ACT_FAILED);
 	zassert_equal(coord.g[0].m[2].reason, RADIANT_ACT_R_MEMBER_MISSING);
+}
+
+/* 2.11: a member sent its command and never answered is *unknown* itself
+ * (it may have run), *failed: member missing* for the group; one never sent
+ * is *member missing*. */
+ZTEST(act_coord, test_silent_member_unknown_unsent_missing)
+{
+	const uint8_t stop[2] = { 0x05, 0x00 };
+	char json[512];
+
+	zassert_ok(act_coord_do(&coord, 0, stop, 2));
+	zassert_true(act_coord_member_result(&coord, co.tag[0], RADIANT_ACT_COMPLETED, 0));
+	zassert_true(act_coord_member_result(&coord, co.tag[1], RADIANT_ACT_STATE_NONE,
+					     RADIANT_ACT_R_TIMEOUT));
+	zassert_true(act_coord_member_result(&coord, co.tag[2], RADIANT_ACT_STATE_NONE,
+					     RADIANT_ACT_R_NONE));
+	zassert_true(co.final);
+	zassert_equal(co.state, RADIANT_ACT_PARTIAL);
+	zassert_true(coord.g[0].m[1].unknown);
+	zassert_false(coord.g[0].m[2].unknown);
+	zassert_true(act_coord_outcome_json(0, &coord.g[0], true, json, sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "{\"uuid\":\"0000000000002222\",\"state\":\"unknown\","
+				      "\"reason\":\"timeout\"}"), "%s", json);
+	zassert_not_null(strstr(json, "{\"uuid\":\"0000000000003333\",\"state\":\"failed\","
+				      "\"reason\":\"member_missing\"}"), "%s", json);
+}
+
+/* Owner ruling 19: a full command queue is tried again at the next tick;
+ * still full, the member ends *failed: busy*, not *member missing*. */
+ZTEST(act_coord, test_busy_member_retried_then_busy)
+{
+	const uint8_t stop[2] = { 0x05, 0x00 };
+
+	co.busy = 0x2222u;
+	co.busy_left = 2;
+	zassert_ok(act_coord_do(&coord, 0, stop, 2));
+	zassert_equal(co.sends, 2, "members 0 and 2 sent, 1 waits");
+	zassert_false(coord.g[0].m[1].done);
+	act_coord_tick(&coord);
+	zassert_true(coord.g[0].m[1].done);
+	zassert_equal(coord.g[0].m[1].state, RADIANT_ACT_FAILED);
+	zassert_equal(coord.g[0].m[1].reason, RADIANT_ACT_R_BUSY);
+	zassert_true(act_coord_member_result(&coord, co.tag[0], RADIANT_ACT_COMPLETED, 0));
+	zassert_true(act_coord_member_result(&coord, co.tag[1], RADIANT_ACT_COMPLETED, 0));
+	zassert_true(co.final);
+	zassert_equal(co.state, RADIANT_ACT_PARTIAL);
+}
+
+ZTEST(act_coord, test_busy_member_retried_sent)
+{
+	const uint8_t stop[2] = { 0x05, 0x00 };
+
+	co.busy = 0x2222u;
+	co.busy_left = 1;
+	zassert_ok(act_coord_do(&coord, 0, stop, 2));
+	zassert_equal(co.sends, 2);
+	act_coord_tick(&coord);
+	zassert_equal(co.sends, 3, "sent at the next tick");
+	zassert_equal(co.uuid[2], 0x2222u);
+	act_coord_tick(&coord);
+	zassert_equal(co.sends, 3, "once");
+	for (int i = 0; i < 3; i++) {
+		zassert_true(act_coord_member_result(&coord, co.tag[i], RADIANT_ACT_COMPLETED, 0));
+	}
+	zassert_true(co.final);
+	zassert_equal(co.state, RADIANT_ACT_COMPLETED);
+}
+
+/* A member whose kind has no such word takes part and fails at once: the
+ * group never reads completed over it (review 5). */
+ZTEST(act_coord, test_unfit_member_fails_not_left_out)
+{
+	struct act_coord_body b[ACT_COORD_MEMBERS];
+
+	memset(b, 0, sizeof(b));
+	b[0].len = 2;
+	b[0].body[0] = 0x05;
+	b[1].fail = RADIANT_ACT_R_NOT_SUPPORTED;
+	b[2].len = 2;
+	b[2].body[0] = 0x05;
+	zassert_ok(act_coord_do_each(&coord, 0, b));
+	zassert_equal(co.sends, 2);
+	zassert_true(coord.g[0].m[1].involved);
+	zassert_equal(coord.g[0].m[1].reason, RADIANT_ACT_R_NOT_SUPPORTED);
+	zassert_true(act_coord_member_result(&coord, co.tag[0], RADIANT_ACT_COMPLETED, 0));
+	zassert_true(act_coord_member_result(&coord, co.tag[1], RADIANT_ACT_COMPLETED, 0));
+	zassert_true(co.final);
+	zassert_equal(co.state, RADIANT_ACT_PARTIAL);
+}
+
+/* A result inside io.send: kept, the outcome reported once all are sent,
+ * and the members after it are still sent. */
+ZTEST(act_coord, test_result_inside_send)
+{
+	const uint8_t stop[2] = { 0x05, 0x00 };
+
+	co.sync = 0x1111u;
+	zassert_ok(act_coord_do(&coord, 0, stop, 2));
+	zassert_equal(co.sends, 3, "every member sent");
+	zassert_equal(co.outcomes_in_send, 0, "no outcome while sending");
+	zassert_equal(co.outcomes, 1);
+	zassert_equal(coord.g[0].m[0].state, RADIANT_ACT_COMPLETED);
+	zassert_false(co.final);
 }
 
 ZTEST(act_coord, test_all_missing_fails)
@@ -710,6 +829,97 @@ ZTEST(act_relay, test_reapplied_during_cancels)
 	zassert_false(act_relay_applied(&r, 160), "an unpaired brake no longer counts");
 }
 
+/* Owner ruling 9: a page 1 with neither demand nor engagement available
+ * holds the brake's last state (no cancel, the force refreshed), until it
+ * has been silent for 3 of its declared refresh intervals; then cancel. */
+ZTEST(act_relay, test_not_available_holds_then_silence_cancels)
+{
+	struct act_relay r;
+	int64_t first_cancel = -1;
+	int forces = 0;
+
+	act_relay_init(&r);
+	zassert_true(act_relay_brake(&r, 1, 0, 1, 200));
+	zassert_equal(act_relay_tick(&r, 0), ACT_RELAY_FORCE);
+	for (int64_t s = 50; s < 3000; s += 50) {
+		enum act_relay_action a;
+
+		zassert_true(act_relay_brake(&r, 1, s, -1, 200), "n/a, every 50 ms");
+		a = act_relay_tick(&r, s);
+		if (a == ACT_RELAY_CANCEL && first_cancel < 0) {
+			first_cancel = s;
+		}
+		forces += a == ACT_RELAY_FORCE ? 1 : 0;
+	}
+	zassert_equal(first_cancel, 600, "held for 3 x 200 ms, then cancelled (%d)",
+		      (int)first_cancel);
+	zassert_equal(forces, 0, "no new force inside the hold");
+	zassert_false(act_relay_busy(&r));
+
+	/* released before the n/a pages: stays unlit, nothing sent */
+	act_relay_init(&r);
+	zassert_true(act_relay_brake(&r, 1, 0, 0, 0));
+	for (int64_t s = 0; s < 2000; s += 50) {
+		zassert_true(act_relay_brake(&r, 1, s, -1, 0));
+		zassert_equal(act_relay_tick(&r, s), ACT_RELAY_NONE);
+	}
+}
+
+ZTEST(act_relay, test_declared_refresh_and_fifth_brake)
+{
+	struct act_relay r;
+	struct radiant_act_brake_sources src = {
+		.demand = 1, .engagement = 0xFD, .effort = 0xFD, .refresh_10ms = 10,
+	};
+	uint8_t page[8];
+
+	radiant_act_brake_decl16_encode(&src, page);
+	zassert_equal(act_relay_refresh_of(page), 100u, "10 x 10 ms");
+	src.refresh_10ms = 0xFF;
+	radiant_act_brake_decl16_encode(&src, page);
+	zassert_equal(act_relay_refresh_of(page), 0u, "none declared");
+	page[1] = 17u;
+	zassert_equal(act_relay_refresh_of(page), 0u, "another declaration");
+
+	act_relay_init(&r);
+	for (uint32_t id = 1; id <= ACT_RELAY_BRAKES; id++) {
+		zassert_true(act_relay_brake(&r, id, 0, 0, 0));
+	}
+	zassert_false(act_relay_brake(&r, 99, 0, 1, 0), "a fifth brake has no slot");
+	zassert_false(act_relay_applied(&r, 0));
+	zassert_equal(r.b[0].refresh_ms, ACT_RELAY_DEFAULT_REFRESH_MS);
+}
+
+/* light_ctrl_brake() reached no light (all busy): force again soon, and a
+ * cancel up to ACT_RELAY_CANCELS more times. */
+ZTEST(act_relay, test_missed_commands_go_again)
+{
+	struct act_relay r;
+	int cancels = 0;
+	bool again = false;
+
+	act_relay_init(&r);
+	act_relay_brake(&r, 1, 0, 1, 0);
+	zassert_equal(act_relay_tick(&r, 0), ACT_RELAY_FORCE);
+	act_relay_missed(&r, 0, ACT_RELAY_FORCE);
+	for (int64_t s = 50; s <= ACT_RELAY_CANCEL_GAP_MS; s += 50) {
+		act_relay_brake(&r, 1, s, 1, 0);
+		if (act_relay_tick(&r, s) == ACT_RELAY_FORCE) {
+			again = true;
+		}
+	}
+	zassert_true(again, "forced again after the gap, not a whole refresh later");
+	act_relay_brake(&r, 1, 300, 0, 0);
+	for (int64_t s = 300; s < 5000; s += 50) {
+		if (act_relay_tick(&r, s) == ACT_RELAY_CANCEL) {
+			cancels++;
+			act_relay_missed(&r, s, ACT_RELAY_CANCEL);
+		}
+	}
+	zassert_equal(cancels, 2 * ACT_RELAY_CANCELS, "three, and three again (%d)", cancels);
+	zassert_false(act_relay_busy(&r));
+}
+
 /* ── MQTT text ──────────────────────────────────────────────────────────── */
 
 ZTEST_SUITE(act_text, NULL, NULL, NULL, NULL, NULL);
@@ -808,8 +1018,10 @@ ZTEST(act_text, test_group_payloads)
 	zassert_equal(r.preset, 3);
 	zassert_ok(act_text_group(S("do release 1 30"), &g, kind_of, NULL, 0, &r));
 	zassert_equal(r.op, ACT_TEXT_DO);
-	zassert_equal(r.bodies[0].len, 0, "the suspension has no part");
+	zassert_equal(r.bodies[0].len, 0, "the suspension cannot take it");
+	zassert_equal(r.bodies[0].fail, RADIANT_ACT_R_NOT_SUPPORTED, "and fails, not left out");
 	zassert_equal(r.bodies[1].len, 4, "the dropper takes it");
+	zassert_equal(r.bodies[1].fail, 0);
 	zassert_ok(act_text_group(S("do lock reason=0"), &g, kind_of, NULL, 0, &r));
 	zassert_equal(r.n, 2);
 	zassert_equal(r.bodies[0].body[1], 0x00);
@@ -830,14 +1042,35 @@ ZTEST(act_text, test_results)
 	zassert_true(act_text_result("trim", RADIANT_ACT_PARTIAL, 3, NULL, 2, out,
 				     sizeof(out)) > 0);
 	zassert_equal(strcmp(out, "trim partial 3 id=2"), 0, "%s", out);
-	zassert_true(act_text_result("stop", RADIANT_ACT_STATE_NONE, 8, NULL, 6, out,
-				     sizeof(out)) > 0);
-	zassert_equal(strcmp(out, "stop lost 0 id=6"), 0, "never answered: %s", out);
+	zassert_true(act_text_result("stop", RADIANT_ACT_STATE_NONE, RADIANT_ACT_R_TIMEOUT, NULL,
+				     6, out, sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "stop unknown 0 id=6"), 0, "sent, never answered: %s", out);
+	zassert_true(act_text_result("stop", RADIANT_ACT_STATE_NONE, RADIANT_ACT_R_NONE, NULL, 6,
+				     out, sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "stop lost 0 id=6"), 0, "never sent: %s", out);
 	zassert_true(act_text_result("fly", 0, 9, "refused", 7, out, sizeof(out)) > 0);
 	zassert_equal(strcmp(out, "fly refused 0 id=7"), 0, "%s", out);
 	zassert_true(act_text_result("", 0, 0, "refused", -1, out, sizeof(out)) > 0);
 	zassert_equal(strcmp(out, "? refused 0"), 0, "an empty payload: %s", out);
 	zassert_equal(act_text_result("move_to", 3, 0, NULL, 4, out, 10), -1);
+}
+
+/* A refused group command gets a result line on the group's topic. */
+ZTEST(act_text, test_group_refused)
+{
+	char out[160];
+
+	zassert_true(act_text_group_refused(1, "apply 9", -ENOENT, out, sizeof(out)) > 0);
+	zassert_equal(strcmp(out, "{\"group\":1,\"op\":\"apply\",\"state\":\"refused\","
+			     "\"reason\":\"undefined\",\"final\":true,\"members\":[]}"),
+		      0, "%s", out);
+	zassert_true(act_text_group_refused(0, "do\"x", -EBUSY, out, sizeof(out)) > 0);
+	zassert_not_null(strstr(out, "\"op\":\"do\""), "the word, nothing after: %s", out);
+	zassert_not_null(strstr(out, "\"reason\":\"busy\""), "%s", out);
+	zassert_true(act_text_group_refused(0, "", -EINVAL, out, sizeof(out)) > 0);
+	zassert_not_null(strstr(out, "\"op\":\"?\""), "%s", out);
+	zassert_not_null(strstr(out, "\"reason\":\"invalid\""), "%s", out);
+	zassert_equal(act_text_group_refused(0, "do", -EINVAL, out, 20), -1);
 }
 
 /* The CONTRACT's state document: kind, devnum, page1 (decode_page names),

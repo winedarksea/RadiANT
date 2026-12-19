@@ -606,7 +606,11 @@ min_scenarios: 90
 # remote.ble 15 (new), equipment.fwd 8 (new), radiant.act_shifting +6 (the 0x22 leader):
 # 31184 + 38.
 # merge: 31184 + 3 + 38.
-min_testcases: 31225
+# 2026-12-19 (bluefin d5d1, wip/ec-5d): the dongle controller's review fixes and owner
+# rulings 9 and 19, +15: dongle_thread.act_ctrl +9 (coordinator unknown/busy/unfit/
+# in-send, relay hold/refresh/retry, group refusal), dongle_thread.act_link +6 (lost vs
+# unknown, persist failure, stale-answer rejoin twice, held commands twice): 31225 + 15.
+min_testcases: 31240
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1595,9 +1599,11 @@ min_cases.remote.ble: 15
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
 # and the MQTT text of tools/example_aero_automation.py's CONTRACT; 28 with the transmit
-# buffers kept until the radio hands them back (a slot dropped mid-burst).
-min_cases.dongle_thread.act_ctrl: 28
+# buffers kept until the radio hands them back (a slot dropped mid-burst); 37 with
+# wip/ec-5d (unknown vs member missing, busy members, the relay's n/a hold).
+min_cases.dongle_thread.act_ctrl: 37
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
-# restart, no answer, a stored pairing, a group preset over two kinds with a member missing.
-min_cases.dongle_thread.act_link: 10
+# restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
+# 16 with wip/ec-5d (lost vs unknown, persist failure, stale-answer rejoin, held commands).
+min_cases.dongle_thread.act_link: 16
