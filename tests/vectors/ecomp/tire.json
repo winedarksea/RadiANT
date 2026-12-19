@@ -1,0 +1,90 @@
+{
+  "kind": 5,
+  "device_type": "0x65",
+  "spec": "docs/radiant-future-components.md",
+  "vectors": [
+    {
+      "name": "page 1: inflating from 2.10 to 2.40 bar",
+      "section": "future-components §5.10",
+      "page": 1,
+      "fields": {
+        "seq": 9,
+        "activity": 1,
+        "pressure": 2100,
+        "target": 2400,
+        "validity": 0,
+        "target_set": 1,
+        "fault": 0,
+        "locked": 0,
+        "mode": 0
+      },
+      "hex": "01193408600904FF"
+    },
+    {
+      "name": "page 1: idle in storage mode",
+      "section": "future-components §5.10, §5.14",
+      "page": 1,
+      "fields": {
+        "seq": 0,
+        "activity": 0,
+        "pressure": 1500,
+        "target": 65535,
+        "validity": 0,
+        "target_set": 0,
+        "fault": 0,
+        "locked": 0,
+        "mode": 6
+      },
+      "hex": "0100DC05FFFFC0FF"
+    },
+    {
+      "name": "page 2: rider's target, verified 2.10 bar 4 s ago",
+      "section": "future-components §5.10",
+      "page": 2,
+      "fields": {
+        "seq": 9,
+        "source": 1,
+        "verified": 2100,
+        "verified_age": 4,
+        "last_state": 2,
+        "last_slot": 0,
+        "limits_set": 1,
+        "measurement_age": 2
+      },
+      "hex": "0219340804020102"
+    },
+    {
+      "name": "page 3: limits 1.50-3.50 bar, tolerance 50 hPa",
+      "section": "future-components §5.10",
+      "page": 3,
+      "fields": {
+        "seq": 9,
+        "floor": 1500,
+        "ceiling": 3500,
+        "tolerance": 50
+      },
+      "hex": "0309DC05AC0D3200"
+    },
+    {
+      "name": "SET_PRESSURE 2.40 bar",
+      "section": "future-components §5.14",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "target": 2400
+      },
+      "hex": "106009"
+    },
+    {
+      "name": "SET_PRESSURE 2.40 bar, external automation: terrain",
+      "section": "future-components §5.14",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "target": 2400,
+        "reason": 34
+      },
+      "hex": "10600922"
+    }
+  ]
+}

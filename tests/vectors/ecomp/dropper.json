@@ -1,0 +1,207 @@
+{
+  "kind": 1,
+  "device_type": "0x73",
+  "spec": "docs/radiant-actuator.md",
+  "vectors": [
+    {
+      "name": "page 1: holding at 100 %, last procedure completed by slot 1",
+      "section": "§24.2",
+      "page": 1,
+      "fields": {
+        "seq": 3,
+        "mode": 0,
+        "position": 100,
+        "requested": 100,
+        "release": 0,
+        "moving": 0,
+        "fault": 0,
+        "override": 0,
+        "request_present": 1,
+        "locked": 0,
+        "last_state": 3,
+        "last_slot": 1,
+        "basis": 0,
+        "at_fallback": 0
+      },
+      "hex": "01036464401300FF"
+    },
+    {
+      "name": "page 1: momentary release, moving down",
+      "section": "§24.2",
+      "page": 1,
+      "fields": {
+        "seq": 4,
+        "mode": 0,
+        "position": 62,
+        "requested": 255,
+        "release": 2,
+        "moving": 1,
+        "fault": 0,
+        "override": 1,
+        "request_present": 0,
+        "locked": 0,
+        "last_state": 2,
+        "last_slot": 1,
+        "basis": 1,
+        "at_fallback": 0
+      },
+      "hex": "01043EFF2A1201FF"
+    },
+    {
+      "name": "page 2: height 125.0 mm of 170.0 mm",
+      "section": "§24.2",
+      "page": 2,
+      "fields": {
+        "seq": 3,
+        "height": 1250,
+        "travel": 1700,
+        "release_count": 41,
+        "decision_reason": 255
+      },
+      "hex": "0203E204A40629FF"
+    },
+    {
+      "name": "page 3: wheel speed 8.33 m/s heard from a sensor",
+      "section": "§24.2, §12.6",
+      "page": 3,
+      "fields": {
+        "quantity": 1,
+        "value": 833,
+        "validity": 0,
+        "source": 1,
+        "calibration": 3,
+        "used": 1,
+        "triggered": 0,
+        "age_ms": 120,
+        "seq": 3
+      },
+      "hex": "0301410374780003"
+    },
+    {
+      "name": "page 33: release ended completed, measured",
+      "section": "§14.3",
+      "page": 33,
+      "fields": {
+        "state": 3,
+        "slot": 1,
+        "procedure": 77,
+        "reason": 0,
+        "progress": 100,
+        "remaining": 0,
+        "seq": 4,
+        "reason_class": 0
+      },
+      "hex": "21134D0000640004"
+    },
+    {
+      "name": "page 34: release ended, keep-alives lost, 2.3 s",
+      "section": "§24.4",
+      "page": 34,
+      "fields": {
+        "event": 9,
+        "code": 16,
+        "data": "01021700"
+      },
+      "hex": "2209001001021700"
+    },
+    {
+      "name": "page 57: declaration 16, hydraulic, momentary default, 170 mm",
+      "section": "§24.1",
+      "page": 57,
+      "fields": {
+        "id": 16,
+        "type": 1,
+        "default_release": 1,
+        "travel": 1700,
+        "max_release": 0
+      },
+      "hex": "39100101A4060000"
+    },
+    {
+      "name": "page 57: declaration 17, wake by lever, 30 min awake",
+      "section": "§24.1, §21",
+      "page": 57,
+      "fields": {
+        "id": 17,
+        "wake_sources": 22,
+        "awake_10s": 180,
+        "keepalive_10ms": 10,
+        "max_waiting": 255,
+        "standby_5ms": 50
+      },
+      "hex": "391116B40AFF32FF"
+    },
+    {
+      "name": "RELEASE momentary",
+      "section": "§24.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "release_kind": 1,
+        "argument": 65535
+      },
+      "hex": "1001FFFF"
+    },
+    {
+      "name": "RELEASE targeted to 40 %",
+      "section": "§24.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "release_kind": 3,
+        "argument": 65320
+      },
+      "hex": "100328FF"
+    },
+    {
+      "name": "RELEASE timed 1.5 s, operator reason",
+      "section": "§24.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "release_kind": 2,
+        "argument": 15,
+        "reason": 0
+      },
+      "hex": "10020F0000"
+    },
+    {
+      "name": "SET_POSITION extended",
+      "section": "§24.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 41,
+        "semantic": 1
+      },
+      "hex": "2901"
+    },
+    {
+      "name": "HOLD",
+      "section": "§24.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 44
+      },
+      "hex": "2C"
+    },
+    {
+      "name": "Seatpost Data, no optional group",
+      "section": "§24.5",
+      "gatt": "Seatpost Data",
+      "fields": {
+        "flags": 0,
+        "mode": 0,
+        "position": 100,
+        "requested": 100,
+        "status": 64,
+        "last_procedure": 19,
+        "basis": 0,
+        "height": 1700,
+        "travel": 1700,
+        "release_count": 41,
+        "decision_reason": 255
+      },
+      "hex": "0000006464401300A406A40629FF"
+    }
+  ]
+}

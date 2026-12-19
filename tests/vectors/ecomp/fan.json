@@ -1,0 +1,110 @@
+{
+  "kind": 8,
+  "device_type": "0x62",
+  "spec": "docs/radiant-future-components.md",
+  "vectors": [
+    {
+      "name": "page 1: three-speed fan, step 1 read back as 33 %",
+      "section": "future-components §12.8",
+      "page": 1,
+      "fields": {
+        "seq": 1,
+        "mode": 0,
+        "requested": 33,
+        "speed": 33,
+        "basis": 2,
+        "changing": 0,
+        "fault": 0,
+        "override": 0,
+        "at_fallback": 0,
+        "request_present": 1,
+        "oscillating": 0,
+        "last_state": 3,
+        "decision_reason": 255
+      },
+      "hex": "010121214203FFFF"
+    },
+    {
+      "name": "page 1: operator override, oscillating, spinning up",
+      "section": "future-components §12.8",
+      "page": 1,
+      "fields": {
+        "seq": 2,
+        "mode": 0,
+        "requested": 100,
+        "speed": 66,
+        "basis": 0,
+        "changing": 1,
+        "fault": 0,
+        "override": 1,
+        "at_fallback": 0,
+        "request_present": 1,
+        "oscillating": 1,
+        "last_state": 7,
+        "decision_reason": 255
+      },
+      "hex": "01026442D407FFFF"
+    },
+    {
+      "name": "page 57: declaration 16, open loop, 3 steps",
+      "section": "future-components §12.4",
+      "page": 57,
+      "fields": {
+        "id": 16,
+        "feedback": 0,
+        "stepped": 1,
+        "steps": 3,
+        "lowest": 253
+      },
+      "hex": "39101003FDFFFFFF"
+    },
+    {
+      "name": "SET_SPEED 10 % (MOVE_TO), external automation: physiology",
+      "section": "future-components §12.15",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 40,
+        "target": 10,
+        "reason": 37
+      },
+      "hex": "280A25"
+    },
+    {
+      "name": "SET_OSCILLATION on",
+      "section": "future-components §12.15",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "on": 1
+      },
+      "hex": "1001"
+    },
+    {
+      "name": "Set Parameter: override timeout 600 s",
+      "section": "future-components §12.15",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 1,
+        "value": 600,
+        "value_length": 2
+      },
+      "hex": "22015802"
+    },
+    {
+      "name": "Fan Data, decision reason heart rate",
+      "section": "future-components §12.15",
+      "gatt": "Fan Data",
+      "fields": {
+        "flags": 1,
+        "mode": 1,
+        "requested": 66,
+        "speed": 66,
+        "status": 64,
+        "last_state": 3,
+        "decision_reason": 16
+      },
+      "hex": "0100014242400310"
+    }
+  ]
+}

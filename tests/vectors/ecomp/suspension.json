@@ -1,0 +1,130 @@
+{
+  "kind": 2,
+  "device_type": "0x74",
+  "spec": "docs/radiant-actuator.md",
+  "vectors": [
+    {
+      "name": "page 1: fork in support, completed",
+      "section": "§25.2",
+      "page": 1,
+      "fields": {
+        "seq": 1,
+        "mode": 0,
+        "setting": 1,
+        "requested": 1,
+        "basis": 2,
+        "changing": 0,
+        "fault": 0,
+        "override": 0,
+        "at_fallback": 0,
+        "request_present": 1,
+        "locked": 0,
+        "last_state": 3,
+        "last_slot": 0,
+        "decision_reason": 255
+      },
+      "hex": "010101014203FFFF"
+    },
+    {
+      "name": "page 1: automatic, firming for the gradient",
+      "section": "§25.2",
+      "page": 1,
+      "fields": {
+        "seq": 2,
+        "mode": 1,
+        "setting": 0,
+        "requested": 2,
+        "basis": 0,
+        "changing": 1,
+        "fault": 0,
+        "override": 0,
+        "at_fallback": 0,
+        "request_present": 1,
+        "locked": 0,
+        "last_state": 2,
+        "last_slot": 15,
+        "decision_reason": 4
+      },
+      "hex": "0112000244F204FF"
+    },
+    {
+      "name": "page 2: 28 % of 150 mm",
+      "section": "§25.2",
+      "page": 2,
+      "fields": {
+        "seq": 1,
+        "travel_pct": 28,
+        "travel": 420,
+        "total": 1500
+      },
+      "hex": "02011CA401DC05FF"
+    },
+    {
+      "name": "page 57: declaration 16, fork, 4 settings, opens on power loss",
+      "section": "§25.1",
+      "page": 57,
+      "fields": {
+        "id": 16,
+        "type": 1,
+        "settings": 4,
+        "power_loss": 1,
+        "fallback_hold": 0,
+        "fallback_setting": 0,
+        "total_travel": 1500
+      },
+      "hex": "391001040100DC05"
+    },
+    {
+      "name": "page 57: declaration 18, entry 2 of 4: firm",
+      "section": "§25.1",
+      "page": 57,
+      "fields": {
+        "id": 18,
+        "index": 2,
+        "count": 4,
+        "semantic": 2,
+        "rank": 2
+      },
+      "hex": "391202040202FFFF"
+    },
+    {
+      "name": "SET_POSITION lock",
+      "section": "§25.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 41,
+        "semantic": 3
+      },
+      "hex": "2903"
+    },
+    {
+      "name": "STEP -1 (softer)",
+      "section": "§25.3",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 42,
+        "request_sequence": 4,
+        "steps": -1
+      },
+      "hex": "2A04FF"
+    },
+    {
+      "name": "Suspension Data with travel",
+      "section": "§25.5",
+      "gatt": "Suspension Data",
+      "fields": {
+        "flags": 1,
+        "mode": 0,
+        "setting": 1,
+        "requested": 1,
+        "status": 66,
+        "last_procedure": 3,
+        "decision_reason": 255,
+        "travel_pct": 28,
+        "travel": 420,
+        "total": 1500
+      },
+      "hex": "01000001014203FF1CA401DC05"
+    }
+  ]
+}

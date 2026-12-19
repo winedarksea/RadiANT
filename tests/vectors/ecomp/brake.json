@@ -1,0 +1,89 @@
+{
+  "kind": 3,
+  "device_type": "0x63",
+  "spec": "docs/radiant-future-components.md",
+  "vectors": [
+    {
+      "name": "page 1: applied, count 1037, effort 45 %, ABS ready",
+      "section": "future-components §3.6",
+      "page": 1,
+      "fields": {
+        "seq": 6,
+        "demand": 1,
+        "engagement": 1,
+        "count": 1037,
+        "change_age": 12,
+        "effort": 45,
+        "abs": 1,
+        "fault": 0,
+        "calibration_needed": 0
+      },
+      "hex": "01560D040C2D01FF"
+    },
+    {
+      "name": "page 1: released, ABS not fitted, effort not supported",
+      "section": "future-components §3.6",
+      "page": 1,
+      "fields": {
+        "seq": 7,
+        "demand": 0,
+        "engagement": 3,
+        "count": 1037,
+        "change_age": 252,
+        "effort": 253,
+        "abs": 0,
+        "fault": 0,
+        "calibration_needed": 0
+      },
+      "hex": "01C70D04FCFD00FF"
+    },
+    {
+      "name": "page 2: ABS detail, trail mode 2",
+      "section": "future-components §3.6",
+      "page": 2,
+      "fields": {
+        "seq": 6,
+        "category": 2,
+        "abs_mode": 2,
+        "episodes": 14,
+        "cycles": 220,
+        "wheel_lift": 1
+      },
+      "hex": "0226020E00DC0001"
+    },
+    {
+      "name": "page 3: application 1036 timing",
+      "section": "future-components §3.6",
+      "page": 3,
+      "fields": {
+        "application": 1036,
+        "start": 360000,
+        "duration": 180
+      },
+      "hex": "030C04407E05B400"
+    },
+    {
+      "name": "page 57: declaration 16, switch, pressure, pressure, 100 ms",
+      "section": "future-components §3.10",
+      "page": 57,
+      "fields": {
+        "id": 16,
+        "demand_source": 1,
+        "engagement_source": 1,
+        "effort_source": 2,
+        "refresh_10ms": 10
+      },
+      "hex": "39100101020AFFFF"
+    },
+    {
+      "name": "SET_ABS_MODE 2",
+      "section": "future-components §3.12",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "abs_mode": 2
+      },
+      "hex": "1002"
+    }
+  ]
+}
