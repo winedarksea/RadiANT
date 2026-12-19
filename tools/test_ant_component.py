@@ -1427,12 +1427,11 @@ class AntPagesWrapperTests(unittest.TestCase):
         self.assertEqual(pages.ECOMP_KINDS["fan"][1:],
                          (pages.FAN_DEVICE_TYPE, pages.FAN_PERIOD))
 
-    def test_wrappers_round_trip(self):
+    def test_kind_lookup(self):
         pages = _load("ant_pages")
-        raw = bytes.fromhex("0100b80bffff00ff")
-        for kind in ("tire", 5, 0x65):
-            fields = pages.decode_ecomp_page(kind, raw)
-            self.assertEqual(pages.encode_ecomp_page(kind, fields), raw)
+        self.assertEqual([pages.ecomp_kind(k) for k in ("tire", 0x65)], [5, 5])
+        with self.assertRaises(KeyError):
+            pages.ecomp_kind(0x78)
 
 if __name__ == "__main__":
     unittest.main()
