@@ -120,6 +120,10 @@ extern "C" {
 /* Tire Data (0x0150): flags, then the fixed fields (5.14). */
 #define RADIANT_ACT_TIRE_DATA_LEN 21u
 
+/* Without a simulated sensor, the ages before the first reading: both
+ * page 2 ages saturate (0xFC). */
+#define RADIANT_ACT_TIRE_NO_READING_MS 252000
+
 /* A device (the model's constructor arguments). Rates in 0.1 hPa/s. */
 struct radiant_act_tire_config {
 	bool inflate;
@@ -138,11 +142,18 @@ struct radiant_act_tire_config {
 	/* declaration 18: accuracy (hPa, 0.1 %), resolution, min tolerance */
 	uint16_t accuracy_fixed;
 	uint8_t accuracy_pct;
-	uint8_t quality_resolution;
+	uint8_t quality_resolution; /* init sets it to `resolution`: one value */
 	uint16_t min_tolerance;
 	uint16_t inflate_per_km;   /* hPa/km, a wheel-driven pump */
 	uint16_t position;         /* declaration 1: scheme (bits 7-0),
 				    * position in it (bits 15-8) */
+	/* The library simulates the pump, the valves and the sensor: its own
+	 * dead reckoning is the reading, and init takes `pressure` as a first,
+	 * valid one (the reference devices, the model). False (the default):
+	 * the pressure is known only from radiant_act_tire_measure(), a change
+	 * completes on a reading, and a change with no reading for the step
+	 * basis age (parameter 23) ends *failed: sensor* (5.6, 5.8 rule 7). */
+	bool simulated_sensor;
 };
 
 /* The model's defaults (Tire.__init__). */
@@ -171,6 +182,8 @@ struct radiant_act_tire {
 	int32_t target;            /* hPa */
 	bool target_set;
 	double leak_rate;          /* hPa/s, positive a loss */
+	double last_valid;         /* the last valid reading (HOLD's target) */
+	bool has_last_valid;
 	double verified;           /* the last static, settled reading */
 	radiant_act_ms_t verified_t;
 	bool has_last_tick;

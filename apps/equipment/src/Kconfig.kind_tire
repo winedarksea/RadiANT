@@ -33,11 +33,12 @@ config EQUIPMENT_TIRE_DEVICE
 
 config EQUIPMENT_TIRE_LIMITS
 	bool "installation limits 1500-6000 hPa set at first start"
-	default y
 	help
 	  Parameters 16 and 17 as tools/ec_reference.py sets them, written
 	  once when no stored value exists. Without them every change is
-	  blocked, not configured (5.6), until a controller sets them.
+	  blocked, not configured (5.6), until a controller sets them. Off by
+	  default: a device never ships with an assumed rim limit (5.4); the
+	  reference overlays (tire_*.conf) turn it on.
 
 config EQUIPMENT_TIRE_READ_MS
 	int "the simulated sensor's reading period, ms"

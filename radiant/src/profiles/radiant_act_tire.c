@@ -144,6 +144,7 @@ int radiant_act_tire_reference(struct radiant_act_tire_config *tc,
 			       uint8_t device)
 {
 	radiant_act_tire_defaults(tc);
+	tc->simulated_sensor = true; /* a reference device simulates its sensor */
 	switch (device) {
 	case 5: /* "tire-reservoir" */
 		tc->source = RADIANT_ACT_TIRE_SRC_RESERVOIR;
@@ -221,11 +222,24 @@ void radiant_act_tire_init(struct radiant_act_tire *t,
 {
 	memset(t, 0, sizeof(*t));
 	t->cfg = *tc;
-	t->pressure = (double)tc->pressure;
-	t->measured_t = now;
-	t->valid = true;
-	t->verified = t->pressure;
-	t->verified_t = now;
+	/* declaration 18's resolution is the one targets are taken at */
+	t->cfg.quality_resolution =
+		tc->resolution > 0xFFu ? 0xFFu : (uint8_t)tc->resolution;
+	if (tc->simulated_sensor) {
+		/* the simulation's first reading */
+		t->pressure = (double)tc->pressure;
+		t->measured_t = now;
+		t->valid = true;
+		t->verified = t->pressure;
+		t->verified_t = now;
+		t->last_valid = t->pressure;
+		t->has_last_valid = true;
+	} else {
+		/* no reading yet (5.8 rule 7): nothing invented; the ages
+		 * saturate until radiant_act_tire_measure() */
+		t->measured_t = now - RADIANT_ACT_TIRE_NO_READING_MS;
+		t->verified_t = now - RADIANT_ACT_TIRE_NO_READING_MS;
+	}
 	t->level = 100;
 	t->reservoir_pressure = 20000;
 	t->cartridges = 0xFF;
@@ -371,7 +385,33 @@ static bool validate_parameter(struct radiant_act_core *c, uint8_t pid,
 	if (has_lo && has_hi && lo > hi) {
 		return true;
 	}
+	/* 5.3: a tolerance below the declared minimum is refused */
+	if (pid == P(TOLERANCE) && value < (int64_t)t->cfg.min_tolerance) {
+		return true;
+	}
+	/* 5.8 rule 4: the declared communication-loss behaviour is Hold */
+	if (pid == RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR &&
+	    value != RADIANT_ACT_COMM_HOLD) {
+		*reason = R(NOT_SUPPORTED);
+		return true;
+	}
 	return false;
+}
+
+/* 5.4, 5.8 rules 2 and 3: a target inside the effective limits and at most
+ * the maximum change from `from`, whoever set it; false otherwise (also
+ * with the installation limits not set). */
+static bool target_allowed(const struct radiant_act_core *c, double target,
+			   double from)
+{
+	int64_t lo;
+	int64_t hi;
+
+	if (!radiant_act_tire_limits(c, &lo, &hi)) {
+		return false;
+	}
+	return target >= (double)lo && target <= (double)hi &&
+	       dabs(target - from) <= (double)param_or(c, P(MAX_CHANGE), 0xFFFC);
 }
 
 static void list_param(struct radiant_act_core *c, uint8_t pid, uint8_t index,
@@ -610,7 +650,8 @@ static void set_pressure(struct radiant_act_core *c, struct radiant_act_proc *p,
 		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
 		return;
 	}
-	if (dabs((double)target - t->pressure) >
+	/* (from a valid pressure only: an invalid one is check 5's) */
+	if (t->valid && dabs((double)target - t->pressure) >
 	    (double)param_or(c, P(MAX_CHANGE), 0xFFFC)) {
 		radiant_act_set(c, p, ST(REJECTED), R(OUT_OF_RANGE), -1, -1);
 		return;
@@ -676,9 +717,13 @@ static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
 	if (m != NULL && !radiant_act_proc_terminal(m)) {
 		radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
 	}
+	/* 5.6: the last valid pressure */
 	if (t->valid) {
 		t->has_target = true;
 		t->target = (int32_t)round_even(t->pressure);
+	} else if (t->has_last_valid) {
+		t->has_target = true;
+		t->target = (int32_t)round_even(t->last_valid);
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
@@ -781,6 +826,13 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 		*reason = R(NOT_SUPPORTED);
 		return true;
 	}
+	/* 5.14: STEP's n is +1 (up) or -1 (down) */
+	if (p->opcode == RADIANT_ACT_OP_STEP && p->f.p[1] != 1 &&
+	    p->f.p[1] != -1) {
+		*state = ST(REJECTED);
+		*reason = R(OUT_OF_RANGE);
+		return true;
+	}
 	return false;
 }
 
@@ -809,6 +861,34 @@ static void on_parameter(struct radiant_act_core *c, uint8_t pid)
 		put_u16(&ev[2], (double)v);
 	}
 	(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_LIMITS_CHANGED, ev, 4);
+}
+
+/* Tire.stop_motion: the common rule ended the change (the lock, a fault):
+ * the target as it was before the change, as a failed change leaves it. */
+static void stop_motion(struct radiant_act_core *c)
+{
+	struct radiant_act_tire *t = T(c);
+	struct radiant_act_proc *m = radiant_act_motion(c);
+
+	if (is_change(c, m) && t->ch_has_prev) {
+		t->has_target = t->ch_prev_has_target;
+		t->target = t->ch_prev_target;
+		t->target_set = t->ch_prev_set;
+		t->ch_has_prev = false;
+	} else {
+		t->has_target = false;
+		t->target_set = false;
+	}
+}
+
+/* Tire.motion_survives: a low battery is the tire's own (on_low_battery,
+ * 5.8 rule 5); the lock and a fault end the change. */
+static bool motion_survives(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p, uint8_t reason)
+{
+	(void)c;
+	(void)p;
+	return reason == R(BATTERY);
 }
 
 /* Tire.on_low_battery: 5.8 rule 5, stop as HOLD does. */
@@ -876,6 +956,12 @@ static void tick_maintain(struct radiant_act_core *c)
 	      fresh(c))) {
 		return;
 	}
+	/* 5.4, 5.8 rules 2 and 3: the setpoint inside the effective limits
+	 * and the top-up at most the maximum change; otherwise no top-up (a
+	 * loss that large is no slow leak) */
+	if (!target_allowed(c, (double)t->target, t->pressure)) {
+		return;
+	}
 	/* The guards of any change (5.8 rules 5 and 8, 5.6), as the model's
 	 * motion_gate(): in Maintain the mode and the lock pass, so the fault
 	 * bit and the battery remain. */
@@ -906,6 +992,64 @@ static void tick_maintain(struct radiant_act_core *c)
 	data[1] = (uint8_t)((before >> 4) & 0xFF);
 	data[2] = (uint8_t)(((int64_t)t->target >> 4) & 0xFF);
 	(void)radiant_act_log_event(c, RADIANT_ACT_EV_AUTOMATIC_CHANGE, data, 3);
+}
+
+/* The change completes, verified (5.14 event 16: from, to). */
+static void complete(struct radiant_act_core *c, struct radiant_act_proc *m)
+{
+	struct radiant_act_tire *t = T(c);
+	double from = t->ch_start;
+	uint8_t ev[4];
+
+	verify(c);
+	radiant_act_set(c, m, ST(COMPLETED), ST(BASIS_MEASURED), -1, -1);
+	put_u16(ev, from);
+	put_u16(&ev[2], t->pressure);
+	(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_COMPLETED, ev, 4);
+}
+
+/* A change on a real sensor: nothing is dead-reckoned. It completes on a
+ * reading within tolerance of the target (or past it), after the settle
+ * time on a static-only device (5.8 rule 7); a sensor silent for the step
+ * basis age fails it (5.6: valves close, *failed: sensor*, a fault). */
+static void tick_measured(struct radiant_act_core *c, struct radiant_act_proc *m)
+{
+	struct radiant_act_tire *t = T(c);
+	bool up = (double)t->target > t->ch_start;
+	bool reached;
+
+	if ((double)(c->now - t->measured_t) >
+	    1000.0 * (double)param_or(c, P(STEP_AGE), 10)) {
+		struct radiant_act_fault f = {
+			.severity = RADIANT_ACT_TIRE_FAULT_SENSOR_SEV,
+			.part = RADIANT_ACT_TIRE_FAULT_SENSOR_PART,
+			.failure = RADIANT_ACT_TIRE_FAULT_SENSOR_FAIL,
+			.maker_code = 0xFF,
+		};
+
+		fail(c, m, R(SENSOR));
+		radiant_act_raise_fault(c, &f, true);
+		return;
+	}
+	m->progress = progress(c);
+	reached = dabs((double)t->target - t->pressure) <= (double)tolerance(c) ||
+		  (up ? t->pressure >= (double)t->target
+		      : t->pressure <= (double)t->target);
+	if (!reached) {
+		t->ch_has_settled = false;
+		return;
+	}
+	if (t->cfg.static_only) {
+		if (!t->ch_has_settled) {
+			t->ch_has_settled = true;
+			t->ch_settled = c->now;
+		}
+		/* a reading taken after the settle time */
+		if (t->measured_t - t->ch_settled < (radiant_act_ms_t)t->cfg.settle_ms) {
+			return;
+		}
+	}
+	complete(c, m);
 }
 
 static void tick(struct radiant_act_core *c)
@@ -951,7 +1095,17 @@ static void tick(struct radiant_act_core *c)
 		fail(c, m, t->too_hot ? R(TOO_HOT) : R(TIMEOUT));
 		return;
 	}
+	/* 5.4, 5.8 rules 2 and 3: the limits as they are now (a parameter
+	 * may have narrowed them), for every change */
+	if (!target_allowed(c, (double)t->target, t->ch_start)) {
+		fail(c, m, R(OUT_OF_RANGE));
+		return;
+	}
 	if (!advance_state(c, m)) {
+		return;
+	}
+	if (!t->cfg.simulated_sensor) {
+		tick_measured(c, m);
 		return;
 	}
 	up = (double)t->target > t->pressure;
@@ -969,6 +1123,8 @@ static void tick(struct radiant_act_core *c)
 	if (dabs((double)t->target - t->pressure) <= stepv) {
 		t->pressure = (double)t->target;
 		t->measured_t = c->now;
+		t->last_valid = t->pressure;
+		t->has_last_valid = true;
 		if (t->cfg.static_only && !t->ch_has_settled) {
 			t->ch_has_settled = true;
 			t->ch_settled = c->now;
@@ -979,22 +1135,13 @@ static void tick(struct radiant_act_core *c)
 		    c->now - t->ch_settled < (radiant_act_ms_t)t->cfg.settle_ms) {
 			return;
 		}
-		{
-			double from = t->ch_start;
-			uint8_t ev[4];
-
-			verify(c);
-			radiant_act_set(c, m, ST(COMPLETED), ST(BASIS_MEASURED),
-					-1, -1);
-			/* 5.14 event 16: from, to */
-			put_u16(ev, from);
-			put_u16(&ev[2], t->pressure);
-			(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_COMPLETED,
-						    ev, 4);
-		}
+		complete(c, m);
 	} else {
+		/* the simulated sensor's reading */
 		t->pressure += up ? stepv : -stepv;
 		t->measured_t = c->now;
+		t->last_valid = t->pressure;
+		t->has_last_valid = true;
 		m->progress = progress(c);
 	}
 }
@@ -1020,6 +1167,8 @@ void radiant_act_tire_measure(struct radiant_act_core *c, radiant_act_ms_t now,
 	m = radiant_act_motion(c);
 	if (valid) {
 		t->measured_t = now;
+		t->last_valid = t->pressure;
+		t->has_last_valid = true;
 		if (m == NULL || m->state != ST(EXECUTING)) {
 			verify(c);
 		}
@@ -1484,6 +1633,8 @@ const struct radiant_act_kind_ops radiant_act_tire_ops = {
 	.action = action,
 	.override_exempt = override_exempt,
 	.on_low_battery = on_low_battery,
+	.stop_motion = stop_motion,
+	.motion_survives = motion_survives,
 	.on_parameter = on_parameter,
 	.on_set = on_set,
 	.tick = tick,

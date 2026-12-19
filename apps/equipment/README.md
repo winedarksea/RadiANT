@@ -110,7 +110,8 @@ future-components section 6: `tire_reservoir.conf` (device 5, both
 directions, the reservoir page, a static-only reading),
 `tire_wheel_pump.conf` (device 6, inflate only, waits for wheel speed) and
 `tire_deflate_vent.conf` (device 7, deflate only). The installation limits
-1500-6000 hPa are written at first start (`EQUIPMENT_TIRE_LIMITS`). Add
+1500-6000 hPa are written at first start (`EQUIPMENT_TIRE_LIMITS`, set by
+those overlays; off by default, 5.4). Add
 `tire_ble.conf` after `ble.conf` or `dual.conf` for the BLE kind number;
 Tire Data (21 bytes) is read only while the service's value size is 20.
 Shell: `eq tire`, `eq tire read <hPa>|invalid|ok`, `eq tire wheel <0.1
