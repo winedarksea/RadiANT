@@ -1485,11 +1485,14 @@ CP_KIND = {
         OP_STRENGTH_TARE: [],
     },
     KIND_GEAR_CHANGER: {
-        OP_GC_SHIFT: [P("request_sequence"), P("n", 1, True)],
-        OP_GC_SET_GEAR: [P("gear")],
-        OP_GC_TOGGLE: [P("request_sequence")],
-        OP_GC_RECOVER: [],
-        OP_GC_TRIM: [P("request_sequence"), P("n", 1, True)],
+        # The command reason travels as the common model carries it (SH
+        # 5.4): the optional trailing parameter, as on every kind's opcode.
+        # A primary's *forwarded rider input* (3.6) is that reason.
+        OP_GC_SHIFT: [P("request_sequence"), P("n", 1, True), REASON],
+        OP_GC_SET_GEAR: [P("gear"), REASON],
+        OP_GC_TOGGLE: [P("request_sequence"), REASON],
+        OP_GC_RECOVER: [REASON],
+        OP_GC_TRIM: [P("request_sequence"), P("n", 1, True), REASON],
     },
 }
 # The kinds' response parameters on Success (15.3; strength 4.7)
@@ -2349,7 +2352,8 @@ KIND_PARAMS = {
                 name="trim offset", stationary=False, set_class=SETCLS_MODE),
         19: _pd(19, T_U8, U_10MS, minimum=20, maximum=200, default=50,
                 name="hold delay"),
-        20: _pd(20, T_U8, U_10MS, minimum=1, maximum=100, default=20,
+        # from the keep-alive interval (declaration 17 byte 4, 100 ms)
+        20: _pd(20, T_U8, U_10MS, minimum=10, maximum=100, default=20,
                 name="repeat interval"),
         21: _pd(21, T_U8, minimum=1, maximum=252, default=3,
                 name="max shifts per hold"),
@@ -7692,9 +7696,12 @@ class GearChanger(_Moving):
         self.heard = None               # (rear gear, time) of the group
         self.stop_at_next = False
         self.gear_source = GS_NONE      # page 2 byte 7 (SH 5.2)
+        self._notified = None           # Data bytes 2-6 last notified
         kw.setdefault("room", {ROLE_RIDER: 2, ROLE_CONFIG_APP: 1})
         super().__init__(**kw)
         self.params[16] = gear_count
+        # Parameter 26 is the battery threshold of section 6 rule 2.
+        self.params[26] = self.low_battery
         self.primary_slot = None
 
     def default_features(self):
@@ -7821,10 +7828,61 @@ class GearChanger(_Moving):
         return None
 
     def validate_parameter(self, pid, value):
-        """Gear count: 1 to declaration 16 byte 4 (5.5)."""
-        if pid == 16 and not 1 <= value <= self.max_gears:
+        """Gear count and the maximum shifts per hold: 1 to declaration 16
+        byte 4; the trim offset: within declaration 19 byte 2, and only with
+        trim (5.5)."""
+        if pid in (16, 21) and not 1 <= value <= self.max_gears:
             return REJECTED, R_OUT_OF_RANGE
+        if pid == 18:
+            if not self.trim_steps:
+                return REJECTED, R_NOT_SUPPORTED
+            if abs(value) > self.trim_steps:
+                return REJECTED, R_OUT_OF_RANGE
         return None
+
+    def on_parameter(self, pid):
+        """The trim offset parameter is the trim (5.5, page 2 byte 2); the
+        low-battery threshold is section 6 rule 2's."""
+        if pid == 18:
+            self.trim = self.params[18]
+            self.state_page_changed()
+        elif pid == 26:
+            self.low_battery = self.params[26]
+
+    def list_param_bytes(self, pid, index):
+        """Parameter 17: a gear table entry, as declaration 18 bytes 2-6."""
+        if pid == 17 and self.gear_table and index < len(self.gear_table):
+            vk, value = self.gear_table[index]
+            return bytes([index, len(self.gear_table), vk]) + le(value, 2)
+        return Component.list_param_bytes(self, pid, index)
+
+    def _on_new_session(self):
+        """Page 2's counters and its automatic-shift flag restart at 0 only
+        with a new session id (5.2, encoding rule 1)."""
+        self.refused = {1: 0, -1: 0}
+        self.failed_count = 0
+        self.decision_reason = DR_NONE
+
+    # --- Gear Changer Data notifications (section 10) ---
+
+    def _maybe_notify(self):
+        """Notify on a change of gear, target, mode or state bits (Data
+        bytes 2-6), checked after every procedure change and every tick."""
+        if not (self.has_ble and self.data_name):
+            return
+        value = self.data_value()
+        if value[2:7] != self._notified:
+            self._notified = value[2:7]
+            self._notify(None, DATA_CHARS.get(self.kind, 0), value)
+
+    def _set(self, proc, state, reason=None, progress=None, remaining=None):
+        if proc.terminal:
+            return
+        Component._set(self, proc, state, reason, progress, remaining)
+        self._maybe_notify()
+
+    def on_mode_changed(self):
+        self._maybe_notify()
 
     def _gc_gate(self, proc):
         if self.count is None:
@@ -7853,7 +7911,7 @@ class GearChanger(_Moving):
         if not 0 <= new < self.count:
             if command:
                 return self._set(proc, REJECTED, R_OUT_OF_RANGE)
-            self.refused[sign] = min(0xFF, self.refused[sign] + 1)
+            self.refused[sign] = (self.refused[sign] + 1) & 0xFF  # wrapping (5.2)
             return self._set(proc, BLOCKED, R_AT_LIMIT)
         if self.protection is not None and self.protection(new):
             self.log_event(EV_GC_PROTECTION, [proc.slot & 0xFF, new])
@@ -7899,6 +7957,8 @@ class GearChanger(_Moving):
             self.target = g
             proc.data["dest"] = g
             proc.data["n"] = 0
+            # a STOP before it ended the move it superseded, not this one
+            self.stop_at_next = False
             return self._set(proc, EXECUTING, R_NONE)
         if g == self.gear:
             self.target = None
@@ -7906,7 +7966,9 @@ class GearChanger(_Moving):
         self._start(proc, g)
 
     def do_goto(self, proc, value):
-        if self.count is None or value >= self.count:
+        if self.count is None:                  # 3.1: every shift blocked
+            return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
+        if value >= self.count:
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         proc.fields = dict(proc.fields, gear=value)
         self.kop_11(proc)
@@ -7915,6 +7977,8 @@ class GearChanger(_Moving):
         self.do_toggle(proc)
 
     def do_toggle(self, proc):
+        if self.count is None:                  # 3.1: every shift blocked
+            return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
         if self.count != 2:
             return self._set(proc, REJECTED, R_NOT_SUPPORTED)
         base = self.target if self.target is not None else self.gear
@@ -7939,6 +8003,7 @@ class GearChanger(_Moving):
         if n == 0 or abs(self.trim + n) > self.trim_steps:
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         self.trim += n
+        self.params[18] = self.trim            # parameter 18 is the trim
         self.state_page_changed()
         proc.executed = True
         self._done(proc)
@@ -7959,6 +8024,11 @@ class GearChanger(_Moving):
             self._set(self.waiting.popleft(), CANCELLED, R_NONE)
         if self.motion is not None and not self.motion.terminal:
             self.stop_at_next = True
+            # the move ends at the next gear: that is the target a later
+            # step adds to (3.9)
+            dest = self.motion.data["dest"]
+            if dest != self.gear:
+                self.target = self.gear + (1 if dest > self.gear else -1)
         self._done(proc)
 
     def op_cancel(self, proc):
@@ -7971,6 +8041,9 @@ class GearChanger(_Moving):
         """An impact release: a fault, basis unknown, every waiting step and
         the move in progress end failed: position unknown."""
         self.position_lost = True
+        if self.motion is not None and not self.motion.terminal:
+            # page 2 byte 5: a shift that started and did not reach its gear
+            self.failed_count = (self.failed_count + 1) & 0xFF
         for p in list(self.waiting) + ([self.motion] if self.motion else []):
             if not p.terminal:
                 self._set(p, FAILED, R_POSITION_UNKNOWN)
@@ -8023,6 +8096,10 @@ class GearChanger(_Moving):
         self.stop_at_next = False
 
     def tick_kind(self):
+        self._tick_kind()
+        self._maybe_notify()
+
+    def _tick_kind(self):
         self._tick_forwards()
         m = self.motion
         if m is None or m.terminal or self.step_t is None:
@@ -8041,8 +8118,10 @@ class GearChanger(_Moving):
             if self.stop_at_next:
                 self._set(m, CANCELLED, R_NONE)
                 self.motion = None
-                self.target = None
                 self.step_t = None
+                # a step that came after the STOP follows if still fresh
+                # (3.9); with none, no target
+                self._pick_next()
                 return
         if self.gear == m.data["dest"]:
             basis = BASIS_MEASURED if self.measured else BASIS_ASSUMED
@@ -8070,10 +8149,22 @@ class GearChanger(_Moving):
         if self.mode != MODE_AUTOMATIC or self._override_active() or \
                 self.count is None or not 0 <= gear < self.count:
             return False
+        # Section 6: the guards hold whoever decides (a lost position, the
+        # lock, a fault, a low battery, protection).
+        if self.position_lost or self.locked or self.fault_bit or \
+                self.battery_low() or (self.protection is not None and
+                                       self.protection(gear)):
+            return False
         before = self.gear
         proc = Procedure(COMPONENT, 0, OP_GC_SET_GEAR, CLS_MOTION,
                          TRANSPORT_RADIANT, {"gear": gear}, arrived=self.now,
                          reported=True, rank=RANK_AUTOMATION)
+        # An absolute change, as SET_GEAR (3.9): what waits and the move in
+        # progress end superseded.
+        while self.waiting:
+            self._set(self.waiting.popleft(), SUPERSEDED, R_NONE)
+        if self.motion is not None and not self.motion.terminal:
+            self._set(self.motion, SUPERSEDED, R_NONE)
         self._start(proc, gear)
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION
@@ -8088,8 +8179,8 @@ class GearChanger(_Moving):
 
     def front_trim(self):
         """The rear gear the front trims by, or None (neutral) when stale."""
-        if self.heard is None:
-            return None
+        if self.heard is None or self.heard[0] >= 0xFE:
+            return None                    # a rear that lost its gear: neutral
         timeout = 10.0 * (self.params.get(P_LISTEN_TIMEOUT) or 200)
         if self.now - self.heard[1] > timeout:
             return None
@@ -8136,15 +8227,16 @@ class GearChanger(_Moving):
 
     def _tick_forwards(self):
         for item in list(self.forwards):
-            proc, ctl, handle, t0 = item
+            proc, ctl, handle, t0 = item[:4]
             result = ctl.result(handle)
             if result is not None and result[0] in TERMINAL:
                 self.forwards.remove(item)
                 self._set(proc, result[0], result[1])
             elif self.now - t0 >= FORWARD_TIMEOUT_MS:
-                resent = ctl.retransmit(handle) if hasattr(ctl, "retransmit") \
-                    else None
-                if resent and self.now - t0 < 2 * FORWARD_TIMEOUT_MS:
+                if len(item) == 4:          # asked again once (3.6)
+                    item.append(bool(ctl.retransmit(handle))
+                                if hasattr(ctl, "retransmit") else False)
+                if item[4] and self.now - t0 < 2 * FORWARD_TIMEOUT_MS:
                     continue
                 self.forwards.remove(item)
                 self._set(proc, FAILED, R_TIMEOUT)
@@ -8203,7 +8295,8 @@ class GearChanger(_Moving):
         if page == 1:
             return encode_page(self.kind, {
                 "seq": self.seq, "mode": self.mode,
-                "gear": 0xFF if self.position_lost else self.gear,
+                # 5.2 byte 2: 0xFE not available (the position was lost)
+                "gear": 0xFE if self.position_lost else self.gear,
                 "requested_gear": self.target if self.target is not None
                 else 0xFF,
                 "gear_count": self.count if self.count is not None else 0xFF,
@@ -8219,7 +8312,9 @@ class GearChanger(_Moving):
         if page == 2:
             return encode_page(self.kind, {
                 "seq": self.seq, "automatic_seen": int(
-                    self.decision_reason != DR_NONE), "trim": self.trim,
+                    self.decision_reason != DR_NONE),
+                # 5.2 byte 2: 0x82 (-126) when the gear changer has no trim
+                "trim": self.trim if self.trim_steps else -126,
                 "refused_easier": self.refused[-1],
                 "refused_harder": self.refused[1],
                 "failed": self.failed_count,
