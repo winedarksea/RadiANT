@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Strength kind of the Equipment Component Service: vectors, spec cases
+# and the reference model's transcripts. Reached by the ztest job's
+# `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.act_strength:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

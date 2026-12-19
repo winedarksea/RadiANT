@@ -153,7 +153,8 @@
 # 2026-12-19 (bluefin brake, EC plan 4 wave A): 77, radiant.act_brake (the brake kind).
 # 2026-12-19 (bluefin 3r4, EC plan 3r): 78, radiant.act.production_queues (the act
 # suites at the header's queue sizes, the parity replay left out).
-min_scenarios: 78
+# 2026-12-19 (bluefin strength, EC plan 4 wave A): 79, radiant.act_strength (the strength kind).
+min_scenarios: 79
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -573,7 +574,8 @@ min_scenarios: 78
 # 2026-12-19 (EC plan 3r): +1 (radiant.fan's mains declaration 4 case runs: the core gives 2).
 # 2026-12-19 (EC plan 3r, X4): +2 (the position declaration's scheme, in radiant.act and
 # radiant.act.production_queues).
-min_testcases: 30914
+# 2026-12-19 (bluefin strength, EC plan 4 wave A): +30 (radiant.act_strength, new): +30 on the 3r total.
+min_testcases: 30944
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1250,6 +1252,12 @@ min_cases.radiant.fan: 24
 # every brake.json vector and trace byte string (2), and the model's brake parity
 # transcripts replayed (1).
 min_cases.radiant.act_brake: 18
+# radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
+# radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
+# byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
+# (2), the docs/radiant-strength.md cases and traces hand-ported (27), and
+# the strength model's parity transcripts on both bindings replayed (1).
+min_cases.radiant.act_strength: 30
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

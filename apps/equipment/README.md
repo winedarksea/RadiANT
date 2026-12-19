@@ -94,6 +94,18 @@ continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
 `eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
 [reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
+`src/kind_strength.c` is strength (kind 6, `0x66`; ops in
+`radiant/src/profiles/radiant_act_strength.c`). One overlay per reference
+device of `docs/radiant-strength.md` 1.2: `strength_rep_counter.conf`,
+`strength_bar_imu.conf`, `strength_lpt.conf`, `strength_flywheel.conf`,
+`strength_machine.conf`, `strength_pneumatic.conf` and
+`strength_force_gauge.conf` (`CONFIG_EQUIPMENT_STRENGTH_CLASS` 1-7), each
+with the simulated rep or hold pattern on. Add `strength_ble.conf` after
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq strength`,
+`eq strength rep [mcv]`, `eq strength hold [10ms] [peak N]`,
+`eq strength start [target]`, `eq strength end`, `eq strength phase <0-6>`
+and `eq strength sim <on|off>`. History is RAM only (lost at a power loss).
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session
