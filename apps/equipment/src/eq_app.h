@@ -50,8 +50,8 @@ uint32_t eq_store_failures(void);
 
 /* BLE (CONFIG_EQUIPMENT_BLE). eq_ble_init() before the core starts: 0 when
  * a GATT service will run, so the core declares BLE (has_ble).
- * eq_ble_start() once the core is up. The placeholder until Phase 3c
- * returns -ENOTSUP from both, and the core declares no BLE. */
+ * eq_ble_start() once the core is up: the GATT service (eq_ble.c) on this
+ * app's core, under the same lock. A failed init declares no BLE. */
 int eq_ble_init(void);
 int eq_ble_start(struct eq_glue *g);
 

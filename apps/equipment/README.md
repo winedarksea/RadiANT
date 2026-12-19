@@ -24,7 +24,7 @@ The Pro Micro has the same board files: only images that reboot over USB.
 | file | what it adds |
 | --- | --- |
 | `ant.conf` | RadiANT only: the master channel, the standby grid in the radio (`CONFIG_RADIANT_MASTER_STANDBY`) |
-| `ble.conf` | BLE only. **A placeholder**: the GATT side is Phase 3c's (`radiant/src/ble/radiant_ble_ecomp*`); `src/eq_ble.c` returns `-ENOTSUP` until its symbols land |
+| `ble.conf` | BLE only: the Equipment Component GATT service (`radiant/src/ble/radiant_ble_ecomp*`, section 23) served by `src/eq_ble.c` |
 | `dual.conf` | both, through the MPSL gate (two timeslot sessions) |
 | `<kind>_<device>.conf` | a kind on a device: `CONFIG_EQUIPMENT_KIND_<X>=y` and its options, e.g. `stub_devkit.conf` |
 
