@@ -433,7 +433,8 @@ struct radiant_act_fields {
 	uint8_t opcode;
 	uint8_t count;
 	uint8_t present;
-	bool incomplete;     /* a required parameter is missing */
+	bool incomplete;     /* a required parameter is missing (Set Parameter:
+			      * or the value is not its type's length) */
 	bool no_layout;      /* an opcode this decoder has no layout for */
 	int32_t p[RADIANT_ACT_FIELDS_MAX];
 	uint8_t raw[7];      /* Query: bytes 1-7 of a page 70 */

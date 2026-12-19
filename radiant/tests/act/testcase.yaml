@@ -11,3 +11,14 @@ tests:
       - native_sim
     integration_platforms:
       - native_sim
+  radiant.act.production_queues:
+    # The queues at the header's own sizes, the parity replay left out (it
+    # needs the model's unbounded room): the bounds and the overflow paths.
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - RADIANT_ACT_PRODUCTION_QUEUES=1

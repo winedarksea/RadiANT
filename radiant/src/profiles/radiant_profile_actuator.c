@@ -365,6 +365,15 @@ int radiant_act_body_decode(const uint8_t *body, size_t len, bool radiant,
 			out->value = radiant_act_get_le(rest + pos, (unsigned)(n - pos));
 		} else {
 			out->value = radiant_act_get_le(rest + pos, vlen);
+			/* The value's length is fixed by the parameter's type
+			 * (15.1): more bytes on BLE, or a byte other than the
+			 * 0xFF padding after it on RadiANT, is malformed. */
+			for (size_t i = pos + vlen; known && i < n; i++) {
+				if (!radiant || rest[i] != 0xFFu) {
+					out->incomplete = true;
+					break;
+				}
+			}
 		}
 		return 0;
 	}

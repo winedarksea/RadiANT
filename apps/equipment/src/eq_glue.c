@@ -114,15 +114,22 @@ struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
 {
 	struct radiant_act_proc *p = NULL;
 
+	/* The packet's place comes from its sequence number: 0 the start, then
+	 * 1, 2, 3, 1, 2, 3, ... (the ANT burst sequence wraps 3 -> 1). A
+	 * packet whose number is not the one after the last is out of order or
+	 * a lost one in between: the burst is broken and dropped here, before
+	 * the core spends a tag check on bytes in the wrong order. */
 	if (seq == 0u) {
-		if (g->burst_n != 0u) {
+		if (g->burst_n != 0u && g->burst_n != 0xFFu) {
 			g->n.rx_broken++; /* a new burst before the last ended */
 		}
 		g->burst_n = 0u;
-	} else if (g->burst_n == 0u || g->burst_n >= 3u) {
-		/* A continuation with no start, or past three packets: drop
-		 * until the next start. */
-		g->n.rx_broken++;
+	} else if (g->burst_n == 0u || g->burst_n >= 3u || seq != g->burst_n) {
+		/* A continuation with no start, out of order, or past three
+		 * packets: drop until the next start. */
+		if (g->burst_n != 0xFFu) {
+			g->n.rx_broken++;
+		}
 		g->burst_n = 0xFFu;
 	}
 	if (g->burst_n == 0xFFu) {
@@ -164,17 +171,8 @@ struct radiant_act_proc *eq_glue_frame(struct eq_glue *g, int64_t now,
 
 bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block)
 {
-	if (!radiant_act_resume(&g->core, block)) {
-		return false;
-	}
-	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
-		struct radiant_act_slot *s = &g->core.slots[i];
-
-		if (s->used && s->has_last_counter) {
-			s->session_active = true;
-		}
-	}
-	return true;
+	/* the core resumes the control sessions with the session id */
+	return radiant_act_resume(&g->core, block);
 }
 
 /* ── Stored records ─────────────────────────────────────────────────────── */
@@ -315,5 +313,9 @@ int eq_nvm_xauth_config(struct radiant_act_config *cfg, const struct eq_nvm_xaut
 	cfg->has_root = r->has_root != 0u;
 	memcpy(cfg->k_bcast, r->k_bcast, sizeof(cfg->k_bcast));
 	cfg->generation = r->generation;
+	/* E under this root: the first session advances it before first use
+	 * (28.2.4), so no (E, index) repeats after a restart */
+	cfg->has_epoch = r->has_root != 0u && r->epoch >= 0 && r->epoch <= 0xFFFF;
+	cfg->epoch = cfg->has_epoch ? (uint16_t)r->epoch : 0u;
 	return 0;
 }

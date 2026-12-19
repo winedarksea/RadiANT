@@ -43,11 +43,22 @@ What a run exercises (the C test's coverage is exactly this list):
   epoch, page 1 byte 7 window tags, page 49 subpage 3, the root set after
   each accepted Request Control (and its frames on page 60);
 - time: 5 ms ticks between messages, idle gaps to 3 s, message periods of
-  the kind (250 ms).
+  the kind (250 ms);
+- the wider command menu (extra_fields): Query, Keep Alive, Input (actions
+  0-3), Apply Preset, Restore, Reset Counters, Get Descriptor, Remove
+  Controller (its own slot, another's, a slot that is not there), Set Role,
+  Open Window (each window), Teach, Set Parameter of the input map
+  (parameter 9, entries in and past the list) and Set Parameter at a length
+  its type does not fix;
+- the configuration-app role, new pairings during a run (some pending), a
+  raw Add-On body on page 32, and short scenarios: a move superseded, a
+  move cancelled, a flash write failing under Remove Controller and then
+  succeeding (the root rotation);
+- the stale-session answer's clear window (page 48 and page 33 only).
 
 Not covered here (the ztest suites cover them directly, or Phase 4
 will): the pairing window's X25519 exchange (test_act_core.c runs it end
-to end), an input map written by Set Parameter, teach, the standby grid.
+to end), teach completed by a press (test_act_fixes.c), the standby grid.
 
 `--ble` writes a second corpus, radiant/tests/ble_ecomp/src/
 ble_parity_corpus.h, for the BLE binding (BleRun below): the same kind and
@@ -192,6 +203,8 @@ class Run:
         self.ops = []          # (op, t, a, data, expect)
         self.ctl = []          # per slot: dict(k, slot, counter, bursts)
         self.steps = steps
+        # the RadiANT corpus's wider menu (BleRun keeps its own stream)
+        self.extended = True
 
     # -- recording --------------------------------------------------------
 
@@ -213,13 +226,22 @@ class Run:
 
     # -- the controllers --------------------------------------------------
 
-    def pair(self, role):
+    def pair(self, role, pending=False):
         k = bytes(self.rnd.getrandbits(8) for _ in range(16))
-        got = self.c.pair_radiant(k, route=A.ROUTE_APP, role=role)
-        self.emit(OP_PAIR, role, k, (got & 0xFF).to_bytes(1, "little"))
+        got = self.c.pair_radiant(k, route=A.ROUTE_APP, role=role,
+                                  pending=pending)
+        data = k + (b"\x01" if pending else b"")
+        self.emit(OP_PAIR, role, data, (got & 0xFF).to_bytes(1, "little"))
         if got >= 0:
+            self.ctl = [x for x in self.ctl if x["slot"] != got]
             self.ctl.append({"k": k, "slot": got, "counter": 1,
                              "bursts": []})
+
+    def prune(self):
+        """Forget controllers whose slot was removed (or reused)."""
+        self.ctl = [x for x in self.ctl
+                    if self.c.slot_of(x["slot"]) is not None and
+                    self.c.slot_of(x["slot"]).k_slot == x["k"]]
 
     def burst(self, ctl, fields, code=0, counter=None, age=0):
         c = self.c
@@ -257,10 +279,13 @@ class Run:
             (3, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 1,
                          "value": r.choice((0, 30, 600, 3600, 65535)),
                          "value_length": 2}),
+            # each at the length its type fixes (15.1): pid 2 two bytes,
+            # pid 3 one byte
             (1, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 2,
-                         "value": r.randrange(0, 4), "value_length": 1}),
+                         "value": r.choice((0, 1, 2, 3, 600)),
+                         "value_length": 2}),
             (1, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 3,
-                         "value": r.randrange(0, 70), "value_length": 2}),
+                         "value": r.randrange(0, 70), "value_length": 1}),
             (1, lambda: {"opcode": A.OP_CLEAR_FAULT}),
             (1, lambda: {"opcode": A.OP_DESCRIBE,
                          "record": r.randrange(0, 9), "b1": 1, "b2": 9,
@@ -277,11 +302,77 @@ class Run:
             pick -= w
         raise AssertionError
 
+    def extra_fields(self, ctl):
+        """The rest of the common opcodes (R-D 12, R-D 4): Query, Keep
+        Alive, Input, presets, Reset Counters, Get Parameter Descriptor,
+        Remove Controller (its own slot and another), Set Controller Role,
+        Open Pairing Window, Teach, the input map (parameter 9), and Set
+        Parameter at a length its type does not fix."""
+        r = self.rnd
+        other = r.choice(self.ctl)["slot"]
+        req = A.encode_page(0, {
+            "command_type": A.REQ_DATA_PAGE, "serial": 0xFFFF,
+            "descriptor_1": r.choice((0, 1, 9, 0xFF)),
+            "descriptor_2": r.choice((0, 1, 0xFF)), "times": 1,
+            "acknowledged": 0,
+            "page": r.choice((48, 49, 50, 51, 52, 53, 57))},
+            page=A.PAGE_REQUEST)
+        entry = bytes([r.choice((0x00, 0x10, 0x20, 0x30)) | ctl["slot"],
+                       r.randrange(3), r.choice((1, 2, 9)),
+                       r.choice((0x01, 0x02, 0x03, 0x0A, 0xF1)),
+                       r.randrange(0, 5)])
+        menu = [
+            (2, lambda: {"opcode": A.OP_QUERY, "query": req[1:8].hex()}),
+            (1, lambda: {"opcode": A.OP_KEEP_ALIVE,
+                         "procedure": r.choice((0, ctl["counter"] - 1)) &
+                         0xFFFF}),
+            (3, lambda: {"opcode": A.OP_INPUT,
+                         "request_sequence": r.randrange(256),
+                         "control_id": r.randrange(3),
+                         "function": r.choice((1, 2, 9)),
+                         "action": r.choice((1, 1, 0, 2, 3)),
+                         "press_id": r.randrange(1, 6),
+                         "press_age_10ms": r.choice((0, 0, 30))}),
+            (1, lambda: {"opcode": A.OP_APPLY_PRESET, "preset": 1}),
+            (1, lambda: {"opcode": A.OP_RESTORE_PREVIOUS}),
+            (1, lambda: {"opcode": A.OP_RESET_COUNTERS, "group": 0xFF}),
+            (1, lambda: {"opcode": A.OP_GET_DESCRIPTOR,
+                         "parameter": r.randrange(0, 12),
+                         "subpage": r.choice((0, 1, 0x10))}),
+            (1, lambda: {"opcode": A.OP_REMOVE_CONTROLLER,
+                         "slot": r.choice((ctl["slot"], other, 14))}),
+            (1, lambda: {"opcode": A.OP_SET_ROLE, "slot": other,
+                         "role": r.choice((0, 1, 2, 4, 9))}),
+            (1, lambda: {"opcode": A.OP_OPEN_WINDOW,
+                         "window": r.choice((1, 2, 3))}),
+            (2, lambda: {"opcode": A.OP_TEACH, "step": r.randrange(5),
+                         "action": r.choice((0x01, 0x02)),
+                         "value": r.choice((1, 0xFF))}),
+            (2, lambda: {"opcode": A.OP_SET_PARAMETER,
+                         "parameter": A.P_INPUT_MAP,
+                         "index": r.randrange(0, 17),
+                         "value": int.from_bytes(entry if r.random() < 0.8
+                                                 else b"\xFF" * 5, "little"),
+                         "value_length": 5}),
+            (1, lambda: {"opcode": A.OP_SET_PARAMETER, "parameter": 3,
+                         "value": r.randrange(0, 70), "value_length": 2}),
+        ]
+        total = sum(w for w, _ in menu)
+        pick = r.randrange(total)
+        for w, f in menu:
+            if pick < w:
+                return f()
+            pick -= w
+        raise AssertionError
+
     def command(self):
         r = self.rnd
         ctl = r.choice(self.ctl)
         try:
-            fields = self.fields()
+            if getattr(self, "extended", False) and r.random() < 0.3:
+                fields = self.extra_fields(ctl)
+            else:
+                fields = self.fields()
             code = r.choice((0, 0, 0, 3, 7, 15))
             data = bytearray(self.burst(ctl, fields, code))
         except (ValueError, KeyError):
@@ -292,6 +383,43 @@ class Run:
         elif roll < 0.09:
             data[2] ^= 0x01                 # the wrong session check byte
         self.rx(bytes(data))
+        if getattr(self, "extended", False):
+            self.prune()
+
+    def scenario(self):
+        """Outcomes a random command rarely reaches: a motion cancelled or
+        superseded before it completes, and a removal that cannot be
+        written (X_AUTH fails closed: Remove Controller ends failed)."""
+        r = self.rnd
+        ctl = r.choice(self.ctl)
+        pick = r.randrange(3)
+        self.rx(self.burst(ctl, {"opcode": A.OP_MOVE_TO,
+                                 "target": r.choice((20, 80))}))
+        if pick == 0:
+            self.rx(self.burst(ctl, {"opcode": A.OP_CANCEL}))
+        elif pick == 1:
+            self.rx(self.burst(ctl, {"opcode": A.OP_MOVE_TO, "target": 50}))
+        else:
+            self.c.s28.flash_ok = False
+            self.emit(OP_FLASH, 0)
+            # its own slot: every role may remove that one (28.1.6)
+            self.rx(self.burst(ctl, {"opcode": A.OP_REMOVE_CONTROLLER,
+                                     "slot": ctl["slot"]}))
+            self.c.s28.flash_ok = True
+            self.emit(OP_FLASH, 1)
+            self.prune()
+
+    def add_on_radiant(self):
+        """Add Controller on page 32: written over BLE only (15.1)."""
+        ctl = self.rnd.choice(self.ctl)
+        c = self.c
+        body = bytes([A.OP_ADD_CONTROLLER, 0, 0, 1, 2, 3, 4, 5])
+        k_sess = A.k_session(ctl["k"], c.session_id, c.devnum)
+        counter = ctl["counter"]
+        ctl["counter"] += 1
+        self.rx(A.encode_command_burst(k_sess, c.device_type, c.devnum,
+                                       c.session_id, ctl["slot"], 0, counter,
+                                       0, body))
 
     def kind_opcode(self):
         ctl = self.rnd.choice(self.ctl)
@@ -374,7 +502,13 @@ class Run:
     def local(self):
         r = self.rnd
         c = self.c
-        pick = r.randrange(9)
+        pick = r.randrange(10 if getattr(self, "extended", False) else 9)
+        if pick == 9:
+            # a failed flash write and its recovery: X_AUTH fails closed
+            ok = r.random() < 0.6
+            c.s28.flash_ok = ok
+            self.emit(OP_FLASH, int(ok))
+            return
         if pick == 0:
             c.lock_now()
             self.emit(OP_LOCK)
@@ -421,11 +555,31 @@ class Run:
         # every third seed is calm: the queues drain and the routine
         # rotation (discovery, cadence pages, faults, X_AUTH windows) runs
         calm = self.seed % 3 == 0
+        # `extended` (this corpus, not the kind corpora built on Run, whose
+        # C replays take the original menu): the configuration-app role,
+        # pairings during the run, Add-On bodies and the scenarios
+        ext = getattr(self, "extended", False)
+        roles = (A.ROLE_RIDER, A.ROLE_HEAD_UNIT, A.ROLE_SERVICE,
+                 A.ROLE_CONFIG_APP)
         for _ in range(self.steps):
+            if ext and not self.ctl:
+                self.pair(r.choice(roles))
             roll = r.random()
             if calm and r.random() < 0.6:
                 self.message()
                 continue
+            if ext:
+                if r.random() < 0.03:
+                    # a new controller: the table fills (and refuses), and
+                    # a pending slot takes Request Control and nothing else
+                    self.pair(r.choice(roles), pending=r.random() < 0.3)
+                    continue
+                if r.random() < 0.01:
+                    self.add_on_radiant()
+                    continue
+                if r.random() < 0.04:
+                    self.scenario()
+                    continue
             if roll < 0.40:
                 self.message()
             elif roll < 0.68:

@@ -275,10 +275,84 @@ ZTEST(rm_link, test_new_session_at_component)
 	component_start();
 	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
 	(void)press(0, 0);
+	zassert_equal(stub_state()->position, 0, "the old session's input is not run");
 	periods(4); /* page 48 goes in the first messages after the start */
 	zassert_equal(l.ctl.session_id, g.core.session_id);
 	zassert_ok(press(0, 0));
-	zassert_true(stub_state()->position >= 1);
+	zassert_equal(stub_state()->position, 1, "the next input runs, once");
+}
+
+/* An input with no session is refused (-EAGAIN), never sent, and leaves no
+ * control down: the remote asks for page 48 instead, and the next input
+ * goes through. */
+ZTEST(rm_link, test_input_without_session)
+{
+	struct rm_pairing saved;
+	int frames;
+
+	pair();
+	saved = air.stored;
+	saved.have_session = 0u;
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, &saved);
+	zassert_equal(l.state, RM_READY);
+	zassert_false(l.ctl.have_session);
+	frames = air.sent_frames;
+	zassert_equal(rm_link_input(&l, now, 0, true), -EAGAIN);
+	zassert_false(l.down[0], "no held or released may follow it");
+	zassert_true(l.n.session_asks >= 1u);
+	zassert_ok(rm_link_input(&l, now, 0, false), "a release of nothing");
+	periods(6);
+	zassert_true(l.ctl.have_session, "page 48 heard");
+	zassert_equal(stub_state()->position, 0, "the refused press never ran");
+	zassert_true(air.sent_frames > frames, "the page 70 ask went out");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* A control held: *held* frames at the keep-alive interval while it is
+ * down, none after the release. */
+ZTEST(rm_link, test_hold_then_release)
+{
+	uint32_t frames;
+
+	pair();
+	frames = l.n.frames;
+	zassert_ok(rm_link_input(&l, now, 2, true));
+	periods(6);
+	zassert_true(l.n.frames >= frames + 4u, "the press and its helds (%u)",
+		     l.n.frames - frames);
+	zassert_ok(rm_link_input(&l, now, 2, false));
+	periods(8);
+	zassert_false(rm_link_busy(&l));
+	frames = l.n.frames;
+	periods(8);
+	zassert_equal(l.n.frames, frames, "nothing after the release");
+	zassert_equal(l.n.expired, 0u);
+}
+
+/* The component loses power inside the window: the pairing fails, nothing
+ * is stored, and inputs are refused. */
+ZTEST(rm_link, test_pairing_fails_when_window_lost)
+{
+	uint8_t scalar[32];
+	int i;
+
+	memset(scalar, 0x5A, sizeof(scalar));
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, NULL);
+	zassert_ok(rm_link_pair(&l, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar,
+				g.core.device_type, 8192u));
+	zassert_true(rm_link_candidate(&l, now, DEVNUM));
+	radiant_act_power_loss(&g.core, now, 0);
+	zassert_equal(g.core.window, RADIANT_ACT_WINDOW_CLOSED);
+	for (i = 0; i < 1200 && l.state == RM_PAIRING; i++) {
+		period(true);
+	}
+	zassert_equal(l.state, RM_FAILED, "state %d", l.state);
+	zassert_false(air.stored.valid, "nothing stored");
+	zassert_equal(radiant_act_used_slots(&g.core), 0);
+	zassert_equal(rm_link_input(&l, now, 0, true), -ENOTCONN);
 }
 
 /* Unpaired, an input is refused at once and nothing is sent. */

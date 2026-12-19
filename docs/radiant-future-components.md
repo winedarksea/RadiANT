@@ -961,7 +961,7 @@ verdict means a forgery.
   and full scale (service). Reset service counters (service). There is
   **no Motion class**.
 - **Communication-loss behaviour**: not applicable, because nothing moves.
-  Declared as *Hold*.
+  Declared *not applicable* (14), as in the v1 freeze (section 3.12).
 - **Events**: application (the summary), ABS episode, ABS fault and
   recovery, pad wear low, over-temperature, sensor fault, calibration
   changed.
