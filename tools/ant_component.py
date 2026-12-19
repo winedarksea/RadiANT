@@ -783,7 +783,7 @@ KIND_PAGES = {
             f("wheel_lift", 7)],
         3: [f("application", 1, 0, 16), f("start", 3, 0, 24),
             f("duration", 6, 0, 16)],
-        4: [f("application_lo", 1), f("peak_effort", 2), f("episodes", 3),
+        4: [f("application_lo", 1), f("peak_effort", 2), f("abs_episodes", 3),
             f("entry_speed", 4, 0, 16), f("exit_speed", 6, 0, 16)],
         5: [f("application_lo", 1), f("distance", 2, 0, 16),
             f("work", 4, 0, 16)],
@@ -6127,10 +6127,18 @@ class Brake(Component):
     latency = (LATENCY_NO_COMMAND, LATENCY_NO_COMMAND)
     REPEAT_AFTER_EDGE = 3
 
+    # Declaration 17 (3.10): the quantity id of each effort source (2.5:
+    # lever position, line pressure, force, torque) and a full scale for a
+    # device that names none (100.00 % travel, 80.00 bar, 1000 N, 100.0 N m).
+    EFFORT_QUANTITY = {1: 8, 2: 9, 3: 10, 4: 11}
+    EFFORT_FULL_SCALE = {1: 10000, 2: 8000, 3: 1000, 4: 1000}
+
     def __init__(self, abs_fitted=True, demand_source=1, engagement_source=1,
-                 effort_source=1, refresh_10ms=10, **kw):
+                 effort_source=1, refresh_10ms=10, effort_full_scale=None,
+                 **kw):
         self.abs_fitted = abs_fitted
         self.sources = (demand_source, engagement_source, effort_source)
+        self.effort_full_scale = effort_full_scale
         self.refresh_10ms = refresh_10ms
         # Signals (3.3, page 1 byte 1): 0 released, 1 applied, 2 not
         # available, 3 not supported.
@@ -6148,6 +6156,7 @@ class Brake(Component):
         self.cycles = 0
         self.wheel_lift = 0
         self.in_episode = False
+        self.episode_t = None
         self.calibration_needed = False
         super().__init__(**kw)
 
@@ -6166,10 +6175,18 @@ class Brake(Component):
         return COMM_NOT_APPLICABLE
 
     def kind_declarations(self):
-        return [(16, {"demand_source": self.sources[0],
-                      "engagement_source": self.sources[1],
-                      "effort_source": self.sources[2],
-                      "refresh_10ms": self.params.get(18, self.refresh_10ms)})]
+        out = [(16, {"demand_source": self.sources[0],
+                     "engagement_source": self.sources[1],
+                     "effort_source": self.sources[2],
+                     "refresh_10ms": self.params.get(18, self.refresh_10ms)})]
+        # 3.5: effort's full scale is conditional on effort being reported
+        quantity = self.EFFORT_QUANTITY.get(self.sources[2])
+        if quantity is not None:
+            out.append((17, {"quantity": quantity, "full_scale":
+                             self.effort_full_scale if self.effort_full_scale
+                             is not None else
+                             self.EFFORT_FULL_SCALE[self.sources[2]]}))
+        return out
 
     def validate_kind(self, proc):
         f = proc.fields
@@ -6191,6 +6208,9 @@ class Brake(Component):
         self.params[21] = proc.fields["abs_mode"]
         self.abs_state = 4 if proc.fields["abs_mode"] == 0 else 1
         self.config_rev = (self.config_rev + 1) & 0xFF
+        # Page 1 byte 6 changed: a new snapshot (actuator 12.5).
+        self.state_page_changed()
+        self.notify_data()
         self._done(proc)
 
     def reset_counters(self, group):
@@ -6283,6 +6303,7 @@ class Brake(Component):
             return
         if not self.in_episode:
             self.in_episode = True
+            self.episode_t = self.now
             self.abs_state = 2
             self.episodes = (self.episodes + 1) & 0xFFFF
             if self.application is not None:
@@ -6292,14 +6313,27 @@ class Brake(Component):
         self.cycles = (self.cycles + 1) & 0xFFFF
 
     def abs_end(self):
-        """The end of control: the episode is logged."""
+        """The end of control: the episode is logged (3.12 event 17: the
+        episode count and the episode's duration, uint16, 10 ms; saturating
+        at 0xFFFC as page 3's duration does)."""
         if not self.in_episode:
             return
         self.in_episode = False
         self.abs_state = 1
+        duration = min(0xFFFC, int((self.now - self.episode_t) // 10))
         self.log_event(EV_ABS_EPISODE, list(le(self.episodes, 2)) +
-                       [min(0xFF, self.cycles)])
+                       list(le(duration, 2)))
         self.state_page_changed()
+
+    def wheel_lift_seen(self):
+        """The ABS unit saw the rear wheel lift (page 2 byte 7, wrapping)."""
+        if self.abs_fitted:
+            self.wheel_lift = (self.wheel_lift + 1) & 0xFF
+
+    # Page 2 byte 1 bits 4-7: the category of each of the maker's modes
+    # (parameter 21's Off, Road, Trail, Wet). Off is ABS state 4 on page 1,
+    # not a category, so mode 0 reads "other".
+    ABS_CATEGORY = {0: 0, 1: 1, 2: 2, 3: 3}
 
     def _pick(self, n):
         if self.edge_left and not (self.wake48 or self.tagged_q):
@@ -6329,7 +6363,7 @@ class Brake(Component):
         if page == 4:       # no speed source: speeds not supported
             return encode_page(self.kind, {
                 "application_lo": a["number"] & 0xFF, "peak_effort": a["peak"],
-                "episodes": min(0xFF, a["episodes"]), "entry_speed": 0xFFFD,
+                "abs_episodes": min(0xFF, a["episodes"]), "entry_speed": 0xFFFD,
                 "exit_speed": 0xFFFD}, page=4)
         return encode_page(self.kind, {
             "application_lo": a["number"] & 0xFF, "distance": 0xFFFD,
@@ -6347,7 +6381,8 @@ class Brake(Component):
                 "calibration_needed": int(self.calibration_needed)}, page=1)
         if page == 2 and self.abs_fitted:
             return encode_page(self.kind, {
-                "seq": self.seq, "category": 1,
+                "seq": self.seq,
+                "category": self.ABS_CATEGORY.get(self.params.get(21, 1), 15),
                 "abs_mode": self.params.get(21, 1), "episodes": self.episodes,
                 "cycles": self.cycles, "wheel_lift": self.wheel_lift}, page=2)
         return None

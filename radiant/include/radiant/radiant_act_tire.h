@@ -8,7 +8,7 @@
  *
  * Provenance: this project's own specification. The reference model is
  * tools/ant_component.py, class Tire; this file follows it rule for rule
- * (tools/ec_kind_parity.py replays the model's random runs against it,
+ * (tools/ec_kind_parity.py tire replays the model's random runs against it,
  * byte for byte, on both radios).
  *
  * What it adds to the core:

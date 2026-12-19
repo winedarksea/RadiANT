@@ -46,6 +46,14 @@ reads.
   Transmit power stops at +4 dBm on these parts, and the low-power option is not
   offered on the nRF52810 and nRF52805.
 
+- Equipment Component brake (kind 3, device type `0x63`, provisional):
+  `CONFIG_RADIANT_ACT_BRAKE` reports a brake's demand, engagement and effort,
+  its application count and the age of the last change, ABS episodes, and a
+  summary of each application, on RadiANT and as BLE Brake Data. It never
+  applies or releases a brake. Reporting is best effort, with no latency
+  target. `apps/equipment` builds the two reference devices: a lever switch
+  (`brake_lever.conf`) and a hydraulic brake with ABS (`brake_abs.conf`).
+
 ### Changed
 
 - The heart-rate strap preset (`apps/hrm_ble/dual.conf`) no longer sends a

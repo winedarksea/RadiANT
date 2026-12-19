@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * The reference model's tire transcripts (tools/ec_kind_parity.py, the
+ * The reference model's tire transcripts (tools/ec_kind_parity.py tire, the
  * generated tire_parity_corpus.h) replayed against radiant_act_tire.c on
  * radiant_act_core, and for the BLE runs wrapped by
  * radiant_ble_ecomp_core.c: the same reference device (section 6, devices

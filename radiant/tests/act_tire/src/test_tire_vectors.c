@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * The tire's byte vectors (tools/gen_ecomp_tire_vectors.py's tire_vectors.h, from
+ * The tire's byte vectors (tools/gen_ecomp_kind_vectors.py tire's tire_vectors.h, from
  * tests/vectors/ecomp/tire.json and the reference model): pages 1-4
  * encoded from their fields and decoded back, the Control Point's
  * SET_PRESSURE through the common decoder with the tire's layout, the

@@ -5,9 +5,9 @@
  *
  * Provenance: this project's own specification. The reference model is
  * tools/ant_component.py, class Tire; each function names the model's
- * method it ports, and tools/ec_kind_parity.py checks the two against each
- * other byte for byte. Points the owner has not ruled on follow the model
- * and are marked OWNER-PENDING.
+ * method it ports, and tools/ec_kind_parity.py tire checks the two against
+ * each other byte for byte. Points the owner has not ruled on follow the
+ * model and are marked OWNER-PENDING.
  *
  * The pressure is a double, as the model's float: every expression keeps
  * the model's order of operations, and the roundings the model does with
