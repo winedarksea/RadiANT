@@ -41,7 +41,7 @@
               {
                 "page": 1,
                 "fields": {"requested": 33, "speed": 33, "changing": 0, "last_state": "COMPLETED"},
-                "hex": "010321210203FFFF"
+                "hex": "010421210203FFFF"
               }
             ],
             "gatt": [

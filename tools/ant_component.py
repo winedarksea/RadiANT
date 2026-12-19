@@ -5701,9 +5701,14 @@ class Dropper(_Moving):
 
     def __init__(self, post_type=1, position_sensing=True, travel=1500,
                  max_release=0, default_release=REL_LATCHED, rate_pct_ms=0.2,
-                 **kw):
+                 simulated=True, **kw):
         self.post_type = post_type
         self.sensing = position_sensing
+        # The model simulates the post (its dead reckoning is the
+        # position). False on a sensing post: the position is known only
+        # from measure(), unknown until the first reading (24.2).
+        self.simulated = simulated
+        self.known = simulated or not position_sensing
         self.travel = travel
         self.rate = rate_pct_ms
         self.position = 100.0
@@ -5763,6 +5768,10 @@ class Dropper(_Moving):
                     return REJECTED, R_OUT_OF_RANGE
             if rk == REL_CONDITIONAL and arg & 0xFF not in (0, 1, 2):
                 return REJECTED, R_NOT_SUPPORTED
+            # 24.3: a targeted or conditional argument is byte 1; byte 2
+            # is 0xFF
+            if rk in (REL_TARGETED, REL_CONDITIONAL) and arg >> 8 != 0xFF:
+                return REJECTED, R_INVALID_PARAMETER
         if proc.opcode == OP_SET_POSITION and f["semantic"] not in (0, 1):
             return REJECTED, R_NOT_SUPPORTED
         if proc.opcode == OP_MOVE_TO:
@@ -5782,11 +5791,21 @@ class Dropper(_Moving):
         arg = f.get("argument", 0xFFFF)
         self._release(proc, rk, arg)
 
+    def _reckons(self):
+        """Dead reckoning moves the position: a simulated post, or one with
+        no position sensing (its basis is *assumed*)."""
+        return self.simulated or not self.sensing
+
     def _release(self, proc, rk, arg):
         if self._gate_or_refuse(proc, powered=False, to_safe=True):
             return
+        # a target or an end needs the position (24.2)
+        if not self.known and (rk == REL_TARGETED or rk == REL_CONDITIONAL
+                               and arg & 0xFF != COND_SETTLED):
+            return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
         data = proc.data
         data["kind"] = rk
+        self.target = None              # a release supersedes a move
         if rk == REL_TIMED:
             data["until"] = self.now + 100.0 * (
                 arg if arg not in (0xFFFF, None) else self.params.get(17, 20))
@@ -5860,6 +5879,24 @@ class Dropper(_Moving):
             return self._done(proc, BASIS_ALREADY)
         self._done(proc)
 
+    def motion_survives(self, proc, reason):
+        """The common rule (12.12, 9): a release is no powered motion and
+        goes to the safe state, so a fault or a low battery leaves it; a
+        powered move to extended (the safe state) goes on too. The lock
+        ends both."""
+        if reason == R_LOCKED:
+            return False
+        return proc is self.release_proc or self.target == 100
+
+    def measure(self, pct):
+        """The position sensor's reading, % (a real sensing post)."""
+        v = float(min(100, pct))
+        if not self.known or v != self.position:
+            self.settled_since = self.now
+            self.state_page_changed()
+        self.position = v
+        self.known = True
+
     def stop_motion(self):
         if self.release_proc is not None and self.release_proc is self.motion:
             proc = self.release_proc
@@ -5900,8 +5937,12 @@ class Dropper(_Moving):
         self.op_set_position(proc)
 
     def _move(self, proc, target):
-        if self._gate_or_refuse(proc):
+        # 9: a move to the safe state (extended) is obeyed on a fault or a
+        # low battery
+        if self._gate_or_refuse(proc, to_safe=target == 100):
             return
+        if not self.known:
+            return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
         if self.release_proc is not None:
             self._end_release(END_COMMAND, proc.slot)
         self._supersede_motion(proc)
@@ -5935,7 +5976,8 @@ class Dropper(_Moving):
         dt = self.now - getattr(self, "_last_tick", self.now)
         self._last_tick = self.now
         rp = self.release_proc
-        if rp is not None and not self.powered and self.force and dt > 0:
+        if rp is not None and not self.powered and self.force and dt > 0 \
+                and self._reckons():
             before = self.position
             self.position = min(100.0, max(0.0, self.position +
                                            self.force * self.rate * dt))
@@ -5954,6 +5996,14 @@ class Dropper(_Moving):
                     (self.position <= d["target"]) == d["above"] or
                     abs(self.position - d["target"]) < 0.5):
                 self._end_release(END_TARGET)
+            elif kind == REL_TARGETED and (
+                    self.force > 0 and self.position >= 100.0 or
+                    self.force < 0 and self.position <= 0.0) and \
+                    self._condition(COND_SETTLED):
+                # settled at the end the force holds it against, away from
+                # the target: the release ends there (it never would).
+                # OWNER-PENDING: its cause, 5 *condition met* here.
+                self._end_release(END_CONDITION)
             elif kind == REL_CONDITIONAL and self._condition(d["condition"]):
                 self._end_release(END_CONDITION)
             elif kind == REL_LATCHED and self.params.get(18) and \
@@ -5962,13 +6012,16 @@ class Dropper(_Moving):
         m = self.motion
         if self.powered and m is not None and m.state == EXECUTING and \
                 self.target is not None:
-            step = self.rate * dt
-            if abs(self.target - self.position) <= step:
+            # a real sensing post arrives on a reading
+            step = self.rate * dt if self._reckons() else 0.5
+            if abs(self.target - self.position) <= step or (
+                    not self._reckons() and
+                    abs(self.target - self.position) < 0.5):
                 self.position = float(self.target)
                 self.target = None
                 self._set(m, COMPLETED, BASIS_MEASURED if self.sensing
                           else BASIS_ASSUMED)
-            else:
+            elif self._reckons():
                 self.position += step if self.target > self.position else -step
 
     def _condition(self, cond):
@@ -5992,14 +6045,16 @@ class Dropper(_Moving):
             int(self.locked) << 7
 
     def _basis(self):
+        if not self.known:
+            return BASIS_UNKNOWN                # 24.2
         if self.sensing:
             return BASIS_MEASURED
         return BASIS_ASSUMED if not self.release else BASIS_UNKNOWN
 
     def kind_page(self, page):
         last_state, last_slot = self.last_byte()
-        pos = int(round(self.position)) if self.sensing or not self.release \
-            else 0xFF
+        pos = int(round(self.position)) if self.known and (
+            self.sensing or not self.release) else 0xFF
         if page == 1:
             return encode_page(self.kind, {
                 "seq": self.seq, "mode": self.mode, "position": pos,
@@ -6013,8 +6068,8 @@ class Dropper(_Moving):
         if page == 2:
             return encode_page(self.kind, {
                 "seq": self.seq,
-                "height": int(self.position * self.travel / 100)
-                if self.sensing else 0xFFFD,
+                "height": 0xFFFD if not self.sensing else 0xFFFF
+                if not self.known else int(self.position * self.travel / 100),
                 "travel": self.travel, "release_count": self.release_count,
                 "decision_reason": self.decision_reason}, page=2)
         return None
@@ -6057,6 +6112,13 @@ class Suspension(_Moving):
                  fallback_setting=SEM_OPEN, change_ms=150.0, element_type=1,
                  power_loss=0, total_travel=0xFFFF, travel=False, **kw):
         self.settings = list(settings)          # [(semantic, rank)]
+        # 25.1 row 18: ids 0-3, 16-31, 0xF0-0xFC; the fallback one of them
+        for sem, _rank in self.settings:
+            if not (sem <= 3 or 16 <= sem <= 31 or 0xF0 <= sem <= 0xFC):
+                raise ValueError("setting %d is no semantic id" % sem)
+        if fallback_setting not in [s for s, _r in self.settings]:
+            raise ValueError("fallback setting %d is not a setting"
+                             % fallback_setting)
         self.fallback_setting = fallback_setting
         self.change_ms = change_ms
         self.element_type = element_type        # declaration 16 byte 2
@@ -6179,9 +6241,10 @@ class Suspension(_Moving):
         by a rider override. Returns True if it changed."""
         if self.mode != MODE_AUTOMATIC or self.locked or \
                 self._override_active() or setting == self.setting or \
-                self.target is not None:
+                self.target is not None or self.battery_low():
             # a change in flight is not overtaken: its completion would
-            # overwrite the automation's setting with no event
+            # overwrite the automation's setting with no event; and a
+            # setting change is powered (9: blocked below the threshold)
             return False
         before = self.setting
         self.setting = setting
@@ -6190,6 +6253,11 @@ class Suspension(_Moving):
         self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, setting])
         self.state_page_changed()
         return True
+
+    def motion_survives(self, proc, reason):
+        """The common rule (12.12, 9): the element's own fallback to its
+        safe setting goes on under a fault or a low battery."""
+        return proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY)
 
     def fallback(self):
         proc = Procedure(COMPONENT, 0, OP_SET_POSITION, CLS_MOTION,
@@ -6655,10 +6723,11 @@ class Aero(_Moving):
         return self.lock
 
     def motion_survives(self, proc, reason):
-        """Aero ends its own motions: LOCK starts the motion to the lock
-        position, a low battery its fallback, a jam fails the motion
-        (jam_now); the common rule leaves them to it."""
-        return True
+        """The common rule (12.12, 9) spares the one motion to the lock
+        position (it passes no gate) and the element's own fallback move to
+        its safe position under a fault or a low battery."""
+        return proc is self.lock_proc or (
+            proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY))
 
     def _basis(self):
         if self.lock == LOCK_NOT_VERIFIED or self.feedback == 0:
@@ -7017,6 +7086,9 @@ TIRE_MAINTAIN = MODE_AUTOMATIC
 V_VALID, V_STALE, V_INVALID = 0, 1, 2
 # Page 53 records (severity, part, failure) of FC 2.14's table.
 TIRE_FAULT_SENSOR = (2, 4, 3)    # not working, sensor, no signal
+# Without a simulated sensor, the ages before the first reading: both page
+# 2 ages saturate (radiant_act_tire.h RADIANT_ACT_TIRE_NO_READING_MS).
+TIRE_NO_READING_MS = 252000.0
 TIRE_FAULT_LEAK = (1, 0, 8)      # degraded, other, leaking
 EV_TIRE_COMPLETED, EV_TIRE_LEAK = 16, 17
 EV_TIRE_REFUSED_BY_LIMIT, EV_TIRE_LIMITS_CHANGED = 21, 22
@@ -7043,12 +7115,20 @@ class Tire(_Moving):
                  inflate_rate=20.0, deflate_rate=50.0, min_wheel_speed=0xFD,
                  static_only=False, settle_ms=0xFFFD, pressure=3000.0,
                  has_lock=False, quality=(20, 0xFD, 10, 20), inflate_per_km=100,
-                 **kw):
+                 simulated_sensor=True, **kw):
         self.inflate = inflate
         self.inflate_per_km = inflate_per_km    # hPa/km, a wheel-driven pump
         # Declaration 18: accuracy fixed (hPa), accuracy scaling (0.1 %),
-        # resolution (hPa), minimum tolerance (hPa).
-        self.quality = quality
+        # resolution (hPa, the one targets are taken at), minimum
+        # tolerance (hPa).
+        self.quality = (quality[0], quality[1], min(0xFF, resolution),
+                        quality[3])
+        # The model simulates the pump, valves and sensor: its dead
+        # reckoning is the reading, and `pressure` the first valid one.
+        # False: the pressure is known only from measure(), a change
+        # completes on a reading, and one with no reading for the step
+        # basis age fails *sensor* (5.6, 5.8 rule 7), as on a real device.
+        self.simulated_sensor = simulated_sensor
         self.deflate = deflate
         self.source = source
         self.hw = (hw_floor, hw_ceiling)
@@ -7074,6 +7154,14 @@ class Tire(_Moving):
         self.measured_t = self.now
         self.verified = self.pressure      # last static, settled reading (5.3)
         self.verified_t = self.now
+        self.last_valid = self.pressure     # HOLD's target (5.6)
+        if not simulated_sensor:
+            # no reading yet: nothing invented; the ages saturate
+            self.pressure = 0.0
+            self.valid = False
+            self.last_valid = None
+            self.verified = 0.0
+            self.measured_t = self.verified_t = self.now - TIRE_NO_READING_MS
 
     def default_features(self):
         """Bits 16-31 as FC 5.12 defines them: 16 inflate, 17 deflate,
@@ -7114,6 +7202,7 @@ class Tire(_Moving):
         self.valid = valid
         if valid:
             self.measured_t = self.now
+            self.last_valid = self.pressure
             if self.motion is None or self.motion.state != EXECUTING:
                 self._verify()
         elif self.motion is not None and self.motion.state == EXECUTING:
@@ -7170,7 +7259,20 @@ class Tire(_Moving):
                 return REJECTED, R_OUT_OF_RANGE
         if p.get(16) is not None and p.get(17) is not None and p[16] > p[17]:
             return REJECTED, R_OUT_OF_RANGE
+        # 5.3: a tolerance below the declared minimum is refused
+        if pid == 22 and value < self.quality[3]:
+            return REJECTED, R_OUT_OF_RANGE
+        # 5.8 rule 4: the declared communication-loss behaviour is Hold
+        if pid == P_COMM_LOSS_BEHAVIOUR and value != COMM_HOLD:
+            return REJECTED, R_NOT_SUPPORTED
         return None
+
+    def target_allowed(self, target, start):
+        """5.4, 5.8 rules 2 and 3: inside the effective limits and at most
+        the maximum change from `start`, whoever set it."""
+        lim = self.limits()
+        return lim is not None and lim[0] <= target <= lim[1] and \
+            abs(target - start) <= (self.params.get(24) or 0xFFFC)
 
     def tolerance(self):
         return self.params.get(22) or 50
@@ -7191,7 +7293,9 @@ class Tire(_Moving):
             self.log_event(EV_TIRE_REFUSED_BY_LIMIT, list(
                 _u16(target) + _u16(lim[0] if target < lim[0] else lim[1])))
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
-        if abs(target - self.pressure) > (self.params.get(24) or 0xFFFC):
+        # (from a valid pressure only: an invalid one is check 5's)
+        if self.valid and abs(target - self.pressure) > \
+                (self.params.get(24) or 0xFFFC):
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         if self._gate_or_refuse(proc):
             return
@@ -7283,7 +7387,11 @@ class Tire(_Moving):
         m = self.motion
         if m is not None and not m.terminal:
             self._set(m, CANCELLED, R_NONE)
-        self.target = round(self.pressure) if self.valid else self.target
+        # 5.6: the last valid pressure
+        if self.valid:
+            self.target = round(self.pressure)
+        elif self.last_valid is not None:
+            self.target = round(self.last_valid)
         self._done(proc)
 
     def op_cancel(self, proc):
@@ -7330,7 +7438,20 @@ class Tire(_Moving):
         if proc.opcode == OP_SET_MODE and not self.set_mode_ok(
                 proc.fields["mode"]):
             return REJECTED, R_NOT_SUPPORTED
+        # 5.14: STEP's n is +1 (up) or -1 (down)
+        if proc.opcode == OP_STEP and proc.fields["steps"] not in (1, -1):
+            return REJECTED, R_OUT_OF_RANGE
         return None
+
+    def stop_motion(self):
+        """The common rule ended the change (the lock, a fault): the target
+        as it was before the change, as a failed change leaves it."""
+        m = self.motion
+        self.target, self.target_set = m.data.pop("prev_target", (None, False))
+
+    def motion_survives(self, proc, reason):
+        """A low battery is the tire's own (on_low_battery, 5.8 rule 5)."""
+        return reason == R_BATTERY
 
     def on_low_battery(self):
         m = self.motion
@@ -7377,8 +7498,13 @@ class Tire(_Moving):
         if m.data.get("t_run") is not None and self.now - m.data["t_run"] >= \
                 self._execution_limit_ms(m):
             return self._fail(m, R_TOO_HOT if self.too_hot else R_TIMEOUT)
+        # 5.4, 5.8 rules 2 and 3: the limits as they are now, every change
+        if not self.target_allowed(self.target, m.data["start"]):
+            return self._fail(m, R_OUT_OF_RANGE)
         if not self._advance_state(m):
             return
+        if not self.simulated_sensor:
+            return self._tick_measured(m)
         up = self.target > self.pressure
         if up and self.reservoir_empty:
             return self._fail(m, R_RESERVOIR_EMPTY)
@@ -7389,25 +7515,56 @@ class Tire(_Moving):
         if abs(self.target - self.pressure) <= step:
             self.pressure = self.target
             self.measured_t = self.now
+            self.last_valid = self.pressure
             if self.static_only and m.data.get("settled") is None:
                 m.data["settled"] = self.now
             if self.static_only and self.now - m.data["settled"] < self.settle_ms:
                 return
-            self._verify()
-            self._set(m, COMPLETED, BASIS_MEASURED)
-            # FC 5.14 event 16: from, to
-            self.log_event(EV_TIRE_COMPLETED, list(
-                _u16(m.data["start"]) + _u16(self.pressure)))
+            self._complete(m)
         else:
+            # the simulated sensor's reading
             self.pressure += step if up else -step
             self.measured_t = self.now
+            self.last_valid = self.pressure
             m.progress = self._progress(m)
+
+    def _complete(self, m):
+        self._verify()
+        self._set(m, COMPLETED, BASIS_MEASURED)
+        # FC 5.14 event 16: from, to
+        self.log_event(EV_TIRE_COMPLETED, list(
+            _u16(m.data["start"]) + _u16(self.pressure)))
+
+    def _tick_measured(self, m):
+        """A change on a real sensor: nothing dead-reckoned. It completes
+        on a reading within tolerance of the target (or past it), after the
+        settle time on a static-only device (5.8 rule 7); a sensor silent
+        for the step basis age fails it (5.6)."""
+        if self.now - self.measured_t > 1000.0 * (self.params.get(23) or 10):
+            self._fail(m, R_SENSOR)
+            self.raise_fault(*TIRE_FAULT_SENSOR)
+            return
+        m.progress = self._progress(m)
+        up = self.target > m.data["start"]
+        reached = abs(self.target - self.pressure) <= self.tolerance() or (
+            self.pressure >= self.target if up else self.pressure <= self.target)
+        if not reached:
+            m.data.pop("settled", None)
+            return
+        if self.static_only:
+            m.data.setdefault("settled", self.now)
+            if self.measured_t - m.data["settled"] < self.settle_ms:
+                return
+        self._complete(m)
 
     def _tick_maintain(self):
         if self.mode != TIRE_MAINTAIN or self.target is None or self.locked:
             return
         band = self.params.get(26) or 50
-        if self.pressure < self.target - band and self.inflate and self.fresh():
+        if self.pressure < self.target - band and self.inflate and self.fresh() \
+                and self.target_allowed(self.target, self.pressure):
+            # (5.4, 5.8 rules 2, 3: a setpoint outside the limits, or a
+            # top-up over the maximum change, is not made)
             before = int(self.pressure)
             proc = Procedure(COMPONENT, 0, OP_TIRE_SET_PRESSURE, CLS_MOTION,
                              TRANSPORT_RADIANT, {}, arrived=self.now,
@@ -8427,6 +8584,7 @@ class Strength(Component):
         self.next_flags = 0
         self.calibrating = False
         self.in_attempt = False
+        self.attempt_start = None    # its first movement (3.8)
         self.sched = {"since1": 0, "heads": [], "sets": [], "details": [],
                       "set_extra": [], "live": None, "page33": 0}
         self.n = 0
@@ -8560,8 +8718,20 @@ class Strength(Component):
             self.notify_data()
 
     def begin_attempt(self):
-        """An attempt has started: End Set finalizes it (3.8)."""
+        """An attempt has started, now its first movement: End Set
+        finalizes it (3.8)."""
         self.in_attempt = True
+        self.attempt_start = self.now
+
+    def _first_movement(self, t):
+        """3.8: a set's recorded start is the first movement of its first
+        attempt, whoever opened it; its rest (page 11) runs up to it."""
+        cur = self.current
+        if cur is None or cur["attempts"]:
+            return
+        cur["start"] = t
+        cur["rest_s"] = 0xFFFF if self.last_end is None else \
+            min(0xFFFC, max(0, int(t - self.last_end) // 1000))
 
     def live_record(self, quantity, value):
         """A live measurement record (4.3) for page 8: only the newest
@@ -8581,13 +8751,15 @@ class Strength(Component):
     def attempt(self, mcv=500, counted=True, partial=False, failed=False,
                 hold=False, assisted=False, side=3, **details):
         """An attempt ends (the device's own detection). Returns its ID."""
-        if self.current is None:
-            self.start_set()
+        first = self.attempt_start if self.in_attempt else self.now
+        # the roll first, so no empty set is opened only to be closed
         if self.next_attempt > 0xFFFF:
             self.end_set(SET_END_SESSION)
             self._new_session(2)
+        if self.current is None:
             self.start_set()
         self.in_attempt = False
+        self._first_movement(first)
         aid = self.next_attempt
         self.next_attempt += 1
         load = self.load_told if self.load_told and aid >= self.load_told[2] \
@@ -8634,11 +8806,21 @@ class Strength(Component):
         cur = self.current
         if cur is None:
             return None
+        roll = False
         if self.in_attempt and reason in (SET_END_COMMAND, SET_END_LOCAL):
             # 3.8: an attempt in progress is finalized partial, not counted,
             # in the set being closed
-            self.in_attempt = False
-            self._finalize_partial(cur)
+            if self.next_attempt > 0xFFFF:
+                # OWNER-PENDING ID exhaustion at End Set: no attempt ID is
+                # left for the partial, so it is dropped, the set closes
+                # for a new session and the session rolls
+                reason = SET_END_SESSION
+                roll = True
+            else:
+                self._first_movement(self.attempt_start)
+                self._finalize_partial(cur)
+        # an attempt begun and never ended belongs to no later set
+        self.in_attempt = False
         cur["end_reason"] = reason
         # 3.8: the set ends when its last attempt ends (an empty set at its
         # start): the rest timeout only confirms it, the wait is rest
@@ -8663,6 +8845,8 @@ class Strength(Component):
         self.state_page_changed()
         self.notify_data()               # 6.1: a change of set state
         self._notify_record(False, cur)
+        if roll:
+            self._new_session(2)
         return cur["set_id"]
 
     def _finalize_partial(self, cur):
@@ -8751,7 +8935,8 @@ class Strength(Component):
             else:
                 total = d.get("load_concentric", 0xFFFF)
                 left = d.get("load_left", 0xFFFF) if self.two_sided else NS16
-                ecc = d.get("load_eccentric", total)
+                # 3.7: not known is unknown, never inferred
+                ecc = d.get("load_eccentric", 0xFFFF)
             return {"load_concentric": total, "load_left": left,
                     "load_eccentric": ecc}
         out = {}
@@ -8761,6 +8946,8 @@ class Strength(Component):
                 out[name] = 0xFD if narrow else NS16
             else:
                 out[name] = d.get(name, 0xFE if narrow else NA16)
+        if page == 3 and a["hold"] and self.features >> 17 & 1:
+            out["rom"] = 0                       # 4.2: a hold's ROM is 0
         return out
 
     def _detail(self, a, page):
@@ -8905,7 +9092,18 @@ class Strength(Component):
         if self.wake48:
             self.wake48 = False
             return self._other(self.page48())
+        # 4.6: a command result (page 33) within 4 and the set pages 9-11
+        # within 16 even behind a long history reply: a page 33 anywhere in
+        # the tagged queue goes first, then the set pages, then the reply
         if self.tagged_q:
+            k = next((i for i, t in enumerate(self.tagged_q)
+                      if t[2][0] == 33), None)
+            if k is not None:
+                item = self.tagged_q[k]
+                del self.tagged_q[k]
+                self.tagged_q.appendleft(item)
+            elif sc["sets"]:
+                return self._send_set()
             slot, counter, page = self.tagged_q.popleft()
             sc["since1"] += 1
             return page, slot, counter
@@ -8920,11 +9118,7 @@ class Strength(Component):
             sc["discovery_due"] = False
             return self._other(self._discovery_page())
         if sc["sets"]:
-            s = sc["sets"][0]
-            page = s["pages"].pop(0)
-            if not s["pages"]:
-                sc["sets"].pop(0)
-            return self._other(self._set_page(s["s"], page))
+            return self._send_set()
         if self.public_q:
             return self._other(self.public_q.popleft())
         # the fill order
@@ -8957,6 +9151,14 @@ class Strength(Component):
             "calibration": 0, "used_now": 0, "triggered_last": 0,
             "age": min(0xFFFC, int(self.now - t)), "seq": self.seq},
             page=8)
+
+    def _send_set(self):
+        sc = self.sched
+        s = sc["sets"][0]
+        page = s["pages"].pop(0)
+        if not s["pages"]:
+            sc["sets"].pop(0)
+        return self._other(self._set_page(s["s"], page))
 
     def _sent1(self):
         self.sched["since1"] = 0
@@ -9033,13 +9235,14 @@ class Strength(Component):
     GROUP_OF_PAGE = {3: "motion", 4: "timing", 5: "power", 6: "load",
                      7: "extra", 15: "eccentric"}
 
-    def _attempt_fields(self, a):
-        """6.2: Head, the detail groups the feature bits allow, Session
-        only for an earlier session's record."""
+    def _attempt_fields(self, a, stored=False):
+        """6.2: Head (page 2 byte 5, the stored bit with it), the detail
+        groups the feature bits allow, Session only for an earlier
+        session's record."""
         fields = {"record_id": a["attempt_id"], "set_id": a["set_id"],
                   "head.flags": a["partial"] | a["assisted"] << 1 |
                   a["failed"] << 2 | a["not_counted"] << 3 | a["side"] << 4 |
-                  a["hold"] << 7, "head.mcv": a["mcv"],
+                  int(stored) << 6 | a["hold"] << 7, "head.mcv": a["mcv"],
                   "session.session_id": a["session_id"]}
         groups = ["head"]
         for page in self.detail_pages():
@@ -9090,7 +9293,8 @@ class Strength(Component):
     def _notify_record(self, attempt, rec, conn=None, stored=False):
         if not self.has_ble:
             return
-        fields = self._attempt_fields(rec) if attempt else self._set_fields(rec)
+        fields = self._attempt_fields(rec, stored) if attempt else \
+            self._set_fields(rec)
         char = CHAR_STRENGTH_ATTEMPT if attempt else CHAR_STRENGTH_SET
         targets = [conn] if conn is not None else [None]
         for t in targets:
