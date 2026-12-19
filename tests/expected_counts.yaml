@@ -589,7 +589,8 @@ min_scenarios: 85
 # +1 remote.link (a one-button gear pod states its side), +6 radiant.act_shifting
 # (the review's cases): 31090.
 # 2026-12-19 (bluefin fansink, EC plan 5b): +19 (radiant.fan_sink, new): 31090 + 19.
-min_testcases: 31109
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +33 across the eight suites below (33136 executed).
+min_testcases: 31142
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1245,10 +1246,12 @@ min_cases.radiant.ftms: 34
 # tests/vectors/ecomp/common.json vector and the section 28 subset (2), the core
 # against the controller end to end incl. the pairing window and the root set
 # (19), and the reference model's parity transcripts replayed (1).
-min_cases.radiant.act: 37
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the end-motion rule and the at-fallback re-arm).
+min_cases.radiant.act: 39
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
-min_cases.radiant.act.production_queues: 36
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
+min_cases.radiant.act.production_queues: 38
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1260,25 +1263,29 @@ min_cases.radiant.ble_ecomp: 23
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
 # both bindings replayed (2). 23 executed: test_mains_declaration_4 skips until
 # the core's declaration 4 gives 2 for mains (ec-3r); raise to 24 then.
-min_cases.radiant.fan: 24
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +6 (re-arm, refused press, CANCEL, power loss, fault vs increase and decrease).
+min_cases.radiant.fan: 30
 # radiant.act_brake (2026-12-19, bluefin brake, EC plan 4 wave A): radiant/tests/act_brake -
 # the brake kind on the core: the section 3 cases and its traces written out (15),
 # every brake.json vector and trace byte string (2), and the model's brake parity
 # transcripts replayed (1).
-min_cases.radiant.act_brake: 18
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (calibrate hook, effort unknown and count SEQ).
+min_cases.radiant.act_brake: 20
 # radiant.act_tire (2026-12-19, bluefin tire, EC plan 4 wave A):
 # radiant/tests/act_tire - every tests/vectors/ecomp/tire.json vector, the
 # reference devices' declarations, Feature bits and Tire Data byte-exact
 # (4), the cases of future-components 5.6 and 5.8, Maintain, presets,
 # limits, pages, events 16/21/22 and the tire traces hand-ported (26), and the tire model's
 # parity transcripts on both bindings with the Maintain drills (1).
-min_cases.radiant.act_tire: 31
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +6 (H1 x2, H2/H4, M4/L5, L2, L4/L12).
+min_cases.radiant.act_tire: 37
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
 # (2), the docs/radiant-strength.md cases and traces hand-ported (27), and
 # the strength model's parity transcripts on both bindings replayed (1).
-min_cases.radiant.act_strength: 30
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (T1, T2, T3-T5, T6-T7, T8, T10, T12).
+min_cases.radiant.act_strength: 37
 # radiant.act_aero (2026-12-19, bluefin aero, EC plan 4 wave B): radiant/tests/act_aero -
 # the aero kind on the core: the section 4 cases, devices 3 and 4 and the aero traces
 # written out (26), every aero.json vector and trace byte string (2), and the aero
@@ -1294,12 +1301,14 @@ min_cases.radiant.fan_sink: 19
 # every tests/vectors/ecomp/dropper.json vector byte-exact (1), the section 24
 # cases and the dropper traces hand-ported (24), and the dropper model's parity
 # transcripts on both bindings replayed (2).
-min_cases.radiant.dropper: 27
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (H3, M1, M2, M6, L1, L8, L9).
+min_cases.radiant.dropper: 34
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
 # model's suspension parity transcripts replayed on both bindings (2).
-min_cases.radiant.act_suspension: 21
+# 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +1 (automation waits on a low battery).
+min_cases.radiant.act_suspension: 22
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
