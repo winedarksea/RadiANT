@@ -1073,6 +1073,59 @@ class GearChangerTests(unittest.TestCase):
         self.c.advance(500)
         self.assertEqual(self.ctl.result(self.shift(1, 2))[0], A.EXECUTING)
 
+    # Phase 4 model fixes (shifting 5.2, 5.4, 5.5, section 6)
+
+    def test_impact_during_a_shift_counts_a_failed_shift(self):
+        self.shift(1)
+        self.c.impact()
+        self.assertEqual(A.decode_page(A.KIND_GEAR_CHANGER,
+                                       self.c.kind_page(2))["failed"], 1)
+
+    def test_page2_counters_restart_with_a_new_session(self):
+        self.c.gear = 10
+        self.c.refused[1] = 3
+        self.c.failed_count = 2
+        self.c.decision_reason = 3
+        self.c.power_loss(0)
+        f = A.decode_page(A.KIND_GEAR_CHANGER, self.c.kind_page(2))
+        self.assertEqual((f["refused_harder"], f["failed"],
+                          f["automatic_seen"]), (0, 0, 0))
+
+    def test_reason_travels_in_a_kind_body(self):
+        body = A.encode_control_point(A.KIND_GEAR_CHANGER, {
+            "opcode": A.OP_GC_SHIFT, "request_sequence": 1, "n": 1,
+            "reason": A.CR_FORWARDED << 4})
+        self.assertEqual(body, bytes([0x10, 1, 1, 0x40]))
+        f = A.decode_control_point(A.KIND_GEAR_CHANGER, body + b"\xFF" * 4,
+                                   radiant=True)
+        self.assertEqual(f["reason"], 0x40)
+
+    def test_trim_parameter_is_the_trim(self):
+        c = make("gear_changer", gear_count=2, trim_steps=3, gc_type=A.GC_FRONT)
+        c.confirm_stationary()
+        ctl = radiant(c)
+        set18 = {"opcode": A.OP_SET_PARAMETER, "parameter": 18,
+                 "value_length": 1}
+        self.assertEqual(run(c, ctl, dict(set18, value=4)),
+                         (A.REJECTED, A.R_OUT_OF_RANGE))
+        self.assertEqual(run(c, ctl, dict(set18, value=2))[0], A.COMPLETED)
+        self.assertEqual(c.trim, 2)
+        ctl.send({"opcode": A.OP_GC_TRIM, "request_sequence": 1, "n": -1})
+        self.assertEqual(c.params[18], 1)
+        self.c.confirm_stationary()
+        self.assertEqual(run(self.c, self.ctl, dict(set18, value=1)),
+                         (A.REJECTED, A.R_NOT_SUPPORTED))
+
+    def test_low_battery_parameter(self):
+        self.c.confirm_stationary()
+        app = radiant(self.c, key=bytes(range(16, 32)), window=A.WINDOW_APP)
+        self.assertEqual(run(self.c, app, {
+            "opcode": A.OP_SET_PARAMETER, "parameter": 26, "value": 30,
+            "value_length": 1})[0], A.COMPLETED)
+        self.c.set_battery(25)
+        self.assertEqual(self.ctl.result(self.shift(1)),
+                         (A.BLOCKED, A.R_BATTERY))
+
 
 class StrengthTests(unittest.TestCase):
     def setUp(self):

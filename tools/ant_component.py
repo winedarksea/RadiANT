@@ -1485,11 +1485,14 @@ CP_KIND = {
         OP_STRENGTH_TARE: [],
     },
     KIND_GEAR_CHANGER: {
-        OP_GC_SHIFT: [P("request_sequence"), P("n", 1, True)],
-        OP_GC_SET_GEAR: [P("gear")],
-        OP_GC_TOGGLE: [P("request_sequence")],
-        OP_GC_RECOVER: [],
-        OP_GC_TRIM: [P("request_sequence"), P("n", 1, True)],
+        # The command reason travels as the common model carries it (SH
+        # 5.4): the optional trailing parameter, as on every kind's opcode.
+        # A primary's *forwarded rider input* (3.6) is that reason.
+        OP_GC_SHIFT: [P("request_sequence"), P("n", 1, True), REASON],
+        OP_GC_SET_GEAR: [P("gear"), REASON],
+        OP_GC_TOGGLE: [P("request_sequence"), REASON],
+        OP_GC_RECOVER: [REASON],
+        OP_GC_TRIM: [P("request_sequence"), P("n", 1, True), REASON],
     },
 }
 # The kinds' response parameters on Success (15.3; strength 4.7)
@@ -2349,7 +2352,8 @@ KIND_PARAMS = {
                 name="trim offset", stationary=False, set_class=SETCLS_MODE),
         19: _pd(19, T_U8, U_10MS, minimum=20, maximum=200, default=50,
                 name="hold delay"),
-        20: _pd(20, T_U8, U_10MS, minimum=1, maximum=100, default=20,
+        # from the keep-alive interval (declaration 17 byte 4, 100 ms)
+        20: _pd(20, T_U8, U_10MS, minimum=10, maximum=100, default=20,
                 name="repeat interval"),
         21: _pd(21, T_U8, minimum=1, maximum=252, default=3,
                 name="max shifts per hold"),
@@ -7557,6 +7561,8 @@ class GearChanger(_Moving):
         kw.setdefault("room", {ROLE_RIDER: 2, ROLE_CONFIG_APP: 1})
         super().__init__(**kw)
         self.params[16] = gear_count
+        # Parameter 26 is the battery threshold of section 6 rule 2.
+        self.params[26] = self.low_battery
         self.primary_slot = None
 
     def default_features(self):
@@ -7683,10 +7689,40 @@ class GearChanger(_Moving):
         return None
 
     def validate_parameter(self, pid, value):
-        """Gear count: 1 to declaration 16 byte 4 (5.5)."""
-        if pid == 16 and not 1 <= value <= self.max_gears:
+        """Gear count and the maximum shifts per hold: 1 to declaration 16
+        byte 4; the trim offset: within declaration 19 byte 2, and only with
+        trim (5.5)."""
+        if pid in (16, 21) and not 1 <= value <= self.max_gears:
             return REJECTED, R_OUT_OF_RANGE
+        if pid == 18:
+            if not self.trim_steps:
+                return REJECTED, R_NOT_SUPPORTED
+            if abs(value) > self.trim_steps:
+                return REJECTED, R_OUT_OF_RANGE
         return None
+
+    def on_parameter(self, pid):
+        """The trim offset parameter is the trim (5.5, page 2 byte 2); the
+        low-battery threshold is section 6 rule 2's."""
+        if pid == 18:
+            self.trim = self.params[18]
+            self.state_page_changed()
+        elif pid == 26:
+            self.low_battery = self.params[26]
+
+    def list_param_bytes(self, pid, index):
+        """Parameter 17: a gear table entry, as declaration 18 bytes 2-6."""
+        if pid == 17 and self.gear_table and index < len(self.gear_table):
+            vk, value = self.gear_table[index]
+            return bytes([index, len(self.gear_table), vk]) + le(value, 2)
+        return Component.list_param_bytes(self, pid, index)
+
+    def _on_new_session(self):
+        """Page 2's counters and its automatic-shift flag restart at 0 only
+        with a new session id (5.2, encoding rule 1)."""
+        self.refused = {1: 0, -1: 0}
+        self.failed_count = 0
+        self.decision_reason = DR_NONE
 
     def _gc_gate(self, proc):
         if self.count is None:
@@ -7801,6 +7837,7 @@ class GearChanger(_Moving):
         if n == 0 or abs(self.trim + n) > self.trim_steps:
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         self.trim += n
+        self.params[18] = self.trim            # parameter 18 is the trim
         self.state_page_changed()
         proc.executed = True
         self._done(proc)
@@ -7833,6 +7870,9 @@ class GearChanger(_Moving):
         """An impact release: a fault, basis unknown, every waiting step and
         the move in progress end failed: position unknown."""
         self.position_lost = True
+        if self.motion is not None and not self.motion.terminal:
+            # page 2 byte 5: a shift that started and did not reach its gear
+            self.failed_count = (self.failed_count + 1) & 0xFF
         for p in list(self.waiting) + ([self.motion] if self.motion else []):
             if not p.terminal:
                 self._set(p, FAILED, R_POSITION_UNKNOWN)
