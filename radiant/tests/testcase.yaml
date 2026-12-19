@@ -130,6 +130,25 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_ACK_FAULTS=y
 
+  # The core's half of EC plan 3a (bursts and fast masters on MPSL), the three
+  # symbols CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD select, each
+  # default n: test_sched.c's held-reserve attribution and short transmit lead
+  # cases and test_transfer.c's inbound-burst ACK reserve cases exist only
+  # here, and every other case runs here too. The gate's half is
+  # radiant.gate.ext.
+  radiant.unit.mpsl_ext:
+    timeout: 300
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SCHED_HELD_RESERVE=y
+      - CONFIG_RADIANT_SCHED_TX_SHORT_LEAD=y
+      - CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y
+
   # The same suites with the 0xF7 diagnostic counters COMPILED IN
   # (CONFIG_RADIANT_DIAG_COUNTERS, ADR 0023). Page 7's scheduler counters
   # (ADR 0022 gate 3) are counted inside radiant_sched.c, which only this

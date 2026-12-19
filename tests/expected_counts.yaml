@@ -143,7 +143,8 @@
 # 2026-12-16 (bluefin nrf52b): 67, radiant.backend.cc4 (the nRF backend on a TIMER with four compares).
 # 2026-12-16: 68, radiant.backend.ble_1mbit (transmits in BLE's modulation).
 # 2026-12-18 (bluefin fbo3): 69, radiant.api.fast_offset (CONFIG_RADIANT_FAST_SLOT_OFFSET=y).
-min_scenarios: 69
+# 2026-12-19 (bluefin ec3a, EC plan 3a): 71, radiant.unit.mpsl_ext and radiant.gate.ext.
+min_scenarios: 71
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -551,7 +552,9 @@ min_scenarios: 69
 # 2026-12-16: +4 (radiant.backend, .d2, .short_match and .cc4: test_die_temp.c).
 # 2026-12-16: +72 (radiant.backend.ble_1mbit, new).
 # 2026-12-18 (bluefin fbo3, 30863 executed): +215 (radiant.api.fast_offset, new).
-min_testcases: 28885
+# 2026-12-19 (bluefin ec3a, EC plan 3a): +1871 (radiant.unit.mpsl_ext 1750 and
+# radiant.gate.ext 121, both new).
+min_testcases: 30756
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1425,3 +1428,14 @@ min_cases.radiant.api.ch4: 199
 # fast-beacon timing offset built in, plus test_api_fast_offset.c and the master's
 # offset slots in test_api.c.
 min_cases.radiant.api.fast_offset: 215
+
+# radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
+# case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
+# _TRANSFER_BURST_ACK_RESERVE on (observed 1763), plus the cases that exist only
+# here: test_sched.c's held-reserve attribution (3) and short transmit lead (3),
+# test_transfer.c's inbound-burst ACK reserve (3). Floor = radiant.unit's + 9.
+min_cases.radiant.unit.mpsl_ext: 1750
+# radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
+# CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
+# test_gate_xt.c's 15. Floor = radiant.gate's + 15.
+min_cases.radiant.gate.ext: 121

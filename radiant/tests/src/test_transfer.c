@@ -2942,6 +2942,77 @@ ZTEST(transfer, test_acknowledged_data_arms_no_window_after_its_ack)
 	end_of_test();
 }
 
+#if defined(CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE)
+/* EC plan 3a: each acknowledgement inside an inbound burst, LAST's included
+ * (a window follows it for LAST's retry), reserves the window armed from its
+ * completion, so an MPSL grant is grown for it; the window starts and ends
+ * inside that reserve. Acknowledged data's ACK still reserves nothing
+ * (test_acknowledged_data_arms_no_window_after_its_ack, and below). */
+ZTEST(transfer, test_an_inbound_bursts_acks_reserve_the_next_window)
+{
+	const uint8_t c[3] = { inbound_ctrl(0u, false), inbound_ctrl(1u, false),
+			       inbound_ctrl(2u, true) };
+	const uint16_t fo = (uint16_t)(RADIANT_TRANSFER_NEXT_PACKET_US +
+				       RADIANT_TRANSFER_ACK_GUARD_US +
+				       radiant_frame_tail_us(xfer.fmt));
+	const struct fake_radio_arm *tx;
+	const struct fake_radio_arm *rx;
+	radiant_time_t t_data;
+	radiant_time_t ack;
+	radiant_time_t tx_end;
+	uint32_t i;
+
+	/* The capability the reserve keys on: the MPSL gate's. */
+	fake_radio_caps_mut()->follow_on_held_only = true;
+	t_data = inbound_open(c[0]);
+	ARG_UNUSED(t_data);
+	for (i = 0u; i < 3u; i++) {
+		tx = last_arm_of(FAKE_RADIO_ARM_TX);
+		zassert_not_null(tx);
+		zassert_equal(fo, tx->follow_on_us, "packet %u's ACK", i);
+		ack = send_armed_ack();
+		rx = last_arm_of(FAKE_RADIO_ARM_RX);
+		zassert_not_null(rx);
+		/* The window ends, frame and all, inside the ACK's reserve,
+		 * counted from the ACK's own end at the earliest (its t_sync). */
+		tx_end = ack;
+		zassert_true(rx->t_close + radiant_frame_tail_us(xfer.fmt) <=
+				     tx_end + fo,
+			     "packet %u: the window outruns the reserve", i);
+		if (i == 2u) {
+			break;
+		}
+		t_data = air_in_next_window(c[i + 1u], i + 1u);
+		fake_radio_advance_past_frame(t_data);
+	}
+	fake_radio_advance_to(rx->t_close + 5000u);
+	zassert_equal(RADIANT_TRANSFER_STATE_IDLE, radiant_transfer_state(&xfer));
+	zassert_equal(0u, n_rx_failed);
+	end_of_test();
+}
+
+/* Without the capability (cc26xx, which holds follow-on air itself) a burst's
+ * ACK reserves nothing, exactly as before. */
+ZTEST(transfer, test_a_burst_ack_reserves_nothing_where_follow_ons_chain)
+{
+	(void)inbound_open(inbound_ctrl(0u, false));
+	zassert_equal(0u, last_arm_of(FAKE_RADIO_ARM_TX)->follow_on_us);
+	(void)send_armed_ack();
+	close_like_the_owner();
+	end_of_test();
+}
+
+ZTEST(transfer, test_acknowledged_datas_ack_still_reserves_nothing)
+{
+	fake_radio_caps_mut()->follow_on_held_only = true;
+	(void)inbound_open(RADIANT_CTRL_ACK_DATA_OPEN);
+	zassert_equal(0u, last_arm_of(FAKE_RADIO_ARM_TX)->follow_on_us);
+	(void)send_armed_ack();
+	zassert_equal(RADIANT_TRANSFER_STATE_IDLE, radiant_transfer_state(&xfer));
+	end_of_test();
+}
+#endif
+
 /* Our ACK was lost and the peer sent the same packet again: same sequence
  * bit. It is answered with the very same ACK and not delivered twice. */
 ZTEST(transfer, test_a_duplicate_is_reacknowledged_and_not_delivered)

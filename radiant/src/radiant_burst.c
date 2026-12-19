@@ -208,6 +208,17 @@ static bool one_packet_transfer(const struct radiant_transfer *t)
 	return t->pkt_index == 0u && radiant_ctrl_is_last(t->cur_ctrl);
 }
 
+#if defined(CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE)
+/* Only where follow-ons do not chain (the MPSL gate): a backend that holds
+ * follow-on air of its own accord (cc26xx) keeps its ACKs reserve-free. */
+static bool burst_ack_reserve(void)
+{
+	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
+
+	return caps != NULL && caps->follow_on_held_only;
+}
+#endif
+
 static int arm_tx(struct radiant_transfer *t, uint8_t ctrl,
 		  const uint8_t *payload, uint8_t payload_len,
 		  radiant_time_t t_sync_at, bool repeat)
@@ -262,6 +273,22 @@ static int arm_tx(struct radiant_transfer *t, uint8_t ctrl,
 				    RADIANT_TRANSFER_REPLY_US) +
 			RADIANT_TRANSFER_ACK_GUARD_US + radiant_frame_tail_us(t->fmt);
 	}
+#if defined(CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE)
+	/*
+	 * EC plan 3a: an acknowledgement inside an inbound burst is followed by
+	 * a window (radiant_transfer_follow_reply()): for the next packet, or
+	 * after LAST for its retry. So it reserves that window's air as a data
+	 * packet reserves its ACK window, and an MPSL grant is grown for it. Not
+	 * LAST (b5 echoes the data packet's) covers packet 0, acknowledged
+	 * before in_burst is set. Acknowledged data, LAST with no burst open,
+	 * still reserves nothing.
+	 */
+	else if ((!radiant_ctrl_is_last(ctrl) || t->in_burst) &&
+		 burst_ack_reserve()) {
+		req.follow_on_us = RADIANT_TRANSFER_NEXT_PACKET_US +
+			RADIANT_TRANSFER_ACK_GUARD_US + radiant_frame_tail_us(t->fmt);
+	}
+#endif
 
 	/* The scheduler, not the radio: this posts an intent against the
 	 * engine's channel slot; the commit happens on the way out of the

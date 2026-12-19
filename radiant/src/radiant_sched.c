@@ -496,6 +496,27 @@ static radiant_time_t in_grant_lead(void)
 }
 
 /*
+ * The lead a fresh transmit needs, and the gap a filler must leave in front of
+ * one: caps.min_arm_lead_tx_us where the backend offers a shorter one (the MPSL
+ * gate's adaptive lead, EC plan 3a), else arm_lead(). Only a transmit that a
+ * full lead would miss is changed by it: one posted further ahead is armed when
+ * it always was.
+ */
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+static radiant_time_t tx_lead(void)
+{
+	const radiant_time_t l =
+		(s.caps != NULL) ? (radiant_time_t)s.caps->min_arm_lead_tx_us : 0u;
+
+	return (l != 0u && l < arm_lead()) ? l : arm_lead();
+}
+#define TX_LEAD(full) tx_lead()
+#else
+/* Off: a transmit's lead is the caller's full one, unchanged. */
+#define TX_LEAD(full) (full)
+#endif
+
+/*
  * Does this request fall inside the follow-on reserve the last completed
  * operation asked the backend to hold (an ACK reply, a queued command)? If so,
  * it needs only the in-grant lead. Without this, arbitrated-backend follow-ons
@@ -519,6 +540,21 @@ static bool in_reserve(const struct sched_slot *sl)
 		return false;
 	}
 	if (s.reserve_end != 0u && last <= s.reserve_end) {
+#if defined(CONFIG_RADIANT_SCHED_HELD_RESERVE)
+		/*
+		 * Follow-ons do not chain (caps.follow_on_held_only): the reserve
+		 * is the air the LAST operation asked for, which an MPSL grant
+		 * held only if it fitted (or an extension for it was granted).
+		 * Trusted only as far as the backend says it holds air, so a
+		 * retry or next burst packet past it is MISSED, not armed at the
+		 * in-grant lead and refused EDENIED (EC plan 3a).
+		 */
+		if (s.caps->follow_on_held_only) {
+			held = radiant_radio_held_until();
+			return held != 0u &&
+			       last + (radiant_time_t)radiant_frame_tail_us(sl->fmt) <= held;
+		}
+#endif
 		return true;
 	}
 	/*
@@ -963,8 +999,18 @@ static radiant_time_t slot_earliest(const struct sched_slot *sl,
 		}
 	}
 #endif
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+	if (in_reserve(sl)) {
+		return earliest - arm_lead() + in_grant_lead();
+	}
+	if (sl->kind == (uint8_t)SLOT_TX) {
+		return earliest - arm_lead() + tx_lead();
+	}
+	return earliest;
+#else
 	return in_reserve(sl) ? (earliest - arm_lead() + in_grant_lead())
 			      : earliest;
+#endif
 }
 
 /*
@@ -1937,7 +1983,7 @@ static bool want_preempt(radiant_time_t earliest)
 		if (sl->kind == (uint8_t)SLOT_TX) {
 			/* Plus the reconfiguration lead, so a transmit on another PHY
 			 * displaces early enough to be armed. */
-			if (sl->t_start < s.armed_end + lead + phy_lead(sl->fmt)) {
+			if (sl->t_start < s.armed_end + TX_LEAD(lead) + phy_lead(sl->fmt)) {
 				return true;
 			}
 		} else if (s.armed_continuous && !sl->continuous) {
@@ -2059,6 +2105,12 @@ static enum step arm_next(radiant_time_t earliest)
 	radiant_time_t       scan_at = RADIANT_TIME_NEVER;
 	radiant_time_t       ed_at = RADIANT_TIME_NEVER;
 	radiant_time_t       committed;
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+	radiant_time_t       c_lead;
+#define C_LEAD c_lead
+#else
+#define C_LEAD lead
+#endif
 	const struct radiant_pkt_format *committed_fmt;
 	uint8_t          yield = RADIANT_SCHED_CH_NONE;
 	uint32_t         k;
@@ -2118,6 +2170,10 @@ static enum step arm_next(radiant_time_t earliest)
 		committed = rx_at;
 		committed_fmt = s.ch[rx_ch].fmt;
 	}
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+	/* The lead the committed operation needs: a transmit's own (tx_lead()). */
+	c_lead = (tx_ch >= 0 && committed == tx_at) ? tx_lead() : lead;
+#endif
 
 	if (scan_ch >= 0) {
 		/* The scan's floor: the ordinary one, or the elastic lead under booking. */
@@ -2245,7 +2301,7 @@ static enum step arm_next(radiant_time_t earliest)
 			 * `committed - lead` alone leaves nothing to arm with.
 			 */
 			s_limit = t_back(committed,
-					 lead + RADIANT_SCHED_DISPATCH_SLACK_US +
+					 C_LEAD + RADIANT_SCHED_DISPATCH_SLACK_US +
 						 phy_gap(s.ch[scan_ch].fmt,
 							 committed_fmt) +
 						 rx_tail(s.ch[scan_ch].fmt));
@@ -2283,7 +2339,7 @@ static enum step arm_next(radiant_time_t earliest)
 			 * No rx_tail(): an ED chunk measures a band and receives no frame,
 			 * so no body is still arriving when its dwell ends. */
 			e_limit = t_back(committed,
-					 lead + RADIANT_SCHED_DISPATCH_SLACK_US +
+					 C_LEAD + RADIANT_SCHED_DISPATCH_SLACK_US +
 					 phy_gap(NULL, committed_fmt));
 		}
 		/* An unbounded gap is still capped at the chunk: an overrunning ED
@@ -2322,7 +2378,7 @@ static enum step arm_next(radiant_time_t earliest)
 			/* Truncated so the transmit can still be armed. rx_tail() as in the
 			 * scan branch: without it the master's own frame is what gets lost. */
 			limit = t_back(tx_at,
-				       lead + RADIANT_SCHED_DISPATCH_SLACK_US +
+				       TX_LEAD(lead) + RADIANT_SCHED_DISPATCH_SLACK_US +
 					       phy_gap(s.ch[rx_ch].fmt,
 						       s.ch[tx_ch].fmt) +
 					       rx_tail(s.ch[rx_ch].fmt));

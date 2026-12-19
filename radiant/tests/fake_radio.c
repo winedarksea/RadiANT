@@ -2096,9 +2096,8 @@ static uint32_t floor_raw(enum fake_radio_arm_kind kind,
  * lead that applies. Between the floor and the lead the arm is accepted and
  * marked inside the lead.
  */
-static bool refuse_late(radiant_time_t t, radiant_time_t end)
+static bool refuse_late_lead(radiant_time_t t, uint32_t lead)
 {
-	uint32_t lead = lead_for(end);
 	uint32_t fl = (g.arm_floor_us < lead) ? g.arm_floor_us : lead;
 
 	if (t >= g.now + (radiant_time_t)lead) {
@@ -2109,6 +2108,25 @@ static bool refuse_late(radiant_time_t t, radiant_time_t end)
 	}
 	g.arm_inside_lead = true;
 	return false;
+}
+
+static bool refuse_late(radiant_time_t t, radiant_time_t end)
+{
+	return refuse_late_lead(t, lead_for(end));
+}
+
+/* A transmit's: caps.min_arm_lead_tx_us where it is the shorter (EC plan 3a,
+ * the MPSL gate's adaptive lead), as the backend would place it. */
+static bool refuse_late_tx(radiant_time_t t)
+{
+	uint32_t lead = lead_for(t);
+
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+	if (g.caps.min_arm_lead_tx_us != 0u && g.caps.min_arm_lead_tx_us < lead) {
+		lead = g.caps.min_arm_lead_tx_us;
+	}
+#endif
+	return refuse_late_lead(t, lead);
 }
 
 /* Book-keeping for an accepted arm the floor test passed inside the lead. */
@@ -2587,7 +2605,7 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 					   req->addr_len, req->rf_index);
 		if (req->t_sync_at == RADIANT_TIME_NEVER) {
 			rc = RADIANT_RADIO_EINVAL;
-		} else if (refuse_late(req->t_sync_at, req->t_sync_at)) {
+		} else if (refuse_late_tx(req->t_sync_at)) {
 			/* A backend never silently transmits late: a late
 			 * master frame lands in the next slot and is worse
 			 * than no frame at all. */

@@ -962,6 +962,30 @@ struct radiant_radio_caps {
 	 */
 	uint16_t scan_tail_us;
 #endif
+#if defined(CONFIG_RADIANT_SCHED_HELD_RESERVE)
+	/*
+	 * "Follow-ons do not chain" (EC plan 3a). True on a backend whose held
+	 * air ends where radiant_radio_held_until() says, and does not stretch
+	 * to cover a follow-on's own follow_on_us (the MPSL gate: a fixed grant
+	 * grows only if an extension was asked for and granted). The scheduler
+	 * then arms an operation at the in-grant lead only if it ends inside
+	 * that air, and reports the rest MISSED instead of arming them to be
+	 * refused EDENIED. False on a backend that extends its end time by
+	 * each follow-on (cc26xx coex) or owns the radio.
+	 */
+	bool follow_on_held_only;
+#endif
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+	/*
+	 * The lead a fresh transmit needs, in microseconds, or 0 for "same as
+	 * min_arm_lead_us". Below min_arm_lead_us on an arbiter that will place
+	 * a transmit with short notice rather than not at all (the MPSL gate's
+	 * adaptive lead, for a master whose period is shorter than its
+	 * placement lead). May change between passes: the gate withdraws it
+	 * (0) beside a stack that refuses short notice.
+	 */
+	uint16_t min_arm_lead_tx_us;
+#endif
 };
 
 /*

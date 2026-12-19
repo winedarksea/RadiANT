@@ -109,6 +109,30 @@ void gate_probe_refresh_anchor(uint32_t session);
  * every later test inherits a halved first bite. */
 void gate_probe_reset_elastic(void);
 
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND) || \
+	defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+/* EC plan 3a: the fixed-grant extension and the short transmit lead. Fields
+ * of a feature that is compiled out read zero. */
+struct gate_probe_xt {
+	uint32_t xt_asked;
+	uint32_t xt_ok;
+	uint32_t xt_failed;
+	uint32_t xt_capped;
+	uint32_t xt_late;
+	bool     xt_provoked;
+	bool     xt_inflight;
+	bool     xt_refused;
+	uint32_t xt_want_len_us;
+	uint64_t grant_end;
+	uint32_t sl_placed;
+	uint32_t sl_blocked;
+	uint32_t sl_withdrawn;
+	bool     sl_on;
+};
+
+void gate_probe_xt_read(struct gate_probe_xt *out);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
