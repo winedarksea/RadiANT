@@ -953,6 +953,32 @@ class FanTests(unittest.TestCase):
         c = make("fan")
         self.assertEqual(c.activity, A.STATIONARY)
 
+    def test_completion_basis_is_the_fans(self):
+        """12.5: completed with its basis; an estimating fan's is
+        estimated, as page 1 says."""
+        for feedback, basis in ((0, A.BASIS_ASSUMED), (1, A.BASIS_ESTIMATED),
+                                (2, A.BASIS_MEASURED)):
+            c = make("fan", steps=3, feedback=feedback)
+            ctl = radiant(c)
+            run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 50})
+            proc = c.motion
+            c.advance(5000)
+            self.assertEqual((proc.state, proc.reason),
+                             (A.COMPLETED, basis))
+            self.assertEqual(c.kind_page(1)[4] & 3, basis)
+
+    def test_float_speed_short_of_target_still_completes(self):
+        """0 to 66 % in steps of 1/6 % sums to a hair under 66: the
+        procedure completes all the same (12.5)."""
+        c = make("fan", steps=3)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 50})
+        proc = c.motion
+        c.advance(3000)
+        self.assertEqual(proc.state, A.COMPLETED)
+        self.assertIsNone(c.motion)
+        self.assertEqual(c.speed, 66.0)
+
 
 class GearChangerTests(unittest.TestCase):
     def setUp(self):

@@ -48,4 +48,16 @@ config RADIANT_ACT_CONTROLLER
 	  RADIANT_ACT_PAIRING, runs a pairing window and keeps the highest
 	  root generation.
 
+config RADIANT_ACT_FAN
+	bool "the fan kind (kind 8, device type 0x62)"
+	default n
+	help
+	  src/profiles/radiant_act_fan.c: the fan of
+	  docs/radiant-future-components.md section 12 on the component core:
+	  speed with rounding up on a stepped or floored fan, STEP, STOP,
+	  CANCEL, oscillation, the spin model and its completion basis, the
+	  fan's own controls (an override with a 10 minute timeout), its
+	  automatic changes, stop after T, page 1, Fan Data and declarations
+	  16 and 17.
+
 endif # RADIANT_ACT
