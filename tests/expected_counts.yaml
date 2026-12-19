@@ -159,9 +159,10 @@
 # 2026-12-19 (bluefin susp, EC plan 4 wave B): 82, radiant.act_suspension (the suspension kind).
 # 2026-12-19 (bluefin aero, EC plan 4 wave B): 83, radiant.act_aero (the aero kind).
 # 2026-12-19 (bluefin gear, EC plan 4 wave B): 84, radiant.act_shifting (the gear changer kind).
-# 2026-12-19 (bluefin dng, EC plan 5a): 86, dongle_thread.act_ctrl and dongle_thread.act_link
+# 2026-12-19 (bluefin fansink, EC plan 5b): 85, radiant.fan_sink (the bridge's fan sink).
+# 2026-12-19 (bluefin dng, EC plan 5a): 87, dongle_thread.act_ctrl and dongle_thread.act_link
 # (the dongle's Equipment Component control).
-min_scenarios: 86
+min_scenarios: 87
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -589,9 +590,10 @@ min_scenarios: 86
 # 2026-12-19 (bluefin gear, EC plan 4 wave B): +30 (radiant.act_shifting, new): 31053 + 30;
 # +1 remote.link (a one-button gear pod states its side), +6 radiant.act_shifting
 # (the review's cases): 31090.
-# 2026-12-19 (bluefin dng, EC plan 5a): +31 (dongle_thread.act_ctrl 23, dongle_thread.act_link 8,
-# new): 31090 + 31.
-min_testcases: 31121
+# 2026-12-19 (bluefin fansink, EC plan 5b): +19 (radiant.fan_sink, new): 31090 + 19.
+# 2026-12-19 (bluefin dng, EC plan 5a): +32 (dongle_thread.act_ctrl 23, dongle_thread.act_link 9,
+# new): 31109 + 32.
+min_testcases: 31141
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1286,6 +1288,12 @@ min_cases.radiant.act_strength: 30
 # written out (26), every aero.json vector and trace byte string (2), and the aero
 # model's parity transcripts on both bindings replayed (2).
 min_cases.radiant.act_aero: 30
+# radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
+# the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
+# fan kind on the core, a simulated channel): command bytes, levels, rate limit,
+# override by page 1 and by result, stop after T, link loss, restart, fallback,
+# refusals, heart rate to fan, the persist hook, a STOP given up, a renewed override.
+min_cases.radiant.fan_sink: 19
 # radiant.dropper (2026-12-19, bluefin dropper, EC plan 4 wave B): radiant/tests/dropper -
 # every tests/vectors/ecomp/dropper.json vector byte-exact (1), the section 24
 # cases and the dropper traces hand-ported (24), and the dropper model's parity
@@ -1553,4 +1561,4 @@ min_cases.dongle_thread.act_ctrl: 23
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing.
-min_cases.dongle_thread.act_link: 8
+min_cases.dongle_thread.act_link: 9
