@@ -783,7 +783,7 @@ KIND_PAGES = {
             f("wheel_lift", 7)],
         3: [f("application", 1, 0, 16), f("start", 3, 0, 24),
             f("duration", 6, 0, 16)],
-        4: [f("application_lo", 1), f("peak_effort", 2), f("episodes", 3),
+        4: [f("application_lo", 1), f("peak_effort", 2), f("abs_episodes", 3),
             f("entry_speed", 4, 0, 16), f("exit_speed", 6, 0, 16)],
         5: [f("application_lo", 1), f("distance", 2, 0, 16),
             f("work", 4, 0, 16)],
@@ -6127,10 +6127,18 @@ class Brake(Component):
     latency = (LATENCY_NO_COMMAND, LATENCY_NO_COMMAND)
     REPEAT_AFTER_EDGE = 3
 
+    # Declaration 17 (3.10): the quantity id of each effort source (2.5:
+    # lever position, line pressure, force, torque) and a full scale for a
+    # device that names none (100.00 % travel, 80.00 bar, 1000 N, 100.0 N m).
+    EFFORT_QUANTITY = {1: 8, 2: 9, 3: 10, 4: 11}
+    EFFORT_FULL_SCALE = {1: 10000, 2: 8000, 3: 1000, 4: 1000}
+
     def __init__(self, abs_fitted=True, demand_source=1, engagement_source=1,
-                 effort_source=1, refresh_10ms=10, **kw):
+                 effort_source=1, refresh_10ms=10, effort_full_scale=None,
+                 **kw):
         self.abs_fitted = abs_fitted
         self.sources = (demand_source, engagement_source, effort_source)
+        self.effort_full_scale = effort_full_scale
         self.refresh_10ms = refresh_10ms
         # Signals (3.3, page 1 byte 1): 0 released, 1 applied, 2 not
         # available, 3 not supported.
@@ -6167,10 +6175,18 @@ class Brake(Component):
         return COMM_NOT_APPLICABLE
 
     def kind_declarations(self):
-        return [(16, {"demand_source": self.sources[0],
-                      "engagement_source": self.sources[1],
-                      "effort_source": self.sources[2],
-                      "refresh_10ms": self.params.get(18, self.refresh_10ms)})]
+        out = [(16, {"demand_source": self.sources[0],
+                     "engagement_source": self.sources[1],
+                     "effort_source": self.sources[2],
+                     "refresh_10ms": self.params.get(18, self.refresh_10ms)})]
+        # 3.5: effort's full scale is conditional on effort being reported
+        quantity = self.EFFORT_QUANTITY.get(self.sources[2])
+        if quantity is not None:
+            out.append((17, {"quantity": quantity, "full_scale":
+                             self.effort_full_scale if self.effort_full_scale
+                             is not None else
+                             self.EFFORT_FULL_SCALE[self.sources[2]]}))
+        return out
 
     def validate_kind(self, proc):
         f = proc.fields
@@ -6344,7 +6360,7 @@ class Brake(Component):
         if page == 4:       # no speed source: speeds not supported
             return encode_page(self.kind, {
                 "application_lo": a["number"] & 0xFF, "peak_effort": a["peak"],
-                "episodes": min(0xFF, a["episodes"]), "entry_speed": 0xFFFD,
+                "abs_episodes": min(0xFF, a["episodes"]), "entry_speed": 0xFFFD,
                 "exit_speed": 0xFFFD}, page=4)
         return encode_page(self.kind, {
             "application_lo": a["number"] & 0xFF, "distance": 0xFFFD,

@@ -927,6 +927,17 @@ class BrakeTests(unittest.TestCase):
         c.wheel_lift_seen()
         self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["wheel_lift"], 1)
 
+    def test_effort_full_scale_declared_with_effort(self):
+        # FC 3.5: declaration 17 is conditional on effort being reported
+        ids = lambda c: [A.decode_page(c.kind, r)["id"]
+                         for r in c.declarations()]
+        c = make("brake", effort_source=2, effort_full_scale=8000)
+        self.assertIn(17, ids(c))
+        d17 = [A.decode_page(c.kind, r) for r in c.declarations()
+               if r[1] == 17][0]
+        self.assertEqual((d17["quantity"], d17["full_scale"]), (9, 8000))
+        self.assertNotIn(17, ids(make("brake", effort_source=0xFD)))
+
 
 class AeroTests(unittest.TestCase):
     def setUp(self):

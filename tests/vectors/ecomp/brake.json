@@ -92,7 +92,7 @@
       "fields": {
         "application_lo": 12,
         "peak_effort": 62,
-        "episodes": 1,
+        "abs_episodes": 1,
         "entry_speed": 65533,
         "exit_speed": 65533
       },
