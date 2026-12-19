@@ -69,6 +69,21 @@ config EQUIPMENT_AERO_LOCK
 	range 0 100
 	default 0
 
+config EQUIPMENT_AERO_RISES
+	hex "effects rising towards 100 % (declaration 17 mask)"
+	range 0x00 0x7F
+	default 0x03
+	help
+	  Bit 0 drag, 1 cooling, 2 side force, 3 stability, 4 downforce,
+	  5 noise, 6 other (4.3). A vent: cooling and drag rise (0x03).
+
+config EQUIPMENT_AERO_FALLS
+	hex "effects falling towards 100 % (declaration 17 mask)"
+	range 0x00 0x7F
+	default 0x00
+	help
+	  The same bits. A fairing: drag falls (0x01), side force rises.
+
 config EQUIPMENT_AERO_INPUT_RECORDS
 	bool "reports its inputs as input records (page 2, feature bit 16)"
 

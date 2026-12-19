@@ -71,6 +71,8 @@ static void aero_config(struct radiant_act_aero_config *ac)
 	ac->full_to_home_ms = CONFIG_EQUIPMENT_AERO_HOME_MS;
 	ac->fallback_position = CONFIG_EQUIPMENT_AERO_FALLBACK;
 	ac->lock_position = CONFIG_EQUIPMENT_AERO_LOCK;
+	ac->rises = CONFIG_EQUIPMENT_AERO_RISES;
+	ac->falls = CONFIG_EQUIPMENT_AERO_FALLS;
 	ac->input_records = IS_ENABLED(CONFIG_EQUIPMENT_AERO_INPUT_RECORDS);
 	ac->power_loss_moves_to = 0xFFu;   /* stays where it is unpowered */
 }
@@ -134,6 +136,7 @@ K_MSGQ_DEFINE(spd_q, sizeof(struct spd_frame), 8, 4);
 static struct radiant_profile_bsc_calc spd_calc;
 static uint32_t spd_frames;
 static uint32_t spd_dropped;
+static int spd_rc;              /* the last open's result */
 
 static int spd_open(void)
 {
@@ -156,7 +159,21 @@ static int spd_open(void)
 	if (rc == 0) {
 		rc = radiant_ant_channel_open(SPD_CH);
 	}
+	spd_rc = rc;
 	return rc;
+}
+
+/* Open (again): a refusal retries every 5 s, so the input never stays dead
+ * (its records go stale meanwhile and the guards fall back, 4.6). */
+static void spd_open_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(spd_open_work, spd_open_fn);
+
+static void spd_open_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (spd_open() != 0) {
+		(void)k_work_reschedule(&spd_open_work, K_SECONDS(5));
+	}
 }
 
 static void spd_fn(struct k_work *w)
@@ -171,7 +188,7 @@ static void spd_fn(struct k_work *w)
 		int rc;
 
 		if (f.closed) {
-			(void)spd_open();
+			(void)k_work_reschedule(&spd_open_work, K_NO_WAIT);
 			continue;
 		}
 #if defined(CONFIG_EQUIPMENT_AERO_SPEED_COMBINED)
@@ -235,13 +252,8 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 
 static void ant_opened(void)
 {
-	int rc;
-
 	radiant_profile_bsc_calc_init(&spd_calc, 0);
-	rc = spd_open();
-	if (rc != 0) {
-		printk("aero: speed sensor channel refused (0x%02x)\n", rc);
-	}
+	(void)k_work_reschedule(&spd_open_work, K_NO_WAIT);
 }
 #define AERO_ANT_OPENED  ant_opened
 #define AERO_ANT_MESSAGE ant_message
@@ -364,7 +376,8 @@ static int cmd_aero(const struct shell *sh, size_t argc, char **argv)
 		    p.fault ? ", fault" : "", p.lock, p.last_state, p.decision_reason,
 		    ninputs);
 #if defined(CONFIG_EQUIPMENT_AERO_SPEED_SENSOR)
-	shell_print(sh, "speed sensor: %u values, %u dropped", spd_frames, spd_dropped);
+	shell_print(sh, "speed sensor: channel %s (0x%02x), %u values, %u dropped",
+		    spd_rc == 0 ? "open" : "refused", spd_rc, spd_frames, spd_dropped);
 #endif
 	return 0;
 }

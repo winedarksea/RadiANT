@@ -576,8 +576,8 @@ min_scenarios: 80
 # 2026-12-19 (EC plan 3r, X4): +2 (the position declaration's scheme, in radiant.act and
 # radiant.act.production_queues).
 # 2026-12-19 (bluefin strength, EC plan 4 wave A): +30 (radiant.act_strength, new): +30 on the 3r total.
-# 2026-12-19 (bluefin aero, EC plan 4 wave B): +28 (radiant.act_aero, new): +28 on 30944.
-min_testcases: 30972
+# 2026-12-19 (bluefin aero, EC plan 4 wave B): +30 (radiant.act_aero, new): +30 on 30944.
+min_testcases: 30974
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1262,9 +1262,9 @@ min_cases.radiant.act_brake: 18
 min_cases.radiant.act_strength: 30
 # radiant.act_aero (2026-12-19, bluefin aero, EC plan 4 wave B): radiant/tests/act_aero -
 # the aero kind on the core: the section 4 cases, devices 3 and 4 and the aero traces
-# written out (24), every aero.json vector and trace byte string (2), and the aero
+# written out (26), every aero.json vector and trace byte string (2), and the aero
 # model's parity transcripts on both bindings replayed (2).
-min_cases.radiant.act_aero: 28
+min_cases.radiant.act_aero: 30
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

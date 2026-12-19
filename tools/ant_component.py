@@ -6532,8 +6532,9 @@ class Aero(_Moving):
 
     @staticmethod
     def _full_travel_ms(rate):
-        """Declaration 18: a full travel at `rate` %/ms in ms, saturating."""
-        return min(0xFFFF, int(100 / rate)) if rate > 0 else 0xFFFF
+        """Declaration 18: a full travel at `rate` %/ms in ms, saturating,
+        rounded (a rate made from a whole ms gives that ms back)."""
+        return min(0xFFFF, int(round(100 / rate))) if rate > 0 else 0xFFFF
 
     def lock_state(self):
         return self.lock
@@ -6750,6 +6751,8 @@ class Aero(_Moving):
         if self.mode != MODE_AUTOMATIC or self.locked or \
                 self._override_active() or self.inputs_fresh_t is None:
             return False
+        if not self._listed(target):
+            return False                # 4.9: only a listed position
         if trigger is not None:
             self.trigger_q = trigger
         return self._auto_move(target, reason, guard=True)
@@ -6777,9 +6780,15 @@ class Aero(_Moving):
         self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, target])
         return True
 
+    def _listed(self, target):
+        return not self.discrete or target in dict(self.discrete).values()
+
     def local_move(self, target):
         """The element's own control (a button on a helmet vent): the rank
-        of the rider (actuator section 8, rule 1)."""
+        of the rider (actuator section 8, rule 1). None for a position a
+        discrete element does not list (4.9), as for the motion gate."""
+        if not self._listed(target):
+            return None
         proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)

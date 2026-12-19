@@ -342,6 +342,7 @@ static bool end_lock_motion_for_unlock(struct radiant_act_core *c,
 	/* OWNER-PENDING: UNLOCK while the lock motion is in progress
 	 * (RADIANT_ACT_AERO_UNLOCK_DURING_LOCK_MOTION, the one switch). */
 #if RADIANT_ACT_AERO_UNLOCK_DURING_LOCK_MOTION == RADIANT_ACT_AERO_UNLOCK_REFUSE
+	(void)m;
 	radiant_act_set(c, p, ST(BLOCKED), R(BUSY), -1, -1);
 	return true;
 #else
@@ -597,8 +598,8 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 	struct radiant_act_proc *p;
 
 	c->now = now;
-	if (gate_refuses(c)) {
-		return NULL;
+	if ((a->cfg.npositions != 0u && !listed(a, target)) || gate_refuses(c)) {
+		return NULL;    /* 4.9: a discrete element moves to a listed one */
 	}
 	p = own_proc(c, RADIANT_ACT_LOCAL, OP(MOVE_TO), CLS(MOTION),
 		     RADIANT_ACT_RANK_RIDER);
@@ -616,8 +617,9 @@ bool radiant_act_aero_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 
 	c->now = now;
 	if (c->mode != ST(MODE_AUTOMATIC) || c->locked ||
-	    radiant_act_override_active(c) || !a->has_fresh) {
-		return false;
+	    radiant_act_override_active(c) || !a->has_fresh ||
+	    (a->cfg.npositions != 0u && !listed(a, target))) {
+		return false;   /* 4.9: a discrete element moves to a listed one */
 	}
 	if (trigger >= 0) {
 		a->has_trigger = true;
@@ -699,9 +701,10 @@ bool radiant_act_aero_sample_run(struct radiant_act_aero_sample *s,
 		return false;
 	}
 	target = want ? s->deployed : s->stowed;
-	if (s->known && want == s->wants_deployed &&
-	    ((a->has_target && a->target == target) ||
-	     (!a->has_target && round_pos(a->position) == target))) {
+	if ((a->has_target && a->target == target) ||
+	    (!a->has_target && round_pos(a->position) == target)) {
+		s->known = true;            /* already there: no change to make */
+		s->wants_deployed = want;
 		return false;
 	}
 	if (!radiant_act_aero_automatic(c, now, target,
@@ -1212,14 +1215,6 @@ void radiant_act_aero_decl20_encode(uint8_t triggers, uint8_t out[8])
 	radiant_act_p57_encode(RADIANT_ACT_AERO_DECL_TRIGGERS, &triggers, 1, out);
 }
 
-/* Aero._full_travel_ms: a full travel at the rate, ms, saturating. */
-static uint16_t full_travel_ms(double rate)
-{
-	double ms = 100.0 / rate;
-
-	return ms >= 65535.0 ? 0xFFFFu : (uint16_t)ms;
-}
-
 static bool declaration(struct radiant_act_core *c, uint8_t i, uint8_t out[8])
 {
 	struct radiant_act_aero *a = aero_of(c);
@@ -1250,8 +1245,10 @@ static bool declaration(struct radiant_act_core *c, uint8_t i, uint8_t out[8])
 		radiant_act_aero_decl17_encode(ac->rises, ac->falls, out);
 		return true;
 	case 2:
-		radiant_act_aero_decl18_encode(full_travel_ms(a->rate_up),
-					       full_travel_ms(a->rate_home), out);
+		/* the declared times themselves (Aero._full_travel_ms rounds
+		 * 100 / rate back to them) */
+		radiant_act_aero_decl18_encode(ac->home_to_full_ms,
+					       ac->full_to_home_ms, out);
 		return true;
 	default:
 		break;

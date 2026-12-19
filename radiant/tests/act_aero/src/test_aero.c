@@ -893,4 +893,33 @@ ZTEST(aero_kind, test_declaration_20_when_triggers_declared)
 	hex_is(d, "391103", 3);
 }
 
+/* 4.9: a discrete element moves only to a listed position, whoever asks. */
+ZTEST(aero_kind, test_discrete_refuses_unlisted_positions)
+{
+	start(vent, NULL);
+	zassert_is_null(radiant_act_aero_local_move(&fx.core, fx.now, 50));
+	(void)radiant_act_set_mode(&fx.core, ST(MODE_AUTOMATIC),
+				   RADIANT_ACT_LOCAL, ST(CR_NONE));
+	(void)radiant_act_aero_hear_input(&fx.core, fx.now, 1, 900, 1, 0, true);
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 50, 5, 1));
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 0, 5, 1));
+	zassert_equal(fx.aero.target, 0);
+}
+
+/* Declaration 18 gives the declared times back exactly (an odd ms too). */
+static void odd_times(void)
+{
+	fx.ac.home_to_full_ms = 83;
+	fx.ac.full_to_home_ms = 11;
+}
+
+ZTEST(aero_kind, test_declaration_18_exact_times)
+{
+	uint8_t d[8];
+
+	start(odd_times, NULL);
+	declaration(18, 0, d);
+	hex_is(d, "391253000B00FFFF", 8);
+}
+
 ZTEST_SUITE(aero_kind, NULL, NULL, NULL, NULL, NULL);

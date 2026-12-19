@@ -166,7 +166,7 @@ extern "C" {
 #ifndef RADIANT_ACT_AERO_MOVES
 #define RADIANT_ACT_AERO_MOVES 250u
 #endif
-#define RADIANT_ACT_AERO_DATA_MAX (8u + 6u * RADIANT_ACT_AERO_INPUTS)
+#define RADIANT_ACT_AERO_DATA_MAX (9u + 6u * RADIANT_ACT_AERO_INPUTS)
 
 /* OWNER-PENDING: UNLOCK while the lock motion is in progress. One switch:
  * CANCEL (recommended, the model's): UNLOCK cancels the lock motion and the
