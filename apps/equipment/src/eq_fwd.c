@@ -292,10 +292,11 @@ void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 		memcpy(data[0] == 1u ? p->p1 : p->p2, data, 8);
 		if (data[0] == 1u) {
 			p->has_p1 = true;
+			p->p1_t = now;
 		} else {
 			p->has_p2 = true;
+			p->p2_t = now;
 		}
-		p->state_t = now;
 		return;
 	}
 	if (p->ready &&
@@ -308,10 +309,9 @@ void eq_fwd_primary_member_pages(const struct eq_fwd_primary *p, int64_t now,
 				 int64_t max_age_ms, const uint8_t **p1,
 				 const uint8_t **p2)
 {
-	bool fresh = now - p->state_t <= max_age_ms;
-
-	*p1 = fresh && p->has_p1 ? p->p1 : NULL;
-	*p2 = fresh && p->has_p2 && *p1 != NULL ? p->p2 : NULL;
+	*p1 = p->has_p1 && now - p->p1_t <= max_age_ms ? p->p1 : NULL;
+	*p2 = p->has_p2 && now - p->p2_t <= max_age_ms && *p1 != NULL ? p->p2
+								    : NULL;
 }
 
 bool eq_fwd_primary_busy(const struct eq_fwd_primary *p)
@@ -500,8 +500,11 @@ void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 
 		radiant_act_shifting_page1_raw(c, p1);
 		radiant_act_shifting_page2_raw(c, p2);
+		/* on a change, at most every EQ_FWD_STATE_MS; unchanged, again
+		 * every EQ_FWD_REFRESH_MS, so the primary's copy stays fresh */
 		if ((!m->has_last || memcmp(&p1[2], &m->last_p1[2], 5) != 0 ||
-		     memcmp(&p2[2], &m->last_p2[2], 6) != 0) &&
+		     memcmp(&p2[2], &m->last_p2[2], 6) != 0 ||
+		     now - m->state_t >= EQ_FWD_REFRESH_MS) &&
 		    (!m->has_last || now - m->state_t >= EQ_FWD_STATE_MS) &&
 		    m->up_n + 2u <= EQ_FWD_UP) {
 			(void)up_push(m, p1, 8u);

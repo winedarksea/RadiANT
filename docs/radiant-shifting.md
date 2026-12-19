@@ -1203,6 +1203,15 @@ runs, it is filled this way:
 The kind's own pages are authoritative. A head unit that knows only `0x22`
 loses nothing it has today, on a drivetrain that runs the leader.
 
+A member's gear state reaches the primary as its page 1 and page 2. The
+member sends them when they change, and sends them again at least every
+1 s while they do not. Each page keeps its own age at the primary, and a
+page older than 3 s is not used: the leader then reports that gear
+changer's gear as unknown. The refresh keeps a steady front gear known
+for as long as the link works. The 3 s limit still applies when the
+member is really lost (review 2026-12-19). This is the reference
+forwarding link's behaviour (`apps/equipment`), not a wire change.
+
 ## 10. BLE binding
 
 One *Equipment Component Service* instance per gear changer, kind 7.

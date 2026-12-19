@@ -24,8 +24,9 @@
  * primary's channel: the tagged page 33 of each change of a procedure of
  * the primary's slot (16 bytes, a 2-packet burst), its page 48 (the session
  * id, 8 bytes, acknowledged data) when the primary has not had the current
- * one, and its page 1 and page 2 when they change (the 0x22 leader's front
- * side, shifting section 9).
+ * one, and its page 1 and page 2 when they change and again every
+ * EQ_FWD_REFRESH_MS while they do not (the 0x22 leader's front side,
+ * shifting section 9: a steady front gear is not let go stale; review 11).
  * OWNER-PENDING: the specification says the member answers and that a
  * member follows the primary's channel, not on which channel the answer
  * goes. This takes the primary's channel (the member's reply slot), so
@@ -59,6 +60,10 @@ extern "C" {
 #define EQ_FWD_UP         6u     /* member: upstream messages waiting */
 #define EQ_FWD_UP_TRIES   4u     /* an upstream message unacknowledged */
 #define EQ_FWD_STATE_MS   250    /* member: page 1 / 2 sent again at most */
+/* Member: page 1 and 2 sent again, unchanged, after this: well inside a
+ * reader's staleness limit (the 0x22 leader's 3 s), so two lost refreshes
+ * still leave the front gear known (review 11). */
+#define EQ_FWD_REFRESH_MS 1000
 #define EQ_FWD_RC_MS      1000   /* Request Control's maximum age */
 #define EQ_FWD_RC_RETRY_MS 1500  /* a Request Control unanswered: again */
 
@@ -95,7 +100,8 @@ struct eq_fwd_primary {
 	bool has_p2;
 	uint8_t p1[8];          /* the member's page 1 and 2, as relayed */
 	uint8_t p2[8];
-	int64_t state_t;        /* when either last came */
+	int64_t p1_t;           /* when each last came: one page never */
+	int64_t p2_t;           /* refreshes the other's age (review 11) */
 	int (*persist)(void *user, uint32_t end);
 	void *persist_user;
 	/* The clock the link's callbacks read when set (the app: the core's
@@ -131,8 +137,9 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 /* An upstream message from the member (8 or 16 bytes). */
 void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 			 const uint8_t *data, size_t len);
-/* The member's page 1 and page 2 if heard within `max_age_ms` (NULL each
- * otherwise): the 0x22 leader's other side. */
+/* The member's page 1 and page 2, each if it was heard within `max_age_ms`
+ * (NULL otherwise; page 2 only with page 1): the 0x22 leader's other side.
+ * Each page has its own age. */
 void eq_fwd_primary_member_pages(const struct eq_fwd_primary *p, int64_t now,
 				 int64_t max_age_ms, const uint8_t **p1,
 				 const uint8_t **p2);

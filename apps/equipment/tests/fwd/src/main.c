@@ -48,6 +48,7 @@ static uint8_t seq;
 static int lever;              /* the rear's BLE lever slot */
 static bool lose_down;         /* the primary's bursts are lost */
 static bool lose_up;           /* the member's answers are lost */
+static uint8_t lose_up_page;   /* only the member's upstream page this */
 static int bursts_heard;       /* complete bursts the member got */
 static uint32_t persisted;
 
@@ -119,6 +120,7 @@ static void setup(void)
 	seq = 0;
 	lose_down = false;
 	lose_up = false;
+	lose_up_page = 0;
 	bursts_heard = 0;
 	persisted = 0;
 	memset(&rear, 0, sizeof(rear));
@@ -168,10 +170,13 @@ static void slot(void)
 		bursts_heard++;
 	}
 	if (eq_fwd_member_take(&mem, up, &len)) {
-		if (!lose_up) {
+		bool lost = lose_up ||
+			    (lose_up_page != 0u && len == 8u && up[0] == lose_up_page);
+
+		if (!lost) {
 			eq_fwd_primary_hear(&pri, now, up, len);
 		}
-		eq_fwd_member_sent(&mem, !lose_up);
+		eq_fwd_member_sent(&mem, !lost);
 	}
 }
 
@@ -352,6 +357,65 @@ ZTEST(eq_fwd, test_leader_front_from_the_relayed_pages)
 	zassert_equal(l.total_rear, 12);
 	zassert_equal(l.gear_front, 1);
 	zassert_equal(l.total_front, 2);
+}
+
+/* Review 11: a steady front gear stays known to the 0x22 leader. The
+ * member sends its pages 1 and 2 again every EQ_FWD_REFRESH_MS though
+ * nothing changes, so after 4 s, and 10 s, the leader still reads front
+ * gear 1 of 2 with its 3 s staleness rule; real loss still expires it. */
+ZTEST(eq_fwd, test_leader_front_stays_known_while_steady)
+{
+	struct radiant_act_shifting_leader l;
+	const uint8_t *p1;
+	const uint8_t *p2;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(600);
+	for (int i = 0; i < 2; i++) {
+		slots_for(i == 0 ? 4000 : 6000);
+		eq_fwd_primary_member_pages(&pri, now, 3000, &p1, &p2);
+		zassert_not_null(p1, "page 1 fresh after %d s", i == 0 ? 4 : 10);
+		zassert_not_null(p2);
+		radiant_act_shifting_leader(&rear.core, p1, p2, &l);
+		zassert_equal(front.gc.gear, 1);
+		zassert_equal(l.gear_front, 1, "front gear, not unknown");
+		zassert_equal(l.total_front, 2);
+	}
+	/* the member's answers stop: after 3 s the front reads unknown */
+	lose_up = true;
+	slots_for(3100);
+	eq_fwd_primary_member_pages(&pri, now, 3000, &p1, &p2);
+	zassert_is_null(p1, "a lost member still expires");
+	zassert_is_null(p2);
+	radiant_act_shifting_leader(&rear.core, p1, p2, &l);
+	zassert_equal(l.gear_front, 7u, "7 unknown");
+}
+
+/* Review 11: each relayed page has its own age. With page 2 lost and page
+ * 1 still arriving, page 1 stays and page 2 expires; page 1 does not
+ * refresh page 2's age. */
+ZTEST(eq_fwd, test_member_pages_age_apart)
+{
+	const uint8_t *p1;
+	const uint8_t *p2;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	slots_for(600);
+	eq_fwd_primary_member_pages(&pri, now, 3000, &p1, &p2);
+	zassert_not_null(p1);
+	zassert_not_null(p2);
+	lose_up_page = 2u;
+	slots_for(3500);
+	eq_fwd_primary_member_pages(&pri, now, 3000, &p1, &p2);
+	zassert_not_null(p1, "page 1 still refreshed");
+	zassert_is_null(p2, "page 2 older than 3 s");
+	lose_up_page = 0u;
+	slots_for(1500);
+	eq_fwd_primary_member_pages(&pri, now, 3000, &p1, &p2);
+	zassert_not_null(p2, "page 2 back with its next refresh");
 }
 
 /* A queued upstream message the radio could not deliver is tried again,
