@@ -2009,7 +2009,11 @@ A kind's aliases are `0x0100 + 16 x kind` to `+ 15`. The Battery Service
 ### 23.2 Data characteristics
 
 Each kind's Data carries the fields of its primary page (and of its
-mandatory pages) without SEQ, in page order, after a uint16 of flags. Each
+mandatory pages) without SEQ, in page order, after a uint16 of flags. A
+field that shares its page byte with SEQ (page byte 1, bits 4-7) is carried
+in a byte of its own, moved down so that it starts at bit 0, with the freed
+bits 4-7 sent as 0: the brake's demand and engagement are bits 0-1 and 2-3
+of that byte. Each
 optional group follows when its flag bit is set, in flag-bit order, and a
 characteristic grows only at its end (section 12.2). One notification is one
 snapshot. The layouts are the kind's: dropper 24.5, suspension 25.5, the
