@@ -115,23 +115,60 @@ static void racp_answer(struct radiant_ble_ecomp *e, uint8_t link,
 	push(e, link, CHR(RACP), v, sizeof(v), NULL, 0);
 }
 
+bool radiant_ble_ecomp_fits(const struct radiant_ble_ecomp *e, uint8_t link,
+			    size_t len)
+{
+	return link_live(e, link) && len + 3u <= e->links[link].mtu;
+}
+
+static void drop_head(struct radiant_ble_ecomp *e)
+{
+	e->q_head = (uint16_t)((e->q_head + 1u) % RADIANT_BLE_ECOMP_QUEUE);
+	e->q_n--;
+}
+
 bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 			   struct radiant_ble_ecomp_msg *out)
 {
 	while (e->q_n > 0u) {
-		*out = e->q[e->q_head];
-		e->q_head = (uint16_t)((e->q_head + 1u) % RADIANT_BLE_ECOMP_QUEUE);
-		e->q_n--;
+		const struct radiant_ble_ecomp_msg *m = &e->q[e->q_head];
+
+		if (m->link == RADIANT_BLE_ECOMP_ALL &&
+		    m->len > RADIANT_BLE_ECOMP_VALUE_MIN) {
+			/* longer than the default ATT_MTU holds (the tire's
+			 * Data, 23.2): link by link, to every link whose
+			 * ATT_MTU takes it; the others read it */
+			while (e->fan_link < RADIANT_BLE_ECOMP_LINKS) {
+				uint8_t l = e->fan_link++;
+
+				if (radiant_ble_ecomp_fits(e, l, m->len)) {
+					*out = *m;
+					out->link = l;
+					return true;
+				}
+			}
+			e->fan_link = 0;
+			drop_head(e);
+			continue;
+		}
+		*out = *m;
+		drop_head(e);
 		if (out->link == RADIANT_BLE_ECOMP_ALL) {
 			return true;
 		}
 		/* stored records (the kind's Data to one link): still the
 		 * requester's bonded, encrypted link when sent (23.6) */
-		if (out->chr >= CHR(DATA)
-			    ? link_trusted(e, out->link)
-			    : link_live(e, out->link)) {
-			return true;
+		if (!(out->chr >= CHR(DATA) ? link_trusted(e, out->link)
+					    : link_live(e, out->link))) {
+			continue;
 		}
+		/* one notification never splits: a value the link's ATT_MTU
+		 * cannot hold is not sent (the host would refuse it for good) */
+		if (!radiant_ble_ecomp_fits(e, out->link, out->len)) {
+			e->too_long++;
+			continue;
+		}
+		return true;
 	}
 	if (!e->racp_active) {
 		return false;
@@ -252,15 +289,21 @@ static int link_of_slot(const struct radiant_ble_ecomp *e, uint8_t slot)
 		return -1;
 	}
 	s = &e->core->slots[slot];
-	if (!s->used || s->transport != RADIANT_ACT_TRANSPORT_BLE) {
-		return -1;
-	}
-	for (uint8_t i = 0; i < RADIANT_BLE_ECOMP_LINKS; i++) {
-		const struct radiant_ble_ecomp_link *l = &e->links[i];
+	if (s->used && s->transport == RADIANT_ACT_TRANSPORT_BLE) {
+		for (uint8_t i = 0; i < RADIANT_BLE_ECOMP_LINKS; i++) {
+			const struct radiant_ble_ecomp_link *l = &e->links[i];
 
-		if (l->used && l->bonded && memcmp(l->address, s->address, 6) == 0) {
-			return i;
+			if (l->used && l->bonded &&
+			    memcmp(l->address, s->address, 6) == 0) {
+				return i;
+			}
 		}
+	}
+	/* the slot went during the write that names it (a Remove Controller
+	 * of the requester's own slot, 28.1.6): the response and the Status
+	 * still go to the requester, as the model's go to proc.conn */
+	if (e->req_active && slot == e->req_slot && link_live(e, e->req_link)) {
+		return e->req_link;
 	}
 	return -1;
 }
@@ -463,7 +506,17 @@ void radiant_ble_ecomp_connected(struct radiant_ble_ecomp *e, uint8_t link,
 	l->used = true;
 	l->bonded = bonded;
 	l->level = 1;
+	l->mtu = RADIANT_BLE_ECOMP_MTU_MIN;
 	memcpy(l->address, address, 6);
+}
+
+void radiant_ble_ecomp_mtu(struct radiant_ble_ecomp *e, uint8_t link,
+			   uint16_t mtu)
+{
+	if (link_live(e, link)) {
+		e->links[link].mtu = mtu > RADIANT_BLE_ECOMP_MTU_MIN
+					     ? mtu : RADIANT_BLE_ECOMP_MTU_MIN;
+	}
 }
 
 void radiant_ble_ecomp_security(struct radiant_ble_ecomp *e, uint8_t link,
@@ -662,8 +715,12 @@ uint8_t radiant_ble_ecomp_write(struct radiant_ble_ecomp *e,
 	if (data == NULL || len == 0u) {
 		return ATT(INVALID_LENGTH);
 	}
+	e->req_active = slot >= 0;
+	e->req_link = link;
+	e->req_slot = slot < 0 ? 0xFFu : (uint8_t)slot;
 	p = radiant_act_ble_command(e->core, now, slot < 0 ? 0xFFu : (uint8_t)slot,
 				    data, len, &cp);
+	e->req_active = false;
 	if (p == NULL && cp != 0u) {
 		uint8_t v[3] = { RADIANT_ACT_CP_RESPONSE, data[0], cp };
 

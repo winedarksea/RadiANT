@@ -108,6 +108,17 @@ void eq_glue_set_every(struct eq_glue *g, uint8_t every)
 	g->every = every == 0u ? 1u : every;
 }
 
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+bool eq_glue_battery(struct eq_glue *g, int percent)
+{
+	if (percent < 0 || percent > 100) {
+		return false; /* no battery, or not known: the core keeps its own */
+	}
+	radiant_act_set_battery(&g->core, (uint8_t)percent);
+	return true;
+}
+#endif
+
 struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
 				       uint8_t seq, bool last,
 				       const uint8_t data[8])

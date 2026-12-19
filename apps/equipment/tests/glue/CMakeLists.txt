@@ -29,4 +29,6 @@ target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_SEC_PAIRING_X25519=1
   CONFIG_RADIANT_ACT_SLOTS=8
   CONFIG_EQUIPMENT_KIND_STUB=1
+  # the battery source's glue (eq_glue_battery), off in a default build
+  CONFIG_EQUIPMENT_BATTERY=1
 )

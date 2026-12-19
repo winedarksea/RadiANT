@@ -861,6 +861,10 @@ static void session_reset(struct radiant_strength *s)
 	s->nsetx = 0;
 	s->live_pending = false;
 	s->n = 0;
+	/* 3.5: a receiver drops every unfinished join at a new session */
+	memset(s->lb, 0, sizeof(s->lb));
+	s->reply_att = -1;
+	s->reply_set = -1;
 }
 
 static uint16_t start_set(struct radiant_act_core *c, uint8_t target)
@@ -1767,9 +1771,197 @@ static bool tagged_33_first(struct radiant_act_core *c)
 	return true;
 }
 
+/* ── 3.5: the low byte of an ID, never two records' within 64 messages ─── */
+
+#define LB_ON  (1u << 31)
+#define LB_SET (1u << 16)
+
+enum { LB_GO, LB_WAIT, LB_DROP };
+
+/* Strength._lb_kind: the kind (0 none, LB_ON an attempt, LB_ON | LB_SET a
+ * set) of a page that names one, its full ID (-1 only the low byte) and the
+ * low byte. */
+static uint32_t lb_kind(const uint8_t page[8], int32_t *id, uint8_t *low)
+{
+	uint8_t p = page[0];
+
+	*low = page[1];
+	*id = -1;
+	if (p == 2u || p == 9u) {
+		*id = (int32_t)(page[1] | (page[2] << 8));
+		return p == 2u ? LB_ON : (LB_ON | LB_SET);
+	}
+	if ((p >= 3u && p <= 7u) || p == 15u) {
+		return LB_ON;
+	}
+	if (p >= 10u && p <= 13u) {
+		return LB_ON | LB_SET;
+	}
+	return 0;
+}
+
+/* Strength._lb_recent: how many records of `kind` with this low byte went
+ * in the 63 messages before message n; `first` the newest one's ID. */
+static int lb_recent(const struct radiant_strength *s, uint32_t n, uint32_t kind,
+		     uint8_t low, int32_t *first)
+{
+	int count = 0;
+
+	for (uint32_t k = 1; k < RADIANT_STRENGTH_LB_MSGS && k <= n; k++) {
+		uint32_t m = n - k;
+		uint32_t v = s->lb[m % RADIANT_STRENGTH_LB_MSGS].v;
+
+		if (s->lb[m % RADIANT_STRENGTH_LB_MSGS].n != m || v == 0u ||
+		    (v & (LB_ON | LB_SET)) != kind || (v & 0xFFu) != low) {
+			continue;
+		}
+		if (count++ == 0) {
+			*first = (int32_t)(v & 0xFFFFu);
+		}
+	}
+	return count;
+}
+
+/* A record of `kind` other than `id` with its low byte went in the 63
+ * messages before message n. */
+static bool lb_other_recent(const struct radiant_strength *s, uint32_t n,
+			    uint32_t kind, int32_t id)
+{
+	for (uint32_t k = 1; k < RADIANT_STRENGTH_LB_MSGS && k <= n; k++) {
+		uint32_t m = n - k;
+		uint32_t v = s->lb[m % RADIANT_STRENGTH_LB_MSGS].v;
+
+		if (s->lb[m % RADIANT_STRENGTH_LB_MSGS].n == m && v != 0u &&
+		    (v & (LB_ON | LB_SET)) == kind &&
+		    (v & 0xFFu) == ((uint32_t)id & 0xFFu) &&
+		    (int32_t)(v & 0xFFFFu) != id) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Strength._lb_note: what message n named. */
+static void lb_note(struct radiant_strength *s, uint32_t n, const uint8_t page[8],
+		    bool tagged)
+{
+	int32_t id;
+	uint8_t low;
+	uint32_t kind = lb_kind(page, &id, &low);
+	uint32_t i = n % RADIANT_STRENGTH_LB_MSGS;
+
+	s->lb[i].n = n;
+	s->lb[i].v = 0;
+	if (kind == 0u) {
+		return;
+	}
+	if (id < 0) {
+		int32_t r = (kind & LB_SET) ? s->reply_set : s->reply_att;
+		int32_t first = -1;
+
+		if (tagged && r >= 0 && (r & 0xFF) == low) {
+			id = r;
+		} else if (lb_recent(s, n, kind, low, &first) > 0) {
+			id = first;
+		} else {
+			id = low;
+		}
+	} else if (tagged) {
+		if (kind & LB_SET) {
+			s->reply_set = id;
+		} else {
+			s->reply_att = id;
+		}
+	}
+	s->lb[i].v = kind | ((uint32_t)id & 0xFFFFu);
+}
+
+/* Strength._lb_live: a live record of `kind`, other than `id`, with its low
+ * byte whose pages are still to go (or the attempt in progress). */
+static bool lb_live(const struct radiant_act_core *c, uint32_t kind, int32_t id)
+{
+	const struct radiant_strength *s = ST(c);
+	uint8_t low = (uint8_t)id;
+
+#define LB_CLASH(x) ((int32_t)(x) != id && (uint8_t)(x) == low)
+	if (!(kind & LB_SET)) {
+		for (uint8_t i = 0; i < s->nheads; i++) {
+			if (s->heads[i].copies != 0u && LB_CLASH(s->heads[i].id)) {
+				return true;
+			}
+		}
+		for (uint8_t i = 0; i < s->ndet; i++) {
+			if (s->det[i].next < s->ndetail && s->det[i].newer < 2u &&
+			    s->n - s->det[i].born <= DETAIL_DROP_MSGS &&
+			    LB_CLASH(s->det[i].a.id)) {
+				return true;
+			}
+		}
+		/* about to be finalized */
+		return s->in_attempt &&
+		       c->now - s->attempt_start < RADIANT_STRENGTH_LB_FORESEE_MS &&
+		       LB_CLASH(s->next_attempt);
+	}
+	for (uint8_t i = 0; i < s->nsetq; i++) {
+		if (s->setq[i].next < s->setq[i].npages && LB_CLASH(s->setq[i].s.id)) {
+			return true;
+		}
+	}
+	for (uint8_t i = 0; i < s->nsetx; i++) {
+		if (s->setx[i].next < s->setx[i].npages && LB_CLASH(s->setx[i].s.id)) {
+			return true;
+		}
+	}
+	/* the set in progress: its pages go at the close */
+	return s->has_current && LB_CLASH(s->current.id);
+#undef LB_CLASH
+}
+
+/* Strength._lb_hold: the tagged page at the front of a history reply
+ * waits while its record shares a low byte with another sent in the last
+ * 63 messages or about to go live (3.5: the rule only delays a history
+ * reply); a detail page whose head another record's has since displaced
+ * is dropped. */
+static int lb_hold(const struct radiant_act_core *c, uint32_t n,
+		   const uint8_t page[8])
+{
+	const struct radiant_strength *s = ST(c);
+	int32_t id;
+	uint8_t low;
+	uint32_t kind = lb_kind(page, &id, &low);
+
+	if (kind == 0u) {
+		return LB_GO;
+	}
+	if (id < 0) {
+		id = (kind & LB_SET) ? s->reply_set : s->reply_att;
+		if (id < 0 || (id & 0xFF) != low) {
+			return LB_DROP;
+		}
+		return lb_other_recent(s, n, kind, id) ? LB_DROP : LB_GO;
+	}
+	if (lb_other_recent(s, n, kind, id) || lb_live(c, kind, id)) {
+		return LB_WAIT;
+	}
+	return LB_GO;
+}
+
+static bool pick_schedule(struct radiant_act_core *c, uint32_t n,
+			  struct radiant_act_pick *out);
+
 static bool hook_pick(struct radiant_act_core *c, uint32_t n, struct radiant_act_pick *out)
 {
+	bool r = pick_schedule(c, n, out);
+
+	lb_note(ST(c), n, out->page, out->slot != 0xFFu);
+	return r;
+}
+
+static bool pick_schedule(struct radiant_act_core *c, uint32_t n,
+			  struct radiant_act_pick *out)
+{
 	struct radiant_strength *s = ST(c);
+	int hold = LB_GO;
 
 	out->slot = 0xFF;
 	out->counter = 0;
@@ -1804,8 +1996,23 @@ static bool hook_pick(struct radiant_act_core *c, uint32_t n, struct radiant_act
 		/* the page 33 is now at the front */
 	} else if (c->tagged_q.n != 0u && s->nsetq != 0u) {
 		return send_set_page(c, s->setq, &s->nsetq, out);
+	} else {
+		/* 3.5: a history page waits (or a stale detail goes) when its
+		 * low byte would name two records within 64 messages */
+		while (c->tagged_q.n != 0u) {
+			hold = lb_hold(c, n, q_front(c->tagged, &c->tagged_q,
+						     RADIANT_ACT_TAGGED_Q)->page);
+			if (hold != LB_DROP) {
+				break;
+			}
+			q_pop(&c->tagged_q, RADIANT_ACT_TAGGED_Q);
+			s->lb_dropped++;
+		}
+		if (hold == LB_WAIT) {
+			s->lb_held++;
+		}
 	}
-	if (c->tagged_q.n != 0u) {
+	if (c->tagged_q.n != 0u && hold == LB_GO) {
 		struct radiant_act_queued *q =
 			q_front(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q);
 

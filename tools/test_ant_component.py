@@ -3231,5 +3231,160 @@ class Phase4ReviewTests(unittest.TestCase):
                          & 0x40, 0)
 
 
+class FollowUpFxTests(unittest.TestCase):
+    """The core follow-ups of wip/ec-fx: a link that removes its own slot
+    is answered; a value longer than 20 bytes goes by the link's ATT_MTU;
+    strength 3.5's low-byte rule holds a history reply; the procedure
+    pool's referenced rule sees the dropper's release."""
+
+    # --- 28.1.6 on BLE: the answer to a self-removal ---
+
+    def test_self_removal_is_answered_on_its_link(self):
+        c = make("suspension")
+        ble(c, "C0FFEE000001")
+        app = ble(c, "C0FFEE000002", window=A.WINDOW_REMOTE)
+        slot = c._ble_slot("C0FFEE000002").index
+        mark = len(c.ble_out)
+        self.assertEqual(c.ble_write(app.conn, A.CHAR_CONTROL_POINT,
+                                     A.encode_control_point(c.kind, {
+                                         "opcode": A.OP_REMOVE_CONTROLLER,
+                                         "slot": slot})), A.ATT_OK)
+        self.assertIsNone(c._ble_slot("C0FFEE000002"))
+        mine = [t for t in c.ble_out[mark:] if t.conn == app.conn]
+        cp = [t for t in mine if t.char == A.CHAR_CONTROL_POINT]
+        st = [t for t in mine if t.char == A.CHAR_STATUS]
+        self.assertEqual(cp[0].value[:3], bytes([0x80, A.OP_REMOVE_CONTROLLER,
+                                                 A.CP_SUCCESS]))
+        self.assertTrue(st)
+
+    # --- 23.2: a value longer than 20 bytes and the ATT_MTU ---
+
+    def test_tire_data_goes_by_the_links_mtu(self):
+        c = make("tire")
+        a = c.ble_connect("C0FFEE000001")
+        b = c.ble_connect("C0FFEE000002")
+        value = c.data_value()
+        self.assertEqual(len(value), 21)
+        c.ble_out.clear()
+        c.notify_data()
+        self.assertEqual(c.ble_out, [], "ATT_MTU 23 holds 20 bytes")
+        c.ble_mtu(b, 24)
+        c.notify_data()
+        self.assertEqual([(t.conn, t.value) for t in c.ble_out],
+                         [(b, value)])
+        c.ble_mtu(a, 10)                     # never below 23
+        self.assertEqual(c.conns[a].mtu, A.BLE_MTU_MIN)
+        self.assertTrue(c.ble_fits(a, 20))
+        self.assertFalse(c.ble_fits(a, 21))
+
+    def test_short_values_unchanged_and_long_to_one_link_dropped(self):
+        c = make("suspension")
+        a = c.ble_connect("C0FFEE000001")
+        c.ble_out.clear()
+        c._notify(None, A.CHAR_EVENT, bytes(7))
+        self.assertEqual(c.ble_out[0].conn, None)    # every subscriber
+        c._notify(a, A.CHAR_EVENT, bytes(22))
+        self.assertEqual(len(c.ble_out), 1)
+        self.assertEqual(c.ble_too_long, 1)
+        c.ble_mtu(a, 25)
+        c._notify(a, A.CHAR_EVENT, bytes(22))
+        self.assertEqual(c.ble_out[-1].conn, a)
+
+    # --- strength 3.5: the low byte within 64 messages ---
+
+    def _many(self, n):
+        c = make("strength", stored_attempts=400,
+                 features=A.FB_PARAMETERS | A.FB_HISTORY | (1 << 23) |
+                 (1 << 28) | (1 << 16) | (1 << 29))
+        for _ in range(n):
+            c.attempt()
+            for _ in range(4):
+                c.radiant_message()
+        for _ in range(100):
+            c.radiant_message()
+        return c
+
+    def _trace(self, c, messages):
+        out = []
+        for _ in range(messages):
+            n = c.n + 1
+            page, slot, _ = c._pick(n)
+            out.append((n, c.sched["lb"].get(n), slot is not None, page))
+        return out
+
+    def _clashes(self, trace):
+        seen = [(n, x) for n, x, _, _ in trace if x is not None]
+        return [(m, x, n, y) for i, (m, x) in enumerate(seen)
+                for n, y in seen[i + 1:]
+                if n - m < A.LOW_BYTE_MSGS and x[0] == y[0] and
+                x[1] != y[1] and x[1] & 0xFF == y[1] & 0xFF]
+
+    def test_history_reply_waits_for_a_live_low_byte(self):
+        c = self._many(260)
+        c.attempt()                          # id 260, low byte 0x04
+        live = c.attempts[-1]["attempt_id"]
+        old = next(a for a in c.attempts if a["attempt_id"] == live - 256)
+        c.tagged_q.extend((1, 1, p) for p in c._attempt_pages(old))
+        trace = self._trace(c, 140)
+        self.assertEqual(self._clashes(trace), [])
+        sent = [x for _, x, tagged, _ in trace if tagged and x is not None]
+        self.assertIn(("a", old["attempt_id"]), sent, "the reply never went")
+        self.assertFalse(c.tagged_q)
+
+    def test_history_reply_waits_for_the_attempt_in_progress(self):
+        c = self._many(259)
+        old = next(a for a in c.attempts if a["attempt_id"] == 3)
+        c.begin_attempt()                    # 259 is about to finalize
+        c.tagged_q.extend((1, 1, p) for p in c._attempt_pages(old))
+        trace = self._trace(c, 10)
+        self.assertTrue(c.tagged_q, "the stored head went with 259 coming")
+        c.attempt()                          # 259
+        trace += self._trace(c, 150)
+        self.assertEqual(self._clashes(trace), [])
+        self.assertFalse(c.tagged_q)
+
+    def test_detail_of_a_displaced_head_is_dropped(self):
+        c = self._many(10)
+        old = c.attempts[3]
+        c.tagged_q.extend((1, 1, p) for p in c._attempt_pages(old))
+        while c.tagged_q and c.tagged_q[0][2][0] == 2:
+            c._pick(c.n + 1)
+        self.assertEqual(c.sched["reply"]["a"], old["attempt_id"])
+        c.next_attempt = old["attempt_id"] + 256   # unforeseen, same byte
+        c.attempt()
+        trace = self._trace(c, 40)
+        self.assertFalse(c.tagged_q, "the stale detail was not dropped")
+        stored = [p for _, _, tagged, p in trace if tagged and p[0] != 34]
+        self.assertEqual(stored, [], "a detail joined the wrong head")
+
+    def test_low_byte_rule_quiet_without_collisions(self):
+        c = self._many(20)
+        c.tagged_q.extend((1, 1, p) for p in c._attempt_pages(c.attempts[5]))
+        trace = self._trace(c, 6)
+        self.assertFalse(c.tagged_q)
+        self.assertEqual(self._clashes(trace), [])
+
+    # --- the procedure pool's referenced rule ---
+
+    def test_dropper_release_is_referenced(self):
+        c = make("dropper")
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_DROPPER_RELEASE, "release_kind": 0,
+                     "argument": 0xFFFF})
+        rp = c.release_proc
+        self.assertIsNotNone(rp)
+        self.assertTrue(c.kind_proc_referenced(rp))
+        c.motion = None
+        c.last_proc = None
+        for s in c.used_slots():
+            s.results.clear()
+            s.ble_seqs.clear()
+        self.assertTrue(c.proc_referenced(rp))
+        run(c, ctl, {"opcode": A.OP_HOLD})
+        self.assertIsNone(c.release_proc)
+        self.assertFalse(c.kind_proc_referenced(rp))
+        self.assertFalse(c.proc_referenced(None))
+
+
 if __name__ == "__main__":
     unittest.main()

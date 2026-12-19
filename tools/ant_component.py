@@ -510,6 +510,14 @@ ATT_CCCD_IMPROPER = 0xFD
 ATT_PROCEDURE_IN_PROGRESS = 0xFE
 ATT_INVALID_LENGTH = 0x0D          # Invalid Attribute Value Length
 
+# 23.2: every link starts at ATT_MTU 23, which holds a 20-byte value. A
+# longer value (the tire's 21-byte Data; the binding queues up to
+# BLE_VALUE_MAX) goes only to a link whose ATT_MTU holds it, link by link;
+# the others read it. One value never splits into two notifications.
+BLE_MTU_MIN = 23
+BLE_VALUE_MIN = BLE_MTU_MIN - 3
+BLE_VALUE_MAX = 24
+
 
 def uuid(alias: int) -> str:
     """The full 128-bit UUID of a RadiANT alias (23.1)."""
@@ -3550,6 +3558,31 @@ class Component:
     # Results: page 33, Status, the Control Point response (7, 14.3, 15.3)
     # ------------------------------------------------------------------
 
+    def proc_referenced(self, proc):
+        """True while something still refers to `proc`: the motion, the
+        last procedure, a slot's remembered results, a press and its
+        momentary action, or the kind (kind_proc_referenced). The C core's
+        procedure pool reclaims an entry nothing refers to first and a
+        referenced one only when it has nothing else
+        (radiant_act_proc_referenced); the model's procedures are never
+        reclaimed, so this is the rule the pool keeps."""
+        if proc is None:
+            return False
+        if proc is self.motion or proc is self.last_proc:
+            return True
+        for s in self.used_slots():
+            if any(p is proc for p in s.results.values()) or \
+                    any(p is proc for p in s.ble_seqs.values()):
+                return True
+        for g in self.gestures.values():
+            if g.proc is proc or g.momentary is proc:
+                return True
+        return self.kind_proc_referenced(proc)
+
+    def kind_proc_referenced(self, proc):
+        """A procedure the kind keeps (the dropper's release)."""
+        return False
+
     def _page33(self, proc):
         return encode_page(0, {
             "state": proc.state, "slot": proc.slot & 0x0F,
@@ -5457,11 +5490,40 @@ class Component:
         pass
 
     def _indicate(self, conn, char, value):
-        self.ble_out.append(BleTx(conn, char, bytes(value)))
-        self._trace("ble", "tx", char, value)
+        self._ble_send(conn, char, bytes(value))
 
     def _notify(self, conn, char, value):
-        self.ble_out.append(BleTx(conn, char, bytes(value)))
+        self._ble_send(conn, char, bytes(value))
+
+    ble_too_long = 0
+
+    def ble_fits(self, conn, n):
+        """True when `n` bytes fit one notification on `conn` (23.2)."""
+        c = self.conns.get(conn)
+        return c is not None and n + 3 <= c.mtu
+
+    def ble_mtu(self, conn, mtu):
+        """The link's ATT_MTU after an exchange."""
+        c = self.conns.get(conn)
+        if c is not None:
+            c.mtu = max(BLE_MTU_MIN, mtu)
+
+    def _ble_send(self, conn, char, value):
+        """23.2: a value every link holds goes as it is (to `conn`, or to
+        every subscriber when None); a longer one to every subscriber goes
+        link by link to the links whose ATT_MTU holds it, and one to a link
+        that cannot hold it is not sent."""
+        if len(value) > BLE_VALUE_MIN:
+            if conn is None:
+                for h in sorted(self.conns):
+                    if self.ble_fits(h, len(value)):
+                        self.ble_out.append(BleTx(h, char, value))
+                self._trace("ble", "tx", char, value)
+                return
+            if conn in self.conns and not self.ble_fits(conn, len(value)):
+                self.ble_too_long += 1
+                return
+        self.ble_out.append(BleTx(conn, char, value))
         self._trace("ble", "tx", char, value)
 
     def _status_record(self, code):
@@ -5729,6 +5791,11 @@ class Dropper(_Moving):
     @property
     def powered(self):
         return self.post_type == 3
+
+    def kind_proc_referenced(self, proc):
+        # the release in progress: its procedure ends it (24.3), so the
+        # pool must never take it while the post is released
+        return proc is self.release_proc
 
     def default_features(self):
         f = FB_PARAMETERS | FB_HISTORY | (1 << 16) | (1 << 17) | (1 << 18) | \
@@ -8699,6 +8766,14 @@ NA16 = 0xFFFE
 NS16 = 0xFFFD
 DETAIL_PAGES = (3, 4, 5, 6, 7, 15)
 DETAIL_DROP_MSGS = 32
+# 3.5: no two attempts (sets) share a low byte within 64 messages; a
+# history reply waits for that. An attempt in progress is foreseen this
+# long after its first movement (64 messages at 8 Hz). OWNER-PENDING: the
+# foresight; an attempt that begins after a reply's head went is not
+# foreseen (strength 3.5).
+LOW_BYTE_MSGS = 64
+LOW_BYTE_FORESEE_MS = 8000
+SET_DETAIL_PAGES = (10, 11, 12, 13)
 
 
 class Strength(Component):
@@ -8754,7 +8829,8 @@ class Strength(Component):
         self.in_attempt = False
         self.attempt_start = None    # its first movement (3.8)
         self.sched = {"since1": 0, "heads": [], "sets": [], "details": [],
-                      "set_extra": [], "live": None, "page33": 0}
+                      "set_extra": [], "live": None, "page33": 0,
+                      "lb": {}, "reply": {"a": None, "s": None}}
         self.n = 0
 
     def _feature(self, *bits):
@@ -9236,7 +9312,95 @@ class Strength(Component):
     def _session_sets(self):
         return [s for s in self.sets if s["session_id"] == self.session_id]
 
+    # --- 3.5: the low byte of an ID, never two records' within 64 ---
+
+    @staticmethod
+    def _lb_kind(page):
+        """('a' or 's', the full ID or None, the low byte) of a page
+        that names an attempt or a set, else None."""
+        p = page[0]
+        if p in (2, 9):
+            i = page[1] | page[2] << 8
+            return ("a" if p == 2 else "s"), i, i & 0xFF
+        if p in DETAIL_PAGES:
+            return "a", None, page[1]
+        if p in SET_DETAIL_PAGES:
+            return "s", None, page[1]
+        return None
+
+    def _lb_recent(self, n, kind, low):
+        """The IDs of `kind` with this low byte sent in the 63 messages
+        before message n, newest first."""
+        lb = self.sched["lb"]
+        return [lb[m][1] for m in sorted(lb, reverse=True)
+                if n - m < LOW_BYTE_MSGS and lb[m][0] == kind and
+                lb[m][1] & 0xFF == low]
+
+    def _lb_note(self, n, page, tagged):
+        """Record what message n named (the per-message history)."""
+        lb = self.sched["lb"]
+        for m in [m for m in lb if n - m >= LOW_BYTE_MSGS or m >= n]:
+            del lb[m]
+        got = self._lb_kind(page)
+        if got is None:
+            return
+        kind, i, low = got
+        if i is None:
+            r = self.sched["reply"][kind] if tagged else None
+            if r is not None and r & 0xFF == low:
+                i = r
+            else:
+                recent = self._lb_recent(n, kind, low)
+                i = recent[0] if recent else low
+        elif tagged:
+            self.sched["reply"][kind] = i
+        lb[n] = (kind, i)
+
+    def _lb_live(self, kind):
+        """The live records whose pages are still to go."""
+        sc = self.sched
+        if kind == "a":
+            ids = [h["a"]["attempt_id"] for h in sc["heads"] if h["copies"]]
+            ids += [d["a"]["attempt_id"] for d in sc["details"]
+                    if d["pages"] and d["newer"] < 2 and
+                    self.n - d["born"] <= DETAIL_DROP_MSGS]
+            if self.in_attempt and self.attempt_start is not None and \
+                    self.now - self.attempt_start < LOW_BYTE_FORESEE_MS:
+                ids.append(self.next_attempt)   # about to be finalized
+            return ids
+        ids = [x["s"]["set_id"] for x in sc["sets"] + sc["set_extra"]
+               if x["pages"]]
+        if self.current is not None:
+            ids.append(self.current["set_id"])  # its pages go at the close
+        return ids
+
+    def _lb_hold(self, n, page):
+        """The tagged page at the front of a history reply: 'wait' while
+        its record shares a low byte with another sent in the last 63
+        messages or about to go live (3.5: the rule only delays a history
+        reply), 'drop' for a detail page whose head another record's has
+        since displaced, else None."""
+        got = self._lb_kind(page)
+        if got is None:
+            return None
+        kind, i, low = got
+        if i is None:
+            i = self.sched["reply"][kind]
+            if i is None or i & 0xFF != low:
+                return "drop"
+            return "drop" if any(x != i for x in self._lb_recent(
+                n, kind, low)) else None
+        if any(x != i for x in self._lb_recent(n, kind, low)) or \
+                any(x != i and x & 0xFF == low for x in self._lb_live(kind)):
+            return "wait"
+        return None
+
     def _pick(self, n):
+        page, slot, counter = self._pick_schedule(n)
+        self._lb_note(n, page, slot is not None)
+        return page, slot, counter
+
+    def _pick_schedule(self, n):
         """The schedule of 4.6: page 1 never more than two messages in a
         row without it; a head page within 2 messages of its attempt; set
         pages 9-11 within 16 of the close; discovery 1 in 64; page 33
@@ -9272,9 +9436,18 @@ class Strength(Component):
                 self.tagged_q.appendleft(item)
             elif sc["sets"]:
                 return self._send_set()
-            slot, counter, page = self.tagged_q.popleft()
-            sc["since1"] += 1
-            return page, slot, counter
+            # 3.5: a history page waits (or a stale detail goes) when its
+            # low byte would name two records within 64 messages
+            hold = None
+            while self.tagged_q and k is None:
+                hold = self._lb_hold(n, self.tagged_q[0][2])
+                if hold != "drop":
+                    break
+                self.tagged_q.popleft()
+            if self.tagged_q and hold is None:
+                slot, counter, page = self.tagged_q.popleft()
+                sc["since1"] += 1
+                return page, slot, counter
         for q in (self.status_q, self.event_q):
             if q:
                 item = q[0]

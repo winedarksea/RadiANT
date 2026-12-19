@@ -158,6 +158,17 @@ struct radiant_act_proc *radiant_act_dropper_release_proc(
 	return p;
 }
 
+/* Dropper.kind_proc_referenced: the release in progress is the kind's,
+ * so the pool never takes it while the post is released (the stamp check
+ * above stays, for a pool that had nothing else left). */
+static bool hook_proc_referenced(const struct radiant_act_core *c, uint8_t index)
+{
+	const struct radiant_act_dropper *d = c->kind_state;
+
+	return d != NULL && d->rp != RADIANT_ACT_NO_PROC && d->rp == index &&
+	       c->procs[index].used && c->procs[index].serial == d->rp_serial;
+}
+
 static bool is_release(struct radiant_act_core *c,
 		       const struct radiant_act_proc *p)
 {
@@ -1183,4 +1194,5 @@ const struct radiant_act_kind_ops radiant_act_dropper_ops = {
 	.kind_page = kind_page,
 	.rotation = rotation,
 	.declaration = declaration,
+	.proc_referenced = hook_proc_referenced,
 };

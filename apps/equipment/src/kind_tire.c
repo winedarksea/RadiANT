@@ -26,8 +26,9 @@
  *
  * With CONFIG_EQUIPMENT_BLE the GATT service gets Tire Data: read always;
  * notified when it changes (at most every CONFIG_EQUIPMENT_TIRE_DATA_MS)
- * only if the service's value size takes its 21 bytes
- * (RADIANT_BLE_ECOMP_VALUE_MAX).
+ * to each link whose ATT_MTU holds its 21 bytes (24 or more: the binding
+ * checks it link by link at run time, actuator 23.2); a link at the
+ * default 23 reads it.
  */
 #if defined(CONFIG_EQUIPMENT_KIND_TIRE)
 
@@ -88,7 +89,9 @@ static int ble_data(void *user, uint8_t which, uint8_t *out, size_t cap)
 
 static const struct radiant_ble_ecomp_kind tire_ble = { .data = ble_data };
 
-#if RADIANT_BLE_ECOMP_VALUE_MAX >= RADIANT_ACT_TIRE_DATA_LEN
+BUILD_ASSERT(RADIANT_BLE_ECOMP_VALUE_MAX >= RADIANT_ACT_TIRE_DATA_LEN,
+	     "the binding's queue holds Tire Data");
+
 /* Tire Data notified when it changed. */
 static void data_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(data_work, data_fn);
@@ -116,7 +119,6 @@ static void data_fn(struct k_work *w)
 				K_MSEC(CONFIG_EQUIPMENT_TIRE_DATA_MS));
 }
 #define TIRE_NOTIFY 1
-#endif
 #define TIRE_BLE (&tire_ble)
 #else
 #define TIRE_BLE NULL

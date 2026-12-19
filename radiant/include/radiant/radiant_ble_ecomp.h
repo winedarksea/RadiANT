@@ -110,10 +110,18 @@ uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 #define RADIANT_BLE_ECOMP_FEATURE_FIXED     25u
 
 /* The longest value one queued message carries: a Control Point indication
- * with a whole page (3 + 8) and the 20 bytes of an ATT_MTU of 23. */
+ * with a whole page (3 + 8), the 20 bytes of an ATT_MTU of 23, and a kind's
+ * Data up to 24 bytes (the tire's is 21, section 23.2). */
 #ifndef RADIANT_BLE_ECOMP_VALUE_MAX
-#define RADIANT_BLE_ECOMP_VALUE_MAX 20u
+#define RADIANT_BLE_ECOMP_VALUE_MAX 24u
 #endif
+/* The ATT_MTU every link has before an exchange, and the value it holds.
+ * A longer value goes only to a link whose ATT_MTU is at least its length
+ * + 3 (23.2: a client reads it otherwise): radiant_ble_ecomp_pop() sends
+ * such a value to every subscriber link by link, and drops one to a single
+ * link that cannot hold it (`too_long`). */
+#define RADIANT_BLE_ECOMP_MTU_MIN   23u
+#define RADIANT_BLE_ECOMP_VALUE_MIN (RADIANT_BLE_ECOMP_MTU_MIN - 3u)
 #ifndef RADIANT_BLE_ECOMP_QUEUE
 #ifdef CONFIG_RADIANT_BLE_ECOMP_QUEUE
 #define RADIANT_BLE_ECOMP_QUEUE CONFIG_RADIANT_BLE_ECOMP_QUEUE
@@ -143,6 +151,7 @@ struct radiant_ble_ecomp_link {
 	uint8_t level;
 	uint8_t address[6];   /* the identity address once resolved */
 	uint8_t subscribed;   /* bit 1 << enum radiant_ble_ecomp_chr */
+	uint16_t mtu;         /* the ATT_MTU, RADIANT_BLE_ECOMP_MTU_MIN at first */
 };
 
 /* One queued notification (or indication: the Control Point and RACP). */
@@ -199,6 +208,10 @@ struct radiant_ble_ecomp {
 	uint16_t q_head;
 	uint16_t q_n;
 	uint32_t dropped;                   /* queue overflows */
+	/* The link the head message (to every subscriber, longer than
+	 * RADIANT_BLE_ECOMP_VALUE_MIN) goes to next. */
+	uint8_t fan_link;
+	uint32_t too_long;                  /* values a link's MTU could not hold */
 
 	/* The identity address behind each BLE slot, to delete its bond when
 	 * the slot goes (10.2, revocation). */
@@ -210,6 +223,14 @@ struct radiant_ble_ecomp {
 	 * could not name (it overflowed, or a refused bond's deletion was not
 	 * queued): the glue then deletes every bond that has no BLE slot */
 	bool sweep;
+
+	/* The link of the Control Point write being run and the slot it
+	 * names: a procedure that removes the requester's own slot (Remove
+	 * Controller, 28.1.6) is still answered on that link, as the model
+	 * answers proc.conn, though the slot is gone by the time it reports. */
+	bool req_active;
+	uint8_t req_link;
+	uint8_t req_slot;
 
 	/* A RACP report of events in progress: sent as the queue drains. */
 	bool racp_active;
@@ -242,6 +263,12 @@ void radiant_ble_ecomp_security(struct radiant_ble_ecomp *e, uint8_t link,
 				uint8_t level, bool sc, bool bonded);
 void radiant_ble_ecomp_subscribe(struct radiant_ble_ecomp *e, uint8_t link,
 				 uint8_t chr, bool on);
+/* The link's ATT_MTU after an exchange (bt_gatt_get_mtu()). */
+void radiant_ble_ecomp_mtu(struct radiant_ble_ecomp *e, uint8_t link,
+			   uint16_t mtu);
+/* True when a value of `len` bytes fits one notification on the link. */
+bool radiant_ble_ecomp_fits(const struct radiant_ble_ecomp *e, uint8_t link,
+			    size_t len);
 void radiant_ble_ecomp_disconnected(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now, uint8_t link);
 /* The BLE slot of a link (a bonded link whose identity holds one), or -1. */

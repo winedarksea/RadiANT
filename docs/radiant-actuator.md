@@ -778,6 +778,8 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 61 | Phase 2 clarification: a stale-session answer beyond one in any 4W messages (section 28.2.6) is not sent at all; the controller's retransmission is answered in a later window | 28.2.6 |
 | 62 | Phase 2 clarification: the answer to a controller's `Remove Controller` of its own slot (section 28.1.6) is still tagged, with the session key of the slot it removed | 28.1.6 |
 | 63 | Phase 2 clarification: a slot holder's Query for the tagged page 49 subpage 3 is a page 70 data request for page 49, descriptor 1 = 3; it is answered only as a private (tagged) answer, and only while page 1 carries `X_AUTH` | 28.2.3, 14.3 |
+| 64 | Follow-up clarification: on BLE the Control Point response and Status of a `Remove Controller` of the writer's own slot still go to that link, before its bond is deleted (the indication is confirmed first) | 23.3, 28.1.6 |
+| 65 | Follow-up clarification: a Data value longer than 20 bytes is notified only on a link whose ATT_MTU holds it (section 23.2) | 23.2 |
 
 ### 11.1 Owner rulings at the Phase 1 checkpoint (2026-12-18)
 
@@ -2018,6 +2020,13 @@ optional group follows when its flag bit is set, in flag-bit order, and a
 characteristic grows only at its end (section 12.2). One notification is one
 snapshot. The layouts are the kind's: dropper 24.5, suspension 25.5, the
 other kinds in their documents.
+
+A value never splits across notifications. One longer than 20 bytes (the
+tire's 21-byte Tire Data) is notified only on a link whose ATT_MTU is at
+least its length + 3 (24 for the tire); a client still at the default
+ATT_MTU of 23 reads the characteristic instead. The check is the link's
+ATT_MTU at the time of sending, link by link; no value is longer than 24
+bytes.
 
 ### 23.3 Control Point
 

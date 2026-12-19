@@ -268,6 +268,7 @@ static void link_view(struct bt_conn *conn, uint8_t link)
 		radiant_ble_ecomp_connected(&ecomp, link, dst->a.val, bonded);
 	}
 	memcpy(ecomp.links[link].address, dst->a.val, 6);
+	radiant_ble_ecomp_mtu(&ecomp, link, bt_gatt_get_mtu(conn));
 	radiant_ble_ecomp_security(&ecomp, link, (uint8_t)info.security.level,
 				   (info.security.flags & BT_SECURITY_FLAG_SC) != 0,
 				   bonded);
@@ -344,6 +345,27 @@ BT_CONN_CB_DEFINE(radiant_ble_ecomp_conn_cb) = {
 	.disconnected = on_disconnected,
 	.security_changed = on_security_changed,
 };
+
+/* 23.2: a value longer than 20 bytes (the tire's Data) is notified only on
+ * a link whose ATT_MTU holds it; the exchange tells the kernel-free half. */
+static void on_mtu_updated(struct bt_conn *conn, uint16_t tx, uint16_t rx)
+{
+	uint8_t link = bt_conn_index(conn);
+
+	ARG_UNUSED(tx);
+	ARG_UNUSED(rx);
+	if (link >= CONFIG_BT_MAX_CONN) {
+		return;
+	}
+	radiant_ble_ecomp_svc_lock();
+	radiant_ble_ecomp_mtu(&ecomp, link, bt_gatt_get_mtu(conn));
+	radiant_ble_ecomp_svc_unlock();
+}
+
+static struct bt_gatt_cb gatt_cb = {
+	.att_mtu_updated = on_mtu_updated,
+};
+static bool gatt_cb_registered;
 
 /* ── Writes ─────────────────────────────────────────────────────────────── */
 
@@ -513,12 +535,18 @@ static void sweep(void)
 	}
 }
 
+/* A notification the host has no buffer for is retried every 5 ms for at
+ * most a second; an indication waits for its confirmation as long as it
+ * takes (the link's loss ends it). */
+#define DRAIN_TRIES 200u
+
 static void drain_fn(struct k_work *w)
 {
 	/* the system work queue's only: one drain at a time */
 	static struct radiant_ble_ecomp_msg pending;
 	static uint32_t pending_gen;
 	static bool have_pending;
+	static uint16_t tries;
 	uint8_t addr[6];
 	uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN];
 	bool adv_changed = false;
@@ -544,6 +572,7 @@ static void drain_fn(struct k_work *w)
 			conn = conn_of(pending.link, pending_gen);
 			if (conn == NULL) {
 				/* that connection is gone: dropped */
+				tries = 0;
 				have_pending = false;
 				radiant_ble_ecomp_svc_unlock();
 				continue;
@@ -554,14 +583,24 @@ static void drain_fn(struct k_work *w)
 		if (conn != NULL) {
 			bt_conn_unref(conn);
 		}
-		if (r == -EAGAIN) {
+		if (r == -EAGAIN && (indicates(pending.chr) ||
+				     ++tries < DRAIN_TRIES)) {
 			(void)k_work_reschedule(&drain_work, K_MSEC(5));
 			break;
 		}
+		if (r == -EAGAIN) {
+			/* no buffer for a second (L11): a notification is a
+			 * latest value, the next one replaces it */
+			LOG_WRN("Equipment Component: notification dropped");
+		}
+		tries = 0;
 		have_pending = false;
 	}
-	/* revocation (10.2): the bonds of removed slots */
-	for (;;) {
+	/* revocation (10.2): the bonds of removed slots, once what was queued
+	 * before is out - a link that removed its own slot gets its answer
+	 * (the Control Point indication confirmed) before bt_unpair drops it.
+	 * ind_destroy and the retry kick this work again. */
+	for (; !have_pending && atomic_get(&ind_busy) == 0;) {
 		struct find_bond f = { .val = addr };
 		bool got;
 
@@ -580,8 +619,13 @@ static void drain_fn(struct k_work *w)
 		}
 	}
 	radiant_ble_ecomp_svc_lock();
-	do_sweep = ready && ecomp.sweep;
-	ecomp.sweep = false;
+	/* the sweep deletes slotless bonds, a self-removed requester's
+	 * among them: it waits for the same gate as the revocation above */
+	do_sweep = ready && ecomp.sweep && !have_pending &&
+		   atomic_get(&ind_busy) == 0;
+	if (do_sweep) {
+		ecomp.sweep = false;
+	}
 	radiant_ble_ecomp_svc_unlock();
 	if (do_sweep) {
 		sweep();
@@ -730,6 +774,10 @@ int radiant_ble_ecomp_svc_attach(struct radiant_act_core *core)
 	}
 	ready = true;
 	radiant_ble_ecomp_svc_unlock();
+	if (!gatt_cb_registered) {
+		gatt_cb_registered = true;
+		bt_gatt_cb_register(&gatt_cb);
+	}
 	radiant_ble_pairing_set_hooks(&hooks);
 	radiant_ble_ecomp_svc_kick();
 	return 0;

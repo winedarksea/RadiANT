@@ -887,4 +887,184 @@ ZTEST(strength_cases, test_t2_page33_and_set_pages_before_a_reply)
 	zassert_true(p9 && p10 && p11, "set pages within 16");
 }
 
+/* ── T11, 3.5: never two records with one low byte within 64 messages ──── */
+
+#define LB_FEATURES (STRENGTH_BASE | RADIANT_STRENGTH_FB_VELOCITY | \
+		     RADIANT_STRENGTH_FB_TIMING)
+#define LB_TRACE 200
+
+static uint32_t lb_n[LB_TRACE];
+static uint32_t lb_v[LB_TRACE];
+static bool lb_tagged[LB_TRACE];
+static uint8_t lb_page[LB_TRACE];
+static int lb_len;
+
+static const struct radiant_strength_attempt *stored(uint16_t id)
+{
+	for (uint16_t i = 0; i < rig.st.natt; i++) {
+		if (rig.st.att[i].id == id) {
+			return &rig.st.att[i];
+		}
+	}
+	zassert_unreachable("attempt %u not stored", id);
+	return NULL;
+}
+
+static void tag(const uint8_t pg[8])
+{
+	struct radiant_act_queue *q = &rig.core.tagged_q;
+	struct radiant_act_queued *e =
+		&rig.core.tagged[(q->head + q->n) % RADIANT_ACT_TAGGED_Q];
+
+	memset(e, 0, sizeof(*e));
+	memcpy(e->page, pg, 8);
+	e->slot = 1;
+	q->n++;
+}
+
+/* A history reply of one attempt: its stored head, then its details. */
+static void reply_of(uint16_t id)
+{
+	const struct radiant_strength_attempt *a = stored(id);
+	uint8_t pg[8];
+
+	radiant_act_strength_head_page(a, true, pg);
+	tag(pg);
+	for (uint8_t i = 0; i < rig.st.ndetail; i++) {
+		radiant_act_strength_detail_page(a, rig.st.detail_pages[i], pg);
+		tag(pg);
+	}
+}
+
+/* `count` messages, what each named recorded (the kind's own history). */
+static void lb_pick(int count)
+{
+	struct radiant_act_pick out;
+
+	for (int i = 0; i < count && lb_len < LB_TRACE; i++) {
+		uint32_t n = rig.st.n + 1u;
+
+		zassert_true(radiant_act_strength_ops.pick(&rig.core, n, &out));
+		lb_n[lb_len] = n;
+		lb_v[lb_len] = rig.st.lb[n % RADIANT_STRENGTH_LB_MSGS].v;
+		lb_tagged[lb_len] = out.slot != 0xFFu;
+		lb_page[lb_len] = out.page[0];
+		lb_len++;
+	}
+}
+
+static int lb_clashes(void)
+{
+	int bad = 0;
+
+	for (int i = 0; i < lb_len; i++) {
+		for (int j = i + 1; j < lb_len && lb_n[j] - lb_n[i] < 64u; j++) {
+			uint32_t a = lb_v[i];
+			uint32_t b = lb_v[j];
+
+			bad += a != 0u && b != 0u &&
+			       (a & 0xFFFF0000u) == (b & 0xFFFF0000u) &&
+			       (a & 0xFFFFu) != (b & 0xFFFFu) &&
+			       (a & 0xFFu) == (b & 0xFFu);
+		}
+	}
+	return bad;
+}
+
+/* `count` attempts, the schedule drained between them, then quiet. */
+static void lb_setup(int count)
+{
+	struct radiant_act_pick out;
+
+	rig_init(&rig, LB_FEATURES, NULL);
+	lb_len = 0;
+	for (int i = 0; i < count; i++) {
+		(void)rig_attempt(&rig, 500, true);
+		for (int k = 0; k < 4; k++) {
+			(void)radiant_act_strength_ops.pick(&rig.core,
+							    rig.st.n + 1u, &out);
+		}
+	}
+	for (int k = 0; k < 100; k++) {
+		(void)radiant_act_strength_ops.pick(&rig.core, rig.st.n + 1u, &out);
+	}
+}
+
+static bool reply_head_sent(uint16_t id)
+{
+	for (int i = 0; i < lb_len; i++) {
+		if (lb_tagged[i] && lb_page[i] == 2u &&
+		    lb_v[i] == ((1u << 31) | id)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The live attempt 260 and a reply of the stored attempt 4 (one low byte):
+ * the reply waits until 260's pages are 64 messages behind it. */
+ZTEST(strength_cases, test_t11_history_reply_waits_for_a_live_low_byte)
+{
+	lb_setup(10);
+	rig.st.next_attempt = 260;
+	(void)rig_attempt(&rig, 500, true);
+	reply_of(4);
+	lb_pick(140);
+	zassert_equal(lb_clashes(), 0, "two attempts share a low byte");
+	zassert_true(reply_head_sent(4), "the reply never went");
+	zassert_equal(rig.core.tagged_q.n, 0);
+	zassert_true(rig.st.lb_held > 0);
+}
+
+/* An attempt in progress is foreseen: a stored attempt with its low byte
+ * waits for it. */
+ZTEST(strength_cases, test_t11_history_reply_waits_for_the_attempt_in_progress)
+{
+	lb_setup(10);
+	rig.st.next_attempt = 259;
+	radiant_act_strength_begin_attempt(&rig.core, rig.now);
+	reply_of(3);
+	lb_pick(10);
+	zassert_true(rig.core.tagged_q.n > 0, "the head went with 259 coming");
+	(void)rig_attempt(&rig, 500, true);
+	lb_pick(150);
+	zassert_equal(lb_clashes(), 0);
+	zassert_equal(rig.core.tagged_q.n, 0);
+}
+
+/* A live attempt nobody foresaw takes the low byte of the reply in
+ * progress: the reply's remaining detail pages are dropped, never joined
+ * to the wrong head. */
+ZTEST(strength_cases, test_t11_detail_of_a_displaced_head_is_dropped)
+{
+	lb_setup(10);
+	reply_of(3);
+	while (rig.core.tagged_q.n != 0u &&
+	       rig.core.tagged[rig.core.tagged_q.head % RADIANT_ACT_TAGGED_Q]
+			       .page[0] == 2u) {
+		lb_pick(1);
+	}
+	zassert_equal(rig.st.reply_att, 3);
+	lb_len = 0;
+	rig.st.next_attempt = 3 + 256;
+	(void)rig_attempt(&rig, 500, true);
+	lb_pick(40);
+	zassert_equal(rig.core.tagged_q.n, 0, "the stale detail was not dropped");
+	for (int i = 0; i < lb_len; i++) {
+		zassert_false(lb_tagged[i], "a detail joined the wrong head");
+	}
+	zassert_true(rig.st.lb_dropped > 0);
+}
+
+/* No shared low byte: the reply goes at once. */
+ZTEST(strength_cases, test_t11_quiet_without_collisions)
+{
+	lb_setup(20);
+	reply_of(5);
+	lb_pick(6);
+	zassert_equal(rig.core.tagged_q.n, 0);
+	zassert_equal(lb_clashes(), 0);
+	zassert_equal(rig.st.lb_held, 0);
+}
+
 ZTEST_SUITE(strength_cases, NULL, NULL, NULL, NULL, NULL);

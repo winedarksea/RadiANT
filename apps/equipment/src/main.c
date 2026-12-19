@@ -280,8 +280,21 @@ static void set_every(uint8_t want)
 
 #endif /* CONFIG_EQUIPMENT_ANT */
 
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+/* The default battery source: no battery, or its level not known
+ * (eq_kind.h). A kind or the board that measures one overrides it. */
+__weak int eq_battery_percent(void)
+{
+	return -ENODATA;
+}
+#endif
+
 static void eq_thread_fn(void *a, void *b, void *c)
 {
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+	int64_t battery_next = 0;
+#endif
+
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
@@ -295,9 +308,26 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		uint8_t now_every;
 		int64_t now;
 		int rc = k_msgq_get(&evq, &e, K_MSEC(CONFIG_EQUIPMENT_TICK_MS));
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+		int battery = -ENODATA;
+		bool battery_read;
+#endif
 
 		now = k_uptime_get();
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+		battery_read = now >= battery_next;
+		if (battery_read) {
+			/* outside the lock: the source may sleep on an ADC */
+			battery_next = now + CONFIG_EQUIPMENT_BATTERY_MS;
+			battery = eq_battery_percent();
+		}
+#endif
 		(void)eq_lock();
+#if defined(CONFIG_EQUIPMENT_BATTERY)
+		if (battery_read) {
+			(void)eq_glue_battery(&glue, battery);
+		}
+#endif
 		if (rc != 0) {
 			e.type = EV_TICK;
 		}
