@@ -5605,3 +5605,16 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	new_session(c, 0);
 	return 0;
 }
+
+/* ── For the kinds: procedures of the component's own ───────────────────── */
+
+struct radiant_act_proc *radiant_act_proc_new(struct radiant_act_core *c)
+{
+	return proc_new(c);
+}
+
+void radiant_act_override_note(struct radiant_act_core *c,
+			       struct radiant_act_proc *p)
+{
+	override_note(c, p);
+}
