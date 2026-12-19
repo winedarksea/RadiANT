@@ -827,6 +827,21 @@ static void on_power_loss(struct radiant_act_core *c)
 	}
 }
 
+/* A port's boot: the core is up and its lock record restored (c->locked);
+ * the mechanism is where it is. As a power cycle (4.5): a locked element
+ * returns to its lock position and reports not verified unless it measures
+ * its position. */
+void radiant_act_aero_restart(struct radiant_act_core *c, radiant_act_ms_t now)
+{
+	struct radiant_act_aero *a = aero_of(c);
+	uint8_t moves_to = a->cfg.power_loss_moves_to;
+
+	c->now = now;
+	a->cfg.power_loss_moves_to = 0xFFu;   /* no simulated drop at boot */
+	on_power_loss(c);
+	a->cfg.power_loss_moves_to = moves_to;
+}
+
 static void tick(struct radiant_act_core *c)
 {
 	struct radiant_act_aero *a = aero_of(c);

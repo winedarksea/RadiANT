@@ -279,6 +279,10 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 /* The element's own lock control: the lock motion LOCK runs (4.5). */
 void radiant_act_aero_lock_local(struct radiant_act_core *c,
 				 radiant_act_ms_t now);
+/* A port's boot, after radiant_act_core_init and the restore of the lock
+ * record: a locked element starts its re-lock motion (4.5), as at the
+ * restart of radiant_act_power_loss, the mechanism left where it is. */
+void radiant_act_aero_restart(struct radiant_act_core *c, radiant_act_ms_t now);
 /* An input heard (2.5, 2.13): its own sensor (source 0) or a sensor heard
  * directly (1). `age_ms` counts from the original measurement. When every
  * input in use is fresh the automation may move again (4.6 rule 4). False

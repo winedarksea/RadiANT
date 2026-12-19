@@ -40,6 +40,7 @@ extern "C" {
 #endif
 
 struct radiant_ble_ecomp_kind;
+struct radiant_ant_msg;
 
 struct eq_kind {
 	/* For the shell and the log: "stub", "fan", "dropper", ... */
@@ -62,6 +63,14 @@ struct eq_kind {
 	/* The kind's BLE half (its Data characteristic, its RACP streams),
 	 * given to the GATT service (CONFIG_EQUIPMENT_BLE). May be NULL. */
 	const struct radiant_ble_ecomp_kind *ble;
+	/* The kind's own ANT channels (CONFIG_EQUIPMENT_ANT), for a kind that
+	 * listens to a sensor directly (future-components 2.13). `ant_opened`:
+	 * once, after the component's channel 0 is open (radiant_ant_init()
+	 * done). `ant_message`: every event radiant delivers, first, on
+	 * radiant's event thread (copy and return); true when it was the
+	 * kind's (the app then ignores it). Either may be NULL. */
+	void (*ant_opened)(void);
+	bool (*ant_message)(const struct radiant_ant_msg *msg);
 };
 
 /* Defined by exactly one src/kind_<x>.c. */

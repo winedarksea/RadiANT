@@ -538,16 +538,15 @@ ZTEST(aero_kind, test_device4_automation_on_input_records)
 	radiant_act_record_encode(2, &r, page);
 	hex_is(page, "02047800700000", 7);
 	/* page 2 rotates through both inputs */
-	for (int i = 0; i < 24; i++) {
+	for (int i = 0; i < 64; i++) {   /* past the event and declaration pages */
 		struct radiant_act_tx tx;
 
 		radiant_act_radiant_message(&fx.core, fx.now, &tx);
-		TC_PRINT("%02X %02X\n", tx.packets[0][0], tx.packets[0][1]);
 		if (tx.packets[0][0] == 2) {
 			seen1 += tx.packets[0][1] == 1;
 			seen4 += tx.packets[0][1] == 4;
 		}
-		advance(125);
+		advance(50);
 	}
 	zassert_true(seen1 > 0 && seen4 > 0, "%d %d", seen1, seen4);
 	n = radiant_act_aero_data(&fx.core, v, sizeof(v));
