@@ -177,7 +177,8 @@ struct radiant_ble_ecomp_kind {
 	/* A RACP request whose filter type names one of the kind's streams
 	 * (0x10 onwards): the RACP response code. Its stored records go out
 	 * through radiant_ble_ecomp_stored() during the call, to the
-	 * requester only (23.6). NULL: Operand Not Supported. */
+	 * requester only (23.6). NULL: Operand Not Supported. 0: the hook
+	 * answered itself (a Report Number's count), no response code. */
 	uint8_t (*racp)(void *user, struct radiant_ble_ecomp *e, uint8_t link,
 			const struct radiant_ble_ecomp_racp *req);
 	void *user;
@@ -292,6 +293,9 @@ int radiant_ble_ecomp_notify_data(struct radiant_ble_ecomp *e, uint8_t which,
 				  const uint8_t *v, size_t len);
 int radiant_ble_ecomp_stored(struct radiant_ble_ecomp *e, uint8_t link,
 			     uint8_t which, const uint8_t *v, size_t len);
+/* A kind's Report Number answer (its racp hook then returns 0). */
+void radiant_ble_ecomp_racp_number(struct radiant_ble_ecomp *e, uint8_t link,
+				  uint16_t count);
 
 /* The glue's drain: the next message (false: none), after the RACP
  * transfer moved what fits. `pop_unpair`: the next bond to delete. */

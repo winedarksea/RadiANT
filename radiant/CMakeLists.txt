@@ -177,6 +177,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_FAN
 # The brake kind (future-components section 3).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
   src/profiles/radiant_act_brake.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
+  src/profiles/radiant_act_strength.c)
 # The suspension kind (actuator section 25).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_SUSPENSION
   src/profiles/radiant_act_suspension.c)

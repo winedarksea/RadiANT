@@ -266,7 +266,7 @@
               {"page": 6, "min": 1},
               {"page": 15, "min": 1},
               {"page": 4, "max": 0, "min": 0},
-              {"page": 7, "max": 0, "min": 0},
+              {"page": 7, "min": 1},
               {"page": 2, "min": 1},
               {"page": 9, "min": 1}
             ]
@@ -423,7 +423,7 @@
           "do": "messages",
           "count": 24,
           "grid": false,
-          "expect": {"heard": [{"page": 5, "min": 1, "hex": "0500FEFFFEFF8A02"}, {"page": 3, "max": 0, "min": 0}]}
+          "expect": {"heard": [{"page": 5, "min": 1, "hex": "0500FDFFFDFF8A02"}, {"page": 3, "max": 0, "min": 0}]}
         },
         {"do": "local", "call": "end_set", "args": ["SET_END_LOCAL"]},
         {

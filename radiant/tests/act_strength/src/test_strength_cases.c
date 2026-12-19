@@ -1,0 +1,688 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * docs/radiant-strength.md rule by rule on radiant_act_strength.c, with the
+ * component core and the BLE binding: counting and IDs (3.5), the velocity
+ * rules (3.6), load (3.7), time (3.8), the schedule's guarantees and
+ * history (4.6), the configuration commands (4.7), declarations (4.5) and
+ * the BLE values (6.2).
+ */
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_strength.h>
+
+#include "strength_fixture.h"
+
+#define VELOCITY (STRENGTH_BASE | RADIANT_STRENGTH_FB_VELOCITY)
+
+static struct rig rig;
+
+static void msg(uint8_t out[8])
+{
+	struct radiant_act_tx tx;
+
+	radiant_act_radiant_message(&rig.core, rig.now, &tx);
+	memcpy(out, tx.packets[0], 8);
+	rig_advance(&rig, 125);
+}
+
+static int32_t attempt_hold(void)
+{
+	struct radiant_strength_attempt_in in;
+
+	radiant_act_strength_attempt_init(&in);
+	in.hold = true;
+	return radiant_act_strength_attempt(&rig.core, rig.now, &in);
+}
+
+static int32_t end_set(uint8_t reason)
+{
+	return radiant_act_strength_end_set(&rig.core, rig.now, reason);
+}
+
+static const struct radiant_strength_set *last_set(void)
+{
+	zassert_true(rig.st.nsets > 0);
+	return &rig.st.sets[rig.st.nsets - 1u];
+}
+
+/* ── 3.5 counting and identity ──────────────────────────────────────────── */
+
+ZTEST(strength_cases, test_reps_are_the_counted_attempts)
+{
+	struct radiant_strength_attempt_in in;
+	uint8_t p[8];
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	radiant_act_strength_attempt_init(&in);
+	in.failed = true;           /* failed: always not counted */
+	in.counted = true;
+	zassert_equal(radiant_act_strength_attempt(&rig.core, rig.now, &in), 0);
+	zassert_equal(rig.st.att[0].flags & RADIANT_STRENGTH_AF_NOT_COUNTED,
+		      RADIANT_STRENGTH_AF_NOT_COUNTED);
+	zassert_equal(rig_attempt(&rig, 500, true), 1);
+	in.failed = false;
+	in.partial = true;          /* partial: the device's policy */
+	zassert_equal(radiant_act_strength_attempt(&rig.core, rig.now, &in), 2);
+	zassert_equal(end_set(RADIANT_STRENGTH_END_LOCAL), 0);
+	radiant_act_strength_set_page(&rig.core, last_set(), 9, p);
+	/* set 0, first attempt 0, 3 attempts, 2 reps, ended at the device */
+	zassert_mem_equal(p, ((uint8_t[]){ 9, 0, 0, 0, 0, 3, 2, 9 }), 8);
+}
+
+ZTEST(strength_cases, test_attempt_cap_closes_the_set)
+{
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	for (int i = 0; i < RADIANT_STRENGTH_ATTEMPT_CAP; i++) {
+		(void)rig_attempt(&rig, 500, true);
+	}
+	zassert_false(rig.st.has_current);
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_CAP);
+	zassert_equal(last_set()->attempts, 252);
+	(void)rig_attempt(&rig, 500, true);
+	zassert_true(rig.st.has_current);
+	zassert_equal(rig.st.current.id, 1, "the next attempt opens a new set");
+}
+
+ZTEST(strength_cases, test_ids_never_repeat_in_a_session)
+{
+	uint32_t session;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	session = rig.core.session_id;
+	rig.st.next_attempt = 0xFFFF;
+	zassert_equal(rig_attempt(&rig, 500, true), 0xFFFF);
+	/* 0xFFFF used: the set closes (7) and a new session starts first */
+	zassert_equal(rig_attempt(&rig, 500, true), 0);
+	zassert_not_equal(rig.core.session_id, session);
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_SESSION);
+	zassert_equal(rig.st.current.id, 0);
+}
+
+ZTEST(strength_cases, test_page1_none_yet_is_a_bit)
+{
+	uint8_t p[8];
+
+	rig_init(&rig, VELOCITY, NULL);
+	rig.core.kind->page1(&rig.core, p);
+	/* no attempt, no set: low bytes 0xFF, both bits clear, VL 0xFE */
+	zassert_equal(p[2], 0xFF);
+	zassert_equal(p[3], 0xFF);
+	zassert_equal(p[5] & 0x60, 0);
+	zassert_equal(p[6], 0xFE);
+	(void)rig_attempt(&rig, 500, true);
+	rig.core.kind->page1(&rig.core, p);
+	zassert_equal(p[5] & 0x61, 0x61);
+	zassert_equal(p[4], 1);
+}
+
+/* ── 3.6 velocity rules ─────────────────────────────────────────────────── */
+
+static void example_set(bool vl_first)
+{
+	struct radiant_strength_config sc = {
+		.max_rate = 120, .stored_sets = 8, .stored_attempts = 64,
+		.vl_first = vl_first,
+	};
+
+	rig_init(&rig, VELOCITY, &sc);
+	(void)rig_attempt(&rig, 500, true);
+	(void)rig_attempt(&rig, 800, false);   /* uncounted: not eligible */
+	(void)rig_attempt(&rig, 600, true);
+	(void)rig_attempt(&rig, 450, true);
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+}
+
+ZTEST(strength_cases, test_velocity_example_of_3_6)
+{
+	uint8_t p[8];
+
+	example_set(false);
+	radiant_act_strength_set_page(&rig.core, last_set(), 13, p);
+	/* fastest 600 (attempt 2), mean 517 */
+	zassert_mem_equal(p, ((uint8_t[]){ 13, 0, 0x58, 0x02, 0x05, 0x02, 2,
+					   0xFF }), 8);
+	zassert_equal(radiant_act_strength_velocity_loss(&rig.core, last_set()),
+		      25);
+	example_set(true);
+	zassert_equal(radiant_act_strength_velocity_loss(&rig.core, last_set()),
+		      10);
+	radiant_act_strength_set_page(&rig.core, last_set(), 11, p);
+	zassert_equal(p[4] & 0x20, 0x20, "set flag bit 5: V_ref the first");
+}
+
+ZTEST(strength_cases, test_holds_are_never_eligible)
+{
+	uint8_t p[8];
+
+	rig_init(&rig, VELOCITY, NULL);
+	(void)attempt_hold();
+	(void)attempt_hold();
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	zassert_equal(rig.st.att[0].mcv, 0xFFFE);
+	zassert_equal(radiant_act_strength_velocity_loss(&rig.core, last_set()),
+		      0xFE);
+	radiant_act_strength_set_page(&rig.core, last_set(), 13, p);
+	zassert_mem_equal(&p[2], ((uint8_t[]){ 0xFE, 0xFF, 0xFE, 0xFF, 0xFF }),
+			  5);
+}
+
+ZTEST(strength_cases, test_without_bit_16_velocity_is_not_supported)
+{
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	zassert_equal(rig.st.att[0].mcv, 0xFFFD);
+	zassert_equal(radiant_act_strength_velocity_loss(&rig.core,
+							 &rig.st.current), 0xFD);
+}
+
+ZTEST(strength_cases, test_velocity_loss_rounds_halves_up)
+{
+	rig_init(&rig, VELOCITY, NULL);
+	(void)rig_attempt(&rig, 1000, true);
+	(void)rig_attempt(&rig, 875, true);    /* 12.5 % */
+	zassert_equal(radiant_act_strength_velocity_loss(&rig.core,
+							 &rig.st.current), 13);
+	(void)rig_attempt(&rig, 1100, true);   /* faster than V_ref: never < 0 */
+	zassert_equal(radiant_act_strength_velocity_loss(&rig.core,
+							 &rig.st.current), 0);
+}
+
+/* ── 3.7 load ───────────────────────────────────────────────────────────── */
+
+ZTEST(strength_cases, test_set_load_is_the_highest_counted_total)
+{
+	struct radiant_strength_attempt_in in;
+	uint8_t p[8];
+
+	rig_init(&rig, STRENGTH_BASE | RADIANT_STRENGTH_FB_LOAD, NULL);
+	radiant_act_strength_attempt_init(&in);
+	in.d[RADIANT_STRENGTH_D_LOAD][0] = 1600;
+	(void)radiant_act_strength_attempt(&rig.core, rig.now, &in);
+	in.d[RADIANT_STRENGTH_D_LOAD][0] = 2400;
+	in.counted = false;                     /* not counted: not the set's */
+	(void)radiant_act_strength_attempt(&rig.core, rig.now, &in);
+	in.d[RADIANT_STRENGTH_D_LOAD][0] = 1800;
+	in.counted = true;
+	(void)radiant_act_strength_attempt(&rig.core, rig.now, &in);
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	radiant_act_strength_set_page(&rig.core, last_set(), 12, p);
+	zassert_equal(p[6] | p[7] << 8, 1800);
+	zassert_equal(last_set()->flags & 0x40, 0x40, "the load varied");
+	/* one-sided: the left side is not supported; unknown is 0xFFFF */
+	radiant_act_strength_attempt_init(&in);
+	(void)radiant_act_strength_attempt(&rig.core, rig.now, &in);
+	radiant_act_strength_detail_page(&rig.st.att[rig.st.natt - 1u], 6, p);
+	zassert_mem_equal(&p[2], ((uint8_t[]){ 0xFF, 0xFF, 0xFD, 0xFF, 0xFF,
+					       0xFF }), 6);
+}
+
+/* ── 3.8 time ───────────────────────────────────────────────────────────── */
+
+ZTEST(strength_cases, test_rest_timeout_is_rest_not_set)
+{
+	uint8_t p[8];
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	rig_advance(&rig, 3000);
+	(void)rig_attempt(&rig, 500, true);
+	rig_advance(&rig, 31000);
+	zassert_false(rig.st.has_current);
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_REST_TIMEOUT);
+	zassert_equal(last_set()->duration_ms, 3000);
+	rig_advance(&rig, 5000);
+	(void)rig_attempt(&rig, 500, true);
+	radiant_act_strength_set_page(&rig.core, &rig.st.current, 11, p);
+	zassert_equal(p[2] | p[3] << 8, 36, "rest since the last attempt");
+}
+
+ZTEST(strength_cases, test_rest_timeout_zero_never_closes)
+{
+	static const uint8_t never[] = { RADIANT_ACT_OP_SET_PARAMETER, 16, 0, 0 };
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0);
+	zassert_equal(rig_command(&rig, 0, never, sizeof(never), NULL, NULL), 1);
+	(void)rig_attempt(&rig, 500, true);
+	rig_advance(&rig, 120000);
+	zassert_true(rig.st.has_current);
+}
+
+ZTEST(strength_cases, test_end_set_finalizes_an_attempt_in_progress)
+{
+	static const uint8_t end[] = { RADIANT_STRENGTH_OP_END_SET };
+
+	rig_init(&rig, VELOCITY, NULL);
+	(void)rig_bond(&rig, 0);
+	(void)rig_attempt(&rig, 500, true);
+	radiant_act_strength_begin_attempt(&rig.core);
+	zassert_equal(rig_command(&rig, 0, end, sizeof(end), NULL, NULL), 1);
+	zassert_equal(last_set()->attempts, 2);
+	zassert_equal(last_set()->reps, 1);
+	zassert_equal(rig.st.att[1].flags & 0x09, 0x09, "partial, not counted");
+	zassert_equal(rig.st.att[1].mcv, 0xFFFE);
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_COMMAND);
+}
+
+ZTEST(strength_cases, test_empty_set_has_no_duration)
+{
+	static const uint8_t start[] = { RADIANT_STRENGTH_OP_START_SET, 0 };
+	static const uint8_t end[] = { RADIANT_STRENGTH_OP_END_SET };
+	uint8_t p[8];
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0);
+	zassert_equal(rig_command(&rig, 0, start, sizeof(start), NULL, NULL), 1);
+	rig_advance(&rig, 4000);
+	zassert_equal(rig_command(&rig, 0, end, sizeof(end), NULL, NULL), 1);
+	radiant_act_strength_set_page(&rig.core, last_set(), 9, p);
+	zassert_mem_equal(p, ((uint8_t[]){ 9, 0, 0, 0, 0, 0, 0, 1 }), 8);
+	zassert_equal(last_set()->duration_ms, 0);
+}
+
+/* ── 4.7 commands ───────────────────────────────────────────────────────── */
+
+static bool status_reason(uint8_t opcode, uint8_t reason)
+{
+	struct radiant_ble_ecomp_msg m;
+
+	while (rig_pop(&rig, &m)) {
+		if (m.chr == RADIANT_BLE_ECOMP_CHR_STATUS && m.data[0] == 1u &&
+		    m.data[4] == opcode && m.data[6] == reason) {
+			return true;
+		}
+	}
+	return false;
+}
+
+ZTEST(strength_cases, test_start_set_and_its_refusals)
+{
+	static const uint8_t start8[] = { RADIANT_STRENGTH_OP_START_SET, 8 };
+	static const uint8_t start253[] = { RADIANT_STRENGTH_OP_START_SET, 253 };
+	static const uint8_t end[] = { RADIANT_STRENGTH_OP_END_SET };
+	static const uint8_t tare[] = { RADIANT_STRENGTH_OP_TARE };
+	uint8_t resp[8];
+	size_t n;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0);
+	zassert_equal(rig_command(&rig, 0, start253, sizeof(start253), NULL,
+				  NULL), RADIANT_ACT_CP_INVALID_PARAMETER);
+	zassert_equal(rig_command(&rig, 0, start8, sizeof(start8), resp, &n), 1);
+	zassert_equal(n, 2);
+	zassert_mem_equal(resp, ((uint8_t[]){ 0, 0 }), 2, "set ID 0");
+	zassert_equal(rig.st.current.target, 8);
+	/* busy, refined to 64 set in progress */
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_CP, start8,
+				sizeof(start8)), 0);
+	zassert_true(status_reason(RADIANT_STRENGTH_OP_START_SET,
+				   RADIANT_STRENGTH_R_SET_IN_PROGRESS));
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_CP, tare,
+				sizeof(tare)), 0);
+	zassert_true(status_reason(RADIANT_STRENGTH_OP_TARE,
+				   RADIANT_STRENGTH_R_SET_IN_PROGRESS));
+	zassert_equal(rig_command(&rig, 0, end, sizeof(end), NULL, NULL), 1);
+	/* again with none: completed, already there */
+	zassert_equal(rig_command(&rig, 0, end, sizeof(end), NULL, NULL), 1);
+	zassert_equal(rig.st.nsets, 1);
+	zassert_equal(rig_command(&rig, 0, tare, sizeof(tare), NULL, NULL), 1);
+}
+
+ZTEST(strength_cases, test_target_reps_and_velocity_loss_stop)
+{
+	static const uint8_t vl20[] = { RADIANT_ACT_OP_SET_PARAMETER, 18, 20 };
+
+	rig_init(&rig, VELOCITY, NULL);
+	(void)rig_bond(&rig, 0);
+	(void)radiant_act_strength_start_set(&rig.core, rig.now, 2);
+	(void)rig_attempt(&rig, 500, true);
+	(void)rig_attempt(&rig, 500, false);
+	zassert_true(rig.st.has_current, "an uncounted attempt is no rep");
+	(void)rig_attempt(&rig, 500, true);
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_TARGET);
+	zassert_equal(rig_command(&rig, 0, vl20, sizeof(vl20), NULL, NULL), 1);
+	(void)rig_attempt(&rig, 1000, true);
+	(void)rig_attempt(&rig, 850, true);     /* 15 % */
+	zassert_true(rig.st.has_current);
+	(void)rig_attempt(&rig, 800, true);     /* 20 % */
+	zassert_equal(last_set()->end_reason, RADIANT_STRENGTH_END_VL_STOP);
+}
+
+ZTEST(strength_cases, test_set_exercise)
+{
+	static const uint8_t squat[] = { RADIANT_STRENGTH_OP_SET_EXERCISE,
+					 0x1C, 0, 0x0A, 0 };
+	static const uint8_t bad[] = { RADIANT_STRENGTH_OP_SET_EXERCISE,
+				       0xFD, 0xFF, 1, 0 };
+	static const uint8_t clear[] = { RADIANT_STRENGTH_OP_SET_EXERCISE,
+					 0xFF, 0xFF, 0xFF, 0xFF };
+	uint8_t p[8];
+
+	rig_init(&rig, STRENGTH_BASE | RADIANT_STRENGTH_FB_EXERCISE, NULL);
+	(void)rig_bond(&rig, 0);
+	zassert_equal(rig_command(&rig, 0, bad, sizeof(bad), NULL, NULL),
+		      RADIANT_ACT_CP_INVALID_PARAMETER);
+	(void)radiant_act_strength_start_set(&rig.core, rig.now, 0);
+	/* the set has no attempt yet: it applies to it */
+	zassert_equal(rig_command(&rig, 0, squat, sizeof(squat), NULL, NULL), 1);
+	(void)rig_attempt(&rig, 500, true);
+	/* now it has one: from the next set */
+	zassert_equal(rig_command(&rig, 0, clear, sizeof(clear), NULL, NULL), 1);
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	radiant_act_strength_set_page(&rig.core, last_set(), 12, p);
+	zassert_mem_equal(&p[2], ((uint8_t[]){ 0x1C, 0, 0x0A, 0, 0xFD, 0xFF }),
+			  6);
+	(void)rig_attempt(&rig, 500, true);
+	radiant_act_strength_set_page(&rig.core, &rig.st.current, 12, p);
+	zassert_mem_equal(&p[2], ((uint8_t[]){ 0xFF, 0xFF, 0xFF, 0xFF }), 4);
+}
+
+ZTEST(strength_cases, test_record_external_load)
+{
+	static const uint8_t load_from_1[] = { RADIANT_STRENGTH_OP_RECORD_LOAD,
+					       0x40, 0x06, 0xFD, 0xFF, 1, 0 };
+	static const uint8_t stale[] = { RADIANT_STRENGTH_OP_RECORD_LOAD,
+					 0x40, 0x06, 0xFD, 0xFF, 0, 0 };
+	static const uint8_t left[] = { RADIANT_STRENGTH_OP_RECORD_LOAD,
+					0x40, 0x06, 0x20, 0x03, 2, 0 };
+	static const uint8_t sentinel[] = { RADIANT_STRENGTH_OP_RECORD_LOAD,
+					    0xFE, 0xFF, 0xFD, 0xFF, 1, 0 };
+	uint8_t resp[8];
+	uint8_t p[8];
+	size_t n;
+
+	rig_init(&rig, STRENGTH_BASE | RADIANT_STRENGTH_FB_LOAD, NULL);
+	(void)rig_bond(&rig, 0);
+	(void)rig_attempt(&rig, 500, true);           /* attempt 0 */
+	zassert_equal(rig_command(&rig, 0, stale, sizeof(stale), NULL, NULL),
+		      RADIANT_ACT_CP_INVALID_PARAMETER, "finalized already");
+	zassert_equal(rig_command(&rig, 0, left, sizeof(left), NULL, NULL),
+		      RADIANT_ACT_CP_INVALID_PARAMETER, "one-sided: no left");
+	zassert_equal(rig_command(&rig, 0, sentinel, sizeof(sentinel), NULL,
+				  NULL),
+		      RADIANT_ACT_CP_INVALID_PARAMETER, "total 0xFFFE");
+	zassert_equal(rig_command(&rig, 0, load_from_1, sizeof(load_from_1),
+				  resp, &n), 1);
+	zassert_equal(n, 2);
+	zassert_mem_equal(resp, ((uint8_t[]){ 1, 0 }), 2);
+	(void)rig_attempt(&rig, 500, true);           /* attempt 1 */
+	radiant_act_strength_detail_page(&rig.st.att[0], 6, p);
+	zassert_equal(p[2] | p[3] << 8, 0xFFFF, "attempt 0 keeps its load");
+	radiant_act_strength_detail_page(&rig.st.att[1], 6, p);
+	zassert_mem_equal(&p[2], ((uint8_t[]){ 0x40, 0x06, 0xFD, 0xFF, 0x40,
+					       0x06 }), 6);
+}
+
+ZTEST(strength_cases, test_set_type)
+{
+	static const uint8_t bit5[] = { RADIANT_STRENGTH_OP_SET_TYPE, 0x20 };
+	static const uint8_t warmup[] = { RADIANT_STRENGTH_OP_SET_TYPE, 0x01 };
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0);
+	zassert_equal(rig_command(&rig, 0, bit5, sizeof(bit5), NULL, NULL),
+		      RADIANT_ACT_CP_INVALID_PARAMETER);
+	zassert_equal(rig_command(&rig, 0, warmup, sizeof(warmup), NULL, NULL), 1);
+	(void)rig_attempt(&rig, 500, true);           /* the next set */
+	zassert_equal(rig.st.current.flags, 0x01);
+}
+
+ZTEST(strength_cases, test_set_closed_event)
+{
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	zassert_true(rig.core.ring_n > 0);
+	{
+		const uint8_t *e = rig.core.ring[(rig.core.ring_head +
+						  rig.core.ring_n - 1u) %
+						 RADIANT_ACT_EVENT_RING];
+
+		/* set 0, ended at the device, 1 rep */
+		zassert_equal(e[3], RADIANT_STRENGTH_EV_SET_CLOSED);
+		zassert_mem_equal(&e[4], ((uint8_t[]){ 0, 0, 9, 1 }), 4);
+	}
+}
+
+/* ── 4.5 declarations ───────────────────────────────────────────────────── */
+
+ZTEST(strength_cases, test_declaration_20_needs_bit_16_and_23_is_always)
+{
+	struct radiant_strength_config sc = {
+		.max_rate = 120, .stored_sets = 8, .stored_attempts = 64,
+		.decls = 1u << (20 - 16),
+	};
+	uint8_t out[8];
+
+	rig_init(&rig, STRENGTH_BASE, &sc);
+	zassert_true(radiant_act_strength_ops.declaration(&rig.core, 0, out));
+	zassert_equal(out[1], 23);
+	zassert_false(radiant_act_strength_ops.declaration(&rig.core, 1, out));
+	rig_init(&rig, VELOCITY, &sc);
+	zassert_true(radiant_act_strength_ops.declaration(&rig.core, 0, out));
+	zassert_equal(out[1], 20);
+}
+
+/* ── 4.6 schedule ───────────────────────────────────────────────────────── */
+
+ZTEST(strength_cases, test_schedule_guarantees)
+{
+	uint32_t features = STRENGTH_BASE | RADIANT_STRENGTH_FB_VELOCITY |
+			    RADIANT_STRENGTH_FB_ROM | RADIANT_STRENGTH_FB_POWER |
+			    RADIANT_STRENGTH_FB_LOAD | RADIANT_STRENGTH_FB_TIMING |
+			    RADIANT_STRENGTH_FB_EXTRA_VEL |
+			    RADIANT_STRENGTH_FB_ECC_POWER;
+	uint32_t since1 = 0;
+	uint32_t since_discovery = 0;
+	int32_t head_wait = -1;
+	int32_t set_wait = -1;
+	uint16_t heads_seen[2] = { 0, 0 };
+	uint16_t attempt = 0;
+	uint8_t p[8];
+
+	rig_init(&rig, features, NULL);
+	for (int i = 0; i < 2000; i++) {
+		/* one attempt a second (8 messages), a set of 10, then rest */
+		if (i % 8 == 0 && (i / 8) % 14 < 10) {
+			(void)rig_attempt(&rig, 500, true);
+			attempt = rig.st.last_attempt_id;
+			head_wait = 0;
+			heads_seen[0] = heads_seen[1] = 0;
+		}
+		if (i % 8 == 0 && (i / 8) % 14 == 10 && rig.st.has_current) {
+			(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+			set_wait = 0;
+		}
+		msg(p);
+		since1 = p[0] == 1 ? 0 : since1 + 1;
+		zassert_true(since1 <= 2, "message %d: page 1 gap", i);
+		since_discovery = (p[0] == 48 || p[0] == 49 || p[0] == 57)
+					  ? 0 : since_discovery + 1;
+		/* OWNER-PENDING discovery gap: one in 64 average, single 65 */
+		zassert_true(since_discovery <= 65, "message %d: discovery", i);
+		if (p[0] == 2 && (p[1] | p[2] << 8) == attempt) {
+			head_wait = -1;
+			heads_seen[0]++;
+		}
+		if (head_wait >= 0) {
+			zassert_true(++head_wait <= 2, "message %d: head late", i);
+		}
+		if (p[0] == 9) {
+			set_wait = -1;
+		}
+		if (set_wait >= 0) {
+			zassert_true(++set_wait <= 16, "message %d: set late", i);
+		}
+		if ((p[0] >= 3 && p[0] <= 7) || p[0] == 15) {
+			/* no detail before the last copy of its head */
+			zassert_true(p[1] != (attempt & 0xFF) || heads_seen[0] >= 2,
+				     "message %d: detail before its head", i);
+		}
+	}
+	zassert_equal(rig.st.dropped, 0);
+}
+
+ZTEST(strength_cases, test_live_record_is_never_queued)
+{
+	uint8_t p[8];
+	int seen = 0;
+
+	rig_init(&rig, STRENGTH_BASE | RADIANT_STRENGTH_FB_LIVE, NULL);
+	radiant_act_strength_live(&rig.core, rig.now, 19, 640);
+	radiant_act_strength_live(&rig.core, rig.now, 19, 650);  /* replaces */
+	for (int i = 0; i < 8; i++) {
+		msg(p);
+		if (p[0] == 8) {
+			seen++;
+			zassert_equal(p[1], 19);
+			zassert_equal(p[2] | p[3] << 8, 650);
+		}
+	}
+	zassert_equal(seen, 1);
+}
+
+/* ── 4.6 history on BLE (6.2) ───────────────────────────────────────────── */
+
+static int count_chr(uint8_t chr, uint8_t link, bool stored_only)
+{
+	struct radiant_ble_ecomp_msg m;
+	int n = 0;
+
+	while (rig_pop(&rig, &m)) {
+		if (m.chr == chr && m.link == link &&
+		    (!stored_only || (m.data[0] & 2u) != 0u)) {
+			n++;
+		}
+	}
+	return n;
+}
+
+ZTEST(strength_cases, test_racp_every_session_and_overwritten)
+{
+	static const uint8_t all_sets[] = { 1, 1, RADIANT_STRENGTH_FILTER_SET };
+	static const uint8_t count_sets[] = { 4, 1, RADIANT_STRENGTH_FILTER_SET };
+	static const uint8_t ge_9[] = { 1, 3, RADIANT_STRENGTH_FILTER_ATTEMPT, 9, 0 };
+	static const uint8_t other[] = { 1, 1, 0x12 };
+	static const uint8_t null_op[] = { 1, 0, RADIANT_STRENGTH_FILTER_SET };
+	struct radiant_strength_config sc = {
+		.max_rate = 120, .stored_sets = 2, .stored_attempts = 64,
+	};
+	struct radiant_ble_ecomp_msg m;
+
+	rig_init(&rig, STRENGTH_BASE, &sc);
+	(void)rig_bond(&rig, 0);
+	for (int s = 0; s < 3; s++) {
+		(void)rig_attempt(&rig, 500, true);
+		(void)rig_attempt(&rig, 500, true);
+		(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	}
+	zassert_equal(rig.st.nsets, 2, "the oldest set went");
+	zassert_equal(rig.st.natt, 4, "with its attempts");
+	radiant_act_new_session(&rig.core, 2);
+	rig_drain(&rig);
+	/* both stored sets, from an earlier session: Session group, stored */
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, all_sets,
+				sizeof(all_sets)), 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_DATA_X1, &m));
+	zassert_equal(m.link, 0);
+	zassert_equal(m.data[0] & 2u, 2u, "stored");
+	zassert_equal(m.data[1] & 0x20u, 0x20u, "Session group (bit 13)");
+	rig_drain(&rig);
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, count_sets,
+				sizeof(count_sets)), 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_RACP, &m));
+	/* two sets and their four attempts */
+	zassert_mem_equal(m.data, ((uint8_t[]){ 5, 0, 6, 0 }), 4);
+	/* >= is of the current session: nothing in it yet */
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, ge_9,
+				sizeof(ge_9)), 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_RACP, &m));
+	zassert_mem_equal(m.data, ((uint8_t[]){ 6, 0, 1, 6 }), 4, "no records");
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, other,
+				sizeof(other)), 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_RACP, &m));
+	zassert_equal(m.data[3], 9, "operand not supported");
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, null_op,
+				sizeof(null_op)), 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_RACP, &m));
+	zassert_equal(m.data[3], 4, "operator not supported");
+}
+
+ZTEST(strength_cases, test_racp_needs_a_bond)
+{
+	static const uint8_t all_sets[] = { 1, 1, RADIANT_STRENGTH_FILTER_SET };
+	struct radiant_ble_ecomp_msg m;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
+	rig_plain(&rig, 1);
+	rig_drain(&rig);
+	(void)rig_write(&rig, 1, RADIANT_BLE_ECOMP_CHR_RACP, all_sets,
+			sizeof(all_sets));
+	zassert_equal(count_chr(RADIANT_BLE_ECOMP_CHR_DATA_X2, 1, false), 0);
+	(void)m;
+}
+
+/* ── 6.2 the BLE values ─────────────────────────────────────────────────── */
+
+ZTEST(strength_cases, test_data_notifies_on_set_and_phase_changes)
+{
+	struct radiant_ble_ecomp_msg m;
+
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)radiant_act_strength_start_set(&rig.core, rig.now, 0);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_DATA, &m));
+	zassert_equal(m.len, RADIANT_STRENGTH_DATA_LEN);
+	zassert_equal(m.data[2], 1, "phase eccentric");
+	zassert_equal(m.data[8] & 1u, 1u, "set in progress");
+	rig_drain(&rig);
+	radiant_act_strength_set_phase(&rig.core, RADIANT_STRENGTH_PH_CONCENTRIC);
+	zassert_true(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_DATA, &m));
+	zassert_equal(m.data[2], 3);
+	rig_drain(&rig);
+	radiant_act_strength_set_phase(&rig.core, RADIANT_STRENGTH_PH_CONCENTRIC);
+	zassert_false(rig_pop_chr(&rig, RADIANT_BLE_ECOMP_CHR_DATA, &m),
+		      "unchanged: no notification");
+}
+
+ZTEST(strength_cases, test_live_attempt_records_at_mtu_23)
+{
+	struct radiant_ble_ecomp_msg m;
+	int notes = 0;
+
+	rig_init(&rig, STRENGTH_BASE | RADIANT_STRENGTH_FB_VELOCITY |
+		 RADIANT_STRENGTH_FB_ROM | RADIANT_STRENGTH_FB_POWER |
+		 RADIANT_STRENGTH_FB_LOAD | RADIANT_STRENGTH_FB_TIMING, NULL);
+	(void)rig_attempt(&rig, 500, true);
+	while (rig_pop(&rig, &m)) {
+		if (m.chr == RADIANT_BLE_ECOMP_CHR_DATA_X1) {
+			zassert_true(m.len <= 20);
+			zassert_equal(m.link, RADIANT_BLE_ECOMP_ALL);
+			zassert_equal((m.data[0] >> 2) & 0xF, notes, "index");
+			notes++;
+		}
+	}
+	/* head + motion, timing + power, load */
+	zassert_equal(notes, 3);
+}
+
+ZTEST(strength_cases, test_live_data_encoding)
+{
+	static const int16_t samples[] = { 100, -5, 200, 7 };
+	uint8_t out[32];
+
+	/* both sides, position only: two samples of two values */
+	zassert_equal(radiant_act_strength_live_encode(0x03, 9, 7, 42, 100,
+						       samples, 2, out,
+						       sizeof(out)), 16);
+	zassert_mem_equal(out, ((uint8_t[]){ 3, 9, 0, 7, 42, 2, 100, 0, 100, 0,
+					     0xFB, 0xFF, 200, 0, 7, 0 }), 16);
+	zassert_equal(radiant_act_strength_live_encode(0x03, 9, 7, 42, 100,
+						       samples, 2, out, 10), -1);
+}
+
+ZTEST_SUITE(strength_cases, NULL, NULL, NULL, NULL, NULL);

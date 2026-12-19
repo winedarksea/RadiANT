@@ -60,6 +60,30 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;brake_lever.conf;brake_ble.conf"
+
+  # The strength kind (kind 6): the linear position transducer on RadiANT,
+  # the force gauge (holds) on RadiANT, the two-sided machine on BLE (with
+  # strength_ble.conf).
+  equipment.strength_lpt:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;strength_lpt.conf"
+  equipment.strength_force_gauge:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;strength_force_gauge.conf"
+  equipment.strength_machine_ble:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;strength_machine.conf;strength_ble.conf"
+
   # The suspension (actuator section 25): the reference fork on RadiANT,
   # the shock with its travel sensor on BLE alone.
   equipment.ant_suspension:

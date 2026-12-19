@@ -5443,3 +5443,20 @@ void radiant_act_override_note(struct radiant_act_core *c,
 {
 	override_note(c, p);
 }
+
+/* ── For a kind's own schedule (strength 4.6) ───────────────────────────── */
+
+bool radiant_act_pick_s28(struct radiant_act_core *c, uint8_t out[8])
+{
+	return s28_pick(c, out);
+}
+
+void radiant_act_discovery_page(struct radiant_act_core *c, uint8_t out[8])
+{
+	discovery_page(c, out);
+}
+
+void radiant_act_new_session(struct radiant_act_core *c, uint8_t cause)
+{
+	new_session(c, cause);
+}
