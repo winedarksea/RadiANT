@@ -2992,11 +2992,134 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 
 ### 3.28 Strength, device type `0x66` (kind 6)
 
-**Placeholder until the Phase 1b merge.** The v1 bytes are frozen in [radiant-strength.md](radiant-strength.md) section 4, and its appendix holds this section and the page map, which move here at the merge. Until then the registry holds the provisional device-type claim and no page rows, and `scripts/check_profile_registry.py` tolerates the missing page map for this type alone.
+The normative text is [radiant-strength.md](radiant-strength.md). This
+section is its summary in the profile list.
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x66` (provisional) |
+| Component kind | 6, *Strength*, of the Equipment Component Service |
+| Channel period | **4096** (8 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md) |
+| Profile version | 1 |
+| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
+| BLE | The Equipment Component Service, Strength Data (`0x0160`), Strength Attempt Data (`0x0161`), Strength Set Data (`0x0162`) and the optional Strength Live Data (`0x0163`), and the common characteristics ([radiant-actuator.md](radiant-actuator.md) section 23) |
+
+<!-- radiant-registry: pagemap-0x66 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Primary state | Phase, last attempt and set (low bytes), reps, set state bits, live velocity loss; byte 7 free for `X_AUTH` |
+| `0x02` | Attempt head | Attempt ID and set ID in full, attempt flags, MCV |
+| `0x03` | Attempt motion | Peak velocity, ROM, MPV |
+| `0x04` | Attempt timing | Concentric and eccentric durations, isometric time |
+| `0x05` | Attempt power | Mean and peak concentric power, peak force |
+| `0x06` | Attempt load | Total load concentric and eccentric, left load |
+| `0x07` | Attempt extra | Time to peak velocity, mean eccentric velocity, balance |
+| `0x08` | Measurement record | Common record format; quantities 18-25 |
+| `0x09` | Set close | Set ID, first attempt ID, attempts, reps, end reason |
+| `0x0A` | Set time | Start age and duration |
+| `0x0B` | Set result | Rest before, set flags, velocity loss, set index |
+| `0x0C` | Set exercise and load | FIT exercise category and subtype, the set's load |
+| `0x0D` | Set velocity | Fastest and mean MCV, the fastest attempt |
+| `0x0E` | Reserved | Kept for resistance control (strength section 7), not in v1 |
+| `0x0F` | Attempt eccentric | Mean and peak eccentric power, mean force |
+| `0x10-0x1F` | Reserved | Unassigned |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48 |
+| `0x31` | Component discovery 2 | Common page 49 |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52 |
+| `0x35` | Faults | Common page 53 |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55; not used by this kind |
+| `0x38` | Statistics | Common page 56 |
+| `0x39` | Declarations | Common page 57; kind ids 16-23 |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70; history for a paired controller |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterparts** (one Equipment Component Service instance, kind 6):
+page 1 is Strength Data; pages 2-7 and 15 are the groups of Strength
+Attempt Data; pages 9-13 the groups of Strength Set Data; the optional
+Strength Live Data has no page; pages 32-34, 48-57 and 70 are the common
+characteristics. Layouts: strength sections 4.2 and 6.2. Vectors:
+`tests/vectors/ecomp/strength.json`.
 
 ### 3.29 Gear changer, device type `0x67` (kind 7)
 
-**Placeholder until the Phase 1b merge.** The v1 bytes are frozen in [radiant-shifting.md](radiant-shifting.md) section 5, and its appendix holds this section and the page map, which move here at the merge. Until then the registry holds the provisional device-type claim and no page rows, and `scripts/check_profile_registry.py` tolerates the missing page map for this type alone.
+The normative text is [radiant-shifting.md](radiant-shifting.md). This
+section is its summary in the profile list. A lever is a controller and has
+no channel.
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x67` (provisional) |
+| Component kind | 7, *gear changer*, of the Equipment Component Service |
+| Channel period | **273** (120 Hz) awake; in standby the same channel sends every 30th slot only (8190 counts, 4 Hz). Observers open at **8190** |
+| RF channel | 57 until the owner rules on a channel per drivetrain (shifting section 8) |
+| Transmission type | `0x05` |
+| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md). The page rotation moves on once every 30 slots |
+| Profile version | 1 |
+| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
+| BLE | The Equipment Component Service, Gear Changer Data (`0x0170`), and the common characteristics ([radiant-actuator.md](radiant-actuator.md) section 23) |
+
+<!-- radiant-registry: pagemap-0x67 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Gear state | Mode, current and requested gear, gear count, basis and state bits, shift count, last procedure; byte 7 free for `X_AUTH` |
+| `0x02` | Counters and trim | Trim offset, refused and failed counts, last decision reason, source of the gear |
+| `0x03` | Measurement record | Common record format; quantities 26 (a heard gear) and 27 (cadence) |
+| `0x04-0x1F` | Reserved | Unassigned |
+| `0x20` | Component command | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x21` | Procedure status | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x22` | Component event | Common page 34: a numbered event |
+| `0x23` | Input, one frame | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x24-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x30` | Component discovery | Common page 48 |
+| `0x31` | Component discovery 2 | Common page 49 |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52; shows each lever's slot |
+| `0x35` | Faults | Common page 53 |
+| `0x36` | Usage and service | Common page 54 |
+| `0x37` | Coordination and presets | Common page 55; the drivetrain group |
+| `0x38` | Statistics | Common page 56 |
+| `0x39` | Declarations | Common page 57; kind ids 16-19 |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70 |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterparts** (one Equipment Component Service instance per gear
+changer, kind 7): page 1 is the fixed part of Gear Changer Data, page 2 its
+counters group and page 3 its records group; pages 32-34, 48-57 and 70 are
+the common characteristics. Layouts: shifting sections 5.2-5.5 and 10.
+Vectors: `tests/vectors/ecomp/shifting.json`.
+
+**Beside it.** A primary may also run the stock Shifting `0x22` leader on
+its own device number (shifting section 9); that profile is unchanged.
 
 ## 4. Two vocabulary types this document allocates
 

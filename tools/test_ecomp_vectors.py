@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Self-check of the Phase 1b reference vectors (strength 0x66, gear changer 0x67).
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests of the Equipment Component Service reference vectors.
 
-Every vector in tests/vectors/ecomp/strength.json and shifting.json is
+The first test runs tools/check_ecomp_vectors.py (schema of every file,
+bytes of the Phase 1a files), so unittest discover covers it too. The rest
+are the Phase 1b byte check (strength 0x66, gear changer 0x67): every vector in tests/vectors/ecomp/strength.json and shifting.json is
 re-encoded here from its fields, by the byte layouts of
 docs/radiant-strength.md (sections 4.2-4.7, 6.2) and docs/radiant-shifting.md
 (sections 5.2-5.4, 10), and must equal its hex. On the way the check asserts:
@@ -12,13 +15,14 @@ docs/radiant-strength.md (sections 4.2-4.7, 6.2) and docs/radiant-shifting.md
 - reserved bits are 0 and reserved bytes 0xFF;
 - a BLE record notification fits ATT_MTU - 3, carries whole groups in
   flag-bit order, and has the Head/Close group in notification 0 only;
-- the page map in each document's appendix covers 0x00-0xFF exactly once,
+- the type's page map in docs/device-profiles.md (3.28, 3.29) covers
+  0x00-0xFF exactly once,
   and every page a vector uses is named in it.
 
 The layouts here are an independent transcription of the documents, so a
 vector that disagrees with them fails. Run with the NCS toolchain Python:
 
-    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools/test_ecomp_vectors_1b.py
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools/test_ecomp_vectors.py
 """
 
 import json
@@ -271,7 +275,7 @@ SET_GROUPS = [
 ]
 
 RACP = [u8("opcode", 0, 1, 4), u8("operator", 1, 0, 6),
-        u8("filter_type", 2, 1, 2), u16("operand", 3)]
+        u8("filter_type", 2, 0x10, 0x11), u16("operand", 3)]   # the kind's streams
 
 # --- gear changer (0x67) pages ----------------------------------------------
 
@@ -578,6 +582,21 @@ def read_pagemap(doc, marker):
 
 # --- the tests -----------------------------------------------------------------
 
+def load_checker():
+    import importlib.util
+    path = REPO / "tools" / "check_ecomp_vectors.py"
+    spec = importlib.util.spec_from_file_location("check_ecomp_vectors", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class CheckerTests(unittest.TestCase):
+    def test_check_ecomp_vectors(self):
+        """Schema of every file, bytes of the Phase 1a files."""
+        self.assertEqual(load_checker().main(), 0)
+
+
 class VectorTests(unittest.TestCase):
 
     def check_file(self, spec, doc, marker):
@@ -625,7 +644,7 @@ class VectorTests(unittest.TestCase):
 
     def test_strength(self):
         data, pages, opcodes, decl = self.check_file(
-            STRENGTH, "docs/radiant-strength.md", "pagemap-0x66")
+            STRENGTH, "docs/device-profiles.md", "pagemap-0x66")
         self.assertEqual(pages, set(STRENGTH_PAGES) | {8, 57})
         self.assertEqual(decl, set(STRENGTH_DECLARATIONS))
         self.assertEqual(opcodes, set(STRENGTH_COMMANDS) | {0x22})
@@ -645,7 +664,7 @@ class VectorTests(unittest.TestCase):
 
     def test_shifting(self):
         data, pages, opcodes, decl = self.check_file(
-            SHIFTING, "docs/radiant-shifting.md", "pagemap-0x67")
+            SHIFTING, "docs/device-profiles.md", "pagemap-0x67")
         self.assertEqual(pages, set(SHIFTING_PAGES) | {3, 57})
         self.assertEqual(decl, set(SHIFTING_DECLARATIONS))
         self.assertEqual(opcodes, set(SHIFTING_COMMANDS) | {0x22})

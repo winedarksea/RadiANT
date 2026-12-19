@@ -1038,16 +1038,16 @@
       "hex": "C007070026000605007B00008E26005F000419021C000A004006580205022700"
     },
     {
-      "name": "RACP report stored records, set ID >= 3",
+      "name": "RACP report stored records, set ID (filter type 0x11) >= 3",
       "section": "§6.2",
       "gatt": "Record Access Control Point",
       "fields": {
         "opcode": 1,
         "operator": 3,
-        "filter_type": 2,
+        "filter_type": 17,
         "operand": 3
       },
-      "hex": "0103020300"
+      "hex": "0103110300"
     }
   ]
 }

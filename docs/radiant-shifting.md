@@ -55,9 +55,10 @@ leader.
   after the provisional `0x63`-`0x66`. Claimed once the fields settle.
 - **Component kind 7, *gear changer*.** On BLE one instance of
   the *Equipment Component Service* per gear changer, with a `Gear Changer
-  Data` characteristic. On RadiANT the common component pages: control 32,
-  results 33, events 34, discovery 48-49, parameters 50-51, sessions 52,
-  declarations 57.
+  Data` characteristic. On RadiANT the common component pages: component command
+  32, procedure status 33, component event 34, Input one frame 35,
+  component discovery 48-49, parameter descriptor and value 50-51,
+  sessions 52, declarations 57.
 - A **lever is a controller**, not a component. It holds a slot in the gear
   changer's controller table, in the *rider remote* role, exactly as a
   dropper remote does. It has no channel of its own.
@@ -533,8 +534,7 @@ for trim only (section 3.7), and each needs its own lever pairing.
   control, confirm at the gear changer. The result is a map entry for that
   lever's control id. No shift happens during it. A gear changer that
   offers it follows **one grammar**, the common model's
-  ([radiant-actuator.md](radiant-actuator.md), from section 12, item 11
-  here), so a rider learns it once. It is how two identical pods with no side get opposite jobs
+  ([radiant-actuator.md](radiant-actuator.md) section 16.6), so a rider learns it once. It is how two identical pods with no side get opposite jobs
   without an app.
 - **Room is kept.** A gear changer always keeps room for two rider remotes
   and one configuration app. It refuses a coordinator, a head unit or an
@@ -735,13 +735,13 @@ byte of the counter) but not used.
 
 | Opcode | Command | Parameters, after the opcode | Rules |
 |---|---|---|---|
-| Common | `INPUT` | Request sequence, uint8; control id, uint8; function, uint8 (section 3.4); action, uint8 (0 released, 1 pressed, 2 held; 3-255 *Invalid Parameter*); press id, uint8; press age, uint8, 10 ms, saturating at `0xFC` (2.52 s or more) | Press age is the time since the press began, sent on *released* and 0 on *pressed* and *held*. The opcode is the common model's |
+| `0x08` (common) | `INPUT` | Request sequence, uint8; control id, uint8; function, uint8 (section 3.4); action, uint8 (0 released, 1 pressed, 2 held; 3-255 *Invalid Parameter*); press id, uint8; press age, uint8, 10 ms, saturating at `0xFC` (2.52 s or more) | Press age is the time since the press began, sent on *released* and 0 on *pressed* and *held*. The opcode is the common model's |
 | `0x10` | `SHIFT(n)` | Request sequence, uint8; n, sint8 | n = 0, or \|n\| above declaration 16 byte 5: *Invalid Parameter* (*rejected: out of range*) |
 | `0x11` | `SET_GEAR(g)` | g, uint8 | g at or above the gear count: *rejected: out of range*. Absolute, so it carries no request sequence |
 | `0x12` | `TOGGLE` | Request sequence, uint8 | More than two gears: *Op Code Not Supported* |
 | `0x13` | `RECOVER` | None | Without feature bit 21: *Op Code Not Supported* |
 | `0x14` | `TRIM(n)` | Request sequence, uint8; n, sint8, in trim steps | n = 0, or a result beyond declaration 19 byte 2: *Invalid Parameter*. Without bit 17: *Op Code Not Supported* |
-| Common | `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and the parameter queries, `Request Control` | As the common model | `SET_MODE` takes the page 1 mode values 0 manual and 1 automatic |
+| Common | `STOP` `0x05`, `CANCEL` `0x06`, `SET_MODE` `0x07`, `SET_PARAMETER` `0x22` and the parameter queries `0x20`-`0x21`, `Request Control` `0x00` | As the common model | `SET_MODE` takes the page 1 mode values 0 manual and 1 automatic |
 | `0x15`-`0x1F` | Reserved | | *Op Code Not Supported* |
 
 **The press id** is 8 bits, raised by one at every press of a control and
@@ -781,17 +781,18 @@ codes, in the common layout:
 | 16 | Input with no action: no map entry, or an auxiliary function (section 3.5) | Slot, uint8; control id, uint8; function, uint8; pattern, uint8 (as the input map's pattern codes) |
 | 17 | Step refused: *blocked: busy* (section 3.9) | Slot, uint8; requested gear, uint8 |
 | 18 | Shift refused: *blocked: protection* | Slot, uint8; requested gear, uint8 |
-| 19 | Automatic shift | Decision reason, uint8 (page 2 byte 6); from gear, uint8; to gear, uint8 |
 
-An impact release, a lost position and a low battery are faults, and use
-the common fault event.
+An automatic shift is the common event 2 *automatic change*: the decision
+reason (page 2 byte 6), the gear before and the gear after. An impact
+release, a lost position and a low battery are faults, and use the common
+fault event.
 
 ### 5.5 Parameters
 
 Standard parameters, in the kind's parameter ids. Each has a descriptor on
 page 50 and a value on page 51, in the common formats. The input map
-itself is the common input-map parameter of
-[radiant-actuator.md](radiant-actuator.md), with the entries of section
+itself is the common input-map parameter 9 of
+[radiant-actuator.md](radiant-actuator.md) (section 16.3), with the entries of section
 3.5. Per-gear index positions and limit positions are manufacturer
 parameters in v1, promoted once two makers have exposed them
 (future-components section 2.1, rule 3).
@@ -844,8 +845,8 @@ only when its revision changes:
 The gear changer keeps the description with the slot. A list of functions
 alone could not tell two controls with the same suggestion apart, which is
 why each control has its id. The record bytes and their bounds are the
-common model's ([radiant-actuator.md](radiant-actuator.md), from section
-12, item 2 here).
+common model's ([radiant-actuator.md](radiant-actuator.md) section
+16.4).
 
 `Request Control`, the first command of every session, then carries only
 the description's revision and the lever's battery (a level in % and a
@@ -1233,7 +1234,7 @@ owner answered them. The text above already says each.
 |---|---|---|
 | 1 | Shape | **Kind 7 *gear changer* on one type `0x67`.** The stock Shifting `0x22` is not extended. Running its leader beside the kind is **the maker's choice** (sections 1, 9) |
 | 2 | What a lever sends | **Raw inputs**: a function, pressed, held or released. The gear changer times and maps them. A lever may still send shift commands (section 3.3) |
-| 3 | The *Input* class | **For every kind**, written into the actuator specification at Phase 1 (section 12) |
+| 3 | The *Input* class | **For every kind**, written into the actuator specification at Phase 1 (its section 16) |
 | 4 | One lever, two gear changers | **An optional primary that forwards, with direct pairing always allowed.** The shared frame is looked at only if the bench shows the hop to be a problem (section 3.6) |
 | 5 | The default map | **As drafted.** A press shifts at once, a hold repeats up to a limit, and the chord is on by default only when the group has a front gear changer and no lever offers a front function (section 3.5) |
 | 6 | Who may configure | **Possession always grants.** A controller gets the role its window was opened for; a configuration window grants the configuration role even when another app holds it; a lever gets the rider remote role, first or not. Replaces *the first paired owns*, for every kind (section 4; actuator section 10.2) |
@@ -1584,8 +1585,9 @@ option, and the one closer to ANT+ practice:
     hold (the press's own step included), long press 500 ms, double press
     300 ms (from the first release), chord window 60 ms, automatic chord
     entry on, maximum input age 1 s. All timing parameters are in 10 ms.
-12. **Events 16-19**: input with no action, *blocked: busy*, *blocked:
-    protection*, automatic shift. Faults use the common fault event.
+12. **Events 16-18**: input with no action, *blocked: busy*, *blocked:
+    protection*. An automatic shift is the common event 2 and faults the
+    common fault events.
 13. **Gear Changer Data**: 8 fixed bytes, a 7-byte counters group and a
     records group, with the records sent apart at MTU 23.
 
@@ -1594,83 +1596,18 @@ chosen at pairing, or a rule that moves a master's phase) stays open for
 the owner (sections 5.1 and 8); the appendix uses RF 57 until then. The
 chord window rests on two benched windows, not on riders: block B8 records
 chord reliability. The teach-by-buttons grammar and the control
-description bytes are the common model's (section 12, items 2 and 11).
+description bytes are the common model's
+([radiant-actuator.md](radiant-actuator.md) sections 16.6 and 16.4).
 
-**Depends on the common model** ([radiant-actuator.md](radiant-actuator.md),
-frozen in parallel; to be reconciled at the merge): the `INPUT` opcode and
-the `ri` one-frame form (whose 2 low press-id bits extend to this 8-bit
-press id); the opcodes of `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER`
-and `Request Control`; kind opcodes `0x10`-`0x1F` being kind-local; the
-input-map parameter format and its pattern codes; parameter ids from 16
-and event codes from 16 being the kind's; the layouts of pages 32-34,
-48-57 and 70; and the reason codes used by name (*at limit*, *busy*,
-*protection*, *position unknown*, *not configured*, *superseded*,
-*reversed*).
-
----
-
-## Appendix: device-profiles.md section (for merge)
-
-### Gear changer, device type `0x67` (kind 7)
-
-The normative text is [radiant-shifting.md](radiant-shifting.md). This
-section is its summary in the profile list. A lever is a controller and has
-no channel.
-
-| Parameter | Value |
-|---|---|
-| Device type | `0x67` (provisional claim) |
-| Component kind | 7, *gear changer*, of the Equipment Component Service |
-| Channel period | **273** (120 Hz) awake; in standby the same channel sends every 30th slot only (8190 counts, 4 Hz). Observers open at **8190** |
-| RF channel | 57 until the owner rules on a channel per drivetrain (shifting section 8) |
-| Transmission type | `0x05` |
-| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md). The page rotation moves on once every 30 slots |
-| Profile version | 1 |
-| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
-
-<!-- radiant-registry: pagemap-0x67 -->
-
-| Page | Name | Summary |
-|---|---|---|
-| `0x00` | Reserved | Unassigned |
-| `0x01` | Gear state | Mode, current and requested gear, gear count, basis and state bits, shift count, last procedure; byte 7 free for `X_AUTH` |
-| `0x02` | Counters and trim | Trim offset, refused and failed counts, last decision reason, source of the gear |
-| `0x03` | Measurement record | Common record format; quantities 26 (a heard gear) and 27 (cadence) |
-| `0x04-0x1F` | Reserved | Unassigned |
-| `0x20` | Component control | Common page 32: a command, carried as the common model says |
-| `0x21` | Component results | Common page 33: procedure status |
-| `0x22` | Component events | Common page 34: numbered events |
-| `0x23-0x2F` | Reserved | Unassigned |
-| `0x30` | Component discovery | Common page 48 |
-| `0x31` | Component discovery 2 | Common page 49 |
-| `0x32` | Parameter descriptor | Common page 50 |
-| `0x33` | Parameter value | Common page 51 |
-| `0x34` | Sessions | Common page 52; shows each lever's slot |
-| `0x35` | Faults | Common page 53 |
-| `0x36` | Diagnostics | Common page 54 |
-| `0x37` | Coordination | Common page 55; the drivetrain group |
-| `0x38` | Statistics | Common page 56 |
-| `0x39` | Declarations | Common page 57; kind ids 16-19 |
-| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
-| `0x3C-0x45` | Reserved | Unassigned |
-| `0x46` | Request | Common page 70 |
-| `0x47-0x4F` | Reserved | Unassigned |
-| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
-| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
-| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
-| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
-| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
-
-**GATT counterparts** (one Equipment Component Service instance per gear
-changer, kind 7): page 1 is the fixed part of Gear Changer Data, page 2 its
-counters group and page 3 its records group; pages 32-34, 48-57 and 70 are
-the common characteristics. Layouts: shifting sections 5.2-5.5 and 10.
-Vectors: `tests/vectors/ecomp/shifting.json`.
-
-**Beside it.** A primary may also run the stock Shifting `0x22` leader on
-its own device number (shifting section 9); that profile is unchanged.
-
-**Merge note.** Pages `0x20`-`0x22` are the common component pages, and
-they fall in `0x20-0x2F`, which `scripts/check_profile_registry.py`
-requires a `radiant`-status type to reserve for the security envelope.
-The common model's page numbering decides how that is reconciled.
+**Reconciled with the common model** ([radiant-actuator.md](radiant-actuator.md)
+Part 3) at the Phase 1 merge: `INPUT` is the common `0x08` and the `ri`
+one-frame form is page 35 (section 14.4), whose 2 low press-id bits extend
+to this 8-bit press id; `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and
+`Request Control` are the common `0x05`, `0x06`, `0x07`, `0x22` and
+`0x00`; kind opcodes `0x10`-`0x1F` are kind-local; the input-map format and
+its pattern codes are common parameter 9 (section 16.3); parameter ids
+and event codes from 16 are the kind's; pages 32-35, 48-57 and 70 are the
+common layouts; and the reasons used by name (*at limit*, *busy*,
+*protection*, *position unknown*, *not configured*, *reversed*) are common
+reason codes (section 15.5), as *superseded* is a common lifecycle state
+(section 15.4).

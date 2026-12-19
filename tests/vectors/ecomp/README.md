@@ -19,7 +19,7 @@ with its document is a bug in one of the two.
 | `aero.json` | 4 | `0x64` | the same |
 | `tire.json` | 5 | `0x65` | the same |
 | `fan.json` | 8 | `0x62` | the same |
-| `strength.json` | 6 | `0x66` | `tools/test_ecomp_vectors_1b.py` (Phase 1b) |
+| `strength.json` | 6 | `0x66` | `tools/test_ecomp_vectors.py` (Phase 1b) |
 | `shifting.json` | 7 | `0x67` | the same |
 
 Run, with the NCS toolchain's Python:

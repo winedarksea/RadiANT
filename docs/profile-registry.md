@@ -211,8 +211,8 @@ window and costs nothing extra.
 | `0x63` | RadiANT Brake | provisional | RadiANT project | 2026-12-18 | 4096 | no | no | Equipment Component Service, kind 3; `docs/radiant-actuator.md` Part 3 and `docs/radiant-future-components.md` section 3. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. Page map `docs/device-profiles.md` 3.24. Not implemented |
 | `0x64` | RadiANT Active Aero Element | provisional | RadiANT project | 2026-12-18 | 4096 | no | no | Equipment Component Service, kind 4; `docs/radiant-actuator.md` Part 3 and `docs/radiant-future-components.md` section 4. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. Page map `docs/device-profiles.md` 3.25. Not implemented |
 | `0x65` | RadiANT Tire Pressure Actuator | provisional | RadiANT project | 2026-12-18 | 4096 | no | no | Equipment Component Service, kind 5; `docs/radiant-actuator.md` Part 3 and `docs/radiant-future-components.md` section 5. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. Page map `docs/device-profiles.md` 3.26. Not implemented |
-| `0x66` | RadiANT Strength | provisional | RadiANT project | 2026-12-18 | 4096 | no | no | Equipment Component Service, kind 6; `docs/radiant-actuator.md` Part 3 and `docs/radiant-strength.md`. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. **Page rows pending**: they and the page map (`docs/device-profiles.md` 3.28) come with the Phase 1b merge; the checker tolerates their absence for this type only. Not implemented |
-| `0x67` | RadiANT Gear Changer | provisional | RadiANT project | 2026-12-18 | 273 | no | no | Equipment Component Service, kind 7; `docs/radiant-actuator.md` Part 3 and `docs/radiant-shifting.md`. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. 273 counts awake, every 30th slot in standby (observers open at 8190). **Page rows pending**: they and the page map (`docs/device-profiles.md` 3.29) come with the Phase 1b merge; the checker tolerates their absence for this type only. Not implemented |
+| `0x66` | RadiANT Strength | provisional | RadiANT project | 2026-12-18 | 4096 | no | no | Equipment Component Service, kind 6; `docs/radiant-actuator.md` Part 3 and `docs/radiant-strength.md`. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. Page map `docs/device-profiles.md` 3.28. Not implemented |
+| `0x67` | RadiANT Gear Changer | provisional | RadiANT project | 2026-12-18 | 273 | no | no | Equipment Component Service, kind 7; `docs/radiant-actuator.md` Part 3 and `docs/radiant-shifting.md`. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. 273 counts awake, every 30th slot in standby (observers open at 8190). Page map `docs/device-profiles.md` 3.29. Not implemented |
 | `0x73` | RadiANT Dropper Seatpost V2 | provisional | RadiANT project | 2026-12-18 | 273 | no | no | Equipment Component Service, kind 1; `docs/radiant-actuator.md` Part 3 and section 24 there. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. A V2 redefinition of the ANT+ type (below). 273 counts awake, every 30th slot in standby (observers open at 8190). Page map `docs/device-profiles.md` 3.22. Not implemented |
 | `0x74` | RadiANT Suspension V2 | provisional | RadiANT project | 2026-12-18 | 273 | no | no | Equipment Component Service, kind 2; `docs/radiant-actuator.md` Part 3 and section 25 there. **Provisional**: reserves the number and publishes the v1 bytes; may be withdrawn; final when the beta ends. A V2 redefinition of the ANT+ type (below). 273 counts awake, every 30th slot in standby (observers open at 8190). Page map `docs/device-profiles.md` 3.23. Not implemented |
 | `0x77` | Weight Scale | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 8192 | no | no | Implemented in `radiant/src/profiles/radiant_profile_scale.c`. `docs/device-profiles.md` 3.19 |
@@ -677,6 +677,76 @@ rule this registry already states for device types.
 | `0x65` | `0x52` | Common page 82 | `ant_pages.encode_common_82` | Battery status, byte-exact ANT+; only with a battery |
 | `0x65` | `0x53-0xEF` | Reserved | — | Other ANT+ common pages and future RadiANT pages |
 | `0x65` | `0xF0-0xFF` | Vendor-private | — | Manufacturer pages; never registered, never bridged |
+| `0x66` | `0x00` | Reserved | — | Unassigned |
+| `0x66` | `0x01` | Primary state | `docs/radiant-strength.md` section 4 | Phase, last attempt and set (low bytes), reps, set state bits, live velocity loss; byte 7 free for `X_AUTH` |
+| `0x66` | `0x02` | Attempt head | `docs/radiant-strength.md` section 4 | Attempt ID and set ID in full, attempt flags, MCV |
+| `0x66` | `0x03` | Attempt motion | `docs/radiant-strength.md` section 4 | Peak velocity, ROM, MPV |
+| `0x66` | `0x04` | Attempt timing | `docs/radiant-strength.md` section 4 | Concentric and eccentric durations, isometric time |
+| `0x66` | `0x05` | Attempt power | `docs/radiant-strength.md` section 4 | Mean and peak concentric power, peak force |
+| `0x66` | `0x06` | Attempt load | `docs/radiant-strength.md` section 4 | Total load concentric and eccentric, left load |
+| `0x66` | `0x07` | Attempt extra | `docs/radiant-strength.md` section 4 | Time to peak velocity, mean eccentric velocity, balance |
+| `0x66` | `0x08` | Measurement record | `docs/radiant-strength.md` section 4 | Common record format; quantities 18-25 |
+| `0x66` | `0x09` | Set close | `docs/radiant-strength.md` section 4 | Set ID, first attempt ID, attempts, reps, end reason |
+| `0x66` | `0x0A` | Set time | `docs/radiant-strength.md` section 4 | Start age and duration |
+| `0x66` | `0x0B` | Set result | `docs/radiant-strength.md` section 4 | Rest before, set flags, velocity loss, set index |
+| `0x66` | `0x0C` | Set exercise and load | `docs/radiant-strength.md` section 4 | FIT exercise category and subtype, the set's load |
+| `0x66` | `0x0D` | Set velocity | `docs/radiant-strength.md` section 4 | Fastest and mean MCV, the fastest attempt |
+| `0x66` | `0x0E` | Reserved | — | Kept for resistance control (strength section 7), not in v1 |
+| `0x66` | `0x0F` | Attempt eccentric | `docs/radiant-strength.md` section 4 | Mean and peak eccentric power, mean force |
+| `0x66` | `0x10-0x1F` | Reserved | — | Unassigned |
+| `0x66` | `0x20` | Component command | `docs/radiant-actuator.md` 14.1 | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x66` | `0x21` | Procedure status | `docs/radiant-actuator.md` 14.3 | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x66` | `0x22` | Component event | `docs/radiant-actuator.md` 17 | Common page 34: a numbered event |
+| `0x66` | `0x23` | Input, one frame | `docs/radiant-actuator.md` 14.4 | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x66` | `0x24-0x2F` | Reserved for the security envelope | `docs/radiant-security.md` | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x66` | `0x30` | Component discovery | `docs/radiant-actuator.md` 18.1 | Common page 48 |
+| `0x66` | `0x31` | Component discovery 2 | `docs/radiant-actuator.md` 18.2 | Common page 49 |
+| `0x66` | `0x32` | Parameter descriptor | `docs/radiant-actuator.md` 19.1 | Common page 50 |
+| `0x66` | `0x33` | Parameter value | `docs/radiant-actuator.md` 19.2 | Common page 51 |
+| `0x66` | `0x34` | Sessions | `docs/radiant-actuator.md` 20.1 | Common page 52 |
+| `0x66` | `0x35` | Faults | `docs/radiant-actuator.md` 20.2 | Common page 53 |
+| `0x66` | `0x36` | Usage and service | `docs/radiant-actuator.md` 20.3 | Common page 54 |
+| `0x66` | `0x37` | Coordination and presets | `docs/radiant-actuator.md` 20.4 | Common page 55; not used by this kind |
+| `0x66` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56 |
+| `0x66` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57; kind ids 16-23 |
+| `0x66` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused by this kind |
+| `0x66` | `0x3C-0x45` | Reserved | — | Unassigned |
+| `0x66` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70; history for a paired controller |
+| `0x66` | `0x47-0x4F` | Reserved | — | Unassigned |
+| `0x66` | `0x50` | Common page 80 | `ant_pages.encode_common_80` | Manufacturer information, byte-exact ANT+ |
+| `0x66` | `0x51` | Common page 81 | `ant_pages.encode_common_81` | Product information, byte-exact ANT+ |
+| `0x66` | `0x52` | Common page 82 | `ant_pages.encode_common_82` | Battery status, byte-exact ANT+ |
+| `0x66` | `0x53-0xEF` | Reserved | — | Other ANT+ common pages and future RadiANT pages |
+| `0x66` | `0xF0-0xFF` | Vendor-private | — | Manufacturer pages; never registered, never bridged |
+| `0x67` | `0x00` | Reserved | — | Unassigned |
+| `0x67` | `0x01` | Gear state | `docs/radiant-shifting.md` section 5 | Mode, current and requested gear, gear count, basis and state bits, shift count, last procedure; byte 7 free for `X_AUTH` |
+| `0x67` | `0x02` | Counters and trim | `docs/radiant-shifting.md` section 5 | Trim offset, refused and failed counts, last decision reason, source of the gear |
+| `0x67` | `0x03` | Measurement record | `docs/radiant-shifting.md` section 5 | Common record format; quantities 26 (a heard gear) and 27 (cadence) |
+| `0x67` | `0x04-0x1F` | Reserved | — | Unassigned |
+| `0x67` | `0x20` | Component command | `docs/radiant-actuator.md` 14.1 | Common page 32: a command, a 3-packet burst with slot, counter and 64-bit tag |
+| `0x67` | `0x21` | Procedure status | `docs/radiant-actuator.md` 14.3 | Common page 33: broadcast, or a 2-packet burst tagged to one controller |
+| `0x67` | `0x22` | Component event | `docs/radiant-actuator.md` 17 | Common page 34: a numbered event |
+| `0x67` | `0x23` | Input, one frame | `docs/radiant-actuator.md` 14.4 | Common page 35: the one-frame Input form with a 32-bit tag |
+| `0x67` | `0x24-0x2F` | Reserved for the security envelope | `docs/radiant-security.md` | Epoch and key-generation announcement, v2 TESLA key disclosure |
+| `0x67` | `0x30` | Component discovery | `docs/radiant-actuator.md` 18.1 | Common page 48 |
+| `0x67` | `0x31` | Component discovery 2 | `docs/radiant-actuator.md` 18.2 | Common page 49 |
+| `0x67` | `0x32` | Parameter descriptor | `docs/radiant-actuator.md` 19.1 | Common page 50 |
+| `0x67` | `0x33` | Parameter value | `docs/radiant-actuator.md` 19.2 | Common page 51 |
+| `0x67` | `0x34` | Sessions | `docs/radiant-actuator.md` 20.1 | Common page 52; shows each lever's slot |
+| `0x67` | `0x35` | Faults | `docs/radiant-actuator.md` 20.2 | Common page 53 |
+| `0x67` | `0x36` | Usage and service | `docs/radiant-actuator.md` 20.3 | Common page 54 |
+| `0x67` | `0x37` | Coordination and presets | `docs/radiant-actuator.md` 20.4 | Common page 55; the drivetrain group |
+| `0x67` | `0x38` | Statistics | `docs/radiant-actuator.md` 20.5 | Common page 56 |
+| `0x67` | `0x39` | Declarations | `docs/radiant-actuator.md` 21 | Common page 57; kind ids 16-19 |
+| `0x67` | `0x3A-0x3B` | Reserved for kind declarations | — | Common pages 58-59, unused by this kind |
+| `0x67` | `0x3C-0x45` | Reserved | — | Unassigned |
+| `0x67` | `0x46` | Request | `docs/radiant-actuator.md` 22 | Common page 70 |
+| `0x67` | `0x47-0x4F` | Reserved | — | Unassigned |
+| `0x67` | `0x50` | Common page 80 | `ant_pages.encode_common_80` | Manufacturer information, byte-exact ANT+ |
+| `0x67` | `0x51` | Common page 81 | `ant_pages.encode_common_81` | Product information, byte-exact ANT+ |
+| `0x67` | `0x52` | Common page 82 | `ant_pages.encode_common_82` | Battery status, byte-exact ANT+ |
+| `0x67` | `0x53-0xEF` | Reserved | — | Other ANT+ common pages and future RadiANT pages |
+| `0x67` | `0xF0-0xFF` | Vendor-private | — | Manufacturer pages; never registered, never bridged |
 | `0x73` | `0x00` | Reserved | — | Unassigned |
 | `0x73` | `0x01` | Post state | `docs/radiant-actuator.md` section 24 | Mode, position, requested position, release state, last procedure, basis; byte 7 free for `X_AUTH` |
 | `0x73` | `0x02` | Height and counts | `docs/radiant-actuator.md` section 24 | Height and travel in 0.1 mm, release count, decision reason |
@@ -741,7 +811,7 @@ rule this registry already states for device types.
 The page-map table in `docs/radiant-telemetry.md` and the `0x60` rows here are
 cross-checked against each other, page number and name, so the two cannot
 drift. The page maps of the `provisional` types are in `docs/device-profiles.md`
-3.22-3.27, cross-checked the same way.
+3.22-3.29, cross-checked the same way.
 
 ---
 

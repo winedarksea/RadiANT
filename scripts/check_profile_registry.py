@@ -25,10 +25,7 @@ What it checks:
     types of docs/radiant-actuator.md, claimed during the beta) does the same,
     except that it keeps 0x24-0x2F for the envelope: its 0x20-0x23 are the
     common command pages (actuator decision 43). It owes a page map like a
-    `radiant` type, with one stated exception: PROVISIONAL_PAGES_PENDING
-    names the types whose page rows and page map arrive with a later merge.
-    Such a type is tolerated ONLY while it has neither page rows nor a page
-    map marker; the moment either appears, every check applies
+    `radiant` type
   * the GATT UUID alias table (docs/profile-registry.md, marker gatt-uuids):
     aliases are unique 16-bit values outside 0x0000 and the manufacturer range
     0xF000-0xFFFF, a type column names `service`, `common`, `reserved` or a
@@ -128,12 +125,6 @@ RADIANT_DEFINED = {"radiant", "provisional"}
 # 0x20-0x23 are the common command pages (docs/radiant-actuator.md section 13.2,
 # decision 43), so the security envelope keeps 0x24-0x2F on it.
 PROVISIONAL_SECURITY_RANGE = "0x24-0x2f"
-
-# Provisional types whose page rows and page map are frozen in another branch
-# and arrive with its merge (actuator plan Phase 1b: strength and the gear
-# changer). The exemption is narrow on purpose: it holds only while the type
-# has NO page rows and NO page map marker. A half-merged type gets every check.
-PROVISIONAL_PAGES_PENDING = {0x66, 0x67}
 
 GATT_COLUMNS = ["alias", "name", "type", "schema"]
 GATT_BASE_UUID = "CCA4xxxx-D02F-4955-9D18-249D5C55801B"
@@ -474,9 +465,6 @@ def check_pages(path, header, rows, types, problems) -> dict:
         status = row.get("status").lower()
         if status not in RADIANT_DEFINED:
             continue
-        if (status == "provisional" and device_type in PROVISIONAL_PAGES_PENDING
-                and not per_type_rows.get(device_type)):
-            continue
         reserved_range = (SECURITY_RESERVED_RANGE if status == "radiant"
                           else PROVISIONAL_SECURITY_RANGE)
         bucket = claimed.get(device_type, {})
@@ -512,30 +500,17 @@ RADIANT_PAGE_MAPS = {
     0x60: (TELEMETRY, "pagemap"),
     0x61: (PROFILES, "pagemap-0x61"),
     # The Equipment Component Service types (status `provisional`), in
-    # docs/device-profiles.md 3.22-3.27. 0x62 is the fan kind now; its old
+    # docs/device-profiles.md 3.22-3.29. 0x62 is the fan kind now; its old
     # 0x60-envelope smart fan was withdrawn on 2026-12-18.
     0x62: (PROFILES, "pagemap-0x62"),
     0x63: (PROFILES, "pagemap-0x63"),
     0x64: (PROFILES, "pagemap-0x64"),
     0x65: (PROFILES, "pagemap-0x65"),
+    0x66: (PROFILES, "pagemap-0x66"),
+    0x67: (PROFILES, "pagemap-0x67"),
     0x73: (PROFILES, "pagemap-0x73"),
     0x74: (PROFILES, "pagemap-0x74"),
 }
-
-
-def pending_pagemap_tolerated(device_type, types, per_type_rows,
-                              problems) -> bool:
-    """True while a PROVISIONAL_PAGES_PENDING type has no pages anywhere."""
-    if device_type not in PROVISIONAL_PAGES_PENDING:
-        return False
-    if types[device_type].get("status").lower() != "provisional":
-        return False
-    if per_type_rows.get(device_type):
-        return False
-    marker = "pagemap-0x%02x" % device_type
-    if marker in read_tables(PROFILES, Problems()):
-        return False
-    return True
 
 
 def check_pagemap(types, per_type_rows, problems) -> None:
@@ -543,9 +518,6 @@ def check_pagemap(types, per_type_rows, problems) -> None:
                      if row.get("status").lower() in RADIANT_DEFINED)
     for device_type in radiant:
         if device_type not in RADIANT_PAGE_MAPS:
-            if pending_pagemap_tolerated(device_type, types, per_type_rows,
-                                         problems):
-                continue
             problems.add(REGISTRY, types[device_type].line,
                          "device type 0x%02X has status 'radiant' or "
                          "'provisional' but no page "

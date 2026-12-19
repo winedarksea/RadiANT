@@ -400,7 +400,7 @@ therefore fixes one meaning (owner ruling 2026-12-14):
   partial and not counted, in the set being closed. A set started by a
   controller is still closed by the rest timeout, unless the timeout
   parameter is set to 0 (never). Start Set while a set is in progress is
-  *blocked*.
+  *blocked: busy*, refined to strength reason 64 *set in progress*.
 - **Changes never rewrite a finalized record.** A new load, exercise or set
   type applies from a named attempt or the next set (section 4.7).
 - **A set is dated by its age, not by a clock.** The set record carries how
@@ -456,11 +456,11 @@ So the channel guarantees the essentials and fits the rest in as it can
 | 13 | Set summary | Set velocity | C: bit 16 |
 | 14 | Primary state, machine | Reserved for section 7 | |
 | 15 | Attempt detail | Eccentric power and mean force | C: bit 30 or 18 |
-| 32, 33 | Control, results | Configuration commands (section 4.7); motion commands on a machine (section 7) | M |
-| 34 | Events | Set ended, calibration, faults; a machine's guard interventions (section 7.5) | M |
-| 48, 49 | Discovery | Common layout: kind 6, feature bits, session id, revisions, command set | M |
-| 50, 51 | Parameters | Rest timeout, thresholds (section 4.7) | C: bit 2 |
-| 52, 54-56 | Sessions, diagnostics, coordination, statistics | As the actuator page map. Coordination (55) is not used | O |
+| 32, 33 | Component command, procedure status | Configuration commands (section 4.7); motion commands on a machine (section 7) | M |
+| 34 | Component event | Set ended, tare done; calibration and faults as the common events; a machine's guard interventions (section 7.5) | M |
+| 48, 49 | Component discovery | Common layout: kind 6, feature bits, session id, revisions, command set | M |
+| 50, 51 | Parameter descriptor, value | Rest timeout, thresholds (section 4.7) | C: bit 2 |
+| 52, 54-56 | Sessions, usage and service, coordination and presets, statistics | As the actuator page map. Coordination and presets (55) is not used | O |
 | 53 | Faults | The common fault record ([radiant-future-components.md](radiant-future-components.md) section 2.14) | C: it can set the fault bit |
 | 57 | Declarations | Section 4.5 | M |
 | 70 | Request | Common page requests; history for a paired controller (section 4.6) | M |
@@ -773,11 +773,11 @@ came next).
   names records by ID: one attempt, one set with its attempts, or
   everything from an ID onwards. Its page 70 layout is the common model's
   history request ([radiant-actuator.md](radiant-actuator.md), page 70).
-  This kind's entry selector names the record type as RACP's filter type
-  does (section 6.2): 1 attempt ID, 2 set ID, with the RACP operators
-  *all*, *less or equal*, *greater or equal*, *within range*, *first* and
-  *last*, over IDs
-  of the current session. A set is answered with its attempts first.
+  Its filter type names the record stream as RACP's does (section 6.2):
+  `0x10` attempt ID, `0x11` set ID (`0x01` is the common event stream).
+  The operators are RadiANT's: *all*, *greater or equal*, *first* and
+  *last*, over IDs of the current session; *less or equal* and *within
+  range* are BLE only. A set is answered with its attempts first.
 - **RadiANT history is of the current session.** Its pages carry no session
   id, so IDs can only mean this session. Records of earlier sessions (a
   sensor that rebooted, or logged in a bag with no phone) download over BLE
@@ -823,12 +823,12 @@ command.
 | Opcode | Command | Parameters | Response parameters | Rules |
 |---|---|---|---|---|
 | `0x00` | Request Control | As the common model | As the common model | |
-| `0x10` | Start Set | Target reps, uint8: 1-252, or 0 for no target | Set ID of the new set, uint16 | *Blocked* while a set is in progress. A target set to the attempt cap is allowed; above 252 is *Invalid Parameter* |
+| `0x10` | Start Set | Target reps, uint8: 1-252, or 0 for no target | Set ID of the new set, uint16 | *Blocked: busy* (strength reason 64, *set in progress*) while a set is in progress. A target set to the attempt cap is allowed; above 252 is *Invalid Parameter* |
 | `0x11` | End Set | None | None | With no set in progress: *Completed*, basis *already there*, so a repeat is harmless |
 | `0x12` | Set Exercise | Category, uint16; subtype, uint16 (FIT values, section 3.3) | None | Applies to the current set if it has no attempt yet, otherwise from the next set. `0xFFFF` in both clears the exercise. `0xFFFD` or `0xFFFE` in either is *Invalid Parameter* |
 | `0x13` | **Record External Load** | Total load, uint16, 1/16 kg (0-`0xFFFC`, or `0xFFFF` to forget the told load); the left side's load, uint16, 1/16 kg (0 up to the total, `0xFFFD` not supported, `0xFFFF` unknown); the first attempt ID it applies to, uint16 | That first attempt ID, uint16 | The attempt ID must be at least the next ID the device will allocate (an attempt in progress gets that ID when it ends). A lower one is *Invalid Parameter*. So is a left load above the total, or a left load other than `0xFFFD` on a one-sided device. One told load waits at a time: a second one replaces a waiting one |
 | `0x14` | Set Set Type | Set flags, uint8: bits 0-4 of section 3.4; bits 5-7 must be 0 | None | Applies to the set in progress, or with none in progress to the next set. A set bit 5-7 is *Invalid Parameter* |
-| `0x15` | Tare or Zero Position | None | None | *Blocked* while a set is in progress |
+| `0x15` | Tare or Zero Position | None | None | *Blocked: busy* (strength reason 64, *set in progress*) while a set is in progress |
 | `0x20` | Get Parameter Descriptor | Parameter id, uint8 | The descriptor, as the common model | Feature bit 2 |
 | `0x21` | Get Parameter | Parameter id, uint8 | The value, as the parameter table below | Feature bit 2 |
 | `0x22` | Set Parameter | Parameter id, uint8; the value | None | Feature bit 2. Out of the descriptor's range: *Invalid Parameter*, never clamped |
@@ -867,10 +867,11 @@ codes. The common layout carries the code and its data:
 | Code | Event | Data |
 |---|---|---|
 | 16 | Set closed | Set ID, uint16; end reason, uint8; reps counted, uint8 |
-| 17 | Calibration | uint8: 0 started, 1 completed, 2 failed |
-| 18 | Tare or zero done | None |
+| 17 | Tare or zero done | None |
 
-Faults use the common fault event.
+A calibration's result is the common event 9 *calibration changed* (0
+done, 1 failed), and one in progress shows in the *calibrating* bit of
+page 1. Faults use the common fault event.
 
 ---
 
@@ -1052,14 +1053,16 @@ records, 3 abort, 4 report number of stored records; the device answers
 with 5 number of stored records (a uint16) and 6 response code. Delete (2)
 is answered *Op Code Not Supported*. Operators: 1 all, 3 greater or equal,
 4 within range, 5 first, 6 last; 2 less or equal is also accepted. The
-request is the opcode, the operator, then for the operators that take one
-an operand: the filter type, uint8, then one uint16 (or two for *within
-range*). Filter type 1 is the attempt ID and 2 the set ID, of the current
-session; any other is *Operand Not Supported*. *First* and *last* take no
-operand and name a set with its attempts.
+request is the opcode, the operator, then the filter type, uint8, and for
+the operators that take one an operand: one uint16 (or two for *within
+range*). Filter type `0x10` is the attempt ID and `0x11` the set ID, of the
+current session; `0x01` is the common event stream
+([radiant-actuator.md](radiant-actuator.md) section 23.6), and any other is
+*Operand Not Supported*. *All*, *first* and *last* take no operand; their
+filter-type byte names the stream, and without it they mean events.
 
-- Filter type 1 returns attempt records only. Filter type 2, *all*,
-  *first* and *last* return sets, each after its own attempts.
+- Filter type `0x10` returns attempt records only. `0x11` returns sets,
+  each after its own attempts.
 - Records come oldest first, through Attempt Data and Set Data with the
   *stored* bit.
 - *All* also returns records of earlier sessions, each with its Session
@@ -1800,15 +1803,17 @@ simpler option, and the one closer to ANT+ practice:
     both clears the exercise. Record External Load must name an attempt ID
     at or after the next one to be allocated; one told load waits at a
     time. Set Set Type with no set in progress applies to the next set.
-    Tare is *blocked* while a set is in progress. A parameter id is one
+    Start Set and Tare are *blocked: busy* while a set is in progress, with
+    strength reason 64 *set in progress*. A parameter id is one
     byte.
 11. **Parameters 16-20**: rest timeout (0 = never; 30 s recommended),
     partial-ROM threshold, velocity-loss stop threshold (0 = off, the
     default), concentric start threshold, pause criterion.
-12. **Events 16-18**: set closed, calibration, tare done. Faults use the
-    common fault event.
-13. **History request.** The page 70 entry selector reuses RACP's filter
-    types (1 attempt ID, 2 set ID) and operators, over the current session.
+12. **Events 16-17**: set closed, tare done. A calibration's result is
+    the common event 9 and faults the common fault events.
+13. **History request.** Page 70 reuses RACP's filter types (`0x10`
+    attempt ID, `0x11` set ID) and RadiANT's operators, over the current
+    session.
 14. **Strength Data** is 10 bytes with the IDs in full, so a phone joins it
     to the records without the low-byte rule. Flags bit 0 is More Data,
     always 0; bit 1 is kept for section 7.
@@ -1820,93 +1825,19 @@ simpler option, and the one closer to ANT+ practice:
 16. **Strength Live Data** is gated by feature bit 22, with a 0.1 ms sample
     interval, the right side after the left in each sample, and a total
     force on a one-sided device.
-17. **RACP.** All six operators are accepted (the draft listed them). Filter
-    type 1 returns attempt records only; type 2, *all*, *first* and *last*
-    return sets after their attempts. *Report number* counts attempt and
+17. **RACP.** All six operators are accepted on BLE (the draft listed
+    them). Filter type `0x10` returns attempt records only; `0x11` returns
+    sets after their attempts, and so do *all*, *first* and *last* when
+    their filter-type byte is `0x11`. *Report number* counts attempt and
     set records alike. An unknown filter type is *Operand Not Supported*.
 
-**Depends on the common model** ([radiant-actuator.md](radiant-actuator.md),
-frozen in parallel; to be reconciled at the merge): the opcode of Request
-Control (`0x00`) and of the parameter commands (`0x20`-`0x22`), and that
-kind opcodes `0x10`-`0x1F` are kind-local; the layouts of pages 32-34,
-48-57 and 70 and of the Control Point response; parameter ids from 16 and
-event codes from 16 being the kind's; the descriptor format; and the
-lifecycle reason codes used by name here (*set in progress* for a blocked
-Start Set or Tare).
-
----
-
-## Appendix: device-profiles.md section (for merge)
-
-### Strength, device type `0x66` (kind 6)
-
-The normative text is [radiant-strength.md](radiant-strength.md). This
-section is its summary in the profile list.
-
-| Parameter | Value |
-|---|---|
-| Device type | `0x66` (provisional claim) |
-| Component kind | 6, *Strength*, of the Equipment Component Service |
-| Channel period | **4096** (8 Hz) |
-| RF channel | 57 |
-| Transmission type | `0x05` |
-| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md) |
-| Profile version | 1 |
-| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
-
-<!-- radiant-registry: pagemap-0x66 -->
-
-| Page | Name | Summary |
-|---|---|---|
-| `0x00` | Reserved | Unassigned |
-| `0x01` | Primary state | Phase, last attempt and set (low bytes), reps, set state bits, live velocity loss; byte 7 free for `X_AUTH` |
-| `0x02` | Attempt head | Attempt ID and set ID in full, attempt flags, MCV |
-| `0x03` | Attempt motion | Peak velocity, ROM, MPV |
-| `0x04` | Attempt timing | Concentric and eccentric durations, isometric time |
-| `0x05` | Attempt power | Mean and peak concentric power, peak force |
-| `0x06` | Attempt load | Total load concentric and eccentric, left load |
-| `0x07` | Attempt extra | Time to peak velocity, mean eccentric velocity, balance |
-| `0x08` | Measurement record | Common record format; quantities 18-25 |
-| `0x09` | Set close | Set ID, first attempt ID, attempts, reps, end reason |
-| `0x0A` | Set time | Start age and duration |
-| `0x0B` | Set result | Rest before, set flags, velocity loss, set index |
-| `0x0C` | Set exercise and load | FIT exercise category and subtype, the set's load |
-| `0x0D` | Set velocity | Fastest and mean MCV, the fastest attempt |
-| `0x0E` | Reserved | Kept for resistance control (strength section 7), not in v1 |
-| `0x0F` | Attempt eccentric | Mean and peak eccentric power, mean force |
-| `0x10-0x1F` | Reserved | Unassigned |
-| `0x20` | Component control | Common page 32: a command, carried as the common model says |
-| `0x21` | Component results | Common page 33: procedure status |
-| `0x22` | Component events | Common page 34: numbered events |
-| `0x23-0x2F` | Reserved | Unassigned |
-| `0x30` | Component discovery | Common page 48 |
-| `0x31` | Component discovery 2 | Common page 49 |
-| `0x32` | Parameter descriptor | Common page 50 |
-| `0x33` | Parameter value | Common page 51 |
-| `0x34` | Sessions | Common page 52 |
-| `0x35` | Faults | Common page 53 |
-| `0x36` | Diagnostics | Common page 54 |
-| `0x37` | Coordination | Common page 55; not used by this kind |
-| `0x38` | Statistics | Common page 56 |
-| `0x39` | Declarations | Common page 57; kind ids 16-23 |
-| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
-| `0x3C-0x45` | Reserved | Unassigned |
-| `0x46` | Request | Common page 70; history for a paired controller |
-| `0x47-0x4F` | Reserved | Unassigned |
-| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
-| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
-| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
-| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
-| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
-
-**GATT counterparts** (one Equipment Component Service instance, kind 6):
-page 1 is Strength Data; pages 2-7 and 15 are the groups of Strength
-Attempt Data; pages 9-13 the groups of Strength Set Data; the optional
-Strength Live Data has no page; pages 32-34, 48-57 and 70 are the common
-characteristics. Layouts: strength sections 4.2 and 6.2. Vectors:
-`tests/vectors/ecomp/strength.json`.
-
-**Merge note.** Pages `0x20`-`0x22` are the common component pages, and
-they fall in `0x20-0x2F`, which `scripts/check_profile_registry.py`
-requires a `radiant`-status type to reserve for the security envelope.
-The common model's page numbering decides how that is reconciled.
+**Reconciled with the common model** ([radiant-actuator.md](radiant-actuator.md)
+Part 3) at the Phase 1 merge: Request Control is the common `0x00` and the
+parameter commands `0x20`-`0x22`; kind opcodes `0x10`-`0x1F` are
+kind-local; pages 32-34, 48-57 and 70 and the Control Point response are
+the common layouts (section 15.3: on *Success* only, the reason in
+Status); parameter ids and event codes from 16 are the kind's; the
+descriptor format is section 19; RACP filter types `0x10` and `0x11` are
+the kind's streams (section 23.6); and *set in progress*, for a blocked
+Start Set or Tare, is strength reason 64, refining the common *blocked:
+busy* (section 15.5).

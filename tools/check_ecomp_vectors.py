@@ -17,7 +17,8 @@ Two passes over tests/vectors/ecomp/*.json:
    docs/radiant-future-components.md, and must equal its hex. Every tag and
    key is recomputed with tools/radiant_crypto.py (the pure-Python AES-CMAC
    and SP 800-108 KDF that mirror radiant_sec). The Phase 1b files have their
-   own byte check, tools/test_ecomp_vectors_1b.py.
+   own byte check in tools/test_ecomp_vectors.py, which also runs
+   this script under unittest discover.
 
 Exit status 0 when everything agrees, 1 otherwise. Standard library only.
 """
