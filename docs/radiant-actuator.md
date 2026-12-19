@@ -1908,7 +1908,7 @@ the alias below ([radiant-dual-radio.md](radiant-dual-radio.md) section
 | `0x0120` | Suspension Data | Read, Notify | kind 2 |
 | `0x0130` | Brake Data | Read, Notify | kind 3 |
 | `0x0140` | Aero Element Data | Read, Notify | kind 4 |
-| `0x0150` | Tire Actuator Data | Read, Notify | kind 5 |
+| `0x0150` | Tire Data | Read, Notify | kind 5 |
 | `0x0160` | Strength Data | Read, Notify | kind 6 |
 | `0x0161` | Strength Attempt Data | Notify | kind 6 |
 | `0x0162` | Strength Set Data | Notify | kind 6 |
