@@ -1,0 +1,310 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/remote's multi-component pod (rm_multi.c) on native_sim: the
+ * routing rule against the reference model's vectors (route_vectors.h,
+ * tools/gen_lever_route_vectors.py), then the routes over two restored
+ * pairings: each press to one pairing only, its release after it, the
+ * front learned from declaration 16, explicit routes, a full pod.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include "rm_multi.h"
+#include "route_vectors.h"
+
+#define GC 0x67u
+
+static const struct rm_control CONTROLS[] = {
+	{ 0u, 0x10 }, /* harder */
+	{ 1u, 0x11 }, /* easier */
+	{ 2u, 0x12 }, /* front harder */
+	{ 3u, 0x09 }, /* primary */
+};
+
+static struct rm_multi m;
+static int64_t now;
+
+/* What each pairing put on its channel. */
+static struct {
+	int frames[RM_MULTI_MAX];
+	uint8_t last[RM_MULTI_MAX][8];
+	int route_persists;
+	struct rm_route_record route;
+} air;
+
+static int send_frame(void *user, const uint8_t frame[8])
+{
+	uintptr_t i = (uintptr_t)user;
+
+	air.frames[i]++;
+	memcpy(air.last[i], frame, 8);
+	return 0;
+}
+
+static int send_burst(void *user, const uint8_t burst[24])
+{
+	(void)user;
+	(void)burst;
+	return 0;
+}
+
+static void persist_route(void *user, const struct rm_route_record *r)
+{
+	(void)user;
+	air.route = *r;
+	air.route_persists++;
+}
+
+static struct rm_pairing pairing(uint8_t device_type, uint16_t devnum, uint8_t slot)
+{
+	struct rm_pairing p = {
+		.version = RM_PAIRING_VERSION,
+		.valid = 1u,
+		.device_type = device_type,
+		.slot = slot,
+		.devnum = devnum,
+		.period = 8192u,
+		.counter_end = 0u,
+		.have_session = 1u,
+		.session_id = 0x12345678u,
+	};
+
+	for (uint8_t i = 0; i < 16u; i++) {
+		p.k_slot[i] = (uint8_t)(0xA0u + i + slot);
+	}
+	return p;
+}
+
+/* `n` pairings, the first `paired` of them restored as `types`. */
+static void start(uint8_t n, const uint8_t types[], uint8_t paired,
+		  const struct rm_route_record *route)
+{
+	static struct rm_pairing stored[RM_MULTI_MAX];
+	const struct rm_pairing *restored[RM_MULTI_MAX] = { 0 };
+	struct rm_io io[RM_MULTI_MAX];
+	const struct rm_multi_io mio = { .persist_route = persist_route };
+
+	memset(&air, 0, sizeof(air));
+	for (uint8_t i = 0; i < n; i++) {
+		io[i] = (struct rm_io){ .user = (void *)(uintptr_t)i, .send_frame = send_frame,
+					.send_burst = send_burst };
+		if (i < paired) {
+			stored[i] = pairing(types[i], (uint16_t)(0x100u + i), i);
+			restored[i] = &stored[i];
+		}
+	}
+	rm_multi_init(&m, n, io, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, restored,
+		      route, &mio);
+}
+
+/* The outstanding frame of every pairing acknowledged. */
+static void ack_all(void)
+{
+	for (uint8_t i = 0; i < m.n; i++) {
+		rm_link_sent(&m.link[i], now, true);
+	}
+}
+
+static int frames_total(void)
+{
+	int t = 0;
+
+	for (uint8_t i = 0; i < RM_MULTI_MAX; i++) {
+		t += air.frames[i];
+	}
+	return t;
+}
+
+/* A tap of control `c`: the pairing whose channel carried it, or -1. */
+static int tap(uint8_t c)
+{
+	int before[RM_MULTI_MAX];
+	int to = -1;
+
+	memcpy(before, air.frames, sizeof(before));
+	if (rm_multi_input(&m, now, c, true) != 0) {
+		return -1;
+	}
+	ack_all();
+	now += 20;
+	zassert_ok(rm_multi_input(&m, now, c, false));
+	ack_all();
+	for (uint8_t i = 0; i < RM_MULTI_MAX; i++) {
+		if (air.frames[i] != before[i]) {
+			zassert_equal(to, -1, "one press went to two pairings");
+			zassert_equal(air.frames[i] - before[i], 2, "a press and its release");
+			to = i;
+		}
+	}
+	return to;
+}
+
+static void hear_decl16(uint8_t i, uint8_t type)
+{
+	const uint8_t d[8] = { 57u, 16u, type, 0x01, 12, 3, 0x2C, 0x01 };
+
+	rm_multi_hear(&m, i, now, (uint16_t)(0x100u + i), d, sizeof(d));
+}
+
+static void before(void *f)
+{
+	(void)f;
+	now = 1000;
+}
+
+ZTEST_SUITE(rm_multi, NULL, NULL, before, NULL, NULL);
+
+/* The C rule gives the reference model's answer for every vector. */
+ZTEST(rm_multi, test_rule_matches_the_reference)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(route_vectors); i++) {
+		const struct route_vector *v = &route_vectors[i];
+
+		zassert_equal(rm_route_rule(v->function, v->n, v->device_type, v->gc_type),
+			      v->route, "vector %u: fn 0x%02x n %u", (unsigned int)i,
+			      v->function, v->n);
+	}
+}
+
+/* A rear and a front paired directly: harder/easier to the rear, the front
+ * functions to the front once its declaration 16 says so. */
+ZTEST(rm_multi, test_rear_and_front)
+{
+	const uint8_t types[] = { GC, GC };
+
+	start(2, types, 2, NULL);
+	zassert_equal(tap(2), 0, "type unknown: the first gear changer");
+	hear_decl16(1, RM_GC_FRONT);
+	hear_decl16(0, 0u);
+	zassert_equal(m.r.gc_type[1], RM_GC_FRONT);
+	zassert_equal(air.route.gc_type[1], RM_GC_FRONT, "learned and stored");
+	zassert_equal(tap(0), 0);
+	zassert_equal(tap(1), 0);
+	zassert_equal(tap(2), 1, "front harder to the front");
+	zassert_equal(m.n_.learned, 2u);
+}
+
+/* The frame carries the control's id: the component's page 35 `ri`. */
+ZTEST(rm_multi, test_frame_is_the_controls)
+{
+	const uint8_t types[] = { GC, 0x73 };
+
+	start(2, types, 2, NULL);
+	zassert_equal(tap(3), 1, "primary to the dropper");
+	zassert_equal(tap(0), 0, "harder to the gear changer");
+	zassert_equal(air.last[0][0], RADIANT_ACT_PAGE_INPUT);
+}
+
+/* A release goes where its press went, even if the route changed. */
+ZTEST(rm_multi, test_release_follows_press)
+{
+	const uint8_t types[] = { GC, GC };
+
+	start(2, types, 2, NULL);
+	zassert_ok(rm_multi_input(&m, now, 2, true));
+	ack_all();
+	zassert_equal(air.frames[0], 1);
+	hear_decl16(1, RM_GC_FRONT);
+	zassert_equal(rm_multi_route(&m, 2), 1, "the route moved");
+	now += 30;
+	zassert_ok(rm_multi_input(&m, now, 2, false));
+	ack_all();
+	zassert_equal(air.frames[0], 2, "the release to the press's pairing");
+	zassert_equal(air.frames[1], 0);
+	zassert_equal(tap(2), 1, "the next press takes the new route");
+}
+
+/* An explicit route overrides the rule; none sends nothing; auto again. */
+ZTEST(rm_multi, test_explicit_route)
+{
+	const uint8_t types[] = { GC, 0x73 };
+	int t;
+
+	start(2, types, 2, NULL);
+	zassert_ok(rm_multi_set_route(&m, 0, 1));
+	zassert_equal(air.route_persists, 1);
+	zassert_equal(air.route.route[0], 1);
+	zassert_equal(tap(0), 1, "harder routed to the dropper by hand");
+	zassert_ok(rm_multi_set_route(&m, 0, RM_ROUTE_NONE));
+	t = frames_total();
+	zassert_equal(rm_multi_input(&m, now, 0, true), -ENOTCONN);
+	zassert_equal(frames_total(), t, "nothing sent");
+	zassert_equal(m.n_.unrouted, 1u);
+	zassert_ok(rm_multi_input(&m, now, 0, false), "a release with no press");
+	zassert_ok(rm_multi_set_route(&m, 0, RM_ROUTE_AUTO));
+	zassert_equal(tap(0), 0);
+	zassert_equal(rm_multi_set_route(&m, 0, 2), -EINVAL, "no pairing 2");
+	zassert_equal(rm_multi_set_route(&m, 9, 0), -EINVAL, "no control 9");
+}
+
+/* A route to an empty pairing falls back to the rule. */
+ZTEST(rm_multi, test_route_to_empty_pairing)
+{
+	const uint8_t types[] = { GC };
+
+	start(2, types, 1, NULL);
+	zassert_ok(rm_multi_set_route(&m, 0, 1));
+	zassert_equal(rm_multi_route(&m, 0), 0);
+	zassert_equal(tap(0), 0);
+	zassert_equal(tap(3), -1, "primary: no component for it");
+}
+
+/* The stored routes come back with the pod. */
+ZTEST(rm_multi, test_route_record_restored)
+{
+	const uint8_t types[] = { GC, GC };
+	struct rm_route_record r;
+
+	memset(&r, 0, sizeof(r));
+	r.version = RM_ROUTE_VERSION;
+	memset(r.route, RM_ROUTE_AUTO, sizeof(r.route));
+	memset(r.gc_type, RM_GC_UNKNOWN, sizeof(r.gc_type));
+	r.gc_type[0] = RM_GC_FRONT;
+	r.route[1] = RM_ROUTE_NONE;
+	start(2, types, 2, &r);
+	zassert_equal(tap(2), 0, "the front known from the record");
+	zassert_equal(tap(0), 1, "the rear is the other");
+	zassert_equal(tap(1), -1, "easier routed nowhere");
+	r.version = 99u;
+	start(2, types, 2, &r);
+	zassert_equal(m.r.gc_type[0], RM_GC_UNKNOWN, "an unknown version is ignored");
+}
+
+/* A new pairing takes a free place; a full pod refuses; forgetting one
+ * leaves the other. */
+ZTEST(rm_multi, test_free_full_forget)
+{
+	const uint8_t types[] = { GC, GC };
+
+	start(2, types, 1, NULL);
+	zassert_equal(rm_multi_free(&m), 1);
+	start(2, types, 2, NULL);
+	zassert_equal(rm_multi_free(&m), -ENOSPC, "never drops a pairing");
+	m.link[0].state = RM_FAILED; /* a refused Request Control */
+	zassert_equal(rm_multi_free(&m), -ENOSPC, "a failed link still holds its pairing");
+	m.link[0].state = RM_READY;
+	hear_decl16(1, RM_GC_FRONT);
+	rm_multi_forget(&m, 1);
+	zassert_equal(m.link[1].state, RM_UNPAIRED);
+	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
+	zassert_equal(m.link[0].state, RM_READY, "the other pairing stays");
+	zassert_equal(rm_multi_free(&m), 1);
+	zassert_equal(tap(2), 0, "the front functions back to the one left");
+}
+
+/* A declaration from another device number, or of a component that is no
+ * gear changer, teaches nothing. */
+ZTEST(rm_multi, test_declaration_filtered)
+{
+	const uint8_t types[] = { GC, 0x73 };
+	const uint8_t d[8] = { 57u, 16u, RM_GC_FRONT, 0, 0, 0, 0, 0 };
+
+	start(2, types, 2, NULL);
+	rm_multi_hear(&m, 0, now, 0x999u, d, sizeof(d));
+	zassert_equal(m.r.gc_type[0], RM_GC_UNKNOWN, "not this pairing's component");
+	rm_multi_hear(&m, 1, now, 0x101u, d, sizeof(d));
+	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN, "a dropper's declaration 16");
+	zassert_equal(air.route_persists, 0);
+}

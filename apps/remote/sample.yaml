@@ -33,3 +33,21 @@ tests:
     extra_args:
       - RADIANT_BACKEND=nrf
       - remote_EXTRA_CONF_FILE=shift_lever_right.conf
+
+  # A pod with two pairings, one route per control (shift_pod_multi.conf,
+  # CONFIG_REMOTE_MULTI; the routing rule is tests/multi).
+  remote.shift_pod_multi:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - remote_EXTRA_CONF_FILE=shift_pod_multi.conf
+
+  # The lever on BLE (CONFIG_REMOTE_BLE, dual-radio 5.4/5.5): no RadiANT
+  # radio, so the null backend; the link logic is tests/ble.
+  remote.shift_lever_ble:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - remote_EXTRA_CONF_FILE=shift_lever_ble.conf

@@ -55,5 +55,43 @@ native_sim.
 
 `rm status` shows the link; `rm forget` drops the pairing.
 
+## A pod with several pairings (`CONFIG_REMOTE_MULTI`)
+
+`shift_pod_multi.conf`: one pod drives several components, pairing *i* an
+`rm_link` of its own on ANT channel *i* (`CONFIG_REMOTE_LINKS`, 2–4;
+`src/main_multi.c` is built instead of `src/main.c`). `rm pair <type>`
+takes the next free pairing; a full pod refuses and never drops one.
+Pairing 0 is stored as `rm/pair` (a single pod built again keeps its
+pairing), pairing *i* as `rm/pair<i>`, the routes as `rm/route`.
+
+Every control has **one** route, never two (docs/radiant-shifting.md
+3.6): by default `rm_route_rule()` (`src/rm_multi.c`) by its function and
+what each pairing is: the front functions (`0x12`–`0x14`) to the gear
+changer whose declaration 16 says *front* (else the first gear changer),
+*harder*, *easier* and *adjust* to the first one that is not a front,
+the generic functions (`0x09`–`0x0C`) to the first pairing that is not a
+gear changer, anything else to the first pairing.
+`rm route <control> <pairing|auto|none>` sets one by hand (stored). A
+release and its keep-alives follow their press. `tests/multi` checks the
+rule against `tools/ec_reference.py` `lever_route()`'s vectors
+(`tools/gen_lever_route_vectors.py`, `tools/test_lever_route.py`).
+
+## The lever on BLE (`CONFIG_REMOTE_BLE`)
+
+`shift_lever_ble.conf`, built with `-DRADIANT_BACKEND=null`
+(docs/radiant-dual-radio.md 5.4, 5.5): the lever is a BLE peripheral and a
+GATT client of the component's Control Point; the component
+(`apps/equipment` with `ble_remote.conf`) is the central. `rm pair`
+advertises the pairing call (LE Limited Discoverable, service data under
+alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
+remote window, connects and bonds. The join is the RadiANT one (the
+description, then Request Control). A press is an INPUT (`0x08`) write
+with a new request sequence. The link stays up across presses and ends
+after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next
+press advertises (without the call) and the component reconnects to its
+bond. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
+component's core and the service's BLE binding); `src/main_ble.c` is the
+Bluetooth host glue.
+
 Every bool symbol of the app defaults to n; `prj.conf` turns on what a
 build needs.

@@ -1,0 +1,294 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_ble_remote.c - CONFIG_EQUIPMENT_BLE_REMOTE: the component as the
+ * Bluetooth central of its BLE remotes (docs/radiant-dual-radio.md 5.4,
+ * 5.5). The remote is the peripheral and the GATT client; this side stays
+ * the GATT server (eq_ble.c's service), so once connected everything is the
+ * service's: the bond into a rider slot inside the remote window (10.2),
+ * the Control Point, its responses.
+ *
+ * Provenance: this project's own specification; the host calls follow the
+ * Phase 4 spike's central (archive/spikes/act_latency/src/ble.c:
+ * bt_conn_le_create_auto on the filter accept list). No Bluetooth SIG
+ * profile document was read for it.
+ *
+ * What it does, from a 250 ms work item:
+ *   - In a remote window: a passive scan for the pairing call (service data
+ *     under alias 0x0007), collected for 1 s (eq_ble_call.c). One remote:
+ *     connect, and ask for encryption; the service's pairing hooks take the
+ *     bond. Two: neither (5.5).
+ *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
+ *     bond) on the filter accept list, and an automatic connection to the
+ *     first of them that advertises, while any is not connected. The scan
+ *     runs every 500 ms for 30 ms (dual-radio 5.4: P95 0.5 s to a press).
+ *     Reconnecting is not pairing: only bonded remotes, no call needed.
+ *
+ * Connection parameters: 7.5 ms, latency 0, a 4 s supervision timeout; the
+ * remote raises its latency once encrypted. The connection event is kept
+ * short by ble_remote.conf (2.5 ms, dual-radio 5.4). OWNER-PENDING: a slow
+ * standby interval (250 ms) or subrating while the component is in
+ * standby is not done: the connection keeps 7.5 ms with the remote's
+ * latency.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/hci.h>
+
+#include "eq_app.h"
+#include "eq_ble_call.h"
+
+LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+
+#define TICK_MS        250
+#define MAX_REMOTES    CONFIG_RADIANT_ACT_SLOTS
+#define SCAN_INTERVAL  800u   /* 500 ms, in 0.625 ms */
+#define SCAN_WINDOW    48u    /* 30 ms */
+
+static struct eq_glue *glue;
+static struct eq_call call;
+static bool scanning;            /* our call scan */
+static bool auto_on;             /* bt_conn_le_create_auto pending */
+static bool create_on;           /* a bt_conn_le_create pending */
+static struct bt_conn *creating;
+static bt_addr_le_t listed[MAX_REMOTES];
+static uint8_t n_listed;
+
+static const struct bt_le_conn_param *conn_param(void)
+{
+	static const struct bt_le_conn_param p = BT_LE_CONN_PARAM_INIT(6, 6, 0, 400);
+
+	return &p;
+}
+
+/* ── The call (a remote window) ─────────────────────────────────────────── */
+
+static void on_scan(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
+		    struct net_buf_simple *buf)
+{
+	uint8_t a[7];
+
+	ARG_UNUSED(rssi);
+	if (adv_type != BT_GAP_ADV_TYPE_ADV_IND || !eq_call_parse(buf->data, buf->len)) {
+		return;
+	}
+	a[0] = addr->type;
+	memcpy(&a[1], addr->a.val, 6);
+	(void)eq_lock();
+	eq_call_heard(&call, k_uptime_get(), a);
+	eq_unlock();
+}
+
+static void scan_stop(void)
+{
+	if (scanning) {
+		(void)bt_le_scan_stop();
+		scanning = false;
+	}
+}
+
+static void auto_stop(void)
+{
+	if (auto_on) {
+		(void)bt_conn_create_auto_stop();
+		auto_on = false;
+	}
+}
+
+static void window_step(int64_t now)
+{
+	uint8_t a[7];
+	enum eq_call_verdict v;
+	int rc;
+
+	auto_stop();
+	if (create_on) {
+		return;
+	}
+	if (!scanning) {
+		eq_call_reset(&call);
+		rc = bt_le_scan_start(BT_LE_SCAN_PARAM(BT_LE_SCAN_TYPE_PASSIVE,
+						       BT_LE_SCAN_OPT_NONE, 0x0060, 0x0030),
+				      on_scan);
+		scanning = rc == 0;
+		if (rc != 0) {
+			LOG_WRN("BLE remote: scan %d", rc);
+		}
+		return;
+	}
+	(void)eq_lock();
+	v = eq_call_decide(&call, now, a);
+	eq_unlock();
+	if (v == EQ_CALL_TWO) {
+		/* OWNER-PENDING: 5.5 has the component show *failed* and the
+		 * rider try again; the window's light is the core's, so this
+		 * only takes neither and goes on collecting. */
+		LOG_WRN("BLE remote: two remotes called; taking neither");
+		return;
+	}
+	if (v == EQ_CALL_TAKE) {
+		bt_addr_le_t peer = { .type = a[0] };
+
+		memcpy(peer.a.val, &a[1], 6);
+		scan_stop();
+		rc = bt_conn_le_create(&peer, BT_CONN_LE_CREATE_CONN, conn_param(), &creating);
+		create_on = rc == 0;
+		if (rc != 0) {
+			LOG_WRN("BLE remote: connect %d", rc);
+		}
+	}
+}
+
+/* ── Reconnecting the bonded remotes ────────────────────────────────────── */
+
+struct want {
+	uint8_t slot_addr[MAX_REMOTES][6];
+	uint8_t n_slots;
+	bt_addr_le_t addr[MAX_REMOTES];
+	uint8_t n;
+};
+
+static void bond_one(const struct bt_bond_info *info, void *user)
+{
+	struct want *w = user;
+
+	for (uint8_t i = 0; i < w->n_slots && w->n < MAX_REMOTES; i++) {
+		if (memcmp(info->addr.a.val, w->slot_addr[i], 6) == 0) {
+			w->addr[w->n++] = info->addr;
+			return;
+		}
+	}
+}
+
+static void connected_one(struct bt_conn *c, void *user)
+{
+	struct want *w = user;
+	const bt_addr_le_t *dst = bt_conn_get_dst(c);
+
+	for (uint8_t i = 0; i < w->n; i++) {
+		if (bt_addr_le_eq(&w->addr[i], dst)) {
+			w->addr[i] = w->addr[--w->n];
+			return;
+		}
+	}
+}
+
+static void reconnect_step(void)
+{
+	struct want w = { 0 };
+	struct bt_conn_le_create_param cp =
+		BT_CONN_LE_CREATE_PARAM_INIT(BT_CONN_LE_OPT_NONE, SCAN_INTERVAL, SCAN_WINDOW);
+	int rc;
+
+	scan_stop();
+	if (create_on) {
+		return;
+	}
+	/* the rider BLE slots: the remotes */
+	(void)eq_lock();
+	for (uint8_t i = 0; i < glue->core.cfg.table_size && w.n_slots < MAX_REMOTES; i++) {
+		const struct radiant_act_slot *s = &glue->core.slots[i];
+
+		if (s->used && s->transport == RADIANT_ACT_TRANSPORT_BLE &&
+		    s->role == RADIANT_ACT_ROLE_RIDER) {
+			memcpy(w.slot_addr[w.n_slots++], s->address, 6);
+		}
+	}
+	eq_unlock();
+	bt_foreach_bond(BT_ID_DEFAULT, bond_one, &w);
+	bt_conn_foreach(BT_CONN_TYPE_LE, connected_one, &w);
+	/* the same list as before and already waiting: nothing to do */
+	if (auto_on && w.n == n_listed &&
+	    memcmp(w.addr, listed, sizeof(listed[0]) * w.n) == 0) {
+		return;
+	}
+	auto_stop();
+	n_listed = w.n;
+	memcpy(listed, w.addr, sizeof(listed[0]) * w.n);
+	if (w.n == 0u) {
+		return;
+	}
+	(void)bt_le_filter_accept_list_clear();
+	for (uint8_t i = 0; i < w.n; i++) {
+		(void)bt_le_filter_accept_list_add(&w.addr[i]);
+	}
+	rc = bt_conn_le_create_auto(&cp, conn_param());
+	auto_on = rc == 0;
+	if (rc != 0 && rc != -EALREADY) {
+		LOG_WRN("BLE remote: auto connect %d", rc);
+	}
+}
+
+/* ── The work item and the connection callbacks ─────────────────────────── */
+
+static void tick_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(tick, tick_fn);
+
+static void tick_fn(struct k_work *w)
+{
+	bool window;
+	int64_t now = k_uptime_get();
+
+	ARG_UNUSED(w);
+	(void)eq_lock();
+	window = glue->core.window == RADIANT_ACT_WINDOW_REMOTE &&
+		 glue->core.now < glue->core.window_until;
+	eq_unlock();
+	if (window) {
+		window_step(now);
+	} else {
+		reconnect_step();
+	}
+	(void)k_work_schedule(&tick, K_MSEC(TICK_MS));
+}
+
+static void on_connected(struct bt_conn *c, uint8_t err)
+{
+	struct bt_conn_info info;
+
+	if (creating != NULL && c == creating) {
+		bt_conn_unref(creating);
+		creating = NULL;
+		create_on = false;
+	}
+	if (bt_conn_get_info(c, &info) != 0 || info.role != BT_CONN_ROLE_CENTRAL) {
+		return;
+	}
+	if (err != 0u) {
+		/* a create that failed or was stopped */
+		auto_on = false;
+		return;
+	}
+	auto_on = false; /* the automatic connection ends with its link */
+	n_listed = 0u;
+	if (bt_conn_set_security(c, BT_SECURITY_L2) != 0) {
+		(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
+	}
+	(void)k_work_reschedule(&tick, K_NO_WAIT);
+}
+
+static void on_disconnected(struct bt_conn *c, uint8_t reason)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(reason);
+	n_listed = 0u;
+	(void)k_work_reschedule(&tick, K_MSEC(10));
+}
+
+BT_CONN_CB_DEFINE(eq_ble_remote_cb) = {
+	.connected = on_connected,
+	.disconnected = on_disconnected,
+};
+
+int eq_ble_remote_start(struct eq_glue *g)
+{
+	glue = g;
+	eq_call_reset(&call);
+	(void)k_work_schedule(&tick, K_MSEC(TICK_MS));
+	LOG_INF("BLE remote: central for BLE remotes");
+	return 0;
+}

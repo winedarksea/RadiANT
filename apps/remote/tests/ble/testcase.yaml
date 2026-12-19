@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The BLE lever (src/rm_ble.c) against apps/equipment's core and the
+# Equipment Component Service's BLE binding. Reached by the ztest job's
+# `-T app/apps/remote/tests`.
+tests:
+  remote.ble:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - remote

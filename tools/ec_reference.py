@@ -377,6 +377,50 @@ LEVERS = {
                                        (3, A.FN_FRONT_EASIER)]},
 }
 
+# A multi-component pod (apps/remote CONFIG_REMOTE_MULTI, rm_multi.h): one
+# route per control, never two (shifting 3.6 rule 2, dual-radio 5.4).
+GEAR_CHANGER = 0x67
+GC_FRONT = 2       # declaration 16 byte 2: a front derailleur
+GC_UNKNOWN = 0xFF  # not heard yet
+ROUTE_NONE = 0xFF
+
+
+def lever_route(function, device_types, gc_types):
+    """The pairing a pod's control with `function` goes to by default, or
+    ROUTE_NONE. device_types[i] is pairing i's component (0: not paired),
+    gc_types[i] its declaration 16 type when it is a gear changer
+    (GC_UNKNOWN until heard). The C rule is rm_route_rule() in
+    apps/remote/src/rm_multi.c; apps/remote/tests/multi checks it against
+    tools/gen_lever_route_vectors.py's vectors of this function.
+
+    - front functions (0x12-0x14): the gear changer known to be a front;
+      else the first gear changer; else none;
+    - harder, easier, adjust: the first gear changer not known to be a
+      front; else the first gear changer; else none;
+    - primary, increase, decrease, mode: the first pairing that is not a
+      gear changer; else none (OWNER-PENDING: or the first pairing);
+    - anything else: the first pairing (OWNER-PENDING: or none).
+    """
+    paired = [i for i, t in enumerate(device_types) if t]
+    gcs = [i for i in paired if device_types[i] == GEAR_CHANGER]
+    fronts = [i for i in gcs if gc_types[i] == GC_FRONT]
+    rears = [i for i in gcs if gc_types[i] != GC_FRONT]
+    others = [i for i in paired if device_types[i] != GEAR_CHANGER]
+
+    def first(*lists):
+        for lst in lists:
+            if lst:
+                return lst[0]
+        return ROUTE_NONE
+
+    if A.FN_FRONT_HARDER <= function <= A.FN_FRONT_TOGGLE:
+        return first(fronts, gcs)
+    if function in (A.FN_HARDER, A.FN_EASIER, A.FN_ADJUST):
+        return first(rears, gcs)
+    if A.FN_PRIMARY <= function <= A.FN_MODE:
+        return first(others)
+    return first(paired)
+
 
 def build(name, clock=None, **overrides):
     """The reference component `name`, on `clock` (a FakeClock)."""

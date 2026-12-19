@@ -26,6 +26,7 @@ The Pro Micro has the same board files: only images that reboot over USB.
 | `ant.conf` | RadiANT only: the master channel, the standby grid in the radio (`CONFIG_RADIANT_MASTER_STANDBY`) |
 | `ble.conf` | BLE only: the Equipment Component GATT service (`radiant/src/ble/radiant_ble_ecomp*`, section 23) served by `src/eq_ble.c` |
 | `dual.conf` | both, through the MPSL gate (two timeslot sessions) |
+| `ble_remote.conf` | after `ble.conf` or `dual.conf`: the central of BLE remotes (`src/eq_ble_remote.c`, dual-radio 5.4/5.5): answers one pairing call in a remote window, reconnects its bonded remotes; the lever is `apps/remote` `shift_lever_ble.conf` |
 | `<kind>_<device>.conf` | a kind on a device: `CONFIG_EQUIPMENT_KIND_<X>=y` and its options, e.g. `stub_devkit.conf` |
 | `brake_lever.conf`, `brake_abs.conf` | the brake, reference devices 1 and 2 (future-components section 6); `eq brake` drives the sensors. On BLE add `brake_ble.conf` after the radio overlay (the service's kind 3) |
 

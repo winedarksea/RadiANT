@@ -55,4 +55,9 @@ uint32_t eq_store_failures(void);
 int eq_ble_init(void);
 int eq_ble_start(struct eq_glue *g);
 
+#if defined(CONFIG_EQUIPMENT_BLE_REMOTE)
+/* The central for BLE remotes (eq_ble_remote.c), from eq_ble_start(). */
+int eq_ble_remote_start(struct eq_glue *g);
+#endif
+
 #endif /* EQ_APP_H_ */

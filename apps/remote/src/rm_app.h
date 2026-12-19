@@ -37,4 +37,13 @@ struct rm_radio_counts {
 };
 const struct rm_radio_counts *rm_radio_counts(void);
 
+#if defined(CONFIG_REMOTE_MULTI)
+#include "rm_multi.h"
+
+/* The pod's pairings (rm_lock() is pairing 0 under the same mutex). */
+struct rm_multi *rm_multi_lock(void);
+/* Forget pairing `i` (rm_forget() forgets them all). */
+void rm_forget_one(uint8_t i);
+#endif
+
 #endif /* RM_APP_H_ */

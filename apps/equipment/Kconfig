@@ -52,6 +52,19 @@ config EQUIPMENT_BLE
 	  only when the service starts. CONFIG_RADIANT_BLE_ECOMP_KIND must be
 	  the kind's number (ble.conf: the stub's 240).
 
+config EQUIPMENT_BLE_REMOTE
+	bool "BLE: the central of BLE remotes (levers)"
+	depends on EQUIPMENT_BLE && BT_CENTRAL && BT_FILTER_ACCEPT_LIST
+	help
+	  docs/radiant-dual-radio.md 5.4/5.5: a BLE remote is the peripheral
+	  and GATT client, the component the central and GATT server. In a
+	  remote window src/eq_ble_remote.c scans for the pairing call
+	  (service data under alias 0x0007, actuator 23.8), collects for 1 s
+	  and connects when exactly one remote called; the service's pairing
+	  hooks take the bond into a rider slot. Otherwise it connects to its
+	  bonded rider remotes from the filter accept list (scan every 500
+	  ms for 30 ms) while any is not connected. ble_remote.conf.
+
 config EQUIPMENT_DEVICE_NUMBER
 	int "device number (0: from the chip's id)"
 	range 0 65535

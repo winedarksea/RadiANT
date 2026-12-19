@@ -1,0 +1,653 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/remote, CONFIG_REMOTE_BLE: the lever on Bluetooth LE (rm_ble.h),
+ * compiled instead of main.c. The remote is the peripheral and a GATT
+ * client of the component's Equipment Component Service Control Point; the
+ * component is the central and the GATT server (docs/radiant-dual-radio.md
+ * 5.4, 5.5). RadiANT is not used (build with -DRADIANT_BACKEND=null).
+ *
+ * Provenance: this project's own specification; the Bluetooth host calls
+ * follow the Phase 4 spike's peripheral and GATT client
+ * (archive/spikes/act_latency/src/ble.c). No Bluetooth SIG profile document
+ * was read for it.
+ *
+ * Connection parameters (dual-radio 5.4, "what the bench adds"):
+ *   - latency 0 while the link is encrypted, raised after (a remote that
+ *     sleeps through events while it is encrypted can miss a packet and
+ *     sleep for seconds): done, bt_conn_le_param_update() once secure;
+ *   - a short connection event, and a slow standby interval or subrating
+ *     while the component is in standby: the central's to choose
+ *     (apps/equipment eq_ble_remote.c); OWNER-PENDING here.
+ *
+ * Contexts: Bluetooth callbacks and the button work items post to `evq`;
+ * the `rm` thread runs rm_ble under one mutex and makes the host calls.
+ */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/bluetooth/hci.h>
+#if defined(CONFIG_REMOTE_SHELL)
+#include <zephyr/shell/shell.h>
+#endif
+
+#include "rm_ble.h"
+
+LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
+
+#define RM_REVISION  1u
+/* After encryption: the central's interval, latency raised so the remote
+ * sleeps between presses and still sends at the next event after one. */
+#define RM_LATENCY   30u
+#define RM_TIMEOUT   400u    /* 4 s */
+
+static const struct rm_control controls[] = {
+	{ 0u, CONFIG_REMOTE_FN_SW0 },
+	{ 1u, CONFIG_REMOTE_FN_SW1 },
+	{ 2u, CONFIG_REMOTE_FN_SW2 },
+	{ 3u, CONFIG_REMOTE_FN_SW3 },
+};
+
+/* CCA4xxxx-D02F-4955-9D18-249D5C55801B, little-endian (actuator 23.1). */
+#define ECOMP_UUID(alias)                                                             \
+	BT_UUID_128_ENCODE(0xCCA40000u | (alias), 0xD02Fu, 0x4955u, 0x9D18u, 0x249D5C55801Bull)
+
+static const struct bt_uuid_128 cp_uuid = BT_UUID_INIT_128(ECOMP_UUID(0x0003u));
+
+static K_MUTEX_DEFINE(rm_mutex);
+static struct rm_ble ble;
+
+/* ── Events ─────────────────────────────────────────────────────────────── */
+
+enum ev_type {
+	EV_TICK = 0,
+	EV_INPUT,
+	EV_CONNECTED,
+	EV_DISCONNECTED,
+	EV_READY,
+	EV_WRITTEN,
+	EV_CP,
+	EV_PAIR,
+	EV_FORGET,
+};
+
+struct ev {
+	uint8_t type;
+	uint8_t a;       /* control index; written ok; ready: bonded now */
+	uint8_t b;       /* pressed; CP length */
+	uint8_t data[8];
+};
+
+K_MSGQ_DEFINE(evq, sizeof(struct ev), 24, 4);
+static atomic_t queue_full;
+static atomic_t lost_disconnect;  /* an EV_DISCONNECTED the queue could not take */
+
+static void post(const struct ev *e)
+{
+	if (k_msgq_put(&evq, e, K_NO_WAIT) != 0) {
+		atomic_inc(&queue_full);
+		if (e->type == EV_DISCONNECTED) {
+			atomic_set(&lost_disconnect, 1);
+		}
+	}
+}
+
+static void post_type(uint8_t type, uint8_t a)
+{
+	struct ev e = { .type = type, .a = a };
+
+	post(&e);
+}
+
+/* ── The Bluetooth glue ─────────────────────────────────────────────────── */
+
+/* Set by on_connected (the host's thread), cleared and unreferenced by the
+ * rm thread at EV_DISCONNECTED: no callback takes rm_mutex, so a host call
+ * the rm thread makes under it cannot wait on one that does. */
+static struct bt_conn *volatile conn;
+static uint16_t cp_handle;
+static struct bt_gatt_discover_params disc;
+static struct bt_gatt_discover_params ccc_disc;
+static struct bt_gatt_subscribe_params sub;
+static struct bt_gatt_write_params wp;
+static uint8_t wbuf[RM_BLE_BODY];
+static atomic_t write_pending;
+static atomic_t pairing_open;           /* pairing_accept takes a bond only now */
+static atomic_t paired_now;             /* a bond made on this connection */
+
+static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p,
+			   const void *data, uint16_t len)
+{
+	struct ev e = { .type = EV_CP };
+
+	ARG_UNUSED(c);
+	if (data == NULL) {
+		p->value_handle = 0u;
+		return BT_GATT_ITER_STOP;
+	}
+	e.b = (uint8_t)MIN(len, sizeof(e.data));
+	memcpy(e.data, data, e.b);
+	post(&e);
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static void on_subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscribe_params *p)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(p);
+	if (err != 0u) {
+		LOG_WRN("BLE: subscribe %u", err);
+		return;
+	}
+	post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
+}
+
+static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
+			   struct bt_gatt_discover_params *params)
+{
+	const struct bt_gatt_chrc *chrc;
+	int rc;
+
+	ARG_UNUSED(params);
+	if (attr == NULL) {
+		if (cp_handle == 0u) {
+			LOG_WRN("BLE: no Control Point");
+			(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		}
+		return BT_GATT_ITER_STOP;
+	}
+	chrc = attr->user_data;
+	cp_handle = chrc->value_handle;
+	memset(&sub, 0, sizeof(sub));
+	sub.notify = on_indicate;
+	sub.subscribe = on_subscribed;
+	sub.value = BT_GATT_CCC_INDICATE;
+	sub.value_handle = chrc->value_handle;
+	sub.ccc_handle = 0u; /* found by the host */
+	sub.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	sub.disc_params = &ccc_disc;
+	rc = bt_gatt_subscribe(c, &sub);
+	if (rc != 0 && rc != -EALREADY) {
+		LOG_WRN("BLE: subscribe %d", rc);
+	} else if (rc == -EALREADY) {
+		post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
+	}
+	return BT_GATT_ITER_STOP;
+}
+
+static void discover(struct bt_conn *c)
+{
+	memset(&disc, 0, sizeof(disc));
+	disc.uuid = &cp_uuid.uuid;
+	disc.func = on_discover;
+	disc.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+	disc.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	disc.type = BT_GATT_DISCOVER_CHARACTERISTIC;
+	if (bt_gatt_discover(c, &disc) != 0) {
+		(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	}
+}
+
+static void on_connected(struct bt_conn *c, uint8_t err)
+{
+	if (err != 0u) {
+		return;
+	}
+	if (conn != NULL) {
+		(void)bt_conn_disconnect(c, BT_HCI_ERR_CONN_LIMIT_EXCEEDED);
+		return;
+	}
+	cp_handle = 0u;
+	conn = bt_conn_ref(c);
+	atomic_set(&paired_now, 0);
+	atomic_set(&write_pending, 0);
+	post_type(EV_CONNECTED, 0u);
+}
+
+static void on_disconnected(struct bt_conn *c, uint8_t reason)
+{
+	ARG_UNUSED(reason);
+	if (conn == c) {
+		cp_handle = 0u;
+		post_type(EV_DISCONNECTED, 0u);
+	}
+}
+
+static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security_err err)
+{
+	if (err != BT_SECURITY_ERR_SUCCESS || level < BT_SECURITY_L2) {
+		LOG_WRN("BLE: security %d err %d", level, err);
+		(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
+		return;
+	}
+	/* encrypted: the remote may now sleep through events */
+	(void)bt_conn_le_param_update(c, BT_LE_CONN_PARAM(6, 12, RM_LATENCY, RM_TIMEOUT));
+	discover(c);
+}
+
+BT_CONN_CB_DEFINE(rm_conn_cb) = {
+	.connected = on_connected,
+	.disconnected = on_disconnected,
+	.security_changed = on_security,
+};
+
+static enum bt_security_err on_pairing_accept(struct bt_conn *c,
+					      const struct bt_conn_pairing_feat *feat)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(feat);
+	/* only while the remote calls: a stranger does not bond outside it */
+	return atomic_get(&pairing_open) != 0 ? BT_SECURITY_ERR_SUCCESS
+					      : BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+}
+
+static const struct bt_conn_auth_cb auth_cb = {
+	.pairing_accept = on_pairing_accept,
+};
+
+static void on_pairing_complete(struct bt_conn *c, bool bonded)
+{
+	ARG_UNUSED(c);
+	if (bonded) {
+		atomic_set(&paired_now, 1);
+	}
+}
+
+static struct bt_conn_auth_info_cb auth_info_cb = {
+	.pairing_complete = on_pairing_complete,
+};
+
+static void on_written(struct bt_conn *c, uint8_t err, struct bt_gatt_write_params *p)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(p);
+	atomic_set(&write_pending, 0);
+	post_type(EV_WRITTEN, err == 0u);
+}
+
+/* rm_ble's io: the rm thread, under rm_mutex. */
+
+static int io_advertise(void *user, bool pairing)
+{
+	/* the call: service data under alias 0x0007, one byte, the role */
+	static uint8_t call[17] = { ECOMP_UUID(RM_BLE_CALL_ALIAS), RM_BLE_CALL_ROLE };
+	static const uint8_t flags_call = BT_LE_AD_LIMITED | BT_LE_AD_NO_BREDR;
+	static const uint8_t flags_bonded = BT_LE_AD_NO_BREDR;
+	const struct bt_data ad_call[] = {
+		BT_DATA(BT_DATA_FLAGS, &flags_call, 1),
+		BT_DATA(BT_DATA_SVC_DATA128, call, sizeof(call)),
+	};
+	const struct bt_data ad_bonded[] = {
+		BT_DATA(BT_DATA_FLAGS, &flags_bonded, 1),
+	};
+	int rc;
+
+	ARG_UNUSED(user);
+	if (conn != NULL) {
+		return -EBUSY; /* rm_ble asks again once the link is down */
+	}
+	atomic_set(&pairing_open, pairing ? 1 : 0);
+	(void)bt_le_adv_stop();
+	rc = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, BT_GAP_ADV_FAST_INT_MIN_1,
+					     BT_GAP_ADV_FAST_INT_MAX_1, NULL),
+			     pairing ? ad_call : ad_bonded,
+			     pairing ? ARRAY_SIZE(ad_call) : ARRAY_SIZE(ad_bonded), NULL, 0);
+	if (rc != 0) {
+		LOG_WRN("BLE: advertising %d", rc);
+	}
+	return rc;
+}
+
+static void io_stop_advertising(void *user)
+{
+	ARG_UNUSED(user);
+	atomic_set(&pairing_open, 0);
+	(void)bt_le_adv_stop();
+}
+
+static void io_disconnect(void *user)
+{
+	ARG_UNUSED(user);
+	if (conn != NULL) {
+		(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	}
+}
+
+static int io_write_cp(void *user, const uint8_t *body, size_t len)
+{
+	int rc;
+
+	ARG_UNUSED(user);
+	if (conn == NULL || cp_handle == 0u) {
+		return -ENOTCONN;
+	}
+	if (len > sizeof(wbuf) || !atomic_cas(&write_pending, 0, 1)) {
+		return -EBUSY;
+	}
+	memcpy(wbuf, body, len);
+	memset(&wp, 0, sizeof(wp));
+	wp.func = on_written;
+	wp.handle = cp_handle;
+	wp.data = wbuf;
+	wp.length = (uint16_t)len;
+	rc = bt_gatt_write(conn, &wp);
+	if (rc != 0) {
+		atomic_set(&write_pending, 0);
+	}
+	return rc;
+}
+
+static void io_persist(void *user, const struct rm_ble_record *r)
+{
+	ARG_UNUSED(user);
+#if defined(CONFIG_REMOTE_SETTINGS)
+	int rc = settings_save_one("rm/ble", r, sizeof(*r));
+
+	if (rc != 0) {
+		LOG_ERR("settings: record write failed (%d)", rc);
+	}
+#else
+	ARG_UNUSED(r);
+#endif
+}
+
+#if defined(CONFIG_REMOTE_SETTINGS)
+static struct rm_ble_record stored;
+static bool stored_have;
+
+static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	const char *next;
+
+	if (settings_name_steq(name, "ble", &next) && next == NULL) {
+		if (len != sizeof(stored)) {
+			return -EINVAL;
+		}
+		stored_have = read_cb(cb_arg, &stored, sizeof(stored)) == (ssize_t)sizeof(stored);
+		return stored_have ? 0 : -EIO;
+	}
+	return -ENOENT;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(rm, "rm", NULL, h_set, NULL, NULL);
+#endif
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+
+#define SW_SPEC(n) GPIO_DT_SPEC_GET_OR(DT_ALIAS(sw##n), gpios, {0})
+
+static const struct gpio_dt_spec buttons[4] = { SW_SPEC(0), SW_SPEC(1), SW_SPEC(2), SW_SPEC(3) };
+static struct gpio_callback button_cb[4];
+static struct k_work_delayable button_work[4];
+static bool button_level[4];
+
+static void post_input(uint8_t index, bool pressed)
+{
+	struct ev e = { .type = EV_INPUT, .a = index, .b = pressed };
+
+	post(&e);
+}
+
+static void button_settle(struct k_work *w)
+{
+	struct k_work_delayable *d = k_work_delayable_from_work(w);
+	uint8_t i = (uint8_t)(d - button_work);
+	bool level = gpio_pin_get_dt(&buttons[i]) > 0;
+
+	if (level != button_level[i]) {
+		button_level[i] = level;
+		post_input(i, level);
+	}
+}
+
+static void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+	uint8_t i = (uint8_t)(cb - button_cb);
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(pins);
+	(void)k_work_reschedule(&button_work[i], K_MSEC(15));
+}
+
+static void buttons_init(void)
+{
+	for (uint8_t i = 0; i < ARRAY_SIZE(buttons); i++) {
+		k_work_init_delayable(&button_work[i], button_settle);
+		if (buttons[i].port == NULL || !gpio_is_ready_dt(&buttons[i]) ||
+		    gpio_pin_configure_dt(&buttons[i], GPIO_INPUT) != 0) {
+			continue;
+		}
+		gpio_init_callback(&button_cb[i], button_isr, BIT(buttons[i].pin));
+		if (gpio_add_callback(buttons[i].port, &button_cb[i]) == 0) {
+			(void)gpio_pin_interrupt_configure_dt(&buttons[i], GPIO_INT_EDGE_BOTH);
+		}
+	}
+}
+
+static uint32_t identity(void)
+{
+	uint8_t id[16];
+	ssize_t n = hwinfo_get_device_id(id, sizeof(id));
+	uint32_t v = 0x52414E54u;
+
+	for (ssize_t i = 0; i + 3 < n; i += 4) {
+		v ^= (uint32_t)id[i] | ((uint32_t)id[i + 1] << 8) |
+		     ((uint32_t)id[i + 2] << 16) | ((uint32_t)id[i + 3] << 24);
+	}
+	return v;
+}
+
+/* ── The rm thread ──────────────────────────────────────────────────────── */
+
+static void rm_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	for (;;) {
+		struct ev e;
+		int64_t now;
+		int rc = k_msgq_get(&evq, &e, K_MSEC(20));
+
+		if (rc != 0) {
+			e.type = EV_TICK;
+		}
+		now = k_uptime_get();
+		(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+		if (atomic_set(&lost_disconnect, 0) != 0 && e.type != EV_DISCONNECTED) {
+			if (conn != NULL) {
+				bt_conn_unref(conn);
+				conn = NULL;
+			}
+			atomic_set(&write_pending, 0);
+			rm_ble_disconnected(&ble, now);
+		}
+		switch (e.type) {
+		case EV_INPUT:
+			rc = rm_ble_input(&ble, now, e.a, e.b != 0u);
+			if (rc != 0) {
+				LOG_WRN("input %u: %d", e.a, rc);
+			}
+			break;
+		case EV_CONNECTED:
+			rm_ble_connected(&ble, now);
+			break;
+		case EV_DISCONNECTED:
+			if (conn != NULL) {
+				bt_conn_unref(conn);
+				conn = NULL;
+			}
+			atomic_set(&write_pending, 0);
+			rm_ble_disconnected(&ble, now);
+			break;
+		case EV_READY:
+			if (ble.state == RM_BLE_IDLE || ble.state == RM_BLE_ADVERTISING) {
+				rm_ble_connected(&ble, now); /* its event was lost */
+			}
+			/* a bond made on this link, or one the call asked for */
+			rm_ble_ready(&ble, now, e.a != 0u || ble.pairing);
+			break;
+		case EV_WRITTEN:
+			rm_ble_written(&ble, now, e.a != 0u);
+			break;
+		case EV_CP:
+			rm_ble_cp_response(&ble, now, e.data, e.b);
+			break;
+		case EV_PAIR:
+			/* one component: the old bond goes with the new call */
+			(void)bt_unpair(BT_ID_DEFAULT, NULL);
+			rc = rm_ble_pair(&ble, now);
+			if (rc != 0 && rc != -EBUSY) {
+				LOG_WRN("pair: %d", rc);
+			}
+			break;
+		case EV_FORGET:
+			rm_ble_forget(&ble);
+			(void)bt_unpair(BT_ID_DEFAULT, NULL);
+			break;
+		default:
+			break;
+		}
+		rm_ble_tick(&ble, now);
+		k_mutex_unlock(&rm_mutex);
+	}
+}
+
+K_THREAD_DEFINE(rm_thread, 4096, rm_thread_fn, NULL, NULL, NULL, K_PRIO_PREEMPT(2), 0,
+		SYS_FOREVER_MS);
+
+/* ── The shell ──────────────────────────────────────────────────────────── */
+
+#if defined(CONFIG_REMOTE_SHELL)
+static const char *const state_names[] = {
+	"idle", "advertising", "connected", "joining", "ready", "failed",
+};
+
+static int cmd_status(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+	shell_print(sh, "state %s%s; joined %u, described rev %u, next seq %u, idle end %u s",
+		    state_names[ble.state < ARRAY_SIZE(state_names) ? ble.state : 0],
+		    ble.pairing ? " (pairing call)" : "", ble.r.joined, ble.r.described,
+		    ble.r.seq, ble.idle_ms / 1000u);
+	shell_print(sh, "presses %u writes %u resends %u results %u refused %u (last 0x%02x) "
+		    "expired %u dropped %u; connects %u idle ends %u lost %u; queue full %u",
+		    ble.n.presses, ble.n.writes, ble.n.resends, ble.n.results, ble.n.refused,
+		    ble.last_result, ble.n.expired, ble.n.dropped, ble.n.connects, ble.n.idle_ends,
+		    ble.n.lost, (uint32_t)atomic_get(&queue_full));
+	k_mutex_unlock(&rm_mutex);
+	return 0;
+}
+
+static int cmd_pair(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	post_type(EV_PAIR, 0u);
+	shell_print(sh, "calling for 30 s (open the component's remote window)");
+	return 0;
+}
+
+static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	post_type(EV_FORGET, 0u);
+	shell_print(sh, "pairing forgotten");
+	return 0;
+}
+
+static struct k_work_delayable release_work[ARRAY_SIZE(controls)];
+
+static void release_fn(struct k_work *w)
+{
+	struct k_work_delayable *d = k_work_delayable_from_work(w);
+
+	post_input((uint8_t)(d - release_work), false);
+}
+
+static int cmd_press(const struct shell *sh, size_t argc, char **argv)
+{
+	static bool ready;
+	uint8_t i = (uint8_t)strtoul(argv[1], NULL, 0);
+	uint32_t ms = argc > 2 ? strtoul(argv[2], NULL, 0) : 80u;
+
+	if (i >= ARRAY_SIZE(controls)) {
+		shell_error(sh, "control 0-%u", (unsigned int)ARRAY_SIZE(controls) - 1u);
+		return -EINVAL;
+	}
+	if (!ready) {
+		for (uint8_t k = 0; k < ARRAY_SIZE(controls); k++) {
+			k_work_init_delayable(&release_work[k], release_fn);
+		}
+		ready = true;
+	}
+	post_input(i, true);
+	(void)k_work_reschedule(&release_work[i], K_MSEC(ms));
+	shell_print(sh, "control %u pressed for %u ms", i, ms);
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(rm_cmds,
+	SHELL_CMD_ARG(status, NULL, "link, join, counters", cmd_status, 1, 0),
+	SHELL_CMD_ARG(pair, NULL, "call for a component's remote window (30 s)", cmd_pair, 1, 0),
+	SHELL_CMD_ARG(forget, NULL, "forget the pairing and the bond", cmd_forget, 1, 0),
+	SHELL_CMD_ARG(press, NULL, "<control> [ms]: press a control (default 80 ms)", cmd_press,
+		      2, 1),
+	SHELL_SUBCMD_SET_END);
+SHELL_CMD_REGISTER(rm, &rm_cmds, "Equipment Component remote (BLE)", NULL);
+#endif
+
+int main(void)
+{
+	const struct rm_ble_io io = {
+		.advertise = io_advertise,
+		.stop_advertising = io_stop_advertising,
+		.disconnect = io_disconnect,
+		.write_cp = io_write_cp,
+		.persist = io_persist,
+	};
+	const struct rm_ble_record *restored = NULL;
+	int rc;
+
+	rc = bt_enable(NULL);
+	if (rc != 0) {
+		LOG_ERR("bt_enable %d", rc);
+		return 0;
+	}
+	(void)bt_conn_auth_cb_register(&auth_cb);
+	(void)bt_conn_auth_info_cb_register(&auth_info_cb);
+#if defined(CONFIG_SETTINGS)
+	rc = settings_load();
+	if (rc != 0) {
+		LOG_WRN("settings: load %d, starting unpaired", rc);
+	}
+#endif
+#if defined(CONFIG_REMOTE_SETTINGS)
+	restored = stored_have ? &stored : NULL;
+#endif
+	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+	rm_ble_init(&ble, &io, controls, ARRAY_SIZE(controls), RM_REVISION, identity(),
+		    (uint32_t)CONFIG_REMOTE_BLE_IDLE_S * 1000u, restored);
+	ble.keepalive_ms = CONFIG_REMOTE_KEEPALIVE_MS;
+	ble.side = CONFIG_REMOTE_SIDE;
+	k_mutex_unlock(&rm_mutex);
+
+	buttons_init();
+	k_thread_start(rm_thread);
+	LOG_INF("remote (BLE): %s", ble.r.joined ? "paired; a press connects"
+						 : "not paired (`rm pair` during a window)");
+	return 0;
+}

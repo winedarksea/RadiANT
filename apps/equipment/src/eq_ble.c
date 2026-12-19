@@ -125,6 +125,9 @@ int eq_ble_start(struct eq_glue *g)
 		LOG_WRN("BLE: advertising %d (retried)", err);
 	}
 	k_timer_start(&watch, K_SECONDS(1), K_SECONDS(1));
+#if defined(CONFIG_EQUIPMENT_BLE_REMOTE)
+	(void)eq_ble_remote_start(g);
+#endif
 	LOG_INF("BLE: Equipment Component service, kind %u", eq_kind.kind);
 	return 0;
 }
