@@ -190,5 +190,39 @@ class SuspensionParity(unittest.TestCase):
         self.assertTrue(SU.SuspRun(2, 1).c.travel)
 
 
+SH = _load("ec_shifting_parity")
+
+
+class ShiftingParity(unittest.TestCase):
+    """tools/ec_shifting_parity.py through tools/ec_kind_parity.py shifting,
+    and tools/gen_ecomp_kind_vectors.py shifting."""
+
+    def test_deterministic(self):
+        a = SH.run_of(3, 80)
+        b = SH.run_of(3, 80)
+        self.assertEqual(a.ops, b.ops)
+        self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["shifting", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["shifting", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the corpus's seeds: every kind operation (impact,
+        automation, Data, protection, hearing, trim, the member link and
+        its results, what was forwarded) and both bindings."""
+        ops = set()
+        for seed in SH.SEEDS:
+            run = SH.run_of(seed, SH.STEPS)
+            ops.update(op[0] for op in run.ops)
+        for op in (SH.OP_IMPACT, SH.OP_AUTO, SH.OP_DATA, SH.OP_PROTECT,
+                   SH.OP_HEAR, SH.OP_TRIM, SH.OP_LINK, SH.OP_RESULT,
+                   SH.OP_SENT):
+            self.assertIn(op, ops)
+        self.assertLess(SH.BLE_FROM, max(SH.SEEDS))
+
+
 if __name__ == "__main__":
     unittest.main()
