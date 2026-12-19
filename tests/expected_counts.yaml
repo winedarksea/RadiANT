@@ -151,7 +151,8 @@
 # 2026-12-19 (bluefin ec3c, EC plan 3c): 75, radiant.ble_ecomp (the BLE binding).
 # 2026-12-19 (bluefin fan, EC plan 4 wave A): 76, radiant.fan (the fan kind).
 # 2026-12-19 (bluefin brake, EC plan 4 wave A): 77, radiant.act_brake (the brake kind).
-min_scenarios: 77
+# 2026-12-19 (bluefin susp, EC plan 4 wave B): 78, radiant.act_suspension (the suspension kind).
+min_scenarios: 78
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -566,7 +567,8 @@ min_scenarios: 77
 # 2026-12-19 (bluefin ec3c, EC plan 3c): +23 (radiant.ble_ecomp, new).
 # 2026-12-19 (bluefin fan, EC plan 4 wave A): +23 (radiant.fan, new).
 # 2026-12-19 (bluefin brake, EC plan 4 wave A): +18 (radiant.act_brake, new): with radiant.fan, 30817 + 23 + 18.
-min_testcases: 30858
+# 2026-12-19 (bluefin susp, EC plan 4 wave B): +21 (radiant.act_suspension, new): 30858 + 21.
+min_testcases: 30879
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1240,6 +1242,11 @@ min_cases.radiant.fan: 23
 # every brake.json vector and trace byte string (2), and the model's brake parity
 # transcripts replayed (1).
 min_cases.radiant.act_brake: 18
+# radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
+# the suspension kind on the core: the section 25 cases and its traces written out (17),
+# every suspension.json vector and trace byte string with the Data bounds (2), and the
+# model's suspension parity transcripts replayed on both bindings (2).
+min_cases.radiant.act_suspension: 21
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

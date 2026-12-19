@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The suspension kind (src/kind_suspension.c; docs/radiant-actuator.md
+# section 25): kind 2, device type 0x74, the protocol in
+# radiant/src/profiles/radiant_act_suspension.c (RADIANT_ACT_SUSPENSION).
+# The element's valve is simulated (a change takes a fixed time); the
+# reference fork and shock of tools/ec_reference.py are its overlays.
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_SUSPENSION
+	bool "suspension (kind 2, device type 0x74)"
+	select RADIANT_ACT_SUSPENSION
+	help
+	  A suspension element (a fork or a rear shock) with discrete
+	  settings: SET_POSITION, STEP by firmness rank, TOGGLE, the lock,
+	  automatic mode, the fallback setting on communication loss, on the
+	  273/8190 standby grid. Its overlays: suspension_fork.conf and
+	  suspension_shock.conf (and suspension_ble.conf on BLE).
+
+endchoice
+
+if EQUIPMENT_KIND_SUSPENSION
+
+choice EQUIPMENT_SUSPENSION_DEVICE
+	prompt "which reference element"
+	default EQUIPMENT_SUSPENSION_FORK
+
+config EQUIPMENT_SUSPENSION_FORK
+	bool "a fork: open, support, firm and lock"
+	help
+	  tools/ec_reference.py suspension-fork: element type 1, four
+	  settings ranked 0-3, fallback open, power loss holds.
+
+config EQUIPMENT_SUSPENSION_SHOCK
+	bool "a rear shock: open, support and firm"
+	help
+	  tools/ec_reference.py suspension-shock: element type 2, three
+	  settings ranked 0-2, fallback open, power loss holds.
+
+endchoice
+
+config EQUIPMENT_SUSPENSION_CHANGE_MS
+	int "time a change of setting takes, ms"
+	range 1 65535
+	default 150
+
+config EQUIPMENT_SUSPENSION_SAFE_AFTER_T
+	bool "communication loss: the fallback setting after T (otherwise hold)"
+	help
+	  Section 9: hold is the default; with this the element goes to its
+	  fallback setting (open) once no rider controller was heard for T.
+
+config EQUIPMENT_SUSPENSION_COMM_LOSS_T_S
+	int "communication loss T, s"
+	range 1 65532
+	default 30
+
+config EQUIPMENT_SUSPENSION_TRAVEL
+	bool "a travel sensor (feature bit 16: page 2, the Data travel group)"
+	help
+	  The travel in use is reported on page 2 (one message in 8) and in
+	  Suspension Data. Simulated: `eq susp travel`, or the script.
+
+config EQUIPMENT_SUSPENSION_TOTAL_TRAVEL
+	int "total travel, 0.1 mm (65535 unknown)"
+	range 1 65535
+	default 65535
+	help
+	  Declaration 16 bytes 6-7 and page 2 bytes 5-6.
+
+config EQUIPMENT_SUSPENSION_SIM
+	bool "a scripted automatic mode (the reference script)"
+	help
+	  The element's own automation, as tools/ec_reference.py's script:
+	  every 5 s it goes to the next setting with the decision reason
+	  terrain (19). It changes only in mode automatic (Set Mode 1), and
+	  not while locked or during a rider override. With the travel
+	  sensor the script also sweeps the travel in use.
+
+config EQUIPMENT_SUSPENSION_DATA_MS
+	int "Suspension Data notified at most every, ms (BLE)"
+	range 50 10000
+	default 250
+	help
+	  With CONFIG_EQUIPMENT_BLE: the Suspension Data characteristic
+	  (0x0120) is notified when its value changed, at most this often.
+
+endif

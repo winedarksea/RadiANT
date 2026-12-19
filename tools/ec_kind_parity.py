@@ -10,6 +10,7 @@ brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py.
     python tools/ec_kind_parity.py --check         fail if either is stale
     python tools/ec_kind_parity.py --seed 3 --print [--ble]
     python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
+    python tools/ec_kind_parity.py suspension [--check | --seed 3 --print]
 
 The machinery is tools/ec_core_parity.py's (Run, BleRun: the transcript of
 every frame, time step, local action, random draw and message); this file
@@ -414,6 +415,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["brake"]:
         return _load("ec_brake_parity").main(argv[1:])
+    if argv[:1] == ["suspension"]:
+        return _load("ec_suspension_parity").main(argv[1:])
     if argv[:1] == ["fan"]:
         argv = argv[1:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])

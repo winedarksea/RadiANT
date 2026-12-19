@@ -94,6 +94,16 @@ continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
 `eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
 [reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
+`src/kind_suspension.c` is the suspension element (kind 2, `0x74`; ops in
+`radiant/src/profiles/radiant_act_suspension.c`). `suspension_fork.conf` is
+the reference fork (open, support, firm, lock); `suspension_shock.conf` the
+reference rear shock (open, support, firm) with a travel sensor and the
+fallback setting after 30 s of communication loss. Both run the scripted
+automatic mode (`EQUIPMENT_SUSPENSION_SIM`: every 5 s the next setting, in
+mode automatic). Add `suspension_ble.conf` after `ble.conf` or `dual.conf`
+for the BLE kind number. Shell: `eq susp`, `eq susp auto <id> [reason]` and
+`eq susp travel <0.1 mm|none>`.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

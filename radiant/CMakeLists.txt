@@ -177,6 +177,9 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_FAN
 # The brake kind (future-components section 3).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
   src/profiles/radiant_act_brake.c)
+# The suspension kind (actuator section 25).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_SUSPENSION
+  src/profiles/radiant_act_suspension.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through
