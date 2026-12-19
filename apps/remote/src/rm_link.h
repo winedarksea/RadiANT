@@ -29,7 +29,7 @@
  *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the
  *     remote asks for page 48 with page 70 before it sends an input. A new
  *     session drops the old session's unsent page 35 frames (the
- *     controller sends an unanswered *pressed*/*released* again under the
+ *     controller sends an unanswered *pressed* or *released* again under the
  *     new id); a control still held stays held, its *released* going
  *     under the new id. A release clears its hold even while the link is
  *     not ready.
