@@ -183,7 +183,8 @@
           "expect": {"result": ["REJECTED", "R_DIRECTION"]}
         }
       ],
-      "devices": {"dut": {"ref": "tire-wheel-pump", "params": {"6": 500}}}
+      "devices": {"dut": {"ref": "tire-wheel-pump", "params": {"6": 500}}},
+      "notes": "Reading (fc §5.6 is silent): a change that expired before it started leaves the target it would have replaced (page 1 target 2700, not 3000), so no page shows a target nothing pursues and Maintain does not top up towards it."
     },
     {
       "name": "a tire STEP after the pressure drifted from a finished target steps from the pressure",
@@ -385,7 +386,8 @@
           "expect": {"result": ["EXECUTING", "R_NONE"], "state": {"target": 3100}}
         },
         {"do": "advance", "ms": 3500, "expect": {"outcome": {"step": ["COMPLETED", "BASIS_MEASURED"]}}}
-      ]
+      ],
+      "notes": "On BLE an absolute command has no procedure identity (actuator §6): a repeated SET_PRESSURE write is a new procedure that supersedes the first with the same target. The controller sees the same final outcome on both bindings, so the duplicate here is a relative STEP, which has an identity (its request sequence) on both."
     },
     {
       "name": "out of order on RadiANT: an older counter is dropped silently; a repeat is answered",

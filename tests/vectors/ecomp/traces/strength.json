@@ -40,7 +40,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 1 (strength-rep-counter): one attempt on both bindings",
@@ -97,7 +98,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 2 (strength-bar-imu): one attempt on both bindings",
@@ -154,7 +156,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 3 (strength-lpt): one attempt on both bindings",
@@ -211,7 +214,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 4 (strength-flywheel): one attempt on both bindings",
@@ -268,7 +272,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 5 (strength-machine): one attempt on both bindings",
@@ -325,7 +330,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 6 (strength-pneumatic): one attempt on both bindings",
@@ -382,7 +388,8 @@
             ]
           }
         }
-      ]
+      ],
+      "notes": "Reading (strength §4.6 'discovery one message in 64'): the discovery message is due at every 64th message and goes at the first message the page 1 and first-head-copy bounds leave, so single gaps reach 65; one in 64 holds on average."
     },
     {
       "name": "class 7 (strength-force-gauge): one attempt on both bindings",

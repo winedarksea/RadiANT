@@ -45,6 +45,7 @@ sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 
 import ant_identity as ai  # noqa: E402
 import ant_pages as ap  # noqa: E402
+import ec_reference as ecr  # noqa: E402
 import radiant_crypto as rc  # noqa: E402
 from ant_probe import (  # noqa: E402
     EP_OUT,
@@ -1606,6 +1607,64 @@ class BikeLightSensor(Sensor):
 
 
 
+class ComponentSensor(Sensor):
+    """An Equipment Component reference device on the air (``ec-*``).
+
+    The device is tools/ec_reference.py's: a tools/ant_component.py
+    component with the configuration of its section 6 / shifting 11 /
+    actuator Part 3 / strength 1.2 entry, and its script keeping it busy
+    (a lever tapping, a vent cycling, a set of reps at 120 a minute). This
+    class only carries it: the component's own clock moves one channel period
+    per message, and the page it schedules is the payload - nothing is
+    encoded here. The standby-grid kinds (dropper, suspension, gear changer)
+    leave out the slots their standby skips (None, a sparse node).
+
+    The channel is the kind's: its device type (0x62 fan ... 0x74
+    suspension), transmission type 5 (the simulator's default), its period. 8-byte frames a controller sends
+    back (page 70 requests, page 32/35 inputs, page 61 in a pairing window)
+    reach the component through on_rx(); command bursts do not, as this
+    loop sees only single frames.
+    """
+
+    reference = ""
+
+    def __init__(self, *args, reference: str | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reference = reference or self.reference
+        self.ref = ecr.REFERENCE[self.reference]
+        self.clock = ecr.A.FakeClock()
+        self.component = ecr.build(self.reference, clock=self.clock,
+                                   devnum=self.device_number)
+        self.device_type = self.component.device_type
+        self.period = ecr.A.CHANNEL_PERIODS[self.component.kind]
+        self.grid = self.component.kind in ecr.A.STANDBY_GRID_KINDS
+        if self.ref.lever:
+            ecr.attach_lever(self.component, self.ref.lever)
+        self.label = f"ec {self.reference}"
+
+    def next_payload(self) -> bytes | None:
+        self.t += self.period_s
+        self.messages += 1
+        self.clock.advance(1000.0 * self.period_s)
+        if self.ref.script is not None:
+            self.ref.script(self.component, self.t)
+        c = self.component
+        tx = c.radiant_slot() if self.grid else c.radiant_message()
+        return None if tx is None else bytes(tx.packets[0])
+
+    def on_rx(self, payload: bytes) -> None:
+        if len(payload) == 8:
+            self.component.radiant_receive(bytes(payload))
+
+
+def _component_sensors() -> dict:
+    """One ``ec-<name>`` profile per reference device."""
+    return {"ec-" + name: type(
+        "ComponentSensor_" + name.replace("-", "_"), (ComponentSensor,),
+        {"reference": name, "__doc__": ecr.REFERENCE[name].exercises})
+        for name in ecr.REFERENCE}
+
+
 SENSORS = {
     "power": StandardPowerSensor,
     "power-torque": TorquePowerSensor,
@@ -1625,6 +1684,9 @@ SENSORS = {
     "radar": RadarSensor,
     "shifting": ShiftingSensor,
     "bike-light": BikeLightSensor,
+    # The Equipment Component reference devices (tools/ec_reference.py):
+    # ec-brake-lever-switch, ec-tire-reservoir, ec-shift-hub, ...
+    **_component_sensors(),
 }
 
 # Which profiles --attest can be applied to. Device type 0x79 is absent
