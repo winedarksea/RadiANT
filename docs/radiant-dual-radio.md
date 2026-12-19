@@ -444,8 +444,8 @@ shows these states apart. With one light of one colour they **should** be:
 |---|---|
 | Pairing open, remote | Slow blink, 1 a second |
 | Pairing open, app | Double blink, once a second |
-| Joined | On for 3 s |
-| Joined, but no control has a job yet | On for 3 s, then three blinks |
+| Joined | On for 10 s, the undo period |
+| Joined, but no control has a job yet | On for 10 s, then three blinks |
 | Failed | Fast blink for 3 s |
 | Table full | Four blinks, twice |
 
@@ -499,10 +499,16 @@ transmit power while pairing, so that only parts within a few metres meet.
 - **A full table refuses**, on both sides. Neither part drops a pairing to
   make room.
 - **Pairing the same remote again replaces its slot.** The remote sends a
-  fixed identity with its control description, so it never holds two.
+  fixed identity with its control description, so it never holds two. On
+  BLE the bond's identity address shows it is the same remote. On RadiANT
+  the identity is only declared, so the remote must also prove it holds the
+  old slot's key, with the same role and after the undo period
+  ([radiant-actuator.md](radiant-actuator.md) section 28.1.6).
 - **One side lost its key** (a reset, or a replaced part): the remote shows
   *failed*, and the rider pairs again. The component removes the old key only
-  when that remote pairs inside an open window. It never does so because a
+  when that remote pairs inside an open window, and on RadiANT only when it
+  also proves the old key; otherwise the old slot stays until it is removed
+  in an app or by the 10 s hold. It never does so because a
   connection reported a missing key, which anyone could fake to unpair a
   rider.
 - **A lost or stolen remote** is removed in an app, or with everything else
