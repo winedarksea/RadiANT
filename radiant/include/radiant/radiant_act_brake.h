@@ -92,6 +92,8 @@ extern "C" {
 #define RADIANT_ACT_BRAKE_FB_SUMMARY    (1u << 17)
 #define RADIANT_ACT_BRAKE_FB_DISTANCE   (1u << 18)
 #define RADIANT_ACT_BRAKE_FB_RECORDS    (1u << 19)
+/* ABS off by command (3.1): Set ABS Mode 0 is taken. Only with FB_ABS. */
+#define RADIANT_ACT_BRAKE_FB_ABS_OFF    (1u << 20)
 
 /* The messages after an edge that carry page 1 (3.7). */
 #define RADIANT_ACT_BRAKE_REPEAT_AFTER_EDGE 3u
@@ -226,6 +228,11 @@ struct radiant_act_brake {
 	uint8_t engagement_source;
 	uint8_t effort_source;
 	uint16_t effort_full_scale;
+	/* The maker's choice (3.1, actuator 12.2): Set ABS Mode 0 (Off) is
+	 * taken, and feature bit 20 set, only when true; false (init's value)
+	 * refuses it *rejected: not supported*. Only with abs_fitted. Set after
+	 * radiant_act_brake_init and before radiant_act_brake_configure. */
+	bool abs_off_by_command;
 	/* the signals, page 1 byte 1's values */
 	uint8_t demand;
 	uint8_t engagement;

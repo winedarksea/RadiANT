@@ -820,12 +820,18 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 	const struct radiant_act_fields *f = &p->f;
 	int32_t v;
 
-	(void)c;
 	switch (p->opcode) {
 	case B(OP_SET_ABS_MODE):
 		if (fp(f, 0, 0) > 3) {
 			*state = ST(REJECTED);
 			*reason = R(OUT_OF_RANGE);
+			return true;
+		}
+		/* Off is the maker's choice (3.1): without feature bit 20 it is
+		 * not offered, the one refusal for that (actuator 12.2). */
+		if (fp(f, 0, 0) == 0 && !st(c)->abs_off_by_command) {
+			*state = ST(REJECTED);
+			*reason = R(NOT_SUPPORTED);
 			return true;
 		}
 		break;
@@ -985,7 +991,9 @@ void radiant_act_brake_configure(const struct radiant_act_brake *b,
 {
 	cfg->features = RADIANT_ACT_FB_PARAMETERS | RADIANT_ACT_FB_HISTORY |
 			B(FB_SUMMARY) | B(FB_DISTANCE) |
-			(b->abs_fitted ? B(FB_ABS) : 0u);
+			(b->abs_fitted ? B(FB_ABS) : 0u) |
+			(b->abs_fitted && b->abs_off_by_command ? B(FB_ABS_OFF) :
+								  0u);
 	cfg->extra_ops_00 |= (uint16_t)((1u << RADIANT_ACT_OP_CALIBRATE) |
 					(1u << RADIANT_ACT_OP_RESET_COUNTERS));
 	if (b->abs_fitted) {

@@ -83,6 +83,15 @@ enum radiant_ble_ecomp_chr {
 	RADIANT_BLE_ECOMP_CHR_COUNT,
 };
 
+/* The Feature characteristic, for the access check only (it is the
+ * glue's read; no subscription). */
+#define RADIANT_BLE_ECOMP_CHR_FEATURE 0xF0u
+
+/* The operations the access check knows (10.2, levels per operation). */
+#define RADIANT_BLE_ECOMP_OP_READ      0u
+#define RADIANT_BLE_ECOMP_OP_SUBSCRIBE 1u
+#define RADIANT_BLE_ECOMP_OP_WRITE     2u
+
 /* The 16-bit alias (or SIG UUID) of a characteristic for `kind`. */
 uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 
@@ -240,9 +249,15 @@ struct radiant_ble_ecomp {
 	uint8_t racp_i;
 	uint8_t racp_pages[RADIANT_ACT_EVENT_RING][8];
 
+	/* Level 4 for everything (CONFIG_RADIANT_BLE_ECOMP_L4_ALL, 10.2):
+	 * set by the glue after attach; the core must declare level 4. */
+	bool l4_all;
+
 	/* Counters. */
 	uint32_t refused_legacy;            /* bonds refused: not LESC */
 	uint32_t refused_full;              /* bonds the core refused */
+	uint32_t refused_level;             /* bonds refused: below level 4
+					     * under l4_all */
 };
 
 /* Wrap the application's io (random, nvm_write and any BLE hook it wants
@@ -275,11 +290,28 @@ void radiant_ble_ecomp_disconnected(struct radiant_ble_ecomp *e,
 int radiant_ble_ecomp_link_slot(const struct radiant_ble_ecomp *e,
 				uint8_t link);
 
+/* The security level an operation needs (10.2, levels per operation):
+ * 4 for everything under l4_all; a write 4 for Add Controller (`opcode`,
+ * the Control Point's first byte; 0xFF none) and where the core declares
+ * level 4, else 2; a subscription to the Control Point or RACP 2; any
+ * other read or subscription 1 (open). `chr` a RADIANT_BLE_ECOMP_CHR_*
+ * or RADIANT_BLE_ECOMP_CHR_FEATURE, `op` a RADIANT_BLE_ECOMP_OP_*. */
+uint8_t radiant_ble_ecomp_level_needed(const struct radiant_ble_ecomp *e,
+				       uint8_t chr, uint8_t op,
+				       uint8_t opcode);
+/* The ATT result of a read or a subscription on `link` (no link: level
+ * 1): OK when the level is met; Insufficient Encryption below level 2,
+ * else Insufficient Authentication. Writes go through
+ * radiant_ble_ecomp_write(). */
+uint8_t radiant_ble_ecomp_access(const struct radiant_ble_ecomp *e,
+				 uint8_t link, uint8_t chr, uint8_t op);
+
 /* A write to the Control Point or RACP: the ATT result (10.2, 23.3, 23.6).
  * The security gate runs first: an unencrypted link gets Insufficient
- * Encryption; keys that are not LE Secure Connections, or below level 4
- * on a component that declares it, Insufficient Authentication; a
- * characteristic whose indications are off, CCC Improperly Configured. */
+ * Encryption; keys that are not LE Secure Connections, or below the level
+ * the write needs (radiant_ble_ecomp_level_needed), Insufficient
+ * Authentication; a characteristic whose indications are off, CCC
+ * Improperly Configured. */
 uint8_t radiant_ble_ecomp_write(struct radiant_ble_ecomp *e,
 				radiant_act_ms_t now, uint8_t link,
 				uint8_t chr, const uint8_t *data, size_t len);

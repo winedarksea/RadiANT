@@ -646,15 +646,35 @@ because the session key changed.
   Just Works. Instead, the pairing layer checks the SC flag when pairing
   completes and unpairs a legacy bond at once. No code in the repo enables
   LESC policy yet.
-- **Levels.** Control Point and RACP writes, and their CCCDs, need security
-  mode 1 level 2 (`BT_GATT_PERM_WRITE_ENCRYPT`, as FTMS uses today). A
-  component that can pair with numeric comparison, passkey or out-of-band
-  data requires level 4, and the Feature characteristic declares it. Level 4
-  is checked in the write handler (`bt_conn_get_security() >=
-  BT_SECURITY_L4`). Zephyr's `BT_GATT_PERM_WRITE_LESC` is not enough on its
-  own: it only checks that the bond is an SC bond, so a Just Works SC bond
-  passes it (`subsys/bluetooth/host/gatt.c`, the `BT_GATT_PERM_LESC_MASK`
-  check).
+- **Levels, per operation** (owner ruling 2026-12-19). The likely setup is
+  a component bonded at level 4 to the controller that commands it, and a
+  head unit on a separate level-2 bond that only displays: it reads and
+  subscribes, and never writes a command. So display needs no more than
+  level 2, and only what changes state or carries a key needs level 4:
+
+  | Operation | Security mode 1 level needed |
+  |---|---|
+  | Read Feature or a Data characteristic; subscribe to Status, Event or Data | None (level 1). Feature is read before pairing, and the same values are public on RadiANT and in advertising |
+  | Subscribe to the Control Point or RACP | 2 (`BT_GATT_PERM_WRITE_ENCRYPT`, as FTMS uses today) |
+  | Write the Control Point or RACP | 2, LE Secure Connections; **4 when the component declares it** (page 49 subpage 1 byte 2 bit 4, Feature) |
+  | *Add Controller* (`0x23`, it carries a key) | **4, always**, whether or not the component declares level 4. A component that cannot pair with numeric comparison, passkey or out-of-band data has no app route |
+
+  A component that can pair with numeric comparison, passkey or
+  out-of-band data declares level 4. A bond below level 4 on such a
+  component is kept, with its slot and role, so a display-only head unit
+  can bond at level 2; its writes are refused at the gate with
+  *Insufficient Authentication*. Level 4 is checked in the write handler
+  (`bt_conn_get_security() >= BT_SECURITY_L4`). Zephyr's
+  `BT_GATT_PERM_WRITE_LESC` is not enough on its own: it only checks that
+  the bond is an SC bond, so a Just Works SC bond passes it
+  (`subsys/bluetooth/host/gatt.c`, the `BT_GATT_PERM_LESC_MASK` check).
+- **Level 4 for everything, a manufacturer option**
+  (`CONFIG_RADIANT_BLE_ECOMP_L4_ALL`, default off). A maker that wants no
+  lower-level link at all builds with it: every read, subscription and
+  write needs level 4 (*Insufficient Authentication* below it, Feature
+  included), a bond below level 4 is refused when pairing completes and
+  deleted, and the component must declare level 4. Nothing new goes on the
+  air: a controller learns it from the refusal of its first read.
 - **The steps, signals and messages** of a pairing are the same for every
   kind: guideline
   [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
@@ -918,6 +938,27 @@ place.
 - **Retire and replace.** A wrong v1 item is retired: its bit, page or id
   is never reused, and the correction takes a new one. A wrong kind has its
   provisional device type withdrawn.
+- **Not offered is one case** (owner ruling 2026-12-19). An optional item
+  a component lacks and an item its maker leaves out because it is unsafe
+  for that design are the same thing to a controller. The component
+  declares what it offers with what it already sends, and adds nothing to
+  say why:
+  - an opcode, by the command set (page 49 subpage 2; Feature);
+  - an optional page, field group or command group, by its feature bit;
+  - a parameter, by its descriptor (none for a parameter it lacks;
+    *writable* clear for one no command may set);
+  - one value of a command that the kind singles out, by a kind feature
+    bit (the brake's *ABS off by command*,
+    [radiant-future-components.md](radiant-future-components.md) section
+    3.1). A kind adds such a bit only for a value with a safety reason to
+    be withheld.
+
+  Every one is refused the same way: *rejected*, reason 11 *not supported*
+  (on BLE, *Op Code Not Supported* for an opcode and *Invalid Parameter*
+  for a value, section 15.3). A value outside a parameter's declared range
+  is a different case and stays *out of range* (3). No feature bit,
+  declaration or reason tells "optional" from "disabled for this design";
+  a controller needs neither.
 - **Experiments go to the manufacturer ranges first** (`0xF0`-`0xFC` for
   ids and enumerations, `0xF0`-`0xFF` for pages and opcodes), and are
   promoted to a standard id once settled, never in place.
@@ -2095,7 +2136,8 @@ bytes.
 A write is one command body: the opcode and its parameters, exactly as
 bytes 8-15 of page 32 carry them, without the `0xFF` padding. The
 indication is section 15.3's. The CCCD and the write need security mode 1
-level 2 (level 4 where page 49 says so; section 10.2).
+level 2 (the write level 4 where page 49 says so, and *Add Controller*
+level 4 always; section 10.2, which gives the level of every operation).
 
 ### 23.4 Status
 

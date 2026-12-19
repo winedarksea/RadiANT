@@ -510,6 +510,9 @@ ATT_CCCD_IMPROPER = 0xFD
 ATT_PROCEDURE_IN_PROGRESS = 0xFE
 ATT_INVALID_LENGTH = 0x0D          # Invalid Attribute Value Length
 
+# 10.2: the operations whose security level the binding sets one by one.
+ACCESS_READ, ACCESS_SUBSCRIBE, ACCESS_WRITE = 0, 1, 2
+
 # 23.2: every link starts at ATT_MTU 23, which holds a 20-byte value. A
 # longer value (the tire's 21-byte Data; the binding queues up to
 # BLE_VALUE_MAX) goes only to a link whose ATT_MTU holds it, link by link;
@@ -5480,7 +5483,9 @@ class Component:
         c = self.conns[conn]
         route = ROUTE_WINDOW if self.window != WINDOW_CLOSED else ROUTE_OPEN
         role = self._pairing_role(route, role)
-        if role is None:
+        # 10.2: with level 4 for everything, a bond below it is refused
+        # (and deleted) like a legacy one
+        if role is None or (self.ble_l4_all and level < 4):
             self.log_event(EV_PAIRING_REFUSED, [0xFF, R_NOT_PERMITTED,
                                                 TRANSPORT_BLE])
             return -R_NOT_PERMITTED
@@ -5576,7 +5581,8 @@ class Component:
             return ATT_INSUFFICIENT_ENCRYPTION
         if not c.encrypted or c.level < 2:
             return ATT_INSUFFICIENT_ENCRYPTION
-        if self.ble_level4 and c.level < 4:
+        if c.level < self.ble_level_needed(char, ACCESS_WRITE,
+                                           value[0] if value else None):
             return ATT_INSUFFICIENT_AUTHENTICATION
         if char not in c.subscribed:
             return ATT_CCCD_IMPROPER
@@ -5664,6 +5670,41 @@ class Component:
 
     def data_value(self):
         return b""
+
+    # 10.2, owner ruling 2026-12-19: the maker's option of level 4 for
+    # every read, subscription and write (CONFIG_RADIANT_BLE_ECOMP_L4_ALL).
+    ble_l4_all = False
+
+    def ble_level_needed(self, char, op, opcode=None):
+        """The security level an operation needs (10.2): 1 open, 2
+        encrypted, 4 authenticated LE Secure Connections. Display (reads,
+        the Status, Event and Data subscriptions) is open; the Control
+        Point and RACP subscriptions need 2; their writes 2, or 4 where
+        the component declares it; Add Controller, which carries a key,
+        4 always."""
+        if self.ble_l4_all:
+            return 4
+        if op == ACCESS_WRITE:
+            if char == CHAR_CONTROL_POINT and opcode == OP_ADD_CONTROLLER:
+                return 4
+            return 4 if self.ble_level4 else 2
+        if op == ACCESS_SUBSCRIBE and char in (CHAR_CONTROL_POINT, CHAR_RACP):
+            return 2
+        return 1
+
+    def ble_access(self, conn, char, op):
+        """The ATT outcome of the security floor alone for a read or a
+        subscription on `conn` (a write's is ble_write's gate)."""
+        need = self.ble_level_needed(char, op)
+        c = self.conns.get(conn)
+        level = c.level if c is not None and c.encrypted else 1
+        if need <= 1:
+            return ATT_OK
+        if level < 2:
+            return ATT_INSUFFICIENT_ENCRYPTION
+        if level < need:
+            return ATT_INSUFFICIENT_AUTHENTICATION
+        return ATT_OK
 
     def ble_read(self, char):
         if char == CHAR_FEATURE:
@@ -6431,10 +6472,16 @@ class Brake(Component):
     EFFORT_QUANTITY = {1: 8, 2: 9, 3: 10, 4: 11}
     EFFORT_FULL_SCALE = {1: 10000, 2: 8000, 3: 1000, 4: 1000}
 
+    # Kind feature bit 20 (3.1, 3.10): Set ABS Mode 0 (Off) is taken.
+    FB_ABS_OFF = 1 << 20
+
     def __init__(self, abs_fitted=True, demand_source=1, engagement_source=1,
                  effort_source=1, refresh_10ms=10, effort_full_scale=None,
-                 **kw):
+                 abs_off_by_command=False, **kw):
         self.abs_fitted = abs_fitted
+        # The maker's choice, off by default (owner ruling 2026-12-19):
+        # off, ABS goes off only through the maker's own app.
+        self.abs_off_by_command = abs_fitted and abs_off_by_command
         self.sources = (demand_source, engagement_source, effort_source)
         self.effort_full_scale = effort_full_scale
         self.refresh_10ms = refresh_10ms
@@ -6461,7 +6508,8 @@ class Brake(Component):
 
     def default_features(self):
         return FB_PARAMETERS | FB_HISTORY | (1 << 17) | (1 << 18) | \
-            ((1 << 16) if self.abs_fitted else 0)
+            ((1 << 16) if self.abs_fitted else 0) | \
+            (self.FB_ABS_OFF if self.abs_off_by_command else 0)
 
     def command_set(self):
         ops = Component.command_set(self)
@@ -6491,6 +6539,11 @@ class Brake(Component):
         f = proc.fields
         if proc.opcode == OP_BRAKE_SET_ABS_MODE and f["abs_mode"] > 3:
             return REJECTED, R_OUT_OF_RANGE
+        # 3.1: Off lowers a safety margin; not offered without bit 20, and
+        # refused as everything not offered is (actuator 12.2)
+        if proc.opcode == OP_BRAKE_SET_ABS_MODE and f["abs_mode"] == 0 and \
+                not self.abs_off_by_command:
+            return REJECTED, R_NOT_SUPPORTED
         if proc.opcode == OP_CALIBRATE and f.get("routine", 0) not in (1, 2):
             return REJECTED, R_NOT_SUPPORTED
         if proc.opcode == OP_RESET_COUNTERS and f.get("group", 0xFF) not in (

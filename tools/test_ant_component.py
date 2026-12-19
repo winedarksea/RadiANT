@@ -52,10 +52,13 @@ def radiant(c, key=KEY1, window=A.WINDOW_REMOTE, request=True):
     return ctl
 
 
-def ble(c, address="C0FFEE000001", window=A.WINDOW_APP, request=True):
+def ble(c, address="C0FFEE000001", window=A.WINDOW_APP, request=True,
+        level=2):
+    """Bond a BLE app; level 4 for one that adds controllers (10.2: Add
+    Controller carries a key and needs level 4 always)."""
     c.open_window(window)
     ctl = A.BleController(c, address, bonded=False)
-    assert ctl.pair() >= 0
+    assert ctl.pair(level=level) >= 0
     if request:
         ctl.send(REQUEST)
     return ctl
@@ -339,7 +342,7 @@ class PermissionTests(unittest.TestCase):
 
     def test_observer_private_query(self):
         c = make("suspension")
-        app = ble(c)
+        app = ble(c, level=4)
         app.send({"opcode": A.OP_ADD_CONTROLLER, "role": A.ROLE_OBSERVER,
                   "transport": A.TRANSPORT_RADIANT, "k_slot": KEY2.hex()})
         slot = app.last["cp"]["slot"]
@@ -369,7 +372,7 @@ class OverrideTests(unittest.TestCase):
     def test_rider_overrides_automation_and_blocks_head_unit(self):
         c = make("suspension")
         rider = radiant(c)
-        app = ble(c)
+        app = ble(c, level=4)
         app.send({"opcode": A.OP_ADD_CONTROLLER, "role": A.ROLE_HEAD_UNIT,
                   "transport": A.TRANSPORT_RADIANT, "k_slot": KEY2.hex()})
         head = A.RadiantController(KEY2, app.last["cp"]["slot"], c.device_type,
@@ -443,7 +446,7 @@ class TableTests(unittest.TestCase):
 
     def test_room_kept_by_role(self):
         c = make("gear_changer", table_size=4, gear_count=11)
-        app = ble(c)                                  # 1 config app
+        app = ble(c, level=4)                                  # 1 config app
         app.send({"opcode": A.OP_ADD_CONTROLLER, "role": A.ROLE_HEAD_UNIT,
                   "transport": A.TRANSPORT_RADIANT, "k_slot": KEY2.hex()})
         self.assertEqual(app.last["cp"]["result"], A.CP_SUCCESS)
@@ -562,7 +565,7 @@ class ParameterTests(unittest.TestCase):
 
     def test_get_parameter_over_radiant_is_tagged(self):
         c = make("suspension")
-        app = ble(c)
+        app = ble(c, level=4)
         app.send({"opcode": A.OP_ADD_CONTROLLER, "role": A.ROLE_HEAD_UNIT,
                   "transport": A.TRANSPORT_RADIANT, "k_slot": KEY2.hex()})
         head = A.RadiantController(KEY2, app.last["cp"]["slot"], c.device_type,

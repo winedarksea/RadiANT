@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <zephyr/sys/util.h>
+
 #include <radiant/radiant_act_brake.h>
 
 #include "eq_kind.h"
@@ -32,6 +34,9 @@ static void configure(struct radiant_act_config *cfg)
 	(void)radiant_act_brake_init(&brake, true, RADIANT_ACT_BRAKE_DEMAND_SWITCH,
 				     RADIANT_ACT_BRAKE_ENGAGE_PRESSURE,
 				     RADIANT_ACT_BRAKE_EFFORT_PRESSURE, 8000u);
+	/* the maker's choice, off by default (3.1) */
+	brake.abs_off_by_command =
+		IS_ENABLED(CONFIG_EQUIPMENT_BRAKE_ABS_OFF_BY_COMMAND);
 	cfg->position = 0x0101u; /* scheme 1 wheel, 1 centre front */
 #else
 	(void)radiant_act_brake_init(&brake, false, RADIANT_ACT_BRAKE_DEMAND_SWITCH,

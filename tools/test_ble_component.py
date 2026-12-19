@@ -119,14 +119,16 @@ class WithFakeBleak(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
-    def run_checks(self, c, kind=None, client_hook=None, **kw):
+    def run_checks(self, c, kind=None, client_hook=None, pair_level=2,
+                   **kw):
         async def go():
             client = B.ModelBleakClient(c, ADDRESS)
             if client_hook is not None:
                 client_hook(client)
             async with client:
                 return await B.conformance(client, kind=kind,
-                                           sleep=client.sleep, **kw)
+                                           sleep=client.sleep,
+                                           pair_level=pair_level, **kw)
         return {x.name: x for x in asyncio.run(go())}
 
     def test_delete_by_default_matches_no_record(self):
@@ -190,6 +192,35 @@ class Checks(unittest.TestCase):
         checks = self.run_checks(model(), client_hook=hook)
         self.assertFalse(checks["control point"].ok)
         self.assertNotIn("racp report", checks)
+
+    def test_level4_for_everything_bonds_first(self):
+        """CONFIG_RADIANT_BLE_ECOMP_L4_ALL (10.2): Feature is refused open,
+        the run bonds at level 4 first and every check passes."""
+        c = model("brake-hydraulic-abs")
+        c.ble_l4_all = c.ble_level4 = True
+        checks = self.run_checks(c, pair_level=4)
+        self.assertIsNone(checks["open read"].ok)
+        self.assertIsNone(checks["unencrypted"].ok)
+        bad = [x.line() for x in checks.values() if x.ok is False]
+        self.assertEqual(bad, [])
+        self.assertTrue(checks["control point"].ok)
+
+    def test_level4_for_everything_refuses_a_level2_bond(self):
+        c = model("brake-hydraulic-abs")
+        c.ble_l4_all = c.ble_level4 = True
+        checks = self.run_checks(c, pair_level=2)
+        self.assertFalse(checks["bonding"].ok)
+        self.assertNotIn("feature", checks)
+
+    def test_declared_level4_needs_a_level4_bond(self):
+        c = model()
+        c.ble_level4 = True
+        self.assertFalse(self.run_checks(c)["control point"].ok)
+        c = model()
+        c.ble_level4 = True
+        checks = self.run_checks(c, pair_level=4)
+        self.assertEqual([x.line() for x in checks.values()
+                          if x.ok is not True], [])
 
     def test_every_kind_passes(self):
         for ref in ("dropper-powered", "brake-hydraulic-abs", "tire-reservoir",

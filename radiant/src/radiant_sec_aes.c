@@ -309,8 +309,11 @@ static const struct radiant_sec_caps sw_caps = {
 	.has_cmac      = false,
 	/* Tracks the symbol for src/ext/radiant_x25519.c (a separate file),
 	 * not this backend: "not built" and "this backend cannot" are the
-	 * same condition to a caller. */
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	 * same condition to a caller. CONFIG_RADIANT_SEC_X25519 is the
+	 * primitive; the pairing symbol selects it, and is the one the test
+	 * builds that configure by hand name. */
+#if defined(CONFIG_RADIANT_SEC_X25519) || \
+	defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 	.has_x25519    = true,
 #else
 	.has_x25519    = false,
