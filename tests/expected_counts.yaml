@@ -160,7 +160,9 @@
 # 2026-12-19 (bluefin aero, EC plan 4 wave B): 83, radiant.act_aero (the aero kind).
 # 2026-12-19 (bluefin gear, EC plan 4 wave B): 84, radiant.act_shifting (the gear changer kind).
 # 2026-12-19 (bluefin fansink, EC plan 5b): 85, radiant.fan_sink (the bridge's fan sink).
-min_scenarios: 85
+# 2026-12-19 (bluefin dng, EC plan 5a): 87, dongle_thread.act_ctrl and dongle_thread.act_link
+# (the dongle's Equipment Component control).
+min_scenarios: 87
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -590,10 +592,12 @@ min_scenarios: 85
 # (the review's cases): 31090.
 # 2026-12-19 (bluefin fansink, EC plan 5b): +19 (radiant.fan_sink, new): 31090 + 19.
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +33 across the eight suites below (33136 executed).
+# 2026-12-19 (bluefin dng, EC plan 5a): +35 (dongle_thread.act_ctrl 25, dongle_thread.act_link 10,
+# new): 31142 + 35.
 # 2026-12-19 (bluefin fx1, wip/ec-fx): EC follow-ups, +7: radiant.ble_ecomp +1 (self-remove
 # answered), radiant.dropper +1 (release referenced), radiant.act_strength +4 (T11
-# low-byte history), equipment.glue +1 (battery source): 31142 + 7.
-min_testcases: 31149
+# low-byte history), equipment.glue +1 (battery source): 31177 + 7.
+min_testcases: 31184
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1566,3 +1570,12 @@ min_cases.equipment.glue: 11
 # acknowledgement, a stored pairing, a new session at the component.
 # 2026-12-19 (bluefin gear): 11, the side in the control description.
 min_cases.remote.link: 11
+# dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
+# kinds (page values, records, gear changer included; commands and page 1 against the
+# tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
+# and the MQTT text of tools/example_aero_automation.py's CONTRACT.
+min_cases.dongle_thread.act_ctrl: 25
+# dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
+# the component core over a simulated channel - pairing, the join and role, results,
+# restart, no answer, a stored pairing, a group preset over two kinds with a member missing.
+min_cases.dongle_thread.act_link: 10

@@ -1,0 +1,592 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The dongle's controller of an Equipment Component (src/act_link.c) end to
+ * end on native_sim against the real component core with a real kind
+ * (apps/equipment's eq_glue.c with radiant_act_fan.c and
+ * radiant_act_strength.c) over a simulated channel: the configuration
+ * window and the join with Set Controller Role, a command completed with
+ * its basis, the adapter's view of the result, a new session at the
+ * component (the outstanding command fails *restart* and is not sent
+ * again; control is asked for again), a silent component (no answer), and
+ * the coordinator over two kinds with a configured member that is missing.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_fan.h>
+#include <radiant/radiant_act_strength.h>
+#include <radiant/radiant_fan_sink.h>
+
+#include "act_coord.h"
+#include "act_kind.h"
+#include "act_link.h"
+#include "act_text.h"
+#include "eq_glue.h"
+
+#define TICK_MS 125
+
+/* ── The components ─────────────────────────────────────────────────────── */
+
+static struct radiant_act_fan fan_state;
+static struct radiant_strength strength_state;
+
+static void fan_configure(struct radiant_act_config *cfg)
+{
+	struct radiant_act_fan_config fc;
+
+	radiant_act_fan_config_defaults(&fc);
+	fc.spin_up_ms = 1000;
+	fc.spin_down_ms = 1000;
+	radiant_act_fan_configure(&fc, cfg);
+	cfg->has_battery = false;
+	radiant_act_fan_init(&fan_state, &fc);
+}
+
+static void strength_configure(struct radiant_act_config *cfg)
+{
+	struct radiant_strength_config sc;
+
+	memset(&sc, 0, sizeof(sc));
+	sc.stored_sets = 2;
+	sc.stored_attempts = 4;
+	radiant_act_strength_configure(cfg, &strength_state, &sc, 0u);
+}
+
+static const struct eq_kind fan_kind = {
+	.name = "fan", .kind = RADIANT_ACT_KIND_FAN, .ops = &radiant_act_fan_ops,
+	.state = &fan_state, .configure = fan_configure,
+};
+
+static const struct eq_kind strength_kind = {
+	.name = "strength", .kind = RADIANT_ACT_KIND_STRENGTH,
+	.ops = &radiant_act_strength_ops, .state = &strength_state,
+	.configure = strength_configure,
+};
+
+/* One component, the dongle's link to it, and the air between them. */
+struct comp {
+	const struct eq_kind *k;
+	const struct act_kind *ak;
+	struct eq_glue g;
+	struct act_link l;
+	struct act_view view;
+	uint16_t devnum;
+	int period_ms;
+	int64_t next;
+	bool on;           /* transmitting */
+	bool frame;
+	uint8_t f[8];
+	bool burst;
+	uint8_t b[24];
+	struct act_pairing stored;
+	int persists;
+	/* the last result the link reported */
+	int results;
+	uint32_t tag;
+	uint8_t state;
+	uint8_t reason;
+	bool final_seen;
+};
+
+static struct comp comps[2];
+static int64_t now;
+static uint32_t rng = 0x2468ACE1u;
+static struct act_coord coord;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	(void)user;
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return bits >= 32 ? rng : (rng & ((1u << bits) - 1u));
+}
+
+static int send_frame(void *user, const uint8_t frame[8])
+{
+	struct comp *c = user;
+
+	if (c->frame || c->burst) {
+		return -EBUSY;
+	}
+	memcpy(c->f, frame, 8);
+	c->frame = true;
+	return 0;
+}
+
+static int send_burst(void *user, const uint8_t burst[24])
+{
+	struct comp *c = user;
+
+	if (c->frame || c->burst) {
+		return -EBUSY;
+	}
+	memcpy(c->b, burst, 24);
+	c->burst = true;
+	return 0;
+}
+
+static void persist(void *user, const struct act_pairing *p)
+{
+	struct comp *c = user;
+
+	c->stored = *p;
+	c->persists++;
+}
+
+static void result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
+{
+	struct comp *c = user;
+
+	if (act_coord_is_tag(tag)) {
+		(void)act_coord_member_result(&coord, tag, state, reason);
+		return;
+	}
+	c->results++;
+	c->tag = tag;
+	c->state = state;
+	c->reason = reason;
+	if (state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state)) {
+		c->final_seen = true;
+	}
+}
+
+static void comp_start(struct comp *c)
+{
+	static const struct radiant_act_io io = { .random = rnd };
+	struct radiant_act_config cfg;
+
+	eq_glue_config(c->k, &cfg);
+	cfg.devnum = c->devnum;
+	zassert_ok(eq_glue_init(&c->g, c->k, &cfg, &io, now));
+	c->on = true;
+}
+
+static void link_start(struct comp *c, const struct act_pairing *restored)
+{
+	const struct act_link_io io = {
+		.user = c, .send_frame = send_frame, .send_burst = send_burst,
+		.persist = persist, .result = result,
+	};
+
+	act_link_init(&c->l, &io, restored);
+	act_view_init(&c->view, c->ak);
+}
+
+/* One channel period of `c`: its message, the dongle hears it, and what the
+ * dongle queued goes in the reply slot. */
+static void slot(struct comp *c)
+{
+	struct radiant_act_tx tx;
+	uint8_t buf[16];
+
+	if (!c->on || !eq_glue_slot(&c->g, now, &tx)) {
+		return;
+	}
+	memcpy(buf, tx.packets[0], 8);
+	if (tx.npackets == 2u) {
+		memcpy(&buf[8], tx.packets[1], 8);
+	} else {
+		act_view_hear(&c->view, now, buf);
+	}
+	act_link_hear(&c->l, now, c->devnum, buf, 8u * tx.npackets);
+	if (c->frame) {
+		c->frame = false;
+		(void)eq_glue_frame(&c->g, now, c->f);
+		act_link_sent(&c->l, now, true);
+	} else if (c->burst) {
+		c->burst = false;
+		(void)eq_glue_burst(&c->g, now, 0, false, &c->b[0]);
+		(void)eq_glue_burst(&c->g, now, 1, false, &c->b[8]);
+		(void)eq_glue_burst(&c->g, now, 2, true, &c->b[16]);
+		act_link_sent(&c->l, now, true);
+	}
+}
+
+static void ticks(int n)
+{
+	for (int i = 0; i < n; i++) {
+		for (int k = 0; k < 2; k++) {
+			struct comp *c = &comps[k];
+
+			if (c->k == NULL) {
+				continue;
+			}
+			if (now >= c->next) {
+				slot(c);
+				c->next += c->period_ms;
+			}
+		}
+		now += TICK_MS;
+		for (int k = 0; k < 2; k++) {
+			if (comps[k].k != NULL) {
+				radiant_act_advance(&comps[k].g.core, now);
+				act_link_tick(&comps[k].l, now);
+			}
+		}
+	}
+}
+
+static void pair(struct comp *c, uint8_t role)
+{
+	uint8_t scalar[32];
+
+	for (int i = 0; i < 32; i++) {
+		scalar[i] = (uint8_t)rnd(NULL, 8);
+	}
+	zassert_ok(radiant_act_open_window(&c->g.core, now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	link_start(c, NULL);
+	zassert_ok(act_link_pair(&c->l, now, c->k->kind, scalar, c->g.core.device_type,
+				 (uint16_t)(c->period_ms * 32768 / 1000), role));
+	zassert_true(act_link_candidate(&c->l, now, c->devnum));
+	for (int i = 0; i < 2400 && !(c->l.state == ACT_READY && c->l.step == ACT_STEP_DONE) &&
+			c->l.state != ACT_FAILED; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->l.state, ACT_READY, "state %d", c->l.state);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+}
+
+static int command(struct comp *c, const char *text, uint32_t tag)
+{
+	struct act_text_req r;
+
+	zassert_ok(act_text_component(text, strlen(text), c->ak, 1, &r), "%s", text);
+	zassert_equal(r.op, ACT_TEXT_COMMAND);
+	c->final_seen = false;
+	return act_link_command(&c->l, now, r.body, r.len, tag);
+}
+
+static void wait_final(struct comp *c, int max_ticks)
+{
+	for (int i = 0; i < max_ticks && !c->final_seen; i++) {
+		ticks(1);
+	}
+	zassert_true(c->final_seen, "no final result");
+}
+
+static void before(void *f)
+{
+	(void)f;
+	memset(comps, 0, sizeof(comps));
+	now = 1000;
+	comps[0].k = &fan_kind;
+	comps[0].ak = &act_kind_fan;
+	comps[0].devnum = 0x6201u;
+	comps[0].period_ms = 250;
+	comps[0].next = now;
+	comp_start(&comps[0]);
+	link_start(&comps[0], NULL);
+}
+
+ZTEST_SUITE(act_link, NULL, NULL, before, NULL, NULL);
+
+/* The window, Request Control, and the role asked for in the slot. */
+ZTEST(act_link, test_pair_join_and_role)
+{
+	struct comp *c = &comps[0];
+	const struct radiant_act_slot *s;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_true(c->stored.valid, "the pairing is stored");
+	zassert_equal(c->stored.devnum, c->devnum);
+	zassert_true(c->stored.role_set, "Set Controller Role answered");
+	s = &c->g.core.slots[c->l.p.slot];
+	zassert_true(s->used && s->has_key);
+	zassert_false(s->pending, "Request Control confirmed the slot");
+	zassert_equal(s->role, RADIANT_ACT_ROLE_HEAD_UNIT, "role %u", s->role);
+	zassert_equal(c->l.p.role, RADIANT_ACT_ROLE_HEAD_UNIT);
+}
+
+/* "move_to 40" runs, completes with its basis, and page 1 shows it. */
+ZTEST(act_link, test_command_completes)
+{
+	struct comp *c = &comps[0];
+	char json[512];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(command(c, "move_to 40", 11));
+	wait_final(c, 200);
+	zassert_equal(c->tag, 11);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_true(c->results >= 2, "a progress state before the end (%d)", c->results);
+	ticks(40);            /* page 1 comes round between the status pages */
+	zassert_true(act_view_json(&c->view, now, c->devnum, "ready", c->l.p.role, json,
+				   sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "\"speed\":40"), "%s", json);
+	zassert_false(act_link_busy(&c->l));
+}
+
+/* A command refused by the component reports its reason. */
+ZTEST(act_link, test_command_refused)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	/* an opcode the fan has not (no step name reaches it: as a body) */
+	c->final_seen = false;
+	zassert_ok(act_link_command(&c->l, now, (const uint8_t[]){ 0x1F }, 1u, 12));
+	wait_final(c, 100);
+	zassert_equal(c->state, RADIANT_ACT_REJECTED);
+	zassert_equal(c->reason, RADIANT_ACT_R_NOT_SUPPORTED);
+}
+
+/* The component power-cycles while a command waits to go: the new
+ * session's page 48 fails it *restart*, once; it is not sent again; the
+ * link asks for control again and the next command runs. */
+ZTEST(act_link, test_new_session_fails_restart)
+{
+	struct comp *c = &comps[0];
+	struct eq_nvm_slot rec;
+	uint8_t s;
+	uint32_t old_session;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	old_session = c->l.ctl.session_id;
+	s = c->l.p.slot;
+	eq_nvm_slot_pack(&c->g.core.slots[s], &rec);
+	c->on = false;                     /* off the air */
+	zassert_ok(command(c, "move_to 70", 21));
+	ticks(2);
+	zassert_false(c->final_seen);
+	comp_start(c);                     /* back, with a new session id */
+	zassert_ok(eq_nvm_slot_apply(&c->g.core, s, &rec));
+	c->next = now;
+	wait_final(c, 40);
+	zassert_equal(c->tag, 21);
+	zassert_equal(c->state, RADIANT_ACT_FAILED);
+	zassert_equal(c->reason, RADIANT_ACT_R_RESTART);
+	zassert_equal(c->l.n.restarts, 1u);
+	zassert_not_equal(c->l.ctl.session_id, old_session);
+	ticks(40);
+	zassert_equal(fan_state.requested, 0, "the failed command never ran");
+	zassert_equal(c->l.step, ACT_STEP_DONE, "control asked for again");
+	zassert_ok(command(c, "move_to 30", 22));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(c->l.n.restarts, 1u, "reported once");
+}
+
+/* The component restarted and the dongle has not heard its new page 48
+ * yet: a command sent under the old session is refused *stale session*
+ * (never run), and goes again after Request Control under the new one,
+ * under the same tag, and completes. */
+ZTEST(act_link, test_stale_session_resent_after_control)
+{
+	struct comp *c = &comps[0];
+	struct eq_nvm_slot rec;
+	uint8_t s;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	s = c->l.p.slot;
+	eq_nvm_slot_pack(&c->g.core.slots[s], &rec);
+	comp_start(c);                     /* a new session id, not yet heard */
+	zassert_ok(eq_nvm_slot_apply(&c->g.core, s, &rec));
+	c->next = now;
+	zassert_ok(command(c, "move_to 35", 51));
+	wait_final(c, 200);
+	zassert_equal(c->tag, 51);
+	TC_PRINT("stale path: resends %u, state %u/%u\n", c->l.n.resends, c->state, c->reason);
+	if (c->state == RADIANT_ACT_FAILED && c->reason == RADIANT_ACT_R_RESTART) {
+		/* page 48 came first: the restart rule, as its own test */
+		return;
+	}
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(fan_state.requested, 35);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+}
+
+/* The bridge's fan sink shares the fan slot's controller: it hears the
+ * pages in the link's place (act_link_io.hear_ctl), its bursts go out on
+ * the link, and the dongle's own commands still complete beside it. */
+static struct radiant_fan_sink fsink;
+
+static int sink_hear(void *user, int64_t t, const uint8_t *data, size_t len, uint32_t *ctr)
+{
+	(void)user;
+	return radiant_fan_sink_hear(&fsink, t, data, len, ctr);
+}
+
+static void sink_send(void *user, const uint8_t burst[24])
+{
+	struct comp *c = user;
+
+	(void)act_link_send_raw(&c->l, burst);
+}
+
+ZTEST(act_link, test_fan_sink_shares_the_link)
+{
+	struct comp *c = &comps[0];
+	struct radiant_fan_sink_cfg cfg;
+	const struct radiant_fan_sink_io fio = { .user = c, .send = sink_send };
+	int i;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	radiant_fan_sink_cfg_defaults(&cfg);
+	radiant_fan_sink_init(&fsink, &cfg);
+	radiant_fan_sink_attach(&fsink, &c->l.ctl, &fio);
+	act_link_ctl_shared(&c->l, true);
+	c->l.io.hear_ctl = sink_hear;
+	for (i = 0; i < 400 && fan_state.requested != cfg.speed[RADIANT_FAN_LEVEL_ZONE2]; i++) {
+		radiant_fan_sink_tick(&fsink, now, RADIANT_FAN_LEVEL_ZONE2);
+		ticks(1);
+	}
+	zassert_equal(fan_state.requested, cfg.speed[RADIANT_FAN_LEVEL_ZONE2], "%u after %d",
+		      fan_state.requested, i);
+	zassert_ok(command(c, "set_oscillation 1", 61));
+	for (i = 0; i < 200 && !c->final_seen; i++) {
+		radiant_fan_sink_tick(&fsink, now, RADIANT_FAN_LEVEL_ZONE2);
+		ticks(1);
+	}
+	zassert_true(c->final_seen);
+	zassert_equal(c->tag, 61);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	radiant_fan_sink_detach(&fsink);
+	act_link_ctl_shared(&c->l, false);
+	c->l.io.hear_ctl = NULL;
+}
+
+/* A component that goes silent: the command ends with no answer. */
+ZTEST(act_link, test_silent_component_no_answer)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;
+	zassert_ok(command(c, "move_to 50", 31));
+	wait_final(c, 40);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, RADIANT_ACT_R_TIMEOUT);
+	zassert_equal(c->l.n.no_answer, 1u);
+}
+
+/* The dongle restarts: the stored pairing resumes and commands run. */
+ZTEST(act_link, test_stored_pairing_resumes)
+{
+	struct comp *c = &comps[0];
+	struct act_pairing saved;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(command(c, "move_to 20", 41));
+	wait_final(c, 200);
+	saved = c->stored;
+	zassert_true(saved.counter_end > c->l.ctl.counter - 1u, "the block before use");
+	link_start(c, &saved);
+	zassert_equal(c->l.state, ACT_READY);
+	zassert_true(c->l.ctl.counter >= saved.counter_end, "past the stored block");
+	zassert_ok(command(c, "move_to 60", 42));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+}
+
+/* Not paired: refused before the radio. */
+ZTEST(act_link, test_unpaired_refused)
+{
+	uint8_t body[2] = { RADIANT_ACT_OP_STOP, 0xFF };
+
+	zassert_equal(act_link_command(&comps[0].l, now, body, 2, 1), -ENOTCONN);
+	zassert_equal(act_link_command(&comps[0].l, now, body, 0, 1), -EINVAL);
+	zassert_false(act_link_busy(&comps[0].l));
+}
+
+/* ── The coordinator over the links ─────────────────────────────────────── */
+
+#define MISSING_UUID 0xDEADu
+
+static int coord_send(void *user, uint64_t uuid, const uint8_t *body, size_t len, uint32_t tag)
+{
+	(void)user;
+	for (int k = 0; k < 2; k++) {
+		if (comps[k].k != NULL && uuid == (uint64_t)comps[k].devnum) {
+			return act_link_command(&comps[k].l, now, body, len, tag);
+		}
+	}
+	return -ENOTCONN;
+}
+
+static struct {
+	int n;
+	bool final;
+} outcome;
+
+static void coord_outcome(void *user, uint8_t group, const struct act_coord_group *g,
+			  bool final)
+{
+	(void)user;
+	(void)group;
+	(void)g;
+	outcome.n++;
+	outcome.final = final;
+}
+
+static const struct act_kind *kind_of(void *user, uint64_t uuid)
+{
+	(void)user;
+	return uuid == 0x6201u ? &act_kind_fan : uuid == 0x6601u ? &act_kind_strength : NULL;
+}
+
+/* A preset over a fan and a strength device, with a third configured
+ * member that is not there: each member's outcome, and *partially
+ * completed* for the group, never *completed* over the missing one. */
+ZTEST(act_link, test_group_preset_two_kinds_member_missing)
+{
+	static const struct act_coord_io io = { .send = coord_send, .outcome = coord_outcome };
+	static const char preset[] = "preset 0 0000000000006201=move_to 50;"
+				     "0000000000006601=start_set 8;0000000000000000dead=stop";
+	const uint64_t members[3] = { 0x6201u, 0x6601u, MISSING_UUID };
+	struct act_text_req r;
+	struct act_coord_group *g;
+	char json[512];
+
+	comps[1].k = &strength_kind;
+	comps[1].ak = &act_kind_strength;
+	comps[1].devnum = 0x6601u;
+	comps[1].period_ms = 125;
+	comps[1].next = now;
+	comp_start(&comps[1]);
+	link_start(&comps[1], NULL);
+	pair(&comps[0], RADIANT_ACT_ROLE_COORDINATOR);
+	/* strength's own commands are configuration class: a head unit, not
+	 * a bike coordinator (strength 7.6) */
+	pair(&comps[1], RADIANT_ACT_ROLE_HEAD_UNIT);
+
+	act_coord_init(&coord, &io);
+	memset(&outcome, 0, sizeof(outcome));
+	zassert_ok(act_coord_set_members(&coord, 0, members, 3));
+	g = &coord.g[0];
+	/* the third item names a uuid of 20 digits: refused whole */
+	zassert_equal(act_text_group(preset, sizeof(preset) - 1u, g, kind_of, NULL, 1, &r),
+		      -EINVAL);
+	zassert_ok(act_text_group("preset 0 0000000000006201=move_to 50;"
+				  "0000000000006601=start_set 8;000000000000dead=stop",
+				  strlen("preset 0 0000000000006201=move_to 50;"
+					 "0000000000006601=start_set 8;000000000000dead=stop"),
+				  g, kind_of, NULL, 1, &r));
+	for (uint8_t i = 0; i < g->n; i++) {
+		zassert_ok(act_coord_set_preset(&coord, 0, r.preset, i, r.bodies[i].body,
+						r.bodies[i].len));
+	}
+	zassert_ok(act_coord_apply(&coord, 0, 0));
+	zassert_equal(g->m[2].reason, RADIANT_ACT_R_MEMBER_MISSING, "not there: at once");
+	for (int i = 0; i < 400 && !outcome.final; i++) {
+		ticks(1);
+	}
+	zassert_true(outcome.final);
+	zassert_equal(g->m[0].state, RADIANT_ACT_COMPLETED, "fan %u/%u", g->m[0].state,
+		      g->m[0].reason);
+	zassert_equal(g->m[1].state, RADIANT_ACT_COMPLETED, "strength %u/%u", g->m[1].state,
+		      g->m[1].reason);
+	zassert_equal(g->state, RADIANT_ACT_PARTIAL);
+	zassert_true(act_coord_outcome_json(0, g, true, json, sizeof(json)) > 0);
+	zassert_not_null(strstr(json, "\"uuid\":\"000000000000dead\",\"state\":\"failed\","
+				      "\"reason\":\"member_missing\""), "%s", json);
+	zassert_true(outcome.n >= 2, "progress before the end");
+	zassert_equal(fan_state.requested, 50);
+}
