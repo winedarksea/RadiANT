@@ -142,6 +142,36 @@ class DropperParity(unittest.TestCase):
         self.assertIn(D.K.OP_KIND_DATA, ops)
 
 
+AE = _load("ec_aero_parity")
+
+
+class AeroParity(unittest.TestCase):
+    """tools/ec_aero_parity.py through tools/ec_kind_parity.py aero, and
+    tools/gen_ecomp_kind_vectors.py aero."""
+
+    def test_deterministic(self):
+        for cls in (AE.AeroRun, AE.AeroBleRun):
+            a = cls(3, 80).run()
+            b = cls(3, 80).run()
+            self.assertEqual(a.ops, b.ops)
+            self.assertEqual(a.rec.draws, b.rec.draws)
+
+    def test_corpus_current(self):
+        self.assertEqual(K.main(["aero", "--check"]), 0)
+
+    def test_vector_header_current(self):
+        self.assertEqual(G.main(["aero", "--check"]), 0)
+
+    def test_runs_reach_the_kind(self):
+        """Across the RadiANT seeds: every element operation the C replay
+        handles."""
+        ops = set()
+        for seed in AE.SEEDS:
+            run = AE.AeroRun(seed, AE.STEPS).run()
+            ops.update(op[0] for op in run.ops)
+        for op in (AE.OP_AERO_LOCAL, AE.OP_AERO_AUTO, AE.OP_AERO_DATA,
+                   AE.OP_AERO_HEAR, AE.OP_AERO_STALE, AE.OP_AERO_MODE):
+            self.assertIn(op, ops)
 SU = _load("ec_suspension_parity")
 
 

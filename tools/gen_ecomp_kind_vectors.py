@@ -9,6 +9,7 @@
                                                      tools/ec_tire_vectors.py
     python tools/gen_ecomp_kind_vectors.py strength [--check]
         (tools/gen_ecomp_strength_vectors.py: strength's own generator)
+    python tools/gen_ecomp_kind_vectors.py aero [--check]
     python tools/gen_ecomp_kind_vectors.py dropper [--check]
 
 The dropper's header has its own layout (per-selector field order, the
@@ -34,6 +35,13 @@ Control Point bodies), plus the suspension byte strings of the
 suspension scenarios of tests/vectors/ecomp/traces/actuator.json (the
 dropper's share of that file is the dropper's). Written to
 radiant/tests/act_suspension/src/susp_vectors.h for test_susp_vectors.c.
+
+Aero: the same as the brake, for tests/vectors/ecomp/aero.json and
+traces/aero.json (pages 1, 2 and 57 declarations 16-20, Aero Element Data,
+the MOVE_TO Control Point body), with one addition: a trace field given by
+name ("BASIS_ASSUMED", "LOCK_MOVING", "DR_SPEED") is resolved through
+tools/ant_component.py and checked too. Written to
+radiant/tests/act_aero/src/aero_vectors.h for test_aero_vectors.c.
 """
 
 from __future__ import annotations
@@ -54,6 +62,9 @@ KINDS = {
                    VEC / "traces" / "actuator.json",
                    REPO / "radiant" / "tests" / "act_suspension" / "src" /
                    "susp_vectors.h"),
+    "aero": (VEC / "aero.json", VEC / "traces" / "aero.json",
+             REPO / "radiant" / "tests" / "act_aero" / "src" /
+             "aero_vectors.h"),
 }
 
 # Per kind: the trace pages kept, the declaration ids, the Data
@@ -63,7 +74,10 @@ TRACE_FILTER = {
     "brake": ((1, 2, 3, 4, 5, 57), (16, 17), "Brake Data", None),
     "suspension": ((1, 2, 57), (16, 17, 18), "Suspension Data",
                    "suspension-"),
+    "aero": ((1, 2, 57), (16, 17, 18, 19, 20), "Aero Element Data", None),
 }
+# kinds whose trace fields given by name are resolved through the model
+BY_NAME = ("aero",)
 
 # trace page entries kept (the brake's own pages; common pages are the
 # core's and checked by radiant/tests/act)
@@ -79,6 +93,30 @@ def c_bytes(b):
     return ", ".join("0x%02X" % x for x in b)
 
 
+def _names():
+    """The model's constants, sharing an already loaded ant_component (a
+    second copy would split the model's module state in one process)."""
+    import importlib.util
+    if "ant_component" in sys.modules:
+        return sys.modules["ant_component"]
+    spec = importlib.util.spec_from_file_location(
+        "ant_component", REPO / "tools" / "ant_component.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["ant_component"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _resolved(fields, model):
+    out = {}
+    for k, v in fields.items():
+        if model is not None and isinstance(v, str) and \
+                isinstance(getattr(model, v, None), int):
+            v = getattr(model, v)
+        out[k] = v
+    return out
+
+
 def _kind_scenario(sc, prefix):
     if prefix is None:
         return True
@@ -91,6 +129,7 @@ def _kind_scenario(sc, prefix):
 def entries(vec_path, trace_path, kind="brake"):
     """(name, page, gatt, hex, fields, complete) in file order."""
     pages, decls, data_name, prefix = TRACE_FILTER[kind]
+    model = _names() if kind in BY_NAME else None
     out = []
     doc = json.loads(vec_path.read_text(encoding="utf-8"))
     for v in doc["vectors"]:
@@ -108,7 +147,7 @@ def entries(vec_path, trace_path, kind="brake"):
                     continue
                 if p["page"] == 57 and p.get("sub") not in decls:
                     continue
-                fields = dict(p.get("fields", {}))
+                fields = _resolved(dict(p.get("fields", {})), model)
                 if p["page"] == 57:
                     fields["id"] = p["sub"]
                 out.append(("trace: " + where, p["page"], "", p["hex"],
@@ -116,9 +155,10 @@ def entries(vec_path, trace_path, kind="brake"):
             for g in exp.get("gatt", []):
                 if "hex" in g and g.get("char") in DATA_CHARS:
                     out.append(("trace: " + where, 0, data_name, g["hex"],
-                                dict(g.get("fields", {})), False))
+                                _resolved(dict(g.get("fields", {})), model),
+                                False))
             if step.get("do") == "decode" and step.get("gatt") == data_name:
-                fields = dict(exp.get("decoded", {}))
+                fields = _resolved(dict(exp.get("decoded", {})), model)
                 out.append(("trace decode: " + where, 0, data_name,
                             step["hex"], fields, False))
     return out

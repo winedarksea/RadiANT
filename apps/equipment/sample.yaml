@@ -142,3 +142,26 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;suspension_shock.conf;suspension_ble.conf"
+  # The active aero element (kind 4): the helmet vent (device 3) on RadiANT,
+  # the panel (device 4) with its speed sensor heard directly on RadiANT, the
+  # panel on BLE (with aero_ble.conf).
+  equipment.aero_vent:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;aero_helmet_vent.conf"
+  equipment.aero_panel_speed:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;aero_panel.conf"
+      - equipment_CONFIG_EQUIPMENT_AERO_SPEED_SENSOR=y
+  equipment.aero_panel_ble:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;aero_panel.conf;aero_ble.conf"

@@ -65,6 +65,15 @@ reads.
   target. `apps/equipment` builds the two reference devices: a lever switch
   (`brake_lever.conf`) and a hydraulic brake with ABS (`brake_abs.conf`).
 
+- Equipment Component active aero element (kind 4, device type `0x64`,
+  provisional): `CONFIG_RADIANT_ACT_AERO` moves a vent, panel or spoiler to a
+  position or a listed position, locks it (and locks it again after a restart),
+  and runs a maker's automation on input records behind four guards: stale
+  inputs fall back, the rider overrides, a minimum dwell and a moves-per-minute
+  limit. On RadiANT and as BLE Aero Element Data. `apps/equipment` builds the
+  two reference devices: a two-position helmet vent (`aero_helmet_vent.conf`)
+  and a measured panel with a sample speed automation (`aero_panel.conf`),
+  which can listen to one ANT+ speed sensor directly.
 - Equipment Component suspension (kind 2, device type `0x74`, provisional):
   `CONFIG_RADIANT_ACT_SUSPENSION` runs a fork or a rear shock with discrete
   settings: SET_POSITION, STEP by firmness rank (blocked at the limit),

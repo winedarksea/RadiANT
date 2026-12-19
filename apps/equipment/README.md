@@ -94,6 +94,16 @@ continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
 `eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
 [reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
+`src/kind_aero.c` is the active aero element (kind 4, `0x64`; ops in
+`radiant/src/profiles/radiant_act_aero.c`). `aero_helmet_vent.conf` is the
+two-position open-loop helmet vent (future-components section 6 device 3);
+`aero_panel.conf` the measured panel with input records and the sample
+speed automation (device 4). `CONFIG_EQUIPMENT_AERO_SPEED_SENSOR=y` (with
+`ant.conf` or `dual.conf`) opens a second channel that hears one ANT+ speed
+sensor directly. Add `aero_ble.conf` after `ble.conf` or `dual.conf` for the
+BLE kind number. Shell: `eq aero`, `eq aero move <0-100>`, `eq aero lock`,
+`eq aero mode <manual|auto>`, `eq aero speed <0.01 m/s>`, `eq aero auto
+<0-100> [reason]` and `eq aero jam`.
 `src/kind_tire.c` is the tire (kind 5, `0x65`; ops in
 `radiant/src/profiles/radiant_act_tire.c`), one of the reference devices of
 future-components section 6: `tire_reservoir.conf` (device 5, both

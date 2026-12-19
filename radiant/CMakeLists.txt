@@ -182,6 +182,9 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_TIRE
   src/profiles/radiant_act_tire.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
+# The active aero element (future-components section 4).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_AERO
+  src/profiles/radiant_act_aero.c)
 # The dropper seatpost kind (actuator section 24).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_DROPPER
   src/profiles/radiant_act_dropper.c)

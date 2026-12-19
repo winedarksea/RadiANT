@@ -215,7 +215,8 @@ REFERENCE = {
         "input records: its own sensors and a bound speed sensor (2.13)",
         dict(feedback=2, resolution=1, rate_pct_ms=0.1, rate_home_pct_ms=0.2,
              element_type=2, input_records=True, fallback_position=0,
-             lock_position=0),
+             lock_position=0,
+             effects=(0x04, 0x01)),   # 4.3: side force rises, drag falls
         script=_panel),
     "tire-reservoir": Reference(
         "tire", FC, "§6 device 5",

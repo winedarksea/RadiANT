@@ -7,8 +7,9 @@ fan (radiant/src/profiles/radiant_act_fan.c, class Fan), here, the
 brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py,
 the tire (radiant_act_tire.c, class Tire), in tools/ec_tire_parity.py,
 strength (radiant_act_strength.c, class Strength), in
-tools/ec_strength_parity.py, and the dropper (radiant_act_dropper.c,
-class Dropper), in tools/ec_dropper_parity.py.
+tools/ec_strength_parity.py, the dropper (radiant_act_dropper.c,
+class Dropper), in tools/ec_dropper_parity.py, and the aero element
+(radiant_act_aero.c, class Aero), in tools/ec_aero_parity.py.
 
     python tools/ec_kind_parity.py                 write both corpus headers
     python tools/ec_kind_parity.py --check         fail if either is stale
@@ -16,6 +17,7 @@ class Dropper), in tools/ec_dropper_parity.py.
     python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
     python tools/ec_kind_parity.py tire [--check | --seed 3 --print [--ble]]
     python tools/ec_kind_parity.py strength [--check | --seed 3 --print]
+    python tools/ec_kind_parity.py aero [--check | --seed 3 --print [--ble]]
     python tools/ec_kind_parity.py dropper [--check | --seed 3 --print [--ble]]
     python tools/ec_kind_parity.py suspension [--check | --seed 3 --print]
 
@@ -432,6 +434,8 @@ def main(argv=None):
         return _load("ec_tire_parity").main(argv[1:])
     if argv[:1] == ["strength"]:
         return _load("ec_strength_parity").main(argv[1:])
+    if argv[:1] == ["aero"]:
+        return _load("ec_aero_parity").main(argv[1:])
     if argv[:1] == ["dropper"]:
         return _load("ec_dropper_parity").main(argv[1:])
     if argv[:1] == ["suspension"]:

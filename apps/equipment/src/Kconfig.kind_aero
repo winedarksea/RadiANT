@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The active aero element (src/kind_aero.c; docs/radiant-future-components.md
+# section 4): kind 4, device type 0x64, the protocol in radiant_act_aero.c.
+# The mechanism is simulated: the position follows the request at the
+# declared motion times, with the element's own controls, its lock, its
+# automation and its inputs in the shell (`eq aero`). Optionally it listens
+# to one ANT+ speed sensor directly (section 2.13) for its sample
+# automation.
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_AERO
+	bool "active aero element (kind 4, device type 0x64)"
+	select RADIANT_ACT_AERO
+	help
+	  A helmet vent, fairing panel, spoiler or other moving aero element:
+	  MOVE_TO a position (continuous) or SET_POSITION a listed one
+	  (discrete), STOP, CANCEL, LOCK and UNLOCK, the re-lock at restart,
+	  automatic mode on input records with the four guards of 4.6. Its
+	  overlays: aero_helmet_vent.conf (section 6 device 3) and
+	  aero_panel.conf (device 4).
+
+endchoice
+
+if EQUIPMENT_KIND_AERO
+
+config EQUIPMENT_AERO_VENT
+	bool "two listed positions, closed 0 % and open 100 % (otherwise continuous)"
+	help
+	  The two-position helmet vent of section 6 device 3: SET_POSITION
+	  closed (4) or open (3); MOVE_TO only to a listed position.
+
+config EQUIPMENT_AERO_RESOLUTION
+	int "continuous: position resolution, % (0: any whole %)"
+	range 0 100
+	default 5
+
+config EQUIPMENT_AERO_FEEDBACK
+	int "position feedback: 0 none (open loop), 1 estimated, 2 measured"
+	range 0 2
+	default 0
+	help
+	  Declaration 16 and the basis of the position, of each completion
+	  and of the lock (an open-loop lock is never verified, 4.5).
+
+config EQUIPMENT_AERO_TYPE
+	int "element type (declaration 16): 1 vent, 2 fairing, 3 spoiler, ..."
+	range 0 255
+	default 2
+
+config EQUIPMENT_AERO_UP_MS
+	int "motion time from home to fully deployed, ms (declaration 18)"
+	range 1 65535
+	default 1000
+
+config EQUIPMENT_AERO_HOME_MS
+	int "motion time from fully deployed to home, ms (declaration 18)"
+	range 1 65535
+	default 1000
+
+config EQUIPMENT_AERO_FALLBACK
+	int "fallback position, % (4.7: low battery, inputs lost, ...)"
+	range 0 100
+	default 0
+
+config EQUIPMENT_AERO_LOCK
+	int "lock position, % (4.5)"
+	range 0 100
+	default 0
+
+config EQUIPMENT_AERO_RISES
+	hex "effects rising towards 100 % (declaration 17 mask)"
+	range 0x00 0x7F
+	default 0x03
+	help
+	  Bit 0 drag, 1 cooling, 2 side force, 3 stability, 4 downforce,
+	  5 noise, 6 other (4.3). A vent: cooling and drag rise (0x03).
+
+config EQUIPMENT_AERO_FALLS
+	hex "effects falling towards 100 % (declaration 17 mask)"
+	range 0x00 0x7F
+	default 0x00
+	help
+	  The same bits. A fairing: drag falls (0x01), side force rises.
+
+config EQUIPMENT_AERO_INPUT_RECORDS
+	bool "reports its inputs as input records (page 2, feature bit 16)"
+
+config EQUIPMENT_AERO_SAMPLE_AUTOMATION
+	bool "the sample automation: deploy and stow on the wheel speed"
+	help
+	  In automatic mode, every 100 ms: at or above the deploy speed the
+	  element goes to its deployed position, at or below the stow speed
+	  to its stowed position (hysteresis between them). The guards of
+	  4.6 apply (minimum dwell, moves per minute, fresh inputs, the
+	  rider's override). The wheel speed comes from `eq aero speed` or
+	  from EQUIPMENT_AERO_SPEED_SENSOR.
+
+config EQUIPMENT_AERO_DEPLOY_CMS
+	int "sample automation: deploy at or above, 0.01 m/s"
+	range 1 65533
+	default 833
+	depends on EQUIPMENT_AERO_SAMPLE_AUTOMATION
+
+config EQUIPMENT_AERO_STOW_CMS
+	int "sample automation: stow at or below, 0.01 m/s"
+	range 0 65533
+	default 556
+	depends on EQUIPMENT_AERO_SAMPLE_AUTOMATION
+
+config EQUIPMENT_AERO_DEPLOYED
+	int "sample automation: the deployed position, %"
+	range 0 100
+	default 100
+	depends on EQUIPMENT_AERO_SAMPLE_AUTOMATION
+
+config EQUIPMENT_AERO_STOWED
+	int "sample automation: the stowed position, %"
+	range 0 100
+	default 0
+	depends on EQUIPMENT_AERO_SAMPLE_AUTOMATION
+
+config EQUIPMENT_AERO_SPEED_SENSOR
+	bool "listen to one ANT+ speed sensor directly (section 2.13)"
+	depends on EQUIPMENT_ANT
+	select RADIANT_PROFILES
+	help
+	  A second channel, a slave on the ANT+ network, receives one
+	  speed sensor (device type 0x7B, or 0x79 combined); its wheel speed
+	  is the automation's input quantity 1, source *heard directly*.
+
+config EQUIPMENT_AERO_SPEED_DEVNUM
+	int "speed sensor device number (0: the first one found)"
+	range 0 65535
+	default 0
+	depends on EQUIPMENT_AERO_SPEED_SENSOR
+
+config EQUIPMENT_AERO_SPEED_COMBINED
+	bool "the speed sensor is a combined speed and cadence sensor (0x79)"
+	depends on EQUIPMENT_AERO_SPEED_SENSOR
+
+config EQUIPMENT_AERO_WHEEL_MM
+	int "wheel circumference, mm"
+	range 100 4000
+	default 2105
+	depends on EQUIPMENT_AERO_SPEED_SENSOR
+
+config EQUIPMENT_AERO_DATA_MS
+	int "Aero Element Data notified at most every, ms (BLE)"
+	range 50 10000
+	default 100
+	help
+	  With CONFIG_EQUIPMENT_BLE: the Aero Element Data characteristic
+	  (0x0140) is notified when its value changed, at most this often.
+
+endif
