@@ -97,12 +97,14 @@ gets pairing on and X_AUTH off. The simulator side:
 
 - A window: ``component.open_window(WINDOW_REMOTE)`` puts page 60 in the
   even messages; ``ant_section28.RadiantPairer`` is the controller (feed it
-  ``candidate``/``hear``/``next_reply``/``acked``/``answered``/``tick``);
-  its page 61 frames go to ``component.radiant_receive``. The slot is
-  pending until the controller's Request Control is accepted.
-- X_AUTH: ``ant_section28.XAuthReceiver(k_bcast, generation, devnum,
-  period_ms)`` judges page 1 windows; ``component.s28`` holds the root,
-  generation, key epoch and ``message_index(component)``.
+  ``candidate``/``hear``/``next_reply``/``acked``/``request_sent``/
+  ``answered``/``tick``); its page 61 frames go to
+  ``component.radiant_receive``. The slot is pending until the first
+  Request Control on it that verifies, whatever its result.
+- X_AUTH: ``ant_section28.XAuthReceiver(k_bcast, generation, w, devnum,
+  period_ms, slot_holder=False)`` judges page 1 windows (28.2.7);
+  ``component.s28`` holds the root, generation, W, key epoch,
+  ``message_index(component)`` and ``flash_ok`` (fail closed).
 - Counters: ``component.pair_counts`` (opened, completed, failed_two,
   pending_freed, ignored, rotations).
 
@@ -2381,7 +2383,9 @@ PAGE_PAIRING = 60
 PAGE_PAIRING_REPLY = 61
 PAIR_KEY_FRAMES = 6
 PAIR_BEACON_COUNT = 1 + PAIR_KEY_FRAMES      # frame 0, then the key set
-PAIR_ROOT_FRAMES = 4
+PAIR_ROOT_FRAMES = 5                          # 4 wrapped, then G and W
+PAIR_ROOT_SET = 6 * PAIR_ROOT_FRAMES           # 30 bytes (28.2.4)
+PAIR_PARTIAL_DROP_MS = 2000.0                  # a partial page 61 set
 # Result status (28.1.6): 0 accepted (the slot is pending key confirmation),
 # 1 failed (two senders), 2 table full, 3 window ended with a set incomplete
 PAIR_ACCEPTED, PAIR_FAILED, PAIR_TABLE_FULL, PAIR_INCOMPLETE = 0, 1, 2, 3
@@ -2404,8 +2408,8 @@ PAGE60_BEACON = [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
                  f("position", 4, 0, 16), f("room", 6), f("remaining_s", 7)]
 PAGE60_RESULT = [k(1, 0, 8, 0x00), f("status", 2), f("slot", 3),
                  f("key_id", 4, 0, 32)]
-PAGE49[3] = [k(1, 0, 8, 3), f("w", 2, 0, 4), f("generation", 2, 4, 4),
-             f("key_epoch", 3, 0, 16), f("message_index", 5, 0, 24)]
+PAGE49[3] = [k(1, 0, 8, 3), f("generation", 2), f("key_epoch", 3, 0, 16),
+             f("message_index", 5, 0, 24)]
 # Section 28.2.1: page 49 subpage 1 byte 2 bit 7 declares page 1 X_AUTH.
 PAGE49[1] = [f("x_auth", 2, 7, 1) if isinstance(item, K) and item.byte == 2
              and item.bit == 7 else item for item in PAGE49[1]]
@@ -2449,12 +2453,13 @@ def encode_key_frame(page, index, pubkey) -> bytes:
     return bytes([page, index << 4 | (count - 1)]) + data[6 * chunk:6 * chunk + 6]
 
 
-def encode_root_frame(index, wrapped) -> bytes:
-    """A wrapped-root frame: page 60, byte 1 (index << 4) | 3 (28.2.4)."""
+def encode_root_frame(index, root_set) -> bytes:
+    """A root set frame: page 60, byte 1 (index << 4) | 4, bytes 2-7 the
+    30-byte set's bytes 6 x index to 6 x index + 5 (28.2.4)."""
     if not 0 <= index < PAIR_ROOT_FRAMES:
-        raise ValueError("a root frame is index 0-3")
-    return bytes([PAGE_PAIRING, index << 4 | 3]) + bytes(
-        wrapped[6 * index:6 * index + 6])
+        raise ValueError("a root frame is index 0-4")
+    return bytes([PAGE_PAIRING, index << 4 | (PAIR_ROOT_FRAMES - 1)]) + bytes(
+        root_set[6 * index:6 * index + 6])
 
 
 def decode_pairing_beacon(data) -> dict:
@@ -2504,8 +2509,8 @@ class KeySetAssembler:
 
 def encode_pairing_frame(page, fields) -> bytes:
     """A page 60 or 61 frame from fields: `frame` beacon, result, key
-    (index, pubkey) or root (index, and `wrapped` hex or k_slot,
-    generation, base_devnum and k_bcast, section 28.2.4)."""
+    (index, pubkey) or root (index, and `wrapped` hex or the fields of
+    the broadcast root wrap, section 28.2.4)."""
     frame = fields.get("frame")
     if frame == "beacon":
         return encode_pairing_beacon(fields)
@@ -2519,9 +2524,7 @@ def encode_pairing_frame(page, fields) -> bytes:
         if "wrapped" in fields:
             wrapped = bytes.fromhex(fields["wrapped"])
         else:
-            wrapped = section28().bcast_wrap(
-                bytes.fromhex(fields["k_slot"]), fields["generation"],
-                fields["base_devnum"], bytes.fromhex(fields["k_bcast"]))
+            wrapped = section28().bcast_wrap_fields(fields)
         return encode_root_frame(fields["index"], wrapped)
     raise ValueError("no pairing frame %r" % frame)
 
@@ -2591,12 +2594,28 @@ class Section28Hooks:
         pages pause while page 60 is on; 28.2.6: whole windows)."""
         return True
 
-    def request_control_accepted(self, component, slot):
-        """A RadiANT slot's Request Control was accepted (key confirmation,
-        root delivery, 28.1.6 and 28.2.4-28.2.5)."""
+    def confirm(self, component, slot):
+        """A pending slot's first verified Request Control (28.1.6)."""
+        slot.pending = False
+
+    def request_control_accepted(self, component, slot, proc):
+        """A RadiANT slot's Request Control was accepted (the root set
+        answers it, 28.2.4)."""
+
+    def may_remove(self, component, slot, cause):
+        """False when the removal cannot be recorded (28.2.5)."""
+        return True
 
     def slot_removed(self, component, slot, cause):
-        """A slot was freed; cause 2 is a replacement (28.2.5)."""
+        """A slot was freed (28.2.5)."""
+
+    def frozen_page1(self, component, page):
+        """Page 1 as sent: every copy in one period the same (28.2.2)."""
+        return page
+
+    def stale_answer_allowed(self, component):
+        """Whether a stale-session answer may take a window now (28.2.6)."""
+        return True
 
     def session_started(self, component):
         """A new session id was drawn (the key epoch advances, 28.2.4)."""
@@ -2637,16 +2656,15 @@ def encode_vector(kind: int, vec: dict) -> bytes:
             return s28.k_p1(bytes.fromhex(fields["k_bcast"]),
                             fields["key_epoch"], fields["base_devnum"])
         if what == "broadcast root wrap":
-            return section28().bcast_wrap(
-                bytes.fromhex(fields["k_slot"]), fields["generation"],
-                fields["base_devnum"], bytes.fromhex(fields["k_bcast"]))
+            return section28().bcast_wrap_fields(fields)
         if what == "X_AUTH window tag, component":
             s28 = section28()
             key = s28.k_p1(bytes.fromhex(fields["k_bcast"]),
                            fields["key_epoch"], fields["base_devnum"])
-            return s28.xauth_window_tag(
-                key, fields["devnum"], fields["window_start"],
-                [bytes.fromhex(x) for x in fields["pages"]])
+            pages = [bytes.fromhex(x) for x in fields["pages"]]
+            s28.check_byte7_chain(key, fields, pages)
+            return s28.xauth_window_tag(key, fields["devnum"],
+                                        fields["window_start"], pages)
         if what == "B0":
             return b0(fields["direction"], int(fields["device_type"], 16),
                       fields["devnum"], fields["session_id"], fields["slot"],
@@ -2771,7 +2789,10 @@ def check_vector(kind: int, vec: dict) -> list:
         if tagged and key in VECTOR_ALIASES:
             continue
         if pairing and key in ("pubkey", "k_slot", "wrapped", "generation",
-                               "base_devnum", "k_bcast"):
+                               "base_devnum", "k_bcast", "w", "session_id",
+                               "counter"):
+            continue
+        if pairing and got.get("frame") == "root" and key == "slot":
             continue
         if key in ("max_age_code", "age") and vec.get("page") == PAGE_COMMAND:
             pass
@@ -3404,7 +3425,10 @@ class Component:
         slot = self.slots[index]
         if slot is None:
             return False
+        if not self.s28.may_remove(self, slot, cause):
+            return False                       # 28.2.5: a failed write
         self.slots[index] = None
+        self._removed_keys = {index: slot.k_sess} if slot.k_sess else {}
         for key in [k for k in self.gestures if k[0] == index]:
             del self.gestures[key]
         self.input_map = [e if e is None or e[0] & 0x0F != index else None
@@ -3574,6 +3598,9 @@ class Component:
         if not slot.session_active:
             return self._refuse(proc, REJECTED, R_STALE_SESSION)
         verdict = permission(slot.role, proc.cls)
+        if opcode == OP_REMOVE_CONTROLLER and \
+                proc.fields.get("slot") == slot_index:
+            verdict = YES                       # its own slot (28.1.6)
         if verdict == NO:
             return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
         if verdict == PUBLIC and self._private_query(proc):
@@ -3733,6 +3760,8 @@ class Component:
     def _session_command(self, slot, proc):
         f = proc.fields
         if proc.opcode == OP_REQUEST_CONTROL:
+            if slot.pending and slot.transport == TRANSPORT_RADIANT:
+                self.s28.confirm(self, slot)       # whatever its result
             rev = f.get("description_revision", 0xFF)
             if rev != 0xFF and slot.desc_revision != rev:
                 return self._refuse(proc, REJECTED, R_NOT_CONFIGURED)
@@ -3742,7 +3771,7 @@ class Component:
             self._status_record(ST_SESSIONS)
             self._done(proc)
             if slot.transport == TRANSPORT_RADIANT:
-                self.s28.request_control_accepted(self, slot)
+                self.s28.request_control_accepted(self, slot, proc)
         elif proc.opcode == OP_RELEASE_CONTROL:
             slot.session_active = False
             self._end_slot_activity(slot.index, cause_override=1)
@@ -3762,7 +3791,8 @@ class Component:
                 ident = from_le(data[1:5])
                 for other in self.used_slots():
                     if other is not slot and other.transport == slot.transport \
-                            and other.identity == ident:
+                            and other.identity == ident and \
+                            slot.transport != TRANSPORT_RADIANT:
                         self._remove_slot(other.index, cause=2)
                 slot.identity = ident
             complete = rec == 7 or (slot.transport == TRANSPORT_BLE and
@@ -3940,7 +3970,8 @@ class Component:
         self._done(proc, response=bytes([got.index]))
 
     def op_remove_controller(self, proc):
-        self._remove_slot(proc.fields["slot"], cause=0)
+        if not self._remove_slot(proc.fields["slot"], cause=0):
+            return self._set(proc, FAILED, R_FAULT)
         self._done(proc)
 
     def op_set_role(self, proc):
@@ -4116,6 +4147,9 @@ class Component:
         if page == PAGE_DISCOVERY:
             return [self.page48()]
         if page == PAGE_DISCOVERY_2:
+            if d1 == 3:                     # tagged to a slot holder (28.2.3)
+                return [self.page49(3)] if private and \
+                    self.s28.subpage3(self) else None
             return [self.page49(d1)] if d1 in (0, 1, 2) else None
         if page == PAGE_DESCRIPTOR:
             if param_def(self.kind, d1) is None:
@@ -4810,6 +4844,8 @@ class Component:
             return None
         counter = from_le(data[3:7])
         if data[2] != self.session_id & 0xFF:
+            if not self.s28.stale_answer_allowed(self):
+                return None                 # 28.2.6: one window in 4W
             page = encode_page(0, {"state": REJECTED, "slot": index,
                                    "procedure": counter & 0xFFFF,
                                    "reason": R_STALE_SESSION, "progress": 0xFF,
@@ -5032,6 +5068,7 @@ class Component:
     def page1(self):
         page = bytearray(self.kind_page(1))
         page[7] = self.s28.page1_byte7(self, bytes(page)) & 0xFF
+        return self.s28.frozen_page1(self, bytes(page))
         return bytes(page)
 
     def _cadence_page(self, n):
@@ -5043,8 +5080,9 @@ class Component:
         self.discovery_count += 1
         if k % 2 == 0:
             return self.page48()
-        cycle = [self.page49(0), self.page49(1), self.page49(2)] + (
-            [self.page49(3)] if self.s28.subpage3(self) else []) + \
+        if k % 4 == 3 and self.s28.subpage3(self):
+            return self.page49(3)          # one message in 256 (28.2.3)
+        cycle = [self.page49(0), self.page49(1), self.page49(2)] + \
             self.declarations()
         i = self.discovery_cycle % len(cycle)
         self.discovery_cycle += 1
@@ -5052,6 +5090,8 @@ class Component:
 
     discovery_count = 0
     discovery_cycle = 0
+    _removed_keys = {}
+    _discovery_due = 0
     _cadence_due = None
     _fault_due = False
 
@@ -5079,15 +5119,18 @@ class Component:
                 if item[1] <= 0:
                     q.popleft()
                 return item[0], None, None
-        if not self.s28.routine_allowed(self, n):
-            return self.page1(), None, None
         if n % 64 == 63:
-            return self._discovery_page(), None, None
+            self._discovery_due += 1
         cad = self._cadence_page(n)
         if cad is not None:
             if self._cadence_due is None:
                 self._cadence_due = collections.deque()
             self._cadence_due.append(cad)
+        if not self.s28.routine_allowed(self, n):
+            return self.page1(), None, None   # due pages wait (28.2.6)
+        if self._discovery_due:
+            self._discovery_due -= 1
+            return self._discovery_page(), None, None
         if self._cadence_due:
             page = self._cadence_due.popleft()
             if page != PAGE_BATTERY or self.battery is not None:
@@ -5106,10 +5149,12 @@ class Component:
         page, slot, counter = self._pick(n)
         if slot is not None:
             s = self.slot_of(slot)
-            if s is None:
+            k_sess = s.k_sess if s is not None else \
+                self._removed_keys.get(slot)   # its own removal's answer
+            if k_sess is None:
                 return self.radiant_message()
             packets = [page[:8], encode_tagged_page(
-                s.k_sess, self.device_type, self.devnum, self.session_id, slot,
+                k_sess, self.device_type, self.devnum, self.session_id, slot,
                 counter, page[:8])[8:16]]
         else:
             packets = [page]

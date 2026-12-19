@@ -444,8 +444,8 @@ shows these states apart. With one light of one colour they **should** be:
 |---|---|
 | Pairing open, remote | Slow blink, 1 a second |
 | Pairing open, app | Double blink, once a second |
-| Joined | On for 3 s |
-| Joined, but no control has a job yet | On for 3 s, then three blinks |
+| Joined | On for 10 s, the undo period |
+| Joined, but no control has a job yet | On for 10 s, then three blinks |
 | Failed | Fast blink for 3 s |
 | Table full | Four blinks, twice |
 
@@ -498,11 +498,18 @@ transmit power while pairing, so that only parts within a few metres meet.
   to pair*, and the component connects only to remotes it knows.
 - **A full table refuses**, on both sides. Neither part drops a pairing to
   make room.
-- **Pairing the same remote again replaces its slot.** The remote sends a
-  fixed identity with its control description, so it never holds two.
+- **Pairing the same remote again.** On BLE the bond's identity address
+  shows it is the same remote, and the new pairing replaces its slot. On
+  RadiANT the remote's fixed identity is only declared, so it replaces
+  nothing: the remote removes its old slot itself, with `Remove Controller`
+  sent on that slot under the old key (every role may remove its own
+  slot), or an app or the 10 s hold removes it
+  ([radiant-actuator.md](radiant-actuator.md) section 28.1.6).
 - **One side lost its key** (a reset, or a replaced part): the remote shows
-  *failed*, and the rider pairs again. The component removes the old key only
-  when that remote pairs inside an open window. It never does so because a
+  *failed*, and the rider pairs again. On BLE the component removes the old
+  key only when that remote pairs inside an open window. On RadiANT the old
+  slot stays until it is removed in an app or by the 10 s hold, since the
+  remote can no longer remove it itself. It never does so because a
   connection reported a missing key, which anyone could fake to unpair a
   rider.
 - **A lost or stolen remote** is removed in an app, or with everything else

@@ -69,11 +69,15 @@ One JSON object per file:
   - `"crypto": "name"`: a derived value with no page of its own: `K_open`,
     `K_sess`, `key id`, `B0`; and, from section 28, `K_slot` (from a
     stand-in DH output and the two public keys), `K_p1`, `broadcast root
-    wrap` and `X_AUTH window tag, component` (`pages` lists the W page 1
-    packets).
+    wrap` (the 30-byte root set, with `generation`, `w`, and the
+    `session_id`, `counter` and `slot` of the `Request Control` it answers,
+    which are under its MAC but not on the air) and `X_AUTH
+    window tag, component` (`pages` lists the W page 1 packets; byte 7 of
+    each must be the previous window's tag byte, from `previous_pages`, or
+    `0x00` in the first window).
 - **Section 28** (pairing and page 1 `X_AUTH`) in `common.json`: pages 60 and 61 carry
   `"frame"`: `"beacon"`, `"key"` (with `index` and `pubkey`), `"result"` or
-  `"root"` (with `index`, `k_slot`, `generation`, `base_devnum` and `k_bcast`), and page 49
+  `"root"` (index 0-4, with the fields of `broadcast root wrap`), and page 49
   subpage 3.
 - **`fields`** are the values in the units of the specification. Names are
   lower case with underscores. Phase 1b's files also use dotted names

@@ -267,7 +267,8 @@
         "latency_radiant": 0,
         "latency_ble": 2,
         "comm_loss": 0,
-        "t_s": 65535
+        "t_s": 65535,
+        "x_auth": 0
       },
       "hex": "31016CFF2000FFFF"
     },
@@ -688,31 +689,55 @@
       "hex": "3101C4FFF100FFFF"
     },
     {
-      "name": "broadcast root wrap to slot key, generation 0",
+      "name": "broadcast root set for slot key, generation 0, W 4",
       "section": "§28.2.4",
       "crypto": "broadcast root wrap",
       "fields": {
         "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
         "generation": 0,
         "base_devnum": 4660,
-        "k_bcast": "00112233445566778899AABBCCDDEEFF"
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "9827C870C24D5714D50E6FFACDEB2433D77449DFAAAFB31E"
+      "hex": "9827C870C24D5714D50E6FFACDEB2433FB6AB274FD5701490000000004FF"
     },
     {
-      "name": "broadcast root wrap after one rotation, generation 1",
+      "name": "broadcast root set, generation 0, W 4, answering a later Request Control (counter 1001)",
+      "section": "§28.2.4",
+      "crypto": "broadcast root wrap",
+      "fields": {
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 0,
+        "base_devnum": 4660,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1001,
+        "slot": 2
+      },
+      "hex": "9827C870C24D5714D50E6FFACDEB2433FFCD127DEE838E2E0000000004FF"
+    },
+    {
+      "name": "broadcast root set after one rotation, generation 1, W 4",
       "section": "§28.2.5",
       "crypto": "broadcast root wrap",
       "fields": {
         "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
         "generation": 1,
         "base_devnum": 4660,
-        "k_bcast": "F0E1D2C3B4A5968778695A4B3C2D1E0F"
+        "k_bcast": "F0E1D2C3B4A5968778695A4B3C2D1E0F",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "ED712433FBA51A6544CE5A8876A60D5DD10A328EF3F4BF90"
+      "hex": "ED712433FBA51A6544CE5A8876A60D5DED7C21A73246510D0100000004FF"
     },
     {
-      "name": "page 60 root frame 0: the broadcast root wrapped to slot 2, generation 0",
+      "name": "page 60 root frame 0: the broadcast root set to slot 2, generation 0",
       "section": "§28.2.4",
       "page": 60,
       "fields": {
@@ -721,12 +746,16 @@
         "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
         "generation": 0,
         "base_devnum": 4660,
-        "k_bcast": "00112233445566778899AABBCCDDEEFF"
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "3C039827C870C24D"
+      "hex": "3C049827C870C24D"
     },
     {
-      "name": "page 60 root frame 3: the broadcast root wrapped to slot 2, generation 0",
+      "name": "page 60 root frame 3: the broadcast root set to slot 2, generation 0",
       "section": "§28.2.4",
       "page": 60,
       "fields": {
@@ -735,22 +764,43 @@
         "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
         "generation": 0,
         "base_devnum": 4660,
-        "k_bcast": "00112233445566778899AABBCCDDEEFF"
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "3C3349DFAAAFB31E"
+      "hex": "3C34B274FD570149"
     },
     {
-      "name": "page 49 subpage 3: W 4, generation 1, key epoch 7, message index 70000",
+      "name": "page 60 root frame 4: the broadcast root set to slot 2, generation 0",
+      "section": "§28.2.4",
+      "page": 60,
+      "fields": {
+        "frame": "root",
+        "index": 4,
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 0,
+        "base_devnum": 4660,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
+      },
+      "hex": "3C440000000004FF"
+    },
+    {
+      "name": "page 49 subpage 3: generation 1, key epoch 7, message index 70000",
       "section": "§28.2.3",
       "page": 49,
       "fields": {
         "subpage": 3,
-        "w": 4,
         "generation": 1,
         "key_epoch": 7,
         "message_index": 70000
       },
-      "hex": "3103140700701101"
+      "hex": "3103010700701101"
     },
     {
       "name": "K_p1, the page 1 key, key epoch 7",
@@ -765,6 +815,25 @@
       "hex": "B380D9FAB2461BCF41980447D5BD7F65"
     },
     {
+      "name": "X_AUTH window tag, W 4, key epoch 7, first window of the key epoch",
+      "section": "§28.2.6",
+      "crypto": "X_AUTH window tag, component",
+      "fields": {
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "key_epoch": 7,
+        "base_devnum": 4660,
+        "devnum": 4660,
+        "window_start": 0,
+        "pages": [
+          "011064FF00520000",
+          "011064FF00520000",
+          "011164FF00520000",
+          "011164FF00520000"
+        ]
+      },
+      "hex": "22B96BE2"
+    },
+    {
       "name": "X_AUTH window tag, W 4, key epoch 7, window at message 12",
       "section": "§28.2.6",
       "crypto": "X_AUTH window tag, component",
@@ -775,16 +844,45 @@
         "devnum": 4660,
         "window_start": 12,
         "pages": [
-          "011364FF005200FF",
-          "011364FF005200FF",
-          "011464FF005200FF",
-          "011464FF005200FF"
+          "011664FF005200FC",
+          "011664FF00520076",
+          "011764FF00520004",
+          "011764FF005200A5"
+        ],
+        "previous_pages": [
+          "011464FF00520000",
+          "011464FF00520000",
+          "011564FF00520000",
+          "011564FF00520000"
         ]
       },
-      "hex": "1C48A08D"
+      "hex": "AB419B2F"
     },
     {
-      "name": "X_AUTH window tag, W 4, key epoch 7, window at message 70000 (index bits 16-23 in the nonce's epoch field)",
+      "name": "X_AUTH window tag, W 8, key epoch 7, first window of the key epoch",
+      "section": "§28.2.6",
+      "crypto": "X_AUTH window tag, component",
+      "fields": {
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "key_epoch": 7,
+        "base_devnum": 4660,
+        "devnum": 4660,
+        "window_start": 0,
+        "pages": [
+          "011064FF00520000",
+          "011064FF00520000",
+          "011164FF00520000",
+          "011164FF00520000",
+          "011264FF00520000",
+          "011264FF00520000",
+          "011364FF00520000",
+          "011364FF00520000"
+        ]
+      },
+      "hex": "859A81ED733E99D8"
+    },
+    {
+      "name": "X_AUTH window tag, W 2, key epoch 7, window at message 70000 (index bits 16-23 in the nonce's epoch field)",
       "section": "§28.2.6",
       "crypto": "X_AUTH window tag, component",
       "fields": {
@@ -794,13 +892,15 @@
         "devnum": 4660,
         "window_start": 70000,
         "pages": [
-          "011364FF005200FF",
-          "011364FF005200FF",
-          "011464FF005200FF",
-          "011464FF005200FF"
+          "011864FF00520072",
+          "011864FF005200E7"
+        ],
+        "previous_pages": [
+          "011764FF00520000",
+          "011764FF00520000"
         ]
       },
-      "hex": "E4FC3ED7"
+      "hex": "77D5"
     }
   ]
 }

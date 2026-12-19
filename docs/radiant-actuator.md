@@ -60,7 +60,7 @@ structure are in `tests/vectors/ecomp/` (section 26).
 | Control Point, Status, Event, RACP, Feature (Read Long) | | sections 23.3-23.7 |
 | Advertising service data (kind, window, position) and the controller's pairing call | 4 / 1 | section 23.8 |
 | Pages 60 and 61, pairing on RadiANT: the window frame, the two key sets, the result, the wrapped broadcast root | 8 | section 28.1 |
-| Page 1 `X_AUTH` by message index: page 49 subpage 3, the declaration bit (subpage 1 byte 2 bit 7), the broadcast root and its wrap, the key epoch, `K_p1` and the window tag | 8 | section 28.2 |
+| Page 1 `X_AUTH` by message index: page 49 subpage 3, the declaration bit (subpage 1 byte 2 bit 7), the broadcast root set (G and W under its MAC, bound to the `Request Control` it answers), the key epoch, `K_p1` and the window tag | 8 | section 28.2 |
 | Dropper (kind 1, `0x73`): pages 1-3, declarations 16-17, `RELEASE`, Seatpost Data | | section 24 |
 | Suspension (kind 2, `0x74`): pages 1-3, declarations 16-18, Suspension Data | | section 25 |
 | Brake (kind 3, `0x63`) | | [radiant-future-components.md](radiant-future-components.md) 3.6, 3.10, 3.12 |
@@ -255,13 +255,14 @@ identified by **(controller slot, session id, procedure counter)**.
   in sleep draws a new id at every wake.
 - **A waking remote learns the session id before its first press.** The
   session id is on page 48, which a component sends at least every 128th
-  message, in its first message after waking, and in the message after
-  every *rejected: stale session* (section 13.3). A remote keeps the last
+  message, in its first message after waking, and with every *rejected:
+  stale session* (sections 13.3 and 14.1). A remote keeps the last
   id it saw and uses it for its first command. A RadiANT command names the
   low byte of the session id it was made for (section 14.1). If that byte
   is not the current session's, the component answers *rejected: stale
-  session* without checking the tag, and sends page 48 next, so the resend
-  costs one more exchange. The `ri` frame has no room for the byte: there a
+  session* without checking the tag, and sends page 48 with it in one
+  clear window (section 14.1), so the resend costs one more exchange and
+  waits at most 4W messages (4 s at 4 Hz with W = 4). The `ri` frame has no room for the byte: there a
   stale command fails its tag like a forged one, and the remote reads page
   48 before it tries again (section 14.4). Phase 0B measured the cold-start
   case.
@@ -358,12 +359,15 @@ A controller's **role** is fixed in its slot. The **command classes** are:
 
 | Role | Motion | Mode | Configuration | Service | Controllers | Query |
 |---|---|---|---|---|---|---|
-| Rider remote | yes | yes | no | no | no | yes |
-| Bike coordinator | yes | yes | no | no | no | yes |
-| Head unit | yes | yes | not while riding | no | no | yes |
+| Rider remote | yes | yes | no | no | own slot only | yes |
+| Bike coordinator | yes | yes | no | no | own slot only | yes |
+| Head unit | yes | yes | not while riding | no | own slot only | yes |
 | Configuration app | not while riding | yes | not while riding | no | yes | yes |
 | Service tool | in service mode | yes | yes | yes | yes | yes |
-| Observer | no | no | no | no | no | public only |
+| Observer | no | no | no | no | own slot only | public only |
+
+*Own slot only*: `Remove Controller` naming the slot the command is sent
+on (sections 15.1 and 28.1.6).
 
 **A seventh class, *Input*** (frozen in section 16; owner ruling 2026-12-14,
 [radiant-shifting.md](radiant-shifting.md) sections 3.3-3.5 and 12). A
@@ -672,7 +676,8 @@ needing such state "is a different protocol". This is that different
 protocol: the **actuator command protocol**, beside `X_AUTH` and `X_CONF`,
 not a change to them. The component keeps state per *controller*, never per
 listener. Its broadcast stays one-to-many: an observer needs no slot, and
-`X_AUTH`/`X_CONF` on the state pages, if enabled, keep the group key.
+`X_AUTH` on page 1, if enabled, uses a broadcast-only root shared by the
+component's confirmed RadiANT controllers (section 28.2), not a slot key.
 
 ### 10.4 Owner rulings (2026-12-14)
 
@@ -741,7 +746,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 29 | Common feature bits 9-15 stay reserved. The command set already says whether *Input* is accepted | 18.3 |
 | 30 | The **command set** is three 16-bit bitmaps: `0x00`-`0x0F`, `0x10`-`0x1F` (the kind's) and `0x20`-`0x2F`. The kind's second range `0x30`-`0x3F` is reserved in v1 and has no bitmap yet | 18.2 |
 | 31 | The communication-loss time T on page 49 is a uint16 in 1 s | 18.2 |
-| 32 | A RadiANT controller's **fixed identity** (so that pairing it again replaces its slot) is a 32-bit value in record 7 of *Describe Controller*. A BLE controller's is its identity address | 16.4 |
+| 32 | A RadiANT controller's **fixed identity** (shown to an app, so it can tell that two slots are one controller; on RadiANT it replaces nothing, section 28.1.6) is a 32-bit value in record 7 of *Describe Controller*. A BLE controller's is its identity address | 16.4 |
 | 33 | *Add Controller* (the app route of guideline section 5.6) is BLE only and may be written with a GATT long write | 15.1 |
 | 34 | Page 56 is a layout only: a statistic id and a uint32. No statistic is defined | 20.5 |
 | 35 | **The input timing parameters are the kind's**, not common: the gear changer's are its parameters 19-25 ([radiant-shifting.md](radiant-shifting.md) section 5.5), with the one common preset there. A kind that takes long, double or chord patterns later copies those meanings and defaults. Only the input map entry (common parameter 9) and the resolved assignment (common parameter 10) are common | 19.3 |
@@ -769,10 +774,10 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 57 | Phase 2 clarification: event 0 (end of a transfer) answers a Query or RACP request and is not kept in the event ring | 20.3 |
 | 58 | Phase 2 clarification: a RadiANT RACP-style request is answered with the Query answer pages, tagged to the requester | 17, 20.3 |
 | 59 | Phase 2 clarification: a **pending slot** (section 28.1.6) answers any command other than `Request Control` *rejected* reason 2 | 28.1.6 |
-| 60 | Phase 2 clarification: a complete page 61 set whose set check fails ends the window *failed* (status 1), as a second sender would | 28.1.5 |
-| 61 | Phase 2 clarification: with `X_AUTH` on, the wrapped root goes after every accepted `Request Control` of a RadiANT slot (paired in a window or added by the app), one slot's delivery at a time, so a controller that missed it gets it by asking again | 28.2.4 |
-| 62 | Phase 2 clarification, **for owner review**: the wrap keys take the root's full 32-bit generation G, but the air carries only its low 4 bits (subpage 3), so a controller cannot know G. The reference model tries generations with those low bits, upward from the last it knew (0 at first), up to 256 tries, and takes the one whose MAC verifies. Carrying G in the wrap (or a fixed G for the wrap keys) would remove the search | 28.2.4, 28.2.5 |
-| 63 | Phase 2 clarification: the reference model sends its routine pages in one window in eight when `X_AUTH` is on (section 28.2.6 leaves the share to the maker). Strength keeps its own schedule (strength section 4.6), so its windows may have holes; in a pairing window its page 60 takes the even messages and the 4.6 schedule the odd ones | 28.2.6 |
+| 60 | Phase 2 clarification: the reference model sends its routine pages in one window in eight when `X_AUTH` is on (section 28.2.6 leaves the share to the maker). A discovery or cadence page that falls due outside a routine window waits for the next one. Strength keeps its own schedule (strength section 4.6), so its windows may have holes; in a pairing window its page 60 takes the even messages and the 4.6 schedule the odd ones | 28.2.6 |
+| 61 | Phase 2 clarification: a stale-session answer beyond one in any 4W messages (section 28.2.6) is not sent at all; the controller's retransmission is answered in a later window | 28.2.6 |
+| 62 | Phase 2 clarification: the answer to a controller's `Remove Controller` of its own slot (section 28.1.6) is still tagged, with the session key of the slot it removed | 28.1.6 |
+| 63 | Phase 2 clarification: a slot holder's Query for the tagged page 49 subpage 3 is a page 70 data request for page 49, descriptor 1 = 3; it is answered only as a private (tagged) answer, and only while page 1 carries `X_AUTH` | 28.2.3, 14.3 |
 
 ### 11.1 Owner rulings at the Phase 1 checkpoint (2026-12-18)
 
@@ -789,7 +794,8 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 9 | **The recommended W is 4** (2026-12-18; section 28.2.6) |
 | 10 | **No app command reaches a remote in v1** (2026-12-18). The app configures a remote's behaviour through the component; a RadiANT-only remote pairs by the window (section 28.3) |
 | 11 | **The guideline follows**: [radiant-dual-radio.md](radiant-dual-radio.md) sections 5.5 and 5.6 match section 28 (2026-12-18) |
-| 12 | **The page 1 key comes from a broadcast-only root** (2026-12-18), separate from every other key, deriving only the page 1 key. It is wrapped to each confirmed RadiANT slot, and a new one is drawn when a slot that held it is removed and at a factory reset, then sent to each remaining slot at its next `Request Control`. A removed remote loses verification at the rotation (sections 28.2.4, 28.2.5) |
+| 12 | **The page 1 key comes from a broadcast-only root** (2026-12-18), separate from every other key, deriving only the page 1 key. It is wrapped to each confirmed RadiANT slot, and a new one is drawn when any RadiANT slot not keyed by `K_open` is removed and at a factory reset, then sent to each remaining slot at its next `Request Control`. A removed remote loses verification at the rotation (sections 28.2.4, 28.2.5) |
+| 13 | **Section 28 freezes after its round 5 review fixes, and the epoch cap is 4096** (2026-12-18): a listener with no slot takes a clear subpage 3 as a tentative anchor only when its key epoch is at most 4096 above its floor's (section 28.2.7, rules 5 and 6) |
 
 
 ## 12. Common rules
@@ -1266,10 +1272,11 @@ A receiver ignores a page it does not know.
 - **Discovery takes one message in 64.** Every second discovery message is
   page 48. The others go round page 49 subpages 0, 1 and 2, then the
   page 57 records, then start again. So page 48 goes at least every 128
-  messages. When page 1 carries `X_AUTH`, page 49 subpage 3 joins the
-  subpages (section 28.2.3).
+  messages. When page 1 carries `X_AUTH`, every fourth discovery message
+  is page 49 subpage 3 (one message in 256, section 28.2.3).
 - **Page 48 goes in the first message after waking**, after a new session
-  id, and in the message after every *rejected: stale session*.
+  id, and with every *rejected: stale session*, in the same clear window
+  (section 14.1).
 - **Page 33.** After a change of a procedure's state, the component sends
   the tagged form (section 14.3) to that procedure's controller in its next
   message, and the broadcast form in at least two of the four messages
@@ -1315,8 +1322,15 @@ are packet 0, 8-15 packet 1, 16-23 packet 2.
      dropped and counted in the total of section 20.2.
   3. The session check byte equals the current session id's low byte.
      Otherwise the component answers *rejected: stale session* with the
-     broadcast form of page 33 (the slot and the counter's low 16 bits) and
-     sends page 48 in its next message. It does not check the tag, and it
+     broadcast form of page 33 (the slot and the counter's low 16 bits),
+     and sends it with page 48 in **one whole clear window**: W messages
+     at a window boundary when page 1 carries `X_AUTH` (section 28.2.6),
+     any 4 consecutive messages without it, holding only those two pages.
+     Every component sends at most one such window in any 4W messages
+     (W = 4 without `X_AUTH`), so keyless frames with a wrong session byte
+     cannot crowd page 1 out, and a press made under a stale id is
+     answered within 4W messages (4 s at 4 Hz with W = 4). It does not
+     check the tag, and it
      does not count the frame as a bad tag. A controller acts on an
      untagged stale-session answer only by reading page 48 and resending
      under the id it shows.
@@ -1459,7 +1473,7 @@ Parameters are numbered from 0, the byte after the opcode.
 | `0x21` | Get Parameter | Query | 0 parameter id. 1 index, for a list parameter only |
 | `0x22` | Set Parameter | Configuration, or the class the descriptor names | 0 parameter id. Then, for a list parameter only, the index, uint8. Then the value, 1-5 bytes, little-endian, its length fixed by the parameter's type (section 19) |
 | `0x23` | Add Controller | Controllers. **Written over BLE only** (it carries a key); it may create a slot for either radio | 0 role (section 15.6). 1 transport of the new slot: 0 RadiANT (the app hands the controller the same `K_slot` by its own means), 1 BLE. RadiANT: 2-17 `K_slot`. BLE: 2 address type, 3-8 identity address, 9-24 LE Secure Connections OOB confirmation, 25-40 OOB random. Written with a GATT long write when longer than the ATT MTU allows. The response adds the slot, uint8 |
-| `0x24` | Remove Controller | Controllers | 0 slot. A BLE slot's bond is deleted |
+| `0x24` | Remove Controller | Controllers; **any role for its own slot** (a slot named by the command it is sent on) | 0 slot. A BLE slot's bond is deleted. A removal the component cannot write ends *failed*, reason 7, and the slot stays (section 28.2.5) |
 | `0x25` | Set Controller Role | Controllers | 0 slot. 1 role |
 | `0x26` | Open Pairing Window | Controllers | 0 window: 1 remote (grants *rider remote*), 2 app (the configuration window: grants *configuration app*), as page 52 byte 6 numbers them; others *Invalid Parameter* |
 | `0x27` | Teach | Configuration | 0 step: 0 open, 1 choose, 2 confirm, 3 abandon. 1 for *choose*, the entry's action byte (section 16.3, byte 3). 2 for *choose*, its value (section 16.6) |
@@ -1659,7 +1673,7 @@ record; byte 0 is the record number.
 |---|---|
 | 0, header | 1 revision, uint8, raised whenever the description changes. 2 bits 0-1 side (0 not stated, 1 left, 2 right, 3 centre; a hint only), bits 2-6 the number of controls, 0-16, bit 7 reserved. 3-4 manufacturer id, uint16 (page 80's). 5-6 model number, uint16 (page 80's) |
 | 1-6, controls | Three pairs (control id, function id): bytes 1-2, 3-4, 5-6, in the order of the controls. Record *r* holds controls 3(*r*-1) to 3(*r*-1)+2 of the list. An unused pair is `0xFF 0xFF` |
-| 7, identity | 1-4 fixed identity, uint32: the controller's own serial or a random value drawn once at manufacture, so a second pairing of the same controller replaces its slot. 5-6 reserved |
+| 7, identity | 1-4 fixed identity, uint32: the controller's own serial or a random value drawn once at manufacture, so an app can see that two slots are one controller (section 28.1.6). 5-6 reserved |
 
 - A controller sends record 0, then as many control records as it needs,
   then record 7. The component keeps the description with the slot.
@@ -1736,7 +1750,7 @@ characteristic carries bytes 1-7.
 | 4 | Fault cleared | Page 53 bytes 3-6 |
 | 5 | Mode changed | Mode before; mode after; slot that changed it (`0xFE` the component's own controls, `0xFF` the component); command reason class |
 | 6 | Controller added | Slot; role; transport (0 RadiANT, 1 BLE); route (0 window, 1 open pairing, 2 app) |
-| 7 | Controller removed | Slot; role; cause (0 command, 1 reset at the component, 2 replaced by the same identity); `0xFF` |
+| 7 | Controller removed | Slot; role; cause (0 command, 1 reset at the component, 2 replaced by the same identity, BLE only); `0xFF` |
 | 8 | Pairing refused | Role asked; reason (28 controllers full, 2 not permitted); transport; `0xFF` |
 | 9 | Calibration changed | Routine; result (0 done, 1 failed); `0xFF`; `0xFF` |
 | 10 | Lock changed | Lock state after (the kind's); slot (`0xFE` local); `0xFF`; `0xFF` |
@@ -2266,7 +2280,7 @@ README, never a real key.
 
 ## 28. Pairing on RadiANT, page 1 `X_AUTH`, and a remote's settings
 
-**Status (2026-12-18): frozen v1.** Ruling 5 of section 11.1 left three
+**Status (2026-12-18): frozen v1, after five security-review rounds (rulings 12 and 13).** Ruling 5 of section 11.1 left three
 gaps for Phase 2: the RadiANT pairing channel and beacon bytes, the
 `X_AUTH` counter on a component's page 1, and how app-route commands reach
 a remote. The owner ruled on all three on 2026-12-18 (rulings 6-11 of
@@ -2348,8 +2362,10 @@ it. The frames are those of `radiant_profile_enrol`, as section 10.1 asks.
 
 - **Precedence in a window.** Page 60 keeps the even messages. Page 48 goes
   in the first message of the window, and then in the odd message after
-  every 32nd message. Pages 33 and 34 go when they must (section 13.3), in
-  the next odd message. The routine pages (extended state, the rest of
+  every 32nd message. When page 1 carries `X_AUTH`, page 49 subpage 3
+  keeps its one message in 256 (section 28.2.3), in an odd message, as
+  page 48 does. Pages 33 and 34 go when they must (section 13.3), in the
+  next odd message. The routine pages (extended state, the rest of
   discovery, pages 52-57 and 80-82) pause until page 60 stops.
 
 #### 28.1.2 How a controller finds a window
@@ -2428,14 +2444,20 @@ does (`radiant_profile_enrol_rx_frame()`):
 | 1 | `(index << 4) \| 5`, index 0-5: `0x05`, `0x15`, ... `0x55` |
 | 2-7 | Bytes 6 x index to 6 x index + 5 of the controller's 36-byte set |
 
+- **One key pair per window.** A controller makes one key pair for a
+  window and uses it for every try and every resend in that window, so its
+  frames never change.
 - **First write wins.** The component holds the first frame it accepts at
   each index. A later frame at that index with the **same bytes** is a
   repeat and changes nothing, so a controller resends a frame whose
   acknowledgement was lost, up to 4 tries. A later frame with **different
   bytes** means a second sender, and ends the window *failed* (section
-  28.1.6). Ignoring it instead would let whoever sent first win silently;
-  failing it shows the rider that something else answered, and costs no
-  more than the jamming an attacker could do anyway.
+  28.1.6). So does a complete set whose check fails.
+- **A partial set is dropped**, not failed, when no new frame of it has
+  arrived for **2 s**: a stray frame does not hold the window.
+- **Denying a pairing is cheap**: one differing frame ends the window. That
+  is accepted. The rider sees *failed* and opens another window; ignoring
+  the frame instead would let whoever sent first win silently.
 - A controller whose 4 tries of one frame all fail shows *failed*. The
   rider may try again while the window is open.
 - There is no role and no name in page 61. A component with no window
@@ -2457,10 +2479,14 @@ answer within the collection both fail, and the component takes neither
 (guideline section 5.5).
 
 **The pending slot.** After a clean collection both sides compute `K_slot =
-CMAC_PRK("RADIANT-act-slot\0" || PK_lo || PK_hi)` (section 10.1). The
+CMAC_PRK("RADIANT-act-slot\0" || PK_lo || PK_hi)` (section 10.1). A DH
+output of all zeros (a small-order public key) is refused, as
+`radiant_sec_pair` refuses it, and the window ends *failed*. Otherwise the
 component gives it a slot with the window's role, **pending**: the slot
-takes `Request Control` and nothing else, and is freed if no `Request
-Control` on it is accepted within **10 s** of the result.
+takes `Request Control` and nothing else, and is freed if it is not
+confirmed within **10 s** of the result. The component then shows
+*failed*. A slot taken for a new controller starts with no last counter
+and no results, whatever it held before.
 
 **The result frame** replaces the key set, in the even messages:
 
@@ -2468,16 +2494,19 @@ Control` on it is accepted within **10 s** of the result.
 |---|---|
 | 0 | 60 |
 | 1 | `0x00`: a 1-frame set |
-| 2 | Status: 0 accepted, the slot is pending key confirmation; 1 failed (two senders); 2 table full; 3 window ended with a set incomplete; 4-255 reserved |
+| 2 | Status: 0 accepted, the slot is pending key confirmation; 1 failed (two senders, a bad set check, or a refused key); 2 table full; 3 window ended with a set incomplete; 4-255 reserved |
 | 3 | Slot, 0-14 (`0xFF` none) |
 | 4-7 | Key id of the new `K_slot`: bytes 0-3 of `CMAC(K_slot, "id")` (section 14.2), `0xFFFFFFFF` with no slot |
 
 **Key confirmation.** The controller compares the key id with the one it
 computed. A different id means another controller's set was taken, or a
 man in the middle: it shows *failed*. A match: it reads the session id from
-page 48 and sends `Request Control` on page 32 with that slot. The
-component's tagged page 33 answer proves that both hold the same `K_slot`.
-Only then:
+page 48 and sends `Request Control` on page 32 with that slot. **The slot
+is confirmed by the first `Request Control` on it whose tag and counter
+verify, whatever its result** (a slot with no control description yet is
+answered *rejected: not configured*, section 16.4, and is confirmed all the
+same). The tagged page 33 answer proves to the controller that both hold
+the same `K_slot`. Only then:
 
 - the slot stops being pending and takes the window's role;
 - the component shows *joined* (guideline section 5.5), and the
@@ -2486,16 +2515,23 @@ Only then:
 - if page 1 carries `X_AUTH`, the component sends that slot the wrapped
   broadcast root (section 28.2.4).
 
-No root is ever sent on *failed*, on *table full*, on status 3, or to a
-pending slot.
+No root is ever sent on *failed*, on *table full*, on status 3, to a
+pending slot, or to a slot whose key is `K_open` (section 28.2.4).
 
-**Re-pairing the same controller.** Its fixed identity (record 7 of
-*Describe Controller*, section 16.4) arrives only after confirmation. When
-it arrives on the new slot, an older slot with the same identity is freed.
-Replacing is not removing, so it does not rotate the broadcast root
-(section 28.2.5). A full table refuses a new pairing before the identity is
-known, so re-pairing a remote into a full table needs one free slot, or the
-old one removed first.
+**Re-pairing the same controller** gives it a new slot and replaces
+nothing. Its fixed identity (record 7 of *Describe Controller*, decision
+32) is self-declared, so on RadiANT it is only shown: an app uses it to
+see that two slots are one controller. The old slot goes by one of:
+
+- the controller itself: `Remove Controller` naming its old slot, sent on
+  that slot under the old `K_slot`. Every role may remove its own slot
+  (section 15.1);
+- an app;
+- the 10 s hold.
+
+Each is a removal, and rotates the broadcast root (section 28.2.5). A full
+table refuses a new pairing, so re-pairing into a full table needs one free
+slot, or the self-removal first.
 
 **One rule for the window's end.** The window takes page 61 frames until
 its 60 s run out or the collection ends, whichever is first. After that
@@ -2503,8 +2539,8 @@ page 60 carries only:
 
 1. the result frame: until the pending slot is confirmed or freed (at most
    10 s); for status 1, 2 or 3, for 3 s;
-2. then, if a slot was confirmed and page 1 carries `X_AUTH`, the wrapped
-   root: 3 passes of its 4 frames;
+2. then, if a slot was confirmed and page 1 carries `X_AUTH`, the root
+   set: 3 passes of its 5 frames;
 3. then nothing: page 60 stops, the standby grid may slow down, and the
    routine pages resume.
 
@@ -2523,9 +2559,10 @@ Control` is not answered within 5 s of the result.
 | Tries of one page 61 frame | 4 |
 | Collection after the set is complete | 1 s |
 | Controller's wait for the result | 5 s after its sixth frame was acknowledged |
+| A partial page 61 set with no new frame | Dropped after 2 s |
 | Pending slot, unconfirmed | Freed 10 s after the result |
 | Result frame on the air | Until confirmed or freed; 3 s for status 1-3 |
-| Wrapped root | 3 passes of its 4 frames (24 messages) |
+| Root set | 3 passes of its 5 frames (30 messages) |
 
 **Counted:** windows opened, completed, failed by two senders, pending
 slots freed unconfirmed, page 61 frames ignored. They go on page 53 as a
@@ -2572,10 +2609,13 @@ removed (ruling 12). It is optional, declared, and off by default.
   grid, and it starts at the slot that standby keeps (the rotation moves on
   only there, section 13.3). Awake, the 30 frames of a step share an index;
   in standby the step's one frame has it.
-- **Through sleep** the index follows the component's clock. A component
-  whose clock stops in sleep starts a new key epoch when it wakes.
-- **When the index would pass 2^24 - 1**, the component starts a new key
-  epoch.
+- **Page 1 is frozen within a period.** Every copy of page 1 sent in one
+  message period carries the same 8 bytes, byte 7 included. New state goes
+  out in the next period.
+- **A new key epoch whenever the index would restart**: when it would pass
+  2^24 - 1, after a sleep that stopped the component's clock, and after
+  anything else that loses the index. The index never restarts under one
+  key epoch.
 
 How a receiver computes the index is in section 28.2.7.
 
@@ -2585,14 +2625,18 @@ How a receiver computes the index is in section 28.2.7.
 |---|---|
 | 0 | 49 |
 | 1 | 3 |
-| 2 | Bits 0-3 W, the window: 2, 4 or 8. Bits 4-7 the broadcast root's generation, its low 4 bits (section 28.2.5) |
+| 2 | Generation of the broadcast root: its low 8 bits (section 28.2.5) |
 | 3-4 | Key epoch, uint16 (section 28.2.4) |
 | 5-7 | Message index of this message, uint24 |
 
-Sent only when page 1 carries `X_AUTH`: in the discovery rotation with
-subpages 0-2 (section 13.3), in the first message after waking, and in the
-first message of a new key epoch or a new generation. It is not
-authenticated: section 28.2.7 says what a receiver may do with it.
+Sent only when page 1 carries `X_AUTH`: every fourth discovery message
+(one message in 256, section 13.3), the first message after waking, and
+the first message of a new key epoch or a new generation. In the rotation
+it is clear and not authenticated. A slot holder may ask for it with Query,
+and then gets it tagged (section 14.3); it takes a tagged one only within
+4 message periods of sending the Query. Section 28.2.7 says what a
+receiver may do with each. W is not in it: W is pinned with the root
+(section 28.2.4).
 
 #### 28.2.4 The keys
 
@@ -2600,60 +2644,91 @@ authenticated: section 28.2.7 says what a receiver may do with it.
   other key the component holds (ruling 12). It derives **only the page 1
   key**: never a command key, an encryption key or an identity key. It is
   not a `K_root` of [radiant-security.md](radiant-security.md) section
-  3.4, and its labels are its own.
+  3.4, and its labels are its own. **W is fixed for the life of a root**
+  and delivered with it.
 - **The key epoch** `E`, uint16, per root. The component keeps it in flash
   and advances it **before first use**, the rule of `radiant_node_ident`:
-  at each new session id, at each new epoch the index forces (section
-  28.2.2), and after a sleep that stopped its clock. So under one root an
-  `E` is never used twice, and (`E`, index) never repeats. When `E` would
-  wrap, the component draws a new root (section 28.2.5).
+  at each new session id and at each new key epoch section 28.2.2 calls
+  for. So under one root an `E` is never used twice, and (`E`, index)
+  never repeats. When `E` would wrap, the component draws a new root
+  (section 28.2.5).
+- **Fail closed.** If a flash write of `E` or of a rotation fails, the
+  component sends page 1 with byte 7 `0xFF` and no subpage 3 until a write
+  succeeds. Its receivers see page 1 unverified.
 - **The page 1 key** `K_p1 = radiant_sec_kdf(K_bcast, "pg1", E,
   base_devnum)`: the existing KDF with its own label, `E` in the epoch
   field, and the component's base device number as the pinned KDF has it
   ([radiant-security.md](radiant-security.md) section 3.3). A component
   never re-rolls its device number, so it is also the number on the air.
-- **Delivered to a confirmed RadiANT slot only**, never on *failed* or to a
-  pending slot (section 28.1.6), wrapped under that slot's key with the
-  enrolment wrap construction: `K_wrap = radiant_sec_kdf(K_slot, "bkw", G,
-  base_devnum)`, `K_wmac = radiant_sec_kdf(K_slot, "bkm", G,
-  base_devnum)`, where G is the root's full 32-bit generation, nonce `n =
-  nonce_block(0, base_devnum, 0, 0x06)`, `ct = AES-CTR(K_wrap, n,
-  K_bcast)`, and the 24 bytes `ct || trunc64(CMAC(K_wmac, n || ct))`. A new
-  generation gives new wrap keys, so a key and nonce never repeat.
-- **On the air** the 24 bytes go as a 4-frame set on page 60, byte 1
-  `(index << 4) | 3` (`0x03`, `0x13`, `0x23`, `0x33`), bytes 2-7 the bytes
-  6 x index to 6 x index + 5, in the even messages, 3 passes (24
-  messages: 6 s at 4 Hz, 3 s at 8 Hz). They go right after the tagged page
-  33 that answers the slot's `Request Control`, one slot's delivery at a
-  time. The frames name no slot: the controller that was just answered
-  takes them, and the tag tells it whether they are its own.
-- **A controller that missed them** has heard no root that unwraps within
-  32 messages of its answer. It sends `Request Control` again, at most
-  three times, and otherwise uses page 1 unverified.
+- **Who gets the root.** A confirmed RadiANT slot (section 28.1.6), and a
+  slot added by the app route (`Add Controller`, transport 0, section
+  15.1), whose `K_slot` came over a secured link, once its first `Request
+  Control` verifies. **Never a slot whose key is `K_open`**: anyone can
+  compute that key, so a root wrapped under it would be public. A
+  component with an open pairing policy may still carry `X_AUTH`; its open
+  slots never get the root.
+- **The root set**, 30 bytes, wrapped under that slot's key with the
+  enrolment wrap construction plus authenticated fields:
+  `K_wrap = radiant_sec_kdf(K_slot, "bkw", G, base_devnum)`, `K_wmac =
+  radiant_sec_kdf(K_slot, "bkm", G, base_devnum)`, where G is the root's
+  full 32-bit generation; nonce `n = nonce_block(0, base_devnum, 0, 0x06)`;
+  `ct = AES-CTR(K_wrap, n, K_bcast)`; `mac = trunc64(CMAC(K_wmac, n || ct
+  || G[4 LE] || W || session_id[4 LE] || counter[4 LE] || slot))`; and the
+  set is `ct || mac || G[4 LE] || W || 0xFF`. The session id, the counter
+  and the slot are those of the `Request Control` the set answers, and are
+  not on the air. G is in the wrap keys and under the MAC, and W under the
+  MAC, so neither can be changed on the air; and a set of the controller's
+  own G proves that G was current when that `Request Control` was
+  accepted, so a recorded set cannot be replayed as fresh.
+- **On the air** the set goes as 5 frames on page 60, byte 1 `(index << 4)
+  | 4` (`0x04`, `0x14`, ... `0x44`), bytes 2-7 the bytes 6 x index to 6 x
+  index + 5, in the even messages, 3 passes (30 messages: 7.5 s at 4 Hz,
+  3.75 s at 8 Hz). It goes right after the tagged page 33 that answers the
+  slot's `Request Control`, **after every accepted `Request Control`** while
+  page 1 carries `X_AUTH`, one slot's delivery at a time. The frames name
+  no slot: the controller that was just answered takes them, and the tag
+  tells it whether they are its own.
+- **The controller keeps the highest G** it has unwrapped for that
+  pairing (that `K_slot`), in flash, and refuses a set whose G is below it.
+  The same G is the root it already holds. A new pairing starts with none.
+- **A controller that missed the set** has unwrapped nothing within 40
+  messages of its answer. It sends `Request Control` again, at most three
+  times, and otherwise uses page 1 unverified.
 - **Out of band**, for a listener that is not a controller: a direct
-  listener's binding is the maker's business in v1 (section 12.3), with
-  the key ([radiant-security.md](radiant-security.md) section 8).
+  listener's binding is the maker's business in v1 (section 12.3). It gets
+  the root, G and W together ([radiant-security.md](radiant-security.md)
+  section 8).
 - **Not over BLE** in v1: a BLE client does not need it (section 28.2.1).
 
 #### 28.2.5 Rotation
 
-- **When.** The component draws a new `K_bcast` when it removes a slot that
-  was sent the root (`Remove Controller`, the undo press, the 10 s hold),
-  and at a factory reset. Replacing a slot by re-pairing the same identity
-  is not a removal. A full rotation also follows a wrap of `E`.
-- **The generation** `G` is a uint32 kept in flash and advanced before the
-  new root is used. Subpage 3 carries its low 4 bits; the wrap carries all
-  of it through the wrap keys. `E` starts again at 0 under the new root.
-- **Who gets the new root.** Each remaining RadiANT slot that held the old
-  root, at its next accepted `Request Control`, as at pairing (section
-  28.2.4). A controller that sees subpage 3's generation differ from its
-  own root's sends `Request Control` at its next exchange to get it.
-- **A removed controller** holds the old root. Its windows stop verifying
-  at the rotation, and it is never sent the new one.
+- **When.** The component draws a new `K_bcast` when it removes **any
+  RadiANT slot whose key is not `K_open`** (`Remove Controller`, the undo
+  press, the 10 s hold), whether or not that slot was sent the root, and
+  at a factory reset. It keeps no record of who was sent it. A full
+  rotation also follows a wrap of `E`. A pending slot freed unconfirmed
+  (section 28.1.6) is not a removal: it was never sent the root, and the
+  root is not rotated.
+- **One flash record.** The slot's removal, G + 1, the new root and `E` =
+  0 are written as one record, so no restart can leave a removed slot with
+  the current root, two roots under one G, or an old `E` under a new root.
+  **G survives a factory reset**, so a generation is never reused for a
+  component, and one (`K_slot`, G) never wraps two roots.
+- **A failed write changes nothing.** The slot stays, `Remove Controller`
+  ends *failed* (reason 7), and the undo press and the 10 s hold show
+  *failed* (guideline section 5.5). Page 1 fails closed (section 28.2.4).
+- **Who gets the new root.** Each remaining slot that may hold it, at its
+  next accepted `Request Control` (section 28.2.4). A controller that hears
+  subpage 3's generation differ from its own root's sends `Request Control`
+  at its next exchange, and for that cause at most once per 256 message
+  periods.
+- **A removed controller** holds the old root, and is never sent the new
+  one. From the rotation on it can neither verify nor forge for a receiver
+  that holds the new root, or that obeys rule 3 of section 28.2.7.
 - **What a stale holder sees**: subpage 3's generation is not its own,
-  and no window verifies. It reports page 1 as unverified, and, if it holds
-  a slot, asks for the new root. An out-of-band holder stays unverified
-  until its maker's app gives it the new root.
+  every 256 messages. By rule 3 of section 28.2.7 it gives no verified
+  verdict until it is re-keyed, and reports page 1 unverified. A slot holder asks for the new
+  root; an out-of-band holder waits for its maker's app.
 
 #### 28.2.6 The tag and the rotation of pages
 
@@ -2670,88 +2745,165 @@ authenticated: section 28.2.7 says what a receiver may do with it.
   `E`.
 - **Byte 7 of page 1** in message *m* is byte *m* mod W of the previous
   window's tag, and `0x00` in the first window of a key epoch, as stock.
-  The repeats of one message carry the same byte.
 - **Whole windows for routine pages.** A component sends its routine pages
   (extended state, discovery, pages 52-57, 80-82) in whole windows: W
   consecutive messages of other pages, starting at a window boundary. A
-  page that must go out at once (page 33 after a change, page 34, page 48
-  after *rejected: stale session*, page 60) may break a window.
-- **W is declared** in subpage 3, and **W = 4** is the recommended value
-  (ruling 9): a 32-bit tag, for a listener that acts on what it hears.
-  W = 2 gives about 9 hours per expected forged window at 4 Hz
+  page that must go out at once (page 33 after a change, page 34, page 60)
+  may break a window.
+- **Stale-session answers take a whole clear window.** The answer and
+  page 48 fill one window together, at most one window in any 4W messages
+  (section 14.1). A stranger sending keyless page 32 frames with a wrong
+  session byte cannot crowd page 1 out.
+- **W** is fixed with the root and **4 is the recommended value** (ruling
+  9): a 32-bit tag, for a listener that acts on what it hears. W = 2 gives
+  about 9 hours per expected forged window at 4 Hz
   ([radiant-security.md](radiant-security.md) section 7.5), enough for a
-  display.
+  display. W = 8 is allowed.
 
 #### 28.2.7 The receiver
 
-A keyed receiver keeps, per component: the generation of the root it
-holds; a **floor**, the highest (`E`, index) of a window it has verified
-under that root; and an **anchor** (an `E`, an index and the time of a
-message with it), or none.
+A keyed receiver keeps, per component: the root, its full G and its W; a
+**floor**, the highest (`E`, index) it has raised under that root (rule 7);
+an **anchor** (an `E`, an index and the time of a message with it), or
+none; up to 4 tentative anchors; and the time of the last generation
+mismatch it heard. It keeps the floor's `E` in flash where it can.
 
 1. **The index of a message** is the anchor's index plus the message
    periods between the two, rounded to the nearest. On the standby grid,
    a receiver at 8190 counts hears one frame a period; one at 273 counts
    counts 30 slots a period, starting at a slot where the rotation moved
    on.
-2. **Never below the floor.** A window whose `E` is below the floor's, or
+2. **One copy per period.** The receiver absorbs the first copy of page 1
+   it hears in a period. The window's verdict covers only copies equal to
+   it. Two different copies of page 1 in one period make that window
+   unverified.
+3. **The generation.** Once the receiver hears any subpage 3 whose
+   generation is not the low 8 bits of its root's G, it gives **no
+   verified verdict** until the suspension ends. A **slot holder** (a slot
+   that may be sent the root, so not one keyed by `K_open`) ends it only
+   with a root set of its own G that answers a `Request Control` sent
+   after the mismatch (section 28.2.4); it has no timeout, since the holder
+   can always ask. Any other receiver, a **listener with no slot**
+   included, ends it 1024 message periods
+   after the last such subpage 3 it heard, or by being re-keyed. After a
+   real rotation the component shows the new generation every 256
+   messages, a pairing window included (section 28.1.1), so a listener
+   that keeps hearing it stays suspended until it is re-keyed.
+4. **Never below the floor.** A window whose `E` is below the floor's, or
    whose start index is at or below the floor's under the same `E`, is
    never judged verified.
-3. **Subpage 3 with no anchor.** It is taken as a tentative anchor when its
-   generation matches the root held and it is above the floor. It becomes
-   the anchor when a window verifies under it. Data stays unverified until
+5. **With no anchor.** A slot holder takes its anchor only from a tagged
+   subpage 3 that answers a Query it sent within the last 4 message
+   periods. A listener with no slot keeps up to **4 tentative anchors**,
+   each from a clear subpage 3 above the floor whose `E` is at most 4096
+   above the floor's (any `E` with no floor yet; ruling 13). A fifth replaces the
+   oldest, and each is dropped 16W messages after it was heard unless a
+   window verifies under it. The first one a window verifies under becomes
+   the anchor, and the others are dropped. Data stays unverified until
    then.
-4. **Subpage 3 with an anchor** moves nothing by itself. Under the same `E`
-   it is ignored unless it is within 2 message periods of the estimate.
-   With a higher `E` it is a tentative anchor for the new epoch, adopted
-   only when a window verifies under it. So a new session is adopted only
-   from a verified window.
-5. **Slew.** A verified window moves the anchor by at most a sixteenth of a
-   period (the stock rule, [radiant-security.md](radiant-security.md)
-   section 3.1), and raises the floor.
-6. **After 600 s without a verified window** the anchor is dropped, and
-   rule 3 applies again; the floor stays. 600 s is half the time two
-   100 ppm clocks need to drift half of a 4 Hz period apart.
-7. **A receiver without the key** reads page 1 as the telemetry it is and
-   ignores byte 7. Every receiver ignores page 1 byte 7 unless it holds the
-   key.
-8. **Delivery** is stock: data at once, marked unverified, and the verdict
-   W to 2W-1 messages later. A direct listener that verifies uses only
-   verified values (section 12.3).
+6. **With an anchor.** A clear subpage 3 under the same `E` either agrees
+   with the estimate within 2 message periods, and changes nothing, or is
+   ignored. A clear subpage 3 with a higher `E`, at most 4096 above the
+   floor's, becomes a tentative anchor (rule 5) for a listener with no
+   slot; the anchor moves to it when a window verifies under it. A slot
+   holder moves to a higher `E` only from a tagged subpage 3 (rule 5).
+   A listener with no slot that missed more than 4096 key epochs is
+   re-keyed by its maker's app.
+7. **Slew and the floor.** A verified window moves the anchor by at most a
+   sixteenth of a period (the stock rule,
+   [radiant-security.md](radiant-security.md) section 3.1). The floor is
+   raised, to the later window, only when the next window judged under
+   the same anchor also verifies: two in a row, so one lucky forgery under
+   a forged anchor cannot lift it.
+8. **Judging.** A window is judged first under the anchor, if there is
+   one; a verified judgement there is not charged to the judgement budget
+   (section 28.2), a failed one is. Then, if the budget allows, it is
+   judged under one tentative anchor, the candidates taken in turn from
+   window to window. Every failed judgement is charged as stock: one per W
+   periods after one spare. So a forger still gets about one charged guess
+   per window, one chance in 2^8W (2^-32 at W = 4) of a verified forged
+   window, whatever the number of candidates; it needs one such window to
+   have a forged anchor adopted, and two in a row under it to raise the
+   floor. Once the anchor's judgement has failed in a window, the anchor
+   takes its turn with the candidates from then on, still one charged
+   judgement per window, so a stale anchor (after the component's power
+   cycle starts a new key epoch) cannot starve the new epoch's candidate.
+9. **Anchor life.** After **1200 message periods** without a verified
+   window (300 s at 4 Hz, 150 s at 8 Hz) the anchor is dropped, and rule 5
+   applies again; the floor stays. Two clocks within 100 ppm each drift at
+   most 200 ppm apart: 0.24 of a period in 1200, under the half period
+   that rounding allows.
+10. **The declaration.** A keyed receiver that reads the declaration bit
+   off, or hears no subpage 3, gives no verdict: page 1 is unverified.
+11. **A receiver without the key** reads page 1 as the telemetry it is and
+    ignores byte 7. Every receiver ignores page 1 byte 7 unless it holds
+    the key.
+12. **Delivery** is stock: data at once, marked unverified, and the verdict
+    W to 2W-1 messages later. A direct listener that verifies uses only
+    verified values (section 12.3).
 
 #### 28.2.8 Threat model and accepted limits
 
 What it protects against:
 
-- **A forged page 1** from anyone without `K_bcast`: at W = 4 one chance in
-  2^32 per window, with the stock judgement budget.
+- **A forged page 1** from anyone without the current `K_bcast`: at W = 4
+  one chance in 2^32 per window, with the stock judgement budget.
 - **A replayed page 1**, from this key epoch or an earlier one, to a
   receiver that has verified a later window (the floor).
-- **A removed controller**, from the next rotation on: it can neither
-  verify nor forge under the new root.
-- **A forged subpage 3**: it can deny verification for a while, but cannot
-  move an anchor that is verifying, and cannot make a forgery verify.
+- **A removed controller**, from the rotation on, against every holder of
+  the new root and every holder that obeys rule 3 (but see limit 3).
+- **A forged subpage 3**: it can suspend verdicts, of a listener with no
+  slot for 1024 periods after the last one, of a slot holder until its
+  next root set (rule 3), and offer tentative anchors. It cannot move a
+  verifying anchor or lower the floor. A forged anchor is adopted only
+  under a forged window, and raises the floor only under two forged
+  windows in a row (one chance in 2^64 at W = 4, rule 8), and then by at
+  most 4096 epochs.
+- **A downgrade of W or a rollback of G**: both come with the root, under
+  its MAC, bound to the `Request Control` it answers; a controller refuses
+  a G below its own for that pairing.
 
 Accepted limits:
 
-1. **Any holder of `K_bcast` can forge page 1.** It is a group key: every
-   confirmed RadiANT controller and every out-of-band holder has it.
-2. **A receiver with no floor** (just keyed, or restarted, since floors
-   are kept in RAM) can be fed a recording of an earlier key epoch of the
-   current root as current, until it verifies a later window.
-3. **Data is delivered before its verdict.** A listener that acts on page 1
+1. **Any holder of the current `K_bcast` can forge page 1.** It is a group
+   key: every confirmed RadiANT controller and every out-of-band holder
+   has it. Such a holder can also walk a victim's flash-kept floor up, by
+   up to 4096 epochs at a time, past the genuine stream, which then stays
+   unverified for that victim until the next rotation.
+2. **A listener with no slot can be time-shifted.** With no anchor (just
+   keyed, restarted, or 1200 periods without a verified window) it accepts
+   any recording above its floor as current, however old. A listener that
+   cannot keep its floor in flash loses even that across a restart. A slot
+   holder can be shifted by at most 4 message periods: it anchors only on
+   a tagged subpage 3 it asked for within the last 4, so an attacker can
+   only delay the genuine answer. A listener with no slot that missed more
+   than 4096 key epochs cannot re-anchor until its maker's app re-keys it.
+3. **An out-of-band holder that has not been re-keyed stays forgeable by a
+   removed controller** if it ignores rule 3, and stays unverified if it
+   obeys it, until its maker's app gives it the new root. Its suspension
+   lapses after 1024 periods without a subpage 3 heard, by absence (out of
+   hearing for 256 s at 4 Hz), by loss of those frames, or by a removed
+   controller jamming them; it then verifies under the old root again, and
+   the removed controller can forge to it.
+4. **The generation on the air is 8 bits.** A holder that misses 256
+   rotations in a row sees its own generation again, and is open to a
+   controller removed 256 rotations earlier.
+5. **Data is delivered before its verdict.** A listener that acts on page 1
    waits W to 2W-1 messages for it.
-4. **Denial.** Jamming, injected frames and a forged subpage 3 can keep
-   windows from verifying. None of them can make a forged window verify.
-5. **Out-of-band holders** are not re-keyed by a rotation; their maker's
-   app must give them the new root.
-6. **Pairing is unauthenticated** apart from physical presence: one window,
+6. **Denial is cheap.** Jamming, injected frames and a forged subpage 3 can
+   keep windows from verifying (one forged generation mismatch: 1024
+   periods, 256 s at 4 Hz, for a listener with no slot; until its next
+   root set for a slot holder), and one differing page 61 frame ends a pairing
+   window. None of them can make a forged window verify.
+7. **Pairing is unauthenticated** apart from physical presence: one window,
    one set per collection, the key-id check, proximity and lowered power.
    A man in the middle inside the window, close enough to win, gets a slot
    and the root. There is no fingerprint, because a remote has no screen.
-7. **No confidentiality.** Page 1 stays public, as all telemetry is.
-8. **Holders between rotation and their next `Request Control`** see page 1
-   unverified.
+8. **No confidentiality.** Page 1 stays public, as all telemetry is.
+9. **Holders between a rotation and their next `Request Control`** see
+   page 1 unverified, unless they have not yet heard the new generation:
+   up to 256 message periods after a rotation they missed, while their
+   anchor is still alive, a removed controller's forgery verifies.
 
 ### 28.3 A remote's settings
 

@@ -1106,13 +1106,16 @@ class Section28FrameTests(unittest.TestCase):
         pub = bytes(range(32))
         kinds = [A.decode_pairing_frame(A.encode_key_frame(60, 3, pub))["frame"],
                  A.decode_pairing_frame(A.encode_key_frame(61, 0, pub))["frame"],
-                 A.decode_pairing_frame(A.encode_root_frame(2, bytes(24)))["frame"],
+                 A.decode_pairing_frame(A.encode_root_frame(4, bytes(30)))["frame"],
                  A.decode_pairing_frame(A.encode_pairing_result(0, 1, 5))["frame"]]
         self.assertEqual(kinds, ["key", "key", "root", "result"])
+        self.assertEqual(A.encode_root_frame(4, bytes(30))[1], 0x44)
         with self.assertRaises(ValueError):
             A.encode_key_frame(60, 0, pub)
         with self.assertRaises(ValueError):
             A.encode_key_frame(61, 6, pub)
+        with self.assertRaises(ValueError):
+            A.encode_root_frame(5, bytes(30))
 
     def test_bad_key_set_check(self):
         pub = bytes(range(32))
@@ -1123,18 +1126,28 @@ class Section28FrameTests(unittest.TestCase):
         self.assertIs(got[-1], False)
 
     def test_subpage3_layout(self):
-        fields = {"subpage": 3, "w": 4, "generation": 5, "key_epoch": 7,
+        fields = {"subpage": 3, "generation": 5, "key_epoch": 7,
                   "message_index": 70000}
         data = A.encode_page(0, fields, page=49)
-        self.assertEqual(data.hex(), "3103540700701101")
+        self.assertEqual(data.hex(), "3103050700701101")
         got = A.decode_page(0, data)
         self.assertEqual({k: got[k] for k in fields}, fields)
 
-    def test_wrap_round_trip(self):
-        wrapped = S28.bcast_wrap(KEY1, 70, 0x1234, KEY2)
-        self.assertEqual(S28.bcast_unwrap(KEY1, 70, 0x1234, wrapped), KEY2)
-        self.assertIsNone(S28.bcast_unwrap(KEY1, 71, 0x1234, wrapped))
-        self.assertIsNone(S28.bcast_unwrap(KEY3, 70, 0x1234, wrapped))
+    def test_root_set_binds_its_request_control(self):
+        root_set = S28.bcast_wrap(KEY1, 70, 0x1234, KEY2, 4, 99, 1000, 2)
+        self.assertEqual(len(root_set), 30)
+        self.assertEqual(S28.bcast_unwrap(KEY1, 0x1234, root_set, 99, 1000, 2),
+                         (KEY2, 70, 4))
+        for args in ((98, 1000, 2), (99, 1001, 2), (99, 1000, 3)):
+            self.assertIsNone(S28.bcast_unwrap(KEY1, 0x1234, root_set, *args))
+        forged = bytearray(root_set)
+        forged[24] ^= 1                                  # G on the air
+        self.assertIsNone(S28.bcast_unwrap(KEY1, 0x1234, bytes(forged), 99,
+                                           1000, 2))
+        forged = bytearray(root_set)
+        forged[28] = 2                                   # W on the air
+        self.assertIsNone(S28.bcast_unwrap(KEY1, 0x1234, bytes(forged), 99,
+                                           1000, 2))
 
     def test_beacon_from_state(self):
         c = make("gear_changer", table_size=4, gear_count=11)
@@ -1149,6 +1162,12 @@ def step(c):
     tx = c.radiant_message()
     c.clock.advance(c.observer_period_ms())
     return tx
+
+
+def request_control(c, pairer, ctl, fields=REQUEST):
+    pairer.request_sent(c.session_id, ctl.counter)
+    n = ctl.send(fields)
+    return ctl.results[n]
 
 
 def pair_over_air(c, pairer, others=(), confirm=True, limit=600):
@@ -1171,8 +1190,7 @@ def pair_over_air(c, pairer, others=(), confirm=True, limit=600):
         if pairer.state == "confirming" and confirm and ctl is None:
             ctl = A.RadiantController(pairer.k_slot, pairer.slot, c.device_type,
                                       c.devnum, c.clock, component=c)
-            n = ctl.send(REQUEST)
-            pairer.answered(ctl.results[n][0] == A.COMPLETED)
+            pairer.answered(request_control(c, pairer, ctl)[0] == A.COMPLETED)
         if pairer.state in ("failed", "table full"):
             break
         if pairer.state == "confirming" and not confirm:
@@ -1208,8 +1226,22 @@ class PairingTests(unittest.TestCase):
                                       "request_sequence": 1, "n": 1})[0],
                          A.EXECUTING)
 
-    def test_pending_slot_takes_request_control_only_then_is_freed(self):
+    def test_rejected_request_control_still_confirms(self):
         c = make("suspension")
+        c.open_window(A.WINDOW_REMOTE)
+        p = S28.RadiantPairer(c.clock)
+        pair_over_air(c, p, confirm=False, limit=200)
+        ctl = A.RadiantController(p.k_slot, p.slot, c.device_type, c.devnum,
+                                  c.clock, component=c)
+        got = request_control(c, p, ctl, dict(REQUEST, description_revision=3))
+        self.assertEqual(got, (A.REJECTED, A.R_NOT_CONFIGURED))
+        self.assertFalse(c.slots[p.slot].pending)
+        for _ in range(60):
+            step(c)
+        self.assertIsNotNone(c.slots[p.slot])            # not freed
+
+    def test_pending_slot_takes_request_control_only_then_is_freed(self):
+        c = make("suspension", section28=S28.ComponentSection28(x_auth=True))
         c.open_window(A.WINDOW_REMOTE)
         p = S28.RadiantPairer(c.clock)
         pair_over_air(c, p, confirm=False, limit=200)
@@ -1220,10 +1252,13 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(run(c, ctl, {"opcode": A.OP_SET_POSITION,
                                       "semantic": 2}),
                          (A.REJECTED, A.R_NOT_PERMITTED))
+        self.assertEqual(c.s28.root_queue, [])            # no root to it
+        gen = c.s28.generation
         for _ in range(60):
             step(c)
         self.assertIsNone(c.slots[p.slot])
         self.assertEqual(c.pair_counts["pending_freed"], 1)
+        self.assertEqual(c.s28.generation, gen)           # not a removal
         p.tick()
         self.assertEqual(p.state, "failed")             # 5 s answer wait
 
@@ -1244,6 +1279,24 @@ class PairingTests(unittest.TestCase):
         c.radiant_receive(frame)
         c.radiant_receive(frame)
         self.assertEqual(c.pair_counts.get("failed_two", 0), 0)
+
+    def test_partial_set_dropped_after_2_s(self):
+        c = make("dropper")
+        c.open_window(A.WINDOW_REMOTE)
+        c.radiant_receive(A.encode_key_frame(61, 0, bytes(range(32))))
+        c.advance(2100, step=50)
+        self.assertEqual(c.s28.win["held"], {})
+        c.radiant_receive(A.encode_key_frame(61, 0, bytes(range(1, 33))))
+        self.assertEqual(c.pair_counts.get("failed_two", 0), 0)
+
+    def test_small_order_key_is_refused(self):
+        c = make("dropper")
+        c.open_window(A.WINDOW_REMOTE)
+        for i in range(6):
+            c.radiant_receive(A.encode_key_frame(61, i, bytes(32)))
+        c.advance(1100, step=50)
+        self.assertEqual(c.s28.win["status"], A.PAIR_FAILED)
+        self.assertEqual(c.used_slots(), [])
 
     def test_room_zero_is_table_full_with_no_exchange(self):
         c = make("suspension", table_size=1)
@@ -1277,10 +1330,23 @@ class PairingTests(unittest.TestCase):
     def test_incomplete_set_at_window_end_is_status_3(self):
         c = make("brake")
         c.open_window(A.WINDOW_REMOTE)
-        c.radiant_receive(A.encode_key_frame(61, 0, bytes(range(32))))
         for _ in range(int(A.WINDOW_MS / c.observer_period_ms()) + 2):
+            if c.s28.win and c.s28.win["state"] == "taking":
+                c.radiant_receive(A.encode_key_frame(61, 0, bytes(range(32))))
             step(c)
         self.assertEqual(c.s28.win["status"], A.PAIR_INCOMPLETE)
+
+    def test_repairing_replaces_nothing(self):
+        c = make("suspension")
+        first = lever_like(c, KEY1)
+        second = lever_like(c, KEY2)
+        self.assertIsNotNone(c.slots[first.slot])
+        self.assertIsNotNone(c.slots[second.slot])
+
+    def test_page61_outside_a_window_is_counted(self):
+        c = make("dropper")
+        c.radiant_receive(A.encode_key_frame(61, 0, bytes(32)))
+        self.assertEqual(c.pair_counts["ignored"], 1)
 
     def test_strength_pairs_too(self):
         c = make("strength")
@@ -1289,19 +1355,34 @@ class PairingTests(unittest.TestCase):
         state, _ = pair_over_air(c, p)
         self.assertEqual(state, "joined")
 
-    def test_page61_outside_a_window_is_counted(self):
-        c = make("dropper")
-        c.radiant_receive(A.encode_key_frame(61, 0, bytes(32)))
-        self.assertEqual(c.pair_counts["ignored"], 1)
+
+def lever_like(c, key):
+    """A RadiANT controller that describes itself with one identity."""
+    ctl = radiant(c, key, request=False)
+    ctl.send({"opcode": A.OP_DESCRIBE, "record": 0, "b1": 1, "b2": 2 | 1 << 2,
+              "b3": 0, "b4": 1, "b5": 0, "b6": 1})
+    ctl.send({"opcode": A.OP_DESCRIBE, "record": 1, "b1": 0, "b2": A.FN_HARDER,
+              "b3": 0xFF, "b4": 0xFF, "b5": 0xFF, "b6": 0xFF})
+    ctl.send({"opcode": A.OP_DESCRIBE, "record": 7, "b1": 0x11, "b2": 0x22,
+              "b3": 0x33, "b4": 0x44, "b5": 0xFF, "b6": 0xFF})
+    return ctl
+
+
+def hear_step(c, r):
+    """One message heard by receiver r at the time it was sent."""
+    t = c.now
+    page = step(c).packets[0]
+    r.hear(page, t)
+    return page
 
 
 class XAuthTests(unittest.TestCase):
     def component(self, kind="tire", **kw):
         return make(kind, section28=S28.ComponentSection28(x_auth=True, **kw))
 
-    def receiver(self, c):
-        return S28.XAuthReceiver(c.s28.k_bcast, c.s28.generation, c.devnum,
-                                 c.observer_period_ms())
+    def receiver(self, c, **kw):
+        return S28.XAuthReceiver(c.s28.k_bcast, c.s28.generation, c.s28.w,
+                                 c.devnum, c.observer_period_ms(), **kw)
 
     def test_off_by_default(self):
         c = make("tire")
@@ -1320,11 +1401,38 @@ class XAuthTests(unittest.TestCase):
                      if p[0] == 1)
         self.assertEqual(page1[7], 0x00)                  # first window
 
-    def test_receiver_verifies_every_window(self):
+    def test_subpage3_one_message_in_256(self):
+        c = self.component()
+        pages = [step(c).packets[0] for _ in range(1030)]
+        sub3 = [i for i, p in enumerate(pages) if p[0] == 49 and p[1] == 3]
+        self.assertEqual(len(sub3), 1 + 4)                # waking, then 4
+
+    def test_page1_frozen_within_a_period(self):
+        c = self.component("aero")
+        a = c.page1()
+        c.position = 80.0
+        c.state_page_changed() if hasattr(c, "state_page_changed") else None
+        self.assertEqual(c.page1(), a)
+        c.clock.advance(c.observer_period_ms())
+        self.assertNotEqual(c.page1()[:7], a[:7])
+
+    def test_fail_closed(self):
+        c = self.component()
+        c.s28.flash_ok = False
+        self.assertEqual(c.page1()[7], 0xFF)
+        self.assertIsNone(c.s28.subpage3(c))
+        ctl = radiant(c, KEY1)
+        app = ble(c)
+        app.send({"opcode": A.OP_REMOVE_CONTROLLER, "slot": ctl.slot})
+        self.assertEqual(app.result(A.OP_REMOVE_CONTROLLER),
+                         (A.FAILED, A.R_FAULT))
+        self.assertIsNotNone(c.slots[ctl.slot])
+
+    def test_listener_verifies_every_window_and_raises_its_floor(self):
         c = self.component()
         r = self.receiver(c)
         for _ in range(800):
-            r.hear(step(c).packets[0], c.now)
+            hear_step(c, r)
         self.assertGreater(len(r.verdicts), 50)
         self.assertTrue(all(ok for _e, _s, ok in r.verdicts))
         self.assertIsNotNone(r.floor)
@@ -1342,10 +1450,10 @@ class XAuthTests(unittest.TestCase):
 
     def test_wrong_root_never_verifies(self):
         c = self.component()
-        r = S28.XAuthReceiver(KEY3, c.s28.generation, c.devnum,
+        r = S28.XAuthReceiver(KEY3, c.s28.generation, 4, c.devnum,
                               c.observer_period_ms())
         for _ in range(300):
-            r.hear(step(c).packets[0], c.now)
+            hear_step(c, r)
         self.assertTrue(r.verdicts)
         self.assertFalse(any(ok for _e, _s, ok in r.verdicts))
 
@@ -1354,22 +1462,43 @@ class XAuthTests(unittest.TestCase):
         r = self.receiver(c)
         recorded = []
         for _ in range(400):
-            tx = step(c)
-            recorded.append(tx.packets[0])
-            r.hear(tx.packets[0], c.now)
+            recorded.append(hear_step(c, r))
         floor = r.floor
         self.assertIsNotNone(floor)
-        later = c.now + S28.ANCHOR_DROP_MS + 1
+        later = c.now + (S28.ANCHOR_LIFE_PERIODS + 1) * c.observer_period_ms()
         old3 = next(p for p in recorded if p[0] == 49 and p[1] == 3)
         r.hear(recorded[0], later)                       # anchor dropped
         self.assertIsNone(r.anchor)
         r.hear(old3, later)
-        self.assertIsNone(r.tentative)                   # below the floor
+        self.assertEqual(r.tentatives, [])               # below the floor
         before = len([v for v in r.verdicts if v[2]])
         for i, p in enumerate(recorded[:200]):
             r.hear(p, later + i * c.observer_period_ms())
         self.assertEqual(len([v for v in r.verdicts if v[2]]), before)
         self.assertEqual(r.floor, floor)
+
+    def test_floor_needs_two_windows_in_a_row(self):
+        c = self.component()
+        r = self.receiver(c)
+        while not r.verdicts:
+            hear_step(c, r)
+        self.assertIsNone(r.floor)                       # one is not enough
+        while len([v for v in r.verdicts if v[2]]) < 2:
+            hear_step(c, r)
+        self.assertIsNotNone(r.floor)
+
+    def test_slot_holder_anchors_only_from_a_tagged_subpage3(self):
+        c = self.component()
+        r = self.receiver(c, slot_holder=True)
+        for _ in range(200):
+            hear_step(c, r)
+        self.assertEqual((r.anchor, r.tentatives, r.verdicts), (None, [], []))
+        asked = c.now
+        r.hear_tagged_subpage3(c.page49(3), c.now, asked)
+        self.assertIsNotNone(r.anchor)
+        for _ in range(200):
+            hear_step(c, r)
+        self.assertTrue(r.verdicts and all(ok for _e, _s, ok in r.verdicts))
 
     def test_new_session_new_epoch(self):
         c = self.component()
@@ -1378,43 +1507,65 @@ class XAuthTests(unittest.TestCase):
         self.assertEqual(c.s28.epoch, e + 1)
         self.assertEqual(c.s28.message_index(c), 0)
 
-    def test_root_delivered_after_confirmation_and_rotated_on_removal(self):
-        c = self.component("gear_changer", w=4)
+    def test_root_set_after_confirmation_and_rotation_on_removal(self):
+        c = self.component("gear_changer")
         c.gear_count = 11
         c.open_window(A.WINDOW_REMOTE)
         p = S28.RadiantPairer(c.clock)
-        state, _ = pair_over_air(c, p, limit=1200)
+        state, ctl = pair_over_air(c, p, limit=1200)
         self.assertEqual(state, "joined")
-        self.assertEqual(p.k_bcast, c.s28.k_bcast)
-        self.assertEqual(p.generation, c.s28.generation)
+        self.assertEqual((p.k_bcast, p.generation, p.w),
+                         (c.s28.k_bcast, c.s28.generation, c.s28.w))
         old_root, old_gen = c.s28.k_bcast, c.s28.generation
-        app = ble(c)
-        app.send({"opcode": A.OP_REMOVE_CONTROLLER, "slot": p.slot})
-        self.assertEqual(c.s28.generation, old_gen + 1)
-        self.assertNotEqual(c.s28.k_bcast, old_root)
-        r = S28.XAuthReceiver(old_root, old_gen, c.devnum,
+        r = S28.XAuthReceiver(old_root, old_gen, 4, c.devnum,
                               c.observer_period_ms())
-        for _ in range(300):
-            r.hear(step(c).packets[0], c.now)
-        self.assertTrue(r.stale)
-        self.assertFalse(any(ok for _e, _s, ok in r.verdicts))
+        for _ in range(600):
+            hear_step(c, r)
+        self.assertTrue(any(ok for _e, _s, ok in r.verdicts))
+        n_before = len(r.verdicts)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_REMOVE_CONTROLLER,
+                                      "slot": p.slot})[0], A.COMPLETED)
+        self.assertEqual(c.s28.generation, old_gen + 1)  # its own slot
+        self.assertNotEqual(c.s28.k_bcast, old_root)
+        for _ in range(1200):
+            hear_step(c, r)
+        self.assertTrue(r.suspended)
+        self.assertFalse(any(ok for _e, _s, ok in r.verdicts[n_before:]))
 
-    def test_replacement_does_not_rotate(self):
-        c = self.component("suspension")
-        ctl = radiant(c, KEY1)
+    def test_any_removal_rotates_but_open_slots_do_not(self):
+        c = self.component("fan", )
+        ctl = radiant(c, KEY1)                           # never sent a root
         gen = c.s28.generation
-        c._remove_slot(ctl.slot, cause=2)
-        self.assertEqual(c.s28.generation, gen)
+        c._remove_slot(ctl.slot)
+        self.assertEqual(c.s28.generation, gen + 1)
+        c2 = make("fan", policy=A.POLICY_OPEN, open_role=A.ROLE_HEAD_UNIT,
+                  section28=S28.ComponentSection28(x_auth=True))
+        index = c2.pair_radiant(KEY2, route=A.ROUTE_OPEN)
+        gen = c2.s28.generation
+        c2._remove_slot(index)
+        self.assertEqual(c2.s28.generation, gen)
 
-    def test_no_root_to_a_pending_slot(self):
-        c = self.component("suspension")
-        c.open_window(A.WINDOW_REMOTE)
-        p = S28.RadiantPairer(c.clock)
-        pair_over_air(c, p, confirm=False, limit=200)
-        self.assertEqual(p.state, "confirming")
+    def test_no_root_to_an_open_slot(self):
+        c = make("fan", policy=A.POLICY_OPEN, open_role=A.ROLE_HEAD_UNIT,
+                 section28=S28.ComponentSection28(x_auth=True))
+        index = c.pair_radiant(A.k_open() if hasattr(A, "k_open") else KEY2,
+                               route=A.ROUTE_OPEN)
+        slot = c.slots[index]
+        ctl = A.RadiantController(slot.k_slot, index, c.device_type, c.devnum,
+                                  c.clock, component=c)
+        ctl.send(REQUEST)
         self.assertEqual(c.s28.root_queue, [])
-        self.assertEqual(c.s28.root_frames, [])
 
+    def test_stale_session_answers_limited(self):
+        c = self.component("suspension")
+        ctl = radiant(c)
+        before = len(c.status_q)
+        good = ctl.session_id
+        ctl.session_id ^= 0xFF
+        for _ in range(3):
+            c.radiant_receive(ctl.command({"opcode": A.OP_STOP}))
+        ctl.session_id = good
+        self.assertEqual(len(c.status_q), before + 1)
 
 
 class AntPagesWrapperTests(unittest.TestCase):

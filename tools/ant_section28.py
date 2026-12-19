@@ -1,33 +1,29 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Section 28 of docs/radiant-actuator.md in one module: pairing on RadiANT
-(28.1) and page 1 X_AUTH (28.2), both sides.
+(28.1) and page 1 X_AUTH (28.2), both sides, as frozen at master f9e01a12
+(rulings 12 and 13 of section 11.1).
 
 Kept apart from tools/ant_component.py so a revision of section 28 touches
 this file only. ant_component owns the frame codecs (pages 60 and 61, page
-49 subpage 3) and calls this module through the ``Section28Hooks``
-interface; it loads this module on first use.
+49 subpage 3) and calls this module through its ``Section28Hooks``
+interface; it loads this module on first use, and its vector checker
+(tools/check_ecomp_vectors.py) uses the keys below, so there is one encoder.
 
-- Keys: ``k_p1``, ``bcast_wrap`` / ``bcast_unwrap``, ``xauth_window_tag``.
+- Keys: ``k_p1``, ``bcast_wrap`` / ``bcast_wrap_fields`` / ``bcast_unwrap``
+  (the 30-byte root set), ``xauth_window_tag``, ``check_byte7_chain``.
 - ``ComponentSection28(x_auth=False, w=4)``: the component side, passed as
   ``make_component(kind, section28=ComponentSection28(...))``. Without one a
   component gets ``ComponentSection28()`` (pairing on, X_AUTH off).
-- ``RadiantPairer``: the controller side of a window (28.1.2-28.1.6).
-- ``XAuthReceiver``: a keyed receiver of page 1 (28.2.7).
-
-PROVISIONAL (2026-12-18): a second revision of section 28 after its
-security review will change the X_AUTH key or nonce (W bound in), how the
-generation G is delivered (authenticated, monotonic), the anchor and floor
-rules, and the pending-slot confirmation. This module follows the text at
-b58037a1 for those parts (``k_p1``, ``xauth_window_tag``, ``bcast_wrap``,
-``XAuthReceiver``, ``RadiantPairer._unwrap``,
-``ComponentSection28.request_control_accepted``); the window's frames and
-its collection rules are the stable part.
+- ``RadiantPairer``: the controller side of a window (28.1.2-28.1.6) and
+  of the root set (28.2.4).
+- ``XAuthReceiver``: a keyed receiver of page 1 (28.2.7, rules 1-12).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import random
 import sys
 from pathlib import Path
 
@@ -52,11 +48,21 @@ CRYPTO = A.CRYPTO
 INDEX_LIMIT = 1 << 24              # the message index is a uint24 (28.2.2)
 EPOCH_LIMIT = 1 << 16              # E is a uint16 (28.2.4)
 ROUTINE_EVERY = 8                  # one routine window in eight (model)
-ANCHOR_DROP_MS = 600000.0          # 28.2.7 rule 6
-SUBPAGE3_TOLERANCE = 2             # periods, 28.2.7 rule 4
-ROOT_MISS_MESSAGES = 32            # 28.2.4: no root within 32 messages
-ROOT_ASKS = 3                      # ... then Request Control again, 3 times
-GENERATION_SEARCH = 256            # controller: generations it will try
+SUBPAGE3_EVERY = 256               # messages (28.2.3)
+SUBPAGE3_TOLERANCE = 2             # periods (28.2.7 rule 6)
+QUERY_TAGGED_PERIODS = 4           # a tagged subpage 3 answers a Query (28.2.3)
+EPOCH_CAP = 4096                   # ruling 13 (28.2.7 rules 5, 6)
+TENTATIVES = 4                     # rule 5
+TENTATIVE_LIFE_W = 16              # rule 5: dropped 16W messages after
+ANCHOR_LIFE_PERIODS = 1200         # rule 9
+SUSPENSION_PERIODS = 1024          # rule 3, a listener with no slot
+ROOT_MISS_MESSAGES = 40            # 28.2.4: then Request Control again
+ROOT_ASKS = 3                      # ... at most three times
+MISMATCH_ASK_PERIODS = 256         # 28.2.5: at most once per 256 periods
+
+
+def _le(value, n):
+    return int(value).to_bytes(n, "little")
 
 
 # --------------------------------------------------------------------------
@@ -73,25 +79,50 @@ def _wrap_keys(k_slot, generation, base_devnum):
             CRYPTO.kdf(bytes(k_slot), "bkm", generation, base_devnum))
 
 
+def _wrap_mac(k_mac, n, ct, tail, session_id, counter, slot):
+    bound = _le(session_id, 4) + _le(counter, 4) + bytes([slot])
+    return CRYPTO.cmac(k_mac, n + ct + tail + bound)[:8]
+
+
 def bcast_wrap(k_slot: bytes, generation: int, base_devnum: int,
-               k_bcast: bytes) -> bytes:
-    """The 24 bytes ct || trunc64(CMAC(K_wmac, n || ct)), n =
-    nonce_block(0, base_devnum, 0, 0x06), keys from K_slot and G."""
+               k_bcast: bytes, w: int, session_id: int, counter: int,
+               slot: int) -> bytes:
+    """The 30-byte root set: ct (16) || mac (8) || G (4 LE) || W || 0xFF.
+    The MAC covers n, ct, G, W and the session id, counter and slot of the
+    Request Control the set answers, which are not on the air."""
     k_wrap, k_mac = _wrap_keys(k_slot, generation, base_devnum)
     n = CRYPTO.nonce_block(0, base_devnum, 0, 0x06)
     ct = CRYPTO.ctr_xor(k_wrap, n, bytes(k_bcast))
-    return ct + CRYPTO.cmac(k_mac, n + ct)[:8]
+    tail = _le(generation, 4) + bytes([w])
+    return ct + _wrap_mac(k_mac, n, ct, tail, session_id, counter, slot) + \
+        tail + b"\xFF"
 
 
-def bcast_unwrap(k_slot: bytes, generation: int, base_devnum: int,
-                 wrapped: bytes):
-    """K_bcast, or None when the MAC does not verify."""
+def bcast_wrap_fields(fields) -> bytes:
+    """bcast_wrap from a vector's fields."""
+    return bcast_wrap(bytes.fromhex(fields["k_slot"]), fields["generation"],
+                      fields["base_devnum"], bytes.fromhex(fields["k_bcast"]),
+                      fields["w"], fields["session_id"], fields["counter"],
+                      fields["slot"])
+
+
+def bcast_unwrap(k_slot: bytes, base_devnum: int, root_set: bytes,
+                 session_id: int, counter: int, slot: int):
+    """(K_bcast, G, W) from a root set that answers this Request Control,
+    or None when its MAC does not verify."""
+    root_set = bytes(root_set)
+    if len(root_set) != A.PAIR_ROOT_SET or root_set[29] != 0xFF:
+        return None
+    ct, mac, tail = root_set[:16], root_set[16:24], root_set[24:29]
+    generation = int.from_bytes(tail[:4], "little")
+    w = tail[4]
     k_wrap, k_mac = _wrap_keys(k_slot, generation, base_devnum)
     n = CRYPTO.nonce_block(0, base_devnum, 0, 0x06)
-    ct, mac = bytes(wrapped[:16]), bytes(wrapped[16:24])
-    if CRYPTO.cmac(k_mac, n + ct)[:8] != mac:
+    if _wrap_mac(k_mac, n, ct, tail, session_id, counter, slot) != mac:
         return None
-    return CRYPTO.ctr_xor(k_wrap, n, ct)
+    if w not in (2, 4, 8):
+        return None
+    return CRYPTO.ctr_xor(k_wrap, n, ct), generation, w
 
 
 def xauth_window_tag(key: bytes, devnum: int, window_start: int,
@@ -108,20 +139,44 @@ def xauth_window_tag(key: bytes, devnum: int, window_start: int,
     return CRYPTO.cmac(bytes(key), message)[:len(packets)]
 
 
+def check_byte7_chain(key, fields, pages):
+    """A window vector's rules: W 2, 4 or 8, a start at a multiple of W,
+    page 1 alone, and byte 7 of each page the previous window's tag byte
+    (0x00 in the first window). Raises ValueError."""
+    start, w = fields["window_start"], len(pages)
+    if w not in (2, 4, 8):
+        raise ValueError("W must be 2, 4 or 8")
+    if start % w:
+        raise ValueError("window_start is not a multiple of W")
+    if any(p[0] != 1 for p in pages):
+        raise ValueError("a component window holds page 1 alone")
+    if start == 0:
+        want = bytes(w)
+    elif "previous_pages" in fields:
+        prev = [bytes.fromhex(x) for x in fields["previous_pages"]]
+        want = xauth_window_tag(key, fields["devnum"], start - len(prev), prev)
+    else:
+        raise ValueError("a window after the first needs previous_pages")
+    for i, page in enumerate(pages):
+        if page[7] != want[(start + i) % w]:
+            raise ValueError("page %d byte 7 is %02X, not %02X"
+                             % (i, page[7], want[(start + i) % w]))
+
+
 # --------------------------------------------------------------------------
 # The component side
 # --------------------------------------------------------------------------
 
 class ComponentSection28(A.Section28Hooks):
-    """Section 28 at a component. Its state:
+    """Section 28 at a component.
 
-    - ``win``: the window's exchange (None when page 60 is off the air):
-      ``state`` taking, result or root; the held page 61 frames; the
-      result frame; the pending slot.
-    - ``k_bcast``, ``generation``, ``epoch``, ``epoch_t0``: the broadcast
-      root and the key epoch (with X_AUTH on).
+    - ``win``: the window's exchange (None when page 60 is off the air).
+    - ``k_bcast``, ``generation``, ``w`` (fixed for the root), ``epoch``,
+      ``epoch_t0``: the broadcast root and the key epoch (X_AUTH on).
+    - ``flash_ok``: False models a failed flash write (fail closed, 28.2.4;
+      a removal that needs a rotation fails, 28.2.5).
     - counts in ``component.pair_counts``: opened, completed, failed_two,
-      pending_freed, ignored.
+      pending_freed, ignored, rotations.
     """
 
     def __init__(self, x_auth=False, w=A.XAUTH_W_DEFAULT, k_bcast=None,
@@ -134,14 +189,17 @@ class ComponentSection28(A.Section28Hooks):
         self.generation = generation
         self.epoch = -1                  # advanced before first use
         self.epoch_t0 = 0.0
+        self.flash_ok = True
         self.win = None
         self.msg = 0
-        self.root_queue = []             # slot indices awaiting the root
+        self.root_queue = []             # (slot, session id, counter)
         self.root_frames = []
-        self.root_to = None
+        self._freeing = False
         self._closing = False
-        self._pages = {}                 # index -> page 1 bytes absorbed
+        self._pages = {}                 # index -> page 1 as sent
         self._holes = set()
+        self._last_stale = None
+        self._last_gen_shown = None
 
     # -- bookkeeping ---------------------------------------------------
 
@@ -149,9 +207,10 @@ class ComponentSection28(A.Section28Hooks):
     def _count(c, what):
         c.pair_counts[what] = c.pair_counts.get(what, 0) + 1
 
-    def _ensure_root(self, c):
-        if self.k_bcast is None:
-            self.k_bcast = bytes(c.rng.getrandbits(8) for _ in range(16))
+    @property
+    def keyed(self):
+        """X_AUTH on and its state written (fail closed otherwise)."""
+        return self.x_auth and self.flash_ok and self.k_bcast is not None
 
     def _new_epoch(self, c):
         self.epoch += 1
@@ -162,12 +221,13 @@ class ComponentSection28(A.Section28Hooks):
         c.wake493 = True
 
     def _rotate(self, c):
-        """A new K_bcast (28.2.5): G advances, E starts again at 0."""
+        """A new K_bcast (28.2.5): G + 1, E = 0, one record."""
         self.k_bcast = bytes(c.rng.getrandbits(8) for _ in range(16))
         self.generation = (self.generation + 1) & 0xFFFFFFFF
         self.epoch = 0
         self.epoch_t0 = c.now
         self._pages, self._holes = {}, set()
+        self.root_queue, self.root_frames = [], []
         c.wake493 = True
         self._count(c, "rotations")
 
@@ -188,27 +248,38 @@ class ComponentSection28(A.Section28Hooks):
 
     def session_started(self, c):
         if self.x_auth:
-            self._ensure_root(c)
+            if self.k_bcast is None:
+                self.k_bcast = bytes(c.rng.getrandbits(8) for _ in range(16))
             self._new_epoch(c)
 
+    def _rotates(self, slot):
+        return (self.x_auth and slot.transport == A.TRANSPORT_RADIANT and
+                slot.route != A.ROUTE_OPEN and not self._freeing)
+
+    def may_remove(self, c, slot, cause):
+        return self.flash_ok or not self._rotates(slot)
+
     def slot_removed(self, c, slot, cause):
-        if slot.index in self.root_queue:
-            self.root_queue.remove(slot.index)
+        self.root_queue = [q for q in self.root_queue if q[0] != slot.index]
         if self.win is not None and self.win.get("slot") == slot.index:
             self.win["slot"] = None
-        if self.x_auth and slot.root_gen is not None and cause != 2:
+        if self._rotates(slot):
             self._rotate(c)
 
-    def request_control_accepted(self, c, slot):
-        win = self.win
-        if slot.pending:
-            slot.pending = False
-            self._count(c, "completed")
-            if win is not None and win.get("slot") == slot.index:
-                win["confirmed"] = True
-        if self.x_auth and slot.index not in self.root_queue:
-            self.root_queue.append(slot.index)
-            slot.root_gen = self.generation
+    def confirm(self, c, slot):
+        slot.pending = False
+        self._count(c, "completed")
+        if self.win is not None and self.win.get("slot") == slot.index:
+            self.win["confirmed"] = True
+
+    def request_control_accepted(self, c, slot, proc):
+        """The root set answers every accepted Request Control of a slot
+        that may hold the root (28.2.4)."""
+        if not self.keyed or slot.pending or slot.route == A.ROUTE_OPEN or \
+                slot.k_slot is None or proc.counter is None:
+            return
+        self.root_queue = [q for q in self.root_queue if q[0] != slot.index]
+        self.root_queue.append((slot.index, c.session_id, proc.counter))
 
     # -- hooks: the window (28.1) --------------------------------------
 
@@ -216,8 +287,9 @@ class ComponentSection28(A.Section28Hooks):
         scalar = bytes(c.rng.getrandbits(8) for _ in range(32))
         self.win = {"state": "taking", "scalar": scalar,
                     "pub": A.x25519_public(scalar), "held": {}, "first_t": None,
-                    "complete_t": None, "result": None, "until": None,
-                    "slot": None, "confirmed": False, "frame": 0, "msg": 0}
+                    "last_t": None, "complete_t": None, "result": None,
+                    "until": None, "slot": None, "confirmed": False,
+                    "frame": 0}
         self._count(c, "opened")
         c.wake48 = True
         c._keep_awake()
@@ -246,13 +318,13 @@ class ComponentSection28(A.Section28Hooks):
                 self._result(c, A.PAIR_FAILED)
             return None                             # a repeat
         win["held"][index] = chunk
+        win["last_t"] = c.now
         if win["first_t"] is None:
             win["first_t"] = c.now
         if len(win["held"]) == A.PAIR_KEY_FRAMES:
             data = b"".join(win["held"][i] for i in range(A.PAIR_KEY_FRAMES))
             if not A.key_set_ok(data):
-                self._count(c, "failed_two")
-                self._result(c, A.PAIR_FAILED)
+                self._result(c, A.PAIR_FAILED)      # a bad set check
             else:
                 win["complete_t"] = c.now
                 win["peer"] = data[:32]
@@ -274,9 +346,14 @@ class ComponentSection28(A.Section28Hooks):
         win = self.win
         if win is None:
             return
+        if win["state"] == "taking" and win["complete_t"] is None and \
+                win["held"] and c.now - win["last_t"] >= A.PAIR_PARTIAL_DROP_MS:
+            win["held"], win["first_t"] = {}, None    # a partial set dropped
         if win["state"] == "taking" and win["complete_t"] is not None and \
                 c.now - win["complete_t"] >= A.PAIR_COLLECT_MS:
             peer = win["peer"]
+            if A.x25519(win["scalar"], peer) == bytes(32):
+                return self._result(c, A.PAIR_FAILED)  # a refused key
             key = A.k_slot_exchange(win["scalar"], peer)
             self._closing = True
             index = c.pair_radiant(key, route=A.ROUTE_WINDOW, pending=True)
@@ -293,7 +370,9 @@ class ComponentSection28(A.Section28Hooks):
                 if win["status"] == A.PAIR_ACCEPTED and index is not None:
                     slot = c.slot_of(index)
                     if slot is not None and slot.pending:
+                        self._freeing = True        # not a removal (28.2.5)
                         c._remove_slot(index, cause=0)
+                        self._freeing = False
                         self._count(c, "pending_freed")
                 self.win = None
 
@@ -301,25 +380,28 @@ class ComponentSection28(A.Section28Hooks):
         return self.win is not None or bool(self.root_frames) or \
             bool(self.root_queue)
 
-    def _root_frames_for(self, c, index):
+    def _root_frames_for(self, c, entry):
+        index, session_id, counter = entry
         slot = c.slot_of(index)
-        if slot is None or slot.k_slot is None:
+        if slot is None or slot.k_slot is None or not self.keyed:
             return []
-        wrapped = bcast_wrap(slot.k_slot, self.generation, c.devnum,
-                             self.k_bcast)
-        return [A.encode_root_frame(i, wrapped)
+        root_set = bcast_wrap(slot.k_slot, self.generation, c.devnum,
+                              self.k_bcast, self.w, session_id, counter, index)
+        return [A.encode_root_frame(i, root_set)
                 for _ in range(A.PAIR_ROOT_PASSES)
                 for i in range(A.PAIR_ROOT_FRAMES)]
 
     def pick(self, c, n):
         """Page 60 in the even messages while it is on the air (28.1.1):
-        the window's frames, its result, then the wrapped roots."""
+        the window's frames, its result, then root sets."""
         if self.win is None and not self.root_frames and not self.root_queue:
             return None
         self.msg += 1
         if self.msg % 2:
             if self.msg % 32 == 1 and self.msg > 1:
                 return c.page48()
+            if self.msg % SUBPAGE3_EVERY == 3 and self.subpage3(c):
+                return c.page49(3)
             return None                     # odd: page 1 or what must go
         win = self.win
         if win is not None and win["state"] == "taking":
@@ -332,8 +414,7 @@ class ComponentSection28(A.Section28Hooks):
                 win["status"] == A.PAIR_ACCEPTED and win["confirmed"]):
             return win["result"]
         if not self.root_frames and self.root_queue:
-            self.root_to = self.root_queue.pop(0)
-            self.root_frames = self._root_frames_for(c, self.root_to)
+            self.root_frames = self._root_frames_for(c, self.root_queue.pop(0))
         if self.root_frames:
             return self.root_frames.pop(0)
         return None
@@ -341,9 +422,19 @@ class ComponentSection28(A.Section28Hooks):
     def routine_allowed(self, c, n):
         if self.win is not None or self.root_frames or self.root_queue:
             return False                       # routine pages pause (28.1.1)
-        if self.x_auth:
+        if self.keyed:
             m = self.message_index(c)
             return (m // self.w) % ROUTINE_EVERY == ROUTINE_EVERY - 1
+        return True
+
+    def stale_answer_allowed(self, c):
+        """At most one stale-session window in any 4W messages (28.2.6)."""
+        if not self.keyed:
+            return True
+        m = self.message_index(c)
+        if self._last_stale is not None and m - self._last_stale < 4 * self.w:
+            return False
+        self._last_stale = m
         return True
 
     # -- hooks: page 1 X_AUTH (28.2) -----------------------------------
@@ -352,19 +443,20 @@ class ComponentSection28(A.Section28Hooks):
         return self.x_auth
 
     def subpage3(self, c):
-        if not self.x_auth:
-            return None
-        return {"w": self.w, "generation": self.generation & 0x0F,
-                "key_epoch": self.epoch, "message_index": self.message_index(c)}
+        if not self.keyed:
+            return None                         # fail closed
+        return {"generation": self.generation & 0xFF, "key_epoch": self.epoch,
+                "message_index": self.message_index(c)}
 
     def page1_byte7(self, c, page):
         """Byte m mod W of the previous window's tag; 0x00 in the first
         window of a key epoch or after a window with a hole."""
-        if not self.x_auth:
+        if not self.keyed:
             return 0xFF
         m = self.message_index(c)
+        if m in self._pages:
+            return self._pages[m][7]
         w = self.w
-        self._pages.setdefault(m, bytes(page))
         start = m - m % w
         prev = start - w
         if prev < 0:
@@ -373,17 +465,26 @@ class ComponentSection28(A.Section28Hooks):
         if any(p is None for p in pages) or any(
                 i in self._holes for i in range(prev, start)):
             return 0x00
-        for old in [i for i in self._pages if i < prev]:
+        return xauth_window_tag(self.page1_key(c), c.devnum, prev,
+                                pages)[m - start]
+
+    def frozen_page1(self, c, page):
+        """Every copy of page 1 in one period is the first (28.2.2)."""
+        if not self.keyed:
+            return page
+        m = self.message_index(c)
+        got = self._pages.setdefault(m, bytes(page))
+        for old in [i for i in self._pages if i < m - 2 * self.w]:
             del self._pages[old]
-        return xauth_window_tag(self.page1_key(c), c.devnum, prev, pages)[m - start]
+        return got
 
     def note_sent(self, c, page):
-        if self.x_auth and page[0] != 1:
+        if self.keyed and page[0] != 1:
             self._holes.add(self.message_index(c))
 
 
 # --------------------------------------------------------------------------
-# The controller side of a window (28.1.2-28.1.6)
+# The controller side of a window (28.1.2-28.1.6) and of the root set
 # --------------------------------------------------------------------------
 
 class RadiantPairer:
@@ -393,23 +494,26 @@ class RadiantPairer:
     - ``hear(devnum, page)`` for each page from the master it tracks;
     - ``next_reply()``: the page 61 frame for the next reply slot, or None;
       then ``acked(ok)`` with that frame's outcome;
-    - ``answered(ok)`` with the outcome of its Request Control on the slot;
+    - ``request_sent(session_id, counter)`` for each Request Control it
+      sends on the slot (the root set answers one), and ``answered(ok)``
+      with the first one's outcome;
     - ``tick()`` after moving the clock.
 
     ``state``: searching, matching, keys, sending, result, confirming,
     joined, failed, table full. After joined, ``k_slot``, ``slot`` and
-    ``devnum``; with X_AUTH, ``k_bcast`` once a root unwraps.
+    ``devnum``; with X_AUTH, ``k_bcast``, ``generation`` and ``w`` once a
+    root set unwraps. ``needs_root()`` says when to send Request Control
+    again (28.2.4, 28.2.5).
     """
 
     def __init__(self, clock, window=A.WINDOW_REMOTE, kind=0, scalar=None,
                  seed=7):
-        import random
         rng = random.Random(seed)
         self.clock = clock
         self.window = window
         self.kind = kind
         self.scalar = scalar or bytes(rng.getrandbits(8) for _ in range(32))
-        self.pub = A.x25519_public(self.scalar)
+        self.pub = A.x25519_public(self.scalar)       # one per window
         self.my_set = A.pairing_key_set(self.pub)
         self.state = "searching"
         self.started = clock.now
@@ -422,11 +526,15 @@ class RadiantPairer:
         self.slot = None
         self.reply_index = 0
         self.tries = 0
+        self.x_auth = False
         self.root_chunks = {}
         self.k_bcast = None
-        self.generation_low = None
-        self.generation = None
-        self.x_auth = False
+        self.generation = None            # the highest G unwrapped
+        self.w = None
+        self.asked = None                 # (session id, counter, time)
+        self.asks = 0
+        self.mismatch_t = None
+        self.last_mismatch_ask = None
 
     def _fail(self, why="failed"):
         self.state = why
@@ -442,7 +550,9 @@ class RadiantPairer:
         if devnum != self.devnum:
             return self.state
         if page[0] == A.PAGE_DISCOVERY_2 and page[1] == 3:
-            self.generation_low = A.decode_page(0, page)["generation"]
+            gen = A.decode_page(0, page)["generation"]
+            if self.generation is not None and gen != self.generation & 0xFF:
+                self.mismatch_t = self.clock.now
             return self.state
         if page[0] != A.PAGE_PAIRING:
             return self.state
@@ -462,6 +572,9 @@ class RadiantPairer:
             if got is False:
                 self.asm = A.KeySetAssembler(A.PAGE_PAIRING)
             elif got:
+                if A.x25519(self.scalar, got) == bytes(32):
+                    self._fail()                    # a refused key
+                    return self.state
                 self.peer = got
                 self.k_slot = A.k_slot_exchange(self.scalar, got)
                 self.state, self.reply_index, self.tries = "sending", 0, 0
@@ -482,19 +595,23 @@ class RadiantPairer:
         return self.state
 
     def _unwrap(self):
-        wrapped = b"".join(self.root_chunks[i]
-                           for i in range(A.PAIR_ROOT_FRAMES))
+        root_set = b"".join(self.root_chunks[i]
+                            for i in range(A.PAIR_ROOT_FRAMES))
         self.root_chunks = {}
-        first = 0 if self.generation is None else self.generation
-        for g in range(first, first + GENERATION_SEARCH):
-            if self.generation_low is not None and g & 0x0F != \
-                    self.generation_low:
-                continue
-            root = bcast_unwrap(self.k_slot, g, self.devnum, wrapped)
-            if root is not None:
-                self.k_bcast, self.generation = root, g
-                return True
-        return False
+        if self.asked is None:
+            return False
+        got = bcast_unwrap(self.k_slot, self.devnum, root_set, self.asked[0],
+                           self.asked[1], self.slot)
+        if got is None:
+            return False                  # not ours, or not this answer
+        root, generation, w = got
+        if self.generation is not None and generation < self.generation:
+            return False                  # 28.2.4: never below the highest
+        self.k_bcast, self.generation, self.w = root, generation, w
+        self.asks = 0
+        if self.mismatch_t is not None and self.asked[2] >= self.mismatch_t:
+            self.mismatch_t = None
+        return True
 
     def next_reply(self):
         if self.state != "sending":
@@ -516,12 +633,31 @@ class RadiantPairer:
             if self.tries >= A.PAIR_FRAME_RETRIES:
                 self._fail()
 
+    def request_sent(self, session_id, counter):
+        self.asked = (session_id, counter, self.clock.now)
+
     def answered(self, ok):
         if self.state == "confirming":
-            if ok:
-                self.state = "joined"
-            else:
-                self._fail()
+            self.state = "joined" if ok else "failed"
+
+    def needs_root(self, period_ms):
+        """True when the controller should send Request Control again: no
+        root set unwrapped 40 messages after its last ask (at most three
+        times), or a generation mismatch (once per 256 periods)."""
+        if self.state != "joined" or not self.x_auth or self.asked is None:
+            return False
+        now = self.clock.now
+        if self.mismatch_t is not None:
+            last = self.last_mismatch_ask
+            if last is None or now - last >= MISMATCH_ASK_PERIODS * period_ms:
+                self.last_mismatch_ask = now
+                return True
+            return False
+        if self.k_bcast is None and self.asks < ROOT_ASKS and \
+                now - self.asked[2] >= ROOT_MISS_MESSAGES * period_ms:
+            self.asks += 1
+            return True
+        return False
 
     def tick(self):
         now = self.clock.now
@@ -548,108 +684,218 @@ class RadiantPairer:
 # A keyed receiver of page 1 (28.2.7)
 # --------------------------------------------------------------------------
 
-class XAuthReceiver:
-    """Verifies a component's page 1 X_AUTH. Feed ``hear(page, now)`` with
-    every page heard (one per message period). ``verdicts`` collects
-    ``(epoch, window_start, ok)``; ``floor`` is the highest verified
-    (epoch, start); ``anchor`` (epoch, index, time) or None."""
+class _Ref:
+    """An anchor or a tentative anchor: an E, an index and a time."""
 
-    def __init__(self, k_bcast, generation, devnum, period_ms,
-                 base_devnum=None, w=A.XAUTH_W_DEFAULT):
+    def __init__(self, epoch, index, t):
+        self.epoch, self.index, self.t = epoch, index, t
+        self.heard = t
+        self.pages = {}            # index -> first copy of page 1
+        self.conflict = set()      # window starts with two different copies
+        self.judged = set()
+        self.last_ok = None        # start of the last verified window
+
+    def at(self, now, period):
+        return self.index + int(round((now - self.t) / period))
+
+
+class XAuthReceiver:
+    """Verifies a component's page 1. ``slot_holder`` True for a controller
+    with a slot that may hold the root (rules 3, 5, 6 differ). Feed every
+    page heard with ``hear(page, now)``; a slot holder feeds a tagged
+    subpage 3 that answers its Query with ``hear_tagged_subpage3(page, now,
+    query_t)``, and a new root with ``set_root``.
+
+    ``verdicts``: (epoch, window start, ok); ``floor`` (E, start) or None;
+    ``anchor`` a _Ref or None; ``tentatives``; ``suspended``."""
+
+    def __init__(self, k_bcast, generation, w, devnum, period_ms,
+                 base_devnum=None, slot_holder=False):
         self.k_bcast = bytes(k_bcast)
         self.generation = generation
+        self.w = w
         self.devnum = devnum
         self.base_devnum = devnum if base_devnum is None else base_devnum
         self.period = period_ms
-        self.w = w
+        self.slot_holder = slot_holder
         self.floor = None
         self.anchor = None
-        self.tentative = None
+        self.anchor_failed = False
+        self.tentatives = []
+        self.turn = 0
+        self.suspended = False
+        self.mismatch_t = None
         self.last_verified = None
-        self.stale = False
+        self.tokens = 2.0          # one per W periods after one spare
+        self.tokens_t = None
         self.verdicts = []
-        self._pages = {}                       # (E, index) -> page
-        self._judged = set()
+        self._keys = {}
 
-    def set_root(self, k_bcast, generation):
-        """A new root (28.2.5): the floor stays with the old root."""
-        self.k_bcast, self.generation = bytes(k_bcast), generation
-        self.floor = self.anchor = self.tentative = None
-        self.stale = False
+    # -- keys and state -------------------------------------------------
+
+    def _key(self, epoch):
+        if epoch not in self._keys:
+            self._keys[epoch] = k_p1(self.k_bcast, epoch, self.base_devnum)
+        return self._keys[epoch]
+
+    def set_root(self, k_bcast, generation, w):
+        """A root of a new generation (a slot holder's root set, or the
+        maker's app): the suspension ends; anchors go with the old root."""
+        self.k_bcast, self.generation, self.w = bytes(k_bcast), generation, w
+        self._keys = {}
+        self.floor = self.anchor = None
+        self.tentatives = []
+        self.suspended, self.mismatch_t = False, None
 
     def _above_floor(self, epoch, start):
-        if self.floor is None:
-            return True
-        return (epoch, start) > self.floor
+        return self.floor is None or (epoch, start) > self.floor
 
-    def _index(self, ref, now):
-        return ref[1] + int(round((now - ref[2]) / self.period))
+    def _within_cap(self, epoch):
+        return self.floor is None or epoch <= self.floor[0] + EPOCH_CAP
+
+    def _refill(self, now):
+        if self.tokens_t is None:
+            self.tokens_t = now
+        self.tokens = min(2.0, self.tokens + (now - self.tokens_t) /
+                          (self.w * self.period))
+        self.tokens_t = now
+
+    # -- subpage 3 --------------------------------------------------------
+
+    def _generation_ok(self, sub, now):
+        if sub["generation"] != self.generation & 0xFF:
+            self.suspended, self.mismatch_t = True, now     # rule 3
+            return False
+        return True
+
+    def _add_tentative(self, epoch, index, now):
+        start = index - index % self.w
+        if not self._above_floor(epoch, start) or not self._within_cap(epoch):
+            return
+        self.tentatives.append(_Ref(epoch, index, now))
+        if len(self.tentatives) > TENTATIVES:
+            self.tentatives.pop(0)                         # the oldest
+
+    def hear_tagged_subpage3(self, page, now, query_t):
+        """A slot holder's anchor (rule 5) and its move to a higher E
+        (rule 6)."""
+        if now - query_t > QUERY_TAGGED_PERIODS * self.period:
+            return
+        sub = A.decode_page(0, page)
+        if not self._generation_ok(sub, now):
+            return
+        e, m = sub["key_epoch"], sub["message_index"]
+        if not self._above_floor(e, m - m % self.w):
+            return
+        if self.anchor is None or e > self.anchor.epoch:
+            self.anchor, self.anchor_failed = _Ref(e, m, now), False
+            self.last_verified = now
+
+    def _clear_subpage3(self, sub, now):
+        if not self._generation_ok(sub, now):
+            return
+        if self.slot_holder:
+            return                         # anchors only from a tagged one
+        e, m = sub["key_epoch"], sub["message_index"]
+        if self.anchor is None:
+            self._add_tentative(e, m, now)                 # rule 5
+        elif e > self.anchor.epoch:
+            self._add_tentative(e, m, now)                 # rule 6
+        # same E: agrees within 2 periods or is ignored; it moves nothing
+
+    # -- page 1 -----------------------------------------------------------
 
     def hear(self, page, now):
         page = bytes(page)
-        if self.anchor is not None and self.last_verified is not None and \
-                now - self.last_verified >= ANCHOR_DROP_MS:
-            self.anchor = None                 # rule 6; the floor stays
+        self._expire(now)
         if page[0] == A.PAGE_DISCOVERY_2 and page[1] == 3:
-            return self._subpage3(A.decode_page(0, page), now)
+            self._clear_subpage3(A.decode_page(0, page), now)
+            return None
         if page[0] != 1:
             return None
+        refs = ([self.anchor] if self.anchor else []) + self.tentatives
+        for ref in refs:
+            m = ref.at(now, self.period)
+            held = ref.pages.setdefault(m, page)
+            if held != page:                               # rule 2
+                ref.conflict.add(m - m % self.w)
+        return self._judge_all(now)
+
+    def _expire(self, now):
+        if not self.slot_holder and self.suspended and self.mismatch_t is not \
+                None and now - self.mismatch_t >= SUSPENSION_PERIODS * self.period:
+            self.suspended = False                         # rule 3
+        if self.anchor is not None and now - (self.last_verified or
+                                              self.anchor.heard) >= \
+                ANCHOR_LIFE_PERIODS * self.period:
+            self.anchor = None                             # rule 9
+        life = TENTATIVE_LIFE_W * self.w * self.period
+        self.tentatives = [t for t in self.tentatives if now - t.heard < life]
+
+    def _ready(self, ref, now):
+        """The window before the current one under ref, if its tag bytes
+        are all heard and it is not judged yet."""
+        m = ref.at(now, self.period)
+        start = m - m % self.w
+        prev = start - self.w
+        if prev < 0 or prev in ref.judged:
+            return None
+        if any(i not in ref.pages for i in range(prev, start + self.w)):
+            return None
+        return prev
+
+    def _judge_all(self, now):
+        self._refill(now)
         got = None
-        for ref in (self.anchor, self.tentative):
-            if ref is None:
-                continue
-            m = self._index(ref, now)
-            self._pages[(ref[0], m)] = page
-            got = self._judge(ref, m, now) if got is None else got
+        if self.anchor is not None and not self.anchor_failed:
+            prev = self._ready(self.anchor, now)
+            if prev is not None:
+                got = self._judge(self.anchor, prev, now)
+                if not got:
+                    self.anchor_failed = True              # rule 8
+        candidates = list(self.tentatives)
+        if self.anchor is not None and self.anchor_failed:
+            candidates.append(self.anchor)
+        ready = [(ref, self._ready(ref, now)) for ref in candidates]
+        ready = [(ref, prev) for ref, prev in ready if prev is not None]
+        if ready and self.tokens >= 1.0:
+            ref, prev = ready[self.turn % len(ready)]
+            self.turn += 1
+            ok = self._judge(ref, prev, now)
+            got = ok if got is None else got
+        for ref, prev in ready:
+            ref.judged.add(prev)            # one judgement per window
         return got
 
-    def _subpage3(self, sub, now):
-        if sub["generation"] != self.generation & 0x0F:
-            self.stale = True                  # 28.2.5: not our root
-            return None
-        self.w = sub["w"]
-        e, m = sub["key_epoch"], sub["message_index"]
-        start = m - m % self.w
-        if self.anchor is None:
-            if self._above_floor(e, start):
-                self.tentative = (e, m, now)
-            return None
-        if e == self.anchor[0]:
-            return None                         # rule 4: moves nothing
-        if e > self.anchor[0]:
-            self.tentative = (e, m, now)
-        return None
-
-    def _judge(self, ref, m, now):
-        """Judge the window before the one m is in, once its tag bytes are
-        all heard."""
-        e, w = ref[0], self.w
-        start = m - m % w
-        prev = start - w
-        if prev < 0 or (e, prev) in self._judged:
-            return None
-        tag_pages = [self._pages.get((e, i)) for i in range(start, start + w)]
-        if any(p is None for p in tag_pages):
-            return None
-        pages = [self._pages.get((e, i)) for i in range(prev, start)]
-        if any(p is None for p in pages):
-            return None
-        self._judged.add((e, prev))
-        want = xauth_window_tag(k_p1(self.k_bcast, e, self.base_devnum),
-                                self.devnum, prev, pages)
-        ok = bytes(p[7] for p in tag_pages) == want and \
-            self._above_floor(e, prev)
-        self.verdicts.append((e, prev, ok))
-        if ok:
-            if ref is self.tentative:
-                self.anchor, self.tentative = ref, None
-            # rule 5: the anchor moves at most a sixteenth of a period
-            expected = self.anchor[2] + (m - self.anchor[1]) * self.period
-            slew = max(-self.period / 16, min(self.period / 16,
-                                              now - expected))
-            self.anchor = (e, m, expected + slew)
-            self.floor = (e, prev)
-            self.last_verified = now
-            for key in [k for k in self._pages if k[0] < e or k[1] < prev]:
-                del self._pages[key]
-        return ok
+    def _judge(self, ref, prev, now):
+        ref.judged.add(prev)
+        w = self.w
+        pages = [ref.pages[i] for i in range(prev, prev + w)]
+        tags = bytes(ref.pages[i][7] for i in range(prev + w, prev + 2 * w))
+        want = xauth_window_tag(self._key(ref.epoch), self.devnum, prev, pages)
+        ok = (tags == want and prev not in ref.conflict and
+              prev + w not in ref.conflict and
+              self._above_floor(ref.epoch, prev) and not self.suspended)
+        if not ok:                                         # rule 8: charged
+            self.tokens = max(0.0, self.tokens - 1.0)
+        self.verdicts.append((ref.epoch, prev, ok))
+        if not ok:
+            ref.last_ok = None
+            return False
+        if ref is not self.anchor:                         # rule 5: adopted
+            self.anchor, self.tentatives = ref, []
+        self.anchor_failed = False
+        # rule 7: slew at most 1/16 of a period; the floor after two in a row
+        m = prev + w
+        expected = ref.t + (m - ref.index) * self.period
+        heard_t = now - (ref.at(now, self.period) - m) * self.period
+        slew = max(-self.period / 16, min(self.period / 16,
+                                          heard_t - expected))
+        ref.t += slew
+        if ref.last_ok == prev - w:
+            self.floor = max(self.floor or (ref.epoch, prev), (ref.epoch, prev))
+        ref.last_ok = prev
+        self.last_verified = now
+        for i in [i for i in ref.pages if i < prev - w]:
+            del ref.pages[i]
+        return True
