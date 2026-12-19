@@ -41,6 +41,7 @@ target_sources(app PRIVATE
   ${radiant}/src/profiles/radiant_act_dropper.c
   ${radiant}/src/profiles/radiant_act_suspension.c
   ${radiant}/src/profiles/radiant_act_shifting.c
+  ${radiant}/src/bridge/radiant_fan_sink.c
   ${radiant}/src/radiant_sec_aes.c
   ${radiant}/src/ext/radiant_x25519.c
 )

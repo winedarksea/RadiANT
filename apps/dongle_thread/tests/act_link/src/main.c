@@ -17,6 +17,7 @@
 
 #include <radiant/radiant_act_fan.h>
 #include <radiant/radiant_act_strength.h>
+#include <radiant/radiant_fan_sink.h>
 
 #include "act_coord.h"
 #include "act_kind.h"
@@ -396,6 +397,57 @@ ZTEST(act_link, test_stale_session_resent_after_control)
 		      c->reason);
 	zassert_equal(fan_state.requested, 35);
 	zassert_equal(c->l.step, ACT_STEP_DONE);
+}
+
+/* The bridge's fan sink shares the fan slot's controller: it hears the
+ * pages in the link's place (act_link_io.hear_ctl), its bursts go out on
+ * the link, and the dongle's own commands still complete beside it. */
+static struct radiant_fan_sink fsink;
+
+static int sink_hear(void *user, int64_t t, const uint8_t *data, size_t len, uint32_t *ctr)
+{
+	(void)user;
+	return radiant_fan_sink_hear(&fsink, t, data, len, ctr);
+}
+
+static void sink_send(void *user, const uint8_t burst[24])
+{
+	struct comp *c = user;
+
+	(void)act_link_send_raw(&c->l, burst);
+}
+
+ZTEST(act_link, test_fan_sink_shares_the_link)
+{
+	struct comp *c = &comps[0];
+	struct radiant_fan_sink_cfg cfg;
+	const struct radiant_fan_sink_io fio = { .user = c, .send = sink_send };
+	int i;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	radiant_fan_sink_cfg_defaults(&cfg);
+	radiant_fan_sink_init(&fsink, &cfg);
+	radiant_fan_sink_attach(&fsink, &c->l.ctl, &fio);
+	act_link_ctl_shared(&c->l, true);
+	c->l.io.hear_ctl = sink_hear;
+	for (i = 0; i < 400 && fan_state.requested != cfg.speed[RADIANT_FAN_LEVEL_ZONE2]; i++) {
+		radiant_fan_sink_tick(&fsink, now, RADIANT_FAN_LEVEL_ZONE2);
+		ticks(1);
+	}
+	zassert_equal(fan_state.requested, cfg.speed[RADIANT_FAN_LEVEL_ZONE2], "%u after %d",
+		      fan_state.requested, i);
+	zassert_ok(command(c, "oscillation on", 61));
+	for (i = 0; i < 200 && !c->final_seen; i++) {
+		radiant_fan_sink_tick(&fsink, now, RADIANT_FAN_LEVEL_ZONE2);
+		ticks(1);
+	}
+	zassert_true(c->final_seen);
+	zassert_equal(c->tag, 61);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	radiant_fan_sink_detach(&fsink);
+	act_link_ctl_shared(&c->l, false);
+	c->l.io.hear_ctl = NULL;
 }
 
 /* A component that goes silent: the command ends with no answer. */
