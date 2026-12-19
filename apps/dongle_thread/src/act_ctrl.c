@@ -1,0 +1,1046 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * act_ctrl.c - the dongle as a RadiANT controller of its bound Equipment
+ * Components (CONFIG_ANT_DONGLE_ECOMP_CONTROL). See act_ctrl.h for the
+ * contexts; act_link.h, act_coord.h, act_relay.h and act_text.h for the
+ * logic, which is tested on native_sim (tests/act_ctrl, tests/act_link).
+ *
+ * Provenance: this project's own specifications, docs/radiant-actuator.md
+ * and docs/radiant-future-components.md (2.11 groups, 3.8 the relay).
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
+#if defined(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h>
+#endif
+
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_binding.h>
+#include <radiant/radiant_bridge.h>
+#include <radiant/radiant_profile_actuator.h>
+#include <radiant/radiant_wire.h>
+
+#include "act_coord.h"
+#include "act_ctrl.h"
+#include "act_kind.h"
+#include "act_link.h"
+#include "act_relay.h"
+#include "act_text.h"
+#include "ant_serial_bridge.h"
+#include "bridge_app.h"
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+#include <radiant/radiant_profile_light.h>
+#include "light_ctrl.h"
+#endif
+
+LOG_MODULE_REGISTER(act_ctrl, LOG_LEVEL_INF);
+
+#define SLOTS        CONFIG_ANT_DONGLE_ECOMP_SLOTS
+#define NO_CHANNEL   0xFFu
+#define POLL_MS      125u
+#define RX_RING      8u     /* broadcasts per slot between polls */
+#define TAGGED_RING  2u
+#define OUT_RING     8u     /* results waiting for the keepalive thread */
+#define IN_DEPTH     2u
+#define IN_TEXT      160u
+#define STATE_MIN_MS 1000   /* a state document at most this often */
+#define REPOST_MS    10000u /* adapter: unchanged values again after this */
+#define SILENT_MS    3000u  /* adapter: "available" 0 after this */
+#define JSON_MAX     480u
+
+/* ── The tap's side (event thread) ──────────────────────────────────────── */
+
+struct ec_tap {
+	atomic_t src;           /* binding index, or RADIANT_BINDING_NONE */
+	atomic_t ch;
+	atomic_t tx_res;        /* 0 none, 1 completed, 2 failed */
+	atomic_t next_block;    /* NEXT_DATA_BLOCK events not yet fed */
+	uint8_t rx[RX_RING][8];
+	uint8_t rx_n;
+	uint8_t tagged[TAGGED_RING][16];
+	uint8_t tagged_n;
+	uint8_t burst[16];
+	uint8_t burst_n;
+	uint32_t rx_lost;
+};
+
+/* Per binding, the bridge adapter (event thread) and what the relay reads. */
+struct ec_adapter {
+	uint8_t page[2][8];     /* page 1, page 2: posted when changed */
+	bool have[2];
+	bool avail;
+	uint32_t posted[2];
+	atomic_t heard;         /* k_uptime_get_32() of the last page */
+	atomic_t applied;       /* brake page 1: -1, 0 or 1 */
+	atomic_t applied_seq;
+};
+
+static struct ec_tap taps[SLOTS];
+static struct ec_adapter adapters[RADIANT_BINDING_MAX];
+static struct k_spinlock tap_lock;
+static K_SEM_DEFINE(wake, 0, 1);
+
+/* ── The self thread's side (under ec_lock) ─────────────────────────────── */
+
+struct ec_cmd {
+	uint32_t tag;
+	uint8_t opcode;
+	bool used;
+};
+
+struct ec_slot {
+	uint32_t src;
+	uint64_t uuid;
+	uint16_t devnum;
+	uint8_t ch;
+	const struct act_kind *kind;
+	struct act_link l;
+	struct act_view view;
+	struct ec_cmd cmds[ACT_LINK_CMDS];
+	/* the radio's until its terminal */
+	bool out_owned;
+	uint8_t out_next;
+	uint8_t out_blk[3][8];
+	uint8_t frame_buf[8];
+	/* the state document */
+	bool state_due;
+	int64_t state_t;
+	uint8_t last_link;
+};
+
+struct ec_out {
+	uint64_t uuid;
+	uint32_t id;
+	uint8_t opcode;
+	uint8_t state;
+	uint8_t reason;
+	const char *refused;
+};
+
+struct ec_in {
+	uint8_t group;          /* 0xFF: a component's topic */
+	uint64_t uuid;
+	uint8_t len;
+	char text[IN_TEXT];
+};
+
+static K_MUTEX_DEFINE(ec_lock);
+static struct ec_slot slots[SLOTS];
+static struct ec_out outq[OUT_RING];
+static uint8_t out_n;
+static uint32_t out_lost;
+static struct act_coord coord;
+static bool group_due[ACT_COORD_GROUPS];
+static bool group_final[ACT_COORD_GROUPS];
+static struct act_relay relay;
+static uint32_t brake_seq[RADIANT_BINDING_MAX];
+static uint32_t cmd_id;
+static uint8_t text_seq;
+K_MSGQ_DEFINE(in_q, sizeof(struct ec_in), IN_DEPTH, 8);
+
+/* ── Kinds ──────────────────────────────────────────────────────────────── */
+
+bool act_ctrl_is_component(uint8_t device_type)
+{
+	return act_kind_for_device_type(device_type) != NULL;
+}
+
+/* ── The tap ────────────────────────────────────────────────────────────── */
+
+static void post(uint32_t source, uint8_t field_id, uint8_t type, int8_t exp, int64_t raw,
+		 uint64_t t_us)
+{
+	struct radiant_sample s = {
+		.source = source, .field_id = field_id, .field_type = type,
+		.exp = exp, .raw = raw, .t_us = t_us,
+	};
+
+	radiant_bridge_post(&s);
+}
+
+/* The bridge adapter: values of pages 1 and 2 when they change (and every
+ * REPOST_MS), every measurement record as heard, "available". */
+static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body)
+{
+	struct ec_adapter *a = &adapters[source];
+	uint32_t now = k_uptime_get_32();
+	uint64_t t_us = ant_bridge_now_us();
+	struct act_value v[12];
+	uint8_t n;
+
+	(void)atomic_set(&a->heard, (atomic_val_t)now);
+	if (!a->avail) {
+		a->avail = true;
+		post(source, ACT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 1, t_us);
+	}
+	if (k->record_page != 0u && body[0] == k->record_page) {
+		struct radiant_act_record r;
+
+		if (radiant_act_record_decode(body, &r) == 0 && act_record_value(&r, &v[0])) {
+			post(source, v[0].field_id, v[0].field_type, v[0].exp, v[0].raw, t_us);
+		}
+		return;
+	}
+	if (body[0] == RADIANT_ACT_PAGE_STATE && k->applied != NULL) {
+		(void)atomic_set(&a->applied, k->applied(body));
+		(void)atomic_inc(&a->applied_seq);
+	}
+	if (body[0] == 1u || body[0] == 2u) {
+		uint8_t i = body[0] - 1u;
+
+		if (a->have[i] && memcmp(a->page[i], body, 8) == 0 &&
+		    (uint32_t)(now - a->posted[i]) < REPOST_MS) {
+			return;
+		}
+		memcpy(a->page[i], body, 8);
+		a->have[i] = true;
+		a->posted[i] = now;
+		n = k->values(body, v, ARRAY_SIZE(v));
+		for (uint8_t j = 0u; j < n; j++) {
+			post(source, v[j].field_id, v[j].field_type, v[j].exp, v[j].raw, t_us);
+		}
+	}
+}
+
+void act_ctrl_source_bound(uint32_t source)
+{
+	if (source < RADIANT_BINDING_MAX) {
+		struct ec_adapter *a = &adapters[source];
+
+		memset(a->page, 0, sizeof(a->page));
+		a->have[0] = false;
+		a->have[1] = false;
+		a->avail = false;
+		(void)atomic_set(&a->heard, 0);
+		(void)atomic_set(&a->applied, -1);
+	}
+}
+
+static bool important(const uint8_t *body)
+{
+	return body[0] == RADIANT_ACT_PAGE_DISCOVERY || body[0] == RADIANT_ACT_PAGE_PAIRING;
+}
+
+void act_ctrl_on_page(uint32_t source, uint8_t device_type, const uint8_t *body)
+{
+	const struct act_kind *k = act_kind_for_device_type(device_type);
+	k_spinlock_key_t key;
+	bool give = false;
+
+	if (k == NULL || source >= RADIANT_BINDING_MAX) {
+		return;
+	}
+	adapt(source, k, body);
+	key = k_spin_lock(&tap_lock);
+	for (size_t i = 0u; i < ARRAY_SIZE(taps); i++) {
+		struct ec_tap *t = &taps[i];
+
+		if (source != (uint32_t)atomic_get(&t->src)) {
+			continue;
+		}
+		if (t->rx_n < RX_RING) {
+			memcpy(t->rx[t->rx_n++], body, 8);
+		} else {
+			t->rx_lost++;
+		}
+		give = give || important(body) || t->rx_n >= RX_RING / 2u;
+	}
+	k_spin_unlock(&tap_lock, key);
+	if (give) {
+		k_sem_give(&wake);
+	}
+}
+
+void act_ctrl_on_burst(const struct radiant_ant_msg *msg)
+{
+	uint8_t ch;
+	uint8_t seq;
+	bool last;
+	k_spinlock_key_t key;
+	bool give = false;
+
+	if (msg->id != RADIANT_WIRE_MESG_BURST_DATA_ID || msg->len < 9u) {
+		return;
+	}
+	ch = msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK;
+	seq = (msg->data[0] >> RADIANT_WIRE_BURST_HEADER_SEQ_SHIFT) &
+	      RADIANT_WIRE_BURST_HEADER_SEQ_MASK;
+	last = (msg->data[0] & RADIANT_WIRE_BURST_HEADER_LAST) != 0u;
+	key = k_spin_lock(&tap_lock);
+	for (size_t i = 0u; i < ARRAY_SIZE(taps); i++) {
+		struct ec_tap *t = &taps[i];
+
+		if (ch != (uint8_t)atomic_get(&t->ch)) {
+			continue;
+		}
+		/* A tagged page and its tag packet (14.3). */
+		if (seq == 0u) {
+			t->burst_n = 0u;
+		}
+		if (t->burst_n < 2u) {
+			memcpy(&t->burst[t->burst_n * 8u], &msg->data[1], 8);
+		}
+		t->burst_n++;
+		if (last) {
+			if (t->burst_n == 2u && t->tagged_n < TAGGED_RING) {
+				memcpy(t->tagged[t->tagged_n++], t->burst, 16);
+				give = true;
+			}
+			t->burst_n = 0u;
+		}
+	}
+	k_spin_unlock(&tap_lock, key);
+	if (give) {
+		k_sem_give(&wake);
+	}
+}
+
+void act_ctrl_on_event(const struct radiant_ant_msg *msg)
+{
+	if (msg->len < 3u || msg->data[1] != RADIANT_WIRE_MESG_EVENT_ID) {
+		return;
+	}
+	for (size_t i = 0u; i < ARRAY_SIZE(taps); i++) {
+		struct ec_tap *t = &taps[i];
+
+		if (msg->data[0] != (uint8_t)atomic_get(&t->ch)) {
+			continue;
+		}
+		switch (msg->data[2]) {
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
+			(void)atomic_set(&t->tx_res, 1);
+			k_sem_give(&wake);
+			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
+			(void)atomic_set(&t->tx_res, 2);
+			k_sem_give(&wake);
+			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
+			(void)atomic_inc(&t->next_block);
+			k_sem_give(&wake);
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+/* ── Results out (ec_lock held) ─────────────────────────────────────────── */
+
+static void out_push(uint64_t uuid, uint32_t id, uint8_t opcode, uint8_t state,
+		     uint8_t reason, const char *refused)
+{
+	if (out_n >= OUT_RING) {
+		out_lost++;
+		return;
+	}
+	outq[out_n++] = (struct ec_out){
+		.uuid = uuid, .id = id, .opcode = opcode, .state = state,
+		.reason = reason, .refused = refused,
+	};
+}
+
+/* ── A slot's radio (self thread) ───────────────────────────────────────── */
+
+static void burst_feed(struct ec_slot *s)
+{
+	while (s->out_next < 3u) {
+		uint8_t seg = s->out_next == 0u ? RADIANT_ANT_BURST_SEGMENT_START
+			      : s->out_next == 2u ? RADIANT_ANT_BURST_SEGMENT_END
+						  : RADIANT_ANT_BURST_SEGMENT_CONTINUE;
+
+		if (radiant_ant_burst_tx(s->ch, 8u, s->out_blk[s->out_next], seg) != 0) {
+			return; /* the rest after NEXT_DATA_BLOCK */
+		}
+		s->out_next++;
+	}
+}
+
+static int io_send_frame(void *user, const uint8_t frame[8])
+{
+	struct ec_slot *s = user;
+
+	if (s->ch == NO_CHANNEL) {
+		return -ENOTCONN;
+	}
+	if (s->out_owned) {
+		return -EBUSY;
+	}
+	memcpy(s->frame_buf, frame, sizeof(s->frame_buf));
+	(void)atomic_set(&taps[s - slots].tx_res, 0);
+	if (radiant_ant_acknowledge_message_tx(s->ch, 8u, s->frame_buf) != 0) {
+		return -EBUSY;
+	}
+	s->out_owned = true;
+	s->out_next = 3u;
+	return 0;
+}
+
+static int io_send_burst(void *user, const uint8_t burst[24])
+{
+	struct ec_slot *s = user;
+	struct ec_tap *t = &taps[s - slots];
+
+	if (s->ch == NO_CHANNEL) {
+		return -ENOTCONN;
+	}
+	if (s->out_owned) {
+		return -EBUSY;
+	}
+	memcpy(s->out_blk, burst, sizeof(s->out_blk));
+	(void)atomic_set(&t->tx_res, 0);
+	(void)atomic_set(&t->next_block, 0);
+	if (radiant_ant_burst_tx(s->ch, 8u, s->out_blk[0], RADIANT_ANT_BURST_SEGMENT_START) != 0) {
+		return -EBUSY;
+	}
+	s->out_owned = true;
+	s->out_next = 1u;
+	burst_feed(s);
+	return 0;
+}
+
+#if defined(CONFIG_SETTINGS)
+static void key_of(uint64_t uuid, char out[24])
+{
+	char hex[17];
+
+	act_text_uuid(uuid, hex);
+	(void)snprintf(out, 24, "ecomp/%s", hex);
+}
+#endif
+
+static void io_persist(void *user, const struct act_pairing *p)
+{
+#if defined(CONFIG_SETTINGS)
+	struct ec_slot *s = user;
+	char key[24];
+	int rc;
+
+	key_of(s->uuid, key);
+	rc = p->valid ? settings_save_one(key, p, sizeof(*p)) : settings_delete(key);
+	if (rc != 0) {
+		LOG_ERR("%s: pairing not stored (%d)", key, rc);
+	}
+#else
+	ARG_UNUSED(user);
+	ARG_UNUSED(p);
+#endif
+}
+
+static void io_result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
+{
+	struct ec_slot *s = user;
+
+	if (act_coord_is_tag(tag)) {
+		(void)act_coord_member_result(&coord, tag, state, reason);
+		return;
+	}
+	for (uint8_t i = 0u; i < ACT_LINK_CMDS; i++) {
+		struct ec_cmd *c = &s->cmds[i];
+
+		if (c->used && c->tag == tag) {
+			out_push(s->uuid, tag, c->opcode, state, reason, NULL);
+			if (state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state)) {
+				c->used = false;
+			}
+			if (reason == RADIANT_ACT_R_RESTART) {
+				LOG_WRN("%016llx: command %u failed restart, not sent again",
+					(unsigned long long)s->uuid, tag);
+			}
+			return;
+		}
+	}
+}
+
+#if defined(CONFIG_SETTINGS)
+static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+		   void *param)
+{
+	struct act_pairing *p = param;
+
+	if ((key == NULL || *key == '\0') && len == sizeof(*p) &&
+	    read_cb(cb_arg, p, sizeof(*p)) == (ssize_t)sizeof(*p)) {
+		return 0;
+	}
+	return 0;
+}
+#endif
+
+static void slot_link_start(struct ec_slot *s, bool restore)
+{
+	const struct act_link_io io = {
+		.user = s, .send_frame = io_send_frame, .send_burst = io_send_burst,
+		.persist = io_persist, .result = io_result,
+	};
+	struct act_pairing p;
+
+	memset(&p, 0, sizeof(p));
+#if defined(CONFIG_SETTINGS)
+	if (restore) {
+		char key[24];
+
+		key_of(s->uuid, key);
+		(void)settings_load_subtree_direct(key, load_cb, &p);
+		if (p.valid && p.devnum != s->devnum) {
+			p.valid = 0u; /* another device under this uuid */
+		}
+	}
+#else
+	ARG_UNUSED(restore);
+#endif
+	act_link_init(&s->l, &io, p.valid ? &p : NULL);
+	memset(&p, 0, sizeof(p)); /* the slot key */
+}
+
+static void set_tap(uint8_t i, uint32_t src, uint8_t ch)
+{
+	k_spinlock_key_t key = k_spin_lock(&tap_lock);
+
+	(void)atomic_set(&taps[i].src, (atomic_val_t)src);
+	(void)atomic_set(&taps[i].ch, ch);
+	taps[i].rx_n = 0u;
+	taps[i].tagged_n = 0u;
+	taps[i].burst_n = 0u;
+	k_spin_unlock(&tap_lock, key);
+	(void)atomic_set(&taps[i].tx_res, 0);
+	(void)atomic_set(&taps[i].next_block, 0);
+}
+
+static uint8_t channel_of(uint32_t source)
+{
+	for (int ch = ANT_BRIDGE_SELF_CHANNEL_TOP; ch >= 0; ch--) {
+		if (ant_bridge_channel_source((uint8_t)ch) == source) {
+			return (uint8_t)ch;
+		}
+	}
+	return NO_CHANNEL;
+}
+
+static void drop_slot(uint8_t i)
+{
+	struct ec_slot *s = &slots[i];
+	struct act_link_io io = s->l.io;
+
+	/* What was outstanding ends with no answer; the stored pairing stays
+	 * (persist is off for the forget). */
+	io.persist = NULL;
+	s->l.io = io;
+	act_link_forget(&s->l);
+	set_tap(i, RADIANT_BINDING_NONE, NO_CHANNEL);
+	LOG_INF("%016llx: released", (unsigned long long)s->uuid);
+	s->src = RADIANT_BINDING_NONE;
+	s->ch = NO_CHANNEL;
+	s->uuid = 0u;
+	s->kind = NULL;
+	s->out_owned = false;
+	memset(s->cmds, 0, sizeof(s->cmds));
+}
+
+static void start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
+{
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	uint8_t scalar[32];
+	int rc = sys_csrand_get(scalar, sizeof(scalar));
+
+	if (rc == 0) {
+		rc = act_link_pair(&s->l, now, s->kind->kind, scalar, s->kind->device_type,
+				   s->kind->period, role);
+	}
+	memset(scalar, 0, sizeof(scalar));
+	if (rc == 0 && !act_link_candidate(&s->l, now, s->devnum)) {
+		rc = -EINVAL;
+	}
+	LOG_INF("%016llx: pairing %s (%d)", (unsigned long long)s->uuid,
+		rc == 0 ? "started" : "not started", rc);
+#else
+	ARG_UNUSED(s);
+	ARG_UNUSED(now);
+	ARG_UNUSED(role);
+#endif
+}
+
+/* Bound components to slots, released ones out. */
+static void assign(int64_t now)
+{
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		struct ec_slot *s = &slots[i];
+		const struct radiant_binding *b;
+
+		if (s->src == RADIANT_BINDING_NONE) {
+			continue;
+		}
+		b = radiant_binding_get(s->src);
+		if (b == NULL || b->uuid != s->uuid || b->devnum != s->devnum ||
+		    channel_of(s->src) != s->ch) {
+			drop_slot(i);
+		}
+	}
+	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
+		const struct radiant_binding *b = radiant_binding_get(src);
+		const struct act_kind *k;
+		uint8_t ch;
+		uint8_t free_i = 0xFFu;
+		bool have = false;
+
+		if (b == NULL || b->transport != RADIANT_BINDING_TRANSPORT_ANT) {
+			continue;
+		}
+		k = act_kind_for_device_type(b->devtype);
+		if (k == NULL) {
+			continue;
+		}
+		for (uint8_t i = 0u; i < SLOTS; i++) {
+			if (slots[i].src == src) {
+				have = true;
+			} else if (slots[i].src == RADIANT_BINDING_NONE && free_i == 0xFFu) {
+				free_i = i;
+			}
+		}
+		ch = channel_of(src);
+		if (have || ch == NO_CHANNEL || free_i == 0xFFu) {
+			continue;
+		}
+		slots[free_i].src = src;
+		slots[free_i].uuid = b->uuid;
+		slots[free_i].devnum = b->devnum;
+		slots[free_i].ch = ch;
+		slots[free_i].kind = k;
+		slots[free_i].out_owned = false;
+		slots[free_i].state_due = true;
+		slots[free_i].last_link = 0xFFu;
+		memset(slots[free_i].cmds, 0, sizeof(slots[free_i].cmds));
+		act_view_init(&slots[free_i].view, k);
+		slot_link_start(&slots[free_i], true);
+		set_tap(free_i, src, ch);
+		LOG_INF("%016llx: %s %u on channel %u, %s", (unsigned long long)b->uuid, k->name,
+			b->devnum, ch, slots[free_i].l.state == ACT_READY ? "paired" : "unpaired");
+		/* Bound in the pairing window and not paired yet: pair now
+		 * (the component's configuration window must be open too). */
+		if (slots[free_i].l.state != ACT_READY && self_channels_pairing_window_open()) {
+			start_pairing(&slots[free_i], now, RADIANT_ACT_ROLE_HEAD_UNIT);
+		}
+	}
+}
+
+static void poll_slot(uint8_t i, int64_t now)
+{
+	struct ec_slot *s = &slots[i];
+	struct ec_tap *t = &taps[i];
+	uint8_t rx[RX_RING][8];
+	uint8_t tagged[TAGGED_RING][16];
+	uint8_t nrx;
+	uint8_t ntag;
+	k_spinlock_key_t key;
+	atomic_val_t res;
+
+	key = k_spin_lock(&tap_lock);
+	nrx = t->rx_n;
+	ntag = t->tagged_n;
+	memcpy(rx, t->rx, (size_t)nrx * 8u);
+	memcpy(tagged, t->tagged, (size_t)ntag * 16u);
+	t->rx_n = 0u;
+	t->tagged_n = 0u;
+	k_spin_unlock(&tap_lock, key);
+
+	for (uint8_t k = 0u; k < nrx; k++) {
+		act_view_hear(&s->view, now, rx[k]);
+		act_link_hear(&s->l, now, s->devnum, rx[k], 8u);
+	}
+	for (uint8_t k = 0u; k < ntag; k++) {
+		act_link_hear(&s->l, now, s->devnum, tagged[k], 16u);
+	}
+	if (s->out_owned && s->out_next < 3u && atomic_set(&t->next_block, 0) != 0) {
+		burst_feed(s);
+	}
+	res = atomic_set(&t->tx_res, 0);
+	if (res != 0 && s->out_owned) {
+		s->out_owned = false;
+		s->out_next = 3u;
+		act_link_sent(&s->l, now, res == 1);
+	}
+	act_link_tick(&s->l, now);
+	if (s->view.changed || s->l.state != s->last_link) {
+		s->last_link = (uint8_t)s->l.state;
+		s->state_due = true;
+	}
+}
+
+/* The relay: every bound brake's page 1 (rule 2: any brake). */
+static void relay_poll(int64_t now)
+{
+	enum act_relay_action a;
+
+	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
+		const struct radiant_binding *b = radiant_binding_get(src);
+		uint32_t seq;
+
+		if (b == NULL || b->devtype != act_kind_brake.device_type) {
+			if (brake_seq[src] != 0u) {
+				act_relay_forget(&relay, src);
+				brake_seq[src] = 0u;
+			}
+			continue;
+		}
+		seq = (uint32_t)atomic_get(&adapters[src].applied_seq);
+		if (seq != brake_seq[src]) {
+			brake_seq[src] = seq;
+			act_relay_brake(&relay, src, now, (int)atomic_get(&adapters[src].applied),
+					ACT_RELAY_DEFAULT_REFRESH_MS);
+		}
+	}
+	a = act_relay_tick(&relay, now);
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+	if (a == ACT_RELAY_FORCE) {
+		(void)light_ctrl_brake(RADIANT_PROFILE_LIGHT_BRAKE_FORCE);
+	} else if (a == ACT_RELAY_CANCEL) {
+		(void)light_ctrl_brake(RADIANT_PROFILE_LIGHT_BRAKE_CANCEL);
+	}
+#else
+	ARG_UNUSED(a);
+#endif
+}
+
+/* "available" 0 for a component not heard for SILENT_MS. */
+static void silence_poll(void)
+{
+	uint32_t now = k_uptime_get_32();
+
+	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
+		struct ec_adapter *a = &adapters[src];
+
+		if (a->avail && (uint32_t)(now - (uint32_t)atomic_get(&a->heard)) > SILENT_MS) {
+			a->avail = false;
+			post(src, ACT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0,
+			     ant_bridge_now_us());
+		}
+	}
+}
+
+/* ── Commands in (self thread) ──────────────────────────────────────────── */
+
+static struct ec_slot *slot_of_uuid(uint64_t uuid)
+{
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		if (slots[i].src != RADIANT_BINDING_NONE && slots[i].uuid == uuid) {
+			return &slots[i];
+		}
+	}
+	return NULL;
+}
+
+static const struct act_kind *kind_of(void *user, uint64_t uuid)
+{
+	struct ec_slot *s = slot_of_uuid(uuid);
+
+	ARG_UNUSED(user);
+	return s != NULL ? s->kind : NULL;
+}
+
+static int coord_send(void *user, uint64_t uuid, const uint8_t *body, size_t len, uint32_t tag)
+{
+	struct ec_slot *s = slot_of_uuid(uuid);
+
+	ARG_UNUSED(user);
+	if (s == NULL) {
+		return -ENOTCONN;
+	}
+	return act_link_command(&s->l, k_uptime_get(), body, len, tag);
+}
+
+static void coord_outcome(void *user, uint8_t group, const struct act_coord_group *g,
+			  bool final)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(g);
+	if (group < ACT_COORD_GROUPS) {
+		group_due[group] = true;
+		group_final[group] = group_final[group] || final;
+	}
+}
+
+static void component_req(const struct ec_in *in, int64_t now)
+{
+	struct ec_slot *s = slot_of_uuid(in->uuid);
+	struct act_text_req r;
+	uint32_t id = ++cmd_id & ~ACT_COORD_TAG_BIT;
+	int rc;
+
+	if (s == NULL) {
+		out_push(in->uuid, id, 0xFFu, 0u, 0u, "not_bound");
+		return;
+	}
+	if (act_text_component(in->text, in->len, s->kind, ++text_seq, &r) != 0) {
+		out_push(s->uuid, id, 0xFFu, 0u, 0u, "bad_command");
+		return;
+	}
+	switch (r.op) {
+	case ACT_TEXT_PAIR:
+		start_pairing(s, now, r.role);
+		s->state_due = true;
+		return;
+	case ACT_TEXT_FORGET:
+		act_link_forget(&s->l);
+		s->state_due = true;
+		return;
+	case ACT_TEXT_COMMAND:
+		break;
+	default:
+		return;
+	}
+	for (uint8_t i = 0u; i < ACT_LINK_CMDS; i++) {
+		if (!s->cmds[i].used) {
+			rc = act_link_command(&s->l, now, r.body, r.len, id);
+			if (rc != 0) {
+				out_push(s->uuid, id, r.body[0], 0u, 0u,
+					 rc == -ENOTCONN ? "not_paired" : "busy");
+				return;
+			}
+			s->cmds[i] = (struct ec_cmd){ .tag = id, .opcode = r.body[0], .used = true };
+			return;
+		}
+	}
+	out_push(s->uuid, id, r.body[0], 0u, 0u, "busy");
+}
+
+static void group_req(const struct ec_in *in)
+{
+	struct act_coord_group *g = &coord.g[in->group];
+	struct act_text_req r;
+	int rc = -EINVAL;
+
+	if (act_text_group(in->text, in->len, g, kind_of, NULL, ++text_seq, &r) == 0) {
+		switch (r.op) {
+		case ACT_TEXT_MEMBERS:
+			rc = act_coord_set_members(&coord, in->group, r.uuids, r.n);
+			break;
+		case ACT_TEXT_PRESET:
+			rc = 0;
+			for (uint8_t i = 0u; i < g->n && rc == 0; i++) {
+				rc = act_coord_set_preset(&coord, in->group, r.preset, i,
+							  r.bodies[i].body, r.bodies[i].len);
+			}
+			break;
+		case ACT_TEXT_APPLY:
+			group_final[in->group] = false;
+			rc = act_coord_apply(&coord, in->group, r.preset);
+			break;
+		case ACT_TEXT_DO:
+			group_final[in->group] = false;
+			rc = act_coord_do_each(&coord, in->group, r.bodies);
+			break;
+		default:
+			break;
+		}
+	}
+	if (rc != 0) {
+		LOG_WRN("group %u: \"%.*s\" refused (%d)", in->group, (int)MIN(in->len, 40u),
+			in->text, rc);
+	}
+}
+
+static bool __maybe_unused busy(void)
+{
+	if (act_relay_busy(&relay) || k_msgq_num_used_get(&in_q) > 0u) {
+		return true;
+	}
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		if (slots[i].src != RADIANT_BINDING_NONE &&
+		    (slots[i].out_owned || act_link_busy(&slots[i].l))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void poll(void)
+{
+	int64_t now = k_uptime_get();
+	struct ec_in in;
+
+	k_mutex_lock(&ec_lock, K_FOREVER);
+	assign(now);
+	while (k_msgq_get(&in_q, &in, K_NO_WAIT) == 0) {
+		if (in.group == 0xFFu) {
+			component_req(&in, now);
+		} else if (in.group < ACT_COORD_GROUPS) {
+			group_req(&in);
+		}
+	}
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		if (slots[i].src != RADIANT_BINDING_NONE) {
+			poll_slot(i, now);
+		}
+	}
+	relay_poll(now);
+	silence_poll();
+	k_mutex_unlock(&ec_lock);
+}
+
+void act_ctrl_idle(uint32_t ms)
+{
+	int64_t end = k_uptime_get() + ms;
+
+	for (;;) {
+		int64_t rem = end - k_uptime_get();
+		uint32_t step;
+
+		if (rem <= 0) {
+			break;
+		}
+		step = (uint32_t)MIN(rem, (int64_t)POLL_MS);
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+		/* The light controller's own wait, a poll at a time. */
+		light_ctrl_idle(step);
+		(void)k_sem_take(&wake, K_NO_WAIT);
+#else
+		(void)k_sem_take(&wake, busy() ? K_MSEC(step) : K_MSEC(rem));
+#endif
+		poll();
+	}
+}
+
+/* ── MQTT (keepalive thread) ────────────────────────────────────────────── */
+
+static char sub_component[64];
+static char sub_group[64];
+
+const char *act_ctrl_mqtt_sub(uint8_t i)
+{
+	if (sub_component[0] == '\0') {
+		(void)snprintf(sub_component, sizeof(sub_component), "radiant/%s/+/ecomp/set",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
+		(void)snprintf(sub_group, sizeof(sub_group), "radiant/%s/ecomp/group/+/set",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
+	}
+	return i == 0u ? sub_component : i == 1u ? sub_group : NULL;
+}
+
+bool act_ctrl_mqtt_topic(const char *topic, size_t len)
+{
+	uint64_t uuid;
+	uint8_t g;
+
+	return act_text_topic_component(topic, len, CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, &uuid) ==
+		       0 ||
+	       act_text_topic_group(topic, len, CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, &g) == 0;
+}
+
+void act_ctrl_mqtt_in(const char *topic, size_t topic_len, const char *payload, size_t len)
+{
+	struct ec_in in;
+
+	memset(&in, 0, sizeof(in));
+	if (len > sizeof(in.text)) {
+		LOG_WRN("ecomp: a command of %u bytes ignored", (unsigned int)len);
+		return;
+	}
+	if (act_text_topic_component(topic, topic_len, CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID,
+				     &in.uuid) == 0) {
+		in.group = 0xFFu;
+	} else if (act_text_topic_group(topic, topic_len, CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID,
+					&in.group) != 0 || in.group >= ACT_COORD_GROUPS) {
+		return;
+	}
+	memcpy(in.text, payload, len);
+	in.len = (uint8_t)len;
+	if (k_msgq_put(&in_q, &in, K_NO_WAIT) != 0) {
+		LOG_WRN("ecomp: command queue full");
+		return;
+	}
+	k_sem_give(&wake);
+}
+
+static const char *link_name(const struct act_link *l)
+{
+	switch (l->state) {
+	case ACT_PAIRING: return "pairing";
+	case ACT_JOINING: return "joining";
+	case ACT_READY:   return "ready";
+	case ACT_FAILED:  return "pairing_failed";
+	default:          return "unpaired";
+	}
+}
+
+void act_ctrl_mqtt_out(int (*publish)(const char *topic, const char *payload, bool retain))
+{
+	static char json[JSON_MAX];
+	static char topic[80];
+	char uuid[17];
+	int64_t now = k_uptime_get();
+
+	k_mutex_lock(&ec_lock, K_FOREVER);
+	for (uint8_t i = 0u; i < out_n; i++) {
+		const struct ec_out *o = &outq[i];
+
+		act_text_uuid(o->uuid, uuid);
+		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/ecomp/result",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
+		if (act_text_result_json(o->id, o->opcode, o->state, o->reason, o->refused, json,
+					 sizeof(json)) > 0) {
+			(void)publish(topic, json, false);
+		}
+	}
+	out_n = 0u;
+	for (uint8_t g = 0u; g < ACT_COORD_GROUPS; g++) {
+		if (!group_due[g]) {
+			continue;
+		}
+		group_due[g] = false;
+		(void)snprintf(topic, sizeof(topic), "radiant/%s/ecomp/group/%u/result",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, g);
+		if (act_coord_outcome_json(g, &coord.g[g], group_final[g], json, sizeof(json)) > 0) {
+			(void)publish(topic, json, false);
+		}
+	}
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		struct ec_slot *s = &slots[i];
+
+		if (s->src == RADIANT_BINDING_NONE || !s->state_due ||
+		    now - s->state_t < STATE_MIN_MS) {
+			continue;
+		}
+		s->state_due = false;
+		s->state_t = now;
+		act_text_uuid(s->uuid, uuid);
+		(void)snprintf(topic, sizeof(topic), "radiant/%s/%s/ecomp/state",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
+		if (act_view_json(&s->view, now, link_name(&s->l), s->l.p.role, json,
+				  sizeof(json)) > 0) {
+			(void)publish(topic, json, true);
+		}
+	}
+	k_mutex_unlock(&ec_lock);
+}
+
+/* ── Start ──────────────────────────────────────────────────────────────── */
+
+static int act_ctrl_init(void)
+{
+	static const struct act_coord_io cio = { .send = coord_send, .outcome = coord_outcome };
+
+	for (uint8_t i = 0u; i < SLOTS; i++) {
+		slots[i].src = RADIANT_BINDING_NONE;
+		slots[i].ch = NO_CHANNEL;
+		(void)atomic_set(&taps[i].src, (atomic_val_t)RADIANT_BINDING_NONE);
+		(void)atomic_set(&taps[i].ch, NO_CHANNEL);
+	}
+	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
+		(void)atomic_set(&adapters[src].applied, -1);
+	}
+	act_coord_init(&coord, &cio);
+	act_relay_init(&relay);
+	return 0;
+}
+
+SYS_INIT(act_ctrl_init, APPLICATION, 0);

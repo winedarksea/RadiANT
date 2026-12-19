@@ -105,6 +105,9 @@
 #include <radiant/radiant_light_adapter.h>
 #include <radiant/radiant_profile_light.h>
 #endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+#include "act_ctrl.h"
+#endif
 
 #include "bridge_app.h"
 
@@ -225,6 +228,9 @@ int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
 	radiant_light_adapter_init(&light_adapters[source]);
 #endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+	act_ctrl_source_bound(source);
+#endif
 	chan_source[channel] = source;
 	return 0;
 }
@@ -288,6 +294,17 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	if (msg == NULL || msg->data == NULL) {
 		return;
 	}
+
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+	/* The component links' transfer outcomes, and their tagged answers
+	 * (2-packet bursts, actuator 14.3): copied for the self thread. */
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
+		act_ctrl_on_event(msg);
+	} else if (msg->id == RADIANT_WIRE_MESG_BURST_DATA_ID) {
+		act_ctrl_on_burst(msg);
+		return;
+	}
+#endif
 
 #if defined(CONFIG_ANT_DONGLE_RD_LINK) || defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
 	/* The linked RD channel's active half and the light controller need
@@ -354,6 +371,14 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 		return;
 #endif
 	}
+
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+	/* An Equipment Component: every page to its link and its adapter
+	 * (act_ctrl.h), common ones too; nothing below decodes its type. */
+	if (act_ctrl_is_component(b->devtype)) {
+		act_ctrl_on_page(source, b->devtype, &msg->data[1]);
+	}
+#endif
 
 	/*
 	 * Dispatch on the BINDING's device type, not on anything in the

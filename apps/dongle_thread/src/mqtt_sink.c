@@ -81,6 +81,9 @@
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
 #include "light_ctrl.h"
 #endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+#include "act_ctrl.h"
+#endif
 
 LOG_MODULE_REGISTER(mqtt_sink, LOG_LEVEL_INF);
 
@@ -579,6 +582,64 @@ static void light_service(void)
 }
 #endif /* CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL */
 
+/* -- Equipment Components (CONFIG_ANT_DONGLE_ECOMP_CONTROL) -----------------
+ *
+ * In: radiant/<bridge>/<uuid>/ecomp/set and radiant/<bridge>/ecomp/group/<g>/set
+ * (act_text.h), read here and queued to act_ctrl.c. Out: whatever act_ctrl.c
+ * has due (results, group outcomes, retained state documents), published by
+ * this file's keepalive thread.
+ */
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+static int publish_raw(const char *topic, const char *payload, bool retain);
+
+static bool ecomp_sub_wanted;
+
+static void ecomp_on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
+{
+	static char payload[160];
+	size_t len = p->message.payload.len;
+	size_t got = 0u;
+
+	while (got < len) {
+		uint8_t chunk[16];
+		size_t n = MIN(len - got, sizeof(chunk));
+		int rc = mqtt_read_publish_payload_blocking(c, chunk, n);
+
+		if (rc <= 0) {
+			return;
+		}
+		if (got < sizeof(payload)) {
+			memcpy(&payload[got], chunk, MIN((size_t)rc, sizeof(payload) - got));
+		}
+		got += (size_t)rc;
+	}
+	act_ctrl_mqtt_in((const char *)p->message.topic.topic.utf8, p->message.topic.topic.size,
+			 payload, len);
+}
+
+/* Keepalive thread, `lock` held, connected. */
+static void ecomp_service(void)
+{
+	if (ecomp_sub_wanted) {
+		struct mqtt_topic t[2];
+		struct mqtt_subscription_list list;
+
+		for (uint8_t i = 0u; i < 2u; i++) {
+			t[i].topic.utf8 = (const uint8_t *)act_ctrl_mqtt_sub(i);
+			t[i].topic.size = strlen(act_ctrl_mqtt_sub(i));
+			t[i].qos = MQTT_QOS_0_AT_MOST_ONCE;
+		}
+		list.list = t;
+		list.list_count = 2u;
+		list.message_id = 2u;
+		if (mqtt_subscribe(&client, &list) == 0) {
+			ecomp_sub_wanted = false;
+		}
+	}
+	act_ctrl_mqtt_out(publish_raw);
+}
+#endif /* CONFIG_ANT_DONGLE_ECOMP_CONTROL */
+
 static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 {
 	ARG_UNUSED(c);
@@ -592,6 +653,9 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 			connected = true;
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
 			light_sub_wanted = true;
+#endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+			ecomp_sub_wanted = true;
 #endif
 			LOG_INF("connected to broker %s:%d",
 				CONFIG_ANT_DONGLE_MQTT_BROKER,
@@ -610,7 +674,19 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 		 * touches any of this (see there). */
 		arm_backoff();
 		break;
+#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
+	case MQTT_EVT_PUBLISH:
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+		if (!act_ctrl_mqtt_topic(
+			    (const char *)evt->param.publish.message.topic.topic.utf8,
+			    evt->param.publish.message.topic.topic.size)) {
+			light_on_publish(c, &evt->param.publish);
+			break;
+		}
+#endif
+		ecomp_on_publish(c, &evt->param.publish);
+		break;
+#elif defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
 	case MQTT_EVT_PUBLISH:
 		light_on_publish(c, &evt->param.publish);
 		break;
@@ -1534,6 +1610,11 @@ static void mqtt_keepalive_fn(void *a, void *b, void *c)
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
 		if (connected) {
 			light_service();
+		}
+#endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+		if (connected) {
+			ecomp_service();
 		}
 #endif
 

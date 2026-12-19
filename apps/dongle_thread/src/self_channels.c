@@ -93,6 +93,9 @@
 #include "light_ctrl.h"
 #endif
 #endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+#include "act_ctrl.h"
+#endif
 
 LOG_MODULE_REGISTER(self_channels, LOG_LEVEL_INF);
 
@@ -225,6 +228,20 @@ static const struct self_profile self_profiles[] = {
 	 * combined unit runs both on one device number and ttype 0x05; the two
 	 * bind as separate sources - bindings key on the device type). */
 	{ 0x23u, 4084u, SELF_SEARCH_TICKS_25_S, "bike light" },
+#endif
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+	/* RadiANT Equipment Components (docs/radiant-actuator.md 13.1, the
+	 * observer periods; act_link_period_for()): the fan at 8192, brake,
+	 * aero, tire and strength at 4096, the dropper and the suspension
+	 * element on the standby grid, opened at 8190 (every 30th 273-count
+	 * slot). RF 57 and the public network, as every row here. */
+	{ 0x62u, 8192u, SELF_SEARCH_TICKS_25_S, "fan" },
+	{ 0x63u, 4096u, SELF_SEARCH_TICKS_25_S, "brake" },
+	{ 0x64u, 4096u, SELF_SEARCH_TICKS_25_S, "aero element" },
+	{ 0x65u, 4096u, SELF_SEARCH_TICKS_25_S, "tire" },
+	{ 0x66u, 4096u, SELF_SEARCH_TICKS_25_S, "strength" },
+	{ 0x73u, 8190u, SELF_SEARCH_TICKS_25_S, "dropper" },
+	{ 0x74u, 8190u, SELF_SEARCH_TICKS_25_S, "suspension" },
 #endif
 };
 
@@ -1700,7 +1717,11 @@ static void self_thread_fn(void *a, void *b, void *c)
 #endif
 
 		booting = false;
-#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
+		/* The same 1 s, polling the components' links every 125 ms
+		 * (act_ctrl.h), and the bike lights inside it. */
+		act_ctrl_idle(1000u);
+#elif defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
 		/* The same 1 s, polling a bike light command every 125 ms while
 		 * one is in flight (light_ctrl.h). */
 		light_ctrl_idle(1000u);
@@ -1712,7 +1733,10 @@ static void self_thread_fn(void *a, void *b, void *c)
 
 /* 1536 measured with 1176 B unused before the binding store; a bind and an
  * eviction now also make a settings write (ZMS) on this thread. */
-#if defined(CONFIG_ANT_DONGLE_BINDING_STORE)
+#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
+/* A component pairing's X25519 and the controller's AES on this thread. */
+#define SELF_STACK_SIZE 4096
+#elif defined(CONFIG_ANT_DONGLE_BINDING_STORE)
 #define SELF_STACK_SIZE 2048
 #else
 #define SELF_STACK_SIZE 1536

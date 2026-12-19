@@ -393,6 +393,25 @@ endif()
 target_sources_ifdef(CONFIG_ANT_DONGLE_MQTT_SINK app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src/mqtt_sink.c")
 
+# Commanding bound Equipment Components (act_ctrl.h); the act_* beside it are
+# kernel-free and tested in tests/act_ctrl and tests/act_link.
+if(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
+  target_sources(app PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_ctrl.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_link.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_coord.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_relay.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_text.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_fan.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_brake.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_tire.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_strength.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_aero.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_dropper.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/act_kind_suspension.c")
+endif()
+
 # ── The hostless node's identity (compat-C6) ────────────────────────────────
 #
 # Same wiring as apps/dongle's own CMakeLists.txt - see that file's comment
