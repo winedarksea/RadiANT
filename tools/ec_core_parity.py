@@ -555,26 +555,31 @@ class Run:
         # every third seed is calm: the queues drain and the routine
         # rotation (discovery, cadence pages, faults, X_AUTH windows) runs
         calm = self.seed % 3 == 0
+        # `extended` (this corpus, not the kind corpora built on Run, whose
+        # C replays take the original menu): the configuration-app role,
+        # pairings during the run, Add-On bodies and the scenarios
+        ext = getattr(self, "extended", False)
         roles = (A.ROLE_RIDER, A.ROLE_HEAD_UNIT, A.ROLE_SERVICE,
                  A.ROLE_CONFIG_APP)
         for _ in range(self.steps):
-            if not self.ctl:
+            if ext and not self.ctl:
                 self.pair(r.choice(roles))
             roll = r.random()
             if calm and r.random() < 0.6:
                 self.message()
                 continue
-            if r.random() < 0.03:
-                # a new controller: the table fills (and refuses), and a
-                # pending slot takes Request Control and nothing else
-                self.pair(r.choice(roles), pending=r.random() < 0.3)
-                continue
-            if r.random() < 0.01:
-                self.add_on_radiant()
-                continue
-            if r.random() < 0.04:
-                self.scenario()
-                continue
+            if ext:
+                if r.random() < 0.03:
+                    # a new controller: the table fills (and refuses), and
+                    # a pending slot takes Request Control and nothing else
+                    self.pair(r.choice(roles), pending=r.random() < 0.3)
+                    continue
+                if r.random() < 0.01:
+                    self.add_on_radiant()
+                    continue
+                if r.random() < 0.04:
+                    self.scenario()
+                    continue
             if roll < 0.40:
                 self.message()
             elif roll < 0.68:
