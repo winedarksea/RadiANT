@@ -882,7 +882,10 @@ static void stop_motion(struct radiant_act_core *c)
 }
 
 /* Tire.motion_survives: a low battery is the tire's own (on_low_battery,
- * 5.8 rule 5); the lock and a fault end the change. */
+ * 5.8 rule 5: it stops as HOLD does); the lock and a fault end the change.
+ * Default for the least damage (owner ruling 2026-12-19): an inflation or a
+ * deflation STOPS, since a change can run for seconds and a pressure held
+ * is safe where one driven on through a fault (a leak, a pump) is not. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {

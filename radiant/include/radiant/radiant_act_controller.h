@@ -11,8 +11,9 @@
  *   commands (page 32) and `ri` frames (page 35), retransmits with the age so
  *   far, believes only tagged answers to its own procedures (page 33 in its
  *   tagged form), and resends a command answered *rejected: stale session*
- *   under the id page 48 then shows. A new session id fails what was
- *   outstanding with *restart* (section 9).
+ *   under the id page 48 then shows, once a tagged answer under that id has
+ *   confirmed it (owner ruling 2026-12-19, below). A new session id fails
+ *   what was outstanding with *restart* (section 9).
  *   The procedure counter is reserved in blocks of 64: the block's end goes
  *   through io.persist before the first counter of the block is used, and a
  *   restart begins at the persisted end (section 6, the advance-before-use
@@ -53,7 +54,8 @@ struct radiant_act_ctl_io {
 	 * A failure refuses the command (-EIO): no counter is used before its
 	 * block is stored. NULL: nothing is stored (a test, or RAM-only). */
 	int (*persist)(void *user, uint32_t end);
-	/* A resend after *rejected: stale session*: the burst to send. */
+	/* A resend after *rejected: stale session*: the burst to send, under
+	 * the new `counter`; ctl->resend_from is the counter it replaces. */
 	void (*send)(void *user, const uint8_t burst[24], uint32_t counter);
 };
 
@@ -62,6 +64,9 @@ struct radiant_act_ctl_proc {
 	bool outstanding;    /* sent and not retired by a new session */
 	bool is_ri;
 	bool stale;          /* answered rejected: stale session */
+	/* stale and sent under a session other than the one page 48 now
+	 * shows: waits for a tagged answer under the new id (confirmed) */
+	bool held;
 	bool has_result;
 	uint8_t state;
 	uint8_t reason;
@@ -81,6 +86,11 @@ struct radiant_act_ctl {
 	uint16_t devnum;
 	bool have_session;
 	uint32_t session_id;
+	/* page 48's id is a candidate until a tagged answer under it (only
+	 * the component holds K_slot) confirms it */
+	bool confirmed;
+	/* while io.send runs for a resend: the counter it replaces */
+	uint32_t resend_from;
 	struct radiant_sec_key k_sess;
 	uint32_t counter;        /* the next counter */
 	uint32_t reserved_end;   /* counters below this are reserved */
@@ -120,11 +130,16 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 /* A message of the component: 8 bytes, or 16 for a tagged page. Returns 1 and
  * the counter whose result a verified tagged page 33 just set, 0 otherwise.
  * Page 48 sets the session (failing the old session's outstanding commands
- * with *restart*) and resends each command answered *rejected: stale session*
- * through io.send, or expires it past its maximum age or 2.52 s. The
- * refusal is untagged, so a command is resent only when page 48 shows an id
- * other than the one it was sent under: a forged refusal cannot make a
- * relative command run twice (the reference model resends on any page 48). */
+ * with *restart*). Page 48 and the *rejected: stale session* refusal are both
+ * untagged, so the new id is only a candidate (owner ruling 2026-12-19): a
+ * command refused stale under another id is held, and resent through
+ * io.send (or expired past its maximum age or 2.52 s) only once a tagged
+ * page 33 under the new id - normally the answer to Request Control, which
+ * a new session needs before any command - confirms it. A held command whose
+ * own id turns out to be the confirmed one was never stale: it stays
+ * outstanding under its counter, which is idempotent. So a forged page 48
+ * and a forged refusal cannot make a relative command run twice, and no
+ * command that goes out in a known session waits for anything new. */
 int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 			 const uint8_t *data, size_t len, uint32_t *counter);
 

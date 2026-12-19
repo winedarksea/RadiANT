@@ -250,7 +250,9 @@ static void stop_motion(struct radiant_act_core *c)
 }
 
 /* Fan.motion_survives: a fault or a low battery refuses increases only
- * (12.6); a decrease goes on. */
+ * (12.6); a decrease goes on. Default for the least damage (owner ruling
+ * 2026-12-19): slowing a faulty or starved motor is safe, speeding it up is
+ * not; the lock stops either. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {

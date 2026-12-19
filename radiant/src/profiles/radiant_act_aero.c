@@ -799,7 +799,11 @@ static void fallback(struct radiant_act_core *c)
 
 /* Aero.motion_survives: the common rule (12.12, 9) spares the one motion to
  * the lock position (it passes no gate) and the element's own fallback move
- * to its safe position under a fault or a low battery. */
+ * to its safe position under a fault or a low battery. Default for the least
+ * damage (owner ruling 2026-12-19): a commanded move stops, because an
+ * element left part way is still safe and a faulty drive pushed on is not;
+ * a move to the lock or the safe position goes on, because that is where
+ * stopping would have to go anyway. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
