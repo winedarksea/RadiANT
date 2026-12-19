@@ -96,6 +96,11 @@ struct comp {
 	bool final_seen;
 	int64_t final_t;        /* when the final result came */
 	uint8_t final_q;        /* the link's queue then */
+	/* a command asked for from inside the result callback, once */
+	bool again;
+	uint8_t again_body[8];
+	uint8_t again_len;
+	int again_rc;
 };
 
 static struct comp comps[2];
@@ -163,6 +168,10 @@ static void result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
 	c->tag = tag;
 	c->state = state;
 	c->reason = reason;
+	if (c->again) {
+		c->again = false;
+		c->again_rc = act_link_command(&c->l, now, c->again_body, c->again_len, tag + 1u);
+	}
 	if (state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state)) {
 		c->final_seen = true;
 		c->final_t = now;
@@ -889,6 +898,141 @@ ZTEST(act_link, test_stored_pairing_resumes)
 	zassert_ok(command(c, "move_to 60", 42));
 	wait_final(c, 200);
 	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+}
+
+/* A fan-sink burst made on the link's controller and queued raw while the
+ * radio is busy: the burst the radio is handed carries its age so far from
+ * when it was made, not the 0 it was queued with (review aca88931 #02's
+ * rule for raw bursts too). */
+static uint32_t raw_burst(struct comp *c, const char *text, uint8_t burst[24])
+{
+	struct act_text_req r;
+	uint32_t counter;
+
+	zassert_ok(act_text_component(text, strlen(text), c->ak, 1, &r), "%s", text);
+	zassert_ok(radiant_act_ctl_command(&c->l.ctl, now, r.body, r.len, 0, burst, &counter));
+	return counter;
+}
+
+ZTEST(act_link, test_raw_burst_carries_its_age)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_cmd_head h;
+	uint8_t burst[24];
+	uint32_t counter;
+	int64_t t0;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->radio_busy = true;
+	t0 = now;
+	counter = raw_burst(c, "move_to 40", burst);
+	zassert_ok(act_link_send_raw(&c->l, burst));
+	zassert_equal(c->l.q_n, 1u);
+	while (now - t0 < 1500) {
+		ticks(1);
+	}
+	zassert_false(c->burst, "not taken yet");
+	c->radio_busy = false;
+	act_link_tick(&c->l, now);
+	zassert_true(c->burst, "handed over once the radio frees up");
+	zassert_ok(radiant_act_cmd_decode(c->b, 24, &h));
+	zassert_equal(h.counter, counter);
+	zassert_true(h.age * 10 >= now - t0 - 10 && h.age * 10 <= now - t0 + 10,
+		     "age %u0 ms after %lld ms", h.age, (long long)(now - t0));
+}
+
+/* A raw burst still queued when no burst can carry its age any more (past
+ * 2.52 s) never reaches the radio: it is dropped at the hand-off. */
+ZTEST(act_link, test_raw_burst_past_its_age_dropped)
+{
+	struct comp *c = &comps[0];
+	uint8_t burst[24];
+	uint32_t unqueued;
+	int bursts;
+	int64_t t0;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->radio_busy = true;
+	bursts = c->bursts;
+	unqueued = c->l.n.unqueued;
+	t0 = now;
+	(void)raw_burst(c, "move_to 45", burst);
+	zassert_ok(act_link_send_raw(&c->l, burst));
+	while (now - t0 < 2600) {
+		ticks(1);
+	}
+	c->radio_busy = false;
+	act_link_tick(&c->l, now);
+	zassert_equal(c->bursts, bursts, "nothing of it reached the radio");
+	zassert_equal(c->l.q_n, 0u);
+	zassert_equal(c->l.n.unqueued, unqueued + 1u);
+	zassert_false(c->burst);
+	ticks(16);
+	zassert_not_equal(fan_state.requested, 45, "not moved late");
+}
+
+/* A raw copy of a command the controller already has a final result for
+ * is dropped at the hand-off: nothing of a command reaches the radio after
+ * its result. */
+ZTEST(act_link, test_raw_burst_after_its_result_dropped)
+{
+	struct comp *c = &comps[0];
+	uint8_t burst[24];
+	uint32_t counter;
+	bool done = false;
+	int bursts;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	counter = raw_burst(c, "move_to 25", burst);
+	zassert_ok(act_link_send_raw(&c->l, burst));
+	for (int i = 0; i < 200 && !done; i++) {
+		ticks(1);
+		for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+			const struct radiant_act_ctl_proc *p = &c->l.ctl.procs[k];
+
+			if (p->used && p->counter == counter && p->has_result &&
+			    radiant_act_state_terminal(p->state)) {
+				done = true;
+			}
+		}
+	}
+	zassert_true(done, "the controller heard its result");
+	zassert_equal(fan_state.requested, 25);
+	ticks(4);
+	bursts = c->bursts;
+	zassert_ok(act_link_send_raw(&c->l, burst));
+	ticks(8);
+	zassert_equal(c->bursts, bursts, "not handed over after its result");
+	zassert_equal(c->l.q_n, 0u);
+}
+
+/* Forgetting the pairing ends what was outstanding with no answer; a
+ * result callback that asks for a command from inside that report finds the
+ * link unpaired, and no command is left behind the pairing. */
+ZTEST(act_link, test_forget_result_callback_cannot_leave_a_command)
+{
+	struct comp *c = &comps[0];
+	struct act_text_req r;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;                    /* nothing answers */
+	zassert_ok(command(c, "move_to 50", 91));
+	zassert_ok(act_text_component("move_to 60", 10, c->ak, 1, &r));
+	memcpy(c->again_body, r.body, r.len);
+	c->again_len = (uint8_t)r.len;
+	c->again_rc = 1;
+	c->again = true;
+	act_link_forget(&c->l);
+	zassert_true(c->final_seen);
+	zassert_equal(c->tag, 91);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->again_rc, -ENOTCONN, "asked from the report: %d", c->again_rc);
+	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
+		zassert_false(c->l.cmds[i].used, "command %u left behind", i);
+	}
+	zassert_equal(c->l.q_n, 0u);
+	zassert_false(act_link_busy(&c->l));
+	zassert_equal(c->l.state, ACT_UNPAIRED);
 }
 
 /* Not paired: refused before the radio. */
