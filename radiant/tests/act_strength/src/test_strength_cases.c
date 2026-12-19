@@ -388,6 +388,8 @@ ZTEST(strength_cases, test_record_external_load)
 					 0x40, 0x06, 0xFD, 0xFF, 0, 0 };
 	static const uint8_t left[] = { RADIANT_STRENGTH_OP_RECORD_LOAD,
 					0x40, 0x06, 0x20, 0x03, 2, 0 };
+	static const uint8_t sentinel[] = { RADIANT_STRENGTH_OP_RECORD_LOAD,
+					    0xFE, 0xFF, 0xFD, 0xFF, 1, 0 };
 	uint8_t resp[8];
 	uint8_t p[8];
 	size_t n;
@@ -399,6 +401,9 @@ ZTEST(strength_cases, test_record_external_load)
 		      RADIANT_ACT_CP_INVALID_PARAMETER, "finalized already");
 	zassert_equal(rig_command(&rig, 0, left, sizeof(left), NULL, NULL),
 		      RADIANT_ACT_CP_INVALID_PARAMETER, "one-sided: no left");
+	zassert_equal(rig_command(&rig, 0, sentinel, sizeof(sentinel), NULL,
+				  NULL),
+		      RADIANT_ACT_CP_INVALID_PARAMETER, "total 0xFFFE");
 	zassert_equal(rig_command(&rig, 0, load_from_1, sizeof(load_from_1),
 				  resp, &n), 1);
 	zassert_equal(n, 2);

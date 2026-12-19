@@ -31,6 +31,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <zephyr/sys/util.h>
+
 #include <radiant/radiant_act_strength.h>
 
 #include "eq_kind.h"
@@ -175,10 +177,18 @@ static void configure(struct radiant_act_config *cfg)
 		.decls = CLASS->decls,
 	};
 
-	memcpy(sc.d16, CLASS->d16, sizeof(sc.d16));
-	memcpy(sc.d17, CLASS->d17, sizeof(sc.d17));
-	memcpy(sc.d18, CLASS->d18, sizeof(sc.d18));
-	memcpy(sc.d22, CLASS->d22, sizeof(sc.d22));
+	/* element by element: GCC's -Warray-bounds misreads a memcpy from the
+	 * constant table */
+	for (size_t i = 0; i < ARRAY_SIZE(sc.d16); i++) {
+		sc.d16[i] = CLASS->d16[i];
+	}
+	for (size_t i = 0; i < 2u; i++) {
+		sc.d17[i] = CLASS->d17[i];
+		sc.d18[i] = CLASS->d18[i];
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(sc.d22); i++) {
+		sc.d22[i] = CLASS->d22[i];
+	}
 	/* resets st, then the board's hooks */
 	radiant_act_strength_configure(cfg, &st, &sc, CLASS->features);
 	st.hw_tick = hw_tick;
@@ -226,7 +236,7 @@ static int cmd_strength(const struct shell *sh, size_t argc, char **argv)
 {
 	uint16_t set_id, natt, nsets;
 	uint8_t attempts, reps, phase;
-	bool current;
+	bool current, sim;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
@@ -238,12 +248,13 @@ static int cmd_strength(const struct shell *sh, size_t argc, char **argv)
 	phase = st.phase;
 	natt = st.natt;
 	nsets = st.nsets;
+	sim = sim_on;
 	eq_unlock();
 	shell_print(sh, "strength class %d: %s%u, %u attempts (%u reps), phase %u; "
 		    "stored %u attempts, %u sets; sim %s",
 		    CONFIG_EQUIPMENT_STRENGTH_CLASS,
 		    current ? "set " : "no set", current ? set_id : 0u,
-		    attempts, reps, phase, natt, nsets, sim_on ? "on" : "off");
+		    attempts, reps, phase, natt, nsets, sim ? "on" : "off");
 	return 0;
 }
 
@@ -252,7 +263,7 @@ static int cmd_rep(const struct shell *sh, size_t argc, char **argv)
 	struct eq_glue *g;
 	uint16_t mcv = 500;
 
-	if (argc > 1 && u16_arg(sh, argv[1], 0xFFFD, &mcv) != 0) {
+	if (argc > 1 && u16_arg(sh, argv[1], 0xFFFC, &mcv) != 0) {
 		return -EINVAL;
 	}
 	g = eq_lock();
@@ -267,10 +278,10 @@ static int cmd_hold(const struct shell *sh, size_t argc, char **argv)
 	struct eq_glue *g;
 	uint16_t t = 500, peak = 650;
 
-	if (argc > 1 && u16_arg(sh, argv[1], 0xFFFD, &t) != 0) {
+	if (argc > 1 && u16_arg(sh, argv[1], 0xFFFC, &t) != 0) {
 		return -EINVAL;
 	}
-	if (argc > 2 && u16_arg(sh, argv[2], 0xFFFD, &peak) != 0) {
+	if (argc > 2 && u16_arg(sh, argv[2], 0xFFFC, &peak) != 0) {
 		return -EINVAL;
 	}
 	g = eq_lock();
@@ -286,7 +297,7 @@ static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 	uint16_t target = 0;
 	uint16_t id;
 
-	if (argc > 1 && u16_arg(sh, argv[1], 0xFF, &target) != 0) {
+	if (argc > 1 && u16_arg(sh, argv[1], 252, &target) != 0) {
 		return -EINVAL;
 	}
 	g = eq_lock();

@@ -8122,6 +8122,9 @@ class Strength(Component):
                     return REJECTED, R_INVALID_PARAMETER
         if op == OP_STRENGTH_RECORD_LOAD:
             total, left = f["total"], f["left"]
+            # 4.7: the total is 0-0xFFFC, or 0xFFFF to forget
+            if total in (0xFFFD, 0xFFFE):
+                return REJECTED, R_INVALID_PARAMETER
             if f["first_attempt_id"] < self.next_attempt:
                 return REJECTED, R_INVALID_PARAMETER
             if left not in (0xFFFD, 0xFFFF) and (total == 0xFFFF or left > total):

@@ -1087,6 +1087,18 @@ class StrengthSpecRuleTests(unittest.TestCase):
         self.assertEqual(page3[6:8], b"\xFD\xFF")      # MPV needs bit 21
         self.assertEqual(c.detail_pages(), [3, 4])
 
+    def test_record_load_total_sentinels_refused(self):
+        import types
+        c = make("strength", features=self._bits(24))
+        for total, ok in ((0xFFFC, True), (0xFFFD, False), (0xFFFE, False),
+                          (0xFFFF, True)):
+            proc = types.SimpleNamespace(
+                opcode=A.OP_STRENGTH_RECORD_LOAD,
+                fields={"total": total, "left": 0xFFFD,
+                        "first_attempt_id": 0})
+            r = c.validate_kind(proc)
+            self.assertEqual(r is None or r[0] != A.REJECTED, ok, hex(total))
+
     def test_page7_with_bit_20_or_21(self):
         self.assertIn(7, make("strength", features=self._bits(20))
                       .detail_pages())

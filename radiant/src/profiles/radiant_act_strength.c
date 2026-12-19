@@ -787,7 +787,7 @@ static void queue_attempt(struct radiant_act_core *c,
 		s->det[i].newer++;
 	}
 	if (s->ndet == RADIANT_STRENGTH_DETAILS_Q) {
-		/* the oldest has had three newer attempts: dead (4.6) */
+		/* full: the oldest goes first (it has the most newer heads) */
 		memmove(&s->det[0], &s->det[1], (s->ndet - 1u) * sizeof(s->det[0]));
 		s->ndet--;
 	}
@@ -1131,6 +1131,9 @@ void radiant_act_strength_begin_attempt(struct radiant_act_core *c)
 uint16_t radiant_act_strength_start_set(struct radiant_act_core *c,
 					radiant_act_ms_t now, uint8_t target)
 {
+	if (ST(c)->has_current) {
+		return ST(c)->current.id;  /* 3.8: one set at a time */
+	}
 	c->now = now;
 	return start_set(c, target);
 }
@@ -1197,7 +1200,9 @@ static bool hook_validate(struct radiant_act_core *c, struct radiant_act_proc *p
 		int32_t left = arg(p, 1, 0);
 		int32_t first = arg(p, 2, 0);
 
-		if (first < (int32_t)s->next_attempt) {
+		if (total == 0xFFFD || total == 0xFFFE) {
+			bad = true;  /* 4.7: 0-0xFFFC, or 0xFFFF to forget */
+		} else if (first < (int32_t)s->next_attempt) {
 			bad = true;
 		} else if (left != 0xFFFD && left != 0xFFFF &&
 			   (total == 0xFFFF || left > total)) {

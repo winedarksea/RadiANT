@@ -363,7 +363,8 @@ int32_t radiant_act_strength_attempt(struct radiant_act_core *c,
 				     const struct radiant_strength_attempt_in *in);
 /* An attempt has started (End Set then finalizes it partial, not counted). */
 void radiant_act_strength_begin_attempt(struct radiant_act_core *c);
-/* A set starts at the device (a button): its ID. */
+/* A set starts at the device (a button): its ID. With a set already in
+ * progress nothing starts and that set's ID is returned (3.8). */
 uint16_t radiant_act_strength_start_set(struct radiant_act_core *c,
 					radiant_act_ms_t now, uint8_t target);
 /* The set in progress ends (RADIANT_STRENGTH_END_*): its ID, or -1. */
@@ -463,7 +464,8 @@ uint8_t radiant_act_strength_racp(struct radiant_act_core *c, uint8_t opcode,
  * struct radiant_ble_ecomp_kind for this kind: { .data =
  * radiant_act_strength_ble_data, .racp = radiant_act_strength_ble_racp,
  * .user = the core }, and the kind's notify hook
- * radiant_act_strength_ble_notify with user the struct radiant_ble_ecomp.
+ * radiant_act_strength_ble_notify with user the struct radiant_ble_ecomp
+ * (an app on the service glue may push through its own notify instead).
  * Stored records go out at ATT_MTU 23 (the binding's queue carries 20
  * bytes); a transfer the queue cannot hold whole answers Procedure Not
  * Completed. */
