@@ -1564,10 +1564,15 @@ class XAuthTests(unittest.TestCase):
         before = len(c.status_q)
         good = ctl.session_id
         ctl.session_id ^= 0xFF
-        for _ in range(3):
+        c.radiant_receive(ctl.command({"opcode": A.OP_STOP}))
+        # the answer is held for its own clear window, not queued
+        self.assertIsNotNone(c._stale)
+        held = dict(c._stale)
+        for _ in range(2):
             c.radiant_receive(ctl.command({"opcode": A.OP_STOP}))
         ctl.session_id = good
-        self.assertEqual(len(c.status_q), before + 1)
+        self.assertEqual(len(c.status_q), before)
+        self.assertEqual(c._stale, held, "one window for the three")
 
 
 class Phase2bClarificationTests(unittest.TestCase):
