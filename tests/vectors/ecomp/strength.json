@@ -1,0 +1,1053 @@
+{
+  "kind": 6,
+  "device_type": "0x66",
+  "spec": "docs/radiant-strength.md",
+  "vectors": [
+    {
+      "name": "page 1, concentric phase mid-set",
+      "section": "§4.2",
+      "page": 1,
+      "fields": {
+        "seq": 5,
+        "phase": 3,
+        "last_attempt_lo": 42,
+        "set_lo": 7,
+        "reps": 5,
+        "set_in_progress": 1,
+        "load_engaged": 0,
+        "fault": 0,
+        "calibrating": 0,
+        "last_not_counted": 0,
+        "attempt_finalized": 1,
+        "set_started": 1,
+        "velocity_loss": 12
+      },
+      "hex": "01352A0705610CFF"
+    },
+    {
+      "name": "page 1, new session, nothing yet",
+      "section": "§4.2",
+      "page": 1,
+      "fields": {
+        "seq": 0,
+        "phase": 0,
+        "last_attempt_lo": 255,
+        "set_lo": 255,
+        "reps": 0,
+        "set_in_progress": 0,
+        "load_engaged": 0,
+        "fault": 0,
+        "calibrating": 0,
+        "last_not_counted": 0,
+        "attempt_finalized": 0,
+        "set_started": 0,
+        "velocity_loss": 254
+      },
+      "hex": "0100FFFF0000FEFF"
+    },
+    {
+      "name": "page 2, attempt 42 of set 7",
+      "section": "§4.2",
+      "page": 2,
+      "fields": {
+        "attempt_id": 42,
+        "set_id": 7,
+        "partial": 0,
+        "assisted": 0,
+        "failed": 0,
+        "not_counted": 0,
+        "side": 0,
+        "stored": 0,
+        "hold": 0,
+        "mcv": 512
+      },
+      "hex": "022A000700000002"
+    },
+    {
+      "name": "page 2, failed attempt (not counted)",
+      "section": "§4.2",
+      "page": 2,
+      "fields": {
+        "attempt_id": 43,
+        "set_id": 7,
+        "partial": 0,
+        "assisted": 0,
+        "failed": 1,
+        "not_counted": 1,
+        "side": 0,
+        "stored": 0,
+        "hold": 0,
+        "mcv": 180
+      },
+      "hex": "022B0007000CB400"
+    },
+    {
+      "name": "page 2, hold, left side",
+      "section": "§4.2",
+      "page": 2,
+      "fields": {
+        "attempt_id": 300,
+        "set_id": 40,
+        "partial": 0,
+        "assisted": 0,
+        "failed": 0,
+        "not_counted": 0,
+        "side": 1,
+        "stored": 0,
+        "hold": 1,
+        "mcv": 65534
+      },
+      "hex": "022C01280090FEFF"
+    },
+    {
+      "name": "page 2, stored attempt from a history reply",
+      "section": "§4.6",
+      "page": 2,
+      "fields": {
+        "attempt_id": 1000,
+        "set_id": 90,
+        "partial": 0,
+        "assisted": 0,
+        "failed": 0,
+        "not_counted": 0,
+        "side": 0,
+        "stored": 1,
+        "hold": 0,
+        "mcv": 455
+      },
+      "hex": "02E8035A0040C701"
+    },
+    {
+      "name": "page 3, motion, MPV not supported",
+      "section": "§4.2",
+      "page": 3,
+      "fields": {
+        "attempt_lo": 42,
+        "peak_velocity": 1105,
+        "rom": 620,
+        "mpv": 65533
+      },
+      "hex": "032A51046C02FDFF"
+    },
+    {
+      "name": "page 4, phase timing",
+      "section": "§4.2",
+      "page": 4,
+      "fields": {
+        "attempt_lo": 42,
+        "concentric_ms": 850,
+        "eccentric_ms": 1320,
+        "isometric_10ms": 35
+      },
+      "hex": "042A520328052300"
+    },
+    {
+      "name": "page 5, power, force not measured",
+      "section": "§4.2",
+      "page": 5,
+      "fields": {
+        "attempt_lo": 42,
+        "mean_power": 410,
+        "peak_power": 905,
+        "peak_force": 65533
+      },
+      "hex": "052A9A018903FDFF"
+    },
+    {
+      "name": "page 6, 100 kg total, 50 kg left",
+      "section": "§4.2",
+      "page": 6,
+      "fields": {
+        "attempt_lo": 42,
+        "load_concentric": 1600,
+        "load_left": 800,
+        "load_eccentric": 1600
+      },
+      "hex": "062A400620034006"
+    },
+    {
+      "name": "page 6, one-sided device, load unknown",
+      "section": "§4.2",
+      "page": 6,
+      "fields": {
+        "attempt_lo": 42,
+        "load_concentric": 65535,
+        "load_left": 65533,
+        "load_eccentric": 65535
+      },
+      "hex": "062AFFFFFDFFFFFF"
+    },
+    {
+      "name": "page 7, extra velocity and balance",
+      "section": "§4.2",
+      "page": 7,
+      "fields": {
+        "attempt_lo": 42,
+        "time_to_peak_ms": 310,
+        "mean_eccentric_velocity": 470,
+        "balance": 49
+      },
+      "hex": "072A3601D60131FF"
+    },
+    {
+      "name": "page 8, record 18 position (negative)",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 18,
+        "value": -125,
+        "validity": 0,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 12,
+        "seq": 5
+      },
+      "hex": "081283FF000C0005"
+    },
+    {
+      "name": "page 8, record 19 live velocity",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 19,
+        "value": 640,
+        "validity": 0,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 12,
+        "seq": 5
+      },
+      "hex": "08138002000C0005"
+    },
+    {
+      "name": "page 8, record 20 force left",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 20,
+        "value": 512,
+        "validity": 0,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 12,
+        "seq": 5
+      },
+      "hex": "08140002000C0005"
+    },
+    {
+      "name": "page 8, record 21 force right",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 21,
+        "value": 498,
+        "validity": 0,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 12,
+        "seq": 5
+      },
+      "hex": "0815F201000C0005"
+    },
+    {
+      "name": "page 8, record 22 force total",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 22,
+        "value": 1010,
+        "validity": 0,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 12,
+        "seq": 6
+      },
+      "hex": "0816F203000C0006"
+    },
+    {
+      "name": "page 8, record 23 flywheel inertia",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 23,
+        "value": 2500,
+        "validity": 0,
+        "source": 0,
+        "calibration": 1,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 65532,
+        "seq": 5
+      },
+      "hex": "0817C40910FCFF05"
+    },
+    {
+      "name": "page 8, record 24 flywheel angular velocity",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 24,
+        "value": 4520,
+        "validity": 0,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 3,
+        "seq": 5
+      },
+      "hex": "0818A81100030005"
+    },
+    {
+      "name": "page 8, record 25 position right, stale",
+      "section": "§4.3",
+      "page": 8,
+      "fields": {
+        "quantity": 25,
+        "value": -118,
+        "validity": 2,
+        "source": 0,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 1500,
+        "seq": 5
+      },
+      "hex": "08198AFF02DC0505"
+    },
+    {
+      "name": "page 9, set 7 closed by rest timeout",
+      "section": "§4.2",
+      "page": 9,
+      "fields": {
+        "set_id": 7,
+        "first_attempt_id": 38,
+        "attempts": 6,
+        "reps": 5,
+        "end_reason": 0
+      },
+      "hex": "0907002600060500"
+    },
+    {
+      "name": "page 9, empty set ended by a controller",
+      "section": "§4.2",
+      "page": 9,
+      "fields": {
+        "set_id": 8,
+        "first_attempt_id": 0,
+        "attempts": 0,
+        "reps": 0,
+        "end_reason": 1
+      },
+      "hex": "0908000000000001"
+    },
+    {
+      "name": "page 9, attempt limit",
+      "section": "§4.2",
+      "page": 9,
+      "fields": {
+        "set_id": 12,
+        "first_attempt_id": 2000,
+        "attempts": 252,
+        "reps": 250,
+        "end_reason": 8
+      },
+      "hex": "090C00D007FCFA08"
+    },
+    {
+      "name": "page 10, start age 12.3 s, duration 9.87 s",
+      "section": "§4.2",
+      "page": 10,
+      "fields": {
+        "set_lo": 7,
+        "start_age_100ms": 123,
+        "duration_ms": 9870
+      },
+      "hex": "0A077B00008E2600"
+    },
+    {
+      "name": "page 10, start age unknown (stored, no clock)",
+      "section": "§4.2",
+      "page": 10,
+      "fields": {
+        "set_lo": 7,
+        "start_age_100ms": 16777215,
+        "duration_ms": 9870
+      },
+      "hex": "0A07FFFFFF8E2600"
+    },
+    {
+      "name": "page 11, to failure, loss 25 %, third set",
+      "section": "§4.2",
+      "page": 11,
+      "fields": {
+        "set_lo": 7,
+        "rest_s": 95,
+        "set_flags": 4,
+        "velocity_loss": 25,
+        "set_index": 2
+      },
+      "hex": "0B075F00041902FF"
+    },
+    {
+      "name": "page 11, first set of a session",
+      "section": "§4.2",
+      "page": 11,
+      "fields": {
+        "set_lo": 0,
+        "rest_s": 65535,
+        "set_flags": 1,
+        "velocity_loss": 254,
+        "set_index": 0
+      },
+      "hex": "0B00FFFF01FE00FF"
+    },
+    {
+      "name": "page 12, FIT exercise and 100 kg",
+      "section": "§4.2",
+      "page": 12,
+      "fields": {
+        "set_lo": 7,
+        "category": 28,
+        "subtype": 10,
+        "load": 1600
+      },
+      "hex": "0C071C000A004006"
+    },
+    {
+      "name": "page 12, manufacturer exercise, no load capability",
+      "section": "§4.2",
+      "page": 12,
+      "fields": {
+        "set_lo": 7,
+        "category": 61441,
+        "subtype": 61442,
+        "load": 65533
+      },
+      "hex": "0C0701F002F0FDFF"
+    },
+    {
+      "name": "page 12, no exercise set",
+      "section": "§4.2",
+      "page": 12,
+      "fields": {
+        "set_lo": 7,
+        "category": 65535,
+        "subtype": 65535,
+        "load": 65535
+      },
+      "hex": "0C07FFFFFFFFFFFF"
+    },
+    {
+      "name": "page 13, section 3.6 example: fastest 600, mean 517",
+      "section": "§3.6",
+      "page": 13,
+      "fields": {
+        "set_lo": 7,
+        "fastest_mcv": 600,
+        "mean_mcv": 517,
+        "fastest_attempt_lo": 39
+      },
+      "hex": "0D075802050227FF"
+    },
+    {
+      "name": "page 13, no eligible attempt",
+      "section": "§4.2",
+      "page": 13,
+      "fields": {
+        "set_lo": 9,
+        "fastest_mcv": 65534,
+        "mean_mcv": 65534,
+        "fastest_attempt_lo": 255
+      },
+      "hex": "0D09FEFFFEFFFFFF"
+    },
+    {
+      "name": "page 15, eccentric power, mean force not measured",
+      "section": "§4.2",
+      "page": 15,
+      "fields": {
+        "attempt_lo": 42,
+        "mean_eccentric_power": 380,
+        "peak_eccentric_power": 720,
+        "mean_force": 65533
+      },
+      "hex": "0F2A7C01D002FDFF"
+    },
+    {
+      "name": "page 57, declaration 16 measurement method",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 16,
+        "method": 3,
+        "mount": 1,
+        "axis": 1,
+        "power_basis": 2
+      },
+      "hex": "391003010102FFFF"
+    },
+    {
+      "name": "page 57, declaration 17 velocity sampling",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 17,
+        "sample_rate_hz": 500,
+        "velocity_accuracy": 20
+      },
+      "hex": "3911F4011400FFFF"
+    },
+    {
+      "name": "page 57, declaration 18 limits",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 18,
+        "max_load": 3200,
+        "max_force": 2000
+      },
+      "hex": "3912800CD007FFFF"
+    },
+    {
+      "name": "page 57, declaration 19 display unit lb",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 19,
+        "display_unit": 2
+      },
+      "hex": "391302FFFFFFFFFF"
+    },
+    {
+      "name": "page 57, declaration 20 velocity-loss reference fastest",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 20,
+        "reference": 0
+      },
+      "hex": "391400FFFFFFFFFF"
+    },
+    {
+      "name": "page 57, declaration 21 detection thresholds",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 21,
+        "start_threshold": 100,
+        "pause_ms": 200,
+        "partial_rom_pct": 80
+      },
+      "hex": "39156400C80050FF"
+    },
+    {
+      "name": "page 57, declaration 22 load basis",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 22,
+        "basis": 1,
+        "where": 1,
+        "source": 1
+      },
+      "hex": "3916010101FFFFFF"
+    },
+    {
+      "name": "page 57, declaration 23 schedule and storage",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 23,
+        "max_rate": 120,
+        "stored_sets": 64,
+        "stored_attempts": 1024
+      },
+      "hex": "391778FF40000004"
+    },
+    {
+      "name": "Start Set, target 8 reps",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "target_reps": 8
+      },
+      "hex": "1008"
+    },
+    {
+      "name": "Start Set, no target",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "target_reps": 0
+      },
+      "hex": "1000"
+    },
+    {
+      "name": "End Set",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 17
+      },
+      "hex": "11"
+    },
+    {
+      "name": "Set Exercise",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 18,
+        "category": 28,
+        "subtype": 10
+      },
+      "hex": "121C000A00"
+    },
+    {
+      "name": "Set Exercise, clear",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 18,
+        "category": 65535,
+        "subtype": 65535
+      },
+      "hex": "12FFFFFFFF"
+    },
+    {
+      "name": "Record External Load, 100 kg, one-sided, from attempt 44",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 19,
+        "total": 1600,
+        "left": 65533,
+        "first_attempt_id": 44
+      },
+      "hex": "134006FDFF2C00"
+    },
+    {
+      "name": "Record External Load, 40 kg with split unknown",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 19,
+        "total": 640,
+        "left": 65535,
+        "first_attempt_id": 60
+      },
+      "hex": "138002FFFF3C00"
+    },
+    {
+      "name": "Set Set Type, warm-up",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 20,
+        "set_flags": 1
+      },
+      "hex": "1401"
+    },
+    {
+      "name": "Tare or Zero Position",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 21
+      },
+      "hex": "15"
+    },
+    {
+      "name": "Get Parameter Descriptor, rest timeout",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 32,
+        "parameter": 16
+      },
+      "hex": "2010"
+    },
+    {
+      "name": "Get Parameter, velocity-loss stop threshold",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 33,
+        "parameter": 18
+      },
+      "hex": "2112"
+    },
+    {
+      "name": "Set Parameter, rest timeout 45 s",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 16,
+        "value": 45
+      },
+      "hex": "22102D00"
+    },
+    {
+      "name": "Set Parameter, velocity-loss stop 20 %",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 18,
+        "value": 20
+      },
+      "hex": "221214"
+    },
+    {
+      "name": "Set Parameter, partial-ROM threshold 80 %",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 17,
+        "value": 80
+      },
+      "hex": "221150"
+    },
+    {
+      "name": "Set Parameter, concentric start threshold 100 mm/s",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 19,
+        "value": 100
+      },
+      "hex": "22136400"
+    },
+    {
+      "name": "Set Parameter, pause criterion 250 ms",
+      "section": "§4.7",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 20,
+        "value": 250
+      },
+      "hex": "2214FA00"
+    },
+    {
+      "name": "Start Set response, set 9",
+      "section": "§4.7",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 16,
+        "result": 1,
+        "set_id": 9
+      },
+      "hex": "8010010900"
+    },
+    {
+      "name": "Record External Load response, attempt 44",
+      "section": "§4.7",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 19,
+        "result": 1,
+        "first_attempt_id": 44
+      },
+      "hex": "8013012C00"
+    },
+    {
+      "name": "Record External Load refused: attempt already finalized",
+      "section": "§4.7",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 19,
+        "result": 3
+      },
+      "hex": "801303"
+    },
+    {
+      "name": "Strength Data, concentric phase mid-set",
+      "section": "§6.2",
+      "gatt": "Strength Data",
+      "fields": {
+        "more_data": 0,
+        "phase": 3,
+        "last_attempt_id": 42,
+        "set_id": 7,
+        "reps": 5,
+        "state": 97,
+        "velocity_loss": 12
+      },
+      "hex": "0000032A00070005610C"
+    },
+    {
+      "name": "attempt 42 at MTU 23, notification 0 of 4",
+      "section": "§6.2",
+      "gatt": "Strength Attempt Data",
+      "fields": {
+        "more_data": 1,
+        "stored": 0,
+        "index": 0,
+        "record_id": 42,
+        "set_id": 7,
+        "groups": [
+          "head",
+          "motion"
+        ],
+        "head.flags": 0,
+        "head.mcv": 512,
+        "motion.peak_velocity": 1105,
+        "motion.rom": 620,
+        "motion.mpv": 560
+      },
+      "mtu": 23,
+      "hex": "C1002A00070000000251046C023002"
+    },
+    {
+      "name": "attempt 42 at MTU 23, notification 1 of 4",
+      "section": "§6.2",
+      "gatt": "Strength Attempt Data",
+      "fields": {
+        "more_data": 1,
+        "stored": 0,
+        "index": 1,
+        "record_id": 42,
+        "set_id": 7,
+        "groups": [
+          "timing",
+          "power"
+        ],
+        "timing.concentric_ms": 850,
+        "timing.eccentric_ms": 1320,
+        "timing.isometric_10ms": 35,
+        "power.mean_power": 410,
+        "power.peak_power": 905,
+        "power.peak_force": 1450
+      },
+      "mtu": 23,
+      "hex": "05032A0007005203280523009A018903AA05"
+    },
+    {
+      "name": "attempt 42 at MTU 23, notification 2 of 4",
+      "section": "§6.2",
+      "gatt": "Strength Attempt Data",
+      "fields": {
+        "more_data": 1,
+        "stored": 0,
+        "index": 2,
+        "record_id": 42,
+        "set_id": 7,
+        "groups": [
+          "eccentric",
+          "load"
+        ],
+        "eccentric.mean_eccentric_power": 380,
+        "eccentric.peak_eccentric_power": 720,
+        "eccentric.mean_force": 980,
+        "load.load_concentric": 1600,
+        "load.load_left": 800,
+        "load.load_eccentric": 1600
+      },
+      "mtu": 23,
+      "hex": "090C2A0007007C01D002D403400620034006"
+    },
+    {
+      "name": "attempt 42 at MTU 23, notification 3 of 4",
+      "section": "§6.2",
+      "gatt": "Strength Attempt Data",
+      "fields": {
+        "more_data": 0,
+        "stored": 0,
+        "index": 3,
+        "record_id": 42,
+        "set_id": 7,
+        "groups": [
+          "extra"
+        ],
+        "extra.time_to_peak_ms": 310,
+        "extra.mean_eccentric_velocity": 470,
+        "extra.balance": 49
+      },
+      "mtu": 23,
+      "hex": "0C102A0007003601D60131"
+    },
+    {
+      "name": "attempt 42 whole, MTU 247",
+      "section": "§6.2",
+      "gatt": "Strength Attempt Data",
+      "fields": {
+        "more_data": 0,
+        "stored": 0,
+        "index": 0,
+        "record_id": 42,
+        "set_id": 7,
+        "groups": [
+          "head",
+          "motion",
+          "timing",
+          "power",
+          "eccentric",
+          "load",
+          "extra"
+        ],
+        "head.flags": 0,
+        "head.mcv": 512,
+        "motion.peak_velocity": 1105,
+        "motion.rom": 620,
+        "motion.mpv": 560,
+        "timing.concentric_ms": 850,
+        "timing.eccentric_ms": 1320,
+        "timing.isometric_10ms": 35,
+        "power.mean_power": 410,
+        "power.peak_power": 905,
+        "power.peak_force": 1450,
+        "eccentric.mean_eccentric_power": 380,
+        "eccentric.peak_eccentric_power": 720,
+        "eccentric.mean_force": 980,
+        "load.load_concentric": 1600,
+        "load.load_left": 800,
+        "load.load_eccentric": 1600,
+        "extra.time_to_peak_ms": 310,
+        "extra.mean_eccentric_velocity": 470,
+        "extra.balance": 49
+      },
+      "mtu": 247,
+      "hex": "C01F2A00070000000251046C0230025203280523009A018903AA057C01D002D4034006200340063601D60131"
+    },
+    {
+      "name": "stored attempt of an earlier session at MTU 23, notification 0",
+      "section": "§6.2",
+      "gatt": "Strength Attempt Data",
+      "fields": {
+        "more_data": 1,
+        "stored": 1,
+        "index": 0,
+        "record_id": 17,
+        "set_id": 3,
+        "groups": [
+          "head",
+          "motion",
+          "session"
+        ],
+        "head.flags": 64,
+        "head.mcv": 512,
+        "motion.peak_velocity": 1105,
+        "motion.rom": 620,
+        "motion.mpv": 560,
+        "session.session_id": 2654435769
+      },
+      "mtu": 23,
+      "hex": "C3201100030040000251046C023002B979379E"
+    },
+    {
+      "name": "set 7 at MTU 23, notification 0 of 2",
+      "section": "§6.2",
+      "gatt": "Strength Set Data",
+      "fields": {
+        "more_data": 1,
+        "stored": 0,
+        "index": 0,
+        "record_id": 7,
+        "groups": [
+          "close",
+          "time",
+          "result"
+        ],
+        "close.first_attempt_id": 38,
+        "close.attempts": 6,
+        "close.reps": 5,
+        "close.end_reason": 0,
+        "time.start_age_100ms": 123,
+        "time.duration_ms": 9870,
+        "result.rest_s": 95,
+        "result.set_flags": 4,
+        "result.velocity_loss": 25,
+        "result.set_index": 2
+      },
+      "mtu": 23,
+      "hex": "C101070026000605007B00008E26005F00041902"
+    },
+    {
+      "name": "set 7 at MTU 23, notification 1 of 2",
+      "section": "§6.2",
+      "gatt": "Strength Set Data",
+      "fields": {
+        "more_data": 0,
+        "stored": 0,
+        "index": 1,
+        "record_id": 7,
+        "groups": [
+          "exercise",
+          "velocity"
+        ],
+        "exercise.category": 28,
+        "exercise.subtype": 10,
+        "exercise.load": 1600,
+        "velocity.fastest_mcv": 600,
+        "velocity.mean_mcv": 517,
+        "velocity.fastest_attempt_id": 39
+      },
+      "mtu": 23,
+      "hex": "040607001C000A004006580205022700"
+    },
+    {
+      "name": "set 7 whole, MTU 247",
+      "section": "§6.2",
+      "gatt": "Strength Set Data",
+      "fields": {
+        "more_data": 0,
+        "stored": 0,
+        "index": 0,
+        "record_id": 7,
+        "groups": [
+          "close",
+          "time",
+          "result",
+          "exercise",
+          "velocity"
+        ],
+        "close.first_attempt_id": 38,
+        "close.attempts": 6,
+        "close.reps": 5,
+        "close.end_reason": 0,
+        "time.start_age_100ms": 123,
+        "time.duration_ms": 9870,
+        "result.rest_s": 95,
+        "result.set_flags": 4,
+        "result.velocity_loss": 25,
+        "result.set_index": 2,
+        "exercise.category": 28,
+        "exercise.subtype": 10,
+        "exercise.load": 1600,
+        "velocity.fastest_mcv": 600,
+        "velocity.mean_mcv": 517,
+        "velocity.fastest_attempt_id": 39
+      },
+      "mtu": 247,
+      "hex": "C007070026000605007B00008E26005F000419021C000A004006580205022700"
+    },
+    {
+      "name": "RACP report stored records, set ID >= 3",
+      "section": "§6.2",
+      "gatt": "Record Access Control Point",
+      "fields": {
+        "opcode": 1,
+        "operator": 3,
+        "filter_type": 2,
+        "operand": 3
+      },
+      "hex": "0103020300"
+    }
+  ]
+}

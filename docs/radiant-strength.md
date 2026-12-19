@@ -1,11 +1,15 @@
-# Strength Training (`0x66`, provisional): rep counters, velocity sensors and resistance machines (draft)
+# Strength Training (`0x66`, provisional): rep counters, velocity sensors and resistance machines
 
-**Status (2026-12-17): draft with the owner's rulings folded in (section 9).
-Nothing here is built, and no device type is claimed.** The byte layouts are
-provisional, but every page fits a RadiANT page, so a prototype can start
-from them. An interoperability review (2026-12-14) and an engineering
-review (2026-12-17) are folded in: section 9 says what was taken from each
-and what was not.
+**Status (2026-12-18): v1 bytes frozen at Phase 1 of the Equipment
+Component Service plan, for the owner's desk review. Nothing here is built,
+and the device type is a provisional claim in the registry.** Every page,
+declaration, command and BLE record has its final v1 layout in this
+document (sections 4 and 6), and section 11 lists every choice the freeze
+made where the draft was open. Reference vectors are in
+`tests/vectors/ecomp/strength.json`. Section 7 (resistance control) stays
+out of v1 (owner ruling 2026-12-18). An interoperability review
+(2026-12-14) and an engineering review (2026-12-17) are folded in: section
+9 says what was taken from each and what was not.
 
 This is the rep counter that the design guideline
 ([radiant-dual-radio.md](radiant-dual-radio.md)) and the actuator plan list
@@ -97,7 +101,7 @@ bits (section 4.4), and a receiver reads the bits before it uses a field.
   kinds. A receiver that wants strength data searches for one type, whatever
   the device class, and a motorised machine runs one channel, not two. Per
   the registry rule, it is claimed once the fields settle.
-- **Component kind 6, *Strength*, provisional**, the next free kind after
+- **Component kind 6, *Strength***, the next free kind after
   the bicycle kinds 1-5. On BLE a strength device exposes one instance of
   the *Equipment Component Service*. It shares Feature, Control Point,
   Status, RACP and Event with every kind, and adds the strength Data
@@ -217,7 +221,7 @@ are **not** defined here. They are computed by apps from MCV and load
 
 ### 3.3 Field dictionary entries
 
-Proposed for the guideline's layer-1 dictionary at Phase 1. Sentinels as in
+This profile's entries in the guideline's layer-1 dictionary (v1). Sentinels as in
 guideline section 2.1. Saturation as in future-components section 2.3.
 
 | Field | Type, unit | Range | Note |
@@ -415,9 +419,11 @@ therefore fixes one meaning (owner ruling 2026-12-14):
 
 ### 4.1 Channel
 
-Period **4096 (8 Hz), provisional** (owner ruling 2026-12-14), measured on
-the bench before it freezes. A single period is chosen on purpose:
-Environment `0x19`'s two legal periods make every receiver try both.
+Period **4096 (8 Hz)** (owner ruling 2026-12-14), frozen for v1. Block B6
+of the bench sitting checks the guarantees of section 4.6 on air at 120
+attempts a minute. A single period is chosen on purpose: Environment
+`0x19`'s two legal periods make every receiver try both. RF channel 57 and
+transmission type `0x05`, as the other RadiANT-defined types.
 
 8 Hz does not carry every metric of every rep. The first draft sent five
 rep pages twice each, ten messages, which a one-second rep does not have:
@@ -461,19 +467,37 @@ So the channel guarantees the essentials and fits the rest in as it can
 | 80, 81, 82 | Common | Manufacturer, product, battery | M (82: C, battery powered) |
 | `0xF0`-`0xFF` | Extensions | Manufacturer | X |
 
+**Rules for every page of this kind.** All multi-byte fields are
+little-endian. Sentinels are those of the guideline (section 2.1):
+*unknown* `0xFF`/`0xFFFF`/`0xFFFFFF`, *not available* `0xFE`/`0xFFFE`/
+`0xFFFFFE`, *not supported* `0xFFFD` and so on; signed fields use `0x8000`,
+`0x8001`, `0x8002`. A saturating field stops at `0xFC`, `0xFFFC` or
+`0xFFFFFC` (encoding rule 2). Reserved bits are sent as 0 and ignored.
+Reserved bytes, and bytes a page does not use, are sent as `0xFF` and
+ignored. An ID field has no sentinel: it is meaningful only where the page
+says so.
+
 **Page 1, primary state.** Byte 7 is left free so that page 1 alone can be
 an `X_AUTH` secured range, as the brake does.
 
-| Byte | Field |
-|---|---|
-| 0 | 1 |
-| 1 | Bits 0-3 SEQ. Bits 4-7 phase: 0 idle, 1 eccentric, 2 bottom pause, 3 concentric, 4 top pause, 5 resting between sets, 6 holding (a hold in progress), 7-13 reserved, 14 manufacturer, 15 unknown |
-| 2 | Attempt ID of the last finalized attempt, low byte |
-| 3 | Set ID of the current (or last) set, low byte |
-| 4 | Reps counted in the current (or last) set |
-| 5 | Bit 0 set in progress. Bit 1 load engaged (motorised, else 0). Bit 2 fault. Bit 3 calibrating. Bit 4 the last attempt was not counted. Bit 5 an attempt has been finalized in this session. Bit 6 a set has been started in this session. Bit 7 reserved |
-| 6 | Velocity loss so far in this set, uint8 % (*not supported* without velocity) |
-| 7 | Reserved (`0xFF`), or the `X_AUTH` tag byte |
+| Byte | Bits | Field | Unit, range | Invalid |
+|---|---|---|---|---|
+| 0 | | Page number | 1 | |
+| 1 | 0-3 | SEQ | 0-15, wrapping | |
+| 1 | 4-7 | Phase | 0 idle, 1 eccentric, 2 bottom pause, 3 concentric, 4 top pause, 5 resting between sets, 6 holding (a hold in progress), 7-13 reserved, 14 manufacturer | 15 unknown |
+| 2 | | Attempt ID of the last finalized attempt, low byte | 0-255. Meaningful only with byte 5 bit 5 set; `0xFF` otherwise | |
+| 3 | | Set ID of the current (or last) set, low byte | 0-255. Meaningful only with byte 5 bit 6 set; `0xFF` otherwise | |
+| 4 | | Reps counted in the current (or last) set | 0-252, exact (section 3.5). 0 before the first set | |
+| 5 | 0 | Set in progress | | |
+| 5 | 1 | Load engaged: a motor holds the load (class 5). 0 on a device without a motor | | |
+| 5 | 2 | Fault (section 2.14 of future-components; page 53 says what) | | |
+| 5 | 3 | Calibrating | | |
+| 5 | 4 | The last finalized attempt was not counted | | |
+| 5 | 5 | An attempt has been finalized in this session | | |
+| 5 | 6 | A set has been started in this session | | |
+| 5 | 7 | Reserved | | |
+| 6 | | Velocity loss so far in this set | uint8, 1 %, 0-100 (section 3.6) | `0xFE` no eligible attempt yet, or no set; `0xFD` without feature bit 16 |
+| 7 | | `X_AUTH` tag byte, or `0xFF` | | |
 
 Bytes 2 and 3 are meaningful only when bits 5 and 6 are set. Page 1 shows
 loss: a receiver that sees the attempt byte advance by more than its head
@@ -481,64 +505,105 @@ pages account for knows which attempts it missed.
 
 **Page 2, attempt head.** The one page that makes an attempt a record. It
 carries both IDs in full, as the brake's timing page carries the full
-application number.
+application number. It carries no SEQ: the attempt ID joins its pages.
 
-| Byte | Field |
-|---|---|
-| 0 | 2 |
-| 1-2 | Attempt ID |
-| 3-4 | Set ID |
-| 5 | Attempt flags: bit 0 partial, bit 1 assisted, bit 2 failed, bit 3 not counted, bits 4-5 side (0 both, 1 left, 2 right, 3 unknown), bit 6 stored (sent in answer to a history request, not live), bit 7 hold (an isometric attempt) |
-| 6-7 | MCV, mm/s (*not supported* without feature bit 16; *not available* for a hold) |
+| Byte | Bits | Field | Unit, range | Invalid |
+|---|---|---|---|---|
+| 0 | | Page number | 2 | |
+| 1-2 | | Attempt ID | uint16, 0-65535 (section 3.5) | |
+| 3-4 | | Set ID of the attempt's set | uint16, 0-65535 | |
+| 5 | 0 | Partial | | |
+| 5 | 1 | Assisted | | |
+| 5 | 2 | Failed (always also *not counted*) | | |
+| 5 | 3 | Not counted | | |
+| 5 | 4-5 | Side | 0 both, 1 left, 2 right | 3 unknown |
+| 5 | 6 | Stored: sent in answer to a history request, not live | | |
+| 5 | 7 | Hold: an isometric attempt | | |
+| 6-7 | | MCV | uint16, 1 mm/s, 0-65532, saturating | `0xFFFE` a hold, or not measured this attempt; `0xFFFD` without feature bit 16 |
 
-**Pages 3-7 and 15, attempt detail.** Each carries the low byte of the
-attempt ID in byte 1 and belongs to the head page with that low byte
-(section 3.5).
+**Pages 3-7 and 15, attempt detail.** Byte 0 is the page number. Byte 1
+carries the low byte of the attempt ID, and the page belongs to the head
+page with that low byte (section 3.5). Every value is a magnitude, uint16,
+saturating at `0xFFFC`, *not available* `0xFFFE` when the device could not
+measure it for this attempt, and *not supported* `0xFFFD` where the column
+says so.
 
-| Page | Bytes 2-3 | Bytes 4-5 | Bytes 6-7 |
-|---|---|---|---|
-| 3 | Peak velocity, mm/s | ROM, mm | MPV, mm/s (*not supported* without bit 21) |
-| 4 | Concentric duration, ms | Eccentric duration, ms | Isometric time, 10 ms, saturating (0-655 s): a rep's pauses, or a hold's duration |
-| 5 | Mean concentric power, W | Peak concentric power, W | Peak force, N |
-| 6 | Total load, concentric, 1/16 kg | Left side's load, 1/16 kg (*not supported* on a one-sided device, *unknown* if the split is not known) | Total load, eccentric, 1/16 kg (differs from concentric under eccentric overload) |
-| 7 | Time to peak velocity from the start of the concentric phase, ms | Mean eccentric velocity, mm/s | Byte 6 balance, % left. Byte 7 reserved |
-| 15 | Mean eccentric power, W (*not supported* without bit 30) | Peak eccentric power, W (*not supported* without bit 30) | Mean force, N (*not supported* without bit 18) |
+| Page | Bytes 2-3 | Bytes 4-5 | Bytes 6-7 | Sent with |
+|---|---|---|---|---|
+| 3 | Peak velocity, 1 mm/s (`0xFFFD` without bit 16) | ROM, 1 mm (`0xFFFD` without bit 17) | MPV, 1 mm/s (`0xFFFD` without bit 21) | Bit 16 or 17 |
+| 4 | Concentric duration, 1 ms | Eccentric duration, 1 ms | Isometric time, 10 ms (0-655.32 s): a rep's pauses, or a hold's duration | Bit 29 |
+| 5 | Mean concentric power, 1 W (`0xFFFD` without bit 19) | Peak concentric power, 1 W (`0xFFFD` without bit 19) | Peak force, 1 N (`0xFFFD` without bit 18) | Bit 18 or 19 |
+| 6 | Total load, concentric, 1/16 kg (`0xFFFF` unknown) | Left side's load, 1/16 kg (`0xFFFD` on a one-sided device, `0xFFFF` if the split is not known) | Total load, eccentric, 1/16 kg (`0xFFFF` unknown; equal to the concentric load without eccentric overload) | Bit 24 |
+| 7 | Time to peak velocity from the start of the concentric phase, 1 ms (`0xFFFD` without bit 21) | Mean eccentric velocity, 1 mm/s (`0xFFFD` without bit 21) | Byte 6: balance, uint8, 1 %, the left side's share, 0-100 (`0xFE` not available, `0xFD` without bit 20). Byte 7: reserved, `0xFF` | Bit 20 or 21 |
+| 15 | Mean eccentric power, 1 W (`0xFFFD` without bit 30) | Peak eccentric power, 1 W (`0xFFFD` without bit 30) | Mean force, 1 N (`0xFFFD` without bit 18) | Bit 30 or 18 |
 
 A hold sends the same pages as any other attempt, as its feature bits
-decide. Its velocities and powers are *not available*, and its ROM is 0.
-Its time is the isometric time on page 4, and its forces are on pages 5
-and 15.
+decide. Its velocities and powers are *not available*, its concentric and
+eccentric durations are *not available*, and its ROM is 0. Its time is the
+isometric time on page 4, and its forces are on pages 5 and 15.
 
 A device that measures ROM but not velocity (bit 17 without bit 16) sends
 page 3 with the two velocities as *not supported*, and page 2 with MCV as
 *not supported*.
 
-**Pages 9-13, set summary.** Page 9 carries the set ID in full. Pages
-10-13 carry its low byte in byte 1.
+**Page 8, measurement record**: the common format of future-components
+section 2.5, unchanged (SEQ in byte 7), with the quantities of section 4.3.
 
-| Page | Fields |
-|---|---|
-| 9 | 1-2 set ID. 3-4 first attempt ID. 5 attempts in the set. 6 reps counted. 7 set end reason |
-| 10 | 2-4 start age, 0.1 s (section 3.8). 5-7 set duration, ms |
-| 11 | 2-3 rest before this set, s (*unknown* for the first set of a session). 4 set flags (section 3.4). 5 velocity loss at the end, %. 6 the set's index in the exercise, from 0 (Health Connect `setIndex`): the number of sets since the exercise last changed or the session began. 7 reserved |
-| 12 | 2-3 exercise category. 4-5 exercise subtype. 6-7 the set's load, 1/16 kg (section 3.7) |
-| 13 | 2-3 fastest MCV in the set, mm/s. 4-5 mean MCV, mm/s. 6 the fastest attempt's ID, low byte (unique within the set). 7 reserved |
+**Pages 9-13, set summary.** Page 9 carries the set ID in full. Pages
+10-13 carry its low byte in byte 1 and belong to the page 9 with that low
+byte, by the rule of section 3.5. They carry no SEQ.
+
+| Page | Bytes | Field | Unit, range | Invalid |
+|---|---|---|---|---|
+| 9 | 1-2 | Set ID | uint16 | |
+| 9 | 3-4 | First attempt ID of the set | uint16. Ignored when byte 5 is 0 (an empty set) | |
+| 9 | 5 | Attempts in the set | uint8, 0-252, exact | |
+| 9 | 6 | Reps counted | uint8, 0-252, exact | |
+| 9 | 7 | Set end reason | Section 3.4 | `0xFF` unknown |
+| 10 | 1 | Set ID, low byte | | |
+| 10 | 2-4 | Start age, at the moment of sending (section 3.8) | uint24, 0.1 s, saturating at `0xFFFFFC` (19.4 days or more) | `0xFFFFFF` unknown |
+| 10 | 5-7 | Set duration | uint24, 1 ms, saturating at `0xFFFFFC` (4.66 h or more) | |
+| 11 | 1 | Set ID, low byte | | |
+| 11 | 2-3 | Rest before this set | uint16, 1 s, saturating at `0xFFFC` (18.2 h or more) | `0xFFFF` unknown: the first set of a session, or not known |
+| 11 | 4 | Set flags | Section 3.4 | |
+| 11 | 5 | Velocity loss at the end of the set | uint8, 1 %, 0-100 | `0xFE` no eligible attempt; `0xFD` without bit 16 |
+| 11 | 6 | The set's index in the exercise, from 0 (Health Connect `setIndex`): the number of sets since the exercise last changed or the session began | uint8, saturating at `0xFC` | |
+| 11 | 7 | Reserved, `0xFF` | | |
+| 12 | 1 | Set ID, low byte | | |
+| 12 | 2-3 | Exercise category | uint16, FIT `exercise_category`; `0xF000`-`0xFFFC` manufacturer (section 3.3) | `0xFFFF` unknown, also when no exercise is set |
+| 12 | 4-5 | Exercise subtype | uint16, FIT `<category>_exercise_name`; `0xF000`-`0xFFFC` manufacturer | `0xFFFF` unknown |
+| 12 | 6-7 | The set's load (section 3.7) | uint16, 1/16 kg, saturating at `0xFFFC` (4095.75 kg) | `0xFFFF` unknown; `0xFFFD` without bit 24 |
+| 13 | 1 | Set ID, low byte | | |
+| 13 | 2-3 | Fastest MCV in the set | uint16, 1 mm/s | `0xFFFE` no eligible attempt |
+| 13 | 4-5 | Mean MCV of the eligible attempts (section 3.6) | uint16, 1 mm/s | `0xFFFE` no eligible attempt |
+| 13 | 6 | The fastest attempt's ID, low byte (unique within the set) | Meaningful only when bytes 2-3 carry a value; `0xFF` otherwise | |
+| 13 | 7 | Reserved, `0xFF` | | |
+
+Page 12 is sent for every set by a device with bit 24 or 25, and by any
+device that has been told the exercise (Set Exercise). Page 13 is sent with
+bit 16.
+
+**Page 14** is reserved for the Motion class of section 7 (owner ruling
+2026-12-18). A v1 device never sends it, and a v1 receiver ignores it.
 
 ### 4.3 Measurement record quantities
 
 Page 8 uses the record format of future-components section 2.5 unchanged.
-Proposed ids, to be added to the shared quantity dictionary:
+These ids are this profile's entries in the shared quantity dictionary
+(v1). Sentinels as the guideline; every value saturates as encoding rule 2.
 
-| Id | Quantity | Type, unit |
-|---|---|---|
-| 18 | Position (bar or cable) | sint16, 1 mm |
-| 19 | Velocity, live | sint16, 1 mm/s |
-| 20 | Force, left | uint16, 1 N |
-| 21 | Force, right | uint16, 1 N |
-| 22 | Force, total | uint16, 1 N |
-| 23 | Flywheel moment of inertia | uint16, 0.00001 kg·m² (0-0.655) |
-| 24 | Flywheel angular velocity | uint16, 0.01 rad/s |
-| 25 | Position, right side (the left uses id 18) | sint16, 1 mm |
+| Id | Quantity | Type, unit | Range | Invalid |
+|---|---|---|---|---|
+| 18 | Position (bar or cable, or the left cable), from the device's zero | sint16, 1 mm | ±32.765 m | `0x8000` unknown, `0x8001` not available |
+| 19 | Velocity, live, positive in the lifting direction | sint16, 1 mm/s | ±32.765 m/s | `0x8000`, `0x8001` |
+| 20 | Force, left | uint16, 1 N | 0-65532 N | `0xFFFF`, `0xFFFE` |
+| 21 | Force, right | uint16, 1 N | 0-65532 N | `0xFFFF`, `0xFFFE` |
+| 22 | Force, total | uint16, 1 N | 0-65532 N | `0xFFFF`, `0xFFFE` |
+| 23 | Flywheel moment of inertia | uint16, 0.00001 kg·m² | 0-0.65532 kg·m² | `0xFFFF`, `0xFFFE` |
+| 24 | Flywheel angular velocity, a magnitude | uint16, 0.01 rad/s | 0-655.32 rad/s | `0xFFFF`, `0xFFFE` |
+| 25 | Position, right side (the left uses id 18) | sint16, 1 mm | ±32.765 m | `0x8000`, `0x8001` |
+
+Which of these a device's page 8 rotates through is common declaration 3.
 
 The units match what a deployed machine already sends: the Vitruvian
 monitor record carries each cable's position in mm, velocity in mm/s and
@@ -565,7 +630,7 @@ Of those, a strength device uses bit 2 (adjustable parameters) and bit 6
 | 19 | Power (measured, or computed from a known load; declaration 16 says which) |
 | 20 | Two sides (left load, balance) |
 | 21 | Extra velocity metrics (MPV, time to peak velocity, eccentric velocity) |
-| 22 | Live samples (page 8) |
+| 22 | Live samples (page 8, and the Strength Live Data characteristic) |
 | 23 | Automatic set detection |
 | 24 | Load capable: the device produces, measures or can be told the load (section 3.7) |
 | 25 | Exercise recognition by the device itself |
@@ -599,16 +664,45 @@ Common ids 1-15 as in future-components section 2.12 (id 1, position, is
 sent with scheme 0, unspecified, or scheme 4 by a machine that numbers its
 stations or cables). This profile's own:
 
-| Id | Declaration | Bytes 2-7 |
-|---|---|---|
-| 16 | Measurement method | 2: 0 other, 1 IMU on the bar or implement, 2 IMU on the body, 3 linear position transducer, 4 motor encoder, 5 flywheel encoder, 6 weight-stack sensor, 7 force plate, 8 camera, 9 load cell in line with a strap, cable or hold. 3: mount (0 not set, 1 bar, 2 handle, 3 stack, 4 wrist, 5 other body, 6 anchor or strap). 4: movement axis (0 not set, 1 vertical, 2 along the cable or guide, 3 magnitude in three dimensions, 4 angular). 5: power basis (0 no power, 1 measured force, 2 a model from the told external load alone, m (g + a), 3 motor estimate, 4 a model from the system mass: the user's body mass plus the external load). Values 2 and 4 can differ several times over (a jump squat with a 20 kg bar and an 80 kg user: five times), so a receiver never compares them |
-| 17 | Velocity sampling | 2-3 sample rate, Hz. 4-5 stated velocity accuracy, mm/s (*unknown* if the maker states none) |
-| 18 | Limits | 2-3 the highest load the device can produce or measure, 1/16 kg. 4-5 the highest force, N |
-| 19 | Display unit | 2: 0 other, 1 kg, 2 lb (FIT `weight_display_unit`) |
-| 20 | Velocity-loss reference | 2: 0 fastest rep, 1 first rep |
-| 21 | Detection thresholds | 2-3 concentric start threshold, mm/s. 4-5 pause criterion: the time below the threshold that ends a phase, ms. 6 partial-ROM threshold, % of the set's reference ROM. Where one of these is also a parameter, this shows its present value |
-| 22 | Load basis | 2: 0 not known, 1 entered by the user or an app, 2 selected stack or plates, 3 equivalent mass of a commanded force, 4 measured resistance. 3: where it is taken (0 not set, 1 at the implement, 2 at the stack, 3 at the motor or cable). 4: resistance source (0 not set, 1 gravity: free weight, plates or a stack, 2 motor, 3 flywheel inertia, 4 pneumatic, 5 elastic or spring, 6 hydraulic, 7 magnetic or eddy-current brake, 8 body weight alone, `0xF0`-`0xFC` manufacturer) |
-| 23 | Schedule and storage | 2 the fastest attempt rate at which the guarantees of section 4.6 hold, attempts per minute (at least 120). 3 reserved. 4-5 stored sets kept. 6-7 stored attempts kept (0 in both without feature bit 28) |
+Every record is page 57 of future-components section 2.12: byte 0 is 57,
+byte 1 the id, bytes 2-7 as below. Bytes marked reserved, and bytes a
+record does not use, are `0xFF`. In every enumeration below, values not
+listed are reserved, `0xF0`-`0xFC` are the manufacturer's and `0xFF` is
+*unknown*. Each id has one record.
+
+| Id | Declaration | Byte | Field |
+|---|---|---|---|
+| 16 | Measurement method (M) | 2 | Method: 0 other, 1 IMU on the bar or implement, 2 IMU on the body, 3 linear position transducer, 4 motor encoder, 5 flywheel encoder, 6 weight-stack sensor, 7 force plate, 8 camera, 9 load cell in line with a strap, cable or hold |
+| | | 3 | Mount: 0 not set, 1 bar, 2 handle, 3 stack, 4 wrist, 5 other body, 6 anchor or strap |
+| | | 4 | Movement axis: 0 not set, 1 vertical, 2 along the cable or guide, 3 magnitude in three dimensions, 4 angular |
+| | | 5 | Power basis: 0 no power, 1 measured force, 2 a model from the told external load alone, m (g + a), 3 motor estimate, 4 a model from the system mass: the user's body mass plus the external load. Values 2 and 4 can differ several times over (a jump squat with a 20 kg bar and an 80 kg user: five times), so a receiver never compares them |
+| | | 6-7 | Reserved |
+| 17 | Velocity sampling (M for classes 2-5) | 2-3 | Sample rate, uint16, 1 Hz (`0xFFFF` unknown) |
+| | | 4-5 | Stated velocity accuracy, uint16, 1 mm/s (`0xFFFF` if the maker states none) |
+| | | 6-7 | Reserved |
+| 18 | Limits (M for classes 5, 6) | 2-3 | The highest load the device can produce or measure, uint16, 1/16 kg (`0xFFFD` if it has no load) |
+| | | 4-5 | The highest force, uint16, 1 N (`0xFFFD` if it measures no force) |
+| | | 6-7 | Reserved |
+| 19 | Display unit (O) | 2 | 0 other, 1 kg, 2 lb (FIT `weight_display_unit`) |
+| | | 3-7 | Reserved |
+| 20 | Velocity-loss reference (C: bit 16) | 2 | 0 fastest rep, 1 first rep. Set flag bit 5 of each set agrees with it |
+| | | 3-7 | Reserved |
+| 21 | Detection thresholds (M for classes 2-5) | 2-3 | Concentric start threshold, uint16, 1 mm/s |
+| | | 4-5 | Pause criterion: the time below the threshold that ends a phase, uint16, 1 ms |
+| | | 6 | Partial-ROM threshold, uint8, 1 % of the set's reference ROM, 0-100 (`0xFD` if the device never marks a partial attempt) |
+| | | 7 | Reserved |
+| 22 | Load basis (M) | 2 | Basis: 0 not known, 1 entered by the user or an app, 2 selected stack or plates, 3 equivalent mass of a commanded force, 4 measured resistance |
+| | | 3 | Where it is taken: 0 not set, 1 at the implement, 2 at the stack, 3 at the motor or cable |
+| | | 4 | Resistance source: 0 not set, 1 gravity (free weight, plates or a stack), 2 motor, 3 flywheel inertia, 4 pneumatic, 5 elastic or spring, 6 hydraulic, 7 magnetic or eddy-current brake, 8 body weight alone |
+| | | 5-7 | Reserved |
+| 23 | Schedule and storage (M) | 2 | The fastest attempt rate at which the guarantees of section 4.6 hold, uint8, attempts per minute, 120-252 |
+| | | 3 | Reserved |
+| | | 4-5 | Stored sets kept, uint16 (0 without feature bit 28) |
+| | | 6-7 | Stored attempts kept, uint16 (0 without feature bit 28) |
+
+Where a declaration 21 field is also a parameter (section 4.7), the record
+shows its present value, and the configuration revision rises when it
+changes.
 
 Declarations 16 and 21 are what tells a coaching app whether two devices'
 numbers are comparable. The power bit alone does not.
@@ -678,7 +772,12 @@ came next).
   attempt's detail pages. A set is re-sent as pages 9-13. The request
   names records by ID: one attempt, one set with its attempts, or
   everything from an ID onwards. Its page 70 layout is the common model's
-  history request, fixed at Phase 1.
+  history request ([radiant-actuator.md](radiant-actuator.md), page 70).
+  This kind's entry selector names the record type as RACP's filter type
+  does (section 6.2): 1 attempt ID, 2 set ID, with the RACP operators
+  *all*, *less or equal*, *greater or equal*, *within range*, *first* and
+  *last*, over IDs
+  of the current session. A set is answered with its attempts first.
 - **RadiANT history is of the current session.** Its pages carry no session
   id, so IDs can only mean this session. Records of earlier sessions (a
   sensor that rebooted, or logged in a bag with no phone) download over BLE
@@ -712,20 +811,29 @@ and a bonded, encrypted link on BLE. Open pairing is the manufacturer's
 choice, as for every kind. A bar sensor will often allow it.
 
 They travel on the shared Control Point (page 32 on RadiANT), in the
-kind's own opcode range. The opcodes are provisional, and Phase 1 allocates
-the kind ranges for every kind at once:
+kind's own opcode range, which this kind numbers `0x10`-`0x1F`. The body
+below (opcode, then parameters, little-endian) is the same on both radios:
+it is what the BLE Control Point carries and what the RadiANT carriage
+wraps ([radiant-actuator.md](radiant-actuator.md), page 32). The response
+is the common one: `0x80`, the request opcode, a result code, then the
+response parameters listed here. The maximum age, the command reason and
+the procedure identity travel as the common model carries them for every
+command.
 
-| Opcode (provisional) | Command | Parameters |
-|---|---|---|
-| `0x00` | Request Control | as the guideline |
-| `0x10` | Start Set | optional target reps |
-| `0x11` | End Set | |
-| `0x12` | Set Exercise | category, subtype (FIT values). Applies to the current set if it has no attempt yet, otherwise from the next set |
-| `0x13` | **Record External Load** | total load, 1/16 kg; the left side's load (or *not supported*, *unknown*); the first attempt ID it applies to |
-| `0x14` | Set Set Type | bits 0-4 of section 3.4, for the current set |
-| `0x15` | Tare or zero position | |
-| `0x20`-`0x22` | Get Parameter Descriptor, Get Parameter, Set Parameter | as the guideline (feature bit 2). Parameters include the rest timeout, the partial-rep threshold and the velocity-loss stop threshold |
-| `0x30`-`0x3F` | Reserved for resistance control (section 7) | |
+| Opcode | Command | Parameters | Response parameters | Rules |
+|---|---|---|---|---|
+| `0x00` | Request Control | As the common model | As the common model | |
+| `0x10` | Start Set | Target reps, uint8: 1-252, or 0 for no target | Set ID of the new set, uint16 | *Blocked* while a set is in progress. A target set to the attempt cap is allowed; above 252 is *Invalid Parameter* |
+| `0x11` | End Set | None | None | With no set in progress: *Completed*, basis *already there*, so a repeat is harmless |
+| `0x12` | Set Exercise | Category, uint16; subtype, uint16 (FIT values, section 3.3) | None | Applies to the current set if it has no attempt yet, otherwise from the next set. `0xFFFF` in both clears the exercise. `0xFFFD` or `0xFFFE` in either is *Invalid Parameter* |
+| `0x13` | **Record External Load** | Total load, uint16, 1/16 kg (0-`0xFFFC`, or `0xFFFF` to forget the told load); the left side's load, uint16, 1/16 kg (0 up to the total, `0xFFFD` not supported, `0xFFFF` unknown); the first attempt ID it applies to, uint16 | That first attempt ID, uint16 | The attempt ID must be at least the next ID the device will allocate (an attempt in progress gets that ID when it ends). A lower one is *Invalid Parameter*. So is a left load above the total, or a left load other than `0xFFFD` on a one-sided device. One told load waits at a time: a second one replaces a waiting one |
+| `0x14` | Set Set Type | Set flags, uint8: bits 0-4 of section 3.4; bits 5-7 must be 0 | None | Applies to the set in progress, or with none in progress to the next set. A set bit 5-7 is *Invalid Parameter* |
+| `0x15` | Tare or Zero Position | None | None | *Blocked* while a set is in progress |
+| `0x20` | Get Parameter Descriptor | Parameter id, uint8 | The descriptor, as the common model | Feature bit 2 |
+| `0x21` | Get Parameter | Parameter id, uint8 | The value, as the parameter table below | Feature bit 2 |
+| `0x22` | Set Parameter | Parameter id, uint8; the value | None | Feature bit 2. Out of the descriptor's range: *Invalid Parameter*, never clamped |
+| `0x30`-`0x3F` | Reserved for resistance control (section 7) | | | *Op Code Not Supported* in v1 |
+| others in `0x10`-`0x1F` | Reserved | | | *Op Code Not Supported* |
 
 **Record External Load only tells the device a number to write down.** It
 was called Set Load in the first draft, which read as a command to a
@@ -739,6 +847,30 @@ on this machine or a later one.
 
 A command reason (future-components section 2.6) may be attached, so a set
 ended by an app's velocity-loss rule records it.
+
+**Parameters** (feature bit 2), in the kind's parameter ids. Each has a
+descriptor on page 50 and a value on page 51, in the common formats. A
+device without bit 2 still has its own values, and shows those that are
+thresholds in declaration 21.
+
+| Id | Parameter | Type, unit | Range | Default |
+|---|---|---|---|---|
+| 16 | Rest timeout: no attempt for this long closes the set (end reason 0) | uint16, 1 s | 0 = never, 1-3600 | The device's; 30 s recommended |
+| 17 | Partial-ROM threshold | uint8, 1 % of the set's reference ROM | 0-100 | The device's |
+| 18 | Velocity-loss stop threshold (end reason 3) | uint8, 1 % | 0 = off, 1-100 | 0 |
+| 19 | Concentric start threshold | uint16, 1 mm/s | The device's descriptor | The device's |
+| 20 | Pause criterion | uint16, 1 ms | The device's descriptor | The device's |
+
+**Events** (page 34 and the Event characteristic), in the kind's event
+codes. The common layout carries the code and its data:
+
+| Code | Event | Data |
+|---|---|---|
+| 16 | Set closed | Set ID, uint16; end reason, uint8; reps counted, uint8 |
+| 17 | Calibration | uint8: 0 started, 1 completed, 2 failed |
+| 18 | Tare or zero done | None |
+
+Faults use the common fault event.
 
 ---
 
@@ -790,15 +922,15 @@ fields are *not available* until it is told one.
 
 Shared with every kind, unchanged: Feature (kind 6, the bits of section
 4.4, then the declaration records of section 4.5), Control Point (the
-opcodes of section 4.7, and of section 7 on a machine), Status, RACP and
+opcodes of section 4.7; section 7 is not in v1), Status, RACP and
 Event. The kind adds:
 
 | Characteristic | Properties | Content |
 |---|---|---|
-| Strength Data | Read, Notify | Page 1's fields. Notified on a change of phase or set state. **A client reads it once after enabling notifications**, so a phone that connects in the middle of a set has the state at once. The device may also notify once at subscription, but no client relies on that, as in the SIG's own services |
-| Strength Attempt Data | Notify | One record per attempt |
-| Strength Set Data | Notify | One record per set |
-| Strength Live Data | Notify, optional | Flags; a sample sequence number (uint16, the index of the notification's first sample, a wrapping counter as rule 1 of 2.3); the low bytes of the current set ID and of the last finalized attempt ID, as on page 1; then position, velocity and force per side, at the device's declared rate. Several samples per notification, with a sample count and interval, so a whole force curve can reach a phone (section 4.3). A device drops samples from its own queue under congestion, and the sequence number shows the gap. The samples before the attempt byte changes belong to the attempt that was then in progress |
+| Strength Data | Read, Notify | Page 1's fields, laid out in section 6.2. Notified on a change of phase or set state. **A client reads it once after enabling notifications**, so a phone that connects in the middle of a set has the state at once. The device may also notify once at subscription, but no client relies on that, as in the SIG's own services |
+| Strength Attempt Data | Notify | One record per attempt (section 6.2) |
+| Strength Set Data | Notify | One record per set (section 6.2) |
+| Strength Live Data | Notify, optional (feature bit 22; layout in section 6.2) | Flags; a sample sequence number (uint16, the index of the notification's first sample, a wrapping counter as rule 1 of 2.3); the low bytes of the current set ID and of the last finalized attempt ID, as on page 1; then position, velocity and force per side, at the device's declared rate. Several samples per notification, with a sample count and interval, so a whole force curve can reach a phone (section 4.3). A device drops samples from its own queue under congestion, and the sequence number shows the gap. The samples before the attempt byte changes belong to the attempt that was then in progress |
 
 Attribute security as the guideline's section 3: everything is readable
 and notifiable without encryption except the Control Point and RACP. Both
@@ -810,58 +942,86 @@ the SIG's RACP are, never notified.
 The first draft said "a flags field, then the fields". That is not enough
 for two makers to agree, and a full attempt does not fit one notification
 at the default ATT MTU of 23, which leaves 20 bytes of value (section
-10.4). The layouts below are provisional, like the pages. All fields are
-little-endian and encoded as on RadiANT.
+10.4). The layouts below are the v1 layouts. All fields are little-endian
+and encoded as on RadiANT, with the same units, ranges and sentinels
+(section 4.2). Reserved bits are sent as 0 and ignored.
+
+**Strength Data** (read, notify), 10 bytes, never split:
+
+| Bytes | Field |
+|---|---|
+| 0-1 | Flags, uint16. Bit 0 More Data, always 0 (this value is never split). Bits 1-15 reserved: bit 1 is kept for the Motion class group of section 7 |
+| 2 | Bits 0-3 phase (page 1 byte 1 bits 4-7). Bits 4-7 reserved |
+| 3-4 | Attempt ID of the last finalized attempt, uint16, in full. Meaningful only with byte 8 bit 5 |
+| 5-6 | Set ID of the current (or last) set, uint16, in full. Meaningful only with byte 8 bit 6 |
+| 7 | Reps counted in the current (or last) set (page 1 byte 4) |
+| 8 | State bits (page 1 byte 5) |
+| 9 | Velocity loss so far (page 1 byte 6) |
+
+On BLE the IDs are in full, so a phone joins this value to the Attempt and
+Set records without the low-byte rule. There is no SEQ: one notification
+is one snapshot.
 
 **A record is a header and whole groups.** A group is the content of one
-RadiANT page. A group is never split across notifications, and every
-notification repeats the header. So each notification can be decoded on
-its own, and a lost one loses exactly its groups and nothing else.
+RadiANT page, without the page number and the ID bytes. A group is never
+split across notifications, and every notification repeats the header. So
+each notification can be decoded on its own, and a lost one loses exactly
+its groups and nothing else.
 
 Header, 6 bytes for an attempt and 4 for a set:
 
 | Bytes | Field |
 |---|---|
-| 0-1 | Flags, uint16. Bit 0 **More Data**: 1 if further notifications of this record follow, 0 on the last (the guideline's rule, section 3, as in FTMS). Bit 1 stored. Bits 2-5 the notification's index within the record, from 0 (up to 16 notifications). Bits 6-13 group present, in the order of the tables below. Bit 14 extension block present. Bit 15 reserved |
-| 2-3 | Attempt ID (attempt record) or set ID (set record) |
-| 4-5 | Set ID (attempt record only) |
+| 0-1 | Flags, uint16. Bit 0 **More Data**: 1 if further notifications of this record follow, 0 on the last (the guideline's rule, section 3, as in FTMS). Bit 1 stored (sent through RACP, not live). Bits 2-5 the notification's index within the record, from 0 (up to 16 notifications). Bits 6-13 the groups present **in this notification**, in the order of the tables below. Bit 14 an extension block is present in this notification. Bit 15 reserved |
+| 2-3 | Attempt ID (attempt record) or set ID (set record), uint16 |
+| 4-5 | Set ID, uint16 (attempt record only) |
 
 Groups of an attempt record, in order:
 
-| Flag bit | Group | Bytes | Fields |
-|---|---|---:|---|
-| 6 | Head (always, in notification 0) | 3 | Attempt flags, MCV |
-| 7 | Motion | 6 | Peak velocity, ROM, MPV |
-| 8 | Timing | 6 | Concentric duration, eccentric duration, isometric time |
-| 9 | Power | 6 | Mean power, peak power, peak force |
-| 10 | Eccentric | 6 | Mean eccentric power, peak eccentric power, mean force (page 15) |
-| 11 | Load | 6 | Total load concentric, left load, total load eccentric |
-| 12 | Extra | 5 | Time to peak velocity, mean eccentric velocity, balance |
-| 13 | Session | 4 | Session id, only in a stored record from an earlier session |
+| Flag bit | Group | Bytes | Fields, in byte order | Sent with |
+|---|---|---:|---|---|
+| 6 | Head | 3 | Attempt flags, uint8 (page 2 byte 5); MCV, uint16 | Always, in notification 0 |
+| 7 | Motion | 6 | Peak velocity; ROM; MPV (page 3 bytes 2-7) | Bit 16 or 17 |
+| 8 | Timing | 6 | Concentric duration; eccentric duration; isometric time (page 4 bytes 2-7) | Bit 29 |
+| 9 | Power | 6 | Mean concentric power; peak concentric power; peak force (page 5 bytes 2-7) | Bit 18 or 19 |
+| 10 | Eccentric | 6 | Mean eccentric power; peak eccentric power; mean force (page 15 bytes 2-7) | Bit 30 or 18 |
+| 11 | Load | 6 | Total load concentric; left load; total load eccentric (page 6 bytes 2-7) | Bit 24 |
+| 12 | Extra | 5 | Time to peak velocity; mean eccentric velocity; balance (page 7 bytes 2-6) | Bit 20 or 21 |
+| 13 | Session | 4 | Session id, uint32 | Only in a stored record of an earlier session, in notification 0 |
 
 Groups of a set record, in order:
 
-| Flag bit | Group | Bytes | Fields |
-|---|---|---:|---|
-| 6 | Close (always, in notification 0) | 5 | First attempt ID, attempts, reps counted, end reason |
-| 7 | Time | 6 | Start age, duration |
-| 8 | Result | 5 | Rest before, set flags, velocity loss, set index |
-| 9 | Exercise and load | 6 | Category, subtype, load |
-| 10 | Velocity | 6 | Fastest MCV, mean MCV, the fastest attempt's ID in full (uint16) |
-| 11, 12 | Reserved | | |
-| 13 | Session | 4 | As above |
+| Flag bit | Group | Bytes | Fields, in byte order | Sent with |
+|---|---|---:|---|---|
+| 6 | Close | 5 | First attempt ID, uint16; attempts, uint8; reps counted, uint8; end reason, uint8 (page 9 bytes 3-7) | Always, in notification 0 |
+| 7 | Time | 6 | Start age, uint24; duration, uint24 (page 10 bytes 2-7) | Always |
+| 8 | Result | 5 | Rest before, uint16; set flags, uint8; velocity loss, uint8; set index, uint8 (page 11 bytes 2-6) | Always |
+| 9 | Exercise and load | 6 | Category, uint16; subtype, uint16; load, uint16 (page 12 bytes 2-7) | As page 12 |
+| 10 | Velocity | 6 | Fastest MCV, uint16; mean MCV, uint16; the fastest attempt's ID in full, uint16 (meaningful only when the fastest MCV carries a value) | Bit 16 |
+| 11, 12 | Reserved | | | |
+| 13 | Session | 4 | As above | As above |
 
-An **extension block** follows the groups when bit 14 is set: one length
-byte, then that many bytes. A decoder that does not know it skips it by
-its length. It obeys the rule for groups: it is never split, so it is **at
-most 13 bytes**, which fits one notification beside an attempt's header at
-MTU 23. More than that is a new group, under a reserved bit.
+Inside a group that is sent, a field the device does not support carries
+the *not supported* sentinel, as on the page.
 
-A full attempt is 38 bytes of groups: four notifications at MTU 23
-(6 + 14 at most each), one at an MTU of 47 or more. A full set is 28
-bytes: two notifications at MTU 23. A device packs as many whole groups as
-fit, in order. The 4-bit index leaves room for twelve more notifications,
-so growth does not hit the header.
+An **extension block** follows the groups of a notification when its bit
+14 is set: one length byte L (0-13), then L bytes. A decoder that does not
+know it skips it by its length. It obeys the rule for groups: it is never
+split, so it is **at most 14 bytes with its length**, which fits one
+notification beside an attempt's header at MTU 23. It goes in the last
+notification of the record. More than that is a new group, under a
+reserved bit.
+
+**Packing.** A device fills notification 0 with the Head (or Close) group
+and, when present, the Session group, then adds the other groups in order,
+as many whole groups as fit in ATT_MTU - 3 bytes with the header, and
+starts a new notification for the next group that does not fit. Within a
+notification the groups appear in flag-bit order. A full attempt is 38
+bytes of groups: four notifications at MTU 23 (Head and Motion; Timing and
+Power; Eccentric and Load; Extra), one at an MTU of 47 or more. A full set
+is 28 bytes: two notifications at MTU 23 (Close, Time and Result; Exercise
+and load, and Velocity). The 4-bit index leaves room for twelve more
+notifications, so growth does not hit the header.
 
 **Reassembly.** A record is complete when the notification with More Data
 0 has arrived and no index was skipped. Groups of a skipped notification
@@ -871,17 +1031,45 @@ notification of another record, is closed as incomplete. The link layer
 already retries, so the device does not: what is lost in a disconnection
 is fetched through RACP by a bonded client.
 
+**Strength Live Data** (notify, optional, feature bit 22):
+
+| Bytes | Field |
+|---|---|
+| 0 | Flags: bit 0 two sides (each sample carries the right side after the left); bit 1 position present; bit 2 velocity present; bit 3 force present; bits 4-7 reserved |
+| 1-2 | Sample sequence number, uint16, wrapping (encoding rule 1): the index of this notification's first sample |
+| 3 | Set ID of the current (or last) set, low byte (as page 1 byte 3) |
+| 4 | Attempt ID of the last finalized attempt, low byte (as page 1 byte 2) |
+| 5 | Sample count n, uint8, at least 1 |
+| 6-7 | Sample interval, uint16, 0.1 ms |
+| 8- | n samples. Each is position (sint16, 1 mm, as record 18), velocity (sint16, 1 mm/s, as record 19) and force (uint16, 1 N), each only if its flag is set, for the only or left side; then the same fields for the right side when bit 0 is set (position as record 25). Force is the total (record 22) on a one-sided device, and the left and right forces (records 20, 21) on a two-sided one |
+
+A device sends as many whole samples as fit. The samples before the
+attempt byte changes belong to the attempt that was then in progress.
+
 **RACP** uses the opcodes, operators and response codes of the Bluetooth
-Record Access Control Point (section 10.4): report, report number and
-abort; operators all, less or equal, greater or equal, within range,
-first, last. Delete is not supported. The filter type is 1 for attempt ID
-and 2 for set ID, of the current session. Records come oldest first,
-through Attempt Data and Set Data with the *stored* bit, a set after its
-attempts. *All* also returns records of earlier sessions, each with its
-Session group. That is BLE's alone: RadiANT history is of the current
-session (section 4.6, owner ruling 2026-12-17). A request for records that have been overwritten is
-answered *No records found*. If storage moves on during a transfer, the
-transfer ends with *Procedure not completed*.
+Record Access Control Point (section 10.4). Opcodes: 1 report stored
+records, 3 abort, 4 report number of stored records; the device answers
+with 5 number of stored records (a uint16) and 6 response code. Delete (2)
+is answered *Op Code Not Supported*. Operators: 1 all, 3 greater or equal,
+4 within range, 5 first, 6 last; 2 less or equal is also accepted. The
+request is the opcode, the operator, then for the operators that take one
+an operand: the filter type, uint8, then one uint16 (or two for *within
+range*). Filter type 1 is the attempt ID and 2 the set ID, of the current
+session; any other is *Operand Not Supported*. *First* and *last* take no
+operand and name a set with its attempts.
+
+- Filter type 1 returns attempt records only. Filter type 2, *all*,
+  *first* and *last* return sets, each after its own attempts.
+- Records come oldest first, through Attempt Data and Set Data with the
+  *stored* bit.
+- *All* also returns records of earlier sessions, each with its Session
+  group. That is BLE's alone: RadiANT history is of the current session
+  (section 4.6, owner ruling 2026-12-17).
+- A request for records that have been overwritten is answered *No
+  records found* (6). If storage moves on during a transfer, the transfer
+  ends with *Procedure not completed* (8).
+- *Report number* counts the records a *report* with the same operand
+  would send, attempt and set records alike.
 
 ### 6.3 What the two radios share
 
@@ -1561,3 +1749,164 @@ was read.
   these modes" but gives no rule
   (https://knowledge.tonal.com/s/article/Intelligence-Dynamic-Weight-Modes).
   A device test or the vendor would settle it.
+
+---
+
+## 11. Phase 1 freeze decisions (2026-12-18)
+
+The freeze settled every byte the draft left open. Owner ruling of
+2026-12-18, for the record: section 7 (resistance control) **stays out of
+v1**. Opcodes `0x30`-`0x3F` and page 14 stay reserved. Rulings 1-18 of
+section 9 are unchanged. Where the draft was open, the freeze chose the
+simpler option, and the one closer to ANT+ practice:
+
+1. **Channel.** Period 4096 frozen for v1, RF channel 57, transmission type
+   `0x05`, as the other RadiANT-defined types. Bench block B6 checks the
+   guarantees of section 4.6 on air.
+2. **Filler.** Reserved and unused bytes are `0xFF`, reserved bits 0. An ID
+   field has no sentinel; where it is not meaningful it is sent as `0xFF`
+   (page 1 bytes 2-3, page 13 byte 6) and a flag or another field says so.
+3. **Page 1.** Byte 5 bit 1 (*load engaged*) is kept as a report of a motor
+   that holds a load, 0 on any other device; it is not a control. Byte 6 is
+   *not available* (`0xFE`) before the set's first eligible attempt and
+   with no set. Byte 4 is 0 before the first set.
+4. **Page 2.** MCV is *not available* for a hold or an attempt not measured;
+   side value 3 is *unknown*.
+5. **Detail pages.** Every value is a saturating magnitude with
+   `0xFFFE`/`0xFFFD`. A hold's concentric and eccentric durations are *not
+   available*. The eccentric total load equals the concentric one without
+   eccentric overload. Balance is uint8 % with `0xFE`/`0xFD`. Page 7 byte 7
+   is reserved.
+6. **Set pages.** Page 9's first attempt ID is ignored for an empty set;
+   its end reason uses `0xFF` for *unknown*. The set duration saturates at
+   `0xFFFFFC` (4.66 h). The set index saturates at `0xFC`. Page 12's load
+   is `0xFFFD` without bit 24, and page 12 is sent by any device that was
+   told the exercise. Page 13 byte 6 is `0xFF` when there is no eligible
+   attempt.
+7. **Page 14** is reserved and never sent in v1.
+8. **Quantity ids 18-25** keep the draft's types, with the guideline's
+   sentinels and rule-2 saturation. Id 24 is a magnitude.
+9. **Declarations 16-23**: one record each, bytes as section 4.5. New
+   detail: sample rate `0xFFFF` unknown (17); `0xFFFD` for a limit the
+   device has not (18); `0xFD` for a device that never marks a partial
+   attempt (21); a rate of 120-252 a minute (23). Requirement levels follow
+   the conformance table of section 5.
+10. **Opcodes** `0x10`-`0x15` are numbered in this kind's own range
+    `0x10`-`0x1F`, as drafted, with `0x20`-`0x22` for the parameter
+    commands and `0x30`-`0x3F` reserved. Start Set takes 0 for *no target*
+    (a target of 0 reps means nothing, so no flag is needed) and returns
+    the new set ID. End Set with no set in progress is *Completed*,
+    *already there*, so a repeat is harmless. Set Exercise with `0xFFFF` in
+    both clears the exercise. Record External Load must name an attempt ID
+    at or after the next one to be allocated; one told load waits at a
+    time. Set Set Type with no set in progress applies to the next set.
+    Tare is *blocked* while a set is in progress. A parameter id is one
+    byte.
+11. **Parameters 16-20**: rest timeout (0 = never; 30 s recommended),
+    partial-ROM threshold, velocity-loss stop threshold (0 = off, the
+    default), concentric start threshold, pause criterion.
+12. **Events 16-18**: set closed, calibration, tare done. Faults use the
+    common fault event.
+13. **History request.** The page 70 entry selector reuses RACP's filter
+    types (1 attempt ID, 2 set ID) and operators, over the current session.
+14. **Strength Data** is 10 bytes with the IDs in full, so a phone joins it
+    to the records without the low-byte rule. Flags bit 0 is More Data,
+    always 0; bit 1 is kept for section 7.
+15. **Record header bits 6-13 name the groups in that notification**, not
+    in the whole record. The Session group always goes in notification 0.
+    Groups are packed greedily in flag-bit order. The extension block is at
+    most 14 bytes with its length byte, and goes in the last notification.
+    The Velocity group carries the fastest attempt's ID in full.
+16. **Strength Live Data** is gated by feature bit 22, with a 0.1 ms sample
+    interval, the right side after the left in each sample, and a total
+    force on a one-sided device.
+17. **RACP.** All six operators are accepted (the draft listed them). Filter
+    type 1 returns attempt records only; type 2, *all*, *first* and *last*
+    return sets after their attempts. *Report number* counts attempt and
+    set records alike. An unknown filter type is *Operand Not Supported*.
+
+**Depends on the common model** ([radiant-actuator.md](radiant-actuator.md),
+frozen in parallel; to be reconciled at the merge): the opcode of Request
+Control (`0x00`) and of the parameter commands (`0x20`-`0x22`), and that
+kind opcodes `0x10`-`0x1F` are kind-local; the layouts of pages 32-34,
+48-57 and 70 and of the Control Point response; parameter ids from 16 and
+event codes from 16 being the kind's; the descriptor format; and the
+lifecycle reason codes used by name here (*set in progress* for a blocked
+Start Set or Tare).
+
+---
+
+## Appendix: device-profiles.md section (for merge)
+
+### Strength, device type `0x66` (kind 6)
+
+The normative text is [radiant-strength.md](radiant-strength.md). This
+section is its summary in the profile list.
+
+| Parameter | Value |
+|---|---|
+| Device type | `0x66` (provisional claim) |
+| Component kind | 6, *Strength*, of the Equipment Component Service |
+| Channel period | **4096** (8 Hz) |
+| RF channel | 57 |
+| Transmission type | `0x05` |
+| Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md) |
+| Profile version | 1 |
+| `X_AUTH` | Optional; when on, the secured range is page 1 alone (its byte 7 is free) |
+
+<!-- radiant-registry: pagemap-0x66 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Primary state | Phase, last attempt and set (low bytes), reps, set state bits, live velocity loss; byte 7 free for `X_AUTH` |
+| `0x02` | Attempt head | Attempt ID and set ID in full, attempt flags, MCV |
+| `0x03` | Attempt motion | Peak velocity, ROM, MPV |
+| `0x04` | Attempt timing | Concentric and eccentric durations, isometric time |
+| `0x05` | Attempt power | Mean and peak concentric power, peak force |
+| `0x06` | Attempt load | Total load concentric and eccentric, left load |
+| `0x07` | Attempt extra | Time to peak velocity, mean eccentric velocity, balance |
+| `0x08` | Measurement record | Common record format; quantities 18-25 |
+| `0x09` | Set close | Set ID, first attempt ID, attempts, reps, end reason |
+| `0x0A` | Set time | Start age and duration |
+| `0x0B` | Set result | Rest before, set flags, velocity loss, set index |
+| `0x0C` | Set exercise and load | FIT exercise category and subtype, the set's load |
+| `0x0D` | Set velocity | Fastest and mean MCV, the fastest attempt |
+| `0x0E` | Reserved | Kept for resistance control (strength section 7), not in v1 |
+| `0x0F` | Attempt eccentric | Mean and peak eccentric power, mean force |
+| `0x10-0x1F` | Reserved | Unassigned |
+| `0x20` | Component control | Common page 32: a command, carried as the common model says |
+| `0x21` | Component results | Common page 33: procedure status |
+| `0x22` | Component events | Common page 34: numbered events |
+| `0x23-0x2F` | Reserved | Unassigned |
+| `0x30` | Component discovery | Common page 48 |
+| `0x31` | Component discovery 2 | Common page 49 |
+| `0x32` | Parameter descriptor | Common page 50 |
+| `0x33` | Parameter value | Common page 51 |
+| `0x34` | Sessions | Common page 52 |
+| `0x35` | Faults | Common page 53 |
+| `0x36` | Diagnostics | Common page 54 |
+| `0x37` | Coordination | Common page 55; not used by this kind |
+| `0x38` | Statistics | Common page 56 |
+| `0x39` | Declarations | Common page 57; kind ids 16-23 |
+| `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
+| `0x3C-0x45` | Reserved | Unassigned |
+| `0x46` | Request | Common page 70; history for a paired controller |
+| `0x47-0x4F` | Reserved | Unassigned |
+| `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
+| `0x51` | Common page 81 | Product information, byte-exact ANT+ |
+| `0x52` | Common page 82 | Battery status, byte-exact ANT+ |
+| `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
+| `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
+
+**GATT counterparts** (one Equipment Component Service instance, kind 6):
+page 1 is Strength Data; pages 2-7 and 15 are the groups of Strength
+Attempt Data; pages 9-13 the groups of Strength Set Data; the optional
+Strength Live Data has no page; pages 32-34, 48-57 and 70 are the common
+characteristics. Layouts: strength sections 4.2 and 6.2. Vectors:
+`tests/vectors/ecomp/strength.json`.
+
+**Merge note.** Pages `0x20`-`0x22` are the common component pages, and
+they fall in `0x20-0x2F`, which `scripts/check_profile_registry.py`
+requires a `radiant`-status type to reserve for the security envelope.
+The common model's page numbering decides how that is reconciled.

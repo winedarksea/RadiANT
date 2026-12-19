@@ -1,0 +1,531 @@
+{
+  "kind": 7,
+  "device_type": "0x67",
+  "spec": "docs/radiant-shifting.md",
+  "vectors": [
+    {
+      "name": "page 1, rear moving from 5 to 6 of 12",
+      "section": "§5.2",
+      "page": 1,
+      "fields": {
+        "seq": 3,
+        "mode": 0,
+        "gear": 5,
+        "requested_gear": 6,
+        "gear_count": 12,
+        "basis": 0,
+        "moving": 1,
+        "fault": 0,
+        "rider_override": 0,
+        "request_present": 1,
+        "hold_active": 0,
+        "shift_count": 9,
+        "last_procedure": 2
+      },
+      "hex": "010305060C2429FF"
+    },
+    {
+      "name": "page 1, not configured, setup mode",
+      "section": "§5.2",
+      "page": 1,
+      "fields": {
+        "seq": 0,
+        "mode": 5,
+        "gear": 255,
+        "requested_gear": 255,
+        "gear_count": 255,
+        "basis": 3,
+        "moving": 0,
+        "fault": 0,
+        "rider_override": 0,
+        "request_present": 0,
+        "hold_active": 0,
+        "shift_count": 0,
+        "last_procedure": 15
+      },
+      "hex": "0150FFFFFF03F0FF"
+    },
+    {
+      "name": "page 1, hold active at the top gear, estimated",
+      "section": "§5.2",
+      "page": 1,
+      "fields": {
+        "seq": 4,
+        "mode": 0,
+        "gear": 11,
+        "requested_gear": 255,
+        "gear_count": 12,
+        "basis": 1,
+        "moving": 0,
+        "fault": 0,
+        "rider_override": 0,
+        "request_present": 0,
+        "hold_active": 1,
+        "shift_count": 10,
+        "last_procedure": 7
+      },
+      "hex": "01040BFF0C417AFF"
+    },
+    {
+      "name": "page 2, refused counts, no automatic shift yet",
+      "section": "§5.2",
+      "page": 2,
+      "fields": {
+        "seq": 3,
+        "automatic_seen": 0,
+        "trim": 0,
+        "refused_easier": 2,
+        "refused_harder": 1,
+        "failed": 0,
+        "decision_reason": 255,
+        "source": 1
+      },
+      "hex": "020300020100FF01"
+    },
+    {
+      "name": "page 2, automatic cadence shift, trim -2",
+      "section": "§5.2",
+      "page": 2,
+      "fields": {
+        "seq": 4,
+        "automatic_seen": 1,
+        "trim": -2,
+        "refused_easier": 2,
+        "refused_harder": 1,
+        "failed": 0,
+        "decision_reason": 3,
+        "source": 4
+      },
+      "hex": "0214FE0201000304"
+    },
+    {
+      "name": "page 2, no trim (not supported)",
+      "section": "§5.2",
+      "page": 2,
+      "fields": {
+        "seq": 3,
+        "automatic_seen": 0,
+        "trim": -126,
+        "refused_easier": 2,
+        "refused_harder": 1,
+        "failed": 0,
+        "decision_reason": 255,
+        "source": 1
+      },
+      "hex": "020382020100FF01"
+    },
+    {
+      "name": "page 3, record 26: heard rear gear 5 of 12",
+      "section": "§5.2",
+      "page": 3,
+      "fields": {
+        "quantity": 26,
+        "value": 3077,
+        "validity": 0,
+        "source": 1,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 85,
+        "seq": 3
+      },
+      "hex": "031A050C04550003"
+    },
+    {
+      "name": "page 3, record 26: heard rear gear stale",
+      "section": "§5.2",
+      "page": 3,
+      "fields": {
+        "quantity": 26,
+        "value": 3077,
+        "validity": 2,
+        "source": 1,
+        "calibration": 0,
+        "used_now": 0,
+        "triggered_last": 0,
+        "age": 1500,
+        "seq": 3
+      },
+      "hex": "031A050C06DC0503"
+    },
+    {
+      "name": "page 3, record 27 cadence 90.5 rpm",
+      "section": "§5.2",
+      "page": 3,
+      "fields": {
+        "quantity": 27,
+        "value": 905,
+        "validity": 0,
+        "source": 1,
+        "calibration": 0,
+        "used_now": 1,
+        "triggered_last": 0,
+        "age": 240,
+        "seq": 4
+      },
+      "hex": "031B890344F00004"
+    },
+    {
+      "name": "page 57, declaration 16 rear derailleur, primary",
+      "section": "§5.3",
+      "page": 57,
+      "fields": {
+        "id": 16,
+        "type": 1,
+        "capabilities": 28,
+        "max_gears": 12,
+        "max_per_command": 3,
+        "shift_time_ms": 150
+      },
+      "hex": "3910011C0C039600"
+    },
+    {
+      "name": "page 57, declaration 17 recommended wake and hold",
+      "section": "§5.3",
+      "page": 57,
+      "fields": {
+        "id": 17,
+        "wake_sources": 22,
+        "awake_10s": 180,
+        "keepalive_10ms": 10,
+        "max_waiting": 2,
+        "standby_5ms": 50
+      },
+      "hex": "391116B40A0232FF"
+    },
+    {
+      "name": "page 57, declaration 18 gear 0 has 34 teeth",
+      "section": "§5.3",
+      "page": 57,
+      "fields": {
+        "id": 18,
+        "gear": 0,
+        "entries": 12,
+        "value_kind": 0,
+        "value": 34
+      },
+      "hex": "3912000C002200FF"
+    },
+    {
+      "name": "page 57, declaration 18 hub ratio 0.527",
+      "section": "§5.3",
+      "page": 57,
+      "fields": {
+        "id": 18,
+        "gear": 0,
+        "entries": 14,
+        "value_kind": 1,
+        "value": 527
+      },
+      "hex": "3912000E010F02FF"
+    },
+    {
+      "name": "page 57, declaration 19 trim",
+      "section": "§5.3",
+      "page": 57,
+      "fields": {
+        "id": 19,
+        "steps": 4,
+        "step_size": 25
+      },
+      "hex": "3913041900FFFFFF"
+    },
+    {
+      "name": "INPUT harder pressed, press 7",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 8,
+        "request_sequence": 33,
+        "control_id": 1,
+        "function": 16,
+        "action": 1,
+        "press_id": 7,
+        "press_age_10ms": 0
+      },
+      "hex": "08210110010700"
+    },
+    {
+      "name": "INPUT harder held, press 7",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 8,
+        "request_sequence": 34,
+        "control_id": 1,
+        "function": 16,
+        "action": 2,
+        "press_id": 7,
+        "press_age_10ms": 0
+      },
+      "hex": "08220110020700"
+    },
+    {
+      "name": "INPUT harder released, press 7 after 620 ms",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 8,
+        "request_sequence": 35,
+        "control_id": 1,
+        "function": 16,
+        "action": 0,
+        "press_id": 7,
+        "press_age_10ms": 62
+      },
+      "hex": "0823011000073E"
+    },
+    {
+      "name": "INPUT unassigned released, press id wrapped to 0",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 8,
+        "request_sequence": 36,
+        "control_id": 2,
+        "function": 0,
+        "action": 0,
+        "press_id": 0,
+        "press_age_10ms": 252
+      },
+      "hex": "082402000000FC"
+    },
+    {
+      "name": "SHIFT +2",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "request_sequence": 48,
+        "n": 2
+      },
+      "hex": "103002"
+    },
+    {
+      "name": "SHIFT -1",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "request_sequence": 49,
+        "n": -1
+      },
+      "hex": "1031FF"
+    },
+    {
+      "name": "SET_GEAR 7",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 17,
+        "gear": 7
+      },
+      "hex": "1107"
+    },
+    {
+      "name": "TOGGLE",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 18,
+        "request_sequence": 50
+      },
+      "hex": "1232"
+    },
+    {
+      "name": "RECOVER",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 19
+      },
+      "hex": "13"
+    },
+    {
+      "name": "TRIM -1",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 20,
+        "request_sequence": 51,
+        "n": -1
+      },
+      "hex": "1433FF"
+    },
+    {
+      "name": "Set Parameter, gear count 12",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 16,
+        "value": 12
+      },
+      "hex": "22100C"
+    },
+    {
+      "name": "Set Parameter, trim offset +1",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 18,
+        "value": 1
+      },
+      "hex": "221201"
+    },
+    {
+      "name": "Set Parameter, hold delay default 500 ms",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 19,
+        "value": 50
+      },
+      "hex": "221332"
+    },
+    {
+      "name": "Set Parameter, repeat interval default 200 ms",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 20,
+        "value": 20
+      },
+      "hex": "221414"
+    },
+    {
+      "name": "Set Parameter, maximum shifts per hold default 3",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 21,
+        "value": 3
+      },
+      "hex": "221503"
+    },
+    {
+      "name": "Set Parameter, chord window default 60 ms",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 22,
+        "value": 6
+      },
+      "hex": "221606"
+    },
+    {
+      "name": "Set Parameter, automatic chord entry off",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 23,
+        "value": 0
+      },
+      "hex": "221700"
+    },
+    {
+      "name": "Set Parameter, long press time default 500 ms",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 24,
+        "value": 50
+      },
+      "hex": "221832"
+    },
+    {
+      "name": "Set Parameter, double press window default 300 ms",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 25,
+        "value": 30
+      },
+      "hex": "22191E"
+    },
+    {
+      "name": "Set Parameter, low-battery threshold 15 %",
+      "section": "§5.5",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 34,
+        "parameter": 26,
+        "value": 15
+      },
+      "hex": "221A0F"
+    },
+    {
+      "name": "SHIFT response, success",
+      "section": "§5.4",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 16,
+        "result": 1
+      },
+      "hex": "801001"
+    },
+    {
+      "name": "Gear Changer Data, page 1 and counters",
+      "section": "§10",
+      "gatt": "Gear Changer Data",
+      "fields": {
+        "more_data": 0,
+        "counters_present": 1,
+        "records_present": 0,
+        "mode": 0,
+        "gear": 5,
+        "requested_gear": 6,
+        "gear_count": 12,
+        "state": 36,
+        "shift_count": 9,
+        "last_procedure": 2,
+        "counters.automatic_seen": 0,
+        "counters.trim": 0,
+        "counters.refused_easier": 2,
+        "counters.refused_harder": 1,
+        "counters.failed": 0,
+        "counters.decision_reason": 255,
+        "counters.source": 1
+      },
+      "hex": "02000005060C24290000020100FF01"
+    },
+    {
+      "name": "Gear Changer Data, records apart at MTU 23",
+      "section": "§10",
+      "gatt": "Gear Changer Data",
+      "fields": {
+        "more_data": 0,
+        "counters_present": 0,
+        "records_present": 1,
+        "mode": 0,
+        "gear": 5,
+        "requested_gear": 255,
+        "gear_count": 12,
+        "state": 0,
+        "shift_count": 9,
+        "last_procedure": 3,
+        "records": [
+          {
+            "quantity": 26,
+            "value": 3077,
+            "validity": 0,
+            "source": 1,
+            "calibration": 0,
+            "used_now": 0,
+            "triggered_last": 0,
+            "age": 85
+          }
+        ]
+      },
+      "hex": "04000005FF0C0039011A050C045500"
+    }
+  ]
+}
