@@ -179,6 +179,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
   src/profiles/radiant_act_brake.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_SHIFTING
+  src/profiles/radiant_act_shifting.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through
