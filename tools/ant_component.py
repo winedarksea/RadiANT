@@ -4432,6 +4432,8 @@ class Component:
             if not press_is_new(q, newest):
                 return self._done(proc, BASIS_ALREADY)     # rule 3: counted
             s.newest_press[control] = q
+            if g is not None and self._double_second(g, proc):
+                return
             if g is not None:
                 self._gesture_end(g, cause=0)                # rule 4
             g = Gesture(slot, control, q, function, self.now, proc)
@@ -4461,6 +4463,21 @@ class Component:
             return
         self._done(proc, BASIS_ALREADY)
 
+    def _double_second(self, g, proc):
+        """A press inside the double press window of a released first press
+        (shifting 3.5, parameter 25): the double entry acts on the first
+        press's procedure and the second press is used up."""
+        w = g.waiting
+        if w is None or not w["double"] or w.get("released_at") is None or \
+                self.now - w["released_at"] >= self.input_timing()[5]:
+            return False
+        e = next(e for _i, p, e in w["entries"] if p == PAT_DOUBLE)
+        g.waiting = None
+        self._gesture_end(g, cause=1)
+        self._act(g, g.proc, (e[3], e[4], e[3] >> 4))
+        self._done(proc, BASIS_ALREADY)
+        return True
+
     def _patterns_for(self, g):
         entries = self.map_entries(g.slot, g.control, g.function)
         return entries
@@ -4470,7 +4487,8 @@ class Component:
         patterns = {p for _i, p, _e in entries}
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         g.entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not entries:
+        if not [x for x in entries if x[1] != PAT_CHORD]:
+            # A chord entry keeps the control's own press (shifting 3.5).
             d = self.default_action(g.slot, g.control, g.function)
             g.entry = (d[0], d[1], 0) if d else None
         if g.entry and g.entry[0] & 0x0F == A_TRIM and g.entry[1] == 0:
@@ -4479,6 +4497,8 @@ class Component:
         chord = self._chord_partner(g, entries)
         if chord == "done":
             return
+        if chord is None:
+            chord = self._chord_naming(g)   # the second control of an entry
         if patterns - {PAT_PRESS} or chord:
             g.waiting = {"long": PAT_LONG in patterns,
                          "double": PAT_DOUBLE in patterns,
@@ -4522,6 +4542,18 @@ class Component:
                 return "done"
         return None
 
+    def _chord_naming(self, g):
+        """A chord entry that names this control as its second control: a
+        press on it waits for the chord window too (shifting 3.5 rule 5)."""
+        for e in self.input_map:
+            if e is None or e[0] >> 6 != PAT_CHORD or (e[0] >> 4) & 3 != \
+                    SEL_CONTROL:
+                continue
+            partner_slot = e[0] & 0x0F if e[2] >> 4 == 15 else e[2] >> 4
+            if (partner_slot, e[2] & 0x0F) == (g.slot, g.control):
+                return e
+        return None
+
     def _gesture_released(self, g, proc):
         if g.chord_used:
             self._done(proc, BASIS_ALREADY)
@@ -4546,7 +4578,7 @@ class Component:
         entries = self._patterns_for(g)
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not entries:
+        if not [x for x in entries if x[1] != PAT_CHORD]:
             d = self.default_action(g.slot, g.control, g.function)
             entry = (d[0], d[1], 0) if d else None
         if entry and entry[0] & 0x0F == A_MOMENTARY:
@@ -4567,6 +4599,8 @@ class Component:
             self.input_without_action(g, proc)
             return
         action, value, target = entry[0] & 0x0F, entry[1], entry[2]
+        if self._input_overridden(proc, action):
+            return self._set(proc, BLOCKED, R_OVERRIDDEN)
         if target not in (0, None):
             return self.forward_action(g, proc, action, value, target)
         if action == A_NOTHING:
@@ -4584,6 +4618,13 @@ class Component:
         if action == A_STEP and not short:
             g.steps = 1
             g.last_step = self.now
+
+    def _input_overridden(self, proc, action):
+        """An input ranks as its sender (section 8): the action it resolves
+        to is refused during a rider override like a direct command of a
+        lower rank. Stop and no action are not refused."""
+        return action not in (A_NOTHING, A_STOP) and \
+            proc.rank < RANK_RIDER and self._override_active()
 
     def input_without_action(self, g, proc):
         self._done(proc, BASIS_ALREADY)
@@ -4693,6 +4734,8 @@ class Component:
                          fields=dict(g.proc.fields), arrived=self.now,
                          max_age_ms=g.proc.max_age_ms, rank=g.proc.rank,
                          reported=True)
+        if self._input_overridden(proc, A_STEP):
+            return
         self.do_step(proc, n)
 
     # ------------------------------------------------------------------
@@ -7258,8 +7301,11 @@ class GearChanger(_Moving):
         if op == OP_GC_TOGGLE and self.count is not None and self.count != 2:
             proc.opcode_unknown = True
             return REJECTED, R_NOT_SUPPORTED
-        if op == OP_SET_PARAMETER and f["parameter"] == 16 and \
-                not 1 <= f["value"] <= self.max_gears:
+        return None
+
+    def validate_parameter(self, pid, value):
+        """Gear count: 1 to declaration 16 byte 4 (5.5)."""
+        if pid == 16 and not 1 <= value <= self.max_gears:
             return REJECTED, R_OUT_OF_RANGE
         return None
 
@@ -7323,6 +7369,10 @@ class GearChanger(_Moving):
         if bad is not None:
             return self._set(proc, *bad)
         g = proc.fields["gear"]
+        if g != self.gear and self.protection is not None and \
+                self.protection(g):                       # 5.4, as a step
+            self.log_event(EV_GC_PROTECTION, [proc.slot & 0xFF, g])
+            return self._set(proc, BLOCKED, R_PROTECTION)
         while self.waiting:
             self._set(self.waiting.popleft(), SUPERSEDED, R_NONE)
         proc.executed = True
@@ -7429,8 +7479,31 @@ class GearChanger(_Moving):
             if not 0 <= dest < self.count:
                 self._set(nxt, BLOCKED, R_AT_LIMIT)
                 continue
-            return self._start(nxt, dest)
+            bad = self._gc_gate(nxt)            # 3.9: checked again
+            if bad is not None:
+                self._set(nxt, *bad)
+                continue
+            self._start(nxt, dest)
+            # The target stays the aggregate of what still waits (3.9).
+            self.target = dest + sum(w.data["n"] for w in self.waiting)
+            return
         self.target = None
+
+    def _on_fault(self, rec):
+        """A fault ends every waiting step (3.9)."""
+        if rec[0]:
+            while self.waiting:
+                self._set(self.waiting.popleft(), BLOCKED, R_FAULT)
+
+    def _drop_procedures(self):
+        """A restart without retained state: no move, waiting step, target
+        or forwarding outlives the session (actuator 9)."""
+        _Moving._drop_procedures(self)
+        self.waiting.clear()
+        self.forwards = []
+        self.target = None
+        self.step_t = None
+        self.stop_at_next = False
 
     def tick_kind(self):
         self._tick_forwards()

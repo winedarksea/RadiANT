@@ -1597,6 +1597,16 @@ def _review_wheel():
     return c
 
 
+def _review_group():
+    """A primary rear with a lever and a front member: the default chord
+    entry of shifting 3.5 rule 5 (review 1c41bae2, finding 07)."""
+    rear = make("gear_changer", primary=True, gear_count=11, gear=4)
+    rider = lever(rear)
+    front = make("gear_changer", gc_type=A.GC_FRONT, gear_count=2, gear=0)
+    rear.attach_member(1, radiant(front, KEY2))
+    return rear, rider, front
+
+
 class Review1c41bae2Tests(unittest.TestCase):
     """Regressions for the findings of the 1c41bae2 review, by finding ID."""
 
@@ -1727,6 +1737,113 @@ class Review1c41bae2Tests(unittest.TestCase):
             with self.subTest(kind=kind):
                 ids = {p[1] for p in make(kind).declarations()}
                 self.assertTrue({17, 18} <= ids, ids)
+
+    def test_f01_mapped_input_ranks_as_sender(self):
+        c = make("suspension")
+        r, app = radiant(c), ble(c)
+        c.confirm_stationary()
+        c.mode = A.MODE_AUTOMATIC
+        run(c, r, dict(opcode=A.OP_STEP, request_sequence=1, steps=1))
+        direct = run(c, app, dict(opcode=A.OP_SET_POSITION, semantic=2))
+        self.assertEqual(direct, (A.BLOCKED, A.R_OVERRIDDEN))
+        mapped = run(c, app, dict(opcode=A.OP_INPUT, control_id=0,
+                                  function=A.FN_INCREASE, action=A.ACT_PRESSED,
+                                  press_id=1, press_age_10ms=0))
+        self.assertEqual(mapped, (A.BLOCKED, A.R_OVERRIDDEN))
+        c.advance(200)
+        self.assertEqual(c.setting, 1)
+
+    def test_f04_restart_drops_waiting_shifts(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        for q in (1, 2):
+            press(r, 0, A.ACT_PRESSED, q)
+        c.power_loss()
+        r.session_id = c.session_id
+        r.send(REQUEST)
+        press(r, 0, A.ACT_PRESSED, 1)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+
+    def test_f05_fault_ends_waiting_shifts(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        for q in (1, 2):
+            press(r, 0, A.ACT_PRESSED, q)
+        waiting = list(c.waiting)
+        c.raise_fault(severity=2)
+        c.advance(300)
+        self.assertLessEqual(c.gear, 5)
+        self.assertEqual([(p.state, p.reason) for p in waiting],
+                         [(A.BLOCKED, A.R_FAULT)])
+
+    def test_f06_target_is_the_aggregate(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        for q in (1, 2, 3):
+            press(r, 0, A.ACT_PRESSED, q)
+        c.advance(65)
+        self.assertEqual((c.gear, c.target), (5, 7))
+        press(r, 1, A.ACT_PRESSED, 1)               # a reverse tap
+        self.assertEqual(c.target, 6)
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+
+    def test_f07_chord_member_presses_alone(self):
+        c, r, front = _review_group()
+        press(r, 0, A.ACT_PRESSED, 1)
+        c.advance(20)
+        press(r, 0, A.ACT_RELEASED, 1)
+        c.advance(200)
+        self.assertEqual(c.gear, 5)
+        press(r, 1, A.ACT_PRESSED, 1)
+        c.advance(200)                              # window ends: rear easier
+        self.assertEqual(c.gear, 4)
+
+    def test_f07_chord_either_order(self):
+        for first, second in ((1, 0), (0, 1)):
+            with self.subTest(first=first):
+                c, r, front = _review_group()
+                press(r, first, A.ACT_PRESSED, 1)
+                c.advance(20)
+                press(r, second, A.ACT_PRESSED, 1)
+                c.advance(200)
+                front.advance(200)
+                self.assertEqual((c.gear, front.gear), (4, 1))
+
+    def test_f08_double_press(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = lever(c)
+        c.input_map[0] = bytes([r.slot, 0, 255, A.A_STEP, 1])
+        c.input_map[1] = bytes([r.slot | A.PAT_DOUBLE << 6, 0, 255, A.A_GOTO, 0])
+        procs = []
+        for q in (1, 2):
+            press(r, 0, A.ACT_PRESSED, q)
+            procs.append(c.gestures.get((r.slot, 0)))
+            c.advance(35)
+            press(r, 0, A.ACT_RELEASED, q)
+            c.advance(50)
+        c.advance(600)
+        self.assertEqual(c.gear, 0)
+        self.assertTrue(procs[0].proc.terminal)
+
+    def test_f09_gear_count_within_hardware(self):
+        c = make("gear_changer", gear_count=11, max_gears=11)
+        app = ble(c)
+        c.confirm_stationary()
+        got = run(c, app, dict(opcode=A.OP_SET_PARAMETER, parameter=16, value=20))
+        self.assertEqual(got, (A.REJECTED, A.R_OUT_OF_RANGE))
+        self.assertEqual(c.count, 11)
+
+    def test_f33_set_gear_takes_protection(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        r = radiant(c)
+        c.protection = lambda dest: dest == 5
+        got = run(c, r, dict(opcode=A.OP_GC_SET_GEAR, gear=5))
+        self.assertEqual(got, (A.BLOCKED, A.R_PROTECTION))
+        self.assertTrue(events(c, A.EV_GC_PROTECTION))
+        c.advance(200)
+        self.assertEqual(c.gear, 4)
 
 if __name__ == "__main__":
     unittest.main()
