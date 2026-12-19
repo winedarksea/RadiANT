@@ -5,7 +5,7 @@
  *
  * Provenance: this project's own specification. The reference model is
  * tools/ant_component.py, class Tire; each function names the model's
- * method it ports, and tools/ec_tire_parity.py checks the two against each
+ * method it ports, and tools/ec_kind_parity.py checks the two against each
  * other byte for byte. Points the owner has not ruled on follow the model
  * and are marked OWNER-PENDING.
  *

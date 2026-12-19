@@ -92,6 +92,19 @@ continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
 `eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
 [reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
+`src/kind_tire.c` is the tire (kind 5, `0x65`; ops in
+`radiant/src/profiles/radiant_act_tire.c`), one of the reference devices of
+future-components section 6: `tire_reservoir.conf` (device 5, both
+directions, the reservoir page, a static-only reading),
+`tire_wheel_pump.conf` (device 6, inflate only, waits for wheel speed) and
+`tire_deflate_vent.conf` (device 7, deflate only). The installation limits
+1500-6000 hPa are written at first start (`EQUIPMENT_TIRE_LIMITS`). Add
+`tire_ble.conf` after `ble.conf` or `dual.conf` for the BLE kind number;
+Tire Data (21 bytes) is read only while the service's value size is 20.
+Shell: `eq tire`, `eq tire read <hPa>|invalid|ok`, `eq tire wheel <0.1
+m/s>`, `eq tire hot <on|off>`, `eq tire empty <on|off>`, `eq tire leak
+<0.1 hPa/s>` and `eq tire reservoir <level> <10 hPa>`.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

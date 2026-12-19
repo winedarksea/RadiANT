@@ -45,3 +45,31 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;fan_continuous.conf;fan_ble.conf"
+
+  # The tire kind (kind 5): reference devices 5-7 of future-components
+  # section 6 on RadiANT, device 5 on BLE (with tire_ble.conf).
+  equipment.tire_reservoir:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;tire_reservoir.conf"
+  equipment.tire_wheel_pump:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;tire_wheel_pump.conf"
+  equipment.tire_deflate_vent:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;tire_deflate_vent.conf"
+  equipment.tire_reservoir_ble:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;tire_reservoir.conf;tire_ble.conf"

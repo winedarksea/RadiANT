@@ -8,11 +8,11 @@
 #
 # - test_tire_vectors.c: every vector of tests/vectors/ecomp/tire.json
 #   (pages 1-4, the Control Point), the reference devices' declarations
-#   and features, Tire Data (generated header, tools/ec_tire_parity.py).
+#   and features, Tire Data (generated header, tools/gen_ecomp_tire_vectors.py).
 # - test_tire_cases.c: the target cases of 5.6, the guards of 5.8, the
 #   owner-pending restores, progress and time remaining, Maintain.
 # - test_tire_parity.c: the reference model's transcripts on both
-#   bindings (tools/ec_tire_parity.py) replayed byte for byte.
+#   bindings (tools/ec_kind_parity.py) replayed byte for byte.
 
 cmake_minimum_required(VERSION 3.20.0)
 

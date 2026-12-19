@@ -407,6 +407,10 @@ jobs:
       # the fan model's parity transcripts on both bindings.
       - run: python tools/gen_ecomp_fan_vectors.py --check
       - run: python tools/ec_kind_parity.py --check
+      # ... and the tire kind's (radiant/tests/act_tire): its vectors,
+      # declarations and Tire Data as a header (its parity transcripts are
+      # ec_kind_parity.py's, checked above).
+      - run: python tools/gen_ecomp_tire_vectors.py --check
 
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a

@@ -138,7 +138,8 @@ ZTEST(tire_cases, test_progress_and_remaining)
 	/* there and settling; the model leaves the last tick's figure */
 	EXPECT(p, S(EXECUTING), R(NONE));
 	zassert_true(p->progress >= 99, "progress %u", p->progress);
-	tf_advance(2000);
+	/* verified 2 s after the tick that got there */
+	tf_advance(2100);
 	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
 }
 
