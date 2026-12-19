@@ -221,6 +221,14 @@ static uint32_t io_random(void *user, uint8_t bits)
 	return e->app.random(e->app.user, bits);
 }
 
+/* The app's pairing-scalar rule, passed through untouched (28.1.4). */
+static int io_pair_scalar(void *user, uint8_t out[32])
+{
+	struct radiant_ble_ecomp *e = user;
+
+	return e->app.pair_scalar(e->app.user, out);
+}
+
 static int io_nvm(void *user, uint8_t record, uint8_t index)
 {
 	struct radiant_ble_ecomp *e = user;
@@ -367,6 +375,7 @@ void radiant_ble_ecomp_init(struct radiant_ble_ecomp *e,
 	core_io->user = e;
 	core_io->random = io_random;
 	core_io->nvm_write = io_nvm;
+	core_io->pair_scalar = app->pair_scalar != NULL ? io_pair_scalar : NULL;
 	core_io->report = io_report;
 	core_io->answer = io_answer;
 	core_io->event = io_event;

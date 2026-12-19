@@ -2401,7 +2401,9 @@ bool radiant_act_declaration(struct radiant_act_core *c, uint8_t i,
 		return true;
 	}
 	if (i == 1u) {
-		v[0] = c->has_battery ? 1u : 0xFFu;
+		/* 12.13, 21 declaration 4: a component with no battery is
+		 * mains-powered (2), not unknown */
+		v[0] = c->has_battery ? 1u : 2u;
 		v[1] = c->has_battery ? 1u : 0u;
 		radiant_act_p57_encode(4, v, 2, out);
 		return true;

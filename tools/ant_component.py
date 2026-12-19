@@ -5121,7 +5121,7 @@ class Component:
             "session_active": int(s.session_active),
             "description_held": int(s.desc_held), "key_id_lo": s.row_id(),
             "battery": s.battery, "battery_status": s.battery_status,
-            "description_revision": 0xFF if s.desc_revision is None
+            "description_rev": 0xFF if s.desc_revision is None
             else s.desc_revision}, page=PAGE_SESSIONS)
 
     def page53_faults(self, empty=False):
