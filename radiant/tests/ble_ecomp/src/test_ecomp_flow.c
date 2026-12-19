@@ -550,12 +550,29 @@ ZTEST(ecomp_flow, test_command_burst)
 	zassert_equal(fx.kind.position, 100, "the last one wins");
 }
 
-/* INPUT repeated by request sequence: answered again, never run again. */
+/* The procedure id of the first Status record of `opcode` to `link`, or -1. */
+static int first_proc_id(uint8_t link, uint8_t opcode)
+{
+	for (int i = 0; i < fx.n; i++) {
+		const struct radiant_ble_ecomp_msg *m = &fx.out[i];
+
+		if (m->link == link && m->chr == CHR(STATUS) &&
+		    m->data[0] == RADIANT_ACT_ST_PROCEDURE && m->data[4] == opcode) {
+			return m->data[2] | (m->data[3] << 8);
+		}
+	}
+	return -1;
+}
+
+/* INPUT repeated by request sequence: answered again, never run again
+ * (no new procedure: any record of the repeat names the first one). */
 ZTEST(ecomp_flow, test_repeat_by_request_sequence)
 {
 	static const uint8_t input[] = { RADIANT_ACT_OP_INPUT, 5, 0, 1, 1, 3, 0 };
-	int first;
-	int again;
+	uint8_t first_cp[RADIANT_BLE_ECOMP_VALUE_MAX];
+	int first_id;
+	int again_id;
+	int i;
 
 	fx_init(NULL);
 	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
@@ -563,29 +580,42 @@ ZTEST(ecomp_flow, test_repeat_by_request_sequence)
 	fx_clear();
 	zassert_equal(fx_write(0, CHR(CP), input, sizeof(input)), ATT(OK));
 	(void)fx_drain();
-	first = fx.n;
-	zassert_true(fx_find(0, CHR(CP), 0) >= 0);
+	i = fx_find(0, CHR(CP), 0);
+	zassert_true(i >= 0);
+	memcpy(first_cp, fx.out[i].data, fx.out[i].len);
+	first_id = first_proc_id(0, RADIANT_ACT_OP_INPUT);
+	zassert_true(first_id >= 0, "the first INPUT is a procedure");
 	fx_clear();
 	zassert_equal(fx_write(0, CHR(CP), input, sizeof(input)), ATT(OK));
 	(void)fx_drain();
-	again = fx_find(0, CHR(CP), 0);
-	zassert_true(again >= 0, "the repeat is answered");
-	zassert_true(first >= 2);
+	i = fx_find(0, CHR(CP), 0);
+	zassert_true(i >= 0, "the repeat is answered");
+	zassert_mem_equal(fx.out[i].data, first_cp, 3, "with the same response");
+	again_id = first_proc_id(0, RADIANT_ACT_OP_INPUT);
+	zassert_true(again_id == -1 || again_id == first_id,
+		     "the repeat made procedure %d (first %d)", again_id, first_id);
 }
 
-ZTEST(ecomp_flow, test_link_lost_ends_momentary)
+/* A disconnect is not a revocation: the link is unbound once, the slot
+ * stays, and a second disconnect of the same link does nothing more. */
+ZTEST(ecomp_flow, test_link_lost_keeps_the_slot)
 {
 	uint8_t a[6];
+	int n;
 
 	fx_init(NULL);
 	fx_addr(1, a);
 	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
-	/* a disconnect tells the core (link lost) exactly once */
+	zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS);
+	fx_clear();
 	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
-	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	n = fx_drain();
 	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 0), -1);
-	/* the slot stays: a disconnect is not a revocation */
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	zassert_equal(fx_drain(), 0, "the second disconnect changed something");
+	zassert_true(n >= 0);
 	zassert_equal(radiant_act_ble_slot(&fx.core, a), 0);
+	zassert_equal(fx.nunpaired, 0, "no bond deleted");
 }
 
 ZTEST(ecomp_flow, test_queue_overflow_is_counted)

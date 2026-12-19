@@ -146,7 +146,8 @@
 # 2026-12-19 (bluefin ec3a, EC plan 3a): 71, radiant.unit.mpsl_ext and radiant.gate.ext.
 # 2026-12-19 (bluefin ec3b, EC plan 3b): 72, radiant.act (radiant/tests/act: the
 # Equipment Component codecs, keys, component core and controller).
-min_scenarios: 72
+# 2026-12-19 (bluefin ec3c, EC plan 3c): 73, radiant.ble_ecomp (the BLE binding).
+min_scenarios: 73
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -557,7 +558,8 @@ min_scenarios: 72
 # 2026-12-19 (bluefin ec3a, EC plan 3a): +1871 (radiant.unit.mpsl_ext 1750 and
 # radiant.gate.ext 121, both new).
 # 2026-12-19 (bluefin ec3b, EC plan 3b): +22 (radiant.act, new).
-min_testcases: 30778
+# 2026-12-19 (bluefin ec3c, EC plan 3c): +23 (radiant.ble_ecomp, new).
+min_testcases: 30801
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1214,6 +1216,12 @@ min_cases.radiant.ftms: 34
 # against the controller end to end incl. the pairing window and the root set
 # (19), and the reference model's parity transcripts replayed (1).
 min_cases.radiant.act: 22
+# radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
+# every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
+# advertising service data and Status records (5), the BLE flows: security
+# gate, CP, RACP, bond to slot, revocation, contention (17), and the
+# reference model's BLE parity transcripts replayed (1).
+min_cases.radiant.ble_ecomp: 23
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

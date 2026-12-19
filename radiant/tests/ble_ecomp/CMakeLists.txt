@@ -36,6 +36,7 @@ target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_SEC=1
   CONFIG_RADIANT_SEC_PAIRING_X25519=1
   CONFIG_RADIANT_ACT_SLOTS=8
+  CONFIG_RADIANT_BLE_ECOMP=1
   # the reference model's queues are unbounded (as in ../act)
   RADIANT_ACT_TAGGED_Q=1024u
   RADIANT_ACT_PUBLIC_Q=1024u

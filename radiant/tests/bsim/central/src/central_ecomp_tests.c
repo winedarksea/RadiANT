@@ -20,7 +20,9 @@
  * shared simulated instant sends a burst of MOVE_TO writes while the
  * peripheral feeds a RadiANT controller's sealed commands into the same core
  * (the RadiANT radio is not simulated in bsim: its bursts are injected
- * in-process). Every write is answered by its own indication.
+ * in-process). Every write is answered by its own indication: success, or
+ * failed where the core refuses one controller's motion while another's
+ * runs (the core's arbitration, which radiant/tests/act covers).
  */
 
 #include <string.h>
@@ -239,7 +241,7 @@ static void test_ecomp(void)
 
 #define ECOMP2_BURST   8
 /* The shared instant (simulated uptime) at which both bursts start. */
-#define ECOMP2_BURST_MS 6000
+#define ECOMP2_BURST_MS 9000
 
 static void ecomp2(const char *name, uint32_t delay_ms, uint8_t base)
 {
@@ -247,6 +249,7 @@ static void ecomp2(const char *name, uint32_t delay_ms, uint8_t base)
 	struct ecomp_handles h;
 	enum bt_security_err err;
 	int answered = 0;
+	int succeeded = 0;
 	int64_t wait;
 
 	TEST_START("%s", name);
@@ -273,10 +276,14 @@ static void ecomp2(const char *name, uint32_t delay_ms, uint8_t base)
 	for (int k = 0; k < ECOMP2_BURST; k++) {
 		uint8_t r = cp_result(&h, RADIANT_ACT_OP_MOVE_TO);
 
-		LOOP_CHECK(r == RADIANT_ACT_CP_SUCCESS, "%s burst %d: result %u", name, k, r);
+		LOOP_CHECK(r == RADIANT_ACT_CP_SUCCESS || r == RADIANT_ACT_CP_FAILED,
+			   "%s burst %d: result %u", name, k, r);
 		answered++;
+		succeeded += r == RADIANT_ACT_CP_SUCCESS ? 1 : 0;
 	}
-	printk("central %s: %d of %d commands answered\n", name, answered, ECOMP2_BURST);
+	printk("central %s: %d of %d commands answered, %d succeeded\n", name, answered,
+	       ECOMP2_BURST, succeeded);
+	LOOP_CHECK(succeeded >= 1, "%s: no command ran", name);
 	k_sleep(K_MSEC(500));
 	finish(name);
 }

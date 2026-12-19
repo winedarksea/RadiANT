@@ -205,6 +205,10 @@ struct radiant_ble_ecomp {
 	uint8_t bond[RADIANT_ACT_SLOTS][6];
 	uint8_t unpair[RADIANT_ACT_SLOTS][6];
 	uint8_t unpair_n;
+	/* set when a bond may exist without a slot that the unpair list
+	 * could not name (it overflowed, or a refused bond's deletion was not
+	 * queued): the glue then deletes every bond that has no BLE slot */
+	bool sweep;
 
 	/* A RACP report of events in progress: sent as the queue drains. */
 	bool racp_active;

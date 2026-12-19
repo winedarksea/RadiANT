@@ -122,7 +122,14 @@ bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 		*out = e->q[e->q_head];
 		e->q_head = (uint16_t)((e->q_head + 1u) % RADIANT_BLE_ECOMP_QUEUE);
 		e->q_n--;
-		if (out->link == RADIANT_BLE_ECOMP_ALL || link_live(e, out->link)) {
+		if (out->link == RADIANT_BLE_ECOMP_ALL) {
+			return true;
+		}
+		/* stored records and RACP answers: still the requester's
+		 * bonded, encrypted link when sent (23.6) */
+		if ((out->chr == CHR(RACP) || out->chr >= CHR(DATA))
+			    ? link_trusted(e, out->link)
+			    : link_live(e, out->link)) {
 			return true;
 		}
 	}
@@ -168,8 +175,10 @@ static void queue_unpair(struct radiant_ble_ecomp *e, const uint8_t address[6])
 	}
 	if (e->unpair_n < RADIANT_ACT_SLOTS) {
 		memcpy(e->unpair[e->unpair_n++], address, 6);
-		wake(e);
+	} else {
+		e->sweep = true; /* never a bond left silently */
 	}
+	wake(e);
 }
 
 bool radiant_ble_ecomp_pop_unpair(struct radiant_ble_ecomp *e,

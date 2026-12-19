@@ -267,6 +267,14 @@ static void room_work_fn(struct k_work *w)
 			return;
 		}
 
+#if defined(CONFIG_RADIANT_BLE_PAIRING_HOOKS)
+		/* asked again just before the delete: the victim may have
+		 * bonded into a protected slot since the list was taken */
+		if (protected_bond(bonds.addr[victim])) {
+			LOG_WRN("LRU victim became protected: nothing evicted");
+			return;
+		}
+#endif
 		int err = bt_unpair(BT_ID_DEFAULT,
 				    (const bt_addr_le_t *)bonds.addr[victim]);
 
@@ -351,12 +359,20 @@ static void on_pairing_complete(struct bt_conn *conn, bool bonded)
 		/* refused: delete it, and evict nothing for it */
 		k_spinlock_key_t rkey = k_spin_lock(&lock);
 
-		if (refused_n < REFUSED_N) {
+		bool queued = refused_n < REFUSED_N;
+
+		if (queued) {
 			memcpy(refused[refused_n++], dst, RADIANT_BLE_ADDR_BYTES);
 		}
 		k_spin_unlock(&lock, rkey);
-		(void)k_work_submit(&refuse_work);
-		LOG_WRN("bond refused by its service: deleted");
+		if (queued) {
+			(void)k_work_submit(&refuse_work);
+			LOG_WRN("bond refused by its service: deleted");
+		} else {
+			/* the service's own sweep deletes it (radiant_ble_ecomp:
+			 * every bond without a slot) */
+			LOG_WRN("bond refused by its service: left to its sweep");
+		}
 		return;
 	}
 #endif

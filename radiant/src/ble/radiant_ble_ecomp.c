@@ -52,6 +52,9 @@ BUILD_ASSERT(CONFIG_RADIANT_ACT_SLOTS <= CONFIG_BT_MAX_PAIRED - 1,
 static K_MUTEX_DEFINE(lock);
 static struct radiant_ble_ecomp ecomp;
 static struct bt_conn *conns[CONFIG_BT_MAX_CONN];
+/* Counts the connections each link index has carried: a message taken
+ * from the queue for one connection is never sent on the next. */
+static uint32_t conn_gen[CONFIG_BT_MAX_CONN];
 static void (*adv_cb)(const uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN]);
 static uint8_t adv_flags_sent = 0xFF;
 static bool ready;
@@ -91,14 +94,19 @@ static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *att
 			    void *buf, uint16_t len, uint16_t offset)
 {
 	static uint8_t value[CONFIG_RADIANT_BLE_ECOMP_FEATURE_MAX];
-	int n;
-
+	static int n = -ENODEV;
+	static const struct bt_conn *owner;
 	ssize_t r;
 
-	/* value is static and shared: it is copied out under the lock */
+	/* value is static and shared: it is copied out under the lock. One
+	 * snapshot per Read Long (23.7: no torn value): taken at offset 0,
+	 * and again only when another link reads. */
 	radiant_ble_ecomp_svc_lock();
-	n = ready ? radiant_ble_ecomp_feature(&ecomp, value, sizeof(value))
-		  : -ENODEV;
+	if (offset == 0u || owner != conn || n < 0) {
+		n = ready ? radiant_ble_ecomp_feature(&ecomp, value, sizeof(value))
+			  : -ENODEV;
+		owner = conn;
+	}
 	/* Read Long: the client reads on at offsets (23.7) */
 	r = n < 0 ? BT_GATT_ERR(BT_ATT_ERR_UNLIKELY)
 		  : bt_gatt_attr_read(conn, attr, buf, len, offset, value,
@@ -119,6 +127,7 @@ static ssize_t read_data(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	radiant_ble_ecomp_svc_lock();
 	if (ready && ecomp.kind != NULL && ecomp.kind->data != NULL) {
 		n = ecomp.kind->data(ecomp.kind->user, which, value, sizeof(value));
+		n = MIN(n, (int)sizeof(value));
 	}
 	r = n < 0 ? BT_GATT_ERR(BT_ATT_ERR_UNLIKELY)
 		  : bt_gatt_attr_read(conn, attr, buf, len, offset, value,
@@ -189,45 +198,35 @@ BT_GATT_SERVICE_DEFINE(
 );
 
 /* By UUID, not by index: inserting a characteristic cannot repoint one. */
+#define ECOMP_UUID_INIT(alias)                                                \
+	BT_UUID_INIT_128(BT_UUID_128_ENCODE(                                   \
+		RADIANT_BLE_ECOMP_UUID_W32(alias), RADIANT_BLE_ECOMP_UUID_W1,  \
+		RADIANT_BLE_ECOMP_UUID_W2, RADIANT_BLE_ECOMP_UUID_W3,          \
+		RADIANT_BLE_ECOMP_UUID_W48))
+
+static const struct bt_uuid_128 chr_uuid[CHR(COUNT)] = {
+	[CHR(CP)] = ECOMP_UUID_INIT(RADIANT_BLE_ECOMP_ALIAS_CP),
+	[CHR(STATUS)] = ECOMP_UUID_INIT(RADIANT_BLE_ECOMP_ALIAS_STATUS),
+	[CHR(EVENT)] = ECOMP_UUID_INIT(RADIANT_BLE_ECOMP_ALIAS_EVENT),
+	[CHR(DATA)] = ECOMP_UUID_INIT(DATA_ALIAS),
+	[CHR(DATA_X1)] = ECOMP_UUID_INIT(DATA_ALIAS + 1),
+	[CHR(DATA_X2)] = ECOMP_UUID_INIT(DATA_ALIAS + 2),
+	[CHR(DATA_X3)] = ECOMP_UUID_INIT(DATA_ALIAS + 3),
+};
+
 static const struct bt_gatt_attr *chr_attr(uint8_t chr)
 {
 	static const struct bt_gatt_attr *cached[CHR(COUNT)];
-	const struct bt_uuid *u;
 
 	if (chr >= CHR(COUNT)) {
 		return NULL;
 	}
-	if (cached[chr] != NULL) {
-		return cached[chr];
+	if (cached[chr] == NULL) {
+		cached[chr] = bt_gatt_find_by_uuid(
+			radiant_ecomp_svc.attrs, radiant_ecomp_svc.attr_count,
+			chr == CHR(RACP) ? BT_UUID_RECORD_ACCESS_CONTROL_POINT
+					 : &chr_uuid[chr].uuid);
 	}
-	switch (chr) {
-	case CHR(CP):
-		u = ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_CP);
-		break;
-	case CHR(STATUS):
-		u = ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_STATUS);
-		break;
-	case CHR(EVENT):
-		u = ECOMP_UUID(RADIANT_BLE_ECOMP_ALIAS_EVENT);
-		break;
-	case CHR(RACP):
-		u = BT_UUID_RECORD_ACCESS_CONTROL_POINT;
-		break;
-	case CHR(DATA):
-		u = ECOMP_UUID(DATA_ALIAS);
-		break;
-	case CHR(DATA_X1):
-		u = ECOMP_UUID(DATA_ALIAS + 1);
-		break;
-	case CHR(DATA_X2):
-		u = ECOMP_UUID(DATA_ALIAS + 2);
-		break;
-	default:
-		u = ECOMP_UUID(DATA_ALIAS + 3);
-		break;
-	}
-	cached[chr] = bt_gatt_find_by_uuid(radiant_ecomp_svc.attrs,
-					   radiant_ecomp_svc.attr_count, u);
 	return cached[chr];
 }
 
@@ -278,6 +277,7 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 		bt_conn_unref(conns[link]);
 	}
 	conns[link] = bt_conn_ref(conn);
+	conn_gen[link]++;
 	ecomp.links[link].used = false;
 	link_view(conn, link);
 	radiant_ble_ecomp_svc_unlock();
@@ -301,6 +301,7 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 		bt_conn_unref(conns[link]);
 		conns[link] = NULL;
 	}
+	conn_gen[link]++;
 	radiant_ble_ecomp_svc_unlock();
 	radiant_ble_ecomp_svc_kick();
 }
@@ -381,46 +382,58 @@ static ssize_t write_racp(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 static struct {
 	struct bt_gatt_indicate_params p;
 	uint8_t data[RADIANT_BLE_ECOMP_VALUE_MAX];
-	bool busy;
 } ind[IND_N];
+/* bit i: ind[i] in flight. Indications go to one link each (CP, RACP),
+ * so destroy runs once per send. */
+static atomic_t ind_busy;
 
 static void ind_destroy(struct bt_gatt_indicate_params *params)
 {
 	for (int i = 0; i < IND_N; i++) {
 		if (&ind[i].p == params) {
-			ind[i].busy = false;
+			atomic_clear_bit(&ind_busy, i);
 		}
 	}
 	radiant_ble_ecomp_svc_kick();
 }
 
-/* 0 sent (or dropped: nobody to send it to), -EAGAIN keep and retry. */
-static int send_one(const struct radiant_ble_ecomp_msg *m)
+/* The connection of a message taken for link index `link` while it carried
+ * connection number `gen`: referenced, or NULL when that connection is
+ * gone (the message is dropped). Under the lock. */
+static struct bt_conn *conn_of(uint8_t link, uint32_t gen)
+{
+	if (link >= CONFIG_BT_MAX_CONN || conns[link] == NULL ||
+	    conn_gen[link] != gen) {
+		return NULL;
+	}
+	return bt_conn_ref(conns[link]);
+}
+
+/* 0 sent (or dropped: nobody to send it to), -EAGAIN keep and retry.
+ * `conn` is referenced (NULL: to every subscriber). */
+static int send_one(struct bt_conn *conn, const struct radiant_ble_ecomp_msg *m)
 {
 	const struct bt_gatt_attr *attr = chr_attr(m->chr);
-	struct bt_conn *conn = NULL;
 	int err;
 
 	if (attr == NULL) {
 		return 0;
 	}
-	if (m->link != RADIANT_BLE_ECOMP_ALL) {
-		if (m->link >= CONFIG_BT_MAX_CONN || conns[m->link] == NULL) {
-			return 0;
-		}
-		conn = conns[m->link];
-		if (!bt_gatt_is_subscribed(conn, attr,
-					   indicates(m->chr) ? BT_GATT_CCC_INDICATE
-							     : BT_GATT_CCC_NOTIFY)) {
-			return 0;
-		}
+	if (conn != NULL &&
+	    !bt_gatt_is_subscribed(conn, attr,
+				   indicates(m->chr) ? BT_GATT_CCC_INDICATE
+						     : BT_GATT_CCC_NOTIFY)) {
+		return 0;
 	}
 	if (!indicates(m->chr)) {
 		err = bt_gatt_notify(conn, attr, m->data, m->len);
 		return err == -ENOMEM ? -EAGAIN : 0;
 	}
+	if (conn == NULL) {
+		return 0; /* an indication always has its link */
+	}
 	for (int i = 0; i < IND_N; i++) {
-		if (ind[i].busy) {
+		if (atomic_test_and_set_bit(&ind_busy, i)) {
 			continue;
 		}
 		memcpy(ind[i].data, m->data, m->len);
@@ -429,16 +442,11 @@ static int send_one(const struct radiant_ble_ecomp_msg *m)
 		ind[i].p.data = ind[i].data;
 		ind[i].p.len = m->len;
 		ind[i].p.destroy = ind_destroy;
-		ind[i].busy = true;
 		err = bt_gatt_indicate(conn, &ind[i].p);
-		if (err == -ENOMEM) {
-			ind[i].busy = false;
-			return -EAGAIN;
-		}
 		if (err != 0) {
-			ind[i].busy = false;
+			atomic_clear_bit(&ind_busy, i);
 		}
-		return 0;
+		return err == -ENOMEM ? -EAGAIN : 0;
 	}
 	return -EAGAIN; /* every indication in flight: ind_destroy kicks */
 }
@@ -459,28 +467,76 @@ static void match_bond(const struct bt_bond_info *info, void *user)
 	}
 }
 
+/* A bond with no BLE slot behind it (ecomp.sweep): under this service
+ * every bond is a slot's (hook_bonded refuses the rest). */
+static void sweep_bond(const struct bt_bond_info *info, void *user)
+{
+	struct find_bond *f = user;
+
+	if (!f->ok && radiant_act_ble_slot(ecomp.core, info->addr.a.val) < 0) {
+		f->found = info->addr;
+		f->ok = true;
+	}
+}
+
+static void sweep(void)
+{
+	for (int i = 0; i < CONFIG_BT_MAX_PAIRED; i++) {
+		struct find_bond f = { 0 };
+
+		radiant_ble_ecomp_svc_lock();
+		bt_foreach_bond(BT_ID_DEFAULT, sweep_bond, &f);
+		radiant_ble_ecomp_svc_unlock();
+		if (!f.ok) {
+			return;
+		}
+		LOG_WRN("Equipment Component: a bond without a slot: deleted (%d)",
+			bt_unpair(BT_ID_DEFAULT, &f.found));
+	}
+}
+
 static void drain_fn(struct k_work *w)
 {
+	/* the system work queue's only: one drain at a time */
 	static struct radiant_ble_ecomp_msg pending;
+	static uint32_t pending_gen;
 	static bool have_pending;
 	uint8_t addr[6];
 	uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN];
 	bool adv_changed = false;
+	bool do_sweep;
 
 	ARG_UNUSED(w);
 	for (;;) {
-		bool got;
+		struct bt_conn *conn = NULL;
+		int r;
 
+		radiant_ble_ecomp_svc_lock();
 		if (!have_pending) {
-			radiant_ble_ecomp_svc_lock();
-			got = radiant_ble_ecomp_pop(&ecomp, &pending);
-			radiant_ble_ecomp_svc_unlock();
-			if (!got) {
+			if (!radiant_ble_ecomp_pop(&ecomp, &pending)) {
+				radiant_ble_ecomp_svc_unlock();
 				break;
 			}
 			have_pending = true;
+			if (pending.link < CONFIG_BT_MAX_CONN) {
+				pending_gen = conn_gen[pending.link];
+			}
 		}
-		if (send_one(&pending) == -EAGAIN) {
+		if (pending.link != RADIANT_BLE_ECOMP_ALL) {
+			conn = conn_of(pending.link, pending_gen);
+			if (conn == NULL) {
+				/* that connection is gone: dropped */
+				have_pending = false;
+				radiant_ble_ecomp_svc_unlock();
+				continue;
+			}
+		}
+		radiant_ble_ecomp_svc_unlock();
+		r = send_one(conn, &pending);
+		if (conn != NULL) {
+			bt_conn_unref(conn);
+		}
+		if (r == -EAGAIN) {
 			(void)k_work_reschedule(&drain_work, K_MSEC(5));
 			break;
 		}
@@ -504,6 +560,13 @@ static void drain_fn(struct k_work *w)
 			LOG_INF("Equipment Component: slot removed, bond deleted "
 				"(%d)", err);
 		}
+	}
+	radiant_ble_ecomp_svc_lock();
+	do_sweep = ready && ecomp.sweep;
+	ecomp.sweep = false;
+	radiant_ble_ecomp_svc_unlock();
+	if (do_sweep) {
+		sweep();
 	}
 	/* 23.8: the service data follows the window */
 	radiant_ble_ecomp_svc_lock();
@@ -559,6 +622,10 @@ static bool hook_bonded(struct bt_conn *conn,
 	radiant_ble_ecomp_svc_kick();
 	if (r < 0) {
 		LOG_WRN("Equipment Component: bond refused (%d)", r);
+		/* radiant_ble_pairing deletes it; the sweep makes sure */
+		radiant_ble_ecomp_svc_lock();
+		ecomp.sweep = true;
+		radiant_ble_ecomp_svc_unlock();
 	}
 	return r >= 0;
 }
