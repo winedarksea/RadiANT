@@ -258,6 +258,10 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 	p->outstanding = true;
 	p->is_ri = true;
 	p->t0_ms = now_ms;
+	p->ri_control = control;
+	p->ri_action = action;
+	p->ri_press = press_id;
+	p->ri_age_ms = age_ms;
 	if (counter != NULL) {
 		*counter = n;
 	}
@@ -305,6 +309,39 @@ static void resend(struct radiant_act_ctl *c, int64_t now_ms,
 	}
 }
 
+/* A *pressed* or *released* sent under a session that has since changed,
+ * never answered: the component restarted before it ran, so it goes again
+ * under the new id (owner ruling 2026-12-19, the first press after a restart
+ * is delivered), once that id is confirmed. Its press id goes with it, and
+ * the new session takes it as new; its age grows by the time it waited. One
+ * older than RADIANT_ACT_CTL_RI_RESEND_MS expires. */
+static void resend_ri(struct radiant_act_ctl *c, int64_t now_ms,
+		      struct radiant_act_ctl_proc *old)
+{
+	uint32_t waited = age_of(now_ms, old->t0_ms);
+	struct radiant_act_ctl_proc copy = *old;
+	uint8_t out[8];
+	uint32_t n;
+
+	if (waited > RADIANT_ACT_CTL_RI_RESEND_MS) {
+		old->has_result = true;
+		old->state = RADIANT_ACT_EXPIRED;
+		old->reason = RADIANT_ACT_R_NONE;
+		return;
+	}
+	if (radiant_act_ctl_ri(c, now_ms, copy.ri_control, copy.ri_action,
+			       copy.ri_press, copy.ri_age_ms + waited, out,
+			       &n) != 0) {
+		old->has_result = true;
+		old->state = RADIANT_ACT_FAILED;
+		old->reason = RADIANT_ACT_R_NONE;
+		return;
+	}
+	if (c->io.send_ri != NULL) {
+		c->io.send_ri(c->io.user, out, n);
+	}
+}
+
 /* The held commands, once the session is confirmed: in the order they were
  * sent (by serial), each resent under the confirmed id; or, if that id is the
  * one it was sent under (a forged page 48, a forged refusal, or a lost answer
@@ -329,9 +366,13 @@ static void release_one(struct radiant_act_ctl *c, int64_t now_ms,
 		return;
 	}
 	p->outstanding = false;
-	if (!p->is_ri && c->have_session) {
+	if (c->have_session) {
 		c->resend_from = p->counter;
-		resend(c, now_ms, p);
+		if (p->is_ri) {
+			resend_ri(c, now_ms, p);
+		} else {
+			resend(c, now_ms, p);
+		}
 		c->resend_from = 0;
 	}
 }
@@ -372,6 +413,12 @@ static void hear_session(struct radiant_act_ctl *c, int64_t now_ms,
 			struct radiant_act_ctl_proc *p = &c->procs[i];
 
 			if (!p->used || !p->outstanding || p->stale) {
+				continue;
+			}
+			if (!p->has_result && p->is_ri &&
+			    p->ri_action != RADIANT_ACT_ACTION_HELD) {
+				/* a press never answered: held for its resend */
+				p->stale = true;
 				continue;
 			}
 			if (!p->has_result ||

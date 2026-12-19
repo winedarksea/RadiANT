@@ -769,8 +769,28 @@ bool radiant_act_battery_low(const struct radiant_act_core *c)
 	return c->has_battery && c->battery < c->cfg.low_battery;
 }
 
+/* Page 53's notice for a lost battery reading (Component.battery_unavailable,
+ * BATTERY_FAULT_NO_READING): notice, battery, no signal. */
+static const struct radiant_act_fault battery_no_reading = {
+	.severity = 0, .part = 1, .failure = 3, .maker_code = 0xFF,
+};
+
+void radiant_act_battery_unavailable(struct radiant_act_core *c)
+{
+	/* again while unknown: the notice back if a CLEAR_FAULT took it (the
+	 * reading is still lost), else nothing (raise_fault keeps one) */
+	c->has_battery = true;  /* a sensor dead at boot: still a battery */
+	c->battery_unknown = true;
+	c->battery = 0xFF;   /* unknown: not low, so nothing is refused for it */
+	radiant_act_raise_fault(c, &battery_no_reading, false);
+}
+
 void radiant_act_set_battery(struct radiant_act_core *c, uint8_t percent)
 {
+	if (c->battery_unknown) {
+		c->battery_unknown = false;
+		(void)radiant_act_clear_fault(c, &battery_no_reading);
+	}
 	c->has_battery = true;
 	c->battery = percent;
 	if (!radiant_act_battery_low(c)) {
@@ -1975,7 +1995,15 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 		return session_command(c, s, p);
 	}
 	if (!s->session_active) {
-		return refuse(c, p, ST(REJECTED), R(STALE_SESSION));
+		if (p->cls != CLS(INPUT)) {
+			return refuse(c, p, ST(REJECTED), R(STALE_SESSION));
+		}
+		/* The first press after a restart is delivered with no added
+		 * latency (owner ruling 2026-12-19): an input verified under
+		 * this session opens the slot's control session, as Request
+		 * Control would, instead of waiting behind it. */
+		s->session_active = true;
+		radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
 	}
 	verdict = permission(s->role, p->cls);
 	if (op == OP(REMOVE_CONTROLLER) && PRESENT(f, 0) && f->p[0] == slot_index) {
@@ -2133,18 +2161,39 @@ void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
 	}
 }
 
+/* What STOP and CANCEL do to the motion in flight (owner ruling 2026-12-19:
+ * never left part way by default): the kind's default (kind ops
+ * stop_default, each kind's and its reason in docs/radiant-actuator.md
+ * section 9), and in the end the manufacturer's. */
+__attribute__((weak)) uint8_t radiant_act_stop_policy(
+	struct radiant_act_core *c, const struct radiant_act_proc *p,
+	uint8_t kind_default)
+{
+	(void)c;
+	(void)p;
+	return kind_default;
+}
+
 /* _Moving.op_stop: always obeyed after authentication and role. */
 static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_proc *m = radiant_act_motion(c);
 
 	if (m != NULL && !radiant_act_proc_terminal(m)) {
-		if (c->kind != NULL && c->kind->stop_motion != NULL) {
-			c->kind->stop_motion(c);
-		}
-		m = radiant_act_motion(c);
-		if (m != NULL) {
-			set_rs(c, m, ST(CANCELLED), R(NONE));
+		uint8_t policy = c->kind != NULL && c->kind->stop_default != NULL
+					 ? c->kind->stop_default(c, m)
+					 : RADIANT_ACT_STOP_KEEP;
+
+		policy = radiant_act_stop_policy(c, m, policy);
+		if (c->kind == NULL || c->kind->stop_as == NULL ||
+		    !c->kind->stop_as(c, m, policy)) {
+			if (c->kind != NULL && c->kind->stop_motion != NULL) {
+				c->kind->stop_motion(c);
+			}
+			m = radiant_act_motion(c);
+			if (m != NULL) {
+				set_rs(c, m, ST(CANCELLED), R(NONE));
+			}
 		}
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
@@ -2522,6 +2571,12 @@ static void common_page(const struct radiant_act_core *c, uint8_t page,
 		radiant_act_p81_encode(c->cfg.devnum, out);
 	} else {
 		radiant_act_p82_encode(c->has_battery ? c->battery : 0xFFu, out);
+		if (c->battery_unknown) {
+			/* a lost reading: the status *low* (byte 7 bits 4-6,
+			 * common page 82's 4), so a display says "check
+			 * battery" */
+			out[7] = 0xCFu;
+		}
 	}
 }
 
@@ -2956,6 +3011,10 @@ static void op_set_parameter(struct radiant_act_core *c,
 	if (pd->flags & RADIANT_ACT_PD_LIST) {
 		if (c->kind != NULL && c->kind->set_list_param != NULL) {
 			c->kind->set_list_param(c, pd->pid, f->index, f->value);
+			/* a kind's list that persists (the tire's presets, 19) */
+			if (pd->flags & RADIANT_ACT_PD_PERSISTS) {
+				nvm(c, RADIANT_ACT_NVM_KIND_LIST, pd->pid);
+			}
 		}
 	} else {
 		param_put(c, pd->pid, signed_value(pd->type, f->value, f->value_len));

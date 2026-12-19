@@ -65,11 +65,14 @@ extern "C" {
 #define RADIANT_ACT_TIRE_MEASURING  3u
 #define RADIANT_ACT_TIRE_PENDING    4u
 
-/* Page 1 byte 6 bits 0-1, the measurement validity as the model sends
- * it: fresh, stale (valid but older than the step basis age), invalid. */
-#define RADIANT_ACT_TIRE_V_VALID    0u
-#define RADIANT_ACT_TIRE_V_STALE    1u
-#define RADIANT_ACT_TIRE_V_INVALID  2u
+/* Page 1 byte 6 bits 0-1, the measurement validity (FC 5.3's table,
+ * triage 2026-12-19): valid; provisional (the pump or a valve working, or
+ * settling); unavailable (no valid reading); faulted (the sensor fault
+ * raised). How old a reading is goes in page 2's measurement age. */
+#define RADIANT_ACT_TIRE_V_VALID       0u
+#define RADIANT_ACT_TIRE_V_PROVISIONAL 1u
+#define RADIANT_ACT_TIRE_V_UNAVAILABLE 2u
+#define RADIANT_ACT_TIRE_V_FAULTED     3u
 
 /* Feature bits 16-31 (5.12). */
 #define RADIANT_ACT_TIRE_FB_INFLATE      (1u << 16)
@@ -106,6 +109,9 @@ extern "C" {
 /* Events (5.14). */
 #define RADIANT_ACT_TIRE_EV_COMPLETED 16u
 #define RADIANT_ACT_TIRE_EV_LEAK      17u
+/* a leak the pump cannot outrun, after its leak effort (5.8 rule 6):
+ * pressure (uint16 hPa), net inflation rate (sint16 0.1 hPa/s) */
+#define RADIANT_ACT_TIRE_EV_PUNCTURE  18u
 #define RADIANT_ACT_TIRE_EV_REFUSED_BY_LIMIT 21u
 #define RADIANT_ACT_TIRE_EV_LIMITS_CHANGED   22u
 
@@ -154,6 +160,12 @@ struct radiant_act_tire_config {
 	 * completes on a reading, and a change with no reading for the step
 	 * basis age (parameter 23) ends *failed: sensor* (5.6, 5.8 rule 7). */
 	bool simulated_sensor;
+	/* 5.8 rule 6 (owner ruling 2026-12-19): how long the pump keeps
+	 * inflating against a leak it cannot outrun, s, before the change
+	 * ends *failed: leak* with event 18 and the tire rests where it is
+	 * (the maker's bound, for its battery and heat; 0 stops at once).
+	 * Defaults 120. */
+	uint16_t leak_effort_s;
 };
 
 /* The model's defaults (Tire.__init__). */
@@ -209,6 +221,8 @@ struct radiant_act_tire {
 	radiant_act_ms_t ch_t_run;
 	bool ch_has_settled;
 	radiant_act_ms_t ch_settled;
+	bool ch_has_leak_t;        /* "leak_t": the leak effort began */
+	radiant_act_ms_t ch_leak_t;
 	/* counts, for the shell */
 	uint32_t changes;          /* changes started */
 	uint32_t top_ups;          /* Maintain top-ups started */

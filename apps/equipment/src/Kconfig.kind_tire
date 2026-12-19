@@ -45,6 +45,18 @@ config EQUIPMENT_TIRE_READ_MS
 	range 100 60000
 	default 1000
 
+config EQUIPMENT_TIRE_LEAK_EFFORT_S
+	int "leak effort: how long the pump fights a leak it cannot outrun, s"
+	range 0 3600
+	default 120
+	help
+	  5.8 rule 6 (owner ruling 2026-12-19): against a leak faster than
+	  the pump, an inflation keeps going this long, so the pressure falls
+	  more slowly and the rider has time to react; then the change ends
+	  failed: leak with event 18 (puncture suspected) and the tire rests
+	  where it is. The maker's bound, for its battery and heat; 0 stops
+	  at once.
+
 config EQUIPMENT_TIRE_DATA_MS
 	int "Tire Data notified at most every, ms (BLE)"
 	range 50 10000

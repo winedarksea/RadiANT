@@ -4,7 +4,9 @@
 # RadiANT (src/eq_fwd.c, CONFIG_EQUIPMENT_SHIFTING_LINK) on native_sim: a
 # primary rear and its front member, each a component core with the
 # gear changer kind compiled unmodified, joined by a simulated channel that
-# can lose packets either way. Reached by the ztest job's
+# can lose packets either way; and the grouping of the two by buttons
+# (src/eq_gpair.c, CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR, src/gpair.c).
+# Reached by the ztest job's
 # `-T app/apps/equipment/tests`.
 
 cmake_minimum_required(VERSION 3.20.0)
@@ -15,7 +17,9 @@ project(equipment_fwd_tests)
 set(radiant ../../../../radiant)
 target_sources(app PRIVATE
   src/main.c
+  src/gpair.c
   ../../src/eq_fwd.c
+  ../../src/eq_gpair.c
   ${radiant}/src/profiles/radiant_act_shifting.c
   ${radiant}/src/ble/radiant_ble_ecomp_core.c
   ${radiant}/src/profiles/radiant_profile_actuator.c

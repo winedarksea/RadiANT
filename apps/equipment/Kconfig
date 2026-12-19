@@ -168,9 +168,12 @@ config EQUIPMENT_BATTERY
 	  every EQUIPMENT_BATTERY_MS and gives a level, 0-100 %, to the core
 	  (radiant_act_set_battery): page 82, and the low-battery rule of
 	  actuator sections 9 and 12.13, which refuses a powered motion and
-	  ends one in flight below the declared low-battery level. The app's
-	  own eq_battery_percent() is weak and answers "no battery, unknown"
-	  (-ENODATA): a kind or the board that measures its battery defines
+	  ends one in flight below the declared low-battery level. A reading
+	  that fails (a negative errno other than -ENOTSUP) keeps the
+	  component working and reports a low battery with the reason (page
+	  82, page 53); the low-battery rule does not fire on it. The app's
+	  own eq_battery_percent() is weak and answers "no source"
+	  (-ENOTSUP): a kind or the board that measures its battery defines
 	  its own. Off: the core never hears a battery level.
 
 config EQUIPMENT_BATTERY_MS

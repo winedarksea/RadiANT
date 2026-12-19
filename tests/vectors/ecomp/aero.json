@@ -4,25 +4,25 @@
   "spec": "docs/radiant-future-components.md",
   "vectors": [
     {
-      "name": "page 1: vent at 60 %, automatic, temperature",
+      "name": "page 1: vent at 60 %, automatic, temperature, at rest (no request outstanding)",
       "section": "future-components §4.8, §4.11",
       "page": 1,
       "fields": {
         "seq": 2,
         "mode": 1,
-        "requested": 60,
+        "requested": 255,
         "position": 60,
         "basis": 1,
         "moving": 0,
         "fault": 0,
         "override": 0,
         "at_fallback": 0,
-        "request_present": 1,
+        "request_present": 0,
         "lock": 0,
         "last_state": 3,
         "decision_reason": 10
       },
-      "hex": "01123C3C41180AFF"
+      "hex": "0112FF3C01180AFF"
     },
     {
       "name": "page 57: declaration 19, entry 1 of 3: deployed at 100 %",

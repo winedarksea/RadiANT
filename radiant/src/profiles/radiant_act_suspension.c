@@ -348,6 +348,73 @@ static void stop_motion(struct radiant_act_core *c)
 	susp_of(c)->has_target = false;
 }
 
+/* A STOP's own change in p->data (owner ruling 2026-12-19, actuator 9):
+ * the setting it goes back to after it + 1 (0 none), and whether it is a
+ * STOP's own change. */
+#define D_THEN   1
+#define D_RETURN 2
+
+/* Suspension._own_change: a STOP's own change (slot COMPONENT), timed from
+ * `t0`; then (`then` >= 0) back to `then`. */
+static void own_change(struct radiant_act_core *c, uint8_t target,
+		       radiant_act_ms_t t0, int32_t then)
+{
+	struct radiant_act_susp *s = susp_of(c);
+	struct radiant_act_proc *p = radiant_act_proc_new(c);
+
+	p->slot = RADIANT_ACT_COMPONENT;
+	p->opcode = OP(SET_POSITION);
+	p->f.opcode = OP(SET_POSITION);
+	p->cls = CLS(MOTION);
+	p->transport = RADIANT_ACT_TRANSPORT_RADIANT;
+	p->arrived = c->now;
+	p->reported = true;
+	p->rank = RADIANT_ACT_RANK_CONTROLLER;
+	radiant_act_supersede_motion(c, p);
+	s->has_target = true;
+	s->target = target;
+	s->t0 = t0;
+	p->data[D_THEN] = then + 1;
+	p->data[D_RETURN] = 1;
+	p->state = ST(EXECUTING);
+}
+
+/* Suspension.stop_default: a damper left between two settings is in none
+ * the rider chose. The setting changes only when a change completes (a
+ * product applies it to the valve then), so a change stopped leaves the
+ * damper at the setting it began from: RETURN, which KEEP is the same as
+ * here. A STOP's own change finishes. */
+static uint8_t stop_default(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p)
+{
+	(void)c;
+	return p->data[D_RETURN] != 0 ? RADIANT_ACT_STOP_FINISH
+				      : RADIANT_ACT_STOP_RETURN;
+}
+
+/* KEEP and RETURN are one here (the reported setting is the one the change
+ * began from until it completes): the core's stop. */
+static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
+		    uint8_t policy)
+{
+	struct radiant_act_susp *s = susp_of(c);
+	uint8_t target;
+	radiant_act_ms_t t0;
+
+	if (policy == RADIANT_ACT_STOP_FINISH) {
+		return true;
+	}
+	if (policy != RADIANT_ACT_STOP_FINISH_RETURN || !s->has_target) {
+		return false;
+	}
+	target = s->target;
+	t0 = s->t0;
+	s->has_target = false;                  /* stop_motion */
+	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
+	own_change(c, target, t0, s->setting);
+	return true;
+}
+
 /* A restart drops the change with its procedure (the model's
  * _drop_procedures): nothing would finish it. */
 static void drop_procedures(struct radiant_act_core *c)
@@ -407,9 +474,13 @@ static void tick(struct radiant_act_core *c)
 	s->has_target = false;
 	radiant_act_state_page_changed(c);
 	if (m->slot == RADIANT_ACT_COMPONENT) {
-		/* the component's own (the fallback): no report */
+		/* the component's own (the fallback, a STOP's): no report */
 		m->state = ST(COMPLETED);
 		c->motion = RADIANT_ACT_NO_PROC;
+		if (m->data[D_THEN] != 0 &&
+		    (uint8_t)(m->data[D_THEN] - 1) != s->setting) {
+			own_change(c, (uint8_t)(m->data[D_THEN] - 1), c->now, -1);
+		}
 	} else {
 		/* no setting sensor: assumed (25.2 byte 4) */
 		radiant_act_set(c, m, ST(COMPLETED), ST(BASIS_ASSUMED), -1, -1);
@@ -511,11 +582,9 @@ void radiant_act_susp_page1_now(struct radiant_act_core *c,
 	p->fault = radiant_act_fault_bit(c);
 	p->override = radiant_act_override_active(c);
 	p->at_fallback = c->at_fallback;
-	/* OWNER-PENDING: page 1 "request present": set while a change is on
-	 * its way and cleared at completion (the traces and the model:
-	 * actuator.json's STEP scenario ends 010A00FF0203FFFF); the vector
-	 * suspension.json "page 1: fork in support, completed"
-	 * (010101014203FFFF) keeps it set after completion. */
+	/* page 1 "request present": a requested change is outstanding (owner
+	 * ruling 2026-12-19): set while a change is on its way, cleared at
+	 * completion */
 	p->request_present = s->has_target;
 	p->locked = c->locked;
 	p->decision_reason = c->decision_reason;
@@ -826,6 +895,8 @@ const struct radiant_act_kind_ops radiant_act_susp_ops = {
 	.default_action = default_action,
 	.stop_motion = stop_motion,
 	.motion_survives = motion_survives,
+	.stop_default = stop_default,
+	.stop_as = stop_as,
 	.fallback = fallback,
 	.on_drop_procedures = drop_procedures,
 	.tick = tick,

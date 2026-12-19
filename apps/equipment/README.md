@@ -180,6 +180,25 @@ stock ANT+ Shifting leader on channel 2 (device type `0x22`, section 9):
 its gears from the gear changer and the member, page 2 from the auxiliary
 inputs.
 
+Grouping by buttons (`EQUIPMENT_SHIFTING_BUTTON_PAIR`, `src/eq_gpair.c`,
+`docs/radiant-shifting.md` 3.6.1): `shifting_button_pair.conf` after either
+link overlay. The rear is the pairer, as a controller is (actuator 28.1):
+
+| Button | Shell | Front (device 4) | Rear (device 3) |
+| --- | --- | --- | --- |
+| hold 3 s | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, removes its old slot on that front, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would |
+
+Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
+under way (its old grouping goes on). The board has no button driver, so the shell
+stands for the hold. `eq gear` shows how it goes on both, and the log says
+each change: on the rear *looking for the front's window*, *exchanging
+keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
+found*, *table full* or *refused: not stationary*; on the front *joined,
+the primary's slot is N* or *the window ended, no primary joined*. A
+board with one light shows them with the patterns of
+`docs/radiant-dual-radio.md` 5.5. `eq gear coordinator` and `eq gear
+member` stay for factory pairing.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

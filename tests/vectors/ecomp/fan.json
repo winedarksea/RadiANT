@@ -17,12 +17,12 @@
         "fault": 0,
         "override": 0,
         "at_fallback": 0,
-        "request_present": 1,
+        "request_present": 0,
         "oscillating": 0,
         "last_state": 3,
         "decision_reason": 255
       },
-      "hex": "010121214203FFFF",
+      "hex": "010121210203FFFF",
       "rounding": {
         "target": 10,
         "steps": 3,
@@ -48,12 +48,12 @@
         "fault": 0,
         "override": 0,
         "at_fallback": 0,
-        "request_present": 1,
+        "request_present": 0,
         "oscillating": 0,
         "last_state": 3,
         "decision_reason": 255
       },
-      "hex": "010342424203FFFF"
+      "hex": "010342420203FFFF"
     },
     {
       "name": "page 1: continuous fan with a 20 % lowest running speed, target 1 % runs at 20 %",
@@ -74,12 +74,12 @@
         "fault": 0,
         "override": 0,
         "at_fallback": 0,
-        "request_present": 1,
+        "request_present": 0,
         "oscillating": 0,
         "last_state": 3,
         "decision_reason": 255
       },
-      "hex": "010414144203FFFF"
+      "hex": "010414140203FFFF"
     },
     {
       "name": "page 1: operator override, oscillating, spinning up",

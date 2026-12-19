@@ -99,6 +99,42 @@ config EQUIPMENT_SHIFTING_LINK
 	  in-process member (EQUIPMENT_SHIFTING_SIM_FRONT). Overlays:
 	  shifting_rear_link.conf, shifting_front_link.conf.
 
+config EQUIPMENT_SHIFTING_BUTTON_PAIR
+	bool "group the rear and the front by buttons over RadiANT (ruling 20)"
+	depends on EQUIPMENT_SHIFTING_LINK && RADIANT_ACT_PAIRING
+	help
+	  docs/radiant-shifting.md 3.6.1 (src/eq_gpair.c). `eq gear pair` on
+	  the front (its button held) opens its configuration window; then
+	  `eq gear pair` on the rear runs a controller's pairing action
+	  (actuator 28.1.2) on channel 1 with proximity search: it takes a
+	  configuration app slot on the front, confirms it with Request
+	  Control, removes its old slot on that front, and makes the new one
+	  its bike coordinator slot with Set Controller Role. The rear
+	  stores what `eq gear member` stores ("eq/gfwd"); the front follows
+	  the newest coordinator slot. Refused while the rear is not
+	  stationary. The shell handover stays for factory pairing.
+	  Overlay: shifting_button_pair.conf after a link overlay.
+
+config EQUIPMENT_SHIFTING_PAIR_PROX_BIN
+	int "the rear's proximity search bin while grouping (0: none)"
+	range 0 10
+	default 3
+	depends on EQUIPMENT_SHIFTING_BUTTON_PAIR && EQUIPMENT_SHIFTING_REAR
+	help
+	  ANT proximity search on the grouping search (actuator 28.1.2):
+	  bin n accepts a front heard at or above -44 - 4 (n - 1) dBm on the
+	  radiant backend. 3 is the bin of the section 28 bench (28.3).
+
+config EQUIPMENT_SHIFTING_PAIR_TX_LEVEL
+	int "the rear's transmit power level while grouping (0: -20 dBm .. 4: +4 dBm)"
+	range 0 4
+	default 2
+	depends on EQUIPMENT_SHIFTING_BUTTON_PAIR && EQUIPMENT_SHIFTING_REAR
+	help
+	  Both sides lower their power while pairing (dual-radio 5.5): the
+	  level of the grouping search channel's page 61 frames and
+	  commands (RADIANT_WIRE_RADIO_TX_POWER_LVL_n).
+
 config EQUIPMENT_SHIFTING_LEADER
 	bool "the stock ANT+ Shifting leader (device type 0x22) beside the kind (9)"
 	depends on EQUIPMENT_ANT

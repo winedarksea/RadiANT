@@ -140,13 +140,60 @@ static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 	struct rm_link *l = user;
 
 	/* A resend after *rejected: stale session*, under the new id. */
-	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, 0);
+	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, l->hear_t);
+}
+
+static void ctl_send_ri(void *user, const uint8_t frame[8], uint32_t counter)
+{
+	struct rm_link *l = user;
+	struct rm_item *it;
+
+	uint8_t action = (uint8_t)((frame[1] >> 4) & 3u);
+	uint8_t press = (uint8_t)(frame[1] >> 6);
+
+	/* A press lost to the component's restart, under the new id. */
+	if (enqueue(l, RM_ITEM_RI, frame, 8u, counter, l->hear_t) != 0) {
+		return;
+	}
+	it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
+	it->control = 0xFFu; /* never a *held*: drop_held leaves it */
+	it->action = action;
+	if (action != RADIANT_ACT_ACTION_PRESSED) {
+		return;
+	}
+	/* The lever was let go after the restart: its *released* went under
+	 * the new id, ahead of this press. A *released* of this press follows
+	 * it, so the component never holds a momentary action for a lever that
+	 * is up. One let go before the restart has its own *released* held
+	 * and sent again after this press: nothing more. */
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		uint8_t out[8];
+		uint32_t n;
+
+		if (l->controls[i].id != (frame[1] & 0x0Fu)) {
+			continue;
+		}
+		if (l->down[i] || (l->press_id[i] & 3u) != press ||
+		    l->rel_sid[i] != l->ctl.session_id) {
+			return; /* held, or its own *released* follows */
+		}
+		if (radiant_act_ctl_ri(&l->ctl, l->hear_t, l->controls[i].id,
+				       RADIANT_ACT_ACTION_RELEASED, press, 0u, out,
+				       &n) == 0 &&
+		    enqueue(l, RM_ITEM_RI, out, 8u, n, l->hear_t) == 0) {
+			it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
+			it->control = 0xFFu;
+			it->action = RADIANT_ACT_ACTION_RELEASED;
+		}
+		return;
+	}
 }
 
 static void ctl_start(struct rm_link *l)
 {
 	const struct radiant_act_ctl_io io = {
 		.user = l, .persist = ctl_persist, .send = ctl_send,
+		.send_ri = ctl_send_ri,
 	};
 
 	radiant_act_ctl_init(&l->ctl, l->p.k_slot, l->p.slot, l->p.device_type, l->p.devnum,
@@ -184,6 +231,7 @@ void rm_link_forget(struct rm_link *l)
 	memset(&l->p, 0, sizeof(l->p));
 	l->p.version = RM_PAIRING_VERSION;
 	l->ctl_ready = false;
+	l->rejoin = false;
 	l->state = RM_UNPAIRED;
 	l->q_n = 0u;
 	l->busy = false;
@@ -340,10 +388,16 @@ static void join_result(struct rm_link *l, uint8_t state, uint8_t reason)
 #endif
 		l->first_rc_answered = true;
 		if (state == RADIANT_ACT_COMPLETED) {
+			l->rejoin = false;
 			joined(l);
 		} else if (reason == RADIANT_ACT_R_NOT_CONFIGURED && !l->described) {
 			plan_description(l);
+			if (l->rejoin) {
+				l->rejoin = false;
+				l->state = RM_JOINING; /* the description first */
+			}
 		} else {
+			l->rejoin = false;
 			l->state = RM_FAILED;
 		}
 		return;
@@ -452,13 +506,17 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 			}
 			if (l->state == RM_READY) {
 				/* A new session has no control session for this
-				 * slot: Request Control again before any input
-				 * (the core refuses one *stale session*). */
+				 * slot: Request Control again, in the background.
+				 * Inputs are not held back for it (owner ruling
+				 * 2026-12-19): the core takes a verified input as
+				 * opening the slot's control session, and the
+				 * answer to Request Control confirms the new id
+				 * for what the restart left unanswered. */
 				l->plan[0] = STEP_RC;
 				l->plan_n = 1u;
 				l->plan_i = 0u;
 				l->step_out = false;
-				l->state = RM_JOINING;
+				l->rejoin = true;
 			}
 		}
 	}
@@ -467,6 +525,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
 #endif
+	l->hear_t = now;
 	if (l->ctl_ready && radiant_act_ctl_hear(&l->ctl, now, data, len, &counter) == 1) {
 		uint8_t state = RADIANT_ACT_STATE_NONE;
 		uint8_t reason = 0u;
@@ -478,7 +537,8 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		if (state != RADIANT_ACT_COMPLETED) {
 			l->n.refused++;
 		}
-		if (l->state == RM_JOINING && l->step_out && counter == l->step_counter) {
+		if ((l->state == RM_JOINING || l->rejoin) && l->step_out &&
+		    counter == l->step_counter) {
 			join_result(l, state, reason);
 		}
 	}
@@ -553,6 +613,9 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 	if (rc == 0) {
 		rc = enqueue(l, RM_ITEM_RI, frame, 8u, counter, now);
 	}
+	if (rc == 0 && action == RADIANT_ACT_ACTION_RELEASED) {
+		l->rel_sid[i] = l->ctl.session_id;
+	}
 	if (rc == 0) {
 		struct rm_item *it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
 
@@ -622,7 +685,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 		}
 	}
 #endif
-	if (l->state == RM_JOINING) {
+	if (l->state == RM_JOINING || (l->state == RM_READY && l->rejoin)) {
 		join_step(l, now);
 	}
 	if (l->state == RM_READY) {
@@ -643,7 +706,8 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 
 bool rm_link_busy(const struct rm_link *l)
 {
-	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->q_n != 0u || l->busy) {
+	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->rejoin || l->q_n != 0u ||
+	    l->busy) {
 		return true;
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)

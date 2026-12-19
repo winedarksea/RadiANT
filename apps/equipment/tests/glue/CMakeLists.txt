@@ -20,6 +20,8 @@ target_sources(app PRIVATE
   ${radiant}/src/profiles/radiant_act_auth.c
   ${radiant}/src/profiles/radiant_act_core.c
   ${radiant}/src/profiles/radiant_act_controller.c
+  # the tire, for its persisting list (parameter 29)
+  ${radiant}/src/profiles/radiant_act_tire.c
   ${radiant}/src/radiant_sec_aes.c
   ${radiant}/src/ext/radiant_x25519.c
 )

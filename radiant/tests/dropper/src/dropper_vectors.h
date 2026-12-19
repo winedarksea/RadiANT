@@ -87,7 +87,7 @@ struct dropper_vec {
 };
 
 static const struct dropper_vec dropper_vectors[] = {
-	{ "page 1: holding at 100 %, last procedure completed by slot 1", DV_PAGE1, 8, { 0x01, 0x03, 0x64, 0x64, 0x40, 0x13, 0x00, 0xFF }, { 3, 0, 100, 100, 0, 0, 0, 0, 1, 0, 3, 1, 0, 0 } },
+	{ "page 1: holding at 100 %, last procedure completed by slot 1 (no request outstanding)", DV_PAGE1, 8, { 0x01, 0x03, 0x64, 0xFF, 0x00, 0x13, 0x00, 0xFF }, { 3, 0, 100, 255, 0, 0, 0, 0, 0, 0, 3, 1, 0, 0 } },
 	{ "page 1: momentary release, moving down", DV_PAGE1, 8, { 0x01, 0x04, 0x3E, 0xFF, 0x2A, 0x12, 0x01, 0xFF }, { 4, 0, 62, 255, 2, 1, 0, 1, 0, 0, 2, 1, 1, 0 } },
 	{ "page 2: height 125.0 mm of 170.0 mm", DV_PAGE2, 8, { 0x02, 0x03, 0xE2, 0x04, 0xA4, 0x06, 0x29, 0xFF }, { 3, 1250, 1700, 41, 255, -1, -1, -1, -1, -1, -1, -1, -1, -1 } },
 	{ "page 3: wheel speed 8.33 m/s heard from a sensor", DV_RECORD, 8, { 0x03, 0x01, 0x41, 0x03, 0x74, 0x78, 0x00, 0x03 }, { 1, 833, 0, 1, 3, 1, 0, 120, 3, -1, -1, -1, -1, -1 } },

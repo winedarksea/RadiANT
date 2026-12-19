@@ -631,10 +631,21 @@ min_scenarios: 92
 # (test_act_pairing_build.c), radiant.ble_ecomp +2 (open link reads Feature only,
 # RACP invalid operator): 31257 + 8.
 # merge (wip/ec-6b over aca88931): 31273 + 8.
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +25: radiant.act +4,
+# radiant.act.production_queues +4, radiant.act_aero +8, radiant.dropper +3,
+# radiant.act_suspension +1, radiant.act_strength +1, equipment.glue +2, remote.link +2:
+# 31257 + 25.
+# merge (wip/ec-6k over 9585df27): 31281 + 25.
+# 2026-12-19 (bluefin g6p1, wip/ec-6g): grouping by buttons (owner ruling 20), +13:
+# equipment.fwd's eq_gpair suite (src/eq_gpair.c): 31273 + 13.
+# merge (wip/ec-6g over 9585df27): 31281 + 13.
+# merge (wip/ec-6k over ffe26a82): 31294 + 25.
+min_testcases: 31319
 # 2026-12-19 (bluefin m6m1, wip/ec-6m): review finding 14 (L4_ALL attach), +17:
 # equipment.glue +3 (level 4 follows L4_ALL, the helper, BLE not declared after a
 # failed start) and equipment.glue.l4_all 14 (new): 31281 + 17.
-min_testcases: 31298
+# merge (wip/ec-6m over aaa4ff13): 31319 + 17.
+min_testcases: 31336
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1295,13 +1306,17 @@ min_cases.radiant.ftms: 34
 # communication-loss keep-alive by role).
 # 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, test_act_pairing_build.c (the suite is
 # built as a pairing build without RADIANT_SEC; the exchange and the pairer exist).
-min_cases.radiant.act: 48
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4 (test_act_rulings.c: a press lost
+# to a restart goes again, expires, a held is not resent; test_act_fixes.c: a lost
+# battery reading).
+min_cases.radiant.act: 52
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +6, the same test_act_rulings.c cases.
 # 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, the same test_act_pairing_build.c cases.
-min_cases.radiant.act.production_queues: 47
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4, the same cases.
+min_cases.radiant.act.production_queues: 51
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1340,12 +1355,16 @@ min_cases.radiant.act_tire: 37
 # the strength model's parity transcripts on both bindings replayed (1).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (T1, T2, T3-T5, T6-T7, T8, T10, T12).
 # +4 (2026-12-19, fx1): T11, the 3.5 low-byte history.
-min_cases.radiant.act_strength: 41
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +1 (page 1 bound outside a window).
+min_cases.radiant.act_strength: 42
 # radiant.act_aero (2026-12-19, bluefin aero, EC plan 4 wave B): radiant/tests/act_aero -
 # the aero kind on the core: the section 4 cases, devices 3 and 4 and the aero traces
 # written out (26), every aero.json vector and trace byte string (2), and the aero
 # model's parity transcripts on both bindings replayed (2).
-min_cases.radiant.act_aero: 30
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +8 (STOP/CANCEL return, keep, finish then
+# return, the lock finishes, keep and finish-return give the lock up, jam cleared by
+# CLEAR_FAULT and by restart, basis unknown before the reference run; one case renamed).
+min_cases.radiant.act_aero: 38
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1365,13 +1384,16 @@ min_cases.radiant.act_motion: 4
 # transcripts on both bindings replayed (2).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (H3, M1, M2, M6, L1, L8, L9).
 # +1 (2026-12-19, fx1): the release procedure is referenced by the kind.
-min_cases.radiant.dropper: 35
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +3 (STOP keeps a powered move, a
+# manufacturer RETURN, a release under any policy).
+min_cases.radiant.dropper: 38
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
 # model's suspension parity transcripts replayed on both bindings (2).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +1 (automation waits on a low battery).
-min_cases.radiant.act_suspension: 22
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +1 (a manufacturer FINISH_RETURN).
+min_cases.radiant.act_suspension: 23
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
@@ -1618,9 +1640,12 @@ min_cases.radiant.gate.ext: 121
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM
 # records across a power cycle, the retained session block - with the stub kind.
 # +1 (2026-12-19, fx1): the battery source (CONFIG_EQUIPMENT_BATTERY).
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +2 (a lost battery reading, the tire's
+# presets persisted in "eq/klist").
+min_cases.equipment.glue: 13
 # +3 (2026-12-19, m6m1, wip/ec-6m): level 4 follows CONFIG_RADIANT_BLE_ECOMP_L4_ALL, the
 # level helper, BLE not declared after the service failed to start.
-min_cases.equipment.glue: 14
+min_cases.equipment.glue: 16
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 min_cases.equipment.glue.l4_all: 14
@@ -1628,12 +1653,18 @@ min_cases.equipment.glue.l4_all: 14
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
 # once, lost bursts timing out, a member restart, the leader's front side, upstream retries.
-min_cases.equipment.fwd: 8
+# 2026-12-19 (bluefin g6p1, wip/ec-6g): 21, the eq_gpair suite - grouping by buttons, the
+# forwarding on it, riding, the window timed out, a gear changer without a window skipped,
+# a remote window, two rears, table full, regrouping (and a reused slot), the member's slot,
+# a front gone quiet during the keys and during the join.
+min_cases.equipment.fwd: 21
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
 # 2026-12-19 (bluefin gear): 11, the side in the control description.
-min_cases.remote.link: 11
+# 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +2 (an old press expires, input while
+# rejoining).
+min_cases.remote.link: 13
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 min_cases.remote.multi: 9

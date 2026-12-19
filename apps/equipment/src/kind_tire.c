@@ -53,6 +53,7 @@ static void configure(struct radiant_act_config *cfg)
 
 	/* 5-7, the Kconfig range: cannot fail */
 	(void)radiant_act_tire_reference(&tc, CONFIG_EQUIPMENT_TIRE_DEVICE);
+	tc.leak_effort_s = CONFIG_EQUIPMENT_TIRE_LEAK_EFFORT_S;
 	radiant_act_tire_configure(&tc, cfg);
 	/* the tire's state before the core starts (its kind_state) */
 	radiant_act_tire_init(&tire, &tc, 0);

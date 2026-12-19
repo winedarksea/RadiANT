@@ -12,6 +12,7 @@
 
 #include <radiant/radiant_act_auth.h>
 #include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_tire.h>
 
 #include "eq_glue.h"
 #include "kind_stub.h"
@@ -136,9 +137,12 @@ static void before(void *f)
 
 ZTEST_SUITE(eq_glue, NULL, NULL, before, NULL, NULL);
 
-/* The battery source (CONFIG_EQUIPMENT_BATTERY): "no battery, unknown"
- * (the app's default, -ENODATA) or a value past 100 changes nothing; a level
- * goes to the core and its low-battery rule. */
+/* The battery source (CONFIG_EQUIPMENT_BATTERY): -ENOTSUP, "no battery
+ * source" (the app's default), changes nothing; a level goes to the core and
+ * its low-battery rule; any other error or a value past 100 is a reading
+ * lost while the component runs (owner ruling R16, 2026-12-19): page 82
+ * reports *low* (byte 7 0xCF), a page 53 notice says why, and nothing is
+ * refused for it; a level again clears both. */
 ZTEST(eq_glue, test_battery_source)
 {
 	bool had;
@@ -148,23 +152,112 @@ ZTEST(eq_glue, test_battery_source)
 	g.core.cfg.low_battery = 20;
 	had = g.core.has_battery;
 	was = g.core.battery;
-	zassert_false(eq_glue_battery(&g, -ENODATA));
-	zassert_equal(g.core.has_battery, had, "unknown is not a level");
+	zassert_false(eq_glue_battery(&g, -ENOTSUP));
+	zassert_equal(g.core.has_battery, had, "no source is not a level");
 	zassert_equal(g.core.battery, was);
-	zassert_false(eq_glue_battery(&g, 101));
-	zassert_equal(g.core.has_battery, had);
-	zassert_equal(g.core.battery, was);
+	zassert_false(g.core.battery_unknown);
 	zassert_true(eq_glue_battery(&g, 55));
 	zassert_true(g.core.has_battery);
 	zassert_equal(g.core.battery, 55);
 	zassert_false(radiant_act_battery_low(&g.core));
 	zassert_true(eq_glue_battery(&g, 5));
 	zassert_true(radiant_act_battery_low(&g.core));
-	/* an unknown reading later keeps the last level */
-	zassert_false(eq_glue_battery(&g, -EIO));
-	zassert_equal(g.core.battery, 5);
 	zassert_true(eq_glue_battery(&g, 0));
 	zassert_equal(g.core.battery, 0);
+}
+
+ZTEST(eq_glue, test_battery_reading_lost)
+{
+	static const int lost[] = { -ENODATA, -EIO, 101 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(lost); i++) {
+		start(0, 0);
+		g.core.cfg.low_battery = 20;
+		zassert_true(eq_glue_battery(&g, 55));
+		zassert_false(eq_glue_battery(&g, lost[i]), "%d", lost[i]);
+		zassert_true(g.core.has_battery);
+		zassert_true(g.core.battery_unknown);
+		zassert_false(radiant_act_battery_low(&g.core),
+			      "nothing refused for it");
+		zassert_equal(g.core.nfaults, 1);
+		zassert_equal(g.core.faults[0].severity, 0, "a notice");
+		zassert_equal(g.core.faults[0].failure, 3, "no signal");
+		/* again: one notice */
+		zassert_false(eq_glue_battery(&g, lost[i]));
+		zassert_equal(g.core.nfaults, 1);
+		zassert_true(eq_glue_battery(&g, 40));
+		zassert_false(g.core.battery_unknown);
+		zassert_equal(g.core.nfaults, 0);
+		zassert_equal(g.core.battery, 40);
+	}
+	/* a sensor dead from boot: still a battery, its reading unknown */
+	start(0, 0);
+	zassert_false(eq_glue_battery(&g, -EIO));
+	zassert_true(g.core.has_battery);
+	zassert_true(g.core.battery_unknown);
+}
+
+/* The tire's presets (parameter 29) persist (triage 2026-12-19): the
+ * "eq/klist" record packs the kind's list as it reads back and applies it
+ * after a restart; a kind without such a list stores nothing. */
+static struct {
+	struct radiant_act_core core;
+	struct radiant_act_tire tire;
+	struct radiant_act_tire_config tc;
+	struct radiant_act_config cfg;
+} tk[2];
+
+static void tire_core(int i)
+{
+	memset(&tk[i], 0, sizeof(tk[i]));
+	radiant_act_tire_defaults(&tk[i].tc);
+	radiant_act_config_defaults(&tk[i].cfg, RADIANT_ACT_KIND_TIRE);
+	radiant_act_tire_configure(&tk[i].tc, &tk[i].cfg);
+	radiant_act_tire_init(&tk[i].tire, &tk[i].tc, 1000);
+	zassert_ok(radiant_act_core_init(&tk[i].core, &tk[i].cfg,
+					 &radiant_act_tire_ops, &tk[i].tire,
+					 &IO, 1000));
+}
+
+ZTEST(eq_glue, test_kind_list_persists)
+{
+	struct eq_nvm_klist r;
+	struct eq_nvm_klist bad;
+
+	start(0, 0);
+	zassert_equal(eq_nvm_klist_pack(&g.core, RADIANT_ACT_TIRE_P_PRESETS, &r),
+		      -ENOTSUP, "the stub kind has no list");
+	tire_core(0);
+	tk[0].core.kind->set_list_param(&tk[0].core, RADIANT_ACT_TIRE_P_PRESETS,
+					0, 4000);
+	tk[0].core.kind->set_list_param(&tk[0].core, RADIANT_ACT_TIRE_P_PRESETS,
+					2, 5500);
+	zassert_ok(eq_nvm_klist_pack(&tk[0].core, RADIANT_ACT_TIRE_P_PRESETS,
+				     &r));
+	zassert_equal(r.pid, RADIANT_ACT_TIRE_P_PRESETS);
+	zassert_equal(r.len, 2);
+	zassert_true(r.n >= 3 && r.n <= EQ_KLIST_ENTRIES, "%u", r.n);
+	zassert_equal(r.entries[0][0] | r.entries[0][1] << 8, 4000);
+	zassert_equal(r.entries[1][0], 0xFF, "never written");
+	zassert_equal(r.entries[1][1], 0xFF);
+	zassert_equal(r.entries[2][0] | r.entries[2][1] << 8, 5500);
+	zassert_equal(eq_nvm_klist_pack(&tk[0].core, 16, &bad), -ENOTSUP,
+		      "not a list");
+
+	tire_core(1);
+	zassert_ok(eq_nvm_klist_apply(&tk[1].core, &r));
+	zassert_equal(tk[1].tire.preset_set, 0x5);
+	zassert_equal(tk[1].tire.preset[0], 4000);
+	zassert_equal(tk[1].tire.preset[2], 5500);
+
+	bad = r;
+	bad.version++;
+	zassert_equal(eq_nvm_klist_apply(&tk[1].core, &bad), -EINVAL);
+	bad = r;
+	bad.len = 4;
+	zassert_equal(eq_nvm_klist_apply(&tk[1].core, &bad), -EINVAL);
+	zassert_equal(eq_nvm_klist_apply(&g.core, &r), -EINVAL,
+		      "another kind's list");
 }
 
 ZTEST(eq_glue, test_period_per_kind)

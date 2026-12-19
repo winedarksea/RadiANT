@@ -126,8 +126,15 @@ void eq_glue_set_every(struct eq_glue *g, uint8_t every)
 #if defined(CONFIG_EQUIPMENT_BATTERY)
 bool eq_glue_battery(struct eq_glue *g, int percent)
 {
+	if (percent == -ENOTSUP) {
+		return false; /* no battery source: the core keeps its own */
+	}
 	if (percent < 0 || percent > 100) {
-		return false; /* no battery, or not known: the core keeps its own */
+		/* the reading is lost while the component runs (owner ruling
+		 * 2026-12-19, actuator 12.13): it keeps working, and reports a
+		 * low battery with the reason on page 53 */
+		radiant_act_battery_unavailable(&g->core);
+		return false;
 	}
 	radiant_act_set_battery(&g->core, (uint8_t)percent);
 	return true;
@@ -318,6 +325,67 @@ int eq_nvm_lock_apply(struct radiant_act_core *c, const struct eq_nvm_lock *r)
 		return -EINVAL;
 	}
 	c->locked = r->locked != 0u;
+	return 0;
+}
+
+/* The kind's list parameter `pid`, if it persists and fits the record. */
+static const struct radiant_act_param_def *klist_def(const struct radiant_act_core *c,
+						     uint8_t pid)
+{
+	const struct radiant_act_param_def *pd = radiant_act_param_def(c, pid);
+
+	if (pd == NULL || (pd->flags & RADIANT_ACT_PD_LIST) == 0u ||
+	    (pd->flags & RADIANT_ACT_PD_PERSISTS) == 0u || c->kind == NULL ||
+	    c->kind->list_param == NULL || c->kind->set_list_param == NULL ||
+	    pd->list_length > EQ_KLIST_ENTRIES || pd->value_length > EQ_KLIST_LEN ||
+	    pd->value_length == 0u) {
+		return NULL;
+	}
+	return pd;
+}
+
+int eq_nvm_klist_pack(struct radiant_act_core *c, uint8_t pid, struct eq_nvm_klist *r)
+{
+	const struct radiant_act_param_def *pd = klist_def(c, pid);
+
+	memset(r, 0, sizeof(*r));
+	if (pd == NULL) {
+		return -ENOTSUP;
+	}
+	r->version = EQ_NVM_VERSION;
+	r->pid = pid;
+	r->n = pd->list_length;
+	r->len = pd->value_length;
+	for (uint8_t i = 0; i < r->n; i++) {
+		memset(r->entries[i], 0xFF, sizeof(r->entries[i]));
+		c->kind->list_param(c, pid, i, r->entries[i], r->len);
+	}
+	return 0;
+}
+
+int eq_nvm_klist_apply(struct radiant_act_core *c, const struct eq_nvm_klist *r)
+{
+	const struct radiant_act_param_def *pd;
+
+	if (r->version != EQ_NVM_VERSION) {
+		return -EINVAL;
+	}
+	pd = klist_def(c, r->pid);
+	if (pd == NULL || r->n != pd->list_length || r->len != pd->value_length) {
+		return -EINVAL; /* another kind's list, or another layout */
+	}
+	for (uint8_t i = 0; i < r->n; i++) {
+		uint64_t v = 0;
+		bool unset = true;
+
+		for (uint8_t b = 0; b < r->len; b++) {
+			v |= (uint64_t)r->entries[i][b] << (8u * b);
+			unset = unset && r->entries[i][b] == 0xFFu;
+		}
+		if (!unset) { /* an entry never written reads back all 0xFF */
+			c->kind->set_list_param(c, r->pid, i, v);
+		}
+	}
 	return 0;
 }
 

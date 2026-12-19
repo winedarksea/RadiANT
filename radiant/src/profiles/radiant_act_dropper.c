@@ -281,11 +281,33 @@ static void release(struct radiant_act_core *c, struct radiant_act_proc *p,
 				: 0xFF);
 }
 
+/* A powered move's own scratch (p->data) for a STOP (owner ruling
+ * 2026-12-19, actuator 9): where it began + 1 (0 not known), where a STOP's
+ * own move goes after it + 1 (0 nowhere), and whether it is a STOP's own. */
+#define D_FROM   0
+#define D_THEN   1
+#define D_RETURN 2
+
+/* Dropper._from: where a powered move begins, for a STOP's return: the
+ * start of the move it supersedes, else the position now. */
+static int32_t from_of(struct radiant_act_core *c,
+		       const struct radiant_act_proc *p)
+{
+	const struct radiant_act_proc *old = radiant_act_motion(c);
+
+	if (old != NULL && old != p && !radiant_act_proc_terminal(old) &&
+	    old->data[D_FROM] != 0) {
+		return old->data[D_FROM] - 1;
+	}
+	return round_pct(post_of(c)->position);
+}
+
 /* Dropper._move: a powered post moves to `target`. */
 static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 		 uint8_t target)
 {
 	struct radiant_act_dropper *d = post_of(c);
+	int32_t start;
 
 	/* 9: a move to the safe state (extended) is obeyed on a fault or a
 	 * low battery */
@@ -299,6 +321,7 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 	if (radiant_act_dropper_release_proc(c) != NULL) {
 		end_release(c, END(COMMAND), p->slot);
 	}
+	start = from_of(c, p);
 	radiant_act_supersede_motion(c, p);
 	d->has_target = true;
 	d->target = target;
@@ -307,6 +330,7 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		return;
 	}
+	p->data[D_FROM] = start + 1;
 	radiant_act_set(c, p, ST(EXECUTING), R(NONE), 0,
 			remaining_s(fabs_(d->position - (double)target) /
 				    d->cfg.rate_pct_ms));
@@ -415,11 +439,9 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 		uint8_t arg = (uint8_t)(p->f.p[1] & 0xFF);
 
 		if (rk > REL(CONDITIONAL)) {
-			/* OWNER-PENDING: reserved enumeration reason: a release
-			 * kind 5-0xFE is *not supported* (11) here, as the
-			 * traces have it; A 14.4's analogy would make it
-			 * *invalid parameter* (29). */
-			*reason = R(NOT_SUPPORTED);
+			/* a reserved enumeration value (15.3, triage
+			 * 2026-12-19): *invalid parameter* (29) */
+			*reason = R(INVALID_PARAMETER);
 			return true;
 		}
 		if (rk == REL(TARGETED)) {
@@ -605,12 +627,79 @@ static void fallback(struct radiant_act_core *c)
 		p->f.present = 1u;
 		move(c, p, 100);
 	} else if (d->release == RADIANT_ACT_DROPPER_HOLDING) {
-		/* OWNER-PENDING: fallback while released: a passive post that is
-		 * released at T keeps that release (the model); only a holding
-		 * post is released to extend. */
+		/* a passive post released at T stays released (owner ruling
+		 * 2026-12-19: communication loss holds a state the post is fine
+		 * in long term); only a holding post is released to extend */
 		p = own_proc(c, RADIANT_ACT_DROPPER_OP_RELEASE);
 		release(c, p, REL(CONDITIONAL), RADIANT_ACT_DROPPER_COND_EXTENDED);
 	}
+}
+
+/* Dropper._own_move: a STOP's own powered move (slot COMPONENT) to
+ * `target`, then (`then` >= 0) back to `then`. No gate: the move it replaces
+ * passed it, and the gate's own rule ends a motion it closes on. */
+static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
+{
+	struct radiant_act_dropper *d = post_of(c);
+	struct radiant_act_proc *p;
+
+	if (fabs_(d->position - (double)target) < 0.5) {
+		if (then >= 0) {
+			own_move(c, (uint8_t)then, -1);
+		}
+		return;
+	}
+	p = own_proc(c, OP(MOVE_TO));
+	p->rank = RADIANT_ACT_RANK_CONTROLLER;
+	p->f.p[0] = target;
+	p->f.present = 1u;
+	radiant_act_supersede_motion(c, p);
+	d->has_target = true;
+	d->target = target;
+	p->data[D_FROM] = round_pct(d->position) + 1;
+	p->data[D_THEN] = then + 1;
+	p->data[D_RETURN] = 1;
+	radiant_act_set(c, p, ST(EXECUTING), R(NONE), 0,
+			remaining_s(fabs_(d->position - (double)target) /
+				    d->cfg.rate_pct_ms));
+}
+
+/* Dropper.stop_default (owner ruling 2026-12-19, actuator 9): a release
+ * ends where the post is, as letting go of a lever does (the core's stop).
+ * A powered move stays where it got to: every height is a rideable height,
+ * and a post that moved again after a STOP would surprise the rider.
+ * OWNER-PENDING: the powered post's default (KEEP; RETURN goes back to the
+ * height it began from). A STOP's own move finishes. */
+static uint8_t stop_default(struct radiant_act_core *c,
+			    const struct radiant_act_proc *p)
+{
+	(void)c;
+	return p->data[D_RETURN] != 0 ? RADIANT_ACT_STOP_FINISH
+				      : RADIANT_ACT_STOP_KEEP;
+}
+
+static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
+		    uint8_t policy)
+{
+	struct radiant_act_dropper *d = post_of(c);
+	int32_t start = p->data[D_FROM] - 1;
+	int32_t target = d->has_target ? d->target : -1;
+
+	if (is_release(c, p) || !powered(d) ||
+	    policy == RADIANT_ACT_STOP_KEEP) {
+		return false;
+	}
+	if (policy == RADIANT_ACT_STOP_FINISH) {
+		return true;
+	}
+	stop_motion(c);
+	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
+	if (policy == RADIANT_ACT_STOP_RETURN && start >= 0) {
+		own_move(c, (uint8_t)start, -1);
+	} else if (policy == RADIANT_ACT_STOP_FINISH_RETURN && target >= 0) {
+		own_move(c, (uint8_t)target, start);
+	}
+	return true;
 }
 
 /* A gesture holds the momentary release (a *held* input keeps it). */
@@ -704,10 +793,9 @@ static void tick(struct radiant_act_core *c)
 				   condition_met_settled(c, d)) {
 				/* the post has settled at the end the force
 				 * holds it against, away from the target: the
-				 * release ends there (it never would).
-				 * OWNER-PENDING: the cause of a targeted release
-				 * that settles short: 5 *condition met* (the post
-				 * settled) here; 24.4 has no cause for it. */
+				 * release ends there (it never would), cause 5
+				 * *condition met*: the post settled (triage
+				 * 2026-12-19). */
 				end_release(c, END(CONDITION), -1);
 			}
 			break;
@@ -746,6 +834,9 @@ static void tick(struct radiant_act_core *c)
 			d->has_target = false;
 			radiant_act_set(c, m, ST(COMPLETED), completion_basis(d), -1,
 					-1);
+			if (m->data[D_THEN] != 0) {
+				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1);
+			}
 		} else if (!reckons(d)) {
 			/* the motor runs; the sensor reports */
 		} else if ((double)d->target > d->position) {
@@ -885,9 +976,8 @@ void radiant_act_dropper_page1_now(struct radiant_act_core *c,
 		    (powered(d) && d->has_target);
 	p->fault = radiant_act_fault_bit(c);
 	p->override = radiant_act_override_active(c);
-	/* OWNER-PENDING: page 1 "request present": set while a target is
-	 * outstanding and cleared at completion (the traces and the model);
-	 * the vector 01036464401300FF keeps it set after completion. */
+	/* page 1 "request present": a requested change is outstanding (owner
+	 * ruling 2026-12-19): set while a target is, cleared at completion */
 	p->request_present = d->has_target;
 	p->locked = c->locked;
 	p->last_state = state;
@@ -1187,6 +1277,8 @@ const struct radiant_act_kind_ops radiant_act_dropper_ops = {
 	.default_action = default_action,
 	.stop_motion = stop_motion,
 	.motion_survives = motion_survives,
+	.stop_default = stop_default,
+	.stop_as = stop_as,
 	.fallback = fallback,
 	.on_new_session = on_new_session,
 	.on_link_lost = on_link_lost,

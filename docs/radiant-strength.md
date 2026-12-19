@@ -749,10 +749,10 @@ the literature, section 10.4):
 
 | Guarantee | Bound |
 |---|---|
-| Page 1 | Never more than two messages in a row without it |
+| Page 1 | Never more than two messages in a row without it. While a pairing window is open, three (owner ruling 2026-12-19): the window's page 60 goes in every even message |
 | The attempt head (page 2), first copy | Within 2 messages of the attempt's end |
 | The set pages 9, 10, 11, first copy | Within 16 messages of the set's close |
-| Discovery (pages 48, 49, 57) | One message in 64, as the common model |
+| Discovery (pages 48, 49, 57) | At least once per 64 messages, as the common model, up to one message late: when page 1 or a first head copy is due in the same message, discovery goes in the next |
 | A command result (page 33) | Within 4 messages of the change |
 
 Everything else uses the messages that are left, in this order: a second

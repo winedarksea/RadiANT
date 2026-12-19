@@ -983,7 +983,8 @@ verdict means a forgery.
   and full scale (service). Reset service counters (service). There is
   **no Motion class**.
 - **Communication-loss behaviour**: not applicable, because nothing moves.
-  Declared *not applicable* (14), as in the v1 freeze (section 3.12).
+  Declared *not applicable* (14) in page 49 subpage 1 byte 5, the value
+  the v1 freeze gives (section 3.12) and actuator section 9 lists.
 - **Events**: application (the summary), ABS episode, ABS fault and
   recovery, pad wear low, over-temperature, sensor fault, calibration
   changed.
@@ -1127,9 +1128,12 @@ with the **basis** of the current one:
 | Assumed | The commanded position, after the motion time, with no confirmation | A hobby servo |
 | Unknown | Nothing is known | An estimated element before its reference run, or after power loss with a back-drivable mechanism |
 
-A *Completed* procedure carries the same basis (section 2.8). An element
-with estimated position reports *unknown* until its reference routine has
-run, and may run it at power-up, as car shutter motors do.
+A *Completed* procedure carries the same basis (section 2.8), except that
+a motion completed before the reference run reports *assumed*, because 3
+is *already there* among the completion bases. An element with estimated
+position reports *unknown* on page 1 from a restart until its reference
+routine has run, and may run it at power-up, as car shutter motors do (the
+reference: `radiant_act_aero_reference_done`).
 
 ### 4.5 The lock
 
@@ -1159,6 +1163,15 @@ Rules:
   element away from its lock position, nothing can stop that. At restart a
   locked element reports *moving to lock position*, returns to it, and
   then reports *locked, verified*, *locked, not verified* or *lock failed*.
+- **STOP during the lock motion** (owner ruling 2026-12-19, actuator
+  section 9): the lock motion finishes and the element locks. A
+  manufacturer that chooses another policy gives the lock up: the element
+  is *unlocked*. A lock motion ended by the common rule of a gate is *lock
+  failed*. The element is never left *moving to lock position* with
+  nothing moving.
+- **A jam** is a fault (*not working, mechanism, jammed*): the motion ends
+  *failed: fault* and a lock in progress *lock failed*. `CLEAR_FAULT` or a
+  restart ends it, and the element moves again (triage 2026-12-19).
 - **Lock and fallback may differ.** A maker that declares a lock position
   other than its fallback position accepts that a locked element will not
   fall back. That is why section 4.3 requires the lock position to be safe
@@ -1226,7 +1239,7 @@ thresholds as a pair with hysteresis.
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode: 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 14 manufacturer, 15 unknown |
 | 2 | Requested position, % (0-100). Meaningful only when *request present* is 1 (section 2.3, rule 4) |
 | 3 | Position, % (0-100; `0xFF` unknown, `0xFE` not available) |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bit 6 request present (a position has been requested since boot). Bit 7 reserved |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bit 6 request present: a requested change is outstanding, set while a move to byte 2's position is in flight and cleared when it ends (owner ruling 2026-12-19; the same meaning on every kind). Whether the element is open or closed is its position, byte 3. Bit 7 reserved |
 | 5 | Bits 0-2 lock state (section 4.5: 0 unlocked to 5 lock failed; 7 unknown). Bits 3-6 last procedure, the state alone (section 2.7; the slot is on page 33). Bit 7 reserved |
 | 6 | Decision reason of the last automatic change (section 4.6; `0xF0`-`0xFC` manufacturer) |
 | 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
@@ -1423,6 +1436,7 @@ The declaration records (section 2.12), besides the common position:
 | A change runs past its execution limit | Valves close; *failed: timeout* |
 | The pump must cool before or during a change | Valves closed while it waits. *Pending* or *executing* with the reason *too hot* (section 2.7). If the pause outlasts the execution limit, *failed: too hot* |
 | Reservoir or cartridge exhausted mid-change | Valves close; *failed: reservoir empty*, with the pressure reached |
+| After a change or a Maintain top-up that failed or expired | **The tire rests where it is** (owner ruling 2026-12-19): no target is put back, the target is cleared (page 1 bytes 4-5 `0xFFFF`, *target set* 0), and Maintain does not try again on its own. A new command sets the next target. A low battery is rule 5's: the target becomes the pressure reached. Nothing retries without end |
 
 **Order of checks.** Two implementations must give the same answer when
 several rows apply, so a component tests a pressure command in this order
@@ -1483,9 +1497,14 @@ These are guards the component enforces itself, whoever commands it.
    change in progress ends *failed: battery*, and new changes are *blocked:
    battery*. A closed valve is the safe state.
 6. **Leaks.** A falling pressure faster than the *leak threshold* raises a
-   *leak* event and fault. If a loss outruns the inflation rate, inflation
-   stops, so a reservoir or a battery is not emptied into a hole (the CTIS
-   rule). Topping up through a puncture is not offered in v1.
+   *leak* event and fault. If a loss outruns the inflation rate, the pump
+   keeps inflating for a bounded **leak effort** the manufacturer sets
+   (for its battery and heat; the reference 120 s), so the pressure falls
+   more slowly and the rider has time to react. Then the change ends
+   *failed: leak*, event 18 *puncture suspected* says so, and the tire
+   rests where it is (owner ruling 2026-12-19), so a reservoir or a battery
+   is never emptied into a hole (the CTIS rule). Maintain does not start
+   again on its own.
 7. **Measure before trusting.** A change starts only from a valid, fresh
    measurement (section 5.6). A device that measures only static verifies
    the result after its settle time before reporting *completed, measured*.
@@ -1625,7 +1644,7 @@ Pages 1-6 and declarations 16-19 above are v1.
 | Kind opcode `0x10` | `SET_PRESSURE`: 0-1 target, uint16, hPa; 2 [reason] |
 | Common commands | `HOLD` (`0x2C`), `CANCEL`, `STEP` (`0x2A`, O: request sequence, then *n* = +1 up or -1 down, by the step parameters), `APPLY_PRESET` (`0x09`), `SET_MODE` (0 manual, 1 maintain), `LOCK`, `UNLOCK`, `SET_PARAMETER` |
 | Parameters | 16 installation floor, 17 installation ceiling, 18 operating floor, 19 operating ceiling (uint16, hPa). 20 step up, 21 step down (uint16, hPa). 22 tolerance (uint16, hPa). 23 step basis age (uint8, 1 s). 24 maximum change per command (uint16, hPa). 25 execution limit (uint16, 1 s; 0 = derived from the declared rate). 26 maintain band (uint16, hPa). 27 leak threshold (sint16, 0.1 hPa/min). 28 deflation speed ceiling (sint16, 0.1 hPa/s; 0 off). 29 preset pressure (list of up to 15, uint16, hPa; names on the descriptor's name subpages) |
-| Events | 16 change completed (from, uint16; to, uint16, hPa). 17 leak detected (leak rate, sint16, 0.1 hPa/min; pressure, uint16). 18 puncture suspected (pressure, uint16; rate, sint16, 0.1 hPa/s). 19 reservoir low (level, %; cartridges left; `0xFF` x2). 20 reservoir empty (`0xFF` x4). 21 refused by limit (target, uint16; the limit it crossed, uint16). 22 installation limits changed (floor, uint16; ceiling, uint16). A valve fault and a pump stall are fault events |
+| Events | 16 change completed (from, uint16; to, uint16, hPa). 17 leak detected (leak rate, sint16, 0.1 hPa/min; pressure, uint16). 18 puncture suspected, when an inflation ends after its leak effort (5.8 rule 6): pressure, uint16; net rate, sint16, 0.1 hPa/s, the inflation rate less the loss (negative). 19 reservoir low (level, %; cartridges left; `0xFF` x2). 20 reservoir empty (`0xFF` x4). 21 refused by limit (target, uint16; the limit it crossed, uint16). 22 installation limits changed (floor, uint16; ceiling, uint16). A valve fault and a pump stall are fault events. Events 19 and 20 are defined, but the reference has no trigger for them yet |
 | Tire Data (`0x0150`) | Flags (uint16); page 1 bytes 1 bits 4-7, 2-6; page 2 bytes 1 bits 4-7, 2-7; page 3 bytes 2-7. Bit 0: reservoir (page 4 bytes 2-7). Bit 1: thermal and rates (page 5 bytes 2-7). Bit 2: measurement records. Bits 3-15 reserved |
 | Page map | [device-profiles.md](device-profiles.md) section 3.26 |
 | Vectors | `tests/vectors/ecomp/tire.json` |
@@ -2413,7 +2432,7 @@ section 9), not in a fan declaration.
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.3) |
 | 2 | Requested speed, % (0-100), after rounding. Meaningful only when *request present* is 1 (section 2.3, rule 4) |
 | 3 | Speed, % (0-100; `0xFF` unknown) |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 operator override active. Bit 5 at fallback by rule (stopped after communication loss). Bit 6 request present. Bit 7 oscillating (0 when bit 16 is not set) |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 operator override active. Bit 5 at fallback by rule (stopped after communication loss). Bit 6 request present: a requested change is outstanding, set while the fan is on its way to byte 2's speed (owner ruling 2026-12-19). Bit 7 oscillating (0 when bit 16 is not set) |
 | 5 | Bits 0-3 last procedure, the state alone (section 2.7; the slot is on page 33). Bits 4-7 reserved |
 | 6 | Decision reason of the last automatic change, the common table (actuator section 12.7: 16 heart rate, 17 power, 5 speed, 10 temperature, 18 schedule, 11 operator, 12 input lost, ...), `0xF0`-`0xFC` manufacturer, `0xFF` none since boot. The draft's own values 0-7 are withdrawn |
 | 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |

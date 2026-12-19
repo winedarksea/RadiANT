@@ -53,9 +53,9 @@ struct fan_vec {
 };
 
 static const struct fan_vec fan_vectors[] = {
-	{ "page 1: three-speed fan, target 10 % is step 1, read back as 33 %", FV_PAGE1, 8, { 0x01, 0x01, 0x21, 0x21, 0x42, 0x03, 0xFF, 0xFF }, { 1, 0, 33, 33, 2, 0, 0, 0, 0, 1, 0, 3, 255 }, 10, 3, -1 },
-	{ "page 1: three-speed fan, target 34 % is step 2, read back as 66 %", FV_PAGE1, 8, { 0x01, 0x03, 0x42, 0x42, 0x42, 0x03, 0xFF, 0xFF }, { 3, 0, 66, 66, 2, 0, 0, 0, 0, 1, 0, 3, 255 }, 34, 3, -1 },
-	{ "page 1: continuous fan with a 20 % lowest running speed, target 1 % runs at 20 %", FV_PAGE1, 8, { 0x01, 0x04, 0x14, 0x14, 0x42, 0x03, 0xFF, 0xFF }, { 4, 0, 20, 20, 2, 0, 0, 0, 0, 1, 0, 3, 255 }, 1, 0, 20 },
+	{ "page 1: three-speed fan, target 10 % is step 1, read back as 33 %", FV_PAGE1, 8, { 0x01, 0x01, 0x21, 0x21, 0x02, 0x03, 0xFF, 0xFF }, { 1, 0, 33, 33, 2, 0, 0, 0, 0, 0, 0, 3, 255 }, 10, 3, -1 },
+	{ "page 1: three-speed fan, target 34 % is step 2, read back as 66 %", FV_PAGE1, 8, { 0x01, 0x03, 0x42, 0x42, 0x02, 0x03, 0xFF, 0xFF }, { 3, 0, 66, 66, 2, 0, 0, 0, 0, 0, 0, 3, 255 }, 34, 3, -1 },
+	{ "page 1: continuous fan with a 20 % lowest running speed, target 1 % runs at 20 %", FV_PAGE1, 8, { 0x01, 0x04, 0x14, 0x14, 0x02, 0x03, 0xFF, 0xFF }, { 4, 0, 20, 20, 2, 0, 0, 0, 0, 0, 0, 3, 255 }, 1, 0, 20 },
 	{ "page 1: operator override, oscillating, spinning up", FV_PAGE1, 8, { 0x01, 0x02, 0x64, 0x42, 0xD4, 0x07, 0xFF, 0xFF }, { 2, 0, 100, 66, 0, 1, 0, 1, 0, 1, 1, 7, 255 }, -1, -1, -1 },
 	{ "page 57: declaration 16, open loop, 3 steps", FV_DECL16, 8, { 0x39, 0x10, 0x10, 0x03, 0xFD, 0xFF, 0xFF, 0xFF }, { 16, 0, 1, 3, 253, -1, -1, -1, -1, -1, -1, -1, -1 }, -1, -1, -1 },
 	{ "SET_SPEED 10 % (MOVE_TO), external automation: physiology", FV_CP, 3, { 0x28, 0x0A, 0x25 }, { 40, 10, -1, -1, 37, -1, -1, -1, -1, -1, -1, -1, -1 }, -1, -1, -1 },

@@ -1967,12 +1967,18 @@ static bool pick_schedule(struct radiant_act_core *c, uint32_t n,
 	out->counter = 0;
 	s->n = n;
 	if (n % 64u == 63u) {
-		/* OWNER-PENDING discovery gap: due, not lost; page 1 and a first
-		 * head copy may go first, so one gap can reach 65 */
+		/* 4.6: discovery is due, not lost: page 1 and a first head
+		 * copy may go first, so one gap can reach 65 ("at least once
+		 * per 64, up to one late"; triage 2026-12-19) */
 		s->discovery_due = true;
 	}
-	/* OWNER-PENDING page 1 in a window: page 60 goes first on the even
-	 * messages, so inside a pairing window the page 1 bound is 3 */
+	/* 4.6 (owner ruling 2026-12-19): page 60 goes first on the even
+	 * messages, so page 1 may be three messages in a row late only while a
+	 * pairing window is open; outside one (root sets on the air) page 1
+	 * keeps its bound of two and page 60 waits a message */
+	if (c->s28.win == RADIANT_ACT_WIN_NONE && s->since1 >= 2u) {
+		return sent1(c, out);
+	}
 	if (radiant_act_pick_s28(c, out->page)) {
 		return other(s);
 	}

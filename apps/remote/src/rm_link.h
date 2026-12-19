@@ -155,6 +155,12 @@ struct rm_link {
 	int64_t step_t;
 	bool first_rc_answered;
 	bool described;
+	/* READY, and Request Control again in the background after the
+	 * component's new session: inputs go on meanwhile (owner ruling
+	 * 2026-12-19: the first press after a component restart is delivered
+	 * with no added latency; the core opens the slot's control session on
+	 * a verified input) */
+	bool rejoin;
 
 	/* the transmit queue; [head] is outstanding when `busy` */
 	struct rm_item q[RM_QUEUE];
@@ -162,12 +168,15 @@ struct rm_link {
 	uint8_t q_n;
 	bool busy;
 	int64_t asked_session_t;
+	int64_t hear_t;          /* `now` of the hear the controller's resends
+				  * come from (their queue age starts there) */
 
 	/* inputs */
 	uint8_t press_id[RM_CONTROLS_MAX];
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
+	uint32_t rel_sid[RM_CONTROLS_MAX]; /* the id a *released* went under */
 
 	uint8_t last_state;      /* the newest result heard */
 	uint8_t last_reason;
@@ -201,7 +210,10 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 /* The outstanding frame or burst ended: acknowledged (`ok`) or not. */
 void rm_link_sent(struct rm_link *l, int64_t now, bool ok);
 /* Control `index` (into `controls`): 1 pressed, 0 released. -ENOTCONN
- * unpaired, -EAGAIN not ready yet (it still asks for the session). */
+ * unpaired, -EAGAIN not ready yet (it still asks for the session). Sent at
+ * once also while Request Control runs again after a new session at the
+ * component; a press sent just before that restart and never answered goes
+ * again under the new id once it is confirmed (radiant_act_ctl_ri). */
 int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed);
 /* Run what is due: the pairer, the join, keep-alives, resends, the queue. */
 void rm_link_tick(struct rm_link *l, int64_t now);

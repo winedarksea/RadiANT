@@ -70,8 +70,10 @@ config EQUIPMENT_DROPPER_EXTEND_AFTER_T
 	bool "communication loss: safe position after T (extended)"
 	help
 	  Section 9 and 24: the safe position of a post is extended; a
-	  powered post moves up, a passive post is released until fully
-	  extended. Otherwise it holds.
+	  powered post moves up, a passive post that holds is released until
+	  fully extended. A passive post already released at T stays
+	  released, as the rider asked (owner ruling 2026-12-19). Otherwise
+	  it holds.
 
 config EQUIPMENT_DROPPER_COMM_LOSS_T_S
 	int "communication loss T, s"

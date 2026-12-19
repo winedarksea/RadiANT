@@ -435,6 +435,17 @@ struct radiant_act_kind_ops {
 	 * lets a manufacturer override it. */
 	bool (*motion_survives)(struct radiant_act_core *c,
 				const struct radiant_act_proc *p, uint8_t reason);
+	/* STOP and CANCEL meet the motion `p` in flight (owner ruling
+	 * 2026-12-19, actuator section 9): the kind's default policy,
+	 * RADIANT_ACT_STOP_* (NULL: KEEP), which radiant_act_stop_policy()
+	 * lets a manufacturer override; and stop_as carries a policy out:
+	 * true when it did (the motion goes on, or ends *cancelled* with a
+	 * motion of the component's own after it), false for the core's
+	 * KEEP (stop_motion where it is, then *cancelled*). */
+	uint8_t (*stop_default)(struct radiant_act_core *c,
+				const struct radiant_act_proc *p);
+	bool (*stop_as)(struct radiant_act_core *c, struct radiant_act_proc *p,
+			uint8_t policy);
 	void (*fallback)(struct radiant_act_core *c);
 	void (*on_low_battery)(struct radiant_act_core *c);
 	void (*on_mode_changed)(struct radiant_act_core *c);
@@ -545,6 +556,10 @@ enum radiant_act_nvm {
 	RADIANT_ACT_NVM_PARAMS,
 	RADIANT_ACT_NVM_INPUT_MAP,
 	RADIANT_ACT_NVM_XAUTH,     /* root, G and E as one record (28.2.5) */
+	/* a kind's list parameter that persists (the tire's presets): the
+	 * parameter id in `index`; its entries are read back through the
+	 * kind's list_param and restored through its set_list_param */
+	RADIANT_ACT_NVM_KIND_LIST,
 };
 
 struct radiant_act_io {
@@ -653,6 +668,8 @@ struct radiant_act_core {
 	uint8_t primary_slot;      /* 0xFF none (a group's primary, 12.10) */
 	bool has_battery;
 	uint8_t battery;
+	/* the battery's reading is lost (radiant_act_battery_unavailable) */
+	bool battery_unknown;
 
 	/* the Input class */
 	struct radiant_act_gesture gestures[RADIANT_ACT_GESTURES];
@@ -811,6 +828,17 @@ void radiant_act_confirm_stationary(struct radiant_act_core *c,
 void radiant_act_set_sensor(struct radiant_act_core *c, radiant_act_ms_t now,
 			    int8_t active);
 void radiant_act_set_battery(struct radiant_act_core *c, uint8_t percent);
+/* The battery's reading is lost while the component runs (its sensor
+ * failed; owner ruling 2026-12-19, actuator 12.13). The component keeps
+ * working and refuses nothing for it: the low-battery rule does not fire
+ * on an unknown level. It reports a LOW battery so a head unit prompts
+ * "check battery": page 82 with the level unknown (0xFF) and the battery
+ * status *low* (byte 7 0xCF), and a page 53 notice (severity 0, part 1
+ * battery, failure 3 no signal) that says why. The next
+ * radiant_act_set_battery() ends it. Only a battery-powered component calls
+ * it; one that never heard a level (its sensor dead at boot) becomes
+ * battery-powered. */
+void radiant_act_battery_unavailable(struct radiant_act_core *c);
 void radiant_act_lock_now(struct radiant_act_core *c, uint8_t slot);
 /* Teach at the component: 0 open, 1 choose, 2 confirm, 3 abandon. */
 void radiant_act_local_teach(struct radiant_act_core *c, radiant_act_ms_t now,
@@ -904,6 +932,22 @@ void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason);
 bool radiant_act_motion_policy(struct radiant_act_core *c,
 			       const struct radiant_act_proc *p, uint8_t reason,
 			       bool kind_default);
+/* STOP and CANCEL meet a motion in flight (owner ruling 2026-12-19: never
+ * left part way by default; each kind's default and its reason in
+ * docs/radiant-actuator.md section 9). */
+#define RADIANT_ACT_STOP_KEEP          0u /* stays where it got to */
+#define RADIANT_ACT_STOP_RETURN        1u /* goes back where it began, at once */
+#define RADIANT_ACT_STOP_FINISH        2u /* finishes the motion */
+#define RADIANT_ACT_STOP_FINISH_RETURN 3u /* finishes it, then goes back */
+/* The manufacturer's say over what STOP or CANCEL does to the motion `p`:
+ * `kind_default` is the kind's (its stop_default); return one of
+ * RADIANT_ACT_STOP_*. The core's definition is weak and returns
+ * `kind_default`: a product defines its own, per kind (c->cfg.kind) or per
+ * motion. A kind that cannot carry a policy out takes KEEP's place for it
+ * (docs/radiant-actuator.md section 9 lists what each kind takes). */
+uint8_t radiant_act_stop_policy(struct radiant_act_core *c,
+				const struct radiant_act_proc *p,
+				uint8_t kind_default);
 /* The common refusals of a motion (_Moving.motion_gate): true and the
  * procedure refused. */
 bool radiant_act_motion_gate(struct radiant_act_core *c,

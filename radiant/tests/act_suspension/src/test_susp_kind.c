@@ -38,6 +38,25 @@ static struct fx fx;
 static struct fx fx2;          /* the shock of the group scenario */
 static int64_t now;
 
+/* The manufacturer's STOP policy (radiant_act_stop_policy, owner ruling
+ * 2026-12-19): -1 takes the kind's default, as the core's weak one does. */
+static int stop_override = -1;
+
+uint8_t radiant_act_stop_policy(struct radiant_act_core *c,
+				const struct radiant_act_proc *p,
+				uint8_t kind_default)
+{
+	(void)c;
+	(void)p;
+	return stop_override >= 0 ? (uint8_t)stop_override : kind_default;
+}
+
+static void no_override(void *fixture)
+{
+	(void)fixture;
+	stop_override = -1;
+}
+
 static uint32_t rnd(void *user, uint8_t bits)
 {
 	struct fx *f = user;
@@ -70,6 +89,7 @@ static void start(void (*kind)(struct radiant_act_susp_config *),
 		  void (*tweak)(struct fx *f))
 {
 	now = 1000;
+	stop_override = -1;
 	build(&fx, kind, tweak);
 }
 
@@ -472,6 +492,41 @@ ZTEST(act_susp_kind, test_stop_and_cancel)
 	/* nothing moving: completed all the same */
 	expect(simple(rider, RADIANT_ACT_OP_STOP), ST(COMPLETED),
 	       ST(BASIS_MEASURED));
+}
+
+/* The manufacturer's FINISH_RETURN (owner ruling 2026-12-19, actuator 9):
+ * the change completes, then the damper goes back to the setting it began
+ * from; a STOP of that return lets it finish. */
+ZTEST(act_susp_kind, test_stop_policy_finish_then_return)
+{
+	struct radiant_act_proc *a;
+	struct radiant_act_proc *own;
+	uint8_t rider;
+
+	start(radiant_act_susp_config_fork, NULL);
+	stop_override = RADIANT_ACT_STOP_FINISH_RETURN;
+	rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	a = set_pos(rider, LOCK);
+	advance(50, 5);
+	expect(simple(rider, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	expect(a, ST(CANCELLED), R(NONE));
+	own = radiant_act_motion(&fx.core);
+	zassert_not_null(own, "the damper's own change");
+	zassert_equal(own->slot, RADIANT_ACT_COMPONENT);
+	zassert_equal(fx.susp.target, LOCK);
+	advance(120, 5);
+	zassert_equal(fx.susp.setting, LOCK, "the change completed");
+	zassert_true(fx.susp.has_target);
+	zassert_equal(fx.susp.target, OPEN, "and goes back");
+	stop_override = -1;
+	expect(simple(rider, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	zassert_true(fx.susp.has_target, "a STOP's own change finishes");
+	advance(200, 5);
+	zassert_equal(fx.susp.setting, OPEN);
+	zassert_false(fx.susp.has_target);
+	zassert_is_null(radiant_act_motion(&fx.core));
 }
 
 /* ── The lock (12.12), modes, battery, faults ───────────────────────────── */
@@ -906,4 +961,4 @@ ZTEST(act_susp_kind, test_input_actions)
 						  0), "stop is the core's");
 }
 
-ZTEST_SUITE(act_susp_kind, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(act_susp_kind, NULL, NULL, NULL, no_override, NULL);
