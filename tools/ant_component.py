@@ -4908,7 +4908,7 @@ class Component:
         while self._verify_times and self.now - self._verify_times[0] >= 1000.0:
             self._verify_times.popleft()
         if len(self._verify_times) >= RATE_CAP:
-            self.rate_capped = min(0xFF, self.rate_capped + 1)
+            self.rate_capped = min(0xFC, self.rate_capped + 1)  # 20.2
             return False
         self._verify_times.append(self.now)
         return True
@@ -8601,7 +8601,8 @@ class RadiantController:
                                      counter, 0, body)
         self.outstanding[counter] = {"t0": self.clock.now, "body": body,
                                      "max_age_code": max_age_code,
-                                     "fields": dict(fields)}
+                                     "fields": dict(fields),
+                                     "sid": self.session_id}
         return burst
 
     def retransmit(self, counter):
@@ -8616,6 +8617,7 @@ class RadiantController:
         burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
                                      self.session_id, self.slot,
                                      o["max_age_code"], counter, age, o["body"])
+        o["sid"] = self.session_id          # sent under this id now
         if self.component is not None:
             self.component.radiant_receive(burst)
         return burst
@@ -8627,7 +8629,8 @@ class RadiantController:
         frame = encode_ri(self.k_sess(), self.device_type, self.devnum,
                           self.session_id, self.slot, control, action, press_id,
                           counter, ri_age_code(age_ms))
-        self.outstanding[counter] = {"t0": self.clock.now, "ri": True}
+        self.outstanding[counter] = {"t0": self.clock.now, "ri": True,
+                                     "sid": self.session_id}
         return frame
 
     def hear(self, tx):
@@ -8650,7 +8653,13 @@ class RadiantController:
             self.session_id = sid
             for counter in list(self.stale):
                 self.stale.remove(counter)
-                o = self.outstanding.pop(counter, None)
+                o = self.outstanding.get(counter)
+                if o is not None and o.get("sid") == sid:
+                    # The id has not changed: the untagged refusal was not
+                    # about this command (or was forged). It stays
+                    # outstanding, as the C controller.
+                    continue
+                self.outstanding.pop(counter, None)
                 if o is not None and "fields" in o:
                     self._resend(counter, o)
             return None
@@ -8703,7 +8712,7 @@ class RadiantController:
         burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
                                      self.session_id, self.slot, code, counter,
                                      age_so_far_byte(age_ms), o["body"])
-        self.outstanding[counter] = dict(o)
+        self.outstanding[counter] = dict(o, sid=self.session_id)
         if self.component is not None:
             self.component.radiant_receive(burst)
             self.pump()

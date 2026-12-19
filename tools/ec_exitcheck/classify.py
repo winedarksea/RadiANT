@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Class of each mismatch, settled after reading the spec text (see the report).
 
 A: my own bug (none left: every one found was fixed).

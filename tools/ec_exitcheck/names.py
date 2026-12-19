@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """The capitalised names the traces use, resolved from the specification.
 
 The traces name values by the reference model's constants. This exit check
