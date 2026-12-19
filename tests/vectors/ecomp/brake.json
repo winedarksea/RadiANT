@@ -84,6 +84,95 @@
         "abs_mode": 2
       },
       "hex": "1002"
+    },
+    {
+      "name": "page 4: application 1036 result, peak 62 %, one ABS episode, no speed source",
+      "section": "future-components §3.6",
+      "page": 4,
+      "fields": {
+        "application_lo": 12,
+        "peak_effort": 62,
+        "episodes": 1,
+        "entry_speed": 65533,
+        "exit_speed": 65533
+      },
+      "hex": "040C3E01FDFFFDFF"
+    },
+    {
+      "name": "page 5: application 1036 distance 12.5 m, work 480 J",
+      "section": "future-components §3.6",
+      "page": 5,
+      "fields": {
+        "application_lo": 12,
+        "distance": 125,
+        "work": 48
+      },
+      "hex": "050C7D003000FFFF"
+    },
+    {
+      "name": "page 5: distance and work not supported",
+      "section": "future-components §3.6",
+      "page": 5,
+      "fields": {
+        "application_lo": 12,
+        "distance": 65533,
+        "work": 65533
+      },
+      "hex": "050CFDFFFDFFFFFF"
+    },
+    {
+      "name": "page 57: declaration 17, effort full scale 80.00 bar line pressure",
+      "section": "future-components §3.10",
+      "page": 57,
+      "fields": {
+        "id": 17,
+        "quantity": 9,
+        "full_scale": 8000
+      },
+      "hex": "391109401FFFFFFF"
+    },
+    {
+      "name": "Brake Data: page 1's fields only",
+      "section": "future-components §3.12",
+      "gatt": "Brake Data",
+      "fields": {
+        "flags": 0,
+        "signals": 5,
+        "count": 1037,
+        "change_age": 12,
+        "effort": 45,
+        "status": 1
+      },
+      "hex": "0000050D040C2D01"
+    },
+    {
+      "name": "Brake Data: ABS detail, application summary, distance and work",
+      "section": "future-components §3.12",
+      "gatt": "Brake Data",
+      "mtu": 247,
+      "fields": {
+        "flags": 7,
+        "signals": 0,
+        "count": 1037,
+        "change_age": 40,
+        "effort": 0,
+        "status": 1,
+        "category": 2,
+        "abs_mode": 2,
+        "episodes": 14,
+        "cycles": 220,
+        "wheel_lift": 1,
+        "application": 1036,
+        "start": 360000,
+        "duration": 180,
+        "peak_effort": 62,
+        "abs_episodes": 1,
+        "entry_speed": 65533,
+        "exit_speed": 65533,
+        "distance": 65533,
+        "work": 65533
+      },
+      "hex": "0700000D0428000102020E00DC00010C04407E05B4003E01FDFFFDFFFDFFFDFF"
     }
   ]
 }

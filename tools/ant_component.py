@@ -6148,6 +6148,7 @@ class Brake(Component):
         self.cycles = 0
         self.wheel_lift = 0
         self.in_episode = False
+        self.episode_t = None
         self.calibration_needed = False
         super().__init__(**kw)
 
@@ -6283,6 +6284,7 @@ class Brake(Component):
             return
         if not self.in_episode:
             self.in_episode = True
+            self.episode_t = self.now
             self.abs_state = 2
             self.episodes = (self.episodes + 1) & 0xFFFF
             if self.application is not None:
@@ -6292,14 +6294,27 @@ class Brake(Component):
         self.cycles = (self.cycles + 1) & 0xFFFF
 
     def abs_end(self):
-        """The end of control: the episode is logged."""
+        """The end of control: the episode is logged (3.12 event 17: the
+        episode count and the episode's duration, uint16, 10 ms; saturating
+        at 0xFFFC as page 3's duration does)."""
         if not self.in_episode:
             return
         self.in_episode = False
         self.abs_state = 1
+        duration = min(0xFFFC, int((self.now - self.episode_t) // 10))
         self.log_event(EV_ABS_EPISODE, list(le(self.episodes, 2)) +
-                       [min(0xFF, self.cycles)])
+                       list(le(duration, 2)))
         self.state_page_changed()
+
+    def wheel_lift_seen(self):
+        """The ABS unit saw the rear wheel lift (page 2 byte 7, wrapping)."""
+        if self.abs_fitted:
+            self.wheel_lift = (self.wheel_lift + 1) & 0xFF
+
+    # Page 2 byte 1 bits 4-7: the category of each of the maker's modes
+    # (parameter 21's Off, Road, Trail, Wet). Off is ABS state 4 on page 1,
+    # not a category, so mode 0 reads "other".
+    ABS_CATEGORY = {0: 0, 1: 1, 2: 2, 3: 3}
 
     def _pick(self, n):
         if self.edge_left and not (self.wake48 or self.tagged_q):
@@ -6347,7 +6362,8 @@ class Brake(Component):
                 "calibration_needed": int(self.calibration_needed)}, page=1)
         if page == 2 and self.abs_fitted:
             return encode_page(self.kind, {
-                "seq": self.seq, "category": 1,
+                "seq": self.seq,
+                "category": self.ABS_CATEGORY.get(self.params.get(21, 1), 15),
                 "abs_mode": self.params.get(21, 1), "episodes": self.episodes,
                 "cycles": self.cycles, "wheel_lift": self.wheel_lift}, page=2)
         return None

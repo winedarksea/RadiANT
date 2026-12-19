@@ -907,6 +907,26 @@ class BrakeTests(unittest.TestCase):
         pages = [c.radiant_message().packets[0] for _ in range(3)]
         self.assertTrue(all(p[0] == 1 for p in pages))
 
+    def test_abs_episode_event_carries_duration(self):
+        # FC 3.12 event 17: episode count uint16, duration uint16 10 ms
+        c = make("brake")
+        c.apply(True, effort=50)
+        c.abs_cycle()
+        c.advance(730)
+        c.abs_cycle()
+        c.abs_end()
+        ev = events(c, A.EV_ABS_EPISODE)[-1]
+        self.assertEqual(A.from_le(ev[4:6]), 1)
+        self.assertEqual(A.from_le(ev[6:8]), 73)
+
+    def test_page2_category_follows_the_mode(self):
+        # FC 3.6 page 2 byte 1 bits 4-7: the mode's category (Trail: 2)
+        c = make("brake")
+        c.params[21] = 2
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["category"], 2)
+        c.wheel_lift_seen()
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["wheel_lift"], 1)
+
 
 class AeroTests(unittest.TestCase):
     def setUp(self):
