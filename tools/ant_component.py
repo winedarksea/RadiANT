@@ -6193,7 +6193,7 @@ class Brake(Component):
         if self.edge_left and not (self.wake48 or self.tagged_q):
             self.edge_left -= 1
             return self.page1(), None, None
-        if self.summaries and n % 4 == 2 and self.features >> 17 & 1:
+        if self.summaries and n % 4 == 2 and self.features >> 17 & 3:
             # Pages 3 and 4 with feature bit 17, page 5 with bit 18 (3.6).
             pages = [p for p, bit in ((3, 17), (4, 17), (5, 18))
                      if self.features >> bit & 1]
@@ -6303,12 +6303,17 @@ class Aero(_Moving):
                      "fallback_position": self.fallback_position,
                      "lock_position": self.lock_position}),
                (17, {"rises": self.effects[0], "falls": self.effects[1]}),
-               (18, {"home_to_full_ms": min(0xFFFF, int(round(100 / self.rate))),
-                     "full_to_home_ms": min(0xFFFF, int(round(100 / self.rate)))})]
+               (18, {"home_to_full_ms": self._full_travel_ms(),
+                     "full_to_home_ms": self._full_travel_ms()})]
         for i, (sem, pos) in enumerate(self.discrete or []):
             out.append((19, {"index": i, "count": len(self.discrete),
                              "position": pos, "semantic": sem}))
         return out
+
+    def _full_travel_ms(self):
+        """Declaration 18: 0 to 100 % in ms, saturating."""
+        return min(0xFFFF, int(round(100 / self.rate))) if self.rate > 0 \
+            else 0xFFFF
 
     def lock_state(self):
         return self.lock
@@ -6560,8 +6565,10 @@ class Tire(_Moving):
                  hw_floor=500, hw_ceiling=8000, resolution=10,
                  inflate_rate=20.0, deflate_rate=50.0, min_wheel_speed=0xFD,
                  static_only=False, settle_ms=0xFFFD, pressure=3000.0,
-                 has_lock=False, quality=(20, 0xFD, 10, 20), **kw):
+                 has_lock=False, quality=(20, 0xFD, 10, 20), inflate_per_km=100,
+                 **kw):
         self.inflate = inflate
+        self.inflate_per_km = inflate_per_km    # hPa/km, a wheel-driven pump
         # Declaration 18: accuracy fixed (hPa), accuracy scaling (0.1 %),
         # resolution (hPa), minimum tolerance (hPa).
         self.quality = quality
@@ -6603,7 +6610,9 @@ class Tire(_Moving):
                       if self.inflate else 0xFFFD,
                       "deflate_rate": min(0xFFFC, int(round(10 * self.rates[1])))
                       if self.deflate else 0xFFFD,
-                      "inflate_per_km": 0xFFFD}),
+                      "inflate_per_km": self.inflate_per_km
+                      if self.source == SRC_WHEEL_PUMP and self.inflate
+                      else 0xFFFD}),
                 (18, dict(zip(("accuracy_fixed", "accuracy_pct", "resolution",
                                "min_tolerance"), self.quality))),
                 (19, {"floor": self.hw[0], "ceiling": self.hw[1]})]
@@ -8431,20 +8440,26 @@ class BleController:
     request sequence carries on across reconnects in one session of the
     component (the component keeps the slot's sequences, actuator 6)."""
 
-    _last_seq = {}          # (component id, address, session id) -> seq
-
     def __init__(self, component, address, bonded=True):
         self.component = component
         self.address = address
         self.conn = component.ble_connect(address, bonded=bonded,
                                           encrypted=bonded, level=2)
-        self.seq = self._last_seq.get(self._seq_key(), 0)
+        self.seq = self._seqs().get(self._seq_key(), 0)
         self.seen = 0
         self.handles = {}
         self.last = {}
 
+    def _seqs(self):
+        """The last sequence per (address, session id), kept beside the
+        component it was used with."""
+        c = self.component
+        if not hasattr(c, "_ble_ctl_seqs"):
+            c._ble_ctl_seqs = {}
+        return c._ble_ctl_seqs
+
     def _seq_key(self):
-        return (id(self.component), self.address, self.component.session_id)
+        return (self.address, self.component.session_id)
 
     def pair(self, level=2):
         return self.component.ble_pair(self.conn, level=level)
@@ -8454,7 +8469,7 @@ class BleController:
         if fields["opcode"] in self.component.relative_ops and \
                 "request_sequence" not in fields:
             self.seq = (self.seq + 1) & 0xFF
-            self._last_seq[self._seq_key()] = self.seq
+            self._seqs()[self._seq_key()] = self.seq
             fields = dict(fields, request_sequence=self.seq)
         return self.component.ble_write(self.conn, CHAR_CONTROL_POINT,
                                         encode_control_point(kind, fields))
