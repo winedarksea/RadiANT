@@ -920,4 +920,128 @@ ZTEST(act_shifting, test_a_forward_is_asked_again_once)
 	expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
 }
 
+/* ── The stock 0x22 leader beside the kind (section 9) ─────────────────── */
+
+/* The same cases as tools/test_ant_component.py LeaderTests. */
+static const uint8_t L_REAR_P1[8] = { 1, 0x00, 4, 0xFF, 12, 1, 0x23, 0xFF };
+static const uint8_t L_REAR_P2[8] = { 2, 0x00, 0x82, 17, 2, 33, 0xFF, 0x01 };
+static const uint8_t L_FRONT_P1[8] = { 1, 0x00, 1, 0xFF, 2, 1, 0x00, 0xFF };
+static const uint8_t L_FRONT_P2[8] = { 2, 0x00, 0xFF, 1, 0, 2, 0xFF, 0x03 };
+
+ZTEST(act_shifting, test_leader_rear_and_its_front_member)
+{
+	struct radiant_act_shifting_leader l;
+
+	radiant_act_shifting_leader_fill(RADIANT_ACT_SHIFTING_REAR, 0, L_REAR_P1,
+					 L_REAR_P2, L_FRONT_P1, L_FRONT_P2, &l);
+	zassert_equal(l.gear_rear, 4);
+	zassert_equal(l.total_rear, 12);
+	zassert_equal(l.gear_front, 1);
+	zassert_equal(l.total_front, 2);
+	/* the nibbles of the refused-easier (inboard), refused-harder and
+	 * failed counters, which wrap */
+	zassert_equal(l.invalid_in_rear, 1);
+	zassert_equal(l.invalid_out_rear, 2);
+	zassert_equal(l.fail_rear, 1);
+	zassert_equal(l.invalid_in_front, 1);
+	zassert_equal(l.invalid_out_front, 0);
+	zassert_equal(l.fail_front, 2);
+	zassert_false(l.trim, "a rear with no trim fills no page 4");
+}
+
+ZTEST(act_shifting, test_leader_without_a_member_reads_front_unknown)
+{
+	struct radiant_act_shifting_leader l;
+
+	radiant_act_shifting_leader_fill(RADIANT_ACT_SHIFTING_HUB, 0, L_REAR_P1,
+					 L_REAR_P2, NULL, NULL, &l);
+	zassert_equal(l.gear_front, 7);
+	zassert_equal(l.total_front, 0);
+	zassert_equal(l.gear_rear, 4, "a hub reports as the rear");
+}
+
+ZTEST(act_shifting, test_leader_unknown_gears_and_counts)
+{
+	struct radiant_act_shifting_leader l;
+	uint8_t p1[8];
+	uint8_t m1[8];
+
+	memcpy(p1, L_REAR_P1, 8);
+	memcpy(m1, L_FRONT_P1, 8);
+	p1[4] = 0xFF;                   /* not configured */
+	m1[2] = 0xFE;                   /* between gears */
+	radiant_act_shifting_leader_fill(RADIANT_ACT_SHIFTING_REAR, 0, p1,
+					 L_REAR_P2, m1, NULL, &l);
+	zassert_equal(l.gear_rear, 31);
+	zassert_equal(l.total_rear, 0);
+	zassert_equal(l.gear_front, 7);
+	zassert_equal(l.total_front, 2);
+	zassert_equal(l.fail_front, 0, "no page 2 heard: no counts");
+	p1[4] = 32;                     /* past the 5-bit field */
+	m1[4] = 8;                      /* past the 3-bit field */
+	m1[2] = 1;
+	radiant_act_shifting_leader_fill(RADIANT_ACT_SHIFTING_REAR, 0, p1,
+					 L_REAR_P2, m1, NULL, &l);
+	zassert_equal(l.gear_rear, 31);
+	zassert_equal(l.total_rear, 0);
+	zassert_equal(l.gear_front, 7);
+	zassert_equal(l.total_front, 0);
+}
+
+ZTEST(act_shifting, test_leader_trim_is_the_leaders_own)
+{
+	struct radiant_act_shifting_leader l;
+
+	/* a front leader, 3 trim steps, at -1: index 2 of 0..6 */
+	radiant_act_shifting_leader_fill(RADIANT_ACT_SHIFTING_FRONT, 3,
+					 L_FRONT_P1, L_FRONT_P2, L_REAR_P1,
+					 L_REAR_P2, &l);
+	zassert_true(l.trim);
+	zassert_equal(l.max_front, 6);
+	zassert_equal(l.trim_front, 2);
+	zassert_equal(l.max_rear, 0);
+	zassert_equal(l.trim_rear, 0);
+	zassert_equal(l.gear_front, 1);
+	zassert_equal(l.gear_rear, 4, "the member of a front leader is the rear");
+}
+
+ZTEST(act_shifting, test_leader_from_the_gear_changer_now)
+{
+	struct radiant_act_shifting_leader l;
+
+	defaults();
+	fx.sc.gear_count = 12;
+	fx.sc.gear = 4;
+	start();
+	radiant_act_shifting_leader(&fx.core, NULL, NULL, &l);
+	zassert_equal(l.gear_rear, 4);
+	zassert_equal(l.total_rear, 12);
+}
+
+ZTEST(act_shifting, test_leader_events_from_auxiliary_inputs)
+{
+	/* page 34: event 5, code 16, slot 0, control 2, function, pattern */
+	uint8_t e[8] = { 34, 5, 0, 16, 0, 2, 3, RADIANT_ACT_PAT_PRESS };
+	uint8_t type = 0xFF;
+	uint8_t id = 0xFF;
+
+	zassert_true(radiant_act_shifting_leader_event(e, &type, &id));
+	zassert_equal(type, 0);
+	zassert_equal(id, 3);
+	e[7] = RADIANT_ACT_PAT_DOUBLE;
+	zassert_true(radiant_act_shifting_leader_event(e, &type, &id));
+	zassert_equal(type, 1);
+	e[7] = RADIANT_ACT_PAT_LONG;
+	zassert_true(radiant_act_shifting_leader_event(e, &type, &id));
+	zassert_equal(type, 2);
+	e[7] = RADIANT_ACT_PAT_CHORD;
+	zassert_false(radiant_act_shifting_leader_event(e, &type, &id));
+	e[7] = RADIANT_ACT_PAT_PRESS;
+	e[6] = RADIANT_ACT_SHIFTING_FN_HARDER;  /* not auxiliary */
+	zassert_false(radiant_act_shifting_leader_event(e, &type, &id));
+	e[6] = 8;
+	e[3] = RADIANT_ACT_SHIFTING_EV_BUSY;    /* another event */
+	zassert_false(radiant_act_shifting_leader_event(e, &type, &id));
+}
+
 ZTEST_SUITE(act_shifting, NULL, NULL, NULL, NULL, NULL);

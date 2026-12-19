@@ -32,7 +32,8 @@ routed shifts. A run adds to the core's traffic:
   chord (rule 5 of 3.5) run;
 - the gear changer's own events: an impact release, automatic shifts
   (taken or refused, recorded), a protection mask (event 18), a member's
-  page 1 heard (the front trim and its staleness), and Gear Changer Data;
+  page 1 heard (the front trim and its staleness), Gear Changer Data and
+  the 0x22 leader's fill from it (section 9, alone and with a member);
 - the group: device 3 and the two-speed primary forward front actions to a
   member through a deterministic member link (FakeMember): what it was sent
   (body, max age) is compared byte for byte, and its results (any state,
@@ -82,7 +83,12 @@ STEPS = 300
 
 # The kind's operations, after ec_core_parity's 0-20.
 OP_IMPACT, OP_AUTO, OP_DATA, OP_PROTECT, OP_HEAR, OP_TRIM, OP_LINK, \
-    OP_RESULT, OP_SENT, OP_PRIMARY = range(21, 31)
+    OP_RESULT, OP_SENT, OP_PRIMARY, OP_LEADER = range(21, 32)
+
+# The other gear changer's page 1 and page 2 the 0x22 leader is filled from
+# (OP_LEADER with a = 1): gear 1 of 2, counters 3/4/5.
+LEADER_MEMBER = (bytes([1, 0, 1, 0xFF, 2, 0, 0, 0xFF]),
+                 bytes([2, 0, 0x82, 3, 4, 5, 0xFF, 0]))
 
 F_BLE = 8
 
@@ -359,6 +365,10 @@ class ShiftMenu:
             self.emit(OP_AUTO, gear, bytes([reason]), bytes([int(bool(ok))]))
         elif pick == 2:
             self.emit(OP_DATA, 0, b"", c.data_value())
+            # the 0x22 leader's fill (section 9), alone and with a member
+            self.emit(OP_LEADER, 0, b"", A.leader_pack(c.leader()))
+            self.emit(OP_LEADER, 1, b"", A.leader_pack(
+                c.leader(*LEADER_MEMBER)))
         elif pick == 3:
             self.mask["m"] = r.choice((0, 0, 1 << 5, 1 << 3 | 1 << 1,
                                        1 << 0, 0xFFF))
@@ -564,7 +574,7 @@ def header(seeds=SEEDS, steps=STEPS):
         "\tG_CONFIRM, G_BATTERY, G_FAULT, G_CLEAR_FAULTS, G_PAIR, G_FLASH,",
         "\tG_OPEN_WINDOW, G_CONNECT, G_BLE_PAIR, G_WRITE, G_DISCONNECT,",
         "\tG_FEATURE, G_ADV, G_IMPACT, G_AUTO, G_DATA, G_PROTECT, G_HEAR,",
-        "\tG_TRIM, G_LINK, G_RESULT, G_SENT, G_PRIMARY,",
+        "\tG_TRIM, G_LINK, G_RESULT, G_SENT, G_PRIMARY, G_LEADER,",
         "};",
         "",
         "#define GF_X_AUTH %d" % P.F_X_AUTH,

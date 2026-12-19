@@ -8611,6 +8611,79 @@ class GearChanger(_Moving):
                        if k2 != "seq"})
         return encode_data("Gear Changer Data", fields)
 
+    def leader(self, member_p1=None, member_p2=None):
+        """The stock 0x22 leader's fields (shifting section 9) from this gear
+        changer's pages 1 and 2 and the other gear changer's, as heard."""
+        return leader_fields(self.gc_type, self.trim_steps, self.kind_page(1),
+                             self.kind_page(2), member_p1, member_p2)
+
+
+LEADER_KEYS = ("gear_rear", "gear_front", "total_rear", "total_front",
+               "invalid_in_rear", "invalid_out_rear", "invalid_in_front",
+               "invalid_out_front", "fail_rear", "fail_front", "trim",
+               "max_rear", "max_front", "trim_rear", "trim_front")
+
+
+def _leader_side(p1, p2, limit):
+    """One side of 0x22 page 1: (gear, total, inboard, outboard, failed).
+    Gears keep the kind's numbering (0 the easiest, the innermost, 3.2); a
+    count past the 0x22 field reads unknown."""
+    n, g = p1[4], p1[2]
+    if n in (0, 0xFF) or n > limit:
+        gear, total = limit, 0
+    else:
+        gear, total = (g if g < n else limit), n
+    if p2 is None:
+        return gear, total, 0, 0, 0
+    return gear, total, p2[3] & 0x0F, p2[4] & 0x0F, p2[5] & 0x0F
+
+
+def leader_fields(own_type, trim_steps, own_p1, own_p2, member_p1=None,
+                  member_p2=None):
+    """Shifting section 9: the 0x22 page 1 and page 4 fields. The other gear
+    changer is the other side (the rear when the leader is a front
+    derailleur). Page 4 carries only the leader's own trim: the member's
+    step count is not heard, so its side reads 0/0."""
+    front = own_type == GC_FRONT
+    out = dict.fromkeys(LEADER_KEYS, 0)
+    out["gear_rear"], out["gear_front"] = 31, 7
+    sides = ((own_p1, own_p2, "front" if front else "rear"),)
+    if member_p1 is not None:
+        sides += ((member_p1, member_p2, "rear" if front else "front"),)
+    for p1, p2, side in sides:
+        limit = 7 if side == "front" else 31
+        (out["gear_" + side], out["total_" + side],
+         out["invalid_in_" + side], out["invalid_out_" + side],
+         out["fail_" + side]) = _leader_side(bytes(p1), p2 and bytes(p2),
+                                             limit)
+    if trim_steps and own_p2[2] != 0x82:
+        trim = own_p2[2] - 256 if own_p2[2] >= 128 else own_p2[2]
+        mx = 2 * min(trim_steps, 127)
+        idx = max(0, min(mx, trim + trim_steps))
+        side = "front" if front else "rear"
+        out["trim"] = 1
+        out["max_" + side], out["trim_" + side] = mx, idx
+    return out
+
+
+def leader_pack(fields):
+    """The leader's fields as 15 bytes (radiant_act_shifting_leader_pack)."""
+    return bytes(fields[k] for k in LEADER_KEYS)
+
+
+def leader_event(page34):
+    """An event page 34 of code 16 with an auxiliary function 1-8: the 0x22
+    page 2 event (type 0 single, 1 double, 2 long; function set id), or
+    None."""
+    page34 = bytes(page34)
+    if page34[0] != 34 or page34[3] != EV_GC_NO_ACTION or \
+            not 1 <= page34[6] <= 8:
+        return None
+    kind = {PAT_PRESS: 0, PAT_DOUBLE: 1, PAT_LONG: 2}.get(page34[7])
+    if kind is None:
+        return None
+    return kind, page34[6]
+
 
 # --------------------------------------------------------------------------
 # Strength (radiant-strength.md sections 3-6)

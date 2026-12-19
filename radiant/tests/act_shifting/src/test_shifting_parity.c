@@ -525,6 +525,26 @@ static void replay(const struct gp_run *run)
 		case G_PRIMARY:
 			radiant_act_shifting_set_primary_slot(&core, s->a);
 			break;
+		case G_LEADER: {
+			/* the 0x22 leader's fill (section 9): a = 1 with the
+			 * other gear changer's pages of LEADER_MEMBER */
+			static const uint8_t mp1[8] = { 1, 0, 1, 0xFF, 2, 0, 0, 0xFF };
+			static const uint8_t mp2[8] = { 2, 0, 0x82, 3, 4, 5, 0xFF, 0 };
+			struct radiant_act_shifting_leader l;
+			uint8_t v[RADIANT_ACT_SHIFTING_LEADER_BYTES];
+
+			radiant_act_shifting_leader(&core, s->a ? mp1 : NULL,
+						    s->a ? mp2 : NULL, &l);
+			radiant_act_shifting_leader_pack(&l, v);
+			hexs(got, v, sizeof(v));
+			hexs(want, s->expect, s->m);
+			zassert_equal(s->m, sizeof(v), "seed %u step %u: leader "
+				      "length %u", run->seed, i, s->m);
+			zassert_mem_equal(v, s->expect, sizeof(v),
+					  "seed %u step %u t %d: leader %s, want %s",
+					  run->seed, i, s->t, got, want);
+			break;
+		}
 		default:
 			zassert_unreachable("op %u", s->op);
 		}

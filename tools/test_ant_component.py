@@ -1118,6 +1118,72 @@ class FanTests(unittest.TestCase):
         self.assertEqual(c.speed, 66.0)
 
 
+class LeaderTests(unittest.TestCase):
+    """Shifting section 9: the 0x22 leader's fill. The same cases as
+    radiant/tests/act_shifting test_leader_*."""
+
+    REAR_P1 = bytes([1, 0x00, 4, 0xFF, 12, 1, 0x23, 0xFF])
+    REAR_P2 = bytes([2, 0x00, 0x82, 17, 2, 33, 0xFF, 0x01])
+    FRONT_P1 = bytes([1, 0x00, 1, 0xFF, 2, 1, 0x00, 0xFF])
+    FRONT_P2 = bytes([2, 0x00, 0xFF, 1, 0, 2, 0xFF, 0x03])
+
+    def test_rear_and_its_front_member(self):
+        f = A.leader_fields(A.GC_REAR, 0, self.REAR_P1, self.REAR_P2,
+                            self.FRONT_P1, self.FRONT_P2)
+        self.assertEqual((f["gear_rear"], f["total_rear"], f["gear_front"],
+                          f["total_front"]), (4, 12, 1, 2))
+        self.assertEqual((f["invalid_in_rear"], f["invalid_out_rear"],
+                          f["fail_rear"], f["invalid_in_front"],
+                          f["invalid_out_front"], f["fail_front"]),
+                         (1, 2, 1, 1, 0, 2))
+        self.assertEqual(f["trim"], 0)
+
+    def test_without_a_member_reads_front_unknown(self):
+        f = A.leader_fields(A.GC_HUB, 0, self.REAR_P1, self.REAR_P2)
+        self.assertEqual((f["gear_front"], f["total_front"], f["gear_rear"]),
+                         (7, 0, 4))
+
+    def test_unknown_gears_and_counts(self):
+        p1 = bytearray(self.REAR_P1)
+        m1 = bytearray(self.FRONT_P1)
+        p1[4], m1[2] = 0xFF, 0xFE
+        f = A.leader_fields(A.GC_REAR, 0, p1, self.REAR_P2, m1)
+        self.assertEqual((f["gear_rear"], f["total_rear"], f["gear_front"],
+                          f["total_front"], f["fail_front"]),
+                         (31, 0, 7, 2, 0))
+        p1[4], m1[4], m1[2] = 32, 8, 1
+        f = A.leader_fields(A.GC_REAR, 0, p1, self.REAR_P2, m1)
+        self.assertEqual((f["gear_rear"], f["total_rear"], f["gear_front"],
+                          f["total_front"]), (31, 0, 7, 0))
+
+    def test_trim_is_the_leaders_own(self):
+        f = A.leader_fields(A.GC_FRONT, 3, self.FRONT_P1, self.FRONT_P2,
+                            self.REAR_P1, self.REAR_P2)
+        self.assertEqual((f["trim"], f["max_front"], f["trim_front"],
+                          f["max_rear"], f["trim_rear"], f["gear_front"],
+                          f["gear_rear"]), (1, 6, 2, 0, 0, 1, 4))
+
+    def test_from_the_gear_changer_now(self):
+        c = make("gear_changer", gear_count=12, gear=4)
+        f = c.leader()
+        self.assertEqual((f["gear_rear"], f["total_rear"]), (4, 12))
+        self.assertEqual(len(A.leader_pack(f)), 15)
+
+    def test_events_from_auxiliary_inputs(self):
+        e = bytearray([34, 5, 0, 16, 0, 2, 3, A.PAT_PRESS])
+        self.assertEqual(A.leader_event(e), (0, 3))
+        e[7] = A.PAT_DOUBLE
+        self.assertEqual(A.leader_event(e), (1, 3))
+        e[7] = A.PAT_LONG
+        self.assertEqual(A.leader_event(e), (2, 3))
+        e[7] = A.PAT_CHORD
+        self.assertIsNone(A.leader_event(e))
+        e[7], e[6] = A.PAT_PRESS, 0x10
+        self.assertIsNone(A.leader_event(e))
+        e[6], e[3] = 8, 17
+        self.assertIsNone(A.leader_event(e))
+
+
 class GearChangerTests(unittest.TestCase):
     def setUp(self):
         self.c = make("gear_changer", gear_count=11, gear=4)

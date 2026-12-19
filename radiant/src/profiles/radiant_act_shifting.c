@@ -1936,3 +1936,131 @@ void radiant_act_shifting_start(struct radiant_act_core *c)
 		put_param(c, SH(P_LOW_BATTERY), c->cfg.low_battery);
 	}
 }
+
+/* ── The stock 0x22 leader beside the kind (section 9) ──────────────────── */
+
+static void leader_side(const uint8_t p1[8], const uint8_t *p2, uint8_t limit,
+			uint8_t unknown, uint8_t *gear, uint8_t *total,
+			uint8_t *in, uint8_t *out, uint8_t *fail)
+{
+	uint8_t n = p1[4];
+	uint8_t g = p1[2];
+
+	if (n == 0u || n == 0xFFu || n > limit) {
+		*total = 0u;
+		*gear = unknown;
+	} else {
+		*total = n;
+		*gear = g < n ? g : unknown;
+	}
+	if (p2 != NULL) {
+		*in = p2[3] & 0x0Fu;
+		*out = p2[4] & 0x0Fu;
+		*fail = p2[5] & 0x0Fu;
+	}
+}
+
+void radiant_act_shifting_leader_fill(uint8_t own_type, uint8_t trim_steps,
+				      const uint8_t own_p1[8],
+				      const uint8_t own_p2[8],
+				      const uint8_t *member_p1,
+				      const uint8_t *member_p2,
+				      struct radiant_act_shifting_leader *out)
+{
+	bool front = own_type == RADIANT_ACT_SHIFTING_FRONT;
+	struct radiant_act_shifting_leader l = {
+		.gear_rear = 31u,
+		.gear_front = 7u,
+	};
+	int8_t trim = (int8_t)own_p2[2];
+
+	if (front) {
+		leader_side(own_p1, own_p2, 7u, 7u, &l.gear_front, &l.total_front,
+			    &l.invalid_in_front, &l.invalid_out_front,
+			    &l.fail_front);
+		if (member_p1 != NULL) {
+			leader_side(member_p1, member_p2, 31u, 31u, &l.gear_rear,
+				    &l.total_rear, &l.invalid_in_rear,
+				    &l.invalid_out_rear, &l.fail_rear);
+		}
+	} else {
+		leader_side(own_p1, own_p2, 31u, 31u, &l.gear_rear, &l.total_rear,
+			    &l.invalid_in_rear, &l.invalid_out_rear, &l.fail_rear);
+		if (member_p1 != NULL) {
+			leader_side(member_p1, member_p2, 7u, 7u, &l.gear_front,
+				    &l.total_front, &l.invalid_in_front,
+				    &l.invalid_out_front, &l.fail_front);
+		}
+	}
+	if (trim_steps != 0u && own_p2[2] != 0x82u) {
+		int idx = trim + (int)trim_steps;
+		uint8_t max = (uint8_t)(2u * (trim_steps > 127u ? 127u : trim_steps));
+
+		idx = idx < 0 ? 0 : (idx > max ? max : idx);
+		l.trim = true;
+		if (front) {
+			l.max_front = max;
+			l.trim_front = (uint8_t)idx;
+		} else {
+			l.max_rear = max;
+			l.trim_rear = (uint8_t)idx;
+		}
+	}
+	*out = l;
+}
+
+void radiant_act_shifting_leader(struct radiant_act_core *c,
+				 const uint8_t *member_p1,
+				 const uint8_t *member_p2,
+				 struct radiant_act_shifting_leader *out)
+{
+	struct radiant_act_shifting *s = st(c);
+	uint8_t p1[8];
+	uint8_t p2[8];
+
+	radiant_act_shifting_page1_raw(c, p1);
+	radiant_act_shifting_page2_raw(c, p2);
+	radiant_act_shifting_leader_fill(s->cfg.type, s->cfg.trim_steps, p1, p2,
+					 member_p1, member_p2, out);
+}
+
+void radiant_act_shifting_leader_pack(const struct radiant_act_shifting_leader *l,
+				      uint8_t out[RADIANT_ACT_SHIFTING_LEADER_BYTES])
+{
+	const uint8_t v[RADIANT_ACT_SHIFTING_LEADER_BYTES] = {
+		l->gear_rear, l->gear_front, l->total_rear, l->total_front,
+		l->invalid_in_rear, l->invalid_out_rear, l->invalid_in_front,
+		l->invalid_out_front, l->fail_rear, l->fail_front,
+		l->trim ? 1u : 0u, l->max_rear, l->max_front, l->trim_rear,
+		l->trim_front,
+	};
+
+	memcpy(out, v, sizeof(v));
+}
+
+bool radiant_act_shifting_leader_event(const uint8_t page34[8], uint8_t *type,
+				       uint8_t *id)
+{
+	struct radiant_act_p34 e;
+
+	if (page34 == NULL || radiant_act_p34_decode(page34, &e) != 0 ||
+	    e.code != RADIANT_ACT_SHIFTING_EV_NO_ACTION ||
+	    e.data[2] < 0x01u || e.data[2] > 0x08u) {
+		return false;
+	}
+	switch (e.data[3]) {
+	case RADIANT_ACT_PAT_PRESS:
+		*type = 0u;
+		break;
+	case RADIANT_ACT_PAT_DOUBLE:
+		*type = 1u;
+		break;
+	case RADIANT_ACT_PAT_LONG:
+		*type = 2u;
+		break;
+	default:
+		return false;
+	}
+	*id = e.data[2];
+	return true;
+}

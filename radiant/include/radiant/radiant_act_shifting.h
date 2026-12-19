@@ -428,6 +428,62 @@ int radiant_act_shifting_data(struct radiant_act_core *c, uint8_t *out,
 void radiant_act_shifting_page1_raw(struct radiant_act_core *c, uint8_t out[8]);
 void radiant_act_shifting_page2_raw(struct radiant_act_core *c, uint8_t out[8]);
 
+/* ── The stock 0x22 leader beside the kind (section 9) ──────────────────── */
+
+/* The 0x22 fields a primary, or a lone gear changer, fills from the gear
+ * state of each gear changer of its drivetrain (radiant_profile_shift.h
+ * page 1 and page 4). Gears keep the kind's numbering: 0 is the easiest
+ * gear, which is the innermost for both derailleurs (3.2), as 0x22 counts.
+ * A gear count past the 0x22 field (31 rear, 7 front) reads unknown. */
+struct radiant_act_shifting_leader {
+	uint8_t gear_rear;          /* 31 unknown */
+	uint8_t gear_front;         /* 7 unknown */
+	uint8_t total_rear;         /* 0 unknown */
+	uint8_t total_front;
+	uint8_t invalid_in_rear;    /* page 2 refused at the easier limit */
+	uint8_t invalid_out_rear;   /* page 2 refused at the harder limit */
+	uint8_t invalid_in_front;
+	uint8_t invalid_out_front;
+	uint8_t fail_rear;          /* page 2 failed shifts */
+	uint8_t fail_front;
+	bool trim;                  /* page 4 has values (the leader's own trim) */
+	uint8_t max_rear;           /* outboard-most trim index */
+	uint8_t max_front;
+	uint8_t trim_rear;          /* current trim index, 0 the inboard-most */
+	uint8_t trim_front;
+};
+
+#define RADIANT_ACT_SHIFTING_LEADER_BYTES 15u
+
+/* The fill, from page bytes alone: the leader's own type, its trim steps
+ * (declaration 19, 0 none), its page 1 and page 2, and the other gear
+ * changer's page 1 and page 2 as last heard (NULL: none, or stale). The
+ * other gear changer is the other side: the rear when the leader is a
+ * front derailleur, otherwise the front.
+ * OWNER-PENDING: page 4 carries only the leader's own trim; the member's
+ * side reads 0/0 (no trim range), since its step count is not heard. */
+void radiant_act_shifting_leader_fill(uint8_t own_type, uint8_t trim_steps,
+				      const uint8_t own_p1[8],
+				      const uint8_t own_p2[8],
+				      const uint8_t *member_p1,
+				      const uint8_t *member_p2,
+				      struct radiant_act_shifting_leader *out);
+/* The same from the gear changer now. */
+void radiant_act_shifting_leader(struct radiant_act_core *c,
+				 const uint8_t *member_p1,
+				 const uint8_t *member_p2,
+				 struct radiant_act_shifting_leader *out);
+/* The leader's fields as 15 bytes in struct order (trim as 0/1), for the
+ * parity transcripts. */
+void radiant_act_shifting_leader_pack(const struct radiant_act_shifting_leader *l,
+				      uint8_t out[RADIANT_ACT_SHIFTING_LEADER_BYTES]);
+/* An event page 34 of the kind's code 16 (an input with no action) whose
+ * function is *auxiliary 1-8*: true, and the 0x22 page 2 event: `type` 0
+ * single, 1 double, 2 long press (the pattern as the gear changer timed
+ * it), `id` the function set 1-8. False for anything else. */
+bool radiant_act_shifting_leader_event(const uint8_t page34[8], uint8_t *type,
+				       uint8_t *id);
+
 /* Control Point bodies (5.4): the length written. `reason` 0xFF: none. */
 size_t radiant_act_shifting_shift_body(uint8_t seq, int8_t n, uint8_t reason,
 				       uint8_t out[4]);
