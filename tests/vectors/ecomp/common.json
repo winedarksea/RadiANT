@@ -553,6 +553,225 @@
         "remaining": 255
       },
       "hex": "01030700280706FFFF"
+    },
+    {
+      "name": "K_slot from a pairing exchange (stand-in DH output)",
+      "section": "§28.1.6",
+      "crypto": "K_slot",
+      "fields": {
+        "pub_a": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F",
+        "pub_b": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F",
+        "shared": "606162636465666768696A6B6C6D6E6F707172737475767778797A7B7C7D7E7F"
+      },
+      "hex": "B82B4B285DEE84BD49DD6644957883D0"
+    },
+    {
+      "name": "page 60 frame 0: remote window open, dropper, speaks BLE",
+      "section": "§28.1.3",
+      "page": 60,
+      "fields": {
+        "frame": "beacon",
+        "kind": 1,
+        "window": 1,
+        "has_ble": 1,
+        "x_auth": 0,
+        "position": 0,
+        "room": 2,
+        "remaining_s": 57
+      },
+      "hex": "3C06010500000239"
+    },
+    {
+      "name": "page 60 frame 0: app window, X_AUTH on, RadiANT only, table full",
+      "section": "§28.1.3",
+      "page": 60,
+      "fields": {
+        "frame": "beacon",
+        "kind": 1,
+        "window": 2,
+        "has_ble": 0,
+        "x_auth": 1,
+        "position": 0,
+        "room": 0,
+        "remaining_s": 12
+      },
+      "hex": "3C06010A0000000C"
+    },
+    {
+      "name": "page 60 key frame 1 of the component's set",
+      "section": "§28.1.4",
+      "page": 60,
+      "fields": {
+        "frame": "key",
+        "index": 1,
+        "pubkey": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F"
+      },
+      "hex": "3C16404142434445"
+    },
+    {
+      "name": "page 60 key frame 6 of the component's set",
+      "section": "§28.1.4",
+      "page": 60,
+      "fields": {
+        "frame": "key",
+        "index": 6,
+        "pubkey": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F"
+      },
+      "hex": "3C665E5F66C83B16"
+    },
+    {
+      "name": "page 61 key frame 0 of the controller's set",
+      "section": "§28.1.5",
+      "page": 61,
+      "fields": {
+        "frame": "key",
+        "index": 0,
+        "pubkey": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F"
+      },
+      "hex": "3D05202122232425"
+    },
+    {
+      "name": "page 61 key frame 5 of the controller's set",
+      "section": "§28.1.5",
+      "page": 61,
+      "fields": {
+        "frame": "key",
+        "index": 5,
+        "pubkey": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F"
+      },
+      "hex": "3D553E3F1ABD6B1E"
+    },
+    {
+      "name": "page 60 result: joined, slot 2",
+      "section": "§28.1.6",
+      "page": 60,
+      "fields": {
+        "frame": "result",
+        "status": 0,
+        "slot": 2,
+        "key_id": 1040611818,
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0"
+      },
+      "hex": "3C000002EA79063E"
+    },
+    {
+      "name": "page 60 result: failed, two controllers answered",
+      "section": "§28.1.6",
+      "page": 60,
+      "fields": {
+        "frame": "result",
+        "status": 1,
+        "slot": 255,
+        "key_id": 4294967295
+      },
+      "hex": "3C0001FFFFFFFFFF"
+    },
+    {
+      "name": "page 60 root frame 0: the component's X_AUTH root, wrapped",
+      "section": "§28.2.4",
+      "page": 60,
+      "fields": {
+        "pub_a": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F",
+        "pub_b": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F",
+        "shared": "606162636465666768696A6B6C6D6E6F707172737475767778797A7B7C7D7E7F",
+        "frame": "root",
+        "index": 0,
+        "k_root": "00112233445566778899AABBCCDDEEFF"
+      },
+      "hex": "3C037CD1CE0924D8"
+    },
+    {
+      "name": "page 60 root frame 3: the component's X_AUTH root, wrapped",
+      "section": "§28.2.4",
+      "page": 60,
+      "fields": {
+        "pub_a": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F",
+        "pub_b": "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F",
+        "shared": "606162636465666768696A6B6C6D6E6F707172737475767778797A7B7C7D7E7F",
+        "frame": "root",
+        "index": 3,
+        "k_root": "00112233445566778899AABBCCDDEEFF"
+      },
+      "hex": "3C33DAF2F48B89B6"
+    },
+    {
+      "name": "page 49 subpage 1: policy with page 1 X_AUTH declared",
+      "section": "§28.2.1",
+      "page": 49,
+      "fields": {
+        "subpage": 1,
+        "pairing_policy": 0,
+        "button_window": 1,
+        "app_route": 0,
+        "ble_level4": 0,
+        "has_ble": 0,
+        "has_radiant": 1,
+        "x_auth": 1,
+        "open_role": 255,
+        "latency_radiant": 1,
+        "latency_ble": 15,
+        "comm_loss": 0,
+        "t_s": 65535
+      },
+      "hex": "3101C4FFF100FFFF"
+    },
+    {
+      "name": "page 49 subpage 3: X_AUTH W 4, message index 70000",
+      "section": "§28.2.3",
+      "page": 49,
+      "fields": {
+        "subpage": 3,
+        "w": 4,
+        "message_index": 70000
+      },
+      "hex": "31030470110100FF"
+    },
+    {
+      "name": "K_auth of a component, session 2712847316",
+      "section": "§28.2.4",
+      "crypto": "K_auth, component",
+      "fields": {
+        "k_root": "00112233445566778899AABBCCDDEEFF",
+        "session_id": 2712847316,
+        "devnum": 4660
+      },
+      "hex": "B9F7D7DDBF9D32A6CB7356DAEFF5CCCB"
+    },
+    {
+      "name": "X_AUTH window tag, W 4, window at message 12",
+      "section": "§28.2.5",
+      "crypto": "X_AUTH window tag, component",
+      "fields": {
+        "k_root": "00112233445566778899AABBCCDDEEFF",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "window_start": 12,
+        "pages": [
+          "011364FF005200FF",
+          "011364FF005200FF",
+          "011464FF005200FF",
+          "011464FF005200FF"
+        ]
+      },
+      "hex": "3F18986F"
+    },
+    {
+      "name": "X_AUTH window tag, W 4, window at message 70000 (high bits in the epoch field)",
+      "section": "§28.2.5",
+      "crypto": "X_AUTH window tag, component",
+      "fields": {
+        "k_root": "00112233445566778899AABBCCDDEEFF",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "window_start": 70000,
+        "pages": [
+          "011364FF005200FF",
+          "011364FF005200FF",
+          "011464FF005200FF",
+          "011464FF005200FF"
+        ]
+      },
+      "hex": "699A0E0C"
     }
   ]
 }

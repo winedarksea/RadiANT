@@ -2720,7 +2720,9 @@ Normative text: [radiant-actuator.md](radiant-actuator.md) section 24; the commo
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -2729,7 +2731,7 @@ Normative text: [radiant-actuator.md](radiant-actuator.md) section 24; the commo
 | `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
 | `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
 
-**GATT counterpart:** page 1 and the mandatory kind pages are `Seatpost Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+**GATT counterpart:** page 1 and the mandatory kind pages are `Seatpost Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP. Pages `0x3C`-`0x3D` have no GATT counterpart: BLE pairs by the guideline's BLE steps.
 
 ### 3.23 Suspension V2, device type `0x74` (kind 2)
 
@@ -2771,7 +2773,9 @@ Normative text: [radiant-actuator.md](radiant-actuator.md) section 25; the commo
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -2780,7 +2784,7 @@ Normative text: [radiant-actuator.md](radiant-actuator.md) section 25; the commo
 | `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
 | `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
 
-**GATT counterpart:** page 1 and the mandatory kind pages are `Suspension Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+**GATT counterpart:** page 1 and the mandatory kind pages are `Suspension Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP. Pages `0x3C`-`0x3D` have no GATT counterpart: BLE pairs by the guideline's BLE steps.
 
 ### 3.24 Brake, device type `0x63` (kind 3)
 
@@ -2825,7 +2829,9 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -2834,7 +2840,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
 | `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
 
-**GATT counterpart:** page 1 and the mandatory kind pages are `Brake Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+**GATT counterpart:** page 1 and the mandatory kind pages are `Brake Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP. Pages `0x3C`-`0x3D` have no GATT counterpart: BLE pairs by the guideline's BLE steps.
 
 ### 3.25 Active aero element, device type `0x64` (kind 4)
 
@@ -2875,7 +2881,9 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -2884,7 +2892,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
 | `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
 
-**GATT counterpart:** page 1 and the mandatory kind pages are `Aero Element Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+**GATT counterpart:** page 1 and the mandatory kind pages are `Aero Element Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP. Pages `0x3C`-`0x3D` have no GATT counterpart: BLE pairs by the guideline's BLE steps.
 
 ### 3.26 Tire pressure actuator, device type `0x65` (kind 5)
 
@@ -2929,7 +2937,9 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -2938,7 +2948,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
 | `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
 
-**GATT counterpart:** page 1 and the mandatory kind pages are `Tire Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+**GATT counterpart:** page 1 and the mandatory kind pages are `Tire Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP. Pages `0x3C`-`0x3D` have no GATT counterpart: BLE pairs by the guideline's BLE steps.
 
 ### 3.27 Fan, device type `0x62` (kind 8)
 
@@ -2979,7 +2989,9 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x38` | Statistics | Common page 56, layout only |
 | `0x39` | Declarations | Common page 57: one declaration record per page |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused in v1 |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70: ANT+ request with an entry selector, or a record request |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -2988,7 +3000,7 @@ Normative text: [radiant-future-components.md](radiant-future-components.md) sec
 | `0x53-0xEF` | Reserved | Other ANT+ common pages and future RadiANT pages |
 | `0xF0-0xFF` | Vendor-private | Manufacturer pages; never registered, never bridged |
 
-**GATT counterpart:** page 1 and the mandatory kind pages are `Fan Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP.
+**GATT counterpart:** page 1 and the mandatory kind pages are `Fan Data`; the optional pages are its flag groups. Pages `0x20`-`0x23` are the Control Point, Status and Event; `0x30`-`0x39` and `0x46` are Feature, the Control Point queries and RACP. Pages `0x3C`-`0x3D` have no GATT counterpart: BLE pairs by the guideline's BLE steps.
 
 ### 3.28 Strength, device type `0x66` (kind 6)
 
@@ -3044,7 +3056,9 @@ section is its summary in the profile list.
 | `0x38` | Statistics | Common page 56 |
 | `0x39` | Declarations | Common page 57; kind ids 16-23 |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70; history for a paired controller |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
@@ -3103,7 +3117,9 @@ no channel.
 | `0x38` | Statistics | Common page 56 |
 | `0x39` | Declarations | Common page 57; kind ids 16-19 |
 | `0x3A-0x3B` | Reserved for kind declarations | Common pages 58-59, unused by this kind |
-| `0x3C-0x45` | Reserved | Unassigned |
+| `0x3C` | Pairing | Common page 60: the open pairing window, the component's key set, the result, the wrapped `X_AUTH` root |
+| `0x3D` | Pairing answer | Common page 61: the controller's key set, acknowledged data |
+| `0x3E-0x45` | Reserved | Unassigned |
 | `0x46` | Request | Common page 70 |
 | `0x47-0x4F` | Reserved | Unassigned |
 | `0x50` | Common page 80 | Manufacturer information, byte-exact ANT+ |
