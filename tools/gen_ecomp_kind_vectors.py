@@ -9,6 +9,8 @@
                                                      tools/ec_tire_vectors.py
     python tools/gen_ecomp_kind_vectors.py strength [--check]
         (tools/gen_ecomp_strength_vectors.py: strength's own generator)
+    python tools/gen_ecomp_kind_vectors.py shifting [--check]
+        (tools/gen_ecomp_shifting_vectors.py: the gear changer's own)
     python tools/gen_ecomp_kind_vectors.py aero [--check]
     python tools/gen_ecomp_kind_vectors.py dropper [--check]
 
@@ -229,6 +231,15 @@ def header(kind):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["shifting"]:
+        # its own generator: the common pages and the records group
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "gen_ecomp_shifting_vectors",
+            REPO / "tools" / "gen_ecomp_shifting_vectors.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.main(argv[1:])
     if argv[:1] == ["dropper"]:
         import importlib.util
         spec = importlib.util.spec_from_file_location(

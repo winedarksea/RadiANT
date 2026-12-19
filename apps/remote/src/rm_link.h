@@ -142,6 +142,8 @@ struct rm_link {
 	uint16_t manufacturer;
 	uint16_t model;
 	uint32_t identity;       /* record 7 */
+	uint8_t side;            /* record 0 byte 3 bits 0-1: 0 none, 1 left,
+				  * 2 right (a one-button gear lever) */
 	uint32_t keepalive_ms;
 
 	/* the join: steps of 0xFF Request Control, or a record number */

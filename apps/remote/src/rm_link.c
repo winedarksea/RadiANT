@@ -204,7 +204,7 @@ static uint8_t description(const struct rm_link *l, uint8_t record, uint8_t body
 	body[1] = record;
 	if (record == 0u) {
 		body[2] = l->revision;
-		body[3] = (uint8_t)(l->ncontrols << 2); /* side not stated */
+		body[3] = (uint8_t)((l->ncontrols << 2) | (l->side & 3u));
 		body[4] = (uint8_t)l->manufacturer;
 		body[5] = (uint8_t)(l->manufacturer >> 8);
 		body[6] = (uint8_t)l->model;

@@ -18,3 +18,18 @@ tests:
       - nrf52840dk/nrf52840
     extra_args:
       - RADIANT_BACKEND=nrf
+
+  # Gear levers (docs/radiant-shifting.md section 11 devices 1-2): the
+  # four-button lever, and a one-button pod stating its side.
+  remote.shift_lever:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - remote_EXTRA_CONF_FILE=shift_lever_four_button.conf
+  remote.shift_pod_right:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - remote_EXTRA_CONF_FILE=shift_lever_right.conf

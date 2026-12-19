@@ -30,6 +30,7 @@ static struct eq_glue g;
 static struct rm_link l;
 static int64_t now;
 static uint32_t rng = 0x13579BDFu;
+static uint8_t pair_side;  /* the remote's CONFIG_REMOTE_SIDE */
 
 /* The air: what the remote queued for the next reply slot. */
 static struct {
@@ -153,6 +154,7 @@ static void pair(void)
 	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
 					   RADIANT_ACT_LOCAL));
 	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, NULL);
+	l.side = pair_side;
 	zassert_ok(rm_link_pair(&l, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar,
 				g.core.device_type, 8192u));
 	zassert_true(rm_link_candidate(&l, now, DEVNUM));
@@ -181,6 +183,7 @@ static void before(void *f)
 {
 	(void)f;
 	memset(&air, 0, sizeof(air));
+	pair_side = 0u;
 	now = 1000;
 	component_start();
 }
@@ -213,6 +216,20 @@ ZTEST(rm_link, test_pair_and_join)
 	zassert_true(s->has_desc_rev);
 	zassert_equal(s->desc_rev, 1);
 	zassert_true(air.sent_bursts >= 3, "RC, the description, RC");
+}
+
+/* A one-button gear pod states its side in record 0 byte 3 bits 0-1, under
+ * the number of controls (docs/radiant-shifting.md 3.5). */
+ZTEST(rm_link, test_description_states_the_side)
+{
+	const struct radiant_act_slot *s;
+
+	pair_side = 2u;
+	pair();
+	s = &g.core.slots[l.p.slot];
+	zassert_true(s->desc_have & 1u, "record 0 held");
+	zassert_equal(s->desc[0][2] & 3u, 2u, "right");
+	zassert_equal((s->desc[0][2] >> 2) & 0x1Fu, ARRAY_SIZE(CONTROLS));
 }
 
 /* Increase and Decrease step the stub through `ri` frames. */

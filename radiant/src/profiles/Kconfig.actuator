@@ -105,6 +105,16 @@ config RADIANT_ACT_STRENGTH_STORED_ATTEMPTS
 	help
 	  Each costs about 48 bytes of RAM.
 
+config RADIANT_ACT_SHIFTING
+	bool "the gear changer kind (kind 7, device type 0x67)"
+	default n
+	help
+	  src/profiles/radiant_act_shifting.c (docs/radiant-shifting.md):
+	  gears and the gear count, SHIFT, SET_GEAR, TOGGLE, RECOVER and TRIM,
+	  steps that add to the target with a bounded wait, the default input
+	  map, a primary's forwarding to its group and the automatic chord,
+	  pages 1 and 2, declarations 16-19 and Gear Changer Data.
+
 config RADIANT_ACT_AERO
 	bool "the active aero element kind (kind 4, device type 0x64)"
 	default n
