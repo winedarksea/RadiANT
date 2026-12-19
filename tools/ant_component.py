@@ -6580,8 +6580,9 @@ class Aero(_Moving):
 
     @staticmethod
     def _full_travel_ms(rate):
-        """Declaration 18: a full travel at `rate` %/ms in ms, saturating."""
-        return min(0xFFFF, int(100 / rate)) if rate > 0 else 0xFFFF
+        """Declaration 18: a full travel at `rate` %/ms in ms, saturating,
+        rounded (a rate made from a whole ms gives that ms back)."""
+        return min(0xFFFF, int(round(100 / rate))) if rate > 0 else 0xFFFF
 
     def lock_state(self):
         return self.lock
@@ -6677,6 +6678,10 @@ class Aero(_Moving):
 
     def kind_rotation(self, n):
         if self.records_page and self.input_records and n % 4 == 2:
+            # The rotation steps through the inputs; a requested page 2
+            # (page 70) shows the record the rotation last sent and does
+            # not step it, so building an answer twice changes nothing.
+            self.record_n += 1
             return 2
         return 1
 
@@ -6709,11 +6714,49 @@ class Aero(_Moving):
             self.motion = None
         self.state_page_changed()
 
+    # OWNER-PENDING: UNLOCK while the lock motion is in progress. "cancel"
+    # (recommended): UNLOCK cancels the lock motion and the state becomes
+    # Unlocked; "refuse": UNLOCK is *blocked: busy* until the motion ends;
+    # "continue": the motion goes on as a plain move and sets no lock
+    # state. Before 2026-12-19 the model let the motion run on and end in
+    # *locked, verified* with the element unlocked.
+    UNLOCK_DURING_LOCK_MOTION = "cancel"
+
+    def lock_now(self, slot=LOCAL):
+        """The element's own lock control: the same lock motion as LOCK
+        (4.5), so the lock state never says Unlocked while locked."""
+        if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
+            return
+        self.locked = True
+        proc = Procedure(slot, 0, OP_LOCK, CLS_MODE, TRANSPORT_RADIANT, {},
+                         arrived=self.now, reported=True, rank=RANK_RIDER)
+        self._start_lock_motion(proc)
+
+    def _end_lock_motion_for_unlock(self, proc):
+        """UNLOCK meets the lock motion: True when UNLOCK was refused."""
+        m = self.lock_proc
+        if m is None or self.lock != LOCK_MOVING:
+            return False
+        policy = self.UNLOCK_DURING_LOCK_MOTION
+        if policy == "refuse":
+            self._set(proc, BLOCKED, R_BUSY)
+            return True
+        self.lock_proc = None
+        if policy == "cancel" and self.motion is m and not m.terminal:
+            self.stop_motion()
+            if m.slot != COMPONENT:
+                self._set(m, CANCELLED, R_NONE)
+            else:
+                self.motion = None
+        return False
+
     def op_unlock(self, proc):
         if self.lock == LOCK_UNLOCKED:
             return self._done(proc, BASIS_ALREADY)
         if self.activity != STATIONARY:
             return self._set(proc, BLOCKED, R_NOT_STATIONARY)
+        if self._end_lock_motion_for_unlock(proc):
+            return
         self.locked = False
         self.lock = LOCK_UNLOCKED
         self.log_event(EV_LOCK_CHANGED, [self.lock, proc.slot & 0xFF])
@@ -6756,6 +6799,8 @@ class Aero(_Moving):
         if self.mode != MODE_AUTOMATIC or self.locked or \
                 self._override_active() or self.inputs_fresh_t is None:
             return False
+        if not self._listed(target):
+            return False                # 4.9: only a listed position
         if trigger is not None:
             self.trigger_q = trigger
         return self._auto_move(target, reason, guard=True)
@@ -6783,9 +6828,15 @@ class Aero(_Moving):
         self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, target])
         return True
 
+    def _listed(self, target):
+        return not self.discrete or target in dict(self.discrete).values()
+
     def local_move(self, target):
         """The element's own control (a button on a helmet vent): the rank
-        of the rider (actuator section 8, rule 1)."""
+        of the rider (actuator section 8, rule 1). None for a position a
+        discrete element does not list (4.9), as for the motion gate."""
+        if not self._listed(target):
+            return None
         proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)
@@ -6866,8 +6917,7 @@ class Aero(_Moving):
             if not self.input_records:
                 return None
             qids = list(self.input_records)
-            q = qids[self.record_n % len(qids)]
-            self.record_n += 1
+            q = qids[(self.record_n - 1) % len(qids)]
             return self.input_record_page(q)
         return self._aero_page1(page)
 

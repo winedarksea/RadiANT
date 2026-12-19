@@ -134,6 +134,9 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	    msg->len < 1u) {
 		return;
 	}
+	if (eq_kind.ant_message != NULL && eq_kind.ant_message(msg)) {
+		return;                 /* the kind's own channel */
+	}
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE &&
 	    msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID) {
@@ -417,6 +420,9 @@ int main(void)
 	if (rc != 0) {
 		LOG_ERR("RadiANT channel refused (0x%02x)", rc);
 		return 0;
+	}
+	if (eq_kind.ant_opened != NULL) {
+		eq_kind.ant_opened();
 	}
 #endif
 #if defined(CONFIG_EQUIPMENT_BLE)

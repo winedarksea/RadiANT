@@ -1041,6 +1041,30 @@ class AeroTests(unittest.TestCase):
         c.inputs(True)
         self.assertTrue(c.automatic_change(80, A.DR_SPEED))
 
+    def test_unlock_during_the_lock_motion_cancels_it(self):
+        # OWNER-PENDING (Aero.UNLOCK_DURING_LOCK_MOTION, "cancel")
+        c = make("aero", lock_position=100)
+        ctl = radiant(c)
+        app = radiant(c, KEY2, window=A.WINDOW_APP)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_LOCK}),
+                         (A.EXECUTING, A.R_NONE))
+        c.advance(200)
+        self.assertEqual(c.lock_state(), A.LOCK_MOVING)
+        self.assertEqual(run(c, app, {"opcode": A.OP_UNLOCK})[0], A.COMPLETED)
+        self.assertEqual((c.locked, c.lock_state()), (False, A.LOCK_UNLOCKED))
+        self.assertIsNone(c.motion)
+        at = c.position
+        c.advance(2000)
+        self.assertEqual((c.position, c.lock_state()), (at, A.LOCK_UNLOCKED))
+
+    def test_local_lock_runs_the_lock_motion(self):
+        c = make("aero", lock_position=100)
+        c.lock_now()
+        self.assertEqual((c.locked, c.lock_state()), (True, A.LOCK_MOVING))
+        c.advance(2000)
+        self.assertEqual((c.position, c.lock_state()),
+                         (100.0, A.LOCK_VERIFIED))
+
 
 class TireTests(unittest.TestCase):
     def test_not_configured(self):

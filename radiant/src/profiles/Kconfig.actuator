@@ -115,6 +115,17 @@ config RADIANT_ACT_SHIFTING
 	  map, a primary's forwarding to its group and the automatic chord,
 	  pages 1 and 2, declarations 16-19 and Gear Changer Data.
 
+config RADIANT_ACT_AERO
+	bool "the active aero element kind (kind 4, device type 0x64)"
+	default n
+	help
+	  src/profiles/radiant_act_aero.c: the active aero element of
+	  docs/radiant-future-components.md section 4 on the component core:
+	  positions (continuous or discrete), the lock and its re-lock at
+	  restart, automatic mode on input records with the four guards of
+	  4.6, the sample speed automation, page 2, declarations 16-20 and
+	  Aero Element Data.
+
 config RADIANT_ACT_DROPPER
 	bool "the dropper seatpost kind (kind 1, device type 0x73)"
 	default n

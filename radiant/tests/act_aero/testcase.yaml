@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The active aero element kind on the component core and its BLE binding.
+# Reached by the ztest job's `-T app/radiant/tests` (twister walks
+# subdirectories).
+tests:
+  radiant.act_aero:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
