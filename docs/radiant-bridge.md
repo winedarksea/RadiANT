@@ -1558,23 +1558,30 @@ the good path, not the only path.
 
 ### 8.4a Two fans, and they are not alternatives
 
-This document and `device-profiles.md` §5.2 both describe turning a fan on from
+This document and the fan kind of the Equipment Component Service
+(`radiant-future-components.md` §12, page map in `device-profiles.md` §3.27)
+both describe turning a fan on from
 a heart rate, and a reader can easily take them for two competing designs with
 one of them redundant. They are not. **They are the same rule evaluator driving
 two different fans, and which one applies is decided by the fan, not by us.**
 
 | The fan speaks | Where RadiANT firmware runs | Last hop | Specified in |
 |---|---|---|---|
-| **RadiANT** — device type `0x62` | **on the fan itself.** The fan is an ANT node with a descriptor, a schema and a command surface | ANT page `0x10` reliable command: `0x02` set level, `0x04` set mode | `device-profiles.md` §5.2 |
+| **RadiANT** — device type `0x62`, component kind 8 | **on the fan itself.** The fan is an Equipment Component: a RadiANT master with state pages, and the same service on BLE | An authenticated command: on RadiANT a page 32 burst (`MOVE_TO`, `0x28`, the speed in %; `SET_MODE`, `0x07`), on BLE the same body on the Control Point. The bridge holds a controller slot with the *head unit* role | `radiant-future-components.md` §12, `radiant-actuator.md` §14-15 |
 | **Matter, but not RadiANT** — an ordinary smart fan | **on the bridge only.** The fan has no ANT radio and never hears of RadiANT | Matter `On/Off` and `Level Control`, client-side, over Thread | this section |
 
 Two consequences worth stating, because each is easy to get backwards:
 
 - **The `0x62` path does not need this document at all.** A head unit with an
   ANT radio commands a `0x62` fan directly — no Thread, no Matter, no bridge, no
-  hub. That profile exists so a fan *vendor* can ship an ANT product, and
-  `device-profiles.md` §5.2's resolution of the auto-mode hole is what keeps it
-  implementable by a vendor with no ANT receiver in the product.
+  hub. That kind exists so a fan *vendor* can ship an ANT product, and the
+  rule that the head unit runs the control loop (the fan holds no thresholds
+  and hears no heart rate; `radiant-future-components.md` §12.2) is what keeps
+  it implementable by a vendor with no ANT receiver in the product. When the
+  bridge drives one, it is an ordinary controller in a *head unit* slot: its
+  commands are tagged with that slot's key, and the fan's own controls
+  override it until the fan's override timeout (10 minutes by default)
+  ends.
 - **The Matter path cannot use `0x62`, and no amount of profile work changes
   that.** The fan has no ANT radio. The only thing the bridge can send it is
   Matter, which is precisely why §8.4's client binding is the mechanism rather
