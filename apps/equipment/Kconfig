@@ -34,18 +34,23 @@ config EQUIPMENT_ANT
 
 config EQUIPMENT_BLE
 	bool "BLE: the Equipment Component GATT service"
-	depends on BT && BT_PERIPHERAL
+	depends on BT && BT_PERIPHERAL && BT_SMP && RADIANT_ACT
 	# The interlock apps/power_meter states: CONFIG_BT without the MPSL
 	# gate silently falls back to the null radio backend.
 	select RADIANT_BACKEND_NRF_GATE_MPSL if EQUIPMENT_ANT
 	select BT_LL_SOFTDEVICE
+	select RADIANT_BLE
+	select RADIANT_BLE_PAIRING_WINDOW
+	select RADIANT_BLE_ECOMP
 	help
-	  PLACEHOLDER until the BLE glue (Phase 3c, radiant/src/ble/
-	  radiant_ble_ecomp*) is merged: the Bluetooth stack is built and
-	  src/eq_ble.c says at boot that no GATT service runs, and the core
-	  declares no BLE transport, so page 49 never claims one that is not
-	  there. Phase 3c replaces src/eq_ble.c's body and adds its own
-	  symbols to ble.conf and dual.conf.
+	  The Equipment Component GATT service (radiant/src/ble/
+	  radiant_ble_ecomp*, docs/radiant-actuator.md section 23) on this
+	  app's core, started by src/eq_ble.c: Feature, Control Point, Status,
+	  Event, RACP and the kind's Data, the 23.8 advertising service data,
+	  and the 10.2 bonding (LE Secure Connections only, a bond only into a
+	  slot, never evicted, deleted with its slot). The core declares BLE
+	  only when the service starts. CONFIG_RADIANT_BLE_ECOMP_KIND must be
+	  the kind's number (ble.conf: the stub's 240).
 
 config EQUIPMENT_DEVICE_NUMBER
 	int "device number (0: from the chip's id)"

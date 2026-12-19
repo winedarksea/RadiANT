@@ -325,6 +325,12 @@ void radiant_ble_ecomp_svc_init(const struct radiant_act_io *app,
 				const struct radiant_ble_ecomp_kind *kind,
 				struct radiant_act_io *core_io);
 int radiant_ble_ecomp_svc_attach(struct radiant_act_core *core);
+/* An application that already guards the core with a lock of its own
+ * gives it here, before radiant_ble_ecomp_svc_init(), so that one lock
+ * covers both (it must be recursive: a k_mutex is). Without it the glue
+ * uses its own mutex, which the application must then take around its
+ * calls into the core (radiant_ble_ecomp_svc_lock()). */
+void radiant_ble_ecomp_svc_set_lock(void (*lock_fn)(void), void (*unlock_fn)(void));
 void radiant_ble_ecomp_svc_lock(void);
 void radiant_ble_ecomp_svc_unlock(void);
 /* Send what is queued (the io hooks do this themselves). */

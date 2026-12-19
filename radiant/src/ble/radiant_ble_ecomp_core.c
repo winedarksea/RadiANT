@@ -125,9 +125,9 @@ bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 		if (out->link == RADIANT_BLE_ECOMP_ALL) {
 			return true;
 		}
-		/* stored records and RACP answers: still the requester's
-		 * bonded, encrypted link when sent (23.6) */
-		if ((out->chr == CHR(RACP) || out->chr >= CHR(DATA))
+		/* stored records (the kind's Data to one link): still the
+		 * requester's bonded, encrypted link when sent (23.6) */
+		if (out->chr >= CHR(DATA)
 			    ? link_trusted(e, out->link)
 			    : link_live(e, out->link)) {
 			return true;

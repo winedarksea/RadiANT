@@ -67,14 +67,32 @@ static int64_t now_ms(void)
 	return k_uptime_get();
 }
 
+/* The application's own lock of the core, when it has one. */
+static void (*app_lock)(void);
+static void (*app_unlock)(void);
+
+void radiant_ble_ecomp_svc_set_lock(void (*lock_fn)(void), void (*unlock_fn)(void))
+{
+	app_lock = lock_fn;
+	app_unlock = unlock_fn;
+}
+
 void radiant_ble_ecomp_svc_lock(void)
 {
-	(void)k_mutex_lock(&lock, K_FOREVER);
+	if (app_lock != NULL) {
+		app_lock();
+	} else {
+		(void)k_mutex_lock(&lock, K_FOREVER);
+	}
 }
 
 void radiant_ble_ecomp_svc_unlock(void)
 {
-	(void)k_mutex_unlock(&lock);
+	if (app_unlock != NULL) {
+		app_unlock();
+	} else {
+		(void)k_mutex_unlock(&lock);
+	}
 }
 
 void radiant_ble_ecomp_svc_kick(void)

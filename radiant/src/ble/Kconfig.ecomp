@@ -36,12 +36,13 @@ if RADIANT_BLE_ECOMP
 
 config RADIANT_BLE_ECOMP_KIND
 	int "component kind (its Data characteristic's UUID alias)"
-	range 1 15
+	range 0 254
 	default 1
 	help
 	  The kind k of section 12.1: the Data characteristic is alias
 	  0x0100 + 16 k (1 seatpost 0x0110, 2 suspension 0x0120, ... 8 fan
-	  0x0180).
+	  0x0180; a manufacturer kind 240-254 0x1000-0x10E0). It must be the
+	  kind the core runs (its configuration's kind).
 
 config RADIANT_BLE_ECOMP_EXTRA_DATA
 	int "extra Data characteristics after the kind's Data (notify only)"
