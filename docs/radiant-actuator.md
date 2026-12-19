@@ -763,6 +763,8 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 4 | **RadiANT history replies are tagged, not encrypted**, in v1: anyone in range can read them, as with the live pages they repeat. Earlier-session history stays BLE only |
 | 5 | Three gaps are settled in Phase 2 of the build plan, with research and bench tests as needed: the RadiANT pairing channel and beacon bytes, the `X_AUTH` counter scheme on a component's page 1, and how app-route commands reach a remote |
 
+The Phase 2 designs for ruling 5 are drafted in section 28.
+
 
 ## 12. Common rules
 
@@ -889,7 +891,7 @@ the bottom three of a signed one), with five rules:
 - **Byte 7 of every kind's page 1 is free** for the `X_AUTH` tag
   ([radiant-security.md](radiant-security.md) section 3.2). A component
   that turns `X_AUTH` on sets its secured range to page 1 alone. Without
-  `X_AUTH` the byte is `0xFF`.
+  `X_AUTH` the byte is `0xFF`. Its counter scheme is drafted in section 28.2.
 
 ### 12.6 Measurement records and the quantity dictionary
 
@@ -1736,7 +1738,7 @@ byte 1.
 | 0, features | 2-5 feature bits, uint32 (section 4; 16-31 the kind's). 6 profile version, 1. 7 controller table size (slots, 1-15) |
 | 1, policy | 2 policy: bits 0-1 pairing policy (0 windowed, 1 open, 2 app route only, 3 reserved); bit 2 a remote window by the component's button; bit 3 the app route (*Add Controller*); bit 4 BLE needs security level 4; bit 5 speaks BLE; bit 6 speaks RadiANT; bit 7 reserved. 3 the role open pairing grants (section 15.6; `0xFF` none). 4 latency class: bits 0-3 RadiANT, bits 4-7 BLE; each 0 A, 1 B, 2 C, 3 D, 14 no command class, 15 the radio is absent. 5 communication-loss behaviour: 0 hold, 1 safe after T, 2 end momentary, 14 not applicable. 6-7 T, uint16, 1 s (`0xFFFF` none) |
 | 2, command set | 2-3 bitmap of opcodes `0x00`-`0x0F` (bit *n* = opcode *n*). 4-5 bitmap of the kind's `0x10`-`0x1F`. 6-7 bitmap of `0x20`-`0x2F` |
-| 3-255 | Reserved |
+| 3-255 | Reserved (section 28 drafts subpage 3 and subpage 1 byte 2 bit 7) |
 
 ### 18.3 Feature bits
 
@@ -2230,3 +2232,455 @@ README, never a real key.
 | 12.9 relative steps that add to a target | 6, 12.14 |
 | 12.10 forwarded rider input | 12.7 (command reason class 4), 12.10 |
 | 12.11 teach by buttons; room kept by role | 16.6, 12.20 |
+
+## 28. Phase 2 gap designs (draft, for owner ruling)
+
+**Status (2026-12-18): draft. Nothing in this section is frozen.** Ruling 5
+of section 11.1 left three gaps for Phase 2: the RadiANT pairing channel
+and beacon bytes, the `X_AUTH` counter on a component's page 1, and how
+app-route commands reach a remote. Each subsection gives the options and
+their cost, recommends one, and lays out the recommended bytes ready to
+freeze. Section 28.5 lists the questions for the owner. The bytes have
+reference vectors in `tests/vectors/ecomp/common.json` (the vectors whose
+section is `§28.x`), checked by `tools/check_ecomp_vectors.py` like the
+frozen ones.
+
+Four findings shaped the options:
+
+- **Bike Lights has no `X_AUTH` scheme to copy.** No light code uses
+  `radiant_sec`, and [radiant-eu-review.md](radiant-eu-review.md) says
+  authenticated light networks are not planned. The scheme to reuse is
+  `X_AUTH` itself ([radiant-security.md](radiant-security.md) section 3.2).
+- **Stock `X_AUTH` owns byte 1.** `radiant_sec_tx_transform()` writes the
+  slot counter into byte 1 of every secured page (`pay[1] = counter` in
+  `radiant_sec.c`), and every kind's page 1 holds SEQ and its mode or status
+  in byte 1. Stock `X_AUTH` also refuses a sparse channel and takes its time
+  anchor from a host (`0xF3`), which a listening component does not have.
+- **The device type is in the RadiANT tracking address.**
+  `radiant_frame_addr()` puts the device type byte, pairing bit included,
+  into the fifth address byte of a tracking frame. A master that sets the
+  ANT pairing bit changes the address every tracker listens for. A search
+  address carries no device type, so a searching receiver is not affected.
+- **Research** (Sonnet, 2026-12-18, public sources). ANT-FS moves a client
+  from a link beacon to another frequency with a `LINK` command, and the
+  beacon has a *pairing enabled* bit (ANT-FS Technical Specification Rev 2.2,
+  sections 11-12). The ANT pairing bit is bit 7 of the device type: a slave
+  with it set and a wildcard in its ID finds only masters that set it. The
+  Message Protocol advises keeping it 0 when any slave of a type may pair
+  with any master of that type (Rev 5.1, section 5.2.3.2). SRAM AXS and
+  Shimano Di2 pair by a button at the derailleur. Shimano's wireless
+  shifters have no Bluetooth: the E-TUBE app customises their buttons
+  through the rear derailleur, and their firmware is updated by wire. A
+  Garmin Edge Remote's keys are assigned on the Edge. No source showed an
+  authenticated gear broadcast to head units.
+
+### 28.1 Gap 1: the RadiANT pairing channel and beacon
+
+**Options.**
+
+| | Option | Cost | Gain |
+|---|---|---|---|
+| A | **A separate standard pairing channel**, as the guideline's section 5.5 table first put it and as ANT-FS does: a fixed RF channel, device type and 4 Hz period, sent only while a window is open. After the X25519 exchange the component hands the remote its operating channel ID | A second master channel and MPSL session during the window. A handover frame. A remote that searches one channel and then another. A new standard device type. The handover has nothing to say: the operating RF channel is fixed (ruling 2 of section 11.1), and the device number and type are on the air anyway | The operating channel does not change |
+| B | **The operating channel, with the ANT pairing bit set** for the window. A remote searches with device type *kind type* \| `0x80`, so only a component with an open window matches | Every tracker of the component (a head unit, a member gear changer following its primary, a controller keeping the channel open) loses it for the window, because the bit is in the tracking address. An ANT master changes its channel ID only when closed, which loses trackers on a stock chip too. Needs bench test BT-2 | The radio filters: a remote never locks onto a component without a window. It follows the Message Protocol's own pairing mechanism |
+| C | **The operating channel, unchanged, with pairing pages in its rotation** (recommended). The component sends page 60 while its window is open. A remote searches for the kind's device type with a wildcard device number, checks page 60, and answers on page 61 with acknowledged data | Two page numbers. A remote may first lock onto a component with no window and must skip it, at most 2.5 s each (section 28.1.2) | Nothing changes for trackers or for paired `ri` remotes. Nothing to hand over. It reuses the frame sets and the acknowledged-data input of `radiant_profile_enrol` |
+
+**Recommendation: C.** It adds two pages and no channel, it keeps every
+existing link working through the window, and it reuses the enrolment
+transport as section 10.1 already asked. The pairing bit stays 0, as the
+Message Protocol advises when any remote of a kind may pair with any
+component of it. A remote that cannot tell components apart at the radio
+pays at most a few seconds, once, while the rider holds two parts.
+
+#### 28.1.1 The channel during a window
+
+- The component's own channel: RF 57, its device type with the pairing bit
+  0, its device number, transmission type `0x05`, its period (section 13.1).
+  Nothing is closed, reopened or retuned.
+- A component on the standby grid **beacons at its awake rate** while a
+  window is open, so a remote's commands after it joins are as fast as
+  later ones.
+- **Page 60 takes every second message** while the window is open. Its
+  frames go in the order 0, 1, 2, 3, 0, 4, 5, 6 and then again: frame 0
+  every fourth page 60 message, so every eighth message. At the 4 Hz message
+  rate of a standby-grid kind (section 13.3, last item) or a fan, frame 0
+  comes every 2 s and the whole key set every 4 s. At 8 Hz, half that.
+- Page 1 keeps the other messages. The routine pages (extended state,
+  discovery, pages 52-57 and 80-82) pause for the window. Pages 33 and 34
+  still go when they must (section 13.3), and page 48 goes in the first
+  message of the window and every 32nd message after it.
+
+#### 28.1.2 How a controller finds a window
+
+The controller's pairing action (guideline section 5.5) starts it. It may
+be a remote, a head unit for an app window, or a gear changer joining
+another's group (shifting section 4).
+
+1. It opens a RadiANT slave search on RF 57: device number 0 (any), device
+   type the kind it pairs with (or 0 for any kind), transmission type 0
+   (any), with **proximity search** (ANT `0x71`; threshold bin 1 to start,
+   the maker's choice) and its transmit power lowered.
+2. On acquiring a master, it waits for page 60 frame 0 for **2.5 s**. A frame
+   0 whose window (byte 3) is the one it wants and whose room (byte 6) is
+   not 0 is a match.
+3. Otherwise it adds that device number to its **exclusion list** (ANT
+   `0x59`/`0x5A`) and searches again.
+4. A frame 0 with room 0 ends the attempt with *table full*: the rider sees
+   it at once, and no key is exchanged.
+5. The controller stays ready for 30 s (guideline section 5.5) and then
+   stops.
+
+The device number, device type and transmission type it acquired are the
+operating channel ID it keeps. That is the whole handover.
+
+#### 28.1.3 Page 60 frame 0: the window
+
+| Byte | Field |
+|---|---|
+| 0 | 60 |
+| 1 | `0x06`: frame 0 of a 7-frame set, `(index << 4) \| (count - 1)` |
+| 2 | Component kind (section 12.1) |
+| 3 | Bits 0-1 window: 1 remote (grants *rider remote*), 2 app (the configuration window), 0 and 3 reserved. Bit 2 also speaks BLE. Bit 3 page 1 carries `X_AUTH` (section 28.2). Bits 4-7 reserved |
+| 4-5 | Position: bytes 2-3 of declaration 1, as in the BLE service data (section 23.8) |
+| 6 | Room: slots still free for the role this window grants, after the room kept by role (section 12.20). 0 the table is full for it |
+| 7 | Time left in the window, uint8, 1 s |
+
+The window and BLE bits are the ones the BLE service data carries, so a
+controller that has both radios sees the same call on each. The role comes
+from the window, never from anything a controller sends (guideline section
+5.5).
+
+#### 28.1.4 Page 60 frames 1-6: the component's public key
+
+| Byte | Field |
+|---|---|
+| 0 | 60 |
+| 1 | `(index << 4) \| 6`, index 1-6: `0x16`, `0x26`, ... `0x66` |
+| 2-7 | Bytes 6 x (index - 1) to 6 x (index - 1) + 5 of the 36-byte set: the 32-byte X25519 public key, then bytes 0-3 of `CMAC(0^128, public key)` |
+
+This is the enrolment set of `radiant_profile_enrol` byte for byte: the
+same 36 bytes, the same set check, the same framing byte, and a fresh key
+pair per window under its scalar rule (the counter advances and is written
+before the key goes on the air). Only the page number is new, because
+`radiant_profile_compat` owns byte 0 there and the component owns it here.
+The component makes its key pair when the window opens, so the exchange
+waits for one scalar multiplication, not two.
+
+#### 28.1.5 Page 61: the controller's public key
+
+The controller sends its own 36-byte set as **six acknowledged-data
+messages**, each in the reply slot of a beacon, exactly as an enrolling
+receiver does (`radiant_profile_enrol_rx_frame()`):
+
+| Byte | Field |
+|---|---|
+| 0 | 61 |
+| 1 | `(index << 4) \| 5`, index 0-5: `0x05`, `0x15`, ... `0x55` |
+| 2-7 | Bytes 6 x index to 6 x index + 5 of the controller's 36-byte set |
+
+Frames are indexed and idempotent: a frame whose acknowledgement was lost
+is sent again, up to 4 times, and a repeat changes nothing. There is no
+role and no name in it. A component that is not in a window, or that has
+already sent its result, ignores page 61 and counts it (below). Page 61 is
+never broadcast.
+
+#### 28.1.6 Completion, the result frame and key confirmation
+
+- **One controller per window.** When the first complete set's check
+  verifies, the component keeps listening for **1 s**. A second, different
+  set in that time ends the window *failed*, for both (guideline section
+  5.5: it does not pick the stronger signal).
+- **The slot key.** Otherwise both sides compute `K_slot =
+  CMAC_PRK("RADIANT-act-slot\0" || PK_lo || PK_hi)` (section 10.1), and the
+  component gives it a slot with the window's role. The same controller
+  pairing again replaces its slot, by its fixed identity (section 16.4).
+- **The result frame** goes in place of the key set, in every second
+  message for 3 s, or until that controller's `Request Control` is
+  accepted:
+
+| Byte | Field |
+|---|---|
+| 0 | 60 |
+| 1 | `0x00`: a 1-frame set |
+| 2 | Status: 0 joined, 1 failed (two controllers answered), 2 table full, 3 refused (the window closed or the policy refuses), 4-255 reserved |
+| 3 | Slot, 0-14 (`0xFF` none) |
+| 4-7 | Key id of the new `K_slot`: bytes 0-3 of `CMAC(K_slot, "id")` (section 14.2), `0xFFFFFFFF` with no slot |
+
+- **The controller confirms the key.** It compares the key id with the one
+  it computed. A different id means another controller joined, or a man in
+  the middle: it shows *failed*. A match: it reads the session id from page
+  48, sends `Request Control` on page 32 with that slot, and the tagged
+  page 33 answer proves that both hold the same `K_slot`. It then sends its
+  `Describe Controller` records, and shows *joined* (guideline section
+  5.5: only after its `Request Control` was answered).
+- If the component holds a component `X_AUTH` root (section 28.2.4), the
+  wrapped root follows the result frame.
+- The window closes when the result is sent. A controller that saw no
+  result within 5 s of its last acknowledged frame shows *failed*.
+
+**Timers, in one place:**
+
+| Timer | Value |
+|---|---|
+| Window | 60 s (guideline section 5.5) |
+| Controller ready after its pairing action | 30 s |
+| Wait for frame 0 on one candidate | 2.5 s |
+| Collection after the first complete set | 1 s |
+| Retries of one page 61 frame | 4 |
+| Result frame on the air | 3 s, or until `Request Control` is accepted |
+| Controller's wait for the result | 5 s after its last acknowledged frame |
+| Wrapped root (section 28.2.4) | 3 passes of its 4 frames |
+
+**Counted:** windows opened, completed, failed by two controllers, page 61
+frames ignored outside a window or after the result. They go on page 53
+as a record type in Phase 3, if the owner wants them on the air at all.
+
+**What it changes elsewhere, at freeze:** the RadiANT column of the
+guideline's table in section 5.5 says "one standard pairing channel" and
+"hands over its operating channel". With option C it would say "its own
+channel, page 60" and "nothing to hand over: the remote keeps the channel
+ID it found".
+
+### 28.2 Gap 2: `X_AUTH` on a component's page 1
+
+**Options.**
+
+| | Option | Cost | Gain |
+|---|---|---|---|
+| A | **Stock `X_AUTH`, unchanged**, secured range page 1 | Byte 1 of every kind's page 1 (SEQ and the mode or status nibble) is overwritten by the counter, so all eight page 1 layouts would be frozen again. A standby-grid component is sparse, which stock `X_AUTH` refuses. A listening component has no host to give it the epoch and anchor (`0xF3`) | No new code |
+| B | **The same spread MAC, counted by message index** (recommended). The tag, window, lag, verdicts and judgement budget of stock `X_AUTH`; but the counter is the component's message index, which is not on the air: a receiver counts it from time, anchored by a new page 49 subpage 3. Optional per component, and declared | One draft subpage. A counter source in `radiant_sec` that takes the index from the caller instead of byte 1 and `0xF3`. A rotation rule | Page 1 stays as frozen. A keyed listener, such as a fairing hearing a brake, can verify the state it acts on |
+| C | **No broadcast authentication in v1.** Byte 7 stays `0xFF`. A slot holder that wants verified state reads it with a tagged Query (section 14.3), or over BLE, whose link is encrypted | None now | Nothing to build. A direct listener acts on unverified state, which owner ruling 2026-12-14 allows (section 12.3). Byte 7 stays free for v2 |
+
+**Recommendation: B, optional per component.** It reuses every rule of
+`X_AUTH` that is hard to get right (the lagged window, the fail-safe
+verdicts, the judgement budget and the re-anchor), changes no frozen page,
+and costs nothing on a component that leaves it off. **C is the honest
+alternative** if the owner wants no new mechanism in v1: no kind needs a
+verified broadcast to work, and a slot holder can always ask for a tagged
+copy. A is not viable.
+
+#### 28.2.1 Optional, and declared
+
+- **Declared** in page 49 subpage 1, byte 2 bit 7 (reserved until now):
+  *page 1 carries `X_AUTH`*. Page 60 frame 0 byte 3 bit 3 shows the same.
+  With it, the component sends page 49 subpage 3.
+- **Off** (the default): byte 7 of page 1 is `0xFF`, as frozen.
+- **BLE does not use it.** A bonded BLE link is encrypted, so a BLE client
+  already has authentic state. The Feature characteristic's copy of the
+  policy byte shows the bit for a client that also listens on RadiANT.
+
+#### 28.2.2 The counter: the message index
+
+- **The message index** counts the component's message periods since its
+  session id was drawn: a uint32 that never goes back within a session.
+  The message period is the observer period of section 13.1: 8190 counts on
+  the standby grid (a page repeated over 30 slots is one message, as
+  section 13.3 already says), 4096 for brake, aero, tire and strength, 8192
+  for the fan. Every message period carries at least one frame, awake or in
+  standby, so the index is never sparse.
+- **Through sleep** the index follows the component's clock, as the session
+  does (section 6). A component whose clock stops in sleep resumes above the
+  last index it used, and says so in subpage 3 in its first message after
+  waking.
+- **A receiver** sets the index of each message it hears from time: the
+  anchor's index plus the number of message periods since the anchor,
+  rounded to the nearest. It takes its first anchor from subpage 3, and
+  moves it only on a verified window, by the stock rule: the first one in
+  full, then at most a sixteenth of a period per window
+  ([radiant-security.md](radiant-security.md) section 3.1). With no counter
+  byte on the air, the drift it tolerates is half a message period: 125 ms
+  at 4 Hz, about 20 minutes without a verified window at a combined 100 ppm
+  (10 minutes at 8 Hz). After a longer gap it takes the next subpage 3
+  again.
+
+#### 28.2.3 Page 49 subpage 3: the `X_AUTH` anchor
+
+| Byte | Field |
+|---|---|
+| 0 | 49 |
+| 1 | 3 |
+| 2 | W, the window: 2, 4 or 8 |
+| 3-6 | Message index of this message, uint32 |
+| 7 | Reserved |
+
+Sent only when page 1 carries `X_AUTH`: in the discovery rotation with
+subpages 0-2, in the first message after waking, and after a new session
+id. It is not authenticated. A wrong index only makes windows fail, which
+is fail-safe.
+
+#### 28.2.4 The key
+
+- **One 16-byte root per component**, `K_root`, as every secured channel
+  has ([radiant-security.md](radiant-security.md) section 3.4). It is the
+  group key section 10.3 already names for the state pages.
+- `K_auth = radiant_sec_kdf(K_root, "auth", session_id, devnum)`: the
+  existing KDF and label, with the **session id in the epoch field**. A new
+  session changes the key, so no index is ever reused under one key.
+- **Delivered** in one of two ways:
+  1. **After a RadiANT pairing** (section 28.1.6), wrapped exactly as
+     enrolment wraps a root: `pair_wrap_root` with the same DH output and
+     the two public keys, the labels `RADIANT-enrl-wrap` and
+     `RADIANT-enrl-wmac`, domain `0x06`. The 24 bytes go as a 4-frame set on
+     page 60, byte 1 `(index << 4) | 3` (`0x03`, `0x13`, `0x23`, `0x33`),
+     bytes 2-7 the bytes 6 x index to 6 x index + 5, for 3 passes. A
+     controller that missed them all pairs again. A component with
+     `X_AUTH` off sends no root frames.
+  2. **Out of band**, for a listener that is not a controller: a direct
+     listener's binding is the maker's business in v1 (section 12.3), with
+     the key ([radiant-security.md](radiant-security.md) section 8).
+- Not over BLE in v1: a BLE client does not need it (28.2.1).
+- **No revocation per receiver**, as for every group key
+  ([radiant-security.md](radiant-security.md) section 7.3). Removing a slot
+  does not change the root. A factory reset draws a new one.
+
+#### 28.2.5 The tag
+
+- A **window** is W consecutive message indices, starting at a multiple of
+  W. Only page 1 is absorbed: a message of another page is a hole, and costs
+  that window and the one before it, as a clear slot does under stock
+  `X_AUTH`.
+- `tag = trunc_8W(CMAC(K_auth, nonce_block || p_0[0..6] || ... || p_W-1[0..6]))`,
+  where `nonce_block` is the stock block of
+  [radiant-security.md](radiant-security.md) section 3.3 with the window's
+  first index in it: epoch field the index's high 16 bits, counter field its
+  low 16 bits, domain `0x02`. Below 2^16 it is exactly the stock spread tag
+  with epoch 0. The key already carries the session id.
+- **Byte 7 of page 1** in message *m* is byte *m* mod W of the previous
+  window's tag, and `0x00` in the first window of a session, as stock.
+  Repeats of one message carry the same byte.
+
+#### 28.2.6 Rotation, W, and the receivers
+
+- **Whole windows for routine pages.** With `X_AUTH` on, a component sends
+  its routine pages (extended state, discovery, pages 52-57, 80-82) in whole
+  windows: W consecutive messages of other pages, starting at a window
+  boundary. A page that must go out at once (page 33 after a change, page
+  34, page 48 after *rejected: stale session*) may break a window. That is
+  the alignment stock `X_AUTH` deferred because a host writes its pages, and
+  a component's own firmware writes its rotation.
+- **W is declared** in subpage 3. Recommended **W = 4**: a 32-bit tag, for
+  a listener that acts on what it hears. W = 2 gives about 9 hours per
+  expected forged window at 4 Hz ([radiant-security.md](radiant-security.md)
+  section 7.5), enough for a display.
+- **A receiver without the key** reads page 1 as the telemetry it is and
+  ignores byte 7. Every receiver ignores page 1 byte 7 unless it holds the
+  key.
+- **A receiver with the key** gets stock `X_AUTH` behaviour: data at once,
+  marked unverified, and the verdict W to 2W-1 messages later. A direct
+  listener that verifies uses only verified values (section 12.3).
+- **The freshness limit.** The session id is random, not a rising epoch,
+  so a recording of an earlier session verifies under that session's key
+  if a receiver is fed its page 48 and subpage 3. A slot holder learns the
+  current session id with authority from any tagged answer, because `B0`
+  binds it. A pure listener has the limit stock `X_AUTH` has without a host
+  ([radiant-security.md](radiant-security.md) section 7.6).
+
+**Code it reuses, and what is new (Phase 3):** the window, tag, verdict,
+budget and re-anchor code of `radiant_sec` as it stands. New: a counter
+source where the transmitter passes the message index and the receiver
+derives it from time and subpage 3, in place of byte 1 and `0xF3`.
+
+### 28.3 Gap 3: how app commands reach a remote
+
+**What an app configures about a remote** is held by the component, not by
+the remote: the input map (common parameter 9), the resolved assignments
+(parameter 10), the role (`Set Controller Role`), removal (`Remove
+Controller`) and teaching (`Teach`). The remote sends its control
+description itself (section 16.4). What remains on the remote (its light,
+its sleep, which action pairs it, its firmware) is the maker's. Shimano's
+wireless shifters work the same way: the app customises them through the
+derailleur, and the shifter has no Bluetooth.
+
+**Options.**
+
+| | Option | Cost | Gain |
+|---|---|---|---|
+| A | **BLE to the remote** (the guideline's section 5.6 as written): a controller-side GATT service for the slot key and channel, and a code format | A new service on the remote side, and a code format. It cannot reach a RadiANT-only lever, which is the case this gap asks about | An app can add a BLE-capable remote with no window |
+| B | **Through the component**: a relay command and a mailbox per slot on the component, read by the remote when it next opens its channel | A new common mechanism, state per slot, and a remote that must keep its channel open after a press to read the mailbox. It relays settings the component already holds | Reaches a RadiANT-only remote |
+| C | **Nothing reaches the remote in v1** (recommended). The app configures the remote's behaviour on the component, over its own link. A RadiANT-only remote pairs by the window (section 28.1). `Add Controller` with transport 0 stays as frozen: the app hands the remote `K_slot` "by its own means", which is a maker's own app reaching its own remote | None | Works for every remote today, because every standard setting of a remote is a setting of the component |
+
+**Recommendation: C.** Every standard setting already lives on the
+component, so there is nothing a standard command would carry to the
+remote. A RadiANT-only lever is configured through its gear changer, as
+Shimano's are, and pairs by the button window. The guideline's sentence
+"the app's commands to the remote, and the format of the codes, are fixed
+in Phase 1" (section 5.6) would read: "not standardised in v1; a maker's
+app reaches its own remote by its own means". A remote that also has BLE
+can still be added by the app route when its maker provides one.
+
+### 28.4 Bench tests proposed
+
+No hardware is needed to freeze 28.3. Sections 28.1 and 28.2 each hinge on
+one on-air figure. Images are built in Phase 3, when the pages exist.
+
+**BT-1: finding a window on a busy RF 57** (section 28.1, option C).
+
+- **Boards.** Feather: the component, a gear changer image with the page 60
+  rotation, on MPSL with BLE advertising. Pro Micro: the lever, searching as
+  in section 28.1.2, with proximity bin 3. L15 and the TI LaunchXL with
+  `act_master.py`: six other `0x67` masters with no window, three at 120 Hz
+  and three at 4 Hz. One 4 Hz heart-rate simulator as a neighbour. A second
+  pair (L15 component, nRF5340 DK lever) for the two-windows arm.
+- **Runner.** A new `tools/ec_pair_bench.py`, modelled on
+  `archive/spikes/act_latency/tools/act_pairs.py`: it opens the window,
+  triggers the pairing action by GPIO, and reads both boards' logs.
+- **Arms.** (a) 100 pairings, the lever 0.5 m from the component, the other
+  masters 1-3 m away. (b) The same, with a second window open 3 m away at
+  the same time. (c) While the window is open, a lever already paired keeps
+  pressing (200 presses), and an observer tracks the component.
+- **Measure.** Time from the pairing action to the result frame and to
+  *joined*. Candidates skipped. Wrong joins. Failures. In (c), presses lost
+  and their latency, and observer search events.
+- **Pass.** P95 to *joined* ≤ 10 s. 0 wrong joins. ≥ 98 % succeed in (a)
+  and (b). In (c), 0 presses lost, latency within the room's spread of the
+  same image with no window, and no observer search event.
+
+**BT-2: the pairing bit on an open master** (only if the owner prefers
+option B). Feather component sets and clears bit 7 of its device type
+while open. Arms: an observer tracking it, a paired `ri` lever pressing, a
+stock ANT USB stick tracking it. Measure track loss, searches and lost
+presses. **Pass:** no tracker loses the component. Expect a fail, from the
+tracking address.
+
+**BT-3: how much of page 1 verifies** (section 28.2, option B).
+
+- **Boards.** Feather: the component with page 1 `X_AUTH`, W = 2 and W = 4,
+  awake and in standby, on MPSL with a busy BLE link. L15: an observer at
+  8190 counts that logs every raw frame with its time. Pro Micro: an
+  injector that sends forged page 1 frames on the same channel ID.
+- **Runner.** A new `tools/ec_xauth_bench.py` that verifies the logged
+  frames offline with `tools/radiant_crypto.py`, by the receiver rules of
+  section 28.2.2. No dongle firmware is needed.
+- **Measure.** The share of page 1 messages in verified windows. Forged
+  frames judged verified. Detection latency. Resynchronisation after a 30
+  minute sleep.
+- **Pass.** ≥ 90 % verified at W = 4 awake and in standby, with BLE busy.
+  0 forged frames verified. Locked again within one subpage 3 interval of
+  waking.
+
+### 28.5 Owner decisions
+
+Each question lists the recommended option first.
+
+1. **Where does a component show its pairing window on RadiANT?**
+   (a) On its own operating channel, with page 60 in its rotation and the
+   controller's key on page 61 (section 28.1, option C). (b) On its own
+   channel with the ANT pairing bit set, if BT-2 passes. (c) On a separate
+   standard pairing channel with a handover, as ANT-FS does.
+2. **Page numbers.** (a) 60 for the component's pairing frames and 61 for
+   the controller's (both in the reserved 60-69). (b) Others the owner
+   names.
+3. **`X_AUTH` on page 1.** (a) The stock spread MAC counted by message
+   index, optional per component and declared, with page 49 subpage 3
+   (section 28.2, option B). (b) None in v1: byte 7 stays `0xFF`, and a slot
+   holder uses a tagged Query or BLE. (c) Stock `X_AUTH`, with every page 1
+   laid out again around byte 1.
+4. **How a controller gets the `X_AUTH` root.** (a) Wrapped after a
+   RadiANT pairing, or out of band. (b) Out of band only.
+5. **The recommended W.** (a) 4. (b) 2.
+6. **App commands to a remote.** (a) None in v1: every standard setting
+   of a remote is on the component, and a RadiANT-only remote pairs by the
+   window (section 28.3, option C). (b) A relay through the component.
+   (c) A BLE service on the remote.
+7. **The guideline.** (a) When these are ruled, sections 5.5 and 5.6 of
+   [radiant-dual-radio.md](radiant-dual-radio.md) are updated to match.
+   (b) They stay as they are, and this section says where it departs.

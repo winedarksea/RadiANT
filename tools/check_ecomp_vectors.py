@@ -22,6 +22,10 @@ Two passes over tests/vectors/ecomp/*.json:
    tools/test_ecomp_vectors.py, which also runs this script under unittest
    discover. A fan page 1 vector may carry `rounding` (target, steps,
    lowest): its requested speed must be the rounding rule's result.
+3. **Section 28 drafts** (Phase 2 gap designs, for owner ruling): the
+   pairing pages 60 and 61, page 49 subpage 3, `K_slot` from a pairing
+   exchange, and the component `X_AUTH` key and window tag. They are checked
+   here like the frozen bytes, so a ruling can freeze them as they stand.
 
 Exit status 0 when everything agrees, 1 otherwise. Standard library only.
 """
@@ -93,11 +97,18 @@ COMMON_PAGES = {
     49.1: [k(1, 0, 8, 1), f("pairing_policy", 2, 0, 2),
            f("button_window", 2, 2, 1), f("app_route", 2, 3, 1),
            f("ble_level4", 2, 4, 1), f("has_ble", 2, 5, 1),
-           f("has_radiant", 2, 6, 1), k(2, 7, 1, 0), f("open_role", 3),
+           f("has_radiant", 2, 6, 1), f("x_auth", 2, 7, 1), f("open_role", 3),
            f("latency_radiant", 4, 0, 4), f("latency_ble", 4, 4, 4),
            f("comm_loss", 5), f("t_s", 6, 0, 16)],
     49.2: [k(1, 0, 8, 2), f("set_00", 2, 0, 16), f("set_10", 4, 0, 16),
            f("set_20", 6, 0, 16)],
+    # Section 28 drafts.
+    49.3: [k(1, 0, 8, 3), f("w", 2), f("message_index", 3, 0, 32)],
+    60.0: [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
+           f("has_ble", 3, 2, 1), f("x_auth", 3, 3, 1), k(3, 4, 4, 0),
+           f("position", 4, 0, 16), f("room", 6), f("remaining_s", 7)],
+    60.9: [k(1, 0, 8, 0x00), f("status", 2), f("slot", 3),
+           f("key_id", 4, 0, 32)],
     50.0: [f("parameter", 1), k(2, 0, 8, 0), f("type", 3),
            f("writable", 4, 0, 1), f("list", 4, 1, 1),
            f("stationary", 4, 2, 1), f("persists", 4, 3, 1),
@@ -205,6 +216,10 @@ KIND_PAGES = {
     },
 }
 
+# Fields a frozen layout gained in a section 28 draft: absent means 0, so
+# the vectors written before the draft still encode.
+OPTIONAL = {"x_auth"}
+
 # A page 1 leaves byte 7 to X_AUTH: no layout may touch it.
 PAGE1_FREE_BYTE = 7
 
@@ -223,11 +238,14 @@ def encode(layout, fields, page, length=8, errors=None, used=None):
             _, byte, bit, width, value = item
         else:
             name, byte, bit, width = item
-            if name not in fields:
+            if name not in fields and name in OPTIONAL:
+                value = 0
+            elif name not in fields:
                 errors.append("missing field %r" % name)
                 continue
-            value = fields[name]
-            used.add(name)
+            else:
+                value = fields[name]
+                used.add(name)
             if value < 0:
                 value += 1 << width
             if not 0 <= value < (1 << width):
@@ -317,6 +335,8 @@ def check_page(kind, vec, errors):
             used.add(meta)
     if page in (32, 35) or (page == 33 and len(raw) == 16):
         return check_tagged(vec, raw, errors)
+    if page in (60, 61):
+        return check_pairing(vec, raw, errors)
     layout = page_layout(kind, vec, fields)
     if layout is None:
         errors.append("no layout for page %d in %s" % (page, kind))
@@ -388,6 +408,78 @@ def check_tagged(vec, raw, errors):
         errors.append("encodes to %s" % out.hex().upper())
 
 
+# Section 28.1: the pairing frames. A frame set is named by byte 1,
+# (index << 4) | (count - 1), the convention of radiant_profile_enrol.
+SLOT_LABEL = b"RADIANT-act-slot\x00"
+KEY_SET_FRAMES = 6
+BEACON_COUNT = 1 + KEY_SET_FRAMES          # frame 0, then the key set
+ROOT_FRAMES = 4
+
+
+def key_set(pubkey):
+    """The 36-byte set: the public key, then bytes 0-3 of CMAC(0^128, key)."""
+    return pubkey + CRYPTO.cmac(bytes(16), pubkey)[:4]
+
+
+def k_slot(shared, pub1, pub2):
+    lo, hi = sorted((bytes(pub1), bytes(pub2)))
+    prk = CRYPTO.cmac(bytes(16), bytes(shared))
+    return CRYPTO.cmac(prk, SLOT_LABEL + lo + hi)
+
+
+def check_pairing(vec, raw, errors):
+    fields = vec["fields"]
+    page = vec["page"]
+    frame = fields.get("frame")
+    out = bytearray([0xFF] * 8)
+    out[0] = page
+    if page == 60 and frame == "beacon":
+        used = {"frame"}
+        out = encode(COMMON_PAGES[60.0], fields, 60, 8, errors, used)
+        unknown = set(fields) - used
+        if unknown:
+            errors.append("fields not in the layout: %s" % sorted(unknown))
+    elif page == 60 and frame == "result":
+        out = encode(COMMON_PAGES[60.9], fields, 60, 8, errors, set())
+        if "k_slot" in fields:
+            want = int.from_bytes(
+                CRYPTO.cmac(bytes.fromhex(fields["k_slot"]), b"id")[:4],
+                "little")
+            if fields["key_id"] != want:
+                errors.append("key_id is not the key id of k_slot (%d)"
+                              % want)
+    elif frame == "key":
+        index = fields["index"]
+        data = key_set(bytes.fromhex(fields["pubkey"]))
+        if page == 60:
+            if not 1 <= index <= KEY_SET_FRAMES:
+                errors.append("a page 60 key frame is index 1-6")
+                return
+            chunk, count = index - 1, BEACON_COUNT
+        else:
+            if not 0 <= index < KEY_SET_FRAMES:
+                errors.append("a page 61 key frame is index 0-5")
+                return
+            chunk, count = index, KEY_SET_FRAMES
+        out[1] = (index << 4) | (count - 1)
+        out[2:8] = data[6 * chunk:6 * chunk + 6]
+    elif page == 60 and frame == "root":
+        index = fields["index"]
+        wrapped = CRYPTO.pair_wrap_root(
+            bytes.fromhex(fields["shared"]), bytes.fromhex(fields["pub_a"]),
+            bytes.fromhex(fields["pub_b"]), bytes.fromhex(fields["k_root"]))
+        if not 0 <= index < ROOT_FRAMES:
+            errors.append("a root frame is index 0-3")
+            return
+        out[1] = (index << 4) | (ROOT_FRAMES - 1)
+        out[2:8] = wrapped[6 * index:6 * index + 6]
+    else:
+        errors.append("no pairing frame %r on page %d" % (frame, page))
+        return
+    if bytes(out) != raw:
+        errors.append("encodes to %s" % bytes(out).hex().upper())
+
+
 def check_crypto(vec, errors):
     fields = vec["fields"]
     what = vec["crypto"]
@@ -401,6 +493,35 @@ def check_crypto(vec, errors):
             errors.append("kdf_block computed %s" % block.hex().upper())
     elif what == "key id":
         out = CRYPTO.cmac(bytes.fromhex(fields["k_slot"]), b"id")[:4]
+    elif what == "K_slot":
+        out = k_slot(bytes.fromhex(fields["shared"]),
+                     bytes.fromhex(fields["pub_a"]),
+                     bytes.fromhex(fields["pub_b"]))
+    elif what == "K_auth, component":
+        out = CRYPTO.kdf(bytes.fromhex(fields["k_root"]), "auth",
+                         fields["session_id"], fields["devnum"])
+    elif what == "X_AUTH window tag, component":
+        k_auth = CRYPTO.kdf(bytes.fromhex(fields["k_root"]), "auth",
+                            fields["session_id"], fields["devnum"])
+        start = fields["window_start"]
+        packets = [bytes.fromhex(x) for x in fields["pages"]]
+        if start % len(packets):
+            errors.append("window_start is not a multiple of W")
+        if any(pkt[0] != 1 for pkt in packets):
+            errors.append("a component window holds page 1 alone")
+        message = CRYPTO.nonce_block(start >> 16, fields["devnum"],
+                                     start & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
+        for pkt in packets:
+            message += pkt[:7]
+        out = CRYPTO.cmac(k_auth, message)[:len(packets)]
+        if len(packets) not in (2, 4, 8):
+            errors.append("W must be 2, 4 or 8")
+        elif start < 0x10000:
+            # Below 2^16 the nonce is X_AUTH's own: the stock spread tag.
+            stock = CRYPTO.spread_tag(k_auth, 0, fields["devnum"], start,
+                                      packets)
+            if stock != out:
+                errors.append("differs from radiant_crypto.spread_tag")
     elif what == "B0":
         out = b0(fields["direction"], int(fields["device_type"], 16),
                  fields["devnum"], fields["session_id"], fields["slot"],

@@ -67,7 +67,13 @@ One JSON object per file:
     `"Equipment Component Status"`, `"Seatpost Data"`, ...). An optional
     `"mtu"` (default 23) says at which ATT_MTU a notification was built.
   - `"crypto": "name"`: a derived value with no page of its own: `K_open`,
-    `K_sess`, `key id`, `B0`.
+    `K_sess`, `key id`, `B0`; and the section 28 drafts `K_slot` (from a
+    stand-in DH output and the two public keys), `K_auth, component` and
+    `X_AUTH window tag, component` (`pages` lists the W page 1 packets).
+- **Section 28 drafts** in `common.json`: pages 60 and 61 carry
+  `"frame"`: `"beacon"`, `"key"` (with `index` and `pubkey`), `"result"` or
+  `"root"` (with `index`, `k_root` and the pairing inputs), and page 49
+  subpage 3. They are drafts for an owner ruling, checked like the rest.
 - **`fields`** are the values in the units of the specification. Names are
   lower case with underscores. Phase 1b's files also use dotted names
   (`group.field`) and lists named `groups` or `records`; the schema accepts
