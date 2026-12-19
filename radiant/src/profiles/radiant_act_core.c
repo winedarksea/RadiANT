@@ -1254,6 +1254,11 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 			*reason = R(NOT_SUPPORTED);
 			return true;
 		}
+		if (f->incomplete) {
+			/* the value is not the length its type fixes (15.1) */
+			*reason = R(INVALID_PARAMETER);
+			return true;
+		}
 		if (pd->flags & RADIANT_ACT_PD_LIST) {
 			if ((f->has_index ? f->index : 0xFFu) >= pd->list_length) {
 				*reason = R(OUT_OF_RANGE);
@@ -1318,6 +1323,9 @@ static void s28_request_control_accepted(struct radiant_act_core *c,
 					 const struct radiant_act_proc *p);
 static void s28_window_opened(struct radiant_act_core *c);
 static void s28_window_closed(struct radiant_act_core *c);
+static void s28_power_lost(struct radiant_act_core *c);
+static bool remove_slot(struct radiant_act_core *c, uint8_t index,
+			uint8_t cause);
 static bool s28_may_remove(struct radiant_act_core *c,
 			   const struct radiant_act_slot *s);
 static void s28_slot_removed(struct radiant_act_core *c,
@@ -1435,11 +1443,18 @@ static bool remove_slot(struct radiant_act_core *c, uint8_t index, uint8_t cause
 		return false;
 	}
 	gone = c->slots[index];
+	/* the freed entry keeps no key (C6): K_slot and K_sess are wiped */
+	radiant_sec_wipe(c->slots[index].k_slot, sizeof(c->slots[index].k_slot));
+	radiant_sec_key_destroy(&c->slots[index].k_sess);
+	c->slots[index].has_key = false;
 	c->slots[index].used = false;
+	if (c->removed_key_valid) {
+		radiant_sec_key_destroy(&c->removed_k_sess);
+	}
 	c->removed_key_valid = gone.has_key;
 	c->removed_slot = index;
 	if (gone.has_key) {
-		c->removed_k_sess = gone.k_sess;
+		c->removed_k_sess = gone.k_sess; /* its own removal's answer */
 	}
 	for (uint8_t g = 0; g < RADIANT_ACT_GESTURES; g++) {
 		if (c->gestures[g].used && c->gestures[g].slot == index) {
@@ -1458,6 +1473,7 @@ static bool remove_slot(struct radiant_act_core *c, uint8_t index, uint8_t cause
 	radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
 	nvm(c, RADIANT_ACT_NVM_SLOT, index);
 	s28_slot_removed(c, &gone);
+	radiant_sec_wipe(&gone, sizeof(gone));
 	return true;
 }
 
@@ -1922,14 +1938,16 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	if (s->pending && op != OP(REQUEST_CONTROL)) {
 		return refuse(c, p, ST(REJECTED), R(NOT_PERMITTED));
 	}
-	if (p->cls == CLS(SESSION)) {
-		if (proc_age(c, p) > p->max_age_ms) { /* 14.1 check 7 */
-			if (op == OP(REQUEST_CONTROL) && s->pending &&
-			    s->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
-				s28_confirm(c, s);
-			}
-			return refuse(c, p, ST(EXPIRED), R(NONE));
+	/* 14.1 check 7, the age: the last of the frame's checks, ahead of the
+	 * role, the parameters and the state the opcode's own checks read */
+	if (proc_age(c, p) > p->max_age_ms) {
+		if (op == OP(REQUEST_CONTROL) && s->pending &&
+		    s->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
+			s28_confirm(c, s); /* whatever its result (28.1.6) */
 		}
+		return refuse(c, p, ST(EXPIRED), R(NONE));
+	}
+	if (p->cls == CLS(SESSION)) {
 		return session_command(c, s, p);
 	}
 	if (!s->session_active) {
@@ -1953,9 +1971,6 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	}
 	if (verdict == V_IN_SERVICE && c->mode != ST(MODE_SERVICE)) {
 		return refuse(c, p, ST(BLOCKED), R(MODE));
-	}
-	if (proc_age(c, p) > p->max_age_ms) {
-		return refuse(c, p, ST(EXPIRED), R(NONE));
 	}
 	if (p->cls == CLS(CONFIG)) {
 		if (c->has_config_holder && c->config_holder != slot_index &&
@@ -2077,10 +2092,25 @@ struct emitter {
 	page_fn fn;
 	void *ctx;
 	int n;
+	int limit;      /* > 0: at most this many pages, then `full` */
+	bool full;
 };
+
+/* True once the emitter has taken its limit: a long list stops building
+ * pages no one will take (an unauthenticated page 70, 22). */
+static bool emitter_full(struct emitter *e)
+{
+	if (e->limit > 0 && e->n >= e->limit) {
+		e->full = true;
+	}
+	return e->full;
+}
 
 static void emit(struct emitter *e, const uint8_t page[8])
 {
+	if (emitter_full(e)) {
+		return;
+	}
 	e->n++;
 	if (e->fn != NULL) {
 		e->fn(e->ctx, page);
@@ -2351,8 +2381,9 @@ static void page53_failed(const struct radiant_act_core *c, struct emitter *e)
 		const struct radiant_act_slot *s = &c->slots[i];
 
 		if (s->used && s->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
-			radiant_act_p53_failed_encode(i, s->failed_tags,
-						      c->rate.capped, page);
+			/* byte 6 is the total row's only: 0xFF here (20.2) */
+			radiant_act_p53_failed_encode(i, s->failed_tags, 0xFFu,
+						      page);
 			emit(e, page);
 		}
 	}
@@ -2364,13 +2395,18 @@ bool radiant_act_declaration(struct radiant_act_core *c, uint8_t i,
 	uint8_t v[6];
 
 	if (i == 0u) {
-		v[0] = 0; /* scheme */
-		v[1] = (uint8_t)(c->cfg.position & 0xFFu);
+		/* bytes 2-3: the scheme, then the position in it (FC 2.12);
+		 * cfg.position holds them as the beacon and the service data
+		 * carry them, little-endian */
+		v[0] = (uint8_t)(c->cfg.position & 0xFFu);
+		v[1] = (uint8_t)(c->cfg.position >> 8);
 		radiant_act_p57_encode(1, v, 2, out);
 		return true;
 	}
 	if (i == 1u) {
-		v[0] = c->has_battery ? 1u : 0xFFu;
+		/* 12.13, 21 declaration 4: a component with no battery is
+		 * mains-powered (2), not unknown */
+		v[0] = c->has_battery ? 1u : 2u;
 		v[1] = c->has_battery ? 1u : 0u;
 		radiant_act_p57_encode(4, v, 2, out);
 		return true;
@@ -2483,7 +2519,8 @@ static int requested_pages(struct radiant_act_core *c,
 				return -1;
 			}
 			for (unsigned i = d2 == 0xFFu ? 0u : d2;
-			     i < (d2 == 0xFFu ? pd->list_length : d2 + 1u); i++) {
+			     i < (d2 == 0xFFu ? pd->list_length : d2 + 1u) &&
+			     !emitter_full(e); i++) {
 				page51(c, pd, (uint8_t)i, page);
 				emit(e, page);
 			}
@@ -2768,6 +2805,8 @@ static void answer_pages_begin(struct answer_ctx *a, struct emitter *e,
 	e->fn = answer_one;
 	e->ctx = a;
 	e->n = 0;
+	e->limit = 0;
+	e->full = false;
 }
 
 static void op_get_descriptor(struct radiant_act_core *c,
@@ -3721,23 +3760,25 @@ static bool can_repeat(struct radiant_act_core *c)
 static void repeat_step(struct radiant_act_core *c, struct radiant_act_gesture *g,
 			int32_t n)
 {
-	const struct radiant_act_proc *src = &c->procs[g->proc];
+	/* a copy: proc_new() may not take the press's own procedure (it is
+	 * referenced, and the pool is sized past every reference), but the
+	 * step reads nothing it could reclaim either way */
+	const struct radiant_act_proc src = c->procs[g->proc];
 	struct radiant_act_proc *p;
 
-	if (src->rank < RADIANT_ACT_RANK_RIDER && radiant_act_override_active(c)) {
+	if (src.rank < RADIANT_ACT_RANK_RIDER && radiant_act_override_active(c)) {
 		return; /* _input_overridden(proc, A_STEP) */
 	}
 	p = proc_new(c);
-	src = &c->procs[g->proc];
 	p->slot = g->slot;
-	p->number = src->number;
+	p->number = src.number;
 	p->opcode = OP(INPUT);
 	p->cls = CLS(INPUT);
-	p->transport = src->transport;
-	p->f = src->f;
+	p->transport = src.transport;
+	p->f = src.f;
 	p->arrived = c->now;
-	p->max_age_ms = src->max_age_ms;
-	p->rank = src->rank;
+	p->max_age_ms = src.max_age_ms;
+	p->rank = src.rank;
 	p->reported = true;
 	p->internal = true;
 	if (!(c->kind != NULL && c->kind->action != NULL &&
@@ -3981,6 +4022,16 @@ static void s28_carry_stale(struct radiant_act_core *c)
 	}
 }
 
+/* Root, G and E as one record, written before they are used on the air
+ * (28.2.4, 28.2.5): a failed write fails closed until one succeeds. */
+static void s28_persist(struct radiant_act_core *c)
+{
+	if (c->io.nvm_write != NULL) {
+		c->s28.flash_ok =
+			c->io.nvm_write(c->io.user, RADIANT_ACT_NVM_XAUTH, 0) == 0;
+	}
+}
+
 static void s28_rotate(struct radiant_act_core *c)
 {
 	struct radiant_act_s28 *s = &c->s28;
@@ -3997,10 +4048,7 @@ static void s28_rotate(struct radiant_act_core *c)
 	s->root_i = 0;
 	c->wake493 = true;
 	s->rotations++;
-	if (c->io.nvm_write != NULL &&
-	    c->io.nvm_write(c->io.user, RADIANT_ACT_NVM_XAUTH, 0) != 0) {
-		s->flash_ok = false; /* fail closed (28.2.4) */
-	}
+	s28_persist(c);
 }
 
 static void s28_new_epoch(struct radiant_act_core *c)
@@ -4016,6 +4064,7 @@ static void s28_new_epoch(struct radiant_act_core *c)
 	s->epoch_t0 = c->now;
 	s28_clear_pages(s);
 	c->wake493 = true;
+	s28_persist(c); /* E is kept in flash, advanced before first use */
 }
 
 /* message_index: message periods since the key epoch began (28.2.2). The
@@ -4115,10 +4164,21 @@ static void s28_window_opened(struct radiant_act_core *c)
 	struct radiant_act_s28 *s = &c->s28;
 	uint8_t pub[32];
 
-	rnd_bytes(c, s->scalar, 32);
+	/* 28.1.4: a fresh key pair per window under the scalar rule: the
+	 * port's hook advances and writes its counter before the key goes on
+	 * the air; without one, io.random (the reference model's draw). */
+	if (c->io.pair_scalar != NULL) {
+		if (c->io.pair_scalar(c->io.user, s->scalar) != 0) {
+			radiant_sec_wipe(s->scalar, sizeof(s->scalar));
+			return; /* no scalar: the window has no RadiANT side */
+		}
+	} else {
+		rnd_bytes(c, s->scalar, 32);
+	}
 #if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 	if (radiant_act_public_key(s->scalar, pub) != 0 ||
 	    radiant_act_key_set(pub, s->pub_set) != 0) {
+		radiant_sec_wipe(s->scalar, sizeof(s->scalar));
 		return;
 	}
 #else
@@ -4143,6 +4203,11 @@ static void s28_result(struct radiant_act_core *c, uint8_t status, uint8_t slot,
 	struct radiant_act_s28 *s = &c->s28;
 
 	s->win = RADIANT_ACT_WIN_RESULT;
+	/* the exchange is over: the window's private key and the peer's set
+	 * are not needed again (C6) */
+	radiant_sec_wipe(s->scalar, sizeof(s->scalar));
+	radiant_sec_wipe(s->peer, sizeof(s->peer));
+	s->held_mask = 0;
 	radiant_act_p60_result_encode(status, slot, kid, s->result);
 	s->status = status;
 	s->until = c->now + (status == RADIANT_ACT_PAIR_ACCEPTED
@@ -4166,7 +4231,35 @@ static void s28_window_closed(struct radiant_act_core *c)
 		s28_result(c, RADIANT_ACT_PAIR_INCOMPLETE, 0xFF, 0xFFFFFFFFu);
 	} else {
 		s->win = RADIANT_ACT_WIN_NONE;
+		radiant_sec_wipe(s->scalar, sizeof(s->scalar));
 	}
+}
+
+/* RAM is gone (a power loss): an open window ends unseen, no result frame,
+ * its key pair with it; a pending slot it made is freed, not removed
+ * (28.2.5); the root sets queued are dropped. As the model's power_lost. */
+static void s28_power_lost(struct radiant_act_core *c)
+{
+	struct radiant_act_s28 *s = &c->s28;
+
+	if (s->win != RADIANT_ACT_WIN_NONE && s->has_slot) {
+		struct radiant_act_slot *sl = radiant_act_slot_of(c, s->slot);
+
+		if (sl != NULL && sl->pending) {
+			s->freeing = true;
+			(void)remove_slot(c, s->slot, 0);
+			s->freeing = false;
+			s->pending_freed++;
+		}
+	}
+	s->win = RADIANT_ACT_WIN_NONE;
+	s->has_slot = false;
+	radiant_sec_wipe(s->scalar, sizeof(s->scalar));
+	radiant_sec_wipe(s->peer, sizeof(s->peer));
+	s->held_mask = 0;
+	s->rootq_n = 0;
+	s->root_n = 0;
+	s->root_i = 0;
 }
 
 static void s28_receive(struct radiant_act_core *c, const uint8_t data[8])
@@ -4232,12 +4325,14 @@ static void s28_tick(struct radiant_act_core *c)
 						 RADIANT_ACT_ROUTE_WINDOW, 0xFF, true);
 		s->closing = false;
 		if (index < 0) {
+			radiant_sec_wipe(key, sizeof(key));
 			s28_result(c, RADIANT_ACT_PAIR_TABLE_FULL, 0xFF, 0xFFFFFFFFu);
 			return;
 		}
 		s->has_slot = true;
 		s->slot = (uint8_t)index;
 		(void)radiant_act_key_id(key, &kid);
+		radiant_sec_wipe(key, sizeof(key));
 		s28_result(c, RADIANT_ACT_PAIR_ACCEPTED, (uint8_t)index, kid);
 		return;
 #endif
@@ -4606,14 +4701,18 @@ static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 			.remaining = 0xFF, .seq = c->seq,
 			.reason_class = ST(CR_NONE),
 		};
-		uint8_t page[8];
 
 		if (!s28_stale_answer_allowed(c)) {
 			return NULL; /* 28.2.6: one window in 4W */
 		}
-		radiant_act_p33_encode(&st, page);
-		status_push(c, page);
-		c->wake48 = true;
+		/* one whole clear window of page 48 and this answer (14.1
+		 * check 3, 28.2.6): stale_pick() */
+		radiant_act_p33_encode(&st, c->stale_page);
+		c->stale = true;
+		c->stale_on = false;
+		c->stale_left = RADIANT_ACT_STALE_MESSAGES;
+		c->stale_end = 0;
+		c->stale_i = 0;
 		return NULL;
 	}
 	if (!radiant_act_rate_ok(&c->rate, (uint32_t)c->now)) {
@@ -4777,7 +4876,8 @@ struct radiant_act_proc *radiant_act_radiant_receive(struct radiant_act_core *c,
 	}
 	if (len == 8u && data[0] == RADIANT_ACT_PAGE_REQUEST) {
 		struct radiant_act_p70 req;
-		struct emitter dry = { NULL, NULL, 0 };
+		/* validity only: one page is enough to know */
+		struct emitter dry = { NULL, NULL, 0, 1, false };
 		struct public_ctx pc = { c };
 		unsigned times;
 
@@ -4789,11 +4889,26 @@ struct radiant_act_proc *radiant_act_radiant_receive(struct radiant_act_core *c,
 		if (requested_pages(c, &req, false, &dry) < 0) {
 			return NULL;
 		}
+		/* Anyone may send this frame, unauthenticated and uncapped: the
+		 * work it buys is bounded by the room in the public queue. A
+		 * request that does not fit is cut where the queue fills (and
+		 * counted once), and its remaining repeats are never built:
+		 * `times` x a 240-entry list is at most the queue's length in
+		 * pages, not 30 000 resolutions per frame. */
 		times = req.times > 1u ? req.times : 1u;
 		for (unsigned t = 0; t < times; t++) {
-			struct emitter out = { public_one, &pc, 0 };
+			int room = (int)RADIANT_ACT_PUBLIC_Q - (int)c->public_q.n;
+			struct emitter out = { public_one, &pc, 0, room, false };
 
+			if (room <= 0) {
+				c->dropped++;
+				break;
+			}
 			(void)requested_pages(c, &req, false, &out);
+			if (out.full) {
+				c->dropped++;
+				break;
+			}
 		}
 	}
 	return NULL;
@@ -4956,6 +5071,46 @@ void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 	}
 }
 
+/* A stale-session answer's whole clear window (14.1 check 3, 28.2.6): page
+ * 48 and the answer alternate, nothing else, for W message periods from a
+ * window boundary when page 1 carries X_AUTH, else for 4 consecutive
+ * messages. Ahead of every kind's own schedule. As the model's _stale_pick. */
+static bool stale_pick(struct radiant_act_core *c, uint8_t out[8])
+{
+	if (!c->stale) {
+		return false;
+	}
+	if (s28_keyed(c)) {
+		uint32_t m = s28_message_index(c);
+		uint32_t w = c->s28.w;
+
+		if (!c->stale_on) {
+			if (m % w != 0u) {
+				return false;
+			}
+			c->stale_on = true;
+			c->stale_end = m + w;
+		} else if (m >= c->stale_end || m + w < c->stale_end) {
+			c->stale = false;
+			return false;
+		}
+	} else {
+		if (c->stale_left == 0u) {
+			c->stale = false;
+			return false;
+		}
+		c->stale_on = true;
+		c->stale_left--;
+	}
+	if (c->stale_i % 2u == 0u) {
+		radiant_act_page48(c, out);
+	} else {
+		memcpy(out, c->stale_page, 8);
+	}
+	c->stale_i++;
+	return true;
+}
+
 void radiant_act_radiant_message(struct radiant_act_core *c,
 				 radiant_act_ms_t now,
 				 struct radiant_act_tx *tx)
@@ -4969,8 +5124,11 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 
 		tick(c);
 		n = c->msg_index++;
-		if (!(c->kind != NULL && c->kind->pick != NULL &&
-		      c->kind->pick(c, n, &pk))) {
+		if (stale_pick(c, pk.page)) {
+			pk.slot = 0xFF;
+			pk.counter = 0;
+		} else if (!(c->kind != NULL && c->kind->pick != NULL &&
+			     c->kind->pick(c, n, &pk))) {
 			radiant_act_pick_default(c, n, &pk);
 		}
 		if (pk.slot != 0xFFu) {
@@ -5016,7 +5174,8 @@ bool radiant_act_standby(struct radiant_act_core *c)
 static bool something_new(const struct radiant_act_core *c)
 {
 	return c->wake48 || c->tagged_q.n != 0u || c->public_q.n != 0u ||
-	       c->status_q.n != 0u || c->event_q.n != 0u;
+	       c->status_q.n != 0u || c->event_q.n != 0u ||
+	       (c->stale && c->stale_on);
 }
 
 void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
@@ -5228,8 +5387,14 @@ static void new_session(struct radiant_act_core *c, uint8_t cause)
 	memset(&c->public_q, 0, sizeof(c->public_q));
 	memset(&c->status_q, 0, sizeof(c->status_q));
 	memset(&c->event_q, 0, sizeof(c->event_q));
+	c->stale = false;
 	c->wake48 = true;
 	c->failed_total = 0;
+	if (c->removed_key_valid) {
+		/* its removal's answer went with the old session's queues */
+		radiant_sec_key_destroy(&c->removed_k_sess);
+		c->removed_key_valid = false;
+	}
 	c->rate.capped = 0;
 	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
 		struct radiant_act_slot *s = &c->slots[i];
@@ -5289,6 +5454,9 @@ void radiant_act_retain(const struct radiant_act_core *c,
 			out->have |= (uint16_t)(1u << i);
 			out->last[i] = s->last_counter;
 		}
+		if (s->used && s->session_active) {
+			out->active |= (uint16_t)(1u << i);
+		}
 	}
 	radiant_act_retained_seal(out);
 }
@@ -5308,6 +5476,9 @@ bool radiant_act_resume(struct radiant_act_core *c,
 		}
 		s->has_last_counter = (block->have >> i) & 1u;
 		s->last_counter = block->last[i];
+		/* the control session resumes with the session id (6): Request
+		 * Control is not asked again after a warm restart */
+		s->session_active = (block->active >> i) & 1u;
 		if (s->has_key) {
 			(void)radiant_act_k_sess(s->k_slot, c->session_id,
 						 c->cfg.devnum, &s->k_sess);
@@ -5323,6 +5494,11 @@ void radiant_act_power_loss(struct radiant_act_core *c, radiant_act_ms_t now,
 {
 	c->now = now;
 	drop_procedures(c);
+	if (c->window != RADIANT_ACT_WINDOW_CLOSED) {
+		c->window = RADIANT_ACT_WINDOW_CLOSED; /* RAM: it ends unseen */
+		c->window_until = NEVER;
+	}
+	s28_power_lost(c);
 	c->mode = ST(MODE_MANUAL);
 	c->override = false;
 	c->at_fallback = false;
@@ -5425,7 +5601,9 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	c->s28.has_root = cfg->has_root;
 	memcpy(c->s28.k_bcast, cfg->k_bcast, 16);
 	c->s28.generation = cfg->generation;
-	c->s28.epoch = -1;
+	/* the restored epoch, advanced before first use by the first session
+	 * (28.2.4); none without the root it belongs to */
+	c->s28.epoch = cfg->has_root && cfg->has_epoch ? (int32_t)cfg->epoch : -1;
 	c->s28.flash_ok = true;
 	new_session(c, 0);
 	return 0;
@@ -5442,4 +5620,21 @@ void radiant_act_override_note(struct radiant_act_core *c,
 			       struct radiant_act_proc *p)
 {
 	override_note(c, p);
+}
+
+/* ── For a kind's own schedule (strength 4.6) ───────────────────────────── */
+
+bool radiant_act_pick_s28(struct radiant_act_core *c, uint8_t out[8])
+{
+	return s28_pick(c, out);
+}
+
+void radiant_act_discovery_page(struct radiant_act_core *c, uint8_t out[8])
+{
+	discovery_page(c, out);
+}
+
+void radiant_act_new_session(struct radiant_act_core *c, uint8_t cause)
+{
+	new_session(c, cause);
 }

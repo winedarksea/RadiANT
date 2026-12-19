@@ -22,6 +22,12 @@ reads.
   `EQUIPMENT_KIND_TIRE`, on RadiANT and BLE, with reference devices 5-7
   (reservoir, wheel-driven pump, vent).
 
+- Strength (Equipment Component kind 6, device type `0x66`, provisional):
+  `CONFIG_RADIANT_ACT_STRENGTH` and `apps/equipment`
+  `EQUIPMENT_KIND_STRENGTH`, on RadiANT and BLE (Strength, Attempt, Set and
+  Live Data, RACP), with the seven reference devices of
+  `docs/radiant-strength.md` 1.2. History is kept in RAM only.
+
 - Each release carries a software bill of materials, `radiant_sbom.spdx.json`
   (SPDX 2.3): this repository, every project of the commit-pinned west
   workspace, the toolchain and the vendored third-party code. It lists

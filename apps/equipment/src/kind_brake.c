@@ -32,12 +32,12 @@ static void configure(struct radiant_act_config *cfg)
 	(void)radiant_act_brake_init(&brake, true, RADIANT_ACT_BRAKE_DEMAND_SWITCH,
 				     RADIANT_ACT_BRAKE_ENGAGE_PRESSURE,
 				     RADIANT_ACT_BRAKE_EFFORT_PRESSURE, 8000u);
-	cfg->position = 1u;   /* front */
+	cfg->position = 0x0101u; /* scheme 1 wheel, 1 centre front */
 #else
 	(void)radiant_act_brake_init(&brake, false, RADIANT_ACT_BRAKE_DEMAND_SWITCH,
 				     RADIANT_ACT_BRAKE_SRC_NONE,
 				     RADIANT_ACT_BRAKE_SRC_NONE, 0u);
-	cfg->position = 2u;   /* rear */
+	cfg->position = 0x0201u; /* scheme 1 wheel, 2 centre rear */
 #endif
 	radiant_act_brake_configure(&brake, cfg);
 }

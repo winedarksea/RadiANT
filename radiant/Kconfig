@@ -1419,6 +1419,10 @@ config RADIANT_SCHED_TX_SHORT_LEAD
 config RADIANT_TRANSFER_BURST_ACK_RESERVE
 	bool "an inbound burst's acknowledgement reserves the next window's air"
 	depends on RADIANT_SCHED_HELD_RESERVE
+	# On the MPSL gate the reserve is air only an extension can hold: without
+	# RADIANT_GATE_MPSL_EXTEND every such acknowledgement would make the next
+	# packet MISSED.
+	depends on RADIANT_GATE_MPSL_EXTEND || !RADIANT_BACKEND_NRF_GATE_MPSL
 	default n
 	help
 	  Selected by RADIANT_GATE_MPSL_EXTEND. Our acknowledgement of a

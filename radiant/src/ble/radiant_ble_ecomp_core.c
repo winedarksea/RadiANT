@@ -221,6 +221,14 @@ static uint32_t io_random(void *user, uint8_t bits)
 	return e->app.random(e->app.user, bits);
 }
 
+/* The app's pairing-scalar rule, passed through untouched (28.1.4). */
+static int io_pair_scalar(void *user, uint8_t out[32])
+{
+	struct radiant_ble_ecomp *e = user;
+
+	return e->app.pair_scalar(e->app.user, out);
+}
+
 static int io_nvm(void *user, uint8_t record, uint8_t index)
 {
 	struct radiant_ble_ecomp *e = user;
@@ -367,6 +375,7 @@ void radiant_ble_ecomp_init(struct radiant_ble_ecomp *e,
 	core_io->user = e;
 	core_io->random = io_random;
 	core_io->nvm_write = io_nvm;
+	core_io->pair_scalar = app->pair_scalar != NULL ? io_pair_scalar : NULL;
 	core_io->report = io_report;
 	core_io->answer = io_answer;
 	core_io->event = io_event;
@@ -603,6 +612,9 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 		return ATT(OK);
 	} else if (e->kind != NULL && e->kind->racp != NULL) {
 		code = e->kind->racp(e->kind->user, e, link, &req);
+		if (code == 0u) {
+			return ATT(OK); /* it answered itself (Report Number) */
+		}
 	} else {
 		code = RADIANT_BLE_ECOMP_RACP_OPERAND_UNSUPPORTED;
 	}
@@ -858,6 +870,15 @@ int radiant_ble_ecomp_notify_data(struct radiant_ble_ecomp *e, uint8_t which,
 	push(e, RADIANT_BLE_ECOMP_ALL, (uint8_t)(CHR(DATA) + which), v, len,
 	     NULL, 0);
 	return 0;
+}
+
+void radiant_ble_ecomp_racp_number(struct radiant_ble_ecomp *e, uint8_t link,
+				  uint16_t count)
+{
+	uint8_t r[4] = { RADIANT_BLE_ECOMP_RACP_NUMBER_RESPONSE, 0,
+			 (uint8_t)count, (uint8_t)(count >> 8) };
+
+	push(e, link, CHR(RACP), r, sizeof(r), NULL, 0);
 }
 
 int radiant_ble_ecomp_stored(struct radiant_ble_ecomp *e, uint8_t link,

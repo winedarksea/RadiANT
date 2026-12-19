@@ -22,7 +22,7 @@ target_sources(app PRIVATE
   src/test_kind.c
   src/test_act_vectors.c
   src/test_act_core.c
-  src/test_act_parity.c
+  src/test_act_fixes.c
   ../../src/profiles/radiant_profile_actuator.c
   ../../src/profiles/radiant_act_auth.c
   ../../src/profiles/radiant_act_core.c
@@ -35,10 +35,16 @@ target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_SEC=1
   CONFIG_RADIANT_SEC_PAIRING_X25519=1
   CONFIG_RADIANT_ACT_SLOTS=8
-  # The reference model's queues are unbounded; the parity replay needs
-  # room for what the model holds (the core counts any overflow, and
-  # test_act_parity.c asserts there was none).
-  RADIANT_ACT_TAGGED_Q=1024u
-  RADIANT_ACT_PUBLIC_Q=1024u
-  RADIANT_ACT_REPEAT_Q=512u
 )
+# The reference model's queues are unbounded; the parity replay needs
+# room for what the model holds (the core counts any overflow, and
+# test_act_parity.c asserts there was none). RADIANT_ACT_PRODUCTION_QUEUES
+# (radiant.act.production_queues) builds the rest at the header's own sizes.
+if(NOT RADIANT_ACT_PRODUCTION_QUEUES)
+  target_sources(app PRIVATE src/test_act_parity.c)
+  target_compile_definitions(app PRIVATE
+    RADIANT_ACT_TAGGED_Q=1024u
+    RADIANT_ACT_PUBLIC_Q=1024u
+    RADIANT_ACT_REPEAT_Q=512u
+  )
+endif()

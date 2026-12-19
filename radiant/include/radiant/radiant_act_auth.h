@@ -188,7 +188,8 @@ struct radiant_act_retained {
 	uint32_t magic;
 	uint32_t session_id;
 	uint16_t have;       /* bit n: slot n has a last counter */
-	uint16_t reserved;
+	uint16_t active;     /* bit n: slot n's control session is active
+			      * (a block sealed without it reads 0) */
 	uint32_t last[CONFIG_RADIANT_ACT_SLOTS];
 	uint32_t check;
 };

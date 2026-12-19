@@ -21,7 +21,7 @@ tests:
       - RADIANT_BACKEND=nrf
       - equipment_EXTRA_CONF_FILE=ant.conf
 
-  # The stub kind on the standby grid, RadiANT and the BLE placeholder
+  # The stub kind on the standby grid, RadiANT and the BLE GATT service
   # together (MPSL gate).
   equipment.dual_stub:
     platform_allow:
@@ -60,6 +60,29 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;brake_lever.conf;brake_ble.conf"
+
+  # The strength kind (kind 6): the linear position transducer on RadiANT,
+  # the force gauge (holds) on RadiANT, the two-sided machine on BLE (with
+  # strength_ble.conf).
+  equipment.strength_lpt:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;strength_lpt.conf"
+  equipment.strength_force_gauge:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;strength_force_gauge.conf"
+  equipment.strength_machine_ble:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;strength_machine.conf;strength_ble.conf"
 
   # The tire kind (kind 5): reference devices 5-7 of future-components
   # section 6 on RadiANT, device 5 on BLE (with tire_ble.conf).

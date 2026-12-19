@@ -24,7 +24,7 @@ The Pro Micro has the same board files: only images that reboot over USB.
 | file | what it adds |
 | --- | --- |
 | `ant.conf` | RadiANT only: the master channel, the standby grid in the radio (`CONFIG_RADIANT_MASTER_STANDBY`) |
-| `ble.conf` | BLE only. **A placeholder**: the GATT side is Phase 3c's (`radiant/src/ble/radiant_ble_ecomp*`); `src/eq_ble.c` returns `-ENOTSUP` until its symbols land |
+| `ble.conf` | BLE only: the Equipment Component GATT service (`radiant/src/ble/radiant_ble_ecomp*`, section 23) served by `src/eq_ble.c` |
 | `dual.conf` | both, through the MPSL gate (two timeslot sessions) |
 | `<kind>_<device>.conf` | a kind on a device: `CONFIG_EQUIPMENT_KIND_<X>=y` and its options, e.g. `stub_devkit.conf` |
 | `brake_lever.conf`, `brake_abs.conf` | the brake, reference devices 1 and 2 (future-components section 6); `eq brake` drives the sensors. On BLE add `brake_ble.conf` after the radio overlay (the service's kind 3) |
@@ -106,6 +106,18 @@ Tire Data (21 bytes) is read only while the service's value size is 20.
 Shell: `eq tire`, `eq tire read <hPa>|invalid|ok`, `eq tire wheel <0.1
 m/s>`, `eq tire hot <on|off>`, `eq tire empty <on|off>`, `eq tire leak
 <0.1 hPa/s>` and `eq tire reservoir <level> <10 hPa>`.
+
+`src/kind_strength.c` is strength (kind 6, `0x66`; ops in
+`radiant/src/profiles/radiant_act_strength.c`). One overlay per reference
+device of `docs/radiant-strength.md` 1.2: `strength_rep_counter.conf`,
+`strength_bar_imu.conf`, `strength_lpt.conf`, `strength_flywheel.conf`,
+`strength_machine.conf`, `strength_pneumatic.conf` and
+`strength_force_gauge.conf` (`CONFIG_EQUIPMENT_STRENGTH_CLASS` 1-7), each
+with the simulated rep or hold pattern on. Add `strength_ble.conf` after
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq strength`,
+`eq strength rep [mcv]`, `eq strength hold [10ms] [peak N]`,
+`eq strength start [target]`, `eq strength end`, `eq strength phase <0-6>`
+and `eq strength sim <on|off>`. History is RAM only (lost at a power loss).
 
 ## What the app keeps
 

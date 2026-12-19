@@ -80,4 +80,29 @@ config RADIANT_ACT_TIRE
 	  safety rules of 5.8, Maintain, presets, pages 1-4, declarations
 	  16-19 and the BLE Tire Data value.
 
+config RADIANT_ACT_STRENGTH
+	bool "the Strength kind (component kind 6)"
+	default n
+	help
+	  src/profiles/radiant_act_strength.c (docs/radiant-strength.md):
+	  attempts and sets, the schedule of 4.6, commands 0x10-0x15, history
+	  for a paired controller, and the values of the BLE characteristics.
+
+config RADIANT_ACT_STRENGTH_STORED_SETS
+	int "Strength: sets kept for history"
+	default 8
+	range 1 255
+	depends on RADIANT_ACT_STRENGTH
+	help
+	  Each costs about 60 bytes of RAM. Kept in RAM only: a power loss
+	  loses the history.
+
+config RADIANT_ACT_STRENGTH_STORED_ATTEMPTS
+	int "Strength: attempts kept for history"
+	default 64
+	range 1 1024
+	depends on RADIANT_ACT_STRENGTH
+	help
+	  Each costs about 48 bytes of RAM.
+
 endif # RADIANT_ACT

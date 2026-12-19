@@ -1022,6 +1022,12 @@ BUILD_ASSERT(ELASTIC_FLOOR_US > END_MARGIN_EXTEND_US,
  */
 #define SHORT_LEAD_US    CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_US
 #define SHORT_MIN_US     ((SHORT_LEAD_US * 3u) / 4u)
+/* sl_publish() advertises the short lead only below the full one: at or above
+ * it ADAPTIVE_LEAD would be a silent no-op (the hand-set PLACE_LEAD_US=3000
+ * recipe of radiant/docs/integration.md is the alternative, not a companion). */
+BUILD_ASSERT(SHORT_LEAD_US < PLACE_LEAD_US,
+	     "RADIANT_GATE_MPSL_SHORT_LEAD_US must be below PLACE_LEAD_US, or "
+	     "RADIANT_GATE_MPSL_ADAPTIVE_LEAD does nothing");
 #define SL_BLOCK_RUN_OFF 4u
 #define SL_OFF_US        2000000u
 static bool           sl_on;
@@ -1187,6 +1193,8 @@ static inline bool xt_wanted(void)
  * the grant's end compare, nothing is asked (xt_late): the follow-on is refused
  * as it was before this existed.
  */
+static bool xt_compare_lost(void);
+
 static void xt_provoke(void)
 {
 	const uint32_t end_at = t0_end_at();
@@ -1213,6 +1221,15 @@ static void xt_provoke(void)
 		g.xt_provoked = false;
 		g.xt_refused = true;
 		stats.xt_late++;
+		/* A stall past end_at between the two captures leaves the restored
+		 * compare behind the count too, and nothing would end the grant
+		 * (outside a signal there is no action to return). Pull the compare
+		 * to just ahead of the count: late is survivable, absent is not. */
+		for (uint8_t i = 0; i < 3u && xt_compare_lost(); i++) {
+			nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0,
+					 nrf_timer_cc_get(MPSL_TIMER0, 1) +
+						 (RELEASE_LEAD_US << i));
+		}
 	}
 }
 

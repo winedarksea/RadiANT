@@ -382,6 +382,7 @@ int main(void)
 	cfg.retains_ram = IS_ENABLED(CONFIG_EQUIPMENT_RETAINED_RAM);
 #if defined(CONFIG_EQUIPMENT_SETTINGS)
 	io.nvm_write = eq_store_note;
+	io.pair_scalar = eq_store_pair_scalar;
 	rc = eq_store_load(&cfg);
 	if (rc != 0) {
 		LOG_WRN("settings: load %d, starting unpaired", rc);

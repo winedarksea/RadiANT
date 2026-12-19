@@ -5,13 +5,16 @@
 the reference model (tools/ant_component.py), on both bindings. Today: the
 fan (radiant/src/profiles/radiant_act_fan.c, class Fan), here, and the
 brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py,
-and the tire (radiant_act_tire.c, class Tire), in tools/ec_tire_parity.py.
+and the tire (radiant_act_tire.c, class Tire), in tools/ec_tire_parity.py,
+and strength (radiant_act_strength.c, class Strength), in
+tools/ec_strength_parity.py.
 
     python tools/ec_kind_parity.py                 write both corpus headers
     python tools/ec_kind_parity.py --check         fail if either is stale
     python tools/ec_kind_parity.py --seed 3 --print [--ble]
     python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
     python tools/ec_kind_parity.py tire [--check | --seed 3 --print [--ble]]
+    python tools/ec_kind_parity.py strength [--check | --seed 3 --print]
 
 The machinery is tools/ec_core_parity.py's (Run, BleRun: the transcript of
 every frame, time step, local action, random draw and message); this file
@@ -39,9 +42,8 @@ controls and its automation, low battery, faults, communication loss with
 *stop after T* (variants 0 and 3), the spin model's float speed through
 completion, and Fan Data.
 
-Not covered: mains variants. The core still declares a mains component's
-power source as 0xFF where the model (and actuator section 21) says 2; the
-Phase 3 fix-up corrects the core, and MAINS_VARIANTS turns them on then.
+MAINS_VARIANTS adds a mains fan (no battery): declaration 4's power source
+2 and no page 82, on both sides.
 """
 
 from __future__ import annotations
@@ -100,11 +102,18 @@ VARIANTS = (
          feedback=0, oscillation=True, battery=80, low_battery=10,
          comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5),
 )
-MAINS_VARIANTS = ()        # see the module docstring
+# Mains fans (no battery: declaration 4 power source 2, no page 82).
+MAINS_VARIANTS = (
+    # the reference three-speed fan on mains, oscillating, hold on loss
+    dict(steps=3, lowest=0xFD, spin_up_ms=3000, spin_down_ms=5000,
+         feedback=0, oscillation=True, battery=None, low_battery=10,
+         comm_loss=A.COMM_HOLD, comm_loss_t_s=30),
+)
+ALL_VARIANTS = VARIANTS + MAINS_VARIANTS
 
 
 def variant(seed):
-    return VARIANTS[seed % len(VARIANTS)]
+    return ALL_VARIANTS[seed % len(ALL_VARIANTS)]
 
 
 def _recorded(seed, build):
@@ -237,7 +246,7 @@ class FanBleRun(FanMenu, P.BleRun):
 
 def _variant_rows():
     rows = []
-    for v in VARIANTS:
+    for v in ALL_VARIANTS:
         rows.append("\t{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d }," % (
             v["steps"], v["lowest"], v["spin_up_ms"], v["spin_down_ms"],
             v["feedback"], int(v["oscillation"]),
@@ -322,7 +331,7 @@ def header(seeds=SEEDS, steps=STEPS, ble=False):
         lines.append("};")
         flags = run.flags if ble else (P.F_X_AUTH if run.x_auth else 0)
         table.append("\t{ %d, %d, %d, %d, %d, %ss%d, %sd%d }," % (
-            seed, flags, seed % len(VARIANTS), len(run.ops),
+            seed, flags, seed % len(ALL_VARIANTS), len(run.ops),
             len(run.rec.draws), pre, seed, pre, seed))
     lines.append("")
     name = "fan_ble_runs" if ble else "fan_runs"
@@ -418,6 +427,8 @@ def main(argv=None):
         return _load("ec_brake_parity").main(argv[1:])
     if argv[:1] == ["tire"]:
         return _load("ec_tire_parity").main(argv[1:])
+    if argv[:1] == ["strength"]:
+        return _load("ec_strength_parity").main(argv[1:])
     if argv[:1] == ["fan"]:
         argv = argv[1:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])

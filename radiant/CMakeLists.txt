@@ -180,6 +180,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
 # The tire kind (future-components section 5).
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_TIRE
   src/profiles/radiant_act_tire.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
+  src/profiles/radiant_act_strength.c)
 
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through
