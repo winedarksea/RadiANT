@@ -1,0 +1,381 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/equipment/tests/fwd - the forwarding link of src/eq_fwd.c between two
+ * gear changer cores: the primary rear (device 3) and its front member
+ * (device 4), as kind_shifting.c joins them with
+ * CONFIG_EQUIPMENT_SHIFTING_LINK. The channel is the primary's: at each of
+ * its slots the primary sends a burst (or its broadcast), and the member
+ * answers in the reply slot. Either direction can lose what it carries.
+ *
+ * Provenance: this project's own specification (docs/radiant-shifting.md
+ * 3.6, 9; docs/radiant-actuator.md 12.10, 13.1). No ANT+ document was read
+ * for it.
+ */
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_act_shifting.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#include "eq_fwd.h"
+
+#define SLOT_MS 8              /* the awake grid's slot, about 120 Hz */
+#define MEMBER_DEVNUM 4242u
+
+static const uint8_t K_SLOT[16] = {
+	0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
+	0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F,
+};
+static const uint8_t ADDR[6] = { 1, 2, 3, 4, 5, 0xC0 };
+
+struct side {
+	struct radiant_act_core core;
+	struct radiant_act_shifting gc;
+	struct radiant_act_shifting_config sc;
+	struct radiant_act_config cfg;
+	uint32_t rng;
+};
+
+static struct side rear;
+static struct side front;
+static struct eq_fwd_primary pri;
+static struct eq_fwd_member mem;
+static int64_t now;
+static uint8_t seq;
+static int lever;              /* the rear's BLE lever slot */
+static bool lose_down;         /* the primary's bursts are lost */
+static bool lose_up;           /* the member's answers are lost */
+static int bursts_heard;       /* complete bursts the member got */
+static uint32_t persisted;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	struct side *s = user;
+
+	s->rng ^= s->rng << 13;
+	s->rng ^= s->rng >> 17;
+	s->rng ^= s->rng << 5;
+	return bits >= 32 ? s->rng : (s->rng & ((1u << bits) - 1u));
+}
+
+static const struct radiant_act_io REAR_IO = { .user = &rear, .random = rnd };
+static const struct radiant_act_io FRONT_IO = { .user = &front, .random = rnd };
+
+static int persist(void *user, uint32_t end)
+{
+	(void)user;
+	persisted = end;
+	return 0;
+}
+
+static void side_start(struct side *s, const struct radiant_act_io *io,
+		       uint16_t devnum)
+{
+	zassert_ok(radiant_act_shifting_init(&s->gc, &s->sc));
+	radiant_act_config_defaults(&s->cfg, RADIANT_ACT_KIND_GEAR_CHANGER);
+	radiant_act_shifting_configure(&s->sc, &s->cfg);
+	s->cfg.devnum = devnum;
+	s->cfg.has_radiant = true;
+	zassert_ok(radiant_act_core_init(&s->core, &s->cfg,
+					 &radiant_act_shifting_ops, &s->gc, io,
+					 now));
+	radiant_act_shifting_start(&s->core);
+}
+
+/* The member: a two-gear front at gear 0 taking routed commands, with the
+ * primary's coordinator slot given by the app route. */
+static void front_start(uint32_t rng)
+{
+	int slot;
+
+	memset(&front, 0, sizeof(front));
+	front.rng = rng;
+	radiant_act_shifting_config_defaults(&front.sc);
+	front.sc.type = RADIANT_ACT_SHIFTING_FRONT;
+	front.sc.max_gears = 2;
+	front.sc.gear_count = 2;
+	front.sc.gear = 0;
+	front.sc.trim_steps = 3;
+	front.sc.accepts_routed = true;
+	side_start(&front, &FRONT_IO, MEMBER_DEVNUM);
+	slot = radiant_act_pair_radiant(&front.core, now, K_SLOT,
+					RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_COORDINATOR, false);
+	zassert_true(slot >= 0, "pair_radiant %d", slot);
+	radiant_act_shifting_set_primary_slot(&front.core, (uint8_t)slot);
+	eq_fwd_member_init(&mem, (uint8_t)slot);
+}
+
+static void setup(void)
+{
+	uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	struct radiant_act_proc *p;
+	uint8_t cp = 0;
+
+	now = 1000;
+	seq = 0;
+	lose_down = false;
+	lose_up = false;
+	bursts_heard = 0;
+	persisted = 0;
+	memset(&rear, 0, sizeof(rear));
+	rear.rng = 0x2468ACE1u;
+	radiant_act_shifting_config_defaults(&rear.sc);
+	rear.sc.type = RADIANT_ACT_SHIFTING_REAR;
+	rear.sc.gear_count = 12;
+	rear.sc.gear = 4;
+	rear.sc.primary = true;
+	rear.sc.max_per_command = 3;
+	side_start(&rear, &REAR_IO, 1717u);
+	front_start(0x13579BDFu);
+	eq_fwd_primary_init(&pri, K_SLOT, mem.slot, MEMBER_DEVNUM, 0, persist,
+			    NULL);
+	zassert_ok(radiant_act_shifting_attach_member(
+		&rear.core, 1, RADIANT_ACT_SHIFTING_FRONT, true, &eq_fwd_link,
+		&pri));
+
+	zassert_ok(radiant_act_open_window(&rear.core, now,
+					   RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	lever = radiant_act_ble_pair(&rear.core, now, ADDR);
+	zassert_true(lever >= 0, "pair %d", lever);
+	p = radiant_act_ble_command(&rear.core, now, (uint8_t)lever, request,
+				    sizeof(request), &cp);
+	zassert_not_null(p, "Request Control: cp %u", cp);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+}
+
+/* One slot of the primary's channel and its reply slot. */
+static void slot(void)
+{
+	uint8_t burst[24];
+	uint8_t up[16];
+	uint8_t len;
+
+	now += SLOT_MS;
+	eq_fwd_primary_time(&pri, now);
+	radiant_act_advance(&rear.core, now);
+	radiant_act_advance(&front.core, now);
+	eq_fwd_member_poll(&mem, &front.core, now);
+	if (eq_fwd_primary_take(&pri, now, burst) && !lose_down) {
+		for (uint8_t i = 0; i < 3u; i++) {
+			(void)eq_fwd_member_burst(&mem, &front.core, now, i,
+						  i == 2u, &burst[8u * i]);
+		}
+		bursts_heard++;
+	}
+	if (eq_fwd_member_take(&mem, up, &len)) {
+		if (!lose_up) {
+			eq_fwd_primary_hear(&pri, now, up, len);
+		}
+		eq_fwd_member_sent(&mem, !lose_up);
+	}
+}
+
+static void slots_for(int64_t ms)
+{
+	int64_t end = now + ms;
+
+	while (now < end) {
+		slot();
+	}
+}
+
+static struct radiant_act_proc *press(uint8_t function)
+{
+	uint8_t b[7];
+	size_t len;
+	uint8_t cp = 0;
+
+	seq++;
+	len = radiant_act_shifting_input_body(seq, 2, function,
+					      RADIANT_ACT_ACTION_PRESSED, seq,
+					      0, b);
+
+	return radiant_act_ble_command(&rear.core, now, (uint8_t)lever, b, len,
+				       &cp);
+}
+
+static void expect(const struct radiant_act_proc *p, uint8_t state,
+		   uint8_t reason)
+{
+	zassert_not_null(p);
+	zassert_equal(p->state, state, "state %u, want %u (reason %u)",
+		      p->state, state, p->reason);
+	zassert_equal(p->reason, reason, "reason %u, want %u", p->reason,
+		      reason);
+}
+
+ZTEST_SUITE(eq_fwd, NULL, NULL, NULL, NULL, NULL);
+
+/* The member's page 48 reaches the primary in its reply slots: the link
+ * has a session, takes the slot's control session (Request Control), and
+ * the member's state pages come with it. */
+ZTEST(eq_fwd, test_session_learnt_from_the_member)
+{
+	const uint8_t *p1;
+	const uint8_t *p2;
+
+	setup();
+	zassert_false(pri.ctl.have_session);
+	slots_for(12 * SLOT_MS);
+	zassert_true(pri.ctl.have_session);
+	zassert_equal(pri.ctl.session_id, front.core.session_id);
+	zassert_true(eq_fwd_primary_ready(&pri), "Request Control answered");
+	eq_fwd_primary_member_pages(&pri, now, 1000, &p1, &p2);
+	zassert_not_null(p1);
+	zassert_not_null(p2);
+	zassert_equal(p1[0], 1);
+	zassert_equal(p2[0], 2);
+}
+
+/* A front press at the rear: the rear forwards it, the front shifts, and
+ * the verified answer completes the rear's procedure. */
+ZTEST(eq_fwd, test_front_press_forwarded_over_the_air)
+{
+	struct radiant_act_proc *p;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	expect(p, RADIANT_ACT_PENDING, RADIANT_ACT_R_WAIT_MEMBER);
+	slots_for(400);
+	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+	zassert_equal(front.gc.gear, 1, "the front moved");
+	zassert_equal(rear.gc.gear, 4, "the rear did not");
+	zassert_equal(pri.n.commands, 1);
+	zassert_true(pri.n.results >= 1);
+	zassert_true(mem.n.received >= 2, "Request Control and the shift");
+	zassert_equal(front.gc.shift_count & 0x0F, 1, "run once, however often sent");
+	zassert_true(persisted > 0, "the counter block was stored first");
+	zassert_false(eq_fwd_primary_busy(&pri));
+}
+
+/* No page 48 from the member yet: the command cannot be sent, and the
+ * press fails *member missing* at once. */
+ZTEST(eq_fwd, test_no_session_is_member_missing)
+{
+	struct radiant_act_proc *p;
+
+	setup();
+	lose_up = true;
+	slots_for(12 * SLOT_MS);
+	zassert_false(pri.ctl.have_session);
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(SLOT_MS);
+	expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_MEMBER_MISSING);
+	zassert_equal(bursts_heard, 0);
+	zassert_equal(front.gc.gear, 0);
+}
+
+/* The answers are lost for a while: the primary sends the burst again at
+ * every slot, the member runs it once and answers each copy, and the press
+ * completes once an answer gets through. */
+ZTEST(eq_fwd, test_lost_answers_resent_and_run_once)
+{
+	struct radiant_act_proc *p;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	lose_up = true;
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(300);
+	zassert_true(bursts_heard > 3, "resent: %d", bursts_heard);
+	expect(p, RADIANT_ACT_PENDING, RADIANT_ACT_R_WAIT_MEMBER);
+	lose_up = false;
+	slots_for(400);
+	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+	zassert_equal(front.gc.gear, 1, "one shift, not one per copy");
+	zassert_equal(front.gc.shift_count & 0x0F, 1);
+}
+
+/* The bursts are lost: nothing reaches the member, and the rear gives up
+ * after its 2 s (asked again once at 1 s). */
+ZTEST(eq_fwd, test_lost_bursts_time_out)
+{
+	struct radiant_act_proc *p;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	lose_down = true;
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(1500);
+	expect(p, RADIANT_ACT_PENDING, RADIANT_ACT_R_WAIT_MEMBER);
+	slots_for(700);
+	expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
+	zassert_equal(front.gc.gear, 0);
+	lose_down = false;
+	slots_for(500);
+	zassert_equal(front.gc.gear, 0, "never run late");
+}
+
+/* The member restarts (a new session): its page 48 goes up again, the
+ * primary takes the new session, and the next press runs. */
+ZTEST(eq_fwd, test_member_restart_new_session)
+{
+	struct radiant_act_proc *p;
+	uint32_t old;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	old = pri.ctl.session_id;
+	front_start(0x0BADF00Du);
+	slots_for(12 * SLOT_MS);
+	zassert_not_equal(front.core.session_id, old);
+	zassert_equal(pri.ctl.session_id, front.core.session_id);
+	zassert_true(eq_fwd_primary_ready(&pri), "control again");
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+	zassert_equal(front.gc.gear, 1);
+}
+
+/* The 0x22 leader's front side comes from the member's relayed pages:
+ * after a forwarded shift the leader shows front gear 1 of 2. */
+ZTEST(eq_fwd, test_leader_front_from_the_relayed_pages)
+{
+	struct radiant_act_shifting_leader l;
+	const uint8_t *p1;
+	const uint8_t *p2;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(600);
+	eq_fwd_primary_member_pages(&pri, now, 2000, &p1, &p2);
+	zassert_not_null(p1);
+	radiant_act_shifting_leader(&rear.core, p1, p2, &l);
+	zassert_equal(l.gear_rear, 4);
+	zassert_equal(l.total_rear, 12);
+	zassert_equal(l.gear_front, 1);
+	zassert_equal(l.total_front, 2);
+}
+
+/* A queued upstream message the radio could not deliver is tried again,
+ * then given up; a lost page 48 is queued once more. */
+ZTEST(eq_fwd, test_member_upstream_retries)
+{
+	uint8_t up[16];
+	uint8_t len;
+
+	setup();
+	eq_fwd_member_poll(&mem, &front.core, now);
+	zassert_true(eq_fwd_member_take(&mem, up, &len));
+	zassert_equal(len, 8);
+	zassert_equal(up[0], RADIANT_ACT_PAGE_DISCOVERY);
+	zassert_false(eq_fwd_member_take(&mem, up, &len), "one at a time");
+	for (unsigned int i = 0; i < EQ_FWD_UP_TRIES; i++) {
+		eq_fwd_member_sent(&mem, false);
+		if (i + 1u < EQ_FWD_UP_TRIES) {
+			zassert_true(eq_fwd_member_take(&mem, up, &len));
+			zassert_equal(up[0], RADIANT_ACT_PAGE_DISCOVERY);
+		}
+	}
+	zassert_equal(mem.n.up_failed, 1);
+	zassert_false(mem.told);
+	eq_fwd_member_poll(&mem, &front.core, now);
+	zassert_true(mem.told, "page 48 queued again");
+}

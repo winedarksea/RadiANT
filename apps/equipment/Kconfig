@@ -99,6 +99,14 @@ config EQUIPMENT_SHELL
 	bool "the `eq` shell: status, pair window, sessions, faults"
 	depends on SHELL
 
+config EQUIPMENT_KIND_BURST
+	bool
+	help
+	  Selected by a kind that sends its own 3-packet bursts in the
+	  component's slots (eq_kind_burst_take(), eq_app.h): a slot that has
+	  one carries it instead of the core's payload. The gear changer's
+	  forwarding link (EQUIPMENT_SHIFTING_LINK) on its primary.
+
 config EQUIPMENT_TICK_MS
 	int "core tick, milliseconds"
 	range 5 1000

@@ -162,6 +162,19 @@ Levers: `apps/remote` with `shift_lever_two_button.conf`,
 `shift_lever_four_button.conf`, `shift_lever_left.conf` or
 `shift_lever_right.conf`.
 
+The member on another board (`EQUIPMENT_SHIFTING_LINK`, `src/eq_fwd.c`):
+`shifting_front_link.conf` after `shifting_front.conf`, where
+`eq gear coordinator` gives the primary a coordinator slot and prints the
+line to run on the rear, and `shifting_rear_link.conf` after
+`shifting_rear.conf`, where `eq gear member <devnum> <slot> <key>` stores
+it. The rear sends a forwarded command as a 3-packet page 32 burst on its
+own channel in place of a slot's broadcast; the front, following that
+channel, answers in the reply slot (page 48, the tagged page 33, its page
+1 and 2). `shifting_leader.conf` (`EQUIPMENT_SHIFTING_LEADER`) adds the
+stock ANT+ Shifting leader on channel 2 (device type `0x22`, section 9):
+its gears from the gear changer and the member, page 2 from the auxiliary
+inputs.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

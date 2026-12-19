@@ -1,0 +1,205 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_fwd.h - the kernel-free half of a primary's forwarding link over
+ * RadiANT (docs/radiant-shifting.md 3.6, 5.1; radiant-actuator.md 12.10,
+ * 13.1): the gear changer kind's struct radiant_act_shifting_link carried
+ * on the air, both ends.
+ *
+ * Provenance: this project's own specification and the Phase 0B forwarding
+ * bench (docs/evidence/bench/2026-12-16-act-forward.md: "the primary
+ * beacons at 120 Hz and sends the shift as acknowledged data on its own
+ * channel, which the member follows"). No ANT+ document was read for it.
+ *
+ * The primary holds a *bike coordinator* slot on its member (12.10): a
+ * radiant_act_ctl of the member's channel ID and that slot's key. A command
+ * the kind forwards becomes a page 32 burst (radiant_act_ctl_command) that
+ * the primary sends as a 3-packet burst on its OWN master channel, in place
+ * of one slot's broadcast. The member already follows that channel for
+ * trim (3.7, its slave channel at 8190 counts and at 273 once it sees a
+ * shift), so a second channel on the primary is never opened: the bench
+ * found one searching for the member did not sync beside a 120 Hz master.
+ *
+ * The member runs the burst through its core like any controller's, and
+ * sends what the primary needs UPSTREAM, in its reply slot on the
+ * primary's channel: the tagged page 33 of each change of a procedure of
+ * the primary's slot (16 bytes, a 2-packet burst), its page 48 (the session
+ * id, 8 bytes, acknowledged data) when the primary has not had the current
+ * one, and its page 1 and page 2 when they change (the 0x22 leader's front
+ * side, shifting section 9).
+ * OWNER-PENDING: the specification says the member answers and that a
+ * member follows the primary's channel, not on which channel the answer
+ * goes. This takes the primary's channel (the member's reply slot), so
+ * the primary needs no second channel; the member's own channel still
+ * carries the same tagged pages in its rotation.
+ *
+ * The primary sends a burst again, with its age so far, at every slot
+ * until the member has answered it (any state) or its maximum age has
+ * passed, as rm_link resends an input; the kind's own rule (ask again once
+ * after 1 s, give up after 2 s, 3.6) sits on top through retransmit().
+ *
+ * Everything here runs under the caller's lock and touches no radio.
+ */
+#ifndef EQ_FWD_H_
+#define EQ_FWD_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_act_shifting.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define EQ_FWD_OUT        4u     /* forwarded commands in flight */
+#define EQ_FWD_TRACK      4u     /* member: procedures of the primary's slot */
+#define EQ_FWD_UP         6u     /* member: upstream messages waiting */
+#define EQ_FWD_UP_TRIES   4u     /* an upstream message unacknowledged */
+#define EQ_FWD_STATE_MS   250    /* member: page 1 / 2 sent again at most */
+#define EQ_FWD_RC_MS      1000   /* Request Control's maximum age */
+#define EQ_FWD_RC_RETRY_MS 1500  /* a Request Control unanswered: again */
+
+struct eq_fwd_counts {
+	uint32_t sent;          /* bursts handed to the radio */
+	uint32_t commands;      /* commands forwarded */
+	uint32_t refused;       /* send() refused: no session, no room */
+	uint32_t heard;         /* upstream messages heard */
+	uint32_t results;       /* verified results */
+	uint32_t received;      /* member: commands its core ran or answered */
+	uint32_t relayed;       /* member: upstream messages sent */
+	uint32_t up_failed;     /* member: upstream given up */
+	uint32_t up_dropped;    /* member: upstream queue full */
+};
+
+/* ── The primary ────────────────────────────────────────────────────────── */
+
+struct eq_fwd_item {
+	bool used;
+	uint32_t counter;
+	int64_t t0;
+	int64_t max_age_ms;
+	bool due;               /* send at the next slot */
+	bool terminal_only;     /* asked again: kept until a terminal answer */
+	uint8_t burst[24];
+};
+
+struct eq_fwd_primary {
+	struct radiant_act_ctl ctl;
+	bool ready;             /* a member is configured */
+	struct eq_fwd_item out[EQ_FWD_OUT];
+	int64_t now;            /* the clock, for the link's callbacks */
+	bool has_p1;
+	bool has_p2;
+	uint8_t p1[8];          /* the member's page 1 and 2, as relayed */
+	uint8_t p2[8];
+	int64_t state_t;        /* when either last came */
+	int (*persist)(void *user, uint32_t end);
+	void *persist_user;
+	/* The clock the link's callbacks read when set (the app: the core's
+	 * clock); NULL: the time the last eq_fwd_primary_*() call gave. */
+	int64_t (*clock)(void);
+	/* The slot's control session on the member (14.1: a command of a slot
+	 * without one is *rejected: stale session*): Request Control once
+	 * per member session, before anything is forwarded. */
+	bool rc_out;
+	bool rc_done;
+	uint32_t rc_counter;
+	uint32_t rc_session;
+	int64_t rc_t;
+	struct eq_fwd_counts n;
+};
+
+/* The member `devnum` (device type 0x67) and the coordinator slot `slot`
+ * it gave this primary under `k_slot`; `restored_end` and `persist` (NULL:
+ * nothing stored) as radiant_act_ctl_init() and its io. A command the
+ * member refused as *stale session* goes again through the out queue. */
+void eq_fwd_primary_init(struct eq_fwd_primary *p, const uint8_t k_slot[16],
+			 uint8_t slot, uint16_t devnum, uint32_t restored_end,
+			 int (*persist)(void *user, uint32_t end),
+			 void *persist_user);
+/* The kind's member link (radiant_act_shifting_attach_member, user = p). */
+extern const struct radiant_act_shifting_link eq_fwd_link;
+/* Move the clock (before the kind runs, so send() stamps the right time). */
+void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now);
+/* A slot of the primary's channel: true and the 24-byte burst to send in
+ * it instead of the broadcast. */
+bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
+			 uint8_t burst[24]);
+/* An upstream message from the member (8 or 16 bytes). */
+void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
+			 const uint8_t *data, size_t len);
+/* The member's page 1 and page 2 if heard within `max_age_ms` (NULL each
+ * otherwise): the 0x22 leader's other side. */
+void eq_fwd_primary_member_pages(const struct eq_fwd_primary *p, int64_t now,
+				 int64_t max_age_ms, const uint8_t **p1,
+				 const uint8_t **p2);
+/* True when the member's slot has its control session for the session the
+ * primary knows: forwarding can start. */
+bool eq_fwd_primary_ready(const struct eq_fwd_primary *p);
+/* True when the channel should run at its fast rate for the link (a
+ * forwarded command not yet answered). */
+bool eq_fwd_primary_busy(const struct eq_fwd_primary *p);
+
+/* ── The member ─────────────────────────────────────────────────────────── */
+
+struct eq_fwd_up {
+	uint8_t len;            /* 8 or 16 */
+	uint8_t tries;
+	uint8_t data[16];
+};
+
+struct eq_fwd_track {
+	bool used;
+	uint8_t proc;           /* pool index */
+	uint32_t serial;
+	uint8_t state;          /* last relayed, 0xFF none */
+	uint8_t reason;
+	uint8_t progress;
+};
+
+struct eq_fwd_member {
+	uint8_t slot;           /* the primary's coordinator slot, 0xFF none */
+	uint8_t burst[24];
+	uint8_t burst_n;        /* packets held */
+	struct eq_fwd_track track[EQ_FWD_TRACK];
+	struct eq_fwd_up up[EQ_FWD_UP];
+	uint8_t up_head;
+	uint8_t up_n;
+	bool up_out;            /* [up_head] is with the radio */
+	bool told;              /* the primary has had page 48 of `told_id` */
+	uint32_t told_id;
+	uint8_t last_p1[8];     /* page 1 / 2 last relayed (bytes 2-6) */
+	uint8_t last_p2[8];
+	bool has_last;
+	int64_t state_t;
+	struct eq_fwd_counts n;
+};
+
+void eq_fwd_member_init(struct eq_fwd_member *m, uint8_t slot);
+/* The channel to the primary was (re)acquired: page 48 goes up again. */
+void eq_fwd_member_synced(struct eq_fwd_member *m);
+/* One packet of a burst from the primary (`seq` 0 the first). A complete
+ * 3-packet page 32 burst goes to the core; returns the procedure it ran or
+ * answered, or NULL. */
+struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
+					     struct radiant_act_core *c,
+					     int64_t now, uint8_t seq,
+					     bool last, const uint8_t data[8]);
+/* After the core ran (a tick, a receive): queue what changed. */
+void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
+			int64_t now);
+/* The reply slot of a message from the primary: true and the upstream
+ * message to send in it (`*len` 8: acknowledged data; 16: a 2-packet
+ * burst). The caller reports the outcome with eq_fwd_member_sent(). */
+bool eq_fwd_member_take(struct eq_fwd_member *m, uint8_t out[16],
+			uint8_t *len);
+void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EQ_FWD_H_ */

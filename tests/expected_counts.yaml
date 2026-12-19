@@ -162,7 +162,10 @@
 # 2026-12-19 (bluefin fansink, EC plan 5b): 85, radiant.fan_sink (the bridge's fan sink).
 # 2026-12-19 (bluefin dng, EC plan 5a): 87, dongle_thread.act_ctrl and dongle_thread.act_link
 # (the dongle's Equipment Component control).
-min_scenarios: 87
+# 2026-12-19 (bluefin gcx1, wip/ec-gcx): 90, remote.multi and remote.ble (apps/remote/tests:
+# the multi-pairing pod and the BLE lever link) and equipment.fwd (apps/equipment/tests/fwd:
+# the gear changer's forwarding link over RadiANT).
+min_scenarios: 90
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -597,7 +600,10 @@ min_scenarios: 87
 # 2026-12-19 (bluefin fx1, wip/ec-fx): EC follow-ups, +7: radiant.ble_ecomp +1 (self-remove
 # answered), radiant.dropper +1 (release referenced), radiant.act_strength +4 (T11
 # low-byte history), equipment.glue +1 (battery source): 31177 + 7.
-min_testcases: 31184
+# 2026-12-19 (bluefin gcx1, wip/ec-gcx): gear changer follow-ups, +38: remote.multi 9 and
+# remote.ble 15 (new), equipment.fwd 8 (new), radiant.act_shifting +6 (the 0x22 leader):
+# 31184 + 38.
+min_testcases: 31222
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1324,7 +1330,8 @@ min_cases.radiant.act_suspension: 22
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
 # the Data bounds (3), and the model's gear changer transcripts replayed on both
 # bindings (1). 36 with the review's six cases.
-min_cases.radiant.act_shifting: 36
+# 2026-12-19 (bluefin gcx1): +6, the 0x22 leader's fields and events (section 9).
+min_cases.radiant.act_shifting: 42
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -1565,11 +1572,22 @@ min_cases.radiant.gate.ext: 121
 # records across a power cycle, the retained session block - with the stub kind.
 # +1 (2026-12-19, fx1): the battery source (CONFIG_EQUIPMENT_BATTERY).
 min_cases.equipment.glue: 11
+# equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
+# (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
+# session and control learnt, a forwarded press, no session, lost answers resent and run
+# once, lost bursts timing out, a member restart, the leader's front side, upstream retries.
+min_cases.equipment.fwd: 8
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
 # 2026-12-19 (bluefin gear): 11, the side in the control description.
 min_cases.remote.link: 11
+# remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
+# route per control across two components, the gear changer's side, the fallbacks.
+min_cases.remote.multi: 9
+# remote.ble (2026-12-19, bluefin gcx1): the BLE lever link (rm_ble) and its inactivity end,
+# with the lever route vectors of tools/gen_lever_route_vectors.py.
+min_cases.remote.ble: 15
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay

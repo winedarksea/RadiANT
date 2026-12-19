@@ -29,6 +29,18 @@
  *
  * With CONFIG_EQUIPMENT_BLE the GATT service gets Gear Changer Data
  * (0x0170): read, and notified when it changes.
+ *
+ * With CONFIG_EQUIPMENT_SHIFTING_LINK the primary's front member is
+ * another board, reached over RadiANT (src/eq_fwd.c):
+ *
+ *   eq gear coordinator                     (device 4) a coordinator slot
+ *                                           for the primary: prints its
+ *                                           slot and key
+ *   eq gear member <devnum> <slot> <key>    (device 3) the member: device
+ *                                           number, that slot and key
+ *
+ * With CONFIG_EQUIPMENT_SHIFTING_LEADER a second master channel runs the
+ * stock ANT+ Shifting leader (device type 0x22, shifting section 9).
  */
 #if defined(CONFIG_EQUIPMENT_KIND_SHIFTING)
 
@@ -192,10 +204,17 @@ static const struct radiant_act_shifting_link front_link = {
 
 #define LST_CH 1u
 
-enum lst_what { LST_PAGE, LST_LOST, LST_CLOSED };
+enum lst_what {
+	LST_PAGE, LST_LOST, LST_CLOSED,
+	LST_BURST, LST_UP_OK, LST_UP_FAIL, LST_UP_NEXT, /* the link's */
+};
 
 struct lst_ev {
 	uint8_t what;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+	uint8_t seq;
+	uint8_t last;
+#endif
 	uint8_t body[8];
 };
 
@@ -254,6 +273,93 @@ static void lst_follow(uint16_t period)
 	}
 }
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+#include "eq_fwd.h"
+
+/* The member's end of the link (under the core lock), and the upstream
+ * message with the radio (the eq work item only). */
+static struct eq_fwd_member mem = { .slot = 0xFF };
+static uint8_t up_blk[16];
+static bool up_busy;
+static bool up_blk1_pending;
+static int64_t up_t;
+/* An upstream message whose end never came (an event lost to a full
+ * queue, a block the radio would not take): given up after this. */
+#define UP_STUCK_MS 1000
+
+/* The primary's coordinator slot, as stored (the app route). */
+static uint8_t coordinator_slot(const struct radiant_act_core *c)
+{
+	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
+		const struct radiant_act_slot *s = &c->slots[i];
+
+		if (s->used && s->role == RADIANT_ACT_ROLE_COORDINATOR &&
+		    s->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
+			return s->index;
+		}
+	}
+	return 0xFF;
+}
+
+static void mem_done(bool ok)
+{
+	if (!up_busy) {
+		return;
+	}
+	up_busy = false;
+	up_blk1_pending = false;
+	(void)eq_lock();
+	eq_fwd_member_sent(&mem, ok);
+	eq_unlock();
+}
+
+/* The reply slot after a message from the primary: what goes up. */
+static void mem_reply(void)
+{
+	struct eq_glue *g;
+	uint8_t len = 0;
+	bool have;
+	int rc;
+
+	if (up_busy && k_uptime_get() - up_t > UP_STUCK_MS) {
+		mem_done(false);
+	}
+	if (up_busy) {
+		return;
+	}
+	g = eq_lock();
+	eq_fwd_member_poll(&mem, &g->core, eq_now());
+	have = eq_fwd_member_take(&mem, up_blk, &len);
+	eq_unlock();
+	if (!have) {
+		return;
+	}
+	if (len == 8u) {
+		rc = radiant_ant_acknowledge_message_tx(LST_CH, 8u, up_blk);
+	} else {
+		rc = radiant_ant_burst_tx(LST_CH, 8u, up_blk,
+					  RADIANT_ANT_BURST_SEGMENT_START);
+		if (rc == 0 &&
+		    radiant_ant_burst_tx(LST_CH, 8u, &up_blk[8],
+					 RADIANT_ANT_BURST_SEGMENT_END) != 0) {
+			up_blk1_pending = true; /* after NEXT_DATA_BLOCK */
+		}
+	}
+	up_busy = true;
+	up_t = k_uptime_get();
+	if (rc != 0) {
+		mem_done(false);
+	}
+}
+
+static void mem_synced(void)
+{
+	(void)eq_lock();
+	eq_fwd_member_synced(&mem);
+	eq_unlock();
+}
+#endif /* CONFIG_EQUIPMENT_SHIFTING_LINK */
+
 static void lst_fn(struct k_work *w)
 {
 	struct lst_ev e;
@@ -265,15 +371,55 @@ static void lst_fn(struct k_work *w)
 
 		switch (e.what) {
 		case LST_CLOSED:
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+			/* a message with the radio stays its own until its
+			 * TX_FAILED (or UP_STUCK_MS) */
+			mem_synced();
+#endif
 			lst_period = 0;
 			(void)k_work_reschedule(&lst_open_work, K_NO_WAIT);
 			break;
 		case LST_LOST:
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+			mem_synced();
+#endif
 			lst_last_count = -1;
 			lst_follow(RADIANT_ACT_PERIOD_STANDBY);
 			break;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+		case LST_BURST: {
+			struct radiant_act_proc *p;
+
+			g = eq_lock();
+			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
+						e.last != 0u, e.body);
+			eq_unlock();
+			if (p != NULL) {
+				eq_kick();
+				lst_follow(273u); /* a forwarded command: awake */
+			}
+			if (e.last != 0u) {
+				mem_reply();
+			}
+			break;
+		}
+		case LST_UP_OK:
+		case LST_UP_FAIL:
+			mem_done(e.what == LST_UP_OK);
+			break;
+		case LST_UP_NEXT:
+			if (up_blk1_pending &&
+			    radiant_ant_burst_tx(LST_CH, 8u, &up_blk[8],
+						 RADIANT_ANT_BURST_SEGMENT_END) == 0) {
+				up_blk1_pending = false;
+			}
+			break;
+#endif
 		default:
 			if (e.body[0] != 1u) {
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+				mem_reply();     /* any message: a reply slot */
+#endif
 				break;           /* only page 1 carries the gear */
 			}
 			lst_heard++;
@@ -286,6 +432,9 @@ static void lst_fn(struct k_work *w)
 				lst_follow(273u);   /* it shifted: awake */
 			}
 			lst_last_count = count;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+			mem_reply();
+#endif
 			break;
 		}
 	}
@@ -293,7 +442,7 @@ static void lst_fn(struct k_work *w)
 
 static K_WORK_DEFINE(lst_work, lst_fn);
 
-static bool ant_message(const struct radiant_ant_msg *msg)
+static bool lst_message(const struct radiant_ant_msg *msg)
 {
 	struct lst_ev e = { 0 };
 
@@ -309,11 +458,30 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 			e.what = LST_CLOSED;
 		} else if (msg->data[2] == RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH) {
 			e.what = LST_LOST;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED) {
+			e.what = LST_UP_OK;
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED) {
+			e.what = LST_UP_FAIL;
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK) {
+			e.what = LST_UP_NEXT;
+#endif
 		} else {
 			return true;
 		}
 	} else if (msg->len >= 9u &&
 		   (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) == LST_CH) {
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+		if (msg->id == RADIANT_WIRE_MESG_BURST_DATA_ID) {
+			e.what = LST_BURST;
+			e.seq = (uint8_t)((msg->data[0] >>
+					   RADIANT_WIRE_BURST_HEADER_SEQ_SHIFT) &
+					  RADIANT_WIRE_BURST_HEADER_SEQ_MASK);
+			e.last = (msg->data[0] & RADIANT_WIRE_BURST_HEADER_LAST) != 0u;
+			memcpy(e.body, &msg->data[1], 8u);
+			goto post;
+		}
+#endif
 		if (msg->id != RADIANT_WIRE_MESG_BROADCAST_DATA_ID) {
 			return true;
 		}
@@ -322,6 +490,9 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 	} else {
 		return false;
 	}
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+post:
+#endif
 	if (k_msgq_put(&lst_q, &e, K_NO_WAIT) != 0) {
 		lst_dropped++;
 	}
@@ -329,16 +500,452 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 	return true;
 }
 
-static void ant_opened(void)
+static void lst_opened(void)
 {
 	(void)k_work_reschedule(&lst_open_work, K_NO_WAIT);
+}
+#endif /* CONFIG_EQUIPMENT_SHIFTING_LISTEN */
+
+/* ── Device 3: the member over RadiANT (CONFIG_EQUIPMENT_SHIFTING_LINK) ── */
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_REAR)
+#define FWD_PRIMARY 1
+#include <zephyr/settings/settings.h>
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_wire.h>
+
+#include "eq_fwd.h"
+
+#define FWD_CH 0u                /* the component's own channel */
+
+/* The member as `eq gear member` gave it ("eq/gfwd"): its device number,
+ * the coordinator slot it holds for this primary, the slot's key and the
+ * first counter not yet reserved. */
+struct fwd_rec {
+	uint16_t devnum;
+	uint8_t slot;
+	uint8_t key[16];
+	uint32_t end;
+};
+
+struct fwd_up {
+	uint8_t len;
+	uint8_t data[16];
+};
+
+static struct eq_fwd_primary fwd;  /* under the core lock */
+static struct fwd_rec fwd_rec;
+static bool fwd_have;
+static int fwd_store_rc;
+K_MSGQ_DEFINE(fwd_q, sizeof(struct fwd_up), 8, 4);
+static uint32_t fwd_dropped;
+/* radiant's event thread only: a tagged page 33 burst being taken */
+static uint8_t fwd_buf[16];
+static uint8_t fwd_n;
+static bool fwd_mine;
+
+/* The controller's counter block, stored before it is used (io.persist);
+ * under the core lock, from the eq thread or the shell. */
+static int fwd_persist(void *user, uint32_t end)
+{
+	ARG_UNUSED(user);
+	fwd_rec.end = end;
+	fwd_store_rc = settings_save_one("eq/gfwd", &fwd_rec, sizeof(fwd_rec));
+	return fwd_store_rc;
+}
+
+static int fwd_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+		       void *cb_arg, void *param)
+{
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len == sizeof(fwd_rec) &&
+	    read_cb(cb_arg, &fwd_rec, sizeof(fwd_rec)) == sizeof(fwd_rec)) {
+		fwd_have = true;
+	}
+	return 0;
+}
+
+/* Under the core lock. */
+static void fwd_start(struct radiant_act_core *c)
+{
+	eq_fwd_primary_init(&fwd, fwd_rec.key, fwd_rec.slot, fwd_rec.devnum,
+			    fwd_rec.end, fwd_persist, NULL);
+	fwd.clock = eq_now;
+	(void)radiant_act_shifting_attach_member(c, 1, RADIANT_ACT_SHIFTING_FRONT,
+						 true, &eq_fwd_link, &fwd);
+}
+
+bool eq_kind_burst_take(int64_t now, uint8_t out[24])
+{
+	return fwd_have && eq_fwd_primary_take(&fwd, now, out);
+}
+
+static void fwd_fn(struct k_work *w)
+{
+	struct fwd_up u;
+
+	ARG_UNUSED(w);
+	while (k_msgq_get(&fwd_q, &u, K_NO_WAIT) == 0) {
+		(void)eq_lock();
+		if (fwd_have) {
+			eq_fwd_primary_hear(&fwd, eq_now(), u.data, u.len);
+		}
+		eq_unlock();
+		eq_kick();
+	}
+}
+
+static K_WORK_DEFINE(fwd_work, fwd_fn);
+
+static void fwd_post(const uint8_t *data, uint8_t len)
+{
+	struct fwd_up u = { .len = len };
+
+	memcpy(u.data, data, len);
+	if (k_msgq_put(&fwd_q, &u, K_NO_WAIT) != 0) {
+		fwd_dropped++;
+	}
+	(void)k_work_submit(&fwd_work);
+}
+
+/* The member's answers on the primary's channel: page 48, page 1 and 2 as
+ * acknowledged data, the tagged page 33 as a 2-packet burst. A controller's
+ * own frames and page 32 bursts go on to the core. */
+static bool fwd_message(const struct radiant_ant_msg *msg)
+{
+	uint8_t seq;
+
+	if (msg->len < 9u ||
+	    (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) != FWD_CH) {
+		return false;
+	}
+	if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
+	    msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID) {
+		uint8_t page = msg->data[1];
+
+		if (page != RADIANT_ACT_PAGE_STATE && page != 2u &&
+		    page != RADIANT_ACT_PAGE_DISCOVERY) {
+			return false;
+		}
+		fwd_post(&msg->data[1], 8u);
+		return true;
+	}
+	if (msg->id != RADIANT_WIRE_MESG_BURST_DATA_ID) {
+		return false;
+	}
+	seq = (uint8_t)((msg->data[0] >> RADIANT_WIRE_BURST_HEADER_SEQ_SHIFT) &
+			RADIANT_WIRE_BURST_HEADER_SEQ_MASK);
+	if (seq == 0u) {
+		fwd_mine = msg->data[1] == RADIANT_ACT_PAGE_STATUS;
+		fwd_n = 0;
+	}
+	if (!fwd_mine) {
+		return false;
+	}
+	if (fwd_n < 2u && seq == fwd_n) {
+		memcpy(&fwd_buf[8u * fwd_n], &msg->data[1], 8u);
+		fwd_n++;
+	} else {
+		fwd_n = 3u;             /* a packet missing: not this one */
+	}
+	if ((msg->data[0] & RADIANT_WIRE_BURST_HEADER_LAST) != 0u) {
+		if (fwd_n == 2u) {
+			fwd_post(fwd_buf, 16u);
+		}
+		fwd_mine = false;
+	}
+	return true;
+}
+#endif /* CONFIG_EQUIPMENT_SHIFTING_LINK && CONFIG_EQUIPMENT_SHIFTING_REAR */
+
+/* ── The stock 0x22 leader (CONFIG_EQUIPMENT_SHIFTING_LEADER, section 9) ── */
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_profile_shift.h>
+#include <radiant/radiant_wire.h>
+
+#define LDR_CH  2u
+#define LDR_NET 0u               /* the component's network (ANT+ key) */
+/* The member's pages older than this read unknown on page 1. */
+#define LDR_MEMBER_STALE_MS 3000
+
+enum ldr_what { LDR_OPEN, LDR_SLOT, LDR_RX };
+
+struct ldr_ev {
+	uint8_t what;
+	uint8_t body[8];
+};
+
+K_MSGQ_DEFINE(ldr_q, sizeof(struct ldr_ev), 8, 4);
+static struct radiant_profile_shift ldr;  /* the ldr work item only */
+static uint32_t ldr_events_seen;
+static int ldr_rc = -EAGAIN;
+static uint32_t ldr_slots;
+static uint32_t ldr_dropped;
+
+/* The leader's fields from the gear changer now, under the core lock, and
+ * its auxiliary input events since the last call. */
+static void ldr_update(void)
+{
+	struct radiant_act_shifting_leader l;
+	struct radiant_profile_shift_status st = { 0 };
+	struct radiant_profile_shift_trim tr = { 0 };
+	uint8_t ev_type[RADIANT_ACT_EVENT_RING];
+	uint8_t ev_id[RADIANT_ACT_EVENT_RING];
+	const uint8_t *mp1 = NULL;
+	const uint8_t *mp2 = NULL;
+	struct eq_glue *g;
+	uint8_t nev = 0;
+	uint32_t fresh;
+
+	g = eq_lock();
+#if defined(FWD_PRIMARY)
+	if (fwd_have) {
+		eq_fwd_primary_member_pages(&fwd, eq_now(), LDR_MEMBER_STALE_MS,
+					    &mp1, &mp2);
+	}
+#elif defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
+	uint8_t sp1[8];
+	struct radiant_act_shifting_p1 f = {
+		.gear = front.gear, .requested_gear = 0xFF, .gear_count = 2,
+	};
+
+	if (front.reachable) {
+		radiant_act_shifting_p1_encode(&f, sp1);
+		mp1 = sp1;
+	}
+#endif
+	radiant_act_shifting_leader(&g->core, mp1, mp2, &l);
+	fresh = g->core.events_total - ldr_events_seen;
+	ldr_events_seen = g->core.events_total;
+	if (fresh > g->core.ring_n) {
+		fresh = g->core.ring_n;
+	}
+	for (uint32_t i = g->core.ring_n - fresh; i < g->core.ring_n; i++) {
+		const uint8_t *e = g->core.ring[(g->core.ring_head + i) %
+						RADIANT_ACT_EVENT_RING];
+
+		if (radiant_act_shifting_leader_event(e, &ev_type[nev],
+						      &ev_id[nev])) {
+			nev++;
+		}
+	}
+	eq_unlock();
+
+	st.gear_rear = l.gear_rear;
+	st.gear_front = l.gear_front;
+	st.total_rear = l.total_rear;
+	st.total_front = l.total_front;
+	st.invalid_in_rear = l.invalid_in_rear;
+	st.invalid_out_rear = l.invalid_out_rear;
+	st.invalid_in_front = l.invalid_in_front;
+	st.invalid_out_front = l.invalid_out_front;
+	st.fail_rear = l.fail_rear;
+	st.fail_front = l.fail_front;
+	(void)radiant_profile_shift_set_status(&ldr, &st);
+	if (l.trim && ldr.cfg.trim) {
+		tr.max_rear = l.max_rear;
+		tr.max_front = l.max_front;
+		tr.trim_rear = l.trim_rear;
+		tr.trim_front = l.trim_front;
+		(void)radiant_profile_shift_set_trim(&ldr, &tr);
+	}
+	for (uint8_t i = 0; i < nev; i++) {
+		(void)radiant_profile_shift_add_event(&ldr, ev_type[i], ev_id[i]);
+	}
+}
+
+static void ldr_send(void)
+{
+	uint8_t body[8];
+
+	ldr_update();
+	(void)radiant_profile_shift_next(&ldr, body);
+	if (radiant_ant_broadcast_message_tx(LDR_CH, 8u, body) == 0) {
+		ldr_slots++;
+	}
+}
+
+static int ldr_open(void)
+{
+	struct radiant_profile_shift_cfg cfg = {
+		.api_level = 1,
+		.events = true,
+		.functions = false,
+		.trim = gc.cfg.trim_steps != 0u,
+		.n_components = 1,
+	};
+	int rc;
+
+	/* OWNER-PENDING: one component, this gear changer (a hub has no entry
+	 * in Table 21: *system*); the member's identity is not heard, so it
+	 * is not listed. */
+	cfg.comp[0].component_id =
+		gc.cfg.type == RADIANT_ACT_SHIFTING_REAR
+			? RADIANT_PROFILE_SHIFT_COMP_REAR_DERAILLEUR
+			: RADIANT_PROFILE_SHIFT_COMP_SYSTEM;
+	cfg.comp[0].id = (struct radiant_profile_common_id){
+		.hw_revision = 1,
+		.manufacturer_id = 255,  /* the development ID */
+		.model_number = RADIANT_ACT_SHIFTING_DEVICE_TYPE,
+		.sw_revision_main = 1,
+		.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8,
+		.serial_number = eq_devnum(),
+	};
+	rc = radiant_profile_shift_init(&ldr, &cfg);
+	if (rc == 0) {
+		(void)eq_lock();
+		ldr_events_seen = core->events_total;
+		eq_unlock();
+		(void)radiant_ant_channel_unassign(LDR_CH);
+		rc = radiant_ant_channel_assign(LDR_CH,
+						RADIANT_WIRE_CHANNEL_TYPE_MASTER,
+						LDR_NET, 0u);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_id_set(LDR_CH, eq_devnum(),
+						RADIANT_PROFILE_SHIFT_DEVICE_TYPE,
+						RADIANT_PROFILE_SHIFT_TRANS_TYPE);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_period_set(LDR_CH,
+						    RADIANT_PROFILE_SHIFT_PERIOD);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_radio_freq_set(LDR_CH,
+							RADIANT_PROFILE_SHIFT_RF_FREQ);
+	}
+	if (rc == 0) {
+		rc = radiant_ant_channel_open(LDR_CH);
+	}
+	if (rc == 0) {
+		ldr_send();     /* the first payload once it is open */
+	}
+	return rc;
+}
+
+static void ldr_retry_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(ldr_retry_work, ldr_retry_fn);
+
+static void ldr_fn(struct k_work *w)
+{
+	struct ldr_ev e;
+
+	ARG_UNUSED(w);
+	while (k_msgq_get(&ldr_q, &e, K_NO_WAIT) == 0) {
+		switch (e.what) {
+		case LDR_OPEN:
+			ldr_rc = ldr_open();
+			if (ldr_rc != 0) {
+				(void)k_work_reschedule(&ldr_retry_work,
+							K_SECONDS(5));
+			}
+			break;
+		case LDR_SLOT:
+			if (ldr_rc == 0) {
+				ldr_send();
+			}
+			break;
+		default:
+			if (ldr_rc == 0) {
+				(void)radiant_profile_shift_rx(&ldr, e.body);
+			}
+			break;
+		}
+	}
+}
+
+static K_WORK_DEFINE(ldr_work, ldr_fn);
+
+static void ldr_post(const struct ldr_ev *e)
+{
+	if (k_msgq_put(&ldr_q, e, K_NO_WAIT) != 0) {
+		ldr_dropped++;
+	}
+	(void)k_work_submit(&ldr_work);
+}
+
+static void ldr_retry_fn(struct k_work *w)
+{
+	struct ldr_ev e = { .what = LDR_OPEN };
+
+	ARG_UNUSED(w);
+	ldr_post(&e);
+}
+
+static bool ldr_message(const struct radiant_ant_msg *msg)
+{
+	struct ldr_ev e = { 0 };
+
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
+		if (msg->len < RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE ||
+		    msg->data[0] != LDR_CH) {
+			return false;
+		}
+		if (msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID &&
+		    msg->data[2] == RADIANT_WIRE_EVENT_TX) {
+			e.what = LDR_SLOT;
+			ldr_post(&e);
+		}
+		return true;
+	}
+	if (msg->len < 9u ||
+	    (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) != LDR_CH) {
+		return false;
+	}
+	if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
+	    msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID) {
+		e.what = LDR_RX;
+		memcpy(e.body, &msg->data[1], 8u);
+		ldr_post(&e);
+	}
+	return true;
+}
+#endif /* CONFIG_EQUIPMENT_SHIFTING_LEADER */
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN) || defined(FWD_PRIMARY) || \
+	defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
+static bool ant_message(const struct radiant_ant_msg *msg)
+{
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
+	if (lst_message(msg)) {
+		return true;
+	}
+#endif
+#if defined(FWD_PRIMARY)
+	if (fwd_message(msg)) {
+		return true;
+	}
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
+	if (ldr_message(msg)) {
+		return true;
+	}
+#endif
+	return false;
+}
+
+static void ant_opened(void)
+{
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
+	lst_opened();
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
+	{
+		struct ldr_ev e = { .what = LDR_OPEN };
+
+		ldr_post(&e);
+	}
+#endif
 }
 #define GC_ANT_OPENED  ant_opened
 #define GC_ANT_MESSAGE ant_message
 #else
 #define GC_ANT_OPENED  NULL
 #define GC_ANT_MESSAGE NULL
-#endif /* CONFIG_EQUIPMENT_SHIFTING_LISTEN */
+#endif
 
 #if defined(CONFIG_EQUIPMENT_BLE)
 #include <radiant/radiant_ble_ecomp.h>
@@ -430,6 +1037,20 @@ static int init(struct radiant_act_core *c)
 	(void)radiant_act_shifting_attach_member(c, 1, RADIANT_ACT_SHIFTING_FRONT,
 						 true, &front_link, &front);
 #endif
+#if defined(FWD_PRIMARY)
+	(void)settings_load_subtree_direct("eq/gfwd", fwd_load_cb, NULL);
+	if (fwd_have) {
+		fwd_start(c);
+	}
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	{
+		uint8_t slot = coordinator_slot(c);
+
+		radiant_act_shifting_set_primary_slot(c, slot);
+		eq_fwd_member_init(&mem, slot);
+	}
+#endif
 	return 0;
 }
 
@@ -495,6 +1116,33 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 #if defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
 	shell_print(sh, "front member: gear %u%s, %u sent", front.gear,
 		    front.reachable ? "" : " (unreachable)", front.n);
+#endif
+#if defined(FWD_PRIMARY)
+	(void)eq_lock();
+	if (fwd_have) {
+		shell_print(sh, "member #%u slot %u: %s, %u forwarded, %u bursts, "
+			    "%u heard, %u results, %u refused, store %d",
+			    fwd_rec.devnum, fwd_rec.slot,
+			    eq_fwd_primary_ready(&fwd) ? "ready"
+			    : fwd.ctl.have_session ? "asking control"
+						   : "no session",
+			    fwd.n.commands, fwd.n.sent, fwd.n.heard,
+			    fwd.n.results, fwd.n.refused, fwd_store_rc);
+	} else {
+		shell_print(sh, "no member: eq gear member <devnum> <slot> <key>");
+	}
+	eq_unlock();
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	(void)eq_lock();
+	shell_print(sh, "primary's slot %u: %u commands, %u sent up, %u failed, "
+		    "%u dropped", mem.slot, mem.n.received, mem.n.relayed,
+		    mem.n.up_failed, mem.n.up_dropped);
+	eq_unlock();
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
+	shell_print(sh, "0x22 leader: open rc %d, %u slots, %u dropped", ldr_rc,
+		    ldr_slots, ldr_dropped);
 #endif
 	return 0;
 }
@@ -594,6 +1242,100 @@ static int cmd_link(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
+#if defined(FWD_PRIMARY)
+static int hex_key(const struct shell *sh, const char *s, uint8_t key[16])
+{
+	if (strlen(s) != 32u || hex2bin(s, 32u, key, 16u) != 16u) {
+		shell_error(sh, "a key of 32 hex digits");
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int cmd_member(const struct shell *sh, size_t argc, char **argv)
+{
+	unsigned long dn;
+	unsigned long slot;
+	struct fwd_rec r = { 0 };
+	int rc;
+
+	ARG_UNUSED(argc);
+	if (num_arg(sh, argv[1], 0xFFFF, &dn) != 0 ||
+	    num_arg(sh, argv[2], RADIANT_ACT_SLOTS - 1, &slot) != 0 ||
+	    hex_key(sh, argv[3], r.key) != 0) {
+		return -EINVAL;
+	}
+	r.devnum = (uint16_t)dn;
+	r.slot = (uint8_t)slot;
+	(void)eq_lock();
+	if (fwd_have && fwd_rec.devnum == r.devnum && fwd_rec.slot == r.slot &&
+	    memcmp(fwd_rec.key, r.key, sizeof(r.key)) == 0) {
+		/* the same pairing again: its counters go on, never back
+		 * (the member refuses a counter it has had) */
+		r.end = fwd_rec.end;
+	}
+	rc = settings_save_one("eq/gfwd", &r, sizeof(r));
+	if (rc == 0) {
+		fwd_rec = r;
+		fwd_have = true;
+		fwd_start(core);
+	}
+	eq_unlock();
+	memset(&r, 0, sizeof(r));
+	if (rc != 0) {
+		shell_error(sh, "not stored (%d)", rc);
+		return rc;
+	}
+	shell_print(sh, "member #%lu, slot %lu: forwarding once it answers",
+		    dn, slot);
+	return 0;
+}
+#endif
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+#include <zephyr/random/random.h>
+#include <zephyr/sys/util.h>
+
+/* A bike coordinator slot for the primary (the app route): a fresh key,
+ * printed once for `eq gear member` on the primary.
+ * OWNER-PENDING: the specification groups a primary and its member by
+ * buttons over RadiANT (section 28 with the primary as the pairer); this
+ * hands the slot's key over by hand (the app route) instead. */
+static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
+{
+	uint8_t key[16];
+	char hex[33];
+	int slot;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	if (sys_csrand_get(key, sizeof(key)) != 0) {
+		shell_error(sh, "no CSPRNG");
+		return -EIO;
+	}
+	(void)eq_lock();
+	slot = radiant_act_pair_radiant(core, eq_now(), key,
+					RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_COORDINATOR, false);
+	if (slot >= 0) {
+		radiant_act_shifting_set_primary_slot(core, (uint8_t)slot);
+		eq_fwd_member_init(&mem, (uint8_t)slot);
+	}
+	eq_unlock();
+	if (slot < 0) {
+		memset(key, 0, sizeof(key));
+		shell_error(sh, "refused (%d)", slot);
+		return -EIO;
+	}
+	(void)bin2hex(key, sizeof(key), hex, sizeof(hex));
+	memset(key, 0, sizeof(key));
+	shell_print(sh, "on the primary: eq gear member %u %d %s", eq_devnum(),
+		    slot, hex);
+	memset(hex, 0, sizeof(hex));
+	return 0;
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD(impact, NULL, "an impact release", cmd_impact),
 	SHELL_CMD_ARG(auto, NULL, "<gear> [reason]: an automatic shift",
@@ -606,6 +1348,16 @@ SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 #if defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
 	SHELL_CMD_ARG(link, NULL, "on|off: the front member reachable",
 		      cmd_link, 2, 0),
+#endif
+#if defined(FWD_PRIMARY)
+	SHELL_CMD_ARG(member, NULL,
+		      "<devnum> <slot> <key>: the front member over RadiANT",
+		      cmd_member, 4, 0),
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	SHELL_CMD(coordinator, NULL,
+		  "a coordinator slot for the primary: its slot and key",
+		  cmd_coordinator),
 #endif
 	SHELL_SUBCMD_SET_END);
 SHELL_SUBCMD_ADD((eq), gear, &gear_cmds,

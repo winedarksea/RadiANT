@@ -197,6 +197,46 @@ static uint8_t tx_blk[2][8];
 static bool burst_busy;
 static bool blk1_pending;
 
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+/* The kind's 3-packet burst (eq_kind_burst_take()): the radio owns the
+ * blocks until the transfer ends, as tx_blk; kb_next is the next block to
+ * hand over (3: all given), the rest after NEXT_DATA_BLOCK. */
+static uint8_t kb_blk[24];
+static uint8_t kb_next = 3u;
+
+static void kb_feed(void)
+{
+	while (kb_next < 3u) {
+		uint8_t seg = kb_next == 0u ? RADIANT_ANT_BURST_SEGMENT_START
+			      : kb_next == 2u ? RADIANT_ANT_BURST_SEGMENT_END
+					      : RADIANT_ANT_BURST_SEGMENT_CONTINUE;
+
+		if (radiant_ant_burst_tx(EQ_CH, 8u, &kb_blk[8u * kb_next], seg) != 0) {
+			if (kb_next == 0u) {
+				counts.load_refused++;
+				burst_busy = false;
+				kb_next = 3u;
+			}
+			return;
+		}
+		if (kb_next == 0u) {
+			counts.loaded++;
+		}
+		kb_next++;
+	}
+}
+
+/* A slot: the kind's burst if it has one (under the lock). */
+static bool kb_slot(int64_t now)
+{
+	if (burst_busy || !eq_kind_burst_take(now, kb_blk)) {
+		return false;
+	}
+	radiant_act_advance(&glue.core, now);
+	return true;
+}
+#endif
+
 static void load(const struct radiant_act_tx *tx)
 {
 	int rc;
@@ -307,6 +347,9 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		uint8_t want;
 		uint8_t now_every;
 		int64_t now;
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+		bool kb = false;
+#endif
 		int rc = k_msgq_get(&evq, &e, K_MSEC(CONFIG_EQUIPMENT_TICK_MS));
 #if defined(CONFIG_EQUIPMENT_BATTERY)
 		int battery = -ENODATA;
@@ -336,10 +379,19 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			burst_busy = false;
 			blk1_pending = false;
 #endif
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+			kb_next = 3u;
+#endif
 		}
 		switch (e.type) {
 		case EV_SLOT:
 			counts.slot_events++;
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+			kb = kb_slot(now);
+			if (kb) {
+				break;
+			}
+#endif
 			have = eq_glue_slot(&glue, now, &tx);
 			break;
 		case EV_XFER_END:
@@ -347,7 +399,16 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			burst_busy = false;
 			blk1_pending = false;
 #endif
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+			kb_next = 3u;
+#endif
 			counts.slot_events++;
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+			kb = kb_slot(now);
+			if (kb) {
+				break;
+			}
+#endif
 			have = eq_glue_slot(&glue, now, &tx);
 			break;
 		case EV_FRAME:
@@ -381,6 +442,16 @@ static void eq_thread_fn(void *a, void *b, void *c)
 				blk1_pending = false;
 			}
 		}
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+		if (e.type == EV_NEXT_BLOCK) {
+			kb_feed();
+		}
+		if (kb) {
+			burst_busy = true;
+			kb_next = 0u;
+			kb_feed();
+		}
+#endif
 		if (have) {
 			load(&tx);
 		}

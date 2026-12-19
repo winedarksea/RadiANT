@@ -581,7 +581,8 @@ static void release_fn(struct k_work *w)
 static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 {
 	static bool ready;
-	uint8_t i = (uint8_t)strtoul(argv[1], NULL, 0);
+	unsigned long v = strtoul(argv[1], NULL, 0);
+	uint8_t i = (uint8_t)(v < ARRAY_SIZE(controls) ? v : 0xFFu);
 	uint32_t ms = argc > 2 ? strtoul(argv[2], NULL, 0) : 80u;
 
 	if (i >= ARRAY_SIZE(controls)) {

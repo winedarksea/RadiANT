@@ -34,6 +34,7 @@ target_sources_ifdef(CONFIG_EQUIPMENT_SETTINGS app PRIVATE src/eq_store.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SHELL app PRIVATE src/eq_shell.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_BLE app PRIVATE src/eq_ble.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_BLE_REMOTE app PRIVATE src/eq_ble_remote.c src/eq_ble_call.c)
+target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_LINK app PRIVATE src/eq_fwd.c)
 
 # The kinds: every src/kind_<x>.c, each compiled empty unless its
 # CONFIG_EQUIPMENT_KIND_<X> is the one chosen (src/eq_kind.h). A kind is

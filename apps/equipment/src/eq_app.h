@@ -12,6 +12,7 @@
 #ifndef EQ_APP_H_
 #define EQ_APP_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "eq_glue.h"
@@ -54,6 +55,13 @@ uint32_t eq_store_failures(void);
  * app's core, under the same lock. A failed init declares no BLE. */
 int eq_ble_init(void);
 int eq_ble_start(struct eq_glue *g);
+
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+/* The kind's own burst for this slot (CONFIG_EQUIPMENT_KIND_BURST), under
+ * the lock: true and the 3 packets to send instead of the core's payload.
+ * Asked only when no burst is in flight. */
+bool eq_kind_burst_take(int64_t now, uint8_t out[24]);
+#endif
 
 #if defined(CONFIG_EQUIPMENT_BLE_REMOTE)
 /* The central for BLE remotes (eq_ble_remote.c), from eq_ble_start(). */

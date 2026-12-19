@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The gear changer's forwarding link over RadiANT (src/eq_fwd.c). Reached by
+# the ztest job's `-T app/apps/equipment/tests`.
+tests:
+  equipment.fwd:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - equipment

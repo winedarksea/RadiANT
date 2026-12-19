@@ -78,6 +78,42 @@ config EQUIPMENT_SHIFTING_REAR_DEVNUM
 	default 0
 	depends on EQUIPMENT_SHIFTING_LISTEN
 
+config EQUIPMENT_SHIFTING_LINK
+	bool "forwarding over RadiANT: the rear primary and its front member (3.6)"
+	depends on EQUIPMENT_ANT && EQUIPMENT_SETTINGS
+	depends on EQUIPMENT_SHIFTING_REAR || EQUIPMENT_SHIFTING_FRONT
+	depends on !EQUIPMENT_SHIFTING_SIM_FRONT
+	select RADIANT_ACT_CONTROLLER
+	select EQUIPMENT_KIND_BURST if EQUIPMENT_SHIFTING_REAR
+	select EQUIPMENT_SHIFTING_LISTEN if EQUIPMENT_SHIFTING_FRONT
+	help
+	  The primary's member link on the air (src/eq_fwd.c). Device 4, the
+	  front: `eq gear coordinator` gives the primary a bike coordinator
+	  slot (the app route) and prints its slot and key; the front then
+	  hears the rear's bursts on its listening channel and answers in
+	  the reply slot (page 48, the tagged page 33 of each change, its
+	  page 1 and 2). Device 3, the rear: `eq gear member <devnum> <slot>
+	  <key>` stores that slot (settings "eq/gfwd") and forwards the
+	  front functions as page 32 bursts on its own channel, in place of
+	  a slot's broadcast. Default n: the shifting overlays keep the
+	  in-process member (EQUIPMENT_SHIFTING_SIM_FRONT). Overlays:
+	  shifting_rear_link.conf, shifting_front_link.conf.
+
+config EQUIPMENT_SHIFTING_LEADER
+	bool "the stock ANT+ Shifting leader (device type 0x22) beside the kind (9)"
+	depends on EQUIPMENT_ANT
+	depends on EQUIPMENT_SHIFTING_REAR || EQUIPMENT_SHIFTING_HUB
+	select RADIANT_PROFILES
+	help
+	  A second master channel (channel 2): device type 0x22, this
+	  component's device number, transmission type 0x05, 8192 counts,
+	  RF 57, API level 1 with page 2 events and page 4 trim. Page 1 is
+	  the gear changer's gear with the front member's (from the link's
+	  relayed pages with EQUIPMENT_SHIFTING_LINK, the in-process member
+	  otherwise: none); page 2 the auxiliary inputs of the kind's input
+	  events (code 16, functions auxiliary 1-8). Overlay:
+	  shifting_leader.conf.
+
 config EQUIPMENT_SHIFTING_DATA_MS
 	int "Gear Changer Data notified at most every, ms (BLE)"
 	range 10 10000

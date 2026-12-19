@@ -233,7 +233,10 @@ static void join_next(struct rm_ble *b, int64_t now)
 	b->q_head = 0u;
 	b->q_n = 0u;
 	(void)enqueue(b, body, len, now);
-	for (uint8_t k = 0; k < n && b->q_n < RM_BLE_QUEUE; k++) {
+	/* full: the oldest input goes, so a newest release is kept */
+	for (uint8_t k = n > (uint8_t)(RM_BLE_QUEUE - 1u)
+				 ? (uint8_t)(n - (RM_BLE_QUEUE - 1u)) : 0u;
+	     k < n && b->q_n < RM_BLE_QUEUE; k++) {
 		b->q[b->q_n++] = save[k];
 	}
 	send_head(b, now);

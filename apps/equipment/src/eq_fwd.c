@@ -1,0 +1,555 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_fwd.c - a primary's forwarding link over RadiANT, both ends (eq_fwd.h).
+ *
+ * Provenance: this project's own specification (docs/radiant-shifting.md
+ * 3.6, 5.1, 9; docs/radiant-actuator.md 12.10, 13.1, 14). No ANT+ document
+ * was read for it.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <radiant/radiant_act_auth.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#include "eq_fwd.h"
+
+/* ── The primary ────────────────────────────────────────────────────────── */
+
+static struct eq_fwd_item *item_of(struct eq_fwd_primary *p,
+				   uint32_t counter);
+static struct eq_fwd_item *item_free(struct eq_fwd_primary *p);
+
+static int io_persist(void *user, uint32_t end)
+{
+	struct eq_fwd_primary *p = user;
+
+	return p->persist != NULL ? p->persist(p->persist_user, end) : 0;
+}
+
+/* A command answered *rejected: stale session*, rebuilt for the new
+ * session by the controller: it goes out in the next slot. */
+static void io_send(void *user, const uint8_t burst[24], uint32_t counter)
+{
+	struct eq_fwd_primary *p = user;
+	struct eq_fwd_item *it = item_of(p, counter);
+
+	if (it == NULL) {
+		it = item_free(p);
+		if (it == NULL) {
+			return;
+		}
+		it->used = true;
+		it->counter = counter;
+		it->t0 = p->now;
+		it->max_age_ms = RADIANT_ACT_SHIFTING_FORWARD_TIMEOUT_MS;
+		it->terminal_only = false;
+	}
+	memcpy(it->burst, burst, 24);
+	it->due = true;
+}
+
+void eq_fwd_primary_init(struct eq_fwd_primary *p, const uint8_t k_slot[16],
+			 uint8_t slot, uint16_t devnum, uint32_t restored_end,
+			 int (*persist)(void *user, uint32_t end),
+			 void *persist_user)
+{
+	struct radiant_act_ctl_io io = {
+		.user = p, .persist = io_persist, .send = io_send,
+	};
+
+	memset(p, 0, sizeof(*p));
+	p->persist = persist;
+	p->persist_user = persist_user;
+	radiant_act_ctl_init(&p->ctl, k_slot, slot,
+			     RADIANT_ACT_SHIFTING_DEVICE_TYPE, devnum,
+			     restored_end, &io);
+	p->ready = true;
+}
+
+void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now)
+{
+	p->now = now;
+}
+
+/* The largest age code whose age is not above `ms`: a forwarded command
+ * carries what is left of the input's maximum age, never more (3.6). */
+static uint8_t age_code_down(int64_t ms)
+{
+	uint8_t code = radiant_act_max_age_code(ms > 0 ? (uint32_t)ms : 0u);
+
+	if (code > 1u && (int64_t)radiant_act_max_age_ms(code, 0u) > ms) {
+		code--;
+	}
+	return code;
+}
+
+static struct eq_fwd_item *item_of(struct eq_fwd_primary *p, uint32_t counter)
+{
+	for (size_t i = 0; i < EQ_FWD_OUT; i++) {
+		if (p->out[i].used && p->out[i].counter == counter) {
+			return &p->out[i];
+		}
+	}
+	return NULL;
+}
+
+static struct eq_fwd_item *item_free(struct eq_fwd_primary *p)
+{
+	for (size_t i = 0; i < EQ_FWD_OUT; i++) {
+		if (!p->out[i].used) {
+			return &p->out[i];
+		}
+	}
+	return NULL;
+}
+
+static bool link_send(void *user, const uint8_t *body, size_t len,
+		      int64_t max_age_ms, uint32_t *handle)
+{
+	struct eq_fwd_primary *p = user;
+	struct eq_fwd_item *it;
+	uint32_t counter;
+
+	if (p->clock != NULL) {
+		p->now = p->clock();
+	}
+	if (!eq_fwd_primary_ready(p) || (it = item_free(p)) == NULL) {
+		/* no session heard from the member, or no control session on
+		 * it yet: *failed: member missing* */
+		p->n.refused++;
+		return false;
+	}
+	if (radiant_act_ctl_command(&p->ctl, p->now, body, len,
+				    age_code_down(max_age_ms), it->burst,
+				    &counter) != 0) {
+		p->n.refused++;
+		return false;
+	}
+	it->used = true;
+	it->counter = counter;
+	it->t0 = p->now;
+	it->max_age_ms = max_age_ms;
+	it->due = true;
+	it->terminal_only = false;
+	*handle = counter;
+	p->n.commands++;
+	return true;
+}
+
+static bool link_result(void *user, uint32_t handle, uint8_t *state,
+			uint8_t *reason)
+{
+	struct eq_fwd_primary *p = user;
+
+	return radiant_act_ctl_result(&p->ctl, handle, state, reason);
+}
+
+/* The kind asks again (3.6, once after 1 s): the same procedure with its
+ * age so far, resent until a terminal answer or its age is up. */
+static bool link_retransmit(void *user, uint32_t handle)
+{
+	struct eq_fwd_primary *p = user;
+	struct eq_fwd_item *it = item_of(p, handle);
+	uint8_t burst[24];
+
+	if (p->clock != NULL) {
+		p->now = p->clock();
+	}
+	if (radiant_act_ctl_retransmit(&p->ctl, p->now, handle, burst) != 0) {
+		return false;
+	}
+	if (it == NULL) {
+		it = item_free(p);
+		if (it == NULL) {
+			return false;
+		}
+		it->used = true;
+		it->counter = handle;
+		it->t0 = p->now;
+		it->max_age_ms = RADIANT_ACT_SHIFTING_FORWARD_TIMEOUT_MS;
+	}
+	memcpy(it->burst, burst, sizeof(burst));
+	it->due = true;
+	it->terminal_only = true;
+	return true;
+}
+
+const struct radiant_act_shifting_link eq_fwd_link = {
+	.send = link_send,
+	.result = link_result,
+	.retransmit = link_retransmit,
+};
+
+bool eq_fwd_primary_ready(const struct eq_fwd_primary *p)
+{
+	return p->ready && p->ctl.have_session && p->rc_done &&
+	       p->rc_session == p->ctl.session_id;
+}
+
+/* Request Control on the member's slot, once per member session. */
+static void control_session(struct eq_fwd_primary *p, int64_t now)
+{
+	static const uint8_t rc[] = {
+		RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF,
+	};
+	struct eq_fwd_item *it;
+	uint8_t state;
+	uint8_t reason;
+
+	if (!p->ready || !p->ctl.have_session) {
+		return;
+	}
+	if (p->rc_out) {
+		if (p->rc_session != p->ctl.session_id) {
+			p->rc_out = false;      /* a new session: ask again */
+		} else if (radiant_act_ctl_result(&p->ctl, p->rc_counter, &state,
+						  &reason) &&
+			   radiant_act_state_terminal(state)) {
+			p->rc_out = false;
+			p->rc_done = state == RADIANT_ACT_COMPLETED;
+			p->rc_t = now;
+			return;
+		} else if (now - p->rc_t <= EQ_FWD_RC_RETRY_MS) {
+			return;
+		} else {
+			p->rc_out = false;
+		}
+	}
+	if (p->rc_done && p->rc_session == p->ctl.session_id) {
+		return;
+	}
+	if (!p->rc_done && p->rc_session == p->ctl.session_id &&
+	    p->rc_t != 0 && now - p->rc_t < EQ_FWD_RC_RETRY_MS) {
+		return;                 /* refused: not again at once */
+	}
+	it = item_free(p);
+	if (it == NULL) {
+		return;
+	}
+	p->rc_done = false;
+	if (radiant_act_ctl_command(&p->ctl, now, rc, sizeof(rc),
+				    age_code_down(EQ_FWD_RC_MS), it->burst,
+				    &p->rc_counter) != 0) {
+		return;
+	}
+	it->used = true;
+	it->counter = p->rc_counter;
+	it->t0 = now;
+	it->max_age_ms = EQ_FWD_RC_MS;
+	it->due = true;
+	it->terminal_only = true;
+	p->rc_out = true;
+	p->rc_session = p->ctl.session_id;
+	p->rc_t = now;
+}
+
+bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
+			 uint8_t burst[24])
+{
+	p->now = now;
+	control_session(p, now);
+	for (size_t i = 0; i < EQ_FWD_OUT; i++) {
+		struct eq_fwd_item *it = &p->out[i];
+		uint8_t state;
+		uint8_t reason;
+
+		if (!it->used) {
+			continue;
+		}
+		if (radiant_act_ctl_result(&p->ctl, it->counter, &state,
+					   &reason) &&
+		    (!it->terminal_only || radiant_act_state_terminal(state))) {
+			it->used = false;     /* the member has it */
+			continue;
+		}
+		if (now - it->t0 > it->max_age_ms) {
+			it->used = false;     /* past its age: never run late */
+			continue;
+		}
+		if (!it->due &&
+		    radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
+					       it->burst) != 0) {
+			it->used = false;     /* retired, or past 2.52 s */
+			continue;
+		}
+		it->due = false;
+		memcpy(burst, it->burst, 24);
+		p->n.sent++;
+		return true;
+	}
+	return false;
+}
+
+void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
+			 const uint8_t *data, size_t len)
+{
+	uint32_t counter;
+
+	p->now = now;
+	p->n.heard++;
+	if (len == 8u && (data[0] == 1u || data[0] == 2u)) {
+		memcpy(data[0] == 1u ? p->p1 : p->p2, data, 8);
+		if (data[0] == 1u) {
+			p->has_p1 = true;
+		} else {
+			p->has_p2 = true;
+		}
+		p->state_t = now;
+		return;
+	}
+	if (p->ready &&
+	    radiant_act_ctl_hear(&p->ctl, now, data, len, &counter) == 1) {
+		p->n.results++;
+	}
+}
+
+void eq_fwd_primary_member_pages(const struct eq_fwd_primary *p, int64_t now,
+				 int64_t max_age_ms, const uint8_t **p1,
+				 const uint8_t **p2)
+{
+	bool fresh = now - p->state_t <= max_age_ms;
+
+	*p1 = fresh && p->has_p1 ? p->p1 : NULL;
+	*p2 = fresh && p->has_p2 && *p1 != NULL ? p->p2 : NULL;
+}
+
+bool eq_fwd_primary_busy(const struct eq_fwd_primary *p)
+{
+	for (size_t i = 0; i < EQ_FWD_OUT; i++) {
+		if (p->out[i].used) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* ── The member ─────────────────────────────────────────────────────────── */
+
+void eq_fwd_member_init(struct eq_fwd_member *m, uint8_t slot)
+{
+	memset(m, 0, sizeof(*m));
+	m->slot = slot;
+}
+
+void eq_fwd_member_synced(struct eq_fwd_member *m)
+{
+	m->told = false;
+	m->has_last = false;    /* and the state pages */
+}
+
+static bool up_push(struct eq_fwd_member *m, const uint8_t *data, uint8_t len)
+{
+	struct eq_fwd_up *u;
+
+	if (m->up_n == EQ_FWD_UP) {
+		m->n.up_dropped++;
+		return false;
+	}
+	u = &m->up[(m->up_head + m->up_n) % EQ_FWD_UP];
+	memset(u, 0, sizeof(*u));
+	u->len = len;
+	memcpy(u->data, data, len);
+	m->up_n++;
+	return true;
+}
+
+static void untrack(struct eq_fwd_track *t)
+{
+	t->used = false;
+}
+
+struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
+					     struct radiant_act_core *c,
+					     int64_t now, uint8_t seq,
+					     bool last, const uint8_t data[8])
+{
+	struct radiant_act_proc *p = NULL;
+
+	if (seq == 0u) {
+		m->burst_n = 0;
+	}
+	if (m->burst_n < 3u && seq == m->burst_n) {
+		memcpy(&m->burst[8u * m->burst_n], data, 8);
+		m->burst_n++;
+	} else {
+		m->burst_n = 4u;        /* a packet missing: not this burst */
+	}
+	if (!last) {
+		return NULL;
+	}
+	if (m->burst_n == 3u) {
+		p = radiant_act_radiant_receive(c, now, m->burst, 24);
+	}
+	m->burst_n = 0;
+	if (p == NULL) {
+		return NULL;
+	}
+	m->n.received++;
+	if (p->slot == m->slot && p->has_counter) {
+		uint8_t idx = radiant_act_proc_index(c, p);
+		struct eq_fwd_track *free_t = NULL;
+		bool have = false;
+
+		for (size_t i = 0; i < EQ_FWD_TRACK; i++) {
+			struct eq_fwd_track *t = &m->track[i];
+
+			if (t->used && t->proc == idx && t->serial == p->serial) {
+				/* a repeat: its answer goes up again */
+				t->state = 0xFF;
+				have = true;
+			} else if (!t->used && free_t == NULL) {
+				free_t = t;
+			}
+		}
+		if (!have && free_t == NULL) {
+			/* full: the oldest procedure's entry is reused */
+			free_t = &m->track[0];
+			for (size_t i = 1; i < EQ_FWD_TRACK; i++) {
+				if ((int32_t)(m->track[i].serial -
+					      free_t->serial) < 0) {
+					free_t = &m->track[i];
+				}
+			}
+		}
+		if (!have) {
+			free_t->used = true;
+			free_t->proc = idx;
+			free_t->serial = p->serial;
+			free_t->state = 0xFF;
+		}
+	}
+	eq_fwd_member_poll(m, c, now);
+	return p;
+}
+
+static void relay_result(struct eq_fwd_member *m, struct radiant_act_core *c,
+			 struct eq_fwd_track *t)
+{
+	struct radiant_act_proc *p = radiant_act_proc_at(c, t->proc);
+	struct radiant_act_slot *s = radiant_act_slot_of(c, m->slot);
+	struct radiant_act_peer peer = {
+		.device_type = c->device_type,
+		.devnum = c->cfg.devnum,
+		.session_id = c->session_id,
+		.slot = m->slot,
+	};
+	uint8_t page[8];
+	uint8_t both[16];
+
+	if (p == NULL || !p->used || p->serial != t->serial || s == NULL ||
+	    !s->has_key) {
+		untrack(t);
+		return;
+	}
+	if (t->state == p->state && t->reason == p->reason &&
+	    t->progress == p->progress) {
+		return;
+	}
+	{
+		/* page 33 as the core builds it (its tagged answer) */
+		struct radiant_act_p33 f = {
+			.state = p->state,
+			.slot = p->slot & 0x0Fu,
+			.procedure = p->number,
+			.reason = p->reason,
+			.progress = p->progress,
+			.remaining = p->remaining,
+			.seq = c->seq,
+			.reason_class = p->reason_class,
+		};
+
+		radiant_act_p33_encode(&f, page);
+	}
+	if (radiant_act_tagged_page(&s->k_sess, &peer, p->counter, page,
+				    both) != 0 ||
+	    !up_push(m, both, 16u)) {
+		return;                 /* tried again at the next poll */
+	}
+	t->state = p->state;
+	t->reason = p->reason;
+	t->progress = p->progress;
+	if (radiant_act_proc_terminal(p)) {
+		untrack(t);
+	}
+}
+
+void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
+			int64_t now)
+{
+	if (m->slot == 0xFFu) {
+		return;
+	}
+	if (!m->told || m->told_id != c->session_id) {
+		uint8_t p48[8];
+
+		radiant_act_page48(c, p48);
+		if (up_push(m, p48, 8u)) {
+			m->told = true;
+			m->told_id = c->session_id;
+		}
+	}
+	for (size_t i = 0; i < EQ_FWD_TRACK; i++) {
+		if (m->track[i].used) {
+			relay_result(m, c, &m->track[i]);
+		}
+	}
+	{
+		uint8_t p1[8];
+		uint8_t p2[8];
+
+		radiant_act_shifting_page1_raw(c, p1);
+		radiant_act_shifting_page2_raw(c, p2);
+		if ((!m->has_last || memcmp(&p1[2], &m->last_p1[2], 5) != 0 ||
+		     memcmp(&p2[2], &m->last_p2[2], 6) != 0) &&
+		    (!m->has_last || now - m->state_t >= EQ_FWD_STATE_MS) &&
+		    m->up_n + 2u <= EQ_FWD_UP) {
+			(void)up_push(m, p1, 8u);
+			(void)up_push(m, p2, 8u);
+			memcpy(m->last_p1, p1, 8);
+			memcpy(m->last_p2, p2, 8);
+			m->has_last = true;
+			m->state_t = now;
+		}
+	}
+}
+
+bool eq_fwd_member_take(struct eq_fwd_member *m, uint8_t out[16], uint8_t *len)
+{
+	const struct eq_fwd_up *u;
+
+	if (m->up_out || m->up_n == 0u) {
+		return false;
+	}
+	u = &m->up[m->up_head];
+	memcpy(out, u->data, u->len);
+	*len = u->len;
+	m->up_out = true;
+	return true;
+}
+
+void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok)
+{
+	struct eq_fwd_up *u;
+
+	if (!m->up_out) {
+		return;
+	}
+	m->up_out = false;
+	u = &m->up[m->up_head];
+	if (!ok && ++u->tries < EQ_FWD_UP_TRIES) {
+		return;                 /* the same message in the next slot */
+	}
+	if (ok) {
+		m->n.relayed++;
+	} else {
+		m->n.up_failed++;
+		if (u->len == 8u && u->data[0] == RADIANT_ACT_PAGE_DISCOVERY) {
+			m->told = false; /* page 48 goes again */
+		} else if (u->len == 8u) {
+			m->has_last = false;
+		}
+	}
+	m->up_head = (uint8_t)((m->up_head + 1u) % EQ_FWD_UP);
+	m->up_n--;
+}

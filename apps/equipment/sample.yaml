@@ -194,3 +194,18 @@ tests:
     extra_args:
       - RADIANT_BACKEND=nrf
       - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_hub.conf"
+  # The forwarding link over RadiANT (CONFIG_EQUIPMENT_SHIFTING_LINK): the
+  # rear primary and its front member on two boards; the rear with the
+  # stock 0x22 leader beside it (CONFIG_EQUIPMENT_SHIFTING_LEADER).
+  equipment.ant_shifting_rear_link_leader:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_rear.conf;shifting_rear_link.conf;shifting_leader.conf"
+  equipment.ant_shifting_front_link:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_front.conf;shifting_front_link.conf"
