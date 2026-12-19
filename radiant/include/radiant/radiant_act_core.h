@@ -425,6 +425,13 @@ struct radiant_act_kind_ops {
 	/* An opcode a rider override does not block (tire Hold and Cancel). */
 	bool (*override_exempt)(struct radiant_act_core *c, uint8_t opcode);
 	void (*stop_motion)(struct radiant_act_core *c);
+	/* The lock (reason R_LOCKED), a fault that puts the component in
+	 * degraded mode (R_FAULT) and a low battery (R_BATTERY) end the motion
+	 * in flight (12.12, 9): stop_motion, then *failed* with the reason.
+	 * True lets this one go on: the motion to the lock position, a move to
+	 * the safe state. NULL: every motion ends. */
+	bool (*motion_survives)(struct radiant_act_core *c,
+				const struct radiant_act_proc *p, uint8_t reason);
 	void (*fallback)(struct radiant_act_core *c);
 	void (*on_low_battery)(struct radiant_act_core *c);
 	void (*on_mode_changed)(struct radiant_act_core *c);
@@ -866,6 +873,11 @@ void radiant_act_done(struct radiant_act_core *c, struct radiant_act_proc *p,
 void radiant_act_supersede_motion(struct radiant_act_core *c,
 				  struct radiant_act_proc *p);
 struct radiant_act_proc *radiant_act_motion(struct radiant_act_core *c);
+/* The lock, a degrading fault and a low battery end the motion in flight
+ * (12.12, 9): *failed* with `reason` (R_LOCKED, R_FAULT, R_BATTERY) unless
+ * the kind's motion_survives keeps it. The core calls it itself; a kind
+ * may call it for a cause of its own. */
+void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason);
 /* The common refusals of a motion (_Moving.motion_gate): true and the
  * procedure refused. */
 bool radiant_act_motion_gate(struct radiant_act_core *c,
