@@ -1239,7 +1239,10 @@ refuses something "while active" (including "while riding", section 8).
 
 A kind may report without being commanded (the brake): **best effort**,
 with a declared refresh interval and a change age on its primary page, and
-no latency target. Such a kind has **no Motion class**: its command set
+no latency target. The declared interval is one the kind keeps on its
+channel, whatever else its schedule holds (the brake: page 1 at least
+every second message while applied, future-components 3.7). Such a kind
+has **no Motion class**: its command set
 holds Query, Configuration and Service only, and its latency class on page
 49 is *no command class*.
 
@@ -1444,7 +1447,9 @@ A receiver ignores a page it does not know.
 ### 13.3 Rotation and repetition
 
 - **Page 1 most messages.** Each kind says how its extended pages share
-  the rest.
+  the rest. A kind that holds page 1 in a message to keep its refresh
+  interval (the brake while applied) delays the discovery and cadence
+  pages that message makes due. It does not drop them.
 - **Discovery takes one message in 64.** Every second discovery message is
   page 48. The others go round page 49 subpages 0, 1 and 2, then the
   page 57 records, then start again. So page 48 goes at least every 128
