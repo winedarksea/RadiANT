@@ -39,6 +39,9 @@
 #include "act_text.h"
 #include "ant_serial_bridge.h"
 #include "bridge_app.h"
+#ifdef CONFIG_RADIANT_BRIDGE_FAN_SINK
+#include <radiant/radiant_fan_sink.h>
+#endif
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
 #include <radiant/radiant_profile_light.h>
 #include "light_ctrl.h"
@@ -527,10 +530,84 @@ static uint8_t channel_of(uint32_t source)
 	return NO_CHANNEL;
 }
 
+/* ── The bridge's fan sink (CONFIG_RADIANT_BRIDGE_FAN_SINK) ──────────────
+ *
+ * radiant_fan_sink.h: heart-rate zones drive a kind-8 fan as a head unit.
+ * It shares the fan slot's controller: it hears the fan's pages in place of
+ * radiant_act_ctl_hear() (act_link_io.hear_ctl), its bursts go out on the
+ * slot's link, and it runs every poll. One fan at a time, the first paired
+ * one with the head-unit role. */
+#ifdef CONFIG_RADIANT_BRIDGE_FAN_SINK
+static int fan_slot = -1;
+
+static int fan_hear(void *user, int64_t now, const uint8_t *data, size_t len,
+		    uint32_t *counter)
+{
+	ARG_UNUSED(user);
+	return radiant_fan_sink_heard(now, data, len, counter);
+}
+
+static void fan_send(void *user, const uint8_t burst[24])
+{
+	struct ec_slot *s = user;
+
+	if (act_link_send_raw(&s->l, burst) != 0) {
+		LOG_WRN("fan sink: a burst dropped, the link queue is full");
+	}
+}
+
+static void fan_detach(int i)
+{
+	if (fan_slot < 0 || fan_slot != i) {
+		return;
+	}
+	radiant_fan_sink_detach_ctl();
+	act_link_ctl_shared(&slots[i].l, false);
+	slots[i].l.io.hear_ctl = NULL;
+	fan_slot = -1;
+}
+
+static void fan_poll(int64_t now)
+{
+	if (fan_slot >= 0) {
+		const struct ec_slot *s = &slots[fan_slot];
+
+		if (s->src == RADIANT_BINDING_NONE || s->l.state != ACT_READY || !s->l.ctl_ready) {
+			fan_detach(fan_slot);
+		}
+	}
+	for (int i = 0; i < SLOTS && fan_slot < 0; i++) {
+		struct ec_slot *s = &slots[i];
+
+		if (s->src != RADIANT_BINDING_NONE && s->kind == &act_kind_fan &&
+		    s->l.state == ACT_READY && s->l.ctl_ready &&
+		    s->l.p.role == RADIANT_ACT_ROLE_HEAD_UNIT && s->l.p.role_set) {
+			const struct radiant_fan_sink_io fio = { .user = s, .send = fan_send };
+
+			radiant_fan_sink_attach_ctl(&s->l.ctl, &fio);
+			act_link_ctl_shared(&s->l, true);
+			s->l.io.hear_ctl = fan_hear;
+			fan_slot = i;
+			LOG_INF("%016llx: the fan sink drives this fan",
+				(unsigned long long)s->uuid);
+		}
+	}
+	radiant_fan_sink_run(now);
+}
+#else
+static inline void fan_detach(int i)
+{
+	ARG_UNUSED(i);
+}
+#endif
+
 static void drop_slot(uint8_t i)
 {
 	struct ec_slot *s = &slots[i];
-	struct act_link_io io = s->l.io;
+	struct act_link_io io;
+
+	fan_detach(i);
+	io = s->l.io;
 
 	/* What was outstanding ends with no answer; the stored pairing stays
 	 * (persist is off for the forget). */
@@ -792,10 +869,12 @@ static void component_req(const struct ec_in *in, int64_t now)
 	}
 	switch (r.op) {
 	case ACT_TEXT_PAIR:
+		fan_detach((int)(s - slots));
 		start_pairing(s, now, r.role);
 		s->state_due = true;
 		return;
 	case ACT_TEXT_FORGET:
+		fan_detach((int)(s - slots));
 		act_link_forget(&s->l);
 		s->state_due = true;
 		return;
@@ -901,6 +980,9 @@ static void poll(void)
 	}
 	relay_poll(now);
 	silence_poll();
+#ifdef CONFIG_RADIANT_BRIDGE_FAN_SINK
+	fan_poll(now);
+#endif
 	k_mutex_unlock(&ec_lock);
 }
 

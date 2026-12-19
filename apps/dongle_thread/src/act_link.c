@@ -480,6 +480,39 @@ static void sweep(struct act_link *l)
 /* A command the component refused *stale session* (it never ran) whose
  * proc the controller retired for a resend: send it again, as a new
  * command, once control is asked for under the new session. */
+static bool counter_taken(const struct act_link *l, uint32_t counter)
+{
+	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
+		if (l->cmds[i].used && l->cmds[i].sent && l->cmds[i].counter == counter) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* With the controller shared the resend went out (the other owner's io):
+ * follow it to its new counter, the newest outstanding proc of the same
+ * body no command of this link holds. */
+static bool follow_resend(struct act_link *l, struct act_cmd *c)
+{
+	const struct radiant_act_ctl_proc *best = NULL;
+
+	for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+		const struct radiant_act_ctl_proc *p = &l->ctl.procs[k];
+
+		if (p->used && p->outstanding && !p->has_result && p->body_len == c->len &&
+		    memcmp(p->body, c->body, c->len) == 0 && !counter_taken(l, p->counter) &&
+		    (best == NULL || p->serial > best->serial)) {
+			best = p;
+		}
+	}
+	if (best == NULL) {
+		return false;
+	}
+	c->counter = best->counter;
+	return true;
+}
+
 static void restale(struct act_link *l)
 {
 	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
@@ -493,11 +526,27 @@ static void restale(struct act_link *l)
 
 			if (p->used && p->counter == c->counter && !p->outstanding &&
 			    !p->has_result && !p->stale) {
-				c->sent = false;
-				c->counter = 0u;
+				if (!l->ctl_shared || !follow_resend(l, c)) {
+					c->sent = false;
+					c->counter = 0u;
+				}
+				break;
 			}
 		}
 	}
+}
+
+int act_link_send_raw(struct act_link *l, const uint8_t burst[24])
+{
+	int rc = enqueue(l, ACT_ITEM_FRAME, burst, 24u, 0u);
+
+	pump(l);
+	return rc;
+}
+
+void act_link_ctl_shared(struct act_link *l, bool shared)
+{
+	l->ctl_shared = shared;
 }
 
 static void new_session(struct act_link *l, uint32_t sid)
@@ -537,7 +586,9 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
 #endif
-	if (l->ctl_ready && radiant_act_ctl_hear(&l->ctl, now, data, len, &counter) == 1) {
+	if (l->ctl_ready &&
+	    (l->io.hear_ctl != NULL ? l->io.hear_ctl(l->io.user, now, data, len, &counter)
+				    : radiant_act_ctl_hear(&l->ctl, now, data, len, &counter)) == 1) {
 		uint8_t state = RADIANT_ACT_STATE_NONE;
 		uint8_t reason = 0u;
 

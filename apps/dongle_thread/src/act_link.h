@@ -89,6 +89,11 @@ struct act_link_io {
 	 * RADIANT_ACT_STATE_NONE with RADIANT_ACT_R_TIMEOUT: never answered.
 	 * May be NULL. */
 	void (*result)(void *user, uint32_t tag, uint8_t state, uint8_t reason);
+	/* radiant_act_ctl_hear() in its place, when another owner shares the
+	 * controller (the bridge's fan sink: radiant_fan_sink_heard()). Its
+	 * return value and counter are that call's. May be NULL. */
+	int (*hear_ctl)(void *user, int64_t now, const uint8_t *data, size_t len,
+			uint32_t *counter);
 };
 
 enum act_link_state {
@@ -167,6 +172,9 @@ struct act_link {
 	int64_t asked_session_t;
 
 	struct act_cmd cmds[ACT_LINK_CMDS];
+	/* The controller's io is another owner's (act_link_ctl_shared()): its
+	 * stale-session resends go out there, under new counters. */
+	bool ctl_shared;
 	uint8_t last_state;      /* the newest result heard */
 	uint8_t last_reason;
 	struct act_link_counts n;
@@ -208,6 +216,11 @@ int act_link_command(struct act_link *l, int64_t now, const uint8_t *body,
 void act_link_tick(struct act_link *l, int64_t now);
 /* True while something is in flight (a window, the join, a command). */
 bool act_link_busy(const struct act_link *l);
+/* A 24-byte page 32 burst made elsewhere on this link's controller (the
+ * fan sink's), queued as it is. 0, or -ENOMEM. */
+int act_link_send_raw(struct act_link *l, const uint8_t burst[24]);
+/* The controller's io is (true) or is no longer (false) another owner's. */
+void act_link_ctl_shared(struct act_link *l, bool shared);
 /* Forget the pairing; what was outstanding ends with no answer. */
 void act_link_forget(struct act_link *l);
 
