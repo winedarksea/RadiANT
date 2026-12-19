@@ -1,0 +1,907 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The dropper seatpost (radiant_act_dropper.c) on radiant_act_core, case by
+ * case against docs/radiant-actuator.md section 24: the post's features and
+ * declarations (24.1), every release kind and how each ends with event 16
+ * and its cause (24.3, 24.4), HOLD, KEEP_ALIVE, the momentary release of an
+ * input on the primary function, SET_POSITION and MOVE_TO on a powered and
+ * a passive post, STOP, the gates (lock, mode, battery), the safe position
+ * after T, pages 1 and 2 (24.2), Seatpost Data (24.5) and parameters 16-19.
+ * The dropper scenarios of tests/vectors/ecomp/traces/actuator.json are
+ * here step for step (their page 1 bytes included), on BLE commands.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_dropper.h>
+
+#define ST(x)  RADIANT_ACT_##x
+#define R(x)   RADIANT_ACT_R_##x
+#define REL(x) RADIANT_ACT_DROPPER_REL_##x
+#define END(x) RADIANT_ACT_DROPPER_END_##x
+
+struct fx {
+	struct radiant_act_core core;
+	struct radiant_act_dropper post;
+	struct radiant_act_dropper_config dc;
+	struct radiant_act_config cfg;
+	int64_t now;
+	uint32_t rng;
+	uint8_t seq[8];
+};
+
+static struct fx fx;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	struct fx *f = user;
+
+	f->rng ^= f->rng << 13;
+	f->rng ^= f->rng >> 17;
+	f->rng ^= f->rng << 5;
+	return bits >= 32 ? f->rng : (f->rng & ((1u << bits) - 1u));
+}
+
+static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+
+/* tools/ec_reference.py "dropper-powered": post type 3, sensing, 170 mm. */
+static void powered(void)
+{
+	fx.dc.post_type = RADIANT_ACT_DROPPER_POWERED;
+	fx.dc.position_sensing = true;
+	fx.dc.travel = 1700;
+}
+
+/* "dropper-passive": hydraulic, sensing, 150 mm. */
+static void passive(void)
+{
+	fx.dc.post_type = RADIANT_ACT_DROPPER_HYDRAULIC;
+	fx.dc.position_sensing = true;
+	fx.dc.travel = 1500;
+}
+
+/* A mechanical post with no position sensing. */
+static void blind(void)
+{
+	fx.dc.post_type = RADIANT_ACT_DROPPER_MECHANICAL;
+	fx.dc.position_sensing = false;
+	fx.dc.travel = 1250;
+}
+
+static void advance(int64_t ms);
+
+static void start(void (*kind)(void), void (*tweak)(void))
+{
+	memset(&fx, 0, sizeof(fx));
+	fx.rng = 0x13579BDFu;
+	fx.now = 1000;
+	radiant_act_dropper_config_defaults(&fx.dc);
+	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_DROPPER);
+	kind();
+	if (tweak != NULL) {
+		tweak();
+	}
+	radiant_act_dropper_configure(&fx.dc, &fx.cfg);
+	radiant_act_dropper_init(&fx.post, &fx.dc);
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg,
+					 &radiant_act_dropper_ops, &fx.post, &IO,
+					 fx.now));
+	/* the first tick only starts the post's clock (dt 0, the model's) */
+	advance(5);
+}
+
+static void advance(int64_t ms)
+{
+	int64_t end = fx.now + ms;
+
+	while (fx.now < end) {
+		fx.now += (end - fx.now) < 5 ? (end - fx.now) : 5;
+		radiant_act_advance(&fx.core, fx.now);
+	}
+}
+
+/* A BLE controller paired in a window, its session started. */
+static uint8_t pair(uint8_t window, uint8_t id)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, id };
+	uint8_t cp;
+	int slot;
+	struct radiant_act_proc *p;
+
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, window,
+					   RADIANT_ACT_LOCAL));
+	slot = radiant_act_ble_pair(&fx.core, fx.now, addr);
+	zassert_true(slot >= 0, "pair %d", slot);
+	p = radiant_act_ble_command(&fx.core, fx.now, (uint8_t)slot, request,
+				    sizeof(request), &cp);
+	zassert_not_null(p);
+	zassert_equal(p->state, ST(COMPLETED));
+	return (uint8_t)slot;
+}
+
+static uint8_t rider(void)
+{
+	return pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+}
+
+/* A configuration app, the post stationary (parameters are configuration,
+ * and stationary ones). */
+static uint8_t config_app(void)
+{
+	radiant_act_set_sensor(&fx.core, fx.now, 0);
+	return pair(RADIANT_ACT_WINDOW_APP, 2);
+}
+
+static struct radiant_act_proc *cmd(uint8_t slot, const uint8_t *body,
+				    size_t len)
+{
+	uint8_t cp;
+	struct radiant_act_proc *p = radiant_act_ble_command(
+		&fx.core, fx.now, slot, body, len, &cp);
+
+	zassert_not_null(p, "no procedure (CP %u)", cp);
+	return p;
+}
+
+static struct radiant_act_proc *rel(uint8_t slot, uint8_t kind, uint16_t arg)
+{
+	uint8_t b[5];
+	size_t n = radiant_act_dropper_release_body(kind, arg, 0xFF, b);
+
+	return cmd(slot, b, n);
+}
+
+static struct radiant_act_proc *hold(uint8_t slot)
+{
+	uint8_t b[2];
+	size_t n = radiant_act_dropper_hold_body(0xFF, b);
+
+	return cmd(slot, b, n);
+}
+
+static struct radiant_act_proc *set_position(uint8_t slot, uint8_t semantic)
+{
+	uint8_t b[3];
+	size_t n = radiant_act_dropper_set_position_body(semantic, 0xFF, b);
+
+	return cmd(slot, b, n);
+}
+
+static struct radiant_act_proc *move_to(uint8_t slot, uint8_t target)
+{
+	uint8_t b[2] = { RADIANT_ACT_OP_MOVE_TO, target };
+
+	return cmd(slot, b, sizeof(b));
+}
+
+static struct radiant_act_proc *keep_alive(uint8_t slot, uint16_t number)
+{
+	uint8_t b[3] = { RADIANT_ACT_OP_KEEP_ALIVE, (uint8_t)number,
+			 (uint8_t)(number >> 8) };
+
+	return cmd(slot, b, sizeof(b));
+}
+
+static struct radiant_act_proc *simple(uint8_t slot, uint8_t op)
+{
+	return cmd(slot, &op, 1);
+}
+
+/* An INPUT on the primary function (16.1): 1 pressed, 2 held, 0
+ * released. */
+static struct radiant_act_proc *input(uint8_t slot, uint8_t action,
+				      uint8_t press)
+{
+	uint8_t b[7] = { RADIANT_ACT_OP_INPUT, ++fx.seq[slot], 0,
+			 RADIANT_ACT_FN_PRIMARY, action, press, 0 };
+
+	return cmd(slot, b, sizeof(b));
+}
+
+static struct radiant_act_proc *set_param(uint8_t slot, uint8_t pid,
+					  uint16_t v, uint8_t len)
+{
+	uint8_t b[5] = { RADIANT_ACT_OP_SET_PARAMETER, pid, (uint8_t)v,
+			 (uint8_t)(v >> 8), 0 };
+
+	return cmd(slot, b, 2u + len);
+}
+
+static void expect_at(int line, const struct radiant_act_proc *p,
+		      uint8_t state, uint8_t reason)
+{
+	zassert_equal(p->state, state, "line %d: state %u, want %u", line,
+		      p->state, state);
+	zassert_equal(p->reason, reason, "line %d: reason %u, want %u", line,
+		      p->reason, reason);
+}
+
+#define expect(p, state, reason) expect_at(__LINE__, (p), (state), (reason))
+
+static void page1(struct radiant_act_dropper_page1 *p, uint8_t raw[8])
+{
+	uint8_t out[8];
+
+	radiant_act_page1(&fx.core, out);
+	zassert_ok(radiant_act_dropper_page1_decode(out, p));
+	if (raw != NULL) {
+		memcpy(raw, out, 8);
+	}
+}
+
+/* The newest event 16 in the ring: true and its data. */
+static bool release_ended(uint8_t data[4])
+{
+	for (int i = (int)fx.core.ring_n - 1; i >= 0; i--) {
+		const uint8_t *e = fx.core.ring[(fx.core.ring_head + i) %
+						RADIANT_ACT_EVENT_RING];
+
+		if (e[3] == RADIANT_ACT_DROPPER_EV_RELEASE_ENDED) {
+			memcpy(data, &e[4], 4);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void clear_events(void)
+{
+	fx.core.ring_n = 0;
+}
+
+static void expect_end(uint8_t slot, uint8_t cause, int duration)
+{
+	uint8_t d[4];
+
+	zassert_true(release_ended(d), "no event 16");
+	zassert_equal(d[0], slot, "slot %u", d[0]);
+	zassert_equal(d[1], cause, "cause %u, want %u", d[1], cause);
+	if (duration >= 0) {
+		zassert_equal(d[2] | (d[3] << 8), duration, "duration %u",
+			      d[2] | (d[3] << 8));
+	}
+}
+
+static int position(void)
+{
+	struct radiant_act_dropper_page1 p;
+
+	page1(&p, NULL);
+	return p.position;
+}
+
+/* ── 24.1 features and declarations ─────────────────────────────────────── */
+
+ZTEST(dropper_kind, test_features)
+{
+	start(powered, NULL);
+	zassert_equal(fx.core.cfg.features,
+		      RADIANT_ACT_FB_PARAMETERS | RADIANT_ACT_FB_HISTORY |
+			      RADIANT_ACT_FB_POSITION_SENSING |
+			      RADIANT_ACT_FB_POWERED | (0x1Fu << 16));
+	zassert_equal(fx.core.device_type, RADIANT_ACT_DROPPER_DEVICE_TYPE);
+	zassert_equal(fx.core.cfg.observer_period, RADIANT_ACT_PERIOD_STANDBY);
+	zassert_true(radiant_act_takes(&fx.core, RADIANT_ACT_DROPPER_OP_RELEASE));
+	zassert_true(radiant_act_takes(&fx.core, RADIANT_ACT_OP_HOLD));
+	zassert_true(radiant_act_takes(&fx.core, RADIANT_ACT_OP_KEEP_ALIVE));
+	zassert_true(radiant_act_takes(&fx.core, RADIANT_ACT_OP_LOCK));
+	zassert_false(radiant_act_takes(&fx.core, RADIANT_ACT_OP_STEP));
+
+	start(blind, NULL);
+	/* no sensing: no targeted release (bit 19), no position bit, not
+	 * powered */
+	zassert_equal(fx.core.cfg.features,
+		      RADIANT_ACT_FB_PARAMETERS | RADIANT_ACT_FB_HISTORY |
+			      (0x17u << 16));
+}
+
+static bool find_decl(uint8_t id, uint8_t out[8])
+{
+	for (uint8_t i = 0; radiant_act_declaration(&fx.core, i, out); i++) {
+		if (out[1] == id) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void momentary_default(void)
+{
+	fx.dc.default_release = REL(MOMENTARY);
+	fx.dc.max_release = 50;
+}
+
+ZTEST(dropper_kind, test_declarations)
+{
+	uint8_t d[8];
+	uint8_t type, dflt;
+	uint16_t travel, max_release;
+	int64_t v;
+	uint8_t slot;
+
+	start(passive, momentary_default);
+	zassert_true(find_decl(RADIANT_ACT_DROPPER_DECL_POST, d));
+	zassert_ok(radiant_act_dropper_decl16_decode(d, &type, &dflt, &travel,
+						     &max_release));
+	zassert_equal(type, RADIANT_ACT_DROPPER_HYDRAULIC);
+	zassert_equal(dflt, REL(MOMENTARY));
+	zassert_equal(travel, 1500);
+	zassert_equal(max_release, 50);
+	/* parameters 16 and 18 start at the declared values */
+	zassert_true(radiant_act_param(&fx.core, 16, &v));
+	zassert_equal(v, REL(MOMENTARY));
+	zassert_true(radiant_act_param(&fx.core, 18, &v));
+	zassert_equal(v, 50);
+	zassert_true(radiant_act_param(&fx.core, 17, &v));
+	zassert_equal(v, 20);
+	zassert_true(radiant_act_param(&fx.core, 19, &v));
+	zassert_equal(v, 30);
+	/* declaration 17: the gear changer's wake and hold layout */
+	zassert_true(find_decl(RADIANT_ACT_DROPPER_DECL_WAKE, d));
+	zassert_equal(d[2], 0x13);
+	zassert_equal(d[3], 180);
+	zassert_equal(d[4], 10);
+	zassert_equal(d[5], 0xFF);
+	zassert_equal(d[6], 50);
+	/* declaration 16 follows parameter 16 when it is set */
+	slot = config_app();
+	expect(set_param(slot, 16, REL(TIMED), 1), ST(COMPLETED), 0);
+	zassert_true(find_decl(RADIANT_ACT_DROPPER_DECL_POST, d));
+	zassert_equal(d[3], REL(TIMED));
+}
+
+ZTEST(dropper_kind, test_parameters)
+{
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	expect(set_param(slot, 17, 30, 2), ST(REJECTED), R(NOT_PERMITTED));
+	slot = config_app();
+	expect(set_param(slot, 16, 5, 1), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(set_param(slot, 17, 0, 2), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(set_param(slot, 17, 601, 2), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(set_param(slot, 18, 0xFFFD, 2), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(set_param(slot, 19, 251, 1), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(set_param(slot, 17, 600, 2), ST(COMPLETED), 0);
+	expect(set_param(slot, 19, 1, 1), ST(COMPLETED), 0);
+}
+
+/* ── 24.3 releases and 24.4 event 16 ────────────────────────────────────── */
+
+ZTEST(dropper_kind, test_latched_and_hold)
+{
+	struct radiant_act_dropper_page1 p;
+	struct radiant_act_proc *r, *h;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	expect(r, ST(EXECUTING), R(NONE));
+	zassert_equal(r->progress, 0xFD);
+	page1(&p, NULL);
+	zassert_equal(p.release, 1);
+	zassert_false(p.request_present);
+	advance(100);
+	page1(&p, NULL);
+	zassert_true(p.moving);
+	zassert_equal(p.position, 80);
+	clear_events();
+	h = hold(slot);
+	expect(h, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(COMMAND), 1);
+	page1(&p, NULL);
+	zassert_equal(p.release, RADIANT_ACT_DROPPER_HOLDING);
+	zassert_false(p.moving);
+	advance(100);
+	zassert_equal(position(), 80, "a held post stays");
+	/* nothing to hold */
+	expect(hold(slot), ST(COMPLETED), ST(BASIS_ALREADY));
+}
+
+ZTEST(dropper_kind, test_default_release_kind)
+{
+	uint8_t slot;
+	struct radiant_act_proc *r;
+
+	start(passive, momentary_default);
+	slot = rider();
+	r = rel(slot, REL(DEFAULT), 0xFFFF);
+	expect(r, ST(EXECUTING), R(NONE));
+	zassert_equal(fx.post.release, 1u + REL(MOMENTARY));
+}
+
+ZTEST(dropper_kind, test_reserved_release_kind)
+{
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	/* OWNER-PENDING (reserved enumeration reason): 11, the traces' */
+	expect(rel(slot, 7, 0xFFFF), ST(REJECTED), R(NOT_SUPPORTED));
+	expect(rel(slot, 5, 0xFFFF), ST(REJECTED), R(NOT_SUPPORTED));
+	expect(rel(slot, REL(CONDITIONAL), 0xFF03), ST(REJECTED),
+	       R(NOT_SUPPORTED));
+	expect(rel(slot, REL(TARGETED), 0xFF65), ST(REJECTED), R(OUT_OF_RANGE));
+	zassert_equal(fx.post.release_count, 0);
+}
+
+ZTEST(dropper_kind, test_momentary_keep_alive)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, 0);
+	r = rel(slot, REL(MOMENTARY), 0xFFFF);
+	expect(r, ST(EXECUTING), R(NONE));
+	for (int i = 0; i < 5; i++) {
+		advance(200);
+		expect(keep_alive(slot, r->number), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+	}
+	expect(r, ST(EXECUTING), R(NONE));
+	/* a keep-alive for another procedure is answered, already */
+	expect(keep_alive(slot, (uint16_t)(r->number + 1u)), ST(COMPLETED),
+	       ST(BASIS_ALREADY));
+	clear_events();
+	advance(300);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(KEEPALIVE), 13);
+}
+
+ZTEST(dropper_kind, test_momentary_input)
+{
+	struct radiant_act_proc *press;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	press = input(slot, 1, 1);
+	expect(press, ST(EXECUTING), R(NONE));
+	zassert_equal(fx.post.release, 1u + REL(MOMENTARY));
+	for (int i = 0; i < 4; i++) {
+		advance(100);
+		(void)input(slot, 2, 1);
+	}
+	expect(press, ST(EXECUTING), R(NONE));
+	clear_events();
+	(void)input(slot, 0, 1);
+	expect(press, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(RELEASED), 4);
+	zassert_equal(position(), 20);
+}
+
+ZTEST(dropper_kind, test_momentary_link_lost)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	r = rel(slot, REL(MOMENTARY), 0xFFFF);
+	advance(50);
+	clear_events();
+	radiant_act_ble_link_lost(&fx.core, fx.now, slot);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(LINK_LOST), 0);
+}
+
+ZTEST(dropper_kind, test_timed)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	r = rel(slot, REL(TIMED), 15);
+	expect(r, ST(EXECUTING), R(NONE));
+	zassert_equal(r->remaining, 2, "1.5 s rounds up to 2 s");
+	clear_events();
+	advance(1495);
+	expect(r, ST(EXECUTING), R(NONE));
+	advance(5);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(TIMER), 15);
+	zassert_equal(position(), 0, "the weight took it to the bottom");
+	/* no duration: parameter 17 (2.0 s by default) */
+	r = rel(slot, REL(TIMED), 0xFFFF);
+	advance(1995);
+	expect(r, ST(EXECUTING), R(NONE));
+	advance(5);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+}
+
+ZTEST(dropper_kind, test_targeted)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	r = rel(slot, REL(TARGETED), 0xFF28);
+	expect(r, ST(EXECUTING), R(NONE));
+	zassert_equal(position(), 100);
+	{
+		struct radiant_act_dropper_page1 p;
+
+		page1(&p, NULL);
+		zassert_true(p.request_present);
+		zassert_equal(p.requested, 40);
+	}
+	clear_events();
+	advance(400);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(TARGET), 3);
+	zassert_equal(position(), 40);
+	{
+		struct radiant_act_dropper_page1 p;
+
+		/* OWNER-PENDING (request present): cleared at completion */
+		page1(&p, NULL);
+		zassert_false(p.request_present);
+		zassert_equal(p.requested, 0xFF);
+	}
+	/* MOVE_TO on a passive post with sensing is a targeted release */
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	r = move_to(slot, 70);
+	expect(r, ST(EXECUTING), R(NONE));
+	zassert_equal(fx.post.release, 1u + REL(TARGETED));
+	advance(150);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(position(), 70);
+}
+
+ZTEST(dropper_kind, test_blind_post)
+{
+	struct radiant_act_dropper_page1 p;
+	struct radiant_act_dropper_page2 p2;
+	uint8_t slot;
+	struct radiant_act_proc *r;
+
+	start(blind, NULL);
+	slot = rider();
+	expect(rel(slot, REL(TARGETED), 0xFF28), ST(REJECTED), R(NOT_SUPPORTED));
+	expect(move_to(slot, 40), ST(REJECTED), R(NOT_SUPPORTED));
+	page1(&p, NULL);
+	zassert_equal(p.basis, ST(BASIS_ASSUMED));
+	zassert_equal(p.position, 100);
+	radiant_act_dropper_page2_now(&fx.core, &p2);
+	zassert_equal(p2.height, 0xFFFD);
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	page1(&p, NULL);
+	zassert_equal(p.position, 0xFF, "unknown while released");
+	zassert_equal(p.basis, 3, "unknown");
+	expect(hold(slot), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(r, ST(COMPLETED), ST(BASIS_ASSUMED));
+}
+
+ZTEST(dropper_kind, test_conditional)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	/* lowered: SET_POSITION 0 on a passive post */
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	r = set_position(slot, 0);
+	expect(r, ST(EXECUTING), R(NONE));
+	zassert_equal(fx.post.release, 1u + REL(CONDITIONAL));
+	clear_events();
+	advance(500);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(CONDITION), 5);
+	zassert_equal(position(), 0);
+	/* extended */
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	r = rel(slot, REL(CONDITIONAL), 0xFF00 | RADIANT_ACT_DROPPER_COND_EXTENDED);
+	advance(500);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(position(), 100);
+	/* settled: 300 ms (parameter 19, 30 x 10 ms) with no movement */
+	radiant_act_dropper_set_force(&fx.core, fx.now, 0);
+	r = rel(slot, REL(CONDITIONAL), 0xFF00 | RADIANT_ACT_DROPPER_COND_SETTLED);
+	advance(295);
+	expect(r, ST(EXECUTING), R(NONE));
+	advance(5);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	/* unsupported preset heights */
+	expect(set_position(slot, 16), ST(REJECTED), R(NOT_SUPPORTED));
+}
+
+static void max_15(void)
+{
+	fx.dc.max_release = 15;
+}
+
+ZTEST(dropper_kind, test_max_release_time)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, max_15);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, 0);
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	clear_events();
+	advance(1495);
+	expect(r, ST(EXECUTING), R(NONE));
+	advance(5);
+	expect(r, ST(COMPLETED), ST(BASIS_MEASURED));
+	expect_end(slot, END(MAX_TIME), 15);
+}
+
+ZTEST(dropper_kind, test_supersede_and_count)
+{
+	struct radiant_act_proc *a, *b;
+	struct radiant_act_dropper_page2 p2;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	a = rel(slot, REL(LATCHED), 0xFFFF);
+	b = rel(slot, REL(TIMED), 10);
+	expect(a, ST(SUPERSEDED), R(NONE));
+	expect(b, ST(EXECUTING), R(NONE));
+	radiant_act_dropper_page2_now(&fx.core, &p2);
+	zassert_equal(p2.release_count, 1, "one release, re-armed");
+	advance(1000);
+	(void)rel(slot, REL(LATCHED), 0xFFFF);
+	radiant_act_dropper_page2_now(&fx.core, &p2);
+	zassert_equal(p2.release_count, 2);
+	zassert_equal(p2.travel, 1500);
+	zassert_equal(p2.height, 1500);
+}
+
+ZTEST(dropper_kind, test_stop_ends_release)
+{
+	struct radiant_act_proc *r;
+	uint8_t slot;
+
+	start(passive, NULL);
+	slot = rider();
+	r = rel(slot, REL(LATCHED), 0xFFFF);
+	advance(200);
+	clear_events();
+	expect(simple(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	expect(r, ST(CANCELLED), R(NONE));
+	expect_end(slot, END(COMMAND), 2);  /* its duration, 0.2 s (24.4) */
+	zassert_equal(fx.post.release, RADIANT_ACT_DROPPER_HOLDING);
+}
+
+/* ── Powered posts ──────────────────────────────────────────────────────── */
+
+ZTEST(dropper_kind, test_powered_moves)
+{
+	struct radiant_act_dropper_page1 p;
+	struct radiant_act_proc *m;
+	uint8_t slot;
+
+	start(powered, NULL);
+	slot = rider();
+	m = move_to(slot, 30);
+	expect(m, ST(EXECUTING), R(NONE));
+	zassert_equal(m->remaining, 1, "70 % at 0.2 %/ms: 350 ms");
+	page1(&p, NULL);
+	zassert_true(p.moving);
+	zassert_true(p.request_present);
+	zassert_equal(p.requested, 30);
+	advance(345);
+	expect(m, ST(EXECUTING), R(NONE));
+	advance(5);
+	expect(m, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(position(), 30);
+	/* where it is already */
+	expect(move_to(slot, 30), ST(COMPLETED), ST(BASIS_ALREADY));
+	expect(move_to(slot, 101), ST(REJECTED), R(OUT_OF_RANGE));
+	/* HOLD stops a move */
+	m = set_position(slot, 1);
+	advance(100);
+	expect(hold(slot), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(m, ST(CANCELLED), R(NONE));
+	zassert_equal(position(), 50);
+	/* a powered move ends a release first */
+	(void)rel(slot, REL(LATCHED), 0xFFFF);
+	clear_events();
+	m = move_to(slot, 60);
+	expect(m, ST(EXECUTING), R(NONE));
+	expect_end(slot, END(COMMAND), 0);
+}
+
+ZTEST(dropper_kind, test_gates)
+{
+	uint8_t slot;
+	uint8_t b[2] = { RADIANT_ACT_OP_SET_MODE, ST(MODE_TRANSPORT) };
+
+	start(powered, NULL);
+	slot = rider();
+	radiant_act_set_battery(&fx.core, 5);
+	expect(move_to(slot, 20), ST(BLOCKED), R(BATTERY));
+	/* a release is a passive act: the battery does not block it */
+	expect(rel(slot, REL(LATCHED), 0xFFFF), ST(EXECUTING), R(NONE));
+	expect(hold(slot), ST(COMPLETED), ST(BASIS_MEASURED));
+	radiant_act_set_battery(&fx.core, 80);
+	expect(simple(slot, RADIANT_ACT_OP_LOCK), ST(COMPLETED), 0);
+	expect(rel(slot, REL(LATCHED), 0xFFFF), ST(BLOCKED), R(LOCKED));
+	expect(move_to(slot, 20), ST(BLOCKED), R(LOCKED));
+	/* the rider locks; unlocking is configuration's */
+	expect(simple(slot, RADIANT_ACT_OP_UNLOCK), ST(REJECTED),
+	       R(NOT_PERMITTED));
+	start(powered, NULL);
+	slot = rider();
+	expect(cmd(slot, b, sizeof(b)), ST(COMPLETED), 0);
+	expect(rel(slot, REL(LATCHED), 0xFFFF), ST(BLOCKED), R(MODE));
+	b[1] = ST(MODE_AUTOMATIC);
+	expect(cmd(slot, b, sizeof(b)), ST(REJECTED), R(NOT_SUPPORTED));
+}
+
+/* ── Safe position after T (section 9) ──────────────────────────────────── */
+
+static void after_t(void)
+{
+	fx.cfg.comm_loss = ST(COMM_SAFE_AFTER_T);
+	fx.cfg.comm_loss_t_s = 2;
+}
+
+ZTEST(dropper_kind, test_powered_extends_after_t)
+{
+	struct radiant_act_dropper_page1 p;
+	uint8_t slot;
+
+	start(powered, after_t);
+	slot = rider();
+	expect(move_to(slot, 0), ST(EXECUTING), R(NONE));
+	advance(600);
+	zassert_equal(position(), 0);
+	advance(1500);
+	page1(&p, NULL);
+	zassert_true(p.at_fallback);
+	advance(600);
+	zassert_equal(position(), 100);
+}
+
+ZTEST(dropper_kind, test_passive_extends_after_t)
+{
+	struct radiant_act_dropper_page1 p;
+	uint8_t slot;
+
+	start(passive, after_t);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	expect(rel(slot, REL(TIMED), 3), ST(EXECUTING), R(NONE));
+	advance(400);
+	zassert_equal(position(), 40);
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	clear_events();
+	advance(1700);
+	page1(&p, NULL);
+	zassert_true(p.at_fallback);
+	zassert_equal(p.release, 1u + REL(CONDITIONAL), "released to extend");
+	advance(400);
+	zassert_equal(position(), 100);
+	zassert_equal(fx.post.release, RADIANT_ACT_DROPPER_HOLDING);
+	expect_end(RADIANT_ACT_COMPONENT, END(CONDITION), -1);
+}
+
+/* ── Pages, rotation, Seatpost Data ─────────────────────────────────────── */
+
+ZTEST(dropper_kind, test_rotation)
+{
+	zassert_equal(radiant_act_dropper_ops.rotation(&fx.core, 4), 2);
+	zassert_equal(radiant_act_dropper_ops.rotation(&fx.core, 12), 2);
+	zassert_equal(radiant_act_dropper_ops.rotation(&fx.core, 5), 1);
+	zassert_equal(radiant_act_dropper_ops.rotation(&fx.core, 0), 1);
+}
+
+ZTEST(dropper_kind, test_seatpost_data)
+{
+	uint8_t v[32];
+	uint8_t p1[8];
+	struct radiant_act_dropper_data d;
+	uint8_t slot;
+	int n;
+
+	start(powered, NULL);
+	slot = rider();
+	(void)move_to(slot, 50);
+	advance(100);
+	n = radiant_act_dropper_data(&fx.core, v, sizeof(v));
+	zassert_equal(n, RADIANT_ACT_DROPPER_DATA_LEN);
+	zassert_ok(radiant_act_dropper_data_decode(v, (size_t)n, &d));
+	radiant_act_page1(&fx.core, p1);
+	zassert_equal(d.flags, 0);
+	zassert_equal(d.position, p1[2]);
+	zassert_equal(d.requested, 50);
+	zassert_equal(d.status, p1[4]);
+	zassert_equal(d.last_procedure, p1[5]);
+	zassert_equal(d.basis, p1[6]);
+	zassert_equal(d.height, 80 * 1700 / 100);
+	zassert_equal(d.travel, 1700);
+	zassert_equal(d.decision_reason, 0xFF);
+	zassert_equal(radiant_act_dropper_data(&fx.core, v, 13), -EINVAL);
+	d.flags = RADIANT_ACT_DROPPER_DATA_F_RECORDS;
+	zassert_equal(radiant_act_dropper_data_encode(&d, v, sizeof(v)),
+		      -EINVAL);
+}
+
+/* ── tests/vectors/ecomp/traces/actuator.json ───────────────────────────── */
+
+ZTEST(dropper_kind, test_trace_powered)
+{
+	uint8_t raw[8];
+	struct radiant_act_dropper_page1 p;
+	struct radiant_act_proc *down, *up;
+	static const uint8_t want[8] = { 0x01, 0x02, 0x1E, 0xFF, 0x00, 0x03,
+					 0x00, 0xFF };
+	uint8_t slot;
+
+	start(powered, NULL);
+	slot = rider();
+	down = move_to(slot, 30);
+	expect(down, ST(EXECUTING), R(NONE));
+	advance(400);
+	expect(down, ST(COMPLETED), ST(BASIS_MEASURED));
+	page1(&p, raw);
+	zassert_mem_equal(raw, want, 8);
+	up = set_position(slot, 1);
+	expect(up, ST(EXECUTING), R(NONE));
+	advance(400);
+	expect(up, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(position(), 100);
+	expect(move_to(slot, 120), ST(REJECTED), R(OUT_OF_RANGE));
+	expect(rel(slot, 7, 0xFFFF), ST(REJECTED), R(NOT_SUPPORTED));
+}
+
+ZTEST(dropper_kind, test_trace_passive)
+{
+	uint8_t raw[8];
+	struct radiant_act_dropper_page1 p;
+	struct radiant_act_proc *timed, *targeted, *latched;
+	static const uint8_t want[8] = { 0x01, 0x07, 0x50, 0xFF, 0x01, 0x02,
+					 0x00, 0xFF };
+	uint8_t slot;
+	uint8_t d[4];
+
+	start(passive, NULL);
+	slot = rider();
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	timed = rel(slot, REL(TIMED), 2);
+	expect(timed, ST(EXECUTING), R(NONE));
+	clear_events();
+	advance(250);
+	expect(timed, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_true(position() >= 59 && position() <= 61);
+	zassert_true(release_ended(d));
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	targeted = rel(slot, REL(TARGETED), 80);
+	expect(targeted, ST(EXECUTING), R(NONE));
+	advance(200);
+	expect(targeted, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_true(position() >= 79 && position() <= 81);
+	radiant_act_dropper_set_force(&fx.core, fx.now, 0);
+	latched = rel(slot, REL(LATCHED), 0xFFFF);
+	expect(latched, ST(EXECUTING), R(NONE));
+	page1(&p, raw);
+	zassert_mem_equal(raw, want, 8);
+	advance(1000);
+	expect(latched, ST(EXECUTING), R(NONE));
+	clear_events();
+	expect(hold(slot), ST(COMPLETED), 0);
+	expect(latched, ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_true(release_ended(d));
+	zassert_equal(fx.post.release, 0);
+}
+
+ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, NULL, NULL);

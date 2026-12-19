@@ -853,6 +853,15 @@ class DropperTests(unittest.TestCase):
         self.c.advance(1100)
         self.assertEqual(release_cause(self.c), A.END_MAX_TIME)
 
+    def test_stop_reports_the_release_duration(self):
+        # 24.4: event 16's duration is the release's, also when STOP ends it
+        self.rel(A.REL_LATCHED)
+        self.c.advance(700)
+        run(self.c, self.ctl, {"opcode": A.OP_STOP})
+        ev = events(self.c, A.EV_RELEASE_ENDED)[-1]
+        self.assertEqual(ev[5], A.END_COMMAND)
+        self.assertEqual(ev[6] | ev[7] << 8, 7)
+
     def test_locked_and_passive_move(self):
         run(self.c, self.ctl, {"opcode": A.OP_LOCK})
         self.assertEqual(self.rel(A.REL_LATCHED), (A.BLOCKED, A.R_LOCKED))

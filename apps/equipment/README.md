@@ -94,6 +94,19 @@ continuous fan with a tachometer and oscillation. Add `fan_ble.conf` after
 `eq fan speed <0-100>` (the fan's own buttons), `eq fan auto <0-100>
 [reason]` (an automatic change) and `eq fan tacho <ok|fail>`.
 
+`src/kind_tire.c` is the tire (kind 5, `0x65`; ops in
+`radiant/src/profiles/radiant_act_tire.c`), one of the reference devices of
+future-components section 6: `tire_reservoir.conf` (device 5, both
+directions, the reservoir page, a static-only reading),
+`tire_wheel_pump.conf` (device 6, inflate only, waits for wheel speed) and
+`tire_deflate_vent.conf` (device 7, deflate only). The installation limits
+1500-6000 hPa are written at first start (`EQUIPMENT_TIRE_LIMITS`). Add
+`tire_ble.conf` after `ble.conf` or `dual.conf` for the BLE kind number;
+Tire Data (21 bytes) is read only while the service's value size is 20.
+Shell: `eq tire`, `eq tire read <hPa>|invalid|ok`, `eq tire wheel <0.1
+m/s>`, `eq tire hot <on|off>`, `eq tire empty <on|off>`, `eq tire leak
+<0.1 hPa/s>` and `eq tire reservoir <level> <10 hPa>`.
+
 `src/kind_strength.c` is strength (kind 6, `0x66`; ops in
 `radiant/src/profiles/radiant_act_strength.c`). One overlay per reference
 device of `docs/radiant-strength.md` 1.2: `strength_rep_counter.conf`,
@@ -105,6 +118,13 @@ with the simulated rep or hold pattern on. Add `strength_ble.conf` after
 `eq strength rep [mcv]`, `eq strength hold [10ms] [peak N]`,
 `eq strength start [target]`, `eq strength end`, `eq strength phase <0-6>`
 and `eq strength sim <on|off>`. History is RAM only (lost at a power loss).
+
+`src/kind_dropper.c` is the dropper seatpost (kind 1, `0x73`; ops in
+`radiant/src/profiles/radiant_act_dropper.c`). `dropper_powered.conf` is the
+powered post that extends after T; `dropper_passive.conf` the hydraulic
+post with an electric valve (release only). Add `dropper_ble.conf` after
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq dropper` and
+`eq dropper force <down|up|none>` (what moves a released passive post).
 
 `src/kind_suspension.c` is the suspension element (kind 2, `0x74`; ops in
 `radiant/src/profiles/radiant_act_suspension.c`). `suspension_fork.conf` is

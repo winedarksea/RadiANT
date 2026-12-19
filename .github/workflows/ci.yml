@@ -416,9 +416,18 @@ jobs:
       # the fan model's parity transcripts on both bindings.
       - run: python tools/gen_ecomp_fan_vectors.py --check
       - run: python tools/ec_kind_parity.py --check
+      # ... and the tire kind's (radiant/tests/act_tire): its vectors,
+      # declarations and Tire Data as a header, the tire model's parity
+      # transcripts on both bindings.
+      - run: python tools/gen_ecomp_kind_vectors.py tire --check
+      - run: python tools/ec_kind_parity.py tire --check
       # ... and strength's (radiant/tests/act_strength).
       - run: python tools/gen_ecomp_kind_vectors.py strength --check
       - run: python tools/ec_kind_parity.py strength --check
+      # ... and the dropper kind's (radiant/tests/dropper): its vectors as a
+      # header, the dropper model's parity transcripts on both bindings.
+      - run: python tools/gen_ecomp_kind_vectors.py dropper --check
+      - run: python tools/ec_kind_parity.py dropper --check
 
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a
