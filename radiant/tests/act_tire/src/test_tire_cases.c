@@ -885,4 +885,94 @@ ZTEST(tire_cases, test_l4_hold_last_valid_l12_resolution)
 	zassert_equal(tire()->cfg.quality_resolution, tire()->cfg.resolution);
 }
 
+/* Review 05 (5.6): an exhausted reservoir or cartridge fails a change on a
+ * real sensor while inflation is still needed, *failed: reservoir empty*,
+ * the reading kept; the target is cleared (the tire rests, R11). */
+ZTEST(tire_cases, test_review05_real_sensor_reservoir_empty)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(5, real_sensor);
+	tf_control();
+	measure(3000);
+	p = tf_set_pressure(3500, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(100);
+	measure(3100);
+	radiant_act_tire_set_reservoir_empty(&tf.core, true);
+	tf_advance(100);
+	EXPECT(p, S(FAILED), R(RESERVOIR_EMPTY));
+	zassert_equal(radiant_act_tire_pressure(&tf.core), 3100,
+		      "the real reading kept");
+	zassert_equal(p1().validity, RADIANT_ACT_TIRE_V_VALID);
+	zassert_false(tire()->has_target, "the tire rests where it is");
+}
+
+static void real_static(struct radiant_act_tire_config *tc)
+{
+	tc->simulated_sensor = false;
+	tc->static_only = true;
+	tc->settle_ms = 2000;
+}
+
+/* Review 05: a target already reached settles and completes though the
+ * reservoir is now empty; a deflation does not need it at all. */
+ZTEST(tire_cases, test_review05_reached_target_settles)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(5, real_static);
+	tf_control();
+	measure(3000);
+	p = tf_set_pressure(3500, 0xFF);
+	tf_advance(100);
+	measure(3500);
+	radiant_act_tire_set_reservoir_empty(&tf.core, true);
+	tf_advance(100);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(2000);
+	measure(3500);
+	tf_advance(100);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+
+	tf_init(5, real_sensor);
+	tf_control();
+	measure(4000);
+	p = tf_set_pressure(3500, 0xFF);
+	radiant_act_tire_set_reservoir_empty(&tf.core, true);
+	tf_advance(100);
+	measure(3800);
+	tf_advance(100);
+	EXPECT(p, S(EXECUTING), R(NONE));
+}
+
+static void cartridge(struct radiant_act_tire_config *tc)
+{
+	tc->source = RADIANT_ACT_TIRE_SRC_CARTRIDGE;
+}
+
+static void cartridge_vent(struct radiant_act_tire_config *tc)
+{
+	tc->source = RADIANT_ACT_TIRE_SRC_CARTRIDGE;
+	tc->inflate = false;
+}
+
+/* Review 15 (5.9, 5.10): a single-use cartridge declares bit 19 and sends
+ * page 4 in its rotation, as a reservoir does; a device that cannot
+ * inflate does not. */
+ZTEST(tire_cases, test_review15_cartridge_reservoir_page)
+{
+	uint8_t raw[8];
+
+	tf_init(5, cartridge);
+	zassert_true(tf.core.cfg.features & RADIANT_ACT_TIRE_FB_RESERVOIR);
+	zassert_true(radiant_act_tire_ops.kind_page(&tf.core, 4, raw));
+	zassert_equal(raw[0], 4);
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 8), 4);
+	tf_init(5, cartridge_vent);
+	zassert_false(tf.core.cfg.features & RADIANT_ACT_TIRE_FB_RESERVOIR);
+	zassert_false(radiant_act_tire_ops.kind_page(&tf.core, 4, raw));
+	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 8), 1);
+}
+
 ZTEST_SUITE(tire_cases, NULL, NULL, tire_before, NULL, NULL);

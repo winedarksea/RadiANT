@@ -1435,7 +1435,7 @@ The declaration records (section 2.12), besides the common position:
 | Waiting for wheel speed (a wheel-driven pump) longer than the command's validity | *Expired*. While waiting it is *pending* with the reason *waiting for wheel speed*: waiting is not failing |
 | A change runs past its execution limit | Valves close; *failed: timeout* |
 | The pump must cool before or during a change | Valves closed while it waits. *Pending* or *executing* with the reason *too hot* (section 2.7). If the pause outlasts the execution limit, *failed: too hot* |
-| Reservoir or cartridge exhausted mid-change | Valves close; *failed: reservoir empty*, with the pressure reached |
+| Reservoir or cartridge exhausted mid-change | Valves close; *failed: reservoir empty*, with the pressure reached. This holds whether the pressure comes from a real sensor or from the device's own estimate, for as long as the change still needs air. The pressure reported is the last reading, unchanged. A change already within tolerance of its target, or past it, needs no more air: it settles and completes (review 2026-12-19) |
 | After a change or a Maintain top-up that failed or expired | **The tire rests where it is** (owner ruling 2026-12-19): no target is put back, the target is cleared (page 1 bytes 4-5 `0xFFFF`, *target set* 0), and Maintain does not try again on its own. A new command sets the next target. A low battery is rule 5's: the target becomes the pressure reached. Nothing retries without end |
 
 **Order of checks.** Two implementations must give the same answer when
@@ -1574,7 +1574,9 @@ age is on page 2, which joins page 1 by SEQ.
 | 4-5 | Effective ceiling, hPa (the same) |
 | 6-7 | Configured tolerance, hPa |
 
-**Page 4, reservoir (C, bit 19).**
+**Page 4, reservoir (C, bit 19).** Sent, with bit 19 set, by every
+inflating device whose source is a refillable reservoir or a single-use
+cartridge (declaration 16 byte 2 value 3 or 4).
 
 | Byte | Field |
 |---|---|

@@ -7589,15 +7589,20 @@ class Tire(_Moving):
     def default_features(self):
         """Bits 16-31 as FC 5.12 defines them: 16 inflate, 17 deflate,
         18 maintain (inflate-capable, set_mode_ok), 19 the reservoir page
-        (sent when the source is a reservoir), 21 lock, 23 relative steps
-        (STEP is always taken)."""
+        (sent when the source is a reservoir or a cartridge), 21 lock, 23
+        relative steps (STEP is always taken)."""
         return FB_PARAMETERS | FB_HISTORY | FB_POSITION_SENSING | \
             ((1 << 16) if self.inflate else 0) | ((1 << 17) if self.deflate
                                                   else 0) | \
             ((1 << 18) if self.inflate else 0) | \
-            ((1 << 19) if self.inflate and self.source == SRC_RESERVOIR
-             else 0) | \
+            ((1 << 19) if self.has_reservoir_page() else 0) | \
             ((1 << 21) if self.has_lock else 0) | (1 << 23)
+
+    def has_reservoir_page(self):
+        """Page 4 and bit 19 (FC 5.9, 5.10): an inflating device whose
+        source is a refillable reservoir or a single-use cartridge (review
+        15: the cartridge was left out)."""
+        return self.inflate and self.source in (SRC_RESERVOIR, SRC_CARTRIDGE)
 
     def kind_declarations(self):
         return [(16, {"inflation_source": self.source if self.inflate else 0xFD,
@@ -7999,7 +8004,10 @@ class Tire(_Moving):
         """A change on a real sensor: nothing dead-reckoned. It completes
         on a reading within tolerance of the target (or past it), after the
         settle time on a static-only device (5.8 rule 7); a sensor silent
-        for the step basis age fails it (5.6)."""
+        for the step basis age fails it (5.6). An exhausted reservoir or
+        cartridge fails it while inflation is still needed (5.6, review
+        05): the reading stays as measured, and a target already reached
+        settles and completes."""
         if self.now - self.measured_t > 1000.0 * (self.params.get(23) or 10):
             self._fail(m, R_SENSOR)
             self.raise_fault(*TIRE_FAULT_SENSOR)
@@ -8009,6 +8017,8 @@ class Tire(_Moving):
         reached = abs(self.target - self.pressure) <= self.tolerance() or (
             self.pressure >= self.target if up else self.pressure <= self.target)
         if not reached:
+            if up and self.reservoir_empty:
+                return self._fail(m, R_RESERVOIR_EMPTY)
             m.data.pop("settled", None)
             return
         if self.static_only:
@@ -8071,13 +8081,13 @@ class Tire(_Moving):
                 "seq": self.seq, "floor": lim[0] if lim else 0xFFFE,
                 "ceiling": lim[1] if lim else 0xFFFE,
                 "tolerance": self.tolerance()}, page=3)
-        if page == 4 and self.source == SRC_RESERVOIR and self.inflate:
+        if page == 4 and self.has_reservoir_page():
             return encode_page(self.kind, dict(self.reservoir, seq=self.seq),
                                page=4)
         return None
 
     def kind_rotation(self, n):
-        if self.source == SRC_RESERVOIR and self.inflate and n % 16 == 8:
+        if self.has_reservoir_page() and n % 16 == 8:
             return 4
         return {4: 2, 12: 3}.get(n % 16, 1)
 

@@ -3084,6 +3084,66 @@ class Phase4ReviewTests(unittest.TestCase):
         self.assertEqual((m.state, m.reason), (A.FAILED, A.R_SENSOR))
         self.assertIn(A.TIRE_FAULT_SENSOR, [f[:3] for f in c.faults])
 
+    def test_review05_real_sensor_reservoir_empty_fails(self):
+        """Review 05: an exhausted reservoir fails a measured inflation
+        that still needs air (5.6), keeping the real reading."""
+        c, ctl = self._tire(simulated_sensor=False, source=A.SRC_RESERVOIR)
+        c.measure(3000)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.advance(100)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.measure(3100)
+        c.reservoir_empty = True
+        c.advance(100)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_RESERVOIR_EMPTY))
+        self.assertEqual(c.pressure, 3100)       # the reading, untouched
+        self.assertTrue(c.valid)
+        self.assertIsNone(c.target)              # R11: rests where it is
+
+    def test_review05_reached_target_settles_with_reservoir_empty(self):
+        """Review 05: a target already reached settles and completes on a
+        static-only device though the reservoir is now empty."""
+        c, ctl = self._tire(simulated_sensor=False, source=A.SRC_RESERVOIR,
+                            static_only=True, settle_ms=2000)
+        c.measure(3000)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.advance(100)
+        c.measure(3500)
+        c.reservoir_empty = True
+        c.advance(100)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)  # settling
+        c.advance(2000)
+        c.measure(3500)
+        c.advance(100)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+
+    def test_review05_deflation_ignores_reservoir_empty(self):
+        c, ctl = self._tire(simulated_sensor=False, source=A.SRC_RESERVOIR)
+        c.measure(4000)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.reservoir_empty = True
+        c.advance(100)
+        c.measure(3800)
+        c.advance(100)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+
+    def test_review15_cartridge_has_the_reservoir_page(self):
+        """Review 15: a single-use cartridge declares bit 19 and sends page
+        4, as a reservoir does (5.9, 5.10); a deflate-only vent does not."""
+        for src in (A.SRC_RESERVOIR, A.SRC_CARTRIDGE):
+            with self.subTest(src=src):
+                c = make("tire", source=src)
+                self.assertTrue(c.default_features() & (1 << 19))
+                self.assertEqual(c.kind_page(4)[0], 4)
+                self.assertIn(4, [c.kind_rotation(n) for n in range(16)])
+        for kw in ({"source": A.SRC_ELECTRIC_PUMP},
+                   {"source": A.SRC_CARTRIDGE, "inflate": False}):
+            with self.subTest(**kw):
+                c = make("tire", **kw)
+                self.assertFalse(c.default_features() & (1 << 19))
+                self.assertIsNone(c.kind_page(4))
+                self.assertNotIn(4, [c.kind_rotation(n) for n in range(16)])
+
     def test_m4_tolerance_below_the_minimum_refused(self):
         c, _ctl = self._tire()
         self.assertEqual(c.validate_parameter(22, c.quality[3] - 1),

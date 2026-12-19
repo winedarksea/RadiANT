@@ -176,9 +176,13 @@ int radiant_act_tire_reference(struct radiant_act_tire_config *tc,
 	}
 }
 
+/* Page 4 and bit 19 (5.9, 5.10): an inflating device whose source is a
+ * refillable reservoir or a single-use cartridge (review 15: the cartridge
+ * was left out). Tire.has_reservoir_page. */
 static bool has_reservoir_page(const struct radiant_act_tire_config *tc)
 {
-	return tc->source == RADIANT_ACT_TIRE_SRC_RESERVOIR && tc->inflate;
+	return tc->inflate && (tc->source == RADIANT_ACT_TIRE_SRC_RESERVOIR ||
+			       tc->source == RADIANT_ACT_TIRE_SRC_CARTRIDGE);
 }
 
 void radiant_act_tire_configure(const struct radiant_act_tire_config *tc,
@@ -1005,7 +1009,10 @@ static void complete(struct radiant_act_core *c, struct radiant_act_proc *m)
 /* A change on a real sensor: nothing is dead-reckoned. It completes on a
  * reading within tolerance of the target (or past it), after the settle
  * time on a static-only device (5.8 rule 7); a sensor silent for the step
- * basis age fails it (5.6: valves close, *failed: sensor*, a fault). */
+ * basis age fails it (5.6: valves close, *failed: sensor*, a fault). An
+ * exhausted reservoir or cartridge fails it while inflation is still
+ * needed (5.6, review 05): the reading stays as measured, and a target
+ * already reached settles and completes. */
 static void tick_measured(struct radiant_act_core *c, struct radiant_act_proc *m)
 {
 	struct radiant_act_tire *t = T(c);
@@ -1030,6 +1037,10 @@ static void tick_measured(struct radiant_act_core *c, struct radiant_act_proc *m
 		  (up ? t->pressure >= (double)t->target
 		      : t->pressure <= (double)t->target);
 	if (!reached) {
+		if (up && t->reservoir_empty) {
+			fail(c, m, R(RESERVOIR_EMPTY));
+			return;
+		}
 		t->ch_has_settled = false;
 		return;
 	}
