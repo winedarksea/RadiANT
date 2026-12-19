@@ -28,6 +28,7 @@ target_sources(app PRIVATE
   ${src}/act_coord.c
   ${src}/act_relay.c
   ${src}/act_text.c
+  ${src}/act_tx.c
   ${radiant}/src/profiles/radiant_profile_actuator.c
   ${radiant}/src/profiles/radiant_act_auth.c
   ${radiant}/src/profiles/radiant_act_core.c

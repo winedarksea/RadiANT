@@ -23,6 +23,7 @@
 #include "act_kind.h"
 #include "act_relay.h"
 #include "act_text.h"
+#include "act_tx.h"
 
 #define S(x) (x), (sizeof(x) - 1u)
 
@@ -893,4 +894,153 @@ ZTEST(act_text, test_view_json)
 				   sizeof(out)) > 0);
 	zassert_not_null(strstr(out, "\"validity\":\"stale\""), "%s", out);
 	zassert_is_null(strstr(out, "\"role\""), "%s", out);
+}
+
+/* ── A slot's transmit buffers (act_tx.h) ──────────────────────────────────── */
+
+/* A radio that takes `accept` blocks and then refuses, keeping a pointer to
+ * every block it holds and a copy of what it was handed, as the burst
+ * contract lets it (radiant_ant.h B1). */
+struct fake_radio {
+	uint8_t accept;
+	uint8_t taken;
+	uint8_t *held[3];
+	uint8_t copy[3][8];
+	uint8_t frames;
+};
+
+static int fake_burst(void *user, uint8_t *block, uint8_t index)
+{
+	struct fake_radio *r = user;
+
+	if (r->taken >= r->accept || index > 2u) {
+		return -1;
+	}
+	r->held[index] = block;
+	memcpy(r->copy[index], block, 8);
+	r->taken++;
+	return 0;
+}
+
+static int fake_frame(void *user, const uint8_t frame[8])
+{
+	struct fake_radio *r = user;
+
+	(void)frame;
+	r->frames++;
+	return 0;
+}
+
+static struct fake_radio radio;
+static const struct act_tx_io radio_io = { .user = &radio, .burst = fake_burst,
+					   .frame = fake_frame };
+
+static void tx_before(void *f)
+{
+	(void)f;
+	memset(&radio, 0, sizeof(radio));
+	radio.accept = 3u;
+}
+
+ZTEST_SUITE(act_tx, NULL, NULL, tx_before, NULL, NULL);
+
+static void burst_of(uint8_t fill, uint8_t out[24])
+{
+	for (uint8_t i = 0u; i < 24u; i++) {
+		out[i] = (uint8_t)(fill + i);
+	}
+}
+
+/* The case the review found: the slot is dropped (its binding goes) while
+ * the radio still holds burst blocks. The slot must not be reused, nor its
+ * blocks rewritten, until the radio hands every block back; the late
+ * terminal is not the link's. */
+ZTEST(act_tx, test_drop_while_the_radio_holds_blocks)
+{
+	struct act_tx tx;
+	uint8_t a[24];
+	uint8_t b[24];
+
+	act_tx_init(&tx);
+	burst_of(0x10, a);
+	burst_of(0x80, b);
+	radio.accept = 2u; /* the third block waits for NEXT_DATA_BLOCK */
+	zassert_ok(act_tx_burst(&tx, &radio_io, a));
+	zassert_equal(tx.held, 2u);
+	zassert_true(act_tx_feeding(&tx));
+
+	zassert_false(act_tx_drop(&tx, 1000), "busy: it drains, not freed at once");
+	zassert_false(act_tx_drained(&tx, 1000));
+	zassert_equal(act_tx_burst(&tx, &radio_io, b), -EBUSY, "no new burst into held blocks");
+	zassert_equal(act_tx_frame(&tx, &radio_io, b), -EBUSY);
+	zassert_mem_equal(radio.held[0], radio.copy[0], 8, "block 0 untouched");
+	zassert_mem_equal(radio.held[1], radio.copy[1], 8, "block 1 untouched");
+
+	/* block 0 back: the rest of the transfer is still fed, so it ends the
+	 * ordinary way */
+	act_tx_next_block(&tx);
+	radio.accept = 3u;
+	act_tx_feed(&tx, &radio_io);
+	zassert_equal(radio.taken, 3u);
+	zassert_equal(tx.held, 2u);
+	act_tx_next_block(&tx);
+	zassert_false(act_tx_drained(&tx, 1100), "the last block is the terminal's");
+	zassert_false(act_tx_drained(&tx, 1000 + ACT_TX_DRAIN_MS),
+		      "never on time alone while a block is held");
+	zassert_mem_equal(radio.held[2], radio.copy[2], 8, "block 2 untouched");
+
+	zassert_false(act_tx_terminal(&tx, 1u), "a dropped slot's result is no one's");
+	zassert_true(act_tx_drained(&tx, 1200));
+	act_tx_init(&tx);
+	radio.accept = 6u;
+	zassert_ok(act_tx_burst(&tx, &radio_io, b), "reused only now");
+}
+
+ZTEST(act_tx, test_drop_idle_is_free_at_once)
+{
+	struct act_tx tx;
+	uint8_t a[24];
+
+	act_tx_init(&tx);
+	zassert_true(act_tx_drop(&tx, 0));
+	zassert_true(act_tx_drained(&tx, 0));
+	burst_of(1, a);
+	zassert_ok(act_tx_burst(&tx, &radio_io, a));
+	zassert_true(act_tx_terminal(&tx, 0u), "the link's result");
+	zassert_true(act_tx_free(&tx), "0 released: every block back (a non-counting backend)");
+	zassert_true(act_tx_drop(&tx, 0));
+}
+
+/* A terminal lost to a full event queue: the core returns the blocks as
+ * NEXT_DATA_BLOCK instead (B4). With every block back the dropped slot is
+ * freed after ACT_TX_DRAIN_MS; an acknowledged frame owes its terminal too. */
+ZTEST(act_tx, test_lost_terminal_and_frames)
+{
+	struct act_tx tx;
+	uint8_t a[24];
+	const uint8_t f[8] = { 32, 1, 2, 3, 4, 5, 6, 7 };
+
+	act_tx_init(&tx);
+	burst_of(5, a);
+	zassert_ok(act_tx_burst(&tx, &radio_io, a));
+	zassert_false(act_tx_drop(&tx, 500));
+	act_tx_next_block(&tx);
+	act_tx_next_block(&tx);
+	act_tx_next_block(&tx);
+	zassert_equal(tx.held, 0u);
+	zassert_false(act_tx_drained(&tx, 500 + ACT_TX_DRAIN_MS - 1));
+	zassert_true(act_tx_drained(&tx, 500 + ACT_TX_DRAIN_MS));
+
+	act_tx_init(&tx);
+	zassert_ok(act_tx_frame(&tx, &radio_io, f));
+	zassert_equal(radio.frames, 1u);
+	zassert_equal(act_tx_frame(&tx, &radio_io, f), -EBUSY, "one at a time");
+	zassert_false(act_tx_drop(&tx, 0), "its terminal is still owed on the channel");
+	zassert_false(act_tx_terminal(&tx, 0u));
+	zassert_true(act_tx_drained(&tx, 1));
+	/* a refused first block: the radio holds nothing (B2) */
+	act_tx_init(&tx);
+	radio.accept = radio.taken;
+	zassert_equal(act_tx_burst(&tx, &radio_io, a), -EBUSY);
+	zassert_true(act_tx_free(&tx));
 }
