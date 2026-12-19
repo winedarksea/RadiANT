@@ -819,7 +819,14 @@ static void op_stop(struct radiant_act_core *c, struct radiant_act_proc *p)
 
 	wq_end_all(c, ST(CANCELLED), R(NONE));
 	if (moving(c)) {
+		int32_t dest = radiant_act_motion(c)->data[0];
+
 		s->stop_at_next = true;
+		/* the move ends at the next gear: that is the target a later
+		 * step adds to (3.9) */
+		if (dest != s->gear) {
+			s->target = (int16_t)(s->gear + (dest > s->gear ? 1 : -1));
+		}
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
@@ -1547,8 +1554,10 @@ static void tick_kind(struct radiant_act_core *c)
 		if (s->stop_at_next) {
 			radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
 			c->motion = NO_PROC;
-			s->target = -1;
 			s->has_step_t = false;
+			/* a step that came after the STOP follows if still
+			 * fresh (3.9); with none, no target */
+			pick_next(c);
 			return;
 		}
 	}

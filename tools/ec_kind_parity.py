@@ -5,14 +5,16 @@
 the reference model (tools/ant_component.py), on both bindings. Today: the
 fan (radiant/src/profiles/radiant_act_fan.c, class Fan), here, and the
 brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py,
-and strength (radiant_act_strength.c, class Strength), in
-tools/ec_strength_parity.py.
+strength (radiant_act_strength.c, class Strength), in
+tools/ec_strength_parity.py, and the gear changer (radiant_act_shifting.c,
+class GearChanger), in tools/ec_shifting_parity.py.
 
     python tools/ec_kind_parity.py                 write both corpus headers
     python tools/ec_kind_parity.py --check         fail if either is stale
     python tools/ec_kind_parity.py --seed 3 --print [--ble]
     python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
     python tools/ec_kind_parity.py strength [--check | --seed 3 --print]
+    python tools/ec_kind_parity.py shifting [--check | --seed 3 --print]
 
 The machinery is tools/ec_core_parity.py's (Run, BleRun: the transcript of
 every frame, time step, local action, random draw and message); this file
@@ -425,6 +427,8 @@ def main(argv=None):
         return _load("ec_brake_parity").main(argv[1:])
     if argv[:1] == ["strength"]:
         return _load("ec_strength_parity").main(argv[1:])
+    if argv[:1] == ["shifting"]:
+        return _load("ec_shifting_parity").main(argv[1:])
     if argv[:1] == ["fan"]:
         argv = argv[1:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])

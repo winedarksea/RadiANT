@@ -1126,6 +1126,21 @@ class GearChangerTests(unittest.TestCase):
         self.assertEqual(self.ctl.result(self.shift(1)),
                          (A.BLOCKED, A.R_BATTERY))
 
+    def test_a_step_after_stop_follows_the_stopped_move(self):
+        """3.9: STOP ends the move at the next gear and what waits; a step
+        that comes after it adds to that gear and runs once the move ends
+        (it used to wait forever, with no target)."""
+        self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 8})
+        self.c.advance(30)
+        self.ctl.send({"opcode": A.OP_STOP})
+        self.assertEqual(self.c.target, 5)
+        late = self.shift(1, 2)
+        self.assertEqual(self.ctl.result(late), (A.ACCEPTED, A.R_NONE))
+        self.c.advance(500)
+        self.assertEqual(self.ctl.result(late)[0], A.COMPLETED)
+        self.assertEqual(self.c.gear, 6)
+        self.assertIsNone(self.c.target)
+
 
 class StrengthTests(unittest.TestCase):
     def setUp(self):

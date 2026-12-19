@@ -7880,6 +7880,11 @@ class GearChanger(_Moving):
             self._set(self.waiting.popleft(), CANCELLED, R_NONE)
         if self.motion is not None and not self.motion.terminal:
             self.stop_at_next = True
+            # the move ends at the next gear: that is the target a later
+            # step adds to (3.9)
+            dest = self.motion.data["dest"]
+            if dest != self.gear:
+                self.target = self.gear + (1 if dest > self.gear else -1)
         self._done(proc)
 
     def op_cancel(self, proc):
@@ -7969,8 +7974,10 @@ class GearChanger(_Moving):
             if self.stop_at_next:
                 self._set(m, CANCELLED, R_NONE)
                 self.motion = None
-                self.target = None
                 self.step_t = None
+                # a step that came after the STOP follows if still fresh
+                # (3.9); with none, no target
+                self._pick_next()
                 return
         if self.gear == m.data["dest"]:
             basis = BASIS_MEASURED if self.measured else BASIS_ASSUMED
