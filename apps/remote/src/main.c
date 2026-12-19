@@ -624,6 +624,7 @@ int main(void)
 	rm_link_init(&link, &io, controls, ARRAY_SIZE(controls), RM_REVISION, identity(),
 		     restored);
 	link.keepalive_ms = CONFIG_REMOTE_KEEPALIVE_MS;
+	link.side = CONFIG_REMOTE_SIDE;
 	rm_unlock();
 
 	rc = radiant_ant_init();

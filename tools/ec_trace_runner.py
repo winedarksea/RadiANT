@@ -758,6 +758,9 @@ class Runner:
         index = member.pair_radiant(key, role=A.ROLE_COORDINATOR)
         if index < 0:
             raise TraceError("member pairing refused")
+        # The member knows its primary's slot: a forwarded rider input from
+        # it keeps the rider's rank (SH 3.6).
+        member.primary_slot = index
         mctl = TracedRadiant(key, index, member.device_type, member.devnum,
                              self.clock, component=member)
         mctl.send({"opcode": A.OP_REQUEST_CONTROL, "description_revision": 0xFF,

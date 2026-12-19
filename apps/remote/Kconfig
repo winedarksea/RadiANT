@@ -61,6 +61,17 @@ config REMOTE_FN_SW3
 	range 0x00 0xff
 	default 0x0c
 
+config REMOTE_SIDE
+	int "the side the lever is on (0 not stated, 1 left, 2 right)"
+	range 0 2
+	default 0
+	help
+	  The control description's record 0 byte 3 bits 0-1 (actuator
+	  16.1). A gear changer's default map takes an unassigned control of
+	  a left lever as *easier* and of a right lever as *harder*
+	  (docs/radiant-shifting.md 3.5), so two one-button pods work
+	  without an input map.
+
 config REMOTE_SETTINGS
 	bool "keep the pairing, the counter block and the session in settings"
 	depends on SETTINGS

@@ -89,6 +89,18 @@ reads.
   `apps/equipment` builds the reference fork (`suspension_fork.conf`) and
   shock (`suspension_shock.conf`), each with a scripted automatic mode.
 
+- Equipment Component gear changer (kind 7, device type `0x67`,
+  provisional): `CONFIG_RADIANT_ACT_SHIFTING` runs a rear or front
+  derailleur or a hub gear: SHIFT, SET_GEAR, TOGGLE, RECOVER and TRIM,
+  quick taps that add to the target with a bounded wait, the default input
+  map (a one-button lever's side), a primary that forwards the front
+  functions to its group, front trim from the heard rear gear, automatic
+  mode and an impact release, on RadiANT (the 273/8190 standby grid) and
+  as BLE Gear Changer Data. `apps/equipment` builds devices 3-5
+  (`shifting_rear.conf`, `shifting_front.conf`, `shifting_hub.conf`);
+  `apps/remote` builds gear levers (`shift_lever_*.conf`, with
+  `CONFIG_REMOTE_SIDE` for a one-button pod).
+
 ### Changed
 
 - The heart-rate strap preset (`apps/hrm_ble/dual.conf`) no longer sends a

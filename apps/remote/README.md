@@ -26,6 +26,12 @@ double-tap.
 - **The join**: Request Control; on *not configured* it sends the control
   description (records 0, 1..n, 7) and Request Control again. Once
   answered the remote is ready.
+- **Gear levers**: `shift_lever_two_button.conf` and
+  `shift_lever_four_button.conf` pair with a gear changer (`0x67`) and
+  give the buttons the gear functions (`0x10`-`0x13`);
+  `shift_lever_left.conf` and `shift_lever_right.conf` are one-button pods
+  that state their side (`CONFIG_REMOTE_SIDE`, record 0 byte 3) with the
+  control unassigned, which the gear changer maps to *easier* or *harder*.
 - **Inputs**: controls 0–3 are the board's `sw0`–`sw3` (those it has),
   with the functions `CONFIG_REMOTE_FN_SW0..3` (Increase, Decrease,
   Primary, Mode by default). A press is an `ri` frame (pressed), *held*
