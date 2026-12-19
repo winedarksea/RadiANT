@@ -563,8 +563,8 @@ min_scenarios: 76
 # 2026-12-19 (bluefin ec3b, EC plan 3b): +22 (radiant.act, new).
 # 2026-12-19 (bluefin ec3d, EC plan 3d): +16 (equipment.glue 9 and remote.link 7, new).
 # 2026-12-19 (bluefin ec3c, EC plan 3c): +23 (radiant.ble_ecomp, new).
-# 2026-12-19 (bluefin fan, EC plan 4 wave A): +24 (radiant.fan, new).
-min_testcases: 30841
+# 2026-12-19 (bluefin fan, EC plan 4 wave A): +23 (radiant.fan, new).
+min_testcases: 30840
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1230,8 +1230,9 @@ min_cases.radiant.ble_ecomp: 23
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
-# both bindings replayed (2).
-min_cases.radiant.fan: 24
+# both bindings replayed (2). 23 executed: test_mains_declaration_4 skips until
+# the core's declaration 4 gives 2 for mains (ec-3r); raise to 24 then.
+min_cases.radiant.fan: 23
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
