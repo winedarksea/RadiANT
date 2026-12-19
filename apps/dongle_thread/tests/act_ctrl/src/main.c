@@ -184,6 +184,15 @@ ZTEST(act_kind, test_tire_stale_pressure_not_posted)
 	radiant_act_tire_p2_encode(&q, page2);
 	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
 	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
+	q.measurement_age = 4;
+	q.seq = 5u; /* page 2 of another snapshot: no age for this page 1 */
+	radiant_act_tire_p2_encode(&q, page2);
+	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
+	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN), "SEQ differs");
+	p.seq = 5u;
+	radiant_act_tire_p1_encode(&p, page);
+	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 3100, "joined by SEQ");
 	q.measurement_age = 0xFC; /* saturated */
 	radiant_act_tire_p2_encode(&q, page2);
 	n = act_kind_page_values(&act_kind_tire, page, page2, 0u, v, ACT_VALUES_MAX);

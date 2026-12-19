@@ -51,16 +51,17 @@ static uint8_t values(const uint8_t page[8], struct act_value *out, uint8_t cap)
 	return n;
 }
 
-/* Page 1's pressure is a fresh measurement only with page 2's measurement
- * age (5.10 byte 7, 0.25 s, 0xFC saturated) plus the time since that page
- * within TIRE_FRESH_MS; with no page 2 heard yet, it waits (review 12: a
- * reading the tire no longer refreshes is not reposted as new). */
-static bool main_fresh(const uint8_t *age_page, uint32_t since_ms)
+/* Page 1's pressure is a fresh measurement only with page 2 of the same
+ * SEQ (5.10: page 2 joins page 1 by SEQ) whose measurement age (byte 7,
+ * 0.25 s, 0xFC saturated) plus the time since that page is within
+ * TIRE_FRESH_MS; until such a page 2 comes, it waits (review 12: a reading
+ * the tire no longer refreshes is not reposted as new). */
+static bool main_fresh(const uint8_t page1[8], const uint8_t *age_page, uint32_t since_ms)
 {
 	struct radiant_act_tire_p2 p;
 
 	if (age_page == NULL || radiant_act_tire_p2_decode(age_page, &p) != 0 ||
-	    p.measurement_age >= 0xFCu) {
+	    p.seq != (page1[1] & 0x0Fu) || p.measurement_age >= 0xFCu) {
 		return false;
 	}
 	return (uint64_t)p.measurement_age * 250u + since_ms <= TIRE_FRESH_MS;

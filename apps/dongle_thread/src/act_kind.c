@@ -57,7 +57,8 @@ uint8_t act_kind_page_values(const struct act_kind *k, const uint8_t page[8],
 	uint8_t n = k->values(page, out, cap);
 	uint8_t kept = 0u;
 
-	if (page[0] != 1u || k->main_fresh == NULL || k->main_fresh(age_page, since_ms)) {
+	if (page[0] != 1u || k->main_fresh == NULL ||
+	    k->main_fresh(page, age_page, since_ms)) {
 		return n;
 	}
 	for (uint8_t i = 0u; i < n; i++) {

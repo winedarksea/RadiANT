@@ -915,7 +915,10 @@ What a brake does, so that the loop is as short as its link allows:
 - It declares a **report refresh interval**: how often page 1 is sent while
   the brake is applied. The declared interval must be one the brake keeps.
   While applied, page 1 goes at least every second message, whatever else
-  is due, such as an event burst or a summary. The interval's least value
+  is due, such as an event burst or a summary. A stale-session clear
+  window (actuator section 14.1) is the one exception: it holds the
+  channel for its few messages, and page 1 goes in the first message
+  after it. The interval's least value
   and default is therefore 250 ms, two messages of the 8 Hz channel
   (review 2026-12-19: a 100 ms default could not be met, and a relay
   cancelled while the lever was still down).
@@ -1563,8 +1566,10 @@ age is on page 2, which joins page 1 by SEQ.
 
 A coordinator that passes the pressure on as a measurement, such as the
 dongle's bridge adapter (`apps/dongle_thread/src/act_kind_tire.c`), does
-so only when it is valid or provisional, and only when page 2's
-measurement age, plus the time since that page 2 arrived, is within 10 s.
+so only when it is valid or provisional, and only when the page 2 of the
+same SEQ gives a measurement age that, plus the time since that page 2
+arrived, is within 10 s. A page 2 that finds the reading fresh posts it,
+so the pressure does not wait for page 1 to change.
 That is the default step basis age (parameter 23), the age at which the
 tire itself calls its reading stale. Until a page 2 arrives, the pressure
 waits. A stale, unavailable or faulted reading is not posted again as a

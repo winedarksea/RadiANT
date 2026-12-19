@@ -802,6 +802,7 @@ ZTEST(act_brake, test_page1_meets_the_refresh_interval_while_applied)
 	int64_t last = -1;
 	int64_t worst = 0;
 	int64_t refresh_ms = 0;
+	int page1s = 0;
 
 	start(1);
 	for (uint8_t i = 0; radiant_act_declaration(&fx.core, i, decl); i++) {
@@ -828,11 +829,30 @@ ZTEST(act_brake, test_page1_meets_the_refresh_interval_while_applied)
 				worst = now - last;
 			}
 			last = now;
+			page1s++;
 		}
 	}
+	zassert_true(page1s >= 97, "page 1 in at least every other message (%d)", page1s);
 	zassert_true(worst <= RADIANT_ACT_BRAKE_P1_EVERY * PERIOD_MS,
 		     "page 1 gap %d ms while applied", (int)worst);
 	zassert_true(worst <= refresh_ms);
+
+	/* a stale-session clear window (14.1: page 48 and the answer, 4
+	 * messages, ahead of every kind's schedule) is counted: page 1 goes
+	 * in the first message after it */
+	message(p);
+	fx.core.stale = true;
+	fx.core.stale_on = false;
+	fx.core.stale_left = 4u;
+	fx.core.stale_i = 0u;
+	memset(fx.core.stale_page, 0xFF, 8);
+	fx.core.stale_page[0] = RADIANT_ACT_PAGE_STATUS; /* the answer */
+	for (int i = 0; i < 4; i++) {
+		message(p);
+		zassert_not_equal(p[0], RADIANT_ACT_PAGE_STATE, "window message %d", i);
+	}
+	message(p);
+	zassert_equal(p[0], RADIANT_ACT_PAGE_STATE, "page 1 right after the window");
 }
 
 ZTEST_SUITE(act_brake, NULL, NULL, NULL, NULL, NULL);

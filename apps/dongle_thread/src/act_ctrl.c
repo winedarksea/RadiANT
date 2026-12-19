@@ -233,7 +233,9 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 	}
 	if (body[0] == 1u || body[0] == 2u) {
 		uint8_t i = body[0] - 1u;
+		uint8_t p1[8];
 		uint8_t p2[8];
+		bool have1;
 		bool have2;
 		uint32_t since2;
 
@@ -248,10 +250,25 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 		if (i == 1u) {
 			a->heard2 = now;
 		}
+		have1 = a->have[0];
+		memcpy(p1, a->page[0], sizeof(p1));
 		have2 = a->have[1];
 		memcpy(p2, a->page[1], sizeof(p2));
 		since2 = now - a->heard2;
 		k_spin_unlock(&adapter_lock, key);
+		if (i == 1u && have1 && k->main_fresh != NULL &&
+		    k->main_fresh(p1, p2, 0u)) {
+			/* the page 2 that joins page 1 by SEQ and finds it fresh
+			 * posts its headline: page 1 itself may have gone out
+			 * before this page 2 came (the tire, review 12) */
+			n = act_kind_page_values(k, p1, p2, 0u, v, ARRAY_SIZE(v));
+			for (uint8_t j = 0u; j < n; j++) {
+				if (v[j].field_id == ACT_FIELD_MAIN) {
+					post(source, v[j].field_id, v[j].field_type, v[j].exp,
+					     v[j].raw, t_us);
+				}
+			}
+		}
 		if (!fresh) {
 			return;
 		}

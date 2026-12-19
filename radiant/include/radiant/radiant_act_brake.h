@@ -250,8 +250,12 @@ struct radiant_act_brake {
 	bool has_change;
 	radiant_act_ms_t change_t;
 	uint8_t edge_left;
-	/* messages since page 1 went (saturating), for P1_EVERY */
+	/* messages since page 1 went (saturating), for P1_EVERY; the message
+	 * index pick() expects next, so one the core sent without asking the
+	 * kind (a stale-session clear window, 14.1) still counts */
 	uint8_t since_p1;
+	bool has_next_n;
+	uint32_t next_n;
 	/* the application in progress, and the summaries still to send */
 	struct radiant_act_brake_app application;
 	struct radiant_act_brake_app summaries[RADIANT_ACT_BRAKE_SUMMARIES];

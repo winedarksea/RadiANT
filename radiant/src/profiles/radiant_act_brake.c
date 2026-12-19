@@ -744,6 +744,15 @@ static bool pick(struct radiant_act_core *c, uint32_t n,
 {
 	struct radiant_act_brake *b = st(c);
 
+	/* messages the core sent without this pick (a stale-session clear
+	 * window) count as not page 1 */
+	if (b->has_next_n && n > b->next_n) {
+		uint32_t skipped = n - b->next_n + b->since_p1;
+
+		b->since_p1 = (uint8_t)(skipped > 0xFFu ? 0xFFu : skipped);
+	}
+	b->has_next_n = true;
+	b->next_n = n + 1u;
 	if (b->app_signal != 0u && b->since_p1 + 1u >= B(P1_EVERY)) {
 		radiant_act_pick_due(c, n); /* the core's due pages go later */
 		radiant_act_page1(c, out->page);

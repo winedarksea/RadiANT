@@ -6678,6 +6678,7 @@ class Brake(Component):
         self.summaries = []
         self.edge_left = 0
         self.since_p1 = 0               # messages since page 1 went
+        self._next_n = None             # the message index _pick expects
         self.abs_state = 1 if abs_fitted else 0
         self.episodes = 0
         self.cycles = 0
@@ -6914,6 +6915,11 @@ class Brake(Component):
         (review 10: the declared refresh interval is met whatever else is
         due); page 1 after an edge; a summary page every fourth message;
         then the common schedule."""
+        # messages the core sent without this pick (a stale-session clear
+        # window, 14.1) count as not page 1
+        if self._next_n is not None and n > self._next_n:
+            self.since_p1 = min(0xFF, self.since_p1 + n - self._next_n)
+        self._next_n = n + 1
         if self.app_signal and self.since_p1 + 1 >= self.P1_EVERY:
             self._pick_due(n)           # the core's due pages go later
             got = self.page1(), None, None
