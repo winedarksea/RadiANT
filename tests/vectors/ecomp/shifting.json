@@ -526,6 +526,171 @@
         ]
       },
       "hex": "04000005FF0C0039011A050C045500"
+    },
+    {
+      "name": "page 33 broadcast: SHIFT completed, measured",
+      "section": "§5.4",
+      "page": 33,
+      "fields": {
+        "state": 3,
+        "slot": 0,
+        "procedure": 300,
+        "reason": 0,
+        "progress": 100,
+        "remaining": 0,
+        "seq": 2,
+        "reason_class": 0
+      },
+      "hex": "21032C0100640002"
+    },
+    {
+      "name": "page 34: event 17 step refused, blocked: busy, requested gear 8",
+      "section": "§5.4",
+      "page": 34,
+      "fields": {
+        "event": 7,
+        "code": 17,
+        "data": "0008FFFF"
+      },
+      "hex": "220700110008FFFF"
+    },
+    {
+      "name": "page 34: common event 2 automatic shift, cadence, gear 5 to 6",
+      "section": "§5.4",
+      "page": 34,
+      "fields": {
+        "event": 8,
+        "code": 2,
+        "data": "030506FF"
+      },
+      "hex": "22080002030506FF"
+    },
+    {
+      "name": "page 35, ri input: control 1 pressed, press id 9, counter 301",
+      "section": "§3.4",
+      "page": 35,
+      "fields": {
+        "k_slot": "000102030405060708090A0B0C0D0E0F",
+        "session_id": 2712847316,
+        "devnum": 4660,
+        "device_type": "0x67",
+        "slot": 0,
+        "control_id": 1,
+        "action": 1,
+        "press_id": 9,
+        "counter": 301,
+        "age_code": 1
+      },
+      "hex": "23512D1102C1D846"
+    },
+    {
+      "name": "page 48: kind 7, session 0BADCAFE",
+      "section": "§5.2",
+      "page": 48,
+      "fields": {
+        "kind": 7,
+        "session_id": 195939070,
+        "config_rev": 3,
+        "state_rev": 1
+      },
+      "hex": "3007FECAAD0B0301"
+    },
+    {
+      "name": "page 49 subpage 0: gear changer features",
+      "section": "§5.2",
+      "page": 49,
+      "fields": {
+        "subpage": 0,
+        "features": 8585220,
+        "profile_version": 1,
+        "table_size": 4
+      },
+      "hex": "3100040083000104"
+    },
+    {
+      "name": "page 52: slot 1, rider remote (lever) over RadiANT",
+      "section": "§5.6",
+      "page": 52,
+      "fields": {
+        "row": 1,
+        "role": 0,
+        "transport": 0,
+        "session_active": 1,
+        "description_held": 1,
+        "key_id_lo": 4660,
+        "battery": 90,
+        "battery_status": 0,
+        "description_rev": 1
+      },
+      "hex": "34016034125A0001"
+    },
+    {
+      "name": "page 57: common declaration 4, rechargeable battery, page 82 sent",
+      "section": "§5.3",
+      "page": 57,
+      "fields": {
+        "id": 4,
+        "source": 1,
+        "page82": 1
+      },
+      "hex": "39040101FFFFFFFF"
+    },
+    {
+      "name": "page 70: request declaration 16 (page 57)",
+      "section": "§5.2",
+      "page": 70,
+      "fields": {
+        "command_type": 1,
+        "serial": 65535,
+        "descriptor_1": 16,
+        "descriptor_2": 255,
+        "times": 1,
+        "acknowledged": 0,
+        "page": 57
+      },
+      "hex": "46FFFF10FF013901"
+    },
+    {
+      "name": "SHIFT(0)",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 16,
+        "request_sequence": 5,
+        "n": 0
+      },
+      "hex": "100500"
+    },
+    {
+      "name": "SHIFT(0) refused: Invalid Parameter",
+      "section": "§5.4",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 16,
+        "result": 3
+      },
+      "hex": "801003"
+    },
+    {
+      "name": "TRIM(0)",
+      "section": "§5.4",
+      "gatt": "Control Point",
+      "fields": {
+        "opcode": 20,
+        "request_sequence": 6,
+        "n": 0
+      },
+      "hex": "140600"
+    },
+    {
+      "name": "TRIM(0) refused: Invalid Parameter",
+      "section": "§5.4",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 20,
+        "result": 3
+      },
+      "hex": "801403"
     }
   ]
 }

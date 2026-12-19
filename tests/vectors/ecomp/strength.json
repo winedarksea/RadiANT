@@ -1048,6 +1048,192 @@
         "operand": 3
       },
       "hex": "0103110300"
+    },
+    {
+      "name": "page 33 broadcast: Start Set blocked, busy: set in progress (reason 64)",
+      "section": "§4.7",
+      "page": 33,
+      "fields": {
+        "state": 7,
+        "slot": 1,
+        "procedure": 12,
+        "reason": 64,
+        "progress": 255,
+        "remaining": 255,
+        "seq": 3,
+        "reason_class": 15
+      },
+      "hex": "21170C0040FFFFF3"
+    },
+    {
+      "name": "page 34: event 16 set closed, set 9, rest timeout, 8 reps",
+      "section": "§4.7",
+      "page": 34,
+      "fields": {
+        "event": 40,
+        "code": 16,
+        "data": "09000008"
+      },
+      "hex": "2228001009000008"
+    },
+    {
+      "name": "page 34: event 17 tare or zero done",
+      "section": "§4.7",
+      "page": 34,
+      "fields": {
+        "event": 41,
+        "code": 17,
+        "data": "FFFFFFFF"
+      },
+      "hex": "22290011FFFFFFFF"
+    },
+    {
+      "name": "page 34: common event 9 calibration done",
+      "section": "§4.7",
+      "page": 34,
+      "fields": {
+        "event": 42,
+        "code": 9,
+        "data": "0000FFFF"
+      },
+      "hex": "222A00090000FFFF"
+    },
+    {
+      "name": "page 48: kind 6, session 12345678",
+      "section": "§4.2",
+      "page": 48,
+      "fields": {
+        "kind": 6,
+        "session_id": 305419896,
+        "config_rev": 1,
+        "state_rev": 0
+      },
+      "hex": "3006785634120100"
+    },
+    {
+      "name": "page 49 subpage 0: velocity sensor features, history",
+      "section": "§4.4",
+      "page": 49,
+      "fields": {
+        "subpage": 0,
+        "features": 293797892,
+        "profile_version": 1,
+        "table_size": 4
+      },
+      "hex": "3100040083110104"
+    },
+    {
+      "name": "page 52: sessions summary, one controller",
+      "section": "§4.2",
+      "page": 52,
+      "fields": {
+        "row": 255,
+        "activity": 0,
+        "used": 1,
+        "total": 4,
+        "authority": 255,
+        "window": 0
+      },
+      "hex": "34FF000104FF00FF"
+    },
+    {
+      "name": "page 57: common declaration 4, rechargeable battery, page 82 sent",
+      "section": "§4.5",
+      "page": 57,
+      "fields": {
+        "id": 4,
+        "source": 1,
+        "page82": 1
+      },
+      "hex": "39040101FFFFFFFF"
+    },
+    {
+      "name": "page 70: record request, set ID (filter type 0x11) >= 3",
+      "section": "§4.6",
+      "page": 70,
+      "fields": {
+        "command_type": 64,
+        "operand": 3,
+        "racp_opcode": 1,
+        "operator": 3,
+        "times": 1,
+        "acknowledged": 0,
+        "filter_type": 17
+      },
+      "hex": "4603000103011140"
+    },
+    {
+      "name": "Status: Start Set blocked, reason 64 set in progress",
+      "section": "§4.7",
+      "gatt": "Equipment Component Status",
+      "fields": {
+        "code": 1,
+        "slot": 1,
+        "procedure": 12,
+        "request_opcode": 16,
+        "state": 7,
+        "reason": 64,
+        "progress": 255,
+        "remaining": 255
+      },
+      "hex": "01010C00100740FFFF"
+    },
+    {
+      "name": "Status: Tare or Zero Position blocked, reason 64 set in progress",
+      "section": "§4.7",
+      "gatt": "Equipment Component Status",
+      "fields": {
+        "code": 1,
+        "slot": 1,
+        "procedure": 13,
+        "request_opcode": 21,
+        "state": 7,
+        "reason": 64,
+        "progress": 255,
+        "remaining": 255
+      },
+      "hex": "01010D00150740FFFF"
+    },
+    {
+      "name": "Start Set refused while a set is in progress: Operation Failed",
+      "section": "§4.7",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 16,
+        "result": 4
+      },
+      "hex": "801004"
+    },
+    {
+      "name": "Tare or Zero Position refused while a set is in progress: Operation Failed",
+      "section": "§4.7",
+      "gatt": "Control Point response",
+      "fields": {
+        "request_opcode": 21,
+        "result": 4
+      },
+      "hex": "801504"
+    },
+    {
+      "name": "RACP response code: report stored records, success",
+      "section": "§6.2",
+      "gatt": "Record Access Control Point",
+      "fields": {
+        "opcode": 6,
+        "request_opcode": 1,
+        "response_code": 1
+      },
+      "hex": "06000101"
+    },
+    {
+      "name": "RACP number of stored records: 12",
+      "section": "§6.2",
+      "gatt": "Record Access Control Point",
+      "fields": {
+        "opcode": 5,
+        "count": 12
+      },
+      "hex": "05000C00"
     }
   ]
 }

@@ -16,9 +16,12 @@ Two passes over tests/vectors/ecomp/*.json:
    below, an independent transcription of docs/radiant-actuator.md Part 3 and
    docs/radiant-future-components.md, and must equal its hex. Every tag and
    key is recomputed with tools/radiant_crypto.py (the pure-Python AES-CMAC
-   and SP 800-108 KDF that mirror radiant_sec). The Phase 1b files have their
-   own byte check in tools/test_ecomp_vectors.py, which also runs
-   this script under unittest discover.
+   and SP 800-108 KDF that mirror radiant_sec). In the Phase 1b files
+   (strength, shifting) the common pages and Status records are re-encoded
+   the same way; their kind pages have their own byte check in
+   tools/test_ecomp_vectors.py, which also runs this script under unittest
+   discover. A fan page 1 vector may carry `rounding` (target, steps,
+   lowest): its requested speed must be the rounding rule's result.
 
 Exit status 0 when everything agrees, 1 otherwise. Standard library only.
 """
@@ -273,10 +276,41 @@ def page_layout(kind, vec, fields):
     return table.get(page)
 
 
+def fan_round(target, steps, lowest):
+    """The fan's requested speed after rounding (future-components 12.3).
+
+    A stepped fan of N speeds takes step ceil(N x % / 100) and reports it as
+    floor(step x 100 / N) %; a continuous fan takes 1 % up to its lowest
+    running speed as that speed. 0 stays 0 (stop).
+    """
+    if target == 0:
+        return 0
+    if steps:
+        step = -(-steps * target // 100)
+        return step * 100 // steps
+    if lowest is not None and target < lowest:
+        return lowest
+    return target
+
+
+def check_rounding(vec, errors):
+    """A fan page 1 vector may name the target it came from: `rounding`
+    {target, steps (0 continuous), lowest (null none)}. The requested speed
+    must be the rounding rule's result, not an echo."""
+    spec = vec.get("rounding")
+    if spec is None:
+        return
+    want = fan_round(spec["target"], spec.get("steps", 0), spec.get("lowest"))
+    if vec["fields"].get("requested") != want:
+        errors.append("rounding: target %d gives requested %d, not %r"
+                      % (spec["target"], want, vec["fields"].get("requested")))
+
+
 def check_page(kind, vec, errors):
     fields = vec["fields"]
     page = vec["page"]
     raw = bytes.fromhex(vec["hex"])
+    check_rounding(vec, errors)
     used = set()
     for meta in ("subpage", "record_type", "command_type", "id", "row"):
         if meta in fields:
@@ -540,10 +574,20 @@ def main() -> int:
         kind = path.stem
         for vec in doc["vectors"]:
             count += 1
-            if kind not in PHASE_1A:
-                continue
             local = []
-            if "crypto" in vec:
+            if kind not in PHASE_1A:
+                # Phase 1b files: their common pages and Status records are
+                # the common model's, so they are re-encoded here too; the
+                # kind's own bytes are tools/test_ecomp_vectors.py's.
+                page = vec.get("page")
+                if vec.get("gatt") == "Equipment Component Status":
+                    check_status(vec, local)
+                elif page in (33, 34, 35, 48, 49, 50, 51, 52, 53, 70) or (
+                        page == 57 and vec["fields"].get("id", 99) < 16):
+                    check_page("common", vec, local)
+                else:
+                    continue
+            elif "crypto" in vec:
                 check_crypto(vec, local)
             elif "page" in vec:
                 check_page(kind, vec, local)

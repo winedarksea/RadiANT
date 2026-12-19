@@ -4,7 +4,7 @@
   "spec": "docs/radiant-future-components.md",
   "vectors": [
     {
-      "name": "page 1: three-speed fan, step 1 read back as 33 %",
+      "name": "page 1: three-speed fan, target 10 % is step 1, read back as 33 %",
       "section": "future-components §12.8",
       "page": 1,
       "fields": {
@@ -22,7 +22,64 @@
         "last_state": 3,
         "decision_reason": 255
       },
-      "hex": "010121214203FFFF"
+      "hex": "010121214203FFFF",
+      "rounding": {
+        "target": 10,
+        "steps": 3,
+        "lowest": null
+      }
+    },
+    {
+      "name": "page 1: three-speed fan, target 34 % is step 2, read back as 66 %",
+      "section": "future-components §12.3, §12.8",
+      "page": 1,
+      "rounding": {
+        "target": 34,
+        "steps": 3,
+        "lowest": null
+      },
+      "fields": {
+        "seq": 3,
+        "mode": 0,
+        "requested": 66,
+        "speed": 66,
+        "basis": 2,
+        "changing": 0,
+        "fault": 0,
+        "override": 0,
+        "at_fallback": 0,
+        "request_present": 1,
+        "oscillating": 0,
+        "last_state": 3,
+        "decision_reason": 255
+      },
+      "hex": "010342424203FFFF"
+    },
+    {
+      "name": "page 1: continuous fan with a 20 % lowest running speed, target 1 % runs at 20 %",
+      "section": "future-components §12.3, §12.8",
+      "page": 1,
+      "rounding": {
+        "target": 1,
+        "steps": 0,
+        "lowest": 20
+      },
+      "fields": {
+        "seq": 4,
+        "mode": 0,
+        "requested": 20,
+        "speed": 20,
+        "basis": 2,
+        "changing": 0,
+        "fault": 0,
+        "override": 0,
+        "at_fallback": 0,
+        "request_present": 1,
+        "oscillating": 0,
+        "last_state": 3,
+        "decision_reason": 255
+      },
+      "hex": "010414144203FFFF"
     },
     {
       "name": "page 1: operator override, oscillating, spinning up",

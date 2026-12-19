@@ -26,8 +26,11 @@ Run, with the NCS toolchain's Python:
 
     C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe tools\check_ecomp_vectors.py
 
-It checks the schema of every file here, and re-encodes every vector of the
-Phase 1a files from its fields and recomputes every key and tag.
+It checks the schema of every file here, re-encodes every vector of the
+Phase 1a files from its fields and recomputes every key and tag, and
+re-encodes the common pages and Status records of the Phase 1b files.
+`tools/test_ecomp_vectors.py` checks the Phase 1b kind bytes and that every
+page the `docs/device-profiles.md` map gives a kind has a vector.
 
 ## Schema
 
@@ -72,6 +75,10 @@ One JSON object per file:
   sentinel is written as its number (255, 65535), not as a word.
 - **`hex`** is upper-case hexadecimal, two digits per byte, no spaces or
   separators.
+- **`rounding`** (fan page 1 only, optional): `{"target": %, "steps": N
+  (0 for a continuous fan), "lowest": % or null}`. The checker computes the
+  requested speed from it by the rounding rule of radiant-future-components.md
+  section 12.3 and compares, so the vector cannot simply echo the field.
 
 ## The test key
 

@@ -276,6 +276,10 @@ SET_GROUPS = [
 
 RACP = [u8("opcode", 0, 1, 4), u8("operator", 1, 0, 6),
         u8("filter_type", 2, 0x10, 0x11), u16("operand", 3)]   # the kind's streams
+# The device's RACP indications: 6 response code, 5 number of stored records.
+RACP_RESPONSE = [u8("opcode", 0, 6, 6), C(1, 0, 8, 0),
+                 u8("request_opcode", 2, 1, 4), u8("response_code", 3, 1, 8)]
+RACP_COUNT = [u8("opcode", 0, 5, 5), C(1, 0, 8, 0), u16("count", 2)]
 
 # --- gear changer (0x67) pages ----------------------------------------------
 
@@ -312,7 +316,7 @@ SHIFTING_DECLARATIONS = {
 INPUT_OPCODE_ASSUMED = 0x08   # the common model's; reconciled at the merge
 SHIFTING_COMMANDS = {
     INPUT_OPCODE_ASSUMED: ("INPUT", [u8("request_sequence", 1),
-                                     u8("control_id", 2), u8("function", 3),
+                                     u8("control_id", 2, 0, 15), u8("function", 3),
                                      u8("action", 4, 0, 2), u8("press_id", 5),
                                      u8("press_age_10ms", 6, 0, 0xFC)], 7),
     0x10: ("SHIFT", [u8("request_sequence", 1),
@@ -550,6 +554,11 @@ def encode_vector(spec, vec):
     if gatt == "Strength Data":
         return encode(STRENGTH_DATA, 10, vec["fields"])
     if gatt == "Record Access Control Point":
+        opcode = vec["fields"].get("opcode")
+        if opcode == 6:
+            return encode(RACP_RESPONSE, 4, vec["fields"])
+        if opcode == 5:
+            return encode(RACP_COUNT, 4, vec["fields"])
         return encode(RACP, 5, vec["fields"])
     if gatt == "Gear Changer Data":
         return encode_gear_changer_data(vec["fields"])
@@ -591,10 +600,33 @@ def load_checker():
     return module
 
 
+CHECKER = load_checker()
+
+
 class CheckerTests(unittest.TestCase):
     def test_check_ecomp_vectors(self):
         """Schema of every file, bytes of the Phase 1a files."""
         self.assertEqual(load_checker().main(), 0)
+
+
+# Pages and records whose layout is the common model's: tools/check_ecomp_vectors.py
+# re-encodes them with its own transcription of docs/radiant-actuator.md.
+COMMON_PAGES = {33, 34, 35, 48, 49, 50, 51, 52, 53, 70}
+# The common pages every kind must have a vector of.
+REQUIRED_COMMON = {33, 34, 48, 49, 52, 70}
+
+
+def is_common(vec):
+    if vec.get("gatt") == "Equipment Component Status":
+        return True
+    page = vec.get("page")
+    return page in COMMON_PAGES or (page == 57 and vec["fields"].get("id", 99) < 16)
+
+
+def kind_pages(pagemap):
+    """The kind's own pages 0x01-0x1F as the device-profiles map names them."""
+    return {page for page in range(1, 0x20)
+            if not pagemap[page][0].startswith("Reserved")}
 
 
 class VectorTests(unittest.TestCase):
@@ -620,6 +652,19 @@ class VectorTests(unittest.TestCase):
                 self.assertTrue(vec.get("section", "").startswith("§"))
                 self.assertEqual(("page" in vec) + ("gatt" in vec), 1)
                 hexbytes = strip_hex(vec["hex"])
+                if is_common(vec):
+                    errors = []
+                    if "page" in vec:
+                        CHECKER.check_page("common", vec, errors)
+                    else:
+                        CHECKER.check_status(vec, errors)
+                    self.assertEqual(errors, [])
+                    if "page" in vec:
+                        self.assertEqual(hexbytes[0], vec["page"])
+                        seen_pages.add(vec["page"])
+                        if vec["page"] == 57:
+                            seen_decl.add(vec["fields"]["id"])
+                    continue
                 encoded, errors, used = encode_vector(spec, vec)
                 self.assertEqual(errors, [])
                 unused = set(vec["fields"]) - used
@@ -640,13 +685,21 @@ class VectorTests(unittest.TestCase):
                         seen_decl.add(vec["fields"]["id"])
                 elif vec["gatt"] == "Control Point":
                     seen_opcodes.add(vec["fields"]["opcode"])
+        # Every page the map gives the kind has a layout here and a vector,
+        # and so has every required common page: the expected set comes from
+        # the map, not from the vectors.
+        own = kind_pages(pagemap)
+        self.assertEqual(own, set(spec.pages) | {spec.record_page},
+                         "the map's kind pages and the test's layouts differ")
+        missing = (own | REQUIRED_COMMON) - seen_pages
+        self.assertEqual(missing, set(), "pages with no vector")
         return data, seen_pages, seen_opcodes, seen_decl
 
     def test_strength(self):
         data, pages, opcodes, decl = self.check_file(
             STRENGTH, "docs/device-profiles.md", "pagemap-0x66")
-        self.assertEqual(pages, set(STRENGTH_PAGES) | {8, 57})
-        self.assertEqual(decl, set(STRENGTH_DECLARATIONS))
+        self.assertLessEqual(set(STRENGTH_DECLARATIONS), decl)
+        self.assertIn(4, decl, "common declaration 4, power source (M)")
         self.assertEqual(opcodes, set(STRENGTH_COMMANDS) | {0x22})
         quantities = {v["fields"]["quantity"] for v in data["vectors"]
                       if v.get("page") == 8}
@@ -665,16 +718,28 @@ class VectorTests(unittest.TestCase):
     def test_shifting(self):
         data, pages, opcodes, decl = self.check_file(
             SHIFTING, "docs/device-profiles.md", "pagemap-0x67")
-        self.assertEqual(pages, set(SHIFTING_PAGES) | {3, 57})
-        self.assertEqual(decl, set(SHIFTING_DECLARATIONS))
+        self.assertIn(35, pages, "an ri Input frame")
+        self.assertLessEqual(set(SHIFTING_DECLARATIONS), decl)
+        self.assertIn(4, decl, "common declaration 4, power source (M)")
         self.assertEqual(opcodes, set(SHIFTING_COMMANDS) | {0x22})
         quantities = {v["fields"]["quantity"] for v in data["vectors"]
                       if v.get("page") == 3}
         self.assertEqual(quantities, set(SHIFTING_QUANTITIES))
+        decls = {v["fields"]["id"]: v["fields"] for v in data["vectors"]
+                 if v.get("page") == 57}
         for vec in data["vectors"]:
             f = vec["fields"]
             if vec.get("page") == 1 and f["gear"] < 0xFE and f["gear_count"] != 0xFF:
                 self.assertLess(f["gear"], f["gear_count"], vec["name"])
+            # Parameter bounds that depend on a declaration (section 5.5).
+            if vec.get("gatt") == "Control Point" and f["opcode"] == 0x22:
+                pid, value = f["parameter"], f["value"]
+                if pid == 18:
+                    self.assertLessEqual(abs(value), decls[19]["steps"], vec["name"])
+                if pid == 20:
+                    self.assertGreaterEqual(value, decls[17]["keepalive_10ms"], vec["name"])
+                if pid == 21:
+                    self.assertLessEqual(value, decls[16]["max_gears"], vec["name"])
 
 
 if __name__ == "__main__":
