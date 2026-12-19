@@ -581,7 +581,7 @@ def header(seeds=SEEDS, steps=STEPS):
         " * length, the bytes. */",
         "struct gp_step {",
         "\tuint8_t op;",
-        "\tuint8_t a;",
+        "\tuint16_t a;     /* an age in 10 ms reaches 300 */",
         "\tuint16_t n;",
         "\tuint16_t m;",
         "\tuint16_t nb;",

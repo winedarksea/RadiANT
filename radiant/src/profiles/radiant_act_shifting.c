@@ -1622,7 +1622,8 @@ void radiant_act_shifting_page2_raw(struct radiant_act_core *c, uint8_t out[8])
 	struct radiant_act_shifting_p2 p = {
 		.seq = c->seq,
 		.automatic_seen = c->decision_reason != RADIANT_ACT_DR_NONE,
-		.trim = s->trim,
+		/* byte 2: 0x82 when there is no trim (5.2) */
+		.trim = s->cfg.trim_steps != 0u ? s->trim : (int8_t)-126,
 		.refused_easier = s->refused_easier,
 		.refused_harder = s->refused_harder,
 		.failed = s->failed,

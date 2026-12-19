@@ -534,7 +534,7 @@ ZTEST(act_shifting, test_trim_parameter_is_the_trim)
 	app = pair(RADIANT_ACT_WINDOW_APP, ADDR);
 	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 1, RADIANT_ACT_REJECTED,
 		  RADIANT_ACT_R_NOT_SUPPORTED);
-	zassert_equal(page2().trim, -126, "0x82: no trim");
+	zassert_equal(page2().trim, -126, "0x82: no trim (5.2)");
 }
 
 ZTEST(act_shifting, test_low_battery_parameter)

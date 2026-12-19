@@ -1155,6 +1155,13 @@ class GearChangerTests(unittest.TestCase):
         self.assertEqual(A.decode_page(A.KIND_GEAR_CHANGER,
                                        self.c.kind_page(2))["failed"], 1)
 
+    def test_page2_trim_without_trim_is_0x82(self):
+        """5.2 byte 2: 0x82, not supported, on a gear changer with no trim
+        (it read 0)."""
+        self.assertEqual(self.c.kind_page(2)[2], 0x82)
+        c = make("gear_changer", gear_count=2, trim_steps=3, gc_type=A.GC_FRONT)
+        self.assertEqual(c.kind_page(2)[2], 0x00)
+
     def test_page2_counters_restart_with_a_new_session(self):
         self.c.gear = 10
         self.c.refused[1] = 3

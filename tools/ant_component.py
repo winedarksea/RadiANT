@@ -8254,7 +8254,9 @@ class GearChanger(_Moving):
         if page == 2:
             return encode_page(self.kind, {
                 "seq": self.seq, "automatic_seen": int(
-                    self.decision_reason != DR_NONE), "trim": self.trim,
+                    self.decision_reason != DR_NONE),
+                # 5.2 byte 2: 0x82 (-126) when the gear changer has no trim
+                "trim": self.trim if self.trim_steps else -126,
                 "refused_easier": self.refused[-1],
                 "refused_harder": self.refused[1],
                 "failed": self.failed_count,
