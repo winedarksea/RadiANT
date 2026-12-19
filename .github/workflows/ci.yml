@@ -403,6 +403,10 @@ jobs:
       # as a header, the model's BLE parity transcripts.
       - run: python tools/gen_ecomp_gatt_vectors.py --check
       - run: python tools/ec_core_parity.py --ble --check
+      # ... and the brake kind's (radiant/tests/act_brake): its vectors and
+      # traces as a header, the model's brake parity transcripts.
+      - run: python tools/gen_ecomp_kind_vectors.py brake --check
+      - run: python tools/ec_kind_parity.py brake --check
       # ... and the fan kind's (radiant/tests/fan): its vectors as a header,
       # the fan model's parity transcripts on both bindings.
       - run: python tools/gen_ecomp_fan_vectors.py --check

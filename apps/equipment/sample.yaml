@@ -45,3 +45,18 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - "equipment_EXTRA_CONF_FILE=ble.conf;fan_continuous.conf;fan_ble.conf"
+  # The brake (future-components section 3): device 2 on RadiANT, device 1
+  # on BLE alone.
+  equipment.ant_brake:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=ant.conf;brake_abs.conf"
+  equipment.ble_brake:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - "equipment_EXTRA_CONF_FILE=ble.conf;brake_lever.conf;brake_ble.conf"

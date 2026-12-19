@@ -59,5 +59,15 @@ config RADIANT_ACT_FAN
 	  fan's own controls (an override with a 10 minute timeout), its
 	  automatic changes, stop after T, page 1, Fan Data and declarations
 	  16 and 17.
+config RADIANT_ACT_BRAKE
+	bool "the brake kind (kind 3, device type 0x63)"
+	default n
+	help
+	  src/profiles/radiant_act_brake.c: the brake of
+	  docs/radiant-future-components.md section 3 on the component core.
+	  It reports demand, engagement and effort apart, the application
+	  count and change age, ABS episodes and cycles, and the application
+	  summaries (pages 1-5, declarations 16 and 17, Brake Data); it never
+	  actuates. Reporting is best effort (3.7): no latency target.
 
 endif # RADIANT_ACT

@@ -186,7 +186,7 @@ REFERENCE = {
         "Demand, engagement and effort apart; ABS episodes and cycles; "
         "summaries",
         dict(abs_fitted=True, demand_source=1, engagement_source=1,
-             effort_source=2, position=1),
+             effort_source=2, effort_full_scale=8000, position=1),
         script=_brake_abs),
     "aero-helmet-vent": Reference(
         "aero", FC, "§6 device 3",

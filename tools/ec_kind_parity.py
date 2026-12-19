@@ -3,11 +3,13 @@
 # Provenance: clean-room.
 """Randomized, seedable parity between a Phase 4 kind in C and its class in
 the reference model (tools/ant_component.py), on both bindings. Today: the
-fan (radiant/src/profiles/radiant_act_fan.c, class Fan).
+fan (radiant/src/profiles/radiant_act_fan.c, class Fan), here, and the
+brake (radiant_act_brake.c, class Brake), in tools/ec_brake_parity.py.
 
     python tools/ec_kind_parity.py                 write both corpus headers
     python tools/ec_kind_parity.py --check         fail if either is stale
     python tools/ec_kind_parity.py --seed 3 --print [--ble]
+    python tools/ec_kind_parity.py brake [--check | --seed 3 --print]
 
 The machinery is tools/ec_core_parity.py's (Run, BleRun: the transcript of
 every frame, time step, local action, random draw and message); this file
@@ -415,6 +417,11 @@ def _write_or_check(path, text, check):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["brake"]:
+        return _load("ec_brake_parity").main(argv[1:])
+    if argv[:1] == ["fan"]:
+        argv = argv[1:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--print", action="store_true",
