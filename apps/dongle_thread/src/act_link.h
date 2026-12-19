@@ -11,7 +11,7 @@
  * rather than inputs.
  *
  * What it does:
- *   - Pairing (CONFIG_RADIANT_SEC_PAIRING_X25519): a window found on the
+ *   - Pairing (CONFIG_RADIANT_SEC_X25519): a window found on the
  *     component's channel (radiant_act_pairer), the configuration window
  *     (it grants *configuration app*), then the join: Request Control with
  *     no control description (revision 0xFF), and Set Controller Role on its
@@ -151,7 +151,7 @@ struct act_link {
 	struct act_pairing p;
 	struct radiant_act_ctl ctl;
 	bool ctl_ready;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	struct radiant_act_pairer pairer;
 	bool pairer_on;
 	bool pairer_reply_out;
@@ -188,7 +188,7 @@ uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback);
 void act_link_init(struct act_link *l, const struct act_link_io *io,
 		   const struct act_pairing *restored);
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 /* Open a pairing on this side: the configuration window of a component of
  * `kind` (0 any), heard on `device_type`/`period`; `scalar` a fresh X25519
  * private key; `role` the role to take once joined

@@ -12,7 +12,7 @@
  * spike opcodes, fixed key and bench counters are not.
  *
  * What it does:
- *   - Pairing (CONFIG_RADIANT_SEC_PAIRING_X25519): a window found by search
+ *   - Pairing (CONFIG_RADIANT_SEC_X25519): a window found by search
  *     (radiant_act_pairer), then the join: Request Control naming the
  *     description revision; *rejected: not configured* sends the control
  *     description (records 0, 1.., 7) and asks again. The first tagged
@@ -130,7 +130,7 @@ struct rm_link {
 	struct rm_pairing p;
 	struct radiant_act_ctl ctl;
 	bool ctl_ready;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	struct radiant_act_pairer pairer;
 	bool pairer_on;
 	bool pairer_reply_out;
@@ -185,7 +185,7 @@ void rm_link_init(struct rm_link *l, const struct rm_io *io,
 		  uint8_t revision, uint32_t identity,
 		  const struct rm_pairing *restored);
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 /* Open a pairing on this side: `window` RADIANT_ACT_WINDOW_REMOTE or _APP,
  * `kind` 0 for any, `scalar` a fresh X25519 private key, `device_type` and
  * `period` the channel the caller searches on. Forgets the old pairing. */

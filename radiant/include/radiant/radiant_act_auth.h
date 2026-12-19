@@ -117,7 +117,16 @@ int radiant_act_k_slot_from_dh(const uint8_t shared[32],
 			       const uint8_t pub_a[32],
 			       const uint8_t pub_b[32], uint8_t out[16]);
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+/* RADIANT_ACT_PAIRING selects the X25519 primitive, and the pairing code
+ * (here, the core's window, the controller's pairer, apps/remote and
+ * apps/dongle_thread) is guarded by it: a pairing build without it would
+ * compile the pairing out and still link (owner ruling 2026-12-19, the
+ * RADIANT_SEC split). */
+#if defined(CONFIG_RADIANT_ACT_PAIRING) && !defined(CONFIG_RADIANT_SEC_X25519)
+#error "CONFIG_RADIANT_ACT_PAIRING without CONFIG_RADIANT_SEC_X25519: the pairing would compile out"
+#endif
+
+#if defined(CONFIG_RADIANT_SEC_X25519)
 /* One side of the exchange: X25519(scalar, peer), refusing an all-zero DH
  * output (-EINVAL, a small-order key, 28.1.6), then K_slot. `own_pub` may be
  * NULL (computed from the scalar). */

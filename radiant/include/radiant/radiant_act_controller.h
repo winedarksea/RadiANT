@@ -18,7 +18,7 @@
  *   through io.persist before the first counter of the block is used, and a
  *   restart begins at the persisted end (section 6, the advance-before-use
  *   rule of radiant_node_ident).
- * - struct radiant_act_pairer (CONFIG_RADIANT_SEC_PAIRING_X25519): a pairing
+ * - struct radiant_act_pairer (CONFIG_RADIANT_SEC_X25519): a pairing
  *   window on RadiANT (28.1.2-28.1.6) and the broadcast root set (28.2.4):
  *   the highest G unwrapped for the pairing is kept (io.persist_root) and a
  *   set below it refused.
@@ -147,7 +147,7 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 bool radiant_act_ctl_result(const struct radiant_act_ctl *c, uint32_t counter,
 			    uint8_t *state, uint8_t *reason);
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 
 /* 28.1.2-28.1.6, the controller's side of a window. */
 enum radiant_act_pair_state {
@@ -252,7 +252,7 @@ bool radiant_act_pairer_needs_root(struct radiant_act_pairer *p,
 enum radiant_act_pair_state radiant_act_pairer_tick(
 	struct radiant_act_pairer *p, int64_t now_ms);
 
-#endif /* CONFIG_RADIANT_SEC_PAIRING_X25519 */
+#endif /* CONFIG_RADIANT_SEC_X25519 */
 
 #ifdef __cplusplus
 }

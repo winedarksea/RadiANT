@@ -27,5 +27,6 @@ target_include_directories(app PRIVATE ${radiant}/include ../../src)
 target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_SEC=1
   CONFIG_RADIANT_SEC_PAIRING_X25519=1
+  CONFIG_RADIANT_SEC_X25519=1
   CONFIG_RADIANT_ACT_SLOTS=8
 )

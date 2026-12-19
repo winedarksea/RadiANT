@@ -256,7 +256,7 @@ int radiant_act_k_slot_from_dh(const uint8_t shared[32],
 	return rc;
 }
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 int radiant_act_public_key(const uint8_t scalar[32], uint8_t pub[32])
 {
 	return radiant_sec_x25519(pub, scalar, radiant_sec_x25519_basepoint) ==
