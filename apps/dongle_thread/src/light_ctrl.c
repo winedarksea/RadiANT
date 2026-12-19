@@ -621,3 +621,36 @@ void light_ctrl_idle(uint32_t ms)
 		poll(k_uptime_get_32());
 	}
 }
+
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+/* The brake-light relay's command (act_ctrl.c; future-components 3.8 rule
+ * 1, own bike only): page 34 with only the brake override set, index 0, to
+ * each main light this dongle connected, which takes it for its whole
+ * network. A light whose controller is busy misses this one; the relay
+ * sends again (a force within 1 s, a cancel three times). */
+int light_ctrl_brake(uint8_t setting)
+{
+	int sent = 0;
+
+	for (size_t i = 0u; i < ARRAY_SIZE(slots); i++) {
+		struct light_slot *l = &slots[i];
+		struct radiant_profile_light_settings s;
+
+		if (l->src == RADIANT_BINDING_NONE ||
+		    l->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN ||
+		    radiant_light_ctrl_busy(&l->ctl) || l->ctl.tx != RADIANT_LIGHT_CTRL_TX_NONE) {
+			continue;
+		}
+		memset(&s, 0, sizeof(s));
+		s.light_index = 0u;
+		s.light_type = RADIANT_PROFILE_LIGHT_CMD_TYPE_ANY;
+		s.beam = RADIANT_PROFILE_LIGHT_BEAM_KEEP;
+		s.brake_setting = setting;
+		s.adjustment = 0xFFu;
+		if (radiant_light_ctrl_settings(&l->ctl, &s) == 0) {
+			sent++;
+		}
+	}
+	return sent;
+}
+#endif

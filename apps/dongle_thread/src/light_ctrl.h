@@ -65,6 +65,13 @@ void light_ctrl_idle(uint32_t ms);
 void light_ctrl_publish_result(uint32_t source, uint64_t uuid, uint8_t op,
 			       const char *result);
 
+#ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
+/* The brake-light relay (act_ctrl.c): page 34 brake override `setting`
+ * (RADIANT_PROFILE_LIGHT_BRAKE_FORCE or _CANCEL) to every main light this
+ * dongle connected. Self-channel thread. The number of lights sent to. */
+int light_ctrl_brake(uint8_t setting);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The dongle's Equipment Component controller against the real component
+# core and kinds over a simulated channel.
+tests:
+  dongle_thread.act_link:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

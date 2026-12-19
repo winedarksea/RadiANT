@@ -845,6 +845,52 @@ config ANT_DONGLE_PROFILES_EXTRA
 	  superseded until re-measured. The decoders and adapters above still
 	  follow this symbol, for the size reason.
 
+config ANT_DONGLE_ECOMP_CONTROL
+	bool "Command bound RadiANT Equipment Components (fan, brake, ...)"
+	depends on ANT_DONGLE_SELF_CHANNELS > 0 && ANT_DONGLE_MQTT_SINK
+	default n
+	select RADIANT_ACT
+	select RADIANT_ACT_CONTROLLER
+	select RADIANT_ACT_PAIRING
+	select RADIANT_ACT_FAN
+	select RADIANT_ACT_BRAKE
+	select RADIANT_ACT_TIRE
+	select RADIANT_ACT_STRENGTH
+	select RADIANT_ACT_AERO
+	select RADIANT_ACT_DROPPER
+	select RADIANT_ACT_SUSPENSION
+	select RADIANT_ACT_SHIFTING
+	help
+	  src/act_ctrl.c: the dongle as a RadiANT controller of the Equipment
+	  Components it binds (docs/radiant-actuator.md,
+	  docs/radiant-future-components.md, docs/radiant-strength.md).
+	  src/self_channels.c gets one search row per kind (fan 0x62 at 8192,
+	  brake 0x63, aero 0x64, tire 0x65 and strength 0x66 at 4096, dropper
+	  0x73, suspension 0x74 and gear changer 0x67 at 8190); each costs one search timeout per
+	  sweep. Per bound component: pairing on RadiANT through its
+	  configuration window (started when it binds in the pairing window,
+	  or by "pair" on MQTT), then Request Control and Set Controller Role
+	  (head unit, or bike coordinator); commands, results and a retained
+	  state document on radiant/<bridge>/<uuid>/act/set|result|state
+	  (tools/example_aero_automation.py's CONTRACT); groups and presets
+	  across kinds on radiant/<bridge>/act/group/<g>/...; page
+	  values and measurement records on the sample bus. With
+	  ANT_DONGLE_BIKE_LIGHT_CONTROL, a bound brake lights the main lights
+	  the dongle connected (the relay of future-components 3.8).
+
+	  Default n: RAM is what Thread and Matter images run short of, and
+	  there is no live gate yet.
+
+config ANT_DONGLE_ECOMP_SLOTS
+	int "Equipment Components commanded at once"
+	depends on ANT_DONGLE_ECOMP_CONTROL
+	range 1 4
+	default 2
+	help
+	  Each slot holds a controller (keys, counters, four commands) and
+	  the component's state; a bound component past these is observed on
+	  the sample bus but not commanded.
+
 endif # RADIANT_BRIDGE
 
 # Turn the MQTT library on for a build that asked for the sink.

@@ -1,0 +1,231 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * act_link.h - the kernel-free half of the dongle's controller of one
+ * Equipment Component (CONFIG_ANT_DONGLE_ECOMP_CONTROL): the dongle as a
+ * RadiANT controller in a head unit or bike coordinator slot.
+ *
+ * Provenance: this project's own specification, docs/radiant-actuator.md
+ * sections 6-10, 14, 22 and 28.1; the controller is
+ * radiant_act_controller.h. The shape is apps/remote's rm_link.c (one
+ * transmit slot, a short queue, the join after the pairing), for commands
+ * rather than inputs.
+ *
+ * What it does:
+ *   - Pairing (CONFIG_RADIANT_SEC_PAIRING_X25519): a window found on the
+ *     component's channel (radiant_act_pairer), the configuration window
+ *     (it grants *configuration app*), then the join: Request Control with
+ *     no control description (revision 0xFF), and Set Controller Role on its
+ *     own slot to the role asked for (head unit or bike coordinator, section
+ *     8). The first tagged answer confirms the slot (28.1.6).
+ *   - Commands: one body (opcode first, 1-8 bytes) per call, under a caller's
+ *     tag. Each state heard for it goes to io.result; the terminal one ends
+ *     it. No tagged answer within ACT_LINK_ANSWER_MS of its last send ends it
+ *     as RADIANT_ACT_STATE_NONE with reason RADIANT_ACT_R_TIMEOUT (no
+ *     answer): the coordinator reads that as *member missing*.
+ *   - The session: page 48 sets it. A new id makes radiant_act_ctl_hear()
+ *     fail what was outstanding with *restart* (section 9); this link reports
+ *     each such command once, failed: restart, and does NOT send it again (a
+ *     relative command must not run twice: the caller decides). It then asks
+ *     for control again before any other command. With no session it asks
+ *     for page 48 with page 70.
+ *   - Persistence through io.persist: the pairing, the counter block end
+ *     (advance before use), the last session id and the root.
+ */
+#ifndef ACT_LINK_H_
+#define ACT_LINK_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ACT_LINK_QUEUE      4u
+#define ACT_LINK_CMDS       4u     /* commands outstanding at once */
+#define ACT_LINK_ANSWER_MS  3000   /* past the controller's 2.52 s retransmit age */
+#define ACT_LINK_RUN_MS     300000 /* accepted, then no state for this long */
+#define ACT_LINK_STEP_MS    2600   /* a join step with no answer goes again */
+#define ACT_LINK_SESSION_ASK_MS 2000
+#define ACT_LINK_MAX_AGE_CODE 0u   /* a command's maximum age: the default */
+
+#define ACT_PAIRING_VERSION 1u
+
+/* What survives a power cycle. */
+struct act_pairing {
+	uint8_t version;
+	uint8_t valid;
+	uint8_t kind;
+	uint8_t device_type;
+	uint8_t slot;
+	uint8_t role;             /* the role this side asked for */
+	uint8_t role_set;         /* Set Controller Role answered completed */
+	uint8_t have_session;
+	uint16_t devnum;
+	uint16_t period;
+	uint8_t k_slot[16];
+	uint32_t counter_end;     /* the counter block's end (controller.h) */
+	uint32_t session_id;      /* the last page 48 heard */
+	uint8_t has_root;
+	uint8_t w;
+	uint32_t generation;
+	uint8_t k_bcast[16];
+};
+
+struct act_link_io {
+	void *user;
+	/* An 8-byte frame (page 61 or 70) as acknowledged data in the next
+	 * reply slot. 0, or the queue keeps it and offers it again. */
+	int (*send_frame)(void *user, const uint8_t frame[8]);
+	/* A 24-byte page 32 command as a 3-packet burst. */
+	int (*send_burst)(void *user, const uint8_t burst[24]);
+	/* Store the pairing record (called with every change). May be NULL. */
+	void (*persist)(void *user, const struct act_pairing *p);
+	/* A command's state: each one heard, the terminal one last.
+	 * RADIANT_ACT_STATE_NONE with RADIANT_ACT_R_TIMEOUT: never answered.
+	 * May be NULL. */
+	void (*result)(void *user, uint32_t tag, uint8_t state, uint8_t reason);
+	/* radiant_act_ctl_hear() in its place, when another owner shares the
+	 * controller (the bridge's fan sink: radiant_fan_sink_heard()). Its
+	 * return value and counter are that call's. May be NULL. */
+	int (*hear_ctl)(void *user, int64_t now, const uint8_t *data, size_t len,
+			uint32_t *counter);
+};
+
+enum act_link_state {
+	ACT_UNPAIRED = 0,
+	ACT_PAIRING,     /* a window: search, keys, result */
+	ACT_JOINING,     /* Request Control, Set Controller Role */
+	ACT_READY,
+	ACT_FAILED,      /* the last pairing failed */
+};
+
+enum act_item_kind {
+	ACT_ITEM_FRAME = 0,  /* page 70 */
+	ACT_ITEM_PAIR,       /* a pairer reply (page 61) */
+	ACT_ITEM_COMMAND,    /* a page 32 burst, retransmitted with its age */
+};
+
+struct act_item {
+	uint8_t kind;
+	uint8_t len;        /* 8 or 24 */
+	uint8_t data[24];
+	uint32_t counter;
+};
+
+struct act_cmd {
+	bool used;
+	bool sent;          /* handed to the controller (it has a counter) */
+	uint8_t len;
+	uint8_t body[RADIANT_ACT_BODY_MAX];
+	uint8_t last_state; /* reported so far, RADIANT_ACT_STATE_NONE none */
+	uint32_t tag;
+	uint32_t counter;
+	int64_t t_sent;     /* the last send, or the last state heard */
+};
+
+struct act_link_counts {
+	uint32_t commands;      /* bodies handed to the controller */
+	uint32_t results;       /* tagged results heard */
+	uint32_t refused;       /* terminal results other than completed */
+	uint32_t no_answer;     /* commands given up unanswered */
+	uint32_t restarts;      /* commands failed by a new session */
+	uint32_t session_asks;  /* page 70 asks for page 48 */
+	uint32_t frames;        /* sent and acknowledged */
+	uint32_t failed;        /* sent and not acknowledged */
+	uint32_t dropped;       /* queue full */
+	uint32_t resends;       /* stale-session resends, re-issued after the join */
+};
+
+/* The join's steps. */
+#define ACT_STEP_RC   0u
+#define ACT_STEP_ROLE 1u
+#define ACT_STEP_DONE 2u
+
+struct act_link {
+	enum act_link_state state;
+	struct act_pairing p;
+	struct radiant_act_ctl ctl;
+	bool ctl_ready;
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	struct radiant_act_pairer pairer;
+	bool pairer_on;
+	bool pairer_reply_out;
+#endif
+	struct act_link_io io;
+
+	uint8_t step;
+	bool step_out;
+	uint32_t step_counter;
+	int64_t step_t;
+	bool first_rc_answered;
+
+	/* the transmit queue; [head] is outstanding when `busy` */
+	struct act_item q[ACT_LINK_QUEUE];
+	uint8_t q_head;
+	uint8_t q_n;
+	bool busy;
+	int64_t asked_session_t;
+
+	struct act_cmd cmds[ACT_LINK_CMDS];
+	/* The controller's io is another owner's (act_link_ctl_shared()): its
+	 * stale-session resends go out there, under new counters. */
+	bool ctl_shared;
+	uint8_t last_state;      /* the newest result heard */
+	uint8_t last_reason;
+	struct act_link_counts n;
+};
+
+/* The observer period of a component's device type (section 13.1),
+ * `fallback` for another. */
+uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback);
+
+/* `restored`: the stored pairing, or NULL. */
+void act_link_init(struct act_link *l, const struct act_link_io *io,
+		   const struct act_pairing *restored);
+
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+/* Open a pairing on this side: the configuration window of a component of
+ * `kind` (0 any), heard on `device_type`/`period`; `scalar` a fresh X25519
+ * private key; `role` the role to take once joined
+ * (RADIANT_ACT_ROLE_HEAD_UNIT or _COORDINATOR). Forgets the old pairing and
+ * fails what it had outstanding. */
+int act_link_pair(struct act_link *l, int64_t now, uint8_t kind,
+		  const uint8_t scalar[32], uint8_t device_type, uint16_t period,
+		  uint8_t role);
+/* The channel tracks master `devnum`: true when it is the one to pair with. */
+bool act_link_candidate(struct act_link *l, int64_t now, uint16_t devnum);
+#endif
+
+/* A message of the master tracked (8 bytes, or 16 for a tagged page). */
+void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum,
+		   const uint8_t *data, size_t len);
+/* The outstanding frame or burst ended: acknowledged (`ok`) or not. */
+void act_link_sent(struct act_link *l, int64_t now, bool ok);
+/* A command for the component. 0; -ENOTCONN not paired; -EBUSY
+ * ACT_LINK_CMDS already outstanding; -EINVAL a body of 0 or more than 8
+ * bytes. Without a session (or while asking for control again) it waits,
+ * and its age runs from now. */
+int act_link_command(struct act_link *l, int64_t now, const uint8_t *body,
+		     size_t len, uint32_t tag);
+/* Run what is due: the pairer, the join, waiting commands, timeouts. */
+void act_link_tick(struct act_link *l, int64_t now);
+/* True while something is in flight (a window, the join, a command). */
+bool act_link_busy(const struct act_link *l);
+/* A 24-byte page 32 burst made elsewhere on this link's controller (the
+ * fan sink's), queued as it is. 0, or -ENOMEM. */
+int act_link_send_raw(struct act_link *l, const uint8_t burst[24]);
+/* The controller's io is (true) or is no longer (false) another owner's. */
+void act_link_ctl_shared(struct act_link *l, bool shared);
+/* Forget the pairing; what was outstanding ends with no answer. */
+void act_link_forget(struct act_link *l);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ACT_LINK_H_ */

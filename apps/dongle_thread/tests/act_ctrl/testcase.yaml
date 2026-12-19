@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The dongle's Equipment Component control, kernel-free half: kind
+# adapters, coordinator, brake-light relay, MQTT text.
+tests:
+  dongle_thread.act_ctrl:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
