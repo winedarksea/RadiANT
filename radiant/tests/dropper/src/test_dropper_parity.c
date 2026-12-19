@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * The reference model's dropper transcripts (tools/ec_kind_parity.py, the
- * generated dropper_parity_corpus.h and dropper_ble_parity_corpus.h)
+ * The reference model's dropper transcripts (tools/ec_kind_parity.py
+ * dropper, tools/ec_dropper_parity.py: the generated dropper_parity_corpus.h and dropper_ble_parity_corpus.h)
  * replayed against radiant_act_core with radiant_act_dropper.c, and on BLE
  * with radiant_ble_ecomp_core.c on top: the same inputs at the same times,
  * the same random draws asked for in the same order, every RadiANT message

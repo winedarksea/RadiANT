@@ -916,6 +916,46 @@ class BrakeTests(unittest.TestCase):
         pages = [c.radiant_message().packets[0] for _ in range(3)]
         self.assertTrue(all(p[0] == 1 for p in pages))
 
+    def test_abs_episode_event_carries_duration(self):
+        # FC 3.12 event 17: episode count uint16, duration uint16 10 ms
+        c = make("brake")
+        c.apply(True, effort=50)
+        c.abs_cycle()
+        c.advance(730)
+        c.abs_cycle()
+        c.abs_end()
+        ev = events(c, A.EV_ABS_EPISODE)[-1]
+        self.assertEqual(A.from_le(ev[4:6]), 1)
+        self.assertEqual(A.from_le(ev[6:8]), 73)
+
+    def test_abs_mode_change_advances_seq(self):
+        # actuator 12.5: page 1 byte 6 changed, a new snapshot
+        c = make("brake")
+        app = ble(c)
+        seq = c.seq
+        app.send({"opcode": A.OP_BRAKE_SET_ABS_MODE, "abs_mode": 2})
+        self.assertEqual(c.abs_state, 1)
+        self.assertNotEqual(c.seq, seq)
+
+    def test_page2_category_follows_the_mode(self):
+        # FC 3.6 page 2 byte 1 bits 4-7: the mode's category (Trail: 2)
+        c = make("brake")
+        c.params[21] = 2
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["category"], 2)
+        c.wheel_lift_seen()
+        self.assertEqual(A.decode_page(c.kind, c.kind_page(2))["wheel_lift"], 1)
+
+    def test_effort_full_scale_declared_with_effort(self):
+        # FC 3.5: declaration 17 is conditional on effort being reported
+        ids = lambda c: [A.decode_page(c.kind, r)["id"]
+                         for r in c.declarations()]
+        c = make("brake", effort_source=2, effort_full_scale=8000)
+        self.assertIn(17, ids(c))
+        d17 = [A.decode_page(c.kind, r) for r in c.declarations()
+               if r[1] == 17][0]
+        self.assertEqual((d17["quantity"], d17["full_scale"]), (9, 8000))
+        self.assertNotIn(17, ids(make("brake", effort_source=0xFD)))
+
 
 class AeroTests(unittest.TestCase):
     def setUp(self):

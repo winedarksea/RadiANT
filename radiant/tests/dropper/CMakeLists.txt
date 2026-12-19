@@ -6,11 +6,11 @@
 # unmodified as radiant/CMakeLists.txt compiles them.
 #
 # - test_dropper_vectors.c: every vector of tests/vectors/ecomp/dropper.json
-#   (generated header, tools/gen_ecomp_dropper_vectors.py), both ways.
+#   (generated header, tools/gen_ecomp_kind_vectors.py dropper), both ways.
 # - test_dropper_kind.c: section 24 case by case, and the dropper scenarios
 #   of tests/vectors/ecomp/traces/actuator.json step for step.
 # - test_dropper_parity.c: the reference model's dropper transcripts
-#   (tools/ec_kind_parity.py) replayed byte for byte, RadiANT and BLE.
+#   (tools/ec_kind_parity.py dropper) replayed byte for byte, RadiANT and BLE.
 
 cmake_minimum_required(VERSION 3.20.0)
 

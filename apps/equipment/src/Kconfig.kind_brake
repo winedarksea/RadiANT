@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The brake kind (src/kind_brake.c): docs/radiant-future-components.md
+# section 3, reference devices 1 and 2 of section 6. The protocol half is
+# radiant/src/profiles/radiant_act_brake.c (RADIANT_ACT_BRAKE).
+
+choice EQUIPMENT_KIND
+
+config EQUIPMENT_KIND_BRAKE
+	bool "brake (kind 3, device type 0x63)"
+	depends on RADIANT_ACT
+	select RADIANT_ACT_BRAKE
+	help
+	  A brake that reports and never actuates: demand, engagement and
+	  effort, the application count and change age, the summaries, and
+	  with ABS its episodes and cycles. Best effort (3.7): page 1 at the
+	  next message after an edge and on the two after it.
+
+endchoice
+
+if EQUIPMENT_KIND_BRAKE
+
+choice EQUIPMENT_BRAKE_DEVICE
+	prompt "which reference device"
+	default EQUIPMENT_BRAKE_LEVER_SWITCH
+
+config EQUIPMENT_BRAKE_LEVER_SWITCH
+	bool "device 1: a binary lever switch alone"
+	help
+	  The minimum brake (3.3): demand from a switch; engagement and
+	  effort not supported; no ABS. Position: rear.
+
+config EQUIPMENT_BRAKE_HYDRAULIC_ABS
+	bool "device 2: hydraulic brake with ABS"
+	help
+	  Demand from a lever switch, engagement from a line-pressure
+	  threshold, effort from line pressure (full scale 80.00 bar), an
+	  ABS unit (pages 2 and Set ABS Mode). Position: front.
+
+endchoice
+
+config EQUIPMENT_BRAKE_SIM
+	bool "simulate the brake's sensors (the reference scripts)"
+	help
+	  No sensors are fitted on a development kit: a work item drives the
+	  brake as tools/ec_reference.py's scripts do. Device 1 toggles its
+	  lever every 2 s; device 2 applies with 60 % effort and two ABS
+	  cycles every other 3 s, and releases between. `eq brake` drives
+	  the sensors by hand whether or not this is on.
+
+endif

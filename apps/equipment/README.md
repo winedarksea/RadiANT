@@ -27,6 +27,7 @@ The Pro Micro has the same board files: only images that reboot over USB.
 | `ble.conf` | BLE only. **A placeholder**: the GATT side is Phase 3c's (`radiant/src/ble/radiant_ble_ecomp*`); `src/eq_ble.c` returns `-ENOTSUP` until its symbols land |
 | `dual.conf` | both, through the MPSL gate (two timeslot sessions) |
 | `<kind>_<device>.conf` | a kind on a device: `CONFIG_EQUIPMENT_KIND_<X>=y` and its options, e.g. `stub_devkit.conf` |
+| `brake_lever.conf`, `brake_abs.conf` | the brake, reference devices 1 and 2 (future-components section 6); `eq brake` drives the sensors. On BLE add `brake_ble.conf` after the radio overlay (the service's kind 3) |
 
 A build takes one radio overlay and at most one kind overlay:
 `-Dequipment_EXTRA_CONF_FILE="ant.conf;stub_devkit.conf"`. With no kind
@@ -72,7 +73,8 @@ A kind is three files in this app, plus its protocol half under
    `const struct eq_kind eq_kind` (`src/eq_kind.h`): its name, component
    kind, device type, the `radiant_act_kind_ops`, a `configure` hook that
    fills the kind's part of `struct radiant_act_config` (observer period,
-   motion ops, lock, ...) and an `init` hook for the hardware. Two kinds in
+   motion ops, lock, ...), an `init` hook for the hardware and, on BLE, `ble`:
+   the kind's Data characteristic (`struct radiant_ble_ecomp_kind`). Two kinds in
    one build fail at the link (two `eq_kind`).
    A kind with its own GATT Data characteristic also sets `.ble` to its
    `struct radiant_ble_ecomp_kind` (NULL: the binding's default).

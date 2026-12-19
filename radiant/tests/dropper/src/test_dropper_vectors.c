@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Every vector of tests/vectors/ecomp/dropper.json (generated header,
- * tools/gen_ecomp_dropper_vectors.py) against the C codecs, both ways:
+ * tools/gen_ecomp_kind_vectors.py dropper) against the C codecs, both ways:
  * pages 1 and 2 (the dropper's), page 3 (a measurement record), pages 33
  * and 34 (the common status and event pages, event 16 of 24.4),
  * declarations 16 and 17, the Control Point bodies (RELEASE, SET_POSITION,
