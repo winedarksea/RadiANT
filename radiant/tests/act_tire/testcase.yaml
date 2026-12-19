@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The tire Equipment Component (kind 5), kernel-free. Reached by the ztest
+# job's `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.act_tire:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

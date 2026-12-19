@@ -5840,8 +5840,10 @@ class Dropper(_Moving):
             proc = self.release_proc
             self.release_proc = None
             self.release = 0
-            self.log_event(EV_RELEASE_ENDED, [proc.slot & 0xFF, END_COMMAND,
-                                              0, 0])
+            # 24.4: event 16 carries the release's duration (it was 0 here)
+            duration = int((self.now - proc.data["start"]) // 100)
+            self.log_event(EV_RELEASE_ENDED, [proc.slot & 0xFF, END_COMMAND] +
+                           list(le(min(0xFFFF, duration), 2)))
         self.target = None
 
     def on_link_lost(self, slot):
@@ -6848,6 +6850,16 @@ SRC_OTHER, SRC_WHEEL_PUMP, SRC_ELECTRIC_PUMP, SRC_RESERVOIR, SRC_CARTRIDGE = \
     range(5)
 TIRE_MAINTAIN = MODE_AUTOMATIC
 V_VALID, V_STALE, V_INVALID = 0, 1, 2
+# Page 53 records (severity, part, failure) of FC 2.14's table.
+TIRE_FAULT_SENSOR = (2, 4, 3)    # not working, sensor, no signal
+TIRE_FAULT_LEAK = (1, 0, 8)      # degraded, other, leaking
+EV_TIRE_COMPLETED, EV_TIRE_LEAK = 16, 17
+EV_TIRE_REFUSED_BY_LIMIT, EV_TIRE_LIMITS_CHANGED = 21, 22
+
+
+def _u16(v):
+    """A pressure as an event's uint16 (hPa, inside 0-0xFFFC)."""
+    return le(max(0, min(0xFFFC, int(round(v)))), 2)
 
 
 class Tire(_Moving):
@@ -6899,9 +6911,17 @@ class Tire(_Moving):
         self.verified_t = self.now
 
     def default_features(self):
+        """Bits 16-31 as FC 5.12 defines them: 16 inflate, 17 deflate,
+        18 maintain (inflate-capable, set_mode_ok), 19 the reservoir page
+        (sent when the source is a reservoir), 21 lock, 23 relative steps
+        (STEP is always taken)."""
         return FB_PARAMETERS | FB_HISTORY | FB_POSITION_SENSING | \
             ((1 << 16) if self.inflate else 0) | ((1 << 17) if self.deflate
-                                                  else 0)
+                                                  else 0) | \
+            ((1 << 18) if self.inflate else 0) | \
+            ((1 << 19) if self.inflate and self.source == SRC_RESERVOIR
+             else 0) | \
+            ((1 << 21) if self.has_lock else 0) | (1 << 23)
 
     def kind_declarations(self):
         return [(16, {"inflation_source": self.source if self.inflate else 0xFD,
@@ -6933,7 +6953,8 @@ class Tire(_Moving):
                 self._verify()
         elif self.motion is not None and self.motion.state == EXECUTING:
             self._fail(self.motion, R_SENSOR)
-            self.raise_fault(severity=2, part=2, failure=2)
+            # FC 2.14: not working, part 4 sensor, failure 3 no signal
+            self.raise_fault(*TIRE_FAULT_SENSOR)
 
     def _verify(self):
         self.verified = self.pressure
@@ -7000,8 +7021,12 @@ class Tire(_Moving):
         if lim is None:
             return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
         target = int(round(target / float(self.resolution))) * self.resolution
-        if not lim[0] <= target <= lim[1] or \
-                abs(target - self.pressure) > (self.params.get(24) or 0xFFFC):
+        if not lim[0] <= target <= lim[1]:
+            # FC 5.14 event 21: the target and the limit it crossed
+            self.log_event(EV_TIRE_REFUSED_BY_LIMIT, list(
+                _u16(target) + _u16(lim[0] if target < lim[0] else lim[1])))
+            return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+        if abs(target - self.pressure) > (self.params.get(24) or 0xFFFC):
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         if self._gate_or_refuse(proc):
             return
@@ -7151,16 +7176,32 @@ class Tire(_Moving):
     def set_wheel_speed(self, speed):
         self.wheel_speed = speed
 
+    def on_parameter(self, pid):
+        """FC 5.14 event 22: the installation limits changed (floor,
+        ceiling; 0xFFFE one not set)."""
+        if pid in (16, 17):
+            lo, hi = self.params.get(16), self.params.get(17)
+            self.log_event(EV_TIRE_LIMITS_CHANGED, list(
+                (_u16(lo) if lo is not None else b"\xFE\xFF") +
+                (_u16(hi) if hi is not None else b"\xFE\xFF")))
+
     def tick_kind(self):
         dt = self.now - getattr(self, "_last_tick", self.now)
         self._last_tick = self.now
         if self.leak_rate and dt > 0:
-            self.pressure -= self.leak_rate * dt / 1000.0
+            # gauge pressure: a tire empties to ambient, never below
+            self.pressure = max(0.0, self.pressure -
+                                self.leak_rate * dt / 1000.0)
             # hPa/s to parameter 27's 0.1 hPa/min (5.14)
             if self.leak_rate * 600 > (self.params.get(27) or 1000):
-                if not any(f[2] == 3 for f in self.faults):
-                    self.raise_fault(severity=1, part=3, failure=3,
-                                     degraded=False)
+                if not any(f[1:3] == TIRE_FAULT_LEAK[1:] for f in self.faults):
+                    # FC 5.8 rule 6: a leak event (5.14 event 17) and a
+                    # fault (2.14: degraded, part 0 other, failure 8
+                    # leaking)
+                    rate = min(0x7FFF, int(round(self.leak_rate * 600)))
+                    p = max(0, min(0xFFFC, int(round(self.pressure))))
+                    self.log_event(EV_TIRE_LEAK, list(le(rate, 2) + le(p, 2)))
+                    self.raise_fault(*TIRE_FAULT_LEAK, degraded=False)
         m = self.motion
         if m is None or m.terminal or self.target is None:
             return self._tick_maintain()
@@ -7189,6 +7230,9 @@ class Tire(_Moving):
                 return
             self._verify()
             self._set(m, COMPLETED, BASIS_MEASURED)
+            # FC 5.14 event 16: from, to
+            self.log_event(EV_TIRE_COMPLETED, list(
+                _u16(m.data["start"]) + _u16(self.pressure)))
         else:
             self.pressure += step if up else -step
             self.measured_t = self.now
@@ -7240,9 +7284,11 @@ class Tire(_Moving):
                 "last_slot": last_slot, "limits_set": int(lim is not None),
                 "measurement_age": age}, page=2)
         if page == 3:
+            # FC 5.10 page 3: 0xFFFE *not available* until the
+            # installation limits are set
             return encode_page(self.kind, {
-                "seq": self.seq, "floor": lim[0] if lim else 0xFFFF,
-                "ceiling": lim[1] if lim else 0xFFFF,
+                "seq": self.seq, "floor": lim[0] if lim else 0xFFFE,
+                "ceiling": lim[1] if lim else 0xFFFE,
                 "tolerance": self.tolerance()}, page=3)
         if page == 4 and self.source == SRC_RESERVOIR and self.inflate:
             return encode_page(self.kind, dict(self.reservoir, seq=self.seq),

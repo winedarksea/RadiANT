@@ -5,10 +5,17 @@
 
     python tools/gen_ecomp_kind_vectors.py brake           write the header
     python tools/gen_ecomp_kind_vectors.py brake --check   fail if stale
+    python tools/gen_ecomp_kind_vectors.py tire [--check]  the tire's, in
+                                                     tools/ec_tire_vectors.py
     python tools/gen_ecomp_kind_vectors.py strength [--check]
         (tools/gen_ecomp_strength_vectors.py: strength's own generator)
     python tools/gen_ecomp_kind_vectors.py shifting [--check]
         (tools/gen_ecomp_shifting_vectors.py: the gear changer's own)
+    python tools/gen_ecomp_kind_vectors.py dropper [--check]
+
+The dropper's header has its own layout (per-selector field order, the
+codecs checked both ways) and its generator is tools/ec_dropper_vectors.py,
+to which the dropper is dispatched.
 
 Brake: every vector of tests/vectors/ecomp/brake.json (pages 1-5, page 57
 declarations 16 and 17, Brake Data, the SET_ABS_MODE Control Point
@@ -156,6 +163,22 @@ def main(argv=None):
         spec = importlib.util.spec_from_file_location(
             "gen_ecomp_shifting_vectors",
             REPO / "tools" / "gen_ecomp_shifting_vectors.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.main(argv[1:])
+    if argv[:1] == ["dropper"]:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "ec_dropper_vectors",
+            Path(__file__).resolve().parent / "ec_dropper_vectors.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.main(argv[1:])
+    if argv[:1] == ["tire"]:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "ec_tire_vectors", Path(__file__).resolve().parent /
+            "ec_tire_vectors.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module.main(argv[1:])

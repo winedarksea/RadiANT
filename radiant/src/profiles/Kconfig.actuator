@@ -70,6 +70,16 @@ config RADIANT_ACT_BRAKE
 	  summaries (pages 1-5, declarations 16 and 17, Brake Data); it never
 	  actuates. Reporting is best effort (3.7): no latency target.
 
+config RADIANT_ACT_TIRE
+	bool "the tire (kind 5)"
+	default n
+	help
+	  src/profiles/radiant_act_tire.c: the tire pressure actuator of
+	  docs/radiant-future-components.md section 5 (device type 0x65) as a
+	  kind of the component core: SET_PRESSURE and the cases of 5.6, the
+	  safety rules of 5.8, Maintain, presets, pages 1-4, declarations
+	  16-19 and the BLE Tire Data value.
+
 config RADIANT_ACT_STRENGTH
 	bool "the Strength kind (component kind 6)"
 	default n
@@ -104,5 +114,16 @@ config RADIANT_ACT_SHIFTING
 	  steps that add to the target with a bounded wait, the default input
 	  map, a primary's forwarding to its group and the automatic chord,
 	  pages 1 and 2, declarations 16-19 and Gear Changer Data.
+
+config RADIANT_ACT_DROPPER
+	bool "the dropper seatpost kind (kind 1, device type 0x73)"
+	default n
+	help
+	  src/profiles/radiant_act_dropper.c: the dropper seatpost of
+	  docs/radiant-actuator.md section 24 on the component core: powered
+	  and passive posts, RELEASE (latched, momentary, timed, targeted,
+	  conditional), HOLD, KEEP_ALIVE, SET_POSITION, MOVE_TO, event 16
+	  (release ended), extended after T, pages 1 and 2, Seatpost Data and
+	  declarations 16 and 17.
 
 endif # RADIANT_ACT
