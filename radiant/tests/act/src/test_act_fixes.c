@@ -1,0 +1,671 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_act_core: the Phase 3 review fixes, each with the case that shows
+ * it. The X_AUTH key epoch kept and advanced before use across a restart,
+ * and its fail-closed state; Remove Controller and the root rotation; the
+ * stale-session answer's whole clear window; the age checked before the
+ * opcode's own checks; Set Parameter at the length its type fixes; page 70
+ * work bounded by the queue; a power loss ending the window; key hygiene;
+ * the pairing-scalar hook; page 53's slot rows; the mains declaration; the
+ * rate cap's saturation; the input map and teach; the procedure pool's
+ * size.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_auth.h>
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#include "test_kind.h"
+
+#define PERIOD_MS 250
+
+static const uint8_t K_A[16] = { 0xA0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const uint8_t K_B[16] = { 0xB0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+
+static struct {
+	struct radiant_act_core core;
+	struct test_kind kind;
+	struct radiant_act_config cfg;
+	struct radiant_act_ctl ctl;
+	int64_t now;
+	uint32_t rng;
+	int xauth_writes;
+	int other_writes;
+	bool fail_xauth;
+	int scalars;
+	int scalar_rc;
+} f;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	(void)user;
+	f.rng ^= f.rng << 13;
+	f.rng ^= f.rng >> 17;
+	f.rng ^= f.rng << 5;
+	return bits >= 32 ? f.rng : (f.rng & ((1u << bits) - 1u));
+}
+
+static int nvm(void *user, uint8_t record, uint8_t index)
+{
+	(void)user;
+	(void)index;
+	if (record == RADIANT_ACT_NVM_XAUTH) {
+		f.xauth_writes++;
+		return f.fail_xauth ? -EIO : 0;
+	}
+	f.other_writes++;
+	return 0;
+}
+
+static int scalar(void *user, uint8_t out[32])
+{
+	(void)user;
+	f.scalars++;
+	if (f.scalar_rc != 0) {
+		return f.scalar_rc;
+	}
+	memset(out, 0x42, 32);
+	return 0;
+}
+
+static const struct radiant_act_io IO = { .random = rnd, .nvm_write = nvm };
+static const struct radiant_act_io IO_SCALAR = {
+	.random = rnd, .nvm_write = nvm, .pair_scalar = scalar,
+};
+
+static void start_io(bool x_auth, const struct radiant_act_io *io)
+{
+	memset(&f, 0, sizeof(f));
+	f.rng = 0x9E3779B9u;
+	f.now = 1000;
+	test_kind_config(&f.cfg);
+	f.cfg.x_auth = x_auth;
+	zassert_ok(radiant_act_core_init(&f.core, &f.cfg, &test_kind_ops, &f.kind, io,
+					 f.now));
+}
+
+static void start(bool x_auth)
+{
+	start_io(x_auth, &IO);
+}
+
+static void step_to(int64_t t)
+{
+	while (f.now < t) {
+		f.now += (t - f.now) < 5 ? (t - f.now) : 5;
+		radiant_act_advance(&f.core, f.now);
+	}
+}
+
+static void message(struct radiant_act_tx *out)
+{
+	struct radiant_act_tx tx;
+	uint8_t buf[16];
+
+	radiant_act_radiant_message(&f.core, f.now, &tx);
+	memcpy(buf, tx.packets[0], 8);
+	if (tx.npackets == 2) {
+		memcpy(&buf[8], tx.packets[1], 8);
+	}
+	if (f.ctl.devnum != 0) {
+		(void)radiant_act_ctl_hear(&f.ctl, f.now, buf, 8u * tx.npackets, NULL);
+	}
+	if (out != NULL) {
+		*out = tx;
+	}
+	step_to(f.now + PERIOD_MS);
+}
+
+static void messages(int n)
+{
+	for (int i = 0; i < n; i++) {
+		message(NULL);
+	}
+}
+
+/* A controller on a new slot of `role`, its control session open. */
+static int controller(const uint8_t k[16], uint8_t role)
+{
+	int slot = radiant_act_pair_radiant(&f.core, f.now, k, RADIANT_ACT_ROUTE_APP,
+					    role, false);
+	static const uint8_t rc[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 90, 0 };
+	uint8_t burst[24];
+	uint32_t n;
+
+	zassert_true(slot >= 0, "pair %d", slot);
+	radiant_act_ctl_init(&f.ctl, k, (uint8_t)slot, f.core.device_type, f.cfg.devnum, 0,
+			     NULL);
+	zassert_ok(radiant_act_ctl_set_session(&f.ctl, f.core.session_id));
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, rc, sizeof(rc), 0, burst, &n));
+	zassert_not_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_true(radiant_act_slot_of(&f.core, (uint8_t)slot)->session_active);
+	return slot;
+}
+
+/* A command's procedure as the core ran it (no air in between). */
+static struct radiant_act_proc *run(const uint8_t *body, size_t len, uint8_t code)
+{
+	uint8_t burst[24];
+	uint32_t n;
+
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, body, len, code, burst, &n));
+	return radiant_act_radiant_receive(&f.core, f.now, burst, 24);
+}
+
+/* ── R-D 1 / D2: the key epoch kept, advanced before first use ─────────── */
+
+ZTEST(act_fixes, test_xauth_epoch_survives_restart)
+{
+	struct radiant_act_config cfg;
+	uint8_t root[16];
+	uint32_t gen;
+
+	start(true);
+	zassert_equal(f.core.s28.epoch, 0);
+	zassert_true(f.xauth_writes >= 1, "root and E written before first use");
+	zassert_true(f.core.s28.flash_ok);
+
+	radiant_act_power_loss(&f.core, f.now, 0);
+	zassert_equal(f.core.s28.epoch, 1, "a new session advances E");
+	zassert_equal(f.xauth_writes, 2, "and writes it");
+
+	/* a cold restart from the stored record: E advances past the stored
+	 * value, never back to 0 under the same root */
+	memcpy(root, f.core.s28.k_bcast, 16);
+	gen = f.core.s28.generation;
+	test_kind_config(&cfg);
+	cfg.x_auth = true;
+	cfg.has_root = true;
+	memcpy(cfg.k_bcast, root, 16);
+	cfg.generation = gen;
+	cfg.has_epoch = true;
+	cfg.epoch = 1;
+	zassert_ok(radiant_act_core_init(&f.core, &cfg, &test_kind_ops, &f.kind, &IO, f.now));
+	zassert_equal(f.core.s28.epoch, 2);
+	zassert_mem_equal(f.core.s28.k_bcast, root, 16, "the root is kept");
+	zassert_equal(f.core.s28.generation, gen);
+
+	/* an epoch with no root is not one: a fresh root starts at 0 */
+	cfg.has_root = false;
+	zassert_ok(radiant_act_core_init(&f.core, &cfg, &test_kind_ops, &f.kind, &IO, f.now));
+	zassert_equal(f.core.s28.epoch, 0);
+}
+
+/* R-D 2: a failed write fails closed (byte 7 0xFF, no subpage 3) until a
+ * write succeeds. */
+ZTEST(act_fixes, test_xauth_fails_closed_until_written)
+{
+	uint8_t page[8];
+
+	start(true);
+	radiant_act_page1(&f.core, page);
+	zassert_not_equal(page[7], 0xFF, "keyed: byte 7 is a tag byte (0 first)");
+
+	f.fail_xauth = true;
+	radiant_act_power_loss(&f.core, f.now, 0);
+	zassert_false(f.core.s28.flash_ok);
+	step_to(f.now + 10);
+	radiant_act_page1(&f.core, page);
+	zassert_equal(page[7], 0xFF, "fail closed");
+	radiant_act_page49(&f.core, 3, page);
+	{
+		struct radiant_act_p49 p;
+
+		zassert_ok(radiant_act_p49_decode(page, &p));
+		zassert_equal(p.anchor.message_index, 0, "no anchor while closed");
+	}
+
+	f.fail_xauth = false;
+	radiant_act_power_loss(&f.core, f.now, 0);
+	zassert_true(f.core.s28.flash_ok, "the next good write reopens");
+	radiant_act_page1(&f.core, page);
+	zassert_not_equal(page[7], 0xFF);
+}
+
+/* R-D 2: Remove Controller, by a service slot and by a slot on itself,
+ * rotates the root (G + 1, a new K_bcast); a removal that cannot be
+ * written ends failed, reason 7, and the slot stays. */
+ZTEST(act_fixes, test_remove_controller_rotates_root)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+	struct radiant_act_proc *p;
+	uint8_t root[16];
+	uint32_t gen;
+	int b;
+
+	start(true);
+	b = radiant_act_pair_radiant(&f.core, f.now, K_B, RADIANT_ACT_ROUTE_APP,
+				     RADIANT_ACT_ROLE_RIDER, false);
+	zassert_true(b >= 0);
+	(void)controller(K_A, RADIANT_ACT_ROLE_SERVICE);
+	memcpy(root, f.core.s28.k_bcast, 16);
+	gen = f.core.s28.generation;
+
+	/* the write fails: nothing changes */
+	f.fail_xauth = true;
+	radiant_act_set_flash_ok(&f.core, false);
+	rm[1] = (uint8_t)b;
+	p = run(rm, sizeof(rm), 0);
+	zassert_not_null(p);
+	zassert_equal(p->state, RADIANT_ACT_FAILED);
+	zassert_equal(p->reason, RADIANT_ACT_R_FAULT);
+	zassert_not_null(radiant_act_slot_of(&f.core, (uint8_t)b), "the slot stays");
+	zassert_equal(f.core.s28.generation, gen);
+
+	/* written: removed, rotated, the freed entry holds no key */
+	f.fail_xauth = false;
+	radiant_act_set_flash_ok(&f.core, true);
+	p = run(rm, sizeof(rm), 0);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_is_null(radiant_act_slot_of(&f.core, (uint8_t)b));
+	zassert_equal(f.core.s28.generation, gen + 1u);
+	zassert_equal(f.core.s28.epoch, 0);
+	zassert_true(memcmp(f.core.s28.k_bcast, root, 16) != 0, "a new root");
+	zassert_equal(f.core.s28.rotations, 1);
+	{
+		static const uint8_t zero[16];
+
+		zassert_mem_equal(f.core.slots[b].k_slot, zero, 16, "K_slot wiped (C6)");
+		zassert_false(f.core.slots[b].has_key);
+	}
+
+	/* a slot that is not there: out of range */
+	p = run(rm, sizeof(rm), 0);
+	zassert_equal(p->state, RADIANT_ACT_REJECTED);
+	zassert_equal(p->reason, RADIANT_ACT_R_OUT_OF_RANGE);
+
+	/* any role removes its own slot (28.1.6): a rider on itself */
+	start(true);
+	b = controller(K_B, RADIANT_ACT_ROLE_RIDER);
+	gen = f.core.s28.generation;
+	rm[1] = (uint8_t)b;
+	p = run(rm, sizeof(rm), 0);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(f.core.s28.generation, gen + 1u);
+	/* its answer still goes out, tagged under the removed slot's key */
+	zassert_true(f.core.removed_key_valid);
+}
+
+/* B3: a stale-session answer takes one whole clear window. Without X_AUTH:
+ * the next 4 messages, page 48 and the answer only, even with a public
+ * answer and a tagged answer waiting. */
+ZTEST(act_fixes, test_stale_window_clear)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+	struct radiant_act_p70 req = {
+		.command_type = RADIANT_ACT_REQ_DATA_PAGE, .serial = 0xFFFF,
+		.descriptor_1 = 0xFF, .descriptor_2 = 0xFF,
+		.page = RADIANT_ACT_PAGE_MANUFACTURER, .times = 2,
+	};
+	uint8_t frame[8];
+	uint8_t burst[24];
+	uint32_t n;
+	struct radiant_act_tx tx;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	messages(6);
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, mv, sizeof(mv), 0, burst, &n));
+	burst[2] ^= 0x01; /* a wrong session byte: check 3 */
+	zassert_ok(radiant_act_p70_encode(&req, frame));
+	(void)radiant_act_radiant_receive(&f.core, f.now, frame, 8);
+	zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_true(f.core.public_q.n > 0);
+
+	for (int i = 0; i < (int)RADIANT_ACT_STALE_MESSAGES; i++) {
+		message(&tx);
+		zassert_equal(tx.npackets, 1);
+		zassert_equal(tx.page, i % 2 == 0 ? RADIANT_ACT_PAGE_DISCOVERY
+						 : RADIANT_ACT_PAGE_STATUS,
+			      "message %d: page %u", i, tx.page);
+		if (tx.page == RADIANT_ACT_PAGE_STATUS) {
+			zassert_equal(tx.packets[0][4], RADIANT_ACT_R_STALE_SESSION);
+		}
+	}
+	message(&tx);
+	zassert_equal(tx.page, RADIANT_ACT_PAGE_MANUFACTURER, "the window is over");
+
+	/* at most one window in 16 messages: a second wrong byte now is not
+	 * answered */
+	zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_false(f.core.stale);
+}
+
+/* B3 with X_AUTH: the window starts at a W boundary of the message index and
+ * holds W messages. */
+ZTEST(act_fixes, test_stale_window_keyed_aligned)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+	uint8_t burst[24];
+	uint8_t page[8];
+	uint32_t n;
+	struct radiant_act_tx tx;
+	struct radiant_act_p49 sub;
+	int run_len = 0;
+	int first = -1;
+
+	start(true);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	messages(5); /* off a boundary: index 5 */
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, mv, sizeof(mv), 0, burst, &n));
+	burst[2] ^= 0x01;
+	(void)radiant_act_radiant_receive(&f.core, f.now, burst, 24);
+	zassert_true(f.core.stale);
+	for (int i = 0; i < 16; i++) {
+		radiant_act_page49(&f.core, 3, page);
+		zassert_ok(radiant_act_p49_decode(page, &sub));
+		message(&tx);
+		if (tx.page == RADIANT_ACT_PAGE_STATUS &&
+		    tx.packets[0][4] == RADIANT_ACT_R_STALE_SESSION) {
+			run_len++;
+		}
+		if ((tx.page == RADIANT_ACT_PAGE_DISCOVERY ||
+		     (tx.page == RADIANT_ACT_PAGE_STATUS &&
+		      tx.packets[0][4] == RADIANT_ACT_R_STALE_SESSION)) &&
+		    f.core.stale_on && first < 0) {
+			first = (int)sub.anchor.message_index;
+		}
+	}
+	zassert_true(first >= 0, "the window was sent");
+	zassert_equal(first % f.core.s28.w, 0, "starts at a window boundary (%d)", first);
+	zassert_equal(run_len, f.core.s28.w / 2, "W messages: page 48 and the answer, alternating");
+	zassert_false(f.core.stale);
+}
+
+/* B4: the age (14.1 check 7) before the role and the parameters. */
+ZTEST(act_fixes, test_age_before_opcode_checks)
+{
+	/* a rider may not Set Parameter, and parameter 0x63 does not exist:
+	 * both would refuse it, but it expired first */
+	static const uint8_t sp[] = { RADIANT_ACT_OP_SET_PARAMETER, 0x63, 1 };
+	uint8_t burst[24];
+	uint32_t n;
+	struct radiant_act_proc *p;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	/* max age code 1 = 10 ms; sent, lost, retransmitted 50 ms later */
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, sp, sizeof(sp), 1, burst, &n));
+	step_to(f.now + 50);
+	zassert_ok(radiant_act_ctl_retransmit(&f.ctl, f.now, n, burst));
+	p = radiant_act_radiant_receive(&f.core, f.now, burst, 24);
+	zassert_not_null(p);
+	zassert_equal(p->state, RADIANT_ACT_EXPIRED, "state %u reason %u", p->state,
+		      p->reason);
+
+	/* fresh, the same command meets the role check */
+	p = run(sp, sizeof(sp), 0);
+	zassert_equal(p->state, RADIANT_ACT_REJECTED);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
+}
+
+/* R-D 3: Set Parameter's value is the length its type fixes. */
+ZTEST(act_fixes, test_set_parameter_length)
+{
+	const struct radiant_act_param_def *pd;
+	struct radiant_act_fields fl;
+	struct radiant_act_proc *p;
+	uint8_t pid = 0;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_SERVICE);
+	/* a writable one-byte parameter */
+	for (uint8_t i = 1; i <= 10 && pid == 0; i++) {
+		pd = radiant_act_param_def(&f.core, i);
+		if (pd != NULL && (pd->flags & RADIANT_ACT_PD_WRITABLE) &&
+		    !(pd->flags & RADIANT_ACT_PD_LIST) && pd->value_length == 1) {
+			pid = i;
+		}
+	}
+	zassert_true(pid != 0, "a one-byte writable parameter");
+	pd = radiant_act_param_def(&f.core, pid);
+	{
+		/* two bytes where its type fixes one: the second is not 0xFF */
+		uint8_t sp[] = { RADIANT_ACT_OP_SET_PARAMETER, pid,
+				 (uint8_t)pd->def, 0x00 };
+
+		p = run(sp, sizeof(sp), 0);
+		zassert_equal(p->state, RADIANT_ACT_REJECTED);
+		zassert_equal(p->reason, RADIANT_ACT_R_INVALID_PARAMETER);
+	}
+	{
+		uint8_t sp[] = { RADIANT_ACT_OP_SET_PARAMETER, pid, (uint8_t)pd->def };
+
+		p = run(sp, sizeof(sp), 0);
+		zassert_not_equal(p->reason, RADIANT_ACT_R_INVALID_PARAMETER,
+				  "its own length (the 0xFF padding) is taken");
+	}
+	/* the decoder: on BLE a longer write is malformed, padding or not */
+	{
+		uint8_t body[] = { RADIANT_ACT_OP_SET_PARAMETER, pid, 1, 0xFF };
+
+		zassert_ok(radiant_act_body_decode(body, sizeof(body), false, NULL, NULL,
+						   NULL, &fl));
+		/* with no lookup the length is the rest: well formed */
+		zassert_false(fl.incomplete);
+	}
+}
+
+/* C1: an unauthenticated page 70 buys no more work than the public queue
+ * holds: 127 repeats of a 240-entry list are cut where it fills. */
+ZTEST(act_fixes, test_page70_bounded)
+{
+	struct radiant_act_p70 req = {
+		.command_type = RADIANT_ACT_REQ_DATA_PAGE, .serial = 0xFFFF,
+		.descriptor_1 = RADIANT_ACT_P_RESOLVED, .descriptor_2 = 0xFF,
+		.page = RADIANT_ACT_PAGE_VALUE, .times = 127,
+	};
+	uint8_t frame[8];
+	uint32_t dropped;
+	int i;
+
+	start(false);
+	zassert_ok(radiant_act_p70_encode(&req, frame));
+	dropped = f.core.dropped;
+	for (i = 0; i < 64 && f.core.dropped == dropped; i++) {
+		(void)radiant_act_radiant_receive(&f.core, f.now, frame, 8);
+		zassert_true(f.core.public_q.n <= RADIANT_ACT_PUBLIC_Q);
+	}
+	zassert_true(i < 64, "the queue filled");
+	zassert_equal(f.core.public_q.n, RADIANT_ACT_PUBLIC_Q, "filled, not past");
+	zassert_equal(f.core.dropped, dropped + 1u, "the cut is counted once");
+	/* another while full builds nothing, and is counted */
+	(void)radiant_act_radiant_receive(&f.core, f.now, frame, 8);
+	zassert_equal(f.core.public_q.n, RADIANT_ACT_PUBLIC_Q);
+	zassert_equal(f.core.dropped, dropped + 2u);
+}
+
+/* C5, C6, B2: a power loss ends an open window unseen and wipes its key;
+ * the port's scalar hook supplies the key, and its failure opens no
+ * RadiANT window. */
+ZTEST(act_fixes, test_window_scalar_and_power_loss)
+{
+	static const uint8_t zero[32];
+
+	start_io(false, &IO_SCALAR);
+	zassert_ok(radiant_act_open_window(&f.core, f.now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_equal(f.scalars, 1, "the hook gave the window's key");
+	zassert_equal(f.core.s28.win, RADIANT_ACT_WIN_TAKING);
+	zassert_equal(f.core.s28.scalar[0], 0x42);
+	{
+		uint8_t pub[32];
+		uint8_t set[36];
+
+		zassert_ok(radiant_act_public_key(f.core.s28.scalar, pub));
+		zassert_ok(radiant_act_key_set(pub, set));
+		zassert_mem_equal(set, f.core.s28.pub_set, 36);
+	}
+
+	radiant_act_power_loss(&f.core, f.now, 0);
+	zassert_equal(f.core.window, RADIANT_ACT_WINDOW_CLOSED);
+	zassert_equal(f.core.s28.win, RADIANT_ACT_WIN_NONE);
+	zassert_mem_equal(f.core.s28.scalar, zero, 32, "the private key is wiped");
+
+	/* the counter could not be written: no RadiANT side */
+	f.scalar_rc = -EIO;
+	zassert_ok(radiant_act_open_window(&f.core, f.now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_equal(f.core.s28.win, RADIANT_ACT_WIN_NONE);
+	zassert_mem_equal(f.core.s28.scalar, zero, 32);
+}
+
+/* B1: page 53's slot rows carry 0xFF in byte 6 (the total row's only). */
+ZTEST(act_fixes, test_page53_slot_rows)
+{
+	/* Query, page 53 descriptor 1: the private failed-tag rows */
+	struct radiant_act_p70 req = {
+		.command_type = RADIANT_ACT_REQ_DATA_PAGE, .serial = 0xFFFF,
+		.descriptor_1 = 1, .descriptor_2 = 0xFF,
+		.page = RADIANT_ACT_PAGE_FAULTS, .times = 1,
+	};
+	uint8_t page[8];
+	uint8_t q[8];
+	bool total = false, row = false;
+	struct radiant_act_tx tx;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_SERVICE);
+	f.core.rate.capped = 7;
+	zassert_ok(radiant_act_p70_encode(&req, page));
+	q[0] = RADIANT_ACT_OP_QUERY;
+	memcpy(&q[1], &page[1], 7);
+	(void)run(q, sizeof(q), 0);
+	for (int i = 0; i < 8; i++) {
+		message(&tx);
+		if (tx.npackets == 2 && tx.page == RADIANT_ACT_PAGE_FAULTS &&
+		    (tx.packets[0][1] >> 4) == 1u) {
+			if (tx.packets[0][2] == 0xFF) {
+				zassert_equal(tx.packets[0][6], 7, "the total row's count");
+				total = true;
+			} else {
+				zassert_equal(tx.packets[0][6], 0xFF, "a slot row's byte 6");
+				row = true;
+			}
+		}
+	}
+	zassert_true(total && row);
+}
+
+/* X1: a component with no battery declares mains (2) in declaration 4. */
+ZTEST(act_fixes, test_mains_declaration)
+{
+	uint8_t page[8];
+
+	start(false);
+	zassert_true(radiant_act_declaration(&f.core, 1, page));
+	zassert_equal(page[1], 4);
+	zassert_equal(page[2], 1, "a battery");
+	f.core.has_battery = false;
+	zassert_true(radiant_act_declaration(&f.core, 1, page));
+	zassert_equal(page[2], 2, "mains, not unknown");
+	zassert_equal(page[3] & 1u, 0, "no page 82");
+}
+
+/* R-D 10: the rate cap's count saturates at 0xFC, and a second later
+ * frames are verified again. */
+ZTEST(act_fixes, test_rate_cap_saturates)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 33 };
+	uint8_t burst[24];
+	uint32_t n;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, mv, sizeof(mv), 0, burst, &n));
+	burst[23] ^= 0x01;
+	for (int i = 0; i < 600; i++) {
+		(void)radiant_act_radiant_receive(&f.core, f.now, burst, 24);
+	}
+	zassert_equal(f.core.rate.capped, 0xFC);
+	step_to(f.now + 1100);
+	burst[23] ^= 0x01;
+	zassert_not_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+}
+
+/* R-D 4: the input map written by Set Parameter (parameter 9), read back,
+ * a bad entry refused, and teach writing an entry from a press. */
+ZTEST(act_fixes, test_input_map_and_teach)
+{
+	struct radiant_act_proc *p;
+	int slot;
+
+	start(false);
+	slot = controller(K_A, RADIANT_ACT_ROLE_SERVICE);
+	radiant_act_confirm_stationary(&f.core, f.now);
+	{
+		/* entry 0: this slot, control 2, any function: step +1 */
+		uint8_t sp[] = { RADIANT_ACT_OP_SET_PARAMETER, RADIANT_ACT_P_INPUT_MAP, 0,
+				 (uint8_t)slot, 2, 0xFF, 0x01, 1 };
+
+		p = run(sp, sizeof(sp), 0);
+		zassert_equal(p->state, RADIANT_ACT_COMPLETED, "state %u reason %u",
+			      p->state, p->reason);
+		zassert_true((f.core.map_used & 1u) != 0u);
+		zassert_equal(f.core.input_map[0][1], 2);
+		zassert_true(f.other_writes > 0, "the map is stored");
+	}
+	{
+		/* a reserved action (15) is invalid */
+		uint8_t sp[] = { RADIANT_ACT_OP_SET_PARAMETER, RADIANT_ACT_P_INPUT_MAP, 1,
+				 (uint8_t)slot, 2, 0xFF, 0x0F, 1 };
+
+		p = run(sp, sizeof(sp), 0);
+		zassert_equal(p->state, RADIANT_ACT_REJECTED);
+		zassert_equal(p->reason, RADIANT_ACT_R_INVALID_PARAMETER);
+		zassert_true((f.core.map_used & 2u) == 0u);
+	}
+	{
+		/* an index past the list */
+		uint8_t sp[] = { RADIANT_ACT_OP_SET_PARAMETER, RADIANT_ACT_P_INPUT_MAP,
+				 RADIANT_ACT_MAP_ENTRIES, (uint8_t)slot, 2, 0xFF, 1, 1 };
+
+		p = run(sp, sizeof(sp), 0);
+		zassert_equal(p->reason, RADIANT_ACT_R_OUT_OF_RANGE);
+	}
+
+	/* teach at the component: open, then a press is captured */
+	radiant_act_local_teach(&f.core, f.now, 0);
+	zassert_true(f.core.teach);
+	{
+		uint8_t in[] = { RADIANT_ACT_OP_INPUT, 1, 3, 1, 1, 1, 0 };
+
+		p = run(in, sizeof(in), 0);
+		zassert_not_null(p);
+		zassert_true(f.core.teach_has_heard, "the press is the one taught");
+		zassert_equal(f.core.teach_heard_control, 3);
+	}
+	radiant_act_local_teach(&f.core, f.now, 3); /* abandon */
+	zassert_false(f.core.teach);
+	/* teach times out by itself too */
+	radiant_act_local_teach(&f.core, f.now, 0);
+	step_to(f.now + RADIANT_ACT_TEACH_TIMEOUT_MS + 100);
+	zassert_false(f.core.teach);
+}
+
+/* C8: the pool holds every procedure something refers to, and more. */
+ZTEST(act_fixes, test_proc_pool_size)
+{
+	zassert_true(RADIANT_ACT_PROCS > RADIANT_ACT_SLOTS * RADIANT_ACT_RESULTS_KEPT +
+						 2u * RADIANT_ACT_GESTURES + 2u);
+	zassert_true(RADIANT_ACT_PROCS < 0xFFu, "indexes fit NO_PROC's byte");
+}
+
+/* C6: radiant_act_ctl_destroy leaves no key behind. */
+ZTEST(act_fixes, test_ctl_destroy_wipes)
+{
+	static const uint8_t zero[16];
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	radiant_act_ctl_destroy(&f.ctl);
+	zassert_mem_equal(f.ctl.k_slot, zero, 16);
+	zassert_false(f.ctl.have_session);
+}
+
+ZTEST_SUITE(act_fixes, NULL, NULL, NULL, NULL, NULL);

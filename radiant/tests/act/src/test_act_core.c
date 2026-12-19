@@ -132,11 +132,10 @@ static void messages(int n)
 	}
 }
 
-static int slot_paired(void)
+static int slot_paired_as(uint8_t role)
 {
 	int slot = radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
-					    RADIANT_ACT_ROUTE_APP,
-					    RADIANT_ACT_ROLE_RIDER, false);
+					    RADIANT_ACT_ROUTE_APP, role, false);
 
 	zassert_true(slot >= 0, "pair_radiant %d", slot);
 	radiant_act_ctl_init(&fx.ctl, K_SLOT, (uint8_t)slot,
@@ -145,6 +144,11 @@ static int slot_paired(void)
 	zassert_true(fx.ctl.have_session);
 	zassert_equal(fx.ctl.session_id, fx.core.session_id);
 	return slot;
+}
+
+static int slot_paired(void)
+{
+	return slot_paired_as(RADIANT_ACT_ROLE_RIDER);
 }
 
 static uint32_t send_body(const uint8_t *body, size_t len)
@@ -447,9 +451,27 @@ ZTEST(act_core, test_retained_block)
 	zassert_not_equal(fx.core.session_id, sid);
 	zassert_true(radiant_act_resume(&fx.core, &block));
 	zassert_equal(fx.core.session_id, sid);
-	/* the old counter stays used */
-	zassert_is_null(radiant_act_radiant_receive(&fx.core, fx.now, burst,
-						    24));
+	/* the control session resumes with the id (D1) */
+	zassert_true(radiant_act_slot_of(&fx.core, (uint8_t)slot)->session_active);
+	/* the old counter stays used: the same burst verifies (no bad tag
+	 * counted, so the key and the session id are right) and is dropped
+	 * as a replay, not run */
+	{
+		int handled = fx.kind.handled;
+		uint32_t tags = radiant_act_slot_of(&fx.core,
+						    (uint8_t)slot)->failed_tags;
+
+		zassert_is_null(radiant_act_radiant_receive(&fx.core, fx.now,
+							    burst, 24));
+		zassert_equal(radiant_act_slot_of(&fx.core,
+						  (uint8_t)slot)->failed_tags,
+			      tags, "a replay, not a bad tag");
+		zassert_equal(fx.kind.handled, handled);
+	}
+	/* and the next counter runs at once, with no Request Control */
+	wait_result(move_to(66), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.kind.position, 66);
 
 	/* a corrupted block is refused */
 	block.last[0] ^= 1;
