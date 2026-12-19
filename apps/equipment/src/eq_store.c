@@ -1,0 +1,247 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * eq_store.c - the core's NVM records in Zephyr settings (subtree "eq").
+ *
+ * Provenance: this project's own code; the records are the core's
+ * (radiant_act_core.h, enum radiant_act_nvm), packed by eq_glue.c.
+ *
+ *   eq/slot/<n>  struct eq_nvm_slot     a controller slot (10.3)
+ *   eq/params    struct eq_nvm_params   every parameter value (19)
+ *   eq/map       struct eq_nvm_map      the input map (16.3)
+ *   eq/lock      struct eq_nvm_lock     the lock (12.12)
+ *   eq/xauth     struct eq_nvm_xauth    root, generation, epoch (28.2.5)
+ *
+ * The core asks from its own context, which can be the eq thread on a radio
+ * slot: eq_store_note() only marks the record, and a work item packs it
+ * under the lock and writes it after. A failed X_AUTH write turns section
+ * 28's flash state off (fail closed, 28.2.4); a failed write of any other
+ * record is counted and tried again at the next change.
+ */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
+
+#include "eq_app.h"
+
+LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+
+/* What settings_load found, before the core is up. */
+static struct {
+	struct eq_nvm_slot slots[RADIANT_ACT_SLOTS];
+	uint32_t slots_have;
+	struct eq_nvm_params params;
+	bool params_have;
+	struct eq_nvm_map map;
+	bool map_have;
+	struct eq_nvm_lock lock;
+	bool lock_have;
+	struct eq_nvm_xauth xauth;
+	bool xauth_have;
+} loaded;
+
+/* Records waiting to be written: one bit per slot, then the rest. */
+#define DIRTY_PARAMS BIT(RADIANT_ACT_SLOTS + 0)
+#define DIRTY_MAP    BIT(RADIANT_ACT_SLOTS + 1)
+#define DIRTY_LOCK   BIT(RADIANT_ACT_SLOTS + 2)
+#define DIRTY_XAUTH  BIT(RADIANT_ACT_SLOTS + 3)
+BUILD_ASSERT(RADIANT_ACT_SLOTS + 4 <= 32, "dirty bits");
+
+static atomic_t dirty;
+static uint32_t failures;
+
+static int read_exact(settings_read_cb read_cb, void *cb_arg, size_t len,
+		      void *out, size_t want)
+{
+	if (len != want) {
+		return -EINVAL; /* another layout: ignored, the default stands */
+	}
+	return read_cb(cb_arg, out, want) == (ssize_t)want ? 0 : -EIO;
+}
+
+static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	const char *next;
+	int rc;
+
+	if (settings_name_steq(name, "slot", &next) && next != NULL) {
+		unsigned long i = strtoul(next, NULL, 10);
+
+		if (i >= RADIANT_ACT_SLOTS) {
+			return -EINVAL;
+		}
+		rc = read_exact(read_cb, cb_arg, len, &loaded.slots[i], sizeof(loaded.slots[i]));
+		if (rc == 0) {
+			loaded.slots_have |= BIT(i);
+		}
+		return rc;
+	}
+	if (settings_name_steq(name, "params", &next) && next == NULL) {
+		rc = read_exact(read_cb, cb_arg, len, &loaded.params, sizeof(loaded.params));
+		loaded.params_have = rc == 0;
+		return rc;
+	}
+	if (settings_name_steq(name, "map", &next) && next == NULL) {
+		rc = read_exact(read_cb, cb_arg, len, &loaded.map, sizeof(loaded.map));
+		loaded.map_have = rc == 0;
+		return rc;
+	}
+	if (settings_name_steq(name, "lock", &next) && next == NULL) {
+		rc = read_exact(read_cb, cb_arg, len, &loaded.lock, sizeof(loaded.lock));
+		loaded.lock_have = rc == 0;
+		return rc;
+	}
+	if (settings_name_steq(name, "xauth", &next) && next == NULL) {
+		rc = read_exact(read_cb, cb_arg, len, &loaded.xauth, sizeof(loaded.xauth));
+		loaded.xauth_have = rc == 0;
+		return rc;
+	}
+	return -ENOENT;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(eq, "eq", NULL, h_set, NULL, NULL);
+
+int eq_store_load(struct radiant_act_config *cfg)
+{
+	int rc = settings_subsys_init();
+
+	if (rc == 0) {
+		rc = settings_load_subtree("eq");
+	}
+	if (rc == 0 && loaded.xauth_have) {
+		(void)eq_nvm_xauth_config(cfg, &loaded.xauth);
+	}
+	return rc;
+}
+
+void eq_store_apply(struct radiant_act_core *c)
+{
+	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
+		if ((loaded.slots_have & BIT(i)) != 0u &&
+		    eq_nvm_slot_apply(c, i, &loaded.slots[i]) != 0) {
+			LOG_WRN("settings: slot %u not restored", i);
+		}
+	}
+	if (loaded.params_have) {
+		(void)eq_nvm_params_apply(c, &loaded.params);
+	}
+	if (loaded.map_have) {
+		(void)eq_nvm_map_apply(c, &loaded.map);
+	}
+	if (loaded.lock_have) {
+		(void)eq_nvm_lock_apply(c, &loaded.lock);
+	}
+	memset(&loaded, 0, sizeof(loaded)); /* K_slot does not linger in RAM */
+}
+
+uint32_t eq_store_failures(void)
+{
+	return failures;
+}
+
+/* The largest record, packed under the lock and written after it. */
+union rec {
+	struct eq_nvm_slot slot;
+	struct eq_nvm_params params;
+	struct eq_nvm_map map;
+	struct eq_nvm_lock lock;
+	struct eq_nvm_xauth xauth;
+};
+
+static void write_one(uint32_t bit)
+{
+	static union rec r;
+	char key[16];
+	size_t len;
+	int rc;
+	struct eq_glue *g = eq_lock();
+
+	if (bit == DIRTY_PARAMS) {
+		eq_nvm_params_pack(&g->core, &r.params);
+		len = sizeof(r.params);
+		strcpy(key, "eq/params");
+	} else if (bit == DIRTY_MAP) {
+		eq_nvm_map_pack(&g->core, &r.map);
+		len = sizeof(r.map);
+		strcpy(key, "eq/map");
+	} else if (bit == DIRTY_LOCK) {
+		eq_nvm_lock_pack(&g->core, &r.lock);
+		len = sizeof(r.lock);
+		strcpy(key, "eq/lock");
+	} else if (bit == DIRTY_XAUTH) {
+		eq_nvm_xauth_pack(&g->core, &r.xauth);
+		len = sizeof(r.xauth);
+		strcpy(key, "eq/xauth");
+	} else {
+		uint8_t i = (uint8_t)(31u - __builtin_clz(bit));
+
+		eq_nvm_slot_pack(&g->core.slots[i], &r.slot);
+		len = sizeof(r.slot);
+		(void)snprintf(key, sizeof(key), "eq/slot/%u", i);
+	}
+	eq_unlock();
+
+	rc = settings_save_one(key, &r, len);
+	memset(&r, 0, sizeof(r));
+	if (rc != 0) {
+		failures++;
+		LOG_ERR("settings: %s write failed (%d)", key, rc);
+		if (bit == DIRTY_XAUTH) {
+			g = eq_lock();
+			radiant_act_set_flash_ok(&g->core, false);
+			eq_unlock();
+		}
+	}
+}
+
+static void store_fn(struct k_work *w)
+{
+	uint32_t d = (uint32_t)atomic_set(&dirty, 0);
+
+	ARG_UNUSED(w);
+	while (d != 0u) {
+		uint32_t bit = d & (~d + 1u);
+
+		d &= ~bit;
+		write_one(bit);
+	}
+}
+
+static K_WORK_DEFINE(store_work, store_fn);
+
+int eq_store_note(void *user, uint8_t record, uint8_t index)
+{
+	uint32_t bit;
+
+	ARG_UNUSED(user);
+	switch (record) {
+	case RADIANT_ACT_NVM_SLOT:
+		if (index >= RADIANT_ACT_SLOTS) {
+			return -EINVAL;
+		}
+		bit = BIT(index);
+		break;
+	case RADIANT_ACT_NVM_PARAMS:
+		bit = DIRTY_PARAMS;
+		break;
+	case RADIANT_ACT_NVM_INPUT_MAP:
+		bit = DIRTY_MAP;
+		break;
+	case RADIANT_ACT_NVM_LOCK:
+		bit = DIRTY_LOCK;
+		break;
+	case RADIANT_ACT_NVM_XAUTH:
+		bit = DIRTY_XAUTH;
+		break;
+	default:
+		return -EINVAL;
+	}
+	(void)atomic_or(&dirty, (atomic_val_t)bit);
+	(void)k_work_submit(&store_work);
+	return 0;
+}

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/equipment's kernel-free half and the stub kind. Reached by the ztest
+# job's `-T app/apps/equipment/tests`.
+tests:
+  equipment.glue:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - equipment

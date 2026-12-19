@@ -146,7 +146,9 @@
 # 2026-12-19 (bluefin ec3a, EC plan 3a): 71, radiant.unit.mpsl_ext and radiant.gate.ext.
 # 2026-12-19 (bluefin ec3b, EC plan 3b): 72, radiant.act (radiant/tests/act: the
 # Equipment Component codecs, keys, component core and controller).
-min_scenarios: 72
+# 2026-12-19 (bluefin ec3d, EC plan 3d): 74, equipment.glue (apps/equipment/tests/glue)
+# and remote.link (apps/remote/tests/link), through their two new -T roots.
+min_scenarios: 74
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -557,7 +559,8 @@ min_scenarios: 72
 # 2026-12-19 (bluefin ec3a, EC plan 3a): +1871 (radiant.unit.mpsl_ext 1750 and
 # radiant.gate.ext 121, both new).
 # 2026-12-19 (bluefin ec3b, EC plan 3b): +22 (radiant.act, new).
-min_testcases: 30778
+# 2026-12-19 (bluefin ec3d, EC plan 3d): +16 (equipment.glue 9 and remote.link 7, new).
+min_testcases: 30794
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1448,3 +1451,12 @@ min_cases.radiant.unit.mpsl_ext: 1750
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
 min_cases.radiant.gate.ext: 121
+
+# equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
+# glue - the channel period per kind, the standby grid, burst assembly, the NVM
+# records across a power cycle, the retained session block - with the stub kind.
+min_cases.equipment.glue: 9
+# remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
+# equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
+# acknowledgement, a stored pairing, a new session at the component.
+min_cases.remote.link: 7

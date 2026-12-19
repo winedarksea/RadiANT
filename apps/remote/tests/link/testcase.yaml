@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/remote's kernel-free half against apps/equipment's. Reached by the
+# ztest job's `-T app/apps/remote/tests`.
+tests:
+  remote.link:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - remote

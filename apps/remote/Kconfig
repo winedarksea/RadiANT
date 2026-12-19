@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/remote: levers and remotes, the RadiANT controller of an Equipment
+# Component (README.md).
+
+menu "Equipment Component remote"
+
+config REMOTE_DEVICE_TYPE
+	hex "device type of the component to pair with (0: name it at `rm pair`)"
+	range 0x00 0x7f
+	default 0x00
+	help
+	  The search's device type: 0x73 dropper, 0x74 suspension, 0x63
+	  brake, 0x64 aero, 0x65 tire, 0x66 strength, 0x67 gear changer,
+	  0x62 fan (section 12.1). It also gives the channel period (section
+	  13.1).
+
+config REMOTE_PERIOD
+	int "channel period for a device type without a known one, counts"
+	range 273 65535
+	default 8192
+
+config REMOTE_KEEPALIVE_MS
+	int "keep-alive of a held control, milliseconds"
+	range 20 2000
+	default 100
+	help
+	  A held control sends *held* this often (section 16.2); the
+	  component's own interval is its declaration 17.
+
+config REMOTE_LINGER_MS
+	int "the channel stays open this long after the last activity, ms"
+	range 0 600000
+	default 3000
+	help
+	  The `ri` link of the Phase 0B spike: closed between presses, opened
+	  by a press, the frame queued before the search finds the master and
+	  sent in the reply slot of the first beacon it hears. Kept open a
+	  while after, so a burst of presses pays one search.
+
+config REMOTE_FN_SW0
+	hex "function of sw0 (control 0)"
+	range 0x00 0xff
+	default 0x0a
+	help
+	  Section 16.1: 0x09 primary, 0x0a increase, 0x0b decrease, 0x0c
+	  mode, 0x10-0x15 the gear changer's.
+
+config REMOTE_FN_SW1
+	hex "function of sw1 (control 1)"
+	range 0x00 0xff
+	default 0x0b
+
+config REMOTE_FN_SW2
+	hex "function of sw2 (control 2)"
+	range 0x00 0xff
+	default 0x09
+
+config REMOTE_FN_SW3
+	hex "function of sw3 (control 3)"
+	range 0x00 0xff
+	default 0x0c
+
+config REMOTE_SETTINGS
+	bool "keep the pairing, the counter block and the session in settings"
+	depends on SETTINGS
+
+config REMOTE_SHELL
+	bool "the `rm` shell: status, pair, press, forget"
+	depends on SHELL
+
+config REMOTE_UF2_REBOOT
+	bool "Shell command `rm uf2`: reboot into the UF2 bootloader"
+	depends on SOC_NRF52840 && REMOTE_SHELL
+	select REBOOT
+	help
+	  Writes 0x57 (DFU_MAGIC_UF2_RESET) to GPREGRET and reboots, so the
+	  Adafruit nRF52 bootloader on a Pro Micro or Feather mounts its
+	  drive without a RESET button. The Pro Micro has no button at all:
+	  its images must carry this (CMakeLists.txt refuses one without).
+
+module = REMOTE
+module-str = remote
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu
+
+source "Kconfig.zephyr"

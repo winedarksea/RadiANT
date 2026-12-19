@@ -1,0 +1,382 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/equipment's kernel-free half on native_sim: eq_glue.c (the channel
+ * period, the standby grid's thinning, inbound burst assembly, the stored
+ * records and the retained session) with the stub kind (kind_stub.c),
+ * against the radiant module's core and controller compiled unmodified.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_auth.h>
+#include <radiant/radiant_act_controller.h>
+
+#include "eq_glue.h"
+#include "kind_stub.h"
+
+static const uint8_t K_SLOT[16] = {
+	0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+	0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF,
+};
+
+#define DEVNUM 0x4321u
+
+static struct eq_glue g;
+static struct radiant_act_ctl ctl;
+static uint32_t rng = 0x2468ACE1u;
+static int64_t now;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	(void)user;
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return bits >= 32 ? rng : (rng & ((1u << bits) - 1u));
+}
+
+static const struct radiant_act_io IO = { .random = rnd };
+
+static void start(uint32_t observer_period, uint32_t awake_ms)
+{
+	struct radiant_act_config cfg;
+
+	eq_glue_config(&eq_kind, &cfg);
+	cfg.devnum = DEVNUM;
+	if (observer_period != 0u) {
+		cfg.observer_period = observer_period;
+	}
+	cfg.awake_ms = awake_ms;
+	now = 1000;
+	zassert_ok(eq_glue_init(&g, &eq_kind, &cfg, &IO, now));
+	zassert_ok(eq_kind.init(&g.core));
+}
+
+/* One radio slot: the message the controller hears, then the period. */
+static bool slot(uint32_t step_ms)
+{
+	struct radiant_act_tx tx;
+	uint8_t buf[16];
+	bool have = eq_glue_slot(&g, now, &tx);
+
+	if (have && ctl.devnum != 0u) {
+		memcpy(buf, tx.packets[0], 8);
+		if (tx.npackets == 2u) {
+			memcpy(&buf[8], tx.packets[1], 8);
+		}
+		(void)radiant_act_ctl_hear(&ctl, now, buf, 8u * tx.npackets, NULL);
+	}
+	now += step_ms;
+	radiant_act_advance(&g.core, now);
+	return have;
+}
+
+static void slots(int n, uint32_t step_ms)
+{
+	for (int i = 0; i < n; i++) {
+		(void)slot(step_ms);
+	}
+}
+
+/* A command as the radio delivers it: three burst packets. */
+static uint32_t command(const uint8_t *body, size_t len)
+{
+	uint8_t burst[24];
+	uint32_t counter;
+
+	zassert_ok(radiant_act_ctl_command(&ctl, now, body, len, 0, burst, &counter));
+	zassert_is_null(eq_glue_burst(&g, now, 0, false, &burst[0]));
+	zassert_is_null(eq_glue_burst(&g, now, 1, false, &burst[8]));
+	zassert_not_null(eq_glue_burst(&g, now, 2, true, &burst[16]));
+	return counter;
+}
+
+static uint8_t result_of(uint32_t counter, int max_slots, uint32_t step_ms)
+{
+	uint8_t state = RADIANT_ACT_STATE_NONE;
+	uint8_t reason = 0;
+
+	for (int i = 0; i < max_slots; i++) {
+		if (radiant_act_ctl_result(&ctl, counter, &state, &reason) &&
+		    radiant_act_state_terminal(state)) {
+			break;
+		}
+		(void)slot(step_ms);
+	}
+	return state;
+}
+
+static const uint8_t RC[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF };
+
+static void request_control(void)
+{
+	zassert_equal(result_of(command(RC, sizeof(RC)), 40, 250), RADIANT_ACT_COMPLETED);
+}
+
+/* A RadiANT slot given directly (the app route), and its control session. */
+static int paired_slot(void)
+{
+	int s = radiant_act_pair_radiant(&g.core, now, K_SLOT, RADIANT_ACT_ROUTE_APP,
+					 RADIANT_ACT_ROLE_RIDER, false);
+
+	zassert_true(s >= 0, "pair_radiant %d", s);
+	radiant_act_ctl_init(&ctl, K_SLOT, (uint8_t)s, g.core.device_type, DEVNUM, 0, NULL);
+	zassert_ok(radiant_act_ctl_set_session(&ctl, g.core.session_id));
+	request_control();
+	return s;
+}
+
+static void before(void *f)
+{
+	(void)f;
+	memset(&ctl, 0, sizeof(ctl));
+}
+
+ZTEST_SUITE(eq_glue, NULL, NULL, before, NULL, NULL);
+
+ZTEST(eq_glue, test_period_per_kind)
+{
+	bool grid = false;
+
+	zassert_equal(eq_glue_period(RADIANT_ACT_PERIOD_STANDBY, &grid), 273);
+	zassert_true(grid);
+	zassert_equal(eq_glue_period(4096, &grid), 4096);
+	zassert_false(grid);
+	zassert_equal(eq_glue_period(8192, &grid), 8192);
+	zassert_false(grid);
+	zassert_equal(eq_glue_period(0, &grid), 8192, "no period: the fan's 4 Hz");
+	zassert_equal(eq_glue_period(100000, NULL), 8192);
+}
+
+ZTEST(eq_glue, test_stub_kind_config)
+{
+	struct radiant_act_config cfg;
+
+	eq_glue_config(&eq_kind, &cfg);
+	zassert_equal(cfg.kind, STUB_KIND);
+	zassert_true(cfg.device_type != 0u, "a manufacturer kind needs its own type");
+	zassert_true(cfg.has_lock);
+	zassert_true(cfg.moving);
+	start(0, 0);
+	zassert_equal(g.core.device_type, cfg.device_type);
+	zassert_false(g.grid, "the stub runs at 4 Hz unless EQUIPMENT_STUB_GRID");
+	zassert_equal(g.period, 8192);
+	zassert_equal(eq_glue_every(&g), 1);
+}
+
+/* Every slot is a message on a non-grid kind. */
+ZTEST(eq_glue, test_every_slot_a_message)
+{
+	start(4096, 0);
+	for (int i = 0; i < 20; i++) {
+		zassert_true(slot(125));
+	}
+	zassert_equal(g.n.messages, 20);
+	zassert_equal(g.n.left_out, 0);
+}
+
+/* The standby grid: awake every slot, then in standby one slot in 30, and
+ * with the radio thinned each radio slot runs 30 core slots, one message. */
+ZTEST(eq_glue, test_standby_grid_thins)
+{
+	start(RADIANT_ACT_PERIOD_STANDBY, 1000);
+	zassert_true(g.grid);
+	zassert_equal(g.period, 273);
+	radiant_act_confirm_stationary(&g.core, now);   /* awake for 1 s */
+	zassert_equal(eq_glue_every(&g), 1);
+	slots(30, 8);
+	now += 1200;
+	radiant_act_advance(&g.core, now);
+	zassert_true(radiant_act_standby(&g.core));
+	zassert_equal(eq_glue_every(&g), EQ_GRID_EVERY);
+	eq_glue_set_every(&g, EQ_GRID_EVERY);
+
+	uint32_t msgs = g.n.messages;
+	uint32_t left = g.n.left_out;
+
+	for (int i = 0; i < 10; i++) {
+		zassert_true(slot(250), "a thinned radio slot always carries a message");
+	}
+	zassert_equal(g.n.messages - msgs, 10);
+	zassert_equal(g.n.left_out - left, 10 * (EQ_GRID_EVERY - 1));
+
+	/* A window wakes the grid (28.1.1): every slot again. */
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_equal(eq_glue_every(&g), 1);
+}
+
+/* Bursts: three packets in order make a command; anything else is dropped
+ * and counted, and the next start recovers. */
+ZTEST(eq_glue, test_burst_assembly)
+{
+	static const uint8_t move[] = { RADIANT_ACT_OP_MOVE_TO, 40 };
+	uint8_t burst[24];
+	uint32_t counter;
+	uint32_t whole;
+	uint32_t broken;
+
+	start(0, 0);
+	(void)paired_slot();
+	whole = g.n.rx_bursts;
+	broken = g.n.rx_broken;
+
+	/* a continuation with no start */
+	zassert_is_null(eq_glue_burst(&g, now, 1, false, burst));
+	zassert_is_null(eq_glue_burst(&g, now, 2, true, burst));
+	zassert_equal(g.n.rx_bursts, whole);
+	zassert_true(g.n.rx_broken > broken);
+
+	/* a burst that ends after two packets */
+	broken = g.n.rx_broken;
+	zassert_ok(radiant_act_ctl_command(&ctl, now, move, sizeof(move), 0, burst, &counter));
+	zassert_is_null(eq_glue_burst(&g, now, 0, false, &burst[0]));
+	zassert_is_null(eq_glue_burst(&g, now, 1, true, &burst[8]));
+	zassert_equal(g.n.rx_bursts, whole);
+	zassert_equal(g.n.rx_broken, broken + 1u);
+
+	/* the same command whole */
+	counter = command(move, sizeof(move));
+	zassert_equal(g.n.rx_bursts, whole + 1u);
+	zassert_equal(result_of(counter, 40, 250), RADIANT_ACT_COMPLETED);
+	zassert_equal(stub_state()->position, 40);
+}
+
+/* A single frame reaches the core: a public page 70 asks for page 48. */
+ZTEST(eq_glue, test_frame_request)
+{
+	struct radiant_act_p70 r = {
+		.command_type = 1, .serial = 0xFFFF, .descriptor_1 = 0xFF,
+		.descriptor_2 = 0xFF, .page = RADIANT_ACT_PAGE_DISCOVERY, .times = 2,
+	};
+	uint8_t frame[8];
+	bool seen48 = false;
+
+	start(0, 0);
+	slots(4, 250); /* past the first page 48 after the start */
+	zassert_ok(radiant_act_p70_encode(&r, frame));
+	(void)eq_glue_frame(&g, now, frame);
+	zassert_equal(g.n.rx_frames, 1);
+	for (int i = 0; i < 4 && !seen48; i++) {
+		struct radiant_act_tx tx;
+
+		(void)eq_glue_slot(&g, now, &tx);
+		seen48 = tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY;
+		now += 250;
+	}
+	zassert_true(seen48, "page 48 answers the request");
+}
+
+/* The stored records: a slot packed, a power cycle (a new core and a new
+ * session), the slot applied: the controller's commands verify again once
+ * it hears the new session's page 48. */
+ZTEST(eq_glue, test_slot_record_survives_power_cycle)
+{
+	static const uint8_t move[] = { RADIANT_ACT_OP_MOVE_TO, 7 };
+	struct eq_nvm_slot rec;
+	struct eq_nvm_lock lock;
+	struct eq_nvm_params params;
+	struct eq_nvm_map map;
+	uint32_t old_session;
+	int s;
+
+	start(0, 0);
+	s = paired_slot();
+	g.core.locked = true;
+	eq_nvm_slot_pack(&g.core.slots[s], &rec);
+	eq_nvm_lock_pack(&g.core, &lock);
+	eq_nvm_params_pack(&g.core, &params);
+	eq_nvm_map_pack(&g.core, &map);
+	zassert_equal(rec.version, EQ_NVM_VERSION);
+	zassert_mem_equal(rec.k_slot, K_SLOT, 16);
+	old_session = g.core.session_id;
+
+	start(0, 0);
+	zassert_not_equal(g.core.session_id, old_session, "a cold start draws a new session");
+	zassert_equal(radiant_act_used_slots(&g.core), 0);
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_ok(eq_nvm_lock_apply(&g.core, &lock));
+	zassert_ok(eq_nvm_params_apply(&g.core, &params));
+	zassert_ok(eq_nvm_map_apply(&g.core, &map));
+	zassert_equal(radiant_act_used_slots(&g.core), 1);
+	zassert_true(g.core.locked);
+	g.core.locked = false;
+
+	slots(4, 250); /* page 48: the controller moves to the new session */
+	zassert_equal(ctl.session_id, g.core.session_id);
+	/* a new session: no control session until Request Control */
+	zassert_equal(result_of(command(move, sizeof(move)), 40, 250), RADIANT_ACT_REJECTED);
+	request_control();
+	zassert_equal(result_of(command(move, sizeof(move)), 40, 250), RADIANT_ACT_COMPLETED);
+	zassert_equal(stub_state()->position, 7);
+
+	/* a record of another layout is refused, the slot left alone */
+	rec.version = EQ_NVM_VERSION + 1u;
+	zassert_equal(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec), -EINVAL);
+	zassert_equal(radiant_act_used_slots(&g.core), 1);
+}
+
+/* The retained block: after a warm reset the session id and the counters
+ * resume, so the controller's next command verifies with no page 48. */
+ZTEST(eq_glue, test_retained_session_resumes)
+{
+	static const uint8_t move[] = { RADIANT_ACT_OP_MOVE_TO, 9 };
+	struct radiant_act_retained ret;
+	struct eq_nvm_slot rec;
+	uint32_t session;
+	int s;
+
+	start(0, 0);
+	s = paired_slot();
+	zassert_equal(result_of(command(move, sizeof(move)), 40, 250), RADIANT_ACT_COMPLETED);
+	radiant_act_retain(&g.core, &ret);
+	eq_nvm_slot_pack(&g.core.slots[s], &rec);
+	session = g.core.session_id;
+
+	start(0, 0);
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_true(eq_glue_resume(&g, &ret));
+	zassert_equal(g.core.session_id, session);
+	zassert_true(g.core.slots[s].session_active, "the control session resumes too");
+
+	/* the controller never heard a new page 48, and asks nothing again */
+	static const uint8_t back[] = { RADIANT_ACT_OP_MOVE_TO, 3 };
+	uint32_t counter = command(back, sizeof(back));
+
+	zassert_equal(result_of(counter, 40, 250), RADIANT_ACT_COMPLETED);
+	zassert_equal(stub_state()->position, 3);
+
+	/* a block that fails its check starts a new session */
+	ret.session_id ^= 1u;
+	start(0, 0);
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_false(eq_glue_resume(&g, &ret));
+	zassert_false(g.core.slots[s].session_active);
+}
+
+/* 28.2.5: the root, its generation and the epoch as one record, back into
+ * the next start's configuration. */
+ZTEST(eq_glue, test_xauth_record)
+{
+	struct eq_nvm_xauth x;
+	struct radiant_act_config cfg;
+
+	start(0, 0);
+	g.core.s28.has_root = true;
+	memset(g.core.s28.k_bcast, 0x5A, 16);
+	g.core.s28.generation = 6;
+	g.core.s28.epoch = 2;
+	eq_nvm_xauth_pack(&g.core, &x);
+	zassert_equal(x.generation, 6);
+	zassert_equal(x.epoch, 2);
+
+	eq_glue_config(&eq_kind, &cfg);
+	zassert_ok(eq_nvm_xauth_config(&cfg, &x));
+	zassert_true(cfg.has_root);
+	zassert_equal(cfg.generation, 6);
+	zassert_equal(cfg.k_bcast[15], 0x5A);
+	x.version = 0;
+	zassert_equal(eq_nvm_xauth_config(&cfg, &x), -EINVAL);
+}

@@ -1,0 +1,217 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * rm_link.h - the kernel-free half of apps/remote: one remote (a lever, a
+ * button pod) as the RadiANT controller of one Equipment Component.
+ *
+ * Provenance: this project's own specification, docs/radiant-actuator.md
+ * sections 14.4 (page 35, `ri`), 16 (the Input class, the control
+ * description), 22 (page 70) and 28.1 (pairing on RadiANT); the controller
+ * side is radiant_act_controller.h. Ported in spirit from the Phase 0B
+ * spike remote (archive/spikes/act_latency/src/remote.c): its `ri` link
+ * (open on a press, the frame queued before sync, close after) is kept; its
+ * spike opcodes, fixed key and bench counters are not.
+ *
+ * What it does:
+ *   - Pairing (CONFIG_RADIANT_SEC_PAIRING_X25519): a window found by search
+ *     (radiant_act_pairer), then the join: Request Control naming the
+ *     description revision; *rejected: not configured* sends the control
+ *     description (records 0, 1.., 7) and asks again. The first tagged
+ *     answer confirms the slot (28.1.6).
+ *   - Inputs: a press, a hold and a release of a control are page 35
+ *     frames (radiant_act_ctl_ri), one per reply slot, *held* at the
+ *     keep-alive interval while the control is down. A frame not
+ *     acknowledged goes again, unchanged, until the input's maximum age.
+ *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the
+ *     remote asks for page 48 with page 70 before it sends an input.
+ *   - Persistence through io.persist: the pairing, the counter block end
+ *     (advance before use), the last session id and the root.
+ *
+ * One transmit slot: one frame or burst outstanding; what comes next waits
+ * in a short queue. The caller sends what io.send_frame / io.send_burst
+ * hand it in the next reply slot, and reports the outcome with
+ * rm_link_sent().
+ */
+#ifndef RM_LINK_H_
+#define RM_LINK_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RM_CONTROLS_MAX   16u
+#define RM_QUEUE          6u
+#define RM_INPUT_MAX_AGE_MS 1000  /* the larger of 1 s and 4 standby beacons */
+#define RM_RETRY_MS       300     /* a command with no answer goes again */
+#define RM_JOIN_STEPS     10u
+
+/* A control: its id (0-15) and the function its maker gives it (16.1). */
+struct rm_control {
+	uint8_t id;
+	uint8_t function;
+};
+
+#define RM_PAIRING_VERSION 1u
+
+/* What survives a power cycle. */
+struct rm_pairing {
+	uint8_t version;
+	uint8_t valid;
+	uint8_t device_type;
+	uint8_t slot;
+	uint16_t devnum;
+	uint16_t period;          /* the channel period to open at */
+	uint8_t k_slot[16];
+	uint32_t counter_end;     /* the counter block's end (controller.h) */
+	uint8_t have_session;
+	uint32_t session_id;      /* the last page 48 heard */
+	uint8_t has_root;
+	uint8_t w;
+	uint32_t generation;
+	uint8_t k_bcast[16];
+};
+
+struct rm_io {
+	void *user;
+	/* An 8-byte frame (page 35, 61 or 70) as acknowledged data in the next
+	 * reply slot. 0, or the queue keeps it and offers it again. */
+	int (*send_frame)(void *user, const uint8_t frame[8]);
+	/* A 24-byte page 32 command as a 3-packet burst. */
+	int (*send_burst)(void *user, const uint8_t burst[24]);
+	/* Store the pairing record (called with every change). May be NULL. */
+	void (*persist)(void *user, const struct rm_pairing *p);
+};
+
+enum rm_state {
+	RM_UNPAIRED = 0,
+	RM_PAIRING,     /* a window: search, keys, result */
+	RM_JOINING,     /* Request Control and the description */
+	RM_READY,
+	RM_FAILED,      /* the last pairing failed; rm_link_pair() again */
+};
+
+enum rm_item_kind {
+	RM_ITEM_FRAME = 0,  /* page 70 */
+	RM_ITEM_PAIR,       /* a pairer reply (page 61): acked() reports it */
+	RM_ITEM_RI,         /* an input frame, resent until its age runs out */
+	RM_ITEM_COMMAND,    /* a page 32 burst, retransmitted with its age */
+};
+
+struct rm_item {
+	uint8_t kind;
+	uint8_t len;        /* 8 or 24 */
+	uint8_t control;    /* RM_ITEM_RI: the control index and the action */
+	uint8_t action;
+	uint8_t data[24];
+	uint32_t counter;
+	int64_t t0;
+};
+
+struct rm_counts {
+	uint32_t presses;
+	uint32_t frames;        /* sent and acknowledged */
+	uint32_t failed;        /* sent and not acknowledged */
+	uint32_t expired;       /* inputs given up past their age */
+	uint32_t commands;
+	uint32_t results;       /* tagged results heard */
+	uint32_t refused;       /* results other than completed */
+	uint32_t session_asks;  /* page 70 asks for page 48 */
+	uint32_t dropped;       /* queue full */
+};
+
+struct rm_link {
+	enum rm_state state;
+	struct rm_pairing p;
+	struct radiant_act_ctl ctl;
+	bool ctl_ready;
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	struct radiant_act_pairer pairer;
+	bool pairer_on;
+	bool pairer_reply_out;
+#endif
+	struct rm_io io;
+	const struct rm_control *controls;
+	uint8_t ncontrols;
+	uint8_t revision;        /* our description's revision */
+	uint16_t manufacturer;
+	uint16_t model;
+	uint32_t identity;       /* record 7 */
+	uint32_t keepalive_ms;
+
+	/* the join: steps of 0xFF Request Control, or a record number */
+	uint8_t plan[RM_JOIN_STEPS];
+	uint8_t plan_n;
+	uint8_t plan_i;
+	bool step_out;
+	uint32_t step_counter;
+	int64_t step_t;
+	bool first_rc_answered;
+	bool described;
+
+	/* the transmit queue; [head] is outstanding when `busy` */
+	struct rm_item q[RM_QUEUE];
+	uint8_t q_head;
+	uint8_t q_n;
+	bool busy;
+	int64_t asked_session_t;
+
+	/* inputs */
+	uint8_t press_id[RM_CONTROLS_MAX];
+	bool down[RM_CONTROLS_MAX];
+	int64_t press_t0[RM_CONTROLS_MAX];
+	int64_t held_t[RM_CONTROLS_MAX];
+
+	uint8_t last_state;      /* the newest result heard */
+	uint8_t last_reason;
+	struct rm_counts n;
+};
+
+/* The channel period for a component's device type (section 13.1): the
+ * observer period, 8190 for the standby-grid kinds. `fallback` otherwise. */
+uint16_t rm_period_for(uint8_t device_type, uint16_t fallback);
+
+/* `restored`: the stored pairing, or NULL. `controls`: this remote's
+ * controls, in the order of its description. */
+void rm_link_init(struct rm_link *l, const struct rm_io *io,
+		  const struct rm_control *controls, uint8_t ncontrols,
+		  uint8_t revision, uint32_t identity,
+		  const struct rm_pairing *restored);
+
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+/* Open a pairing on this side: `window` RADIANT_ACT_WINDOW_REMOTE or _APP,
+ * `kind` 0 for any, `scalar` a fresh X25519 private key, `device_type` and
+ * `period` the channel the caller searches on. Forgets the old pairing. */
+int rm_link_pair(struct rm_link *l, int64_t now, uint8_t window, uint8_t kind,
+		 const uint8_t scalar[32], uint8_t device_type, uint16_t period);
+/* The search acquired a master: true when it is the one to pair with. */
+bool rm_link_candidate(struct rm_link *l, int64_t now, uint16_t devnum);
+#endif
+
+/* A message of the master tracked (8 bytes, or 16 for a tagged page). */
+void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
+		  const uint8_t *data, size_t len);
+/* The outstanding frame or burst ended: acknowledged (`ok`) or not. */
+void rm_link_sent(struct rm_link *l, int64_t now, bool ok);
+/* Control `index` (into `controls`): 1 pressed, 0 released. -ENOTCONN
+ * unpaired, -EAGAIN not ready yet (it still asks for the session). */
+int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed);
+/* Run what is due: the pairer, the join, keep-alives, resends, the queue. */
+void rm_link_tick(struct rm_link *l, int64_t now);
+
+/* True while the channel should stay open: a window, the join, a queued
+ * frame, a control held, or no session to send under. */
+bool rm_link_busy(const struct rm_link *l);
+/* Forget the pairing. */
+void rm_link_forget(struct rm_link *l);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RM_LINK_H_ */
