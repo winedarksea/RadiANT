@@ -874,4 +874,26 @@ ZTEST(fan_kind, test_fault_ends_an_increase)
 	zassert_true((double)fx.fan.requested <= fx.fan.speed);
 }
 
+/* The fan's hook: a decrease in flight goes on under a fault (12.6). */
+ZTEST(fan_kind, test_fault_keeps_a_decrease)
+{
+	struct radiant_act_fault f = { .severity = 2, .part = 1, .failure = 1,
+				       .maker_code = 0xFF };
+	struct radiant_act_proc *go;
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(slot, 100), ST(EXECUTING), R(NONE));
+	advance(20000, 5);
+	go = set_speed(slot, 30);
+	expect(go, ST(EXECUTING), R(NONE));
+	advance(100, 5);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	expect(go, ST(EXECUTING), R(NONE));
+	advance(20000, 5);
+	zassert_equal(go->state, ST(COMPLETED));
+	zassert_equal(fx.fan.requested, 30);
+}
+
 ZTEST_SUITE(fan_kind, NULL, NULL, NULL, NULL, NULL);

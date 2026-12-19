@@ -2735,6 +2735,18 @@ class Phase4ReviewTests(unittest.TestCase):
         c.raise_fault(severity=2, part=1, failure=1)
         self.assertEqual((m.state, m.reason), (A.FAILED, A.R_FAULT))
         self.assertLessEqual(c.requested, c.speed)
+        # a decrease goes on under the fault (12.6)
+        c = make("fan", steps=0)
+        ctl = radiant(c)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(20000)
+        run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 30})
+        m = c.motion
+        c.advance(100)
+        c.raise_fault(severity=2, part=1, failure=1)
+        self.assertEqual(m.state, A.EXECUTING)
+        c.advance(20000)
+        self.assertEqual((m.state, c.speed), (A.COMPLETED, 30.0))
 
     # --- brake ---
 
@@ -2985,10 +2997,11 @@ class Phase4ReviewTests(unittest.TestCase):
         c.next_attempt = 0x10000
         c.begin_attempt()
         sid = c.session_id
+        n = len(c.attempts)
         c.end_set(A.SET_END_COMMAND)         # T3: no ID left for the partial
         self.assertEqual(c.sets[-1]["end_reason"], A.SET_END_SESSION)
         self.assertNotEqual(c.session_id, sid)
-        self.assertNotEqual(c.attempts[-1]["partial"], 1)
+        self.assertEqual(len(c.attempts), n)
 
     def test_t6_a_holds_rom_is_0(self):
         c = self._strength(16, 17)
