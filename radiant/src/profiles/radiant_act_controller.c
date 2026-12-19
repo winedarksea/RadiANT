@@ -452,6 +452,7 @@ static void pair_fail(struct radiant_act_pairer *p,
 {
 	p->state = why;
 	radiant_sec_wipe(p->scalar, sizeof(p->scalar)); /* the window is over */
+	radiant_sec_wipe(p->k_slot, sizeof(p->k_slot)); /* never confirmed */
 }
 
 int radiant_act_pairer_init(struct radiant_act_pairer *p, int64_t now_ms,

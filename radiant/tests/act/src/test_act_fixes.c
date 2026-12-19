@@ -39,6 +39,7 @@ static struct {
 	bool fail_xauth;
 	int scalars;
 	int scalar_rc;
+	uint32_t counter;   /* the last command run() sent */
 } f;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -154,7 +155,22 @@ static struct radiant_act_proc *run(const uint8_t *body, size_t len, uint8_t cod
 	uint32_t n;
 
 	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, body, len, code, burst, &n));
+	f.counter = n;
 	return radiant_act_radiant_receive(&f.core, f.now, burst, 24);
+}
+
+/* A lookup for the decoder: parameter 2 is one byte, the rest unknown. */
+static bool one_byte_p2(void *user, uint8_t pid, uint8_t *type, uint8_t *value_len,
+			bool *is_list)
+{
+	(void)user;
+	if (pid != 2u) {
+		return false;
+	}
+	*type = 0u;
+	*value_len = 1u;
+	*is_list = false;
+	return true;
 }
 
 /* ── R-D 1 / D2: the key epoch kept, advanced before first use ─────────── */
@@ -287,8 +303,17 @@ ZTEST(act_fixes, test_remove_controller_rotates_root)
 	p = run(rm, sizeof(rm), 0);
 	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
 	zassert_equal(f.core.s28.generation, gen + 1u);
-	/* its answer still goes out, tagged under the removed slot's key */
+	/* its answer still goes out, tagged under the removed slot's key: the
+	 * controller (holding that key) verifies it */
 	zassert_true(f.core.removed_key_valid);
+	{
+		uint8_t st = 0, rs = 0;
+
+		messages(12);
+		zassert_true(radiant_act_ctl_result(&f.ctl, f.counter, &st, &rs),
+			     "the removal's answer verified under the removed key");
+		zassert_equal(st, RADIANT_ACT_COMPLETED);
+	}
 }
 
 /* B3: a stale-session answer takes one whole clear window. Without X_AUTH:
@@ -440,14 +465,25 @@ ZTEST(act_fixes, test_set_parameter_length)
 		zassert_not_equal(p->reason, RADIANT_ACT_R_INVALID_PARAMETER,
 				  "its own length (the 0xFF padding) is taken");
 	}
-	/* the decoder: on BLE a longer write is malformed, padding or not */
+	/* the decoder, a one-byte parameter: on BLE any byte past its value is
+	 * malformed, padding or not; on RadiANT 0xFF padding is not */
 	{
-		uint8_t body[] = { RADIANT_ACT_OP_SET_PARAMETER, pid, 1, 0xFF };
+		uint8_t body[] = { RADIANT_ACT_OP_SET_PARAMETER, 2, 1, 0xFF };
+		uint8_t exact[] = { RADIANT_ACT_OP_SET_PARAMETER, 2, 1 };
+		uint8_t other[] = { RADIANT_ACT_OP_SET_PARAMETER, 2, 1, 0x00 };
 
-		zassert_ok(radiant_act_body_decode(body, sizeof(body), false, NULL, NULL,
-						   NULL, &fl));
-		/* with no lookup the length is the rest: well formed */
-		zassert_false(fl.incomplete);
+		zassert_ok(radiant_act_body_decode(body, sizeof(body), false, NULL,
+						   one_byte_p2, NULL, &fl));
+		zassert_true(fl.incomplete, "BLE: one byte too many");
+		zassert_ok(radiant_act_body_decode(exact, sizeof(exact), false, NULL,
+						   one_byte_p2, NULL, &fl));
+		zassert_false(fl.incomplete, "BLE: its own length");
+		zassert_ok(radiant_act_body_decode(body, sizeof(body), true, NULL,
+						   one_byte_p2, NULL, &fl));
+		zassert_false(fl.incomplete, "RadiANT: 0xFF padding");
+		zassert_ok(radiant_act_body_decode(other, sizeof(other), true, NULL,
+						   one_byte_p2, NULL, &fl));
+		zassert_true(fl.incomplete, "RadiANT: a byte that is not padding");
 	}
 }
 
@@ -629,7 +665,9 @@ ZTEST(act_fixes, test_input_map_and_teach)
 		zassert_equal(p->reason, RADIANT_ACT_R_OUT_OF_RANGE);
 	}
 
-	/* teach at the component: open, then a press is captured */
+	/* teach at the component: open, then a rider's press is captured (a
+	 * service slot's Input is motion, refused outside service mode) */
+	(void)controller(K_B, RADIANT_ACT_ROLE_RIDER);
 	radiant_act_local_teach(&f.core, f.now, 0);
 	zassert_true(f.core.teach);
 	{
@@ -648,13 +686,12 @@ ZTEST(act_fixes, test_input_map_and_teach)
 	zassert_false(f.core.teach);
 }
 
-/* C8: the pool holds every procedure something refers to, and more. */
-ZTEST(act_fixes, test_proc_pool_size)
-{
-	zassert_true(RADIANT_ACT_PROCS > RADIANT_ACT_SLOTS * RADIANT_ACT_RESULTS_KEPT +
-						 2u * RADIANT_ACT_GESTURES + 2u);
-	zassert_true(RADIANT_ACT_PROCS < 0xFFu, "indexes fit NO_PROC's byte");
-}
+/* C8: the pool holds every procedure something refers to (the kept
+ * results, a gesture's press and momentary, the motion and the last), with
+ * room to spare; a compile-time bound, as the header's default is. */
+BUILD_ASSERT(RADIANT_ACT_PROCS > RADIANT_ACT_SLOTS * RADIANT_ACT_RESULTS_KEPT +
+				 2u * RADIANT_ACT_GESTURES + 2u);
+BUILD_ASSERT(RADIANT_ACT_PROCS < 0xFFu);
 
 /* C6: radiant_act_ctl_destroy leaves no key behind. */
 ZTEST(act_fixes, test_ctl_destroy_wipes)
