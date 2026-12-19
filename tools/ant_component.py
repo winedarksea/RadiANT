@@ -5152,8 +5152,11 @@ class Component:
 
     def declarations(self):
         """The page 57 records, common then the kind's."""
-        recs = [encode_page(self.kind, {"id": 1, "scheme": 0,
-                                        "position": self.position_decl & 0xFF},
+        # FC 2.12: bytes 2-3 the scheme, then the position in it; the
+        # beacon and the service data carry the same two bytes (LE)
+        recs = [encode_page(self.kind,
+                            {"id": 1, "scheme": self.position_decl & 0xFF,
+                             "position": (self.position_decl >> 8) & 0xFF},
                             page=PAGE_DECLARATION),
                 # A 12.13, A 21 decl 4: battery None is a mains component,
                 # which declares mains (2), not unknown

@@ -1906,6 +1906,18 @@ class Review1c41bae2Tests(unittest.TestCase):
         p4 = next(tx for tx in pages if tx.page == 4)
         self.assertEqual(A.decode_page(c.kind, p4.packets[0])["peak_effort"], 10)
 
+    def test_x4_position_declaration_scheme(self):
+        """FC 2.12 common declaration 1: byte 2 the scheme, byte 3 the
+        position in it; the beacon and the service data carry the same two
+        bytes. A rear brake is scheme 1 (wheel), 2 centre rear."""
+        c = make("brake", position=0x0201)
+        rec = next(r for r in c.declarations() if r[1] == 1)
+        self.assertEqual((rec[2], rec[3]), (1, 2))
+        self.assertEqual(A.decode_adv_service_data(
+            c.advertising())["position"], 0x0201)
+        rec = next(r for r in make("fan").declarations() if r[1] == 1)
+        self.assertEqual((rec[2], rec[3]), (0, 0), "unspecified: byte 3 is 0")
+
     def test_f29_aero_tire_mandatory_declarations(self):
         for kind in ("tire", "aero"):
             with self.subTest(kind=kind):

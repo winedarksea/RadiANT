@@ -119,7 +119,7 @@ static void replay(const struct parity_run *run)
 	brake.notify_user = &rp;
 	radiant_act_config_defaults(&cfg, RADIANT_ACT_KIND_BRAKE);
 	radiant_act_brake_configure(&brake, &cfg);
-	cfg.position = run->device == 1u ? 2u : 1u;
+	cfg.position = run->device == 1u ? 0x0201u : 0x0101u; /* scheme 1 */
 	cfg.x_auth = run->x_auth != 0;
 	zassert_ok(radiant_act_core_init(&core, &cfg, &radiant_act_brake_ops,
 					 &brake, &IO, now));

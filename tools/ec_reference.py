@@ -179,14 +179,14 @@ REFERENCE = {
         "The minimum brake: demand from a switch only; engagement and "
         "effort not supported",
         dict(abs_fitted=False, demand_source=1, engagement_source=0xFD,
-             effort_source=0xFD, position=2),
+             effort_source=0xFD, position=0x0201),
         script=_brake_switch),
     "brake-hydraulic-abs": Reference(
         "brake", FC, "§6 device 2",
         "Demand, engagement and effort apart; ABS episodes and cycles; "
         "summaries",
         dict(abs_fitted=True, demand_source=1, engagement_source=1,
-             effort_source=2, effort_full_scale=8000, position=1),
+             effort_source=2, effort_full_scale=8000, position=0x0101),
         script=_brake_abs),
     "aero-helmet-vent": Reference(
         "aero", FC, "§6 device 3",
@@ -208,7 +208,7 @@ REFERENCE = {
         "settle time",
         dict(source=A.SRC_RESERVOIR, inflate=True, deflate=True,
              static_only=True, settle_ms=2000, pressure=3000.0,
-             inflate_rate=100.0, deflate_rate=200.0, position=1),
+             inflate_rate=100.0, deflate_rate=200.0, position=0x0101),
         params={16: 1500, 17: 6000}, script=_tire),
     "tire-wheel-pump": Reference(
         "tire", FC, "§6 device 6",
@@ -216,14 +216,14 @@ REFERENCE = {
         "on deflate",
         dict(source=A.SRC_WHEEL_PUMP, inflate=True, deflate=False,
              min_wheel_speed=30, pressure=2500.0, inflate_rate=20.0,
-             position=2),
+             position=0x0201),
         params={16: 1500, 17: 6000}, script=_tire),
     "tire-deflate-vent": Reference(
         "tire", FC, "§6 device 7",
         "Direction not supported on inflate; a preset with device 6 that "
         "completes partially",
         dict(source=A.SRC_OTHER, inflate=False, deflate=True,
-             pressure=3500.0, deflate_rate=50.0, position=1),
+             pressure=3500.0, deflate_rate=50.0, position=0x0101),
         params={16: 1500, 17: 6000}, script=_tire),
     "fan-three-speed": Reference(
         "fan", FC, "§12.12",

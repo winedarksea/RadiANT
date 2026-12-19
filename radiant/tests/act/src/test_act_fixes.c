@@ -603,6 +603,32 @@ ZTEST(act_fixes, test_mains_declaration)
 	zassert_equal(page[3] & 1u, 0, "no page 82");
 }
 
+/* X4: declaration 1 is the scheme (byte 2) and the position in it (byte 3),
+ * the same two bytes as the beacon's position (FC 2.12): scheme 1 wheel,
+ * 2 centre rear. */
+ZTEST(act_fixes, test_position_declaration_scheme)
+{
+	uint8_t page[8];
+	struct radiant_act_pair_decoded b;
+
+	start(false);
+	zassert_true(radiant_act_declaration(&f.core, 0, page));
+	zassert_equal(page[1], 1);
+	zassert_equal(page[2], 0, "unspecified");
+	zassert_equal(page[3], 0, "byte 3 is then 0");
+
+	f.cfg.position = 0x0201u;
+	zassert_ok(radiant_act_core_init(&f.core, &f.cfg, &test_kind_ops, &f.kind, &IO,
+					 f.now));
+	zassert_true(radiant_act_declaration(&f.core, 0, page));
+	zassert_equal(page[2], 1, "scheme 1, wheel or axle");
+	zassert_equal(page[3], 2, "centre rear");
+	radiant_act_pairing_beacon(&f.core, page);
+	radiant_act_pair_decode(page, &b);
+	zassert_equal(b.frame, RADIANT_ACT_PF_BEACON);
+	zassert_equal(b.beacon.position, 0x0201u);
+}
+
 /* R-D 10: the rate cap's count saturates at 0xFC, and a second later
  * frames are verified again. */
 ZTEST(act_fixes, test_rate_cap_saturates)

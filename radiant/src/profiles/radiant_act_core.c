@@ -2395,8 +2395,11 @@ bool radiant_act_declaration(struct radiant_act_core *c, uint8_t i,
 	uint8_t v[6];
 
 	if (i == 0u) {
-		v[0] = 0; /* scheme */
-		v[1] = (uint8_t)(c->cfg.position & 0xFFu);
+		/* bytes 2-3: the scheme, then the position in it (FC 2.12);
+		 * cfg.position holds them as the beacon and the service data
+		 * carry them, little-endian */
+		v[0] = (uint8_t)(c->cfg.position & 0xFFu);
+		v[1] = (uint8_t)(c->cfg.position >> 8);
 		radiant_act_p57_encode(1, v, 2, out);
 		return true;
 	}

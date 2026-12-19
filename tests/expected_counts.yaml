@@ -571,7 +571,9 @@ min_scenarios: 78
 # 2026-12-19 (bluefin 3r4, EC plan 3r): +53 (radiant.act +14, radiant.act.production_queues
 # 35 new, equipment.glue +1, remote.link +3).
 # 2026-12-19 (EC plan 3r): +1 (radiant.fan's mains declaration 4 case runs: the core gives 2).
-min_testcases: 30912
+# 2026-12-19 (EC plan 3r, X4): +2 (the position declaration's scheme, in radiant.act and
+# radiant.act.production_queues).
+min_testcases: 30914
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1227,10 +1229,10 @@ min_cases.radiant.ftms: 34
 # tests/vectors/ecomp/common.json vector and the section 28 subset (2), the core
 # against the controller end to end incl. the pairing window and the root set
 # (19), and the reference model's parity transcripts replayed (1).
-min_cases.radiant.act: 36
+min_cases.radiant.act: 37
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
-min_cases.radiant.act.production_queues: 35
+min_cases.radiant.act.production_queues: 36
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
