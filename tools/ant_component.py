@@ -2522,4 +2522,4063 @@ def check_vector(kind: int, vec: dict) -> list:
     return errors
 
 
+# ==========================================================================
+# State machines (actuator Part 2 and 3; each kind's document)
+# ==========================================================================
+#
+# Everything below is driven by an injected clock and draws its random
+# values (the session id) from a seeded random.Random, so a run is
+# deterministic. A component never sleeps: the caller moves the clock and
+# calls tick() (or advance()).
+
+class FakeClock:
+    """Milliseconds, as a float. advance() moves it; nothing else does."""
+
+    def __init__(self, start_ms=0.0):
+        self.now = float(start_ms)
+
+    def advance(self, ms):
+        self.now += ms
+        return self.now
+
+
+TraceRecord = collections.namedtuple("TraceRecord", "t radio direction what data")
+RadiantTx = collections.namedtuple("RadiantTx", "packets page tagged_to")
+BleTx = collections.namedtuple("BleTx", "conn char value")
+
+LOCAL = 0xFE           # the component's own controls (events, page 52)
+COMPONENT = 0xFF       # the component itself
+CONFIG_QUIET_MS = 30000          # section 8 rule 5
+TEACH_TIMEOUT_MS = 30000         # section 16.6 step 5
+WINDOW_MS = 30000                # pairing window (guideline 5.5's default)
+RATE_CAP = 200                   # verifications a second (10.1)
+RESULTS_KEPT = 4                 # section 6
+GESTURE_INTERVALS = 3            # section 9: a momentary ends after 3
+
+# Precedence ranks (section 8): the rider remote (and the component's own
+# controls, and a forwarded rider input from the primary) outrank every
+# other controller; automation ranks lowest.
+RANK_AUTOMATION, RANK_CONTROLLER, RANK_RIDER = 0, 1, 2
+
+# The permission table (section 8). NOT_RIDING: refused unless stationary
+# (blocked: not stationary); IN_SERVICE: refused outside service mode
+# (blocked: mode); PUBLIC: public queries only.
+YES, NO, NOT_RIDING, IN_SERVICE, PUBLIC = "yes", "no", "not riding", \
+    "in service", "public"
+_RIDER_ROW = {CLS_MOTION: YES, CLS_MODE: YES, CLS_CONFIG: NO,
+              CLS_SERVICE: NO, CLS_CONTROLLERS: NO, CLS_QUERY: YES}
+PERMISSIONS = {
+    ROLE_RIDER: _RIDER_ROW,
+    ROLE_COORDINATOR: _RIDER_ROW,
+    ROLE_HEAD_UNIT: dict(_RIDER_ROW, **{CLS_CONFIG: NOT_RIDING}),
+    ROLE_CONFIG_APP: {CLS_MOTION: NOT_RIDING, CLS_MODE: YES,
+                      CLS_CONFIG: NOT_RIDING, CLS_SERVICE: NO,
+                      CLS_CONTROLLERS: YES, CLS_QUERY: YES},
+    ROLE_SERVICE: {CLS_MOTION: IN_SERVICE, CLS_MODE: YES, CLS_CONFIG: YES,
+                   CLS_SERVICE: YES, CLS_CONTROLLERS: YES, CLS_QUERY: YES},
+    ROLE_OBSERVER: {CLS_MOTION: NO, CLS_MODE: NO, CLS_CONFIG: NO,
+                    CLS_SERVICE: NO, CLS_CONTROLLERS: NO, CLS_QUERY: PUBLIC},
+}
+
+
+def permission(role, cls):
+    """The section 8 entry for a role and a class. Input ranks as Motion."""
+    if cls == CLS_INPUT:
+        cls = CLS_MOTION
+    return PERMISSIONS.get(role, PERMISSIONS[ROLE_OBSERVER]).get(cls, NO)
+
+
+def cp_result(state, reason, opcode_unknown=False):
+    """The Control Point result code of a first result (section 15.3)."""
+    if state in (ACCEPTED, PENDING, EXECUTING, COMPLETED):
+        return CP_SUCCESS
+    if state == REJECTED:
+        if reason == R_NOT_SUPPORTED and opcode_unknown:
+            return CP_NOT_SUPPORTED
+        if reason in (R_STALE_SESSION, R_NOT_CONFIGURED, R_CONTROLLERS_FULL):
+            return CP_FAILED
+        if reason in (R_NOT_PERMITTED, R_CONFIG_HELD):
+            return CP_NOT_PERMITTED
+        return CP_INVALID_PARAMETER
+    return CP_FAILED
+
+
+@dataclasses.dataclass
+class Procedure:
+    """One command and everything that happens to it (section 6)."""
+    slot: int
+    number: int                  # page 33 bytes 2-3
+    opcode: int
+    cls: str
+    transport: int
+    fields: dict
+    counter: int = None          # RadiANT: the full counter
+    seq: int = None              # BLE: the request sequence, if relative
+    conn: object = None          # BLE: the connection
+    state: int = ACCEPTED
+    reason: int = R_NONE
+    progress: int = 0xFF
+    remaining: int = 0xFF
+    reason_class: int = CR_NONE
+    arrived: float = 0.0
+    age0_ms: float = 0.0
+    max_age_ms: float = 1000.0
+    rank: int = RANK_CONTROLLER
+    opcode_unknown: bool = False
+    response: bytes = b""
+    reported: bool = False
+    executed: bool = False
+    data: dict = dataclasses.field(default_factory=dict)
+
+    @property
+    def terminal(self):
+        return self.state in TERMINAL
+
+    def age(self, now):
+        return self.age0_ms + (now - self.arrived)
+
+
+class Slot:
+    """One row of the controller table (10.3)."""
+
+    def __init__(self, index, role, transport, route, k_slot=None,
+                 address=None, identity=None):
+        self.index = index
+        self.role = role
+        self.transport = transport
+        self.route = route
+        self.k_slot = bytes(k_slot) if k_slot is not None else None
+        self.address = address
+        self.identity = identity
+        self.key_id = key_id(self.k_slot) if self.k_slot else None
+        self.k_sess = None
+        self.last_used = 0.0
+        self.description = {}
+        self.desc_revision = None
+        self.desc_held = False
+        self.battery = 0xFF
+        self.battery_status = 0xFF
+        self.reset_session()
+
+    def reset_session(self):
+        self.session_active = False
+        self.last_counter = None
+        self.results = collections.OrderedDict()
+        self.ble_seqs = collections.OrderedDict()
+        self.failed_tags = 0
+        self.newest_press = {}           # control -> P (16.2)
+        self.last_heard = None
+
+    def remember(self, key, proc, table=None):
+        table = self.results if table is None else table
+        table[key] = proc
+        while len(table) > RESULTS_KEPT:
+            table.popitem(last=False)
+
+    @property
+    def side(self):
+        head = self.description.get(0)
+        return head[2] & 3 if head else 0
+
+    def control_function(self, control):
+        """The function the description gave for a control (16.4)."""
+        for rec in range(1, 7):
+            data = self.description.get(rec)
+            if not data:
+                continue
+            for i in (1, 3, 5):
+                if data[i] == control and data[i] != 0xFF:
+                    return data[i + 1]
+        return FN_UNASSIGNED
+
+    def row_id(self):
+        if self.transport == TRANSPORT_RADIANT:
+            return self.key_id & 0xFFFF
+        return from_le(bytes.fromhex(self.address)[:2]) if self.address else 0
+
+
+class BleConn:
+    """A BLE link to the component, as the model sees it."""
+
+    def __init__(self, handle, address, bonded, encrypted, level, mtu):
+        self.handle = handle
+        self.address = address
+        self.bonded = bonded
+        self.encrypted = encrypted
+        self.level = level
+        self.mtu = mtu
+        self.subscribed = {CHAR_CONTROL_POINT, CHAR_STATUS, CHAR_EVENT,
+                           CHAR_RACP}
+        self.connected = True
+
+
+class Gesture:
+    """One press of one control of one slot (shifting 3.4)."""
+
+    def __init__(self, slot, control, press_id, function, now, proc):
+        self.slot = slot
+        self.control = control
+        self.press_id = press_id
+        self.function = function
+        self.pressed = now
+        self.last_msg = now
+        self.helds = []            # arrival times of unspent *held* messages
+        self.steps = 0             # steps this press made (hold-repeat)
+        self.last_step = None
+        self.proc = proc
+        self.entry = None          # the press entry acting on it
+        self.waiting = None        # the pattern being decided, or None
+        self.decided = False
+        self.released = None
+        self.chord_used = False
+        self.momentary = None      # the momentary procedure it keeps alive
+        self.modifier = False      # an adjust modifier is held
+
+
+def _bit_set(opcodes, base):
+    return sum(1 << (op - base) for op in opcodes if base <= op < base + 16)
+
+
+class Component:
+    """A component of one kind with both radios.
+
+    Configuration (keyword arguments of make_component, all optional):
+    devnum, seed, table_size, policy, open_role, has_ble, has_radiant,
+    ble_level4, comm_loss, comm_loss_t_s, features, activity_gated,
+    retains_ram, room ({role: count}), resume_after_override, battery
+    (% or None for mains), low_battery, position (the position
+    declaration's value, advertised)."""
+
+    kind = KIND_COMMON
+    data_name = None
+    has_lock = False
+    modes = (MODE_MANUAL,)
+    activity_gated = True
+    motion_ops = ()          # the motion verbs this kind takes
+    kind_ops = {}            # kind opcode -> class
+    relative_ops = (OP_STEP, OP_TOGGLE, OP_INPUT)
+    teach_list = ()          # [(name, action, value)]
+    latency = (LATENCY_C, LATENCY_C)
+
+    def __init__(self, clock=None, devnum=0x1234, seed=1, table_size=8,
+                 policy=POLICY_WINDOWED, open_role=ROLE_NONE, has_ble=True,
+                 has_radiant=True, ble_level4=False, comm_loss=COMM_HOLD,
+                 comm_loss_t_s=30, features=None, activity_gated=None,
+                 retains_ram=True, room=None, resume_after_override=False,
+                 battery=80, low_battery=10, position=0, **kind_config):
+        self.clock = clock or FakeClock()
+        self.devnum = devnum
+        self.device_type = DEVICE_TYPES.get(self.kind, 0)
+        self.rng = random.Random(seed)
+        self.table_size = table_size
+        self.policy = policy
+        self.open_role = open_role
+        self.has_ble = has_ble
+        self.has_radiant = has_radiant
+        self.ble_level4 = ble_level4
+        self.retains_ram = retains_ram
+        self.room = dict(room or {})
+        self.resume_after_override = resume_after_override
+        self.battery = battery
+        self.low_battery = low_battery
+        self.position_decl = position
+        if activity_gated is not None:
+            self.activity_gated = activity_gated
+        self.features = self.default_features() if features is None else features
+        self.kind_config = kind_config
+        # NVM: the table, the persisting parameters, the lock, the input map
+        self.slots = [None] * table_size
+        self.params = {}
+        self._load_param_defaults()
+        self.params[P_COMM_LOSS_BEHAVIOUR] = comm_loss
+        self.params[P_COMM_LOSS_T] = comm_loss_t_s
+        self.params[P_PAIRING_POLICY] = policy
+        self.input_map = [None] * COMMON_PARAMS[P_INPUT_MAP].list_length
+        self.locked = False
+        self.config_rev = 0
+        self.state_rev = 0
+        # Recording
+        self.trace = []
+        self.ble_out = []
+        self.x_auth = lambda page: 0xFF
+        self.app_route_remote = None
+        # Radio state
+        self.conns = {}
+        self._next_conn = 1
+        self.ble_proc_id = 0
+        self.msg_index = 0
+        self.slot_index = 0
+        self.held_page = None
+        self.held_left = 0
+        self.awake_until = None
+        self.asleep = False
+        self.window = WINDOW_CLOSED
+        self.window_until = None
+        self.events_total = 0
+        self.failed_total = 0
+        self.rate_capped = 0
+        self._verify_times = collections.deque()
+        self.mode = MODE_MANUAL
+        self.mode_before_setup = None
+        self.decision_reason = DR_NONE
+        self.faults = []
+        self.at_fallback = False
+        self.activity_source = None     # None: no fresh source
+        self.stationary_until = None
+        self.config_holder = None
+        self.override = None            # {"slot", "since", "auto_before"}
+        self.last_proc = None
+        self.motion = None              # the motion procedure in progress
+        self.gestures = {}              # (slot, control) -> Gesture
+        self.teach = None
+        self.last_rider_heard = self.clock.now
+        self._session_block = None
+        self._new_session(0)
+
+    # ------------------------------------------------------------------
+    # Hooks and helpers
+    # ------------------------------------------------------------------
+
+    @property
+    def now(self):
+        return self.clock.now
+
+    def default_features(self):
+        return FB_PARAMETERS | FB_HISTORY
+
+    def _load_param_defaults(self):
+        for table in (COMMON_PARAMS, KIND_PARAMS.get(self.kind, {})):
+            for pid, pd in table.items():
+                if not pd.is_list:
+                    self.params[pid] = pd.default
+        if self.kind == KIND_FAN:
+            self.params[P_OVERRIDE_TIMEOUT] = FAN_OVERRIDE_TIMEOUT_S
+
+    def param(self, pid):
+        return self.params.get(pid)
+
+    def _trace(self, radio, direction, what, data):
+        self.trace.append(TraceRecord(self.now, radio, direction, what,
+                                      bytes(data)))
+
+    def command_set(self):
+        """The opcodes this component takes (page 49 subpage 2)."""
+        ops = {OP_REQUEST_CONTROL, OP_RELEASE_CONTROL, OP_DESCRIBE, OP_QUERY,
+               OP_GET_DESCRIPTOR, OP_GET_PARAMETER, OP_SET_PARAMETER,
+               OP_REMOVE_CONTROLLER, OP_SET_ROLE, OP_OPEN_WINDOW,
+               OP_CLEAR_FAULT}
+        if self.has_ble:
+            ops.add(OP_ADD_CONTROLLER)
+        if self.motion_ops:
+            ops |= {OP_STOP, OP_CANCEL, OP_INPUT, OP_TEACH} | set(self.motion_ops)
+        if len(self.modes) > 1:
+            ops.add(OP_SET_MODE)
+        if self.has_lock:
+            ops |= {OP_LOCK, OP_UNLOCK}
+        ops |= set(self.kind_ops)
+        return ops
+
+    def op_class(self, opcode, fields):
+        if opcode == OP_SET_PARAMETER:
+            pd = param_def(self.kind, fields.get("parameter", 0))
+            return SETCLS_TO_CLASS[pd.set_class] if pd else CLS_CONFIG
+        if 0x10 <= opcode <= 0x1F:
+            return self.kind_ops.get(opcode, CLS_MOTION)
+        return COMMON_CLASSES.get(opcode, CLS_QUERY)
+
+    # ------------------------------------------------------------------
+    # Sessions, sleep and power (section 6)
+    # ------------------------------------------------------------------
+
+    def _new_session(self, cause):
+        self.session_id = self.rng.getrandbits(32)
+        self.event_number = 0
+        self.event_ring = collections.deque(maxlen=EVENT_RING)
+        self.tagged_q = collections.deque()
+        self.public_q = collections.deque()
+        self.status_q = collections.deque()
+        self.event_q = collections.deque()
+        self.wake48 = True
+        self.failed_total = 0
+        self.rate_capped = 0
+        for slot in self.slots:
+            if slot is not None:
+                slot.reset_session()
+                if slot.k_slot:
+                    slot.k_sess = k_session(slot.k_slot, self.session_id,
+                                            self.devnum)
+        self.gestures = {}
+        if self.teach is not None:
+            self._teach_end(written=False)
+        self.config_holder = None
+        self._on_new_session()
+        self.log_event(EV_SESSION_STARTED, [cause])
+
+    def _on_new_session(self):
+        pass
+
+    def sleep(self):
+        """Low-power sleep: the session and the counters stay in retained
+        RAM (owner ruling 2026-12-14)."""
+        self.asleep = True
+        self._session_block = (self.session_id, True)
+
+    def wake(self, retained=None):
+        """Wake from sleep. `retained` False (or a component that cannot
+        retain RAM) draws a new session id, cause 3."""
+        self.asleep = False
+        if retained is None:
+            retained = self.retains_ram
+        if not retained:
+            self._drop_procedures()
+            self._new_session(3)
+        self.wake48 = True
+        self._keep_awake()
+
+    def power_loss(self, cause=0):
+        """Power loss (0), a battery swap (1) or a fault reset (2): RAM is
+        gone, NVM (the table, persisting parameters, the lock) stays."""
+        self._drop_procedures()
+        self.mode = MODE_MANUAL
+        self.override = None
+        self.at_fallback = False
+        for pid, pd in list(COMMON_PARAMS.items()) + list(
+                KIND_PARAMS.get(self.kind, {}).items()):
+            if not pd.persists and not pd.is_list:
+                self.params[pid] = pd.default
+        self._on_power_loss()
+        self._new_session(cause)
+
+    def _on_power_loss(self):
+        pass
+
+    def _drop_procedures(self):
+        self.motion = None
+        self.last_proc = None
+
+    def _keep_awake(self):
+        self.awake_until = self.now + self.awake_ms()
+
+    def awake_ms(self):
+        return 30 * 60 * 1000.0
+
+    # ------------------------------------------------------------------
+    # Activity state (12.9)
+    # ------------------------------------------------------------------
+
+    @property
+    def activity(self):
+        if not self.activity_gated:
+            return STATIONARY
+        if self.activity_source is True:
+            return ACTIVE
+        if self.stationary_until is not None and self.now < self.stationary_until:
+            return STATIONARY
+        if self.activity_source is False:
+            return STATIONARY
+        return UNKNOWN
+
+    def set_sensor(self, active):
+        """An activity source: True active, False stationary, None no fresh
+        source. *Active* ends a confirmation hold."""
+        self.activity_source = active
+        if active:
+            self.stationary_until = None
+            self._keep_awake()
+
+    def confirm_stationary(self):
+        """The confirmation action at the component (12.9)."""
+        self.stationary_until = self.now + 1000.0 * self.param(P_STATIONARY_HOLD)
+        self._keep_awake()
+
+    # ------------------------------------------------------------------
+    # Events (section 17) and faults (12.17)
+    # ------------------------------------------------------------------
+
+    def log_event(self, code, data=()):
+        data = bytes(list(data) + [0xFF] * (4 - len(data)))[:4]
+        number = self.event_number
+        self.event_number = (self.event_number + 1) & 0xFFFF
+        page = encode_page(0, {"event": number, "code": code,
+                               "data": data.hex()}, page=PAGE_EVENT)
+        self.event_ring.append(page)
+        self.event_q.append([page, 2])
+        self.events_total += 1
+        self._notify(None, CHAR_EVENT, encode_event_char(page))
+        return number
+
+    def raise_fault(self, severity=1, part=0, failure=0, maker_code=0xFF,
+                    degraded=True):
+        """Add a present fault (page 53 record type 0); severity 0 is a
+        notice and does not set the fault bit."""
+        rec = (severity, part, failure, maker_code)
+        if rec in self.faults:
+            return
+        self.faults.append(rec)
+        self.faults.sort(key=lambda r: -r[0])
+        self.log_event(EV_FAULT_RAISED, rec)
+        if severity and degraded and self.mode != MODE_DEGRADED:
+            self._set_mode(MODE_DEGRADED, COMPONENT, CR_NONE)
+        self._status_record(ST_FAULTS)
+        self._on_fault(rec)
+
+    def _on_fault(self, rec):
+        pass
+
+    def clear_faults(self):
+        for rec in list(self.faults):
+            self.log_event(EV_FAULT_CLEARED, rec)
+        self.faults = []
+        if self.mode == MODE_DEGRADED:
+            self._set_mode(MODE_MANUAL, COMPONENT, CR_NONE)
+        self._status_record(ST_FAULTS)
+
+    @property
+    def fault_bit(self):
+        return any(r[0] for r in self.faults)
+
+    # ------------------------------------------------------------------
+    # The controller table and pairing (10.2, 10.3, 12.20)
+    # ------------------------------------------------------------------
+
+    def open_window(self, window=WINDOW_REMOTE, slot=LOCAL):
+        """Open a pairing window (the local action, or Open Pairing Window).
+        The local action also confirms *stationary*."""
+        if window not in (WINDOW_REMOTE, WINDOW_APP):
+            raise ValueError("window is 1 remote or 2 app")
+        self.window = window
+        self.window_until = self.now + WINDOW_MS
+        if slot == LOCAL:
+            self.confirm_stationary()
+        self._status_record(ST_SESSIONS)
+
+    def _close_window(self):
+        self.window = WINDOW_CLOSED
+        self.window_until = None
+        self._status_record(ST_SESSIONS)
+
+    def used_slots(self):
+        return [s for s in self.slots if s is not None]
+
+    def _find_identity(self, transport, identity):
+        for s in self.used_slots():
+            if s.transport == transport and identity is not None and \
+                    s.identity == identity:
+                return s
+        return None
+
+    def _room_refuses(self, role, replacing=None):
+        """Room kept by role (12.20): refuse a role that would take the
+        last of the room kept for others."""
+        free = sum(1 for s in self.slots if s is None) + (1 if replacing else 0)
+        needed = 0
+        for keep_role, count in self.room.items():
+            if keep_role == role:
+                continue
+            have = sum(1 for s in self.used_slots()
+                       if s.role == keep_role and s is not replacing)
+            needed += max(0, count - have)
+        return free - 1 < needed
+
+    def _add_slot(self, role, transport, route, k_slot=None, address=None,
+                  identity=None):
+        """Create a slot; returns the slot or a refusal reason (int)."""
+        same = self._find_identity(transport, identity)
+        if route == ROUTE_OPEN:
+            open_slots = [s for s in self.used_slots() if s.route == ROUTE_OPEN]
+            limit = self.table_size - 2
+            if same is None and len(open_slots) >= limit:
+                victim = min(open_slots, key=lambda s: s.last_used)
+                self._remove_slot(victim.index, cause=0)
+        if same is None and (all(s is not None for s in self.slots) or
+                             self._room_refuses(role)):
+            self.log_event(EV_PAIRING_REFUSED, [role, R_CONTROLLERS_FULL,
+                                                transport])
+            return R_CONTROLLERS_FULL
+        if same is not None:
+            index = same.index
+            self._remove_slot(index, cause=2)
+        else:
+            index = self.slots.index(None)
+        slot = Slot(index, role, transport, route, k_slot, address, identity)
+        slot.last_used = self.now
+        if slot.k_slot:
+            slot.k_sess = k_session(slot.k_slot, self.session_id, self.devnum)
+        self.slots[index] = slot
+        self.state_rev = (self.state_rev + 1) & 0xFF
+        self.log_event(EV_CONTROLLER_ADDED, [index, role, transport, route])
+        self._status_record(ST_SESSIONS)
+        return slot
+
+    def _remove_slot(self, index, cause=0):
+        slot = self.slots[index]
+        if slot is None:
+            return False
+        self.slots[index] = None
+        for key in [k for k in self.gestures if k[0] == index]:
+            del self.gestures[key]
+        self.input_map = [e if e is None or e[0] & 0x0F != index else None
+                          for e in self.input_map]
+        if slot.transport == TRANSPORT_BLE:
+            for conn in self.conns.values():
+                if conn.address == slot.address:
+                    conn.bonded = False
+        self.state_rev = (self.state_rev + 1) & 0xFF
+        self.log_event(EV_CONTROLLER_REMOVED, [index, slot.role, cause])
+        self._status_record(ST_SESSIONS)
+        return True
+
+    def pair_radiant(self, k_slot, identity=None, route=ROUTE_WINDOW,
+                     role=None):
+        """The pairing hook (the RadiANT pairing exchange is Phase 2c's):
+        returns the new slot index, or a refusal reason (28 or 2) as a
+        negative number."""
+        role = self._pairing_role(route, role)
+        if role is None:
+            self.log_event(EV_PAIRING_REFUSED, [0xFF, R_NOT_PERMITTED,
+                                                TRANSPORT_RADIANT])
+            return -R_NOT_PERMITTED
+        got = self._add_slot(role, TRANSPORT_RADIANT, route, k_slot=k_slot,
+                             identity=identity)
+        if isinstance(got, int):
+            return -got
+        if route == ROUTE_WINDOW:
+            self._close_window()
+        return got.index
+
+    def _pairing_role(self, route, role):
+        if route == ROUTE_WINDOW:
+            if self.window == WINDOW_CLOSED or self.now >= (self.window_until or 0):
+                return None
+            return ROLE_RIDER if self.window == WINDOW_REMOTE else ROLE_CONFIG_APP
+        if route == ROUTE_OPEN:
+            if self.param(P_PAIRING_POLICY) != POLICY_OPEN or \
+                    self.open_role == ROLE_NONE:
+                return None
+            return self.open_role
+        return role
+
+    def slot_of(self, index):
+        if 0 <= index < self.table_size:
+            return self.slots[index]
+        return None
+
+    # ------------------------------------------------------------------
+    # Results: page 33, Status, the Control Point response (7, 14.3, 15.3)
+    # ------------------------------------------------------------------
+
+    def _page33(self, proc):
+        return encode_page(0, {
+            "state": proc.state, "slot": proc.slot & 0x0F,
+            "procedure": proc.number & 0xFFFF, "reason": proc.reason,
+            "progress": proc.progress, "remaining": proc.remaining,
+            "seq": self.seq, "reason_class": proc.reason_class}, page=PAGE_STATUS)
+
+    def _report(self, proc):
+        page = self._page33(proc)
+        if proc.transport == TRANSPORT_RADIANT and proc.counter is not None:
+            self.tagged_q.append((proc.slot, proc.counter, page))
+        if proc.transport == TRANSPORT_BLE and proc.conn is not None:
+            if not proc.reported:
+                self._indicate(proc.conn, CHAR_CONTROL_POINT, encode_cp_response(
+                    proc.opcode, cp_result(proc.state, proc.reason,
+                                           proc.opcode_unknown),
+                    proc.response if proc.state in (ACCEPTED, PENDING,
+                                                    EXECUTING, COMPLETED)
+                    else b""))
+            self._notify(proc.conn, CHAR_STATUS, encode_status({
+                "code": ST_PROCEDURE, "slot": proc.slot & 0xFF,
+                "procedure": proc.number & 0xFFFF,
+                "request_opcode": proc.opcode, "state": proc.state,
+                "reason": proc.reason, "progress": proc.progress,
+                "remaining": proc.remaining}))
+        proc.reported = True
+        self.status_q.append([page, 2])
+
+    def _set(self, proc, state, reason=None, progress=None, remaining=None):
+        """Move a procedure to a state and report it (every change)."""
+        if proc.terminal:
+            return
+        proc.state = state
+        if reason is not None:
+            proc.reason = reason
+        if state == COMPLETED:
+            proc.progress = 100 if progress is None else progress
+            proc.remaining = 0 if remaining is None else remaining
+        else:
+            if progress is not None:
+                proc.progress = progress
+            if remaining is not None:
+                proc.remaining = remaining
+        if proc.cls not in (CLS_QUERY, CLS_SESSION):
+            self.last_proc = proc
+            self.state_page_changed()
+        self._report(proc)
+        if proc.terminal:
+            if self.motion is proc:
+                self.motion = None
+            if proc.executed:
+                self.log_event(EV_PROCEDURE_ENDED, [
+                    proc.slot & 0xFF, proc.state, proc.reason, proc.opcode])
+
+    def state_page_changed(self):
+        self.seq = (self.seq + 1) & 0x0F
+
+    seq = 0
+
+    # ------------------------------------------------------------------
+    # The common command pipeline (6, 8, 14.1, 15)
+    # ------------------------------------------------------------------
+
+    def _rank(self, slot, proc):
+        if slot == LOCAL:
+            return RANK_RIDER
+        s = self.slot_of(slot)
+        if s is None:
+            return RANK_CONTROLLER
+        if s.role == ROLE_RIDER:
+            return RANK_RIDER
+        if proc.reason_class == CR_FORWARDED and slot == getattr(
+                self, "primary_slot", None) and proc.opcode in self.forwardable_ops():
+            return RANK_RIDER
+        return RANK_CONTROLLER
+
+    def forwardable_ops(self):
+        return ()
+
+    def _command(self, slot_index, transport, fields, counter=None, conn=None,
+                 age0_ms=0.0, max_age_ms=None, seq=None, number=None):
+        """Run one command through the common checks, then the kind's
+        handler. Returns the Procedure (already reported)."""
+        opcode = fields["opcode"]
+        if number is None:
+            number = counter & 0xFFFF if counter is not None else 0
+        reason = fields.get("reason")
+        rclass = CR_NONE if reason in (None, 0xFF) else reason >> 4
+        proc = Procedure(slot=slot_index, number=number, opcode=opcode,
+                         cls=self.op_class(opcode, fields), transport=transport,
+                         fields=fields, counter=counter, seq=seq, conn=conn,
+                         arrived=self.now, age0_ms=age0_ms,
+                         reason_class=rclass,
+                         max_age_ms=max_age_ms if max_age_ms is not None
+                         else 10.0 * self.param(P_DEFAULT_MAX_AGE))
+        slot = self.slot_of(slot_index)
+        proc.rank = self._rank(slot_index, proc)
+        if slot is not None:
+            slot.last_used = self.now
+            slot.last_heard = self.now
+            if proc.rank == RANK_RIDER:
+                self.last_rider_heard = self.now
+        self._keep_awake()
+        if opcode not in self.command_set() or (
+                opcode == OP_ADD_CONTROLLER and transport != TRANSPORT_BLE):
+            proc.opcode_unknown = True
+            return self._refuse(proc, REJECTED, R_NOT_SUPPORTED)
+        if proc.cls == CLS_SESSION:
+            return self._session_command(slot, proc)
+        if not slot.session_active:
+            return self._refuse(proc, REJECTED, R_STALE_SESSION)
+        verdict = permission(slot.role, proc.cls)
+        if verdict == NO:
+            return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
+        if verdict == PUBLIC and self._private_query(proc):
+            return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
+        bad = self.validate(proc)
+        if bad is not None:
+            return self._refuse(proc, *bad)
+        if verdict == NOT_RIDING and self.activity != STATIONARY:
+            return self._refuse(proc, BLOCKED, R_NOT_STATIONARY)
+        if verdict == IN_SERVICE and self.mode != MODE_SERVICE:
+            return self._refuse(proc, BLOCKED, R_MODE)
+        if proc.cls == CLS_CONFIG:
+            holder = self.config_holder
+            if holder and holder[0] != slot_index and \
+                    self.now - holder[1] < CONFIG_QUIET_MS and \
+                    self.slot_of(holder[0]) is not None and \
+                    self.slot_of(holder[0]).session_active:
+                return self._refuse(proc, REJECTED, R_CONFIG_HELD)
+            self.config_holder = (slot_index, self.now)
+        if proc.age(self.now) > proc.max_age_ms:
+            return self._refuse(proc, EXPIRED, R_NONE)
+        if self.teach is not None and proc.cls in (CLS_MOTION, CLS_INPUT) and \
+                not (proc.cls == CLS_INPUT and self._teach_capture(proc)):
+            if proc.terminal:
+                return proc
+            return self._refuse(proc, BLOCKED, R_MODE)
+        if proc.terminal:
+            return proc
+        if proc.cls in (CLS_MOTION, CLS_MODE) and opcode not in (
+                OP_STOP, OP_KEEP_ALIVE) and proc.rank < RANK_RIDER and \
+                self._override_active():
+            if not (self.kind == KIND_TIRE and opcode in (OP_HOLD, OP_CANCEL)):
+                return self._refuse(proc, BLOCKED, R_OVERRIDDEN)
+        handler = self._handler(opcode)
+        handler(proc)
+        if proc.cls in (CLS_MOTION, CLS_MODE, CLS_INPUT) and not proc.terminal \
+                or proc.state == COMPLETED and proc.cls in (CLS_MOTION, CLS_MODE):
+            self._override_note(proc)
+        if not proc.reported:
+            self._report(proc)
+        return proc
+
+    def _refuse(self, proc, state, reason):
+        proc.state = state
+        proc.reason = reason
+        if proc.cls not in (CLS_QUERY, CLS_SESSION):
+            self.last_proc = proc
+            self.state_page_changed()
+        self._report(proc)
+        return proc
+
+    def _private_query(self, proc):
+        if proc.opcode != OP_QUERY:
+            return False
+        req = self._query_request(proc.fields)
+        if req.get("command_type") == REQ_RECORDS:
+            return True
+        page = req.get("page")
+        return page == PAGE_SESSIONS and req.get("descriptor_1") != 0xFF or \
+            page == PAGE_FAULTS and req.get("descriptor_1") == 1
+
+    def validate(self, proc):
+        """Parameter checks: (state, reason) to refuse, or None."""
+        f = proc.fields
+        op = proc.opcode
+        if op == OP_STEP and f.get("steps", 1) == 0:
+            return REJECTED, R_OUT_OF_RANGE
+        if op == OP_INPUT and f.get("action", 0) > ACT_HELD:
+            return REJECTED, R_INVALID_PARAMETER
+        if op == OP_SET_MODE and f.get("mode") not in self.modes:
+            return REJECTED, R_NOT_SUPPORTED
+        if op == OP_OPEN_WINDOW and f.get("window") not in (WINDOW_REMOTE,
+                                                             WINDOW_APP):
+            return REJECTED, R_INVALID_PARAMETER
+        if op == OP_SET_ROLE and (f.get("role", 0xFF) > ROLE_OBSERVER or
+                                  self.slot_of(f.get("slot", 0xFF)) is None):
+            return REJECTED, R_OUT_OF_RANGE
+        if op == OP_REMOVE_CONTROLLER and self.slot_of(f.get("slot", 0xFF)) is None:
+            return REJECTED, R_OUT_OF_RANGE
+        if op == OP_ADD_CONTROLLER and f.get("role", 0xFF) > ROLE_OBSERVER:
+            return REJECTED, R_OUT_OF_RANGE
+        if op == OP_SET_PARAMETER:
+            return self._validate_set_parameter(f)
+        if op in (OP_GET_PARAMETER, OP_GET_DESCRIPTOR) and \
+                param_def(self.kind, f.get("parameter", 0)) is None:
+            return REJECTED, R_NOT_SUPPORTED
+        if op == OP_TEACH and f.get("step", 0xFF) > 3:
+            return REJECTED, R_INVALID_PARAMETER
+        return self.validate_kind(proc)
+
+    def validate_kind(self, proc):
+        return None
+
+    def _validate_set_parameter(self, f):
+        pd = param_def(self.kind, f["parameter"])
+        if pd is None:
+            return REJECTED, R_NOT_SUPPORTED
+        if not pd.writable:
+            return REJECTED, R_NOT_SUPPORTED
+        value = f["value"]
+        if pd.is_list:
+            if f.get("index", 0xFF) >= pd.list_length:
+                return REJECTED, R_OUT_OF_RANGE
+            if pd.pid == P_INPUT_MAP:
+                return self._validate_map_entry(le(value, 5))
+            return None
+        if pd.minimum is not None and value < pd.minimum or \
+                pd.maximum is not None and value > pd.maximum:
+            return REJECTED, R_OUT_OF_RANGE
+        return self.validate_parameter(pd.pid, value)
+
+    def validate_parameter(self, pid, value):
+        return None
+
+    def _validate_map_entry(self, entry):
+        if entry == b"\xFF" * 5:
+            return None
+        sel = (entry[0] >> 4) & 3
+        if sel > SEL_FUNCTION or entry[3] & 0x0F in (10, 11, 12, 13, 15) or \
+                entry[3] >> 4 == 15:
+            return REJECTED, R_INVALID_PARAMETER
+        return None
+
+    def _handler(self, opcode):
+        name = {
+            OP_QUERY: "op_query", OP_KEEP_ALIVE: "op_keep_alive",
+            OP_STOP: "op_stop", OP_CANCEL: "op_cancel", OP_SET_MODE: "op_set_mode",
+            OP_INPUT: "op_input", OP_APPLY_PRESET: "op_apply_preset",
+            OP_RESTORE_PREVIOUS: "op_restore_previous", OP_LOCK: "op_lock",
+            OP_UNLOCK: "op_unlock", OP_CLEAR_FAULT: "op_clear_fault",
+            OP_CALIBRATE: "op_calibrate", OP_RESET_COUNTERS: "op_reset_counters",
+            OP_GET_DESCRIPTOR: "op_get_descriptor",
+            OP_GET_PARAMETER: "op_get_parameter",
+            OP_SET_PARAMETER: "op_set_parameter",
+            OP_ADD_CONTROLLER: "op_add_controller",
+            OP_REMOVE_CONTROLLER: "op_remove_controller",
+            OP_SET_ROLE: "op_set_role", OP_OPEN_WINDOW: "op_open_window",
+            OP_TEACH: "op_teach", OP_MOVE_TO: "op_move_to",
+            OP_SET_POSITION: "op_set_position", OP_STEP: "op_step",
+            OP_TOGGLE: "op_toggle", OP_HOLD: "op_hold",
+        }.get(opcode)
+        if name is None:
+            name = "kop_%02x" % opcode
+        return getattr(self, name, self._unsupported)
+
+    def _unsupported(self, proc):
+        proc.opcode_unknown = True
+        self._refuse(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def _done(self, proc, basis=BASIS_MEASURED, response=b""):
+        proc.response = response
+        proc.executed = proc.cls in (CLS_MOTION, CLS_MODE)
+        self._set(proc, COMPLETED, basis)
+
+    # --- Session class ---
+
+    def _session_command(self, slot, proc):
+        f = proc.fields
+        if proc.opcode == OP_REQUEST_CONTROL:
+            rev = f.get("description_revision", 0xFF)
+            if rev != 0xFF and slot.desc_revision != rev:
+                return self._refuse(proc, REJECTED, R_NOT_CONFIGURED)
+            slot.session_active = True
+            slot.battery = f.get("battery", 0xFF)
+            slot.battery_status = f.get("battery_status", 0xFF)
+            self._status_record(ST_SESSIONS)
+            self._done(proc)
+        elif proc.opcode == OP_RELEASE_CONTROL:
+            slot.session_active = False
+            self._end_slot_activity(slot.index, cause_override=1)
+            self._done(proc)
+        else:                                   # Describe Controller
+            rec = f.get("record", 0xFF)
+            data = bytes([rec, f.get("b1", 0xFF), f.get("b2", 0xFF),
+                          f.get("b3", 0xFF), f.get("b4", 0xFF),
+                          f.get("b5", 0xFF), f.get("b6", 0xFF)])
+            if rec not in range(8):
+                return self._refuse(proc, REJECTED, R_INVALID_PARAMETER)
+            if rec == 0:
+                slot.description = {}
+                slot.desc_held = False
+            slot.description[rec] = data
+            complete = rec == 7 or (slot.transport == TRANSPORT_BLE and
+                                    self._desc_complete(slot))
+            if complete and 0 in slot.description:
+                slot.desc_revision = slot.description[0][1]
+                slot.desc_held = True
+                self.state_rev = (self.state_rev + 1) & 0xFF
+                self._on_description(slot)
+                self._done(proc)
+                self._send_resolved(slot, proc)
+                return proc
+            self._done(proc)
+        return proc
+
+    def _desc_complete(self, slot):
+        head = slot.description.get(0)
+        if not head:
+            return False
+        count = (head[2] >> 2) & 0x1F
+        need = (count + 2) // 3
+        return all(r in slot.description for r in range(1, need + 1))
+
+    def _on_description(self, slot):
+        pass
+
+    def _end_slot_activity(self, index, cause_override=1):
+        if self.override and self.override["slot"] == index:
+            self._end_override(cause_override)
+        for key, g in list(self.gestures.items()):
+            if key[0] == index:
+                self._gesture_end(g, cause=0)
+
+    # --- Override (section 8 rules 1, 2 and 4; Phase 2 clarification) ---
+
+    def _override_active(self):
+        ov = self.override
+        if ov is None:
+            return False
+        timeout = self.param(P_OVERRIDE_TIMEOUT) or 0
+        if timeout and self.now - ov["since"] >= timeout * 1000.0:
+            self._end_override(0)
+            return False
+        return True
+
+    def _override_note(self, proc):
+        """A rider-rank Motion or Mode command starts an override when it
+        overrides something (automatic mode, or a lower rank's target)."""
+        if proc.rank != RANK_RIDER or proc.cls not in (CLS_MOTION, CLS_MODE,
+                                                       CLS_INPUT):
+            if proc.cls in (CLS_MOTION, CLS_MODE):
+                self.target_rank = proc.rank
+            return
+        if proc.opcode == OP_APPLY_PRESET and self._override_active():
+            self._end_override(2)
+            return
+        if proc.opcode in (OP_SET_MODE, OP_STOP):
+            if self._override_active() and proc.opcode == OP_SET_MODE:
+                self._end_override(1)
+            return
+        if self._override_active():
+            self.override["since"] = self.now
+        elif self.mode == MODE_AUTOMATIC or getattr(
+                self, "target_rank", RANK_RIDER) < RANK_RIDER:
+            self.override = {"slot": proc.slot, "since": self.now,
+                             "auto_before": self.mode == MODE_AUTOMATIC}
+            timeout = self.param(P_OVERRIDE_TIMEOUT) or 0
+            self.log_event(EV_OVERRIDE_STARTED, [proc.slot & 0xFF] +
+                           list(le(timeout, 2)))
+            if self.mode == MODE_AUTOMATIC:
+                self.mode = MODE_MANUAL
+            self.state_page_changed()
+        self.target_rank = RANK_RIDER
+
+    def _end_override(self, cause):
+        ov = self.override
+        if ov is None:
+            return
+        self.override = None
+        self.log_event(EV_OVERRIDE_ENDED, [cause])
+        if ov["auto_before"] and self.resume_after_override and cause != 2:
+            self.mode = MODE_AUTOMATIC
+        self.state_page_changed()
+
+    # --- Mode class ---
+
+    def _set_mode(self, mode, slot, rclass):
+        before = self.mode
+        if mode == before:
+            return False
+        self.mode = mode
+        self.log_event(EV_MODE_CHANGED, [before, mode, slot & 0xFF, rclass])
+        self._status_record(ST_MODE)
+        self.state_page_changed()
+        return True
+
+    def op_set_mode(self, proc):
+        mode = proc.fields["mode"]
+        if self.mode == mode:
+            return self._done(proc, BASIS_ALREADY)
+        if self.mode in (MODE_DEGRADED,) and self.fault_bit:
+            return self._set(proc, BLOCKED, R_FAULT)
+        self._set_mode(mode, proc.slot, proc.reason_class)
+        self.on_mode_changed()
+        self._done(proc)
+
+    def on_mode_changed(self):
+        pass
+
+    def op_lock(self, proc):
+        if self.locked:
+            return self._done(proc, BASIS_ALREADY)
+        self.lock_now(proc.slot)
+        self._done(proc)
+
+    def lock_now(self, slot=LOCAL):
+        self.locked = True
+        self.log_event(EV_LOCK_CHANGED, [self.lock_state(), slot & 0xFF])
+        self._status_record(ST_MODE)
+        self.state_page_changed()
+
+    def lock_state(self):
+        return 1 if self.locked else 0
+
+    def op_unlock(self, proc):
+        if not self.locked:
+            return self._done(proc, BASIS_ALREADY)
+        if self.activity != STATIONARY:
+            return self._set(proc, BLOCKED, R_NOT_STATIONARY)
+        self.locked = False
+        self.log_event(EV_LOCK_CHANGED, [self.lock_state(), proc.slot & 0xFF])
+        self._status_record(ST_MODE)
+        self.state_page_changed()
+        self._done(proc)
+
+    def op_apply_preset(self, proc):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def op_restore_previous(self, proc):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    # --- Service class ---
+
+    def op_clear_fault(self, proc):
+        if not self.faults:
+            return self._done(proc, BASIS_ALREADY)
+        self.clear_faults()
+        self._done(proc)
+
+    def op_calibrate(self, proc):
+        self.config_rev = (self.config_rev + 1) & 0xFF
+        self.log_event(EV_CALIBRATION, [proc.fields.get("routine", 0), 0])
+        self._done(proc)
+
+    def op_reset_counters(self, proc):
+        self.reset_counters(proc.fields.get("group", 0xFF))
+        self._done(proc)
+
+    def reset_counters(self, group):
+        pass
+
+    # --- Controllers class ---
+
+    def op_add_controller(self, proc):
+        f = proc.fields
+        if f["transport"] == TRANSPORT_RADIANT:
+            got = self._add_slot(f["role"], TRANSPORT_RADIANT, ROUTE_APP,
+                                 k_slot=bytes.fromhex(f["k_slot"]),
+                                 identity=f["k_slot"])
+        else:
+            got = self._add_slot(f["role"], TRANSPORT_BLE, ROUTE_APP,
+                                 address=f["address"], identity=f["address"])
+        if isinstance(got, int):
+            return self._set(proc, REJECTED, got)
+        self._done(proc, response=bytes([got.index]))
+
+    def op_remove_controller(self, proc):
+        self._remove_slot(proc.fields["slot"], cause=0)
+        self._done(proc)
+
+    def op_set_role(self, proc):
+        s = self.slot_of(proc.fields["slot"])
+        s.role = proc.fields["role"]
+        self.state_rev = (self.state_rev + 1) & 0xFF
+        self._done(proc)
+
+    def op_open_window(self, proc):
+        self.open_window(proc.fields["window"], slot=proc.slot)
+        self._done(proc)
+
+    # --- Parameters (19) ---
+
+    def param_value_bytes(self, pid, index=None):
+        pd = param_def(self.kind, pid)
+        if pid == P_INPUT_MAP:
+            entry = self.input_map[index]
+            return entry if entry is not None else b"\xFF" * 5
+        if pid == P_RESOLVED:
+            return self.resolved(index // 16, index % 16)
+        if pd.is_list:
+            return self.list_param_bytes(pid, index)
+        value = self.params.get(pid)
+        if value is None:
+            return b"\xFF" * pd.value_length
+        return le(value, pd.value_length)
+
+    def list_param_bytes(self, pid, index):
+        pd = param_def(self.kind, pid)
+        return b"\xFF" * pd.value_length
+
+    def page50(self, pid, subpage, entry=0xFF):
+        pd = param_def(self.kind, pid)
+        if subpage == 0:
+            return encode_page(self.kind, {
+                "parameter": pid, "subpage": 0, "type": pd.type,
+                "writable": int(pd.writable), "list": int(pd.is_list),
+                "stationary": int(pd.stationary), "persists": int(pd.persists),
+                "set_class": pd.set_class, "unit": pd.unit,
+                "list_length": pd.list_length, "value_length": pd.value_length},
+                page=PAGE_DESCRIPTOR)
+        if 1 <= subpage <= 4:
+            value = (pd.minimum, pd.maximum, pd.step, pd.default)[subpage - 1]
+            if pid == P_OVERRIDE_TIMEOUT and subpage == 4:
+                value = self.params.get(P_OVERRIDE_TIMEOUT)
+            data = b"" if value is None or pd.type == T_BYTES else \
+                le(value, pd.value_length)
+            data = (data + b"\xFF" * 5)[:5]
+            return encode_page(self.kind, {"parameter": pid, "subpage": subpage,
+                                           "data": data.hex()},
+                               page=PAGE_DESCRIPTOR)
+        name = (pd.name if entry == 0xFF else pd.enum_names.get(entry, "")
+                ).encode()[:16]
+        n = subpage - 0x10
+        chunk = (name[4 * n:4 * n + 4] + b"\x00" * 4)[:4]
+        return encode_page(self.kind, {"parameter": pid, "subpage": subpage,
+                                       "entry": entry, "data": chunk.hex()},
+                           page=PAGE_DESCRIPTOR)
+
+    def page50_all(self, pid, entry=0xFF):
+        pd = param_def(self.kind, pid)
+        pages = [self.page50(pid, sub) for sub in range(5)]
+        name = pd.name.encode()[:16]
+        for n in range((len(name) + 3) // 4):
+            pages.append(self.page50(pid, 0x10 + n, 0xFF))
+        return pages
+
+    def page51(self, pid, index=None):
+        pd = param_def(self.kind, pid)
+        data = self.param_value_bytes(pid, index)
+        return encode_page(self.kind, {
+            "parameter": pid, "index": 0xFF if not pd.is_list else index,
+            "data": (bytes(data) + b"\xFF" * 5)[:5].hex()}, page=PAGE_VALUE)
+
+    def op_get_descriptor(self, proc):
+        f = proc.fields
+        sub = f.get("subpage", 0xFF)
+        pages = self.page50_all(f["parameter"]) if sub == 0xFF else \
+            [self.page50(f["parameter"], sub, f.get("entry", 0xFF))]
+        self._answer_pages(proc, pages)
+
+    def op_get_parameter(self, proc):
+        f = proc.fields
+        pd = param_def(self.kind, f["parameter"])
+        if pd.is_list:
+            index = f.get("index")
+            if index is None:
+                pages = [self.page51(pd.pid, i) for i in range(pd.list_length)]
+            elif index >= pd.list_length:
+                return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+            else:
+                pages = [self.page51(pd.pid, index)]
+        else:
+            pages = [self.page51(pd.pid)]
+        self._answer_pages(proc, pages)
+
+    def op_set_parameter(self, proc):
+        f = proc.fields
+        pd = param_def(self.kind, f["parameter"])
+        if pd.stationary and self.activity != STATIONARY:
+            return self._set(proc, BLOCKED, R_NOT_STATIONARY)
+        if pd.pid == P_INPUT_MAP:
+            entry = le(f["value"], 5)
+            self.input_map[f["index"]] = None if entry == b"\xFF" * 5 else entry
+            self.state_rev = (self.state_rev + 1) & 0xFF
+            self.log_event(EV_INPUT_MAP_CHANGED, [f["index"], 0, proc.slot])
+            self._done(proc)
+            return
+        if pd.is_list:
+            self.set_list_param(pd.pid, f["index"], f["value"])
+        else:
+            self.params[pd.pid] = f["value"]
+        if pd.pid == P_PAIRING_POLICY:
+            self.policy = f["value"]
+        self.config_rev = (self.config_rev + 1) & 0xFF
+        self.on_parameter(pd.pid)
+        self._done(proc)
+
+    def set_list_param(self, pid, index, value):
+        self.params[(pid, index)] = value
+
+    def on_parameter(self, pid):
+        pass
+
+    # --- Query (22) ---
+
+    def _query_request(self, fields):
+        raw = fields.get("query", "")
+        data = bytes([PAGE_REQUEST]) + (bytes.fromhex(raw) if isinstance(
+            raw, str) else bytes(raw))
+        data = (data + b"\xFF" * 8)[:8]
+        return decode_page(self.kind, data)
+
+    def op_query(self, proc):
+        req = self._query_request(proc.fields)
+        if req.get("command_type") == REQ_RECORDS:
+            return self._records_request(proc, req)
+        pages = self.requested_pages(req, private=True)
+        if pages is None:
+            return self._set(proc, REJECTED, R_NOT_SUPPORTED)
+        times = max(1, req.get("times", 1))
+        self._answer_pages(proc, pages * times if proc.transport ==
+                           TRANSPORT_RADIANT else pages, whole=True)
+
+    def _answer_pages(self, proc, pages, whole=False):
+        """The answer to a query: tagged pages on RadiANT; on BLE the CP
+        response with bytes 1-7 (whole: bytes 0-7) of each page, one
+        indication per page."""
+        if proc.transport == TRANSPORT_RADIANT:
+            for page in pages:
+                self.tagged_q.append((proc.slot, proc.counter, page))
+            proc.state = COMPLETED
+            proc.reason = BASIS_MEASURED
+            proc.reported = True
+            return
+        if proc.conn is not None:
+            for page in pages:
+                body = page if whole else page[1:8]
+                self._indicate(proc.conn, CHAR_CONTROL_POINT,
+                               encode_cp_response(proc.opcode, CP_SUCCESS, body))
+            proc.reported = True
+            proc.state = COMPLETED
+            self._notify(proc.conn, CHAR_STATUS, encode_status({
+                "code": ST_PROCEDURE, "slot": proc.slot, "procedure": proc.number,
+                "request_opcode": proc.opcode, "state": COMPLETED, "reason": 0,
+                "progress": 100, "remaining": 0}))
+
+    def requested_pages(self, req, private=False):
+        """The pages a page 70 data request asks for, or None."""
+        page = req.get("page")
+        d1, d2 = req.get("descriptor_1", 0xFF), req.get("descriptor_2", 0xFF)
+        if page == PAGE_DISCOVERY:
+            return [self.page48()]
+        if page == PAGE_DISCOVERY_2:
+            return [self.page49(d1)] if d1 in (0, 1, 2) else None
+        if page == PAGE_DESCRIPTOR:
+            if param_def(self.kind, d1) is None:
+                return None
+            return self.page50_all(d1) if d2 == 0xFF else [self.page50(d1, d2)]
+        if page == PAGE_VALUE:
+            pd = param_def(self.kind, d1)
+            if pd is None:
+                return None
+            if pd.is_list:
+                rng = range(pd.list_length) if d2 == 0xFF else [d2]
+                return [self.page51(d1, i) for i in rng]
+            return [self.page51(d1)]
+        if page == PAGE_SESSIONS:
+            if d1 == 0xFF:
+                return [self.page52()]
+            if not private or self.slot_of(d1) is None:
+                return None
+            return [self.page52(d1)]
+        if page == PAGE_FAULTS:
+            if d1 == 1:
+                if not private:
+                    return None
+                return self.page53_failed()
+            return self.page53_faults() or [self.page53_faults(empty=True)]
+        if page == PAGE_DECLARATION:
+            recs = self.declarations()
+            if d1 != 0xFF:
+                recs = [r for r in recs if r[1] == d1]
+            return recs or None
+        if page in (PAGE_MANUFACTURER, PAGE_PRODUCT, PAGE_BATTERY):
+            return [self.common_page(page)]
+        if page is not None and page < 32:
+            got = self.kind_page(page)
+            return [got] if got else None
+        return None
+
+    def _records_request(self, proc, req):
+        if req.get("racp_opcode") == RACP_ABORT:
+            return self._done(proc)
+        ftype = req.get("filter_type", FILTER_EVENT)
+        if ftype != FILTER_EVENT:
+            return self.kind_records_request(proc, req)
+        pages = self._select_events(req.get("operator", RACP_OP_ALL),
+                                    req.get("operand"))
+        if req.get("racp_opcode") == RACP_REPORT_NUMBER:
+            pages = []
+            count = len(self._select_events(req.get("operator", RACP_OP_ALL),
+                                            req.get("operand")))
+        else:
+            count = len(pages)
+        code = RACP_SUCCESS if count or req.get("racp_opcode") == \
+            RACP_REPORT_NUMBER else RACP_NO_RECORDS
+        end = self._end_of_transfer(req.get("racp_opcode", RACP_REPORT), code,
+                                    count)
+        self._answer_pages(proc, pages + [end], whole=True)
+
+    def kind_records_request(self, proc, req):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def _end_of_transfer(self, racp_opcode, code, count):
+        """Event 0 end of a record transfer: sent with the answer, not kept
+        in the ring."""
+        number = self.event_number
+        self.event_number = (self.event_number + 1) & 0xFFFF
+        return encode_page(0, {"event": number, "code": EV_RECORD_END,
+                               "data": bytes([racp_opcode, code]
+                                             + list(le(count, 2))).hex()},
+                           page=PAGE_EVENT)
+
+    def _select_events(self, operator, operand):
+        ring = list(self.event_ring)
+        if operator == RACP_OP_ALL:
+            return ring
+        if operator == RACP_OP_FIRST:
+            return ring[:1]
+        if operator == RACP_OP_LAST:
+            return ring[-1:]
+        if operator == RACP_OP_GE:
+            return [p for p in ring if from_le(p[1:3]) >= (operand or 0)]
+        if operator == RACP_OP_LE:
+            return [p for p in ring if from_le(p[1:3]) <= (operand or 0)]
+        return []
+
+    # --- Teach (16.6) ---
+
+    def op_teach(self, proc):
+        f = proc.fields
+        step = f["step"]
+        if step == 0:
+            self._teach_open(proc.slot)
+        elif self.teach is None:
+            return self._set(proc, BLOCKED, R_MODE)
+        elif step == 1:
+            if "action" in f:
+                self.teach["choice"] = (None, f["action"], f.get("value", 0xFF))
+                self.teach["t"] = self.now
+            else:
+                self.local_teach(1)
+        elif step == 2:
+            if not self._teach_confirm(proc.slot):
+                return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
+        else:
+            self._teach_end(written=False)
+        self._done(proc)
+
+    def local_teach(self, step):
+        """The teach actions at the component: 0 open, 1 choose (a short
+        action: the next item of the kind's list), 2 confirm (a long
+        action), 3 abandon. Returns what is shown."""
+        if step == 0:
+            self._teach_open(LOCAL)
+        elif self.teach is None:
+            return None
+        elif step == 1:
+            t = self.teach
+            t["index"] = (t["index"] + 1) % len(self.teach_list)
+            t["choice"] = self.teach_list[t["index"]]
+            t["t"] = self.now
+        elif step == 2:
+            self._teach_confirm(LOCAL)
+        else:
+            self._teach_end(written=False)
+        return self.teach
+
+    def _teach_open(self, slot):
+        self.teach = {"index": -1, "choice": None, "heard": None,
+                      "t": self.now}
+        if self.mode != MODE_SETUP:
+            self.mode_before_setup = self.mode
+            self._set_mode(MODE_SETUP, slot, CR_NONE)
+
+    def _teach_capture(self, proc):
+        """An input while teach is open: the first press is heard; a second
+        control of the same controller replaces it. Inputs of other slots
+        are blocked: mode."""
+        f = proc.fields
+        t = self.teach
+        if f.get("action") != ACT_PRESSED:
+            self._done(proc, BASIS_ALREADY)
+            return True
+        if t["heard"] is not None and t["heard"][0] != proc.slot:
+            return False
+        t["heard"] = (proc.slot, f["control_id"])
+        t["t"] = self.now
+        self._done(proc, BASIS_ALREADY)
+        return True
+
+    def _teach_confirm(self, slot):
+        t = self.teach
+        if t is None or t["heard"] is None or t["choice"] is None:
+            return False
+        _name, action, value = t["choice"]
+        src_slot, control = t["heard"]
+        entry = bytes([(src_slot & 0x0F) | SEL_CONTROL << 4 | PAT_PRESS << 6,
+                       control, 0xFF, action & 0xFF, value & 0xFF])
+        index = None
+        for i, e in enumerate(self.input_map):
+            if e is not None and e[0] == entry[0] and e[1] == control:
+                index = i
+                break
+        if index is None:
+            if None not in self.input_map:
+                return False
+            index = self.input_map.index(None)
+        self.input_map[index] = entry
+        self.state_rev = (self.state_rev + 1) & 0xFF
+        self.log_event(EV_INPUT_MAP_CHANGED, [index, 1, slot & 0xFF])
+        self._teach_end(written=True)
+        return True
+
+    def _teach_end(self, written):
+        self.teach = None
+        if self.mode == MODE_SETUP:
+            self._set_mode(self.mode_before_setup or MODE_MANUAL, COMPONENT,
+                           CR_NONE)
+
+    # ------------------------------------------------------------------
+    # The input map and the Input class (16)
+    # ------------------------------------------------------------------
+
+    def map_entries(self, slot, control, function):
+        """The input map entries for an input, most exact first, each as
+        (index, pattern, entry bytes): a slot's control id, then a slot's
+        function, then a function from any controller."""
+        found = {0: [], 1: [], 2: []}
+        for i, e in enumerate(self.input_map):
+            if e is None:
+                continue
+            eslot, sel = e[0] & 0x0F, (e[0] >> 4) & 3
+            if sel == SEL_CONTROL and e[1] == control and eslot == slot:
+                found[0].append((i, e[0] >> 6, e))
+            elif sel == SEL_FUNCTION and e[1] == function and function != \
+                    FN_UNASSIGNED:
+                if eslot == slot:
+                    found[1].append((i, e[0] >> 6, e))
+                elif eslot == SLOT_ANY:
+                    found[2].append((i, e[0] >> 6, e))
+        for rank in (0, 1, 2):
+            if found[rank]:
+                return found[rank]
+        return []
+
+    def default_action(self, slot, control, function):
+        """The kind's default map (16.1): (action, value) or None."""
+        if function == FN_INCREASE:
+            return (A_STEP, 1)
+        if function == FN_DECREASE:
+            return (A_STEP, 0xFF)
+        return None
+
+    def resolve(self, slot, control, function):
+        """(press action, value, patterns, source) for a control (16.5)."""
+        entries = self.map_entries(slot, control, function)
+        patterns = 0
+        press = None
+        for _i, pattern, e in entries:
+            patterns |= 1 << pattern
+            if pattern == PAT_PRESS and press is None:
+                press = (e[3], e[4])
+        if entries:
+            return press, patterns, 1
+        default = self.default_action(slot, control, function)
+        if default is not None:
+            return (default[0], default[1]), 1, 0
+        return None, 0, 2
+
+    def resolved(self, slot, control):
+        s = self.slot_of(slot)
+        function = s.control_function(control) if s else FN_UNASSIGNED
+        press, patterns, source = self.resolve(slot, control, function)
+        if press is None:
+            return bytes([0xFF, 0xFF, patterns, source])
+        return bytes([press[0], press[1], patterns, source])
+
+    def _send_resolved(self, slot, proc):
+        """After a description: the slot's resolved rows, tagged, as page
+        51 answers (16.5)."""
+        if slot.transport != TRANSPORT_RADIANT or proc.counter is None:
+            return
+        head = slot.description.get(0)
+        controls = []
+        for rec in range(1, 7):
+            data = slot.description.get(rec)
+            if data:
+                controls += [data[i] for i in (1, 3, 5) if data[i] != 0xFF]
+        for control in controls[:((head[2] >> 2) & 0x1F) if head else 0]:
+            self.tagged_q.append((slot.index, proc.counter,
+                                  self.page51(P_RESOLVED,
+                                              slot.index * 16 + control)))
+
+    def keepalive_ms(self):
+        return 100.0
+
+    def input_timing(self):
+        """(hold delay, repeat interval, max per hold, chord window, long
+        press, double window) in ms; the gear changer's parameters 19-25,
+        and their defaults on every other kind."""
+        p = self.params
+        get = lambda pid, d: (p.get(pid) if self.kind == KIND_GEAR_CHANGER
+                              and p.get(pid) is not None else d)
+        return (10.0 * get(19, 50), 10.0 * get(20, 20), get(21, 3),
+                10.0 * get(22, 6), 10.0 * get(24, 50), 10.0 * get(25, 30))
+
+    def op_input(self, proc):
+        f = proc.fields
+        slot = proc.slot
+        s = self.slot_of(slot)
+        control, action, q = f["control_id"], f["action"], f["press_id"]
+        function = f.get("function", s.control_function(control) if s else 0)
+        key = (slot, control)
+        newest = s.newest_press.get(control) if s else None
+        g = self.gestures.get(key)
+        if action == ACT_PRESSED:
+            if not press_is_new(q, newest):
+                return self._done(proc, BASIS_ALREADY)     # rule 3: counted
+            s.newest_press[control] = q
+            if g is not None:
+                self._gesture_end(g, cause=0)                # rule 4
+            g = Gesture(slot, control, q, function, self.now, proc)
+            self.gestures[key] = g
+            self._gesture_start(g, proc)
+            return
+        if action == ACT_HELD:
+            if g is None or g.press_id != q or g.released is not None:
+                return self._done(proc, BASIS_ALREADY)       # rule 3
+            g.last_msg = self.now
+            g.helds.append(self.now)
+            if g.momentary is not None:
+                self.keep_momentary(g.momentary)
+            return self._done(proc, BASIS_ALREADY)
+        # released
+        if g is not None and g.press_id == q:
+            g.last_msg = self.now
+            g.released = self.now
+            self._gesture_released(g, proc)
+            return
+        press_age = 10.0 * f.get("press_age_10ms", 0)
+        if press_is_new(q, newest) and press_age <= proc.max_age_ms:
+            s.newest_press[control] = q                      # rule 5
+            g = Gesture(slot, control, q, function, self.now - press_age, proc)
+            g.released = self.now
+            self._short_press(g, proc)
+            return
+        self._done(proc, BASIS_ALREADY)
+
+    def _patterns_for(self, g):
+        entries = self.map_entries(g.slot, g.control, g.function)
+        return entries
+
+    def _gesture_start(self, g, proc):
+        entries = self._patterns_for(g)
+        patterns = {p for _i, p, _e in entries}
+        press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
+        g.entry = (press[3], press[4], press[3] >> 4) if press else None
+        if not entries:
+            d = self.default_action(g.slot, g.control, g.function)
+            g.entry = (d[0], d[1], 0) if d else None
+        if g.entry and g.entry[0] & 0x0F == A_TRIM and g.entry[1] == 0:
+            g.modifier = True                       # the adjust modifier
+            return self._done(proc, BASIS_ALREADY)
+        chord = self._chord_partner(g, entries)
+        if chord == "done":
+            return
+        if patterns - {PAT_PRESS} or chord:
+            g.waiting = {"long": PAT_LONG in patterns,
+                         "double": PAT_DOUBLE in patterns,
+                         "chord": chord, "entries": entries}
+            self._set(proc, PENDING, R_WAIT_CONDITION)
+            return
+        self._act(g, proc, g.entry)
+
+    def _chord_partner(self, g, entries):
+        """A chord entry naming this control: if its partner is held now
+        and pressed inside the window, the chord fires ('done'); otherwise
+        the press waits for the partner (the entry)."""
+        window = self.input_timing()[3]
+        for _i, pattern, e in entries:
+            if pattern != PAT_CHORD:
+                continue
+            partner_slot = g.slot if e[2] >> 4 == 15 else e[2] >> 4
+            partner = (partner_slot, e[2] & 0x0F)
+            other = self.gestures.get(partner)
+            if other is not None and other.released is None and \
+                    not other.chord_used and self.now - other.pressed <= window:
+                g.chord_used = other.chord_used = True
+                if other.waiting is not None:
+                    other.waiting = None
+                    self._done(other.proc, BASIS_ALREADY)
+                self._act(g, g.proc, (e[3], e[4], e[3] >> 4), chord=True)
+                return "done"
+            return e
+        # the partner's own chord entry may name this control
+        for (pslot, pcontrol), other in self.gestures.items():
+            if other is g or other.waiting is None or not other.waiting["chord"]:
+                continue
+            e = other.waiting["chord"]
+            partner_slot = other.slot if e[2] >> 4 == 15 else e[2] >> 4
+            if (partner_slot, e[2] & 0x0F) == (g.slot, g.control) and \
+                    other.released is None and self.now - other.pressed <= window:
+                g.chord_used = other.chord_used = True
+                other.waiting = None
+                self._act(other, other.proc, (e[3], e[4], e[3] >> 4), chord=True)
+                self._done(g.proc, BASIS_ALREADY)
+                return "done"
+        return None
+
+    def _gesture_released(self, g, proc):
+        if g.chord_used:
+            self._done(proc, BASIS_ALREADY)
+            self._gesture_end(g, cause=1)
+            return
+        if g.waiting is not None:
+            w = g.waiting
+            if w["double"]:
+                w["released_at"] = self.now
+                self._done(proc, BASIS_ALREADY)
+                return                       # decided in tick()
+            g.waiting = None
+            self._act(g, g.proc, g.entry)
+            self._done(proc, BASIS_ALREADY)
+            self._gesture_end(g, cause=1)
+            return
+        self._done(proc, BASIS_ALREADY)
+        self._gesture_end(g, cause=1)
+
+    def _short_press(self, g, proc):
+        """Rule 5: a *released* for a press never seen is one short press."""
+        entries = self._patterns_for(g)
+        press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
+        entry = (press[3], press[4], press[3] >> 4) if press else None
+        if not entries:
+            d = self.default_action(g.slot, g.control, g.function)
+            entry = (d[0], d[1], 0) if d else None
+        if entry and entry[0] & 0x0F == A_MOMENTARY:
+            return self._done(proc, BASIS_ALREADY)
+        self._act(g, proc, entry, short=True)
+
+    def _gesture_end(self, g, cause):
+        key = (g.slot, g.control)
+        if self.gestures.get(key) is g:
+            del self.gestures[key]
+        if g.momentary is not None:
+            self.end_momentary(g.momentary, cause)
+            g.momentary = None
+
+    def _act(self, g, proc, entry, short=False, chord=False):
+        """Run a map entry's action on a procedure (16.3 byte 3)."""
+        if entry is None:
+            self.input_without_action(g, proc)
+            return
+        action, value, target = entry[0] & 0x0F, entry[1], entry[2]
+        if target not in (0, None):
+            return self.forward_action(g, proc, action, value, target)
+        if action == A_NOTHING:
+            self.input_without_action(g, proc)
+            return
+        if action == A_MOMENTARY:
+            if short:
+                return self._done(proc, BASIS_ALREADY)
+            g.momentary = proc
+            return self.start_momentary(proc)
+        if any(other.modifier and other.slot == g.slot and other.released is None
+               for other in self.gestures.values()) and action == A_STEP:
+            action, value = A_TRIM, value
+        self.run_action(proc, action, value, g=g)
+        if action == A_STEP and not short:
+            g.steps = 1
+            g.last_step = self.now
+
+    def input_without_action(self, g, proc):
+        self._done(proc, BASIS_ALREADY)
+
+    def forward_action(self, g, proc, action, value, target):
+        self._set(proc, FAILED, R_MEMBER_MISSING)
+
+    def run_action(self, proc, action, value, g=None):
+        """An input's action on this component (the kind does the work)."""
+        sval = value - 256 if value >= 128 else value
+        if action == A_STEP:
+            return self.do_step(proc, sval)
+        if action == A_GOTO:
+            return self.do_goto(proc, value)
+        if action == A_TOGGLE:
+            return self.do_toggle(proc)
+        if action == A_TRIM:
+            return self.do_trim(proc, sval)
+        if action == A_MODE:
+            if value not in self.modes:
+                return self._set(proc, REJECTED, R_NOT_SUPPORTED)
+            if self._set_mode(value, proc.slot, proc.reason_class):
+                self.on_mode_changed()
+            return self._done(proc)
+        if action == A_PRESET:
+            proc.fields = dict(proc.fields, preset=value)
+            return self.op_apply_preset(proc)
+        if action == A_STOP:
+            return self.op_stop(proc)
+        if action == A_FRONT_TOGGLE:
+            return self.do_front_toggle(proc)
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def do_step(self, proc, n):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def do_goto(self, proc, value):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def do_toggle(self, proc):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def do_trim(self, proc, n):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def do_front_toggle(self, proc):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def start_momentary(self, proc):
+        self._set(proc, REJECTED, R_NOT_SUPPORTED)
+
+    def keep_momentary(self, proc):
+        pass
+
+    def end_momentary(self, proc, cause):
+        pass
+
+    def _tick_gestures(self):
+        hold_delay, repeat, max_per_hold, chord_w, long_t, double_w = \
+            self.input_timing()
+        gone = GESTURE_INTERVALS * self.keepalive_ms()
+        for g in list(self.gestures.values()):
+            w = g.waiting
+            if w is not None:
+                if w.get("released_at") is not None:
+                    if self.now - w["released_at"] >= double_w:
+                        g.waiting = None
+                        self._act(g, g.proc, g.entry)
+                        self._gesture_end(g, cause=1)
+                    continue
+                if w["long"] and g.released is None and \
+                        self.now - g.pressed >= long_t:
+                    e = next(e for _i, p, e in w["entries"] if p == PAT_LONG)
+                    g.waiting = None
+                    self._act(g, g.proc, (e[3], e[4], e[3] >> 4))
+                    g.entry = None
+                    continue
+                if w["chord"] and not w["long"] and not w["double"] and \
+                        self.now - g.pressed >= chord_w:
+                    g.waiting = None
+                    self._act(g, g.proc, g.entry)
+                    continue
+            if g.released is None and self.now - g.last_msg >= gone:
+                self._gesture_end(g, cause=2)
+                continue
+            # hold-repeat (shifting 3.5 rule 2): a press entry's step
+            if g.entry and g.entry[0] & 0x0F == A_STEP and g.waiting is None \
+                    and g.released is None and g.steps and \
+                    g.steps < max_per_hold and \
+                    self.now - g.pressed >= hold_delay and \
+                    self.now - g.last_step >= repeat and self.can_repeat():
+                fresh = [t for t in g.helds if t > g.last_step]
+                if fresh:
+                    g.helds = [t for t in g.helds if t > fresh[0]]
+                    g.steps += 1
+                    g.last_step = self.now
+                    value = g.entry[1]
+                    self.repeat_step(g, value - 256 if value >= 128 else value)
+
+    def can_repeat(self):
+        return self.motion is None
+
+    def repeat_step(self, g, n):
+        """A hold-repeat step: an internal procedure of the press's slot."""
+        proc = Procedure(slot=g.slot, number=g.proc.number, opcode=OP_INPUT,
+                         cls=CLS_INPUT, transport=g.proc.transport,
+                         fields=dict(g.proc.fields), arrived=self.now,
+                         max_age_ms=g.proc.max_age_ms, rank=g.proc.rank,
+                         reported=True)
+        self.do_step(proc, n)
+
+    # ------------------------------------------------------------------
+    # Communication loss (9), battery (12.13)
+    # ------------------------------------------------------------------
+
+    def _tick_comm_loss(self):
+        behaviour = self.param(P_COMM_LOSS_BEHAVIOUR)
+        if behaviour != COMM_SAFE_AFTER_T or self.at_fallback or self.locked:
+            return
+        t = self.param(P_COMM_LOSS_T)
+        if t is None or t == 0xFFFF:
+            return
+        if self.now - self.last_rider_heard >= 1000.0 * t:
+            self.at_fallback = True
+            self.log_event(EV_FALLBACK, [0, behaviour])
+            self.fallback()
+            self.state_page_changed()
+
+    def fallback(self):
+        pass
+
+    def set_battery(self, percent):
+        self.battery = percent
+        if self.battery_low():
+            self.on_low_battery()
+
+    def battery_low(self):
+        return self.battery is not None and self.battery < self.low_battery
+
+    def on_low_battery(self):
+        pass
+
+    # ------------------------------------------------------------------
+    # Time
+    # ------------------------------------------------------------------
+
+    def tick(self):
+        """Run everything that is due at clock.now."""
+        if self.window != WINDOW_CLOSED and self.now >= self.window_until:
+            self._close_window()
+        if self.teach is not None and self.now - self.teach["t"] >= TEACH_TIMEOUT_MS:
+            self._teach_end(written=False)
+        self._override_active()
+        self._tick_gestures()
+        self._tick_comm_loss()
+        self.tick_kind()
+        self._expire_waiting()
+
+    def tick_kind(self):
+        pass
+
+    def _expire_waiting(self):
+        """Step 7 of 14.1: a pending command older than its maximum age
+        (age so far at arrival plus its wait) ends *expired*."""
+        for proc in self.pending_procedures():
+            if proc.state == PENDING and proc.age(self.now) > proc.max_age_ms:
+                self.on_expire(proc)
+                self._set(proc, EXPIRED, R_NONE)
+
+    def pending_procedures(self):
+        return [g.proc for g in self.gestures.values()
+                if g.waiting is not None and not g.proc.terminal]
+
+    def on_expire(self, proc):
+        for g in self.gestures.values():
+            if g.proc is proc:
+                g.waiting = None
+
+    def advance(self, ms, step=5.0):
+        """Move the clock by `ms` in steps of `step`, ticking each step."""
+        end = self.now + ms
+        while self.now < end:
+            self.clock.advance(min(step, end - self.now))
+            self.tick()
+
+    # ------------------------------------------------------------------
+    # RadiANT: receive (14)
+    # ------------------------------------------------------------------
+
+    def _rate_ok(self):
+        while self._verify_times and self.now - self._verify_times[0] >= 1000.0:
+            self._verify_times.popleft()
+        if len(self._verify_times) >= RATE_CAP:
+            self.rate_capped = min(0xFF, self.rate_capped + 1)
+            return False
+        self._verify_times.append(self.now)
+        return True
+
+    def radiant_receive(self, data):
+        """A frame from a controller in a reply slot (14.1, 14.4, 22)."""
+        data = bytes(data)
+        self._trace("radiant", "rx", data[0] if data else None, data)
+        if not self.has_radiant or not data:
+            return None
+        if len(data) == 24 and data[0] == PAGE_COMMAND:
+            return self._rx_command(data)
+        if len(data) == 8 and data[0] == PAGE_INPUT:
+            return self._rx_ri(data)
+        if len(data) == 8 and data[0] == PAGE_REQUEST:
+            req = decode_page(self.kind, data)
+            if req.get("command_type") != REQ_DATA_PAGE:
+                return None               # a bare record request is ignored
+            pages = self.requested_pages(req, private=False) or []
+            for _ in range(max(1, req.get("times", 1))):
+                for page in pages:
+                    self.public_q.append(page)
+        return None
+
+    def _rx_command(self, data):
+        index = data[1] & 0x0F
+        slot = self.slot_of(index)
+        if slot is None or slot.transport != TRANSPORT_RADIANT:
+            self.failed_total = min(0xFFFFFC, self.failed_total + 1)
+            return None
+        counter = from_le(data[3:7])
+        if data[2] != self.session_id & 0xFF:
+            page = encode_page(0, {"state": REJECTED, "slot": index,
+                                   "procedure": counter & 0xFFFF,
+                                   "reason": R_STALE_SESSION, "progress": 0xFF,
+                                   "remaining": 0xFF, "seq": self.seq,
+                                   "reason_class": CR_NONE}, page=PAGE_STATUS)
+            self.status_q.append([page, 2])
+            self.wake48 = True
+            return None
+        if not self._rate_ok():
+            return None
+        if not verify_command_burst(slot.k_sess, self.device_type, self.devnum,
+                                    self.session_id, data):
+            slot.failed_tags = min(0xFFFFFC, slot.failed_tags + 1)
+            self.failed_total = min(0xFFFFFC, self.failed_total + 1)
+            return None
+        if counter in slot.results:
+            proc = slot.results[counter]
+            self.tagged_q.append((index, counter, self._page33(proc)))
+            return proc
+        if slot.last_counter is not None and counter <= slot.last_counter:
+            return None
+        slot.last_counter = counter
+        age0 = 2520.0 if data[7] >= MAX_AGE_SO_FAR else 10.0 * data[7]
+        default = 10.0 * self.param(P_DEFAULT_MAX_AGE)
+        fields = decode_control_point(self.kind, data[8:16], radiant=True)
+        proc = self._command(index, TRANSPORT_RADIANT, fields, counter=counter,
+                             age0_ms=age0,
+                             max_age_ms=max_age_ms(data[1] >> 4, default))
+        slot.remember(counter, proc)
+        return proc
+
+    def ri_max_age_ms(self):
+        return max(1000.0, 4 * self.standby_interval_ms())
+
+    def standby_interval_ms(self):
+        return 250.0
+
+    def _rx_ri(self, data):
+        if not self._rate_ok():
+            return None
+        head = decode_ri(data)
+        for slot in self.used_slots():
+            if slot.transport != TRANSPORT_RADIANT or \
+                    permission(slot.role, CLS_INPUT) == NO:
+                continue
+            for counter in list(slot.results):
+                if counter & 0xFFF == head["counter_lo"] and encode_ri(
+                        slot.k_sess, self.device_type, self.devnum,
+                        self.session_id, slot.index, head["control_id"],
+                        head["action"], head["press_lo"], counter,
+                        head["age_code"]) == data:
+                    proc = slot.results[counter]
+                    self.tagged_q.append((slot.index, counter, self._page33(proc)))
+                    return proc
+            last = -1 if slot.last_counter is None else slot.last_counter
+            counter = ri_full_counter(head["counter_lo"], last)
+            if encode_ri(slot.k_sess, self.device_type, self.devnum,
+                         self.session_id, slot.index, head["control_id"],
+                         head["action"], head["press_lo"], counter,
+                         head["age_code"]) != data:
+                continue
+            return self._ri_accepted(slot, head, counter)
+        self.failed_total = min(0xFFFFFC, self.failed_total + 1)
+        return None
+
+    def _ri_accepted(self, slot, head, counter):
+        slot.last_counter = counter
+        control, action = head["control_id"], head["action"]
+        g = self.gestures.get((slot.index, control))
+        open_press = g.press_id if g is not None else None
+        press = ri_press_id(head["press_lo"], action,
+                            slot.newest_press.get(control), open_press)
+        age = 100.0 * head["age_code"]
+        fields = {"opcode": OP_INPUT, "request_sequence": counter & 0xFF,
+                  "control_id": control,
+                  "function": slot.control_function(control),
+                  "action": action, "press_id": press,
+                  "press_age_10ms": min(0xFC, int(age // 10)) if
+                  action == ACT_RELEASED else 0}
+        proc = self._command(slot.index, TRANSPORT_RADIANT, fields,
+                             counter=counter,
+                             age0_ms=0.0 if action == ACT_RELEASED else age,
+                             max_age_ms=self.ri_max_age_ms())
+        slot.remember(counter, proc)
+        return proc
+
+    # ------------------------------------------------------------------
+    # RadiANT: transmit (13.3)
+    # ------------------------------------------------------------------
+
+    def page48(self):
+        return encode_page(self.kind, {"kind": self.kind,
+                                       "session_id": self.session_id,
+                                       "config_rev": self.config_rev,
+                                       "state_rev": self.state_rev},
+                           page=PAGE_DISCOVERY)
+
+    def policy_fields(self):
+        return {"pairing_policy": self.param(P_PAIRING_POLICY),
+                "button_window": 1, "app_route": int(self.has_ble),
+                "ble_level4": int(self.ble_level4), "has_ble": int(self.has_ble),
+                "has_radiant": int(self.has_radiant),
+                "open_role": self.open_role,
+                "latency_radiant": self.latency[0] if self.has_radiant
+                else LATENCY_ABSENT,
+                "latency_ble": self.latency[1] if self.has_ble else LATENCY_ABSENT,
+                "comm_loss": self.comm_loss_declared(),
+                "t_s": self.param(P_COMM_LOSS_T)
+                if self.param(P_COMM_LOSS_BEHAVIOUR) == COMM_SAFE_AFTER_T
+                else 0xFFFF}
+
+    def comm_loss_declared(self):
+        return self.param(P_COMM_LOSS_BEHAVIOUR)
+
+    def command_bitmaps(self):
+        ops = self.command_set()
+        return _bit_set(ops, 0), _bit_set(ops, 0x10), _bit_set(ops, 0x20)
+
+    def page49(self, sub):
+        if sub == 0:
+            f = {"features": self.features, "profile_version": 1,
+                 "table_size": self.table_size}
+        elif sub == 1:
+            f = self.policy_fields()
+        else:
+            a, b, c = self.command_bitmaps()
+            f = {"set_00": a, "set_10": b, "set_20": c}
+        f["subpage"] = sub
+        return encode_page(self.kind, f, page=PAGE_DISCOVERY_2)
+
+    def authority_slot(self):
+        if self.override is not None:
+            return self.override["slot"] & 0xFF
+        if self.motion is not None:
+            return self.motion.slot & 0xFF
+        return 0xFF
+
+    def page52(self, row=0xFF):
+        if row == 0xFF:
+            return encode_page(self.kind, {
+                "row": 0xFF, "activity": self.activity,
+                "used": len(self.used_slots()), "total": self.table_size,
+                "authority": self.authority_slot(), "window": self.window},
+                page=PAGE_SESSIONS)
+        s = self.slots[row]
+        return encode_page(self.kind, {
+            "row": row, "role": s.role, "transport": s.transport,
+            "session_active": int(s.session_active),
+            "description_held": int(s.desc_held), "key_id_lo": s.row_id(),
+            "battery": s.battery, "battery_status": s.battery_status,
+            "description_revision": 0xFF if s.desc_revision is None
+            else s.desc_revision}, page=PAGE_SESSIONS)
+
+    def page53_faults(self, empty=False):
+        if empty:
+            return encode_page(self.kind, {"record_type": 0, "index": 0,
+                                           "count": 0, "severity": 0xFF,
+                                           "part": 0xFF, "failure": 0xFF,
+                                           "maker_code": 0xFF},
+                               page=PAGE_FAULTS)
+        return [encode_page(self.kind, {
+            "record_type": 0, "index": i, "count": len(self.faults),
+            "severity": r[0], "part": r[1], "failure": r[2],
+            "maker_code": r[3]}, page=PAGE_FAULTS)
+            for i, r in enumerate(self.faults[:15])]
+
+    def page53_failed(self):
+        pages = [encode_page(self.kind, {"record_type": 1, "slot": 0xFF,
+                                         "failed": self.failed_total,
+                                         "rate_capped": self.rate_capped},
+                             page=PAGE_FAULTS)]
+        for s in self.used_slots():
+            if s.transport == TRANSPORT_RADIANT:
+                pages.append(encode_page(self.kind, {
+                    "record_type": 1, "slot": s.index, "failed": s.failed_tags,
+                    "rate_capped": self.rate_capped}, page=PAGE_FAULTS))
+        return pages
+
+    def declarations(self):
+        """The page 57 records, common then the kind's."""
+        recs = [encode_page(self.kind, {"id": 1, "scheme": 0,
+                                        "position": self.position_decl & 0xFF},
+                            page=PAGE_DECLARATION),
+                encode_page(self.kind, {"id": 4, "source": 0xFF if
+                                        self.battery is None else 1,
+                                        "page82": int(self.battery is not None)},
+                            page=PAGE_DECLARATION)]
+        if self.activity_gated:
+            recs.append(encode_page(self.kind, {
+                "id": 2, "own_wheel": 0, "own_imu": 0, "bound_speed": 0,
+                "confirm_action": 1, "hold_s": self.param(P_STATIONARY_HOLD)},
+                page=PAGE_DECLARATION))
+        for did, fields in self.kind_declarations():
+            recs.append(encode_page(self.kind, dict(fields, id=did),
+                                    page=PAGE_DECLARATION))
+        return recs
+
+    def kind_declarations(self):
+        return []
+
+    def common_page(self, page):
+        if page == PAGE_MANUFACTURER:
+            return bytes([80, 0xFF, 0xFF, 1, 0xFF, 0x00, 0x01, 0x00])
+        if page == PAGE_PRODUCT:
+            return bytes([81, 0xFF, 0xFF, 1]) + le(self.devnum, 4)
+        level = 0xFF if self.battery is None else self.battery
+        return bytes([82, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, level, 0xFF])
+
+    def kind_page(self, page):
+        """A kind page's bytes (the state page and its extended pages)."""
+        return None
+
+    def kind_rotation(self, n):
+        """The kind page for message n: page 1 most messages."""
+        return 1
+
+    def page1(self):
+        page = bytearray(self.kind_page(1))
+        page[7] = self.x_auth(bytes(page)) & 0xFF
+        return bytes(page)
+
+    def _cadence_page(self, n):
+        m = n % 121
+        return {20: 80, 80: 80, 40: 81, 100: 81, 60: 82, 110: 82}.get(m)
+
+    def _discovery_page(self):
+        k = self.discovery_count
+        self.discovery_count += 1
+        if k % 2 == 0:
+            return self.page48()
+        cycle = [self.page49(0), self.page49(1), self.page49(2)] + \
+            self.declarations()
+        i = self.discovery_cycle % len(cycle)
+        self.discovery_cycle += 1
+        return cycle[i]
+
+    discovery_count = 0
+    discovery_cycle = 0
+    _cadence_due = None
+    _fault_due = False
+
+    def _pick(self, n):
+        """The page of message n and the slot it is tagged to, if any."""
+        if self.wake48:
+            self.wake48 = False
+            return self.page48(), None, None
+        if self.tagged_q:
+            slot, counter, page = self.tagged_q.popleft()
+            return page, slot, counter
+        if self.public_q:
+            return self.public_q.popleft(), None, None
+        for q in (self.status_q, self.event_q):
+            if q:
+                item = q[0]
+                item[1] -= 1
+                if item[1] <= 0:
+                    q.popleft()
+                return item[0], None, None
+        if n % 64 == 63:
+            return self._discovery_page(), None, None
+        cad = self._cadence_page(n)
+        if cad is not None:
+            if self._cadence_due is None:
+                self._cadence_due = collections.deque()
+            self._cadence_due.append(cad)
+        if self._cadence_due:
+            page = self._cadence_due.popleft()
+            if page != PAGE_BATTERY or self.battery is not None:
+                return self.common_page(page), None, None
+        if self.faults and n % 32 == 15:
+            return self.page53_faults()[(n // 32) % len(self.faults)], None, None
+        page = self.kind_rotation(n)
+        data = self.page1() if page == 1 else self.kind_page(page)
+        return data, None, None
+
+    def radiant_message(self):
+        """The next message of the broadcast (one per channel period)."""
+        self.tick()
+        n = self.msg_index
+        self.msg_index += 1
+        page, slot, counter = self._pick(n)
+        if slot is not None:
+            s = self.slot_of(slot)
+            if s is None:
+                return self.radiant_message()
+            packets = [page[:8], encode_tagged_page(
+                s.k_sess, self.device_type, self.devnum, self.session_id, slot,
+                counter, page[:8])[8:16]]
+        else:
+            packets = [page]
+        tx = RadiantTx(packets, page[0], slot)
+        for p in packets:
+            self._trace("radiant", "tx", page[0], p)
+        return tx
+
+    @property
+    def standby(self):
+        return self.awake_until is not None and self.now >= self.awake_until
+
+    def _something_new(self):
+        return bool(self.wake48 or self.tagged_q or self.public_q or
+                    self.status_q or self.event_q)
+
+    def radiant_slot(self):
+        """One slot of the standby grid (dropper, suspension, gear changer):
+        None in a slot that standby leaves out; otherwise the message, the
+        page repeated for 30 slots unless something new is due."""
+        self.tick()
+        i = self.slot_index
+        self.slot_index += 1
+        if self.standby and i % STANDBY_EVERY:
+            return None
+        if self.held_page is not None and self.held_left > 0 and \
+                not self._something_new():
+            self.held_left -= 1
+            page = self.page1() if self.held_page == 1 else \
+                self.kind_page(self.held_page) or self.page1()
+            for_tx = RadiantTx([page], page[0], None)
+            self._trace("radiant", "tx", page[0], page)
+            return for_tx
+        tx = self.radiant_message()
+        if tx.tagged_to is None and tx.page < 32:
+            self.held_page, self.held_left = tx.page, STANDBY_EVERY - 1
+        else:
+            self.held_page, self.held_left = None, 0
+        return tx
+
+    # ------------------------------------------------------------------
+    # BLE (10.2, 23)
+    # ------------------------------------------------------------------
+
+    def ble_connect(self, address, bonded=False, encrypted=False, level=1,
+                    mtu=23):
+        """A link from `address`; a bonded peer whose slot exists is
+        encrypted at once (its bond is in the table)."""
+        handle = self._next_conn
+        self._next_conn += 1
+        slot = self._ble_slot(address)
+        if bonded and slot is None:
+            bonded = encrypted = False
+            level = 1
+        conn = BleConn(handle, address, bonded, encrypted, level, mtu)
+        self.conns[handle] = conn
+        return handle
+
+    def _ble_slot(self, address):
+        for s in self.used_slots():
+            if s.transport == TRANSPORT_BLE and s.address == address:
+                return s
+        return None
+
+    def ble_pair(self, conn, level=2, role=None):
+        """Bond on `conn` (LE Secure Connections). Inside a window the slot
+        takes the window's role; under open pairing the declared role.
+        Returns the slot index or a negative refusal reason."""
+        c = self.conns[conn]
+        route = ROUTE_WINDOW if self.window != WINDOW_CLOSED else ROUTE_OPEN
+        role = self._pairing_role(route, role)
+        if role is None:
+            self.log_event(EV_PAIRING_REFUSED, [0xFF, R_NOT_PERMITTED,
+                                                TRANSPORT_BLE])
+            return -R_NOT_PERMITTED
+        got = self._add_slot(role, TRANSPORT_BLE, route, address=c.address,
+                             identity=c.address)
+        if isinstance(got, int):
+            return -got
+        c.bonded = c.encrypted = True
+        c.level = level
+        if route == ROUTE_WINDOW:
+            self._close_window()
+        return got.index
+
+    def ble_disconnect(self, conn):
+        c = self.conns.pop(conn, None)
+        if c is None:
+            return
+        slot = self._ble_slot(c.address)
+        if slot is not None:
+            for g in list(self.gestures.values()):
+                if g.slot == slot.index and g.momentary is not None:
+                    self.end_momentary(g.momentary, 7)
+                    g.momentary = None
+            self.on_link_lost(slot.index)
+
+    def on_link_lost(self, slot):
+        pass
+
+    def _indicate(self, conn, char, value):
+        self.ble_out.append(BleTx(conn, char, bytes(value)))
+        self._trace("ble", "tx", char, value)
+
+    def _notify(self, conn, char, value):
+        self.ble_out.append(BleTx(conn, char, bytes(value)))
+        self._trace("ble", "tx", char, value)
+
+    def _status_record(self, code):
+        if code == ST_SESSIONS:
+            f = {"activity": self.activity, "used": len(self.used_slots()),
+                 "total": self.table_size, "authority": self.authority_slot(),
+                 "window": self.window}
+        elif code == ST_MODE:
+            f = {"mode": self.mode, "lock": self.lock_state(),
+                 "slot": self.authority_slot()}
+        elif code == ST_REVISIONS:
+            f = {"session_id": self.session_id, "config_rev": self.config_rev,
+                 "state_rev": self.state_rev}
+        elif code == ST_FAULTS:
+            r = self.faults[0] if self.faults else (0xFF, 0xFF, 0xFF, 0xFF)
+            f = {"count_index": len(self.faults) << 4, "severity": r[0],
+                 "part": r[1], "failure": r[2], "maker_code": r[3]}
+        else:
+            return
+        f["code"] = code
+        if getattr(self, "trace", None) is not None:
+            self._notify(None, CHAR_STATUS, encode_status(f))
+
+    def ble_write(self, conn, char, value):
+        """A write to the Control Point or RACP: the ATT outcome."""
+        c = self.conns.get(conn)
+        value = bytes(value)
+        self._trace("ble", "rx", char, value)
+        if c is None or not self.has_ble:
+            return ATT_INSUFFICIENT_ENCRYPTION
+        if not c.encrypted or c.level < 2:
+            return ATT_INSUFFICIENT_ENCRYPTION
+        if self.ble_level4 and c.level < 4:
+            return ATT_INSUFFICIENT_AUTHENTICATION
+        if char not in c.subscribed:
+            return ATT_CCCD_IMPROPER
+        slot = self._ble_slot(c.address)
+        if char == CHAR_RACP:
+            return self._racp(c, slot, value)
+        if char != CHAR_CONTROL_POINT:
+            return ATT_INSUFFICIENT_ENCRYPTION
+        fields = decode_control_point(self.kind, value)
+        if slot is None:
+            self._indicate(conn, CHAR_CONTROL_POINT, encode_cp_response(
+                fields["opcode"], CP_NOT_PERMITTED))
+            return ATT_OK
+        seq = fields.get("request_sequence") if fields["opcode"] in \
+            self.relative_ops else None
+        if seq is not None and (fields["opcode"], seq) in slot.ble_seqs:
+            proc = slot.ble_seqs[(fields["opcode"], seq)]
+            proc.reported = False
+            proc.conn = conn
+            self._report(proc)                     # a repeat is answered
+            return ATT_OK
+        self.ble_proc_id = (self.ble_proc_id + 1) & 0xFFFF
+        proc = self._command(slot.index, TRANSPORT_BLE, fields, conn=conn,
+                             seq=seq, number=self.ble_proc_id)
+        if seq is not None:
+            slot.remember((fields["opcode"], seq), proc, slot.ble_seqs)
+        return ATT_OK
+
+    def _racp(self, c, slot, value):
+        req = decode_racp(value)
+        if slot is None or not c.bonded:
+            self._indicate(c.handle, CHAR_RACP, encode_racp({
+                "opcode": RACP_RESPONSE, "request_opcode": req["opcode"],
+                "response_code": RACP_OPCODE_NOT_SUPPORTED}))
+            return ATT_OK
+        ftype = req.get("filter_type", FILTER_EVENT)
+        if req["opcode"] == RACP_ABORT:
+            code = RACP_SUCCESS
+        elif ftype == FILTER_EVENT:
+            pages = self._select_events(req.get("operator", RACP_OP_ALL),
+                                        req.get("operand"))
+            if req["opcode"] == RACP_REPORT_NUMBER:
+                self._indicate(c.handle, CHAR_RACP, encode_racp({
+                    "opcode": RACP_NUMBER_RESPONSE, "count": len(pages)}))
+                return ATT_OK
+            for page in pages:
+                self._notify(c.handle, CHAR_EVENT, encode_event_char(page))
+            code = RACP_SUCCESS if pages else RACP_NO_RECORDS
+        else:
+            code = self.kind_racp(c, req)
+            if code is None:
+                return ATT_OK
+        self._indicate(c.handle, CHAR_RACP, encode_racp({
+            "opcode": RACP_RESPONSE, "request_opcode": req["opcode"],
+            "response_code": code}))
+        return ATT_OK
+
+    def kind_racp(self, c, req):
+        return RACP_OPERAND_NOT_SUPPORTED
+
+    def feature_value(self):
+        a, b, c = self.command_bitmaps()
+        pol = self.policy_fields()
+        policy = (pol["pairing_policy"] | pol["button_window"] << 2 |
+                  pol["app_route"] << 3 | pol["ble_level4"] << 4 |
+                  pol["has_ble"] << 5 | pol["has_radiant"] << 6)
+        return encode_feature({
+            "kind": self.kind, "profile_version": 1, "features": self.features,
+            "session_id": self.session_id, "config_rev": self.config_rev,
+            "state_rev": self.state_rev, "policy": policy,
+            "open_role": self.open_role,
+            "latency": pol["latency_radiant"] | pol["latency_ble"] << 4,
+            "comm_loss": pol["comm_loss"], "t_s": pol["t_s"], "set_00": a,
+            "set_10": b, "set_20": c, "table_size": self.table_size},
+            self.declarations())
+
+    def data_value(self):
+        return b""
+
+    def ble_read(self, char):
+        if char == CHAR_FEATURE:
+            return self.feature_value()
+        return self.data_value()
+
+    def notify_data(self):
+        """Send the kind's Data characteristic to every subscriber."""
+        if self.has_ble and self.data_name:
+            self._notify(None, DATA_CHARS.get(self.kind, 0), self.data_value())
+
+    def advertising(self):
+        flags = (ADV_REMOTE_WINDOW if self.window == WINDOW_REMOTE else 0) | \
+            (ADV_HAS_RADIANT if self.has_radiant else 0) | \
+            (ADV_APP_WINDOW if self.window == WINDOW_APP else 0)
+        return encode_adv_service_data(self.kind, flags, self.position_decl)
+
+    # Common page-1 helpers
+    def last_byte(self):
+        p = self.last_proc
+        if p is None:
+            return STATE_NONE, 15
+        return p.state, p.slot & 0x0F if p.slot < 15 else 15
+
+    @property
+    def override_bit(self):
+        return int(self._override_active())
+
+
+# --------------------------------------------------------------------------
+# Shared motion rules for the kinds that move
+# --------------------------------------------------------------------------
+
+class _Moving(Component):
+    """A component whose motion commands run one at a time (section 6)."""
+
+    def motion_gate(self, proc, powered=True, to_safe=False, lock_motion=False):
+        """The common refusals of a motion: (state, reason) or None."""
+        if self.locked and not lock_motion:
+            return BLOCKED, R_LOCKED
+        if self.mode in (MODE_TRANSPORT, MODE_STORAGE, MODE_SETUP):
+            return BLOCKED, R_MODE
+        if self.mode == MODE_SERVICE and self._role(proc) != ROLE_SERVICE:
+            return BLOCKED, R_MODE
+        if self.fault_bit and not to_safe:
+            return BLOCKED, R_FAULT
+        if powered and not to_safe and self.battery_low():
+            return BLOCKED, R_BATTERY
+        return None
+
+    def _role(self, proc):
+        s = self.slot_of(proc.slot)
+        return s.role if s is not None else ROLE_RIDER
+
+    def _gate_or_refuse(self, proc, **kw):
+        bad = self.motion_gate(proc, **kw)
+        if bad is not None:
+            self._set(proc, *bad)
+            return True
+        return False
+
+    def _supersede_motion(self, proc):
+        old = self.motion
+        if old is not None and old is not proc and not old.terminal:
+            self._set(old, SUPERSEDED, R_NONE)
+        self.motion = proc
+        proc.executed = True
+
+    def pending_procedures(self):
+        out = Component.pending_procedures(self)
+        if self.motion is not None and self.motion.state == PENDING:
+            out.append(self.motion)
+        return out
+
+    def op_stop(self, proc):
+        """Always obeyed after authentication and role."""
+        if self.motion is not None and not self.motion.terminal:
+            self.stop_motion()
+            self._set(self.motion, CANCELLED, R_NONE)
+        self._done(proc)
+
+    def op_cancel(self, proc):
+        self.op_stop(proc)
+
+    def stop_motion(self):
+        pass
+
+
+def _remaining_s(ms):
+    if ms is None:
+        return 0xFF
+    return min(0xFC, int(-(-ms // 1000)))
+
+
+# --------------------------------------------------------------------------
+# Dropper seatpost (actuator section 24)
+# --------------------------------------------------------------------------
+
+REL_LATCHED, REL_MOMENTARY, REL_TIMED, REL_TARGETED, REL_CONDITIONAL = range(5)
+REL_DEFAULT = 0xFF
+COND_SETTLED, COND_EXTENDED, COND_LOWERED = 0, 1, 2
+END_COMMAND, END_RELEASED_INPUT, END_KEEPALIVE_LOST, END_TIMER, END_TARGET, \
+    END_CONDITION, END_MAX_TIME, END_LINK_LOST = range(8)
+EV_RELEASE_ENDED = 16
+
+
+class Dropper(_Moving):
+    """A dropper post. post_type 1 hydraulic or 2 mechanical (release only,
+    the rider's weight or the spring moves it), 3 powered. `force` is what
+    moves a released passive post: -1 the rider's weight (down), +1 the
+    spring (up), 0 nothing."""
+
+    kind = KIND_DROPPER
+    data_name = "Seatpost Data"
+    has_lock = True
+    modes = (MODE_MANUAL, MODE_TRANSPORT, MODE_SERVICE)
+    motion_ops = (OP_KEEP_ALIVE, OP_HOLD, OP_SET_POSITION, OP_MOVE_TO)
+    kind_ops = {OP_DROPPER_RELEASE: CLS_MOTION}
+    teach_list = (("release", A_MOMENTARY, 0xFF),)
+    latency = (LATENCY_B, LATENCY_C)
+
+    def __init__(self, post_type=1, position_sensing=True, travel=1500,
+                 max_release=0, default_release=REL_LATCHED, rate_pct_ms=0.2,
+                 **kw):
+        self.post_type = post_type
+        self.sensing = position_sensing
+        self.travel = travel
+        self.rate = rate_pct_ms
+        self.position = 100.0
+        self.target = None
+        self.force = 1
+        self.release = 0
+        self.release_proc = None
+        self.release_count = 0
+        self.settled_since = None
+        super().__init__(**kw)
+        self.params[16] = default_release
+        self.params[18] = max_release
+
+    @property
+    def powered(self):
+        return self.post_type == 3
+
+    def default_features(self):
+        f = FB_PARAMETERS | FB_HISTORY | (1 << 16) | (1 << 17) | (1 << 18) | \
+            (1 << 20)
+        if self.sensing:
+            f |= FB_POSITION_SENSING | (1 << 19)
+        if self.powered:
+            f |= FB_POWERED
+        return f
+
+    def standby_interval_ms(self):
+        return 250.0
+
+    def kind_declarations(self):
+        return [(16, {"type": self.post_type,
+                      "default_release": self.params.get(16, 0),
+                      "travel": self.travel,
+                      "max_release": self.params.get(18, 0)}),
+                (17, {"wake_sources": 0b10011, "awake_10s": 180,
+                      "keepalive_10ms": 10, "max_waiting": 0xFF,
+                      "standby_5ms": 50})]
+
+    def default_action(self, slot, control, function):
+        if function == FN_PRIMARY:
+            return (A_MOMENTARY, 0xFF)
+        return Component.default_action(self, slot, control, function)
+
+    def validate_kind(self, proc):
+        f = proc.fields
+        if proc.opcode == OP_DROPPER_RELEASE:
+            rk = f.get("release_kind", REL_DEFAULT)
+            if rk == REL_DEFAULT:
+                rk = self.params.get(16, REL_LATCHED)
+            if rk > REL_CONDITIONAL:
+                return REJECTED, R_NOT_SUPPORTED
+            arg = f.get("argument", 0xFFFF)
+            if rk == REL_TARGETED:
+                if not self.sensing:
+                    return REJECTED, R_NOT_SUPPORTED
+                if arg & 0xFF > 100:
+                    return REJECTED, R_OUT_OF_RANGE
+            if rk == REL_CONDITIONAL and arg & 0xFF not in (0, 1, 2):
+                return REJECTED, R_NOT_SUPPORTED
+        if proc.opcode == OP_SET_POSITION and f["semantic"] not in (0, 1):
+            return REJECTED, R_NOT_SUPPORTED
+        if proc.opcode == OP_MOVE_TO:
+            if not self.powered and not self.sensing:
+                return REJECTED, R_NOT_SUPPORTED
+            if f["target"] > 100:
+                return REJECTED, R_OUT_OF_RANGE
+        return None
+
+    # --- releases (section 9, 24.3) ---
+
+    def kop_10(self, proc):
+        f = proc.fields
+        rk = f.get("release_kind", REL_DEFAULT)
+        if rk == REL_DEFAULT:
+            rk = self.params.get(16, REL_LATCHED)
+        arg = f.get("argument", 0xFFFF)
+        self._release(proc, rk, arg)
+
+    def _release(self, proc, rk, arg):
+        if self._gate_or_refuse(proc, powered=False, to_safe=True):
+            return
+        data = proc.data
+        data["kind"] = rk
+        if rk == REL_TIMED:
+            data["until"] = self.now + 100.0 * (
+                arg if arg not in (0xFFFF, None) else self.params.get(17, 20))
+        elif rk == REL_TARGETED:
+            data["target"] = arg & 0xFF
+            data["above"] = self.position > data["target"]
+            self.target = data["target"]
+        elif rk == REL_CONDITIONAL:
+            data["condition"] = arg & 0xFF
+        data["keepalive"] = self.now
+        data["start"] = self.now
+        if self.release_proc is not None and not self.release_proc.terminal:
+            self._set(self.release_proc, SUPERSEDED, R_NONE)
+        if self.motion is not None and self.motion is not self.release_proc \
+                and not self.motion.terminal:
+            self._set(self.motion, SUPERSEDED, R_NONE)
+        if self.release == 0:
+            self.release_count = (self.release_count + 1) & 0xFF
+        self.release = rk + 1
+        self.release_proc = proc
+        self.motion = proc
+        proc.executed = True
+        self.settled_since = self.now
+        self._set(proc, EXECUTING, R_NONE, progress=0xFD,
+                  remaining=_remaining_s(data["until"] - self.now)
+                  if rk == REL_TIMED else 0xFF)
+
+    def _end_release(self, cause, slot=None):
+        proc = self.release_proc
+        if proc is None:
+            return
+        duration = int((self.now - proc.data["start"]) // 100)
+        self.release = 0
+        self.release_proc = None
+        self.target = None
+        self.log_event(EV_RELEASE_ENDED, [proc.slot & 0xFF if slot is None
+                                          else slot, cause] +
+                       list(le(min(0xFFFF, duration), 2)))
+        if self.motion is proc:
+            self.motion = None
+        if not proc.terminal:
+            self._set(proc, COMPLETED, BASIS_MEASURED if self.sensing
+                      else BASIS_ASSUMED)
+        self.state_page_changed()
+
+    def start_momentary(self, proc):
+        self._release(proc, REL_MOMENTARY, 0xFFFF)
+
+    def keep_momentary(self, proc):
+        proc.data["keepalive"] = self.now
+
+    def end_momentary(self, proc, cause):
+        if self.release_proc is proc:
+            self._end_release(cause)
+
+    def op_keep_alive(self, proc):
+        number = proc.fields.get("procedure")
+        rp = self.release_proc
+        if rp is None or rp.number != number or rp.slot != proc.slot:
+            return self._done(proc, BASIS_ALREADY)
+        rp.data["keepalive"] = self.now
+        self._done(proc)
+
+    def op_hold(self, proc):
+        if self.release_proc is not None:
+            self._end_release(END_COMMAND, proc.slot)
+        elif self.motion is not None and not self.motion.terminal:
+            self.target = None
+            self._set(self.motion, CANCELLED, R_NONE)
+        else:
+            return self._done(proc, BASIS_ALREADY)
+        self._done(proc)
+
+    def stop_motion(self):
+        if self.release_proc is not None and self.release_proc is self.motion:
+            proc = self.release_proc
+            self.release_proc = None
+            self.release = 0
+            self.log_event(EV_RELEASE_ENDED, [proc.slot & 0xFF, END_COMMAND,
+                                              0, 0])
+        self.target = None
+
+    def on_link_lost(self, slot):
+        rp = self.release_proc
+        if rp is not None and rp.slot == slot and rp.data.get("kind") == \
+                REL_MOMENTARY:
+            self._end_release(END_LINK_LOST)
+
+    # --- positions ---
+
+    def op_set_position(self, proc):
+        semantic = proc.fields["semantic"]
+        target = 0 if semantic == 0 else 100
+        if self.powered:
+            return self._move(proc, target)
+        self._release(proc, REL_CONDITIONAL,
+                      COND_LOWERED if semantic == 0 else COND_EXTENDED)
+
+    def op_move_to(self, proc):
+        target = proc.fields["target"]
+        if self.powered:
+            return self._move(proc, target)
+        self._release(proc, REL_TARGETED, target)
+
+    def do_goto(self, proc, value):
+        proc.fields = dict(proc.fields, semantic=value)
+        if value not in (0, 1):
+            return self._set(proc, REJECTED, R_NOT_SUPPORTED)
+        self.op_set_position(proc)
+
+    def _move(self, proc, target):
+        if self._gate_or_refuse(proc):
+            return
+        if self.release_proc is not None:
+            self._end_release(END_COMMAND, proc.slot)
+        self._supersede_motion(proc)
+        self.target = target
+        if abs(self.position - target) < 0.5:
+            self.target = None
+            return self._done(proc, BASIS_ALREADY)
+        proc.data["from"] = self.position
+        self._set(proc, EXECUTING, R_NONE, progress=0,
+                  remaining=_remaining_s(abs(self.position - target) / self.rate))
+
+    def fallback(self):
+        """Safe position after T: a post extends."""
+        if self.powered:
+            proc = Procedure(COMPONENT, 0, OP_SET_POSITION, CLS_MOTION,
+                             TRANSPORT_RADIANT, {"semantic": 1},
+                             arrived=self.now, reported=True)
+            self._move(proc, 100)
+        elif self.release == 0:
+            proc = Procedure(COMPONENT, 0, OP_DROPPER_RELEASE, CLS_MOTION,
+                             TRANSPORT_RADIANT, {}, arrived=self.now,
+                             reported=True)
+            self._release(proc, REL_CONDITIONAL, COND_EXTENDED)
+
+    def set_force(self, force):
+        """What moves a released passive post: -1 weight, +1 spring, 0."""
+        self.force = force
+        self.settled_since = self.now
+
+    def tick_kind(self):
+        dt = self.now - getattr(self, "_last_tick", self.now)
+        self._last_tick = self.now
+        rp = self.release_proc
+        if rp is not None and not self.powered and self.force and dt > 0:
+            before = self.position
+            self.position = min(100.0, max(0.0, self.position +
+                                           self.force * self.rate * dt))
+            if self.position != before:
+                self.settled_since = self.now
+        if rp is not None:
+            d = rp.data
+            kind = d["kind"]
+            if kind == REL_MOMENTARY and self.now - d["keepalive"] >= \
+                    GESTURE_INTERVALS * self.keepalive_ms() and not any(
+                        g.momentary is rp for g in self.gestures.values()):
+                self._end_release(END_KEEPALIVE_LOST)
+            elif kind == REL_TIMED and self.now >= d["until"]:
+                self._end_release(END_TIMER)
+            elif kind == REL_TARGETED and (
+                    (self.position <= d["target"]) == d["above"] or
+                    abs(self.position - d["target"]) < 0.5):
+                self._end_release(END_TARGET)
+            elif kind == REL_CONDITIONAL and self._condition(d["condition"]):
+                self._end_release(END_CONDITION)
+            elif kind == REL_LATCHED and self.params.get(18) and \
+                    self.now - d["start"] >= 100.0 * self.params[18]:
+                self._end_release(END_MAX_TIME)
+        m = self.motion
+        if self.powered and m is not None and m.state == EXECUTING and \
+                self.target is not None:
+            step = self.rate * dt
+            if abs(self.target - self.position) <= step:
+                self.position = float(self.target)
+                self.target = None
+                self._set(m, COMPLETED, BASIS_MEASURED if self.sensing
+                          else BASIS_ASSUMED)
+            else:
+                self.position += step if self.target > self.position else -step
+
+    def _condition(self, cond):
+        if cond == COND_EXTENDED:
+            return self.position >= 100.0
+        if cond == COND_LOWERED:
+            return self.position <= 0.0
+        settle = 10.0 * self.params.get(19, 30)
+        return self.settled_since is not None and \
+            self.now - self.settled_since >= settle
+
+    def reset_counters(self, group):
+        self.release_count = 0
+
+    def _status_byte(self):
+        moving = int(self.release_proc is not None and self.force != 0 and
+                     0 < self.position < 100 or (self.powered and
+                                                 self.target is not None))
+        return (self.release & 7) | moving << 3 | int(self.fault_bit) << 4 | \
+            self.override_bit << 5 | int(self.target is not None) << 6 | \
+            int(self.locked) << 7
+
+    def _basis(self):
+        if self.sensing:
+            return BASIS_MEASURED
+        return BASIS_ASSUMED if not self.release else BASIS_UNKNOWN
+
+    def kind_page(self, page):
+        last_state, last_slot = self.last_byte()
+        pos = int(round(self.position)) if self.sensing or not self.release \
+            else 0xFF
+        if page == 1:
+            return encode_page(self.kind, {
+                "seq": self.seq, "mode": self.mode, "position": pos,
+                "requested": self.target if self.target is not None else 0xFF,
+                "release": self.release, "moving": self._status_byte() >> 3 & 1,
+                "fault": int(self.fault_bit), "override": self.override_bit,
+                "request_present": int(self.target is not None),
+                "locked": int(self.locked), "last_state": last_state,
+                "last_slot": last_slot, "basis": self._basis(),
+                "at_fallback": int(self.at_fallback)}, page=1)
+        if page == 2:
+            return encode_page(self.kind, {
+                "seq": self.seq,
+                "height": int(self.position * self.travel / 100)
+                if self.sensing else 0xFFFD,
+                "travel": self.travel, "release_count": self.release_count,
+                "decision_reason": self.decision_reason}, page=2)
+        return None
+
+    def kind_rotation(self, n):
+        return 2 if n % 8 == 4 else 1
+
+    def data_value(self):
+        p1 = self.kind_page(1)
+        p2 = self.kind_page(2)
+        return encode_data("Seatpost Data", {
+            "flags": 0, "mode": self.mode, "position": p1[2],
+            "requested": p1[3], "status": p1[4], "last_procedure": p1[5],
+            "basis": p1[6], "height": from_le(p2[2:4]),
+            "travel": self.travel, "release_count": self.release_count,
+            "decision_reason": self.decision_reason})
+
+
+# --------------------------------------------------------------------------
+# Suspension (actuator section 25)
+# --------------------------------------------------------------------------
+
+SEM_OPEN, SEM_SUPPORT, SEM_FIRM, SEM_LOCK = 0, 1, 2, 3
+
+
+class Suspension(_Moving):
+    """A suspension element with settings (semantic id, firmness rank)."""
+
+    kind = KIND_SUSPENSION
+    data_name = "Suspension Data"
+    has_lock = True
+    modes = (MODE_MANUAL, MODE_AUTOMATIC, MODE_TRANSPORT, MODE_SERVICE)
+    motion_ops = (OP_SET_POSITION, OP_STEP, OP_TOGGLE)
+    teach_list = (("firmer", A_STEP, 1), ("softer", A_STEP, 0xFF),
+                  ("toggle", A_TOGGLE, 0xFF))
+    latency = (LATENCY_B, LATENCY_C)
+
+    def __init__(self, settings=((0, 0), (1, 1), (2, 2), (3, 3)),
+                 fallback_setting=SEM_OPEN, change_ms=150.0, **kw):
+        self.settings = list(settings)          # [(semantic, rank)]
+        self.fallback_setting = fallback_setting
+        self.change_ms = change_ms
+        self.setting = self.settings[0][0]
+        self.target = None
+        super().__init__(**kw)
+
+    def default_features(self):
+        return FB_PARAMETERS | FB_HISTORY | FB_AUTOMATIC
+
+    def kind_declarations(self):
+        out = [(16, {"type": 1, "settings": len(self.settings),
+                     "power_loss": 0, "fallback_hold": 0,
+                     "fallback_setting": self.fallback_setting,
+                     "total_travel": 0xFFFF}),
+               (17, {"wake_sources": 0b10011, "awake_10s": 180,
+                     "keepalive_10ms": 10, "max_waiting": 0xFF,
+                     "standby_5ms": 50})]
+        for i, (sem, rank) in enumerate(self.settings):
+            out.append((18, {"index": i, "count": len(self.settings),
+                             "semantic": sem, "rank": rank}))
+        return out
+
+    def default_action(self, slot, control, function):
+        if function == FN_PRIMARY:
+            return (A_TOGGLE, 0xFF)
+        return Component.default_action(self, slot, control, function)
+
+    def _by_rank(self):
+        return [sem for sem, _r in sorted(self.settings, key=lambda x: x[1])]
+
+    def validate_kind(self, proc):
+        if proc.opcode == OP_SET_POSITION and proc.fields["semantic"] not in \
+                [s for s, _r in self.settings]:
+            return REJECTED, R_OUT_OF_RANGE
+        return None
+
+    def _change(self, proc, target):
+        if self._gate_or_refuse(proc):
+            return
+        self._supersede_motion(proc)
+        if target == self.setting:
+            self.target = None
+            return self._done(proc, BASIS_ALREADY)
+        self.target = target
+        proc.data["t0"] = self.now
+        self._set(proc, EXECUTING, R_NONE, progress=0,
+                  remaining=_remaining_s(self.change_ms))
+
+    def op_set_position(self, proc):
+        self._change(proc, proc.fields["semantic"])
+
+    def do_goto(self, proc, value):
+        if value not in [s for s, _r in self.settings]:
+            return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+        self._change(proc, value)
+
+    def op_step(self, proc):
+        self.do_step(proc, proc.fields["steps"])
+
+    def do_step(self, proc, n):
+        """STEP(n) by firmness rank, saturating at the ends; with no
+        setting left that way, blocked: at limit (25.3)."""
+        order = self._by_rank()
+        base = self.target if self.target is not None else self.setting
+        i = order.index(base)
+        j = max(0, min(len(order) - 1, i + n))
+        if j == i:
+            return self._set(proc, BLOCKED, R_AT_LIMIT)
+        self._change(proc, order[j])
+
+    def toggle_setting(self):
+        value = self.params.get(16)
+        sems = [s for s, _r in self.settings]
+        if value in sems and value != SEM_OPEN:
+            return value
+        below = [s for s in self._by_rank() if s not in (SEM_LOCK, SEM_OPEN)]
+        return below[-1] if below else self._by_rank()[-1]
+
+    def op_toggle(self, proc):
+        self.do_toggle(proc)
+
+    def do_toggle(self, proc):
+        base = self.target if self.target is not None else self.setting
+        self._change(proc, self.toggle_setting() if base == SEM_OPEN
+                     else SEM_OPEN)
+
+    def stop_motion(self):
+        self.target = None
+
+    def automatic_change(self, setting, reason):
+        """The maker's automation (mode automatic): blocked by the lock and
+        by a rider override. Returns True if it changed."""
+        if self.mode != MODE_AUTOMATIC or self.locked or \
+                self._override_active() or setting == self.setting:
+            return False
+        before = self.setting
+        self.setting = setting
+        self.decision_reason = reason
+        self.target_rank = RANK_AUTOMATION
+        self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, setting])
+        self.state_page_changed()
+        return True
+
+    def fallback(self):
+        proc = Procedure(COMPONENT, 0, OP_SET_POSITION, CLS_MOTION,
+                         TRANSPORT_RADIANT, {}, arrived=self.now, reported=True)
+        self._supersede_motion(proc)
+        self.target = self.fallback_setting
+        proc.data["t0"] = self.now
+        proc.state = EXECUTING
+
+    def tick_kind(self):
+        m = self.motion
+        if m is not None and m.state == EXECUTING and self.target is not None \
+                and self.now - m.data["t0"] >= self.change_ms:
+            self.setting = self.target
+            self.target = None
+            self.state_page_changed()
+            if m.slot == COMPONENT:
+                self.motion = None
+            else:
+                self._set(m, COMPLETED, BASIS_ASSUMED)
+
+    def kind_page(self, page):
+        last_state, last_slot = self.last_byte()
+        if page == 1:
+            return encode_page(self.kind, {
+                "seq": self.seq, "mode": self.mode, "setting": self.setting,
+                "requested": self.target if self.target is not None else 0xFF,
+                "basis": BASIS_ASSUMED, "changing": int(self.target is not None),
+                "fault": int(self.fault_bit), "override": self.override_bit,
+                "at_fallback": int(self.at_fallback),
+                "request_present": int(self.target is not None),
+                "locked": int(self.locked), "last_state": last_state,
+                "last_slot": last_slot, "decision_reason": self.decision_reason},
+                page=1)
+        return None
+
+    def data_value(self):
+        p1 = self.kind_page(1)
+        return encode_data("Suspension Data", {
+            "flags": 0, "mode": self.mode, "setting": p1[2],
+            "requested": p1[3], "status": p1[4], "last_procedure": p1[5],
+            "decision_reason": self.decision_reason})
+
+
+# --------------------------------------------------------------------------
+# Brake (future-components section 3): reports, never actuates
+# --------------------------------------------------------------------------
+
+EV_BRAKE_SUMMARY, EV_ABS_EPISODE, EV_PAD_WEAR, EV_OVER_TEMPERATURE = 16, 17, 18, 19
+
+
+class Brake(Component):
+    """A brake: best-effort reporting of its application signal (3.7). Its
+    command set is Query, Configuration and Service, and Set ABS Mode."""
+
+    kind = KIND_BRAKE
+    data_name = "Brake Data"
+    kind_ops = {OP_BRAKE_SET_ABS_MODE: CLS_MODE}
+    latency = (LATENCY_NO_COMMAND, LATENCY_NO_COMMAND)
+    REPEAT_AFTER_EDGE = 3
+
+    def __init__(self, abs_fitted=True, **kw):
+        self.abs_fitted = abs_fitted
+        self.demand = 0
+        self.engagement = 0
+        self.effort = 0
+        self.count = 0
+        self.change_t = None
+        self.application = None
+        self.summaries = []
+        self.edge_left = 0
+        self.abs_state = 1 if abs_fitted else 0
+        self.episodes = 0
+        self.cycles = 0
+        self.wheel_lift = 0
+        self.calibration_needed = False
+        super().__init__(**kw)
+
+    def default_features(self):
+        return FB_PARAMETERS | FB_HISTORY | (1 << 17) | (1 << 18) | \
+            ((1 << 16) if self.abs_fitted else 0)
+
+    def command_set(self):
+        ops = Component.command_set(self)
+        ops |= {OP_CALIBRATE, OP_RESET_COUNTERS}
+        if not self.abs_fitted:
+            ops.discard(OP_BRAKE_SET_ABS_MODE)
+        return ops
+
+    def comm_loss_declared(self):
+        return COMM_NOT_APPLICABLE
+
+    def kind_declarations(self):
+        return [(16, {"demand_source": 1, "engagement_source": 1,
+                      "effort_source": 1,
+                      "refresh_10ms": self.params.get(18, 10)})]
+
+    def validate_kind(self, proc):
+        f = proc.fields
+        if proc.opcode == OP_BRAKE_SET_ABS_MODE and f["abs_mode"] > 3:
+            return REJECTED, R_OUT_OF_RANGE
+        if proc.opcode == OP_CALIBRATE and f.get("routine", 0) not in (0, 1, 2):
+            return REJECTED, R_NOT_SUPPORTED
+        if proc.opcode == OP_RESET_COUNTERS and f.get("group", 0xFF) not in (
+                1, 0xFF):
+            return REJECTED, R_NOT_SUPPORTED
+        return None
+
+    def kop_10(self, proc):
+        """Set ABS Mode: refused while riding (3.12)."""
+        if self.activity != STATIONARY:
+            return self._set(proc, BLOCKED, R_NOT_STATIONARY)
+        if self.params.get(21) == proc.fields["abs_mode"]:
+            return self._done(proc, BASIS_ALREADY)
+        self.params[21] = proc.fields["abs_mode"]
+        self.abs_state = 4 if proc.fields["abs_mode"] == 0 else 1
+        self.config_rev = (self.config_rev + 1) & 0xFF
+        self._done(proc)
+
+    def reset_counters(self, group):
+        self.episodes = self.cycles = self.wheel_lift = 0
+
+    def apply(self, applied=True, effort=None):
+        """The brake's own sensor: the application signal changes."""
+        signal = 1 if applied else 0
+        if effort is not None:
+            self.effort = effort
+        if signal == self.engagement:
+            return
+        self.demand = self.engagement = signal
+        self.change_t = self.now
+        self.edge_left = self.REPEAT_AFTER_EDGE
+        if applied:
+            self.application = {"number": self.count, "start": self.now,
+                                "peak": self.effort, "episodes": 0}
+            self.count = (self.count + 1) & 0xFFFF
+        elif self.application is not None:
+            a = self.application
+            a["duration"] = self.now - a["start"]
+            self.summaries.append([a, 2])
+            self.log_event(EV_BRAKE_SUMMARY, list(le(a["number"], 2)) +
+                           [a["peak"], a["episodes"]])
+            self.application = None
+        self.state_page_changed()
+        self.notify_data()
+
+    def _pick(self, n):
+        if self.edge_left and not (self.wake48 or self.tagged_q):
+            self.edge_left -= 1
+            return self.page1(), None, None
+        if self.summaries and n % 4 == 2:
+            item = self.summaries[0]
+            a = item[0]
+            which = item.append(0) if False else None
+            item[1] -= 1
+            if item[1] <= 0:
+                self.summaries.pop(0)
+            return encode_page(self.kind, {
+                "application": a["number"], "start": int(a["start"] // 10)
+                & 0xFFFFFF, "duration": min(0xFFFC, int(a["duration"] // 10))},
+                page=3), None, None
+        return Component._pick(self, n)
+
+    def kind_page(self, page):
+        if page == 1:
+            age = 0xFC if self.change_t is None else min(
+                0xFC, int((self.now - self.change_t) // 10))
+            return encode_page(self.kind, {
+                "seq": self.seq, "demand": self.demand,
+                "engagement": self.engagement, "count": self.count,
+                "change_age": age, "effort": self.effort,
+                "abs": self.abs_state, "fault": int(self.fault_bit),
+                "calibration_needed": int(self.calibration_needed)}, page=1)
+        if page == 2 and self.abs_fitted:
+            return encode_page(self.kind, {
+                "seq": self.seq, "category": 1,
+                "abs_mode": self.params.get(21, 1), "episodes": self.episodes,
+                "cycles": self.cycles, "wheel_lift": self.wheel_lift}, page=2)
+        return None
+
+    def kind_rotation(self, n):
+        return 2 if self.abs_fitted and n % 8 == 4 else 1
+
+    def data_value(self):
+        p1 = self.kind_page(1)
+        return encode_data("Brake Data", {
+            "flags": 0, "signals": p1[1] >> 4, "count": self.count,
+            "change_age": p1[4], "effort": self.effort, "status": p1[6]})
+
+
+# --------------------------------------------------------------------------
+# Active aero (future-components section 4)
+# --------------------------------------------------------------------------
+
+LOCK_UNLOCKED, LOCK_REQUESTED, LOCK_MOVING, LOCK_VERIFIED, LOCK_NOT_VERIFIED, \
+    LOCK_FAILED = range(6)
+
+
+class Aero(_Moving):
+    """An aero element: a position 0-100 %, continuous (`resolution` %) or
+    `discrete` [(semantic, position)], a lock with states, and guards for
+    the maker's automation (4.6)."""
+
+    kind = KIND_AERO
+    data_name = "Aero Element Data"
+    has_lock = True
+    modes = (MODE_MANUAL, MODE_AUTOMATIC, MODE_SERVICE)
+    motion_ops = (OP_MOVE_TO, OP_SET_POSITION)
+    latency = (LATENCY_C, LATENCY_C)
+
+    def __init__(self, discrete=None, resolution=5, lock_position=0,
+                 fallback_position=0, feedback=1, rate_pct_ms=0.1,
+                 power_loss_moves_to=None, **kw):
+        self.discrete = list(discrete) if discrete else None
+        self.resolution = resolution
+        self.lock_position = lock_position
+        self.fallback_position = fallback_position
+        self.feedback = feedback            # 0 open loop, 1 estimated, 2 measured
+        self.rate = rate_pct_ms
+        self.power_loss_moves_to = power_loss_moves_to
+        self.position = float(fallback_position)
+        self.target = None
+        self.lock = LOCK_UNLOCKED
+        self.lock_proc = None
+        self.inputs_fresh_t = None
+        self.last_auto = None
+        self.auto_moves = collections.deque()
+        self.jam = False
+        super().__init__(**kw)
+
+    def default_features(self):
+        return FB_PARAMETERS | FB_HISTORY | FB_AUTOMATIC | \
+            (FB_POSITION_SENSING if self.feedback == 2 else 0)
+
+    def kind_declarations(self):
+        out = [(16, {"type": 0, "feedback": self.feedback, "power_loss": 0,
+                     "discrete": int(bool(self.discrete)), "fallback_hold": 0,
+                     "lock_where_it_is": 0, "home_lowest": 1,
+                     "resolution": self.resolution,
+                     "fallback_position": self.fallback_position,
+                     "lock_position": self.lock_position})]
+        for i, (sem, pos) in enumerate(self.discrete or []):
+            out.append((19, {"index": i, "count": len(self.discrete),
+                             "position": pos, "semantic": sem}))
+        return out
+
+    def lock_state(self):
+        return self.lock
+
+    def _basis(self):
+        if self.lock == LOCK_NOT_VERIFIED or self.feedback == 0:
+            return BASIS_ASSUMED
+        return BASIS_MEASURED if self.feedback == 2 else BASIS_ESTIMATED
+
+    def validate_kind(self, proc):
+        f = proc.fields
+        if proc.opcode == OP_MOVE_TO:
+            if f["target"] > 100:
+                return REJECTED, R_OUT_OF_RANGE
+            if self.discrete and f["target"] not in [p for _s, p in self.discrete]:
+                return REJECTED, R_OUT_OF_RANGE
+        if proc.opcode == OP_SET_POSITION and f["semantic"] not in [
+                s for s, _p in (self.discrete or [])]:
+            return REJECTED, R_OUT_OF_RANGE
+        return None
+
+    def accepted_target(self, target):
+        """A continuous element takes the nearest resolution step (4.9)."""
+        if self.discrete or not self.resolution:
+            return target
+        step = self.resolution
+        return min(100, int((target + step / 2.0) // step * step))
+
+    def op_move_to(self, proc):
+        self._move(proc, self.accepted_target(proc.fields["target"]))
+
+    def op_set_position(self, proc):
+        pos = dict(self.discrete)[proc.fields["semantic"]]
+        self._move(proc, pos)
+
+    def do_goto(self, proc, value):
+        if not self.discrete or value not in dict(self.discrete):
+            return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+        self._move(proc, dict(self.discrete)[value])
+
+    def _move(self, proc, target, lock_motion=False):
+        if not lock_motion and self._gate_or_refuse(proc):
+            return
+        self._supersede_motion(proc)
+        self.target = target
+        if abs(self.position - target) < 0.5:
+            self.target = None
+            if not lock_motion:
+                self._done(proc, BASIS_ALREADY)
+            return
+        if not proc.reported or proc.state != EXECUTING:
+            self._set(proc, EXECUTING, R_NONE, progress=0,
+                      remaining=_remaining_s(abs(self.position - target) /
+                                             self.rate))
+
+    def op_lock(self, proc):
+        if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
+            return self._done(proc, BASIS_ALREADY)
+        self.locked = True
+        self._start_lock_motion(proc)
+
+    def _start_lock_motion(self, proc):
+        self.lock = LOCK_MOVING
+        self.lock_proc = proc
+        self.log_event(EV_LOCK_CHANGED, [self.lock, proc.slot & 0xFF])
+        if abs(self.position - self.lock_position) < 0.5:
+            return self._lock_reached()
+        proc.executed = True
+        self._move(proc, self.lock_position, lock_motion=True)
+
+    def _lock_reached(self):
+        self.lock = LOCK_NOT_VERIFIED if self.feedback == 0 or \
+            getattr(self, "_no_reference", False) else LOCK_VERIFIED
+        self.log_event(EV_LOCK_CHANGED, [self.lock, COMPONENT])
+        proc = self.lock_proc
+        self.lock_proc = None
+        self.target = None
+        if proc is not None and not proc.terminal and proc.slot != COMPONENT:
+            proc.executed = True
+            self._set(proc, COMPLETED, self._basis())
+        elif proc is not None and self.motion is proc:
+            self.motion = None
+        self.state_page_changed()
+
+    def op_unlock(self, proc):
+        if self.lock == LOCK_UNLOCKED:
+            return self._done(proc, BASIS_ALREADY)
+        if self.activity != STATIONARY:
+            return self._set(proc, BLOCKED, R_NOT_STATIONARY)
+        self.locked = False
+        self.lock = LOCK_UNLOCKED
+        self.log_event(EV_LOCK_CHANGED, [self.lock, proc.slot & 0xFF])
+        self.state_page_changed()
+        self._done(proc)
+
+    def _on_power_loss(self):
+        """Power loss is mechanical; a locked element re-locks at restart.
+        Power-up: no automatic move until the inputs are fresh."""
+        if self.power_loss_moves_to is not None:
+            self.position = float(self.power_loss_moves_to)
+        self.target = None
+        self.inputs_fresh_t = None
+        self._no_reference = self.feedback != 2
+        if self.locked:
+            proc = Procedure(COMPONENT, 0, OP_LOCK, CLS_MODE, TRANSPORT_RADIANT,
+                             {}, arrived=self.now, reported=True)
+            self.lock_proc = None
+            self._start_lock_motion(proc)
+        else:
+            self.lock = LOCK_UNLOCKED
+
+    def inputs(self, fresh=True):
+        """The automation's inputs: fresh (True) or stale (False)."""
+        if fresh:
+            if self.inputs_fresh_t is None:
+                self.inputs_fresh_t = self.now
+            return
+        was = self.inputs_fresh_t
+        self.inputs_fresh_t = None
+        if was is not None and self.mode == MODE_AUTOMATIC and not self.locked:
+            self.decision_reason = DR_INPUT_LOST
+            self.log_event(EV_FALLBACK, [1, self.param(P_COMM_LOSS_BEHAVIOUR)])
+            self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False)
+
+    def automatic_change(self, target, reason):
+        """A change the maker's automation wants. Refused (False) when not
+        automatic, locked, overridden, inputs stale, inside the minimum
+        dwell, or over the moves-per-minute limit."""
+        if self.mode != MODE_AUTOMATIC or self.locked or \
+                self._override_active() or self.inputs_fresh_t is None:
+            return False
+        return self._auto_move(target, reason, guard=True)
+
+    def _auto_move(self, target, reason, guard):
+        if guard:
+            dwell = 100.0 * (self.params.get(16) or 0)
+            if self.last_auto is not None and self.now - self.last_auto < dwell:
+                return False
+            while self.auto_moves and self.now - self.auto_moves[0] >= 60000:
+                self.auto_moves.popleft()
+            if len(self.auto_moves) >= (self.params.get(17) or 30):
+                return False
+        before = int(round(self.position))
+        proc = Procedure(COMPONENT, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
+                         {"target": target}, arrived=self.now, reported=True,
+                         rank=RANK_AUTOMATION)
+        self._supersede_motion(proc)
+        self.target = target
+        proc.state = EXECUTING
+        self.last_auto = self.now
+        self.auto_moves.append(self.now)
+        self.decision_reason = reason
+        self.target_rank = RANK_AUTOMATION
+        self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, target])
+        return True
+
+    def on_low_battery(self):
+        if not self.locked:
+            self.at_fallback = True
+            self.log_event(EV_FALLBACK, [2, self.param(P_COMM_LOSS_BEHAVIOUR)])
+            self._auto_move(self.fallback_position, DR_BATTERY, guard=False)
+
+    def fallback(self):
+        self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False)
+
+    def stop_motion(self):
+        self.target = None
+
+    def jam_now(self):
+        """The mechanism jams: the motion fails; a lock in progress fails."""
+        self.jam = True
+        if self.motion is not None and not self.motion.terminal:
+            m = self.motion
+            if self.lock_proc is m:
+                self.lock = LOCK_FAILED
+                self.lock_proc = None
+                self.log_event(EV_LOCK_CHANGED, [self.lock, COMPONENT])
+            self.target = None
+            if m.slot != COMPONENT:
+                self._set(m, FAILED, R_FAULT)
+            self.motion = None
+        self.raise_fault(severity=2, part=1, failure=1)
+
+    def tick_kind(self):
+        dt = self.now - getattr(self, "_last_tick", self.now)
+        self._last_tick = self.now
+        m = self.motion
+        if m is None or self.target is None or self.jam:
+            return
+        step = self.rate * dt
+        if abs(self.target - self.position) <= step:
+            self.position = float(self.target)
+            self.target = None
+            self.state_page_changed()
+            if self.lock_proc is m:
+                return self._lock_reached()
+            if m.slot == COMPONENT:
+                self.motion = None
+            else:
+                self._set(m, COMPLETED, self._basis())
+        else:
+            self.position += step if self.target > self.position else -step
+
+    def kind_page(self, page):
+        last_state, _ = self.last_byte()
+        if page == 1:
+            return encode_page(self.kind, {
+                "seq": self.seq, "mode": self.mode,
+                "requested": self.target if self.target is not None else 0xFF,
+                "position": int(round(self.position)), "basis": self._basis(),
+                "moving": int(self.target is not None),
+                "fault": int(self.fault_bit), "override": self.override_bit,
+                "at_fallback": int(self.at_fallback),
+                "request_present": int(self.target is not None),
+                "lock": self.lock, "last_state": last_state,
+                "decision_reason": self.decision_reason}, page=1)
+        return None
+
+    def data_value(self):
+        p1 = self.kind_page(1)
+        return encode_data("Aero Element Data", {
+            "flags": 1, "mode": self.mode, "requested": p1[2],
+            "position": p1[3], "status": p1[4], "lock_and_last": p1[5],
+            "decision_reason": self.decision_reason})
+
+
+# --------------------------------------------------------------------------
+# Tire pressure actuator (future-components section 5)
+# --------------------------------------------------------------------------
+
+SRC_OTHER, SRC_WHEEL_PUMP, SRC_ELECTRIC_PUMP, SRC_RESERVOIR, SRC_CARTRIDGE = \
+    range(5)
+TIRE_MAINTAIN = MODE_AUTOMATIC
+V_VALID, V_STALE, V_INVALID = 0, 1, 2
+
+
+class Tire(_Moving):
+    """A tire actuator. Pressures in hPa (floats inside). `inflate` and
+    `deflate` say which directions it has; rates in hPa/s."""
+
+    kind = KIND_TIRE
+    data_name = "Tire Data"
+    modes = (MODE_MANUAL, TIRE_MAINTAIN, MODE_SERVICE)
+    motion_ops = (OP_HOLD, OP_STEP, OP_APPLY_PRESET)
+    kind_ops = {OP_TIRE_SET_PRESSURE: CLS_MOTION}
+    latency = (LATENCY_D, LATENCY_D)
+
+    def __init__(self, inflate=True, deflate=True, source=SRC_ELECTRIC_PUMP,
+                 hw_floor=500, hw_ceiling=8000, resolution=10,
+                 inflate_rate=20.0, deflate_rate=50.0, min_wheel_speed=0xFD,
+                 static_only=False, settle_ms=0xFFFD, pressure=3000.0,
+                 has_lock=False, **kw):
+        self.inflate = inflate
+        self.deflate = deflate
+        self.source = source
+        self.hw = (hw_floor, hw_ceiling)
+        self.resolution = resolution
+        self.rates = (inflate_rate, deflate_rate)
+        self.min_wheel_speed = min_wheel_speed
+        self.static_only = static_only
+        self.settle_ms = settle_ms
+        self.pressure = float(pressure)
+        self.measured_t = 0.0
+        self.valid = True
+        self.wheel_speed = 0
+        self.too_hot = False
+        self.reservoir_empty = False
+        self.target = None
+        self.target_set = False
+        self.has_lock = has_lock
+        self.leak_rate = 0.0
+        super().__init__(**kw)
+        self.measured_t = self.now
+
+    def default_features(self):
+        return FB_PARAMETERS | FB_HISTORY | FB_POSITION_SENSING | \
+            ((1 << 16) if self.inflate else 0) | ((1 << 17) if self.deflate
+                                                  else 0)
+
+    def kind_declarations(self):
+        return [(16, {"inflation_source": self.source if self.inflate else 0xFD,
+                      "deflation_method": 1 if self.deflate else 0xFD,
+                      "valves_closed": 1, "static_only": int(self.static_only),
+                      "min_wheel_speed": self.min_wheel_speed,
+                      "settle_ms": self.settle_ms}),
+                (19, {"floor": self.hw[0], "ceiling": self.hw[1]})]
+
+    # --- measurement ---
+
+    def measure(self, pressure=None, valid=True):
+        """A reading from the component's own sensor."""
+        if pressure is not None:
+            self.pressure = float(pressure)
+        self.valid = valid
+        if valid:
+            self.measured_t = self.now
+        elif self.motion is not None and self.motion.state == EXECUTING:
+            self.target = None
+            self._set(self.motion, FAILED, R_SENSOR)
+            self.raise_fault(severity=2, part=2, failure=2)
+
+    def fresh(self):
+        age = 1000.0 * (self.params.get(23) or 10)
+        return self.valid and self.now - self.measured_t <= age
+
+    def limits(self):
+        """The effective limits: hardware, installation and operating
+        intersected (5.4); None until the installation limits are set."""
+        inst = (self.params.get(16), self.params.get(17))
+        if None in inst:
+            return None
+        lo, hi = max(self.hw[0], inst[0]), min(self.hw[1], inst[1])
+        op = (self.params.get(18), self.params.get(19))
+        if op[0] is not None:
+            lo = max(lo, op[0])
+        if op[1] is not None:
+            hi = min(hi, op[1])
+        return lo, hi
+
+    def validate_parameter(self, pid, value):
+        """Installation limits inside hardware, operating inside
+        installation (5.4)."""
+        p = dict(self.params)
+        p[pid] = value
+        if pid in (16, 17):
+            v = value
+            if not self.hw[0] <= v <= self.hw[1]:
+                return REJECTED, R_OUT_OF_RANGE
+        if pid in (18, 19):
+            lo, hi = p.get(16), p.get(17)
+            if lo is None or hi is None or not lo <= value <= hi:
+                return REJECTED, R_OUT_OF_RANGE
+        if p.get(16) is not None and p.get(17) is not None and p[16] > p[17]:
+            return REJECTED, R_OUT_OF_RANGE
+        return None
+
+    def tolerance(self):
+        return self.params.get(22) or 50
+
+    # --- commands (5.6) ---
+
+    def kop_10(self, proc):
+        self._set_pressure(proc, proc.fields["target"])
+
+    def _set_pressure(self, proc, target):
+        """The order of checks of 5.6 (check 1 is the common pipeline)."""
+        lim = self.limits()
+        if lim is None:
+            return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
+        target = int(round(target / float(self.resolution))) * self.resolution
+        if not lim[0] <= target <= lim[1] or \
+                abs(target - self.pressure) > (self.params.get(24) or 0xFFFC):
+            return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+        if self._gate_or_refuse(proc):
+            return
+        if not self.fresh():
+            return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
+        if abs(target - self.pressure) <= self.tolerance():
+            self._supersede_motion(proc)
+            self.target = float(target)
+            self.target_set = True
+            return self._done(proc, BASIS_ALREADY)
+        up = target > self.pressure
+        if up and not self.inflate or not up and not self.deflate:
+            return self._set(proc, REJECTED, R_DIRECTION)
+        self._supersede_motion(proc)
+        self.target = float(target)
+        self.target_set = True
+        proc.data.update(start=self.pressure, t_run=None, run_ms=0.0)
+        self._advance_state(proc)
+
+    def _execution_limit_ms(self, proc):
+        limit = self.params.get(25) or 0
+        if limit:
+            return 1000.0 * limit
+        rate = self.rates[0] if self.target > proc.data["start"] else self.rates[1]
+        return 2000.0 * abs(self.target - proc.data["start"]) / rate + 10000.0
+
+    def _advance_state(self, proc):
+        if self.source == SRC_WHEEL_PUMP and self.target > self.pressure and \
+                self.wheel_speed < self.min_wheel_speed:
+            if proc.state != PENDING or proc.reason != R_WAIT_WHEEL_SPEED:
+                self._set(proc, PENDING, R_WAIT_WHEEL_SPEED)
+            return False
+        if self.too_hot:
+            state = EXECUTING if proc.data.get("t_run") is not None else PENDING
+            if proc.state != state or proc.reason != R_TOO_HOT:
+                self._set(proc, state, R_TOO_HOT)
+            return False
+        if proc.state != EXECUTING or proc.reason != R_NONE:
+            if proc.data.get("t_run") is None:
+                proc.data["t_run"] = self.now
+            self._set(proc, EXECUTING, R_NONE, progress=self._progress(proc),
+                      remaining=self._remaining(proc))
+        return True
+
+    def _progress(self, proc):
+        span = abs(self.target - proc.data["start"])
+        if not span:
+            return 100
+        return max(0, min(100, int(100 * abs(self.pressure - proc.data["start"])
+                                   / span)))
+
+    def _remaining(self, proc):
+        rate = self.rates[0] if self.target > self.pressure else self.rates[1]
+        return _remaining_s(1000.0 * abs(self.target - self.pressure) / rate)
+
+    def op_hold(self, proc):
+        """Close the valves; the target becomes the last valid pressure
+        (in Maintain, the setpoint becomes it). Always obeyed."""
+        m = self.motion
+        if m is not None and not m.terminal:
+            self._set(m, CANCELLED, R_NONE)
+        self.target = round(self.pressure) if self.valid else self.target
+        self._done(proc)
+
+    def op_cancel(self, proc):
+        self.op_hold(proc)
+
+    def op_stop(self, proc):
+        self.op_hold(proc)
+
+    def op_step(self, proc):
+        self.do_step(proc, proc.fields["steps"])
+
+    def do_step(self, proc, n):
+        """What STEP steps from (5.6): the setpoint in Maintain; in Manual
+        the target of a change that is running or waiting, otherwise the
+        current pressure if valid and fresh (else measurement stale)."""
+        running = self.motion is not None and self.motion.state in (
+            PENDING, EXECUTING, ACCEPTED)
+        if self.mode == TIRE_MAINTAIN and self.target is not None or running:
+            base = self.target
+        elif self.fresh():
+            base = self.pressure
+        else:
+            return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
+        step = (self.params.get(20) or 100) if n > 0 else -(self.params.get(21)
+                                                            or 100)
+        if n > 0 and not self.inflate or n < 0 and not self.deflate:
+            return self._set(proc, REJECTED, R_DIRECTION)
+        self._set_pressure(proc, base + step * abs(n))
+
+    def op_apply_preset(self, proc):
+        value = self.params.get((29, proc.fields.get("preset", 0xFF)))
+        if value is None:
+            return self._set(proc, REJECTED, R_OUT_OF_RANGE)
+        self._set_pressure(proc, value)
+
+    def list_param_bytes(self, pid, index):
+        value = self.params.get((pid, index))
+        return le(value, 2) if value is not None else b"\xFF\xFF"
+
+    def set_mode_ok(self, mode):
+        return mode != TIRE_MAINTAIN or self.inflate
+
+    def validate_kind(self, proc):
+        if proc.opcode == OP_SET_MODE and not self.set_mode_ok(
+                proc.fields["mode"]):
+            return REJECTED, R_NOT_SUPPORTED
+        return None
+
+    def on_low_battery(self):
+        m = self.motion
+        if m is not None and not m.terminal:
+            self._set(m, FAILED, R_BATTERY)
+        self.target = round(self.pressure)
+
+    def set_wheel_speed(self, speed):
+        self.wheel_speed = speed
+
+    def tick_kind(self):
+        dt = self.now - getattr(self, "_last_tick", self.now)
+        self._last_tick = self.now
+        if self.leak_rate and dt > 0:
+            self.pressure -= self.leak_rate * dt / 1000.0
+            if self.leak_rate * 10 > (self.params.get(27) or 1000) / 10.0:
+                if not any(f[2] == 3 for f in self.faults):
+                    self.raise_fault(severity=1, part=3, failure=3,
+                                     degraded=False)
+        m = self.motion
+        if m is None or m.terminal or self.target is None:
+            return self._tick_maintain()
+        if m.state == PENDING and not self._advance_state(m):
+            return
+        if m.state != EXECUTING:
+            return
+        if m.data.get("t_run") is not None and self.now - m.data["t_run"] >= \
+                self._execution_limit_ms(m):
+            self.target = None
+            return self._set(m, FAILED, R_TOO_HOT if self.too_hot else R_TIMEOUT)
+        if not self._advance_state(m):
+            return
+        up = self.target > self.pressure
+        if up and self.reservoir_empty:
+            self.target = None
+            return self._set(m, FAILED, R_RESERVOIR_EMPTY)
+        rate = self.rates[0] if up else self.rates[1]
+        if up and self.leak_rate >= rate:
+            self.target = None
+            return self._set(m, FAILED, R_LEAK)
+        step = rate * dt / 1000.0
+        if abs(self.target - self.pressure) <= step:
+            self.pressure = self.target
+            self.measured_t = self.now
+            if self.static_only and m.data.get("settled") is None:
+                m.data["settled"] = self.now
+            if self.static_only and self.now - m.data["settled"] < self.settle_ms:
+                return
+            self._set(m, COMPLETED, BASIS_MEASURED)
+        else:
+            self.pressure += step if up else -step
+            self.measured_t = self.now
+            m.progress = self._progress(m)
+
+    def _tick_maintain(self):
+        if self.mode != TIRE_MAINTAIN or self.target is None or self.locked:
+            return
+        band = self.params.get(26) or 50
+        if self.pressure < self.target - band and self.inflate and self.fresh():
+            before = int(self.pressure)
+            proc = Procedure(COMPONENT, 0, OP_TIRE_SET_PRESSURE, CLS_MOTION,
+                             TRANSPORT_RADIANT, {}, arrived=self.now,
+                             reported=True, rank=RANK_AUTOMATION)
+            target = self.target
+            self.motion = proc
+            proc.data.update(start=self.pressure, t_run=self.now)
+            proc.state = EXECUTING
+            self.target = target
+            self.log_event(EV_AUTOMATIC_CHANGE, [DR_OTHER, before >> 4 & 0xFF,
+                                                 int(target) >> 4 & 0xFF])
+
+    def kind_page(self, page):
+        lim = self.limits()
+        last_state, last_slot = self.last_byte()
+        validity = V_VALID if self.fresh() else (V_STALE if self.valid
+                                                 else V_INVALID)
+        if page == 1:
+            return encode_page(self.kind, {
+                "seq": self.seq, "activity": self.activity,
+                "pressure": int(round(self.pressure)),
+                "target": int(self.target) if self.target is not None else 0xFFFF,
+                "validity": validity, "target_set": int(self.target_set),
+                "fault": int(self.fault_bit), "locked": int(self.locked),
+                "mode": self.mode if self.mode < 7 else 7}, page=1)
+        if page == 2:
+            age = min(0xFC, int((self.now - self.measured_t) // 1000))
+            return encode_page(self.kind, {
+                "seq": self.seq, "source": 0, "verified": int(self.pressure),
+                "verified_age": age, "last_state": last_state,
+                "last_slot": last_slot, "limits_set": int(lim is not None),
+                "measurement_age": age}, page=2)
+        if page == 3:
+            return encode_page(self.kind, {
+                "seq": self.seq, "floor": lim[0] if lim else 0xFFFF,
+                "ceiling": lim[1] if lim else 0xFFFF,
+                "tolerance": self.tolerance()}, page=3)
+        return None
+
+    def kind_rotation(self, n):
+        return {4: 2, 12: 3}.get(n % 16, 1)
+
+    def data_value(self):
+        p1, p2, p3 = self.kind_page(1), self.kind_page(2), self.kind_page(3)
+        return encode_data("Tire Data", {
+            "flags": 0, "activity": p1[1] >> 4, "pressure": from_le(p1[2:4]),
+            "target": from_le(p1[4:6]), "status": p1[6], "source": p2[1] >> 4,
+            "verified": from_le(p2[2:4]), "verified_age": p2[4],
+            "last_procedure": p2[5], "limits": p2[6], "measurement_age": p2[7],
+            "floor": from_le(p3[2:4]), "ceiling": from_le(p3[4:6]),
+            "tolerance": from_le(p3[6:8])})
+
+
+# --------------------------------------------------------------------------
+# Fan (future-components section 12)
+# --------------------------------------------------------------------------
+
+class Fan(_Moving):
+    """A fan: speed 0-100 %, `steps` running speeds (stepped) or a
+    continuous fan with a `lowest` running speed; spin times in ms."""
+
+    kind = KIND_FAN
+    data_name = "Fan Data"
+    modes = (MODE_MANUAL, MODE_AUTOMATIC, MODE_SERVICE)
+    motion_ops = (OP_MOVE_TO, OP_STEP)
+    kind_ops = {OP_FAN_SET_OSCILLATION: CLS_MODE}
+    activity_gated = False
+    teach_list = (("faster", A_STEP, 1), ("slower", A_STEP, 0xFF),
+                  ("toggle", A_TOGGLE, 0xFF))
+    latency = (LATENCY_D, LATENCY_C)
+
+    def __init__(self, steps=0, lowest=20, spin_up_ms=3000, spin_down_ms=5000,
+                 feedback=0, oscillation=True, **kw):
+        self.steps = steps
+        self.lowest = lowest if not steps else 0xFD
+        self.spin = (spin_up_ms, spin_down_ms)
+        self.feedback = feedback
+        self.oscillation = oscillation
+        self.speed = 0.0
+        self.requested = 0
+        self.oscillating = False
+        kw.setdefault("battery", None)
+        super().__init__(**kw)
+
+    def default_features(self):
+        return FB_PARAMETERS | FB_HISTORY | FB_AUTOMATIC | (1 << 18) | \
+            ((1 << 16) if self.oscillation else 0)
+
+    def command_set(self):
+        ops = _Moving.command_set(self)
+        if not self.oscillation:
+            ops.discard(OP_FAN_SET_OSCILLATION)
+        return ops
+
+    def kind_declarations(self):
+        return [(16, {"feedback": self.feedback, "stepped": int(bool(self.steps)),
+                      "steps": self.steps or 1, "lowest": self.lowest}),
+                (17, {"spin_up_ms": self.spin[0], "spin_down_ms": self.spin[1]})]
+
+    def default_action(self, slot, control, function):
+        if function == FN_PRIMARY:
+            return (A_TOGGLE, 0xFF)
+        return Component.default_action(self, slot, control, function)
+
+    def accepted(self, target):
+        return round_up_target(target, self.steps, None if self.steps
+                               else self.lowest)
+
+    def validate_kind(self, proc):
+        if proc.opcode == OP_MOVE_TO and proc.fields["target"] > 100:
+            return REJECTED, R_OUT_OF_RANGE
+        if proc.opcode == OP_FAN_SET_OSCILLATION and proc.fields["on"] > 1:
+            return REJECTED, R_OUT_OF_RANGE
+        return None
+
+    def _go(self, proc, target, decrease_ok=False):
+        if self.battery_low() and target > self.requested:
+            return self._set(proc, BLOCKED, R_BATTERY)
+        if self._gate_or_refuse(proc, powered=False, to_safe=target <= self.speed):
+            return
+        self._supersede_motion(proc)
+        self.requested = target
+        if abs(self.speed - target) < 0.5:
+            return self._done(proc, BASIS_ALREADY)
+        self._set(proc, EXECUTING, R_NONE, progress=0,
+                  remaining=_remaining_s(self._spin_ms(target)))
+
+    def _spin_ms(self, target):
+        rate = self.spin[0] if target > self.speed else self.spin[1]
+        return abs(target - self.speed) / 100.0 * rate
+
+    def op_move_to(self, proc):
+        self._go(proc, self.accepted(proc.fields["target"]))
+
+    def do_goto(self, proc, value):
+        self._go(proc, self.accepted(min(100, value)))
+
+    def op_step(self, proc):
+        self.do_step(proc, proc.fields["steps"])
+
+    def do_step(self, proc, n):
+        """No wrap: up from 0 to the lowest running speed, down from the
+        lowest to 0, the ends saturate (12.5)."""
+        speed = self.requested
+        for _ in range(abs(n)):
+            if self.steps:
+                step = percent_to_step(speed, self.steps) + (1 if n > 0 else -1)
+                step = max(0, min(self.steps, step))
+                speed = step * 100 // self.steps
+            else:
+                lowest = self.lowest if self.lowest != 0xFD else 1
+                size = self.params.get(16) or 10
+                if n > 0:
+                    speed = lowest if speed == 0 else min(100, speed + size)
+                else:
+                    speed = 0 if speed <= lowest else max(lowest, speed - size)
+        self._go(proc, speed)
+
+    def do_toggle(self, proc):
+        self._go(proc, 0 if self.requested else self.accepted(
+            self.params.get("last_on", 50)))
+
+    def op_toggle(self, proc):
+        self.do_toggle(proc)
+
+    def op_stop(self, proc):
+        """Speed 0, always obeyed."""
+        self._supersede_motion(proc)
+        self.requested = 0
+        if self.speed == 0:
+            return self._done(proc, BASIS_ALREADY)
+        self._set(proc, EXECUTING, R_NONE, progress=0,
+                  remaining=_remaining_s(self._spin_ms(0)))
+
+    def op_cancel(self, proc):
+        """The speed reached becomes the requested speed."""
+        m = self.motion
+        if m is not None and not m.terminal:
+            self._set(m, CANCELLED, R_NONE)
+        self.requested = int(round(self.speed))
+        self._done(proc)
+
+    def kop_10(self, proc):
+        on = bool(proc.fields["on"])
+        if on == self.oscillating:
+            return self._done(proc, BASIS_ALREADY)
+        self.oscillating = on
+        self.state_page_changed()
+        self._done(proc)
+
+    def local_speed(self, target):
+        """The fan's own controls: rank of the rider remote (12.3)."""
+        proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
+                         {"target": target}, arrived=self.now, reported=True,
+                         rank=RANK_RIDER)
+        self._go(proc, self.accepted(target))
+        self._override_note(proc)
+        return proc
+
+    def fallback(self):
+        proc = Procedure(COMPONENT, 0, OP_STOP, CLS_MOTION, TRANSPORT_RADIANT,
+                         {}, arrived=self.now, reported=True)
+        self.op_stop(proc)
+
+    def automatic_change(self, target, reason):
+        if self.mode != MODE_AUTOMATIC or self._override_active():
+            return False
+        before = self.requested
+        proc = Procedure(COMPONENT, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
+                         {}, arrived=self.now, reported=True,
+                         rank=RANK_AUTOMATION)
+        self._supersede_motion(proc)
+        self.requested = self.accepted(target)
+        proc.state = EXECUTING
+        self.decision_reason = reason
+        self.target_rank = RANK_AUTOMATION
+        self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, self.requested])
+        return True
+
+    def tick_kind(self):
+        dt = self.now - getattr(self, "_last_tick", self.now)
+        self._last_tick = self.now
+        if self.requested:
+            self.params["last_on"] = self.requested
+        if abs(self.speed - self.requested) < 1e-9:
+            return
+        rate = 100.0 / (self.spin[0] if self.requested > self.speed
+                        else self.spin[1])
+        step = rate * dt
+        m = self.motion
+        if abs(self.requested - self.speed) <= step:
+            self.speed = float(self.requested)
+            self.state_page_changed()
+            if m is not None and not m.terminal:
+                if m.slot in (COMPONENT, LOCAL):
+                    m.state = COMPLETED
+                    self.motion = None
+                else:
+                    self._set(m, COMPLETED, BASIS_MEASURED if self.feedback == 2
+                              else BASIS_ASSUMED)
+        else:
+            self.speed += step if self.requested > self.speed else -step
+
+    def kind_page(self, page):
+        last_state, _ = self.last_byte()
+        if page == 1:
+            changing = abs(self.speed - self.requested) >= 0.5
+            return encode_page(self.kind, {
+                "seq": self.seq, "mode": self.mode, "requested": self.requested,
+                "speed": int(round(self.speed)),
+                "basis": BASIS_MEASURED if self.feedback == 2 else (
+                    BASIS_ESTIMATED if self.feedback == 1 else BASIS_ASSUMED),
+                "changing": int(changing), "fault": int(self.fault_bit),
+                "override": self.override_bit,
+                "at_fallback": int(self.at_fallback),
+                "request_present": int(changing),
+                "oscillating": int(self.oscillating), "last_state": last_state,
+                "decision_reason": self.decision_reason}, page=1)
+        return None
+
+    def data_value(self):
+        p1 = self.kind_page(1)
+        return encode_data("Fan Data", {
+            "flags": 1, "mode": self.mode, "requested": self.requested,
+            "speed": p1[3], "status": p1[4], "last_state": p1[5] & 0x0F,
+            "decision_reason": self.decision_reason})
+
+
 # ==== END OF CODECS ====
