@@ -15,7 +15,7 @@
                 "page": 57,
                 "sub": 16,
                 "fields": {"type": 1, "feedback": 0, "discrete": 1, "fallback_position": 100, "lock_position": 100},
-                "hex": "39100190056464FF"
+                "hex": "39100190026464FF"
               },
               {
                 "page": 57,

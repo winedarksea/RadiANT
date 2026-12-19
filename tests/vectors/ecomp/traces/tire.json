@@ -334,7 +334,7 @@
           "expect": {
             "outcome": {"up": ["FAILED", "R_SENSOR"]},
             "faults": [[2, 2, 2, 255]],
-            "pages": [{"page": 1, "fields": {"validity": 2, "fault": 1}, "hex": "0103800CFFFF8EFF"}]
+            "pages": [{"page": 1, "fields": {"validity": 2, "fault": 1, "target_set": 0}, "hex": "0103800CFFFF8AFF"}]
           }
         },
         {"do": "local", "call": "measure", "args": [3200]},

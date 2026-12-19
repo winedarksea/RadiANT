@@ -527,7 +527,7 @@ application number. It carries no SEQ: the attempt ID joins its pages.
 | 5 | 1 | Assisted | | |
 | 5 | 2 | Failed (always also *not counted*) | | |
 | 5 | 3 | Not counted | | |
-| 5 | 4-5 | Side | 0 both, 1 left, 2 right | 3 unknown |
+| 5 | 4-5 | Side | 0 both, 1 left, 2 right | 3 unknown, also what a one-sided device with no notion of left and right sends |
 | 5 | 6 | Stored: sent in answer to a history request, not live | | |
 | 5 | 7 | Hold: an isometric attempt | | |
 | 6-7 | | MCV | uint16, 1 mm/s, 0-65532, saturating | `0xFFFE` a hold, or not measured this attempt; `0xFFFD` without feature bit 16 |
@@ -1799,7 +1799,8 @@ simpler option, and the one closer to ANT+ practice:
    *not available* (`0xFE`) before the set's first eligible attempt and
    with no set. Byte 4 is 0 before the first set.
 4. **Page 2.** MCV is *not available* for a hold or an attempt not measured;
-   side value 3 is *unknown*.
+   side value 3 is *unknown*, and a one-sided device with no notion of left
+   and right sends 3.
 5. **Detail pages.** Every value is a saturating magnitude with
    `0xFFFE`/`0xFFFD`. A hold's concentric and eccentric durations are *not
    available*. The eccentric total load equals the concentric one without

@@ -91,7 +91,7 @@
           "expect": {
             "heard": [{"page": 82, "min": 0, "max": 0}],
             "pages": [
-              {"page": 57, "sub": 4, "fields": {"source": 255, "page82": 0}},
+              {"page": 57, "sub": 4, "fields": {"source": 2, "page82": 0}},
               {
                 "page": 57,
                 "sub": 16,
@@ -109,8 +109,8 @@
             "heard": [
               {
                 "page": 57,
-                "fields": {"id": 4, "source": 255, "page82": 0},
-                "hex": "3904FF00FFFFFFFF"
+                "fields": {"id": 4, "source": 2, "page82": 0},
+                "hex": "39040200FFFFFFFF"
               }
             ]
           }

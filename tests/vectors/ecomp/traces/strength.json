@@ -53,9 +53,9 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
-            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+            "pages": [{"page": 1, "fields": {"velocity_loss": 253}, "hex": "011200000161FDFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FD"}],
+            "heard": [{"page": 2, "min": 1, "fields": {"mcv": 65533}, "hex": "020000000030FDFF"}]
           }
         }
       ]
@@ -111,8 +111,8 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "pages": [{"page": 1, "fields": {"velocity_loss": 0}, "hex": "01120000016100FF"}],
+            "gatt": [{"char": "data", "hex": "00000100000000016100"}],
             "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
           }
         }
@@ -169,8 +169,8 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "pages": [{"page": 1, "fields": {"velocity_loss": 0}, "hex": "01120000016100FF"}],
+            "gatt": [{"char": "data", "hex": "00000100000000016100"}],
             "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
           }
         }
@@ -227,8 +227,8 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "pages": [{"page": 1, "fields": {"velocity_loss": 0}, "hex": "01120000016100FF"}],
+            "gatt": [{"char": "data", "hex": "00000100000000016100"}],
             "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
           }
         }
@@ -285,8 +285,8 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "pages": [{"page": 1, "fields": {"velocity_loss": 0}, "hex": "01120000016100FF"}],
+            "gatt": [{"char": "data", "hex": "00000100000000016100"}],
             "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
           }
         }
@@ -343,8 +343,8 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "pages": [{"page": 1, "fields": {"velocity_loss": 0}, "hex": "01120000016100FF"}],
+            "gatt": [{"char": "data", "hex": "00000100000000016100"}],
             "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
           }
         }
@@ -401,9 +401,9 @@
           "call": "attempt",
           "kwargs": {"mcv": 520},
           "expect": {
-            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
-            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
-            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+            "pages": [{"page": 1, "fields": {"velocity_loss": 253}, "hex": "011200000161FDFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FD"}],
+            "heard": [{"page": 2, "min": 1, "fields": {"mcv": 65533}, "hex": "020000000030FDFF"}]
           }
         }
       ]
