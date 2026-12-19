@@ -359,12 +359,15 @@ A controller's **role** is fixed in its slot. The **command classes** are:
 
 | Role | Motion | Mode | Configuration | Service | Controllers | Query |
 |---|---|---|---|---|---|---|
-| Rider remote | yes | yes | no | no | no | yes |
-| Bike coordinator | yes | yes | no | no | no | yes |
-| Head unit | yes | yes | not while riding | no | no | yes |
+| Rider remote | yes | yes | no | no | own slot only | yes |
+| Bike coordinator | yes | yes | no | no | own slot only | yes |
+| Head unit | yes | yes | not while riding | no | own slot only | yes |
 | Configuration app | not while riding | yes | not while riding | no | yes | yes |
 | Service tool | in service mode | yes | yes | yes | yes | yes |
-| Observer | no | no | no | no | no | public only |
+| Observer | no | no | no | no | own slot only | public only |
+
+*Own slot only*: `Remove Controller` naming the slot the command is sent
+on (sections 15.1 and 28.1.6).
 
 **A seventh class, *Input*** (frozen in section 16; owner ruling 2026-12-14,
 [radiant-shifting.md](radiant-shifting.md) sections 3.3-3.5 and 12). A
@@ -776,6 +779,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 10 | **No app command reaches a remote in v1** (2026-12-18). The app configures a remote's behaviour through the component; a RadiANT-only remote pairs by the window (section 28.3) |
 | 11 | **The guideline follows**: [radiant-dual-radio.md](radiant-dual-radio.md) sections 5.5 and 5.6 match section 28 (2026-12-18) |
 | 12 | **The page 1 key comes from a broadcast-only root** (2026-12-18), separate from every other key, deriving only the page 1 key. It is wrapped to each confirmed RadiANT slot, and a new one is drawn when any RadiANT slot not keyed by `K_open` is removed and at a factory reset, then sent to each remaining slot at its next `Request Control`. A removed remote loses verification at the rotation (sections 28.2.4, 28.2.5) |
+| 13 | **Section 28 freezes after its round 5 review fixes, and the epoch cap is 4096** (2026-12-18): a listener with no slot takes a clear subpage 3 as a tentative anchor only when its key epoch is at most 4096 above its floor's (section 28.2.7, rules 5 and 6) |
 
 
 ## 12. Common rules
@@ -2342,8 +2346,10 @@ it. The frames are those of `radiant_profile_enrol`, as section 10.1 asks.
 
 - **Precedence in a window.** Page 60 keeps the even messages. Page 48 goes
   in the first message of the window, and then in the odd message after
-  every 32nd message. Pages 33 and 34 go when they must (section 13.3), in
-  the next odd message. The routine pages (extended state, the rest of
+  every 32nd message. When page 1 carries `X_AUTH`, page 49 subpage 3
+  keeps its one message in 256 (section 28.2.3), in an odd message, as
+  page 48 does. Pages 33 and 34 go when they must (section 13.3), in the
+  next odd message. The routine pages (extended state, the rest of
   discovery, pages 52-57 and 80-82) pause until page 60 stops.
 
 #### 28.1.2 How a controller finds a window
@@ -2684,7 +2690,9 @@ receiver may do with each. W is not in it: W is pinned with the root
   RadiANT slot whose key is not `K_open`** (`Remove Controller`, the undo
   press, the 10 s hold), whether or not that slot was sent the root, and
   at a factory reset. It keeps no record of who was sent it. A full
-  rotation also follows a wrap of `E`.
+  rotation also follows a wrap of `E`. A pending slot freed unconfirmed
+  (section 28.1.6) is not a removal: it was never sent the root, and the
+  root is not rotated.
 - **One flash record.** The slot's removal, G + 1, the new root and `E` =
   0 are written as one record, so no restart can leave a removed slot with
   the current root, two roots under one G, or an old `E` under a new root.
@@ -2755,49 +2763,61 @@ mismatch it heard. It keeps the floor's `E` in flash where it can.
    unverified.
 3. **The generation.** Once the receiver hears any subpage 3 whose
    generation is not the low 8 bits of its root's G, it gives **no
-   verified verdict** until 512 message periods have passed since the last
-   such subpage 3 it heard. After a real rotation the component shows the
-   new generation every 256 messages, so the suspension lasts until the
-   receiver is re-keyed; a forged one ends 512 periods after the last
-   forgery. A slot holder also ends it with a root set of its own G that
-   answers a `Request Control` sent after the mismatch (section 28.2.4).
+   verified verdict** until the suspension ends. A **slot holder** ends it
+   only with a root set of its own G that answers a `Request Control` sent
+   after the mismatch (section 28.2.4); it has no timeout, since the holder
+   can always ask. A **listener with no slot** ends it 1024 message periods
+   after the last such subpage 3 it heard, or by being re-keyed. After a
+   real rotation the component shows the new generation every 256
+   messages, a pairing window included (section 28.1.1), so a listener
+   that keeps hearing it stays suspended until it is re-keyed.
 4. **Never below the floor.** A window whose `E` is below the floor's, or
    whose start index is at or below the floor's under the same `E`, is
    never judged verified.
 5. **With no anchor.** A slot holder takes its anchor only from a tagged
    subpage 3 that answers a Query it sent within the last 4 message
    periods. A listener with no slot keeps up to **4 tentative anchors**,
-   each from a clear subpage 3 above the floor whose `E` is at most 64
-   above the floor's (any `E` with no floor yet). A fifth replaces the
+   each from a clear subpage 3 above the floor whose `E` is at most 4096
+   above the floor's (any `E` with no floor yet; ruling 13). A fifth replaces the
    oldest, and each is dropped 16W messages after it was heard unless a
    window verifies under it. The first one a window verifies under becomes
    the anchor, and the others are dropped. Data stays unverified until
    then.
 6. **With an anchor.** A clear subpage 3 under the same `E` either agrees
    with the estimate within 2 message periods, and changes nothing, or is
-   ignored. A clear subpage 3 with a higher `E`, at most 64 above the
+   ignored. A clear subpage 3 with a higher `E`, at most 4096 above the
    floor's, becomes a tentative anchor (rule 5) for a listener with no
    slot; the anchor moves to it when a window verifies under it. A slot
    holder moves to a higher `E` only from a tagged subpage 3 (rule 5).
-   A listener with no slot that missed more than 64 key epochs is re-keyed
-   by its maker's app.
+   A listener with no slot that missed more than 4096 key epochs is
+   re-keyed by its maker's app.
 7. **Slew and the floor.** A verified window moves the anchor by at most a
    sixteenth of a period (the stock rule,
    [radiant-security.md](radiant-security.md) section 3.1). The floor is
    raised, to the later window, only when the next window judged under
    the same anchor also verifies: two in a row, so one lucky forgery under
    a forged anchor cannot lift it.
-8. **Anchor life.** After **1200 message periods** without a verified
+8. **Judging.** A window is judged first under the anchor, if there is
+   one; a verified judgement there is not charged to the judgement budget
+   (section 28.2), a failed one is. Then, if the budget allows, it is
+   judged under one tentative anchor, the candidates taken in turn from
+   window to window. Every failed judgement is charged as stock: one per W
+   periods after one spare. So a forger still gets about one charged guess
+   per window, one chance in 2^8W (2^-32 at W = 4) of a verified forged
+   window, whatever the number of candidates; it needs one such window to
+   have a forged anchor adopted, and two in a row under it to raise the
+   floor.
+9. **Anchor life.** After **1200 message periods** without a verified
    window (300 s at 4 Hz, 150 s at 8 Hz) the anchor is dropped, and rule 5
    applies again; the floor stays. Two clocks within 100 ppm each drift at
    most 200 ppm apart: 0.24 of a period in 1200, under the half period
    that rounding allows.
-9. **The declaration.** A keyed receiver that reads the declaration bit
+10. **The declaration.** A keyed receiver that reads the declaration bit
    off, or hears no subpage 3, gives no verdict: page 1 is unverified.
-10. **A receiver without the key** reads page 1 as the telemetry it is and
+11. **A receiver without the key** reads page 1 as the telemetry it is and
     ignores byte 7. Every receiver ignores page 1 byte 7 unless it holds
     the key.
-11. **Delivery** is stock: data at once, marked unverified, and the verdict
+12. **Delivery** is stock: data at once, marked unverified, and the verdict
     W to 2W-1 messages later. A direct listener that verifies uses only
     verified values (section 12.3).
 
@@ -2811,12 +2831,13 @@ What it protects against:
   receiver that has verified a later window (the floor).
 - **A removed controller**, from the rotation on, against every holder of
   the new root and every holder that obeys rule 3 (but see limit 3).
-- **A forged subpage 3**: it can suspend verdicts for 512 periods after the
-  last one (rule 3) and offer tentative anchors. It cannot move a
+- **A forged subpage 3**: it can suspend verdicts, of a listener with no
+  slot for 1024 periods after the last one, of a slot holder until its
+  next root set (rule 3), and offer tentative anchors. It cannot move a
   verifying anchor or lower the floor. A forged anchor is adopted only
   under a forged window, and raises the floor only under two forged
-  windows in a row (one chance in 2^64 at W = 4), and then by at most 64
-  epochs.
+  windows in a row (one chance in 2^64 at W = 4, rule 8), and then by at
+  most 4096 epochs.
 - **A downgrade of W or a rollback of G**: both come with the root, under
   its MAC, bound to the `Request Control` it answers; a controller refuses
   a G below its own for that pairing.
@@ -2825,7 +2846,9 @@ Accepted limits:
 
 1. **Any holder of the current `K_bcast` can forge page 1.** It is a group
    key: every confirmed RadiANT controller and every out-of-band holder
-   has it.
+   has it. Such a holder can also walk a victim's flash-kept floor up, by
+   up to 4096 epochs at a time, past the genuine stream, which then stays
+   unverified for that victim until the next rotation.
 2. **A listener with no slot can be time-shifted.** With no anchor (just
    keyed, restarted, or 1200 periods without a verified window) it accepts
    any recording above its floor as current, however old. A listener that
@@ -2833,20 +2856,23 @@ Accepted limits:
    holder can be shifted by at most 4 message periods: it anchors only on
    a tagged subpage 3 it asked for within the last 4, so an attacker can
    only delay the genuine answer. A listener with no slot that missed more
-   than 64 key epochs cannot re-anchor until its maker's app re-keys it.
+   than 4096 key epochs cannot re-anchor until its maker's app re-keys it.
 3. **An out-of-band holder that has not been re-keyed stays forgeable by a
    removed controller** if it ignores rule 3, and stays unverified if it
-   obeys it, until its maker's app gives it the new root. A removed
-   controller that keeps it from hearing subpage 3 for 512 periods (by
-   jamming those messages) can forge to it under the old root again.
+   obeys it, until its maker's app gives it the new root. Its suspension
+   lapses after 1024 periods without a subpage 3 heard, by absence (out of
+   hearing for 256 s at 4 Hz), by loss of those frames, or by a removed
+   controller jamming them; it then verifies under the old root again, and
+   the removed controller can forge to it.
 4. **The generation on the air is 8 bits.** A holder that misses 256
    rotations in a row sees its own generation again, and is open to a
    controller removed 256 rotations earlier.
 5. **Data is delivered before its verdict.** A listener that acts on page 1
    waits W to 2W-1 messages for it.
 6. **Denial is cheap.** Jamming, injected frames and a forged subpage 3 can
-   keep windows from verifying (one forged generation mismatch: 512
-   periods, 128 s at 4 Hz), and one differing page 61 frame ends a pairing
+   keep windows from verifying (one forged generation mismatch: 1024
+   periods, 256 s at 4 Hz, for a listener with no slot; until its next
+   root set for a slot holder), and one differing page 61 frame ends a pairing
    window. None of them can make a forged window verify.
 7. **Pairing is unauthenticated** apart from physical presence: one window,
    one set per collection, the key-id check, proximity and lowered power.
@@ -2854,7 +2880,7 @@ Accepted limits:
    and the root. There is no fingerprint, because a remote has no screen.
 8. **No confidentiality.** Page 1 stays public, as all telemetry is.
 9. **Holders between a rotation and their next `Request Control`** see
-   page 1 unverified.
+   page 1 unverified, unless the suspension has lapsed (limit 3).
 
 ### 28.3 A remote's settings
 
