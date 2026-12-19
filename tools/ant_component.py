@@ -3594,6 +3594,11 @@ class Component:
         if slot is not None and slot.pending and opcode != OP_REQUEST_CONTROL:
             return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
         if proc.cls == CLS_SESSION:
+            if proc.age(self.now) > proc.max_age_ms:     # 14.1 check 7
+                if opcode == OP_REQUEST_CONTROL and slot.pending and \
+                        slot.transport == TRANSPORT_RADIANT:
+                    self.s28.confirm(self, slot)   # whatever its result (28.1.6)
+                return self._refuse(proc, EXPIRED, R_NONE)
             return self._session_command(slot, proc)
         if not slot.session_active:
             return self._refuse(proc, REJECTED, R_STALE_SESSION)
@@ -3612,6 +3617,8 @@ class Component:
             return self._refuse(proc, BLOCKED, R_NOT_STATIONARY)
         if verdict == IN_SERVICE and self.mode != MODE_SERVICE:
             return self._refuse(proc, BLOCKED, R_MODE)
+        if proc.age(self.now) > proc.max_age_ms:
+            return self._refuse(proc, EXPIRED, R_NONE)
         if proc.cls == CLS_CONFIG:
             holder = self.config_holder
             if holder and holder[0] != slot_index and \
@@ -3620,8 +3627,6 @@ class Component:
                     self.slot_of(holder[0]).session_active:
                 return self._refuse(proc, REJECTED, R_CONFIG_HELD)
             self.config_holder = (slot_index, self.now)
-        if proc.age(self.now) > proc.max_age_ms:
-            return self._refuse(proc, EXPIRED, R_NONE)
         if self.teach is not None and proc.cls in (CLS_MOTION, CLS_INPUT) and \
                 not (proc.cls == CLS_INPUT and self._teach_capture(proc)):
             if proc.terminal:
@@ -6081,6 +6086,9 @@ class Brake(Component):
         if effort is not None:
             self.effort = effort
         if signal == self.engagement:
+            if applied and self.application is not None:
+                self.application["peak"] = max(self.application["peak"],
+                                               self.effort)
             return
         self.demand = self.engagement = signal
         self.change_t = self.now
@@ -6092,7 +6100,7 @@ class Brake(Component):
         elif self.application is not None:
             a = self.application
             a["duration"] = self.now - a["start"]
-            self.summaries.append([a, 2])
+            self.summaries.append([a, 2, 0])    # passes left, next page
             self.log_event(EV_BRAKE_SUMMARY, list(le(a["number"], 2)) +
                            [a["peak"], a["episodes"]])
             self.application = None
@@ -6103,18 +6111,35 @@ class Brake(Component):
         if self.edge_left and not (self.wake48 or self.tagged_q):
             self.edge_left -= 1
             return self.page1(), None, None
-        if self.summaries and n % 4 == 2:
+        if self.summaries and n % 4 == 2 and self.features >> 17 & 1:
+            # Pages 3 and 4 with feature bit 17, page 5 with bit 18 (3.6).
+            pages = [p for p, bit in ((3, 17), (4, 17), (5, 18))
+                     if self.features >> bit & 1]
             item = self.summaries[0]
-            a = item[0]
-            which = item.append(0) if False else None
-            item[1] -= 1
-            if item[1] <= 0:
-                self.summaries.pop(0)
+            a, page = item[0], pages[item[2]]
+            item[2] += 1
+            if item[2] >= len(pages):
+                item[1] -= 1
+                item[2] = 0
+                if item[1] <= 0:
+                    self.summaries.pop(0)
+            return self._summary_page(a, page), None, None
+        return Component._pick(self, n)
+
+    def _summary_page(self, a, page):
+        if page == 3:
             return encode_page(self.kind, {
                 "application": a["number"], "start": int(a["start"] // 10)
                 & 0xFFFFFF, "duration": min(0xFFFC, int(a["duration"] // 10))},
-                page=3), None, None
-        return Component._pick(self, n)
+                page=3)
+        if page == 4:       # no speed source: speeds not supported
+            return encode_page(self.kind, {
+                "application_lo": a["number"] & 0xFF, "peak_effort": a["peak"],
+                "episodes": min(0xFF, a["episodes"]), "entry_speed": 0xFFFD,
+                "exit_speed": 0xFFFD}, page=4)
+        return encode_page(self.kind, {
+            "application_lo": a["number"] & 0xFF, "distance": 0xFFFD,
+            "work": 0xFFFD}, page=5)
 
     def kind_page(self, page):
         if page == 1:
@@ -6165,8 +6190,9 @@ class Aero(_Moving):
 
     def __init__(self, discrete=None, resolution=5, lock_position=0,
                  fallback_position=0, feedback=1, rate_pct_ms=0.1,
-                 power_loss_moves_to=None, **kw):
+                 power_loss_moves_to=None, effects=(0x03, 0x00), **kw):
         self.discrete = list(discrete) if discrete else None
+        self.effects = effects      # declaration 17: (rises, falls) masks
         self.resolution = resolution
         self.lock_position = lock_position
         self.fallback_position = fallback_position
@@ -6193,7 +6219,10 @@ class Aero(_Moving):
                      "lock_where_it_is": 0, "home_lowest": 1,
                      "resolution": self.resolution,
                      "fallback_position": self.fallback_position,
-                     "lock_position": self.lock_position})]
+                     "lock_position": self.lock_position}),
+               (17, {"rises": self.effects[0], "falls": self.effects[1]}),
+               (18, {"home_to_full_ms": min(0xFFFF, int(round(100 / self.rate))),
+                     "full_to_home_ms": min(0xFFFF, int(round(100 / self.rate)))})]
         for i, (sem, pos) in enumerate(self.discrete or []):
             out.append((19, {"index": i, "count": len(self.discrete),
                              "position": pos, "semantic": sem}))
@@ -6449,8 +6478,11 @@ class Tire(_Moving):
                  hw_floor=500, hw_ceiling=8000, resolution=10,
                  inflate_rate=20.0, deflate_rate=50.0, min_wheel_speed=0xFD,
                  static_only=False, settle_ms=0xFFFD, pressure=3000.0,
-                 has_lock=False, **kw):
+                 has_lock=False, quality=(20, 0xFD, 10, 20), **kw):
         self.inflate = inflate
+        # Declaration 18: accuracy fixed (hPa), accuracy scaling (0.1 %),
+        # resolution (hPa), minimum tolerance (hPa).
+        self.quality = quality
         self.deflate = deflate
         self.source = source
         self.hw = (hw_floor, hw_ceiling)
@@ -6471,6 +6503,8 @@ class Tire(_Moving):
         self.leak_rate = 0.0
         super().__init__(**kw)
         self.measured_t = self.now
+        self.verified = self.pressure      # last static, settled reading (5.3)
+        self.verified_t = self.now
 
     def default_features(self):
         return FB_PARAMETERS | FB_HISTORY | FB_POSITION_SENSING | \
@@ -6483,6 +6517,13 @@ class Tire(_Moving):
                       "valves_closed": 1, "static_only": int(self.static_only),
                       "min_wheel_speed": self.min_wheel_speed,
                       "settle_ms": self.settle_ms}),
+                (17, {"inflate_rate": min(0xFFFC, int(round(10 * self.rates[0])))
+                      if self.inflate else 0xFFFD,
+                      "deflate_rate": min(0xFFFC, int(round(10 * self.rates[1])))
+                      if self.deflate else 0xFFFD,
+                      "inflate_per_km": 0xFFFD}),
+                (18, dict(zip(("accuracy_fixed", "accuracy_pct", "resolution",
+                               "min_tolerance"), self.quality))),
                 (19, {"floor": self.hw[0], "ceiling": self.hw[1]})]
 
     # --- measurement ---
@@ -6494,10 +6535,28 @@ class Tire(_Moving):
         self.valid = valid
         if valid:
             self.measured_t = self.now
+            if self.motion is None or self.motion.state != EXECUTING:
+                self._verify()
         elif self.motion is not None and self.motion.state == EXECUTING:
             self.target = None
             self._set(self.motion, FAILED, R_SENSOR)
             self.raise_fault(severity=2, part=2, failure=2)
+
+    def _verify(self):
+        self.verified = self.pressure
+        self.verified_t = self.now
+
+    def tire_activity(self):
+        """Page 1 byte 1 bits 4-7 (5.10): what the pump is doing."""
+        m = self.motion
+        if m is None or m.terminal:
+            return 0
+        if m.state != EXECUTING:
+            return 4
+        if self.target is not None and self.pressure == self.target:
+            return 3                    # at the target, settling
+        return 1 if self.target is not None and self.target > self.pressure \
+            else 2
 
     def fresh(self):
         age = 1000.0 * (self.params.get(23) or 10)
@@ -6563,11 +6622,27 @@ class Tire(_Moving):
         up = target > self.pressure
         if up and not self.inflate or not up and not self.deflate:
             return self._set(proc, REJECTED, R_DIRECTION)
+        old = self.motion
+        if old is not None and not old.terminal and "prev_target" in old.data \
+                and old.data.get("t_run") is None:
+            prev = old.data["prev_target"]
+        else:
+            prev = (self.target, self.target_set)
         self._supersede_motion(proc)
         self.target = float(target)
         self.target_set = True
-        proc.data.update(start=self.pressure, t_run=None, run_ms=0.0)
+        proc.data.update(start=self.pressure, t_run=None, run_ms=0.0,
+                         prev_target=prev)
         self._advance_state(proc)
+
+    def _set(self, proc, state, reason=None, progress=None, remaining=None):
+        """A change that never started and ends expired or blocked leaves
+        the target (the Maintain setpoint) as it was (actuator 6)."""
+        was_terminal = proc.terminal
+        super()._set(proc, state, reason, progress, remaining)
+        if not was_terminal and state in (EXPIRED, BLOCKED) and \
+                "prev_target" in proc.data and proc.data.get("t_run") is None:
+            self.target, self.target_set = proc.data.pop("prev_target")
 
     def _execution_limit_ms(self, proc):
         limit = self.params.get(25) or 0
@@ -6589,6 +6664,9 @@ class Tire(_Moving):
             return False
         if proc.state != EXECUTING or proc.reason != R_NONE:
             if proc.data.get("t_run") is None:
+                if not self.fresh():          # 5.8 rule 7, at the start
+                    self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
+                    return False
                 proc.data["t_run"] = self.now
             self._set(proc, EXECUTING, R_NONE, progress=self._progress(proc),
                       remaining=self._remaining(proc))
@@ -6674,7 +6752,8 @@ class Tire(_Moving):
         self._last_tick = self.now
         if self.leak_rate and dt > 0:
             self.pressure -= self.leak_rate * dt / 1000.0
-            if self.leak_rate * 10 > (self.params.get(27) or 1000) / 10.0:
+            # hPa/s to parameter 27's 0.1 hPa/min (5.14)
+            if self.leak_rate * 600 > (self.params.get(27) or 1000):
                 if not any(f[2] == 3 for f in self.faults):
                     self.raise_fault(severity=1, part=3, failure=3,
                                      degraded=False)
@@ -6707,6 +6786,7 @@ class Tire(_Moving):
                 m.data["settled"] = self.now
             if self.static_only and self.now - m.data["settled"] < self.settle_ms:
                 return
+            self._verify()
             self._set(m, COMPLETED, BASIS_MEASURED)
         else:
             self.pressure += step if up else -step
@@ -6722,6 +6802,11 @@ class Tire(_Moving):
             proc = Procedure(COMPONENT, 0, OP_TIRE_SET_PRESSURE, CLS_MOTION,
                              TRANSPORT_RADIANT, {}, arrived=self.now,
                              reported=True, rank=RANK_AUTOMATION)
+            # The guards of any change (5.8 rules 5 and 8, 5.6).
+            if self.motion_gate(proc) is not None or self.too_hot or \
+                    self.reservoir_empty or self.source == SRC_WHEEL_PUMP and \
+                    self.wheel_speed < self.min_wheel_speed:
+                return
             target = self.target
             self.motion = proc
             proc.data.update(start=self.pressure, t_run=self.now)
@@ -6737,17 +6822,20 @@ class Tire(_Moving):
                                                  else V_INVALID)
         if page == 1:
             return encode_page(self.kind, {
-                "seq": self.seq, "activity": self.activity,
+                "seq": self.seq, "activity": self.tire_activity(),
                 "pressure": int(round(self.pressure)),
                 "target": int(self.target) if self.target is not None else 0xFFFF,
                 "validity": validity, "target_set": int(self.target_set),
                 "fault": int(self.fault_bit), "locked": int(self.locked),
                 "mode": self.mode if self.mode < 7 else 7}, page=1)
         if page == 2:
-            age = min(0xFC, int((self.now - self.measured_t) // 1000))
+            # Byte 4 in 1 s, byte 7 in 0.25 s (5.10).
+            verified_age = min(0xFC, int((self.now - self.verified_t) // 1000))
+            age = min(0xFC, int((self.now - self.measured_t) // 250))
             return encode_page(self.kind, {
-                "seq": self.seq, "source": 0, "verified": int(self.pressure),
-                "verified_age": age, "last_state": last_state,
+                "seq": self.seq, "source": 0,
+                "verified": int(round(self.verified)),
+                "verified_age": verified_age, "last_state": last_state,
                 "last_slot": last_slot, "limits_set": int(lim is not None),
                 "measurement_age": age}, page=2)
         if page == 3:
@@ -6929,8 +7017,13 @@ class Fan(_Moving):
         proc = Procedure(COMPONENT, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {}, arrived=self.now, reported=True,
                          rank=RANK_AUTOMATION)
+        target = self.accepted(target)
+        # The guards of _go: an increase on low battery is refused (12.6).
+        if self.battery_low() and target > self.requested or self.motion_gate(
+                proc, powered=False, to_safe=target <= self.speed) is not None:
+            return False
         self._supersede_motion(proc)
-        self.requested = self.accepted(target)
+        self.requested = target
         proc.state = EXECUTING
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION
@@ -7551,8 +7644,9 @@ class GearChanger(_Moving):
 # --------------------------------------------------------------------------
 
 EV_SET_CLOSED, EV_TARE_DONE = 16, 17
-END_REST_TIMEOUT, END_COMMAND, END_LOCAL, END_VL_STOP = 0, 1, 2, 3
-END_SESSION, END_CAP = 7, 8
+# Set-end causes (strength section 3), apart from the dropper's END_* causes.
+SET_END_REST_TIMEOUT, SET_END_COMMAND, SET_END_VL_STOP = 0, 1, 3
+SET_END_SESSION, SET_END_CAP, SET_END_LOCAL = 7, 8, 9
 ATTEMPT_CAP = 252
 NA16 = 0xFFFE
 DETAIL_PAGES = (3, 4, 5, 6, 7, 15)
@@ -7636,7 +7730,7 @@ class Strength(Component):
     def kop_11(self, proc):
         if self.current is None:
             return self._done(proc, BASIS_ALREADY)
-        self.end_set(END_COMMAND)
+        self.end_set(SET_END_COMMAND)
         self._done(proc)
 
     def kop_12(self, proc):
@@ -7689,7 +7783,7 @@ class Strength(Component):
         if self.current is None:
             self.start_set()
         if self.next_attempt > 0xFFFF:
-            self.end_set(END_SESSION)
+            self.end_set(SET_END_SESSION)
             self._new_session(2)
             self.start_set()
         aid = self.next_attempt
@@ -7717,7 +7811,7 @@ class Strength(Component):
         self.notify_data()
         self._notify_record(True, a)
         if len(self.current["attempts"]) >= ATTEMPT_CAP:
-            self.end_set(END_CAP)
+            self.end_set(SET_END_CAP)
         return aid
 
     def end_set(self, reason):
@@ -7753,7 +7847,7 @@ class Strength(Component):
         cur = self.current
         rest = self.params.get(16) or 0
         if cur is not None and rest and self.now - cur["last_t"] >= 1000.0 * rest:
-            self.end_set(END_REST_TIMEOUT)
+            self.end_set(SET_END_REST_TIMEOUT)
 
     # --- pages ---
 
@@ -8092,7 +8186,7 @@ class RadiantController:
                 self.stale.remove(counter)
                 o = self.outstanding.pop(counter, None)
                 if o is not None and "fields" in o:
-                    self.send(o["fields"])
+                    self._resend(counter, o)
             return None
         if page[0] != PAGE_STATUS:
             return None
@@ -8123,6 +8217,27 @@ class RadiantController:
         code = 0 if max_age_ms is None else max_age_code(max_age_ms)
         counter = self.counter
         burst = self.command(fields, code)
+        if self.component is not None:
+            self.component.radiant_receive(burst)
+            self.pump()
+        return counter
+
+    def _resend(self, old_counter, o):
+        """Resend a command answered *rejected: stale session* under the
+        new id (section 6): the original age and maximum age go with it
+        (14.1), and one past its maximum, or past 2.52 s, is not sent."""
+        age_ms = self.clock.now - o["t0"]
+        code = o["max_age_code"]
+        if code and age_ms > max_age_ms(code, 0.0) or \
+                age_so_far_byte(age_ms) >= MAX_AGE_SO_FAR:
+            self.results[old_counter] = (EXPIRED, R_NONE)
+            return None
+        counter = self.counter
+        self.counter += 1
+        burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
+                                     self.session_id, self.slot, code, counter,
+                                     age_so_far_byte(age_ms), o["body"])
+        self.outstanding[counter] = dict(o)
         if self.component is not None:
             self.component.radiant_receive(burst)
             self.pump()

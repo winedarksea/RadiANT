@@ -1584,5 +1584,149 @@ class AntPagesWrapperTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             pages.ecomp_kind(0x78)
 
+
+def _review_wheel():
+    """A wheel-pump tire in Maintain with a 3500 hPa change waiting for
+    wheel speed (review 1c41bae2, findings 10, 11, 13)."""
+    c = make("tire", source=A.SRC_WHEEL_PUMP, min_wheel_speed=20)
+    c.params.update({16: 1500, 17: 5000})
+    app = ble(c)
+    c.confirm_stationary()
+    run(c, app, dict(opcode=A.OP_SET_MODE, mode=A.TIRE_MAINTAIN))
+    run(c, app, dict(opcode=A.OP_TIRE_SET_PRESSURE, target=3500))
+    return c
+
+
+class Review1c41bae2Tests(unittest.TestCase):
+    """Regressions for the findings of the 1c41bae2 review, by finding ID."""
+
+    def test_f02_stale_resend_keeps_its_age(self):
+        c = make("suspension")
+        r = radiant(c)
+        c.power_loss()
+        r.send(dict(opcode=A.OP_STEP, request_sequence=2, steps=1), max_age_ms=10)
+        c.advance(3000)
+        r.send(REQUEST)
+        for _ in range(150):
+            tx = c.radiant_message()
+            r.hear(tx)
+            if tx.page == 48:
+                break
+        c.advance(200)
+        self.assertEqual(c.setting, 0)
+
+    def test_f03_session_command_checks_age(self):
+        c = make("suspension")
+        r = radiant(c)
+        n = r.counter
+        r.command(dict(opcode=A.OP_RELEASE_CONTROL), max_age_code=1)
+        c.advance(500)
+        r.retransmit(n)
+        self.assertEqual(c.slots[r.slot].results[n].state, A.EXPIRED)
+        self.assertTrue(c.slots[r.slot].session_active)
+
+    def test_f10_expired_change_not_maintained(self):
+        c = _review_wheel()
+        original = c.motion
+        c.advance(1100)
+        self.assertEqual(original.state, A.EXPIRED)
+        c.set_wheel_speed(30)
+        c.advance(200)
+        self.assertEqual(c.pressure, 3000)
+
+    def test_f10_low_battery_blocks_top_up(self):
+        c = _review_wheel()
+        c.set_battery(2)
+        c.measure(2900)
+        c.set_wheel_speed(30)
+        c.advance(200)
+        self.assertEqual(c.pressure, 2900)
+
+    def test_f11_invalid_measurement_blocks_start(self):
+        c = _review_wheel()
+        m = c.motion
+        c.measure(valid=False)
+        c.set_wheel_speed(30)
+        c.advance(200)
+        self.assertEqual(c.pressure, 3000)
+        self.assertEqual((m.state, m.reason), (A.BLOCKED, A.R_MEASUREMENT_STALE))
+
+    def test_f12_leak_threshold_units(self):
+        c = make("tire")
+        c.leak_rate = 2.0               # 120 hPa/min > 100 hPa/min default
+        c.advance(2000)
+        self.assertTrue(c.fault_bit)
+        c = make("tire")
+        c.leak_rate = 1.5               # 90 hPa/min
+        c.advance(2000)
+        self.assertFalse(c.fault_bit)
+
+    def test_f13_tire_activity_pending(self):
+        c = _review_wheel()
+        self.assertEqual(A.decode_page(c.kind, c.page1())["activity"], 4)
+        c.set_wheel_speed(30)
+        c.advance(100)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["activity"], 1)
+
+    def test_f13_static_verification_and_ages(self):
+        c = make("tire", static_only=True, settle_ms=500)
+        c.params.update({16: 1500, 17: 5000})
+        run(c, radiant(c), dict(opcode=A.OP_TIRE_SET_PRESSURE, target=3500))
+        c.advance(1500)
+        p2 = A.decode_page(c.kind, c.kind_page(2))
+        self.assertLessEqual(p2["verified"], 3000)
+        self.assertEqual(p2["measurement_age"], 0)
+        c.advance(25000)                # 3500 reached, settled
+        p2 = A.decode_page(c.kind, c.kind_page(2))
+        self.assertEqual(p2["verified"], 3500)
+        c.measure()                     # a static reading, now
+        c.advance(2000)
+        p2 = A.decode_page(c.kind, c.kind_page(2))
+        self.assertEqual(p2["measurement_age"], 8)     # 0.25 s units
+        self.assertEqual(p2["verified_age"], 2)        # 1 s units
+
+    def test_f15_fan_automatic_increase_on_low_battery(self):
+        c = make("fan", battery=5)
+        run(c, radiant(c), dict(opcode=A.OP_SET_MODE, mode=A.MODE_AUTOMATIC))
+        self.assertFalse(c.automatic_change(80, A.DR_OTHER))
+        c.advance(500)
+        self.assertEqual(c.speed, 0)
+
+    def test_f16_end_causes_per_profile(self):
+        self.assertEqual((A.END_COMMAND, A.END_RELEASED_INPUT), (0, 1))
+        self.assertEqual((A.SET_END_REST_TIMEOUT, A.SET_END_COMMAND,
+                          A.SET_END_VL_STOP, A.SET_END_SESSION, A.SET_END_CAP,
+                          A.SET_END_LOCAL), (0, 1, 3, 7, 8, 9))
+        c = make("dropper")
+        r = radiant(c)
+        run(c, r, dict(opcode=A.OP_DROPPER_RELEASE, release_kind=A.REL_LATCHED,
+                       argument=65535))
+        c.advance(500)
+        run(c, r, dict(opcode=A.OP_HOLD))
+        self.assertEqual(events(c, A.EV_RELEASE_ENDED)[-1][5], 0)
+
+    def test_f17_brake_peak_effort(self):
+        c = make("brake")
+        c.apply(True, 10)
+        c.advance(100)
+        c.apply(True, 75)
+        c.apply(False, 0)
+        self.assertEqual(events(c, A.EV_BRAKE_SUMMARY)[-1][6], 75)
+
+    def test_f17_brake_summary_pages(self):
+        c = make("brake")
+        c.apply(True, 10)
+        c.apply(False, 0)
+        pages = [step(c) for _ in range(128)]
+        self.assertTrue({3, 4, 5} <= {tx.page for tx in pages})
+        p4 = next(tx for tx in pages if tx.page == 4)
+        self.assertEqual(A.decode_page(c.kind, p4.packets[0])["peak_effort"], 10)
+
+    def test_f29_aero_tire_mandatory_declarations(self):
+        for kind in ("tire", "aero"):
+            with self.subTest(kind=kind):
+                ids = {p[1] for p in make(kind).declarations()}
+                self.assertTrue({17, 18} <= ids, ids)
+
 if __name__ == "__main__":
     unittest.main()
