@@ -426,11 +426,35 @@ static void next_press(struct rm_ble *b, uint8_t index, bool *dirty)
 	b->press_id[index] = p;
 }
 
+/* The link ends here: the outstanding INPUT stays at the head and goes
+ * again on the next link, unchanged (its request sequence makes a repeat
+ * answered, not run again). The join's own items go; the next link joins
+ * afresh. A held control's keep-alives end with the link. Nothing written
+ * on it can be answered any more. After a failed join nothing is kept. */
+static void link_ended(struct rm_ble *b)
+{
+	b->out = false;
+	flight_clear(b);
+	filter(b, is_join, 0u);
+	filter(b, is_held, 0u);
+	memset(b->down, 0, sizeof(b->down));
+	if (b->state == RM_BLE_FAILED) {
+		b->q_n = 0u;
+	}
+}
+
 int rm_ble_pair(struct rm_ble *b, int64_t now)
 {
 	if (b->state == RM_BLE_CONNECTED || b->state == RM_BLE_JOINING ||
 	    b->state == RM_BLE_READY) {
 		b->io.disconnect(b->io.user);
+	}
+	if (b->state != RM_BLE_IDLE && b->state != RM_BLE_ADVERTISING) {
+		/* the link ends now, as rm_ble_disconnected() ends it: its
+		 * disconnection comes while advertising, which only advertises
+		 * (a join half done would otherwise stay queued, out of order,
+		 * for the next link) */
+		link_ended(b);
 	}
 	b->r.joined = 0u;
 	b->r.described = 0u;
@@ -572,19 +596,7 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 	if (b->state != RM_BLE_FAILED) {
 		b->n.lost++;
 	}
-	/* The outstanding INPUT stays at the head and goes again on the next
-	 * link, unchanged: its request sequence makes a repeat answered, not
-	 * run again. The join's own items go; the next link joins afresh. A
-	 * held control's keep-alives end with the link. Nothing written on it
-	 * can be answered any more. */
-	b->out = false;
-	flight_clear(b);
-	filter(b, is_join, 0u);
-	filter(b, is_held, 0u);
-	memset(b->down, 0, sizeof(b->down));
-	if (b->state == RM_BLE_FAILED) {
-		b->q_n = 0u;
-	}
+	link_ended(b);
 	b->state = RM_BLE_IDLE;
 	if (joining && b->pairing && now < b->pair_until && !b->r.joined) {
 		/* the pairing did not get through: the call goes on */
