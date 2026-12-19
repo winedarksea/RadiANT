@@ -527,8 +527,12 @@ int main(void)
 	}
 #endif
 #if defined(CONFIG_EQUIPMENT_BLE)
-	if (cfg.has_ble) {
-		(void)eq_ble_start(&glue);
+	if (cfg.has_ble && eq_ble_start(&glue) != 0) {
+		/* no service: the core must not declare one (page 49, beacon) */
+		(void)eq_lock();
+		eq_glue_ble_down(&glue);
+		eq_unlock();
+		LOG_ERR("BLE: the service did not start, BLE not declared");
 	}
 #endif
 	k_thread_start(eq_thread);

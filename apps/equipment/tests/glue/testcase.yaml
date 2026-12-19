@@ -11,3 +11,14 @@ tests:
     tags:
       - radiant
       - equipment
+  # CONFIG_RADIANT_BLE_ECOMP_L4_ALL: the app declares level 4 (eq_glue_config).
+  equipment.glue.l4_all:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - EQ_L4_ALL=1
+    tags:
+      - radiant
+      - equipment

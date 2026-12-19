@@ -312,6 +312,106 @@ class KeyStoreReview(unittest.TestCase):
         self.assertEqual(s.ctl.session_id, c.session_id)
 
 
+class RestoredKey(unittest.TestCase):
+    """Review aca88931 finding 13: a saved key restored in a new session.
+    The component may have lost power since the key was last used (its new
+    session refuses everything before Request Control, *rejected: stale
+    session*), so the session takes control once, ahead of its first
+    command, within that command's deadline."""
+
+    def restore(self, c, key, store=None):
+        s = C.ComponentSession(C.ModelLink(c), c.kind, key=key,
+                               out=lambda *_: None, store=store)
+        sent = []
+        real = s.ctl.send
+
+        def spy(fields, max_age_ms=None):
+            sent.append(fields["opcode"])
+            return real(fields, max_age_ms)
+        s.ctl.send = spy
+        return s, sent
+
+    def test_after_power_loss_control_first(self):
+        c, _, s = paired()
+        c.power_loss()
+        s2, sent = self.restore(c, s.key)
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 70})
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertAlmostEqual(c.position, 70, delta=1)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL, A.OP_MOVE_TO])
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 20})
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL, A.OP_MOVE_TO,
+                                A.OP_MOVE_TO], "control taken once")
+
+    def test_component_still_active(self):
+        c, _, s = paired()
+        s2, sent = self.restore(c, s.key)
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 40})
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertAlmostEqual(c.position, 40, delta=1)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL, A.OP_MOVE_TO])
+
+    def test_explicit_request_control_is_not_repeated(self):
+        c, _, s = paired()
+        c.power_loss()
+        s2, sent = self.restore(c, s.key)
+        self.assertTrue(s2.command(dict(C.RC_FIELDS)).ok)
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 55})
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL, A.OP_MOVE_TO])
+
+    def test_counters_stored_before_use_never_reused(self):
+        c, _, s = paired()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "keys.json"
+            store = C.KeyStore(path)
+            store.put(s.key)
+            s.store = store
+            self.assertTrue(s.command({"opcode": A.OP_MOVE_TO,
+                                       "target": 30}).ok)
+            last = s.ctl.counter - 1
+            c.power_loss()
+            key = C.KeyStore(path).get(c.kind, c.devnum)
+            self.assertGreater(key.counter, last)
+            s2, _ = self.restore(c, key, store=store)
+            used = []
+            real = s2.ctl._next_counter
+
+            def spy():
+                n = real()
+                # its block's end was stored before it is used
+                self.assertGreater(C.KeyStore(path).get(c.kind, c.devnum)
+                                   .counter, n)
+                used.append(n)
+                return n
+            s2.ctl._next_counter = spy
+            r = s2.command({"opcode": A.OP_MOVE_TO, "target": 75})
+            self.assertEqual(r.outcome[0], A.COMPLETED, r)
+            self.assertEqual(len(used), 2)          # Request Control, move
+            self.assertTrue(all(n > last for n in used), (used, last))
+            self.assertEqual(len(set(used)), len(used))
+
+    def test_unanswered_request_control_keeps_the_deadline(self):
+        c, _, s = paired()
+        c.power_loss()
+        s2, sent = self.restore(c, s.key)
+        s2.ensure_session()
+        s2.link.alive = False
+        t0 = s2.clock.now
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 65}, timeout_s=3)
+        self.assertFalse(r.ok)
+        self.assertTrue(r.error.startswith(
+            "Request Control for a restored key"), r.error)
+        self.assertLessEqual(s2.clock.now - t0, 3000 + s2.link.period_ms)
+        self.assertNotIn(A.OP_MOVE_TO, sent, "the command never went")
+        s2.link.alive = True
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 65})
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertEqual(sent.count(A.OP_REQUEST_CONTROL), 2,
+                         "asked again by the next command")
+
+
 def dataclasses_replace(key, **kw):
     import dataclasses
     return dataclasses.replace(key, **kw)

@@ -168,7 +168,9 @@
 # 2026-12-19 (bluefin p5r, wip/ec-5r): 88, radiant.act_motion (the motion in flight
 # when a gate closes: kind defaults and the manufacturer's hook).
 # merge (wip/ec-int): 87 + 3 + 1.
-min_scenarios: 91
+# 2026-12-19 (bluefin m6m1, wip/ec-6m): 92, equipment.glue.l4_all (the glue built with
+# CONFIG_RADIANT_BLE_ECOMP_L4_ALL: the app declares level 4).
+min_scenarios: 92
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -638,6 +640,15 @@ min_scenarios: 91
 # equipment.fwd's eq_gpair suite (src/eq_gpair.c): 31273 + 13.
 # merge (wip/ec-6g over 9585df27): 31281 + 13.
 # merge (wip/ec-6k over ffe26a82): 31294 + 25.
+# 2026-12-19 (bluefin m6m1, wip/ec-6m): review finding 14 (L4_ALL attach), +17:
+# equipment.glue +3 (level 4 follows L4_ALL, the helper, BLE not declared after a
+# failed start) and equipment.glue.l4_all 14 (new): 31281 + 17.
+# merge (wip/ec-6m over aaa4ff13): 31319 + 17.
+# 2026-12-19 (bluefin d6d1, wip/ec-6d): review aca88931 finding 02, +4 in
+# dongle_thread.act_link (radio busy: lost and never sent late; a late burst
+# carries its age; a rejoin's resend keeps the original age; giving up leaves
+# the radio's burst) and the rejoin test renamed: 31281 + 4.
+# merge (wip/ec-6d into wip/ec-6m over aaa4ff13): 31336 + 4.
 # 2026-12-19 (bluefin r6r, wip/ec-6r): review 03/04/07/08/09 (apps/remote), +15:
 # remote.link +6 (a late tap never handed over, expiry behind a slow transfer, a retry
 # with its age, a seen press keeps its release, release while rejoining, release outside
@@ -645,7 +656,8 @@ min_scenarios: 91
 # boundary, late responses drained or the link reset x3), remote.multi +1 (release while
 # a pairing rejoins): 31281 + 15.
 # merge (wip/ec-6r over aaa4ff13): 31319 + 15.
-min_testcases: 31334
+# merge (wip/ec-6r over 230bc094): 31340 + 15.
+min_testcases: 31355
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1642,7 +1654,12 @@ min_cases.radiant.gate.ext: 121
 # +1 (2026-12-19, fx1): the battery source (CONFIG_EQUIPMENT_BATTERY).
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +2 (a lost battery reading, the tire's
 # presets persisted in "eq/klist").
-min_cases.equipment.glue: 13
+# +3 (2026-12-19, m6m1, wip/ec-6m): level 4 follows CONFIG_RADIANT_BLE_ECOMP_L4_ALL, the
+# level helper, BLE not declared after the service failed to start.
+min_cases.equipment.glue: 16
+# equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
+# CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
+min_cases.equipment.glue.l4_all: 14
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -1682,4 +1699,7 @@ min_cases.dongle_thread.act_ctrl: 37
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
 # 17 with wip/ec-5d (lost vs unknown, persist failure, stale-answer rejoin, held commands,
 # held through the controller's page-48 candidate rule).
-min_cases.dongle_thread.act_link: 17
+# 21 with wip/ec-6d (review aca88931 finding 02: a command never reaches the radio
+# after its result or past the age a burst can say; lost vs unknown by what the
+# radio took).
+min_cases.dongle_thread.act_link: 21
