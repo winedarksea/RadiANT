@@ -1,0 +1,598 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_act_core against radiant_act_controller, both compiled unmodified:
+ * sessions, the 14.1 check order (tag, counter, replay), procedures and
+ * their results, supersession, the lock, a stale session's resend, sleep and
+ * the retained block, the counter blocks, page 70, the rate cap, and the
+ * section 28 pairing window end to end (RadiantPairer against the core).
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_auth.h>
+#include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_profile_actuator.h>
+
+#include "test_kind.h"
+
+#define PERIOD_MS 250    /* kind 0: 8192 counts, 4 Hz */
+
+static const uint8_t K_SLOT[16] = {
+	0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+	0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+};
+
+struct fx {
+	struct radiant_act_core core;
+	struct test_kind kind;
+	struct radiant_act_config cfg;
+	struct radiant_act_ctl ctl;
+	int64_t now;
+	uint32_t rng;
+	uint32_t persisted[8];
+	int npersist;
+	int sends;
+	uint8_t last_send[24];
+	bool fail_persist;
+};
+
+static struct fx fx;
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	struct fx *f = user;
+
+	f->rng ^= f->rng << 13;
+	f->rng ^= f->rng >> 17;
+	f->rng ^= f->rng << 5;
+	return bits >= 32 ? f->rng : (f->rng & ((1u << bits) - 1u));
+}
+
+static int persist(void *user, uint32_t end)
+{
+	struct fx *f = user;
+
+	if (f->fail_persist) {
+		return -EIO;
+	}
+	if (f->npersist < 8) {
+		f->persisted[f->npersist] = end;
+	}
+	f->npersist++;
+	return 0;
+}
+
+static void send(void *user, const uint8_t burst[24], uint32_t counter)
+{
+	struct fx *f = user;
+
+	(void)counter;
+	f->sends++;
+	memcpy(f->last_send, burst, 24);
+	radiant_act_radiant_receive(&f->core, f->now, burst, 24);
+}
+
+static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+static const struct radiant_act_ctl_io CTL_IO = {
+	.user = &fx, .persist = persist, .send = send,
+};
+
+static void start(bool x_auth)
+{
+	memset(&fx, 0, sizeof(fx));
+	fx.rng = 0x12345678u;
+	fx.now = 1000;
+	test_kind_config(&fx.cfg);
+	fx.cfg.x_auth = x_auth;
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &test_kind_ops,
+					 &fx.kind, &IO, fx.now));
+}
+
+static void step_to(int64_t t)
+{
+	while (fx.now + 5 <= t) {
+		fx.now += 5;
+		radiant_act_advance(&fx.core, fx.now);
+	}
+	if (fx.now < t) {
+		fx.now = t;
+		radiant_act_advance(&fx.core, fx.now);
+	}
+}
+
+/* One message heard by the controller, then a period passes. */
+static void message(struct radiant_act_tx *out)
+{
+	struct radiant_act_tx tx;
+	uint8_t buf[16];
+
+	radiant_act_radiant_message(&fx.core, fx.now, &tx);
+	zassert_true(tx.npackets == 1 || tx.npackets == 2);
+	memcpy(buf, tx.packets[0], 8);
+	if (tx.npackets == 2) {
+		memcpy(&buf[8], tx.packets[1], 8);
+	}
+	if (fx.ctl.devnum != 0) {
+		radiant_act_ctl_hear(&fx.ctl, fx.now, buf, 8u * tx.npackets,
+				     NULL);
+	}
+	if (out != NULL) {
+		*out = tx;
+	}
+	step_to(fx.now + PERIOD_MS);
+}
+
+static void messages(int n)
+{
+	for (int i = 0; i < n; i++) {
+		message(NULL);
+	}
+}
+
+static int slot_paired(void)
+{
+	int slot = radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
+					    RADIANT_ACT_ROUTE_WINDOW,
+					    RADIANT_ACT_ROLE_NONE, false);
+
+	zassert_true(slot >= 0, "pair_radiant %d", slot);
+	radiant_act_ctl_init(&fx.ctl, K_SLOT, (uint8_t)slot,
+			     fx.core.device_type, fx.cfg.devnum, 0, &CTL_IO);
+	messages(2);     /* page 48 first: the controller learns the session */
+	zassert_true(fx.ctl.have_session);
+	zassert_equal(fx.ctl.session_id, fx.core.session_id);
+	return slot;
+}
+
+static uint32_t send_body(const uint8_t *body, size_t len)
+{
+	uint8_t burst[24];
+	uint32_t counter;
+
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, body, len, 0, burst,
+					   &counter));
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	return counter;
+}
+
+static void wait_result(uint32_t counter, uint8_t want_state,
+			uint8_t want_reason)
+{
+	uint8_t state = RADIANT_ACT_STATE_NONE;
+	uint8_t reason = 0;
+
+	for (int i = 0; i < 40; i++) {
+		if (radiant_act_ctl_result(&fx.ctl, counter, &state, &reason) &&
+		    radiant_act_state_terminal(state)) {
+			break;
+		}
+		message(NULL);
+	}
+	zassert_equal(state, want_state, "counter %u state %u reason %u",
+		      counter, state, reason);
+	zassert_equal(reason, want_reason, "counter %u reason %u", counter,
+		      reason);
+}
+
+static const uint8_t RC[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 90, 0 };
+
+static void request_control(void)
+{
+	wait_result(send_body(RC, sizeof(RC)), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+}
+
+static uint32_t move_to(uint8_t target)
+{
+	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, target };
+
+	return send_body(body, sizeof(body));
+}
+
+ZTEST(act_core, test_first_message_is_page48)
+{
+	struct radiant_act_tx tx;
+	struct radiant_act_p48 p;
+
+	start(false);
+	message(&tx);
+	zassert_equal(tx.page, RADIANT_ACT_PAGE_DISCOVERY);
+	zassert_ok(radiant_act_p48_decode(tx.packets[0], &p));
+	zassert_equal(p.session_id, fx.core.session_id);
+	zassert_equal(p.kind, 0);
+}
+
+ZTEST(act_core, test_request_control_and_motion)
+{
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.kind.position, 40);
+	zassert_equal(fx.kind.handled, 1);
+}
+
+ZTEST(act_core, test_repeat_is_answered_not_run)
+{
+	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, 30 };
+	uint8_t burst[24];
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, body, 2, 0, burst,
+					   &n));
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	step_to(fx.now + 30);
+	zassert_ok(radiant_act_ctl_retransmit(&fx.ctl, fx.now, n, burst));
+	zassert_equal(burst[7], 3, "age so far 30 ms");
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.kind.handled, 1, "a repeat is never re-executed");
+}
+
+ZTEST(act_core, test_forged_tag_and_old_counter)
+{
+	uint8_t burst[24];
+	uint32_t n;
+	int slot;
+	struct radiant_act_slot *s;
+
+	start(false);
+	slot = slot_paired();
+	request_control();
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC), 0,
+					   burst, &n));
+	burst[23] ^= 0x01;
+	zassert_is_null(radiant_act_radiant_receive(&fx.core, fx.now, burst,
+						    24));
+	s = radiant_act_slot_of(&fx.core, (uint8_t)slot);
+	zassert_not_null(s);
+	zassert_equal(s->failed_tags, 1);
+	messages(8);
+	zassert_false(radiant_act_ctl_result(&fx.ctl, n, NULL, NULL));
+
+	/* a counter at or below the last accepted is refused unseen */
+	n = move_to(10);
+	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	fx.ctl.counter = n - 1;      /* the forged one's: never accepted */
+	n = move_to(20);
+	messages(4);
+	zassert_equal(fx.kind.handled, 1);
+	zassert_equal(fx.kind.position, 10);
+}
+
+ZTEST(act_core, test_supersession)
+{
+	uint32_t a;
+	uint32_t b;
+
+	start(false);
+	slot_paired();
+	request_control();
+	a = move_to(10);
+	b = move_to(90);
+	wait_result(a, RADIANT_ACT_SUPERSEDED, RADIANT_ACT_R_NONE);
+	wait_result(b, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.kind.position, 90);
+}
+
+ZTEST(act_core, test_lock_blocks_motion)
+{
+	static const uint8_t lock[] = { RADIANT_ACT_OP_LOCK };
+	static const uint8_t unlock[] = { RADIANT_ACT_OP_UNLOCK };
+
+	start(false);
+	slot_paired();
+	request_control();
+	wait_result(send_body(lock, 1), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+	zassert_true(fx.core.locked);
+	wait_result(move_to(50), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_LOCKED);
+	wait_result(send_body(unlock, 1), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+	wait_result(move_to(50), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+}
+
+ZTEST(act_core, test_stale_session_is_resent)
+{
+	uint32_t old;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	old = fx.core.session_id;
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_not_equal(fx.core.session_id, old);
+	n = send_body(RC, sizeof(RC));
+	/* rejected: stale session in the clear, page 48 after it, then the
+	 * resend under the new id */
+	for (int i = 0; i < 40 && fx.sends == 0; i++) {
+		message(NULL);
+	}
+	zassert_equal(fx.sends, 1);
+	zassert_equal(fx.ctl.session_id, fx.core.session_id);
+	zassert_false(radiant_act_ctl_result(&fx.ctl, n, NULL, NULL) &&
+		      fx.ctl.procs[0].state == RADIANT_ACT_COMPLETED);
+	wait_result(fx.ctl.counter - 1, RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+}
+
+ZTEST(act_core, test_new_session_fails_outstanding)
+{
+	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, 70 };
+	uint8_t burst[24];
+	uint8_t st;
+	uint8_t rs;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	/* sent but lost on the air */
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, body, 2, 0, burst,
+					   &n));
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	messages(3);
+	zassert_true(radiant_act_ctl_result(&fx.ctl, n, &st, &rs));
+	zassert_equal(st, RADIANT_ACT_FAILED);
+	zassert_equal(rs, RADIANT_ACT_R_RESTART);
+}
+
+ZTEST(act_core, test_sleep_keeps_session)
+{
+	uint32_t sid;
+
+	start(false);
+	sid = fx.core.session_id;
+	radiant_act_sleep(&fx.core, fx.now);
+	radiant_act_wake(&fx.core, fx.now + 1000, true);
+	zassert_equal(fx.core.session_id, sid);
+	radiant_act_sleep(&fx.core, fx.now);
+	radiant_act_wake(&fx.core, fx.now + 2000, false);
+	zassert_not_equal(fx.core.session_id, sid);
+}
+
+ZTEST(act_core, test_retained_block)
+{
+	struct radiant_act_retained block;
+	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, 5 };
+	uint8_t burst[24];
+	uint32_t n;
+	uint32_t sid;
+	int slot;
+
+	start(false);
+	slot = slot_paired();
+	request_control();
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, body, 2, 0, burst,
+					   &n));
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	sid = fx.core.session_id;
+	radiant_act_retain(&fx.core, &block);
+	zassert_true(radiant_act_retained_ok(&block));
+
+	/* the RAM is lost: a restart draws a new id, the block restores */
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &test_kind_ops,
+					 &fx.kind, &IO, fx.now));
+	zassert_ok(radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
+					    RADIANT_ACT_ROUTE_WINDOW,
+					    RADIANT_ACT_ROLE_NONE, false) ==
+		   slot ? 0 : -1);
+	zassert_not_equal(fx.core.session_id, sid);
+	zassert_true(radiant_act_resume(&fx.core, &block));
+	zassert_equal(fx.core.session_id, sid);
+	/* the old counter stays used */
+	zassert_is_null(radiant_act_radiant_receive(&fx.core, fx.now, burst,
+						    24));
+
+	/* a corrupted block is refused */
+	block.last[0] ^= 1;
+	zassert_false(radiant_act_retained_ok(&block));
+	zassert_false(radiant_act_resume(&fx.core, &block));
+}
+
+ZTEST(act_core, test_controller_counter_blocks)
+{
+	uint8_t burst[24];
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	zassert_equal(fx.npersist, 0, "nothing reserved before use");
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC), 0,
+					   burst, &n));
+	zassert_equal(n, 1);
+	zassert_equal(fx.npersist, 1);
+	zassert_equal(fx.persisted[0], 65);
+	for (int i = 0; i < 64; i++) {
+		zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, RC,
+						   sizeof(RC), 0, burst, &n));
+	}
+	zassert_equal(n, 65);
+	zassert_equal(fx.npersist, 2);
+	zassert_equal(fx.persisted[1], 129);
+
+	/* a restart begins at the stored end */
+	radiant_act_ctl_init(&fx.ctl, K_SLOT, 0, fx.core.device_type,
+			     fx.cfg.devnum, 129, &CTL_IO);
+	zassert_ok(radiant_act_ctl_set_session(&fx.ctl, fx.core.session_id));
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC), 0,
+					   burst, &n));
+	zassert_equal(n, 129);
+	zassert_equal(fx.persisted[2], 193);
+
+	/* a failed write refuses the command: no counter is used unstored */
+	fx.ctl.counter = fx.ctl.reserved_end;
+	fx.fail_persist = true;
+	zassert_equal(radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC),
+					      0, burst, &n), -EIO);
+}
+
+ZTEST(act_core, test_page70_parameter_answer)
+{
+	struct radiant_act_p70 req = {
+		.command_type = RADIANT_ACT_REQ_DATA_PAGE,
+		.serial = 0xFFFF,
+		.descriptor_1 = 1,
+		.descriptor_2 = 0xFF,
+		.page = RADIANT_ACT_PAGE_VALUE,
+		.times = 1,
+	};
+	uint8_t page[8];
+	struct radiant_act_tx tx;
+	bool seen = false;
+
+	start(false);
+	messages(2);
+	zassert_ok(radiant_act_p70_encode(&req, page));
+	radiant_act_radiant_receive(&fx.core, fx.now, page, 8);
+	for (int i = 0; i < 8 && !seen; i++) {
+		message(&tx);
+		seen = tx.page == RADIANT_ACT_PAGE_VALUE &&
+		       tx.packets[0][1] == 1;
+	}
+	zassert_true(seen, "page 51 parameter 1 answered");
+}
+
+ZTEST(act_core, test_rate_cap_without_lockout)
+{
+	uint8_t burst[24];
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC), 0,
+					   burst, &n));
+	burst[23] ^= 0x80;
+	for (int i = 0; i < 250; i++) {
+		radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	}
+	zassert_true(fx.core.rate.capped > 0, "frames past 200/s unverified");
+	/* no lockout: a second later a good command runs */
+	step_to(fx.now + 1100);
+	wait_result(move_to(60), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+}
+
+ZTEST(act_core, test_page1_byte7_without_xauth)
+{
+	uint8_t page[8];
+
+	start(false);
+	radiant_act_page1(&fx.core, page);
+	zassert_equal(page[0], 1);
+	zassert_equal(page[7], 0xFF, "no X_AUTH: byte 7 is 0xFF");
+}
+
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+
+static struct radiant_act_root stored_root;
+static int stored_roots;
+
+static void keep_root(void *user, const struct radiant_act_root *root)
+{
+	(void)user;
+	stored_root = *root;
+	stored_roots++;
+}
+
+static void pair_window(bool x_auth)
+{
+	static const uint8_t scalar[32] = {
+		0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d,
+		0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45,
+		0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a,
+		0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a,
+	};
+	static const struct radiant_act_pairer_io pio = { .persist_root =
+								  keep_root };
+	static struct radiant_act_pairer p;
+	bool sent = false;
+
+	start(x_auth);
+	stored_roots = 0;
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now,
+					   RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(radiant_act_pairer_init(&p, fx.now,
+					   RADIANT_ACT_WINDOW_REMOTE, 0, scalar,
+					   NULL, &pio));
+	zassert_true(radiant_act_pairer_candidate(&p, fx.now, fx.cfg.devnum));
+	for (int i = 0; i < 600; i++) {
+		struct radiant_act_tx tx;
+		uint8_t reply[8];
+
+		message(&tx);
+		radiant_act_pairer_hear(&p, fx.now, fx.cfg.devnum,
+					tx.packets[0]);
+		if (radiant_act_pairer_next_reply(&p, reply)) {
+			radiant_act_radiant_receive(&fx.core, fx.now, reply,
+						    8);
+			radiant_act_pairer_acked(&p, fx.now, true);
+		}
+		radiant_act_pairer_tick(&p, fx.now);
+		if (p.state == RADIANT_ACT_PAIRER_CONFIRMING && !sent) {
+			uint32_t n;
+
+			radiant_act_ctl_init(&fx.ctl, p.k_slot, p.slot,
+					     fx.core.device_type,
+					     fx.cfg.devnum, 0, &CTL_IO);
+			zassert_ok(radiant_act_ctl_set_session(
+				&fx.ctl, fx.core.session_id));
+			radiant_act_pairer_request_sent(&p, fx.now,
+							fx.core.session_id,
+							fx.ctl.counter);
+			n = send_body(RC, sizeof(RC));
+			wait_result(n, RADIANT_ACT_COMPLETED,
+				    RADIANT_ACT_BASIS_MEASURED);
+			radiant_act_pairer_answered(&p, true);
+			sent = true;
+		}
+		if (p.state == RADIANT_ACT_PAIRER_FAILED ||
+		    p.state == RADIANT_ACT_PAIRER_TABLE_FULL) {
+			break;
+		}
+		if (p.state == RADIANT_ACT_PAIRER_JOINED &&
+		    (!p.x_auth || p.root.have)) {
+			break;
+		}
+	}
+	zassert_equal(p.state, RADIANT_ACT_PAIRER_JOINED, "state %d",
+		      p.state);
+	zassert_equal(p.x_auth, x_auth);
+	if (x_auth) {
+		zassert_true(p.root.have, "the root set unwrapped");
+		zassert_mem_equal(p.root.k_bcast, fx.core.s28.k_bcast, 16);
+		zassert_equal(p.root.generation, fx.core.s28.generation);
+		zassert_equal(stored_roots, 1);
+	}
+	/* the slot is confirmed and commands run */
+	wait_result(move_to(25), RADIANT_ACT_COMPLETED,
+		    RADIANT_ACT_BASIS_MEASURED);
+}
+
+ZTEST(act_core, test_pairing_window)
+{
+	pair_window(false);
+}
+
+ZTEST(act_core, test_pairing_window_with_root)
+{
+	pair_window(true);
+}
+
+#endif
+
+ZTEST_SUITE(act_core, NULL, NULL, NULL, NULL, NULL);
