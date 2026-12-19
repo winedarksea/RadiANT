@@ -2890,5 +2890,8 @@ orsource "src/ble/Kconfig"
 # The sensor publishers and shared sensor plumbing, all opt-in.
 orsource "src/sensor/Kconfig"
 
+# The Equipment Component Service, opt-in.
+orsource "src/profiles/Kconfig.actuator"
+
 endif # RADIANT
 

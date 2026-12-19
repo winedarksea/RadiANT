@@ -163,6 +163,15 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ANT_API src/ant_api/radiant_ant.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_FAST_SLOT_OFFSET src/radiant_fast_offset.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_HOST_MESSAGES src/ant_api/radiant_ant_sec.c)
 
+# The Equipment Component Service (src/profiles/Kconfig.actuator): codecs,
+# keys and the kernel-free component core; the controller side on its own.
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT
+  src/profiles/radiant_profile_actuator.c
+  src/profiles/radiant_act_auth.c
+  src/profiles/radiant_act_core.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_CONTROLLER
+  src/profiles/radiant_act_controller.c)
+
 # Library code a project opts into. One switch each rather than one per profile:
 # the link drops whatever nothing calls. apps/dongle_thread uses both through
 # CONFIG_RADIANT_BRIDGE; the transmitting applications (hrm_ble, treadmill,

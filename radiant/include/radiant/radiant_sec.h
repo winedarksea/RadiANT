@@ -632,6 +632,14 @@ int radiant_sec_aes_ecb(const struct radiant_sec_key *k,
  * section 3 root derives - but listed here so the value is never reused. */
 #define RADIANT_SEC_DOM_PROVENANCE_MAC 0x07
 
+/* The Equipment Component Service's command tags (docs/radiant-actuator.md
+ * sections 10.1 and 14.2): byte 0 of the 16-byte B0 block every actuator tag
+ * starts with, in both directions. Not a nonce_block domain either (B0 puts
+ * its domain at offset 0, nonce_block at offset 8, and the key is K_sess,
+ * which no other protocol derives), but listed here so the value is never
+ * reused. src/profiles/radiant_act_auth.c is its one user. */
+#define RADIANT_SEC_DOM_ACT 0x08
+
 /*
  * nonce_block = epoch[4 LE] || devnum[2 LE] || counter[2 LE] || dom || 0x00 x7
  */
@@ -673,6 +681,18 @@ void radiant_sec_nonce_block(uint8_t out[RADIANT_SEC_BLOCK_BYTES],
  * future label collides with it.
  */
 #define RADIANT_SEC_LABEL_SERIAL "ser"
+
+/*
+ * The Equipment Component Service (docs/radiant-actuator.md 10.1, 14.2 and
+ * 28.2.4), used by src/profiles/radiant_act_auth.c: the session key K_sess
+ * under a slot key, the page 1 key K_p1 under the broadcast root, and the two
+ * keys that wrap that root to a slot. Declared here so no future label
+ * collides with them.
+ */
+#define RADIANT_SEC_LABEL_ACT      "act"
+#define RADIANT_SEC_LABEL_ACT_PG1  "pg1"
+#define RADIANT_SEC_LABEL_ACT_BKW  "bkw"
+#define RADIANT_SEC_LABEL_ACT_BKM  "bkm"
 
 int radiant_sec_kdf(const struct radiant_sec_key *root, const char *label,
 		    uint32_t epoch, uint16_t base_devnum,

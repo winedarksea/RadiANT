@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Equipment Component Service on RadiANT (docs/radiant-actuator.md):
+# the codecs, the keys and tags, the kind-agnostic component core and the
+# controller side. All opt-in; a kind (src/profiles/radiant_act_<kind>.c)
+# adds its own files on top of RADIANT_ACT.
+
+config RADIANT_ACT
+	bool "Equipment Component Service: codecs, keys and the component core"
+	default n
+	select RADIANT_SEC
+	help
+	  src/profiles/radiant_profile_actuator.c (the page codecs and the
+	  Control Point field dictionary), radiant_act_auth.c (K_sess, the
+	  command, response and ri tags, the root set and the page 1 X_AUTH
+	  window tag, domain 0x08 of radiant_sec) and radiant_act_core.c, the
+	  kernel-free component core: procedures, sessions, slots, the
+	  permission table, gestures, Query, page rotation and the section 28
+	  component side. A kind supplies a struct radiant_act_kind_ops.
+
+if RADIANT_ACT
+
+config RADIANT_ACT_SLOTS
+	int "controller slots"
+	default 8
+	range 1 15
+	help
+	  The slot table's size (section 10.2). Each slot costs its row, its
+	  last-accepted counter in the retained block and four procedure
+	  records.
+
+config RADIANT_ACT_PAIRING
+	bool "pairing on RadiANT (section 28.1) and the X_AUTH root"
+	default n
+	select RADIANT_SEC_PAIRING_X25519
+	help
+	  The pairing window's X25519 exchange on pages 60 and 61 and the
+	  wrapped broadcast root (28.2.4). Without it a component pairs over
+	  BLE or out of band only, and a controller has no RadiantPairer.
+
+config RADIANT_ACT_CONTROLLER
+	bool "the controller side"
+	default n
+	help
+	  src/profiles/radiant_act_controller.c: numbers, tags and retransmits
+	  commands, tracks their procedures, resends after a stale session,
+	  reserves counters in blocks of 64 through a persist hook and, with
+	  RADIANT_ACT_PAIRING, runs a pairing window and keeps the highest
+	  root generation.
+
+endif # RADIANT_ACT
