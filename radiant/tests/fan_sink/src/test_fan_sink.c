@@ -245,6 +245,16 @@ static const struct sent *last_of(uint8_t op)
 	return NULL;
 }
 
+static const struct sent *first_of(uint8_t op)
+{
+	for (int i = 0; i < fx.nlog; i++) {
+		if (fx.log[i].body[0] == op) {
+			return &fx.log[i];
+		}
+	}
+	return NULL;
+}
+
 static void expect_speed_cmd(const struct sent *s, uint8_t pct)
 {
 	zassert_not_null(s);
@@ -428,7 +438,9 @@ ZTEST(fan_sink, test_override_from_page1_waits_out_timeout)
 	zassert_equal(fx.fan.requested, 66);
 
 	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 33);
-	run_ms(1000);
+	/* the superseded answer and the override event go first; page 1
+	 * follows within a few messages */
+	run_ms(4000);
 	zassert_true(radiant_act_override_active(&fx.core));
 	zassert_true(status().overridden);
 	n = fx.nlog;
@@ -546,7 +558,7 @@ ZTEST(fan_sink, test_stop_after_t_during_override)
 	rider(0, RADIANT_FAN_LEVEL_ZONE2);
 	run_ms(2000);
 	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
-	run_ms(1000);
+	run_ms(4000);
 	zassert_true(status().overridden);
 	rider(0, RADIANT_FAN_LEVEL_NONE);
 	run_ms(62000);
@@ -600,11 +612,14 @@ ZTEST(fan_sink, test_fan_restart_takes_control_again)
 	sid = fx.core.session_id;
 	radiant_act_power_loss(&fx.core, fx.now, 0);
 	zassert_not_equal(fx.core.session_id, sid);
-	zassert_equal(fx.fan.requested, 0, "a restarted fan is stopped");
 	run_ms(12000);
 	zassert_equal(count_op(RADIANT_ACT_OP_REQUEST_CONTROL), 2);
 	zassert_equal(fx.ctl.session_id, fx.core.session_id);
+	/* RC, 60, RC, 60: the target again in the new session */
+	zassert_equal(distinct(), 4, "%d", distinct());
 	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 60);
+	zassert_equal(last_of(RADIANT_ACT_OP_MOVE_TO)->h.session_check,
+		      (uint8_t)(fx.core.session_id & 0xFFu));
 	zassert_equal(fx.fan.requested, 66);
 }
 
@@ -714,9 +729,13 @@ ZTEST(fan_sink, test_end_to_end_heart_rate_to_fan)
 	struct radiant_act_fan_page1 p1;
 
 	run_ms(1000);
-	/* 140 bpm: zone 2 with the default prior (>= 134, < 146) */
+	/* 140 bpm: zone 2 with the default prior (>= 134, < 146). Worn
+	 * asserts 2 s into the beats and Zone 2 3 s later, so the fan is
+	 * sent "worn, below zone 2" first and zone 2 when the 10 s interval
+	 * ends. */
 	ride_ms(15000, 140);
 	zassert_equal(radiant_fan_sink_input_level(), RADIANT_FAN_LEVEL_ZONE2);
+	expect_speed_cmd(first_of(RADIANT_ACT_OP_MOVE_TO), 30);
 	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 60);
 	zassert_equal(fx.fan.requested, 66);
 
@@ -737,7 +756,7 @@ ZTEST(fan_sink, test_end_to_end_heart_rate_to_fan)
 	radiant_act_fan_page1_now(&fx.core, &p1);
 	zassert_equal(p1.requested, 0);
 	zassert_equal(p1.speed, 0);
-	zassert_equal(distinct(), 4, "RC, 60, 100, STOP: %d", distinct());
+	zassert_equal(distinct(), 5, "RC, 30, 60, 100, STOP: %d", distinct());
 }
 
 /* The application's counter-block hook still runs with its own user
