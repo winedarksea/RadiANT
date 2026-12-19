@@ -338,6 +338,19 @@ the same low byte within 64 messages of each other. Live reps cannot
 collide (256 attempts take far longer), so the rule only ever delays a
 history reply.
 
+How the device keeps it (the same for sets and their pages 9-13): it
+remembers which record each of its last 64 messages named. A history
+reply's head page (page 2, or page 9) waits while a different record with
+its low byte went out in the last 63 messages, or is about to go live: a
+live head or detail page still queued, the set in progress, or the attempt
+in progress (for 8 s after its first movement). A live page never waits.
+If a live attempt nobody could foresee takes the low byte of a reply whose
+head already went, the reply's remaining detail pages of that attempt are
+not sent; the controller asks again. OWNER-PENDING: the 8 s foresight of
+the attempt in progress is the reference model's choice; an attempt that
+begins after a reply's head went and ends within 64 messages of it can
+still share its low byte.
+
 ### 3.6 Velocity rules
 
 So that two devices given the same reps report the same set:

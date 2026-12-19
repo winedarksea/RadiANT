@@ -159,6 +159,13 @@ extern "C" {
 #ifndef RADIANT_STRENGTH_SETS_Q
 #define RADIANT_STRENGTH_SETS_Q    4u
 #endif
+/* 3.5: no two attempts (sets) share a low byte within 64 messages; a
+ * history reply waits for it. An attempt in progress is foreseen for this
+ * long after its first movement (64 messages at 8 Hz). OWNER-PENDING: the
+ * foresight; an attempt that begins after a reply's head went is not
+ * foreseen (strength 3.5). */
+#define RADIANT_STRENGTH_LB_MSGS       64u
+#define RADIANT_STRENGTH_LB_FORESEE_MS 8000
 
 /* ── Records ────────────────────────────────────────────────────────────── */
 
@@ -337,6 +344,17 @@ struct radiant_strength {
 	struct radiant_act_record live;
 	radiant_act_ms_t live_t;
 	uint32_t dropped;          /* queue overflows */
+	/* 3.5: what each of the last 64 messages named (message `n`, `v` 0
+	 * nothing, else LB_ON | LB_SET for a set | the ID), and the IDs of
+	 * the history reply going out (-1 none) */
+	struct {
+		uint32_t n;
+		uint32_t v;
+	} lb[RADIANT_STRENGTH_LB_MSGS];
+	int32_t reply_att;
+	int32_t reply_set;
+	uint32_t lb_held;          /* messages a history reply waited */
+	uint32_t lb_dropped;       /* stale reply detail pages not sent */
 };
 
 /* The kind's ops: radiant_act_core_init(c, cfg, &radiant_act_strength_ops,

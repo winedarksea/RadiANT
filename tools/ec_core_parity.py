@@ -988,9 +988,33 @@ class BleRun(Run):
                 self.local()
             else:
                 self.advance(r.choice((5, 10, 60, 250, 1000)))
+        self.self_remove()
         for _ in range(4):
             self.message()
         return self
+
+    def self_remove(self):
+        """28.1.6: a link removes its own slot. The Control Point response
+        and the Status still go to it (the model answers proc.conn; the
+        binding the requester's link, radiant_ble_ecomp_core.c req_link),
+        and a write after it is refused: no slot."""
+        for h in sorted(self.bonded_links()):
+            conn = self.c.conns[h]
+            slot = self.c._ble_slot(conn.address)
+            if slot is None or (self.flags & F_LEVEL4 and conn.level < 4):
+                continue
+            self.write(h, A.CHAR_CONTROL_POINT, A.encode_control_point(
+                self.c.kind, {"opcode": A.OP_REQUEST_CONTROL,
+                              "description_revision": 0xFF,
+                              "battery": 0xFF, "battery_status": 0}))
+            self.write(h, A.CHAR_CONTROL_POINT, A.encode_control_point(
+                self.c.kind, {"opcode": A.OP_REMOVE_CONTROLLER,
+                              "slot": slot.index}))
+            assert self.c._ble_slot(conn.address) is None, "not removed"
+            self.write(h, A.CHAR_CONTROL_POINT, A.encode_control_point(
+                self.c.kind, {"opcode": A.OP_REMOVE_CONTROLLER,
+                              "slot": slot.index}))
+            return
 
 
 def ble_header(seeds=BLE_SEEDS, steps=BLE_STEPS):

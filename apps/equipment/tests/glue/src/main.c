@@ -136,6 +136,31 @@ static void before(void *f)
 
 ZTEST_SUITE(eq_glue, NULL, NULL, before, NULL, NULL);
 
+/* The battery source (CONFIG_EQUIPMENT_BATTERY): "no battery, unknown"
+ * (the app's default, -ENODATA) or a value past 100 changes nothing; a level
+ * goes to the core and its low-battery rule. */
+ZTEST(eq_glue, test_battery_source)
+{
+	start(0, 0);
+	g.core.cfg.low_battery = 20;
+	zassert_false(eq_glue_battery(&g, -ENODATA));
+	zassert_false(g.core.has_battery, "unknown is not a level");
+	zassert_false(radiant_act_battery_low(&g.core));
+	zassert_false(eq_glue_battery(&g, 101));
+	zassert_false(g.core.has_battery);
+	zassert_true(eq_glue_battery(&g, 55));
+	zassert_true(g.core.has_battery);
+	zassert_equal(g.core.battery, 55);
+	zassert_false(radiant_act_battery_low(&g.core));
+	zassert_true(eq_glue_battery(&g, 5));
+	zassert_true(radiant_act_battery_low(&g.core));
+	/* an unknown reading later keeps the last level */
+	zassert_false(eq_glue_battery(&g, -EIO));
+	zassert_equal(g.core.battery, 5);
+	zassert_true(eq_glue_battery(&g, 0));
+	zassert_equal(g.core.battery, 0);
+}
+
 ZTEST(eq_glue, test_period_per_kind)
 {
 	bool grid = false;

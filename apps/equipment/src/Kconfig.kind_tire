@@ -51,8 +51,8 @@ config EQUIPMENT_TIRE_DATA_MS
 	default 1000
 	help
 	  With CONFIG_EQUIPMENT_BLE: Tire Data (21 bytes) is notified when its
-	  value changed, at most this often, when the GATT service's value
-	  size allows it (RADIANT_BLE_ECOMP_VALUE_MAX, 20 by default: then it
-	  is read only).
+	  value changed, at most this often, to every link whose ATT_MTU is 24
+	  or more (actuator 23.2); a link at the default ATT_MTU of 23 reads
+	  it.
 
 endif
