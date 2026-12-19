@@ -83,7 +83,11 @@
     The power meter rows (apps/power_meter) match on directory as well:
     -Only "pm_*" (-Only "pm_dual*" for the ANT+/BLE CPS presets). So do the
     speed/cadence sample's (radiant/samples/csc_sensor): -Only "csc_*".
-    And the Matter release images: -Only "matter_*".
+    And the Matter release images: -Only "matter_*". The Equipment
+    Component Service rows (apps/equipment, apps/remote, apps/dongle_thread
+    with ecomp.conf, and both bench image sets, staged in
+    build\ecomp_<sha>\) all start with ec_: -Only "ec_*". The default
+    -Only '*' builds them too (about 95 more builds).
 
 .PARAMETER SkipDfu
     Do not package the dongle DFU zip (which needs nrfutil).
@@ -649,6 +653,214 @@ $matterTargets = @(
        assert_config=$matterReleaseAsserts + @('CONFIG_ANT_DONGLE_RGB_LED=y', 'CONFIG_PWM=y', '# CONFIG_LED_STRIP is not set');
        assert_sysbuild=@('SB_CONFIG_MATTER=y', 'SB_CONFIG_BOOTLOADER_MCUBOOT=y', 'SB_CONFIG_MATTER_OTA=y', 'SB_CONFIG_MATTER_FACTORY_DATA_GENERATE=y', 'SB_CONFIG_MERGED_HEX_FILES=y') }
 )
+
+# ---- The Equipment Component Service (EC plan Phase 6) ------------------------
+#
+# apps/equipment (every kind on every reference device), apps/remote,
+# apps/dongle_thread with the controller (ecomp.conf) on and off, the bike
+# light the brake relay drives, the two B0 dongle images, and the bench image
+# sets. Every row's directory starts with ec_, so -Only "ec_*" builds exactly
+# this section and nothing else (no $targets artifact and no other row's
+# directory starts with ec_). -Only "ec_eq_*", "ec_rm_*", "ec_dt_*",
+# "ec_bench_*" narrow it.
+#
+# TWO BENCH IMAGE SETS (docs/evidence/bench/2026-12-19-ecomp-runbook.md).
+# Bench block B0 decides which one the rest of the sitting uses:
+#   mpsl\    the components on dual.conf (RadiANT + BLE on the MPSL gate,
+#            with grant extension; the standby-grid kinds also with the
+#            adaptive lead: owner ruling 21), and the controller dongle.
+#   direct\  the same component images on ant.conf: RadiANT only, the
+#            direct nRF backend, no MPSL gate, so no BLE. The fallback if B0
+#            shows MPSL bursts failing. There is no direct dongle_thread
+#            controller: Thread needs the MPSL gate. In the fallback the PC
+#            (tools/ant_component_control.py on an ANT stick) is the
+#            RadiANT controller, and the dongle-only steps are not run.
+#   common\  images the choice does not touch: the levers (apps/remote is
+#            RadiANT only, or BLE only on the null backend), the bike light,
+#            and B0's own A/B pair.
+# A row with stage= is copied to build\ecomp_<sha>\<set>\<dir>.<hex|uf2>,
+# beside manifest.csv (row, board, overlays, flash and RAM bytes, SHA-256).
+# <sha> is HEAD's, with -dirty when the tree has uncommitted changes, so the
+# set is reproducible from any commit: check it out and run
+#   .\scripts\build_all.ps1 -Only "ec_*"
+#
+# Asserted on every row: the radio HAL (.config read-back, as everywhere in
+# this file), and per radio overlay -
+#   dual:   both radios, the MPSL gate, the SDC, grant extension and the two
+#           reserves it selects; ADAPTIVE_LEAD exactly on the standby-grid
+#           kinds (EQUIPMENT_MPSL_FAST_MASTER's imply fails silently);
+#   ant:    RadiANT only, no BT, no MPSL gate and no grant extension;
+#   ble:    the null RadiANT backend, the service, no RadiANT channel;
+# plus the kind (CONFIG_EQUIPMENT_KIND_<K>) and, with BLE, the GATT kind
+# number (a missing <kind>_ble.conf leaves the stub's 240 and builds green).
+$ecDevices = @(
+    @{ dev='dropper_powered';      k='DROPPER';    ble='dropper_ble.conf';    id=1; fast=$true  }
+    @{ dev='dropper_passive';      k='DROPPER';    ble='dropper_ble.conf';    id=1; fast=$true  }
+    @{ dev='suspension_fork';      k='SUSPENSION'; ble='suspension_ble.conf'; id=2; fast=$true  }
+    @{ dev='suspension_shock';     k='SUSPENSION'; ble='suspension_ble.conf'; id=2; fast=$true  }
+    @{ dev='brake_lever';          k='BRAKE';      ble='brake_ble.conf';      id=3; fast=$false }
+    @{ dev='brake_abs';            k='BRAKE';      ble='brake_ble.conf';      id=3; fast=$false }
+    @{ dev='aero_helmet_vent';     k='AERO';       ble='aero_ble.conf';       id=4; fast=$false }
+    @{ dev='aero_panel';           k='AERO';       ble='aero_ble.conf';       id=4; fast=$false }
+    @{ dev='tire_reservoir';       k='TIRE';       ble='tire_ble.conf';       id=5; fast=$false }
+    @{ dev='tire_wheel_pump';      k='TIRE';       ble='tire_ble.conf';       id=5; fast=$false }
+    @{ dev='tire_deflate_vent';    k='TIRE';       ble='tire_ble.conf';       id=5; fast=$false }
+    @{ dev='strength_rep_counter'; k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='strength_bar_imu';     k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='strength_lpt';         k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='strength_flywheel';    k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='strength_machine';     k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='strength_pneumatic';   k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='strength_force_gauge'; k='STRENGTH';   ble='strength_ble.conf';   id=6; fast=$false }
+    @{ dev='shifting_rear';        k='SHIFTING';   ble='shifting_ble.conf';   id=7; fast=$true  }
+    @{ dev='shifting_front';       k='SHIFTING';   ble='shifting_ble.conf';   id=7; fast=$true  }
+    @{ dev='shifting_hub';         k='SHIFTING';   ble='shifting_ble.conf';   id=7; fast=$true  }
+    @{ dev='fan_three_speed';      k='FAN';        ble='fan_ble.conf';        id=8; fast=$false }
+    @{ dev='fan_continuous';       k='FAN';        ble='fan_ble.conf';        id=8; fast=$false }
+)
+$ecDualAsserts = @('CONFIG_EQUIPMENT_ANT=y', 'CONFIG_EQUIPMENT_BLE=y', 'CONFIG_RADIANT_BACKEND_NRF=y',
+    'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_BT_LL_SOFTDEVICE=y', 'CONFIG_RADIANT_BLE_ECOMP=y',
+    'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y',
+    'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y', 'CONFIG_RADIANT_MASTER_STANDBY=y')
+$ecAntAsserts = @('CONFIG_EQUIPMENT_ANT=y', 'CONFIG_RADIANT_BACKEND_NRF=y', '# CONFIG_BT is not set',
+    'CONFIG_RADIANT_MASTER_STANDBY=y')
+$ecAntRefuse = @('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_GATE_MPSL_EXTEND=y',
+    'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y')
+$ecBleAsserts = @('CONFIG_EQUIPMENT_BLE=y', 'CONFIG_RADIANT_BLE_ECOMP=y', 'CONFIG_RADIANT_BACKEND_NULL=y')
+$ecBoards = @(
+    @{ tag='l15';   board='nrf54l15dk/nrf54l15/cpuapp' }
+    @{ tag='52840'; board='nrf52840dk/nrf52840' }
+)
+$feather  = 'adafruit_feather_nrf52840/nrf52840/uf2'
+$promicro = 'promicro_nrf52840/nrf52840/uf2'
+
+function New-EcEquipmentRow([hashtable]$d, [string]$radio, [string]$dir, [string]$board,
+                            [string]$addConf = '', [string[]]$extra = @(), [string]$stage = $null) {
+    $kindLines = @("CONFIG_EQUIPMENT_KIND_$($d.k)=y")
+    switch ($radio) {
+        'dual' {
+            $conf = "dual.conf;$($d.dev).conf;$($d.ble)"
+            $lead = 'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y'
+            $asserts = $ecDualAsserts + $kindLines + @("CONFIG_RADIANT_BLE_ECOMP_KIND=$($d.id)")
+            $refuse = @()
+            if ($d.fast) { $asserts += $lead } else { $refuse += $lead }
+            $rb = 'nrf'
+        }
+        'ant' {
+            $conf = "ant.conf;$($d.dev).conf"
+            $asserts = $ecAntAsserts + $kindLines
+            $refuse = $ecAntRefuse
+            $rb = 'nrf'
+        }
+        'ble' {
+            $conf = "ble.conf;$($d.dev).conf;$($d.ble)"
+            $asserts = $ecBleAsserts + $kindLines + @("CONFIG_RADIANT_BLE_ECOMP_KIND=$($d.id)")
+            $refuse = @('CONFIG_EQUIPMENT_ANT=y')
+            $rb = 'null'
+        }
+    }
+    if ($addConf) { $conf += ";$addConf" }
+    return @{ dir=$dir; app='apps\equipment'; image='equipment'; sysbuild=$true; board=$board;
+              conf=$conf; radiant=$rb; extra=$extra; assert_config=$asserts; refuse=$refuse; stage=$stage }
+}
+
+$ecTargets = @()
+# 1. Every kind on every reference device, dual, on both DKs.
+foreach ($d in $ecDevices) {
+    foreach ($b in $ecBoards) {
+        $ecTargets += New-EcEquipmentRow $d 'dual' "ec_eq_$($d.dev)_$($b.tag)" $b.board
+    }
+}
+# 2. One kind on each single radio (the fan: the three-speed fan on RadiANT,
+# the continuous fan on BLE), on both DKs.
+$ecFan3 = $ecDevices | Where-Object { $_.dev -eq 'fan_three_speed' }
+$ecFanC = $ecDevices | Where-Object { $_.dev -eq 'fan_continuous' }
+foreach ($b in $ecBoards) {
+    $ecTargets += New-EcEquipmentRow $ecFan3 'ant' "ec_eq_ant_fan_three_speed_$($b.tag)" $b.board
+    $ecTargets += New-EcEquipmentRow $ecFanC 'ble' "ec_eq_ble_fan_continuous_$($b.tag)" $b.board
+}
+# 3. The remote: the default lever, the four-button gear lever, and the BLE
+# lever (null RadiANT backend), on both DKs. RadiANT-only rows have no MPSL
+# gate on either set, so they are the same image for both.
+$rmAnt = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_ACT_CONTROLLER=y', '# CONFIG_BT is not set')
+$rmBle = @('CONFIG_REMOTE_BLE=y', 'CONFIG_RADIANT_BACKEND_NULL=y', 'CONFIG_BT=y')
+foreach ($b in $ecBoards) {
+    $ecTargets += @{ dir="ec_rm_default_$($b.tag)";    app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; conf=$null;                            radiant='nrf';  assert_config=$rmAnt }
+    $ecTargets += @{ dir="ec_rm_shift_lever_$($b.tag)"; app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; conf='shift_lever_four_button.conf';   radiant='nrf';  assert_config=$rmAnt + @('CONFIG_REMOTE_DEVICE_TYPE=0x67') }
+    $ecTargets += @{ dir="ec_rm_lever_ble_$($b.tag)";   app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; conf='shift_lever_ble.conf';           radiant='null'; assert_config=$rmBle }
+}
+# 4. apps/dongle_thread: the MQTT bridge with the controller off and on, on
+# the nRF54L15 DK (the bench's dongle) and the nRF52840 DK. bench_thread.conf
+# puts the image on the bench Thread network (see its header: bench only).
+# The ecomp rows also show ruling 21's grant extension landed.
+$dtBridge = 'thread.conf;bridge.conf;bench_thread.conf'
+$dtBase = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_BRIDGE=y',
+    'CONFIG_ANT_DONGLE_MQTT_SINK=y', 'CONFIG_ANT_DONGLE_RADIO_CORE=y')
+$dtEcomp = @('CONFIG_ANT_DONGLE_ECOMP_CONTROL=y', 'CONFIG_RADIANT_ACT_CONTROLLER=y', 'CONFIG_RADIANT_ACT_PAIRING=y',
+    'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y', 'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y')
+foreach ($b in $ecBoards) {
+    $ecTargets += @{ dir="ec_dt_bridge_$($b.tag)"; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf=$dtBridge;               radiant='nrf'; assert_config=$dtBase + @('# CONFIG_ANT_DONGLE_ECOMP_CONTROL is not set'); refuse=@('CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_ACT=y') }
+    $ecTargets += @{ dir="ec_dt_ecomp_$($b.tag)";  app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf="$dtBridge;ecomp.conf"; radiant='nrf'; assert_config=$dtBase + $dtEcomp }
+}
+
+# The bench's controller dongle: the ecomp image plus bench_ecomp.conf (the
+# pairing window at boot, five self channels and four slots, the bike-light
+# control the brake relay needs, and the fan sink with its rule outputs).
+$ecTargets += @{ dir='ec_bench_mpsl_l15_dongle'; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf="$dtBridge;ecomp.conf;bench_ecomp.conf"; radiant='nrf'; stage='mpsl'
+    assert_config=$dtBase + $dtEcomp + @('CONFIG_ANT_DONGLE_PAIRING_WINDOW_AT_BOOT=y', 'CONFIG_ANT_DONGLE_ECOMP_SLOTS=4', 'CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL=y', 'CONFIG_RADIANT_BRIDGE_FAN_SINK=y') }
+
+# 5. The bench sets. Which device runs on which board is the runbook's board
+# allocation: the Feather and the Pro Micro carry the components (UF2, the
+# `eq uf2` reboot, so only the first flash needs a RESET double-tap; the Pro
+# Micro takes USB-reboot images only, which apps/equipment's board .conf
+# gives it); the nRF54L15 DK is the controller dongle, and in B0, B7 and B8
+# carries the other images below.
+$ecBench = @(
+    @{ name='feather_fan_three_speed';   board=$feather;  dev='fan_three_speed' }
+    @{ name='feather_brake_lever';       board=$feather;  dev='brake_lever' }
+    @{ name='feather_aero_panel';        board=$feather;  dev='aero_panel' }
+    # B3's second arm: the same panel hearing one speed sensor directly.
+    @{ name='feather_aero_panel_speed';  board=$feather;  dev='aero_panel'; extra=@('-Dequipment_CONFIG_EQUIPMENT_AERO_SPEED_SENSOR=y'); assert=@('CONFIG_EQUIPMENT_AERO_SPEED_SENSOR=y') }
+    # B4: inflate-only front (device 6, the wheel-driven pump) and
+    # deflate-only rear (device 7, the vent).
+    @{ name='feather_tire_wheel_pump';   board=$feather;  dev='tire_wheel_pump' }
+    @{ name='promicro_tire_deflate_vent'; board=$promicro; dev='tire_deflate_vent' }
+    @{ name='feather_strength_lpt';      board=$feather;  dev='strength_lpt' }
+    @{ name='feather_dropper_powered';   board=$feather;  dev='dropper_powered' }
+    @{ name='promicro_suspension_fork';  board=$promicro; dev='suspension_fork' }
+    @{ name='l15_suspension_shock';      board='nrf54l15dk/nrf54l15/cpuapp'; dev='suspension_shock' }
+    # B8: the rear primary forwarding to its front member over RadiANT, with
+    # the stock 0x22 leader beside it; on the MPSL set also the central of
+    # BLE levers (ble_remote.conf needs BT, so the direct set goes without).
+    @{ name='feather_shifting_rear_link'; board=$feather;  dev='shifting_rear';  addconf='shifting_rear_link.conf;shifting_leader.conf'; addmpsl='ble_remote.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_LEADER=y') }
+    @{ name='promicro_shifting_front_link'; board=$promicro; dev='shifting_front'; addconf='shifting_front_link.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y') }
+    # B0's 120 Hz MPSL master (a standby-grid kind: the adaptive lead) and
+    # its direct control.
+    @{ name='l15_shifting_rear';         board='nrf54l15dk/nrf54l15/cpuapp'; dev='shifting_rear' }
+)
+foreach ($e in $ecBench) {
+    $d = $ecDevices | Where-Object { $_.dev -eq $e.dev }
+    $extra = @($e.extra | Where-Object { $_ })
+    $addM = (@($e.addconf, $e.addmpsl) | Where-Object { $_ }) -join ';'
+    $rowM = New-EcEquipmentRow $d 'dual' "ec_bench_mpsl_$($e.name)" $e.board $addM $extra 'mpsl'
+    $rowD = New-EcEquipmentRow $d 'ant'  "ec_bench_direct_$($e.name)" $e.board $e.addconf $extra 'direct'
+    foreach ($r in @($rowM, $rowD)) { $r.assert_config += @($e.assert | Where-Object { $_ }) }
+    if ($e.addmpsl) { $rowM.assert_config += 'CONFIG_EQUIPMENT_BLE_REMOTE=y' }
+    $ecTargets += $rowM
+    $ecTargets += $rowD
+}
+# The images both sets share: the levers on the nRF54L15 DK (B8: the `ri`
+# lever, then the BLE lever) and the Pro Micro, the bike light on the nRF52
+# DK (B2; the light of the 2026-12-18 mixed network), and B0's A/B pair on
+# the nRF54L15 DK: apps/dongle_thread as a plain UART ANT dongle on the
+# direct backend, and the same on the MPSL gate (gate.conf) with grant
+# extension, nothing else changed between them.
+$ecTargets += @{ dir='ec_bench_common_l15_shift_lever';      app='apps\remote'; image='remote'; sysbuild=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf='shift_lever_four_button.conf'; radiant='nrf';  assert_config=$rmAnt; stage='common' }
+$ecTargets += @{ dir='ec_bench_common_l15_lever_ble';        app='apps\remote'; image='remote'; sysbuild=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf='shift_lever_ble.conf';         radiant='null'; assert_config=$rmBle; stage='common' }
+$ecTargets += @{ dir='ec_bench_common_promicro_shift_lever'; app='apps\remote'; image='remote'; sysbuild=$true; board=$promicro;                     conf='shift_lever_four_button.conf'; radiant='nrf';  assert_config=$rmAnt; stage='common' }
+$ecTargets += @{ dir='ec_bench_common_nrf52dk_bike_light';   app='apps\bike_light'; image='bike_light'; sysbuild=$true; board='nrf52dk/nrf52832'; conf=$null; radiant='nrf'; assert_config=@('CONFIG_RADIANT_BACKEND_NRF=y'); stage='common' }
+$ecTargets += @{ dir='ec_bench_common_b0_direct_l15'; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf=$null;       radiant='nrf'; assert_config=@('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_ANT_DONGLE_TRANSPORT_UART=y'); refuse=@('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_GATE_MPSL_EXTEND=y'); stage='common' }
+$ecTargets += @{ dir='ec_bench_common_b0_mpsl_l15';   app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf='gate.conf'; radiant='nrf'; extra=@('-DCONFIG_RADIANT_GATE_MPSL_EXTEND=y'); assert_config=@('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_ANT_DONGLE_TRANSPORT_UART=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y', 'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y'); stage='common' }
 
 if (-not (Get-Command west -ErrorAction SilentlyContinue)) {
     throw "west is not on PATH. Dot-source the environment first:`n" +
@@ -1583,6 +1795,109 @@ try {
                 Write-Host "  NOTE: signed with $keyFile, not the release's default key: a board flashed with this image takes OTA only from that key." -ForegroundColor Yellow
             }
             $built += $t
+        }
+    }
+
+    # ---- The Equipment Component Service ---------------------------------------
+    #
+    # Unlike the sections above, a failed row does not stop the run: this
+    # section is about 120 builds, the bench needs to know every row's
+    # verdict at once, and a failure is still fatal - it throws after the
+    # last row, naming every failed row. Each row's image goes in its set's
+    # folder only when the row passed (a stale image never stands in).
+    $ecRows = @($ecTargets | Where-Object { $_.dir -like $Only })
+    if ($Backend -eq 'core' -and $ecRows.Count -gt 0) {
+        $ecSha = (& git -C $repo rev-parse --short=8 HEAD).Trim()
+        if (& git -C $repo status --porcelain --untracked-files=normal) { $ecSha += '-dirty' }
+        $ecStage = Join-Path $repo "build\ecomp_$ecSha"
+        $ecFailed = @()
+        $ecManifest = @()
+        if (-not $script:sizeTool) {
+            $found = Get-Command 'arm-zephyr-eabi-size.exe' -ErrorAction SilentlyContinue
+            $script:sizeTool = if ($found) { $found.Source } else {
+                @(Get-ChildItem 'C:\ncs\toolchains' -Recurse -Filter 'arm-zephyr-eabi-size.exe' -ErrorAction SilentlyContinue | Select-Object -First 1)[0].FullName
+            }
+        }
+        if (-not $script:sizeTool) { throw "arm-zephyr-eabi-size.exe not found (dot-source scripts\env.ps1)" }
+        foreach ($t in $ecRows) {
+            # A row's old staged image goes first, so a failed row leaves
+            # nothing behind to be flashed by mistake.
+            if ($t.stage) { Remove-Item (Join-Path $ecStage "$($t.stage)\$($t.dir).*") -ErrorAction SilentlyContinue }
+            $out = Join-Path $repo "build\$($t.dir)"
+            $rowApp = Join-Path $repo $t.app
+            Write-Host "`n=== $($t.dir)  [$($t.board)]  $($t.conf)" -ForegroundColor Cyan
+            # Image-scoped overlays under sysbuild (equipment_, remote_,
+            # bike_light_EXTRA_CONF_FILE); apps/dongle_thread's plain
+            # EXTRA_CONF_FILE as scripts\build_p4.ps1 passes it.
+            $extra = @('--', "-DRADIANT_BACKEND=$($t.radiant)")
+            if ($t.dongle) { $extra += '-DANT_RADIO=core' }
+            if ($t.conf) {
+                $extra += $(if ($t.sysbuild) { "-D$($t.image)_EXTRA_CONF_FILE=$($t.conf)" } else { "-DEXTRA_CONF_FILE=$($t.conf)" })
+            }
+            $extra += @($t.extra | Where-Object { $_ })
+            $westArgs = @('-z', $zephyr, 'build', '-s', $rowApp)
+            if ($t.sysbuild) { $westArgs += '--sysbuild' }
+            $westArgs += @('-d', $out, '-b', $t.board, '-p', 'always')
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $rc = Invoke-West $westArgs $extra $log -MergeStderr
+            $why = $null
+            $zdir = $null
+            if ($rc -ne 0) {
+                $why = "build failed; log at $log"
+                Get-Content $log -Tail 20
+            } else {
+                foreach ($cand in @((Join-Path $out "$($t.image)\zephyr"), (Join-Path $out 'zephyr'))) {
+                    if (Test-Path (Join-Path $cand 'zephyr.elf')) { $zdir = $cand; break }
+                }
+                if (-not $zdir) { $why = 'no zephyr.elf' }
+                elseif (-not ((Test-Path (Join-Path $zdir 'zephyr.uf2')) -or (Test-Path (Join-Path $zdir 'zephyr.hex')))) { $why = 'no zephyr.uf2 or zephyr.hex' }
+            }
+            if (-not $why) {
+                $cfg = Get-Content (Join-Path $zdir '.config')
+                $want = "CONFIG_RADIANT_BACKEND_$($t.radiant.ToUpper())=y"
+                foreach ($line in @($want) + @($t.assert_config)) {
+                    if ($line -and $cfg -cnotcontains $line) { $why = "expected '$line' in .config"; break }
+                }
+                if (-not $why) {
+                    foreach ($line in @($t.refuse)) {
+                        if ($line -and $cfg -ccontains $line) { $why = "'$line' must not be in .config"; break }
+                    }
+                }
+            }
+            if ($why) {
+                Write-Host "  FAIL: $why" -ForegroundColor Red
+                $ecFailed += "$($t.dir): $why"
+                continue
+            }
+            # Berkeley size: flash = text + data, RAM = data + bss.
+            $sz = (& $script:sizeTool (Join-Path $zdir 'zephyr.elf') | Select-Object -Last 1).Trim() -split '\s+'
+            $flash = [int]$sz[0] + [int]$sz[1]
+            $ram = [int]$sz[1] + [int]$sz[2]
+            $img = @('zephyr.uf2', 'zephyr.hex') | ForEach-Object { Join-Path $zdir $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+            $hash = ''
+            if ($t.stage) {
+                $setDir = Join-Path $ecStage $t.stage
+                New-Item -ItemType Directory -Force -Path $setDir | Out-Null
+                $dest = Join-Path $setDir ("{0}{1}" -f $t.dir, [IO.Path]::GetExtension($img))
+                Copy-Item $img $dest -Force
+                $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
+            }
+            $ecManifest += [pscustomobject]@{ row=$t.dir; set=$(if ($t.stage) { $t.stage } else { '' }); board=$t.board;
+                                               overlays=$t.conf; extra=(@($t.extra) -join ' '); flash=$flash; ram=$ram; sha256=$hash }
+            Write-Host ("  ok: {0} HAL, flash {1} B, RAM {2} B" -f $t.radiant, $flash, $ram)
+        }
+        New-Item -ItemType Directory -Force -Path $ecStage | Out-Null
+        $csv = Join-Path $ecStage 'manifest.csv'
+        # Merge with a manifest from an earlier -Only run on the same sha.
+        if (Test-Path $csv) {
+            $keep = @(Import-Csv $csv | Where-Object { @($ecRows | ForEach-Object { $_.dir }) -notcontains $_.row })
+            $ecManifest = $keep + $ecManifest
+        }
+        $ecManifest | Sort-Object row | Export-Csv -NoTypeInformation -Encoding UTF8 $csv
+        Write-Host "`n=== Equipment Component rows: $($ecRows.Count - $ecFailed.Count) of $($ecRows.Count) passed; images and manifest in $ecStage" -ForegroundColor Cyan
+        if ($ecFailed) {
+            $ecFailed | ForEach-Object { Write-Host "  FAILED $_" -ForegroundColor Red }
+            throw "$($ecFailed.Count) Equipment Component row(s) failed"
         }
     }
 } finally {
