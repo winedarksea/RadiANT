@@ -13,6 +13,13 @@ reads.
 
 ### Added
 
+- Equipment Component host tools: `tools/ant_component_control.py`
+  (pairing, every command, history, presets and groups over RadiANT
+  through an ANT stick), `tools/ble_component.py` (a BLE conformance run,
+  by address only) and `tools/example_aero_automation.py` (an MQTT
+  automation that stows an aero panel by speed). Each runs without
+  hardware (`--dry-run` / `--self-test`).
+
 - The dropper seatpost (Equipment Component kind 1, device type `0x73`,
   provisional): `CONFIG_RADIANT_ACT_DROPPER` and `apps/equipment`
   `EQUIPMENT_KIND_DROPPER`, on RadiANT and BLE, with a powered and a
