@@ -149,7 +149,8 @@
 # 2026-12-19 (bluefin ec3d, EC plan 3d): 74, equipment.glue (apps/equipment/tests/glue)
 # and remote.link (apps/remote/tests/link), through their two new -T roots.
 # 2026-12-19 (bluefin ec3c, EC plan 3c): 75, radiant.ble_ecomp (the BLE binding).
-min_scenarios: 75
+# 2026-12-19 (bluefin fan, EC plan 4 wave A): 76, radiant.fan (the fan kind).
+min_scenarios: 76
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -562,7 +563,8 @@ min_scenarios: 75
 # 2026-12-19 (bluefin ec3b, EC plan 3b): +22 (radiant.act, new).
 # 2026-12-19 (bluefin ec3d, EC plan 3d): +16 (equipment.glue 9 and remote.link 7, new).
 # 2026-12-19 (bluefin ec3c, EC plan 3c): +23 (radiant.ble_ecomp, new).
-min_testcases: 30817
+# 2026-12-19 (bluefin fan, EC plan 4 wave A): +24 (radiant.fan, new).
+min_testcases: 30841
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1225,6 +1227,11 @@ min_cases.radiant.act: 22
 # gate, CP, RACP, bond to slot, revocation, contention (17), and the
 # reference model's BLE parity transcripts replayed (1).
 min_cases.radiant.ble_ecomp: 23
+# radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
+# tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
+# the fan traces hand-ported (21), and the fan model's parity transcripts on
+# both bindings replayed (2).
+min_cases.radiant.fan: 24
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
