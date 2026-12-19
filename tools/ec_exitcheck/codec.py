@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Pages and GATT values of the Equipment Component Service, from the specs.
 
 Every structure is a table of fields, so one table both decodes and encodes.

@@ -2226,5 +2226,79 @@ class ExitCheckTests(unittest.TestCase):
                          A.GS_COMMAND)
 
 
+class Phase3bFollowUpTests(unittest.TestCase):
+    """The model fixes the Phase 3b review reported."""
+
+    def keyed(self):
+        c = make("suspension", section28=S28.ComponentSection28(x_auth=True))
+        radiant(c)
+        self.assertTrue(c.s28.keyed)
+        return c, c.observer_period_ms()
+
+    def test_stale_limiter_restarts_with_the_key_epoch(self):
+        c, period = self.keyed()
+        w4 = 4 * c.s28.w
+        c.clock.advance(100 * period)
+        self.assertTrue(c.s28.stale_answer_allowed(c))
+        c.clock.advance(4 * period)
+        c.s28._new_epoch(c)                 # the index restarts at 0
+        c.clock.advance((w4 - 4) * period)
+        # 4W periods since the last answer: allowed, not held until the
+        # old index (100) + 4W comes round in the new epoch
+        self.assertTrue(c.s28.stale_answer_allowed(c))
+
+    def test_stale_limiter_spacing_kept_across_the_epoch(self):
+        c, period = self.keyed()
+        w4 = 4 * c.s28.w
+        c.clock.advance(100 * period)
+        self.assertTrue(c.s28.stale_answer_allowed(c))
+        c.clock.advance(period)
+        c.s28._new_epoch(c)
+        self.assertFalse(c.s28.stale_answer_allowed(c))
+        c.clock.advance((w4 - 2) * period)
+        self.assertFalse(c.s28.stale_answer_allowed(c))
+        c.clock.advance(period)
+        self.assertTrue(c.s28.stale_answer_allowed(c))
+
+    def test_forged_stale_refusal_does_not_run_a_step_twice(self):
+        c = make("suspension")
+        ctl = radiant(c)
+        n = ctl.send({"opcode": A.OP_STEP, "request_sequence": 1, "steps": 1})
+        c.advance(300)
+        self.assertEqual(c.setting, 1)
+        forged = A.encode_page(0, {"state": A.REJECTED, "slot": ctl.slot,
+                                   "procedure": n & 0xFFFF,
+                                   "reason": A.R_STALE_SESSION,
+                                   "progress": 0xFF, "remaining": 0xFF,
+                                   "seq": c.seq, "reason_class": A.CR_NONE},
+                               page=A.PAGE_STATUS)
+        ctl.hear(forged)
+        self.assertIn(n, ctl.stale)
+        ctl.hear(_page48(c))            # the same session id
+        c.advance(300)
+        self.assertEqual(c.setting, 1)            # not resent
+        self.assertIn(n, ctl.outstanding)
+        self.assertEqual(ctl.stale, [])
+
+    def test_rate_cap_count_saturates_at_fc(self):
+        c = make("suspension")
+        ctl = radiant(c)
+        frame = bytearray(ctl.command({"opcode": A.OP_STOP}))
+        frame[20] ^= 1
+        for _ in range(A.RATE_CAP + 0x110):
+            c.radiant_receive(bytes(frame))
+        self.assertEqual(c.rate_capped, 0xFC)
+
+
+def _page48(c):
+    """The component's next page 48 as sent."""
+    c.wake48 = True
+    for _ in range(64):
+        tx = c.radiant_message()
+        if tx.page == A.PAGE_DISCOVERY:
+            return tx
+    raise AssertionError("no page 48")
+
+
 if __name__ == "__main__":
     unittest.main()

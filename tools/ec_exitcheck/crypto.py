@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Crypto of the Equipment Component Service, written from the specification.
 
 Sources: docs/radiant-actuator.md sections 10.1, 14.2, 28.1.6, 28.2.4,

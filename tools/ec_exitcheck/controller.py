@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """A minimal controller and `ri` lever, written from the specification.
 
 What a controller does here: build a command body (A 15.1 and the kinds'

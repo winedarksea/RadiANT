@@ -517,7 +517,8 @@ class Runner:
             ctl.ctl.outstanding[counter] = {"t0": self.clock.now - age_ms,
                                             "body": body,
                                             "max_age_code": code,
-                                            "fields": dict(fields)}
+                                            "fields": dict(fields),
+                                            "sid": ctl.ctl.session_id}
             burst = A.encode_command_burst(
                 ctl.ctl.k_sess(), c.device_type, c.devnum, ctl.ctl.session_id,
                 ctl.ctl.slot, code, counter, A.age_so_far_byte(age_ms), body)
