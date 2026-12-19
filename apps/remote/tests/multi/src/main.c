@@ -308,3 +308,45 @@ ZTEST(rm_multi, test_declaration_filtered)
 	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN, "a dropper's declaration 16");
 	zassert_equal(air.route_persists, 0);
 }
+
+/* Review 09 with the rejoin of owner ruling R15: a component restarts (a
+ * new session in page 48) while a control routed to it is held. The pairing
+ * rejoins in the background, still ready; the release, routed after its
+ * press, goes under the new id and clears the hold; no keep-alive follows.
+ * The other pairing is untouched. */
+ZTEST(rm_multi, test_release_while_pairing_rejoins)
+{
+	const uint8_t types[] = { GC, GC };
+	const struct radiant_act_p48 p48 = { .kind = 0u, .session_id = 0x0BADCAFEu };
+	uint8_t page[8];
+	int frames;
+
+	start(2, types, 2, NULL);
+	zassert_ok(rm_multi_input(&m, now, 0, true));
+	ack_all();
+	zassert_equal(air.frames[0], 1);
+	for (int i = 0; i < 3; i++) {
+		now += 100;
+		rm_multi_tick(&m, now);
+		ack_all();
+	}
+	zassert_true(air.frames[0] >= 2, "keep-alives while held");
+	radiant_act_p48_encode(&p48, page);
+	rm_multi_hear(&m, 0, now, 0x100u, page, sizeof(page));
+	zassert_true(m.link[0].rejoin);
+	zassert_equal(m.link[0].state, RM_READY);
+	frames = air.frames[0];
+	zassert_ok(rm_multi_input(&m, now, 0, false));
+	zassert_false(m.link[0].down[0], "the release cleared the hold");
+	ack_all();
+	zassert_equal(air.frames[0], frames + 1, "the release, under the new id");
+	frames = air.frames[0];
+	for (int i = 0; i < 10; i++) {
+		now += 100;
+		rm_multi_tick(&m, now);
+		ack_all();
+	}
+	zassert_equal(air.frames[0], frames, "no frame for the old hold");
+	zassert_equal(air.frames[1], 0);
+	zassert_equal(m.link[1].state, RM_READY);
+}

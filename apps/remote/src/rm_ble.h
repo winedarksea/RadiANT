@@ -31,7 +31,21 @@
  *     write outstanding until its Control Point response; a write not
  *     answered in RM_RETRY_MS goes again unchanged (a repeat of a request
  *     sequence is answered, never run twice), until RM_INPUT_MAX_AGE_MS.
- *     *held* at the keep-alive interval while a control is down.
+ *     *held* at the keep-alive interval while a control is down. The age
+ *     is checked at the one write boundary (send_head), whatever asks for
+ *     the write: an input past it is given up, never written; a press
+ *     given up before it was ever written takes its keep-alives and release
+ *     with it. A late Control Point response to a write given up or
+ *     already answered is drained, never taken for the next input's: the
+ *     next write of that opcode waits for it, or the link is reset.
+ *   - Continuity over a restart of the lever: the request sequence and each
+ *     control's press id advance from ends reserved in the record a block
+ *     at a time (one record write per RM_BLE_SEQ_BLOCK sequences or
+ *     RM_BLE_PRESS_BLOCK presses of a control, not one per press); a
+ *     restart begins at the ends, so it never reuses a sequence the
+ *     component may still answer as a repeat, and a press id is at most
+ *     RM_BLE_PRESS_BLOCK ahead of the component's newest (the forward half
+ *     of the 8-bit window, actuator 16.2).
  *   - The end: RM_BLE_READY with nothing queued, nothing held and no input
  *     for idle_ms (CONFIG_REMOTE_BLE_IDLE_S) asks io.disconnect(). A press
  *     after that advertises again, its INPUT queued until the link is
@@ -60,6 +74,16 @@ extern "C" {
 #define RM_BLE_CALL_ALIAS    0x0007u
 #define RM_BLE_CALL_ROLE     0u      /* the rider (RADIANT_ACT_ROLE_RIDER) */
 
+/* Writes in flight kept for matching their responses. */
+#define RM_BLE_FLIGHT        8u
+/* The blocks reserved ahead in the record. The component keeps the last
+ * RADIANT_ACT_RESULTS_KEPT (4) results by request sequence: restarts that
+ * each begin a new block must not come round to one of them, so 4 blocks
+ * stay under the 256 sequences. A press id after a restart is at most one
+ * block ahead of the component's newest, inside the forward half (127). */
+#define RM_BLE_SEQ_BLOCK     32u
+#define RM_BLE_PRESS_BLOCK   64u
+
 #define RM_BLE_RECORD_VERSION 1u
 
 /* What survives a power cycle besides the host's bond. */
@@ -67,8 +91,17 @@ struct rm_ble_record {
 	uint8_t version;
 	uint8_t joined;       /* a bond whose Request Control was answered */
 	uint8_t described;    /* the description's revision sent, 0 none */
-	uint8_t seq;          /* the next request sequence */
+	uint8_t seq;          /* the request sequences reserved end: a restart
+			       * begins here */
+	uint8_t press_end[RM_CONTROLS_MAX]; /* each control's press ids
+					     * reserved end, likewise */
 };
+
+/* A record stored before press_end: read as the first bytes, the rest 0.
+ * That first restart after the upgrade has no continuity to go on (the old
+ * seq was stored only at the join; press ids begin at 0), as before the
+ * fix; every later restart has. */
+#define RM_BLE_RECORD_BASE_LEN offsetof(struct rm_ble_record, press_end)
 
 struct rm_ble_io {
 	void *user;
@@ -95,7 +128,9 @@ struct rm_ble_item {
 	uint8_t len;
 	uint8_t control;      /* an INPUT: the control index and the action */
 	uint8_t action;
+	uint8_t press;        /* an INPUT: its press id */
 	bool input;
+	bool sent;            /* written at least once, on any link */
 	uint8_t body[RM_BLE_BODY];
 	int64_t t0;
 };
@@ -111,6 +146,8 @@ struct rm_ble_counts {
 	uint32_t connects;
 	uint32_t idle_ends;    /* links ended for want of an input */
 	uint32_t lost;         /* links ended by the other side or the air */
+	uint32_t drained;      /* late responses to writes no longer the head's */
+	uint32_t resets;       /* links ended for a late response not drained */
 };
 
 struct rm_ble {
@@ -146,6 +183,15 @@ struct rm_ble {
 	bool out;
 	int64_t out_t;
 
+	/* the writes in flight on this link, oldest first, and whether the
+	 * head waits for a stale one (since gated_t) */
+	uint8_t fl_op[RM_BLE_FLIGHT];
+	bool fl_stale[RM_BLE_FLIGHT];
+	uint8_t fl_n;
+	bool gated;
+	int64_t gated_t;
+
+	uint8_t seq;             /* the next request sequence */
 	uint8_t press_id[RM_CONTROLS_MAX];
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];

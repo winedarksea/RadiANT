@@ -56,6 +56,12 @@ static struct {
 	int cut_after_write;     /* links to cut after a write arrives */
 	struct rm_ble_record rec;
 	int persists;
+	bool hold;               /* Control Point responses held back (late) */
+	struct radiant_ble_ecomp_msg held[16];
+	int nheld;
+	int inputs;              /* INPUT writes that reached the component */
+	uint8_t last_press;      /* the press id of the last *pressed* written */
+	int pressed_of[4];       /* *pressed* writes per control id */
 } air;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -153,6 +159,13 @@ static void step(void)
 		} else if (air.w[0] == RADIANT_ACT_OP_INPUT && air.w[4] == 2u) {
 			air.helds++;
 		}
+		if (air.w[0] == RADIANT_ACT_OP_INPUT) {
+			air.inputs++;
+			if (air.w[4] == 1u) {
+				air.last_press = air.w[5];
+				air.pressed_of[air.w[2] & 3u]++;
+			}
+		}
 		rm_ble_written(&b, now, att == RADIANT_BLE_ECOMP_ATT_OK);
 		if (air.cut_after_write > 0) {
 			air.cut_after_write--;
@@ -168,9 +181,25 @@ static void step(void)
 			air.lose_responses--;
 			continue;
 		}
+		if (air.hold && air.nheld < (int)ARRAY_SIZE(air.held)) {
+			air.held[air.nheld++] = msg;
+			continue;
+		}
 		rm_ble_cp_response(&b, now, msg.data, msg.len);
 	}
 	rm_ble_tick(&b, now);
+}
+
+/* The first `n` responses held back arrive now, late, in order. */
+static void deliver_held(int n)
+{
+	int k;
+
+	for (k = 0; k < n && k < air.nheld; k++) {
+		rm_ble_cp_response(&b, now, air.held[k].data, air.held[k].len);
+	}
+	memmove(&air.held[0], &air.held[k], sizeof(air.held[0]) * (size_t)(air.nheld - k));
+	air.nheld -= k;
 }
 
 static void run(int ms)
@@ -474,15 +503,218 @@ ZTEST(rm_ble, test_input_body)
 	zassert_equal(v[6], 123);
 }
 
-/* Each input a new request sequence, kept in the record. */
+/* Each input a new request sequence; the record reserves ahead of it. */
 ZTEST(rm_ble, test_request_sequence)
 {
 	uint8_t seq;
 
 	pair();
-	seq = b.r.seq;
+	seq = b.seq;
 	zassert_ok(tap(0));
-	zassert_equal((uint8_t)(b.r.seq - seq), 2u, "press and release");
+	zassert_equal((uint8_t)(b.seq - seq), 2u, "press and release");
+	zassert_true((uint8_t)(air.rec.seq - b.seq) <= RM_BLE_SEQ_BLOCK,
+		     "the stored end is ahead of every sequence used");
+}
+
+/* The lever restarts from its stored record, as after a power cycle, and
+ * is reconnected by the component. */
+static void reboot_and_press(uint8_t index)
+{
+	cut();
+	lever_start(&air.rec);
+	zassert_ok(rm_ble_input(&b, now, index, true));
+	zassert_ok(connect());
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, index, false));
+	run(200);
+}
+
+/* Review 07: a reboot of the lever alone must not reuse a request
+ * sequence: the component would answer the repeat and not run the press. */
+ZTEST(rm_ble, test_reboot_keeps_request_sequence)
+{
+	pair();
+	zassert_ok(tap(0));
+	zassert_equal(stub_state()->position, 1);
+	reboot_and_press(0);
+	zassert_equal(stub_state()->position, 2, "the press after the reboot ran");
+	zassert_equal(b.n.refused, 0u);
+}
+
+/* Review 07: nor go back on a control's press id: an older id fails the
+ * component's new-press test. The first press after the reboot lies in the
+ * forward half of the 8-bit window. */
+ZTEST(rm_ble, test_reboot_keeps_press_ids)
+{
+	uint8_t last;
+
+	pair();
+	for (int i = 0; i < 3; i++) {
+		zassert_ok(tap(0));
+	}
+	zassert_equal(stub_state()->position, 3);
+	last = air.last_press;
+	reboot_and_press(0);
+	zassert_equal(stub_state()->position, 4, "the press after the reboot ran");
+	zassert_true((uint8_t)(air.last_press - last) >= 1u &&
+		     (uint8_t)(air.last_press - last) <= 127u,
+		     "press id %u after %u", air.last_press, last);
+}
+
+/* Review 07: continuity is reserved in blocks, not written per press: many
+ * presses across several blocks cost a few record writes, and a reboot
+ * after them still lands. */
+ZTEST(rm_ble, test_many_presses_then_reboot)
+{
+	int persists;
+	uint8_t last;
+
+	pair();
+	persists = air.persists;
+	for (int i = 0; i < 70; i++) {
+		zassert_ok(tap(0));
+		zassert_ok(tap(1));
+	}
+	zassert_equal(stub_state()->position, 0);
+	zassert_true(air.persists - persists <= 16, "%d record writes for 140 taps",
+		     air.persists - persists);
+	last = air.last_press;
+	reboot_and_press(0);
+	zassert_equal(stub_state()->position, 1, "Increase after a reboot ran");
+	zassert_true((uint8_t)(air.last_press - last) >= 1u &&
+		     (uint8_t)(air.last_press - last) <= 127u);
+	reboot_and_press(1);
+	zassert_equal(stub_state()->position, 0, "Decrease after another reboot ran");
+	zassert_equal(b.n.refused, 0u);
+}
+
+/* Review 07: a reconnection (no reboot) goes on from the counters in RAM:
+ * the next sequence and the next press id, one each. */
+ZTEST(rm_ble, test_reconnect_keeps_counters)
+{
+	uint8_t seq;
+	uint8_t last;
+
+	pair();
+	zassert_ok(tap(0));
+	seq = b.seq;
+	last = air.last_press;
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(connect());
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(stub_state()->position, 2);
+	zassert_equal((uint8_t)(b.seq - seq), 2u);
+	zassert_equal((uint8_t)(air.last_press - last), 1u);
+}
+
+/* Review 04: a tap queued while the link was down; the link comes back at
+ * 900 ms and the first Request Control's response is lost, so the join ends
+ * after 1.2 s. The tap is past its age at the write: never written. A fresh
+ * tap then goes as usual. */
+ZTEST(rm_ble, test_reconnect_drops_expired_tap)
+{
+	int inputs;
+
+	pair();
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	inputs = air.inputs;
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(900);
+	zassert_ok(connect());
+	air.lose_responses = 1;
+	run(500);
+	zassert_equal(b.state, RM_BLE_READY);
+	zassert_equal(air.inputs, inputs, "no INPUT written");
+	zassert_equal(stub_state()->position, 0, "the expired tap never moved the stub");
+	zassert_equal(b.n.expired, 2u);
+	zassert_ok(tap(0));
+	zassert_equal(stub_state()->position, 1, "a fresh tap goes");
+	zassert_equal(b.n.resets, 0u, "a late join answer holds back no INPUT");
+}
+
+/* Review 08: input A is written, its responses come late; B is queued
+ * behind it. A expires: B waits for A's answers, which retire nothing, and
+ * B stays queued across a cut link and goes on the next. Controls 2 and 3
+ * have no default action on the stub, so no hold repeats. */
+ZTEST(rm_ble, test_late_response_does_not_retire_next_input)
+{
+	int inputs;
+
+	pair();
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(890);
+	zassert_true(air.nheld >= 1, "A answered, late");
+	zassert_ok(rm_ble_input(&b, now, 3, true));
+	inputs = air.inputs;
+	run(200);
+	zassert_true(b.n.expired >= 1u, "A given up");
+	zassert_equal(air.pressed_of[3], 0, "B waits for A's answers");
+	deliver_held(1);
+	zassert_equal(air.pressed_of[3], 0, "one answer of A drained, more to come");
+	zassert_true(b.q_n >= 1u);
+	cut();
+	air.nheld = 0;
+	air.hold = false;
+	zassert_true(b.q_n >= 1u, "B kept for the next link");
+	zassert_true(air.advertising);
+	zassert_ok(connect());
+	run(200);
+	zassert_equal(air.pressed_of[3], 1, "B went on the next link");
+	zassert_true(air.inputs > inputs);
+	zassert_ok(rm_ble_input(&b, now, 3, false));
+	run(200);
+	zassert_equal(b.q_n, 0u);
+}
+
+/* Review 08: A's answers all drained, B goes on the same link. */
+ZTEST(rm_ble, test_drained_responses_release_next_input)
+{
+	pair();
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(890);
+	zassert_ok(rm_ble_input(&b, now, 3, true));
+	run(200);
+	zassert_equal(air.pressed_of[3], 0);
+	air.hold = false;
+	deliver_held(air.nheld);
+	run(50);
+	zassert_equal(air.pressed_of[3], 1, "B written once A is drained");
+	zassert_true(air.connected, "no reset needed");
+	zassert_equal(b.n.resets, 0u);
+	run(100);
+	zassert_ok(rm_ble_input(&b, now, 2, false));
+	zassert_ok(rm_ble_input(&b, now, 3, false));
+	run(300);
+	zassert_equal(b.q_n, 0u);
+}
+
+/* Review 08: A's answers never come: the lever resets the link rather than
+ * reuse the opcode, and B goes on the next link inside its age. */
+ZTEST(rm_ble, test_undrained_response_resets_link)
+{
+	pair();
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(890);
+	zassert_ok(rm_ble_input(&b, now, 3, true));
+	run(500);
+	zassert_equal(b.n.resets, 1u);
+	zassert_false(air.connected, "the link was reset");
+	zassert_equal(air.pressed_of[3], 0);
+	air.hold = false;
+	air.nheld = 0;
+	zassert_true(air.advertising, "B asks for the link");
+	zassert_ok(connect());
+	run(100);
+	zassert_equal(air.pressed_of[3], 1, "B went inside its age");
 }
 
 /* ── The component's call collector ─────────────────────────────────────── */
