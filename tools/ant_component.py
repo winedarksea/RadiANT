@@ -958,7 +958,10 @@ def encode_page(kind: int, fields: dict, page=None) -> bytes:
     if page == PAGE_DISCOVERY:
         return pack(PAGE48, fields, first=page)
     if page == PAGE_DISCOVERY_2:
-        return pack(PAGE49[fields["subpage"]], fields, first=page)
+        return pack(PAGE49[fields["subpage"]], dict({"x_auth": 0}, **fields),
+                    first=page)
+    if page in (PAGE_PAIRING, PAGE_PAIRING_REPLY):
+        return encode_pairing_frame(page, fields)
     if page == PAGE_DESCRIPTOR:
         sub = fields["subpage"]
         if sub == 0:
@@ -1021,6 +1024,9 @@ def decode_page(kind: int, data: bytes) -> dict:
         return out
     if page == PAGE_INPUT:
         out.update(decode_ri(data))
+        return out
+    if page in (PAGE_PAIRING, PAGE_PAIRING_REPLY):
+        out.update(decode_pairing_beacon(data))
         return out
     if page == PAGE_EVENT:
         out.update(unpack(PAGE34, data))
@@ -1736,17 +1742,6 @@ def encode_controller_call(role) -> bytes:
     return bytes([role])
 
 
-# Hooks for Phase 2c (not designed here).
-def encode_pairing_beacon(*_args, **_kwargs):
-    raise NotImplementedError("the RadiANT pairing channel and beacon bytes "
-                              "are designed in Phase 2c")
-
-
-def decode_pairing_beacon(*_args, **_kwargs):
-    raise NotImplementedError("the RadiANT pairing channel and beacon bytes "
-                              "are designed in Phase 2c")
-
-
 # --------------------------------------------------------------------------
 # The kinds' Data characteristics (23.2; each kind's section)
 # --------------------------------------------------------------------------
@@ -2356,6 +2351,213 @@ def encode_cp_response_fields(kind, fields) -> bytes:
 
 
 # --------------------------------------------------------------------------
+# Section 28: pairing on RadiANT (pages 60 and 61) and page 1 X_AUTH
+# --------------------------------------------------------------------------
+
+PAGE_PAIRING = 60
+PAGE_PAIRING_REPLY = 61
+PAIR_KEY_FRAMES = 6
+PAIR_BEACON_COUNT = 1 + PAIR_KEY_FRAMES      # frame 0, then the key set
+PAIR_ROOT_FRAMES = 4
+PAIR_JOINED, PAIR_FAILED, PAIR_TABLE_FULL, PAIR_REFUSED = 0, 1, 2, 3
+PAIR_WINDOW_MS = 60000.0
+PAIR_CANDIDATE_WAIT_MS = 2500.0
+PAIR_COLLECT_MS = 1000.0
+PAIR_RESULT_MS = 3000.0
+PAIR_READY_MS = 30000.0
+PAIR_RESULT_WAIT_MS = 5000.0
+PAIR_FRAME_RETRIES = 4
+PAIR_ROOT_PASSES = 3
+PAIR_FRAME_ORDER = (0, 1, 2, 3, 0, 4, 5, 6)   # page 60 frames, 28.1.1
+XAUTH_W_DEFAULT = 4
+
+PAGE60_BEACON = [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
+                 f("has_ble", 3, 2, 1), f("x_auth", 3, 3, 1), k(3, 4, 4, 0),
+                 f("position", 4, 0, 16), f("room", 6), f("remaining_s", 7)]
+PAGE60_RESULT = [k(1, 0, 8, 0x00), f("status", 2), f("slot", 3),
+                 f("key_id", 4, 0, 32)]
+PAGE49[3] = [k(1, 0, 8, 3), f("w", 2), f("message_index", 3, 0, 32)]
+# Section 28.2.1: page 49 subpage 1 byte 2 bit 7 declares page 1 X_AUTH.
+PAGE49[1] = [f("x_auth", 2, 7, 1) if isinstance(item, K) and item.byte == 2
+             and item.bit == 7 else item for item in PAGE49[1]]
+OPTIONAL_FIELDS = {"x_auth"}       # absent means 0 (vectors before 28)
+
+
+def pairing_key_set(pubkey: bytes) -> bytes:
+    """The 36-byte set: the X25519 public key, then CMAC(0^128, key)[0:4]."""
+    pubkey = bytes(pubkey)
+    return pubkey + CRYPTO.cmac(bytes(16), pubkey)[:4]
+
+
+def key_set_ok(data: bytes) -> bool:
+    return len(data) == 36 and pairing_key_set(data[:32]) == bytes(data)
+
+
+def encode_pairing_beacon(fields) -> bytes:
+    """Page 60 frame 0, the window (28.1.3)."""
+    f2 = dict(fields)
+    f2.setdefault("x_auth", 0)
+    return pack(PAGE60_BEACON, f2, first=PAGE_PAIRING)
+
+
+def encode_pairing_result(status, slot=0xFF, key=0xFFFFFFFF) -> bytes:
+    """Page 60, the result frame (28.1.6)."""
+    return pack(PAGE60_RESULT, {"status": status, "slot": slot,
+                                "key_id": key}, first=PAGE_PAIRING)
+
+
+def encode_key_frame(page, index, pubkey) -> bytes:
+    """A key frame: page 60 index 1-6 (count 7), page 61 index 0-5 (count 6)."""
+    data = pairing_key_set(pubkey)
+    if page == PAGE_PAIRING:
+        if not 1 <= index <= PAIR_KEY_FRAMES:
+            raise ValueError("a page 60 key frame is index 1-6")
+        chunk, count = index - 1, PAIR_BEACON_COUNT
+    else:
+        if not 0 <= index < PAIR_KEY_FRAMES:
+            raise ValueError("a page 61 key frame is index 0-5")
+        chunk, count = index, PAIR_KEY_FRAMES
+    return bytes([page, index << 4 | (count - 1)]) + data[6 * chunk:6 * chunk + 6]
+
+
+def encode_root_frame(index, wrapped) -> bytes:
+    """A wrapped-root frame: page 60, byte 1 (index << 4) | 3 (28.2.4)."""
+    if not 0 <= index < PAIR_ROOT_FRAMES:
+        raise ValueError("a root frame is index 0-3")
+    return bytes([PAGE_PAIRING, index << 4 | 3]) + bytes(
+        wrapped[6 * index:6 * index + 6])
+
+
+def decode_pairing_beacon(data) -> dict:
+    """Any page 60 or 61 frame: `frame` is beacon, result, key or root."""
+    data = bytes(data)
+    page, b1 = data[0], data[1]
+    out = {"page_number": page}
+    index, count = b1 >> 4, (b1 & 0x0F) + 1
+    if page == PAGE_PAIRING and b1 == 0x06:
+        out["frame"] = "beacon"
+        out.update(unpack(PAGE60_BEACON, data))
+    elif page == PAGE_PAIRING and b1 == 0x00:
+        out["frame"] = "result"
+        out.update(unpack(PAGE60_RESULT, data))
+    elif page == PAGE_PAIRING and count == PAIR_BEACON_COUNT:
+        out.update(frame="key", index=index, chunk=data[2:8].hex().upper())
+    elif page == PAGE_PAIRING and count == PAIR_ROOT_FRAMES:
+        out.update(frame="root", index=index, chunk=data[2:8].hex().upper())
+    elif page == PAGE_PAIRING_REPLY and count == PAIR_KEY_FRAMES:
+        out.update(frame="key", index=index, chunk=data[2:8].hex().upper())
+    else:
+        out["frame"] = None
+    return out
+
+
+decode_pairing_frame = decode_pairing_beacon
+
+
+class KeySetAssembler:
+    """Collects the six chunks of a 36-byte key set (indexed, idempotent)."""
+
+    def __init__(self, page):
+        self.page = page
+        self.chunks = {}
+
+    def feed(self, data):
+        frame = decode_pairing_beacon(data)
+        if frame["frame"] != "key" or frame["page_number"] != self.page:
+            return None
+        i = frame["index"] - (1 if self.page == PAGE_PAIRING else 0)
+        self.chunks[i] = bytes.fromhex(frame["chunk"])
+        if len(self.chunks) == PAIR_KEY_FRAMES:
+            data = b"".join(self.chunks[j] for j in range(PAIR_KEY_FRAMES))
+            return data[:32] if key_set_ok(data) else False
+        return None
+
+
+def encode_pairing_frame(page, fields) -> bytes:
+    """A page 60 or 61 frame from fields: `frame` beacon, result, key
+    (index, pubkey) or root (index, and `wrapped` hex or the pairing's
+    shared, pub_a, pub_b and k_root)."""
+    frame = fields.get("frame")
+    if frame == "beacon":
+        return encode_pairing_beacon(fields)
+    if frame == "result":
+        return encode_pairing_result(fields["status"], fields["slot"],
+                                     fields["key_id"])
+    if frame == "key":
+        return encode_key_frame(page, fields["index"],
+                                bytes.fromhex(fields["pubkey"]))
+    if frame == "root":
+        if "wrapped" in fields:
+            wrapped = bytes.fromhex(fields["wrapped"])
+        else:
+            wrapped = CRYPTO.pair_wrap_root(
+                bytes.fromhex(fields["shared"]), bytes.fromhex(fields["pub_a"]),
+                bytes.fromhex(fields["pub_b"]), bytes.fromhex(fields["k_root"]))
+        return encode_root_frame(fields["index"], wrapped)
+    raise ValueError("no pairing frame %r" % frame)
+
+
+def k_auth(k_root: bytes, session_id: int, devnum: int) -> bytes:
+    """K_auth = radiant_sec_kdf(K_root, "auth", session_id, devnum)."""
+    return CRYPTO.kdf(bytes(k_root), "auth", session_id, devnum)
+
+
+def xauth_window_tag(key: bytes, devnum: int, window_start: int,
+                     packets) -> bytes:
+    """trunc_8W(CMAC(K_auth, nonce || p_0[0..6] || ...)) with the window's
+    first message index split over the epoch (high 16) and counter (low
+    16) fields, domain 0x02 (28.2.5)."""
+    message = CRYPTO.nonce_block(window_start >> 16, devnum,
+                                 window_start & 0xFFFF, CRYPTO.DOM_SPREAD_MAC)
+    for packet in packets:
+        message += bytes(packet)[:7]
+    return CRYPTO.cmac(bytes(key), message)[:len(packets)]
+
+
+class XAuthVerifier:
+    """A keyed receiver of page 1 X_AUTH (28.2): it numbers each message
+    from time (the subpage 3 anchor plus elapsed periods), collects a
+    window of page 1 and checks the next window's byte 7 against its tag.
+    verdicts: [(window_start, True|False)]."""
+
+    def __init__(self, key, devnum, period_ms, w=XAUTH_W_DEFAULT):
+        self.key, self.devnum, self.period = key, devnum, period_ms
+        self.w = w
+        self.anchor = None            # (index, time)
+        self.windows = {}             # start -> {offset: page}
+        self.verdicts = []
+
+    def hear(self, page, now):
+        page = bytes(page)
+        if page[0] == PAGE_DISCOVERY_2 and page[1] == 3:
+            sub = unpack(PAGE49[3], page)
+            if self.anchor is None:
+                self.anchor = (sub["message_index"], now)
+            self.w = sub["w"]
+            return None
+        if self.anchor is None:
+            return None
+        index = self.anchor[0] + int(round((now - self.anchor[1]) / self.period))
+        start = index - index % self.w
+        if page[0] != 1:
+            self.windows.setdefault(start, {})["hole"] = True
+            return None
+        win = self.windows.setdefault(start, {})
+        win[index - start] = page
+        prev = self.windows.get(start - self.w)
+        if prev is None or prev.get("hole") or len(
+                [k2 for k2 in prev if k2 != "hole"]) < self.w:
+            return None
+        want = xauth_window_tag(self.key, self.devnum, start - self.w,
+                                [prev[i] for i in range(self.w)])
+        ok = page[7] == want[index - start]
+        prev.setdefault("checked", []).append(ok)
+        if len(prev["checked"]) == 1:
+            self.verdicts.append((start - self.w, ok))
+        return ok
+
+
+# --------------------------------------------------------------------------
 # Reference vectors (tests/vectors/ecomp): one encoder and one decoder
 # --------------------------------------------------------------------------
 
@@ -2377,6 +2579,18 @@ def encode_vector(kind: int, vec: dict) -> bytes:
                              fields["session_id"], fields["devnum"])
         if what == "key id":
             return le(key_id(bytes.fromhex(fields["k_slot"])), 4)
+        if what == "K_slot":
+            return k_slot_from_dh(bytes.fromhex(fields["shared"]),
+                                  bytes.fromhex(fields["pub_a"]),
+                                  bytes.fromhex(fields["pub_b"]))
+        if what == "K_auth, component":
+            return k_auth(bytes.fromhex(fields["k_root"]), fields["session_id"],
+                          fields["devnum"])
+        if what == "X_AUTH window tag, component":
+            key = k_auth(bytes.fromhex(fields["k_root"]), fields["session_id"],
+                         fields["devnum"])
+            return xauth_window_tag(key, fields["devnum"], fields["window_start"],
+                                    [bytes.fromhex(x) for x in fields["pages"]])
         if what == "B0":
             return b0(fields["direction"], int(fields["device_type"], 16),
                       fields["devnum"], fields["session_id"], fields["slot"],
@@ -2493,8 +2707,15 @@ def check_vector(kind: int, vec: dict) -> list:
         errors.append("tag does not verify")
     tagged = "page" in vec and vec["page"] in (PAGE_COMMAND, PAGE_INPUT) or (
         vec.get("page") == PAGE_STATUS and len(raw) == 16)
+    pairing = vec.get("page") in (PAGE_PAIRING, PAGE_PAIRING_REPLY)
+    if pairing and got.get("frame") == "result" and "k_slot" in vec["fields"]:
+        if key_id(bytes.fromhex(vec["fields"]["k_slot"])) != got["key_id"]:
+            errors.append("key_id is not the key id of k_slot")
     for key, want in vec["fields"].items():
         if tagged and key in VECTOR_ALIASES:
+            continue
+        if pairing and key in ("pubkey", "k_slot", "shared", "pub_a", "pub_b",
+                               "k_root", "wrapped"):
             continue
         if key in ("max_age_code", "age") and vec.get("page") == PAGE_COMMAND:
             pass

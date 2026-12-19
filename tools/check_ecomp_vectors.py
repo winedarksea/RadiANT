@@ -16,7 +16,9 @@ Two passes over tests/vectors/ecomp/*.json:
    and tag with tools/radiant_crypto.py (the pure-Python AES-CMAC and SP
    800-108 KDF that mirror radiant_sec). A fan page 1 vector may carry
    `rounding` (target, steps, lowest): its requested speed must be the
-   rounding rule's result. This is the one encoder; tools/test_ecomp_vectors.py
+   rounding rule's result. Section 28 (the pairing pages 60 and 61, page
+   49 subpage 3, K_slot from a pairing exchange, K_auth and the page 1
+   X_AUTH window tag) is checked the same way. This is the one encoder; tools/test_ecomp_vectors.py
    keeps an independent transcription of the Phase 1b kind bytes as a
    cross-check, and runs this script under unittest discover.
 

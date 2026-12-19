@@ -400,9 +400,9 @@ is nothing to check.
 
 One procedure for every kind, so a rider learns it once and two makers' parts
 always meet. An app is never needed for it, and section 5.6 gives a second
-route that uses one. Message bytes, the RadiANT
-pairing channel and the final times are fixed in Phase 1. The times here are
-the proposed values.
+route that uses one. The RadiANT message bytes and timers are in
+[radiant-actuator.md](radiant-actuator.md) section 28.1 (owner ruling
+2026-12-18); the BLE bytes are in its section 23.8.
 
 **What the rider does:**
 
@@ -455,13 +455,14 @@ A remote with no light relies on the component's.
 
 | | BLE | RadiANT |
 |---|---|---|
-| Who calls | The remote advertises: connectable, *LE Limited Discoverable*, with service data under one RadiANT UUID | The component sends a pairing beacon on **one standard pairing channel** (frequency, network key, device type, period), only while its window is open |
-| Who answers | The component scans while its window is open, connects, and starts the pairing. It is the Bluetooth central and the GATT **server** | The remote listens there during its pairing action, and the X25519 exchange follows |
+| Who calls | The remote advertises: connectable, *LE Limited Discoverable*, with service data under one RadiANT UUID | The component shows its window **on its own operating channel**: page 60 joins its rotation while the window is open. There is no separate pairing channel, and the ANT pairing bit stays 0 |
+| Who answers | The component scans while its window is open, connects, and starts the pairing. It is the Bluetooth central and the GATT **server** | The remote searches with a wildcard device number and proximity search, skips a component with no window, and answers on page 61 with acknowledged data. The X25519 exchange follows |
 | What the call carries | *Ready to pair*, and *also has RadiANT* | *Window open*, for a remote or an app, and *also has BLE* |
-| After the pairing | The remote reads the component's service and keeps its handles | The component hands over its operating channel: device number, type, period and frequency |
+| After the pairing | The remote reads the component's service and keeps its handles | Nothing is handed over: the remote keeps the channel ID it found. The result frame names its slot, and its `Request Control` confirms the key |
 
-- Pairing beacons are sparse and their timing is random, so several open
-  windows in one room do not block each other.
+- On RadiANT each window is on its own component's channel, and a remote
+  near several open windows meets the nearest first (proximity search). Two
+  remotes answering one window fail it, as below.
 - **An app window** is an ordinary phone connection: the component
   advertises, and the phone connects and pairs.
 - **The role comes from the window, never from what the call says**, because
@@ -529,7 +530,9 @@ it), and confirms.
    - **BLE**: the other's address and its LE Secure Connections out-of-band
      data. The two then bond with each other by that data.
    - **RadiANT**: one new random slot key for both, and the component's
-     operating channel for the remote.
+     channel ID for the remote. How the app gives the remote these is its
+     maker's own (`Add Controller`, transport 0, in
+     [radiant-actuator.md](radiant-actuator.md) section 15.1).
 4. The app adds the slot with the ordinary *Controllers* command and the
    *rider remote* role. **The component opens no window**, and nothing is
    pressed on it.
@@ -547,5 +550,9 @@ After that the slot is like any other: the same role, limits, removal and
   product.
 - A printed code is a key. It goes where a passer-by cannot read it: inside
   the battery door, or on a card in the box.
-- The app's commands to the remote, and the format of the codes, are fixed
-  in Phase 1.
+- **No standard app command reaches a remote in v1** (owner ruling
+  2026-12-18, [radiant-actuator.md](radiant-actuator.md) section 28.3).
+  Every standard setting of a remote (its input map, its role, its removal,
+  teaching) is held by the component, so an app configures a remote through
+  the component. A maker's app may reach its own remote by its own means,
+  and the format of a printed code is the maker's.
