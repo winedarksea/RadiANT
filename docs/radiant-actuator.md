@@ -710,7 +710,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 3 | The maximum age is a **4-bit code** (10 ms x 2^(n-1), 0 = the component's default); the age so far is a uint8 in 10 ms. A controller does not retransmit a command whose age would pass 2.52 s. A BLE command always takes the default maximum age (common parameter 6) | 14.1 |
 | 4 | A burst names the **low byte of the session id** it was made for. A mismatch is answered *rejected: stale session* in the broadcast form of page 33, untagged and without a tag check, and page 48 follows. An `ri` frame has no room for it, so there a stale command is a bad tag | 6, 14.1, 14.4 |
 | 5 | Page 48 (which holds the session id) goes out **at least every 128 messages**, not 64. Discovery keeps one message in 64, the budget strength already plans with, and page 48 takes every second discovery slot | 13.3 |
-| 6 | The `ri` tag is **32 bits**, as ruled on 2026-12-15 (actuator plan ruling 28) and as section 10.1 already said. The 2026-12-18 brief for this phase mentioned 40 bits; the owner should confirm 32 | 14.4 |
+| 6 | The `ri` tag is **32 bits**, as ruled on 2026-12-15 (actuator plan ruling 28) and as section 10.1 already said. The 2026-12-18 brief for this phase mentioned 40 bits; the owner confirmed 32 on 2026-12-18 (section 11.1) | 14.4 |
 | 7 | The `ri` age is a **4-bit code in 100 ms steps**, rounded up, 15 = 1.5 s or more. For *pressed* and *held* it is the message's own age; for *released* it is the age of its press | 14.4 |
 | 8 | The `ri` form is **page 35**. Any RadiANT controller whose role may send *Input* may send it, `ri` or not | 14.4 |
 | 9 | A tagged response is **any 8-byte page followed by a tag packet**. The tag binds slot, session, the procedure's full counter and the page bytes. A controller ignores a non-terminal state that arrives after a terminal one for the same procedure, so a replayed earlier state cannot mislead it | 14.3 |
@@ -752,6 +752,17 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 45 | **Teach by buttons** has one grammar (section 16.6): open, choose, press, confirm, at most 30 s, no motion while it runs. Its result is an ordinary input map entry | 16.6 |
 | 46 | Strength's *set in progress* is strength's kind reason 64, a refinement of *blocked: busy* | 15.5 |
 | 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
+
+### 11.1 Owner rulings at the Phase 1 checkpoint (2026-12-18)
+
+| # | Ruling |
+|---|---|
+| 1 | The `ri` one-frame tag stays **32 bits** (decision 6) |
+| 2 | **One RF channel for every drivetrain** (RF 57 in v1). Two 120 Hz grids on one channel are separated by the 0-1 ms per-slot timing offset of the link review, tested at bench block B8; the announced-move plan is the fallback only if that fails. No channel is chosen at pairing |
+| 3 | **Strength page 1 is exempt** from the mode field and the last-procedure byte in v1 ([radiant-strength.md](radiant-strength.md)); resistance control (v2) adds both on page 14 |
+| 4 | **RadiANT history replies are tagged, not encrypted**, in v1: anyone in range can read them, as with the live pages they repeat. Earlier-session history stays BLE only |
+| 5 | Three gaps are settled in Phase 2 of the build plan, with research and bench tests as needed: the RadiANT pairing channel and beacon bytes, the `X_AUTH` counter scheme on a component's page 1, and how app-route commands reach a remote |
+
 
 ## 12. Common rules
 

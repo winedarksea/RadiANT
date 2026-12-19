@@ -1602,9 +1602,9 @@ option, and the one closer to ANT+ practice:
 13. **Gear Changer Data**: 8 fixed bytes, a 7-byte counters group and a
     records group, with the records sent apart at MTU 23.
 
-**Not settled here.** The RF channel of a drivetrain (one per drivetrain,
-chosen at pairing, or a rule that moves a master's phase) stays open for
-the owner (sections 5.1 and 8); the appendix uses RF 57 until then. The
+**Settled by the owner on 2026-12-18** (actuator section 11.1): every
+drivetrain uses RF 57; two grids on it are separated by the 0-1 ms
+per-slot timing offset, tested at bench block B8. **Not settled here.** The
 chord window rests on two benched windows, not on riders: block B8 records
 chord reliability. The teach-by-buttons grammar and the control
 description bytes are the common model's
