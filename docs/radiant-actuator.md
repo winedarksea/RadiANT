@@ -98,7 +98,7 @@ What follows from this:
   class A path.
 - **Commands are absolute first.** A retried "drop" must not raise the post.
   `SET_POSITION(LOWERED)` is safe to repeat; `TOGGLE` is not. Relative
-  commands (`STEP`, `TOGGLE`, `CYCLE`) exist as a secondary set, and each one
+  commands (`STEP`, `TOGGLE`) exist as a secondary set, and each one
   carries the procedure identity that makes a retry harmless (section 6).
 - **The state shown is the state reached.** Requested and actual are separate
   fields, so a head unit never shows "locked" for a fork that did not lock.
@@ -271,10 +271,13 @@ identified by **(controller slot, session id, procedure counter)**.
   using the first, the advance-before-use rule of `radiant_node_ident`. After
   a restart it starts at the reserved end.
 - **Procedure counter, BLE.** The component assigns a 16-bit procedure id
-  and returns it in the Control Point response. The link already gives order
-  and replay protection. A relative command (`STEP`, `TOGGLE`, `CYCLE`)
-  carries an 8-bit request sequence chosen by the controller, so a resend
-  after a lost response is recognised.
+  and sends it in the Status notification that follows the Control Point
+  response (section 15.3). The link already gives order and replay
+  protection. A relative command (`STEP`, `TOGGLE`, `INPUT`, and a kind's
+  relative commands) carries an 8-bit request sequence chosen by the
+  controller in its first parameter byte, so a resend after a lost response
+  is recognised. On RadiANT the byte is sent too (the low byte of the
+  counter), so the body is the same on both radios, and is not used.
 - **A repeat is answered, never re-executed.** If the component sees a
   procedure identity it already knows (on RadiANT a counter among the last 4
   it accepted from that slot, on BLE the same request sequence), it answers
@@ -320,18 +323,16 @@ guideline's result codes:
 
 | Lifecycle | Control Point result |
 |---|---|
-| Accepted (or already Completed for an instant command) | `0x01` Success, then the procedure id |
+| Accepted (or already Completed for an instant command) | `0x01` Success, then the command's response parameters, if any |
 | Rejected: unknown opcode | `0x02` Op Code Not Supported |
 | Rejected: bad parameter, out of range | `0x03` Invalid Parameter |
-| Rejected: stale session, Blocked, Expired | `0x04` Operation Failed, then the state and the reason (section 15.3) |
+| Rejected: stale session, Blocked, Expired | `0x04` Operation Failed |
 | Rejected: not permitted by role or authority | `0x05` Control Not Permitted |
 
-No profile result codes are defined: every refusal is a base code followed
-by the lifecycle state and the reason byte (section 15.3).
-
-Every later state is an `Equipment Component Status` notification carrying the
-procedure id, the state and the reason (the FTMS Fitness Machine Status
-pattern).
+No profile result codes are defined. Every result, a refusal included, is
+followed by an `Equipment Component Status` notification carrying the
+procedure id, the state and the reason byte, and so is every later state
+(the FTMS Fitness Machine Status pattern; section 15.3).
 
 **On RadiANT.** Page 33 carries the same response and is sent at every change
 of state, tagged towards the controller and repeated in the broadcast
@@ -1177,7 +1178,7 @@ on page 57.
 | 33 | Procedure status (broadcast, or tagged 2-packet burst) | component | M | 14.3 |
 | 34 | Event | component | M | 17 |
 | 35 | *Input*, one-frame form | controller | M (a kind that accepts *Input*) | 14.4 |
-| 36-47 | Reserved | | | |
+| 36-47 | Reserved for the security envelope ([radiant-security.md](radiant-security.md) section 3.8; decision 43) | | | |
 | 48 | Discovery: kind, session id, revisions | component | M | 18.1 |
 | 49 | Discovery: feature bits, policy, latency, communication loss, command set (subpages 0-2) | component | M | 18.2 |
 | 50 | Parameter descriptor | component | C (bit 2) | 19.1 |
@@ -1282,7 +1283,7 @@ counter-mode KDF `radiant_sec_kdf()`):
 | Item | Value |
 |---|---|
 | `K_slot` | 16 bytes per slot, in NVM on both sides. From the pairing exchange: `CMAC_PRK("RADIANT-act-slot\0" \|\| PK_lo \|\| PK_hi)`, PRK = `CMAC(0^128, DH)` as `radiant_sec_pair` already does; or from the app route (section 15.1, *Add Controller*) |
-| `K_open` | `CMAC(0^128, "RADIANT-act-open")`, the 16 ASCII bytes, no terminator: `2d6e3cf0c5e8b7f02f0a03f3a0d0ce71` (vector `kdf-open-key`) |
+| `K_open` | `CMAC(0^128, "RADIANT-act-open")`, the 16 ASCII bytes, no terminator: `f1b78d9eb0ab46c26cfb62cf767c501f` (vector `kdf-open-key`) |
 | Key id | Bytes 0-3 of `CMAC(K_slot, "id")`, the 2 ASCII bytes, as a uint32 LE (page 52) |
 | `K_sess` | `radiant_sec_kdf(K_slot, "act", session_id, devnum)`: the KDF block `0x01 \|\| "act" \|\| 0x00 \|\| session_id[4 LE] \|\| devnum[2 LE] \|\| 0x00 0x80` |
 | `B0` | 16 bytes, section 10.1. Byte 0 `0x08`, byte 1 the direction, byte 2 the device type, bytes 3-4 the device number, 5-8 the session id, 9 the slot, 10-13 the full counter, 14-15 the age field as sent |
@@ -1504,3 +1505,685 @@ refines.
 | 6-13 | Reserved |
 | 14 | Manufacturer |
 | 15 | None (a 4-bit field); `0xFF` in a byte |
+
+## 16. The *Input* class
+
+A controller reports a button pressed, held or released, and the component
+turns it into an action by its input map (section 8). The rules of a
+gesture are [radiant-shifting.md](radiant-shifting.md) section 3.4,
+normative for every kind; this section fixes the numbers. `INPUT` is opcode
+`0x08` (section 15.1); `ri` remotes may use page 35 (section 14.4).
+
+### 16.1 Controls and functions
+
+A **control id** (0-15) names one physical button of one controller. It is
+fixed by the controller's maker and never changes. A **function id** is
+what the maker suggests the button is for. One table for every kind, so a
+button pod's description means the same to every component it pairs with:
+
+| Function | Id | Default action (section 16.3) |
+|---|---|---|
+| Unassigned | `0x00` | None: the input map decides |
+| Auxiliary 1-8 | `0x01`-`0x08` | None. The input is counted and becomes an event (the kind's) |
+| Primary | `0x09` | The kind's main action: dropper *release, momentary*; suspension and fan *toggle* |
+| Increase | `0x0A` | `STEP(+1)`: firmer, faster, more |
+| Decrease | `0x0B` | `STEP(-1)` |
+| Mode | `0x0C` | None in v1 |
+| Reserved | `0x0D`-`0x0F` | |
+| Gear changer: harder, easier, front harder, front easier, front toggle, adjust | `0x10`-`0x15` | [radiant-shifting.md](radiant-shifting.md) section 3.4 |
+| Reserved | `0x16`-`0xEF` | Allocated in order, for every kind |
+| Manufacturer | `0xF0`-`0xFC` | Level X |
+| Reserved | `0xFD`-`0xFF` | |
+
+Function ids are **not** kind-local: a lever paired with a gear changer and
+a dropper describes itself once.
+
+### 16.2 Gestures and press ids
+
+- **Actions**: 0 released, 1 pressed, 2 held. Each message is its own
+  command with its own counter (or request sequence on BLE).
+- **The press id** is 8 bits, raised by one at every press of a control and
+  wrapping. The component keeps, per slot and control, the newest press id
+  it has accepted, P, and forgets it at a change of session. A press id q is
+  **new** when (q - P) mod 256 is 1-127, and otherwise **used**
+  ([radiant-shifting.md](radiant-shifting.md) section 5.4).
+- **The press age** (`INPUT` parameter 5) is the time since the press began,
+  sent on *released* and 0 on *pressed* and *held*. A *released* with a new
+  press id and a press age inside the maximum age counts as one short press
+  (rule 5 of shifting section 3.4).
+- **On page 35** the press id travels as its low 2 bits and is extended as
+  section 14.4 says; the age code of a *released* is the press age.
+- **Keep-alives.** A held control sends *held* at the component's declared
+  keep-alive interval (the kind's declaration 17). A gesture with no *held*
+  or *released* for 3 intervals ends, as a momentary release does (section
+  9).
+
+### 16.3 The input map entry (common parameter 9)
+
+The input map is a list parameter: one entry per index, **5 bytes**, as
+`Set Parameter` (`0x22`, id 9, index, 5 value bytes) writes it and page 51
+reads it. An entry whose byte 0 is `0xFF` is empty; writing all five bytes
+`0xFF` deletes an entry. The list length in the descriptor is the number of
+entries the component holds (the gear changer's feature bit 23 says it
+takes more than its default map).
+
+| Byte | Field |
+|---|---|
+| 0 | Bits 0-3 controller slot (15 = any controller). Bits 4-5 selector: 0 byte 1 is a control id, 1 byte 1 is a function id. Bits 6-7 pattern: 0 press, 1 long press, 2 double press, 3 chord |
+| 1 | The control id (0-15) or the function id (section 16.1) |
+| 2 | For a chord: bits 0-3 the second control id, bits 4-7 its slot (15 = the same slot). `0xFF` for any other pattern |
+| 3 | Bits 0-3 action: 0 nothing (an event only), 1 step by *n*, 2 go to *g* (`SET_POSITION` or the kind's absolute command), 3 toggle, 4 trim by *n*, 5 set mode *m*, 6 apply preset *p*, 7 stop, 8 the kind's momentary action (dropper: release while held), 9 front toggle (gear changer), 10-13 reserved, 14 manufacturer, 15 reserved. Bits 4-7 target: 0 this component, 1-14 the member with that index in its group (page 55), 15 reserved |
+| 4 | Value: *n* as sint8, *g*, *m* or *p* as uint8; `0xFF` when the action takes none |
+
+The pattern codes (0 press, 1 long, 2 double, 3 chord) are also the ones
+the gear changer's event 16 carries. **The most exact entry wins**: a slot's
+control id, then a slot's function, then a function from any controller
+(shifting section 3.5). The timing of long, double and chord patterns is the
+kind's (the gear changer's parameters 19-25).
+
+### 16.4 The control description (`Describe Controller`, `0x02`)
+
+A controller describes itself once, when it pairs, and again only when its
+revision changes. Each `Describe Controller` command carries one 7-byte
+record; byte 0 is the record number.
+
+| Record | Bytes 1-6 |
+|---|---|
+| 0, header | 1 revision, uint8, raised whenever the description changes. 2 bits 0-1 side (0 not stated, 1 left, 2 right, 3 centre; a hint only), bits 2-6 the number of controls, 0-16, bit 7 reserved. 3-4 manufacturer id, uint16 (page 80's). 5-6 model number, uint16 (page 80's) |
+| 1-6, controls | Three pairs (control id, function id): bytes 1-2, 3-4, 5-6, in the order of the controls. Record *r* holds controls 3(*r*-1) to 3(*r*-1)+2 of the list. An unused pair is `0xFF 0xFF` |
+| 7, identity | 1-4 fixed identity, uint32: the controller's own serial or a random value drawn once at manufacture, so a second pairing of the same controller replaces its slot. 5-6 reserved |
+
+- A controller sends record 0, then as many control records as it needs,
+  then record 7. The component keeps the description with the slot.
+- `Request Control` names the revision. A component that does not hold that
+  revision for the slot answers it *rejected: not configured* (reason 13);
+  the controller sends its records and asks again. A pairing always ends
+  with a full description.
+- On BLE the identity is the bond's identity address; record 7 is then
+  optional.
+
+### 16.5 The resolved assignment (common parameter 10)
+
+After a description, and whenever its map changes, a component tells each
+controller what its controls do. Common parameter 10 is a read-only list
+indexed by slot × 16 + control id. Each value is 4 bytes:
+
+| Byte | Field |
+|---|---|
+| 0 | Byte 3 of the entry that applies to a press (action and target), or `0xFF` for *no assignment* |
+| 1 | That entry's value (byte 4), or `0xFF` |
+| 2 | The patterns the component listens for on this control: bit 0 press, bit 1 long press, bit 2 double press, bit 3 chord; bits 4-7 reserved |
+| 3 | Source: 0 the kind's default map, 1 an entry of the input map, 2 none |
+
+A component sends the rows of a slot's controls to that controller,
+tagged, as page 51 answers, after it accepts a description. A controller or
+an app reads them again with `Get Parameter`.
+
+### 16.6 Teach by buttons
+
+Optional (the kind's feature bit; the gear changer's is 24). One grammar for
+every kind, so a rider learns it once:
+
+1. **Open.** A teach action at the component, which the maker documents and
+   which is never the pairing action. The component enters mode 5 *setup*
+   and shows *teach open*. Nothing moves until teach ends. Inputs from
+   other slots are answered *blocked: mode*.
+2. **Choose.** Each short action at the component steps through the kind's
+   teach list, and the component shows which is chosen. The list is the
+   kind's: gear changer harder, easier, front toggle, adjust, none; dropper
+   release; suspension firmer, softer, toggle; fan faster, slower, toggle.
+3. **Press.** The rider presses the controller's control once. The component
+   shows that it heard it. A second control pressed replaces the first.
+4. **Confirm.** A long action at the component writes one input map entry:
+   that slot and control id, pattern *press*, the chosen action. It replaces
+   any entry for the same slot, control and pattern. The component sends
+   event 14 *input map changed* and leaves *setup*.
+5. **Abandon.** 30 s with no step, or a change of session, ends teach with
+   nothing written.
+
+Teach writes nothing an app could not write with `Set Parameter`; it exists
+so that two identical pods with no side can get opposite jobs without an
+app.
+
+## 17. Page 34: events
+
+| Byte | Field |
+|---|---|
+| 0 | 34 |
+| 1-2 | Event number, uint16, wrapping, per session (encoding rule 1). The session id orders sessions |
+| 3 | Event code: common 0-15, the kind's 16-239, `0xF0`-`0xFC` manufacturer |
+| 4-7 | Data, by code; unused bytes `0xFF` |
+
+The component keeps a ring of the last 16 events (feature bit 6), read by
+RACP on BLE and by a page 70 record request on RadiANT. A new event goes
+out twice in the 8 messages after it (section 13.3). On BLE the Event
+characteristic carries bytes 1-7.
+
+| Code | Event | Data (bytes 4-7) |
+|---|---|---|
+| 0 | End of a record transfer (RadiANT answer to an RACP request) | RACP opcode; response code (the SIG values); number of records sent, uint16 |
+| 1 | Procedure ended | Slot; lifecycle state; reason or completion basis; request opcode |
+| 2 | Automatic change | Decision reason (section 12.7); value before; value after (the kind's main value: position, setting, speed); `0xFF` |
+| 3 | Fault raised | Page 53 bytes 3-6 |
+| 4 | Fault cleared | Page 53 bytes 3-6 |
+| 5 | Mode changed | Mode before; mode after; slot that changed it (`0xFE` the component's own controls, `0xFF` the component); command reason class |
+| 6 | Controller added | Slot; role; transport (0 RadiANT, 1 BLE); route (0 window, 1 open pairing, 2 app) |
+| 7 | Controller removed | Slot; role; cause (0 command, 1 reset at the component, 2 replaced by the same identity); `0xFF` |
+| 8 | Pairing refused | Role asked; reason (28 controllers full, 2 not permitted); transport; `0xFF` |
+| 9 | Calibration changed | Routine; result (0 done, 1 failed); `0xFF`; `0xFF` |
+| 10 | Lock changed | Lock state after (the kind's); slot (`0xFE` local); `0xFF`; `0xFF` |
+| 11 | Fallback entered | Cause: 0 communication loss, 1 an input lost, 2 battery, 3 fault; behaviour (as page 49); `0xFF`; `0xFF` |
+| 12 | Override started | Slot (`0xFE` the component's own controls); timeout, uint16, 1 s (0 none); `0xFF` |
+| 13 | Override ended | Cause: 0 timeout, 1 the overriding controller's next command, 2 a preset; `0xFF` x3 |
+| 14 | Input map changed | Entry index; source (0 `Set Parameter`, 1 teach, 2 the kind's automatic chord entry); slot of the change (`0xFE` local); `0xFF` |
+| 15 | Session started | Cause: 0 power loss, 1 battery swap, 2 fault reset, 3 wake without retained state; `0xFF` x3 |
+
+## 18. Discovery: pages 48 and 49
+
+### 18.1 Page 48
+
+| Byte | Field |
+|---|---|
+| 0 | 48 |
+| 1 | Component kind (section 12.1) |
+| 2-5 | Session id, uint32 (section 6) |
+| 6 | Configuration revision, uint8, wrapping: raised when a declaration, a descriptor, a limit or a calibration changes (section 12.16) |
+| 7 | State revision, uint8, wrapping: raised when the controller table, the input map or a preset changes |
+
+### 18.2 Page 49
+
+Byte 1 is the subpage. A controller asks for one with page 70, descriptor
+byte 1.
+
+| Subpage | Bytes 2-7 |
+|---|---|
+| 0, features | 2-5 feature bits, uint32 (section 4; 16-31 the kind's). 6 profile version, 1. 7 controller table size (slots, 1-15) |
+| 1, policy | 2 policy: bits 0-1 pairing policy (0 windowed, 1 open, 2 app route only, 3 reserved); bit 2 a remote window by the component's button; bit 3 the app route (*Add Controller*); bit 4 BLE needs security level 4; bit 5 speaks BLE; bit 6 speaks RadiANT; bit 7 reserved. 3 the role open pairing grants (section 15.6; `0xFF` none). 4 latency class: bits 0-3 RadiANT, bits 4-7 BLE; each 0 A, 1 B, 2 C, 3 D, 14 no command class, 15 the radio is absent. 5 communication-loss behaviour: 0 hold, 1 safe after T, 2 end momentary, 14 not applicable. 6-7 T, uint16, 1 s (`0xFFFF` none) |
+| 2, command set | 2-3 bitmap of opcodes `0x00`-`0x0F` (bit *n* = opcode *n*). 4-5 bitmap of the kind's `0x10`-`0x1F`. 6-7 bitmap of `0x20`-`0x2F` |
+| 3-255 | Reserved |
+
+### 18.3 Feature bits
+
+Section 4 lists bits 0-15. Bits 16-31 are the kind's, and bit 31 of every
+kind stays reserved. A component that accepts *Input* says so in its
+command set (opcode `0x08`), not by a feature bit.
+
+## 19. Parameters: pages 50 and 51
+
+### 19.1 Page 50, the descriptor
+
+| Byte | Field |
+|---|---|
+| 0 | 50 |
+| 1 | Parameter id: 1-15 common, 16-239 the kind's, `0xF0`-`0xFC` manufacturer |
+| 2 | Subpage |
+| 3-7 | By subpage |
+
+| Subpage | Bytes 3-7 |
+|---|---|
+| 0, form | 3 type: 0 uint8, 1 sint8, 2 uint16, 3 sint16, 4 uint24, 5 uint32, 6 enumeration (uint8, names on the name subpages), 7 boolean (uint8 0-1), 8 bytes (a record of fixed length). 4 flags: bit 0 writable, bit 1 a list, bit 2 set only while *stationary*, bit 3 persists across power loss, bits 4-6 the class of `Set Parameter` (0 Configuration, 1 Mode, 2 Service, 3 Motion), bit 7 reserved. 5 unit (below). 6 list length (0 for a scalar). 7 value length in bytes, 1-5 |
+| 1, minimum | 3-7 the value, in the parameter's type, little-endian, `0xFF` padding |
+| 2, maximum | The same |
+| 3, step | The same |
+| 4, default | The same (`0xFF` fill: no default, the maker's) |
+| `0x10`-`0x13`, name | 3 entry: `0xFF` the parameter's own name, or an enumeration value. 4-7 bytes 4*n* to 4*n*+3 of the UTF-8 name (*n* = subpage - `0x10`), `0x00` padding. At most 16 bytes |
+
+Units: 0 none, 1 %, 2 s, 3 0.1 s, 4 10 ms, 5 ms, 6 mm, 7 0.1 mm, 8 0.01 mm,
+9 hPa, 10 0.1 hPa/s, 11 0.1 °C, 12 0.01 °C, 13 N, 14 m/s x 0.01, 15
+degree, 16 count, 17-239 reserved, `0xFF` see the name.
+
+`Get Parameter Descriptor` with subpage `0xFF` is answered with subpages 0-4
+and every name subpage that has text.
+
+### 19.2 Page 51, the value
+
+| Byte | Field |
+|---|---|
+| 0 | 51 |
+| 1 | Parameter id |
+| 2 | Index, for a list; `0xFF` for a scalar |
+| 3-7 | Value, little-endian, its length from the descriptor; unused bytes `0xFF` |
+
+`Set Parameter` and `Get Parameter` carry no index byte for a scalar
+(section 15.1).
+
+### 19.3 Common parameters
+
+| Id | Parameter | Type, unit | Default |
+|---|---|---|---|
+| 1 | Override timeout (section 8, rule 2) | uint16, 1 s; 0 = until told otherwise | 0; a fan 600 (10 min) |
+| 2 | Communication-loss time T (section 9) | uint16, 1 s | The maker's |
+| 3 | Communication-loss behaviour | Enumeration, page 49 subpage 1 byte 5 | The maker's |
+| 4 | Pairing policy | Enumeration, page 49 subpage 1 byte 2 bits 0-1 | The maker's |
+| 5 | Stationary hold after a confirmation at the component (section 12.9) | uint16, 1 s | 60 |
+| 6 | Default maximum age of a command (section 6) | uint16, 10 ms | The maker's |
+| 7 | Timeout of an input heard by direct listening (section 12.3) | uint16, 10 ms | The maker's |
+| 8 | Group id (page 55) | uint8; `0xFF` none | `0xFF` |
+| 9 | Input map entry | List; 5 bytes (section 16.3) | The kind's default map |
+| 10 | Resolved assignment | List, read only; 4 bytes (section 16.5) | |
+| 11-15 | Reserved | | |
+
+A parameter a kind needs and this table lacks is the kind's own, from 16.
+The input timing parameters are the gear changer's (decision 35).
+
+## 20. Sessions, faults, usage, presets, statistics: pages 52-56
+
+### 20.1 Page 52, sessions
+
+Byte 1 selects the row: `0xFF` the summary (public), 0-14 a slot's row
+(private: answered only to a slot, tagged).
+
+| Row | Bytes 2-7 |
+|---|---|
+| Summary (`0xFF`) | 2 activity state: 0 stationary, 1 active, 2 unknown. 3 slots in use. 4 slots in total. 5 the slot that holds authority now (`0xFF` none). 6 pairing window: 0 closed, 1 remote, 2 app. 7 reserved |
+| Slot *n* | 2 bits 0-3 role, bit 4 transport (0 RadiANT, 1 BLE), bit 5 control session active, bit 6 control description held, bit 7 reserved. 3-4 bytes 0-1 of the key id (RadiANT) or of the identity address (BLE). 5 battery level, % (`0xFF` unknown, `0xFD` no battery). 6 battery status: 0 ok, 1 low, 2 critical, `0xFF` unknown. 7 control description revision (`0xFF` none) |
+
+On BLE the summary is Status record `0x03`; the rows are read with `Query`.
+
+### 20.2 Page 53, faults and failed tags
+
+Record type 0, faults, is the layout of
+[radiant-future-components.md](radiant-future-components.md) section 2.14,
+unchanged. Record type 1 holds the failed-tag counts of section 10.1:
+
+| Byte | Field |
+|---|---|
+| 0 | 53 |
+| 1 | Bits 0-3 reserved (0). Bits 4-7 record type 1 |
+| 2 | Slot, 0-14, or `0xFF` for the total |
+| 3-5 | Frames that failed their tag, uint24, saturating at `0xFFFFFC`, since the session began |
+| 6 | Frames the rate cap left unverified, uint8, saturating at `0xFC`. The total row only; `0xFF` in a slot row |
+| 7 | Reserved |
+
+The total row is public, the slot rows private. A frame dropped at check 2
+of section 14.1 (no such slot) counts in the total only.
+
+### 20.3 Page 54, usage and service (O)
+
+| Byte 2 record | Bytes 3-7 |
+|---|---|
+| Byte 1 = 0, usage | 2-3 operating time, uint16, 1 h, saturating. 4-6 motions completed, uint24, wrapping. 7 reserved |
+| Byte 1 = 1, service | 2-3 days since the last service, uint16. 4-5 service interval, days (`0xFFFF` none). 6-7 days since the last calibration (`0xFFFF` never) |
+
+### 20.4 Page 55, coordination and presets (C, bits 4 and 5)
+
+| Byte 1 | Bytes 2-7 |
+|---|---|
+| 0, group | 2 group id (`0xFF` none). 3 this component's index in the group, 1-14. 4 members configured. 5 bit 0 this component is the group's primary or coordinator; bits 1-7 reserved. 6-7 reserved |
+| 1, preset | 2 preset index, 0-14. 3 bit 0 active now, bit 1 defined; bits 2-7 reserved. 4-7 the preset's value in the kind's main unit (position %, setting id, pressure hPa as uint16, speed %), `0xFF` padding |
+
+Preset names are the names of the kind's preset parameter, when it has one.
+
+### 20.5 Page 56, statistics (O, bit 7)
+
+| Byte | Field |
+|---|---|
+| 0 | 56 |
+| 1 | Statistic id: none defined in v1; `0xF0`-`0xFC` manufacturer |
+| 2 | Index, for a statistic with several values; `0xFF` otherwise |
+| 3-6 | Value, uint32 |
+| 7 | Reserved |
+
+## 21. Page 57: declarations
+
+The layout is [radiant-future-components.md](radiant-future-components.md)
+section 2.12: byte 1 the id (1-15 common, 16-239 the kind's, `0xF0`-`0xFC`
+manufacturer), bytes 2-7 the value. Common ids 1 position, 2
+activity-state sources and 3 measured quantities are as defined there. One
+is added:
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 4 | Power source (M) | 2 source: 0 replaceable battery, 1 rechargeable battery, 2 mains, 3 the vehicle's battery or bus, 4 harvested, `0xFF` unknown. 3 bit 0 page 82 and the Battery Service are sent; bits 1-7 reserved. 4-7 reserved |
+
+A kind on the standby grid (dropper, suspension, gear changer) declares its
+wake sources, awake time, keep-alive interval and standby beacon interval as
+its declaration 17, in the gear changer's layout
+([radiant-shifting.md](radiant-shifting.md) section 5.3). Byte 5 (steps that
+may wait) is `0xFF` on a kind without steps.
+
+## 22. Page 70: requests
+
+**An ordinary request** is the ANT+ request page, command type 1, with the
+entry selector in its descriptor bytes:
+
+| Byte | Field |
+|---|---|
+| 0 | 70 |
+| 1-2 | Slave serial number (`0xFFFF`: none) |
+| 3 | Descriptor byte 1: the id (a declaration, parameter, record type, subpage or slot); `0xFF` none |
+| 4 | Descriptor byte 2: the entry (a list index, a name subpage); `0xFF` all |
+| 5 | Requested transmission response: bits 0-6 times to send, bit 7 acknowledged |
+| 6 | Requested page number |
+| 7 | Command type: 1 request data page |
+
+| Page asked | Byte 3 | Byte 4 |
+|---|---|---|
+| 49 | Subpage | `0xFF` |
+| 50 | Parameter id | Subpage (`0xFF` all) |
+| 51 | Parameter id | Index (`0xFF` a scalar or all) |
+| 52 | Slot (`0xFF` the summary) | `0xFF` |
+| 53 | Record type | Record index (`0xFF` all) |
+| 57 | Declaration id (`0xFF` all) | Entry (`0xFF` all) |
+| The kind's | As the kind says; `0xFF` | `0xFF` |
+
+**A record request** (command type `0x40`) carries an RACP operation:
+
+| Byte | Field |
+|---|---|
+| 0 | 70 |
+| 1-2 | Operand, uint16 (an event number, or the kind's record id) |
+| 3 | RACP opcode (SIG): 1 report stored records, 3 abort, 4 report number of stored records |
+| 4 | Operator (SIG): 1 all, 3 greater than or equal to the operand, 5 first, 6 last. *Less than or equal* and *within range* are BLE only |
+| 5 | Requested transmission response, as above |
+| 6 | Filter type: `0x01` event number; the kind's streams from `0x10` |
+| 7 | `0x40` |
+
+The answer is the records (page 34 for events, the kind's pages for its
+streams), then event 0 *end of a record transfer*. A record request needs a
+slot. A controller sends page 70 by itself only for public pages; through
+the `Query` command (`0x03`, parameters = bytes 1-7) the answer is tagged and
+private pages are allowed.
+
+## 23. The GATT service
+
+### 23.1 UUIDs
+
+Every UUID is the RadiANT base `CCA4xxxx-D02F-4955-9D18-249D5C55801B` with
+the alias below ([radiant-dual-radio.md](radiant-dual-radio.md) section
+5.1). The registry holds the same table
+([profile-registry.md](profile-registry.md#gatt-uuid-aliases)).
+
+| Alias | Name | Properties | Level |
+|---|---|---|---|
+| `0x0001` | Equipment Component Service | Primary service | M |
+| `0x0002` | Equipment Component Feature | Read (Read Long) | M |
+| `0x0003` | Equipment Component Control Point | Write, Indicate | M |
+| `0x0004` | Equipment Component Status | Notify | M |
+| `0x0005` | Equipment Component Event | Notify | M |
+| `0x0006` | Reserved | | |
+| `0x0007` | Equipment Controller Call (advertising service data of a controller asking to pair) | | O |
+| SIG `0x2A52` | Record Access Control Point | Write, Indicate | C (bit 6) |
+| `0x0110` | Seatpost Data | Read, Notify | kind 1 |
+| `0x0120` | Suspension Data | Read, Notify | kind 2 |
+| `0x0130` | Brake Data | Read, Notify | kind 3 |
+| `0x0140` | Aero Element Data | Read, Notify | kind 4 |
+| `0x0150` | Tire Actuator Data | Read, Notify | kind 5 |
+| `0x0160` | Strength Data | Read, Notify | kind 6 |
+| `0x0161` | Strength Attempt Data | Notify | kind 6 |
+| `0x0162` | Strength Set Data | Notify | kind 6 |
+| `0x0163` | Strength Live Data | Notify | kind 6, O |
+| `0x0170` | Gear Changer Data | Read, Notify | kind 7 |
+| `0x0180` | Fan Data | Read, Notify | kind 8 |
+
+A kind's aliases are `0x0100 + 16 x kind` to `+ 15`. The Battery Service
+(`0x180F`) and Device Information (`0x180A`) are the SIG's.
+
+### 23.2 Data characteristics
+
+Each kind's Data carries the fields of its primary page (and of its
+mandatory pages) without SEQ, in page order, after a uint16 of flags. Each
+optional group follows when its flag bit is set, in flag-bit order, and a
+characteristic grows only at its end (section 12.2). One notification is one
+snapshot. The layouts are the kind's: dropper 24.5, suspension 25.5, the
+other kinds in their documents.
+
+### 23.3 Control Point
+
+A write is one command body: the opcode and its parameters, exactly as
+bytes 8-15 of page 32 carry them, without the `0xFF` padding. The
+indication is section 15.3's. The CCCD and the write need security mode 1
+level 2 (level 4 where page 49 says so; section 10.2).
+
+### 23.4 Status
+
+Each notification is one record: a code byte, then its fields.
+
+| Code | Record | Fields |
+|---|---|---|
+| `0x01` | Procedure | Slot; procedure id, uint16; request opcode; lifecycle state; reason or completion basis; progress, %; time remaining, uint8, 1 s (as page 33) |
+| `0x02` | Faults changed | Page 53 bytes 2-6 of the most severe present fault (count 0 and `0xFF` x3 when none) |
+| `0x03` | Sessions | Page 52 summary bytes 2-6 |
+| `0x04` | Mode or lock | Mode; lock state (the kind's, `0xFF` none); slot that changed it |
+| `0x05` | Revisions | Session id, uint32; configuration revision; state revision |
+| `0x06`-`0xEF` | Reserved | |
+
+### 23.5 Event
+
+Page 34 bytes 1-7: event number, code, data.
+
+### 23.6 RACP
+
+The SIG Record Access Control Point, with the operators of section 22 and
+the filter types `0x01` event number and `0x10` onwards the kind's streams.
+An operator without an operand may carry one filter-type byte to name the
+stream; with none it means events. The records go out as Event
+notifications (events) or the kind's Data with its *stored* flag (streams).
+A write needs a slot.
+
+### 23.7 Feature
+
+Read Long, static until the configuration revision changes.
+
+| Bytes | Field |
+|---|---|
+| 0 | Component kind |
+| 1 | Profile version, 1 |
+| 2-5 | Feature bits, uint32 |
+| 6-9 | Session id, uint32 |
+| 10 | Configuration revision |
+| 11 | State revision |
+| 12 | Policy (page 49 subpage 1 byte 2) |
+| 13 | Role open pairing grants |
+| 14 | Latency classes |
+| 15 | Communication-loss behaviour |
+| 16-17 | T, uint16, 1 s |
+| 18-23 | Command set: three uint16 bitmaps (`0x00`-`0x0F`, `0x10`-`0x1F`, `0x20`-`0x2F`) |
+| 24 | Controller table size |
+| 25 onwards | Declaration records, 7 bytes each (page 57 bytes 1-7) |
+
+### 23.8 Advertising
+
+A component advertising the service puts **service data** under the
+service UUID: byte 0 the kind; byte 1 flags: bit 0 a remote pairing window
+is open, bit 1 also speaks RadiANT, bit 2 an app window is open, bits 3-7
+reserved; bytes 2-3 the position (declaration 1 bytes 2-3). A controller
+asking to pair (the guideline's pairing call) advertises service data under
+alias `0x0007`: one byte, the role it asks for.
+
+## 24. Dropper seatpost (kind 1, `0x73`)
+
+### 24.1 Feature bits and declarations
+
+Kind feature bits: 16 latched release, 17 momentary release, 18 timed
+release, 19 targeted release, 20 conditional release, 21 measurement
+records (page 3), 22-31 reserved. Position sensing is common bit 0; a
+powered post sets common bit 3.
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 16 | Post (M) | 2 type: 0 other, 1 hydraulic with an electric valve (release only), 2 mechanical (release only), 3 powered both ways, `0xF0`-`0xFC` manufacturer. 3 default release kind (as `RELEASE` byte 0). 4-5 travel, uint16, 0.1 mm (`0xFFFF` unknown). 6-7 maximum release time, uint16, 0.1 s (0 none) |
+| 17 | Wake and hold (M) | The gear changer's layout (section 21) |
+
+### 24.2 Pages
+
+**Page 1, post state (M).**
+
+| Byte | Field |
+|---|---|
+| 0 | 1 |
+| 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.7: 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 5 setup) |
+| 2 | Position, %, 0 lowered to 100 extended (`0xFF` unknown, `0xFE` not available) |
+| 3 | Requested position, %. Meaningful only when *request present* is 1 |
+| 4 | Bits 0-2 release: 0 holding, 1 released (latched), 2 released (momentary), 3 released (timed), 4 released (targeted), 5 released (conditional), 6 pending, 7 unknown. Bit 3 moving. Bit 4 fault present. Bit 5 rider override active. Bit 6 request present. Bit 7 locked |
+| 5 | Last procedure (section 12.8): bits 0-3 state, bits 4-7 slot |
+| 6 | Bits 0-1 position basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 at fallback by rule. Bits 3-7 reserved |
+| 7 | `X_AUTH` tag byte, or `0xFF` |
+
+**Page 2, height and counts (M).**
+
+| Byte | Field |
+|---|---|
+| 1 | Bits 0-3 SEQ. Bits 4-7 reserved |
+| 2-3 | Height above lowered, uint16, 0.1 mm (`0xFFFF` unknown, `0xFFFD` not supported) |
+| 4-5 | Travel, uint16, 0.1 mm (`0xFFFF` unknown) |
+| 6 | Release count, uint8, wrapping |
+| 7 | Decision reason of the last automatic change (section 12.7; `0xFF` none since boot) |
+
+**Page 3, measurement records (O, bit 21)**: section 12.6.
+
+### 24.3 Commands
+
+| Opcode | Command | Parameters |
+|---|---|---|
+| `0x10` | `RELEASE` | 0 release kind: 0 latched, 1 momentary, 2 timed, 3 targeted, 4 conditional, `0xFF` the declared default. 1-2 argument: timed, the duration, uint16, 0.1 s; targeted, the target % in byte 1 (byte 2 `0xFF`); conditional, the condition in byte 1 (0 the post has settled, 1 fully extended, 2 fully lowered, `0xF0`-`0xFC` manufacturer); otherwise `0xFF`. 3 [reason] |
+| Common | `HOLD` (`0x2C`) | Ends a release where the post is |
+| Common | `SET_POSITION` (`0x29`) | Semantic id: 0 lowered, 1 extended, 16-31 custom 1-16 (preset heights) |
+| Common | `MOVE_TO` (`0x28`) | A powered post moves; a passive post with position sensing does a targeted release; otherwise *rejected: not supported* |
+| Common | `KEEP_ALIVE` (`0x04`), `STOP`, `CANCEL`, `SET_MODE`, `LOCK`, `UNLOCK`, `INPUT` | As the common model |
+
+A momentary release is kept alive by `KEEP_ALIVE` or by *held* inputs, and
+ends as section 9 says. An input on the *primary* function with no map entry
+is a momentary release.
+
+### 24.4 Parameters and events
+
+| Id | Parameter | Type, unit | Default |
+|---|---|---|---|
+| 16 | Default release kind | Enumeration (as `RELEASE` byte 0) | Declaration 16 byte 3 |
+| 17 | Timed release duration | uint16, 0.1 s | The maker's |
+| 18 | Maximum release time | uint16, 0.1 s; 0 none | Declaration 16 bytes 6-7 |
+| 19 | Settle time of a conditional release | uint8, 10 ms | The maker's |
+
+| Code | Event | Data |
+|---|---|---|
+| 16 | Release ended | Slot; cause: 0 a command, 1 *released* input, 2 keep-alives lost, 3 the timer, 4 target reached, 5 condition met, 6 maximum release time, 7 link lost; duration, uint16, 0.1 s |
+
+### 24.5 Seatpost Data (BLE)
+
+Flags, uint16. Then always: mode (uint8), position, requested position,
+page 1 byte 4, last procedure, page 1 byte 6, height (uint16), travel
+(uint16), release count, decision reason. Bit 0: measurement records (a
+count, then 6-byte records). Bits 1-15 reserved.
+
+## 25. Suspension (kind 2, `0x74`)
+
+### 25.1 Feature bits and declarations
+
+Kind feature bits: 16 travel page (page 2), 17 measurement records (page 3),
+18-31 reserved.
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 16 | Element (M) | 2 type: 0 other, 1 fork, 2 rear shock, 3 seatpost suspension, 4 stem, `0xF0`-`0xFC` manufacturer. 3 number of settings, 1-16. 4 bits 0-1 power-loss behaviour: 0 holds, 1 opens, 2 firms, 3 unknown; bit 2 the fallback is *hold*; bits 3-7 reserved. 5 fallback setting (semantic id, when bit 2 is 0). 6-7 total travel, uint16, 0.1 mm (`0xFFFF` unknown) |
+| 17 | Wake and hold (M) | The gear changer's layout (section 21) |
+| 18 | Setting list entry (M), one per setting | 2 entry index. 3 number of entries. 4 semantic id: 0 open, 1 support (pedal), 2 firm, 3 lock, 16-31 custom 1-16, `0xF0`-`0xFC` manufacturer; ids 0-3 at most once. 5 firmness rank, 0 softest. 6-7 reserved |
+
+### 25.2 Pages
+
+**Page 1, suspension state (M).**
+
+| Byte | Field |
+|---|---|
+| 0 | 1 |
+| 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.7) |
+| 2 | Setting, semantic id (`0xFF` unknown) |
+| 3 | Requested setting. Meaningful only when *request present* is 1 |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bit 6 request present. Bit 7 locked |
+| 5 | Last procedure: bits 0-3 state, bits 4-7 slot |
+| 6 | Decision reason of the last automatic change (`0xFF` none since boot) |
+| 7 | `X_AUTH` tag byte, or `0xFF` |
+
+**Page 2, travel (C, bit 16).**
+
+| Byte | Field |
+|---|---|
+| 1 | Bits 0-3 SEQ. Bits 4-7 reserved |
+| 2 | Travel in use, % of total (sag, or the live position), `0xFF` unknown |
+| 3-4 | Travel in use, uint16, 0.1 mm |
+| 5-6 | Total travel, uint16, 0.1 mm |
+| 7 | Reserved |
+
+**Page 3, measurement records (O, bit 17)**: section 12.6.
+
+### 25.3 Commands
+
+`SET_POSITION(semantic id)` is the primary command. `STEP(n)` moves *n*
+settings by firmness rank (positive firmer), saturating at the ends with
+*blocked: at limit*. `TOGGLE` goes between *open* and the toggle setting
+(parameter 16). `STOP`, `CANCEL`, `SET_MODE`, `LOCK`, `UNLOCK`, `INPUT` as the
+common model. No kind opcodes in v1.
+
+### 25.4 Parameters and events
+
+| Id | Parameter | Type | Default |
+|---|---|---|---|
+| 16 | Toggle setting: the setting `TOGGLE` goes to from *open* | Semantic id | 2 firm, or the firmest below lock |
+
+No kind events in v1: changes are common events 1 and 2.
+
+### 25.5 Suspension Data (BLE)
+
+Flags, uint16. Then always: mode, setting, requested setting, page 1 byte 4,
+last procedure, decision reason. Bit 0: travel (travel %, travel uint16,
+total uint16). Bit 1: measurement records. Bits 2-15 reserved.
+
+## 26. Reference vectors
+
+`tests/vectors/ecomp/` holds one JSON file per kind and `common.json`. The
+schema is in that directory's `README.md`; `tools/check_ecomp_vectors.py`
+re-encodes every vector it can and recomputes every tag. Each vector names
+the section it pins. The crypto vectors use the fixed test key of the
+README, never a real key.
+
+## 27. Where each requested addition went
+
+| Source item | Here |
+|---|---|
+| future-components 7.1 kind | 12.1, 18.1, 23.7 |
+| 7.2 kind feature bits | 12.1, 18.3 |
+| 7.3 requirement levels | 12.2 |
+| 7.4 retire and replace | 12.2 |
+| 7.5 decisions outside RadiANT | 12.3 |
+| 7.6 encoding rules | 12.4 |
+| 7.7 page categories and SEQ | 12.5 |
+| 7.8 measurement records | 12.6 |
+| 7.9 command reasons | 12.7 |
+| 7.10 last procedure, page 33 | 12.8, 14.3 |
+| 7.11 completion basis | 12.8 |
+| 7.12 activity state | 12.9 |
+| 7.13 group outcomes | 12.10 |
+| 7.14 report without command; no Motion class | 12.11 |
+| 7.15 lock | 12.12 |
+| 7.16 power-loss behaviour | 12.13 |
+| 7.17 direction as a capability | 12.14, 15.5 |
+| 7.18 validity and execution | 12.15 |
+| 7.19 consumable | 12.13, 15.5 |
+| 7.20 limits refused, layered | 12.14 |
+| 7.21 declaration records, page ranges | 12.1, 12.16, 21 |
+| 7.22 position declaration | 12.16, 21 |
+| 7.23 direct listening | 12.3 |
+| 7.24 service name | 12.1, 23.1 |
+| 7.25 domain-neutral terms | 12.19 |
+| 7.26 kind, position, window in service data | 12.18, 23.8 |
+| 7.27 feature bits for structure; Data growth | 12.1, 12.2 |
+| 7.28 page 1 byte 7; SEQ on page 33 | 12.5, 14.3 |
+| 7.29 measured quantities; page 70 entry | 21, 22 |
+| 7.30 fault record; failed-tag counts | 12.17, 20.2 |
+| 7.31 age from the original measurement | 12.6 |
+| 7.32 *too hot* | 12.8, 15.5 |
+| 7.33 caching; configured members | 12.10, 12.16 |
+| future-components 12.11.1 battery conditional | 3 item 5, 12.13, 21 (declaration 4) |
+| 12.11.2 rounding up | 12.14 |
+| 12.11.3 no activity gating | 12.9 |
+| shifting 12.1 *Input* class, generic functions, input map format | 8, 16.1, 16.3 |
+| 12.2 control description | 16.4 (and `Request Control`, 15.1) |
+| 12.3 coordinator hosted in a component | 12.10 |
+| 12.4 standard group binding | 12.3 |
+| 12.5 local control; *at limit*, *protection*, *position unknown* | 12.21, 15.5 |
+| 12.6 relative main command | 12.14 |
+| 12.7 possession is the authority | 12.20 |
+| 12.8 control ids, gestures, press ids | 16.1, 16.2, 14.4 |
+| 12.9 relative steps that add to a target | 6, 12.14 |
+| 12.10 forwarded rider input | 12.7 (command reason class 4), 12.10 |
+| 12.11 teach by buttons; room kept by role | 16.6, 12.20 |
