@@ -8617,6 +8617,7 @@ class RadiantController:
         burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
                                      self.session_id, self.slot,
                                      o["max_age_code"], counter, age, o["body"])
+        o["sid"] = self.session_id          # sent under this id now
         if self.component is not None:
             self.component.radiant_receive(burst)
         return burst
