@@ -22,10 +22,9 @@ Two passes over tests/vectors/ecomp/*.json:
    tools/test_ecomp_vectors.py, which also runs this script under unittest
    discover. A fan page 1 vector may carry `rounding` (target, steps,
    lowest): its requested speed must be the rounding rule's result.
-3. **Section 28 drafts** (Phase 2 gap designs, for owner ruling): the
-   pairing pages 60 and 61, page 49 subpage 3, `K_slot` from a pairing
-   exchange, and the component `X_AUTH` key and window tag. They are checked
-   here like the frozen bytes, so a ruling can freeze them as they stand.
+3. **Section 28** (Phase 2, frozen 2026-12-18): the pairing pages 60 and
+   61, page 49 subpage 3, `K_slot` from a pairing exchange, and the
+   component `X_AUTH` key and window tag, in common.json.
 
 Exit status 0 when everything agrees, 1 otherwise. Standard library only.
 """
@@ -102,7 +101,7 @@ COMMON_PAGES = {
            f("comm_loss", 5), f("t_s", 6, 0, 16)],
     49.2: [k(1, 0, 8, 2), f("set_00", 2, 0, 16), f("set_10", 4, 0, 16),
            f("set_20", 6, 0, 16)],
-    # Section 28 drafts.
+    # Section 28 (Phase 2).
     49.3: [k(1, 0, 8, 3), f("w", 2), f("message_index", 3, 0, 32)],
     60.0: [k(1, 0, 8, 0x06), f("kind", 2), f("window", 3, 0, 2),
            f("has_ble", 3, 2, 1), f("x_auth", 3, 3, 1), k(3, 4, 4, 0),
@@ -216,8 +215,8 @@ KIND_PAGES = {
     },
 }
 
-# Fields a frozen layout gained in a section 28 draft: absent means 0, so
-# the vectors written before the draft still encode.
+# Fields a layout gained in section 28 (Phase 2): absent means 0, so the
+# vectors written before it still encode.
 OPTIONAL = {"x_auth"}
 
 # A page 1 leaves byte 7 to X_AUTH: no layout may touch it.
