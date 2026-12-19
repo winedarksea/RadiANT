@@ -25,7 +25,7 @@ The Pro Micro has the same board files: only images that reboot over USB.
 | --- | --- |
 | `ant.conf` | RadiANT only: the master channel, the standby grid in the radio (`CONFIG_RADIANT_MASTER_STANDBY`) |
 | `ble.conf` | BLE only: the Equipment Component GATT service (`radiant/src/ble/radiant_ble_ecomp*`, section 23) served by `src/eq_ble.c` |
-| `dual.conf` | both, through the MPSL gate (two timeslot sessions) |
+| `dual.conf` | both, through the MPSL gate (two timeslot sessions); grant extension for bursts (`CONFIG_RADIANT_GATE_MPSL_EXTEND`) and, for the standby-grid kinds, the adaptive transmit lead (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`, implied by `EQUIPMENT_MPSL_FAST_MASTER`): on pending bench B0 (owner ruling 21), off again if B0 finds issues |
 | `ble_remote.conf` | after `ble.conf` or `dual.conf`: the central of BLE remotes (`src/eq_ble_remote.c`, dual-radio 5.4/5.5): answers one pairing call in a remote window, reconnects its bonded remotes; the lever is `apps/remote` `shift_lever_ble.conf` |
 | `<kind>_<device>.conf` | a kind on a device: `CONFIG_EQUIPMENT_KIND_<X>=y` and its options, e.g. `stub_devkit.conf` |
 | `brake_lever.conf`, `brake_abs.conf` | the brake, reference devices 1 and 2 (future-components section 6); `eq brake` drives the sensors. On BLE add `brake_ble.conf` after the radio overlay (the service's kind 3) |
@@ -33,6 +33,11 @@ The Pro Micro has the same board files: only images that reboot over USB.
 A build takes one radio overlay and at most one kind overlay:
 `-Dequipment_EXTRA_CONF_FILE="ant.conf;stub_devkit.conf"`. With no kind
 overlay the stub kind is built.
+
+`CONFIG_RADIANT_BLE_ECOMP_L4_ALL=y` (level 4 for every BLE operation,
+section 10.2) also makes the component declare level 4 (`ble_level4`,
+`eq_glue_config`). If the BLE service fails to start, the core stops
+declaring BLE and the log says so.
 
 ## The channel
 

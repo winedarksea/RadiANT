@@ -197,6 +197,60 @@ ZTEST(eq_glue, test_stub_kind_config)
 	zassert_equal(eq_glue_every(&g), 1);
 }
 
+/* Level 4 for everything (CONFIG_RADIANT_BLE_ECOMP_L4_ALL, 10.2): the
+ * build's choice reaches the configuration, so the service's attach guard
+ * (radiant_ble_ecomp_svc_attach: L4_ALL needs ble_level4) holds, and page
+ * 49 declares it. equipment.glue.l4_all builds it with the option on. */
+ZTEST(eq_glue, test_l4_all_declares_level4)
+{
+	struct radiant_act_config cfg;
+	struct radiant_act_p49_policy p;
+
+	eq_glue_config(&eq_kind, &cfg);
+	zassert_equal(cfg.ble_level4, IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL),
+		      "ble_level4 follows the build's L4_ALL");
+	start(0, 0);
+	radiant_act_policy(&g.core, &p);
+	zassert_equal(p.ble_level4, IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL));
+	zassert_equal((radiant_act_policy_byte(&p) >> 4) & 1u,
+		      IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL) ? 1u : 0u,
+		      "page 49 bit 4");
+}
+
+/* The helper itself, either way: on sets the declaration, off leaves the
+ * kind's own. */
+ZTEST(eq_glue, test_ble_level_helper)
+{
+	struct radiant_act_config cfg;
+
+	memset(&cfg, 0, sizeof(cfg));
+	eq_glue_ble_level(&cfg, false);
+	zassert_false(cfg.ble_level4);
+	eq_glue_ble_level(&cfg, true);
+	zassert_true(cfg.ble_level4);
+	eq_glue_ble_level(&cfg, false);
+	zassert_true(cfg.ble_level4, "off keeps a kind's own level 4");
+}
+
+/* The service did not start (an attach refused): the core stops declaring
+ * BLE on page 49 (has_ble, app route, BLE latency). */
+ZTEST(eq_glue, test_ble_down_not_declared)
+{
+	struct radiant_act_p49_policy p;
+
+	start(0, 0);
+	g.core.cfg.has_ble = true;
+	radiant_act_policy(&g.core, &p);
+	zassert_true(p.has_ble);
+	zassert_true(p.app_route);
+	eq_glue_ble_down(&g);
+	radiant_act_policy(&g.core, &p);
+	zassert_false(p.has_ble);
+	zassert_false(p.app_route);
+	zassert_equal(p.latency_ble, RADIANT_ACT_LATENCY_ABSENT);
+	zassert_true(p.has_radiant, "RadiANT still declared");
+}
+
 /* Every slot is a message on a non-grid kind. */
 ZTEST(eq_glue, test_every_slot_a_message)
 {

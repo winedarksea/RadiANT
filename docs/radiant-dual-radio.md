@@ -310,6 +310,13 @@ The interval is set **per kind, by its latency class** (owner ruling
 (`CONFIG_EQUIPMENT_BLE_CONN_INTERVAL_UNITS`, its default from
 `EQUIPMENT_BLE_FAST_LINK`); a maker may raise the short interval to save
 battery.
+On the MPSL gate the example overlays (`apps/equipment/dual.conf`,
+`apps/dongle_thread/ecomp.conf`) turn on grant extension for multi-packet
+bursts (`CONFIG_RADIANT_GATE_MPSL_EXTEND`), and the standby-grid kinds
+(gear changer, dropper, suspension: 273 counts, about 8.3 ms awake) the
+adaptive transmit lead (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`). Both are
+on pending bench B0 (owner ruling 21, 2026-12-19) and come back out if B0
+finds issues; the library defaults stay off.
 A class A or B link may also use Bluetooth 6.2 Shorter Connection Intervals
 when both ends support them. The declared class must hold without them
 ([radiant-shifting.md](radiant-shifting.md) section 8).

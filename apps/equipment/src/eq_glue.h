@@ -78,6 +78,19 @@ uint16_t eq_glue_period(uint32_t observer_period, bool *grid);
  * device type, then its configure() hook. */
 void eq_glue_config(const struct eq_kind *k, struct radiant_act_config *cfg);
 
+/* Section 10.2's manufacturer option, level 4 for every BLE operation
+ * (CONFIG_RADIANT_BLE_ECOMP_L4_ALL): such a component declares level 4
+ * (ble_level4, page 49 bit 4), and refuses anything less (owner ruling
+ * 2026-12-19). The service will not attach to a core that does not declare
+ * it. eq_glue_config() applies the build's choice after the kind's hook;
+ * `l4_all` false leaves the kind's own declaration. */
+void eq_glue_ble_level(struct radiant_act_config *cfg, bool l4_all);
+
+/* The BLE service did not start: the core stops declaring BLE (page 49's
+ * has_ble, app route and BLE latency, the beacon's BLE bit) and its BLE
+ * paths go inert. */
+void eq_glue_ble_down(struct eq_glue *g);
+
 /* Start the core for `k` with `cfg` (from eq_glue_config, then the app's
  * device number, radios and stored X_AUTH root). The radio starts at every
  * slot. 0 or the core's -EINVAL. */
