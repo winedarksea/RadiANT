@@ -721,6 +721,12 @@ bool radiant_act_standby(struct radiant_act_core *c);
 /* The core's schedule (13.3), for a kind's own pick hook to fall back on. */
 void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 			      struct radiant_act_pick *out);
+/* Pieces of that schedule for a kind's own pick (strength 4.6): section
+ * 28's page 60 on the even messages (true: `out` is the page), the next
+ * discovery page (48, 49 or 57), and a new session (a kind's IDs ran out). */
+bool radiant_act_pick_s28(struct radiant_act_core *c, uint8_t out[8]);
+void radiant_act_discovery_page(struct radiant_act_core *c, uint8_t out[8]);
+void radiant_act_new_session(struct radiant_act_core *c, uint8_t cause);
 
 /* BLE: a Control Point write from the link of `slot` (0xFF: an unbonded
  * peer). The glue checks security first (10.2). NULL and `cp_result` the
