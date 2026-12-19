@@ -7361,13 +7361,18 @@ class Fan(_Moving):
         self._last_tick = self.now
         if self.requested:
             self.params["last_on"] = self.requested
-        if abs(self.speed - self.requested) < 1e-9:
+        m = self.motion
+        # Arrived (to within the float sum's error) with nothing in
+        # progress: nothing to do. With a procedure in progress it
+        # completes now (12.5): a sum of float steps can stop a hair short
+        # of the target, and a procedure must not wait on that forever.
+        settled = abs(self.speed - self.requested) < 1e-9
+        if settled and (m is None or m.terminal):
             return
         rate = 100.0 / (self.spin[0] if self.requested > self.speed
                         else self.spin[1])
         step = rate * dt
-        m = self.motion
-        if abs(self.requested - self.speed) <= step:
+        if settled or abs(self.requested - self.speed) <= step:
             self.speed = float(self.requested)
             self.state_page_changed()
             if m is not None and not m.terminal:
@@ -7375,10 +7380,15 @@ class Fan(_Moving):
                     m.state = COMPLETED
                     self.motion = None
                 else:
-                    self._set(m, COMPLETED, BASIS_MEASURED if self.feedback == 2
-                              else BASIS_ASSUMED)
+                    # completed with its basis (12.5): an estimating fan's
+                    # is estimated, an open-loop fan's assumed
+                    self._set(m, COMPLETED, self._basis())
         else:
             self.speed += step if self.requested > self.speed else -step
+
+    def _basis(self):
+        return BASIS_MEASURED if self.feedback == 2 else (
+            BASIS_ESTIMATED if self.feedback == 1 else BASIS_ASSUMED)
 
     def kind_page(self, page):
         last_state, _ = self.last_byte()
@@ -7387,8 +7397,7 @@ class Fan(_Moving):
             return encode_page(self.kind, {
                 "seq": self.seq, "mode": self.mode, "requested": self.requested,
                 "speed": int(round(self.speed)),
-                "basis": BASIS_MEASURED if self.feedback == 2 else (
-                    BASIS_ESTIMATED if self.feedback == 1 else BASIS_ASSUMED),
+                "basis": self._basis(),
                 "changing": int(changing), "fault": int(self.fault_bit),
                 "override": self.override_bit,
                 "at_fallback": int(self.at_fallback),

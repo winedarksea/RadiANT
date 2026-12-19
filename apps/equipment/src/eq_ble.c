@@ -108,7 +108,7 @@ int eq_ble_start(struct eq_glue *g)
 	radiant_ble_ecomp_svc_set_lock(lock, unlock);
 	(void)eq_lock();
 	app_io = g->core.io;
-	radiant_ble_ecomp_svc_init(&app_io, NULL, &g->core.io);
+	radiant_ble_ecomp_svc_init(&app_io, eq_kind.ble, &g->core.io);
 	eq_unlock();
 	err = radiant_ble_ecomp_svc_attach(&g->core);
 	if (err != 0) {

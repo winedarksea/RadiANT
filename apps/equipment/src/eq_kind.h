@@ -39,6 +39,8 @@
 extern "C" {
 #endif
 
+struct radiant_ble_ecomp_kind;
+
 struct eq_kind {
 	/* For the shell and the log: "stub", "fan", "dropper", ... */
 	const char *name;
@@ -57,6 +59,9 @@ struct eq_kind {
 	 * before the channel opens: hardware, the kind's own state. 0 or a
 	 * negative errno (the app then stays off the air). May be NULL. */
 	int (*init)(struct radiant_act_core *c);
+	/* The kind's BLE half (its Data characteristic, its RACP streams),
+	 * given to the GATT service (CONFIG_EQUIPMENT_BLE). May be NULL. */
+	const struct radiant_ble_ecomp_kind *ble;
 };
 
 /* Defined by exactly one src/kind_<x>.c. */
