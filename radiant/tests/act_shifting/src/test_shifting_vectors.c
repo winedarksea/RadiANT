@@ -51,13 +51,6 @@ static int64_t need(const struct kv *v, const char *k)
 	return x;
 }
 
-static int64_t opt(const struct kv *v, const char *k, int64_t dflt)
-{
-	int64_t x;
-
-	return field(v, k, &x) ? x : dflt;
-}
-
 /* A hex string field as bytes. */
 static void need_hex(const struct kv *v, const char *k, uint8_t *out,
 		     size_t n)
