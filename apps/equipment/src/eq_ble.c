@@ -33,6 +33,15 @@
 
 LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 
+/* The connection interval by the kind's latency class (Kconfig,
+ * dual-radio 5.3): the 1 s kinds hold their floor with the shared policy,
+ * and what the component asks for (PPCP) is never below it; a class A or
+ * B kind has no floor. */
+#if defined(CONFIG_RADIANT_BLE_CONN_POLICY) && defined(CONFIG_BT_GAP_PERIPHERAL_PREF_PARAMS)
+BUILD_ASSERT(CONFIG_BT_PERIPHERAL_PREF_MIN_INT >= CONFIG_RADIANT_BLE_CONN_MIN_INTERVAL_UNITS,
+	     "the PPCP interval is below the policy's own floor");
+#endif
+
 static const struct bt_le_adv_param adv_param =
 	BT_LE_ADV_PARAM_INIT(BT_LE_ADV_OPT_CONN, BT_GAP_ADV_FAST_INT_MIN_2,
 			     BT_GAP_ADV_FAST_INT_MAX_2, NULL);
