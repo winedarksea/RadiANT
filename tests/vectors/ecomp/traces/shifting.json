@@ -1,0 +1,489 @@
+{
+  "spec": "docs/radiant-shifting.md",
+  "section": "§11 devices 1-5 and trials",
+  "scenarios": [
+    {
+      "name": "device 1: a two-button lever: taps, a hold that repeats, a release lost",
+      "covers": ["shifting §11 device 1", "shifting §3.4 gestures", "shifting §3.5 rule 2"],
+      "device": "shift-lever-two-button",
+      "steps": [
+        {"do": "pair", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-two-button"},
+        {"do": "tap", "as": "lever", "control": 0},
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {"state": {"gear": 5}, "pages": [{"page": 1, "fields": {"gear": 5}, "hex": "010405FF0C0231FF"}]}
+        },
+        {"do": "tap", "as": "lever", "control": 1},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 4}}},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_RELEASED"},
+        {"do": "advance", "ms": 300, "expect": {"state": {"gear": 7}}},
+        {"do": "local", "call": "advance", "args": [0], "expect": {"state": {"gear": 7, "motion": null}}}
+      ],
+      "notes": "The hold: the press steps at once (gear 5); repeats at the hold delay (500 ms) and one repeat interval later (700 ms) each spend a fresh held: gear 7."
+    },
+    {
+      "name": "trial: two fast taps from gear 4; then again one gear below the top",
+      "covers": ["shifting §11 trial 4", "shifting §3.9 steps add to the target"],
+      "device": "shift-lever-two-button",
+      "steps": [
+        {"do": "pair", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-two-button"},
+        {"do": "tap", "as": "lever", "id": "t1", "control": 0},
+        {"do": "advance", "ms": 30},
+        {"do": "tap", "as": "lever", "id": "t2", "control": 0, "expect": {"state": {"target": 6}}},
+        {"do": "advance", "ms": 300, "expect": {"state": {"gear": 6, "shift_count": 2}}},
+        {"do": "set", "attrs": {"gear": 10}},
+        {"do": "tap", "as": "lever", "id": "t3", "control": 0},
+        {"do": "advance", "ms": 30},
+        {
+          "do": "tap",
+          "as": "lever",
+          "id": "t4",
+          "control": 0,
+          "expect": {"outcome": {"t4.p": ["BLOCKED", "R_AT_LIMIT"]}}
+        },
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {
+            "state": {"gear": 11},
+            "outcome": {"t3.p": ["COMPLETED", "BASIS_ASSUMED"]},
+            "pages": [{"page": 2, "fields": {"refused_harder": 1, "refused_easier": 0}, "hex": "020F00000100FF00"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "trial: the answer is lost and the press is repeated; the release is lost; an old held arrives",
+      "covers": ["shifting §11 device 1 a retried press", "shifting §11 trial 5"],
+      "device": "shift-lever-two-button",
+      "steps": [
+        {"do": "pair", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-two-button"},
+        {"do": "press", "as": "lever", "id": "p", "control": 0, "action": "ACT_PRESSED", "deaf": true},
+        {"do": "retransmit", "as": "lever", "id": "p", "expect": {"state": {"target": 5}}},
+        {"do": "press", "as": "lever", "id": "r", "control": 0, "action": "ACT_RELEASED", "lost": true},
+        {"do": "advance", "ms": 3000, "expect": {"state": {"gear": 5}}},
+        {"do": "press", "as": "lever", "id": "old", "control": 0, "action": "ACT_HELD", "press_id": 1},
+        {
+          "do": "advance",
+          "ms": 1000,
+          "expect": {"state": {"gear": 5}, "outcome": {"old": ["COMPLETED", "BASIS_ALREADY"]}}
+        }
+      ]
+    },
+    {
+      "name": "trial: a hold whose release is lost just before a repeat is due",
+      "covers": ["shifting §11 trial 6", "shifting §3.5 rule 2: at most one extra step"],
+      "device": "shift-lever-two-button",
+      "steps": [
+        {"do": "pair", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-two-button"},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 100},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_HELD"},
+        {"do": "advance", "ms": 90},
+        {"do": "press", "as": "lever", "control": 0, "action": "ACT_RELEASED", "lost": true},
+        {"do": "advance", "ms": 3000, "expect": {"state": {"gear": 6}}}
+      ],
+      "notes": "The number seen: one extra step (the held at 400 ms, unspent when the release was lost at 490 ms, is spent by the repeat due at 500 ms); then nothing more."
+    },
+    {
+      "name": "trial: the press is lost and its release arrives",
+      "covers": ["shifting §11 trial 8"],
+      "device": "shift-lever-two-button",
+      "steps": [
+        {"do": "pair", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-two-button"},
+        {"do": "press", "as": "lever", "control": 1, "action": "ACT_PRESSED", "lost": true},
+        {"do": "advance", "ms": 80},
+        {"do": "press", "as": "lever", "id": "rel", "control": 1, "action": "ACT_RELEASED", "age_10ms": 0},
+        {
+          "do": "advance",
+          "ms": 1500,
+          "expect": {"state": {"gear": 3}, "pages": [{"page": 1, "fields": {"hold_active": 0}}]}
+        }
+      ]
+    },
+    {
+      "name": "trial: the lever's battery is swapped; the gear changer restarts; it wakes from sleep",
+      "covers": [
+        "shifting §11 device 1 a battery swap",
+        "shifting §11 trial 11",
+        "actuator §6 counters across a battery swap"
+      ],
+      "device": "shift-lever-two-button",
+      "steps": [
+        {"do": "pair", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-two-button"},
+        {"do": "tap", "as": "lever", "id": "before", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 5}}},
+        {"do": "ctl_set", "as": "lever", "counter": 40},
+        {"do": "advance", "ms": 2000, "expect": {"state": {"gear": 5}}},
+        {"do": "tap", "as": "lever", "id": "after swap", "control": 0},
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {"state": {"gear": 6}, "outcome": {"after swap.p": ["COMPLETED", "BASIS_ASSUMED"]}}
+        },
+        {"do": "power_loss", "cause": 0, "expect": {"state": {"gear": 6, "motion": null}}},
+        {"do": "advance", "ms": 2000, "expect": {"state": {"gear": 6}}},
+        {"do": "tap", "as": "lever", "id": "after restart", "control": 0},
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {"state": {"gear": 6}, "outcome": {"after restart.p": ["REJECTED", "R_STALE_SESSION"]}}
+        },
+        {
+          "do": "command",
+          "as": "lever",
+          "id": "again",
+          "fields": {"opcode": "OP_REQUEST_CONTROL", "description_revision": 1, "battery": 90, "battery_status": 0},
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {"do": "tap", "as": "lever", "id": "first after restart", "control": 0},
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {"state": {"gear": 7}, "outcome": {"first after restart.p": ["COMPLETED", "BASIS_ASSUMED"]}}
+        },
+        {"do": "advance", "ms": 600000, "expect": {"state": {"gear": 7}}},
+        {"do": "tap", "as": "lever", "id": "after sleep", "control": 1},
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {"state": {"gear": 6}, "outcome": {"after sleep.p": ["COMPLETED", "BASIS_ASSUMED"]}}
+        }
+      ],
+      "notes": "The first press after the gear changer restarts is refused (stale session) and moves nothing; the lever asks for control again and its next press shifts. The delay of the first press that shifts is one Request Control."
+    },
+    {
+      "name": "device 2 / trial 1: two one-button pods with sides declared take opposite directions; with none, no usable assignment",
+      "covers": ["shifting §11 device 2", "shifting §11 trial 1", "shifting §3.5 the side"],
+      "device": "shift-lever-one-button",
+      "steps": [
+        {"do": "pair", "as": "right", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "right", "lever": "lever-one-button-right"},
+        {"do": "pair", "as": "left", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "left", "lever": "lever-one-button-left"},
+        {"do": "tap", "as": "right", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 5}}},
+        {"do": "tap", "as": "left", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 4}}},
+        {
+          "do": "command",
+          "as": "left",
+          "id": "remove",
+          "fields": {"opcode": "OP_REMOVE_CONTROLLER", "slot": "$slot:left"},
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {"do": "tap", "as": "right", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 5}}},
+        {"do": "pair", "as": "plain", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "plain", "lever": "lever-one-button-none"},
+        {
+          "do": "tap",
+          "as": "plain",
+          "id": "unassigned",
+          "control": 0,
+          "expect": {"events": ["EV_GC_NO_ACTION"]}
+        },
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 5}}}
+      ]
+    },
+    {
+      "name": "trial 1, reversed pairing order: the pods still take their sides",
+      "covers": ["shifting §11 trial 1 paired in either order"],
+      "device": "shift-lever-one-button",
+      "steps": [
+        {"do": "pair", "as": "left", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "left", "lever": "lever-one-button-left"},
+        {"do": "pair", "as": "right", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "right", "lever": "lever-one-button-right"},
+        {"do": "tap", "as": "left", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 3}}},
+        {"do": "tap", "as": "right", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"gear": 4}}}
+      ]
+    },
+    {
+      "name": "device 3 / trial 2: a four-button lever on a lone rear, then a front is added",
+      "covers": ["shifting §11 device 3 forwarding", "shifting §11 trial 2", "shifting §3.6"],
+      "devices": {"rear": "shift-rear-primary", "front": "shift-front-other-maker"},
+      "steps": [
+        {"do": "pair", "on": "rear", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-four-button"},
+        {"do": "tap", "as": "lever", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"rear:gear": 5}}},
+        {
+          "do": "tap",
+          "as": "lever",
+          "id": "front early",
+          "control": 2,
+          "expect": {"events": ["EV_GC_NO_ACTION"]}
+        },
+        {"do": "advance", "ms": 200, "expect": {"state": {"rear:gear": 5, "front:gear": 0}}},
+        {"do": "attach_member", "on": "rear", "member": "front", "index": 1},
+        {"do": "tap", "as": "lever", "id": "front up", "control": 2},
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {
+            "state": {"rear:gear": 5, "front:gear": 1},
+            "outcome": {"front up.p": ["COMPLETED", "BASIS_ASSUMED"]}
+          }
+        },
+        {"do": "tap", "as": "lever", "id": "front down", "control": 3},
+        {"do": "advance", "ms": 400, "expect": {"state": {"rear:gear": 5, "front:gear": 0}}},
+        {"do": "tap", "as": "lever", "id": "front below", "control": 3},
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {"state": {"front:gear": 0}, "outcome": {"front below.p": ["REJECTED", "R_OUT_OF_RANGE"]}}
+        }
+      ],
+      "notes": "Spec gap (shifting §3.6 / §3.5 rule 3): a forwarded front press is sent to the member as SHIFT, and 'the member's result is the result', so at the front's limit the rider's press ends rejected: out of range and the front's page 2 refusal counter is not counted, where a press on a directly paired front ends blocked: at limit and is counted. The trace encodes the model (rejected: out of range)."
+    },
+    {
+      "name": "trial: the member's answer is lost after the front moved",
+      "covers": ["shifting §11 trial 10", "shifting §3.6 forwarding"],
+      "devices": {"rear": "shift-rear-primary", "front": "shift-front-other-maker"},
+      "steps": [
+        {"do": "pair", "on": "rear", "as": "lever", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lever", "lever": "lever-four-button"},
+        {"do": "attach_member", "on": "rear", "member": "front", "index": 1},
+        {"do": "link", "name": "front", "attrs": {"deaf": true}},
+        {"do": "tap", "as": "lever", "id": "up", "control": 2},
+        {
+          "do": "advance",
+          "ms": 200,
+          "expect": {"state": {"front:gear": 1}, "outcome": {"up.p": ["PENDING", "R_WAIT_MEMBER"]}}
+        },
+        {"do": "link", "name": "front", "attrs": {"deaf": false}},
+        {
+          "do": "advance",
+          "ms": 3000,
+          "expect": {
+            "state": {"front:gear": 1, "front:shift_count": 1},
+            "outcome": {"up.p": {"in": [["COMPLETED", "BASIS_ASSUMED"], ["FAILED", "R_TIMEOUT"]]}}
+          }
+        },
+        {"do": "link", "name": "front", "attrs": {"deaf": true}},
+        {"do": "tap", "as": "lever", "id": "down", "control": 3},
+        {
+          "do": "advance",
+          "ms": 5000,
+          "expect": {"state": {"front:gear": 0, "front:shift_count": 2}, "outcome": {"down.p": ["FAILED", "R_TIMEOUT"]}}
+        }
+      ]
+    },
+    {
+      "name": "trial: a chord just inside the window, and just outside; then a third pod",
+      "covers": ["shifting §11 device 2 the chord", "shifting §11 trial 9", "shifting §3.6 rule 5 the automatic chord"],
+      "devices": {"rear": "shift-lever-one-button", "front": "shift-front-other-maker"},
+      "steps": [
+        {"do": "pair", "on": "rear", "as": "right", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "right", "lever": "lever-one-button-right", "controls": [[0, "FN_HARDER"]]},
+        {"do": "pair", "on": "rear", "as": "left", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "left", "lever": "lever-one-button-left", "controls": [[0, "FN_EASIER"]]},
+        {
+          "do": "attach_member",
+          "on": "rear",
+          "member": "front",
+          "index": 1,
+          "expect": {"events": ["EV_INPUT_MAP_CHANGED"]}
+        },
+        {"do": "press", "as": "right", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 50},
+        {"do": "press", "as": "left", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 50},
+        {"do": "press", "as": "right", "control": 0, "action": "ACT_RELEASED"},
+        {"do": "press", "as": "left", "control": 0, "action": "ACT_RELEASED"},
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {"state": {"rear:gear": 4, "rear:shift_count": 0, "front:gear": 1}}
+        },
+        {"do": "press", "as": "right", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 70},
+        {"do": "press", "as": "left", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 50},
+        {"do": "press", "as": "right", "control": 0, "action": "ACT_RELEASED"},
+        {"do": "press", "as": "left", "control": 0, "action": "ACT_RELEASED"},
+        {
+          "do": "advance",
+          "ms": 400,
+          "expect": {"state": {"rear:gear": 4, "rear:shift_count": 2, "front:gear": 1}}
+        },
+        {"do": "pair", "on": "rear", "as": "third", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "third", "lever": "lever-one-button-right", "controls": [[0, "FN_HARDER"]]},
+        {"do": "press", "as": "third", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 20},
+        {"do": "press", "as": "left", "control": 0, "action": "ACT_PRESSED"},
+        {"do": "advance", "ms": 50},
+        {"do": "press", "as": "third", "control": 0, "action": "ACT_RELEASED"},
+        {"do": "press", "as": "left", "control": 0, "action": "ACT_RELEASED"},
+        {"do": "advance", "ms": 400, "expect": {"state": {"front:gear": 1}}}
+      ]
+    },
+    {
+      "name": "device 4 / trial 12: the front trims by the heard rear gear; a stale rear gear trims neutral",
+      "covers": ["shifting §11 device 4", "shifting §11 trial 12", "shifting §3.7 trim"],
+      "devices": {"front": "shift-front-other-maker", "rear": "shift-rear-primary"},
+      "steps": [
+        {"do": "pair", "on": "front", "as": "app", "window": "WINDOW_APP"},
+        {"do": "hear_member", "on": "front", "from": "rear", "expect": {"state": {"front:front_trim": 4}}},
+        {"do": "advance", "ms": 1000, "expect": {"state": {"front:front_trim": 4}}},
+        {"do": "advance", "ms": 1100, "expect": {"state": {"front:front_trim": null, "front:gear": 0}}},
+        {
+          "do": "advance",
+          "ms": 3000,
+          "expect": {"state": {"front:front_trim": null, "front:gear": 0, "front:shift_count": 0}}
+        },
+        {"do": "set", "on": "rear", "attrs": {"gear": 9}},
+        {
+          "do": "hear_member",
+          "on": "front",
+          "from": "rear",
+          "age_ms": 3000,
+          "expect": {"state": {"front:front_trim": null}}
+        },
+        {"do": "hear_member", "on": "front", "from": "rear", "expect": {"state": {"front:front_trim": 9}}},
+        {
+          "do": "command",
+          "as": "app",
+          "id": "trim",
+          "fields": {"opcode": "OP_GC_TRIM", "n": 1},
+          "expect": {"result": ["COMPLETED", 0], "state": {"front:trim": 1}}
+        },
+        {
+          "do": "command",
+          "as": "app",
+          "id": "too far",
+          "fields": {"opcode": "OP_GC_TRIM", "n": 3},
+          "expect": {"result": ["REJECTED", "R_OUT_OF_RANGE"]}
+        }
+      ]
+    },
+    {
+      "name": "trial 3: direct pairing to a front, a rear and a hub in turn; harder raises the ratio on each",
+      "covers": ["shifting §11 trial 3", "shifting §11 device 5 hub"],
+      "devices": {"front": "shift-front-other-maker", "rear": "shift-rear-primary", "hub": "shift-hub"},
+      "steps": [
+        {"do": "pair", "on": "front", "as": "lf", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lf", "lever": "lever-two-button"},
+        {"do": "tap", "as": "lf", "control": 0},
+        {"do": "advance", "ms": 300, "expect": {"state": {"front:gear": 1}}},
+        {"do": "tap", "as": "lf", "id": "f limit", "control": 0},
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {"state": {"front:gear": 1}, "outcome": {"f limit.p": ["BLOCKED", "R_AT_LIMIT"]}}
+        },
+        {"do": "set", "on": "rear", "attrs": {"gear": 11}},
+        {"do": "pair", "on": "rear", "as": "lr", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lr", "lever": "lever-two-button"},
+        {"do": "tap", "as": "lr", "id": "r limit", "control": 0},
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {"state": {"rear:gear": 11}, "outcome": {"r limit.p": ["BLOCKED", "R_AT_LIMIT"]}}
+        },
+        {"do": "tap", "as": "lr", "id": "r limit 2", "control": 0},
+        {
+          "do": "advance",
+          "ms": 300,
+          "expect": {
+            "outcome": {"r limit 2.p": ["BLOCKED", "R_AT_LIMIT"]},
+            "pages": [{"on": "rear", "page": 2, "fields": {"refused_harder": 2}}]
+          }
+        },
+        {"do": "pair", "on": "hub", "as": "lh", "window": "WINDOW_REMOTE", "request": false},
+        {"do": "describe", "as": "lh", "lever": "lever-two-button"},
+        {"do": "tap", "as": "lh", "control": 0},
+        {"do": "advance", "ms": 300, "expect": {"state": {"hub:gear": 1}}},
+        {
+          "do": "check",
+          "on": "hub",
+          "expect": {
+            "pages": [
+              {
+                "page": 57,
+                "sub": 16,
+                "fields": {"type": "GC_HUB", "capabilities": {"min": 1}},
+                "hex": "391003110E039600"
+              },
+              {
+                "page": 57,
+                "sub": 18,
+                "entry": 1,
+                "fields": {"gear": 1, "entries": 8, "value_kind": 1, "value": 644},
+                "hex": "39120108018402FF"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "trial 7: a 12-speed rear swapped for a configured 11-speed rear, the same lever paired again",
+      "covers": ["shifting §11 trial 7"],
+      "devices": {
+        "r12": "shift-rear-primary",
+        "r11": {"ref": "shift-rear-primary", "config": {"gear_count": 11, "devnum": 4662}}
+      },
+      "steps": [
+        {
+          "do": "pair",
+          "on": "r12",
+          "as": "on12",
+          "window": "WINDOW_REMOTE",
+          "request": false,
+          "key": "000102030405060708090A0B0C0D0E0F"
+        },
+        {"do": "describe", "as": "on12", "lever": "lever-two-button", "identity": "A1B2C3D4"},
+        {"do": "tap", "as": "on12", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"r12:gear": 5}}},
+        {"do": "switch", "on": "r12"},
+        {
+          "do": "pair",
+          "on": "r11",
+          "as": "on11",
+          "window": "WINDOW_REMOTE",
+          "request": false,
+          "key": "000102030405060708090A0B0C0D0E0F"
+        },
+        {"do": "describe", "as": "on11", "lever": "lever-two-button", "identity": "A1B2C3D4"},
+        {"do": "tap", "as": "on11", "control": 0},
+        {"do": "advance", "ms": 200, "expect": {"state": {"r11:gear": 5, "r11:count": 11}}},
+        {"do": "tap", "as": "on11", "control": 1},
+        {"do": "advance", "ms": 200, "expect": {"state": {"r11:gear": 4}}}
+      ]
+    }
+  ]
+}

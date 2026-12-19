@@ -4485,7 +4485,9 @@ class Component:
         patterns = {p for _i, p, _e in entries}
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         g.entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not entries:
+        if press is None:
+            # A chord, long or double entry adds a pattern; the press
+            # itself keeps its default action (shifting 3.5)
             d = self.default_action(g.slot, g.control, g.function)
             g.entry = (d[0], d[1], 0) if d else None
         if g.entry and g.entry[0] & 0x0F == A_TRIM and g.entry[1] == 0:
@@ -8072,6 +8074,10 @@ class Strength(Component):
         within 4; then the fill order."""
         self.n = n
         sc = self.sched
+        if n % 64 == 63:
+            # due, not lost: page 1 and a first head copy may go first, so
+            # discovery waits at most their two messages
+            sc["discovery_due"] = True
         got = self.s28.pick(self, n)          # page 60: the even messages
         if got is not None:
             return self._other(got)
@@ -8094,7 +8100,8 @@ class Strength(Component):
                 if item[1] <= 0:
                     q.popleft()
                 return self._other(item[0])
-        if n % 64 == 63:
+        if sc.get("discovery_due"):
+            sc["discovery_due"] = False
             return self._other(self._discovery_page())
         if sc["sets"]:
             s = sc["sets"][0]

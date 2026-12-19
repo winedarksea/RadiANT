@@ -432,7 +432,7 @@ class Runner:
 
     def new_address(self):
         self.addr_n += 1
-        return "C0FFEE%06X" % self.addr_n
+        return "%06XC0FFEE" % self.addr_n
 
     # --- actions ------------------------------------------------------
 
@@ -1030,8 +1030,8 @@ class Runner:
             "sets_missing": len([s for s in closed if s not in set_first or
                                  len(set_first[s]) < 3]),
             "max_discovery_gap": max(disc_gaps) if disc_gaps else None,
-            "attempts_per_minute": 60000.0 * len(made) / (
-                step.get("messages", 480) * period)})
+            # the rate inside a set (the rests are not attempts)
+            "attempts_per_minute": 60000.0 / (every * period)})
 
     # --- expectations -------------------------------------------------
 

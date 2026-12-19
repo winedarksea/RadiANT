@@ -1,0 +1,162 @@
+{
+  "spec": "docs/radiant-actuator.md",
+  "section": "§28 (frozen)",
+  "scenarios": [
+    {
+      "name": "28.1 a pairing window that succeeds: key confirmation, Request Control, joined",
+      "covers": ["actuator §28.1 pairing window success"],
+      "bindings": ["radiant"],
+      "devices": {"dut": "suspension-fork"},
+      "steps": [
+        {
+          "do": "pair_window",
+          "window": "WINDOW_REMOTE",
+          "pairers": [{"name": "lever", "seed": 7}],
+          "expect": {
+            "pairer": {"lever": "joined"},
+            "counts": {"completed": 1},
+            "outcome": {"lever:lever.rc": ["COMPLETED", 0]}
+          }
+        },
+        {
+          "do": "command",
+          "as": "lever",
+          "id": "firm",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_FIRM"},
+          "expect": {"result": ["EXECUTING", "R_NONE"]}
+        }
+      ]
+    },
+    {
+      "name": "28.1 two senders in one window: the window fails, no slot is made",
+      "covers": ["actuator §28.1 two senders fail"],
+      "bindings": ["radiant"],
+      "devices": {"dut": "dropper-powered"},
+      "steps": [
+        {
+          "do": "pair_window",
+          "window": "WINDOW_REMOTE",
+          "pairers": [{"name": "a", "seed": 1}, {"name": "b", "seed": 2}],
+          "expect": {"pairer": {"a": "failed"}, "counts": {"failed_two": 1}, "state": {"used_slots": []}}
+        }
+      ]
+    },
+    {
+      "name": "28.1 a full table: table full, no key exchange",
+      "covers": ["actuator §28.1 table full"],
+      "bindings": ["radiant"],
+      "devices": {"dut": {"ref": "suspension-fork", "config": {"table_size": 1}}},
+      "steps": [
+        {"do": "pair", "as": "first", "window": "WINDOW_REMOTE"},
+        {
+          "do": "pair_window",
+          "window": "WINDOW_REMOTE",
+          "pairers": [{"name": "late"}],
+          "expect": {"pairer": {"late": {"state": "table full", "k_slot": null}}}
+        }
+      ]
+    },
+    {
+      "name": "28.1 a pending slot takes Request Control only, then is freed without a rotation",
+      "covers": ["actuator §28.1 pending slot freed"],
+      "bindings": ["radiant"],
+      "devices": {"dut": {"ref": "suspension-fork", "section28": {"x_auth": true}}},
+      "steps": [
+        {
+          "do": "pair_window",
+          "window": "WINDOW_REMOTE",
+          "confirm": false,
+          "limit": 200,
+          "pairers": [{"name": "slow"}],
+          "expect": {"pairer": {"slow": "confirming"}}
+        },
+        {"do": "check", "expect": {"state": {"s28.generation": 0, "s28.root_queue": []}}},
+        {
+          "do": "command",
+          "as": "slow",
+          "id": "early",
+          "fields": {"opcode": "OP_SET_POSITION", "semantic": "SEM_FIRM"},
+          "expect": {"result": ["REJECTED", "R_NOT_PERMITTED"]}
+        },
+        {
+          "do": "messages",
+          "count": 60, "period_ms": 250,
+          "expect": {"counts": {"pending_freed": 1}, "state": {"used_slots": [], "s28.generation": 0}}
+        }
+      ]
+    },
+    {
+      "name": "28.2 the root set after confirmation; a page 1 X_AUTH receiver verifies; removal rotates the root and the old root is suspended",
+      "covers": [
+        "actuator §28.2 root delivery",
+        "actuator §28.2.7 page 1 X_AUTH verify",
+        "actuator §28 rotation on removal",
+        "generation suspension"
+      ],
+      "bindings": ["radiant"],
+      "devices": {"dut": {"ref": "suspension-fork", "section28": {"x_auth": true}}},
+      "steps": [
+        {
+          "do": "pair_window",
+          "window": "WINDOW_REMOTE",
+          "limit": 1200,
+          "pairers": [{"name": "lever"}],
+          "expect": {"pairer": {"lever": {"state": "joined", "generation": 0}}}
+        },
+        {
+          "do": "xauth_listen",
+          "name": "rx",
+          "root": "pairer:lever",
+          "messages": 600,
+          "expect": {"xauth": {"rx": {"verified": {"min": 10}, "failed": 0, "floor": true, "suspended": false}}}
+        },
+        {
+          "do": "command",
+          "as": "lever",
+          "id": "leave",
+          "fields": {"opcode": "OP_REMOVE_CONTROLLER", "slot": "$slot:lever"},
+          "expect": {"result": ["COMPLETED", 0], "state": {"s28.generation": 1}}
+        },
+        {
+          "do": "xauth_listen",
+          "name": "rx",
+          "messages": 1200,
+          "expect": {"xauth": {"rx": {"suspended": true}}}
+        },
+        {
+          "do": "xauth_listen",
+          "name": "fresh",
+          "messages": 600,
+          "expect": {"xauth": {"fresh": {"verified": {"min": 10}, "failed": 0}}}
+        }
+      ]
+    },
+    {
+      "name": "28.2.7 a forged page 1 is refused; a wrong root never verifies",
+      "covers": ["actuator §28.2.7 forged window refused"],
+      "bindings": ["radiant"],
+      "devices": {"dut": {"ref": "suspension-fork", "section28": {"x_auth": true}}},
+      "steps": [
+        {
+          "do": "xauth_listen",
+          "name": "rx",
+          "messages": 400,
+          "expect": {"xauth": {"rx": {"verified": {"min": 5}, "failed": 0}}}
+        },
+        {
+          "do": "xauth_forge",
+          "name": "rx",
+          "messages": 256,
+          "expect": {"metrics": {"xauth_forged_verified": 0}, "xauth": {"rx": {"failed": {"min": 1}}}}
+        },
+        {
+          "do": "xauth_listen",
+          "name": "wrong",
+          "root": "0F0E0D0C0B0A09080706050403020100",
+          "messages": 300,
+          "expect": {"xauth": {"wrong": {"verified": 0, "failed": {"min": 1}}}}
+        }
+      ]
+    }
+  ]
+}

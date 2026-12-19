@@ -1,0 +1,430 @@
+{
+  "spec": "docs/radiant-strength.md",
+  "section": "§1.2 classes 1-7, §4.4, §4.6",
+  "scenarios": [
+    {
+      "name": "class 1 (strength-rep-counter): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 1",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-rep-counter",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 3, "min": 1},
+              {"page": 4, "max": 0, "min": 0},
+              {"page": 5, "max": 0, "min": 0},
+              {"page": 6, "max": 0, "min": 0},
+              {"page": 7, "max": 0, "min": 0},
+              {"page": 15, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 1 (strength-rep-counter): one attempt on both bindings",
+      "covers": ["strength §1.2 class 1", "§6 acceptance: identical logical records"],
+      "device": "strength-rep-counter",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 2 (strength-bar-imu): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 2",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-bar-imu",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 3, "min": 1},
+              {"page": 4, "min": 1},
+              {"page": 7, "min": 1},
+              {"page": 5, "max": 0, "min": 0},
+              {"page": 6, "max": 0, "min": 0},
+              {"page": 15, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 2 (strength-bar-imu): one attempt on both bindings",
+      "covers": ["strength §1.2 class 2", "§6 acceptance: identical logical records"],
+      "device": "strength-bar-imu",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 3 (strength-lpt): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 3",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-lpt",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 3, "min": 1},
+              {"page": 5, "min": 1},
+              {"page": 6, "min": 1},
+              {"page": 7, "min": 1},
+              {"page": 4, "max": 0, "min": 0},
+              {"page": 15, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 3 (strength-lpt): one attempt on both bindings",
+      "covers": ["strength §1.2 class 3", "§6 acceptance: identical logical records"],
+      "device": "strength-lpt",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 4 (strength-flywheel): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 4",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-flywheel",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 3, "min": 1},
+              {"page": 5, "min": 1},
+              {"page": 15, "min": 1},
+              {"page": 4, "max": 0, "min": 0},
+              {"page": 6, "max": 0, "min": 0},
+              {"page": 7, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 4 (strength-flywheel): one attempt on both bindings",
+      "covers": ["strength §1.2 class 4", "§6 acceptance: identical logical records"],
+      "device": "strength-flywheel",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 5 (strength-machine): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 5",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-machine",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 3, "min": 1},
+              {"page": 5, "min": 1},
+              {"page": 6, "min": 1},
+              {"page": 15, "min": 1},
+              {"page": 4, "max": 0, "min": 0},
+              {"page": 7, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 5 (strength-machine): one attempt on both bindings",
+      "covers": ["strength §1.2 class 5", "§6 acceptance: identical logical records"],
+      "device": "strength-machine",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 6 (strength-pneumatic): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 6",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-pneumatic",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 3, "min": 1},
+              {"page": 5, "min": 1},
+              {"page": 6, "min": 1},
+              {"page": 15, "min": 1},
+              {"page": 4, "max": 0, "min": 0},
+              {"page": 7, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 6 (strength-pneumatic): one attempt on both bindings",
+      "covers": ["strength §1.2 class 6", "§6 acceptance: identical logical records"],
+      "device": "strength-pneumatic",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 7 (strength-force-gauge): the schedule at 120 attempts a minute",
+      "covers": [
+        "strength §1.2 class 7",
+        "strength §4.6 schedule bounds",
+        "strength §4.4 a clear feature bit: the group is never sent"
+      ],
+      "bindings": ["radiant"],
+      "device": "strength-force-gauge",
+      "steps": [
+        {
+          "do": "strength_schedule",
+          "messages": 480,
+          "attempt_every": 4,
+          "set_size": 10,
+          "rest_messages": 40,
+          "expect": {
+            "metrics": {
+              "attempts_per_minute": {"min": 120},
+              "max_page1_gap": {"max": 2},
+              "max_head_delay": {"max": 2},
+              "heads_missing": 0,
+              "max_set_delay": {"max": 16},
+              "sets_missing": 0,
+              "max_discovery_gap": {"max": 65}
+            },
+            "heard": [
+              {"page": 4, "min": 1},
+              {"page": 5, "min": 1},
+              {"page": 15, "min": 1},
+              {"page": 3, "max": 0, "min": 0},
+              {"page": 6, "max": 0, "min": 0},
+              {"page": 7, "max": 0, "min": 0},
+              {"page": 2, "min": 1},
+              {"page": 9, "min": 1}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 7 (strength-force-gauge): one attempt on both bindings",
+      "covers": ["strength §1.2 class 7", "§6 acceptance: identical logical records"],
+      "device": "strength-force-gauge",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 520},
+          "expect": {
+            "pages": [{"page": 1, "hex": "011200000161FEFF"}],
+            "gatt": [{"char": "data", "hex": "000001000000000161FE"}],
+            "heard": [{"page": 2, "min": 1, "hex": "0200000000300802"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "class 7: a hold is an attempt with peak and mean force and a hold time",
+      "covers": ["strength §1.2 class 7", "strength §3 holds"],
+      "device": "strength-force-gauge",
+      "steps": [
+        {
+          "do": "local",
+          "call": "attempt",
+          "kwargs": {"mcv": 65534, "hold": true, "isometric_10ms": 500, "peak_force": 650, "mean_force": 480},
+          "expect": {"heard": [{"page": 2, "min": 1, "hex": "0200000000B0FEFF"}]}
+        },
+        {
+          "do": "messages",
+          "count": 24,
+          "grid": false,
+          "expect": {"heard": [{"page": 5, "min": 1, "hex": "0500FEFFFEFF8A02"}, {"page": 3, "max": 0, "min": 0}]}
+        },
+        {"do": "local", "call": "end_set", "args": ["SET_END_LOCAL"]},
+        {
+          "do": "messages",
+          "count": 24,
+          "expect": {"heard": [{"page": 9, "min": 1, "hex": "0900000000010102"}]}
+        }
+      ]
+    }
+  ]
+}
