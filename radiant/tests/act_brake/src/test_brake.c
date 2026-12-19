@@ -74,7 +74,7 @@ static void start(int device)
 	fx.brake.notify_user = &fx;
 	radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_BRAKE);
 	radiant_act_brake_configure(&fx.brake, &fx.cfg);
-	fx.cfg.position = device == 1 ? 2u : 1u;
+	fx.cfg.position = device == 1 ? 0x0201u : 0x0101u; /* scheme 1 */
 	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &radiant_act_brake_ops,
 					 &fx.brake, &IO, fx.now));
 }

@@ -66,11 +66,16 @@ typedef int64_t radiant_act_ms_t;
 /* Sizes a host build (the parity driver) may raise; the reference model's
  * queues are unbounded; here an overflow is counted (`dropped`): the
  * answer queues drop the new page, the repeat queues their oldest. */
-#ifndef RADIANT_ACT_PROCS
-#define RADIANT_ACT_PROCS (RADIANT_ACT_SLOTS * RADIANT_ACT_RESULTS_KEPT + 12u)
-#endif
 #ifndef RADIANT_ACT_GESTURES
 #define RADIANT_ACT_GESTURES 8u
+#endif
+/* Every procedure something refers to (the last results of every slot, a
+ * gesture's press and its momentary action, the motion, the last one) and
+ * room past them: the pool never has to reclaim a referenced entry, so a
+ * repeat is always answered from its result. */
+#ifndef RADIANT_ACT_PROCS
+#define RADIANT_ACT_PROCS (RADIANT_ACT_SLOTS * RADIANT_ACT_RESULTS_KEPT + \
+			   2u * RADIANT_ACT_GESTURES + 2u + 12u)
 #endif
 #ifndef RADIANT_ACT_FAULTS_MAX
 #define RADIANT_ACT_FAULTS_MAX 8u
@@ -111,6 +116,7 @@ typedef int64_t radiant_act_ms_t;
 #define RADIANT_ACT_PAIR_COLLECT_MS   1000
 #define RADIANT_ACT_PAIR_RESULT_MS    3000
 #define RADIANT_ACT_PAIR_ROOT_PASSES  3u
+#define RADIANT_ACT_STALE_MESSAGES    4u  /* a stale-session window, no X_AUTH */
 
 /* Slot identities (10.3): what a later pairing of the same controller
  * matches. */
@@ -510,6 +516,11 @@ struct radiant_act_config {
 	bool has_root;
 	uint8_t k_bcast[16];
 	uint32_t generation;
+	/* The key epoch last written with that root (28.2.4: kept in flash and
+	 * advanced before first use). The first session advances it again, so
+	 * no (E, index) repeats across a restart. false: none yet. */
+	bool has_epoch;
+	uint16_t epoch;
 };
 
 /* NVM records the core asks the port to write. */
@@ -526,8 +537,18 @@ struct radiant_act_io {
 	/* `bits` random bits (1-32). Required. */
 	uint32_t (*random)(void *user, uint8_t bits);
 	/* Persist a record: 0 or an error (a failed write, 28.2.4 and 28.2.5:
-	 * X_AUTH fails closed). NULL: nothing persists. */
+	 * X_AUTH fails closed). NULL: nothing persists. RADIANT_ACT_NVM_XAUTH
+	 * comes before the new key epoch or root is used on the air, so a port
+	 * writes it before it returns (a deferred write would let a restart
+	 * reuse the epoch); its result sets the fail-closed state. */
 	int (*nvm_write)(void *user, uint8_t record, uint8_t index);
+	/* The pairing window's private key under the port's scalar rule
+	 * (28.1.4, radiant_node_ident's pairing scalar): the port advances its
+	 * pairing counter and writes it before it returns the 32 bytes, so a
+	 * key never goes on the air under an unwritten counter. 0, or an
+	 * error: the window then has no RadiANT side. NULL: 32 bytes of
+	 * `random` (the reference model's draw). */
+	int (*pair_scalar)(void *user, uint8_t out[32]);
 	/* BLE outputs (the GATT glue). `report`: every change of a procedure,
 	 * `first` true for the one that owes the Control Point response;
 	 * `answer`: one page of a Query or Get answer on BLE (`whole`: bytes
@@ -650,6 +671,13 @@ struct radiant_act_core {
 	bool removed_key_valid;
 	uint8_t removed_slot;
 	struct radiant_sec_key removed_k_sess;
+	/* a stale-session answer's clear window (14.1 check 3, 28.2.6) */
+	bool stale;
+	bool stale_on;
+	uint8_t stale_left;
+	uint8_t stale_i;
+	uint32_t stale_end;
+	uint8_t stale_page[8];
 
 	/* outbound queues (13.3) */
 	struct radiant_act_queued tagged[RADIANT_ACT_TAGGED_Q];

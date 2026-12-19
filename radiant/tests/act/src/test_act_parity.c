@@ -153,15 +153,19 @@ static void replay(const struct parity_run *run)
 			radiant_act_clear_faults(&core);
 			break;
 		case P_PAIR: {
+			/* a 17th data byte 1: a pending slot (28.1.6) */
 			int got_slot = radiant_act_pair_radiant(
 				&core, now, s->data, RADIANT_ACT_ROUTE_APP,
-				s->a, false);
+				s->a, s->n > 16u && s->data[16] != 0u);
 
 			zassert_equal((uint8_t)got_slot, s->expect[0],
 				      "seed %u step %u: pair %d", run->seed, i,
 				      got_slot);
 			break;
 		}
+		case P_FLASH:
+			radiant_act_set_flash_ok(&core, s->a != 0u);
+			break;
 		default:
 			zassert_unreachable("op %u", s->op);
 		}

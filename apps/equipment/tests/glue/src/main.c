@@ -244,6 +244,49 @@ ZTEST(eq_glue, test_burst_assembly)
 	zassert_equal(stub_state()->position, 40);
 }
 
+/* Bursts are assembled by their sequence numbers: packets out of order are
+ * a broken burst, dropped before the core sees (and counts) a bad tag. */
+ZTEST(eq_glue, test_burst_out_of_order)
+{
+	static const uint8_t move[] = { RADIANT_ACT_OP_MOVE_TO, 55 };
+	uint8_t burst[24];
+	uint32_t counter;
+	uint32_t whole, broken, tags;
+	int s;
+
+	start(0, 0);
+	s = paired_slot();
+	whole = g.n.rx_bursts;
+	broken = g.n.rx_broken;
+	tags = g.core.slots[s].failed_tags;
+
+	/* 0, 2, 1: the last packet's bytes would land in the middle */
+	zassert_ok(radiant_act_ctl_command(&ctl, now, move, sizeof(move), 0, burst, &counter));
+	zassert_is_null(eq_glue_burst(&g, now, 0, false, &burst[0]));
+	zassert_is_null(eq_glue_burst(&g, now, 2, false, &burst[16]));
+	zassert_is_null(eq_glue_burst(&g, now, 1, true, &burst[8]));
+	zassert_equal(g.n.rx_bursts, whole, "never handed to the core");
+	zassert_equal(g.n.rx_broken, broken + 1u, "one broken burst, counted once");
+	zassert_equal(g.core.slots[s].failed_tags, tags, "not a bad tag");
+
+	/* 0, 1, 1 (a repeated packet): broken too */
+	broken = g.n.rx_broken;
+	zassert_is_null(eq_glue_burst(&g, now, 0, false, &burst[0]));
+	zassert_is_null(eq_glue_burst(&g, now, 1, false, &burst[8]));
+	zassert_is_null(eq_glue_burst(&g, now, 1, true, &burst[8]));
+	zassert_equal(g.n.rx_bursts, whole);
+	zassert_equal(g.n.rx_broken, broken + 1u);
+	zassert_equal(stub_state()->position, 0, "nothing ran");
+
+	/* the same burst in order runs */
+	zassert_is_null(eq_glue_burst(&g, now, 0, false, &burst[0]));
+	zassert_is_null(eq_glue_burst(&g, now, 1, false, &burst[8]));
+	zassert_not_null(eq_glue_burst(&g, now, 2, true, &burst[16]));
+	zassert_equal(g.n.rx_bursts, whole + 1u);
+	zassert_equal(result_of(counter, 40, 250), RADIANT_ACT_COMPLETED);
+	zassert_equal(stub_state()->position, 55);
+}
+
 /* A single frame reaches the core: a public page 70 asks for page 48. */
 ZTEST(eq_glue, test_frame_request)
 {
@@ -291,6 +334,11 @@ ZTEST(eq_glue, test_slot_record_survives_power_cycle)
 	eq_nvm_map_pack(&g.core, &map);
 	zassert_equal(rec.version, EQ_NVM_VERSION);
 	zassert_mem_equal(rec.k_slot, K_SLOT, 16);
+	/* values no fresh core holds: the restore, not the defaults, gives them */
+	params.values[0] = 0x123456;
+	params.set |= 1u;
+	map.used = 0x0001u;
+	memcpy(map.entries[0], (const uint8_t[5]){ 0x01, 0x02, 0x03, 0x04, 0x05 }, 5);
 	old_session = g.core.session_id;
 
 	start(0, 0);
@@ -302,7 +350,13 @@ ZTEST(eq_glue, test_slot_record_survives_power_cycle)
 	zassert_ok(eq_nvm_map_apply(&g.core, &map));
 	zassert_equal(radiant_act_used_slots(&g.core), 1);
 	zassert_true(g.core.locked);
-	g.core.locked = false;
+	zassert_equal(g.core.params[0], 0x123456);
+	zassert_true((g.core.params_set & 1u) != 0u);
+	zassert_equal(g.core.map_used, 0x0001u);
+	zassert_equal(g.core.input_map[0][4], 0x05);
+	zassert_mem_equal(g.core.slots[s].k_slot, K_SLOT, 16);
+	g.core.locked = false; /* the commands below need it open */
+	g.core.map_used = 0;
 
 	slots(4, 250); /* page 48: the controller moves to the new session */
 	zassert_equal(ctl.session_id, g.core.session_id);
@@ -377,6 +431,24 @@ ZTEST(eq_glue, test_xauth_record)
 	zassert_true(cfg.has_root);
 	zassert_equal(cfg.generation, 6);
 	zassert_equal(cfg.k_bcast[15], 0x5A);
+	zassert_true(cfg.has_epoch, "the epoch comes back with its root");
+	zassert_equal(cfg.epoch, 2);
+
+	/* a restart under that root advances E before first use (28.2.4):
+	 * the first session of the new core is epoch 3, never 0 again */
+	cfg.devnum = DEVNUM;
+	cfg.x_auth = true;
+	now = 1000;
+	zassert_ok(eq_glue_init(&g, &eq_kind, &cfg, &IO, now));
+	zassert_equal(g.core.s28.epoch, 3);
+	zassert_equal(g.core.s28.generation, 6);
+	zassert_equal(g.core.s28.k_bcast[0], 0x5A);
+
+	/* no root stored: no epoch either */
+	x.version = EQ_NVM_VERSION;
+	x.has_root = 0;
+	zassert_ok(eq_nvm_xauth_config(&cfg, &x));
+	zassert_false(cfg.has_epoch);
 	x.version = 0;
 	zassert_equal(eq_nvm_xauth_config(&cfg, &x), -EINVAL);
 }

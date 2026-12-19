@@ -10,12 +10,18 @@
  *   eq/map       struct eq_nvm_map      the input map (16.3)
  *   eq/lock      struct eq_nvm_lock     the lock (12.12)
  *   eq/xauth     struct eq_nvm_xauth    root, generation, epoch (28.2.5)
+ *   eq/pairctr   uint32_t               the pairing-scalar counter (28.1.4)
  *
  * The core asks from its own context, which can be the eq thread on a radio
  * slot: eq_store_note() only marks the record, and a work item packs it
- * under the lock and writes it after. A failed X_AUTH write turns section
- * 28's flash state off (fail closed, 28.2.4); a failed write of any other
- * record is counted and tried again at the next change.
+ * under the lock and writes it after. A failed write is counted and tried
+ * again at the next change.
+ *
+ * The X_AUTH record is the exception: written at once, in the caller's
+ * context (the core holds the lock, which is recursive), because the core
+ * asks for it before the new key epoch or root goes on the air (28.2.4: E
+ * is advanced in flash before first use). Its result is the core's
+ * fail-closed state. It is rare: a new session, a rotation, an index wrap.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -24,6 +30,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
 
@@ -41,6 +48,7 @@ static struct {
 	bool map_have;
 	struct eq_nvm_lock lock;
 	bool lock_have;
+	uint32_t pair_counter; /* kept after eq_store_apply(): no secret */
 	struct eq_nvm_xauth xauth;
 	bool xauth_have;
 } loaded;
@@ -49,11 +57,11 @@ static struct {
 #define DIRTY_PARAMS BIT(RADIANT_ACT_SLOTS + 0)
 #define DIRTY_MAP    BIT(RADIANT_ACT_SLOTS + 1)
 #define DIRTY_LOCK   BIT(RADIANT_ACT_SLOTS + 2)
-#define DIRTY_XAUTH  BIT(RADIANT_ACT_SLOTS + 3)
-BUILD_ASSERT(RADIANT_ACT_SLOTS + 4 <= 32, "dirty bits");
+BUILD_ASSERT(RADIANT_ACT_SLOTS + 3 <= 32, "dirty bits");
 
 static atomic_t dirty;
 static uint32_t failures;
+static uint32_t pair_counter;
 
 static int read_exact(settings_read_cb read_cb, void *cb_arg, size_t len,
 		      void *out, size_t want)
@@ -96,6 +104,10 @@ static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *c
 		loaded.lock_have = rc == 0;
 		return rc;
 	}
+	if (settings_name_steq(name, "pairctr", &next) && next == NULL) {
+		return read_exact(read_cb, cb_arg, len, &loaded.pair_counter,
+				  sizeof(loaded.pair_counter));
+	}
 	if (settings_name_steq(name, "xauth", &next) && next == NULL) {
 		rc = read_exact(read_cb, cb_arg, len, &loaded.xauth, sizeof(loaded.xauth));
 		loaded.xauth_have = rc == 0;
@@ -136,7 +148,34 @@ void eq_store_apply(struct radiant_act_core *c)
 	if (loaded.lock_have) {
 		(void)eq_nvm_lock_apply(c, &loaded.lock);
 	}
+	pair_counter = loaded.pair_counter;
 	memset(&loaded, 0, sizeof(loaded)); /* K_slot does not linger in RAM */
+}
+
+/*
+ * The scalar rule of radiant_node_ident (ADR 0009, a component with an RNG):
+ * the pairing counter advances and is written before the scalar exists, so
+ * no key goes on the air under a counter a restart could hand out again; a
+ * failed write opens no RadiANT window. Runs in the core's caller (the lock
+ * held), as the X_AUTH record does: a window opens rarely.
+ */
+int eq_store_pair_scalar(void *user, uint8_t out[32])
+{
+	uint32_t next = pair_counter + 1u;
+	int rc;
+
+	ARG_UNUSED(user);
+	if (next == 0u) {
+		return -ERANGE; /* never wraps to a value already used */
+	}
+	rc = settings_save_one("eq/pairctr", &next, sizeof(next));
+	if (rc != 0) {
+		failures++;
+		LOG_ERR("settings: eq/pairctr write failed (%d), no window", rc);
+		return rc;
+	}
+	pair_counter = next;
+	return sys_csrand_get(out, 32);
 }
 
 uint32_t eq_store_failures(void)
@@ -150,7 +189,6 @@ union rec {
 	struct eq_nvm_params params;
 	struct eq_nvm_map map;
 	struct eq_nvm_lock lock;
-	struct eq_nvm_xauth xauth;
 };
 
 static void write_one(uint32_t bit)
@@ -173,10 +211,6 @@ static void write_one(uint32_t bit)
 		eq_nvm_lock_pack(&g->core, &r.lock);
 		len = sizeof(r.lock);
 		strcpy(key, "eq/lock");
-	} else if (bit == DIRTY_XAUTH) {
-		eq_nvm_xauth_pack(&g->core, &r.xauth);
-		len = sizeof(r.xauth);
-		strcpy(key, "eq/xauth");
 	} else {
 		uint8_t i = (uint8_t)(31u - __builtin_clz(bit));
 
@@ -191,11 +225,6 @@ static void write_one(uint32_t bit)
 	if (rc != 0) {
 		failures++;
 		LOG_ERR("settings: %s write failed (%d)", key, rc);
-		if (bit == DIRTY_XAUTH) {
-			g = eq_lock();
-			radiant_act_set_flash_ok(&g->core, false);
-			eq_unlock();
-		}
 	}
 }
 
@@ -214,11 +243,31 @@ static void store_fn(struct k_work *w)
 
 static K_WORK_DEFINE(store_work, store_fn);
 
+static int write_xauth_now(void)
+{
+	static struct eq_nvm_xauth r;
+	int rc;
+	struct eq_glue *g = eq_lock();
+
+	eq_nvm_xauth_pack(&g->core, &r);
+	rc = settings_save_one("eq/xauth", &r, sizeof(r));
+	memset(&r, 0, sizeof(r));
+	eq_unlock();
+	if (rc != 0) {
+		failures++;
+		LOG_ERR("settings: eq/xauth write failed (%d), X_AUTH fails closed", rc);
+	}
+	return rc;
+}
+
 int eq_store_note(void *user, uint8_t record, uint8_t index)
 {
 	uint32_t bit;
 
 	ARG_UNUSED(user);
+	if (record == RADIANT_ACT_NVM_XAUTH) {
+		return write_xauth_now();
+	}
 	switch (record) {
 	case RADIANT_ACT_NVM_SLOT:
 		if (index >= RADIANT_ACT_SLOTS) {
@@ -234,9 +283,6 @@ int eq_store_note(void *user, uint8_t record, uint8_t index)
 		break;
 	case RADIANT_ACT_NVM_LOCK:
 		bit = DIRTY_LOCK;
-		break;
-	case RADIANT_ACT_NVM_XAUTH:
-		bit = DIRTY_XAUTH;
 		break;
 	default:
 		return -EINVAL;

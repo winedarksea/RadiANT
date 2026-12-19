@@ -129,7 +129,10 @@ Or, pending its bench check (EC plan 3a, bench block B0), let the gate pick:
 `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y` places only transmits on a 3 ms lead
 (`CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_US`) and leaves every other request on the
 default. If MPSL refuses four short-notice transmits in a row, or the scan lead goes
-contended, the gate goes back to the full lead for two seconds.
+contended, the gate goes back to the full lead for two seconds. The two recipes are
+alternatives: with `ADAPTIVE_LEAD`, leave `PLACE_LEAD_US` above
+`SHORT_LEAD_US` (the build refuses a short lead at or above the full one, where it
+would do nothing).
 
 With these, every slot goes out while Bluetooth is quiet. Count
 `RADIANT_WIRE_EVENT_TX` for a few seconds to check your own build: it should be

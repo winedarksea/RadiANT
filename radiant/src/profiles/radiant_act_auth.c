@@ -323,10 +323,15 @@ static int wrap_keys(const uint8_t k_slot[16], uint32_t generation,
 		     uint16_t devnum, struct radiant_sec_key *k_wrap,
 		     struct radiant_sec_key *k_mac)
 {
+	memset(k_wrap, 0, sizeof(*k_wrap));
+	memset(k_mac, 0, sizeof(*k_mac));
 	if (kdf_raw(k_slot, RADIANT_SEC_LABEL_ACT_BKW, generation, devnum,
 		    k_wrap) != 0 ||
 	    kdf_raw(k_slot, RADIANT_SEC_LABEL_ACT_BKM, generation, devnum,
 		    k_mac) != 0) {
+		/* the one made before the failure does not outlive it */
+		radiant_sec_key_destroy(k_wrap);
+		radiant_sec_key_destroy(k_mac);
 		return -EIO;
 	}
 	return 0;
@@ -489,7 +494,6 @@ static uint32_t crc32_ieee(const uint8_t *p, size_t n)
 void radiant_act_retained_seal(struct radiant_act_retained *r)
 {
 	r->magic = RETAINED_MAGIC;
-	r->reserved = 0u;
 	r->check = crc32_ieee((const uint8_t *)r,
 			      offsetof(struct radiant_act_retained, check));
 }
