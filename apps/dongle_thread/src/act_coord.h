@@ -19,9 +19,19 @@
  *   - when all are terminal it is *completed* if all completed, *partially
  *     completed* if at least one did, else the state they share (with the
  *     reason they share), else *failed*;
- *   - the members are the configured ones, not the ones heard: a member that
- *     is not there to send to, or never answers, ends *failed: member
- *     missing*, so a group never reads *completed* over a silent member.
+ *   - the members are the configured ones, not the ones heard: a member
+ *     that is not there to send to (not bound, not paired, never heard)
+ *     ends *failed: member missing*; one whose command went out and never
+ *     answered counts as *failed: member missing* for the group's state but
+ *     is reported *unknown* itself (it may have run unheard: future-
+ *     components 2.11), so a group never reads *completed* over a silent
+ *     member;
+ *   - a member whose send finds the dongle's command queue full (-EBUSY) is
+ *     sent again at the next act_coord_tick(); still full, it ends *failed:
+ *     busy* (owner ruling 19);
+ *   - a member that takes part but cannot take the command (its kind has
+ *     no such word: act_coord_body.fail) ends *failed* with that reason at
+ *     once, never left out silently.
  *
  * Kernel-free: the caller sends through io.send and feeds each member's
  * states back with act_coord_member_result().
@@ -56,7 +66,10 @@ static inline bool act_coord_is_tag(uint32_t tag)
 #define ACT_COORD_OP_DO 0xFFu   /* the same command to every member */
 
 struct act_coord_body {
-	uint8_t len;               /* 0: no part in it */
+	uint8_t len;               /* 0: no part in it, unless `fail` */
+	/* Nonzero: the member takes part but cannot take the command, and
+	 * ends *failed* with this reason at once (len 0). */
+	uint8_t fail;
 	uint8_t body[RADIANT_ACT_BODY_MAX];
 };
 
@@ -64,8 +77,10 @@ struct act_coord_member {
 	uint64_t uuid;
 	bool involved;             /* part of the operation in flight */
 	bool done;
+	bool unknown;              /* sent, never answered (failed for the group) */
 	uint8_t state;
 	uint8_t reason;
+	struct act_coord_body retry; /* len != 0: send again at the next tick */
 };
 
 struct act_coord_group {
@@ -78,6 +93,7 @@ struct act_coord_group {
 	bool running;
 	uint8_t op;                /* preset index, or ACT_COORD_OP_DO */
 	uint16_t op_seq;
+	bool starting;             /* start() is sending: outcomes wait for it */
 	uint8_t state;             /* the group's */
 	uint8_t reason;
 };
@@ -85,8 +101,9 @@ struct act_coord_group {
 struct act_coord_io {
 	void *user;
 	/* Send `body` to member `uuid` under `tag`: 0 sent (its states come
-	 * back through act_coord_member_result()); anything else, the member
-	 * is not there (*failed: member missing*). */
+	 * back through act_coord_member_result(), possibly inside this call);
+	 * -EBUSY the command queue is full (sent again at the next tick);
+	 * anything else, the member is not there (*failed: member missing*). */
 	int (*send)(void *user, uint64_t uuid, const uint8_t *body, size_t len, uint32_t tag);
 	/* The operation's outcome changed; `final` once every member is
 	 * terminal. May be NULL. */
@@ -121,16 +138,22 @@ int act_coord_do_each(struct act_coord *c, uint8_t group,
 		      const struct act_coord_body bodies[ACT_COORD_MEMBERS]);
 /* A member command's state (the link's result): true when the tag was one
  * of this coordinator's operations in flight. RADIANT_ACT_STATE_NONE with
- * RADIANT_ACT_R_TIMEOUT (no answer) is *failed: member missing*. */
+ * RADIANT_ACT_R_TIMEOUT (sent, no answer) is *unknown* for the member and
+ * *failed: member missing* for the group; with any other reason (never
+ * sent) *failed: member missing*. */
 bool act_coord_member_result(struct act_coord *c, uint32_t tag, uint8_t state,
 			     uint8_t reason);
+/* Send again what found the queue full (-EBUSY) at the last try. Call at
+ * every poll; cheap when nothing waits. */
+void act_coord_tick(struct act_coord *c);
 
 /* Section 12.10's rule over `n` member (state, reason) pairs. */
 void act_coord_aggregate(const uint8_t *states, const uint8_t *reasons, uint8_t n,
 			 uint8_t *state, uint8_t *reason);
 
 /* The outcome as JSON: {"group":g,"op":"preset 1","state":..,"reason":..,
- * "final":b,"members":[{"uuid":"..","state":..,"reason":..},..]}. The
+ * "final":b,"members":[{"uuid":"..","state":..,"reason":..},..]}. A member
+ * that never answered shows "state":"unknown","reason":"timeout". The
  * length, or -1 when `cap` is short. */
 int act_coord_outcome_json(uint8_t group, const struct act_coord_group *g, bool final,
 			   char *out, size_t cap);

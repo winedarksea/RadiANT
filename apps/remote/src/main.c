@@ -334,7 +334,7 @@ static void heard(int64_t now, const uint8_t *data, size_t len)
 		if (radiant_ant_channel_id_get(RM_CH, &master, &type, &tt) != 0 || master == 0u) {
 			return;
 		}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (link.state == RM_PAIRING && !rm_link_candidate(&link, now, master)) {
 			exclude(master);
 			master = 0u;
@@ -396,7 +396,7 @@ static void buttons_init(void)
 
 int rm_pair_start(uint8_t device_type, bool app)
 {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	uint8_t scalar[32];
 	int rc;
 

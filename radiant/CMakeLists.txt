@@ -528,8 +528,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_SETTINGS
 # that a PKA backend may replace the whole file. Default n: most deployments
 # should pair out of band (a QR code, a typed key), which needs no protocol and
 # has no attack surface during pairing at all. CONFIG_RADIANT_SEC_X25519 is the
-# primitive alone, selected by RADIANT_SEC_PAIRING_X25519 (and meant for
-# RADIANT_ACT_PAIRING, which needs the exchange and not the pairing below).
+# primitive alone, selected by RADIANT_SEC_PAIRING_X25519 and by
+# RADIANT_ACT_PAIRING, which needs the exchange and not the pairing below.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_X25519
 			     src/ext/radiant_x25519.c)
 

@@ -94,6 +94,12 @@ class Contract(unittest.TestCase):
                 E.parse_command(bad)
         r = E.format_result("move_to", "completed", 0, 7)
         self.assertEqual(E.parse_result(r), ("move_to", "completed", 0, 7))
+        self.assertEqual(E.parse_result("move_to unknown 0 id=7"),
+                         ("move_to", "unknown", 0, 7))
+        # unknown: sent, no answer; lost: never sent. Both end the wait.
+        self.assertIn("unknown", E.TERMINAL_RESULTS)
+        self.assertIn("lost", E.TERMINAL_RESULTS)
+        self.assertNotIn("unknown", E.TRANSPORT_RESULTS)
         self.assertEqual(E.REASON_SPEED, 0x21)
         self.assertEqual(E.state_name(A.PARTIAL), "partial")
         self.assertEqual(set(E.RESULT_STATES[3:]) | {"accepted", "pending",
@@ -139,6 +145,35 @@ class Decisions(unittest.TestCase):
         r.result("move_to executing 0 id=1")      # not terminal
         self.assertIsNone(r.at(2, 40))
         self.assertIsNotNone(r.at(5, 40))         # the result never came
+
+    def test_unknown_result_absolute_may_resend(self):
+        # The dongle sent it and heard nothing: it may have run. move_to is
+        # absolute, so once the dwell is past it may go again.
+        r = Rig(dwell_s=1)
+        r.state(position=100)
+        r.at(0, 40)
+        r.result("move_to unknown 0 id=1")
+        self.assertIsNone(r.auto.pending)
+        self.assertFalse(r.auto.await_state)
+        self.assertEqual(r.at(1.5, 40), "move_to 0 reason=33 id=2")
+
+    def test_unknown_relative_waits_for_state(self):
+        self.assertTrue(E.may_resend("move_to", "unknown"))
+        self.assertTrue(E.may_resend("nudge", "lost"), "never sent")
+        self.assertTrue(E.may_resend("nudge", "failed"))
+        self.assertFalse(E.may_resend("nudge", "unknown"))
+        r = Rig(dwell_s=0)
+        r.state(position=100)
+        r.auto.pending = (5, "nudge 1 id=5", 0.0)
+        r.result("nudge unknown 0 id=5")
+        self.assertIsNone(r.auto.pending)
+        self.assertEqual(r.auto.hold_reason(), "speed stale")
+        r.speed(40)
+        self.assertEqual(r.auto.hold_reason(), "last result unknown")
+        self.assertIsNone(r.at(1, 40))
+        r.state(position=100)                     # read again: decide anew
+        self.assertFalse(r.auto.await_state)
+        self.assertIsNotNone(r.at(2, 40))
 
     def test_a_foreign_result_does_not_clear(self):
         r = Rig(dwell_s=0)

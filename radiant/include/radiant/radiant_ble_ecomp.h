@@ -106,6 +106,9 @@ uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 #define RADIANT_BLE_ECOMP_RACP_NUMBER_RESPONSE    5u
 #define RADIANT_BLE_ECOMP_RACP_RESPONSE           6u
 #define RADIANT_BLE_ECOMP_RACP_OPCODE_UNSUPPORTED 2u
+#define RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR   3u
+/* The SIG operator Null, Abort's only operator. */
+#define RADIANT_BLE_ECOMP_RACP_OP_NULL            0u
 #define RADIANT_BLE_ECOMP_RACP_OPERAND_UNSUPPORTED 9u
 
 /* Advertising service data flags (23.8). */
@@ -293,9 +296,10 @@ int radiant_ble_ecomp_link_slot(const struct radiant_ble_ecomp *e,
 /* The security level an operation needs (10.2, levels per operation):
  * 4 for everything under l4_all; a write 4 for Add Controller (`opcode`,
  * the Control Point's first byte; 0xFF none) and where the core declares
- * level 4, else 2; a subscription to the Control Point or RACP 2; any
- * other read or subscription 1 (open). `chr` a RADIANT_BLE_ECOMP_CHR_*
- * or RADIANT_BLE_ECOMP_CHR_FEATURE, `op` a RADIANT_BLE_ECOMP_OP_*. */
+ * level 4, else 2; a read of Feature 1 (open: discovery reads it before
+ * pairing); any other read or subscription 2. `chr` a
+ * RADIANT_BLE_ECOMP_CHR_* or RADIANT_BLE_ECOMP_CHR_FEATURE, `op` a
+ * RADIANT_BLE_ECOMP_OP_*. */
 uint8_t radiant_ble_ecomp_level_needed(const struct radiant_ble_ecomp *e,
 				       uint8_t chr, uint8_t op,
 				       uint8_t opcode);

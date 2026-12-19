@@ -571,7 +571,7 @@ bool radiant_act_ctl_result(const struct radiant_act_ctl *c, uint32_t counter,
 
 /* ── The pairing window (28.1) and the root set (28.2.4) ────────────────── */
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 
 static void pair_fail(struct radiant_act_pairer *p,
 		      enum radiant_act_pair_state why)
@@ -890,4 +890,4 @@ enum radiant_act_pair_state radiant_act_pairer_tick(
 	return p->state;
 }
 
-#endif /* CONFIG_RADIANT_SEC_PAIRING_X25519 */
+#endif /* CONFIG_RADIANT_SEC_X25519 */

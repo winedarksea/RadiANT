@@ -11,7 +11,7 @@
  * rather than inputs.
  *
  * What it does:
- *   - Pairing (CONFIG_RADIANT_SEC_PAIRING_X25519): a window found on the
+ *   - Pairing (CONFIG_RADIANT_SEC_X25519): a window found on the
  *     component's channel (radiant_act_pairer), the configuration window
  *     (it grants *configuration app*), then the join: Request Control with
  *     no control description (revision 0xFF), and Set Controller Role on its
@@ -19,9 +19,20 @@
  *     8). The first tagged answer confirms the slot (28.1.6).
  *   - Commands: one body (opcode first, 1-8 bytes) per call, under a caller's
  *     tag. Each state heard for it goes to io.result; the terminal one ends
- *     it. No tagged answer within ACT_LINK_ANSWER_MS of its last send ends it
- *     as RADIANT_ACT_STATE_NONE with reason RADIANT_ACT_R_TIMEOUT (no
- *     answer): the coordinator reads that as *member missing*.
+ *     it. Two ends carry RADIANT_ACT_STATE_NONE, no state heard:
+ *     ACT_LINK_UNANSWERED (it went out and no tagged answer came within
+ *     ACT_LINK_ANSWER_MS of its last send: it may have run unheard, MQTT
+ *     "unknown"), and ACT_LINK_NOT_SENT (it never went out: no session or
+ *     control in its whole age, the counter block not stored, the pairing
+ *     forgotten first: MQTT "lost").
+ *   - A command the controller holds (refused *stale session* under a page
+ *     48 id not yet confirmed: radiant_act_ctl_hear()) is kept, not timed
+ *     out, for up to ACT_LINK_HOLD_MS; what the controller then sends for it
+ *     through its io.send (the same counter asked again, or a resend under
+ *     the confirmed id) goes out on this link.
+ *   - A tagged *rejected: stale session* (the component has no control
+ *     session for this slot, as after a restored pairing) asks for control
+ *     again and sends the command once more after it.
  *   - The session: page 48 sets it. A new id makes radiant_act_ctl_hear()
  *     fail what was outstanding with *restart* (section 9); this link reports
  *     each such command once, failed: restart, and does NOT send it again (a
@@ -52,6 +63,14 @@ extern "C" {
 #define ACT_LINK_STEP_MS    2600   /* a join step with no answer goes again */
 #define ACT_LINK_SESSION_ASK_MS 2000
 #define ACT_LINK_MAX_AGE_CODE 0u   /* a command's maximum age: the default */
+/* A command the controller holds for a session confirmation is kept this
+ * long past its own timeout (two Request Control attempts and an answer):
+ * OWNER-PENDING, the bound is this project's choice. */
+#define ACT_LINK_HOLD_MS    (2 * ACT_LINK_STEP_MS + ACT_LINK_ANSWER_MS)
+
+/* io.result's reasons for RADIANT_ACT_STATE_NONE (no state heard). */
+#define ACT_LINK_UNANSWERED RADIANT_ACT_R_TIMEOUT  /* sent: it may have run */
+#define ACT_LINK_NOT_SENT   RADIANT_ACT_R_NONE     /* never went out */
 
 #define ACT_PAIRING_VERSION 1u
 
@@ -83,11 +102,14 @@ struct act_link_io {
 	int (*send_frame)(void *user, const uint8_t frame[8]);
 	/* A 24-byte page 32 command as a 3-packet burst. */
 	int (*send_burst)(void *user, const uint8_t burst[24]);
-	/* Store the pairing record (called with every change). May be NULL. */
-	void (*persist)(void *user, const struct act_pairing *p);
+	/* Store the pairing record (called with every change): 0, or the
+	 * error. A failure to store a new counter block end refuses the
+	 * command that needed it (no counter is used before its block is
+	 * stored). May be NULL. */
+	int (*persist)(void *user, const struct act_pairing *p);
 	/* A command's state: each one heard, the terminal one last.
-	 * RADIANT_ACT_STATE_NONE with RADIANT_ACT_R_TIMEOUT: never answered.
-	 * May be NULL. */
+	 * RADIANT_ACT_STATE_NONE with ACT_LINK_UNANSWERED or ACT_LINK_NOT_SENT:
+	 * no state heard (above). May be NULL. */
 	void (*result)(void *user, uint32_t tag, uint8_t state, uint8_t reason);
 	/* radiant_act_ctl_hear() in its place, when another owner shares the
 	 * controller (the bridge's fan sink: radiant_fan_sink_heard()). Its
@@ -120,12 +142,15 @@ struct act_item {
 struct act_cmd {
 	bool used;
 	bool sent;          /* handed to the controller (it has a counter) */
+	bool ever_sent;     /* went out at least once */
+	bool rejoined;      /* control asked for again for it once */
 	uint8_t len;
 	uint8_t body[RADIANT_ACT_BODY_MAX];
 	uint8_t last_state; /* reported so far, RADIANT_ACT_STATE_NONE none */
 	uint32_t tag;
 	uint32_t counter;
 	int64_t t_sent;     /* the last send, or the last state heard */
+	int64_t t_held;     /* held by the controller since, 0 not held */
 };
 
 struct act_link_counts {
@@ -133,12 +158,15 @@ struct act_link_counts {
 	uint32_t results;       /* tagged results heard */
 	uint32_t refused;       /* terminal results other than completed */
 	uint32_t no_answer;     /* commands given up unanswered */
+	uint32_t not_sent;      /* commands given up never sent */
+	uint32_t rejoins;       /* control asked for again on a stale refusal */
+	uint32_t held;          /* commands the controller held */
 	uint32_t restarts;      /* commands failed by a new session */
 	uint32_t session_asks;  /* page 70 asks for page 48 */
 	uint32_t frames;        /* sent and acknowledged */
 	uint32_t failed;        /* sent and not acknowledged */
 	uint32_t dropped;       /* queue full */
-	uint32_t resends;       /* stale-session resends, re-issued after the join */
+	uint32_t resends;       /* the controller's io.send: resends and re-asks */
 };
 
 /* The join's steps. */
@@ -151,7 +179,7 @@ struct act_link {
 	struct act_pairing p;
 	struct radiant_act_ctl ctl;
 	bool ctl_ready;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	struct radiant_act_pairer pairer;
 	bool pairer_on;
 	bool pairer_reply_out;
@@ -177,6 +205,7 @@ struct act_link {
 	bool ctl_shared;
 	uint8_t last_state;      /* the newest result heard */
 	uint8_t last_reason;
+	int64_t now;             /* the time of the call in progress */
 	struct act_link_counts n;
 };
 
@@ -188,7 +217,7 @@ uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback);
 void act_link_init(struct act_link *l, const struct act_link_io *io,
 		   const struct act_pairing *restored);
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 /* Open a pairing on this side: the configuration window of a component of
  * `kind` (0 any), heard on `device_type`/`period`; `scalar` a fresh X25519
  * private key; `role` the role to take once joined

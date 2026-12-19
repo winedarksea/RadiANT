@@ -573,7 +573,7 @@ ZTEST(act_core, test_page1_byte7_without_xauth)
 	zassert_equal(page[7], 0xFF, "no X_AUTH: byte 7 is 0xFF");
 }
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 
 static struct radiant_act_root stored_root;
 static int stored_roots;

@@ -4302,7 +4302,7 @@ static void s28_window_opened(struct radiant_act_core *c)
 	} else {
 		rnd_bytes(c, s->scalar, 32);
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (radiant_act_public_key(s->scalar, pub) != 0 ||
 	    radiant_act_key_set(pub, s->pub_set) != 0) {
 		radiant_sec_wipe(s->scalar, sizeof(s->scalar));
@@ -4438,7 +4438,7 @@ static void s28_tick(struct radiant_act_core *c)
 	}
 	if (s->win == RADIANT_ACT_WIN_TAKING && s->complete &&
 	    c->now - s->complete_t >= RADIANT_ACT_PAIR_COLLECT_MS) {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		uint8_t key[16];
 		uint32_t kid = 0;
 		int index;

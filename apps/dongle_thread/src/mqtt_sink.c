@@ -613,6 +613,12 @@ static void ecomp_on_publish(struct mqtt_client *c, const struct mqtt_publish_pa
 		}
 		got += (size_t)rc;
 	}
+	if (p->retain_flag) {
+		/* A retained command is the broker replaying an old one at
+		 * every (re)subscribe: never a command (act_text.h). */
+		LOG_WRN("ecomp: a retained command dropped");
+		return;
+	}
 	act_ctrl_mqtt_in((const char *)p->message.topic.topic.utf8, p->message.topic.topic.size,
 			 payload, len);
 }

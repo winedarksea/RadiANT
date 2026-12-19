@@ -37,18 +37,18 @@ config RADIANT_ACT_SLOTS
 config RADIANT_ACT_PAIRING
 	bool "pairing on RadiANT (section 28.1) and the X_AUTH root"
 	default n
-	select RADIANT_SEC
-	select RADIANT_SEC_PAIRING_X25519
+	select RADIANT_SEC_X25519
 	help
 	  The pairing window's X25519 exchange on pages 60 and 61 and the
 	  wrapped broadcast root (28.2.4). Without it a component pairs over
 	  BLE or out of band only, and a controller has no RadiantPairer.
-	  It still takes all of RADIANT_SEC: the exchange needs only the
-	  X25519 primitive (RADIANT_SEC_X25519), but the pairing code here
-	  and in the applications (apps/remote, apps/dongle_thread) is
-	  guarded by CONFIG_RADIANT_SEC_PAIRING_X25519, which lives inside
-	  RADIANT_SEC. Moving those guards to RADIANT_SEC_X25519 lets this
-	  select the primitive alone (OWNER-PENDING, 2026-12-19).
+	  It takes the X25519 primitive alone (RADIANT_SEC_X25519, with
+	  RADIANT_SEC_CRYPTO), not RADIANT_SEC's per-channel link security
+	  or its 0xF5 pairing (owner ruling 2026-12-19): the pairing code
+	  here and in the applications (apps/remote, apps/dongle_thread) is
+	  guarded by CONFIG_RADIANT_SEC_X25519. <radiant/radiant_act_auth.h>
+	  stops the build if this is on without the primitive, so the
+	  pairing can never compile out in silence.
 
 config RADIANT_ACT_CONTROLLER
 	bool "the controller side"

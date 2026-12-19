@@ -586,9 +586,10 @@ and one procedure per member.
   counts as *failed: member missing*, so a group never reads *Completed*
   over a silent member. The member's own report should say *unknown* when
   its command went out and nothing came back (it may have run unheard), and
-  *failed: member missing* when nothing was sent to it (the host tool
-  does; OWNER-PENDING: the dongle's coordinator, `act_coord.c`, still
-  reports *member missing* for both).
+  *failed: member missing* when nothing was sent to it (the host tool and
+  the dongle's coordinator, `act_coord.c`, both do). A member whose send
+  finds the dongle's command queue full is tried again once and then ends
+  *failed: busy* (owner ruling 19).
 
 ### 2.12 Declaration records
 

@@ -229,9 +229,48 @@ class Checks(unittest.TestCase):
                     "fan-three-speed"):
             with self.subTest(ref):
                 checks = self.run_checks(model(ref))
-                self.assertEqual(len(checks), 17)
+                self.assertEqual(len(checks), 18)
                 bad = [x.line() for x in checks.values() if x.ok is not True]
                 self.assertEqual(bad, [])
+
+    def test_display_refused_on_the_unencrypted_link(self):
+        """10.2 (owner ruling 2026-12-19): Feature is open, a Data read and
+        a Status subscription on the unencrypted link are refused."""
+        checks = self.run_checks(model())
+        self.assertTrue(checks["display"].ok)
+        self.assertIn("Insufficient Encryption", checks["display"].detail)
+        self.assertTrue(checks["data"].ok)
+
+    def test_open_display_is_a_fail(self):
+        """A component that serves display on the unencrypted link (the
+        rule before the ruling) fails check 4."""
+        c = model()
+        real = c.ble_level_needed
+
+        def open_display(char, op, opcode=None):
+            if op != A.ACCESS_WRITE:
+                return 1
+            return real(char, op, opcode)
+        c.ble_level_needed = open_display
+        checks = self.run_checks(c)
+        self.assertIs(checks["display"].ok, False)
+        self.assertIn("Data read", checks["display"].detail)
+        self.assertIn("Status subscription", checks["display"].detail)
+        self.assertTrue(checks["unencrypted"].ok)
+
+    def test_display_on_an_encrypted_link_is_skipped(self):
+        """The link came up encrypted (a bond the host kept): nothing is
+        refused, and check 4 cannot be made."""
+        c = model()
+        real = c.ble_connect
+
+        def encrypted(address, **kw):
+            kw.update(encrypted=True, level=2)
+            return real(address, **kw)
+        c.ble_connect = encrypted
+        checks = self.run_checks(c)
+        self.assertIsNone(checks["display"].ok)
+        self.assertIsNone(checks["unencrypted"].ok)
 
     def test_unencrypted_write_taken_is_not_a_pass(self):
         c = model()
@@ -312,7 +351,7 @@ class SelfTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = B.main(["--self-test"])
         self.assertEqual(code, 0, out.getvalue())
-        self.assertEqual(out.getvalue().count("17/17 not failed"), 8)
+        self.assertEqual(out.getvalue().count("18/18 not failed"), 8)
 
 
 if __name__ == "__main__":

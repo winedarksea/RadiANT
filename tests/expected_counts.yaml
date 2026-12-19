@@ -618,11 +618,23 @@ min_scenarios: 91
 # +5 (the level table, no link, a display link at level 2, Add Controller at level 4,
 # level 4 for everything): 31184 + 8.
 # merge (wip/ec-int): 31249 + 8.
+# 2026-12-19 (bluefin d5d1, wip/ec-5d): the dongle controller's review fixes and owner
+# rulings 9 and 19, +15: dongle_thread.act_ctrl +9 (coordinator unknown/busy/unfit/
+# in-send, relay hold/refresh/retry, group refusal), dongle_thread.act_link +6 (lost vs
+# unknown, persist failure, stale-answer rejoin twice, held commands twice): 31225 + 15.
+# merge (wip/ec-5d): 31257 + 15; +1 (act_link: held through the real controller's
+# page-48 candidate rule, after the merge): 31273.
+# 2026-12-19 (bluefin b6r2, wip/ec-6b): RADIANT_SEC split, BLE display at level 2,
+# RACP Invalid Operator, +8: radiant.act +3 and radiant.act.production_queues +3
+# (test_act_pairing_build.c), radiant.ble_ecomp +2 (open link reads Feature only,
+# RACP invalid operator): 31257 + 8.
+# merge (wip/ec-6b over aca88931): 31273 + 8.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +25: radiant.act +4,
 # radiant.act.production_queues +4, radiant.act_aero +8, radiant.dropper +3,
 # radiant.act_suspension +1, radiant.act_strength +1, equipment.glue +2, remote.link +2:
 # 31257 + 25.
-min_testcases: 31282
+# merge (wip/ec-6k over 9585df27): 31281 + 25.
+min_testcases: 31306
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1281,16 +1293,19 @@ min_cases.radiant.ftms: 34
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the end-motion rule and the at-fallback re-arm).
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +6, test_act_rulings.c (page 48 trust, the
 # communication-loss keep-alive by role).
+# 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, test_act_pairing_build.c (the suite is
+# built as a pairing build without RADIANT_SEC; the exchange and the pairer exist).
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4 (test_act_rulings.c: a press lost
 # to a restart goes again, expires, a held is not resent; test_act_fixes.c: a lost
 # battery reading).
-min_cases.radiant.act: 49
+min_cases.radiant.act: 52
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +6, the same test_act_rulings.c cases.
+# 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, the same test_act_pairing_build.c cases.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4, the same cases.
-min_cases.radiant.act.production_queues: 48
+min_cases.radiant.act.production_queues: 51
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1298,7 +1313,8 @@ min_cases.radiant.act.production_queues: 48
 # reference model's BLE parity transcripts replayed (1).
 # +1 (2026-12-19, fx1): a link removing its own slot is answered.
 # +5 (2026-12-19, s6r1): levels per operation (2 GATT, 3 flow).
-min_cases.radiant.ble_ecomp: 29
+# +2 (2026-12-19, b6r2): an open link reads Feature only; RACP Invalid Operator.
+min_cases.radiant.ble_ecomp: 31
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1638,9 +1654,12 @@ min_cases.remote.ble: 15
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
 # and the MQTT text of tools/example_aero_automation.py's CONTRACT; 28 with the transmit
-# buffers kept until the radio hands them back (a slot dropped mid-burst).
-min_cases.dongle_thread.act_ctrl: 28
+# buffers kept until the radio hands them back (a slot dropped mid-burst); 37 with
+# wip/ec-5d (unknown vs member missing, busy members, the relay's n/a hold).
+min_cases.dongle_thread.act_ctrl: 37
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
-# restart, no answer, a stored pairing, a group preset over two kinds with a member missing.
-min_cases.dongle_thread.act_link: 10
+# restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
+# 17 with wip/ec-5d (lost vs unknown, persist failure, stale-answer rejoin, held commands,
+# held through the controller's page-48 candidate rule).
+min_cases.dongle_thread.act_link: 17

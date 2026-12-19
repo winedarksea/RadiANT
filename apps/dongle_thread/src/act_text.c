@@ -269,14 +269,20 @@ int act_text_group(const char *p, size_t len, const struct act_coord_group *g,
 		}
 		r->op = ACT_TEXT_DO;
 		for (uint8_t i = 0u; i < g->n; i++) {
-			int n = act_kind_command(kind_of != NULL ? kind_of(user, g->m[i].uuid) : NULL,
-						 rest, rl, ACT_REASON_NONE, seq,
+			const struct act_kind *k =
+				kind_of != NULL ? kind_of(user, g->m[i].uuid) : NULL;
+			int n = act_kind_command(k, rest, rl, ACT_REASON_NONE, seq,
 						 r->bodies[i].body, NULL, NULL);
 
-			/* a word this member's kind does not take: no part */
-			r->bodies[i].len = n > 0 ? (uint8_t)n : 0u;
 			if (n > 0) {
+				r->bodies[i].len = (uint8_t)n;
 				r->n++;
+			} else {
+				/* a word this member cannot take: it takes part
+				 * and fails, never left out silently (2.11) */
+				r->bodies[i].len = 0u;
+				r->bodies[i].fail = k != NULL ? RADIANT_ACT_R_NOT_SUPPORTED
+							      : RADIANT_ACT_R_MEMBER_MISSING;
 			}
 		}
 		return r->n != 0u ? 0 : -EINVAL;
@@ -293,7 +299,11 @@ int act_text_result(const char *name, uint8_t state, uint8_t reason, const char 
 	if (sn == NULL && state != RADIANT_ACT_STATE_NONE) {
 		sn = act_state_name(state);
 	} else {
-		sn = sn != NULL ? sn : "lost"; /* never answered */
+		if (sn == NULL) {
+			/* no state heard: sent and never answered (it may have
+			 * run), or never sent */
+			sn = reason == RADIANT_ACT_R_TIMEOUT ? "unknown" : "lost";
+		}
 		reason = 0u;
 	}
 	if (name == NULL || name[0] == '\0') {
@@ -305,6 +315,34 @@ int act_text_result(const char *name, uint8_t state, uint8_t reason, const char 
 		n = snprintf(out, cap, "%s %s %u", name, sn, reason);
 	}
 	return n < 0 || (size_t)n >= cap ? -1 : n;
+}
+
+int act_text_group_refused(uint8_t group, const char *op, int err, char *out, size_t cap)
+{
+	struct act_json j;
+	char word[16];
+	size_t n = 0u;
+
+	/* the payload's first word, as far as it is a word (no JSON quoting) */
+	while (op != NULL && op[n] != '\0' && n < sizeof(word) - 1u &&
+	       ((op[n] >= 'a' && op[n] <= 'z') || (op[n] >= '0' && op[n] <= '9') ||
+		op[n] == '_')) {
+		word[n] = op[n];
+		n++;
+	}
+	word[n] = '\0';
+	act_json_init(&j, out, cap);
+	act_json_raw(&j, "{");
+	act_json_int(&j, "group", group);
+	act_json_str(&j, "op", n != 0u ? word : "?");
+	act_json_str(&j, "state", "refused");
+	act_json_str(&j, "reason", err == -EINVAL   ? "invalid"
+				   : err == -EBUSY  ? "busy"
+				   : err == -ENOENT ? "undefined"
+						    : "error");
+	act_json_bool(&j, "final", true);
+	act_json_raw(&j, "\"members\":[]}");
+	return act_json_end(&j);
 }
 
 /* ── The view ───────────────────────────────────────────────────────────── */

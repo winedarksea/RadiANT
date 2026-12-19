@@ -397,7 +397,7 @@ static void heard(uint8_t ch, int64_t now, const uint8_t *data, size_t len)
 		if (radiant_ant_channel_id_get(ch, &c->master, &type, &tt) != 0 || c->master == 0u) {
 			return;
 		}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (l->state == RM_PAIRING &&
 		    (held_elsewhere(ch, c->master, l->p.device_type) ||
 		     !rm_link_candidate(l, now, c->master))) {
@@ -468,7 +468,7 @@ static void reopen(uint8_t ch)
 
 int rm_pair_start(uint8_t device_type, bool app)
 {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	uint8_t scalar[32];
 	int rc;
 	int i;

@@ -29,11 +29,9 @@ uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback)
 	}
 }
 
-static void persist(struct act_link *l)
+static int persist(struct act_link *l)
 {
-	if (l->io.persist != NULL) {
-		l->io.persist(l->io.user, &l->p);
-	}
+	return l->io.persist != NULL ? l->io.persist(l->io.user, &l->p) : 0;
 }
 
 static void report(struct act_link *l, struct act_cmd *c, uint8_t state, uint8_t reason)
@@ -97,27 +95,69 @@ static void pump(struct act_link *l)
 
 /* ── The controller's hooks ─────────────────────────────────────────────── */
 
+/* The counter block's end, stored before the controller uses a counter of
+ * it: a failure refuses the command (radiant_act_ctl_command() -EIO), and
+ * the record keeps the end that is stored. */
 static int ctl_persist(void *user, uint32_t end)
 {
 	struct act_link *l = user;
+	uint32_t old = l->p.counter_end;
+	int rc;
 
 	l->p.counter_end = end;
-	persist(l);
-	return 0;
+	rc = persist(l);
+	if (rc != 0) {
+		l->p.counter_end = old;
+	}
+	return rc;
+}
+
+static const struct radiant_act_ctl_proc *proc_of(const struct act_link *l, uint32_t counter)
+{
+	for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+		if (l->ctl.procs[k].used && l->ctl.procs[k].counter == counter) {
+			return &l->ctl.procs[k];
+		}
+	}
+	return NULL;
+}
+
+/* The controller holds the command: refused *stale session* and not yet
+ * resent or answered (with page 48's id a candidate until a tagged answer
+ * confirms it, it is held until then and its retransmissions refused). */
+static bool held(const struct act_link *l, const struct act_cmd *c)
+{
+	const struct radiant_act_ctl_proc *p = c->sent ? proc_of(l, c->counter) : NULL;
+
+	return p != NULL && p->outstanding && p->stale && !p->has_result;
 }
 
 static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 {
 	struct act_link *l = user;
 
-	/* The controller's resend of a command answered *rejected: stale
-	 * session*, under the new id. Not sent from here: a new session
-	 * needs Request Control first (a command before it is refused again),
-	 * and this link would not know the new counter. restale() marks the
-	 * command unsent instead; send_waiting() issues it after the join. */
-	(void)burst;
-	(void)counter;
 	l->n.resends++;
+	/* A held command asked again under its own counter (its id was the
+	 * confirmed one after all): idempotent, so it goes as it is. */
+	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
+		struct act_cmd *c = &l->cmds[i];
+
+		if (c->used && c->sent && c->counter == counter) {
+			if (enqueue(l, ACT_ITEM_COMMAND, burst, 24u, counter) == 0) {
+				c->t_sent = l->now;
+				c->t_held = 0;
+			}
+			return;
+		}
+	}
+	if (l->step_out && l->step_counter == counter) {
+		(void)enqueue(l, ACT_ITEM_COMMAND, burst, 24u, counter);
+		return;
+	}
+	/* A resend under a new id and counter. Not sent from here: a new id
+	 * sent this link back to Request Control (new_session()), and a
+	 * command before it is refused again. restale() marks the command
+	 * unsent instead; send_waiting() issues it after the join. */
 }
 
 static void ctl_start(struct act_link *l)
@@ -134,12 +174,24 @@ static void ctl_start(struct act_link *l)
 	l->ctl_ready = true;
 }
 
+/* A command ends with no state heard: unknown if it went out (it may have
+ * run unheard), lost if it never did. */
+static void give_up(struct act_link *l, struct act_cmd *c)
+{
+	if (c->ever_sent) {
+		l->n.no_answer++;
+		report(l, c, RADIANT_ACT_STATE_NONE, ACT_LINK_UNANSWERED);
+	} else {
+		l->n.not_sent++;
+		report(l, c, RADIANT_ACT_STATE_NONE, ACT_LINK_NOT_SENT);
+	}
+}
+
 static void fail_all(struct act_link *l)
 {
 	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
 		if (l->cmds[i].used) {
-			l->n.no_answer++;
-			report(l, &l->cmds[i], RADIANT_ACT_STATE_NONE, RADIANT_ACT_R_TIMEOUT);
+			give_up(l, &l->cmds[i]);
 		}
 	}
 }
@@ -175,11 +227,11 @@ void act_link_forget(struct act_link *l)
 	l->state = ACT_UNPAIRED;
 	l->q_n = 0u;
 	l->busy = false;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
 #endif
-	persist(l);
+	(void)persist(l);
 }
 
 /* ── Sending ────────────────────────────────────────────────────────────── */
@@ -239,10 +291,13 @@ static void send_waiting(struct act_link *l, int64_t now)
 		rc = send_body(l, now, c->body, c->len, &c->counter);
 		if (rc == 0) {
 			c->sent = true;
+			c->ever_sent = true;
 			c->t_sent = now;
+			c->t_held = 0;
 		} else if (rc != -ENOMEM) {
-			/* -EIO: the counter block could not be stored */
-			report(l, c, RADIANT_ACT_FAILED, RADIANT_ACT_R_FAULT);
+			/* -EIO: the counter block could not be stored (or the
+			 * counter ran out): it never goes out */
+			give_up(l, c);
 		}
 	}
 }
@@ -252,6 +307,7 @@ int act_link_command(struct act_link *l, int64_t now, const uint8_t *body, size_
 {
 	struct act_cmd *c = NULL;
 
+	l->now = now;
 	if (body == NULL || len == 0u || len > RADIANT_ACT_BODY_MAX) {
 		return -EINVAL;
 	}
@@ -308,7 +364,7 @@ static void join_step(struct act_link *l, int64_t now)
 		body[2] = 0xFDu; /* no battery: a mains or USB dongle */
 		body[3] = 0xFFu;
 		len = 4u;
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (l->pairer_on) {
 			radiant_act_pairer_request_sent(&l->pairer, now, l->ctl.session_id,
 							l->ctl.counter);
@@ -332,7 +388,7 @@ static void joined(struct act_link *l, int64_t now)
 	l->state = ACT_READY;
 	l->p.version = ACT_PAIRING_VERSION;
 	l->p.valid = 1u;
-	persist(l);
+	(void)persist(l);
 	send_waiting(l, now);
 }
 
@@ -341,7 +397,7 @@ static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t 
 	(void)reason;
 	l->step_out = false;
 	if (l->step == ACT_STEP_RC) {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		if (!l->first_rc_answered && l->pairer_on) {
 			/* Any verified answer confirms the slot (28.1.6). */
 			radiant_act_pairer_answered(&l->pairer, true);
@@ -379,7 +435,7 @@ static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t 
 
 /* ── Pairing ────────────────────────────────────────────────────────────── */
 
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 
 static void keep_root(void *user, const struct radiant_act_root *root)
 {
@@ -390,7 +446,7 @@ static void keep_root(void *user, const struct radiant_act_root *root)
 	l->p.generation = root->generation;
 	memcpy(l->p.k_bcast, root->k_bcast, sizeof(l->p.k_bcast));
 	if (l->p.valid) {
-		persist(l);
+		(void)persist(l);
 	}
 }
 
@@ -451,7 +507,7 @@ static void pairer_state(struct act_link *l, enum radiant_act_pair_state st)
 	}
 }
 
-#endif /* CONFIG_RADIANT_SEC_PAIRING_X25519 */
+#endif /* CONFIG_RADIANT_SEC_X25519 */
 
 /* ── Hearing the component ──────────────────────────────────────────────── */
 
@@ -529,6 +585,7 @@ static void restale(struct act_link *l)
 				if (!l->ctl_shared || !follow_resend(l, c)) {
 					c->sent = false;
 					c->counter = 0u;
+					c->t_sent = l->now; /* its wait for the join */
 				}
 				break;
 			}
@@ -554,7 +611,7 @@ static void new_session(struct act_link *l, uint32_t sid)
 	l->p.have_session = 1u;
 	l->p.session_id = sid;
 	if (l->p.valid) {
-		persist(l);
+		(void)persist(l);
 	}
 	if (l->state == ACT_READY) {
 		/* A new session has no control session for this slot: Request
@@ -570,6 +627,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 {
 	uint32_t counter;
 
+	l->now = now;
 	if (len < 8u || (l->p.devnum != 0u && devnum != l->p.devnum)) {
 		return;
 	}
@@ -581,7 +639,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 			new_session(l, p48.session_id);
 		}
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && len == 8u) {
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
@@ -607,11 +665,29 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 			for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
 				struct act_cmd *c = &l->cmds[i];
 
-				if (c->used && c->sent && c->counter == counter &&
-				    state != c->last_state) {
-					c->t_sent = now;
-					report(l, c, state, reason);
+				if (!c->used || !c->sent || c->counter != counter ||
+				    state == c->last_state) {
+					continue;
 				}
+				c->t_sent = now;
+				c->t_held = 0;
+				if (state == RADIANT_ACT_REJECTED &&
+				    reason == RADIANT_ACT_R_STALE_SESSION && !c->rejoined &&
+				    l->state == ACT_READY) {
+					/* Tagged, so the component's: no control
+					 * session for this slot under this id (a
+					 * restored pairing, or a component that
+					 * lost it). It never ran: Request Control
+					 * again, then the command once more. */
+					c->rejoined = true;
+					c->sent = false;
+					c->counter = 0u;
+					l->n.rejoins++;
+					l->step = ACT_STEP_RC;
+					l->step_out = false;
+					continue;
+				}
+				report(l, c, state, reason);
 			}
 		}
 	}
@@ -619,7 +695,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		restale(l);
 		sweep(l);
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && !l->pairer_reply_out) {
 		uint8_t frame[8];
 
@@ -638,6 +714,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 {
 	struct act_item *it = head(l);
 
+	l->now = now;
 	if (!l->busy || it == NULL) {
 		return;
 	}
@@ -649,7 +726,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 	}
 	switch (it->kind) {
 	case ACT_ITEM_PAIR:
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 		radiant_act_pairer_acked(&l->pairer, now, ok);
 		l->pairer_reply_out = false;
 #endif
@@ -657,7 +734,11 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		break;
 	case ACT_ITEM_COMMAND:
 		/* Not acknowledged: the same counter again with its age so far
-		 * (a repeat is answered, never run twice), until 2.52 s. */
+		 * (a repeat is answered, never run twice), until 2.52 s. A
+		 * command the controller holds (the page-48 candidate rule,
+		 * radiant_act_controller.h) is refused here (-ENOENT): it
+		 * leaves the queue but stays outstanding (act_link_tick()), and
+		 * goes again through ctl_send() once the controller lets it. */
 		if (ok || !l->ctl_ready ||
 		    radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
 			pop(l);
@@ -673,7 +754,8 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 
 void act_link_tick(struct act_link *l, int64_t now)
 {
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	l->now = now;
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on) {
 		uint32_t period_ms = (uint32_t)l->p.period * 1000u / 32768u;
 
@@ -714,14 +796,34 @@ void act_link_tick(struct act_link *l, int64_t now)
 	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
 		struct act_cmd *c = &l->cmds[i];
 
-		if (c->used && now - c->t_sent >= (c->last_state == RADIANT_ACT_STATE_NONE ?
-							   ACT_LINK_ANSWER_MS : ACT_LINK_RUN_MS)) {
-			/* Sent and never answered in its whole age, or never
-			 * sent (no session, no control) for as long; or
-			 * accepted and then silent for ACT_LINK_RUN_MS (page 33
-			 * goes at every change of state, section 7). */
-			l->n.no_answer++;
-			report(l, c, RADIANT_ACT_STATE_NONE, RADIANT_ACT_R_TIMEOUT);
+		if (!c->used) {
+			continue;
+		}
+		if (held(l, c)) {
+			/* waiting for the session's confirmation, not for an
+			 * answer: kept for ACT_LINK_HOLD_MS */
+			if (c->t_held == 0) {
+				c->t_held = now;
+				l->n.held++;
+			}
+			if (now - c->t_held < ACT_LINK_HOLD_MS) {
+				continue;
+			}
+		} else {
+			c->t_held = 0;
+		}
+		/* One sent before and waiting to go again after the join (a
+		 * stale refusal, a new session) has the join's own bound: an
+		 * RC retry is ACT_LINK_STEP_MS after the first. */
+		if (now - c->t_sent >= (c->last_state != RADIANT_ACT_STATE_NONE ? ACT_LINK_RUN_MS
+					: !c->sent && c->ever_sent    ? ACT_LINK_HOLD_MS
+								      : ACT_LINK_ANSWER_MS)) {
+			/* Sent and never answered in its whole age (unknown),
+			 * or never sent (no session, no control) for as long
+			 * (lost); or accepted and then silent for
+			 * ACT_LINK_RUN_MS (page 33 goes at every change of
+			 * state, section 7: unknown). */
+			give_up(l, c);
 		}
 	}
 	pump(l);
@@ -733,7 +835,7 @@ bool act_link_busy(const struct act_link *l)
 	    (l->state == ACT_READY && l->step != ACT_STEP_DONE)) {
 		return true;
 	}
-#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+#if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on) {
 		return true;
 	}

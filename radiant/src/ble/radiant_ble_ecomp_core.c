@@ -617,6 +617,17 @@ static void snap_one(void *ctx, const uint8_t page[8])
 	}
 }
 
+/* The SIG RACP's operator rule: Abort takes Null; a report takes one of
+ * all, less or equal, greater or equal, within range, first and last
+ * (1-6). Anything else is Invalid Operator (0x03), RFU values included. */
+static bool racp_operator_valid(uint8_t opcode, uint8_t op)
+{
+	if (opcode == RADIANT_ACT_RACP_ABORT) {
+		return op == RADIANT_BLE_ECOMP_RACP_OP_NULL;
+	}
+	return op >= RADIANT_ACT_RACP_OP_ALL && op <= RADIANT_ACT_RACP_OP_LAST;
+}
+
 static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 		    const uint8_t *v, size_t len)
 {
@@ -640,6 +651,8 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 	    req.opcode != RADIANT_ACT_RACP_ABORT &&
 	    req.opcode != RADIANT_ACT_RACP_REPORT_NUMBER) {
 		code = RADIANT_BLE_ECOMP_RACP_OPCODE_UNSUPPORTED; /* Delete too */
+	} else if (!racp_operator_valid(req.opcode, req.op)) {
+		code = RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR;
 	} else if (req.opcode == RADIANT_ACT_RACP_ABORT) {
 		e->racp_active = false;
 		code = RADIANT_ACT_RACP_SUCCESS;
@@ -690,11 +703,10 @@ uint8_t radiant_ble_ecomp_level_needed(const struct radiant_ble_ecomp *e,
 		}
 		return e->core != NULL && e->core->cfg.ble_level4 ? 4u : 2u;
 	}
-	if (op == RADIANT_BLE_ECOMP_OP_SUBSCRIBE &&
-	    (chr == CHR(CP) || chr == CHR(RACP))) {
-		return 2u;
-	}
-	return 1u;
+	/* Feature only is open: discovery reads it before pairing (23.7).
+	 * Every other read and every subscription needs level 2 (23.3; owner
+	 * ruling 2026-12-19: a display-only head unit holds a level-2 link). */
+	return chr == RADIANT_BLE_ECOMP_CHR_FEATURE ? 1u : 2u;
 }
 
 uint8_t radiant_ble_ecomp_access(const struct radiant_ble_ecomp *e,

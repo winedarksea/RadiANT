@@ -65,6 +65,36 @@ config EQUIPMENT_BLE_REMOTE
 	  bonded rider remotes from the filter accept list (scan every 500
 	  ms for 30 ms) while any is not connected. ble_remote.conf.
 
+config EQUIPMENT_BLE_FAST_LINK
+	bool
+	default y if EQUIPMENT_KIND_SHIFTING || EQUIPMENT_KIND_DROPPER || \
+		     EQUIPMENT_KIND_SUSPENSION || EQUIPMENT_KIND_AERO
+	help
+	  The kind's latency class allows short BLE connection intervals
+	  (owner ruling 2026-12-19, docs/radiant-dual-radio.md 5.3): the
+	  class A and B kinds - gear changer, dropper, suspension, aero
+	  element. The tire, fan, strength and brake (its summary) keep the
+	  1 s floor. Drives the defaults of EQUIPMENT_BLE_CONN_INTERVAL_UNITS
+	  and of the shared connection-parameter policy below.
+
+config EQUIPMENT_BLE_CONN_INTERVAL_UNITS
+	int "BLE connection interval the component asks for, 1.25 ms units"
+	depends on EQUIPMENT_BLE
+	range 6 3200
+	default 12 if EQUIPMENT_BLE_FAST_LINK
+	default 800
+	help
+	  The PPCP characteristic's interval (min = max), by the kind's
+	  latency class (EQUIPMENT_BLE_FAST_LINK): 12 (15 ms, the shortest
+	  a phone grants) for the class A and B kinds; 800 (1 s) for the
+	  others. For those it is also the floor: RADIANT_BLE_CONN_POLICY
+	  is on and rewrites a central's request below it, with peripheral
+	  latency or with a short timeout to it, latency 0 (the MPSL
+	  arbitration floor beside RadiANT). A class A or B kind has no
+	  floor (the policy is off): it takes the intervals a central asks
+	  for, down to 7.5 ms, and a BLE remote keeps the peripheral
+	  latency it asks for to sleep between presses (apps/remote).
+
 config EQUIPMENT_DEVICE_NUMBER
 	int "device number (0: from the chip's id)"
 	range 0 65535
@@ -151,5 +181,29 @@ module-str = equipment
 source "subsys/logging/Kconfig.template.log_config"
 
 endmenu
+
+# The PPCP characteristic and the shared connection-parameter policy, by the
+# kind's latency class (EQUIPMENT_BLE_CONN_INTERVAL_UNITS, owner ruling
+# 2026-12-19): as apps/hrm_ble and apps/scale, placed before Kconfig.zephyr
+# so these defaults come first. Timeout 4 s: it holds the policy's
+# timeout * 4 > interval bound at 1 s (radiant_ble_conn.c).
+config BT_PERIPHERAL_PREF_MIN_INT
+	default EQUIPMENT_BLE_CONN_INTERVAL_UNITS if EQUIPMENT_BLE
+
+config BT_PERIPHERAL_PREF_MAX_INT
+	default EQUIPMENT_BLE_CONN_INTERVAL_UNITS if EQUIPMENT_BLE
+
+config BT_PERIPHERAL_PREF_LATENCY
+	default 0 if EQUIPMENT_BLE
+
+config BT_PERIPHERAL_PREF_TIMEOUT
+	default 400 if EQUIPMENT_BLE
+
+# The policy's floor is the 1 s kinds' only: a class A or B kind has none.
+config RADIANT_BLE_CONN_POLICY
+	default n if EQUIPMENT_BLE_FAST_LINK
+
+config RADIANT_BLE_CONN_MIN_INTERVAL_UNITS
+	default EQUIPMENT_BLE_CONN_INTERVAL_UNITS if EQUIPMENT_BLE
 
 source "Kconfig.zephyr"

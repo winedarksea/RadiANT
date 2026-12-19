@@ -12,6 +12,9 @@
 # - test_act_core.c: the core against the controller, end to end.
 # - test_act_rulings.c: the owner rulings of 2026-12-19 (page 48 trust,
 #   the communication-loss keep-alive).
+# - test_act_pairing_build.c: the RADIANT_SEC split: this suite is built as
+#   a pairing build is (RADIANT_ACT_PAIRING with the primitives alone, no
+#   RADIANT_SEC), and the exchange and the pairer are there.
 # - test_act_parity.c: the reference model's transcripts
 #   (tools/ec_core_parity.py) replayed byte for byte.
 
@@ -26,6 +29,7 @@ target_sources(app PRIVATE
   src/test_act_core.c
   src/test_act_fixes.c
   src/test_act_rulings.c
+  src/test_act_pairing_build.c
   ../../src/profiles/radiant_profile_actuator.c
   ../../src/profiles/radiant_act_auth.c
   ../../src/profiles/radiant_act_core.c
@@ -35,8 +39,9 @@ target_sources(app PRIVATE
 )
 target_include_directories(app PRIVATE ../../include src)
 target_compile_definitions(app PRIVATE
-  CONFIG_RADIANT_SEC=1
-  CONFIG_RADIANT_SEC_PAIRING_X25519=1
+  CONFIG_RADIANT_SEC_CRYPTO=1
+  CONFIG_RADIANT_SEC_X25519=1
+  CONFIG_RADIANT_ACT_PAIRING=1
   CONFIG_RADIANT_ACT_SLOTS=8
 )
 # The reference model's queues are unbounded; the parity replay needs
