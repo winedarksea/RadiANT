@@ -135,8 +135,8 @@ static void messages(int n)
 static int slot_paired(void)
 {
 	int slot = radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
-					    RADIANT_ACT_ROUTE_WINDOW,
-					    RADIANT_ACT_ROLE_NONE, false);
+					    RADIANT_ACT_ROUTE_APP,
+					    RADIANT_ACT_ROLE_RIDER, false);
 
 	zassert_true(slot >= 0, "pair_radiant %d", slot);
 	radiant_act_ctl_init(&fx.ctl, K_SLOT, (uint8_t)slot,
@@ -288,23 +288,31 @@ ZTEST(act_core, test_supersession)
 ZTEST(act_core, test_lock_blocks_motion)
 {
 	static const uint8_t lock[] = { RADIANT_ACT_OP_LOCK };
-	static const uint8_t unlock[] = { RADIANT_ACT_OP_UNLOCK };
 
 	start(false);
 	slot_paired();
 	request_control();
+	static const uint8_t unlock[] = { RADIANT_ACT_OP_UNLOCK };
+
 	wait_result(send_body(lock, 1), RADIANT_ACT_COMPLETED,
 		    RADIANT_ACT_BASIS_MEASURED);
 	zassert_true(fx.core.locked);
 	wait_result(move_to(50), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_LOCKED);
-	wait_result(send_body(unlock, 1), RADIANT_ACT_COMPLETED,
-		    RADIANT_ACT_BASIS_MEASURED);
-	wait_result(move_to(50), RADIANT_ACT_COMPLETED,
-		    RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.kind.handled, 0);
+	/* the rider may lock but not unlock over the air (12.12) */
+	wait_result(send_body(unlock, 1), RADIANT_ACT_REJECTED,
+		    RADIANT_ACT_R_NOT_PERMITTED);
+	zassert_true(fx.core.locked);
 }
 
 ZTEST(act_core, test_stale_session_is_resent)
 {
+	struct radiant_act_tx tx;
+	uint8_t stale[8];
+	uint8_t p48[8];
+	bool have_stale = false;
+	bool have_48 = false;
+	uint16_t keep;
 	uint32_t old;
 	uint32_t n;
 
@@ -315,15 +323,30 @@ ZTEST(act_core, test_stale_session_is_resent)
 	radiant_act_power_loss(&fx.core, fx.now, 0);
 	zassert_not_equal(fx.core.session_id, old);
 	n = send_body(RC, sizeof(RC));
-	/* rejected: stale session in the clear, page 48 after it, then the
-	 * resend under the new id */
-	for (int i = 0; i < 40 && fx.sends == 0; i++) {
-		message(NULL);
+	/* rejected: stale session in the clear, and page 48. The core sends
+	 * page 48 first; a controller that hears the refusal before the new
+	 * id (a lost page 48) resends under it. Heard here in that order. */
+	keep = fx.ctl.devnum;
+	fx.ctl.devnum = 0;          /* the controller hears nothing yet */
+	for (int i = 0; i < 40 && !(have_stale && have_48); i++) {
+		message(&tx);
+		if (tx.page == RADIANT_ACT_PAGE_STATUS && tx.npackets == 1 &&
+		    tx.packets[0][4] == RADIANT_ACT_R_STALE_SESSION) {
+			memcpy(stale, tx.packets[0], 8);
+			have_stale = true;
+		}
+		if (tx.page == RADIANT_ACT_PAGE_DISCOVERY) {
+			memcpy(p48, tx.packets[0], 8);
+			have_48 = true;
+		}
 	}
-	zassert_equal(fx.sends, 1);
+	fx.ctl.devnum = keep;
+	zassert_true(have_stale && have_48);
+	radiant_act_ctl_hear(&fx.ctl, fx.now, stale, 8, NULL);
+	radiant_act_ctl_hear(&fx.ctl, fx.now, p48, 8, NULL);
+	zassert_equal(fx.sends, 1, "resent under the new id");
 	zassert_equal(fx.ctl.session_id, fx.core.session_id);
-	zassert_false(radiant_act_ctl_result(&fx.ctl, n, NULL, NULL) &&
-		      fx.ctl.procs[0].state == RADIANT_ACT_COMPLETED);
+	zassert_false(radiant_act_ctl_result(&fx.ctl, n, NULL, NULL));
 	wait_result(fx.ctl.counter - 1, RADIANT_ACT_COMPLETED,
 		    RADIANT_ACT_BASIS_MEASURED);
 }
@@ -385,10 +408,10 @@ ZTEST(act_core, test_retained_block)
 	/* the RAM is lost: a restart draws a new id, the block restores */
 	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &test_kind_ops,
 					 &fx.kind, &IO, fx.now));
-	zassert_ok(radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
-					    RADIANT_ACT_ROUTE_WINDOW,
-					    RADIANT_ACT_ROLE_NONE, false) ==
-		   slot ? 0 : -1);
+	zassert_equal(radiant_act_pair_radiant(&fx.core, fx.now, K_SLOT,
+					       RADIANT_ACT_ROUTE_APP,
+					       RADIANT_ACT_ROLE_RIDER, false),
+		      slot);
 	zassert_not_equal(fx.core.session_id, sid);
 	zassert_true(radiant_act_resume(&fx.core, &block));
 	zassert_equal(fx.core.session_id, sid);

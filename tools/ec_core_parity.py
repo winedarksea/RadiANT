@@ -32,6 +32,9 @@ What a run exercises (the C test's coverage is exactly this list):
 - the 14.1 check order: forged tags, repeats of an accepted burst (answered
   from the results, never re-run), retransmissions with an age so far, old
   counters, a wrong session check byte, maximum ages;
+- `ri` frames (page 35): presses, releases and helds of three controls,
+  repeats and bad tags, so the Input class and its gestures (default
+  actions, long press and double windows, keep-alives) run on both;
 - public page 70 requests (data pages 48-57, 80-82, parameters, events);
 - local actions: lock, the activity sensor, the stationary confirmation,
   the battery, faults raised and cleared;
@@ -44,8 +47,8 @@ What a run exercises (the C test's coverage is exactly this list):
 
 Not covered here (the ztest suites cover them directly, or Phase 3c/4
 will): BLE (the C core's BLE entry points), the pairing window's X25519
-exchange (test_act_core.c runs it end to end), gestures through Input and
-`ri` frames (the kind has no input map), teach, the standby grid.
+exchange (test_act_core.c runs it end to end), an input map written by
+Set Parameter, teach, the standby grid.
 """
 
 from __future__ import annotations
@@ -292,6 +295,31 @@ class Run:
                                        c.session_id, ctl["slot"], code,
                                        counter, age, body))
 
+    def ri(self):
+        """A page 35 frame: a press, a release or a held of control 0-2,
+        sometimes repeated as sent (a lost answer) or with a bad tag."""
+        r = self.rnd
+        ctl = r.choice(self.ctl)
+        c = self.c
+        control = r.randrange(3)
+        press = ctl.setdefault("press", {}).get(control, 0)
+        action = r.choice((1, 1, 0, 0, 2))
+        if action == 1:
+            press = (press + 1) & 0xFF
+            ctl["press"][control] = press
+        counter = ctl["counter"]
+        ctl["counter"] += 1
+        k_sess = A.k_session(ctl["k"], c.session_id, c.devnum)
+        frame = bytearray(A.encode_ri(k_sess, c.device_type, c.devnum,
+                                      c.session_id, ctl["slot"], control,
+                                      action, press, counter,
+                                      r.choice((0, 0, 1, 4, 15))))
+        if r.random() < 0.05:
+            frame[4 + r.randrange(4)] ^= 1
+        self.rx(bytes(frame))
+        if r.random() < 0.15:
+            self.rx(bytes(frame))
+
     def old_counter(self):
         ctl = self.rnd.choice(self.ctl)
         if ctl["counter"] < 3:
@@ -364,8 +392,14 @@ class Run:
             self.pair(role)
         for _ in range(2):
             self.message()
+        # every third seed is calm: the queues drain and the routine
+        # rotation (discovery, cadence pages, faults, X_AUTH windows) runs
+        calm = self.seed % 3 == 0
         for _ in range(self.steps):
             roll = r.random()
+            if calm and r.random() < 0.6:
+                self.message()
+                continue
             if roll < 0.40:
                 self.message()
             elif roll < 0.68:
@@ -376,8 +410,10 @@ class Run:
                 self.old_counter()
             elif roll < 0.78:
                 self.kind_opcode()
-            elif roll < 0.83:
+            elif roll < 0.80:
                 self.request()
+            elif roll < 0.83:
+                self.ri()
             elif roll < 0.88:
                 self.local()
             else:
@@ -482,7 +518,15 @@ def main(argv=None):
                     help="print one run's transcript")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--steps", type=int, default=STEPS)
+    ap.add_argument("--seeds", type=int, default=0,
+                    help="with --out: seeds 1..N instead of the corpus's")
+    ap.add_argument("--out", help="write a header elsewhere (a soak run)")
     args = ap.parse_args(argv)
+    if args.out:
+        seeds = tuple(range(1, args.seeds + 1)) if args.seeds else SEEDS
+        with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(header(seeds, args.steps))
+        return 0
     if args.print:
         run = Run(args.seed, args.steps).run()
         for op, t, a, data, expect in run.ops:

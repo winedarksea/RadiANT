@@ -390,6 +390,12 @@ jobs:
       # float-reference vectors, both from tools/gen_treadmill_energy.py.
       - run: python tools/gen_treadmill_energy.py --check
 
+      # The Equipment Component C suites' inputs (radiant/tests/act): the
+      # common vectors as a header, and the reference model's parity
+      # transcripts, regenerated and diffed.
+      - run: python tools/gen_ecomp_c_vectors.py --check
+      - run: python tools/ec_core_parity.py --check
+
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a
       # hand edit to either fails here.

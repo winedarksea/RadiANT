@@ -262,7 +262,8 @@ static void page33(const struct ev *v)
 		expect(v, page, 8);
 	}
 	zassert_ok(radiant_act_p33_decode(v->hex, &d));
-	zassert_mem_equal(&d, &p, sizeof(p));
+	radiant_act_p33_encode(&d, page);
+	zassert_mem_equal(page, v->hex, 8, "%s: decode", v->name);
 }
 
 static void page34(const struct ev *v)
@@ -306,7 +307,8 @@ static void page35(const struct ev *v)
 	zassert_false(radiant_act_ri_verify(&k, &peer, counter + 0x1000u,
 					    v->hex));
 	zassert_ok(radiant_act_p35_decode(v->hex, &d));
-	zassert_mem_equal(&d, &p, sizeof(p));
+	radiant_act_p35_head(&d, out);
+	zassert_mem_equal(out, v->hex, 4, "%s: decode", v->name);
 }
 
 static void page48(const struct ev *v)
@@ -323,7 +325,8 @@ static void page48(const struct ev *v)
 	radiant_act_p48_encode(&p, page);
 	expect(v, page, 8);
 	zassert_ok(radiant_act_p48_decode(v->hex, &d));
-	zassert_mem_equal(&d, &p, sizeof(p));
+	radiant_act_p48_encode(&d, page);
+	zassert_mem_equal(page, v->hex, 8, "%s: decode", v->name);
 }
 
 static void page49(const struct ev *v)
@@ -424,7 +427,8 @@ static void page50(const struct ev *v)
 	radiant_act_p50_form_encode(&p, page);
 	expect(v, page, 8);
 	zassert_ok(radiant_act_p50_form_decode(v->hex, &d));
-	zassert_mem_equal(&d, &p, sizeof(p));
+	radiant_act_p50_form_encode(&d, page);
+	zassert_mem_equal(page, v->hex, 8, "%s: decode", v->name);
 }
 
 static void page51(const struct ev *v)
@@ -524,7 +528,8 @@ static void page60_61(const struct ev *v)
 		expect(v, page, 8);
 		radiant_act_pair_decode(v->hex, &d);
 		zassert_equal(d.frame, RADIANT_ACT_PF_BEACON);
-		zassert_mem_equal(&d.beacon, &p, sizeof(p));
+		radiant_act_p60_beacon_encode(&d.beacon, page);
+		zassert_mem_equal(page, v->hex, 8, "%s: decode", v->name);
 	} else if (strcmp(frame, "result") == 0) {
 		uint32_t id = (uint32_t)fi(v, "key_id");
 
@@ -597,7 +602,8 @@ static void page70(const struct ev *v)
 	expect(v, page, 8);
 	memset(&d, 0, sizeof(d));
 	zassert_ok(radiant_act_p70_decode(v->hex, &d));
-	zassert_mem_equal(&d, &p, sizeof(p));
+	zassert_ok(radiant_act_p70_encode(&d, page));
+	zassert_mem_equal(page, v->hex, 8, "%s: decode", v->name);
 }
 
 /* ── GATT ───────────────────────────────────────────────────────────────── */

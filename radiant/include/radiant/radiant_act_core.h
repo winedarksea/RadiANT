@@ -64,7 +64,8 @@ typedef int64_t radiant_act_ms_t;
 #define RADIANT_ACT_HELDS          8u
 
 /* Sizes a host build (the parity driver) may raise; the reference model's
- * queues are unbounded, so an overflow drops the oldest and counts it. */
+ * queues are unbounded; here an overflow is counted (`dropped`): the
+ * answer queues drop the new page, the repeat queues their oldest. */
 #ifndef RADIANT_ACT_PROCS
 #define RADIANT_ACT_PROCS (RADIANT_ACT_SLOTS * RADIANT_ACT_RESULTS_KEPT + 12u)
 #endif
@@ -658,6 +659,7 @@ struct radiant_act_core {
 	struct radiant_act_queued events[RADIANT_ACT_REPEAT_Q];
 	struct radiant_act_queue event_q;
 	uint16_t dropped;          /* queue overflows */
+	struct radiant_act_queued sink; /* where a dropped page is written */
 
 	struct radiant_act_s28 s28;
 };

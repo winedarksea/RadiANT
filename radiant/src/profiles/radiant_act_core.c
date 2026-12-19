@@ -115,17 +115,26 @@ static uint8_t sat_byte(int64_t v)
 }
 
 /* Queues: rings of radiant_act_queued, the oldest dropped when full. */
+/* A full queue counts the overflow. The answer queues (tagged, public) keep
+ * what they hold and drop the new page, so one long answer (Get Parameter of
+ * a 240-entry list) cannot evict other controllers' answers; the repeat
+ * queues (status, events) drop their oldest, the newest state mattering
+ * most. The dropped page is written to a scratch entry. */
 static struct radiant_act_queued *q_push(struct radiant_act_core *c,
 					 struct radiant_act_queued *arr,
 					 struct radiant_act_queue *q,
-					 uint16_t cap)
+					 uint16_t cap, bool keep_oldest)
 {
 	struct radiant_act_queued *e;
 
 	if (q->n == cap) {
+		c->dropped++;
+		if (keep_oldest) {
+			memset(&c->sink, 0, sizeof(c->sink));
+			return &c->sink;
+		}
 		q->head = (uint16_t)((q->head + 1u) % cap);
 		q->n--;
-		c->dropped++;
 	}
 	e = &arr[(q->head + q->n) % cap];
 	q->n++;
@@ -148,10 +157,14 @@ static void q_pop(struct radiant_act_queue *q, uint16_t cap)
 	}
 }
 
-#define TAGGED_PUSH(c) q_push((c), (c)->tagged, &(c)->tagged_q, RADIANT_ACT_TAGGED_Q)
-#define PUBLIC_PUSH(c) q_push((c), (c)->public_, &(c)->public_q, RADIANT_ACT_PUBLIC_Q)
-#define STATUS_PUSH(c) q_push((c), (c)->status, &(c)->status_q, RADIANT_ACT_REPEAT_Q)
-#define EVENT_PUSH(c)  q_push((c), (c)->events, &(c)->event_q, RADIANT_ACT_REPEAT_Q)
+#define TAGGED_PUSH(c) \
+	q_push((c), (c)->tagged, &(c)->tagged_q, RADIANT_ACT_TAGGED_Q, true)
+#define PUBLIC_PUSH(c) \
+	q_push((c), (c)->public_, &(c)->public_q, RADIANT_ACT_PUBLIC_Q, true)
+#define STATUS_PUSH(c) \
+	q_push((c), (c)->status, &(c)->status_q, RADIANT_ACT_REPEAT_Q, false)
+#define EVENT_PUSH(c) \
+	q_push((c), (c)->events, &(c)->event_q, RADIANT_ACT_REPEAT_Q, false)
 
 static void tag_push(struct radiant_act_core *c, uint8_t slot, uint32_t counter,
 		     const uint8_t page[8])
@@ -4345,7 +4358,12 @@ static bool s28_stale_answer_allowed(struct radiant_act_core *c)
 	{
 		uint32_t m = s28_message_index(c);
 
-		if (c->s28.has_last_stale && m - c->s28.last_stale < 4u * c->s28.w) {
+		/* Signed, as the model compares: the index restarts with each
+		 * key epoch and the last answer's index is kept across it, so
+		 * an index below it refuses until it has passed it by 4W. */
+		if (c->s28.has_last_stale &&
+		    (int64_t)m - (int64_t)c->s28.last_stale <
+		    (int64_t)(4u * c->s28.w)) {
 			return false;
 		}
 		c->s28.has_last_stale = true;

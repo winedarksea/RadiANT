@@ -32,6 +32,13 @@ target_sources(app PRIVATE
 )
 target_include_directories(app PRIVATE ../../include src)
 target_compile_definitions(app PRIVATE
+  CONFIG_RADIANT_SEC=1
   CONFIG_RADIANT_SEC_PAIRING_X25519=1
   CONFIG_RADIANT_ACT_SLOTS=8
+  # The reference model's queues are unbounded; the parity replay needs
+  # room for what the model holds (the core counts any overflow, and
+  # test_act_parity.c asserts there was none).
+  RADIANT_ACT_TAGGED_Q=1024u
+  RADIANT_ACT_PUBLIC_Q=1024u
+  RADIANT_ACT_REPEAT_Q=512u
 )
