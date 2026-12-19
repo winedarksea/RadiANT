@@ -697,9 +697,28 @@
         "generation": 0,
         "base_devnum": 4660,
         "k_bcast": "00112233445566778899AABBCCDDEEFF",
-        "w": 4
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "9827C870C24D5714D50E6FFACDEB2433B25E8AC2024831530000000004FF"
+      "hex": "9827C870C24D5714D50E6FFACDEB2433FB6AB274FD5701490000000004FF"
+    },
+    {
+      "name": "broadcast root set, generation 0, W 4, answering a later Request Control (counter 1001)",
+      "section": "§28.2.4",
+      "crypto": "broadcast root wrap",
+      "fields": {
+        "k_slot": "B82B4B285DEE84BD49DD6644957883D0",
+        "generation": 0,
+        "base_devnum": 4660,
+        "k_bcast": "00112233445566778899AABBCCDDEEFF",
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1001,
+        "slot": 2
+      },
+      "hex": "9827C870C24D5714D50E6FFACDEB2433FFCD127DEE838E2E0000000004FF"
     },
     {
       "name": "broadcast root set after one rotation, generation 1, W 4",
@@ -710,9 +729,12 @@
         "generation": 1,
         "base_devnum": 4660,
         "k_bcast": "F0E1D2C3B4A5968778695A4B3C2D1E0F",
-        "w": 4
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "ED712433FBA51A6544CE5A8876A60D5D77DA6260378B02A50100000004FF"
+      "hex": "ED712433FBA51A6544CE5A8876A60D5DED7C21A73246510D0100000004FF"
     },
     {
       "name": "page 60 root frame 0: the broadcast root set to slot 2, generation 0",
@@ -725,7 +747,10 @@
         "generation": 0,
         "base_devnum": 4660,
         "k_bcast": "00112233445566778899AABBCCDDEEFF",
-        "w": 4
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
       "hex": "3C049827C870C24D"
     },
@@ -740,9 +765,12 @@
         "generation": 0,
         "base_devnum": 4660,
         "k_bcast": "00112233445566778899AABBCCDDEEFF",
-        "w": 4
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
-      "hex": "3C348AC202483153"
+      "hex": "3C34B274FD570149"
     },
     {
       "name": "page 60 root frame 4: the broadcast root set to slot 2, generation 0",
@@ -755,7 +783,10 @@
         "generation": 0,
         "base_devnum": 4660,
         "k_bcast": "00112233445566778899AABBCCDDEEFF",
-        "w": 4
+        "w": 4,
+        "session_id": 2712847316,
+        "counter": 1000,
+        "slot": 2
       },
       "hex": "3C440000000004FF"
     },

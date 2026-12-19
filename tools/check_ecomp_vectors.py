@@ -424,19 +424,31 @@ def k_slot(shared, pub1, pub2):
 # Section 28.2.4: the broadcast root, wrapped to one confirmed slot. The
 # enrolment wrap construction (CTR, then trunc64 CMAC, domain 0x06), keyed
 # from K_slot and the root's full generation G, so no key and nonce repeat,
-# with G and W also under the MAC: the root set's frame 4 carries them.
+# with G and W also under the MAC: the root set's frame 4 carries them. The
+# MAC also covers the session id, counter and slot of the Request Control
+# the set answers (section 28.2.4); they are not on the air.
 def bcast_wrap_keys(k_slot_value, generation, base_devnum):
     return (CRYPTO.kdf(k_slot_value, "bkw", generation, base_devnum),
             CRYPTO.kdf(k_slot_value, "bkm", generation, base_devnum))
 
 
-def bcast_wrap(k_slot_value, generation, base_devnum, root, w):
+def bcast_wrap(k_slot_value, generation, base_devnum, root, w, session_id,
+               counter, slot):
     """The 30-byte root set: ct (16) || tag (8) || G (4 LE) || W || 0xFF."""
     k_wrap, k_mac = bcast_wrap_keys(k_slot_value, generation, base_devnum)
     n = CRYPTO.nonce_block(0, base_devnum, 0, 0x06)
     ct = CRYPTO.ctr_xor(k_wrap, n, root)
     tail = le(generation, 4) + bytes([w])
-    return ct + CRYPTO.cmac(k_mac, n + ct + tail)[:8] + tail + b"\xFF"
+    bound = le(session_id, 4) + le(counter, 4) + bytes([slot])
+    return (ct + CRYPTO.cmac(k_mac, n + ct + tail + bound)[:8] + tail
+            + b"\xFF")
+
+
+def bcast_wrap_fields(fields):
+    return bcast_wrap(bytes.fromhex(fields["k_slot"]), fields["generation"],
+                      fields["base_devnum"], bytes.fromhex(fields["k_bcast"]),
+                      fields["w"], fields["session_id"], fields["counter"],
+                      fields["slot"])
 
 
 def k_p1(fields):
@@ -483,9 +495,7 @@ def check_pairing(vec, raw, errors):
         out[2:8] = data[6 * chunk:6 * chunk + 6]
     elif page == 60 and frame == "root":
         index = fields["index"]
-        wrapped = bcast_wrap(bytes.fromhex(fields["k_slot"]),
-                             fields["generation"], fields["base_devnum"],
-                             bytes.fromhex(fields["k_bcast"]), fields["w"])
+        wrapped = bcast_wrap_fields(fields)
         if not 0 <= index < ROOT_FRAMES:
             errors.append("a root frame is index 0-4")
             return
@@ -522,9 +532,7 @@ def check_crypto(vec, errors):
         if fields.get("kdf_block") and fields["kdf_block"] != block.hex().upper():
             errors.append("kdf_block computed %s" % block.hex().upper())
     elif what == "broadcast root wrap":
-        out = bcast_wrap(bytes.fromhex(fields["k_slot"]), fields["generation"],
-                         fields["base_devnum"], bytes.fromhex(fields["k_bcast"]),
-                         fields["w"])
+        out = bcast_wrap_fields(fields)
     elif what == "X_AUTH window tag, component":
         k_auth = k_p1(fields)
         start = fields["window_start"]
