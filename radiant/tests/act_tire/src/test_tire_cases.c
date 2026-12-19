@@ -306,9 +306,9 @@ ZTEST(tire_cases, test_step_base)
 	EXPECT(tf_step(-1), S(BLOCKED), R(MEASUREMENT_STALE));
 	/* the configured steps differ up and down */
 	measure(3400);
-	kind_param(RADIANT_ACT_TIRE_P_STEP_DOWN, 50);
-	EXPECT(tf_step(-2), S(EXECUTING), R(NONE));
-	zassert_equal(tire()->target, 3300, "target %d", tire()->target);
+	kind_param(RADIANT_ACT_TIRE_P_STEP_DOWN, 150);
+	EXPECT(tf_step(-1), S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 3250, "target %d", tire()->target);
 }
 
 /* A duplicate relative command (same request sequence) runs once. */
@@ -826,9 +826,19 @@ ZTEST(tire_cases, test_m4_l5_parameter_refusals)
 	       S(REJECTED), R(OUT_OF_RANGE));
 	EXPECT(tf_param(RADIANT_ACT_TIRE_P_TOLERANCE, tire()->cfg.min_tolerance),
 	       S(COMPLETED), 0);
-	EXPECT(tf_param(RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR,
-			RADIANT_ACT_COMM_SAFE_AFTER_T),
-	       S(REJECTED), R(NOT_SUPPORTED));
+	/* the behaviour is one byte: tf_param's two would be malformed */
+	zassert_equal(tf_write((const uint8_t[]){
+				       RADIANT_ACT_OP_SET_PARAMETER,
+				       RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR,
+				       RADIANT_ACT_COMM_SAFE_AFTER_T }, 3),
+		      RADIANT_BLE_ECOMP_ATT_OK);
+	EXPECT(tf_last(), S(REJECTED), R(NOT_SUPPORTED));
+	zassert_equal(tf_write((const uint8_t[]){
+				       RADIANT_ACT_OP_SET_PARAMETER,
+				       RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR,
+				       RADIANT_ACT_COMM_HOLD }, 3),
+		      RADIANT_BLE_ECOMP_ATT_OK);
+	EXPECT(tf_last(), S(COMPLETED), 0);
 }
 
 /* Review L2 (5.14): STEP's n is +1 or -1. */

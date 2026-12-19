@@ -426,11 +426,13 @@ ZTEST(fan_kind, test_stop_cancel_and_basis)
 	cancel = cmd(slot, (const uint8_t[]){ RADIANT_ACT_OP_CANCEL }, 1);
 	expect(cancel, ST(COMPLETED), ST(BASIS_MEASURED));
 	expect(go, ST(CANCELLED), R(NONE));
-	zassert_equal(fx.fan.requested, 50, "the speed reached: %u",
+	/* the accepted value at or below the speed reached, which is just
+	 * under 50 % after 1.5 s */
+	zassert_equal(fx.fan.requested, 49, "the speed reached: %u",
 		      fx.fan.requested);
 	advance(100, 5);
 	page1(&p, NULL);
-	zassert_equal(p.speed, 50);
+	zassert_equal(p.speed, 49);
 	zassert_equal(p.basis, ST(BASIS_MEASURED));
 	go = set_speed(slot, 70);
 	advance(1000, 5);

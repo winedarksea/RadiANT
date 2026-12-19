@@ -783,7 +783,9 @@ ZTEST(strength_cases, test_t8_stored_head_keeps_the_stored_bit)
 ZTEST(strength_cases, test_t10_racp_overflow_sends_nothing)
 {
 	static const uint8_t all[] = { 1, 1, RADIANT_STRENGTH_FILTER_ATTEMPT };
+	static const uint8_t filler[] = { 0xEE, 0xEE, 0xEE };
 	struct radiant_ble_ecomp_msg m;
+	uint32_t fill;
 
 	rig_init(&rig, STRENGTH_BASE, NULL);
 	(void)rig_bond(&rig, 0);
@@ -792,11 +794,40 @@ ZTEST(strength_cases, test_t10_racp_overflow_sends_nothing)
 	}
 	(void)end_set(RADIANT_STRENGTH_END_LOCAL);
 	rig_drain(&rig);
+	zassert_equal(rig.st.natt, 40u);
+	/* fill the queue until it has room for 40 of the 41 messages the
+	 * reply needs (40 records and the response) */
+	while (rig.e.q_n < RADIANT_BLE_ECOMP_QUEUE - 40u) {
+		zassert_equal(radiant_ble_ecomp_stored(&rig.e, 0, 3, filler,
+						       sizeof(filler)), 0);
+	}
+	fill = rig.e.q_n;
 	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, all,
 				sizeof(all)), 0);
+	for (uint32_t i = 0; i < fill; i++) {
+		zassert_true(rig_pop(&rig, &m));
+		zassert_equal(m.data[0], filler[0], "filler %u", i);
+	}
 	zassert_true(rig_pop(&rig, &m));
-	zassert_equal(m.chr, RADIANT_BLE_ECOMP_CHR_RACP, "nothing before it");
+	zassert_equal(m.chr, RADIANT_BLE_ECOMP_CHR_RACP,
+		      "nothing before it: chr %u len %u %02x %02x %02x %02x",
+		      m.chr, m.len, m.data[0], m.data[1], m.data[2], m.data[3]);
 	zassert_equal(m.data[3], 8u, "procedure not completed");
+	zassert_false(rig_pop(&rig, &m));
+	/* with one more slot free the same request fits and succeeds */
+	while (rig.e.q_n < RADIANT_BLE_ECOMP_QUEUE - 41u) {
+		zassert_equal(radiant_ble_ecomp_stored(&rig.e, 0, 3, filler,
+						       sizeof(filler)), 0);
+	}
+	fill = rig.e.q_n;
+	zassert_equal(rig_write(&rig, 0, RADIANT_BLE_ECOMP_CHR_RACP, all,
+				sizeof(all)), 0);
+	for (uint32_t i = 0; i < fill + 40u; i++) {
+		zassert_true(rig_pop(&rig, &m));
+	}
+	zassert_true(rig_pop(&rig, &m));
+	zassert_equal(m.chr, RADIANT_BLE_ECOMP_CHR_RACP);
+	zassert_equal(m.data[3], RADIANT_ACT_RACP_SUCCESS);
 	zassert_false(rig_pop(&rig, &m));
 }
 
