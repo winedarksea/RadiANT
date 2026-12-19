@@ -152,7 +152,7 @@ int radiant_act_tire_reference(struct radiant_act_tire_config *tc,
 		tc->pressure = 3000;
 		tc->inflate_rate = 1000;
 		tc->deflate_rate = 2000;
-		tc->position = 1;
+		tc->position = 0x0101; /* scheme 1 wheel, 1 centre front */
 		return 0;
 	case 6: /* "tire-wheel-pump" */
 		tc->source = RADIANT_ACT_TIRE_SRC_WHEEL_PUMP;
@@ -160,14 +160,14 @@ int radiant_act_tire_reference(struct radiant_act_tire_config *tc,
 		tc->min_wheel_speed = 30;
 		tc->pressure = 2500;
 		tc->inflate_rate = 200;
-		tc->position = 2;
+		tc->position = 0x0201; /* scheme 1 wheel, 2 centre rear */
 		return 0;
 	case 7: /* "tire-deflate-vent" */
 		tc->source = RADIANT_ACT_TIRE_SRC_OTHER;
 		tc->inflate = false;
 		tc->pressure = 3500;
 		tc->deflate_rate = 500;
-		tc->position = 1;
+		tc->position = 0x0101; /* scheme 1 wheel, 1 centre front */
 		return 0;
 	default:
 		return -EINVAL;

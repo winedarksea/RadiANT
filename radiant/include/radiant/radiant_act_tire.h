@@ -141,7 +141,8 @@ struct radiant_act_tire_config {
 	uint8_t quality_resolution;
 	uint16_t min_tolerance;
 	uint16_t inflate_per_km;   /* hPa/km, a wheel-driven pump */
-	uint16_t position;         /* common declaration 1 (the core's) */
+	uint16_t position;         /* declaration 1: scheme (bits 7-0),
+				    * position in it (bits 15-8) */
 };
 
 /* The model's defaults (Tire.__init__). */
