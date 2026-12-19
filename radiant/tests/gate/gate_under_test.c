@@ -102,6 +102,32 @@ void gate_probe_refresh_anchor(uint32_t session)
 	ss[session].mpsl_owes = false;
 }
 
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND) || \
+	defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+void gate_probe_xt_read(struct gate_probe_xt *out)
+{
+	memset(out, 0, sizeof(*out));
+	out->grant_end = g.grant_end;
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+	out->xt_asked       = stats.xt_asked;
+	out->xt_ok          = stats.xt_ok;
+	out->xt_failed      = stats.xt_failed;
+	out->xt_capped      = stats.xt_capped;
+	out->xt_late        = stats.xt_late;
+	out->xt_provoked    = g.xt_provoked;
+	out->xt_inflight    = g.xt_inflight;
+	out->xt_refused     = g.xt_refused;
+	out->xt_want_len_us = g.xt_want_len_us;
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	out->sl_placed      = stats.sl_placed;
+	out->sl_blocked     = stats.sl_blocked;
+	out->sl_withdrawn   = stats.sl_withdrawn;
+	out->sl_on          = sl_on;
+#endif
+}
+#endif
+
 /* The one writer in this file: test-harness state reset, never behaviour. */
 void gate_probe_reset_elastic(void)
 {

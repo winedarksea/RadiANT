@@ -40,3 +40,19 @@ tests:
       - native_sim
     extra_args:
       - GATE_LP=1
+  radiant.gate.ext:
+    # EC plan 3a: the gate with CONFIG_RADIANT_GATE_MPSL_EXTEND (fixed grants
+    # grown for a burst's follow-ons) and CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+    # (the short transmit lead), both default n: test_gate_xt.c's cases exist
+    # only here, and every other gate case runs against the same gate. The
+    # core's half is radiant.unit.mpsl_ext.
+    tags:
+      - radiant
+      - mpsl
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_GATE_MPSL_EXTEND=y
+      - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y

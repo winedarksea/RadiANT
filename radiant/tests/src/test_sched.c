@@ -3537,6 +3537,215 @@ ZTEST(radiant_sched, test_a_completed_windows_done_arms_into_its_reserve)
 	reserve_from_done_case(2);
 }
 
+#if defined(CONFIG_RADIANT_SCHED_HELD_RESERVE)
+/*
+ * EC plan 3a attribution: "follow-ons do not chain" (caps.follow_on_held_only,
+ * the MPSL gate). The slave-command exchange of
+ * test_follow_ons_inside_the_reserve_use_the_in_grant_lead, with the backend
+ * holding air only to held_until. how: 0 = capability on, held air ends before
+ * the command (MISSED, nothing armed); 1 = on, held air covers the exchange
+ * (the positive control: armed as before); 2 = off, the same short held air
+ * (armed at the in-grant lead, then refused EDENIED as a backend without held
+ * air would: DENIED, the pre-3a attribution, unchanged for cc26xx).
+ */
+static void held_reserve_case(int how)
+{
+	radiant_time_t open;
+	radiant_time_t heard_at;
+	radiant_time_t tx_at;
+
+	arbitrated_leads();
+	fake_radio_caps_mut()->follow_on_held_only = (how != 2);
+	bring_up();
+	open = radiant_radio_now() + 100000u;
+	heard_at = open + 200u;
+	tx_at = heard_at + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
+
+	log.follow_on_us[1] = 4150u;
+	post_track(1u, open, open + 400u);
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, fake_radio_arm_count());
+
+	/* The grant: to the window's frame tail, or through the whole exchange. */
+	fake_radio_set_held_until((how == 1) ? tx_at + RADIANT_TRANSFER_REPLY_US + 1000u
+					     : open + 400u + 400u);
+	log.reply_after_us = RADIANT_TRANSFER_SLOT_REPLY_US;
+	log.reply_ch = 1u;
+	log.reply_follow_on_us = (uint16_t)(RADIANT_TRANSFER_REPLY_US +
+					    RADIANT_TRANSFER_ACK_GUARD_US + 150u);
+	log.ack_window_after_us = RADIANT_TRANSFER_REPLY_US;
+	if (how == 2) {
+		fake_radio_force_next_arm(RADIANT_RADIO_EDENIED);
+	}
+	air_frame_for(1u, heard_at);
+
+	fake_radio_advance_to(tx_at + RADIANT_TRANSFER_REPLY_US + 1000u);
+
+	if (how == 0) {
+		zassert_equal(1u, log.missed_count[1], "a command past held air was not MISSED");
+		zassert_equal(0u, log.denied_count[1], NULL);
+		zassert_equal(1u, fake_radio_arm_count(), "armed past held air");
+	} else if (how == 1) {
+		zassert_equal(0u, log.missed_count[1]);
+		zassert_equal(3u, fake_radio_arm_count());
+		zassert_equal(FAKE_RADIO_ARM_TX, fake_radio_arm(1u)->kind);
+		zassert_equal(RADIANT_RADIO_OK_RC, fake_radio_arm(1u)->rc);
+		zassert_equal(tx_at, fake_radio_arm(1u)->t_sync_at);
+		zassert_equal(FAKE_RADIO_ARM_RX, fake_radio_arm(2u)->kind);
+		zassert_equal(RADIANT_RADIO_OK_RC, fake_radio_arm(2u)->rc);
+	} else {
+		zassert_equal(0u, log.missed_count[1], NULL);
+		zassert_equal(1u, log.denied_count[1], "the refusal was not DENIED");
+		zassert_equal(2u, fake_radio_arm_count());
+		zassert_equal(FAKE_RADIO_ARM_TX, fake_radio_arm(1u)->kind);
+		zassert_equal(RADIANT_RADIO_EDENIED, fake_radio_arm(1u)->rc);
+	}
+	fake_radio_set_held_until(0u);
+	finish();
+}
+
+ZTEST(radiant_sched, test_a_follow_on_past_held_air_is_missed)
+{
+	held_reserve_case(0);
+}
+
+ZTEST(radiant_sched, test_a_follow_on_inside_held_air_is_armed)
+{
+	held_reserve_case(1);
+}
+
+ZTEST(radiant_sched, test_without_held_only_a_follow_on_is_still_denied)
+{
+	held_reserve_case(2);
+}
+#endif /* CONFIG_RADIANT_SCHED_HELD_RESERVE */
+
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+/* EC plan 3a: the MPSL gate's short transmit lead, ARM_LEAD_US (368) on top of
+ * SHORT_LEAD_US + HEAD_MARGIN_US (3000 + 250). */
+#define TEST_TX_SHORT_LEAD_US 3618u
+/* A 120 Hz master's period (ANT period 273), and how many slots are run. */
+#define TEST_120HZ_PERIOD_US 8333u
+#define TEST_120HZ_SLOTS     10u
+
+/* A master that posts each slot's transmit one period ahead, as a fast master
+ * does. Returns how many went out. */
+static uint32_t fast_master_run(uint16_t tx_lead_us)
+{
+	arbitrated_leads();
+	fake_radio_caps_mut()->min_arm_lead_tx_us = tx_lead_us;
+	bring_up();
+	for (uint32_t k = 0u; k < TEST_120HZ_SLOTS; k++) {
+		struct radiant_sched_tx t;
+		const radiant_time_t    at =
+			radiant_radio_now() + TEST_120HZ_PERIOD_US;
+
+		tx_req_init(&t, 2u, at);
+		zassert_ok(radiant_sched_request_tx(2u, &t));
+		zassert_ok(radiant_sched_tick());
+		fake_radio_advance_to(at + 1000u);
+	}
+	return log.n_tx;
+}
+
+ZTEST(radiant_sched, test_a_120hz_master_keeps_its_slots_on_the_short_lead)
+{
+	zassert_equal(TEST_120HZ_SLOTS, fast_master_run(TEST_TX_SHORT_LEAD_US),
+		      "a fast master lost slots on the short lead");
+	zassert_equal(0u, log.missed_count[2], NULL);
+	for (uint32_t i = 0u; i < fake_radio_arm_count(); i++) {
+		zassert_equal(RADIANT_RADIO_OK_RC, fake_radio_arm(i)->rc, "arm %u", i);
+		zassert_false(fake_radio_arm(i)->inside_lead, "arm %u", i);
+	}
+	finish();
+}
+
+ZTEST(radiant_sched, test_a_120hz_master_misses_its_slots_on_the_full_lead)
+{
+	/* The control: the same master on the 24 ms placement lead alone. */
+	zassert_equal(0u, fast_master_run(0u), NULL);
+	zassert_equal(TEST_120HZ_SLOTS, log.missed_count[2], NULL);
+	zassert_equal(0u, fake_radio_arm_count(), NULL);
+	finish();
+}
+
+/* What a slow workload arms, compared between runs. */
+struct slow_arm {
+	enum fake_radio_arm_kind kind;
+	int                      rc;
+	radiant_time_t           t_arm;
+	radiant_time_t           t_open;
+	radiant_time_t           t_close;
+	radiant_time_t           t_sync_at;
+};
+
+#define SLOW_ARMS_MAX 24u
+
+/* A 4 Hz tracked channel and a 4 Hz master posted a period ahead, on an
+ * arbitrated backend: nothing here is near enough to need the short lead. */
+static uint32_t slow_run(uint16_t tx_lead_us, struct slow_arm *out)
+{
+	radiant_time_t open;
+	radiant_time_t base;
+	uint32_t       n;
+
+	fake_radio_reset();
+	memset(&log, 0, sizeof(log));
+	build_filters();
+	arbitrated_leads();
+	fake_radio_caps_mut()->min_arm_lead_tx_us = tx_lead_us;
+	bring_up();
+	base = radiant_radio_now();
+	open = base + 100000u;
+	log.repost = true;
+	log.repost_mask = 1u << 1;
+	log.next_open[1] = open;
+	post_track(1u, open, open + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	for (uint32_t k = 0u; k < 4u; k++) {
+		struct radiant_sched_tx t;
+		const radiant_time_t    at = radiant_radio_now() + TEST_PERIOD_US;
+
+		tx_req_init(&t, 2u, at);
+		zassert_ok(radiant_sched_request_tx(2u, &t));
+		zassert_ok(radiant_sched_tick());
+		fake_radio_advance_to(at + 1000u);
+	}
+	n = fake_radio_arm_count();
+	zassert_true(n <= SLOW_ARMS_MAX, NULL);
+	for (uint32_t i = 0u; i < n; i++) {
+		const struct fake_radio_arm *a = fake_radio_arm(i);
+
+		/* Relative to the run's start, so two runs compare. */
+		out[i].kind = a->kind;
+		out[i].rc = a->rc;
+		out[i].t_arm = a->t_arm - base;
+		out[i].t_open = (a->t_open != 0u) ? a->t_open - base : 0u;
+		out[i].t_close = (a->t_close != 0u) ? a->t_close - base : 0u;
+		out[i].t_sync_at = (a->t_sync_at != 0u) ? a->t_sync_at - base : 0u;
+	}
+	zassert_equal(0u, log.missed_count[1], NULL);
+	zassert_equal(0u, log.missed_count[2], NULL);
+	finish();
+	return n;
+}
+
+ZTEST(radiant_sched, test_the_short_lead_leaves_slow_channels_alone)
+{
+	static struct slow_arm full[SLOW_ARMS_MAX];
+	static struct slow_arm shrt[SLOW_ARMS_MAX];
+	const uint32_t         n_full = slow_run(0u, full);
+	const uint32_t         n_shrt = slow_run(TEST_TX_SHORT_LEAD_US, shrt);
+
+	zassert_true(n_full >= 8u, "the workload armed too little to compare");
+	zassert_equal(n_full, n_shrt, "the short lead changed what was armed");
+	for (uint32_t i = 0u; i < n_full; i++) {
+		zassert_mem_equal(&full[i], &shrt[i], sizeof(full[i]),
+				  "arm %u moved with the short lead", i);
+	}
+}
+#endif /* CONFIG_RADIANT_SCHED_TX_SHORT_LEAD */
+
 /* Eight sensors plus a continuous search, with the first pair swept across
  * the merge/serial-arm boundary. Compare the former 1960 us grant metadata
  * with the full 4150 us exchange: on a direct backend neither extends RX or

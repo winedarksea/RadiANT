@@ -1340,6 +1340,97 @@ config RADIANT_GATE_MPSL_LEAD_SWEEP
 	  repeating, so what a stack refuses by notice can be read off the
 	  log. The lead policy is off while it runs. Bench only.
 
+# ------ Equipment Component plan item 3a: bursts and fast masters on MPSL ------
+#
+# Three additions, each default n, each compiled out of every build that does
+# not ask for it. TODO.md "Multi-packet bursts on MPSL builds".
+
+config RADIANT_GATE_MPSL_EXTEND
+	bool "MPSL gate: grow a transmit's or tracked window's grant on demand"
+	# No `depends on RADIANT_BACKEND_NRF_GATE_MPSL`, for the reason
+	# PLACE_LEAD_US gives: radiant/tests/gate compiles the gate against
+	# fakes with BACKEND_NONE.
+	select RADIANT_SCHED_HELD_RESERVE
+	select RADIANT_TRANSFER_BURST_ACK_RESERVE
+	help
+	  A fixed-class grant (a transmit or a tracked window) never grows, so
+	  a chain of follow-ons cannot outlive the first grant and a
+	  multi-packet burst fails at its second packet on MPSL, in both
+	  directions. With this on, an operation armed into a held grant whose
+	  follow-on reserve runs past the grant's end asks MPSL to extend the
+	  grant by that much, at once, so the follow-on armed from its
+	  completion fits. A refused extension leaves the grant as it was: the
+	  follow-on is then reported MISSED and the burst fails cleanly. An
+	  extension runs to MPSL's 100 ms timeslot ceiling at most, about 30
+	  burst packets. Selects RADIANT_SCHED_HELD_RESERVE (so a refusal is
+	  attributed as MISSED) and RADIANT_TRANSFER_BURST_ACK_RESERVE (so an
+	  inbound burst's acknowledgement carries the next window's air).
+
+config RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+	bool "MPSL gate: a short placement lead for a transmit a full lead would miss"
+	# No depends, as RADIANT_GATE_MPSL_EXTEND.
+	select RADIANT_SCHED_TX_SHORT_LEAD
+	help
+	  A 120 Hz master's next slot is posted one period (8.3 ms) ahead, well
+	  inside CONFIG_RADIANT_GATE_MPSL_PLACE_LEAD_US (24 ms), so without this
+	  most of its slots are reported MISSED and never asked for. With it the
+	  gate also advertises RADIANT_GATE_MPSL_SHORT_LEAD_US for transmits
+	  (caps.min_arm_lead_tx_us): a transmit that a full lead would miss is
+	  placed with whatever notice it has, down to three quarters of that.
+	  Everything placed with full notice is placed exactly as before, so a
+	  slow channel's slots do not move. After a run of refused short-notice
+	  requests (a contending stack, such as OpenThread) the short lead is
+	  withdrawn for a while, and the transmits fall back to the full lead.
+	  Replaces the hand-set PLACE_LEAD_US=3000 / PLACE_MIN_US=2250 that a
+	  120 Hz master beside Bluetooth needed (radiant/docs/integration.md).
+
+config RADIANT_GATE_MPSL_SHORT_LEAD_US
+	int "short placement lead for a transmit (us)"
+	depends on RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+	range 2500 20000
+	default 3000
+	help
+	  The hand-tuned value a 120 Hz master beside Bluetooth (no Thread)
+	  used on the bench: every slot went out while Bluetooth was quiet. The
+	  too-near floor for such a request is three quarters of it, as
+	  PLACE_MIN_US is of PLACE_LEAD_US.
+
+config RADIANT_SCHED_HELD_RESERVE
+	bool "scheduler: trust a follow-on reserve only as far as the air is held"
+	default n
+	help
+	  For a backend that sets caps.follow_on_held_only ("follow-ons do not
+	  chain"): an operation inside the last follow-on reserve is armed at
+	  the in-grant lead only if it also ends inside the air the backend
+	  says it holds (radiant_radio_held_until()). Otherwise it is reported
+	  MISSED, where it used to be armed and refused EDENIED. Inert unless
+	  the backend sets the capability, which only the MPSL gate does; the
+	  cc26xx coex backend extends its end time and does not.
+
+config RADIANT_SCHED_TX_SHORT_LEAD
+	bool "scheduler support for a shorter lead for fresh transmits"
+	default n
+	help
+	  Selected by RADIANT_GATE_MPSL_ADAPTIVE_LEAD. Compiles
+	  caps.min_arm_lead_tx_us: when non-zero and below min_arm_lead_us, a
+	  transmit with no booking and no held reserve needs only that lead,
+	  and the gap in front of it is sized with it. Inert at 0.
+
+config RADIANT_TRANSFER_BURST_ACK_RESERVE
+	bool "an inbound burst's acknowledgement reserves the next window's air"
+	depends on RADIANT_SCHED_HELD_RESERVE
+	default n
+	help
+	  Selected by RADIANT_GATE_MPSL_EXTEND. Our acknowledgement of a
+	  packet inside an inbound burst carries a follow-on reserve covering
+	  the window armed from its completion (NEXT_PACKET_US + ACK_GUARD_US
+	  + the frame), so an arbitrated backend serves that window from the
+	  held grant. Without it the acknowledgement reserves nothing, and on
+	  MPSL the next window is missed. Acknowledged data (one packet) still
+	  reserves nothing. Inert unless the backend sets
+	  caps.follow_on_held_only (only the MPSL gate does), so a cc26xx
+	  build is unchanged even with it on.
+
 # -------- The ISR stack, and it is a REQUIREMENT rather than a tuning knob --------
 #
 # MPSL delivers SIGNAL_START on the INTERRUPT STACK, and that is where the

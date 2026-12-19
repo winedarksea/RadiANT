@@ -119,7 +119,9 @@ enum gate_op {
  * request is placed. An arm served from a grant already held (an in-grant
  * follow-on) needs only its own air, t_from..t_to plus the tail, inside that
  * grant; its follow_on_us is clipped at the grant's end, because a fixed grant
- * never grows. A further follow-on into the clipped air is refused.
+ * never grows. A further follow-on into the clipped air is refused. With
+ * CONFIG_RADIANT_GATE_MPSL_EXTEND the MPSL gate instead asks to grow the grant
+ * by the clipped part at once; if MPSL refuses, the clip stands.
  *
  * prio is RADIANT_GATE_PRIO_*. It ranks our own requests against each other
  * and nothing else - do not add levels believing they outrank another stack.
@@ -242,6 +244,12 @@ void radiant_nrf_gate_set_elastic_lead(uint32_t us);
 void radiant_nrf_gate_set_scan_tail(uint32_t us);
 /* A booking's start is close and no operation has been armed into it. */
 void radiant_nrf_gate_on_booking_due(void);
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+/* The gate's short transmit lead (placement lead plus head margin), or 0 while
+ * it is withdrawn, for caps.min_arm_lead_tx_us (EC plan 3a). The backend adds
+ * its own ARM_LEAD_US. Signal-safe: writes the caps struct only. */
+void radiant_nrf_gate_set_tx_lead(uint32_t us);
 #endif
 
 /* ---------------------------------------------------------------------------

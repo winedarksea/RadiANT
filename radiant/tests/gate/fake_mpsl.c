@@ -403,3 +403,11 @@ void radiant_nrf_gate_set_elastic_lead(uint32_t us)
 	b.elastic_lead_sets++;
 }
 #endif
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+void radiant_nrf_gate_set_tx_lead(uint32_t us)
+{
+	b.tx_lead_us = us;
+	b.tx_lead_sets++;
+}
+#endif

@@ -250,8 +250,19 @@ Checks and decisions left over from work that has otherwise landed.
 
 # MPSL
 
-- [ ] **Multi-packet bursts on MPSL builds.** Not built, a scope gap rather than
-  a regression: Zwift uses acknowledged messages. This covers retries too. A
+- [ ] **Multi-packet bursts on MPSL builds.** IMPLEMENTED on wip/ec-3a (EC plan
+  3a), PENDING BENCH B0; leave open until B0 passes. Behind three default-n
+  options: `CONFIG_RADIANT_GATE_MPSL_EXTEND` (an in-grant arm whose follow-on runs
+  past a fixed grant asks MPSL to extend the grant at once; a refusal leaves the
+  grant as it was, and the follow-on is MISSED), the scheduler capability
+  `caps.follow_on_held_only` (`CONFIG_RADIANT_SCHED_HELD_RESERVE`, settles the
+  attribution below; cc26xx untouched), and the inbound-burst ACK reserve
+  (`CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE`). The same branch carries the
+  adaptive transmit lead for a 120 Hz master (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`).
+  B0 must measure bursts both ways on MPSL (`ant_ack_pair.py` against the Garmin
+  master and the stick, 100 each, against a direct control) and a 120 Hz MPSL
+  master's slot rate with the adaptive lead. Original entry: not built, a scope
+  gap rather than a regression: Zwift uses acknowledged messages. This covers retries too. A
   retry at +3110 us falls outside the data packet's grant, so on MPSL the
   transfer fails with NO_ACK. Inbound fails the same way: Garmin -> L15
   `gate.conf`, 100/100 bursts failed with only packet 0 delivered

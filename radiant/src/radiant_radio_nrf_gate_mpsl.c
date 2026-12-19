@@ -289,6 +289,11 @@ struct next_grant {
 	uint32_t       ext_lead_us;
 	/* Bench probe: request class, for attributing BLOCKED and START. */
 	bool           high_prio;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	/* A transmit placed with less notice than PLACE_MIN_US, on the short lead
+	 * (EC plan 3a). Its refusals count toward withdrawing that lead. */
+	bool           short_notice;
+#endif
 };
 
 struct sess {
@@ -468,6 +473,21 @@ static struct {
 	 * both must be safe.
 	 */
 	volatile bool  ended;
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+	/*
+	 * EC plan 3a: on-demand extension of a FIXED grant (a transmit or tracked
+	 * window), so a burst's follow-ons outlive the first grant. An in-grant
+	 * acquire whose follow-on runs past grant_end raises xt_want_len_us and
+	 * provokes a TIMER0 signal (xt_provoked), the only place ACTION_EXTEND may
+	 * be returned; xt_inflight while MPSL answers. A refusal sets xt_refused
+	 * and the grant asks no more: the follow-on finds no held air and the
+	 * scheduler reports it MISSED (caps.follow_on_held_only).
+	 */
+	uint32_t       xt_want_len_us;
+	volatile bool  xt_provoked;
+	volatile bool  xt_inflight;
+	volatile bool  xt_refused;
+#endif
 } g;
 
 static struct {
@@ -547,6 +567,23 @@ static struct {
 	uint32_t hi_reserve;  /* ...served from air already held */
 	uint32_t hi_blocked;  /* ...refused by the arbiter */
 	uint32_t hi_granted;  /* ...that actually got the air */
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+	/* EC plan 3a fixed-grant extensions: asked (a TIMER0 provoked), granted,
+	 * refused; not asked because past MPSL's length ceiling (capped) or too close
+	 * to the grant's end to provoke a signal in time (late). */
+	uint32_t xt_asked;
+	uint32_t xt_ok;
+	uint32_t xt_failed;
+	uint32_t xt_capped;
+	uint32_t xt_late;
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	/* EC plan 3a short transmit lead: transmits placed on it, how many MPSL
+	 * refused, and times the lead was withdrawn. */
+	uint32_t sl_placed;
+	uint32_t sl_blocked;
+	uint32_t sl_withdrawn;
+#endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
 	/*
 	 * ADR 0018 booking counters: book_placed; book_hit (matched by its arm);
@@ -971,6 +1008,56 @@ BUILD_ASSERT(ELASTIC_FLOOR_US >= MPSL_TIMESLOT_LENGTH_MIN_US,
 BUILD_ASSERT(ELASTIC_FLOOR_US > END_MARGIN_EXTEND_US,
 	     "an elastic grant must outlive its own hand-back margin");
 
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+/*
+ * Short transmit lead (EC plan 3a). A master's transmit is armed for a slot it
+ * already knows, so a fast master (120 Hz, 8.3 ms) cannot post it PLACE_LEAD_US
+ * ahead. Beside Bluetooth MPSL grants a fixed request at a few ms of notice, so
+ * a transmit alone is placed on SHORT_LEAD_US (caps.min_arm_lead_tx_us), with
+ * the too-near floor at three quarters of it, as PLACE_MIN_US is of
+ * PLACE_LEAD_US. Receive windows and scans keep their leads. The lead is
+ * withdrawn when MPSL refuses SL_BLOCK_RUN_OFF short-notice transmits in a row,
+ * or when the elastic lead goes CONTENDED (a stack that needs long notice, such
+ * as Thread, is busy), and tried again SL_OFF_US later.
+ */
+#define SHORT_LEAD_US    CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_US
+#define SHORT_MIN_US     ((SHORT_LEAD_US * 3u) / 4u)
+#define SL_BLOCK_RUN_OFF 4u
+#define SL_OFF_US        2000000u
+static bool           sl_on;
+static uint32_t       sl_run;
+static radiant_time_t sl_retry_at;
+
+/* From a signal, so no kernel call: writes the caps struct and nothing else. */
+static void sl_publish(void)
+{
+	radiant_nrf_gate_set_tx_lead((sl_on && SHORT_LEAD_US < PLACE_LEAD_US)
+					     ? SHORT_LEAD_US + HEAD_MARGIN_US
+					     : 0u);
+}
+
+static void sl_withdraw(void)
+{
+	sl_run = 0u;
+	sl_retry_at = radiant_radio_now() + (radiant_time_t)SL_OFF_US;
+	if (sl_on) {
+		sl_on = false;
+		stats.sl_withdrawn++;
+		sl_publish();
+	}
+}
+
+/* Back on once the withdrawal has lapsed. Called with the acquire's `now`. */
+static void sl_poll(radiant_time_t now)
+{
+	if (!sl_on && sl_retry_at != 0u && now >= sl_retry_at) {
+		sl_retry_at = 0u;
+		sl_on = true;
+		sl_publish();
+	}
+}
+#endif
+
 /*
  * Elastic lead (ADR 0021, decision 4). A scan chunk in a free session needs less
  * than PLACE_LEAD_US. The lead is OPEN (D2_SCAN_LEAD_US), or CONTENDED
@@ -1015,6 +1102,11 @@ static void el_lead_state(bool contended)
 		el_lead_us = lead;
 		el_lead_publish();
 	}
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	if (contended) {
+		sl_withdraw();
+	}
+#endif
 }
 
 /* Too-near floor for elastic requests: three quarters of the lead, as PLACE_MIN_US is of PLACE_LEAD_US. */
@@ -1039,6 +1131,12 @@ static void commit_next_grant(const struct sess *s)
 	g.ext_lead_live  = false;
 	g.ext_yielded    = false;
 	grant_high_prio  = s->ng.high_prio;
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+	g.xt_want_len_us = 0u;
+	g.xt_provoked    = false;
+	g.xt_inflight    = false;
+	g.xt_refused     = false;
+#endif
 }
 
 /* Where the grant really ends, as a TIMER0 compare: end_margin_us before expiry. */
@@ -1065,6 +1163,101 @@ static uint32_t t0_ext_at(void)
 	g.ext_lead_live = false;
 	return end_at;
 }
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+/* Slack added to what a follow-on asks to hold, and the least time between a
+ * provoked compare and the grant's own end compare. */
+#define XT_SLACK_US 100u
+#define XT_GUARD_US 200u
+
+/* Defined with gate_in_signal() below. */
+static volatile bool in_signal;
+
+/* The live grant still wants more than it holds, and may ask for it. */
+static inline bool xt_wanted(void)
+{
+	return g.granted && !g.extendable && !g.release_wanted && !g.xt_refused &&
+	       !g.ended && g.xt_want_len_us > g.granted_len_us;
+}
+
+/*
+ * Provoke SIGNAL_TIMER0 now, so it can return ACTION_EXTEND: the compare moves
+ * to just ahead of the count, as gate_release() does. Runs masked against the
+ * signal callback, or inside it. If the compare would land within XT_GUARD_US of
+ * the grant's end compare, nothing is asked (xt_late): the follow-on is refused
+ * as it was before this existed.
+ */
+static void xt_provoke(void)
+{
+	const uint32_t end_at = t0_end_at();
+	uint32_t       at;
+
+	if (g.xt_provoked || g.xt_inflight || !xt_wanted()) {
+		return;
+	}
+	nrf_timer_task_trigger(MPSL_TIMER0, NRF_TIMER_TASK_CAPTURE1);
+	at = nrf_timer_cc_get(MPSL_TIMER0, 1) + RELEASE_LEAD_US;
+	if (at + XT_GUARD_US >= end_at) {
+		stats.xt_late++;
+		g.xt_refused = true;
+		return;
+	}
+	nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0, at);
+	nrf_timer_event_clear(MPSL_TIMER0, NRF_TIMER_EVENT_COMPARE0);
+	g.xt_provoked = true;
+	/* Lost the race: the counter passed the compare before it was written. */
+	nrf_timer_task_trigger(MPSL_TIMER0, NRF_TIMER_TASK_CAPTURE1);
+	if (nrf_timer_cc_get(MPSL_TIMER0, 1) >= at &&
+	    !nrf_timer_event_check(MPSL_TIMER0, NRF_TIMER_EVENT_COMPARE0)) {
+		nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0, end_at);
+		g.xt_provoked = false;
+		g.xt_refused = true;
+		stats.xt_late++;
+	}
+}
+
+/*
+ * After a provoked compare: CC0 is behind the count and has not fired, so no
+ * signal would ever end the grant (an MPSL overstay assert). The caller then
+ * ends the grant at once instead of returning ACTION_NONE.
+ */
+static bool xt_compare_lost(void)
+{
+	nrf_timer_task_trigger(MPSL_TIMER0, NRF_TIMER_TASK_CAPTURE1);
+	return nrf_timer_cc_get(MPSL_TIMER0, 1) >=
+		       nrf_timer_cc_get(MPSL_TIMER0, 0) &&
+	       !nrf_timer_event_check(MPSL_TIMER0, NRF_TIMER_EVENT_COMPARE0);
+}
+
+/*
+ * An in-grant operation reserves air to want_end (its end, follow-on and tail):
+ * grow a fixed grant to cover it. Ask once per grant shortfall; a refused or
+ * capped grant asks no more.
+ */
+static void xt_ask(radiant_time_t want_end)
+{
+	const uint32_t zkey = radiant_swi_zli_lock();
+
+	if (g.granted && !g.extendable && !g.release_wanted && !g.xt_refused &&
+	    want_end > g.grant_end) {
+		const uint64_t len = (uint64_t)g.granted_len_us +
+				     (uint64_t)(want_end - g.grant_end);
+
+		if (len > MPSL_TIMESLOT_LENGTH_MAX_US) {
+			stats.xt_capped++;
+			g.xt_refused = true;
+		} else if ((uint32_t)len > g.xt_want_len_us) {
+			g.xt_want_len_us = (uint32_t)len;
+			/* Inside a signal the compare is the signal's to set: the
+			 * common exit of on_signal() provokes instead. */
+			if (!in_signal) {
+				xt_provoke();
+			}
+		}
+	}
+	radiant_swi_zli_unlock(zkey);
+}
+#endif
 
 /* The staged operation will not be served by its request (aborted, forgotten, or
  * its backstop fired). The request is still MPSL's, so the session stays busy
@@ -1595,6 +1788,11 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		}
 		/* The staged operation's grant: its numbers go live now (struct next_grant). */
 		commit_next_grant(s);
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+		if (s->ng.short_notice) {
+			sl_run = 0u;
+		}
+#endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
 		/* How far the grant landed from its requested start (bench). */
 		if (!g.extendable) {
@@ -1715,6 +1913,55 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 			stats.t0_fix_at = (uint32_t)(radiant_radio_now() - s->anchor);
 		}
 #endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+		if (g.xt_provoked) {
+			/* EC plan 3a: the compare xt_provoke() set. A release since
+			 * then ends the grant below, as its own compare would have. */
+			g.xt_provoked = false;
+			if (!g.release_wanted) {
+				uint32_t step = (g.xt_want_len_us > g.granted_len_us)
+							? g.xt_want_len_us - g.granted_len_us
+							: 0u;
+
+				if (step != 0u && step < MPSL_TIMESLOT_EXTENSION_TIME_MIN_US) {
+					step = MPSL_TIMESLOT_EXTENSION_TIME_MIN_US;
+				}
+				const bool capped = g.granted_len_us + step >
+						    MPSL_TIMESLOT_LENGTH_MAX_US;
+
+				nrf_timer_task_trigger(MPSL_TIMER0, NRF_TIMER_TASK_CAPTURE1);
+				/* The grant's own end compare, back in place before
+				 * anything else: whatever MPSL answers, or a release in
+				 * between, starts from a compare that is ahead. */
+				nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0,
+						 t0_end_at());
+				if (step != 0u && g.granted && !capped &&
+				    nrf_timer_cc_get(MPSL_TIMER0, 1) + XT_GUARD_US <
+					    t0_end_at()) {
+					stats.xt_asked++;
+					g.ext_step_us = step;
+					g.xt_inflight = true;
+					rv.callback_action =
+						MPSL_TIMESLOT_SIGNAL_ACTION_EXTEND;
+					rv.params.extend.length_us = step;
+					break;
+				}
+				if (step != 0u) {
+					g.xt_refused = true;
+					if (capped) {
+						stats.xt_capped++;
+					} else {
+						stats.xt_late++;
+					}
+				}
+				/* Nothing to ask. If the count is already past the end
+				 * compare, fall through and end the grant now. */
+				if (!xt_compare_lost()) {
+					break;
+				}
+			}
+		}
+#endif
 		if (g.ext_yielded && !g.release_wanted) {
 			/*
 			 * The real end of a grant whose chain stopped while it led (see
@@ -1802,6 +2049,30 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		 * this path. It is read from state so it cannot drift from the compare that
 		 * armed the first grant.
 		 */
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+		if (g.xt_inflight) {
+			/* EC plan 3a: a fixed grant grown for a follow-on. Not the
+			 * elastic chain's success, so its run counters are left alone. */
+			g.xt_inflight = false;
+			stats.xt_ok++;
+			g.granted_len_us += g.ext_step_us;
+			g.grant_end += (radiant_time_t)g.ext_step_us;
+			if (!g.release_wanted) {
+				nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0,
+						 t0_end_at());
+			}
+			if (xt_compare_lost()) {
+				/* Released with its compare already behind: end now. */
+				g.granted = false;
+				timer0_disarm();
+				end_housekeeping();
+				rv.callback_action = MPSL_TIMESLOT_SIGNAL_ACTION_END;
+				break;
+			}
+			/* More wanted since it was asked: the common exit asks again. */
+			break;
+		}
+#endif
 		stats.extends_ok++;
 		ext_fail_run = 0u;
 #if defined(CONFIG_RADIANT_GATE_MPSL_D2)
@@ -1822,6 +2093,32 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		 * The yield point, discovered rather than configured. The grant is still live,
 		 * so the window closes cleanly and reports ABORTED (a partial), not a denial.
 		 */
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+		if (g.xt_inflight) {
+			/*
+			 * EC plan 3a: a fixed grant refused growth. The operation on the air
+			 * keeps the air it was granted, so nothing is aborted: the grant ends
+			 * at its own compare (restored here), and the follow-on past it finds
+			 * no held air. Elastic refusal accounting is not touched.
+			 */
+			g.xt_inflight = false;
+			g.xt_refused = true;
+			stats.xt_failed++;
+			if (!g.release_wanted) {
+				nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0,
+						 t0_end_at());
+			}
+			if (xt_compare_lost()) {
+				/* The answer came after the grant's own end compare:
+				 * end now, as that compare would have. */
+				g.granted = false;
+				timer0_disarm();
+				end_housekeeping();
+				rv.callback_action = MPSL_TIMESLOT_SIGNAL_ACTION_END;
+			}
+			break;
+		}
+#endif
 		stats.extends_failed++;
 		if (++ext_fail_run >= EXT_FAIL_RUN_OFF) {
 			ext_fail_run = 0u;
@@ -1892,6 +2189,14 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		}
 		/* Answered, and refused. See struct sess::mpsl_owes. */
 		s->mpsl_owes = false;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+		if (signal == MPSL_TIMESLOT_SIGNAL_BLOCKED && s->ng.short_notice) {
+			stats.sl_blocked++;
+			if (++sl_run >= SL_BLOCK_RUN_OFF) {
+				sl_withdraw();
+			}
+		}
+#endif
 		/*
 		 * Give way by asking for less, not merely by asking again (see
 		 * elastic_initial_us). Only the elastic class shrinks. The decision uses the
@@ -2117,6 +2422,14 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		break;
 	}
 
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+	/* An extension wanted while inside a signal (or after one just granted):
+	 * provoke it now that this signal's own compare writes are done. */
+	if (high_prio_signal &&
+	    rv.callback_action == MPSL_TIMESLOT_SIGNAL_ACTION_NONE) {
+		xt_provoke();
+	}
+#endif
 	/*
 	 * Final say on the returned action, in one place: no action after the timeslot
 	 * has already ended (bug 14). Branch-by-branch checks miss the race.
@@ -2355,6 +2668,12 @@ int gate_init(void)
 	}
 	ss[0].open = true;
 	n_open = 1u;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	sl_on = true;
+	sl_run = 0u;
+	sl_retry_at = 0u;
+	sl_publish();
+#endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_D2)
 	/*
 	 * The second session (ADR 0018 d2). If it fails, the gate runs single-session
@@ -2411,6 +2730,10 @@ void gate_shutdown(void)
 #if defined(CONFIG_RADIANT_GATE_MPSL_D2)
 	d2_on = false;
 	el_lead_publish();
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	sl_on = false;
+	sl_publish();
 #endif
 	g.pending = false;
 	g.granted = false;
@@ -2548,6 +2871,8 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		 * (A one-packet transfer's window carries no follow-on since 2026-11-14;
 		 * a multi-packet burst's still does.) Whatever is later armed into the clipped part (a retry, a burst's next
 		 * packet) is refused by this same test and fails as before e042a10.
+		 * CONFIG_RADIANT_GATE_MPSL_EXTEND (EC plan 3a) asks MPSL for the clipped
+		 * part below, so a burst's chain can outlive the first grant.
 		 */
 		if (t_from >= now &&
 		    t_to + (radiant_time_t)TAIL_MARGIN_US <= g.grant_end) {
@@ -2555,6 +2880,15 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 			if (prio == RADIANT_GATE_PRIO_HIGH) {
 				stats.hi_reserve++;
 			}
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+			/* EC plan 3a: grow a fixed grant to hold this one's follow-on,
+			 * so the burst's next step is armed in held air. */
+			if (follow_on_us != 0u) {
+				xt_ask(t_to + (radiant_time_t)follow_on_us +
+				       (radiant_time_t)TAIL_MARGIN_US +
+				       (radiant_time_t)XT_SLACK_US);
+			}
+#endif
 			return GATE_GRANTED;
 		}
 		/*
@@ -2701,6 +3035,14 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 			place_min = el_floor_us();
 		}
 #endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+		if (op == GATE_OP_TX) {
+			sl_poll(now);
+			if (sl_on && SHORT_MIN_US < place_min) {
+				place_min = SHORT_MIN_US;
+			}
+		}
+#endif
 		if (start < now + (radiant_time_t)place_min) {
 			stats.refused_too_near++;
 			if (stats.refused_too_near <= 3u) {
@@ -2733,6 +3075,12 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 	if (extendable && !no_extend && follow_on_us != 0u) {
 		s->ng.ext_lead_us = (uint32_t)follow_on_us + EXT_LEAD_SLACK_US;
 	}
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	if (op == GATE_OP_TX && start < now + (radiant_time_t)PLACE_MIN_US) {
+		s->ng.short_notice = true;
+		stats.sl_placed++;
+	}
+#endif
 
 	/*
 	 * Placed later from the work queue, not here: radiant_sched.c arms from the RADIO
@@ -2802,6 +3150,9 @@ static bool build_normal(struct sess *s, radiant_time_t start, radiant_time_t en
 	/* Set by gate_acquire() after this returns, for the one class that keeps a runway. */
 	s->ng.ext_lead_us = 0u;
 	s->ng.high_prio = (prio == RADIANT_GATE_PRIO_HIGH);
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+	s->ng.short_notice = false;
+#endif
 
 	/* The elastic class asks small and grows (ADR 0013); everything else asks for what it needs. */
 	if (extendable && len > (uint64_t)elastic_initial_us) {

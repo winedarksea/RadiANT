@@ -840,6 +840,13 @@ static struct radiant_radio_caps radiant_nrf_caps = {
 	.tx_power_min_dbm    = -40,
 	/* See RADIANT_NRF_TXP_MAX_DBM. */
 	.tx_power_max_dbm    = RADIANT_NRF_TXP_MAX_DBM,
+#if defined(CONFIG_RADIANT_SCHED_HELD_RESERVE) && defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
+	/*
+	 * An MPSL grant is fixed unless the gate extends it (EC plan 3a): a
+	 * follow-on is held only as far as radiant_radio_held_until() says.
+	 */
+	.follow_on_held_only = true,
+#endif
 };
 
 /*
@@ -889,6 +896,14 @@ void radiant_nrf_gate_set_elastic_lead(uint32_t us)
 void radiant_nrf_gate_set_scan_tail(uint32_t us)
 {
 	radiant_nrf_caps.scan_tail_us = (uint16_t)us;
+}
+#endif
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD) && defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
+void radiant_nrf_gate_set_tx_lead(uint32_t us)
+{
+	radiant_nrf_caps.min_arm_lead_tx_us =
+		(us != 0u) ? (uint16_t)(ARM_LEAD_US + us) : 0u;
 }
 #endif
 
