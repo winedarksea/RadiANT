@@ -6,6 +6,7 @@ radiant_act_core.c and radiant_ble_ecomp_core.c) and the reference model's
 class for it (tools/ant_component.py). The sibling of ec_core_parity.py,
 whose runs (Run, BleRun) it extends; the kinds so far: strength.
 
+    (or: python tools/ec_kind_parity.py strength [--check])
     python tools/ec_strength_parity.py                 write the corpus header
     python tools/ec_strength_parity.py --check         fail if it is stale
     python tools/ec_strength_parity.py --seed 3 --print

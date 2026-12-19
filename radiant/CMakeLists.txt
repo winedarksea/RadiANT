@@ -174,6 +174,9 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_CONTROLLER
 # The kinds (Phase 4), each on its own symbol.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_FAN
   src/profiles/radiant_act_fan.c)
+# The brake kind (future-components section 3).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_BRAKE
+  src/profiles/radiant_act_brake.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_ACT_STRENGTH
   src/profiles/radiant_act_strength.c)
 
