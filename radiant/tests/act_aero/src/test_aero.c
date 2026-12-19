@@ -834,6 +834,32 @@ ZTEST(aero_kind, test_jam_fails_the_lock)
 	zassert_equal(events(RADIANT_ACT_EV_FAULT_RAISED), 1);
 }
 
+/* A manufacturer's FINISH_RETURN on the lock motion is a RETURN: the lock
+ * given up is not driven on to the lock position first. */
+ZTEST(aero_kind, test_stop_policy_finish_return_on_the_lock_returns)
+{
+	uint8_t slot;
+	struct radiant_act_proc *lock;
+	uint8_t from;
+
+	start(plain, NULL);
+	stop_override = RADIANT_ACT_STOP_FINISH_RETURN;
+	fx.aero.cfg.lock_position = 100;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	from = page1().position;
+	zassert_true(from < 90, "%u", from);
+	lock = op(slot, RADIANT_ACT_OP_LOCK);
+	advance(200);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	expect(lock, ST(CANCELLED), R(NONE));
+	zassert_false(fx.core.locked);
+	zassert_equal(fx.aero.lock, LK(UNLOCKED));
+	zassert_true(fx.aero.has_target);
+	zassert_equal(fx.aero.target, from, "back, not on to the lock position");
+	advance(3000);
+	zassert_equal(page1().position, from);
+}
+
 /* A jam ends with CLEAR_FAULT (triage 2026-12-19): the element moves
  * again. */
 ZTEST(aero_kind, test_jam_cleared_by_clear_fault)

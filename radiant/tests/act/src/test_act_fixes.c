@@ -832,6 +832,12 @@ ZTEST(act_fixes, test_battery_reading_lost)
 		}
 	}
 	zassert_true(seen, "page 82 sent");
+	/* a CLEAR_FAULT takes the notice; the next lost reading brings it back
+	 * (the reading is still lost) */
+	radiant_act_clear_faults(&f.core);
+	zassert_equal(f.core.nfaults, 0);
+	radiant_act_battery_unavailable(&f.core);
+	zassert_equal(f.core.nfaults, 1, "the notice back");
 	radiant_act_set_battery(&f.core, 80);
 	zassert_false(f.core.battery_unknown);
 	zassert_equal(f.core.nfaults, 0);

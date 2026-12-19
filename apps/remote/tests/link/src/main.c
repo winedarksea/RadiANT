@@ -321,7 +321,8 @@ ZTEST(rm_link, test_new_session_old_press_expires)
 	for (int i = 0; i < 8; i++) {
 		period(false);
 	}
-	periods(12);
+	/* page 48 (discovery, at least once per 64 messages) tells the new id */
+	periods(80);
 	zassert_equal(l.ctl.session_id, g.core.session_id);
 	zassert_equal(stub_state()->position, 0, "a press past 1 s is not sent again");
 	zassert_ok(press(0, 0));

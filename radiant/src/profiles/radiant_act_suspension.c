@@ -380,9 +380,10 @@ static void own_change(struct radiant_act_core *c, uint8_t target,
 }
 
 /* Suspension.stop_default: a damper left between two settings is in none
- * the rider chose. The setting changes only when a change completes, so a
- * change stopped goes back to the setting it began from at once (the valve
- * drives back); a STOP's own change finishes. */
+ * the rider chose. The setting changes only when a change completes (a
+ * product applies it to the valve then), so a change stopped leaves the
+ * damper at the setting it began from: RETURN, which KEEP is the same as
+ * here. A STOP's own change finishes. */
 static uint8_t stop_default(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p)
 {

@@ -424,6 +424,20 @@ class StopPolicyTests(unittest.TestCase):
         self.assertFalse(c.locked)
         self.assertEqual(c.position, at)
 
+    def test_aero_finish_return_on_the_lock_returns(self):
+        c = make("aero")
+        c.stop_policy = lambda comp, proc, default: A.STOP_FINISH_RETURN
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(1500)
+        ctl.send({"opcode": A.OP_LOCK})
+        c.advance(300)
+        ctl.send(STOP)
+        self.assertEqual(c.lock, A.LOCK_UNLOCKED)
+        self.assertEqual(c.target, 100, "back, not on to the lock position")
+        c.advance(3000)
+        self.assertEqual(c.position, 100.0)
+
     def test_suspension_returns(self):
         c = make("suspension")
         ctl = paired(c)
@@ -524,6 +538,12 @@ class BatteryUnknownTests(unittest.TestCase):
         self.assertFalse(c.fault_bit)
         n = ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 2})
         self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        # a CLEAR_FAULT takes the notice; the next lost reading brings it
+        # back (the reading is still lost), and only one
+        c.clear_faults()
+        c.battery_unavailable()
+        c.battery_unavailable()
+        self.assertEqual(c.faults, [A.BATTERY_FAULT_NO_READING])
         c.set_battery(60)
         self.assertEqual(c.common_page(82)[7], 0xFF)
         self.assertEqual(c.faults, [])

@@ -911,7 +911,12 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	if (lock) {
 		/* the lock is given up, never left *moving to lock position*
-		 * with nothing moving (4.5): the element is unlocked */
+		 * with nothing moving (4.5): the element is unlocked. A lock
+		 * given up is not driven on to the lock position first: a
+		 * FINISH_RETURN there is a RETURN. */
+		if (policy == RADIANT_ACT_STOP_FINISH_RETURN) {
+			policy = RADIANT_ACT_STOP_RETURN;
+		}
 		a->lock_proc = RADIANT_ACT_NO_PROC;
 		c->locked = false;
 		nvm_lock(c);
@@ -1024,6 +1029,9 @@ static void tick(struct radiant_act_core *c)
 			return;
 		}
 		if (m->slot == RADIANT_ACT_COMPONENT) {
+			/* the element's own (the fallback, a STOP's): no
+			 * report, but over, as the suspension's */
+			m->state = ST(COMPLETED);
 			c->motion = RADIANT_ACT_NO_PROC;
 			if (m->data[D_THEN] != 0) {
 				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1);

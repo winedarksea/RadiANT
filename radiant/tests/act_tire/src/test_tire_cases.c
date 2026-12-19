@@ -492,8 +492,10 @@ ZTEST(tire_cases, test_too_hot)
 	EXPECT(hot, S(EXECUTING), R(TOO_HOT));
 	tf_advance(5000);
 	EXPECT(hot, S(FAILED), R(TOO_HOT));
-	/* OWNER-PENDING (a failed SET_PRESSURE): the target before it */
-	zassert_equal(tire()->target, 4000);
+	/* R11 (owner ruling 2026-12-19): a failed change rests, no target
+	 * restored */
+	zassert_false(tire()->has_target);
+	zassert_false(tire()->target_set);
 	measure(-1);
 	EXPECT(tf_set_pressure(3000, 0xFF), S(PENDING), R(TOO_HOT));
 }
@@ -595,6 +597,9 @@ ZTEST(tire_cases, test_leak)
 			       RADIANT_ACT_TIRE_FAULT_LEAK_FAIL));
 	zassert_equal(tf.core.mode, RADIANT_ACT_MODE_MANUAL);
 	zassert_false(tire()->target_set);
+	/* two minutes on: the bike is still at rest (the stationary hold is
+	 * 60 s), so the refusal is the fault's */
+	radiant_act_confirm_stationary(&tf.core, tf.now);
 	EXPECT(tf_set_pressure(3000, 0xFF), S(BLOCKED), R(FAULT));
 	/* the event and fault are raised once */
 	tf_advance(1000);

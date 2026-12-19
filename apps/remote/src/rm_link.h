@@ -168,6 +168,8 @@ struct rm_link {
 	uint8_t q_n;
 	bool busy;
 	int64_t asked_session_t;
+	int64_t hear_t;          /* `now` of the hear the controller's resends
+				  * come from (their queue age starts there) */
 
 	/* inputs */
 	uint8_t press_id[RM_CONTROLS_MAX];

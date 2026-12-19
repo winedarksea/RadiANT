@@ -777,9 +777,8 @@ static const struct radiant_act_fault battery_no_reading = {
 
 void radiant_act_battery_unavailable(struct radiant_act_core *c)
 {
-	if (c->battery_unknown) {
-		return;
-	}
+	/* again while unknown: the notice back if a CLEAR_FAULT took it (the
+	 * reading is still lost), else nothing (raise_fault keeps one) */
 	c->has_battery = true;  /* a sensor dead at boot: still a battery */
 	c->battery_unknown = true;
 	c->battery = 0xFF;   /* unknown: not low, so nothing is refused for it */

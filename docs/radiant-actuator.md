@@ -526,11 +526,14 @@ overrides it with `radiant_act_stop_policy` (a weak function; the model's
 `stop_policy`), as `radiant_act_motion_policy` does for the table above. A
 return is a motion of the component's own (slot *component*), reported on
 page 1 and ended by a later command like any other; a `STOP` during it
-lets it finish.
+lets it finish. Where a motion began is where the rider's last settled
+choice was: a move that superseded another begins where that one began,
+never at a point passed on the way. A lock given up is never driven on to
+the lock position, so *finish then return* on the lock motion is *return*.
 
 | Kind | Default | Why | What a manufacturer may choose |
 |---|---|---|---|
-| Aero | **Return** for a move; the lock motion **finishes** (the element locks) | Every position is ride-safe (4.3), but one left part way is none the rider chose. A lock left part way would hold the element still until a stationary unlock, a race nuisance | All four. *Keep* or *return* on the lock motion gives up the lock: the element is unlocked, never left *moving to lock position* with nothing moving |
+| Aero | **Return** for a move; the lock motion **finishes** (the element locks) | Every position is ride-safe (4.3), but one left part way is none the rider chose. A lock left part way would hold the element still until a stationary unlock, a race nuisance | All four. *Keep*, *return* or *finish then return* on the lock motion gives up the lock: the element is unlocked, never left *moving to lock position* with nothing moving |
 | Suspension | **Return** (the setting it began from) | A damper between two settings is in none the rider chose; the reported setting changes only when a change completes | All four (*keep* acts as *return*) |
 | Dropper, powered | **Keep**. OWNER-PENDING: *return* is the alternative | Every height is rideable, and a post that moves again after a `STOP` would surprise the rider | All four |
 | Dropper, a release | Ends where the post is, as letting go of a lever does | | Fixed |

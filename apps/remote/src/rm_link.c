@@ -140,7 +140,7 @@ static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 	struct rm_link *l = user;
 
 	/* A resend after *rejected: stale session*, under the new id. */
-	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, 0);
+	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, l->hear_t);
 }
 
 static void ctl_send_ri(void *user, const uint8_t frame[8], uint32_t counter)
@@ -148,11 +148,43 @@ static void ctl_send_ri(void *user, const uint8_t frame[8], uint32_t counter)
 	struct rm_link *l = user;
 	struct rm_item *it;
 
+	uint8_t action = (uint8_t)((frame[1] >> 4) & 3u);
+	uint8_t press = (uint8_t)(frame[1] >> 6);
+
 	/* A press lost to the component's restart, under the new id. */
-	if (enqueue(l, RM_ITEM_RI, frame, 8u, counter, 0) == 0) {
-		it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
-		it->control = 0xFFu; /* never a *held*: drop_held leaves it */
-		it->action = (uint8_t)((frame[1] >> 4) & 3u);
+	if (enqueue(l, RM_ITEM_RI, frame, 8u, counter, l->hear_t) != 0) {
+		return;
+	}
+	it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
+	it->control = 0xFFu; /* never a *held*: drop_held leaves it */
+	it->action = action;
+	if (action != RADIANT_ACT_ACTION_PRESSED) {
+		return;
+	}
+	/* The lever was let go since (its *released* may already have gone
+	 * under the new id, ahead of this press): a *released* of this press
+	 * follows it, so the component never holds a momentary action for a
+	 * lever that is up. A second *released* of one press is answered and
+	 * changes nothing. */
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		uint8_t out[8];
+		uint32_t n;
+
+		if (l->controls[i].id != (frame[1] & 0x0Fu)) {
+			continue;
+		}
+		if (l->down[i] && (l->press_id[i] & 3u) == press) {
+			return; /* still held: its own *released* follows */
+		}
+		if (radiant_act_ctl_ri(&l->ctl, l->hear_t, l->controls[i].id,
+				       RADIANT_ACT_ACTION_RELEASED, press, 0u, out,
+				       &n) == 0 &&
+		    enqueue(l, RM_ITEM_RI, out, 8u, n, l->hear_t) == 0) {
+			it = &l->q[(l->q_head + l->q_n - 1u) % RM_QUEUE];
+			it->control = 0xFFu;
+			it->action = RADIANT_ACT_ACTION_RELEASED;
+		}
+		return;
 	}
 }
 
@@ -492,6 +524,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
 #endif
+	l->hear_t = now;
 	if (l->ctl_ready && radiant_act_ctl_hear(&l->ctl, now, data, len, &counter) == 1) {
 		uint8_t state = RADIANT_ACT_STATE_NONE;
 		uint8_t reason = 0u;

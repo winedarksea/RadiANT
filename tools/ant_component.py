@@ -4951,8 +4951,8 @@ class Component:
         page 53 (battery, no signal) that says why. A level heard again
         ends it. Only a battery-powered component calls it: one that never
         heard a level (a sensor dead at boot) becomes battery-powered."""
-        if self.battery_unknown:
-            return
+        # again while unknown: the notice back if a CLEAR_FAULT took it
+        # (the reading is still lost), else nothing (raise_fault keeps one)
         self.battery_unknown = True
         self.battery = 0xFF
         self.raise_fault(*BATTERY_FAULT_NO_READING[:3], degraded=False)
@@ -6479,9 +6479,10 @@ class Suspension(_Moving):
 
     def stop_default(self, proc):
         """A damper left between two settings is in none the rider chose.
-        The setting changes only when a change completes, so a change
-        stopped goes back to the setting it began from at once (the valve
-        drives back); a STOP's own change finishes."""
+        The setting changes only when a change completes (a product
+        applies it to the valve then), so a change stopped leaves the damper
+        at the setting it began from: RETURN, which KEEP is the same as
+        here. A STOP's own change finishes."""
         return STOP_FINISH if proc.data.get("return") else STOP_RETURN
 
     def stop_as(self, proc, policy):
@@ -7137,7 +7138,11 @@ class Aero(_Moving):
         start, target = proc.data.get("from"), self.target
         if lock:
             # The lock is given up, never left *moving to lock position*
-            # with nothing moving (4.5): the element is unlocked.
+            # with nothing moving (4.5): the element is unlocked. A lock
+            # given up is not driven on to the lock position first: a
+            # FINISH_RETURN there is a RETURN.
+            if policy == STOP_FINISH_RETURN:
+                policy = STOP_RETURN
             self.lock_proc = None
             self.locked = False
             self.lock = LOCK_UNLOCKED
