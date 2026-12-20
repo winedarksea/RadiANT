@@ -647,6 +647,68 @@ ZTEST(rm_ble, test_many_presses_then_reboot)
 	zassert_equal(b.n.refused, 0u);
 }
 
+/* Review d55671e7 finding 05: restarts that each make only a tap the
+ * component never hears (no link inside its age) reserve no press ids, so
+ * however many come between, the press after them lies inside the
+ * component's forward window (1..127) and runs. Two such restarts used to
+ * put it 128 ahead, and every press after was ignored. Batching stays: the
+ * record is written once for the block, not per press. */
+ZTEST(rm_ble, test_offline_restarts_keep_press_ids_in_window)
+{
+	uint8_t seen;
+	uint8_t seq_end;
+	int persists;
+
+	pair();
+	zassert_ok(tap(0));
+	zassert_equal(stub_state()->position, 1);
+	seen = air.last_press;
+	seq_end = air.rec.seq;
+	for (int r = 0; r < 4; r++) {
+		cut();
+		lever_start(&air.rec);
+		persists = air.persists;
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+		run(RM_INPUT_MAX_AGE_MS + 200);        /* never connected: expired */
+		zassert_equal(air.persists, persists, "an unheard tap reserves nothing");
+		zassert_equal(stub_state()->position, 1);
+	}
+	zassert_equal(air.rec.seq, seq_end, "nor request sequences");
+	reboot_and_press(0);
+	zassert_equal(stub_state()->position, 2, "the press after the restarts ran");
+	zassert_true((uint8_t)(air.last_press - seen) >= 1u &&
+		     (uint8_t)(air.last_press - seen) <= RM_BLE_PRESS_BLOCK,
+		     "press id %u after %u", air.last_press, seen);
+	persists = air.persists;
+	for (int i = 0; i < 5; i++) {
+		zassert_ok(tap(0));
+	}
+	zassert_equal(stub_state()->position, 7, "and every press after it");
+	zassert_true(air.persists - persists <= 1, "one block, at most one record write");
+	zassert_equal(b.n.refused, 0u);
+}
+
+/* An offline tap given up without a restart gives its press id back: taps
+ * the component never hears do not run the ids ahead of its newest. */
+ZTEST(rm_ble, test_expired_offline_tap_gives_back_press_id)
+{
+	uint8_t id;
+
+	pair();
+	zassert_ok(tap(0));
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	id = b.press_id[0];
+	for (int i = 0; i < 3; i++) {
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+		run(RM_INPUT_MAX_AGE_MS + 200);
+		run(RM_BLE_RECONNECT_MS);
+	}
+	zassert_equal(b.press_id[0], id, "three unheard taps, no id used");
+}
+
 /* Review 07: a reconnection (no reboot) goes on from the counters in RAM:
  * the next sequence and the next press id, one each. */
 ZTEST(rm_ble, test_reconnect_keeps_counters)

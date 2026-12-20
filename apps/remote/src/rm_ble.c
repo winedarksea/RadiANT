@@ -214,6 +214,8 @@ static bool flight_live_of(const struct rm_ble *b, uint8_t opcode)
 	return false;
 }
 
+static void reserve(struct rm_ble *b, const struct rm_ble_item *it);
+
 static void flight_clear(struct rm_ble *b)
 {
 	b->fl_n = 0u;
@@ -237,6 +239,10 @@ static void expire_head(struct rm_ble *b)
 		b->n.expired += filter(b, is_press_of, (uint16_t)(control | (press << 8)));
 		if (b->press_id[control] == press) {
 			b->down[control] = false;
+			/* never written, nothing of it left: its id is unused, and
+			 * the next press takes it (offline taps do not run the ids
+			 * ahead of the component's newest) */
+			b->press_id[control] = (uint8_t)(press - 1u);
 		}
 	}
 }
@@ -293,6 +299,9 @@ static void send_head(struct rm_ble *b, int64_t now)
 	}
 	if (it == NULL || b->resetting || flight_full(b)) {
 		return;
+	}
+	if (it->input) {
+		reserve(b, it);
 	}
 	if (b->io.write_cp(b->io.user, it->body, it->len) == 0) {
 		b->out = true;
@@ -467,26 +476,54 @@ void rm_ble_init(struct rm_ble *b, const struct rm_ble_io *io,
 	}
 }
 
-/* The next request sequence, its block reserved in the record before use. */
-static uint8_t next_seq(struct rm_ble *b, bool *dirty)
+/* The next request sequence and a control's next press id. Their blocks
+ * are reserved in the record at the write (reserve()), not here: an input
+ * that never reaches the component (made offline, given up at its age)
+ * reserves nothing, so restarts that only ever make such inputs do not
+ * move the ends on (review d55671e7 finding 05: two of them, each with one
+ * tap that expired, put the next press id 128 past the component's newest,
+ * outside its forward window of 1..127, and every press after was
+ * ignored). */
+static uint8_t next_seq(struct rm_ble *b)
 {
-	if (b->seq == b->r.seq) {
-		b->r.seq = (uint8_t)(b->seq + RM_BLE_SEQ_BLOCK);
-		*dirty = true;
-	}
 	return b->seq++;
 }
 
-/* A control's next press id, likewise. */
-static void next_press(struct rm_ble *b, uint8_t index, bool *dirty)
+static void next_press(struct rm_ble *b, uint8_t index)
 {
-	uint8_t p = (uint8_t)(b->press_id[index] + 1u);
+	b->press_id[index] = (uint8_t)(b->press_id[index] + 1u);
+}
 
-	if (p == b->r.press_end[index]) {
-		b->r.press_end[index] = (uint8_t)(p + RM_BLE_PRESS_BLOCK);
-		*dirty = true;
+/* `v` lies in the block below `end`. */
+static bool reserved(uint8_t end, uint8_t v, uint8_t block)
+{
+	uint8_t d = (uint8_t)(end - v);
+
+	return d != 0u && d <= block;
+}
+
+/* Before an INPUT is written: its request sequence and press id inside the
+ * blocks the record reserves, else a new block from them, stored first. So
+ * every value written lies below the stored ends, and a restart, which
+ * begins at them, never reuses one; the next press id after any number of
+ * restarts is at most RM_BLE_PRESS_BLOCK past the component's newest. One
+ * record write per block, as before. */
+static void reserve(struct rm_ble *b, const struct rm_ble_item *it)
+{
+	bool dirty = false;
+
+	if (!reserved(b->r.seq, it->body[1], RM_BLE_SEQ_BLOCK)) {
+		b->r.seq = (uint8_t)(it->body[1] + RM_BLE_SEQ_BLOCK);
+		dirty = true;
 	}
-	b->press_id[index] = p;
+	if (it->control < RM_CONTROLS_MAX &&
+	    !reserved(b->r.press_end[it->control], it->press, RM_BLE_PRESS_BLOCK)) {
+		b->r.press_end[it->control] = (uint8_t)(it->press + RM_BLE_PRESS_BLOCK);
+		dirty = true;
+	}
+	if (dirty) {
+		persist(b);
+	}
 }
 
 /* The link ends here. The INPUT written on it and unanswered is dropped,
@@ -698,7 +735,6 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 	uint8_t body[RM_BLE_BODY];
 	struct rm_ble_item *it;
 	size_t len;
-	bool dirty = false;
 	uint8_t seq;
 
 	if (index >= b->ncontrols) {
@@ -708,7 +744,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		return -ENOTCONN;
 	}
 	if (pressed) {
-		next_press(b, index, &dirty);
+		next_press(b, index);
 		b->down[index] = true;
 		b->press_t0[index] = now;
 		b->held_t[index] = now;
@@ -720,10 +756,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		filter(b, is_held_of, index);
 	}
 	b->last_input = now;
-	seq = next_seq(b, &dirty);
-	if (dirty) {
-		persist(b);
-	}
+	seq = next_seq(b);
 	len = rm_ble_input_body(seq, &b->controls[index], pressed ? 1u : 0u,
 				b->press_id[index],
 				pressed ? 0u : (uint32_t)(now - b->press_t0[index]), body);
@@ -772,17 +805,13 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 			if (b->down[i] && now - b->held_t[i] >= (int64_t)b->keepalive_ms) {
 				uint8_t body[RM_BLE_BODY];
 				size_t len;
-				bool dirty = false;
 				uint8_t seq;
 
 				b->held_t[i] = now;
 				if (held_queued(b, i)) {
 					continue;
 				}
-				seq = next_seq(b, &dirty);
-				if (dirty) {
-					persist(b);
-				}
+				seq = next_seq(b);
 				len = rm_ble_input_body(seq, &b->controls[i], 2u, b->press_id[i], 0u,
 							body);
 				it = enqueue(b, body, len, now);

@@ -126,15 +126,21 @@ static void drop_held(struct rm_link *l, uint8_t control)
  * the radio took may have run before the restart: it is not sent again
  * (owner ruling 23, 2026-12-19: a lost tap over a double shift), and
  * neither is its *released* (press_sid). A control still down stays down:
- * the rider still holds it, and its keep-alives go on under the new id. */
+ * the rider still holds it, and its keep-alives go on under the new id.
+ * Every such gesture is kept, in queue order, each with its own press id:
+ * a *released* goes with the *pressed* of its control and press id, however
+ * other controls' inputs fall between them (A down, B down, A up), and two
+ * quick taps of one control stay two (review d55671e7 finding 06). */
 struct rm_remake {
 	uint8_t control;
 	uint8_t action;
+	uint8_t press;
+	bool skip;
 	uint32_t age_ms;
 	int64_t t0;
 };
 
-static void remake_after(struct rm_link *l, const struct rm_remake *remake, uint8_t n);
+static void remake_after(struct rm_link *l, struct rm_remake *remake, uint8_t n);
 
 static uint8_t drop_old_session(struct rm_link *l, struct rm_remake remake[RM_QUEUE])
 {
@@ -142,15 +148,21 @@ static uint8_t drop_old_session(struct rm_link *l, struct rm_remake remake[RM_QU
 
 	for (uint8_t k = 0; k < l->q_n; k++) {
 		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
-		bool own_press = n > 0u && remake[n - 1u].control == it->control &&
-				 remake[n - 1u].action == RADIANT_ACT_ACTION_PRESSED;
+		bool own_press = false;
 
+		for (uint8_t j = 0; j < n; j++) {
+			if (remake[j].control == it->control && remake[j].press == it->press &&
+			    remake[j].action == RADIANT_ACT_ACTION_PRESSED) {
+				own_press = true;
+			}
+		}
 		if (it->kind == RM_ITEM_RI && !it->tried && it->control < l->ncontrols &&
-		    it->press == l->press_id[it->control] &&
 		    (it->action == RADIANT_ACT_ACTION_PRESSED ||
 		     (it->action == RADIANT_ACT_ACTION_RELEASED && own_press))) {
 			remake[n].control = it->control;
 			remake[n].action = it->action;
+			remake[n].press = it->press;
+			remake[n].skip = false;
 			remake[n].age_ms = it->age_ms;
 			remake[n].t0 = it->t0;
 			n++;
@@ -677,17 +689,19 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 
 /* ── Inputs ─────────────────────────────────────────────────────────────── */
 
-static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, uint32_t age_ms)
+/* `press`: the press id, the control's newest but for a remade gesture. */
+static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, uint8_t press,
+		   uint32_t age_ms)
 {
 	uint8_t frame[8];
 	uint32_t counter;
-	int rc = radiant_act_ctl_ri(&l->ctl, now, l->controls[i].id, action, l->press_id[i],
+	int rc = radiant_act_ctl_ri(&l->ctl, now, l->controls[i].id, action, press,
 				    age_ms, frame, &counter);
 
 	if (rc == 0) {
 		rc = enqueue(l, RM_ITEM_RI, frame, 8u, counter, now);
 	}
-	if (rc == 0 && action == RADIANT_ACT_ACTION_PRESSED) {
+	if (rc == 0 && action == RADIANT_ACT_ACTION_PRESSED && press == l->press_id[i]) {
 		l->press_sid[i] = l->ctl.session_id;
 	}
 	if (rc == 0) {
@@ -695,31 +709,37 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 
 		it->control = i;
 		it->action = action;
-		it->press = l->press_id[i];
+		it->press = press;
 		it->age_ms = age_ms;
 		it->session = l->ctl.session_id;
 	}
 	return rc;
 }
 
-/* What drop_old_session() kept, made again under the new id, each with its
- * own age and queue time: a new input that never went, so pump() still
- * expires it at its maximum age. */
-static void remake_after(struct rm_link *l, const struct rm_remake *remake, uint8_t n)
+/* What drop_old_session() kept, made again under the new id in its order,
+ * each with its own press id, age and queue time: a new input that never
+ * went, so pump() still expires it at its maximum age. */
+static void remake_after(struct rm_link *l, struct rm_remake *remake, uint8_t n)
 {
-	uint8_t failed = 0xFFu;
-
 	for (uint8_t k = 0; k < n; k++) {
 		uint8_t i = remake[k].control;
 
-		if (i == failed) {
+		if (remake[k].skip) {
 			continue; /* its *pressed* did not go: nor does this */
 		}
 		if (!l->ctl_ready || !l->ctl.have_session ||
-		    send_ri(l, l->hear_t, i, remake[k].action, remake[k].age_ms) != 0) {
+		    send_ri(l, l->hear_t, i, remake[k].action, remake[k].press,
+			    remake[k].age_ms) != 0) {
 			if (remake[k].action == RADIANT_ACT_ACTION_PRESSED) {
-				failed = i;
-				l->down[i] = false; /* no *held* may follow it */
+				for (uint8_t j = (uint8_t)(k + 1u); j < n; j++) {
+					if (remake[j].control == i &&
+					    remake[j].press == remake[k].press) {
+						remake[j].skip = true;
+					}
+				}
+				if (l->press_id[i] == remake[k].press) {
+					l->down[i] = false; /* no *held* may follow it */
+				}
 			}
 			l->n.expired++;
 			continue;
@@ -769,7 +789,7 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		pump(l, now);
 		return 0;
 	}
-	rc = send_ri(l, now, index, pressed ? 1u : 0u,
+	rc = send_ri(l, now, index, pressed ? 1u : 0u, l->press_id[index],
 		     pressed ? 0u : (uint32_t)(now - l->press_t0[index]));
 	if (rc != 0 && pressed) {
 		/* not queued: no *held* may follow it (rm_multi routes no
@@ -813,7 +833,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 			if (l->down[i] && now - l->held_t[i] >= (int64_t)l->keepalive_ms) {
 				l->held_t[i] = now;
 				if (l->ctl.have_session && !held_queued(l, i)) {
-					(void)send_ri(l, now, i, 2u, 0u);
+					(void)send_ri(l, now, i, 2u, l->press_id[i], 0u);
 				}
 			}
 		}

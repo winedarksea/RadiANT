@@ -54,11 +54,15 @@
  *   - Continuity over a restart of the lever: the request sequence and each
  *     control's press id advance from ends reserved in the record a block
  *     at a time (one record write per RM_BLE_SEQ_BLOCK sequences or
- *     RM_BLE_PRESS_BLOCK presses of a control, not one per press); a
- *     restart begins at the ends, so it never reuses a sequence the
- *     component may still answer as a repeat, and a press id is at most
- *     RM_BLE_PRESS_BLOCK ahead of the component's newest (the forward half
- *     of the 8-bit window, actuator 16.2).
+ *     RM_BLE_PRESS_BLOCK presses of a control, not one per press). A block
+ *     is reserved when an INPUT past the stored end is written, not when it
+ *     is made, so inputs that never reach the component (made offline,
+ *     given up at their age) reserve nothing, and a press given up unwritten
+ *     gives its id back. A restart begins at the ends, so it never reuses a
+ *     sequence the component may still answer as a repeat, and a press id
+ *     is at most RM_BLE_PRESS_BLOCK ahead of the component's newest however
+ *     many restarts come between (the forward half of the 8-bit window,
+ *     actuator 16.2).
  *   - The end: RM_BLE_READY with nothing queued, nothing held and no input
  *     for idle_ms (CONFIG_REMOTE_BLE_IDLE_S) asks io.disconnect(). A press
  *     after that advertises again, its INPUT queued until the link is
