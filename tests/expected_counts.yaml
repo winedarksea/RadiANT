@@ -677,10 +677,12 @@ min_scenarios: 92
 # range not supported), equipment.fwd +1 (room 1 with the app present groups),
 # remote.link +1 (an unsent press is made again): 31365 + 11.
 # merge (wip/ec-7x over 5049d7f9): 31374 + 11.
-# 2026-12-19 (bluefin d7d, wip/ec-7d): review d55671e7 finding 09, +3:
+# 2026-12-19 (bluefin d7d, wip/ec-7d): review d55671e7 findings 09 and 10, +5:
 # dongle_thread.act_ctrl +3 (an old tire page 1 does not join a new page 2, the pair in
-# either order and forgotten on silence, the producer end to end): 31385 + 3.
-min_testcases: 31388
+# either order and forgotten on silence, the producer end to end),
+# dongle_thread.act_link +2 (a command or the join's Request Control answered while its
+# transfer is open is not resent by a failed transfer event): 31385 + 5.
+min_testcases: 31390
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1749,4 +1751,7 @@ min_cases.dongle_thread.act_ctrl: 43
 # 2026-12-19 (bluefin y7y, wip/ec-7y): 25, raw (fan sink) bursts by the same rule (their age
 # at the hand-off, dropped past it or after their result), and act_link_forget's result
 # callback cannot leave a command behind.
-min_cases.dongle_thread.act_link: 25
+# 2026-12-19 (bluefin d7d, wip/ec-7d): +2, review d55671e7 finding 10 (a command, and the
+# join's Request Control, answered while the radio's transfer is open is not resent by a
+# failed transfer event).
+min_cases.dongle_thread.act_link: 27
