@@ -134,6 +134,9 @@ struct act_kind {
 	 * came. NULL: always. act_kind_page_values() applies it. */
 	bool (*main_fresh)(const uint8_t page1[8], const uint8_t *age_page,
 			   uint32_t since_ms);
+	/* With main_fresh: the longest a page 1 as last heard may wait for
+	 * the age page it joins (act_pages_joined()). */
+	uint32_t main_fresh_ms;
 	/* A brake's page 1: 1 applied, 0 released, -1 not a page 1 or the
 	 * application signal not available. NULL for every other kind. */
 	int (*applied)(const uint8_t page[8]);
@@ -162,6 +165,31 @@ const struct act_kind *act_kind_by_name(const char *name, size_t len);
 uint8_t act_kind_page_values(const struct act_kind *k, const uint8_t page[8],
 			     const uint8_t *age_page, uint32_t since_ms,
 			     struct act_value *out, uint8_t cap);
+
+/* Pages 1 and 2 of one component as last heard: the bridge adapter's
+ * (act_ctrl.c), one per binding, under its lock. */
+struct act_pages {
+	uint8_t page[2][8];
+	bool have[2];
+	uint32_t posted[2];     /* when last posted (changed, or a repost) */
+	uint32_t heard[2];      /* when last heard, unchanged repeats included */
+};
+
+/* Forget both pages: bound to another component, or availability lost
+ * (silence), so neither half of an old pair joins a new one. */
+void act_pages_reset(struct act_pages *c);
+
+/* Page 1 or 2 heard at `now` (ms): records when; whether its values go on
+ * the sample bus (changed, first heard, or unchanged for `repost_ms`). */
+bool act_pages_heard(struct act_pages *c, const uint8_t body[8], uint32_t now,
+		     uint32_t repost_ms);
+
+/* Page 2 just heard (act_pages_heard()): whether the page 1 held joins it
+ * and its ACT_FIELD_MAIN may go on the bus now. Only for a kind with
+ * main_fresh, and only while that page 1 was heard within the kind's
+ * main_fresh_ms: an old page 1 is not made fresh by a new page 2 of the
+ * same SEQ (review d55671e7 finding 09). */
+bool act_pages_joined(const struct act_kind *k, const struct act_pages *c, uint32_t now);
 
 /* ── The command text (MQTT .../act/set) ────────────────────────────────── */
 

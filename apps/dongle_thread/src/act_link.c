@@ -34,13 +34,24 @@ static int persist(struct act_link *l)
 	return l->io.persist != NULL ? l->io.persist(l->io.user, &l->p) : 0;
 }
 
+static void unqueue(struct act_link *l, uint32_t counter);
+
 static void report(struct act_link *l, struct act_cmd *c, uint8_t state, uint8_t reason)
 {
+	bool final = state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state);
+
+	if (final && c->sent) {
+		/* Its queued copies go and a busy head of it is retired before
+		 * the result is told: nothing of it reaches the radio after
+		 * (a failed transfer event after a verified result would
+		 * resend it, review d55671e7 finding 10). */
+		unqueue(l, c->counter);
+	}
 	c->last_state = state;
 	if (l->io.result != NULL) {
 		l->io.result(l->io.user, c->tag, state, reason);
 	}
-	if (state == RADIANT_ACT_STATE_NONE || radiant_act_state_terminal(state)) {
+	if (final) {
 		c->used = false;
 	}
 }
@@ -128,36 +139,35 @@ static void unqueue(struct act_link *l, uint32_t counter)
 	l->q_n = keep;
 }
 
-/* A page 32 burst, at the moment it goes to the radio: built again with its
- * age so far from the controller (whose t0 is the command's own enqueue
- * time, act_link_command()), or dropped - retired, held, or past the age a
- * burst can say. Never handed over with the age it had when it was queued. */
-static bool refresh(struct act_link *l, struct act_item *it)
+/* Whether the controller holds a final result for `counter`: nothing of
+ * that command reaches the radio any more. */
+static bool ended(const struct act_link *l, uint32_t counter)
 {
-	return l->ctl_ready &&
-	       radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
-}
-
-/* A raw burst (act_link_send_raw(), the fan sink's) by the same rule as
- * refresh(): its command is the controller's, so its age so far is the
- * controller's too. Its owner hears the result (the link does not track
- * it), so a counter the controller already has a final result for is
- * dropped here as well: nothing of a command reaches the radio after its
- * result. */
-static bool refresh_raw(struct act_link *l, struct act_item *it)
-{
-	if (!l->ctl_ready) {
-		return false;
-	}
 	for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
 		const struct radiant_act_ctl_proc *p = &l->ctl.procs[k];
 
-		if (p->used && p->counter == it->counter && p->has_result &&
+		if (p->used && p->counter == counter && p->has_result &&
 		    radiant_act_state_terminal(p->state)) {
-			return false;
+			return true;
 		}
 	}
-	return radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
+	return false;
+}
+
+/* A page 32 burst, at the moment it goes to the radio: built again with its
+ * age so far from the controller (whose t0 is the command's own enqueue
+ * time, act_link_command()), or dropped - retired, held, or past the age a
+ * burst can say. Never handed over with the age it had when it was queued.
+ * A raw burst (act_link_send_raw(), the fan sink's) goes by the same rule:
+ * its command is the controller's, so its age so far is the controller's
+ * too. A counter the controller already has a final result for is dropped,
+ * a raw burst's (its owner hears the result; the link does not track it)
+ * and a tracked command's alike: nothing of a command reaches the radio
+ * after its result. */
+static bool refresh(struct act_link *l, struct act_item *it)
+{
+	return l->ctl_ready && !ended(l, it->counter) &&
+	       radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
 }
 
 static void pump(struct act_link *l)
@@ -166,8 +176,8 @@ static void pump(struct act_link *l)
 	int rc;
 
 	while (!l->busy && (it = head(l)) != NULL) {
-		if ((it->kind == ACT_ITEM_COMMAND && !refresh(l, it)) ||
-		    (it->kind == ACT_ITEM_RAW && !refresh_raw(l, it))) {
+		if ((it->kind == ACT_ITEM_COMMAND || it->kind == ACT_ITEM_RAW) &&
+		    !refresh(l, it)) {
 			l->n.unqueued++;
 			pop(l);
 			continue;
@@ -782,6 +792,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		}
 		if (l->step_out && counter == l->step_counter) {
 			if (radiant_act_state_terminal(state)) {
+				unqueue(l, counter); /* finding 10, as report() */
 				join_result(l, now, state, reason);
 			}
 		} else {
@@ -863,7 +874,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		 * radiant_act_controller.h) is refused here (-ENOENT): it
 		 * leaves the queue but stays outstanding (act_link_tick()), and
 		 * goes again through ctl_send() once the controller lets it. */
-		if (ok || !l->ctl_ready || l->head_retired ||
+		if (ok || !l->ctl_ready || l->head_retired || ended(l, it->counter) ||
 		    radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
 			pop(l);
 		}

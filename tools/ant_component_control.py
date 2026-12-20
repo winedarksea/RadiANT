@@ -114,6 +114,10 @@ DEFAULT_KEYS = Path.home() / ".radiant" / "component_keys.json"
 COMMAND_TIMEOUT_S = 15.0
 QUERY_QUIET_MESSAGES = 6        # a data-page answer is over after this many
 RETRY_MESSAGES = 3              # resend an unanswered command after this many
+# CommandResult.error of a command never sent: Request Control before it
+# used up the deadline. Unlike "no answer" (sent, fate unknown) it is safe
+# to send again.
+UNSENT_TIMEOUT = "unsent timeout"
 SESSION_WAIT_S = 10.0
 PAIR_TIMEOUT_S = 75.0           # the window is 60 s (28.1.6) plus the search
 # A PC has no battery (actuator 15.1, Request Control: 0xFD no battery).
@@ -1134,6 +1138,12 @@ class ComponentSession:
                                      f"Request Control {why}: "
                                      + (rc.error or outcome_text(rc.outcome)))
             self._rc_sid = sid
+            if self.clock.now >= end:
+                # Control arrived after the command's deadline: the
+                # command is not sent at all (review d55671e7 finding 03).
+                # No counter, no states: never sent, so a caller may
+                # safely send it again (MQTT "lost", not "unknown").
+                return CommandResult(fields, None, [], [], UNSENT_TIMEOUT)
         if fields["opcode"] in RELATIVE_OPS and \
                 "request_sequence" not in fields:
             fields["request_sequence"] = self.ctl.counter & 0xFF

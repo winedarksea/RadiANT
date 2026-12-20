@@ -81,6 +81,9 @@ struct comp {
 	bool burst;
 	uint8_t b[24];
 	bool radio_busy;        /* the radio refuses every burst */
+	bool late_event;        /* a burst reaches the component; its transfer
+				 * event is left to the test (late_sent) */
+	int late_sent;          /* bursts delivered with no event yet */
 	int bursts;             /* bursts the radio took */
 	/* the last burst the radio took: its head and when */
 	struct radiant_act_cmd_head taken;
@@ -227,7 +230,11 @@ static void slot(struct comp *c)
 		(void)eq_glue_burst(&c->g, now, 0, false, &c->b[0]);
 		(void)eq_glue_burst(&c->g, now, 1, false, &c->b[8]);
 		(void)eq_glue_burst(&c->g, now, 2, true, &c->b[16]);
-		act_link_sent(&c->l, now, true);
+		if (c->late_event) {
+			c->late_sent++;
+		} else {
+			act_link_sent(&c->l, now, true);
+		}
 	}
 }
 
@@ -1004,6 +1011,82 @@ ZTEST(act_link, test_raw_burst_after_its_result_dropped)
 	ticks(8);
 	zassert_equal(c->bursts, bursts, "not handed over after its result");
 	zassert_equal(c->l.q_n, 0u);
+}
+
+/* Review d55671e7 finding 10: the component ran a command and its verified
+ * completion is heard while the radio's transfer of it is still open; then
+ * that transfer's event says it failed (poll_slot() hands the answers over
+ * before the transfer events). The command is over: its busy head was
+ * retired before the result was told, and the failed event does not hand
+ * it to the radio again. */
+ZTEST(act_link, test_completed_command_not_resent_on_failed_event)
+{
+	struct comp *c = &comps[0];
+	uint32_t counter;
+	int bursts;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->late_event = true;
+	zassert_ok(command(c, "move_to 30", 84));
+	zassert_true(c->burst);
+	counter = c->l.cmds[0].counter;
+	bursts = c->bursts;
+	wait_final(c, 200);
+	zassert_equal(c->late_sent, 1);
+	zassert_equal(c->tag, 84);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u", c->state);
+	zassert_equal(fan_state.requested, 30);
+	zassert_true(c->l.busy, "the radio's transfer is still open");
+	zassert_true(c->l.head_retired, "retired before the result was told");
+	zassert_equal(c->final_q, 1u, "only the radio's transfer is left");
+	zassert_equal(c->l.q[c->l.q_head].counter, counter);
+	act_link_sent(&c->l, now, false);
+	zassert_false(c->burst, "not handed to the radio again");
+	zassert_equal(c->bursts, bursts);
+	zassert_equal(c->l.q_n, 0u);
+	zassert_false(c->l.busy);
+	c->late_event = false;
+	ticks(16);
+	zassert_equal(c->bursts, bursts, "nothing of it later either");
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+}
+
+/* Finding 10 for the join: the Request Control a new session asks for is
+ * answered while its transfer is still open, then the transfer's event
+ * says it failed. The join is done; the Request Control is not sent
+ * again. */
+ZTEST(act_link, test_join_request_control_not_resent_on_failed_event)
+{
+	struct comp *c = &comps[0];
+	struct eq_nvm_slot rec;
+	uint8_t s;
+	int bursts;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	s = c->l.p.slot;
+	eq_nvm_slot_pack(&c->g.core.slots[s], &rec);
+	comp_start(c);                     /* back, with a new session id */
+	zassert_ok(eq_nvm_slot_apply(&c->g.core, s, &rec));
+	c->next = now;
+	c->late_event = true;
+	for (int i = 0; i < 200 && !(c->late_sent == 1 && c->l.step == ACT_STEP_DONE); i++) {
+		ticks(1);
+	}
+	zassert_equal(c->late_sent, 1, "Request Control delivered");
+	zassert_equal(c->l.step, ACT_STEP_DONE, "answered: joined");
+	zassert_true(c->l.busy, "its transfer is still open");
+	bursts = c->bursts;
+	act_link_sent(&c->l, now, false);
+	zassert_false(c->burst, "not handed to the radio again");
+	zassert_equal(c->bursts, bursts);
+	zassert_equal(c->l.q_n, 0u);
+	c->late_event = false;
+	ticks(16);
+	zassert_equal(c->bursts, bursts);
+	zassert_ok(command(c, "move_to 45", 86));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
 }
 
 /* Forgetting the pairing ends what was outstanding with no answer; a

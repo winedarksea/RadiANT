@@ -366,6 +366,32 @@ class Ride(unittest.TestCase):
         self.assertEqual(got[0], "fly refused 0 id=9")
         self.assertEqual(got[-1], f"move_to rejected {A.R_OUT_OF_RANGE} id=4")
 
+    def test_stand_in_unsent_timeout_is_lost(self):
+        """Review d55671e7 finding 03: Request Control after a component
+        restart answered past the command's deadline. The command never
+        went, so the result is "lost" (safe to send again), not
+        "unknown"; the component does not move."""
+        broker = E.FakeBroker()
+        import ec_reference as R
+        c = R.build("aero-panel", clock=A.FakeClock(1000.0))
+        dongle = E.DongleStandIn(E.FakeClient(broker), "b", "u", c)
+        got = []
+        broker.subscribe("radiant/b/u/act/result",
+                         lambda _t, p: got.append(p.decode()))
+        dongle.step()
+        start = c.position
+        c.power_loss()
+        dongle.session.ensure_session()
+        real = dongle.session.command
+        dongle.session.command = \
+            lambda fields, timeout_s=None, **kw: real(fields, 0.1, **kw)
+        broker.publish("radiant/b/u/act/set", "move_to 70 id=6")
+        dongle.step()
+        self.assertEqual(got, ["move_to lost 0 id=6"])
+        for _ in range(50):
+            dongle.session.pump()
+        self.assertAlmostEqual(c.position, start, delta=1)
+
     def test_main_dry_run(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
