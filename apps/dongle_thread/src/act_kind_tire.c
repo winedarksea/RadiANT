@@ -104,4 +104,5 @@ const struct act_kind act_kind_tire = {
 	.nparam_w = ARRAY_LEN(param_w),
 	.values = values,
 	.main_fresh = main_fresh,
+	.main_fresh_ms = TIRE_FRESH_MS,
 };

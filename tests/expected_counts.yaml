@@ -677,7 +677,10 @@ min_scenarios: 92
 # range not supported), equipment.fwd +1 (room 1 with the app present groups),
 # remote.link +1 (an unsent press is made again): 31365 + 11.
 # merge (wip/ec-7x over 5049d7f9): 31374 + 11.
-min_testcases: 31385
+# 2026-12-19 (bluefin d7d, wip/ec-7d): review d55671e7 finding 09, +3:
+# dongle_thread.act_ctrl +3 (an old tire page 1 does not join a new page 2, the pair in
+# either order and forgotten on silence, the producer end to end): 31385 + 3.
+min_testcases: 31388
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1732,7 +1735,9 @@ min_cases.remote.ble: 24
 # wip/ec-5d (unknown vs member missing, busy members, the relay's n/a hold).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +3, a stale tire reading off the bus, the producer end to end
 # (review 12), a held brake not cancelled (review 10).
-min_cases.dongle_thread.act_ctrl: 40
+# 2026-12-19 (bluefin d7d, wip/ec-7d): +3, review d55671e7 finding 09 (a tire page 1 older
+# than 10 s does not join a new page 2; either order; the pair forgotten on silence).
+min_cases.dongle_thread.act_ctrl: 43
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;

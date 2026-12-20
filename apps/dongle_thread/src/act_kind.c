@@ -69,6 +69,38 @@ uint8_t act_kind_page_values(const struct act_kind *k, const uint8_t page[8],
 	return kept;
 }
 
+void act_pages_reset(struct act_pages *c)
+{
+	memset(c, 0, sizeof(*c));
+}
+
+bool act_pages_heard(struct act_pages *c, const uint8_t body[8], uint32_t now,
+		     uint32_t repost_ms)
+{
+	uint8_t i = body[0] - 1u;
+	bool fresh;
+
+	if (body[0] != 1u && body[0] != 2u) {
+		return false;
+	}
+	fresh = !c->have[i] || memcmp(c->page[i], body, 8) != 0 ||
+		(uint32_t)(now - c->posted[i]) >= repost_ms;
+	if (fresh) {
+		memcpy(c->page[i], body, 8);
+		c->have[i] = true;
+		c->posted[i] = now;
+	}
+	c->heard[i] = now;
+	return fresh;
+}
+
+bool act_pages_joined(const struct act_kind *k, const struct act_pages *c, uint32_t now)
+{
+	return k->main_fresh != NULL && c->have[0] && c->have[1] &&
+	       (uint32_t)(now - c->heard[0]) <= k->main_fresh_ms &&
+	       k->main_fresh(c->page[0], c->page[1], 0u);
+}
+
 /* ── Parsing ────────────────────────────────────────────────────────────── */
 
 bool act_word_is(const char *p, size_t len, const char *w)

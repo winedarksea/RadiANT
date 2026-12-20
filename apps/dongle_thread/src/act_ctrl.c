@@ -84,11 +84,8 @@ struct ec_tap {
 struct ec_adapter {
 	/* under adapter_lock: the event thread's, act_ctrl_source_bound()'s
 	 * (self_channels.c's thread) and silence_poll()'s (the self thread) */
-	uint8_t page[2][8];     /* page 1, page 2: posted when changed */
-	bool have[2];
+	struct act_pages pages; /* page 1, page 2: posted when changed */
 	bool avail;
-	uint32_t posted[2];
-	uint32_t heard2;        /* k_uptime_get_32() of the last page 2 */
 	atomic_t heard;         /* k_uptime_get_32() of the last page */
 	atomic_t applied;       /* brake page 1: -1, 0 or 1 */
 	atomic_t applied_seq;
@@ -235,32 +232,24 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 		uint8_t i = body[0] - 1u;
 		uint8_t p1[8];
 		uint8_t p2[8];
-		bool have1;
+		bool joined;
 		bool have2;
 		uint32_t since2;
 
 		key = k_spin_lock(&adapter_lock);
-		fresh = !a->have[i] || memcmp(a->page[i], body, 8) != 0 ||
-			(uint32_t)(now - a->posted[i]) >= REPOST_MS;
-		if (fresh) {
-			memcpy(a->page[i], body, 8);
-			a->have[i] = true;
-			a->posted[i] = now;
-		}
-		if (i == 1u) {
-			a->heard2 = now;
-		}
-		have1 = a->have[0];
-		memcpy(p1, a->page[0], sizeof(p1));
-		have2 = a->have[1];
-		memcpy(p2, a->page[1], sizeof(p2));
-		since2 = now - a->heard2;
+		fresh = act_pages_heard(&a->pages, body, now, REPOST_MS);
+		joined = i == 1u && act_pages_joined(k, &a->pages, now);
+		memcpy(p1, a->pages.page[0], sizeof(p1));
+		have2 = a->pages.have[1];
+		memcpy(p2, a->pages.page[1], sizeof(p2));
+		since2 = now - a->pages.heard[1];
 		k_spin_unlock(&adapter_lock, key);
-		if (i == 1u && have1 && k->main_fresh != NULL &&
-		    k->main_fresh(p1, p2, 0u)) {
-			/* the page 2 that joins page 1 by SEQ and finds it fresh
-			 * posts its headline: page 1 itself may have gone out
-			 * before this page 2 came (the tire, review 12) */
+		if (joined) {
+			/* the page 2 that joins a recent page 1 by SEQ and finds
+			 * it fresh posts its headline: page 1 itself may have gone
+			 * out before this page 2 came (the tire, review 12). A
+			 * page 1 not heard within the kind's window does not join
+			 * (review d55671e7 finding 09). */
 			n = act_kind_page_values(k, p1, p2, 0u, v, ARRAY_SIZE(v));
 			for (uint8_t j = 0u; j < n; j++) {
 				if (v[j].field_id == ACT_FIELD_MAIN) {
@@ -287,9 +276,7 @@ void act_ctrl_source_bound(uint32_t source)
 		struct ec_adapter *a = &adapters[source];
 		k_spinlock_key_t key = k_spin_lock(&adapter_lock);
 
-		memset(a->page, 0, sizeof(a->page));
-		a->have[0] = false;
-		a->have[1] = false;
+		act_pages_reset(&a->pages);
 		a->avail = false;
 		(void)atomic_set(&a->heard, 0);
 		(void)atomic_set(&a->applied, -1);
@@ -994,7 +981,10 @@ static void silence_poll(void)
 			    (uint32_t)(now - (uint32_t)atomic_get(&a->heard)) > SILENT_MS;
 
 		if (gone) {
+			/* neither cached page joins one heard after the silence
+			 * (review d55671e7 finding 09) */
 			a->avail = false;
+			act_pages_reset(&a->pages);
 		}
 		k_spin_unlock(&adapter_lock, key);
 		if (gone) {
