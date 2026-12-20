@@ -677,7 +677,11 @@ min_scenarios: 92
 # range not supported), equipment.fwd +1 (room 1 with the app present groups),
 # remote.link +1 (an unsent press is made again): 31365 + 11.
 # merge (wip/ec-7x over 5049d7f9): 31374 + 11.
-min_testcases: 31385
+# 2026-12-19 (bluefin f7f, wip/ec-7f): owner ruling 31, +7: equipment.fwd +7 (a grouped,
+# unlocked front skips the rear it tracks after EQ_FWD_SKIP_MS: not before, after, not once
+# locked, the set let go on the lock and on a regrouping, the wrap back to its own rear,
+# not when ungrouped): 31385 + 7.
+min_testcases: 31392
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1703,7 +1707,10 @@ min_cases.equipment.glue.l4_all: 14
 # 2026-12-19 (bluefin y7y, wip/ec-7y): +4, the front's listening lock (learnt, only by the
 # primary's key, let go on a regrouping, the stored record).
 # 2026-12-19 (bluefin x7x, wip/ec-7x): +1, a window with room 1 and the app present groups.
-min_cases.equipment.fwd: 28
+# 2026-12-19 (bluefin f7f, wip/ec-7f): +7, owner ruling 31 - a grouped front not locked
+# after EQ_FWD_SKIP_MS skips the rear it tracks (not before, after, not once locked, let go
+# on the lock and on a regrouping, the wrap back to its own rear, not when ungrouped).
+min_cases.equipment.fwd: 35
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

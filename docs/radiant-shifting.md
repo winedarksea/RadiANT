@@ -508,8 +508,42 @@ whole action, which also ends one whose front went quiet while page 61
 was going. With no page 48 heard yet, the rear asks for it with page 70
 once a second.
 
+**The front listens to its own rear** (section 3.7). Until it is grouped
+its listening channel takes the first rear it finds. Once grouped, the
+first page 32 burst that the coordinator slot's key verifies on that
+channel locks it to the device number of the master it tracks. Its own
+rear sends Request Control as soon as the front's page 48 reaches it, and
+again every 1.5 s until it is answered, so that lock comes within a few
+seconds. The front stores the lock beside its grouping. A regrouping or an
+ungrouping lets it go, and so does factory grouping from the shell. After
+that the channel searches for any rear again. A locked channel that loses
+its rear searches only for that rear, so a nearby rear's page 1 is never
+taken in its place.
+
+**A front that found another bike's rear first skips it** (owner ruling
+31, 2026-12-19). It never hears its own rear's verified bursts, so it would
+never lock. When the front is grouped but still not locked 10 s after its
+channel opened, found a rear, lost one, or after the grouping, it reopens
+the channel on the wildcard with the rear it was tracking on the channel's
+exclusion list, and looks for the next one. Up to 4 rears are skipped. The
+set is kept in RAM only, and the lock, a regrouping, an ungrouping or a
+reboot empties it. Two rules make sure the front never locks itself out of
+its own rear, which can be skipped too if it was off or out of reach while
+it was tracked:
+
+- a fifth rear to skip starts the set again;
+- a search that finds nothing for 10 s while rears are skipped empties the
+  set, so every rear can be found again.
+
+The front still takes the page 1 of the rear it tracks while it is not
+locked, as before, but for at most about 10 s for each rear it skips. A
+channel opened on a fixed device number (a configured rear, or the lock)
+never skips.
+
 **Reference:** `apps/equipment/src/eq_gpair.c` (the rear's side and the
-member's choice of slot), `CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`; tests
+member's choice of slot), `apps/equipment/src/eq_fwd.c` (the lock,
+`struct eq_fwd_lock`, and the skipping, `struct eq_fwd_skip`,
+`EQ_FWD_SKIP_MS`), `CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`; tests
 in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
 
 ### 3.7 Front trim: hearing the other gear changer

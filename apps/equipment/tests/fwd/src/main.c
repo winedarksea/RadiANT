@@ -577,3 +577,205 @@ ZTEST(eq_fwd, test_listen_lock_stored_record)
 	zassert_equal(k.devnum, 0u);
 	zassert_equal(k.slot, 0xFFu);
 }
+
+/* â”€â”€ Skipping a rear that is not the front's own (owner ruling 31) â”€â”€â”€â”€â”€â”€â”€ */
+
+#define FOREIGN_DEVNUM 2828u   /* a rear of another bike, in reach */
+
+static struct eq_fwd_skip skip;
+
+/* The front grouped at `now`, its channel open on the wildcard. */
+static void skip_start(void)
+{
+	eq_fwd_skip_init(&skip, now);
+	zassert_false(eq_fwd_skip_follow(&skip, mem.slot, now), "nothing skipped yet");
+}
+
+static enum eq_fwd_skip_do skip_at(int64_t t, uint16_t tracked, int64_t *wait)
+{
+	return eq_fwd_skip_check(&skip, &lock, mem.slot, t, tracked, wait);
+}
+
+/* Grouped and not locked, a foreign rear tracked: nothing is skipped
+ * before EQ_FWD_SKIP_MS, and the wait says when to ask again. A channel
+ * that only now found its rear gets the time again. */
+ZTEST(eq_fwd, test_listen_skip_none_before_the_time)
+{
+	int64_t wait = 0;
+
+	setup();
+	skip_start();
+	zassert_equal(skip_at(now + EQ_FWD_SKIP_MS - 1, FOREIGN_DEVNUM, &wait),
+		      EQ_FWD_SKIP_NONE);
+	zassert_equal(wait, 1);
+	eq_fwd_skip_start(&skip, now + 5000);   /* found a rear 5 s on */
+	zassert_equal(skip_at(now + EQ_FWD_SKIP_MS, FOREIGN_DEVNUM, &wait),
+		      EQ_FWD_SKIP_NONE);
+	zassert_equal(wait, 5000);
+	zassert_equal(skip.n, 0u);
+}
+
+/* Grouped and still not locked EQ_FWD_SKIP_MS on: the rear tracked is
+ * skipped (the channel reopens excluding it), and the next one tracked
+ * gets its own EQ_FWD_SKIP_MS. */
+ZTEST(eq_fwd, test_listen_skip_after_the_time)
+{
+	int64_t t;
+	int64_t wait = 0;
+
+	setup();
+	skip_start();
+	t = now + EQ_FWD_SKIP_MS;
+	zassert_equal(skip_at(t, FOREIGN_DEVNUM, &wait), EQ_FWD_SKIP_NEXT);
+	zassert_equal(skip.n, 1u);
+	zassert_equal(skip.dn[0], FOREIGN_DEVNUM);
+	zassert_equal(wait, EQ_FWD_SKIP_MS);
+	zassert_equal(skip_at(t + 1, 3939u, &wait), EQ_FWD_SKIP_NONE,
+		      "the next rear has its own time");
+	zassert_equal(skip_at(t + EQ_FWD_SKIP_MS, 3939u, &wait), EQ_FWD_SKIP_NEXT);
+	zassert_equal(skip.n, 2u);
+	zassert_equal(skip.dn[1], 3939u);
+}
+
+/* Locked to its own rear (its Request Control verified): nothing is ever
+ * skipped, and the wait says not to ask until something changes. */
+ZTEST(eq_fwd, test_listen_skip_none_once_locked)
+{
+	int64_t wait = 0;
+
+	setup();
+	skip_start();
+	slots_for(12 * SLOT_MS);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM);
+	zassert_equal(skip_at(now + 6 * EQ_FWD_SKIP_MS, REAR_DEVNUM, &wait),
+		      EQ_FWD_SKIP_NONE);
+	zassert_equal(wait, -1);
+	zassert_equal(skip.n, 0u);
+}
+
+/* The rears skipped are let go once the lock is learnt (the app clears
+ * the set; a check under the lock empties it too). */
+ZTEST(eq_fwd, test_listen_skip_set_clears_on_lock)
+{
+	int64_t wait = 0;
+
+	setup();
+	lose_down = true;               /* tracking a foreign rear: no burst */
+	skip_start();
+	zassert_equal(skip_at(now + EQ_FWD_SKIP_MS, FOREIGN_DEVNUM, &wait),
+		      EQ_FWD_SKIP_NEXT);
+	zassert_equal(skip_at(now + 2 * EQ_FWD_SKIP_MS, 3939u, &wait),
+		      EQ_FWD_SKIP_NEXT);
+	zassert_equal(skip.n, 2u);
+	lose_down = false;              /* its own rear, found */
+	slots_for(2000);
+	zassert_equal(lock_changes, 1);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM);
+	zassert_equal(skip_at(now, REAR_DEVNUM, &wait), EQ_FWD_SKIP_NONE);
+	zassert_equal(skip.n, 0u, "a check under the lock empties the set");
+
+	skip.dn[0] = FOREIGN_DEVNUM;
+	skip.n = 1u;
+	eq_fwd_skip_clear(&skip);
+	zassert_equal(skip.n, 0u);
+}
+
+/* A regrouping or an ungrouping lets the skipped rears go (the channel's
+ * exclusion list with them), and a new grouping has EQ_FWD_SKIP_MS from
+ * when it was made. The same grouping keeps them. */
+ZTEST(eq_fwd, test_listen_skip_set_clears_on_regroup)
+{
+	int64_t t;
+	int64_t wait = 0;
+	uint8_t old_slot;
+
+	setup();
+	skip_start();
+	t = now + EQ_FWD_SKIP_MS;
+	zassert_equal(skip_at(t, FOREIGN_DEVNUM, &wait), EQ_FWD_SKIP_NEXT);
+	zassert_false(eq_fwd_skip_follow(&skip, mem.slot, t), "the same grouping");
+	zassert_equal(skip.n, 1u);
+
+	old_slot = mem.slot;
+	mem.slot = (uint8_t)(old_slot + 1u);   /* regrouped */
+	zassert_true(eq_fwd_skip_follow(&skip, mem.slot, t + 100), "regrouped");
+	zassert_equal(skip.n, 0u);
+	zassert_equal(skip.slot, mem.slot);
+	zassert_equal(skip_at(t + 100 + EQ_FWD_SKIP_MS - 1, 3939u, &wait),
+		      EQ_FWD_SKIP_NONE, "the time runs from the regrouping");
+	zassert_equal(skip_at(t + 100 + EQ_FWD_SKIP_MS, 3939u, &wait),
+		      EQ_FWD_SKIP_NEXT);
+	zassert_equal(skip.n, 1u);
+
+	/* a check after an unseen regrouping lets them go as well */
+	mem.slot = old_slot;
+	zassert_equal(skip_at(t + 30000, 3939u, &wait), EQ_FWD_SKIP_NONE);
+	zassert_equal(skip.n, 0u);
+
+	zassert_equal(skip_at(t + 50000, 3939u, &wait), EQ_FWD_SKIP_NEXT);
+	zassert_true(eq_fwd_skip_follow(&skip, 0xFFu, t + 50001), "ungrouped");
+	zassert_equal(skip.n, 0u);
+	zassert_false(eq_fwd_skip_follow(&skip, 0xFFu, t + 50002));
+}
+
+/* Never locked out of its own rear. Its own rear tracked while its bursts
+ * did not get through is skipped like any; with every rear in reach then
+ * skipped, a search that finds nothing for EQ_FWD_SKIP_MS empties the set,
+ * so its own rear is found again and locks. A fifth rear to skip starts
+ * the set again (a full cycle) rather than growing past the list. */
+ZTEST(eq_fwd, test_listen_skip_wraps_to_its_own_rear)
+{
+	int64_t wait = 0;
+
+	setup();
+	lose_down = true;
+	skip_start();
+	slots_for(EQ_FWD_SKIP_MS);
+	zassert_equal(lock_changes, 0);
+	zassert_equal(skip_at(now, REAR_DEVNUM, &wait), EQ_FWD_SKIP_NEXT,
+		      "its own rear, unheard, skipped");
+	zassert_equal(skip.n, 1u);
+	zassert_equal(skip_at(now + EQ_FWD_SKIP_MS - 1, 0u, &wait), EQ_FWD_SKIP_NONE);
+	zassert_equal(skip_at(now + EQ_FWD_SKIP_MS, 0u, &wait), EQ_FWD_SKIP_AGAIN,
+		      "nothing left to find: start over");
+	zassert_equal(skip.n, 0u);
+	now += EQ_FWD_SKIP_MS;
+	lose_down = false;
+	slots_for(2000);
+	zassert_equal(lock_changes, 1);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM);
+
+	/* a searching channel with nothing skipped has nothing to start over */
+	memset(&lock, 0, sizeof(lock));
+	lock.slot = 0xFFu;
+	skip_start();
+	zassert_equal(skip_at(now + EQ_FWD_SKIP_MS, 0u, &wait), EQ_FWD_SKIP_NONE);
+	zassert_equal(wait, EQ_FWD_SKIP_MS);
+
+	/* five foreign rears: the fifth starts the set again */
+	for (uint16_t i = 0u; i < EQ_FWD_SKIP_MAX; i++) {
+		now += EQ_FWD_SKIP_MS;
+		zassert_equal(skip_at(now, (uint16_t)(3000u + i), &wait),
+			      EQ_FWD_SKIP_NEXT);
+	}
+	zassert_equal(skip.n, EQ_FWD_SKIP_MAX);
+	now += EQ_FWD_SKIP_MS;
+	zassert_equal(skip_at(now, 3999u, &wait), EQ_FWD_SKIP_NEXT);
+	zassert_equal(skip.n, 1u);
+	zassert_equal(skip.dn[0], 3999u);
+}
+
+/* Not grouped: the channel takes any rear, as before; nothing is skipped
+ * however long it follows one. */
+ZTEST(eq_fwd, test_listen_skip_none_when_not_grouped)
+{
+	int64_t wait = 0;
+
+	setup();
+	eq_fwd_skip_init(&skip, now);
+	zassert_equal(eq_fwd_skip_check(&skip, &lock, 0xFFu, now + 60000,
+					FOREIGN_DEVNUM, &wait),
+		      EQ_FWD_SKIP_NONE);
+	zassert_equal(wait, -1);
+	zassert_equal(skip.n, 0u);
+}

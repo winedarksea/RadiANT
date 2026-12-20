@@ -236,6 +236,58 @@ bool eq_fwd_lock_learn(struct eq_fwd_lock *k, uint8_t slot,
  * another slot was let go (delete the record; search for any rear). */
 bool eq_fwd_lock_follow(struct eq_fwd_lock *k, uint8_t slot);
 
+/* ── Skipping a rear that is not the member's own (owner ruling 31) ─────── */
+
+/* A member that is grouped but still not locked EQ_FWD_SKIP_MS after its
+ * listening channel opened, found a rear, lost it, or after it was grouped,
+ * is most likely following a nearby rear of another bike: its own primary
+ * asks for its control session (Request Control, sent again every
+ * EQ_FWD_RC_RETRY_MS while unanswered) as soon as the member's page 48
+ * reaches it, and that burst would have locked the channel. The channel is
+ * reopened on the wildcard with the rear it tracked on its exclusion list
+ * (radiant_ant_id_list_config(), which holds 4 on either backend). The set
+ * is kept in RAM only: a lock, a regrouping or an ungrouping empties it,
+ * and so does a reboot. It never locks the member out of its own rear: a
+ * fifth rear to skip starts the set again, and a search that finds nothing
+ * for EQ_FWD_SKIP_MS while the set holds any rear empties it. */
+#define EQ_FWD_SKIP_MS  10000
+#define EQ_FWD_SKIP_MAX 4u
+
+struct eq_fwd_skip {
+	uint16_t dn[EQ_FWD_SKIP_MAX]; /* the rears skipped, [0, n) */
+	uint8_t n;
+	uint8_t slot;           /* the member's slot they were skipped under */
+	int64_t since;          /* the channel opened, found or lost a rear,
+				 * or the member was grouped */
+};
+
+enum eq_fwd_skip_do {
+	EQ_FWD_SKIP_NONE,       /* nothing to do */
+	EQ_FWD_SKIP_NEXT,       /* reopen with the rear tracked now skipped */
+	EQ_FWD_SKIP_AGAIN,      /* reopen, the set emptied: every rear again */
+};
+
+/* No rear skipped, for no slot (as at boot). */
+void eq_fwd_skip_init(struct eq_fwd_skip *s, int64_t now);
+/* The listening channel opened, found a rear or lost one: the
+ * EQ_FWD_SKIP_MS start again. */
+void eq_fwd_skip_start(struct eq_fwd_skip *s, int64_t now);
+/* The member's slot is now `slot` (a grouping made, replaced or removed):
+ * for another slot the set is emptied and the EQ_FWD_SKIP_MS start again.
+ * True when rears were skipped (the channel's exclusion list must go). */
+bool eq_fwd_skip_follow(struct eq_fwd_skip *s, uint8_t slot, int64_t now);
+/* The lock was learnt: nothing is skipped any more. */
+void eq_fwd_skip_clear(struct eq_fwd_skip *s);
+/* Whether to reopen the listening channel, the member's slot `slot` and
+ * lock `k`, the channel tracking master `tracked` (0: searching). `*wait_ms`
+ * is when to ask again (-1: not until the channel or the grouping changes:
+ * not grouped, or locked, which also empties the set). After NEXT or AGAIN
+ * the set is what the reopened channel excludes. */
+enum eq_fwd_skip_do eq_fwd_skip_check(struct eq_fwd_skip *s,
+				      const struct eq_fwd_lock *k,
+				      uint8_t slot, int64_t now,
+				      uint16_t tracked, int64_t *wait_ms);
+
 #ifdef __cplusplus
 }
 #endif

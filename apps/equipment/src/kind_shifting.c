@@ -239,6 +239,10 @@ static int lst_rc;
 static void lst_open_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(lst_open_work, lst_open_fn);
 static uint16_t lst_devnum(void);
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+static void lst_exclude(uint16_t dn);
+static void lst_skip_begin(void);
+#endif
 
 static void lst_open_fn(struct k_work *w)
 {
@@ -254,6 +258,11 @@ static void lst_open_fn(struct k_work *w)
 						RADIANT_ACT_SHIFTING_DEVICE_TYPE,
 						EQ_TRANS_TYPE);
 	}
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+	if (rc == 0) {
+		lst_exclude(lst_open_dn);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(LST_CH, lst_want);
 	}
@@ -269,6 +278,9 @@ static void lst_open_fn(struct k_work *w)
 	lst_rc = rc;
 	if (rc == 0) {
 		lst_period = lst_want;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+		lst_skip_begin();
+#endif
 	} else {
 		lst_period = 0;
 		(void)k_work_reschedule(&lst_open_work, K_SECONDS(5));
@@ -296,7 +308,14 @@ static struct eq_fwd_member mem = { .slot = 0xFF };
  * lock; eq_fwd.h): stored as "eq/glst" by lst_lock_fn. */
 static struct eq_fwd_lock lst_lock = { .slot = 0xFF };
 static bool lst_unlocked;        /* under the core lock: search again */
+static bool lst_store;           /* under the core lock: store the lock */
 static int lst_lock_rc;
+/* The rears skipped while grouped and not locked (under the core lock;
+ * eq_fwd.h, owner ruling 31), and whether the channel tracks a master (the
+ * system work queue only, as the channel's other work). */
+static struct eq_fwd_skip lst_skip = { .slot = 0xFF };
+static bool lst_tracking;
+static uint32_t lst_skips;
 static uint8_t up_blk[16];
 static bool up_busy;
 static bool up_blk1_pending;
@@ -305,22 +324,29 @@ static int64_t up_t;
  * queue, a block the radio would not take): given up after this. */
 #define UP_STUCK_MS 1000
 
-/* The lock changed: store it (or delete it), and after an unlock close the
- * channel, which reopens searching for any rear (lst_open_fn). On the
- * system work queue, as the channel's other work. */
+/* The lock changed: store it (or delete it), and after an unlock (or the
+ * skipped rears let go) close the channel, which reopens searching for any
+ * rear (lst_open_fn). On the system work queue, as the channel's other
+ * work. */
 static void lst_lock_fn(struct k_work *w)
 {
 	struct eq_fwd_lock k;
 	bool reopen;
+	bool store;
 
 	ARG_UNUSED(w);
 	(void)eq_lock();
 	k = lst_lock;
 	reopen = lst_unlocked;
 	lst_unlocked = false;
+	store = lst_store;
+	lst_store = false;
 	eq_unlock();
-	lst_lock_rc = k.devnum != 0u ? settings_save_one("eq/glst", &k, sizeof(k))
-				     : settings_delete("eq/glst");
+	if (store) {
+		lst_lock_rc = k.devnum != 0u
+				      ? settings_save_one("eq/glst", &k, sizeof(k))
+				      : settings_delete("eq/glst");
+	}
 	if (reopen && lst_period != 0u) {
 		(void)radiant_ant_channel_close(LST_CH);
 	}
@@ -328,14 +354,108 @@ static void lst_lock_fn(struct k_work *w)
 
 static K_WORK_DEFINE(lst_lock_work, lst_lock_fn);
 
+/* Grouped but not locked EQ_FWD_SKIP_MS on: reopen skipping the rear the
+ * channel tracks, which is not the member's own (eq_fwd_skip_check(),
+ * owner ruling 31). Only a channel opened on the wildcard: a configured or
+ * a locked rear is never skipped. On the system work queue. */
+static void lst_skip_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(lst_skip_work, lst_skip_fn);
+
+static void lst_skip_fn(struct k_work *w)
+{
+	enum eq_fwd_skip_do act;
+	uint16_t dn = 0u;
+	int64_t wait;
+
+	ARG_UNUSED(w);
+	if (lst_period == 0u || lst_open_dn != 0u) {
+		return;                  /* the reopen starts it again */
+	}
+	if (lst_tracking) {
+		uint8_t type;
+		uint8_t tt;
+
+		if (radiant_ant_channel_id_get(LST_CH, &dn, &type, &tt) != 0) {
+			dn = 0u;
+		}
+	}
+	(void)eq_lock();
+	act = eq_fwd_skip_check(&lst_skip, &lst_lock, mem.slot, eq_now(), dn,
+				&wait);
+	eq_unlock();
+	if (act != EQ_FWD_SKIP_NONE) {
+		lst_skips++;
+		/* reopens with the skipped rears excluded (lst_exclude) */
+		if (radiant_ant_channel_close(LST_CH) != 0) {
+			(void)k_work_reschedule(&lst_skip_work,
+						K_MSEC(EQ_FWD_SKIP_MS));
+		}
+	} else if (wait >= 0) {
+		(void)k_work_reschedule(&lst_skip_work, K_MSEC(wait));
+	}
+}
+
+/* The channel opened, found a rear or lost it: EQ_FWD_SKIP_MS again. */
+static void lst_skip_begin(void)
+{
+	(void)eq_lock();
+	eq_fwd_skip_start(&lst_skip, eq_now());
+	eq_unlock();
+	(void)k_work_reschedule(&lst_skip_work, K_MSEC(EQ_FWD_SKIP_MS));
+}
+
+/* A message from the master: the channel tracks one (again). */
+static void lst_found(void)
+{
+	if (!lst_tracking) {
+		lst_tracking = true;
+		lst_skip_begin();
+	}
+}
+
+/* The opening channel's exclusion list: the rears skipped, when it searches
+ * on the wildcard; none otherwise. */
+static void lst_exclude(uint16_t dn)
+{
+	struct eq_fwd_skip s;
+	uint8_t n = 0u;
+
+	(void)eq_lock();
+	s = lst_skip;
+	eq_unlock();
+	lst_tracking = false;
+	for (uint8_t i = 0u; dn == 0u && i < s.n; i++) {
+		/* [devnum_lo, devnum_hi, device type, trans type], 0 any */
+		const uint8_t id[4] = {
+			(uint8_t)(s.dn[i] & 0xFFu), (uint8_t)(s.dn[i] >> 8), 0u, 0u,
+		};
+
+		if (radiant_ant_id_list_add(LST_CH, id, n) == 0) {
+			n++;
+		}
+	}
+	(void)radiant_ant_id_list_config(LST_CH, n, n != 0u ? 1u : 0u);
+}
+
 /* The member's slot is now `slot` (under the core lock): a lock learnt under
- * another slot (a regrouping, an ungrouping) is let go. */
+ * another slot (a regrouping, an ungrouping) is let go, and so are the rears
+ * skipped (0xFF: a new grouping, whatever the slot). */
 static void lst_member_slot(uint8_t slot)
 {
+	int64_t now = eq_now();
+	bool skipped = eq_fwd_skip_follow(&lst_skip, slot, now);
+
+	skipped = eq_fwd_skip_follow(&lst_skip, mem.slot, now) || skipped;
 	if (eq_fwd_lock_follow(&lst_lock, slot)) {
 		lst_unlocked = true;
+		lst_store = true;
+		(void)k_work_submit(&lst_lock_work);
+	} else if (skipped) {
+		lst_unlocked = true;     /* the exclusion list goes */
 		(void)k_work_submit(&lst_lock_work);
 	}
+	/* grouped: its own rear has EQ_FWD_SKIP_MS from now */
+	(void)k_work_reschedule(&lst_skip_work, K_MSEC(EQ_FWD_SKIP_MS));
 }
 
 static int lst_lock_load_cb(const char *key, size_t len,
@@ -516,6 +636,8 @@ static void lst_fn(struct k_work *w)
 		case LST_LOST:
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 			mem_synced();
+			lst_tracking = false;
+			lst_skip_begin();
 #endif
 			lst_last_count = -1;
 			if (lst_period != 0u && lst_devnum() != lst_open_dn) {
@@ -534,6 +656,7 @@ static void lst_fn(struct k_work *w)
 			uint16_t dn = 0u;
 			bool learnt;
 
+			lst_found();
 			if (e.last != 0u) {
 				uint8_t type;
 				uint8_t tt;
@@ -551,6 +674,10 @@ static void lst_fn(struct k_work *w)
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
 			learnt = eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn);
+			if (learnt) {
+				eq_fwd_skip_clear(&lst_skip);
+				lst_store = true;
+			}
 			eq_unlock();
 			if (learnt) {
 				(void)k_work_submit(&lst_lock_work);
@@ -577,6 +704,9 @@ static void lst_fn(struct k_work *w)
 			break;
 #endif
 		default:
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+			lst_found();
+#endif
 			if (e.body[0] != 1u) {
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 				mem_reply();     /* any message: a reply slot */
@@ -1757,6 +1887,8 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		    eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
 			    ? ", locked to the grouped rear"
 			    : "", lst_lock_rc);
+	shell_print(sh, "rears skipped: %u now, %u reopens (not locked %d s on)",
+		    lst_skip.n, lst_skips, EQ_FWD_SKIP_MS / 1000);
 #if defined(GPAIR_FRONT)
 	if (core->window == RADIANT_ACT_WINDOW_APP && core->window_until > eq_now()) {
 		shell_print(sh, "grouping: app window open, %lld s left",

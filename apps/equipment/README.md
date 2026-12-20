@@ -199,6 +199,19 @@ board with one light shows them with the patterns of
 `docs/radiant-dual-radio.md` 5.5. `eq gear coordinator` and `eq gear
 member` stay for factory pairing.
 
+Once grouped, the front listens to its own rear only. The first page 32
+burst that its coordinator slot's key verifies locks the listening channel
+to that rear's device number. The lock is stored as settings `eq/glst`,
+and a regrouping, an ungrouping or `eq gear coordinator` lets it go. If
+the front is grouped but still not locked 10 s after its channel opened,
+found or lost a rear, or after the grouping (`EQ_FWD_SKIP_MS`), it is
+following another bike's rear. It then reopens the channel with that rear
+on the exclusion list (up to 4, in RAM only, emptied by the lock, a
+regrouping or a reboot). A fifth rear, or 10 s of search that finds
+nothing, starts the set again, so the front's own rear is never locked
+out (owner ruling 31, `struct eq_fwd_skip` in `src/eq_fwd.c`). `eq gear`
+shows the rear listened to, the lock and the rears skipped.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

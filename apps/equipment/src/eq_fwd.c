@@ -598,3 +598,79 @@ bool eq_fwd_lock_follow(struct eq_fwd_lock *k, uint8_t slot)
 	k->slot = 0xFFu;
 	return true;
 }
+
+/* ── Skipping a rear that is not the member's own (owner ruling 31) ─────── */
+
+void eq_fwd_skip_init(struct eq_fwd_skip *s, int64_t now)
+{
+	memset(s, 0, sizeof(*s));
+	s->slot = 0xFFu;
+	s->since = now;
+}
+
+void eq_fwd_skip_start(struct eq_fwd_skip *s, int64_t now)
+{
+	s->since = now;
+}
+
+bool eq_fwd_skip_follow(struct eq_fwd_skip *s, uint8_t slot, int64_t now)
+{
+	bool had = s->n != 0u;
+
+	if (slot == s->slot) {
+		return false;
+	}
+	s->n = 0u;
+	s->slot = slot;
+	s->since = now;         /* grouped: its own rear gets its time */
+	return had;
+}
+
+void eq_fwd_skip_clear(struct eq_fwd_skip *s)
+{
+	s->n = 0u;
+}
+
+enum eq_fwd_skip_do eq_fwd_skip_check(struct eq_fwd_skip *s,
+				      const struct eq_fwd_lock *k,
+				      uint8_t slot, int64_t now,
+				      uint16_t tracked, int64_t *wait_ms)
+{
+	int64_t left;
+	bool held = false;
+
+	(void)eq_fwd_skip_follow(s, slot, now);
+	if (slot == 0xFFu || locked_to(k, slot)) {
+		s->n = 0u;              /* any rear, or the locked one only */
+		*wait_ms = -1;
+		return EQ_FWD_SKIP_NONE;
+	}
+	left = EQ_FWD_SKIP_MS - (now - s->since);
+	if (left > 0) {
+		*wait_ms = left;
+		return EQ_FWD_SKIP_NONE;
+	}
+	*wait_ms = EQ_FWD_SKIP_MS;
+	if (tracked == 0u) {
+		if (s->n == 0u) {
+			return EQ_FWD_SKIP_NONE; /* searching for any rear */
+		}
+		/* every rear in reach skipped, its own perhaps among them (it
+		 * may have been off, or out of reach, while it was tracked):
+		 * start over rather than lock it out */
+		s->n = 0u;
+		s->since = now;
+		return EQ_FWD_SKIP_AGAIN;
+	}
+	for (uint8_t i = 0u; i < s->n; i++) {
+		held = held || s->dn[i] == tracked;
+	}
+	if (!held) {
+		if (s->n == EQ_FWD_SKIP_MAX) {
+			s->n = 0u;      /* a full cycle: start over */
+		}
+		s->dn[s->n++] = tracked;
+	}
+	s->since = now;
+	return EQ_FWD_SKIP_NEXT;
+}
