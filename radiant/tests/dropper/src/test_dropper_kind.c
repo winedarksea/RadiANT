@@ -1062,6 +1062,7 @@ ZTEST(dropper_kind, test_r44_low_accepts_critical_refuses)
 	slot = rider();
 	radiant_act_set_battery(&fx.core, 9);
 	expect(move_to(slot, 20), ST(EXECUTING), R(NONE));
+	advance(50);    /* away from extended */
 	radiant_act_set_battery(&fx.core, 3);
 	expect(move_to(slot, 50), ST(BLOCKED), R(BATTERY));
 	expect(move_to(slot, 100), ST(EXECUTING), R(NONE));
