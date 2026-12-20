@@ -547,7 +547,8 @@ that move all go back to the position that was last settled (review
 d55671e7). A lock given up is never driven on to the lock position, so
 *finish then return* on the lock motion is *return*. A fallback to the safe
 position is never reversed by a `STOP` while its cause stands: it finishes
-(aero; review d55671e7).
+(aero; review d55671e7). Under a critical battery a `STOP` also leaves
+*at fallback* set (owner ruling 43).
 
 | Kind | Default | Why | What a manufacturer may choose |
 |---|---|---|---|
@@ -577,10 +578,36 @@ lost tap costs a second press; a double shift would surprise the rider.
 or 32) opens the slot's control session as `Request Control` would
 (section 8), so it never waits behind it.
 
-**Battery.** Below the declared low threshold a component refuses powered
-movement (*blocked: battery*) but still obeys a release to the safe state. A
-component that cannot reach its target ends *failed: battery*. A battery
-whose reading is lost (its sensor failed) is not a low battery: the
+**Battery: low and critical** (owner ruling 43, 2026-12-19). A battery has
+two levels. Below the declared *low* threshold it is a warning. Below the
+*critical* threshold it is so low that the action is likely to fail (common
+page 82's *critical*; 5 % in the reference, `critical_battery`, and a
+critical battery is always low too). A component acts on a level when the
+battery reaches it (low, then critical), not at every reading, and acts
+again when a level it recovered from is reached again: the motion in flight
+ends under the gate rule above, and the kind's own low-battery rule runs.
+
+- **Low.** A component refuses powered movement (*blocked: battery*) but
+  still obeys a release to the safe state. A kind with a **battery
+  fallback** (aero, future-components 4.9) goes to its fallback instead,
+  and the rider may override it: a rider's move is accepted and, as any
+  command from a rider-rank controller does, ends *at fallback*. The next
+  reading of the same level does not overrule the rider. The maker's
+  automation does not override the fallback.
+- **Critical.** Every kind refuses powered movement (*blocked: battery*),
+  and an element with a battery fallback goes on to it, or stays at it. No
+  command, `STOP` included, clears *at fallback* while the battery is
+  critical. `STOP` still ends a motion as its policy says (rulings 42 and
+  24): the fallback in progress finishes, unless the manufacturer's policy
+  is *keep*, which stops it where it is. A rider's move made under a low
+  battery ends *failed: battery* when the battery becomes critical, and the
+  fallback follows.
+- **Recovery.** A battery back above the critical threshold takes the
+  rider's moves again under the low rules; *at fallback* stays until a
+  rider command ends it.
+
+A component that cannot reach its target ends *failed: battery*. A battery
+whose reading is lost (its sensor failed) is neither low nor critical: the
 component keeps working and refuses nothing for it, and reports a low
 battery so a display prompts "check battery" (section 12.13).
 
@@ -1296,6 +1323,13 @@ called *inhibit*; there is no inhibit mode.
   any kind sends neither page 82 nor the Battery Service, and declares its
   power source in common declaration 4, so a display shows no battery
   instead of an unknown one.
+- **Low and critical** (owner ruling 43, 2026-12-19): a low battery is a
+  warning a rider may override where the kind has a battery fallback; a
+  critical one (likely to fail the action, `critical_battery`, 5 % in the
+  reference) keeps the element at its fallback, refuses the rider's moves
+  and keeps *at fallback* through any command (section 9). The reasons are
+  the existing ones (*blocked: battery*, *failed: battery*): no new wire
+  value.
 - **A battery whose reading is lost** (owner ruling 2026-12-19): the
   component keeps working, for as long as it runs, and refuses nothing for
   it. The low-battery rule of section 9 does not fire on a level nobody

@@ -519,6 +519,9 @@ struct radiant_act_config {
 	bool has_battery;          /* false: mains */
 	uint8_t battery;
 	uint8_t low_battery;
+	/* below it the battery is critical, likely to fail the action (owner
+	 * ruling 43; always low too): 5 % by radiant_act_config_defaults() */
+	uint8_t critical_battery;
 	uint16_t position;         /* the position declaration's value */
 	uint8_t latency_radiant;
 	uint8_t latency_ble;
@@ -670,6 +673,9 @@ struct radiant_act_core {
 	uint8_t battery;
 	/* the battery's reading is lost (radiant_act_battery_unavailable) */
 	bool battery_unknown;
+	/* the level last acted on (owner ruling 43): 0 neither, 1 low, 2
+	 * critical */
+	uint8_t battery_acted;
 
 	/* the Input class */
 	struct radiant_act_gesture gestures[RADIANT_ACT_GESTURES];
@@ -833,6 +839,10 @@ void radiant_act_confirm_stationary(struct radiant_act_core *c,
 /* An activity source: 1 active, 0 stationary, -1 no fresh source. */
 void radiant_act_set_sensor(struct radiant_act_core *c, radiant_act_ms_t now,
 			    int8_t active);
+/* The battery's level, %. The component acts when it becomes low and again
+ * when it becomes critical (owner ruling 43), not at every reading: the
+ * motion in flight ends (unless the kind lets it go on) and the kind's
+ * on_low_battery runs. A level that recovers acts again when it falls. */
 void radiant_act_set_battery(struct radiant_act_core *c, uint8_t percent);
 /* The battery's reading is lost while the component runs (its sensor
  * failed; owner ruling 2026-12-19, actuator 12.13). The component keeps
@@ -877,6 +887,12 @@ const struct radiant_act_param_def *radiant_act_param_def(
 void radiant_act_last(const struct radiant_act_core *c, uint8_t *state,
 		      uint8_t *slot);
 bool radiant_act_battery_low(const struct radiant_act_core *c);
+/* Owner ruling 43: a battery so low it is likely to fail the action (common
+ * page 82's *critical*): below cfg.critical_battery, and always low too. A
+ * lost reading is neither (ruling 4). A low battery is a warning a rider
+ * may override where the kind lets them (aero); a critical one keeps the
+ * element at its fallback and *at fallback* set through any command. */
+bool radiant_act_battery_critical(const struct radiant_act_core *c);
 struct radiant_act_slot *radiant_act_slot_of(struct radiant_act_core *c,
 					     uint8_t index);
 struct radiant_act_proc *radiant_act_proc_at(struct radiant_act_core *c,

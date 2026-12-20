@@ -1200,7 +1200,10 @@ Rules:
   fallback to the safe position finishes; a `STOP` never reverses it while
   its cause (a low battery, inputs lost, communication loss) stands. A
   `STOP`'s return elsewhere is an ordinary move under a fault or a low
-  battery: it ends there, unless it is going to the safe position.
+  battery: it ends there, unless it is going to the safe position. Under a
+  critical battery the fallback in progress finishes unless the
+  manufacturer's policy is *keep* (which stops it where it is), and the
+  element stays *at fallback* (owner ruling 43).
 - **A jam** is a fault (*not working, mechanism, jammed*): the motion ends
   *failed: fault* and a lock in progress *lock failed*. `CLEAR_FAULT` or a
   restart ends it, and the element moves again (triage 2026-12-19).
@@ -1295,9 +1298,18 @@ rotating through the inputs the element uses.
   whose maker's automation reacts to braking declares B.
 - **Communication loss**: *Hold* by default. An element may declare
   *fallback after T*. Locked elements hold (section 4.5).
-- **Battery**: below the low threshold the element goes to its fallback
-  position and stays there (*blocked: battery* for other moves), unless
-  locked.
+- **Battery** (owner ruling 43, 2026-12-19; actuator section 9): below
+  the low threshold the element goes to its fallback position, unless
+  locked. A low battery is a warning: the rider may override the fallback
+  with a move of their own (the element is then no longer *at fallback*),
+  and the next reading of the same level does not overrule them. The
+  maker's automation does not override it. Below the critical threshold
+  (likely to fail the action; 5 % in the reference) the element goes on to
+  its fallback, or stays at it: the rider's moves are *blocked: battery*,
+  a rider's move in flight ends *failed: battery*, and no command, `STOP`
+  included, clears *at fallback*. A battery back above the critical
+  threshold takes the rider's moves again. A lost battery reading is
+  neither low nor critical (actuator 12.13).
 - **Events**: change (with the reason, the triggering input and its value),
   lock state change, fallback entered (with the reason), reference run,
   jam, fault.
@@ -1527,7 +1539,9 @@ These are guards the component enforces itself, whoever commands it.
    command, which stops a change.
 5. **Low battery: stop.** As the `HOLD` command does: valves closed, a
    change in progress ends *failed: battery*, and new changes are *blocked:
-   battery*. A closed valve is the safe state.
+   battery*. A closed valve is the safe state. The stop runs when the
+   battery becomes low and again when it becomes critical (owner ruling
+   43, actuator section 9), not at every reading.
 6. **Leaks.** A falling pressure faster than the *leak threshold* raises a
    *leak* event and fault. If a loss outruns the inflation rate, the pump
    keeps inflating for a bounded **leak effort** the manufacturer sets

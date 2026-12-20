@@ -652,6 +652,24 @@ ZTEST(tire_cases, test_low_battery)
 	EXPECT(tf_cmd1(RADIANT_ACT_OP_HOLD), S(COMPLETED), 0);
 }
 
+/* Owner ruling 43: the low-battery HOLD runs when the level is reached
+ * (low, then critical), not at every reading of it. */
+ZTEST(tire_cases, test_r43_hold_when_the_level_is_reached)
+{
+	int32_t held;
+
+	tf_control();
+	(void)tf_set_pressure(4000, 0xFF);
+	tf_advance(500);
+	radiant_act_set_battery(&tf.core, 8);
+	held = tire()->target;
+	measure(held - 300);
+	radiant_act_set_battery(&tf.core, 8);   /* the same level: nothing */
+	zassert_equal(tire()->target, held);
+	radiant_act_set_battery(&tf.core, 3);   /* critical: HOLD again */
+	zassert_equal(tire()->target, held - 300);
+}
+
 /* HOLD and STOP: valves closed, the target the last valid pressure;
  * obeyed with a stale reading. */
 ZTEST(tire_cases, test_hold)
