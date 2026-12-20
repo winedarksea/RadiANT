@@ -1298,12 +1298,17 @@ rotating through the inputs the element uses.
   whose maker's automation reacts to braking declares B.
 - **Communication loss**: *Hold* by default. An element may declare
   *fallback after T*. Locked elements hold (section 4.5).
-- **Battery** (owner rulings 43, 44 and 45, 2026-12-19; actuator section
-  9): below the low threshold the element goes to its fallback position,
-  unless locked. A low battery is a warning: the rider may override the
-  fallback with a move of their own (the element is then no longer *at
-  fallback*), and the next reading of the same level does not overrule
-  them. The maker's automation does not override it. Below the critical
+- **Battery** (owner rulings 43, 44 and 45, 2026-12-19, and 47,
+  2026-12-20; actuator section 9): below the low threshold the element
+  goes to its fallback position, unless locked. A low battery is a
+  warning: the rider may override the fallback with a move of their own
+  (the element is then no longer *at fallback*), and the next reading of
+  the same level does not overrule them. A rider's move already in flight
+  when the battery becomes low finishes, as for every other motor kind,
+  and the fallback does not run for that crossing, then or when the move
+  ends: the rider has overridden it. With no rider's move in flight (the
+  element at rest, or the maker's automation moving, which ends) the
+  fallback runs. The maker's automation does not override it. Below the critical
   threshold (likely to fail the action; the manufacturer's, half of low
   when unset, so 5 % with the default low of 10 %) the element goes on to
   its fallback, or stays at it: the rider's moves are *blocked: battery*,

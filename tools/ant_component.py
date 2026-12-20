@@ -7178,8 +7178,13 @@ class Aero(_Moving):
         stop; a move to the lock or the safe position goes on, because that
         is where stopping would have to go anyway (review d55671e7 01:
         whether a move is the fallback is kept explicitly, never read from
-        its slot)."""
+        its slot). A low battery is a warning (owner ruling 47, as ruling
+        44 for every other kind): a rider's move in flight when it becomes
+        low goes on, and stops when it becomes critical."""
         if proc is self.lock_proc:
+            return True
+        if reason == R_BATTERY and proc.slot != COMPONENT and \
+                self.battery_warns():
             return True
         if proc.slot != COMPONENT or reason not in (R_FAULT, R_BATTERY):
             return False
@@ -7562,6 +7567,15 @@ class Aero(_Moving):
         return proc
 
     def on_low_battery(self):
+        """Owner rulings 43, 47: the element falls back to its safe
+        position when the battery becomes low, and again when it becomes
+        critical. A rider's move in flight when it becomes low has gone on
+        (motion_survives): the rider has overridden the fallback, which
+        does not run for this crossing, then or when the move ends."""
+        m = self.motion
+        if self.battery_warns() and m is not None and not m.terminal and \
+                m is not self.lock_proc and m.slot != COMPONENT:
+            return
         if not self.locked:
             self.at_fallback = True
             self.log_event(EV_FALLBACK, [2, self.param(P_COMM_LOSS_BEHAVIOUR)])

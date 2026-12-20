@@ -1217,6 +1217,86 @@ ZTEST(aero_kind, test_r43_low_to_critical_ends_the_override)
 	zassert_equal(page1().position, 0);
 }
 
+/* Owner ruling 47 (2026-12-20): as every other kind, a rider's move in
+ * flight when the battery becomes low goes on, and the fallback does not
+ * run for that crossing, then or when the move ends; critical still ends
+ * it and runs the fallback (tools/test_ec_rulings.py
+ * BatteryWarnsAllKindsTests). */
+ZTEST(aero_kind, test_r47_rider_move_in_flight_at_low_finishes)
+{
+	uint8_t slot;
+	struct radiant_act_proc *p;
+
+	start(plain, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	p = move_to(slot, 100);
+	advance(300);
+	zassert_equal(p->state, ST(EXECUTING));
+	radiant_act_set_battery(&fx.core, 8);
+	zassert_equal(p->state, ST(EXECUTING), "the rider's move goes on");
+	zassert_false(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(p->state, ST(COMPLETED));
+	zassert_equal(page1().position, 100);
+	zassert_false(fx.core.at_fallback, "no fallback after it");
+	radiant_act_set_battery(&fx.core, 8);   /* the same level: nothing */
+	advance(1500);
+	zassert_equal(page1().position, 100);
+
+	/* the element's own control is the rider's too */
+	start(plain, NULL);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	advance(300);
+	radiant_act_set_battery(&fx.core, 8);
+	zassert_false(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(page1().position, 100);
+
+	/* critical still ends the rider's move and runs the fallback */
+	start(plain, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	p = move_to(slot, 100);
+	advance(300);
+	radiant_act_set_battery(&fx.core, 8);
+	advance(300);
+	radiant_act_set_battery(&fx.core, 3);
+	expect(p, ST(FAILED), R(BATTERY));
+	zassert_true(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(page1().position, 0);
+}
+
+/* Owner ruling 47: with no rider's move in flight the fallback runs at LOW
+ * (ruling 43); the maker's automation in flight is no rider's move. */
+ZTEST(aero_kind, test_r47_no_rider_move_the_fallback_runs)
+{
+	uint8_t slot;
+	struct radiant_act_proc *autom;
+	struct radiant_act_proc *fb;
+
+	r43_at_fallback_after(8, &slot);
+	zassert_true(fx.core.at_fallback);
+
+	start(plain, NULL);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	autom = radiant_act_motion(&fx.core);
+	zassert_not_null(autom);
+	zassert_equal(fx.aero.target, 100);
+	advance(300);
+	radiant_act_set_battery(&fx.core, 8);
+	zassert_true(fx.core.at_fallback);
+	fb = radiant_act_motion(&fx.core);
+	zassert_not_null(fb);
+	zassert_equal(fb->slot, RADIANT_ACT_COMPONENT);
+	zassert_equal(fb->state, ST(EXECUTING));
+	zassert_equal(fx.aero.target, 0);
+	advance(1500);
+	zassert_equal(page1().position, 0);
+}
+
 ZTEST(aero_kind, test_r43_lost_reading_is_not_critical)
 {
 	uint8_t slot;

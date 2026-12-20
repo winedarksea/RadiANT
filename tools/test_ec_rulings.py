@@ -1239,6 +1239,65 @@ class BatteryWarnsAllKindsTests(unittest.TestCase):
         c.set_battery(80)
         self.assertTrue(c.automatic_change(7, 1))
 
+    def test_aero_rider_move_in_flight_at_low_finishes(self):
+        # owner ruling 47: as every other kind, the rider's move goes on;
+        # the rider has overridden the fallback, which does not run for
+        # this crossing, then or when the move ends
+        c = make("aero")
+        ctl = paired(c)
+        n = move(ctl, 100)
+        c.advance(300)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.set_battery(8)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        self.assertFalse(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+        self.assertEqual(c.position, 100.0)
+        self.assertFalse(c.at_fallback)
+        c.set_battery(8)                    # the same level: nothing again
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        # the element's own control is the rider's too
+        c = make("aero")
+        self.assertIsNotNone(c.local_move(100))
+        c.advance(300)
+        c.set_battery(8)
+        self.assertFalse(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        # critical still ends the rider's move and runs the fallback
+        c = make("aero")
+        ctl = paired(c)
+        n = move(ctl, 100)
+        c.advance(300)
+        c.set_battery(8)
+        c.advance(300)
+        c.set_battery(3)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        self.assertTrue(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(c.position, 0.0)
+
+    def test_aero_no_rider_move_the_fallback_runs(self):
+        # at rest: the fallback runs at LOW (ruling 43)
+        c, ctl = BatteryCriticalTests().at_fallback_after(8)
+        self.assertTrue(c.at_fallback)
+        # the maker's automation in flight is no rider's move: it ends and
+        # the fallback runs
+        c = make("aero")
+        c.mode = A.MODE_AUTOMATIC
+        c.inputs(True)
+        self.assertTrue(c.automatic_change(100, 5))
+        auto = c.motion
+        c.advance(300)
+        c.set_battery(8)
+        self.assertTrue(auto.terminal)
+        self.assertTrue(c.at_fallback)
+        self.assertTrue(c.motion.data.get("fallback"))
+        c.advance(1500)
+        self.assertEqual(c.position, 0.0)
+
     def test_aero_safe_state_under_critical(self):
         c, ctl = BatteryCriticalTests().at_fallback_after(3)
         n = move(ctl, c.fallback_position)

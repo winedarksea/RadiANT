@@ -526,7 +526,7 @@ overrides it with `radiant_act_motion_policy` (a weak function; the model's
 | Tire | **Stops** | A change runs for seconds; a pressure held is safe where one driven on through a fault (a leak, a pump) is not. A battery becoming low, and again critical, stops it as HOLD does (the kind's own rule); a rider's change made after the low `HOLD` goes on until critical |
 | Dropper | Stops, except a release (no powered motion) and a move to extended (the safe state) under a fault or a battery; a rider's move goes on under a low battery and stops at critical | A post held where it is cannot hurt; a drive pushed on through a fault can |
 | Suspension | Stops a commanded change (at critical, not at low); the element's own fallback to its safe setting goes on under a fault or a battery | A damper between two settings is still rideable; a faulty valve drive pushed on is not |
-| Aero | Stops a commanded move, an automatic move and a `STOP`'s return; the move to the lock position, the fallback move to the safe position, and a return or automatic move whose destination is the safe position, go on under a fault or a battery. A low battery ends the rider's move because the battery fallback supersedes it (ruling 43). Whether a move is the fallback is recorded when it starts, never inferred from the slot that owns it (review d55671e7) | Where stopping would have to go anyway |
+| Aero | Stops a commanded move, an automatic move and a `STOP`'s return; the move to the lock position, the fallback move to the safe position, and a return or automatic move whose destination is the safe position, go on under a fault or a battery. A rider's move goes on under a low battery and stops at critical (ruling 47, 2026-12-20); the battery fallback then does not run for that crossing (the rider has overridden it, ruling 43). Whether a move is the fallback is recorded when it starts, never inferred from the slot that owns it (review d55671e7) | Where stopping would have to go anyway |
 | Fan | A decrease goes on under a fault or a battery; the rider's increase goes on under a low battery and stops at critical; the automation's increase stops at low; anything under the lock stops | Slowing a faulty or starved motor is safe, speeding it up is not |
 | Brake, strength | No motion procedure | Their commands start no motion that could be in flight |
 
@@ -612,7 +612,10 @@ manufacturer may set 0: never critical.
   kind with a **battery fallback** (aero, future-components 4.9) goes to
   its fallback, and the rider may override it: a rider's move is accepted
   and, as any command from a rider-rank controller does, ends *at
-  fallback*. The tire rests where it is (its `HOLD`) once, when low is
+  fallback*. A rider's move already in flight when the battery becomes low
+  finishes, and the fallback does not run for that crossing, then or when
+  the move ends: the rider has overridden it (owner ruling 47,
+  2026-12-20); with no rider's move in flight, the fallback runs. The tire rests where it is (its `HOLD`) once, when low is
   reached; a later rider command overrides it. The next reading of the
   same level does not overrule the rider.
 - **Critical.** Every kind refuses ordinary powered movement (*blocked:

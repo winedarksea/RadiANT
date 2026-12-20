@@ -989,13 +989,20 @@ static void fallback(struct radiant_act_core *c)
  * left part way is still safe and a faulty drive pushed on is not; a move to
  * the lock or the safe position goes on, because that is where stopping
  * would have to go anyway (review d55671e7 01: whether a move is the
- * fallback is kept explicitly, never read from its slot). */
+ * fallback is kept explicitly, never read from its slot). A low battery is
+ * a warning (owner ruling 47, as ruling 44 for every other kind): a rider's
+ * move in flight when it becomes low goes on, and stops when it becomes
+ * critical. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
 	const struct radiant_act_aero *a = aero_of(c);
 
 	if (is_lock_motion(c, p)) {
+		return true;
+	}
+	if (reason == R(BATTERY) && p->slot != RADIANT_ACT_COMPONENT &&
+	    radiant_act_battery_warns(c)) {
 		return true;
 	}
 	if (p->slot != RADIANT_ACT_COMPONENT ||
@@ -1007,8 +1014,20 @@ static bool motion_survives(struct radiant_act_core *c,
 		p->f.p[0] == (int32_t)a->cfg.fallback_position);
 }
 
+/* Aero.on_low_battery (owner rulings 43, 47): the element falls back to
+ * its safe position when the battery becomes low, and again when it becomes
+ * critical. A rider's move in flight when it becomes low has gone on
+ * (motion_survives): the rider has overridden the fallback, which does not
+ * run for this crossing, then or when the move ends. */
 static void on_low_battery(struct radiant_act_core *c)
 {
+	struct radiant_act_proc *m = radiant_act_motion(c);
+
+	if (radiant_act_battery_warns(c) && m != NULL &&
+	    !radiant_act_proc_terminal(m) && !is_lock_motion(c, m) &&
+	    m->slot != RADIANT_ACT_COMPONENT) {
+		return;
+	}
 	if (!c->locked) {
 		c->at_fallback = true;
 		fallback_event(c, 2);

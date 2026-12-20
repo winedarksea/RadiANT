@@ -734,7 +734,10 @@ min_scenarios: 92
 # rider overrides the low HOLD), radiant.act_aero +1 (the safe state under CRITICAL):
 # 31429 + 12.
 # merge (wip/ec-7l over 1ff2cdbd): 31435 + 12.
-min_testcases: 31447
+# 2026-12-20 (bluefin w7w, wip/ec-7w): owner ruling 47 (aero: a rider's move in flight at
+# LOW finishes and the battery fallback does not run for that crossing; with no rider's
+# move in flight it runs), +2: radiant.act_aero +2: 31447 + 2.
+min_testcases: 31449
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1474,7 +1477,9 @@ min_cases.radiant.act_strength: 42
 # 2026-12-19 (bluefin c7c, wip/ec-7c): +9, owner ruling 43 (low battery a warning the rider
 # overrides, critical keeps the fallback; see min_testcases).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (a move to the safe state under CRITICAL).
-min_cases.radiant.act_aero: 56
+# 2026-12-20 (bluefin w7w, wip/ec-7w): +2, owner ruling 47 (a rider's move in flight at LOW
+# finishes, no fallback after it; with no rider's move the fallback runs).
+min_cases.radiant.act_aero: 58
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
