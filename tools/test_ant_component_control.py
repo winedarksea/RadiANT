@@ -411,6 +411,52 @@ class RestoredKey(unittest.TestCase):
         self.assertEqual(sent.count(A.OP_REQUEST_CONTROL), 2,
                          "asked again by the next command")
 
+    def test_control_after_the_deadline_leaves_the_command_unsent(self):
+        """Review d55671e7 finding 03: Request Control answered after the
+        shared deadline. The command is not sent; the result says so
+        (unsent timeout, no counter), unlike "no answer" (sent, fate
+        unknown), so a caller may safely send it again."""
+        c, _, s = paired()
+        c.power_loss()
+        s2, sent = self.restore(c, s.key)
+        s2.ensure_session()
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 70},
+                       timeout_s=0.1)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL])
+        self.assertEqual(r.error, C.UNSENT_TIMEOUT)
+        self.assertIsNone(r.counter)
+        self.assertEqual(r.states, [])
+        self.assertFalse(r.ok)
+        for _ in range(50):
+            s2.pump()
+        self.assertNotAlmostEqual(c.position, 70, delta=1)
+        # control is held: the retry goes at once, without asking again
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 70})
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertAlmostEqual(c.position, 70, delta=1)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL, A.OP_MOVE_TO])
+
+    def test_control_in_time_sends_the_command_promptly(self):
+        """Finding 03, the other side: control taken inside the deadline
+        and the command goes at once, under the same deadline."""
+        c, _, s = paired()
+        c.power_loss()
+        s2, sent = self.restore(c, s.key)
+        s2.ensure_session()
+        times = []
+        real = s2.ctl.send
+
+        def stamp(fields, max_age_ms=None):
+            times.append(s2.clock.now)
+            return real(fields, max_age_ms)
+        s2.ctl.send = stamp
+        r = s2.command({"opcode": A.OP_MOVE_TO, "target": 35}, timeout_s=5)
+        self.assertEqual(r.outcome[0], A.COMPLETED, r)
+        self.assertIsNone(r.error)
+        self.assertEqual(sent, [A.OP_REQUEST_CONTROL, A.OP_MOVE_TO])
+        self.assertLessEqual(times[1] - times[0],
+                             2 * s2.link.period_ms)
+
 
 def dataclasses_replace(key, **kw):
     import dataclasses
