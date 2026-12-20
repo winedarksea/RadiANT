@@ -199,6 +199,14 @@ regrouping whose Set Role answer was lost after the old slot was removed
 ends *grouped, not confirmed*. The rear keeps the new record (settings
 `eq/gver` marks it), confirms the slot with the front on the link before it
 forwards anything, and logs *confirmed* or *the pairing must be repeated*.
+A front that never ran Set Role says nothing on the link, so the rear also
+gives up after 60 s of its running time without work from the front (a
+*busy* answer, a page 1 moving or with a request, a page 2 trim change),
+or after 5 minutes in all (owner ruling 41; `EQ_FWD_VERIFY_QUIET_MS`,
+`EQ_FWD_VERIFY_CAP_MS` in `src/eq_fwd.h`). It counts from the unconfirmed
+result, or from boot when `eq/gver` is restored. It then logs *the pairing
+must be repeated (record cleared)* and deletes `eq/gfwd` and `eq/gver`: the
+rear is ungrouped and the next `eq gear pair` is a first grouping.
 The search channel's exclusion list takes the 4 most recent gear changers
 left out, and the pairer refuses the older ones itself. A
 board with one light shows them with the patterns of

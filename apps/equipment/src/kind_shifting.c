@@ -1295,6 +1295,23 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 	memset(&r, 0, sizeof(r));
 }
 
+/* An unconfirmed grouping the front never confirmed in time (owner ruling
+ * 41): the record goes, in RAM and stored, and the rear is ungrouped, so
+ * the next `eq gear pair` is a first grouping with no old slot to remove.
+ * Under the core lock. */
+static void fwd_clear(void)
+{
+	radiant_act_shifting_detach_member(core, 1);
+	radiant_act_ctl_destroy(&fwd.ctl);
+	memset(&fwd, 0, sizeof(fwd));
+	fwd_have = false;
+	fwd_unverified = false;
+	fwd_verify_told = false;
+	memset(&fwd_rec, 0, sizeof(fwd_rec));
+	(void)settings_delete("eq/gver");
+	fwd_store_rc = settings_delete("eq/gfwd");
+}
+
 /* The link has confirmed an unconfirmed grouping, or found it does not
  * work: said once. */
 static void gp_verify_fn(struct k_work *w)
@@ -1302,23 +1319,37 @@ static void gp_verify_fn(struct k_work *w)
 	uint8_t v;
 	uint16_t dn;
 	uint8_t slot;
+	bool timed_out = false;
 
 	ARG_UNUSED(w);
 	(void)eq_lock();
 	v = eq_fwd_primary_verified(&fwd);
 	dn = fwd_rec.devnum;
 	slot = fwd_rec.slot;
-	if (!fwd_unverified || fwd_verify_told || v == EQ_FWD_VERIFY_PENDING) {
+	if (!fwd_have || !fwd_unverified || fwd_verify_told ||
+	    v == EQ_FWD_VERIFY_PENDING) {
 		eq_unlock();
 		return;
 	}
-	if (v == EQ_FWD_VERIFY_FAILED) {
+	if (v == EQ_FWD_VERIFY_FAILED && eq_fwd_primary_verify_timed_out(&fwd)) {
+		/* a grouping running now replaces it, or restarts the wait */
+		if (eq_gpair_active(&gp)) {
+			eq_unlock();
+			return;
+		}
+		timed_out = true;
+		fwd_clear();
+	} else if (v == EQ_FWD_VERIFY_FAILED) {
 		fwd_verify_told = true;  /* kept: verified again at boot */
 	} else {
 		fwd_verified();
 	}
 	eq_unlock();
-	if (v == EQ_FWD_VERIFY_FAILED) {
+	if (timed_out) {
+		LOG_ERR("gear grouping: the front did not confirm slot %u in "
+			"time: the pairing must be repeated (record cleared)",
+			slot);
+	} else if (v == EQ_FWD_VERIFY_FAILED) {
 		LOG_ERR("gear grouping: the front did not confirm slot %u: "
 			"the pairing must be repeated", slot);
 	} else {

@@ -514,11 +514,38 @@ nothing until one of them answers:
 - *rejected: not permitted*: the slot has already left the configuration
   app role, which only this key's own Set Role does, so it is the
   coordinator;
-- anything else, or 8 tries while the front is heard but does not answer
-  the slot's key: the rear reports that **the pairing must be repeated**.
+- anything else except *busy* (below), or 8 tries while the front is heard
+  but does not answer the slot's key: the rear reports that **the pairing
+  must be repeated**. The record is kept and confirmed again at the next
+  boot.
 
 A front that did not run Set Role has no coordinator slot and says nothing
-upstream, so the rear waits for it and keeps showing *not confirmed*.
+upstream, so nothing above ends the wait. **The rear gives up** (owner
+ruling 41, 2026-12-19) after 60 s of its own running time in which the
+front showed no work, or after 5 minutes of it in all, whatever the
+front shows. The time counts from when the grouping became *not
+confirmed*, or from boot when the rear restores it: front and rear
+normally start together. Only time the rear runs counts (a gap between
+two of its slots counts at most 1 s). The front shows work, and its 60 s
+start again, when it:
+
+- answers Request Control or Set Role *busy* (reason 24). The rear asks
+  again after 1.5 s, and the busy answer does not count as one of the 8
+  tries (owner ruling 19, *retry, then busy*);
+- relays a page 1 that is moving or has a request present: a trim, a
+  reference run or a shift;
+- relays a page 2 whose trim changed: its alignment trim.
+
+A front that is only heard, idle, is not working. When the rear gives up
+it reports that **the pairing must be repeated**, as above, and clears the
+record: the stored grouping (`eq/gfwd`), its *not confirmed* mark
+(`eq/gver`) and the link to the front. The rear is then ungrouped, and the
+next grouping by buttons is a first grouping, with no old slot to remove.
+The front needs nothing. Its old slot went in step 5, and with it the
+member's slot, its listening lock (`eq/glst`) and the rears it skipped
+(section 3.7). The attempt's slot stays a configuration app slot until an
+app or the hold removes it. It takes no coordinator's place, so the new
+grouping makes a coordinator slot of its own and the member follows it.
 
 **Room.** Page 60 byte 6 counts the room for the window's role, the
 configuration app. The slot becomes a coordinator, after which the front

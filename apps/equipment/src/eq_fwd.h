@@ -69,6 +69,22 @@ extern "C" {
 /* An unconfirmed grouping: Request Control and Set Role tried this often,
  * each while the member is heard, before it is given up (group again). */
 #define EQ_FWD_VERIFY_TRIES 8u
+/* An unconfirmed grouping is also given up (owner ruling 41, 2026-12-19)
+ * when the front shows no work for EQ_FWD_VERIFY_QUIET_MS of the rear's
+ * running time, or after EQ_FWD_VERIFY_CAP_MS of it in all: a front that
+ * did not run Set Role holds no coordinator slot and says nothing upstream,
+ * so nothing else would end the wait. Running time is the time between two
+ * of the rear's slots (eq_fwd_primary_take()), each gap counted up to
+ * EQ_FWD_VERIFY_GAP_MS: a rear that stops does not count the stop, and a
+ * record restored at boot starts again at its first slot. The front shows
+ * work, and the EQ_FWD_VERIFY_QUIET_MS start again, when it answers Request
+ * Control or Set Role *busy* (reason 24, tried again without counting a
+ * try: owner ruling 19, "retry, then busy") or relays a page 1 that is
+ * moving or has a request present (a trim, a reference run, a shift), or a
+ * page 2 whose trim changed (its alignment trim). The cap still ends it. */
+#define EQ_FWD_VERIFY_QUIET_MS 60000
+#define EQ_FWD_VERIFY_CAP_MS   300000
+#define EQ_FWD_VERIFY_GAP_MS   1000
 
 /* eq_fwd_primary_verified() */
 enum {
@@ -133,6 +149,14 @@ struct eq_fwd_primary {
 	int64_t vr_t;
 	uint8_t vr_tries;
 	uint32_t vr_heard;      /* n.heard at the last try */
+	bool vr_wait;           /* answered busy: the next try after a wait */
+	bool vr_clock;          /* the give-up clock runs (vr_last is set) */
+	bool vr_timed_out;      /* FAILED by EQ_FWD_VERIFY_QUIET_MS or _CAP_MS */
+	bool vr_has_trim;
+	int8_t vr_trim;         /* page 2's trim, as last relayed */
+	int64_t vr_last;        /* the last slot counted */
+	int64_t vr_quiet;       /* running time since the front last worked */
+	int64_t vr_total;       /* running time since the wait began */
 	struct eq_fwd_counts n;
 };
 
@@ -168,10 +192,15 @@ bool eq_fwd_primary_ready(const struct eq_fwd_primary *p);
 /* The grouping was made by buttons but its Set Controller Role went
  * unanswered after the old slot may have gone (EQ_GPAIR_UNCONFIRMED): when
  * the member is back, Request Control and Set Role on the slot again
- * confirm it before anything is forwarded (review finding 04). */
+ * confirm it before anything is forwarded (review finding 04). The wait
+ * for the member is given up after EQ_FWD_VERIFY_QUIET_MS without work
+ * from it, counted from its first slot (owner ruling 41). */
 void eq_fwd_primary_verify_role(struct eq_fwd_primary *p);
 /* EQ_FWD_VERIFY_* */
 uint8_t eq_fwd_primary_verified(const struct eq_fwd_primary *p);
+/* EQ_FWD_VERIFY_FAILED because the front did not confirm in time (owner
+ * ruling 41): the caller clears the record; the pairing must be repeated. */
+bool eq_fwd_primary_verify_timed_out(const struct eq_fwd_primary *p);
 /* True when the channel should run at its fast rate for the link (a
  * forwarded command not yet answered). */
 bool eq_fwd_primary_busy(const struct eq_fwd_primary *p);
