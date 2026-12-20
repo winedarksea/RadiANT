@@ -321,7 +321,8 @@ ZTEST(fan_kind, test_battery_refuses_increases_only)
 	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	expect(set_speed(slot, 60), ST(EXECUTING), R(NONE));
 	advance(3000, 5);
-	radiant_act_set_battery(&fx.core, 5);
+	/* owner ruling 44: at critical (under low / 2 = 5 %), not at low */
+	radiant_act_set_battery(&fx.core, 4);
 	expect(set_speed(slot, 80), ST(BLOCKED), R(BATTERY));
 	expect(step_cmd(slot, 1), ST(BLOCKED), R(BATTERY));
 	expect(set_speed(slot, 40), ST(EXECUTING), R(NONE));
@@ -334,6 +335,44 @@ ZTEST(fan_kind, test_battery_refuses_increases_only)
 	zassert_true(radiant_act_declaration(&fx.core, 1, out));
 	zassert_equal(out[2], 1);
 	zassert_equal(out[3], 1);
+}
+
+/* Owner ruling 44: a low battery is a warning. The rider's increase is
+ * taken, and one in flight goes on; the automation's increase is refused.
+ * A critical battery refuses the rider's increase and ends one in flight;
+ * a decrease (toward the safe state) still passes. */
+ZTEST(fan_kind, test_r44_low_warns_critical_refuses_increases)
+{
+	struct radiant_act_proc *up;
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(slot, 40), ST(EXECUTING), R(NONE));
+	advance(3000, 5);
+	radiant_act_set_battery(&fx.core, 8);
+	up = set_speed(slot, 80);
+	expect(up, ST(EXECUTING), R(NONE));
+	zassert_equal(fx.fan.requested, 80);
+	radiant_act_set_battery(&fx.core, 8);   /* the same level: nothing */
+	expect(up, ST(EXECUTING), R(NONE));
+	radiant_act_set_battery(&fx.core, 4);
+	expect(up, ST(FAILED), R(BATTERY));
+	expect(set_speed(slot, 90), ST(BLOCKED), R(BATTERY));
+	expect(set_speed(slot, 20), ST(EXECUTING), R(NONE));
+}
+
+ZTEST(fan_kind, test_r44_low_refuses_the_automation_increase)
+{
+	uint8_t slot;
+
+	start(continuous, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(cmd(slot, (const uint8_t[]){ RADIANT_ACT_OP_SET_MODE, 1 }, 2),
+	       ST(COMPLETED), ST(BASIS_MEASURED));
+	radiant_act_set_battery(&fx.core, 8);
+	zassert_false(radiant_act_fan_automatic(&fx.core, fx.now, 50, 16));
+	zassert_equal(fx.fan.requested, 0);
 }
 
 ZTEST(fan_kind, test_automatic_increase_refused_on_low_battery)
@@ -818,7 +857,7 @@ ZTEST(fan_kind, test_refused_press_starts_no_override)
 	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	expect(set_speed(slot, 60), ST(EXECUTING), R(NONE));
 	advance(3000, 5);
-	radiant_act_set_battery(&fx.core, 5);
+	radiant_act_set_battery(&fx.core, 4);   /* critical (owner ruling 44) */
 	press = radiant_act_fan_local_speed(&fx.core, fx.now, 100);
 	expect(press, ST(BLOCKED), R(BATTERY));
 	page1(&p, NULL);

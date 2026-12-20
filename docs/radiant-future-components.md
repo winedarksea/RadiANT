@@ -1298,16 +1298,18 @@ rotating through the inputs the element uses.
   whose maker's automation reacts to braking declares B.
 - **Communication loss**: *Hold* by default. An element may declare
   *fallback after T*. Locked elements hold (section 4.5).
-- **Battery** (owner ruling 43, 2026-12-19; actuator section 9): below
-  the low threshold the element goes to its fallback position, unless
-  locked. A low battery is a warning: the rider may override the fallback
-  with a move of their own (the element is then no longer *at fallback*),
-  and the next reading of the same level does not overrule them. The
-  maker's automation does not override it. Below the critical threshold
-  (likely to fail the action; 5 % in the reference) the element goes on to
+- **Battery** (owner rulings 43, 44 and 45, 2026-12-19; actuator section
+  9): below the low threshold the element goes to its fallback position,
+  unless locked. A low battery is a warning: the rider may override the
+  fallback with a move of their own (the element is then no longer *at
+  fallback*), and the next reading of the same level does not overrule
+  them. The maker's automation does not override it. Below the critical
+  threshold (likely to fail the action; the manufacturer's, half of low
+  when unset, so 5 % with the default low of 10 %) the element goes on to
   its fallback, or stays at it: the rider's moves are *blocked: battery*,
-  a rider's move in flight ends *failed: battery*, and no command, `STOP`
-  included, clears *at fallback*. A battery back above the critical
+  except a move to the fallback position itself (the safe state, always
+  taken), a rider's move in flight ends *failed: battery*, and no command,
+  `STOP` included, clears *at fallback*. A battery back above the critical
   threshold takes the rider's moves again. A lost battery reading is
   neither low nor critical (actuator 12.13).
 - **Events**: change (with the reason, the triggering input and its value),
@@ -1489,7 +1491,8 @@ and answers with the first row that applies:
 1. authentication and role (actuator section 8);
 2. installation limits set (*blocked: not configured*);
 3. target inside the effective limits (*rejected: out of range*);
-4. lock, mode and battery (*blocked*, with the reason);
+4. lock, mode and a critical battery (*blocked*, with the reason; a low
+   battery is a warning, owner ruling 44);
 5. measurement valid and fresh (*blocked: measurement stale*);
 6. already within tolerance (*completed*, basis *already there*);
 7. direction (*rejected: direction not supported*).
@@ -1537,11 +1540,15 @@ These are guards the component enforces itself, whoever commands it.
    Maintain mode keeps running on the device's own sensor. This is the
    declared behaviour *Hold* of actuator section 9. It is not the `HOLD`
    command, which stops a change.
-5. **Low battery: stop.** As the `HOLD` command does: valves closed, a
-   change in progress ends *failed: battery*, and new changes are *blocked:
-   battery*. A closed valve is the safe state. The stop runs when the
-   battery becomes low and again when it becomes critical (owner ruling
-   43, actuator section 9), not at every reading.
+5. **Low battery: stop.** As the `HOLD` command does: valves closed, and
+   a change in progress ends *failed: battery*; the tire rests where it
+   is. The stop runs when the battery becomes low and again when it
+   becomes critical (owner ruling 43, actuator section 9), not at every
+   reading. A low battery is a warning (owner ruling 44): a later rider
+   command overrides the stop and runs, while Maintain's own top-ups wait
+   for the battery. A critical battery refuses new changes (*blocked:
+   battery*); `HOLD` and `STOP`, the safe state (a closed valve), are
+   always obeyed.
 6. **Leaks.** A falling pressure faster than the *leak threshold* raises a
    *leak* event and fault. If a loss outruns the inflation rate, the pump
    keeps inflating for a bounded **leak effort** the manufacturer sets
@@ -2465,8 +2472,12 @@ section 9), not in a fan declaration.
   Battery Service. It says so with the power source in common declaration
   4, so a
   head unit shows no battery instead of an unknown one. A battery fan below
-  its low threshold refuses increases (*blocked: battery*) and still obeys
-  decreases and `STOP`.
+  its critical threshold refuses increases (*blocked: battery*) and still
+  obeys decreases and `STOP`; an increase in progress ends *failed:
+  battery* when the battery becomes critical. Below the low threshold the
+  battery is a warning (owner ruling 44, 2026-12-19): the rider's
+  increases are taken, and only the fan's automation is refused an
+  increase.
 - **Faults** use page 53 (section 2.14). For example: a blocked blade is
   *not working, mechanism, jammed or stalled*. A failed tachometer is
   *degraded, sensor, disconnected*, and the basis falls to *assumed*. A

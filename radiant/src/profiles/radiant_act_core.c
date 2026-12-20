@@ -769,9 +769,32 @@ bool radiant_act_battery_low(const struct radiant_act_core *c)
 	return c->has_battery && c->battery < c->cfg.low_battery;
 }
 
+/* Owner ruling 45: the manufacturer sets the critical threshold; unset, it
+ * is half of low (rounded down, at least 1 when low is). An explicit one
+ * stays below low: clamped, not refused, because low can change at run time
+ * (parameter 26) and a threshold the rider lowers must not turn the
+ * maker's critical level into a second low one. */
+uint8_t radiant_act_critical_threshold(const struct radiant_act_core *c)
+{
+	uint8_t low = c->cfg.low_battery;
+	uint8_t top;
+
+	if (c->cfg.critical_battery == RADIANT_ACT_CRITICAL_DERIVED) {
+		return (low == 1u) ? 1u : (uint8_t)(low / 2u);
+	}
+	top = low > 1u ? (uint8_t)(low - 1u) : low;
+	return c->cfg.critical_battery < top ? c->cfg.critical_battery : top;
+}
+
 bool radiant_act_battery_critical(const struct radiant_act_core *c)
 {
-	return radiant_act_battery_low(c) && c->battery < c->cfg.critical_battery;
+	return radiant_act_battery_low(c) &&
+	       c->battery < radiant_act_critical_threshold(c);
+}
+
+bool radiant_act_battery_warns(const struct radiant_act_core *c)
+{
+	return radiant_act_battery_low(c) && !radiant_act_battery_critical(c);
 }
 
 /* Page 53's notice for a lost battery reading (Component.battery_unavailable,
@@ -2136,7 +2159,9 @@ bool radiant_act_motion_gate(struct radiant_act_core *c,
 		reason = R(MODE);
 	} else if (radiant_act_fault_bit(c) && !to_safe) {
 		reason = R(FAULT);
-	} else if (powered && !to_safe && radiant_act_battery_low(c)) {
+	} else if (powered && !to_safe && radiant_act_battery_critical(c)) {
+		/* owner ruling 44: a low battery is a warning, a critical one
+		 * refuses; the maker's automation checks low itself */
 		reason = R(BATTERY);
 	}
 	if (reason == 0xFFu) {
@@ -2174,8 +2199,14 @@ void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
 	if (!c->cfg.moving || m == NULL || radiant_act_proc_terminal(m)) {
 		return;
 	}
-	keep = c->kind != NULL && c->kind->motion_survives != NULL &&
-	       c->kind->motion_survives(c, m, reason);
+	if (c->kind != NULL && c->kind->motion_survives != NULL) {
+		keep = c->kind->motion_survives(c, m, reason);
+	} else {
+		/* Component.motion_survives: a low battery is a warning (owner
+		 * ruling 44), so a rider's motion goes on until critical */
+		keep = reason == R(BATTERY) && m->slot != RADIANT_ACT_COMPONENT &&
+		       radiant_act_battery_warns(c);
+	}
 	if (radiant_act_motion_policy(c, m, reason, keep)) {
 		return;
 	}
@@ -5698,7 +5729,8 @@ void radiant_act_config_defaults(struct radiant_act_config *cfg, uint8_t kind)
 	cfg->has_battery = true;
 	cfg->battery = 80;
 	cfg->low_battery = 10;
-	cfg->critical_battery = 5;
+	/* half of low, 5 % here (owner ruling 45) */
+	cfg->critical_battery = RADIANT_ACT_CRITICAL_DERIVED;
 	cfg->latency_radiant = ST(LATENCY_C);
 	cfg->latency_ble = ST(LATENCY_C);
 	cfg->modes = 1u << ST(MODE_MANUAL);

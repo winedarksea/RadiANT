@@ -209,8 +209,9 @@ ZTEST(tire_cases, test_order_of_checks)
 	/* 7: direction */
 	EXPECT(tf_set_pressure(3600, 0xFF), S(REJECTED), R(DIRECTION));
 	EXPECT(tf_step(1), S(REJECTED), R(DIRECTION));
-	/* 4 after 3: a low battery blocks what is in range */
-	radiant_act_set_battery(&tf.core, 5);
+	/* 4 after 3: a critical battery blocks what is in range (owner
+	 * ruling 44: a low one is a warning) */
+	radiant_act_set_battery(&tf.core, 4);
 	EXPECT(tf_set_pressure(9000, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
 	EXPECT(tf_set_pressure(3000, 0xFF), S(BLOCKED), R(BATTERY));
 	radiant_act_set_battery(&tf.core, 80);
@@ -636,7 +637,8 @@ ZTEST(tire_cases, test_slow_leak)
 }
 
 /* 5.8 rule 5: low battery stops a change (failed: battery), the target
- * becomes the pressure; new changes are blocked. */
+ * becomes the pressure; new changes are blocked once the battery is
+ * critical (owner ruling 44: until then a low battery is a warning). */
 ZTEST(tire_cases, test_low_battery)
 {
 	struct radiant_act_proc *p;
@@ -647,8 +649,36 @@ ZTEST(tire_cases, test_low_battery)
 	radiant_act_set_battery(&tf.core, 5);
 	EXPECT(p, S(FAILED), R(BATTERY));
 	zassert_equal(tire()->target, 3100);
+	radiant_act_set_battery(&tf.core, 4);
 	EXPECT(tf_set_pressure(3500, 0xFF), S(BLOCKED), R(BATTERY));
 	/* HOLD passes only check 1: always obeyed */
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_HOLD), S(COMPLETED), 0);
+}
+
+/* Owner ruling 44: the tire's HOLD runs once when the battery becomes low
+ * ("rest where it is"); a later rider command at low overrides it, and the
+ * next reading of the same level does not stop it. A critical battery
+ * stops it (the HOLD again) and refuses the next; HOLD, the safe state,
+ * is still obeyed. */
+ZTEST(tire_cases, test_r44_rider_overrides_the_low_hold)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	tf_advance(1000);
+	radiant_act_set_battery(&tf.core, 8);
+	EXPECT(p, S(FAILED), R(BATTERY));
+	zassert_equal(tire()->target, 3100);
+	p = tf_set_pressure(4000, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_equal(tire()->target, 4000);
+	tf_advance(500);
+	radiant_act_set_battery(&tf.core, 8);   /* the same level: goes on */
+	EXPECT(p, S(EXECUTING), R(NONE));
+	radiant_act_set_battery(&tf.core, 3);
+	EXPECT(p, S(FAILED), R(BATTERY));
+	EXPECT(tf_set_pressure(4000, 0xFF), S(BLOCKED), R(BATTERY));
 	EXPECT(tf_cmd1(RADIANT_ACT_OP_HOLD), S(COMPLETED), 0);
 }
 

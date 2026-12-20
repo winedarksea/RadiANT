@@ -562,7 +562,8 @@ ZTEST(act_susp_kind, test_lock_mode_battery_guards)
 	expect(set_mode(rider, ST(MODE_SETUP)), ST(REJECTED), R(NOT_SUPPORTED));
 	expect(set_mode(rider, ST(MODE_MANUAL)), ST(COMPLETED),
 	       ST(BASIS_MEASURED));
-	radiant_act_set_battery(&fx.core, 5);
+	/* owner ruling 44: at critical (under low / 2 = 5 %), not at low */
+	radiant_act_set_battery(&fx.core, 4);
 	expect(set_pos(rider, FIRM), ST(BLOCKED), R(BATTERY));
 	radiant_act_set_battery(&fx.core, 80);
 	{
@@ -575,6 +576,37 @@ ZTEST(act_susp_kind, test_lock_mode_battery_guards)
 	expect(set_pos(rider, FIRM), ST(BLOCKED), R(FAULT));
 	radiant_act_clear_faults(&fx.core);
 	expect(set_pos(rider, FIRM), ST(EXECUTING), R(NONE));
+}
+
+/* Owner ruling 44: a low battery is a warning: the rider's change is taken
+ * and one in flight goes on. A critical battery refuses a change and ends
+ * one in flight, but a change to the fallback setting (OPEN, the safe
+ * state) passes. */
+ZTEST(act_susp_kind, test_r44_low_warns_critical_refuses)
+{
+	struct radiant_act_proc *m;
+	uint8_t rider;
+
+	start(radiant_act_susp_config_fork, NULL);
+	rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	radiant_act_set_battery(&fx.core, 9);
+	m = set_pos(rider, FIRM);
+	expect(m, ST(EXECUTING), R(NONE));
+	advance(200, 5);
+	zassert_equal(fx.susp.setting, FIRM);
+	radiant_act_set_battery(&fx.core, 3);
+	expect(set_pos(rider, SUPPORT), ST(BLOCKED), R(BATTERY));
+	expect(set_pos(rider, OPEN), ST(EXECUTING), R(NONE));
+	/* a change in flight goes on through the low edge, and ends at the
+	 * critical one */
+	start(radiant_act_susp_config_fork, NULL);
+	rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	m = set_pos(rider, FIRM);
+	expect(m, ST(EXECUTING), R(NONE));
+	radiant_act_set_battery(&fx.core, 7);
+	expect(m, ST(EXECUTING), R(NONE));
+	radiant_act_set_battery(&fx.core, 3);
+	expect(m, ST(FAILED), R(BATTERY));
 }
 
 /* ── Automatic mode and the rider override (section 8) ──────────────────── */
@@ -590,7 +622,7 @@ ZTEST(act_susp_kind, test_automation_waits_on_low_battery)
 	radiant_act_slot_of(&fx.core, head)->role = RADIANT_ACT_ROLE_HEAD_UNIT;
 	expect(set_mode(head, ST(MODE_AUTOMATIC)), ST(COMPLETED),
 	       ST(BASIS_MEASURED));
-	radiant_act_set_battery(&fx.core, 5);
+	radiant_act_set_battery(&fx.core, 5);   /* low: the automation waits */
 	zassert_false(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));
 	radiant_act_set_battery(&fx.core, 90);
 	zassert_true(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));

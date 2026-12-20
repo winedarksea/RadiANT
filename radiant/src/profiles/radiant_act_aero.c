@@ -285,17 +285,17 @@ static int32_t from_of(struct radiant_act_core *c,
 	return round_pos(aero_of(c)->position);
 }
 
-/* Aero._battery_warns (owner ruling 43): a low battery is a warning. The
- * fallback runs and the rider may override it with a move of their own;
- * only a critical battery (likely to fail the action) refuses the move
- * (*blocked: battery*). True while low but not critical: the motion gate's
- * battery check is then off for the rider's move. */
-static bool battery_warns(const struct radiant_act_core *c)
+/* Aero._to_safe (owner ruling 44): a move to the fallback position, the
+ * safe state, which a critical battery does not refuse. */
+static bool to_safe(const struct radiant_act_aero *a, uint8_t target)
 {
-	return radiant_act_battery_low(c) && !radiant_act_battery_critical(c);
+	return !a->cfg.fallback_hold && target == a->cfg.fallback_position;
 }
 
-/* Aero._move: the motion guards, supersession, then the new target. */
+/* Aero._move: the motion guards, supersession, then the new target. A low
+ * battery is a warning (owner rulings 43, 44): the fallback runs and the
+ * rider may override it; the motion gate refuses only at critical, and
+ * never a move to the safe state. */
 static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 		 uint8_t target, bool lock_motion)
 {
@@ -304,7 +304,7 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 	int32_t start;
 
 	if (!lock_motion &&
-	    radiant_act_motion_gate(c, p, !battery_warns(c), false, false)) {
+	    radiant_act_motion_gate(c, p, !to_safe(a, target), false, false)) {
 		return;
 	}
 	start = from_of(c, p);
@@ -636,8 +636,9 @@ bool radiant_act_aero_hear_input(struct radiant_act_core *c,
 
 /* _Moving.motion_gate without its report, for the element's own control
  * (slot LOCAL: the rider's role): a low battery the rider may override, a
- * critical one refuses (owner ruling 43). */
-static bool gate_refuses(struct radiant_act_core *c)
+ * critical one refuses (owner ruling 43) but a move to the safe state
+ * (owner ruling 44). */
+static bool gate_refuses(struct radiant_act_core *c, bool safe)
 {
 	if (c->locked) {
 		return true;
@@ -646,7 +647,8 @@ static bool gate_refuses(struct radiant_act_core *c)
 	    c->mode == ST(MODE_SETUP) || c->mode == ST(MODE_SERVICE)) {
 		return true;
 	}
-	return radiant_act_fault_bit(c) || radiant_act_battery_critical(c);
+	return radiant_act_fault_bit(c) ||
+	       (!safe && radiant_act_battery_critical(c));
 }
 
 struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
@@ -657,7 +659,8 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 	struct radiant_act_proc *p;
 
 	c->now = now;
-	if ((a->cfg.npositions != 0u && !listed(a, target)) || gate_refuses(c)) {
+	if ((a->cfg.npositions != 0u && !listed(a, target)) ||
+	    gate_refuses(c, to_safe(a, radiant_act_aero_accepted(a, target)))) {
 		return NULL;    /* 4.9: a discrete element moves to a listed one */
 	}
 	p = own_proc(c, RADIANT_ACT_LOCAL, OP(MOVE_TO), CLS(MOTION),

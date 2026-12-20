@@ -813,7 +813,9 @@ ZTEST(dropper_kind, test_gates)
 
 	start(powered, NULL);
 	slot = rider();
-	radiant_act_set_battery(&fx.core, 5);
+	/* owner ruling 44: a critical battery (under low / 2 = 5 %) refuses a
+	 * powered move; a low one (5 %) is only a warning */
+	radiant_act_set_battery(&fx.core, 4);
 	expect(move_to(slot, 20), ST(BLOCKED), R(BATTERY));
 	/* a release is a passive act: the battery does not block it */
 	expect(rel(slot, REL(LATCHED), 0xFFFF), ST(EXECUTING), R(NONE));
@@ -1028,7 +1030,9 @@ ZTEST(dropper_kind, test_m6_unknown_until_measured)
 	expect(rel(slot, REL(TARGETED), 0xFF32), ST(EXECUTING), R(NONE));
 }
 
-/* Review M2 (9, 12.12): a low battery ends a powered lowering. */
+/* Review M2 (9, 12.12): a critical battery ends a powered lowering; a
+ * low one is a warning and the rider's lowering goes on (owner ruling 44,
+ * which moved this from low to critical). */
 ZTEST(dropper_kind, test_m2_low_battery_ends_a_lowering)
 {
 	struct radiant_act_proc *m;
@@ -1041,7 +1045,26 @@ ZTEST(dropper_kind, test_m2_low_battery_ends_a_lowering)
 	expect(m, ST(EXECUTING), R(NONE));
 	advance(50);
 	radiant_act_set_battery(&fx.core, 5);
+	expect(m, ST(EXECUTING), R(NONE));
+	advance(50);
+	radiant_act_set_battery(&fx.core, 4);
 	expect(m, ST(FAILED), R(BATTERY));
+}
+
+/* Owner ruling 44: a low battery is a warning: the rider's powered move is
+ * taken. A critical one refuses it, but a move to extended (the safe
+ * state) passes. */
+ZTEST(dropper_kind, test_r44_low_accepts_critical_refuses)
+{
+	uint8_t slot;
+
+	start(powered, NULL);
+	slot = rider();
+	radiant_act_set_battery(&fx.core, 9);
+	expect(move_to(slot, 20), ST(EXECUTING), R(NONE));
+	radiant_act_set_battery(&fx.core, 3);
+	expect(move_to(slot, 50), ST(BLOCKED), R(BATTERY));
+	expect(move_to(slot, 100), ST(EXECUTING), R(NONE));
 }
 
 /* Review L1 (9): a move to extended, the safe state, passes a fault; a

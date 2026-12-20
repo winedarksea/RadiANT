@@ -1082,7 +1082,9 @@ ZTEST(aero_kind, test_r43_levels)
 					 true };
 
 	start(plain, NULL);
-	zassert_equal(fx.cfg.critical_battery, 5);
+	/* owner ruling 45: unset by the maker, half of low (10 / 2) */
+	zassert_equal(fx.cfg.critical_battery, RADIANT_ACT_CRITICAL_DERIVED);
+	zassert_equal(radiant_act_critical_threshold(&fx.core), 5);
 	for (size_t i = 0; i < ARRAY_SIZE(level); i++) {
 		radiant_act_set_battery(&fx.core, level[i]);
 		zassert_equal(radiant_act_battery_low(&fx.core), low[i], "%u",
@@ -1090,12 +1092,20 @@ ZTEST(aero_kind, test_r43_levels)
 		zassert_equal(radiant_act_battery_critical(&fx.core),
 			      critical[i], "%u", level[i]);
 	}
-	/* a maker's low threshold under the critical one: critical is always
-	 * low too */
+	/* a maker's low threshold of 3: the derived critical one follows it
+	 * (owner ruling 45: 3 / 2 = 1), and critical is always low too */
 	fx.core.cfg.low_battery = 3;
 	radiant_act_set_battery(&fx.core, 4);
 	zassert_false(radiant_act_battery_critical(&fx.core));
 	radiant_act_set_battery(&fx.core, 2);
+	zassert_true(radiant_act_battery_low(&fx.core));
+	zassert_false(radiant_act_battery_critical(&fx.core));
+	radiant_act_set_battery(&fx.core, 0);
+	zassert_true(radiant_act_battery_critical(&fx.core));
+	/* an explicit critical threshold over low is clamped below it */
+	fx.core.cfg.critical_battery = 5;
+	zassert_equal(radiant_act_critical_threshold(&fx.core), 2);
+	radiant_act_set_battery(&fx.core, 1);
 	zassert_true(radiant_act_battery_critical(&fx.core));
 }
 
@@ -1142,6 +1152,19 @@ ZTEST(aero_kind, test_r43_critical_refuses_and_keeps_the_fallback)
 	zassert_is_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
 	advance(1500);
 	zassert_equal(page1().position, 0);
+}
+
+/* Owner ruling 44: a move to the safe state (the fallback position) is
+ * always taken, a critical battery too; it leaves *at fallback* set. */
+ZTEST(aero_kind, test_r44_critical_takes_a_move_to_the_safe_state)
+{
+	uint8_t slot;
+
+	r43_at_fallback_after(3, &slot);
+	zassert_not_equal(move_to(slot, 0)->state, ST(BLOCKED));
+	zassert_true(fx.core.at_fallback);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 0));
+	expect(move_to(slot, 40), ST(BLOCKED), R(BATTERY));
 }
 
 ZTEST(aero_kind, test_r43_stop_under_critical_keeps_at_fallback)

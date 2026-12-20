@@ -809,8 +809,66 @@ ZTEST(act_fixes, test_end_motion_rule)
 	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
 	radiant_act_set_battery(&f.core, 90);
 	p = run(mv, sizeof(mv), 0);
+	/* owner ruling 44: a low battery is a warning, the rider's motion
+	 * goes on (5 % is low, not critical: critical is low / 2 = 5, owner
+	 * ruling 45); a critical one ends it */
 	radiant_act_set_battery(&f.core, 5);
+	zassert_equal(p->state, RADIANT_ACT_EXECUTING, "%u", p->state);
+	radiant_act_set_battery(&f.core, 4);
 	zassert_equal(p->state, RADIANT_ACT_FAILED);
+	zassert_equal(p->reason, RADIANT_ACT_R_BATTERY);
+}
+
+/* Owner ruling 45 (2026-12-19): the manufacturer sets the critical
+ * threshold; unset, it is half of low (rounded down, at least 1 when low
+ * is), and follows low; an explicit one is clamped below low. */
+ZTEST(act_fixes, test_r45_critical_threshold)
+{
+	static const uint8_t low[] = { 10, 11, 3, 2, 1, 0, 100 };
+	static const uint8_t half[] = { 5, 5, 1, 1, 1, 0, 50 };
+
+	start(false);
+	zassert_equal(f.cfg.critical_battery, RADIANT_ACT_CRITICAL_DERIVED);
+	for (size_t i = 0; i < ARRAY_SIZE(low); i++) {
+		f.core.cfg.low_battery = low[i];
+		zassert_equal(radiant_act_critical_threshold(&f.core), half[i],
+			      "low %u", low[i]);
+	}
+	/* explicit: kept below low, clamped (1 when low is 1) */
+	f.core.cfg.low_battery = 10;
+	f.core.cfg.critical_battery = 7;
+	zassert_equal(radiant_act_critical_threshold(&f.core), 7);
+	f.core.cfg.critical_battery = 10;
+	zassert_equal(radiant_act_critical_threshold(&f.core), 9);
+	f.core.cfg.critical_battery = 0;
+	zassert_equal(radiant_act_critical_threshold(&f.core), 0);
+	radiant_act_set_battery(&f.core, 0);
+	zassert_true(radiant_act_battery_low(&f.core));
+	zassert_false(radiant_act_battery_critical(&f.core), "0: never");
+	f.core.cfg.critical_battery = 5;
+	f.core.cfg.low_battery = 1;
+	zassert_equal(radiant_act_critical_threshold(&f.core), 1);
+	f.core.cfg.low_battery = 0;
+	zassert_equal(radiant_act_critical_threshold(&f.core), 0);
+}
+
+/* Owner ruling 44: LOW takes the rider's move, CRITICAL refuses it (the
+ * test kind's MOVE_TO is powered and never to the safe state). */
+ZTEST(act_fixes, test_r44_low_accepts_critical_refuses)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+	struct radiant_act_proc *p;
+
+	start(false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	radiant_act_set_battery(&f.core, 8);
+	zassert_true(radiant_act_battery_warns(&f.core));
+	p = run(mv, sizeof(mv), 0);
+	zassert_equal(p->state, RADIANT_ACT_EXECUTING, "%u", p->state);
+	radiant_act_set_battery(&f.core, 2);
+	zassert_false(radiant_act_battery_warns(&f.core));
+	p = run(mv, sizeof(mv), 0);
+	zassert_equal(p->state, RADIANT_ACT_BLOCKED);
 	zassert_equal(p->reason, RADIANT_ACT_R_BATTERY);
 }
 

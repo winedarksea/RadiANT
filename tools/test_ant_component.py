@@ -1115,10 +1115,16 @@ class FanTests(unittest.TestCase):
         self.assertEqual(c.requested, 33)
 
     def test_battery_refuses_increases(self):
-        c = make("fan", battery=50, low_battery=60)
+        # owner ruling 44: at critical (under 60 / 2 = 30 %); at low (50 %)
+        # the rider's increase is taken
+        c = make("fan", battery=20, low_battery=60)
         ctl = radiant(c)
         self.assertEqual(run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 40}),
                          (A.BLOCKED, A.R_BATTERY))
+        c = make("fan", battery=50, low_battery=60)
+        ctl = radiant(c)
+        self.assertEqual(run(c, ctl, {"opcode": A.OP_MOVE_TO,
+                                      "target": 40})[0], A.EXECUTING)
 
     def test_always_stationary(self):
         c = make("fan")
@@ -1350,7 +1356,12 @@ class GearChangerTests(unittest.TestCase):
         self.assertEqual(run(self.c, app, {
             "opcode": A.OP_SET_PARAMETER, "parameter": 26, "value": 30,
             "value_length": 1})[0], A.COMPLETED)
+        # owner rulings 44 and 45: 25 % is low, a warning; critical is
+        # 30 / 2 = 15 %, following parameter 26
         self.c.set_battery(25)
+        self.assertEqual(self.ctl.result(self.shift(1))[0], A.EXECUTING)
+        self.c.advance(500)
+        self.c.set_battery(14)
         self.assertEqual(self.ctl.result(self.shift(1)),
                          (A.BLOCKED, A.R_BATTERY))
 
@@ -2898,7 +2909,9 @@ class Phase4ReviewTests(unittest.TestCase):
 
     def test_s1_low_battery_ends_the_motion(self):
         c, m = self._susp_moving(battery=90, low_battery=20)
-        c.set_battery(10)
+        c.set_battery(10)       # low: a warning, it goes on (owner ruling 44)
+        self.assertEqual(m.state, A.EXECUTING)
+        c.set_battery(9)        # critical: under 20 / 2
         self.assertEqual((m.state, m.reason), (A.FAILED, A.R_BATTERY))
 
     def test_fan1_at_fallback_rearms_when_the_rider_is_heard(self):
@@ -2923,7 +2936,7 @@ class Phase4ReviewTests(unittest.TestCase):
         app.send({"opcode": A.OP_SET_ROLE, "slot": 0, "role": A.ROLE_HEAD_UNIT})
         app.send({"opcode": A.OP_MOVE_TO, "target": 60})
         c.advance(10000)
-        c.set_battery(50)
+        c.set_battery(25)       # critical: under 60 / 2 (owner ruling 44)
         p = c.local_speed(100)
         self.assertEqual((p.state, p.reason), (A.BLOCKED, A.R_BATTERY))
         self.assertEqual(events(c, A.EV_OVERRIDE_STARTED), [])
@@ -3208,7 +3221,9 @@ class Phase4ReviewTests(unittest.TestCase):
         run(c, ctl, {"opcode": A.OP_MOVE_TO, "target": 20})
         m = c.motion
         c.advance(50)
-        c.set_battery(10)
+        c.set_battery(15)       # low: a warning, it goes on (owner ruling 44)
+        self.assertEqual(m.state, A.EXECUTING)
+        c.set_battery(9)        # critical: under 20 / 2
         self.assertEqual((m.state, m.reason), (A.FAILED, A.R_BATTERY))
 
     def test_l1_a_move_to_extended_passes_a_fault(self):

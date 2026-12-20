@@ -889,7 +889,11 @@ static bool motion_survives(struct radiant_act_core *c,
 	return reason == R(BATTERY);
 }
 
-/* Tire.on_low_battery: 5.8 rule 5, stop as HOLD does. */
+/* Tire.on_low_battery: 5.8 rule 5, stop as HOLD does, once when the
+ * battery becomes low and again when it becomes critical (owner ruling 43).
+ * A low battery is a warning (owner ruling 44): a later rider command may
+ * override the HOLD (the motion gate refuses only at critical); Maintain's
+ * own top-ups stay refused. */
 static void on_low_battery(struct radiant_act_core *c)
 {
 	struct radiant_act_tire *t = T(c);
@@ -962,7 +966,9 @@ static void tick_maintain(struct radiant_act_core *c)
 	}
 	/* The guards of any change (5.8 rules 5 and 8, 5.6), as the model's
 	 * motion_gate(): in Maintain the mode and the lock pass, so the fault
-	 * bit and the battery remain. */
+	 * bit and the battery remain. A top-up is the tire's own move, so a
+	 * low battery refuses it (owner ruling 44: only the rider's command
+	 * waits for critical). */
 	if (radiant_act_fault_bit(c) || radiant_act_battery_low(c) || t->too_hot ||
 	    t->reservoir_empty ||
 	    (t->cfg.source == RADIANT_ACT_TIRE_SRC_WHEEL_PUMP &&

@@ -3122,8 +3122,10 @@ class Component:
     retains_ram, room ({role: count}), resume_after_override, battery
     (% or None for mains), low_battery, critical_battery (owner ruling 43:
     the level below which the battery is critical, likely to fail the
-    action; 5 % by default), position (the position declaration's value,
-    advertised)."""
+    action; the manufacturer's, owner ruling 45: None, the default, is half
+    of low, so 5 % with the default low of 10, and follows low when it
+    changes; an explicit value is clamped below low, critical_threshold),
+    position (the position declaration's value, advertised)."""
 
     kind = KIND_COMMON
     data_name = None
@@ -3141,7 +3143,8 @@ class Component:
                  has_radiant=True, ble_level4=False, comm_loss=COMM_HOLD,
                  comm_loss_t_s=30, features=None, activity_gated=None,
                  retains_ram=True, room=None, resume_after_override=False,
-                 battery=80, low_battery=10, critical_battery=5, position=0,
+                 battery=80, low_battery=10, critical_battery=None,
+                 position=0,
                  section28=None,
                  **kind_config):
         self.clock = clock or FakeClock()
@@ -4097,7 +4100,10 @@ class Component:
             self._set(m, FAILED, reason)
 
     def motion_survives(self, proc, reason):
-        return False
+        # a low battery is a warning (owner ruling 44), so a rider's motion
+        # goes on until critical
+        return reason == R_BATTERY and proc.slot != COMPONENT and \
+            self.battery_warns()
 
     # The manufacturer's override of motion_survives (see _end_motion_for).
     motion_policy = None
@@ -4995,11 +5001,29 @@ class Component:
     def battery_low(self):
         return self.battery is not None and self.battery < self.low_battery
 
+    def critical_threshold(self):
+        """Owner ruling 45: the critical threshold in force, %. The
+        manufacturer's critical_battery, clamped below low_battery (to low
+        - 1, and to 1 when low is 1): clamped, not refused, because low can
+        change at run time (parameter 26). None (not set): low // 2, at
+        least 1 when low is at least 1, read at each use so it follows a
+        changed low."""
+        low = self.low_battery
+        if self.critical_battery is None:
+            return 1 if low == 1 else low // 2
+        top = low - 1 if low > 1 else low
+        return min(self.critical_battery, top)
+
     def battery_critical(self):
         """Owner ruling 43: a battery so low it is likely to fail the
-        action (common page 82's *critical*), below critical_battery and
-        always low too. A lost reading (0xFF) is neither: ruling 4."""
-        return self.battery_low() and self.battery < self.critical_battery
+        action (common page 82's *critical*), below critical_threshold()
+        and always low too. A lost reading (0xFF) is neither: ruling 4."""
+        return self.battery_low() and self.battery < self.critical_threshold()
+
+    def battery_warns(self):
+        """Owner ruling 44: low but not critical, the warning level. Every
+        kind takes the rider's moves; the maker's automation is refused."""
+        return self.battery_low() and not self.battery_critical()
 
     def on_low_battery(self):
         pass
@@ -5852,7 +5876,9 @@ class _Moving(Component):
             return BLOCKED, R_MODE
         if self.fault_bit and not to_safe:
             return BLOCKED, R_FAULT
-        if powered and not to_safe and self.battery_low():
+        # owner ruling 44: a low battery is a warning, a critical one
+        # refuses; the maker's automation checks low itself
+        if powered and not to_safe and self.battery_critical():
             return BLOCKED, R_BATTERY
         return None
 
@@ -6148,10 +6174,18 @@ class Dropper(_Moving):
         powered move to extended (the safe state) goes on too. The lock
         ends both. Default for the least damage (owner ruling 2026-12-19):
         any other powered move stops, since a post held where it is cannot
-        hurt and a drive pushed on through a fault can."""
+        hurt and a drive pushed on through a fault can. A low battery is a
+        warning (owner ruling 44): the rider's move goes on, and stops when
+        the battery becomes critical; the post's own moves keep the rule
+        above."""
         if reason == R_LOCKED:
             return False
-        return proc is self.release_proc or self.target == 100
+        if proc is self.release_proc:
+            return True
+        if reason == R_BATTERY and proc.slot != COMPONENT and \
+                self.battery_warns():
+            return True
+        return self.target == 100
 
     def measure(self, pct):
         """The position sensor's reading, % (a real sensing post)."""
@@ -6487,7 +6521,10 @@ class Suspension(_Moving):
         return None
 
     def _change(self, proc, target):
-        if self._gate_or_refuse(proc):
+        # owner ruling 44: a change to the fallback setting, the safe
+        # state, passes a critical battery
+        if self._gate_or_refuse(
+                proc, powered=target != self.fallback_setting):
             return
         self._supersede_motion(proc)
         if target == self.setting:
@@ -6615,7 +6652,11 @@ class Suspension(_Moving):
         safe setting goes on under a fault or a low battery. Default for the
         least damage (owner ruling 2026-12-19): a commanded change stops,
         since a damper between two settings is still rideable and a faulty
-        valve drive pushed on is not."""
+        valve drive pushed on is not. A low battery is a warning (owner
+        ruling 44): a commanded change goes on, and stops when the battery
+        becomes critical."""
+        if reason == R_BATTERY and self.battery_warns():
+            return True
         return proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY)
 
     def fallback(self):
@@ -7193,17 +7234,17 @@ class Aero(_Moving):
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         self._move(proc, dict(self.discrete)[value])
 
-    def _battery_warns(self):
-        """Owner ruling 43: a low battery is a warning. The fallback runs
-        and the rider may override it with a move of their own; only a
-        critical battery (likely to fail the action) refuses the move
-        (*blocked: battery*). True while low but not critical: the motion
-        gate's battery check is then off for the rider's move."""
-        return self.battery_low() and not self.battery_critical()
+    def _to_safe(self, target):
+        """Owner ruling 44: a move to the fallback position, the safe
+        state, which a critical battery does not refuse."""
+        return target == self.fallback_position
 
     def _move(self, proc, target, lock_motion=False):
+        # A low battery is a warning (owner rulings 43, 44): the fallback
+        # runs and the rider may override it; the motion gate refuses only
+        # at critical, and never a move to the safe state.
         if not lock_motion and self._gate_or_refuse(
-                proc, powered=not self._battery_warns()):
+                proc, powered=not self._to_safe(target)):
             return
         start = self._from(proc)
         self._supersede_motion(proc)
@@ -7512,7 +7553,8 @@ class Aero(_Moving):
         proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)
-        bad = self.motion_gate(proc, powered=not self._battery_warns())
+        bad = self.motion_gate(
+            proc, powered=not self._to_safe(self.accepted_target(target)))
         if bad is not None:
             return None
         self._move(proc, self.accepted_target(target))
@@ -8194,8 +8236,11 @@ class Tire(_Moving):
             proc = Procedure(COMPONENT, 0, OP_TIRE_SET_PRESSURE, CLS_MOTION,
                              TRANSPORT_RADIANT, {}, arrived=self.now,
                              reported=True, rank=RANK_AUTOMATION)
-            # The guards of any change (5.8 rules 5 and 8, 5.6).
-            if self.motion_gate(proc) is not None or self.too_hot or \
+            # The guards of any change (5.8 rules 5 and 8, 5.6). A top-up
+            # is the tire's own move, so a low battery refuses it (owner
+            # ruling 44: only the rider's command waits for critical).
+            if self.motion_gate(proc) is not None or self.battery_low() or \
+                    self.too_hot or \
                     self.reservoir_empty or self.source == SRC_WHEEL_PUMP and \
                     self.wheel_speed < self.min_wheel_speed:
                 return
@@ -8320,7 +8365,9 @@ class Fan(_Moving):
         return None
 
     def _go(self, proc, target, decrease_ok=False):
-        if self.battery_low() and target > self.requested:
+        # an increase is refused below the critical threshold: a low
+        # battery is a warning (owner ruling 44)
+        if self.battery_critical() and target > self.requested:
             return self._set(proc, BLOCKED, R_BATTERY)
         if self._gate_or_refuse(proc, powered=False, to_safe=target <= self.speed):
             return
@@ -8409,7 +8456,13 @@ class Fan(_Moving):
         """A fault or a low battery refuses increases only (12.6): a
         decrease goes on. Default for the least damage (owner ruling
         2026-12-19): slowing a faulty or starved motor is safe, speeding it
-        up is not; the lock stops either."""
+        up is not; the lock stops either. A low battery is a warning
+        (owner ruling 44): the rider's increase goes on, and stops when the
+        battery becomes critical; the automation's, refused at low, stops
+        at low."""
+        if reason == R_BATTERY and proc.slot != COMPONENT and \
+                self.battery_warns():
+            return True
         return reason in (R_FAULT, R_BATTERY) and self.requested <= self.speed
 
     def _on_power_loss(self):
@@ -8451,7 +8504,9 @@ class Fan(_Moving):
                          {}, arrived=self.now, reported=True,
                          rank=RANK_AUTOMATION)
         target = self.accepted(target)
-        # The guards of _go: an increase on low battery is refused (12.6).
+        # The guards of _go, with the automation's battery threshold: an
+        # increase on a low battery is refused (12.6; the rider's only at
+        # critical, owner ruling 44).
         if self.battery_low() and target > self.requested or self.motion_gate(
                 proc, powered=False, to_safe=target <= self.speed) is not None:
             return False

@@ -983,12 +983,15 @@ class BatteryCriticalTests(unittest.TestCase):
             c.set_battery(level)
             self.assertEqual((c.battery_low(), c.battery_critical()),
                              (low, critical), level)
-        # a maker's low threshold under the critical one: critical is
-        # always low too
+        # a maker's low threshold of 3: the derived critical threshold
+        # follows it (owner ruling 45: 3 // 2 = 1); critical is always low
         c = make("aero", low_battery=3)
         c.set_battery(4)
         self.assertFalse(c.battery_critical())
         c.set_battery(2)
+        self.assertTrue(c.battery_low())
+        self.assertFalse(c.battery_critical())
+        c.set_battery(0)
         self.assertTrue(c.battery_critical())
 
     def test_low_the_rider_overrides(self):
@@ -1120,6 +1123,179 @@ class BatteryCriticalTests(unittest.TestCase):
         self.assertEqual(c.target, held)
         c.set_battery(3)                # critical: HOLD again
         self.assertEqual(c.target, held - 300)
+
+
+class BatteryWarnsAllKindsTests(unittest.TestCase):
+    """Owner ruling 44 (2026-12-19): the low-battery override extends to
+    every motor kind. LOW is a warning: the rider's commands are taken and
+    a rider's motion in flight goes on. CRITICAL refuses ordinary moves
+    (*blocked: battery*) and ends one in flight; a move to the safe state
+    always passes. The maker's automation is still refused at LOW. Low 10
+    %, critical 5 % (half of low)."""
+
+    def test_dropper(self):
+        c = make("dropper", post_type=3)
+        ctl = paired(c)
+        c.set_battery(9)
+        n = move(ctl, 20)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.advance(50)
+        c.set_battery(8)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.set_battery(3)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        n = move(ctl, 50)
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+        n = move(ctl, 100)                  # extended: the safe state
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+
+    def test_suspension(self):
+        c = make("suspension")
+        ctl = paired(c)
+        c.set_battery(9)
+        n = ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 2})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.set_battery(7)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.set_battery(3)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        n = ctl.send({"opcode": A.OP_SET_POSITION, "semantic": 1})
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+        # the fallback setting (open) is the safe state
+        n = ctl.send({"opcode": A.OP_SET_POSITION,
+                      "semantic": c.fallback_setting})
+        self.assertNotEqual(ctl.result(n)[0], A.BLOCKED)
+
+    def test_suspension_automation_waits_at_low(self):
+        c = make("suspension")
+        c.mode = A.MODE_AUTOMATIC
+        c.set_battery(8)
+        self.assertFalse(c.automatic_change(2, 19))
+        c.set_battery(80)
+        self.assertTrue(c.automatic_change(2, 19))
+
+    def test_fan(self):
+        c = make("fan")
+        ctl = paired(c)
+        move(ctl, 40)
+        c.advance(3000)
+        c.set_battery(8)
+        n = move(ctl, 80)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        self.assertEqual(c.requested, 80)
+        c.set_battery(4)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        n = move(ctl, 90)
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+        n = move(ctl, 20)                   # a decrease: toward safe
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+
+    def test_fan_automation_increase_refused_at_low(self):
+        c = make("fan")
+        c.mode = A.MODE_AUTOMATIC
+        c.set_battery(8)
+        self.assertFalse(c.automatic_change(50, 16))
+        self.assertEqual(c.requested, 0)
+        c.set_battery(80)
+        self.assertTrue(c.automatic_change(50, 16))
+
+    def test_tire_hold_then_rider_override(self):
+        c = TireRestTests.ref("tire-reservoir")
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(1000)
+        c.set_battery(8)                    # low: the HOLD, once
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        self.assertEqual(c.target, int(round(c.pressure)))
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        self.assertEqual(c.target, 4000)
+        c.advance(500)
+        c.set_battery(8)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.set_battery(3)                    # critical: the HOLD again
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+        n = ctl.send({"opcode": A.OP_HOLD})
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+
+    def test_shifting(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        ctl = paired(c)
+        c.set_battery(8)
+        n = ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 6})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.advance(10)
+        c.set_battery(3)                    # a shift in progress finishes
+        c.advance(2000)
+        self.assertEqual(c.gear, 6)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+        n = ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 7})
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+        c.set_battery(8)
+        c.mode = A.MODE_AUTOMATIC
+        self.assertFalse(c.automatic_change(7, 1))   # low: it waits
+        c.set_battery(80)
+        self.assertTrue(c.automatic_change(7, 1))
+
+    def test_aero_safe_state_under_critical(self):
+        c, ctl = BatteryCriticalTests().at_fallback_after(3)
+        n = move(ctl, c.fallback_position)
+        self.assertNotEqual(ctl.result(n)[0], A.BLOCKED)
+        self.assertTrue(c.at_fallback)
+        self.assertIsNotNone(c.local_move(c.fallback_position))
+        n = move(ctl, 40)
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+
+
+class CriticalThresholdTests(unittest.TestCase):
+    """Owner ruling 45 (2026-12-19): the manufacturer sets the critical
+    threshold; unset, it is half of low (rounded down, at least 1 when low
+    is), following low; an explicit one is clamped below low."""
+
+    def test_derived(self):
+        for low, crit in ((10, 5), (11, 5), (3, 1), (2, 1), (1, 1), (0, 0),
+                          (100, 50)):
+            with self.subTest(low=low):
+                c = make("aero", low_battery=low)
+                self.assertIsNone(c.critical_battery)
+                self.assertEqual(c.critical_threshold(), crit)
+
+    def test_explicit_clamped(self):
+        for low, given, crit in ((10, 7, 7), (10, 10, 9), (10, 50, 9),
+                                 (10, 0, 0), (1, 5, 1), (0, 5, 0)):
+            with self.subTest(low=low, given=given):
+                c = make("aero", low_battery=low, critical_battery=given)
+                self.assertEqual(c.critical_threshold(), crit)
+        c = make("aero", critical_battery=0)
+        c.set_battery(0)
+        self.assertTrue(c.battery_low())
+        self.assertFalse(c.battery_critical())
+
+    def test_follows_parameter_26(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.params[26] = 30
+        c.on_parameter(26)
+        self.assertEqual(c.critical_threshold(), 15)
+        ctl = paired(c)
+        c.set_battery(25)
+        n = ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 6})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.advance(2000)
+        c.set_battery(14)
+        n = ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 7})
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+
+    def test_explicit_under_parameter_26(self):
+        c = make("gear_changer", gear_count=11, gear=4, critical_battery=8)
+        self.assertEqual(c.critical_threshold(), 8)
+        c.params[26] = 6
+        c.on_parameter(26)
+        self.assertEqual(c.critical_threshold(), 5)
+        c.params[26] = 40
+        c.on_parameter(26)
+        self.assertEqual(c.critical_threshold(), 8)
 
 
 class ReviewD55671e7TireTests(unittest.TestCase):

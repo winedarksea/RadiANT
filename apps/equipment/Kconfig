@@ -166,9 +166,14 @@ config EQUIPMENT_BATTERY
 	help
 	  The app reads eq_battery_percent() (src/eq_kind.h) at start and
 	  every EQUIPMENT_BATTERY_MS and gives a level, 0-100 %, to the core
-	  (radiant_act_set_battery): page 82, and the low-battery rule of
-	  actuator sections 9 and 12.13, which refuses a powered motion and
-	  ends one in flight below the declared low-battery level. A reading
+	  (radiant_act_set_battery): page 82, and the battery rule of
+	  actuator sections 9 and 12.13 (owner rulings 43-45). Below the
+	  declared low level the battery is a warning: the rider's commands
+	  are taken, the maker's automation waits, and the kind's own
+	  low-battery rule runs (the aero fallback, the tire's HOLD). Below
+	  the critical level (the manufacturer's cfg.critical_battery, half of
+	  low when unset) a powered motion is refused and one in flight ends,
+	  as the kind says; a move to the safe state always passes. A reading
 	  that fails (a negative errno other than -ENOTSUP) keeps the
 	  component working and reports a low battery with the reason (page
 	  82, page 53); the low-battery rule does not fire on it. The app's

@@ -719,7 +719,15 @@ min_scenarios: 92
 # to LOW, LOW to CRITICAL ends the override, a lost reading is not critical, the
 # fallback in flight finishes or KEEP stops it), radiant.act_tire +1 (the HOLD runs when
 # a level is reached, not at every reading): 31419 + 10.
-min_testcases: 31429
+# 2026-12-19 (bluefin l7l, wip/ec-7l): owner rulings 44 (LOW warns for every motor kind,
+# CRITICAL refuses, the safe state passes) and 45 (critical = low / 2 unless the maker
+# sets it, clamped below low), +12: radiant.act +2 and radiant.act.production_queues +2
+# (test_act_fixes.c: the threshold, LOW takes / CRITICAL refuses), radiant.dropper +1,
+# radiant.fan +2, radiant.act_suspension +1, radiant.act_shifting +2 (parameter 26 with
+# an explicit critical; a shift in flight finishes at CRITICAL), radiant.act_tire +1 (the
+# rider overrides the low HOLD), radiant.act_aero +1 (the safe state under CRITICAL):
+# 31429 + 12.
+min_testcases: 31441
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1387,7 +1395,8 @@ min_cases.radiant.ftms: 34
 # resend cases replaced by a press of unknown fate not sent again and a refusal naming a press
 # ignored (ruling 23), Set Controller Role refused/allowed by the kept room; test_act_fixes.c:
 # page 60 held over the standby step).
-min_cases.radiant.act: 55
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45 (test_act_fixes.c: the critical threshold; LOW takes, CRITICAL refuses).
+min_cases.radiant.act: 57
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1395,7 +1404,8 @@ min_cases.radiant.act: 55
 # 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, the same test_act_pairing_build.c cases.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4, the same cases.
 # 2026-12-19 (bluefin x7x, wip/ec-7x): owner rulings 22-24, +3, the same cases.
-min_cases.radiant.act.production_queues: 54
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45, the same two test_act_fixes.c cases.
+min_cases.radiant.act.production_queues: 56
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1412,7 +1422,8 @@ min_cases.radiant.ble_ecomp: 32
 # both bindings replayed (2). 23 executed: test_mains_declaration_4 skips until
 # the core's declaration 4 gives 2 for mains (ec-3r); raise to 24 then.
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +6 (re-arm, refused press, CANCEL, power loss, fault vs increase and decrease).
-min_cases.radiant.fan: 30
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner ruling 44 (LOW takes the rider's increase, CRITICAL ends and refuses it; the automation's increase refused at LOW).
+min_cases.radiant.fan: 32
 # radiant.act_brake (2026-12-19, bluefin brake, EC plan 4 wave A): radiant/tests/act_brake -
 # the brake kind on the core: the section 3 cases and its traces written out (15),
 # every brake.json vector and trace byte string (2), and the model's brake parity
@@ -1431,7 +1442,8 @@ min_cases.radiant.act_brake: 24
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +3, reservoir empty on a real sensor, a reached target settles, the cartridge's page 4 (reviews 05, 15).
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +4, review d55671e7 02 and 07 (the leak effort on a real sensor and through a pause to cool).
 # 2026-12-19 (bluefin c7c, wip/ec-7c): +1, owner ruling 43 (the low-battery HOLD runs when a level is reached).
-min_cases.radiant.act_tire: 45
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (the rider overrides the low HOLD; CRITICAL refuses).
+min_cases.radiant.act_tire: 46
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -1454,7 +1466,8 @@ min_cases.radiant.act_strength: 42
 # rule on a STOP's return and an automatic move, the settled position through a return).
 # 2026-12-19 (bluefin c7c, wip/ec-7c): +9, owner ruling 43 (low battery a warning the rider
 # overrides, critical keeps the fallback; see min_testcases).
-min_cases.radiant.act_aero: 55
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (a move to the safe state under CRITICAL).
+min_cases.radiant.act_aero: 56
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1477,14 +1490,16 @@ min_cases.radiant.act_motion: 4
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +3 (STOP keeps a powered move, a
 # manufacturer RETURN, a release under any policy).
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +1, review d55671e7 08 (RETURN carries the settled height).
-min_cases.radiant.dropper: 39
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW takes a powered move, CRITICAL refuses it, extended passes).
+min_cases.radiant.dropper: 40
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
 # model's suspension parity transcripts replayed on both bindings (2).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +1 (automation waits on a low battery).
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +1 (a manufacturer FINISH_RETURN).
-min_cases.radiant.act_suspension: 23
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW warns, CRITICAL refuses, the fallback setting passes).
+min_cases.radiant.act_suspension: 24
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
@@ -1492,7 +1507,8 @@ min_cases.radiant.act_suspension: 23
 # bindings (1). 36 with the review's six cases.
 # 2026-12-19 (bluefin gcx1): +6, the 0x22 leader's fields and events (section 9).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +1, RECOVER keeps an unrelated fault (review 01).
-min_cases.radiant.act_shifting: 43
+# 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45 (an explicit critical under parameter 26; a shift in flight finishes at CRITICAL).
+min_cases.radiant.act_shifting: 45
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

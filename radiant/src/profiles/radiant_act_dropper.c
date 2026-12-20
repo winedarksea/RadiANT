@@ -547,7 +547,9 @@ static void stop_motion(struct radiant_act_core *c)
  * leaves it; a powered move to extended (the safe state) goes on too. The
  * lock ends both. Default for the least damage (owner ruling 2026-12-19):
  * any other powered move stops, since a post held where it is cannot hurt
- * and a drive pushed on through a fault can. */
+ * and a drive pushed on through a fault can. A low battery is a warning
+ * (owner ruling 44): the rider's move goes on, and stops when the battery
+ * becomes critical; the post's own moves keep the rule above. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
@@ -557,6 +559,10 @@ static bool motion_survives(struct radiant_act_core *c,
 		return false;
 	}
 	if (is_release(c, p)) {
+		return true;
+	}
+	if (reason == R(BATTERY) && p->slot != RADIANT_ACT_COMPONENT &&
+	    radiant_act_battery_warns(c)) {
 		return true;
 	}
 	return d->has_target && d->target == 100u;

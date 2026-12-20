@@ -522,7 +522,7 @@ class Run:
             c.confirm_stationary()
             self.emit(OP_CONFIRM)
         elif pick == 3:
-            v = r.choice((80, 9, 50))
+            v = r.choice((80, 9, 50, 3))  # 3: critical (owner ruling 44)
             c.set_battery(v)
             self.emit(OP_BATTERY, v)
         elif pick == 4:

@@ -588,8 +588,69 @@ ZTEST(act_shifting, test_low_battery_parameter)
 	app = pair(RADIANT_ACT_WINDOW_APP, ADDR2);
 	set_param(app, RADIANT_ACT_SHIFTING_P_LOW_BATTERY, 30,
 		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	/* owner rulings 44 and 45: 25 % is low, a warning, and the shift is
+	 * taken; the derived critical threshold follows parameter 26 (30 / 2
+	 * = 15) and refuses under it */
+	zassert_equal(radiant_act_critical_threshold(&fx.core), 15);
 	radiant_act_set_battery(&fx.core, 25);
+	zassert_true(radiant_act_battery_low(&fx.core));
+	expect(shift(1), RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(500);
+	radiant_act_set_battery(&fx.core, 14);
 	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BATTERY);
+}
+
+/* Owner ruling 45: an explicit critical threshold (the manufacturer's)
+ * stays below the low one when parameter 26 lowers it: clamped to low - 1;
+ * a low raised again gives the explicit value back. */
+ZTEST(act_shifting, test_r45_explicit_critical_under_parameter_26)
+{
+	int app;
+
+	defaults();
+	start();
+	fx.core.cfg.critical_battery = 8;
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	app = pair(RADIANT_ACT_WINDOW_APP, ADDR2);
+	zassert_equal(radiant_act_critical_threshold(&fx.core), 8);
+	set_param(app, RADIANT_ACT_SHIFTING_P_LOW_BATTERY, 6,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(radiant_act_critical_threshold(&fx.core), 5);
+	radiant_act_set_battery(&fx.core, 5);
+	expect(shift(1), RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(500);
+	radiant_act_set_battery(&fx.core, 4);
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BATTERY);
+	set_param(app, RADIANT_ACT_SHIFTING_P_LOW_BATTERY, 40,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(radiant_act_critical_threshold(&fx.core), 8);
+}
+
+/* Owner ruling 44: a shift in progress when the battery becomes critical
+ * finishes (a derailleur between sprockets drops the chain); new shifts
+ * are refused. The automation's shift is refused already at low. */
+ZTEST(act_shifting, test_r44_shift_in_flight_finishes_at_critical)
+{
+	struct radiant_act_proc *p;
+
+	defaults();
+	start();
+	p = shift(1);
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	radiant_act_set_battery(&fx.core, 3);
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(500);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED, "%u", p->state);
+	zassert_equal(fx.gc.gear, 5);
+	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BATTERY);
+	expect(shift(-1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BATTERY);
+	radiant_act_set_battery(&fx.core, 8);
+	zassert_true(radiant_act_set_mode(&fx.core, RADIANT_ACT_MODE_AUTOMATIC,
+					  RADIANT_ACT_LOCAL, 0));
+	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 7, 1),
+		      "low: the automation waits");
+	radiant_act_set_battery(&fx.core, 80);
+	zassert_true(radiant_act_shifting_automatic(&fx.core, fx.now, 7, 1));
 }
 
 /* ── 3.8: automation ────────────────────────────────────────────────────── */

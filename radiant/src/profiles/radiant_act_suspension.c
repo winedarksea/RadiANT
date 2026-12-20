@@ -192,8 +192,11 @@ static void change(struct radiant_act_core *c, struct radiant_act_proc *p,
 		   uint8_t target)
 {
 	struct radiant_act_susp *s = susp_of(c);
+	/* owner ruling 44: a change to the fallback setting, the safe state,
+	 * passes a critical battery */
+	bool safe = !s->cfg.fallback_hold && target == s->cfg.fallback_setting;
 
-	if (radiant_act_motion_gate(c, p, true, false, false)) {
+	if (radiant_act_motion_gate(c, p, !safe, false, false)) {
 		return;
 	}
 	radiant_act_supersede_motion(c, p);
@@ -426,11 +429,15 @@ static void drop_procedures(struct radiant_act_core *c)
  * own fallback to its safe setting goes on under a fault or a low
  * battery. Default for the least damage (owner ruling 2026-12-19): a
  * commanded change stops, since a damper between two settings is still
- * rideable and a faulty valve drive pushed on is not. */
+ * rideable and a faulty valve drive pushed on is not. A low battery is a
+ * warning (owner ruling 44): a commanded change goes on, and stops when the
+ * battery becomes critical. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
-	(void)c;
+	if (reason == R(BATTERY) && radiant_act_battery_warns(c)) {
+		return true;
+	}
 	return p->slot == RADIANT_ACT_COMPONENT &&
 	       (reason == R(FAULT) || reason == R(BATTERY));
 }

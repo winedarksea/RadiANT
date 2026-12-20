@@ -992,7 +992,7 @@ parameters in v1, promoted once two makers have exposed them
 | 23 | Automatic chord entry (section 3.5, rule 5): 0 off, 1 on | uint8 | 0-1 | **1** |
 | 24 | Long press time | uint8, 10 ms | 20-200 (0.2-2 s) | **50 (500 ms)** |
 | 25 | Double press window: from the first press's *released* to the second *pressed* | uint8, 10 ms | 10-100 (0.1-1 s) | **30 (300 ms)** |
-| 26 | Low-battery threshold (section 6, rule 2) | uint8, 1 % | 1-50 | The maker's |
+| 26 | Low-battery threshold (section 6, rule 2): a warning below it; the critical threshold is half of it unless the maker set one | uint8, 1 % | 1-50 | The maker's |
 
 Every timing is measured at the gear changer, on the arrival of the
 messages. **The bold defaults are one common preset** (section 3.5), so two
@@ -1055,9 +1055,18 @@ The gear changer enforces these itself, whoever commands it.
 
 1. **Communication loss: hold the gear.** Nothing moves when levers go
    quiet. Only a hold in progress ends (section 3.5, rule 2).
-2. **Low battery: hold the gear.** Below the threshold new shifts are
-   *blocked: battery*. A maker may declare a last shift to a chosen gear
-   before that point. The gear is never lost because power went.
+2. **Low battery: a warning; critical battery: hold the gear** (owner
+   rulings 44 and 45, 2026-12-19). Below the low threshold (parameter 26)
+   the battery is a warning: the rider's shifts are taken, and only the
+   automatic shifts (section 3.8) wait. Below the critical threshold new
+   shifts are *blocked: battery*, and a shift in progress finishes (a
+   derailleur stopped between sprockets drops the chain). The critical
+   threshold is the maker's; unset, it is half of the low one (rounded
+   down, at least 1 %) and follows parameter 26 when that changes. A
+   critical threshold the maker set stays below the low one: at or above
+   it, it is taken as low - 1. A maker may declare a last shift to a
+   chosen gear before that point. The gear is never lost because power
+   went.
 3. **A local control is the maker's choice** (owner ruling 2026-12-14): a
    way to change gear at the gear changer with no lever, no app and no
    radio. It may be a button (SRAM's rear derailleur shifts harder on one

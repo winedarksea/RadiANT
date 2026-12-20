@@ -499,6 +499,10 @@ struct radiant_act_kind_ops {
 
 /* ── Configuration and hooks ────────────────────────────────────────────── */
 
+/* cfg.critical_battery not set by the manufacturer: half of low (owner
+ * ruling 45) */
+#define RADIANT_ACT_CRITICAL_DERIVED 0xFFu
+
 struct radiant_act_config {
 	uint8_t kind;
 	uint8_t device_type;       /* 0: from the kind */
@@ -520,7 +524,11 @@ struct radiant_act_config {
 	uint8_t battery;
 	uint8_t low_battery;
 	/* below it the battery is critical, likely to fail the action (owner
-	 * ruling 43; always low too): 5 % by radiant_act_config_defaults() */
+	 * ruling 43; always low too). The manufacturer's (owner ruling 45):
+	 * RADIANT_ACT_CRITICAL_DERIVED, radiant_act_config_defaults()'s, is
+	 * half the low threshold, following it when it changes (the gear
+	 * changer's parameter 26); an explicit value is clamped below low
+	 * (radiant_act_critical_threshold) */
 	uint8_t critical_battery;
 	uint16_t position;         /* the position declaration's value */
 	uint8_t latency_radiant;
@@ -888,11 +896,22 @@ void radiant_act_last(const struct radiant_act_core *c, uint8_t *state,
 		      uint8_t *slot);
 bool radiant_act_battery_low(const struct radiant_act_core *c);
 /* Owner ruling 43: a battery so low it is likely to fail the action (common
- * page 82's *critical*): below cfg.critical_battery, and always low too. A
- * lost reading is neither (ruling 4). A low battery is a warning a rider
- * may override where the kind lets them (aero); a critical one keeps the
- * element at its fallback and *at fallback* set through any command. */
+ * page 82's *critical*): below radiant_act_critical_threshold(), and always
+ * low too. A lost reading is neither (ruling 4). A low battery is a warning:
+ * every kind takes the rider's moves (owner ruling 44); a critical one
+ * refuses them (*blocked: battery*) but for a move to the safe state, and
+ * keeps an element with a battery fallback at it and *at fallback* set
+ * through any command. */
 bool radiant_act_battery_critical(const struct radiant_act_core *c);
+/* Low but not critical (owner ruling 44): the warning level, where a
+ * rider's move is taken and the maker's automation is still refused. */
+bool radiant_act_battery_warns(const struct radiant_act_core *c);
+/* The critical threshold in force, % (owner ruling 45): the manufacturer's
+ * cfg.critical_battery, clamped below cfg.low_battery (to low - 1, and to 1
+ * when low is 1); or, for RADIANT_ACT_CRITICAL_DERIVED, low / 2 rounded
+ * down and at least 1 when low is at least 1. Read at each use, so a low
+ * threshold changed at run time (parameter 26) carries it along. */
+uint8_t radiant_act_critical_threshold(const struct radiant_act_core *c);
 struct radiant_act_slot *radiant_act_slot_of(struct radiant_act_core *c,
 					     uint8_t index);
 struct radiant_act_proc *radiant_act_proc_at(struct radiant_act_core *c,

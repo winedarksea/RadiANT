@@ -168,14 +168,15 @@ static double spin_ms(const struct radiant_act_fan *f, uint8_t target)
 	return fabs_((double)target - f->speed) / 100.0 * rate;
 }
 
-/* Fan._go: the battery guard (an increase below the threshold), the motion
- * guards, then the new requested speed. */
+/* Fan._go: the battery guard (an increase below the critical threshold:
+ * a low battery is a warning, owner ruling 44), the motion guards, then the
+ * new requested speed. */
 static void go(struct radiant_act_core *c, struct radiant_act_proc *p,
 	       uint8_t target)
 {
 	struct radiant_act_fan *f = fan_of(c);
 
-	if (radiant_act_battery_low(c) && target > f->requested) {
+	if (radiant_act_battery_critical(c) && target > f->requested) {
 		radiant_act_set(c, p, ST(BLOCKED), R(BATTERY), -1, -1);
 		return;
 	}
@@ -252,13 +253,18 @@ static void stop_motion(struct radiant_act_core *c)
 /* Fan.motion_survives: a fault or a low battery refuses increases only
  * (12.6); a decrease goes on. Default for the least damage (owner ruling
  * 2026-12-19): slowing a faulty or starved motor is safe, speeding it up is
- * not; the lock stops either. */
+ * not; the lock stops either. A low battery is a warning (owner ruling 44):
+ * the rider's increase goes on, and stops when the battery becomes
+ * critical; the automation's, refused at low, stops at low. */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
 	const struct radiant_act_fan *f = fan_of(c);
 
-	(void)p;
+	if (reason == R(BATTERY) && p->slot != RADIANT_ACT_COMPONENT &&
+	    radiant_act_battery_warns(c)) {
+		return true;
+	}
 	return (reason == R(FAULT) || reason == R(BATTERY)) &&
 	       (double)f->requested <= f->speed;
 }
@@ -552,7 +558,9 @@ bool radiant_act_fan_automatic(struct radiant_act_core *c, radiant_act_ms_t now,
 	}
 	before = f->requested;
 	target = radiant_act_fan_accepted(f, target > 100u ? 100u : target);
-	/* the guards of go(): an increase on low battery is refused (12.6) */
+	/* the guards of go(), with the automation's battery threshold: an
+	 * increase on a low battery is refused (12.6; the rider's only at
+	 * critical, owner ruling 44) */
 	if ((radiant_act_battery_low(c) && target > f->requested) ||
 	    gate_refuses(c, (double)target <= f->speed)) {
 		return false;
