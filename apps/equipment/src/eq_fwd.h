@@ -66,6 +66,17 @@ extern "C" {
 #define EQ_FWD_REFRESH_MS 1000
 #define EQ_FWD_RC_MS      1000   /* Request Control's maximum age */
 #define EQ_FWD_RC_RETRY_MS 1500  /* a Request Control unanswered: again */
+/* An unconfirmed grouping: Request Control and Set Role tried this often,
+ * each while the member is heard, before it is given up (group again). */
+#define EQ_FWD_VERIFY_TRIES 8u
+
+/* eq_fwd_primary_verified() */
+enum {
+	EQ_FWD_VERIFY_NONE = 0, /* a confirmed grouping: nothing to verify */
+	EQ_FWD_VERIFY_PENDING,  /* waiting for the member */
+	EQ_FWD_VERIFY_OK,       /* the slot is the member's coordinator slot */
+	EQ_FWD_VERIFY_FAILED,   /* it is not: the pairing must be repeated */
+};
 
 struct eq_fwd_counts {
 	uint32_t sent;          /* bursts handed to the radio */
@@ -115,6 +126,13 @@ struct eq_fwd_primary {
 	uint32_t rc_counter;
 	uint32_t rc_session;
 	int64_t rc_t;
+	/* An unconfirmed grouping being verified (eq_fwd_primary_verify_role) */
+	uint8_t verify;         /* EQ_FWD_VERIFY_* */
+	bool vr_out;
+	uint32_t vr_counter;
+	int64_t vr_t;
+	uint8_t vr_tries;
+	uint32_t vr_heard;      /* n.heard at the last try */
 	struct eq_fwd_counts n;
 };
 
@@ -144,8 +162,16 @@ void eq_fwd_primary_member_pages(const struct eq_fwd_primary *p, int64_t now,
 				 int64_t max_age_ms, const uint8_t **p1,
 				 const uint8_t **p2);
 /* True when the member's slot has its control session for the session the
- * primary knows: forwarding can start. */
+ * primary knows (and an unconfirmed grouping was confirmed): forwarding can
+ * start. */
 bool eq_fwd_primary_ready(const struct eq_fwd_primary *p);
+/* The grouping was made by buttons but its Set Controller Role went
+ * unanswered after the old slot may have gone (EQ_GPAIR_UNCONFIRMED): when
+ * the member is back, Request Control and Set Role on the slot again
+ * confirm it before anything is forwarded (review finding 04). */
+void eq_fwd_primary_verify_role(struct eq_fwd_primary *p);
+/* EQ_FWD_VERIFY_* */
+uint8_t eq_fwd_primary_verified(const struct eq_fwd_primary *p);
 /* True when the channel should run at its fast rate for the link (a
  * forwarded command not yet answered). */
 bool eq_fwd_primary_busy(const struct eq_fwd_primary *p);

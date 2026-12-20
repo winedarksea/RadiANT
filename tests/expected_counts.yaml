@@ -681,7 +681,10 @@ min_scenarios: 92
 # unlocked front skips the rear it tracks after EQ_FWD_SKIP_MS: not before, after, not once
 # locked, the set let go on the lock and on a regrouping, the wrap back to its own rear,
 # not when ungrouped): 31385 + 7.
-min_testcases: 31392
+# 2026-12-19 (bluefin f7f, wip/ec-7f): review findings 04 and 11, +3: equipment.fwd's
+# eq_gpair suite +3 (a fifth skipped candidate then the front; a lost Set Role answer
+# recovered by the link; an unconfirmed grouping that fails says so): 31392 + 3.
+min_testcases: 31395
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1710,7 +1713,9 @@ min_cases.equipment.glue.l4_all: 14
 # 2026-12-19 (bluefin f7f, wip/ec-7f): +7, owner ruling 31 - a grouped front not locked
 # after EQ_FWD_SKIP_MS skips the rear it tracks (not before, after, not once locked, let go
 # on the lock and on a regrouping, the wrap back to its own rear, not when ungrouped).
-min_cases.equipment.fwd: 35
+# 2026-12-19 (bluefin f7f, wip/ec-7f): +3, review findings 04 (a lost Set Role answer kept
+# and confirmed on the link, or reported) and 11 (4 radio exclusions, a fifth candidate).
+min_cases.equipment.fwd: 38
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

@@ -480,8 +480,28 @@ a shell stays for factory pairing.
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
 | The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join | The slot stays a configuration app slot |
-| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays | A pending slot is freed after 10 s. A confirmed slot that never became the coordinator stays a configuration app slot |
-| Grouping again | Replaces its grouping only once the new one is made; a failure keeps the old one | Follows the new coordinator slot; the old one is removed (step 5) |
+| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays. Set Role after the old slot was removed, or may have been: *grouped, not confirmed* (below) | A pending slot is freed after 10 s. A confirmed slot that never became the coordinator stays a configuration app slot |
+| Grouping again | Replaces its grouping once the new one is made. A failure before the old slot is removed keeps the old one. Once the old slot may be gone, a Set Role with no answer keeps the new one, not confirmed (below); a refused Set Role means the pairing must be repeated | Follows the new coordinator slot; the old one is removed (step 5) |
+
+**A lost answer to Set Role** (review finding 04, 2026-12-19). When the
+rear regroups with the same front, the old slot goes (step 5) before Set
+Role. If Set Role then gets no answer, the front may have run it and
+followed the new slot, so the old record no longer works. The rear keeps
+the new record, stores that it is not confirmed, and shows *grouped, not
+confirmed*. When the front is back on the forwarding link, the rear sends
+Request Control and then Set Role on the new slot again, and forwards
+nothing until one of them answers:
+
+- *completed*: the slot was still a configuration app slot, and it is the
+  coordinator now;
+- *rejected: not permitted*: the slot has already left the configuration
+  app role, which only this key's own Set Role does, so it is the
+  coordinator;
+- anything else, or 8 tries while the front is heard but does not answer
+  the slot's key: the rear reports that **the pairing must be repeated**.
+
+A front that did not run Set Role has no coordinator slot and says nothing
+upstream, so the rear waits for it and keeps showing *not confirmed*.
 
 **Room.** Page 60 byte 6 counts the room for the window's role, the
 configuration app. The slot becomes a coordinator, after which the front

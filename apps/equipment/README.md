@@ -195,6 +195,12 @@ each change: on the rear *looking for the front's window*, *exchanging
 keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
 found*, *table full* or *refused: not stationary*; on the front *joined,
 the primary's slot is N* or *the window ended, no primary joined*. A
+regrouping whose Set Role answer was lost after the old slot was removed
+ends *grouped, not confirmed*. The rear keeps the new record (settings
+`eq/gver` marks it), confirms the slot with the front on the link before it
+forwards anything, and logs *confirmed* or *the pairing must be repeated*.
+The search channel's exclusion list takes the 4 most recent gear changers
+left out, and the pairer refuses the older ones itself. A
 board with one light shows them with the patterns of
 `docs/radiant-dual-radio.md` 5.5. `eq gear coordinator` and `eq gear
 member` stay for factory pairing.

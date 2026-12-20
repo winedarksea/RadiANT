@@ -415,6 +415,9 @@ static void lst_found(void)
 
 /* The opening channel's exclusion list: the rears skipped, when it searches
  * on the wildcard; none otherwise. */
+BUILD_ASSERT(EQ_FWD_SKIP_MAX <= 4u,
+	     "a channel's exclusion list holds 4 on either backend");
+
 static void lst_exclude(uint16_t dn)
 {
 	struct eq_fwd_skip s;
@@ -828,6 +831,11 @@ static struct eq_fwd_primary fwd;  /* under the core lock */
 static struct fwd_rec fwd_rec;
 static bool fwd_have;
 static int fwd_store_rc;
+/* Under the core lock: the record is a grouping by buttons whose Set Role
+ * went unanswered (EQ_GPAIR_UNCONFIRMED, "eq/gver" holds its slot): the
+ * link confirms it with the front before it forwards (review finding 04). */
+static bool fwd_unverified;
+static bool fwd_verify_told;
 K_MSGQ_DEFINE(fwd_q, sizeof(struct fwd_up), 8, 4);
 static uint32_t fwd_dropped;
 /* radiant's event thread only: a tagged page 33 burst being taken */
@@ -863,13 +871,53 @@ static void fwd_start(struct radiant_act_core *c)
 	eq_fwd_primary_init(&fwd, fwd_rec.key, fwd_rec.slot, fwd_rec.devnum,
 			    fwd_rec.end, fwd_persist, NULL);
 	fwd.clock = eq_now;
+	if (fwd_unverified) {
+		eq_fwd_primary_verify_role(&fwd);
+	}
 	(void)radiant_act_shifting_attach_member(c, 1, RADIANT_ACT_SHIFTING_FRONT,
 						 true, &eq_fwd_link, &fwd);
 }
 
+static int fwd_ver_load_cb(const char *key, size_t len,
+			   settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	uint8_t slot;
+
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len == 1u && read_cb(cb_arg, &slot, 1u) == 1 && fwd_have &&
+	    slot == fwd_rec.slot) {
+		fwd_unverified = true;
+	}
+	return 0;
+}
+
+/* A record that needs no confirmation (under the core lock). */
+static __maybe_unused void fwd_verified(void)
+{
+	if (fwd_unverified) {
+		fwd_unverified = false;
+		(void)settings_delete("eq/gver");
+	}
+	fwd_verify_told = false;
+}
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+static void gp_verify_fn(struct k_work *w);
+static K_WORK_DEFINE(gp_verify_work, gp_verify_fn);
+#endif
+
 bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
-	return fwd_have && eq_fwd_primary_take(&fwd, now, out);
+	bool have = fwd_have && eq_fwd_primary_take(&fwd, now, out);
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	if (fwd_unverified && !fwd_verify_told &&
+	    eq_fwd_primary_verified(&fwd) != EQ_FWD_VERIFY_PENDING) {
+		(void)k_work_submit(&gp_verify_work);
+	}
+#endif
+	return have;
 }
 
 static void fwd_fn(struct k_work *w)
@@ -1064,13 +1112,14 @@ static bool gp_message(const struct radiant_ant_msg *msg)
  * would see it once in 31 steps. Proximity and a lowered power (28.1.2). */
 static int gp_chan_open(void)
 {
-	uint16_t ex[RADIANT_ACT_PAIRER_EXCLUDE];
+	uint16_t ex[EQ_ID_LIST_MAX];
 	const uint16_t *list;
 	uint8_t n;
 	int rc;
 
 	(void)eq_lock();
-	n = eq_gpair_excluded(&gp, &list);
+	/* the 4 most recent: an older one is refused in gp_heard() */
+	n = eq_gpair_excluded_radio(&gp, &list);
 	memcpy(ex, list, sizeof(ex[0]) * n);
 	eq_unlock();
 	(void)radiant_ant_channel_unassign(GP_CH);
@@ -1222,8 +1271,10 @@ static void gp_heard(int64_t now, const uint8_t *data, uint8_t len)
 
 /* The grouping made: what `eq gear member` stores, and forwarding starts
  * on it (under the core lock). Not stored: it runs from RAM, and the first
- * counter block it reserves stores it (fwd_persist). */
-static void gp_apply(const struct eq_gpair_old *res)
+ * counter block it reserves stores it (fwd_persist). `unconfirmed`: its
+ * Set Role went unanswered (EQ_GPAIR_UNCONFIRMED); "eq/gver" says so until
+ * the link confirms it. */
+static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 {
 	struct fwd_rec r = {
 		.devnum = res->devnum, .slot = res->slot, .end = res->end,
@@ -1233,8 +1284,46 @@ static void gp_apply(const struct eq_gpair_old *res)
 	gp_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
 	fwd_rec = r;
 	fwd_have = true;
+	if (unconfirmed) {
+		fwd_unverified = true;
+		fwd_verify_told = false;
+		(void)settings_save_one("eq/gver", &r.slot, 1u);
+	} else {
+		fwd_verified();
+	}
 	fwd_start(core);
 	memset(&r, 0, sizeof(r));
+}
+
+/* The link has confirmed an unconfirmed grouping, or found it does not
+ * work: said once. */
+static void gp_verify_fn(struct k_work *w)
+{
+	uint8_t v;
+	uint16_t dn;
+	uint8_t slot;
+
+	ARG_UNUSED(w);
+	(void)eq_lock();
+	v = eq_fwd_primary_verified(&fwd);
+	dn = fwd_rec.devnum;
+	slot = fwd_rec.slot;
+	if (!fwd_unverified || fwd_verify_told || v == EQ_FWD_VERIFY_PENDING) {
+		eq_unlock();
+		return;
+	}
+	if (v == EQ_FWD_VERIFY_FAILED) {
+		fwd_verify_told = true;  /* kept: verified again at boot */
+	} else {
+		fwd_verified();
+	}
+	eq_unlock();
+	if (v == EQ_FWD_VERIFY_FAILED) {
+		LOG_ERR("gear grouping: the front did not confirm slot %u: "
+			"the pairing must be repeated", slot);
+	} else {
+		LOG_INF("gear grouping: confirmed, member #%u slot %u", dn, slot);
+	}
 }
 
 static void gp_step(int64_t now)
@@ -1249,9 +1338,10 @@ static void gp_step(int64_t now)
 	active = eq_gpair_active(&gp);
 	/* the pairer dropped its candidate (no window in 2.5 s) */
 	reopen = gp_master != 0u && eq_gpair_searching(&gp);
-	if (st == EQ_GPAIR_GROUPED && eq_gpair_result(&gp, &res)) {
+	if ((st == EQ_GPAIR_GROUPED || st == EQ_GPAIR_UNCONFIRMED) &&
+	    eq_gpair_result(&gp, &res)) {
 		gp_paused = false;
-		gp_apply(&res);
+		gp_apply(&res, st == EQ_GPAIR_UNCONFIRMED);
 		eq_gpair_wipe(&gp);
 		memset(&res, 0, sizeof(res));
 	} else if (!active && gp_paused) {
@@ -1271,6 +1361,13 @@ static void gp_step(int64_t now)
 				"(store %d)", fwd_rec.devnum, fwd_rec.slot,
 				gp.old_removed ? ", old slot removed" : "",
 				gp_store_rc);
+		} else if (st == EQ_GPAIR_UNCONFIRMED) {
+			LOG_WRN("gear grouping: member #%u slot %u, %s",
+				fwd_rec.devnum, fwd_rec.slot,
+				eq_gpair_state_name(st));
+		} else if (st == EQ_GPAIR_FAILED && eq_gpair_old_gone(&gp)) {
+			LOG_ERR("gear grouping: failed after the old slot was "
+				"removed: the pairing must be repeated");
 		} else {
 			LOG_INF("gear grouping: %s", eq_gpair_state_name(st));
 		}
@@ -1775,6 +1872,8 @@ static int init(struct radiant_act_core *c)
 #if defined(FWD_PRIMARY)
 	(void)settings_load_subtree_direct("eq/gfwd", fwd_load_cb, NULL);
 	if (fwd_have) {
+		(void)settings_load_subtree_direct("eq/gver", fwd_ver_load_cb,
+						   NULL);
 		fwd_start(c);
 	}
 #endif
@@ -1862,6 +1961,10 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 			    "%u heard, %u results, %u refused, store %d",
 			    fwd_rec.devnum, fwd_rec.slot,
 			    eq_fwd_primary_ready(&fwd) ? "ready"
+			    : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_FAILED
+				    ? "not confirmed: group again"
+			    : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_PENDING
+				    ? "confirming the grouping"
 			    : fwd.ctl.have_session ? "asking control"
 						   : "no session",
 			    fwd.n.commands, fwd.n.sent, fwd.n.heard,
@@ -2037,6 +2140,7 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 	if (rc == 0) {
 		fwd_rec = r;
 		fwd_have = true;
+		fwd_verified();          /* factory pairing: as given */
 		fwd_start(core);
 	}
 	eq_unlock();
