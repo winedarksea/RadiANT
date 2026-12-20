@@ -662,7 +662,13 @@ min_scenarios: 92
 # dongle_thread.act_ctrl +3, equipment.fwd +2: 31319 + 10.
 # merge (wip/ec-6v over 230bc094): 31340 + 10.
 # merge (wip/ec-6v over dc3fe8f7): 31355 + 10.
-min_testcases: 31365
+# 2026-12-19 (bluefin y7y, wip/ec-7y): accepted follow-ups, +9: equipment.fwd +4 (the
+# front's listening lock learnt from the primary's verified burst, only by its key, let
+# go on a regrouping, the stored record), dongle_thread.act_link +4 (a raw burst carries
+# its age, is dropped past it or after its result; act_link_forget's result callback
+# cannot leave a command behind), remote.ble +1 (a new pairing while joining cleans up):
+# 31365 + 9.
+min_testcases: 31374
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1677,7 +1683,9 @@ min_cases.equipment.glue.l4_all: 14
 # a remote window, two rears, table full, regrouping (and a reused slot), the member's slot,
 # a front gone quiet during the keys and during the join.
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +2, a steady front gear stays known, the pages age apart (review 11).
-min_cases.equipment.fwd: 23
+# 2026-12-19 (bluefin y7y, wip/ec-7y): +4, the front's listening lock (learnt, only by the
+# primary's key, let go on a regrouping, the stored record).
+min_cases.equipment.fwd: 27
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -1695,7 +1703,8 @@ min_cases.remote.multi: 10
 # with the lever route vectors of tools/gen_lever_route_vectors.py.
 # 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence
 # and press id continuity over a reboot, late responses drained or the link reset).
-min_cases.remote.ble: 23
+# 2026-12-19 (bluefin y7y, wip/ec-7y): 24, a new pairing while joining cleans up as a lost link.
+min_cases.remote.ble: 24
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
@@ -1713,4 +1722,7 @@ min_cases.dongle_thread.act_ctrl: 40
 # 21 with wip/ec-6d (review aca88931 finding 02: a command never reaches the radio
 # after its result or past the age a burst can say; lost vs unknown by what the
 # radio took).
-min_cases.dongle_thread.act_link: 21
+# 2026-12-19 (bluefin y7y, wip/ec-7y): 25, raw (fan sink) bursts by the same rule (their age
+# at the hand-off, dropped past it or after their result), and act_link_forget's result
+# callback cannot leave a command behind.
+min_cases.dongle_thread.act_link: 25

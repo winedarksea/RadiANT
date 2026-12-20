@@ -466,6 +466,36 @@ ZTEST(rm_ble, test_call_without_window)
 	zassert_equal(rm_ble_input(&b, now, 0, true), -ENOTCONN, "not joined");
 }
 
+/* A new pairing while the join is half done: the link ends there as a lost
+ * one does - its join items, its writes in flight and its held controls go
+ * at once (the disconnection then comes while advertising, which only
+ * advertises), so nothing of the old join is left to go out, out of order,
+ * on the next link. */
+ZTEST(rm_ble, test_pair_while_joining_cleans_up)
+{
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rm_ble_pair(&b, now));
+	run(200);
+	zassert_ok(connect());
+	zassert_equal(b.state, RM_BLE_JOINING);
+	run(20);                          /* a description step or two */
+	zassert_equal(b.state, RM_BLE_JOINING);
+	zassert_true(b.q_n != 0u && b.out, "a join step written, unanswered");
+	(void)rm_ble_pair(&b, now);       /* the button again */
+	zassert_equal(b.state, RM_BLE_ADVERTISING);
+	zassert_equal(b.q_n, 0u, "the half-done join's items went");
+	zassert_false(b.out);
+	zassert_equal(b.fl_n, 0u, "nothing written on the old link is answered");
+	zassert_true(air.want_disconnect);
+	run(100);
+	zassert_false(air.connected);
+	zassert_true(air.advertising && air.call, "the call goes on");
+	zassert_equal(b.state, RM_BLE_ADVERTISING);
+	zassert_equal(b.q_n, 0u, "nothing waits for the next link");
+	zassert_equal(air.requests, 0, "the old join never got to Request Control");
+}
+
 /* The component lost the description: Request Control is refused, the
  * lever describes once and asks again. */
 ZTEST(rm_ble, test_reconnect_describes_when_refused)

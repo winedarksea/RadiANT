@@ -25,7 +25,10 @@
  *
  * Device 4 with CONFIG_EQUIPMENT_SHIFTING_LISTEN hears the rear's page 1 on
  * a slave channel (3.7): at 8190 counts, at 273 once it sees a shift, back
- * to 8190 once it loses the rear.
+ * to 8190 once it loses the rear. With CONFIG_EQUIPMENT_SHIFTING_LINK, once
+ * grouped it listens to the grouped rear only: the first burst its
+ * coordinator slot's key verifies locks the channel to that rear's device
+ * number ("eq/glst", eq_fwd.h), until a regrouping or an ungrouping.
  *
  * With CONFIG_EQUIPMENT_BLE the GATT service gets Gear Changer Data
  * (0x0170): read, and notified when it changes.
@@ -226,6 +229,7 @@ struct lst_ev {
 
 K_MSGQ_DEFINE(lst_q, sizeof(struct lst_ev), 8, 4);
 static uint16_t lst_period;      /* the period open (0: not open) */
+static uint16_t lst_open_dn;     /* the device number it was opened with */
 static uint16_t lst_want = RADIANT_ACT_PERIOD_STANDBY;
 static int lst_last_count = -1;  /* the rear's last shift count heard */
 static uint32_t lst_heard;
@@ -234,6 +238,7 @@ static int lst_rc;
 
 static void lst_open_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(lst_open_work, lst_open_fn);
+static uint16_t lst_devnum(void);
 
 static void lst_open_fn(struct k_work *w)
 {
@@ -244,8 +249,8 @@ static void lst_open_fn(struct k_work *w)
 	rc = radiant_ant_channel_assign(LST_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
 					0u, 0u);
 	if (rc == 0) {
-		rc = radiant_ant_channel_id_set(LST_CH,
-						CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM,
+		lst_open_dn = lst_devnum();
+		rc = radiant_ant_channel_id_set(LST_CH, lst_open_dn,
 						RADIANT_ACT_SHIFTING_DEVICE_TYPE,
 						EQ_TRANS_TYPE);
 	}
@@ -280,11 +285,18 @@ static void lst_follow(uint16_t period)
 }
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+#include <zephyr/settings/settings.h>
+
 #include "eq_fwd.h"
 
 /* The member's end of the link (under the core lock), and the upstream
  * message with the radio (the eq work item only). */
 static struct eq_fwd_member mem = { .slot = 0xFF };
+/* The rear the listening channel follows once grouped (under the core
+ * lock; eq_fwd.h): stored as "eq/glst" by lst_lock_fn. */
+static struct eq_fwd_lock lst_lock = { .slot = 0xFF };
+static bool lst_unlocked;        /* under the core lock: search again */
+static int lst_lock_rc;
 static uint8_t up_blk[16];
 static bool up_busy;
 static bool up_blk1_pending;
@@ -292,6 +304,52 @@ static int64_t up_t;
 /* An upstream message whose end never came (an event lost to a full
  * queue, a block the radio would not take): given up after this. */
 #define UP_STUCK_MS 1000
+
+/* The lock changed: store it (or delete it), and after an unlock close the
+ * channel, which reopens searching for any rear (lst_open_fn). On the
+ * system work queue, as the channel's other work. */
+static void lst_lock_fn(struct k_work *w)
+{
+	struct eq_fwd_lock k;
+	bool reopen;
+
+	ARG_UNUSED(w);
+	(void)eq_lock();
+	k = lst_lock;
+	reopen = lst_unlocked;
+	lst_unlocked = false;
+	eq_unlock();
+	lst_lock_rc = k.devnum != 0u ? settings_save_one("eq/glst", &k, sizeof(k))
+				     : settings_delete("eq/glst");
+	if (reopen && lst_period != 0u) {
+		(void)radiant_ant_channel_close(LST_CH);
+	}
+}
+
+static K_WORK_DEFINE(lst_lock_work, lst_lock_fn);
+
+/* The member's slot is now `slot` (under the core lock): a lock learnt under
+ * another slot (a regrouping, an ungrouping) is let go. */
+static void lst_member_slot(uint8_t slot)
+{
+	if (eq_fwd_lock_follow(&lst_lock, slot)) {
+		lst_unlocked = true;
+		(void)k_work_submit(&lst_lock_work);
+	}
+}
+
+static int lst_lock_load_cb(const char *key, size_t len,
+			    settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	struct eq_fwd_lock k;
+
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len == sizeof(k) && read_cb(cb_arg, &k, sizeof(k)) == sizeof(k)) {
+		lst_lock = k;
+	}
+	return 0;
+}
 
 /* The primary's coordinator slot, as stored (the app route). */
 static uint8_t coordinator_slot(const struct radiant_act_core *c)
@@ -332,6 +390,7 @@ static void mem_follow(struct radiant_act_core *c)
 	}
 	radiant_act_shifting_set_primary_slot(c, slot);
 	eq_fwd_member_init(&mem, slot);
+	lst_member_slot(slot);
 	if (slot != 0xFFu) {
 		gp_joined = true;
 		LOG_INF("gear grouping: joined, the primary's slot is %u", slot);
@@ -418,6 +477,23 @@ static void mem_synced(void)
 }
 #endif /* CONFIG_EQUIPMENT_SHIFTING_LINK */
 
+/* The rear to listen to: once grouped, the grouped rear (eq_fwd.h's lock);
+ * else CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM (0: the first found). */
+static uint16_t lst_devnum(void)
+{
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+	uint16_t dn;
+
+	(void)eq_lock();
+	dn = eq_fwd_lock_devnum(&lst_lock, mem.slot,
+				CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM);
+	eq_unlock();
+	return dn;
+#else
+	return CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM;
+#endif
+}
+
 static void lst_fn(struct k_work *w)
 {
 	struct lst_ev e;
@@ -442,19 +518,43 @@ static void lst_fn(struct k_work *w)
 			mem_synced();
 #endif
 			lst_last_count = -1;
-			lst_follow(RADIANT_ACT_PERIOD_STANDBY);
+			if (lst_period != 0u && lst_devnum() != lst_open_dn) {
+				/* opened before the lock was learnt: the search
+				 * goes on for the locked rear only, not for any
+				 * rear that happens to transmit page 1 nearby */
+				lst_want = RADIANT_ACT_PERIOD_STANDBY;
+				(void)radiant_ant_channel_close(LST_CH);
+			} else {
+				lst_follow(RADIANT_ACT_PERIOD_STANDBY);
+			}
 			break;
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 		case LST_BURST: {
 			struct radiant_act_proc *p;
+			uint16_t dn = 0u;
+			bool learnt;
 
+			if (e.last != 0u) {
+				uint8_t type;
+				uint8_t tt;
+
+				/* the master tracked, for the lock */
+				if (radiant_ant_channel_id_get(LST_CH, &dn, &type,
+							       &tt) != 0) {
+					dn = 0u;
+				}
+			}
 			g = eq_lock();
 #if defined(GPAIR_FRONT)
 			mem_follow(&g->core);
 #endif
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
+			learnt = eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn);
 			eq_unlock();
+			if (learnt) {
+				(void)k_work_submit(&lst_lock_work);
+			}
 			if (p != NULL) {
 				eq_kick();
 				lst_follow(273u); /* a forwarded command: awake */
@@ -1554,6 +1654,9 @@ static int init(struct radiant_act_core *c)
 
 		radiant_act_shifting_set_primary_slot(c, slot);
 		eq_fwd_member_init(&mem, slot);
+		(void)settings_load_subtree_direct("eq/glst", lst_lock_load_cb,
+						   NULL);
+		lst_member_slot(slot);
 	}
 #endif
 	return 0;
@@ -1648,6 +1751,12 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "primary's slot %u: %u commands, %u sent up, %u failed, "
 		    "%u dropped", mem.slot, mem.n.received, mem.n.relayed,
 		    mem.n.up_failed, mem.n.up_dropped);
+	shell_print(sh, "listening to rear #%u%s (store %d)",
+		    eq_fwd_lock_devnum(&lst_lock, mem.slot,
+				       CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM),
+		    eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
+			    ? ", locked to the grouped rear"
+			    : "", lst_lock_rc);
 #if defined(GPAIR_FRONT)
 	if (core->window == RADIANT_ACT_WINDOW_APP && core->window_until > eq_now()) {
 		shell_print(sh, "grouping: app window open, %lld s left",
@@ -1838,6 +1947,9 @@ static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
 	if (slot >= 0) {
 		radiant_act_shifting_set_primary_slot(core, (uint8_t)slot);
 		eq_fwd_member_init(&mem, (uint8_t)slot);
+		/* a new grouping: any lock goes, even one learnt under this
+		 * slot index before it was removed and given out again */
+		lst_member_slot(0xFFu);
 	}
 	eq_unlock();
 	if (slot < 0) {

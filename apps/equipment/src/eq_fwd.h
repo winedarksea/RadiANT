@@ -205,6 +205,37 @@ bool eq_fwd_member_take(struct eq_fwd_member *m, uint8_t out[16],
 			uint8_t *len);
 void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok);
 
+/* ── The member's listening lock (3.7) ──────────────────────────────────── */
+
+/* The rear the member's listening channel follows once it is grouped: the
+ * device number of the primary that holds coordinator slot `slot`, learnt
+ * from the first page 32 burst that slot's key verified on that channel.
+ * Until then (devnum 0) the channel takes the first rear it finds, which
+ * on a shared rack need not be its own. The front stores it beside its
+ * grouping (settings "eq/glst", the record as it is here); it holds for
+ * that slot only, so a regrouping or an ungrouping lets it go. */
+struct eq_fwd_lock {
+	uint16_t devnum;        /* 0: not locked */
+	uint8_t slot;           /* the coordinator slot it was learnt under */
+	uint8_t reserved;       /* 0 */
+};
+
+/* The device number the listening channel searches for while the member's
+ * slot is `slot`: the lock's, or `unlocked` (the configured one, 0 the
+ * first found). */
+uint16_t eq_fwd_lock_devnum(const struct eq_fwd_lock *k, uint8_t slot,
+			    uint16_t unlocked);
+/* A burst heard on the listening channel while it tracked master `devnum`
+ * (0: not known) ran or was answered as `p` (eq_fwd_member_burst()): `p`
+ * of the member's slot `slot` was verified under that slot's key, so it
+ * came from the member's primary. True when the lock changed (store it). */
+bool eq_fwd_lock_learn(struct eq_fwd_lock *k, uint8_t slot,
+		       const struct radiant_act_proc *p, uint16_t devnum);
+/* The member's slot is now `slot` (a grouping made, replaced or removed,
+ * or the slot a stored lock is loaded against): true when a lock of
+ * another slot was let go (delete the record; search for any rear). */
+bool eq_fwd_lock_follow(struct eq_fwd_lock *k, uint8_t slot);
+
 #ifdef __cplusplus
 }
 #endif
