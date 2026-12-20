@@ -8,6 +8,10 @@
  * sends what radiant_ble_ecomp_core.c queued. See
  * <radiant/radiant_ble_ecomp.h>.
  *
+ * Provenance: this project's own specification (docs/radiant-actuator.md
+ * sections 10.2 and 23) and Zephyr's public Bluetooth host API. No ANT+
+ * document was read.
+ *
  * CONTEXTS. The GATT callbacks, connected, disconnected, security_changed
  * and the pairing hooks run on the Bluetooth RX thread; the application
  * calls the core from its own thread. Both hold `lock` (a k_mutex) around
