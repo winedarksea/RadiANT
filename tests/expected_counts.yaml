@@ -688,6 +688,12 @@ min_scenarios: 92
 # the component's window; an expired offline tap gives its id back), remote.link +2
 # (A down, B down, A up remade with A's release; two quick taps remade as two):
 # 31389 + 4.
+# 2026-12-19 (bluefin d7d, wip/ec-7d): review d55671e7 findings 09 and 10, +5:
+# dongle_thread.act_ctrl +3 (an old tire page 1 does not join a new page 2, the pair in
+# either order and forgotten on silence, the producer end to end),
+# dongle_thread.act_link +2 (a command or the join's Request Control answered while its
+# transfer is open is not resent by a failed transfer event): 31385 + 5.
+# merge (wip/ec-7d over a20b0195): 31393 + 5.
 # 2026-12-19 (bluefin f7f, wip/ec-7f): owner ruling 31, +7: equipment.fwd +7 (a grouped,
 # unlocked front skips the rear it tracks after EQ_FWD_SKIP_MS: not before, after, not once
 # locked, the set let go on the lock and on a regrouping, the wrap back to its own rear,
@@ -696,7 +702,8 @@ min_scenarios: 92
 # eq_gpair suite +3 (a fifth skipped candidate then the front; a lost Set Role answer
 # recovered by the link; an unconfirmed grouping that fails says so): 31392 + 3.
 # merge (wip/ec-7f over a20b0195): 31393 + 7 + 3.
-min_testcases: 31403
+# merge (wip/ec-7f over 1e975641): 31398 + 7 + 3.
+min_testcases: 31408
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1763,7 +1770,9 @@ min_cases.remote.ble: 30
 # wip/ec-5d (unknown vs member missing, busy members, the relay's n/a hold).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +3, a stale tire reading off the bus, the producer end to end
 # (review 12), a held brake not cancelled (review 10).
-min_cases.dongle_thread.act_ctrl: 40
+# 2026-12-19 (bluefin d7d, wip/ec-7d): +3, review d55671e7 finding 09 (a tire page 1 older
+# than 10 s does not join a new page 2; either order; the pair forgotten on silence).
+min_cases.dongle_thread.act_ctrl: 43
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;
@@ -1775,4 +1784,7 @@ min_cases.dongle_thread.act_ctrl: 40
 # 2026-12-19 (bluefin y7y, wip/ec-7y): 25, raw (fan sink) bursts by the same rule (their age
 # at the hand-off, dropped past it or after their result), and act_link_forget's result
 # callback cannot leave a command behind.
-min_cases.dongle_thread.act_link: 25
+# 2026-12-19 (bluefin d7d, wip/ec-7d): +2, review d55671e7 finding 10 (a command, and the
+# join's Request Control, answered while the radio's transfer is open is not resent by a
+# failed transfer event).
+min_cases.dongle_thread.act_link: 27

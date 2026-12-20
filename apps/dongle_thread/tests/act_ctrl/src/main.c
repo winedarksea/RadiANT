@@ -257,6 +257,121 @@ ZTEST(act_kind, test_tire_producer_stale_reading)
 	zassert_is_null(find_value(v, n, ACT_FIELD_MAIN));
 }
 
+/* Review d55671e7 finding 09: the adapter's page pair. A page 1 cached and
+ * not heard for longer than the window (10 s, ruling 33) does not join a
+ * new page 2 of the same SEQ; a fresh one does, in either order. */
+ZTEST(act_kind, test_tire_old_page1_does_not_join)
+{
+	struct radiant_act_tire_p1 p = { .pressure = 3100, .validity = 0 };
+	struct radiant_act_tire_p2 q = { .measurement_age = 0 };
+	struct act_pages c;
+	uint8_t page[8];
+	uint8_t page2[8];
+
+	radiant_act_tire_p1_encode(&p, page);
+	radiant_act_tire_p2_encode(&q, page2);
+	act_pages_reset(&c);
+	zassert_true(act_pages_heard(&c, page, 1000u, 10000u), "first page 1 posts");
+	/* 12 s later only page 2 comes, SEQ 0 both: no join */
+	zassert_true(act_pages_heard(&c, page2, 13000u, 10000u));
+	zassert_false(act_pages_joined(&act_kind_tire, &c, 13000u), "page 1 12 s old");
+	/* the window's edge: heard 10 s ago joins, 10 s + 1 ms does not */
+	act_pages_reset(&c);
+	(void)act_pages_heard(&c, page, 1000u, 10000u);
+	(void)act_pages_heard(&c, page2, 11000u, 10000u);
+	zassert_true(act_pages_joined(&act_kind_tire, &c, 11000u), "10 s: the limit");
+	zassert_false(act_pages_joined(&act_kind_tire, &c, 11001u));
+	/* unchanged repeats are heard, not posted, and keep page 1 recent */
+	act_pages_reset(&c);
+	(void)act_pages_heard(&c, page, 1000u, 10000u);
+	zassert_false(act_pages_heard(&c, page, 9000u, 10000u), "repeat: not reposted");
+	(void)act_pages_heard(&c, page2, 13000u, 10000u);
+	zassert_true(act_pages_joined(&act_kind_tire, &c, 13000u), "repeat 4 s ago");
+	zassert_equal(c.posted[0], 1000u);
+	zassert_equal(c.heard[0], 9000u);
+}
+
+ZTEST(act_kind, test_tire_pair_either_order_and_silence)
+{
+	struct radiant_act_tire_p1 p = { .pressure = 2800, .validity = 0, .seq = 3u };
+	struct radiant_act_tire_p2 q = { .measurement_age = 4, .seq = 3u };
+	struct act_value v[ACT_VALUES_MAX];
+	struct act_pages c;
+	uint8_t page[8];
+	uint8_t page2[8];
+	uint8_t n;
+
+	radiant_act_tire_p1_encode(&p, page);
+	radiant_act_tire_p2_encode(&q, page2);
+	/* page 1 first, then page 2: joined on page 2 */
+	act_pages_reset(&c);
+	(void)act_pages_heard(&c, page, 1000u, 10000u);
+	(void)act_pages_heard(&c, page2, 1100u, 10000u);
+	zassert_true(act_pages_joined(&act_kind_tire, &c, 1100u));
+	/* page 2 first, then page 1: page 1's own values carry the pressure
+	 * with page 2's age plus the time since it */
+	act_pages_reset(&c);
+	(void)act_pages_heard(&c, page2, 1000u, 10000u);
+	zassert_false(act_pages_joined(&act_kind_tire, &c, 1000u), "no page 1 yet");
+	(void)act_pages_heard(&c, page, 1100u, 10000u);
+	n = act_kind_page_values(&act_kind_tire, page, c.page[1], 1100u - c.heard[1], v,
+				 ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 2800);
+	/* availability lost: the pair is forgotten, and the page 2 heard
+	 * after the silence finds no page 1 to join */
+	act_pages_reset(&c);
+	zassert_true(act_pages_heard(&c, page2, 5000u, 10000u), "posted again");
+	zassert_false(act_pages_joined(&act_kind_tire, &c, 5000u), "old page 1 gone");
+	zassert_true(act_pages_heard(&c, page, 5100u, 10000u), "page 1 again: posted");
+	/* a kind with no age page never joins; other pages are not cached */
+	zassert_false(act_pages_joined(&act_kind_fan, &c, 5100u));
+	page[0] = 3u;
+	zassert_false(act_pages_heard(&c, page, 5200u, 10000u));
+	zassert_equal(c.heard[0], 5100u);
+}
+
+/* Finding 09 end to end with the producer: 3100 hPa heard, 12 s later a
+ * new measurement (2800) with only page 2 heard, SEQ unchanged. The old
+ * page 1 does not join it; the new page 1 does. */
+ZTEST(act_kind, test_tire_producer_new_age_page_old_pressure)
+{
+	static struct radiant_act_core core;
+	static struct radiant_act_tire t;
+	struct radiant_act_tire_config tc;
+	struct radiant_act_tire_p2 q;
+	struct act_pages c;
+	uint8_t page[8];
+	uint8_t page2[8];
+	struct act_value v[ACT_VALUES_MAX];
+	uint8_t n;
+
+	radiant_act_tire_defaults(&tc);
+	tc.simulated_sensor = false;
+	tire_core(&core, &t, &tc);
+	act_pages_reset(&c);
+	radiant_act_tire_measure(&core, 1000, 3100, true);
+	core.now = 2000;
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 1, page));
+	(void)act_pages_heard(&c, page, 2000u, 10000u);
+	radiant_act_tire_measure(&core, 13000, 2800, true);
+	core.now = 14000;
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 2, page2));
+	(void)act_pages_heard(&c, page2, 14000u, 10000u);
+	/* the reviewer's case: SEQ unchanged and page 2 itself fresh, so
+	 * only page 1's own age keeps the pair apart */
+	zassert_ok(radiant_act_tire_p2_decode(page2, &q));
+	zassert_equal(q.seq, c.page[0][1] & 0x0Fu, "SEQ unchanged");
+	zassert_true(act_kind_tire.main_fresh(c.page[0], page2, 0u));
+	zassert_false(act_pages_joined(&act_kind_tire, &c, 14000u), "3100 is 12 s old");
+	zassert_true(radiant_act_tire_ops.kind_page(&core, 1, page));
+	(void)act_pages_heard(&c, page, 14100u, 10000u);
+	n = act_kind_page_values(&act_kind_tire, c.page[0], c.page[1], 14100u - c.heard[1],
+				 v, ACT_VALUES_MAX);
+	zassert_equal(find_value(v, n, ACT_FIELD_MAIN)->raw, 2800);
+	(void)act_pages_heard(&c, page2, 14200u, 10000u);
+	zassert_true(act_pages_joined(&act_kind_tire, &c, 14200u), "a fresh pair joins");
+}
+
 ZTEST(act_kind, test_other_page1s)
 {
 	struct radiant_act_dropper_page1 d = { .position = 80, .requested = 0xFF, .locked = true };
