@@ -271,7 +271,12 @@ static void on_written(struct bt_conn *c, uint8_t err, struct bt_gatt_write_para
 	ARG_UNUSED(c);
 	ARG_UNUSED(p);
 	atomic_set(&write_pending, 0);
-	post_type(EV_WRITTEN, err == 0u);
+	/* BT_ATT_ERR_UNLIKELY is the host's code for a write the link took down
+	 * with it (gatt.c att_err_from_int(-ECONNRESET)), never one the
+	 * component's service returns: it may have arrived and run, so it is
+	 * not a refusal (rm_ble_written), and the disconnection that follows
+	 * drops it unanswered (owner ruling 23) */
+	post_type(EV_WRITTEN, err == 0u || err == BT_ATT_ERR_UNLIKELY);
 }
 
 /* rm_ble's io: the rm thread, under rm_mutex. */
@@ -546,11 +551,12 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    ble.pairing ? " (pairing call)" : "", ble.r.joined, ble.r.described,
 		    ble.seq, ble.idle_ms / 1000u);
 	shell_print(sh, "presses %u writes %u resends %u results %u refused %u (last 0x%02x) "
-		    "expired %u dropped %u; connects %u idle ends %u lost %u resets %u drained %u; "
-		    "queue full %u",
+		    "expired %u dropped %u; missed %u unknown %u; connects %u idle ends %u "
+		    "lost %u resets %u drained %u; queue full %u",
 		    ble.n.presses, ble.n.writes, ble.n.resends, ble.n.results, ble.n.refused,
-		    ble.last_result, ble.n.expired, ble.n.dropped, ble.n.connects, ble.n.idle_ends,
-		    ble.n.lost, ble.n.resets, ble.n.drained, (uint32_t)atomic_get(&queue_full));
+		    ble.last_result, ble.n.expired, ble.n.dropped, ble.n.missed, ble.n.unknown,
+		    ble.n.connects, ble.n.idle_ends, ble.n.lost, ble.n.resets, ble.n.drained,
+		    (uint32_t)atomic_get(&queue_full));
 	k_mutex_unlock(&rm_mutex);
 	return 0;
 }

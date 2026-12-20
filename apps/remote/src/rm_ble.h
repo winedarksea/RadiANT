@@ -28,24 +28,41 @@
  *     fails (BLE maps *rejected: not configured* to Operation Failed,
  *     23.3, so the remote cannot tell it from another refusal).
  *   - Inputs: INPUT (0x08) bodies, a new request sequence each, one
- *     write outstanding until its Control Point response; a write not
- *     answered in RM_RETRY_MS goes again unchanged (a repeat of a request
- *     sequence is answered, never run twice), until RM_INPUT_MAX_AGE_MS.
- *     *held* at the keep-alive interval while a control is down. The age
- *     is checked at the one write boundary (send_head), whatever asks for
- *     the write: an input past it is given up, never written; a press
- *     given up before it was ever written takes its keep-alives and release
- *     with it. A late Control Point response to a write given up or
- *     already answered is drained, never taken for the next input's: the
- *     next write of that opcode waits for it, or the link is reset.
+ *     write outstanding until its Control Point response. *held* at the
+ *     keep-alive interval while a control is down. The age is checked at
+ *     the one write boundary (send_head), whatever asks for the write: an
+ *     input past it is given up, never written; a press given up before it
+ *     was ever written takes its keep-alives and release with it.
+ *   - A write not answered in RM_RETRY_MS is a miss (owner ruling 28). An
+ *     INPUT missed is never written again (owner ruling 23: it may have run
+ *     with its answer lost; the rider taps again): it is dropped and the
+ *     next item goes. A missed *pressed* sends no keep-alives after it (a
+ *     *held* only follows an answered *pressed*); its *released* still goes
+ *     on that link, where its press id ends that press, or makes the one
+ *     tap if the *pressed* never arrived (shifting 3.4 rule 5), never a
+ *     second. A join item missed (a description record, Request Control)
+ *     goes again unchanged: the component stores the same record or
+ *     answers the same request again. RM_BLE_MISSES_RESET misses in a row
+ *     reset the link; a response clears the count, and so does a new link.
+ *     A late response to a write missed, given up or already answered is
+ *     drained, in the order of the writes, never taken for the next one's.
+ *   - A link that ends drops the INPUT written on it and unanswered, and
+ *     every *released* or *held* whose *pressed* is not still queued
+ *     unwritten: on the next link (a new Request Control) such a release
+ *     would count as a press of its own (rule 5). A press never written
+ *     goes on the next link inside its age.
  *   - Continuity over a restart of the lever: the request sequence and each
  *     control's press id advance from ends reserved in the record a block
  *     at a time (one record write per RM_BLE_SEQ_BLOCK sequences or
- *     RM_BLE_PRESS_BLOCK presses of a control, not one per press); a
- *     restart begins at the ends, so it never reuses a sequence the
- *     component may still answer as a repeat, and a press id is at most
- *     RM_BLE_PRESS_BLOCK ahead of the component's newest (the forward half
- *     of the 8-bit window, actuator 16.2).
+ *     RM_BLE_PRESS_BLOCK presses of a control, not one per press). A block
+ *     is reserved when an INPUT past the stored end is written, not when it
+ *     is made, so inputs that never reach the component (made offline,
+ *     given up at their age) reserve nothing, and a press given up unwritten
+ *     gives its id back. A restart begins at the ends, so it never reuses a
+ *     sequence the component may still answer as a repeat, and a press id
+ *     is at most RM_BLE_PRESS_BLOCK ahead of the component's newest however
+ *     many restarts come between (the forward half of the 8-bit window,
+ *     actuator 16.2).
  *   - The end: RM_BLE_READY with nothing queued, nothing held and no input
  *     for idle_ms (CONFIG_REMOTE_BLE_IDLE_S) asks io.disconnect(). A press
  *     after that advertises again, its INPUT queued until the link is
@@ -76,6 +93,10 @@ extern "C" {
 
 /* Writes in flight kept for matching their responses. */
 #define RM_BLE_FLIGHT        8u
+/* Writes in a row with no response in RM_RETRY_MS that reset the link
+ * (owner ruling 28, 2026-12-19): one is a loss in crowded air and the lever
+ * goes on; two back to back justify a new link. */
+#define RM_BLE_MISSES_RESET  2u
 /* The blocks reserved ahead in the record. The component keeps the last
  * RADIANT_ACT_RESULTS_KEPT (4) results by request sequence: restarts that
  * each begin a new block must not come round to one of them, so 4 blocks
@@ -147,7 +168,11 @@ struct rm_ble_counts {
 	uint32_t idle_ends;    /* links ended for want of an input */
 	uint32_t lost;         /* links ended by the other side or the air */
 	uint32_t drained;      /* late responses to writes no longer the head's */
-	uint32_t resets;       /* links ended for a late response not drained */
+	uint32_t resets;       /* links reset: RM_BLE_MISSES_RESET misses in a
+				* row, or the writes in flight full */
+	uint32_t missed;       /* writes with no response in RM_RETRY_MS */
+	uint32_t unknown;      /* INPUTs written, unanswered and dropped, never
+				* written again (fate unknown, ruling 23) */
 };
 
 struct rm_ble {
@@ -184,12 +209,17 @@ struct rm_ble {
 	int64_t out_t;
 
 	/* the writes in flight on this link, oldest first, and whether the
-	 * head waits for a stale one (since gated_t) */
+	 * head waits for room in them (since gated_t) */
 	uint8_t fl_op[RM_BLE_FLIGHT];
 	bool fl_stale[RM_BLE_FLIGHT];
 	uint8_t fl_n;
 	bool gated;
 	int64_t gated_t;
+	/* misses in a row on this link; a reset asked for (since reset_t),
+	 * nothing written until the link ends */
+	uint8_t misses;
+	bool resetting;
+	int64_t reset_t;
 
 	uint8_t seq;             /* the next request sequence */
 	uint8_t press_id[RM_CONTROLS_MAX];
@@ -217,7 +247,10 @@ void rm_ble_connected(struct rm_ble *b, int64_t now);
 /* Encrypted, the Control Point found and subscribed: start the join.
  * `bonded_now`: the bond was made on this connection. */
 void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now);
-/* The outstanding write's ATT outcome: false ends it as not answered. */
+/* The outstanding write's ATT outcome. false: the component refused the
+ * write at the ATT layer, so it did not run and may go again; a write the
+ * link took down with it is not refused (its fate is unknown), and the glue
+ * passes it as true. */
 void rm_ble_written(struct rm_ble *b, int64_t now, bool ok);
 /* A Control Point indication. */
 void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t len);

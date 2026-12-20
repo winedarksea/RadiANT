@@ -89,7 +89,14 @@ description, then Request Control). A press is an INPUT (`0x08`) write
 with a new request sequence. The link stays up across presses and ends
 after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next
 press advertises (without the call) and the component reconnects to its
-bond. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
+bond. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
+a miss (owner ruling 28): an INPUT missed is dropped and never written
+again (ruling 23, the rider taps again), and the next input goes at once;
+a join record or Request Control missed goes again unchanged. Two misses
+in a row reset the link; any response clears the count, and so does a new
+link (docs/radiant-shifting.md 3.4 rule 7). `rm status` prints the misses
+(`missed`), the INPUTs dropped that way or with a link (`unknown`) and the
+resets. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
 component's core and the service's BLE binding); `src/main_ble.c` is the
 Bluetooth host glue.
 

@@ -677,12 +677,24 @@ min_scenarios: 92
 # range not supported), equipment.fwd +1 (room 1 with the app present groups),
 # remote.link +1 (an unsent press is made again): 31365 + 11.
 # merge (wip/ec-7x over 5049d7f9): 31374 + 11.
+# 2026-12-19 (bluefin b7b, wip/ec-7b): owner ruling 28, +4 in remote.ble: one missed
+# response is no reset and the next press goes at once, two misses in a row reset, a
+# response between two misses clears the count, a response lost outright resets on the
+# next write's miss, a late response is drained harmlessly, a missed pressed sends no
+# keep-alives, a missed join record goes again (7 new); review 08's three cases that
+# waited for a late answer or reset after one miss are replaced: 31385 + 4.
+# 2026-12-19 (bluefin b7b, wip/ec-7b): review d55671e7 findings 05 and 06, +4:
+# remote.ble +2 (restarts that only make unheard taps keep the next press id inside
+# the component's window; an expired offline tap gives its id back), remote.link +2
+# (A down, B down, A up remade with A's release; two quick taps remade as two):
+# 31389 + 4.
 # 2026-12-19 (bluefin d7d, wip/ec-7d): review d55671e7 findings 09 and 10, +5:
 # dongle_thread.act_ctrl +3 (an old tire page 1 does not join a new page 2, the pair in
 # either order and forgotten on silence, the producer end to end),
 # dongle_thread.act_link +2 (a command or the join's Request Control answered while its
 # transfer is open is not resent by a failed transfer event): 31385 + 5.
-min_testcases: 31390
+# merge (wip/ec-7d over a20b0195): 31393 + 5.
+min_testcases: 31398
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1718,7 +1730,9 @@ min_cases.equipment.fwd: 28
 # 2026-12-19 (bluefin r6r): 19 with the merge over aaa4ff13 (+6), review 03 and 09 (input age before every hand-over, holds
 # across a session change and a release while rejoining).
 # 2026-12-19 (bluefin x7x, wip/ec-7x): +1 (ruling 23: a press never handed over is made again).
-min_cases.remote.link: 20
+# 2026-12-19 (bluefin b7b, wip/ec-7b): 22, review d55671e7 finding 06 (every unsent gesture
+# remade in order with its own press id and release).
+min_cases.remote.link: 22
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
@@ -1728,7 +1742,12 @@ min_cases.remote.multi: 10
 # 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence
 # and press id continuity over a reboot, late responses drained or the link reset).
 # 2026-12-19 (bluefin y7y, wip/ec-7y): 24, a new pairing while joining cleans up as a lost link.
-min_cases.remote.ble: 24
+# 2026-12-19 (bluefin b7b, wip/ec-7b): 28, owner ruling 28 (a missed response is no reset;
+# two in a row reset the link; a missed press is never written again): 7 new, review 08's
+# three replaced.
+# 2026-12-19 (bluefin b7b, wip/ec-7b): 30, review d55671e7 finding 05 (press ids reserved
+# at the write: offline restarts, an expired offline tap).
+min_cases.remote.ble: 30
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
