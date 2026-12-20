@@ -6,8 +6,10 @@
  * simulated GATT link: the call in a remote window, the bond into a rider
  * slot, the join with its description, inputs that move the stub, the link
  * kept across presses and ended after the idle time, the next press making
- * it again without pairing, a lost response and a lost link resent and run
- * once. Then the component's call collector (eq_ble_call.c).
+ * it again without pairing; a press whose response is missed or whose
+ * link is lost never written again, and the link reset only on the second
+ * miss in a row (owner rulings 23 and 28). Then the component's call
+ * collector (eq_ble_call.c).
  */
 #include <errno.h>
 #include <string.h>
@@ -399,20 +401,41 @@ ZTEST(rm_ble, test_press_expires_without_link)
 	zassert_equal(stub_state()->position, 0);
 }
 
-/* A lost Control Point response: the same write again, run once. */
-ZTEST(rm_ble, test_lost_response_runs_once)
+/* A Control Point response past RM_RETRY_MS (was: a lost response, the
+ * same write again, answered as a repeat). Owner ruling 23: a press whose
+ * fate is unknown is never written again; ruling 28: one miss is no reset.
+ * The *pressed* is written once and dropped at RM_RETRY_MS; its *released*
+ * still goes on the same link and ends that press; the late answer is
+ * drained. */
+ZTEST(rm_ble, test_missed_press_not_resent)
 {
 	pair();
-	air.lose_responses = 1;
-	zassert_ok(tap(0));
-	run(500);
-	zassert_true(b.n.resends >= 1u);
-	zassert_equal(stub_state()->position, 1, "the repeat is answered, not run again");
+	b.keepalive_ms = 100000u;
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(300);
+	air.hold = false;
+	deliver_held(air.nheld);
+	run(200);
+	zassert_equal(b.n.drained, 1u, "the pressed's late answer");
+	zassert_equal(b.misses, 0u, "the release's answer");
+	zassert_equal(air.pressed_of[0], 1, "the pressed written once, never again");
+	zassert_equal(b.n.resends, 0u);
+	zassert_equal(b.n.missed, 1u);
+	zassert_equal(b.n.unknown, 1u);
+	zassert_equal(b.n.resets, 0u, "one miss: no reset");
+	zassert_true(air.connected);
+	zassert_equal(stub_state()->position, 1, "it ran once; the release ended it");
+	zassert_equal(b.q_n, 0u, "the release went");
 }
 
-/* The link lost with a write delivered and its answer not: the same write
- * on the next link, under its request sequence, run once. */
-ZTEST(rm_ble, test_lost_link_runs_once)
+/* The link lost with a write delivered and its answer not (was: the same
+ * write on the next link, under its request sequence). Owner ruling 23:
+ * its fate is unknown, so it is dropped with the link and never written
+ * again; with nothing else queued the lever does not ask for the link. */
+ZTEST(rm_ble, test_lost_link_drops_unknown_press)
 {
 	pair();
 	air.cut_after_write = 1;
@@ -422,15 +445,21 @@ ZTEST(rm_ble, test_lost_link_runs_once)
 	zassert_true(air.writes >= 3, "the write arrived (description, RC, INPUT)");
 	TC_PRINT("position after the cut: %u\n", stub_state()->position);
 	zassert_equal(b.n.lost, 1u);
-	zassert_true(air.advertising && !air.call, "the queued input asks for the link");
+	zassert_equal(b.n.unknown, 1u, "dropped with the link");
+	zassert_equal(b.q_n, 0u);
+	zassert_false(air.advertising, "nothing queued asks for the link");
+	zassert_ok(rm_ble_input(&b, now, 0, false), "a release with no press: nothing");
+	zassert_equal(b.q_n, 0u);
+	zassert_true(stub_state()->position <= 1u, "run once at most, never twice");
+	zassert_equal(air.pressed_of[0], 1);
+	/* the rider taps again: the next press makes the link and runs */
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_true(air.advertising && !air.call);
 	zassert_ok(connect());
-	run(200);
+	run(100);
 	zassert_ok(rm_ble_input(&b, now, 0, false));
 	run(200);
-	/* whether the component ran the first copy before the link went
-	 * (then the repeat is answered) or ended it with the link (then the
-	 * repeat runs it): once */
-	zassert_equal(stub_state()->position, 1, "run once, not twice");
+	zassert_equal(air.pressed_of[0], 2, "the new press, not the old one");
 	zassert_equal(b.q_n, 0u);
 }
 
@@ -668,83 +697,229 @@ ZTEST(rm_ble, test_reconnect_drops_expired_tap)
 	zassert_equal(b.n.resets, 0u, "a late join answer holds back no INPUT");
 }
 
-/* Review 08: input A is written, its responses come late; B is queued
- * behind it. A expires: B waits for A's answers, which retire nothing, and
- * B stays queued across a cut link and goes on the next. Controls 2 and 3
- * have no default action on the stub, so no hold repeats. */
-ZTEST(rm_ble, test_late_response_does_not_retire_next_input)
-{
-	int inputs;
-
-	pair();
-	air.hold = true;
-	zassert_ok(rm_ble_input(&b, now, 2, true));
-	run(890);
-	zassert_true(air.nheld >= 1, "A answered, late");
-	zassert_ok(rm_ble_input(&b, now, 3, true));
-	inputs = air.inputs;
-	run(200);
-	zassert_true(b.n.expired >= 1u, "A given up");
-	zassert_equal(air.pressed_of[3], 0, "B waits for A's answers");
-	deliver_held(1);
-	zassert_equal(air.pressed_of[3], 0, "one answer of A drained, more to come");
-	zassert_true(b.q_n >= 1u);
-	cut();
-	air.nheld = 0;
-	air.hold = false;
-	zassert_true(b.q_n >= 1u, "B kept for the next link");
-	zassert_true(air.advertising);
-	zassert_ok(connect());
-	run(200);
-	zassert_equal(air.pressed_of[3], 1, "B went on the next link");
-	zassert_true(air.inputs > inputs);
-	zassert_ok(rm_ble_input(&b, now, 3, false));
-	run(200);
-	zassert_equal(b.q_n, 0u);
-}
-
-/* Review 08: A's answers all drained, B goes on the same link. */
-ZTEST(rm_ble, test_drained_responses_release_next_input)
+/* Owner ruling 28 (replacing review 08's wait for a late answer, which
+ * reset the link after a single miss): input A's response comes late, past
+ * RM_RETRY_MS. A is a miss, dropped, and the link stays up; B goes at once.
+ * Controls 2 and 3 have no default action on the stub, so no hold repeats. */
+ZTEST(rm_ble, test_one_miss_no_reset_next_press_goes)
 {
 	pair();
 	air.hold = true;
 	zassert_ok(rm_ble_input(&b, now, 2, true));
-	run(890);
+	run(350);
+	zassert_equal(b.n.missed, 1u);
+	zassert_equal(b.misses, 1u);
+	zassert_equal(b.n.resets, 0u, "one miss: no reset");
+	zassert_true(air.connected);
 	zassert_ok(rm_ble_input(&b, now, 3, true));
-	run(200);
-	zassert_equal(air.pressed_of[3], 0);
+	run(20);
+	zassert_equal(air.pressed_of[3], 1, "B written at once, not held for A's answer");
 	air.hold = false;
-	deliver_held(air.nheld);
+	deliver_held(air.nheld);       /* A's late answer, then B's */
 	run(50);
-	zassert_equal(air.pressed_of[3], 1, "B written once A is drained");
-	zassert_true(air.connected, "no reset needed");
-	zassert_equal(b.n.resets, 0u);
-	run(100);
+	zassert_equal(b.n.drained, 1u, "A's answer drained");
+	zassert_equal(b.misses, 0u, "B's answer clears the count");
+	zassert_equal(air.pressed_of[2], 1, "A never written again");
 	zassert_ok(rm_ble_input(&b, now, 2, false));
 	zassert_ok(rm_ble_input(&b, now, 3, false));
 	run(300);
 	zassert_equal(b.q_n, 0u);
+	zassert_equal(b.n.resets, 0u);
+	zassert_true(air.connected);
 }
 
-/* Review 08: A's answers never come: the lever resets the link rather than
- * reuse the opcode, and B goes on the next link inside its age. */
-ZTEST(rm_ble, test_undrained_response_resets_link)
+/* Two misses in a row reset the link, through the link's own end: neither
+ * press is written again, and nothing is written on the dying link. */
+ZTEST(rm_ble, test_two_misses_reset_link)
 {
+	int writes;
+
 	pair();
+	b.keepalive_ms = 100000u;
 	air.hold = true;
 	zassert_ok(rm_ble_input(&b, now, 2, true));
-	run(890);
+	run(350);
+	zassert_equal(b.n.resets, 0u);
 	zassert_ok(rm_ble_input(&b, now, 3, true));
-	run(500);
-	zassert_equal(b.n.resets, 1u);
+	for (int i = 0; i < 40 && b.n.resets == 0u; i++) {
+		step();
+	}
+	zassert_equal(b.n.missed, 2u);
+	zassert_equal(b.n.resets, 1u, "the second miss in a row");
+	zassert_true(b.resetting && air.connected, "asked for, not yet down");
+	writes = air.writes;
+	zassert_ok(rm_ble_input(&b, now, 0, true));   /* while it goes down */
+	zassert_false(air.pending, "nothing written on the dying link");
+	step();
 	zassert_false(air.connected, "the link was reset");
-	zassert_equal(air.pressed_of[3], 0);
+	zassert_equal(air.writes, writes, "nothing written on the dying link");
+	zassert_equal(b.misses, 0u, "a new count for the next link");
+	zassert_false(b.resetting);
 	air.hold = false;
 	air.nheld = 0;
-	zassert_true(air.advertising, "B asks for the link");
+	zassert_true(air.advertising, "the queued press asks for the link");
 	zassert_ok(connect());
 	run(100);
-	zassert_equal(air.pressed_of[3], 1, "B went inside its age");
+	zassert_equal(air.pressed_of[0], 1, "the press never written goes, inside its age");
+	zassert_equal(air.pressed_of[2], 1, "A never written again");
+	zassert_equal(air.pressed_of[3], 1, "B never written again");
+	zassert_equal(b.n.unknown, 2u);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(stub_state()->position, 1);
+	zassert_equal(b.q_n, 0u);
+}
+
+/* A response lost outright (the component never sent it), not late: the
+ * next press still goes at once, but its own answer is drained in the lost
+ * one's place (the answers name the opcode, not the write, so the lever
+ * cannot tell them apart and never takes one for a write it may not
+ * answer). That press misses too: two in a row, the link is reset. Neither
+ * press is written again. */
+ZTEST(rm_ble, test_lost_response_resets_on_next_miss)
+{
+	pair();
+	b.keepalive_ms = 100000u;
+	air.lose_responses = 1;
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(350);
+	zassert_equal(b.n.missed, 1u);
+	zassert_equal(b.n.resets, 0u, "one miss: no reset");
+	zassert_ok(rm_ble_input(&b, now, 3, true));
+	run(20);
+	zassert_equal(air.pressed_of[3], 1, "the next press goes at once");
+	zassert_equal(b.n.drained, 1u, "its answer, taken as the lost one's");
+	run(320);
+	zassert_equal(b.n.missed, 2u);
+	zassert_equal(b.n.resets, 1u);
+	run(20);
+	zassert_false(air.connected);
+	zassert_equal(air.pressed_of[2], 1);
+	zassert_equal(air.pressed_of[3], 1);
+	zassert_equal(b.q_n, 0u, "nothing of either press is left");
+}
+
+/* A response between two misses clears the count: miss, answer, miss is no
+ * reset. A late answer alone (nothing written after it) clears it too. */
+ZTEST(rm_ble, test_response_between_misses_clears_count)
+{
+	pair();
+	b.keepalive_ms = 100000u;                       /* no *held* in the way */
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 2, true));     /* A: missed */
+	run(350);
+	zassert_equal(b.misses, 1u);
+	air.hold = false;
+	deliver_held(air.nheld);                        /* A's late answer */
+	zassert_equal(b.n.drained, 1u);
+	zassert_equal(b.misses, 0u, "nothing else in flight: the late answer is A's");
+	zassert_ok(rm_ble_input(&b, now, 3, true));     /* B: answered */
+	run(50);
+	zassert_equal(b.misses, 0u);
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 3, false));    /* C: missed */
+	run(350);
+	zassert_equal(b.n.missed, 2u);
+	zassert_equal(b.misses, 1u);
+	zassert_equal(b.n.resets, 0u, "miss, answer, miss: no reset");
+	zassert_true(air.connected);
+	/* and a third miss right after C's is the second in a row */
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	run(350);
+	zassert_equal(b.n.resets, 1u);
+}
+
+/* A late answer to a missed write while the next write is outstanding: it
+ * is drained, in the order of the writes, never taken for the next one's;
+ * the next one waits for its own, and the writes in flight end empty. */
+ZTEST(rm_ble, test_late_response_harmless)
+{
+	pair();
+	b.keepalive_ms = 100000u;
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 2, true));     /* A */
+	run(350);
+	zassert_equal(air.nheld, 1, "A's answer, held back");
+	zassert_ok(rm_ble_input(&b, now, 3, true));     /* B */
+	run(20);
+	zassert_equal(air.nheld, 2, "B's answer, held back");
+	zassert_true(b.out);
+	zassert_equal(b.fl_n, 2u, "A stale, B live");
+	deliver_held(1);                                /* A's, late */
+	zassert_equal(b.n.drained, 1u);
+	zassert_true(b.out, "B still waits for its own answer");
+	zassert_equal(b.q[b.q_head].control, 3u, "B is still the head");
+	zassert_equal(b.misses, 1u, "B's could have been taken: the count stays");
+	deliver_held(1);                                /* B's */
+	zassert_false(b.out);
+	zassert_equal(b.fl_n, 0u, "nothing left in flight");
+	zassert_equal(b.misses, 0u);
+	zassert_equal(b.n.missed, 1u);
+	air.hold = false;
+	zassert_ok(rm_ble_input(&b, now, 3, false));
+	run(100);
+	zassert_equal(b.q_n, 0u);
+	zassert_equal(b.n.resets, 0u);
+}
+
+/* A *pressed* missed sends no *held* after it (shifting 3.4 rule 3): its
+ * queued keep-alives go with it and none follow while the control stays
+ * down. Its *released* still goes on the link. The next press of the
+ * control sends keep-alives again. */
+ZTEST(rm_ble, test_missed_press_no_keepalives)
+{
+	int helds;
+
+	pair();
+	b.keepalive_ms = 100u;
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(350);
+	zassert_equal(b.n.missed, 1u);
+	air.hold = false;
+	deliver_held(air.nheld);
+	helds = air.helds;
+	run(400);
+	zassert_equal(air.helds, helds, "no keep-alive for a press not answered");
+	zassert_equal(air.helds, 0);
+	zassert_ok(rm_ble_input(&b, now, 2, false));
+	run(100);
+	zassert_equal(b.q_n, 0u, "the release went");
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(350);
+	zassert_true(air.helds >= 2, "a new press keeps itself alive (%d)", air.helds);
+	zassert_ok(rm_ble_input(&b, now, 2, false));
+	run(100);
+	zassert_equal(b.n.resets, 0u);
+}
+
+/* A join item missed goes again unchanged (the component stores the same
+ * record, answers the same request): no reset on one miss. */
+ZTEST(rm_ble, test_join_miss_resent)
+{
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rm_ble_pair(&b, now));
+	run(200);
+	air.lose_responses = 1;
+	zassert_ok(connect());
+	for (int i = 0; i < 300 && b.state != RM_BLE_READY; i++) {
+		step();
+	}
+	zassert_equal(b.state, RM_BLE_READY);
+	/* The answer here is lost, not late: the copy written again is answered
+	 * and its twin's answer (never coming) takes the next record's in its
+	 * place, so each later record misses once too and goes again. Never two
+	 * in a row: the join completes on the link, and Request Control (an
+	 * opcode of its own) ends the skew. */
+	TC_PRINT("join: missed %u resends %u describes %d\n", b.n.missed, b.n.resends,
+		 air.describes);
+	zassert_true(b.n.missed >= 1u);
+	zassert_true(b.n.resends >= 1u, "the record again, unchanged");
+	zassert_equal(b.n.resets, 0u);
+	zassert_true(air.describes >= 5, "records 0, 1, 2 and 7, again where missed");
+	zassert_ok(tap(0));
+	zassert_equal(stub_state()->position, 1);
 }
 
 /* ── The component's call collector ─────────────────────────────────────── */
