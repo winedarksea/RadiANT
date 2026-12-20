@@ -282,11 +282,6 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   outcomes), (4) BLE corpora for brake, shifting and strength, and (5) a CI
   `--check` step. Estimated 600-900 lines of Python and 400-600 of C per
   suite family.
-- [ ] **`Provenance:` lines in two profile files** (ADR 0002).
-  `radiant/src/profiles/radiant_act_auth.c` and
-  `radiant_profile_actuator.c` point at their headers for the provenance
-  instead of stating it. Add the line once the core/model work that is
-  editing `radiant/src/profiles/` has merged.
 
 # MPSL
 
