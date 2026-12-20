@@ -50,11 +50,14 @@ reads.
 - Multi-packet bursts on MPSL builds: `CONFIG_RADIANT_GATE_MPSL_EXTEND`
   grows a grant on demand for a burst's next packet, in both directions,
   and `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD` lets a 120 Hz master place
-  its slots with short notice. Both are off by default.
-  `apps/equipment/dual.conf` and `apps/dongle_thread/ecomp.conf` turn on
-  grant extension, and the dropper, suspension and gear changer builds of
-  `dual.conf` get the adaptive lead, until bench block B0 has measured
-  them on air.
+  its slots with short notice. `CONFIG_RADIANT_GATE_MPSL_TX_GROW` asks
+  MPSL for a master's frame alone and grows into its reply window when
+  the grant starts, so a BLE advertiser refuses fewer slots (B0: about
+  one in nine refused before, one in sixteen after). All three are off by
+  default. `apps/equipment/dual.conf` and `apps/dongle_thread/ecomp.conf`
+  turn on grant extension, and the dropper, suspension and gear changer
+  builds of `dual.conf` get the adaptive lead and the grown transmit,
+  until bench block B0 has measured them on air.
 
 - Equipment Component host tools: `tools/ant_component_control.py`
   (pairing, every command, history, presets and groups over RadiANT

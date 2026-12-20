@@ -1384,6 +1384,27 @@ config RADIANT_GATE_MPSL_ADAPTIVE_LEAD
 	  Replaces the hand-set PLACE_LEAD_US=3000 / PLACE_MIN_US=2250 that a
 	  120 Hz master beside Bluetooth needed (radiant/docs/integration.md).
 
+config RADIANT_GATE_MPSL_TX_GROW
+	bool "MPSL gate: place a transmit for its own air, grow it for its follow-on"
+	# No `depends on RADIANT_BACKEND_NRF_GATE_MPSL`, as RADIANT_GATE_MPSL_EXTEND.
+	depends on RADIANT_GATE_MPSL_EXTEND
+	help
+	  A listening master's transmit carries a follow-on reserve (the slave
+	  reply window 2.19 ms after it and our answer to that reply), so its
+	  timeslot request is about 6 ms long while the frame is under 0.5 ms
+	  of it. MPSL refuses a fixed request whole when any part of it meets an
+	  activity already in its timeline, and a BLE advertiser's events are
+	  booked an advertising interval ahead: beside one, a 120 Hz master lost
+	  about one transmit in nine (bench B0, 2026-12-20).
+
+	  With this on, such a transmit is requested for its own air only and
+	  the follow-on is asked for as an extension the moment the grant
+	  starts (the RADIANT_GATE_MPSL_EXTEND machinery). A refused extension
+	  costs that slot's reply window, not its frame: the master still
+	  beacons, and a slave's reply in that slot is missed as if it had not
+	  been heard. Receive windows, scans and transmits without a follow-on
+	  are placed exactly as before.
+
 config RADIANT_GATE_MPSL_SHORT_LEAD_US
 	int "short placement lead for a transmit (us)"
 	depends on RADIANT_GATE_MPSL_ADAPTIVE_LEAD

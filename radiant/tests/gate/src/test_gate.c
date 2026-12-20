@@ -1289,6 +1289,10 @@ ZTEST(radiant_gate, test_a_follow_on_is_served_only_while_the_grant_is_held)
 #define ACKW_FRAME_US 88u   /* (9 body + 2 CRC) bytes x 8 us, after t_sync */
 #define ACKW_LEAD_US  40u   /* preamble + address airtime before t_sync */
 
+/* These two pin a transmit's grant holding its whole follow-on from the
+ * request. With CONFIG_RADIANT_GATE_MPSL_TX_GROW it holds the follow-on only
+ * once START's extension is granted: test_gate_txg.c pins that instead. */
+#if !defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 ZTEST(radiant_gate, test_an_ack_window_is_served_in_grant_with_its_follow_on_clipped)
 {
 	radiant_time_t sync = radiant_radio_now() + WIN_LEAD_US;
@@ -1384,6 +1388,7 @@ ZTEST(radiant_gate, test_an_arm_whose_own_window_overruns_the_grant_is_not_serve
 		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0));
 	assert_invariant();
 }
+#endif /* !CONFIG_RADIANT_GATE_MPSL_TX_GROW */
 
 /*
  * A transmit is the other non-extendable class, and it is non-extendable by OP

@@ -56,3 +56,22 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_GATE_MPSL_EXTEND=y
       - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y
+  radiant.gate.txg:
+    # The B0 fix (2026-12-20): radiant.gate.ext plus
+    # CONFIG_RADIANT_GATE_MPSL_TX_GROW (default n), a transmit with a
+    # follow-on requested for its own air and grown at START.
+    # test_gate_txg.c's cases exist only here. The cases that pin a transmit's
+    # whole-follow-on grant (test_gate.c's handoff cases, test_gate_xt.c's
+    # burst cases) are compiled out here and keep running in the scenarios
+    # above; every other gate case runs against this gate too.
+    tags:
+      - radiant
+      - mpsl
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_GATE_MPSL_EXTEND=y
+      - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y
+      - CONFIG_RADIANT_GATE_MPSL_TX_GROW=y

@@ -134,6 +134,17 @@ alternatives: with `ADAPTIVE_LEAD`, leave `PLACE_LEAD_US` above
 `SHORT_LEAD_US` (the build refuses a short lead at or above the full one, where it
 would do nothing).
 
+A Bluetooth advertiser still refuses some of those slots: its events are in MPSL's
+timeline an advertising interval ahead, and MPSL refuses a timeslot request whole
+if any of it meets one. A listening master's request is mostly follow-on (the
+slave reply window 2.19 ms after the frame and the answer to a reply, about 4.5 ms
+of 6), so beside a 100-150 ms connectable advertiser a 120 Hz master lost about one
+slot in nine (bench B0, 2026-12-20). `CONFIG_RADIANT_GATE_MPSL_TX_GROW=y` (needs
+`CONFIG_RADIANT_GATE_MPSL_EXTEND`) requests each transmit for its own air and asks
+for the follow-on as an extension when the grant starts; a refused extension costs
+that slot's reply window and the frame still goes out. On the bench that took the
+refused slots from 10.7 % to about 6 %.
+
 With these, every slot goes out while Bluetooth is quiet. Count
 `RADIANT_WIRE_EVENT_TX` for a few seconds to check your own build: it should be
 120 a second. A Bluetooth connection at a 7.5 ms interval takes about half of the

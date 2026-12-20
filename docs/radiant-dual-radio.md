@@ -316,7 +316,11 @@ bursts (`CONFIG_RADIANT_GATE_MPSL_EXTEND`), and the standby-grid kinds
 (gear changer, dropper, suspension: 273 counts, about 8.3 ms awake) the
 adaptive transmit lead (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`). Both are
 on pending bench B0 (owner ruling 21, 2026-12-19) and come back out if B0
-finds issues; the library defaults stay off.
+finds issues; the library defaults stay off. The same kinds also request each
+slot for its frame alone and grow into the reply window at the grant's start
+(`CONFIG_RADIANT_GATE_MPSL_TX_GROW`, implied by `EQUIPMENT_MPSL_FAST_MASTER`):
+B0 found the advertiser refusing one 120 Hz slot in nine against the whole
+6 ms request.
 A class A or B link may also use Bluetooth 6.2 Shorter Connection Intervals
 when both ends support them. The declared class must hold without them
 ([radiant-shifting.md](radiant-shifting.md) section 8).

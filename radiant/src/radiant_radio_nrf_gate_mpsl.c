@@ -294,6 +294,12 @@ struct next_grant {
 	 * (EC plan 3a). Its refusals count toward withdrawing that lead. */
 	bool           short_notice;
 #endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	/* A transmit placed for its own air only (RADIANT_GATE_MPSL_TX_GROW): the
+	 * whole length its follow-on wants, asked for as an extension at START.
+	 * Zero for every other request. */
+	uint32_t       xt_want_len_us;
+#endif
 };
 
 struct sess {
@@ -583,6 +589,11 @@ static struct {
 	uint32_t sl_placed;
 	uint32_t sl_blocked;
 	uint32_t sl_withdrawn;
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	/* Transmits placed for their own air, the follow-on asked for at START
+	 * (its outcome is in xt_ok / xt_failed / xt_late). */
+	uint32_t txg_placed;
 #endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
 	/*
@@ -1138,7 +1149,13 @@ static void commit_next_grant(const struct sess *s)
 	g.ext_yielded    = false;
 	grant_high_prio  = s->ng.high_prio;
 #if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	/* Non-zero for a transmit placed short: the common exit of this START
+	 * provokes the extension for its follow-on. */
+	g.xt_want_len_us = s->ng.xt_want_len_us;
+#else
 	g.xt_want_len_us = 0u;
+#endif
 	g.xt_provoked    = false;
 	g.xt_inflight    = false;
 	g.xt_refused     = false;
@@ -2615,6 +2632,35 @@ static void gate_stats_fn(struct k_work *w)
 		stats.el_gr_by_notice[1], stats.el_gr_by_notice[2],
 		stats.el_gr_by_notice[3], stats.el_gr_by_notice[4],
 		stats.el_blk_deferred);
+	{
+		const struct radiant_sched_stats *sst = radiant_sched_stats_get();
+
+		LOG_INF("D2HI acq=%u hi=%u/%u/%u/%u/%u near=%u owed=%u nosess=%u "
+			"anchor=%u dist=%u | sent ag=%u dl=%u bl=%u | sched tx=%u "
+			"miss=%u den=%u armden=%u held=%u",
+			stats.acquires, stats.hi_acq, stats.hi_pending, stats.hi_reserve,
+			stats.hi_blocked, stats.hi_granted, stats.refused_too_near,
+			stats.den_owed, stats.den_nosess, stats.den_no_anchor,
+			stats.den_distance, stats.sent_after_grant, stats.sent_deadline,
+			stats.sent_blocked, sst->tx_armed, sst->missed, sst->denied,
+			sst->arm_denied, sst->arm_held);
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+		LOG_INF("D2SL on=%u placed=%u blocked=%u withdrawn=%u",
+			(unsigned)sl_on, stats.sl_placed, stats.sl_blocked,
+			stats.sl_withdrawn);
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
+		LOG_INF("D2XT asked=%u ok=%u failed=%u capped=%u late=%u txg=%u",
+			stats.xt_asked, stats.xt_ok, stats.xt_failed, stats.xt_capped,
+			stats.xt_late,
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+			stats.txg_placed
+#else
+			0u
+#endif
+		);
+#endif
+	}
 	LOG_INF("UNPEND end start/t0skip/t0other/radio/extfail %u/%u/%u/%u/%u "
 		"pending %u/%u/%u/%u/%u",
 		stats.end_hi[END_SRC_START], stats.end_hi[END_SRC_T0_SKIP],
@@ -3080,10 +3126,45 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		bootstrap_anchor(s);
 		return GATE_DENIED;
 	}
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	/*
+	 * A transmit with a follow-on (a listening master's turnaround) asks MPSL
+	 * for its own air only, and the follow-on's as an extension at START
+	 * (g.xt_want_len_us). A fixed request is refused whole when any of it
+	 * meets an activity already in MPSL's timeline, and a master's follow-on
+	 * is most of it (4.55 ms of ~6 ms): beside a BLE advertiser a 120 Hz
+	 * master lost one transmit in nine to it. Now an advertising event inside
+	 * the follow-on costs that slot's turnaround window, and the frame still
+	 * goes out. Only taken when the short request is at least one extension
+	 * step shorter; the extension asks for exactly the difference.
+	 */
+	uint32_t grow_len = 0u;
+
+	if (op == GATE_OP_TX && follow_on_us != 0u) {
+		const radiant_time_t s_end = t_to + (radiant_time_t)TAIL_MARGIN_US;
+		uint64_t             s_len = (uint64_t)(s_end - start) +
+				     (uint64_t)end_margin_us;
+
+		if (s_len < MPSL_TIMESLOT_LENGTH_MIN_US) {
+			s_len = MPSL_TIMESLOT_LENGTH_MIN_US;
+		}
+		if (s_len + MPSL_TIMESLOT_EXTENSION_TIME_MIN_US <= len) {
+			grow_len = (uint32_t)len;
+			len = s_len;
+			end = s_end;
+		}
+	}
+#endif
 	if (!build_normal(s, start, end, len, extendable, no_extend, end_margin_us,
 			  prio)) {
 		return GATE_DENIED;
 	}
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	if (grow_len != 0u) {
+		s->ng.xt_want_len_us = grow_len;
+		stats.txg_placed++;
+	}
+#endif
 	/*
 	 * An elastic window that may be answered (a search holding a command, Phase 3R)
 	 * keeps its follow-on reserve as a runway ahead of the chain (g.ext_lead_us). A
@@ -3169,6 +3250,9 @@ static bool build_normal(struct sess *s, radiant_time_t start, radiant_time_t en
 	s->ng.high_prio = (prio == RADIANT_GATE_PRIO_HIGH);
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
 	s->ng.short_notice = false;
+#endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	s->ng.xt_want_len_us = 0u;
 #endif
 
 	/* The elastic class asks small and grows (ADR 0013); everything else asks for what it needs. */

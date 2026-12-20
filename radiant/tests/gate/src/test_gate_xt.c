@@ -20,8 +20,11 @@
  * short lead; a run of refused short placements, or a contended elastic lead,
  * withdraws it for a while.
  *
- * Compiled only into the radiant.gate.ext scenario; every other gate case
- * runs there too, against the same gate.
+ * Compiled into the radiant.gate.ext scenario; every other gate case runs
+ * there too, against the same gate. In radiant.gate.txg (TX_GROW) the cases
+ * that start from a transmit grant holding its whole follow-on are compiled
+ * out: there that grant holds it only once START's extension is granted,
+ * which test_gate_txg.c pins.
  */
 
 #include <stdbool.h>
@@ -209,6 +212,7 @@ static void in_grant_step(enum gate_op op, radiant_time_t t_from,
 		      "held_until does not show the extension");
 }
 
+#if !defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 ZTEST(radiant_gate_xt, test_outbound_burst_runs_past_the_first_grant)
 {
 	radiant_time_t t = fixed_grant(GATE_OP_TX, FRAME_US, FO_DATA_US);
@@ -235,6 +239,8 @@ ZTEST(radiant_gate_xt, test_outbound_burst_runs_past_the_first_grant)
 	assert_invariant();
 }
 
+#endif /* !CONFIG_RADIANT_GATE_MPSL_TX_GROW */
+
 ZTEST(radiant_gate_xt, test_inbound_burst_runs_past_the_first_grant)
 {
 	/* The window that hears the first packet, as a tracked window with the
@@ -259,6 +265,7 @@ ZTEST(radiant_gate_xt, test_inbound_burst_runs_past_the_first_grant)
 	assert_invariant();
 }
 
+#if !defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 ZTEST(radiant_gate_xt, test_a_refused_extension_ends_the_burst_cleanly)
 {
 	const radiant_time_t t = fixed_grant(GATE_OP_TX, FRAME_US, FO_DATA_US);
@@ -382,6 +389,8 @@ ZTEST(radiant_gate_xt, test_nothing_is_asked_when_the_follow_on_fits)
 	assert_invariant();
 }
 
+#endif /* !CONFIG_RADIANT_GATE_MPSL_TX_GROW */
+
 ZTEST(radiant_gate_xt, test_an_elastic_grant_keeps_its_own_chain)
 {
 	const radiant_time_t from = radiant_radio_now() + LEAD_US;
@@ -404,6 +413,7 @@ ZTEST(radiant_gate_xt, test_an_elastic_grant_keeps_its_own_chain)
 	assert_invariant();
 }
 
+#if !defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 ZTEST(radiant_gate_xt, test_a_release_while_provoked_ends_the_grant)
 {
 	const radiant_time_t t = fixed_grant(GATE_OP_TX, FRAME_US, FO_DATA_US);
@@ -425,6 +435,8 @@ ZTEST(radiant_gate_xt, test_a_release_while_provoked_ends_the_grant)
 	assert_invariant();
 }
 
+#endif /* !CONFIG_RADIANT_GATE_MPSL_TX_GROW */
+
 ZTEST(radiant_gate_xt, test_nothing_is_asked_past_the_ceiling)
 {
 	/* A 90 ms tracked window, then near its end a follow-on that would take
@@ -443,6 +455,7 @@ ZTEST(radiant_gate_xt, test_nothing_is_asked_past_the_ceiling)
 	assert_invariant();
 }
 
+#if !defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 ZTEST(radiant_gate_xt, test_nothing_is_asked_too_near_the_end)
 {
 	const radiant_time_t t = fixed_grant(GATE_OP_TX, FRAME_US, FO_DATA_US);
@@ -487,6 +500,8 @@ ZTEST(radiant_gate_xt, test_a_provoke_that_loses_the_race_restores_the_end)
 	release_and_end();
 	assert_invariant();
 }
+
+#endif /* !CONFIG_RADIANT_GATE_MPSL_TX_GROW */
 
 #endif /* CONFIG_RADIANT_GATE_MPSL_EXTEND */
 

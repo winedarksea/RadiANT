@@ -170,7 +170,9 @@
 # merge (wip/ec-int): 87 + 3 + 1.
 # 2026-12-19 (bluefin m6m1, wip/ec-6m): 92, equipment.glue.l4_all (the glue built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL: the app declares level 4).
-min_scenarios: 92
+# 2026-12-20 (bluefin ec7m, wip/ec-7m): 93, radiant.gate.txg (the gate with
+# CONFIG_RADIANT_GATE_MPSL_TX_GROW: a transmit grown into its follow-on at START).
+min_scenarios: 93
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -737,7 +739,8 @@ min_scenarios: 92
 # 2026-12-20 (bluefin w7w, wip/ec-7w): owner ruling 47 (aero: a rider's move in flight at
 # LOW finishes and the battery fallback does not run for that crossing; with no rider's
 # move in flight it runs), +2: radiant.act_aero +2: 31447 + 2.
-min_testcases: 31449
+# 2026-12-20 (bluefin ec7m, wip/ec-7m): radiant.gate.txg, new, floor 116: 31449 + 116.
+min_testcases: 31565
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1755,6 +1758,11 @@ min_cases.radiant.unit.mpsl_ext: 1750
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
 min_cases.radiant.gate.ext: 121
+# radiant.gate.txg (2026-12-20, bluefin ec7m, wip/ec-7m): radiant.gate.ext with
+# CONFIG_RADIANT_GATE_MPSL_TX_GROW on (observed 118): radiant.gate's cases less the two
+# that pin a transmit holding its whole follow-on from the request (104), test_gate_xt.c's
+# 15 less the 8 burst cases that start from such a grant (7), and test_gate_txg.c's 5.
+min_cases.radiant.gate.txg: 116
 
 # equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM

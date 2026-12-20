@@ -83,6 +83,7 @@ config EQUIPMENT_MPSL_FAST_MASTER
 		     EQUIPMENT_KIND_SHIFTING || EQUIPMENT_STUB_GRID
 	depends on EQUIPMENT_ANT && RADIANT_BACKEND_NRF_GATE_MPSL
 	imply RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+	imply RADIANT_GATE_MPSL_TX_GROW
 	help
 	  A standby-grid master (dropper, suspension, gear changer, the stub
 	  with EQUIPMENT_STUB_GRID) on the MPSL gate (dual.conf): its awake
@@ -90,6 +91,10 @@ config EQUIPMENT_MPSL_FAST_MASTER
 	  lead, so the adaptive transmit lead is implied (owner ruling 21,
 	  2026-12-19: on in these builds pending bench B0; set
 	  CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=n to take it back out).
+	  So is RADIANT_GATE_MPSL_TX_GROW (bench B0 fix, 2026-12-20): each
+	  slot's request is its frame alone, the reply window grown into at
+	  the grant's start, so the BLE advertiser's events refuse fewer
+	  frames (CONFIG_RADIANT_GATE_MPSL_TX_GROW=n takes it back out).
 	  Single-radio builds and the slower kinds are unchanged.
 
 config EQUIPMENT_BLE_CONN_INTERVAL_UNITS

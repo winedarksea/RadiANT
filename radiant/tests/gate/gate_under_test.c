@@ -125,6 +125,9 @@ void gate_probe_xt_read(struct gate_probe_xt *out)
 	out->sl_withdrawn   = stats.sl_withdrawn;
 	out->sl_on          = sl_on;
 #endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+	out->txg_placed     = stats.txg_placed;
+#endif
 }
 #endif
 

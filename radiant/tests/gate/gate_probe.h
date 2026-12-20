@@ -128,6 +128,7 @@ struct gate_probe_xt {
 	uint32_t sl_blocked;
 	uint32_t sl_withdrawn;
 	bool     sl_on;
+	uint32_t txg_placed;
 };
 
 void gate_probe_xt_read(struct gate_probe_xt *out);
