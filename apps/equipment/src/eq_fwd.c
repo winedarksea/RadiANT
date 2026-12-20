@@ -184,7 +184,97 @@ const struct radiant_act_shifting_link eq_fwd_link = {
 bool eq_fwd_primary_ready(const struct eq_fwd_primary *p)
 {
 	return p->ready && p->ctl.have_session && p->rc_done &&
-	       p->rc_session == p->ctl.session_id;
+	       p->rc_session == p->ctl.session_id &&
+	       (p->verify == EQ_FWD_VERIFY_NONE ||
+		p->verify == EQ_FWD_VERIFY_OK);
+}
+
+void eq_fwd_primary_verify_role(struct eq_fwd_primary *p)
+{
+	p->verify = EQ_FWD_VERIFY_PENDING;
+	p->vr_out = false;
+	p->vr_tries = 0u;
+}
+
+uint8_t eq_fwd_primary_verified(const struct eq_fwd_primary *p)
+{
+	return p->verify;
+}
+
+/* A command of the link's own (Request Control, Set Role): an out item
+ * kept until a terminal answer or its maximum age. */
+static bool own_command(struct eq_fwd_primary *p, int64_t now,
+			const uint8_t *body, size_t len, uint32_t *counter)
+{
+	struct eq_fwd_item *it = item_free(p);
+
+	if (it == NULL ||
+	    radiant_act_ctl_command(&p->ctl, now, body, len,
+				    age_code_down(EQ_FWD_RC_MS), it->burst,
+				    counter) != 0) {
+		return false;
+	}
+	it->used = true;
+	it->counter = *counter;
+	it->t0 = now;
+	it->max_age_ms = EQ_FWD_RC_MS;
+	it->due = true;
+	it->terminal_only = true;
+	return true;
+}
+
+/* A try of the verification counts only when the member was heard since
+ * the last one: a member out of reach is waited for, not given up on. */
+static void verify_try(struct eq_fwd_primary *p)
+{
+	if (p->verify == EQ_FWD_VERIFY_PENDING && p->n.heard != p->vr_heard) {
+		p->vr_heard = p->n.heard;
+		p->vr_tries++;
+	}
+}
+
+/* An unconfirmed grouping (eq_fwd_primary_verify_role()): once the slot's
+ * control session is open, Set Controller Role of the slot to *bike
+ * coordinator* again. Completed: it was still a configuration app slot and
+ * is the coordinator now. *Rejected: not permitted*: the slot has already
+ * left the configuration app role, which only this key's own Set Role
+ * moves it out of, so it is the coordinator. Anything else, or
+ * EQ_FWD_VERIFY_TRIES tries the member heard and never answered: failed,
+ * the pairing must be repeated. */
+static void verify_role(struct eq_fwd_primary *p, int64_t now)
+{
+	uint8_t body[3] = {
+		RADIANT_ACT_OP_SET_ROLE, p->ctl.slot, RADIANT_ACT_ROLE_COORDINATOR,
+	};
+	uint8_t state;
+	uint8_t reason;
+
+	if (p->vr_out) {
+		if (radiant_act_ctl_result(&p->ctl, p->vr_counter, &state,
+					   &reason) &&
+		    radiant_act_state_terminal(state)) {
+			p->vr_out = false;
+			p->verify = state == RADIANT_ACT_COMPLETED ||
+						    (state == RADIANT_ACT_REJECTED &&
+						     reason == RADIANT_ACT_R_NOT_PERMITTED)
+					    ? EQ_FWD_VERIFY_OK
+					    : EQ_FWD_VERIFY_FAILED;
+			return;
+		}
+		if (now - p->vr_t <= EQ_FWD_RC_RETRY_MS) {
+			return;
+		}
+		p->vr_out = false;
+	}
+	if (p->vr_tries >= EQ_FWD_VERIFY_TRIES) {
+		p->verify = EQ_FWD_VERIFY_FAILED;
+		return;
+	}
+	if (own_command(p, now, body, sizeof(body), &p->vr_counter)) {
+		p->vr_out = true;
+		p->vr_t = now;
+		verify_try(p);
+	}
 }
 
 /* Request Control on the member's slot, once per member session. */
@@ -209,6 +299,9 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 			p->rc_out = false;
 			p->rc_done = state == RADIANT_ACT_COMPLETED;
 			p->rc_t = now;
+			if (!p->rc_done && p->verify == EQ_FWD_VERIFY_PENDING) {
+				p->verify = EQ_FWD_VERIFY_FAILED;
+			}
 			return;
 		} else if (now - p->rc_t <= EQ_FWD_RC_RETRY_MS) {
 			return;
@@ -217,7 +310,18 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 		}
 	}
 	if (p->rc_done && p->rc_session == p->ctl.session_id) {
+		if (p->verify == EQ_FWD_VERIFY_PENDING) {
+			verify_role(p, now);
+		}
 		return;
+	}
+	if (p->verify == EQ_FWD_VERIFY_PENDING) {
+		/* the member is heard (its session is known) and the slot's
+		 * key goes unanswered: not its slot any more */
+		if (p->vr_tries >= EQ_FWD_VERIFY_TRIES) {
+			p->verify = EQ_FWD_VERIFY_FAILED;
+			return;
+		}
 	}
 	if (!p->rc_done && p->rc_session == p->ctl.session_id &&
 	    p->rc_t != 0 && now - p->rc_t < EQ_FWD_RC_RETRY_MS) {
@@ -242,6 +346,7 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	p->rc_out = true;
 	p->rc_session = p->ctl.session_id;
 	p->rc_t = now;
+	verify_try(p);
 }
 
 bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
@@ -597,4 +702,80 @@ bool eq_fwd_lock_follow(struct eq_fwd_lock *k, uint8_t slot)
 	memset(k, 0, sizeof(*k));
 	k->slot = 0xFFu;
 	return true;
+}
+
+/* ── Skipping a rear that is not the member's own (owner ruling 31) ─────── */
+
+void eq_fwd_skip_init(struct eq_fwd_skip *s, int64_t now)
+{
+	memset(s, 0, sizeof(*s));
+	s->slot = 0xFFu;
+	s->since = now;
+}
+
+void eq_fwd_skip_start(struct eq_fwd_skip *s, int64_t now)
+{
+	s->since = now;
+}
+
+bool eq_fwd_skip_follow(struct eq_fwd_skip *s, uint8_t slot, int64_t now)
+{
+	bool had = s->n != 0u;
+
+	if (slot == s->slot) {
+		return false;
+	}
+	s->n = 0u;
+	s->slot = slot;
+	s->since = now;         /* grouped: its own rear gets its time */
+	return had;
+}
+
+void eq_fwd_skip_clear(struct eq_fwd_skip *s)
+{
+	s->n = 0u;
+}
+
+enum eq_fwd_skip_do eq_fwd_skip_check(struct eq_fwd_skip *s,
+				      const struct eq_fwd_lock *k,
+				      uint8_t slot, int64_t now,
+				      uint16_t tracked, int64_t *wait_ms)
+{
+	int64_t left;
+	bool held = false;
+
+	(void)eq_fwd_skip_follow(s, slot, now);
+	if (slot == 0xFFu || locked_to(k, slot)) {
+		s->n = 0u;              /* any rear, or the locked one only */
+		*wait_ms = -1;
+		return EQ_FWD_SKIP_NONE;
+	}
+	left = EQ_FWD_SKIP_MS - (now - s->since);
+	if (left > 0) {
+		*wait_ms = left;
+		return EQ_FWD_SKIP_NONE;
+	}
+	*wait_ms = EQ_FWD_SKIP_MS;
+	if (tracked == 0u) {
+		if (s->n == 0u) {
+			return EQ_FWD_SKIP_NONE; /* searching for any rear */
+		}
+		/* every rear in reach skipped, its own perhaps among them (it
+		 * may have been off, or out of reach, while it was tracked):
+		 * start over rather than lock it out */
+		s->n = 0u;
+		s->since = now;
+		return EQ_FWD_SKIP_AGAIN;
+	}
+	for (uint8_t i = 0u; i < s->n; i++) {
+		held = held || s->dn[i] == tracked;
+	}
+	if (!held) {
+		if (s->n == EQ_FWD_SKIP_MAX) {
+			s->n = 0u;      /* a full cycle: start over */
+		}
+		s->dn[s->n++] = tracked;
+	}
+	s->since = now;
+	return EQ_FWD_SKIP_NEXT;
 }

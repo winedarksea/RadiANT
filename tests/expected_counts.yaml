@@ -694,6 +694,15 @@ min_scenarios: 92
 # dongle_thread.act_link +2 (a command or the join's Request Control answered while its
 # transfer is open is not resent by a failed transfer event): 31385 + 5.
 # merge (wip/ec-7d over a20b0195): 31393 + 5.
+# 2026-12-19 (bluefin f7f, wip/ec-7f): owner ruling 31, +7: equipment.fwd +7 (a grouped,
+# unlocked front skips the rear it tracks after EQ_FWD_SKIP_MS: not before, after, not once
+# locked, the set let go on the lock and on a regrouping, the wrap back to its own rear,
+# not when ungrouped): 31385 + 7.
+# 2026-12-19 (bluefin f7f, wip/ec-7f): review findings 04 and 11, +3: equipment.fwd's
+# eq_gpair suite +3 (a fifth skipped candidate then the front; a lost Set Role answer
+# recovered by the link; an unconfirmed grouping that fails says so): 31392 + 3.
+# merge (wip/ec-7f over a20b0195): 31393 + 7 + 3.
+# merge (wip/ec-7f over 1e975641): 31398 + 7 + 3.
 # 2026-12-19 (bluefin a7a, wip/ec-7a): review d55671e7 findings 01, 02, 07, 08, +11:
 # radiant.act_aero +6 (a STOP lets the low-battery fallback finish under the default,
 # RETURN and FINISH_RETURN; KEEP stops it; a fault ends a STOP's return elsewhere and an
@@ -703,7 +712,8 @@ min_scenarios: 92
 # radiant.dropper +1 (RETURN carries the settled height): 31385 + 11.
 # merge (wip/ec-7a over a20b0195): 31393 + 11.
 # merge (wip/ec-7a over 1e975641): 31398 + 11.
-min_testcases: 31409
+# merge (wip/ec-7a over cb63ca5c): 31408 + 11.
+min_testcases: 31419
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1733,7 +1743,12 @@ min_cases.equipment.glue.l4_all: 14
 # 2026-12-19 (bluefin y7y, wip/ec-7y): +4, the front's listening lock (learnt, only by the
 # primary's key, let go on a regrouping, the stored record).
 # 2026-12-19 (bluefin x7x, wip/ec-7x): +1, a window with room 1 and the app present groups.
-min_cases.equipment.fwd: 28
+# 2026-12-19 (bluefin f7f, wip/ec-7f): +7, owner ruling 31 - a grouped front not locked
+# after EQ_FWD_SKIP_MS skips the rear it tracks (not before, after, not once locked, let go
+# on the lock and on a regrouping, the wrap back to its own rear, not when ungrouped).
+# 2026-12-19 (bluefin f7f, wip/ec-7f): +3, review findings 04 (a lost Set Role answer kept
+# and confirmed on the link, or reported) and 11 (4 radio exclusions, a fifth candidate).
+min_cases.equipment.fwd: 38
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

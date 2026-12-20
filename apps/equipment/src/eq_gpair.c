@@ -53,7 +53,7 @@ static void finish(struct eq_gpair *g, enum eq_gpair_state st)
 {
 	g->state = st;
 	g->pairing = false;
-	if (st != EQ_GPAIR_GROUPED) {
+	if (st != EQ_GPAIR_GROUPED && st != EQ_GPAIR_UNCONFIRMED) {
 		eq_gpair_wipe(g);
 	}
 }
@@ -166,6 +166,21 @@ uint8_t eq_gpair_excluded(const struct eq_gpair *g, const uint16_t **list)
 	return g->pairer.n_exclude;
 }
 
+uint8_t eq_gpair_excluded_radio(const struct eq_gpair *g,
+				const uint16_t **list)
+{
+	uint8_t n = g->pairer.n_exclude;
+
+	/* the pairer appends, and drops the oldest when full: the most
+	 * recent are the last */
+	if (n > EQ_ID_LIST_MAX) {
+		*list = &g->pairer.exclude[n - EQ_ID_LIST_MAX];
+		return EQ_ID_LIST_MAX;
+	}
+	*list = g->pairer.exclude;
+	return n;
+}
+
 /* The pairer reached CONFIRMING: the slot is pending at the front, and the
  * join starts on it. */
 static void join_start(struct eq_gpair *g)
@@ -270,6 +285,7 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		break;
 	case STEP_REMOVE_OLD:
 		g->old_removed = ok;
+		g->old_gone = ok;
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_SET_ROLE:
@@ -297,9 +313,28 @@ static void step_gave_up(struct eq_gpair *g)
 {
 	switch (g->step) {
 	case STEP_RC_OLD:
-	case STEP_REMOVE_OLD:
 		/* the old slot stays: an app or the hold removes it */
 		next_step(g, STEP_SET_ROLE);
+		break;
+	case STEP_REMOVE_OLD:
+		/* it may have run with its answer lost */
+		g->old_gone = true;
+		next_step(g, STEP_SET_ROLE);
+		break;
+	case STEP_SET_ROLE:
+		/* it may have run with its answer lost, and the front then
+		 * follows the new slot: with the old one gone, or perhaps gone,
+		 * the new record is kept and confirmed when the front is back
+		 * (review finding 04) */
+		if (g->old_gone) {
+			if (g->old_on) {
+				radiant_act_ctl_destroy(&g->old);
+				g->old_on = false;
+			}
+			finish(g, EQ_GPAIR_UNCONFIRMED);
+		} else {
+			finish(g, EQ_GPAIR_FAILED);
+		}
 		break;
 	case STEP_REMOVE_SELF:
 		finish(g, EQ_GPAIR_TABLE_FULL);
@@ -553,9 +588,15 @@ bool eq_gpair_active(const struct eq_gpair *g)
 	return running(g);
 }
 
+bool eq_gpair_old_gone(const struct eq_gpair *g)
+{
+	return g->old_gone;
+}
+
 bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out)
 {
-	if (g->state != EQ_GPAIR_GROUPED || !g->ctl_on) {
+	if ((g->state != EQ_GPAIR_GROUPED &&
+	     g->state != EQ_GPAIR_UNCONFIRMED) || !g->ctl_on) {
 		return false;
 	}
 	out->devnum = g->ctl.devnum;
@@ -586,6 +627,8 @@ const char *eq_gpair_state_name(enum eq_gpair_state s)
 		return "failed: no window found";
 	case EQ_GPAIR_RIDING:
 		return "refused: not stationary";
+	case EQ_GPAIR_UNCONFIRMED:
+		return "grouped, not confirmed: confirming when the front is back";
 	default:
 		return "?";
 	}

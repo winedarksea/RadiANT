@@ -77,7 +77,17 @@ enum eq_gpair_state {
 	EQ_GPAIR_TABLE_FULL,    /* the front has no room for a coordinator */
 	EQ_GPAIR_NO_WINDOW,     /* no app window found within 30 s */
 	EQ_GPAIR_RIDING,        /* refused: the rear is not stationary */
+	/* Set Role went unanswered after the old slot may have been removed
+	 * (review finding 04): neither record is known to work, so the new
+	 * one is kept, eq_gpair_result() gives it, and the forwarding link
+	 * confirms it when the front is back (eq_fwd_primary_verify_role) */
+	EQ_GPAIR_UNCONFIRMED,
 };
+
+/* The most device numbers a search channel's exclusion list holds, on
+ * either backend (radiant_ant_id_list_config(): the radiant backend's
+ * API_ID_LIST_MAX, sdk-ant's list size 0-4). Review finding 11. */
+#define EQ_ID_LIST_MAX 4u
 
 /* The grouping being replaced: the record "eq/gfwd" holds, with `end` the
  * first counter its controller has not reserved. */
@@ -103,6 +113,7 @@ struct eq_gpair {
 	int (*persist_old)(void *user, uint32_t end);
 	void *persist_user;
 	bool old_removed;       /* GROUPED: the old slot is gone */
+	bool old_gone;          /* the old slot was or may have been removed */
 	uint8_t step;
 	bool step_out;
 	uint32_t step_counter;
@@ -135,8 +146,14 @@ bool eq_gpair_candidate(struct eq_gpair *g, int64_t now, uint16_t devnum);
 /* The pairer dropped its candidate (no window in 2.5 s): the search must
  * go on without it (eq_gpair_excluded() lists what to leave out). */
 bool eq_gpair_searching(const struct eq_gpair *g);
-/* The device numbers to leave out of the next search. */
+/* The device numbers to leave out of the next search: all of them (the
+ * pairer refuses each as a candidate). */
 uint8_t eq_gpair_excluded(const struct eq_gpair *g, const uint16_t **list);
+/* The ones the search channel's exclusion list takes: the EQ_ID_LIST_MAX
+ * most recent (review finding 11). An older one the radio still finds is
+ * refused by eq_gpair_candidate() and the search goes on without it. */
+uint8_t eq_gpair_excluded_radio(const struct eq_gpair *g,
+				const uint16_t **list);
 /* A message of the master tracked: 8 bytes, or 16 for a tagged page. */
 void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 		   const uint8_t *data, size_t len);
@@ -149,8 +166,11 @@ void eq_gpair_sent(struct eq_gpair *g, int64_t now, bool ok);
 enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now);
 /* True while the search channel is needed. */
 bool eq_gpair_active(const struct eq_gpair *g);
-/* GROUPED: the new grouping. */
+/* GROUPED or UNCONFIRMED: the new grouping. */
 bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out);
+/* The old slot was removed, or may have been: after a failure the old
+ * grouping no longer works either, and the pairing must be repeated. */
+bool eq_gpair_old_gone(const struct eq_gpair *g);
 /* Stop where it is (FAILED) and wipe every key. */
 void eq_gpair_cancel(struct eq_gpair *g);
 /* Wipe every key after the result was taken (the state stays). */

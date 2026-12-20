@@ -239,6 +239,10 @@ static int lst_rc;
 static void lst_open_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(lst_open_work, lst_open_fn);
 static uint16_t lst_devnum(void);
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+static void lst_exclude(uint16_t dn);
+static void lst_skip_begin(void);
+#endif
 
 static void lst_open_fn(struct k_work *w)
 {
@@ -254,6 +258,11 @@ static void lst_open_fn(struct k_work *w)
 						RADIANT_ACT_SHIFTING_DEVICE_TYPE,
 						EQ_TRANS_TYPE);
 	}
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+	if (rc == 0) {
+		lst_exclude(lst_open_dn);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(LST_CH, lst_want);
 	}
@@ -269,6 +278,9 @@ static void lst_open_fn(struct k_work *w)
 	lst_rc = rc;
 	if (rc == 0) {
 		lst_period = lst_want;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+		lst_skip_begin();
+#endif
 	} else {
 		lst_period = 0;
 		(void)k_work_reschedule(&lst_open_work, K_SECONDS(5));
@@ -296,7 +308,14 @@ static struct eq_fwd_member mem = { .slot = 0xFF };
  * lock; eq_fwd.h): stored as "eq/glst" by lst_lock_fn. */
 static struct eq_fwd_lock lst_lock = { .slot = 0xFF };
 static bool lst_unlocked;        /* under the core lock: search again */
+static bool lst_store;           /* under the core lock: store the lock */
 static int lst_lock_rc;
+/* The rears skipped while grouped and not locked (under the core lock;
+ * eq_fwd.h, owner ruling 31), and whether the channel tracks a master (the
+ * system work queue only, as the channel's other work). */
+static struct eq_fwd_skip lst_skip = { .slot = 0xFF };
+static bool lst_tracking;
+static uint32_t lst_skips;
 static uint8_t up_blk[16];
 static bool up_busy;
 static bool up_blk1_pending;
@@ -305,22 +324,29 @@ static int64_t up_t;
  * queue, a block the radio would not take): given up after this. */
 #define UP_STUCK_MS 1000
 
-/* The lock changed: store it (or delete it), and after an unlock close the
- * channel, which reopens searching for any rear (lst_open_fn). On the
- * system work queue, as the channel's other work. */
+/* The lock changed: store it (or delete it), and after an unlock (or the
+ * skipped rears let go) close the channel, which reopens searching for any
+ * rear (lst_open_fn). On the system work queue, as the channel's other
+ * work. */
 static void lst_lock_fn(struct k_work *w)
 {
 	struct eq_fwd_lock k;
 	bool reopen;
+	bool store;
 
 	ARG_UNUSED(w);
 	(void)eq_lock();
 	k = lst_lock;
 	reopen = lst_unlocked;
 	lst_unlocked = false;
+	store = lst_store;
+	lst_store = false;
 	eq_unlock();
-	lst_lock_rc = k.devnum != 0u ? settings_save_one("eq/glst", &k, sizeof(k))
-				     : settings_delete("eq/glst");
+	if (store) {
+		lst_lock_rc = k.devnum != 0u
+				      ? settings_save_one("eq/glst", &k, sizeof(k))
+				      : settings_delete("eq/glst");
+	}
 	if (reopen && lst_period != 0u) {
 		(void)radiant_ant_channel_close(LST_CH);
 	}
@@ -328,14 +354,111 @@ static void lst_lock_fn(struct k_work *w)
 
 static K_WORK_DEFINE(lst_lock_work, lst_lock_fn);
 
+/* Grouped but not locked EQ_FWD_SKIP_MS on: reopen skipping the rear the
+ * channel tracks, which is not the member's own (eq_fwd_skip_check(),
+ * owner ruling 31). Only a channel opened on the wildcard: a configured or
+ * a locked rear is never skipped. On the system work queue. */
+static void lst_skip_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(lst_skip_work, lst_skip_fn);
+
+static void lst_skip_fn(struct k_work *w)
+{
+	enum eq_fwd_skip_do act;
+	uint16_t dn = 0u;
+	int64_t wait;
+
+	ARG_UNUSED(w);
+	if (lst_period == 0u || lst_open_dn != 0u) {
+		return;                  /* the reopen starts it again */
+	}
+	if (lst_tracking) {
+		uint8_t type;
+		uint8_t tt;
+
+		if (radiant_ant_channel_id_get(LST_CH, &dn, &type, &tt) != 0) {
+			dn = 0u;
+		}
+	}
+	(void)eq_lock();
+	act = eq_fwd_skip_check(&lst_skip, &lst_lock, mem.slot, eq_now(), dn,
+				&wait);
+	eq_unlock();
+	if (act != EQ_FWD_SKIP_NONE) {
+		lst_skips++;
+		/* reopens with the skipped rears excluded (lst_exclude) */
+		if (radiant_ant_channel_close(LST_CH) != 0) {
+			(void)k_work_reschedule(&lst_skip_work,
+						K_MSEC(EQ_FWD_SKIP_MS));
+		}
+	} else if (wait >= 0) {
+		(void)k_work_reschedule(&lst_skip_work, K_MSEC(wait));
+	}
+}
+
+/* The channel opened, found a rear or lost it: EQ_FWD_SKIP_MS again. */
+static void lst_skip_begin(void)
+{
+	(void)eq_lock();
+	eq_fwd_skip_start(&lst_skip, eq_now());
+	eq_unlock();
+	(void)k_work_reschedule(&lst_skip_work, K_MSEC(EQ_FWD_SKIP_MS));
+}
+
+/* A message from the master: the channel tracks one (again). */
+static void lst_found(void)
+{
+	if (!lst_tracking) {
+		lst_tracking = true;
+		lst_skip_begin();
+	}
+}
+
+/* The opening channel's exclusion list: the rears skipped, when it searches
+ * on the wildcard; none otherwise. */
+BUILD_ASSERT(EQ_FWD_SKIP_MAX <= 4u,
+	     "a channel's exclusion list holds 4 on either backend");
+
+static void lst_exclude(uint16_t dn)
+{
+	struct eq_fwd_skip s;
+	uint8_t n = 0u;
+
+	(void)eq_lock();
+	s = lst_skip;
+	eq_unlock();
+	lst_tracking = false;
+	for (uint8_t i = 0u; dn == 0u && i < s.n; i++) {
+		/* [devnum_lo, devnum_hi, device type, trans type], 0 any */
+		const uint8_t id[4] = {
+			(uint8_t)(s.dn[i] & 0xFFu), (uint8_t)(s.dn[i] >> 8), 0u, 0u,
+		};
+
+		if (radiant_ant_id_list_add(LST_CH, id, n) == 0) {
+			n++;
+		}
+	}
+	(void)radiant_ant_id_list_config(LST_CH, n, n != 0u ? 1u : 0u);
+}
+
 /* The member's slot is now `slot` (under the core lock): a lock learnt under
- * another slot (a regrouping, an ungrouping) is let go. */
+ * another slot (a regrouping, an ungrouping) is let go, and so are the rears
+ * skipped (0xFF: a new grouping, whatever the slot). */
 static void lst_member_slot(uint8_t slot)
 {
+	int64_t now = eq_now();
+	bool skipped = eq_fwd_skip_follow(&lst_skip, slot, now);
+
+	skipped = eq_fwd_skip_follow(&lst_skip, mem.slot, now) || skipped;
 	if (eq_fwd_lock_follow(&lst_lock, slot)) {
 		lst_unlocked = true;
+		lst_store = true;
+		(void)k_work_submit(&lst_lock_work);
+	} else if (skipped) {
+		lst_unlocked = true;     /* the exclusion list goes */
 		(void)k_work_submit(&lst_lock_work);
 	}
+	/* grouped: its own rear has EQ_FWD_SKIP_MS from now */
+	(void)k_work_reschedule(&lst_skip_work, K_MSEC(EQ_FWD_SKIP_MS));
 }
 
 static int lst_lock_load_cb(const char *key, size_t len,
@@ -516,6 +639,8 @@ static void lst_fn(struct k_work *w)
 		case LST_LOST:
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 			mem_synced();
+			lst_tracking = false;
+			lst_skip_begin();
 #endif
 			lst_last_count = -1;
 			if (lst_period != 0u && lst_devnum() != lst_open_dn) {
@@ -534,6 +659,7 @@ static void lst_fn(struct k_work *w)
 			uint16_t dn = 0u;
 			bool learnt;
 
+			lst_found();
 			if (e.last != 0u) {
 				uint8_t type;
 				uint8_t tt;
@@ -551,6 +677,10 @@ static void lst_fn(struct k_work *w)
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
 			learnt = eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn);
+			if (learnt) {
+				eq_fwd_skip_clear(&lst_skip);
+				lst_store = true;
+			}
 			eq_unlock();
 			if (learnt) {
 				(void)k_work_submit(&lst_lock_work);
@@ -577,6 +707,9 @@ static void lst_fn(struct k_work *w)
 			break;
 #endif
 		default:
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+			lst_found();
+#endif
 			if (e.body[0] != 1u) {
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 				mem_reply();     /* any message: a reply slot */
@@ -698,6 +831,11 @@ static struct eq_fwd_primary fwd;  /* under the core lock */
 static struct fwd_rec fwd_rec;
 static bool fwd_have;
 static int fwd_store_rc;
+/* Under the core lock: the record is a grouping by buttons whose Set Role
+ * went unanswered (EQ_GPAIR_UNCONFIRMED, "eq/gver" holds its slot): the
+ * link confirms it with the front before it forwards (review finding 04). */
+static bool fwd_unverified;
+static bool fwd_verify_told;
 K_MSGQ_DEFINE(fwd_q, sizeof(struct fwd_up), 8, 4);
 static uint32_t fwd_dropped;
 /* radiant's event thread only: a tagged page 33 burst being taken */
@@ -733,13 +871,53 @@ static void fwd_start(struct radiant_act_core *c)
 	eq_fwd_primary_init(&fwd, fwd_rec.key, fwd_rec.slot, fwd_rec.devnum,
 			    fwd_rec.end, fwd_persist, NULL);
 	fwd.clock = eq_now;
+	if (fwd_unverified) {
+		eq_fwd_primary_verify_role(&fwd);
+	}
 	(void)radiant_act_shifting_attach_member(c, 1, RADIANT_ACT_SHIFTING_FRONT,
 						 true, &eq_fwd_link, &fwd);
 }
 
+static int fwd_ver_load_cb(const char *key, size_t len,
+			   settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	uint8_t slot;
+
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len == 1u && read_cb(cb_arg, &slot, 1u) == 1 && fwd_have &&
+	    slot == fwd_rec.slot) {
+		fwd_unverified = true;
+	}
+	return 0;
+}
+
+/* A record that needs no confirmation (under the core lock). */
+static __maybe_unused void fwd_verified(void)
+{
+	if (fwd_unverified) {
+		fwd_unverified = false;
+		(void)settings_delete("eq/gver");
+	}
+	fwd_verify_told = false;
+}
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+static void gp_verify_fn(struct k_work *w);
+static K_WORK_DEFINE(gp_verify_work, gp_verify_fn);
+#endif
+
 bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
-	return fwd_have && eq_fwd_primary_take(&fwd, now, out);
+	bool have = fwd_have && eq_fwd_primary_take(&fwd, now, out);
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	if (fwd_unverified && !fwd_verify_told &&
+	    eq_fwd_primary_verified(&fwd) != EQ_FWD_VERIFY_PENDING) {
+		(void)k_work_submit(&gp_verify_work);
+	}
+#endif
+	return have;
 }
 
 static void fwd_fn(struct k_work *w)
@@ -934,13 +1112,14 @@ static bool gp_message(const struct radiant_ant_msg *msg)
  * would see it once in 31 steps. Proximity and a lowered power (28.1.2). */
 static int gp_chan_open(void)
 {
-	uint16_t ex[RADIANT_ACT_PAIRER_EXCLUDE];
+	uint16_t ex[EQ_ID_LIST_MAX];
 	const uint16_t *list;
 	uint8_t n;
 	int rc;
 
 	(void)eq_lock();
-	n = eq_gpair_excluded(&gp, &list);
+	/* the 4 most recent: an older one is refused in gp_heard() */
+	n = eq_gpair_excluded_radio(&gp, &list);
 	memcpy(ex, list, sizeof(ex[0]) * n);
 	eq_unlock();
 	(void)radiant_ant_channel_unassign(GP_CH);
@@ -1092,8 +1271,10 @@ static void gp_heard(int64_t now, const uint8_t *data, uint8_t len)
 
 /* The grouping made: what `eq gear member` stores, and forwarding starts
  * on it (under the core lock). Not stored: it runs from RAM, and the first
- * counter block it reserves stores it (fwd_persist). */
-static void gp_apply(const struct eq_gpair_old *res)
+ * counter block it reserves stores it (fwd_persist). `unconfirmed`: its
+ * Set Role went unanswered (EQ_GPAIR_UNCONFIRMED); "eq/gver" says so until
+ * the link confirms it. */
+static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 {
 	struct fwd_rec r = {
 		.devnum = res->devnum, .slot = res->slot, .end = res->end,
@@ -1103,8 +1284,46 @@ static void gp_apply(const struct eq_gpair_old *res)
 	gp_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
 	fwd_rec = r;
 	fwd_have = true;
+	if (unconfirmed) {
+		fwd_unverified = true;
+		fwd_verify_told = false;
+		(void)settings_save_one("eq/gver", &r.slot, 1u);
+	} else {
+		fwd_verified();
+	}
 	fwd_start(core);
 	memset(&r, 0, sizeof(r));
+}
+
+/* The link has confirmed an unconfirmed grouping, or found it does not
+ * work: said once. */
+static void gp_verify_fn(struct k_work *w)
+{
+	uint8_t v;
+	uint16_t dn;
+	uint8_t slot;
+
+	ARG_UNUSED(w);
+	(void)eq_lock();
+	v = eq_fwd_primary_verified(&fwd);
+	dn = fwd_rec.devnum;
+	slot = fwd_rec.slot;
+	if (!fwd_unverified || fwd_verify_told || v == EQ_FWD_VERIFY_PENDING) {
+		eq_unlock();
+		return;
+	}
+	if (v == EQ_FWD_VERIFY_FAILED) {
+		fwd_verify_told = true;  /* kept: verified again at boot */
+	} else {
+		fwd_verified();
+	}
+	eq_unlock();
+	if (v == EQ_FWD_VERIFY_FAILED) {
+		LOG_ERR("gear grouping: the front did not confirm slot %u: "
+			"the pairing must be repeated", slot);
+	} else {
+		LOG_INF("gear grouping: confirmed, member #%u slot %u", dn, slot);
+	}
 }
 
 static void gp_step(int64_t now)
@@ -1119,9 +1338,10 @@ static void gp_step(int64_t now)
 	active = eq_gpair_active(&gp);
 	/* the pairer dropped its candidate (no window in 2.5 s) */
 	reopen = gp_master != 0u && eq_gpair_searching(&gp);
-	if (st == EQ_GPAIR_GROUPED && eq_gpair_result(&gp, &res)) {
+	if ((st == EQ_GPAIR_GROUPED || st == EQ_GPAIR_UNCONFIRMED) &&
+	    eq_gpair_result(&gp, &res)) {
 		gp_paused = false;
-		gp_apply(&res);
+		gp_apply(&res, st == EQ_GPAIR_UNCONFIRMED);
 		eq_gpair_wipe(&gp);
 		memset(&res, 0, sizeof(res));
 	} else if (!active && gp_paused) {
@@ -1141,6 +1361,13 @@ static void gp_step(int64_t now)
 				"(store %d)", fwd_rec.devnum, fwd_rec.slot,
 				gp.old_removed ? ", old slot removed" : "",
 				gp_store_rc);
+		} else if (st == EQ_GPAIR_UNCONFIRMED) {
+			LOG_WRN("gear grouping: member #%u slot %u, %s",
+				fwd_rec.devnum, fwd_rec.slot,
+				eq_gpair_state_name(st));
+		} else if (st == EQ_GPAIR_FAILED && eq_gpair_old_gone(&gp)) {
+			LOG_ERR("gear grouping: failed after the old slot was "
+				"removed: the pairing must be repeated");
 		} else {
 			LOG_INF("gear grouping: %s", eq_gpair_state_name(st));
 		}
@@ -1645,6 +1872,8 @@ static int init(struct radiant_act_core *c)
 #if defined(FWD_PRIMARY)
 	(void)settings_load_subtree_direct("eq/gfwd", fwd_load_cb, NULL);
 	if (fwd_have) {
+		(void)settings_load_subtree_direct("eq/gver", fwd_ver_load_cb,
+						   NULL);
 		fwd_start(c);
 	}
 #endif
@@ -1732,6 +1961,10 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 			    "%u heard, %u results, %u refused, store %d",
 			    fwd_rec.devnum, fwd_rec.slot,
 			    eq_fwd_primary_ready(&fwd) ? "ready"
+			    : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_FAILED
+				    ? "not confirmed: group again"
+			    : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_PENDING
+				    ? "confirming the grouping"
 			    : fwd.ctl.have_session ? "asking control"
 						   : "no session",
 			    fwd.n.commands, fwd.n.sent, fwd.n.heard,
@@ -1757,6 +1990,8 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		    eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
 			    ? ", locked to the grouped rear"
 			    : "", lst_lock_rc);
+	shell_print(sh, "rears skipped: %u now, %u reopens (not locked %d s on)",
+		    lst_skip.n, lst_skips, EQ_FWD_SKIP_MS / 1000);
 #if defined(GPAIR_FRONT)
 	if (core->window == RADIANT_ACT_WINDOW_APP && core->window_until > eq_now()) {
 		shell_print(sh, "grouping: app window open, %lld s left",
@@ -1905,6 +2140,7 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 	if (rc == 0) {
 		fwd_rec = r;
 		fwd_have = true;
+		fwd_verified();          /* factory pairing: as given */
 		fwd_start(core);
 	}
 	eq_unlock();
