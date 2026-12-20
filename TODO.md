@@ -248,10 +248,50 @@ Checks and decisions left over from work that has otherwise landed.
   id changes at the next boot. Also: a kept record that a later write unlists
   stays in flash until its slot is reused. Not seen on hardware.
 
+# Equipment Component Service
+
+The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
+[the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
+
+- [ ] **The bench sitting, blocks B0-B9.** Nothing of the service has run on
+  air yet. Build the images with `.\scripts\build_all.ps1 -Only "ec_*"` on the
+  final master (they land in `build\ecomp_<sha>\`), then follow the runbook.
+  Results go to `docs/evidence/bench/<sitting date>-ecomp.md`, raw data to
+  `archive/benchmarks/<sitting date>-ecomp/`.
+- [ ] **Bench prerequisites the runbook could not settle.** An MQTT broker
+  that the bench Thread network reaches (none is recorded on Bluefin; B2, B3
+  and B5 need one). B9 asks for all eight kinds on air at once, but the bench
+  has three component boards (the Feather, the Pro Micro, the nRF54L15 DK
+  when it is not the dongle); the runbook runs B9 with three kinds and the
+  simulator. B8's two-bike offset needs the spike rig of 2026-12-18
+  (`apps/equipment` does not use `CONFIG_RADIANT_FAST_SLOT_OFFSET`).
+- [ ] **Scenario traces through the C core on both radios** (EC plan Phase
+  6). The 73 traces in `tests/vectors/ecomp/traces/` run on both bindings in
+  the Python model only (`tools/ec_trace_runner.py`, 59 of them on both, 14
+  on RadiANT only). C reaches the same behaviour through byte vectors and
+  random parity corpora against the model, never through the traces, and no
+  C test compares the RadiANT path with the BLE path on one scenario.
+  Missing: (1) a recorder in `ec_trace_runner.Runner` that writes each
+  trace's inputs and expectations as a transcript header (as
+  `tools/ec_core_parity.py` does for its corpora), (2) a C replayer per suite
+  that drives `radiant_act_core` through the page path and
+  `radiant_ble_ecomp_core` through the GATT path and compares outcomes and
+  bytes, with the kind plants of `tools/ec_reference.py` as transcript ops
+  (`ec_kind_parity`'s OP_KIND_* style), (3) a wider cross-check than the
+  runner's outcomes plus page 1 (heard pages, Data and notify values, group
+  outcomes), (4) BLE corpora for brake, shifting and strength, and (5) a CI
+  `--check` step. Estimated 600-900 lines of Python and 400-600 of C per
+  suite family.
+
 # MPSL
 
-- [ ] **Multi-packet bursts on MPSL builds.** IMPLEMENTED on wip/ec-3a (EC plan
-  3a), PENDING BENCH B0; leave open until B0 passes. Behind three default-n
+- [ ] **Multi-packet bursts on MPSL builds.** IMPLEMENTED on master (EC plan
+  3a), PENDING BENCH B0; leave open until B0 passes, then remove this item
+  and record the result in the CHANGELOG. `apps/equipment/dual.conf` and
+  `apps/dongle_thread/ecomp.conf` turn EXTEND (and, for the standby-grid
+  kinds, ADAPTIVE_LEAD) on until then (owner ruling 21); if B0 fails, take
+  them back out of both overlays and run the sitting on the direct set
+  (`docs/evidence/bench/2026-12-19-ecomp-runbook.md`). Behind three default-n
   options: `CONFIG_RADIANT_GATE_MPSL_EXTEND` (an in-grant arm whose follow-on runs
   past a fixed grant asks MPSL to extend the grant at once; a refusal leaves the
   grant as it was, and the follow-on is MISSED), the scheduler capability

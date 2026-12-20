@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * radiant_act_auth.c - the keys and tags of the Equipment Component Service.
- * See radiant_act_auth.h for the provenance and the constructions.
+ * See radiant_act_auth.h for the constructions.
+ *
+ * Provenance: this project's own specification (docs/radiant-actuator.md
+ * sections 10 and 28); the reference is tools/ant_component.py and
+ * tools/ant_section28.py, the byte truth tests/vectors/ecomp/common.json.
  *
  * Every primitive is radiant_sec's: radiant_sec_cmac(), radiant_sec_kdf(),
  * radiant_sec_ctr_xor(), radiant_sec_nonce_block() and radiant_sec_x25519().
