@@ -261,10 +261,15 @@ static double rate_to(const struct radiant_act_aero *a, uint8_t target)
 
 /* A motion's own scratch (p->data) for a STOP (owner ruling 2026-12-19,
  * actuator 9): where it began + 1 (0 not known), where a STOP's own motion
- * goes after it + 1 (0 nowhere), and whether it is a STOP's own motion. */
-#define D_FROM   0
-#define D_THEN   1
-#define D_RETURN 2
+ * goes after it + 1 (0 nowhere), whether it is a STOP's own motion, and
+ * whether it is the element's fallback to its safe position (a low battery,
+ * lost inputs, communication loss: review d55671e7 01). Where it began is
+ * the last settled position: a STOP's return and every move that supersedes
+ * one carry it until something settles (review d55671e7 08). */
+#define D_FROM     0
+#define D_THEN     1
+#define D_RETURN   2
+#define D_FALLBACK 3
 
 /* Aero._from: where a motion begins, for a STOP's return: the start of the
  * motion it supersedes, else the position now. */
@@ -459,7 +464,7 @@ static void moves_push(struct radiant_act_aero *a, radiant_act_ms_t now)
 
 /* Aero._auto_move: the element's own move (its automation, a fallback). */
 static bool auto_move(struct radiant_act_core *c, uint8_t target,
-		      uint8_t reason, bool guard)
+		      uint8_t reason, bool guard, bool is_fallback)
 {
 	struct radiant_act_aero *a = aero_of(c);
 	struct radiant_act_proc *p;
@@ -493,6 +498,7 @@ static bool auto_move(struct radiant_act_core *c, uint8_t target,
 	start = from_of(c, p);
 	radiant_act_supersede_motion(c, p);
 	p->data[D_FROM] = start + 1;
+	p->data[D_FALLBACK] = is_fallback ? 1 : 0;
 	a->has_target = true;
 	a->target = target;
 	p->state = ST(EXECUTING);
@@ -515,7 +521,8 @@ static void fallback_move(struct radiant_act_core *c, uint8_t reason)
 	struct radiant_act_aero *a = aero_of(c);
 
 	if (!a->cfg.fallback_hold) {
-		(void)auto_move(c, a->cfg.fallback_position, reason, false);
+		(void)auto_move(c, a->cfg.fallback_position, reason, false,
+				true);
 	}
 }
 
@@ -665,7 +672,7 @@ bool radiant_act_aero_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 		a->has_trigger = true;
 		a->trigger = (uint8_t)trigger;
 	}
-	return auto_move(c, target, reason, true);
+	return auto_move(c, target, reason, true, false);
 }
 
 void radiant_act_aero_jam(struct radiant_act_core *c, radiant_act_ms_t now)
@@ -859,15 +866,19 @@ static void stop_motion(struct radiant_act_core *c)
 }
 
 /* Aero._own_move: a STOP's own motion (slot COMPONENT) to `target`, then
- * (`then` >= 0) back to `then`. */
-static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
+ * (`then` >= 0) back to `then`. `origin` (>= 0) is where the motion it
+ * replaces began, the last settled position: a return is no settling, so a
+ * move that supersedes it, and a STOP of that, still go back there
+ * (actuator 9, review d55671e7 08). */
+static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then,
+		     int32_t origin)
 {
 	struct radiant_act_aero *a = aero_of(c);
 	struct radiant_act_proc *p;
 
 	if (fabs_(a->position - (double)target) < 0.5) {
 		if (then >= 0) {
-			own_move(c, (uint8_t)then, -1);
+			own_move(c, (uint8_t)then, -1, origin);
 		}
 		return;
 	}
@@ -876,7 +887,7 @@ static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
 	p->f.p[0] = target;
 	p->f.present = 1u;
 	radiant_act_supersede_motion(c, p);
-	p->data[D_FROM] = round_pos(a->position) + 1;
+	p->data[D_FROM] = (origin >= 0 ? origin : round_pos(a->position)) + 1;
 	p->data[D_THEN] = then + 1;
 	p->data[D_RETURN] = 1;
 	a->has_target = true;
@@ -887,12 +898,15 @@ static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
 /* Aero.stop_default (owner ruling 2026-12-19, actuator 9): every position
  * is ride-safe (4.3), but one left part way is none the rider chose, and a
  * lock left part way would hold the element still until a stationary
- * unlock. The lock motion finishes, a STOP's own return finishes, any other
- * move goes back to where it began at once. */
+ * unlock. The lock motion finishes, a STOP's own return finishes, the
+ * fallback to the safe position finishes (a STOP never reverses it while
+ * its cause, a low battery say, still stands: review d55671e7 01), any
+ * other move goes back to where it began at once. */
 static uint8_t stop_default(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p)
 {
-	if (is_lock_motion(c, p) || p->data[D_RETURN] != 0) {
+	if (is_lock_motion(c, p) || p->data[D_RETURN] != 0 ||
+	    p->data[D_FALLBACK] != 0) {
 		return RADIANT_ACT_STOP_FINISH;
 	}
 	return RADIANT_ACT_STOP_RETURN;
@@ -906,6 +920,12 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	int32_t start = p->data[D_FROM] - 1;
 	int32_t target = a->has_target ? a->target : -1;
 
+	if (p->data[D_FALLBACK] != 0 && policy != RADIANT_ACT_STOP_KEEP) {
+		/* the fallback is never reversed: a manufacturer's RETURN or
+		 * FINISH_RETURN finishes it (review d55671e7 01); its KEEP
+		 * stops it where it is */
+		policy = RADIANT_ACT_STOP_FINISH;
+	}
 	if (policy == RADIANT_ACT_STOP_FINISH) {
 		return true;                    /* it goes on to its end */
 	}
@@ -930,9 +950,9 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	a->has_target = false;                  /* stop_motion */
 	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
 	if (policy == RADIANT_ACT_STOP_RETURN && start >= 0) {
-		own_move(c, (uint8_t)start, -1);
+		own_move(c, (uint8_t)start, -1, start);
 	} else if (policy == RADIANT_ACT_STOP_FINISH_RETURN && target >= 0) {
-		own_move(c, (uint8_t)target, start);
+		own_move(c, (uint8_t)target, start, start);
 	}
 	return true;
 }
@@ -943,18 +963,30 @@ static void fallback(struct radiant_act_core *c)
 }
 
 /* Aero.motion_survives: the common rule (12.12, 9) spares the one motion to
- * the lock position (it passes no gate) and the element's own fallback move
- * to its safe position under a fault or a low battery. Default for the least
- * damage (owner ruling 2026-12-19): a commanded move stops, because an
- * element left part way is still safe and a faulty drive pushed on is not;
- * a move to the lock or the safe position goes on, because that is where
- * stopping would have to go anyway. */
+ * the lock position (it passes no gate) and, under a fault or a low battery,
+ * the element's own move to its safe position: the fallback, or a STOP's
+ * return or an automatic move whose destination is the safe position.
+ * Default for the least damage (owner ruling 2026-12-19): a commanded move,
+ * an automatic one and a STOP's return elsewhere stop, because an element
+ * left part way is still safe and a faulty drive pushed on is not; a move to
+ * the lock or the safe position goes on, because that is where stopping
+ * would have to go anyway (review d55671e7 01: whether a move is the
+ * fallback is kept explicitly, never read from its slot). */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
-	return is_lock_motion(c, p) ||
-	       (p->slot == RADIANT_ACT_COMPONENT &&
-		(reason == R(FAULT) || reason == R(BATTERY)));
+	const struct radiant_act_aero *a = aero_of(c);
+
+	if (is_lock_motion(c, p)) {
+		return true;
+	}
+	if (p->slot != RADIANT_ACT_COMPONENT ||
+	    (reason != R(FAULT) && reason != R(BATTERY))) {
+		return false;
+	}
+	return p->data[D_FALLBACK] != 0 ||
+	       (!a->cfg.fallback_hold &&
+		p->f.p[0] == (int32_t)a->cfg.fallback_position);
 }
 
 static void on_low_battery(struct radiant_act_core *c)
@@ -1037,7 +1069,8 @@ static void tick(struct radiant_act_core *c)
 			m->state = ST(COMPLETED);
 			c->motion = RADIANT_ACT_NO_PROC;
 			if (m->data[D_THEN] != 0) {
-				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1);
+				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1,
+					 m->data[D_FROM] - 1);
 			}
 		} else {
 			radiant_act_set(c, m, ST(COMPLETED), basis(a, true), -1, -1);

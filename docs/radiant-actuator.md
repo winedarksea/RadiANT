@@ -521,7 +521,7 @@ overrides it with `radiant_act_motion_policy` (a weak function; the model's
 | Tire | **Stops** | A change runs for seconds; a pressure held is safe where one driven on through a fault (a leak, a pump) is not. A low battery stops it as HOLD does (the kind's own rule) |
 | Dropper | Stops, except a release (no powered motion) and a move to extended (the safe state) under a fault or a low battery | A post held where it is cannot hurt; a drive pushed on through a fault can |
 | Suspension | Stops a commanded change; the element's own fallback to its safe setting goes on under a fault or a low battery | A damper between two settings is still rideable; a faulty valve drive pushed on is not |
-| Aero | Stops a commanded move; the move to the lock position, and the fallback move to the safe position under a fault or a low battery, go on | Where stopping would have to go anyway |
+| Aero | Stops a commanded move, an automatic move and a `STOP`'s return; the move to the lock position, the fallback move to the safe position, and a return or automatic move whose destination is the safe position, go on under a fault or a low battery. Whether a move is the fallback is recorded when it starts, never inferred from the slot that owns it (review d55671e7) | Where stopping would have to go anyway |
 | Fan | A decrease goes on under a fault or a low battery; an increase, and anything under the lock, stops | Slowing a faulty or starved motor is safe, speeding it up is not |
 | Brake, strength | No motion procedure | Their commands start no motion that could be in flight |
 
@@ -537,14 +537,21 @@ overrides it with `radiant_act_stop_policy` (a weak function; the model's
 `stop_policy`), as `radiant_act_motion_policy` does for the table above. A
 return is a motion of the component's own (slot *component*), reported on
 page 1 and ended by a later command like any other; a `STOP` during it
-lets it finish. Where a motion began is where the rider's last settled
-choice was: a move that superseded another begins where that one began,
-never at a point passed on the way. A lock given up is never driven on to
-the lock position, so *finish then return* on the lock motion is *return*.
+lets it finish. A return is an ordinary move for the gate rule above: a
+fault or a low battery ends it unless the kind lets a move to its
+destination go on (aero: the safe position). Where a motion began is where
+the rider's last settled choice was: a move that superseded another begins
+where that one began, never at a point passed on the way. A return is not a
+settling either: the return, a move that supersedes it, and a `STOP` of
+that move all go back to the position that was last settled (review
+d55671e7). A lock given up is never driven on to the lock position, so
+*finish then return* on the lock motion is *return*. A fallback to the safe
+position is never reversed by a `STOP` while its cause stands: it finishes
+(aero; review d55671e7).
 
 | Kind | Default | Why | What a manufacturer may choose |
 |---|---|---|---|
-| Aero | **Return** for a move; the lock motion **finishes** (the element locks) | Every position is ride-safe (4.3), but one left part way is none the rider chose. A lock left part way would hold the element still until a stationary unlock, a race nuisance | All four. *Keep*, *return* or *finish then return* on the lock motion gives up the lock: the element is unlocked, never left *moving to lock position* with nothing moving |
+| Aero | **Return** for a move; the lock motion **finishes** (the element locks); the fallback to the safe position (low battery, lost inputs, communication loss) **finishes** | Every position is ride-safe (4.3), but one left part way is none the rider chose. A lock left part way would hold the element still until a stationary unlock, a race nuisance. A fallback reversed by a `STOP` would leave a low-battery element away from its safe position while the battery is still low | All four. *Keep*, *return* or *finish then return* on the lock motion gives up the lock: the element is unlocked, never left *moving to lock position* with nothing moving. On the fallback, *return* and *finish then return* act as *finish*; *keep* stops it where it is |
 | Suspension | **Return** (the setting it began from) | A damper between two settings is in none the rider chose; the reported setting changes only when a change completes | All four (*keep* acts as *return*) |
 | Dropper, powered | **Keep**, where the post is (owner ruling 24, 2026-12-19) | Every height is rideable, and a post that moves again after a `STOP` would surprise the rider | All four |
 | Dropper, a release | Ends where the post is, as letting go of a lever does | | Fixed |

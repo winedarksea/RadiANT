@@ -22,7 +22,11 @@ radiant/tests/act_motion/src/test_motion.c:
   that is not the battery's, no press of unknown fate sent again, the
   powered dropper's STOP keeps, an estimated aero element unknown from the
   first boot, page 60 held over a standby step, the room kept checked on
-  Set Controller Role, and RACP *within range* on events not supported.
+  Set Controller Role, and RACP *within range* on events not supported;
+- review d55671e7 findings 01, 02, 07 and 08: the aero fallback under STOP,
+  the fault rule on a STOP's return, the settled position carried through
+  a return (aero and the powered dropper), and the tire's leak effort on a
+  real sensor and through a pause to cool.
 """
 
 from __future__ import annotations
@@ -806,6 +810,256 @@ class RacpRangeTests(unittest.TestCase):
                                  (A.RACP_RESPONSE,
                                   A.RACP_OPERATOR_NOT_SUPPORTED))
         self.assertEqual(A.RACP_OPERATOR_NOT_SUPPORTED, 0x04)
+
+
+class ReviewD55671e7AeroTests(unittest.TestCase):
+    """Review d55671e7 findings 01 and 08 (aero, and the dropper's optional
+    return): a STOP never reverses the fallback, a STOP's return obeys the
+    fault rule unless it goes to the safe position, and a return carries
+    the last settled position through a move that supersedes it."""
+
+    def test_stop_lets_a_low_battery_fallback_finish(self):
+        for policy in (None, A.STOP_RETURN, A.STOP_FINISH_RETURN):
+            with self.subTest(policy=policy):
+                c = make("aero")
+                if policy is not None:
+                    c.stop_policy = lambda comp, proc, d, p=policy: p
+                ctl = paired(c)
+                move(ctl, 100)
+                c.advance(1500)
+                self.assertEqual(c.position, 100.0)
+                c.set_battery(5)
+                self.assertTrue(c.motion.data.get("fallback"))
+                self.assertEqual(c.target, 0)
+                c.advance(400)
+                ctl.send(STOP)
+                self.assertEqual(c.target, 0, "the fallback goes on")
+                c.advance(2000)
+                self.assertEqual(c.position, 0.0)
+                self.assertTrue(c.battery_low())
+
+    def test_keep_stops_the_fallback_where_it_is(self):
+        c = make("aero")
+        c.stop_policy = lambda comp, proc, default: A.STOP_KEEP
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(1500)
+        c.set_battery(5)
+        c.advance(400)
+        at = c.position
+        ctl.send(STOP)
+        c.advance(2000)
+        self.assertEqual(c.position, at)
+
+    def test_fault_ends_a_stop_return_away_from_the_safe_position(self):
+        c = make("aero")
+        ctl = paired(c)
+        move(ctl, 80)
+        c.advance(1500)
+        move(ctl, 0)
+        c.advance(200)
+        ctl.send(STOP)
+        ret = c.motion
+        self.assertEqual((ret.slot, c.target), (A.COMPONENT, 80))
+        self.assertFalse(ret.data.get("fallback"))
+        c.advance(50)
+        c.raise_fault(2, 4, 1)
+        at = c.position
+        self.assertIsNone(c.target)
+        self.assertEqual(ret.state, A.FAILED)
+        c.advance(2000)
+        self.assertEqual(c.position, at, "no drive on through the fault")
+
+    def test_fault_keeps_a_stop_return_to_the_safe_position(self):
+        c = make("aero")                # fallback position 0
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(300)
+        ctl.send(STOP)
+        self.assertEqual(c.target, 0)
+        c.advance(50)
+        c.raise_fault(2, 4, 1)
+        self.assertEqual(c.target, 0, "the safe position: it goes on")
+        c.advance(2000)
+        self.assertEqual(c.position, 0.0)
+
+    def test_an_automatic_move_elsewhere_stops_on_a_fault(self):
+        c = make("aero")
+        c.mode = A.MODE_AUTOMATIC
+        c.hear_input(1, 100)
+        self.assertTrue(c.automatic_change(60, 5))
+        c.advance(200)
+        proc = c.motion
+        self.assertFalse(c.motion_survives(proc, A.R_FAULT))
+        c.raise_fault(2, 4, 1)
+        self.assertEqual(proc.state, A.FAILED)
+
+    def test_stop_after_an_interrupted_return_goes_to_the_settled_one(self):
+        c = make("aero")
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(400)
+        ctl.send(STOP)                  # back towards 0 from 40
+        c.advance(100)
+        move(ctl, 90)                   # supersedes the return at 30
+        c.advance(100)
+        ctl.send(STOP)
+        self.assertEqual(c.target, 0, "the last settled position")
+        c.advance(2000)
+        self.assertEqual(c.position, 0.0)
+
+    def test_finish_return_carries_the_settled_one(self):
+        c = make("aero")
+        c.stop_policy = lambda comp, proc, d: (
+            A.STOP_FINISH if proc.data.get("return") else A.STOP_FINISH_RETURN)
+        ctl = paired(c)
+        move(ctl, 50)
+        c.advance(300)
+        ctl.send(STOP)                  # on to 50, then back to 0
+        c.advance(500)
+        self.assertEqual(c.target, 0)
+        c.advance(100)
+        move(ctl, 90)
+        c.advance(50)
+        c.stop_policy = lambda comp, proc, d: A.STOP_RETURN
+        ctl.send(STOP)
+        self.assertEqual(c.target, 0)
+
+    def test_powered_dropper_return_carries_the_settled_one(self):
+        c = make("dropper", post_type=3)
+        c.stop_policy = lambda comp, proc, d: A.STOP_RETURN
+        ctl = paired(c)
+        self.assertEqual(c.position, 100.0)
+        move(ctl, 0)
+        c.advance(300)
+        ctl.send(STOP)                  # back up to 100
+        self.assertEqual(c.target, 100)
+        c.advance(50)
+        move(ctl, 20)
+        c.advance(50)
+        ctl.send(STOP)
+        self.assertEqual(c.target, 100, "the last settled height")
+        c.advance(5000)
+        self.assertEqual(c.position, 100.0)
+
+    def test_powered_dropper_keep_default_unchanged(self):
+        c = make("dropper", post_type=3)
+        ctl = paired(c)
+        move(ctl, 0)
+        c.advance(300)
+        at = c.position
+        ctl.send(STOP)
+        c.advance(3000)
+        self.assertEqual(c.position, at)
+
+
+class ReviewD55671e7TireTests(unittest.TestCase):
+    """Review d55671e7 findings 02 and 07 (tire): the bounded leak effort
+    on a real sensor, and a leak effort bounded through a pause to cool."""
+
+    @staticmethod
+    def ref(**kw):
+        return _load("ec_reference").build("tire-reservoir",
+                                           clock=A.FakeClock(1000.0), **kw)
+
+    def punctures(self, c):
+        return [A.decode_page(0, e)["code"]
+                for e in c.event_ring].count(A.EV_TIRE_PUNCTURE)
+
+    def test_measured_leak_effort_is_bounded(self):
+        c = self.ref()
+        c.simulated_sensor = False
+        c.leak_effort_ms = 2000.0
+        c.measure(3000)
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.advance(100)
+        c.leak_rate = 150.0
+        for i in range(30):
+            c.measure(3000 - 5 * i)
+            c.advance(100)
+            if ctl.result(n)[0] != A.EXECUTING:
+                break
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_LEAK))
+        self.assertEqual(self.punctures(c), 1)
+        self.assertIsNone(c.target)
+        # the real reading stays as measured: no simulated loss on it
+        self.assertEqual(c.pressure, float(3000 - 5 * i))
+
+    def test_measured_leak_that_stops_lets_the_change_complete(self):
+        c = self.ref(static_only=False)
+        c.simulated_sensor = False
+        c.leak_effort_ms = 2000.0
+        c.measure(3000)
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.advance(100)
+        c.leak_rate = 150.0
+        c.measure(2990)
+        c.advance(1000)
+        c.leak_rate = 0.0
+        c.measure(3200)
+        c.advance(2000)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        c.measure(3500)
+        c.advance(100)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+        self.assertEqual(self.punctures(c), 0)
+
+    def test_measured_checks_kept(self):
+        c = self.ref()
+        c.simulated_sensor = False
+        c.leak_effort_ms = 60000.0
+        c.measure(3000)
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.advance(100)
+        c.leak_rate = 150.0
+        c.measure(2990)
+        c.advance(100)
+        c.reservoir_empty = True
+        c.advance(100)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_RESERVOIR_EMPTY))
+
+    def test_continuous_heat_past_the_leak_effort(self):
+        c = self.ref()
+        c.leak_effort_ms = 2000.0
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(100)
+        c.leak_rate = 150.0
+        c.advance(100)
+        self.assertIsNotNone(c.motion.data.get("leak_t"))
+        c.too_hot = True
+        c.advance(1000)
+        self.assertEqual(ctl.result(n), (A.EXECUTING, A.R_TOO_HOT))
+        c.advance(1200)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_LEAK))
+        self.assertEqual(self.punctures(c), 1)
+        self.assertIsNone(c.target)
+        c.advance(180000)
+        self.assertEqual(self.punctures(c), 1)
+
+    def test_heat_recovered_before_the_leak_effort(self):
+        c = self.ref()
+        c.leak_effort_ms = 2000.0
+        ctl = paired(c)
+        n = ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        c.advance(100)
+        c.leak_rate = 150.0
+        c.advance(100)
+        c.too_hot = True
+        c.advance(500)
+        c.too_hot = False
+        c.leak_rate = 0.0
+        c.advance(100)
+        self.assertEqual(ctl.result(n), (A.EXECUTING, A.R_NONE))
+        self.assertIsNone(c.motion.data.get("leak_t"))
+        c.advance(20000)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+        self.assertEqual(self.punctures(c), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

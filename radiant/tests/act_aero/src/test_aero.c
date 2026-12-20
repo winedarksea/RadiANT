@@ -1189,4 +1189,173 @@ ZTEST(aero_kind, test_declaration_18_exact_times)
 	hex_is(d, "391253000B00FFFF", 8);
 }
 
+/* Review d55671e7 01: a STOP never reverses the low-battery fallback while
+ * the battery is still low: the kind's default, a manufacturer's RETURN and
+ * FINISH_RETURN alike finish it at the safe position. */
+ZTEST(aero_kind, test_d55671e7_01_stop_lets_the_fallback_finish)
+{
+	static const int policies[] = { -1, RADIANT_ACT_STOP_RETURN,
+					RADIANT_ACT_STOP_FINISH_RETURN };
+
+	for (size_t i = 0; i < ARRAY_SIZE(policies); i++) {
+		uint8_t slot;
+		struct radiant_act_proc *fb;
+
+		start(plain, NULL);
+		stop_override = policies[i];
+		slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		(void)move_to(slot, 100);
+		advance(1500);
+		zassert_equal(page1().position, 100);
+		radiant_act_set_battery(&fx.core, 5);
+		fb = radiant_act_motion(&fx.core);
+		zassert_not_null(fb);
+		zassert_equal(fb->slot, RADIANT_ACT_COMPONENT);
+		zassert_equal(fx.aero.target, 0);
+		advance(400);
+		expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_true(fx.aero.has_target, "policy %d: it goes on",
+			     policies[i]);
+		zassert_equal(fx.aero.target, 0);
+		advance(2000);
+		zassert_equal(page1().position, 0, "policy %d", policies[i]);
+		zassert_true(radiant_act_battery_low(&fx.core));
+	}
+}
+
+/* Review d55671e7 01: a manufacturer's KEEP stops the fallback where it is
+ * (it reverses nothing). */
+ZTEST(aero_kind, test_d55671e7_01_keep_stops_the_fallback)
+{
+	uint8_t slot;
+	uint8_t at;
+
+	start(plain, NULL);
+	stop_override = RADIANT_ACT_STOP_KEEP;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(1500);
+	radiant_act_set_battery(&fx.core, 5);
+	advance(400);
+	at = page1().position;
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	advance(2000);
+	zassert_equal(page1().position, at);
+}
+
+/* Review d55671e7 01 (actuator 9): a STOP's return is an ordinary move of
+ * the component's own: a degrading fault ends it unless it goes to the safe
+ * position; it is not driven on away from the fallback. */
+ZTEST(aero_kind, test_d55671e7_01_fault_ends_a_return_elsewhere)
+{
+	const struct radiant_act_fault f = { .severity = 2, .part = 4,
+					     .failure = 1, .maker_code = 0xFF };
+	uint8_t slot;
+	struct radiant_act_proc *ret;
+	uint8_t at;
+
+	start(plain, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 80);
+	advance(1500);
+	(void)move_to(slot, 0);
+	advance(200);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	ret = radiant_act_motion(&fx.core);
+	zassert_not_null(ret);
+	zassert_equal(ret->slot, RADIANT_ACT_COMPONENT);
+	zassert_equal(fx.aero.target, 80);
+	advance(50);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	zassert_false(fx.aero.has_target);
+	zassert_equal(ret->state, ST(FAILED));
+	at = page1().position;
+	advance(2000);
+	zassert_equal(page1().position, at, "no drive on through the fault");
+	zassert_true(page1().fault);
+}
+
+/* Review d55671e7 01: a STOP's return to the safe position goes on through
+ * a fault, as the fallback does. */
+ZTEST(aero_kind, test_d55671e7_01_fault_keeps_a_return_to_safe)
+{
+	const struct radiant_act_fault f = { .severity = 2, .part = 4,
+					     .failure = 1, .maker_code = 0xFF };
+	uint8_t slot;
+
+	start(plain, NULL);      /* fallback position 0 */
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(300);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(fx.aero.target, 0);
+	advance(50);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	zassert_true(fx.aero.has_target, "the safe position: it goes on");
+	advance(2000);
+	zassert_equal(page1().position, 0);
+}
+
+/* Review d55671e7 01: whether a move is the fallback is kept explicitly,
+ * not read from its slot: an automatic move elsewhere stops on a fault. */
+ZTEST(aero_kind, test_d55671e7_01_fault_ends_an_automatic_move)
+{
+	const struct radiant_act_fault f = { .severity = 2, .part = 4,
+					     .failure = 1, .maker_code = 0xFF };
+	struct radiant_act_proc *m;
+
+	start(plain, NULL);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_true(radiant_act_aero_hear_input(&fx.core, fx.now, 1, 100,
+						 RADIANT_ACT_AERO_SRC_OWN, 0,
+						 true));
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 60,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	advance(200);
+	m = radiant_act_motion(&fx.core);
+	zassert_not_null(m);
+	zassert_equal(m->slot, RADIANT_ACT_COMPONENT);
+	radiant_act_raise_fault(&fx.core, &f, true);
+	zassert_equal(m->state, ST(FAILED));
+	zassert_false(fx.aero.has_target);
+}
+
+/* Review d55671e7 08 (actuator 9): a return is no settling. A move that
+ * supersedes it, and a STOP of that, go back to the last settled position,
+ * never to the turnaround point. */
+ZTEST(aero_kind, test_d55671e7_08_stop_after_an_interrupted_return)
+{
+	uint8_t slot;
+
+	start(plain, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(400);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	advance(100);
+	(void)move_to(slot, 90);
+	advance(100);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(fx.aero.target, 0, "the last settled position");
+	advance(2000);
+	zassert_equal(page1().position, 0);
+
+	/* finish then return: the leg back carries it too */
+	start(plain, NULL);
+	stop_override = RADIANT_ACT_STOP_FINISH_RETURN;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 50);
+	advance(300);
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	advance(500);
+	zassert_equal(fx.aero.target, 0);
+	advance(100);
+	(void)move_to(slot, 90);
+	advance(50);
+	stop_override = RADIANT_ACT_STOP_RETURN;
+	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_equal(fx.aero.target, 0);
+}
+
 ZTEST_SUITE(aero_kind, NULL, NULL, NULL, no_override, NULL);

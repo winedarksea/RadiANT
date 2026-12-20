@@ -677,7 +677,14 @@ min_scenarios: 92
 # range not supported), equipment.fwd +1 (room 1 with the app present groups),
 # remote.link +1 (an unsent press is made again): 31365 + 11.
 # merge (wip/ec-7x over 5049d7f9): 31374 + 11.
-min_testcases: 31385
+# 2026-12-19 (bluefin a7a, wip/ec-7a): review d55671e7 findings 01, 02, 07, 08, +11:
+# radiant.act_aero +6 (a STOP lets the low-battery fallback finish under the default,
+# RETURN and FINISH_RETURN; KEEP stops it; a fault ends a STOP's return elsewhere and an
+# automatic move, keeps a return to the safe position; a STOP after an interrupted return
+# goes to the last settled position), radiant.act_tire +4 (the leak effort on a real
+# sensor, a real leak that stops, heat past the leak effort, heat recovered before it),
+# radiant.dropper +1 (RETURN carries the settled height): 31385 + 11.
+min_testcases: 31396
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1387,7 +1394,8 @@ min_cases.radiant.act_brake: 24
 # parity transcripts on both bindings with the Maintain drills (1).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +6 (H1 x2, H2/H4, M4/L5, L2, L4/L12).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +3, reservoir empty on a real sensor, a reached target settles, the cartridge's page 4 (reviews 05, 15).
-min_cases.radiant.act_tire: 40
+# 2026-12-19 (bluefin a7a, wip/ec-7a): +4, review d55671e7 02 and 07 (the leak effort on a real sensor and through a pause to cool).
+min_cases.radiant.act_tire: 44
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -1406,7 +1414,9 @@ min_cases.radiant.act_strength: 42
 # CLEAR_FAULT and by restart, basis unknown before the reference run; one case renamed).
 # 2026-12-19 (bluefin x7x, wip/ec-7x): +2 (basis unknown from the first boot; the jam record
 # is mechanism, jammed - owner ruling 22).
-min_cases.radiant.act_aero: 40
+# 2026-12-19 (bluefin a7a, wip/ec-7a): +6, review d55671e7 01 and 08 (STOP and the fallback, the fault
+# rule on a STOP's return and an automatic move, the settled position through a return).
+min_cases.radiant.act_aero: 46
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1428,7 +1438,8 @@ min_cases.radiant.act_motion: 4
 # +1 (2026-12-19, fx1): the release procedure is referenced by the kind.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +3 (STOP keeps a powered move, a
 # manufacturer RETURN, a release under any policy).
-min_cases.radiant.dropper: 38
+# 2026-12-19 (bluefin a7a, wip/ec-7a): +1, review d55671e7 08 (RETURN carries the settled height).
+min_cases.radiant.dropper: 39
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the

@@ -6227,23 +6227,27 @@ class Dropper(_Moving):
         self.stop_motion()
         self._set(proc, CANCELLED, R_NONE)
         if policy == STOP_RETURN and start is not None:
-            self._own_move(start)
+            self._own_move(start, origin=start)
         elif policy == STOP_FINISH_RETURN and target is not None:
-            self._own_move(target, then=start)
+            self._own_move(target, then=start, origin=start)
         return True
 
-    def _own_move(self, target, then=None):
+    def _own_move(self, target, then=None, origin=None):
         """A STOP's own powered move (slot COMPONENT): to `target`, then
         (if given) back to `then`. No gate: the move it replaces passed it,
-        and the gate's own rule ends a motion it closes on."""
+        and the gate's own rule ends a motion it closes on. `origin` is
+        where the move it replaces began, the last settled height: a return
+        is no settling, so a move that supersedes it, and a STOP of that,
+        still go back there (actuator 9, review d55671e7 08)."""
         if abs(self.position - target) < 0.5:
             if then is not None:
-                self._own_move(then)
+                self._own_move(then, origin=origin)
             return
         proc = self._own_motion(OP_MOVE_TO, {"target": target})
         self._supersede_motion(proc)
         self.target = target
-        proc.data.update({"from": int(round(self.position)), "then": then,
+        proc.data.update({"from": origin if origin is not None
+                          else int(round(self.position)), "then": then,
                           "return": True})
         self._set(proc, EXECUTING, R_NONE, progress=0,
                   remaining=_remaining_s(abs(self.position - target) / self.rate))
@@ -6316,7 +6320,7 @@ class Dropper(_Moving):
                 self._set(m, COMPLETED, BASIS_MEASURED if self.sensing
                           else BASIS_ASSUMED)
                 if m.data.get("then") is not None:
-                    self._own_move(m.data["then"])
+                    self._own_move(m.data["then"], origin=m.data.get("from"))
             elif self._reckons():
                 self.position += step if self.target > self.position else -step
 
@@ -7100,13 +7104,21 @@ class Aero(_Moving):
 
     def motion_survives(self, proc, reason):
         """The common rule (12.12, 9) spares the one motion to the lock
-        position (it passes no gate) and the element's own fallback move to
-        its safe position under a fault or a low battery. Default for the
-        least damage (owner ruling 2026-12-19): a commanded move stops; a
-        move to the lock or the safe position goes on, because that is
-        where stopping would have to go anyway."""
-        return proc is self.lock_proc or (
-            proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY))
+        position (it passes no gate) and, under a fault or a low battery,
+        the element's own move to its safe position: the fallback, or a
+        STOP's return or an automatic move whose destination is the safe
+        position. Default for the least damage (owner ruling 2026-12-19): a
+        commanded move, an automatic one and a STOP's return elsewhere
+        stop; a move to the lock or the safe position goes on, because that
+        is where stopping would have to go anyway (review d55671e7 01:
+        whether a move is the fallback is kept explicitly, never read from
+        its slot)."""
+        if proc is self.lock_proc:
+            return True
+        if proc.slot != COMPONENT or reason not in (R_FAULT, R_BATTERY):
+            return False
+        return bool(proc.data.get("fallback")) or \
+            proc.fields.get("target") == self.fallback_position
 
     def _basis(self, done=False):
         """Page 1's position basis; `done`: a completion's basis, where 3
@@ -7193,13 +7205,21 @@ class Aero(_Moving):
         left part way is none the rider chose, and a lock left part way
         would hold the element still until a stationary unlock. So the lock
         motion finishes (the element locks), a STOP's own return finishes,
-        and any other move goes back to where it began at once."""
-        if proc is self.lock_proc or proc.data.get("return"):
+        the fallback to the safe position finishes (a STOP never reverses
+        it while its cause, a low battery say, still stands: review
+        d55671e7 01), and any other move goes back to where it began at
+        once."""
+        if proc is self.lock_proc or proc.data.get("return") or \
+                proc.data.get("fallback"):
             return STOP_FINISH
         return STOP_RETURN
 
     def stop_as(self, proc, policy):
         lock = proc is self.lock_proc
+        if proc.data.get("fallback") and policy != STOP_KEEP:
+            # the fallback is never reversed: a manufacturer's RETURN or
+            # FINISH_RETURN finishes it; its KEEP stops it where it is
+            policy = STOP_FINISH
         if policy == STOP_FINISH:
             return True                 # it goes on to its end
         if policy == STOP_KEEP and not lock:
@@ -7220,21 +7240,25 @@ class Aero(_Moving):
         self.stop_motion()
         self._set(proc, CANCELLED, R_NONE)
         if policy == STOP_RETURN and start is not None:
-            self._own_move(start)
+            self._own_move(start, origin=start)
         elif policy == STOP_FINISH_RETURN and target is not None:
-            self._own_move(target, then=start)
+            self._own_move(target, then=start, origin=start)
         return True
 
-    def _own_move(self, target, then=None):
+    def _own_move(self, target, then=None, origin=None):
         """A STOP's own motion (slot COMPONENT): to `target`, then (if
-        given) back to `then`."""
+        given) back to `then`. `origin` is where the motion it replaces
+        began, the last settled position: a return is no settling, so a
+        move that supersedes it, and a STOP of that, still go back there
+        (actuator 9, review d55671e7 08)."""
         if abs(self.position - target) < 0.5:
             if then is not None:
-                self._own_move(then)
+                self._own_move(then, origin=origin)
             return
         proc = self._own_motion(OP_MOVE_TO, {"target": target})
         self._supersede_motion(proc)
-        proc.data.update({"from": int(round(self.position)), "then": then,
+        proc.data.update({"from": origin if origin is not None
+                          else int(round(self.position)), "then": then,
                           "return": True})
         self.target = target
         proc.state = EXECUTING
@@ -7396,7 +7420,8 @@ class Aero(_Moving):
         if was is not None and self.mode == MODE_AUTOMATIC and not self.locked:
             self.decision_reason = DR_INPUT_LOST
             self.log_event(EV_FALLBACK, [1, self.param(P_COMM_LOSS_BEHAVIOUR)])
-            self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False)
+            self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False,
+                            fallback=True)
 
     def automatic_change(self, target, reason, trigger=None):
         """A change the maker's automation wants. Refused (False) when not
@@ -7411,7 +7436,7 @@ class Aero(_Moving):
             self.trigger_q = trigger
         return self._auto_move(target, reason, guard=True)
 
-    def _auto_move(self, target, reason, guard):
+    def _auto_move(self, target, reason, guard, fallback=False):
         if guard:
             dwell = 100.0 * (self.params.get(16) or 0)
             if self.last_auto is not None and self.now - self.last_auto < dwell:
@@ -7427,6 +7452,8 @@ class Aero(_Moving):
         start = self._from(proc)
         self._supersede_motion(proc)
         proc.data["from"] = start
+        if fallback:
+            proc.data["fallback"] = True    # review d55671e7 01
         self.target = target
         proc.state = EXECUTING
         self.last_auto = self.now
@@ -7459,10 +7486,12 @@ class Aero(_Moving):
         if not self.locked:
             self.at_fallback = True
             self.log_event(EV_FALLBACK, [2, self.param(P_COMM_LOSS_BEHAVIOUR)])
-            self._auto_move(self.fallback_position, DR_BATTERY, guard=False)
+            self._auto_move(self.fallback_position, DR_BATTERY, guard=False,
+                            fallback=True)
 
     def fallback(self):
-        self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False)
+        self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False,
+                        fallback=True)
 
     def stop_motion(self):
         """The motion stops where it is. The lock motion stopped by the
@@ -7510,7 +7539,7 @@ class Aero(_Moving):
             if m.slot == COMPONENT:
                 self.motion = None
                 if m.data.get("then") is not None:
-                    self._own_move(m.data["then"])
+                    self._own_move(m.data["then"], origin=m.data.get("from"))
             else:
                 self._set(m, COMPLETED, self._basis(done=True))
         else:
@@ -7985,9 +8014,12 @@ class Tire(_Moving):
         dt = self.now - getattr(self, "_last_tick", self.now)
         self._last_tick = self.now
         if self.leak_rate and dt > 0:
-            # gauge pressure: a tire empties to ambient, never below
-            self.pressure = max(0.0, self.pressure -
-                                self.leak_rate * dt / 1000.0)
+            # gauge pressure: a tire empties to ambient, never below. Only
+            # a simulated sensor's: a real reading already holds the loss
+            # (review d55671e7 02)
+            if self.simulated_sensor:
+                self.pressure = max(0.0, self.pressure -
+                                    self.leak_rate * dt / 1000.0)
             # hPa/s to parameter 27's 0.1 hPa/min (5.14)
             if self.leak_rate * 600 > (self.params.get(27) or 1000):
                 if not any(f[1:3] == TIRE_FAULT_LEAK[1:] for f in self.faults):
@@ -8001,6 +8033,11 @@ class Tire(_Moving):
         m = self.motion
         if m is None or m.terminal or self.target is None:
             return self._tick_maintain()
+        # 5.8 rule 6: a leak effort under way is bounded whatever else holds
+        # the change (a pause to cool, a wheel pump waiting), since those
+        # return before the effort's own test (review d55671e7 07)
+        if self._leak_spent(m, self.rates[0]):
+            return
         if m.state == PENDING and not self._advance_state(m):
             return
         if m.state != EXECUTING:
@@ -8020,22 +8057,8 @@ class Tire(_Moving):
         if up and self.reservoir_empty:
             return self._fail(m, R_RESERVOIR_EMPTY)
         rate = self.rates[0] if up else self.rates[1]
-        if up and self.leak_rate >= rate:
-            # 5.8 rule 6 (owner ruling 2026-12-19): a leak the pump cannot
-            # outrun. It keeps inflating for the maker's leak effort, so the
-            # pressure falls more slowly and the rider has time to react,
-            # then stops and rests where it is, *failed: leak*, with event
-            # 18 (puncture suspected) for the head unit's warning.
-            if m.data.get("leak_t") is None:
-                m.data["leak_t"] = self.now
-            if self.now - m.data["leak_t"] >= self.leak_effort_ms:
-                net = max(-0x7FFF, min(0x7FFF, int(round(
-                    10.0 * (rate - self.leak_rate)))))
-                self.log_event(EV_TIRE_PUNCTURE, list(
-                    _u16(self.pressure) + le(net & 0xFFFF, 2)))
-                return self._fail(m, R_LEAK)
-        else:
-            m.data.pop("leak_t", None)
+        if self._leak_effort(m, up, rate):
+            return
         step = rate * dt / 1000.0
         if abs(self.target - self.pressure) <= step:
             self.pressure = self.target
@@ -8060,6 +8083,36 @@ class Tire(_Moving):
         self.log_event(EV_TIRE_COMPLETED, list(
             _u16(m.data["start"]) + _u16(self.pressure)))
 
+    def _leak_spent(self, m, rate):
+        """5.8 rule 6 (owner ruling 2026-12-19): a leak the pump cannot
+        outrun. A change keeps inflating for the maker's leak effort, so
+        the pressure falls more slowly and the rider has time to react,
+        then stops and rests where it is, *failed: leak*, with event 18
+        (puncture suspected) for the head unit's warning. The effort runs
+        from the first tick the loss outran `rate` while inflation was
+        still needed, on a simulated sensor and a real one alike (review
+        d55671e7 02). True when the change ended."""
+        if m.data.get("leak_t") is None or \
+                self.now - m.data["leak_t"] < self.leak_effort_ms:
+            return False
+        net = max(-0x7FFF, min(0x7FFF, int(round(
+            10.0 * (rate - self.leak_rate)))))
+        self.log_event(EV_TIRE_PUNCTURE, list(
+            _u16(self.pressure) + le(net & 0xFFFF, 2)))
+        self._fail(m, R_LEAK)
+        return True
+
+    def _leak_effort(self, m, up, rate):
+        """The leak effort's clock for a change that still needs inflation
+        (`up`): started while the loss outruns `rate`, stopped when it does
+        not. True when the effort is spent and the change ended."""
+        if up and self.leak_rate >= rate:
+            if m.data.get("leak_t") is None:
+                m.data["leak_t"] = self.now
+            return self._leak_spent(m, rate)
+        m.data.pop("leak_t", None)
+        return False
+
     def _tick_measured(self, m):
         """A change on a real sensor: nothing dead-reckoned. It completes
         on a reading within tolerance of the target (or past it), after the
@@ -8067,7 +8120,9 @@ class Tire(_Moving):
         for the step basis age fails it (5.6). An exhausted reservoir or
         cartridge fails it while inflation is still needed (5.6, review
         05): the reading stays as measured, and a target already reached
-        settles and completes."""
+        settles and completes. A loss the pump cannot outrun while
+        inflation is still needed has the same bounded leak effort as on a
+        simulated sensor (5.8 rule 6, review d55671e7 02)."""
         if self.now - self.measured_t > 1000.0 * (self.params.get(23) or 10):
             self._fail(m, R_SENSOR)
             self.raise_fault(*TIRE_FAULT_SENSOR)
@@ -8079,8 +8134,11 @@ class Tire(_Moving):
         if not reached:
             if up and self.reservoir_empty:
                 return self._fail(m, R_RESERVOIR_EMPTY)
+            if self._leak_effort(m, up, self.rates[0]):
+                return
             m.data.pop("settled", None)
             return
+        m.data.pop("leak_t", None)
         if self.static_only:
             m.data.setdefault("settled", self.now)
             if self.measured_t - m.data["settled"] < self.settle_ms:

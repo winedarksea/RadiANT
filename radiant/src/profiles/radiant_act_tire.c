@@ -1006,13 +1006,62 @@ static void complete(struct radiant_act_core *c, struct radiant_act_proc *m)
 	(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_COMPLETED, ev, 4);
 }
 
+/* 5.8 rule 6 (owner ruling 2026-12-19): a leak the pump cannot outrun. A
+ * change keeps inflating for the maker's leak effort, so the pressure falls
+ * more slowly and the rider has time to react, then stops and rests where it
+ * is, *failed: leak*, with event 18 (puncture suspected) for the head unit's
+ * warning. The effort runs from the first tick the loss outran `rate` while
+ * inflation was still needed, on a simulated sensor and a real one alike
+ * (review d55671e7 02). True when the change ended. */
+static bool leak_spent(struct radiant_act_core *c, struct radiant_act_proc *m,
+		       double rate)
+{
+	struct radiant_act_tire *t = T(c);
+	int64_t net;
+	uint8_t ev[4];
+
+	if (!t->ch_has_leak_t ||
+	    (double)(c->now - t->ch_leak_t) <
+		    1000.0 * (double)t->cfg.leak_effort_s) {
+		return false;
+	}
+	net = round_even(10.0 * (rate - t->leak_rate));
+	net = net > 0x7FFF ? 0x7FFF : (net < -0x7FFF ? -0x7FFF : net);
+	put_u16(ev, t->pressure);
+	radiant_act_put_le(&ev[2], (uint64_t)(uint16_t)(int16_t)net, 2);
+	(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_PUNCTURE, ev, 4);
+	fail(c, m, R(LEAK));
+	return true;
+}
+
+/* The leak effort's clock for a change that still needs inflation (`up`):
+ * started while the loss outruns `rate`, stopped when it does not. True
+ * when the effort is spent and the change ended. */
+static bool leak_effort(struct radiant_act_core *c, struct radiant_act_proc *m,
+			bool up, double rate)
+{
+	struct radiant_act_tire *t = T(c);
+
+	if (up && t->leak_rate >= rate) {
+		if (!t->ch_has_leak_t) {
+			t->ch_has_leak_t = true;
+			t->ch_leak_t = c->now;
+		}
+		return leak_spent(c, m, rate);
+	}
+	t->ch_has_leak_t = false;
+	return false;
+}
+
 /* A change on a real sensor: nothing is dead-reckoned. It completes on a
  * reading within tolerance of the target (or past it), after the settle
  * time on a static-only device (5.8 rule 7); a sensor silent for the step
  * basis age fails it (5.6: valves close, *failed: sensor*, a fault). An
  * exhausted reservoir or cartridge fails it while inflation is still
  * needed (5.6, review 05): the reading stays as measured, and a target
- * already reached settles and completes. */
+ * already reached settles and completes. A loss the pump cannot outrun
+ * while inflation is still needed has the same bounded leak effort as on a
+ * simulated sensor (5.8 rule 6, review d55671e7 02). */
 static void tick_measured(struct radiant_act_core *c, struct radiant_act_proc *m)
 {
 	struct radiant_act_tire *t = T(c);
@@ -1041,9 +1090,13 @@ static void tick_measured(struct radiant_act_core *c, struct radiant_act_proc *m
 			fail(c, m, R(RESERVOIR_EMPTY));
 			return;
 		}
+		if (leak_effort(c, m, up, inflate_rate(t))) {
+			return;
+		}
 		t->ch_has_settled = false;
 		return;
 	}
+	t->ch_has_leak_t = false;
 	if (t->cfg.static_only) {
 		if (!t->ch_has_settled) {
 			t->ch_has_settled = true;
@@ -1069,10 +1122,14 @@ static void tick(struct radiant_act_core *c)
 	t->has_last_tick = true;
 	t->last_tick = c->now;
 	if (t->leak_rate != 0.0 && dt > 0) {
-		/* gauge pressure: a tire empties to ambient, never below */
-		t->pressure -= t->leak_rate * (double)dt / 1000.0;
-		if (t->pressure < 0.0) {
-			t->pressure = 0.0;
+		/* gauge pressure: a tire empties to ambient, never below. Only
+		 * a simulated sensor's: a real reading already holds the loss
+		 * (review d55671e7 02) */
+		if (t->cfg.simulated_sensor) {
+			t->pressure -= t->leak_rate * (double)dt / 1000.0;
+			if (t->pressure < 0.0) {
+				t->pressure = 0.0;
+			}
 		}
 		/* hPa/s against parameter 27's 0.1 hPa/min (5.14) */
 		if (t->leak_rate * 600.0 > (double)param_or(c, P(LEAK), 1000) &&
@@ -1086,6 +1143,12 @@ static void tick(struct radiant_act_core *c)
 		return;
 	}
 	if (!is_change(c, m)) {
+		return;
+	}
+	/* 5.8 rule 6: a leak effort under way is bounded whatever else holds
+	 * the change (a pause to cool, a wheel pump waiting), since those
+	 * return before the effort's own test (review d55671e7 07) */
+	if (leak_spent(c, m, inflate_rate(t))) {
 		return;
 	}
 	if (m->state == ST(PENDING) && !advance_state(c, m)) {
@@ -1120,32 +1183,9 @@ static void tick(struct radiant_act_core *c)
 		return;
 	}
 	rate = up ? inflate_rate(t) : deflate_rate(t);
-	/* 5.8 rule 6 (owner ruling 2026-12-19): a leak the pump cannot outrun.
-	 * It keeps inflating for the maker's leak effort, so the pressure
-	 * falls more slowly and the rider has time to react, then stops and
-	 * rests where it is, *failed: leak*, with event 18 (puncture
-	 * suspected) for the head unit's warning. */
-	if (up && t->leak_rate >= rate) {
-		if (!t->ch_has_leak_t) {
-			t->ch_has_leak_t = true;
-			t->ch_leak_t = c->now;
-		}
-		if ((double)(c->now - t->ch_leak_t) >=
-		    1000.0 * (double)t->cfg.leak_effort_s) {
-			int64_t net = round_even(10.0 * (rate - t->leak_rate));
-			uint8_t ev[4];
-
-			net = net > 0x7FFF ? 0x7FFF : (net < -0x7FFF ? -0x7FFF : net);
-			put_u16(ev, t->pressure);
-			radiant_act_put_le(&ev[2], (uint64_t)(uint16_t)(int16_t)net,
-					   2);
-			(void)radiant_act_log_event(c, RADIANT_ACT_TIRE_EV_PUNCTURE,
-						    ev, 4);
-			fail(c, m, R(LEAK));
-			return;
-		}
-	} else {
-		t->ch_has_leak_t = false;
+	/* 5.8 rule 6: the leak effort (leak_effort) */
+	if (leak_effort(c, m, up, rate)) {
+		return;
 	}
 	stepv = rate * (double)dt / 1000.0;
 	if (dabs((double)t->target - t->pressure) <= stepv) {
