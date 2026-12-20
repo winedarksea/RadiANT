@@ -351,6 +351,120 @@ ZTEST(rm_link, test_unsent_press_is_made_again)
 	zassert_equal(stub_state()->position, 1);
 }
 
+/* The queued *pressed* and *released* inputs (not the Request Control or a
+ * keep-alive), in order: control << 8 | action. */
+static uint8_t gestures(uint16_t out[RM_QUEUE])
+{
+	uint8_t n = 0u;
+
+	for (uint8_t k = 0; k < l.q_n; k++) {
+		const struct rm_item *it = &l.q[(l.q_head + k) % RM_QUEUE];
+
+		if (it->kind == RM_ITEM_RI && it->action != 2u) {
+			out[n++] = (uint16_t)((it->control << 8) | it->action);
+		}
+	}
+	return n;
+}
+
+/* The component restarts with inputs queued and never handed to the radio,
+ * up to its new page 48. */
+static void restart_with_radio_refusing(void)
+{
+	struct eq_nvm_slot rec;
+	uint8_t slot = l.p.slot;
+
+	eq_nvm_slot_pack(&g.core.slots[slot], &rec);
+	component_start();
+	zassert_ok(eq_nvm_slot_apply(&g.core, slot, &rec));
+}
+
+/* Review d55671e7 finding 06: A down, B down, A up, none handed over when
+ * page 48 tells the new id. Each gesture is made again with its own
+ * release: A's release follows A's press though B's falls between them
+ * (it was lost, and the component had to time A out). */
+ZTEST(rm_link, test_remake_interleaved_gestures)
+{
+	uint32_t expired;
+	uint16_t g3[RM_QUEUE];
+
+	pair();
+	air.refuse = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));   /* A down */
+	zassert_ok(rm_link_input(&l, now, 1, true));   /* B down */
+	zassert_ok(rm_link_input(&l, now, 0, false));  /* A up */
+	zassert_equal(l.q_n, 3u);
+	restart_with_radio_refusing();
+	expired = l.n.expired;
+	for (int i = 0; i < 30 && !l.rejoin; i++) {
+		period(true);
+	}
+	zassert_true(l.rejoin, "page 48 heard");
+	zassert_equal(gestures(g3), 3u, "A down, B down, A up made again");
+	zassert_equal(g3[0], 0x0001u);
+	zassert_equal(g3[1], 0x0101u);
+	zassert_equal(g3[2], 0x0000u, "A's release, in order");
+	zassert_equal(l.n.expired, expired, "nothing given up");
+	air.refuse = false;
+	periods(4);
+	zassert_equal(air.released_frames, 1, "A's release went");
+	zassert_false(l.down[0]);
+	zassert_true(l.down[1], "B is still held");
+	zassert_ok(rm_link_input(&l, now, 1, false));
+	periods(4);
+	zassert_equal(air.released_frames, 2, "B's release went");
+	zassert_equal(l.q_n, 0u);
+}
+
+/* Review d55671e7 finding 06: two quick taps of A queued before the new
+ * page 48 stay two taps, each with its own press id (they collapsed into
+ * one, with nothing counted as given up). */
+ZTEST(rm_link, test_remake_two_taps_stay_two)
+{
+	uint32_t expired;
+	uint16_t g4[RM_QUEUE];
+	uint8_t ids[2];
+	uint8_t nid = 0u;
+
+	pair();
+	air.refuse = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	now += 40;
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	now += 60;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	now += 40;
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	zassert_equal(l.q_n, 4u);
+	restart_with_radio_refusing();
+	expired = l.n.expired;
+	for (int i = 0; i < 30 && !l.rejoin; i++) {
+		period(true);
+	}
+	zassert_true(l.rejoin, "page 48 heard");
+	zassert_equal(gestures(g4), 4u, "both taps made again");
+	zassert_equal(g4[0], 0x0001u);
+	zassert_equal(g4[1], 0x0000u);
+	zassert_equal(g4[2], 0x0001u);
+	zassert_equal(g4[3], 0x0000u);
+	for (uint8_t k = 0; k < l.q_n; k++) {
+		const struct rm_item *it = &l.q[(l.q_head + k) % RM_QUEUE];
+
+		if (it->kind == RM_ITEM_RI && it->action == 1u && nid < 2u) {
+			ids[nid++] = it->press;
+		}
+	}
+	zassert_equal(nid, 2u);
+	zassert_not_equal(ids[0], ids[1], "each with its own press id");
+	air.refuse = false;
+	periods(16);
+	zassert_equal(l.n.expired, expired);
+	zassert_equal(air.released_frames, 2);
+	zassert_equal(stub_state()->position, 2, "two taps, two steps (%u)",
+		      stub_state()->position);
+	zassert_equal(l.q_n, 0u);
+}
+
 /* A press lost to a restart and older than its maximum age is not sent
  * again either (none is since ruling 23): the rider has moved on. */
 ZTEST(rm_link, test_new_session_old_press_expires)
