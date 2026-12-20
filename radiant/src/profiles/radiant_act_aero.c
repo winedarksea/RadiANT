@@ -285,6 +285,16 @@ static int32_t from_of(struct radiant_act_core *c,
 	return round_pos(aero_of(c)->position);
 }
 
+/* Aero._battery_warns (owner ruling 43): a low battery is a warning. The
+ * fallback runs and the rider may override it with a move of their own;
+ * only a critical battery (likely to fail the action) refuses the move
+ * (*blocked: battery*). True while low but not critical: the motion gate's
+ * battery check is then off for the rider's move. */
+static bool battery_warns(const struct radiant_act_core *c)
+{
+	return radiant_act_battery_low(c) && !radiant_act_battery_critical(c);
+}
+
 /* Aero._move: the motion guards, supersession, then the new target. */
 static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 		 uint8_t target, bool lock_motion)
@@ -293,7 +303,8 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 
 	int32_t start;
 
-	if (!lock_motion && radiant_act_motion_gate(c, p, true, false, false)) {
+	if (!lock_motion &&
+	    radiant_act_motion_gate(c, p, !battery_warns(c), false, false)) {
 		return;
 	}
 	start = from_of(c, p);
@@ -624,7 +635,8 @@ bool radiant_act_aero_hear_input(struct radiant_act_core *c,
 }
 
 /* _Moving.motion_gate without its report, for the element's own control
- * (slot LOCAL: the rider's role). */
+ * (slot LOCAL: the rider's role): a low battery the rider may override, a
+ * critical one refuses (owner ruling 43). */
 static bool gate_refuses(struct radiant_act_core *c)
 {
 	if (c->locked) {
@@ -634,7 +646,7 @@ static bool gate_refuses(struct radiant_act_core *c)
 	    c->mode == ST(MODE_SETUP) || c->mode == ST(MODE_SERVICE)) {
 		return true;
 	}
-	return radiant_act_fault_bit(c) || radiant_act_battery_low(c);
+	return radiant_act_fault_bit(c) || radiant_act_battery_critical(c);
 }
 
 struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
@@ -663,8 +675,11 @@ bool radiant_act_aero_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 	struct radiant_act_aero *a = aero_of(c);
 
 	c->now = now;
+	/* a low battery: the element stays at its fallback (4.9); owner
+	 * ruling 43 lets the rider override it, not the automation */
 	if (c->mode != ST(MODE_AUTOMATIC) || c->locked ||
 	    radiant_act_override_active(c) || !a->has_fresh ||
+	    radiant_act_battery_low(c) ||
 	    (a->cfg.npositions != 0u && !listed(a, target))) {
 		return false;   /* 4.9: a discrete element moves to a listed one */
 	}

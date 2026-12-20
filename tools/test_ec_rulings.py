@@ -27,6 +27,11 @@ radiant/tests/act_motion/src/test_motion.c:
   the fault rule on a STOP's return, the settled position carried through
   a return (aero and the powered dropper), and the tire's leak effort on a
   real sensor and through a pause to cool.
+- owner ruling 43 (2026-12-19): a low battery is a warning the rider may
+  override; a critical one keeps the element at its fallback, refuses the
+  rider's moves, and keeps *at fallback* through any command, STOP
+  included; a lost reading is not critical; the component acts on a level
+  when it is reached, not at every reading.
 """
 
 from __future__ import annotations
@@ -951,6 +956,170 @@ class ReviewD55671e7AeroTests(unittest.TestCase):
         ctl.send(STOP)
         c.advance(3000)
         self.assertEqual(c.position, at)
+
+
+class BatteryCriticalTests(unittest.TestCase):
+    """Owner ruling 43 (2026-12-19): LOW warns, CRITICAL holds the
+    fallback. The aero element is the kind with a battery fallback: low 10
+    %, critical 5 % (the default), fallback position 0."""
+
+    def at_fallback_after(self, level, **cfg):
+        c = make("aero", **cfg)
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        c.set_battery(level)
+        self.assertTrue(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(c.position, 0.0)
+        return c, ctl
+
+    def test_levels(self):
+        c = make("aero")
+        for level, low, critical in ((80, False, False), (10, False, False),
+                                     (9, True, False), (5, True, False),
+                                     (4, True, True), (0, True, True)):
+            c.set_battery(level)
+            self.assertEqual((c.battery_low(), c.battery_critical()),
+                             (low, critical), level)
+        # a maker's low threshold under the critical one: critical is
+        # always low too
+        c = make("aero", low_battery=3)
+        c.set_battery(4)
+        self.assertFalse(c.battery_critical())
+        c.set_battery(2)
+        self.assertTrue(c.battery_critical())
+
+    def test_low_the_rider_overrides(self):
+        c, ctl = self.at_fallback_after(8)
+        n = move(ctl, 100)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        self.assertFalse(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        # the next reading of the same level does not overrule the rider
+        c.set_battery(8)
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        self.assertFalse(c.at_fallback)
+        # the element's own control is the rider's too
+        self.assertIsNotNone(c.local_move(50))
+
+    def test_low_the_automation_does_not_override(self):
+        c = make("aero")
+        c.mode = A.MODE_AUTOMATIC
+        c.inputs(True)
+        c.set_battery(8)
+        c.advance(60000)            # past the fallback's minimum dwell
+        self.assertFalse(c.automatic_change(100, 5))    # 4.9: it stays
+        c.set_battery(80)
+        self.assertTrue(c.automatic_change(100, 5))
+
+    def test_critical_refuses_and_keeps_the_fallback(self):
+        c, ctl = self.at_fallback_after(3)
+        n = move(ctl, 100)
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+        self.assertTrue(c.at_fallback)
+        self.assertIsNone(c.local_move(100))
+        c.advance(1500)
+        self.assertEqual(c.position, 0.0)
+
+    def test_stop_under_critical_keeps_at_fallback(self):
+        c, ctl = self.at_fallback_after(3)
+        n = ctl.send(STOP)
+        self.assertEqual(ctl.result(n)[0], A.COMPLETED)
+        self.assertTrue(c.at_fallback)
+        self.assertEqual(A.decode_page(c.kind, c.page1())["at_fallback"], 1)
+        # under LOW the same STOP is the rider's: at fallback ends
+        c, ctl = self.at_fallback_after(8)
+        ctl.send(STOP)
+        self.assertFalse(c.at_fallback)
+
+    def test_recovery_from_critical(self):
+        c, ctl = self.at_fallback_after(3)
+        c.set_battery(8)                # back to LOW: nothing moves
+        self.assertTrue(c.at_fallback)
+        n = move(ctl, 100)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        self.assertFalse(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        c.set_battery(3)                # critical again: the fallback again
+        self.assertTrue(c.at_fallback)
+        c.advance(1500)
+        self.assertEqual(c.position, 0.0)
+
+    def test_low_to_critical_ends_the_override(self):
+        c, ctl = self.at_fallback_after(8)
+        n = move(ctl, 100)
+        c.advance(300)
+        c.set_battery(3)
+        self.assertEqual(ctl.result(n), (A.FAILED, A.R_BATTERY))
+        self.assertTrue(c.at_fallback)
+        self.assertTrue(c.motion.data.get("fallback"))
+        c.advance(1500)
+        self.assertEqual(c.position, 0.0)
+
+    def test_lost_reading_is_not_critical(self):
+        c, ctl = self.at_fallback_after(3)
+        c.battery_unavailable()
+        self.assertFalse(c.battery_critical())
+        self.assertFalse(c.battery_low())
+        self.assertEqual(c.common_page(82)[7], 0xCF)   # reported low
+        n = move(ctl, 100)
+        self.assertEqual(ctl.result(n)[0], A.EXECUTING)
+        self.assertFalse(c.at_fallback)
+        # a level heard again acts on it as reached
+        c.advance(1500)
+        c.set_battery(3)
+        self.assertTrue(c.at_fallback)
+
+    def test_fallback_in_flight_under_critical(self):
+        # the default and a manufacturer's RETURN: it finishes
+        for policy in (None, A.STOP_RETURN):
+            with self.subTest(policy=policy):
+                c = make("aero")
+                if policy is not None:
+                    c.stop_policy = lambda comp, proc, d, p=policy: p
+                ctl = paired(c)
+                move(ctl, 100)
+                c.advance(1500)
+                c.set_battery(3)
+                c.advance(400)
+                ctl.send(STOP)
+                c.advance(2000)
+                self.assertEqual(c.position, 0.0)
+                self.assertTrue(c.at_fallback)
+        # KEEP (ruling 42): it stops where it is, and stays at fallback
+        c = make("aero")
+        c.stop_policy = lambda comp, proc, default: A.STOP_KEEP
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(1500)
+        c.set_battery(3)
+        c.advance(400)
+        at = c.position
+        ctl.send(STOP)
+        c.advance(2000)
+        self.assertEqual(c.position, at)
+        self.assertTrue(c.at_fallback)
+        n = move(ctl, 100)
+        self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+
+    def test_tire_holds_when_the_level_is_reached(self):
+        c = TireRestTests.ref("tire-reservoir")
+        ctl = paired(c)
+        ctl.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4000})
+        c.advance(500)
+        c.set_battery(8)
+        held = int(round(c.pressure))
+        self.assertEqual(c.target, held)
+        c.measure(held - 300)
+        c.set_battery(8)                # the same level: nothing again
+        self.assertEqual(c.target, held)
+        c.set_battery(3)                # critical: HOLD again
+        self.assertEqual(c.target, held - 300)
 
 
 class ReviewD55671e7TireTests(unittest.TestCase):

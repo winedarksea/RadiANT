@@ -1037,6 +1037,8 @@ ZTEST(aero_kind, test_moves_per_minute)
 	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 90, 5, 1));
 }
 
+/* A critical battery (owner ruling 43: under 5 %): the fallback, and the
+ * rider's moves refused. */
 ZTEST(aero_kind, test_low_battery_falls_back)
 {
 	uint8_t slot;
@@ -1045,7 +1047,7 @@ ZTEST(aero_kind, test_low_battery_falls_back)
 	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	(void)set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED);
 	advance(600);
-	radiant_act_set_battery(&fx.core, 5);
+	radiant_act_set_battery(&fx.core, 3);
 	zassert_true(fx.core.at_fallback);
 	zassert_equal(fx.core.decision_reason, RADIANT_ACT_AERO_DR_BATTERY);
 	advance(600);
@@ -1053,6 +1055,196 @@ ZTEST(aero_kind, test_low_battery_falls_back)
 	zassert_true(page1().at_fallback);
 	expect(set_position(slot, RADIANT_ACT_AERO_SEM_CLOSED), ST(BLOCKED),
 	       R(BATTERY));
+}
+
+/* Owner ruling 43 (2026-12-19): a low battery is a warning the rider may
+ * override; a critical one keeps the element at its fallback. The model's
+ * element: low 10 %, critical 5 % (the defaults), fallback position 0
+ * (tools/test_ec_rulings.py BatteryCriticalTests). */
+static void r43_at_fallback_after(uint8_t level, uint8_t *slot)
+{
+	start(plain, NULL);
+	*slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(*slot, 100);
+	advance(1500);
+	zassert_equal(page1().position, 100);
+	radiant_act_set_battery(&fx.core, level);
+	zassert_true(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(page1().position, 0);
+}
+
+ZTEST(aero_kind, test_r43_levels)
+{
+	static const uint8_t level[] = { 80, 10, 9, 5, 4, 0 };
+	static const bool low[] = { false, false, true, true, true, true };
+	static const bool critical[] = { false, false, false, false, true,
+					 true };
+
+	start(plain, NULL);
+	zassert_equal(fx.cfg.critical_battery, 5);
+	for (size_t i = 0; i < ARRAY_SIZE(level); i++) {
+		radiant_act_set_battery(&fx.core, level[i]);
+		zassert_equal(radiant_act_battery_low(&fx.core), low[i], "%u",
+			      level[i]);
+		zassert_equal(radiant_act_battery_critical(&fx.core),
+			      critical[i], "%u", level[i]);
+	}
+	/* a maker's low threshold under the critical one: critical is always
+	 * low too */
+	fx.core.cfg.low_battery = 3;
+	radiant_act_set_battery(&fx.core, 4);
+	zassert_false(radiant_act_battery_critical(&fx.core));
+	radiant_act_set_battery(&fx.core, 2);
+	zassert_true(radiant_act_battery_critical(&fx.core));
+}
+
+ZTEST(aero_kind, test_r43_low_the_rider_overrides)
+{
+	uint8_t slot;
+
+	r43_at_fallback_after(8, &slot);
+	expect(move_to(slot, 100), ST(EXECUTING), R(NONE));
+	zassert_false(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(page1().position, 100);
+	/* the next reading of the same level does not overrule the rider */
+	radiant_act_set_battery(&fx.core, 8);
+	advance(1500);
+	zassert_equal(page1().position, 100);
+	zassert_false(fx.core.at_fallback);
+	/* the element's own control is the rider's too */
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 50));
+}
+
+ZTEST(aero_kind, test_r43_low_the_automation_does_not_override)
+{
+	start(plain, NULL);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	radiant_act_set_battery(&fx.core, 8);
+	advance(60000);         /* past the fallback's minimum dwell */
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						 RADIANT_ACT_AERO_DR_SPEED, -1),
+		      "4.9: it stays at its fallback");
+	radiant_act_set_battery(&fx.core, 80);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+}
+
+ZTEST(aero_kind, test_r43_critical_refuses_and_keeps_the_fallback)
+{
+	uint8_t slot;
+
+	r43_at_fallback_after(3, &slot);
+	expect(move_to(slot, 100), ST(BLOCKED), R(BATTERY));
+	zassert_true(fx.core.at_fallback);
+	zassert_is_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	advance(1500);
+	zassert_equal(page1().position, 0);
+}
+
+ZTEST(aero_kind, test_r43_stop_under_critical_keeps_at_fallback)
+{
+	uint8_t slot;
+
+	r43_at_fallback_after(3, &slot);
+	zassert_equal(op(slot, RADIANT_ACT_OP_STOP)->state, ST(COMPLETED));
+	zassert_true(fx.core.at_fallback);
+	zassert_true(page1().at_fallback);
+	/* under LOW the same STOP is the rider's: at fallback ends */
+	r43_at_fallback_after(8, &slot);
+	(void)op(slot, RADIANT_ACT_OP_STOP);
+	zassert_false(fx.core.at_fallback);
+}
+
+ZTEST(aero_kind, test_r43_recovery_from_critical)
+{
+	uint8_t slot;
+
+	r43_at_fallback_after(3, &slot);
+	radiant_act_set_battery(&fx.core, 8);   /* LOW again: nothing moves */
+	zassert_true(fx.core.at_fallback);
+	expect(move_to(slot, 100), ST(EXECUTING), R(NONE));
+	zassert_false(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(page1().position, 100);
+	radiant_act_set_battery(&fx.core, 3);   /* critical: the fallback */
+	zassert_true(fx.core.at_fallback);
+	advance(1500);
+	zassert_equal(page1().position, 0);
+}
+
+ZTEST(aero_kind, test_r43_low_to_critical_ends_the_override)
+{
+	uint8_t slot;
+	struct radiant_act_proc *p;
+	struct radiant_act_proc *fb;
+
+	r43_at_fallback_after(8, &slot);
+	p = move_to(slot, 100);
+	advance(300);
+	radiant_act_set_battery(&fx.core, 3);
+	expect(p, ST(FAILED), R(BATTERY));
+	zassert_true(fx.core.at_fallback);
+	fb = radiant_act_motion(&fx.core);
+	zassert_not_null(fb);
+	zassert_equal(fb->slot, RADIANT_ACT_COMPONENT);
+	advance(1500);
+	zassert_equal(page1().position, 0);
+}
+
+ZTEST(aero_kind, test_r43_lost_reading_is_not_critical)
+{
+	uint8_t slot;
+
+	r43_at_fallback_after(3, &slot);
+	radiant_act_battery_unavailable(&fx.core);
+	zassert_false(radiant_act_battery_critical(&fx.core));
+	zassert_false(radiant_act_battery_low(&fx.core));
+	zassert_true(fx.core.battery_unknown, "reported low on page 82");
+	expect(move_to(slot, 100), ST(EXECUTING), R(NONE));
+	zassert_false(fx.core.at_fallback);
+	/* a level heard again acts on it as reached */
+	advance(1500);
+	radiant_act_set_battery(&fx.core, 3);
+	zassert_true(fx.core.at_fallback);
+}
+
+ZTEST(aero_kind, test_r43_fallback_in_flight_under_critical)
+{
+	static const int policies[] = { -1, RADIANT_ACT_STOP_RETURN };
+	uint8_t slot;
+	uint8_t at;
+
+	/* the default and a manufacturer's RETURN: it finishes */
+	for (size_t i = 0; i < ARRAY_SIZE(policies); i++) {
+		start(plain, NULL);
+		stop_override = policies[i];
+		slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		(void)move_to(slot, 100);
+		advance(1500);
+		radiant_act_set_battery(&fx.core, 3);
+		advance(400);
+		(void)op(slot, RADIANT_ACT_OP_STOP);
+		advance(2000);
+		zassert_equal(page1().position, 0, "policy %d", policies[i]);
+		zassert_true(fx.core.at_fallback);
+	}
+	/* KEEP (ruling 42): it stops where it is, and stays at fallback */
+	start(plain, NULL);
+	stop_override = RADIANT_ACT_STOP_KEEP;
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(1500);
+	radiant_act_set_battery(&fx.core, 3);
+	advance(400);
+	at = page1().position;
+	(void)op(slot, RADIANT_ACT_OP_STOP);
+	advance(2000);
+	zassert_equal(page1().position, at);
+	zassert_true(fx.core.at_fallback);
+	expect(move_to(slot, 100), ST(BLOCKED), R(BATTERY));
 }
 
 static void safe_after_2s(void)

@@ -3120,8 +3120,10 @@ class Component:
     devnum, seed, table_size, policy, open_role, has_ble, has_radiant,
     ble_level4, comm_loss, comm_loss_t_s, features, activity_gated,
     retains_ram, room ({role: count}), resume_after_override, battery
-    (% or None for mains), low_battery, position (the position
-    declaration's value, advertised)."""
+    (% or None for mains), low_battery, critical_battery (owner ruling 43:
+    the level below which the battery is critical, likely to fail the
+    action; 5 % by default), position (the position declaration's value,
+    advertised)."""
 
     kind = KIND_COMMON
     data_name = None
@@ -3139,7 +3141,8 @@ class Component:
                  has_radiant=True, ble_level4=False, comm_loss=COMM_HOLD,
                  comm_loss_t_s=30, features=None, activity_gated=None,
                  retains_ram=True, room=None, resume_after_override=False,
-                 battery=80, low_battery=10, position=0, section28=None,
+                 battery=80, low_battery=10, critical_battery=5, position=0,
+                 section28=None,
                  **kind_config):
         self.clock = clock or FakeClock()
         self.devnum = devnum
@@ -3157,6 +3160,10 @@ class Component:
         self.battery = battery
         self.battery_unknown = False    # a battery whose reading is lost
         self.low_battery = low_battery
+        self.critical_battery = critical_battery
+        # the battery level the component last acted on (owner ruling 43):
+        # 0 neither low nor critical, 1 low, 2 critical
+        self.battery_acted = 0
         self.position_decl = position
         self.s28 = section28 if section28 is not None else \
             globals()["section28"]().ComponentSection28()
@@ -3330,6 +3337,7 @@ class Component:
         self.mode = MODE_MANUAL
         self.override = None
         self.at_fallback = False
+        self.battery_acted = 0      # RAM: a low level read again acts again
         for pid, pd in list(COMMON_PARAMS.items()) + list(
                 KIND_PARAMS.get(self.kind, {}).items()):
             if not pd.persists and not pd.is_list:
@@ -3714,8 +3722,9 @@ class Component:
                     permission(slot.role, CLS_MOTION) == YES:
                 self.last_rider_heard = self.now
                 # 9: *at fallback* is a current state, and the timer that
-                # set it runs again from here
-                if self.at_fallback:
+                # set it runs again from here; a critical battery keeps it
+                # (owner ruling 43: no command, STOP included, overrides it)
+                if self.at_fallback and not self.battery_critical():
                     self.at_fallback = False
                     self.state_page_changed()
         self._keep_awake()
@@ -4953,7 +4962,16 @@ class Component:
             self.battery_unknown = False
             self.clear_fault(BATTERY_FAULT_NO_READING)
         self.battery = percent
-        if self.battery_low():
+        # owner ruling 43: the component acts when the battery becomes low
+        # and again when it becomes critical, not at every reading, so a
+        # rider who overrode a low-battery fallback is not overruled by the
+        # next reading of the same level; a level that recovers acts again
+        # when it falls
+        level = 2 if self.battery_critical() else \
+            1 if self.battery_low() else 0
+        acted = self.battery_acted
+        self.battery_acted = level
+        if level > acted:
             self._end_motion_for(R_BATTERY)
             self.on_low_battery()
 
@@ -4971,10 +4989,17 @@ class Component:
         # (the reading is still lost), else nothing (raise_fault keeps one)
         self.battery_unknown = True
         self.battery = 0xFF
+        self.battery_acted = 0      # unknown is neither low nor critical
         self.raise_fault(*BATTERY_FAULT_NO_READING[:3], degraded=False)
 
     def battery_low(self):
         return self.battery is not None and self.battery < self.low_battery
+
+    def battery_critical(self):
+        """Owner ruling 43: a battery so low it is likely to fail the
+        action (common page 82's *critical*), below critical_battery and
+        always low too. A lost reading (0xFF) is neither: ruling 4."""
+        return self.battery_low() and self.battery < self.critical_battery
 
     def on_low_battery(self):
         pass
@@ -7168,8 +7193,17 @@ class Aero(_Moving):
             return self._set(proc, REJECTED, R_OUT_OF_RANGE)
         self._move(proc, dict(self.discrete)[value])
 
+    def _battery_warns(self):
+        """Owner ruling 43: a low battery is a warning. The fallback runs
+        and the rider may override it with a move of their own; only a
+        critical battery (likely to fail the action) refuses the move
+        (*blocked: battery*). True while low but not critical: the motion
+        gate's battery check is then off for the rider's move."""
+        return self.battery_low() and not self.battery_critical()
+
     def _move(self, proc, target, lock_motion=False):
-        if not lock_motion and self._gate_or_refuse(proc):
+        if not lock_motion and self._gate_or_refuse(
+                proc, powered=not self._battery_warns()):
             return
         start = self._from(proc)
         self._supersede_motion(proc)
@@ -7426,9 +7460,12 @@ class Aero(_Moving):
     def automatic_change(self, target, reason, trigger=None):
         """A change the maker's automation wants. Refused (False) when not
         automatic, locked, overridden, inputs stale, inside the minimum
-        dwell, or over the moves-per-minute limit."""
+        dwell, or over the moves-per-minute limit, or with a low battery
+        (4.9: the element stays at its fallback; owner ruling 43 lets the
+        rider override it, not the automation)."""
         if self.mode != MODE_AUTOMATIC or self.locked or \
-                self._override_active() or self.inputs_fresh_t is None:
+                self._override_active() or self.inputs_fresh_t is None or \
+                self.battery_low():
             return False
         if not self._listed(target):
             return False                # 4.9: only a listed position
@@ -7475,7 +7512,7 @@ class Aero(_Moving):
         proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)
-        bad = self.motion_gate(proc)
+        bad = self.motion_gate(proc, powered=not self._battery_warns())
         if bad is not None:
             return None
         self._move(proc, self.accepted_target(target))

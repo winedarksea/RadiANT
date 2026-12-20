@@ -713,12 +713,19 @@ min_scenarios: 92
 # merge (wip/ec-7a over a20b0195): 31393 + 11.
 # merge (wip/ec-7a over 1e975641): 31398 + 11.
 # merge (wip/ec-7a over cb63ca5c): 31408 + 11.
+# 2026-12-19 (bluefin c7c, wip/ec-7c): owner ruling 43, low and critical battery, +10:
+# radiant.act_aero +9 (the levels; LOW: the rider overrides the fallback, the automation
+# does not; CRITICAL refuses and keeps the fallback, a STOP keeps at fallback, recovery
+# to LOW, LOW to CRITICAL ends the override, a lost reading is not critical, the
+# fallback in flight finishes or KEEP stops it), radiant.act_tire +1 (the HOLD runs when
+# a level is reached, not at every reading): 31419 + 10.
 # 2026-12-19 (bluefin u7u, wip/ec-7u): owner ruling 41, +6: equipment.fwd's eq_gpair suite +6
 # (an unconfirmed grouping gives up at 60 s with a silent front; a busy front waits until the
 # 5 min cap; a trimming front is not timed out; confirmed in time cancels it; restored at boot
 # the clock starts at boot; a new grouping works after giving up): 31408 + 6.
 # merge (wip/ec-7u over 958d393e): 31419 + 6.
-min_testcases: 31425
+# merge (wip/ec-7u over 5d594d17): 31429 + 6.
+min_testcases: 31435
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1429,7 +1436,8 @@ min_cases.radiant.act_brake: 24
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +6 (H1 x2, H2/H4, M4/L5, L2, L4/L12).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +3, reservoir empty on a real sensor, a reached target settles, the cartridge's page 4 (reviews 05, 15).
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +4, review d55671e7 02 and 07 (the leak effort on a real sensor and through a pause to cool).
-min_cases.radiant.act_tire: 44
+# 2026-12-19 (bluefin c7c, wip/ec-7c): +1, owner ruling 43 (the low-battery HOLD runs when a level is reached).
+min_cases.radiant.act_tire: 45
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -1450,7 +1458,9 @@ min_cases.radiant.act_strength: 42
 # is mechanism, jammed - owner ruling 22).
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +6, review d55671e7 01 and 08 (STOP and the fallback, the fault
 # rule on a STOP's return and an automatic move, the settled position through a return).
-min_cases.radiant.act_aero: 46
+# 2026-12-19 (bluefin c7c, wip/ec-7c): +9, owner ruling 43 (low battery a warning the rider
+# overrides, critical keeps the fallback; see min_testcases).
+min_cases.radiant.act_aero: 55
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,

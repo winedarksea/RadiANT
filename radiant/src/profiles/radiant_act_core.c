@@ -769,6 +769,11 @@ bool radiant_act_battery_low(const struct radiant_act_core *c)
 	return c->has_battery && c->battery < c->cfg.low_battery;
 }
 
+bool radiant_act_battery_critical(const struct radiant_act_core *c)
+{
+	return radiant_act_battery_low(c) && c->battery < c->cfg.critical_battery;
+}
+
 /* Page 53's notice for a lost battery reading (Component.battery_unavailable,
  * BATTERY_FAULT_NO_READING): notice, battery, no signal. */
 static const struct radiant_act_fault battery_no_reading = {
@@ -782,18 +787,29 @@ void radiant_act_battery_unavailable(struct radiant_act_core *c)
 	c->has_battery = true;  /* a sensor dead at boot: still a battery */
 	c->battery_unknown = true;
 	c->battery = 0xFF;   /* unknown: not low, so nothing is refused for it */
+	c->battery_acted = 0u;  /* neither low nor critical (ruling 43) */
 	radiant_act_raise_fault(c, &battery_no_reading, false);
 }
 
 void radiant_act_set_battery(struct radiant_act_core *c, uint8_t percent)
 {
+	uint8_t level;
+	uint8_t acted = c->battery_acted;
+
 	if (c->battery_unknown) {
 		c->battery_unknown = false;
 		(void)radiant_act_clear_fault(c, &battery_no_reading);
 	}
 	c->has_battery = true;
 	c->battery = percent;
-	if (!radiant_act_battery_low(c)) {
+	/* owner ruling 43: act when the battery becomes low and again when it
+	 * becomes critical, not at every reading, so a rider who overrode a
+	 * low-battery fallback is not overruled by the next reading of the
+	 * same level */
+	level = radiant_act_battery_critical(c) ? 2u
+		: radiant_act_battery_low(c) ? 1u : 0u;
+	c->battery_acted = level;
+	if (level <= acted) {
 		return;
 	}
 	radiant_act_end_motion_for(c, R(BATTERY));
@@ -1972,8 +1988,10 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 		    permission(s->role, CLS(MOTION)) == V_YES) {
 			c->last_rider_heard = c->now;
 			/* 9: *at fallback* is a current state, and the timer
-			 * that set it runs again from here */
-			if (c->at_fallback) {
+			 * that set it runs again from here; a critical battery
+			 * keeps it (owner ruling 43: no command, STOP
+			 * included, overrides it) */
+			if (c->at_fallback && !radiant_act_battery_critical(c)) {
 				c->at_fallback = false;
 				radiant_act_state_page_changed(c);
 			}
@@ -5654,6 +5672,7 @@ void radiant_act_power_loss(struct radiant_act_core *c, radiant_act_ms_t now,
 	c->mode = ST(MODE_MANUAL);
 	c->override = false;
 	c->at_fallback = false;
+	c->battery_acted = 0u;  /* RAM: a low level read again acts again */
 	param_defaults(c, true);
 	if (c->kind != NULL && c->kind->on_power_loss != NULL) {
 		c->kind->on_power_loss(c);
@@ -5679,6 +5698,7 @@ void radiant_act_config_defaults(struct radiant_act_config *cfg, uint8_t kind)
 	cfg->has_battery = true;
 	cfg->battery = 80;
 	cfg->low_battery = 10;
+	cfg->critical_battery = 5;
 	cfg->latency_radiant = ST(LATENCY_C);
 	cfg->latency_ble = ST(LATENCY_C);
 	cfg->modes = 1u << ST(MODE_MANUAL);
