@@ -141,6 +141,9 @@ enum act_item_kind {
 	ACT_ITEM_FRAME = 0,  /* page 70 */
 	ACT_ITEM_PAIR,       /* a pairer reply (page 61) */
 	ACT_ITEM_COMMAND,    /* a page 32 burst, retransmitted with its age */
+	ACT_ITEM_RAW,        /* a page 32 burst made on the shared controller
+			      * (act_link_send_raw()): rebuilt with its age at
+			      * the hand-off, never resent here */
 };
 
 struct act_item {
@@ -260,7 +263,10 @@ void act_link_tick(struct act_link *l, int64_t now);
 /* True while something is in flight (a window, the join, a command). */
 bool act_link_busy(const struct act_link *l);
 /* A 24-byte page 32 burst made elsewhere on this link's controller (the
- * fan sink's), queued as it is. 0, or -ENOMEM. */
+ * fan sink's), queued. Like the link's own commands it is built again with
+ * its age so far just before the radio takes it, and dropped instead once
+ * its command has a final result or is past the age a burst can say (or
+ * the controller no longer knows its counter). 0, or -ENOMEM. */
 int act_link_send_raw(struct act_link *l, const uint8_t burst[24]);
 /* The controller's io is (true) or is no longer (false) another owner's. */
 void act_link_ctl_shared(struct act_link *l, bool shared);

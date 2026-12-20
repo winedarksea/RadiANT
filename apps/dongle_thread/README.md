@@ -66,6 +66,23 @@ network anyone can join. For that bench network only, put
 `bench_thread.conf` last instead. Such an image warns at boot ("fixed bench
 Thread network, do not deploy"), and the release check refuses it.
 
+### Equipment Component control and host security
+
+`ecomp.conf`, layered after `bridge.conf`, makes the bridge the controller of
+the RadiANT Equipment Components it binds (`src/act_ctrl.c`). Pairing with a
+component uses the X25519 and AES primitives alone
+(`CONFIG_RADIANT_SEC_X25519`), **not** `CONFIG_RADIANT_SEC` (owner ruling 25,
+2026-12-19). So an `ecomp.conf` image does not answer the host security
+messages `0xF1`-`0xF5` (the per-channel transforms and the host's RadiANT
+pairing). Host security is opt-in: layer `apps/dongle`'s `security.conf` too,
+by its path relative to this directory:
+
+```
+west build -s apps/dongle_thread -b nrf54l15dk/nrf54l15/cpuapp -- \
+    -DANT_RADIO=core -DRADIANT_BACKEND=nrf \
+    "-DEXTRA_CONF_FILE=thread.conf;bridge.conf;network.conf;ecomp.conf;../dongle/security.conf"
+```
+
 ## Matter onboarding on the nRF54L15 DK
 
 Build the Matter image with the pinned NCS workspace and both configuration

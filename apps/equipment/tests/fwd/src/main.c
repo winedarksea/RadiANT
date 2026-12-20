@@ -24,6 +24,7 @@
 
 #define SLOT_MS 8              /* the awake grid's slot, about 120 Hz */
 #define MEMBER_DEVNUM 4242u
+#define REAR_DEVNUM 1717u      /* the primary's own channel */
 
 static const uint8_t K_SLOT[16] = {
 	0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
@@ -51,6 +52,11 @@ static bool lose_up;           /* the member's answers are lost */
 static uint8_t lose_up_page;   /* only the member's upstream page this */
 static int bursts_heard;       /* complete bursts the member got */
 static uint32_t persisted;
+/* The front's listening lock, fed from every burst the member got as
+ * kind_shifting.c feeds it: the master its channel tracked was `heard_from`. */
+static struct eq_fwd_lock lock;
+static uint16_t heard_from;
+static int lock_changes;
 
 static uint32_t rnd(void *user, uint8_t bits)
 {
@@ -123,6 +129,10 @@ static void setup(void)
 	lose_up_page = 0;
 	bursts_heard = 0;
 	persisted = 0;
+	memset(&lock, 0, sizeof(lock));
+	lock.slot = 0xFF;
+	heard_from = REAR_DEVNUM;
+	lock_changes = 0;
 	memset(&rear, 0, sizeof(rear));
 	rear.rng = 0x2468ACE1u;
 	radiant_act_shifting_config_defaults(&rear.sc);
@@ -131,7 +141,7 @@ static void setup(void)
 	rear.sc.gear = 4;
 	rear.sc.primary = true;
 	rear.sc.max_per_command = 3;
-	side_start(&rear, &REAR_IO, 1717u);
+	side_start(&rear, &REAR_IO, REAR_DEVNUM);
 	front_start(0x13579BDFu);
 	eq_fwd_primary_init(&pri, K_SLOT, mem.slot, MEMBER_DEVNUM, 0, persist,
 			    NULL);
@@ -164,8 +174,13 @@ static void slot(void)
 	eq_fwd_member_poll(&mem, &front.core, now);
 	if (eq_fwd_primary_take(&pri, now, burst) && !lose_down) {
 		for (uint8_t i = 0; i < 3u; i++) {
-			(void)eq_fwd_member_burst(&mem, &front.core, now, i,
-						  i == 2u, &burst[8u * i]);
+			struct radiant_act_proc *p =
+				eq_fwd_member_burst(&mem, &front.core, now, i,
+						    i == 2u, &burst[8u * i]);
+
+			if (eq_fwd_lock_learn(&lock, mem.slot, p, heard_from)) {
+				lock_changes++;
+			}
 		}
 		bursts_heard++;
 	}
@@ -442,4 +457,123 @@ ZTEST(eq_fwd, test_member_upstream_retries)
 	zassert_false(mem.told);
 	eq_fwd_member_poll(&mem, &front.core, now);
 	zassert_true(mem.told, "page 48 queued again");
+}
+
+/* ── The front's listening lock (shifting 3.7) ──────────────────────────── */
+
+/* Ungrouped, the listening channel takes any rear (the configured one, 0
+ * the first found). The first burst of the primary's coordinator slot,
+ * verified under its key (here its Request Control), locks it to the rear
+ * that sent it; later bursts from it change nothing. */
+ZTEST(eq_fwd, test_listen_lock_learnt_from_the_primary)
+{
+	setup();
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), 0u, "not grouped yet");
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 55u), 55u, "the configured rear");
+	slots_for(12 * SLOT_MS);
+	zassert_true(eq_fwd_primary_ready(&pri));
+	zassert_equal(lock_changes, 1);
+	zassert_equal(lock.slot, mem.slot);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 55u), REAR_DEVNUM,
+		      "the lock over the configured rear");
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	zassert_equal(lock_changes, 1, "the same rear again: nothing to store");
+}
+
+/* What does not lock: a burst under another key (a rear grouped with some
+ * other front, or none), a procedure of another slot, a master not known. */
+ZTEST(eq_fwd, test_listen_lock_only_by_the_primarys_key)
+{
+	static const uint8_t K_OTHER[16] = {
+		0xA5, 0x5A, 0xA5, 0x5A, 0xA5, 0x5A, 0xA5, 0x5A,
+		0xA5, 0x5A, 0xA5, 0x5A, 0xA5, 0x5A, 0xA5, 0x5A,
+	};
+	static const uint8_t body[4] = {
+		RADIANT_ACT_OP_REQUEST_CONTROL, 0xFFu, 0xFDu, 0xFFu,
+	};
+	struct radiant_act_ctl other;
+	struct radiant_act_proc fake;
+	struct radiant_act_proc *p = NULL;
+	uint8_t burst[24];
+	uint32_t counter;
+
+	setup();
+	radiant_act_ctl_init(&other, K_OTHER, mem.slot, RADIANT_ACT_SHIFTING_DEVICE_TYPE,
+			     MEMBER_DEVNUM, 0, NULL);
+	zassert_ok(radiant_act_ctl_set_session(&other, front.core.session_id));
+	zassert_ok(radiant_act_ctl_command(&other, now, body, sizeof(body), 0, burst,
+					   &counter));
+	for (uint8_t i = 0; i < 3u; i++) {
+		p = eq_fwd_member_burst(&mem, &front.core, now, i, i == 2u, &burst[8u * i]);
+	}
+	zassert_is_null(p, "not verified under the slot's key");
+	zassert_false(eq_fwd_lock_learn(&lock, mem.slot, p, 2828u));
+
+	memset(&fake, 0, sizeof(fake));
+	fake.slot = (uint8_t)(mem.slot + 1u);
+	fake.transport = RADIANT_ACT_TRANSPORT_RADIANT;
+	fake.has_counter = true;
+	zassert_false(eq_fwd_lock_learn(&lock, mem.slot, &fake, 2828u), "another slot");
+	fake.slot = mem.slot;
+	zassert_false(eq_fwd_lock_learn(&lock, mem.slot, &fake, 0u), "no master known");
+	zassert_false(eq_fwd_lock_learn(&lock, 0xFFu, &fake, 2828u), "not grouped");
+	fake.transport = RADIANT_ACT_TRANSPORT_BLE;
+	zassert_false(eq_fwd_lock_learn(&lock, mem.slot, &fake, 2828u), "not over RadiANT");
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), 0u);
+	radiant_act_ctl_destroy(&other);
+}
+
+/* A regrouping (a new coordinator slot) or an ungrouping (none) lets the
+ * lock go: the channel searches for any rear again and the new primary's
+ * first verified burst locks it anew. The same slot keeps it. */
+ZTEST(eq_fwd, test_listen_lock_let_go_on_regroup)
+{
+	uint8_t old_slot;
+	int slot;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM);
+	zassert_false(eq_fwd_lock_follow(&lock, mem.slot), "the same grouping");
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM);
+	zassert_true(eq_fwd_lock_follow(&lock, 0xFFu), "ungrouped");
+	zassert_equal(eq_fwd_lock_devnum(&lock, 0xFFu, 0u), 0u);
+	zassert_false(eq_fwd_lock_follow(&lock, 0xFFu), "nothing left to let go");
+
+	/* regrouped with a rear of another device number, by the shell */
+	old_slot = mem.slot;
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), REAR_DEVNUM,
+		      "locked again by the next burst");
+	slot = radiant_act_pair_radiant(&front.core, now, K_SLOT, RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_COORDINATOR, false);
+	zassert_true(slot >= 0 && (uint8_t)slot != old_slot, "slot %d", slot);
+	eq_fwd_member_init(&mem, (uint8_t)slot);
+	zassert_true(eq_fwd_lock_follow(&lock, mem.slot), "a new grouping");
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), 0u, "any rear again");
+	eq_fwd_primary_init(&pri, K_SLOT, mem.slot, MEMBER_DEVNUM, persisted, persist, NULL);
+	heard_from = 2828u;
+	lock_changes = 0;
+	slots_for(24 * SLOT_MS);
+	zassert_equal(lock_changes, 1);
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem.slot, 0u), 2828u);
+}
+
+/* The stored record ("eq/glst") is the struct as it is: 4 bytes. Loaded
+ * against the front's coordinator slot at boot, it holds for that slot and
+ * is let go for any other. */
+ZTEST(eq_fwd, test_listen_lock_stored_record)
+{
+	struct eq_fwd_lock k = { .devnum = REAR_DEVNUM, .slot = 3u };
+
+	zassert_equal(sizeof(k), 4u, "the stored record's size");
+	zassert_false(eq_fwd_lock_follow(&k, 3u));
+	zassert_equal(eq_fwd_lock_devnum(&k, 3u, 0u), REAR_DEVNUM);
+	zassert_equal(eq_fwd_lock_devnum(&k, 4u, 0u), 0u, "not for another slot");
+	zassert_true(eq_fwd_lock_follow(&k, 4u));
+	zassert_equal(k.devnum, 0u);
+	zassert_equal(k.slot, 0xFFu);
 }

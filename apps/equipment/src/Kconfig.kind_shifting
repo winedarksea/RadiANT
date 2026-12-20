@@ -77,6 +77,13 @@ config EQUIPMENT_SHIFTING_REAR_DEVNUM
 	range 0 65535
 	default 0
 	depends on EQUIPMENT_SHIFTING_LISTEN
+	help
+	  Until the front is grouped. With EQUIPMENT_SHIFTING_LINK, once
+	  the primary's coordinator slot is set (`eq gear coordinator` or
+	  `eq gear pair`), the first page 32 burst that slot's key verifies
+	  on the listening channel locks it to the rear that sent it, stored
+	  as settings "eq/glst" beside the grouping; a regrouping or an
+	  ungrouping lets it go (src/eq_fwd.h, struct eq_fwd_lock).
 
 config EQUIPMENT_SHIFTING_LINK
 	bool "forwarding over RadiANT: the rear primary and its front member (3.6)"

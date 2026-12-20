@@ -138,13 +138,36 @@ static bool refresh(struct act_link *l, struct act_item *it)
 	       radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
 }
 
+/* A raw burst (act_link_send_raw(), the fan sink's) by the same rule as
+ * refresh(): its command is the controller's, so its age so far is the
+ * controller's too. Its owner hears the result (the link does not track
+ * it), so a counter the controller already has a final result for is
+ * dropped here as well: nothing of a command reaches the radio after its
+ * result. */
+static bool refresh_raw(struct act_link *l, struct act_item *it)
+{
+	if (!l->ctl_ready) {
+		return false;
+	}
+	for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+		const struct radiant_act_ctl_proc *p = &l->ctl.procs[k];
+
+		if (p->used && p->counter == it->counter && p->has_result &&
+		    radiant_act_state_terminal(p->state)) {
+			return false;
+		}
+	}
+	return radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
+}
+
 static void pump(struct act_link *l)
 {
 	struct act_item *it;
 	int rc;
 
 	while (!l->busy && (it = head(l)) != NULL) {
-		if (it->kind == ACT_ITEM_COMMAND && !refresh(l, it)) {
+		if ((it->kind == ACT_ITEM_COMMAND && !refresh(l, it)) ||
+		    (it->kind == ACT_ITEM_RAW && !refresh_raw(l, it))) {
 			l->n.unqueued++;
 			pop(l);
 			continue;
@@ -263,15 +286,6 @@ static void give_up(struct act_link *l, struct act_cmd *c)
 	}
 }
 
-static void fail_all(struct act_link *l)
-{
-	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
-		if (l->cmds[i].used) {
-			give_up(l, &l->cmds[i]);
-		}
-	}
-}
-
 void act_link_init(struct act_link *l, const struct act_link_io *io,
 		   const struct act_pairing *restored)
 {
@@ -293,7 +307,14 @@ void act_link_init(struct act_link *l, const struct act_link_io *io,
 
 void act_link_forget(struct act_link *l)
 {
-	fail_all(l);
+	struct act_cmd gone[ACT_LINK_CMDS];
+
+	/* The commands are detached before the link is torn down and reported
+	 * after it: a result callback that asks for a command again finds the
+	 * link unpaired (-ENOTCONN), never a command table being emptied (a
+	 * command taken there would outlive the pairing it was made for). */
+	memcpy(gone, l->cmds, sizeof(gone));
+	memset(l->cmds, 0, sizeof(l->cmds));
 	if (l->ctl_ready) {
 		radiant_act_ctl_destroy(&l->ctl);
 	}
@@ -309,6 +330,12 @@ void act_link_forget(struct act_link *l)
 	l->pairer_reply_out = false;
 #endif
 	(void)persist(l);
+	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
+		if (gone[i].used) {
+			give_up(l, &gone[i]); /* its queue went with the link */
+		}
+	}
+	memset(gone, 0, sizeof(gone));
 }
 
 /* ── Sending ────────────────────────────────────────────────────────────── */
@@ -675,12 +702,22 @@ static void restale(struct act_link *l)
 
 int act_link_send_raw(struct act_link *l, const uint8_t burst[24])
 {
+	struct radiant_act_cmd_head h;
 	bool first = l->q_n == 0u;
-	int rc = enqueue(l, ACT_ITEM_FRAME, burst, 24u, 0u);
+	int rc;
+
+	/* its counter, to rebuild it at the hand-off (refresh_raw()); one
+	 * that does not decode is never handed over */
+	if (radiant_act_cmd_decode(burst, 24u, &h) != 0) {
+		h.counter = 0u;
+	}
+	rc = enqueue(l, ACT_ITEM_RAW, burst, 24u, h.counter);
 
 	/* Offered at once only when it is the head: a command queued ahead
 	 * of it is checked against its age at the time of an act_link_*()
-	 * call that knows the time (l->now may be a poll old here). */
+	 * call that knows the time (l->now may be a poll old here). This
+	 * burst is rebuilt at l->now: act_ctrl's fan sink runs in the poll
+	 * whose act_link_tick() set it. */
 	if (first) {
 		pump(l);
 	}
@@ -832,6 +869,7 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		}
 		break;
 	case ACT_ITEM_FRAME:
+	case ACT_ITEM_RAW:      /* its owner retransmits it (the fan sink) */
 	default:
 		pop(l);
 		break;
