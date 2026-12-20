@@ -299,6 +299,12 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   attribution below; cc26xx untouched), and the inbound-burst ACK reserve
   (`CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE`). The same branch carries the
   adaptive transmit lead for a 120 Hz master (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`).
+  B0 (2026-12-20) found the 120 Hz master's loss to be MPSL refusing its 6 ms
+  requests against the BLE advertiser; `CONFIG_RADIANT_GATE_MPSL_TX_GROW` (implied
+  on the standby-grid kinds) took it from 89.8 % to 93.9 % of the direct control
+  (`docs/evidence/bench/2026-12-20-mpsl-120hz-master.md`). Still to run: B0's
+  phone-connected arm, and the inbound burst arm in a quieter room (no
+  MPSL-specific loss found; the direct control itself scored 74-96).
   B0 must measure bursts both ways on MPSL (`ant_ack_pair.py` against the Garmin
   master and the stick, 100 each, against a direct control) and a 120 Hz MPSL
   master's slot rate with the adaptive lead. Original entry: not built, a scope
