@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * radiant_profile_actuator.c - the Equipment Component Service's common page
- * codecs. See radiant_profile_actuator.h for the provenance and the rules.
+ * codecs. See radiant_profile_actuator.h for the rules.
+ *
+ * Provenance: docs/radiant-actuator.md Part 3 (sections 11-22 and 28),
+ * this project's own specification. No ANT+ document was read for it.
  *
  * No cryptography in this file and no call to radiant_sec; no kernel call.
  */
