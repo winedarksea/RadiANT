@@ -1163,4 +1163,31 @@ ZTEST(dropper_kind, test_release_is_referenced_by_the_kind)
 	zassert_false(radiant_act_proc_referenced(&fx.core, ri));
 }
 
+/* Review d55671e7 08 (actuator 9): under the manufacturer's RETURN, a move
+ * that supersedes the post's own return, and a STOP of that, go back to
+ * the last settled height, never to the turnaround point. */
+ZTEST(dropper_kind, test_d55671e7_08_return_carries_the_settled_height)
+{
+	uint8_t slot;
+
+	start(powered, NULL);
+	stop_override = RADIANT_ACT_STOP_RETURN;
+	slot = rider();
+	zassert_equal(position(), 100);
+	(void)move_to(slot, 0);
+	advance(300);
+	expect(simple(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	zassert_equal(fx.post.target, 100);
+	advance(50);
+	(void)move_to(slot, 20);
+	advance(50);
+	expect(simple(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	zassert_true(fx.post.has_target);
+	zassert_equal(fx.post.target, 100, "the last settled height");
+	advance(5000);
+	zassert_equal(position(), 100);
+}
+
 ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, no_override, NULL);

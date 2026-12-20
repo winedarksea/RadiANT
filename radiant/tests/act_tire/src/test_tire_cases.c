@@ -975,4 +975,141 @@ ZTEST(tire_cases, test_review15_cartridge_reservoir_page)
 	zassert_equal(radiant_act_tire_ops.rotation(&tf.core, 8), 1);
 }
 
+static void real_leak2(struct radiant_act_tire_config *tc)
+{
+	tc->simulated_sensor = false;
+	tc->leak_effort_s = 2;
+}
+
+static void real_leak2_live(struct radiant_act_tire_config *tc)
+{
+	real_leak2(tc);
+	tc->static_only = false;
+}
+
+static void leak2(struct radiant_act_tire_config *tc)
+{
+	tc->leak_effort_s = 2;
+}
+
+/* Review d55671e7 02 (5.8 rule 6): on a real sensor a loss the pump cannot
+ * outrun while inflation is still needed has the same bounded leak effort
+ * as on a simulated one: *failed: leak* and event 18 after it, and the
+ * real reading is never lowered by the simulated loss. */
+ZTEST(tire_cases, test_d55671e7_02_real_sensor_leak_effort)
+{
+	struct radiant_act_proc *p;
+	int i;
+
+	tf_init(5, real_leak2);
+	tf_control();
+	measure(3000);
+	p = tf_set_pressure(3500, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(100);
+	radiant_act_tire_set_leak(&tf.core, 1500);
+	for (i = 0; i < 30 && p->state == S(EXECUTING); i++) {
+		measure(3000 - 5 * i);
+		tf_advance(100);
+		zassert_equal(radiant_act_tire_pressure(&tf.core), 3000 - 5 * i,
+			      "the reading as measured");
+	}
+	EXPECT(p, S(FAILED), R(LEAK));
+	zassert_true(i <= 22, "ended at %d", i);
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 1);
+	zassert_false(tire()->has_target);
+}
+
+/* Review d55671e7 02: a loss that stops before the effort is spent lets
+ * the change go on and complete on a reading; an empty reservoir still
+ * fails it first. */
+ZTEST(tire_cases, test_d55671e7_02_real_sensor_leak_stops)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(5, real_leak2_live);
+	tf_control();
+	measure(3000);
+	p = tf_set_pressure(3500, 0xFF);
+	tf_advance(100);
+	radiant_act_tire_set_leak(&tf.core, 1500);
+	measure(2990);
+	tf_advance(1000);
+	zassert_true(tire()->ch_has_leak_t);
+	radiant_act_tire_set_leak(&tf.core, 0);
+	measure(3200);
+	tf_advance(2000);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_false(tire()->ch_has_leak_t);
+	measure(3500);
+	tf_advance(100);
+	EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 0);
+
+	tf_init(5, real_leak2_live);
+	tf_control();
+	measure(3000);
+	p = tf_set_pressure(3500, 0xFF);
+	tf_advance(100);
+	radiant_act_tire_set_leak(&tf.core, 1500);
+	measure(2990);
+	tf_advance(100);
+	radiant_act_tire_set_reservoir_empty(&tf.core, true);
+	tf_advance(100);
+	EXPECT(p, S(FAILED), R(RESERVOIR_EMPTY));
+}
+
+/* Review d55671e7 07 (2.7, 5.8 rule 6): a pause to cool does not hold a
+ * leak effort open: with the heat kept on, the change fails *leak* when
+ * the effort is spent, with event 18, and the tire rests. */
+ZTEST(tire_cases, test_d55671e7_07_heat_past_the_leak_effort)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(5, leak2);
+	tf_control();
+	p = tf_set_pressure(4000, 0xFF);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	tf_advance(100);
+	radiant_act_tire_set_leak(&tf.core, 1500);
+	tf_advance(100);
+	zassert_true(tire()->ch_has_leak_t);
+	radiant_act_tire_set_too_hot(&tf.core, true);
+	tf_advance(1000);
+	EXPECT(p, S(EXECUTING), R(TOO_HOT));
+	tf_advance(1200);
+	EXPECT(p, S(FAILED), R(LEAK));
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 1);
+	zassert_false(tire()->has_target);
+	tf_advance(180000);
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 1);
+	zassert_false(tire()->has_target);
+}
+
+/* Review d55671e7 07: the heat gone before the effort is spent, with the
+ * loss stopped, the change runs again and completes. */
+ZTEST(tire_cases, test_d55671e7_07_heat_recovered_before_the_limit)
+{
+	struct radiant_act_proc *p;
+
+	tf_init(5, leak2);
+	tf_control();
+	p = tf_set_pressure(3500, 0xFF);
+	tf_advance(100);
+	radiant_act_tire_set_leak(&tf.core, 1500);
+	tf_advance(100);
+	radiant_act_tire_set_too_hot(&tf.core, true);
+	tf_advance(500);
+	EXPECT(p, S(EXECUTING), R(TOO_HOT));
+	radiant_act_tire_set_too_hot(&tf.core, false);
+	radiant_act_tire_set_leak(&tf.core, 0);
+	tf_advance(100);
+	EXPECT(p, S(EXECUTING), R(NONE));
+	zassert_false(tire()->ch_has_leak_t);
+	tf_advance(20000);
+	zassert_equal(p->state, S(COMPLETED), "state %u reason %u", p->state,
+		      p->reason);
+	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 0);
+}
+
 ZTEST_SUITE(tire_cases, NULL, NULL, tire_before, NULL, NULL);

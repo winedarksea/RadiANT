@@ -1196,6 +1196,11 @@ Rules:
   is *unlocked*. A lock motion ended by the common rule of a gate is *lock
   failed*. The element is never left *moving to lock position* with
   nothing moving.
+- **STOP during the fallback** (review d55671e7, actuator section 9): the
+  fallback to the safe position finishes; a `STOP` never reverses it while
+  its cause (a low battery, inputs lost, communication loss) stands. A
+  `STOP`'s return elsewhere is an ordinary move under a fault or a low
+  battery: it ends there, unless it is going to the safe position.
 - **A jam** is a fault (*not working, mechanism, jammed*): the motion ends
   *failed: fault* and a lock in progress *lock failed*. `CLEAR_FAULT` or a
   restart ends it, and the element moves again (triage 2026-12-19).
@@ -1461,7 +1466,7 @@ The declaration records (section 2.12), besides the common position:
 | Sensor fails during a change | Valves close; the procedure ends *failed: sensor*; a fault is raised |
 | Waiting for wheel speed (a wheel-driven pump) longer than the command's validity | *Expired*. While waiting it is *pending* with the reason *waiting for wheel speed*: waiting is not failing |
 | A change runs past its execution limit | Valves close; *failed: timeout* |
-| The pump must cool before or during a change | Valves closed while it waits. *Pending* or *executing* with the reason *too hot* (section 2.7). If the pause outlasts the execution limit, *failed: too hot* |
+| The pump must cool before or during a change | Valves closed while it waits. *Pending* or *executing* with the reason *too hot* (section 2.7). If the pause outlasts the execution limit, *failed: too hot*. A leak effort already running (5.8 rule 6) keeps its own deadline through the pause: when it is spent the change ends *failed: leak* with event 18, cooling or not (review d55671e7) |
 | Reservoir or cartridge exhausted mid-change | Valves close; *failed: reservoir empty*, with the pressure reached. This holds whether the pressure comes from a real sensor or from the device's own estimate, for as long as the change still needs air. The pressure reported is the last reading, unchanged. A change already within tolerance of its target, or past it, needs no more air: it settles and completes (review 2026-12-19) |
 | After a change or a Maintain top-up that failed or expired | **The tire rests where it is** (owner ruling 2026-12-19): no target is put back, the target is cleared (page 1 bytes 4-5 `0xFFFF`, *target set* 0), and Maintain does not try again on its own. A new command sets the next target. A low battery is rule 5's: the target becomes the pressure reached. Nothing retries without end |
 
@@ -1531,7 +1536,12 @@ These are guards the component enforces itself, whoever commands it.
    *failed: leak*, event 18 *puncture suspected* says so, and the tire
    rests where it is (owner ruling 2026-12-19), so a reservoir or a battery
    is never emptied into a hole (the CTIS rule). Maintain does not start
-   again on its own.
+   again on its own. The rule is the same whether the pressure comes from
+   a real sensor or from the device's own estimate, for as long as the
+   change still needs air; a real reading is reported as measured, never
+   lowered by an estimated loss. Nothing else that holds the change, such
+   as a pause to cool or a wheel pump waiting for speed, extends the
+   effort (review d55671e7).
 7. **Measure before trusting.** A change starts only from a valid, fresh
    measurement (section 5.6). A device that measures only static verifies
    the result after its settle time before reporting *completed, measured*.

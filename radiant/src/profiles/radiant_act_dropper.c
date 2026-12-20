@@ -637,15 +637,19 @@ static void fallback(struct radiant_act_core *c)
 
 /* Dropper._own_move: a STOP's own powered move (slot COMPONENT) to
  * `target`, then (`then` >= 0) back to `then`. No gate: the move it replaces
- * passed it, and the gate's own rule ends a motion it closes on. */
-static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
+ * passed it, and the gate's own rule ends a motion it closes on. `origin`
+ * (>= 0) is where the move it replaces began, the last settled height: a
+ * return is no settling, so a move that supersedes it, and a STOP of that,
+ * still go back there (actuator 9, review d55671e7 08). */
+static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then,
+		     int32_t origin)
 {
 	struct radiant_act_dropper *d = post_of(c);
 	struct radiant_act_proc *p;
 
 	if (fabs_(d->position - (double)target) < 0.5) {
 		if (then >= 0) {
-			own_move(c, (uint8_t)then, -1);
+			own_move(c, (uint8_t)then, -1, origin);
 		}
 		return;
 	}
@@ -656,7 +660,7 @@ static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then)
 	radiant_act_supersede_motion(c, p);
 	d->has_target = true;
 	d->target = target;
-	p->data[D_FROM] = round_pct(d->position) + 1;
+	p->data[D_FROM] = (origin >= 0 ? origin : round_pct(d->position)) + 1;
 	p->data[D_THEN] = then + 1;
 	p->data[D_RETURN] = 1;
 	radiant_act_set(c, p, ST(EXECUTING), R(NONE), 0,
@@ -695,9 +699,9 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	stop_motion(c);
 	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
 	if (policy == RADIANT_ACT_STOP_RETURN && start >= 0) {
-		own_move(c, (uint8_t)start, -1);
+		own_move(c, (uint8_t)start, -1, start);
 	} else if (policy == RADIANT_ACT_STOP_FINISH_RETURN && target >= 0) {
-		own_move(c, (uint8_t)target, start);
+		own_move(c, (uint8_t)target, start, start);
 	}
 	return true;
 }
@@ -835,7 +839,8 @@ static void tick(struct radiant_act_core *c)
 			radiant_act_set(c, m, ST(COMPLETED), completion_basis(d), -1,
 					-1);
 			if (m->data[D_THEN] != 0) {
-				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1);
+				own_move(c, (uint8_t)(m->data[D_THEN] - 1), -1,
+					 m->data[D_FROM] - 1);
 			}
 		} else if (!reckons(d)) {
 			/* the motor runs; the sensor reports */
