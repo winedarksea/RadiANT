@@ -249,16 +249,23 @@ not ask for, or lose one the rider did.
    radio hear a press. A gear changer declares whether a lever's
    transmission wakes it, whether the press that woke it is acted on, and
    how often it beacons in standby, which says how long a lever keeps a
-   press alive (sections 5.3 and 8). **The first press after a restart is
-   delivered** (owner ruling 2026-12-19). A press made once the lever has
-   heard the new session goes at once: it opens the control session, so it
-   never waits for `Request Control`. A *pressed* or *released* sent just
-   before the lever heard the new id, never answered, was lost to the
-   restart: the lever sends it again under the new id once a tagged answer
-   has confirmed the id (actuator section 6), and only while it is less
-   than 1 s old. The rare case this costs: a press that ran just before the
-   restart and whose answer was lost runs a second time. The owner prefers
-   that to a lost shift.
+   press alive (sections 5.3 and 8). **The first press made after a
+   restart goes at once** (owner ruling 2026-12-19): a press made once the
+   lever has heard the new session opens the control session, so it never
+   waits for `Request Control`. **A press whose fate is unknown is not sent
+   again** (owner ruling 23, 2026-12-19, replacing the resend of the same
+   day). A *pressed* or *released* the lever's radio sent just before it
+   heard the new id, never answered, may have run before the restart with
+   its answer lost: it fails with *restart* like every procedure of the old
+   session (actuator section 9), and the rider presses again. Its
+   *released*, if the lever is let go after the new id, is not sent
+   either, since in the new session it would count as a short press (rule
+   5). A press known not to have run may still go within its age: one the
+   radio never took is made again under the new id as a new press, and an
+   `INPUT` command refused *stale session* under another id is resent as
+   any such command is (actuator section 6). In the owner's words: losing
+   the tap is fine, since pressing again is easy, and a double shift would
+   be more annoying and surprising than a second tap.
 
 ### 3.5 The input map
 
@@ -472,19 +479,21 @@ a shell stays for factory pairing.
 | No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out after 2.5 s and the search goes on; after 30 s *failed: no window* | Unchanged |
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
-| The front's table is full | Frame 0 with room 0, or room 1, ends the attempt with *table full* before any key is exchanged | Unchanged |
+| The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join | The slot stays a configuration app slot |
 | A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays | A pending slot is freed after 10 s. A confirmed slot that never became the coordinator stays a configuration app slot |
 | Grouping again | Replaces its grouping only once the new one is made; a failure keeps the old one | Follows the new coordinator slot; the old one is removed (step 5) |
 
 **Room.** Page 60 byte 6 counts the room for the window's role, the
 configuration app. The slot becomes a coordinator, after which the front
 needs a free slot again for the app room it keeps (section 4, *Room is
-kept*). So the rear asks for room 2.
-OWNER-PENDING: the component does not check the room kept on *Set
-Controller Role*, and frame 0 cannot say whether an app already holds a
-slot, so room 1 is refused even where it would fit. Recommended: the
-component checks the room on *Set Controller Role* (the reason *Controllers
-full*), and the rear then takes room 1.
+kept*). Frame 0 cannot say whether an app already holds a slot, so the
+rear takes any room from 1 and leaves the check to the front: the
+component checks the room kept on *Set Controller Role*
+([radiant-actuator.md](radiant-actuator.md) section 12.20) and refuses
+one that would take the app's room, *rejected: controllers full*. The rear
+then shows *table full* (decided 2026-12-19; before then the rear asked
+for room 2 and refused a front with exactly one slot left that already had
+its app).
 
 **Feedback.** The rear shows *looking for the window*, *exchanging keys*,
 *joining*, *grouped*, *failed*, *failed: no window*, *table full* and *not
@@ -954,8 +963,8 @@ common model's ([radiant-actuator.md](radiant-actuator.md) section
 `Request Control`, the first command of every session, then carries only
 the description's revision and the lever's battery (a level in % and a
 status: ok, low, critical). It runs in the background: the first press
-after a restart is not held up by it, nor by maker and model data (owner
-ruling 2026-12-19).
+made after a restart is not held up by it, nor by maker and model data
+(owner ruling 2026-12-19).
 
 **The gear changer answers with the resolved assignments**: for each
 control, the action, the target gear changer and the patterns it listens
@@ -991,8 +1000,10 @@ The gear changer enforces these itself, whoever commands it.
 4. **Impact release.** A gear changer that disengages its motor on impact
    raises a fault, reports the basis *unknown*, and refuses shifts until
    `RECOVER`, or a local control where one is fitted, re-engages it.
-   Recovery clears that fault alone (the record severity 2, part 1,
-   failure 4 the gear changer raises on impact).
+   Recovery clears that fault alone (the record *not working, mechanism,
+   disconnected*, severity 2, part 5, failure 3, that the gear changer
+   raises on impact: the motor let go of the linkage; owner ruling 22,
+   2026-12-19).
    Any other present fault stays, and the shifts it blocks stay blocked
    until it clears.
 5. **Every shift is bounded**: by the most gears one command may change,

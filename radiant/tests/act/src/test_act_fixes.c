@@ -629,6 +629,48 @@ ZTEST(act_fixes, test_position_declaration_scheme)
 	zassert_equal(b.beacon.position, 0x0201u);
 }
 
+/* 28.1.1 (follow-up accepted 2026-12-19): a page 60 frame repeats over the
+ * 30 slots of its step, as a page below 32 does, so a search at 8190 counts
+ * (one slot in 30) meets frame 0 whichever slot of the step it lands on.
+ * Before, only pages below 32 were held and page 60 moved on every slot. */
+ZTEST(act_fixes, test_page60_held_over_a_step)
+{
+	for (uint32_t phase = 0; phase < 30u; phase += 7u) {
+		struct radiant_act_pair_decoded b;
+		uint8_t last[8] = { 0 };
+		bool beacon = false;
+		int run = 0;
+		int longest = 0;
+
+		start(false);
+		zassert_ok(radiant_act_open_window(&f.core, f.now,
+						   RADIANT_ACT_WINDOW_REMOTE,
+						   RADIANT_ACT_LOCAL));
+		for (uint32_t i = 0; i < 30u * 40u; i++) {
+			struct radiant_act_tx tx;
+
+			radiant_act_radiant_slot(&f.core, f.now, &tx);
+			step_to(f.now + 8); /* about 273 counts */
+			if (tx.npackets == 0u ||
+			    tx.packets[0][0] != RADIANT_ACT_PAGE_PAIRING) {
+				run = 0;
+				continue;
+			}
+			run = run > 0 && memcmp(tx.packets[0], last, 8) == 0
+				      ? run + 1 : 1;
+			memcpy(last, tx.packets[0], 8);
+			longest = run > longest ? run : longest;
+			if (i % 30u == phase) {
+				radiant_act_pair_decode(tx.packets[0], &b);
+				beacon = beacon || b.frame == RADIANT_ACT_PF_BEACON;
+			}
+		}
+		zassert_true(beacon, "phase %u never met frame 0", phase);
+		zassert_equal(longest, 30, "phase %u: a run of %d", phase,
+			      longest);
+	}
+}
+
 /* R-D 10: the rate cap's count saturates at 0xFC, and a second later
  * frames are verified again. */
 ZTEST(act_fixes, test_rate_cap_saturates)

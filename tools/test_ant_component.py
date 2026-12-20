@@ -1089,6 +1089,9 @@ class AeroTests(unittest.TestCase):
 
     def test_local_lock_runs_the_lock_motion(self):
         c = make("aero", lock_position=100)
+        # estimated feedback is unknown from the first boot (2026-12-19
+        # cold-boot follow-up): the lock verifies only once referenced
+        c.reference_done()
         c.lock_now()
         self.assertEqual((c.locked, c.lock_state()), (True, A.LOCK_MOVING))
         c.advance(2000)
@@ -3332,6 +3335,7 @@ class Phase4ReviewTests(unittest.TestCase):
         c.raise_fault(severity=2, part=1, failure=1)
         self.assertEqual((m.state, m.reason), (A.FAILED, A.R_FAULT))
         c = make("aero", lock_position=100)
+        c.reference_done()      # referenced: see the cold-boot follow-up
         c.lock_now()
         lock = c.motion
         c.raise_fault(severity=2, part=1, failure=1)

@@ -107,6 +107,7 @@ uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 #define RADIANT_BLE_ECOMP_RACP_RESPONSE           6u
 #define RADIANT_BLE_ECOMP_RACP_OPCODE_UNSUPPORTED 2u
 #define RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR   3u
+#define RADIANT_BLE_ECOMP_RACP_OPERATOR_UNSUPPORTED 4u
 /* The SIG operator Null, Abort's only operator. */
 #define RADIANT_BLE_ECOMP_RACP_OP_NULL            0u
 #define RADIANT_BLE_ECOMP_RACP_OPERAND_UNSUPPORTED 9u

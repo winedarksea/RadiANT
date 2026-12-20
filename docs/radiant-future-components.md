@@ -732,6 +732,21 @@ Examples: a brake's wheel-speed sensor unplugged is *degraded, sensor,
 disconnected*. A vent that cannot move is *not working, mechanism, jammed*.
 A fading tire battery is *notice, battery, too low*.
 
+**Part 1 is the battery or supply only** (owner ruling 22, 2026-12-19).
+A fault of the mechanism, a motor or a sensor names that part, never part
+1, which a display reads as a battery fault. The records the reference
+model and firmware raise, each checked against the table above:
+
+| Kind | When | Severity, part, failure |
+|---|---|---|
+| Every kind | The battery reading is lost (actuator 12.13) | 0 notice, 1 battery, 3 disconnected |
+| Brake | The engagement sensor is lost (3.6) | 1 degraded, 4 sensor, 3 disconnected |
+| Aero | A jam (4.5) | 2 not working, 5 mechanism, 5 jammed |
+| Tire | The pressure sensor is lost (5.6) | 2 not working, 4 sensor, 3 disconnected |
+| Tire | A leak (5.6) | 1 degraded, 0 other, 8 leaking |
+| Gear changer | An impact release ([radiant-shifting.md](radiant-shifting.md) section 6, rule 4) | 2 not working, 5 mechanism, 3 disconnected: the motor let go of the linkage |
+| Fan | The tachometer fails (12.6) | 1 degraded, 4 sensor, 3 disconnected |
+
 ---
 
 ## 3. Brake (kind 3)
@@ -1141,9 +1156,11 @@ with the **basis** of the current one:
 A *Completed* procedure carries the same basis (section 2.8), except that
 a motion completed before the reference run reports *assumed*, because 3
 is *already there* among the completion bases. An element with estimated
-position reports *unknown* on page 1 from a restart until its reference
-routine has run, and may run it at power-up, as car shutter motors do (the
-reference: `radiant_act_aero_reference_done`).
+position reports *unknown* on page 1 from every power-up, the first boot
+included, until its reference routine has run, and may run it at power-up,
+as car shutter motors do (the reference: `radiant_act_aero_reference_done`;
+the first boot added 2026-12-19). Its lock reached before then is *not
+verified* (4.5).
 
 ### 4.5 The lock
 
@@ -1157,7 +1174,7 @@ nothing moves it while locked.
 | Lock requested | Accepted, not started |
 | Moving to lock position | The one motion allowed while locked |
 | Locked, verified | At the lock position, measured or estimated |
-| Locked, not verified | At the lock position by assumption (open loop, or after a restart without a reference) |
+| Locked, not verified | At the lock position by assumption (open loop, or an estimated element before its reference run since power-up) |
 | Lock failed | The lock position was not reached (jam, fault). A fault event is raised |
 
 Rules:

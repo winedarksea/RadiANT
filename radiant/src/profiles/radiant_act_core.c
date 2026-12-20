@@ -1890,8 +1890,17 @@ static bool core_handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 	case OP(SET_ROLE): {
 		struct radiant_act_slot *s =
 			radiant_act_slot_of(c, (uint8_t)fp(f, 0, 0xFF));
+		uint8_t was = s->role;
 
+		/* the room kept by role (12.20) holds here too: a new role may
+		 * not leave less free than the other roles keep (follow-up
+		 * accepted 2026-12-19; the slot counts as the new role) */
 		s->role = (uint8_t)fp(f, 1, 0);
+		if (s->role != was && (int)free_slots(c) < room_needed(c, s->role)) {
+			s->role = was;
+			set_rs(c, p, ST(REJECTED), R(CONTROLLERS_FULL));
+			return true;
+		}
 		c->state_rev++;
 		nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
@@ -5328,12 +5337,16 @@ void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 		}
 		return;
 	}
-	if (c->held_page != 0u && c->held_left > 0u && !something_new(c)) {
+	if (c->held_page != 0u && c->held_left > 0u && !something_new(c) &&
+	    !(c->held_page == RADIANT_ACT_PAGE_PAIRING &&
+	      c->window == RADIANT_ACT_WINDOW_CLOSED)) {
 		uint8_t page[8];
 
 		c->held_left--;
-		if (c->held_page == RADIANT_ACT_PAGE_STATE ||
-		    !kind_page(c, c->held_page, page)) {
+		if (c->held_page == RADIANT_ACT_PAGE_PAIRING) {
+			memcpy(page, c->held_p60, 8); /* the same frame (28.1.1) */
+		} else if (c->held_page == RADIANT_ACT_PAGE_STATE ||
+			   !kind_page(c, c->held_page, page)) {
 			radiant_act_page1(c, page);
 		}
 		memcpy(tx->packets[0], page, 8);
@@ -5342,9 +5355,15 @@ void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 		return;
 	}
 	radiant_act_radiant_message(c, now, tx);
-	if (tx->tagged_to == 0xFFu && tx->page < 32u) {
+	if (tx->tagged_to == 0xFFu &&
+	    (tx->page < 32u || tx->page == RADIANT_ACT_PAGE_PAIRING)) {
+		/* a page repeats over the 30 slots of a step; page 60 too, so a
+		 * search at 8190 counts meets each window frame (28.1.1) */
 		c->held_page = tx->page;
 		c->held_left = RADIANT_ACT_STANDBY_EVERY - 1u;
+		if (tx->page == RADIANT_ACT_PAGE_PAIRING) {
+			memcpy(c->held_p60, tx->packets[0], 8);
+		}
 	} else {
 		c->held_page = 0;
 		c->held_left = 0;

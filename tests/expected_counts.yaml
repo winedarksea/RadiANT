@@ -668,7 +668,16 @@ min_scenarios: 92
 # its age, is dropped past it or after its result; act_link_forget's result callback
 # cannot leave a command behind), remote.ble +1 (a new pairing while joining cleans up):
 # 31365 + 9.
-min_testcases: 31374
+# 2026-12-19 (bluefin x7x, wip/ec-7x): owner rulings 22-24 and follow-ups, +11:
+# radiant.act +3 and radiant.act.production_queues +3 (ruling 23: a press of unknown
+# fate is not sent again and a refusal naming a press is ignored, replacing the two
+# R15 cases that resent it; Set Controller Role keeps the room, refused and allowed;
+# page 60 held over the standby step), radiant.act_aero +2 (basis unknown from the
+# first boot, the jam record is mechanism/jammed), radiant.ble_ecomp +1 (RACP within
+# range not supported), equipment.fwd +1 (room 1 with the app present groups),
+# remote.link +1 (an unsent press is made again): 31365 + 11.
+# merge (wip/ec-7x over 5049d7f9): 31374 + 11.
+min_testcases: 31385
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1332,14 +1341,19 @@ min_cases.radiant.ftms: 34
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4 (test_act_rulings.c: a press lost
 # to a restart goes again, expires, a held is not resent; test_act_fixes.c: a lost
 # battery reading).
-min_cases.radiant.act: 52
+# 2026-12-19 (bluefin x7x, wip/ec-7x): owner rulings 22-24, +3 (test_act_rulings.c: the two R15
+# resend cases replaced by a press of unknown fate not sent again and a refusal naming a press
+# ignored (ruling 23), Set Controller Role refused/allowed by the kept room; test_act_fixes.c:
+# page 60 held over the standby step).
+min_cases.radiant.act: 55
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +6, the same test_act_rulings.c cases.
 # 2026-12-19 (bluefin b6r2, wip/ec-6b): +3, the same test_act_pairing_build.c cases.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4, the same cases.
-min_cases.radiant.act.production_queues: 51
+# 2026-12-19 (bluefin x7x, wip/ec-7x): owner rulings 22-24, +3, the same cases.
+min_cases.radiant.act.production_queues: 54
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1348,7 +1362,8 @@ min_cases.radiant.act.production_queues: 51
 # +1 (2026-12-19, fx1): a link removing its own slot is answered.
 # +5 (2026-12-19, s6r1): levels per operation (2 GATT, 3 flow).
 # +2 (2026-12-19, b6r2): an open link reads Feature only; RACP Invalid Operator.
-min_cases.radiant.ble_ecomp: 31
+# +1 (2026-12-19, x7x): RACP within range on the event store is Operator Not Supported.
+min_cases.radiant.ble_ecomp: 32
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1389,7 +1404,9 @@ min_cases.radiant.act_strength: 42
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +8 (STOP/CANCEL return, keep, finish then
 # return, the lock finishes, keep and finish-return give the lock up, jam cleared by
 # CLEAR_FAULT and by restart, basis unknown before the reference run; one case renamed).
-min_cases.radiant.act_aero: 38
+# 2026-12-19 (bluefin x7x, wip/ec-7x): +2 (basis unknown from the first boot; the jam record
+# is mechanism, jammed - owner ruling 22).
+min_cases.radiant.act_aero: 40
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1685,7 +1702,8 @@ min_cases.equipment.glue.l4_all: 14
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +2, a steady front gear stays known, the pages age apart (review 11).
 # 2026-12-19 (bluefin y7y, wip/ec-7y): +4, the front's listening lock (learnt, only by the
 # primary's key, let go on a regrouping, the stored record).
-min_cases.equipment.fwd: 27
+# 2026-12-19 (bluefin x7x, wip/ec-7x): +1, a window with room 1 and the app present groups.
+min_cases.equipment.fwd: 28
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -1694,7 +1712,8 @@ min_cases.equipment.fwd: 27
 # rejoining).
 # 2026-12-19 (bluefin r6r): 19 with the merge over aaa4ff13 (+6), review 03 and 09 (input age before every hand-over, holds
 # across a session change and a release while rejoining).
-min_cases.remote.link: 19
+# 2026-12-19 (bluefin x7x, wip/ec-7x): +1 (ruling 23: a press never handed over is made again).
+min_cases.remote.link: 20
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).

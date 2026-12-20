@@ -107,11 +107,13 @@ extern "C" {
 #define RADIANT_ACT_SHIFTING_EV_PROTECTION 18u
 
 /* The impact release's fault (SH 6 rule 4; page 53: severity, part,
- * failure), as radiant_act_shifting_impact() raises it. RECOVER clears
- * this one alone; any other fault stays, with its motion gate. */
+ * failure), as radiant_act_shifting_impact() raises it: not working,
+ * mechanism, disconnected (the motor let go of the linkage; future
+ * components 2.14, owner ruling 22). RECOVER clears this one alone; any
+ * other fault stays, with its motion gate. */
 #define RADIANT_ACT_SHIFTING_FAULT_IMPACT_SEV  2u
-#define RADIANT_ACT_SHIFTING_FAULT_IMPACT_PART 1u
-#define RADIANT_ACT_SHIFTING_FAULT_IMPACT_FAIL 4u
+#define RADIANT_ACT_SHIFTING_FAULT_IMPACT_PART 5u
+#define RADIANT_ACT_SHIFTING_FAULT_IMPACT_FAIL 3u
 
 /* Page 2 byte 7, the source of the current gear (5.2). */
 #define RADIANT_ACT_SHIFTING_GS_NONE       0u

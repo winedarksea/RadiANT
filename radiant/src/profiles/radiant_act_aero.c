@@ -118,6 +118,9 @@ void radiant_act_aero_init(struct radiant_act_aero *a,
 	a->position = (double)a->cfg.fallback_position;
 	a->lock = LOCK(UNLOCKED);
 	a->lock_proc = RADIANT_ACT_NO_PROC;
+	/* 4.4: an estimated position is unknown from the first boot too,
+	 * until the element's reference run (follow-up accepted 2026-12-19) */
+	a->no_reference = a->cfg.feedback != RADIANT_ACT_AERO_FEEDBACK_MEASURED;
 }
 
 void radiant_act_aero_configure(const struct radiant_act_aero_config *ac,
@@ -670,9 +673,9 @@ void radiant_act_aero_jam(struct radiant_act_core *c, radiant_act_ms_t now)
 	struct radiant_act_aero *a = aero_of(c);
 	struct radiant_act_proc *m = radiant_act_motion(c);
 	const struct radiant_act_fault fault = {
-		.severity = 2,     /* critical */
-		.part = 1,         /* actuator */
-		.failure = 1,      /* jammed */
+		.severity = 2,     /* not working */
+		.part = 5,         /* mechanism (2.14, owner ruling 22) */
+		.failure = 5,      /* jammed or stalled */
 		.maker_code = 0xFF,
 	};
 

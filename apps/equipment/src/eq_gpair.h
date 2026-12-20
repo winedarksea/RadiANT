@@ -24,12 +24,17 @@
  *   3. Set Controller Role of its own slot to *bike coordinator*, the role
  *      a primary holds on its members (12.10). From then on it is the
  *      coordinator slot of eq_fwd.h, and the configuration room is free
- *      again for an app.
+ *      again for an app. Page 60 byte 6 counts the room for the window's
+ *      role (*configuration app*), and frame 0 cannot say whether an app
+ *      already holds a slot: so any room from 1 is taken, and the front
+ *      checks the room it keeps (12.20) here (decided 2026-12-19). Set
+ *      Role refused *controllers full* removes the slot again (Remove
+ *      Controller of itself) and ends with EQ_GPAIR_TABLE_FULL.
  *
  * The result (device number, slot, K_slot and the counter block's end) is
  * what `eq gear member` stores by hand ("eq/gfwd"). Refused before any
  * key is exchanged: while the rear is not *stationary* (12.9), and a
- * window whose room (page 60 byte 6) is below EQ_GPAIR_MIN_ROOM.
+ * window whose room (page 60 byte 6) is 0.
  *
  * Everything here runs under the caller's lock and touches no radio: the
  * caller opens the search, feeds what it hears, sends what take() returns
@@ -61,15 +66,6 @@ extern "C" {
 #define EQ_GPAIR_ACTION_MS     60000
 /* No page 48 yet when the join starts: page 70 asks for it this often. */
 #define EQ_GPAIR_ASK_MS        1000
-/* Page 60 byte 6 counts the room for the window's role (*configuration
- * app*). The slot becomes a coordinator, after which the configuration
- * room kept by the front (12.20) needs a free slot again: one for this
- * slot, one for that room.
- * OWNER-PENDING: the component does not check the room kept on Set
- * Controller Role, and frame 0 cannot say whether a configuration app
- * already holds a slot, so this asks for 2 always (it may refuse a front
- * with exactly one slot left that already has its app). */
-#define EQ_GPAIR_MIN_ROOM      2u
 
 enum eq_gpair_state {
 	EQ_GPAIR_IDLE = 0,

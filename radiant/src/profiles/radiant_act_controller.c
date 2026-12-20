@@ -258,10 +258,6 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 	p->outstanding = true;
 	p->is_ri = true;
 	p->t0_ms = now_ms;
-	p->ri_control = control;
-	p->ri_action = action;
-	p->ri_press = press_id;
-	p->ri_age_ms = age_ms;
 	if (counter != NULL) {
 		*counter = n;
 	}
@@ -270,7 +266,9 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
 
 /* Section 6 and 14.1: a command answered *rejected: stale session* goes
  * again under the new id with its original age and maximum age; one past
- * its maximum, or past 2.52 s, expires. */
+ * its maximum, or past 2.52 s, expires. The refusal is what makes this
+ * safe (owner ruling 23, 2026-12-19): the component refused it under
+ * another id, so it did not run. */
 static void resend(struct radiant_act_ctl *c, int64_t now_ms,
 		   struct radiant_act_ctl_proc *old)
 {
@@ -309,45 +307,18 @@ static void resend(struct radiant_act_ctl *c, int64_t now_ms,
 	}
 }
 
-/* A *pressed* or *released* sent under a session that has since changed,
- * never answered: the component restarted before it ran, so it goes again
- * under the new id (owner ruling 2026-12-19, the first press after a restart
- * is delivered), once that id is confirmed. Its press id goes with it, and
- * the new session takes it as new; its age grows by the time it waited. One
- * older than RADIANT_ACT_CTL_RI_RESEND_MS expires. */
-static void resend_ri(struct radiant_act_ctl *c, int64_t now_ms,
-		      struct radiant_act_ctl_proc *old)
-{
-	uint32_t waited = age_of(now_ms, old->t0_ms);
-	struct radiant_act_ctl_proc copy = *old;
-	uint8_t out[8];
-	uint32_t n;
-
-	if (waited > RADIANT_ACT_CTL_RI_RESEND_MS) {
-		old->has_result = true;
-		old->state = RADIANT_ACT_EXPIRED;
-		old->reason = RADIANT_ACT_R_NONE;
-		return;
-	}
-	if (radiant_act_ctl_ri(c, now_ms, copy.ri_control, copy.ri_action,
-			       copy.ri_press, copy.ri_age_ms + waited, out,
-			       &n) != 0) {
-		old->has_result = true;
-		old->state = RADIANT_ACT_FAILED;
-		old->reason = RADIANT_ACT_R_NONE;
-		return;
-	}
-	if (c->io.send_ri != NULL) {
-		c->io.send_ri(c->io.user, out, n);
-	}
-}
-
 /* The held commands, once the session is confirmed: in the order they were
- * sent (by serial), each resent under the confirmed id; or, if that id is the
- * one it was sent under (a forged page 48, a forged refusal, or a lost answer
- * across a bounce), asked again under its own counter through io.send (its
- * retransmissions were withheld while it was held), which is idempotent: the
- * component answers a counter it has seen with its result. */
+ * sent (by serial), each resent under the confirmed id (refused under
+ * another id, so it never ran); or, if that id is the one it was sent under
+ * (a forged page 48, a forged refusal, or a lost answer across a bounce),
+ * asked again under its own counter through io.send (its retransmissions
+ * were withheld while it was held), which is idempotent: the component
+ * answers a counter it has seen with its result. That one is never resent
+ * under a new counter (owner ruling 23, 2026-12-19): the refusal that held
+ * it was not the component's, so it may have run with its answer lost. If
+ * it never reached the component, which has since taken a higher counter,
+ * it is dropped there and ends unanswered at the caller: a lost command
+ * over one run twice. */
 static void release_one(struct radiant_act_ctl *c, int64_t now_ms,
 			struct radiant_act_ctl_proc *p)
 {
@@ -357,7 +328,7 @@ static void release_one(struct radiant_act_ctl *c, int64_t now_ms,
 	p->stale = false;
 	if (p->session_id == c->session_id) {
 		/* never stale: it stays outstanding, asked again */
-		if (!p->is_ri && c->io.send != NULL &&
+		if (c->io.send != NULL &&
 		    radiant_act_ctl_retransmit(c, now_ms, p->counter, out) == 0) {
 			c->resend_from = p->counter;
 			c->io.send(c->io.user, out, p->counter);
@@ -368,11 +339,7 @@ static void release_one(struct radiant_act_ctl *c, int64_t now_ms,
 	p->outstanding = false;
 	if (c->have_session) {
 		c->resend_from = p->counter;
-		if (p->is_ri) {
-			resend_ri(c, now_ms, p);
-		} else {
-			resend(c, now_ms, p);
-		}
+		resend(c, now_ms, p);
 		c->resend_from = 0;
 	}
 }
@@ -408,17 +375,13 @@ static void hear_session(struct radiant_act_ctl *c, int64_t now_ms,
 {
 	if (c->have_session && sid != c->session_id) {
 		/* section 9: what was outstanding in the old session failed; a
-		 * command refused stale (held or not) is the resend's below */
+		 * command refused stale (held or not) is the resend's below. A
+		 * press never answered fails too: it may have run before the
+		 * restart, so it is not sent again (owner ruling 23) */
 		for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
 			struct radiant_act_ctl_proc *p = &c->procs[i];
 
 			if (!p->used || !p->outstanding || p->stale) {
-				continue;
-			}
-			if (!p->has_result && p->is_ri &&
-			    p->ri_action != RADIANT_ACT_ACTION_HELD) {
-				/* a press never answered: held for its resend */
-				p->stale = true;
 				continue;
 			}
 			if (!p->has_result ||
@@ -502,9 +465,11 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 
 				/* untagged: a hint only. A command the
 				 * component answered (tagged) took its
-				 * counter, so the refusal is not about it */
+				 * counter, so the refusal is not about it;
+				 * nor about a page 35 frame, which has no
+				 * session byte to refuse (14.4) */
 				if (p->used && p->outstanding &&
-				    !p->has_result &&
+				    !p->has_result && !p->is_ri &&
 				    (p->counter & 0xFFFFu) == f.procedure) {
 					p->stale = true;
 				}

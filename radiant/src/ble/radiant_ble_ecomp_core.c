@@ -628,6 +628,16 @@ static bool racp_operator_valid(uint8_t opcode, uint8_t op)
 	return op >= RADIANT_ACT_RACP_OP_ALL && op <= RADIANT_ACT_RACP_OP_LAST;
 }
 
+/* The operators the event store selects by (radiant_act_select_events):
+ * a valid one it has no case for, *within range*, is Operator Not
+ * Supported (0x04), not an empty answer (2026-12-19). */
+static bool events_op_supported(uint8_t op)
+{
+	return op == RADIANT_ACT_RACP_OP_ALL || op == RADIANT_ACT_RACP_OP_LE ||
+	       op == RADIANT_ACT_RACP_OP_GE || op == RADIANT_ACT_RACP_OP_FIRST ||
+	       op == RADIANT_ACT_RACP_OP_LAST;
+}
+
 static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 		    const uint8_t *v, size_t len)
 {
@@ -656,6 +666,9 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 	} else if (req.opcode == RADIANT_ACT_RACP_ABORT) {
 		e->racp_active = false;
 		code = RADIANT_ACT_RACP_SUCCESS;
+	} else if (filter == RADIANT_ACT_FILTER_EVENT &&
+		   !events_op_supported(req.op)) {
+		code = RADIANT_BLE_ECOMP_RACP_OPERATOR_UNSUPPORTED;
 	} else if (filter == RADIANT_ACT_FILTER_EVENT) {
 		struct snap s = { e, 0 };
 

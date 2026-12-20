@@ -695,6 +695,7 @@ struct radiant_act_core {
 	uint32_t slot_index;
 	uint8_t held_page;         /* 0 none */
 	uint8_t held_left;
+	uint8_t held_p60[8];       /* the page 60 frame held over a step */
 	uint32_t discovery_count;
 	uint32_t discovery_cycle;
 	uint32_t discovery_due;

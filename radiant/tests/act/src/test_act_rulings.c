@@ -12,10 +12,10 @@
  * - the communication-loss keep-alive: any controller whose role may
  *   command motion while riding (rider remote, bike coordinator, head unit)
  *   keeps *safe position after T* from firing; a configuration app does not.
- * - the first press after a component restart is delivered (R15): a
- *   *pressed* never answered when page 48 shows a new id is held, and once
- *   the id is confirmed goes again with its press id and its age grown, or
- *   expires past RADIANT_ACT_CTL_RI_RESEND_MS.
+ * - R15 as owner ruling 23 left it: a *pressed* never answered when page
+ *   48 shows a new id fails with *restart* like any procedure of the old
+ *   session and is never sent again (it may have run before the restart:
+ *   a lost tap over a double shift).
  */
 #include <errno.h>
 #include <string.h>
@@ -44,8 +44,6 @@ static struct {
 	int64_t now;
 	uint32_t rng;
 	int sends;
-	int ri_sends;
-	uint8_t ri_frame[8];
 	bool deaf;               /* the controller hears nothing */
 } r;
 
@@ -67,18 +65,8 @@ static void send(void *user, const uint8_t burst[24], uint32_t counter)
 	radiant_act_radiant_receive(&r.core, r.now, burst, 24);
 }
 
-/* io.send_ri: a press sent again after a restart (kept, not delivered). */
-static void send_ri(void *user, const uint8_t frame[8], uint32_t counter)
-{
-	(void)user;
-	(void)counter;
-	r.ri_sends++;
-	memcpy(r.ri_frame, frame, 8);
-}
-
 static const struct radiant_act_io IO = { .random = rnd };
-static const struct radiant_act_ctl_io CTL_IO = { .send = send,
-						  .send_ri = send_ri };
+static const struct radiant_act_ctl_io CTL_IO = { .send = send };
 
 static void start(uint8_t comm_loss, uint16_t t_s)
 {
@@ -432,17 +420,97 @@ ZTEST(act_rulings, test_head_unit_silent_falls_back)
 	zassert_true(r.core.at_fallback);
 }
 
-/* ── The first press after a restart (R15) ──────────────────────────────── */
+/* ── The room kept by role on Set Controller Role (12.20) ──────────────── */
 
-/* A press sent just as the component restarted, its answer never heard:
- * held while the new id is only a candidate, then sent again under the
- * confirmed id, with the same press id and its age grown by the wait. */
-ZTEST(act_rulings, test_press_lost_to_a_restart_goes_again)
+/* Fill the table with riders until `left` slots stay free. */
+static void riders_until(uint8_t left)
+{
+	uint8_t key[16];
+
+	memset(r.core.cfg.room, 0, sizeof(r.core.cfg.room));
+	r.core.cfg.room[RADIANT_ACT_ROLE_RIDER] = 2;
+	r.core.cfg.room[RADIANT_ACT_ROLE_CONFIG_APP] = 1;
+	for (uint8_t i = 0; r.core.cfg.table_size -
+			    radiant_act_used_slots(&r.core) > left; i++) {
+		memset(key, 0x30 + i, sizeof(key));
+		zassert_true(radiant_act_pair_radiant(&r.core, r.now, key,
+						      RADIANT_ACT_ROUTE_APP,
+						      RADIANT_ACT_ROLE_RIDER,
+						      false) >= 0);
+	}
+}
+
+static uint32_t set_role(int slot, uint8_t role)
+{
+	uint8_t body[3] = { RADIANT_ACT_OP_SET_ROLE, (uint8_t)slot, role };
+
+	return send_body(body, sizeof(body));
+}
+
+/* Follow-up accepted 2026-12-19: a configuration app taking the last free
+ * slot and making itself a coordinator would leave none for the app room
+ * kept: refused *controllers full*, and the slot keeps its role. */
+ZTEST(act_rulings, test_set_role_refused_when_it_takes_the_kept_room)
+{
+	uint8_t state = 0;
+	uint8_t reason = 0;
+	uint32_t n;
+	int slot;
+
+	start(RADIANT_ACT_COMM_HOLD, 30);
+	riders_until(1);
+	zassert_equal(radiant_act_room_for(&r.core, RADIANT_ACT_ROLE_CONFIG_APP),
+		      1);
+	slot = paired_as(RADIANT_ACT_ROLE_CONFIG_APP);
+	request_control();
+	n = set_role(slot, RADIANT_ACT_ROLE_COORDINATOR);
+	(void)wait_result(n, RADIANT_ACT_REJECTED);
+	zassert_true(radiant_act_ctl_result(&r.ctl, n, &state, &reason));
+	zassert_equal(reason, RADIANT_ACT_R_CONTROLLERS_FULL);
+	zassert_equal(radiant_act_slot_of(&r.core, (uint8_t)slot)->role,
+		      RADIANT_ACT_ROLE_CONFIG_APP);
+	/* the same role again is no change, and goes */
+	(void)wait_result(set_role(slot, RADIANT_ACT_ROLE_CONFIG_APP),
+			  RADIANT_ACT_COMPLETED);
+}
+
+/* With an app already in its room the same change fits, and goes. */
+ZTEST(act_rulings, test_set_role_allowed_when_the_room_is_held)
+{
+	uint8_t key[16];
+	int slot;
+
+	start(RADIANT_ACT_COMM_HOLD, 30);
+	riders_until(2);
+	memset(key, 0x77, sizeof(key));
+	zassert_true(radiant_act_pair_radiant(&r.core, r.now, key,
+					      RADIANT_ACT_ROUTE_APP,
+					      RADIANT_ACT_ROLE_CONFIG_APP,
+					      false) >= 0);
+	zassert_equal(radiant_act_room_for(&r.core, RADIANT_ACT_ROLE_CONFIG_APP),
+		      1);
+	slot = paired_as(RADIANT_ACT_ROLE_CONFIG_APP);
+	request_control();
+	(void)wait_result(set_role(slot, RADIANT_ACT_ROLE_COORDINATOR),
+			  RADIANT_ACT_COMPLETED);
+	zassert_equal(radiant_act_slot_of(&r.core, (uint8_t)slot)->role,
+		      RADIANT_ACT_ROLE_COORDINATOR);
+}
+
+/* ── R15 as owner ruling 23 left it ─────────────────────────────────────── */
+
+/* Changed by ruling 23 (2026-12-19): a press sent just as the component
+ * restarted, its answer never heard, was held and sent again under the
+ * confirmed id (R15). Its fate is unknown (it may have run, its answer lost
+ * to the restart), so it now fails with *restart* at once, as every
+ * procedure of the old session does, and nothing goes again. */
+ZTEST(act_rulings, test_press_of_unknown_fate_is_not_sent_again)
 {
 	uint8_t frame[8];
 	uint32_t n;
 	uint32_t old;
 	uint8_t state = 0;
+	uint8_t reason = 0;
 
 	start(RADIANT_ACT_COMM_HOLD, 30);
 	(void)paired_as(RADIANT_ACT_ROLE_RIDER);
@@ -455,41 +523,38 @@ ZTEST(act_rulings, test_press_lost_to_a_restart_goes_again)
 				      frame, &n));
 	step_to(r.now + 100);
 	forged_p48(r.core.session_id);   /* the restart's page 48, a candidate */
-	zassert_equal(r.ri_sends, 0, "held while the id is a candidate");
-	zassert_false(radiant_act_ctl_result(&r.ctl, n, &state, NULL) &&
-		      radiant_act_state_terminal(state));
+	zassert_true(radiant_act_ctl_result(&r.ctl, n, &state, &reason));
+	zassert_equal(state, RADIANT_ACT_FAILED);
+	zassert_equal(reason, RADIANT_ACT_R_RESTART);
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		zassert_false(r.ctl.procs[i].used && r.ctl.procs[i].held,
+			      "nothing held");
+	}
 	request_control();
 	zassert_true(r.ctl.confirmed);
-	zassert_equal(r.ri_sends, 1, "sent again once confirmed");
-	zassert_equal(r.ri_frame[0], RADIANT_ACT_PAGE_INPUT);
-	zassert_equal(r.ri_frame[1], frame[1],
-		      "the same control, action and press id");
-	zassert_not_equal(memcmp(r.ri_frame, frame, 8), 0,
-			  "under the new id");
+	zassert_equal(r.sends, 0, "nothing sent again");
+	zassert_equal(r.ctl.counter, n + 2u, "one new counter: Request Control");
 }
 
-/* One older than RADIANT_ACT_CTL_RI_RESEND_MS when the id is confirmed
- * expires: never a press delivered late. */
-ZTEST(act_rulings, test_press_lost_to_a_restart_expires)
+/* A page 35 frame has no session byte to refuse (14.4): an untagged
+ * *rejected: stale session* naming its counter is not about it, so it is
+ * never held or resent on one. */
+ZTEST(act_rulings, test_refusal_naming_a_press_is_ignored)
 {
 	uint8_t frame[8];
 	uint32_t n;
-	uint8_t state = 0;
+	int slot;
 
 	start(RADIANT_ACT_COMM_HOLD, 30);
-	(void)paired_as(RADIANT_ACT_ROLE_RIDER);
+	slot = paired_as(RADIANT_ACT_ROLE_RIDER);
 	request_control();
-	radiant_act_power_loss(&r.core, r.now, 0);
 	zassert_ok(radiant_act_ctl_ri(&r.ctl, r.now, 3,
 				      RADIANT_ACT_ACTION_PRESSED, 0x15, 0,
 				      frame, &n));
-	forged_p48(r.core.session_id);
-	step_to(r.now + RADIANT_ACT_CTL_RI_RESEND_MS + 250);
-	request_control();
-	zassert_true(r.ctl.confirmed);
-	zassert_equal(r.ri_sends, 0);
-	zassert_true(radiant_act_ctl_result(&r.ctl, n, &state, NULL));
-	zassert_equal(state, RADIANT_ACT_EXPIRED);
+	forged_stale((uint8_t)slot, n);
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		zassert_false(r.ctl.procs[i].used && r.ctl.procs[i].stale);
+	}
 }
 
 /* A *held* is not a press: it is never sent again (its state is the
@@ -509,5 +574,5 @@ ZTEST(act_rulings, test_held_is_not_resent)
 	forged_p48(r.core.session_id);
 	request_control();
 	zassert_true(r.ctl.confirmed);
-	zassert_equal(r.ri_sends, 0);
+	zassert_equal(r.sends, 0);
 }

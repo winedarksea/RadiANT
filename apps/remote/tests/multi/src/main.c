@@ -309,11 +309,12 @@ ZTEST(rm_multi, test_declaration_filtered)
 	zassert_equal(air.route_persists, 0);
 }
 
-/* Review 09 with the rejoin of owner ruling R15: a component restarts (a
- * new session in page 48) while a control routed to it is held. The pairing
- * rejoins in the background, still ready; the release, routed after its
- * press, goes under the new id and clears the hold; no keep-alive follows.
- * The other pairing is untouched. */
+/* Review 09, as owner ruling 23 (2026-12-19) left it: a component restarts
+ * (a new session in page 48) while a control routed to it is held. The
+ * pairing rejoins in the background, still ready; the release clears the
+ * hold, and no keep-alive follows. Changed by ruling 23: the release is no
+ * longer sent under the new id, where it would run as a short press for a
+ * press whose fate is unknown. The other pairing is untouched. */
 ZTEST(rm_multi, test_release_while_pairing_rejoins)
 {
 	const uint8_t types[] = { GC, GC };
@@ -339,7 +340,8 @@ ZTEST(rm_multi, test_release_while_pairing_rejoins)
 	zassert_ok(rm_multi_input(&m, now, 0, false));
 	zassert_false(m.link[0].down[0], "the release cleared the hold");
 	ack_all();
-	zassert_equal(air.frames[0], frames + 1, "the release, under the new id");
+	zassert_equal(air.frames[0], frames,
+		      "no release for a press of the old session");
 	frames = air.frames[0];
 	for (int i = 0; i < 10; i++) {
 		now += 100;

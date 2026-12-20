@@ -32,6 +32,10 @@ static struct fx fx;
  * 2026-12-19): -1 takes the kind's default, as the core's weak one does;
  * the parity and vector suites of this binary never set it. */
 static int stop_override = -1;
+/* start() counts an estimated element referenced, as these cases did before
+ * the cold-boot follow-up (2026-12-19), unless this is set: the cases of
+ * the first boot itself set it. */
+static bool cold_boot;
 
 uint8_t radiant_act_stop_policy(struct radiant_act_core *c,
 				const struct radiant_act_proc *p,
@@ -108,6 +112,10 @@ static void start(void (*kind)(void), void (*tweak)(void))
 		tweak();
 	}
 	radiant_act_aero_init(&fx.aero, &fx.ac);
+	if (!cold_boot) {
+		fx.aero.no_reference = false;
+	}
+	cold_boot = false;
 	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg, &radiant_act_aero_ops,
 					 &fx.aero, &IO, fx.now));
 }
@@ -924,6 +932,45 @@ ZTEST(aero_kind, test_basis_unknown_before_the_reference_run)
 	go = move_to(slot, 80);
 	advance(2000);
 	expect(go, ST(COMPLETED), ST(BASIS_ESTIMATED));
+}
+
+/* The cold-boot follow-up (2026-12-19): an estimated element reports its
+ * basis unknown from the first boot too, its lock not verified, until its
+ * reference run; measured and open-loop elements are unchanged. */
+ZTEST(aero_kind, test_basis_unknown_from_the_first_boot)
+{
+	cold_boot = true;
+	start(plain, NULL);
+	zassert_true(fx.aero.no_reference);
+	zassert_equal(page1().basis, 3u);
+	fx.aero.cfg.lock_position = 50;
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	advance(1000);
+	zassert_equal(fx.aero.lock, LK(NOT_VERIFIED));
+	radiant_act_aero_reference_done(&fx.core, fx.now);
+	zassert_false(fx.aero.no_reference);
+	/* referenced, but the lock is still not verified: assumed */
+	zassert_equal(page1().basis, ST(BASIS_ASSUMED));
+
+	cold_boot = true;
+	start(panel, NULL);
+	zassert_false(fx.aero.no_reference);
+	zassert_equal(page1().basis, ST(BASIS_MEASURED));
+	cold_boot = true;
+	start(vent, NULL);
+	zassert_equal(page1().basis, ST(BASIS_ASSUMED));
+}
+
+/* Ruling 22 (2026-12-19): the jam's record is *not working, mechanism,
+ * jammed* (future components 2.14), never part 1, the battery. */
+ZTEST(aero_kind, test_jam_record_is_mechanism_jammed)
+{
+	start(plain, NULL);
+	radiant_act_aero_jam(&fx.core, fx.now);
+	zassert_equal(fx.core.nfaults, 1);
+	zassert_equal(fx.core.faults[0].severity, 2u);
+	zassert_equal(fx.core.faults[0].part, 5u, "mechanism");
+	zassert_equal(fx.core.faults[0].failure, 5u, "jammed or stalled");
 }
 
 /* An element whose lock holds where it is (declaration 16 bit 6). */
