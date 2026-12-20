@@ -83,9 +83,10 @@ static bool head_live(const struct rm_ble *b)
 	return false;
 }
 
-/* Keep the items `keep` says, the outstanding one always. Returns how many
+/* Drop the items `drop` says, the outstanding one never. Returns how many
  * went. */
-static uint8_t filter(struct rm_ble *b, bool (*drop)(const struct rm_ble_item *, uint16_t),
+static uint8_t filter(struct rm_ble *b,
+		      bool (*drop)(const struct rm_ble *, const struct rm_ble_item *, uint16_t),
 		      uint16_t arg)
 {
 	struct rm_ble_item keep[RM_BLE_QUEUE];
@@ -96,7 +97,7 @@ static uint8_t filter(struct rm_ble *b, bool (*drop)(const struct rm_ble_item *,
 	for (uint8_t k = 0; k < b->q_n; k++) {
 		const struct rm_ble_item *it = &b->q[(b->q_head + k) % RM_BLE_QUEUE];
 
-		if (!(k == 0u && keep_head) && drop(it, arg)) {
+		if (!(k == 0u && keep_head) && drop(b, it, arg)) {
 			continue;
 		}
 		keep[n++] = *it;
@@ -108,37 +109,61 @@ static uint8_t filter(struct rm_ble *b, bool (*drop)(const struct rm_ble_item *,
 	return dropped;
 }
 
-static bool is_held_of(const struct rm_ble_item *it, uint16_t control)
+static bool is_held_of(const struct rm_ble *b, const struct rm_ble_item *it,
+		       uint16_t control)
 {
+	(void)b;
 	return it->input && it->action == 2u && it->control == control;
 }
 
-static bool is_held(const struct rm_ble_item *it, uint16_t unused)
+static bool is_held(const struct rm_ble *b, const struct rm_ble_item *it, uint16_t unused)
 {
+	(void)b;
 	(void)unused;
 	return it->input && it->action == 2u;
 }
 
-static bool is_join(const struct rm_ble_item *it, uint16_t unused)
+static bool is_join(const struct rm_ble *b, const struct rm_ble_item *it, uint16_t unused)
 {
+	(void)b;
 	(void)unused;
 	return !it->input;
 }
 
 /* `arg`: the control index | the press id << 8. */
-static bool is_press_of(const struct rm_ble_item *it, uint16_t arg)
+static bool is_press_of(const struct rm_ble *b, const struct rm_ble_item *it, uint16_t arg)
 {
+	(void)b;
 	return it->input && it->control == (uint8_t)arg && it->press == (uint8_t)(arg >> 8);
 }
 
 static bool held_queued(const struct rm_ble *b, uint8_t control)
 {
 	for (uint8_t k = 0; k < b->q_n; k++) {
-		if (is_held_of(&b->q[(b->q_head + k) % RM_BLE_QUEUE], control)) {
+		if (is_held_of(b, &b->q[(b->q_head + k) % RM_BLE_QUEUE], control)) {
 			return true;
 		}
 	}
 	return false;
+}
+
+/* A *released* or *held* whose *pressed* is not queued unwritten: that
+ * press was written (answered or not) or given up. */
+static bool is_orphan(const struct rm_ble *b, const struct rm_ble_item *it, uint16_t unused)
+{
+	(void)unused;
+	if (!it->input || it->action == 1u) {
+		return false;
+	}
+	for (uint8_t k = 0; k < b->q_n; k++) {
+		const struct rm_ble_item *p = &b->q[(b->q_head + k) % RM_BLE_QUEUE];
+
+		if (p->input && p->action == 1u && !p->sent && p->control == it->control &&
+		    p->press == it->press) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /* ── Writes in flight ───────────────────────────────────────────────────── *
@@ -146,11 +171,17 @@ static bool held_queued(const struct rm_ble *b, uint8_t control)
  * The Control Point response names the opcode, not the request sequence,
  * and the responses come in the order of the writes. Each write accepted is
  * kept here with its opcode until its response; the head's own are live,
- * those of an item retired or given up are stale. A response goes to the
- * oldest write of its opcode (older ones of another opcode lost theirs); a
- * stale one is drained, never taken for the head's. While a stale write of
- * the head's opcode is in flight the head waits: drained, it goes; not
- * drained in RM_RETRY_MS, the link is reset (rm_ble_tick). */
+ * those of an item retired, missed or given up are stale. A response goes
+ * to the oldest write of its opcode (older ones of another opcode lost
+ * theirs); a stale one is drained, never taken for the head's. The next
+ * write does not wait for a stale one (owner ruling 28: one miss does not
+ * stop the lever): a late answer still comes first, in order, and is
+ * drained. An answer that never comes leaves the next write's own answer
+ * drained in its place; that write then misses too, and two misses in a
+ * row reset the link (rm_ble_tick), which ends the skew. So a drained
+ * answer clears the miss count only when no live write of its opcode is in
+ * flight behind it: then it can be nothing else. Only a full list makes
+ * the head wait; not freed in RM_RETRY_MS, the link is reset. */
 
 static void flight_drop_front(struct rm_ble *b)
 {
@@ -167,19 +198,23 @@ static void flight_retire_head(struct rm_ble *b)
 	}
 }
 
-/* A write of `opcode` now could be answered by a stale one's response. */
-static bool flight_blocks(const struct rm_ble *b, uint8_t opcode)
+static bool flight_full(const struct rm_ble *b)
 {
-	if (b->fl_n == RM_BLE_FLIGHT) {
-		return true;
-	}
+	return b->fl_n == RM_BLE_FLIGHT;
+}
+
+/* A live write of `opcode` is in flight (it may be the one answered). */
+static bool flight_live_of(const struct rm_ble *b, uint8_t opcode)
+{
 	for (uint8_t i = 0; i < b->fl_n; i++) {
-		if (b->fl_stale[i] && b->fl_op[i] == opcode) {
+		if (!b->fl_stale[i] && b->fl_op[i] == opcode) {
 			return true;
 		}
 	}
 	return false;
 }
+
+static void reserve(struct rm_ble *b, const struct rm_ble_item *it);
 
 static void flight_clear(struct rm_ble *b)
 {
@@ -204,8 +239,42 @@ static void expire_head(struct rm_ble *b)
 		b->n.expired += filter(b, is_press_of, (uint16_t)(control | (press << 8)));
 		if (b->press_id[control] == press) {
 			b->down[control] = false;
+			/* never written, nothing of it left: its id is unused, and
+			 * the next press takes it (offline taps do not run the ids
+			 * ahead of the component's newest) */
+			b->press_id[control] = (uint8_t)(press - 1u);
 		}
 	}
+}
+
+/* The head INPUT was written and never answered: it may have run with its
+ * answer lost, so it is never written again (owner ruling 23); the rider
+ * taps again. A *pressed*: no *held* follows it (shifting 3.4 rule 3, a
+ * held only after an answered pressed), held_t parked until the next press
+ * of the control; its *released* still goes on this link. */
+static void drop_unknown(struct rm_ble *b)
+{
+	struct rm_ble_item *it = head(b);
+	uint8_t control = it->control;
+	uint8_t press = it->press;
+	bool pressed = it->action == 1u;
+
+	b->n.unknown++;
+	flight_retire_head(b);
+	pop(b);
+	if (pressed && b->press_id[control] == press) {
+		(void)filter(b, is_held_of, control);
+		b->held_t[control] = INT64_MAX;
+	}
+}
+
+static void reset_link(struct rm_ble *b, int64_t now)
+{
+	b->n.resets++;
+	b->out = false;
+	b->resetting = true;
+	b->reset_t = now;
+	b->io.disconnect(b->io.user);
 }
 
 static bool down_any(const struct rm_ble *b)
@@ -228,8 +297,11 @@ static void send_head(struct rm_ble *b, int64_t now)
 	while ((it = head(b)) != NULL && it->input && now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
 		expire_head(b);
 	}
-	if (it == NULL || flight_blocks(b, it->body[0])) {
+	if (it == NULL || b->resetting || flight_full(b)) {
 		return;
+	}
+	if (it->input) {
+		reserve(b, it);
 	}
 	if (b->io.write_cp(b->io.user, it->body, it->len) == 0) {
 		b->out = true;
@@ -404,39 +476,80 @@ void rm_ble_init(struct rm_ble *b, const struct rm_ble_io *io,
 	}
 }
 
-/* The next request sequence, its block reserved in the record before use. */
-static uint8_t next_seq(struct rm_ble *b, bool *dirty)
+/* The next request sequence and a control's next press id. Their blocks
+ * are reserved in the record at the write (reserve()), not here: an input
+ * that never reaches the component (made offline, given up at its age)
+ * reserves nothing, so restarts that only ever make such inputs do not
+ * move the ends on (review d55671e7 finding 05: two of them, each with one
+ * tap that expired, put the next press id 128 past the component's newest,
+ * outside its forward window of 1..127, and every press after was
+ * ignored). */
+static uint8_t next_seq(struct rm_ble *b)
 {
-	if (b->seq == b->r.seq) {
-		b->r.seq = (uint8_t)(b->seq + RM_BLE_SEQ_BLOCK);
-		*dirty = true;
-	}
 	return b->seq++;
 }
 
-/* A control's next press id, likewise. */
-static void next_press(struct rm_ble *b, uint8_t index, bool *dirty)
+static void next_press(struct rm_ble *b, uint8_t index)
 {
-	uint8_t p = (uint8_t)(b->press_id[index] + 1u);
-
-	if (p == b->r.press_end[index]) {
-		b->r.press_end[index] = (uint8_t)(p + RM_BLE_PRESS_BLOCK);
-		*dirty = true;
-	}
-	b->press_id[index] = p;
+	b->press_id[index] = (uint8_t)(b->press_id[index] + 1u);
 }
 
-/* The link ends here: the outstanding INPUT stays at the head and goes
- * again on the next link, unchanged (its request sequence makes a repeat
- * answered, not run again). The join's own items go; the next link joins
- * afresh. A held control's keep-alives end with the link. Nothing written
- * on it can be answered any more. After a failed join nothing is kept. */
+/* `v` lies in the block below `end`. */
+static bool reserved(uint8_t end, uint8_t v, uint8_t block)
+{
+	uint8_t d = (uint8_t)(end - v);
+
+	return d != 0u && d <= block;
+}
+
+/* Before an INPUT is written: its request sequence and press id inside the
+ * blocks the record reserves, else a new block from them, stored first. So
+ * every value written lies below the stored ends, and a restart, which
+ * begins at them, never reuses one; the next press id after any number of
+ * restarts is at most RM_BLE_PRESS_BLOCK past the component's newest. One
+ * record write per block, as before. */
+static void reserve(struct rm_ble *b, const struct rm_ble_item *it)
+{
+	bool dirty = false;
+
+	if (!reserved(b->r.seq, it->body[1], RM_BLE_SEQ_BLOCK)) {
+		b->r.seq = (uint8_t)(it->body[1] + RM_BLE_SEQ_BLOCK);
+		dirty = true;
+	}
+	if (it->control < RM_CONTROLS_MAX &&
+	    !reserved(b->r.press_end[it->control], it->press, RM_BLE_PRESS_BLOCK)) {
+		b->r.press_end[it->control] = (uint8_t)(it->press + RM_BLE_PRESS_BLOCK);
+		dirty = true;
+	}
+	if (dirty) {
+		persist(b);
+	}
+}
+
+/* The link ends here. The INPUT written on it and unanswered is dropped,
+ * never written again (owner ruling 23: it may have run, and the next
+ * link's component may not know its request sequence, after a restart).
+ * So is every *released* or *held* whose *pressed* is not still queued
+ * unwritten: after the next link's Request Control a release of a press
+ * written on this one would count as a press of its own (shifting 3.4
+ * rule 5). A press never written stays and goes on the next link inside
+ * its age. The join's own items go; the next link joins afresh. A held
+ * control's keep-alives end with the link. Nothing written on it can be
+ * answered any more. After a failed join nothing is kept. */
 static void link_ended(struct rm_ble *b)
 {
+	struct rm_ble_item *it = head(b);
+
+	if (it != NULL && it->input && (b->out || head_live(b))) {
+		drop_unknown(b);
+	}
 	b->out = false;
 	flight_clear(b);
+	b->misses = 0u;
+	b->resetting = false;
 	filter(b, is_join, 0u);
 	filter(b, is_held, 0u);
+	(void)filter(b, is_orphan, 0u);
 	memset(b->down, 0, sizeof(b->down));
 	if (b->state == RM_BLE_FAILED) {
 		b->q_n = 0u;
@@ -493,6 +606,8 @@ void rm_ble_connected(struct rm_ble *b, int64_t now)
 	}
 	b->out = false;
 	flight_clear(b); /* a new link: nothing of the old one can answer */
+	b->misses = 0u;
+	b->resetting = false;
 }
 
 void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now)
@@ -521,15 +636,17 @@ void rm_ble_written(struct rm_ble *b, int64_t now, bool ok)
 	if (ok) {
 		return; /* the answer is the Control Point response */
 	}
-	/* not written: no response will come for it (the newest in flight),
-	 * whether or not its item is still the head (it may have expired) */
+	/* refused at the ATT layer, so not run: no response will come for it
+	 * (the newest in flight), whether or not its item is still the head
+	 * (it may have expired); the item may go again (ruling 23 allows a
+	 * press known not to have run) */
 	if (b->fl_n != 0u) {
 		b->fl_n--;
 	}
 	if (!b->out) {
 		return;
 	}
-	/* the tick resends it at RM_RETRY_MS */
+	/* pump() writes it again at the next tick */
 	b->out_t = now - RM_RETRY_MS;
 	b->out = false;
 }
@@ -557,9 +674,12 @@ void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t 
 	stale = b->fl_stale[0];
 	flight_drop_front(b);
 	if (stale) {
-		/* the late answer of an item retired or given up: drained, never
-		 * the head's (the head waited for it if it shares the opcode) */
+		/* the late answer of an item retired, missed or given up:
+		 * drained, never the head's (it comes before the head's own) */
 		b->n.drained++;
+		if (!flight_live_of(b, opcode)) {
+			b->misses = 0u; /* the stale write's own: the link answers */
+		}
 		b->gated = false; /* progress: the wait for the rest starts again */
 		pump(b, now);
 		return;
@@ -567,6 +687,7 @@ void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t 
 	if (it == NULL || opcode != it->body[0]) {
 		return;
 	}
+	b->misses = 0u;
 	b->n.results++;
 	b->last_result = result;
 	if (result != RADIANT_ACT_CP_SUCCESS) {
@@ -614,7 +735,6 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 	uint8_t body[RM_BLE_BODY];
 	struct rm_ble_item *it;
 	size_t len;
-	bool dirty = false;
 	uint8_t seq;
 
 	if (index >= b->ncontrols) {
@@ -624,7 +744,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		return -ENOTCONN;
 	}
 	if (pressed) {
-		next_press(b, index, &dirty);
+		next_press(b, index);
 		b->down[index] = true;
 		b->press_t0[index] = now;
 		b->held_t[index] = now;
@@ -636,10 +756,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		filter(b, is_held_of, index);
 	}
 	b->last_input = now;
-	seq = next_seq(b, &dirty);
-	if (dirty) {
-		persist(b);
-	}
+	seq = next_seq(b);
 	len = rm_ble_input_body(seq, &b->controls[index], pressed ? 1u : 0u,
 				b->press_id[index],
 				pressed ? 0u : (uint32_t)(now - b->press_t0[index]), body);
@@ -678,7 +795,8 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 		}
 	}
 	/* inputs past their age are worth nothing; a late answer to one given
-	 * up while written is drained (the writes in flight, above) */
+	 * up while written is drained (the writes in flight, above). A press
+	 * written and given up keeps its release (expire_head) */
 	while ((it = head(b)) != NULL && it->input && now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
 		expire_head(b);
 	}
@@ -687,17 +805,13 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 			if (b->down[i] && now - b->held_t[i] >= (int64_t)b->keepalive_ms) {
 				uint8_t body[RM_BLE_BODY];
 				size_t len;
-				bool dirty = false;
 				uint8_t seq;
 
 				b->held_t[i] = now;
 				if (held_queued(b, i)) {
 					continue;
 				}
-				seq = next_seq(b, &dirty);
-				if (dirty) {
-					persist(b);
-				}
+				seq = next_seq(b);
 				len = rm_ble_input_body(seq, &b->controls[i], 2u, b->press_id[i], 0u,
 							body);
 				it = enqueue(b, body, len, now);
@@ -710,31 +824,44 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 			}
 		}
 	}
-	/* an answer that did not come: the same write again */
-	if ((b->state == RM_BLE_READY || b->state == RM_BLE_JOINING) && head(b) != NULL &&
-	    now - b->out_t >= RM_RETRY_MS) {
-		if (b->out) {
-			b->n.resends++;
+	/* a reset asked for and the link not yet down: ask again */
+	if (b->resetting && now - b->reset_t >= RM_RETRY_MS) {
+		b->reset_t = now;
+		b->io.disconnect(b->io.user);
+	}
+	/* an answer that did not come in RM_RETRY_MS: a miss (owner ruling
+	 * 28). An INPUT is dropped, never written again; a join item goes
+	 * again unchanged. The second miss in a row resets the link. */
+	if ((b->state == RM_BLE_READY || b->state == RM_BLE_JOINING) && !b->resetting &&
+	    b->out && (it = head(b)) != NULL && now - b->out_t >= RM_RETRY_MS) {
+		bool input = it->input;
+
+		b->n.missed++;
+		b->misses++;
+		if (input) {
+			drop_unknown(b);
+		} else {
+			b->out = false;
 		}
-		b->out = false;
-		if (b->state == RM_BLE_JOINING ? !head(b)->input : head(b)->input) {
+		if (b->misses >= RM_BLE_MISSES_RESET) {
+			reset_link(b, now);
+		} else if (!input) {
+			b->n.resends++;
 			send_head(b, now);
 		}
 	}
 	pump(b, now);
-	/* the head waits for a stale answer of its opcode; one not drained in
-	 * RM_RETRY_MS may never come, or come after the head is written and
-	 * be taken for its answer: reset the link instead (the head stays
-	 * queued for the next one, inside its age) */
-	if ((b->state == RM_BLE_READY || b->state == RM_BLE_JOINING) && (it = head(b)) != NULL &&
-	    !b->out && flight_blocks(b, it->body[0])) {
+	/* the writes in flight are full: the head waits for an answer to free
+	 * one; none in RM_RETRY_MS, reset the link (the head stays queued for
+	 * the next one, inside its age) */
+	if ((b->state == RM_BLE_READY || b->state == RM_BLE_JOINING) && !b->resetting &&
+	    head(b) != NULL && !b->out && flight_full(b)) {
 		if (!b->gated) {
 			b->gated = true;
 			b->gated_t = now;
 		} else if (now - b->gated_t >= RM_RETRY_MS) {
-			b->n.resets++;
-			b->gated_t = now;
-			b->io.disconnect(b->io.user);
+			b->gated = false;
+			reset_link(b, now);
 		}
 	} else {
 		b->gated = false;

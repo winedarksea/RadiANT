@@ -266,6 +266,23 @@ not ask for, or lose one the rider did.
    any such command is (actuator section 6). In the owner's words: losing
    the tap is fine, since pressing again is easy, and a double shift would
    be more annoying and surprising than a second tap.
+   **The same holds for an answer lost on a BLE link** (owner ruling 28,
+   2026-12-19). A BLE lever has one Control Point write outstanding, and
+   the response names the opcode, not the write. An `INPUT` with no
+   response within the lever's retry time (300 ms in `apps/remote`) is a
+   miss: it is not written again, and the lever goes on with its next
+   input at once. A *pressed* missed sends no *held* after it (rule 3);
+   its *released* still goes on that link, where its press id ends that
+   press, or makes the one tap if the *pressed* never arrived (rule 5).
+   One miss is no reason to end the link, since a loss in crowded air is
+   expected; **two misses in a row end it**, and the lever makes it again.
+   Any response clears the count, and so does a new link. A late response
+   comes in the order of the writes and is set aside, never taken for the
+   next input's; while that next input is still unanswered a late answer
+   leaves the count as it is, because it could be either one's. So a
+   response lost outright, never sent, costs the link at the next write's
+   miss. A link that ends drops the unanswered `INPUT` written on it and
+   every *released* whose *pressed* was written on it.
 
 ### 3.5 The input map
 
