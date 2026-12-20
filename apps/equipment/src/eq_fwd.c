@@ -194,11 +194,80 @@ void eq_fwd_primary_verify_role(struct eq_fwd_primary *p)
 	p->verify = EQ_FWD_VERIFY_PENDING;
 	p->vr_out = false;
 	p->vr_tries = 0u;
+	p->vr_wait = false;
+	p->vr_clock = false;    /* started by the next slot */
+	p->vr_timed_out = false;
+	p->vr_has_trim = false;
+	p->vr_quiet = 0;
+	p->vr_total = 0;
 }
 
 uint8_t eq_fwd_primary_verified(const struct eq_fwd_primary *p)
 {
 	return p->verify;
+}
+
+bool eq_fwd_primary_verify_timed_out(const struct eq_fwd_primary *p)
+{
+	return p->verify == EQ_FWD_VERIFY_FAILED && p->vr_timed_out;
+}
+
+/* The member shows it is working (owner ruling 41): the quiet time it is
+ * allowed starts again. Only EQ_FWD_VERIFY_CAP_MS still ends the wait. */
+static void verify_worked(struct eq_fwd_primary *p)
+{
+	if (p->verify == EQ_FWD_VERIFY_PENDING) {
+		p->vr_quiet = 0;
+	}
+}
+
+/* An answer of *busy* (reason 24) to the link's own Request Control or Set
+ * Role: the member is there and working, so it is asked again after
+ * EQ_FWD_RC_RETRY_MS and the try is not counted (owner ruling 19). */
+static bool verify_busy(struct eq_fwd_primary *p, uint8_t state,
+			uint8_t reason)
+{
+	if (p->verify != EQ_FWD_VERIFY_PENDING ||
+	    state == RADIANT_ACT_COMPLETED || reason != RADIANT_ACT_R_BUSY) {
+		return false;
+	}
+	verify_worked(p);
+	if (p->vr_tries > 0u) {
+		p->vr_tries--;
+	}
+	return true;
+}
+
+/* The give-up clock of an unconfirmed grouping (owner ruling 41), run at
+ * each of the rear's slots: the time since the last one counts, at most
+ * EQ_FWD_VERIFY_GAP_MS of it, so only time the rear runs is counted. */
+static void verify_clock(struct eq_fwd_primary *p, int64_t now)
+{
+	int64_t dt;
+
+	if (p->verify != EQ_FWD_VERIFY_PENDING || !p->ready) {
+		return;
+	}
+	if (!p->vr_clock) {
+		p->vr_clock = true;
+		p->vr_last = now;
+		return;
+	}
+	dt = now - p->vr_last;
+	p->vr_last = now;
+	if (dt < 0) {
+		dt = 0;
+	} else if (dt > EQ_FWD_VERIFY_GAP_MS) {
+		dt = EQ_FWD_VERIFY_GAP_MS;
+	}
+	p->vr_quiet += dt;
+	p->vr_total += dt;
+	if (p->vr_quiet >= EQ_FWD_VERIFY_QUIET_MS ||
+	    p->vr_total >= EQ_FWD_VERIFY_CAP_MS) {
+		p->verify = EQ_FWD_VERIFY_FAILED;
+		p->vr_timed_out = true;
+		p->vr_out = false;
+	}
 }
 
 /* A command of the link's own (Request Control, Set Role): an out item
@@ -254,6 +323,11 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 					   &reason) &&
 		    radiant_act_state_terminal(state)) {
 			p->vr_out = false;
+			if (verify_busy(p, state, reason)) {
+				p->vr_wait = true;      /* again, after a wait */
+				p->vr_t = now;
+				return;
+			}
 			p->verify = state == RADIANT_ACT_COMPLETED ||
 						    (state == RADIANT_ACT_REJECTED &&
 						     reason == RADIANT_ACT_R_NOT_PERMITTED)
@@ -265,6 +339,12 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 			return;
 		}
 		p->vr_out = false;
+	}
+	if (p->vr_wait) {
+		if (now - p->vr_t <= EQ_FWD_RC_RETRY_MS) {
+			return;
+		}
+		p->vr_wait = false;
 	}
 	if (p->vr_tries >= EQ_FWD_VERIFY_TRIES) {
 		p->verify = EQ_FWD_VERIFY_FAILED;
@@ -287,6 +367,7 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	uint8_t state;
 	uint8_t reason;
 
+	verify_clock(p, now);
 	if (!p->ready || !p->ctl.have_session) {
 		return;
 	}
@@ -299,6 +380,9 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 			p->rc_out = false;
 			p->rc_done = state == RADIANT_ACT_COMPLETED;
 			p->rc_t = now;
+			if (!p->rc_done && verify_busy(p, state, reason)) {
+				return; /* again after EQ_FWD_RC_RETRY_MS */
+			}
 			if (!p->rc_done && p->verify == EQ_FWD_VERIFY_PENDING) {
 				p->verify = EQ_FWD_VERIFY_FAILED;
 			}
@@ -396,11 +480,25 @@ void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 	if (len == 8u && (data[0] == 1u || data[0] == 2u)) {
 		memcpy(data[0] == 1u ? p->p1 : p->p2, data, 8);
 		if (data[0] == 1u) {
+			struct radiant_act_shifting_p1 p1;
+
 			p->has_p1 = true;
 			p->p1_t = now;
+			/* moving or with a request: a trim, a reference run, a
+			 * shift (owner ruling 41) */
+			if (radiant_act_shifting_p1_decode(data, &p1) == 0 &&
+			    (p1.moving || p1.request_present)) {
+				verify_worked(p);
+			}
 		} else {
 			p->has_p2 = true;
 			p->p2_t = now;
+			/* its trim changed: the alignment trim at work */
+			if (p->vr_has_trim && (int8_t)data[2] != p->vr_trim) {
+				verify_worked(p);
+			}
+			p->vr_has_trim = true;
+			p->vr_trim = (int8_t)data[2];
 		}
 		return;
 	}

@@ -703,7 +703,11 @@ min_scenarios: 92
 # recovered by the link; an unconfirmed grouping that fails says so): 31392 + 3.
 # merge (wip/ec-7f over a20b0195): 31393 + 7 + 3.
 # merge (wip/ec-7f over 1e975641): 31398 + 7 + 3.
-min_testcases: 31408
+# 2026-12-19 (bluefin u7u, wip/ec-7u): owner ruling 41, +6: equipment.fwd's eq_gpair suite +6
+# (an unconfirmed grouping gives up at 60 s with a silent front; a busy front waits until the
+# 5 min cap; a trimming front is not timed out; confirmed in time cancels it; restored at boot
+# the clock starts at boot; a new grouping works after giving up): 31408 + 6.
+min_testcases: 31414
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1734,7 +1738,10 @@ min_cases.equipment.glue.l4_all: 14
 # on the lock and on a regrouping, the wrap back to its own rear, not when ungrouped).
 # 2026-12-19 (bluefin f7f, wip/ec-7f): +3, review findings 04 (a lost Set Role answer kept
 # and confirmed on the link, or reported) and 11 (4 radio exclusions, a fifth candidate).
-min_cases.equipment.fwd: 38
+# 2026-12-19 (bluefin u7u, wip/ec-7u): +6, owner ruling 41 - an unconfirmed grouping gives up
+# after 60 s of the rear's running time with no work from the front (silent: given up; busy
+# or trimming: waited for, until the 5 min cap; confirmed in time; from boot; regroup after).
+min_cases.equipment.fwd: 44
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

@@ -57,6 +57,13 @@ static uint8_t mem_slot = 0xFF;
 static uint32_t scalar_n;
 /* Each pairer's search channel: the last message it heard of each front. */
 static int64_t heard_t[2][2];
+/* Owner ruling 41: the pairer's Set Role never reaches the front (eq_gpair.c
+ * enum step: STEP_SET_ROLE is 3); the link's member is off (the rear's
+ * slots run, nothing is heard), or answers the link's own commands busy. */
+#define T_STEP_SET_ROLE 3u
+static bool lose_set_role;
+static bool front_off;
+static bool front_busy;
 
 static uint32_t rnd(void *user, uint8_t bits)
 {
@@ -108,6 +115,9 @@ static void before(void *f)
 	now = 1000;
 	seen = 0;
 	mem_slot = 0xFF;
+	lose_set_role = false;
+	front_off = false;
+	front_busy = false;
 	memset(&gp, 0, sizeof(gp));
 	memset(&gp2, 0, sizeof(gp2));
 	memset(heard_t, 0, sizeof(heard_t));
@@ -185,7 +195,11 @@ static void hear(struct side *f, int fi, const struct radiant_act_tx *tx,
 	eq_gpair_hear(g, now, f->devnum, buf, 8u * tx->npackets);
 	len = eq_gpair_take(g, now, out);
 	if (len != 0u) {
-		(void)radiant_act_radiant_receive(&f->core, now, out, len);
+		if (!(lose_set_role && len == 24u &&
+		      g->step == T_STEP_SET_ROLE)) {
+			(void)radiant_act_radiant_receive(&f->core, now, out,
+							  len);
+		}
 		eq_gpair_sent(g, now, true);
 	}
 }
@@ -660,8 +674,44 @@ ZTEST(eq_gpair, test_fifth_skipped_candidate_then_the_front)
 	zassert_equal(res.devnum, FRONT_A);
 }
 
+/* A burst to the member that answers busy (front_busy): the front's core
+ * runs it, and a procedure of the primary's slot is answered *blocked:
+ * busy* in place of what the core made of it, as a front in its alignment
+ * trim or reference run would (owner rulings 19 and 41). */
+static void busy_burst(const uint8_t burst[24])
+{
+	uint8_t slot = mem.slot;
+	struct radiant_act_proc *p = NULL;
+
+	mem.slot = 0xFF;                /* not relayed as the core made it */
+	for (uint8_t k = 0; k < 3u; k++) {
+		struct radiant_act_proc *r = eq_fwd_member_burst(
+			&mem, &fa.core, now, k, k == 2u, &burst[8u * k]);
+
+		if (r != NULL) {
+			p = r;
+		}
+	}
+	mem.slot = slot;
+	if (p == NULL || p->slot != slot || !p->has_counter) {
+		return;
+	}
+	p->state = RADIANT_ACT_BLOCKED;
+	p->reason = RADIANT_ACT_R_BUSY;
+	for (size_t i = 0; i < EQ_FWD_TRACK; i++) {
+		if (!mem.track[i].used) {
+			mem.track[i].used = true;
+			mem.track[i].proc = radiant_act_proc_index(&fa.core, p);
+			mem.track[i].serial = p->serial;
+			mem.track[i].state = 0xFF;
+			break;
+		}
+	}
+}
+
 /* The primary's link to the member for `slots` slots (as in
- * test_forwarding_runs_on_the_grouping). */
+ * test_forwarding_runs_on_the_grouping). front_off: only the rear's slots
+ * run; front_busy: busy_burst(). */
 static void link_run(int slots)
 {
 	for (int i = 0; i < slots; i++) {
@@ -672,13 +722,21 @@ static void link_run(int slots)
 		now += SLOT_MS;
 		eq_fwd_primary_time(&pri, now);
 		radiant_act_advance(&rear.core, now);
+		if (front_off) {
+			(void)eq_fwd_primary_take(&pri, now, burst);
+			continue;
+		}
 		radiant_act_advance(&fa.core, now);
 		eq_fwd_member_poll(&mem, &fa.core, now);
 		if (eq_fwd_primary_take(&pri, now, burst)) {
-			for (uint8_t k = 0; k < 3u; k++) {
-				(void)eq_fwd_member_burst(&mem, &fa.core, now, k,
-							  k == 2u,
-							  &burst[8u * k]);
+			if (front_busy) {
+				busy_burst(burst);
+			} else {
+				for (uint8_t k = 0; k < 3u; k++) {
+					(void)eq_fwd_member_burst(
+						&mem, &fa.core, now, k, k == 2u,
+						&burst[8u * k]);
+				}
 			}
 		}
 		if (eq_fwd_member_take(&mem, up, &ulen)) {
@@ -774,4 +832,269 @@ ZTEST(eq_gpair, test_unconfirmed_grouping_that_fails_says_so)
 	link_run((int)((EQ_FWD_VERIFY_TRIES + 2u) * EQ_FWD_RC_RETRY_MS / SLOT_MS));
 	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_FAILED);
 	zassert_false(eq_fwd_primary_ready(&pri));
+}
+
+/* ── Owner ruling 41 (2026-12-19): an unconfirmed grouping gives up ────── */
+
+/* The slots of the rear's running time `ms` takes (eq_fwd_primary_take()
+ * starts the give-up clock at its first slot, then counts each gap). */
+#define RUN_SLOTS(ms) ((int)((ms) / SLOT_MS))
+
+/* A regrouping with the same front whose Set Role never reached the front,
+ * after the old slot was removed: the front holds no coordinator slot and
+ * its member says nothing upstream. `res` the record the rear keeps. */
+static void regroup_set_role_never_ran(struct eq_gpair_old *first,
+				       struct eq_gpair_old *res)
+{
+	group(first, NULL);
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	air(70000, false);              /* the first window is over */
+	zassert_ok(radiant_act_open_window(&fa.core, now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rear_button(&gp, first));
+	lose_set_role = true;
+	until_done(EQ_GPAIR_ACTION_MS + 10000, false);
+	lose_set_role = false;
+	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED, "state %s",
+		      eq_gpair_state_name(gp.state));
+	zassert_true(gp.old_removed, "the old slot went first");
+	zassert_true(eq_gpair_result(&gp, res));
+	eq_gpair_wipe(&gp);
+	zassert_is_null(slot_at(&fa, first->slot));
+	zassert_equal(slot_at(&fa, res->slot)->role, RADIANT_ACT_ROLE_CONFIG_APP,
+		      "Set Role never ran");
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	zassert_equal(mem_slot, 0xFF, "no coordinator slot to follow");
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+	eq_fwd_primary_init(&pri, res->key, res->slot, res->devnum, res->end,
+			    NULL, NULL);
+	eq_fwd_primary_verify_role(&pri);
+}
+
+/* The front ran no Set Role: nothing comes upstream, ever. The rear gives
+ * up after EQ_FWD_VERIFY_QUIET_MS of its running time, not one slot
+ * before, and says the pairing must be repeated; nothing was forwarded. */
+ZTEST(eq_gpair, test_unconfirmed_silent_front_gives_up_at_60_s)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+
+	regroup_set_role_never_ran(&first, &res);
+	/* the first slot starts the clock: QUIET_MS later is one slot more */
+	link_run(RUN_SLOTS(EQ_FWD_VERIFY_QUIET_MS));
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING);
+	zassert_false(eq_fwd_primary_ready(&pri));
+	zassert_equal(pri.n.heard, 0u, "the front says nothing");
+	link_run(1);
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_FAILED);
+	zassert_true(eq_fwd_primary_verify_timed_out(&pri));
+	zassert_false(eq_fwd_primary_ready(&pri));
+	zassert_equal(pri.n.commands, 0u, "nothing was forwarded");
+}
+
+/* A front heard answering the link's Request Control *busy* (rulings 19,
+ * 41) is not given up while it does: well past EQ_FWD_VERIFY_QUIET_MS it
+ * still waits, and its busy answers cost no try. EQ_FWD_VERIFY_CAP_MS
+ * still ends it. */
+ZTEST(eq_gpair, test_unconfirmed_busy_front_waits_until_the_cap)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+
+	regroup_set_role_lost(&first);
+	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED);
+	zassert_true(eq_gpair_result(&gp, &res));
+	eq_gpair_wipe(&gp);
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
+			    NULL);
+	eq_fwd_primary_verify_role(&pri);
+	front_busy = true;
+	link_run(RUN_SLOTS(2 * EQ_FWD_VERIFY_QUIET_MS));
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING,
+		      "a busy front is waited for");
+	zassert_true(pri.n.results > EQ_FWD_VERIFY_TRIES,
+		     "it answered busy %u times", pri.n.results);
+	zassert_true(pri.vr_tries < EQ_FWD_VERIFY_TRIES, "busy costs no try");
+	link_run(RUN_SLOTS(EQ_FWD_VERIFY_CAP_MS - 2 * EQ_FWD_VERIFY_QUIET_MS));
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING,
+		      "not before the cap");
+	link_run(1);
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_FAILED,
+		      "the cap ends it");
+	zassert_true(eq_fwd_primary_verify_timed_out(&pri));
+	zassert_false(eq_fwd_primary_ready(&pri));
+}
+
+/* A front that relays a page 1 moving or with a request (a trim, a
+ * reference run) or a page 2 whose trim changes (its alignment trim) is
+ * working: the quiet time starts again. A front heard idle is not: it is
+ * given up EQ_FWD_VERIFY_QUIET_MS after its last work. */
+ZTEST(eq_gpair, test_unconfirmed_trimming_front_is_not_timed_out)
+{
+	struct radiant_act_shifting_p1 p1 = {
+		.gear = 0, .requested_gear = 0xFF, .gear_count = 2,
+		.basis = RADIANT_ACT_BASIS_MEASURED,
+	};
+	struct radiant_act_shifting_p2 p2 = { .trim = 0 };
+	uint8_t page[8];
+	uint8_t key[16];
+	int8_t prev_trim = 0;
+	int last_work = 0;
+	int failed_at = -1;
+
+	memset(key, 0x3C, sizeof(key));
+	eq_fwd_primary_init(&pri, key, 2, FRONT_A, 1, NULL, NULL);
+	eq_fwd_primary_verify_role(&pri);
+	front_off = true;               /* only what this test relays */
+	for (int s = 0; s < 200 && failed_at < 0; s++) {
+		/* a page 1 and 2 a second: 60 s of its reference run, 60 s of
+		 * its alignment trim, then idle */
+		p1.moving = s < 60;
+		p2.trim = (int8_t)(s >= 60 && s < 120 ? (s & 1) : 0);
+		if (p1.moving || (s > 0 && p2.trim != prev_trim)) {
+			last_work = s;
+		}
+		prev_trim = p2.trim;
+		radiant_act_shifting_p1_encode(&p1, page);
+		eq_fwd_primary_hear(&pri, now, page, 8u);
+		radiant_act_shifting_p2_encode(&p2, page);
+		eq_fwd_primary_hear(&pri, now, page, 8u);
+		link_run(RUN_SLOTS(1000));
+		if (eq_fwd_primary_verified(&pri) != EQ_FWD_VERIFY_PENDING) {
+			failed_at = s;
+		}
+	}
+	zassert_equal(last_work, 120, "the trim back to 0 was the last work");
+	zassert_equal(failed_at, last_work + 59,
+		      "given up 60 s after its last work, at %d s", failed_at);
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_FAILED,
+		      "idle pages are not work");
+	zassert_true(eq_fwd_primary_verify_timed_out(&pri));
+}
+
+/* Confirmed before EQ_FWD_VERIFY_QUIET_MS: the front was away for 50 s,
+ * then confirms; the give-up clock is over and forwarding runs on. */
+ZTEST(eq_gpair, test_unconfirmed_confirmed_in_time_cancels_the_timeout)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+
+	regroup_set_role_lost(&first);
+	zassert_true(eq_gpair_result(&gp, &res));
+	eq_gpair_wipe(&gp);
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
+			    NULL);
+	eq_fwd_primary_verify_role(&pri);
+	front_off = true;
+	link_run(RUN_SLOTS(50000));
+	front_off = false;
+	for (int i = 0; i < 600 && eq_fwd_primary_verified(&pri) ==
+					   EQ_FWD_VERIFY_PENDING; i++) {
+		link_run(1);
+	}
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_OK);
+	link_run(RUN_SLOTS(2 * EQ_FWD_VERIFY_QUIET_MS));
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_OK,
+		      "never timed out once confirmed");
+	zassert_false(eq_fwd_primary_verify_timed_out(&pri));
+	zassert_true(eq_fwd_primary_ready(&pri));
+}
+
+/* Restored from "eq/gver" at boot (fwd_start: init, then verify_role): the
+ * clock starts at boot, whatever ran before it, and counts only time the
+ * rear runs (a gap between two slots counts EQ_FWD_VERIFY_GAP_MS at most). */
+ZTEST(eq_gpair, test_unconfirmed_restored_at_boot_starts_the_clock_at_boot)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+	int n = 0;
+
+	regroup_set_role_never_ran(&first, &res);
+	front_off = true;
+	link_run(RUN_SLOTS(40000));     /* before the reboot */
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING);
+	now += 5000;                    /* the reboot */
+	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
+			    NULL);
+	eq_fwd_primary_verify_role(&pri);
+	link_run(RUN_SLOTS(30000) + 1); /* 30 s since the first slot */
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING,
+		      "70 s since it became unconfirmed, 30 s since boot");
+	now += 600000;                  /* the rear stopped for 10 min */
+	while (eq_fwd_primary_verified(&pri) == EQ_FWD_VERIFY_PENDING &&
+	       n < RUN_SLOTS(60000)) {
+		link_run(1);
+		n++;
+	}
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_FAILED);
+	zassert_true(eq_fwd_primary_verify_timed_out(&pri));
+	/* 30 s, the stop counted as EQ_FWD_VERIFY_GAP_MS, and the rest */
+	zassert_equal(n, 1 + RUN_SLOTS(EQ_FWD_VERIFY_QUIET_MS - 30000 -
+				       EQ_FWD_VERIFY_GAP_MS),
+		      "%d slots", n);
+}
+
+/* After it gave up the rear clears the record (kind_shifting.c fwd_clear):
+ * a new grouping with the same front is a first grouping and works. The
+ * front's configuration app slot from the attempt stays (an app or the
+ * hold removes it) and takes no coordinator's place; its member follows
+ * the new slot, its listening lock and skipped rears were let go with the
+ * old slot, and the link runs with nothing left to confirm. */
+ZTEST(eq_gpair, test_new_grouping_works_after_giving_up)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+	struct eq_gpair_old again;
+	struct eq_fwd_lock lock = { .devnum = REAR_DN, .slot = 0xFF };
+	struct eq_fwd_skip skip;
+
+	eq_fwd_skip_init(&skip, now);
+	regroup_set_role_never_ran(&first, &res);
+	/* the front's lock and skip set as the first grouping left them */
+	lock.slot = first.slot;
+	(void)eq_fwd_skip_follow(&skip, first.slot, now);
+	skip.dn[0] = 9999u;
+	skip.n = 1u;
+	/* the old slot removed: the member follows no slot (lst_member_slot) */
+	zassert_true(eq_fwd_lock_follow(&lock, mem_slot),
+		     "the lock went with the old slot");
+	zassert_true(eq_fwd_skip_follow(&skip, mem_slot, now),
+		     "and the rears skipped");
+	zassert_equal(eq_fwd_lock_devnum(&lock, mem_slot, 0u), 0u);
+	front_off = true;
+	link_run(RUN_SLOTS(EQ_FWD_VERIFY_QUIET_MS) + 1);
+	zassert_true(eq_fwd_primary_verify_timed_out(&pri));
+	/* the record cleared: no old grouping for the next one */
+	radiant_act_ctl_destroy(&pri.ctl);
+	memset(&pri, 0, sizeof(pri));
+	front_off = false;
+
+	group(&again, NULL);
+	zassert_not_equal(again.slot, res.slot);
+	zassert_equal(slot_at(&fa, again.slot)->role,
+		      RADIANT_ACT_ROLE_COORDINATOR);
+	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_CONFIG_APP,
+		      "the attempt's slot is left for an app or the hold");
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	zassert_equal(mem_slot, again.slot, "the member follows the new slot");
+	zassert_false(eq_fwd_lock_follow(&lock, mem_slot), "nothing to let go");
+	zassert_false(eq_fwd_skip_follow(&skip, mem_slot, now),
+		      "no rear skipped under the new slot");
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+	eq_fwd_primary_init(&pri, again.key, again.slot, again.devnum,
+			    again.end, NULL, NULL);
+	for (int i = 0; i < 600 && !eq_fwd_primary_ready(&pri); i++) {
+		link_run(1);
+	}
+	zassert_true(eq_fwd_primary_ready(&pri), "the link runs");
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_NONE);
 }
