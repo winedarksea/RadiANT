@@ -794,4 +794,151 @@ ZTEST(act_core, test_pairer_keeps_highest_generation)
 
 #endif
 
+/* ── A failed tagged burst (14.3, owner ruling 66, 2026-12-21) ──────────── */
+
+/* The next message, lost on the air: the controller never hears it. */
+static void message_lost(struct radiant_act_tx *out)
+{
+	radiant_act_radiant_message(&fx.core, fx.now, out);
+	step_to(fx.now + PERIOD_MS);
+}
+
+static bool tagged_status(const struct radiant_act_tx *tx, uint32_t counter)
+{
+	return tx->npackets == 2u && tx->page == RADIANT_ACT_PAGE_STATUS &&
+	       tx->counter == counter;
+}
+
+/* Messages lost until the tagged page 33 of `counter` in a terminal state
+ * (or a non-terminal one, `terminal` false). */
+static void lose_until(uint32_t counter, bool terminal, struct radiant_act_tx *out)
+{
+	for (int i = 0; i < 40; i++) {
+		message_lost(out);
+		if (tagged_status(out, counter) &&
+		    radiant_act_state_terminal(out->packets[0][1] & 0x0Fu) == terminal) {
+			return;
+		}
+	}
+	zassert_unreachable("no tagged page 33 of %u", counter);
+}
+
+/* Heard messages until a tagged one: true and it in `out`. */
+static bool next_tagged(int n, struct radiant_act_tx *out)
+{
+	for (int i = 0; i < n; i++) {
+		message(out);
+		if (out->npackets == 2u) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The bench loss (2026-12-21): the *completed* burst failed and the
+ * component never sent it again. A terminal answer now goes again once,
+ * from its result; the procedure does not run again, and a failed resend
+ * does not go a third time. */
+ZTEST(act_core, test_failed_terminal_answer_goes_again_once)
+{
+	struct radiant_act_tx lost;
+	struct radiant_act_tx tx;
+	uint8_t state = 0;
+	uint8_t reason = 0;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	lose_until(n, true, &lost);
+	zassert_false(radiant_act_ctl_result(&fx.ctl, n, &state, &reason) &&
+		      radiant_act_state_terminal(state));
+	zassert_true(radiant_act_tagged_failed(&fx.core, &lost));
+	zassert_equal(fx.core.tagged_resent, 1u);
+	zassert_true(next_tagged(8, &tx), "the answer goes again");
+	zassert_true(tagged_status(&tx, n));
+	zassert_mem_equal(tx.packets[0], lost.packets[0], 7, "the same answer");
+	zassert_true(radiant_act_ctl_result(&fx.ctl, n, &state, &reason));
+	zassert_equal(state, RADIANT_ACT_COMPLETED, "state %u", state);
+	zassert_equal(reason, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.kind.handled, 1, "answered, never run again");
+	/* the resend failed too: no third time */
+	zassert_false(radiant_act_tagged_failed(&fx.core, &tx));
+	zassert_false(next_tagged(16, &tx), "no answer after the one resend");
+	zassert_equal(fx.core.tagged_resent, 1u);
+}
+
+/* A non-terminal answer is not sent again (the terminal one follows), nor
+ * an untagged page, nor a tagged page other than page 33. */
+ZTEST(act_core, test_failed_nonterminal_answer_not_resent)
+{
+	struct radiant_act_tx tx;
+	struct radiant_act_tx other;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	lose_until(n, false, &tx);
+	zassert_equal(tx.packets[0][1] & 0x0Fu, RADIANT_ACT_EXECUTING);
+	zassert_false(radiant_act_tagged_failed(&fx.core, &tx));
+	other = tx;
+	other.npackets = 1u;
+	other.tagged_to = 0xFFu;
+	zassert_false(radiant_act_tagged_failed(&fx.core, &other));
+	zassert_false(radiant_act_tagged_failed(&fx.core, NULL));
+	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.core.tagged_resent, 0u);
+}
+
+/* A newer command from the slot supersedes the lost answer: it is not sent
+ * again (the controller has moved on; its own ask still can). */
+ZTEST(act_core, test_failed_answer_superseded_not_resent)
+{
+	struct radiant_act_tx lost;
+	uint32_t a;
+	uint32_t b;
+
+	start(false);
+	slot_paired();
+	request_control();
+	a = move_to(40);
+	lose_until(a, true, &lost);
+	b = move_to(60);
+	zassert_false(radiant_act_tagged_failed(&fx.core, &lost));
+	zassert_equal(fx.core.tagged_resent, 0u);
+	wait_result(b, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+}
+
+/* The controller asked again before the failure was known (a repeat under
+ * the same counter, 14.1 check 6): its answer is queued already, so the
+ * resend would only repeat it. One answer goes. */
+ZTEST(act_core, test_failed_answer_already_asked_not_resent)
+{
+	uint8_t body[2] = { RADIANT_ACT_OP_MOVE_TO, 40 };
+	struct radiant_act_tx lost;
+	struct radiant_act_tx tx;
+	uint8_t burst[24];
+	uint32_t n;
+	int tagged = 0;
+
+	start(false);
+	slot_paired();
+	request_control();
+	zassert_ok(radiant_act_ctl_command(&fx.ctl, fx.now, body, 2, 0, burst, &n));
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);
+	lose_until(n, true, &lost);
+	radiant_act_radiant_receive(&fx.core, fx.now, burst, 24);   /* a repeat */
+	zassert_false(radiant_act_tagged_failed(&fx.core, &lost));
+	for (int i = 0; i < 16; i++) {
+		message(&tx);
+		tagged += tx.npackets == 2u ? 1 : 0;
+	}
+	zassert_equal(tagged, 1, "tagged %d", tagged);
+	zassert_equal(fx.kind.handled, 1);
+	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+}
+
 ZTEST_SUITE(act_core, NULL, NULL, NULL, NULL, NULL);

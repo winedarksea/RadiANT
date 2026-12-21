@@ -84,9 +84,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	} else {
 		shell_print(sh, "window closed");
 	}
-	shell_print(sh, "core: slots %u messages %u tagged %u left out %u; rx bursts %u frames "
-		    "%u broken %u ran %u; dropped pages %u",
-		    n.slots, n.messages, n.tagged, n.left_out, n.rx_bursts,
+	shell_print(sh, "core: slots %u messages %u tagged %u resent %u left out %u; rx bursts "
+		    "%u frames %u broken %u ran %u; dropped pages %u",
+		    n.slots, n.messages, n.tagged, n.resent, n.left_out, n.rx_bursts,
 		    n.rx_frames, n.rx_broken, n.rx_ran, dropped);
 	shell_print(sh, "radio: slot events %u loaded %u refused %u queue full %u every set %u; "
 		    "store failures %u",

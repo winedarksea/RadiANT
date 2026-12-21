@@ -1552,7 +1552,9 @@ A receiver ignores a page it does not know.
   the tagged form (section 14.3) to that procedure's controller in its next
   message, and the broadcast form in at least two of the four messages
   after it. A RadiANT controller's procedure gets both; a BLE controller's
-  gets the broadcast form only.
+  gets the broadcast form only. A terminal tagged answer whose burst failed
+  goes once more, and a controller that missed one asks again (section
+  14.3, *A lost terminal answer*).
 - **Page 34.** A new event goes out twice within the 8 messages after it
   is logged.
 - **Page 53** goes in the slow rotation while the fault list is not empty,
@@ -1663,6 +1665,31 @@ packet 0 the 8 bytes above, packet 1 the 64-bit tag of section 14.2. An
 observer decodes packet 0 as an ordinary page 33. A controller believes
 only a tagged answer to its own procedure, and ignores a non-terminal state
 that arrives after a terminal one for the same procedure.
+
+**A lost terminal answer** (owner rulings 65 and 66, 2026-12-21). The
+component sends the tagged form once per change (section 13.3), so a
+*completed* lost on the air would leave its command at *executing*. Two
+rules recover it:
+
+- **The component SHOULD send a terminal answer again, once, when its
+  burst failed** (the radio reported the transfer failed, with no
+  transfer-complete event). It sends the procedure's kept result under the
+  same counter in a later message, as it answers a repeat (section 14.1,
+  check 6). At most once per result, so a resend that fails is not sent
+  again. A non-terminal state is not resent (the terminal one follows), nor
+  an answer superseded since: the slot gone, a higher counter accepted from
+  it, the result no longer among the 4 kept, or an answer to that slot
+  already waiting. The resend takes a message like any tagged answer.
+- **The controller SHOULD ask again.** When a broadcast page 33 names the
+  controller's slot and an outstanding command's procedure number in a
+  terminal state, and no terminal tagged answer to that command has
+  arrived, the controller SHOULD send the command again under the same
+  counter, at most 3 times per command, at least 1 s apart, and only in the
+  session it was sent under. The component answers it from its stored
+  result (section 14.1, check 6) and runs nothing. An ask carries the true
+  age so far, saturating at `0xFC`, so unlike a retransmission it may go
+  past 2.52 s. The broadcast form is untagged: it only says when to ask and
+  is never a result, and a forged one costs at most those 3 asks.
 
 **Any page may be tagged the same way.** The answer to a Query, Get
 Parameter or Get Parameter Descriptor command is the answered page

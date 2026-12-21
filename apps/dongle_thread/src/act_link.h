@@ -49,7 +49,8 @@
  *     again under its own counter, and the component answers it from its
  *     result (radiant_act_ctl_ask(): at most 3 asks, 1 s apart). Without
  *     it a lost *completed* left the command at *executing* until
- *     ACT_LINK_RUN_MS, then "unknown": the component sends that answer once.
+ *     ACT_LINK_RUN_MS, then "unknown": the component sends that answer once
+ *     (once more only after a failed burst: actuator 14.3).
  *   - The session: page 48 sets it. A new id makes radiant_act_ctl_hear()
  *     fail what was outstanding with *restart* (section 9); this link reports
  *     each such command once, failed: restart, and does NOT send it again (a

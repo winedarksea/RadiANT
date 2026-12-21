@@ -630,3 +630,32 @@ ZTEST(eq_glue, test_xauth_record)
 	x.version = 0;
 	zassert_equal(eq_nvm_xauth_config(&cfg, &x), -EINVAL);
 }
+
+/* A failed tagged burst (actuator 14.3, owner ruling 66, 2026-12-21): the
+ * app hands the message in flight back after EVENT_TRANSFER_TX_FAILED, and
+ * a terminal answer goes again once, counted; the controller that lost it
+ * learns the result from the resend. A second failure sends nothing more. */
+ZTEST(eq_glue, test_failed_tagged_answer_goes_again_once)
+{
+	struct radiant_act_tx tx;
+	uint32_t n;
+	bool found = false;
+
+	start(0, 0);
+	(void)paired_slot();
+	n = command(RC, sizeof(RC));
+	for (int i = 0; i < 40 && !found; i++) {
+		/* not heard: lost on the air */
+		found = eq_glue_slot(&g, now, &tx) && tx.npackets == 2u && tx.counter == n &&
+			radiant_act_state_terminal(tx.packets[0][1] & 0x0Fu);
+		now += 250;
+		radiant_act_advance(&g.core, now);
+	}
+	zassert_true(found, "a terminal tagged answer");
+	zassert_false(radiant_act_ctl_result(&ctl, n, NULL, NULL));
+	zassert_true(eq_glue_tagged_failed(&g, &tx));
+	zassert_equal(g.n.resent, 1u);
+	zassert_equal(result_of(n, 8, 250), RADIANT_ACT_COMPLETED);
+	zassert_false(eq_glue_tagged_failed(&g, &tx), "once");
+	zassert_equal(g.n.resent, 1u);
+}

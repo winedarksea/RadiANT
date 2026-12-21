@@ -442,6 +442,7 @@ static void slot_remember(struct radiant_act_core *c,
 	}
 	s->results[s->nresults].key = key;
 	s->results[s->nresults].proc = proc;
+	s->results[s->nresults].resent = false;
 	s->results[s->nresults].serial = c->procs[proc].serial;
 	s->nresults++;
 }
@@ -5349,9 +5350,57 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 		}
 		tx->page = pk.page[0];
 		tx->tagged_to = pk.slot;
+		tx->counter = pk.slot != 0xFFu ? pk.counter : 0u;
 		s28_note_sent(c, pk.page);
 		return;
 	}
+}
+
+/* A failed tagged burst (section 14.3, owner ruling 66, 2026-12-21): a
+ * terminal page 33 goes again once. See radiant_act_core.h. */
+bool radiant_act_tagged_failed(struct radiant_act_core *c,
+			       const struct radiant_act_tx *tx)
+{
+	struct radiant_act_slot *s;
+	struct radiant_act_result_ref *r = NULL;
+	struct radiant_act_proc *p;
+	uint8_t page[8];
+
+	if (c == NULL || tx == NULL || tx->npackets != 2u || tx->tagged_to == 0xFFu ||
+	    tx->page != RADIANT_ACT_PAGE_STATUS ||
+	    !radiant_act_state_terminal(tx->packets[0][1] & 0x0Fu)) {
+		return false;   /* only a terminal answer: a later one follows */
+	}
+	s = radiant_act_slot_of(c, tx->tagged_to);
+	if (s == NULL || s->transport != RADIANT_ACT_TRANSPORT_RADIANT || !s->has_key ||
+	    !s->has_last_counter || s->last_counter != tx->counter) {
+		return false;   /* gone, or a newer command from the slot */
+	}
+	for (uint8_t i = 0; i < s->nresults; i++) {
+		if (s->results[i].key == tx->counter) {
+			r = &s->results[i];
+		}
+	}
+	p = r != NULL ? result_proc(c, r) : NULL;
+	if (p == NULL || r->resent || !radiant_act_proc_terminal(p)) {
+		return false;   /* no longer kept, or sent again once already */
+	}
+	for (uint16_t i = 0; i < c->tagged_q.n; i++) {
+		if (q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, i)->slot ==
+		    tx->tagged_to) {
+			return false; /* an answer to the slot is queued already */
+		}
+	}
+	if (c->tagged_q.n == RADIANT_ACT_TAGGED_Q) {
+		return false;   /* full: the queue's cap stands */
+	}
+	/* from the result, as a repeat is answered (14.1 check 6): the SEQ
+	 * current when it goes */
+	r->resent = true;
+	c->tagged_resent++;
+	page33(c, p, page);
+	tag_push(c, tx->tagged_to, tx->counter, page);
+	return true;
 }
 
 bool radiant_act_standby(struct radiant_act_core *c)
@@ -5380,6 +5429,7 @@ void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 	tx->npackets = 0;
 	tx->tagged_to = 0xFF;
 	tx->page = 0;
+	tx->counter = 0;
 	if (radiant_act_standby(c) && (i % RADIANT_ACT_STANDBY_EVERY) != 0u) {
 		if (c->held_left > 0u) {
 			c->held_left--; /* one message per 30-slot step */

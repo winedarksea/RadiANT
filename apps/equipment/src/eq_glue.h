@@ -57,6 +57,8 @@ struct eq_glue_counts {
 	uint32_t rx_frames;    /* single 8-byte frames */
 	uint32_t rx_broken;    /* a burst that ended short or out of order */
 	uint32_t rx_ran;       /* receives the core ran or answered */
+	uint32_t resent;       /* terminal answers sent again after a failed
+				* burst (eq_glue_tagged_failed) */
 };
 
 struct eq_glue {
@@ -102,6 +104,11 @@ int eq_glue_init(struct eq_glue *g, const struct eq_kind *k,
  * payload in `tx`. False: nothing new, the radio repeats what it has (a slot
  * standby leaves out, while the radio still has every slot). */
 bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx);
+
+/* The tagged burst of `tx` (from eq_glue_slot) failed on the radio
+ * (EVENT_TRANSFER_TX_FAILED): a terminal page 33 goes again once, in a
+ * later slot (radiant_act_tagged_failed()). True when it was queued. */
+bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
 
 /* The slot divisor the radio should have now: 1, or EQ_GRID_EVERY on the
  * standby grid in standby. The caller sets it on the radio and then records

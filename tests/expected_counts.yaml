@@ -753,7 +753,10 @@ min_scenarios: 94
 # first, the single-profile window, the pairing/set text): 31619 + 6.
 # 2026-12-21 (bluefin e8a, wip/ec-8a): a state document waits for a page 1 heard after
 # a terminal result, dongle_thread.act_ctrl +2: 31625 + 2.
-min_testcases: 31627
+# 2026-12-21 (wip/ec-8c): owner ruling 66, a terminal tagged answer whose burst failed goes
+# again once: radiant.act +4, radiant.act.production_queues +4, equipment.glue +1,
+# equipment.glue.l4_all +1: 31627 + 10.
+min_testcases: 31637
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1422,7 +1425,10 @@ min_cases.radiant.ftms: 34
 # ignored (ruling 23), Set Controller Role refused/allowed by the kept room; test_act_fixes.c:
 # page 60 held over the standby step).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45 (test_act_fixes.c: the critical threshold; LOW takes, CRITICAL refuses).
-min_cases.radiant.act: 57
+# 2026-12-21 (wip/ec-8c): +4, owner ruling 66 (test_act_core.c: a failed terminal answer goes
+# again once; not a non-terminal one; not when superseded by a newer counter; not when an
+# answer to the slot is already queued).
+min_cases.radiant.act: 61
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1431,7 +1437,8 @@ min_cases.radiant.act: 57
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +4, the same cases.
 # 2026-12-19 (bluefin x7x, wip/ec-7x): owner rulings 22-24, +3, the same cases.
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45, the same two test_act_fixes.c cases.
-min_cases.radiant.act.production_queues: 56
+# 2026-12-21 (wip/ec-8c): +4, owner ruling 66, the same test_act_core.c cases.
+min_cases.radiant.act.production_queues: 60
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1785,10 +1792,12 @@ min_cases.radiant.gate.txg: 116
 # presets persisted in "eq/klist").
 # +3 (2026-12-19, m6m1, wip/ec-6m): level 4 follows CONFIG_RADIANT_BLE_ECOMP_L4_ALL, the
 # level helper, BLE not declared after the service failed to start.
-min_cases.equipment.glue: 16
+# +1 (2026-12-21, wip/ec-8c): owner ruling 66, a failed terminal tagged burst goes again once.
+min_cases.equipment.glue: 17
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
-min_cases.equipment.glue.l4_all: 14
+# +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
+min_cases.equipment.glue.l4_all: 15
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run

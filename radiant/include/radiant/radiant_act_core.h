@@ -168,6 +168,8 @@ static inline bool radiant_act_proc_terminal(const struct radiant_act_proc *p)
 struct radiant_act_result_ref {
 	uint32_t key;          /* RadiANT counter, or BLE (opcode << 8 | seq) */
 	uint8_t proc;          /* index in the pool */
+	bool resent;           /* its terminal tagged answer was sent again
+				* after a failed burst (radiant_act_tagged_failed) */
 	uint32_t serial;       /* that procedure's serial: a reused entry is
 				* not this result */
 };
@@ -739,6 +741,8 @@ struct radiant_act_core {
 	struct radiant_act_queue event_q;
 	uint16_t dropped;          /* queue overflows */
 	struct radiant_act_queued sink; /* where a dropped page is written */
+	uint16_t tagged_resent;    /* terminal answers sent again after a
+				    * failed burst (radiant_act_tagged_failed) */
 
 	struct radiant_act_s28 s28;
 };
@@ -749,6 +753,7 @@ struct radiant_act_tx {
 	uint8_t npackets;          /* 0: a slot standby leaves out */
 	uint8_t page;
 	uint8_t tagged_to;         /* slot, 0xFF untagged */
+	uint32_t counter;          /* tagged: the procedure's counter, else 0 */
 };
 
 /* A configuration with the reference model's defaults for `kind`. */
@@ -795,6 +800,23 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 			      struct radiant_act_tx *tx);
 bool radiant_act_standby(struct radiant_act_core *c);
+/*
+ * A tagged burst failed on the radio (no transfer-complete event: EVENT_
+ * TRANSFER_TX_FAILED), `tx` the message radiant_act_radiant_message() or
+ * radiant_act_radiant_slot() made for it. A *terminal* page 33 (section
+ * 14.3: the component sends a change's tagged answer once) goes again,
+ * once: queued as a tagged answer, the same page under the same counter.
+ * Nothing else goes again: a non-terminal state (the terminal one follows),
+ * any other tagged page, a second failure of the same result (one resend
+ * per result, so a resend that fails cannot loop), and an answer superseded
+ * since: the slot gone, or a newer counter accepted from it, or the result
+ * no longer kept, or an answer to that slot already queued. It takes a
+ * message like any tagged answer, through the tagged queue and its cap, so
+ * the rotation and section 28's windows rule it as before. True when it
+ * was queued again.
+ */
+bool radiant_act_tagged_failed(struct radiant_act_core *c,
+			       const struct radiant_act_tx *tx);
 /* The core's schedule (13.3), for a kind's own pick hook to fall back on. */
 void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 			      struct radiant_act_pick *out);

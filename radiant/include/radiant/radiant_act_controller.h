@@ -164,10 +164,12 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 			 const uint8_t *data, size_t len, uint32_t *counter);
 
 /*
- * A lost tagged answer, asked for again (sections 6 and 14.3). The
- * component sends a change's tagged page 33 once, and a burst lost on the
- * air is not sent again, so a command whose *completed* went missing stayed
- * at *executing* until the caller timed it out. The broadcast form of page
+ * A lost tagged answer, asked for again (sections 6 and 14.3, owner ruling
+ * 65). The component sends a change's tagged page 33 once (a terminal one
+ * once more only when its burst failed, ruling 66), and a burst the radio
+ * delivered but the controller lost is not sent again, so a command whose
+ * *completed* went missing stayed at *executing* until the caller timed it
+ * out. The broadcast form of page
  * 33 that follows every change is untagged, so it proves nothing, but it
  * says when to ask: one naming this slot and a sent command's procedure
  * number in a terminal state, while that command has no terminal tagged

@@ -110,6 +110,15 @@ bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
 	return have;
 }
 
+bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx)
+{
+	if (!radiant_act_tagged_failed(&g->core, tx)) {
+		return false;
+	}
+	g->n.resent++;
+	return true;
+}
+
 uint8_t eq_glue_every(struct eq_glue *g)
 {
 	if (!g->grid) {

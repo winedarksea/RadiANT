@@ -103,7 +103,7 @@ static uint16_t pick_devnum(void)
 enum ev_type {
 	EV_TICK = 0,   /* eq_kick(): run the core now */
 	EV_SLOT,       /* EVENT_TX: a slot went by */
-	EV_XFER_END,   /* our tagged burst ended (completed or failed) */
+	EV_XFER_END,   /* our burst ended (completed, or failed: `last` 1) */
 	EV_NEXT_BLOCK, /* the radio took the burst's first block */
 	EV_FRAME,      /* an 8-byte frame from a controller */
 	EV_BURST,      /* one packet of a controller's burst */
@@ -150,6 +150,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
 			e.type = EV_XFER_END;
+			e.last = msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED;
 			break;
 		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
 			e.type = EV_NEXT_BLOCK;
@@ -196,6 +197,11 @@ static const uint8_t ant_plus_key[8] = {
 static uint8_t tx_blk[2][8];
 static bool burst_busy;
 static bool blk1_pending;
+/* The tagged message in flight in tx_blk (a failed one may go again once,
+ * radiant_act_tagged_failed()); false while the kind's burst or nothing is
+ * in flight. */
+static struct radiant_act_tx tagged_tx;
+static bool tagged_inflight;
 
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 /* The kind's 3-packet burst (eq_kind_burst_take()): the radio owns the
@@ -248,6 +254,8 @@ static void load(const struct radiant_act_tx *tx)
 		rc = radiant_ant_burst_tx(EQ_CH, 8u, tx_blk[0], RADIANT_ANT_BURST_SEGMENT_START);
 		if (rc == 0) {
 			burst_busy = true;
+			tagged_tx = *tx;
+			tagged_inflight = true;
 			rc = radiant_ant_burst_tx(EQ_CH, 8u, tx_blk[1],
 						  RADIANT_ANT_BURST_SEGMENT_END);
 			if (rc == RADIANT_WIRE_TRANSFER_IN_PROGRESS) {
@@ -378,6 +386,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #if defined(CONFIG_EQUIPMENT_ANT)
 			burst_busy = false;
 			blk1_pending = false;
+			tagged_inflight = false; /* its outcome is unknown */
 #endif
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 			kb_next = 3u;
@@ -398,6 +407,11 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #if defined(CONFIG_EQUIPMENT_ANT)
 			burst_busy = false;
 			blk1_pending = false;
+			if (tagged_inflight && e.last != 0u) {
+				/* a terminal answer goes again, once */
+				(void)eq_glue_tagged_failed(&glue, &tagged_tx);
+			}
+			tagged_inflight = false;
 #endif
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 			kb_next = 3u;
