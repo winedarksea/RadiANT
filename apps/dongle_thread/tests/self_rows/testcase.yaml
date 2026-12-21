@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The pairing window's discovery rows (src/self_rows.h): the Equipment
-# Component rows first (owner ruling 2026-12-20), the sensor rows after them
-# in their old order, every window starting at row 0, and the "every self
-# channel is tracking a paired sensor" test. Pure: native_sim is the right
-# place.
+# The pairing window's discovery rows (src/self_rows.h): the order follows
+# the searching device's role, so this sensor hub searches its sensor rows
+# first and the Equipment Component rows after them (owner rulings
+# 2026-12-21), every window starting at row 0, the single-profile window and
+# the MQTT pairing/set command text, and the "every self channel is tracking
+# a paired sensor" test. Pure: native_sim is the right place.
 #
 # On Windows there is no native_sim (no host C compiler):
 #

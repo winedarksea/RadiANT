@@ -323,6 +323,14 @@ config ANT_DONGLE_PAIRING_WINDOW_S
 	  channel may bind while it is open, and outside it an unbound device's
 	  broadcasts are dropped.
 
+	  Every window searches the discovery rows (src/self_rows.h) from the
+	  first, in the order the bridge's role gives them: the order follows
+	  the role of the device that searches, and this one is a hub whose
+	  job is collecting sensors, so the sensor rows come first, then the
+	  Equipment Component rows (ANT_DONGLE_ECOMP_CONTROL). A window
+	  opened for one profile (ANT_DONGLE_MQTT_PAIRING) searches that
+	  profile's rows alone.
+
 	  A board with no sw0 alias can never open the window, and therefore
 	  never binds anything. That is logged loudly at boot rather than
 	  falling back to auto-binding, because the fallback would be exactly
@@ -522,6 +530,29 @@ config ANT_DONGLE_MQTT_BRIDGE_ID
 	  the binding uuid, never a device number (section 5). A device number
 	  is 16 bits, re-rollable by design, and collides across two straps in
 	  one room.
+
+config ANT_DONGLE_MQTT_PAIRING
+	bool "Open the pairing window from MQTT, for every profile or one"
+	depends on ANT_DONGLE_MQTT_SINK && ANT_DONGLE_SELF_CHANNELS > 0
+	help
+	  Subscribes to radiant/<bridge_id>/pairing/set (docs/radiant-bridge.md
+	  section 9.1): "open" opens the pairing window as a press of sw0
+	  does; "open <profile>" opens it for one profile, and every self
+	  channel searches only that profile's rows for the whole window (a
+	  row key from src/self_rows.h - heart_rate, power,
+	  fitness_equipment, environment, running_dynamics, radar,
+	  bike_light, or a component kind such as fan or gear_changer - or the
+	  device type as a number, 0x78 or 120); "close" closes it. Each is
+	  answered on radiant/<bridge_id>/pairing/result: "open ok",
+	  "open <profile> ok", "close ok", "open <profile> unknown_profile"
+	  (no row of it in this build) or "refused". A retained command is
+	  dropped. The next press of sw0 searches every row again.
+
+	  Off by default: the topic tree is unauthenticated (section 10.1c),
+	  so with this on anyone who can publish to the broker can open a
+	  window - the same reach the Matter ANT+ Discovery switch gives a
+	  Matter controller. A window still binds only what is acquired inside
+	  it, and only on a free (or freed absent) self channel.
 
 config ANT_DONGLE_MATTER
 	bool "Publish samples as Matter attributes over Thread"
@@ -871,8 +902,13 @@ config ANT_DONGLE_ECOMP_CONTROL
 	  src/self_rows.h gets one search row per kind (fan 0x62 at 8192,
 	  brake 0x63, aero 0x64, tire 0x65 and strength 0x66 at 4096, dropper
 	  0x73, suspension 0x74 and gear changer 0x67 at 8190); each costs one search timeout per
-	  sweep. These rows come first: every pairing window searches them
-	  before the sensor rows. Per bound component: pairing on RadiANT through its
+	  sweep. They come AFTER the sensor rows: the order follows the role
+	  of the device that searches, and this bridge is a hub whose job is
+	  collecting sensors, so every pairing window searches its sensor rows
+	  first, then these (owner rulings 2026-12-21; a component's own
+	  window looks for its controller first instead). MQTT "open <kind>"
+	  (ANT_DONGLE_MQTT_PAIRING) searches one kind alone.
+	  Per bound component: pairing on RadiANT through its
 	  configuration window (started when it binds in the pairing window,
 	  or by "pair" on MQTT), then Request Control and Set Controller Role
 	  (head unit, or bike coordinator); commands, results and a retained

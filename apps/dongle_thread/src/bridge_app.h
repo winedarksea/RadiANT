@@ -80,6 +80,17 @@ void ant_bridge_timeout_tick(uint64_t now_us);
 void self_channels_open_pairing_window(void);
 
 /*
+ * Open the pairing window for ONE profile: every self channel searches only
+ * the discovery rows of `device_type` (src/self_rows.h) until the window
+ * closes. 0 is every row, as self_channels_open_pairing_window(). -ENOENT,
+ * and nothing opened, when this build has no row of that type. Any thread;
+ * the next press of sw0 (or any plain opening) searches every row again.
+ *
+ * Compiled only when CONFIG_ANT_DONGLE_SELF_CHANNELS > 0.
+ */
+int self_channels_open_pairing_window_for(uint8_t device_type);
+
+/*
  * Whether the pairing window is open now, and closing it early. Both are a
  * single atomic and callable from any thread, including CHIP's: the Matter
  * ANT+ Discovery switch (src/matter/ant/discovery_switch.cpp) mirrors the

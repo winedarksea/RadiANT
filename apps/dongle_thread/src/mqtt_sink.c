@@ -84,6 +84,9 @@
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 #include "act_ctrl.h"
 #endif
+#ifdef CONFIG_ANT_DONGLE_MQTT_PAIRING
+#include "self_rows.h"
+#endif
 
 LOG_MODULE_REGISTER(mqtt_sink, LOG_LEVEL_INF);
 
@@ -646,6 +649,125 @@ static void ecomp_service(void)
 }
 #endif /* CONFIG_ANT_DONGLE_ECOMP_CONTROL */
 
+/* -- The pairing window (CONFIG_ANT_DONGLE_MQTT_PAIRING) ---------------------
+ *
+ * In: radiant/<bridge>/pairing/set ("open", "open <profile>", "close";
+ * self_pairing_cmd_parse()), acted on in the event handler: opening and
+ * closing the window are atomics (bridge_app.h), so nothing waits. Out: the
+ * answer on radiant/<bridge>/pairing/result, published by the keepalive
+ * thread. One answer is kept; a second command before it is published
+ * replaces it (the window is the later command's anyway).
+ */
+#ifdef CONFIG_ANT_DONGLE_MQTT_PAIRING
+static int publish_raw(const char *topic, const char *payload, bool retain);
+
+static bool pairing_sub_wanted;
+static char pairing_sub_topic[TOPIC_MAX];
+static char pairing_res_topic[TOPIC_MAX];
+/* "open " + a profile word or number + " unknown_profile". */
+static char pairing_res[48];
+
+static void pairing_topics(void)
+{
+	if (pairing_sub_topic[0] == '\0') {
+		(void)snprintf(pairing_sub_topic, sizeof(pairing_sub_topic),
+			       "radiant/%s/pairing/set", CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
+		(void)snprintf(pairing_res_topic, sizeof(pairing_res_topic),
+			       "radiant/%s/pairing/result", CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
+	}
+}
+
+static bool pairing_topic(const char *topic, size_t len)
+{
+	pairing_topics();
+	return len == strlen(pairing_sub_topic) && memcmp(topic, pairing_sub_topic, len) == 0;
+}
+
+/* A PUBLISH on pairing/set: read its whole payload (the stream must stay in
+ * step whatever it is), then act on it. */
+static void pairing_on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
+{
+	char payload[32];
+	size_t len = p->message.payload.len;
+	size_t got = 0u;
+	enum self_pairing_cmd cmd;
+	uint8_t type = 0u;
+	int rc;
+
+	while (got < len) {
+		uint8_t chunk[16];
+		size_t n = MIN(len - got, sizeof(chunk));
+		int r = mqtt_read_publish_payload_blocking(c, chunk, n);
+
+		if (r <= 0) {
+			return;
+		}
+		if (got < sizeof(payload)) {
+			memcpy(&payload[got], chunk, MIN((size_t)r, sizeof(payload) - got));
+		}
+		got += (size_t)r;
+	}
+	if (p->retain_flag) {
+		/* The broker replaying an old command at every (re)subscribe
+		 * would open a window at every reconnect. */
+		LOG_WRN("pairing: a retained command dropped");
+		return;
+	}
+	rc = (len > sizeof(payload)) ? -EINVAL
+				     : self_pairing_cmd_parse(payload, len, &cmd, &type);
+	if (rc == 0 && cmd == SELF_PAIRING_CLOSE) {
+		self_channels_close_pairing_window();
+		(void)snprintf(pairing_res, sizeof(pairing_res), "close ok");
+	} else if (rc == 0 && type == 0u) {
+		self_channels_open_pairing_window();
+		(void)snprintf(pairing_res, sizeof(pairing_res), "open ok");
+	} else if (rc == 0 && self_channels_open_pairing_window_for(type) == 0) {
+		(void)snprintf(pairing_res, sizeof(pairing_res), "open %s ok",
+			       self_row_key(type));
+	} else if (rc == -ENOENT) {
+		/* Well formed, no row of it here: echo the word asked for. */
+		size_t n = len;
+
+		while (n > 0u && (payload[n - 1u] == '\n' || payload[n - 1u] == '\r')) {
+			n--;
+		}
+		(void)snprintf(pairing_res, sizeof(pairing_res), "open %.*s unknown_profile",
+			       (int)MIN(n - 5u, (size_t)20u), &payload[5]);
+	} else {
+		(void)snprintf(pairing_res, sizeof(pairing_res), "refused");
+	}
+	LOG_INF("pairing/set: %s", pairing_res);
+}
+
+/* Keepalive thread, `lock` held, connected. */
+static void pairing_service(void)
+{
+	if (pairing_sub_wanted) {
+		struct mqtt_topic t;
+		struct mqtt_subscription_list list;
+
+		pairing_topics();
+		t.topic.utf8 = (const uint8_t *)pairing_sub_topic;
+		t.topic.size = strlen(pairing_sub_topic);
+		t.qos = MQTT_QOS_0_AT_MOST_ONCE;
+		list.list = &t;
+		list.list_count = 1u;
+		list.message_id = 3u;
+		if (mqtt_subscribe(&client, &list) == 0) {
+			pairing_sub_wanted = false;
+		}
+	}
+	/* Written by the event handler, which runs inside mqtt_input() on
+	 * this same thread with `lock` held: no other writer. */
+	if (pairing_res[0] != '\0') {
+		if (publish_raw(pairing_res_topic, pairing_res, false) != 0) {
+			LOG_WRN("pairing: result \"%s\" not published", pairing_res);
+		}
+		pairing_res[0] = '\0';
+	}
+}
+#endif /* CONFIG_ANT_DONGLE_MQTT_PAIRING */
+
 static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 {
 	ARG_UNUSED(c);
@@ -662,6 +784,9 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 #endif
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 			ecomp_sub_wanted = true;
+#endif
+#ifdef CONFIG_ANT_DONGLE_MQTT_PAIRING
+			pairing_sub_wanted = true;
 #endif
 			LOG_INF("connected to broker %s:%d",
 				CONFIG_ANT_DONGLE_MQTT_BROKER,
@@ -680,8 +805,24 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 		 * touches any of this (see there). */
 		arm_backoff();
 		break;
-#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
+#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL) || defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL) || \
+	defined(CONFIG_ANT_DONGLE_MQTT_PAIRING)
 	case MQTT_EVT_PUBLISH:
+#ifdef CONFIG_ANT_DONGLE_MQTT_PAIRING
+		/* The one topic of the three planes with no uuid in it, so
+		 * tested first and exactly. Without the other planes it is the
+		 * only subscription, and pairing_on_publish() reads (and
+		 * drops) whatever arrives. */
+#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL) || defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
+		if (pairing_topic((const char *)evt->param.publish.message.topic.topic.utf8,
+				  evt->param.publish.message.topic.topic.size))
+#endif
+		{
+			pairing_on_publish(c, &evt->param.publish);
+			break;
+		}
+#endif
+#if defined(CONFIG_ANT_DONGLE_ECOMP_CONTROL)
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
 		if (!act_ctrl_mqtt_topic(
 			    (const char *)evt->param.publish.message.topic.topic.utf8,
@@ -691,10 +832,9 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 		}
 #endif
 		ecomp_on_publish(c, &evt->param.publish);
-		break;
 #elif defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
-	case MQTT_EVT_PUBLISH:
 		light_on_publish(c, &evt->param.publish);
+#endif
 		break;
 #endif
 	default:
@@ -1621,6 +1761,11 @@ static void mqtt_keepalive_fn(void *a, void *b, void *c)
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 		if (connected) {
 			ecomp_service();
+		}
+#endif
+#ifdef CONFIG_ANT_DONGLE_MQTT_PAIRING
+		if (connected) {
+			pairing_service();
 		}
 #endif
 

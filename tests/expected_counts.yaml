@@ -749,7 +749,9 @@ min_scenarios: 94
 # 2026-12-20 (bluefin ec7s, wip/ec-7s): dongle_thread.self_rows, new, floor 9: 31607 + 9.
 # 2026-12-21 (bluefin e7, wip/ec-7r): a lost tagged answer asked for again under its own
 # counter, dongle_thread.act_link +3: 31616 + 3.
-min_testcases: 31619
+# 2026-12-21 (bluefin ec7t, wip/ec-7t): dongle_thread.self_rows 9 -> 15 (sensor rows
+# first, the single-profile window, the pairing/set text): 31619 + 6.
+min_testcases: 31625
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1865,4 +1867,6 @@ min_cases.dongle_thread.act_link: 32
 # Equipment Component rows first and the sensor rows after them in their old order, a
 # window opening restarts at row 0, the cursor's wrap, the builds without the controller,
 # and the "every self channel is tracking a paired sensor" test (false at boot).
-min_cases.dongle_thread.self_rows: 9
+# 2026-12-21 (ec7t): the sensor rows first (owner rulings 2026-12-21, order by the
+# searching device's role), the single-profile window, the keys and the pairing/set text.
+min_cases.dongle_thread.self_rows: 15

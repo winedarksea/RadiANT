@@ -13,6 +13,12 @@ reads.
 
 ### Added
 
+- The MQTT bridge can open its pairing window for one profile:
+  `open <profile>` on `radiant/<bridge>/pairing/set` (also `open` and
+  `close`), answered on `pairing/result`. Every self channel then searches
+  only that profile for the whole window. `CONFIG_ANT_DONGLE_MQTT_PAIRING`,
+  default n.
+
 - The Equipment Component Service (`docs/radiant-actuator.md`, provisional
   device types `0x62`-`0x67`, `0x73`, `0x74`): one control model for eight
   kinds of component, on RadiANT and on BLE. `CONFIG_RADIANT_ACT` is the
@@ -156,9 +162,10 @@ reads.
 
 ### Changed
 
-- The controller dongle's pairing window searches the Equipment Component
-  rows first, then the sensor rows, and every window starts again from the
-  first row (owner ruling 2026-12-20). The window is still 60 s.
+- The MQTT bridge's pairing window searches in the order of the bridge's
+  role, a sensor hub: the sensor rows first, then (on the controller dongle)
+  the Equipment Component rows, and every window starts again from the first
+  row (owner rulings 2026-12-21). The window is still 60 s.
 
 - Device type `0x62` is now the Equipment Component fan (kind 8). The old
   `0x62` registry row and its device-profiles section are replaced.

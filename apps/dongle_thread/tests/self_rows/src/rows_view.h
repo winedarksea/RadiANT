@@ -3,8 +3,8 @@
  *
  * One build of src/self_rows.h's table, seen from main.c. Each rows_*.c
  * compiles the header with its own Kconfig symbols (CMakeLists.txt) and
- * hands out its table and its cursor functions, which use that build's
- * SELF_PROFILE_N.
+ * hands out its table and its functions, which use that build's
+ * SELF_PROFILE_N (ROWS_VIEW_DEFINE()).
  */
 
 #ifndef ROWS_VIEW_H_
@@ -20,7 +20,48 @@ struct rows_view {
 	size_t n;
 	uint8_t (*take)(struct self_row_cursor *c);
 	void (*window_opened)(struct self_row_cursor *c);
+	int (*window_opened_only)(struct self_row_cursor *c, uint8_t type);
+	bool (*allowed)(const struct self_row_cursor *c, uint8_t row);
+	int (*lookup)(const char *s, size_t len, uint8_t *type);
+	int (*parse)(const char *s, size_t len, enum self_pairing_cmd *cmd, uint8_t *type);
 };
+
+#define ROWS_VIEW_DEFINE(view)                                                     \
+	static uint8_t view##_take(struct self_row_cursor *c)                      \
+	{                                                                          \
+		return self_row_take(c);                                           \
+	}                                                                          \
+	static void view##_opened(struct self_row_cursor *c)                       \
+	{                                                                          \
+		self_row_window_opened(c);                                         \
+	}                                                                          \
+	static int view##_opened_only(struct self_row_cursor *c, uint8_t type)     \
+	{                                                                          \
+		return self_row_window_opened_only(c, type);                       \
+	}                                                                          \
+	static bool view##_allowed(const struct self_row_cursor *c, uint8_t row)   \
+	{                                                                          \
+		return self_row_allowed(c, row);                                   \
+	}                                                                          \
+	static int view##_lookup(const char *s, size_t len, uint8_t *type)         \
+	{                                                                          \
+		return self_row_lookup(s, len, type);                              \
+	}                                                                          \
+	static int view##_parse(const char *s, size_t len, enum self_pairing_cmd *cmd, \
+				uint8_t *type)                                     \
+	{                                                                          \
+		return self_pairing_cmd_parse(s, len, cmd, type);                  \
+	}                                                                          \
+	const struct rows_view view = {                                            \
+		.rows = self_profiles,                                             \
+		.n = SELF_PROFILE_N,                                               \
+		.take = view##_take,                                               \
+		.window_opened = view##_opened,                                    \
+		.window_opened_only = view##_opened_only,                          \
+		.allowed = view##_allowed,                                         \
+		.lookup = view##_lookup,                                           \
+		.parse = view##_parse,                                             \
+	}
 
 extern const struct rows_view rows_ecomp;
 extern const struct rows_view rows_sensors;

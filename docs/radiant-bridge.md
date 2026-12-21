@@ -1816,7 +1816,24 @@ radiant/<bridge_id>/<binding_uuid>/<field_key>     the value
 radiant/<bridge_id>/<binding_uuid>/cmd/<field_id>  inbound; becomes page 0x10
 radiant/<bridge_id>/<binding_uuid>/light/set       inbound; a bike light command
 radiant/<bridge_id>/<binding_uuid>/light/result    the command's outcome
+radiant/<bridge_id>/pairing/set                    inbound; open or close the pairing window
+radiant/<bridge_id>/pairing/result                 the command's outcome
 ```
+
+The `pairing/` pair exists only with `CONFIG_ANT_DONGLE_MQTT_PAIRING`
+(default n; the topic tree is unauthenticated, §10.1c, so it gives anyone who
+can publish to the broker the reach a press of sw0 has). `pairing/set` takes
+`open` (the window over every discovery row, as a press of sw0), `open
+<profile>` (the window for one profile, §10.1b) or `close`. `<profile>` is a
+row key of `apps/dongle_thread/src/self_rows.h` - `heart_rate`, `power`,
+`fitness_equipment`, `environment`, `running_dynamics`, `radar`,
+`bike_light`, or with the controller an Equipment Component kind (`fan`,
+`brake`, `aero`, `tire`, `strength`, `dropper`, `suspension`,
+`gear_changer`) - or the device type as a number (`0x78` or `120`).
+`pairing/result` answers each with `open ok`, `open <profile> ok` (the key),
+`close ok`, `open <profile> unknown_profile` (a well-formed name this build
+has no discovery row for) or `refused` (not a command). A retained command
+is dropped.
 
 The `cmd/` topic is reserved for the reverse path of §12's phase 7. The sink
 does not subscribe to it yet.
@@ -2066,9 +2083,39 @@ keeps only the `radiant_ant_*` calls.
 | State | Radio | Enters when | Leaves when |
 |---|---|---|---|
 | IDLE | assigned, closed | window closed, unbound | window opens → DISCOVER |
-| DISCOVER | wildcard search, rotating the profile table on each search timeout. The channels take rows in turn from one cursor, and every window opening starts it at the first row: the Equipment Component rows (with `CONFIG_ANT_DONGLE_ECOMP_CONTROL`), then the sensor rows (`apps/dongle_thread/src/self_rows.h`) | window open, unbound | acquired and bound → closed → PINNED; window closes → closed → IDLE |
+| DISCOVER | wildcard search, rotating the profile table on each search timeout. The channels take rows in turn from one cursor, and every window opening starts it at the first row: the sensor rows, then the Equipment Component rows (with `CONFIG_ANT_DONGLE_ECOMP_CONTROL`; `apps/dongle_thread/src/self_rows.h`, and see *Search order* below). A single-profile window searches that profile's rows alone | window open, unbound | acquired and bound → closed → PINNED; window closes → closed → IDLE |
 | PINNED | channel ID = the binding's device number, type **and** transmission type; the binding's period; search timeout `0xFF` | bind | eviction |
 
+- **Search order follows the role of the device that searches** (owner
+  rulings 2026-12-21, which replace 2026-12-20's "components first"). A
+  device searches first for what its job is, and not at all for what it has
+  no use for: a gear changer's remote window looks for its controller and a
+  shifting group's search for its members, and neither looks for a sensor
+  (`apps/equipment/src/eq_ble_remote.c`); a heart rate sensor searches for
+  no controller. This bridge is a hub whose job is collecting sensors, so a
+  window searches the sensor rows first, in their own order (heart rate;
+  with `CONFIG_ANT_DONGLE_PROFILES_EXTRA` power, fitness equipment,
+  environment at 4 Hz and 0.5 Hz, running dynamics; radar; bike light), then
+  the Equipment Component rows. The table is built from groups of rows in
+  the order of the build's role (`SELF_ROWS_BY_ROLE`), not from a fixed
+  list: a group is empty in a build with no use for it, so a build without
+  the controller searches sensors alone. Every window opening restarts at
+  the first row. **So one window reaches only the first rows.** A row
+  searches 25 s (45 s for Environment) when nothing of its type answers, so
+  a 60 s window starts about three rows per searching channel: two free
+  channels reach the first six rows and never the rest (on the shipped
+  controller image, heart rate and five of the eight component kinds; a
+  channel tracking a paired sensor does not search). A row past that is
+  found with a single-profile window, below.
+- **A window for one profile.** As a watch offers "search all" beside
+  "search one sensor type", `open <profile>` on MQTT
+  (`CONFIG_ANT_DONGLE_MQTT_PAIRING`, §9.1) opens the window for one device
+  type: every unbound self channel searches only that type's rows for the
+  whole window (Environment's two rates in turn), and a channel searching
+  another row when it opens is closed and retuned at once. A press of sw0
+  opens an all-rows window again. The rest of the window is unchanged:
+  60 s, the same eviction of one absent sensor, and binding only what is
+  acquired inside it.
 - **A pinned channel is never unbound by a dropout, a timeout or a stranger.**
   Liveness already marks the source STALE and clears it when the sensor
   returns. A pinned channel found closed is reopened pinned; one tracking

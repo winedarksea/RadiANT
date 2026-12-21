@@ -215,11 +215,37 @@ static bool window_open_at(uint32_t until, uint32_t now)
 	return until != 0u && (int32_t)(until - now) > 0;
 }
 
+/*
+ * The device type the next window opening searches alone (a single-profile
+ * window, self_channels_open_pairing_window_for()), 0 for every row. Written
+ * before window_until by every opener, so the poll that sees the new deadline
+ * reads the filter that came with it; read by the poll on the `opened` edge.
+ */
+static atomic_t window_only;
+
 void self_channels_open_pairing_window(void)
 {
+	(void)atomic_set(&window_only, 0);
 	(void)atomic_set(&window_until, window_deadline());
 	LOG_INF("pairing window open for %d s",
 		CONFIG_ANT_DONGLE_PAIRING_WINDOW_S);
+}
+
+int self_channels_open_pairing_window_for(uint8_t device_type)
+{
+	if (device_type == 0u) {
+		self_channels_open_pairing_window();
+		return 0;
+	}
+	if (!self_row_has_type(device_type)) {
+		return -ENOENT;
+	}
+	(void)atomic_set(&window_only, (atomic_val_t)device_type);
+	(void)atomic_set(&window_until, window_deadline());
+	LOG_INF("pairing window open for %d s, searching only for %s (device "
+		"type 0x%02x)", CONFIG_ANT_DONGLE_PAIRING_WINDOW_S,
+		self_row_key(device_type), device_type);
+	return 0;
 }
 
 bool self_channels_pairing_window_open(void)
@@ -350,6 +376,8 @@ static void pair_pressed(const struct device *dev, struct gpio_callback *cb,
 	 * every decision that follows is taken on the polling thread below,
 	 * where an radiant_ant_* call is legal. */
 	(void)atomic_set(&press_settling, 1);
+	/* A press searches every row, whatever window it lands in. */
+	(void)atomic_set(&window_only, 0);
 	(void)atomic_set(&window_until, window_deadline());
 	(void)k_work_reschedule(&long_press_work,
 				K_MSEC(CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS));
@@ -1322,6 +1350,7 @@ static void self_thread_fn(void *a, void *b, void *c)
 {
 	struct radiant_self_evict_in evict[SELF_N];
 	enum radiant_self_radio radio[SELF_N];
+	bool retuned[SELF_N];
 	uint32_t last_window = 0u;
 	bool was_open = false;
 	bool opened;
@@ -1573,21 +1602,36 @@ static void self_thread_fn(void *a, void *b, void *c)
 			pick = forced;
 		}
 
-		/* A window opened: it searches from row 0, the Equipment
-		 * Component rows first (self_rows.h, owner ruling 2026-12-20).
+		/* A window opened: it searches from row 0, the first row of
+		 * the bridge's role - the sensor rows, then the Equipment
+		 * Component rows (self_rows.h, owner rulings 2026-12-21) - or,
+		 * for a single-profile window, that profile's rows alone.
 		 * A channel that is not searching forgets its row, so its
 		 * DISCOVER_OPEN below takes one from the cursor; one still
-		 * searching (a press inside an open window) finishes its row.
+		 * searching (a press inside an open window) finishes its row,
+		 * unless this window does not search that row: it is closed
+		 * now, and the next poll opens it on one this window does.
 		 * After the evictions above, so a channel one just freed starts
 		 * from the cursor too. A bound channel keeps its row: it is the
 		 * period configure_pinned_and_open() falls back to. */
+		memset(retuned, 0, sizeof(retuned));
 		if (opened) {
-			self_row_window_opened(&row_cursor);
+			uint8_t only = (uint8_t)atomic_get(&window_only);
+
+			if (self_row_window_opened_only(&row_cursor, only) != 0) {
+				self_row_window_opened(&row_cursor);
+			}
 			for (i = 0u; i < SELF_N; i++) {
-				if (!self[i].open_discover &&
-				    ant_bridge_channel_source(self_channel_index(i)) ==
-					    RADIANT_BINDING_NONE) {
+				if (ant_bridge_channel_source(self_channel_index(i)) !=
+				    RADIANT_BINDING_NONE) {
+					continue;
+				}
+				if (!self[i].open_discover) {
 					self[i].row = SELF_ROW_NONE;
+				} else if (!self_row_allowed(&row_cursor, self[i].row)) {
+					close_one(i);
+					self[i].row = SELF_ROW_NONE;
+					retuned[i] = true;
 				}
 			}
 		}
@@ -1596,7 +1640,7 @@ static void self_thread_fn(void *a, void *b, void *c)
 			uint8_t ch = self_channel_index(i);
 			struct radiant_self_chan_in in;
 
-			if (i == pick) {
+			if (i == pick || retuned[i]) {
 				continue; /* acted on above; re-read next poll */
 			}
 			in.radio = radio[i];
