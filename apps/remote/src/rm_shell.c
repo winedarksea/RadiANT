@@ -16,74 +16,128 @@ static const char *const state_names[] = {
 	"unpaired", "pairing", "joining", "ready", "failed",
 };
 
-#if defined(CONFIG_REMOTE_MULTI)
-static void print_link(const struct shell *sh, const struct rm_link *l)
+/*
+ * The status commands copy what they show under the link mutex and print
+ * after unlocking: shell_print() blocks while the console's host does not
+ * read (a USB CDC port closed mid-output), and the radio's thread takes the
+ * same mutex for every event (as apps/equipment, bench 2026-12-21).
+ */
+struct link_view {
+	uint8_t state;
+	uint8_t device_type;
+	uint16_t devnum;
+	uint8_t slot;
+	uint16_t period;
+	bool session_known;
+	uint32_t session_id;
+	uint32_t counter;
+	uint32_t counter_end;
+	bool has_root;
+	uint8_t last_state;
+	uint8_t last_reason;
+	struct rm_counts n;
+};
+
+/* Under the link mutex. */
+static void link_view(const struct rm_link *l, struct link_view *v)
 {
-	shell_print(sh, "state %s; component 0x%02x #%u slot %u, period %u",
-		    state_names[l->state < ARRAY_SIZE(state_names) ? l->state : 0],
-		    l->p.device_type, l->p.devnum, l->p.slot, l->p.period);
-	shell_print(sh, "session %s%08x, next counter %u (reserved to %u)%s",
-		    l->ctl_ready && l->ctl.have_session ? "" : "unknown, last ", l->p.session_id,
-		    l->ctl_ready ? l->ctl.counter : 0u, l->p.counter_end,
-		    l->p.has_root ? ", root held" : "");
-	shell_print(sh, "inputs: presses %u frames %u failed %u expired %u; commands %u, results "
-		    "%u (refused %u, last state %u reason %u); session asks %u, dropped %u",
-		    l->n.presses, l->n.frames, l->n.failed, l->n.expired, l->n.commands,
-		    l->n.results, l->n.refused, l->last_state, l->last_reason, l->n.session_asks,
-		    l->n.dropped);
+	v->state = (uint8_t)l->state;
+	v->device_type = l->p.device_type;
+	v->devnum = l->p.devnum;
+	v->slot = l->p.slot;
+	v->period = l->p.period;
+	v->session_known = l->ctl_ready && l->ctl.have_session;
+	v->session_id = l->p.session_id;
+	v->counter = l->ctl_ready ? l->ctl.counter : 0u;
+	v->counter_end = l->p.counter_end;
+	v->has_root = l->p.has_root;
+	v->last_state = l->last_state;
+	v->last_reason = l->last_reason;
+	v->n = l->n;
 }
 
-static int cmd_status(const struct shell *sh, size_t argc, char **argv)
+/* Not under the mutex. */
+static void print_link(const struct shell *sh, const struct link_view *v)
+{
+	shell_print(sh, "state %s; component 0x%02x #%u slot %u, period %u",
+		    state_names[v->state < ARRAY_SIZE(state_names) ? v->state : 0],
+		    v->device_type, v->devnum, v->slot, v->period);
+	shell_print(sh, "session %s%08x, next counter %u (reserved to %u)%s",
+		    v->session_known ? "" : "unknown, last ", v->session_id,
+		    v->counter, v->counter_end, v->has_root ? ", root held" : "");
+	shell_print(sh, "inputs: presses %u frames %u failed %u expired %u; commands %u, results "
+		    "%u (refused %u, last state %u reason %u); session asks %u, dropped %u",
+		    v->n.presses, v->n.frames, v->n.failed, v->n.expired, v->n.commands,
+		    v->n.results, v->n.refused, v->last_state, v->last_reason, v->n.session_asks,
+		    v->n.dropped);
+}
+
+static void print_radio(const struct shell *sh)
 {
 	const struct rm_radio_counts *rc = rm_radio_counts();
+
+	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
+		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
+		    rc->refused, rc->queue_full);
+}
+
+#if defined(CONFIG_REMOTE_MULTI)
+static int cmd_status(const struct shell *sh, size_t argc, char **argv)
+{
+	struct link_view links[RM_MULTI_MAX];
+	uint8_t gc_type[RM_MULTI_MAX];
+	struct {
+		uint8_t function;
+		uint8_t route_kind;
+		uint8_t to;
+	} ctrls[RM_CONTROLS_MAX];
+	struct rm_multi_counts mn;
+	uint8_t nlinks, nctrls;
 	struct rm_multi *m;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	m = rm_multi_lock();
-	for (uint8_t i = 0; i < m->n; i++) {
-		shell_print(sh, "pairing %u (gear changer type %u):", i, m->r.gc_type[i]);
-		print_link(sh, &m->link[i]);
+	nlinks = MIN(m->n, (uint8_t)RM_MULTI_MAX);
+	for (uint8_t i = 0; i < nlinks; i++) {
+		gc_type[i] = m->r.gc_type[i];
+		link_view(&m->link[i], &links[i]);
 	}
-	for (uint8_t c = 0; c < m->ncontrols; c++) {
-		shell_print(sh, "control %u fn 0x%02x: route %s -> %u", c, m->controls[c].function,
-			    m->r.route[c] == RM_ROUTE_AUTO ? "auto" :
-			    m->r.route[c] == RM_ROUTE_NONE ? "none" : "set",
-			    rm_multi_route(m, c));
+	nctrls = MIN(m->ncontrols, (uint8_t)RM_CONTROLS_MAX);
+	for (uint8_t c = 0; c < nctrls; c++) {
+		ctrls[c].function = m->controls[c].function;
+		ctrls[c].route_kind = m->r.route[c];
+		ctrls[c].to = rm_multi_route(m, c);
 	}
-	shell_print(sh, "unrouted %u refused %u learned %u", m->n_.unrouted, m->n_.refused,
-		    m->n_.learned);
+	mn = m->n_;
 	rm_unlock();
-	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
-		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
-		    rc->refused, rc->queue_full);
+
+	for (uint8_t i = 0; i < nlinks; i++) {
+		shell_print(sh, "pairing %u (gear changer type %u):", i, gc_type[i]);
+		print_link(sh, &links[i]);
+	}
+	for (uint8_t c = 0; c < nctrls; c++) {
+		shell_print(sh, "control %u fn 0x%02x: route %s -> %u", c, ctrls[c].function,
+			    ctrls[c].route_kind == RM_ROUTE_AUTO ? "auto" :
+			    ctrls[c].route_kind == RM_ROUTE_NONE ? "none" : "set",
+			    ctrls[c].to);
+	}
+	shell_print(sh, "unrouted %u refused %u learned %u", mn.unrouted, mn.refused,
+		    mn.learned);
+	print_radio(sh);
 	return 0;
 }
 #else
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
-	const struct rm_radio_counts *rc = rm_radio_counts();
-	struct rm_link *l;
+	struct link_view v;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	l = rm_lock();
-	shell_print(sh, "state %s; component 0x%02x #%u slot %u, period %u",
-		    state_names[l->state < ARRAY_SIZE(state_names) ? l->state : 0],
-		    l->p.device_type, l->p.devnum, l->p.slot, l->p.period);
-	shell_print(sh, "session %s%08x, next counter %u (reserved to %u)%s",
-		    l->ctl_ready && l->ctl.have_session ? "" : "unknown, last ", l->p.session_id,
-		    l->ctl_ready ? l->ctl.counter : 0u, l->p.counter_end,
-		    l->p.has_root ? ", root held" : "");
-	shell_print(sh, "inputs: presses %u frames %u failed %u expired %u; commands %u, results "
-		    "%u (refused %u, last state %u reason %u); session asks %u, dropped %u",
-		    l->n.presses, l->n.frames, l->n.failed, l->n.expired, l->n.commands,
-		    l->n.results, l->n.refused, l->last_state, l->last_reason, l->n.session_asks,
-		    l->n.dropped);
+	link_view(rm_lock(), &v);
 	rm_unlock();
-	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
-		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
-		    rc->refused, rc->queue_full);
+	print_link(sh, &v);
+	print_radio(sh);
 	return 0;
 }
 #endif

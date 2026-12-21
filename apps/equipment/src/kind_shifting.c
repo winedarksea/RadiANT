@@ -1952,6 +1952,9 @@ static int num_arg(const struct shell *sh, const char *s, unsigned long max,
 	return 0;
 }
 
+/* Copied under eq_lock() and printed after eq_unlock(), as eq_shell.c:
+ * shell_print() blocks while the console's host does not read, and the
+ * radio's thread takes the same lock for every slot. */
 static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 {
 	struct radiant_act_shifting_p1 p1;
@@ -1959,6 +1962,35 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	uint8_t raw[8];
 	struct eq_glue *g;
 	int trim;
+	bool position_lost;
+#if defined(FWD_PRIMARY)
+	bool f_have;
+	uint16_t f_devnum;
+	uint8_t f_slot;
+	const char *f_state;
+	struct eq_fwd_counts f_n;
+	int f_store_rc;
+#if defined(GPAIR_REAR)
+	const char *g_state;
+	bool g_open;
+	int g_rc;
+	uint32_t g_dropped;
+#endif
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	uint8_t m_slot;
+	struct eq_fwd_counts m_n;
+	uint16_t m_rear;
+	bool m_locked;
+	int m_lock_rc;
+	uint8_t m_skipped;
+	uint32_t m_skips;
+#if defined(GPAIR_FRONT)
+	bool w_open;
+	int64_t w_left;
+	bool w_joined;
+#endif
+#endif
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
@@ -1968,11 +2000,48 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	radiant_act_shifting_page2_raw(&g->core, raw);
 	(void)radiant_act_shifting_p2_decode(raw, &p2);
 	trim = radiant_act_shifting_front_trim(&g->core, eq_now());
+	position_lost = gc.position_lost;
+#if defined(FWD_PRIMARY)
+	f_have = fwd_have;
+	f_devnum = fwd_rec.devnum;
+	f_slot = fwd_rec.slot;
+	f_state = eq_fwd_primary_ready(&fwd) ? "ready"
+		  : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_FAILED
+			  ? "not confirmed: group again"
+		  : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_PENDING
+			  ? "confirming the grouping"
+		  : fwd.ctl.have_session ? "asking control"
+					 : "no session";
+	f_n = fwd.n;
+	f_store_rc = fwd_store_rc;
+#if defined(GPAIR_REAR)
+	g_state = eq_gpair_state_name(gp.state);
+	g_open = gp_open;
+	g_rc = gp_rc;
+	g_dropped = gp_dropped;
+#endif
+#endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	m_slot = mem.slot;
+	m_n = mem.n;
+	m_rear = eq_fwd_lock_devnum(&lst_lock, mem.slot,
+				    CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM);
+	m_locked = eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u;
+	m_lock_rc = lst_lock_rc;
+	m_skipped = lst_skip.n;
+	m_skips = lst_skips;
+#if defined(GPAIR_FRONT)
+	w_left = core->window_until - eq_now();
+	w_open = core->window == RADIANT_ACT_WINDOW_APP && w_left > 0;
+	w_joined = gp_joined;
+#endif
+#endif
 	eq_unlock();
+
 	shell_print(sh, "gear %u of %u, requested %u%s, mode %u%s%s, shifts %u, "
 		    "last state %u", p1.gear, p1.gear_count, p1.requested_gear,
 		    p1.moving ? " moving" : "", p1.mode, p1.fault ? ", fault" : "",
-		    gc.position_lost ? ", position unknown" : "",
+		    position_lost ? ", position unknown" : "",
 		    p1.shift_count, p1.last_procedure);
 	shell_print(sh, "trim %d, refused easier %u harder %u, failed %u, "
 		    "source %u, heard gear %d", p2.trim, p2.refused_easier,
@@ -1986,52 +2055,35 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		    front.reachable ? "" : " (unreachable)", front.n);
 #endif
 #if defined(FWD_PRIMARY)
-	(void)eq_lock();
-	if (fwd_have) {
+	if (f_have) {
 		shell_print(sh, "member #%u slot %u: %s, %u forwarded, %u bursts, "
 			    "%u heard, %u results, %u refused, store %d",
-			    fwd_rec.devnum, fwd_rec.slot,
-			    eq_fwd_primary_ready(&fwd) ? "ready"
-			    : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_FAILED
-				    ? "not confirmed: group again"
-			    : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_PENDING
-				    ? "confirming the grouping"
-			    : fwd.ctl.have_session ? "asking control"
-						   : "no session",
-			    fwd.n.commands, fwd.n.sent, fwd.n.heard,
-			    fwd.n.results, fwd.n.refused, fwd_store_rc);
+			    f_devnum, f_slot, f_state, f_n.commands, f_n.sent,
+			    f_n.heard, f_n.results, f_n.refused, f_store_rc);
 	} else {
 		shell_print(sh, "no member: eq gear member <devnum> <slot> <key>");
 	}
 #if defined(GPAIR_REAR)
 	shell_print(sh, "grouping: %s, search channel %s (rc %d), %u dropped",
-		    eq_gpair_state_name(gp.state), gp_open ? "open" : "closed",
-		    gp_rc, gp_dropped);
+		    g_state, g_open ? "open" : "closed", g_rc, g_dropped);
 #endif
-	eq_unlock();
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
-	(void)eq_lock();
 	shell_print(sh, "primary's slot %u: %u commands, %u sent up, %u failed, "
-		    "%u dropped", mem.slot, mem.n.received, mem.n.relayed,
-		    mem.n.up_failed, mem.n.up_dropped);
-	shell_print(sh, "listening to rear #%u%s (store %d)",
-		    eq_fwd_lock_devnum(&lst_lock, mem.slot,
-				       CONFIG_EQUIPMENT_SHIFTING_REAR_DEVNUM),
-		    eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
-			    ? ", locked to the grouped rear"
-			    : "", lst_lock_rc);
+		    "%u dropped", m_slot, m_n.received, m_n.relayed,
+		    m_n.up_failed, m_n.up_dropped);
+	shell_print(sh, "listening to rear #%u%s (store %d)", m_rear,
+		    m_locked ? ", locked to the grouped rear" : "", m_lock_rc);
 	shell_print(sh, "rears skipped: %u now, %u reopens (not locked %d s on)",
-		    lst_skip.n, lst_skips, EQ_FWD_SKIP_MS / 1000);
+		    m_skipped, m_skips, EQ_FWD_SKIP_MS / 1000);
 #if defined(GPAIR_FRONT)
-	if (core->window == RADIANT_ACT_WINDOW_APP && core->window_until > eq_now()) {
+	if (w_open) {
 		shell_print(sh, "grouping: app window open, %lld s left",
-			    (long long)((core->window_until - eq_now()) / 1000));
+			    (long long)(w_left / 1000));
 	} else {
-		shell_print(sh, "grouping: %s", gp_joined ? "joined" : "no window");
+		shell_print(sh, "grouping: %s", w_joined ? "joined" : "no window");
 	}
 #endif
-	eq_unlock();
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
 	shell_print(sh, "0x22 leader: open rc %d, %u slots, %u dropped", ldr_rc,

@@ -187,6 +187,14 @@ reads.
 
 ### Fixed
 
+- The equipment and remote shells no longer print while holding the
+  component's lock. `eq gear` (and `rm status` on a remote) printed under
+  the lock that the radio's thread takes every slot; a USB console that
+  stopped reading blocked the print and froze the component. They now copy
+  what they show and print after unlocking, as `eq status` already did, and
+  `tools/test_shell_unlocked.py` checks the sources for a print under the
+  lock.
+
 - The MQTT bridge's pairing window now searches the whole profile table.
   Each self channel stepped its own search profile by one, so the free
   channels searched neighbouring rows and moved together one row per search

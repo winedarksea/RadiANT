@@ -541,23 +541,39 @@ static const char *const state_names[] = {
 	"idle", "advertising", "connected", "joining", "ready", "failed",
 };
 
+/* Copied under rm_mutex and printed after unlocking: shell_print() blocks
+ * while the console's host does not read, and the BLE thread takes the same
+ * mutex for every event (as apps/equipment, bench 2026-12-21). */
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
+	enum rm_ble_state state;
+	bool pairing;
+	uint8_t joined, described, seq, last_result;
+	uint32_t idle_ms;
+	struct rm_ble_counts n;
+
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+	state = ble.state;
+	pairing = ble.pairing;
+	joined = ble.r.joined;
+	described = ble.r.described;
+	seq = ble.seq;
+	idle_ms = ble.idle_ms;
+	last_result = ble.last_result;
+	n = ble.n;
+	k_mutex_unlock(&rm_mutex);
+
 	shell_print(sh, "state %s%s; joined %u, described rev %u, next seq %u, idle end %u s",
-		    state_names[ble.state < ARRAY_SIZE(state_names) ? ble.state : 0],
-		    ble.pairing ? " (pairing call)" : "", ble.r.joined, ble.r.described,
-		    ble.seq, ble.idle_ms / 1000u);
+		    state_names[state < ARRAY_SIZE(state_names) ? state : 0],
+		    pairing ? " (pairing call)" : "", joined, described, seq, idle_ms / 1000u);
 	shell_print(sh, "presses %u writes %u resends %u results %u refused %u (last 0x%02x) "
 		    "expired %u dropped %u; missed %u unknown %u; connects %u idle ends %u "
 		    "lost %u resets %u drained %u; queue full %u",
-		    ble.n.presses, ble.n.writes, ble.n.resends, ble.n.results, ble.n.refused,
-		    ble.last_result, ble.n.expired, ble.n.dropped, ble.n.missed, ble.n.unknown,
-		    ble.n.connects, ble.n.idle_ends, ble.n.lost, ble.n.resets, ble.n.drained,
-		    (uint32_t)atomic_get(&queue_full));
-	k_mutex_unlock(&rm_mutex);
+		    n.presses, n.writes, n.resends, n.results, n.refused, last_result,
+		    n.expired, n.dropped, n.missed, n.unknown, n.connects, n.idle_ends,
+		    n.lost, n.resets, n.drained, (uint32_t)atomic_get(&queue_full));
 	return 0;
 }
 
