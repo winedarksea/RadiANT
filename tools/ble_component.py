@@ -212,7 +212,7 @@ async def _wait(inbox, char, sleep, until, timeout=ANSWER_WAIT_S, step=0.05):
 async def _bond(client, add, pair_level):
     try:
         bonded = await client.pair(protection_level=pair_level)
-        add(Check("bonding", bool(bonded) is not False,
+        add(Check("bonding", bonded is not False,
                   "bonded, encrypted" if bonded is not False else
                   "pair() returned False (is the app window open?)"))
         return bonded is not False

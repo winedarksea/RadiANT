@@ -193,6 +193,30 @@ class Checks(unittest.TestCase):
         self.assertFalse(checks["control point"].ok)
         self.assertNotIn("racp report", checks)
 
+    def test_pair_returning_none_is_bonded(self):
+        """Bleak's pair() on Windows returns None, not True: the bond held
+        (no exception), so the check passes as its text says."""
+        def hook(client):
+            real_pair = client.pair
+
+            async def pair(**kw):
+                await real_pair(**kw)
+                return None
+            client.pair = pair
+        checks = self.run_checks(model(), client_hook=hook)
+        self.assertTrue(checks["bonding"].ok)
+        self.assertEqual(checks["bonding"].detail, "bonded, encrypted")
+        self.assertTrue(checks["control point"].ok)
+
+    def test_pair_returning_false_fails_bonding(self):
+        def hook(client):
+            async def pair(**kw):
+                return False
+            client.pair = pair
+        checks = self.run_checks(model(), client_hook=hook)
+        self.assertFalse(checks["bonding"].ok)
+        self.assertNotIn("control point", checks)
+
     def test_level4_for_everything_bonds_first(self):
         """CONFIG_RADIANT_BLE_ECOMP_L4_ALL (10.2): Feature is refused open,
         the run bonds at level 4 first and every check passes."""
