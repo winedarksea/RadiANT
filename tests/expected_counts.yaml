@@ -751,7 +751,9 @@ min_scenarios: 94
 # counter, dongle_thread.act_link +3: 31616 + 3.
 # 2026-12-21 (bluefin ec7t, wip/ec-7t): dongle_thread.self_rows 9 -> 15 (sensor rows
 # first, the single-profile window, the pairing/set text): 31619 + 6.
-min_testcases: 31625
+# 2026-12-21 (bluefin e8a, wip/ec-8a): a state document waits for a page 1 heard after
+# a terminal result, dongle_thread.act_ctrl +2: 31625 + 2.
+min_testcases: 31627
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1845,7 +1847,9 @@ min_cases.remote.ble: 30
 # (review 12), a held brake not cancelled (review 10).
 # 2026-12-19 (bluefin d7d, wip/ec-7d): +3, review d55671e7 finding 09 (a tire page 1 older
 # than 10 s does not join a new page 2; either order; the pair forgotten on silence).
-min_cases.dongle_thread.act_ctrl: 43
+# 2026-12-21 (bluefin e8a, wip/ec-8a): +2, a state document older than a terminal result
+# is held for the next page 1 (bounded).
+min_cases.dongle_thread.act_ctrl: 45
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;

@@ -569,6 +569,10 @@ static void io_result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
 {
 	struct ec_slot *s = user;
 
+	if (radiant_act_state_terminal(state)) {
+		/* the state document waits for a page 1 heard after it */
+		act_view_result(&s->view, k_uptime_get());
+	}
 	if (act_coord_is_tag(tag)) {
 		(void)act_coord_member_result(&coord, tag, state, reason);
 		return;
@@ -1431,7 +1435,7 @@ static bool next_out(int64_t now, char *topic, size_t tcap, char *json, size_t j
 		struct ec_slot *s = &slots[i];
 
 		if (s->src == RADIANT_BINDING_NONE || !s->state_due ||
-		    now - s->state_t < STATE_MIN_MS) {
+		    now - s->state_t < STATE_MIN_MS || act_view_held(&s->view, now)) {
 			continue;
 		}
 		s->state_due = false;

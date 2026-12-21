@@ -1419,6 +1419,73 @@ ZTEST(act_text, test_view_json)
 	zassert_is_null(strstr(out, "\"role\""), "%s", out);
 }
 
+/* A terminal result after the newest page 1: the state document waits for
+ * a page 1 heard after it (bench 2026-12-21: "move_to 0 completed" on
+ * act/result, then a document still "speed":3,"changing":1 from the page 1
+ * of the move, age_ms 481). */
+ZTEST(act_text, test_view_held_after_terminal_result)
+{
+	struct act_view v;
+	struct radiant_act_fan_page1 p = { .requested = 0, .speed = 3, .changing = true,
+					   .request_present = true };
+	struct radiant_act_p48 d = { .kind = 8, .session_id = 7 };
+	uint8_t page[8];
+	char out[700];
+
+	act_view_init(&v, &act_kind_fan);
+	radiant_act_fan_page1_encode(&p, page);
+	act_view_hear(&v, 1000, page);
+	zassert_false(act_view_held(&v, 1000), "no result yet");
+	act_view_result(&v, 1480);
+	/* the old dongle published this document here, after the result */
+	zassert_true(act_view_held(&v, 1481), "page 1 from before the result");
+	zassert_true(act_view_json(&v, 1481, 1, "ready", RADIANT_ACT_ROLE_NONE, out,
+				   sizeof(out)) > 0);
+	zassert_not_null(strstr(out, "\"changing\":1"), "%s", out);
+	/* page 48 or a record is not the page 1 it waits for */
+	radiant_act_p48_encode(&d, page);
+	act_view_hear(&v, 1600, page);
+	zassert_true(act_view_held(&v, 1600));
+	/* the next page 1: the document goes, showing the move's end */
+	p.speed = 0;
+	p.changing = false;
+	p.last_state = RADIANT_ACT_COMPLETED;
+	radiant_act_fan_page1_encode(&p, page);
+	act_view_hear(&v, 1700, page);
+	zassert_false(act_view_held(&v, 1700));
+	zassert_true(act_view_json(&v, 1700, 1, "ready", RADIANT_ACT_ROLE_NONE, out,
+				   sizeof(out)) > 0);
+	zassert_not_null(strstr(out, "\"speed\":0"), "%s", out);
+	zassert_not_null(strstr(out, "\"changing\":0"), "%s", out);
+	/* a page 1 in the same millisecond as the result, heard after it, counts */
+	act_view_result(&v, 2000);
+	zassert_true(act_view_held(&v, 2000));
+	act_view_hear(&v, 2000, page);
+	zassert_false(act_view_held(&v, 2000));
+}
+
+/* The wait ends after ACT_VIEW_HOLD_MS with no page 1 (age_ms tells); with
+ * no page 1 ever heard there is nothing older to hold back. */
+ZTEST(act_text, test_view_hold_bounded)
+{
+	struct act_view v;
+	struct radiant_act_fan_page1 p = { .speed = 3, .changing = true };
+	uint8_t page[8];
+
+	act_view_init(&v, &act_kind_fan);
+	act_view_result(&v, 100);
+	zassert_false(act_view_held(&v, 101), "no page 1 heard");
+	radiant_act_fan_page1_encode(&p, page);
+	act_view_hear(&v, 200, page);
+	zassert_false(act_view_held(&v, 201), "page 1 after the result");
+	act_view_result(&v, 300);
+	zassert_true(act_view_held(&v, 300 + ACT_VIEW_HOLD_MS - 1));
+	zassert_false(act_view_held(&v, 300 + ACT_VIEW_HOLD_MS));
+	/* a clock read before the result was taken (another thread): held */
+	act_view_result(&v, 5000);
+	zassert_true(act_view_held(&v, 4990));
+}
+
 /* ── A slot's transmit buffers (act_tx.h) ──────────────────────────────────── */
 
 /* A radio that takes `accept` blocks and then refuses, keeping a pointer to

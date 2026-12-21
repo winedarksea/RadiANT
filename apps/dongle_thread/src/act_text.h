@@ -139,6 +139,9 @@ void act_text_uuid(uint64_t uuid, char out[17]);
 
 #define ACT_VIEW_RECORDS 4u
 #define ACT_VIEW_STALE_MS 10000   /* a record not heard again for this long */
+/* The longest a state document waits, after a terminal result, for a page 1
+ * heard after it (act_view_held()). */
+#define ACT_VIEW_HOLD_MS 2000
 
 struct act_view_record {
 	bool used;
@@ -151,6 +154,10 @@ struct act_view {
 	bool have1;
 	uint8_t page1[8];
 	int64_t heard1;            /* when page 1 was last heard */
+	uint32_t n1;               /* page 1s heard */
+	bool result_hold;          /* a terminal result since page 1 n1 */
+	uint32_t result_n1;        /* n1 when it was heard */
+	int64_t result_t;
 	struct act_view_record rec[ACT_VIEW_RECORDS];
 	bool have48;
 	uint32_t session_id;
@@ -164,6 +171,15 @@ struct act_view {
 void act_view_init(struct act_view *v, const struct act_kind *k);
 /* A broadcast page of the component (8 bytes). */
 void act_view_hear(struct act_view *v, int64_t now, const uint8_t page[8]);
+/* A terminal result of the component's was heard at `now`: the page 1 held
+ * is from before it (bench 2026-12-21: "move_to 0 completed", then a
+ * document still "changing" from the page 1 of the move). */
+void act_view_result(struct act_view *v, int64_t now);
+/* True while the next state document waits: a terminal result came after
+ * the newest page 1, and less than ACT_VIEW_HOLD_MS ago. A document never
+ * goes out older than a result published before it while page 1 still
+ * comes; once it stops coming, its "age_ms" says how old the page is. */
+bool act_view_held(const struct act_view *v, int64_t now);
 /* The state document: {"kind":8,"devnum":n,"page1":{<page 1 by the kind's
  * field names>},"age_ms":<since page 1 was heard>,"link":"ready","role":n,
  * "session":n,"records":[{"q":1,"value":..,"validity":"valid","source":0,

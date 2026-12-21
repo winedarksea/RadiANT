@@ -100,7 +100,8 @@ CONTRACT = {
     # "age_ms": <ms since that page 1 was heard>}. For an aero element
     # page1 holds mode, requested, position, basis, moving, fault,
     # override, at_fallback, request_present, lock, last_state,
-    # decision_reason.
+    # decision_reason. After a terminal act/result the next one waits for a
+    # page 1 heard after that result (at most 2 s; then age_ms tells).
     "state": "radiant/{bridge}/{uuid}/act/state",
     # act_ctrl: a command, plain text, not retained:
     #   <command> [<arg> ...] [reason=<0-255>] [id=<1-65535>]

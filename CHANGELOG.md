@@ -195,6 +195,12 @@ reads.
   `tools/test_shell_unlocked.py` checks the sources for a print under the
   lock.
 
+- The controller dongle could publish a component's `act/state` after its
+  terminal `act/result` with the page 1 from before it: "move_to 0
+  completed", then a document still saying `"changing":1`. After a terminal
+  result the next state document now waits for a page 1 heard after it, for
+  at most 2 s.
+
 - The MQTT bridge's pairing window now searches the whole profile table.
   Each self channel stepped its own search profile by one, so the free
   channels searched neighbouring rows and moved together one row per search

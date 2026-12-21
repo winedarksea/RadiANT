@@ -416,12 +416,30 @@ void act_view_hear(struct act_view *v, int64_t now, const uint8_t page[8])
 	}
 	if (page[0] == RADIANT_ACT_PAGE_STATE) {
 		v->heard1 = now;
+		v->n1++;
 		if (!v->have1 || memcmp(v->page1, page, 8) != 0) {
 			memcpy(v->page1, page, 8);
 			v->have1 = true;
 			v->changed = true;
 		}
 	}
+}
+
+void act_view_result(struct act_view *v, int64_t now)
+{
+	if (v == NULL) {
+		return;
+	}
+	v->result_hold = true;
+	v->result_n1 = v->n1;
+	v->result_t = now;
+}
+
+bool act_view_held(const struct act_view *v, int64_t now)
+{
+	/* no page 1 yet: nothing older to show */
+	return v != NULL && v->have1 && v->result_hold && v->n1 == v->result_n1 &&
+	       now - v->result_t < ACT_VIEW_HOLD_MS;
 }
 
 int act_view_json(struct act_view *v, int64_t now, uint16_t devnum, const char *link,
