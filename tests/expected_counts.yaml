@@ -769,7 +769,10 @@ min_scenarios: 94
 # stop, dongle_thread.act_ctrl +3: 31649 + 48.
 # 2026-12-21 (wip/ec-8f): the fan sink leaves the fan's answer window clear,
 # radiant.fan_sink +1: 31627 + 1.
-min_testcases: 31698
+# 2026-12-21 (wip/ec-8g): a keep-alive is copied until answered, and a gap of T
+# between keep-alives the fan took sends the target again (bench B5 b5_s1c),
+# radiant.fan_sink +2: 31698 + 2.
+min_testcases: 31700
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1524,7 +1527,8 @@ min_cases.radiant.act_aero: 58
 # 2026-12-19 (bluefin p5r, wip/ec-5r): +8, the keep-alive (two) and review fixes
 # A1, A2, A5, A6, A7, A8.
 # 2026-12-21 (wip/ec-8f): +1, the answer window left clear (bench B5).
-min_cases.radiant.fan_sink: 28
+# 2026-12-21 (wip/ec-8g): +2, lost keep-alives copied; an unseen fallback (bench B5).
+min_cases.radiant.fan_sink: 30
 # radiant.act_motion (2026-12-19, bluefin p5r, wip/ec-5r): radiant/tests/act_motion -
 # the motion in flight under the lock, a fault and a low battery: a shift finishes,
 # a tire change stops, and the manufacturer's radiant_act_motion_policy overrides

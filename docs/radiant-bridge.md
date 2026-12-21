@@ -1658,7 +1658,14 @@ a head unit would:
   its tagged answer is the policy itself. The rotation carries subpage 1
   only every few minutes, so until it has been heard the query asks for it
   every 5 s. A fan that holds is sent no keep-alive; with no strap worn
-  none is sent, and *T* runs out as it should.
+  none is sent, and *T* runs out as it should. A keep-alive whose tagged
+  answer is not heard is copied under its counter, as a command is, until
+  2.52 s. And when the fan answers a keep-alive first sent *T* or more after
+  the last command it is known to have taken, it may have stopped by rule
+  unseen - that keep-alive cleared *at fallback* before any page 1 showed
+  it - so the sink sends its target again (bench 2026-12-21, B5: keep-alives
+  sent once, two lost in a row, the fan at 0 % while the sink held
+  "sent 100").
 - **A new session of the fan** (page 48 shows another id). The command in
   flight belongs to the old session and is dropped (a `STOP` stays owed);
   the sink takes control again and sends its target as a new command. The

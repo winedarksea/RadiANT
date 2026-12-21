@@ -598,6 +598,18 @@ int radiant_act_ctl_ask_burst(struct radiant_act_ctl *c, int64_t now_ms,
 	return burst(c, counter, p->max_age_code, age, p->body, p->body_len, out);
 }
 
+bool radiant_act_ctl_tagged(const struct radiant_act_ctl *c, uint32_t counter,
+			    const uint8_t data[16])
+{
+	struct radiant_act_peer peer;
+
+	if (!c->have_session) {
+		return false;
+	}
+	peer = peer_of(c);
+	return radiant_act_tagged_page_verify(&c->k_sess, &peer, counter, data);
+}
+
 bool radiant_act_ctl_seen(const struct radiant_act_ctl *c, uint32_t counter,
 			  int64_t *seen_ms, bool *running)
 {

@@ -100,6 +100,8 @@ static void forget_fan_state(struct radiant_fan_sink *fs)
 	fs->refused = -1;
 	fs->overridden = false;
 	fs->ov_by_refusal = false;
+	fs->ka_out = false;
+	fs->have_took = false;
 }
 
 void radiant_fan_sink_init(struct radiant_fan_sink *fs,
@@ -235,6 +237,7 @@ static bool command(struct radiant_fan_sink *fs, int64_t now,
 	fs->own_i = (uint8_t)((fs->own_i + 1u) % RADIANT_FAN_SINK_OWN);
 	fs->have_tx = true;
 	fs->last_tx_ms = now;
+	fs->ka_out = false; /* this one keeps the fan's timer now */
 	fs->pending = true;
 	fs->pend_counter = counter;
 	fs->pend_op = body[0];
@@ -418,17 +421,60 @@ static void sync_session(struct radiant_fan_sink *fs)
 	forget_fan_state(fs);
 }
 
+/* A tagged answer shows the fan took `counter` (on this slot, the sink's or
+ * the application's: either keeps the fan's timer). The fan's communication
+ * loss runs from the last command it took; that command was first sent no
+ * later, and this answer comes no sooner than the next one taken. So two
+ * taken commands first sent T or more apart may have let T pass at the fan
+ * - it stopped by rule - though page 1 never showed it: the next command
+ * taken clears *at fallback* at once, perhaps before any page 1 goes (bench
+ * 2026-12-21, B5: the fan at 0 % from 100 % at run time 437 s, the sink
+ * holding "sent 100"). The target goes again; a fan still at it completes
+ * it as *already there*. */
+static void fan_took(struct radiant_fan_sink *fs, int64_t now, uint32_t counter)
+{
+	int64_t t0 = -1;
+
+	if (counter == fs->ka_counter) {
+		fs->ka_out = false;
+	}
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		const struct radiant_act_ctl_proc *p = &fs->ctl->procs[i];
+
+		if (p->used && p->counter == counter) {
+			t0 = p->t0_ms;
+		}
+	}
+	if (t0 < 0 || (fs->have_took && counter <= fs->took_counter)) {
+		return; /* unknown, or a later answer of one counted */
+	}
+	/* Only a keep-alive's: a speed command sets the speed itself, and the
+	 * application's on a shared controller is not the sink's to undo. */
+	if (fs->have_took && counter == fs->ka_counter && fs->comm_safe &&
+	    fs->sent > 0 && now - fs->took_ms >= 1000 * (int64_t)fs->comm_t_s) {
+		fs->sent = -1;
+		fs->st.comm_gaps++;
+	}
+	fs->have_took = true;
+	fs->took_counter = counter;
+	fs->took_ms = t0;
+}
+
 int radiant_fan_sink_hear(struct radiant_fan_sink *fs, int64_t now_ms,
 			  const uint8_t *data, size_t len, uint32_t *counter)
 {
+	uint32_t got = 0;
 	int r;
 
 	if (fs->ctl == NULL) {
 		return -ENODEV;
 	}
-	r = radiant_act_ctl_hear(fs->ctl, now_ms, data, len, counter);
+	r = radiant_act_ctl_hear(fs->ctl, now_ms, data, len, &got);
 	if (r < 0) {
 		return r;
+	}
+	if (r == 1 && counter != NULL) {
+		*counter = got;
 	}
 	fs->heard = true;
 	fs->heard_ms = now_ms;
@@ -492,6 +538,14 @@ int radiant_fan_sink_hear(struct radiant_fan_sink *fs, int64_t now_ms,
 					p49.policy.t_s != 0xFFFFu;
 			fs->comm_t_s = p49.policy.t_s;
 		}
+		/* a keep-alive's answer is the page it asked for, tagged */
+		if (len == 16u && fs->ka_counter != 0u &&
+		    radiant_act_ctl_tagged(fs->ctl, fs->ka_counter, data)) {
+			fan_took(fs, now_ms, fs->ka_counter);
+		}
+	}
+	if (r == 1) {
+		fan_took(fs, now_ms, got);
 	}
 	check_pending(fs, now_ms);
 	return r;
@@ -543,7 +597,8 @@ static bool rate_ok(const struct radiant_fan_sink *fs, int64_t now)
  * nothing the fan records) whenever nothing else went out for T/3. Its answer
  * is the policy itself, heard like any page 49: the rotation carries subpage 1
  * only every few minutes, so until it is known the query asks for it every
- * RADIANT_FAN_SINK_POLICY_ASK_MS. Not waited for. */
+ * RADIANT_FAN_SINK_POLICY_ASK_MS. Not waited for (a speed command due goes
+ * ahead of it), but copied until its tagged answer is heard. */
 static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
 {
 	struct radiant_act_p70 q = {
@@ -563,6 +618,24 @@ static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
 	if ((fs->comm_known && !fs->comm_safe) || !fs->controlling ||
 	    target < 0) {
 		return;
+	}
+	if (fs->ka_out) {
+		/* Its answer not heard: a copy under the same counter, as a
+		 * command's, until 2.52 s. A copy of one the fan took is
+		 * answered from its result; one it never took keeps its timer
+		 * as the first would have (bench 2026-12-21, B5: 27 of 60
+		 * bursts broken, and a keep-alive sent once). */
+		if (now - fs->ka_tx_ms < RADIANT_FAN_SINK_RETRY_MS) {
+			return;
+		}
+		if (radiant_act_ctl_retransmit(fs->ctl, now, fs->ka_counter,
+					       burst) == 0) {
+			fs->ka_tx_ms = now;
+			fs->st.retries++;
+			send_burst(fs, now, burst);
+			return;
+		}
+		fs->ka_out = false;
 	}
 	if (!fs->comm_known) {
 		every = RADIANT_FAN_SINK_POLICY_ASK_MS;
@@ -589,6 +662,9 @@ static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
 	fs->own_i = (uint8_t)((fs->own_i + 1u) % RADIANT_FAN_SINK_OWN);
 	fs->have_tx = true;
 	fs->last_tx_ms = now;
+	fs->ka_out = true;
+	fs->ka_counter = counter;
+	fs->ka_tx_ms = now;
 	fs->st.keepalives++;
 	send_burst(fs, now, burst);
 }

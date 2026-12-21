@@ -69,7 +69,14 @@
  *     itself: until one is heard (page 49 subpage 1 comes only every few
  *     minutes in the rotation) the sink asks every
  *     RADIANT_FAN_SINK_POLICY_ASK_MS. A fan that holds on communication loss
- *     is sent no keep-alive.
+ *     is sent no keep-alive. A keep-alive is copied, as a command is, until
+ *     its tagged answer is heard (bench 2026-12-21, B5: with copies never
+ *     sent, two keep-alives lost in a row let T pass; the fan stopped by
+ *     rule, the third cleared *at fallback* before any page 1 showed it,
+ *     and the sink held "sent 100" over a stopped fan). And whenever two
+ *     commands the fan is known to have taken (tagged answers) were first
+ *     sent T or more apart, the fan may have stopped by rule unseen: the
+ *     target goes again (a fan already there completes it as *already*).
  *   - A command is retransmitted every RADIANT_FAN_SINK_RETRY_MS until the
  *     fan answers it (any tagged page 33) or the controller gives it up at
  *     2.52 s, and no burst of the sink's goes out within that time of one
@@ -192,6 +199,9 @@ struct radiant_fan_sink_status {
 	uint32_t commands;     /* speed and stop commands sent (not retries) */
 	uint32_t retries;
 	uint32_t keepalives;   /* page 49 queries sent to keep the fan's timer */
+	/* T or more between two commands the fan is known to have taken: it
+	 * may have stopped by rule unseen, so the target went again */
+	uint32_t comm_gaps;
 };
 
 struct radiant_fan_sink {
@@ -240,6 +250,15 @@ struct radiant_fan_sink {
 	uint16_t comm_t_s;
 	bool have_tx;
 	int64_t last_tx_ms;      /* the last command first sent, any kind */
+	/* the keep-alive whose answer has not been heard: copies of it */
+	bool ka_out;
+	uint32_t ka_counter;
+	int64_t ka_tx_ms;        /* its last copy */
+	/* the newest command a tagged answer shows the fan took, and when it
+	 * was first sent: no later than the fan took it */
+	bool have_took;
+	uint32_t took_counter;
+	int64_t took_ms;
 	/* the last burst of any kind (a copy too), and whether its answer may
 	 * still be on its way: the next burst leaves that window clear */
 	int64_t air_ms;

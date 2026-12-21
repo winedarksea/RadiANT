@@ -749,16 +749,18 @@ static void fan_trace(void)
 	    st.controlling == last.controlling && st.fan_heard == last.fan_heard &&
 	    st.overridden == last.overridden && st.sent == last.sent &&
 	    st.last_opcode == last.last_opcode && st.last_state == last.last_state &&
-	    st.last_reason == last.last_reason && st.commands == last.commands) {
+	    st.last_reason == last.last_reason && st.commands == last.commands &&
+	    st.comm_gaps == last.comm_gaps) {
 		return;
 	}
 	last = st;
 	have_last = true;
 	LOG_INF("fan sink: level %u target %d sent %d, control %u heard %u override %u; "
-		"last 0x%02x %u/%u; commands %u retries %u keep-alives %u",
+		"last 0x%02x %u/%u; commands %u retries %u keep-alives %u gaps %u",
 		st.level, st.target, st.sent, st.controlling, st.fan_heard, st.overridden,
 		st.last_opcode, st.last_state, st.last_reason, (unsigned int)st.commands,
-		(unsigned int)st.retries, (unsigned int)st.keepalives);
+		(unsigned int)st.retries, (unsigned int)st.keepalives,
+		(unsigned int)st.comm_gaps);
 }
 
 static void fan_poll(int64_t now)

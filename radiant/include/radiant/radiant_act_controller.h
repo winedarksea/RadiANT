@@ -202,6 +202,13 @@ int radiant_act_ctl_ask(struct radiant_act_ctl *c, int64_t now_ms,
 int radiant_act_ctl_ask_burst(struct radiant_act_ctl *c, int64_t now_ms,
 			      uint32_t counter, uint8_t out[24]);
 
+/* Whether a tagged page (16 bytes) is the component's answer to `counter`
+ * in the current session: any page, not only page 33 (a Query's answer is
+ * the page it asked for). Sets nothing: radiant_act_ctl_hear() keeps the
+ * results. */
+bool radiant_act_ctl_tagged(const struct radiant_act_ctl *c, uint32_t counter,
+			    const uint8_t data[16]);
+
 /*
  * Whether the broadcast page 33 has named `counter` (outstanding) since it
  * was sent: true, when it last did, and whether that page showed it still

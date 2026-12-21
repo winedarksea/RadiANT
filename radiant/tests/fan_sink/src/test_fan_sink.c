@@ -55,6 +55,10 @@ struct fx {
 	bool up_to_fan;          /* bridge -> fan */
 	bool up_to_bridge;       /* fan -> bridge */
 	bool drop_page1;         /* fan -> bridge: page 1 lost */
+	/* fan -> bridge: a page 1 showing *at fallback* lost (bench 2026-12-21,
+	 * B5: none ever reached the bridge) */
+	bool hide_fallback;
+	int drop_queries;        /* bridge -> fan: the next this many Query bursts lost */
 	/* The air of one channel: a burst handed to the radio goes in the next
 	 * window, one a window, and a burst of ours in a window where the fan
 	 * sends a tagged answer (two packets) breaks both (bench 2026-12-21). */
@@ -105,6 +109,11 @@ static void send(void *user, const uint8_t burst[24])
 	zassert_ok(radiant_act_cmd_decode(burst, 24, &s->h));
 	memcpy(s->body, &burst[8], 8);
 	s->reached = f->up_to_fan;
+	if (s->body[0] == RADIANT_ACT_OP_QUERY && f->drop_queries > 0) {
+		f->drop_queries--;
+		s->reached = false;
+		return;
+	}
 	if (f->air_model) {
 		zassert_true(f->nair < (int)ARRAY_SIZE(f->air), "air queue full");
 		memcpy(f->air[f->nair++], burst, 24);
@@ -169,7 +178,9 @@ static void period(void)
 		fx.broken += 2;
 	}
 	if (tx.npackets > 0 && fx.up_to_bridge && !collide &&
-	    !(fx.drop_page1 && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE)) {
+	    !(fx.drop_page1 && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE) &&
+	    !(fx.hide_fallback && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE &&
+	      (tx.packets[0][4] & 0x20u) != 0u)) {
 		memcpy(buf, tx.packets[0], 8);
 		if (tx.npackets == 2) {
 			memcpy(&buf[8], tx.packets[1], 8);
@@ -1151,4 +1162,66 @@ ZTEST(fan_sink, test_answer_window_left_clear)
 	zassert_equal(distinct_op(RADIANT_ACT_OP_REQUEST_CONTROL), 1, "%d Request Control",
 		      distinct_op(RADIANT_ACT_OP_REQUEST_CONTROL));
 	zassert_true(fx.broken <= 4, "%d lost to collisions", fx.broken);
+}
+
+/* Bench 2026-12-21, B5 (b5_s1c): zone 3 held the fan at 100 % on keep-alives
+ * alone, 27 of the bridge's 60 bursts broke on the air, and each keep-alive
+ * went once. Two lost in a row: the third goes T/3 x 3 after the last the
+ * fan took - a hair past its T - so the fan stopped by rule just before it,
+ * and it cleared *at fallback* before any page 1 showed the bit. The fan
+ * ramped to 0 % and stayed there; the sink held "sent 100". A keep-alive
+ * whose answer is not heard is copied, as a command is: the fan never
+ * stops. */
+ZTEST(fan_sink, test_lost_keepalives_do_not_stop_the_fan)
+{
+	start_fan(true);
+	fx.hide_fallback = true;
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(30000);
+	zassert_equal(fx.fan.requested, 100);
+	zassert_true(status().keepalives >= 2, "%u", status().keepalives);
+
+	fx.drop_queries = 2;
+	for (int i = 0; i < 60000 / PERIOD_MS; i++) {
+		period();
+		zassert_equal(fx.fan.requested, 100, "the fan stopped at %lld ms",
+			      (long long)fx.now);
+	}
+	zassert_equal(fx.drop_queries, 0, "the keep-alives were not sent");
+	zassert_false(fx.core.at_fallback);
+	zassert_equal(status().sent, 100);
+	zassert_equal(status().comm_gaps, 0u);
+}
+
+/* The same with every copy of two keep-alives lost: the fan stops by rule
+ * and the next keep-alive it takes clears *at fallback* unseen. Its answer
+ * comes T or more after the keep-alive before it was first sent, so the
+ * sink sends the target again, once. */
+ZTEST(fan_sink, test_unseen_fallback_target_again)
+{
+	int moves;
+	uint8_t lowest = 100;
+
+	start_fan(true);
+	fx.hide_fallback = true;
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(30000);
+	zassert_equal(fx.fan.requested, 100);
+	moves = distinct_op(RADIANT_ACT_OP_MOVE_TO);
+
+	fx.drop_queries = 6; /* two keep-alives, three copies each */
+	for (int i = 0; i < 60000 / PERIOD_MS; i++) {
+		period();
+		lowest = MIN(lowest, fx.fan.requested);
+	}
+	zassert_equal(fx.drop_queries, 0, "the keep-alives were not sent");
+	zassert_equal(lowest, 0, "never fell back");
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+	zassert_false(fx.core.at_fallback);
+	zassert_equal(status().comm_gaps, 1u, "%u", status().comm_gaps);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_MOVE_TO), moves + 1, "%d moves",
+		      distinct_op(RADIANT_ACT_OP_MOVE_TO) - moves);
+	zassert_equal(status().sent, 100);
 }
