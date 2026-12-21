@@ -143,3 +143,122 @@ int eq_ble_start(struct eq_glue *g)
 	LOG_INF("BLE: Equipment Component service, kind %u", eq_kind.kind);
 	return 0;
 }
+
+#if defined(CONFIG_EQUIPMENT_BLE_LINK_DIAG)
+/* Bench diagnostic (CONFIG_EQUIPMENT_BLE_LINK_DIAG): the links' parameters
+ * on the log, and `eq link` to list them or ask the central for others. */
+#include <stdlib.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/shell/shell.h>
+
+static void diag_connected(struct bt_conn *conn, uint8_t err)
+{
+	struct bt_conn_info info;
+
+	if (err == 0u && bt_conn_get_info(conn, &info) == 0) {
+		LOG_INF("LINKDIAG up int=%u lat=%u to=%u", info.le.interval,
+			info.le.latency, info.le.timeout);
+	}
+}
+
+static void diag_disconnected(struct bt_conn *conn, uint8_t reason)
+{
+	ARG_UNUSED(conn);
+	LOG_INF("LINKDIAG down reason=0x%02x", reason);
+}
+
+static void diag_updated(struct bt_conn *conn, uint16_t interval,
+			 uint16_t latency, uint16_t timeout)
+{
+	ARG_UNUSED(conn);
+	LOG_INF("LINKDIAG param int=%u lat=%u to=%u", interval, latency, timeout);
+}
+
+BT_CONN_CB_DEFINE(eq_link_diag_cb) = {
+	.connected = diag_connected,
+	.disconnected = diag_disconnected,
+	.le_param_updated = diag_updated,
+};
+
+struct diag_req {
+	const struct shell *sh;
+	struct bt_le_conn_param p;
+	bool set;
+};
+
+static void diag_each(struct bt_conn *conn, void *data)
+{
+	struct diag_req *r = data;
+	struct bt_conn_info info;
+
+	if (bt_conn_get_info(conn, &info) != 0 ||
+	    info.state != BT_CONN_STATE_CONNECTED) {
+		return;
+	}
+	shell_print(r->sh, "link role=%u int=%u lat=%u to=%u sec=%u", info.role,
+		    info.le.interval, info.le.latency, info.le.timeout,
+		    (unsigned)bt_conn_get_security(conn));
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+	shell_print(r->sh, "  phy tx=%u rx=%u", info.le.phy->tx_phy, info.le.phy->rx_phy);
+#endif
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+	shell_print(r->sh, "  dle tx=%u/%u rx=%u/%u", info.le.data_len->tx_max_len,
+		    info.le.data_len->tx_max_time, info.le.data_len->rx_max_len,
+		    info.le.data_len->rx_max_time);
+#endif
+	if (r->set) {
+		shell_print(r->sh, "update -> %d", bt_conn_le_param_update(conn, &r->p));
+	}
+}
+
+static int cmd_link(const struct shell *sh, size_t argc, char **argv)
+{
+	struct diag_req r = {.sh = sh};
+
+	if (argc >= 3) {
+		r.set = true;
+		r.p.interval_min = (uint16_t)strtoul(argv[1], NULL, 0);
+		r.p.interval_max = (uint16_t)strtoul(argv[2], NULL, 0);
+		r.p.latency = argc >= 4 ? (uint16_t)strtoul(argv[3], NULL, 0) : 0u;
+		r.p.timeout = argc >= 5 ? (uint16_t)strtoul(argv[4], NULL, 0) : 400u;
+	}
+	bt_conn_foreach(BT_CONN_TYPE_LE, diag_each, &r);
+	return 0;
+}
+
+SHELL_SUBCMD_ADD((eq), link, NULL,
+		 "[min max [lat] [to]]: BLE links (diagnostic)", cmd_link, 1, 4);
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+void radiant_gate_mpsl_probe_arm(void);
+uint32_t radiant_gate_mpsl_probe_count(void);
+bool radiant_gate_mpsl_probe_get(uint32_t i, uint32_t *start, int32_t *notice_us,
+				 uint32_t *len_us, uint8_t *flags);
+
+/* `eq probe`: the gate's next 480 requests, start/notice/length/outcome. */
+static int cmd_probe(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	radiant_gate_mpsl_probe_arm();
+	for (int k = 0; k < 100 && radiant_gate_mpsl_probe_count() < 480u; k++) {
+		k_msleep(50);
+	}
+	k_msleep(50);
+	for (uint32_t i = 0;; i++) {
+		uint32_t start, len;
+		int32_t notice;
+		uint8_t flags;
+
+		if (!radiant_gate_mpsl_probe_get(i, &start, &notice, &len, &flags)) {
+			break;
+		}
+		shell_print(sh, "PRB %u %d %u %02x", start, notice, len, flags);
+	}
+	shell_print(sh, "PRB end");
+	return 0;
+}
+
+SHELL_SUBCMD_ADD((eq), probe, NULL, "gate request probe (diagnostic)", cmd_probe, 1, 0);
+#endif
+#endif /* CONFIG_EQUIPMENT_BLE_LINK_DIAG */

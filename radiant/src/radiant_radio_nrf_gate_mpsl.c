@@ -342,6 +342,10 @@ struct sess {
 	 */
 	bool           placed_extendable;
 	bool           placed_high_prio;
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+	/* Bench probe (radiant_gate_mpsl_probe_*): 1 + the entry of the placed request, or 0. */
+	uint16_t       probe_idx;
+#endif
 	struct next_grant ng;
 	/* MPSL's notice at placement: start - now. */
 	int32_t        notice_us;
@@ -368,6 +372,60 @@ struct sess {
 };
 
 static struct sess ss[NSESS];
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+/*
+ * Bench probe: one capture of the next PROBE_N placed requests, each with its
+ * start (low 32 bits of radiant_radio_now()), notice, length and outcome, read
+ * back by radiant_gate_mpsl_probe_get(). Armed by radiant_gate_mpsl_probe_arm().
+ */
+#define PROBE_N 480u
+#define PROBE_BLOCKED  0x01u
+#define PROBE_GRANTED  0x02u
+#define PROBE_HIGH     0x04u
+#define PROBE_TXG      0x08u
+#define PROBE_XT_FAIL  0x10u
+#define PROBE_XT_OK    0x20u
+#define PROBE_SESS1    0x40u
+static struct {
+	uint32_t start;
+	int32_t  notice_us;
+	uint32_t len_us;
+	uint8_t  flags;
+} probe[PROBE_N];
+static volatile uint32_t probe_at = PROBE_N;
+static volatile uint16_t probe_live;
+
+void radiant_gate_mpsl_probe_arm(void)
+{
+	probe_live = 0u;
+	probe_at = 0u;
+}
+
+uint32_t radiant_gate_mpsl_probe_count(void)
+{
+	return probe_at;
+}
+
+bool radiant_gate_mpsl_probe_get(uint32_t i, uint32_t *start, int32_t *notice_us,
+				 uint32_t *len_us, uint8_t *flags)
+{
+	if (i >= PROBE_N || i >= probe_at) {
+		return false;
+	}
+	*start = probe[i].start;
+	*notice_us = probe[i].notice_us;
+	*len_us = probe[i].len_us;
+	*flags = probe[i].flags;
+	return true;
+}
+#define PROBE_MARK(s, f)                                                     \
+	do {                                                                 \
+		if ((s)->probe_idx != 0u) {                                  \
+			probe[(s)->probe_idx - 1u].flags |= (f);             \
+		}                                                            \
+	} while (0)
+#endif
 
 static bool build_normal(struct sess *s, radiant_time_t start, radiant_time_t end,
 			 uint64_t len, bool extendable, bool no_extend,
@@ -1432,6 +1490,23 @@ static void place_one(struct sess *s)
 	s->placed_extendable = s->ng.extendable;
 	s->placed_high_prio = s->ng.high_prio;
 	s->notice_us = (int32_t)(int64_t)(s->r_start - radiant_radio_now());
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+	s->probe_idx = 0u;
+	if (probe_at < PROBE_N && s->req.request_type == MPSL_TIMESLOT_REQ_TYPE_NORMAL) {
+		const uint32_t k = probe_at++;
+
+		probe[k].start = (uint32_t)s->r_start;
+		probe[k].notice_us = s->notice_us;
+		probe[k].len_us = s->req.params.normal.length_us;
+		probe[k].flags = (uint8_t)((s->ng.high_prio ? PROBE_HIGH : 0u) |
+					   (sess_idx(s) != 0u ? PROBE_SESS1 : 0u)
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+					   | (s->ng.xt_want_len_us != 0u ? PROBE_TXG : 0u)
+#endif
+					   );
+		s->probe_idx = (uint16_t)(k + 1u);
+	}
+#endif
 	s->mpsl_owes = true;
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
 	{
@@ -1773,6 +1848,11 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 #endif
 		stats.granted++;
 		GSTAT(s->n_granted++);
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+		PROBE_MARK(s, PROBE_GRANTED);
+		probe_live = s->probe_idx;
+		s->probe_idx = 0u;
+#endif
 		/* Answered: the session accepts a new request. See struct sess::mpsl_owes. */
 		s->mpsl_owes = false;
 		s->blocked_run = 0u;
@@ -2089,6 +2169,11 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 			 * elastic chain's success, so its run counters are left alone. */
 			g.xt_inflight = false;
 			stats.xt_ok++;
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+			if (probe_live != 0u) {
+				probe[probe_live - 1u].flags |= PROBE_XT_OK;
+			}
+#endif
 			g.granted_len_us += g.ext_step_us;
 			g.grant_end += (radiant_time_t)g.ext_step_us;
 			if (!g.release_wanted) {
@@ -2138,6 +2223,11 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 			g.xt_inflight = false;
 			g.xt_refused = true;
 			stats.xt_failed++;
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+			if (probe_live != 0u) {
+				probe[probe_live - 1u].flags |= PROBE_XT_FAIL;
+			}
+#endif
 			if (!g.release_wanted) {
 				nrf_timer_cc_set(MPSL_TIMER0, NRF_TIMER_CC_CHANNEL0,
 						 t0_end_at());
@@ -2198,6 +2288,10 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		if (signal == MPSL_TIMESLOT_SIGNAL_BLOCKED) {
 			stats.blocked++;
 			GSTAT(s->n_blocked++);
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
+			PROBE_MARK(s, PROBE_BLOCKED);
+			s->probe_idx = 0u;
+#endif
 			if (s->placed_high_prio) {
 				stats.hi_blocked++;
 			}

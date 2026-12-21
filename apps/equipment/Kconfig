@@ -115,6 +115,18 @@ config EQUIPMENT_BLE_CONN_INTERVAL_UNITS
 	  for, down to 7.5 ms, and a BLE remote keeps the peripheral
 	  latency it asks for to sleep between presses (apps/remote).
 
+config EQUIPMENT_BLE_LINK_DIAG
+	bool "DIAGNOSTIC: log BLE link parameters, `eq link` shell command"
+	depends on EQUIPMENT_BLE && EQUIPMENT_SHELL
+	help
+	  Bench only. Logs each connection's interval, latency and timeout
+	  when it comes up or changes, and adds `eq link` (list the links)
+	  and `eq link <min> <max> [latency] [timeout]` (ask the central for
+	  those parameters, 1.25 ms and 10 ms units). With
+	  RADIANT_GATE_MPSL_STATS_LOG also `eq probe`: the MPSL gate's next
+	  480 timeslot requests, each with its start, notice, length and
+	  outcome (granted, BLOCKED, follow-on extension granted or refused).
+
 config EQUIPMENT_DEVICE_NUMBER
 	int "device number (0: from the chip's id)"
 	range 0 65535
