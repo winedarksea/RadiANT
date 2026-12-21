@@ -301,10 +301,11 @@ The 1 s connection-interval floor that dual products apply
 The interval is set **per kind, by its latency class** (owner ruling
 2026-12-19):
 
-| Kinds | Interval the component asks for (PPCP) | Floor |
-|---|---|---|
-| Gear changer, dropper, suspension, aero element (class A or B) | 15 ms | None: the central's choice, down to 7.5 ms; a BLE remote keeps the peripheral latency it asks for |
-| Tire, fan, strength, brake summary | 1 s | 1 s: a central's request below it, with peripheral latency or with a short timeout is rewritten to 1 s, latency 0 (`RADIANT_BLE_CONN_POLICY`) |
+| Kinds | Interval the component asks for (PPCP) | Peripheral latency it asks for | Floor |
+|---|---|---|---|
+| Gear changer, dropper, suspension (class A or B, 120 Hz RadiANT master) | 15 ms | 3 with RadiANT on the MPSL gate (owner ruling 2026-12-20), else 0 | None: the central's choice, down to 7.5 ms; a BLE remote keeps the peripheral latency it asks for |
+| Aero element (class A or B) | 15 ms | 0 | As above |
+| Tire, fan, strength, brake summary | 1 s | 0 | 1 s: a central's request below it, with peripheral latency or with a short timeout is rewritten to 1 s, latency 0 (`RADIANT_BLE_CONN_POLICY`) |
 
 `apps/equipment` takes both from the kind
 (`CONFIG_EQUIPMENT_BLE_CONN_INTERVAL_UNITS`, its default from
@@ -331,7 +332,21 @@ at a 15 ms interval, latency 0, a gear changer sends about 97 of its 120 slots
 a second instead of 91 (bench 2026-12-20,
 [record](evidence/bench/2026-12-20-mpsl-120hz-connected.md)). The rest is the
 interval itself: a 30 ms interval, or peripheral latency 1 at 15 ms, gave about
-108 a second, and latency 3 about 114.
+108 a second, and latency 3 about 114 (93 % of the direct image's frames, as
+good as an idle link). So the dual-radio builds of those kinds ask for
+**peripheral latency 3** at 15 ms (`CONFIG_BT_PERIPHERAL_PREF_LATENCY`, owner
+ruling 2026-12-20): the component skips the events it has nothing to send in,
+and a skipped event is not booked. Its own notifications and indications still
+go at the next event; a central's write waits up to 60 ms (four intervals)
+when the component has nothing to send. The aero element, which runs no
+120 Hz master, and the single-radio builds keep latency 0.
+The latency is in PPCP from the start, and the host asks the central for it
+5 s after connecting (`BT_GAP_AUTO_UPDATE_CONN_PARAMS`), not only after
+encryption as section 5.4 advises a BLE remote. That advice is for a remote's
+long effective interval (seconds): here a skipped stretch is at most 60 ms,
+far inside the 4 s supervision timeout and SMP's 30 s, and the link layer
+resends anything the component slept through. A central that asks for other
+parameters gets them; nothing rewrites them on these kinds.
 A class A or B link may also use Bluetooth 6.2 Shorter Connection Intervals
 when both ends support them. The declared class must hold without them
 ([radiant-shifting.md](radiant-shifting.md) section 8).
@@ -392,7 +407,8 @@ What the bench adds for such a link:
   reserves the whole interval makes its links collide for minutes at a time.
 - **Connect at peripheral latency 0 and raise it after encryption.** A remote
   that sleeps through events while the link is being encrypted can miss a
-  packet and then sleep for seconds.
+  packet and then sleep for seconds. (A component that asks for a few events
+  of latency, as the fast kinds do in section 5.3, need not wait.)
 
 **A component that speaks RadiANT:**
 

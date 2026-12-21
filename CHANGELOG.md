@@ -60,7 +60,11 @@ reads.
   until bench block B0 has measured them on air. Those builds also cap the
   BLE controller at 27-byte PDUs (`CONFIG_BT_CTLR_DATA_LENGTH_MAX`): a
   connection event's reservation then refuses fewer 120 Hz slots (at a
-  15 ms interval, about 97 of 120 sent a second instead of 91).
+  15 ms interval, about 97 of 120 sent a second instead of 91), and ask
+  for peripheral latency 3 at that interval
+  (`CONFIG_BT_PERIPHERAL_PREF_LATENCY`, owner ruling 2026-12-20): about 114
+  a second, as good as an idle link, for a central's write waiting up to
+  60 ms.
 
 - Equipment Component host tools: `tools/ant_component_control.py`
   (pairing, every command, history, presets and groups over RadiANT

@@ -307,8 +307,10 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   each connection event refuses every transmit request that meets its
   reservation, so a 15 ms link, latency 0, leaves about 91 slots a second; the
   27-byte controller data length (implied on those builds) brings it to about
-  97. Owner decision open: the interval or peripheral latency for the class A/B
-  kinds (30 ms or latency 1: about 108 a second; latency 3: about 114). Still
+  97. Owner ruling 2026-12-20: those builds ask for peripheral latency 3 at
+  15 ms (`CONFIG_BT_PERIPHERAL_PREF_LATENCY`, about 114 a second in the
+  record's `eq link` arm); to confirm on air with the shipped image (PPCP and
+  the host's 5 s update, PC central and a phone). Still
   to run: the inbound burst arm in a quieter room (no MPSL-specific loss found;
   the direct control itself scored 74-96).
   B0 must measure bursts both ways on MPSL (`ant_ack_pair.py` against the Garmin

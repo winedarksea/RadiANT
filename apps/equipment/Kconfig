@@ -98,7 +98,13 @@ config EQUIPMENT_MPSL_FAST_MASTER
 	  With BLE it also caps the controller's data length at 27 bytes
 	  (BT_CTLR_DATA_LENGTH_MAX, below; 2026-12-20): a connection event
 	  then refuses fewer frames (set CONFIG_BT_CTLR_DATA_LENGTH_MAX=69
-	  to take it back out).
+	  to take it back out), and a class A or B kind (gear changer,
+	  dropper, suspension) asks for peripheral latency 3 at its 15 ms
+	  interval (BT_PERIPHERAL_PREF_LATENCY, below; owner ruling
+	  2026-12-20): a skipped connection event is not booked, so the
+	  link refuses few frames; a central's write waits up to 60 ms when
+	  the component has nothing to send (set
+	  CONFIG_BT_PERIPHERAL_PREF_LATENCY=0 to take it back out).
 	  Single-radio builds and the slower kinds are unchanged.
 
 config EQUIPMENT_BLE_CONN_INTERVAL_UNITS
@@ -234,7 +240,20 @@ config BT_PERIPHERAL_PREF_MIN_INT
 config BT_PERIPHERAL_PREF_MAX_INT
 	default EQUIPMENT_BLE_CONN_INTERVAL_UNITS if EQUIPMENT_BLE
 
+# Peripheral latency 3 on the fast-master dual builds (owner ruling
+# 2026-12-20; bench docs/evidence/bench/2026-12-20-mpsl-120hz-connected.md):
+# the controller books a peripheral connection event an interval ahead and
+# MPSL refuses every 120 Hz transmit that meets it; an event the peripheral
+# skips is not booked. At 15 ms, latency 3 the master sent about 114 of its
+# 120 slots a second (93 % of the direct image's frames, as good as idle)
+# against about 97 at latency 0. A central's write waits up to 60 ms when the
+# component has nothing to send. EQUIPMENT_BLE_FAST_LINK keeps the stub's
+# grid build (1 s interval, policy on, which rewrites latency to 0) at 0.
+# Asked for in PPCP and in the host's own update request 5 s after
+# connecting (BT_GAP_AUTO_UPDATE_CONN_PARAMS); a central that asks for
+# other parameters gets them (no policy on these kinds).
 config BT_PERIPHERAL_PREF_LATENCY
+	default 3 if EQUIPMENT_MPSL_FAST_MASTER && EQUIPMENT_BLE && EQUIPMENT_BLE_FAST_LINK
 	default 0 if EQUIPMENT_BLE
 
 config BT_PERIPHERAL_PREF_TIMEOUT

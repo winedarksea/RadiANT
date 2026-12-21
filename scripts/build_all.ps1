@@ -687,8 +687,9 @@ $matterTargets = @(
 # Asserted on every row: the radio HAL (.config read-back, as everywhere in
 # this file), and per radio overlay -
 #   dual:   both radios, the MPSL gate, the SDC, grant extension and the two
-#           reserves it selects; ADAPTIVE_LEAD, TX_GROW and the 27-byte
-#           controller data length exactly on the standby-grid kinds
+#           reserves it selects; ADAPTIVE_LEAD, TX_GROW, the 27-byte
+#           controller data length and peripheral latency 3 (owner ruling
+#           2026-12-20) exactly on the standby-grid kinds
 #           (EQUIPMENT_MPSL_FAST_MASTER's implies and defaults fail
 #           silently);
 #   ant:    RadiANT only, no BT, no MPSL gate and no grant extension;
@@ -743,7 +744,7 @@ function New-EcEquipmentRow([hashtable]$d, [string]$radio, [string]$dir, [string
         'dual' {
             $conf = "dual.conf;$($d.dev).conf;$($d.ble)"
             $lead = @('CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y', 'CONFIG_RADIANT_GATE_MPSL_TX_GROW=y',
-                      'CONFIG_BT_CTLR_DATA_LENGTH_MAX=27')
+                      'CONFIG_BT_CTLR_DATA_LENGTH_MAX=27', 'CONFIG_BT_PERIPHERAL_PREF_LATENCY=3')
             $asserts = $ecDualAsserts + $kindLines + @("CONFIG_RADIANT_BLE_ECOMP_KIND=$($d.id)")
             $refuse = @()
             if ($d.fast) { $asserts += $lead } else { $refuse += $lead }

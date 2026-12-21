@@ -43,6 +43,12 @@ LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 #if defined(CONFIG_RADIANT_BLE_CONN_POLICY) && defined(CONFIG_BT_GAP_PERIPHERAL_PREF_PARAMS)
 BUILD_ASSERT(CONFIG_BT_PERIPHERAL_PREF_MIN_INT >= CONFIG_RADIANT_BLE_CONN_MIN_INTERVAL_UNITS,
 	     "the PPCP interval is below the policy's own floor");
+/* The policy rewrites a central's request with latency to latency 0, so the
+ * component's own request (PPCP, the 5 s update) must not ask for any. The
+ * fast-master class A/B builds ask for latency 3 (owner ruling 2026-12-20)
+ * and have no policy. */
+BUILD_ASSERT(CONFIG_BT_PERIPHERAL_PREF_LATENCY == 0,
+	     "PPCP asks for peripheral latency the policy would rewrite to 0");
 #endif
 
 static const struct bt_le_adv_param adv_param =
