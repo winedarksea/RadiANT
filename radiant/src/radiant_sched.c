@@ -107,7 +107,8 @@ struct sched_slot {
 	/* Air time the owner may still need after this op ends; carried
 	 * verbatim to the HAL request, see radiant_radio_hal.h. */
 	uint16_t            follow_on_us;
-	/* struct radiant_sched_rx::burst_tail_us, a bounded receive only. */
+	/* struct radiant_sched_rx::burst_tail_us of a bounded receive, or
+	 * struct radiant_sched_tx::burst_tail_us of a transmit. */
 	uint16_t            burst_tail_us;
 	uint32_t            chunk_us;
 	/* Energy detect only: per-index ceiling. Kept apart from chunk_us. */
@@ -758,9 +759,12 @@ static bool tail_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail
 {
 	radiant_time_t reach;
 	radiant_time_t own;
+	/* A transmit's last instant is its t_sync; it sets no t_end. */
+	const radiant_time_t last = (s.ch[c].kind == (uint8_t)SLOT_TX) ?
+					    s.ch[c].t_start : s.ch[c].t_end;
 
 	reach = now + (radiant_time_t)fo + (radiant_time_t)tail + arm_lead();
-	own = s.ch[c].t_end + (radiant_time_t)fo + (radiant_time_t)tail + arm_lead();
+	own = last + (radiant_time_t)fo + (radiant_time_t)tail + arm_lead();
 	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
 		const struct sched_slot *m = &s.ch[k];
 
@@ -816,6 +820,28 @@ static radiant_time_t booked_air_end(const struct sched_slot *sl, radiant_time_t
 		}
 	}
 	return 0u;
+}
+
+/*
+ * Does transmit c lie in a live booking of its own channel's tracked window?
+ * Such a transmit (a slave's reply, 2190 us past the window's frame) is served
+ * from that booking's air, tail and all, and asks for nothing more: a longer
+ * request would only collide with it. The window's close plus the largest
+ * follow-on any operation reserves bounds where the reply can be.
+ */
+static bool tx_in_window_booking(uint8_t c)
+{
+	const struct sched_slot *sl = &s.ch[c];
+
+	for (uint32_t i = 0u; i < RADIANT_SCHED_BOOK_MAX; i++) {
+		if (s.bk[i].used && s.bk[i].kind == (uint8_t)SLOT_RX &&
+		    s.bk[i].ch == c && sl->t_start >= s.bk[i].open &&
+		    sl->t_start <= t_fwd(s.bk[i].close,
+					 RADIANT_RADIO_FOLLOW_ON_MAX_US)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /*
@@ -915,6 +941,23 @@ static int book_slot(uint8_t c)
 		req.body_len = sl->body_len;
 		req.t_sync_at = sl->t_start;
 		req.follow_on_us = sl->follow_on_us;
+		/*
+		 * The transmit that starts a slave's burst took its channel's slot
+		 * from the tracked window that would have asked for the burst's
+		 * air. In that window's live booking it rides that air, tail and
+		 * all, exactly as before. Booked on its own it asks for the air
+		 * itself: without it a grant that cannot grow (MPSL beside an
+		 * 802.15.4 receiver) ends after packet 0's acknowledgement window,
+		 * and packet 1, posted from that acknowledgement 1550 us later,
+		 * is MISSED with the radio idle. Refused as the window's is when
+		 * the air would reach another committed operation.
+		 */
+		if (sl->burst_tail_us != 0u && !tx_in_window_booking(c) &&
+		    tail_clear(c, radiant_radio_now(), sl->follow_on_us,
+			       sl->burst_tail_us)) {
+			req.book_tail_us = sl->burst_tail_us;
+			s.stats.burst_tail++;
+		}
 		open = sl->t_start;
 		close = sl->t_start;
 		rc = radiant_radio_book(NULL, &req);
@@ -2622,6 +2665,23 @@ static enum step arm_next(radiant_time_t earliest)
 	}
 
 	if (tx_ch >= 0) {
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+		/*
+		 * As arm_rx_leader()'s Phase 4 F1, for the transmit that starts a
+		 * burst only: booked before it is armed, so its grant holds the
+		 * burst's air (book_slot()). Armed fresh it would ask for its own
+		 * follow-on alone. One in its own window's live booking is armed
+		 * into that booking, as before. Every other transmit is armed as
+		 * before.
+		 */
+		const struct sched_slot *tsl = &s.ch[tx_ch];
+
+		if (booking() && tsl->burst_tail_us != 0u && !is_booked(tsl) &&
+		    !in_reserve(tsl) && tsl->t_start >= earliest &&
+		    !tx_in_window_booking((uint8_t)tx_ch)) {
+			(void)book_slot((uint8_t)tx_ch);
+		}
+#endif
 		return arm_tx_op((uint8_t)tx_ch);
 	}
 
@@ -3302,6 +3362,7 @@ int radiant_sched_request_tx(uint8_t ch, const struct radiant_sched_tx *req)
 	sl->body_len = req->body_len;
 	sl->power = req->power;
 	sl->follow_on_us = req->follow_on_us;
+	sl->burst_tail_us = req->burst_tail_us;
 	sl->t_start = req->t_sync_at;
 
 	s.dirty = true;

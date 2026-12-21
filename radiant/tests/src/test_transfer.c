@@ -1347,6 +1347,97 @@ ZTEST(transfer, test_a_slaves_packet_0_is_retried_on_the_next_slot)
 	end_of_test();
 }
 
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+/*
+ * A slave's burst on a booking backend (the MPSL gate, ADR 0018 d2). Its
+ * packet 0 goes in the master's reply slot and takes the channel's slot from
+ * the tracked window that would have booked the burst's air
+ * (radiant_ant_channel_burst_air_set()). Beside Thread every grant extension
+ * is refused, so packets after the first have air only if packet 0's own
+ * grant asked for it. Bench 2026-12-21 (b5_s1h, dongle 3df5a119 beside a
+ * Feather fan): 164 of 206 losses on the fan's channel were packet 1 MISSED
+ * with the radio idle right after packet 0 was acknowledged, and the fan
+ * counted 203 bursts broken after their first packet against 176 whole.
+ */
+#define BURST_AIR_US 10530u
+
+static uint16_t on_burst_air_us(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	return (uint16_t)BURST_AIR_US;
+}
+
+static const struct radiant_transfer_ops ops_with_burst_air = {
+	.done = on_done,
+	.rx_data = on_rx_data,
+	.broadcast_payload = on_broadcast_payload,
+	.burst_air_us = on_burst_air_us,
+};
+
+/* packet 0's own reserve: its acknowledgement window */
+static uint32_t packet0_follow_on(void)
+{
+	return RADIANT_TRANSFER_REPLY_US + RADIANT_TRANSFER_ACK_GUARD_US +
+	       radiant_frame_tail_us(radiant_frame_format(RADIANT_FRAME_CFG_TRACKING));
+}
+
+/* A slave with burst air starts a transfer of one `len` block at a reply slot
+ * 30 ms out, on a booking backend with the MPSL gate's leads (a fresh request
+ * needs 24 ms of notice, so the transmit is booked ahead) and nothing else on
+ * the air. Returns the most air past its instant any booking asked for. */
+static uint32_t slave_transfer_booked_air(uint8_t len)
+{
+	struct radiant_transfer_cfg c;
+
+	make_cfg(&c, false, CH_XFER);
+	c.ops = &ops_with_burst_air;
+	zassert_equal(RADIANT_TRANSFER_OK, radiant_transfer_init(&xfer, &c));
+	fake_radio_caps_mut()->booking = true;
+	fake_radio_caps_mut()->min_arm_lead_us = 24000u;
+	fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+	reset_blocks();
+	queue_block(0u, len, RADIANT_TRANSFER_SEG_START | RADIANT_TRANSFER_SEG_END,
+		    0x60u);
+	zassert_equal(RADIANT_TRANSFER_OK,
+		      radiant_transfer_burst_block(&xfer, blocks[0], len,
+						   block_seg[0],
+						   radiant_radio_now() + 30000u));
+	next_block = 1u;
+	commit();
+	return fake_radio_book_stats()->fo_max;
+}
+
+ZTEST(transfer, test_a_slaves_burst_books_the_air_its_later_packets_need)
+{
+	uint32_t air = slave_transfer_booked_air(16u);
+
+	zassert_equal(packet0_follow_on() + BURST_AIR_US, air,
+		      "packet 0's grant holds %u us, not its own %u and packet 1's air",
+		      air, packet0_follow_on());
+	zassert_true(radiant_sched_stats_get()->burst_tail >= 1u);
+	drive();
+	zassert_equal(1u, n_ev);
+	zassert_equal(RADIANT_TRANSFER_EV_TX_COMPLETED, evlog[0].ev, "ev %d",
+		      (int)evlog[0].ev);
+	end_of_test();
+}
+
+/* One packet has no later packets: its transmit is armed as every transmit
+ * always was, on its own request for its acknowledgement window, and books
+ * nothing. */
+ZTEST(transfer, test_a_one_packet_transfer_books_no_burst_air)
+{
+	uint32_t air = slave_transfer_booked_air(8u);
+
+	zassert_equal(0u, air, "booked %u us", air);
+	drive();
+	zassert_equal(1u, n_ev);
+	zassert_equal(RADIANT_TRANSFER_EV_TX_COMPLETED, evlog[0].ev, "ev %d",
+		      (int)evlog[0].ev);
+	end_of_test();
+}
+#endif
+
 /*
  * A master's packet 0 (0x8A) is answered on the slave's SLOT-reply turnaround,
  * not the burst one: a Garmin USB-m answered at +2209 and +2218 us

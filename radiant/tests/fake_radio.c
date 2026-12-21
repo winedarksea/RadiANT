@@ -2251,7 +2251,7 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 		kind = (uint8_t)FAKE_RADIO_ARM_TX;
 		open = tx->t_sync_at;
 		close = tx->t_sync_at;
-		fo = tx->follow_on_us;
+		fo = (uint16_t)(tx->follow_on_us + tx->book_tail_us);
 	}
 	if (fbk_match(kind, open, close, fo) >= 0) {
 		return RADIANT_RADIO_OK_RC; /* already booked */

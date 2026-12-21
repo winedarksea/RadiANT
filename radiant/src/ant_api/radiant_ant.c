@@ -1528,6 +1528,13 @@ static void api_xfer_inbound_ended(void *ctx)
 	api_ch[ch].track_repost = true;
 }
 
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+/* A slave burst's packet 0 asks for the air its channel's tracked windows
+ * ask for (radiant_ant_channel_burst_air_set()), since it takes the
+ * window's slot. Defined with API_BURST_STEP_US below. */
+static uint16_t api_xfer_burst_air_us(void *ctx);
+#endif
+
 static const struct radiant_transfer_ops api_xfer_ops = {
 	.done = api_xfer_done,
 	.rx_data = api_xfer_rx_data,
@@ -1535,6 +1542,9 @@ static const struct radiant_transfer_ops api_xfer_ops = {
 	.retry_t_sync = api_xfer_retry_t_sync,
 	.rx_failed = api_xfer_rx_failed,
 	.inbound_ended = api_xfer_inbound_ended,
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	.burst_air_us = api_xfer_burst_air_us,
+#endif
 #if defined(CONFIG_RADIANT_ACK_FAULTS)
 	.reply_plan = api_xfer_reply_plan,
 #endif
@@ -2703,6 +2713,18 @@ BUILD_ASSERT(RADIANT_TRANSFER_OPENER_REPLY_US + API_FRAME_AIRTIME_US <=
 
 BUILD_ASSERT(API_BURST_AIR_MAX * API_BURST_STEP_US <= UINT16_MAX,
 	     "a burst's air does not fit the scheduler's field");
+
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+static uint16_t api_xfer_burst_air_us(void *ctx)
+{
+	uint8_t ch = (uint8_t)(uintptr_t)ctx;
+
+	if (!api_ch_valid(ch)) {
+		return 0u;
+	}
+	return (uint16_t)(api_ch[ch].burst_air * API_BURST_STEP_US);
+}
+#endif
 
 /*
  * Follow-on reserve of a sweep chunk. A slave channel that can send may hold a

@@ -364,6 +364,15 @@ struct radiant_sched_tx {
 	 * Non-zero on a listening master's own slot, whose turnaround window is
 	 * armed 2.19 ms later from inside the transmit's own completion. */
 	uint16_t                     follow_on_us;
+	/*
+	 * As struct radiant_sched_rx::burst_tail_us, for the transmit that
+	 * starts a burst: a slave's packet 0 takes its channel's slot from the
+	 * tracked window that would have asked for this air, so it asks for it
+	 * itself when it is booked on its own. 0 = none. Not asked for when the
+	 * transmit lies in that window's own live booking, which it rides as
+	 * before. Ignored without booking.
+	 */
+	uint16_t                     burst_tail_us;
 };
 
 /*

@@ -3854,6 +3854,7 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 		to = tx->t_sync_at + (radiant_time_t)(((uint32_t)tx->body_len + 2u) *
 						      US_PER_BYTE);
 		follow_on = tx->follow_on_us;
+		tail = tx->book_tail_us;
 	}
 	rc = gate_book_tail(from, to, follow_on, tail);
 	switch (rc) {

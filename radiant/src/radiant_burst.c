@@ -289,6 +289,21 @@ static int arm_tx(struct radiant_transfer *t, uint8_t ctrl,
 			RADIANT_TRANSFER_ACK_GUARD_US + radiant_frame_tail_us(t->fmt);
 	}
 #endif
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/*
+	 * A slave's packet 0 of a multi-packet burst takes its channel's slot
+	 * from the tracked window that would have booked the burst's air, so it
+	 * carries that air itself, for a booking of its own. Packets after the
+	 * first are armed into the air this books (follow-ons, never booked), a
+	 * master's packet 0 is its own slot, and a one-packet transfer has no
+	 * later packets: none of them asks.
+	 */
+	if (!t->cfg.slot_opener && t->pkt_index == 0u &&
+	    !radiant_ctrl_is_ack(ctrl) && !radiant_ctrl_is_last(ctrl) &&
+	    t->cfg.ops != NULL && t->cfg.ops->burst_air_us != NULL) {
+		req.burst_tail_us = t->cfg.ops->burst_air_us(t->cfg.ctx);
+	}
+#endif
 
 	/* The scheduler, not the radio: this posts an intent against the
 	 * engine's channel slot; the commit happens on the way out of the

@@ -413,6 +413,11 @@ struct radiant_tx_req {
 	 * let it through at the in-grant lead.
 	 */
 	uint16_t                     follow_on_us;
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/* radiant_radio_book() only: as struct radiant_rx_req::book_tail_us, for
+	 * a transmit that starts a burst (struct radiant_sched_tx::burst_tail_us). */
+	uint16_t                     book_tail_us;
+#endif
 };
 
 /*

@@ -622,6 +622,16 @@ struct radiant_transfer_ops {
 	 */
 	void (*inbound_ended)(void *ctx);
 
+	/*
+	 * Optional. The air, in microseconds, a SLAVE's burst needs past its
+	 * packet 0's acknowledgement window (struct radiant_sched_tx::
+	 * burst_tail_us): what the owner asks each tracked window to hold
+	 * for a burst. Asked when packet 0 of a multi-packet burst is armed,
+	 * since that transmit takes the window's slot. NULL or 0: none, as
+	 * before. Thread or radio interrupt context, O(1).
+	 */
+	uint16_t (*burst_air_us)(void *ctx);
+
 #if defined(CONFIG_RADIANT_ACK_FAULTS)
 	/*
 	 * Optional, and a TEST INSTRUMENT ONLY - see CONFIG_RADIANT_ACK_FAULTS.

@@ -4759,6 +4759,54 @@ ZTEST(radiant_sched, test_d2_burst_tail_never_reaches_a_neighbour)
 }
 
 /*
+ * The transmit that starts a slave's burst takes its channel's slot from the
+ * tracked window that books the burst's air (struct radiant_sched_tx::
+ * burst_tail_us). In that window's live booking it is armed into it and asks
+ * for nothing more; booked on its own it asks for the air itself, or packet
+ * 1 has none beside Thread (bench 2026-12-21: packet 1 MISSED with the radio
+ * idle in 164 of 206 losses on the fan's channel).
+ */
+ZTEST(radiant_sched, test_d2_a_burst_transmit_books_its_own_air_only_alone)
+{
+	struct radiant_sched_tx t;
+	radiant_time_t          t0;
+	uint32_t                asked;
+
+	fake_radio_caps_mut()->booking = true;
+	bring_up();
+	t0 = radiant_radio_now() + 40000u;
+	log.follow_on_us[0] = 4150u;
+	log.burst_tail_us[0] = 10530u;
+	post_track(0u, t0, t0 + 500u);
+	zassert_ok(radiant_sched_tick());
+	asked = radiant_sched_stats_get()->burst_tail;
+	zassert_equal(1u, asked, "setup: the window booked no burst air");
+
+	/* Packet 0 in the window's reply slot: in its booking. */
+	tx_req_init(&t, 0u, t0 + RADIANT_TRANSFER_SLOT_REPLY_US);
+	t.follow_on_us = 1960u;
+	t.burst_tail_us = 10530u;
+	zassert_ok(radiant_sched_request_tx(0u, &t));
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(asked, radiant_sched_stats_get()->burst_tail,
+		      "a transmit in its window's booking asked for more air");
+
+	/* Packet 0 with no window booked before it: it asks itself. */
+	/* (a follow-on longer than the window's, so its booking is the
+	 * longest any asked for) */
+	tx_req_init(&t, 1u, t0 + 30000u);
+	t.follow_on_us = 5000u;
+	t.burst_tail_us = 10530u;
+	zassert_ok(radiant_sched_request_tx(1u, &t));
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(asked + 1u, radiant_sched_stats_get()->burst_tail,
+		      "a burst's transmit booked alone asked for no burst air");
+	zassert_equal(5000u + 10530u, fake_radio_book_stats()->fo_max, "fo_max %u",
+		      fake_radio_book_stats()->fo_max);
+	finish();
+}
+
+/*
  * R1 with the follow-on a real tracked channel carries (4150 us, the
  * acknowledged-reply reserve). Each booking holds its window plus that reserve,
  * so a pair closer than about that overlaps, and the arbiter refuses whichever
