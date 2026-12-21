@@ -172,7 +172,9 @@
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL: the app declares level 4).
 # 2026-12-20 (bluefin ec7m, wip/ec-7m): 93, radiant.gate.txg (the gate with
 # CONFIG_RADIANT_GATE_MPSL_TX_GROW: a transmit grown into its follow-on at START).
-min_scenarios: 93
+# 2026-12-20 (bluefin ec7s, wip/ec-7s): 94, dongle_thread.self_rows (the pairing window's
+# discovery rows: Equipment Component rows first, owner ruling 2026-12-20).
+min_scenarios: 94
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -744,7 +746,8 @@ min_scenarios: 93
 # 15 radiant.unit scenarios; radiant_ant_channel_burst_air_set(), +1 in each of the 10
 # radiant.api scenarios; the dongle's pairing candidate, dongle_thread.act_link +2:
 # 31565 + 42.
-min_testcases: 31607
+# 2026-12-20 (bluefin ec7s, wip/ec-7s): dongle_thread.self_rows, new, floor 9: 31607 + 9.
+min_testcases: 31616
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1854,3 +1857,8 @@ min_cases.dongle_thread.act_ctrl: 43
 # join's Request Control, answered while the radio's transfer is open is not resent by a
 # failed transfer event).
 min_cases.dongle_thread.act_link: 29
+# dongle_thread.self_rows (2026-12-20, bluefin ec7s, wip/ec-7s): src/self_rows.h - the
+# Equipment Component rows first and the sensor rows after them in their old order, a
+# window opening restarts at row 0, the cursor's wrap, the builds without the controller,
+# and the "every self channel is tracking a paired sensor" test (false at boot).
+min_cases.dongle_thread.self_rows: 9

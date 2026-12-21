@@ -2066,7 +2066,7 @@ keeps only the `radiant_ant_*` calls.
 | State | Radio | Enters when | Leaves when |
 |---|---|---|---|
 | IDLE | assigned, closed | window closed, unbound | window opens → DISCOVER |
-| DISCOVER | wildcard search, rotating the profile table on each search timeout | window open, unbound | acquired and bound → closed → PINNED; window closes → closed → IDLE |
+| DISCOVER | wildcard search, rotating the profile table on each search timeout. The channels take rows in turn from one cursor, and every window opening starts it at the first row: the Equipment Component rows (with `CONFIG_ANT_DONGLE_ECOMP_CONTROL`), then the sensor rows (`apps/dongle_thread/src/self_rows.h`) | window open, unbound | acquired and bound → closed → PINNED; window closes → closed → IDLE |
 | PINNED | channel ID = the binding's device number, type **and** transmission type; the binding's period; search timeout `0xFF` | bind | eviction |
 
 - **A pinned channel is never unbound by a dropout, a timeout or a stranger.**

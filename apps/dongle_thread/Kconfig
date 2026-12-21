@@ -868,10 +868,11 @@ config ANT_DONGLE_ECOMP_CONTROL
 	  src/act_ctrl.c: the dongle as a RadiANT controller of the Equipment
 	  Components it binds (docs/radiant-actuator.md,
 	  docs/radiant-future-components.md, docs/radiant-strength.md).
-	  src/self_channels.c gets one search row per kind (fan 0x62 at 8192,
+	  src/self_rows.h gets one search row per kind (fan 0x62 at 8192,
 	  brake 0x63, aero 0x64, tire 0x65 and strength 0x66 at 4096, dropper
 	  0x73, suspension 0x74 and gear changer 0x67 at 8190); each costs one search timeout per
-	  sweep. Per bound component: pairing on RadiANT through its
+	  sweep. These rows come first: every pairing window searches them
+	  before the sensor rows. Per bound component: pairing on RadiANT through its
 	  configuration window (started when it binds in the pairing window,
 	  or by "pair" on MQTT), then Request Control and Set Controller Role
 	  (head unit, or bike coordinator); commands, results and a retained

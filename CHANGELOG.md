@@ -156,6 +156,10 @@ reads.
 
 ### Changed
 
+- The controller dongle's pairing window searches the Equipment Component
+  rows first, then the sensor rows, and every window starts again from the
+  first row (owner ruling 2026-12-20). The window is still 60 s.
+
 - Device type `0x62` is now the Equipment Component fan (kind 8). The old
   `0x62` registry row and its device-profiles section are replaced.
 
@@ -180,8 +184,11 @@ reads.
   Each self channel stepped its own search profile by one, so the free
   channels searched neighbouring rows and moved together one row per search
   timeout: a 60 s window never reached the rows near the end of the table,
-  such as the Equipment Components. The channels now take rows in turn, and
-  the next window carries on where the last stopped.
+  such as the Equipment Components. The channels now take rows in turn.
+
+- The MQTT bridge no longer logs "every self channel is tracking a paired
+  sensor" when a pairing window opens at boot, before any channel is
+  assigned, or when the host holds a self channel.
 
 - The controller dongle's pairing with an Equipment Component
   (`pair head_unit|coordinator` on MQTT) could fail with the component's

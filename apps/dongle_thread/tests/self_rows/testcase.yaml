@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The pairing window's discovery rows (src/self_rows.h): the Equipment
+# Component rows first (owner ruling 2026-12-20), the sensor rows after them
+# in their old order, every window starting at row 0, and the "every self
+# channel is tracking a paired sensor" test. Pure: native_sim is the right
+# place.
+#
+# On Windows there is no native_sim (no host C compiler):
+#
+#   .\scripts\run_ztest_hw.ps1 -App apps\dongle_thread\tests\self_rows
+tests:
+  dongle_thread.self_rows:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
