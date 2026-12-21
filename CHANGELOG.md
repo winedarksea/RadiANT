@@ -57,7 +57,10 @@ reads.
   default. `apps/equipment/dual.conf` and `apps/dongle_thread/ecomp.conf`
   turn on grant extension, and the dropper, suspension and gear changer
   builds of `dual.conf` get the adaptive lead and the grown transmit,
-  until bench block B0 has measured them on air.
+  until bench block B0 has measured them on air. Those builds also cap the
+  BLE controller at 27-byte PDUs (`CONFIG_BT_CTLR_DATA_LENGTH_MAX`): a
+  connection event's reservation then refuses fewer 120 Hz slots (at a
+  15 ms interval, about 97 of 120 sent a second instead of 91).
 
 - Equipment Component host tools: `tools/ant_component_control.py`
   (pairing, every command, history, presets and groups over RadiANT

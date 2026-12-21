@@ -302,9 +302,15 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   B0 (2026-12-20) found the 120 Hz master's loss to be MPSL refusing its 6 ms
   requests against the BLE advertiser; `CONFIG_RADIANT_GATE_MPSL_TX_GROW` (implied
   on the standby-grid kinds) took it from 89.8 % to 93.9 % of the direct control
-  (`docs/evidence/bench/2026-12-20-mpsl-120hz-master.md`). Still to run: B0's
-  phone-connected arm, and the inbound burst arm in a quieter room (no
-  MPSL-specific loss found; the direct control itself scored 74-96).
+  (`docs/evidence/bench/2026-12-20-mpsl-120hz-master.md`). The connected arm,
+  run with a PC central (`docs/evidence/bench/2026-12-20-mpsl-120hz-connected.md`):
+  each connection event refuses every transmit request that meets its
+  reservation, so a 15 ms link, latency 0, leaves about 91 slots a second; the
+  27-byte controller data length (implied on those builds) brings it to about
+  97. Owner decision open: the interval or peripheral latency for the class A/B
+  kinds (30 ms or latency 1: about 108 a second; latency 3: about 114). Still
+  to run: the inbound burst arm in a quieter room (no MPSL-specific loss found;
+  the direct control itself scored 74-96).
   B0 must measure bursts both ways on MPSL (`ant_ack_pair.py` against the Garmin
   master and the stick, 100 each, against a direct control) and a 120 Hz MPSL
   master's slot rate with the adaptive lead. Original entry: not built, a scope

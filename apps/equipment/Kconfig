@@ -95,6 +95,10 @@ config EQUIPMENT_MPSL_FAST_MASTER
 	  slot's request is its frame alone, the reply window grown into at
 	  the grant's start, so the BLE advertiser's events refuse fewer
 	  frames (CONFIG_RADIANT_GATE_MPSL_TX_GROW=n takes it back out).
+	  With BLE it also caps the controller's data length at 27 bytes
+	  (BT_CTLR_DATA_LENGTH_MAX, below; 2026-12-20): a connection event
+	  then refuses fewer frames (set CONFIG_BT_CTLR_DATA_LENGTH_MAX=69
+	  to take it back out).
 	  Single-radio builds and the slower kinds are unchanged.
 
 config EQUIPMENT_BLE_CONN_INTERVAL_UNITS
@@ -235,6 +239,18 @@ config BT_PERIPHERAL_PREF_LATENCY
 
 config BT_PERIPHERAL_PREF_TIMEOUT
 	default 400 if EQUIPMENT_BLE
+
+# A standby-grid master beside a BLE connection (bench 2026-12-20, wip/ec-7n):
+# the SoftDevice Controller books each peripheral connection event an interval
+# ahead with room for a whole packet pair at the link's data length, and MPSL
+# refuses every 120 Hz transmit request that meets a booked event. The host
+# raises the data length to the controller's maximum on connecting
+# (BT_AUTO_DATA_LEN_UPDATE), 69 bytes here, which widens each event's booking
+# by about 0.5 ms: at a 15 ms interval the master sent 91 slots a second
+# instead of 97. The component's GATT values are 24 bytes at most (23.2), so
+# a longer PDU would only save a fragment now and then.
+config BT_CTLR_DATA_LENGTH_MAX
+	default 27 if EQUIPMENT_MPSL_FAST_MASTER && EQUIPMENT_BLE
 
 # The policy's floor is the 1 s kinds' only: a class A or B kind has none.
 config RADIANT_BLE_CONN_POLICY

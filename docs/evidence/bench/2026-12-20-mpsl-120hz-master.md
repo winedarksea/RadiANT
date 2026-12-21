@@ -137,4 +137,5 @@ Builds without `CONFIG_RADIANT_GATE_MPSL_TX_GROW` compile the same code as befor
   after boot, disconnect or a pairing window, then about 1 s) would recover most of
   the remainder, at the cost of slower discovery and reconnection while slow.
   Not changed here: it is a product decision.
-- **The phone-connected arm** needs hands.
+- **The phone-connected arm** needs hands. Run later the same day with a PC
+  central instead: [2026-12-20-mpsl-120hz-connected.md](2026-12-20-mpsl-120hz-connected.md).

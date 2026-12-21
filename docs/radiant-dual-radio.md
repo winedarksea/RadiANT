@@ -321,6 +321,17 @@ slot for its frame alone and grow into the reply window at the grant's start
 (`CONFIG_RADIANT_GATE_MPSL_TX_GROW`, implied by `EQUIPMENT_MPSL_FAST_MASTER`):
 B0 found the advertiser refusing one 120 Hz slot in nine against the whole
 6 ms request.
+A connection costs more than the advertiser. Its events are booked an interval
+ahead at the same priority as the master's transmit, which is placed about 5 ms
+ahead, so each event refuses every transmit whose request (1.4 ms) meets the
+time the controller set aside for it. That reservation holds a packet pair at
+the link's data length, so the same builds cap the controller at 27-byte PDUs
+(`CONFIG_BT_CTLR_DATA_LENGTH_MAX`; the host otherwise raises every link to 69):
+at a 15 ms interval, latency 0, a gear changer sends about 97 of its 120 slots
+a second instead of 91 (bench 2026-12-20,
+[record](evidence/bench/2026-12-20-mpsl-120hz-connected.md)). The rest is the
+interval itself: a 30 ms interval, or peripheral latency 1 at 15 ms, gave about
+108 a second, and latency 3 about 114.
 A class A or B link may also use Bluetooth 6.2 Shorter Connection Intervals
 when both ends support them. The declared class must hold without them
 ([radiant-shifting.md](radiant-shifting.md) section 8).

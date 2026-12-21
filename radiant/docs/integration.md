@@ -145,6 +145,19 @@ for the follow-on as an extension when the grant starts; a refused extension cos
 that slot's reply window and the frame still goes out. On the bench that took the
 refused slots from 10.7 % to about 6 %.
 
+A connection's events are refused around the same way, but each one is booked a
+whole interval ahead, so it always wins: every transmit whose request meets the
+time the controller set aside for the event is refused. That time holds a packet
+pair at the link's data length, which Zephyr's host raises to the controller's
+maximum on connecting (`CONFIG_BT_AUTO_DATA_LEN_UPDATE`). If your GATT values are
+short, cap it; at a 15 ms interval, latency 0, this took a 120 Hz master from 91
+to about 97 slots a second
+([bench](../../docs/evidence/bench/2026-12-20-mpsl-120hz-connected.md)):
+
+```
+CONFIG_BT_CTLR_DATA_LENGTH_MAX=27
+```
+
 With these, every slot goes out while Bluetooth is quiet. Count
 `RADIANT_WIRE_EVENT_TX` for a few seconds to check your own build: it should be
 120 a second. A Bluetooth connection at a 7.5 ms interval takes about half of the
