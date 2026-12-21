@@ -760,7 +760,10 @@ min_scenarios: 94
 # window reopened within 60 s carries on, the expiry and the wrap, the single-profile
 # window leaving the carried row, four channels, bridge.conf/matter.conf channel
 # numbers): 31637 + 10.
-min_testcases: 31647
+# 2026-12-21 (wip/ec-8d): a command the broadcast page 33 shows in progress is not ended
+# "unknown" for want of a tagged answer; another counter's end is not its own,
+# dongle_thread.act_link +2: 31647 + 2.
+min_testcases: 31649
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1879,7 +1882,9 @@ min_cases.dongle_thread.act_ctrl: 45
 # failed transfer event).
 # 2026-12-21 (bluefin e7, wip/ec-7r): 32, a lost tagged *completed* asked for again
 # under its own counter (a fast and a slow change) and the asks bounded.
-min_cases.dongle_thread.act_link: 32
+# 2026-12-21 (wip/ec-8d): 34, both tagged answers of a long move lost (bench ids
+# 416/508/510) and the previous counter's end read as nothing of the next command.
+min_cases.dongle_thread.act_link: 34
 # dongle_thread.self_rows (2026-12-20, bluefin ec7s, wip/ec-7s): src/self_rows.h - the
 # Equipment Component rows first and the sensor rows after them in their old order, a
 # window opening restarts at row 0, the cursor's wrap, the builds without the controller,

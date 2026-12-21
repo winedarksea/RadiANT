@@ -51,6 +51,13 @@
  *     it a lost *completed* left the command at *executing* until
  *     ACT_LINK_RUN_MS, then "unknown": the component sends that answer once
  *     (once more only after a failed burst: actuator 14.3).
+ *   - No tagged answer at all, but the broadcast page 33 names the command's
+ *     own counter (radiant_act_ctl_seen()): the component took it. Shown in
+ *     progress, it waits as an accepted command (ACT_LINK_RUN_MS); shown
+ *     ended, ACT_LINK_ANSWER_MS runs from that page while it is asked for.
+ *     Without it, both answers of a move longer than ACT_LINK_ANSWER_MS lost
+ *     ended it "unknown" mid-move (bench 2026-12-21). Untagged, so never a
+ *     result: a forged page can hold a command for ACT_LINK_RUN_MS at most.
  *   - The session: page 48 sets it. A new id makes radiant_act_ctl_hear()
  *     fail what was outstanding with *restart* (section 9); this link reports
  *     each such command once, failed: restart, and does NOT send it again (a

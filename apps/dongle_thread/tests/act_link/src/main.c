@@ -87,6 +87,9 @@ struct comp {
 	 * on the air; the component never sends one again) */
 	int lose_tagged_end;
 	int tagged_end_lost;
+	/* tagged page 33s of any state the dongle does not hear */
+	int lose_tagged;
+	int tagged_lost;
 	bool late_event;        /* a burst reaches the component; its transfer
 				 * event is left to the test (late_sent) */
 	int late_sent;          /* bursts delivered with no event yet */
@@ -232,6 +235,11 @@ static void slot(struct comp *c)
 		c->lose_tagged_end--;
 		c->tagged_end_lost++;
 		return;         /* not heard: no reply slot either */
+	}
+	if (tx.npackets == 2u && buf[0] == RADIANT_ACT_PAGE_STATUS && c->lose_tagged > 0) {
+		c->lose_tagged--;
+		c->tagged_lost++;
+		return;
 	}
 	if (tx.npackets == 2u) {
 		memcpy(&buf[8], tx.packets[1], 8);
@@ -496,6 +504,112 @@ ZTEST(act_link, test_asks_are_bounded)
 	}
 	zassert_false(c->final_seen);
 	zassert_equal(c->l.n.asks, RADIANT_ACT_CTL_ASKS, "asks %u", c->l.n.asks);
+}
+
+/* Bench 2026-12-21 (ids 416, 508, 510): both tagged answers of a move_to 0
+ * lost on the air. The ramp down outlasts ACT_LINK_ANSWER_MS, so the command
+ * ended "unknown" mid-move while the broadcast page 33 showed it executing,
+ * before the end that would have asked for its answer. The broadcast naming
+ * its counter in progress keeps it waiting; the one showing it ended asks,
+ * and the answer is the component's result. */
+ZTEST(act_link, test_lost_answers_of_a_long_move_not_unknown)
+{
+	struct comp *c = &comps[0];
+	int64_t t_cmd;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(command(c, "move_to 40", 51));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+	ticks(8);
+	/* 40 % down at 10 s per 100 %: 4 s, past ACT_LINK_ANSWER_MS */
+	fan_state.cfg.spin_down_ms = 10000;
+	c->lose_tagged = 2;       /* executing, and completed */
+	t_cmd = now;
+	zassert_ok(command(c, "move_to 0", 52));
+	wait_final(c, 600);
+	zassert_equal(c->tagged_lost, 2, "both answers lost (%d)", c->tagged_lost);
+	zassert_equal(c->tag, 52);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u at %lld ms",
+		      c->state, c->reason, (long long)(c->final_t - t_cmd));
+	zassert_true(c->final_t - t_cmd > ACT_LINK_ANSWER_MS, "ended at %lld ms",
+		     (long long)(c->final_t - t_cmd));
+	zassert_true(c->l.n.asks >= 1u, "asks %u", c->l.n.asks);
+	zassert_equal(c->l.n.no_answer, 0u);
+}
+
+/* The broadcast page 33 of the command before (its counter's end) says
+ * nothing of the next one: not asked for, not kept waiting, and it ends
+ * "unknown" at ACT_LINK_ANSWER_MS as before when nothing of its own is
+ * heard. Then a page naming its own counter in progress keeps the next
+ * one waiting. */
+ZTEST(act_link, test_previous_counters_end_is_not_this_ones)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_p33 f = {
+		.state = RADIANT_ACT_COMPLETED, .progress = 100, .remaining = 0,
+		.reason_class = 15,
+	};
+	uint8_t page[8];
+	uint32_t prev;
+	uint32_t ran;
+	int64_t t_cmd;
+	int64_t seen;
+	bool running;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(command(c, "move_to 40", 61));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+	prev = c->taken.counter;
+	ticks(8);
+	f.slot = c->l.p.slot;
+	f.procedure = (uint16_t)(prev & 0xFFFFu);
+	radiant_act_p33_encode(&f, page);
+
+	ran = c->g.n.rx_bursts;
+	t_cmd = now;
+	zassert_ok(command(c, "move_to 0", 62));
+	for (int i = 0; i < 20 && c->g.n.rx_bursts == ran; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->g.n.rx_bursts, ran + 1u, "the component took it");
+	c->on = false;            /* nothing of it heard from here */
+	while (!c->final_seen && now - t_cmd < 2 * ACT_LINK_ANSWER_MS) {
+		act_link_hear(&c->l, now, c->devnum, page, 8u);
+		ticks(1);
+	}
+	zassert_true(c->final_seen);
+	zassert_equal(c->tag, 62);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_UNANSWERED);
+	zassert_true(c->final_t - t_cmd >= ACT_LINK_ANSWER_MS &&
+		     c->final_t - t_cmd < ACT_LINK_ANSWER_MS + 1000,
+		     "ended at %lld ms", (long long)(c->final_t - t_cmd));
+	zassert_equal(c->l.n.asks, 0u, "asked on another counter's end (%u)", c->l.n.asks);
+
+	/* the next command, named by its own page in progress: it waits */
+	c->on = true;
+	ticks(8);
+	ran = c->g.n.rx_bursts;
+	t_cmd = now;
+	zassert_ok(command(c, "move_to 40", 63));
+	for (int i = 0; i < 20 && c->g.n.rx_bursts == ran; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->g.n.rx_bursts, ran + 1u);
+	c->on = false;
+	f.state = RADIANT_ACT_EXECUTING;
+	f.progress = 0;
+	f.procedure = (uint16_t)(c->taken.counter & 0xFFFFu);
+	radiant_act_p33_encode(&f, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	zassert_true(radiant_act_ctl_seen(&c->l.ctl, c->taken.counter, &seen, &running));
+	zassert_true(running);
+	while (now - t_cmd < 3 * ACT_LINK_ANSWER_MS) {
+		ticks(1);
+	}
+	zassert_false(c->final_seen, "ended while shown running");
 }
 
 /* A command refused by the component reports its reason. */

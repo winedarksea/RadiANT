@@ -474,15 +474,27 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 					p->stale = true;
 				}
 			}
-		} else if (f.slot == c->slot && radiant_act_state_terminal(f.state)) {
+		} else if (f.slot == c->slot && (radiant_act_state_terminal(f.state) ||
+						 f.state < RADIANT_ACT_COMPLETED)) {
+			bool ended = radiant_act_state_terminal(f.state);
+
 			for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
 				struct radiant_act_ctl_proc *p = &c->procs[i];
 
-				/* untagged: when to ask, never a result. Its own
-				 * tagged answer may be lost for good: the
+				/* untagged: timing and when to ask, never a
+				 * result. Only the page naming this command's
+				 * own procedure counts: another counter's end
+				 * (the command before it) says nothing of it */
+				if (!p->used || !p->outstanding || p->is_ri || p->held ||
+				    p->stale || (p->counter & 0xFFFFu) != f.procedure) {
+					continue;
+				}
+				p->seen = true;
+				p->seen_ms = now_ms;
+				p->running = !ended;
+				/* Its own tagged answer may be lost for good: the
 				 * component sends it once (radiant_act_ctl_ask()) */
-				if (p->used && p->outstanding && !p->is_ri && !p->held &&
-				    !p->stale && (p->counter & 0xFFFFu) == f.procedure &&
+				if (ended &&
 				    !(p->has_result && radiant_act_state_terminal(p->state))) {
 					p->ask = true;
 				}
@@ -584,6 +596,25 @@ int radiant_act_ctl_ask_burst(struct radiant_act_ctl *c, int64_t now_ms,
 	/* saturates at 2.52 s, where retransmit() stops */
 	age = radiant_act_age_so_far_byte(age_of(now_ms, p->t0_ms));
 	return burst(c, counter, p->max_age_code, age, p->body, p->body_len, out);
+}
+
+bool radiant_act_ctl_seen(const struct radiant_act_ctl *c, uint32_t counter,
+			  int64_t *seen_ms, bool *running)
+{
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		const struct radiant_act_ctl_proc *p = &c->procs[i];
+
+		if (p->used && p->counter == counter && p->outstanding && p->seen) {
+			if (seen_ms != NULL) {
+				*seen_ms = p->seen_ms;
+			}
+			if (running != NULL) {
+				*running = p->running;
+			}
+			return true;
+		}
+	}
+	return false;
 }
 
 bool radiant_act_ctl_result(const struct radiant_act_ctl *c, uint32_t counter,

@@ -87,7 +87,15 @@ struct radiant_act_ctl_proc {
 	 * that: ask again under its own counter (radiant_act_ctl_ask()) */
 	bool ask;
 	uint8_t asks;        /* asked so far */
+	/* The broadcast page 33 named it (its slot and procedure number):
+	 * the component took its counter. Untagged, so timing only, never a
+	 * result: `running` while that page showed it in progress (accepted,
+	 * pending, executing), cleared by one showing it ended; `seen_ms` the
+	 * last such page (radiant_act_ctl_seen()). Beside `asks`: no padding. */
+	bool seen;
+	bool running;
 	int64_t ask_ms;      /* the last ask */
+	int64_t seen_ms;
 };
 
 struct radiant_act_ctl {
@@ -193,6 +201,19 @@ int radiant_act_ctl_ask(struct radiant_act_ctl *c, int64_t now_ms,
  * command). */
 int radiant_act_ctl_ask_burst(struct radiant_act_ctl *c, int64_t now_ms,
 			      uint32_t counter, uint8_t out[24]);
+
+/*
+ * Whether the broadcast page 33 has named `counter` (outstanding) since it
+ * was sent: true, when it last did, and whether that page showed it still
+ * in progress. The broadcast is untagged, so this is never a result; it
+ * says the component took the counter, so a caller timing the command out
+ * for want of a tagged answer can tell "lost on the way" from "running,
+ * its answer lost" (both tagged answers of a long move lost, bench
+ * 2026-12-21). Only the page naming this counter's own procedure number
+ * counts: the previous command's end is not this one's.
+ */
+bool radiant_act_ctl_seen(const struct radiant_act_ctl *c, uint32_t counter,
+			  int64_t *seen_ms, bool *running);
 
 /* The newest result of `counter`: true and its state and reason. */
 bool radiant_act_ctl_result(const struct radiant_act_ctl *c, uint32_t counter,

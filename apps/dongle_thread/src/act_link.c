@@ -1041,10 +1041,30 @@ void act_link_tick(struct act_link *l, int64_t now)
 		 * ACT_LINK_ANSWER_MS of its last send (unknown), or accepted
 		 * and then silent for ACT_LINK_RUN_MS (page 33 goes at every
 		 * change of state, section 7: unknown). */
-		if (c->sent &&
-		    now - c->t_sent >= (c->last_state != RADIANT_ACT_STATE_NONE ? ACT_LINK_RUN_MS
-										 : ACT_LINK_ANSWER_MS)) {
-			give_up(l, c);
+		if (c->sent) {
+			int64_t base = c->t_sent;
+			int64_t limit = c->last_state != RADIANT_ACT_STATE_NONE ? ACT_LINK_RUN_MS
+										: ACT_LINK_ANSWER_MS;
+			int64_t seen;
+			bool running;
+
+			/* No tagged answer, but the broadcast page 33 named this
+			 * counter: the component took it. In progress there, it
+			 * waits as an accepted command does (both tagged answers
+			 * of a slow move_to 0 lost ended it unknown mid-move,
+			 * bench 2026-12-21 ids 416/508/510); ended there, its
+			 * answer is asked for (ask_lost()) within
+			 * ACT_LINK_ANSWER_MS of that page. */
+			if (c->last_state == RADIANT_ACT_STATE_NONE &&
+			    radiant_act_ctl_seen(&l->ctl, c->counter, &seen, &running)) {
+				base = seen > base ? seen : base;
+				if (running) {
+					limit = ACT_LINK_RUN_MS;
+				}
+			}
+			if (now - base >= limit) {
+				give_up(l, c);
+			}
 		}
 	}
 	pump(l);
