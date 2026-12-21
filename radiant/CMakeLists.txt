@@ -80,6 +80,10 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_DIAG_COUNTERS src/radiant_diag.c)
 # without the symbol.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_POWER_DIAG src/radiant_power_diag.c)
 
+# Who took each lost slot (radiant_sched_diag.h). Its hooks are empty macros
+# without the symbol.
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SCHED_DIAG src/radiant_sched_diag.c)
+
 # Single-bit CRC repair. Compiled unconditionally rather than behind its own
 # Kconfig symbol: the unit-test application can exercise the arithmetic
 # whether or not a given build turns the feature on, so the syndrome table's

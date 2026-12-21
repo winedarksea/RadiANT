@@ -5269,3 +5269,149 @@ ZTEST(radiant_sched, test_diag_a_preemptions_terminal_is_a_stale_rx_end)
 	finish();
 }
 #endif /* CONFIG_RADIANT_DIAG_COUNTERS */
+
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/* ---------------------------------------------------------------------------
+ * CONFIG_RADIANT_SCHED_DIAG: the winner the scheduler names for a lost slot
+ * (radiant_sched_diag.h; owner ruling 74). The bookkeeping itself is
+ * test_sched_diag.c's; these pin that each reporting path names the party
+ * that really had the radio, since a wrong name sends the fix to the wrong
+ * place.
+ * ---------------------------------------------------------------------------
+ */
+#include <radiant/radiant_sched_diag.h>
+
+static void diag_expect(uint8_t ch, enum radiant_sched_done why,
+			enum radiant_sched_diag_win win, uint8_t win_ch)
+{
+	struct radiant_sched_diag_loss l;
+
+	zassert_true(radiant_sched_diag_last(ch, &l), "channel %u", ch);
+	zassert_equal(why, l.why, "channel %u why %u", ch, l.why);
+	zassert_equal(win, l.win, "channel %u win %u", ch, l.win);
+	zassert_equal(win_ch, l.win_ch, "channel %u win_ch %u", ch, l.win_ch);
+}
+
+/* An open window displaced by another channel's transmit names that transmit. */
+ZTEST(radiant_sched, test_diag_a_preempted_window_names_the_transmit)
+{
+	struct radiant_sched_tx t;
+	radiant_time_t          open;
+
+	bring_up();
+	open = radiant_radio_now() + 100000u;
+	post_track(0u, open, open + 50000u);
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(open + 1000u);
+
+	tx_req_init(&t, 2u, open + 20000u);
+	zassert_ok(radiant_sched_request_tx(2u, &t));
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, log.aborted_count[0]);
+	diag_expect(0u, RADIANT_SCHED_DONE_ABORTED, RADIANT_SCHED_DIAG_WIN_TX, 2u);
+
+	fake_radio_advance_past_tx(t.t_sync_at);
+	finish();
+}
+
+/* A window that expires while a transmit (never displaced) holds the radio
+ * names it. */
+ZTEST(radiant_sched, test_diag_a_window_expired_behind_a_transmit_names_it)
+{
+	struct radiant_sched_tx t;
+	radiant_time_t          t0;
+
+	bring_up();
+	t0 = radiant_radio_now();
+	tx_req_init(&t, 3u, t0 + 100000u);
+	zassert_ok(radiant_sched_request_tx(3u, &t));
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, fake_radio_arm_count());
+
+	post_track(1u, t0 + 99000u, t0 + 99500u);
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, fake_radio_arm_count(), "a transmit is never displaced");
+	fake_radio_advance_to(t0 + 99600u);
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, log.missed_count[1]);
+	diag_expect(1u, RADIANT_SCHED_DONE_MISSED, RADIANT_SCHED_DIAG_WIN_TX, 3u);
+
+	fake_radio_advance_past_tx(t.t_sync_at);
+	finish();
+}
+
+/* A member re-posting over a shared window cuts the other member's share:
+ * the winner is that member's re-post. */
+ZTEST(radiant_sched, test_diag_a_repost_over_a_merged_window_names_the_member)
+{
+	struct radiant_sched_tx t;
+	radiant_time_t          open;
+
+	bring_up();
+	open = radiant_radio_now() + 100000u;
+	post_track(0u, open, open + TEST_WINDOW_US);
+	post_track(1u, open + 40u, open + 40u + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, fake_radio_arm_count());
+	zassert_equal(2u, fake_radio_arm(0u)->n_filters);
+	fake_radio_advance_to(open + 100u);
+
+	tx_req_init(&t, 1u, open + 20000u);
+	zassert_ok(radiant_sched_request_tx(1u, &t));
+	zassert_equal(1u, log.aborted_count[0]);
+	zassert_equal(0u, log.aborted_count[1], "the re-poster is not told");
+	diag_expect(0u, RADIANT_SCHED_DONE_ABORTED, RADIANT_SCHED_DIAG_WIN_REPOST, 1u);
+
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_past_tx(t.t_sync_at);
+	finish();
+}
+
+/* An arbiter's refusal is the arbiter's, whatever else is going on. */
+ZTEST(radiant_sched, test_diag_a_denied_arm_names_the_arbiter)
+{
+	radiant_time_t open;
+
+	bring_up();
+	open = radiant_radio_now() + 100000u;
+	fake_radio_force_next_arm(RADIANT_RADIO_EDENIED);
+	post_track(0u, open, open + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	diag_expect(0u, RADIANT_SCHED_DONE_DENIED, RADIANT_SCHED_DIAG_WIN_ARBITER,
+		    RADIANT_SCHED_CH_NONE);
+	finish();
+}
+
+/* An ETIME refusal with no operation before it in the pass is a late arm. */
+ZTEST(radiant_sched, test_diag_an_etime_refusal_with_nothing_before_it_is_late)
+{
+	radiant_time_t open;
+
+	bring_up();
+	open = radiant_radio_now() + 100000u;
+	post_track(0u, open, open + TEST_WINDOW_US);
+	fake_radio_force_next_arm(RADIANT_RADIO_ETIME);
+	zassert_ok(radiant_sched_tick());
+	diag_expect(0u, RADIANT_SCHED_DONE_MISSED, RADIANT_SCHED_DIAG_WIN_LATE,
+		    RADIANT_SCHED_CH_NONE);
+	finish_forced(1u, 0u);
+}
+
+/* A backend's own ABORTED terminal (the MPSL grant ending under it, an
+ * abort from outside the scheduler) is the backend's. */
+ZTEST(radiant_sched, test_diag_a_backend_abort_names_the_backend)
+{
+	radiant_time_t open;
+
+	bring_up();
+	open = radiant_radio_now() + 100000u;
+	post_track(0u, open, open + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(open + 100u);
+	zassert_ok(radiant_radio_abort());
+	zassert_equal(1u, log.aborted_count[0]);
+	diag_expect(0u, RADIANT_SCHED_DONE_ABORTED, RADIANT_SCHED_DIAG_WIN_BACKEND,
+		    RADIANT_SCHED_CH_NONE);
+	finish();
+}
+#endif /* CONFIG_RADIANT_SCHED_DIAG */

@@ -69,6 +69,9 @@
 #include <radiant/radiant_profile_sanity.h>
 #include <radiant/radiant_radio_hal.h>
 #include <radiant/radiant_sched.h>
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+#include <radiant/radiant_sched_diag.h>
+#endif
 #if defined(CONFIG_RADIANT_SWI)
 #include <radiant/radiant_swi.h>
 #endif
@@ -977,6 +980,36 @@ void radiant_sec_window_verdict(uint8_t ch, uint16_t window_start,
 }
 #endif /* CONFIG_RADIANT_SEC */
 
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/*
+ * CONFIG_RADIANT_SCHED_DIAG (radiant_sched_diag.h): which terminal is being
+ * fed to the transfer engine right now, so a FAIL_RADIO it ends in can say
+ * whether the packet's transmit or its acknowledgement window was lost.
+ * feed_ch is RADIANT_SCHED_CH_NONE outside api_feed_xfer_terminal(); a
+ * FAIL_RADIO outside it is a request the engine could not post.
+ */
+static struct {
+	uint8_t feed_ch;
+	uint8_t feed_sub;
+	bool    watchdog;
+} api_sd = { .feed_ch = RADIANT_SCHED_CH_NONE };
+
+static void api_sd_xfer_fail(uint8_t ch, const struct radiant_transfer_result *r)
+{
+	bool fed = (api_sd.feed_ch == ch);
+	uint8_t sub = fed ? api_sd.feed_sub : (uint8_t)RADIANT_SCHED_DIAG_SUB_ARM;
+	uint32_t acked = (r->packets > 255u) ? 255u : r->packets;
+	uint32_t on_air = acked +
+			  ((sub == (uint8_t)RADIANT_SCHED_DIAG_SUB_ACKWIN) ? 1u : 0u);
+
+	radiant_sched_diag_xfer_fail(
+		ch, (enum radiant_sched_diag_sub)sub, (uint8_t)acked,
+		(uint8_t)((on_air > 255u) ? 255u : on_air),
+		fed && sub != (uint8_t)RADIANT_SCHED_DIAG_SUB_WATCHDOG,
+		(uint32_t)(radiant_radio_now() / 1000u));
+}
+#endif
+
 /*
  * Transfer-engine callbacks. They may run in radio interrupt context (the engine
  * re-arms from its own completions), so each one only posts to the ISR-safe event ring.
@@ -993,7 +1026,12 @@ static void api_xfer_done(void *ctx, const struct radiant_transfer_result *r)
 		switch (r->fail) {
 		case RADIANT_TRANSFER_FAIL_NO_ACK: api_stats.xfer_no_ack++; break;
 		case RADIANT_TRANSFER_FAIL_BAD_ACK: api_stats.xfer_bad_ack++; break;
-		case RADIANT_TRANSFER_FAIL_RADIO: api_stats.xfer_radio_failed++; break;
+		case RADIANT_TRANSFER_FAIL_RADIO:
+			api_stats.xfer_radio_failed++;
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+			api_sd_xfer_fail(ch, r);
+#endif
+			break;
 		default: break;
 		}
 		LOG_DBG("ch=%u transfer failed reason=%u", ch, (unsigned)r->fail);
@@ -1568,6 +1606,11 @@ static void api_ack_pending_send(uint8_t ch, radiant_time_t t_sync)
 				      t_sync + RADIANT_TRANSFER_SLOT_REPLY_US) !=
 	    RADIANT_TRANSFER_OK) {
 		api_stats.xfer_radio_failed++;
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+		radiant_sched_diag_xfer_fail(ch, RADIANT_SCHED_DIAG_SUB_ACKDATA, 0u, 0u,
+					     false,
+					     (uint32_t)(radiant_radio_now() / 1000u));
+#endif
 		(void)radiant_event_post_transfer_tx_failed(ch);
 	}
 }
@@ -3658,7 +3701,35 @@ static void api_sched_tx(uint8_t ch, const struct radiant_tx_event *evt, void *u
  * The scheduler consumed a request. Feed the transfer engine the terminal event
  * it is waiting for, because the scheduler swallowed the HAL's.
  */
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+static void api_feed_xfer_terminal_body(uint8_t ch, enum radiant_radio_status st);
+
+/* Names the sub-reason of a FAIL_RADIO the terminal ends in (api_sd). Saved
+ * and restored: the engine's done() can reach a nested feed. */
 static void api_feed_xfer_terminal(uint8_t ch, enum radiant_radio_status st)
+{
+	const uint8_t prev_ch = api_sd.feed_ch;
+	const uint8_t prev_sub = api_sd.feed_sub;
+
+	api_sd.feed_ch = ch;
+	if (api_sd.watchdog) {
+		api_sd.feed_sub = (uint8_t)RADIANT_SCHED_DIAG_SUB_WATCHDOG;
+	} else if (radiant_transfer_state(&api_xfer[ch]) ==
+		   RADIANT_TRANSFER_STATE_WAIT_ACK) {
+		api_sd.feed_sub = (uint8_t)RADIANT_SCHED_DIAG_SUB_ACKWIN;
+	} else {
+		api_sd.feed_sub = (uint8_t)RADIANT_SCHED_DIAG_SUB_TX;
+	}
+	api_sd.watchdog = false;
+	api_feed_xfer_terminal_body(ch, st);
+	api_sd.feed_ch = prev_ch;
+	api_sd.feed_sub = prev_sub;
+}
+
+static void api_feed_xfer_terminal_body(uint8_t ch, enum radiant_radio_status st)
+#else
+static void api_feed_xfer_terminal(uint8_t ch, enum radiant_radio_status st)
+#endif
 {
 	switch (radiant_transfer_state(&api_xfer[ch])) {
 	case RADIANT_TRANSFER_STATE_TX_DATA:
@@ -3765,6 +3836,30 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * distinction survives. */
 		api_stats.sched_denied++;
 	}
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+	/* What the lost slot was for, by the same tests, in the same order, as
+	 * the branches below: TRACK is exactly the slots counted collided or
+	 * denied as tracked windows, XFER the ones fed to the transfer engine. */
+	if (why != RADIANT_SCHED_DONE_OK) {
+		enum radiant_sched_diag_role role = RADIANT_SCHED_DIAG_ROLE_OTHER;
+
+		if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_SEARCH) {
+			role = RADIANT_SCHED_DIAG_ROLE_OTHER;
+		} else if (!radiant_transfer_is_idle(&api_xfer[ch]) &&
+			   !radiant_sched_pending(ch)) {
+			role = RADIANT_SCHED_DIAG_ROLE_XFER;
+		} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_RX) {
+			role = RADIANT_SCHED_DIAG_ROLE_OTHER;
+		} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_TX &&
+			   !api_ch[ch].slot_heard) {
+			role = RADIANT_SCHED_DIAG_ROLE_MTX;
+		} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_TRACK_RX &&
+			   !api_ch[ch].slot_heard) {
+			role = RADIANT_SCHED_DIAG_ROLE_TRACK;
+		}
+		radiant_sched_diag_role(ch, role, why);
+	}
+#endif
 	if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_RX) {
 		if (why == RADIANT_SCHED_DONE_OK) {
 			RADIANT_DIAG_INC(mrx_done_ok);
@@ -4125,6 +4220,9 @@ static void api_watchdogs_locked(radiant_time_t now)
 					(int)radiant_transfer_state(&api_xfer[ch]));
 				api_stats.xfer_watchdogs++;
 				c->xfer_stuck_valid = false;
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+				api_sd.watchdog = true;
+#endif
 				api_feed_xfer_terminal(
 					ch, RADIANT_RADIO_STATUS_FAILED);
 			}
@@ -4295,6 +4393,57 @@ static __noinline void api_pump_kick_locked(void)
 	k_sem_give(&api_event_sem);
 }
 
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/* One "schedd" line per channel that lost a slot since the last report, then
+ * the count of failure events the queue had no room for. Thread context. */
+static void api_sd_report(uint32_t dt_ms)
+{
+	struct radiant_sched_diag_chan c;
+	char buf[200];
+	uint32_t dropped;
+
+	for (uint8_t ch = 0u; ch < (uint8_t)RADIANT_SCHED_MAX_CHANNELS; ch++) {
+		if (!radiant_sched_diag_take(ch, &c)) {
+			continue;
+		}
+		(void)radiant_sched_diag_format(ch, &c, buf, sizeof(buf));
+		LOG_INF("schedd/%ums %s", (unsigned int)dt_ms, buf);
+	}
+	dropped = radiant_sched_diag_events_dropped();
+	if (dropped != 0u) {
+		LOG_INF("schedd fail events dropped=%u", (unsigned int)dropped);
+	}
+}
+
+/* At most one "schedd fail" line per 250 ms (4/s). Thread context: the
+ * failures were queued from wherever they happened. */
+static void api_sd_event_log(radiant_time_t now)
+{
+	static radiant_time_t last;
+	struct radiant_sched_diag_event e;
+
+	if (now - last < 250000u || !radiant_sched_diag_event_pop(&e)) {
+		return;
+	}
+	last = now;
+	if (e.win_ch != RADIANT_SCHED_CH_NONE) {
+		LOG_INF("schedd fail ch=%u t=%u sub=%s why=%s win=%s%u acked=%u on_air=%u",
+			(unsigned int)e.ch, (unsigned int)e.t_ms,
+			radiant_sched_diag_sub_name(e.sub),
+			radiant_sched_diag_why_name(e.why),
+			radiant_sched_diag_win_name(e.win), (unsigned int)e.win_ch,
+			(unsigned int)e.acked, (unsigned int)e.on_air);
+	} else {
+		LOG_INF("schedd fail ch=%u t=%u sub=%s why=%s win=%s acked=%u on_air=%u",
+			(unsigned int)e.ch, (unsigned int)e.t_ms,
+			radiant_sched_diag_sub_name(e.sub),
+			radiant_sched_diag_why_name(e.why),
+			radiant_sched_diag_win_name(e.win),
+			(unsigned int)e.acked, (unsigned int)e.on_air);
+	}
+}
+#endif
+
 /* One housekeeping pass. Returns how long the event thread then sleeps, and
  * in *mode why. */
 static k_timeout_t api_housekeep(enum api_wait *mode)
@@ -4399,10 +4548,16 @@ static k_timeout_t api_housekeep(enum api_wait *mode)
 				(unsigned int)api_stats.xfer_no_ack,
 				(unsigned int)api_stats.xfer_bad_ack,
 				(unsigned int)api_stats.xfer_radio_failed);
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+			api_sd_report((uint32_t)((now - rxpath_last) / 1000u));
+#endif
 			rxpath_last = now;
 			rxpath_seen = api_stats.rx_sched_events;
 		}
 	}
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+	api_sd_event_log(now);
+#endif
 
 #if defined(CONFIG_RADIANT_SEARCH_PHASE_DIAG)
 	phase_diag_housekeep(now);

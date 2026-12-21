@@ -3078,6 +3078,31 @@ config RADIANT_SEARCH_PHASE_DIAG
 	  5 s with the listened phase bins. Off in every shipping build, where
 	  the hook compiles to ((void)0).
 
+config RADIANT_SCHED_DIAG
+	bool "DIAGNOSTIC: who took each lost slot, and why transfers fail RADIO"
+	default n
+	help
+	  Bench diagnostic (owner ruling 74, diagnose first): the scheduler
+	  records, for every request it reports MISSED, ABORTED, DENIED or
+	  FAILED, which operation or party had the radio instead (another
+	  channel's window or transmit, a search chunk, the channel's own
+	  merged window, the arbiter, the backend, a late arm). The ANT API
+	  charges each loss to the channel and to what the slot was for (a
+	  tracked window, a transfer, a master transmit), and counts every
+	  outgoing transfer that ends RADIANT_TRANSFER_FAIL_RADIO by
+	  sub-reason (its transmit lost, its acknowledgement window lost, a
+	  refused post, the watchdog, the close path). See
+	  include/radiant/radiant_sched_diag.h.
+
+	  Printed from the event thread only: a "schedd" line per channel
+	  with losses beside the 30 s rxpath line, and one "schedd fail"
+	  line per FAIL_RADIO, at most four a second (an 8-entry queue;
+	  overflow is counted). Nothing logs from an interrupt.
+
+	  Costs about 2.7 KB of RAM (a table per scheduler channel) and a
+	  few stores per lost slot. OFF BY DEFAULT and never in a shipping
+	  image: off, every hook is an empty macro and nothing is linked.
+
 config RADIANT_SEARCH_DENIAL_ESCAPE_RUN
 	int "consecutive zero-credit denials before the sweep credits a quantum"
 	default 8

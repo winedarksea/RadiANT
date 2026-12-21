@@ -158,6 +158,8 @@ tests:
   # CONFIG_RADIANT_POWER_DIAG (the software power proxy) rides along for the
   # same reason: its scheduler hooks run under every case here, and
   # test_power_diag.c's cases on the real struct exist only in this build.
+  # CONFIG_RADIANT_SCHED_DIAG (who took each lost slot, owner ruling 74) too:
+  # test_sched_diag.c and test_sched.c's test_diag_* cases exist only here.
   # TRACING + TRACING_USER turn on its idle/ISR-entry hooks (CPU time and idle
   # entries), which native_sim's idle loop and interrupt handler both call.
   radiant.unit.diag:
@@ -171,6 +173,7 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_DIAG_COUNTERS=y
       - CONFIG_RADIANT_POWER_DIAG=y
+      - CONFIG_RADIANT_SCHED_DIAG=y
       - CONFIG_TRACING=y
       - CONFIG_TRACING_USER=y
 

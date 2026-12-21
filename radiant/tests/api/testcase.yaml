@@ -43,6 +43,10 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RADIANT_DIAG_COUNTERS=y
+      # The lost-slot diagnostic's radiant_ant.c hooks (role, FAIL_RADIO
+      # sub-reason, the schedd lines) ride along: every case here passing
+      # with them compiled in is what "no behaviour change" means as a test.
+      - CONFIG_RADIANT_SCHED_DIAG=y
 
   # The fast-beacon timing offset (CONFIG_RADIANT_FAST_SLOT_OFFSET, default
   # n): src/test_api_fast_offset.c (published vectors, the grid over 10,000

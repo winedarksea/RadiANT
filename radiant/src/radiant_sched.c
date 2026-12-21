@@ -40,6 +40,10 @@
 #if defined(CONFIG_RADIANT_POWER_DIAG)
 #include <radiant/radiant_power_diag.h>
 #endif
+/* Only with the option, for the same reason. */
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+#include <radiant/radiant_sched_diag.h>
+#endif
 #include <radiant/radiant_radio_hal.h>
 #include <radiant/radiant_sched.h>
 /* Only for radiant_event_crit_enter()/_exit(); nothing here queues an event. */
@@ -1135,6 +1139,179 @@ static radiant_time_t window_cap(radiant_time_t open, radiant_time_t close)
 	return open + (radiant_time_t)max;
 }
 
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/*
+ * CONFIG_RADIANT_SCHED_DIAG: name the winner of every lost request
+ * (radiant_sched_diag.h). Bookkeeping only: nothing here is read by a
+ * decision. `ctx` says which of the reporting paths is running, set and
+ * restored around each, because an owner's done() can post, and a post can
+ * abort (drop_slot()) from inside another path's report.
+ */
+enum sd_ctx {
+	SD_CTX_SWEEP = 0, /* pass_step()'s expiry sweep, arm_rx_window()'s refusals */
+	SD_CTX_END,       /* end_armed(): the backend's own terminal */
+	SD_CTX_ABORT,     /* abort_armed(): the scheduler took the radio */
+	SD_CTX_ARM_ETIME, /* arm_failed(): refused ETIME */
+	SD_CTX_ARM_OTHER  /* arm_failed(): any other refusal */
+};
+
+static struct {
+	uint8_t  ctx;
+	/* Why abort_armed() is running (set by its caller). */
+	uint8_t  abort_win;
+	uint8_t  abort_ch;
+	/* The request that last made want_preempt() answer true. */
+	uint8_t  preempt_win;
+	uint8_t  preempt_ch;
+	/* The operation clear_armed() last retired. */
+	uint8_t  prev_kind;
+	bool     prev_cont;
+	uint8_t  prev_leader;
+	uint32_t prev_members;
+} sdg;
+
+/* What an operation of this shape is, seen from channel `victim`. */
+static void sd_class(uint8_t kind, bool cont, uint8_t leader, uint32_t members,
+		     uint8_t victim, uint8_t *win, uint8_t *win_ch)
+{
+	*win_ch = leader;
+	if (victim < 32u && (members & ((uint32_t)1u << victim)) != 0u) {
+		*win = (uint8_t)RADIANT_SCHED_DIAG_WIN_OWN;
+	} else if (kind == (uint8_t)SLOT_TX) {
+		*win = (uint8_t)RADIANT_SCHED_DIAG_WIN_TX;
+	} else if (kind == (uint8_t)SLOT_ED) {
+		*win = (uint8_t)RADIANT_SCHED_DIAG_WIN_ED;
+	} else if (kind == (uint8_t)SLOT_RX) {
+		*win = cont ? (uint8_t)RADIANT_SCHED_DIAG_WIN_SCAN
+			    : (uint8_t)RADIANT_SCHED_DIAG_WIN_RX;
+	} else {
+		*win = (uint8_t)RADIANT_SCHED_DIAG_WIN_NONE;
+		*win_ch = RADIANT_SCHED_CH_NONE;
+	}
+}
+
+static uint32_t sd_members_mask(void)
+{
+	uint32_t m = 0u;
+
+	for (uint8_t i = 0u; i < s.n_members; i++) {
+		if (s.members[i] < 32u) {
+			m |= (uint32_t)1u << s.members[i];
+		}
+	}
+	return m;
+}
+
+/* The operation armed now, if any, as a winner. */
+static bool sd_from_armed(uint8_t victim, uint8_t *win, uint8_t *win_ch)
+{
+	if (s.armed_kind == (uint8_t)SLOT_IDLE || s.n_members == 0u) {
+		return false;
+	}
+	sd_class(s.armed_kind, s.armed_continuous, s.members[0], sd_members_mask(),
+		 victim, win, win_ch);
+	return true;
+}
+
+/* The operation that ended in this pass (s.ended_bounded), if any. */
+static bool sd_from_prev(uint8_t victim, uint8_t *win, uint8_t *win_ch)
+{
+	if (!s.ended_bounded || sdg.prev_kind == (uint8_t)SLOT_IDLE) {
+		return false;
+	}
+	sd_class(sdg.prev_kind, sdg.prev_cont, sdg.prev_leader, sdg.prev_members,
+		 victim, win, win_ch);
+	return true;
+}
+
+static void sd_note(uint8_t ch, enum radiant_sched_done why)
+{
+	uint8_t win = (uint8_t)RADIANT_SCHED_DIAG_WIN_NONE;
+	uint8_t win_ch = RADIANT_SCHED_CH_NONE;
+
+	if (why == RADIANT_SCHED_DONE_OK) {
+		return;
+	}
+	if (why == RADIANT_SCHED_DONE_DENIED) {
+		win = (uint8_t)RADIANT_SCHED_DIAG_WIN_ARBITER;
+	} else {
+		switch (sdg.ctx) {
+		case SD_CTX_END:
+			win = (uint8_t)RADIANT_SCHED_DIAG_WIN_BACKEND;
+			break;
+		case SD_CTX_ABORT:
+			win = sdg.abort_win;
+			win_ch = sdg.abort_ch;
+			if (win_ch == ch &&
+			    (win == (uint8_t)RADIANT_SCHED_DIAG_WIN_RX ||
+			     win == (uint8_t)RADIANT_SCHED_DIAG_WIN_TX ||
+			     win == (uint8_t)RADIANT_SCHED_DIAG_WIN_SCAN)) {
+				win = (uint8_t)RADIANT_SCHED_DIAG_WIN_OWN;
+			}
+			break;
+		case SD_CTX_ARM_ETIME:
+			if (!sd_from_prev(ch, &win, &win_ch)) {
+				win = (uint8_t)RADIANT_SCHED_DIAG_WIN_LATE;
+			}
+			break;
+		case SD_CTX_ARM_OTHER:
+			win = (uint8_t)RADIANT_SCHED_DIAG_WIN_BACKEND;
+			break;
+		case SD_CTX_SWEEP:
+		default:
+			if (why == RADIANT_SCHED_DONE_MISSED) {
+				if (!sd_from_armed(ch, &win, &win_ch)) {
+					(void)sd_from_prev(ch, &win, &win_ch);
+				}
+			} else {
+				win = (uint8_t)RADIANT_SCHED_DIAG_WIN_BACKEND;
+			}
+			break;
+		}
+	}
+	radiant_sched_diag_loss(ch, why, (enum radiant_sched_diag_win)win, win_ch);
+}
+
+/* A request of this kind, as the winner it would be. */
+static void sd_preempt_by(const struct sched_slot *sl, uint32_t i)
+{
+	/* want_preempt() answering true is always followed by abort_armed(). */
+	sdg.preempt_ch = (uint8_t)i;
+	if (sl->kind == (uint8_t)SLOT_TX) {
+		sdg.preempt_win = (uint8_t)RADIANT_SCHED_DIAG_WIN_TX;
+	} else if (sl->kind == (uint8_t)SLOT_ED) {
+		sdg.preempt_win = (uint8_t)RADIANT_SCHED_DIAG_WIN_ED;
+	} else {
+		sdg.preempt_win = sl->continuous ? (uint8_t)RADIANT_SCHED_DIAG_WIN_SCAN
+						 : (uint8_t)RADIANT_SCHED_DIAG_WIN_RX;
+	}
+	sdg.abort_win = sdg.preempt_win;
+	sdg.abort_ch = sdg.preempt_ch;
+}
+
+#define SD_NOTE(ch, why)       sd_note((ch), (why))
+#define SD_CTX_SAVE(v, c)      const uint8_t v = sdg.ctx; sdg.ctx = (uint8_t)(c)
+#define SD_CTX_RESTORE(v)      (sdg.ctx = (v))
+#define SD_ABORT_WHY(w, c)     (sdg.abort_win = (uint8_t)(w), sdg.abort_ch = (uint8_t)(c))
+#define SD_PREEMPT_BY(sl, i)   sd_preempt_by((sl), (i))
+#define SD_PREV_SAVE()                                                      \
+	do {                                                                \
+		if (s.armed_kind != (uint8_t)SLOT_IDLE && s.n_members != 0u) { \
+			sdg.prev_kind = s.armed_kind;                       \
+			sdg.prev_cont = s.armed_continuous;                 \
+			sdg.prev_leader = s.members[0];                     \
+			sdg.prev_members = sd_members_mask();               \
+		}                                                           \
+	} while (0)
+#else
+#define SD_NOTE(ch, why)       do { } while (0)
+#define SD_CTX_SAVE(v, c)      do { } while (0)
+#define SD_CTX_RESTORE(v)      do { } while (0)
+#define SD_ABORT_WHY(w, c)     do { } while (0)
+#define SD_PREEMPT_BY(sl, i)   do { } while (0)
+#define SD_PREV_SAVE()         do { } while (0)
+#endif
+
 static void slot_clear(uint8_t ch)
 {
 	memset(&s.ch[ch], 0, sizeof(s.ch[ch]));
@@ -1143,6 +1320,8 @@ static void slot_clear(uint8_t ch)
 
 static void notify_done(uint8_t ch, enum radiant_sched_done why)
 {
+	/* Before the owner hears it: its done() reads the record. */
+	SD_NOTE(ch, why);
 	if (why == RADIANT_SCHED_DONE_MISSED) {
 		s.stats.missed++;
 	} else if (why == RADIANT_SCHED_DONE_DENIED) {
@@ -1164,6 +1343,7 @@ static void notify_armed(uint8_t ch, radiant_time_t t_open, radiant_time_t t_clo
 
 static void clear_armed(void)
 {
+	SD_PREV_SAVE();
 	s.armed_op = 0u;
 	s.armed_kind = (uint8_t)SLOT_IDLE;
 	s.armed_stop_on_first = false;
@@ -1253,6 +1433,7 @@ static void end_armed(enum radiant_sched_done why)
 #endif
 	}
 
+	SD_CTX_SAVE(sd_ctx_end, SD_CTX_END);
 	for (i = 0u; i < n; i++) {
 		uint8_t            c = list[i];
 		struct sched_slot *sl = &s.ch[c];
@@ -1273,6 +1454,7 @@ static void end_armed(enum radiant_sched_done why)
 		}
 		notify_done(c, why);
 	}
+	SD_CTX_RESTORE(sd_ctx_end);
 }
 
 /*
@@ -1315,6 +1497,7 @@ static bool abort_armed(uint8_t skip_ch)
 
 	PB_BACKEND_CALL((void)radiant_radio_abort());
 
+	SD_CTX_SAVE(sd_ctx_abort, SD_CTX_ABORT);
 	for (i = 0u; i < n; i++) {
 		uint8_t            c = list[i];
 		struct sched_slot *sl = &s.ch[c];
@@ -1345,6 +1528,7 @@ static bool abort_armed(uint8_t skip_ch)
 			notify_done(c, RADIANT_SCHED_DONE_ABORTED);
 		}
 	}
+	SD_CTX_RESTORE(sd_ctx_abort);
 	return started;
 }
 
@@ -1352,6 +1536,7 @@ static bool abort_armed(uint8_t skip_ch)
 static void drop_slot(uint8_t ch)
 {
 	if (s.ch[ch].in_flight) {
+		SD_ABORT_WHY(RADIANT_SCHED_DIAG_WIN_REPOST, ch);
 		(void)abort_armed(ch);
 	}
 	slot_clear(ch);
@@ -1366,8 +1551,26 @@ static void pass(void);
  * describe the radio, so nothing is consumed. Anything else describes the
  * request, which is consumed and reported, or later passes would retry forever.
  */
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/* The refusal's report, with its winner named (sd_note()). */
+static enum step arm_failed_report(uint8_t ch, int rc);
+#endif
+
 static enum step arm_failed(uint8_t ch, int rc)
 {
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+	enum step st;
+	SD_CTX_SAVE(sd_ctx_arm, (rc == RADIANT_RADIO_ETIME) ? SD_CTX_ARM_ETIME
+							     : SD_CTX_ARM_OTHER);
+
+	st = arm_failed_report(ch, rc);
+	SD_CTX_RESTORE(sd_ctx_arm);
+	return st;
+}
+
+static enum step arm_failed_report(uint8_t ch, int rc)
+{
+#endif
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	/* Consumed: nothing carries whatever joined this request. */
 	if (rc != RADIANT_RADIO_EBUSY && rc != RADIANT_RADIO_ESTATE) {
@@ -2004,6 +2207,7 @@ static bool want_preempt(radiant_time_t earliest)
 			/* Plus the reconfiguration lead, so a transmit on another PHY
 			 * displaces early enough to be armed. */
 			if (sl->t_start < s.armed_end + TX_LEAD(lead) + phy_lead(sl->fmt)) {
+				SD_PREEMPT_BY(sl, i);
 				return true;
 			}
 		} else if (s.armed_continuous && !sl->continuous) {
@@ -2019,12 +2223,14 @@ static bool want_preempt(radiant_time_t earliest)
 				 * taken down regardless. See hal_book_due(). */
 				if (sl->t_start <= earliest - lead + book_lead() +
 				    (radiant_time_t)RADIANT_SCHED_BOOK_DUE_US) {
+					SD_PREEMPT_BY(sl, i);
 					return true;
 				}
 			}
 #endif
 			if (sl->t_start <
 			    s.armed_end + need + phy_lead(sl->fmt)) {
+				SD_PREEMPT_BY(sl, i);
 				return true;
 			}
 		}
@@ -2032,9 +2238,11 @@ static bool want_preempt(radiant_time_t earliest)
 		 * requests were posted, and ED is the cheapest thing to discard. */
 		if (s.armed_kind == (uint8_t)SLOT_ED &&
 		    sl->t_start < s.armed_end + lead) {
+			SD_PREEMPT_BY(sl, i);
 			return true;
 		}
 		if (s.replan && could_join_armed(sl, earliest)) {
+			SD_PREEMPT_BY(sl, i);
 			return true;
 		}
 		/*
@@ -2049,6 +2257,7 @@ static bool want_preempt(radiant_time_t earliest)
 		    i != (uint32_t)s.turn_yield &&
 		    s.armed_open > earliest &&
 		    sl->t_start + phy_lead(sl->fmt) < s.armed_open) {
+			SD_PREEMPT_BY(sl, i);
 			return true;
 		}
 	}
@@ -2516,6 +2725,7 @@ static enum step pass_step(radiant_time_t now)
 			 * (review A9-3). abort_armed() tells the members ABORTED, so owners
 			 * re-post. */
 			s.stats.armed_stale++;
+			SD_ABORT_WHY(RADIANT_SCHED_DIAG_WIN_STALE, RADIANT_SCHED_CH_NONE);
 			(void)abort_armed(RADIANT_SCHED_CH_NONE);
 		} else if (!want_preempt(earliest)) {
 			return STEP_DONE;
@@ -2944,6 +3154,10 @@ const struct radiant_radio_cbs *radiant_sched_radio_cbs(void)
 int radiant_sched_init(const struct radiant_sched_cbs *cbs, void *user)
 {
 	memset(&s, 0, sizeof(s));
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+	memset(&sdg, 0, sizeof(sdg));
+	radiant_sched_diag_reset();
+#endif
 
 	/* The noise histogram resets with the samples this module feeds it. */
 	radiant_noise_reset();

@@ -228,7 +228,8 @@ function Assert-Config([hashtable]$Row, [string]$Out, [string]$Tree) {
     if ($Row.radiant -eq 'nrf' -and ($cfg | Where-Object { $_ -match '^CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y' })) {
         throw "$($Row.name) ($Tree): the MPSL gate is on in a plain row"
     }
-    foreach ($sym in @('CONFIG_RADIANT_SEARCH_COVERAGE', 'CONFIG_RADIANT_SEARCH_PHASE_DIAG')) {
+    foreach ($sym in @('CONFIG_RADIANT_SEARCH_COVERAGE', 'CONFIG_RADIANT_SEARCH_PHASE_DIAG',
+                      'CONFIG_RADIANT_SCHED_DIAG')) {
         if ($cfg | Where-Object { $_ -match "^$sym=y" }) {
             throw "$($Row.name) ($Tree): $sym is on"
         }
