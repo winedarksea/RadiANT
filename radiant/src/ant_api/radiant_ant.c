@@ -395,6 +395,9 @@ static uint8_t api_crypto_key[API_CRYPTO_KEYS][RADIANT_WIRE_ENCRYPTION_KEY_SIZE]
 
 static uint32_t api_op_next = 1u;
 static uint8_t  api_search_slot = RADIANT_SCHED_CH_NONE;
+/* Sweep holds api_search_cut_locked() found with no chunk behind them. Zero
+ * unless some path replaces the carrier's chunk without ending the hold. */
+static uint32_t api_search_stale_holds;
 /* Network-0 key install deferred while a sweep chunk is live; applied by
  * the next pump with no carrier. */
 static bool     api_search_reinit_pending;
@@ -630,11 +633,23 @@ static void api_bind_accepted(uint8_t ch, enum api_slot_kind kind)
  * a queued MASTER_TX) no longer describes the slot. Clear only the kind: `op`
  * stays, so a close during the transfer still completes on the engine's terminal.
  * Otherwise the transfer's done() is taken for a missed MASTER_TX and the clock
- * advances an extra period. Called only from the submit that starts a transfer.
+ * advances an extra period. Called only from the submit that starts a transfer,
+ * under radiant_event_crit_enter(), after the engine's post.
+ *
+ * On the sweep's carrier the post has also replaced the scan chunk, and the
+ * scheduler tells the reposting channel nothing (drop_slot()), so the sweep's
+ * hold on this slot ends here. Kept, api_search_slot named a slot carrying
+ * no chunk: api_post_search_window() refused every later sweep, and no
+ * channel that dropped to search ever reacquired (bench 2026-12-21, a fan
+ * sink's bursts on a channel searching for its rebooting fan). Credit
+ * nothing, as a close does: the same set is retried on the next carrier.
  */
+static void api_search_drop_hold(uint8_t ch);
+
 static void api_xfer_superseded(uint8_t ch)
 {
 	api_ch[ch].slot_kind = (uint8_t)API_SLOT_NONE;
+	api_search_drop_hold(ch);
 }
 
 static void api_bind_rejected(uint8_t ch)
@@ -2304,6 +2319,20 @@ static void api_search_cut_locked(void)
 
 	key = radiant_event_crit_enter();
 	c = api_search_slot;
+	/* Backstop for a path that replaced the carrier's chunk without ending
+	 * the hold (api_xfer_superseded() is the one known): the hold always
+	 * comes with slot_kind SEARCH, so without it no chunk is running and a
+	 * kept hold would stop the sweep for good. Cancel nothing: the slot
+	 * holds someone else's request, or none. */
+	if (c != RADIANT_SCHED_CH_NONE &&
+	    api_ch[c].slot_kind != (uint8_t)API_SLOT_SEARCH) {
+		api_search_drop_hold(c);
+		api_search_stale_holds++;
+		radiant_event_crit_exit(key);
+		LOG_WRN("search: dropped a stale sweep hold on ch=%u (%u)",
+			(unsigned int)c, (unsigned int)api_search_stale_holds);
+		return;
+	}
 	if (c == RADIANT_SCHED_CH_NONE ||
 	    api_ch[c].slot_kind != (uint8_t)API_SLOT_SEARCH ||
 	    radiant_channel_state_get(c) != RADIANT_CH_STATE_TRACKING) {
@@ -2325,6 +2354,18 @@ static void api_search_cut_locked(void)
 	api_bind_rejected(c);
 	api_ch[c].slot_heard = false;
 	radiant_event_crit_exit(key);
+}
+
+/* End the sweep's hold on `ch`'s slot, if it has one, with no chunk credited
+ * and no cancel: the caller's slot no longer carries the chunk. Under
+ * radiant_event_crit_enter(). See api_xfer_superseded(). */
+static void api_search_drop_hold(uint8_t ch)
+{
+	if (api_search_slot != ch) {
+		return;
+	}
+	radiant_search_on_done(&api_search, false, false, 0u);
+	api_search_slot = RADIANT_SCHED_CH_NONE;
 }
 
 /*

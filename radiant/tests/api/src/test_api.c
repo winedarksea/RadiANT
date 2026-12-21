@@ -2799,6 +2799,74 @@ ZTEST(api, test_a_channel_that_left_searching_is_not_offered_a_frame)
 }
 
 /*
+ * A burst submitted on the sweep's carrier must not strand the sweep (bench
+ * 2026-12-21, b5_s1g: the dongle's fan channel dropped to search while the
+ * fan rebooted, the fan sink kept sending bursts on it, and every searching
+ * channel went deaf for the rest of the session). The engine's transmit
+ * replaces the carrier's scan chunk in the scheduler, which tells the
+ * reposting channel nothing, so the sweep's hold on that slot was never
+ * released: the pump refused every later sweep ("one sweep at a time") and
+ * no channel that dropped to search ever reacquired.
+ */
+ZTEST(api, test_a_burst_on_the_sweep_carrier_does_not_strand_the_sweep)
+{
+	uint8_t blk[8] = { 0xC1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u };
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH,
+					  (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
+					  0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(CH, 0u, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_period_set(CH, RADIANT_CHANNEL_PERIOD_ANT_PLUS));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(CH, RF_INDEX));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_open(CH));
+	(void)armed_search_window();
+	zassert_true(radiant_sched_pending(CH), "setup: CH carries no scan chunk");
+
+	/* What the fan sink does to a channel that has dropped to search. */
+	zassert_ok(radiant_ant_burst_tx(CH, 8u, blk,
+					RADIANT_ANT_BURST_SEGMENT_START |
+						RADIANT_ANT_BURST_SEGMENT_END));
+	/* Nobody answers: the transfer runs out and ends. */
+	fake_radio_advance(2000000u);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH),
+		      "setup: CH left the search (state %d)",
+		      (int)radiant_channel_state_get(CH));
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
+		      "setup: the burst did not fail exactly once in 2 s");
+
+	/* A second searching channel, and the pass its open runs. */
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(1u,
+					  (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
+					  0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(1u, 0u, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_period_set(1u, RADIANT_CHANNEL_PERIOD_ANT_PLUS));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(1u, RF_INDEX));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_open(1u));
+
+	zassert_true(radiant_sched_pending(CH) || radiant_sched_pending(1u),
+		     "no searching channel got a sweep window after a burst "
+		     "took the carrier's slot: the sweep's hold was stranded, "
+		     "so discovery has stopped for the rest of the session");
+	(void)armed_search_window();
+
+	(void)radiant_ant_channel_close(1u);
+	end_of_test();
+}
+
+/*
  * SET_NETWORK_KEY(0) re-sent while the last carrier's chunk is still live
  * (review 2026-10-31, A4b-1 / O1 SF-4). With no searchers left - the carrier's
  * own channel has just acquired - the key install used to re-initialise the

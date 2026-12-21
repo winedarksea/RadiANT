@@ -783,7 +783,9 @@ min_scenarios: 95
 # radiant.unit.diag +14: 31708 + 14.
 # 2026-12-21 (wip/ec-8k): owner ruling 75, +2 in each of the 10 radiant.api scenarios and the
 # new radiant.api.bcast_replace (209): 31722 + 20 + 209.
-min_testcases: 31951
+# 2026-12-21 (wip/ec-8l): a burst on the sweep carrier stranded the sweep (bench B5 b5_s1g),
+# +1 in each of the 11 radiant.api scenarios: 31951 + 11.
+min_testcases: 31962
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -999,7 +1001,8 @@ min_cases.radiant.unit.pairing_no_rng: 1733
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api: 207
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api: 208
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1008,7 +1011,8 @@ min_cases.radiant.api: 207
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.sec: 218
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.sec: 219
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -1023,7 +1027,8 @@ min_cases.radiant.api.sec: 218
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.sec_host: 297
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.sec_host: 298
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
@@ -1034,7 +1039,8 @@ min_cases.radiant.api.sec_host: 297
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.crc_repair: 212
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.crc_repair: 213
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
@@ -1045,7 +1051,8 @@ min_cases.radiant.api.crc_repair: 212
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.crc_bits: 221
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.crc_bits: 222
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
@@ -1057,7 +1064,8 @@ min_cases.radiant.api.crc_bits: 221
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.diag: 215
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.diag: 216
 # radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
 # suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
 # observed count (radiant.api ran 160 in the same run).
@@ -1065,10 +1073,12 @@ min_cases.radiant.api.diag: 215
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.reply_window: 207
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.reply_window: 208
 # radiant.api.bcast_replace (2026-12-21, bluefin e8ka, wip/ec-8k): the api suite with
 # CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y (owner ruling 75), the observed count.
-min_cases.radiant.api.bcast_replace: 209
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.bcast_replace: 210
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -1782,7 +1792,8 @@ min_cases.radiant.unit.multi_addr: 1754
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
 # 2026-12-11 (bluefin rvcore): +2 (shared slave: foreign opener in a burst's continuation window, test_api.c).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.multi_addr: 205
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.multi_addr: 206
 
 # radiant.ble_source (2026-12-09, bluefin bl6f, wip/ble-6b): radiant/tests/ble_source - the BLE source
 # (each kind's BLE samples equal the ANT+ adapter's for the same reading; RR and synthesised beats,
@@ -1806,12 +1817,14 @@ min_cases.radiant.unit.ch4: 1558
 # radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
 # without the bridge's burst-buffer ledger.
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.ch4: 202
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.ch4: 203
 # radiant.api.fast_offset (2026-12-18, bluefin fbo3): every radiant.api case with the
 # fast-beacon timing offset built in, plus test_api_fast_offset.c and the master's
 # offset slots in test_api.c.
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
-min_cases.radiant.api.fast_offset: 218
+# 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
+min_cases.radiant.api.fast_offset: 219
 
 # radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
 # case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
