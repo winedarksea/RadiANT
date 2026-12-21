@@ -83,6 +83,10 @@ struct comp {
 	bool radio_busy;        /* the radio refuses every burst */
 	int lose_frame0;        /* page 60 frame 0s the dongle does not hear */
 	int frame0_lost;
+	/* tagged page 33s of a terminal state the dongle does not hear (lost
+	 * on the air; the component never sends one again) */
+	int lose_tagged_end;
+	int tagged_end_lost;
 	bool late_event;        /* a burst reaches the component; its transfer
 				 * event is left to the test (late_sent) */
 	int late_sent;          /* bursts delivered with no event yet */
@@ -221,6 +225,12 @@ static void slot(struct comp *c)
 	    c->lose_frame0 > 0) {
 		c->lose_frame0--;
 		c->frame0_lost++;
+		return;         /* not heard: no reply slot either */
+	}
+	if (tx.npackets == 2u && buf[0] == RADIANT_ACT_PAGE_STATUS &&
+	    radiant_act_state_terminal(buf[1] & 0x0Fu) && c->lose_tagged_end > 0) {
+		c->lose_tagged_end--;
+		c->tagged_end_lost++;
 		return;         /* not heard: no reply slot either */
 	}
 	if (tx.npackets == 2u) {
@@ -383,6 +393,109 @@ ZTEST(act_link, test_command_completes)
 				   sizeof(json)) > 0);
 	zassert_not_null(strstr(json, "\"speed\":40"), "%s", json);
 	zassert_false(act_link_busy(&c->l));
+	/* the broadcast page 33s after a tagged *completed* ask for nothing */
+	zassert_equal(c->l.n.asks, 0u, "asks %u", c->l.n.asks);
+}
+
+/* The component sends a change's tagged page 33 once (14.2). Its *completed*
+ * lost on the air left the command at *executing* until ACT_LINK_RUN_MS and
+ * then "unknown" (bench 2026-12-20: 3 of 12). The broadcast page 33 after it
+ * marks the command; it is asked for again under its own counter, answered
+ * from the result, and not run again. */
+ZTEST(act_link, test_lost_completed_answer_asked_again)
+{
+	struct comp *c = &comps[0];
+	uint32_t ran;
+	uint32_t bursts;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	ran = c->g.n.rx_bursts;
+	c->lose_tagged_end = 1;
+	zassert_ok(command(c, "move_to 40", 21));
+	wait_final(c, 200);
+	zassert_equal(c->tagged_end_lost, 1, "the completed answer was lost");
+	zassert_equal(c->tag, 21);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(c->l.n.asks, 1u, "asks %u", c->l.n.asks);
+	zassert_equal(c->l.n.no_answer, 0u);
+	/* the command and one ask reached the component, one procedure */
+	bursts = c->g.n.rx_bursts - ran;
+	zassert_equal(bursts, 2u, "bursts %u", bursts);
+	ticks(20);
+	zassert_false(act_link_busy(&c->l));
+	zassert_equal(c->l.n.asks, 1u, "no ask after the result (%u)", c->l.n.asks);
+}
+
+/* A slow change (move_to 0 from 40 runs past 2.52 s, the age a retransmission
+ * can carry): the ask still goes, with its age saturated, and its answer
+ * lost twice is asked for again after the gap. */
+ZTEST(act_link, test_lost_answer_of_a_slow_change_asked_again)
+{
+	struct comp *c = &comps[0];
+	int64_t t_cmd;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(command(c, "move_to 40", 31));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+	ticks(8);
+	c->lose_tagged_end = 2;   /* the completed answer, and the first ask's */
+	t_cmd = now;
+	zassert_ok(command(c, "move_to 0", 32));
+	wait_final(c, 400);
+	zassert_equal(c->tagged_end_lost, 2);
+	zassert_equal(c->tag, 32);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+	zassert_equal(c->l.n.asks, 2u, "asks %u", c->l.n.asks);
+	/* the last ask went past 2.52 s, where a retransmission stops, with
+	 * its age saturated */
+	zassert_true(c->taken_t - t_cmd > 2520, "ask at %lld ms", (long long)(c->taken_t - t_cmd));
+	zassert_equal(c->taken.age, RADIANT_ACT_MAX_AGE_SO_FAR, "the ask's age %u",
+		      c->taken.age);
+}
+
+/* Every answer lost, and a broadcast page 33 naming the command in every
+ * period (a forger's, or a component's rotation): at most
+ * RADIANT_ACT_CTL_ASKS asks, at least RADIANT_ACT_CTL_ASK_GAP_MS apart; the
+ * command then ends as before (unknown at ACT_LINK_RUN_MS). */
+ZTEST(act_link, test_asks_are_bounded)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_p33 f = {
+		.state = RADIANT_ACT_COMPLETED, .progress = 100, .remaining = 0,
+		.reason_class = 15,
+	};
+	uint8_t page[8];
+	int64_t first_ask = 0;
+	int64_t last_ask = 0;
+	uint32_t asks = 0u;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->lose_tagged_end = 1000;
+	zassert_ok(command(c, "move_to 40", 41));
+	ticks(1);
+	zassert_true(c->l.cmds[0].sent);
+	f.slot = c->l.p.slot;
+	f.procedure = (uint16_t)(c->l.cmds[0].counter & 0xFFFFu);
+	radiant_act_p33_encode(&f, page);
+	for (int i = 0; i < 200; i++) {
+		act_link_hear(&c->l, now, c->devnum, page, 8u);
+		ticks(1);
+		if (c->l.n.asks != asks) {
+			asks = c->l.n.asks;
+			if (first_ask == 0) {
+				first_ask = now;
+			} else {
+				zassert_true(now - last_ask >= RADIANT_ACT_CTL_ASK_GAP_MS,
+					     "asks %lld ms apart", (long long)(now - last_ask));
+			}
+			last_ask = now;
+		}
+	}
+	zassert_false(c->final_seen);
+	zassert_equal(c->l.n.asks, RADIANT_ACT_CTL_ASKS, "asks %u", c->l.n.asks);
 }
 
 /* A command refused by the component reports its reason. */

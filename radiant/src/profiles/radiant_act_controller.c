@@ -474,6 +474,19 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 					p->stale = true;
 				}
 			}
+		} else if (f.slot == c->slot && radiant_act_state_terminal(f.state)) {
+			for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+				struct radiant_act_ctl_proc *p = &c->procs[i];
+
+				/* untagged: when to ask, never a result. Its own
+				 * tagged answer may be lost for good: the
+				 * component sends it once (radiant_act_ctl_ask()) */
+				if (p->used && p->outstanding && !p->is_ri && !p->held &&
+				    !p->stale && (p->counter & 0xFFFFu) == f.procedure &&
+				    !(p->has_result && radiant_act_state_terminal(p->state))) {
+					p->ask = true;
+				}
+			}
 		}
 		return 0;
 	}
@@ -513,6 +526,64 @@ int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 		return 1;
 	}
 	return 0;
+}
+
+/* Asked for again only while it is still the component's to answer: sent in
+ * the current session, not held or stale, no terminal tagged answer. */
+static bool askable(const struct radiant_act_ctl *c,
+		    const struct radiant_act_ctl_proc *p)
+{
+	return p->used && p->outstanding && !p->is_ri && !p->held && !p->stale &&
+	       c->have_session && p->session_id == c->session_id &&
+	       !(p->has_result && radiant_act_state_terminal(p->state));
+}
+
+int radiant_act_ctl_ask(struct radiant_act_ctl *c, int64_t now_ms,
+			uint32_t *counter)
+{
+	struct radiant_act_ctl_proc *best = NULL;
+
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		struct radiant_act_ctl_proc *p = &c->procs[i];
+
+		if (!p->ask) {
+			continue;
+		}
+		if (!askable(c, p) || p->asks >= RADIANT_ACT_CTL_ASKS) {
+			p->ask = false;
+			continue;
+		}
+		if (p->asks != 0u && now_ms - p->ask_ms < RADIANT_ACT_CTL_ASK_GAP_MS) {
+			continue;
+		}
+		if (best == NULL || p->serial < best->serial) {
+			best = p;
+		}
+	}
+	if (best == NULL) {
+		return -ENOENT;
+	}
+	best->ask = false;
+	best->asks++;
+	best->ask_ms = now_ms;
+	if (counter != NULL) {
+		*counter = best->counter;
+	}
+	return 0;
+}
+
+int radiant_act_ctl_ask_burst(struct radiant_act_ctl *c, int64_t now_ms,
+			      uint32_t counter, uint8_t out[24])
+{
+	struct radiant_act_ctl_proc *p = find(c, counter);
+	uint8_t age;
+
+	if (p == NULL || !askable(c, p)) {
+		return -ENOENT;
+	}
+	/* saturates at 2.52 s, where retransmit() stops */
+	age = radiant_act_age_so_far_byte(age_of(now_ms, p->t0_ms));
+	return burst(c, counter, p->max_age_code, age, p->body, p->body_len, out);
 }
 
 bool radiant_act_ctl_result(const struct radiant_act_ctl *c, uint32_t counter,

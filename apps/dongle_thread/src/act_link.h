@@ -44,6 +44,12 @@
  *     session for this slot, as after a restored pairing) asks for control
  *     again and sends the command once more after it, with its original
  *     age (above): a rejoin slower than that ends it, unknown.
+ *   - A lost tagged answer is asked for again: a command whose broadcast
+ *     page 33 shows it ended while its own tagged answer never came goes
+ *     again under its own counter, and the component answers it from its
+ *     result (radiant_act_ctl_ask(): at most 3 asks, 1 s apart). Without
+ *     it a lost *completed* left the command at *executing* until
+ *     ACT_LINK_RUN_MS, then "unknown": the component sends that answer once.
  *   - The session: page 48 sets it. A new id makes radiant_act_ctl_hear()
  *     fail what was outstanding with *restart* (section 9); this link reports
  *     each such command once, failed: restart, and does NOT send it again (a
@@ -144,6 +150,9 @@ enum act_item_kind {
 	ACT_ITEM_RAW,        /* a page 32 burst made on the shared controller
 			      * (act_link_send_raw()): rebuilt with its age at
 			      * the hand-off, never resent here */
+	ACT_ITEM_ASK,        /* a page 32 burst asking again under its own
+			      * counter for a lost tagged answer
+			      * (radiant_act_ctl_ask()): built at the hand-off */
 };
 
 struct act_item {
@@ -183,6 +192,7 @@ struct act_link_counts {
 	uint32_t dropped;       /* queue full */
 	uint32_t resends;       /* the controller's io.send: resends and re-asks */
 	uint32_t unqueued;      /* queued bursts dropped: too old, or retired */
+	uint32_t asks;          /* lost tagged answers asked for again */
 };
 
 /* The join's steps. */

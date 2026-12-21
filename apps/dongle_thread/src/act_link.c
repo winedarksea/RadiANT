@@ -166,6 +166,11 @@ static bool ended(const struct act_link *l, uint32_t counter)
  * after its result. */
 static bool refresh(struct act_link *l, struct act_item *it)
 {
+	if (it->kind == ACT_ITEM_ASK) {
+		/* an ask: the true age, past 2.52 s too (radiant_act_ctl_ask()) */
+		return l->ctl_ready &&
+		       radiant_act_ctl_ask_burst(&l->ctl, l->now, it->counter, it->data) == 0;
+	}
 	return l->ctl_ready && !ended(l, it->counter) &&
 	       radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
 }
@@ -176,7 +181,8 @@ static void pump(struct act_link *l)
 	int rc;
 
 	while (!l->busy && (it = head(l)) != NULL) {
-		if ((it->kind == ACT_ITEM_COMMAND || it->kind == ACT_ITEM_RAW) &&
+		if ((it->kind == ACT_ITEM_COMMAND || it->kind == ACT_ITEM_RAW ||
+		     it->kind == ACT_ITEM_ASK) &&
 		    !refresh(l, it)) {
 			l->n.unqueued++;
 			pop(l);
@@ -905,6 +911,20 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 			pop(l);
 		}
 		break;
+	case ACT_ITEM_ASK:
+		/* Not acknowledged: marked again, so the controller names it
+		 * once more after its gap, within its limit of asks. */
+		if (!ok) {
+			for (size_t k = 0; k < RADIANT_ACT_CTL_PROCS; k++) {
+				struct radiant_act_ctl_proc *p = &l->ctl.procs[k];
+
+				if (p->used && p->counter == it->counter) {
+					p->ask = true;
+				}
+			}
+		}
+		pop(l);
+		break;
 	case ACT_ITEM_FRAME:
 	case ACT_ITEM_RAW:      /* its owner retransmits it (the fan sink) */
 	default:
@@ -912,6 +932,40 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		break;
 	}
 	pump(l);
+}
+
+/* Whether a burst of `counter` is already queued (a retransmission or an
+ * ask): one more would only repeat it. */
+static bool queued(const struct act_link *l, uint32_t counter)
+{
+	for (uint8_t i = 0; i < l->q_n; i++) {
+		const struct act_item *it = &l->q[(l->q_head + i) % ACT_LINK_QUEUE];
+
+		if ((it->kind == ACT_ITEM_COMMAND || it->kind == ACT_ITEM_ASK) &&
+		    it->counter == counter) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The commands the controller asks for again (radiant_act_ctl_ask()): the
+ * broadcast page 33 showed them ended and their tagged answer never came. */
+static void ask_lost(struct act_link *l, int64_t now)
+{
+	uint32_t counter;
+	uint8_t none[24] = { 0 };
+
+	while (l->q_n < ACT_LINK_QUEUE &&
+	       radiant_act_ctl_ask(&l->ctl, now, &counter) == 0) {
+		if (cmd_of(l, counter) == NULL || queued(l, counter)) {
+			continue;
+		}
+		/* built at the hand-off (pump()), like a command */
+		if (enqueue(l, ACT_ITEM_ASK, none, 24u, counter) == 0) {
+			l->n.asks++;
+		}
+	}
 }
 
 void act_link_tick(struct act_link *l, int64_t now)
@@ -954,6 +1008,7 @@ void act_link_tick(struct act_link *l, int64_t now)
 			}
 		}
 		send_waiting(l, now);
+		ask_lost(l, now);
 	}
 	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
 		struct act_cmd *c = &l->cmds[i];

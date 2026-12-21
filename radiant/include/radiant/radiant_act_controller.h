@@ -83,6 +83,11 @@ struct radiant_act_ctl_proc {
 	uint32_t session_id; /* the session it was sent under */
 	uint32_t serial;     /* insertion order, for eviction */
 	int64_t t0_ms;
+	/* the broadcast page 33 showed it ended with no tagged answer of
+	 * that: ask again under its own counter (radiant_act_ctl_ask()) */
+	bool ask;
+	uint8_t asks;        /* asked so far */
+	int64_t ask_ms;      /* the last ask */
 };
 
 struct radiant_act_ctl {
@@ -157,6 +162,35 @@ int radiant_act_ctl_ri(struct radiant_act_ctl *c, int64_t now_ms,
  * in a known session waits for anything new. */
 int radiant_act_ctl_hear(struct radiant_act_ctl *c, int64_t now_ms,
 			 const uint8_t *data, size_t len, uint32_t *counter);
+
+/*
+ * A lost tagged answer, asked for again (sections 6 and 14.3). The
+ * component sends a change's tagged page 33 once, and a burst lost on the
+ * air is not sent again, so a command whose *completed* went missing stayed
+ * at *executing* until the caller timed it out. The broadcast form of page
+ * 33 that follows every change is untagged, so it proves nothing, but it
+ * says when to ask: one naming this slot and a sent command's procedure
+ * number in a terminal state, while that command has no terminal tagged
+ * answer, marks it. radiant_act_ctl_ask() then names one marked command at
+ * most every RADIANT_ACT_CTL_ASK_GAP_MS, at most RADIANT_ACT_CTL_ASKS times
+ * each, and radiant_act_ctl_ask_burst() builds its burst: the same command
+ * under its own counter, which the component answers from its result (a
+ * repeat, never run again). Its age is the true one, saturating at 2.52 s,
+ * so a component that never took the counter refuses it as too old instead
+ * of running it late. A forged broadcast costs at most those asks.
+ */
+#define RADIANT_ACT_CTL_ASKS        3u
+#define RADIANT_ACT_CTL_ASK_GAP_MS  1000
+
+/* The next command to ask for again: 0 and its counter (the ask counted),
+ * -ENOENT for none due. */
+int radiant_act_ctl_ask(struct radiant_act_ctl *c, int64_t now_ms,
+			uint32_t *counter);
+/* The burst that asks for `counter` again: 0, -ENOENT for an unknown,
+ * retired or terminally answered counter (or a page 35 frame, or a held
+ * command). */
+int radiant_act_ctl_ask_burst(struct radiant_act_ctl *c, int64_t now_ms,
+			      uint32_t counter, uint8_t out[24]);
 
 /* The newest result of `counter`: true and its state and reason. */
 bool radiant_act_ctl_result(const struct radiant_act_ctl *c, uint32_t counter,
