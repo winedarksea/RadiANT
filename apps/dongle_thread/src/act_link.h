@@ -243,7 +243,10 @@ void act_link_init(struct act_link *l, const struct act_link_io *io,
 int act_link_pair(struct act_link *l, int64_t now, uint8_t kind,
 		  const uint8_t scalar[32], uint8_t device_type, uint16_t period,
 		  uint8_t role);
-/* The channel tracks master `devnum`: true when it is the one to pair with. */
+/* The channel tracks master `devnum`: true when it is the one to pair with.
+ * act_link_hear() names it itself on the page 60 frame 0 that offers the
+ * window wanted (the pairer then matches it on that frame); this names it
+ * before any frame, and the pairer gives it 2.5 s to show one. */
 bool act_link_candidate(struct act_link *l, int64_t now, uint16_t devnum);
 #endif
 

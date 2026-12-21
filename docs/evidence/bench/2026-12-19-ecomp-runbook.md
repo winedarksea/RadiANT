@@ -56,15 +56,19 @@ against an old number.
    --serial <SN>`: the numbers below are the last ones recorded, and they
    move.
 4. **Prerequisites the build cannot check:**
-   - An MQTT broker that the bench Thread network reaches, at the address in
-     `apps/dongle_thread/bridge.conf` (`fd11:22::1`, port 1883), and
-     `mosquitto_sub`/`mosquitto_pub` (or paho-mqtt in `build\pydeps`) on the
-     PC. None is recorded on Bluefin.
-   - A Thread border router on `bench_thread.conf`'s network (`radiant-p4`,
-     channel 26, the well-known key). The Bluefin OTBR runs `RadiANT-Test`
-     on channel 25: either give it the bench dataset for the sitting, or
-     build the dongle with a `network.conf` for that network
-     (`-DEXTRA_CONF_FILE=thread.conf;bridge.conf;network.conf;ecomp.conf;bench_ecomp.conf`).
+   - The bench network is the Bluefin OTBR's `RadiANT-Test` on channel 25
+     (not `bench_thread.conf`'s `radiant-p4` on 26), with Mosquitto in the
+     `radiant-mqtt` podman container on Bluefin, reached at Bluefin's OMR
+     (off-mesh routable) address, port 1883. Build the dongle with the
+     git-ignored `apps/dongle_thread/network.conf` for that network, last in
+     the list so it wins:
+     `-DEXTRA_CONF_FILE=thread.conf;bridge.conf;bench_thread.conf;ecomp.conf;bench_ecomp.conf;network.conf`.
+     `network.conf` sets the dataset and `CONFIG_ANT_DONGLE_MQTT_BROKER`
+     (the OMR address). The broker is off-mesh, so the dongle needs a SLAAC
+     address from the border router's OMR prefix: `bridge.conf` enables
+     `CONFIG_OPENTHREAD_SLAAC` since 2026-12-20 (before that, `network.conf`
+     had to). Subscribe on Bluefin with a time limit, so nothing is left
+     running: `podman exec radiant-mqtt timeout 60 mosquitto_sub -t 'radiant/radiant0/#' -v`.
    - Bleak and paho-mqtt in the git-ignored `build\pydeps`:
      `python -m pip install --target build/pydeps bleak paho-mqtt`.
    - Python is `C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe` (written
@@ -74,7 +78,7 @@ against an old number.
 
 | Board | Identity (last recorded) | Role in this sitting | Flash with |
 |---|---|---|---|
-| nRF54L15 DK | J-Link 1057737173; ANT/console COM10, log COM11 (needs DTR) | B0's dongle under test and 120 Hz master; then the **controller dongle** (`mpsl\ec_bench_mpsl_l15_dongle.hex`); in B7 the third component and in B8 the lever | `scripts\flash_sim_jlink.ps1 -HexPath <hex> -Serial 1057737173` (add `-Erase` when the application changes; it wipes the bindings and keys) |
+| nRF54L15 DK | J-Link 1057737173; COM10 (VCOM0) the ANT host UART; COM11 (VCOM1, needs DTR) the shell (`eq ...` on an equipment image) and the dongle's log | B0's dongle under test and 120 Hz master; then the **controller dongle** (`mpsl\ec_bench_mpsl_l15_dongle.hex`); in B7 the third component and in B8 the lever | `scripts\flash_sim_jlink.ps1 -HexPath <hex> -Serial 1057737173` (add `-Erase` when the application changes; it wipes the bindings and keys) |
 | Adafruit Feather nRF52840 | 755972D7183A6183; COM14 | component A in every block | UF2: the first flash needs a **RESET double-tap (HANDS)**; afterwards `eq uf2` on its console reboots it to `FTHR840BOOT`, then `scripts\flash_uf2.ps1 -Uf2Path <uf2> -TimeoutSeconds 60` |
 | Pro Micro (nice!nano clone, crystal) | EE6986854FD72803; COM12 | component B (B4, B7, B8) and a spare lever | from its dongle image: `python tools\ant_probe.py --serial EE6986854FD72803 --reboot-to-bootloader`; from an equipment or remote image: `eq uf2` / `rm uf2`; then `scripts\flash_uf2.ps1 -Uf2Path <uf2> -VolumeLabel NICENANO -TimeoutSeconds 60`. USB-reboot images only (it has no button) |
 | nRF52 DK (nRF52832) | J-Link 1050377268; COM15 | the bike light (B2) | `scripts\flash_sim_jlink.ps1 -HexPath common\ec_bench_common_nrf52dk_bike_light.hex -Serial 1050377268 -Device nRF52832_xxAA` |
@@ -161,7 +165,7 @@ or the direct backend.
    `b0_mpsl_*.json`. Then run the direct image's four arms once more, so
    each MPSL arm has a control on both sides of it in time.
 5. The 120 Hz master: flash `mpsl\ec_bench_mpsl_l15_shifting_rear.hex`,
-   wake it (`eq gear wake` on COM10; `eq gear` must show the awake grid),
+   wake it (`eq gear wake` on COM11; `eq gear` must show the awake grid),
    and count its frames on the Garmin for 60 s:
 
    ```powershell
@@ -204,8 +208,11 @@ first double-tap of RESET).
    ```powershell
    python tools\ant_component_control.py --serial 006 --kind fan --device <devnum> pair:app
    python tools\ant_component_control.py --serial 006 --kind fan --device <devnum> `
-       request_control get_parameter:6 status
+       get_parameter:6 status
    ```
+
+   The tool sends Request Control itself before a command; an explicit
+   `request_control` step is refused as a second request.
 2. **RadiANT pairing, dongle as controller** (role coordinator, a second
    slot). On the Feather `eq pair app`, then
    `mosquitto_pub -h <broker> -t radiant/radiant0/<uuid>/act/set -m "pair coordinator"`
@@ -213,6 +220,19 @@ first double-tap of RESET).
    `$raw\b1_mqtt.log`. `act/result` must show `pair accepted`, then
    `completed`; `eq sessions` on the Feather shows two slots with the two
    roles.
+
+   How the dongle comes to track the fan at all: the bridge's pairing
+   window opens at boot (`CONFIG_ANT_DONGLE_PAIRING_WINDOW_AT_BOOT`) and
+   binds the first component of each kind it hears. So the Feather must be
+   beaconing before the dongle boots, or reboot the dongle after it is
+   (a `-Erase` flash forgets the binding). `act/set` is refused until the
+   binding exists.
+
+   Before 2026-12-20 this step passed only while the dongle's own pairing
+   window was still open: beside Thread the MPSL gate refuses every grant
+   extension, so a burst past its first packet had air only inside a
+   scan's tail. The dongle now books the air of a 3-packet burst in each
+   window of a component's channel (`radiant_ant_channel_burst_air_set()`).
 3. **BLE conformance run** (MPSL set only). `eq pair app` on the Feather,
    then within the window:
 

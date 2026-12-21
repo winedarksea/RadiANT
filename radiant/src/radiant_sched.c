@@ -103,6 +103,8 @@ struct sched_slot {
 	/* Air time the owner may still need after this op ends; carried
 	 * verbatim to the HAL request, see radiant_radio_hal.h. */
 	uint16_t            follow_on_us;
+	/* struct radiant_sched_rx::burst_tail_us, a bounded receive only. */
+	uint16_t            burst_tail_us;
 	uint32_t            chunk_us;
 	/* Energy detect only: per-index ceiling. Kept apart from chunk_us. */
 	uint32_t            dwell_us;
@@ -748,18 +750,11 @@ static bool scan_running(void)
  * neighbour's booking refused. Checked against the known instants and a period
  * on, since ANT+ channels repeat.
  */
-static uint16_t scan_tail_for(uint8_t c, radiant_time_t now, uint16_t fo)
+static bool tail_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail)
 {
-	const uint32_t base = (s.caps != NULL) ? s.caps->scan_tail_us : 0u;
-	uint32_t       tail;
 	radiant_time_t reach;
 	radiant_time_t own;
 
-	if (base == 0u || !scan_running()) {
-		return 0u;
-	}
-	s.tail_seq = s.tail_seq * 1664525u + 1013904223u;
-	tail = base / 2u + ((s.tail_seq >> 8) % base);
 	reach = now + (radiant_time_t)fo + (radiant_time_t)tail + arm_lead();
 	own = s.ch[c].t_end + (radiant_time_t)fo + (radiant_time_t)tail + arm_lead();
 	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
@@ -771,10 +766,24 @@ static uint16_t scan_tail_for(uint8_t c, radiant_time_t now, uint16_t fo)
 		}
 		if ((m->t_start <= reach && m->t_start + arm_lead() >= now) ||
 		    (m->t_start <= own && m->t_start + arm_lead() >= s.ch[c].t_start)) {
-			return 0u;
+			return false;
 		}
 	}
-	return (uint16_t)tail;
+	return true;
+}
+
+/* The scan tail itself: dithered, and only while a scan runs. */
+static uint16_t scan_tail_for(uint8_t c, radiant_time_t now, uint16_t fo)
+{
+	const uint32_t base = (s.caps != NULL) ? s.caps->scan_tail_us : 0u;
+	uint32_t       tail;
+
+	if (base == 0u || !scan_running()) {
+		return 0u;
+	}
+	s.tail_seq = s.tail_seq * 1664525u + 1013904223u;
+	tail = base / 2u + ((s.tail_seq >> 8) % base);
+	return tail_clear(c, now, fo, tail) ? (uint16_t)tail : 0u;
 }
 
 /* Tail end of the booking this armed window lies in, or 0. */
@@ -833,6 +842,7 @@ static int book_slot(uint8_t c)
 	if (sl->kind == (uint8_t)SLOT_RX && !sl->continuous) {
 		struct radiant_rx_req req;
 		uint16_t              fo = sl->follow_on_us;
+		uint16_t              bt = sl->burst_tail_us;
 		radiant_time_t        span_end =
 			sl->t_start + (radiant_time_t)RADIANT_SCHED_MERGE_SPAN_MAX_US;
 
@@ -851,6 +861,9 @@ static int book_slot(uint8_t c)
 			if (m->follow_on_us > fo) {
 				fo = m->follow_on_us;
 			}
+			if (m->burst_tail_us > bt) {
+				bt = m->burst_tail_us;
+			}
 		}
 		memset(&req, 0, sizeof(req));
 		req.fmt = sl->fmt;
@@ -867,8 +880,15 @@ static int book_slot(uint8_t c)
 			req.book_tail_us =
 				(uint16_t)(join_air - (close + (radiant_time_t)fo));
 		} else {
-			const uint16_t tail = scan_tail_for(c, radiant_radio_now(), fo);
+			const radiant_time_t now = radiant_radio_now();
+			uint16_t             tail = scan_tail_for(c, now, fo);
 
+			/* A window a burst may follow asks for the burst's air
+			 * whether or not a scan runs (burst_tail_us). */
+			if (bt > tail && tail_clear(c, now, fo, bt)) {
+				tail = bt;
+				s.stats.burst_tail++;
+			}
 			join_air = 0u;
 			req.follow_on_us = fo;
 			req.book_tail_us = tail;
@@ -3014,6 +3034,7 @@ int radiant_sched_request_rx(uint8_t ch, const struct radiant_sched_rx *req)
 	sl->filters = req->filters;
 	sl->chunk_us = req->chunk_us;
 	sl->follow_on_us = req->follow_on_us;
+	sl->burst_tail_us = sl->continuous ? 0u : req->burst_tail_us;
 	sl->t_start = req->t_open;
 	sl->t_end = req->t_close;
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)

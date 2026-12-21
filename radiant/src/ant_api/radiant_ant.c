@@ -322,6 +322,10 @@ struct api_chan {
 
 	uint8_t crypto_mode;
 
+	/* radiant_ant_channel_burst_air_set(): the packets of a burst a tracked
+	 * window holds air for, 0 none. Cleared by unassign. */
+	uint8_t burst_air;
+
 	/* Next host-facing burst sequence number: 0 = no transfer in progress,
 	 * 1-3 = mid-transfer. Acknowledged data is a one-packet burst ending LAST. */
 	uint8_t in_pkts;
@@ -2593,6 +2597,21 @@ BUILD_ASSERT(RADIANT_TRANSFER_OPENER_REPLY_US + API_FRAME_AIRTIME_US <=
 	     "the tracked reserve does not cover an opener's acknowledgement");
 
 /*
+ * One more packet of a burst past the tracked reserve, either way: the next
+ * packet NEXT_PACKET_US after the acknowledgement, and its acknowledgement
+ * REPLY_US after it, with the guard and the frame. A tracked window asked to
+ * hold air for an N-packet burst (radiant_ant_channel_burst_air_set()) asks
+ * N of these past API_FOLLOW_ON_TRACK_US: the N - 1 packets after the first,
+ * and one retry.
+ */
+#define API_BURST_STEP_US (RADIANT_TRANSFER_NEXT_PACKET_US + RADIANT_TRANSFER_REPLY_US + \
+	RADIANT_TRANSFER_ACK_GUARD_US + API_FRAME_AIRTIME_US)
+#define API_BURST_AIR_MAX 8u
+
+BUILD_ASSERT(API_BURST_AIR_MAX * API_BURST_STEP_US <= UINT16_MAX,
+	     "a burst's air does not fit the scheduler's field");
+
+/*
  * Follow-on reserve of a sweep chunk. A slave channel that can send may hold a
  * command while it searches, and sends it in the reply slot of the first master
  * frame it hears (api_search_acquired(); the receiver-initiated lever, Phase
@@ -2694,6 +2713,10 @@ static void api_post_track_rx(uint8_t ch)
 		(radiant_channel_type_get(ch) ==
 		 (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY) ?
 			0u : API_FOLLOW_ON_TRACK_US;
+	/* A burst's later packets, either way, when the owner asked for them
+	 * (radiant_ant_channel_burst_air_set()). */
+	req.burst_tail_us = (req.follow_on_us != 0u) ?
+		(uint16_t)(api_ch[ch].burst_air * API_BURST_STEP_US) : 0u;
 
 	if (radiant_sched_request_rx(ch, &req) != RADIANT_RADIO_OK_RC) {
 		api_bind_rejected(ch);
@@ -5075,6 +5098,21 @@ radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t eve
 	return rc;
 }
 #endif
+
+radiant_ant_err_t radiant_ant_channel_burst_air_set(uint8_t channel, uint8_t packets)
+{
+	if (!api_ch_valid(channel)) {
+		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
+	}
+	if (packets > API_BURST_AIR_MAX) {
+		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
+	}
+	k_mutex_lock(&api_lock, K_FOREVER);
+	/* Read by the next tracked window's post, on the radio's side. */
+	api_ch[channel].burst_air = packets;
+	k_mutex_unlock(&api_lock);
+	return 0;
+}
 
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 radiant_ant_err_t radiant_ant_fast_offset_set(uint8_t channel, bool on)

@@ -478,6 +478,30 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
 radiant_ant_err_t radiant_ant_master_slot_every_set(uint8_t channel, uint8_t every);
 #endif
 
+/**
+ * Hold air in a slave channel's tracked windows for a burst of `packets`
+ * packets (1 to 8; 0, the state after an assign, holds none). A RadiANT
+ * extension with no ANT message.
+ *
+ * Only a backend that books its air ahead (the MPSL gate,
+ * CONFIG_RADIANT_SCHED_BOOKING) uses it: each tracked window then asks for
+ * that burst's air past its reply, so a burst this side sends in the reply
+ * slot, or one the master sends, keeps the radio for its later packets. Without
+ * it such a burst needs its grant extended as it goes, and an MPSL timeslot
+ * beside an 802.15.4 receiver (an MQTT bridge on Thread) is refused every
+ * extension: a burst fails at its second packet. A window with nothing after
+ * it gives the air back. Elsewhere this only records the value.
+ *
+ * For a channel that carries bursts every few seconds or less, as an Equipment
+ * Component's controller does (its commands and tagged answers); not for one
+ * that bursts once in a while, whose every window would ask for air it does
+ * not use.
+ *
+ * Returns 0, RADIANT_WIRE_INVALID_MESSAGE (channel out of range) or
+ * RADIANT_WIRE_INVALID_PARAMETER_PROVIDED (more than 8).
+ */
+radiant_ant_err_t radiant_ant_channel_burst_air_set(uint8_t channel, uint8_t packets);
+
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 /**
  * The fast-beacon timing offset on one channel (CONFIG_RADIANT_FAST_SLOT_OFFSET,

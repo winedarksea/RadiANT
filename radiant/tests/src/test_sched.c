@@ -178,6 +178,8 @@ static struct {
 	uint64_t scan_listen_us;
 	radiant_time_t scan_measure_end;
 	uint16_t follow_on_us[RADIANT_SCHED_MAX_CHANNELS];
+	/* struct radiant_sched_rx::burst_tail_us of each tracked post. */
+	uint16_t burst_tail_us[RADIANT_SCHED_MAX_CHANNELS];
 
 	/* One-shot: from inside the done() of channel tx_from_done_ch ending
 	 * with tx_from_done_why, post a transmit on channel 2 1000 us out. */
@@ -232,6 +234,7 @@ static void post_track(uint8_t ch, radiant_time_t t_open, radiant_time_t t_close
 	rx_req_init(&r, radiant_frame_format(RADIANT_FRAME_CFG_TRACKING),
 		    &track_filter[ch], 1u, t_open, t_close);
 	r.follow_on_us = log.follow_on_us[ch];
+	r.burst_tail_us = log.burst_tail_us[ch];
 	zassert_ok(radiant_sched_request_rx(ch, &r), "channel %u", ch);
 }
 
@@ -4716,6 +4719,43 @@ ZTEST(radiant_sched, test_d2_tail_is_only_asked_for_while_a_scan_runs)
 	shape_tail = 0u;
 	zassert_true(bs->fo_max < (SHAPE_TAIL_US * 3u) / 2u, "fo_max %u", bs->fo_max);
 	zassert_true(bs->fo_max > SHAPE_TAIL_US, "fo_max %u", bs->fo_max);
+}
+
+/* A window a burst may follow (burst_tail_us, the Equipment Component
+ * controller's channel) asks for that air in every booking with no scan
+ * running, where the scan tail asks for none: the only air an MPSL grant
+ * beside an 802.15.4 receiver gives a burst's later packets, since every
+ * extension is refused there (bench 2026-12-20, D2XT ok=0 of 324). */
+ZTEST(radiant_sched, test_d2_burst_tail_is_asked_for_without_a_scan)
+{
+	struct r1_result r;
+
+	shape_el_lead = SHAPE_EL_LEAD_D2;
+	log.burst_tail_us[0] = 10530u;
+	r1_measure(120000u, &r);
+	shape_el_lead = 0u;
+	zassert_equal(10530u, fake_radio_book_stats()->fo_max,
+		      "fo_max %u", fake_radio_book_stats()->fo_max);
+	zassert_true(radiant_sched_stats_get()->burst_tail >= 10u, "%u",
+		     radiant_sched_stats_get()->burst_tail);
+	zassert_equal(0u, r.missed[0] + r.missed[1], NULL);
+	zassert_true(r.ok[0] >= 11u && r.ok[1] >= 11u, "ok %u/%u", r.ok[0], r.ok[1]);
+}
+
+/* Like the scan tail, a burst tail that would reach another committed
+ * operation is not asked for: the neighbour 5 ms behind keeps its slot. */
+ZTEST(radiant_sched, test_d2_burst_tail_never_reaches_a_neighbour)
+{
+	struct r1_result r;
+
+	shape_el_lead = SHAPE_EL_LEAD_D2;
+	log.burst_tail_us[0] = 10530u;
+	r1_measure(5000u, &r);
+	shape_el_lead = 0u;
+	zassert_true(fake_radio_book_stats()->fo_max < 10530u,
+		     "fo_max %u", fake_radio_book_stats()->fo_max);
+	zassert_equal(0u, r.missed[1], "the neighbour lost %u", r.missed[1]);
+	zassert_true(r.ok[1] >= 11u, "ok %u", r.ok[1]);
 }
 
 /*

@@ -126,6 +126,14 @@ struct ec_slot {
 	/* a "pair" on MQTT: its end goes on act/result */
 	bool pair_watch;
 	int32_t pair_id;
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	/* what the pairer did, for the log: its last state, and the pages
+	 * and window pages heard while it ran */
+	uint8_t pair_log;
+	uint32_t pair_rx;
+	uint32_t pair_p60;
+	int64_t pair_log_t;
+#endif
 };
 
 struct ec_out {
@@ -616,8 +624,29 @@ static void slot_link_start(struct ec_slot *s, bool restore)
 	memset(&p, 0, sizeof(p)); /* the slot key */
 }
 
+/* The air a component's channel holds in each tracked window for a burst
+ * (radiant_ant_channel_burst_air_set()): a page 32 command is 3 packets, a
+ * tagged answer 2. On the MPSL gate beside Thread a burst gets no other air
+ * past its first packet (every grant extension is refused there): without
+ * this, commands and answers went out and came back only while a scan's tail
+ * happened to hold the air, as in the bridge's pairing window. */
+#define BURST_AIR_PACKETS 3u
+
+static void burst_air(uint8_t ch, uint8_t packets)
+{
+#if defined(CONFIG_ANT_DONGLE_RADIO_CORE)
+	if (ch != NO_CHANNEL) {
+		(void)radiant_ant_channel_burst_air_set(ch, packets);
+	}
+#else
+	ARG_UNUSED(ch);
+	ARG_UNUSED(packets);
+#endif
+}
+
 static void set_tap(uint8_t i, uint32_t src, uint8_t ch)
 {
+	uint8_t old = (uint8_t)atomic_get(&taps[i].ch);
 	k_spinlock_key_t key = k_spin_lock(&tap_lock);
 
 	(void)atomic_set(&taps[i].src, (atomic_val_t)src);
@@ -627,6 +656,9 @@ static void set_tap(uint8_t i, uint32_t src, uint8_t ch)
 	taps[i].burst_n = 0u;
 	k_spin_unlock(&tap_lock, key);
 	tap_tx_reset(i);
+	if (old != ch) {
+		burst_air(old, 0u);
+	}
 }
 
 static uint8_t channel_of(uint32_t source)
@@ -789,9 +821,9 @@ static int start_pairing(struct ec_slot *s, int64_t now, uint8_t role)
 				   s->kind->period, role);
 	}
 	memset(scalar, 0, sizeof(scalar));
-	/* The candidate is named when the component offers its window
-	 * (page 60, poll_slot()): the pairer gives a candidate 2.5 s to
-	 * show it and then excludes it for good. */
+	/* The candidate is named by the page 60 frame 0 that offers the
+	 * window wanted, and matched on that same frame (act_link_hear()):
+	 * a lost frame 0 waits for the next, until the pairer's 30 s. */
 	LOG_INF("%016llx: pairing %s (%d)", (unsigned long long)s->uuid,
 		rc == 0 ? "started" : "not started", rc);
 	return rc;
@@ -854,6 +886,11 @@ static void assign(int64_t now)
 		slots[free_i].state_due = true;
 		slots[free_i].last_link = 0xFFu;
 		memset(slots[free_i].cmds, 0, sizeof(slots[free_i].cmds));
+#if defined(CONFIG_RADIANT_SEC_X25519)
+		slots[free_i].pair_log = 0xFFu;
+		slots[free_i].pair_rx = 0u;
+		slots[free_i].pair_p60 = 0u;
+#endif
 		act_view_init(&slots[free_i].view, k);
 		slot_link_start(&slots[free_i], true);
 		set_tap(free_i, src, ch);
@@ -865,6 +902,36 @@ static void assign(int64_t now)
 			(void)start_pairing(&slots[free_i], now, RADIANT_ACT_ROLE_HEAD_UNIT);
 		}
 	}
+}
+
+/* The pairer's progress in the log: each change of its state (a window is
+ * rare, so at info), and at debug every 5 s what it heard. */
+static void pair_trace(struct ec_slot *s, int64_t now)
+{
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	uint8_t st = s->l.pairer_on ? (uint8_t)s->l.pairer.state : 0xFFu;
+
+	if (st != s->pair_log) {
+		LOG_INF("%016llx: pairer %u -> %u (link %u, heard %u, page 60 %u, "
+			"frames %u acked %u failed)",
+			(unsigned long long)s->uuid, s->pair_log, st, (unsigned int)s->l.state,
+			s->pair_rx, s->pair_p60, s->l.n.frames, s->l.n.failed);
+		s->pair_log = st;
+		s->pair_log_t = now;
+		if (st == 0xFFu) {
+			s->pair_rx = 0u;
+			s->pair_p60 = 0u;
+		}
+	} else if (st != 0xFFu && now - s->pair_log_t >= 5000) {
+		s->pair_log_t = now;
+		LOG_DBG("%016llx: pairer %u: heard %u, page 60 %u, frames %u/%u",
+			(unsigned long long)s->uuid, st, s->pair_rx, s->pair_p60,
+			s->l.n.frames, s->l.n.failed);
+	}
+#else
+	ARG_UNUSED(s);
+	ARG_UNUSED(now);
+#endif
 }
 
 static void poll_slot(uint8_t i, int64_t now)
@@ -890,11 +957,12 @@ static void poll_slot(uint8_t i, int64_t now)
 	for (uint8_t k = 0u; k < nrx; k++) {
 		act_view_hear(&s->view, now, rx[k]);
 #if defined(CONFIG_RADIANT_SEC_X25519)
-		if (rx[k][0] == RADIANT_ACT_PAGE_PAIRING && s->l.state == ACT_PAIRING &&
-		    s->l.pairer_on && s->l.pairer.state == RADIANT_ACT_PAIRER_SEARCHING) {
-			(void)act_link_candidate(&s->l, now, s->devnum);
+		if (s->l.pairer_on) {
+			s->pair_rx++;
+			s->pair_p60 += rx[k][0] == RADIANT_ACT_PAGE_PAIRING ? 1u : 0u;
 		}
 #endif
+		/* the window's frame 0 names the candidate (act_link_hear()) */
 		act_link_hear(&s->l, now, s->devnum, rx[k], 8u);
 	}
 	for (uint8_t k = 0u; k < ntag; k++) {
@@ -904,6 +972,9 @@ static void poll_slot(uint8_t i, int64_t now)
 		act_link_sent(&s->l, now, ok);
 	}
 	act_link_tick(&s->l, now);
+	/* Every poll: an unassign (a host reset, a re-pin) clears it. */
+	burst_air(s->ch, BURST_AIR_PACKETS);
+	pair_trace(s, now);
 	if (s->pair_watch) {
 		/* a "pair" from MQTT: its end on act/result */
 		if (s->l.state == ACT_READY && s->l.step == ACT_STEP_DONE) {

@@ -176,6 +176,39 @@ reads.
 
 ### Fixed
 
+- The MQTT bridge's pairing window now searches the whole profile table.
+  Each self channel stepped its own search profile by one, so the free
+  channels searched neighbouring rows and moved together one row per search
+  timeout: a 60 s window never reached the rows near the end of the table,
+  such as the Equipment Components. The channels now take rows in turn, and
+  the next window carries on where the last stopped.
+
+- The controller dongle's pairing with an Equipment Component
+  (`pair head_unit|coordinator` on MQTT) could fail with the component's
+  window open. Any page 60 frame named the component as the candidate, and
+  one lost frame 0 then excluded it for the rest of the attempt. The window's
+  own frame 0 names it now, and a window of the wrong kind or role is
+  ignored rather than excluding the component.
+
+- The Thread controller dongle's commands to an Equipment Component, its
+  RadiANT pairing with one, and the component's tagged answers failed once
+  the bridge's pairing window had closed. Beside Thread the MPSL gate is
+  refused every grant extension, so a burst lost the air after its first
+  packet; it got through only inside a scan's tail. The scheduler now books
+  the air a burst needs past a tracked window
+  (`struct radiant_sched_rx::burst_tail_us`, set per channel with the new
+  `radiant_ant_channel_burst_air_set()`), when no neighbouring operation
+  needs it, and the dongle asks for 3 packets on each component channel.
+  On the bench 8 and 9 of 12 commands completed in two runs with the
+  window closed (the misses are not yet explained).
+
+- The MQTT bridge (`bridge.conf`) now enables `CONFIG_OPENTHREAD_SLAAC`. A
+  broker off the Thread mesh, such as one on the border router's host, is
+  reachable only from an address on the border router's off-mesh prefix.
+
+- `tools/ble_component.py` failed its bonding check on a Bleak backend whose
+  `pair()` returns `None` on success. Only an explicit `False` fails it now.
+
 - Nordic's NFC tag library stopped answering phones once RadiANT started, because
   RadiANT took the crystal oscillator in a way that locked the library out.
 

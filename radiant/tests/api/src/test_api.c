@@ -11944,6 +11944,20 @@ ZTEST(api, test_a_thinned_master_steps_over_a_long_burst_on_its_grid)
 	end_of_test();
 }
 
+/* A tracked window's burst air (radiant_ant_channel_burst_air_set()): 0 to 8
+ * packets on any channel, assigned or not; the scheduler's tests cover the
+ * booking it asks for (test_d2_burst_tail_*). */
+ZTEST(api, test_burst_air_takes_zero_to_eight_packets)
+{
+	zassert_equal(RADIANT_WIRE_INVALID_MESSAGE,
+		      radiant_ant_channel_burst_air_set(RADIANT_CHANNEL_COUNT, 3u));
+	zassert_equal(RADIANT_WIRE_INVALID_PARAMETER_PROVIDED,
+		      radiant_ant_channel_burst_air_set(CH, 9u));
+	zassert_ok(radiant_ant_channel_burst_air_set(CH, 8u));
+	zassert_ok(radiant_ant_channel_burst_air_set(CH, 3u));
+	zassert_ok(radiant_ant_channel_burst_air_set(CH, 0u));
+}
+
 /* A refusal changes nothing, and an assign starts at every slot again. */
 ZTEST(api, test_thinning_is_for_masters_and_ends_with_the_assignment)
 {

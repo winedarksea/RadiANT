@@ -603,6 +603,25 @@ bool act_link_candidate(struct act_link *l, int64_t now, uint16_t devnum)
 	return true;
 }
 
+/* Page 60 frame 0 offering the window this pairer wants, for its kind (or
+ * with room 0: the pairer then ends on *table full*). Another page 60
+ * frame - a key frame, or the window of another kind or role - does not
+ * name the candidate: the pairer would give it 2.5 s to show a frame 0
+ * that comes only every 2 s at 4 Hz, one lost frame would exclude the
+ * channel's only master for the rest of the attempt, and a remote window
+ * would exclude it even if the app window opened next. */
+static bool window_offered(const struct act_link *l, const uint8_t data[8])
+{
+	struct radiant_act_pair_decoded fr;
+
+	if (data[0] != RADIANT_ACT_PAGE_PAIRING) {
+		return false;
+	}
+	radiant_act_pair_decode(data, &fr);
+	return fr.frame == RADIANT_ACT_PF_BEACON && fr.beacon.window == l->pairer.window &&
+	       (l->pairer.kind == 0u || fr.beacon.kind == l->pairer.kind);
+}
+
 static void pairer_state(struct act_link *l, enum radiant_act_pair_state st)
 {
 	if (st == RADIANT_ACT_PAIRER_FAILED || st == RADIANT_ACT_PAIRER_TABLE_FULL) {
@@ -774,6 +793,13 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && len == 8u) {
+		if (l->state == ACT_PAIRING && l->pairer.state == RADIANT_ACT_PAIRER_SEARCHING &&
+		    window_offered(l, data)) {
+			/* The channel already tracks this master: the frame 0
+			 * that offers the window names it, and the pairer
+			 * matches it on this same frame. */
+			(void)act_link_candidate(l, now, devnum);
+		}
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
 #endif

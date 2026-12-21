@@ -325,6 +325,19 @@ struct radiant_sched_rx {
 	 * fact this module has no access to; the caller that knows sets it.
 	 */
 	uint16_t follow_on_us;
+
+	/*
+	 * Air to ask for past follow_on_us when this window is booked
+	 * (CONFIG_RADIANT_SCHED_BOOKING), for a multi-packet exchange that may
+	 * start in it: a burst this side sends in the reply slot, or one the
+	 * master sends. 0 = none. The scan tail's air, asked whether or not a
+	 * scan runs, and refused as it is when the air would reach another
+	 * committed operation. An arbiter that cannot grow a grant later (an
+	 * MPSL timeslot beside an 802.15.4 receiver refuses every extension)
+	 * holds the burst's later packets only this way. An empty window gives
+	 * the air back. Ignored for a continuous request and without booking.
+	 */
+	uint16_t burst_tail_us;
 };
 
 /*
@@ -567,6 +580,8 @@ struct radiant_sched_stats {
 	uint32_t book_orphan;
 	/* ADR 0021 decision 5: scan chunks armed into a booking's tail. */
 	uint32_t scan_tail;
+	/* Bookings that asked for a window's burst tail (burst_tail_us). */
+	uint32_t burst_tail;
 	/* Phase 3c R1 join: requests (bookings or fresh arms) made long enough
 	 * to carry a later committed operation, and bookings put off until the
 	 * neighbour behind them had posted its next slot. */

@@ -180,6 +180,20 @@ A sensor with one phone link and 4 Hz masters does not need this: the treadmill 
 gained nothing from it
 ([bench](../../docs/evidence/bench/2026-12-16-conn-event-len.md)).
 
+**Beside Thread, book a slave channel's burst air.** The 802.15.4 radio driver
+holds MPSL's timeline tightly enough that every grant extension is refused, so a
+burst on a tracked channel (a command sent in reply to a master's frame, or a
+master's multi-packet answer) has air for its first packet only. Tell the scheduler
+how many packets a channel's bursts carry, and each tracked window asks for that
+much air past its follow-on whenever no neighbouring operation needs it:
+
+```c
+radiant_ant_channel_burst_air_set(ch, 3);   /* 0 (the default) to 8 packets */
+```
+
+Unassigning the channel clears it. The Thread controller dongle does this for each
+Equipment Component channel (`apps/dongle_thread/src/act_ctrl.c`).
+
 ### Decode profiles
 
 For anything beyond a heart-rate byte, set `CONFIG_RADIANT_PROFILES=y` to get the

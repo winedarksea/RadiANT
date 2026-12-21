@@ -81,6 +81,8 @@ struct comp {
 	bool burst;
 	uint8_t b[24];
 	bool radio_busy;        /* the radio refuses every burst */
+	int lose_frame0;        /* page 60 frame 0s the dongle does not hear */
+	int frame0_lost;
 	bool late_event;        /* a burst reaches the component; its transfer
 				 * event is left to the test (late_sent) */
 	int late_sent;          /* bursts delivered with no event yet */
@@ -215,6 +217,12 @@ static void slot(struct comp *c)
 		return;
 	}
 	memcpy(buf, tx.packets[0], 8);
+	if (tx.npackets == 1u && buf[0] == RADIANT_ACT_PAGE_PAIRING && buf[1] == 0x06u &&
+	    c->lose_frame0 > 0) {
+		c->lose_frame0--;
+		c->frame0_lost++;
+		return;         /* not heard: no reply slot either */
+	}
 	if (tx.npackets == 2u) {
 		memcpy(&buf[8], tx.packets[1], 8);
 	} else {
@@ -281,6 +289,29 @@ static void pair(struct comp *c, uint8_t role)
 	}
 	zassert_equal(c->l.state, ACT_READY, "state %d", c->l.state);
 	zassert_equal(c->l.step, ACT_STEP_DONE);
+}
+
+/* Until joined, or failed, or `max_ticks`. */
+static void run_pairing(struct comp *c, int max_ticks)
+{
+	for (int i = 0; i < max_ticks && !(c->l.state == ACT_READY && c->l.step == ACT_STEP_DONE) &&
+			c->l.state != ACT_FAILED; i++) {
+		ticks(1);
+	}
+}
+
+/* The dongle's way (act_ctrl.c): the pairing opened on a channel already
+ * tracking the component, no candidate named by hand. */
+static void pair_open(struct comp *c, uint8_t role)
+{
+	uint8_t scalar[32];
+
+	for (int i = 0; i < 32; i++) {
+		scalar[i] = (uint8_t)rnd(NULL, 8);
+	}
+	link_start(c, NULL);
+	zassert_ok(act_link_pair(&c->l, now, c->k->kind, scalar, c->g.core.device_type,
+				 (uint16_t)(c->period_ms * 32768 / 1000), role));
 }
 
 static int command(struct comp *c, const char *text, uint32_t tag)
@@ -1221,4 +1252,54 @@ ZTEST(act_link, test_group_preset_two_kinds_member_missing)
 				      "\"reason\":\"member_missing\""), "%s", json);
 	zassert_true(outcome.n >= 2, "progress before the end");
 	zassert_equal(fan_state.requested, 50);
+}
+
+/* On the tracked channel the candidate is the master offering the window:
+ * its page 60 frame 0 names it and is matched at once. Key frames heard
+ * first, and two lost frame 0s (4 s at the fan's 4 Hz, past the 2.5 s a
+ * named candidate has to show one), do not exclude the channel's only
+ * master: the bench's coordinator pairing on 2026-12-20 that never
+ * completed while the PC's did. */
+ZTEST(act_link, test_window_frame_names_candidate)
+{
+	struct comp *c = &comps[0];
+
+	zassert_ok(radiant_act_open_window(&c->g.core, now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	ticks(3);              /* into the window: a key frame comes before frame 0 */
+	pair_open(c, RADIANT_ACT_ROLE_COORDINATOR);
+	c->lose_frame0 = 2;
+	for (int i = 0; i < 400 && c->lose_frame0 > 0; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->frame0_lost, 2);
+	zassert_equal(c->l.pairer.state, RADIANT_ACT_PAIRER_SEARCHING,
+		      "a key frame named no candidate (state %d)", c->l.pairer.state);
+	zassert_equal(c->l.pairer.n_exclude, 0u, "nothing excluded");
+	run_pairing(c, 2400);
+	zassert_equal(c->l.state, ACT_READY, "state %d", c->l.state);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+	zassert_equal(c->l.p.devnum, c->devnum);
+	zassert_equal(c->g.core.slots[c->l.p.slot].role, RADIANT_ACT_ROLE_COORDINATOR);
+}
+
+/* A remote window is not the app window this pairer wants: it names no
+ * candidate, so the app window opened next still pairs. */
+ZTEST(act_link, test_other_window_names_no_candidate)
+{
+	struct comp *c = &comps[0];
+
+	zassert_ok(radiant_act_open_window(&c->g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	pair_open(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	ticks(40);             /* 5 s: two and more remote frame 0s heard */
+	zassert_equal(c->l.pairer.state, RADIANT_ACT_PAIRER_SEARCHING, "state %d",
+		      c->l.pairer.state);
+	zassert_equal(c->l.pairer.n_exclude, 0u, "nothing excluded");
+	zassert_equal(c->l.state, ACT_PAIRING);
+	zassert_ok(radiant_act_open_window(&c->g.core, now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	run_pairing(c, 2400);
+	zassert_equal(c->l.state, ACT_READY, "state %d", c->l.state);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
 }
