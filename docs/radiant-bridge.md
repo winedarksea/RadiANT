@@ -1618,8 +1618,14 @@ a head unit would:
   differs from the one the fan last took, never per sample (§12.2), and no two
   speed or stop commands are closer than `_MIN_INTERVAL_S` (10 s): a target that moves inside
   the interval is sent once, as its newest value, when the interval ends. One
-  command is in flight at a time, retransmitted each fan period (250 ms) until
-  a tagged page 33 answers it or the controller gives it up at 2.52 s.
+  command is in flight at a time, retransmitted every second (four fan
+  periods) until a tagged page 33 answers it or the controller gives it up at
+  2.52 s; and no burst of the sink's goes out within a second of one whose
+  answer has not come. The fan sends its tagged answer once, in its next
+  message, and a burst of ours in that window breaks both: copies one period
+  apart (the first design) met each answer, so none was ever heard (bench
+  2026-12-21, B5: Request Control ran six times at the fan, 64 bursts broken,
+  no speed sent).
 - **Override.** The fan's own controls rank as the rider remote and override
   the bridge for the fan's override timeout (10 min by default, §12.3). The
   sink stops on either sign — page 1 byte 4 bit 4 (*operator override*), or a

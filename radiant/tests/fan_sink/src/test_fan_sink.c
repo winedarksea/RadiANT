@@ -55,6 +55,13 @@ struct fx {
 	bool up_to_fan;          /* bridge -> fan */
 	bool up_to_bridge;       /* fan -> bridge */
 	bool drop_page1;         /* fan -> bridge: page 1 lost */
+	/* The air of one channel: a burst handed to the radio goes in the next
+	 * window, one a window, and a burst of ours in a window where the fan
+	 * sends a tagged answer (two packets) breaks both (bench 2026-12-21). */
+	bool air_model;
+	uint8_t air[8][24];
+	int nair;
+	int broken;              /* bursts and answers lost to a collision */
 	struct sent log[LOG_MAX];
 	int nlog;
 	int persists;
@@ -98,6 +105,11 @@ static void send(void *user, const uint8_t burst[24])
 	zassert_ok(radiant_act_cmd_decode(burst, 24, &s->h));
 	memcpy(s->body, &burst[8], 8);
 	s->reached = f->up_to_fan;
+	if (f->air_model) {
+		zassert_true(f->nair < (int)ARRAY_SIZE(f->air), "air queue full");
+		memcpy(f->air[f->nair++], burst, 24);
+		return;
+	}
 	if (f->up_to_fan) {
 		(void)radiant_act_radiant_receive(&f->core, f->now, burst, 24);
 	}
@@ -149,9 +161,14 @@ static void period(void)
 	struct radiant_act_tx tx;
 	uint8_t buf[16];
 	int64_t end = fx.now + PERIOD_MS;
+	bool collide;
 
 	radiant_act_radiant_message(&fx.core, fx.now, &tx);
-	if (tx.npackets > 0 && fx.up_to_bridge &&
+	collide = fx.air_model && fx.nair > 0 && tx.npackets == 2;
+	if (collide) {
+		fx.broken += 2;
+	}
+	if (tx.npackets > 0 && fx.up_to_bridge && !collide &&
 	    !(fx.drop_page1 && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE)) {
 		memcpy(buf, tx.packets[0], 8);
 		if (tx.npackets == 2) {
@@ -159,6 +176,15 @@ static void period(void)
 		}
 		(void)radiant_fan_sink_heard(fx.now, buf, 8u * tx.npackets,
 					     NULL);
+	}
+	if (fx.air_model && fx.nair > 0) {
+		/* the oldest burst handed to the radio, in this window */
+		if (!collide && fx.up_to_fan) {
+			(void)radiant_act_radiant_receive(&fx.core, fx.now,
+							  fx.air[0], 24);
+		}
+		fx.nair--;
+		memmove(fx.air[0], fx.air[1], (size_t)fx.nair * 24u);
 	}
 	(void)radiant_bridge_drain();
 	radiant_fan_sink_run(fx.now);
@@ -1086,4 +1112,43 @@ ZTEST(fan_sink, test_reset_keeps_the_application_io)
 	rider(0, RADIANT_FAN_LEVEL_EASY);
 	run_ms(2000);
 	zassert_true(fx.persists >= 1, "the persist hook was lost");
+}
+
+/* Bench 2026-12-21 (B5): the fan's tagged answer comes once, in its next
+ * message, and a burst of ours in that window breaks both. Copies one fan
+ * period apart always met the answer to the copy before: the fan ran
+ * Request Control again and again (6 ran, 64 bursts broken), the bridge
+ * never heard it answered, and no speed ever went. The air model of this
+ * channel: rest (the bench's 70 bpm), then easy (130), then zone 3 (165). */
+ZTEST(fan_sink, test_answer_window_left_clear)
+{
+	struct radiant_act_fan_page1 p1;
+
+	start_fan(true);
+	fx.air_model = true;
+	run_ms(1000);
+
+	rider(0, RADIANT_FAN_LEVEL_REST);
+	run_ms(5000);
+	zassert_true(status().controlling, "Request Control never answered");
+	zassert_equal(status().sent, 0, "sent %d", status().sent);
+	expect_speed_cmd(last_of(RADIANT_ACT_OP_MOVE_TO), 0);
+
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(12000);
+	zassert_equal(fx.fan.requested, 33, "requested %u", fx.fan.requested);
+	zassert_equal(status().sent, 30);
+
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(12000);
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+
+	/* and the keep-alive holds it past the fan's T (30 s) */
+	run_ms(2 * 60 * 1000);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_false(p1.at_fallback);
+	zassert_equal(fx.fan.requested, 100);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_REQUEST_CONTROL), 1, "%d Request Control",
+		      distinct_op(RADIANT_ACT_OP_REQUEST_CONTROL));
+	zassert_true(fx.broken <= 4, "%d lost to collisions", fx.broken);
 }

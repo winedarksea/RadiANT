@@ -734,12 +734,41 @@ static void fan_detach(int i)
 	fan_slot = -1;
 }
 
+/* The sink's decisions in the log, at info: each change of what it drives
+ * toward, holds or last heard back (not its retries or keep-alives, which
+ * ride along in the line). Rare: a level moves with the rider's zone, and
+ * commands are at least the minimum interval apart. */
+static void fan_trace(void)
+{
+	static struct radiant_fan_sink_status last;
+	static bool have_last;
+	struct radiant_fan_sink_status st;
+
+	radiant_fan_sink_status_now(&st);
+	if (have_last && st.attached == last.attached && st.level == last.level &&
+	    st.controlling == last.controlling && st.fan_heard == last.fan_heard &&
+	    st.overridden == last.overridden && st.sent == last.sent &&
+	    st.last_opcode == last.last_opcode && st.last_state == last.last_state &&
+	    st.last_reason == last.last_reason && st.commands == last.commands) {
+		return;
+	}
+	last = st;
+	have_last = true;
+	LOG_INF("fan sink: level %u target %d sent %d, control %u heard %u override %u; "
+		"last 0x%02x %u/%u; commands %u retries %u keep-alives %u",
+		st.level, st.target, st.sent, st.controlling, st.fan_heard, st.overridden,
+		st.last_opcode, st.last_state, st.last_reason, (unsigned int)st.commands,
+		(unsigned int)st.retries, (unsigned int)st.keepalives);
+}
+
 static void fan_poll(int64_t now)
 {
 	if (fan_slot >= 0) {
 		const struct ec_slot *s = &slots[fan_slot];
 
 		if (s->src == RADIANT_BINDING_NONE || s->l.state != ACT_READY || !s->l.ctl_ready) {
+			LOG_INF("%016llx: the fan sink lets this fan go",
+				(unsigned long long)s->uuid);
 			fan_detach(fan_slot);
 		}
 	}
@@ -760,6 +789,7 @@ static void fan_poll(int64_t now)
 		}
 	}
 	radiant_fan_sink_run(now);
+	fan_trace();
 }
 #else
 static inline void fan_detach(int i)

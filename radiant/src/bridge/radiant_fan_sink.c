@@ -195,6 +195,8 @@ void radiant_fan_sink_attach(struct radiant_fan_sink *fs,
 	fs->comm_known = false;
 	fs->comm_safe = false;
 	fs->have_tx = false;
+	fs->air_open = false;
+	fs->air_copy = false;
 	forget_fan_state(fs);
 }
 
@@ -207,8 +209,12 @@ void radiant_fan_sink_detach(struct radiant_fan_sink *fs)
 	fs->pending = false;
 }
 
-static void send_burst(struct radiant_fan_sink *fs, const uint8_t burst[24])
+static void send_burst(struct radiant_fan_sink *fs, int64_t now,
+		       const uint8_t burst[24])
 {
+	fs->air_ms = now;
+	fs->air_open = true; /* until its answer (settle()) */
+	fs->air_copy = false;
 	if (fs->io.send != NULL) {
 		fs->io.send(fs->io.user, burst);
 	}
@@ -235,7 +241,7 @@ static bool command(struct radiant_fan_sink *fs, int64_t now,
 	fs->pend_value = value;
 	fs->pend_last_tx_ms = now;
 	fs->pend_answered = false;
-	send_burst(fs, burst);
+	send_burst(fs, now, burst);
 	return true;
 }
 
@@ -281,6 +287,10 @@ static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 		   uint8_t reason)
 {
 	fs->pending = false;
+	if (!fs->air_copy) {
+		/* the answer to the last burst: its window is past */
+		fs->air_open = false;
+	}
 	fs->st.last_opcode = fs->pend_op;
 	fs->st.last_state = state;
 	fs->st.last_reason = reason;
@@ -500,7 +510,8 @@ static void retransmit(struct radiant_fan_sink *fs, int64_t now)
 		fs->pend_last_tx_ms = now;
 		if (!fs->lost) {
 			fs->st.retries++;
-			send_burst(fs, burst);
+			send_burst(fs, now, burst);
+			fs->air_copy = true;
 		}
 		return;
 	}
@@ -579,7 +590,7 @@ static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
 	fs->have_tx = true;
 	fs->last_tx_ms = now;
 	fs->st.keepalives++;
-	send_burst(fs, burst);
+	send_burst(fs, now, burst);
 }
 
 void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
@@ -617,6 +628,11 @@ void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
 	}
 	if (!fs->heard || fs->lost || !fs->ctl->have_session ||
 	    now_ms < fs->hold_until_ms) {
+		return;
+	}
+	if (fs->air_open && now_ms - fs->air_ms < RADIANT_FAN_SINK_RETRY_MS) {
+		/* an answer to the last burst may still come, in the fan's next
+		 * message: a burst of ours there would break it */
 		return;
 	}
 	if (fs->overridden && !fs->p1_override &&

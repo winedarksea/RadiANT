@@ -72,7 +72,9 @@
  *     is sent no keep-alive.
  *   - A command is retransmitted every RADIANT_FAN_SINK_RETRY_MS until the
  *     fan answers it (any tagged page 33) or the controller gives it up at
- *     2.52 s; after one given up the next waits the minimum interval,
+ *     2.52 s, and no burst of the sink's goes out within that time of one
+ *     whose answer has not come (the fan's answer window is left clear);
+ *     after one given up the next waits the minimum interval,
  *     doubling while nothing answers (to RADIANT_FAN_SINK_BACKOFF_MAX_MS),
  *     and starts with Request Control. A fan unheard for RADIANT_FAN_SINK_LOST_MS is lost: nothing is
  *     sent until it is heard again, and then its current target is sent
@@ -130,7 +132,16 @@ extern "C" {
 #define RADIANT_FAN_SINK_ANY_SOURCE 0xFFFFFFFFu
 
 /* Timing that is not configuration. */
-#define RADIANT_FAN_SINK_RETRY_MS          250   /* one fan period (8192 counts) */
+/* A command's copy, and any burst of the sink's after one whose answer has
+ * not come, waits this long after the last burst. The fan sends a tagged
+ * answer once, in its next message (one fan period, 250 ms, after the
+ * burst it answers), and a burst of ours in that same window breaks both:
+ * the answer is lost for good and the copy never reaches the fan, so copies
+ * one period apart never let an answer through (bench 2026-12-21, B5:
+ * 6 commands ran at the fan, 64 bursts broken, no answer heard). Four fan
+ * periods, the controller's ask gap (RADIANT_ACT_CTL_ASK_GAP_MS): copies
+ * at 0, 1 and 2 s inside the 2.52 s a burst can carry. */
+#define RADIANT_FAN_SINK_RETRY_MS          1000
 #define RADIANT_FAN_SINK_LOST_MS           5000  /* 20 fan periods unheard */
 #define RADIANT_FAN_SINK_RC_BACKOFF_MS     30000 /* a refused Request Control */
 /* An unanswered command waits the minimum interval, doubling to this. */
@@ -229,6 +240,12 @@ struct radiant_fan_sink {
 	uint16_t comm_t_s;
 	bool have_tx;
 	int64_t last_tx_ms;      /* the last command first sent, any kind */
+	/* the last burst of any kind (a copy too), and whether its answer may
+	 * still be on its way: the next burst leaves that window clear */
+	int64_t air_ms;
+	bool air_open;
+	bool air_copy;           /* that burst a copy: an answer heard may be
+				  * the first one's, the copy's still to come */
 
 	bool heard;
 	int64_t heard_ms;
