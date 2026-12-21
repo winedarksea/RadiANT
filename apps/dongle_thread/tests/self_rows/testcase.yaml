@@ -3,9 +3,12 @@
 # The pairing window's discovery rows (src/self_rows.h): the order follows
 # the searching device's role, so this sensor hub searches its sensor rows
 # first and the Equipment Component rows after them (owner rulings
-# 2026-12-21), every window starting at row 0, the single-profile window and
-# the MQTT pairing/set command text, and the "every self channel is tracking
-# a paired sensor" test. Pure: native_sim is the right place.
+# 2026-12-21), a window starting at row 0 or, opened within 60 s of the last
+# one, carrying on where it stopped (ruling 62), the single-profile window and
+# the MQTT pairing/set command text, the "every self channel is tracking a
+# paired sensor" test, and the self channel numbers bridge.conf and
+# matter.conf give (ruling 60: four on the MQTT bridge, host keeps 0-3).
+# Pure: native_sim is the right place.
 #
 # On Windows there is no native_sim (no host C compiler):
 #

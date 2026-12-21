@@ -164,8 +164,13 @@ reads.
 
 - The MQTT bridge's pairing window searches in the order of the bridge's
   role, a sensor hub: the sensor rows first, then (on the controller dongle)
-  the Equipment Component rows, and every window starts again from the first
-  row (owner rulings 2026-12-21). The window is still 60 s.
+  the Equipment Component rows (owner rulings 2026-12-21). A window starts
+  at the first row, but one opened within 60 s of the last one closing
+  carries on from the row where that one stopped. The window is still 60 s.
+
+- The MQTT bridge searches with four self channels instead of two
+  (channels 7 to 4; the host keeps 0-3, which Zwift uses). The Matter
+  image keeps two.
 
 - Device type `0x62` is now the Equipment Component fan (kind 8). The old
   `0x62` registry row and its device-profiles section are replaced.

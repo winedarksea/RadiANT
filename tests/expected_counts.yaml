@@ -756,7 +756,11 @@ min_scenarios: 94
 # 2026-12-21 (wip/ec-8c): owner ruling 66, a terminal tagged answer whose burst failed goes
 # again once: radiant.act +4, radiant.act.production_queues +4, equipment.glue +1,
 # equipment.glue.l4_all +1: 31627 + 10.
-min_testcases: 31637
+# 2026-12-21 (wip/ec-8b): dongle_thread.self_rows 15 -> 25 (owner rulings 60 and 62: a
+# window reopened within 60 s carries on, the expiry and the wrap, the single-profile
+# window leaving the carried row, four channels, bridge.conf/matter.conf channel
+# numbers): 31637 + 10.
+min_testcases: 31647
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1882,4 +1886,7 @@ min_cases.dongle_thread.act_link: 32
 # and the "every self channel is tracking a paired sensor" test (false at boot).
 # 2026-12-21 (ec7t): the sensor rows first (owner rulings 2026-12-21, order by the
 # searching device's role), the single-profile window, the keys and the pairing/set text.
-min_cases.dongle_thread.self_rows: 15
+# 2026-12-21 (ec8b): 25, owner ruling 62 (a window reopened within 60 s carries on from
+# the earliest unfinished row, later restarts at heart rate, a single-profile window does
+# not disturb it) and ruling 60 (four channels on bridge.conf, 7 to 4, host keeps 0-3).
+min_cases.dongle_thread.self_rows: 25

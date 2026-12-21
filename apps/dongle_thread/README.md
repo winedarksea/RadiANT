@@ -66,6 +66,20 @@ network anyone can join. For that bench network only, put
 `bench_thread.conf` last instead. Such an image warns at boot ("fixed bench
 Thread network, do not deploy"), and the release check refuses it.
 
+### Pairing sensors
+
+A short press of Button 1 (`sw0`) opens a 60 s pairing window. The MQTT
+bridge searches with four self channels (ANT channels 7 to 4), so a host on
+the same dongle keeps channels 0-3, the ones Zwift uses. The window searches
+the sensor rows first, then the Equipment Components (`ecomp.conf`), each
+channel taking the next row. If your sensor was not found, press again
+within 60 s of the window closing: the search carries on from where it
+stopped instead of starting over at heart rate. A press after that starts
+at heart rate again. With `CONFIG_ANT_DONGLE_MQTT_PAIRING`, `open <profile>`
+on `radiant/<bridge>/pairing/set` searches one profile only and does not
+change where the next full window carries on from. See
+`docs/radiant-bridge.md` §10.1b.
+
 ### Equipment Component control and host security
 
 `ecomp.conf`, layered after `bridge.conf`, makes the bridge the controller of

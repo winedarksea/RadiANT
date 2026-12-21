@@ -251,7 +251,7 @@ config ANT_DONGLE_RX_TAP
 
 config ANT_DONGLE_SELF_CHANNELS
 	int "Slave channels this dongle drives itself"
-	default 0
+	default 4
 	range 0 6
 	depends on ANT_DONGLE_RX_TAP
 	help
@@ -260,7 +260,17 @@ config ANT_DONGLE_SELF_CHANNELS
 	  the channel below them, so 6 plus the RD link leaves the host
 	  channel 0 only. Above 3, the sample bus ring grows to hold the
 	  liveness STALE burst (RADIANT_BRIDGE_RING_CAP below), which costs
-	  RAM: the shipped images use 2.
+	  RAM.
+
+	  4 (owner ruling 60, 2026-12-21; 2 before): the MQTT bridge
+	  (bridge.conf) searches with four channels, 7 to 4, and the host
+	  keeps 0-3, the four Zwift uses. That holds only with no RD link
+	  (ANT_DONGLE_PROFILES_EXTRA off, as in bridge.conf): the RD link
+	  would take channel 3. So the Matter image (matter.conf), which has
+	  the RD link and is sized for the nRF54L15's RAM, stays at 2
+	  (channels 7 and 6, the RD link 5). The ztest
+	  apps/dongle_thread/tests/self_rows reads both fragments and checks
+	  that each leaves the host channels 0-3.
 
 	  Compiles src/self_channels.c and drives this many ANT+ slave
 	  channels without a host. A bridge that only works while a PC is
@@ -277,8 +287,8 @@ config ANT_DONGLE_SELF_CHANNELS
 	  Channels are claimed from the top of the ANT allocation downward, so
 	  that a host library allocating from 0 upward collides last. There is
 	  no arbitration between the two - a host assign to a channel this file
-	  holds open is refused CHANNEL_IN_WRONG_STATE - which is most of why
-	  the default is 0.
+	  holds open is refused CHANNEL_IN_WRONG_STATE. The symbol exists only
+	  with ANT_DONGLE_RX_TAP, which only the bridge images turn on.
 
 	  Acquiring a device is NOT binding it. See ANT_DONGLE_PAIRING_WINDOW_S.
 
@@ -323,13 +333,16 @@ config ANT_DONGLE_PAIRING_WINDOW_S
 	  channel may bind while it is open, and outside it an unbound device's
 	  broadcasts are dropped.
 
-	  Every window searches the discovery rows (src/self_rows.h) from the
-	  first, in the order the bridge's role gives them: the order follows
-	  the role of the device that searches, and this one is a hub whose
-	  job is collecting sensors, so the sensor rows come first, then the
-	  Equipment Component rows (ANT_DONGLE_ECOMP_CONTROL). A window
-	  opened for one profile (ANT_DONGLE_MQTT_PAIRING) searches that
-	  profile's rows alone.
+	  A window searches the discovery rows (src/self_rows.h) in the order
+	  the bridge's role gives them: the order follows the role of the
+	  device that searches, and this one is a hub whose job is collecting
+	  sensors, so the sensor rows come first, then the Equipment Component
+	  rows (ANT_DONGLE_ECOMP_CONTROL). It starts at the first row, unless
+	  it opens within 60 s of the last window closing (or while one is
+	  open): then it carries on from the row where that one stopped
+	  (owner ruling 62, SELF_ROW_CARRY_MS). A window opened for one
+	  profile (ANT_DONGLE_MQTT_PAIRING) searches that profile's rows
+	  alone and leaves the carried row where it was.
 
 	  A board with no sw0 alias can never open the window, and therefore
 	  never binds anything. That is logged loudly at boot rather than

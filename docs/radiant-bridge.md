@@ -2083,7 +2083,7 @@ keeps only the `radiant_ant_*` calls.
 | State | Radio | Enters when | Leaves when |
 |---|---|---|---|
 | IDLE | assigned, closed | window closed, unbound | window opens → DISCOVER |
-| DISCOVER | wildcard search, rotating the profile table on each search timeout. The channels take rows in turn from one cursor, and every window opening starts it at the first row: the sensor rows, then the Equipment Component rows (with `CONFIG_ANT_DONGLE_ECOMP_CONTROL`; `apps/dongle_thread/src/self_rows.h`, and see *Search order* below). A single-profile window searches that profile's rows alone | window open, unbound | acquired and bound → closed → PINNED; window closes → closed → IDLE |
+| DISCOVER | wildcard search, rotating the profile table on each search timeout. The channels take rows in turn from one cursor, which a window opening starts at the first row - the sensor rows, then the Equipment Component rows (with `CONFIG_ANT_DONGLE_ECOMP_CONTROL`; `apps/dongle_thread/src/self_rows.h`, and see *Search order* below) - unless the window opens within 60 s of the last one closing: then it carries on where that one stopped. A single-profile window searches that profile's rows alone | window open, unbound | acquired and bound → closed → PINNED; window closes → closed → IDLE |
 | PINNED | channel ID = the binding's device number, type **and** transmission type; the binding's period; search timeout `0xFF` | bind | eviction |
 
 - **Search order follows the role of the device that searches** (owner
@@ -2099,14 +2099,33 @@ keeps only the `radiant_ant_*` calls.
   the Equipment Component rows. The table is built from groups of rows in
   the order of the build's role (`SELF_ROWS_BY_ROLE`), not from a fixed
   list: a group is empty in a build with no use for it, so a build without
-  the controller searches sensors alone. Every window opening restarts at
-  the first row. **So one window reaches only the first rows.** A row
-  searches 25 s (45 s for Environment) when nothing of its type answers, so
-  a 60 s window starts about three rows per searching channel: two free
-  channels reach the first six rows and never the rest (on the shipped
-  controller image, heart rate and five of the eight component kinds; a
-  channel tracking a paired sensor does not search). A row past that is
-  found with a single-profile window, below.
+  the controller searches sensors alone. **One window reaches only the
+  first rows.** A row searches 25 s (45 s for Environment) when nothing of
+  its type answers, so a 60 s window starts about three rows per searching
+  channel (a channel tracking a paired sensor does not search). The MQTT
+  bridge's four self channels (owner ruling 60, 2026-12-21; two before)
+  reach about twelve: on the shipped controller image, heart rate and all
+  eight component kinds, where two reached heart rate and five. A build
+  with more rows (`CONFIG_ANT_DONGLE_PROFILES_EXTRA`, radar, bike lights)
+  or fewer free channels reaches a row past that by pressing again soon,
+  below, or with a single-profile window.
+- **A window opened soon after the last one carries on** (owner ruling 62,
+  2026-12-21). When a window over every row opens within 60 s of the last
+  one closing (`SELF_ROW_CARRY_MS`, inclusive), or while one is still open
+  (a second press, the long press's restart), the rotation carries on from
+  the row where it stopped: the rows the channels were still searching when
+  it closed were cut short, so it steps back to the earliest of them and
+  searches them again. Opened later than that, a window starts at the first
+  row, the first sensor row (rulings 58/59). So a rider whose sensor was not
+  found in time presses again and the bridge goes on to the rows it had not
+  reached; a press much later, for a new sensor, searches in the role's
+  order. A single-profile window does not disturb this: it takes its rows
+  from a cursor of its own, and its close is not a stop, so an every-row
+  window opened within 60 s of the last every-row window carries on from it
+  as if the single-profile window had not happened. A single-profile window
+  opened while an every-row window is open stops that one there. The poll
+  forgets a stop once it is 60 s old, so the 32-bit uptime wrapping (every
+  ~49.7 days) cannot make an old one look recent.
 - **A window for one profile.** As a watch offers "search all" beside
   "search one sensor type", `open <profile>` on MQTT
   (`CONFIG_ANT_DONGLE_MQTT_PAIRING`, §9.1) opens the window for one device
@@ -2149,14 +2168,20 @@ keeps only the `radiant_ant_*` calls.
   then hear nothing. A channel number the host takes after its reset is the
   host's: the binding on it is released and the channel is never touched.
 - **The host is not offered the self channels.** They are the top
-  `CONFIG_ANT_DONGLE_SELF_CHANNELS` of an 8-channel allocation — 7 and 6 on
-  the bridge build, even on radiant, which offers 32 — and the serial bridge's
-  CAPABILITIES reply caps max channels at the lowest of them, 6, so a host that
-  allocates from 0 below the max it is told (Zwift uses 0–3) never reaches
-  them. On the bench the reply reads 6.
+  `CONFIG_ANT_DONGLE_SELF_CHANNELS` of an 8-channel allocation, even on
+  radiant, which offers 32 — 7 to 4 on the MQTT bridge (four since owner
+  ruling 60, 2026-12-21), 7 and 6 with the RD link on 5 on the Matter image
+  — and the serial bridge's CAPABILITIES reply caps max channels at the
+  lowest channel the bridge drives (4 on the MQTT bridge, 5 on the Matter
+  image), so a host that allocates from 0 below the max it is told (Zwift
+  uses 0–3) never reaches them. Four is as many as the MQTT bridge can take
+  without the RD link reaching channel 3, which is why the Matter image,
+  which has the RD link, keeps two; `apps/dongle_thread/tests/self_rows`
+  reads both fragments and checks that each leaves the host 0–3. Before
+  ruling 60 the MQTT bridge's reply read 6 on the bench.
   The reset race itself is left as designed: the self channels take theirs
   back on the first 1 s poll after the reset (measured 1.4–2.0 s), and a
-  host that ignores CAPABILITIES and assigns 6 or 7 in that gap wins it and the bridge releases
+  host that ignores CAPABILITIES and assigns one of them in that gap wins it and the bridge releases
   the binding ("taken by the host after its reset"; or, if the host's assign
   lands between the poll's status read and its own assign, "the host assigned
   it first" and the release on the next poll), while one that assigns later

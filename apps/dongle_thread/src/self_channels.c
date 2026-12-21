@@ -105,6 +105,9 @@ LOG_MODULE_REGISTER(self_channels, LOG_LEVEL_INF);
 BUILD_ASSERT(SELF_N + ANT_BRIDGE_RD_LINK_CHANNELS <= ANT_BRIDGE_SELF_CHANNEL_TOP + 1,
 	     "More self-driven channels were asked for than the ANT stack has "
 	     "allocated.");
+/* Each self channel's sensor and the RD link's are a binding row each. */
+BUILD_ASSERT(SELF_N + ANT_BRIDGE_RD_LINK_CHANNELS <= RADIANT_BINDING_MAX,
+	     "More self-driven channels than binding rows.");
 
 /*
  * The public ANT+ network key - the one every ANT+ device on the air uses, not
@@ -145,7 +148,8 @@ static struct self_chan self[SELF_N];
 #define SELF_ROW_NONE 0xFFu
 
 /* The pairing window's row cursor (self_rows.h): rows in turn, from row 0 at
- * every window opening. */
+ * a window opening, or on from where the last window stopped when it opens
+ * within SELF_ROW_CARRY_MS of that (owner ruling 62). */
 static struct self_row_cursor row_cursor;
 
 static uint8_t take_row(void)
@@ -167,6 +171,32 @@ static uint8_t take_row(void)
 static uint8_t self_channel_index(uint8_t i)
 {
 	return (uint8_t)(ANT_BRIDGE_SELF_CHANNEL_TOP - i);
+}
+
+/*
+ * The rows the discovering channels are still searching, for
+ * self_row_window_stopped(): a channel of ours, not bound, whose current open
+ * is a discovery search and whose radio is still at it (searching, or
+ * tracking a device it has not bound yet). One that has timed out has
+ * finished its row. Returns how many it wrote.
+ */
+static size_t rows_in_flight(const enum radiant_self_radio *radio, uint8_t *out)
+{
+	size_t n = 0u;
+
+	for (uint8_t i = 0u; i < SELF_N; i++) {
+		if (!self[i].owned || !self[i].open_discover ||
+		    self[i].row == SELF_ROW_NONE ||
+		    ant_bridge_channel_source(self_channel_index(i)) !=
+			    RADIANT_BINDING_NONE) {
+			continue;
+		}
+		if (radio[i] == RADIANT_SELF_RADIO_SEARCHING ||
+		    radio[i] == RADIANT_SELF_RADIO_TRACKING) {
+			out[n++] = self[i].row;
+		}
+	}
+	return n;
 }
 
 /*
@@ -582,10 +612,10 @@ static void log_assign_refusal(uint8_t ch, int res, radiant_ant_err_t rc,
  *
  * SELF_ID_LIST_MAX entries. A long press past that is refused until the
  * window closes: overwriting the oldest would let that sensor pair again in
- * the same window. With the shipping two self channels the exclusion list
- * holds one pinned device plus the evicted ones, so it can be one short; a
- * build with more channels can be shorter still, and try_bind() catches what
- * the list could not hold.
+ * the same window. The exclusion list holds the other channels' pinned
+ * devices plus the evicted ones, so it can be short (with the MQTT bridge's
+ * four self channels, up to three pinned devices leave room for one
+ * eviction), and try_bind() catches what the list could not hold.
  */
 struct self_evicted {
 	uint16_t devnum;
@@ -1354,6 +1384,8 @@ static void self_thread_fn(void *a, void *b, void *c)
 	uint32_t last_window = 0u;
 	bool was_open = false;
 	bool opened;
+	bool closed;
+	uint8_t in_flight[SELF_N];
 	bool booting = true;
 #if defined(CONFIG_ANT_DONGLE_PAIRING_WINDOW_BENCH_REPEAT_S) && \
 	CONFIG_ANT_DONGLE_PAIRING_WINDOW_BENCH_REPEAT_S > 0
@@ -1491,8 +1523,10 @@ static void self_thread_fn(void *a, void *b, void *c)
 		}
 		/* The close, however it came: expiry, or
 		 * self_channels_close_pairing_window() (the Matter ANT+ Discovery
-		 * switch turned off). */
-		if (was_open && !win) {
+		 * switch turned off). The row cursor records it below, once the
+		 * radios have been read. */
+		closed = was_open && !win;
+		if (closed) {
 			LOG_INF("pairing window closed");
 		}
 		was_open = win;
@@ -1523,6 +1557,17 @@ static void self_thread_fn(void *a, void *b, void *c)
 			evict[i].owned = self[i].owned;
 			evict[i].bind_seq = self[i].bind_seq;
 		}
+
+		/* Ruling 62: a window over every row that closed stops the
+		 * rotation here, at the earliest row a channel was still
+		 * searching, and a window opened within SELF_ROW_CARRY_MS
+		 * carries on from it. Before act() below closes those
+		 * searches. A stop that old is forgotten. */
+		if (closed) {
+			self_row_window_stopped(&row_cursor, now, in_flight,
+						rows_in_flight(radio, in_flight));
+		}
+		self_row_expire(&row_cursor, now);
 
 		/*
 		 * The long press: evict the newest bind, tracking or not, and
@@ -1604,8 +1649,11 @@ static void self_thread_fn(void *a, void *b, void *c)
 
 		/* A window opened: it searches from row 0, the first row of
 		 * the bridge's role - the sensor rows, then the Equipment
-		 * Component rows (self_rows.h, owner rulings 2026-12-21) - or,
-		 * for a single-profile window, that profile's rows alone.
+		 * Component rows (self_rows.h, owner rulings 2026-12-21) - or
+		 * on from where the last window stopped, when that was within
+		 * SELF_ROW_CARRY_MS (ruling 62), or, for a single-profile
+		 * window, that profile's rows alone (which leaves the
+		 * every-row rotation where it was).
 		 * A channel that is not searching forgets its row, so its
 		 * DISCOVER_OPEN below takes one from the cursor; one still
 		 * searching (a press inside an open window) finishes its row,
@@ -1618,8 +1666,14 @@ static void self_thread_fn(void *a, void *b, void *c)
 		if (opened) {
 			uint8_t only = (uint8_t)atomic_get(&window_only);
 
-			if (self_row_window_opened_only(&row_cursor, only) != 0) {
-				self_row_window_opened(&row_cursor);
+			if (only != 0u && self_row_has_type(only)) {
+				/* An every-row window still open stops here,
+				 * with the rows it was searching. */
+				self_row_window_stopped(&row_cursor, now, in_flight,
+							rows_in_flight(radio, in_flight));
+			}
+			if (self_row_window_opened_only(&row_cursor, only, now) != 0) {
+				self_row_window_opened(&row_cursor, now);
 			}
 			for (i = 0u; i < SELF_N; i++) {
 				if (ant_bridge_channel_source(self_channel_index(i)) !=

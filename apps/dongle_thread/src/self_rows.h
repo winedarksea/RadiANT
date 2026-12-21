@@ -197,8 +197,9 @@ struct self_profile {
  */
 #define SELF_ROWS_BY_ROLE SELF_ROWS_SENSORS SELF_ROWS_EQUIPMENT
 
-/* THE ORDER IS THE ORDER A PAIRING WINDOW SEARCHES IN (self_row_take()), and
- * each window starts again at row 0 (self_row_window_opened()). */
+/* THE ORDER IS THE ORDER A PAIRING WINDOW SEARCHES IN (self_row_take()). A
+ * window starts at row 0, or carries on where the last one stopped when it
+ * opens within SELF_ROW_CARRY_MS of it (self_row_window_opened()). */
 static const struct self_profile self_profiles[] = { SELF_ROWS_BY_ROLE };
 
 #define SELF_PROFILE_N (sizeof(self_profiles) / sizeof(self_profiles[0]))
@@ -215,12 +216,34 @@ static const struct self_profile self_profiles[] = { SELF_ROWS_BY_ROLE };
  *
  * `only` is a single-profile window's device type (self_row_window_opened_only()),
  * 0 for a window that searches every row. 0 is ANT's wildcard device type and
- * never a row's, so it cannot name one.
+ * never a row's, so it cannot name one. A single-profile window takes its
+ * rows from `only_next`, so it never moves `next`: the every-row rotation a
+ * later window may carry on from (owner ruling 62, 2026-12-21).
+ *
+ * `all_open` is true while a window over every row is open; `stopped_ms` is
+ * the k_uptime_get_32() at which the last one stopped (closed, or gave way to
+ * a single-profile window), valid while `stopped_valid`. A zeroed cursor is a
+ * boot: no window has stopped, so the first one starts at row 0.
  */
 struct self_row_cursor {
 	uint8_t next;
 	uint8_t only;
+	uint8_t only_next;
+	bool all_open;
+	bool stopped_valid;
+	uint32_t stopped_ms;
 };
+
+/*
+ * OWNER RULING 62 (2026-12-21): a window over every row opened within this
+ * long of the last one stopping carries on from the row where that one
+ * stopped; one opened later starts again at row 0, the first sensor row
+ * (rulings 58/59). A press because the sensor was not found in time goes on
+ * to the rows the last window did not reach, instead of searching heart rate
+ * and power again; a press much later, for a new sensor, searches in the
+ * role's order. Inclusive: exactly 60 s still carries on.
+ */
+#define SELF_ROW_CARRY_MS 60000u
 
 /* Whether a window with cursor `c` searches row `row`. */
 static inline bool self_row_allowed(const struct self_row_cursor *c, uint8_t row)
@@ -244,57 +267,134 @@ static inline bool self_row_has_type(uint8_t device_type)
 
 static inline uint8_t self_row_take(struct self_row_cursor *c)
 {
-	uint8_t start = (c->next < SELF_PROFILE_N) ? c->next : 0u;
+	uint8_t start;
 
 	/* A single-profile window: the next row of its type, in table order
-	 * from the cursor, so its rows (both Environment rates) still take
-	 * turns. A type with no row cannot be set through
-	 * self_row_window_opened_only(); were it set, every row is searched
-	 * rather than none. */
+	 * from its own cursor, so its rows (both Environment rates) still
+	 * take turns and the every-row cursor stays where it is. A type with
+	 * no row cannot be set through self_row_window_opened_only(); were it
+	 * set, every row is searched rather than none. */
 	if (c->only != 0u) {
+		start = (c->only_next < SELF_PROFILE_N) ? c->only_next : 0u;
 		for (size_t k = 0u; k < SELF_PROFILE_N; k++) {
 			uint8_t row = (uint8_t)((start + k) % SELF_PROFILE_N);
 
 			if (self_profiles[row].device_type == c->only) {
-				c->next = (uint8_t)((row + 1u) % SELF_PROFILE_N);
+				c->only_next = (uint8_t)((row + 1u) % SELF_PROFILE_N);
 				return row;
 			}
 		}
 	}
+	start = (c->next < SELF_PROFILE_N) ? c->next : 0u;
 	c->next = (uint8_t)((start + 1u) % SELF_PROFILE_N);
 	return start;
 }
 
-/*
- * A window opened (a press, the long press's restart, the boot or bench
- * opening, MQTT "open"): the next row taken is row 0, the first row of the
- * build's role (the first sensor row on this bridge), and every row is
- * searched. Carrying on from where the last window stopped would start a
- * press somewhere in the middle of the table. The caller also forgets the
- * row of every channel that is not searching, so it takes a fresh one from
- * here.
- */
-static inline void self_row_window_opened(struct self_row_cursor *c)
+/* Whether a window opened at `now` carries on the every-row rotation. */
+static inline bool self_row_carries(const struct self_row_cursor *c, uint32_t now)
 {
-	c->next = 0u;
-	c->only = 0u;
+	if (c->all_open) {
+		/* A press inside an open window (or the long press's restart):
+		 * it never stopped. */
+		return true;
+	}
+	return c->stopped_valid && (uint32_t)(now - c->stopped_ms) <= SELF_ROW_CARRY_MS;
 }
 
 /*
- * A single-profile window opened (MQTT "open <profile>"): every channel
- * searches only `device_type`'s rows for the whole window, as a watch's
- * "search one sensor type" does. -ENOENT, and the cursor untouched, when this
- * build has no row of that type; 0 opens every row, as
- * self_row_window_opened().
+ * Forget a stop older than SELF_ROW_CARRY_MS. The poll calls it every pass,
+ * so a 32-bit stamp cannot wrap round ~49.7 days later to look recent again.
+ */
+static inline void self_row_expire(struct self_row_cursor *c, uint32_t now)
+{
+	if (c->stopped_valid && !c->all_open &&
+	    (uint32_t)(now - c->stopped_ms) > SELF_ROW_CARRY_MS) {
+		c->stopped_valid = false;
+	}
+}
+
+/*
+ * The window over every row stopped at `now`: it closed (expiry, MQTT
+ * "close", the Matter switch turned off) or a single-profile window took
+ * over. A no-op when no such window is open.
+ *
+ * `in_flight` holds the rows the discovering channels were still searching
+ * (n of them; a value past the table is ignored). They were cut short, so
+ * the cursor steps back to the earliest of them, in rotation order: "carries
+ * on from the row where it stopped" means the next window searches those
+ * rows again rather than skipping them. A row finished before the stop is
+ * not stepped back over unless it lies after an unfinished one.
+ */
+static inline void self_row_window_stopped(struct self_row_cursor *c, uint32_t now,
+					   const uint8_t *in_flight, size_t n)
+{
+	uint8_t next = (c->next < SELF_PROFILE_N) ? c->next : 0u;
+	size_t back = 0u;
+
+	if (!c->all_open) {
+		return;
+	}
+	for (size_t k = 0u; in_flight != NULL && k < n; k++) {
+		size_t d;
+
+		if (in_flight[k] >= SELF_PROFILE_N) {
+			continue;
+		}
+		d = (next + SELF_PROFILE_N - in_flight[k]) % SELF_PROFILE_N;
+		if (d > back) {
+			back = d;
+		}
+	}
+	c->next = (uint8_t)((next + SELF_PROFILE_N - back) % SELF_PROFILE_N);
+	c->all_open = false;
+	c->stopped_valid = true;
+	c->stopped_ms = now;
+}
+
+/*
+ * A window over every row opened at `now` (a press, the long press's
+ * restart, the boot or bench opening, MQTT "open"). Owner ruling 62: within
+ * SELF_ROW_CARRY_MS of the last such window stopping, or while one is still
+ * open, the rotation carries on from the row where it stopped; otherwise the
+ * next row taken is row 0, the first row of the build's role (the first
+ * sensor row on this bridge). The caller also forgets the row of every
+ * channel that is not searching, so it takes a fresh one from here.
+ */
+static inline void self_row_window_opened(struct self_row_cursor *c, uint32_t now)
+{
+	if (!self_row_carries(c, now)) {
+		c->next = 0u;
+	}
+	c->only = 0u;
+	c->all_open = true;
+}
+
+/*
+ * A single-profile window opened at `now` (MQTT "open <profile>"): every
+ * channel searches only `device_type`'s rows for the whole window, as a
+ * watch's "search one sensor type" does, from that type's first row.
+ * -ENOENT, and the cursor untouched, when this build has no row of that
+ * type; 0 opens every row, as self_row_window_opened().
+ *
+ * It does not disturb the every-row rotation (ruling 62): `next` and the
+ * last stop stay as they were, so a window over every row opened soon after
+ * carries on as if this one had not happened. An every-row window still open
+ * stops here (the caller passes its in-flight rows to
+ * self_row_window_stopped() first; without that, it stops with none).
  */
 static inline int self_row_window_opened_only(struct self_row_cursor *c,
-					      uint8_t device_type)
+					      uint8_t device_type, uint32_t now)
 {
-	if (device_type != 0u && !self_row_has_type(device_type)) {
+	if (device_type == 0u) {
+		self_row_window_opened(c, now);
+		return 0;
+	}
+	if (!self_row_has_type(device_type)) {
 		return -ENOENT;
 	}
-	c->next = 0u;
+	self_row_window_stopped(c, now, NULL, 0u);
 	c->only = device_type;
+	c->only_next = 0u;
 	return 0;
 }
 

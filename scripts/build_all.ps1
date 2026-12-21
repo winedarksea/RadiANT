@@ -796,15 +796,17 @@ foreach ($b in $ecBoards) {
 # 4. apps/dongle_thread: the MQTT bridge with the controller off and on, on
 # the nRF54L15 DK (the bench's dongle) and the nRF52840 DK. bench_thread.conf
 # puts the image on the bench Thread network (see its header: bench only).
-# The ecomp rows also show ruling 21's grant extension landed.
+# The ecomp rows also show ruling 21's grant extension landed. Both rows carry
+# bridge.conf's four self channels (owner ruling 60); the bench row below
+# raises them to five.
 $dtBridge = 'thread.conf;bridge.conf;bench_thread.conf'
 $dtBase = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_BRIDGE=y',
     'CONFIG_ANT_DONGLE_MQTT_SINK=y', 'CONFIG_ANT_DONGLE_RADIO_CORE=y')
 $dtEcomp = @('CONFIG_ANT_DONGLE_ECOMP_CONTROL=y', 'CONFIG_RADIANT_ACT_CONTROLLER=y', 'CONFIG_RADIANT_ACT_PAIRING=y',
     'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y', 'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y')
 foreach ($b in $ecBoards) {
-    $ecTargets += @{ dir="ec_dt_bridge_$($b.tag)"; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf=$dtBridge;               radiant='nrf'; assert_config=$dtBase + @('# CONFIG_ANT_DONGLE_ECOMP_CONTROL is not set'); refuse=@('CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_ACT=y') }
-    $ecTargets += @{ dir="ec_dt_ecomp_$($b.tag)";  app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf="$dtBridge;ecomp.conf"; radiant='nrf'; assert_config=$dtBase + $dtEcomp }
+    $ecTargets += @{ dir="ec_dt_bridge_$($b.tag)"; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf=$dtBridge;               radiant='nrf'; assert_config=$dtBase + @('# CONFIG_ANT_DONGLE_ECOMP_CONTROL is not set', 'CONFIG_ANT_DONGLE_SELF_CHANNELS=4'); refuse=@('CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_ACT=y') }
+    $ecTargets += @{ dir="ec_dt_ecomp_$($b.tag)";  app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf="$dtBridge;ecomp.conf"; radiant='nrf'; assert_config=$dtBase + $dtEcomp + @('CONFIG_ANT_DONGLE_SELF_CHANNELS=4') }
 }
 
 # The bench's controller dongle: the ecomp image plus bench_ecomp.conf (the

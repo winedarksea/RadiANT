@@ -8,9 +8,9 @@
  * the pairing window searches the eight sensor rows, in their own order,
  * before any Equipment Component row, and the component rows follow in
  * theirs; two channels taking rows from a fresh cursor search only sensor
- * rows for their first four search timeouts; a window opening restarts the
- * cursor at heart rate, wherever the last window stopped; the cursor wraps,
- * and a cursor past the table starts again at row 0; without the controller
+ * rows for their first four search timeouts, and the MQTT bridge's four
+ * (owner ruling 60) for their first two; the cursor wraps, and a cursor past
+ * the table starts again at row 0; without the controller
  * the table is the sensor rows alone, and with no extra profiles heart rate
  * alone. The single-profile window: every take is that profile's row (both
  * Environment rates in turn), a type this build has no row of is refused
@@ -19,6 +19,18 @@
  * the MQTT pairing/set command text. And self_window_all_paired(): false at
  * boot (no channel owned, every one presented as bound) and with a
  * host-held channel, true only when every channel is ours and bound.
+ *
+ * Owner ruling 62 (2026-12-21): a window opened within SELF_ROW_CARRY_MS
+ * (60 s, inclusive) of the last one stopping, or while one is open, carries
+ * on from the row where that one stopped, stepping back to the earliest row a
+ * channel was still searching; one opened later, or after the poll forgot the
+ * stop (which a 32-bit uptime wrap cannot bring back), starts at heart rate.
+ * A single-profile window neither moves the carried row nor refreshes the
+ * stop; it does stop an every-row window that was open. Before ruling 62 (a
+ * restart at row 0 at every opening) the carry-on cases fail.
+ *
+ * Owner ruling 60: bridge.conf's count is four, on channels 7 to 4, and both
+ * shipped bridge fragments leave the host channels 0-3, Zwift's.
  *
  * Built against 2026-12-20's order (component rows first) the sensors-first
  * cases fail.
@@ -30,6 +42,9 @@
 
 #include <zephyr/ztest.h>
 
+#include <radiant/radiant_binding.h>
+
+#include "chan_view.h"
 #include "rows_view.h"
 
 /* This file's own build of the table: no Kconfig symbols, so the bridge
@@ -99,14 +114,14 @@ ZTEST(self_rows, test_ecomp_rows_follow_in_their_order)
 	}
 }
 
-/* The bridge build's two self channels, each taking a row per search
+/* Two self channels (the Matter image's), each taking a row per search
  * timeout: the first four timeouts cover every sensor row and nothing else. */
 ZTEST(self_rows, test_two_channels_search_sensors_first)
 {
 	const struct rows_view *v = &rows_ecomp;
 	struct self_row_cursor c = { 0 };
 
-	v->window_opened(&c);
+	v->window_opened(&c, 0u);
 	for (size_t take = 0u; take < ARRAY_SIZE(sensor_types); take++) {
 		uint8_t row = v->take(&c);
 
@@ -118,21 +133,288 @@ ZTEST(self_rows, test_two_channels_search_sensors_first)
 	zassert_equal(v->rows[v->take(&c)].device_type, 0x62u);
 }
 
+/* The MQTT bridge's four self channels (ruling 60): every sensor row in the
+ * first two search timeouts, each on a row no other channel searches. */
+ZTEST(self_rows, test_four_channels_search_sensors_first)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+	bool seen[ARRAY_SIZE(sensor_types)] = { false };
+
+	v->window_opened(&c, 0u);
+	for (size_t round = 0u; round < 2u; round++) {
+		for (size_t ch = 0u; ch < 4u; ch++) {
+			uint8_t row = v->take(&c);
+
+			zassert_true(row < ARRAY_SIZE(sensor_types), "round %u channel %u row %u",
+				     (unsigned int)round, (unsigned int)ch, row);
+			zassert_false(seen[row], "row %u twice", row);
+			seen[row] = true;
+		}
+	}
+	for (size_t k = 0u; k < ARRAY_SIZE(seen); k++) {
+		zassert_true(seen[k], "sensor row %u not searched", (unsigned int)k);
+	}
+	zassert_equal(v->rows[v->take(&c)].device_type, 0x62u);
+}
+
+/* A window opened more than 60 s after the last one stopped starts again at
+ * heart rate, wherever that one stopped. */
 ZTEST(self_rows, test_window_opening_restarts_at_first_sensor)
 {
 	const struct rows_view *v = &rows_ecomp;
 	struct self_row_cursor c = { 0 };
 
 	/* A window that stopped in the component rows. */
+	v->window_opened(&c, 1000u);
 	for (size_t k = 0u; k < 11u; k++) {
 		(void)v->take(&c);
 	}
 	zassert_true(is_ecomp(v->rows[c.next].device_type));
+	v->window_stopped(&c, 61000u, NULL, 0u);
 
-	v->window_opened(&c);
+	v->window_opened(&c, 61000u + SELF_ROW_CARRY_MS + 1u);
 	zassert_equal(v->take(&c), 0u);
 	zassert_equal(v->rows[0].device_type, 0x78u);
 	zassert_equal(v->take(&c), 1u);
+}
+
+/* The first window after boot starts at heart rate: nothing has stopped. */
+ZTEST(self_rows, test_first_window_starts_at_first_sensor)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+
+	/* Takes outside any window (none happen on the bridge, but the
+	 * cursor must not depend on that). */
+	for (size_t k = 0u; k < 5u; k++) {
+		(void)v->take(&c);
+	}
+	v->window_opened(&c, 5000u);
+	zassert_equal(v->take(&c), 0u);
+}
+
+/* Ruling 62: reopened within 60 s of the close, the rotation carries on. */
+ZTEST(self_rows, test_reopen_within_60s_carries_on)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+	const uint32_t closed_at = 61000u;
+
+	v->window_opened(&c, 1000u);
+	for (size_t k = 0u; k < 9u; k++) {
+		(void)v->take(&c);
+	}
+	v->window_stopped(&c, closed_at, NULL, 0u);
+	v->expire(&c, closed_at + 30000u);
+	v->window_opened(&c, closed_at + 30000u);
+	zassert_equal(v->take(&c), 9u, "carries on into the component rows");
+	zassert_equal(v->take(&c), 10u);
+
+	/* Exactly 60 s still carries on. */
+	v->window_stopped(&c, closed_at + 90000u, NULL, 0u);
+	v->expire(&c, closed_at + 90000u + SELF_ROW_CARRY_MS);
+	v->window_opened(&c, closed_at + 90000u + SELF_ROW_CARRY_MS);
+	zassert_equal(v->take(&c), 11u);
+
+	/* And one millisecond later it does not. */
+	v->window_stopped(&c, 500000u, NULL, 0u);
+	v->window_opened(&c, 500000u + SELF_ROW_CARRY_MS + 1u);
+	zassert_equal(v->take(&c), 0u);
+}
+
+/* The rows the channels were still searching were cut short: the next window
+ * searches them again, from the earliest in rotation order. */
+ZTEST(self_rows, test_stop_steps_back_to_unfinished_rows)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+	const uint8_t in_flight[] = { 6u, 4u, 0xFFu, 7u };
+
+	v->window_opened(&c, 0u);
+	for (size_t k = 0u; k < 8u; k++) {
+		(void)v->take(&c);
+	}
+	/* Row 5 finished (timed out); 0xFF is a channel with no row. */
+	v->window_stopped(&c, 60000u, in_flight, ARRAY_SIZE(in_flight));
+	zassert_equal(c.next, 4u);
+	v->window_opened(&c, 70000u);
+	zassert_equal(v->take(&c), 4u);
+
+	/* Across the wrap: the table's last row and its first two. */
+	c = (struct self_row_cursor){ 0 };
+	v->window_opened(&c, 0u);
+	for (size_t k = 0u; k < v->n + 2u; k++) {
+		(void)v->take(&c);
+	}
+	zassert_equal(c.next, 2u);
+	{
+		const uint8_t wrap[] = { 1u, (uint8_t)(v->n - 1u), 0u };
+
+		v->window_stopped(&c, 60000u, wrap, ARRAY_SIZE(wrap));
+	}
+	zassert_equal(c.next, v->n - 1u);
+	v->window_opened(&c, 61000u);
+	zassert_equal(v->take(&c), v->n - 1u);
+	zassert_equal(v->take(&c), 0u);
+
+	/* A second stop, with no every-row window open any more, changes
+	 * nothing. */
+	{
+		const uint8_t one[] = { 0u };
+		uint8_t next = c.next;
+
+		v->window_stopped(&c, 62000u, NULL, 0u);
+		v->window_stopped(&c, 63000u, one, 1u);
+		zassert_equal(c.next, next);
+		zassert_equal(c.stopped_ms, 62000u, "the first stop is the one kept");
+	}
+}
+
+/* A press inside an open window (or the long press's restart) never stopped
+ * the rotation, however long the window has been open. */
+ZTEST(self_rows, test_press_inside_open_window_carries_on)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+
+	v->window_opened(&c, 0u);
+	(void)v->take(&c);
+	(void)v->take(&c);
+	(void)v->take(&c);
+	v->expire(&c, 200000u);
+	v->window_opened(&c, 200000u);
+	zassert_equal(v->take(&c), 3u);
+}
+
+/* The poll forgets a stop older than 60 s, so a 32-bit uptime that wraps
+ * round (~49.7 days) cannot make an old stop look recent. */
+ZTEST(self_rows, test_expired_stop_survives_wrap)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+	/* 16.384 s before the 32-bit uptime wraps. */
+	const uint32_t stop = 0xFFFFC000u;
+
+	v->window_opened(&c, stop - 60000u);
+	for (size_t k = 0u; k < 6u; k++) {
+		(void)v->take(&c);
+	}
+	v->window_stopped(&c, stop, NULL, 0u);
+
+	/* Still within 60 s across the wrap: kept, and carried. */
+	v->expire(&c, stop + 50000u);
+	zassert_true(c.stopped_valid);
+
+	v->expire(&c, stop + SELF_ROW_CARRY_MS + 1u);
+	zassert_false(c.stopped_valid, "forgotten past 60 s");
+	/* 2^32 ms later the stamp would read 10 ms old. */
+	v->window_opened(&c, stop + 10u);
+	zassert_equal(v->take(&c), 0u);
+
+	/* Without the poll's expiry the same reopen would have carried on:
+	 * the case the expiry exists for. */
+	c = (struct self_row_cursor){ 0 };
+	v->window_opened(&c, 0u);
+	(void)v->take(&c);
+	v->window_stopped(&c, stop, NULL, 0u);
+	v->window_opened(&c, stop + 10u);
+	zassert_equal(v->take(&c), 1u);
+}
+
+/* A single-profile window does not disturb the carried row: an every-row
+ * window opened within 60 s of the last every-row stop carries on from it,
+ * and the single-profile window's own close does not count as a stop. */
+ZTEST(self_rows, test_single_profile_leaves_carried_cursor)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+	const uint8_t fan_row = (uint8_t)ARRAY_SIZE(sensor_types);
+	const uint8_t in_flight[] = { 5u, 4u };
+
+	v->window_opened(&c, 0u);
+	for (size_t k = 0u; k < 6u; k++) {
+		(void)v->take(&c);
+	}
+	v->window_stopped(&c, 60000u, in_flight, ARRAY_SIZE(in_flight));
+	zassert_equal(c.next, 4u);
+
+	zassert_equal(v->window_opened_only(&c, 0x62u, 70000u), 0);
+	for (size_t k = 0u; k < 5u; k++) {
+		zassert_equal(v->take(&c), fan_row);
+	}
+	zassert_equal(c.next, 4u, "the every-row cursor did not move");
+	/* Its close: no every-row window is open, so nothing is recorded. */
+	v->window_stopped(&c, 95000u, NULL, 0u);
+	zassert_equal(c.stopped_ms, 60000u);
+
+	v->window_opened(&c, 100000u);
+	zassert_equal(v->take(&c), 4u, "carried on past the fan window");
+
+	/* The fan window's close is not a stop: 60 s after the every-row
+	 * stop, the next window starts again at heart rate. */
+	v->window_stopped(&c, 101000u, NULL, 0u);
+	zassert_equal(v->window_opened_only(&c, 0x62u, 102000u), 0);
+	(void)v->take(&c);
+	v->window_stopped(&c, 150000u, NULL, 0u);
+	v->expire(&c, 101000u + SELF_ROW_CARRY_MS + 1u);
+	v->window_opened(&c, 101000u + SELF_ROW_CARRY_MS + 1u);
+	zassert_equal(v->take(&c), 0u);
+}
+
+/* A single-profile window opened while an every-row window is open stops
+ * that one there, and an every-row window within 60 s carries on from it. */
+ZTEST(self_rows, test_single_profile_stops_open_window)
+{
+	const struct rows_view *v = &rows_ecomp;
+	struct self_row_cursor c = { 0 };
+
+	v->window_opened(&c, 0u);
+	(void)v->take(&c);
+	(void)v->take(&c);
+	(void)v->take(&c);
+	zassert_equal(v->window_opened_only(&c, 0x19u, 20000u), 0);
+	zassert_false(c.all_open);
+	zassert_true(c.stopped_valid);
+	zassert_equal(c.stopped_ms, 20000u);
+	zassert_equal(v->take(&c), 3u, "environment 4 Hz");
+	zassert_equal(v->take(&c), 4u, "environment 0.5 Hz");
+
+	v->window_opened(&c, 20000u + SELF_ROW_CARRY_MS);
+	zassert_equal(v->take(&c), 3u, "carried on from the stop");
+
+	/* Opened later than that, it starts at heart rate. */
+	c = (struct self_row_cursor){ 0 };
+	v->window_opened(&c, 0u);
+	(void)v->take(&c);
+	zassert_equal(v->window_opened_only(&c, 0x19u, 20000u), 0);
+	v->window_opened(&c, 20000u + SELF_ROW_CARRY_MS + 1u);
+	zassert_equal(v->take(&c), 0u);
+}
+
+/* Ruling 60: the MQTT bridge (bridge.conf) drives four self channels, 7 to 4,
+ * with no RD link, so a host that allocates from 0 keeps 0-3 (Zwift's). */
+ZTEST(self_rows, test_bridge_conf_four_channels_above_zwift)
+{
+	const struct chan_view *b = &chan_bridge;
+
+	zassert_equal(b->self_n, 4u, "bridge.conf sets %u self channels", b->self_n);
+	zassert_equal(b->rd_link, 0u, "the RD link would take channel 3");
+	zassert_equal(b->top, 7u);
+	zassert_equal(b->lowest, 4u, "the CAPABILITIES reply offers the host %u", b->lowest);
+	zassert_true(b->self_n + b->rd_link <= RADIANT_BINDING_MAX, "a binding row each");
+}
+
+/* The Matter image keeps two (it has the RD link): channels 7 and 6, the RD
+ * link 5, and the host still keeps 0-3. */
+ZTEST(self_rows, test_matter_conf_leaves_zwift_channels)
+{
+	const struct chan_view *m = &chan_matter;
+
+	zassert_equal(m->rd_link, 1u);
+	zassert_true(m->lowest >= 4u, "matter.conf: %u self channels + RD link leave the "
+		     "host %u channels", m->self_n, m->lowest);
+	zassert_true(m->self_n + m->rd_link <= RADIANT_BINDING_MAX);
 }
 
 ZTEST(self_rows, test_cursor_wraps_and_recovers)
@@ -160,7 +442,7 @@ ZTEST(self_rows, test_without_controller_sensors_alone)
 		zassert_equal(v->rows[k].device_type, sensor_types[k]);
 		zassert_false(is_ecomp(v->rows[k].device_type));
 	}
-	v->window_opened(&c);
+	v->window_opened(&c, 0u);
 	zassert_equal(v->rows[v->take(&c)].device_type, 0x78u);
 }
 
@@ -175,10 +457,10 @@ ZTEST(self_rows, test_plain_bridge_heart_rate_only)
 	zassert_equal(v->rows[0].period_counts, 8070u);
 	zassert_equal(v->take(&c), 0u);
 	zassert_equal(v->take(&c), 0u);
-	v->window_opened(&c);
+	v->window_opened(&c, 0u);
 	zassert_equal(v->take(&c), 0u);
 	/* Heart rate is the one profile it can be asked for. */
-	zassert_equal(v->window_opened_only(&c, 0x78u), 0);
+	zassert_equal(v->window_opened_only(&c, 0x78u, 0u), 0);
 	zassert_equal(v->take(&c), 0u);
 	zassert_equal(lookup_str(v, "power", &type), -ENOENT);
 }
@@ -195,7 +477,7 @@ ZTEST(self_rows, test_single_profile_searches_that_row_only)
 	for (size_t k = 0u; k < 5u; k++) {
 		(void)v->take(&c);
 	}
-	zassert_equal(v->window_opened_only(&c, 0x62u), 0);
+	zassert_equal(v->window_opened_only(&c, 0x62u, 0u), 0);
 	for (size_t k = 0u; k < 2u * v->n; k++) {
 		zassert_equal(v->take(&c), fan_row, "take %u", (unsigned int)k);
 	}
@@ -205,7 +487,7 @@ ZTEST(self_rows, test_single_profile_searches_that_row_only)
 	zassert_false(v->allowed(&c, 0xFFu), "no row");
 
 	/* A plain opening (a press of sw0) searches every row again. */
-	v->window_opened(&c);
+	v->window_opened(&c, 0u);
 	zassert_equal(v->take(&c), 0u);
 	zassert_equal(v->take(&c), 1u);
 	for (uint8_t row = 0u; row < v->n; row++) {
@@ -220,7 +502,7 @@ ZTEST(self_rows, test_single_profile_environment_takes_both_rates)
 	const struct rows_view *v = &rows_ecomp;
 	struct self_row_cursor c = { 0 };
 
-	zassert_equal(v->window_opened_only(&c, 0x19u), 0);
+	zassert_equal(v->window_opened_only(&c, 0x19u, 0u), 0);
 	for (size_t k = 0u; k < 6u; k++) {
 		uint8_t row = v->take(&c);
 
@@ -237,13 +519,13 @@ ZTEST(self_rows, test_single_profile_without_its_row_refused)
 
 	(void)v->take(&c);
 	(void)v->take(&c);
-	zassert_equal(v->window_opened_only(&c, 0x62u), -ENOENT, "no fan row here");
+	zassert_equal(v->window_opened_only(&c, 0x62u, 0u), -ENOENT, "no fan row here");
 	zassert_equal(c.next, 2u, "the cursor is untouched");
 	zassert_equal(c.only, 0u);
-	zassert_equal(v->window_opened_only(&c, 0x99u), -ENOENT);
+	zassert_equal(v->window_opened_only(&c, 0x99u, 0u), -ENOENT);
 
 	/* 0 is every row. */
-	zassert_equal(v->window_opened_only(&c, 0u), 0);
+	zassert_equal(v->window_opened_only(&c, 0u, 0u), 0);
 	zassert_equal(v->take(&c), 0u);
 	zassert_equal(v->take(&c), 1u);
 

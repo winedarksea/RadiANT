@@ -19,8 +19,11 @@ struct rows_view {
 	const struct self_profile *rows;
 	size_t n;
 	uint8_t (*take)(struct self_row_cursor *c);
-	void (*window_opened)(struct self_row_cursor *c);
-	int (*window_opened_only)(struct self_row_cursor *c, uint8_t type);
+	void (*window_opened)(struct self_row_cursor *c, uint32_t now);
+	int (*window_opened_only)(struct self_row_cursor *c, uint8_t type, uint32_t now);
+	void (*window_stopped)(struct self_row_cursor *c, uint32_t now,
+			       const uint8_t *in_flight, size_t n);
+	void (*expire)(struct self_row_cursor *c, uint32_t now);
 	bool (*allowed)(const struct self_row_cursor *c, uint8_t row);
 	int (*lookup)(const char *s, size_t len, uint8_t *type);
 	int (*parse)(const char *s, size_t len, enum self_pairing_cmd *cmd, uint8_t *type);
@@ -31,13 +34,23 @@ struct rows_view {
 	{                                                                          \
 		return self_row_take(c);                                           \
 	}                                                                          \
-	static void view##_opened(struct self_row_cursor *c)                       \
+	static void view##_opened(struct self_row_cursor *c, uint32_t now)         \
 	{                                                                          \
-		self_row_window_opened(c);                                         \
+		self_row_window_opened(c, now);                                    \
 	}                                                                          \
-	static int view##_opened_only(struct self_row_cursor *c, uint8_t type)     \
+	static int view##_opened_only(struct self_row_cursor *c, uint8_t type,     \
+				      uint32_t now)                                \
 	{                                                                          \
-		return self_row_window_opened_only(c, type);                       \
+		return self_row_window_opened_only(c, type, now);                  \
+	}                                                                          \
+	static void view##_stopped(struct self_row_cursor *c, uint32_t now,        \
+				   const uint8_t *in_flight, size_t n)             \
+	{                                                                          \
+		self_row_window_stopped(c, now, in_flight, n);                     \
+	}                                                                          \
+	static void view##_expire(struct self_row_cursor *c, uint32_t now)         \
+	{                                                                          \
+		self_row_expire(c, now);                                           \
 	}                                                                          \
 	static bool view##_allowed(const struct self_row_cursor *c, uint8_t row)   \
 	{                                                                          \
@@ -58,6 +71,8 @@ struct rows_view {
 		.take = view##_take,                                               \
 		.window_opened = view##_opened,                                    \
 		.window_opened_only = view##_opened_only,                          \
+		.window_stopped = view##_stopped,                                  \
+		.expire = view##_expire,                                           \
 		.allowed = view##_allowed,                                         \
 		.lookup = view##_lookup,                                           \
 		.parse = view##_parse,                                             \
