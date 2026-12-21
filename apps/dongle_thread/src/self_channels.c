@@ -269,6 +269,31 @@ static uint32_t bind_counter;
 
 static struct self_chan self[SELF_N];
 
+/* A channel with no row yet (it has not searched since boot). */
+#define SELF_ROW_NONE 0xFFu
+
+/*
+ * The row the next channel to search takes: ONE cursor for all the channels,
+ * not a row each channel steps by one. Stepping by one kept N searching
+ * channels on N adjacent rows, and each step moved that run of rows along by
+ * one: after the first search timeout every channel searched the row its
+ * neighbour had just searched, so the table advanced one row per timeout
+ * whatever N was, and a 60 s window never reached the rows past the first
+ * N + 2 (the Equipment Component rows at the end of the table, the bench's
+ * fan). Taking rows in turn moves it N rows per timeout, every channel on a
+ * row no other one searches (while the table has rows to spare), and the
+ * next window carries on from where this one stopped.
+ */
+static uint8_t next_row;
+
+static uint8_t take_row(void)
+{
+	uint8_t row = next_row;
+
+	next_row = (uint8_t)((next_row + 1u) % SELF_PROFILE_N);
+	return row;
+}
+
 /*
  * Channels are claimed from the TOP of the allocation downward, and this is
  * not cosmetic. Every ANT host library allocates from channel 0 upward, so a
@@ -918,6 +943,9 @@ static int configure_and_open(uint8_t ch, const struct self_profile *p)
 
 static void discover_open(uint8_t i)
 {
+	if (self[i].row == SELF_ROW_NONE) {
+		self[i].row = take_row();
+	}
 	if (configure_and_open(self_channel_index(i), &self_profiles[self[i].row]) == 0) {
 		self[i].open_discover = true;
 		self[i].open_pinned = false;
@@ -944,7 +972,7 @@ static void rotate_and_reopen(uint8_t i)
 {
 	uint8_t ch = self_channel_index(i);
 
-	self[i].row = (uint8_t)((self[i].row + 1u) % SELF_PROFILE_N);
+	self[i].row = take_row();
 	if (configure_and_open(ch, &self_profiles[self[i].row]) == 0) {
 		self[i].open_discover = true;
 		self[i].open_pinned = false;
@@ -986,7 +1014,8 @@ static int configure_pinned_and_open(uint8_t i, const struct radiant_binding *b)
 	if (period == 0u) {
 		/* The read at bind time failed. The row it was found on is the
 		 * best guess left; liveness already says it has no expiry. */
-		period = self_profiles[self[i].row].period_counts;
+		period = self[i].row < SELF_PROFILE_N ? self_profiles[self[i].row].period_counts
+						     : 8192u;
 	}
 
 	rc = radiant_ant_channel_id_set(ch, b->devnum, b->devtype, b->trans_type);
@@ -1477,11 +1506,11 @@ static void self_thread_fn(void *a, void *b, void *c)
 	self_channels_open_pairing_window();
 #endif
 
-	/* Channel i starts on row (i mod N of the table), so a two-channel
-	 * build discovers two profiles at once rather than running two
-	 * identical searches side by side. */
+	/* Each channel takes its first row from the cursor when it first
+	 * searches (discover_open()), so the channels not restored pinned
+	 * below start on the table's first rows, each on its own. */
 	for (i = 0u; i < SELF_N; i++) {
-		self[i].row = (uint8_t)(i % SELF_PROFILE_N);
+		self[i].row = SELF_ROW_NONE;
 	}
 
 	restore_pinned();
