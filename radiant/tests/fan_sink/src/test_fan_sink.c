@@ -59,6 +59,11 @@ struct fx {
 	 * B5: none ever reached the bridge) */
 	bool hide_fallback;
 	int drop_queries;        /* bridge -> fan: the next this many Query bursts lost */
+	/* bridge -> fan: every burst younger than 1.5 s lost, so only a
+	 * command's copy at 2 s arrives (bench 2026-12-21, B5 b5_s1d: 44 % of
+	 * the bridge's bursts broken) */
+	bool late_only;
+	bool drop_tagged;        /* fan -> bridge: every tagged answer lost */
 	/* The air of one channel: a burst handed to the radio goes in the next
 	 * window, one a window, and a burst of ours in a window where the fan
 	 * sends a tagged answer (two packets) breaks both (bench 2026-12-21). */
@@ -111,6 +116,10 @@ static void send(void *user, const uint8_t burst[24])
 	s->reached = f->up_to_fan;
 	if (s->body[0] == RADIANT_ACT_OP_QUERY && f->drop_queries > 0) {
 		f->drop_queries--;
+		s->reached = false;
+		return;
+	}
+	if (f->late_only && s->h.age < 150u) {
 		s->reached = false;
 		return;
 	}
@@ -178,6 +187,7 @@ static void period(void)
 		fx.broken += 2;
 	}
 	if (tx.npackets > 0 && fx.up_to_bridge && !collide &&
+	    !(fx.drop_tagged && tx.npackets == 2) &&
 	    !(fx.drop_page1 && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE) &&
 	    !(fx.hide_fallback && tx.packets[0][0] == RADIANT_ACT_PAGE_STATE &&
 	      (tx.packets[0][4] & 0x20u) != 0u)) {
@@ -925,9 +935,10 @@ ZTEST(fan_sink, test_keepalive_holds_zone_speed_past_comm_loss)
 	zassert_equal(fx.fan.requested, 66);
 	zassert_equal(count_op(RADIANT_ACT_OP_MOVE_TO), moves,
 		      "kept alive by resending the speed");
-	zassert_true(status().keepalives >= 20, "%u keep-alives",
+	/* every T/6 = 5 s */
+	zassert_true(status().keepalives >= 50, "%u keep-alives",
 		     status().keepalives);
-	zassert_true(count_op(RADIANT_ACT_OP_QUERY) <= 40, "%d queries",
+	zassert_true(count_op(RADIANT_ACT_OP_QUERY) <= 70, "%d queries",
 		     count_op(RADIANT_ACT_OP_QUERY));
 
 	/* the rider goes: no keep-alive, and STOP after T as before */
@@ -1194,10 +1205,10 @@ ZTEST(fan_sink, test_lost_keepalives_do_not_stop_the_fan)
 	zassert_equal(status().comm_gaps, 0u);
 }
 
-/* The same with every copy of two keep-alives lost: the fan stops by rule
- * and the next keep-alive it takes clears *at fallback* unseen. Its answer
- * comes T or more after the keep-alive before it was first sent, so the
- * sink sends the target again, once. */
+/* The same with every copy of six keep-alives lost (every T/6: T passes):
+ * the fan stops by rule and the next keep-alive it takes clears *at
+ * fallback* unseen. Its answer comes T or more after the keep-alive before
+ * it was first sent, so the sink sends the target again, once. */
 ZTEST(fan_sink, test_unseen_fallback_target_again)
 {
 	int moves;
@@ -1211,7 +1222,7 @@ ZTEST(fan_sink, test_unseen_fallback_target_again)
 	zassert_equal(fx.fan.requested, 100);
 	moves = distinct_op(RADIANT_ACT_OP_MOVE_TO);
 
-	fx.drop_queries = 6; /* two keep-alives, three copies each */
+	fx.drop_queries = 18; /* six keep-alives, three copies each */
 	for (int i = 0; i < 60000 / PERIOD_MS; i++) {
 		period();
 		lowest = MIN(lowest, fx.fan.requested);
@@ -1224,4 +1235,192 @@ ZTEST(fan_sink, test_unseen_fallback_target_again)
 	zassert_equal(distinct_op(RADIANT_ACT_OP_MOVE_TO), moves + 1, "%d moves",
 		      distinct_op(RADIANT_ACT_OP_MOVE_TO) - moves);
 	zassert_equal(status().sent, 100);
+}
+
+/* ── Bench 2026-12-21, B5 b5_s1d: a link that breaks 44 % of the bursts ──── */
+
+/* The fan's lowest requested speed over `ms`. */
+static uint8_t lowest_over(int64_t ms)
+{
+	uint8_t lowest = fx.fan.requested;
+
+	for (int64_t i = 0; i < ms / PERIOD_MS; i++) {
+		period();
+		lowest = MIN(lowest, fx.fan.requested);
+	}
+	return lowest;
+}
+
+/* Each command's first burst and its copy at 1 s break: only the copy at
+ * 2 s arrives. With the fan's default maximum age (1 s) it arrived
+ * *expired* and ran nothing, and the sink backed off 10 s, then 20 s (the
+ * fan at 0 % for 35 s after a fallback). The sink's commands carry a
+ * maximum age past the last copy: the copy runs. */
+ZTEST(fan_sink, test_late_copy_still_runs)
+{
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(15000);
+	zassert_equal(fx.fan.requested, 33);
+
+	fx.late_only = true;
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(4000);
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+	zassert_equal(status().sent, 100, "sent %d", status().sent);
+	zassert_not_equal(status().last_state, RADIANT_ACT_EXPIRED);
+	zassert_equal(last_of(RADIANT_ACT_OP_MOVE_TO)->h.max_age_code,
+		      RADIANT_FAN_SINK_MAX_AGE_CODE);
+}
+
+/* The zone 2 -> zone 3 change of b5_s1d: SET_SPEED 100 given up (no burst
+ * reached the fan), control dropped and a 10 s hold; then Request Control
+ * reached the fan only late, was answered *expired*, and that was taken as
+ * a refusal: 30 s more, twice, with no keep-alive while not in control. The
+ * fan stopped by rule in zone 3 and held 0 % for 34 s. Now *expired* is no
+ * refusal, a late copy runs, and the keep-alive goes on: the fan is never
+ * at 0 % and reaches the zone 3 speed. */
+ZTEST(fan_sink, test_expired_request_control_is_not_a_refusal)
+{
+	uint8_t lowest;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(15000);
+	zassert_equal(fx.fan.requested, 33);
+
+	fx.up_to_fan = false;
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(4000);
+	zassert_false(status().controlling, "SET_SPEED not given up");
+	fx.up_to_fan = true;
+	fx.late_only = true;
+	lowest = lowest_over(90000);
+	zassert_true(lowest > 0, "the fan stopped by rule in zone 3");
+	zassert_false(fx.core.at_fallback);
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+	zassert_true(status().controlling);
+}
+
+/* After a given-up command the next waits, doubling while nothing answers
+ * (10, 20, 40 s ...): the hold holds back commands, not the keep-alive.
+ * The fan hears the bridge and its answers are lost: with only Request
+ * Control between the holds, 40 s passed with nothing sent and the fan
+ * stopped by rule. */
+ZTEST(fan_sink, test_keepalive_through_backoff)
+{
+	uint8_t lowest;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(15000);
+	zassert_equal(fx.fan.requested, 33);
+
+	fx.drop_tagged = true;
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	lowest = lowest_over(150000);
+	zassert_true(lowest > 0, "stopped by rule in the hold");
+	zassert_false(fx.core.at_fallback);
+	zassert_true(status().fan_heard);
+	zassert_false(status().controlling, "an answer was heard");
+
+	fx.drop_tagged = false;
+	run_ms(320000);
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+	zassert_equal(status().sent, 100, "sent %d", status().sent);
+}
+
+/* Six keep-alive bursts lost in a row (two keep-alives and their copies)
+ * no longer let T pass: with keep-alives every T/3 they did, and in the
+ * 20 minutes of b5_s1d it happened (the fan at 0 % from 100 % at 668 s). */
+ZTEST(fan_sink, test_six_lost_keepalive_bursts_hold_the_fan)
+{
+	uint8_t lowest;
+
+	start_fan(true);
+	fx.hide_fallback = true;
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(30000);
+	zassert_equal(fx.fan.requested, 100);
+
+	fx.drop_queries = 6;
+	lowest = lowest_over(60000);
+	zassert_equal(fx.drop_queries, 0, "the keep-alives were not sent");
+	zassert_equal(lowest, 100, "the fan stopped by rule");
+	zassert_false(fx.core.at_fallback);
+	zassert_equal(status().comm_gaps, 0u);
+}
+
+/* A SET_SPEED answered *expired* (heard, too late to run) ran nothing: it
+ * goes again at once, not after a 10 s back-off and the minimum interval.
+ * A second in a row waits the minimum interval: a fan that keeps commands
+ * waiting is not sent one a second. */
+ZTEST(fan_sink, test_expired_speed_goes_again_at_once)
+{
+	const struct sent *mv;
+	int n;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(15000);
+	zassert_equal(fx.fan.requested, 33);
+
+	fx.up_to_fan = false;
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(1500);
+	mv = last_of(RADIANT_ACT_OP_MOVE_TO);
+	expect_speed_cmd(mv, 100);
+	answer(mv->h.counter, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+	period();
+	zassert_equal(status().last_state, RADIANT_ACT_EXPIRED);
+	n = distinct_op(RADIANT_ACT_OP_MOVE_TO);
+	run_ms(1500);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_MOVE_TO), n + 1,
+		      "not sent again at once");
+	mv = last_of(RADIANT_ACT_OP_MOVE_TO);
+	answer(mv->h.counter, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+	period();
+	run_ms(5000);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_MOVE_TO), n + 1,
+		      "a second expired sent again at once");
+
+	fx.up_to_fan = true;
+	run_ms(10000);
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+}
+
+/* Request Control answered *expired* is no refusal: it goes again at once,
+ * not 30 s later (b5_s1d: twice, and the fan stopped by rule). */
+ZTEST(fan_sink, test_expired_request_control_goes_again)
+{
+	const struct sent *rc;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_EASY);
+	run_ms(15000);
+	zassert_equal(fx.fan.requested, 33);
+
+	fx.up_to_fan = false;
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(4000);
+	zassert_false(status().controlling, "SET_SPEED not given up");
+	run_ms(10000);               /* the hold, then Request Control */
+	rc = last_of(RADIANT_ACT_OP_REQUEST_CONTROL);
+	zassert_not_null(rc);
+	zassert_equal(distinct_op(RADIANT_ACT_OP_REQUEST_CONTROL), 2);
+	answer(rc->h.counter, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+	period();
+	zassert_equal(status().last_opcode, RADIANT_ACT_OP_REQUEST_CONTROL);
+	zassert_equal(status().last_state, RADIANT_ACT_EXPIRED);
+
+	fx.up_to_fan = true;
+	run_ms(5000);
+	zassert_true(status().controlling, "Request Control held back");
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
 }

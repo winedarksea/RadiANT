@@ -2472,7 +2472,7 @@ section 9), not in a fan declaration.
   Against a fan that declares *safe position after T*, a head unit that
   holds a speed with nothing to change keeps the timer alive: any of its
   commands does, a Query included (actuator section 9, owner ruling
-  2026-12-19), sent when nothing else went out for T/3.
+  2026-12-19), sent when nothing else went out for T/6.
 - **Battery is conditional.** A mains fan sends neither page 82 nor the
   Battery Service. It says so with the power source in common declaration
   4, so a

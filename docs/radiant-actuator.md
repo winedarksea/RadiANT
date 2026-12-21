@@ -499,8 +499,9 @@ valid command from a slot whose role may command motion while riding
 (section 8: rider, bike coordinator, head unit) restarts T, whatever the
 command: a Query of page 1 is a keep-alive. A head unit that holds a fan at
 its zone speed sends nothing on a change-only basis, so it sends such a
-query whenever nothing else went out for T/3 (the bridge's fan sink does,
-[radiant-bridge.md](radiant-bridge.md) section 8.4a). OWNER-PENDING: a
+query whenever nothing else went out for T/6 (the bridge's fan sink does,
+[radiant-bridge.md](radiant-bridge.md) section 8.4a; T/3 left too little
+margin on a link that loses bursts in runs). OWNER-PENDING: a
 configuration app (motion only when not riding) and a service tool (motion
 only in service mode) do not keep it alive, so a bench session that goes
 quiet still falls back; the alternative is any slot with motion permission

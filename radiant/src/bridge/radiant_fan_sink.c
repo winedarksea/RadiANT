@@ -95,6 +95,7 @@ uint8_t radiant_fan_sink_level(uint8_t inputs)
 static void forget_fan_state(struct radiant_fan_sink *fs)
 {
 	fs->controlling = false;
+	fs->had_control = false;
 	fs->rc_refused = false;
 	fs->sent = -1;
 	fs->refused = -1;
@@ -229,7 +230,8 @@ static bool command(struct radiant_fan_sink *fs, int64_t now,
 	uint8_t burst[24];
 	uint32_t counter;
 
-	if (radiant_act_ctl_command(fs->ctl, now, body, len, 0, burst,
+	if (radiant_act_ctl_command(fs->ctl, now, body, len,
+				    RADIANT_FAN_SINK_MAX_AGE_CODE, burst,
 				    &counter) != 0) {
 		return false;
 	}
@@ -289,6 +291,12 @@ static void stop_owed(struct radiant_fan_sink *fs)
 static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 		   uint8_t reason)
 {
+	/* the command before this one of the same opcode expired too: a fan
+	 * that keeps them waiting is not sent one a second */
+	bool expired_again = state == RADIANT_ACT_EXPIRED &&
+			     fs->st.last_state == RADIANT_ACT_EXPIRED &&
+			     fs->st.last_opcode == fs->pend_op;
+
 	fs->pending = false;
 	if (!fs->air_copy) {
 		/* the answer to the last burst: its window is past */
@@ -302,14 +310,22 @@ static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 		fs->backoff_ms = 0u; /* it answered */
 		if (state <= RADIANT_ACT_COMPLETED) {
 			fs->controlling = true;
+			fs->had_control = true;
 			fs->rc_refused = false;
-		} else if (state == RADIANT_ACT_FAILED &&
-			   reason == RADIANT_ACT_R_RESTART) {
-			/* a restart, not a refusal: the new session's Request
-			 * Control goes at once */
+		} else if ((state == RADIANT_ACT_FAILED &&
+			    reason == RADIANT_ACT_R_RESTART) ||
+			   state == RADIANT_ACT_EXPIRED) {
+			/* a restart, or a burst that came too late: not a
+			 * refusal. Request Control goes again at once (bench
+			 * 2026-12-21, B5: *expired* taken as a refusal held it
+			 * back 30 s, twice, and the fan stopped by rule) */
+			if (expired_again) {
+				back_off(fs, now);
+			}
 		} else {
 			fs->rc_refused = true;
 			fs->rc_refused_ms = now;
+			fs->had_control = false;
 		}
 		return;
 	}
@@ -356,11 +372,24 @@ static void settle(struct radiant_fan_sink *fs, int64_t now, uint8_t state,
 		}
 		refused(fs);
 		break;
+	case RADIANT_ACT_EXPIRED:
+		/* Heard, too late to run: it ran nothing, so it goes again at
+		 * once, and the minimum interval runs from the command before
+		 * it (bench 2026-12-21, B5: each *expired* backed off 10 s,
+		 * then 20 s, the fan at 0 % meanwhile). */
+		fs->sent = -1;
+		stop_owed(fs);
+		if (!expired_again) {
+			fs->have_cmd = fs->prev_have_cmd;
+			fs->last_cmd_ms = fs->prev_cmd_ms;
+		}
+		break;
 	case RADIANT_ACT_REJECTED:
 		if (reason == RADIANT_ACT_R_STALE_SESSION) {
 			/* no Request Control in this session after all: never
 			 * ran */
 			fs->controlling = false;
+			fs->had_control = false;
 			fs->sent = -1;
 			stop_owed(fs);
 			break;
@@ -594,7 +623,7 @@ static bool rate_ok(const struct radiant_fan_sink *fs, int64_t now)
  * communication-loss timer alive. A fan with *safe position after T* (page 49)
  * stops by rule after T without one, and the sink sends only on a change; so
  * while a rider is there it sends a Query of page 49 subpage 1 (no motion,
- * nothing the fan records) whenever nothing else went out for T/3. Its answer
+ * nothing the fan records) whenever nothing else went out for T/6. Its answer
  * is the policy itself, heard like any page 49: the rotation carries subpage 1
  * only every few minutes, so until it is known the query asks for it every
  * RADIANT_FAN_SINK_POLICY_ASK_MS. Not waited for (a speed command due goes
@@ -615,7 +644,7 @@ static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
 	uint32_t counter;
 	uint32_t every;
 
-	if ((fs->comm_known && !fs->comm_safe) || !fs->controlling ||
+	if ((fs->comm_known && !fs->comm_safe) || !fs->had_control ||
 	    target < 0) {
 		return;
 	}
@@ -654,7 +683,8 @@ static void keep_alive(struct radiant_fan_sink *fs, int64_t now, int16_t target)
 	}
 	body[0] = RADIANT_ACT_OP_QUERY;
 	memcpy(&body[1], &page[1], 7);
-	if (radiant_act_ctl_command(fs->ctl, now, body, sizeof(body), 0, burst,
+	if (radiant_act_ctl_command(fs->ctl, now, body, sizeof(body),
+				    RADIANT_FAN_SINK_MAX_AGE_CODE, burst,
 				    &counter) != 0) {
 		return;
 	}
@@ -702,13 +732,20 @@ void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
 		retransmit(fs, now_ms);
 		return; /* one command at a time */
 	}
-	if (!fs->heard || fs->lost || !fs->ctl->have_session ||
-	    now_ms < fs->hold_until_ms) {
+	if (!fs->heard || fs->lost || !fs->ctl->have_session) {
 		return;
 	}
 	if (fs->air_open && now_ms - fs->air_ms < RADIANT_FAN_SINK_RETRY_MS) {
 		/* an answer to the last burst may still come, in the fan's next
 		 * message: a burst of ours there would break it */
+		return;
+	}
+	if (now_ms < fs->hold_until_ms) {
+		/* A given-up command's hold holds back commands, not the
+		 * fan's timer: with nothing sent for T the fan stops by rule
+		 * (bench 2026-12-21, B5: a 10 s hold, then Request Control
+		 * held back, and the fan fell back in zone 3). */
+		keep_alive(fs, now_ms, target);
 		return;
 	}
 	if (fs->overridden && !fs->p1_override &&
@@ -741,8 +778,12 @@ void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
 	if (stop_due) {
 		const uint8_t body[2] = { RADIANT_ACT_OP_STOP,
 					  RADIANT_FAN_REASON_OTHER };
+		bool had = fs->have_cmd;
+		int64_t was = fs->last_cmd_ms;
 
 		if (command(fs, now_ms, body, sizeof(body), 0)) {
+			fs->prev_have_cmd = had;
+			fs->prev_cmd_ms = was;
 			fs->had_rider = false;
 			fs->have_cmd = true;
 			fs->last_cmd_ms = now_ms;
@@ -754,8 +795,12 @@ void radiant_fan_sink_tick(struct radiant_fan_sink *fs, int64_t now_ms,
 		/* SET_SPEED is the common MOVE_TO (12.15): percent, reason. */
 		const uint8_t body[3] = { RADIANT_ACT_OP_MOVE_TO, (uint8_t)target,
 					  RADIANT_FAN_REASON_PHYSIOLOGY };
+		bool had = fs->have_cmd;
+		int64_t was = fs->last_cmd_ms;
 
 		if (command(fs, now_ms, body, sizeof(body), target)) {
+			fs->prev_have_cmd = had;
+			fs->prev_cmd_ms = was;
 			fs->have_cmd = true;
 			fs->last_cmd_ms = now_ms;
 			fs->st.commands++;

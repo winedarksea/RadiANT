@@ -1620,7 +1620,10 @@ a head unit would:
   the interval is sent once, as its newest value, when the interval ends. One
   command is in flight at a time, retransmitted every second (four fan
   periods) until a tagged page 33 answers it or the controller gives it up at
-  2.52 s; and no burst of the sink's goes out within a second of one whose
+  2.52 s, and every command carries a maximum age of 2.56 s (code 9) so that
+  the copy at 2 s can still run: with the fan's default (1 s) a copy arrived
+  *expired*, and a command whose first burst broke never ran (bench
+  2026-12-21, B5 b5_s1d, 44 % of the bridge's bursts broken); and no burst of the sink's goes out within a second of one whose
   answer has not come. The fan sends its tagged answer once, in its next
   message, and a burst of ours in that window breaks both: copies one period
   apart (the first design) met each answer, so none was ever heard (bench
@@ -1642,7 +1645,12 @@ a head unit would:
   target. A refused `STOP` is no refused target: a later 0 % still goes.
 - **Answers that are not refusals.** *Superseded* means a newer command
   (the fan's own controls, another controller) took the fan: the target is
-  asserted again, rate limited as any change. *Rejected: stale session* and
+  asserted again, rate limited as any change. *Expired* means it came too
+  late to run and ran nothing: it goes again at once, the minimum interval
+  counted from the command before it (a second *expired* in a row waits the
+  interval); a `Request Control` answered *expired* is no refusal and goes
+  again too (b5_s1d: taken as a refusal, it held control back 30 s twice,
+  and the fan stopped by rule in zone 3). *Rejected: stale session* and
   *failed: restart* mean the fan restarted: control is taken again and the
   target goes once.
 - **A `STOP` is owed until the fan answers it.** One lost to a restart, a
@@ -1654,7 +1662,11 @@ a head unit would:
   whose role may command motion has sent anything for T; the sink sends
   only on a change. So while a strap is worn and the sink holds control,
   it sends a Query of page 49 subpage 1 whenever nothing else has gone out
-  for T/3 (at least one fan period, 250 ms). The query moves nothing and is recorded nowhere;
+  for T/6 (at least one fan period, 250 ms), during the hold after a
+  given-up command too: the hold holds back commands, not the fan's timer.
+  At T/3 six lost bursts in a row (two keep-alives and their copies) let T
+  pass, and on a link that breaks 44 % of the bursts in runs that happened
+  in a 20-minute ride (b5_s1d); at T/6 fifteen must. The query moves nothing and is recorded nowhere;
   its tagged answer is the policy itself. The rotation carries subpage 1
   only every few minutes, so until it has been heard the query asks for it
   every 5 s. A fan that holds is sent no keep-alive; with no strap worn

@@ -64,7 +64,8 @@
  *     nothing comes from its controllers for T, and the sink sends only on a
  *     change; so while a strap is worn and the sink holds control it sends a
  *     Query of page 49 subpage 1 (no motion, no record, nothing a fan does
- *     differently) whenever nothing else has gone out for T/3 (at least 250 ms).
+ *     differently) whenever nothing else has gone out for T/6 (at least 250 ms),
+ *     the hold after a given-up command included.
  *     The fan stays at its zone speed. The query's answer is the policy
  *     itself: until one is heard (page 49 subpage 1 comes only every few
  *     minutes in the rotation) the sink asks every
@@ -83,7 +84,11 @@
  *     whose answer has not come (the fan's answer window is left clear);
  *     after one given up the next waits the minimum interval,
  *     doubling while nothing answers (to RADIANT_FAN_SINK_BACKOFF_MAX_MS),
- *     and starts with Request Control. A fan unheard for RADIANT_FAN_SINK_LOST_MS is lost: nothing is
+ *     and starts with Request Control. Every command carries the maximum
+ *     age RADIANT_FAN_SINK_MAX_AGE_CODE (2.56 s), so the last copy can still
+ *     run. One answered *expired* ran nothing and goes again at once (a
+ *     second in a row waits the minimum interval); Request Control answered
+ *     *expired* is no refusal. A fan unheard for RADIANT_FAN_SINK_LOST_MS is lost: nothing is
  *     sent until it is heard again, and then its current target is sent
  *     again once (after a fallback stop, or a restart's Request Control).
  *   - A new session of the fan: the command in flight is dropped, Request
@@ -153,9 +158,21 @@ extern "C" {
 #define RADIANT_FAN_SINK_RC_BACKOFF_MS     30000 /* a refused Request Control */
 /* An unanswered command waits the minimum interval, doubling to this. */
 #define RADIANT_FAN_SINK_BACKOFF_MAX_MS    300000
+/* The maximum age code of every command the sink sends (actuator 14.1):
+ * 10 ms x 2^8 = 2.56 s, past the last copy at 2 s (copies stop at 2.52 s).
+ * With code 0 the fan's default applies, 1 s for the reference fan: a copy
+ * a second or more after the first arrives *expired* and runs nothing, so a
+ * command whose first burst broke could never run (bench 2026-12-21, B5:
+ * Request Control and SET_SPEED answered *expired* again and again, 44 %
+ * of the bridge's bursts broken). A fan speed 2.5 s late is not a wrong
+ * one. */
+#define RADIANT_FAN_SINK_MAX_AGE_CODE      9
 /* The keep-alive of a fan with *safe position after T*: every T / this,
- * and never more often than RADIANT_FAN_SINK_KEEPALIVE_MIN_MS. */
-#define RADIANT_FAN_SINK_KEEPALIVE_DIV     3
+ * and never more often than RADIANT_FAN_SINK_KEEPALIVE_MIN_MS. Five
+ * keep-alives (fifteen bursts with their copies) must all break before T
+ * passes; at T/3 six did, and on a link losing 44 % of its bursts in runs
+ * that happened in a 20-minute ride (bench 2026-12-21, B5 b5_s1d). */
+#define RADIANT_FAN_SINK_KEEPALIVE_DIV     6
 #define RADIANT_FAN_SINK_KEEPALIVE_MIN_MS  250   /* one fan period */
 /* The policy not yet heard: the keep-alive query asks for it this often. */
 #define RADIANT_FAN_SINK_POLICY_ASK_MS     5000
@@ -213,6 +230,10 @@ struct radiant_fan_sink {
 	bool have_sid;
 	uint32_t sid;            /* the session the sink last acted in */
 	bool controlling;
+	/* control was taken in this session and not refused or lost to a
+	 * stale session since: the keep-alive goes on while a given-up
+	 * command's hold and the Request Control after it run */
+	bool had_control;
 	bool rc_refused;
 	int64_t rc_refused_ms;
 
@@ -231,6 +252,8 @@ struct radiant_fan_sink {
 
 	bool have_cmd;
 	int64_t last_cmd_ms;     /* the last speed or stop command first sent */
+	bool prev_have_cmd;      /* the two before it: back when it expired */
+	int64_t prev_cmd_ms;
 	int16_t sent;            /* the speed the fan took, -1 unknown */
 	int16_t refused;         /* a speed refused (not overridden), -1 none */
 
