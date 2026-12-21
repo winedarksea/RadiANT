@@ -23,37 +23,71 @@ static const char *role_name(uint8_t role)
 	return role < ARRAY_SIZE(role_names) ? role_names[role] : "?";
 }
 
+/*
+ * Every command copies what it shows under eq_lock() and prints after
+ * eq_unlock(). shell_print() blocks while the console's host does not read
+ * (a USB CDC port closed mid-output), and the radio's thread takes the same
+ * lock for every slot: a print under it froze the component, still sending
+ * its last page 1 and answering nothing (bench 2026-12-21, fan Feather).
+ */
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
 	const struct eq_radio_counts *rc = eq_radio_counts();
 	struct eq_glue *g;
 	int64_t now = eq_now();
+	struct eq_glue_counts n;
+	const char *kname;
+	uint8_t kkind, device_type, mode, window, nfaults, table_size, used;
+	uint16_t period;
+	uint8_t every;
+	bool radiant_on, ble_on, grid, standby, locked;
+	uint32_t session_id;
+	int64_t window_until;
+	uint32_t dropped;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	g = eq_lock();
-	shell_print(sh, "kind %s (%u) device type 0x%02x #%u", g->kind->name, g->kind->kind,
-		    g->core.device_type, eq_devnum());
+	kname = g->kind->name;
+	kkind = g->kind->kind;
+	device_type = g->core.device_type;
+	radiant_on = g->core.cfg.has_radiant;
+	ble_on = g->core.cfg.has_ble;
+	period = g->period;
+	grid = g->grid;
+	every = g->every;
+	standby = radiant_act_standby(&g->core);
+	session_id = g->core.session_id;
+	mode = g->core.mode;
+	locked = g->core.locked;
+	used = radiant_act_used_slots(&g->core);
+	table_size = g->core.cfg.table_size;
+	nfaults = g->core.nfaults;
+	window = g->core.window;
+	window_until = g->core.window_until;
+	n = g->n;
+	dropped = g->core.dropped;
+	eq_unlock();
+
+	shell_print(sh, "kind %s (%u) device type 0x%02x #%u", kname, kkind, device_type,
+		    eq_devnum());
 	shell_print(sh, "radios: RadiANT %s, BLE %s; period %u%s, every %u%s",
-		    g->core.cfg.has_radiant ? "on" : "off", g->core.cfg.has_ble ? "on" : "off",
-		    g->period, g->grid ? " (standby grid)" : "", g->every,
-		    radiant_act_standby(&g->core) ? ", standby" : "");
+		    radiant_on ? "on" : "off", ble_on ? "on" : "off", period,
+		    grid ? " (standby grid)" : "", every, standby ? ", standby" : "");
 	shell_print(sh, "session %08x%s, mode %u, %slocked, slots %u/%u, faults %u",
-		    g->core.session_id, rc->resumed ? " (resumed)" : "", g->core.mode,
-		    g->core.locked ? "" : "un", radiant_act_used_slots(&g->core),
-		    g->core.cfg.table_size, g->core.nfaults);
-	if (g->core.window != RADIANT_ACT_WINDOW_CLOSED) {
+		    session_id, rc->resumed ? " (resumed)" : "", mode, locked ? "" : "un",
+		    used, table_size, nfaults);
+	if (window != RADIANT_ACT_WINDOW_CLOSED) {
 		shell_print(sh, "window %s open, %lld ms left",
-			    g->core.window == RADIANT_ACT_WINDOW_REMOTE ? "remote" : "app",
-			    (long long)(g->core.window_until - now));
+			    window == RADIANT_ACT_WINDOW_REMOTE ? "remote" : "app",
+			    (long long)(window_until - now));
 	} else {
 		shell_print(sh, "window closed");
 	}
 	shell_print(sh, "core: slots %u messages %u tagged %u left out %u; rx bursts %u frames "
 		    "%u broken %u ran %u; dropped pages %u",
-		    g->n.slots, g->n.messages, g->n.tagged, g->n.left_out, g->n.rx_bursts,
-		    g->n.rx_frames, g->n.rx_broken, g->n.rx_ran, g->core.dropped);
-	eq_unlock();
+		    n.slots, n.messages, n.tagged, n.left_out, n.rx_bursts,
+		    n.rx_frames, n.rx_broken, n.rx_ran, dropped);
 	shell_print(sh, "radio: slot events %u loaded %u refused %u queue full %u every set %u; "
 		    "store failures %u",
 		    rc->slot_events, rc->loaded, rc->load_refused, rc->queue_full, rc->every_set,
@@ -65,7 +99,6 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	);
 	return 0;
 }
-
 static int cmd_pair(const struct shell *sh, size_t argc, char **argv)
 {
 	uint8_t window = RADIANT_ACT_WINDOW_REMOTE;
@@ -97,34 +130,58 @@ static int cmd_pair(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_sessions(const struct shell *sh, size_t argc, char **argv)
 {
+	struct row {
+		uint8_t i, role, route, desc_rev;
+		bool radiant, pending, keyed, active, has_last, has_desc;
+		uint32_t last, failed_tags;
+	} rows[RADIANT_ACT_SLOTS];
+	uint8_t nrows = 0u;
+	uint8_t used;
+	uint8_t table_size;
 	struct eq_glue *g;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	g = eq_lock();
-	for (uint8_t i = 0; i < g->core.cfg.table_size; i++) {
+	table_size = g->core.cfg.table_size;
+	for (uint8_t i = 0; i < table_size && i < RADIANT_ACT_SLOTS; i++) {
 		const struct radiant_act_slot *s = &g->core.slots[i];
 
 		if (!s->used) {
 			continue;
 		}
+		rows[nrows] = (struct row){
+			.i = i, .role = s->role, .route = s->route, .desc_rev = s->desc_rev,
+			.radiant = s->transport == RADIANT_ACT_TRANSPORT_RADIANT,
+			.pending = s->pending, .keyed = s->has_key, .active = s->session_active,
+			.has_last = s->has_last_counter, .has_desc = s->has_desc_rev,
+			.last = s->last_counter, .failed_tags = s->failed_tags,
+		};
+		nrows++;
+	}
+	used = radiant_act_used_slots(&g->core);
+	eq_unlock();
+
+	for (uint8_t k = 0; k < nrows; k++) {
+		const struct row *r = &rows[k];
+
 		shell_print(sh, "slot %u: %s, %s, route %u%s%s, session %s, last %s%u, desc rev %s%u, "
 			    "failed tags %u",
-			    i, role_name(s->role),
-			    s->transport == RADIANT_ACT_TRANSPORT_RADIANT ? "RadiANT" : "BLE",
-			    s->route, s->pending ? ", pending" : "", s->has_key ? ", keyed" : "",
-			    s->session_active ? "active" : "idle", s->has_last_counter ? "" : "-",
-			    s->last_counter, s->has_desc_rev ? "" : "-", s->desc_rev, s->failed_tags);
+			    r->i, role_name(r->role), r->radiant ? "RadiANT" : "BLE", r->route,
+			    r->pending ? ", pending" : "", r->keyed ? ", keyed" : "",
+			    r->active ? "active" : "idle", r->has_last ? "" : "-", r->last,
+			    r->has_desc ? "" : "-", r->desc_rev, r->failed_tags);
 	}
-	shell_print(sh, "%u of %u slots used", radiant_act_used_slots(&g->core),
-		    g->core.cfg.table_size);
-	eq_unlock();
+	shell_print(sh, "%u of %u slots used", used, table_size);
 	return 0;
 }
 
 static int cmd_faults(const struct shell *sh, size_t argc, char **argv)
 {
+	struct radiant_act_fault faults[RADIANT_ACT_FAULTS_MAX];
 	struct eq_glue *g = eq_lock();
+	uint8_t nfaults;
+	int bit;
 
 	if (argc > 1 && strcmp(argv[1], "clear") == 0) {
 		radiant_act_clear_faults(&g->core);
@@ -139,19 +196,23 @@ static int cmd_faults(const struct shell *sh, size_t argc, char **argv)
 
 		radiant_act_raise_fault(&g->core, &f, false);
 	}
-	for (uint8_t i = 0; i < g->core.nfaults; i++) {
-		const struct radiant_act_fault *f = &g->core.faults[i];
+	nfaults = g->core.nfaults;
+	if (nfaults > RADIANT_ACT_FAULTS_MAX) {
+		nfaults = RADIANT_ACT_FAULTS_MAX;
+	}
+	memcpy(faults, g->core.faults, sizeof(faults[0]) * nfaults);
+	bit = radiant_act_fault_bit(&g->core);
+	eq_unlock();
+	eq_kick();
+	for (uint8_t i = 0; i < nfaults; i++) {
+		const struct radiant_act_fault *f = &faults[i];
 
 		shell_print(sh, "fault %u: severity %u part %u failure %u maker %u", i, f->severity,
 			    f->part, f->failure, f->maker_code);
 	}
-	shell_print(sh, "%u fault(s), fault bit %d", g->core.nfaults,
-		    radiant_act_fault_bit(&g->core));
-	eq_unlock();
-	eq_kick();
+	shell_print(sh, "%u fault(s), fault bit %d", nfaults, bit);
 	return 0;
 }
-
 #if defined(CONFIG_EQUIPMENT_UF2_REBOOT)
 #include <zephyr/sys/reboot.h>
 #include <hal/nrf_power.h>

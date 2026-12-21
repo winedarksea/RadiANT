@@ -185,18 +185,28 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
 	struct eq_glue *g;
 	uint8_t p[8];
+	uint32_t v[10];
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	/* copied under the lock, printed after it (eq_shell.c) */
 	g = eq_lock();
 	radiant_act_brake_page1_raw(&g->core, p);
-	shell_print(sh, "demand %s, engagement %s, effort %u, count %u, change age %u0 ms",
-		    sig[brake.demand & 3u], sig[brake.engagement & 3u], brake.effort,
-		    brake.count, p[4]);
-	shell_print(sh, "ABS: state %u, episodes %u, cycles %u, wheel lift %u; summaries "
-		    "waiting %u (dropped %u)", brake.abs_state, brake.episodes, brake.cycles,
-		    brake.wheel_lift, brake.sum_n, brake.sum_dropped);
+	v[0] = brake.demand & 3u;
+	v[1] = brake.engagement & 3u;
+	v[2] = brake.effort;
+	v[3] = brake.count;
+	v[4] = brake.abs_state;
+	v[5] = brake.episodes;
+	v[6] = brake.cycles;
+	v[7] = brake.wheel_lift;
+	v[8] = brake.sum_n;
+	v[9] = brake.sum_dropped;
 	eq_unlock();
+	shell_print(sh, "demand %s, engagement %s, effort %u, count %u, change age %u0 ms",
+		    sig[v[0]], sig[v[1]], v[2], v[3], p[4]);
+	shell_print(sh, "ABS: state %u, episodes %u, cycles %u, wheel lift %u; summaries "
+		    "waiting %u (dropped %u)", v[4], v[5], v[6], v[7], v[8], v[9]);
 	return 0;
 }
 
