@@ -776,7 +776,10 @@ min_scenarios: 94
 # through a hold and every T/6 (bench B5 b5_s1d), radiant.fan_sink +6: 31700 + 6.
 # 2026-12-21 (wip/ec-8i): a component's repeat of its last burst packet (a tagged
 # answer's tag) is no page 1 (bench B5 b5_s1e), dongle_thread.act_ctrl +2: 31706 + 2.
-min_testcases: 31708
+# 2026-12-21 (wip/ec-8j, bluefin e8j1): owner ruling 74 - CONFIG_RADIANT_SCHED_DIAG names
+# who took each lost slot (test_sched_diag.c 8, test_sched.c test_diag_* 6), only in
+# radiant.unit.diag +14: 31708 + 14.
+min_testcases: 31722
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1231,7 +1234,8 @@ min_cases.radiant.unit.ack_faults: 1755
 # 2026-12-11 (bluefin ln3): +5 (radiant_light_ctrl L3: network, keep-alive, grow, planner, counts).
 # 2026-12-11 (bluefin mt1): +2 (Matter bike light: test_matter.c admission, unmarked source).
 # 2026-12-11 (bluefin rvbl): +1 (test_light_master.c: the close waits for the last Disconnect).
-min_cases.radiant.unit.diag: 1757
+# 2026-12-21 (bluefin e8j1): +14 (CONFIG_RADIANT_SCHED_DIAG: test_sched_diag.c 8, test_sched.c test_diag_* 6).
+min_cases.radiant.unit.diag: 1771
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
