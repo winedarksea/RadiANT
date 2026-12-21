@@ -101,6 +101,39 @@ bool act_pages_joined(const struct act_kind *k, const struct act_pages *c, uint3
 	       k->main_fresh(c->page[0], c->page[1], 0u);
 }
 
+uint32_t act_keepalive_ms(uint16_t period)
+{
+	/* window ms = period * ACT_STALE_PERIODS * 1000 / 32768 */
+	uint32_t share = ((uint32_t)period * ACT_STALE_PERIODS * 1000u) /
+			 (32768u * ACT_KEEPALIVE_SHARE);
+
+	if (period == 0u || share >= ACT_KEEPALIVE_MS) {
+		return ACT_KEEPALIVE_MS;
+	}
+	return share != 0u ? share : 1u;
+}
+
+bool act_presence_heard(struct act_presence *p, uint32_t now, uint32_t interval_ms)
+{
+	bool due = !p->avail || (uint32_t)(now - p->beat) >= interval_ms;
+
+	p->heard = now;
+	p->avail = true;
+	if (due) {
+		p->beat = now;
+	}
+	return due;
+}
+
+bool act_presence_silent(struct act_presence *p, uint32_t now, uint32_t silent_ms)
+{
+	if (!p->avail || (uint32_t)(now - p->heard) <= silent_ms) {
+		return false;
+	}
+	p->avail = false;
+	return true;
+}
+
 /* ── Parsing ────────────────────────────────────────────────────────────── */
 
 bool act_word_is(const char *p, size_t len, const char *w)

@@ -366,6 +366,16 @@ static uint8_t subtype_rearms[RADIANT_BINDING_MAX];
 static bool avail_online[RADIANT_BINDING_MAX];
 
 /*
+ * Per-source RADIANT_SAMPLE_PRESENCE value as last PUBLISHED: 0 none since the
+ * last (re)connect or rebind, else 1 + the value. A presence marker repeats as
+ * a keepalive (an Equipment Component's "available" 1 about once a second,
+ * owner ruling 68) to hold liveness; on the broker only a change is news, so
+ * a repeat is not published - it still brings the status topic back "online"
+ * after a STALE, as any fresh sample does.
+ */
+static uint8_t presence_pub[RADIANT_BINDING_MAX];
+
+/*
  * ── What binding_changed() owes, and why it is not done there ───────────────
  *
  * binding_changed() runs on the self-channel thread (1536 B stack), and it
@@ -1114,6 +1124,7 @@ static bool keepalive_connect(void)
 	memset(announced, 0, sizeof(announced));
 	memset(announced_derived, 0, sizeof(announced_derived));
 	memset(avail_online, 0, sizeof(avail_online));
+	memset(presence_pub, 0, sizeof(presence_pub));
 
 	/*
 	 * Marked published only if the send succeeded. A failed send
@@ -1387,6 +1398,7 @@ static void drain_owed(void)
 			subtype[s] = 0u;
 			subtype_known[s] = false;
 			avail_online[s] = false;
+			presence_pub[s] = 0u;
 		}
 	}
 
@@ -1537,6 +1549,12 @@ static void publish_sample(const struct radiant_sample *s)
 		return;
 	}
 
+	if ((s->flags & RADIANT_SAMPLE_PRESENCE) != 0u &&
+	    presence_pub[s->source] == (uint8_t)(1u + (s->raw != 0 ? 1u : 0u))) {
+		k_mutex_unlock(&lock);
+		return;
+	}
+
 	{
 		char key[8];
 
@@ -1588,6 +1606,9 @@ static void publish_sample(const struct radiant_sample *s)
 
 	if (publish_raw(work_topic, work_payload, false) == 0) {
 		mqtt_stats.published++;
+		if ((s->flags & RADIANT_SAMPLE_PRESENCE) != 0u) {
+			presence_pub[s->source] = (uint8_t)(1u + (s->raw != 0 ? 1u : 0u));
+		}
 	} else {
 		mqtt_stats.publish_failed++;
 	}

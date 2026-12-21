@@ -366,6 +366,94 @@ ZTEST(radiant_liveness, test_derived_and_diagnostic_samples_are_never_tracked)
 	zassert_equal(0u, tick(10u * EXPIRY_US));
 }
 
+/*
+ * Owner ruling 69: a sample refused for want of a field slot is still an
+ * arrival. Eight fields fill the row; then only the ninth keeps coming, for
+ * longer than the expiry. The source is on air, so nothing may expire - and
+ * when the ninth stops too, the eight tracked fields still go stale.
+ */
+ZTEST(radiant_liveness, test_a_refused_field_still_rearms_its_source)
+{
+	uint32_t src = bound_source(1u, PERIOD_4HZ);
+	uint8_t  f;
+	uint64_t t;
+
+	for (f = 0u; f < (uint8_t)RADIANT_LIVENESS_FIELDS_PER_SOURCE; f++) {
+		post_hr(src, f, 100 + f, 0u);
+	}
+	for (t = US_PER_S; t <= 6u * US_PER_S; t += US_PER_S) {
+		post_hr(src, (uint8_t)RADIANT_LIVENESS_FIELDS_PER_SOURCE, 200, t);
+		zassert_equal(tick(t + (US_PER_S / 2u)), 0u, "STALE at %llu us",
+			      (unsigned long long)t);
+	}
+	zassert_equal(radiant_liveness_stats_get()->no_slot, 6u);
+	zassert_equal(cap_n, 0u);
+
+	zassert_equal(tick(6u * US_PER_S + EXPIRY_US + 1u),
+		      RADIANT_LIVENESS_FIELDS_PER_SOURCE);
+}
+
+static void post_presence(uint32_t source, int64_t raw, uint64_t t_us)
+{
+	struct radiant_sample s = {
+		.source = source,
+		.field_id = 0x10u,
+		.field_type = RADIANT_FIELD_BOOLEAN_STATE,
+		.flags = RADIANT_SAMPLE_PRESENCE,
+		.exp = 0,
+		.raw = raw,
+		.t_us = t_us,
+	};
+
+	radiant_bridge_post(&s);
+	radiant_bridge_drain();
+}
+
+/*
+ * Owner rulings 68 and 69 together: a presence marker takes no slot (a full
+ * row of eight still has room for nothing more, and no STALE copy of it is
+ * ever posted), yet its 1 is an arrival - the keepalive an unchanging
+ * Equipment Component posts about once a second holds its source live.
+ */
+ZTEST(radiant_liveness, test_a_presence_keepalive_rearms_untracked)
+{
+	uint32_t src = bound_source(1u, PERIOD_4HZ);
+	const struct radiant_liveness_stats *st = radiant_liveness_stats_get();
+	uint64_t t;
+
+	post_hr(src, 0u, 40, 0u);
+	post_presence(src, 1, 0u);
+	zassert_equal(st->tracked, 1u, "a presence marker took a slot");
+
+	for (t = US_PER_S; t <= 10u * US_PER_S; t += US_PER_S) {
+		post_presence(src, 1, t);
+		zassert_equal(tick(t + (US_PER_S / 2u)), 0u, "STALE at %llu us",
+			      (unsigned long long)t);
+	}
+	zassert_equal(st->tracked, 1u);
+	zassert_equal(st->no_slot, 0u);
+
+	/* The keepalive stops: the source goes stale on the usual 8 periods,
+	 * and only the tracked field is re-posted. */
+	zassert_equal(tick(10u * US_PER_S + EXPIRY_US + 1u), 1u);
+	zassert_equal(cap_n, 1u);
+	zassert_equal(cap_buf[0].field_id, 0u);
+	zassert_equal(cap_buf[0].raw, 40);
+}
+
+/* A presence 0 reports the source gone: it must not postpone the expiry of
+ * that same source, as a re-arm would. */
+ZTEST(radiant_liveness, test_a_presence_gone_marker_does_not_rearm)
+{
+	uint32_t src = bound_source(1u, PERIOD_4HZ);
+
+	post_hr(src, 0u, 40, 0u);
+	post_presence(src, 0, EXPIRY_US - 1u);
+	zassert_equal(tick(EXPIRY_US + 1u), 1u);
+	zassert_equal(cap_n, 1u);
+	zassert_equal(radiant_liveness_stats_get()->tracked, 1u);
+}
+
 static void *liveness_setup(void)
 {
 	return NULL;

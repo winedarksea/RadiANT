@@ -58,7 +58,8 @@ LOG_MODULE_REGISTER(act_ctrl, LOG_LEVEL_INF);
 #define IN_TEXT      160u
 #define STATE_MIN_MS 250    /* a state document at most this often */
 #define REPOST_MS    10000u /* adapter: unchanged values again after this */
-#define SILENT_MS    3000u  /* adapter: "available" 0 after this */
+#define SILENT_MS    3000u  /* adapter: "available" 0 after this; the 1's
+				   * keepalive is act_keepalive_ms() */
 #define JSON_MAX     768u
 #define CLEAR_RING   (SLOTS + 2u) /* retained state documents to clear */
 #define GROUP_WORD   16u
@@ -85,8 +86,7 @@ struct ec_adapter {
 	/* under adapter_lock: the event thread's, act_ctrl_source_bound()'s
 	 * (self_channels.c's thread) and silence_poll()'s (the self thread) */
 	struct act_pages pages; /* page 1, page 2: posted when changed */
-	bool avail;
-	atomic_t heard;         /* k_uptime_get_32() of the last page */
+	struct act_presence pres; /* "available", and its keepalive */
 	atomic_t applied;       /* brake page 1: -1, 0 or 1 */
 	atomic_t applied_seq;
 	atomic_t refresh;       /* brake: the declared refresh interval, ms; 0 */
@@ -197,8 +197,32 @@ static void post(uint32_t source, uint8_t field_id, uint8_t type, int8_t exp, in
 	radiant_bridge_post(&s);
 }
 
+/* "available": a presence marker (radiant_bridge.h), which liveness keeps no
+ * field slot for (owner ruling 69) and whose 1 re-arms the source there. */
+static void post_available(uint32_t source, bool available, uint64_t t_us)
+{
+	struct radiant_sample s = {
+		.source = source, .field_id = ACT_FIELD_AVAILABLE,
+		.field_type = RADIANT_FIELD_BOOLEAN_STATE,
+		.flags = RADIANT_SAMPLE_PRESENCE, .raw = available ? 1 : 0, .t_us = t_us,
+	};
+
+	radiant_bridge_post(&s);
+}
+
+/* The binding's channel period, which liveness expires the source against;
+ * the kind's observer period while it is not known. */
+static uint16_t liveness_period(uint32_t source, const struct act_kind *k)
+{
+	const struct radiant_binding *b = radiant_binding_get(source);
+
+	return (b != NULL && b->period != 0u) ? b->period : k->period;
+}
+
 /* The bridge adapter: values of pages 1 and 2 when they change (and every
- * REPOST_MS), every measurement record as heard, "available". */
+ * REPOST_MS), every measurement record as heard, "available" 1 on the first
+ * page and again every act_keepalive_ms() while pages come (owner ruling
+ * 68: an unchanging component must not read as gone to liveness). */
 static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body)
 {
 	struct ec_adapter *a = &adapters[source];
@@ -206,16 +230,15 @@ static void adapt(uint32_t source, const struct act_kind *k, const uint8_t *body
 	uint64_t t_us = ant_bridge_now_us();
 	struct act_value v[12];
 	k_spinlock_key_t key;
+	uint32_t beat_ms = act_keepalive_ms(liveness_period(source, k));
 	bool fresh;
 	uint8_t n;
 
-	(void)atomic_set(&a->heard, (atomic_val_t)now);
 	key = k_spin_lock(&adapter_lock);
-	fresh = !a->avail;
-	a->avail = true;
+	fresh = act_presence_heard(&a->pres, now, beat_ms);
 	k_spin_unlock(&adapter_lock, key);
 	if (fresh) {
-		post(source, ACT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 1, t_us);
+		post_available(source, true, t_us);
 	}
 	if (k->record_page != 0u && body[0] == k->record_page) {
 		struct radiant_act_record r;
@@ -285,8 +308,7 @@ void act_ctrl_source_bound(uint32_t source)
 		k_spinlock_key_t key = k_spin_lock(&adapter_lock);
 
 		act_pages_reset(&a->pages);
-		a->avail = false;
-		(void)atomic_set(&a->heard, 0);
+		memset(&a->pres, 0, sizeof(a->pres));
 		(void)atomic_set(&a->applied, -1);
 		(void)atomic_set(&a->refresh, 0);
 		k_spin_unlock(&adapter_lock, key);
@@ -1052,19 +1074,16 @@ static void silence_poll(void)
 	for (uint32_t src = 0u; src < RADIANT_BINDING_MAX; src++) {
 		struct ec_adapter *a = &adapters[src];
 		k_spinlock_key_t key = k_spin_lock(&adapter_lock);
-		bool gone = a->avail &&
-			    (uint32_t)(now - (uint32_t)atomic_get(&a->heard)) > SILENT_MS;
+		bool gone = act_presence_silent(&a->pres, now, SILENT_MS);
 
 		if (gone) {
 			/* neither cached page joins one heard after the silence
 			 * (review d55671e7 finding 09) */
-			a->avail = false;
 			act_pages_reset(&a->pages);
 		}
 		k_spin_unlock(&adapter_lock, key);
 		if (gone) {
-			post(src, ACT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0,
-			     ant_bridge_now_us());
+			post_available(src, false, ant_bridge_now_us());
 		}
 	}
 }

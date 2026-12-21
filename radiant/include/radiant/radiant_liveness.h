@@ -88,13 +88,18 @@ extern "C" {
  * than evicting a tracked one, because evicting is how a field silently
  * stops being watched - and no_slot is printed by the caller every sweep, so
  * a repeat would be caught immediately.
+ *
+ * A refused sample still re-arms its source (owner ruling 69): the field is
+ * not watched, but the device was heard. A RADIANT_SAMPLE_PRESENCE marker
+ * (radiant_bridge.h) never takes a slot at all; its 1 re-arms the source, its
+ * 0 does not.
  */
 #define RADIANT_LIVENESS_FIELDS_PER_SOURCE 8u
 
 struct radiant_liveness_stats {
 	uint32_t tracked;      /* entries currently holding a last sample */
 	uint32_t stale_posted; /* STALE records this module has put on the bus */
-	uint32_t no_slot;      /* samples dropped for want of a table entry */
+	uint32_t no_slot;      /* samples not tracked for want of a table entry */
 	uint32_t no_period;    /* tick passes over a binding with period == 0 */
 };
 

@@ -135,6 +135,20 @@ extern "C" {
  * a rotation cannot fake.
  */
 #define RADIANT_SAMPLE_ROTATED      (1u << 3)
+/*
+ * PRESENCE: a presence marker, not a reading. raw is a BOOLEAN_STATE - 1 "this
+ * source is being heard", 0 "it has gone silent" - and a producer may repeat
+ * the 1 as a keepalive while the source's other values are unchanged and
+ * unposted (apps/dongle_thread's Equipment Component adapter does, about once
+ * a second: a fan held at one speed otherwise posts nothing for 10 s).
+ *
+ * radiant_liveness.c keeps NO field slot for it (it is never re-posted STALE:
+ * "available, now known to be old" says nothing), but a 1 re-arms its source
+ * as any arrival does; a 0 does not - a "gone" marker must not postpone the
+ * expiry of the source it reports gone. A sink that publishes values may send
+ * it only when it changes (mqtt_sink.c does).
+ */
+#define RADIANT_SAMPLE_PRESENCE     (1u << 4)
 
 /*
  * The record (docs/radiant-bridge.md section 3). t_us is the decode-time

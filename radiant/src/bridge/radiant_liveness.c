@@ -151,6 +151,15 @@ static bool liveness_want(const struct radiant_sample *s)
 	return s->source < RADIANT_BINDING_MAX;
 }
 
+/* Any arrival re-arms the whole source, including fields that were not on
+ * this page. That is the point: the device is demonstrably there. */
+static void heard(const struct radiant_sample *s)
+{
+	sources[s->source].last_us = s->t_us;
+	sources[s->source].seen = true;
+	sources[s->source].stale = false;
+}
+
 static void liveness_publish(const struct radiant_sample *s)
 {
 	struct entry *row = table[s->source];
@@ -158,6 +167,21 @@ static void liveness_publish(const struct radiant_sample *s)
 	uint32_t      i;
 
 	apply_resets();
+
+	/*
+	 * A presence marker (radiant_bridge.h) takes no slot: re-posting it
+	 * STALE would say nothing, and it would cost a source with a full set
+	 * of fields one of them (an Equipment Component fan has eight plus
+	 * "available" - owner ruling 69). Its 1 is still an arrival, which is
+	 * what lets a keepalive hold an unchanging source live (ruling 68); its
+	 * 0 reports the source gone and must not postpone that source's expiry.
+	 */
+	if ((s->flags & RADIANT_SAMPLE_PRESENCE) != 0u) {
+		if (s->raw != 0) {
+			heard(s);
+		}
+		return;
+	}
 
 	for (i = 0u; i < RADIANT_LIVENESS_FIELDS_PER_SOURCE; i++) {
 		if (row[i].used && row[i].field_id == s->field_id) {
@@ -172,8 +196,12 @@ static void liveness_publish(const struct radiant_sample *s)
 
 	if (slot == NULL) {
 		/* Refuse rather than evict - see the header's note on
-		 * RADIANT_LIVENESS_FIELDS_PER_SOURCE. */
+		 * RADIANT_LIVENESS_FIELDS_PER_SOURCE. The FIELD is not watched,
+		 * but the source was still heard (owner ruling 69): refusing the
+		 * re-arm too would let a source whose only moving value is its
+		 * ninth field expire while it transmits. */
 		stats.no_slot++;
+		heard(s);
 		return;
 	}
 
@@ -185,12 +213,7 @@ static void liveness_publish(const struct radiant_sample *s)
 
 	slot->last = *s;
 	slot->last_us = s->t_us;
-
-	/* Any arrival re-arms the whole source, including fields that were not
-	 * on this page. That is the point: the device is demonstrably there. */
-	sources[s->source].last_us = s->t_us;
-	sources[s->source].seen = true;
-	sources[s->source].stale = false;
+	heard(s);
 }
 
 uint32_t radiant_liveness_tick(uint64_t now_us)

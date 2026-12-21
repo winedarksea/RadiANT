@@ -191,6 +191,50 @@ bool act_pages_heard(struct act_pages *c, const uint8_t body[8], uint32_t now,
  * same SEQ (review d55671e7 finding 09). */
 bool act_pages_joined(const struct act_kind *k, const struct act_pages *c, uint32_t now);
 
+/*
+ * "Available" (ACT_FIELD_AVAILABLE, posted RADIANT_SAMPLE_PRESENCE) of one
+ * component: the bridge adapter's (act_ctrl.c), one per binding, under its
+ * lock.
+ *
+ * THE KEEPALIVE (owner ruling 68). Pages 1 and 2 go on the bus only when they
+ * change or every 10 s, so an idle component - a fan held at one speed - put
+ * nothing on the bus for 10 s, and radiant_liveness.c, which hears samples
+ * rather than frames, took it for gone after 8 periods (2 s at 4 Hz) and the
+ * MQTT status flapped offline/online. So while its pages keep coming, a 1 goes
+ * out again every act_keepalive_ms(): the first page heard after that long
+ * sends it. Only a page sends one, so when the pages stop the keepalive stops
+ * and the source still goes stale on real loss.
+ */
+struct act_presence {
+	bool avail;             /* "available" 1 posted, no silence since */
+	uint32_t heard;         /* when a page was last heard, ms */
+	uint32_t beat;          /* when "available" 1 last went out, ms */
+};
+
+/* The keepalive ceiling, and the share of liveness's stale window
+ * (ACT_STALE_PERIODS channel periods) the interval may take at most. */
+#define ACT_KEEPALIVE_MS    1000u
+#define ACT_STALE_PERIODS   8u  /* radiant_liveness.c's STALE_MULTIPLE */
+#define ACT_KEEPALIVE_SHARE 2u  /* the interval is at most half the window */
+
+/*
+ * The keepalive interval for a channel period in 32768 Hz counts:
+ * min(ACT_KEEPALIVE_MS, the stale window / ACT_KEEPALIVE_SHARE), and at least
+ * 1 ms. Half the window, because a keepalive waits for the next page: the
+ * longest gap between two is the interval plus one period (plus any pages
+ * lost), 4 + 1 periods against the 8 that expire it. Period 0 (unknown):
+ * ACT_KEEPALIVE_MS.
+ */
+uint32_t act_keepalive_ms(uint16_t period);
+
+/* A page heard at `now` (ms): whether "available" 1 goes on the bus now -
+ * the first page after a bind or a silence, or `interval_ms` since the last. */
+bool act_presence_heard(struct act_presence *p, uint32_t now, uint32_t interval_ms);
+
+/* The silence poll at `now`: whether the component just went silent (no page
+ * for more than `silent_ms`) and "available" 0 goes on the bus. */
+bool act_presence_silent(struct act_presence *p, uint32_t now, uint32_t silent_ms);
+
 /* ── The command text (MQTT .../act/set) ────────────────────────────────── */
 
 /*

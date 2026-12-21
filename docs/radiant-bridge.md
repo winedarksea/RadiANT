@@ -1966,7 +1966,26 @@ below the bus. A strap out of range is reported after 2.0 s at 4 Hz.
 `RADIANT_LIVENESS_FIELDS_PER_SOURCE` is 8, above the six fields
 `radiant_power_adapter.c` publishes on one FE-C source, and `bridge_pump.c`
 logs the `no_slot` counter beside `tracked` every sweep, so a field that is not
-being watched shows up as a number.
+being watched shows up as a number. A refused sample still counts as heard for
+its source: the field is not watched, the device is still there (owner ruling
+69, 2026-12-21).
+
+**Presence markers and the Equipment Component keepalive.** A sample flagged
+`RADIANT_SAMPLE_PRESENCE` (`radiant_bridge.h`) is a boolean "this source is
+heard" (1) or "it went silent" (0), not a reading. Liveness keeps no field slot
+for it and never re-posts it stale; its 1 re-arms the source like any arrival,
+its 0 does not. The Equipment Component adapter (`apps/dongle_thread/src/act_ctrl.c`)
+posts pages 1 and 2 only when they change or every 10 s, so an idle fan at
+4 Hz posted nothing for 10 s and its status flapped offline 2 s after every
+post. It now posts its `available` (field `0x10`) as a presence marker: 1 on
+the first page, again at most every `act_keepalive_ms()` while pages keep
+coming — min(1 s, half the 8-period window), 1 s at 4 Hz, 500 ms at 8 Hz — and
+0 after 3 s with no page (owner ruling 68). Only a page sends the keepalive, so
+when the pages stop it stops and the source goes stale on the usual 8 periods.
+The MQTT sink publishes a presence value only when it changes (per source, since
+the last connect or rebind), so the keepalive adds no MQTT traffic; a repeat
+still brings the status topic back `online` after a STALE, as any fresh sample
+does.
 
 ### 9.4 An unreachable broker must not stall the bus
 

@@ -330,6 +330,88 @@ ZTEST(act_kind, test_tire_pair_either_order_and_silence)
 	zassert_equal(c.heard[0], 5100u);
 }
 
+/* Owner ruling 68: the "available" keepalive interval stays inside liveness's
+ * stale window (8 periods) for every kind's period and the ANT range, with
+ * one period of slack for waiting on the next page, and never above 1 s. */
+ZTEST(act_kind, test_keepalive_inside_the_stale_window)
+{
+	static const uint16_t periods[] = { 164u, 1024u, 4096u, 8190u, 8192u,
+					    16384u, 32768u, 65535u };
+
+	for (size_t i = 0u; i < ARRAY_SIZE(periods) + act_kind_count; i++) {
+		uint16_t p = i < ARRAY_SIZE(periods) ? periods[i]
+						     : act_kind_table[i - ARRAY_SIZE(periods)]->period;
+		uint32_t ms = act_keepalive_ms(p);
+		uint64_t period_us = ((uint64_t)p * 15625u) / 512u;
+
+		zassert_true(ms >= 1u && ms <= ACT_KEEPALIVE_MS, "period %u: %u ms", p, ms);
+		zassert_true((uint64_t)ms * 1000u + period_us < ACT_STALE_PERIODS * period_us,
+			     "period %u: %u ms + a period reaches the window", p, ms);
+	}
+	zassert_equal(act_keepalive_ms(8192u), 1000u, "4 Hz: once a second");
+	zassert_equal(act_keepalive_ms(4096u), 500u, "8 Hz: half the 1 s window");
+	zassert_equal(act_keepalive_ms(0u), ACT_KEEPALIVE_MS, "period unknown");
+}
+
+/* An idle fan at 4 Hz, one page in ten lost, for 20 s: "available" 1 on the
+ * first page and then about once a second, never two closer than the
+ * interval and never a gap the 2 s window would expire. */
+ZTEST(act_kind, test_keepalive_cadence)
+{
+	struct act_presence p;
+	uint32_t interval = act_keepalive_ms(act_kind_fan.period);
+	uint32_t last = 0u;
+	uint32_t beats = 0u;
+
+	memset(&p, 0, sizeof(p));
+	for (uint32_t t = 0u; t <= 20000u; t += 250u) {
+		if ((t / 250u) % 10u == 9u) {
+			continue; /* lost */
+		}
+		if (!act_presence_heard(&p, t, interval)) {
+			continue;
+		}
+		if (beats == 0u) {
+			zassert_equal(t, 0u, "the first page sends it");
+		} else {
+			zassert_true(t - last >= interval, "%u ms after the last", t - last);
+			zassert_true(t - last < 2000u, "a %u ms gap expires", t - last);
+		}
+		last = t;
+		beats++;
+	}
+	zassert_true(beats >= 16u && beats <= 21u, "%u keepalives in 20 s", beats);
+}
+
+/* The keepalive is sent only by a page: when the pages stop it stops, the
+ * silence poll reports "available" 0 once after SILENT_MS (3 s), and the
+ * first page after that sends 1 at once. */
+ZTEST(act_kind, test_keepalive_stops_when_pages_stop)
+{
+	struct act_presence p;
+	uint32_t t;
+	uint32_t gone = 0u;
+
+	memset(&p, 0, sizeof(p));
+	for (t = 0u; t <= 5000u; t += 250u) {
+		(void)act_presence_heard(&p, t, 1000u);
+		zassert_false(act_presence_silent(&p, t, 3000u));
+	}
+	zassert_equal(p.beat, 5000u);
+	/* no page from 5000 ms: polled every 125 ms for 10 s */
+	for (t = 5125u; t <= 15000u; t += 125u) {
+		if (act_presence_silent(&p, t, 3000u)) {
+			zassert_equal(gone, 0u, "reported gone twice");
+			zassert_true(t > 8000u, "gone at %u ms", t);
+			gone = t;
+		}
+	}
+	zassert_equal(gone, 8125u);
+	zassert_equal(p.beat, 5000u, "no keepalive without a page");
+	zassert_true(act_presence_heard(&p, 15100u, 1000u), "back: 1 at once");
+	zassert_false(act_presence_heard(&p, 15350u, 1000u));
+}
+
 /* Finding 09 end to end with the producer: 3100 hPa heard, 12 s later a
  * new measurement (2800) with only page 2 heard, SEQ unchanged. The old
  * page 1 does not join it; the new page 1 does. */
