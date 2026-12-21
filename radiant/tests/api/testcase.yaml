@@ -82,6 +82,23 @@ tests:
       - CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120
       - CONFIG_RADIANT_MASTER_REPLY_LATE_US=150
 
+  # The Equipment Component's departure from Rev 5.1 p.109 (owner ruling 75,
+  # CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT, default n): the broadcast
+  # after a transfer is the host's page, and a host write lands in the slot
+  # already booked after it. The repeat cases in test_api.c assert the host's
+  # page here and the repeat everywhere else; every other case must pass with
+  # the option on.
+  radiant.api.bcast_replace:
+    tags:
+      - radiant
+      - radiant_api
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y
+
   radiant.api.sec:
     tags:
       - radiant

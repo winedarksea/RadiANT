@@ -1667,6 +1667,16 @@ observer decodes packet 0 as an ordinary page 33. A controller believes
 only a tagged answer to its own procedure, and ignores a non-terminal state
 that arrives after a terminal one for the same procedure.
 
+**The tag is never repeated as a broadcast** (owner ruling 75,
+2026-12-21). After a transfer an ANT master repeats the last packet it
+sent until its host writes a new broadcast (ANT Message Protocol Rev 5.1
+p.109). An Equipment Component does not: the slot after a tagged answer
+carries the page its host writes, or, if the host has not written yet, the
+last page it wrote before the burst. A listener SHOULD still ignore a
+broadcast that equals the last packet of a burst it just heard from the
+same component, past the burst's first packet, since a stock ANT
+component sends that repeat (the dongle drops it).
+
 **A lost terminal answer** (owner rulings 65 and 66, 2026-12-21). The
 component sends the tagged form once per change (section 13.3), so a
 *completed* lost on the air would leave its command at *executing*. Two

@@ -1961,6 +1961,32 @@ config RADIANT_FAST_SLOT_OFFSET
 	  An experiment (docs/radiant-link-review.md priority 3), off by
 	  default. About 160 B of RAM for 32 channels.
 
+config RADIANT_MASTER_BROADCAST_REPLACES_REPEAT
+	bool "a master sends its host's broadcast, not a repeat, after a transfer"
+	depends on RADIANT_ANT_API
+	default n
+	help
+	  After a transfer (acknowledged data or a burst) an ANT master's next
+	  broadcasts repeat the last packet it sent until its host writes a
+	  broadcast (ANT Message Protocol Rev 5.1 p.109). The core books that
+	  slot when the transfer ends, before the host hears of the end, so
+	  the slot after every transfer carries the repeat even when the host
+	  answers at once.
+
+	  With this on, a master departs from p.109: the slot after a
+	  transfer carries the host's broadcast buffer (the last page it
+	  wrote before the transfer), and a host write that lands while that
+	  slot is booked but still more than a few milliseconds away replaces
+	  the booked payload, so the host's new page goes out in that slot.
+	  Secured channels keep the booked slot (its payload is encrypted for
+	  that slot's counter); they too never send the repeat.
+
+	  For the Equipment Component (owner ruling 75, 2026-12-21): the last
+	  packet of its tagged answer is a random 64-bit tag, and a listener
+	  decoded a repeated tag as a page (docs/radiant-actuator.md section
+	  14.3). Leave it off everywhere else. About 30 B of RAM per channel
+	  (a second transmit body).
+
 config RADIANT_MASTER_REPLY_EARLY_US
 	int "master turnaround: listen this long before the slave reply (us)"
 	depends on RADIANT_ANT_API

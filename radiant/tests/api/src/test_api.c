@@ -9382,6 +9382,8 @@ ZTEST(api, test_burst_tx_refuses_rx_only_and_tx_only_channels)
  * 1.6: after an acknowledged message the master's next broadcast repeats
  * the packet it sent, not the host's stale broadcast buffer (Rev 5.1 p.109,
  * and docs/evidence/spike-b-results.md). A host broadcast write then wins again.
+ * With CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT (owner ruling 75) the
+ * next broadcast is the host's buffer instead.
  */
 ZTEST(api, test_the_master_repeats_its_last_acknowledged_payload_until_the_host_writes)
 {
@@ -9418,9 +9420,15 @@ ZTEST(api, test_the_master_repeats_its_last_acknowledged_payload_until_the_host_
 	zassert_not_null(next);
 	zassert_true(next->t_sync_at > ack->t_sync_at,
 		     "no broadcast slot was armed after the acknowledged one");
-	zassert_mem_equal(&next->body[BODY_D0], ack_payload, 8u,
-			  "the next broadcast did not repeat the acknowledged "
-			  "payload");
+	if (IS_ENABLED(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)) {
+		zassert_mem_equal(&next->body[BODY_D0], bcast_payload, 8u,
+				  "the next broadcast repeated the acknowledged "
+				  "payload, not the host's page");
+	} else {
+		zassert_mem_equal(&next->body[BODY_D0], ack_payload, 8u,
+				  "the next broadcast did not repeat the "
+				  "acknowledged payload");
+	}
 
 	/* The host writes: its page goes out from the next slot on. */
 	fake_radio_advance_past_close(next->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
@@ -9436,7 +9444,10 @@ ZTEST(api, test_the_master_repeats_its_last_acknowledged_payload_until_the_host_
 /*
  * 1.6, the burst half: two one-packet blocks, the first acknowledged by the
  * slave, the second not. The next broadcast carries the SECOND packet - the
- * last one sent, acknowledged or not.
+ * last one sent, acknowledged or not. With
+ * CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT it carries the host's page
+ * written before the burst, never the last packet (an Equipment Component's
+ * tag), and the burst's own packets are unchanged.
  */
 ZTEST(api, test_the_master_repeats_the_last_burst_packet_it_sent)
 {
@@ -9491,9 +9502,19 @@ ZTEST(api, test_the_master_repeats_the_last_burst_packet_it_sent)
 	zassert_not_null(next);
 	zassert_true(next->t_sync_at > p1->t_sync_at,
 		     "no broadcast slot was armed after the burst");
-	zassert_mem_equal(&next->body[BODY_D0], blk_b, 8u,
-			  "the next broadcast did not repeat the last burst "
-			  "packet");
+	if (IS_ENABLED(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)) {
+		zassert_mem_equal(&next->body[BODY_D0], bcast_payload, 8u,
+				  "the next broadcast was not the host's page "
+				  "written before the burst");
+		zassert_mem_equal(&p0->body[BODY_D0], blk_a, 8u,
+				  "the burst's first packet changed");
+		zassert_mem_equal(&p1->body[BODY_D0], blk_b, 8u,
+				  "the burst's last packet changed");
+	} else {
+		zassert_mem_equal(&next->body[BODY_D0], blk_b, 8u,
+				  "the next broadcast did not repeat the last "
+				  "burst packet");
+	}
 	/* And on the master's own grid: packet 0 was the slot, packet 1 and
 	 * its retries were not. Re-anchoring on them walked the grid by the
 	 * burst's length and a real slave lost the master (2026-11-11). */
@@ -9504,6 +9525,257 @@ ZTEST(api, test_the_master_repeats_the_last_burst_packet_it_sent)
 
 	fake_radio_advance_past_close(next->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
 			      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	end_of_test();
+}
+
+/*
+ * The transmit that ran at t: armed, terminated OK. A slot a host write
+ * replaced leaves its first arm in the log, aborted, so the last arm with a
+ * control byte is not enough to say what went on the air.
+ */
+static const struct fake_radio_arm *tx_sent_at(radiant_time_t t)
+{
+	uint32_t n = fake_radio_arm_count();
+
+	while (n > 0u) {
+		const struct fake_radio_arm *a = fake_radio_arm(--n);
+
+		if (a != NULL && a->kind == FAKE_RADIO_ARM_TX &&
+		    a->rc == RADIANT_RADIO_OK_RC && a->t_sync_at == t &&
+		    a->terminated &&
+		    a->terminal_status == RADIANT_RADIO_STATUS_OK) {
+			return a;
+		}
+	}
+	return NULL;
+}
+
+/*
+ * Run a two-packet burst whose second packet nobody acknowledges, to the
+ * first broadcast slot the core books after it. Returns that slot, armed
+ * and not yet run, and the burst's two packets in *p0_out / *p1_out.
+ */
+static const struct fake_radio_arm *
+run_burst_to_booked_slot(const uint8_t *blk_a, const uint8_t *blk_b,
+			 const struct fake_radio_arm **p0_out,
+			 const struct fake_radio_arm **p1_out)
+{
+	uint8_t                      a[8];
+	uint8_t                      b[8];
+	uint8_t                      frame[AIR_LEN];
+	const struct fake_radio_arm *p0;
+	const struct fake_radio_arm *p1;
+	const struct fake_radio_arm *next;
+	radiant_time_t               t_tx;
+
+	memcpy(a, blk_a, sizeof(a));
+	memcpy(b, blk_b, sizeof(b));
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	t_tx = run_one_quiet_period();
+	fake_radio_advance_to(t_tx + (PERIOD_US / 2u));
+	drain();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_burst_tx(CH, 8u, a, RADIANT_ANT_BURST_SEGMENT_START));
+	p0 = last_tx_with_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	zassert_not_null(p0, "burst packet 0 was not armed");
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0),
+			       peer_payload);
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      fake_radio_air_frame(p0->t_sync_at + 2209u, frame, AIR_LEN));
+	fake_radio_advance_to(p0->t_sync_at + 2209u + 200u);
+	drain();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_burst_tx(CH, 8u, b, RADIANT_ANT_BURST_SEGMENT_END));
+	p1 = last_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1);
+	zassert_not_null(p1, "burst packet 1 was not armed");
+
+	/* Until the transfer ends (packet 1 unacknowledged, its retries
+	 * spent) and the slot after it is booked, and no further. */
+	for (int i = 0; i < 2000; i++) {
+		next = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+		if (next != NULL && next->t_sync_at > p1->t_sync_at &&
+		    !next->terminated) {
+			break;
+		}
+		next = NULL;
+		fake_radio_advance(1000u);
+		drain();
+		if (fake_radio_is_idle()) {
+			run_housekeeping();
+		}
+	}
+	zassert_not_null(next, "no broadcast slot was booked after the burst");
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED) +
+			  count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "the burst did not end once");
+	*p0_out = p0;
+	*p1_out = p1;
+	return next;
+}
+
+/*
+ * Owner ruling 75. The host answers a burst's end at once, while the slot
+ * after it is already booked. Without CONFIG_RADIANT_MASTER_BROADCAST_
+ * REPLACES_REPEAT (every image but the Equipment Component) that slot still
+ * repeats the burst's last packet (Rev 5.1 p.109) and the host's page goes
+ * in the slot after. With it, the host's page goes in the booked slot.
+ */
+ZTEST(api, test_a_host_write_after_a_burst_and_the_booked_slot)
+{
+	static const uint8_t blk_a[8] = { 0x21u, 0xA1u, 0xA2u, 0xA3u, 0xA4u, 0xA5u, 0xA6u, 0xA7u };
+	/* A tag that starts like page 1. */
+	static const uint8_t blk_b[8] = { 0x01u, 0xB1u, 0xB2u, 0xB3u, 0xB4u, 0xB5u, 0xB6u, 0xB7u };
+	static const uint8_t fresh[8] = { 0x01u, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu };
+	const struct fake_radio_arm *p0;
+	const struct fake_radio_arm *p1;
+	const struct fake_radio_arm *booked;
+	const struct fake_radio_arm *sent;
+	radiant_time_t               t_slot;
+	uint8_t                      buf[8];
+
+	booked = run_burst_to_booked_slot(blk_a, blk_b, &p0, &p1);
+	t_slot = booked->t_sync_at;
+	zassert_true(t_slot > radiant_radio_now() + 10000u,
+		     "the booked slot is only %u us away",
+		     (unsigned)(t_slot - radiant_radio_now()));
+	zassert_mem_equal(&p0->body[BODY_D0], blk_a, 8u, "packet 0 changed");
+	zassert_mem_equal(&p1->body[BODY_D0], blk_b, 8u, "packet 1 changed");
+
+	memcpy(buf, fresh, sizeof(buf));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+	drain();
+
+	fake_radio_advance_past_tx(t_slot);
+	sent = tx_sent_at(t_slot);
+	zassert_not_null(sent, "nothing went out in the booked slot");
+	zassert_equal(RADIANT_CTRL_BROADCAST, sent->body[BODY_CTRL]);
+	if (IS_ENABLED(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)) {
+		zassert_mem_equal(&sent->body[BODY_D0], fresh, 8u,
+				  "the booked slot did not carry the host's write");
+	} else {
+		zassert_mem_equal(&sent->body[BODY_D0], blk_b, 8u,
+				  "the booked slot did not repeat the last burst "
+				  "packet (Rev 5.1 p.109)");
+	}
+
+	/* The slot after carries the host's page either way. */
+	fake_radio_advance_past_close(t_slot + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	drain();
+	if (fake_radio_is_idle()) {
+		run_housekeeping();
+	}
+	sent = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_not_null(sent);
+	zassert_equal(t_slot + PERIOD_US, sent->t_sync_at,
+		      "the slot after was not one period on");
+	zassert_mem_equal(&sent->body[BODY_D0], fresh, 8u,
+			  "the slot after did not carry the host's write");
+
+	end_of_test();
+}
+
+/*
+ * Ruling 75's bound: a write that lands with the booked slot under
+ * API_BCAST_REPLACE_MARGIN_US (3 ms) plus the arm lead away leaves it as
+ * booked - the host's page written before the burst, not the tag - and
+ * goes out in the slot after.
+ */
+ZTEST(api, test_a_late_host_write_leaves_the_booked_slot_after_a_burst)
+{
+	static const uint8_t blk_a[8] = { 0x21u, 0xA1u, 0xA2u, 0xA3u, 0xA4u, 0xA5u, 0xA6u, 0xA7u };
+	static const uint8_t blk_b[8] = { 0x30u, 0xB1u, 0xB2u, 0xB3u, 0xB4u, 0xB5u, 0xB6u, 0xB7u };
+	static const uint8_t fresh[8] = { 0x01u, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu };
+	const struct fake_radio_arm *p0;
+	const struct fake_radio_arm *p1;
+	const struct fake_radio_arm *booked;
+	const struct fake_radio_arm *sent;
+	radiant_time_t               t_slot;
+	uint32_t                     arms;
+	uint8_t                      buf[8];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT);
+
+	booked = run_burst_to_booked_slot(blk_a, blk_b, &p0, &p1);
+	t_slot = booked->t_sync_at;
+	fake_radio_advance_to(t_slot - 1500u);
+	drain();
+	zassert_false(booked->terminated, "the booked slot already ran");
+
+	arms = fake_radio_arm_count();
+	memcpy(buf, fresh, sizeof(buf));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+	zassert_equal(arms, fake_radio_arm_count(),
+		      "a write 1.5 ms before the slot re-armed it");
+
+	fake_radio_advance_past_tx(t_slot);
+	sent = tx_sent_at(t_slot);
+	zassert_not_null(sent, "nothing went out in the booked slot");
+	zassert_mem_equal(&sent->body[BODY_D0], bcast_payload, 8u,
+			  "the booked slot was not the host's page from before "
+			  "the burst");
+
+	fake_radio_advance_past_close(t_slot + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	drain();
+	if (fake_radio_is_idle()) {
+		run_housekeeping();
+	}
+	sent = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_not_null(sent);
+	zassert_equal(t_slot + PERIOD_US, sent->t_sync_at);
+	zassert_mem_equal(&sent->body[BODY_D0], fresh, 8u,
+			  "the slot after did not carry the host's write");
+
+	end_of_test();
+}
+
+/*
+ * The replacement is for the slot after a transfer only: an ordinary write
+ * with a slot booked keeps its timing (the booked slot sends what it was
+ * booked with), with the option or without.
+ */
+ZTEST(api, test_an_ordinary_host_write_does_not_rebook_the_slot)
+{
+	static const uint8_t fresh[8] = { 0x01u, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu };
+	const struct fake_radio_arm *booked;
+	const struct fake_radio_arm *sent;
+	radiant_time_t               t_tx;
+	uint32_t                     arms;
+	uint8_t                      buf[8];
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	t_tx = run_one_quiet_period();
+	fake_radio_advance_to(t_tx + (PERIOD_US / 2u));
+	drain();
+	if (fake_radio_is_idle()) {
+		run_housekeeping();
+	}
+	booked = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_not_null(booked);
+	zassert_false(booked->terminated, "no slot is booked");
+
+	arms = fake_radio_arm_count();
+	memcpy(buf, fresh, sizeof(buf));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+	zassert_equal(arms, fake_radio_arm_count(),
+		      "an ordinary write re-armed the booked slot");
+
+	fake_radio_advance_past_tx(booked->t_sync_at);
+	sent = tx_sent_at(booked->t_sync_at);
+	zassert_not_null(sent);
+	zassert_mem_equal(&sent->body[BODY_D0], bcast_payload, 8u,
+			  "the booked slot changed under an ordinary write");
+
+	fake_radio_advance_past_close(booked->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
 	end_of_test();
 }
 

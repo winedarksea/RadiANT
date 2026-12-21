@@ -282,6 +282,13 @@ struct api_chan {
 	/* Likewise the transmit body: backends DMA straight out of it. */
 	uint8_t tx_body[RADIANT_FRAME_BODY_MAX];
 	uint8_t tx_body_len;
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+	/* A master's broadcasts alternate between tx_body and this, so a host
+	 * write can replace a booked slot (api_bcast_replace_booked()) without
+	 * writing the body the backend may still hold for it. */
+	uint8_t tx_body_alt[RADIANT_FRAME_BODY_MAX];
+	bool    tx_body_alt_next;
+#endif
 
 	/* Broadcast payload: queued by radiant_ant_broadcast_message_tx(), and also
 	 * the acknowledgement payload. */
@@ -295,7 +302,9 @@ struct api_chan {
 	uint8_t bcast_gen_tx;
 	/* Last data packet this master sent, as plaintext. Rev 5.1 p.109: the
 	 * next broadcast repeats it after a transfer, until the host writes a
-	 * broadcast (which clears last_tx_newer). */
+	 * broadcast (which clears last_tx_newer). With
+	 * CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT it is never sent, and
+	 * last_tx_newer only marks a booked slot as the one after a transfer. */
 	uint8_t last_tx[RADIANT_TRANSFER_PKT_BYTES];
 	bool    last_tx_newer;
 	/* A slave keeps receiving until a real master slot opens the exchange. */
@@ -2856,6 +2865,9 @@ static void api_post_master_tx(uint8_t ch)
 	struct radiant_sched_tx    req;
 	uint8_t                    pay[RADIANT_TRANSFER_PKT_BYTES];
 	radiant_time_t             t = radiant_channel_next_slot(ch);
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+	uint8_t                   *body;
+#endif
 
 	if (t == RADIANT_TIME_NEVER) {
 		return;
@@ -2910,12 +2922,15 @@ static void api_post_master_tx(uint8_t ch)
 
 	/* The host's buffer, or the last transfer packet if one went out since
 	 * the host last wrote (see last_tx). Copied under the crit section: the
-	 * TX callback writes last_tx from radio context. */
+	 * TX callback writes last_tx from radio context. Never the repeat with
+	 * CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT: an Equipment
+	 * Component's last burst packet is a tag, not a page (ruling 75). */
 	{
 		unsigned int key = radiant_event_crit_enter();
 
-		memcpy(pay, api_ch[ch].last_tx_newer ? api_ch[ch].last_tx :
-			    api_ch[ch].bcast, sizeof(pay));
+		memcpy(pay, (api_ch[ch].last_tx_newer &&
+			     !IS_ENABLED(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)) ?
+			    api_ch[ch].last_tx : api_ch[ch].bcast, sizeof(pay));
 		api_ch[ch].bcast_gen_tx = api_ch[ch].bcast_gen;
 		radiant_event_crit_exit(key);
 	}
@@ -2978,7 +2993,16 @@ static void api_post_master_tx(uint8_t ch)
 	}
 
 	/* Per-channel buffer: the HAL DMAs from it until the completion callback. */
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+	/* Not the buffer of the request this one may replace: that one can be
+	 * staged with the backend until the replacement drops it. */
+	body = api_ch[ch].tx_body_alt_next ? api_ch[ch].tx_body_alt
+					   : api_ch[ch].tx_body;
+	api_ch[ch].tx_body_alt_next = !api_ch[ch].tx_body_alt_next;
+	memcpy(body, w.body, w.body_len);
+#else
 	memcpy(api_ch[ch].tx_body, w.body, w.body_len);
+#endif
 	api_ch[ch].tx_body_len = w.body_len;
 
 	memset(&req, 0, sizeof(req));
@@ -2991,7 +3015,11 @@ static void api_post_master_tx(uint8_t ch)
 	}
 	memcpy(req.addr, w.addr, w.addr_len);
 	req.addr_len = w.addr_len;
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+	req.body = body;
+#else
 	req.body = api_ch[ch].tx_body;
+#endif
 	req.body_len = api_ch[ch].tx_body_len;
 	req.t_sync_at = t;
 	/* Only a listening master needs the reserve: MASTER_TX_ONLY arms no turnaround. */
@@ -3004,6 +3032,62 @@ static void api_post_master_tx(uint8_t ch)
 	}
 	api_bind_accepted(ch, API_SLOT_MASTER_TX);
 }
+
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+/*
+ * How far ahead a booked slot must still be for a host write to replace it,
+ * on top of the backend's arm lead. Covers the re-arm a replacement of an
+ * armed slot needs, and a booking backend's own arm (the MPSL gate stages a
+ * booked transmit only the in-grant lead plus RADIANT_SCHED_BOOK_ARM_US
+ * before it), so on that backend a replaced slot was never armed. A write
+ * later than this leaves the slot as booked: it carries the host's previous
+ * page (api_post_master_tx()), and the new one goes in the slot after.
+ */
+#define API_BCAST_REPLACE_MARGIN_US 3000u
+
+/*
+ * Owner ruling 75: a host write after a transfer goes out in the slot the
+ * core booked when the transfer ended, not one period later. From
+ * radiant_ant_broadcast_message_tx() under api_lock, with the write already
+ * in bcast and last_tx_newer cleared; was_after_xfer is last_tx_newer as it
+ * stood before the write, so only the slot after a transfer is re-booked
+ * and every other write keeps its timing.
+ *
+ * The post replaces the scheduler's request for the same instant
+ * (radiant_sched_request_tx() drops the booked one, aborting it if armed)
+ * from a body buffer the booked request does not use. Under the crit
+ * section, so the radio cannot run the booked slot between the checks and
+ * the post. Not on a secured channel: its payload is encrypted under the
+ * slot's counter, and a second plaintext under one counter must never go
+ * out.
+ */
+static void api_bcast_replace_booked(uint8_t ch, bool was_after_xfer)
+{
+	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
+	radiant_time_t                   lead = API_BCAST_REPLACE_MARGIN_US;
+	radiant_time_t                   t;
+	unsigned int                     key;
+
+	if (!was_after_xfer || !radiant_channel_is_master(ch) ||
+	    radiant_sec_channel_is_secured(ch)) {
+		return;
+	}
+	if (caps != NULL) {
+		lead += (radiant_time_t)caps->min_arm_lead_us;
+	}
+
+	key = radiant_event_crit_enter();
+	t = radiant_channel_next_slot(ch);
+	if (radiant_channel_state_get(ch) == RADIANT_CH_STATE_TRACKING &&
+	    radiant_sched_pending(ch) &&
+	    api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_TX &&
+	    radiant_transfer_is_idle(&api_xfer[ch]) &&
+	    t != RADIANT_TIME_NEVER && t > radiant_radio_now() + lead) {
+		api_post_master_tx(ch);
+	}
+	radiant_event_crit_exit(key);
+}
+#endif
 
 /* One scheduling pass, from thread context: post everything, then tick once.
  * Callers hold api_lock. */
@@ -5751,9 +5835,17 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
 	api_ch[channel].bcast_pending = true;
 	api_shared_learn(channel, data);
 	api_ch[channel].bcast_gen++;
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+	bool after_xfer = api_ch[channel].last_tx_newer;
+#endif
 	/* A host write supersedes the repeat of the last transfer packet. */
 	api_ch[channel].last_tx_newer = false;
 	radiant_event_crit_exit(key);
+
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+	/* And goes out in the slot already booked after the transfer. */
+	api_bcast_replace_booked(channel, after_xfer);
+#endif
 
 	/* Once per slot on a master: wake the thread only if this pass left it
 	 * something sooner than what it sleeps on (a refused post). */
