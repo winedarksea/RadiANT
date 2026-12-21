@@ -10346,9 +10346,20 @@ class RadiantController:
     `persist(end)`, if given, stores the first counter not yet reserved
     before any counter of a new block of RESERVE_BLOCK is used (actuator 6,
     radiant_act_controller.c's io.persist); an exception from it refuses
-    the command and uses no counter."""
+    the command and uses no counter.
+
+    A lost tagged answer is asked for again (actuator 14.3, owner ruling
+    67, 2026-12-21; radiant_act_ctl_ask() in C): a broadcast page 33 naming
+    this slot and an outstanding command's procedure in a terminal state,
+    while that command has no terminal tagged answer, marks it; ask() then
+    sends it again under its own counter, which the component answers from
+    its result (14.1 check 6) without running it. At most ASKS asks per
+    command, at least ASK_GAP_MS apart, only in the session it was sent
+    under; the age so far saturates at 2.52 s."""
 
     RESERVE_BLOCK = 64
+    ASKS = 3                    # RADIANT_ACT_CTL_ASKS
+    ASK_GAP_MS = 1000           # RADIANT_ACT_CTL_ASK_GAP_MS
 
     def __init__(self, k_slot, slot, device_type, devnum, clock, component=None,
                  counter=1, persist=None):
@@ -10485,6 +10496,13 @@ class RadiantController:
                             counter not in self.results and \
                             counter not in self.stale:
                         self.stale.append(counter)
+            elif f["state"] in TERMINAL and f["slot"] == self.slot:
+                # Untagged: when to ask, never a result. Its own tagged
+                # answer may be lost for good (ask()).
+                for counter, o in self.outstanding.items():
+                    if counter & 0xFFFF == f["procedure"] and \
+                            self._askable(counter, o):
+                        o["ask"] = True
             return None
         for counter in list(self.outstanding) + list(self.results):
             if counter & 0xFFFF != f["procedure"]:
@@ -10508,6 +10526,49 @@ class RadiantController:
                 self._confirm()
                 return counter
         return None
+
+    def _askable(self, counter, o):
+        """Still the component's to answer: a page 32 command sent in the
+        current session, not held or stale, no terminal tagged answer."""
+        old = self.results.get(counter)
+        return not o.get("ri") and "body" in o and \
+            counter not in self.held and counter not in self.stale and \
+            self.session_id is not None and o.get("sid") == self.session_id \
+            and not (old is not None and old[0] in TERMINAL)
+
+    def ask(self):
+        """The next lost tagged answer asked for again: (counter, burst),
+        delivered to a bound component, or None when no ask is due. The
+        oldest marked command goes first; one past its ASKS asks, or no
+        longer askable, is unmarked."""
+        best = None
+        now = self.clock.now
+        for counter in sorted(self.outstanding):
+            o = self.outstanding[counter]
+            if not o.get("ask"):
+                continue
+            if not self._askable(counter, o) or o.get("asks", 0) >= self.ASKS:
+                o["ask"] = False
+                continue
+            if o.get("asks", 0) and now - o["ask_ms"] < self.ASK_GAP_MS:
+                continue
+            if best is None:
+                best = counter
+        if best is None:
+            return None
+        o = self.outstanding[best]
+        o["ask"] = False
+        o["asks"] = o.get("asks", 0) + 1
+        o["ask_ms"] = now
+        # the true age, saturating at 2.52 s: a component that never took
+        # the counter refuses it as too old instead of running it late
+        burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
+                                     self.session_id, self.slot,
+                                     o["max_age_code"], best,
+                                     age_so_far_byte(now - o["t0"]), o["body"])
+        if self.component is not None:
+            self.component.radiant_receive(burst)
+        return best, burst
 
     def _confirm(self):
         """A verified tagged answer under the current id: the candidate is
@@ -10571,7 +10632,8 @@ class RadiantController:
         burst = encode_command_burst(self.k_sess(), self.device_type, self.devnum,
                                      self.session_id, self.slot, code, counter,
                                      age_so_far_byte(age_ms), o["body"])
-        self.outstanding[counter] = dict(o, sid=self.session_id)
+        self.outstanding[counter] = dict(o, sid=self.session_id, ask=False,
+                                         asks=0)
         if self.component is not None:
             self.component.radiant_receive(burst)
             self.pump()

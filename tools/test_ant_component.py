@@ -3522,5 +3522,108 @@ class FollowUpFxTests(unittest.TestCase):
         self.assertFalse(c.proc_referenced(None))
 
 
+class LostAnswerAskTests(unittest.TestCase):
+    """A lost tagged answer asked for again (actuator 14.3, owner ruling 67,
+    2026-12-21), as the C controller does (radiant_act_ctl_ask())."""
+
+    STEP = {"opcode": A.OP_STEP, "request_sequence": 1, "steps": 1}
+
+    @staticmethod
+    def _broadcast(state, slot, counter):
+        """An untagged page 33 (a forger's, or the component's rotation)."""
+        return bytes([A.PAGE_STATUS, (state & 0x0F) | (slot << 4),
+                      counter & 0xFF, (counter >> 8) & 0xFF, 0, 100, 0, 0xF0])
+
+    def _hand(self):
+        """A paired controller driven by hand: nothing reaches the component."""
+        c = make("suspension")
+        ctl = radiant(c)
+        ctl.component = None
+        return c, ctl
+
+    def test_lost_completed_answer_asked_again(self):
+        c = make("suspension")
+        ctl = radiant(c)
+        n = ctl.counter
+        c.radiant_receive(ctl.command(self.STEP))
+        lost = 0
+        for _ in range(16):
+            tx = c.radiant_message()
+            f = A.decode_page(0, tx.packets[0])
+            if len(tx.packets) == 2 and tx.page == A.PAGE_STATUS and \
+                    f["procedure"] == n & 0xFFFF and f["state"] in A.TERMINAL:
+                lost += 1                   # the completed burst: lost
+            else:
+                ctl.hear(tx)
+            c.advance(250)
+        self.assertEqual(lost, 1)
+        self.assertEqual(c.setting, 1)
+        self.assertNotEqual((ctl.results.get(n) or (None,))[0], A.COMPLETED)
+        self.assertTrue(ctl.outstanding[n].get("ask"), "the broadcast marked it")
+        asked = ctl.ask()
+        self.assertIsNotNone(asked)
+        self.assertEqual(asked[0], n)
+        ctl.pump()
+        self.assertEqual(ctl.results[n][0], A.COMPLETED)
+        self.assertEqual(c.setting, 1)                 # answered, never run again
+        for _ in range(8):
+            ctl.hear(c.radiant_message())
+            c.advance(250)
+        self.assertIsNone(ctl.ask(), "no ask after the result")
+
+    def test_asks_are_bounded_and_spaced(self):
+        c, ctl = self._hand()
+        n = ctl.counter
+        ctl.command(self.STEP)                         # never delivered
+        page = self._broadcast(A.COMPLETED, ctl.slot, n)
+        times = []
+        for _ in range(200):
+            ctl.hear(page)
+            asked = ctl.ask()
+            if asked is not None:
+                self.assertEqual(asked[0], n)
+                times.append(c.clock.now)
+            c.clock.advance(50)
+        self.assertEqual(len(times), A.RadiantController.ASKS)
+        for a, b in zip(times, times[1:]):
+            self.assertGreaterEqual(b - a, A.RadiantController.ASK_GAP_MS)
+
+    def test_ask_age_saturates_past_retransmission(self):
+        c, ctl = self._hand()
+        n = ctl.counter
+        ctl.command(self.STEP)
+        c.clock.advance(3000)
+        self.assertIsNone(ctl.retransmit(n))           # past 2.52 s
+        ctl.hear(self._broadcast(A.COMPLETED, ctl.slot, n))
+        counter, burst = ctl.ask()
+        self.assertEqual(counter, n)
+        self.assertEqual(burst[7], A.MAX_AGE_SO_FAR)
+        self.assertEqual(A.from_le(burst[3:7]), n)
+
+    def test_no_ask_without_cause(self):
+        c, ctl = self._hand()
+        n = ctl.counter
+        ctl.command(self.STEP)
+        # a non-terminal state, another slot, another procedure: no mark
+        ctl.hear(self._broadcast(A.EXECUTING, ctl.slot, n))
+        ctl.hear(self._broadcast(A.COMPLETED, (ctl.slot + 1) & 0x0F, n))
+        ctl.hear(self._broadcast(A.COMPLETED, ctl.slot, n + 1))
+        self.assertIsNone(ctl.ask())
+        # a terminal tagged answer already came: nothing to ask
+        ctl.results[n] = (A.COMPLETED, 0)
+        ctl.hear(self._broadcast(A.COMPLETED, ctl.slot, n))
+        self.assertIsNone(ctl.ask())
+        # sent under another session id: not asked in this one
+        del ctl.results[n]
+        ctl.outstanding[n]["sid"] = (ctl.session_id or 0) ^ 1
+        ctl.hear(self._broadcast(A.COMPLETED, ctl.slot, n))
+        self.assertIsNone(ctl.ask())
+        # a page 35 press is never asked (no page 32 command to repeat)
+        r = ctl.counter
+        ctl.ri(0, 0, 0)
+        ctl.hear(self._broadcast(A.COMPLETED, ctl.slot, r))
+        self.assertIsNone(ctl.ask())
+
+
 if __name__ == "__main__":
     unittest.main()
