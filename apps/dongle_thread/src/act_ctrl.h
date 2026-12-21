@@ -55,8 +55,10 @@ extern "C" {
 /* True for the device types of the component kinds this image knows. */
 bool act_ctrl_is_component(uint8_t device_type);
 
-/* A broadcast page (8 bytes) from bound source `source`. Event thread. */
-void act_ctrl_on_page(uint32_t source, uint8_t device_type, const uint8_t *body);
+/* A broadcast page (8 bytes) from bound source `source` on `channel`. Event
+ * thread. */
+void act_ctrl_on_page(uint32_t source, uint8_t channel, uint8_t device_type,
+		      const uint8_t *body);
 /* A BURST_DATA message on any channel. Event thread. */
 void act_ctrl_on_burst(const struct radiant_ant_msg *msg);
 /* A RESPONSE_EVENT message. Event thread. */

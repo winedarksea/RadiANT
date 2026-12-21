@@ -74,6 +74,24 @@ void act_pages_reset(struct act_pages *c)
 	memset(c, 0, sizeof(*c));
 }
 
+void act_repeat_burst(struct act_repeat *r, uint8_t seq, const uint8_t pkt[8])
+{
+	if (seq != 0u) {
+		memcpy(r->pkt, pkt, sizeof(r->pkt));
+		r->have = true;
+	}
+}
+
+bool act_repeat_drop(struct act_repeat *r, const uint8_t page[8])
+{
+	bool drop = r->have && memcmp(r->pkt, page, sizeof(r->pkt)) == 0;
+
+	if (!drop) {
+		r->have = false;
+	}
+	return drop;
+}
+
 bool act_pages_heard(struct act_pages *c, const uint8_t body[8], uint32_t now,
 		     uint32_t repost_ms)
 {

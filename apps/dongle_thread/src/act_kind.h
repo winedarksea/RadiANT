@@ -192,6 +192,35 @@ bool act_pages_heard(struct act_pages *c, const uint8_t body[8], uint32_t now,
 bool act_pages_joined(const struct act_kind *k, const struct act_pages *c, uint32_t now);
 
 /*
+ * A master's repeat of its last burst packet, kept off the page path: one per
+ * channel (act_ctrl.c), under its lock.
+ *
+ * After a transfer, a master's next broadcast repeats the last packet it sent
+ * until its host writes a broadcast (ANT Rev 5.1 p.109; radiant_ant.c last_tx).
+ * The core posts that next slot when the transfer ends, before the host has
+ * heard the end, so a component's slot after each tagged answer (actuator
+ * 14.3) carries the answer's tag packet as a broadcast: eight bytes of MAC
+ * whose first byte reads as a page number. One in 256 reads as page 1 (bench
+ * 2026-12-21, B5 s1e: "requested" 116, "speed" 10 on act/state for one
+ * second), one in 256 as page 48 with a session id from nowhere. A packet past
+ * a burst's first is never a page, so a broadcast equal to the last one heard
+ * on the channel is that repeat and is dropped. A burst's first packet is a
+ * page; its repeat (a burst that failed there) is that page again, and passes.
+ */
+struct act_repeat {
+	uint8_t pkt[8];
+	bool have;
+};
+
+/* A burst packet heard on the channel, `seq` its sequence (0: the first). */
+void act_repeat_burst(struct act_repeat *r, uint8_t seq, const uint8_t pkt[8]);
+
+/* A broadcast heard on the channel: true when it is the repeat of the last
+ * burst packet past a first, to be dropped. Any other broadcast ends the
+ * repeat (its host wrote): the packet is forgotten. */
+bool act_repeat_drop(struct act_repeat *r, const uint8_t page[8]);
+
+/*
  * "Available" (ACT_FIELD_AVAILABLE, posted RADIANT_SAMPLE_PRESENCE) of one
  * component: the bridge adapter's (act_ctrl.c), one per binding, under its
  * lock.

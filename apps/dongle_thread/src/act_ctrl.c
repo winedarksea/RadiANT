@@ -94,6 +94,13 @@ struct ec_adapter {
 
 static struct ec_tap taps[SLOTS];
 static struct ec_adapter adapters[RADIANT_BINDING_MAX];
+#ifndef CONFIG_ANT_TOTAL_CHANNELS_ALLOCATED
+#define CONFIG_ANT_TOTAL_CHANNELS_ALLOCATED 8 /* as rx_tap.c */
+#endif
+/* Per channel, under tap_lock: a master's repeat of its last burst packet
+ * (act_repeat_drop()), and how many were kept off the page path. */
+static struct act_repeat repeats[CONFIG_ANT_TOTAL_CHANNELS_ALLOCATED];
+static uint32_t repeats_dropped;
 static struct k_spinlock tap_lock;
 static struct k_spinlock adapter_lock;
 static K_SEM_DEFINE(wake, 0, 1);
@@ -320,13 +327,29 @@ static bool important(const uint8_t *body)
 	return body[0] == RADIANT_ACT_PAGE_DISCOVERY || body[0] == RADIANT_ACT_PAGE_PAIRING;
 }
 
-void act_ctrl_on_page(uint32_t source, uint8_t device_type, const uint8_t *body)
+void act_ctrl_on_page(uint32_t source, uint8_t channel, uint8_t device_type,
+		      const uint8_t *body)
 {
 	const struct act_kind *k = act_kind_for_device_type(device_type);
 	k_spinlock_key_t key;
 	bool give = false;
+	bool repeat = false;
 
 	if (k == NULL || source >= RADIANT_BINDING_MAX) {
+		return;
+	}
+	/* The component's repeat of its last burst packet (a tagged answer's
+	 * tag, act_kind.h) is no page: kept from the adapter, the state
+	 * document, the link and the fan sink alike. */
+	key = k_spin_lock(&tap_lock);
+	if (channel < ARRAY_SIZE(repeats)) {
+		repeat = act_repeat_drop(&repeats[channel], body);
+		repeats_dropped += repeat ? 1u : 0u;
+	}
+	k_spin_unlock(&tap_lock, key);
+	if (repeat) {
+		LOG_DBG("ch %u: a repeated burst packet (0x%02x) dropped, %u in all",
+			channel, body[0], (unsigned int)repeats_dropped);
 		return;
 	}
 	adapt(source, k, body);
@@ -366,6 +389,9 @@ void act_ctrl_on_burst(const struct radiant_ant_msg *msg)
 	      RADIANT_WIRE_BURST_HEADER_SEQ_MASK;
 	last = (msg->data[0] & RADIANT_WIRE_BURST_HEADER_LAST) != 0u;
 	key = k_spin_lock(&tap_lock);
+	if (ch < ARRAY_SIZE(repeats)) {
+		act_repeat_burst(&repeats[ch], seq, &msg->data[1]);
+	}
 	for (size_t i = 0u; i < ARRAY_SIZE(taps); i++) {
 		struct ec_tap *t = &taps[i];
 

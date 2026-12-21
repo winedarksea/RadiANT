@@ -1428,6 +1428,86 @@ ZTEST(act_text, test_results)
 }
 
 /* A refused group command gets a result line on the group's topic. */
+/* act_ctrl.c's page path for one channel: a burst packet heard, or a
+ * broadcast that reaches the state document unless it is the repeat. */
+static void rx_burst(struct act_repeat *r, uint8_t seq, const uint8_t pkt[8])
+{
+	act_repeat_burst(r, seq, pkt);
+}
+
+static void rx_page(struct act_repeat *r, struct act_view *v, int64_t now,
+		    const uint8_t page[8])
+{
+	if (!act_repeat_drop(r, page)) {
+		act_view_hear(v, now, page);
+	}
+}
+
+/* Bench 2026-12-21 (B5 s1e, +840.7 s): one act/state with "mode":8,
+ * "requested":116, "speed":10, "oscillating":1 between two of 100/100. The
+ * fan's slot after a tagged answer repeats the answer's tag packet as a
+ * broadcast (the master's last-packet repeat), and this tag began 0x01. */
+ZTEST(act_text, test_view_tag_repeat_is_no_page1)
+{
+	struct act_view v;
+	struct act_repeat r = { 0 };
+	struct radiant_act_fan_page1 p = { .requested = 100, .speed = 100, .basis = 2,
+					   .last_state = 3 };
+	/* a tagged answer: page 49 subpage 1, and its tag */
+	static const uint8_t answer[8] = { 0x31, 0x01, 0xFF, 0xFF, 0x1E, 0x00, 0x02, 0xFF };
+	static const uint8_t tag[8] = { 0x01, 0x80, 0x74, 0x0A, 0xC0, 0x03, 0x02, 0x5A };
+	uint8_t page[8];
+	char out[700];
+
+	act_view_init(&v, &act_kind_fan);
+	radiant_act_fan_page1_encode(&p, page);
+	rx_page(&r, &v, 1000, page);
+	zassert_true(v.have1);
+	rx_burst(&r, 0u, answer);
+	rx_burst(&r, 1u, tag);
+	/* the next slot: the repeat, not a page 1 */
+	rx_page(&r, &v, 1250, tag);
+	zassert_mem_equal(v.page1, page, 8, "the tag was taken as page 1");
+	zassert_equal(v.heard1, 1000, "the tag was heard as page 1");
+	zassert_true(act_view_json(&v, 1300, 14206, "ready", RADIANT_ACT_ROLE_HEAD_UNIT, out,
+				   sizeof(out)) > 0);
+	zassert_not_null(strstr(out, "\"requested\":100,\"speed\":100,"), "%s", out);
+	/* the fan's own page 1 next: heard as ever */
+	rx_page(&r, &v, 1500, page);
+	zassert_equal(v.heard1, 1500);
+}
+
+/* What is and is not the repeat: only a packet past a burst's first, only
+ * until another broadcast; the same repeat on several slots (a host slow to
+ * write) is dropped each time. */
+ZTEST(act_text, test_repeat_rule)
+{
+	struct act_repeat r = { 0 };
+	static const uint8_t p0[8] = { 0x21, 0x28, 0x08, 0x00, 0x01, 0xFF, 0xFF, 0xF3 };
+	static const uint8_t tag[8] = { 0x30, 0x08, 0x11, 0x22, 0x33, 0x44, 0x01, 0x00 };
+	static const uint8_t other[8] = { 0x01, 0x00, 0x64, 0x64, 0x02, 0x03, 0xFF, 0x00 };
+
+	/* nothing heard: nothing dropped */
+	zassert_false(act_repeat_drop(&r, tag));
+	/* a burst's first packet is a page: its repeat passes */
+	act_repeat_burst(&r, 0u, p0);
+	zassert_false(act_repeat_drop(&r, p0));
+	/* the tag, repeated on two slots: both dropped (a page 48 read from it
+	 * would name a session from nowhere) */
+	act_repeat_burst(&r, 1u, tag);
+	zassert_true(act_repeat_drop(&r, tag));
+	zassert_true(act_repeat_drop(&r, tag));
+	/* the host wrote: the repeat is over, and the same bytes later pass */
+	zassert_false(act_repeat_drop(&r, other));
+	zassert_false(act_repeat_drop(&r, tag));
+	/* a 3-packet burst: the last packet past the first is the one kept */
+	act_repeat_burst(&r, 1u, other);
+	act_repeat_burst(&r, 2u, tag);
+	zassert_false(act_repeat_drop(&r, other));
+	act_repeat_burst(&r, 3u, tag);
+	zassert_true(act_repeat_drop(&r, tag));
+}
+
 ZTEST(act_text, test_group_refused)
 {
 	char out[160];

@@ -774,7 +774,9 @@ min_scenarios: 94
 # radiant.fan_sink +2: 31698 + 2.
 # 2026-12-21 (wip/ec-8h): a late copy runs, *expired* goes again, the keep-alive
 # through a hold and every T/6 (bench B5 b5_s1d), radiant.fan_sink +6: 31700 + 6.
-min_testcases: 31706
+# 2026-12-21 (wip/ec-8i): a component's repeat of its last burst packet (a tagged
+# answer's tag) is no page 1 (bench B5 b5_s1e), dongle_thread.act_ctrl +2: 31706 + 2.
+min_testcases: 31708
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1880,7 +1882,9 @@ min_cases.remote.ble: 30
 # than 10 s does not join a new page 2; either order; the pair forgotten on silence).
 # 2026-12-21 (bluefin e8a, wip/ec-8a): +2, a state document older than a terminal result
 # is held for the next page 1 (bounded).
-min_cases.dongle_thread.act_ctrl: 48
+# 2026-12-21 (wip/ec-8i): +2, the repeat of a burst's last packet kept off page 1 and
+# the rule of what is a repeat.
+min_cases.dongle_thread.act_ctrl: 50
 # dongle_thread.act_link (2026-12-19, bluefin dng): the dongle's controller link against
 # the component core over a simulated channel - pairing, the join and role, results,
 # restart, no answer, a stored pairing, a group preset over two kinds with a member missing;

@@ -376,7 +376,7 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	/* An Equipment Component: every page to its link and its adapter
 	 * (act_ctrl.h), common ones too; nothing below decodes its type. */
 	if (act_ctrl_is_component(b->devtype)) {
-		act_ctrl_on_page(source, b->devtype, &msg->data[1]);
+		act_ctrl_on_page(source, channel, b->devtype, &msg->data[1]);
 	}
 #endif
 
