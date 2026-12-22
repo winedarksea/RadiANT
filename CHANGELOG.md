@@ -212,6 +212,10 @@ reads.
   sensor just beside a slower one no longer loses every other message. Slots are
   booked later, but still with full notice (ADR 0021, proposed).
 
+- On MPSL builds three sensors that transmit within about 24 ms of each other
+  are all heard. The last had no timeslot session left and was lost until their
+  timing drifted apart, 8 to 20 seconds at a time (ADR 0021, proposed).
+
 - On MPSL builds (Bluetooth, Thread or Matter beside ANT) the radio gate could
   lose one of its two timeslot sessions until reset. **1.3.0, the first release
   with two sessions, has this bug.** It happens when MPSL refuses a booking that

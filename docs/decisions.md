@@ -42,7 +42,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its booking-notice change is Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its booking-notice and ride changes are Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -987,7 +987,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7). The booking-notice
-  change in decision 8 is **Proposed**: built, waiting for the owner.
+  change in decision 8 and the ride in decision 9 are **Proposed**: built,
+  waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1027,6 +1028,16 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      lead (24.4 ms by default). In return the second session stays free for the
      sweep, and a neighbour's next slot is posted before the booking beside it
      is made.
+  9. **Proposed 2026-12-22:** with more operations inside one lead than
+     sessions, a booking also takes in the operation that follows it
+     (`join_ride()`), however far apart the two are. A session is free for the
+     next request only once the operation it carries has run, and that request
+     needs a whole lead, so the third of three could not be booked and was lost
+     every period until the phases drifted apart. One request stays under 30 ms
+     (`RADIANT_SCHED_JOIN_MAX_US`) and off air another booking holds. The cost:
+     the grant is held between the two frames, up to about 24 ms that neither the
+     sweep nor another stack gets; a refused longer request costs the rider,
+     not the slot in front, only if MPSL answers in time to place a shorter one.
 - **Why:** Under Thread, MPSL refuses extensions and grants requests placed
   with a full lead, so a tracked slot can only
   depend on a request placed with notice. A second session lets that notice run
@@ -1053,10 +1064,12 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     place, before the call returns. Clearing that one too lost the session
     until reset (in 1.3.0; fixed 2026-12-22).
   - Known limits: a window inside the earlier channel's acknowledged-reply
-    exchange cannot be served; a transmit never leads a join, so a receive
-    within ~6.6 ms behind a master transmit is refused; a request deferred for
-    the other session can be overtaken by a younger one; three tracked
-    operations within one lead are untested.
+    exchange cannot be served; a transmit never leads a join or a ride, so a
+    receive within ~6.6 ms behind a master transmit is refused; a request
+    deferred for the other session can be overtaken by a younger one. Three
+    tracked operations within one lead are covered by decision 9 (unit tests
+    and a phase sweep; not yet on air). Six windows 5.5 ms apart still lose the
+    last, at the 30 ms limit.
 - **Evidence:** [evidence/adr/0021.md](evidence/adr/0021.md) (the stage
   corrections and the 69:108 investigation);
   [evidence/adr18-eval/summary.md](evidence/adr18-eval/summary.md),
