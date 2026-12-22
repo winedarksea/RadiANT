@@ -30,6 +30,8 @@
  * it also does, on a bridge with nothing left publishing, to deliver a
  * released sensor's owed "offline" (see mqtt_keepalive_fn()). Either way it
  * is a bind that comes first, never the boot.
+ * CONFIG_ANT_DONGLE_MQTT_PAIRING is the exception: that bridge connects from
+ * this same thread as soon as it can, sensors or none.
  *
  * The obvious alternative is CONFIG_NET_CONFIG_NEED_IPV6, so that the stack is
  * addressable before the application starts. That makes net_config_init()
@@ -1734,6 +1736,9 @@ static void log_stack_high_water(void)
 }
 #endif
 
+/* A bridge that takes pairing commands from the broker connects unasked. */
+#define PAIRING_WANTS_BROKER IS_ENABLED(CONFIG_ANT_DONGLE_MQTT_PAIRING)
+
 static void mqtt_keepalive_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -1760,7 +1765,11 @@ static void mqtt_keepalive_fn(void *a, void *b, void *c)
 		 * thread must not pay for a TCP timeout. An owed "offline" is
 		 * the quiet case: on a bridge with nothing left publishing, no
 		 * sample will ever ask, and the released sensor's retained
-		 * status would read "online" on the broker for good. Either is
+		 * status would read "online" on the broker for good. And with
+		 * CONFIG_ANT_DONGLE_MQTT_PAIRING the bridge always wants the
+		 * broker: with nothing paired there is no sample to ask, and
+		 * the command that opens the pairing window could never reach
+		 * it. Any of these is
 		 * reason enough to connect. (`connecting` is only ever true
 		 * inside this thread's own call, so it needs no test here.)
 		 *
@@ -1777,7 +1786,8 @@ static void mqtt_keepalive_fn(void *a, void *b, void *c)
 		 * then owed_lock, never the reverse, and offline_owed() drops
 		 * the spinlock before anything here touches a socket.
 		 */
-		if (!connected && (connect_wanted || offline_owed())) {
+		if (!connected && (connect_wanted || PAIRING_WANTS_BROKER ||
+				   offline_owed())) {
 			(void)keepalive_connect();
 		}
 		drain_owed();
