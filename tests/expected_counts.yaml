@@ -821,7 +821,9 @@ min_scenarios: 96
 # 2026-12-22 (wip/ec-9j, bluefin e9kq1): a burst sharing a booking, +1 in the 14 radiant.unit
 # scenarios with a floor that run test_sched.c: 32331 + 14.
 # 2026-12-22 (wip/ec-9k, bluefin e9k): radiant.fan +3: 32345 + 3.
-min_testcases: 32348
+# 2026-12-22 (wip/ec-9m, bluefin e9m): a burst beside any neighbour, +2 in the 14 radiant.unit
+# scenarios with a floor that run test_sched.c: 32348 + 28.
+min_testcases: 32376
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -908,7 +910,8 @@ min_testcases: 32348
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit: 1767
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit: 1769
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -953,7 +956,8 @@ min_cases.radiant.unit: 1767
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.sec_modes: 1767
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.sec_modes: 1769
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -998,7 +1002,8 @@ min_cases.radiant.unit.sec_modes: 1767
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.no_pairing: 1690
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.no_pairing: 1692
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -1052,7 +1057,8 @@ min_cases.radiant.unit.no_pairing: 1690
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.pairing_no_rng: 1754
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.pairing_no_rng: 1756
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1279,7 +1285,8 @@ min_cases.treadmill.energy: 16
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.ack_faults: 1776
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.ack_faults: 1778
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -1340,7 +1347,8 @@ min_cases.radiant.unit.ack_faults: 1776
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.diag: 1794
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.diag: 1796
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -1524,7 +1532,8 @@ min_cases.scale.wss: 13
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.rules_outputs_off: 1761
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.rules_outputs_off: 1763
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -1785,7 +1794,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.provenance: 1994
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.provenance: 1996
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -1829,7 +1839,8 @@ min_cases.radiant.unit.provenance: 1994
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.provenance_psa: 1875
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.provenance_psa: 1877
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -1856,7 +1867,8 @@ min_cases.radiant.unit.provenance_psa: 1875
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.provenance_ble: 1995
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.provenance_ble: 1997
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
 # plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
@@ -1874,7 +1886,8 @@ min_cases.radiant.unit.provenance_ble: 1995
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.provenance_lobj: 2001
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.provenance_lobj: 2003
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -1921,7 +1934,8 @@ min_cases.radiant.cps: 41
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.multi_addr: 1775
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.multi_addr: 1777
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
@@ -1950,7 +1964,8 @@ min_cases.radiant.ble_source: 21
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.matter_bike_light: 1769
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.matter_bike_light: 1771
 # radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
 # CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
 # are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
@@ -1983,7 +1998,8 @@ min_cases.radiant.api.fast_offset: 220
 # 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
 # 2026-12-22 (bluefin e9k6, wip/ec-9j): +1 (test_sched.c: a neighbour that is over leaves a burst its air).
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
-min_cases.radiant.unit.mpsl_ext: 1776
+# 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
+min_cases.radiant.unit.mpsl_ext: 1778
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
