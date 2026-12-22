@@ -994,6 +994,14 @@ existing light command. It is best effort and deliberately simple.
    gives the override no length, so a foreign light's cap is unknown, which
    is why the coordinator always cancels.
 
+**A RadiANT light that is off stays off** (owner ruling 78). Mode 0, a head
+unit's plain *off*, is truly off and ignores the *force*. A rider who wants
+only the brake light picks the optional custom mode 61, dark except when
+braking ([device-profiles.md](device-profiles.md) section 3.21). The
+coordinator sends the same page 34 either way and the light decides. The
+ANT+ profile does not say what a foreign light that is off does with a
+*force*.
+
 The relay acts on page 1 as it hears it, unverified. A forged brake light
 only annoys, and rule 4 and the cap bound it.
 

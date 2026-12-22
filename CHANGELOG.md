@@ -19,6 +19,10 @@ reads.
   only that profile for the whole window. `CONFIG_ANT_DONGLE_MQTT_PAIRING`,
   default n.
 
+- The ANT+ bike light can offer mode 61, dark except when braking
+  (`brake_only_mode`, `CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE`, default n). Mode 0
+  stays truly off: no brake lights it.
+
 - The MQTT bridge can pair an ANT+ bike speed sensor (`0x7B`):
   `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n.
 
