@@ -590,6 +590,29 @@ static radiant_time_t t_max(radiant_time_t a, radiant_time_t b);
 static radiant_time_t t_min(radiant_time_t a, radiant_time_t b);
 static radiant_time_t t_fwd(radiant_time_t t, radiant_time_t d);
 
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+static void sd_over_booking(uint8_t leader, radiant_time_t open, radiant_time_t close);
+#define SD_OVER_BOOKING(l, o, c) sd_over_booking((l), (o), (c))
+
+/* What each channel's last booking that wanted a burst's air asked for, and the
+ * neighbour the last tail_clear() refused for. Read by no decision. */
+static struct {
+	uint8_t near_ch;
+	int32_t near_us;
+	struct {
+		radiant_time_t open;
+		radiant_time_t last; /* latest packet 0 this booking covers */
+		int32_t        near_us;
+		uint8_t        near_ch;
+		uint8_t        air;
+	} ch[RADIANT_SCHED_MAX_CHANNELS];
+} sda;
+#define SDA_NEAR(k, d) (sda.near_ch = (uint8_t)(k), sda.near_us = (int32_t)(d))
+#else
+#define SD_OVER_BOOKING(l, o, c) do { } while (0)
+#define SDA_NEAR(k, d) do { } while (0)
+#endif
+
 static bool booking(void)
 {
 	return s.caps != NULL && s.caps->booking;
@@ -774,6 +797,7 @@ static bool tail_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail
 		}
 		if ((m->t_start <= reach && m->t_start + arm_lead() >= now) ||
 		    (m->t_start <= own && m->t_start + arm_lead() >= s.ch[c].t_start)) {
+			SDA_NEAR(k, (int64_t)(m->t_start - s.ch[c].t_start));
 			return false;
 		}
 	}
@@ -843,6 +867,78 @@ static bool tx_in_window_booking(uint8_t c)
 	}
 	return false;
 }
+
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/* A booking of channel c for [open, close] was made: `want` us of burst air
+ * wanted, `got` asked for past the follow-on, `joined` if for a neighbour
+ * (radiant_sched_diag.h). One record a channel: its bursts take one booking
+ * at a time, and the pass prunes the booking itself before the reply. */
+static void sda_booked(uint8_t c, radiant_time_t open, radiant_time_t close,
+		       uint32_t want, uint32_t got, bool joined)
+{
+	if (want == 0u) {
+		return;
+	}
+	sda.ch[c].open = open;
+	sda.ch[c].last = (s.ch[c].kind == (uint8_t)SLOT_RX) ?
+				 t_fwd(close, RADIANT_RADIO_FOLLOW_ON_MAX_US) : close;
+	sda.ch[c].near_ch = RADIANT_SCHED_CH_NONE;
+	sda.ch[c].near_us = 0;
+	if (got >= want) {
+		sda.ch[c].air = (uint8_t)RADIANT_SCHED_DIAG_AIR_FULL;
+	} else if (joined) {
+		sda.ch[c].air = (uint8_t)RADIANT_SCHED_DIAG_AIR_JOIN;
+	} else {
+		sda.ch[c].air = (uint8_t)RADIANT_SCHED_DIAG_AIR_NEAR;
+		sda.ch[c].near_ch = sda.near_ch;
+		sda.ch[c].near_us = sda.near_us;
+	}
+	radiant_sched_diag_air_booked(c, (enum radiant_sched_diag_air)sda.ch[c].air);
+}
+
+/* Packet 0 of a burst is being armed on c: whose air is it in? Its window's
+ * booking (tx_in_window_booking()), its own, or none. */
+static void sda_sent(uint8_t c)
+{
+	const struct sched_slot *sl = &s.ch[c];
+
+	if (!booking() || sl->burst_tail_us == 0u) {
+		return;
+	}
+	if (sl->t_start >= sda.ch[c].open && sl->t_start <= sda.ch[c].last) {
+		radiant_sched_diag_air_sent(
+			c, (enum radiant_sched_diag_air)sda.ch[c].air,
+			sda.ch[c].near_ch, sda.ch[c].near_us);
+	} else {
+		radiant_sched_diag_air_sent(c, RADIANT_SCHED_DIAG_AIR_NONE,
+					    RADIANT_SCHED_CH_NONE, 0);
+	}
+}
+
+/* Channel c's transmit expires: how far past the held air did it reach? Only a
+ * transmit asks: a sweep can expire every channel's window in one callback,
+ * and that must not cost a backend call each. */
+static void sda_short(uint8_t c)
+{
+	const struct sched_slot *sl = &s.ch[c];
+	radiant_time_t           held;
+	radiant_time_t           need;
+
+	if (sl->kind != (uint8_t)SLOT_TX) {
+		return;
+	}
+	held = radiant_radio_held_until();
+	need = sl->t_start + (radiant_time_t)radiant_frame_tail_us(sl->fmt);
+	radiant_sched_diag_air_short(c, held != 0u, (int32_t)(int64_t)(need - held));
+}
+#define SDA_BOOKED(c, o, e, want, got, j) sda_booked((c), (o), (e), (want), (got), (j))
+#define SDA_SENT(c)                    sda_sent(c)
+#define SDA_SHORT(c)                   sda_short(c)
+#else
+#define SDA_BOOKED(c, o, e, want, got, j) do { } while (0)
+#define SDA_SENT(c)                    do { } while (0)
+#define SDA_SHORT(c)                   do { } while (0)
+#endif
 
 /*
  * Book slot c with the backend: the air as the arm would ask for it, widened to
@@ -928,6 +1024,9 @@ static int book_slot(uint8_t c)
 			}
 		}
 		rc = radiant_radio_book(&req, NULL);
+		if (rc == RADIANT_RADIO_OK_RC) {
+			SDA_BOOKED(c, open, close, bt, req.book_tail_us, join_air != 0u);
+		}
 	} else if (sl->kind == (uint8_t)SLOT_TX) {
 		struct radiant_tx_req req;
 
@@ -961,6 +1060,10 @@ static int book_slot(uint8_t c)
 		open = sl->t_start;
 		close = sl->t_start;
 		rc = radiant_radio_book(NULL, &req);
+		if (rc == RADIANT_RADIO_OK_RC && !tx_in_window_booking(c)) {
+			SDA_BOOKED(c, open, close, sl->burst_tail_us, req.book_tail_us,
+				   false);
+		}
 	} else {
 		return RADIANT_RADIO_EINVAL;
 	}
@@ -1211,6 +1314,9 @@ static struct {
 	bool     prev_cont;
 	uint8_t  prev_leader;
 	uint32_t prev_members;
+	/* Owner of a live booking the last armed (or refused) window reached
+	 * over without lying inside one, else RADIANT_SCHED_CH_NONE. */
+	uint8_t  over_bk;
 } sdg;
 
 /* What an operation of this shape is, seen from channel `victim`. */
@@ -1277,6 +1383,11 @@ static void sd_note(uint8_t ch, enum radiant_sched_done why)
 	}
 	if (why == RADIANT_SCHED_DONE_DENIED) {
 		win = (uint8_t)RADIANT_SCHED_DIAG_WIN_ARBITER;
+		if (sdg.over_bk != RADIANT_SCHED_CH_NONE &&
+		    (sdg.ctx == SD_CTX_END || sdg.ctx == SD_CTX_ARM_OTHER)) {
+			win = (uint8_t)RADIANT_SCHED_DIAG_WIN_BOOKED;
+			win_ch = sdg.over_bk;
+		}
 	} else {
 		switch (sdg.ctx) {
 		case SD_CTX_END:
@@ -1353,6 +1464,37 @@ static void sd_preempt_by(const struct sched_slot *sl, uint32_t i)
 #define SD_ABORT_WHY(w, c)     do { } while (0)
 #define SD_PREEMPT_BY(sl, i)   do { } while (0)
 #define SD_PREV_SAVE()         do { } while (0)
+#endif
+
+#if defined(CONFIG_RADIANT_SCHED_DIAG) && defined(CONFIG_RADIANT_SCHED_BOOKING)
+/* About to arm leader's window [open, close]: does it reach over a live booking
+ * of ours without lying inside one? Then it is a fresh request that competes
+ * with our own booking. The owner named is another channel's if there is one.
+ * RADIANT_SCHED_CH_NONE for an operation this is not asked about. */
+static void sd_over_booking(uint8_t leader, radiant_time_t open, radiant_time_t close)
+{
+	sdg.over_bk = RADIANT_SCHED_CH_NONE;
+	if (leader == RADIANT_SCHED_CH_NONE || !booking()) {
+		return;
+	}
+	for (uint32_t i = 0u; i < RADIANT_SCHED_BOOK_MAX; i++) {
+		radiant_time_t bk_end;
+
+		if (!s.bk[i].used) {
+			continue;
+		}
+		bk_end = t_max(s.bk[i].close, t_max(s.bk[i].tail_end, s.bk[i].air_end));
+		if (open >= s.bk[i].open && close <= bk_end) {
+			/* Inside it: served from it, or rides it. */
+			sdg.over_bk = RADIANT_SCHED_CH_NONE;
+			return;
+		}
+		if (open <= bk_end && close >= s.bk[i].open &&
+		    (sdg.over_bk == RADIANT_SCHED_CH_NONE || sdg.over_bk == leader)) {
+			sdg.over_bk = s.bk[i].ch;
+		}
+	}
+}
 #endif
 
 static void slot_clear(uint8_t ch)
@@ -1921,6 +2063,9 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	 * reply, so reserving only the leader's would under-reserve. */
 	req.follow_on_us = follow_on;
 
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	SD_OVER_BOOKING(lead->continuous ? RADIANT_SCHED_CH_NONE : leader, open, close);
+#endif
 	PB_ARM_CALL(rc = radiant_radio_rx(&req, &op));
 	if (rc != RADIANT_RADIO_OK_RC) {
 		s.n_merged = 0u;
@@ -2026,6 +2171,9 @@ static enum step arm_tx_op(uint8_t ch)
 	uint32_t           op = 0u;
 	int                rc;
 
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	SD_OVER_BOOKING(RADIANT_SCHED_CH_NONE, 0u, 0u);
+#endif
 	memset(&req, 0, sizeof(req));
 	req.fmt = sl->fmt;
 	req.rf_index = sl->rf_index;
@@ -2042,6 +2190,9 @@ static enum step arm_tx_op(uint8_t ch)
 		return arm_failed(ch, rc);
 	}
 
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	SDA_SENT(ch);
+#endif
 	s.armed_op = op;
 	s.armed_kind = (uint8_t)SLOT_TX;
 	s.armed_open = sl->t_start;
@@ -2770,6 +2921,9 @@ static enum step pass_step(radiant_time_t now)
 			if (sl->kind == (uint8_t)SLOT_RX && !sl->continuous) {
 				note_lost((uint8_t)i);
 			}
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+			SDA_SHORT((uint8_t)i);
+#endif
 			slot_clear((uint8_t)i);
 			PB_ADD(sweep, t_sweep);
 			notify_done((uint8_t)i, RADIANT_SCHED_DONE_MISSED);
@@ -3216,6 +3370,10 @@ int radiant_sched_init(const struct radiant_sched_cbs *cbs, void *user)
 	memset(&s, 0, sizeof(s));
 #if defined(CONFIG_RADIANT_SCHED_DIAG)
 	memset(&sdg, 0, sizeof(sdg));
+	sdg.over_bk = RADIANT_SCHED_CH_NONE;
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	memset(&sda, 0, sizeof(sda));
+#endif
 	radiant_sched_diag_reset();
 #endif
 

@@ -4548,7 +4548,7 @@ static __noinline void api_pump_kick_locked(void)
 static void api_sd_report(uint32_t dt_ms)
 {
 	struct radiant_sched_diag_chan c;
-	char buf[200];
+	char buf[280];
 	uint32_t dropped;
 
 	for (uint8_t ch = 0u; ch < (uint8_t)RADIANT_SCHED_MAX_CHANNELS; ch++) {
@@ -4575,6 +4575,14 @@ static void api_sd_event_log(radiant_time_t now)
 		return;
 	}
 	last = now;
+	if (e.on_air != 0u && IS_ENABLED(CONFIG_RADIANT_SCHED_BOOKING)) {
+		/* The burst's air as booked, and what the lost step lacked. */
+		LOG_INF("schedd air ch=%u t=%u air=%s near=%u%+dus held=%u short=%dus",
+			(unsigned int)e.ch, (unsigned int)e.t_ms,
+			radiant_sched_diag_air_name(e.burst.air),
+			(unsigned int)e.burst.near_ch, (int)e.burst.near_us,
+			(unsigned int)e.burst.held, (int)e.burst.short_us);
+	}
 	if (e.win_ch != RADIANT_SCHED_CH_NONE) {
 		LOG_INF("schedd fail ch=%u t=%u sub=%s why=%s win=%s%u acked=%u on_air=%u",
 			(unsigned int)e.ch, (unsigned int)e.t_ms,

@@ -3125,7 +3125,14 @@ config RADIANT_SCHED_DIAG
 	  line per FAIL_RADIO, at most four a second (an 8-entry queue;
 	  overflow is counted). Nothing logs from an interrupt.
 
-	  Costs about 2.7 KB of RAM (a table per scheduler channel) and a
+	  With RADIANT_SCHED_BOOKING it also says whether each burst's later
+	  packets had air: "air full=b:s/l near=b:s/l ..." on the "schedd"
+	  line (windows booked:bursts started/lost after packet 0, by whether
+	  the burst's air was asked for, or left out for a neighbouring
+	  channel or a joined one), and a "schedd air" line before each
+	  "schedd fail", with the neighbour and the missing microseconds.
+
+	  Costs about 5 KB of RAM (a table per scheduler channel) and a
 	  few stores per lost slot. OFF BY DEFAULT and never in a shipping
 	  image: off, every hook is an empty macro and nothing is linked.
 

@@ -38,6 +38,9 @@
 #include <radiant/radiant_noise.h>
 #include <radiant/radiant_sched.h>
 #include <radiant/radiant_transfer.h>
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+#include <radiant/radiant_sched_diag.h>
+#endif
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
 #include <radiant/radiant_diag.h>
 #endif
@@ -156,6 +159,11 @@ static struct {
 	 * TEST_WINDOW_US, so every other test is unaffected. */
 	uint32_t   repost_period_us;
 	uint32_t   repost_window_us;
+	/* A channel's own period, 0 = repost_period_us; and the longest run of
+	 * windows it lost with none served between. */
+	uint32_t   period_us[RADIANT_SCHED_MAX_CHANNELS];
+	uint32_t   lost_run[RADIANT_SCHED_MAX_CHANNELS];
+	uint32_t   lost_run_max[RADIANT_SCHED_MAX_CHANNELS];
 
 	/* Which channels repost, when only some of them are tracked. Zero means
 	 * all of them, so every test predating this field is unaffected. A
@@ -316,6 +324,11 @@ static void on_done(uint8_t ch, enum radiant_sched_done why, void *user)
 	default:
 		break;
 	}
+	if (why == RADIANT_SCHED_DONE_OK) {
+		log.lost_run[ch] = 0u;
+	} else if (++log.lost_run[ch] > log.lost_run_max[ch]) {
+		log.lost_run_max[ch] = log.lost_run[ch];
+	}
 
 	if (log.tx_from_done && ch == log.tx_from_done_ch &&
 	    why == log.tx_from_done_why) {
@@ -329,7 +342,9 @@ static void on_done(uint8_t ch, enum radiant_sched_done why, void *user)
 	if (log.repost &&
 	    (log.repost_mask == 0u ||
 	     (log.repost_mask & ((uint32_t)1u << ch)) != 0u)) {
-		log.next_open[ch] += (radiant_time_t)(log.repost_period_us != 0u
+		log.next_open[ch] += (radiant_time_t)(log.period_us[ch] != 0u
+							      ? log.period_us[ch]
+						      : log.repost_period_us != 0u
 							      ? log.repost_period_us
 							      : TEST_PERIOD_US);
 		post_track(ch, log.next_open[ch],
@@ -4301,6 +4316,7 @@ ZTEST(radiant_sched, test_r1_two_tracked_channels_inside_the_lead_today)
 /* D2_SCAN_LEAD_US 3000 + HEAD_MARGIN 250 + ARM_LEAD 168, the elastic lead the
  * MPSL gate advertises on nRF54L. */
 #define SHAPE_EL_LEAD_D2 3418u
+#define SHAPE_EL_LEAD_CONTENDED 16418u /* the elastic lead once Thread is felt */
 
 /*
  * The per-channel cost the prediction rests on: the gap in front of a booked
@@ -4806,6 +4822,159 @@ ZTEST(radiant_sched, test_d2_a_burst_transmit_books_its_own_air_only_alone)
 	finish();
 }
 
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+/*
+ * How near a neighbour keeps a component's window from asking for its burst's
+ * air (bench B3/B5, owner ruling 82): channel 1 at every phase of the period,
+ * 2.5 ms apart, no scan, the MPSL gate's leads. tail_clear() charges a whole
+ * arm lead (24.4 ms) either side, so about a quarter of the phases of ONE 4 Hz
+ * neighbour leave every burst without air for packet 1. The bench's failures
+ * lie in one band of the heart-rate strap's phase of that width
+ * (b5_s1i: 72 of 81 in 69 ms of 246). Printed, and bounded loosely: a fix
+ * moves the upper bound down.
+ */
+ZTEST(radiant_sched, test_diag_burst_air_by_neighbour_phase)
+{
+	uint32_t no_air_us = 0u;
+	uint32_t own_lost = 0u;
+	uint32_t other_lost = 0u;
+	uint32_t near = 0u;
+
+	for (uint32_t off = 2500u; off < SHAPE_PERIOD_US; off += 2500u) {
+		struct r1_result               r;
+		struct radiant_sched_diag_chan d;
+
+		sched_before(NULL);
+		shape_el_lead = SHAPE_EL_LEAD_D2;
+		log.follow_on_us[0] = 4150u;
+		log.follow_on_us[1] = 4150u;
+		log.burst_tail_us[0] = 10530u;
+		fake_radio_book_arbiter(250u, 1000u);
+		r1_measure(off, &r);
+		shape_el_lead = 0u;
+		(void)radiant_sched_diag_take(0u, &d);
+		own_lost += r.missed[0] + log.denied_count[0];
+		other_lost += r.missed[1] + log.denied_count[1];
+		if (d.air_booked[RADIANT_SCHED_DIAG_AIR_FULL] <
+		    d.air_booked[RADIANT_SCHED_DIAG_AIR_NEAR] +
+			    d.air_booked[RADIANT_SCHED_DIAG_AIR_JOIN]) {
+			no_air_us += 2500u;
+			TC_PRINT("burst air: none at +%u us (full %u near %u join %u)\n",
+				 off, d.air_booked[RADIANT_SCHED_DIAG_AIR_FULL],
+				 d.air_booked[RADIANT_SCHED_DIAG_AIR_NEAR],
+				 d.air_booked[RADIANT_SCHED_DIAG_AIR_JOIN]);
+		}
+		near += d.air_booked[RADIANT_SCHED_DIAG_AIR_NEAR];
+	}
+	TC_PRINT("burst air: none in %u of %u us of phase; lost own %u other %u\n",
+		 no_air_us, SHAPE_PERIOD_US, own_lost, other_lost);
+	zassert_true(near != 0u, "no neighbour ever kept the air back");
+	zassert_true(no_air_us < 80000u, "%u us", no_air_us);
+}
+#endif
+
+/*
+ * THREE TRACKED CHANNELS LATCH ONE OUT (bench B3/B6, 2026-12-22: a component
+ * heard twice in 28 s while it transmitted). Two components at 125 ms, their
+ * phases locked `off` apart, and a heart-rate strap at 246 ms drifting through
+ * them, a sweep behind, the MPSL gate's leads and its strict arbiter.
+ *
+ * Once the strap has cost the later component one slot (three windows, two
+ * sessions), ADR 0024's loser turn makes that component the leader. Its window
+ * then merges the earlier component's, 15 ms wide, and that union lies in
+ * neither of the two bookings just made for the two windows, so it is a fresh
+ * request over our own booked air and is refused. The refusal does not clear
+ * s.lost_mask, so the next slot goes the same way, for as long as the phases
+ * hold. Sixteen in a row is a search (RADIANT_CHANNEL_DENY_TO_SEARCH), and the
+ * channel is found again at the same phase.
+ *
+ * Returns the longest run of windows either component lost. Stops while the
+ * later one is `stop_at` into a run (0 = runs 20 s).
+ */
+static uint32_t latch_measure(uint32_t off_us, uint32_t stop_at)
+{
+	const radiant_time_t t0 = 1000000u;
+	radiant_time_t       base;
+	uint32_t             worst;
+
+	sched_before(NULL);
+	fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+	fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+	fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+	fake_radio_caps_mut()->booking = true;
+	fake_radio_caps_mut()->min_arm_lead_elastic_us = SHAPE_EL_LEAD_CONTENDED;
+	fake_radio_book_arbiter(250u, 1400u);
+	bring_up();
+	base = radiant_radio_now() + t0;
+	{
+		struct radiant_sched_rx sr;
+
+		rx_req_init(&sr, radiant_frame_format(RADIANT_FRAME_CFG_SEARCH),
+			    search_filter, 8u, base - 500000u, RADIANT_TIME_NEVER);
+		sr.chunk_us = 260000u;
+		zassert_ok(radiant_sched_request_rx(SHAPE_SCAN_CH, &sr));
+	}
+	log.repost = true;
+	log.repost_mask = 0x7u;
+	log.repost_window_us = SHAPE_WINDOW_US;
+	log.period_us[0] = SHAPE_PERIOD_US;
+	log.period_us[1] = 125000u;
+	log.period_us[2] = 125000u;
+	log.next_open[0] = base;
+	log.next_open[1] = base + 40000u;
+	log.next_open[2] = base + 40000u + off_us;
+	for (uint8_t ch = 0u; ch < 3u; ch++) {
+		log.follow_on_us[ch] = 4150u;
+		post_track(ch, log.next_open[ch],
+			   log.next_open[ch] + (radiant_time_t)SHAPE_WINDOW_US);
+	}
+	zassert_ok(radiant_sched_tick());
+	for (uint32_t k = 1u; k <= 200u; k++) {
+		fake_radio_advance_to(base + (radiant_time_t)k * 100000u);
+		if (stop_at != 0u && log.lost_run[2] >= stop_at) {
+			break;
+		}
+	}
+	worst = MAX(log.lost_run_max[1], log.lost_run_max[2]);
+	return worst;
+}
+
+static void latch_end(void)
+{
+	log.repost = false;
+	zassert_ok(radiant_sched_cancel(SHAPE_SCAN_CH));
+	fake_radio_advance_to(radiant_radio_now() + 2u * SHAPE_PERIOD_US);
+	/* Not finish(): twenty seconds overrun the fake's arm and event logs,
+	 * which it reports as a violation. Any other one still fails. */
+	for (uint32_t i = 0u; i < MIN(fake_radio_viol_count(), 8u); i++) {
+		zassert_equal(FAKE_RADIO_VIOL_LOG_FULL, fake_radio_viol(i)->code, "%s",
+			      fake_radio_viol_name(fake_radio_viol(i)->code));
+	}
+	sched_before(NULL);
+}
+
+ZTEST(radiant_sched, test_three_tracked_channels_latch_one_out_today)
+{
+	uint32_t bad = 0u;
+	uint32_t worst = 0u;
+
+	for (uint32_t off = 0u; off < 125000u; off += 2500u) {
+		const uint32_t run = latch_measure(off, 0u);
+
+		if (run >= 16u) {
+			bad++;
+			TC_PRINT("latch: +%u us, %u in a row (served %u of 81, %u of 160, %u of 160)\n",
+				 off, run, log.ok_count[0], log.ok_count[1],
+				 log.ok_count[2]);
+		}
+		worst = MAX(worst, run);
+		latch_end();
+	}
+	TC_PRINT("latch: %u of 50 phases lose 16 in a row, worst %u\n", bad, worst);
+	/* Today's behaviour. A fix turns this into bad == 0. */
+	zassert_true(bad != 0u, "the latch is gone: make this test assert that");
+}
+
 /*
  * R1 with the follow-on a real tracked channel carries (4150 us, the
  * acknowledged-reply reserve). Each booking holds its window plus that reserve,
@@ -4997,7 +5166,6 @@ ZTEST(radiant_sched, test_d2_a_refused_joined_request_keeps_the_earlier_slot)
  * at its first bite, so this is the scheduler's shape at that lead and not a
  * Thread measurement. Printed, not asserted (phase-3b.md item 9).
  */
-#define SHAPE_EL_LEAD_CONTENDED 16418u
 
 ZTEST(radiant_sched, test_d2_deaf_fraction_at_the_contended_lead)
 {
@@ -5339,6 +5507,19 @@ static void diag_expect(uint8_t ch, enum radiant_sched_done why,
 	zassert_equal(win, l.win, "channel %u win %u", ch, l.win);
 	zassert_equal(win_ch, l.win_ch, "channel %u win_ch %u", ch, l.win_ch);
 }
+
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+/* A window refused because it reached over our own booking says so, and not
+ * that another stack had the air: "ownbk<ch>" where the bench logs of
+ * 2026-12-22 print "arb". */
+ZTEST(radiant_sched, test_diag_a_window_over_our_own_booking_names_it)
+{
+	(void)latch_measure(15000u, 16u);
+	zassert_true(log.lost_run[2] >= 16u, "%u", log.lost_run[2]);
+	diag_expect(2u, RADIANT_SCHED_DONE_DENIED, RADIANT_SCHED_DIAG_WIN_BOOKED, 1u);
+	latch_end();
+}
+#endif
 
 /* An open window displaced by another channel's transmit names that transmit. */
 ZTEST(radiant_sched, test_diag_a_preempted_window_names_the_transmit)

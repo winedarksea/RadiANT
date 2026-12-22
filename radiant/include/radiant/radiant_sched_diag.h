@@ -39,7 +39,9 @@
  *   - the armed operation lost by the backend (no terminal): STALE;
  *   - DENIED (refused or never granted by an arbiter: on the MPSL build the
  *     other stack, Thread/802.15.4 or BLE, or a flash write's timeslot):
- *     ARBITER;
+ *     ARBITER; but BOOKED when the refused window reached over air one of
+ *     our own live bookings already holds without lying inside it, which the
+ *     arbiter refuses however idle the air is;
  *   - ABORTED or FAILED delivered by the backend itself (an MPSL grant that
  *     ended under the operation, a grant too late to programme): BACKEND.
  * A winner that is an operation of the victim's own channel (a merged window
@@ -72,6 +74,7 @@ enum radiant_sched_diag_win {
 	RADIANT_SCHED_DIAG_WIN_LATE,     /* arm refused ETIME, nothing before it */
 	RADIANT_SCHED_DIAG_WIN_STALE,    /* the armed operation lost its terminal */
 	RADIANT_SCHED_DIAG_WIN_REPOST,   /* a member re-posted over a shared window */
+	RADIANT_SCHED_DIAG_WIN_BOOKED,   /* DENIED: it straddled our own booking (ch = its owner) */
 	RADIANT_SCHED_DIAG_WIN_COUNT
 };
 
@@ -111,6 +114,31 @@ enum radiant_sched_diag_sub {
 	RADIANT_SCHED_DIAG_SUB_COUNT
 };
 
+/*
+ * The air a burst's later packets were booked (struct radiant_sched_rx::
+ * burst_tail_us), as the booking was asked for. Beside Thread it is the only
+ * air they get, so a burst sent under any class but FULL ends after packet 0
+ * or 1. FULL is what was ASKED: the MPSL gate places a refused long booking
+ * again without its tail and does not say so, which shows as a FULL loss with
+ * a shortfall.
+ */
+enum radiant_sched_diag_air {
+	RADIANT_SCHED_DIAG_AIR_NONE = 0, /* no live booking of this channel's own */
+	RADIANT_SCHED_DIAG_AIR_FULL,     /* the whole burst's air was asked for */
+	RADIANT_SCHED_DIAG_AIR_NEAR,     /* not asked: tail_clear() found a neighbour */
+	RADIANT_SCHED_DIAG_AIR_JOIN,     /* the booking carries a joined neighbour instead */
+	RADIANT_SCHED_DIAG_AIR_COUNT
+};
+
+/* What the scheduler knew about one channel's current burst. */
+struct radiant_sched_diag_burst {
+	uint8_t air;      /* enum radiant_sched_diag_air at packet 0's arm */
+	uint8_t near_ch;  /* NEAR: the neighbour, else RADIANT_SCHED_CH_NONE */
+	uint8_t held;     /* a grant was held when the later packet was lost */
+	int32_t near_us;  /* NEAR: the neighbour's start less this window's */
+	int32_t short_us; /* held: how far past the held air the loss reached */
+};
+
 /* How many winners per (channel, role) are kept by identity in an interval;
  * the rest are counted in `win_rest`. */
 #define RADIANT_SCHED_DIAG_TOP 4u
@@ -142,6 +170,12 @@ struct radiant_sched_diag_chan {
 	/* Packets of failed transfers that had gone on air (acknowledged ones
 	 * plus the failing one when its window was what was lost). */
 	uint16_t fail_pkts_on_air;
+	/* By enum radiant_sched_diag_air: bookings of a window or transmit that
+	 * wanted a burst's air, packets 0 armed, and transfers that failed RADIO
+	 * after packet 0 had gone out. */
+	uint16_t air_booked[RADIANT_SCHED_DIAG_AIR_COUNT];
+	uint16_t air_sent[RADIANT_SCHED_DIAG_AIR_COUNT];
+	uint16_t air_lost[RADIANT_SCHED_DIAG_AIR_COUNT];
 };
 
 /* One FAIL_RADIO, for the event log line. */
@@ -156,6 +190,8 @@ struct radiant_sched_diag_event {
 	uint8_t  on_air; /* packets that went on air: acked, plus the failing one
 			  * if its acknowledgement window was what was lost */
 	uint8_t  has_loss; /* why/win came from this failure's own loss record */
+	/* Valid when on_air != 0. */
+	struct radiant_sched_diag_burst burst;
 };
 
 /* Forget everything (a stack reset, or a test's setup). */
@@ -165,6 +201,17 @@ void radiant_sched_diag_reset(void);
  * OK), and `win`/`win_ch` had the radio. */
 void radiant_sched_diag_loss(uint8_t ch, enum radiant_sched_done why,
 			     enum radiant_sched_diag_win win, uint8_t win_ch);
+
+/* The scheduler: a booking for `ch` that wanted a burst's air was made as `air`. */
+void radiant_sched_diag_air_booked(uint8_t ch, enum radiant_sched_diag_air air);
+
+/* The scheduler: packet 0 of a multi-packet burst was armed on `ch`. */
+void radiant_sched_diag_air_sent(uint8_t ch, enum radiant_sched_diag_air air,
+				 uint8_t near_ch, int32_t near_us);
+
+/* The scheduler: a request on `ch` expired needing air to `short_us` past what
+ * the backend held (`held` false: it held none). */
+void radiant_sched_diag_air_short(uint8_t ch, bool held, int32_t short_us);
 
 /* The owner: the loss its done() callback is handling was for `role`. Charges
  * the loss (and, for TRACK and XFER, its winner) to `ch`. A `why` of OK is
@@ -196,6 +243,7 @@ uint32_t radiant_sched_diag_events_dropped(void);
 const char *radiant_sched_diag_win_name(uint8_t win);
 const char *radiant_sched_diag_sub_name(uint8_t sub);
 const char *radiant_sched_diag_why_name(uint8_t why);
+const char *radiant_sched_diag_air_name(uint8_t air);
 
 /* Format one channel's interval into `buf` (always terminated). Returns the
  * length written. Pure: the owner prints it. */

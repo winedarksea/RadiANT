@@ -571,6 +571,15 @@ static struct {
 	 * placement completes. den_no_anchor: the anchor needs re-bootstrapping. */
 	uint32_t den_pending;
 	uint32_t den_no_anchor;
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
+	/* ...of those, high-priority (tracked windows and transmits), and
+	 * bookings refused for the same reason. An anchor is given up after
+	 * BLOCKED_RUN_REANCHOR refusals in a row on its session, elastic ones
+	 * included, so these say what the refused search chunks cost. */
+	uint32_t hi_no_anchor;
+	uint32_t book_no_anchor;
+	uint32_t reanchor;
+#endif
 	uint32_t den_distance;
 	uint32_t den_degenerate;
 	uint32_t den_no_session;
@@ -2398,6 +2407,7 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		if (++s->blocked_run >= BLOCKED_RUN_REANCHOR) {
 			s->blocked_run = 0u;
 			s->anchor_valid = false;
+			GSTAT(stats.reanchor++);
 		}
 		if (s->bootstrapping) {
 			/* Nothing is behind it. The next real request bootstraps again. */
@@ -2754,6 +2764,13 @@ static void gate_stats_fn(struct k_work *w)
 			stats.den_distance, stats.sent_after_grant, stats.sent_deadline,
 			stats.sent_blocked, sst->tx_armed, sst->missed, sst->denied,
 			sst->arm_denied, sst->arm_held);
+		LOG_INF("D2ANCHOR lost=%u hi-denied=%u book-denied=%u | s0 role=%u "
+			"owes=%u anch=%u s1 role=%u owes=%u anch=%u",
+			stats.reanchor, stats.hi_no_anchor, stats.book_no_anchor,
+			(unsigned)ss[0].role, (unsigned)ss[0].mpsl_owes,
+			(unsigned)ss[0].anchor_valid, (unsigned)ss[NSESS - 1u].role,
+			(unsigned)ss[NSESS - 1u].mpsl_owes,
+			(unsigned)ss[NSESS - 1u].anchor_valid);
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
 		LOG_INF("D2SL on=%u placed=%u blocked=%u withdrawn=%u",
 			(unsigned)sl_on, stats.sl_placed, stats.sl_blocked,
@@ -3233,6 +3250,11 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		 * the air was not obtained. The bootstrap provides an anchor for next time.
 		 */
 		stats.den_no_anchor++;
+#if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
+		if (prio == RADIANT_GATE_PRIO_HIGH) {
+			stats.hi_no_anchor++;
+		}
+#endif
 		bootstrap_anchor(s);
 		return GATE_DENIED;
 	}
@@ -3544,6 +3566,7 @@ int gate_book_tail(radiant_time_t t_from, radiant_time_t t_to, uint16_t follow_o
 		return GATE_BOOK_EDENIED;
 	}
 	if (!s->anchor_valid) {
+		GSTAT(stats.book_no_anchor++);
 		bootstrap_anchor(s);
 		return GATE_BOOK_EDENIED;
 	}

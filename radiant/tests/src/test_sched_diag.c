@@ -253,6 +253,39 @@ ZTEST(radiant_sched_diag, test_the_report_line_shows_only_what_moved)
 	zassert_str_equal("ch=2 trk=0/", buf);
 }
 
+/* A burst's air is charged to the class packet 0 was armed under, a failure
+ * before packet 0 went out to none, and the event carries what was missing. */
+ZTEST(radiant_sched_diag, test_a_bursts_air_is_charged_to_the_class_it_was_sent_under)
+{
+	struct radiant_sched_diag_event e;
+	struct radiant_sched_diag_chan c;
+	char buf[280];
+
+	radiant_sched_diag_air_booked(4u, RADIANT_SCHED_DIAG_AIR_FULL);
+	radiant_sched_diag_air_booked(4u, RADIANT_SCHED_DIAG_AIR_NEAR);
+	radiant_sched_diag_air_sent(4u, RADIANT_SCHED_DIAG_AIR_NEAR, 5u, -12345);
+	radiant_sched_diag_air_short(4u, true, 777);
+	radiant_sched_diag_xfer_fail(4u, RADIANT_SCHED_DIAG_SUB_TX, 1u, 1u, true, 9u);
+	zassert_true(radiant_sched_diag_event_pop(&e));
+	zassert_equal(RADIANT_SCHED_DIAG_AIR_NEAR, e.burst.air);
+	zassert_equal(5u, e.burst.near_ch);
+	zassert_equal(-12345, e.burst.near_us);
+	zassert_equal(1u, e.burst.held);
+	zassert_equal(777, e.burst.short_us);
+
+	/* A new burst starts clean; this one never went out. */
+	radiant_sched_diag_air_sent(4u, RADIANT_SCHED_DIAG_AIR_FULL,
+				    RADIANT_SCHED_CH_NONE, 0);
+	radiant_sched_diag_xfer_fail(4u, RADIANT_SCHED_DIAG_SUB_TX, 0u, 0u, true, 10u);
+	zassert_true(radiant_sched_diag_event_pop(&e));
+	zassert_equal(0, e.burst.short_us);
+
+	zassert_true(radiant_sched_diag_take(4u, &c));
+	(void)radiant_sched_diag_format(4u, &c, buf, sizeof(buf));
+	zassert_not_null(strstr(buf, " | air full=1:1/0 near=1:1/1"), "%s", buf);
+	zassert_str_equal("?", radiant_sched_diag_air_name(RADIANT_SCHED_DIAG_AIR_COUNT));
+}
+
 ZTEST(radiant_sched_diag, test_names_never_return_null)
 {
 	zassert_str_equal("rx", radiant_sched_diag_win_name(RADIANT_SCHED_DIAG_WIN_RX));

@@ -31,6 +31,7 @@ static struct {
 	uint8_t                        head; /* next to pop */
 	uint8_t                        n;
 	uint32_t                       dropped;
+	struct radiant_sched_diag_burst burst[RADIANT_SCHED_MAX_CHANNELS];
 } sd;
 
 _Static_assert(RADIANT_SCHED_MAX_CHANNELS <= 32u,
@@ -160,6 +161,50 @@ bool radiant_sched_diag_last(uint8_t ch, struct radiant_sched_diag_loss *out)
 	return ok;
 }
 
+void radiant_sched_diag_air_booked(uint8_t ch, enum radiant_sched_diag_air air)
+{
+	unsigned int key;
+
+	if (ch >= RADIANT_SCHED_MAX_CHANNELS ||
+	    (uint32_t)air >= (uint32_t)RADIANT_SCHED_DIAG_AIR_COUNT) {
+		return;
+	}
+	key = radiant_event_crit_enter();
+	sat_inc(&sd.ch[ch].air_booked[air]);
+	radiant_event_crit_exit(key);
+}
+
+void radiant_sched_diag_air_sent(uint8_t ch, enum radiant_sched_diag_air air,
+				 uint8_t near_ch, int32_t near_us)
+{
+	unsigned int key;
+
+	if (ch >= RADIANT_SCHED_MAX_CHANNELS ||
+	    (uint32_t)air >= (uint32_t)RADIANT_SCHED_DIAG_AIR_COUNT) {
+		return;
+	}
+	key = radiant_event_crit_enter();
+	sat_inc(&sd.ch[ch].air_sent[air]);
+	memset(&sd.burst[ch], 0, sizeof(sd.burst[ch]));
+	sd.burst[ch].air = (uint8_t)air;
+	sd.burst[ch].near_ch = near_ch;
+	sd.burst[ch].near_us = near_us;
+	radiant_event_crit_exit(key);
+}
+
+void radiant_sched_diag_air_short(uint8_t ch, bool held, int32_t short_us)
+{
+	unsigned int key;
+
+	if (ch >= RADIANT_SCHED_MAX_CHANNELS) {
+		return;
+	}
+	key = radiant_event_crit_enter();
+	sd.burst[ch].held = held ? 1u : 0u;
+	sd.burst[ch].short_us = held ? short_us : 0;
+	radiant_event_crit_exit(key);
+}
+
 void radiant_sched_diag_xfer_fail(uint8_t ch, enum radiant_sched_diag_sub sub,
 				  uint8_t acked, uint8_t on_air, bool from_loss,
 				  uint32_t t_ms)
@@ -178,6 +223,10 @@ void radiant_sched_diag_xfer_fail(uint8_t ch, enum radiant_sched_diag_sub sub,
 	c->fail_pkts_on_air = (uint16_t)((UINT16_MAX - c->fail_pkts_on_air < on_air) ?
 					 UINT16_MAX : c->fail_pkts_on_air + on_air);
 
+	if (on_air != 0u) {
+		sat_inc(&c->air_lost[sd.burst[ch].air]);
+	}
+
 	if (sd.n >= RADIANT_SCHED_DIAG_RING) {
 		sd.dropped++;
 		radiant_event_crit_exit(key);
@@ -194,6 +243,7 @@ void radiant_sched_diag_xfer_fail(uint8_t ch, enum radiant_sched_diag_sub sub,
 	e->win = (uint8_t)RADIANT_SCHED_DIAG_WIN_NONE;
 	e->win_ch = RADIANT_SCHED_CH_NONE;
 	e->why = (uint8_t)RADIANT_SCHED_DONE_OK;
+	e->burst = sd.burst[ch];
 	if (from_loss && (sd.seen & ((uint32_t)1u << ch)) != 0u) {
 		e->has_loss = 1u;
 		e->why = sd.last[ch].why;
@@ -263,6 +313,7 @@ const char *radiant_sched_diag_win_name(uint8_t win)
 		[RADIANT_SCHED_DIAG_WIN_LATE] = "late",
 		[RADIANT_SCHED_DIAG_WIN_STALE] = "stale",
 		[RADIANT_SCHED_DIAG_WIN_REPOST] = "repost",
+		[RADIANT_SCHED_DIAG_WIN_BOOKED] = "ownbk",
 	};
 
 	return (win < (uint8_t)RADIANT_SCHED_DIAG_WIN_COUNT) ? names[win] : "?";
@@ -279,6 +330,18 @@ const char *radiant_sched_diag_sub_name(uint8_t sub)
 	};
 
 	return (sub < (uint8_t)RADIANT_SCHED_DIAG_SUB_COUNT) ? names[sub] : "?";
+}
+
+const char *radiant_sched_diag_air_name(uint8_t air)
+{
+	static const char *const names[RADIANT_SCHED_DIAG_AIR_COUNT] = {
+		[RADIANT_SCHED_DIAG_AIR_NONE] = "none",
+		[RADIANT_SCHED_DIAG_AIR_FULL] = "full",
+		[RADIANT_SCHED_DIAG_AIR_NEAR] = "near",
+		[RADIANT_SCHED_DIAG_AIR_JOIN] = "join",
+	};
+
+	return (air < (uint8_t)RADIANT_SCHED_DIAG_AIR_COUNT) ? names[air] : "?";
 }
 
 const char *radiant_sched_diag_why_name(uint8_t why)
@@ -394,6 +457,22 @@ size_t radiant_sched_diag_format(uint8_t ch, const struct radiant_sched_diag_cha
 				 (unsigned int)f[RADIANT_SCHED_DIAG_SUB_WATCHDOG],
 				 (unsigned int)f[RADIANT_SCHED_DIAG_SUB_ACKDATA],
 				 (unsigned int)c->fail_pkts_on_air);
+		}
+	}
+	/* A burst's air: windows booked:packets 0 sent/bursts lost after one. */
+	{
+		bool any = false;
+
+		for (i = 0u; i < (uint32_t)RADIANT_SCHED_DIAG_AIR_COUNT; i++) {
+			if ((c->air_booked[i] | c->air_sent[i] | c->air_lost[i]) == 0u) {
+				continue;
+			}
+			at = put(buf, len, at, "%s %s=%u:%u/%u", any ? "" : " | air",
+				 radiant_sched_diag_air_name((uint8_t)i),
+				 (unsigned int)c->air_booked[i],
+				 (unsigned int)c->air_sent[i],
+				 (unsigned int)c->air_lost[i]);
+			any = true;
 		}
 	}
 	return at;
