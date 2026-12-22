@@ -1155,6 +1155,49 @@ static int next_committed(radiant_time_t after, int skip_ch)
 }
 
 /*
+ * Is a booking waiting for an operation that
+ * is not armed? The gate has two sessions, and one is free again as soon as its
+ * timeslot starts, so a second one waiting leaves none for a scan chunk.
+ */
+static bool booking_waits(radiant_time_t now)
+{
+	const bool fixed = s.armed_kind != (uint8_t)SLOT_IDLE && !s.armed_continuous;
+
+	for (uint32_t i = 0u; i < RADIANT_SCHED_BOOK_MAX; i++) {
+		if (s.bk[i].used && s.bk[i].open > now &&
+		    !(fixed && s.armed_open >= s.bk[i].open &&
+		      s.armed_end <= t_max(s.bk[i].close, s.bk[i].air_end))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Can the booking of c wait for the pass that
+ * follows the armed operation, and still be placed with a full lead? Booking it
+ * now costs twice:
+ *   - behind a scan chunk, with a booking already waiting, it takes the session
+ *     the next chunk needs. A chunk in a booking's tail and an operation riding
+ *     a joined grant ask for none, so book_ahead() found room there, every
+ *     chunk was refused until the first of the two started, and that one's own
+ *     tail did the same again;
+ *   - behind a bounded operation, that channel's next slot is not posted yet.
+ *     If it lies beside c, c's booking holds its air and it is refused, every
+ *     other period of a channel at twice c's rate. join_defer() only covers
+ *     neighbours within RADIANT_SCHED_JOIN_DEFER_US.
+ */
+static bool book_can_wait(uint8_t c, radiant_time_t now)
+{
+	if (s.armed_kind == (uint8_t)SLOT_IDLE ||
+	    s.ch[c].t_start <= t_fwd(s.armed_end, arm_lead() +
+						  RADIANT_SCHED_BOOK_TAIL_US)) {
+		return false;
+	}
+	return !s.armed_continuous || booking_waits(now);
+}
+
+/*
  * After a pass: book the committed operations that follow, earliest first, while
  * the backend has room. An operation put off by join_defer() is skipped, as are
  * later ones inside its possible joined reach (booking those first would get the
@@ -1184,6 +1227,10 @@ static void book_ahead(radiant_time_t now)
 			hold = t_fwd(s.ch[c].t_start,
 				     RADIANT_SCHED_JOIN_MAX_US + RADIANT_SCHED_JOIN_GAP_US);
 			continue;
+		}
+		if (book_can_wait((uint8_t)c, now)) {
+			s.stats.book_spared++;
+			return;
 		}
 		if (book_slot((uint8_t)c) != RADIANT_RADIO_OK_RC) {
 			return;
@@ -2510,7 +2557,7 @@ static bool want_preempt(radiant_time_t earliest)
  * arm_rx_window() still merges the other into its window if the rules allow.
  * Returns the channel to serve instead, or -1.
  */
-static int turn_candidate(uint8_t first)
+static int turn_candidate(uint8_t first, radiant_time_t earliest)
 {
 	const struct sched_slot *f = &s.ch[first];
 	const radiant_time_t     after = t_fwd(f->t_end, arm_lead());
@@ -2526,8 +2573,10 @@ static int turn_candidate(uint8_t first)
 	 * other session, so there is nothing to give way for. Giving way makes the
 	 * later one lead a union that lies in neither booking, which our own
 	 * bookings refuse, every period.
+	 * The same for one arm_rx_leader() is about to book, since a booking
+	 * is now made no earlier than it has to be (book_can_wait()).
 	 */
-	if (is_booked(f)) {
+	if (booking() && (is_booked(f) || f->t_start >= earliest)) {
 		return -1;
 	}
 #endif
@@ -2723,7 +2772,19 @@ static enum step arm_next(radiant_time_t earliest)
 						  rx_tail(s.ch[scan_ch].fmt)) <
 				c_want;
 
-			if (c1 >= 0 && binds && !is_booked(&s.ch[c1]) &&
+			/* With a later operation's booking waiting, this one
+			 * would take the chunk's session. A chunk that still fits
+			 * ends a whole lead before it instead, and it is booked at
+			 * that chunk's end. */
+			const radiant_time_t c_end = t_back(
+				committed, C_LEAD + RADIANT_SCHED_DISPATCH_SLACK_US +
+						   phy_gap(s.ch[scan_ch].fmt, committed_fmt) +
+						   rx_tail(s.ch[scan_ch].fmt));
+			const bool spare =
+				c_end >= s_open + (radiant_time_t)RADIANT_SCHED_SCAN_MIN_US &&
+				booking_waits(earliest - arm_lead());
+
+			if (c1 >= 0 && binds && !spare && !is_booked(&s.ch[c1]) &&
 			    s.ch[c1].t_start >= earliest) {
 				(void)book_slot((uint8_t)c1);
 			}
@@ -2835,7 +2896,7 @@ static enum step arm_next(radiant_time_t earliest)
 	/* Loser alternation (ADR 0024): the earliest bounded receive gives way to
 	 * one it would leave unhearable and that lost the last contention. */
 	if (rx_ch >= 0) {
-		const int alt = turn_candidate((uint8_t)rx_ch);
+		const int alt = turn_candidate((uint8_t)rx_ch, earliest);
 
 		if (alt >= 0) {
 			yield = (uint8_t)rx_ch;

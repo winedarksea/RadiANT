@@ -4807,7 +4807,8 @@ ZTEST(radiant_sched, test_d2_a_burst_transmit_books_its_own_air_only_alone)
 	zassert_equal(asked, radiant_sched_stats_get()->burst_tail,
 		      "a transmit in its window's booking asked for more air");
 
-	/* Packet 0 with no window booked before it: it asks itself. */
+	/* Packet 0 with no window booked before it: it asks itself, once the
+	 * operation armed in front of it is over (its booking can wait). */
 	/* (a follow-on longer than the window's, so its booking is the
 	 * longest any asked for) */
 	tx_req_init(&t, 1u, t0 + 30000u);
@@ -4815,6 +4816,7 @@ ZTEST(radiant_sched, test_d2_a_burst_transmit_books_its_own_air_only_alone)
 	t.burst_tail_us = 10530u;
 	zassert_ok(radiant_sched_request_tx(1u, &t));
 	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_past_tx(t0 + RADIANT_TRANSFER_SLOT_REPLY_US);
 	zassert_equal(asked + 1u, radiant_sched_stats_get()->burst_tail,
 		      "a burst's transmit booked alone asked for no burst air");
 	zassert_equal(5000u + 10530u, fake_radio_book_stats()->fo_max, "fo_max %u",
@@ -5005,6 +5007,179 @@ ZTEST(radiant_sched, test_three_tracked_channels_latch_none_out)
 	TC_PRINT("latch: bookings with a burst's air %u, without %u\n", full, none);
 	latch_burst = 0u;
 	zassert_equal(0u, bad);
+}
+
+/*
+ * THE SWEEP STARVED BY OUR OWN BOOKINGS (bench 2026-12-22, abs10). The bench's
+ * channels at their real periods: a light (4084 counts), an FE-C (8192) and a
+ * strength component (4096, asking for a burst's air), with the shared sweep
+ * for two devices that are never found. FE-C and strength hold one phase for
+ * the run (`fe_off`), the light drifts through both in 42 s. The gate's leads,
+ * strict arbiter and scan tail, its 10 ms chunk while MPSL refuses extensions,
+ * a slot for every chunk, the 2 ms due timer, and the event thread's tick after
+ * each completion and every 50 ms.
+ */
+struct starve_result {
+	uint32_t refused;      /* chunks refused, no slot free */
+	uint32_t worst_5s;     /* most in 5 s */
+	uint32_t tail_arms;
+	uint32_t listen_pm;    /* sweep's air, per mille */
+	uint32_t ok[3];
+	uint32_t lost[3];
+	uint32_t run_max;
+	uint32_t spared;       /* bookings put off */
+};
+
+#define STARVE_STEP_US 500u
+#define STARVE_S       45u
+
+static void starve_measure(uint32_t fe_off, uint32_t tracked, bool scan,
+			   struct starve_result *r)
+{
+	static const uint16_t counts[3] = {4084u, 8192u, 4096u};
+	const uint32_t offs[3] = {60000u, 0u, fe_off};
+	radiant_time_t base;
+	uint32_t       last = 0u;
+	uint32_t       n_done;
+	bool           tick = true;
+
+	memset(r, 0, sizeof(*r));
+	sched_before(NULL);
+	fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+	fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+	fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+	fake_radio_caps_mut()->booking = true;
+	fake_radio_caps_mut()->min_arm_lead_elastic_us = SHAPE_EL_LEAD_CONTENDED;
+	fake_radio_caps_mut()->scan_tail_us = SHAPE_TAIL_US;
+	fake_radio_book_arbiter(250u, 1400u);
+	fake_radio_book_count_chunks(true);
+	bring_up();
+	base = radiant_radio_now() + 1000000u;
+	if (scan) {
+		struct radiant_sched_rx sr;
+
+		rx_req_init(&sr, radiant_frame_format(RADIANT_FRAME_CFG_SEARCH),
+			    search_filter, 8u, base - 500000u, RADIANT_TIME_NEVER);
+		sr.chunk_us = 10000u;
+		zassert_ok(radiant_sched_request_rx(SHAPE_SCAN_CH, &sr));
+	}
+	log.repost = true;
+	log.repost_mask = tracked;
+	log.repost_window_us = SHAPE_WINDOW_US;
+	for (uint8_t ch = 0u; ch < 3u; ch++) {
+		if ((tracked & (1u << ch)) == 0u) {
+			continue;
+		}
+		log.period_us[ch] = (uint32_t)(((uint64_t)counts[ch] * 1000000u) / 32768u);
+		log.next_open[ch] = base + offs[ch];
+		log.follow_on_us[ch] = 4150u;
+		log.burst_tail_us[ch] = (ch == 2u) ? 10530u : 0u;
+		post_track(ch, log.next_open[ch],
+			   log.next_open[ch] + (radiant_time_t)SHAPE_WINDOW_US);
+	}
+	n_done = 0u;
+	for (uint32_t k = 0u; k < (STARVE_S * 1000000u) / STARVE_STEP_US; k++) {
+		if (tick || (k % (50000u / STARVE_STEP_US)) == 0u) {
+			tick = false;
+			zassert_ok(radiant_sched_tick());
+		}
+		fake_radio_advance_to(base - 500000u +
+				      (radiant_time_t)k * STARVE_STEP_US);
+		if (fake_radio_book_due_within(2000u) && fake_radio_is_idle()) {
+			fake_radio_fire_book_due();
+		}
+		/* A refused chunk's own done is not a new completion. */
+		if (log.n_done - log.denied_count[SHAPE_SCAN_CH] != n_done) {
+			n_done = log.n_done - log.denied_count[SHAPE_SCAN_CH];
+			tick = true;
+		}
+		if ((k + 1u) % (5000000u / STARVE_STEP_US) == 0u) {
+			const uint32_t d = fake_radio_book_stats()->chunk_no_session - last;
+
+			last += d;
+			r->worst_5s = MAX(r->worst_5s, d);
+		}
+	}
+	r->refused = fake_radio_book_stats()->chunk_no_session;
+	r->tail_arms = fake_radio_book_stats()->tail_arms;
+	r->spared = radiant_sched_stats_get()->book_spared;
+	r->listen_pm = (uint32_t)(log.scan_listen_us / (STARVE_S * 1000u));
+	for (uint8_t ch = 0u; ch < 3u; ch++) {
+		r->ok[ch] = log.ok_count[ch];
+		r->lost[ch] = log.missed_count[ch] + log.denied_count[ch] +
+			      log.aborted_count[ch];
+		r->run_max = MAX(r->run_max, log.lost_run_max[ch]);
+	}
+	latch_end();
+}
+
+static void starve_print(uint32_t tracked, bool scan, uint32_t off,
+			 const struct starve_result *r)
+{
+	TC_PRINT("starve tracked=%x sweep=%u fe+%u: refused %u (worst 5 s %u) spared %u "
+		 "tail %u listen %u pm ok %u/%u/%u lost %u/%u/%u run %u\n",
+		 tracked, scan, off, r->refused, r->worst_5s, r->spared, r->tail_arms,
+		 r->listen_pm, r->ok[0], r->ok[1], r->ok[2], r->lost[0], r->lost[1],
+		 r->lost[2], r->run_max);
+}
+
+/* No chunk refused for want of a session, and a sweep beside two or three
+ * tracked channels keeps most of the 40 % it has beside one. When every
+ * booking was made at once: about 150 refused in 5 s, and 8 to 24 % listened (bench: 114 refused, two
+ * channels tracked, nothing but tails and bookings granted). */
+ZTEST(radiant_sched, test_the_sweep_is_not_starved_by_our_own_bookings)
+{
+	static const uint32_t sets[] = {0x1u, 0x6u, 0x7u};
+
+	for (size_t t = 0u; t < ARRAY_SIZE(sets); t++) {
+		for (uint32_t off = 0u; off < 125000u; off += 12500u) {
+			struct starve_result r;
+
+			starve_measure(off, sets[t], true, &r);
+			starve_print(sets[t], true, off, &r);
+			zassert_equal(0u, r.refused, "tracked %x fe+%u", sets[t], off);
+			zassert_true(r.listen_pm >= 280u, "tracked %x fe+%u: %u pm",
+				     sets[t], off, r.listen_pm);
+			if (sets[t] == 0x1u) {
+				break; /* the phase is the other two's */
+			}
+		}
+	}
+}
+
+/* Strength within 10 ms of FE-C, at twice its rate: FE-C's next slot was
+ * booked before strength's slot beside it was posted, and strength lost every
+ * other window, denied or expired with nothing armed (bench abd2: 93 of about
+ * 240 in 30 s). With and without a sweep. */
+ZTEST(radiant_sched, test_a_booking_waits_for_the_neighbours_next_slot)
+{
+	static const uint32_t offs[] = {2500u, 5000u, 7500u, 10000u, 120000u, 122500u};
+
+	for (uint32_t scan = 0u; scan < 2u; scan++) {
+		for (size_t i = 0u; i < ARRAY_SIZE(offs); i++) {
+			struct starve_result r;
+
+			starve_measure(offs[i], 0x6u, scan != 0u, &r);
+			starve_print(0x6u, scan != 0u, offs[i], &r);
+			zassert_equal(0u, r.lost[1] + r.lost[2], "sweep %u fe+%u", scan,
+				      offs[i]);
+		}
+	}
+}
+
+/* Three tracked, no sweep: no channel loses 16 in a row (a search,
+ * RADIANT_CHANNEL_DENY_TO_SEARCH) as the light drifts through the pair. */
+ZTEST(radiant_sched, test_three_tracked_channels_without_a_sweep_lose_no_run)
+{
+	static const uint32_t offs[] = {7500u, 102500u, 110000u, 117500u, 122500u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(offs); i++) {
+		struct starve_result r;
+
+		starve_measure(offs[i], 0x7u, false, &r);
+		starve_print(0x7u, false, offs[i], &r);
+		zassert_true(r.run_max < 16u, "fe+%u: %u in a row", offs[i], r.run_max);
+	}
 }
 
 /*

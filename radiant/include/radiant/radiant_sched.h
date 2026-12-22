@@ -580,6 +580,8 @@ struct radiant_sched_stats {
 	uint32_t book_busy;
 	uint32_t book_refused;
 	uint32_t book_r1_cut;
+	/* A booking put off to the pass after the armed operation. */
+	uint32_t book_spared;
 	/* ADR 0021: a booking's start came close with nothing armed into it.
 	 * saved: the forced pass armed its operation in time. late: the slot
 	 * was still wanted and could not be armed - a live slot lost. orphan:
