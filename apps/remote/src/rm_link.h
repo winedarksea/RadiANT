@@ -206,6 +206,13 @@ struct rm_link {
  * observer period, 8190 for the standby-grid kinds. `fallback` otherwise. */
 uint16_t rm_period_for(uint8_t device_type, uint16_t fallback);
 
+/* The period to open the pairing's channel with. Every open is for a press,
+ * a join or a pairing, so on the standby grid (one message = one step of
+ * 8190 counts) it is the component's awake rate, 273 counts: a reply slot
+ * and a chance of the answer every 8.3 ms. `p->period` stays the message
+ * period, which the waits are counted in. */
+uint16_t rm_channel_period(const struct rm_pairing *p, uint16_t fallback);
+
 /* `restored`: the stored pairing, or NULL. `controls`: this remote's
  * controls, in the order of its description. */
 void rm_link_init(struct rm_link *l, const struct rm_io *io,

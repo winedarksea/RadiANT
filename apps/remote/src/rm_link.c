@@ -33,6 +33,14 @@ uint16_t rm_period_for(uint8_t device_type, uint16_t fallback)
 	}
 }
 
+uint16_t rm_channel_period(const struct rm_pairing *p, uint16_t fallback)
+{
+	if (p->period == RADIANT_ACT_PERIOD_STANDBY) {
+		return RADIANT_ACT_PERIOD_AWAKE;
+	}
+	return p->period != 0u ? p->period : fallback;
+}
+
 static void persist(struct rm_link *l)
 {
 	if (l->io.persist != NULL) {

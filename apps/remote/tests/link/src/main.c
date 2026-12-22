@@ -215,6 +215,19 @@ ZTEST(rm_link, test_period_per_device_type)
 	zassert_equal(rm_period_for(0x7D, 1234), 1234);
 }
 
+/* The channel opens at the awake rate for the standby-grid kinds, whatever
+ * else it is at its message period, and a record without one falls back. */
+ZTEST(rm_link, test_channel_period)
+{
+	struct rm_pairing p = { .period = RADIANT_ACT_PERIOD_STANDBY };
+
+	zassert_equal(rm_channel_period(&p, 1), RADIANT_ACT_PERIOD_AWAKE);
+	p.period = 4096u;
+	zassert_equal(rm_channel_period(&p, 1), 4096);
+	p.period = 0u;
+	zassert_equal(rm_channel_period(&p, 8192), 8192);
+}
+
 /* The window, the join with its description, and the slot at the
  * component: rider, keyed, its description revision held. */
 ZTEST(rm_link, test_pair_and_join)

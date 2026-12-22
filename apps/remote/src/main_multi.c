@@ -326,8 +326,8 @@ static int channel_open(uint8_t ch)
 		}
 	}
 	if (rc == 0) {
-		rc = radiant_ant_channel_period_set(ch, p->period != 0u ? p->period
-									: CONFIG_REMOTE_PERIOD);
+		rc = radiant_ant_channel_period_set(
+			ch, rm_channel_period(p, CONFIG_REMOTE_PERIOD));
 	}
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(ch, 57u);
