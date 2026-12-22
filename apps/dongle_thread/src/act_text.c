@@ -101,6 +101,74 @@ static size_t trim(const char *p, size_t len)
 	return len;
 }
 
+/* "id=<n>" in [0, 65535], as act_kind_command() takes it: 1 it is one, 0
+ * not an id=, -EINVAL a bad one. */
+static int id_token(const char *t, size_t tl, int32_t *id)
+{
+	uint32_t v = 0u;
+
+	if (tl < 3u || memcmp(t, "id=", 3u) != 0) {
+		return 0;
+	}
+	if (tl == 3u || tl > 8u) {
+		return -EINVAL;
+	}
+	for (size_t i = 3u; i < tl; i++) {
+		if (t[i] < '0' || t[i] > '9') {
+			return -EINVAL;
+		}
+		v = v * 10u + (uint32_t)(t[i] - '0');
+	}
+	if (v > 0xFFFFu) {
+		return -EINVAL;
+	}
+	*id = (int32_t)v;
+	return 1;
+}
+
+/* The arguments of the dongle's own verbs: "pair [head_unit|coordinator]
+ * [id=<n>]" (role != NULL) and "forget [id=<n>]". The id is taken first,
+ * so that a refusal still carries it, as a component command's does: a
+ * "pair id=7" refused for want of it was answered "pair refused 0" with
+ * no id, and the id never reached the pairing's later results. */
+static int own_verb_args(const char *rest, size_t rl, uint8_t *role, struct act_text_req *r)
+{
+	const char *q = rest;
+	size_t ql = rl;
+	const char *w;
+	size_t wl;
+	bool have_role = false;
+	bool have_id = false;
+	int32_t id = -1;
+
+	while (act_token(&q, &ql, &w, &wl)) {
+		if (id_token(w, wl, &id) > 0) {
+			r->id = id;
+		}
+	}
+	while (act_token(&rest, &rl, &w, &wl)) {
+		int t = id_token(w, wl, &id);
+
+		if (t < 0 || (t > 0 && have_id)) {
+			return -EINVAL;
+		}
+		if (t > 0) {
+			have_id = true;
+			continue;
+		}
+		if (role == NULL || have_role) {
+			return -EINVAL;
+		}
+		if (act_word_is(w, wl, "coordinator")) {
+			*role = RADIANT_ACT_ROLE_COORDINATOR;
+		} else if (!act_word_is(w, wl, "head_unit")) {
+			return -EINVAL;
+		}
+		have_role = true;
+	}
+	return 0;
+}
+
 int act_text_component(const char *p, size_t len, const struct act_kind *k, uint8_t seq,
 		       struct act_text_req *r)
 {
@@ -123,22 +191,12 @@ int act_text_component(const char *p, size_t len, const struct act_kind *k, uint
 	(void)snprintf(r->name, sizeof(r->name), "%.*s", (int)MIN_LEN(wl, sizeof(r->name) - 1u), w);
 	if (act_word_is(w, wl, "forget")) {
 		r->op = ACT_TEXT_FORGET;
-		return act_token(&rest, &rl, &w, &wl) ? -EINVAL : 0;
+		return own_verb_args(rest, rl, NULL, r);
 	}
 	if (act_word_is(w, wl, "pair")) {
 		r->op = ACT_TEXT_PAIR;
 		r->role = RADIANT_ACT_ROLE_HEAD_UNIT;
-		if (act_token(&rest, &rl, &w, &wl)) {
-			if (act_word_is(w, wl, "coordinator")) {
-				r->role = RADIANT_ACT_ROLE_COORDINATOR;
-			} else if (!act_word_is(w, wl, "head_unit")) {
-				return -EINVAL;
-			}
-			if (act_token(&rest, &rl, &w, &wl)) {
-				return -EINVAL;
-			}
-		}
-		return 0;
+		return own_verb_args(rest, rl, &r->role, r);
 	}
 	n = act_kind_command(k, p, len, ACT_REASON_NONE, seq, r->body, r->name, &r->id);
 	if (n <= 0) {

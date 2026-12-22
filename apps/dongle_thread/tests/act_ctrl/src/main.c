@@ -1332,6 +1332,30 @@ ZTEST(act_text, test_component_payloads)
 	zassert_equal(act_text_component(S("pair observer"), NULL, 0, &r), -EINVAL);
 	zassert_ok(act_text_component(S("forget"), NULL, 0, &r));
 	zassert_equal(r.op, ACT_TEXT_FORGET);
+	zassert_equal(r.id, -1, "no id=");
+	/* the dongle's own verbs take id= as a command does (bench: "pair
+	 * id=962" was refused, and the pairing's results never carry it) */
+	zassert_ok(act_text_component(S("pair id=962"), &act_kind_fan, 0, &r));
+	zassert_equal(r.op, ACT_TEXT_PAIR);
+	zassert_equal(r.role, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_equal(r.id, 962);
+	zassert_ok(act_text_component(S("pair id=7 coordinator"), NULL, 0, &r));
+	zassert_equal(r.role, RADIANT_ACT_ROLE_COORDINATOR);
+	zassert_equal(r.id, 7);
+	zassert_ok(act_text_component(S("pair head_unit id=65535"), NULL, 0, &r));
+	zassert_equal(r.role, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_equal(r.id, 65535);
+	zassert_equal(act_text_component(S("pair observer id=9"), NULL, 0, &r), -EINVAL);
+	zassert_equal(r.id, 9, "a refused pair still carries its id");
+	zassert_equal(act_text_component(S("pair id=65536"), NULL, 0, &r), -EINVAL);
+	zassert_equal(act_text_component(S("pair id="), NULL, 0, &r), -EINVAL);
+	zassert_equal(act_text_component(S("pair id=1 id=2"), NULL, 0, &r), -EINVAL);
+	zassert_equal(act_text_component(S("pair coordinator head_unit"), NULL, 0, &r),
+		      -EINVAL);
+	zassert_ok(act_text_component(S("forget id=12\n"), NULL, 0, &r));
+	zassert_equal(r.op, ACT_TEXT_FORGET);
+	zassert_equal(r.id, 12);
+	zassert_equal(act_text_component(S("forget now"), NULL, 0, &r), -EINVAL);
 	zassert_ok(act_text_component(S("move_to 30 id=4"), &act_kind_fan, 5, &r));
 	zassert_equal(r.op, ACT_TEXT_COMMAND);
 	zassert_equal(r.len, 2, "no reason: left out");

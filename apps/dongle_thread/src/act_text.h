@@ -13,7 +13,8 @@
  *                                            [reason=<0-255>] [id=<n>]"
  *                                            (act_kind_command()); and the
  *                                            dongle's own "pair [head_unit|
- *                                            coordinator]" and "forget"
+ *                                            coordinator] [id=<n>]" and
+ *                                            "forget [id=<n>]"
  *   radiant/<bridge>/<uuid>/act/result  out: "<command> <state> <reason or
  *                                            basis> [id=<n>]", one per state
  *                                            the procedure reports; <state>
