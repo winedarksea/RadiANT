@@ -1931,6 +1931,169 @@ ZTEST(radiant_light_master, test_maker_override)
 	zassert_equal(radiant_light_master_overrides(&lm), 0u);
 }
 
+static void init_brake_only(struct radiant_light_master *m, uint8_t initial_mode)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+
+	c.sync_brake = true;
+	c.auto_intensity = true;
+	c.brake_only_mode = true;
+	c.initial_mode = initial_mode;
+	zassert_equal(radiant_light_master_init(m, &c), 0);
+}
+
+/* Page 1's mode, from the next page 1 sent. */
+static uint8_t page1_mode(struct radiant_light_master *m)
+{
+	struct radiant_profile_light_state st;
+	uint8_t b[8];
+
+	while (next_page(m, b) != RADIANT_PROFILE_LIGHT_PAGE_STATE) {
+	}
+	zassert_equal(radiant_profile_light_decode_state(b, &st), 0);
+	return st.mode;
+}
+
+static void expect_dark(struct radiant_light_master *m)
+{
+	for (uint32_t us = 0u; us < 2000000u; us += 50000u) {
+		zassert_equal(radiant_light_master_output(m, us), RADIANT_PROFILE_LIGHT_LEVEL_OFF,
+			      "lit at %u us", us);
+	}
+}
+
+/* Owner ruling 78: two dark states. Mode 61 is dark, lights for a brake and
+ * goes dark again; mode 0 stays dark whatever comes. Page 1 tells which. */
+ZTEST(radiant_light_master, test_brake_only_mode_and_truly_off)
+{
+	uint8_t b[8];
+
+	init_brake_only(&lm, 0u);
+	send34(&lm, B5(0u, 0u), RADIANT_LIGHT_MODE_BRAKE_ONLY, 0xFFu);
+	zassert_equal(applied_mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(applied_intensity, 0u);
+	zassert_equal(page1_mode(&lm), RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(page1_intensity(&lm), 0u);
+	expect_dark(&lm);
+
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
+	zassert_equal(page1_mode(&lm), RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(page1_intensity(&lm), RADIANT_PROFILE_LIGHT_INTENSITY_BRAKE);
+	send34(&lm, B5(2u, 0u), 0u, 0xFFu);
+	expect_dark(&lm);
+	zassert_equal(page1_intensity(&lm), 0u);
+
+	/* A lost cancel ends too, and the light's own sensor counts. */
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	for (uint32_t k = 0u; k < BRAKE_MSGS; k++) {
+		zassert_equal(radiant_light_master_output(&lm, 0u),
+			      RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
+		radiant_light_master_tick(&lm);
+	}
+	expect_dark(&lm);
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+						    RADIANT_PROFILE_LIGHT_LEVEL_HIGH, 1000u), 0);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
+
+	/* A head unit's plain off, mid-brake: dark, and no brake lights it. */
+	settings(b, 0u, 0u, B5(0u, 0u), 0u, 0xFFu);
+	b[6] = RADIANT_PROFILE_LIGHT_BEAM_OFF;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(page1_mode(&lm), 0u);
+	expect_dark(&lm);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	expect_dark(&lm);
+	zassert_equal(radiant_light_master_override(&lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+						    RADIANT_PROFILE_LIGHT_LEVEL_HIGH, 1000u), 0);
+	expect_dark(&lm);
+	zassert_equal(radiant_light_master_overrides(&lm), 0u);
+	zassert_equal(page1_mode(&lm), 0u);
+	zassert_equal(page1_intensity(&lm), 0u);
+}
+
+/* The mode is kept as any other: through a turn signal, a disconnect and
+ * the controller timeout. No intensity or auto setting gives it a light. */
+ZTEST(radiant_light_master, test_brake_only_mode_is_kept)
+{
+	static const uint8_t disc_all[8] = {0x20, 0x00, 0x04, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+	uint8_t keep[8];
+	uint8_t b[8];
+
+	/* The Edge's Connect asks for steady; this one keeps the mode. */
+	memcpy(keep, edge_connect_main, 8u);
+	keep[2] = 0u;
+	keep[4] &= (uint8_t)~0x18u;
+	init_brake_only(&lm, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(page1_intensity(&lm), 0u);
+	zassert_equal(radiant_light_master_rx(&lm, keep), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_MAIN);
+	send34(&lm, (uint8_t)(B5(0u, 0u) | 0x20u), 0u, 60u);
+	zassert_equal(page1_intensity(&lm), 0u);
+	send34(&lm, B5(0u, 2u), 0u, 0xFFu);
+	zassert_equal(page1_intensity(&lm), 0u);
+	send34(&lm, B5(0u, 1u), 0u, 0xFFu);
+	expect_dark(&lm);
+
+	send34(&lm, B5(0u, 0u), RADIANT_PROFILE_LIGHT_MODE_TURN_L_SELF, 0xFFu);
+	for (uint32_t k = 0u; k < 40u; k++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	expect_dark(&lm);
+
+	zassert_equal(radiant_light_master_rx(&lm, disc_all), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(radiant_light_master_rx(&lm, keep), 0);
+	zassert_equal(lm.role, RADIANT_LIGHT_MAIN);
+	for (uint32_t k = 0u; k <= RADIANT_LIGHT_CONTROLLER_TIMEOUT_MSGS; k++) {
+		radiant_light_master_next(&lm, b);
+	}
+	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+}
+
+/* Page 2 counts it, page 5 says steady with every level off, and the
+ * maker's own modes start below it. Not offered: refused whole. */
+ZTEST(radiant_light_master, test_brake_only_mode_described)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	struct radiant_profile_light_mode_desc d;
+	struct radiant_profile_light_caps caps;
+	uint8_t b[8];
+
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	zassert_equal(radiant_light_master_mode_desc(&lm, RADIANT_LIGHT_MODE_BRAKE_ONLY, &d),
+		      -ENOTSUP);
+	settings(b, 0u, 0u, B5(0u, 0u), RADIANT_LIGHT_MODE_BRAKE_ONLY, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), -ENOTSUP);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_equal(caps.n_modes, 7u);
+
+	c.brake_only_mode = true;
+	c.custom[0].pattern = RADIANT_PROFILE_LIGHT_PATTERN_STEADY;
+	c.n_custom = 1u;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_equal(caps.n_modes, 9u);
+	zassert_equal(radiant_light_master_mode_desc(&lm, RADIANT_LIGHT_MODE_BRAKE_ONLY, &d), 0);
+	zassert_equal(radiant_profile_light_encode_mode(&d, b), 0);
+	zassert_equal(b[2], RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(b[3] | b[4] | b[5] | b[6] | b[7], 0u);
+	zassert_equal(radiant_light_master_mode_desc(&lm, 60u, &d), 0);
+	send34(&lm, B5(0u, 0u), 60u, 0xFFu);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+		      "a maker's steady mode with no level is still lit");
+
+	c.beacon_modes = false;
+	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+}
+
 /* The LED's 32-bit sample from the pattern copy gives what the descriptor
  * gives, in every mode, across ticks, phase moves and long gaps. */
 ZTEST(radiant_light_master, test_level_fast_path_matches_the_descriptor)

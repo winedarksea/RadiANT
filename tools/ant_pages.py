@@ -6336,6 +6336,7 @@ def lgt_from_shared(p: bytes) -> bytes:
 
 LGT_MODE_BEACON = 63
 LGT_MODE_BEACON_STEADY = 62
+LGT_MODE_BRAKE_ONLY = 61            # dark until a brake (brake_only_mode)
 LGT_PAGE_PHASE = 0xF8              # RadiANT phase marker, 0x24 at address 0
 LGT_PHASE_SIGNATURE = 0x52
 LGT_PHASE_VERSION = 0x01
@@ -6952,15 +6953,17 @@ class LightMaster:
                  model_number=1, sw_main=1, sw_supplemental=0xFF,
                  serial_number=0xFFFFFFFF, device_number=1, trans_type=0x05,
                  controller_timeout_msgs=0, group_sync=False, sync_brake=False,
-                 auto_intensity=False, brake_timeout_ms=0):
+                 auto_intensity=False, brake_timeout_ms=0, brake_only_mode=False):
         _lgt_type(light_type)
         if (std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM
                 or not 1 <= battery <= 7 or beacon_level > LGT_LEVEL_HIGH
-                or device_number == 0 or not 0 <= brake_timeout_ms <= 0xFFFF):
+                or device_number == 0 or not 0 <= brake_timeout_ms <= 0xFFFF
+                or (brake_only_mode and not beacon_modes)):
             raise ValueError("bad light configuration")
         self.light_type, self.std_modes = light_type, std_modes
         self.beacon_modes, self.beacon_level_cfg = beacon_modes, beacon_level
-        first = 61 if beacon_modes else 63
+        self.brake_only_mode = brake_only_mode
+        first = self._first_custom()
         self.custom = []
         for i, c in enumerate(custom):
             d = dict(c, mode=first - i)
@@ -7022,7 +7025,11 @@ class LightMaster:
 
     # -- modes --
     def _first_custom(self) -> int:
-        return 61 if self.beacon_modes else 63
+        return 60 if self.brake_only_mode else 61 if self.beacon_modes else 63
+
+    def _unlit(self, mode: int) -> bool:
+        """No light of its own: off, or mode 61 (an override shows)."""
+        return mode == 0 or (self.brake_only_mode and mode == LGT_MODE_BRAKE_ONLY)
 
     def mode_supported(self, mode: int) -> bool:
         if mode == 0:
@@ -7031,11 +7038,13 @@ class LightMaster:
             return bool(self.std_modes & (1 << mode))
         if self.beacon_modes and mode in (LGT_MODE_BEACON, LGT_MODE_BEACON_STEADY):
             return True
+        if self.brake_only_mode and mode == LGT_MODE_BRAKE_ONLY:
+            return True
         return 0 <= self._first_custom() - mode < len(self.custom)
 
     def n_modes(self) -> int:
         return (bin(self.std_modes).count("1") + (2 if self.beacon_modes else 0)
-                + len(self.custom))
+                + (1 if self.brake_only_mode else 0) + len(self.custom))
 
     def _beacon_level(self) -> int:
         if self.beacon_level_cfg:
@@ -7049,7 +7058,9 @@ class LightMaster:
         d = dict(pattern=LGT_PATTERN_STEADY, segment_10ms=0, duration_s=0,
                  colour=0, seg=[0] * LGT_SEGMENTS)
         beacon = self.beacon_modes and mode in (LGT_MODE_BEACON, LGT_MODE_BEACON_STEADY)
-        if mode > LGT_MODE_STANDARD_LAST and not beacon:
+        if self._unlit(mode):
+            pass                                 # 61: steady, every level off
+        elif mode > LGT_MODE_STANDARD_LAST and not beacon:
             # Without the Beacon pair, 63 and 62 are the maker's own.
             c = self.custom[self._first_custom() - mode]
             d.update(pattern=c["pattern"], segment_10ms=c.get("segment_10ms", 0),
@@ -7081,9 +7092,8 @@ class LightMaster:
                                segment_10ms=d["segment_10ms"],
                                duration_s=d["duration_s"], colour=d["colour"])
 
-    @staticmethod
-    def _default_intensity(mode: int) -> int:
-        if mode == 0:
+    def _default_intensity(self, mode: int) -> int:
+        if self._unlit(mode):
             return 0
         return (100, 80, 60, 40, 20)[mode - 1] if mode <= 5 else 100
 
@@ -7095,7 +7105,7 @@ class LightMaster:
         self.event_left = LGT_EVENT_REPEATS
 
     def _auto_shown(self) -> bool:
-        return self.auto_intensity and self.auto_on and self.mode != 0
+        return self.auto_intensity and self.auto_on and not self._unlit(self.mode)
 
     def _output(self) -> None:
         self.applied.append((self.mode, self.high_beam,
@@ -7139,7 +7149,7 @@ class LightMaster:
             self.phase_origin, self.phase_cnt, self.hold_left = self.tick_n, 0, 0
             self.corr_set, self.drift = False, 0
         if mode == 0:
-            # Off stays dark: a brake under way does not come back with the
+            # Truly off (not mode 61): a brake under way does not come back with the
             # next lit mode.
             self.ovr_left[LGT_OVR_BRAKE] = self.ovr_left[LGT_OVR_BRAKE_LOCAL] = 0
 
@@ -7301,7 +7311,7 @@ class LightMaster:
                 if self.beam and s["beam"] != LGT_BEAM_KEEP:
                     self.high_beam = s["beam"] == 3
             if (self.intensity_capable and s["adjust_intensity"]
-                    and s["adjustment"] <= 100 and self.mode):
+                    and s["adjustment"] <= 100 and not self._unlit(self.mode)):
                 self.intensity = s["adjustment"]
                 # A rider's chosen level ends auto (unless this same command
                 # turns auto on).
@@ -7705,7 +7715,7 @@ class LightMaster:
         """(level, segment) `us` after the last tick; a hold keeps a lit
         segment on for longer."""
         d = self.mode_desc(self.mode) if self.mode else None
-        if d is None:
+        if d is None or self._unlit(self.mode):
             return LGT_LEVEL_OFF, 0
         if d["pattern"] == LGT_PATTERN_STEADY:
             return (d["seg"][0] or LGT_LEVEL_HIGH), 0

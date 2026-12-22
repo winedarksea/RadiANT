@@ -54,7 +54,17 @@ static bool type_ok(uint8_t t)
 
 static uint8_t first_custom(const struct radiant_light_master *m)
 {
-	return m->cfg.beacon_modes ? 61u : 63u;
+	if (m->cfg.brake_only_mode) {
+		return RADIANT_LIGHT_MODE_BRAKE_ONLY - 1u;
+	}
+	return m->cfg.beacon_modes ? RADIANT_LIGHT_MODE_BEACON_STEADY - 1u : 63u;
+}
+
+/* A mode with no light of its own: off, or mode 61 (an override shows). */
+static bool unlit(const struct radiant_light_master *m, uint8_t mode)
+{
+	return mode == 0u ||
+	       (m->cfg.brake_only_mode && mode == RADIANT_LIGHT_MODE_BRAKE_ONLY);
 }
 
 static bool mode_supported(const struct radiant_light_master *m, uint8_t mode)
@@ -67,6 +77,9 @@ static bool mode_supported(const struct radiant_light_master *m, uint8_t mode)
 	}
 	if (m->cfg.beacon_modes &&
 	    (mode == RADIANT_LIGHT_MODE_BEACON || mode == RADIANT_LIGHT_MODE_BEACON_STEADY)) {
+		return true;
+	}
+	if (m->cfg.brake_only_mode && mode == RADIANT_LIGHT_MODE_BRAKE_ONLY) {
 		return true;
 	}
 	return mode <= first_custom(m) &&
@@ -82,7 +95,8 @@ static uint8_t n_modes(const struct radiant_light_master *m)
 			n++;
 		}
 	}
-	return (uint8_t)(n + (m->cfg.beacon_modes ? 2u : 0u) + m->cfg.n_custom);
+	return (uint8_t)(n + (m->cfg.beacon_modes ? 2u : 0u) +
+			 (m->cfg.brake_only_mode ? 1u : 0u) + m->cfg.n_custom);
 }
 
 static uint8_t beacon_level(const struct radiant_light_master *m)
@@ -115,7 +129,11 @@ int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t
 	memset(out, 0, sizeof(*out));
 	beacon = m->cfg.beacon_modes && (mode == RADIANT_LIGHT_MODE_BEACON ||
 					 mode == RADIANT_LIGHT_MODE_BEACON_STEADY);
-	if (mode > RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST && !beacon) {
+	if (unlit(m, mode)) {
+		/* Mode 61: steady, every level off. A defined pattern may not
+		 * be all off (7.8.6.1). */
+		out->pattern = RADIANT_PROFILE_LIGHT_PATTERN_STEADY;
+	} else if (mode > RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST && !beacon) {
 		/* Without the Beacon pair, 63 and 62 are the maker's own. */
 		*out = m->cfg.custom[first_custom(m) - mode];
 	} else if (beacon) {
@@ -161,11 +179,11 @@ int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t
 	return 0;
 }
 
-static uint8_t default_intensity(uint8_t mode)
+static uint8_t default_intensity(const struct radiant_light_master *m, uint8_t mode)
 {
 	static const uint8_t steady[5] = { 100u, 80u, 60u, 40u, 20u };
 
-	if (mode == 0u) {
+	if (unlit(m, mode)) {
 		return 0u;
 	}
 	if (mode <= RADIANT_PROFILE_LIGHT_MODE_STEADY_20) {
@@ -181,7 +199,7 @@ static void event(struct radiant_light_master *m)
 
 static bool auto_shown(const struct radiant_light_master *m)
 {
-	return m->cfg.auto_intensity && m->auto_on && m->mode != 0u;
+	return m->cfg.auto_intensity && m->auto_on && !unlit(m, m->mode);
 }
 
 static void output(struct radiant_light_master *m)
@@ -232,7 +250,7 @@ static void pat_fill(const struct radiant_light_master *m, struct radiant_light_
 
 	memset(p, 0, sizeof(*p));
 	p->mode = m->mode;
-	if (m->mode == 0u || radiant_light_master_mode_desc(m, m->mode, &d) != 0) {
+	if (unlit(m, m->mode) || radiant_light_master_mode_desc(m, m->mode, &d) != 0) {
 		p->steady = RADIANT_PROFILE_LIGHT_LEVEL_OFF;
 	} else if (d.pattern == RADIANT_PROFILE_LIGHT_PATTERN_STEADY) {
 		p->steady = d.seg[0] != 0u ? d.seg[0] : RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
@@ -296,7 +314,7 @@ static void set_mode(struct radiant_light_master *m, uint8_t mode)
 		m->prev_intensity = m->intensity;
 	}
 	m->mode = mode;
-	m->intensity = default_intensity(mode);
+	m->intensity = default_intensity(m, mode);
 	m->mode_start = m->tick;
 	if ((m->role == RADIANT_LIGHT_UNCONNECTED ||
 	     (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries == 0u)) && !group_on(m)) {
@@ -312,7 +330,7 @@ static void set_mode(struct radiant_light_master *m, uint8_t mode)
 		m->drift = 0;
 	}
 	if (mode == 0u) {
-		/* Off stays dark: a brake under way does not come back with
+		/* Truly off (not mode 61): a brake under way does not come back with
 		 * the next lit mode. */
 		m->ovr_left[RADIANT_LIGHT_OVR_BRAKE] = 0u;
 		m->ovr_left[RADIANT_LIGHT_OVR_BRAKE_LOCAL] = 0u;
@@ -373,7 +391,7 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	    cfg->battery < RADIANT_PROFILE_LIGHT_BATTERY_NEW ||
 	    cfg->battery > RADIANT_PROFILE_LIGHT_BATTERY_INVALID ||
 	    cfg->beacon_level > RADIANT_PROFILE_LIGHT_LEVEL_HIGH ||
-	    cfg->device_number == 0u) {
+	    cfg->device_number == 0u || (cfg->brake_only_mode && !cfg->beacon_modes)) {
 		return -EINVAL;
 	}
 	memset(m, 0, sizeof(*m));
@@ -394,7 +412,7 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	m->battery = cfg->battery;
 	m->mode = cfg->initial_mode;
 	m->prev_mode = cfg->initial_mode;
-	m->intensity = default_intensity(cfg->initial_mode);
+	m->intensity = default_intensity(m, cfg->initial_mode);
 	m->prev_intensity = m->intensity;
 	m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
 	if (m->cfg.brake_timeout_ms == 0u) {
@@ -624,7 +642,7 @@ static int apply_settings(struct radiant_light_master *m,
 			}
 		}
 		if (m->cfg.intensity_capable && s->adjust_intensity &&
-		    s->adjustment <= 100u && m->mode != 0u) {
+		    s->adjustment <= 100u && !unlit(m, m->mode)) {
 			m->intensity = s->adjustment;
 			/* A rider's chosen level ends auto (unless this same
 			 * command turns auto on). */

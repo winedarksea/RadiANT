@@ -5039,6 +5039,46 @@ class TestLightMaster(unittest.TestCase):
         m.override(2, ap.LGT_LEVEL_LOW, 100)
         self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
 
+    def test_brake_only_mode_and_truly_off(self):
+        """Owner ruling 78: mode 61 is dark except for a brake; mode 0 is
+        dark whatever comes."""
+        def dark(m):
+            return not any(m.output(us) for us in range(0, 2000000, 50000))
+        m = self.tail(sync_brake=True, auto_intensity=True, brake_only_mode=True)
+        only = ap.LGT_MODE_BRAKE_ONLY
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, only, index=0)))
+        self.assertEqual(ap.decode_lgt_state(m._page1())["mode"], only)
+        self.assertEqual((self.intensity(m), dark(m)), (0, True))
+        self.assertTrue(m.rx(ap.encode_lgt_settings(0, 0, 5, brake_setting=1)))
+        self.assertEqual((m.mode, m.output(0)), (only, ap.LGT_LEVEL_HIGH))
+        self.assertEqual(self.intensity(m), ap.LGT_INTENSITY_BRAKE)
+        self.assertTrue(m.rx(ap.encode_lgt_settings(0, 0, 6, brake_setting=2)))
+        self.assertEqual((self.intensity(m), dark(m)), (0, True))
+        self.assertTrue(m.rx(ap.encode_lgt_settings(0, 0, 7, auto_setting=2)))
+        self.assertTrue(m.rx(ap.encode_lgt_settings(0, 0, 8, adjust_intensity=True,
+                                                    adjustment=60)))
+        self.assertEqual((self.intensity(m), dark(m)), (0, True))
+        m.override(ap.LGT_OVR_BRAKE_LOCAL, ap.LGT_LEVEL_HIGH, 1000)
+        self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
+        # A head unit's plain off.
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0)))
+        self.assertTrue(m.rx(ap.encode_lgt_settings(0, 0, 9, brake_setting=1)))
+        m.override(ap.LGT_OVR_BRAKE_LOCAL, ap.LGT_LEVEL_HIGH, 1000)
+        self.assertEqual((m.mode, m.overrides(), self.intensity(m), dark(m)), (0, 0, 0, True))
+
+    def test_brake_only_mode_described(self):
+        m = self.tail()
+        self.assertFalse(m.rx(self.settings(self.OFF_ALL, 61, index=0)), "not offered")
+        n = m.n_modes()
+        m = self.tail(brake_only_mode=True, custom=[dict(pattern=ap.LGT_PATTERN_STEADY)])
+        self.assertEqual(m.n_modes(), n + 2)
+        self.assertEqual(m._mode_page(61), bytes([5, 0, 61, 0, 0, 0, 0, 0]))
+        self.assertIsNotNone(m.mode_desc(60), "the maker's own start below it")
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, 60, index=0)))
+        self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
+        with self.assertRaises(ValueError):
+            self.tail(brake_only_mode=True, beacon_modes=False)
+
     def test_main_forwards_a_brake_to_its_secondaries(self):
         m = self.tail(initial_mode=6, sync_brake=True)
         self.connect_main(m, 1)

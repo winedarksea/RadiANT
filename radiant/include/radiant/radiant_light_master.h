@@ -24,6 +24,9 @@
  * RadiANT conventions beyond the spec (docs/device-profiles.md 3.21):
  * - Beacon modes 63 ("Beacon": 100 ms pulse, 1 s period) and 62 ("Beacon +
  *   steady"), described exactly by page 5, optional (cfg.beacon_modes).
+ * - Custom mode 61 ("Brake only"), optional (cfg.brake_only_mode): dark until
+ *   a brake lights it, then dark again. Mode 0 is truly off: no brake and no
+ *   other override lights it.
  * - Standard flash modes always run at the spec's nominal segment times.
  * - A network clock: page 0xF8 on the shared channel at address 0 carries
  *   the main light's message count, and every RadiANT light of the network
@@ -63,6 +66,7 @@ extern "C" {
 /* RadiANT custom modes (5.3: custom modes count down from 63, no gaps). */
 #define RADIANT_LIGHT_MODE_BEACON        63u
 #define RADIANT_LIGHT_MODE_BEACON_STEADY 62u
+#define RADIANT_LIGHT_MODE_BRAKE_ONLY    61u
 
 /* The phase marker: a manufacturer-range page on the 0x24 shared channel,
  * address 0. Shared layout: [0] address 0, [1] 0xF8, [2] 'R' (0x52),
@@ -160,7 +164,11 @@ struct radiant_light_master_cfg {
 	/* Beacon pulse level: 0 = the default (HIGH; MED for a headlight, to
 	 * limit dazzle), else RADIANT_PROFILE_LIGHT_LEVEL_*. */
 	uint8_t  beacon_level;
-	/* Maker custom modes, numbered down from 61 (beacon on) or 63. */
+	/* Offer mode 61: no pattern, overrides (a brake) still show. Needs
+	 * beacon_modes, so that the numbers have no gap (5.3). */
+	bool     brake_only_mode;
+	/* Maker custom modes, numbered down from 63, or from 61 with
+	 * beacon_modes, or from 60 with brake_only_mode too. */
 	struct radiant_profile_light_mode_desc custom[RADIANT_LIGHT_MAX_CUSTOM];
 	uint8_t  n_custom;
 	bool     radar_supported;
@@ -299,7 +307,8 @@ struct radiant_light_master {
 };
 
 /* -EINVAL for a NULL argument, a reserved light type, more custom modes
- * than fit, a custom mode that does not encode, an initial mode the light
+ * than fit, a custom mode that does not encode, brake_only_mode without
+ * beacon_modes, an initial mode the light
  * does not support, a battery level outside 1-7 (Table 7-6), a beacon level
  * above HIGH, or device number 0. */
 int radiant_light_master_init(struct radiant_light_master *m,
