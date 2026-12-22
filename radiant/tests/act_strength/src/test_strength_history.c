@@ -476,6 +476,67 @@ ZTEST(strength_history, test_request_with_a_full_queue)
 	zassert_equal(rig.e.dropped, 0);
 }
 
+/* Live values that come faster than the link takes them (a 1 s interval, 3
+ * values an event): the queue never empties, and the history goes on - one
+ * record after at most the live values the queue holds. */
+ZTEST(strength_history, test_progress_beside_too_many_live_values)
+{
+	static const uint8_t v[RADIANT_STRENGTH_DATA_LEN];
+	int waited = 0;
+	int before;
+
+	start(8, 8);
+	zassert_ok(radiant_ble_ecomp_notify_data(&rig.e, 0, v, sizeof(v)));
+	zassert_equal(report_all(F_ATT), 0);
+	for (int s = 0; cl.responses == 0; s++) {
+		zassert_true(s < 1000, "%d records after %d s", cl.nstored, s);
+		for (int i = 0; i < 5; i++) {
+			(void)radiant_ble_ecomp_notify_data(&rig.e, 0, v,
+							    sizeof(v));
+		}
+		for (int i = 0; i < 3; i++) {
+			before = cl.live_data;
+			zassert_true(pop_one());
+			waited = cl.live_data > before ? waited + 1 : 0;
+			zassert_true(waited <= RADIANT_BLE_ECOMP_QUEUE -
+						       RADIANT_BLE_ECOMP_RECORD_ROOM);
+		}
+	}
+	expect_response(1, SUCCESS);
+	want_attempts(0, 63);
+	expect_records(want, nwant);
+	zassert_true(cl.live_data > 64, "live values go on too");
+}
+
+/* The same with live attempts, none dropped: a stored record goes between
+ * two of them, never inside one (take() checks every part). */
+ZTEST(strength_history, test_records_never_cut_into_each_other)
+{
+	int live = 0;
+
+	for (int at = 0; at < 8; at++) {
+		start(8, 4);
+		attempt();
+		live = 1;
+		(void)pop_n(at);
+		zassert_equal(request(0, 1, RADIANT_ACT_RACP_OP_GE, F_ATT, 28, -1), 0);
+		while (cl.responses == 0) {
+			zassert_true(live < 31, "%d records", cl.nstored);
+			while (rig.e.q_n <= 8u) {
+				attempt();
+				live++;
+			}
+			(void)pop_n(1);
+		}
+		drain();
+		expect_response(1, SUCCESS);
+		want_attempts(28, 32);
+		expect_records(want, nwant);
+		zassert_equal(cl.live_att, live);
+		zassert_equal(rig.e.dropped, 0);
+	}
+}
+
 /* ── The store moves on ─────────────────────────────────────────────────── */
 
 /* An attempt evicted before its turn is left out, the rest is sent once
@@ -518,14 +579,11 @@ ZTEST(strength_history, test_attempts_evicted_after_they_were_sent)
 ZTEST(strength_history, test_everything_evicted)
 {
 	start(8, 8);
-	zassert_equal(request(0, 1, RADIANT_ACT_RACP_OP_LE, F_ATT, 4, -1), 0);
-	for (int i = 0; i < 6; i++) {
-		attempt();
-		/* the live values alone would fill the queue */
-		while (rig.e.q_n > 0u) {
-			zassert_true(pop_one());
-		}
+	zassert_equal(request(0, 1, RADIANT_ACT_RACP_OP_LE, F_ATT, 2, -1), 0);
+	for (int i = 0; i < 4; i++) {
+		attempt();             /* before the transfer's first turn */
 	}
+	zassert_equal(rig.e.dropped, 0);
 	drain();
 	expect_response(1, NOT_COMPLETED);
 	zassert_equal(cl.nstored, 0);
@@ -565,14 +623,18 @@ ZTEST(strength_history, test_set_evicted_during_a_set_transfer)
 ZTEST(strength_history, test_attempts_evicted_during_a_set_transfer)
 {
 	start(7, 9);                   /* 63 attempts */
+	attempt();                     /* 64, the last in an open set */
+	rig_drain(&rig);
 	zassert_equal(report_all(F_SET), 0);
 	pop_records(3);                /* 0 to 2 */
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 5; i++) {
 		attempt();             /* evicts 0 to 4 */
-		while (rig.e.q_n > 0u) {
-			zassert_true(pop_one());
+		if (i == 0) {          /* room, within the live values' turn */
+			(void)pop_n(3);
 		}
 	}
+	zassert_equal(cl.nstored, 3);
+	zassert_equal(rig.e.dropped, 0);
 	drain();
 	expect_response(1, NOT_COMPLETED);
 	want_attempts(0, 2);

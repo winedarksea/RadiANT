@@ -882,4 +882,57 @@ ZTEST(ecomp_flow, test_queue_overflow_is_counted)
 	zassert_equal(fx_drain(), RADIANT_BLE_ECOMP_QUEUE);
 }
 
+/* ── A RACP transfer on a slow link (23.6) ─────────────────────────────── */
+
+static const uint8_t REPORT_ALL[] = { 1, RADIANT_ACT_RACP_OP_ALL };
+
+/* Link 0 paired, a full event store. */
+static void slow_link(void)
+{
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	for (int k = 0; k < 20; k++) {
+		(void)radiant_act_log_event(&fx.core, RADIANT_ACT_EV_CALIBRATION,
+					    NULL, 0);
+	}
+	fx_clear();
+}
+
+/* Values that never let the queue empty do not hold up an event report. */
+ZTEST(ecomp_flow, test_event_report_beside_constant_live_values)
+{
+	static const uint8_t v[2];
+	struct radiant_ble_ecomp_msg m;
+	int events = 0;
+	int pops = 0;
+
+	slow_link();
+	zassert_ok(radiant_ble_ecomp_notify_data(&fx.e, 0, v, sizeof(v)));
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	do {
+		zassert_true(pops++ < 1000, "%d events", events);
+		zassert_ok(radiant_ble_ecomp_notify_data(&fx.e, 0, v, sizeof(v)));
+		zassert_true(radiant_ble_ecomp_pop(&fx.e, &m));
+		events += m.chr == CHR(EVENT) && m.link == 0u;
+	} while (m.chr != CHR(RACP));
+	zassert_equal(events, RADIANT_ACT_EVENT_RING);
+	zassert_equal(m.data[3], RADIANT_ACT_RACP_SUCCESS);
+}
+
+/* A response is handed over, not queued: live values cannot push it out. */
+ZTEST(ecomp_flow, test_live_values_leave_room_during_a_transfer)
+{
+	static const uint8_t v[2];
+
+	slow_link();
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	for (int k = 0; k < RADIANT_BLE_ECOMP_QUEUE; k++) {
+		(void)radiant_ble_ecomp_notify_data(&fx.e, 0, v, sizeof(v));
+	}
+	zassert_equal(fx.e.q_n, RADIANT_BLE_ECOMP_QUEUE - RADIANT_BLE_ECOMP_RECORD_ROOM);
+	zassert_equal(fx.e.dropped, RADIANT_BLE_ECOMP_RECORD_ROOM);
+	(void)fx_drain();
+	zassert_equal(count(0, CHR(RACP)), 1);
+}
+
 ZTEST_SUITE(ecomp_flow, NULL, NULL, NULL, NULL, NULL);

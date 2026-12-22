@@ -1129,8 +1129,11 @@ filter-type byte names the stream, and without it they mean events.
   record never comes. A client that gets 8 may ask again.
 - A record, once begun, is sent whole, as it was when it was begun, and
   no other record, live or stored, goes between its notifications on that
-  link (*Reassembly*, above). Between two stored records everything live
-  goes first, so a live value waits behind one stored record at most.
+  link (*Reassembly*, above). Stored records and live values take turns:
+  after a stored record goes everything live that was queued by then, then
+  the next stored record. So a live value waits behind one stored record at
+  most, and a stored record behind one queue of live values, however fast
+  they come.
 - One transfer runs at a time. Another request, from any client, is
   answered with the ATT error *Procedure Already in Progress* (`0xFE`).
   *Abort* from the client that asked ends the transfer after the record

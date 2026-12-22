@@ -60,8 +60,10 @@ config RADIANT_BLE_ECOMP_EXTRA_DATA
 
 config RADIANT_BLE_ECOMP_QUEUE
 	int "outbound notifications and indications queued"
-	range 8 255
+	range 16 255
 	default 32
+	help
+	  During a RACP transfer 8 of them are kept for its next record.
 
 config RADIANT_BLE_ECOMP_FEATURE_MAX
 	int "largest Feature or Data value, bytes"

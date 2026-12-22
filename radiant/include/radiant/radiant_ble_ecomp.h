@@ -151,6 +151,10 @@ uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 #endif
 #endif
 
+/* Queue entries a RACP transfer keeps free of live values: the longest
+ * record (a full attempt is 4 notifications at MTU 23) and an answer. */
+#define RADIANT_BLE_ECOMP_RECORD_ROOM 8u
+
 #define RADIANT_BLE_ECOMP_ALL 0xFFu   /* a message to every subscriber */
 
 /* ── The kernel-free half ───────────────────────────────────────────────── */
@@ -204,8 +208,8 @@ struct radiant_ble_ecomp_kind {
 	 * a transfer (radiant_ble_ecomp_racp_stream()). */
 	uint8_t (*racp)(void *user, struct radiant_ble_ecomp *e, uint8_t link,
 			const struct radiant_ble_ecomp_racp *req);
-	/* The next record of that transfer, asked for each time the queue is
-	 * empty: queue all of its notifications with
+	/* The next record of that transfer: queue all of its notifications
+	 * (at most RADIANT_BLE_ECOMP_RECORD_ROOM) with
 	 * radiant_ble_ecomp_stored() and return 0, or with none left return
 	 * the response code. */
 	uint8_t (*racp_next)(void *user, struct radiant_ble_ecomp *e,
@@ -254,13 +258,17 @@ struct radiant_ble_ecomp {
 
 	/* A RACP report in progress: sent as the queue drains. Events are in
 	 * racp_pages; the kind's records (racp_stream) come from its
-	 * racp_next hook, one whole record into the empty queue at a time. */
+	 * racp_next hook, one whole record at a time. Records and live values
+	 * take turns: after a record, what is queued then goes first
+	 * (racp_turn: that is out, the next record goes now). */
 	bool racp_active;
 	bool racp_stream;
 	uint8_t racp_link;
 	uint8_t racp_opcode;
 	uint8_t racp_n;
 	uint8_t racp_i;
+	bool racp_turn;
+	uint16_t racp_wait;                 /* queued messages still to go first */
 	uint8_t racp_pages[RADIANT_ACT_EVENT_RING][8];
 
 	/* Level 4 for everything (CONFIG_RADIANT_BLE_ECOMP_L4_ALL, 10.2):
@@ -380,8 +388,10 @@ void radiant_ble_ecomp_not_sent(struct radiant_ble_ecomp *e,
 void radiant_ble_ecomp_racp_number(struct radiant_ble_ecomp *e, uint8_t link,
 				  uint16_t count);
 
-/* The glue's drain: the next message (false: none). What is queued goes
- * first, a RACP transfer in progress when the queue is empty; a transfer of
+/* The glue's drain: the next message (false: none). A RACP transfer takes
+ * turns with what is queued: everything queued, then one record, then
+ * everything queued by then, and so on. So a value waits behind one record,
+ * and a record behind one queue of values, however many come. A transfer of
  * the kind's records waits while a bond is to be deleted. `pop_unpair`: the
  * next bond to delete. */
 bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,

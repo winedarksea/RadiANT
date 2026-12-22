@@ -2397,9 +2397,10 @@ notifications (events) or the kind's Data with its *stored* flag (streams).
 A write needs a slot. **Stored records go to the requester only**: they are
 notified only on the connection whose RACP write asked for them, and only
 while that link is bonded and encrypted; no other subscriber receives
-them. They are sent as the link takes them, live values first, so a reply
-can be longer than the device's queue; the response code follows the last
-one (strength section 6.2 has the rules of a kind's stream).
+them. They are sent as the link takes them, in turns with live values (what
+is queued, then one record), so a reply can be longer than the device's
+queue; the response code follows the last one (strength section 6.2 has the
+rules of a kind's stream).
 
 ### 23.7 Feature
 

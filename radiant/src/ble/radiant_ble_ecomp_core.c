@@ -10,7 +10,7 @@
  * _status_record, feature_value and advertising. Where the model has no
  * rule this file adds the specification's: LE Secure Connections only,
  * level 4 checked here and not by the attribute permission (10.2), and
- * the requester-only stored records of 23.6, sent as the queue empties
+ * the requester-only stored records of 23.6, in turns with the queue
  * (the model's queue is unbounded: it sends them all at the request).
  *
  * No kernel call, no allocation, no clock read.
@@ -76,7 +76,10 @@ static void push(struct radiant_ble_ecomp *e, uint8_t link, uint8_t chr,
 		e->dropped++;
 		return;
 	}
-	if (e->q_n >= RADIANT_BLE_ECOMP_QUEUE) {
+	/* during a transfer live values leave room for its next record */
+	if (e->q_n + (e->racp_active && link == RADIANT_BLE_ECOMP_ALL
+			      ? RADIANT_BLE_ECOMP_RECORD_ROOM : 0u) >=
+	    RADIANT_BLE_ECOMP_QUEUE) {
 		e->dropped++;
 		wake(e);
 		return;
@@ -149,6 +152,22 @@ static void drop_head(struct radiant_ble_ecomp *e)
 {
 	e->q_head = (uint16_t)((e->q_head + 1u) % RADIANT_BLE_ECOMP_QUEUE);
 	e->q_n--;
+	if (e->racp_wait > 0u) {
+		e->racp_wait--;
+	}
+}
+
+/* The last `n` messages queued go first, in their order. */
+static void to_front(struct radiant_ble_ecomp *e, uint16_t n)
+{
+	while (n-- > 0u) {
+		struct radiant_ble_ecomp_msg m =
+			e->q[(e->q_head + e->q_n - 1u) % RADIANT_BLE_ECOMP_QUEUE];
+
+		e->q_head = (uint16_t)((e->q_head + RADIANT_BLE_ECOMP_QUEUE - 1u) %
+				       RADIANT_BLE_ECOMP_QUEUE);
+		e->q[e->q_head] = m;
+	}
 }
 
 bool radiant_ble_ecomp_is_stored(const struct radiant_ble_ecomp_msg *m)
@@ -159,10 +178,11 @@ bool radiant_ble_ecomp_is_stored(const struct radiant_ble_ecomp_msg *m)
 	       m->len <= RADIANT_BLE_ECOMP_VALUE_MIN;
 }
 
+/* The next queued message; during a transfer only of the racp_wait first. */
 static bool pop_queued(struct radiant_ble_ecomp *e,
 		       struct radiant_ble_ecomp_msg *out)
 {
-	while (e->q_n > 0u) {
+	while (e->q_n > 0u && (!e->racp_active || e->racp_wait > 0u)) {
 		const struct radiant_ble_ecomp_msg *m = &e->q[e->q_head];
 
 		if (m->link == RADIANT_BLE_ECOMP_ALL &&
@@ -208,6 +228,7 @@ static bool pop_queued(struct radiant_ble_ecomp *e,
 bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 			   struct radiant_ble_ecomp_msg *out)
 {
+	uint16_t n;
 	uint8_t code;
 
 	for (;;) {
@@ -219,42 +240,58 @@ bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 		}
 		if (!link_trusted(e, e->racp_link)) {
 			e->racp_active = false;
+			continue;
+		}
+		/* Turns: what is queued now, then one record ahead of what
+		 * came meanwhile. The messages of one value are queued in one
+		 * hold of the lock, so neither turn cuts into a record
+		 * (strength 6.2, Reassembly). A revocation waits for what is
+		 * queued, not for a history. */
+		if (!e->racp_turn ||
+		    (e->racp_stream && e->q_n > 0u &&
+		     (e->unpair_n > 0u || e->sweep ||
+		      e->q_n + RADIANT_BLE_ECOMP_RECORD_ROOM >
+			      RADIANT_BLE_ECOMP_QUEUE))) {
+			e->racp_turn = true;
+			e->racp_wait = e->q_n;
+			continue;
+		}
+		if (e->racp_stream && (e->unpair_n > 0u || e->sweep)) {
 			return false;
 		}
+		e->racp_turn = false;
 		if (!e->racp_stream) {
 			break;
 		}
-		/* a revocation waits for what is queued, not for a history */
-		if (e->unpair_n > 0u || e->sweep) {
-			return false;
-		}
-		/* one whole record into the empty queue: its notifications
-		 * stay together (strength 6.2, Reassembly), and live values
-		 * wait behind one record at most, with the queue's room */
+		n = e->q_n;
 		code = e->kind->racp_next(e->kind->user, e, e->racp_link);
-		if (code == 0u && e->q_n > 0u) {
+		if (code == 0u && e->q_n > n) {
+			n = (uint16_t)(e->q_n - n);
+			to_front(e, n);
+			e->racp_wait = n;
 			continue;
 		}
-		e->racp_active = false;
-		racp_answer(e, e->racp_link, e->racp_opcode,
-			    code != 0u ? code
-				       : RADIANT_BLE_ECOMP_RACP_NOT_COMPLETED);
+		goto response;
 	}
-	out->link = e->racp_link;
 	if (e->racp_i < e->racp_n) {
+		out->link = e->racp_link;
 		out->chr = CHR(EVENT);
 		out->len = 7;
 		memcpy(out->data, &e->racp_pages[e->racp_i++][1], 7);
 		return true;
 	}
+	code = e->racp_n > 0u ? RADIANT_ACT_RACP_SUCCESS
+			      : RADIANT_ACT_RACP_NO_RECORDS;
+response:
+	/* handed over, not queued: a full queue cannot lose it */
 	e->racp_active = false;
+	out->link = e->racp_link;
 	out->chr = CHR(RACP);
 	out->len = 4;
 	out->data[0] = RADIANT_BLE_ECOMP_RACP_RESPONSE;
 	out->data[1] = 0;
 	out->data[2] = e->racp_opcode;
-	out->data[3] = e->racp_n > 0u ? RADIANT_ACT_RACP_SUCCESS
-				      : RADIANT_ACT_RACP_NO_RECORDS;
+	out->data[3] = code != 0u ? code : RADIANT_BLE_ECOMP_RACP_NOT_COMPLETED;
 	return true;
 }
 
@@ -763,6 +800,8 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 		}
 		/* the records, then the response, as the queue drains */
 		e->racp_active = true;
+		e->racp_turn = false;
+		e->racp_wait = 0;
 		e->racp_stream = false;
 		e->racp_link = link;
 		e->racp_opcode = req.opcode;
@@ -1098,6 +1137,8 @@ void radiant_ble_ecomp_racp_stream(struct radiant_ble_ecomp *e, uint8_t link)
 		return;
 	}
 	e->racp_active = true;
+	e->racp_turn = false;
+	e->racp_wait = 0;
 	e->racp_stream = true;
 	e->racp_link = link;
 	e->racp_opcode = RADIANT_ACT_RACP_REPORT;
