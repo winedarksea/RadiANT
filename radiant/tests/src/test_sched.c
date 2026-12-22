@@ -2728,7 +2728,8 @@ ZTEST(radiant_sched, test_an_estate_refusal_keeps_the_request)
  * RADIANT_SCHED_MERGE_SPAN_MAX_US and no further, however long a member's own
  * window is - a merged window must not outlive the 2.19 ms master-to-slave
  * turnaround. Every other merge test's union is under 2 ms, so the cap never
- * bound in any of them (review 2026-10-31, E1-3). */
+ * bound in any of them (review 2026-10-31, E1-3). The member's middle, where its
+ * frame is due, is inside the cap and its end is not. */
 ZTEST(radiant_sched, test_a_merged_union_is_capped_at_the_merge_span)
 {
 	radiant_time_t open;
@@ -2737,7 +2738,7 @@ ZTEST(radiant_sched, test_a_merged_union_is_capped_at_the_merge_span)
 	bring_up();
 	open = radiant_radio_now() + 100000u;
 	post_track(0u, open, open + 400u);
-	post_track(1u, open + 300u, open + 30000u);
+	post_track(1u, open + 300u, open + 3000u);
 	zassert_ok(radiant_sched_tick());
 
 	a = fake_radio_arm(0u);
@@ -5196,6 +5197,74 @@ ZTEST(radiant_sched, test_three_slots_inside_one_lead_are_all_served)
 				     r.lost[0], r.lost[1], r.lost[2]);
 		}
 	}
+}
+
+/*
+ * A PAIR HELD AT THE CAP. Two sensors of one period keep their distance for the
+ * whole run. From 1.9 to 2.0 ms the later one's window started inside the capped
+ * union and its frame came after the close: merged, and heard never (bench
+ * 2026-12-22). Now it is left out and gets the window after. Every frame of both
+ * is heard at every distance around the cap, 25 us early and late included: on a
+ * backend that owns the radio (its merge reach, 328 us, never gets a locked pair
+ * this far), on an arbitrated one, and on one that books.
+ */
+ZTEST(radiant_sched, test_a_pair_apart_by_the_merge_span_hears_every_frame)
+{
+	static const int32_t jitter[] = {0, 25, -25};
+	const uint32_t       periods = 12u;
+
+	for (uint32_t kind = 0u; kind < 3u; kind++) {
+		for (uint32_t d = 1600u; d <= 2300u; d += 20u) {
+			uint32_t       heard[2] = {0u, 0u};
+			radiant_time_t base;
+
+			sched_before(NULL);
+			if (kind != 0u) {
+				fake_radio_caps_mut()->min_arm_lead_us =
+					(uint16_t)SHAPE_LEAD_MPSL;
+				fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+				fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+				if (kind == 2u) {
+					fake_radio_caps_mut()->booking = true;
+					fake_radio_book_arbiter(250u, 1400u);
+				}
+			} else {
+				fake_radio_caps_mut()->min_arm_lead_us = 328u;
+			}
+			bring_up();
+			base = radiant_radio_now() + 1000000u;
+			log.repost = true;
+			log.repost_mask = 0x3u;
+			log.repost_window_us = 200u;
+			log.repost_period_us = SHAPE_PERIOD_US;
+			for (uint8_t ch = 0u; ch < 2u; ch++) {
+				log.next_open[ch] = base + ((ch != 0u) ? d : 0u);
+				log.follow_on_us[ch] = 4150u;
+				post_track(ch, log.next_open[ch], log.next_open[ch] + 200u);
+			}
+			zassert_ok(radiant_sched_tick());
+			for (uint32_t k = 0u; k < periods; k++) {
+				const radiant_time_t t = base + 100u +
+					(radiant_time_t)k * SHAPE_PERIOD_US;
+
+				air_frame_for(0u, t);
+				air_frame_for(1u, t + d + (radiant_time_t)(int64_t)
+								  jitter[k % 3u]);
+				fake_radio_advance_to(t + SHAPE_PERIOD_US / 2u);
+			}
+			for (uint32_t i = 0u; i < log.n_rx; i++) {
+				zassert_equal(RADIANT_RADIO_STATUS_OK, log.rx[i].status);
+				heard[log.rx[i].ch]++;
+			}
+			zassert_true(heard[0] == periods && heard[1] == periods,
+				     "backend %u, %u us apart: heard %u and %u of %u",
+				     kind, d, heard[0], heard[1], periods);
+			log.repost = false;
+			fake_radio_advance_to(radiant_radio_now() + 2u * SHAPE_PERIOD_US);
+			finish();
+		}
+	}
+	sched_before(NULL);
 }
 
 /* Three tracked, no sweep: no channel loses 16 in a row (a search,

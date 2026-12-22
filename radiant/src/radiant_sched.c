@@ -580,6 +580,12 @@ static bool in_reserve(const struct sched_slot *sl)
 	return false;
 }
 
+/* Where a bounded receive expects its frame: the middle of its window. */
+static radiant_time_t slot_mid(const struct sched_slot *sl)
+{
+	return sl->t_start + ((sl->t_end - sl->t_start) / 2u);
+}
+
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 /*
  * ADR 0018 (d2). With caps.booking, a committed operation's air is placed a lead
@@ -1098,7 +1104,8 @@ static int book_slot(uint8_t c)
 			if (k == c || m->kind != (uint8_t)SLOT_RX || m->continuous ||
 			    m->in_flight || m->fmt != sl->fmt ||
 			    m->rf_index != sl->rf_index ||
-			    m->t_start < sl->t_start || m->t_start > span_end) {
+			    m->t_start < sl->t_start ||
+			    slot_mid(m) > span_end - RADIANT_SCHED_MERGE_COVER_US) {
 				continue;
 			}
 			close = t_max(close, t_min(m->t_end, span_end));
@@ -2021,7 +2028,8 @@ static enum step arm_failed_report(uint8_t ch, int rc)
  *      leader's open. A member opening BEFORE the leader extends the union back
  *      within the reach: that is what lets a later leader chosen by loser
  *      alternation (ADR 0024) still carry the earlier channel, which serves
- *      both rather than one.
+ *      both rather than one. A bounded member whose expected sync the capped
+ *      union does not reach, RADIANT_SCHED_MERGE_COVER_US included, stays out.
  *   5. At most caps.max_addr_groups device-number groups (2 on nRF).
  *   6. No two distinct hardware-matched prefixes closer than
  *      caps.min_filter_hamming_bits (radiant_rx_filters_separable()). A
@@ -2043,6 +2051,7 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	radiant_time_t           lead_open;
 	radiant_time_t           lead_close;
 	radiant_time_t           cap_close;
+	radiant_time_t           cover_close;
 	uint32_t             flags = 0u;
 	uint16_t             follow_on = 0u;
 	/* Under a scan leader, the bounded members' share of follow_on. The scan's
@@ -2096,6 +2105,11 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 	lead_close = close;
 	cap_close = t_max(lead_close,
 			  lead_open + (radiant_time_t)RADIANT_SCHED_MERGE_SPAN_MAX_US);
+	/* The margin is only for a member that could go after this window. Behind
+	 * a leader that is as long as the cap there is no room for it. */
+	cover_close = (cap_close > lead_close)
+			      ? cap_close - (radiant_time_t)RADIANT_SCHED_MERGE_COVER_US
+			      : cap_close;
 
 	s.n_merged = 0u;
 	s.n_members = 0u;
@@ -2172,9 +2186,12 @@ static enum step arm_rx_window(uint8_t leader, radiant_time_t earliest,
 		}
 		n_close = t_min(n_close, cap_close);
 		n_close = window_cap(n_open, n_close);
-		/* After the caps, does this member get any coverage? A filter spent on
-		 * a channel the window cannot hear is worse than not merging it. */
-		if (n_close < n_open || m_open > n_close) {
+		/* After the caps, is this member's frame covered? A filter spent on a
+		 * channel the window cannot hear is worse than not merging it: the
+		 * slot ends empty, with no contention noted for the turn rule, and a
+		 * pair whose phase holds there loses every one. */
+		if (n_close < n_open || m_open > n_close ||
+		    (!m->continuous && slot_mid(m) > t_min(n_close, cover_close))) {
 			continue;
 		}
 
@@ -2674,7 +2691,7 @@ static int turn_candidate(uint8_t first, radiant_time_t earliest)
 		    sl->in_flight) {
 			continue;
 		}
-		mid = sl->t_start + ((sl->t_end - sl->t_start) / 2u);
+		mid = slot_mid(sl);
 		if (mid >= after || sl->t_start >= best_at) {
 			continue;
 		}

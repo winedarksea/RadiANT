@@ -167,6 +167,16 @@ extern "C" {
 #define RADIANT_SCHED_MERGE_SPAN_MAX_US 2000u
 
 /*
+ * How much of a member's window that cap must leave past its expected sync (its
+ * middle) for it to merge. A window hears a frame whose t_sync is at or before
+ * its close (the body has the receive tail), so the sync is what has to fit. The
+ * margin is for the frame being late: the locked guard,
+ * RADIANT_CHANNEL_GUARD_MIN_US, so a locked channel's whole window is covered.
+ * A member left out is served after the leader's window, or takes turns.
+ */
+#define RADIANT_SCHED_MERGE_COVER_US 100u
+
+/*
  * An armed operation still unterminated this long after its own end is dead
  * (lost terminal, compare written in the past) and is aborted rather than left
  * holding the one radio slot forever. Far past any legitimate terminal
