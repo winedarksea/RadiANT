@@ -646,6 +646,32 @@ class ModelLink:
         pass
 
 
+class ComponentNotFound(RuntimeError):
+    """The channel search ended without hearing the component."""
+
+
+class MissingLink:
+    """A group member that was not found: nothing is sent or received, so
+    the group reports it as *member missing* and still commands the rest."""
+
+    def __init__(self, kind, devnum):
+        self.kind, self.devnum = kind, devnum
+        self.clock = WallClock()
+        self.lost = True
+
+    def recv(self):
+        return None
+
+    def send(self, data) -> bool:
+        return False
+
+    def press_button(self, window):
+        pass
+
+    def close(self):
+        pass
+
+
 class StickLink:
     """A bidirectional slave channel on an ANT stick (the RadiANT dongle as
     a plain ANT stick, or any ANT USB stick), on the component's channel:
@@ -700,8 +726,11 @@ class StickLink:
                 self.queue.append(got)
                 break
         else:
-            raise RuntimeError(f"no {A.KIND_NAMES[kind]} component found in "
-                               f"{search_s:g} s")
+            # Closed, or its search goes on taking air from other channels.
+            self.close()
+            raise ComponentNotFound(
+                f"no {A.KIND_NAMES[kind]} component found in "
+                f"{search_s:g} s")
         self.devnum = self._channel_id()
 
     def _command(self, msg_id, payload, timeout=2.0) -> bool:
@@ -1012,7 +1041,8 @@ class ComponentSession:
         would all be spent before anything new is read."""
         end = self.clock.now + timeout_s * 1000.0
         ask_at = self.clock.now
-        while self.session_id is None and self.clock.now < end:
+        while self.session_id is None and self.clock.now < end and \
+                not self.link.lost:
             if self.pump() is not None and self.session_id is None and \
                     self.heard % 8 == 0 and self.clock.now >= ask_at and \
                     not getattr(self.link, "queue", None):
@@ -1377,7 +1407,8 @@ class Runner:
                     self.out(f"  {step.name}: {e}")
                     good = False
                 ok &= bool(good)
-                if any(s.link.lost for s in self.sessions):
+                # a group goes on without a member that is missing
+                if all(s.link.lost for s in self.sessions):
                     self.out("  the component was lost")
                     return False
         finally:
@@ -1688,7 +1719,17 @@ def main(argv=None) -> int:
         else:
             dev, reader = open_stick(args.serial, args.port)
             for ch, d in enumerate(devices):
-                links.append(StickLink(dev, reader, ch, kind, d, args.period))
+                try:
+                    links.append(StickLink(dev, reader, ch, kind, d,
+                                           args.period))
+                except ComponentNotFound as e:
+                    if len(devices) == 1:
+                        print(e)
+                        return 1
+                    links.append(MissingLink(kind, d))
+                    print(f"channel {ch}: {A.KIND_NAMES[kind]} #{d} missing "
+                          f"({e})")
+                    continue
                 print(f"channel {ch}: {A.KIND_NAMES[kind]} "
                       f"#{links[-1].devnum}")
         try:

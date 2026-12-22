@@ -717,6 +717,54 @@ class Stick(unittest.TestCase):
             C.command_fields(A.KIND_TIRE, "get_parameter", "6"), timeout_s=5)
         self.assertEqual(g, (A.COMPLETED, A.R_NONE), members)
 
+    def test_member_not_found(self):
+        """A member that is off: its channel is closed, the group reports
+        it missing and still commands the other."""
+        a = C.build_model("tire-reservoir", devnum=101)
+        b = C.build_model("tire-reservoir", devnum=102)
+        stick = FakeStick(a, b)
+        link = C.StickLink(stick, stick, 0, A.KIND_TIRE, devnum=101)
+        stick.links[1].alive = False
+        with self.assertRaises(C.ComponentNotFound):
+            C.StickLink(stick, stick, 1, A.KIND_TIRE, devnum=102,
+                        search_s=0.05)
+        self.assertEqual(stick.written[-1],
+                         (W.MESG_CLOSE_CHANNEL_ID, bytes([1])))
+        a.open_window(A.WINDOW_REMOTE)
+        s = C.ComponentSession(link, A.KIND_TIRE)
+        key = s.pair(scalar=SCALAR, press=False)
+        off = C.ComponentSession(C.MissingLink(A.KIND_TIRE, 102),
+                                 A.KIND_TIRE, key=C.Key.from_json(
+                                     dict(key.to_json(), devnum=102)))
+        g, members = C.Group([s, off]).command(
+            C.command_fields(A.KIND_TIRE, "get_parameter", "6"), timeout_s=5)
+        self.assertEqual(members[0][1][0], A.COMPLETED)
+        self.assertEqual(members[1][1], (A.FAILED, A.R_MEMBER_MISSING))
+        self.assertEqual(g, (A.PARTIAL, A.R_NONE))
+
+    def test_session_id_asked_until_it_comes(self):
+        """Lost page 70 requests do not use up the wait."""
+        c = C.build_model("aero-panel")
+        stick = FakeStick(c)
+        link = C.StickLink(stick, stick, 0, A.KIND_AERO)
+        s = C.ComponentSession(link, A.KIND_AERO)
+        asked = []
+
+        class Clock:
+            now = 0.0
+        link.clock = Clock()
+
+        def recv():
+            Clock.now += 125.0
+            if len(asked) > 5:
+                return bytes([A.PAGE_DISCOVERY, 0, 1, 2, 3, 4, 0, 0])
+            return bytes(8)
+        link.recv = recv
+        link.queue = []
+        s.request_page = lambda page, *a: asked.append(page)
+        self.assertIsNotNone(s.ensure_session())
+        self.assertEqual(asked, [A.PAGE_DISCOVERY] * 6)
+
 
 class Cli(unittest.TestCase):
     def run_main(self, *argv):
