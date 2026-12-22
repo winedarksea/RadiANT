@@ -4891,6 +4891,8 @@ ZTEST(radiant_sched, test_diag_burst_air_by_neighbour_phase)
  * Returns the longest run of windows either component lost. Stops while the
  * later one is `stop_at` into a run (0 = runs 20 s).
  */
+static uint32_t latch_burst; /* components ask for a burst's air */
+
 static uint32_t latch_measure(uint32_t off_us, uint32_t stop_at)
 {
 	const radiant_time_t t0 = 1000000u;
@@ -4925,6 +4927,7 @@ static uint32_t latch_measure(uint32_t off_us, uint32_t stop_at)
 	log.next_open[2] = base + 40000u + off_us;
 	for (uint8_t ch = 0u; ch < 3u; ch++) {
 		log.follow_on_us[ch] = 4150u;
+		log.burst_tail_us[ch] = (ch != 0u) ? latch_burst : 0u;
 		post_track(ch, log.next_open[ch],
 			   log.next_open[ch] + (radiant_time_t)SHAPE_WINDOW_US);
 	}
@@ -4958,9 +4961,21 @@ ZTEST(radiant_sched, test_three_tracked_channels_latch_none_out)
 	uint32_t bad = 0u;
 	uint32_t worst = 0u;
 	uint32_t served[3] = {0u, 0u, 0u};
+	uint32_t full = 0u;
+	uint32_t none = 0u;
 
-	for (uint32_t off = 0u; off < 125000u; off += 2500u) {
-		const uint32_t run = latch_measure(off, 0u);
+	for (uint32_t i = 0u; i < 100u; i++) {
+		const uint32_t off = (i % 50u) * 2500u;
+		uint32_t       run;
+
+		latch_burst = (i >= 50u) ? 10530u : 0u;
+		if (i == 50u) {
+			TC_PRINT("latch: no burst air: %u bad, worst %u; served %u %u %u\n",
+				 bad, worst, served[0], served[1], served[2]);
+			worst = 0u;
+			memset(served, 0, sizeof(served));
+		}
+		run = latch_measure(off, 0u);
 
 		if (run >= 16u) {
 			bad++;
@@ -4972,10 +4987,23 @@ ZTEST(radiant_sched, test_three_tracked_channels_latch_none_out)
 		served[0] += log.ok_count[0];
 		served[1] += log.ok_count[1];
 		served[2] += log.ok_count[2];
+#if defined(CONFIG_RADIANT_SCHED_DIAG)
+		for (uint8_t c = 1u; c < 3u; c++) {
+			struct radiant_sched_diag_chan d;
+
+			if (radiant_sched_diag_take(c, &d)) {
+				full += d.air_booked[RADIANT_SCHED_DIAG_AIR_FULL];
+				none += d.air_booked[RADIANT_SCHED_DIAG_AIR_NEAR] +
+					d.air_booked[RADIANT_SCHED_DIAG_AIR_JOIN];
+			}
+		}
+#endif
 		latch_end();
 	}
 	TC_PRINT("latch: %u of 50 phases lose 16 in a row, worst %u; served %u %u %u\n",
 		 bad, worst, served[0], served[1], served[2]);
+	TC_PRINT("latch: bookings with a burst's air %u, without %u\n", full, none);
+	latch_burst = 0u;
 	zassert_equal(0u, bad);
 }
 

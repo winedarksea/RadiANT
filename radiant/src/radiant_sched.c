@@ -804,6 +804,47 @@ static bool tail_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail
 	return true;
 }
 
+/*
+ * May a booking of c hold a burst's air? As tail_clear(), with a neighbour
+ * charged its own air plus one session-to-session gap rather than a whole arm
+ * lead: beside one neighbour the other session carries it, so only a real
+ * overlap loses it. Two neighbours in reach do need the lead (both sessions are
+ * wanted), so that keeps the old rule.
+ */
+static bool burst_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail)
+{
+	const radiant_time_t gap = RADIANT_SCHED_JOIN_GAP_US;
+	const radiant_time_t first = s.ch[c].t_start;
+	const radiant_time_t last = (s.ch[c].kind == (uint8_t)SLOT_TX) ?
+					    s.ch[c].t_start : s.ch[c].t_end;
+	const radiant_time_t len = (last - first) + (radiant_time_t)fo +
+				   (radiant_time_t)tail;
+	uint32_t             in_reach = 0u;
+
+	if (tail_clear(c, now, fo, tail)) {
+		return true;
+	}
+	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		const struct sched_slot *m = &s.ch[k];
+		radiant_time_t           m_end;
+
+		if (k == c || !slot_bounded(m)) {
+			continue;
+		}
+		m_end = slot_air_end(m);
+		if ((m->t_start <= now + len + gap && m_end + gap >= now) ||
+		    (m->t_start <= first + len + gap && m_end + gap >= first)) {
+			SDA_NEAR(k, (int64_t)(m->t_start - first));
+			return false;
+		}
+		if (m->t_start <= first + len + arm_lead() &&
+		    m->t_start + arm_lead() >= first) {
+			in_reach++;
+		}
+	}
+	return in_reach < 2u;
+}
+
 /* The scan tail itself: dithered, and only while a scan runs. */
 static uint16_t scan_tail_for(uint8_t c, radiant_time_t now, uint16_t fo)
 {
@@ -1011,7 +1052,7 @@ static int book_slot(uint8_t c)
 
 			/* A window a burst may follow asks for the burst's air
 			 * whether or not a scan runs (burst_tail_us). */
-			if (bt > tail && tail_clear(c, now, fo, bt)) {
+			if (bt > tail && burst_clear(c, now, fo, bt)) {
 				tail = bt;
 				s.stats.burst_tail++;
 			}
@@ -1052,7 +1093,7 @@ static int book_slot(uint8_t c)
 		 * the air would reach another committed operation.
 		 */
 		if (sl->burst_tail_us != 0u && !tx_in_window_booking(c) &&
-		    tail_clear(c, radiant_radio_now(), sl->follow_on_us,
+		    burst_clear(c, radiant_radio_now(), sl->follow_on_us,
 			       sl->burst_tail_us)) {
 			req.book_tail_us = sl->burst_tail_us;
 			s.stats.burst_tail++;
