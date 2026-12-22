@@ -164,6 +164,8 @@ static struct {
 	uint32_t   period_us[RADIANT_SCHED_MAX_CHANNELS];
 	uint32_t   lost_run[RADIANT_SCHED_MAX_CHANNELS];
 	uint32_t   lost_run_max[RADIANT_SCHED_MAX_CHANNELS];
+	/* A channel's own RF index, 0 = the default's. */
+	uint8_t    rf_index[RADIANT_SCHED_MAX_CHANNELS];
 
 	/* Which channels repost, when only some of them are tracked. Zero means
 	 * all of them, so every test predating this field is unaffected. A
@@ -243,6 +245,9 @@ static void post_track(uint8_t ch, radiant_time_t t_open, radiant_time_t t_close
 		    &track_filter[ch], 1u, t_open, t_close);
 	r.follow_on_us = log.follow_on_us[ch];
 	r.burst_tail_us = log.burst_tail_us[ch];
+	if (log.rf_index[ch] != 0u) {
+		r.rf_index = log.rf_index[ch];
+	}
 	zassert_ok(radiant_sched_request_rx(ch, &r), "channel %u", ch);
 }
 
@@ -5180,6 +5185,51 @@ ZTEST(radiant_sched, test_three_tracked_channels_without_a_sweep_lose_no_run)
 		starve_print(0x7u, false, offs[i], &r);
 		zassert_true(r.run_max < 16u, "fe+%u: %u in a row", offs[i], r.run_max);
 	}
+}
+
+/* Two windows on different RF channels that overlap, or nearly: neither merging
+ * nor the second session serves both. They take turns on a booking backend too
+ * (ADR 0024), with no sweep running. */
+ZTEST(radiant_sched, test_d2_two_unservable_slots_alternate_the_loser)
+{
+	static const uint32_t offs[] = {100u, 300u, 500u, 800u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(offs); i++) {
+		radiant_time_t base;
+
+		sched_before(NULL);
+		fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+		fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+		fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+		fake_radio_caps_mut()->booking = true;
+		fake_radio_caps_mut()->min_arm_lead_elastic_us = SHAPE_EL_LEAD_CONTENDED;
+		fake_radio_book_arbiter(250u, 1400u);
+		bring_up();
+		base = radiant_radio_now() + 1000000u;
+		log.repost = true;
+		log.repost_mask = 0x3u;
+		log.repost_window_us = SHAPE_WINDOW_US;
+		log.repost_period_us = SHAPE_PERIOD_US;
+		log.rf_index[1] = 26u;
+		for (uint8_t ch = 0u; ch < 2u; ch++) {
+			log.next_open[ch] = base + ((ch != 0u) ? offs[i] : 0u);
+			log.follow_on_us[ch] = 4150u;
+			post_track(ch, log.next_open[ch],
+				   log.next_open[ch] + (radiant_time_t)SHAPE_WINDOW_US);
+		}
+		zassert_ok(radiant_sched_tick());
+		fake_radio_advance_to(base + 20u * SHAPE_PERIOD_US);
+		zassert_true(log.ok_count[0] >= 9u && log.ok_count[1] >= 9u,
+			     "+%u us: %u and %u served", offs[i], log.ok_count[0],
+			     log.ok_count[1]);
+		zassert_true(log.lost_run_max[0] <= 1u && log.lost_run_max[1] <= 1u,
+			     "+%u us: %u and %u lost in a row", offs[i],
+			     log.lost_run_max[0], log.lost_run_max[1]);
+		log.repost = false;
+		fake_radio_advance_to(radiant_radio_now() + 2u * SHAPE_PERIOD_US);
+		finish();
+	}
+	sched_before(NULL);
 }
 
 /*

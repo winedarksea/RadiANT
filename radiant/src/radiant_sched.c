@@ -2560,7 +2560,7 @@ static bool want_preempt(radiant_time_t earliest)
 static int turn_candidate(uint8_t first, radiant_time_t earliest)
 {
 	const struct sched_slot *f = &s.ch[first];
-	const radiant_time_t     after = t_fwd(f->t_end, arm_lead());
+	radiant_time_t           after = t_fwd(f->t_end, arm_lead());
 	int                      best = -1;
 	radiant_time_t           best_at = RADIANT_TIME_NEVER;
 
@@ -2573,11 +2573,19 @@ static int turn_candidate(uint8_t first, radiant_time_t earliest)
 	 * other session, so there is nothing to give way for. Giving way makes the
 	 * later one lead a union that lies in neither booking, which our own
 	 * bookings refuse, every period.
-	 * The same for one arm_rx_leader() is about to book, since a booking
-	 * is now made no earlier than it has to be (book_can_wait()).
 	 */
-	if (booking() && (is_booked(f) || f->t_start >= earliest)) {
+	if (is_booked(f)) {
 		return -1;
+	}
+	/*
+	 * The same for one arm_rx_leader() is about to book, since a booking is made
+	 * no earlier than it has to be (book_can_wait()). But that session, or the
+	 * joined grant, can only arm the later one after this one's close. If its
+	 * expected sync is before that, the two do need turns.
+	 */
+	if (booking() && f->t_start >= earliest) {
+		after = t_fwd(f->t_end, rx_tail(f->fmt) + book_lead() +
+						RADIANT_SCHED_DISPATCH_SLACK_US);
 	}
 #endif
 	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
