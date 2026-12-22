@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The standby grid heard one slot in 30, at every phase. Reached by the ztest
+# job's `-T app/apps/equipment/tests`.
+tests:
+  equipment.grid:
+    timeout: 180
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - equipment
