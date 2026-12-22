@@ -1005,14 +1005,19 @@ class ComponentSession:
 
     def ensure_session(self, timeout_s=SESSION_WAIT_S):
         """The session id (page 48); asked for with a public page 70 if the
-        rotation has not shown it."""
+        rotation has not shown it. Asked again every second until the wait
+        ends: with several components on one stick a request is often lost
+        where two channels overlap. Not asked while old messages are still
+        queued (received while another link was served), or the requests
+        would all be spent before anything new is read."""
         end = self.clock.now + timeout_s * 1000.0
-        asked = 0
+        ask_at = self.clock.now
         while self.session_id is None and self.clock.now < end:
             if self.pump() is not None and self.session_id is None and \
-                    self.heard % 8 == 0 and asked < 4:
+                    self.heard % 8 == 0 and self.clock.now >= ask_at and \
+                    not getattr(self.link, "queue", None):
                 self.request_page(A.PAGE_DISCOVERY)
-                asked += 1
+                ask_at = self.clock.now + 1000.0
         if self.session_id is not None and self.ctl is not None and \
                 self.ctl.session_id is None:
             self.ctl.session_id = self.session_id
