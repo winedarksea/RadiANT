@@ -679,7 +679,9 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  * RADIANT_WIRE_CHANNEL_NOT_OPENED, RADIANT_WIRE_CHANNEL_IN_WRONG_STATE (a one-way channel,
  * or a master keyed for RadiANT security - see docs/radiant-security.md
  * section 3.2, "Non-broadcast traffic") or RADIANT_WIRE_TRANSFER_IN_PROGRESS (a
- * previous acknowledged message or burst has not finished). Inbound acked
+ * previous acknowledged message or burst has not finished) or
+ * RADIANT_WIRE_TRANSFER_IN_ERROR (no slot in reach, as radiant_ant_burst_tx()
+ * below; an unsecured slave holds the message instead). Inbound acked
  * data on a secured channel is not authenticated (same section).
  */
 radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t size,
@@ -710,7 +712,10 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
  * 3.2, "Non-broadcast traffic"), RADIANT_WIRE_TRANSFER_IN_PROGRESS (a different
  * transfer owns the channel, or this transfer has not consumed the previous
  * block), RADIANT_WIRE_TRANSFER_SEQUENCE_NUMBER_ERROR (a segment flag that does not
- * follow from the previous block) or RADIANT_WIRE_TRANSFER_IN_ERROR.
+ * follow from the previous block) or RADIANT_WIRE_TRANSFER_IN_ERROR (the radio
+ * would not take it, or a slave has searched for so long that its old slots
+ * are out of reach: offer the first block again, it is taken once the channel
+ * tracks).
  *
  * On any non-zero return the backend owns nothing and must raise no event for
  * this block.

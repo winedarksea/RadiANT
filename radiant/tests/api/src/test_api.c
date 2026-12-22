@@ -7985,6 +7985,90 @@ static uint16_t fec_acquire(uint8_t trans_type, bool wildcard)
 	return fec_acquire_with_period(trans_type, wildcard, 8192u);
 }
 
+/*
+ * Bench 2026-12-21 (B3): an aero panel rebooted, its channel dropped to
+ * search, and a command's bursts were posted for a slot in the past - the
+ * clock of a searching channel stands still, and the projection onto its grid
+ * gives up after 16 periods. Each was accepted and MISSED at once, the sender
+ * offered the next, and each post replaced the scan chunk: 5995 attempts in
+ * 30 s, none on the air, and no reacquisition while they lasted.
+ *
+ * In reach of its old grid a searching channel still sends (owner ruling 76).
+ * Past it the burst is refused with nothing posted and the sweep untouched,
+ * and it is taken, on the new grid, once the channel tracks again.
+ */
+ZTEST(api, test_a_burst_past_its_old_grid_is_refused_until_the_channel_tracks)
+{
+	static uint8_t blk[8] = { 0xC1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u };
+	const uint8_t seg = RADIANT_ANT_BURST_SEGMENT_START | RADIANT_ANT_BURST_SEGMENT_END;
+	const struct fake_radio_arm *w;
+	const struct fake_radio_arm *tx;
+	radiant_time_t slot;
+	radiant_time_t now;
+	uint16_t number;
+	uint32_t failed;
+	unsigned int i;
+
+	(void)fec_acquire(0u, true);
+	for (i = 0u; i < 32u &&
+		     radiant_channel_state_get(CH) == RADIANT_CH_STATE_TRACKING; i++) {
+		w = last_arm_of(FAKE_RADIO_ARM_RX);
+		zassert_not_null(w);
+		fake_radio_advance_past_close(w->t_close);
+		drain();
+		api_housekeep_passes();
+	}
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH));
+
+	/* In reach: sent on the old grid, and it fails unanswered. */
+	slot = radiant_channel_next_slot(CH);
+	zassert_ok(radiant_ant_burst_tx(CH, 8u, blk, seg));
+	tx = last_arm_of(FAKE_RADIO_ARM_TX);
+	zassert_not_null(tx);
+	zassert_true(tx->t_sync_at > radiant_radio_now(), "posted in the past");
+	zassert_equal(0u, (tx->t_sync_at - slot - RADIANT_TRANSFER_SLOT_REPLY_US) % PERIOD_US,
+		      "off the old grid");
+	fake_radio_advance(2u * PERIOD_US);
+	drain();
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
+
+	for (i = 0u; i < 20u; i++) {
+		fake_radio_advance(PERIOD_US);
+		drain();
+		api_housekeep_passes();
+	}
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH));
+	w = armed_search_window();
+	failed = count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+	for (i = 0u; i < 5u; i++) {
+		zassert_equal((radiant_ant_err_t)RADIANT_WIRE_TRANSFER_IN_ERROR,
+			      radiant_ant_burst_tx(CH, 8u, blk, seg),
+			      "a burst with no slot to go in was taken");
+		drain();
+	}
+	zassert_equal(failed, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
+		      "a refused burst raised an event");
+	zassert_false(w->terminated, "a refused burst cut the sweep");
+
+	/* The component is back, on a phase of its own. */
+	now = radiant_radio_now();
+	air_device(w, 0u, 0xCC00u, 0x11u,
+		   (now > w->t_open ? (uint32_t)(now - w->t_open) : 0u) + 1000u, &number);
+	fake_radio_advance_past_close(w->t_close);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
+		      "the search did not reacquire");
+	slot = radiant_channel_next_slot(CH);
+	zassert_ok(radiant_ant_burst_tx(CH, 8u, blk, seg), "refused while tracking");
+	tx = last_arm_of(FAKE_RADIO_ARM_TX);
+	zassert_not_null(tx);
+	zassert_equal(slot + RADIANT_TRANSFER_SLOT_REPLY_US, tx->t_sync_at,
+		      "not in the reacquired master's next slot");
+	fake_radio_advance(2u * PERIOD_US);
+	drain();
+	end_of_test();
+}
+
 static void fec_exchange(uint16_t number, uint8_t reply_ctrl, bool reply)
 {
 	const struct fake_radio_arm *w = last_arm_of(FAKE_RADIO_ARM_RX);

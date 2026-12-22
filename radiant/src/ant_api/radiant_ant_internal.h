@@ -160,6 +160,9 @@ struct radiant_api_stats {
 	/* Transfers the watchdog terminated (non-idle, nothing armed, no
 	 * completion coming). Must never be the normal case. */
 	uint32_t xfer_watchdogs;
+	/* Transfers refused at submit: the channel's clock is too far behind to
+	 * reach a slot of its grid (a long search). Nothing was posted. */
+	uint32_t xfer_no_slot;
 	uint32_t xfer_no_opener;    /* pending slave command expired before a slot */
 	/* Pending slave command failed because its channel dropped to search
 	 * (RX_FAIL_GO_TO_SEARCH) before an opener came. Apart from
