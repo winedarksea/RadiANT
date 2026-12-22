@@ -998,8 +998,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7). The booking-notice
-  change in decision 8 and the ride in decision 9 are **Proposed**: built,
-  waiting for the owner.
+  change in decision 8, the ride in decision 9 and the burst-air rule in
+  decision 10 are **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1049,6 +1049,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      the grant is held between the two frames, up to about 24 ms that neither the
      sweep nor another stack gets; a refused longer request costs the rider,
      not the slot in front, only if MPSL answers in time to place a shorter one.
+  10. **Proposed 2026-12-22:** the rule in decision 7 counts only the instants
+     that are known. It also left the burst's air out beside a neighbour near
+     *now*, since that one might be back a period later, when the booking ran.
+     Bookings are now made about a lead ahead (decision 8), so such a neighbour
+     is over before the burst, and with one near now no booking a period ahead
+     is made. The scan tail keeps the check. In the scheduler simulation (three
+     tracked channels and a sweep, not on air) 81 % of commands get through at
+     the first attempt instead of 74 %.
 - **Why:** Under Thread, MPSL refuses extensions and grants requests placed
   with a full lead, so a tracked slot can only
   depend on a request placed with notice. A second session lets that notice run

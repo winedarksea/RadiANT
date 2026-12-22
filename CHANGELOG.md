@@ -208,6 +208,10 @@ reads.
   On the bench 91 % of commands were answered, up from 60 %, together with the
   fix above.
 
+- On MPSL builds a sensor whose slot is over before a command is sent no longer
+  keeps back the air the command's later packets need, so more commands get
+  through at the first attempt (ADR 0021, proposed).
+
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are
   booked later, but still with full notice (ADR 0021, proposed).
