@@ -33,9 +33,10 @@
  * the primary needs no second channel; the member's own channel still
  * carries the same tagged pages in its rotation.
  *
- * The primary sends a burst again, with its age so far, at every slot
- * until the member has answered it (any state) or its maximum age has
- * passed, as rm_link resends an input; the kind's own rule (ask again once
+ * The primary sends a forwarded command again, with its age so far, at
+ * every slot until the member has answered it (any state) or its maximum age
+ * has passed, as rm_link resends an input (its own Request Control and Set
+ * Role are bounded, EQ_FWD_OWN_SLOTS); the kind's own rule (ask again once
  * after 1 s, give up after 2 s, 3.6) sits on top through retransmit().
  *
  * Everything here runs under the caller's lock and touches no radio.
@@ -66,6 +67,21 @@ extern "C" {
 #define EQ_FWD_REFRESH_MS 1000
 #define EQ_FWD_RC_MS      1000   /* Request Control's maximum age */
 #define EQ_FWD_RC_RETRY_MS 1500  /* a Request Control unanswered: again */
+/* The link's own commands (Request Control, Set Role) go out in at most this
+ * many slots a try: two steps of 30, so a member that listens at 8190 counts
+ * has two chances whichever slot it hears. Then the channel is the page
+ * rotation's again, and the next try comes EQ_FWD_RC_RETRY_MS after this one
+ * began, twice that after the second, and so on up to EQ_FWD_RC_HEARD_MAX_MS
+ * for a member that is heard and does not answer, EQ_FWD_RC_MAX_MS for one
+ * that is silent. An answer, a new session or the member's page 48 (it goes
+ * up when the member finds this channel) starts from the first wait again,
+ * and a member heard after EQ_FWD_SILENT_MS of silence is asked at once: it
+ * sends its pages every EQ_FWD_REFRESH_MS while it follows this channel, so
+ * a member that wakes is picked up without the primary looking for it. */
+#define EQ_FWD_OWN_SLOTS       60u
+#define EQ_FWD_RC_HEARD_MAX_MS 6000
+#define EQ_FWD_RC_MAX_MS       30000
+#define EQ_FWD_SILENT_MS       3000
 /* An unconfirmed grouping: Request Control and Set Role tried this often,
  * each while the member is heard, before it is given up (group again). */
 #define EQ_FWD_VERIFY_TRIES 8u
@@ -115,6 +131,8 @@ struct eq_fwd_item {
 	int64_t max_age_ms;
 	bool due;               /* send at the next slot */
 	bool terminal_only;     /* asked again: kept until a terminal answer */
+	bool own;               /* the link's: at most `left` slots more */
+	uint8_t left;
 	uint8_t burst[24];
 };
 
@@ -142,6 +160,8 @@ struct eq_fwd_primary {
 	uint32_t rc_counter;
 	uint32_t rc_session;
 	int64_t rc_t;
+	uint8_t misses;         /* the link's own commands in a row unanswered */
+	int64_t heard_t;        /* the member's last upstream message */
 	/* An unconfirmed grouping being verified (eq_fwd_primary_verify_role) */
 	uint8_t verify;         /* EQ_FWD_VERIFY_* */
 	bool vr_out;

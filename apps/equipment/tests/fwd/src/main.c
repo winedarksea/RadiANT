@@ -332,6 +332,69 @@ ZTEST(eq_fwd, test_lost_bursts_time_out)
 	zassert_equal(front.gc.gear, 0, "never run late");
 }
 
+/* The front was heard (its session is known) and is gone before it answered
+ * Request Control. Every burst takes a slot of the rear's own channel, so
+ * the asking is bounded: a try is two steps of 30 slots, and the tries come
+ * further and further apart. Before 2026-12-22 it filled two slots in three
+ * for as long as the front was away. */
+ZTEST(eq_fwd, test_absent_front_is_asked_less_and_less)
+{
+	uint32_t sent;
+	uint32_t first;
+	int64_t t0;
+
+	setup();
+	lose_down = true;
+	slots_for(12 * SLOT_MS);
+	zassert_true(pri.ctl.have_session);
+	lose_up = true;                 /* gone */
+	slots_for(1300);
+	first = pri.n.sent;
+	zassert_true(first > 30u, "a step of 30 slots at least: %u", first);
+	zassert_true(first <= 60u, "a try is bounded: %u", first);
+	slots_for(60000);               /* the waits grow to the longest */
+	sent = pri.n.sent;
+	zassert_true(sent <= 6u * 60u, "the first minute: %u bursts", sent);
+	slots_for(60000);
+	zassert_true(pri.n.sent - sent <= 2u * 60u, "a minute later: %u",
+		     pri.n.sent - sent);
+	zassert_false(eq_fwd_primary_ready(&pri));
+
+	/* It wakes: it finds this channel and sends its pages, and is taken
+	 * at once whatever was left of the wait. */
+	lose_down = false;
+	lose_up = false;
+	t0 = now;
+	while (now - t0 < 10000 && !eq_fwd_primary_ready(&pri)) {
+		slot();
+	}
+	zassert_true(now - t0 <= EQ_FWD_REFRESH_MS + 500, "picked up after %d ms",
+		     (int)(now - t0));
+}
+
+/* A front that is heard but never gets the command (a one-way link) is
+ * asked at a bounded rate too, and the rear keeps the most of its slots. */
+ZTEST(eq_fwd, test_heard_front_that_never_answers_is_bounded)
+{
+	uint32_t sent;
+	int64_t t0;
+
+	setup();
+	lose_down = true;
+	slots_for(20000);
+	sent = pri.n.sent;
+	slots_for(60000);
+	sent = pri.n.sent - sent;
+	zassert_true(sent >= 9u * 60u, "still asked: %u", sent);
+	zassert_true(sent <= 11u * 60u, "at most one slot in twelve: %u", sent);
+	lose_down = false;
+	t0 = now;
+	while (now - t0 < 10000 && !eq_fwd_primary_ready(&pri)) {
+		slot();
+	}
+	zassert_true(now - t0 <= 6500);
+}
+
 /* The member restarts (a new session): its page 48 goes up again, the
  * primary takes the new session, and the next press runs. */
 ZTEST(eq_fwd, test_member_restart_new_session)

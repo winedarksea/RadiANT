@@ -607,7 +607,9 @@ ZTEST(eq_gpair, test_front_silent_while_keys_go_fails)
 					   RADIANT_ACT_WINDOW_APP,
 					   RADIANT_ACT_LOCAL));
 	zassert_ok(rear_button(&gp, NULL));
-	for (int i = 0; i < 400 && gp.pairer.state != RADIANT_ACT_PAIRER_SENDING;
+	/* the front's key set, each of its frames for a step of 250 ms */
+	for (int i = 0; i < RADIANT_ACT_PAIRER_KEYS_WAIT_MS / SLOT_MS &&
+			gp.pairer.state != RADIANT_ACT_PAIRER_SENDING;
 	     i++) {
 		air(SLOT_MS, false);
 	}

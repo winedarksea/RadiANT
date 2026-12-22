@@ -44,6 +44,7 @@ static void io_send(void *user, const uint8_t burst[24], uint32_t counter)
 		it->t0 = p->now;
 		it->max_age_ms = RADIANT_ACT_SHIFTING_FORWARD_TIMEOUT_MS;
 		it->terminal_only = false;
+		it->own = false;
 	}
 	memcpy(it->burst, burst, 24);
 	it->due = true;
@@ -132,6 +133,7 @@ static bool link_send(void *user, const uint8_t *body, size_t len,
 	it->max_age_ms = max_age_ms;
 	it->due = true;
 	it->terminal_only = false;
+	it->own = false;
 	*handle = counter;
 	p->n.commands++;
 	return true;
@@ -168,6 +170,7 @@ static bool link_retransmit(void *user, uint32_t handle)
 		it->counter = handle;
 		it->t0 = p->now;
 		it->max_age_ms = RADIANT_ACT_SHIFTING_FORWARD_TIMEOUT_MS;
+		it->own = false;
 	}
 	memcpy(it->burst, burst, sizeof(burst));
 	it->due = true;
@@ -289,7 +292,29 @@ static bool own_command(struct eq_fwd_primary *p, int64_t now,
 	it->max_age_ms = EQ_FWD_RC_MS;
 	it->due = true;
 	it->terminal_only = true;
+	it->own = true;
+	it->left = EQ_FWD_OWN_SLOTS;
+	if (p->misses < UINT8_MAX) {
+		p->misses++;            /* until it is answered */
+	}
 	return true;
+}
+
+/* How long after an unanswered own command began the next one does. */
+static int64_t own_wait(const struct eq_fwd_primary *p, int64_t now)
+{
+	bool heard = p->n.heard != 0u && now - p->heard_t < EQ_FWD_SILENT_MS;
+	int64_t cap = heard ? EQ_FWD_RC_HEARD_MAX_MS : EQ_FWD_RC_MAX_MS;
+	int64_t w = EQ_FWD_RC_RETRY_MS;
+
+	if (heard && p->verify == EQ_FWD_VERIFY_PENDING) {
+		return w;               /* bounded by EQ_FWD_VERIFY_TRIES */
+	}
+
+	for (uint8_t i = 1u; i < p->misses && w < cap; i++) {
+		w *= 2;
+	}
+	return w < cap ? w : cap;
 }
 
 /* A try of the verification counts only when the member was heard since
@@ -335,7 +360,7 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 					    : EQ_FWD_VERIFY_FAILED;
 			return;
 		}
-		if (now - p->vr_t <= EQ_FWD_RC_RETRY_MS) {
+		if (now - p->vr_t <= own_wait(p, now)) {
 			return;
 		}
 		p->vr_out = false;
@@ -363,7 +388,6 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	static const uint8_t rc[] = {
 		RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF,
 	};
-	struct eq_fwd_item *it;
 	uint8_t state;
 	uint8_t reason;
 
@@ -387,7 +411,7 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 				p->verify = EQ_FWD_VERIFY_FAILED;
 			}
 			return;
-		} else if (now - p->rc_t <= EQ_FWD_RC_RETRY_MS) {
+		} else if (now - p->rc_t <= own_wait(p, now)) {
 			return;
 		} else {
 			p->rc_out = false;
@@ -411,22 +435,13 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	    p->rc_t != 0 && now - p->rc_t < EQ_FWD_RC_RETRY_MS) {
 		return;                 /* refused: not again at once */
 	}
-	it = item_free(p);
-	if (it == NULL) {
+	if (item_free(p) == NULL) {
 		return;
 	}
 	p->rc_done = false;
-	if (radiant_act_ctl_command(&p->ctl, now, rc, sizeof(rc),
-				    age_code_down(EQ_FWD_RC_MS), it->burst,
-				    &p->rc_counter) != 0) {
+	if (!own_command(p, now, rc, sizeof(rc), &p->rc_counter)) {
 		return;
 	}
-	it->used = true;
-	it->counter = p->rc_counter;
-	it->t0 = now;
-	it->max_age_ms = EQ_FWD_RC_MS;
-	it->due = true;
-	it->terminal_only = true;
 	p->rc_out = true;
 	p->rc_session = p->ctl.session_id;
 	p->rc_t = now;
@@ -456,6 +471,9 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			it->used = false;     /* past its age: never run late */
 			continue;
 		}
+		if (it->own && it->left == 0u) {
+			continue;             /* sent enough: its answer may come */
+		}
 		if (!it->due &&
 		    radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
 					       it->burst) != 0) {
@@ -463,6 +481,9 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			continue;
 		}
 		it->due = false;
+		if (it->own) {
+			it->left--;
+		}
 		memcpy(burst, it->burst, 24);
 		p->n.sent++;
 		return true;
@@ -474,9 +495,21 @@ void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 			 const uint8_t *data, size_t len)
 {
 	uint32_t counter;
+	bool back = p->n.heard == 0u || now - p->heard_t >= EQ_FWD_SILENT_MS;
 
 	p->now = now;
 	p->n.heard++;
+	p->heard_t = now;
+	if (back || (len == 8u && data[0] == RADIANT_ACT_PAGE_DISCOVERY)) {
+		p->misses = 0;
+	}
+	if (back && len == 8u && !p->rc_done) {
+		p->rc_out = false;      /* it is back: asked in the next slot */
+		p->rc_t = 0;
+	}
+	if (back && len == 8u && p->verify == EQ_FWD_VERIFY_PENDING) {
+		p->vr_out = false;
+	}
 	if (len == 8u && (data[0] == 1u || data[0] == 2u)) {
 		memcpy(data[0] == 1u ? p->p1 : p->p2, data, 8);
 		if (data[0] == 1u) {
@@ -504,6 +537,7 @@ void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 	}
 	if (p->ready &&
 	    radiant_act_ctl_hear(&p->ctl, now, data, len, &counter) == 1) {
+		p->misses = 0;
 		p->n.results++;
 	}
 }
