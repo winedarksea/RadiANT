@@ -823,7 +823,8 @@ min_scenarios: 96
 # 2026-12-22 (wip/ec-9k, bluefin e9k): radiant.fan +3: 32345 + 3.
 # 2026-12-22 (wip/ec-9m, bluefin e9m): a burst beside any neighbour, +2 in the 14 radiant.unit
 # scenarios with a floor that run test_sched.c: 32348 + 28.
-min_testcases: 32376
+# 2026-12-22 (wip/ec-9p, bluefin e9p): dongle_thread.act_link +9: 32376 + 9.
+min_testcases: 32385
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2113,7 +2114,10 @@ min_cases.dongle_thread.act_ctrl: 50
 # 416/508/510) and the previous counter's end read as nothing of the next command.
 # 2026-12-21 (wip/ec-8p): 38, transfers never on the air end lost without a spin, one on the
 # air ends unknown, an unsent command goes when the component is heard, raw copies wait as one.
-min_cases.dongle_thread.act_link: 38
+# 2026-12-22 (wip/ec-9p, bluefin e9p): 47, pairing again: the old slot removed (stored first, a
+# restart, a full table, an answer lost, a slot no longer ours, the rotated root) and the old
+# link back after a timeout or a full table.
+min_cases.dongle_thread.act_link: 47
 # dongle_thread.self_rows (2026-12-20, bluefin ec7s, wip/ec-7s): src/self_rows.h - the
 # Equipment Component rows first and the sensor rows after them in their old order, a
 # window opening restarts at row 0, the cursor's wrap, the builds without the controller,
