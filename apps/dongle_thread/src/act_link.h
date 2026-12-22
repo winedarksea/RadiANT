@@ -20,11 +20,11 @@
  *   - Commands: one body (opcode first, 1-8 bytes) per call, under a caller's
  *     tag. Each state heard for it goes to io.result; the terminal one ends
  *     it. Two ends carry RADIANT_ACT_STATE_NONE, no state heard:
- *     ACT_LINK_UNANSWERED (the radio took a burst of it and no tagged
+ *     ACT_LINK_UNANSWERED (a burst of it went on the air and no tagged
  *     answer came within ACT_LINK_ANSWER_MS of its last send: it may have
- *     run unheard, MQTT "unknown"), and ACT_LINK_NOT_SENT (the radio never
- *     took a burst of it: no session or control, a radio busy, the counter
- *     block not stored, the pairing forgotten first: MQTT "lost").
+ *     run unheard, MQTT "unknown"), and ACT_LINK_NOT_SENT (no burst of it
+ *     went on the air: no session or control, a radio busy, no slot reached
+ *     while the channel searched, the counter block not stored, the pairing forgotten first: MQTT "lost").
  *   - A command's age runs from act_link_command() - through a rejoin's
  *     resend too - and every page 32 burst is built again with its age so
  *     far just before it goes to the radio. One that a burst can no longer
@@ -173,7 +173,9 @@ struct act_item {
 struct act_cmd {
 	bool used;
 	bool sent;          /* handed to the controller (it has a counter) */
-	bool ever_sent;     /* the radio took a burst of it at least once */
+	bool ever_sent;     /* a burst of it went on the air, or may have: set at
+			     * the hand-over, cleared again when the transfer
+			     * ended with nothing sent (act_link_unsent()) */
 	bool rejoined;      /* control asked for again for it once */
 	uint8_t len;
 	uint8_t body[RADIANT_ACT_BODY_MAX];
@@ -232,6 +234,10 @@ struct act_link {
 	uint8_t q_n;
 	bool busy;
 	bool head_retired;       /* the busy head's command ended: not resent */
+	bool head_first;         /* the busy head set its command's ever_sent */
+	bool heard;              /* a message came since the last hand-over */
+	int64_t t_handed;        /* the last hand-over to the radio */
+	int64_t retry_at;        /* no command goes before this, 0 none */
 	int64_t asked_session_t;
 
 	struct act_cmd cmds[ACT_LINK_CMDS];
@@ -273,6 +279,10 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum,
 		   const uint8_t *data, size_t len);
 /* The outstanding frame or burst ended: acknowledged (`ok`) or not. */
 void act_link_sent(struct act_link *l, int64_t now, bool ok);
+/* It ended not acknowledged, and none of it went on the air: as
+ * act_link_sent(l, now, false), and a command that was never on the air ends
+ * ACT_LINK_NOT_SENT. */
+void act_link_unsent(struct act_link *l, int64_t now);
 /* A command for the component. 0; -ENOTCONN not paired; -EBUSY
  * ACT_LINK_CMDS already outstanding; -EINVAL a body of 0 or more than 8
  * bytes. Without a session (or while asking for control again) it waits,

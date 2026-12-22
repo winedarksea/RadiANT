@@ -900,6 +900,113 @@ ZTEST(act_link, test_radio_busy_command_lost_never_sent_late)
 	zassert_equal(c->results, 1);
 }
 
+/* The radio takes a burst and ends it at once, over and over: what a
+ * searching channel did to a command (bench 2026-12-21, B3). `on_air`:
+ * whether its packets went out. Until the command's final result; returns the
+ * bursts handed over. */
+static int fail_at_once(struct comp *c, bool on_air)
+{
+	int bursts = c->bursts;
+
+	for (int i = 0; i < ACT_LINK_ANSWER_MS / TICK_MS + 2 && !c->final_seen; i++) {
+		for (int k = 0; k < 50 && c->burst; k++) {
+			c->burst = false;
+			if (on_air) {
+				act_link_sent(&c->l, now, false);
+			} else {
+				act_link_unsent(&c->l, now);
+			}
+		}
+		ticks(1);
+	}
+	zassert_true(c->final_seen, "no final result");
+	return c->bursts - bursts;
+}
+
+/* Every transfer of a command fails with nothing on the air: one attempt a
+ * period, not a spin, and it ends *lost*: it cannot have run. */
+ZTEST(act_link, test_transfers_never_on_air_end_lost_without_a_spin)
+{
+	struct comp *c = &comps[0];
+	int bursts;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;
+	zassert_ok(command(c, "move_to 50", 91));
+	zassert_true(c->burst, "handed over at once");
+	bursts = 1 + fail_at_once(c, false);
+	zassert_equal(c->tag, 91);
+	zassert_equal(c->state, RADIANT_ACT_STATE_NONE);
+	zassert_equal(c->reason, ACT_LINK_NOT_SENT, "none of it on the air: lost");
+	zassert_equal(c->l.n.not_sent, 1u);
+	zassert_true(bursts >= 3 && bursts <= 2520 / c->period_ms + 2, "%d attempts", bursts);
+}
+
+/* The same with packets on the air and no acknowledgement: *unknown*. One
+ * attempt on the air is enough, whatever the later ones did. */
+ZTEST(act_link, test_one_transfer_on_air_ends_unknown)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	c->on = false;
+	zassert_ok(command(c, "move_to 50", 92));
+	zassert_true(c->burst);
+	c->burst = false;
+	act_link_sent(&c->l, now, false);
+	(void)fail_at_once(c, false);
+	zassert_equal(c->reason, ACT_LINK_UNANSWERED, "it was on the air once: unknown");
+	zassert_equal(c->l.n.not_sent, 0u);
+}
+
+/* A command that failed unsent goes again on the first message heard, not at
+ * the end of its wait: the component is back. */
+ZTEST(act_link, test_unsent_command_goes_when_the_component_is_heard)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(command(c, "move_to 60", 93));
+	zassert_true(c->burst);
+	c->burst = false;
+	act_link_unsent(&c->l, now);
+	zassert_false(c->burst, "handed over again at once");
+	act_link_tick(&c->l, now);
+	zassert_false(c->burst, "handed over again at once");
+	c->next = now;
+	ticks(1);                         /* its next message, and the reply slot */
+	zassert_equal(fan_state.requested, 60, "not sent in the first slot heard");
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+}
+
+/* The fan sink's copies of one command while the radio takes nothing: one
+ * waits, and it goes once with its age when the radio is back. */
+ZTEST(act_link, test_raw_copies_wait_as_one)
+{
+	struct comp *c = &comps[0];
+	uint8_t burst[24];
+	uint32_t counter;
+	int bursts;
+	static const uint8_t body[2] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFFu };
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_ok(radiant_act_ctl_command(&c->l.ctl, now, body, sizeof(body), 0u, burst,
+					   &counter));
+	c->radio_busy = true;
+	bursts = c->bursts;
+	for (int i = 0; i < 6; i++) {
+		zassert_ok(act_link_send_raw(&c->l, burst), "copy %d", i);
+	}
+	zassert_equal(c->l.q_n, 1u, "%u queued", c->l.q_n);
+	c->radio_busy = false;
+	act_link_tick(&c->l, now);
+	zassert_true(c->burst);
+	zassert_ok(act_link_send_raw(&c->l, burst));
+	zassert_equal(c->l.q_n, 2u, "one in the radio's hands is no copy waiting");
+	zassert_equal(c->bursts, bursts + 1);
+}
+
 /* A command whose burst the radio still holds when the link gives it up
  * (its terminal never came): the report does not take the queue's head from
  * the radio - act_link_sent() still ends that transfer, and the queue and

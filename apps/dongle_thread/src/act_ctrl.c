@@ -72,6 +72,7 @@ struct ec_tap {
 	atomic_t tx_res;        /* 0 none, 1 completed, 2 failed */
 	atomic_t released;      /* the terminal's blocks_released */
 	atomic_t next_block;    /* NEXT_DATA_BLOCK events not yet counted */
+	atomic_t on_air;        /* 1 once a packet of the burst has gone out */
 	uint8_t rx[RX_RING][8];
 	uint8_t rx_n;
 	uint8_t tagged[TAGGED_RING][16];
@@ -432,6 +433,9 @@ void act_ctrl_on_event(const struct radiant_ant_msg *msg)
 			continue;
 		}
 		switch (msg->data[2]) {
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_START:
+			(void)atomic_set(&t->on_air, 1); /* a burst's packet 0 went out */
+			break;
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
 			(void)atomic_add(&t->released, msg->blocks_released);
 			(void)atomic_set(&t->tx_res, 1);
@@ -443,6 +447,9 @@ void act_ctrl_on_event(const struct radiant_ant_msg *msg)
 			k_sem_give(&wake);
 			break;
 		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
+			/* Packet 0 was acknowledged, should TX_START be lost: a
+			 * command that may have run never reads as unsent. */
+			(void)atomic_set(&t->on_air, 1);
 			(void)atomic_inc(&t->next_block);
 			k_sem_give(&wake);
 			break;
@@ -535,6 +542,7 @@ static void tap_tx_reset(uint8_t i)
 	(void)atomic_set(&taps[i].tx_res, 0);
 	(void)atomic_set(&taps[i].released, 0);
 	(void)atomic_set(&taps[i].next_block, 0);
+	(void)atomic_set(&taps[i].on_air, 0);
 }
 
 static int io_send_frame(void *user, const uint8_t frame[8])
@@ -566,8 +574,9 @@ static int io_send_burst(void *user, const uint8_t burst[24])
 }
 
 /* The radio's events for the slot's buffers: blocks back, the terminal.
- * True when a terminal came that is the link's (`ok` its outcome). */
-static bool tx_events(struct ec_slot *s, bool *ok)
+ * True when a terminal came that is the link's: `ok` its outcome, `on_air`
+ * whether a packet of the burst went out (a frame's failure never says so). */
+static bool tx_events(struct ec_slot *s, bool *ok, bool *on_air)
 {
 	struct ec_tap *t = &taps[s - slots];
 	struct act_tx_io io = tx_io(s);
@@ -585,6 +594,7 @@ static bool tx_events(struct ec_slot *s, bool *ok)
 		return false;
 	}
 	*ok = res == 1;
+	*on_air = *ok || atomic_get(&t->on_air) != 0;
 	return act_tx_terminal(&s->tx, (uint8_t)atomic_set(&t->released, 0));
 }
 
@@ -872,8 +882,9 @@ static void drain_slot(uint8_t i, int64_t now)
 {
 	struct ec_slot *s = &slots[i];
 	bool ok;
+	bool on_air;
 
-	(void)tx_events(s, &ok); /* a dropped slot's result is no one's */
+	(void)tx_events(s, &ok, &on_air); /* a dropped slot's result is no one's */
 	if (act_tx_drained(&s->tx, now)) {
 		act_tx_init(&s->tx);
 		set_tap(i, RADIANT_BINDING_NONE, NO_CHANNEL);
@@ -1028,6 +1039,7 @@ static void poll_slot(uint8_t i, int64_t now)
 	uint8_t ntag;
 	k_spinlock_key_t key;
 	bool ok;
+	bool on_air;
 
 	key = k_spin_lock(&tap_lock);
 	nrx = t->rx_n;
@@ -1052,8 +1064,12 @@ static void poll_slot(uint8_t i, int64_t now)
 	for (uint8_t k = 0u; k < ntag; k++) {
 		act_link_hear(&s->l, now, s->devnum, tagged[k], 16u);
 	}
-	if (tx_events(s, &ok)) {
-		act_link_sent(&s->l, now, ok);
+	if (tx_events(s, &ok, &on_air)) {
+		if (on_air) {
+			act_link_sent(&s->l, now, ok);
+		} else {
+			act_link_unsent(&s->l, now);
+		}
 	}
 	act_link_tick(&s->l, now);
 	/* Every poll: an unassign (a host reset, a re-pin) clears it. */

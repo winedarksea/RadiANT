@@ -175,6 +175,12 @@ static bool refresh(struct act_link *l, struct act_item *it)
 	       radiant_act_ctl_retransmit(&l->ctl, l->now, it->counter, it->data) == 0;
 }
 
+/* The channel period: how long a slot is away at the most. */
+static int64_t period_ms(const struct act_link *l)
+{
+	return l->p.period != 0u ? (int64_t)l->p.period * 1000 / 32768 : 250;
+}
+
 static void pump(struct act_link *l)
 {
 	struct act_item *it;
@@ -188,15 +194,24 @@ static void pump(struct act_link *l)
 			pop(l);
 			continue;
 		}
+		if (it->kind == ACT_ITEM_COMMAND && l->now < l->retry_at) {
+			return; /* the last one failed unheard: not in a spin */
+		}
 		rc = it->len == 24u ? l->io.send_burst(l->io.user, it->data)
 				    : l->io.send_frame(l->io.user, it->data);
 		if (rc == 0) {
 			l->busy = true;
+			l->head_first = false;
+			l->heard = false;
+			l->t_handed = l->now;
+			l->retry_at = 0;
 			if (it->kind == ACT_ITEM_COMMAND) {
 				struct act_cmd *c = cmd_of(l, it->counter);
 
 				if (c != NULL) {
-					c->ever_sent = true; /* the radio took it */
+					/* until its transfer says otherwise */
+					l->head_first = !c->ever_sent;
+					c->ever_sent = true;
 				}
 			}
 		}
@@ -285,8 +300,8 @@ static void ctl_start(struct act_link *l)
 	l->ctl_ready = true;
 }
 
-/* A command ends with no state heard: unknown if the radio ever took a
- * burst of it (it may have run unheard), lost if it never did. Its queued
+/* A command ends with no state heard: unknown if a burst of it went on the
+ * air, or is in the radio's hands (it may have run unheard), lost if none did. Its queued
  * copies go first: nothing of it reaches the radio after this report. */
 static void give_up(struct act_link *l, struct act_cmd *c)
 {
@@ -341,6 +356,7 @@ void act_link_forget(struct act_link *l)
 	l->q_n = 0u;
 	l->head_retired = false;
 	l->busy = false;
+	l->retry_at = 0;
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
@@ -745,6 +761,20 @@ int act_link_send_raw(struct act_link *l, const uint8_t burst[24])
 	 * that does not decode is never handed over */
 	if (radiant_act_cmd_decode(burst, 24u, &h) != 0) {
 		h.counter = 0u;
+	} else {
+		/* A copy still waiting for the radio (it takes none while the
+		 * channel searches past reach of its old slots) goes with its
+		 * age at that moment: a second one would only repeat it. */
+		for (uint8_t i = l->busy ? 1u : 0u; i < l->q_n; i++) {
+			const struct act_item *it = &l->q[(l->q_head + i) % ACT_LINK_QUEUE];
+
+			if (it->kind == ACT_ITEM_RAW && it->counter == h.counter) {
+				if (i == 0u) {
+					pump(l);
+				}
+				return 0;
+			}
+		}
 	}
 	rc = enqueue(l, ACT_ITEM_RAW, burst, 24u, h.counter);
 
@@ -789,6 +819,9 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 	if (len < 8u || (l->p.devnum != 0u && devnum != l->p.devnum)) {
 		return;
 	}
+	/* The channel tracks it: a command waiting to go again goes now. */
+	l->heard = true;
+	l->retry_at = 0;
 	if (data[0] == RADIANT_ACT_PAGE_DISCOVERY && len == 8u) {
 		struct radiant_act_p48 p48;
 
@@ -877,7 +910,7 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 	pump(l);
 }
 
-void act_link_sent(struct act_link *l, int64_t now, bool ok)
+static void ended_transfer(struct act_link *l, int64_t now, bool ok, bool on_air)
 {
 	struct act_item *it = head(l);
 
@@ -890,6 +923,20 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		l->n.frames++;
 	} else {
 		l->n.failed++;
+	}
+	if (!on_air && it->kind == ACT_ITEM_COMMAND && l->head_first) {
+		struct act_cmd *c = cmd_of(l, it->counter);
+
+		if (c != NULL) {
+			c->ever_sent = false; /* it cannot have run */
+		}
+	}
+	if (!ok && !l->heard) {
+		/* Failed with nothing heard since: the channel may be
+		 * searching, where a transfer can end the moment it is handed
+		 * over. One attempt a period, so the search gets the radio
+		 * between them; hearing the component ends the wait. */
+		l->retry_at = l->t_handed + period_ms(l);
 	}
 	switch (it->kind) {
 	case ACT_ITEM_PAIR:
@@ -932,6 +979,16 @@ void act_link_sent(struct act_link *l, int64_t now, bool ok)
 		break;
 	}
 	pump(l);
+}
+
+void act_link_sent(struct act_link *l, int64_t now, bool ok)
+{
+	ended_transfer(l, now, ok, true);
+}
+
+void act_link_unsent(struct act_link *l, int64_t now)
+{
+	ended_transfer(l, now, false, false);
 }
 
 /* Whether a burst of `counter` is already queued (a retransmission or an
