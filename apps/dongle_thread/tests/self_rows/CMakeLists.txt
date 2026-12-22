@@ -7,7 +7,8 @@
 # each source file below compiles the header with its own set defined on the
 # command line: rows_ecomp.c as the controller dongle (ECOMP_CONTROL,
 # PROFILES_EXTRA, RADAR, BIKE_LIGHTS), rows_sensors.c as the plain bridge
-# with every sensor row and no controller.
+# with every sensor row and no controller, rows_bench.c as bench_ecomp.conf
+# (the controller with BIKE_SPEED, no RADAR).
 #
 # chan_bridge.c and chan_matter.c compile apps/common/ant_serial_bridge.h with
 # the self channel count read off bridge.conf and matter.conf (and the RD link
@@ -28,6 +29,7 @@ target_sources(app PRIVATE
   src/main.c
   src/rows_ecomp.c
   src/rows_sensors.c
+  src/rows_bench.c
   src/chan_bridge.c
   src/chan_matter.c
 )
@@ -41,6 +43,8 @@ set_source_files_properties(src/rows_ecomp.c PROPERTIES COMPILE_DEFINITIONS
   "CONFIG_ANT_DONGLE_ECOMP_CONTROL=1;CONFIG_ANT_DONGLE_PROFILES_EXTRA=1;CONFIG_ANT_DONGLE_RADAR=1;CONFIG_ANT_DONGLE_BIKE_LIGHTS=1")
 set_source_files_properties(src/rows_sensors.c PROPERTIES COMPILE_DEFINITIONS
   "CONFIG_ANT_DONGLE_PROFILES_EXTRA=1;CONFIG_ANT_DONGLE_RADAR=1;CONFIG_ANT_DONGLE_BIKE_LIGHTS=1")
+set_source_files_properties(src/rows_bench.c PROPERTIES COMPILE_DEFINITIONS
+  "CONFIG_ANT_DONGLE_ECOMP_CONTROL=1;CONFIG_ANT_DONGLE_PROFILES_EXTRA=1;CONFIG_ANT_DONGLE_BIKE_LIGHTS=1;CONFIG_ANT_DONGLE_BIKE_SPEED=1")
 
 # The count a fragment sets, and whether it has the RD link. The RD link is on
 # with CONFIG_ANT_DONGLE_PROFILES_EXTRA (Kconfig: default y with it, and the

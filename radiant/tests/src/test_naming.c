@@ -214,7 +214,7 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 		{ RADIANT_FIELD_SPEED, 0x03u },       { RADIANT_FIELD_REVOLUTIONS, 0x04u },
 		{ RADIANT_FIELD_DISTANCE, 0x05u },    { RADIANT_FIELD_DURATION, 0x06u },
 		{ RADIANT_FIELD_DURATION, 0x07u },
-	};
+	}; /* [2]..[5] are the speed-only sensor's four */
 
 	const struct {
 		const char         *what;
@@ -235,6 +235,7 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 		{ "bike radar", 0x28u, 0u, radar, ARRAY_SIZE(radar) },
 		{ "bike light", 0x23u, 0u, light, ARRAY_SIZE(light) },
 		{ "speed and cadence", 0x79u, 0u, bsc, ARRAY_SIZE(bsc) },
+		{ "bike speed", 0x7Bu, 0u, &bsc[2], 4u },
 		{ "an unknown device type", 0x5Cu, 0u, hr, ARRAY_SIZE(hr) },
 	};
 

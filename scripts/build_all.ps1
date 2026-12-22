@@ -814,7 +814,7 @@ foreach ($b in $ecBoards) {
 # pairing window at boot, five self channels and four slots, the bike-light
 # control the brake relay needs, and the fan sink with its rule outputs).
 $ecTargets += @{ dir='ec_bench_mpsl_l15_dongle'; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf="$dtBridge;ecomp.conf;bench_ecomp.conf"; radiant='nrf'; stage='mpsl'
-    assert_config=$dtBase + $dtEcomp + @('CONFIG_ANT_DONGLE_PAIRING_WINDOW_AT_BOOT=y', 'CONFIG_ANT_DONGLE_ECOMP_SLOTS=4', 'CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL=y', 'CONFIG_RADIANT_BRIDGE_FAN_SINK=y') }
+    assert_config=$dtBase + $dtEcomp + @('CONFIG_ANT_DONGLE_PAIRING_WINDOW_AT_BOOT=y', 'CONFIG_ANT_DONGLE_ECOMP_SLOTS=4', 'CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL=y', 'CONFIG_ANT_DONGLE_BIKE_SPEED=y', 'CONFIG_RADIANT_BRIDGE_FAN_SINK=y') }
 
 # 5. The bench sets. Which device runs on which board is the runbook's board
 # allocation: the Feather and the Pro Micro carry the components (UF2, the

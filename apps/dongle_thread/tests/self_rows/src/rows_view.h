@@ -80,5 +80,6 @@ struct rows_view {
 
 extern const struct rows_view rows_ecomp;
 extern const struct rows_view rows_sensors;
+extern const struct rows_view rows_bench;
 
 #endif /* ROWS_VIEW_H_ */

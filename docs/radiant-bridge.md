@@ -271,11 +271,18 @@ The accumulators grow only by intervals the calculator accepted. A rejected or
 re-baselined interval adds nothing, so a counter reset or a gap past the 64 s
 event-time wrap costs one interval, not a wrapped jump in the distance.
 
-Matter has no row for any of these types and drops them silently. The dongle
-has no search rows for these device types, so each one would cost a search
-timeout per sweep. The common-page guard in
-`apps/dongle_thread/src/rx_tap.c` is the prerequisite for adding them. It must
-dispatch on device type before it reads byte 0 (see
+A wheel that stops reads 0 from 3 s after its last revolution, on every frame.
+A sensor that stops transmitting goes stale instead, as any other.
+
+Matter has no row for any of these types and drops them silently, and the
+rules derive no *active* output from them (§6.1), so they are on MQTT only.
+The dongle has a search row for the speed sensor `0x7B` alone, with
+`CONFIG_ANT_DONGLE_BIKE_SPEED` (default n; needs
+`CONFIG_ANT_DONGLE_PROFILES_EXTRA`): each row costs a search timeout per
+sweep, so `0x79` and `0x7A` have none.
+`CONFIG_ANT_DONGLE_BIKE_SPEED_WHEEL_MM` (default 2105) is the circumference.
+The common-page guard in `apps/dongle_thread/src/rx_tap.c` dispatches on
+device type before it reads byte 0 (see
 [device-profiles.md](device-profiles.md) §3.3).
 
 ### 3.2 The 1/1024 s trap, stated because it will otherwise be found twice
@@ -477,7 +484,7 @@ The two activity outputs are one rule applied twice, not two rules:
 | bike in use | `0x30` energy | work is being done — pedalling |
 
 Cadence (`0x35`) and speed (`0x34`) fall out of the same rule for free and are
-**not** enabled in v1: power and heart rate are the deployment, and an output
+**not** enabled in v1 (a bound `0x79`, `0x7A` or `0x7B` sensor derives nothing): power and heart rate are the deployment, and an output
 nobody consumes is an endpoint to maintain.
 
 **Use the accumulator, never the instantaneous value.** "Instantaneous power
@@ -1245,7 +1252,7 @@ the map has to be able to express it.
 | A RadiANT `0x60` node whose descriptor announces `0x10`, `0x11` or `0x12` | **Free by construction.** The descriptor names the type, the bus carries it, the table maps it. No adapter, no per-profile code |
 | ANT+ Environment `0x19` | **Implemented** — `radiant_profile_env.c` + `radiant_env_adapter.c`, temperature; `device-profiles.md` §3.7 |
 | ANT+ common page 84 | **Implemented** — `radiant_profile_common_decode_84()` + `radiant_common_adapter.c`. `device-profiles.md` §3.4. This is the "any device type" path, and the *widest* of the three |
-| ANT+ Bike Speed and Cadence `0x79`, `0x7A`, `0x7B` | **Implemented** — `radiant_profile_bsc.c` + `radiant_bsc_adapter.c`, cadence, speed and distance; `device-profiles.md` §3.3. No dongle search rows yet (§3.1) |
+| ANT+ Bike Speed and Cadence `0x79`, `0x7A`, `0x7B` | **Implemented** — `radiant_profile_bsc.c` + `radiant_bsc_adapter.c`, cadence, speed and distance; `device-profiles.md` §3.3. Dongle search row for `0x7B` only, `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n (§3.1) |
 
 The first three are derived from primary documents, and the Bike Speed and
 Cadence layouts from the reference design, which is a fact source under
@@ -1852,7 +1859,7 @@ can publish to the broker the reach a press of sw0 has). `pairing/set` takes
 <profile>` (the window for one profile, §10.1b) or `close`. `<profile>` is a
 row key of `apps/dongle_thread/src/self_rows.h` - `heart_rate`, `power`,
 `fitness_equipment`, `environment`, `running_dynamics`, `radar`,
-`bike_light`, or with the controller an Equipment Component kind (`fan`,
+`bike_light`, `bike_speed`, or with the controller an Equipment Component kind (`fan`,
 `brake`, `aero`, `tire`, `strength`, `dropper`, `suspension`,
 `gear_changer`) - or the device type as a number (`0x78` or `120`).
 `pairing/result` answers each with `open ok`, `open <profile> ok` (the key),
@@ -2153,8 +2160,8 @@ keeps only the `radiant_ant_*` calls.
   no controller. This bridge is a hub whose job is collecting sensors, so a
   window searches the sensor rows first, in their own order (heart rate;
   with `CONFIG_ANT_DONGLE_PROFILES_EXTRA` power, fitness equipment,
-  environment at 4 Hz and 0.5 Hz, running dynamics; radar; bike light), then
-  the Equipment Component rows. The table is built from groups of rows in
+  environment at 4 Hz and 0.5 Hz, running dynamics; radar; bike light; bike
+  speed), then the Equipment Component rows. The table is built from groups of rows in
   the order of the build's role (`SELF_ROWS_BY_ROLE`), not from a fixed
   list: a group is empty in a build with no use for it, so a build without
   the controller searches sensors alone. **One window reaches only the
@@ -2164,7 +2171,8 @@ keeps only the `radiant_ant_*` calls.
   bridge's four self channels (owner ruling 60, 2026-12-21; two before)
   reach about twelve: on the shipped controller image, heart rate and all
   eight component kinds, where two reached heart rate and five. A build
-  with more rows (`CONFIG_ANT_DONGLE_PROFILES_EXTRA`, radar, bike lights)
+  with more rows (`CONFIG_ANT_DONGLE_PROFILES_EXTRA`, radar, bike lights,
+  bike speed)
   or fewer free channels reaches a row past that by pressing again soon,
   below, or with a single-profile window.
 - **A window opened soon after the last one carries on** (owner ruling 62,

@@ -151,6 +151,17 @@ struct self_profile {
 #define SELF_ROWS_BIKE_LIGHT
 #endif
 
+#ifdef CONFIG_ANT_DONGLE_BIKE_SPEED
+/* RADIANT_PROFILE_BSC_PERIOD_SPEED, radiant/include/radiant/
+ * radiant_profile_bsc.h: 8118 counts. The combined (0x79, 8086) and the
+ * cadence (0x7A, 8102) sensor are other device types 16 counts apart, and a
+ * speed row finds neither. */
+#define SELF_ROWS_BIKE_SPEED \
+	{ 0x7Bu, 8118u, SELF_SEARCH_TICKS_25_S, "bike speed", "bike_speed" },
+#else
+#define SELF_ROWS_BIKE_SPEED
+#endif
+
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 /* RadiANT Equipment Components (docs/radiant-actuator.md 13.1, the observer
  * periods; act_link_period_for()): the fan at 8192, brake, aero, tire and
@@ -172,7 +183,8 @@ struct self_profile {
 
 /* What the bridge receives from: the sensors it collects. */
 #define SELF_ROWS_SENSORS \
-	SELF_ROWS_HEART_RATE SELF_ROWS_EXTRA SELF_ROWS_RADAR SELF_ROWS_BIKE_LIGHT
+	SELF_ROWS_HEART_RATE SELF_ROWS_EXTRA SELF_ROWS_RADAR SELF_ROWS_BIKE_LIGHT \
+	SELF_ROWS_BIKE_SPEED
 
 /* What it controls: the Equipment Components it binds as their controller. */
 #define SELF_ROWS_EQUIPMENT SELF_ROWS_ECOMP

@@ -19,6 +19,9 @@ reads.
   only that profile for the whole window. `CONFIG_ANT_DONGLE_MQTT_PAIRING`,
   default n.
 
+- The MQTT bridge can pair an ANT+ bike speed sensor (`0x7B`):
+  `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n.
+
 - The Equipment Component Service (`docs/radiant-actuator.md`, provisional
   device types `0x62`-`0x67`, `0x73`, `0x74`): one control model for eight
   kinds of component, on RadiANT and on BLE. `CONFIG_RADIANT_ACT` is the

@@ -829,6 +829,63 @@ ZTEST(radiant_bsc_adapter, test_speed_decode_posts_only_the_speed_half)
 	}
 }
 
+/* The wheel stops and the sensor goes on repeating its last event, page byte
+ * and toggle changing: the last speed for under 3 s, then 0 on every frame
+ * (posted, not merely withheld), with the totals frozen. A new revolution
+ * more than 60 s later is a baseline, not a speed made up from the pause. */
+ZTEST(radiant_bsc_adapter, test_stopped_wheel_posts_zero_speed)
+{
+	struct radiant_bsc_adapter a;
+	struct radiant_profile_bsc_event ev = {.time_1024 = 0u, .revs = 0u};
+	const struct radiant_sample *s;
+	uint8_t body[8];
+	uint64_t t_us = 0u;
+	uint64_t stop_us = 0u;
+	uint32_t zeros = 0u;
+
+	radiant_bsc_adapter_init(&a, 2105u, 0u);
+	for (uint32_t k = 0u; k < 8u; k++) {
+		zassert_equal(radiant_profile_bsc_encode_page0(false, &ev, body), 0, NULL);
+		(void)radiant_bsc_adapter_decode_speed(&a, BSC_SRC, body, t_us);
+		drain();
+		stop_us = t_us;
+		t_us += 250000u;
+		ev.time_1024 += 256u;
+		ev.revs += 1u;
+	}
+	ev.time_1024 -= 256u;
+	ev.revs -= 1u;
+	s = find(RADIANT_BSC_FIELD_SPEED);
+	zassert_not_null(s, NULL);
+	zassert_equal(s->raw, 8420, NULL);
+
+	for (; t_us < stop_us + 70000000u; t_us += 250000u) {
+		zassert_equal(radiant_profile_bsc_encode_page0((t_us / 1000000u) & 1u, &ev,
+							       body), 0, NULL);
+		(void)radiant_bsc_adapter_decode_speed(&a, BSC_SRC, body, t_us);
+		drain();
+		s = find(RADIANT_BSC_FIELD_SPEED);
+		zassert_not_null(s, "a speed on every frame");
+		if (t_us - stop_us < 2900000u) {
+			zassert_equal(s->raw, 8420, NULL);
+		} else if (t_us - stop_us > 3200000u) {
+			zassert_equal(s->raw, 0, NULL);
+			zeros++;
+		}
+		s = find(RADIANT_BSC_FIELD_WHEEL_REVS);
+		zassert_not_null(s, NULL);
+		zassert_equal(s->raw, 7, NULL);
+	}
+	zassert_true(zeros > 200u, NULL);
+
+	ev.time_1024 += 512u;
+	ev.revs += 1u;
+	zassert_equal(radiant_profile_bsc_encode_page0(false, &ev, body), 0, NULL);
+	(void)radiant_bsc_adapter_decode_speed(&a, BSC_SRC, body, t_us);
+	drain();
+	zassert_is_null(find(RADIANT_BSC_FIELD_SPEED), NULL);
+}
+
 ZTEST(radiant_bsc_adapter, test_cadence_decode_posts_only_the_cadence_half)
 {
 	struct radiant_bsc_adapter a;

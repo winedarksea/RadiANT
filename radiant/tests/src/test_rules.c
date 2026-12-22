@@ -1104,6 +1104,45 @@ ZTEST(radiant_rules, test_worn_is_kept_for_an_unbound_source_and_a_bound_strap)
 }
 
 /*
+ * A bike speed sensor (0x7B, radiant_bsc_adapter.c) posts three accumulating
+ * totals on one source - wheel revolutions, distance, wheel time - and all
+ * three are the ACTIVE slot's. Differenced against each other they advance on
+ * every frame, so a wheel that never turned read Active. Section 6.1 gives a
+ * speed sensor no activity output, so a bound one derives none at all.
+ */
+ZTEST(radiant_rules, test_a_bound_speed_sensor_derives_nothing)
+{
+	static const struct {
+		uint8_t id;
+		uint8_t type;
+		int64_t raw;
+	} totals[] = {
+		{ 0x04u, RADIANT_FIELD_REVOLUTIONS, 7 },
+		{ 0x05u, RADIANT_FIELD_DISTANCE, 7 * 2105 },
+		{ 0x06u, RADIANT_FIELD_DURATION, 1750 },
+	};
+	uint32_t source = RADIANT_BINDING_NONE;
+
+	zassert_equal(radiant_binding_bind(14871u, 0x7Bu, 1u, NULL, &source), 0);
+	for (uint32_t k = 0u; k < 40u; k++) {
+		for (size_t i = 0u; i < ARRAY_SIZE(totals); i++) {
+			struct radiant_sample s = {
+				.source = source,
+				.field_id = totals[i].id,
+				.field_type = totals[i].type,
+				.flags = RADIANT_SAMPLE_ACCUMULATING,
+				.raw = totals[i].raw,
+				.t_us = (uint64_t)k * (US_PER_S / 4u),
+			};
+
+			radiant_bridge_post(&s);
+		}
+		radiant_bridge_drain();
+	}
+	zassert_equal(cap_n, 0u, "%u derived records", cap_n);
+}
+
+/*
  * ---------------------------------------------------------------------------
  * Reviewer follow-ups 2026-11-26: announce on first input, reset on rebind,
  * the 30 s equipment clear, Zone 3, and per-strap thresholds.

@@ -299,18 +299,40 @@ speed sensor:
 `python tools\ant_sim.py --port COM3 --baud 57600 --profile bike-speed --speed <km/h> --seconds 120`,
 one run per speed (each ends by itself; never kill a sim).
 
-1. The automation on MQTT:
+1. The automation on MQTT. With the sim on air, open a window for the speed
+   sensor alone (`CONFIG_ANT_DONGLE_BIKE_SPEED`, on in `bench_ecomp.conf`
+   since 2026-12-21; an older dongle image has no row for `0x7B` and answers
+   `unknown_profile`):
+   `mosquitto_pub -h <broker> -t radiant/radiant0/pairing/set -m "open bike_speed"`.
+   `pairing/result` says `open bike_speed ok`, and the sensor's topics
+   appear under its own uuid, the speed in m/s as field key `3`
+   (`radiant/radiant0/<speed uuid>/3`). It is the sim's if the dongle's log
+   names device 14871 (`ant_sim.py`'s default `--device-number`).
 
    ```powershell
    python tools\example_aero_automation.py --broker <broker> --bridge radiant0 `
-       --panel <panel uuid> --speed-uuid <speed uuid> --high 35 --low 28 --seconds 300
+       --panel <panel uuid> --speed-uuid <speed uuid> --speed-field 3 `
+       --high 35 --low 28 --seconds 300
    ```
 
-   Step the sim's speed across 28 and 35 km/h; the panel stows and deploys
-   with command reason `0x21`, at most one command per dwell.
+   The thresholds are km/h, as `ant_sim.py --speed` is (the tool converts
+   the topic's m/s), and both use a 2105 mm wheel, so 35/28 work as they
+   stand. Run the sim at 25, 38 and 25 km/h, not at 28 or 35 exactly: the
+   sensor's 1/1024 s event time makes those 28.01 and 34.95, on the wrong
+   side of each threshold. Above 35 the panel stows, at
+   or below 28 it deploys, with command reason `0x21`, at most one command
+   per dwell. Between two sim runs the sensor is silent, its status goes
+   *offline*, and the automation sends nothing.
 2. Flash `..._feather_aero_panel_speed.uf2` (the panel hears the speed
-   sensor directly). Stop the sim: within the stale time the panel falls
-   back (`eq aero` shows the fallback).
+   sensor directly). **It takes the first `0x7B` sensor it hears**, unless
+   `CONFIG_EQUIPMENT_AERO_SPEED_DEVNUM` pins one: on 2026-12-21 it took a
+   stranger's stopped sensor. Build it with
+   `-Dequipment_CONFIG_EQUIPMENT_AERO_SPEED_DEVNUM=14871`, the sim's default
+   number. First check that it follows the sim: after `eq aero mode auto`
+   it deploys at 36 km/h and stows at 15 (`eq aero`; a stopped sensor also
+   counts values there, so the count alone proves nothing). Stop the sim:
+   within the stale time the panel falls back (`eq aero` shows the
+   fallback).
 3. Lock across a power cycle: `lock` from the PC, then **HANDS**: unplug and
    replug the Feather. It comes back locked and re-locks.
 

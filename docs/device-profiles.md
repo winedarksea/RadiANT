@@ -3661,7 +3661,7 @@ is the change that matters more than the depth column did.
 | `0x73` | Dropper Seatpost | Not implemented. Being redefined as RadiANT Dropper Seatpost V2, dual-radio, not compatible with the old document ([radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D00001638 Rev 1.0, deprecated) |
 | `0x74` | Suspension | Not implemented. Being redefined as RadiANT Suspension V2, dual-radio, not compatible with the old document ([radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D000001612 Rev 2.0, deprecated) |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
-| `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter, no dongle search rows | — |
+| `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter; dongle row for `0x7B` only, behind `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|
 | `0x7F` | Core Temperature | Not implemented, reference-only §3.8 | vendor code |
 | unverified | Multi-Sport Speed and Distance | Real profile, confirmed via the official list; **device type number could not be verified from any source worth trusting** — a single low-quality search result claimed `15` and is explicitly not transcribed here | unverified |

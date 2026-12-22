@@ -554,7 +554,7 @@ config ANT_DONGLE_MQTT_PAIRING
 	  channel searches only that profile's rows for the whole window (a
 	  row key from src/self_rows.h - heart_rate, power,
 	  fitness_equipment, environment, running_dynamics, radar,
-	  bike_light, or a component kind such as fan or gear_changer - or the
+	  bike_light, bike_speed, or a component kind such as fan or gear_changer - or the
 	  device type as a number, 0x78 or 120); "close" closes it. Each is
 	  answered on radiant/<bridge_id>/pairing/result: "open ok",
 	  "open <profile> ok", "close ok", "open <profile> unknown_profile"
@@ -753,6 +753,36 @@ config ANT_DONGLE_BIKE_LIGHTS
 	  Default n until the live gate (a real light's state reaching MQTT)
 	  has passed on this image. Each search row costs one search timeout
 	  per sweep.
+
+config ANT_DONGLE_BIKE_SPEED
+	bool "Decode ANT+ bike speed sensors (device type 0x7B)"
+	depends on ANT_DONGLE_PROFILES_EXTRA
+	default n
+	help
+	  Discover speed-only bike sensors (0x7B at 8118 counts) in
+	  src/self_channels.c and publish speed, wheel revolutions, distance
+	  and wheel time through radiant_bsc_adapter.c. A wheel that stops
+	  reads 0 after 3 s; a sensor that stops transmitting goes stale, as
+	  any other. MQTT only: Matter has no cluster for any of these and
+	  creates no endpoint, and the rules derive no output from them.
+
+	  Speed only: the cadence (0x7A) and the combined (0x79) sensor are
+	  other device types with periods of their own, and have no row.
+
+	  Default n (owner ruling 2026-12-21): the row costs every full
+	  pairing sweep one more search timeout.
+
+config ANT_DONGLE_BIKE_SPEED_WHEEL_MM
+	int "Bike speed: wheel circumference, mm"
+	depends on ANT_DONGLE_BIKE_SPEED
+	range 100 4000
+	default 2105
+	help
+	  The sensor sends revolutions; speed and distance are these times the
+	  circumference. One value for every bound speed sensor. The default is
+	  a 700x25c road wheel, the same as RADIANT_BSC_WHEEL_MM_DEFAULT and
+	  the aero element's EQUIPMENT_AERO_WHEEL_MM: set both alike, or the
+	  panel and the bridge read different speeds from one sensor.
 
 config ANT_DONGLE_BIKE_LIGHT_CONTROL
 	bool "Command bound ANT+ bike lights (connect, mode, off, disconnect)"

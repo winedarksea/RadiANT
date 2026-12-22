@@ -29,6 +29,10 @@
  * stop; it does stop an every-row window that was open. Before ruling 62 (a
  * restart at row 0 at every opening) the carry-on cases fail.
  *
+ * CONFIG_ANT_DONGLE_BIKE_SPEED (0x7B, default n): its row is the last sensor
+ * row, at the profile header's own period, "open bike_speed" searches it
+ * alone, and a build without the option has no such name.
+ *
  * Owner ruling 60: bridge.conf's count is four, on channels 7 to 4, and both
  * shipped bridge fragments leave the host channels 0-3, Zwift's.
  *
@@ -43,6 +47,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_binding.h>
+#include <radiant/radiant_profile_bsc.h>
 
 #include "chan_view.h"
 #include "rows_view.h"
@@ -640,6 +645,40 @@ ZTEST(self_rows, test_pairing_command_text)
 	zassert_equal(parse_str(v, "close fan", &cmd, &type), -EINVAL);
 	zassert_equal(parse_str(v, "pair", &cmd, &type), -EINVAL);
 	zassert_equal(v->parse(NULL, 0u, &cmd, &type), -EINVAL);
+}
+
+ZTEST(self_rows, test_bike_speed_row)
+{
+	const struct rows_view *v = &rows_bench;
+	struct self_row_cursor c = { 0 };
+	enum self_pairing_cmd cmd;
+	uint8_t type = 0u;
+	uint8_t row;
+	size_t speed_row = v->n - ARRAY_SIZE(ecomp_types) - 1u;
+
+	/* The last sensor row, just before the components. */
+	zassert_equal(v->rows[speed_row].device_type,
+		      RADIANT_PROFILE_BSC_DEVICE_TYPE_SPEED);
+	zassert_equal(v->rows[speed_row].period_counts, RADIANT_PROFILE_BSC_PERIOD_SPEED);
+	zassert_equal(v->rows[speed_row + 1u].device_type, ecomp_types[0]);
+
+	/* The speed sensor alone, not the combined or the cadence one. */
+	zassert_equal(parse_str(v, "open bike_speed", &cmd, &type), 0);
+	zassert_equal(cmd, SELF_PAIRING_OPEN);
+	zassert_equal(type, 0x7Bu);
+	zassert_equal(lookup_str(v, "0x7B", &type), 0);
+	zassert_equal(lookup_str(v, "0x79", &type), -ENOENT);
+	zassert_equal(lookup_str(v, "0x7A", &type), -ENOENT);
+
+	zassert_equal(v->window_opened_only(&c, 0x7Bu, 0u), 0);
+	for (size_t k = 0u; k < 4u; k++) {
+		row = v->take(&c);
+		zassert_equal(row, speed_row);
+	}
+
+	/* Off by default: no row, so no name. */
+	zassert_equal(parse_str(&rows_ecomp, "open bike_speed", &cmd, &type), -ENOENT);
+	zassert_equal(lookup_str(&rows_sensors, "0x7B", &type), -ENOENT);
 }
 
 static void set_chan(struct radiant_self_evict_in *ch, bool owned, bool bound)

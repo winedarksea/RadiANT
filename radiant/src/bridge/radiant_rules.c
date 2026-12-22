@@ -81,6 +81,10 @@
  * map; it is not needed until a second such producer exists, and it would cost
  * RADIANT_BINDING_MAX x N of this struct in bss.
  *
+ * radiant_bsc_adapter.c IS such a producer (revolutions, distance and time on
+ * one source), and its device types take no part in ACTIVE - see
+ * active_excluded().
+ *
  * ONE SUCH PRODUCER DID EXIST, for the WORN slot: radiant_common_adapter.c's
  * page-84 charge-cycles total (EVENT_COUNT + ACCUMULATING, field 0x26) on the
  * same source as the beat count. The common page block is excluded from the
@@ -420,6 +424,29 @@ static bool worn_excluded(uint32_t source)
 }
 
 /*
+ * A SPEED OR CADENCE SENSOR HAS NO ACTIVE OUTPUT. Section 6.1 leaves it out
+ * ("not enabled in v1"), and it could not be right as the slot stands: the
+ * sensor posts two or three accumulating totals on one source
+ * (radiant_bsc_adapter.c), and differenced against each other they advance on
+ * every frame, so a stopped wheel read "in use" for as long as its sensor
+ * transmitted. Gated on the BINDING, as worn_excluded() is.
+ */
+#define BSC_COMBINED_DEVICE_TYPE 0x79u
+#define BSC_SPEED_DEVICE_TYPE    0x7Bu
+
+static bool active_excluded(uint32_t source)
+{
+	const struct radiant_binding *b = radiant_binding_get(source);
+	uint8_t type;
+
+	if (b == NULL) {
+		return false;
+	}
+	type = b->devtype & DEVTYPE_ID_MASK;
+	return type >= BSC_COMBINED_DEVICE_TYPE && type <= BSC_SPEED_DEVICE_TYPE;
+}
+
+/*
  * Load the zone thresholds for whatever is bound to `source` now: its
  * personalisation slot if it gets one, the Kconfig prior otherwise (an
  * unbound source, a zero-slot build). Called on the first HR sample after a
@@ -471,7 +498,7 @@ static void eval_activity(uint32_t source, const struct radiant_sample *s)
 	uint64_t t = s->t_us;
 	bool     desired;
 
-	if (slot == ACTIVITY_SLOT_WORN && worn_excluded(source)) {
+	if (slot == ACTIVITY_SLOT_WORN ? worn_excluded(source) : active_excluded(source)) {
 		return;
 	}
 

@@ -80,6 +80,18 @@ on `radiant/<bridge>/pairing/set` searches one profile only and does not
 change where the next full window carries on from. See
 `docs/radiant-bridge.md` §10.1b.
 
+What it can pair is chosen at build time:
+
+| Sensor (`<profile>`) | Option |
+|---|---|
+| Heart rate (`heart_rate`) | always |
+| Power, fitness equipment, environment, running dynamics (`power`, `fitness_equipment`, `environment`, `running_dynamics`) | `CONFIG_ANT_DONGLE_PROFILES_EXTRA` |
+| Bike radar (`radar`) | `CONFIG_ANT_DONGLE_RADAR` |
+| Bike light (`bike_light`) | `CONFIG_ANT_DONGLE_BIKE_LIGHTS` |
+| Bike speed, device type `0x7B` (`bike_speed`; MQTT only) | `CONFIG_ANT_DONGLE_BIKE_SPEED`, wheel circumference `CONFIG_ANT_DONGLE_BIKE_SPEED_WHEEL_MM` |
+
+The last three also need `CONFIG_ANT_DONGLE_PROFILES_EXTRA`.
+
 ### Equipment Component control and host security
 
 `ecomp.conf`, layered after `bridge.conf`, makes the bridge the controller of

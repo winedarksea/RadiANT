@@ -105,6 +105,9 @@
 #include <radiant/radiant_light_adapter.h>
 #include <radiant/radiant_profile_light.h>
 #endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_SPEED
+#include <radiant/radiant_bsc_adapter.h>
+#endif
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 #include "act_ctrl.h"
 #endif
@@ -193,6 +196,14 @@ static struct radiant_radar_adapter radar_adapters[RADIANT_BINDING_MAX];
 static struct radiant_light_adapter light_adapters[RADIANT_BINDING_MAX];
 #endif
 
+#ifdef CONFIG_ANT_DONGLE_BIKE_SPEED
+/* Bike speed (0x7B), per binding like the rest: its running totals belong to
+ * the sensor. No tick: a stopped wheel's sensor goes on transmitting, and its
+ * frames read 0 once 3 s pass with no new event; a silent sensor is
+ * liveness's (radiant_profile_bsc.h). */
+static struct radiant_bsc_adapter bsc_adapters[RADIANT_BINDING_MAX];
+#endif
+
 int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 {
 	if (channel >= TAP_CHANNELS || source >= RADIANT_BINDING_MAX) {
@@ -227,6 +238,10 @@ int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 #endif
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
 	radiant_light_adapter_init(&light_adapters[source]);
+#endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_SPEED
+	radiant_bsc_adapter_init(&bsc_adapters[source],
+				 CONFIG_ANT_DONGLE_BIKE_SPEED_WHEEL_MM, 0u);
 #endif
 #ifdef CONFIG_ANT_DONGLE_ECOMP_CONTROL
 	act_ctrl_source_bound(source);
@@ -460,13 +475,14 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	 * has changed once (radiant_profile_bsc.h, trap 2) and can land in that
 	 * range too, so all three device types skip the path.
 	 *
-	 * NOT REACHABLE TODAY: a binding only comes from self_channels.c's
-	 * search rows (and their flash restore), and none is for these device
-	 * types. This guard is the prerequisite for whoever adds those rows;
-	 * they then need a dispatch branch at the marker below, a
-	 * radiant_bsc_adapter array with its init in ant_bridge_channel_bind(),
-	 * and the rows behind a default-off Kconfig (each costs one search
-	 * timeout per sweep).
+	 * REACHABLE FOR 0x7B ONLY, with CONFIG_ANT_DONGLE_BIKE_SPEED (default
+	 * n): a binding only comes from self_channels.c's search rows (and
+	 * their flash restore), and 0x79 and 0x7A have none. Whoever adds
+	 * those needs a dispatch branch at the marker below, on the same
+	 * bsc_adapters[], and the rows behind a default-off Kconfig (each
+	 * costs one search timeout per sweep). The test is not #ifdef'd: a
+	 * 0x7B binding restored from flash into a build without the option
+	 * must skip the common path too.
 	 */
 	if (b->devtype != RADIANT_PROFILE_BSC_DEVICE_TYPE_COMBINED &&
 	    b->devtype != RADIANT_PROFILE_BSC_DEVICE_TYPE_CADENCE &&
@@ -579,6 +595,14 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 		(void)radiant_light_adapter_decode(&light_adapters[source], source,
 						   &msg->data[1],
 						   ant_bridge_now_us());
+	}
+#endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_SPEED
+	else if (b->devtype == RADIANT_PROFILE_BSC_DEVICE_TYPE_SPEED) {
+		/* Every page: bytes [4..7] are the wheel event on all of them. */
+		(void)radiant_bsc_adapter_decode_speed(&bsc_adapters[source], source,
+						       &msg->data[1],
+						       ant_bridge_now_us());
 	}
 #endif
 }

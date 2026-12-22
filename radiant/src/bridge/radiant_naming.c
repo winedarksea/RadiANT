@@ -84,9 +84,8 @@ static const struct base_row base_names[] = {
 	/* radiant_light_adapter.c: a light's broadcast channel. */
 	{ 0x23u, "Bike Light" },
 	{ 0x7Cu, "Stride" },
-	/* radiant_bsc_adapter.c. Like "Running", compiled and tested but not
-	 * reachable in the dongle image (no search rows). The speed-only
-	 * sensor is "Wheel" so its speed reads "Wheel 4242 Speed", not
+	/* radiant_bsc_adapter.c. The dongle has a search row for 0x7B alone
+	 * (CONFIG_ANT_DONGLE_BIKE_SPEED, default n). The speed-only sensor is "Wheel" so its speed reads "Wheel 4242 Speed", not
 	 * "Bike Speed 4242 Speed". */
 	{ 0x79u, "Speed Cadence" },
 	{ 0x7Au, "Cadence" },
