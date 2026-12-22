@@ -169,7 +169,8 @@ bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block)
  * the version are unchanged. Kind 0 is a record from before that, written by
  * an unknown kind: params and map are not taken (the maker's defaults are
  * safe for the kind that runs, another kind's values may not be); a lock
- * that is set is, because a locked component never comes back unlocked. */
+ * that is set is, by a component that has a lock, because a locked component
+ * never comes back unlocked. */
 
 /* One controller slot: what survives power loss (no session state, no
  * K_sess, which is derived again from K_slot and the session id). */
@@ -210,7 +211,9 @@ struct eq_nvm_map {
 
 /* `locked` is 0 unlocked, or 1 + the kind that is locked. Older firmware
  * wrote 1 for any kind (kind 0, not known), and reads any value but 0 as
- * locked. */
+ * locked. A component with a lock honours that 1; one without a lock (a fan)
+ * takes no locked record, since it has no UNLOCK to end it (owner ruling 84,
+ * 2026-12-22). */
 struct eq_nvm_lock {
 	uint8_t version;
 	uint8_t locked;
@@ -249,7 +252,8 @@ int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
 void eq_nvm_params_pack(const struct radiant_act_core *c,
 			struct eq_nvm_params *r);
 /* params, map and lock: -EINVAL for another version, -ESTALE for a record
- * this kind does not take (above). The core is then left as it is. */
+ * this kind does not take (above), a locked one for a component without a
+ * lock included. The core is then left as it is. */
 int eq_nvm_params_apply(struct radiant_act_core *c,
 			const struct eq_nvm_params *r);
 void eq_nvm_map_pack(const struct radiant_act_core *c, struct eq_nvm_map *r);

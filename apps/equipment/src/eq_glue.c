@@ -353,6 +353,9 @@ int eq_nvm_lock_apply(struct radiant_act_core *c, const struct eq_nvm_lock *r)
 	if (r->locked > 1u && r->locked != (uint8_t)(c->cfg.kind + 1u)) {
 		return -ESTALE;
 	}
+	if (r->locked != 0u && !radiant_act_takes(c, RADIANT_ACT_OP_UNLOCK)) {
+		return -ESTALE; /* no lock here: nothing could unlock it */
+	}
 	c->locked = r->locked != 0u;
 	return 0;
 }

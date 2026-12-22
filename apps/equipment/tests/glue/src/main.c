@@ -828,7 +828,7 @@ ZTEST(eq_glue, test_lock_is_the_kinds)
 }
 
 /* Records from before the kind was stored (its byte 0): the maker's
- * defaults and an empty map, but a lock holds. */
+ * defaults and an empty map, but a lock holds where there is one. */
 ZTEST(eq_glue, test_records_without_a_kind)
 {
 	struct eq_nvm_params params;
@@ -854,6 +854,33 @@ ZTEST(eq_glue, test_records_without_a_kind)
 	lock.locked = 0;
 	zassert_ok(eq_nvm_lock_apply(&ak.core, &lock));
 	zassert_false(ak.core.locked);
+}
+
+/* Owner ruling 84 (2026-12-22): a lock record from before the kind was stored
+ * locks only a component that has a lock. A fan has none: it would start
+ * locked with no UNLOCK to end it. */
+ZTEST(eq_glue, test_old_lock_ignored_without_a_lock)
+{
+	struct eq_nvm_lock lock = { .version = EQ_NVM_VERSION, .locked = 1 };
+
+	boot_fan();
+	zassert_false(radiant_act_takes(&fk.core, RADIANT_ACT_OP_UNLOCK));
+	zassert_equal(eq_nvm_lock_apply(&fk.core, &lock), -ESTALE);
+	zassert_false(fk.core.locked, "locked with no way to unlock it");
+	/* nor one that names this kind (a build of it that had a lock) */
+	lock.locked = RADIANT_ACT_KIND_FAN + 1u;
+	zassert_equal(eq_nvm_lock_apply(&fk.core, &lock), -ESTALE);
+	zassert_false(fk.core.locked);
+	/* unlocked is no lock: taken */
+	lock.locked = 0;
+	zassert_ok(eq_nvm_lock_apply(&fk.core, &lock));
+	zassert_false(fk.core.locked);
+
+	lock.locked = 1;
+	boot_aero();
+	zassert_true(radiant_act_takes(&ak.core, RADIANT_ACT_OP_UNLOCK));
+	zassert_ok(eq_nvm_lock_apply(&ak.core, &lock));
+	zassert_true(ak.core.locked);
 }
 
 /* Who is paired is not the kind's: slots and the X_AUTH root carry over. */
