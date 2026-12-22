@@ -42,7 +42,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22 | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decision 12 is Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -1000,7 +1000,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 11
-  added).
+  added). Decision 12 is **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1073,8 +1073,29 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      decisions 9 to 11 and the [ADR 0016](#adr-0016) amendment: at random phase
      292 of 302 (97 %) against 240 of 261 (92 %); with a treadmill held 2 ms
      after an aero panel 212 of 218 (97 %, three runs) against 8 of 30 (one run).
+  12. **Proposed 2026-12-22:** a burst's air is given up for no neighbour that
+     can be carried with it. This replaces the neighbour rules of decision 7
+     (`burst_clear()` is gone) and the last limit of decision 11.
+     (a) An operation of another channel inside the burst's air is taken into
+     the booking, as a joined one is, for a transmit that starts a burst too.
+     The air is left out only if the request would pass 30 ms, or reach air
+     another booking holds. (b) A window that ends less than an arm lead before
+     a transmit is booked first, and the transmit rides that booking or takes
+     the other session. Before, the transmit was armed at once: the window lost
+     its slot for nothing, and as it was still pending the transmit's booking
+     left the burst's air out. While two phases held, that was every command (a
+     tire at pairing, 1.3 ms after another of the same period).
+     In the scheduler simulation, five tracked channels as on that bench: at the
+     phase of the bench 99 % of commands get through at the first attempt
+     instead of 24 %, at random phases 99 % instead of 48 % (with a sweep, 54 %).
+     The other channels lose fewer slots while commands are sent (1.3 to 2.3 %
+     instead of 1.7 to 3.4 %), and as few as before when none are. The cost: a
+     channel whose slot lies inside the burst's air loses it to a burst that
+     now runs in full (6.8 % instead of 2.2 % at 8.8 ms after, a burst about
+     every 0.6 s), and requests beside a neighbour are longer, which MPSL may
+     refuse more often. **Not tested** on air.
 
-  A 45-minute soak of the whole set, three tracked components and the sweep,
+  A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
   scheduler. **Not tested:** next to heavy Bluetooth or Matter traffic, where
   MPSL may refuse the longer requests of decisions 9 and 11 more often.
@@ -1104,10 +1125,11 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     place, before the call returns. Clearing that one too lost the session
     until reset (in 1.3.0; fixed 2026-12-22).
   - Known limits: a window inside the earlier channel's acknowledged-reply
-    exchange cannot be served; a transmit never leads a join or a ride, so a
-    receive within ~6.6 ms behind a master transmit is refused; a request
-    deferred for the other session can be overtaken by a younger one. Three
-    tracked operations within one lead are covered by decision 9. Six windows
+    exchange cannot be served; a transmit leads no join or ride, except with a
+    burst's air (decision 12), so a receive within ~6.6 ms behind a master
+    transmit is refused; a request deferred for the other session can be
+    overtaken by a younger one. Three tracked operations within one lead are
+    covered by decision 9. Six windows
     5.5 ms apart still lose the last, at the 30 ms limit.
 - **Evidence:** [evidence/adr/0021.md](evidence/adr/0021.md) (the stage
   corrections and the 69:108 investigation);

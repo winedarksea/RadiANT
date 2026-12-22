@@ -216,6 +216,10 @@ reads.
   lies within about 2.5 ms of the component's. Its later packets had no air, on
   every slot the two share (ADR 0021).
 
+- On MPSL builds a command gets its air whatever other sensors transmit just
+  before or after it, and no longer costs the one before it a slot (ADR 0021,
+  proposed).
+
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are
   booked later, but still with full notice (ADR 0021).
