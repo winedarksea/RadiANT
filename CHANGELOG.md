@@ -220,6 +220,10 @@ reads.
   before or after it, and no longer costs the one before it a slot (ADR 0021,
   proposed).
 
+- On MPSL builds, commands sent together to two components whose slots lie a few
+  milliseconds apart no longer cancel each other out at every attempt: the second
+  goes out one period later (ADR 0021, proposed).
+
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are
   booked later, but still with full notice (ADR 0021).

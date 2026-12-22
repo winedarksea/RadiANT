@@ -42,7 +42,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decision 12 is Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decisions 12 and 13 are Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -1000,7 +1000,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 11
-  added). Decision 12 is **Proposed**: built, waiting for the owner.
+  added). Decisions 12 and 13 are **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1094,6 +1094,29 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      now runs in full (6.8 % instead of 2.2 % at 8.8 ms after, a burst about
      every 0.6 s), and requests beside a neighbour are longer, which MPSL may
      refuse more often. **Not tested** on air.
+  13. **Proposed 2026-12-22:** packet 0 of a slave's burst waits a period rather
+     than cut into another burst (`CONFIG_RADIANT_BURST_GIVE_WAY`, selected by
+     `CONFIG_RADIANT_GATE_MPSL_D2`). Bursts to two masters of one period, given
+     in the same period, interleave. With the second master 1.3 to 1.8 ms behind
+     the first, our packet 0 to it is due in the first's acknowledgement window
+     (2190 us after its beacon, against 3500 to 4000 us after the first's). The
+     transmit won, the window was MISSED, that transfer failed, and both were
+     sent again at the same phase; on the air the first master's acknowledgement
+     also covered packet 0 at the second. Near 3 ms the same happens with packet
+     1, and again one packet interval (3110 us) later. Now such a packet 0 is
+     not sent: it goes in its master's next slot, by when the other burst is
+     over. It is judged from the receive window the running exchange waits in and
+     the transmit that follows it (`gives_way()`). The wait, and any other packet
+     0 that was not sent, uses one of the five retries; before, the transfer
+     ended there.
+     In a simulation of the whole stack with two modelled masters, 89 phases
+     from 0.2 to 9 ms: neither command failed at 80 phases instead of 0 in the
+     MPSL gate's shape, and at 77 instead of 47 without a gate. The cost: the
+     second command arrives a period later, also at some phases where the two
+     fitted between each other, and its slave does not hear its master's beacon
+     in the slot packet 0 takes. Not helped: 2.1 to 2.3 ms, where the second
+     master's beacon covers our packet 0 to the first on the air. **Not tested**
+     on air.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
