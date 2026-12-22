@@ -37,7 +37,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0013](#adr-0013) | The sweep is the elastic consumer | Accepted | Under an arbiter, tracked slots are inviolate and the search sweep absorbs the cost of sharing the radio |
 | [0014](#adr-0014) | What a second vendor's silicon cost | Accepted | The HAL held on the CC26x2; it cost one capability field (`min_filter_hamming_bits`) and per-backend PHY constants |
 | [0015](#adr-0015) | CC26xx coexistence: RF-driver scheduling | Accepted | Coexistence on CC26x2 is a backend variant plus an `RF_scheduleCmd` scheduler policy, isolated in four build arms |
-| [0016](#adr-0016) | The merge reach is the arm lead | Accepted | Two windows closer than `min_arm_lead_us` merge, because they can never both be armed |
+| [0016](#adr-0016) | The merge reach is the arm lead | Accepted; its amendment of 2026-12-22 is Proposed | Two windows closer than `min_arm_lead_us` merge, because they can never both be armed |
 | [0017](#adr-0017) | FE-C page 51 is the treadmill incline command | Accepted | No private incline page; capability bits move with their command pages; no trademarked default names |
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
@@ -779,12 +779,23 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0016"></a>
 ## ADR 0016 — The merge reach is the arm lead, because the arm lead is an exclusion radius
 
-- **Status:** Accepted.
+- **Status:** Accepted. The amendment of 2026-12-22 (who may merge under the
+  cap) is **Proposed**: built, waiting for the owner.
 - **Decision:** Merge rule 3's reach is `arm_lead()`: a member must lie within
   the leader's own window extended by `min_arm_lead_us`, not merely overlap it,
   and not within the accumulated union. `could_join_armed()` applies the
   identical test. ANT+-only images advertise the 1 M lead (168 / 328 µs);
   the coded PHY's longer lead comes only with it ([ADR 0007](#adr-0007)).
+- **Proposed 2026-12-22:** a bounded member merges only if its expected sync,
+  the middle of its window, lies under the cap of rule 4 with
+  `RADIANT_SCHED_MERGE_COVER_US` (100 µs, the locked guard) to spare. Before, it
+  was enough that its window started under the cap, and its frame could be due
+  after the close: about one slot lost per crossing, and every shared slot of
+  two sensors that stay 1.9 to 2.0 ms apart. A member left out is served from
+  its own window after the leader's. Only the sync has to fit, since `t_close`
+  bounds `t_sync` and the receive tail covers the body. It matters where the
+  reach is long (MPSL's 24.4 ms, or the CC26x2 coexistence lead with wide
+  windows); at a reach of 328 µs a locked pair that far apart never merged.
 - **Why:** `pass_step()` declares a window `DONE_MISSED` once
   `t_end < now + arm_lead`, so two windows closer than the lead cannot be armed
   in sequence; merging is the only way to hear both. With literal overlap
