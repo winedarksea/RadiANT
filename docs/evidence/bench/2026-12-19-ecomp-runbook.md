@@ -272,7 +272,15 @@ Flash `..._feather_brake_lever.uf2` on the Feather and the bike light on the
 nRF52 DK. Bind both on the dongle: reset the DK (the window opens at boot),
 or press sw0 (**HANDS**). Connect the light:
 `mosquitto_pub ... -t radiant/radiant0/<light uuid>/light/set -m connect`.
-Pair the brake: `eq pair app`, then `... /<brake uuid>/act/set -m "pair"`.
+Then turn it on: `... /<light uuid>/light/set -m "mode 1"` (`light status`
+on its console must say mode 1, not 0). The light powers up in mode 0
+(`CONFIG_BIKE_LIGHT_INITIAL_MODE`), connect keeps the mode, and a light in
+mode 0 takes a page 34 force and stays dark (docs/device-profiles.md, Bike
+Lights): sitting b2_s1a, 2026-12-21, relayed to a light in mode 0 and saw
+`page 34 off` throughout. Pair the brake: `eq pair app`, then
+`... /<brake uuid>/act/set -m "pair"`. The brake image must be built without
+`CONFIG_EQUIPMENT_BRAKE_SIM` (scripts/build_all.ps1 turns it off for the
+bench rows): with it the lever also toggles itself every 2 s.
 
 1. `eq brake lever on` / `eq brake lever off` (and `eq brake apply on|off`
    for engagement) drive the lever: apply and release 20 times, 2-5 s

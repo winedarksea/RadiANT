@@ -824,7 +824,10 @@ $ecTargets += @{ dir='ec_bench_mpsl_l15_dongle'; app='apps\dongle_thread'; image
 # carries the other images below.
 $ecBench = @(
     @{ name='feather_fan_three_speed';   board=$feather;  dev='fan_three_speed' }
-    @{ name='feather_brake_lever';       board=$feather;  dev='brake_lever' }
+    # B2 drives the lever by hand (`eq brake lever on|off`): the reference
+    # script brake_lever.conf turns on would toggle it every 2 s as well
+    # (bench B2 b2_s1a, 2026-12-21: 65 changes for 40 commands).
+    @{ name='feather_brake_lever';       board=$feather;  dev='brake_lever'; extra=@('-Dequipment_CONFIG_EQUIPMENT_BRAKE_SIM=n'); assert=@('# CONFIG_EQUIPMENT_BRAKE_SIM is not set') }
     @{ name='feather_aero_panel';        board=$feather;  dev='aero_panel' }
     # B3's second arm: the same panel hearing one speed sensor directly.
     @{ name='feather_aero_panel_speed';  board=$feather;  dev='aero_panel'; extra=@('-Dequipment_CONFIG_EQUIPMENT_AERO_SPEED_SENSOR=y'); assert=@('CONFIG_EQUIPMENT_AERO_SPEED_SENSOR=y') }
