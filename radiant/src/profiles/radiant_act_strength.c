@@ -1586,6 +1586,7 @@ static bool hook_records(struct radiant_act_core *c, struct radiant_act_proc *p,
 			 const struct radiant_act_p70 *req)
 {
 	struct reply r = { c, req->filter_type, reply_count, p, 0, false };
+	uint32_t room = RADIANT_ACT_TAGGED_Q;
 	uint8_t end[8];
 	int n;
 
@@ -1608,11 +1609,14 @@ static bool hook_records(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	/* the reply goes into the core's tagged queue whole: one that would
 	 * not fit is answered *procedure not completed* with no records (the
-	 * model's queue is unbounded) */
+	 * model's queue is unbounded). The BLE Query's goes into the binding's
+	 * queue, as long: half of it, the rest is for live values. RACP is the
+	 * way to a longer history there (6.2). */
 	n = select_records(c, req->filter_type, req->op, req->operand, false, 0, false,
 			   reply_one, &r);
-	if (p->transport == RADIANT_ACT_TRANSPORT_RADIANT &&
-	    (uint32_t)c->tagged_q.n + r.n + 1u > RADIANT_ACT_TAGGED_Q) {
+	room = p->transport == RADIANT_ACT_TRANSPORT_RADIANT ? room - c->tagged_q.n
+							     : room / 2u;
+	if (r.n + 1u > room) {
 		end_of_transfer(c, RADIANT_ACT_RACP_REPORT, 8u, 0, end);
 		reply_send(&r, end);
 		answer_end(c, p);

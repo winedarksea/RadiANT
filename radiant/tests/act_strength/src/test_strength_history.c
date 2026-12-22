@@ -737,4 +737,36 @@ ZTEST(strength_history, test_a_part_not_sent)
 	zassert_true(rig.e.racp_active);
 }
 
+/* ── The Query command ──────────────────────────────────────────────────── */
+
+/* A page 70 record request in a BLE Query is answered page by page at once:
+ * one the queue has no room for is refused whole, not cut short. */
+ZTEST(strength_history, test_query_too_long_is_refused)
+{
+	static const uint8_t all[] = { RADIANT_ACT_OP_QUERY, 0, 0, 1,
+				       RADIANT_ACT_RACP_OP_ALL, 1, F_ATT,
+				       RADIANT_ACT_REQ_RECORDS };
+	static const uint8_t last[] = { RADIANT_ACT_OP_QUERY, 0, 0, 1,
+					RADIANT_ACT_RACP_OP_LAST, 1, F_ATT,
+					RADIANT_ACT_REQ_RECORDS };
+	struct radiant_ble_ecomp_msg m;
+	int pages = 0;
+
+	start(8, 8);
+	zassert_equal(rig_write(&rig, 0, CP, all, sizeof(all)), 0);
+	zassert_equal(rig.e.dropped, 0);
+	zassert_true(rig_pop_chr(&rig, CP, &m));
+	/* page 34, end of transfer: Report, Procedure Not Completed, 0 */
+	zassert_equal(m.data[3], 34);
+	zassert_equal(m.data[6], RADIANT_ACT_EV_RECORD_END);
+	zassert_mem_equal(&m.data[7], ((uint8_t[]){ 1, NOT_COMPLETED, 0, 0 }), 4);
+	rig_drain(&rig);
+	zassert_equal(rig_write(&rig, 0, CP, last, sizeof(last)), 0);
+	while (rig_pop_chr(&rig, CP, &m)) {
+		pages++;
+	}
+	zassert_equal(pages, 1 + rig.st.ndetail + 1);
+	zassert_equal(rig.e.dropped, 0);
+}
+
 ZTEST_SUITE(strength_history, NULL, NULL, NULL, NULL, NULL);

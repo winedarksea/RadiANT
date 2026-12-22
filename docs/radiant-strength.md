@@ -824,7 +824,8 @@ came next).
   each detail the device has, so about six attempts of a device with four
   detail pages fit, or one short set. The very first attempt can be asked
   for with *first*, and nothing in between. RACP over BLE has no such limit
-  (section 6.2).
+  (section 6.2). A `Query` over the BLE Control Point is bounded too, to 16
+  pages: use RACP there.
 - A stored record that the device has since overwritten is answered *no
   records*. It is never filled in from totals.
 - The storage limit is declared in sets and in attempts (declaration 23).
