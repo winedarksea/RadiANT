@@ -40,15 +40,22 @@
 	(RADIANT_PROFILE_LIGHT_MODE_BIT(1) | RADIANT_PROFILE_LIGHT_MODE_BIT(6) |               \
 	 RADIANT_PROFILE_LIGHT_MODE_BIT(7) | BIKE_LIGHT_DIM_MODES)
 #define BIKE_LIGHT_BEACON_MODES true
+/* Mode 61, dark except when braking. */
+#if defined(CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE)
+#define BIKE_LIGHT_BRAKE_ONLY true
+#else
+#define BIKE_LIGHT_BRAKE_ONLY false
+#endif
 
 /* A constant expression: radiant_light_master_init() takes `m` as the
- * initial mode with the two settings above. */
+ * initial mode with the settings above. */
 #define BIKE_LIGHT_MODE_ADVERTISED(m)                                                          \
 	((m) == 0 ||                                                                           \
 	 ((m) <= RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST &&                                   \
 	  ((BIKE_LIGHT_STD_MODES >> ((m) & 15)) & 1) != 0) ||                                  \
 	 (BIKE_LIGHT_BEACON_MODES &&                                                           \
-	  ((m) == RADIANT_LIGHT_MODE_BEACON || (m) == RADIANT_LIGHT_MODE_BEACON_STEADY)))
+	  ((m) == RADIANT_LIGHT_MODE_BEACON || (m) == RADIANT_LIGHT_MODE_BEACON_STEADY)) ||  \
+	 (BIKE_LIGHT_BRAKE_ONLY && (m) == RADIANT_LIGHT_MODE_BRAKE_ONLY))
 
 /* A transmission of the reference channel: the ticks it owes. */
 static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_clock *clk,

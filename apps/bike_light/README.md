@@ -25,8 +25,8 @@ reboot to its bootloader over USB.
 (`0x05`; the shared channel uses its upper nibble with `6`), light type
 (taillight), manufacturer ID (255; give the boards of the blink gate
 different ones), and the mode at power-up: one the light advertises (0
-off, 1, 6, 7, 62 or 63, and 2–5 when it dims, `src/light_glue.h`); any
-other fails the build.
+off, 1, 6, 7, 62 or 63, 2–5 when it dims, and 61 when it is offered,
+`src/light_glue.h`); any other fails the build.
 
 **LEDs.** In the default build, `led0` is lit at any level but off. `led1`,
 if the board has one, is lit at HIGH only, so Beacon + steady (mode 62)
@@ -61,7 +61,10 @@ shows the page 34 and local brake state).
 **Brake and auto intensity.** `CONFIG_BIKE_LIGHT_SYNC_BRAKE` (default on for
 a taillight) advertises Synchronous Brake Light and takes page 34's Brake
 Override: full level until a cancel or `CONFIG_BIKE_LIGHT_BRAKE_TIMEOUT_MS`
-(5 s) after the last force. `CONFIG_BIKE_LIGHT_AUTO_INTENSITY` (default off)
+(5 s) after the last force. In mode 0 the light is truly off and no brake
+lights it. `CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE` (default off) adds mode 61,
+dark except when braking; `light mode 61` picks it, as a controller would.
+`CONFIG_BIKE_LIGHT_AUTO_INTENSITY` (default off)
 advertises Auto Intensity; this board has no sensor, so it only reports
 `0xFE`, for a bench check of what a controller sends. The LED thread shows
 `radiant_light_master_output()`, the pattern with any override drawn over

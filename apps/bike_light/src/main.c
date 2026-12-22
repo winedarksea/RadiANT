@@ -957,7 +957,8 @@ SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
  * advertise, and the light would never reach the air. */
 BUILD_ASSERT(BIKE_LIGHT_MODE_ADVERTISED(CONFIG_BIKE_LIGHT_INITIAL_MODE),
 	     "CONFIG_BIKE_LIGHT_INITIAL_MODE must be a mode the light advertises: 0, 1, 6, 7, "
-	     "62 or 63, and 2-5 with CONFIG_BIKE_LIGHT_PWM (light_glue.h)");
+	     "62 or 63, 2-5 with CONFIG_BIKE_LIGHT_PWM, and 61 with "
+	     "CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE (light_glue.h)");
 
 /* Called by the light with `lock` held (every caller of the master's entry
  * points holds it). */
@@ -980,6 +981,7 @@ int main(void)
 	cfg.light_type = CONFIG_BIKE_LIGHT_TYPE;
 	cfg.std_modes = BIKE_LIGHT_STD_MODES;
 	cfg.beacon_modes = BIKE_LIGHT_BEACON_MODES;
+	cfg.brake_only_mode = BIKE_LIGHT_BRAKE_ONLY;
 	cfg.battery_capacity = 0xFFu;
 	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
 	cfg.initial_mode = CONFIG_BIKE_LIGHT_INITIAL_MODE;

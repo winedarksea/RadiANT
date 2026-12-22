@@ -37,6 +37,7 @@ static struct radiant_light_master_cfg app_cfg(uint8_t initial_mode)
 	c.beacon_modes = BIKE_LIGHT_BEACON_MODES;
 	c.battery_capacity = 0xFFu;
 	c.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
+	c.brake_only_mode = BIKE_LIGHT_BRAKE_ONLY;
 	c.initial_mode = initial_mode;
 	c.device_number = 25738u;
 	c.trans_type = 0x75u;
@@ -124,6 +125,7 @@ ZTEST(light_glue, test_initial_mode_check_matches_init)
 	}
 	zassert_true(BIKE_LIGHT_MODE_ADVERTISED(0));
 	zassert_false(BIKE_LIGHT_MODE_ADVERTISED(2), "the reviewer's example");
+	zassert_false(BIKE_LIGHT_MODE_ADVERTISED(RADIANT_LIGHT_MODE_BRAKE_ONLY), "opt-in");
 }
 
 ZTEST_SUITE(light_glue, NULL, NULL, NULL, NULL, NULL);

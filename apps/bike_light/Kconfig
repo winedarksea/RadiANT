@@ -48,7 +48,8 @@ config BIKE_LIGHT_INITIAL_MODE
 	help
 	  One of the modes the light advertises (src/light_glue.h): 0 off,
 	  1 steady, 6 slow flash, 7 fast flash, 62 Beacon + steady, 63
-	  Beacon, and with BIKE_LIGHT_PWM also 2-5 (steady 80/60/40/20 %).
+	  Beacon, with BIKE_LIGHT_PWM also 2-5 (steady 80/60/40/20 %), and
+	  with BIKE_LIGHT_BRAKE_ONLY_MODE also 61 (dark except when braking).
 	  Any other fails the build (a BUILD_ASSERT in src/main.c):
 	  radiant_light_master_init() would refuse it and the light would
 	  never open its channel.
@@ -71,6 +72,14 @@ config BIKE_LIGHT_BRAKE_TIMEOUT_MS
 	  Bike Lights Rev 2.0 (7.18.7) gives a forced brake event no length.
 	  It lasts until a cancel, or this long after the last force, so a
 	  lost cancel cannot leave the brake light on.
+
+config BIKE_LIGHT_BRAKE_ONLY_MODE
+	bool "Offer mode 61: dark except when braking"
+	depends on BIKE_LIGHT_SYNC_BRAKE
+	help
+	  A custom mode a controller picks like any other (page 34, mode 61).
+	  The light is dark until a brake lights it, then dark again. Mode 0
+	  is truly off either way: no brake lights it.
 
 config BIKE_LIGHT_PWM
 	bool "Dim the light: drive the board's pwm-led0 at a duty cycle"
