@@ -157,6 +157,21 @@ uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 
 #define RADIANT_BLE_ECOMP_ALL 0xFFu   /* a message to every subscriber */
 
+/* The connection interval while a RACP transfer runs on a link whose idle
+ * interval is longer, 1.25 ms units: 30 to 50 ms, what BT_LE_CONN_PARAM_DEFAULT
+ * asks for. A transfer needs about the same number of connection events at
+ * any interval, so a shorter one ends it sooner but refuses more of a
+ * RadiANT master's slots in a row (each event blocks a few ms on the MPSL
+ * gate): 15 ms would block about twice as many as 30 ms. */
+#define RADIANT_BLE_ECOMP_FAST_MIN 24u
+#define RADIANT_BLE_ECOMP_FAST_MAX 40u
+/* The short interval stays this long after the response, for the next
+ * request: from 1 s, a change takes 6 events (seconds) to come. */
+#define RADIANT_BLE_ECOMP_FAST_HOLD_MS 5000
+/* A request the central refused or did not answer is made again after the
+ * host's 30 s (TGAP(conn_param_timeout)). */
+#define RADIANT_BLE_ECOMP_ASK_AGAIN_MS 30000
+
 /* ── The kernel-free half ───────────────────────────────────────────────── */
 
 /* One link as the glue sees it. `level` is bt_security_t (1 open, 2
@@ -170,6 +185,10 @@ struct radiant_ble_ecomp_link {
 	uint8_t address[6];   /* the identity address once resolved */
 	uint8_t subscribed;   /* bit 1 << enum radiant_ble_ecomp_chr */
 	uint16_t mtu;         /* the ATT_MTU, RADIANT_BLE_ECOMP_MTU_MIN at first */
+	uint16_t interval;    /* connection interval, 1.25 ms units; 0 unknown */
+	uint8_t asked;        /* the last RADIANT_BLE_ECOMP_ASK_* of the central */
+	radiant_act_ms_t fast_until;
+	radiant_act_ms_t ask_next;
 };
 
 /* One queued notification (or indication: the Control Point and RACP). */
@@ -271,6 +290,10 @@ struct radiant_ble_ecomp {
 	uint16_t racp_wait;                 /* queued messages still to go first */
 	uint8_t racp_pages[RADIANT_ACT_EVENT_RING][8];
 
+	/* The interval the component asks for when idle (PPCP), 1.25 ms
+	 * units, set by the glue; 0: never ask for another. */
+	uint16_t idle_interval;
+
 	/* Level 4 for everything (CONFIG_RADIANT_BLE_ECOMP_L4_ALL, 10.2):
 	 * set by the glue after attach; the core must declare level 4. */
 	bool l4_all;
@@ -303,6 +326,26 @@ void radiant_ble_ecomp_subscribe(struct radiant_ble_ecomp *e, uint8_t link,
 /* The link's ATT_MTU after an exchange (bt_gatt_get_mtu()). */
 void radiant_ble_ecomp_mtu(struct radiant_ble_ecomp *e, uint8_t link,
 			   uint16_t mtu);
+/* The link's connection interval, 1.25 ms units, at connecting and after
+ * every update (a refused one reports the interval the link still has). */
+void radiant_ble_ecomp_interval(struct radiant_ble_ecomp *e, uint8_t link,
+				uint16_t interval);
+/* What to ask the central of *link for now: RADIANT_BLE_ECOMP_ASK_FAST
+ * (_FAST_MIN to _FAST_MAX) while a RACP transfer runs on a slower link,
+ * ASK_IDLE (the idle parameters) once it is over, or ASK_NONE. The request
+ * counts as made; the glue sets the link's ask_next when it could not make
+ * it. `sending`: the glue still holds something to send (the response).
+ * *wait_ms: call again after that long, 0: at the next event. */
+#define RADIANT_BLE_ECOMP_ASK_NONE 0u
+#define RADIANT_BLE_ECOMP_ASK_FAST 1u
+#define RADIANT_BLE_ECOMP_ASK_IDLE 2u
+uint8_t radiant_ble_ecomp_conn_ask(struct radiant_ble_ecomp *e,
+				   radiant_act_ms_t now, bool sending,
+				   uint8_t *link, uint32_t *wait_ms);
+/* How long the host may have no buffer for a notification before it is
+ * dropped: 1 s and four intervals of the slowest link (the links share the
+ * buffers, and a buffer is free again only after a connection event). */
+uint32_t radiant_ble_ecomp_send_wait_ms(const struct radiant_ble_ecomp *e);
 /* True when a value of `len` bytes fits one notification on the link. */
 bool radiant_ble_ecomp_fits(const struct radiant_ble_ecomp *e, uint8_t link,
 			    size_t len);

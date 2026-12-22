@@ -2400,7 +2400,11 @@ while that link is bonded and encrypted; no other subscriber receives
 them. They are sent as the link takes them, in turns with live values (what
 is queued, then one record), so a reply can be longer than the device's
 queue; the response code follows the last one (strength section 6.2 has the
-rules of a kind's stream).
+rules of a kind's stream). A component whose idle connection interval is
+longer than 50 ms asks the central for 30 to 50 ms while a report is sent,
+and for its idle parameters again 5 s after the response is confirmed. It
+makes a request the central did not grant again after 30 s, and the report
+goes on at the interval the link has.
 
 ### 23.7 Feature
 

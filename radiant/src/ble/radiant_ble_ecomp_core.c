@@ -631,6 +631,83 @@ void radiant_ble_ecomp_mtu(struct radiant_ble_ecomp *e, uint8_t link,
 	}
 }
 
+void radiant_ble_ecomp_interval(struct radiant_ble_ecomp *e, uint8_t link,
+				uint16_t interval)
+{
+	struct radiant_ble_ecomp_link *l;
+
+	/* unchanged: a refused request, not made again at once */
+	if (!link_live(e, link) || e->links[link].interval == interval) {
+		return;
+	}
+	l = &e->links[link];
+	l->interval = interval;
+	l->ask_next = 0;
+	if (interval > RADIANT_BLE_ECOMP_FAST_MAX &&
+	    l->asked == RADIANT_BLE_ECOMP_ASK_IDLE) {
+		l->asked = RADIANT_BLE_ECOMP_ASK_NONE;
+	}
+}
+
+uint8_t radiant_ble_ecomp_conn_ask(struct radiant_ble_ecomp *e,
+				   radiant_act_ms_t now, bool sending,
+				   uint8_t *link, uint32_t *wait_ms)
+{
+	*wait_ms = 0;
+	if (e->idle_interval <= RADIANT_BLE_ECOMP_FAST_MAX) {
+		return RADIANT_BLE_ECOMP_ASK_NONE;
+	}
+	for (uint8_t i = 0; i < RADIANT_BLE_ECOMP_LINKS; i++) {
+		struct radiant_ble_ecomp_link *l = &e->links[i];
+		radiant_act_ms_t at;
+		bool fast;
+
+		if (!l->used) {
+			continue;
+		}
+		if ((e->racp_active && e->racp_link == i) ||
+		    (sending && now < l->fast_until)) {
+			l->fast_until = now + RADIANT_BLE_ECOMP_FAST_HOLD_MS;
+		}
+		fast = now < l->fast_until;
+		/* back to idle only from a short interval this service asked
+		 * for, one granted after the transfer ended included */
+		if (fast ? l->interval > RADIANT_BLE_ECOMP_FAST_MAX
+			 : l->asked != RADIANT_BLE_ECOMP_ASK_NONE &&
+				   l->interval <= RADIANT_BLE_ECOMP_FAST_MAX) {
+			if (now >= l->ask_next) {
+				l->asked = fast ? RADIANT_BLE_ECOMP_ASK_FAST
+						: RADIANT_BLE_ECOMP_ASK_IDLE;
+				l->ask_next = now + RADIANT_BLE_ECOMP_ASK_AGAIN_MS;
+				*link = i;
+				*wait_ms = 1;   /* the other links */
+				return l->asked;
+			}
+			at = l->ask_next;
+		} else if (fast) {
+			at = l->fast_until;
+		} else {
+			continue;
+		}
+		if (*wait_ms == 0u || at - now < (int64_t)*wait_ms) {
+			*wait_ms = (uint32_t)(at - now);
+		}
+	}
+	return RADIANT_BLE_ECOMP_ASK_NONE;
+}
+
+uint32_t radiant_ble_ecomp_send_wait_ms(const struct radiant_ble_ecomp *e)
+{
+	uint32_t longest = 0;
+
+	for (uint8_t i = 0; i < RADIANT_BLE_ECOMP_LINKS; i++) {
+		if (e->links[i].used && e->links[i].interval > longest) {
+			longest = e->links[i].interval;
+		}
+	}
+	return 1000u + 5u * longest;   /* 4 x 1.25 ms */
+}
+
 void radiant_ble_ecomp_security(struct radiant_ble_ecomp *e, uint8_t link,
 				uint8_t level, bool sc, bool bonded)
 {

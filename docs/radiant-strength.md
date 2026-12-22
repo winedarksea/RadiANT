@@ -1134,6 +1134,15 @@ filter-type byte names the stream, and without it they mean events.
   the next stored record. So a live value waits behind one stored record at
   most, and a stored record behind one queue of live values, however fast
   they come.
+- **The connection interval.** While a transfer runs on a link slower than
+  50 ms, the device asks the central for 30 to 50 ms, and for its idle
+  parameters again 5 s after the response is confirmed (actuator section
+  23.6). From a 1 s interval the change takes the link about 7 s. A central
+  that refuses or ignores it still gets the whole reply, slowly: at 1 s and
+  three values an event, with the reference queue of 32, a record of three
+  notifications waits behind at most 24 live values: 9 s a record, about 10
+  minutes for 64 attempts. With an attempt lifted every second it is nearer
+  2.5 s a record.
 - One transfer runs at a time. Another request, from any client, is
   answered with the ATT error *Procedure Already in Progress* (`0xFE`).
   *Abort* from the client that asked ends the transfer after the record
@@ -1141,7 +1150,8 @@ filter-type byte names the stream, and without it they mean events.
   does not touch it. It also ends, with no response, when the link goes, is
   no longer encrypted, or loses its bond or its controller slot. A client
   that has not subscribed to the record's characteristic, or whose link
-  takes nothing for a second, gets *Procedure not completed*.
+  takes nothing for a second and four connection intervals, gets *Procedure
+  not completed*.
 - *Report number* counts the records a *report* with the same operand
   would send, attempt and set records alike.
 

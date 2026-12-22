@@ -886,8 +886,8 @@ ZTEST(ecomp_flow, test_queue_overflow_is_counted)
 
 static const uint8_t REPORT_ALL[] = { 1, RADIANT_ACT_RACP_OP_ALL };
 
-/* Link 0 paired, a full event store. */
-static void slow_link(void)
+/* Link 0 paired, a full event store, idle interval 1 s. */
+static void slow_link(uint16_t interval)
 {
 	fx_init(NULL);
 	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
@@ -896,7 +896,26 @@ static void slow_link(void)
 					    NULL, 0);
 	}
 	fx_clear();
+	fx.e.idle_interval = 800;
+	radiant_ble_ecomp_interval(&fx.e, 0, interval);
 }
+
+static uint8_t ask(bool sending, uint32_t *wait_ms)
+{
+	uint32_t w;
+	uint8_t link = 0xFF;
+	uint8_t a = radiant_ble_ecomp_conn_ask(&fx.e, fx.now, sending, &link, &w);
+
+	zassert_equal(link, a == RADIANT_BLE_ECOMP_ASK_NONE ? 0xFF : 0);
+	if (wait_ms != NULL) {
+		*wait_ms = w;
+	}
+	return a;
+}
+
+#define ASK_NONE RADIANT_BLE_ECOMP_ASK_NONE
+#define ASK_FAST RADIANT_BLE_ECOMP_ASK_FAST
+#define ASK_IDLE RADIANT_BLE_ECOMP_ASK_IDLE
 
 /* Values that never let the queue empty do not hold up an event report. */
 ZTEST(ecomp_flow, test_event_report_beside_constant_live_values)
@@ -906,7 +925,7 @@ ZTEST(ecomp_flow, test_event_report_beside_constant_live_values)
 	int events = 0;
 	int pops = 0;
 
-	slow_link();
+	slow_link(800);
 	zassert_ok(radiant_ble_ecomp_notify_data(&fx.e, 0, v, sizeof(v)));
 	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
 	do {
@@ -924,7 +943,7 @@ ZTEST(ecomp_flow, test_live_values_leave_room_during_a_transfer)
 {
 	static const uint8_t v[2];
 
-	slow_link();
+	slow_link(800);
 	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
 	for (int k = 0; k < RADIANT_BLE_ECOMP_QUEUE; k++) {
 		(void)radiant_ble_ecomp_notify_data(&fx.e, 0, v, sizeof(v));
@@ -933,6 +952,129 @@ ZTEST(ecomp_flow, test_live_values_leave_room_during_a_transfer)
 	zassert_equal(fx.e.dropped, RADIANT_BLE_ECOMP_RECORD_ROOM);
 	(void)fx_drain();
 	zassert_equal(count(0, CHR(RACP)), 1);
+}
+
+ZTEST(ecomp_flow, test_short_interval_for_a_transfer)
+{
+	uint32_t w;
+
+	slow_link(800);
+	zassert_equal(ask(false, &w), ASK_NONE, "idle");
+	zassert_equal(w, 0);
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_FAST);
+	zassert_equal(ask(false, NULL), ASK_NONE, "asked once");
+	radiant_ble_ecomp_interval(&fx.e, 0, 40);
+	zassert_equal(ask(false, NULL), ASK_NONE, "granted");
+	(void)fx_drain();
+	/* the response is with the host until it is confirmed */
+	fx.now += 4000;
+	zassert_equal(ask(true, NULL), ASK_NONE);
+	fx.now += 4000;
+	zassert_equal(ask(false, &w), ASK_NONE, "held for the next request");
+	zassert_equal(w, 1000);
+	/* a request within the hold: no change between the two */
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_NONE);
+	(void)fx_drain();
+	fx.now += RADIANT_BLE_ECOMP_FAST_HOLD_MS - 1;
+	zassert_equal(ask(false, &w), ASK_NONE);
+	zassert_equal(w, 1);
+	fx.now += 1;
+	zassert_equal(ask(false, NULL), ASK_IDLE);
+	zassert_equal(ask(false, NULL), ASK_NONE);
+	/* a transfer begun before the idle interval comes: asked again then */
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_NONE, "still short");
+	radiant_ble_ecomp_interval(&fx.e, 0, 800);
+	zassert_equal(ask(false, NULL), ASK_FAST);
+	(void)fx_drain();
+	radiant_ble_ecomp_interval(&fx.e, 0, 24);
+	fx.now += RADIANT_BLE_ECOMP_FAST_HOLD_MS;
+	zassert_equal(ask(false, NULL), ASK_IDLE);
+	radiant_ble_ecomp_interval(&fx.e, 0, 800);
+	fx.now += RADIANT_BLE_ECOMP_ASK_AGAIN_MS;
+	zassert_equal(ask(false, &w), ASK_NONE, "settled");
+	zassert_equal(w, 0);
+	/* a short interval of the central's own choice is left alone */
+	radiant_ble_ecomp_interval(&fx.e, 0, 12);
+	zassert_equal(ask(false, NULL), ASK_NONE);
+}
+
+/* The host's own request for the idle interval lands during a transfer. */
+ZTEST(ecomp_flow, test_idle_interval_comes_during_a_transfer)
+{
+	slow_link(12);
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_NONE, "short already");
+	radiant_ble_ecomp_interval(&fx.e, 0, 800);
+	zassert_equal(ask(false, NULL), ASK_FAST);
+}
+
+ZTEST(ecomp_flow, test_short_interval_refused)
+{
+	uint32_t w;
+
+	slow_link(800);
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_FAST);
+	radiant_ble_ecomp_interval(&fx.e, 0, 800);   /* what a refusal reports */
+	zassert_equal(ask(false, &w), ASK_NONE, "not at once again");
+	zassert_equal(w, RADIANT_BLE_ECOMP_ASK_AGAIN_MS);
+	fx.now += w;
+	zassert_equal(ask(false, NULL), ASK_FAST);
+	/* over before the grant: nothing to go back from, then the grant */
+	(void)fx_drain();
+	fx.now += RADIANT_BLE_ECOMP_FAST_HOLD_MS;
+	zassert_equal(ask(false, &w), ASK_NONE);
+	zassert_equal(w, 0);
+	radiant_ble_ecomp_interval(&fx.e, 0, 40);
+	zassert_equal(ask(false, NULL), ASK_IDLE);
+	/* the way back refused: again later */
+	radiant_ble_ecomp_interval(&fx.e, 0, 40);
+	zassert_equal(ask(false, &w), ASK_NONE);
+	fx.now += w;
+	zassert_equal(ask(false, NULL), ASK_IDLE);
+}
+
+/* The link goes with the request pending: nothing is left for the next. */
+ZTEST(ecomp_flow, test_link_lost_with_the_short_interval_pending)
+{
+	uint32_t w;
+
+	slow_link(800);
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_FAST);
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	radiant_ble_ecomp_interval(&fx.e, 0, 40);
+	zassert_equal(ask(true, &w), ASK_NONE);
+	zassert_equal(w, 0);
+	fx_link(0, 1, true, 2);
+	radiant_ble_ecomp_interval(&fx.e, 0, 12);
+	zassert_equal(ask(true, &w), ASK_NONE);
+	zassert_equal(w, 0);
+	(void)fx_drain();
+	zassert_equal(count(0, CHR(EVENT)) + count(0, CHR(RACP)), 0);
+}
+
+/* A kind with a short idle interval of its own never asks. */
+ZTEST(ecomp_flow, test_fast_kind_never_asks)
+{
+	slow_link(800);
+	fx.e.idle_interval = 12;
+	zassert_equal(fx_write(0, CHR(RACP), REPORT_ALL, sizeof(REPORT_ALL)), ATT(OK));
+	zassert_equal(ask(false, NULL), ASK_NONE);
+}
+
+ZTEST(ecomp_flow, test_send_wait_follows_the_slowest_link)
+{
+	slow_link(12);
+	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 1060);
+	fx_link(1, 7, false, 1);
+	radiant_ble_ecomp_interval(&fx.e, 1, 800);
+	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 5000);
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 1);
+	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 1060);
 }
 
 ZTEST_SUITE(ecomp_flow, NULL, NULL, NULL, NULL, NULL);

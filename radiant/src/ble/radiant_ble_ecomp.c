@@ -55,6 +55,19 @@ BUILD_ASSERT(CONFIG_RADIANT_ACT_SLOTS <= CONFIG_BT_MAX_PAIRED - 1,
 
 #define DATA_ALIAS RADIANT_BLE_ECOMP_ALIAS_DATA(KIND)
 
+/* The connection parameters the component asks for when idle: its PPCP. */
+#if defined(CONFIG_BT_GAP_PERIPHERAL_PREF_PARAMS)
+#define IDLE_MIN     CONFIG_BT_PERIPHERAL_PREF_MIN_INT
+#define IDLE_MAX     CONFIG_BT_PERIPHERAL_PREF_MAX_INT
+#define IDLE_LATENCY CONFIG_BT_PERIPHERAL_PREF_LATENCY
+#define IDLE_TIMEOUT CONFIG_BT_PERIPHERAL_PREF_TIMEOUT
+#else   /* none: the interval is the central's, never asked for */
+#define IDLE_MIN     0
+#define IDLE_MAX     0
+#define IDLE_LATENCY 0
+#define IDLE_TIMEOUT 400
+#endif
+
 static K_MUTEX_DEFINE(lock);
 static struct radiant_ble_ecomp ecomp;
 static struct bt_conn *conns[CONFIG_BT_MAX_CONN];
@@ -367,6 +380,8 @@ static void link_view(struct bt_conn *conn, uint8_t link)
 	}
 	memcpy(ecomp.links[link].address, dst->a.val, 6);
 	radiant_ble_ecomp_mtu(&ecomp, link, bt_gatt_get_mtu(conn));
+	radiant_ble_ecomp_interval(&ecomp, link,
+				   (uint16_t)(info.le.interval_us / 1250u));
 	radiant_ble_ecomp_security(&ecomp, link, (uint8_t)info.security.level,
 				   (info.security.flags & BT_SECURITY_FLAG_SC) != 0,
 				   bonded);
@@ -440,9 +455,26 @@ static void on_security_changed(struct bt_conn *conn, bt_security_t level,
 	radiant_ble_ecomp_svc_unlock();
 }
 
+static void on_param_updated(struct bt_conn *conn, uint16_t interval,
+			     uint16_t latency, uint16_t timeout)
+{
+	uint8_t link = bt_conn_index(conn);
+
+	ARG_UNUSED(latency);
+	ARG_UNUSED(timeout);
+	if (link >= CONFIG_BT_MAX_CONN) {
+		return;
+	}
+	radiant_ble_ecomp_svc_lock();
+	radiant_ble_ecomp_interval(&ecomp, link, interval);
+	radiant_ble_ecomp_svc_unlock();
+	radiant_ble_ecomp_svc_kick();
+}
+
 BT_CONN_CB_DEFINE(radiant_ble_ecomp_conn_cb) = {
 	.connected = on_connected,
 	.disconnected = on_disconnected,
+	.le_param_updated = on_param_updated,
 	.security_changed = on_security_changed,
 };
 
@@ -673,10 +705,49 @@ static void sweep(void)
 	}
 }
 
-/* A notification the host has no buffer for is retried every 5 ms for at
- * most a second; an indication waits for its confirmation as long as it
- * takes (the link's loss ends it). */
-#define DRAIN_TRIES 200u
+/* The short connection interval of a RACP transfer, and back to the idle
+ * parameters (PPCP) after it. The next look is scheduled here. */
+static void conn_params(bool sending)
+{
+	struct bt_conn *conn = NULL;
+	uint32_t wait_ms;
+	uint8_t link = 0;
+	uint8_t ask;
+	int err;
+
+	radiant_ble_ecomp_svc_lock();
+	ask = radiant_ble_ecomp_conn_ask(&ecomp, now_ms(), sending, &link, &wait_ms);
+	if (ask != RADIANT_BLE_ECOMP_ASK_NONE && link < CONFIG_BT_MAX_CONN &&
+	    conns[link] != NULL) {
+		conn = bt_conn_ref(conns[link]);
+	}
+	radiant_ble_ecomp_svc_unlock();
+	if (conn != NULL) {
+		const struct bt_le_conn_param *p =
+			ask == RADIANT_BLE_ECOMP_ASK_FAST
+				? BT_LE_CONN_PARAM(RADIANT_BLE_ECOMP_FAST_MIN,
+						   RADIANT_BLE_ECOMP_FAST_MAX, 0,
+						   IDLE_TIMEOUT)
+				: BT_LE_CONN_PARAM(IDLE_MIN, IDLE_MAX, IDLE_LATENCY,
+						   IDLE_TIMEOUT);
+
+		err = bt_conn_le_param_update(conn, p);
+		LOG_INF("Equipment Component: link %u: asked for the %s interval (%d)",
+			link, ask == RADIANT_BLE_ECOMP_ASK_FAST ? "transfer" : "idle",
+			err);
+		if (err != 0) {
+			/* another update in progress, or no buffer: soon again */
+			radiant_ble_ecomp_svc_lock();
+			ecomp.links[link].ask_next = now_ms() + 1000;
+			radiant_ble_ecomp_svc_unlock();
+		}
+		bt_conn_unref(conn);
+	}
+	if (wait_ms != 0u) {
+		/* a retry already scheduled is sooner, and stays */
+		(void)k_work_schedule(&drain_work, K_MSEC(wait_ms));
+	}
+}
 
 static void drain_fn(struct k_work *w)
 {
@@ -684,7 +755,8 @@ static void drain_fn(struct k_work *w)
 	static struct radiant_ble_ecomp_msg pending;
 	static uint32_t pending_gen;
 	static bool have_pending;
-	static uint16_t tries;
+	static int64_t held_since;   /* no buffer since then; 0: not waiting */
+	uint32_t send_wait;
 	uint8_t addr[6];
 	uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN];
 	bool adv_changed = false;
@@ -697,6 +769,7 @@ static void drain_fn(struct k_work *w)
 		int r;
 
 		radiant_ble_ecomp_svc_lock();
+		send_wait = radiant_ble_ecomp_send_wait_ms(&ecomp);
 		if (!have_pending) {
 			if (!radiant_ble_ecomp_pop(&ecomp, &pending)) {
 				radiant_ble_ecomp_svc_unlock();
@@ -711,7 +784,7 @@ static void drain_fn(struct k_work *w)
 			conn = conn_of(pending.link, pending_gen);
 			if (conn == NULL) {
 				/* that connection is gone: dropped */
-				tries = 0;
+				held_since = 0;
 				have_pending = false;
 				radiant_ble_ecomp_svc_unlock();
 				continue;
@@ -722,13 +795,18 @@ static void drain_fn(struct k_work *w)
 		if (conn != NULL) {
 			bt_conn_unref(conn);
 		}
+		if (r == -EAGAIN && held_since == 0) {
+			held_since = now_ms();
+		}
+		/* retried every 5 ms: a notification for send_wait at most, an
+		 * indication (a response) until the link goes */
 		if (r == -EAGAIN && (indicates(pending.chr) ||
-				     ++tries < DRAIN_TRIES)) {
+				     now_ms() - held_since < send_wait)) {
 			(void)k_work_reschedule(&drain_work, K_MSEC(5));
 			break;
 		}
 		if (r == -EAGAIN) {
-			/* no buffer for a second (L11): a notification is a
+			/* the link takes nothing (L11): a notification is a
 			 * latest value, the next one replaces it */
 			LOG_WRN("Equipment Component: notification dropped");
 		}
@@ -737,9 +815,11 @@ static void drain_fn(struct k_work *w)
 			radiant_ble_ecomp_not_sent(&ecomp, &pending);
 			radiant_ble_ecomp_svc_unlock();
 		}
-		tries = 0;
+		held_since = 0;
 		have_pending = false;
 	}
+	conn_params(atomic_get(&ind_busy) != 0 ||
+		    (have_pending && indicates(pending.chr)));
 	/* revocation (10.2): the bonds of removed slots, once what was queued
 	 * before is out - a link that removed its own slot gets its answer
 	 * (the Control Point indication confirmed) before bt_unpair drops it.
@@ -881,6 +961,7 @@ void radiant_ble_ecomp_svc_init(const struct radiant_act_io *app,
 	radiant_ble_ecomp_svc_lock();
 	radiant_ble_ecomp_init(&ecomp, app, kind, core_io);
 	ecomp.wake = wake;
+	ecomp.idle_interval = IDLE_MIN;
 	ready = false;
 	radiant_ble_ecomp_svc_unlock();
 }
