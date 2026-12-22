@@ -1111,7 +1111,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      ended there.
      In a simulation of the whole stack with two modelled masters, 89 phases
      from 0.2 to 9 ms: neither command failed at 80 phases instead of 0 in the
-     MPSL gate's shape, and at 77 instead of 47 without a gate. The cost: the
+     MPSL gate's shape, and at 77 instead of 47 without a gate. The gate's model
+     is harsher than the bench, where 8 of 8 got through at 2.6 to 2.9 ms without
+     this; and from about 4 ms it loses the second master's slots with and
+     without it, not explained. The cost: the
      second command arrives a period later, also at some phases where the two
      fitted between each other, and its slave does not hear its master's beacon
      in the slot packet 0 takes. Not helped: 2.1 to 2.3 ms, where the second
