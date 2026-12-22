@@ -2479,6 +2479,17 @@ static int turn_candidate(uint8_t first)
 	if ((s.lost_mask & ((uint32_t)1u << first)) != 0u) {
 		return -1;
 	}
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/*
+	 * With a booking for the earliest one the later is served after it from the
+	 * other session, so there is nothing to give way for. Giving way makes the
+	 * later one lead a union that lies in neither booking, which our own
+	 * bookings refuse, every period.
+	 */
+	if (is_booked(f)) {
+		return -1;
+	}
+#endif
 	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
 		const struct sched_slot *sl = &s.ch[k];
 		radiant_time_t           mid;

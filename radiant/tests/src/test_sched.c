@@ -4953,10 +4953,11 @@ static void latch_end(void)
 	sched_before(NULL);
 }
 
-ZTEST(radiant_sched, test_three_tracked_channels_latch_one_out_today)
+ZTEST(radiant_sched, test_three_tracked_channels_latch_none_out)
 {
 	uint32_t bad = 0u;
 	uint32_t worst = 0u;
+	uint32_t served[3] = {0u, 0u, 0u};
 
 	for (uint32_t off = 0u; off < 125000u; off += 2500u) {
 		const uint32_t run = latch_measure(off, 0u);
@@ -4968,11 +4969,14 @@ ZTEST(radiant_sched, test_three_tracked_channels_latch_one_out_today)
 				 log.ok_count[2]);
 		}
 		worst = MAX(worst, run);
+		served[0] += log.ok_count[0];
+		served[1] += log.ok_count[1];
+		served[2] += log.ok_count[2];
 		latch_end();
 	}
-	TC_PRINT("latch: %u of 50 phases lose 16 in a row, worst %u\n", bad, worst);
-	/* Today's behaviour. A fix turns this into bad == 0. */
-	zassert_true(bad != 0u, "the latch is gone: make this test assert that");
+	TC_PRINT("latch: %u of 50 phases lose 16 in a row, worst %u; served %u %u %u\n",
+		 bad, worst, served[0], served[1], served[2]);
+	zassert_equal(0u, bad);
 }
 
 /*
@@ -5507,19 +5511,6 @@ static void diag_expect(uint8_t ch, enum radiant_sched_done why,
 	zassert_equal(win, l.win, "channel %u win %u", ch, l.win);
 	zassert_equal(win_ch, l.win_ch, "channel %u win_ch %u", ch, l.win_ch);
 }
-
-#if defined(CONFIG_RADIANT_SCHED_BOOKING)
-/* A window refused because it reached over our own booking says so, and not
- * that another stack had the air: "ownbk<ch>" where the bench logs of
- * 2026-12-22 print "arb". */
-ZTEST(radiant_sched, test_diag_a_window_over_our_own_booking_names_it)
-{
-	(void)latch_measure(15000u, 16u);
-	zassert_true(log.lost_run[2] >= 16u, "%u", log.lost_run[2]);
-	diag_expect(2u, RADIANT_SCHED_DONE_DENIED, RADIANT_SCHED_DIAG_WIN_BOOKED, 1u);
-	latch_end();
-}
-#endif
 
 /* An open window displaced by another channel's transmit names that transmit. */
 ZTEST(radiant_sched, test_diag_a_preempted_window_names_the_transmit)
