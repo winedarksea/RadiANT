@@ -203,3 +203,21 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RADIANT_MAX_CHANNELS=4
+
+  # The scheduler's booking (the MPSL gate's shape, ADR 0021) under the whole
+  # stack, for the bursts to two masters whose slots lie close together
+  # (test_burst_pair.c). SCHED_DIAG names who took each lost slot.
+  radiant.api.booking:
+    tags:
+      - radiant
+      - radiant_api
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SCHED_BOOKING=y
+      - CONFIG_RADIANT_SCHED_HELD_RESERVE=y
+      - CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y
+      - CONFIG_RADIANT_SCHED_DIAG=y
+      - CONFIG_RADIANT_BURST_GIVE_WAY=y

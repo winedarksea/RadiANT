@@ -89,6 +89,9 @@ static uint32_t       n_msg; /* attempted, so an overflow is visible */
  * with the log in api_reset(). */
 static uint32_t ev_tx_n[RADIANT_CHANNEL_COUNT];
 static uint32_t ev_coll_n[RADIANT_CHANNEL_COUNT];
+/* The same for an outgoing transfer's terminals; test_burst_pair.c reads them. */
+uint32_t api_ev_xfer_ok[RADIANT_CHANNEL_COUNT];
+uint32_t api_ev_xfer_fail[RADIANT_CHANNEL_COUNT];
 
 static void count_tx_and_collision(const struct radiant_ant_msg *msg)
 {
@@ -108,6 +111,10 @@ static void count_tx_and_collision(const struct radiant_ant_msg *msg)
 	} else if (msg->data[2] ==
 		   (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION) {
 		ev_coll_n[ch]++;
+	} else if (msg->data[2] == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED) {
+		api_ev_xfer_ok[ch]++;
+	} else if (msg->data[2] == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED) {
+		api_ev_xfer_fail[ch]++;
 	}
 }
 

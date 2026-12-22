@@ -6202,3 +6202,60 @@ ZTEST(radiant_sched, test_diag_a_backend_abort_names_the_backend)
 	finish();
 }
 #endif /* CONFIG_RADIANT_SCHED_DIAG */
+
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+/*
+ * A TRANSMIT THAT CAN WAIT gives way to another channel's running exchange (ADR
+ * 0021 decision 13): not in the window that waits for its next frame, not at the
+ * transmit which follows that, and not where arming it would cut the window. It
+ * is MISSED at once and the window keeps its slot. Clear of both, or not marked,
+ * it is sent.
+ */
+ZTEST(radiant_sched, test_a_transmit_that_can_wait_gives_way_to_an_exchange)
+{
+	static const struct {
+		int32_t at; /* from the window's open; it closes at +500 */
+		bool    may_wait;
+		bool    exchange;
+		bool    waits;
+	} rows[] = {
+		{-3000, true, true, false},
+		{250, true, true, true},
+		{600, true, true, true},   /* the window would be cut short */
+		{1800, true, true, true},  /* the exchange's own next transmit */
+		{6000, true, true, false},
+		{250, false, true, false}, /* packet 1 and later */
+		{250, true, false, false}, /* a tracked window */
+	};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(rows); i++) {
+		struct radiant_sched_rx r;
+		struct radiant_sched_tx t;
+		radiant_time_t          t0;
+
+		sched_before(NULL);
+		bring_up();
+		t0 = radiant_radio_now() + 60000u;
+		rx_req_init(&r, radiant_frame_format(RADIANT_FRAME_CFG_TRACKING),
+			    &track_filter[1], 1u, t0, t0 + 500u);
+		r.exchange = rows[i].exchange;
+		r.next_tx_us = 1300u;
+		tx_req_init(&t, 0u, t0 + (radiant_time_t)(int64_t)rows[i].at);
+		t.may_wait = rows[i].may_wait;
+		zassert_ok(radiant_sched_request_rx(1u, &r));
+		zassert_ok(radiant_sched_request_tx(0u, &t));
+		zassert_ok(radiant_sched_tick());
+
+		zassert_equal(rows[i].waits ? 1u : 0u, radiant_sched_stats_get()->gave_way,
+			      "row %u", (unsigned)i);
+		zassert_equal(rows[i].waits ? 1u : 0u, log.missed_count[0], "row %u",
+			      (unsigned)i);
+		fake_radio_advance_to(t0 + 10000u);
+		if (rows[i].waits) {
+			zassert_equal(0u, log.missed_count[1] + log.aborted_count[1],
+				      "row %u: the window lost its slot", (unsigned)i);
+		}
+		finish();
+	}
+}
+#endif /* CONFIG_RADIANT_BURST_GIVE_WAY */

@@ -1236,6 +1236,7 @@ config RADIANT_GATE_MPSL_D2
 	# fakes with BACKEND_NONE and sets this in its prj.conf.
 	default y if RADIANT_BACKEND_NRF_GATE_MPSL
 	select RADIANT_SCHED_BOOKING
+	select RADIANT_BURST_GIVE_WAY
 	help
 	  The gate opens two timeslot sessions and places any request in
 	  whichever is free. The core books a committed operation (a tracked
@@ -1312,6 +1313,19 @@ config RADIANT_SCHED_BOOKING
 	  the short gap in front of a booked operation and the elastic lead. It
 	  is inert at run time unless the backend sets caps.booking, and it
 	  compiles out of every plain build.
+
+config RADIANT_BURST_GIVE_WAY
+	bool "a slave's burst waits a period rather than cut into another"
+	default n
+	help
+	  Selected by RADIANT_GATE_MPSL_D2; the api tests set it directly.
+	  ADR 0021 decision 13. Bursts to two masters of one period whose slots
+	  are a few milliseconds apart interleave, or collide at the same phase
+	  every period. With this, packet 0 of a slave's burst is not sent where
+	  it would cost another channel's running burst its acknowledgement or
+	  its next packet: it goes in its master's next slot. The wait counts
+	  as one of the packet's five retries, as does any other packet 0 that
+	  was not sent; the transfer ended there before.
 
 config RADIANT_GATE_MPSL_D2_SCAN_TAIL_US
 	int "(d2) scan tail asked for past a tracked booking (us)"

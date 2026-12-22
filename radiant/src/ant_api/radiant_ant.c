@@ -1459,16 +1459,16 @@ radiant_ant_err_t radiant_ant_reply_stats_get(uint8_t channel, struct radiant_an
 }
 #endif /* CONFIG_RADIANT_ACK_FAULTS */
 
-static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at);
+static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t *at);
 
 /* Retry point for a slave's burst packet 0: the master's next reply window,
  * or NEVER when none can be reached (the transfer then ends). */
-static radiant_time_t api_xfer_retry_t_sync(void *ctx)
+static radiant_time_t api_xfer_retry_t_sync(void *ctx, radiant_time_t after)
 {
 	uint8_t ch = (uint8_t)(uintptr_t)ctx;
 	radiant_time_t at;
 
-	if (!api_ch_valid(ch) || !api_xfer_t_sync_for(ch, &at)) {
+	if (!api_ch_valid(ch) || !api_xfer_t_sync_for(ch, after, &at)) {
 		return RADIANT_TIME_NEVER;
 	}
 	return at;
@@ -5937,7 +5937,9 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  * RADIANT_TIME_NEVER put the packet at an arbitrary phase of the period, where a
  * peer listening for a few hundred microseconds almost never hears it. The cost
  * is up to one channel period of latency; an acknowledged transfer is a slotted
- * exchange, so it cannot be sent early.
+ * exchange, so it cannot be sent early. The slot is later than `after`, the
+ * attempt this one repeats, or 0 for a first one: a packet that gave its slot up
+ * unsent does so while the slot is still ahead.
  *
  * False when the grid has no slot left to reach: the clock is more than
  * API_XFER_SLIP_MAX steps behind. Only a searching channel gets there, since
@@ -5949,7 +5951,7 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  */
 #define API_XFER_SLIP_MAX 16u
 
-static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
+static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t *at)
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
 	radiant_time_t                   slot = radiant_channel_next_slot(ch);
@@ -5980,6 +5982,9 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
 	lead = (caps != NULL) ? (uint32_t)caps->min_arm_lead_us : 0u;
 	earliest = radiant_radio_now() + (radiant_time_t)lead +
 		   (radiant_time_t)RADIANT_TRANSFER_ARM_SLACK_US;
+	if (earliest <= after) {
+		earliest = after + 1u;
+	}
 
 	if (slot < earliest &&
 	    radiant_channel_period_get(ch, &period_counts) == RADIANT_CH_OK &&
@@ -6235,7 +6240,7 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 	}
 	radiant_time_t at;
 
-	if (!api_xfer_t_sync_for(channel, &at)) {
+	if (!api_xfer_t_sync_for(channel, 0u, &at)) {
 		api_stats.xfer_no_slot++;
 		radiant_event_crit_exit(key);
 		k_mutex_unlock(&api_lock);
@@ -6320,7 +6325,7 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	 * search left running: the caller offers it again. A busy engine
 	 * refuses a START itself, whatever the instant. */
 	if ((segment & RADIANT_ANT_BURST_SEGMENT_START) != 0u &&
-	    !api_xfer_t_sync_for(channel, &at) && was_idle) {
+	    !api_xfer_t_sync_for(channel, 0u, &at) && was_idle) {
 		api_stats.xfer_no_slot++;
 		radiant_event_crit_exit(key);
 		k_mutex_unlock(&api_lock);

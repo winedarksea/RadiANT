@@ -1293,10 +1293,12 @@ ZTEST(transfer, test_only_a_transfer_that_can_follow_up_reserves_air_after_its_w
  * at all. */
 static radiant_time_t retry_slot_at;
 static uint32_t       retry_slot_asked;
+static radiant_time_t retry_slot_after;
 
-static radiant_time_t on_retry_t_sync(void *ctx)
+static radiant_time_t on_retry_t_sync(void *ctx, radiant_time_t after)
 {
 	ARG_UNUSED(ctx);
+	retry_slot_after = after;
 	retry_slot_asked++;
 	return retry_slot_at;
 }
@@ -1330,6 +1332,7 @@ ZTEST(transfer, test_a_slaves_packet_0_is_retried_on_the_next_slot)
 	retry_slot_at = first + 249696u;
 	zassert_true(fake_radio_step());
 	zassert_equal(1u, retry_slot_asked);
+	zassert_equal(first, retry_slot_after);
 	zassert_equal(RADIANT_TRANSFER_STATE_TX_DATA, radiant_transfer_state(&xfer));
 
 	zassert_true(fake_radio_step());

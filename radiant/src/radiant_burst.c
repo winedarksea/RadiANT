@@ -219,6 +219,17 @@ static bool burst_ack_reserve(void)
 }
 #endif
 
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+/* Packet 0 of a slave's multi-packet burst: it rides the master's reply window,
+ * and the next one serves as well. */
+static bool can_wait_a_slot(const struct radiant_transfer *t, uint8_t ctrl)
+{
+	return !t->cfg.slot_opener && t->pkt_index == 0u &&
+	       !radiant_ctrl_is_last(ctrl) && t->cfg.ops != NULL &&
+	       t->cfg.ops->retry_t_sync != NULL;
+}
+#endif
+
 static int arm_tx(struct radiant_transfer *t, uint8_t ctrl,
 		  const uint8_t *payload, uint8_t payload_len,
 		  radiant_time_t t_sync_at, bool repeat)
@@ -302,6 +313,13 @@ static int arm_tx(struct radiant_transfer *t, uint8_t ctrl,
 	    !radiant_ctrl_is_ack(ctrl) && !radiant_ctrl_is_last(ctrl) &&
 	    t->cfg.ops != NULL && t->cfg.ops->burst_air_us != NULL) {
 		req.burst_tail_us = t->cfg.ops->burst_air_us(t->cfg.ctx);
+	}
+#endif
+
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+	req.may_wait = !radiant_ctrl_is_ack(ctrl) && can_wait_a_slot(t, ctrl);
+	if (!radiant_ctrl_is_ack(ctrl)) {
+		t->tx_at = t_sync_at;
 	}
 #endif
 
@@ -394,6 +412,10 @@ static int arm_ack_window(struct radiant_transfer *t, radiant_time_t t_data_sync
 	 * the grant's end), held 1550 us per acknowledged message for nothing. */
 	req.follow_on_us = one_packet_transfer(t) ?
 			   0u : (uint16_t)RADIANT_TRANSFER_NEXT_PACKET_US;
+	req.exchange = true;
+	req.next_tx_us = radiant_ctrl_is_last(t->cur_ctrl) ?
+			 0u : (uint16_t)(RADIANT_TRANSFER_NEXT_PACKET_US -
+					 RADIANT_TRANSFER_ACK_GUARD_US);
 
 	rc = radiant_sched_request_rx(t->cfg.channel, &req);
 	if (rc != RADIANT_RADIO_OK_RC) {
@@ -436,6 +458,9 @@ static int arm_next_window(struct radiant_transfer *t, radiant_time_t ack_t_sync
 	req.follow_on_us = (uint16_t)(RADIANT_TRANSFER_REPLY_US +
 				      RADIANT_TRANSFER_ACK_GUARD_US +
 				      radiant_frame_tail_us(t->fmt));
+	req.exchange = true;
+	req.next_tx_us = (uint16_t)(RADIANT_TRANSFER_REPLY_US -
+				    RADIANT_TRANSFER_ACK_GUARD_US);
 
 	rc = radiant_sched_request_rx(t->cfg.channel, &req);
 	if (rc != RADIANT_RADIO_OK_RC) {
@@ -571,7 +596,7 @@ static bool retry_packet(struct radiant_transfer *t)
 		if (t->cfg.ops == NULL || t->cfg.ops->retry_t_sync == NULL) {
 			return false;
 		}
-		at = t->cfg.ops->retry_t_sync(t->cfg.ctx);
+		at = t->cfg.ops->retry_t_sync(t->cfg.ctx, t->data_t_sync);
 		if (at == RADIANT_TIME_NEVER) {
 			return false;
 		}
@@ -1081,6 +1106,16 @@ void radiant_transfer_on_tx_event(struct radiant_transfer *t,
 	}
 
 	if (e->status != RADIANT_RADIO_STATUS_OK) {
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+		/* Packet 0 never went out: the master's next reply window takes
+		 * it, on the retries' count. */
+		if (can_wait_a_slot(t, t->cur_ctrl)) {
+			t->data_t_sync = t->tx_at;
+			if (retry_packet(t)) {
+				return;
+			}
+		}
+#endif
 		finish(t, RADIANT_TRANSFER_EV_TX_FAILED, RADIANT_TRANSFER_FAIL_RADIO);
 		return;
 	}

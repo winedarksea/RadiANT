@@ -349,6 +349,16 @@ struct radiant_sched_rx {
 	 * the air back. Ignored for a continuous request and without booking.
 	 */
 	uint16_t burst_tail_us;
+
+	/*
+	 * This window waits for the next frame of an exchange already on the
+	 * air (an acknowledgement, or a burst's next packet): a transmit that
+	 * may wait (struct radiant_sched_tx::may_wait) gives way to it.
+	 * next_tx_us: this channel's own next transmit, after t_close; 0 = none
+	 * follows. Used only with CONFIG_RADIANT_BURST_GIVE_WAY.
+	 */
+	bool     exchange;
+	uint16_t next_tx_us;
 };
 
 /*
@@ -384,6 +394,11 @@ struct radiant_sched_tx {
 	 * before. Ignored without booking.
 	 */
 	uint16_t                     burst_tail_us;
+	/* This transmit starts an exchange that can start a period later. It is
+	 * reported MISSED, unsent, where it would cost another channel's running
+	 * exchange a frame (struct radiant_sched_rx::exchange). Used only with
+	 * CONFIG_RADIANT_BURST_GIVE_WAY. */
+	bool                         may_wait;
 };
 
 /*
@@ -527,6 +542,11 @@ struct radiant_sched_cbs {
  * ---------------------------------------------------------------------------
  */
 struct radiant_sched_stats {
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+	/* Transmits not sent because they would have cost another channel's
+	 * running exchange a frame (struct radiant_sched_tx::may_wait). */
+	uint32_t gave_way;
+#endif
 	uint32_t windows_armed;     /* accepted radiant_radio_rx() calls */
 	uint32_t channels_windowed; /* summed over those windows */
 	uint32_t windows_merged;    /* of those, the ones carrying >1 channel */

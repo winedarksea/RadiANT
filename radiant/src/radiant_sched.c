@@ -110,6 +110,12 @@ struct sched_slot {
 	/* struct radiant_sched_rx::burst_tail_us of a bounded receive, or
 	 * struct radiant_sched_tx::burst_tail_us of a transmit. */
 	uint16_t            burst_tail_us;
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+	/* struct radiant_sched_rx::next_tx_us, and ::exchange of a receive or
+	 * struct radiant_sched_tx::may_wait of a transmit. */
+	uint16_t            next_tx_us;
+	bool                exchange;
+#endif
 	uint32_t            chunk_us;
 	/* Energy detect only: per-index ceiling. Kept apart from chunk_us. */
 	uint32_t            dwell_us;
@@ -3127,6 +3133,53 @@ static enum step arm_next(radiant_time_t earliest)
 
 /* --- The pass --- */
 
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+/*
+ * ADR 0021 decision 13. Would transmit c, the first of an exchange, cost another
+ * channel's running exchange a frame? Two bursts of one period keep their phase,
+ * so what collides once collides every period, and both are sent again together:
+ * the later one waits a period instead, and the other is over by then.
+ *
+ * Judged from the window the running exchange waits in, which is posted as soon
+ * as its packet is out, before anything else can be armed. c must be clear of
+ * that window and of the transmit that follows it. The rest of c's exchange then
+ * is too: both step by the same packet interval, and c's own acknowledgement
+ * window meets the other's next transmit only where c meets this window.
+ */
+static bool gives_way(uint8_t c)
+{
+	const struct sched_slot *sl = &s.ch[c];
+	const radiant_time_t     at = sl->t_start;
+	/* From one operation's t_sync to the next one's. */
+	const radiant_time_t     gap = rx_tail(sl->fmt) + in_grant_lead() +
+				       RADIANT_SCHED_DISPATCH_SLACK_US;
+	/* From a window's end to c: what arm_next() cuts a window by for c. */
+	const radiant_time_t     cut = tx_gap(c, TX_LEAD(arm_lead())) +
+				       2u * RADIANT_SCHED_DISPATCH_SLACK_US +
+				       rx_tail(sl->fmt);
+
+	if (sl->kind != (uint8_t)SLOT_TX || !sl->exchange) {
+		return false;
+	}
+	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		const struct sched_slot *m = &s.ch[k];
+		const radiant_time_t     next = m->t_end + (radiant_time_t)m->next_tx_us;
+
+		if (k == c || m->kind != (uint8_t)SLOT_RX || !m->exchange) {
+			continue;
+		}
+		if ((at + gap > m->t_start && at < m->t_end + t_max(gap, cut)) ||
+		    (m->next_tx_us != 0u && at + gap > next && at < next + gap)) {
+			s.stats.gave_way++;
+			return true;
+		}
+	}
+	return false;
+}
+#else
+#define gives_way(c) (false)
+#endif
+
 /*
  * Report and drop anything whose deadline has passed, then preempt or arm. The
  * expiry sweep runs even while an operation is armed: a window lost to
@@ -3163,7 +3216,8 @@ static enum step pass_step(radiant_time_t now)
 			 * out. The PHY switch counts too, or the backend would refuse it
 			 * ETIME and the failure would be misreported. */
 			expired = sl->t_start <
-				  slot_earliest(sl, earliest) + phy_lead(sl->fmt);
+				  slot_earliest(sl, earliest) + phy_lead(sl->fmt) ||
+				  gives_way((uint8_t)i);
 			RADIANT_DIAG_TX_MARGIN((int64_t)sl->t_start -
 					       (int64_t)(slot_earliest(sl, earliest) +
 							 phy_lead(sl->fmt)));
@@ -3743,6 +3797,10 @@ int radiant_sched_request_rx(uint8_t ch, const struct radiant_sched_rx *req)
 	sl->chunk_us = req->chunk_us;
 	sl->follow_on_us = req->follow_on_us;
 	sl->burst_tail_us = sl->continuous ? 0u : req->burst_tail_us;
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+	sl->exchange = req->exchange && !sl->continuous;
+	sl->next_tx_us = req->next_tx_us;
+#endif
 	sl->t_start = req->t_open;
 	sl->t_end = req->t_close;
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
@@ -3797,6 +3855,9 @@ int radiant_sched_request_tx(uint8_t ch, const struct radiant_sched_tx *req)
 	sl->power = req->power;
 	sl->follow_on_us = req->follow_on_us;
 	sl->burst_tail_us = req->burst_tail_us;
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+	sl->exchange = req->may_wait;
+#endif
 	sl->t_start = req->t_sync_at;
 
 	s.dirty = true;
