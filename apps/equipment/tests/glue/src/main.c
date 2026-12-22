@@ -10,8 +10,10 @@
 
 #include <zephyr/ztest.h>
 
+#include <radiant/radiant_act_aero.h>
 #include <radiant/radiant_act_auth.h>
 #include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_act_fan.h>
 #include <radiant/radiant_act_tire.h>
 
 #include "eq_glue.h"
@@ -658,4 +660,231 @@ ZTEST(eq_glue, test_failed_tagged_answer_goes_again_once)
 	zassert_equal(result_of(n, 8, 250), RADIANT_ACT_COMPLETED);
 	zassert_false(eq_glue_tagged_failed(&g, &tx), "once");
 	zassert_equal(g.n.resent, 1u);
+}
+
+/* ── One board, flashed as another kind (records left in place) ─────────── */
+
+/* The layout stored records already have: a kind byte in what was padding. */
+BUILD_ASSERT(offsetof(struct eq_nvm_params, kind) == 1u);
+BUILD_ASSERT(offsetof(struct eq_nvm_params, set) == 4u);
+BUILD_ASSERT(offsetof(struct eq_nvm_params, values) == 8u);
+BUILD_ASSERT(sizeof(struct eq_nvm_params) == 8u + 8u * RADIANT_ACT_PARAM_VALUES);
+BUILD_ASSERT(offsetof(struct eq_nvm_map, kind) == 1u);
+BUILD_ASSERT(offsetof(struct eq_nvm_map, used) == 2u);
+BUILD_ASSERT(offsetof(struct eq_nvm_map, entries) == 4u);
+BUILD_ASSERT(sizeof(struct eq_nvm_map) == 4u + 5u * RADIANT_ACT_MAP_ENTRIES);
+BUILD_ASSERT(sizeof(struct eq_nvm_lock) == 2u);
+
+static struct {
+	struct radiant_act_core core;
+	struct radiant_act_fan fan;
+	struct radiant_act_aero aero;
+	struct radiant_act_config cfg;
+} fk, ak; /* the board as the fan, and as the aero element */
+
+/* The bench fan: "safe position after 30 s". */
+static void boot_fan(void)
+{
+	struct radiant_act_fan_config fc;
+
+	memset(&fk, 0, sizeof(fk));
+	radiant_act_fan_config_defaults(&fc);
+	radiant_act_config_defaults(&fk.cfg, RADIANT_ACT_KIND_FAN);
+	radiant_act_fan_configure(&fc, &fk.cfg);
+	fk.cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+	fk.cfg.comm_loss_t_s = 30;
+	radiant_act_fan_init(&fk.fan, &fc);
+	zassert_ok(radiant_act_core_init(&fk.core, &fk.cfg, &radiant_act_fan_ops,
+					 &fk.fan, &IO, 1000));
+}
+
+/* The bench panel: communication loss *hold*, its fallback 0 %. */
+static void boot_aero(void)
+{
+	struct radiant_act_aero_config ac;
+
+	memset(&ak, 0, sizeof(ak));
+	radiant_act_aero_config_defaults(&ac);
+	ac.npositions = 0;
+	ac.fallback_position = 0;
+	radiant_act_config_defaults(&ak.cfg, RADIANT_ACT_KIND_AERO);
+	radiant_act_aero_configure(&ac, &ak.cfg);
+	radiant_act_aero_init(&ak.aero, &ac);
+	zassert_ok(radiant_act_core_init(&ak.core, &ak.cfg, &radiant_act_aero_ops,
+					 &ak.aero, &IO, 1000));
+}
+
+/* The element deployed at 1 s, and nothing heard until 40 s: its position. */
+static uint8_t aero_after_silence(void)
+{
+	struct radiant_act_aero_page1 p;
+
+	zassert_not_null(radiant_act_aero_local_move(&ak.core, 1000, 100));
+	for (int64_t t = 1100; t <= 40000; t += 100) {
+		radiant_act_advance(&ak.core, t);
+	}
+	radiant_act_aero_page1_now(&ak.core, &p);
+	return p.position;
+}
+
+static int64_t param_of(const struct radiant_act_core *c, uint8_t pid)
+{
+	int64_t v = -1;
+
+	zassert_true(radiant_act_param(c, pid, &v), "parameter %u", pid);
+	return v;
+}
+
+/* Bench B3, 2026-12-21: a Feather was a fan that stops after 30 s, stored
+ * its parameters, and was flashed as an aero panel whose default is *hold*:
+ * the panel stowed itself 30 s after each command. */
+ZTEST(eq_glue, test_fan_params_not_taken_by_aero)
+{
+	struct eq_nvm_params params;
+	int rc;
+
+	boot_fan();
+	eq_nvm_params_pack(&fk.core, &params);
+	boot_aero();
+	rc = eq_nvm_params_apply(&ak.core, &params);
+	zassert_equal(aero_after_silence(), 100, "the fan's rule stowed the panel");
+	zassert_false(ak.core.at_fallback);
+	zassert_equal(param_of(&ak.core, RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR),
+		      RADIANT_ACT_COMM_HOLD);
+	zassert_equal(param_of(&ak.core, RADIANT_ACT_P_OVERRIDE_TIMEOUT), 0,
+		      "not the fan's 10 minutes");
+	/* place 10 of the table: the fan's step size, the element's dwell */
+	zassert_not_equal(param_of(&ak.core, RADIANT_ACT_AERO_P_MIN_DWELL),
+			  RADIANT_ACT_FAN_STEP_SIZE_DEFAULT);
+	zassert_equal(rc, -ESTALE);
+}
+
+/* The same rule chosen on the panel itself is the panel's: it comes back. */
+ZTEST(eq_glue, test_params_restored_to_the_same_kind)
+{
+	struct eq_nvm_params params;
+
+	boot_aero();
+	zassert_equal(aero_after_silence(), 100, "the default holds");
+	ak.core.params[RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR - 1u] =
+		RADIANT_ACT_COMM_SAFE_AFTER_T;
+	eq_nvm_params_pack(&ak.core, &params);
+	boot_aero();
+	zassert_ok(eq_nvm_params_apply(&ak.core, &params));
+	zassert_equal(aero_after_silence(), 0, "stowed by its own rule");
+	zassert_true(ak.core.at_fallback);
+}
+
+ZTEST(eq_glue, test_input_map_is_the_kinds)
+{
+	struct eq_nvm_map map;
+
+	boot_fan();
+	fk.core.map_used = 1u;
+	memcpy(fk.core.input_map[0], (const uint8_t[5]){ 0x00, 1, 0xFF, 2, 60 }, 5);
+	eq_nvm_map_pack(&fk.core, &map);
+	boot_aero();
+	zassert_equal(eq_nvm_map_apply(&ak.core, &map), -ESTALE);
+	zassert_equal(ak.core.map_used, 0);
+	zassert_equal(ak.core.input_map[0][0], 0xFF, "the entry stays empty");
+	boot_fan();
+	zassert_ok(eq_nvm_map_apply(&fk.core, &map));
+	zassert_equal(fk.core.map_used, 1);
+	zassert_equal(fk.core.input_map[0][4], 60);
+}
+
+/* 12.12: a locked component comes back locked, whatever its kind's number;
+ * another kind is not held by it, and finds it again when it returns. */
+ZTEST(eq_glue, test_lock_is_the_kinds)
+{
+	struct eq_nvm_lock lock;
+
+	boot_aero();
+	for (unsigned int kind = 1; kind <= 0xFFu; kind++) {
+		ak.core.cfg.kind = (uint8_t)kind;
+		ak.core.locked = true;
+		eq_nvm_lock_pack(&ak.core, &lock);
+		zassert_not_equal(lock.locked, 0, "older firmware reads it locked");
+		ak.core.locked = false;
+		zassert_ok(eq_nvm_lock_apply(&ak.core, &lock), "kind %u", kind);
+		zassert_true(ak.core.locked, "kind %u came back unlocked", kind);
+		ak.core.locked = false;
+		eq_nvm_lock_pack(&ak.core, &lock);
+		zassert_equal(lock.locked, 0);
+		ak.core.locked = true;
+		zassert_ok(eq_nvm_lock_apply(&ak.core, &lock));
+		zassert_false(ak.core.locked, "kind %u", kind);
+	}
+
+	boot_aero();
+	ak.core.locked = true;
+	eq_nvm_lock_pack(&ak.core, &lock);
+	boot_fan();
+	zassert_equal(eq_nvm_lock_apply(&fk.core, &lock), -ESTALE);
+	zassert_false(fk.core.locked, "a fan has no UNLOCK");
+	boot_aero();
+	zassert_ok(eq_nvm_lock_apply(&ak.core, &lock));
+	zassert_true(ak.core.locked);
+}
+
+/* Records from before the kind was stored (its byte 0): the maker's
+ * defaults and an empty map, but a lock holds. */
+ZTEST(eq_glue, test_records_without_a_kind)
+{
+	struct eq_nvm_params params;
+	struct eq_nvm_map map;
+	struct eq_nvm_lock lock = { .version = EQ_NVM_VERSION, .locked = 1 };
+
+	boot_fan();
+	eq_nvm_params_pack(&fk.core, &params);
+	params.kind = 0;
+	fk.core.map_used = 1u;
+	eq_nvm_map_pack(&fk.core, &map);
+	map.kind = 0;
+
+	boot_aero();
+	zassert_equal(eq_nvm_params_apply(&ak.core, &params), -ESTALE);
+	zassert_equal(eq_nvm_map_apply(&ak.core, &map), -ESTALE);
+	zassert_equal(ak.core.map_used, 0);
+	zassert_equal(aero_after_silence(), 100);
+
+	boot_aero();
+	zassert_ok(eq_nvm_lock_apply(&ak.core, &lock));
+	zassert_true(ak.core.locked, "never unlocked by a firmware update");
+	lock.locked = 0;
+	zassert_ok(eq_nvm_lock_apply(&ak.core, &lock));
+	zassert_false(ak.core.locked);
+}
+
+/* Who is paired is not the kind's: slots and the X_AUTH root carry over. */
+ZTEST(eq_glue, test_bonds_survive_a_change_of_kind)
+{
+	struct radiant_act_config cfg;
+	struct eq_nvm_xauth x;
+	struct eq_nvm_slot rec;
+	int s;
+
+	boot_fan();
+	s = radiant_act_pair_radiant(&fk.core, 1000, K_SLOT, RADIANT_ACT_ROUTE_APP,
+				     RADIANT_ACT_ROLE_RIDER, false);
+	zassert_true(s >= 0, "%d", s);
+	eq_nvm_slot_pack(&fk.core.slots[s], &rec);
+	fk.core.s28.has_root = true;
+	memset(fk.core.s28.k_bcast, 0x5A, 16);
+	fk.core.s28.generation = 6;
+	fk.core.s28.epoch = 2;
+	eq_nvm_xauth_pack(&fk.core, &x);
+
+	boot_aero();
+	zassert_ok(eq_nvm_slot_apply(&ak.core, (uint8_t)s, &rec));
+	zassert_equal(radiant_act_used_slots(&ak.core), 1);
+	zassert_mem_equal(ak.core.slots[s].k_slot, K_SLOT, 16);
+	zassert_true(ak.core.slots[s].has_key);
+	zassert_equal(ak.core.slots[s].role, RADIANT_ACT_ROLE_RIDER);
+
+	cfg = ak.cfg;
+	zassert_ok(eq_nvm_xauth_config(&cfg, &x));
+	zassert_true(cfg.has_root);
+	zassert_equal(cfg.generation, 6);
+	zassert_equal(cfg.epoch, 2, "the epoch never goes back");
 }

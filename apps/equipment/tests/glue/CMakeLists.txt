@@ -22,6 +22,9 @@ target_sources(app PRIVATE
   ${radiant}/src/profiles/radiant_act_controller.c
   # the tire, for its persisting list (parameter 29)
   ${radiant}/src/profiles/radiant_act_tire.c
+  # the fan and the aero element, for a board flashed from one to the other
+  ${radiant}/src/profiles/radiant_act_fan.c
+  ${radiant}/src/profiles/radiant_act_aero.c
   ${radiant}/src/radiant_sec_aes.c
   ${radiant}/src/ext/radiant_x25519.c
 )

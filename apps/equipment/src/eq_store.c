@@ -13,6 +13,9 @@
  *   eq/xauth     struct eq_nvm_xauth    root, generation, epoch (28.2.5)
  *   eq/pairctr   uint32_t               the pairing-scalar counter (28.1.4)
  *
+ * params, map and lock carry the kind that wrote them, and another kind
+ * boots without them (eq_glue.h); the rest survives a change of kind.
+ *
  * The core asks from its own context, which can be the eq thread on a radio
  * slot: eq_store_note() only marks the record, and a work item packs it
  * under the lock and writes it after. A failed write is counted and tried
@@ -141,6 +144,16 @@ int eq_store_load(struct radiant_act_config *cfg)
 	return rc;
 }
 
+static void note_apply(const char *key, int rc)
+{
+	if (rc == -ESTALE) {
+		LOG_WRN("settings: %s is another kind's or from older firmware, "
+			"defaults used", key);
+	} else if (rc != 0) {
+		LOG_WRN("settings: %s not restored (%d)", key, rc);
+	}
+}
+
 void eq_store_apply(struct radiant_act_core *c)
 {
 	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
@@ -150,16 +163,16 @@ void eq_store_apply(struct radiant_act_core *c)
 		}
 	}
 	if (loaded.params_have) {
-		(void)eq_nvm_params_apply(c, &loaded.params);
+		note_apply("eq/params", eq_nvm_params_apply(c, &loaded.params));
 	}
 	if (loaded.map_have) {
-		(void)eq_nvm_map_apply(c, &loaded.map);
+		note_apply("eq/map", eq_nvm_map_apply(c, &loaded.map));
 	}
 	if (loaded.lock_have) {
-		(void)eq_nvm_lock_apply(c, &loaded.lock);
+		note_apply("eq/lock", eq_nvm_lock_apply(c, &loaded.lock));
 	}
-	if (loaded.klist_have && eq_nvm_klist_apply(c, &loaded.klist) != 0) {
-		LOG_WRN("settings: eq/klist not restored");
+	if (loaded.klist_have) {
+		note_apply("eq/klist", eq_nvm_klist_apply(c, &loaded.klist));
 	}
 	pair_counter = loaded.pair_counter;
 	memset(&loaded, 0, sizeof(loaded)); /* K_slot does not linger in RAM */

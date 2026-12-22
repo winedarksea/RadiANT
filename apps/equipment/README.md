@@ -236,7 +236,11 @@ shows the rear listened to, the lock and the rears skipped.
 - **Settings** (`CONFIG_EQUIPMENT_SETTINGS`, subtree `eq/`): the core's NVM
   records (each slot, parameters, input map, lock, X_AUTH), written from a
   work item after the core asks. A failed X_AUTH write tells the core the
-  flash is not OK.
+  flash is not OK. A board flashed as another kind keeps its paired
+  controllers and keys, and starts with the new kind's own parameters, input
+  map and lock state (`src/eq_glue.h`). Parameters and input maps stored by
+  firmware from before 2026-12-21, which did not record the kind, are not
+  restored; a lock is.
 - **Shell** (`CONFIG_EQUIPMENT_SHELL`): `eq status`, `eq pair [remote|app]`
   (opens the pairing window, as the component's own button would),
   `eq sessions`, `eq faults [clear|raise <s> <p> <f>]`, `eq uf2`.

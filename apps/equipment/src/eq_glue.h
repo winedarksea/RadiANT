@@ -150,6 +150,27 @@ bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block)
 
 #define EQ_NVM_VERSION 1u
 
+/* A board can be flashed as another kind with its records left in place, and
+ * the bonds are meant to survive that. So a record whose meaning is the
+ * kind's says which kind wrote it, and another kind does not take it: it
+ * boots with its own defaults.
+ *
+ *   params  the kind's: the maker's defaults are in the table, and a value
+ *           from id 16 is stored by its place in the kind's own table
+ *   map     the kind's: "go to g", "set mode m", the momentary action
+ *   lock    the kind's: it holds this mechanism at its own lock position,
+ *           and a kind without a lock could never be unlocked
+ *   klist   the kind's: known by its parameter id and layout
+ *   slot, xauth, eq/pairctr
+ *           not the kind's: who is paired, and the key material (a pairing
+ *           counter or key epoch that went back would repeat a key)
+ *
+ * The kind sits in bytes older firmware wrote as 0, so sizes, offsets and
+ * the version are unchanged. Kind 0 is a record from before that, written by
+ * an unknown kind: params and map are not taken (the maker's defaults are
+ * safe for the kind that runs, another kind's values may not be); a lock
+ * that is set is, because a locked component never comes back unlocked. */
+
 /* One controller slot: what survives power loss (no session state, no
  * K_sess, which is derived again from K_slot and the session id). */
 struct eq_nvm_slot {
@@ -175,16 +196,21 @@ struct eq_nvm_slot {
 
 struct eq_nvm_params {
 	uint8_t version;
+	uint8_t kind;          /* 0: not known (older firmware) */
 	uint32_t set;
 	int64_t values[RADIANT_ACT_PARAM_VALUES];
 };
 
 struct eq_nvm_map {
 	uint8_t version;
+	uint8_t kind;          /* 0: not known (older firmware) */
 	uint16_t used;
 	uint8_t entries[RADIANT_ACT_MAP_ENTRIES][5];
 };
 
+/* `locked` is 0 unlocked, or 1 + the kind that is locked. Older firmware
+ * wrote 1 for any kind (kind 0, not known), and reads any value but 0 as
+ * locked. */
 struct eq_nvm_lock {
 	uint8_t version;
 	uint8_t locked;
@@ -222,6 +248,8 @@ int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
 
 void eq_nvm_params_pack(const struct radiant_act_core *c,
 			struct eq_nvm_params *r);
+/* params, map and lock: -EINVAL for another version, -ESTALE for a record
+ * this kind does not take (above). The core is then left as it is. */
 int eq_nvm_params_apply(struct radiant_act_core *c,
 			const struct eq_nvm_params *r);
 void eq_nvm_map_pack(const struct radiant_act_core *c, struct eq_nvm_map *r);

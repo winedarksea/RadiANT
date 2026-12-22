@@ -791,7 +791,9 @@ min_scenarios: 95
 # 2026-12-21 (wip/ec-8o, bluefin e8o1): bench B2 bike light status - +4 in each of the 15
 # radiant.unit scenarios with a floor (test_light_adapter.c) and +3 in
 # dongle_thread.mqtt_backoff (mqtt_avail): 32006 + 60 + 3.
-min_testcases: 32069
+# 2026-12-21 (wip/ec-8q): stored records and a change of kind, equipment.glue +6 and
+# equipment.glue.l4_all +6: 32069 + 12.
+min_testcases: 32081
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1888,11 +1890,13 @@ min_cases.radiant.gate.txg: 116
 # +3 (2026-12-19, m6m1, wip/ec-6m): level 4 follows CONFIG_RADIANT_BLE_ECOMP_L4_ALL, the
 # level helper, BLE not declared after the service failed to start.
 # +1 (2026-12-21, wip/ec-8c): owner ruling 66, a failed terminal tagged burst goes again once.
-min_cases.equipment.glue: 17
+# +6 (2026-12-21, wip/ec-8q): parameters, input map and lock are the kind's, bonds are not.
+min_cases.equipment.glue: 23
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
-min_cases.equipment.glue.l4_all: 15
+# +6 (2026-12-21, wip/ec-8q): the same change-of-kind cases.
+min_cases.equipment.glue.l4_all: 21
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run

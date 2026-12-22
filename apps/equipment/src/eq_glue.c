@@ -285,10 +285,17 @@ int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
 	return 0;
 }
 
+/* Whether a params or map record is this component's kind's own. */
+static bool kind_is_ours(const struct radiant_act_core *c, uint8_t kind)
+{
+	return kind != RADIANT_ACT_KIND_COMMON && kind == c->cfg.kind;
+}
+
 void eq_nvm_params_pack(const struct radiant_act_core *c, struct eq_nvm_params *r)
 {
 	memset(r, 0, sizeof(*r));
 	r->version = EQ_NVM_VERSION;
+	r->kind = c->cfg.kind;
 	r->set = c->params_set;
 	memcpy(r->values, c->params, sizeof(r->values));
 }
@@ -297,6 +304,9 @@ int eq_nvm_params_apply(struct radiant_act_core *c, const struct eq_nvm_params *
 {
 	if (r->version != EQ_NVM_VERSION) {
 		return -EINVAL;
+	}
+	if (!kind_is_ours(c, r->kind)) {
+		return -ESTALE;
 	}
 	c->params_set = r->set;
 	memcpy(c->params, r->values, sizeof(c->params));
@@ -307,6 +317,7 @@ void eq_nvm_map_pack(const struct radiant_act_core *c, struct eq_nvm_map *r)
 {
 	memset(r, 0, sizeof(*r));
 	r->version = EQ_NVM_VERSION;
+	r->kind = c->cfg.kind;
 	r->used = c->map_used;
 	memcpy(r->entries, c->input_map, sizeof(r->entries));
 }
@@ -315,6 +326,9 @@ int eq_nvm_map_apply(struct radiant_act_core *c, const struct eq_nvm_map *r)
 {
 	if (r->version != EQ_NVM_VERSION) {
 		return -EINVAL;
+	}
+	if (!kind_is_ours(c, r->kind)) {
+		return -ESTALE;
 	}
 	c->map_used = r->used;
 	memcpy(c->input_map, r->entries, sizeof(c->input_map));
@@ -325,13 +339,19 @@ void eq_nvm_lock_pack(const struct radiant_act_core *c, struct eq_nvm_lock *r)
 {
 	memset(r, 0, sizeof(*r));
 	r->version = EQ_NVM_VERSION;
-	r->locked = c->locked;
+	if (c->locked) {
+		/* 255 is no kind (12.1); it would wrap to unlocked */
+		r->locked = c->cfg.kind == 0xFFu ? 1u : (uint8_t)(c->cfg.kind + 1u);
+	}
 }
 
 int eq_nvm_lock_apply(struct radiant_act_core *c, const struct eq_nvm_lock *r)
 {
 	if (r->version != EQ_NVM_VERSION) {
 		return -EINVAL;
+	}
+	if (r->locked > 1u && r->locked != (uint8_t)(c->cfg.kind + 1u)) {
+		return -ESTALE;
 	}
 	c->locked = r->locked != 0u;
 	return 0;
