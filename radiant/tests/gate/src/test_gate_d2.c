@@ -365,6 +365,35 @@ ZTEST(radiant_gate_d2, test_d2_a_joined_booking_refused_twice_denies_the_armed_w
 	assert_invariant();
 }
 
+/* MPSL refuses a tailed booking from inside mpsl_timeslot_request(). The booking
+ * put back without its tail must still be placed: cleared with the request just
+ * sent, it held its session for good (bench 2026-12-22, abf6: one session at
+ * role 2, owes 0 to the end of the run, every scan chunk refused). */
+ZTEST(radiant_gate_d2, test_d2_a_tailed_booking_refused_inside_the_request_is_placed_again)
+{
+	radiant_time_t t = radiant_radio_now() + 60000u;
+	uint32_t       req0 = fake_mpsl_requests_s(0u);
+	uint32_t       len0;
+
+	fake_mpsl_answer_inline(MPSL_TIMESLOT_SIGNAL_BLOCKED, 1u);
+	zassert_equal(GATE_BOOK_OK, gate_book_tail(t, t + TRACK_LEN_US, 0u, 9000u), NULL);
+	k_msleep(WORK_MS);
+	gate_probe_read(&p);
+	zassert_equal(1u, p.answered_inline, "setup: not refused inside the call");
+	zassert_equal(req0 + 2u, fake_mpsl_requests_s(0u), "the booking was never placed again");
+	len0 = fake_mpsl_last_request_s(0u)->params.normal.length_us;
+	zassert_true(len0 < 9000u, "placed again with its tail (%u us)", len0);
+
+	/* Granted with nothing staged: handed back, and the session is free. */
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_END,
+		      fake_mpsl_signal_s(0u, MPSL_TIMESLOT_SIGNAL_START), NULL);
+	(void)fake_mpsl_signal_s(0u, MPSL_TIMESLOT_SIGNAL_SESSION_IDLE);
+	k_msleep(WORK_MS);
+	gate_probe_read(&p);
+	zassert_equal(ROLE_NONE, p.role[0], "the session is still held");
+	assert_invariant();
+}
+
 /* A fresh request whose session last held a tailed booking is not shortened
  * when refused: its whole length is the operation's. */
 ZTEST(radiant_gate_d2, test_d2_a_refused_fresh_request_is_not_placed_again)

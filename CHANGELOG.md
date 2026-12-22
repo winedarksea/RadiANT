@@ -199,6 +199,14 @@ reads.
 
 ### Fixed
 
+- On MPSL builds (Bluetooth, Thread or Matter beside ANT) the radio gate could
+  lose one of its two timeslot sessions until reset. **1.3.0, the first release
+  with two sessions, has this bug.** It happens when MPSL refuses a booking that
+  also asks for scan time after its slot, and answers before the request call
+  has finished. Sensors already tracked mostly carry on, but the search for
+  new or lost sensors is refused whenever the other session is in use. A reset
+  clears it.
+
 - The equipment and remote shells no longer print while holding the
   component's lock. `eq gear` (and `rm status` on a remote) printed under
   the lock that the radio's thread takes every slot; a USB console that

@@ -1426,7 +1426,8 @@ static void request_work_fn(struct k_work *w)
 
 static void place_one(struct sess *s)
 {
-	int32_t rc;
+	int32_t  rc;
+	uint32_t seq;
 
 	/*
 	 * Do not place while the other session's timeslot is still scheduled over this
@@ -1507,6 +1508,7 @@ static void place_one(struct sess *s)
 		s->probe_idx = (uint16_t)(k + 1u);
 	}
 #endif
+	seq = s->place_seq;
 	s->mpsl_owes = true;
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
 	{
@@ -1522,7 +1524,20 @@ static void place_one(struct sess *s)
 	rc = ts_request(s);
 #endif
 	if (rc == 0) {
-		s->want_place = false;
+		/*
+		 * Only this request is placed. A BLOCKED that has already arrived
+		 * (inside the call, or from MPSL's thread just after it) may have put
+		 * the booking back without its tail (want_place_set()). Clearing that
+		 * request too would leave a booking with nothing at MPSL and nothing
+		 * to place. No path frees one, so the gate would run on one session
+		 * until reset.
+		 */
+		const uint32_t zkey = radiant_swi_zli_lock();
+
+		if (s->place_seq == seq) {
+			s->want_place = false;
+		}
+		radiant_swi_zli_unlock(zkey);
 		if (!s->mpsl_owes) {
 			/* Answered inside the call; the flag is already cleared. */
 			stats.answered_inline++;
