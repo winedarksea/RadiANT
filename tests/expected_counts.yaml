@@ -798,7 +798,11 @@ min_scenarios: 95
 # speed sensor derives no output, test_rules.c), dongle_thread.self_rows +1: 32069 + 30 + 1.
 # 2026-12-21 (wip/ec-8p): a command to a rebooted component spun off the air (bench B3), +1 in
 # each of the 11 radiant.api scenarios and +4 in dongle_thread.act_link: 32069 + 15.
-min_testcases: 32127
+# 2026-12-22 (wip/ec-8t): owner ruling 83 (the component's own automation ends *at
+# fallback*), radiant.act_aero +2, radiant.act_suspension +1, radiant.fan +1,
+# radiant.fan_sink +1; ruling 84 (no lock, no old lock record), equipment.glue +1 and
+# equipment.glue.l4_all +1: 32127 + 7.
+min_testcases: 32134
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1540,7 +1544,8 @@ min_cases.radiant.ble_ecomp: 32
 # the core's declaration 4 gives 2 for mains (ec-3r); raise to 24 then.
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +6 (re-arm, refused press, CANCEL, power loss, fault vs increase and decrease).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner ruling 44 (LOW takes the rider's increase, CRITICAL ends and refuses it; the automation's increase refused at LOW).
-min_cases.radiant.fan: 32
+# 2026-12-22 (wip/ec-8t): +1, owner ruling 83 (its own automation ends *at fallback*).
+min_cases.radiant.fan: 33
 # radiant.act_brake (2026-12-19, bluefin brake, EC plan 4 wave A): radiant/tests/act_brake -
 # the brake kind on the core: the section 3 cases and its traces written out (15),
 # every brake.json vector and trace byte string (2), and the model's brake parity
@@ -1586,7 +1591,8 @@ min_cases.radiant.act_strength: 42
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (a move to the safe state under CRITICAL).
 # 2026-12-20 (bluefin w7w, wip/ec-7w): +2, owner ruling 47 (a rider's move in flight at LOW
 # finishes, no fallback after it; with no rider's move the fallback runs).
-min_cases.radiant.act_aero: 58
+# 2026-12-22 (wip/ec-8t): +2, owner ruling 83 (the automation ends *at fallback*; the battery).
+min_cases.radiant.act_aero: 60
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1598,7 +1604,8 @@ min_cases.radiant.act_aero: 58
 # 2026-12-21 (wip/ec-8g): +2, lost keep-alives copied; an unseen fallback (bench B5).
 # 2026-12-21 (wip/ec-8h): +6, a late copy runs (maximum age 2.56 s), *expired* is no
 # refusal and goes again, the keep-alive through a hold and every T/6 (bench B5 b5_s1d).
-min_cases.radiant.fan_sink: 36
+# 2026-12-22 (wip/ec-8t): +1, a fan its own automation started again after a stop by rule.
+min_cases.radiant.fan_sink: 37
 # radiant.act_motion (2026-12-19, bluefin p5r, wip/ec-5r): radiant/tests/act_motion -
 # the motion in flight under the lock, a fault and a low battery: a shift finishes,
 # a tire change stops, and the manufacturer's radiant_act_motion_policy overrides
@@ -1622,7 +1629,8 @@ min_cases.radiant.dropper: 40
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +1 (automation waits on a low battery).
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +1 (a manufacturer FINISH_RETURN).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW warns, CRITICAL refuses, the fallback setting passes).
-min_cases.radiant.act_suspension: 24
+# 2026-12-22 (wip/ec-8t): +1, owner ruling 83 (the automation ends *at fallback*).
+min_cases.radiant.act_suspension: 25
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
@@ -1907,12 +1915,14 @@ min_cases.radiant.gate.txg: 116
 # level helper, BLE not declared after the service failed to start.
 # +1 (2026-12-21, wip/ec-8c): owner ruling 66, a failed terminal tagged burst goes again once.
 # +6 (2026-12-21, wip/ec-8q): parameters, input map and lock are the kind's, bonds are not.
-min_cases.equipment.glue: 23
+# +1 (2026-12-22, wip/ec-8t): owner ruling 84, a component without a lock ignores an old one.
+min_cases.equipment.glue: 24
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
 # +6 (2026-12-21, wip/ec-8q): the same change-of-kind cases.
-min_cases.equipment.glue.l4_all: 21
+# +1 (2026-12-22, wip/ec-8t): the same ruling 84 case.
+min_cases.equipment.glue.l4_all: 22
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
