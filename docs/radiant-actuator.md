@@ -2330,7 +2330,7 @@ the alias below ([radiant-dual-radio.md](radiant-dual-radio.md) section
 | `0x0160` | Strength Data | Read, Notify | kind 6 |
 | `0x0161` | Strength Attempt Data | Notify | kind 6 |
 | `0x0162` | Strength Set Data | Notify | kind 6 |
-| `0x0163` | Strength Live Data | Notify | kind 6, O |
+| `0x0163` | Strength Live Data | Notify | kind 6, C (strength feature bit 22) |
 | `0x0170` | Gear Changer Data | Read, Notify | kind 7 |
 | `0x0180` | Fan Data | Read, Notify | kind 8 |
 

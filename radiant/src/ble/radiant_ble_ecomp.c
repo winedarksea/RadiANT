@@ -30,6 +30,7 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
 
+#include <radiant/radiant_act_strength.h>
 #include <radiant/radiant_ble_ecomp.h>
 #include <radiant/radiant_ble_pairing.h>
 
@@ -905,6 +906,15 @@ int radiant_ble_ecomp_svc_attach(struct radiant_act_core *core)
 	 * (10.2): otherwise nothing could pair at the level it asks for */
 	if (IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL) && !core->cfg.ble_level4) {
 		LOG_ERR("Equipment Component: L4_ALL without ble_level4");
+		return -EINVAL;
+	}
+	/* strength 6.1: Strength Live Data is in the table exactly when the
+	 * device declares feature bit 22 */
+	if (KIND == RADIANT_ACT_KIND_STRENGTH &&
+	    ((core->cfg.features & RADIANT_STRENGTH_FB_LIVE) != 0u) !=
+		    (EXTRAS >= RADIANT_STRENGTH_CHR_LIVE)) {
+		LOG_ERR("Equipment Component: EXTRA_DATA %d does not agree with "
+			"feature bit 22", EXTRAS);
 		return -EINVAL;
 	}
 	radiant_ble_ecomp_svc_lock();

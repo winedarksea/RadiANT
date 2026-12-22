@@ -764,6 +764,8 @@ function New-EcEquipmentRow([hashtable]$d, [string]$radio, [string]$dir, [string
             $rb = 'null'
         }
     }
+    # No strength device declares live samples: no Strength Live Data.
+    if ($d.id -eq 6 -and $radio -ne 'ant') { $asserts += 'CONFIG_RADIANT_BLE_ECOMP_EXTRA_DATA=2' }
     if ($addConf) { $conf += ";$addConf" }
     return @{ dir=$dir; app='apps\equipment'; image='equipment'; sysbuild=$true; board=$board;
               conf=$conf; radiant=$rb; extra=$extra; assert_config=$asserts; refuse=$refuse; stage=$stage }

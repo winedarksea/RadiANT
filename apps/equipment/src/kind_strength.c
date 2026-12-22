@@ -22,8 +22,9 @@
  *   eq strength sim <on|off>        the timed pattern
  *
  * With CONFIG_EQUIPMENT_BLE the GATT service carries Strength Data and the
- * Attempt, Set and Live Data characteristics (CONFIG_RADIANT_BLE_ECOMP_KIND
- * 6: strength_ble.conf), and RACP serves the stored attempts and sets.
+ * Attempt and Set Data characteristics (CONFIG_RADIANT_BLE_ECOMP_KIND 6:
+ * strength_ble.conf), and RACP serves the stored attempts and sets. No
+ * class declares live samples, so there is no Live Data characteristic.
  */
 #if defined(CONFIG_EQUIPMENT_KIND_STRENGTH)
 
@@ -37,6 +38,24 @@
 
 #include "eq_kind.h"
 
+/* Section 1.2, as tools/ec_reference.py builds them. */
+#define FEATURES_1 0x10820044u   /* rep counter */
+#define FEATURES_2 0x30A30044u   /* bar IMU */
+#define FEATURES_3 0x11AB0044u   /* LPT */
+#define FEATURES_4 0x548B0044u   /* flywheel */
+#define FEATURES_5 0x119F0044u   /* machine */
+#define FEATURES_6 0x118D0044u   /* pneumatic */
+#define FEATURES_7 0x30840044u   /* force gauge */
+
+#if defined(CONFIG_EQUIPMENT_BLE)
+/* Strength Live Data is in the GATT table exactly when the device declares
+ * feature bit 22 (6.1). */
+BUILD_ASSERT(((UTIL_CAT(FEATURES_, CONFIG_EQUIPMENT_STRENGTH_CLASS) &
+	       RADIANT_STRENGTH_FB_LIVE) != 0u) ==
+		     (CONFIG_RADIANT_BLE_ECOMP_EXTRA_DATA >= RADIANT_STRENGTH_CHR_LIVE),
+	     "feature bit 22 and CONFIG_RADIANT_BLE_ECOMP_EXTRA_DATA disagree");
+#endif
+
 struct strength_class {
 	uint32_t features;
 	bool two_sided;
@@ -48,22 +67,21 @@ struct strength_class {
 	uint8_t d22[3];
 };
 
-/* Section 1.2, as tools/ec_reference.py builds them. */
 static const struct strength_class classes[8] = {
-	[1] = { .features = 0x10820044u, .decls = 0x41u, .d16 = { 6, 3, 2, 0 },
+	[1] = { .features = FEATURES_1, .decls = 0x41u, .d16 = { 6, 3, 2, 0 },
 		.d22 = { 0, 0, 1 } },                        /* rep counter */
-	[2] = { .features = 0x30A30044u, .decls = 0x73u, .d16 = { 1, 1, 1, 2 },
+	[2] = { .features = FEATURES_2, .decls = 0x73u, .d16 = { 1, 1, 1, 2 },
 		.d17 = { 500, 0xFFFF }, .d22 = { 1, 1, 1 } }, /* bar IMU */
-	[3] = { .features = 0x11AB0044u, .decls = 0x73u, .d16 = { 3, 1, 1, 2 },
+	[3] = { .features = FEATURES_3, .decls = 0x73u, .d16 = { 3, 1, 1, 2 },
 		.d17 = { 50, 0xFFFF }, .d22 = { 1, 1, 1 } },  /* LPT */
-	[4] = { .features = 0x548B0044u, .decls = 0x73u, .d16 = { 5, 6, 2, 1 },
+	[4] = { .features = FEATURES_4, .decls = 0x73u, .d16 = { 5, 6, 2, 1 },
 		.d17 = { 1000, 0xFFFF }, .d22 = { 0, 0, 3 } }, /* flywheel */
-	[5] = { .features = 0x119F0044u, .two_sided = true, .decls = 0x77u,
+	[5] = { .features = FEATURES_5, .two_sided = true, .decls = 0x77u,
 		.d16 = { 4, 2, 2, 3 }, .d17 = { 100, 0xFFFF },
 		.d18 = { 3520, 2200 }, .d22 = { 3, 3, 2 } },  /* machine */
-	[6] = { .features = 0x118D0044u, .decls = 0x45u, .d16 = { 0, 3, 2, 1 },
+	[6] = { .features = FEATURES_6, .decls = 0x45u, .d16 = { 0, 3, 2, 1 },
 		.d18 = { 4800, 3000 }, .d22 = { 4, 2, 4 } },  /* pneumatic */
-	[7] = { .features = 0x30840044u, .never_partial = true, .decls = 0x41u,
+	[7] = { .features = FEATURES_7, .never_partial = true, .decls = 0x41u,
 		.d16 = { 9, 6, 0, 0 } },                      /* force gauge */
 };
 
@@ -155,7 +173,7 @@ static uint8_t ble_racp_next(void *user, struct radiant_ble_ecomp *e,
 	return radiant_act_strength_ble_racp_next(core, e, link);
 }
 
-/* Data, Attempt, Set and Live notifications to every subscriber: under the
+/* Data, Attempt and Set notifications to every subscriber: under the
  * core's lock already (the mutex nests). */
 static void ble_notify(void *user, uint8_t which, const uint8_t *v, size_t len)
 {

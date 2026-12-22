@@ -50,11 +50,13 @@ config RADIANT_BLE_ECOMP_KIND
 config RADIANT_BLE_ECOMP_EXTRA_DATA
 	int "extra Data characteristics after the kind's Data (notify only)"
 	range 0 3
-	default 3 if RADIANT_BLE_ECOMP_KIND = 6
+	default 2 if RADIANT_BLE_ECOMP_KIND = 6
 	default 0
 	help
-	  Aliases Data + 1 .. Data + 3: strength's Attempt, Set and Live Data
-	  (0x0161-0x0163).
+	  Aliases Data + 1 .. Data + 3: strength's Attempt and Set Data
+	  (0x0161, 0x0162), and Live Data (0x0163). Set 3 on a strength device
+	  that declares feature bit 22 (live samples) and only there:
+	  attaching the service fails when the two disagree.
 
 config RADIANT_BLE_ECOMP_QUEUE
 	int "outbound notifications and indications queued"
