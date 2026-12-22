@@ -17,6 +17,7 @@ project(mqtt_backoff_test)
 
 target_sources(app PRIVATE
   src/main.c
+  src/avail.c
 )
 target_include_directories(app PRIVATE
   ../../src

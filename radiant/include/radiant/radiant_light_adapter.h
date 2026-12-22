@@ -31,7 +31,17 @@
  *                loss on air, while the light pages together never left a
  *                gap over 1 s (about 37 000 pages, three units, p99.9
  *                0.62 s), so a page-1 timer would flap at a few percent loss. Starts 0; radiant_light_adapter_tick() must run from
- *                a timer.
+ *                a timer. Posted RADIANT_SAMPLE_PRESENCE (radiant_bridge.h),
+ *                and its 1 goes out again every RADIANT_LIGHT_KEEPALIVE_US
+ *                while pages come: the other values post only on change (and
+ *                every RADIANT_LIGHT_REPOST own page-1s, ~6 s at 8 Hz), and
+ *                radiant_liveness.c, which hears samples, not frames, took
+ *                an unchanging light for gone 8 periods (1 s at the
+ *                profile's 4084 counts) after each post: bench B2,
+ *                2026-12-21, status offline/online about every 6 s. The
+ *                keepalive is the Equipment Component one (owner ruling
+ *                68). A 0 is not an arrival, so the timeout's 0 does not
+ *                re-arm liveness for a second STALE burst.
  *   MODE         enum 0-14, 48-63 (Table 7-7)
  *   INTENSITY    percentage 0-100. 0xFD brake / 0xFE auto / 0xFF invalid
  *                post nothing (and the next real value posts).
@@ -73,6 +83,11 @@ extern "C" {
 #define RADIANT_LIGHT_FIELD_LIGHT_INDEX 0x1Cu /* 0x40 enum */
 
 #define RADIANT_LIGHT_TIMEOUT_US     2000000u
+/* AVAILABLE 1 again at the first page this long after the last: under half
+ * of liveness's 8-period window at the profile's 4084 counts (997 ms), as
+ * the Equipment Component keepalive (act_keepalive_ms()), because a
+ * keepalive waits for the next page and pages are lost. */
+#define RADIANT_LIGHT_KEEPALIVE_US   400000u
 #define RADIANT_LIGHT_INDEX_HOLD_US  2000000u
 /* Re-post everything every N own page-1s (~16 s at the Varias' 2 Hz). */
 #define RADIANT_LIGHT_REPOST         32u
@@ -89,6 +104,7 @@ struct radiant_light_adapter {
 	bool     available;
 	bool     posted_available;
 	uint16_t since_repost;
+	uint64_t beat_us;         /* when AVAILABLE 1 last went out */
 	/* Last posted values; -1 = never posted / forgotten. */
 	int32_t  last_on;
 	int32_t  last_mode;

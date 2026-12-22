@@ -49,10 +49,24 @@ static uint32_t post_available(struct radiant_light_adapter *a, uint32_t source,
 	if (!force && a->posted_available && a->available == available) {
 		return 0u;
 	}
+	struct radiant_sample s = {
+		.source = source,
+		.field_id = RADIANT_LIGHT_FIELD_AVAILABLE,
+		.field_type = RADIANT_FIELD_BOOLEAN_STATE,
+		/* a presence marker (the header): its 1 holds liveness, its 0
+		 * does not re-arm it */
+		.flags = RADIANT_SAMPLE_PRESENCE,
+		.exp = 0,
+		.raw = available ? 1 : 0,
+		.t_us = t_us,
+	};
+
 	a->available = available;
 	a->posted_available = true;
-	post(source, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE,
-	     available ? 1 : 0, t_us);
+	if (available) {
+		a->beat_us = t_us;
+	}
+	radiant_bridge_post(&s);
 	return 1u;
 }
 
@@ -148,6 +162,9 @@ uint32_t radiant_light_adapter_decode(struct radiant_light_adapter *a, uint32_t 
 	if (!a->heard) {
 		a->heard = true;
 		n += post_available(a, source, true, false, t_us);
+	} else if (t_us - a->beat_us >= RADIANT_LIGHT_KEEPALIVE_US) {
+		/* the keepalive (the header): only a page sends it */
+		n += post_available(a, source, true, true, t_us);
 	}
 	if (body8[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE ||
 	    radiant_profile_light_decode_state(body8, &s) != 0 ||

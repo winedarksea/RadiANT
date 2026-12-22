@@ -2012,6 +2012,20 @@ the last connect or rebind), so the keepalive adds no MQTT traffic; a repeat
 still brings the status topic back `online` after a STALE, as any fresh sample
 does.
 
+The Bike Lights adapter (`radiant_light_adapter.c`) had the same gap: it posts
+page 1's values on change and every 32 own page-1s (about 6 s at 8 Hz), and
+liveness expires a light 8 periods (1 s at 4084 counts) after the last sample,
+so an unchanging light read offline for about 5 s of every 6 (bench B2,
+2026-12-21). Its `available` (`0x10`) is now a presence marker too, with a
+keepalive every `RADIANT_LIGHT_KEEPALIVE_US` (400 ms) while pages come; its 0
+after the 2 s timeout no longer re-arms liveness for a second STALE burst.
+
+The status topic is published once per change of state (`mqtt_avail.h`):
+a STALE burst re-posts every tracked field, one record each, and each used to
+publish its own retained `offline` (seven at once for a light). A presence
+marker's 0 now publishes `offline`; it used to count as a fresh sample and
+publish `online` at the moment its producer reported the source gone.
+
 ### 9.4 An unreachable broker must not stall the bus
 
 The lazy connect of §9.0 runs on the **shared drain thread**, and sinks are

@@ -77,6 +77,7 @@
 #include <radiant/radiant_owed.h>
 
 #include "bridge_app.h"
+#include "mqtt_avail.h"
 #include "mqtt_backoff.h"
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
 #include "light_ctrl.h"
@@ -300,7 +301,7 @@ static atomic_t max_pub_ms;
  * the per-profile knowledge the adapter layer exists to keep out of the sinks.
  * So binding_changed() ARMS the announcement - through the owed ledger below,
  * applied by drain_owed() - and the first sample of each field emits it. The
- * per-binding availability topic goes out lazily too (avail_online).
+ * per-binding availability topic goes out lazily too (avail_state).
  */
 /*
  * 64 BITS, NOT 32, AND THE WIDTH IS THE WHOLE POINT. radiant_bridge.h allocates
@@ -357,13 +358,14 @@ static uint8_t subtype[RADIANT_BINDING_MAX];
 static bool subtype_known[RADIANT_BINDING_MAX];
 static uint8_t subtype_rearms[RADIANT_BINDING_MAX];
 
-/* Per-source availability as last PUBLISHED. Re-sent lazily on the first fresh
- * sample after a STALE, after a bind made while disconnected (the first sample
- * is what requests a connect, and it cannot precede the first bind), and after
- * every (re)connect. It used to be written once, at bind, so HA kept
- * a sensor unavailable for good after its first STALE (review 2026-10-31,
- * C3-3). */
-static bool avail_online[RADIANT_BINDING_MAX];
+/* Per-source availability as last PUBLISHED (enum mqtt_avail, mqtt_avail.h).
+ * Re-sent lazily on the first fresh sample after a STALE, after a bind made
+ * while disconnected (the first sample is what requests a connect, and it
+ * cannot precede the first bind), and after every (re)connect. It used to be
+ * written once, at bind, so HA kept a sensor unavailable for good after its
+ * first STALE (review 2026-10-31, C3-3). "offline" goes out once per STALE
+ * burst, not once per field the burst re-posts (bench B2, 2026-12-21). */
+static uint8_t avail_state[RADIANT_BINDING_MAX];
 
 /*
  * Per-source RADIANT_SAMPLE_PRESENCE value as last PUBLISHED: 0 none since the
@@ -405,7 +407,7 @@ static uint8_t presence_pub[RADIANT_BINDING_MAX];
  *                 bring the connection back: the keepalive thread connects
  *                 for it (offline_owed()), at the reconnect backoff's pace.
  *
- * "online" is not owed at all: the lazy avail_online path in publish() sends
+ * "online" is not owed at all: the lazy avail_state path in publish() sends
  * it on the new binding's first fresh sample.
  */
 static struct k_spinlock owed_lock;
@@ -1123,7 +1125,7 @@ static bool keepalive_connect(void)
 	 * nothing per-sensor is known to be on it. Re-announce lazily. */
 	memset(announced, 0, sizeof(announced));
 	memset(announced_derived, 0, sizeof(announced_derived));
-	memset(avail_online, 0, sizeof(avail_online));
+	memset(avail_state, 0, sizeof(avail_state));
 	memset(presence_pub, 0, sizeof(presence_pub));
 
 	/*
@@ -1397,7 +1399,7 @@ static void drain_owed(void)
 			announced_derived[s] = 0u;
 			subtype[s] = 0u;
 			subtype_known[s] = false;
-			avail_online[s] = false;
+			avail_state[s] = MQTT_AVAIL_UNKNOWN;
 			presence_pub[s] = 0u;
 		}
 	}
@@ -1518,35 +1520,40 @@ static void publish_sample(const struct radiant_sample *s)
 
 	uuid_str(b->uuid, uuid, sizeof(uuid));
 
-	if ((s->flags & RADIANT_SAMPLE_STALE) == 0u && !avail_online[s->source]) {
-		(void)snprintf(work_topic, sizeof(work_topic),
-			       "radiant/%s/%s/status",
-			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
-		if (publish_raw(work_topic, "online", true) == 0) {
-			avail_online[s->source] = true;
-		}
-	}
-
 	/*
 	 * STALE is carried as the per-sensor availability topic going
 	 * "offline", not as a value. Section 9.3's three levels again: the
 	 * value topic keeps the last reading (HA's expire_after is what ages
 	 * it out on its own), while availability is how the bridge SAYS the
 	 * sensor is gone rather than leaving it to a timeout that the broker
-	 * and HA have to agree about.
+	 * and HA have to agree about. A presence marker's 0 says the same;
+	 * any other sample brings it back "online". Each only when the topic
+	 * does not already say so (mqtt_avail.h).
 	 */
-	if ((s->flags & RADIANT_SAMPLE_STALE) != 0u) {
-		(void)snprintf(work_topic, sizeof(work_topic),
-			       "radiant/%s/%s/status",
-			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
-		if (publish_raw(work_topic, "offline", true) == 0) {
-			mqtt_stats.published++;
-			avail_online[s->source] = false;
-		} else {
-			mqtt_stats.publish_failed++;
+	{
+		bool stale = (s->flags & RADIANT_SAMPLE_STALE) != 0u;
+		enum mqtt_avail want = mqtt_avail_wanted(
+			stale, (s->flags & RADIANT_SAMPLE_PRESENCE) != 0u, s->raw);
+		const char *status = mqtt_avail_payload(
+			(enum mqtt_avail)avail_state[s->source], want);
+
+		if (status != NULL) {
+			(void)snprintf(work_topic, sizeof(work_topic),
+				       "radiant/%s/%s/status",
+				       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
+			if (publish_raw(work_topic, status, true) == 0) {
+				avail_state[s->source] = (uint8_t)want;
+				if (stale) {
+					mqtt_stats.published++;
+				}
+			} else if (stale) {
+				mqtt_stats.publish_failed++;
+			}
 		}
-		k_mutex_unlock(&lock);
-		return;
+		if (stale) {
+			k_mutex_unlock(&lock);
+			return;
+		}
 	}
 
 	if ((s->flags & RADIANT_SAMPLE_PRESENCE) != 0u &&
