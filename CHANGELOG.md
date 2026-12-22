@@ -199,6 +199,19 @@ reads.
 
 ### Fixed
 
+- On MPSL builds with three or more tracked sensors, one of them could go
+  unheard for many slots in a row, and be searched for again, while it was
+  transmitting. Our own booked slots refused its window (ADR 0024).
+
+- On MPSL builds more commands to an Equipment Component get through when another
+  sensor transmits near it: the burst's air is given up only for a real overlap.
+  On the bench 91 % of commands were answered, up from 60 %, together with the
+  fix above.
+
+- On MPSL builds the search is no longer starved by booked slots, and a fast
+  sensor just beside a slower one no longer loses every other message. Slots are
+  booked later, but still with full notice (ADR 0021, proposed).
+
 - On MPSL builds (Bluetooth, Thread or Matter beside ANT) the radio gate could
   lose one of its two timeslot sessions until reset. **1.3.0, the first release
   with two sessions, has this bug.** It happens when MPSL refuses a booking that

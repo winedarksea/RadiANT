@@ -42,10 +42,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its booking-notice change is Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
-| [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
+| [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
 | [0025](#adr-0025) | A power proxy and an LF-anchored timebase | Accepted | A pinned SWD-read power struct replaces a meter; the HFXO is released in idle gaps with time kept on the LF counter |
 | [0026](#adr-0026) | Device provenance: the decision gate | Accepted | Where provenance pages ride (`0x0B`, FE-C slot 3) and the rule that provisional values never touch a wire field or frozen vector |
 | [0027](#adr-0027) | Hobby Matter release uses the test DAC, default passcode and default MCUboot key | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
@@ -986,7 +986,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0021"></a>
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
-- **Status:** Accepted.
+- **Status:** Accepted, amended 2026-12-22 (decision 7). The booking-notice
+  change in decision 8 is **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1011,6 +1012,21 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      joins that booking (the R1 join) and is armed into its grant; a refused
      joined booking is re-placed at plain length, so it costs the joiner, never
      the earlier slot.
+  7. A window that a burst may follow also books the burst's air
+     (`burst_tail_us`). Beside one neighbour it leaves that air out only when
+     the neighbour's own air, plus one 2.5 ms session gap, would overlap it.
+     With two neighbours within an arm lead both sessions are wanted, so a
+     whole lead is kept clear, as before (`burst_clear()`, amendment
+     2026-12-22).
+  8. **Proposed 2026-12-22:** a booking is made no earlier than it has to be.
+     This changes "about a period ahead" in decision 1. `book_ahead()` leaves
+     an operation for the pass after the armed one if it can still be placed
+     with a full arm lead plus 2 ms then: always behind a bounded operation,
+     and behind a scan chunk only while another booking waits. The notice MPSL
+     gets for such a booking falls from up to a period to, at the least, the arm
+     lead (24.4 ms by default). In return the second session stays free for the
+     sweep, and a neighbour's next slot is posted before the booking beside it
+     is made.
 - **Why:** Under Thread, MPSL refuses extensions and grants requests placed
   with a full lead, so a tracked slot can only
   depend on a request placed with notice. A second session lets that notice run
@@ -1032,6 +1048,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     the timeslot took the radio: otherwise a RADIO interrupt latched at END
     and taken after the timeslot closes asserts MPSL (69:108)
     ([gotchas.md](gotchas.md#mpsl-assert-69-108)).
+  - `place_one()` clears `want_place` only for the request it sent
+    (`place_seq`): MPSL can refuse it, and the handler put a shorter one in its
+    place, before the call returns. Clearing that one too lost the session
+    until reset (in 1.3.0; fixed 2026-12-22).
   - Known limits: a window inside the earlier channel's acknowledged-reply
     exchange cannot be served; a transmit never leads a join, so a receive
     within ~6.6 ms behind a master transmit is refused; a request deferred for
@@ -1128,7 +1148,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0024"></a>
 ## ADR 0024 — Contended tracked slots alternate the loser, and a scheduler drop is a collision
 
-- **Status:** Accepted.
+- **Status:** Accepted, amended 2026-12-22 (decision 5).
 - **Decision:**
   1. **Alternate the loser.** `radiant_sched.c` keeps `s.lost_mask`: a
      channel's bit is set when its bounded receive expires behind, or is cut
@@ -1162,6 +1182,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   4. 0xF7 page 11 carries the scheduler contention counters, including
      `slots_collided` and `turn_yields`; `slots_denied` (another stack) and
      `slots_collided` (our scheduling) stay separate.
+  5. **On a booking backend (MPSL) the earliest window does not give way once it
+     is booked** (amendment 2026-12-22). The later one is served after it from
+     the other session. Giving way made the later channel lead a union that lay
+     in neither booking, which our own bookings refused, every period. An
+     earliest window that is not yet booked gives way only to one whose expected
+     sync comes before the radio can be re-armed after its close
+     (`rx_tail()` + `book_lead()` + the dispatch slack), not within a whole arm
+     lead.
 - **Why:** When two windows can neither merge nor both be armed, the earliest
   always won, so the later channel lost every period until drift parted them,
   and eight such losses sent it to search: FE-C, which carries Zwift's
@@ -1173,8 +1201,13 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Constraints on code:** ADR 0016's rule 4 stays one-sided (the cap counts
   past the leader's open), so an earlier channel can merge in behind a later
   leader; a symmetric cap was measured worse. The MPSL booking path still books
-  earliest-first. Tests:
+  earliest-first, so with a sweep running, two overlapping windows that cannot
+  merge (different RF channels) do not alternate: the earlier is booked first and
+  the later loses every slot. This is an open limit, older than the amendment.
+  Tests:
   `test_two_unservable_slots_alternate_the_loser`,
+  `test_d2_two_unservable_slots_alternate_the_loser`,
+  `test_three_tracked_channels_latch_none_out`,
   `test_a_scheduler_dropped_slot_is_a_collision_not_an_rx_fail`,
   `test_scheduler_collisions_never_send_a_channel_to_search`,
   `test_a_missed_master_slot_reposts_with_no_pump_at_all`,

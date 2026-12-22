@@ -262,10 +262,12 @@ only on a request placed with full notice, never on extending a grant already
 running.
 
 - **Two sessions.** The gate opens two timeslot sessions. The core **books**
-  each committed operation (a tracked receive window or a transmit) about a
-  period ahead, in whichever session is free, while a scan chunk runs in the
-  other. The scan runs up to `CONFIG_RADIANT_GATE_MPSL_D2_GAP_US` (3000 µs)
-  before the booked instant, and the operation is then armed into its booking
+  each committed operation (a tracked receive window or a transmit) with full
+  notice, up to a period ahead, in whichever session is free, while a scan chunk
+  runs in the other. If another booking already waits, or a bounded operation is
+  armed, it is made later, while a full lead is still left
+  (`book_can_wait()`; proposed, ADR 0021 decision 8). The scan runs up to
+  `CONFIG_RADIANT_GATE_MPSL_D2_GAP_US` (3000 µs) before the booked instant, and the operation is then armed into its booking
   at the in-grant lead. A booking has no op id, callback or terminal, so the
   HAL's one-operation rule still holds.
 - **HAL surface.** `caps.booking`, `caps.min_arm_lead_elastic_us`,
@@ -737,7 +739,8 @@ another radio stack took the slot) is reported the same way, never as
 `RX_FAIL`; a denied master transmit stays
 silent. Rule 4 caps the union only past the leader's open, so
 when alternation makes the later channel the leader, the earlier one still
-merges in behind it and both are heard. 0xF7 page 11 counts `slots_collided` and
+merges in behind it and both are heard. On a booking backend a booked window
+does not give way (ADR 0024, decision 5). 0xF7 page 11 counts `slots_collided` and
 `turn_yields`.
 
 `radiant/tests/fake_radio.c`'s `min_arm_lead_us` is mutable for exactly this
