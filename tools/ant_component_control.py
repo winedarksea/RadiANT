@@ -697,6 +697,7 @@ class StickLink:
         self.asm = A.BurstAssembler()
         self.queue = []
         self.tx_result = None
+        self.tx_open = 0.0          # when the unfinished transfer began
         # One reader serves every channel of the stick: a frame read by one
         # link for another channel goes to that link, not to the floor.
         if not hasattr(reader, "radiant_links"):
@@ -828,7 +829,19 @@ class StickLink:
         from ant_probe import EP_OUT
         from ant_wire import MESG_ACKNOWLEDGED_DATA_ID, MESG_BURST_DATA_ID, frame
         data = bytes(data)
+        # One transfer at a time: a burst written while the stick still
+        # works on the last one can stall a Garmin USB-m stick until it is
+        # unplugged (bench 2026-12-22). `tx_open` is a transfer that has not
+        # reported its end, on any channel of the stick; after 2 s without
+        # one it is given up.
+        for x in self.reader.radiant_links.values():
+            while x.tx_open and x.tx_result is None and not x.lost and \
+                    time.monotonic() < x.tx_open + 2.0:
+                got = self._read(x.tx_open + 2.0)
+                if got is not None:
+                    self.queue.append(got)
         self.tx_result = None
+        self.tx_open = time.monotonic()
         if len(data) == 8:
             self.dev.write(EP_OUT, frame(MESG_ACKNOWLEDGED_DATA_ID,
                                          bytes([self.channel]) + data))
@@ -842,6 +855,8 @@ class StickLink:
             got = self._read(deadline)
             if got is not None:
                 self.queue.append(got)
+        if self.tx_result is not None:
+            self.tx_open = 0.0
         return bool(self.tx_result)
 
     def press_button(self, window):
