@@ -259,7 +259,8 @@ What the profile does standardise:
    any automation.
 2. **The secondary path is direct listening.** A component maker's app
    (most likely on BLE) pairs with the component, scans for the bike's
-   other sensors and binds the component to them. The component then
+   other sensors and binds the component to them, or the maker gives the
+   component a pairing step of its own (section 2.13). The component then
    listens to those sensors itself, and its own firmware decides (its
    automatic mode, actuator section 4, bit 1). Section 2.13 says what the
    profile standardises of this: the reporting, and nothing of the
@@ -664,8 +665,14 @@ things, so that any head unit can see what the component is doing:
   open broadcast. One that has been given the source's key verifies
   `X_AUTH`, and ignores a source whose verdict fails.
 
-The binding itself (which sensor, on which radio, with which key) is the
-maker's business in v1: manufacturer parameters, set by the maker's app.
+The binding itself (which sensor, on which radio, with which key if any) is
+the maker's business in v1: manufacturer parameters, set by the maker's app
+or by any pairing step the maker gives the product. A maker may let a rider
+pair a component to **any ordinary ANT+ or BLE sensor, of any make**, such
+as a bike speed sensor, and run its automation from it: the sensor needs no
+key and no RadiANT support. This is not the pairing of a controller, so the
+rules for controllers (slots, roles, the pairing window, the security level)
+do not apply to it.
 It becomes a standard parameter group once two makers have done it (section
 2.1, rule 3). A source may be any sensor the component's radio can hear: a
 RadiANT or ANT+ master (a bike speed sensor, a brake component), or a BLE

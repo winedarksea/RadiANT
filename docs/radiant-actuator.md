@@ -1123,8 +1123,10 @@ place.
   to it itself. What it hears is reported as measurement records (section
   12.6) with the source *another sensor or component*. An input older than
   its timeout (common parameter 7) is reported *stale* and never used.
-  Verifying the source is optional. The binding (which sensor, which key)
-  is a manufacturer matter in v1.
+  Verifying the source is optional. The binding (which sensor, which key
+  if any) is a manufacturer matter in v1: a maker may let a rider pair the
+  component to any ordinary ANT+ or BLE sensor, and the rules for pairing a
+  controller do not apply to it (future-components section 2.13).
 - **One binding is standard: a group's gear changers** listen to page 1 of
   the other gear changers of their group
   ([radiant-shifting.md](radiant-shifting.md) section 3.7). Joining a group
