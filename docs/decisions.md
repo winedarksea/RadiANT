@@ -1073,7 +1073,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      decisions 9 to 11 and the [ADR 0016](#adr-0016) amendment: at random phase
      292 of 302 (97 %) against 240 of 261 (92 %); with a treadmill held 2 ms
      after an aero panel 212 of 218 (97 %, three runs) against 8 of 30 (one run).
-  12. **Proposed 2026-12-22:** a burst's air is given up for no neighbour that
+  12. **2026-12-22 (owner approved):** a burst's air is given up for no neighbour that
      can be carried with it. This replaces the neighbour rules of decision 7
      (`burst_clear()` is gone) and the last limit of decision 11.
      (a) An operation of another channel inside the burst's air is taken into
