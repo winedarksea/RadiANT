@@ -266,7 +266,7 @@ running.
   notice, up to a period ahead, in whichever session is free, while a scan chunk
   runs in the other. If another booking already waits, or a bounded operation is
   armed, it is made later, while a full lead is still left
-  (`book_can_wait()`; proposed, ADR 0021 decision 8). The scan runs up to
+  (`book_can_wait()`, ADR 0021 decision 8). The scan runs up to
   `CONFIG_RADIANT_GATE_MPSL_D2_GAP_US` (3000 µs) before the booked instant, and the operation is then armed into its booking
   at the in-grant lead. A booking has no op id, callback or terminal, so the
   HAL's one-operation rule still holds.

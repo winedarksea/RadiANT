@@ -37,12 +37,12 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0013](#adr-0013) | The sweep is the elastic consumer | Accepted | Under an arbiter, tracked slots are inviolate and the search sweep absorbs the cost of sharing the radio |
 | [0014](#adr-0014) | What a second vendor's silicon cost | Accepted | The HAL held on the CC26x2; it cost one capability field (`min_filter_hamming_bits`) and per-backend PHY constants |
 | [0015](#adr-0015) | CC26xx coexistence: RF-driver scheduling | Accepted | Coexistence on CC26x2 is a backend variant plus an `RF_scheduleCmd` scheduler policy, isolated in four build arms |
-| [0016](#adr-0016) | The merge reach is the arm lead | Accepted; its amendment of 2026-12-22 is Proposed | Two windows closer than `min_arm_lead_us` merge, because they can never both be armed |
+| [0016](#adr-0016) | The merge reach is the arm lead | Accepted, amended 2026-12-22 | Two windows closer than `min_arm_lead_us` merge, because they can never both be armed |
 | [0017](#adr-0017) | FE-C page 51 is the treadmill incline command | Accepted | No private incline page; capability bits move with their command pages; no trademarked default names |
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its booking-notice and ride changes are Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22 | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -779,14 +779,13 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0016"></a>
 ## ADR 0016 — The merge reach is the arm lead, because the arm lead is an exclusion radius
 
-- **Status:** Accepted. The amendment of 2026-12-22 (who may merge under the
-  cap) is **Proposed**: built, waiting for the owner.
+- **Status:** Accepted, amended 2026-12-22 (who may merge under the cap).
 - **Decision:** Merge rule 3's reach is `arm_lead()`: a member must lie within
   the leader's own window extended by `min_arm_lead_us`, not merely overlap it,
   and not within the accumulated union. `could_join_armed()` applies the
   identical test. ANT+-only images advertise the 1 M lead (168 / 328 µs);
   the coded PHY's longer lead comes only with it ([ADR 0007](#adr-0007)).
-- **Proposed 2026-12-22:** a bounded member merges only if its expected sync,
+- **Amendment 2026-12-22:** a bounded member merges only if its expected sync,
   the middle of its window, lies under the cap of rule 4 with
   `RADIANT_SCHED_MERGE_COVER_US` (100 µs, the locked guard) to spare. Before, it
   was enough that its window started under the cap, and its frame could be due
@@ -796,6 +795,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   bounds `t_sync` and the receive tail covers the body. It matters where the
   reach is long (MPSL's 24.4 ms, or the CC26x2 coexistence lead with wide
   windows); at a reach of 328 µs a locked pair that far apart never merged.
+  On the bench (MPSL), a pair held 2 ms apart: about 593 of 600 packets heard
+  per 30 s, against about 475 without it. Not tested next to heavy Bluetooth or
+  Matter traffic.
 - **Why:** `pass_step()` declares a window `DONE_MISSED` once
   `t_end < now + arm_lead`, so two windows closer than the lead cannot be armed
   in sequence; merging is the only way to hear both. With literal overlap
@@ -997,9 +999,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0021"></a>
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
-- **Status:** Accepted, amended 2026-12-22 (decision 7). The booking-notice
-  change in decision 8, the ride in decision 9 and the burst-air rules in
-  decisions 10 and 11 are **Proposed**: built, waiting for the owner.
+- **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 11
+  added).
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1030,7 +1031,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      With two neighbours within an arm lead both sessions are wanted, so a
      whole lead is kept clear, as before (`burst_clear()`, amendment
      2026-12-22).
-  8. **Proposed 2026-12-22:** a booking is made no earlier than it has to be.
+  8. **Added 2026-12-22:** a booking is made no earlier than it has to be.
      This changes "about a period ahead" in decision 1. `book_ahead()` leaves
      an operation for the pass after the armed one if it can still be placed
      with a full arm lead plus 2 ms then: always behind a bounded operation,
@@ -1039,7 +1040,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      lead (24.4 ms by default). In return the second session stays free for the
      sweep, and a neighbour's next slot is posted before the booking beside it
      is made.
-  9. **Proposed 2026-12-22:** with more operations inside one lead than
+  9. **Added 2026-12-22:** with more operations inside one lead than
      sessions, a booking also takes in the operation that follows it
      (`join_ride()`), however far apart the two are. A session is free for the
      next request only once the operation it carries has run, and that request
@@ -1049,15 +1050,17 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      the grant is held between the two frames, up to about 24 ms that neither the
      sweep nor another stack gets; a refused longer request costs the rider,
      not the slot in front, only if MPSL answers in time to place a shorter one.
-  10. **Proposed 2026-12-22:** the rule in decision 7 counts only the instants
+     On the bench, at a held phase of 12 to 14 ms, the scheduler lost 6 to 12
+     slots per run instead of 37 to 51 (three runs each).
+  10. **Added 2026-12-22:** the rule in decision 7 counts only the instants
      that are known. It also left the burst's air out beside a neighbour near
      *now*, since that one might be back a period later, when the booking ran.
      Bookings are now made about a lead ahead (decision 8), so such a neighbour
      is over before the burst, and with one near now a booking a period ahead is
      hardly ever made. The scan tail keeps the check. In the scheduler simulation
-     (three tracked channels and a sweep, not on air) 80 % of commands get
-     through at the first attempt instead of 74 %.
-  11. **Proposed 2026-12-22:** a booking that carries operations of more than one
+     (three tracked channels and a sweep) 80 % of commands get through at the
+     first attempt instead of 74 %; the bench result is under decision 11.
+  11. **Added 2026-12-22:** a booking that carries operations of more than one
      channel also holds the air of a burst on any of them (`burst_end()`). It
      asked for the join alone, or, led by a neighbour that has no bursts, for
      that one's needs, so a burst beside a neighbour within about 2.5 ms ended
@@ -1066,6 +1069,15 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      In the same simulation 87 % get through at the first attempt, and 91 %
      instead of 51 % with the neighbour 1.3 to 2.2 ms behind. The cost: a longer
      request beside such a neighbour, which MPSL may refuse more often.
+     On the bench, commands answered with every fix, against a build without
+     decisions 9 to 11 and the [ADR 0016](#adr-0016) amendment: at random phase
+     292 of 302 (97 %) against 240 of 261 (92 %); with a treadmill held 2 ms
+     after an aero panel 212 of 218 (97 %, three runs) against 8 of 30 (one run).
+
+  A 45-minute soak of the whole set, three tracked components and the sweep,
+  heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
+  scheduler. **Not tested:** next to heavy Bluetooth or Matter traffic, where
+  MPSL may refuse the longer requests of decisions 9 and 11 more often.
 - **Why:** Under Thread, MPSL refuses extensions and grants requests placed
   with a full lead, so a tracked slot can only
   depend on a request placed with notice. A second session lets that notice run
@@ -1095,9 +1107,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     exchange cannot be served; a transmit never leads a join or a ride, so a
     receive within ~6.6 ms behind a master transmit is refused; a request
     deferred for the other session can be overtaken by a younger one. Three
-    tracked operations within one lead are covered by decision 9 (unit tests
-    and a phase sweep; not yet on air). Six windows 5.5 ms apart still lose the
-    last, at the 30 ms limit.
+    tracked operations within one lead are covered by decision 9. Six windows
+    5.5 ms apart still lose the last, at the 30 ms limit.
 - **Evidence:** [evidence/adr/0021.md](evidence/adr/0021.md) (the stage
   corrections and the 69:108 investigation);
   [evidence/adr18-eval/summary.md](evidence/adr18-eval/summary.md),

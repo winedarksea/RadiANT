@@ -210,23 +210,23 @@ reads.
 
 - On MPSL builds a sensor whose slot is over before a command is sent no longer
   keeps back the air the command's later packets need, so more commands get
-  through at the first attempt (ADR 0021, proposed).
+  through at the first attempt (ADR 0021).
 
 - On MPSL builds a command to a component gets through when another sensor's slot
   lies within about 2.5 ms of the component's. Its later packets had no air, on
-  every slot the two share (ADR 0021, proposed).
+  every slot the two share (ADR 0021).
 
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are
-  booked later, but still with full notice (ADR 0021, proposed).
+  booked later, but still with full notice (ADR 0021).
 
 - On MPSL builds three sensors that transmit within about 24 ms of each other
   are all heard. The last had no timeslot session left and was lost until their
-  timing drifted apart, 8 to 20 seconds at a time (ADR 0021, proposed).
+  timing drifted apart, 8 to 20 seconds at a time (ADR 0021).
 
 - Two sensors that transmit 1.9 to 2.0 ms apart are both heard on MPSL builds.
   One receive window was opened for both and closed before the second message
-  (ADR 0016, proposed).
+  (ADR 0016).
 
 - On MPSL builds (Bluetooth, Thread or Matter beside ANT) the radio gate could
   lose one of its two timeslot sessions until reset. **1.3.0, the first release
