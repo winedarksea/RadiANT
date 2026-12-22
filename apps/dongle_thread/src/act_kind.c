@@ -710,6 +710,14 @@ void act_json_int(struct act_json *j, const char *key, int64_t v)
 	act_json_raw(j, tmp);
 }
 
+void act_json_uint(struct act_json *j, const char *key, uint32_t v)
+{
+	char tmp[48];
+
+	(void)snprintf(tmp, sizeof(tmp), "\"%s\":%lu,", key, (unsigned long)v);
+	act_json_raw(j, tmp);
+}
+
 void act_json_str(struct act_json *j, const char *key, const char *v)
 {
 	char tmp[64];

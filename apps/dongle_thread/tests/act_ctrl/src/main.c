@@ -1592,6 +1592,13 @@ ZTEST(act_text, test_view_json)
 	zassert_true(act_view_json(&v, 2100, 0x1234, "ready", RADIANT_ACT_ROLE_HEAD_UNIT, out,
 				   sizeof(out)) > 0);
 	zassert_not_null(strstr(out, "\"session\":43981"), "%s", out);
+	/* an id past 2^31 is not negative (bench 2026-12-21: -994821725) */
+	d.session_id = 0xC4B436E3u;
+	radiant_act_p48_encode(&d, page);
+	act_view_hear(&v, 2100, page);
+	zassert_true(act_view_json(&v, 2100, 0x1234, "ready", RADIANT_ACT_ROLE_HEAD_UNIT, out,
+				   sizeof(out)) > 0);
+	zassert_not_null(strstr(out, "\"session\":3300144867,"), "%s", out);
 	zassert_not_null(strstr(out, "\"q\":7,\"value\":2150,\"validity\":\"valid\""), "%s", out);
 	zassert_not_null(strstr(out, "\"source\":0,\"age_ms\":900}"),
 			 "carried age plus time since: %s", out);

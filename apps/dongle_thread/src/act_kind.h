@@ -339,6 +339,8 @@ void act_json_init(struct act_json *j, char *buf, size_t cap);
 void act_json_raw(struct act_json *j, const char *s);
 /* `"key":value,` - the trailing comma is removed by act_json_end(). */
 void act_json_int(struct act_json *j, const char *key, int64_t v);
+/* The whole uint32_t range: act_json_int() prints a long, 32 bits here. */
+void act_json_uint(struct act_json *j, const char *key, uint32_t v);
 void act_json_str(struct act_json *j, const char *key, const char *v);
 void act_json_bool(struct act_json *j, const char *key, bool v);
 /* Drop a trailing comma; the length, or -1 on overflow. */

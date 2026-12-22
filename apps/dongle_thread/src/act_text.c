@@ -529,7 +529,7 @@ int act_view_json(struct act_view *v, int64_t now, uint16_t devnum, const char *
 		act_json_int(&j, "role", role);
 	}
 	if (v->have48) {
-		act_json_int(&j, "session", v->session_id);
+		act_json_uint(&j, "session", v->session_id);
 	}
 	act_json_raw(&j, "\"records\":[");
 	for (uint8_t i = 0u; i < ACT_VIEW_RECORDS; i++) {
