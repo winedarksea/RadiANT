@@ -17,6 +17,14 @@
  *     no control description (revision 0xFF), and Set Controller Role on its
  *     own slot to the role asked for (head unit or bike coordinator, section
  *     8). The first tagged answer confirms the slot (28.1.6).
+ *   - Pairing again (28.1.6, "Re-pairing the same controller"): the pairing
+ *     in use is set aside, not forgotten. The new slot is confirmed and
+ *     stored first; then the old one is removed with Remove Controller on
+ *     that slot under its own key, then Set Controller Role. A removal with no
+ *     answer in ACT_LINK_OLD_MS leaves the old slot and keeps the new link.
+ *     A pairing that fails or times out goes back to the old one, ready. Only
+ *     a window that shows a full table (room 0) removes the old slot first;
+ *     after that removal a failed pairing leaves none.
  *   - Commands: one body (opcode first, 1-8 bytes) per call, under a caller's
  *     tag. Each state heard for it goes to io.result; the terminal one ends
  *     it. Two ends carry RADIANT_ACT_STATE_NONE, no state heard:
@@ -65,7 +73,10 @@
  *     for control again before any other command. With no session it asks
  *     for page 48 with page 70.
  *   - Persistence through io.persist: the pairing, the counter block end
- *     (advance before use), the last session id and the root.
+ *     (advance before use), the last session id and the root. While pairing
+ *     again the stored pairing stays the old one until the new slot is
+ *     confirmed; the old one is then kept through io.persist_old until its
+ *     slot is dealt with, so a restart resumes the removal.
  */
 #ifndef ACT_LINK_H_
 #define ACT_LINK_H_
@@ -87,6 +98,9 @@ extern "C" {
 #define ACT_LINK_RUN_MS     300000 /* accepted, then no state for this long */
 #define ACT_LINK_STEP_MS    2600   /* a join step with no answer goes again */
 #define ACT_LINK_SESSION_ASK_MS 2000
+/* Removing the old slot after pairing again: its Request Control and Remove
+ * Controller, all tries together. */
+#define ACT_LINK_OLD_MS     (4 * ACT_LINK_STEP_MS)
 #define ACT_LINK_MAX_AGE_CODE 0u   /* a command's maximum age: the default */
 /* A command the controller holds for a session confirmation is kept this
  * long past its own timeout (two Request Control attempts and an answer):
@@ -132,6 +146,9 @@ struct act_link_io {
 	 * command that needed it (no counter is used before its block is
 	 * stored). May be NULL. */
 	int (*persist)(void *user, const struct act_pairing *p);
+	/* The same for the pairing whose old slot is still to be removed, in a
+	 * record of its own (`valid` 0: delete it). May be NULL. */
+	int (*persist_old)(void *user, const struct act_pairing *p);
 	/* A command's state: each one heard, the terminal one last.
 	 * RADIANT_ACT_STATE_NONE with ACT_LINK_UNANSWERED or ACT_LINK_NOT_SENT:
 	 * no state heard (above). May be NULL. */
@@ -203,16 +220,29 @@ struct act_link_counts {
 	uint32_t resends;       /* the controller's io.send: resends and re-asks */
 	uint32_t unqueued;      /* queued bursts dropped: too old, or retired */
 	uint32_t asks;          /* lost tagged answers asked for again */
+	uint32_t old_removed;   /* old slots removed after pairing again */
+	uint32_t old_left;      /* old slots left: refused, or no answer */
 };
 
 /* The join's steps. */
 #define ACT_STEP_RC   0u
 #define ACT_STEP_ROLE 1u
 #define ACT_STEP_DONE 2u
+/* On the old slot, under its key (`ctl` is the old slot's meanwhile): */
+#define ACT_STEP_OLD_RC     3u
+#define ACT_STEP_OLD_REMOVE 4u
 
 struct act_link {
 	enum act_link_state state;
 	struct act_pairing p;
+	/* pairing again: the pairing before it, `valid` while a failure goes
+	 * back to it or its slot is still to be removed */
+	struct act_pairing old;
+	int64_t old_t;           /* its removal began */
+	bool old_tried;          /* removal tried ahead of the pairing (room 0) */
+	bool pair_failed;        /* the last act_link_pair() failed (the state is
+				  * ACT_READY again when it went back) */
+	uint8_t pair_reason;     /* RADIANT_ACT_R_CONTROLLERS_FULL, or none */
 	struct radiant_act_ctl ctl;
 	bool ctl_ready;
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -254,16 +284,18 @@ struct act_link {
  * `fallback` for another. */
 uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback);
 
-/* `restored`: the stored pairing, or NULL. */
+/* `restored`: the stored pairing, or NULL; `old`: the stored pairing whose
+ * slot was still to be removed, or NULL. */
 void act_link_init(struct act_link *l, const struct act_link_io *io,
-		   const struct act_pairing *restored);
+		   const struct act_pairing *restored, const struct act_pairing *old);
 
 #if defined(CONFIG_RADIANT_SEC_X25519)
 /* Open a pairing on this side: the configuration window of a component of
  * `kind` (0 any), heard on `device_type`/`period`; `scalar` a fresh X25519
  * private key; `role` the role to take once joined
- * (RADIANT_ACT_ROLE_HEAD_UNIT or _COORDINATOR). Forgets the old pairing and
- * fails what it had outstanding. */
+ * (RADIANT_ACT_ROLE_HEAD_UNIT or _COORDINATOR). Ends what was outstanding
+ * with no answer; a pairing in use is set aside (above), and in use again
+ * should this one fail, here included. */
 int act_link_pair(struct act_link *l, int64_t now, uint8_t kind,
 		  const uint8_t scalar[32], uint8_t device_type, uint16_t period,
 		  uint8_t role);

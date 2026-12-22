@@ -31,7 +31,26 @@ uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback)
 
 static int persist(struct act_link *l)
 {
+	if (!l->p.valid && l->old.valid) {
+		return 0; /* the record is the old pairing's until this one is confirmed */
+	}
 	return l->io.persist != NULL ? l->io.persist(l->io.user, &l->p) : 0;
+}
+
+/* The join is at the old slot: `ctl` is that slot's. */
+static bool on_old(const struct act_link *l)
+{
+	return l->step >= ACT_STEP_OLD_RC;
+}
+
+/* The old pairing's record: the main one until a new pairing is stored
+ * there, its own after that. */
+static int persist_old(struct act_link *l)
+{
+	int (*store)(void *user, const struct act_pairing *p) =
+		l->p.valid ? l->io.persist_old : l->io.persist;
+
+	return store != NULL ? store(l->io.user, &l->old) : 0;
 }
 
 static void unqueue(struct act_link *l, uint32_t counter);
@@ -227,13 +246,14 @@ static void pump(struct act_link *l)
 static int ctl_persist(void *user, uint32_t end)
 {
 	struct act_link *l = user;
-	uint32_t old = l->p.counter_end;
+	struct act_pairing *p = on_old(l) ? &l->old : &l->p;
+	uint32_t was = p->counter_end;
 	int rc;
 
-	l->p.counter_end = end;
-	rc = persist(l);
+	p->counter_end = end;
+	rc = on_old(l) ? persist_old(l) : persist(l);
 	if (rc != 0) {
-		l->p.counter_end = old;
+		p->counter_end = was;
 	}
 	return rc;
 }
@@ -286,16 +306,26 @@ static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 	 * unsent instead; send_waiting() issues it after the join. */
 }
 
-static void ctl_start(struct act_link *l)
+/* The controller of `p`'s slot, in place of the one before. */
+static void ctl_start(struct act_link *l, const struct act_pairing *p)
 {
 	const struct radiant_act_ctl_io io = {
 		.user = l, .persist = ctl_persist, .send = ctl_send,
 	};
 
-	radiant_act_ctl_init(&l->ctl, l->p.k_slot, l->p.slot, l->p.device_type, l->p.devnum,
-			     l->p.counter_end, &io);
-	if (l->p.have_session) {
-		(void)radiant_act_ctl_set_session(&l->ctl, l->p.session_id);
+	if (l->ctl_ready) {
+		radiant_act_ctl_destroy(&l->ctl);
+	}
+	/* Nothing queued under the one before goes out; a burst the radio has
+	 * is not sent again. */
+	l->q_n = l->busy ? 1u : 0u;
+	l->head_retired = l->busy;
+	l->retry_at = 0;
+	l->step_out = false;
+	radiant_act_ctl_init(&l->ctl, p->k_slot, p->slot, p->device_type, p->devnum,
+			     p->counter_end, &io);
+	if (p->have_session) {
+		(void)radiant_act_ctl_set_session(&l->ctl, p->session_id);
 	}
 	l->ctl_ready = true;
 }
@@ -318,7 +348,7 @@ static void give_up(struct act_link *l, struct act_cmd *c)
 }
 
 void act_link_init(struct act_link *l, const struct act_link_io *io,
-		   const struct act_pairing *restored)
+		   const struct act_pairing *restored, const struct act_pairing *old)
 {
 	memset(l, 0, sizeof(*l));
 	l->io = *io;
@@ -326,17 +356,25 @@ void act_link_init(struct act_link *l, const struct act_link_io *io,
 	l->p.version = ACT_PAIRING_VERSION;
 	if (restored != NULL && restored->version == ACT_PAIRING_VERSION && restored->valid) {
 		l->p = *restored;
-		ctl_start(l);
+		ctl_start(l, &l->p);
 		l->state = ACT_READY;
 		l->step = ACT_STEP_DONE;
-		if (!l->p.have_session) {
-			/* the first page 48 sets it; Request Control follows */
+		if (!l->p.have_session || !l->p.role_set) {
+			/* the first page 48 sets it; Request Control follows,
+			 * and the role a restart cut off */
 			l->step = ACT_STEP_RC;
+		}
+		if (old != NULL && old->version == ACT_PAIRING_VERSION && old->valid) {
+			/* a restart cut the removal off: the join again */
+			l->old = *old;
+			l->step = ACT_STEP_RC;
+			l->state = ACT_JOINING;
 		}
 	}
 }
 
-void act_link_forget(struct act_link *l)
+/* The link torn down; `stored` keeps the stored records as they are. */
+static void teardown(struct act_link *l, bool stored)
 {
 	struct act_cmd gone[ACT_LINK_CMDS];
 
@@ -351,8 +389,11 @@ void act_link_forget(struct act_link *l)
 	}
 	memset(&l->p, 0, sizeof(l->p));
 	l->p.version = ACT_PAIRING_VERSION;
+	memset(&l->old, 0, sizeof(l->old));
 	l->ctl_ready = false;
 	l->state = ACT_UNPAIRED;
+	l->step = ACT_STEP_RC;
+	l->step_out = false;
 	l->q_n = 0u;
 	l->head_retired = false;
 	l->busy = false;
@@ -361,13 +402,23 @@ void act_link_forget(struct act_link *l)
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
 #endif
-	(void)persist(l);
+	if (!stored) {
+		(void)persist(l);
+		if (l->io.persist_old != NULL) {
+			(void)l->io.persist_old(l->io.user, &l->old);
+		}
+	}
 	for (uint8_t i = 0; i < ACT_LINK_CMDS; i++) {
 		if (gone[i].used) {
 			give_up(l, &gone[i]); /* its queue went with the link */
 		}
 	}
 	memset(gone, 0, sizeof(gone));
+}
+
+void act_link_forget(struct act_link *l)
+{
+	teardown(l, false);
 }
 
 /* ── Sending ────────────────────────────────────────────────────────────── */
@@ -477,6 +528,130 @@ int act_link_command(struct act_link *l, int64_t now, const uint8_t *body, size_
 	return 0;
 }
 
+/* ── The slot before (28.1.6, pairing again) ────────────────────────────── */
+
+/* The old slot asks for control and removes itself, under its own key: only
+ * the holder of that key can, so a slot the component has since given to
+ * another is never touched. */
+static void old_start(struct act_link *l, int64_t now)
+{
+	if (l->p.have_session) {
+		l->old.have_session = 1u;
+		l->old.session_id = l->p.session_id;
+	}
+	ctl_start(l, &l->old);
+	l->step = ACT_STEP_OLD_RC;
+	l->old_t = now;
+}
+
+static void old_drop(struct act_link *l)
+{
+	memset(&l->old, 0, sizeof(l->old));
+	(void)persist_old(l);
+}
+
+/* The new slot is confirmed (its Request Control completed): it is stored,
+ * the old one beside it, and the old one's removal begins, ahead of Set
+ * Controller Role, which counts the slots left. False: nothing to remove. */
+static bool old_after_new(struct act_link *l, int64_t now)
+{
+	if (!l->old.valid) {
+		return false;
+	}
+	l->p.valid = 1u;
+	if (persist(l) != 0) {
+		/* the old one is what a restart comes back to: it stays */
+		memset(&l->old, 0, sizeof(l->old));
+		l->n.old_left++;
+		return false;
+	}
+	if (l->old.devnum != l->p.devnum || l->old.slot == l->p.slot) {
+		old_drop(l); /* another component, or the slot was given anew */
+		return false;
+	}
+	(void)persist_old(l);
+	old_start(l, now);
+	return true;
+}
+
+/* The old slot's part ended: `gone` it is removed, else refused or no
+ * answer. */
+static void old_end(struct act_link *l, int64_t now, bool gone)
+{
+	if (gone) {
+		l->n.old_removed++;
+	}
+	if (!l->p.valid) {
+		/* ahead of the pairing, for room: on with the window. Not gone,
+		 * it is still what a failure goes back to; a window that still
+		 * shows no room then ends the pairing. */
+		if (gone) {
+			old_drop(l);
+		}
+		radiant_act_ctl_destroy(&l->ctl);
+		l->ctl_ready = false;
+		l->q_n = l->busy ? 1u : 0u;
+		l->head_retired = l->busy;
+		l->step = ACT_STEP_RC;
+		l->step_out = false;
+#if defined(CONFIG_RADIANT_SEC_X25519)
+		l->pairer.started_ms = now; /* its 30 s, from here */
+#endif
+		return;
+	}
+	if (!gone) {
+		l->n.old_left++;
+	}
+	old_drop(l);
+	/* The new slot asks for control again: the removal drew a new
+	 * broadcast root (28.2.5), which the answer to it brings. */
+	ctl_start(l, &l->p);
+	l->step = ACT_STEP_RC;
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	if (gone && l->pairer_on) {
+		l->pairer.root.have = false;
+		l->pairer.root_have = 0u;
+	}
+#endif
+}
+
+static void old_result(struct act_link *l, int64_t now, uint8_t state, uint8_t reason)
+{
+	l->step_out = false;
+	if (state == RADIANT_ACT_EXPIRED ||
+	    (state == RADIANT_ACT_REJECTED && reason == RADIANT_ACT_R_STALE_SESSION)) {
+		l->step = ACT_STEP_OLD_RC; /* it did not run: again */
+	} else if (state == RADIANT_ACT_COMPLETED && l->step == ACT_STEP_OLD_RC) {
+		l->step = ACT_STEP_OLD_REMOVE;
+	} else {
+		old_end(l, now, state == RADIANT_ACT_COMPLETED);
+	}
+}
+
+/* The pairing under way failed: back to the one before, or none. */
+static void pairing_failed(struct act_link *l, uint8_t reason)
+{
+	l->pair_failed = true;
+	l->pair_reason = reason;
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	l->pairer_on = false;
+	l->pairer_reply_out = false;
+#endif
+	if (!l->old.valid) {
+		l->state = ACT_FAILED;
+		return;
+	}
+	if (l->p.have_session) {
+		l->old.have_session = 1u;
+		l->old.session_id = l->p.session_id;
+	}
+	l->p = l->old;
+	memset(&l->old, 0, sizeof(l->old));
+	ctl_start(l, &l->p);
+	l->state = ACT_READY;
+	l->step = ACT_STEP_RC;
+}
+
 /* ── The join ───────────────────────────────────────────────────────────── */
 
 static void join_step(struct act_link *l, int64_t now)
@@ -484,6 +659,10 @@ static void join_step(struct act_link *l, int64_t now)
 	uint8_t body[4];
 	size_t len;
 
+	if (on_old(l) && now - l->old_t >= ACT_LINK_OLD_MS) {
+		old_end(l, now, false); /* no answer: it may have run */
+		return;
+	}
 	if (l->step_out) {
 		if (now - l->step_t < ACT_LINK_STEP_MS) {
 			return;
@@ -497,18 +676,22 @@ static void join_step(struct act_link *l, int64_t now)
 		ask_session(l, now);
 		return;
 	}
-	if (l->step == ACT_STEP_RC) {
+	if (l->step == ACT_STEP_RC || l->step == ACT_STEP_OLD_RC) {
 		body[0] = RADIANT_ACT_OP_REQUEST_CONTROL;
 		body[1] = 0xFFu; /* no control description */
 		body[2] = 0xFDu; /* no battery: a mains or USB dongle */
 		body[3] = 0xFFu;
 		len = 4u;
 #if defined(CONFIG_RADIANT_SEC_X25519)
-		if (l->pairer_on) {
+		if (l->pairer_on && !on_old(l)) {
 			radiant_act_pairer_request_sent(&l->pairer, now, l->ctl.session_id,
 							l->ctl.counter);
 		}
 #endif
+	} else if (l->step == ACT_STEP_OLD_REMOVE) {
+		body[0] = RADIANT_ACT_OP_REMOVE_CONTROLLER;
+		body[1] = l->old.slot;
+		len = 2u;
 	} else {
 		body[0] = RADIANT_ACT_OP_SET_ROLE;
 		body[1] = l->p.slot;
@@ -533,7 +716,10 @@ static void joined(struct act_link *l, int64_t now)
 
 static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t reason)
 {
-	(void)reason;
+	if (on_old(l)) {
+		old_result(l, now, state, reason);
+		return;
+	}
 	l->step_out = false;
 	if (l->step == ACT_STEP_RC) {
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -544,13 +730,19 @@ static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t 
 #endif
 		l->first_rc_answered = true;
 		if (state != RADIANT_ACT_COMPLETED) {
-			if (!l->p.valid) {
-				l->state = ACT_FAILED;
+			if (!l->p.valid && state != RADIANT_ACT_EXPIRED) {
+				pairing_failed(l, reason);
+				return;
 			}
 			/* a paired slot refused (blocked: another holds the
-			 * configuration): asked again after ACT_LINK_STEP_MS */
+			 * configuration), or one that came too late (the
+			 * slot is confirmed all the same): asked again after
+			 * ACT_LINK_STEP_MS */
 			l->step_out = true;
 			l->step_t = now;
+			return;
+		}
+		if (old_after_new(l, now)) {
 			return;
 		}
 		if (l->p.role_set || l->p.role == RADIANT_ACT_ROLE_CONFIG_APP) {
@@ -593,12 +785,21 @@ int act_link_pair(struct act_link *l, int64_t now, uint8_t kind, const uint8_t s
 		  uint8_t device_type, uint16_t period, uint8_t role)
 {
 	const struct radiant_act_pairer_io pio = { .user = l, .persist_root = keep_root };
+	/* The pairing in use, or the one an attempt under way set aside. The
+	 * stored records stay: a restart comes back to it. */
+	struct act_pairing old = l->p.valid ? l->p : l->old;
 	int rc;
 
-	act_link_forget(l);
+	teardown(l, old.valid);
+	l->old = old;
+	memset(&old, 0, sizeof(old));
+	l->old_tried = false;
+	l->pair_failed = false;
+	l->pair_reason = RADIANT_ACT_R_NONE;
 	rc = radiant_act_pairer_init(&l->pairer, now, RADIANT_ACT_WINDOW_APP, kind, scalar,
 				     NULL, &pio);
 	if (rc != 0) {
+		pairing_failed(l, RADIANT_ACT_R_NONE);
 		return rc;
 	}
 	l->p.kind = kind;
@@ -632,7 +833,7 @@ bool act_link_candidate(struct act_link *l, int64_t now, uint16_t devnum)
  * that comes only every 2 s at 4 Hz, one lost frame would exclude the
  * channel's only master for the rest of the attempt, and a remote window
  * would exclude it even if the app window opened next. */
-static bool window_offered(const struct act_link *l, const uint8_t data[8])
+static bool window_offered(const struct act_link *l, const uint8_t data[8], uint8_t *room)
 {
 	struct radiant_act_pair_decoded fr;
 
@@ -640,17 +841,29 @@ static bool window_offered(const struct act_link *l, const uint8_t data[8])
 		return false;
 	}
 	radiant_act_pair_decode(data, &fr);
+	*room = fr.beacon.room;
 	return fr.frame == RADIANT_ACT_PF_BEACON && fr.beacon.window == l->pairer.window &&
 	       (l->pairer.kind == 0u || fr.beacon.kind == l->pairer.kind);
+}
+
+/* The window shows no room, and removing the old slot makes some (28.1.6). A
+ * gear changer keeps room by role (12.20): there it might make none, and the
+ * working link would be gone for nothing, so it stays. */
+static bool old_first(const struct act_link *l, uint16_t devnum, uint8_t room)
+{
+	return room == 0u && l->old.valid && !l->old_tried && l->old.devnum == devnum &&
+	       l->old.kind != RADIANT_ACT_KIND_GEAR_CHANGER;
 }
 
 static void pairer_state(struct act_link *l, enum radiant_act_pair_state st)
 {
 	if (st == RADIANT_ACT_PAIRER_FAILED || st == RADIANT_ACT_PAIRER_TABLE_FULL) {
-		if (l->state == ACT_PAIRING || l->state == ACT_JOINING) {
-			l->state = ACT_FAILED;
-		}
 		l->pairer_on = false;
+		if (l->state == ACT_PAIRING || l->state == ACT_JOINING) {
+			pairing_failed(l, st == RADIANT_ACT_PAIRER_TABLE_FULL
+						  ? RADIANT_ACT_R_CONTROLLERS_FULL
+						  : RADIANT_ACT_R_NONE);
+		}
 		return;
 	}
 	if (st == RADIANT_ACT_PAIRER_CONFIRMING && l->state == ACT_PAIRING) {
@@ -658,9 +871,8 @@ static void pairer_state(struct act_link *l, enum radiant_act_pair_state st)
 		l->p.slot = l->pairer.slot;
 		l->p.counter_end = 0u;
 		l->p.role_set = 0u;
-		ctl_start(l);
+		ctl_start(l, &l->p);
 		l->step = ACT_STEP_RC;
-		l->step_out = false;
 		l->state = ACT_JOINING;
 	}
 }
@@ -831,13 +1043,20 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		}
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)
-	if (l->pairer_on && len == 8u) {
+	if (l->pairer_on && len == 8u && !on_old(l)) {
+		uint8_t room;
+
 		if (l->state == ACT_PAIRING && l->pairer.state == RADIANT_ACT_PAIRER_SEARCHING &&
-		    window_offered(l, data)) {
-			/* The channel already tracks this master: the frame 0
-			 * that offers the window names it, and the pairer
-			 * matches it on this same frame. */
-			(void)act_link_candidate(l, now, devnum);
+		    window_offered(l, data, &room)) {
+			if (old_first(l, devnum, room)) {
+				l->old_tried = true;
+				old_start(l, now);
+			} else {
+				/* The channel already tracks this master: the
+				 * frame 0 that offers the window names it, and
+				 * the pairer matches it on this same frame. */
+				(void)act_link_candidate(l, now, devnum);
+			}
 		}
 		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
@@ -1029,7 +1248,7 @@ void act_link_tick(struct act_link *l, int64_t now)
 {
 	l->now = now;
 #if defined(CONFIG_RADIANT_SEC_X25519)
-	if (l->pairer_on) {
+	if (l->pairer_on && !on_old(l)) {
 		uint32_t period_ms = (uint32_t)l->p.period * 1000u / 32768u;
 
 		pairer_state(l, radiant_act_pairer_tick(&l->pairer, now));
@@ -1052,7 +1271,7 @@ void act_link_tick(struct act_link *l, int64_t now)
 		}
 	}
 #endif
-	if ((l->state == ACT_JOINING || l->state == ACT_READY) && l->ctl_ready) {
+	if ((l->state == ACT_JOINING || l->state == ACT_READY || on_old(l)) && l->ctl_ready) {
 		join_step(l, now);
 	}
 	if (l->state == ACT_READY) {

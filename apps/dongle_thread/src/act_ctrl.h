@@ -10,7 +10,8 @@
  *     an act_link (act_link.h): RadiANT pairing through the component's
  *     configuration window, then Request Control and Set Controller Role
  *     (head unit by default, or bike coordinator); the pairing is kept in
- *     settings under "ecomp/<uuid>";
+ *     settings under "ecomp/<uuid>", and while an old slot is still to be
+ *     removed after pairing again, that one under "ecomp/<uuid>/old";
  *   - MQTT, on the topics act_text.h lists (tools/example_aero_automation.py's
  *     CONTRACT): commands and their results, the component's retained
  *     state document (page 1, and the measurement records with age and

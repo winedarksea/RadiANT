@@ -598,29 +598,41 @@ static bool tx_events(struct ec_slot *s, bool *ok, bool *on_air)
 	return act_tx_terminal(&s->tx, (uint8_t)atomic_set(&t->released, 0));
 }
 
-static void key_of(uint64_t uuid, char out[24])
+#define KEY_MAX 32
+
+static void key_of(uint64_t uuid, bool old, char out[KEY_MAX])
 {
 	char hex[17];
 
 	act_text_uuid(uuid, hex);
-	(void)snprintf(out, 24, "ecomp/%s", hex);
+	(void)snprintf(out, KEY_MAX, "ecomp/%s%s", hex, old ? "/old" : "");
 }
 
 /* The pairing record, the counter block's end with it: a failure goes
  * back to act_link (a command needing a new block is then refused, never
  * sent under a counter the store does not cover). */
-static int io_persist(void *user, const struct act_pairing *p)
+static int store(const struct ec_slot *s, bool old, const struct act_pairing *p)
 {
-	struct ec_slot *s = user;
-	char key[24];
+	char key[KEY_MAX];
 	int rc;
 
-	key_of(s->uuid, key);
+	key_of(s->uuid, old, key);
 	rc = p->valid ? settings_save_one(key, p, sizeof(*p)) : settings_delete(key);
 	if (rc != 0) {
 		LOG_ERR("%s: pairing not stored (%d)", key, rc);
 	}
 	return rc;
+}
+
+static int io_persist(void *user, const struct act_pairing *p)
+{
+	return store(user, false, p);
+}
+
+/* The pairing whose old slot is still to be removed (act_link.h). */
+static int io_persist_old(void *user, const struct act_pairing *p)
+{
+	return store(user, true, p);
 }
 
 static void io_result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
@@ -664,26 +676,32 @@ static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *
 	return 0;
 }
 
-static void slot_link_start(struct ec_slot *s, bool restore)
+static void load_pairing(const struct ec_slot *s, bool old, struct act_pairing *p)
+{
+	char key[KEY_MAX];
+
+	memset(p, 0, sizeof(*p));
+	key_of(s->uuid, old, key);
+	(void)settings_load_subtree_direct(key, load_cb, p);
+	if (p->valid && p->devnum != s->devnum) {
+		p->valid = 0u; /* another device under this uuid */
+	}
+}
+
+static void slot_link_start(struct ec_slot *s)
 {
 	const struct act_link_io io = {
 		.user = s, .send_frame = io_send_frame, .send_burst = io_send_burst,
-		.persist = io_persist, .result = io_result,
+		.persist = io_persist, .persist_old = io_persist_old, .result = io_result,
 	};
 	struct act_pairing p;
+	struct act_pairing old;
 
-	memset(&p, 0, sizeof(p));
-	if (restore) {
-		char key[24];
-
-		key_of(s->uuid, key);
-		(void)settings_load_subtree_direct(key, load_cb, &p);
-		if (p.valid && p.devnum != s->devnum) {
-			p.valid = 0u; /* another device under this uuid */
-		}
-	}
-	act_link_init(&s->l, &io, p.valid ? &p : NULL);
-	memset(&p, 0, sizeof(p)); /* the slot key */
+	load_pairing(s, false, &p);
+	load_pairing(s, true, &old);
+	act_link_init(&s->l, &io, p.valid ? &p : NULL, old.valid ? &old : NULL);
+	memset(&p, 0, sizeof(p)); /* the slot keys */
+	memset(&old, 0, sizeof(old));
 }
 
 /* The air a component's channel holds in each tracked window for a burst
@@ -847,6 +865,7 @@ static void drop_slot(uint8_t i, int64_t now)
 	/* What was outstanding ends with no answer; the stored pairing stays
 	 * (persist is off for the forget). */
 	io.persist = NULL;
+	io.persist_old = NULL;
 	s->l.io = io;
 	act_link_forget(&s->l);
 	LOG_INF("%016llx: released", (unsigned long long)s->uuid);
@@ -987,13 +1006,13 @@ static void assign(int64_t now)
 		slots[free_i].pair_p60 = 0u;
 #endif
 		act_view_init(&slots[free_i].view, k);
-		slot_link_start(&slots[free_i], true);
+		slot_link_start(&slots[free_i]);
 		set_tap(free_i, src, ch);
 		LOG_INF("%016llx: %s %u on channel %u, %s", (unsigned long long)b->uuid, k->name,
-			b->devnum, ch, slots[free_i].l.state == ACT_READY ? "paired" : "unpaired");
+			b->devnum, ch, slots[free_i].l.p.valid ? "paired" : "unpaired");
 		/* Bound in the pairing window and not paired yet: pair now
 		 * (the component's configuration window must be open too). */
-		if (slots[free_i].l.state != ACT_READY && self_channels_pairing_window_open()) {
+		if (!slots[free_i].l.p.valid && self_channels_pairing_window_open()) {
 			(void)start_pairing(&slots[free_i], now, RADIANT_ACT_ROLE_HEAD_UNIT);
 		}
 	}
@@ -1077,11 +1096,19 @@ static void poll_slot(uint8_t i, int64_t now)
 	pair_trace(s, now);
 	if (s->pair_watch) {
 		/* a "pair" from MQTT: its end on act/result */
-		if (s->l.state == ACT_READY && s->l.step == ACT_STEP_DONE) {
-			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_COMPLETED, 0u, NULL);
+		if (s->l.pair_failed || s->l.state == ACT_UNPAIRED) {
+			/* the link may be ready all the same: on the pairing
+			 * it had before */
+			LOG_INF("%016llx: pairing failed, %s", (unsigned long long)s->uuid,
+				s->l.p.valid ? "back to the one before" : "none left");
+			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_FAILED,
+				 s->l.pair_reason, NULL);
 			s->pair_watch = false;
-		} else if (s->l.state == ACT_FAILED || s->l.state == ACT_UNPAIRED) {
-			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_FAILED, 0u, NULL);
+		} else if (s->l.state == ACT_READY && s->l.step == ACT_STEP_DONE) {
+			LOG_INF("%016llx: paired; old slots removed %u, left %u since start",
+				(unsigned long long)s->uuid, (unsigned int)s->l.n.old_removed,
+				(unsigned int)s->l.n.old_left);
+			out_push(s->uuid, "pair", s->pair_id, RADIANT_ACT_COMPLETED, 0u, NULL);
 			s->pair_watch = false;
 		}
 	}

@@ -80,6 +80,7 @@ struct comp {
 	uint8_t f[8];
 	bool burst;
 	uint8_t b[24];
+	bool x_auth;            /* page 1 carries X_AUTH */
 	bool radio_busy;        /* the radio refuses every burst */
 	int lose_frame0;        /* page 60 frame 0s the dongle does not hear */
 	int frame0_lost;
@@ -98,6 +99,7 @@ struct comp {
 	struct radiant_act_cmd_head taken;
 	int64_t taken_t;
 	struct act_pairing stored;
+	struct act_pairing stored_old;  /* the old slot still to be removed */
 	int persists;
 	bool persist_fails;     /* the store refuses */
 	/* the last result the link reported */
@@ -168,6 +170,17 @@ static int persist(void *user, const struct act_pairing *p)
 	return 0;
 }
 
+static int keep_old(void *user, const struct act_pairing *p)
+{
+	struct comp *c = user;
+
+	if (c->persist_fails) {
+		return -EIO;
+	}
+	c->stored_old = *p;
+	return 0;
+}
+
 static void result(void *user, uint32_t tag, uint8_t state, uint8_t reason)
 {
 	struct comp *c = user;
@@ -198,19 +211,26 @@ static void comp_start(struct comp *c)
 
 	eq_glue_config(c->k, &cfg);
 	cfg.devnum = c->devnum;
+	cfg.x_auth = c->x_auth;
 	zassert_ok(eq_glue_init(&c->g, c->k, &cfg, &io, now));
 	c->on = true;
 }
 
-static void link_start(struct comp *c, const struct act_pairing *restored)
+static void link_restart(struct comp *c, const struct act_pairing *restored,
+			 const struct act_pairing *old)
 {
 	const struct act_link_io io = {
 		.user = c, .send_frame = send_frame, .send_burst = send_burst,
-		.persist = persist, .result = result,
+		.persist = persist, .persist_old = keep_old, .result = result,
 	};
 
-	act_link_init(&c->l, &io, restored);
+	act_link_init(&c->l, &io, restored, old);
 	act_view_init(&c->view, c->ak);
+}
+
+static void link_start(struct comp *c, const struct act_pairing *restored)
+{
+	link_restart(c, restored, NULL);
 }
 
 /* One channel period of `c`: its message, the dongle hears it, and what the
@@ -1491,6 +1511,267 @@ ZTEST(act_link, test_unpaired_refused)
 	zassert_equal(act_link_command(&comps[0].l, now, body, 2, 1), -ENOTCONN);
 	zassert_equal(act_link_command(&comps[0].l, now, body, 0, 1), -EINVAL);
 	zassert_false(act_link_busy(&comps[0].l));
+}
+
+/* ── Pairing again (28.1.6) ─────────────────────────────────────────────── */
+
+static void repair_open(struct comp *c, bool window)
+{
+	uint8_t scalar[32];
+
+	for (int i = 0; i < 32; i++) {
+		scalar[i] = (uint8_t)rnd(NULL, 8);
+	}
+	if (window) {
+		zassert_ok(radiant_act_open_window(&c->g.core, now, RADIANT_ACT_WINDOW_APP,
+						   RADIANT_ACT_LOCAL));
+	}
+	zassert_ok(act_link_pair(&c->l, now, c->k->kind, scalar, c->g.core.device_type,
+				 (uint16_t)(c->period_ms * 32768 / 1000),
+				 RADIANT_ACT_ROLE_HEAD_UNIT));
+}
+
+static int slots_used(const struct comp *c)
+{
+	int n = 0;
+
+	for (uint8_t i = 0; i < c->g.core.cfg.table_size; i++) {
+		n += c->g.core.slots[i].used ? 1 : 0;
+	}
+	return n;
+}
+
+/* Another controller's slot, taken without the dongle. */
+static void foreign_slot(struct comp *c, uint8_t fill)
+{
+	uint8_t key[16];
+	int s;
+
+	memset(key, fill, sizeof(key));
+	zassert_ok(radiant_act_open_window(&c->g.core, now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	s = radiant_act_pair_radiant(&c->g.core, now, key, RADIANT_ACT_ROUTE_WINDOW, 0xFFu,
+				     false);
+	zassert_true(s >= 0, "no slot (%d)", s);
+}
+
+static void works(struct comp *c, const char *text, uint32_t tag)
+{
+	zassert_equal(c->l.state, ACT_READY, "state %d", c->l.state);
+	zassert_ok(command(c, text, tag));
+	wait_final(c, 200);
+	zassert_equal(c->state, RADIANT_ACT_COMPLETED, "state %u reason %u", c->state,
+		      c->reason);
+}
+
+/* Paired again more often than the table has slots: one slot is held each
+ * time, the newest, and its role is the one asked for (bench 2026-12-22:
+ * four pairings left four head units, until the table was full). */
+ZTEST(act_link, test_pair_again_removes_the_old_slot)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	for (uint32_t i = 0; i < 10u; i++) {
+		repair_open(c, true);
+		run_pairing(c, 2400);
+		zassert_equal(c->l.state, ACT_READY, "pairing %u: state %d", i, c->l.state);
+		zassert_false(c->l.pair_failed);
+		zassert_equal(slots_used(c), 1, "pairing %u: %d slots", i, slots_used(c));
+		zassert_equal(c->g.core.slots[c->l.p.slot].role, RADIANT_ACT_ROLE_HEAD_UNIT);
+		zassert_mem_equal(c->stored.k_slot, c->l.p.k_slot, 16, "the new one stored");
+		zassert_false(c->stored_old.valid, "nothing left to remove");
+		works(c, (i & 1u) != 0u ? "move_to 40" : "move_to 20", 100u + i);
+	}
+	zassert_equal(c->l.n.old_removed, 10u);
+	zassert_equal(c->l.n.old_left, 0u);
+}
+
+/* The old slot is still there, and the new pairing stored, when the removal
+ * goes out: never a moment without a stored, working pairing. */
+ZTEST(act_link, test_pair_again_new_slot_stored_first)
+{
+	struct comp *c = &comps[0];
+	uint8_t old_slot;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	old_slot = c->l.p.slot;
+	repair_open(c, true);
+	zassert_true(c->stored.valid, "the old pairing stays stored");
+	for (int i = 0; i < 2400 && c->l.step != ACT_STEP_OLD_RC; i++) {
+		zassert_equal(c->stored.slot, old_slot);
+		ticks(1);
+	}
+	zassert_equal(c->l.step, ACT_STEP_OLD_RC);
+	zassert_true(c->g.core.slots[old_slot].used, "not removed yet");
+	zassert_true(c->stored.valid);
+	zassert_not_equal(c->stored.slot, old_slot, "the new one is stored");
+	zassert_false(c->g.core.slots[c->stored.slot].pending, "and confirmed");
+	zassert_true(c->stored_old.valid, "the old one beside it");
+	zassert_equal(c->stored_old.slot, old_slot);
+}
+
+/* A restart between the two: the stored records finish the removal and the
+ * role. */
+ZTEST(act_link, test_pair_again_restart_resumes_the_removal)
+{
+	struct comp *c = &comps[0];
+	struct act_pairing saved;
+	struct act_pairing saved_old;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	repair_open(c, true);
+	for (int i = 0; i < 2400 && !c->stored_old.valid; i++) {
+		ticks(1);
+	}
+	zassert_true(c->stored_old.valid);
+	saved = c->stored;
+	saved_old = c->stored_old;
+	c->burst = false;               /* the dongle's radio is gone with it */
+	c->frame = false;
+	link_restart(c, &saved, &saved_old);
+	run_pairing(c, 400);
+	zassert_equal(c->l.step, ACT_STEP_DONE);
+	zassert_equal(slots_used(c), 1, "%d slots", slots_used(c));
+	zassert_equal(c->g.core.slots[c->l.p.slot].role, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_false(c->stored_old.valid);
+	works(c, "move_to 30", 120);
+}
+
+/* No window opens: the pairing times out and the link is back on the slot it
+ * had, in RAM and in the store. A restart half way comes back to it too. */
+ZTEST(act_link, test_pair_again_timeout_keeps_the_old_link)
+{
+	struct comp *c = &comps[0];
+	uint8_t key[16];
+	struct act_pairing saved;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	memcpy(key, c->l.p.k_slot, sizeof(key));
+	repair_open(c, false);
+	ticks(40);
+	zassert_equal(c->l.state, ACT_PAIRING);
+	saved = c->stored;
+	run_pairing(c, 400);
+	zassert_true(c->l.pair_failed);
+	zassert_mem_equal(c->l.p.k_slot, key, 16);
+	works(c, "move_to 40", 130);
+	zassert_equal(slots_used(c), 1);
+	link_start(c, &saved);
+	works(c, "move_to 20", 131);
+}
+
+/* A full table: the old slot makes the room, and only that one goes. */
+ZTEST(act_link, test_pair_again_full_table)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	for (uint8_t i = 1; i < c->g.core.cfg.table_size; i++) {
+		foreign_slot(c, i);
+	}
+	zassert_equal(radiant_act_room_for(&c->g.core, RADIANT_ACT_ROLE_CONFIG_APP), 0u);
+	repair_open(c, true);
+	run_pairing(c, 2400);
+	zassert_false(c->l.pair_failed);
+	zassert_equal(slots_used(c), c->g.core.cfg.table_size);
+	zassert_equal(c->l.n.old_removed, 1u);
+	works(c, "move_to 40", 140);
+}
+
+/* A full table where the old slot may not make room (a gear changer keeps
+ * some by role): it stays, the pairing fails with the reason, and the link
+ * works as before. */
+ZTEST(act_link, test_pair_again_full_table_keeps_the_old_link)
+{
+	struct comp *c = &comps[0];
+	uint8_t slot_was;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	slot_was = c->l.p.slot;
+	for (uint8_t i = 1; i < c->g.core.cfg.table_size; i++) {
+		foreign_slot(c, i);
+	}
+	c->l.p.kind = RADIANT_ACT_KIND_GEAR_CHANGER;
+	repair_open(c, true);
+	run_pairing(c, 2400);
+	zassert_true(c->l.pair_failed);
+	zassert_equal(c->l.pair_reason, RADIANT_ACT_R_CONTROLLERS_FULL);
+	zassert_equal(c->l.p.slot, slot_was);
+	works(c, "move_to 40", 150);
+}
+
+/* The old slot is gone and another controller has it (removed by an app):
+ * no answer to the old key, bounded, the new link stands and the other
+ * controller's slot is not touched. */
+ZTEST(act_link, test_pair_again_old_slot_no_longer_ours)
+{
+	struct comp *c = &comps[0];
+	uint8_t other;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	repair_open(c, true);
+	for (int i = 0; i < 2400 && c->l.state != ACT_JOINING; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->l.state, ACT_JOINING);
+	/* the table's entry under the old slot, now under another key */
+	other = c->l.old.slot;
+	memset(c->g.core.slots[other].k_slot, 0xA5, 16);
+	zassert_ok(radiant_act_k_sess(c->g.core.slots[other].k_slot, c->g.core.session_id,
+				      c->devnum, &c->g.core.slots[other].k_sess));
+	run_pairing(c, 400);
+	zassert_false(c->l.pair_failed);
+	zassert_true(c->g.core.slots[other].used, "not ours: left alone");
+	zassert_equal(c->l.n.old_left, 1u);
+	zassert_false(c->stored_old.valid);
+	works(c, "move_to 40", 160);
+}
+
+/* The removal ran and its answer was lost: the new link comes up all the
+ * same. */
+ZTEST(act_link, test_pair_again_removal_answer_lost)
+{
+	struct comp *c = &comps[0];
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	repair_open(c, true);
+	for (int i = 0; i < 2400 && c->l.step != ACT_STEP_OLD_REMOVE; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->l.step, ACT_STEP_OLD_REMOVE);
+	c->lose_tagged = 1;
+	run_pairing(c, 400);
+	zassert_equal(c->tagged_lost, 1);
+	zassert_equal(slots_used(c), 1);
+	works(c, "move_to 40", 170);
+}
+
+/* X_AUTH: the removal rotates the broadcast root (28.2.5), and the link ends
+ * with the new one, not the one its first Request Control brought. */
+ZTEST(act_link, test_pair_again_takes_the_rotated_root)
+{
+	struct comp *c = &comps[0];
+	uint32_t generation;
+
+	c->x_auth = true;
+	comp_start(c);
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	for (int i = 0; i < 400 && c->l.pairer_on; i++) {
+		ticks(1);
+	}
+	zassert_true(c->l.p.has_root);
+	generation = c->g.core.s28.generation;
+	zassert_equal(c->l.p.generation, generation);
+	repair_open(c, true);
+	run_pairing(c, 2400);
+	zassert_equal(c->l.state, ACT_READY);
+	for (int i = 0; i < 400 && c->l.pairer_on; i++) {
+		ticks(1);
+	}
+	zassert_equal(c->g.core.s28.generation, generation + 1u, "one removal, one rotation");
+	zassert_equal(c->l.p.generation, generation + 1u);
+	zassert_mem_equal(c->stored.k_bcast, c->g.core.s28.k_bcast, 16);
 }
 
 /* ── The coordinator over the links ─────────────────────────────────────── */

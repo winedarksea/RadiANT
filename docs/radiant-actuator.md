@@ -2895,6 +2895,14 @@ Each is a removal, and rotates the broadcast root (section 28.2.5). A full
 table refuses a new pairing, so re-pairing into a full table needs one free
 slot, or the self-removal first.
 
+A controller that removes its own old slot confirms and stores the new one
+first, and removes the old one before *Set Controller Role*, so a failure at
+any step leaves it one working slot; a pairing that fails goes back to the
+old one. It then sends `Request Control` on the new slot again, for the root
+the removal drew. It removes the old slot first only when frame 0 shows room
+0, where a pairing that then fails leaves it none, and not on a gear changer,
+whose room kept by role (section 12.20) may leave room 0 all the same.
+
 **One rule for the window's end.** The window takes page 61 frames until
 its 60 s run out or the collection ends, whichever is first. After that
 page 60 carries only:
