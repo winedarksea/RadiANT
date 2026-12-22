@@ -933,6 +933,43 @@ static bool burst_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tai
 	return in_reach < 2u;
 }
 
+/*
+ * A BURST BESIDE A NEIGHBOUR IN THE SAME BOOKING. c's booking holds [open, end]
+ * and every operation whose air lies inside. Returns where it must end for a
+ * burst on any of them to have its air too, or `end` if none wants that, the
+ * request would be too long, or an operation outside the booking is in the way.
+ * Two cases, each of which cost every burst on that slot while the phases held:
+ * packet 0 lies in a neighbour's window's air, and that window asks for none;
+ * or the burst's own window took a neighbour in, and asked for the join alone.
+ */
+static radiant_time_t burst_end(uint8_t c, radiant_time_t open, radiant_time_t end)
+{
+	radiant_time_t want = end;
+
+	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		const struct sched_slot *m = &s.ch[k];
+
+		if (slot_bounded(m) && !m->in_flight && m->burst_tail_us != 0u &&
+		    m->t_start >= open && slot_air_end(m) <= end) {
+			want = t_max(want, slot_air_end(m) +
+						   (radiant_time_t)m->burst_tail_us);
+		}
+	}
+	if (want == end || want - open > RADIANT_SCHED_JOIN_MAX_US) {
+		return end;
+	}
+	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		const struct sched_slot *m = &s.ch[k];
+
+		if (k != c && slot_bounded(m) && slot_air_end(m) > end &&
+		    m->t_start <= want + RADIANT_SCHED_JOIN_GAP_US) {
+			return end;
+		}
+	}
+	s.stats.burst_tail++;
+	return want;
+}
+
 /* The scan tail itself: dithered, and only while a scan runs. */
 static uint16_t scan_tail_for(uint8_t c, radiant_time_t now, uint16_t fo)
 {
@@ -1134,16 +1171,24 @@ static int book_slot(uint8_t c)
 		if (join_air > close + (radiant_time_t)fo) {
 			req.follow_on_us = fo;
 			req.book_tail_us =
-				(uint16_t)(join_air - (close + (radiant_time_t)fo));
+				(uint16_t)(burst_end(c, open, join_air) -
+					   (close + (radiant_time_t)fo));
 		} else {
 			const radiant_time_t now = radiant_radio_now();
 			uint16_t             tail = scan_tail_for(c, now, fo);
+			uint16_t             ride;
 
 			/* A window a burst may follow asks for the burst's air
 			 * whether or not a scan runs (burst_tail_us). */
 			if (bt > tail && burst_clear(c, now, fo, bt)) {
 				tail = bt;
 				s.stats.burst_tail++;
+			} else {
+				ride = (uint16_t)(burst_end(c, open, join_air) -
+						  join_air);
+				if (ride > tail) {
+					tail = ride;
+				}
 			}
 			join_air = 0u;
 			req.follow_on_us = fo;

@@ -4892,6 +4892,77 @@ ZTEST(radiant_sched, test_d2_a_neighbour_over_before_the_burst_leaves_its_air)
 	}
 }
 
+/*
+ * A burst that shares a booking with a neighbour has its air (bench 2026-12-22,
+ * a treadmill 1.9 to 2.2 ms after an aero panel: every burst on their shared
+ * slots ended after packet 0 or 1). Three layouts, channel 0 the burst's:
+ *   0: packet 0 lies in the air of the neighbour's window, which opens first;
+ *   1: channel 0's own window opens first and takes the neighbour in;
+ *   2: as 1, with a third operation inside the burst's air: none is asked for.
+ */
+ZTEST(radiant_sched, test_d2_a_burst_sharing_a_booking_has_its_air)
+{
+	static const uint32_t fo_want[] = {
+		250u + 1960u + 10530u - 200u, 4150u + 10530u, 2200u + 4150u + 300u - 200u,
+	};
+
+	for (uint32_t k = 0u; k < ARRAY_SIZE(fo_want); k++) {
+		radiant_time_t t0;
+
+		sched_before(NULL);
+		fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+		fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+		fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+		fake_radio_caps_mut()->booking = true;
+		fake_radio_book_arbiter(250u, 1400u);
+		bring_up();
+		t0 = radiant_radio_now() + 40000u;
+		for (uint8_t ch = 0u; ch < 3u; ch++) {
+			log.follow_on_us[ch] = 4150u;
+		}
+		log.burst_tail_us[0] = 10530u;
+		if (k == 0u) {
+			struct radiant_sched_tx t;
+			struct radiant_sched_rx sr;
+
+			/* A sweep: with one, the window is booked, not the
+			 * transmit that will run in its air. */
+			fake_radio_caps_mut()->min_arm_lead_elastic_us = SHAPE_EL_LEAD_D2;
+			rx_req_init(&sr, radiant_frame_format(RADIANT_FRAME_CFG_SEARCH),
+				    search_filter, 8u, t0 - 40000u, RADIANT_TIME_NEVER);
+			sr.chunk_us = 10000u;
+			zassert_ok(radiant_sched_request_rx(SHAPE_SCAN_CH, &sr));
+			tx_req_init(&t, 0u, t0 + 250u);
+			t.follow_on_us = 1960u;
+			t.burst_tail_us = 10530u;
+			zassert_ok(radiant_sched_request_tx(0u, &t));
+			post_track(1u, t0, t0 + 200u);
+		} else {
+			post_track(0u, t0, t0 + 200u);
+			post_track(1u, t0 + 2000u, t0 + 2200u);
+		}
+		if (k == 2u) {
+			post_track(2u, t0 + 12000u, t0 + 12200u);
+		}
+		zassert_ok(radiant_sched_tick());
+		zassert_equal(fo_want[k], fake_radio_book_stats()->fo_max, "layout %u: %u", k,
+			      fake_radio_book_stats()->fo_max);
+		zassert_equal((k == 2u) ? 0u : 1u, radiant_sched_stats_get()->burst_tail,
+			      "layout %u", k);
+		if (k == 0u) {
+			zassert_ok(radiant_sched_cancel(SHAPE_SCAN_CH));
+			zassert_ok(radiant_sched_cancel(0u));
+		}
+		fake_radio_advance_to(t0 + 60000u);
+		zassert_equal(0u, fake_radio_book_stats()->overlaps, "layout %u", k);
+		for (uint8_t ch = 0u; ch < 3u; ch++) {
+			zassert_equal(0u, log.missed_count[ch] + log.denied_count[ch],
+				      "layout %u: channel %u", k, ch);
+		}
+		finish();
+	}
+}
+
 #if defined(CONFIG_RADIANT_SCHED_DIAG)
 /*
  * How near a neighbour keeps a component's window from asking for its burst's
