@@ -31,7 +31,10 @@ radiant/tests/act_motion/src/test_motion.c:
   override; a critical one keeps the element at its fallback, refuses the
   rider's moves, and keeps *at fallback* through any command, STOP
   included; a lost reading is not critical; the component acts on a level
-  when it is reached, not at every reading.
+  when it is reached, not at every reading;
+- owner ruling 83 (2026-12-22): after a communication-loss fallback the
+  component's own automation, moving it away, ends *at fallback*; the timer
+  still waits for a controller whose role may command motion.
 """
 
 from __future__ import annotations
@@ -1306,6 +1309,72 @@ class BatteryWarnsAllKindsTests(unittest.TestCase):
         self.assertIsNotNone(c.local_move(c.fallback_position))
         n = move(ctl, 40)
         self.assertEqual(ctl.result(n), (A.BLOCKED, A.R_BATTERY))
+
+
+class LeftFallbackTests(unittest.TestCase):
+    """Owner ruling 83 (2026-12-22)."""
+
+    def bit(self, c):
+        return A.decode_page(c.kind, c.page1())["at_fallback"]
+
+    def fallbacks(self, c):
+        return [A.decode_page(0, e)["code"]
+                for e in c.event_ring].count(A.EV_FALLBACK)
+
+    def fallen(self, kind, value, **cfg):
+        c = make(kind, comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5, **cfg)
+        c.mode = A.MODE_AUTOMATIC
+        if kind == "aero":
+            c.inputs(True)
+        self.assertTrue(c.automatic_change(value, 5))
+        c.advance(12000)
+        self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 1))
+        return c
+
+    def test_every_kind_with_automation(self):
+        for kind, attr, first, back, away in (
+                ("aero", "position", 100, 0, 100),
+                ("fan", "speed", 100, 0, 100),
+                ("suspension", "setting", 2, 0, 2)):
+            with self.subTest(kind=kind):
+                c = self.fallen(kind, first)
+                self.assertEqual(getattr(c, attr), back)
+                self.assertTrue(c.automatic_change(away, 5))
+                self.assertEqual(self.bit(c), 0)
+                c.advance(20000)        # nobody heard: no second fallback
+                self.assertEqual(getattr(c, attr), away)
+                self.assertEqual((self.bit(c), self.fallbacks(c)), (0, 1))
+                paired(c)               # a rider's remote: T runs again
+                c.advance(12000)
+                self.assertEqual(getattr(c, attr), back)
+                self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 2))
+
+    def test_to_the_fallback_position_keeps_it(self):
+        for kind in ("aero", "fan"):
+            with self.subTest(kind=kind):
+                c = self.fallen(kind, 100)
+                self.assertTrue(c.automatic_change(0, 5))
+                self.assertEqual(self.bit(c), 1)
+
+    def test_critical_battery_and_battery_fallback(self):
+        c = self.fallen("aero", 100)
+        c.set_battery(3)
+        paired(c)                       # ruling 43: a command keeps it
+        self.assertEqual(self.bit(c), 1)
+        c.advance(12000)
+        c.set_battery(80)
+        self.assertTrue(c.automatic_change(100, 5))
+        self.assertEqual(self.bit(c), 0)
+        c.advance(20000)
+        self.assertEqual(c.position, 100.0)
+        # a fallback for the battery alone: until a rider command (ruling 43)
+        c, _ctl = BatteryCriticalTests().at_fallback_after(8)
+        c.mode = A.MODE_AUTOMATIC
+        c.inputs(True)
+        c.advance(12000)
+        c.set_battery(80)
+        self.assertTrue(c.automatic_change(100, 5))
+        self.assertEqual(self.bit(c), 1)
 
 
 class CriticalThresholdTests(unittest.TestCase):

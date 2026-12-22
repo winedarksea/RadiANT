@@ -610,6 +610,15 @@ void radiant_act_state_page_changed(struct radiant_act_core *c)
 	c->seq = (uint8_t)((c->seq + 1u) & 0x0Fu);
 }
 
+bool radiant_act_left_fallback(struct radiant_act_core *c)
+{
+	if (!c->at_fallback || !c->comm_loss_acted) {
+		return false;
+	}
+	c->at_fallback = false; /* comm_loss_acted stays: no second fallback */
+	return true;
+}
+
 bool radiant_act_set_mode(struct radiant_act_core *c, uint8_t mode,
 			  uint8_t slot, uint8_t rclass)
 {
@@ -2015,8 +2024,11 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 			 * that set it runs again from here; a critical battery
 			 * keeps it (owner ruling 43: no command, STOP
 			 * included, overrides it) */
-			if (c->at_fallback && !radiant_act_battery_critical(c)) {
+			if (!c->at_fallback) {
+				c->comm_loss_acted = false;
+			} else if (!radiant_act_battery_critical(c)) {
 				c->at_fallback = false;
+				c->comm_loss_acted = false;
 				radiant_act_state_page_changed(c);
 			}
 		}
@@ -4070,7 +4082,8 @@ static void tick_comm_loss(struct radiant_act_core *c)
 	int64_t behaviour = param_or(c, RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, 0);
 	int64_t t;
 
-	if (behaviour != ST(COMM_SAFE_AFTER_T) || c->at_fallback || c->locked) {
+	if (behaviour != ST(COMM_SAFE_AFTER_T) || c->at_fallback ||
+	    c->comm_loss_acted || c->locked) {
 		return;
 	}
 	if (!radiant_act_param(c, RADIANT_ACT_P_COMM_LOSS_T, &t) || t == 0xFFFF) {
@@ -4078,6 +4091,7 @@ static void tick_comm_loss(struct radiant_act_core *c)
 	}
 	if (c->now - c->last_rider_heard >= 1000 * t) {
 		c->at_fallback = true;
+		c->comm_loss_acted = true;
 		log4(c, EV(FALLBACK), 0, (uint8_t)behaviour, 0, 0, 2);
 		if (c->kind != NULL && c->kind->fallback != NULL) {
 			c->kind->fallback(c);
@@ -5753,6 +5767,7 @@ void radiant_act_power_loss(struct radiant_act_core *c, radiant_act_ms_t now,
 	c->mode = ST(MODE_MANUAL);
 	c->override = false;
 	c->at_fallback = false;
+	c->comm_loss_acted = false;
 	c->battery_acted = 0u;  /* RAM: a low level read again acts again */
 	param_defaults(c, true);
 	if (c->kind != NULL && c->kind->on_power_loss != NULL) {

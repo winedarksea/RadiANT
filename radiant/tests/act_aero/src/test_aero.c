@@ -1297,6 +1297,86 @@ ZTEST(aero_kind, test_r47_no_rider_move_the_fallback_runs)
 	zassert_equal(page1().position, 0);
 }
 
+/* Owner ruling 83 (2026-12-22, bench: "position 100 %, mode 1, at fallback"
+ * while the automation held the panel deployed). */
+static void safe_after_5(void)
+{
+	fx.cfg.comm_loss = ST(COMM_SAFE_AFTER_T);
+	fx.cfg.comm_loss_t_s = 5;
+}
+
+/* Deployed by its automation, then nothing heard for T: at its fallback. */
+static void r83_at_fallback(void)
+{
+	start(plain, safe_after_5);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	advance(12000);          /* T, the stow, and the minimum dwell */
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 1);
+	zassert_true(page1().at_fallback);
+	zassert_equal(page1().position, 0);
+}
+
+ZTEST(aero_kind, test_r83_own_automation_ends_at_fallback)
+{
+	uint8_t seq;
+
+	r83_at_fallback();
+	/* to the fallback position itself: still at the fallback */
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 0,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_true(page1().at_fallback);
+	advance(6000);
+	seq = page1().seq;
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_false(page1().at_fallback, "moved away, still at fallback");
+	zassert_not_equal(page1().seq, seq, "page 1 is a new snapshot");
+	/* and the timer does not run again: still nobody heard */
+	advance(20000);
+	zassert_equal(page1().position, 100, "stowed again");
+	zassert_false(page1().at_fallback);
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 1);
+	/* a rider's remote is heard (Request Control): T runs from there */
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	advance(4000);
+	zassert_equal(page1().position, 100);
+	advance(3000);
+	zassert_equal(page1().position, 0, "the timer never ran again");
+	zassert_true(page1().at_fallback);
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 2);
+}
+
+/* A critical battery keeps the fallback through a command (ruling 43), and
+ * a fallback for the battery alone keeps the bit until a rider command. */
+ZTEST(aero_kind, test_r83_and_the_battery)
+{
+	uint8_t slot;
+
+	r83_at_fallback();
+	radiant_act_set_battery(&fx.core, 3);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	zassert_true(page1().at_fallback);
+	advance(12000);
+	radiant_act_set_battery(&fx.core, 80);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_false(page1().at_fallback);
+	advance(20000);
+	zassert_equal(page1().position, 100, "stowed again");
+
+	r43_at_fallback_after(8, &slot);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	advance(6000);
+	radiant_act_set_battery(&fx.core, 80);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_true(page1().at_fallback);
+}
+
 ZTEST(aero_kind, test_r43_lost_reading_is_not_critical)
 {
 	uint8_t slot;

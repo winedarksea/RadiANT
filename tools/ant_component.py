@@ -3211,7 +3211,10 @@ class Component:
         self.mode_before_setup = None
         self.decision_reason = DR_NONE
         self.faults = []
-        self.at_fallback = False
+        self.at_fallback = False        # page 1's bit
+        # the communication-loss rule has run: not again until a controller
+        # whose role may command motion is heard (owner ruling 83)
+        self.comm_loss_acted = False
         self.activity_source = None     # None: no fresh source
         self.stationary_until = None
         self.config_holder = None
@@ -3340,6 +3343,7 @@ class Component:
         self.mode = MODE_MANUAL
         self.override = None
         self.at_fallback = False
+        self.comm_loss_acted = False
         self.battery_acted = 0      # RAM: a low level read again acts again
         for pid, pd in list(COMMON_PARAMS.items()) + list(
                 KIND_PARAMS.get(self.kind, {}).items()):
@@ -3727,8 +3731,11 @@ class Component:
                 # 9: *at fallback* is a current state, and the timer that
                 # set it runs again from here; a critical battery keeps it
                 # (owner ruling 43: no command, STOP included, overrides it)
-                if self.at_fallback and not self.battery_critical():
+                if not self.at_fallback:
+                    self.comm_loss_acted = False
+                elif not self.battery_critical():
                     self.at_fallback = False
+                    self.comm_loss_acted = False
                     self.state_page_changed()
         self._keep_awake()
         if opcode not in self.command_set() or (
@@ -4949,16 +4956,29 @@ class Component:
 
     def _tick_comm_loss(self):
         behaviour = self.param(P_COMM_LOSS_BEHAVIOUR)
-        if behaviour != COMM_SAFE_AFTER_T or self.at_fallback or self.locked:
+        if behaviour != COMM_SAFE_AFTER_T or self.at_fallback or \
+                self.comm_loss_acted or self.locked:
             return
         t = self.param(P_COMM_LOSS_T)
         if t is None or t == 0xFFFF:
             return
         if self.now - self.last_rider_heard >= 1000.0 * t:
             self.at_fallback = True
+            self.comm_loss_acted = True
             self.log_event(EV_FALLBACK, [0, behaviour])
             self.fallback()
             self.state_page_changed()
+
+    def left_fallback(self):
+        """The component's own automation moves it away from its fallback:
+        after a communication loss it is no longer *at fallback* (owner
+        ruling 83, 2026-12-22), and the timer still waits for a controller.
+        A fallback for the battery alone keeps the bit (ruling 43). True
+        when the bit cleared."""
+        if not self.at_fallback or not self.comm_loss_acted:
+            return False
+        self.at_fallback = False
+        return True
 
     def fallback(self):
         pass
@@ -6641,6 +6661,8 @@ class Suspension(_Moving):
             return False
         before = self.setting
         self.setting = setting
+        if setting != self.fallback_setting:
+            self.left_fallback()                    # owner ruling 83
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION
         self.log_event(EV_AUTOMATIC_CHANGE, [reason, before, setting])
@@ -7517,7 +7539,12 @@ class Aero(_Moving):
             return False                # 4.9: only a listed position
         if trigger is not None:
             self.trigger_q = trigger
-        return self._auto_move(target, reason, guard=True)
+        if not self._auto_move(target, reason, guard=True):
+            return False
+        # no longer where the fallback put it (owner ruling 83)
+        if target != self.fallback_position and self.left_fallback():
+            self.state_page_changed()
+        return True
 
     def _auto_move(self, target, reason, guard, fallback=False):
         if guard:
@@ -8526,6 +8553,8 @@ class Fan(_Moving):
             return False
         self._supersede_motion(proc)
         self.requested = target
+        if target:
+            self.left_fallback()    # not stopped by rule (owner ruling 83)
         proc.state = EXECUTING
         self.decision_reason = reason
         self.target_rank = RANK_AUTOMATION

@@ -1237,6 +1237,40 @@ ZTEST(fan_sink, test_unseen_fallback_target_again)
 	zassert_equal(status().sent, 100);
 }
 
+/* Owner ruling 83: the fan's own automation starts it at once after it
+ * stopped by rule, so page 1 never shows *at fallback*. The sink notices all
+ * the same, by the time between the keep-alives the fan took, and sends its
+ * target again. */
+ZTEST(fan_sink, test_fallback_then_own_automation_target_again)
+{
+	struct radiant_act_fan_page1 p1;
+	int fell = 0;
+
+	start_fan(true);
+	fx.hide_fallback = true; /* the stop and the start between two pages */
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(30000);
+	zassert_equal(fx.fan.requested, 100);
+
+	fx.drop_queries = 18; /* six keep-alives, three copies each */
+	for (int i = 0; i < 60000 / PERIOD_MS; i++) {
+		period();
+		if (fx.core.at_fallback) {
+			fell++;
+			fx.core.mode = RADIANT_ACT_MODE_AUTOMATIC;
+			zassert_true(radiant_act_fan_automatic(&fx.core, fx.now,
+							       33, 16));
+			radiant_act_fan_page1_now(&fx.core, &p1);
+			zassert_false(p1.at_fallback);
+		}
+	}
+	zassert_equal(fell, 1, "%d fallbacks", fell);
+	zassert_equal(status().comm_gaps, 1u, "%u", status().comm_gaps);
+	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+	zassert_equal(status().sent, 100);
+}
+
 /* ── Bench 2026-12-21, B5 b5_s1d: a link that breaks 44 % of the bursts ──── */
 
 /* The fan's lowest requested speed over `ms`. */

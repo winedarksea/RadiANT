@@ -748,6 +748,45 @@ ZTEST(act_susp_kind, test_fallback_setting)
 	zassert_equal(out[4] & 4u, 4u);
 }
 
+/* Owner ruling 83: the automation's change ends *at fallback*, and the timer
+ * waits for a controller. A *hold* fallback is left by any change. */
+ZTEST(act_susp_kind, test_r83_own_automation_ends_at_fallback)
+{
+	struct radiant_act_susp_page1 p;
+
+	start(radiant_act_susp_config_fork, safe_after_5);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_true(radiant_act_susp_automatic(&fx.core, now, LOCK, 19));
+	advance(6000, 5);
+	page1(&p, NULL);
+	zassert_true(p.at_fallback);
+	zassert_equal(p.setting, SUPPORT);
+	fx.core.ring_n = 0;
+	zassert_true(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));
+	page1(&p, NULL);
+	zassert_false(p.at_fallback, "changed, still at fallback");
+	advance(20000, 5);
+	page1(&p, NULL);
+	zassert_equal(p.setting, FIRM, "fell back again");
+	zassert_false(p.at_fallback);
+	zassert_false(event_logged(RADIANT_ACT_EV_FALLBACK));
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	advance(6000, 5);
+	page1(&p, NULL);
+	zassert_true(p.at_fallback, "the timer never ran again");
+	zassert_equal(p.setting, SUPPORT);
+
+	start(radiant_act_susp_config_fork, hold_fallback);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_true(radiant_act_susp_automatic(&fx.core, now, LOCK, 19));
+	advance(6000, 5);
+	page1(&p, NULL);
+	zassert_true(p.at_fallback);
+	zassert_true(radiant_act_susp_automatic(&fx.core, now, SUPPORT, 19));
+	page1(&p, NULL);
+	zassert_false(p.at_fallback);
+}
+
 /* ── A restart mid-change (section 9) ───────────────────────────────────── */
 
 ZTEST(act_susp_kind, test_power_loss_drops_the_change)

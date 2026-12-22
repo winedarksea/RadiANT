@@ -662,7 +662,11 @@ struct radiant_act_core {
 	uint8_t decision_reason;
 	struct radiant_act_fault faults[RADIANT_ACT_FAULTS_MAX];
 	uint8_t nfaults;
-	bool at_fallback;
+	bool at_fallback;          /* page 1's bit: at the fallback by rule */
+	/* the communication-loss rule has run: it does not run again until a
+	 * controller whose role may command motion is heard, also once the
+	 * component's own automation has ended *at fallback* (ruling 83) */
+	bool comm_loss_acted;
 	int8_t activity_source;    /* -1 none, 0 stationary, 1 active */
 	bool has_stationary_until;
 	radiant_act_ms_t stationary_until;
@@ -1022,6 +1026,11 @@ bool radiant_act_set_mode(struct radiant_act_core *c, uint8_t mode,
 uint16_t radiant_act_log_event(struct radiant_act_core *c, uint8_t code,
 			       const uint8_t *data, size_t len);
 void radiant_act_state_page_changed(struct radiant_act_core *c);
+/* The component's own automation moves it away from its fallback: after a
+ * communication loss it is no longer *at fallback* (owner ruling 83,
+ * 2026-12-22). A fallback for the battery alone keeps the bit (ruling 43).
+ * True when the bit cleared: the caller's page 1 has changed. */
+bool radiant_act_left_fallback(struct radiant_act_core *c);
 /* Queue a tagged answer page for a RadiANT procedure. */
 void radiant_act_tag_page(struct radiant_act_core *c,
 			  const struct radiant_act_proc *p,

@@ -846,6 +846,40 @@ ZTEST(fan_kind, test_stop_after_t_rearms)
 	zassert_equal(fx.fan.requested, 0);
 }
 
+/* Owner ruling 83: the fan's own automation starts it after a stop by rule.
+ * It is no longer at the fallback, and the timer waits for a controller. */
+ZTEST(fan_kind, test_r83_own_automation_ends_at_fallback)
+{
+	struct radiant_act_fan_page1 p;
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(remote, 100), ST(EXECUTING), R(NONE));
+	advance(31000, 100);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_true(radiant_act_fan_automatic(&fx.core, fx.now, 0, 16));
+	page1(&p, NULL);
+	zassert_true(p.at_fallback, "0 % is the fallback");
+	zassert_true(radiant_act_fan_automatic(&fx.core, fx.now, 33, 16));
+	page1(&p, NULL);
+	zassert_equal(p.requested, 33);
+	zassert_false(p.at_fallback, "running, still at fallback");
+	clear_events();
+	advance(120000, 100);
+	page1(&p, NULL);
+	zassert_equal(p.speed, 33, "stopped again");
+	zassert_false(p.at_fallback);
+	zassert_false(event_logged(RADIANT_ACT_EV_FALLBACK));
+	expect(set_speed(remote, 100), ST(EXECUTING), R(NONE));
+	advance(29000, 100);
+	zassert_equal(fx.fan.requested, 100);
+	advance(2000, 100);
+	zassert_equal(fx.fan.requested, 0, "the timer never ran again");
+	page1(&p, NULL);
+	zassert_true(p.at_fallback);
+}
+
 /* Review 2 (actuator 8): a press the fan refuses starts no override. */
 ZTEST(fan_kind, test_refused_press_starts_no_override)
 {

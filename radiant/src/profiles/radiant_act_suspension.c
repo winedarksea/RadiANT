@@ -518,6 +518,9 @@ bool radiant_act_susp_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 	ev[1] = s->setting;
 	ev[2] = semantic;
 	s->setting = semantic;
+	if (s->cfg.fallback_hold || semantic != s->cfg.fallback_setting) {
+		(void)radiant_act_left_fallback(c); /* owner ruling 83 */
+	}
 	c->decision_reason = reason;
 	c->has_target_rank = true;
 	c->target_rank = RADIANT_ACT_RANK_AUTOMATION;

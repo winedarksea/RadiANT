@@ -690,7 +690,15 @@ bool radiant_act_aero_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 		a->has_trigger = true;
 		a->trigger = (uint8_t)trigger;
 	}
-	return auto_move(c, target, reason, true, false);
+	if (!auto_move(c, target, reason, true, false)) {
+		return false;
+	}
+	/* no longer where the fallback put it (owner ruling 83) */
+	if ((a->cfg.fallback_hold || target != a->cfg.fallback_position) &&
+	    radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
+	}
+	return true;
 }
 
 void radiant_act_aero_jam(struct radiant_act_core *c, radiant_act_ms_t now)

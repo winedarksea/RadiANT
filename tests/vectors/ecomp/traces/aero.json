@@ -533,6 +533,48 @@
         },
         {"do": "local", "call": "automatic_change", "args": [60, "DR_SPEED"], "expect": {"returns": true}}
       ]
+    },
+    {
+      "name": "communication loss: the element falls back, its automation moves it away and it is no longer at fallback",
+      "covers": ["Owner ruling 83 (2026-12-22): actuator section 9, at fallback"],
+      "device": "aero-panel",
+      "steps": [
+        {
+          "do": "set",
+          "attrs": {"mode": "MODE_AUTOMATIC"},
+          "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}
+        },
+        {"do": "local", "call": "inputs", "args": [true]},
+        {"do": "local", "call": "automatic_change", "args": [100, "DR_SPEED"], "expect": {"returns": true}},
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"position": 0, "at_fallback": true},
+            "pages": [{"page": 1, "fields": {"at_fallback": 1}}]
+          }
+        },
+        {
+          "do": "local",
+          "call": "automatic_change",
+          "args": [100, "DR_SPEED"],
+          "expect": {
+            "returns": true,
+            "state": {"at_fallback": false},
+            "pages": [{"page": 1, "fields": {"requested": 100, "at_fallback": 0}}]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 20000,
+          "expect": {
+            "state": {"position": 100, "at_fallback": false},
+            "pages": [{"page": 1, "fields": {"at_fallback": 0}}]
+          },
+          "notes": "nobody was heard, and the timer does not run a second time"
+        }
+      ]
     }
   ]
 }

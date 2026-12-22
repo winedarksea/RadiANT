@@ -481,6 +481,13 @@ drop could hurt one): only a post that holds is released to extend.
 | Strength | Its own three (strength section 7.4 rule 6) | | Nothing engages on a lost link |
 | Brake | Not applicable (14) | | |
 
+**A component that moves on is not at its fallback** (owner ruling 83,
+2026-12-22). After a communication-loss fallback, a component whose own
+automation then moves it away from the fallback no longer reports *at
+fallback* on page 1 (aero, suspension, fan). The communication-loss timer
+still does not fire again until a controller whose role may command motion
+while riding is heard.
+
 **Dropper releases.**
 
 - *Latched* (default): released until `HOLD` or another release ends it.
@@ -2510,7 +2517,7 @@ Kind feature bits: 16 travel page (page 2), 17 measurement records (page 3),
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.7) |
 | 2 | Setting, semantic id (`0xFF` unknown) |
 | 3 | Requested setting. Meaningful only when *request present* is 1 |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bit 6 request present. Bit 7 locked |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the component's own automation moves it away after a communication loss, section 9). Bit 6 request present. Bit 7 locked |
 | 5 | Last procedure: bits 0-3 state, bits 4-7 slot |
 | 6 | Decision reason of the last automatic change (`0xFF` none since boot) |
 | 7 | `X_AUTH` tag byte, or `0xFF` |

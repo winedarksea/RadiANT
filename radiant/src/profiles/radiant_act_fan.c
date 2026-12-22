@@ -569,6 +569,10 @@ bool radiant_act_fan_automatic(struct radiant_act_core *c, radiant_act_ms_t now,
 		     RADIANT_ACT_RANK_AUTOMATION);
 	radiant_act_supersede_motion(c, p);
 	f->requested = target;
+	if (target != 0u) {
+		(void)radiant_act_left_fallback(c); /* no longer stopped by
+						     * rule (ruling 83) */
+	}
 	p->state = ST(EXECUTING);
 	c->decision_reason = reason;
 	c->has_target_rank = true;
