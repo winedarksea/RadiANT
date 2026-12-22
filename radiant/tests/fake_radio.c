@@ -267,6 +267,8 @@ struct fake_state {
 		uint16_t       follow_on_us;
 	} bk[FBK_N];
 	uint32_t book_sessions;
+	bool     count_chunks; /* fake_radio_book_count_chunks() */
+	bool     cur_rides;    /* the armed op rides held air: no slot of its own */
 	uint32_t book_refuse_left;
 	uint32_t book_refuse_long_left;
 	uint32_t book_refuse_long_us;
@@ -1046,6 +1048,7 @@ static void clear_cur(void)
 	}
 	g.cur_bk = -1;
 	g.cur_elastic = false;
+	g.cur_rides = false;
 #endif
 }
 
@@ -1970,14 +1973,22 @@ static void fbk_prune(void)
 	}
 }
 
+static radiant_time_t fbk_lo(radiant_time_t open);
+
 static uint32_t fbk_sessions_used(void)
 {
 	uint32_t n = 0u;
 
+	/* Counted as the gate does: the timeslot carrying the armed operation
+	 * has started, so its slot already takes the next request. */
+	const bool started = g.count_chunks && g.cur.kind == FAKE_RADIO_ARM_RX &&
+			     g.now >= fbk_lo(g.cur.t_open);
+
 	for (uint32_t i = 0u; i < FBK_N; i++) {
-		n += g.bk[i].used ? 1u : 0u;
+		n += (g.bk[i].used && !(started && (int32_t)i == g.cur_bk)) ? 1u : 0u;
 	}
-	if (g.cur.kind != FAKE_RADIO_ARM_NONE && g.cur_bk < 0) {
+	if (g.cur.kind != FAKE_RADIO_ARM_NONE && g.cur_bk < 0 && !started &&
+	    !(g.count_chunks && g.cur_rides)) {
 		n++;
 	}
 	return n;
@@ -2203,6 +2214,12 @@ static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
 		g.bstats.tail_arms++;
 		return false;
 	}
+	if (elastic && g.count_chunks &&
+	    fbk_sessions_used() >= ((g.book_sessions != 0u) ? g.book_sessions : 2u)) {
+		g.bstats.chunk_no_session++;
+		*denied = true;
+		return false;
+	}
 	if (elastic && g.caps.booking && g.caps.min_arm_lead_elastic_us != 0u) {
 		return t < g.now + (radiant_time_t)g.caps.min_arm_lead_elastic_us;
 	}
@@ -2355,6 +2372,17 @@ void fake_radio_book_arbiter(uint32_t head_us, uint32_t tail_us)
 }
 
 void fake_radio_book_sessions(uint32_t n) { g.book_sessions = n; }
+void fake_radio_book_count_chunks(bool on) { g.count_chunks = on; }
+bool fake_radio_book_due_within(uint32_t us)
+{
+	for (uint32_t i = 0u; i < FBK_N; i++) {
+		if (g.bk[i].used && !g.bk[i].refused && (int32_t)i != g.cur_bk &&
+		    g.bk[i].open > g.now && g.bk[i].open <= g.now + (radiant_time_t)us) {
+			return true;
+		}
+	}
+	return false;
+}
 void fake_radio_book_refuse_next(uint32_t n) { g.book_refuse_left = n; }
 void fake_radio_book_refuse_long(uint32_t longer_than_us, uint32_t n)
 {
@@ -2937,6 +2965,7 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	g.cur_bk = bk_idx;
 	g.cur_elastic = (req->flags & RADIANT_RX_ELASTIC) != 0u;
+	g.cur_rides = bk_idx < 0 && in_held;
 	g.held_tail_end = 0u;
 	if (bk_idx >= 0) {
 		g.bstats.hits++;

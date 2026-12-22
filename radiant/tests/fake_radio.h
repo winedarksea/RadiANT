@@ -414,6 +414,8 @@ struct fake_radio_book_stats {
 				  * booking and riding no air a grant holds */
 	uint32_t replaced;       /* bookings refused at full length and placed
 				  * again at plain length */
+	uint32_t chunk_no_session; /* counted sessions: elastic arms refused,
+				    * every slot holding a request */
 };
 /* The strict arbiter: every fixed request (fresh or booked) holds its air plus
  * head_us before and tail_us after, first come first served against all the
@@ -422,6 +424,14 @@ struct fake_radio_book_stats {
 void fake_radio_book_arbiter(uint32_t head_us, uint32_t tail_us);
 /* How many request slots the backend has (default 2: a two-session gate). */
 void fake_radio_book_sessions(uint32_t n);
+/* Count the slots as the MPSL gate does (its den_nosess): a scan chunk that
+ * rides no held air needs a free one and is refused EDENIED without it, and a
+ * slot is free again when its timeslot starts, not when its operation ends.
+ * Off (the default), a chunk is never refused for want of a slot. */
+void fake_radio_book_count_chunks(bool on);
+/* A live booking not yet armed into starts within `us` (the gate's 2 ms due
+ * timer), for a test that fires fake_radio_fire_book_due() itself. */
+bool fake_radio_book_due_within(uint32_t us);
 /* Refuse the next n bookings (the arbiter's BLOCKED); each refuses the arm
  * that comes for it with EDENIED. */
 void fake_radio_book_refuse_next(uint32_t n);
