@@ -4764,9 +4764,9 @@ ZTEST(radiant_sched, test_d2_burst_tail_is_asked_for_without_a_scan)
 	zassert_true(r.ok[0] >= 11u && r.ok[1] >= 11u, "ok %u/%u", r.ok[0], r.ok[1]);
 }
 
-/* Like the scan tail, a burst tail that would reach another committed
- * operation is not asked for: the neighbour 5 ms behind keeps its slot. */
-ZTEST(radiant_sched, test_d2_burst_tail_never_reaches_a_neighbour)
+/* Unlike the scan tail, a burst's air that reaches another committed operation
+ * takes it in: the neighbour 5 ms behind keeps every slot no burst uses. */
+ZTEST(radiant_sched, test_d2_burst_tail_takes_a_neighbour_in)
 {
 	struct r1_result r;
 
@@ -4774,7 +4774,7 @@ ZTEST(radiant_sched, test_d2_burst_tail_never_reaches_a_neighbour)
 	log.burst_tail_us[0] = 10530u;
 	r1_measure(5000u, &r);
 	shape_el_lead = 0u;
-	zassert_true(fake_radio_book_stats()->fo_max < 10530u,
+	zassert_true(fake_radio_book_stats()->fo_max >= 10530u,
 		     "fo_max %u", fake_radio_book_stats()->fo_max);
 	zassert_equal(0u, r.missed[1], "the neighbour lost %u", r.missed[1]);
 	zassert_true(r.ok[1] >= 11u, "ok %u", r.ok[1]);
@@ -4898,12 +4898,13 @@ ZTEST(radiant_sched, test_d2_a_neighbour_over_before_the_burst_leaves_its_air)
  * slots ended after packet 0 or 1). Three layouts, channel 0 the burst's:
  *   0: packet 0 lies in the air of the neighbour's window, which opens first;
  *   1: channel 0's own window opens first and takes the neighbour in;
- *   2: as 1, with a third operation inside the burst's air: none is asked for.
+ *   2: as 1, with a third operation inside the burst's air: taken in too.
  */
 ZTEST(radiant_sched, test_d2_a_burst_sharing_a_booking_has_its_air)
 {
 	static const uint32_t fo_want[] = {
-		250u + 1960u + 10530u - 200u, 4150u + 10530u, 2200u + 4150u + 300u - 200u,
+		250u + 1960u + 10530u - 200u, 4150u + 10530u,
+		12200u + 4150u + 300u - 200u,
 	};
 
 	for (uint32_t k = 0u; k < ARRAY_SIZE(fo_want); k++) {
@@ -4947,8 +4948,7 @@ ZTEST(radiant_sched, test_d2_a_burst_sharing_a_booking_has_its_air)
 		zassert_ok(radiant_sched_tick());
 		zassert_equal(fo_want[k], fake_radio_book_stats()->fo_max, "layout %u: %u", k,
 			      fake_radio_book_stats()->fo_max);
-		zassert_equal((k == 2u) ? 0u : 1u, radiant_sched_stats_get()->burst_tail,
-			      "layout %u", k);
+		zassert_equal(1u, radiant_sched_stats_get()->burst_tail, "layout %u", k);
 		if (k == 0u) {
 			zassert_ok(radiant_sched_cancel(SHAPE_SCAN_CH));
 			zassert_ok(radiant_sched_cancel(0u));
@@ -4963,16 +4963,102 @@ ZTEST(radiant_sched, test_d2_a_burst_sharing_a_booking_has_its_air)
 	}
 }
 
+/*
+ * A NEIGHBOUR'S WINDOW JUST BEFORE A BURST (bench 2026-12-22, pairing a tire
+ * beside another of the same period: "near=7-3498us", at every attempt). The
+ * transmit was armed first whenever the window ended less than one arm lead
+ * before it: the window's slot was lost, and as it was still pending the
+ * transmit's booking left the burst's air out, so packet 1 was MISSED too. The
+ * window books first now; both have their air, in one booking or in two.
+ */
+ZTEST(radiant_sched, test_d2_a_window_before_a_burst_costs_neither)
+{
+	static const uint32_t gaps[] = {3498u, 5500u, 9000u, 14000u, 22000u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(gaps); i++) {
+		struct radiant_sched_tx t;
+		radiant_time_t          t0;
+
+		sched_before(NULL);
+		fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+		fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+		fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+		fake_radio_caps_mut()->booking = true;
+		fake_radio_book_arbiter(250u, 1400u);
+		bring_up();
+		t0 = radiant_radio_now() + 60000u;
+		log.follow_on_us[1] = 4150u;
+		tx_req_init(&t, 0u, t0 + gaps[i]);
+		t.follow_on_us = 1960u;
+		t.burst_tail_us = 10530u;
+		zassert_ok(radiant_sched_request_tx(0u, &t));
+		post_track(1u, t0, t0 + 200u);
+		zassert_ok(radiant_sched_tick());
+		zassert_equal(1u, radiant_sched_stats_get()->burst_tail,
+			      "+%u us: the burst asked for no air", gaps[i]);
+		zassert_true(fake_radio_book_stats()->fo_max >= 1960u + 10530u, "+%u us: %u",
+			     gaps[i], fake_radio_book_stats()->fo_max);
+
+		/* (The fake arms no transmit from its booking.) */
+		zassert_ok(radiant_sched_cancel(0u));
+		fake_radio_advance_to(t0 + 60000u);
+		zassert_equal(0u, log.missed_count[1] + log.denied_count[1] +
+					  log.aborted_count[1],
+			      "+%u us: the window lost its slot", gaps[i]);
+		zassert_equal(0u, fake_radio_book_stats()->overlaps, "+%u us", gaps[i]);
+		finish();
+	}
+}
+
+/*
+ * A NEIGHBOUR INSIDE A BURST'S AIR is taken into the booking, as one that
+ * follows the window closely is, and the burst's air stays. It was left out
+ * before, at every phase from one join gap to the end of that air. No burst
+ * runs here, so the neighbour loses no slot.
+ */
+ZTEST(radiant_sched, test_d2_a_neighbour_in_a_bursts_air_is_taken_in)
+{
+	static const uint32_t gaps[] = {5000u, 8000u, 11000u, 14000u, 17000u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(gaps); i++) {
+		radiant_time_t t0;
+
+		sched_before(NULL);
+		fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+		fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+		fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+		fake_radio_caps_mut()->booking = true;
+		fake_radio_book_arbiter(250u, 1400u);
+		bring_up();
+		t0 = radiant_radio_now() + 60000u;
+		log.follow_on_us[0] = 4150u;
+		log.follow_on_us[1] = 4150u;
+		log.burst_tail_us[0] = 10530u;
+		post_track(0u, t0, t0 + 200u);
+		post_track(1u, t0 + gaps[i], t0 + gaps[i] + 200u);
+		zassert_ok(radiant_sched_tick());
+		zassert_equal(1u, radiant_sched_stats_get()->burst_tail,
+			      "+%u us: the burst asked for no air", gaps[i]);
+		zassert_true(fake_radio_book_stats()->fo_max >= 4150u + 10530u, "+%u us: %u",
+			     gaps[i], fake_radio_book_stats()->fo_max);
+		fake_radio_advance_to(t0 + 60000u);
+		for (uint8_t ch = 0u; ch < 2u; ch++) {
+			zassert_equal(0u, log.missed_count[ch] + log.denied_count[ch] +
+						  log.aborted_count[ch],
+				      "+%u us: channel %u", gaps[i], ch);
+		}
+		zassert_equal(0u, fake_radio_book_stats()->overlaps, "+%u us", gaps[i]);
+		finish();
+	}
+}
+
 #if defined(CONFIG_RADIANT_SCHED_DIAG)
 /*
- * How near a neighbour keeps a component's window from asking for its burst's
- * air (bench B3/B5, owner ruling 82): channel 1 at every phase of the period,
- * 2.5 ms apart, no scan, the MPSL gate's leads. tail_clear() charges a whole
- * arm lead (24.4 ms) either side, so about a quarter of the phases of ONE 4 Hz
- * neighbour leave every burst without air for packet 1. The bench's failures
- * lie in one band of the heart-rate strap's phase of that width
- * (b5_s1i: 72 of 81 in 69 ms of 246). Printed, and bounded loosely: a fix
- * moves the upper bound down.
+ * No neighbour keeps a component's window from asking for its burst's air
+ * (bench B3/B5 of 2026-12-20, owner ruling 82): channel 1 at every phase of the
+ * period, 2.5 ms apart, no scan, the MPSL gate's leads. While tail_clear()
+ * decided, about a quarter of the phases of ONE 4 Hz neighbour left every burst
+ * without air for packet 1.
  */
 ZTEST(radiant_sched, test_diag_burst_air_by_neighbour_phase)
 {
@@ -5009,8 +5095,8 @@ ZTEST(radiant_sched, test_diag_burst_air_by_neighbour_phase)
 	}
 	TC_PRINT("burst air: none in %u of %u us of phase; lost own %u other %u\n",
 		 no_air_us, SHAPE_PERIOD_US, own_lost, other_lost);
-	zassert_true(near != 0u, "no neighbour ever kept the air back");
-	zassert_true(no_air_us < 80000u, "%u us", no_air_us);
+	zassert_equal(0u, near, "a neighbour kept the air back %u times", near);
+	zassert_equal(0u, no_air_us, "%u us", no_air_us);
 }
 #endif
 

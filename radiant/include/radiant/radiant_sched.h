@@ -341,8 +341,9 @@ struct radiant_sched_rx {
 	 * (CONFIG_RADIANT_SCHED_BOOKING), for a multi-packet exchange that may
 	 * start in it: a burst this side sends in the reply slot, or one the
 	 * master sends. 0 = none. The scan tail's air, asked whether or not a
-	 * scan runs, and refused as it is when the air would reach another
-	 * committed operation. An arbiter that cannot grow a grant later (an
+	 * scan runs. A committed operation in that air is taken into the
+	 * booking; it is left out if that would pass the length limit of a
+	 * joined booking or reach another booking's air. An arbiter that cannot grow a grant later (an
 	 * MPSL timeslot beside an 802.15.4 receiver refuses every extension)
 	 * holds the burst's later packets only this way. An empty window gives
 	 * the air back. Ignored for a continuous request and without booking.

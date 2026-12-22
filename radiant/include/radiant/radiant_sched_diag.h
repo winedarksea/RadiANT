@@ -125,7 +125,7 @@ enum radiant_sched_diag_sub {
 enum radiant_sched_diag_air {
 	RADIANT_SCHED_DIAG_AIR_NONE = 0, /* no live booking of this channel's own */
 	RADIANT_SCHED_DIAG_AIR_FULL,     /* the whole burst's air was asked for */
-	RADIANT_SCHED_DIAG_AIR_NEAR,     /* not asked: tail_clear() found a neighbour */
+	RADIANT_SCHED_DIAG_AIR_NEAR,     /* not asked: burst_fits() found a neighbour */
 	RADIANT_SCHED_DIAG_AIR_JOIN,     /* the booking carries a joined neighbour instead */
 	RADIANT_SCHED_DIAG_AIR_COUNT
 };

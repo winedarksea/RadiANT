@@ -887,87 +887,72 @@ static bool tail_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail
 	return true;
 }
 
-/*
- * May a booking of c hold a burst's air? As tail_clear(), with a neighbour
- * charged its own air plus one session-to-session gap rather than a whole arm
- * lead: beside one neighbour the other session carries it, so only a real
- * overlap loses it. Two neighbours in reach do need the lead (both sessions are
- * wanted), so that keeps the old rule.
- *
- * Only known instants count, not a neighbour near now that might be back a
- * period on, as tail_clear() has it. book_ahead() leaves c until the armed
- * operation is over (book_can_wait()), so with a neighbour near now c is
- * a lead or so off: that one is over before the burst, and its next slot is
- * nearly always posted before a booking a period ahead is made.
- */
-static bool burst_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail)
+/* May a booking of c for [open, end] be asked for: not over the length limit,
+ * nor over air another booking holds or an operation it cannot take in. */
+static bool burst_fits(uint8_t c, radiant_time_t open, radiant_time_t end)
 {
-	const radiant_time_t gap = RADIANT_SCHED_JOIN_GAP_US;
-	const radiant_time_t first = s.ch[c].t_start;
-	const radiant_time_t last = (s.ch[c].kind == (uint8_t)SLOT_TX) ?
-					    s.ch[c].t_start : s.ch[c].t_end;
-	const radiant_time_t len = (last - first) + (radiant_time_t)fo +
-				   (radiant_time_t)tail;
-	uint32_t             in_reach = 0u;
+	const radiant_time_t past = t_fwd(end, RADIANT_SCHED_JOIN_GAP_US);
 
-	if (tail_clear(c, now, fo, tail)) {
-		return true;
+	if (end - open > RADIANT_SCHED_JOIN_MAX_US) {
+		return false;
+	}
+	for (uint32_t i = 0u; i < RADIANT_SCHED_BOOK_MAX; i++) {
+		if (s.bk[i].used && s.bk[i].open > open && s.bk[i].open < past) {
+			SDA_NEAR(s.bk[i].ch, (int64_t)(s.bk[i].open - open));
+			return false;
+		}
 	}
 	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
 		const struct sched_slot *m = &s.ch[k];
-		radiant_time_t           m_end;
 
-		if (k == c || !slot_bounded(m)) {
-			continue;
-		}
-		m_end = slot_air_end(m);
-		if (m->t_start <= first + len + gap && m_end + gap >= first) {
-			SDA_NEAR(k, (int64_t)(m->t_start - first));
+		/* Too long to take in. */
+		if (k != c && slot_bounded(m) && !m->in_flight && m->t_start > open &&
+		    m->t_start < past && slot_air_end(m) > end) {
+			SDA_NEAR(k, (int64_t)(m->t_start - open));
 			return false;
 		}
-		if (m->t_start <= first + len + arm_lead() &&
-		    m->t_start + arm_lead() >= first) {
-			in_reach++;
-		}
 	}
-	return in_reach < 2u;
+	return true;
 }
 
 /*
- * A BURST BESIDE A NEIGHBOUR IN THE SAME BOOKING. c's booking holds [open, end]
- * and every operation whose air lies inside. Returns where it must end for a
- * burst on any of them to have its air too, or `end` if none wants that, the
- * request would be too long, or an operation outside the booking is in the way.
- * Two cases, each of which cost every burst on that slot while the phases held:
- * packet 0 lies in a neighbour's window's air, and that window asks for none;
- * or the burst's own window took a neighbour in, and asked for the join alone.
+ * A BURST'S AIR IN A BOOKING. c's booking holds [open, end] and every operation
+ * whose air lies inside. Returns where it must end for a burst on any of them
+ * (burst_tail_us) to have its air too. An operation of another channel in that
+ * air is taken in as a joined one is (join_end()): one grant carries both, so it
+ * keeps its slot whenever no burst runs, and loses it only to one that does. A
+ * burst whose air does not fit (burst_fits()) is left out.
  */
 static radiant_time_t burst_end(uint8_t c, radiant_time_t open, radiant_time_t end)
 {
-	radiant_time_t want = end;
+	const radiant_time_t was = end;
+	bool                 grew = true;
 
-	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
-		const struct sched_slot *m = &s.ch[k];
+	while (grew) {
+		grew = false;
+		for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+			const struct sched_slot *m = &s.ch[k];
+			radiant_time_t           want;
 
-		if (slot_bounded(m) && !m->in_flight && m->burst_tail_us != 0u &&
-		    m->t_start >= open && slot_air_end(m) <= end) {
-			want = t_max(want, slot_air_end(m) +
-						   (radiant_time_t)m->burst_tail_us);
+			if (!slot_bounded(m) || m->in_flight || m->burst_tail_us == 0u ||
+			    m->t_start < open || slot_air_end(m) > end) {
+				continue;
+			}
+			want = slot_air_end(m) + (radiant_time_t)m->burst_tail_us;
+			if (want <= end) {
+				continue;
+			}
+			want = join_end(c, open, want);
+			if (burst_fits(c, open, want)) {
+				end = want;
+				grew = true;
+			}
 		}
 	}
-	if (want == end || want - open > RADIANT_SCHED_JOIN_MAX_US) {
-		return end;
+	if (end != was) {
+		s.stats.burst_tail++;
 	}
-	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
-		const struct sched_slot *m = &s.ch[k];
-
-		if (k != c && slot_bounded(m) && slot_air_end(m) > end &&
-		    m->t_start <= want + RADIANT_SCHED_JOIN_GAP_US) {
-			return end;
-		}
-	}
-	s.stats.burst_tail++;
-	return want;
+	return end;
 }
 
 /* The scan tail itself: dithered, and only while a scan runs. */
@@ -1134,7 +1119,7 @@ static int book_slot(uint8_t c)
 	if (sl->kind == (uint8_t)SLOT_RX && !sl->continuous) {
 		struct radiant_rx_req req;
 		uint16_t              fo = sl->follow_on_us;
-		uint16_t              bt = sl->burst_tail_us;
+		uint16_t              bt = sl->burst_tail_us; /* the diagnostic's */
 		radiant_time_t        span_end =
 			sl->t_start + (radiant_time_t)RADIANT_SCHED_MERGE_SPAN_MAX_US;
 
@@ -1167,38 +1152,23 @@ static int book_slot(uint8_t c)
 		req.t_close = close;
 		/* Phase 3c: an operation just behind joins as this booking's tail, so
 		 * this grant carries it. A joined booking asks no scan tail. */
-		join_air = join_end(c, open, close + (radiant_time_t)fo);
-		if (join_air > close + (radiant_time_t)fo) {
-			req.follow_on_us = fo;
-			req.book_tail_us =
-				(uint16_t)(burst_end(c, open, join_air) -
-					   (close + (radiant_time_t)fo));
-		} else {
-			const radiant_time_t now = radiant_radio_now();
-			uint16_t             tail = scan_tail_for(c, now, fo);
-			uint16_t             ride;
+		const radiant_time_t plain = close + (radiant_time_t)fo;
+		const radiant_time_t joined = join_end(c, open, plain);
 
-			/* A window a burst may follow asks for the burst's air
-			 * whether or not a scan runs (burst_tail_us). */
-			if (bt > tail && burst_clear(c, now, fo, bt)) {
-				tail = bt;
-				s.stats.burst_tail++;
-			} else {
-				ride = (uint16_t)(burst_end(c, open, join_air) -
-						  join_air);
-				if (ride > tail) {
-					tail = ride;
-				}
-			}
+		req.follow_on_us = fo;
+		join_air = burst_end(c, open, joined);
+		if (join_air == plain) {
 			join_air = 0u;
-			req.follow_on_us = fo;
-			req.book_tail_us = tail;
-			if (tail != 0u) {
-				tail_end = close + (radiant_time_t)fo +
-					   (radiant_time_t)tail;
-			}
+			req.book_tail_us = scan_tail_for(c, radiant_radio_now(), fo);
+		} else {
+			req.book_tail_us = (uint16_t)(join_air - plain);
+		}
+		/* A scan chunk may use the air of a burst that did not come. */
+		if (joined == plain && req.book_tail_us != 0u) {
+			tail_end = plain + (radiant_time_t)req.book_tail_us;
 		}
 		rc = radiant_radio_book(&req, NULL);
+		(void)bt;
 		if (rc == RADIANT_RADIO_OK_RC) {
 			SDA_BOOKED(c, open, close, bt, req.book_tail_us, join_air != 0u);
 		}
@@ -1226,14 +1196,15 @@ static int book_slot(uint8_t c)
 		 * is MISSED with the radio idle. Refused as the window's is when
 		 * the air would reach another committed operation.
 		 */
-		if (sl->burst_tail_us != 0u && !tx_in_window_booking(c) &&
-		    burst_clear(c, radiant_radio_now(), sl->follow_on_us,
-			       sl->burst_tail_us)) {
-			req.book_tail_us = sl->burst_tail_us;
-			s.stats.burst_tail++;
-		}
 		open = sl->t_start;
 		close = sl->t_start;
+		if (sl->burst_tail_us != 0u && !tx_in_window_booking(c)) {
+			join_air = burst_end(c, open, slot_air_end(sl));
+			req.book_tail_us = (uint16_t)(join_air - slot_air_end(sl));
+			if (req.book_tail_us == 0u) {
+				join_air = 0u;
+			}
+		}
 		rc = radiant_radio_book(NULL, &req);
 		if (rc == RADIANT_RADIO_OK_RC && !tx_in_window_booking(c)) {
 			SDA_BOOKED(c, open, close, sl->burst_tail_us, req.book_tail_us,
@@ -1404,6 +1375,20 @@ static radiant_time_t slot_earliest(const struct sched_slot *sl,
 			      : earliest;
 #endif
 }
+
+/*
+ * The gap a receive must leave in front of transmit c: a whole lead, unless c's
+ * air is already placed. A booked transmit is armed into its grant, or into the
+ * one it shares with that receive.
+ */
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+static radiant_time_t tx_gap(uint8_t c, radiant_time_t full)
+{
+	return is_booked(&s.ch[c]) ? book_lead() + RADIANT_SCHED_DISPATCH_SLACK_US : full;
+}
+#else
+#define tx_gap(c, full) (full)
+#endif
 
 /*
  * Extra lead this candidate needs because the radio is not on its PHY (zero if
@@ -2632,7 +2617,8 @@ static bool want_preempt(radiant_time_t earliest)
 		if (sl->kind == (uint8_t)SLOT_TX) {
 			/* Plus the reconfiguration lead, so a transmit on another PHY
 			 * displaces early enough to be armed. */
-			if (sl->t_start < s.armed_end + TX_LEAD(lead) + phy_lead(sl->fmt)) {
+			if (sl->t_start < s.armed_end + tx_gap((uint8_t)i, TX_LEAD(lead)) +
+						  phy_lead(sl->fmt)) {
 				SD_PREEMPT_BY(sl, i);
 				return true;
 			}
@@ -3068,10 +3054,30 @@ static enum step arm_next(radiant_time_t earliest)
 		enum step  st;
 
 		if (tx_ch >= 0) {
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+			/*
+			 * Both inside one lead: the window books its air first, and
+			 * the transmit rides it or takes the other session. Armed
+			 * at once instead, the transmit cost the window its slot,
+			 * and the window, still pending, cost the transmit its
+			 * burst's air.
+			 */
+			if (booking() && s.ch[rx_ch].t_start >= earliest &&
+			    tx_at < t_fwd(s.ch[rx_ch].t_end, 2u * lead)) {
+				if (!is_booked(&s.ch[rx_ch])) {
+					(void)book_slot((uint8_t)rx_ch);
+				}
+				if (!is_booked(&s.ch[tx_ch]) &&
+				    !tx_in_window_booking((uint8_t)tx_ch)) {
+					(void)book_slot((uint8_t)tx_ch);
+				}
+			}
+#endif
 			/* Truncated so the transmit can still be armed. rx_tail() as in the
 			 * scan branch: without it the master's own frame is what gets lost. */
 			limit = t_back(tx_at,
-				       TX_LEAD(lead) + RADIANT_SCHED_DISPATCH_SLACK_US +
+				       tx_gap((uint8_t)tx_ch, TX_LEAD(lead)) +
+					       RADIANT_SCHED_DISPATCH_SLACK_US +
 					       phy_gap(s.ch[rx_ch].fmt,
 						       s.ch[tx_ch].fmt) +
 					       rx_tail(s.ch[rx_ch].fmt));
