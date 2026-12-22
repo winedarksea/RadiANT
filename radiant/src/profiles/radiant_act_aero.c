@@ -442,10 +442,29 @@ static void op_unlock(struct radiant_act_core *c, struct radiant_act_proc *p)
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
 
+/* Where the element is going, or is. */
+static double bound_for(const struct radiant_act_aero *a)
+{
+	return a->has_target ? (double)a->target : a->position;
+}
+
+/* The rider sends the element from `before` to `target` at the element: away
+ * from the fallback position it is no longer *at fallback* (owner ruling
+ * 88); where it was going already changes nothing. */
+static void local_left(struct radiant_act_core *c, double before,
+		       uint8_t target)
+{
+	if (fabs_(before - (double)target) >= 0.5 &&
+	    !to_safe(aero_of(c), target) && radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
+	}
+}
+
 void radiant_act_aero_lock_local(struct radiant_act_core *c,
 				 radiant_act_ms_t now)
 {
 	struct radiant_act_aero *a = aero_of(c);
+	double before = bound_for(a);
 
 	c->now = now;
 	if (a->lock == LOCK(VERIFIED) || a->lock == LOCK(NOT_VERIFIED)) {
@@ -455,6 +474,9 @@ void radiant_act_aero_lock_local(struct radiant_act_core *c,
 	nvm_lock(c);
 	start_lock_motion(c, own_proc(c, RADIANT_ACT_LOCAL, OP(LOCK), CLS(MODE),
 				      RADIANT_ACT_RANK_RIDER));
+	local_left(c, before,
+		   a->cfg.lock_where_it_is ? round_pos(a->position)
+					   : a->cfg.lock_position);
 }
 
 /* ── Automation and the guards (4.6) ────────────────────────────────────── */
@@ -656,6 +678,7 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 						     uint8_t target)
 {
 	struct radiant_act_aero *a = aero_of(c);
+	double before = bound_for(a);
 	struct radiant_act_proc *p;
 
 	c->now = now;
@@ -669,6 +692,7 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 	p->f.present = 1u;
 	move(c, p, radiant_act_aero_accepted(a, target), false);
 	radiant_act_override_note(c, p);
+	local_left(c, before, radiant_act_aero_accepted(a, target));
 	return p;
 }
 

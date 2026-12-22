@@ -610,12 +610,29 @@ void radiant_act_state_page_changed(struct radiant_act_core *c)
 	c->seq = (uint8_t)((c->seq + 1u) & 0x0Fu);
 }
 
+/* *Safe position after T* is declared, and T has passed with no controller
+ * whose role may command motion heard (9). */
+static bool comm_loss_due(const struct radiant_act_core *c)
+{
+	int64_t t;
+
+	return param_or(c, RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, 0) ==
+		       ST(COMM_SAFE_AFTER_T) &&
+	       radiant_act_param(c, RADIANT_ACT_P_COMM_LOSS_T, &t) &&
+	       t != 0xFFFF && c->now - c->last_rider_heard >= 1000 * t;
+}
+
 bool radiant_act_left_fallback(struct radiant_act_core *c)
 {
-	if (!c->at_fallback || !c->comm_loss_acted) {
+	if (!c->at_fallback || radiant_act_battery_critical(c)) {
 		return false;
 	}
 	c->at_fallback = false; /* comm_loss_acted stays: no second fallback */
+	if (comm_loss_due(c)) {
+		/* T ran out while the battery held it at its fallback: there
+		 * was nothing left to do, and there is not now */
+		c->comm_loss_acted = true;
+	}
 	return true;
 }
 
@@ -4079,25 +4096,17 @@ static void end_slot_activity(struct radiant_act_core *c, uint8_t index,
 
 static void tick_comm_loss(struct radiant_act_core *c)
 {
-	int64_t behaviour = param_or(c, RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, 0);
-	int64_t t;
-
-	if (behaviour != ST(COMM_SAFE_AFTER_T) || c->at_fallback ||
-	    c->comm_loss_acted || c->locked) {
+	if (c->at_fallback || c->comm_loss_acted || c->locked ||
+	    !comm_loss_due(c)) {
 		return;
 	}
-	if (!radiant_act_param(c, RADIANT_ACT_P_COMM_LOSS_T, &t) || t == 0xFFFF) {
-		return;
+	c->at_fallback = true;
+	c->comm_loss_acted = true;
+	log4(c, EV(FALLBACK), 0, ST(COMM_SAFE_AFTER_T), 0, 0, 2);
+	if (c->kind != NULL && c->kind->fallback != NULL) {
+		c->kind->fallback(c);
 	}
-	if (c->now - c->last_rider_heard >= 1000 * t) {
-		c->at_fallback = true;
-		c->comm_loss_acted = true;
-		log4(c, EV(FALLBACK), 0, (uint8_t)behaviour, 0, 0, 2);
-		if (c->kind != NULL && c->kind->fallback != NULL) {
-			c->kind->fallback(c);
-		}
-		radiant_act_state_page_changed(c);
-	}
+	radiant_act_state_page_changed(c);
 }
 
 static void expire_waiting(struct radiant_act_core *c)

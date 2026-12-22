@@ -575,6 +575,86 @@
           "notes": "nobody was heard, and the timer does not run a second time"
         }
       ]
+    },
+    {
+      "name": "communication loss: the element falls back, the rider moves it at the element and it is no longer at fallback",
+      "covers": ["Owner ruling 88 (2026-12-22): actuator section 9, at fallback"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "local", "call": "local_move", "args": [100]},
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"position": 0, "at_fallback": true},
+            "pages": [{"page": 1, "fields": {"at_fallback": 1}}]
+          }
+        },
+        {
+          "do": "local",
+          "call": "local_move",
+          "args": [0],
+          "expect": {"pages": [{"page": 1, "fields": {"at_fallback": 1}}]},
+          "notes": "to the fallback position itself: still at the fallback"
+        },
+        {
+          "do": "local",
+          "call": "local_move",
+          "args": [100],
+          "expect": {
+            "state": {"at_fallback": false},
+            "pages": [{"page": 1, "fields": {"requested": 100, "at_fallback": 0}}]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 20000,
+          "expect": {
+            "state": {"position": 100, "at_fallback": false},
+            "pages": [{"page": 1, "fields": {"at_fallback": 0}}]
+          },
+          "notes": "nobody was heard, and the timer does not run a second time"
+        }
+      ]
+    },
+    {
+      "name": "a critical battery: the element falls back, the battery recovers, its automation moves it and it is no longer at fallback",
+      "covers": ["Owner ruling 89 (2026-12-22): actuator section 9, battery recovery"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "set", "attrs": {"mode": "MODE_AUTOMATIC"}},
+        {"do": "local", "call": "inputs", "args": [true]},
+        {"do": "local", "call": "automatic_change", "args": [100, "DR_SPEED"], "expect": {"returns": true}},
+        {"do": "advance", "ms": 3000, "expect": {"state": {"position": 100}}},
+        {"do": "local", "call": "set_battery", "args": [3], "expect": {"events": ["EV_FALLBACK"]}},
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "state": {"position": 0, "at_fallback": true},
+            "pages": [{"page": 1, "fields": {"at_fallback": 1}}]
+          }
+        },
+        {"do": "local", "call": "automatic_change", "args": [100, "DR_SPEED"], "expect": {"returns": false}},
+        {
+          "do": "local",
+          "call": "set_battery",
+          "args": [80],
+          "expect": {"pages": [{"page": 1, "fields": {"at_fallback": 1}}]}
+        },
+        {
+          "do": "local",
+          "call": "automatic_change",
+          "args": [100, "DR_SPEED"],
+          "expect": {
+            "returns": true,
+            "state": {"at_fallback": false},
+            "pages": [{"page": 1, "fields": {"requested": 100, "at_fallback": 0}}]
+          }
+        }
+      ]
     }
   ]
 }

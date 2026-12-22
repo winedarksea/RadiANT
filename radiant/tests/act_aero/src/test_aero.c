@@ -1349,8 +1349,9 @@ ZTEST(aero_kind, test_r83_own_automation_ends_at_fallback)
 	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 2);
 }
 
-/* A critical battery keeps the fallback through a command (ruling 43), and
- * a fallback for the battery alone keeps the bit until a rider command. */
+/* A critical battery keeps the fallback through a command (ruling 43). After
+ * a fallback for the battery alone the automation's move ends the bit too,
+ * once the battery has recovered (owner ruling 89, 2026-12-22). */
 ZTEST(aero_kind, test_r83_and_the_battery)
 {
 	uint8_t slot;
@@ -1367,13 +1368,142 @@ ZTEST(aero_kind, test_r83_and_the_battery)
 	advance(20000);
 	zassert_equal(page1().position, 100, "stowed again");
 
-	r43_at_fallback_after(8, &slot);
+	r43_at_fallback_after(3, &slot);
 	fx.core.mode = ST(MODE_AUTOMATIC);
 	radiant_act_aero_inputs(&fx.core, fx.now, true);
 	advance(6000);
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						 RADIANT_ACT_AERO_DR_SPEED, -1));
+	radiant_act_set_battery(&fx.core, 8);   /* low: the automation waits */
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						 RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_true(page1().at_fallback);
+	radiant_act_set_battery(&fx.core, 80);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 0,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_true(page1().at_fallback, "0 % is the fallback");
+	advance(6000);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_false(page1().at_fallback, "moved away, still at fallback");
+}
+
+/* Owner ruling 88 (2026-12-22): the element's own button ends *at fallback*
+ * as its automation does; the timer still waits for a controller. */
+ZTEST(aero_kind, test_r88_own_control_ends_at_fallback)
+{
+	uint8_t seq;
+
+	r83_at_fallback();
+	/* to the fallback position itself: still at the fallback */
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 0));
+	zassert_true(page1().at_fallback);
+	seq = page1().seq;
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	zassert_false(page1().at_fallback, "moved away, still at fallback");
+	zassert_not_equal(page1().seq, seq, "page 1 is a new snapshot");
+	advance(20000);
+	zassert_equal(page1().position, 100, "stowed again");
+	zassert_false(page1().at_fallback);
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 1);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	advance(7000);
+	zassert_equal(page1().position, 0, "the timer never ran again");
+	zassert_true(page1().at_fallback);
+
+	/* stopped on the way there: the rider's choice of position */
+	start(plain, safe_after_5);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	advance(5400);
+	zassert_true(page1().at_fallback);
+	fx.aero.position = 60.0;
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 60));
+	zassert_false(page1().at_fallback);
+	advance(2000);
+	zassert_equal(page1().position, 60);
+}
+
+static void hold_after_5(void)
+{
+	safe_after_5();
+	fx.ac.fallback_hold = true;
+}
+
+/* A refused press and one with no effect clear nothing; with the fallback
+ * *hold* any change does. */
+ZTEST(aero_kind, test_r88_no_effect_keeps_at_fallback)
+{
+	static const struct radiant_act_fault fault = {
+		.severity = 1, .part = 4, .failure = 3, .maker_code = 0xFF,
+	};
+
+	r83_at_fallback();
+	radiant_act_raise_fault(&fx.core, &fault, true);
+	zassert_is_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	zassert_true(page1().at_fallback);
+
+	start(plain, hold_after_5);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 40));
+	advance(6000);
+	zassert_true(page1().at_fallback);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 40));
+	zassert_true(page1().at_fallback, "no effect");
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 0));
+	zassert_false(page1().at_fallback);
+}
+
+/* The element's own lock control moves it to its lock position. A critical
+ * battery keeps *at fallback*, though the lock motion runs. */
+ZTEST(aero_kind, test_r88_own_lock_ends_at_fallback)
+{
+	uint8_t slot;
+
+	r83_at_fallback();       /* the lock position is the fallback: 0 % */
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	zassert_true(page1().at_fallback);
+
+	r83_at_fallback();
+	fx.aero.cfg.lock_position = 100;
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	zassert_false(page1().at_fallback);
+
+	r43_at_fallback_after(3, &slot);
+	fx.aero.cfg.lock_position = 100;
+	radiant_act_aero_lock_local(&fx.core, fx.now);
+	advance(1500);
+	zassert_equal(page1().position, 100);
+	zassert_true(page1().at_fallback);
+}
+
+/* The link is lost while the battery holds the element at its fallback: the
+ * timer does not stow it again once it has left. Heard less than T ago, the
+ * timer runs from there. */
+ZTEST(aero_kind, test_r89_battery_fallback_and_the_link)
+{
+	start(plain, safe_after_5);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	radiant_act_set_battery(&fx.core, 3);
+	advance(12000);
 	radiant_act_set_battery(&fx.core, 80);
 	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
 						RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_false(page1().at_fallback);
+	advance(20000);
+	zassert_equal(page1().position, 100, "stowed under the automation");
+	zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 1);
+
+	start(plain, safe_after_5);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	radiant_act_set_battery(&fx.core, 3);
+	advance(2000);
+	radiant_act_set_battery(&fx.core, 80);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	zassert_false(page1().at_fallback);
+	advance(2000);
+	zassert_equal(page1().position, 100);
+	advance(3000);
+	zassert_equal(page1().position, 0, "the timer never ran");
 	zassert_true(page1().at_fallback);
 }
 

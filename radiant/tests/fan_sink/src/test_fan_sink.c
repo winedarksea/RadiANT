@@ -1271,6 +1271,33 @@ ZTEST(fan_sink, test_fallback_then_own_automation_target_again)
 	zassert_equal(status().sent, 100);
 }
 
+/* Owner ruling 88: the rider starts the fan at the fan after it stopped by
+ * rule. *At fallback* ends, the override shows, and the sink leaves the
+ * rider's speed alone when its bursts get through again. */
+ZTEST(fan_sink, test_fallback_then_own_knob_is_the_riders)
+{
+	struct radiant_act_fan_page1 p1;
+
+	start_fan(true);
+	run_ms(1000);
+	rider(0, RADIANT_FAN_LEVEL_ZONE3);
+	run_ms(30000);
+	zassert_equal(fx.fan.requested, 100);
+
+	fx.up_to_fan = false;
+	run_ms(40000);
+	zassert_true(fx.core.at_fallback);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 33);
+	radiant_act_fan_page1_now(&fx.core, &p1);
+	zassert_false(p1.at_fallback);
+	zassert_true(p1.override);
+	run_ms(2000);                /* page 1 is heard */
+	fx.up_to_fan = true;
+	run_ms(60000);
+	zassert_equal(fx.fan.requested, 33, "requested %u", fx.fan.requested);
+	zassert_true(status().overridden);
+}
+
 /* ── Bench 2026-12-21, B5 b5_s1d: a link that breaks 44 % of the bursts ──── */
 
 /* The fan's lowest requested speed over `ms`. */

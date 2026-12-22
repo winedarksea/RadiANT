@@ -4954,30 +4954,38 @@ class Component:
     # Communication loss (9), battery (12.13)
     # ------------------------------------------------------------------
 
-    def _tick_comm_loss(self):
-        behaviour = self.param(P_COMM_LOSS_BEHAVIOUR)
-        if behaviour != COMM_SAFE_AFTER_T or self.at_fallback or \
-                self.comm_loss_acted or self.locked:
-            return
+    def _comm_loss_due(self):
+        """*Safe position after T* is declared, and T has passed with no
+        controller whose role may command motion heard."""
         t = self.param(P_COMM_LOSS_T)
-        if t is None or t == 0xFFFF:
+        return self.param(P_COMM_LOSS_BEHAVIOUR) == COMM_SAFE_AFTER_T and \
+            t is not None and t != 0xFFFF and \
+            self.now - self.last_rider_heard >= 1000.0 * t
+
+    def _tick_comm_loss(self):
+        if self.at_fallback or self.comm_loss_acted or self.locked or \
+                not self._comm_loss_due():
             return
-        if self.now - self.last_rider_heard >= 1000.0 * t:
-            self.at_fallback = True
-            self.comm_loss_acted = True
-            self.log_event(EV_FALLBACK, [0, behaviour])
-            self.fallback()
-            self.state_page_changed()
+        self.at_fallback = True
+        self.comm_loss_acted = True
+        self.log_event(EV_FALLBACK, [0, COMM_SAFE_AFTER_T])
+        self.fallback()
+        self.state_page_changed()
 
     def left_fallback(self):
-        """The component's own automation moves it away from its fallback:
-        after a communication loss it is no longer *at fallback* (owner
-        ruling 83, 2026-12-22), and the timer still waits for a controller.
-        A fallback for the battery alone keeps the bit (ruling 43). True
-        when the bit cleared."""
-        if not self.at_fallback or not self.comm_loss_acted:
+        """A kind calls this when its own automation, or the rider's control
+        at the component, moves it away from its fallback: it is no longer
+        *at fallback* (owner rulings 83, 88 and 89, 2026-12-22). A critical
+        battery keeps the bit (ruling 43). The communication-loss rule does
+        not run a second time for the same silence. True when the bit
+        cleared."""
+        if not self.at_fallback or self.battery_critical():
             return False
         self.at_fallback = False
+        if self._comm_loss_due():
+            # T ran out while the battery held it at its fallback: there
+            # was nothing left to do, and there is not now
+            self.comm_loss_acted = True
         return True
 
     def fallback(self):
@@ -7453,7 +7461,9 @@ class Aero(_Moving):
         self.locked = True
         proc = Procedure(slot, 0, OP_LOCK, CLS_MODE, TRANSPORT_RADIANT, {},
                          arrived=self.now, reported=True, rank=RANK_RIDER)
+        before = self._bound_for()
         self._start_lock_motion(proc)
+        self._local_left(before, self.lock_position)
 
     def _end_lock_motion_for_unlock(self, proc):
         """UNLOCK meets the lock motion: True when UNLOCK was refused."""
@@ -7576,6 +7586,19 @@ class Aero(_Moving):
     def _listed(self, target):
         return not self.discrete or target in dict(self.discrete).values()
 
+    def _bound_for(self):
+        """Where the element is going, or is."""
+        return self.position if self.target is None else self.target
+
+    def _local_left(self, before, target):
+        """The rider sends the element from `before` to `target` at the
+        element: away from the fallback position it is no longer *at
+        fallback* (owner ruling 88); where it was going already changes
+        nothing."""
+        if abs(before - target) >= 0.5 and not self._to_safe(target) and \
+                self.left_fallback():
+            self.state_page_changed()
+
     def local_move(self, target):
         """The element's own control (a button on a helmet vent): the rank
         of the rider (actuator section 8, rule 1). None for a position a
@@ -7589,8 +7612,10 @@ class Aero(_Moving):
             proc, powered=not self._to_safe(self.accepted_target(target)))
         if bad is not None:
             return None
+        before = self._bound_for()
         self._move(proc, self.accepted_target(target))
         self._override_note(proc)
+        self._local_left(before, self.accepted_target(target))
         return proc
 
     def on_low_battery(self):
@@ -8526,10 +8551,15 @@ class Fan(_Moving):
         proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)
+        before = self.requested
         self._go(proc, self.accepted(target))
         # as the common pipeline: a refused press starts no override
         if not proc.terminal or proc.state == COMPLETED:
             self._override_note(proc)
+        # no longer stopped by rule (owner ruling 88)
+        if self.requested != before and self.requested and \
+                self.left_fallback():
+            self.state_page_changed()
         return proc
 
     def fallback(self):

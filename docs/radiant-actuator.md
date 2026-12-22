@@ -484,9 +484,15 @@ drop could hurt one): only a post that holds is released to extend.
 **A component that moves on is not at its fallback** (owner ruling 83,
 2026-12-22). After a communication-loss fallback, a component whose own
 automation then moves it away from the fallback no longer reports *at
-fallback* on page 1 (aero, suspension, fan). The communication-loss timer
-still does not fire again until a controller whose role may command motion
-while riding is heard.
+fallback* on page 1 (aero, suspension, fan). A rider's move made at the
+component does the same (owner ruling 88, 2026-12-22): the aero element's
+button and its lock control, the fan's knob, and the control of any other
+component that has one. A move to the fallback position itself, a refused
+one and one that changes nothing keep the report; with the fallback *hold*
+any change ends it. The communication-loss timer still does not fire again
+until a controller whose role may command motion while riding is heard. A
+critical battery keeps the report whatever moves the component (*Battery*
+below).
 
 **Dropper releases.**
 
@@ -641,8 +647,12 @@ manufacturer may set 0: never critical.
   battery ends *failed: battery* when the battery becomes critical, and the
   fallback follows.
 - **Recovery.** A battery back above the critical threshold takes the
-  rider's moves again under the low rules; *at fallback* stays until a
-  rider command ends it.
+  rider's moves again under the low rules. *At fallback* stays until the
+  component is moved away from its fallback, by the rider at the component
+  or, once the battery is no longer low, by its automation, or until a
+  rider command ends it (owner ruling 89, 2026-12-22, amending ruling 43).
+  If T ran out meanwhile, the communication-loss rule does not run on that
+  move: it waits for a controller, as after a fallback of its own.
 
 A component that cannot reach its target ends *failed: battery*. A battery
 whose reading is lost (its sensor failed) is neither low nor critical: the
@@ -2517,7 +2527,7 @@ Kind feature bits: 16 travel page (page 2), 17 measurement records (page 3),
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.7) |
 | 2 | Setting, semantic id (`0xFF` unknown) |
 | 3 | Requested setting. Meaningful only when *request present* is 1 |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the component's own automation moves it away after a communication loss, section 9). Bit 6 request present. Bit 7 locked |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the component's own automation, or the rider at the component, moves it away, section 9). Bit 6 request present. Bit 7 locked |
 | 5 | Last procedure: bits 0-3 state, bits 4-7 slot |
 | 6 | Decision reason of the last automatic change (`0xFF` none since boot) |
 | 7 | `X_AUTH` tag byte, or `0xFF` |

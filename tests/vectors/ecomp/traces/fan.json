@@ -352,6 +352,42 @@
           "notes": "nobody was heard, and the timer does not run a second time"
         }
       ]
+    },
+    {
+      "name": "communication loss: the fan stops, the rider starts it at the fan and it is no longer at fallback",
+      "covers": ["Owner ruling 88 (2026-12-22): actuator section 9, at fallback"],
+      "device": "fan-three-speed",
+      "steps": [
+        {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "local", "call": "local_speed", "args": [100]},
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"speed": 0, "at_fallback": true},
+            "pages": [{"page": 1, "fields": {"at_fallback": 1}}]
+          }
+        },
+        {
+          "do": "local",
+          "call": "local_speed",
+          "args": [100],
+          "expect": {
+            "state": {"at_fallback": false},
+            "pages": [{"page": 1, "fields": {"requested": 100, "at_fallback": 0}}]
+          }
+        },
+        {
+          "do": "advance",
+          "ms": 20000,
+          "expect": {
+            "state": {"speed": 100, "at_fallback": false},
+            "pages": [{"page": 1, "fields": {"at_fallback": 0}}]
+          },
+          "notes": "nobody was heard, and the timer does not run a second time"
+        }
+      ]
     }
   ]
 }

@@ -880,6 +880,39 @@ ZTEST(fan_kind, test_r83_own_automation_ends_at_fallback)
 	zassert_true(p.at_fallback);
 }
 
+/* Owner ruling 88: the rider starts it at the fan after a stop by rule. */
+ZTEST(fan_kind, test_r88_own_knob_ends_at_fallback)
+{
+	struct radiant_act_fan_page1 p;
+	uint8_t remote, seq;
+
+	start(three_speed, NULL);
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(remote, 100), ST(EXECUTING), R(NONE));
+	advance(40000, 100);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 0);
+	page1(&p, NULL);
+	zassert_true(p.at_fallback, "0 % is the fallback");
+	radiant_act_set_battery(&fx.core, 4);   /* critical: refused */
+	expect(radiant_act_fan_local_speed(&fx.core, fx.now, 33), ST(BLOCKED),
+	       R(BATTERY));
+	page1(&p, NULL);
+	zassert_true(p.at_fallback, "a refused press");
+	radiant_act_set_battery(&fx.core, 80);
+	seq = fx.core.seq;
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 33);
+	page1(&p, NULL);
+	zassert_equal(p.requested, 33);
+	zassert_false(p.at_fallback, "running, still at fallback");
+	zassert_not_equal(fx.core.seq, seq, "page 1 is a new snapshot");
+	clear_events();
+	advance(120000, 100);
+	page1(&p, NULL);
+	zassert_equal(p.speed, 33, "stopped again");
+	zassert_false(p.at_fallback);
+	zassert_false(event_logged(RADIANT_ACT_EV_FALLBACK));
+}
+
 /* Review 2 (actuator 8): a press the fan refuses starts no override. */
 ZTEST(fan_kind, test_refused_press_starts_no_override)
 {

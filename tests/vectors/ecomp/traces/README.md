@@ -20,9 +20,9 @@ the same outcome and decode the same state page after every step.
 | File | What it covers |
 |---|---|
 | `brake.json` | Devices 1-2; engagement sensor failing with the lever held; notice and severe fault; forward compatibility (a flag bit and field the receiver does not know) |
-| `aero.json` | Devices 3-4; page 70 for one lost declaration entry; the lock, and across a power cycle; a restart with a procedure outstanding; asymmetric motion; supersession; a lost cancel; automatic mode with input records; a relayed measurement that goes quiet; its automation moves it after a communication-loss fallback |
+| `aero.json` | Devices 3-4; page 70 for one lost declaration entry; the lock, and across a power cycle; a restart with a procedure outstanding; asymmetric motion; supersession; a lost cancel; automatic mode with input records; a relayed measurement that goes quiet; its automation, or the rider at the element, moves it after a communication-loss fallback, and its automation after a battery one |
 | `tire.json` | Devices 5-7; the order of checks; waiting for wheel speed and expiry; `STEP` after drift; `CANCEL` in Maintain; a pump that cools; sensor failure, stale reading, empty reservoir; duplicate and out-of-order commands; a preset over devices 6 and 7 that completes partially; a group member switched off |
-| `fan.json` | Section 12.12: rounding up, no battery (no page 82), `STEP` at both ends, an override, stop after T, its automation starts it after such a stop |
+| `fan.json` | Section 12.12: rounding up, no battery (no page 82), `STEP` at both ends, an override, stop after T, its automation, or the rider at the fan, starts it after such a stop |
 | `actuator.json` | Actuator Part 3: powered and passive droppers, suspension `STEP` with a repeated request sequence and the limit, a fork and shock group |
 | `shifting.json` | Shifting section 11: devices 1-5 and the trials |
 | `strength.json` | Strength 1.2 classes 1-7: the 4.6 schedule bounds at 120 attempts a minute, feature-gated detail pages, a hold |

@@ -34,7 +34,11 @@ radiant/tests/act_motion/src/test_motion.c:
   when it is reached, not at every reading;
 - owner ruling 83 (2026-12-22): after a communication-loss fallback the
   component's own automation, moving it away, ends *at fallback*; the timer
-  still waits for a controller whose role may command motion.
+  still waits for a controller whose role may command motion;
+- owner rulings 88 and 89 (2026-12-22): a move made at the component (the
+  aero element's button and lock control, the fan's knob) ends *at
+  fallback* as its automation's does, and both end it after a battery-only
+  fallback too, once the battery is no longer critical.
 """
 
 from __future__ import annotations
@@ -1312,7 +1316,7 @@ class BatteryWarnsAllKindsTests(unittest.TestCase):
 
 
 class LeftFallbackTests(unittest.TestCase):
-    """Owner ruling 83 (2026-12-22)."""
+    """Owner rulings 83, 88 and 89 (2026-12-22)."""
 
     def bit(self, c):
         return A.decode_page(c.kind, c.page1())["at_fallback"]
@@ -1367,14 +1371,113 @@ class LeftFallbackTests(unittest.TestCase):
         self.assertEqual(self.bit(c), 0)
         c.advance(20000)
         self.assertEqual(c.position, 100.0)
-        # a fallback for the battery alone: until a rider command (ruling 43)
-        c, _ctl = BatteryCriticalTests().at_fallback_after(8)
+        # a fallback for the battery alone, once it recovers (ruling 89)
+        c, _ctl = BatteryCriticalTests().at_fallback_after(3)
         c.mode = A.MODE_AUTOMATIC
         c.inputs(True)
         c.advance(12000)
+        for level in (3, 8):                # critical, low: it waits
+            c.set_battery(level)
+            self.assertFalse(c.automatic_change(100, 5))
+            self.assertEqual(self.bit(c), 1)
         c.set_battery(80)
-        self.assertTrue(c.automatic_change(100, 5))
+        self.assertTrue(c.automatic_change(0, 5))   # the fallback position
         self.assertEqual(self.bit(c), 1)
+        c.advance(12000)
+        self.assertTrue(c.automatic_change(100, 5))
+        self.assertEqual(self.bit(c), 0)
+
+    def test_local_move(self):
+        # ruling 88: the aero element's button, the fan's knob
+        for kind, attr, call in (("aero", "position", "local_move"),
+                                 ("fan", "speed", "local_speed")):
+            with self.subTest(kind=kind):
+                c = self.fallen(kind, 100)
+                local = getattr(c, call)
+                local(0)                # where it is: the fallback
+                self.assertEqual(self.bit(c), 1)
+                seq = c.seq
+                local(100)
+                self.assertEqual(self.bit(c), 0)
+                self.assertNotEqual(c.seq, seq)
+                c.advance(20000)        # nobody heard: no second fallback
+                self.assertEqual(getattr(c, attr), 100)
+                self.assertEqual((self.bit(c), self.fallbacks(c)), (0, 1))
+                paired(c)
+                c.advance(12000)
+                self.assertEqual(getattr(c, attr), 0)
+                self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 2))
+
+    def test_local_move_refused(self):
+        c = self.fallen("aero", 100)
+        c.raise_fault(1, 5, 5)
+        self.assertIsNone(c.local_move(100))
+        self.assertEqual(self.bit(c), 1)
+        c = self.fallen("fan", 100)
+        c.set_battery(3)                    # critical
+        self.assertEqual(c.local_speed(100).state, A.BLOCKED)
+        self.assertEqual(self.bit(c), 1)
+
+    def test_local_move_during_the_fallback(self):
+        # stopped where it is on the way: the rider's choice, not the rule's
+        c = make("aero")
+        c.local_move(100)
+        c.advance(1500)
+        c.set_battery(8)
+        c.advance(400)
+        at = int(round(c.position / 5.0)) * 5
+        self.assertTrue(0 < at < 100)
+        c.position = float(at)
+        self.assertIsNotNone(c.local_move(at))
+        self.assertEqual(self.bit(c), 0)
+
+    def test_local_lock(self):
+        # the lock control moves it to its lock position
+        for lock_position, bit in ((0, 1), (100, 0)):
+            with self.subTest(lock_position=lock_position):
+                c = self.fallen("aero", 100, lock_position=lock_position)
+                c.lock_now()
+                self.assertEqual(self.bit(c), bit)
+        # a critical battery keeps it: the lock motion runs all the same
+        c, _ctl = BatteryCriticalTests().at_fallback_after(
+            3, lock_position=100)
+        c.lock_now()
+        c.advance(1500)
+        self.assertEqual(c.position, 100.0)
+        self.assertEqual(self.bit(c), 1)
+
+    def test_battery_fallback_and_the_link(self):
+        # the link is lost while the battery holds the element at its
+        # fallback: the timer has nothing left to do, and does not stow it
+        # again under the automation or the rider
+        for local in (False, True):
+            with self.subTest(local=local):
+                c = make("aero", comm_loss=A.COMM_SAFE_AFTER_T,
+                         comm_loss_t_s=5)
+                c.set_battery(3)
+                c.mode = A.MODE_AUTOMATIC
+                c.inputs(True)
+                c.advance(12000)
+                c.set_battery(80)
+                if local:
+                    c.local_move(100)
+                else:
+                    self.assertTrue(c.automatic_change(100, 5))
+                c.advance(20000)
+                self.assertEqual(c.position, 100.0)
+                self.assertEqual((self.bit(c), self.fallbacks(c)), (0, 1))
+        # a controller heard less than T ago: the timer runs from there
+        c = make("aero", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=60)
+        paired(c)
+        c.set_battery(3)
+        c.advance(12000)
+        c.set_battery(80)
+        c.local_move(100)
+        c.advance(20000)
+        self.assertEqual(c.position, 100.0)
+        c.advance(30000)
+        self.assertEqual(c.position, 0.0)
+        self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 2))
 
 
 class CriticalThresholdTests(unittest.TestCase):

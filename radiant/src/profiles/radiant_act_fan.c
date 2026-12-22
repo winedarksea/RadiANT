@@ -516,6 +516,8 @@ struct radiant_act_proc *radiant_act_fan_local_speed(struct radiant_act_core *c,
 						     radiant_act_ms_t now,
 						     uint8_t target)
 {
+	struct radiant_act_fan *f = fan_of(c);
+	uint8_t before = f->requested;
 	struct radiant_act_proc *p;
 
 	c->now = now;
@@ -523,10 +525,15 @@ struct radiant_act_proc *radiant_act_fan_local_speed(struct radiant_act_core *c,
 	p = own_proc(c, RADIANT_ACT_LOCAL, OP(MOVE_TO), RADIANT_ACT_RANK_RIDER);
 	p->f.p[0] = target;
 	p->f.present = 1u;
-	go(c, p, radiant_act_fan_accepted(fan_of(c), target));
+	go(c, p, radiant_act_fan_accepted(f, target));
 	/* as the common pipeline: a refused press starts no override */
 	if (!radiant_act_proc_terminal(p) || p->state == ST(COMPLETED)) {
 		radiant_act_override_note(c, p);
+	}
+	/* no longer stopped by rule (owner ruling 88) */
+	if (f->requested != before && f->requested != 0u &&
+	    radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
 	}
 	return p;
 }
