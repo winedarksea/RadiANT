@@ -169,6 +169,7 @@ static void replay(const struct sp_run *run)
 	static const struct radiant_ble_ecomp_kind ble_kind = {
 		.data = radiant_act_strength_ble_data,
 		.racp = radiant_act_strength_ble_racp,
+		.racp_next = radiant_act_strength_ble_racp_next,
 		.user = &core,
 	};
 	struct radiant_act_config cfg;

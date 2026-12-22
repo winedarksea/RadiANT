@@ -10,7 +10,8 @@
  * _status_record, feature_value and advertising. Where the model has no
  * rule this file adds the specification's: LE Secure Connections only,
  * level 4 checked here and not by the attribute permission (10.2), and
- * the requester-only stored records of 23.6.
+ * the requester-only stored records of 23.6, sent as the queue empties
+ * (the model's queue is unbounded: it sends them all at the request).
  *
  * No kernel call, no allocation, no clock read.
  */
@@ -99,12 +100,35 @@ static bool link_live(const struct radiant_ble_ecomp *e, uint8_t link)
 	return link < RADIANT_BLE_ECOMP_LINKS && e->links[link].used;
 }
 
-/* Stored records and RACP answers go to a bonded, encrypted requester
- * only (23.6). */
+/* Stored records go to a bonded, encrypted requester with a slot only
+ * (23.6). */
 static bool link_trusted(const struct radiant_ble_ecomp *e, uint8_t link)
 {
-	return link_live(e, link) && e->links[link].bonded &&
+	return radiant_ble_ecomp_link_slot(e, link) >= 0 &&
 	       e->links[link].level >= 2u;
+}
+
+/* What is queued of a stored record to `link` is not sent. */
+static void drop_stored(struct radiant_ble_ecomp *e, uint8_t link)
+{
+	for (uint16_t i = 0; i < e->q_n; i++) {
+		struct radiant_ble_ecomp_msg *m =
+			&e->q[(e->q_head + i) % RADIANT_BLE_ECOMP_QUEUE];
+
+		if (m->link == link && radiant_ble_ecomp_is_stored(m)) {
+			m->link = DEAD;
+		}
+	}
+}
+
+/* The link went, or is no longer trusted: its transfer ends with no
+ * response. */
+static void racp_end(struct radiant_ble_ecomp *e, uint8_t link)
+{
+	drop_stored(e, link);
+	if (e->racp_link == link) {
+		e->racp_active = false;
+	}
 }
 
 static void racp_answer(struct radiant_ble_ecomp *e, uint8_t link,
@@ -127,8 +151,16 @@ static void drop_head(struct radiant_ble_ecomp *e)
 	e->q_n--;
 }
 
-bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
-			   struct radiant_ble_ecomp_msg *out)
+bool radiant_ble_ecomp_is_stored(const struct radiant_ble_ecomp_msg *m)
+{
+	/* a longer value to one link is a fanned-out live one */
+	return m->chr >= CHR(DATA) && m->chr < CHR(COUNT) &&
+	       m->link < RADIANT_BLE_ECOMP_LINKS &&
+	       m->len <= RADIANT_BLE_ECOMP_VALUE_MIN;
+}
+
+static bool pop_queued(struct radiant_ble_ecomp *e,
+		       struct radiant_ble_ecomp_msg *out)
 {
 	while (e->q_n > 0u) {
 		const struct radiant_ble_ecomp_msg *m = &e->q[e->q_head];
@@ -170,12 +202,43 @@ bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 		}
 		return true;
 	}
-	if (!e->racp_active) {
-		return false;
-	}
-	if (!link_trusted(e, e->racp_link)) {
+	return false;
+}
+
+bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
+			   struct radiant_ble_ecomp_msg *out)
+{
+	uint8_t code;
+
+	for (;;) {
+		if (pop_queued(e, out)) {
+			return true;
+		}
+		if (!e->racp_active) {
+			return false;
+		}
+		if (!link_trusted(e, e->racp_link)) {
+			e->racp_active = false;
+			return false;
+		}
+		if (!e->racp_stream) {
+			break;
+		}
+		/* a revocation waits for what is queued, not for a history */
+		if (e->unpair_n > 0u || e->sweep) {
+			return false;
+		}
+		/* one whole record into the empty queue: its notifications
+		 * stay together (strength 6.2, Reassembly), and live values
+		 * wait behind one record at most, with the queue's room */
+		code = e->kind->racp_next(e->kind->user, e, e->racp_link);
+		if (code == 0u && e->q_n > 0u) {
+			continue;
+		}
 		e->racp_active = false;
-		return false;
+		racp_answer(e, e->racp_link, e->racp_opcode,
+			    code != 0u ? code
+				       : RADIANT_BLE_ECOMP_RACP_NOT_COMPLETED);
 	}
 	out->link = e->racp_link;
 	if (e->racp_i < e->racp_n) {
@@ -193,6 +256,18 @@ bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 	out->data[3] = e->racp_n > 0u ? RADIANT_ACT_RACP_SUCCESS
 				      : RADIANT_ACT_RACP_NO_RECORDS;
 	return true;
+}
+
+void radiant_ble_ecomp_not_sent(struct radiant_ble_ecomp *e,
+				const struct radiant_ble_ecomp_msg *m)
+{
+	if (!radiant_ble_ecomp_is_stored(m) || !e->racp_active ||
+	    !e->racp_stream || e->racp_link != m->link) {
+		return;
+	}
+	racp_end(e, m->link);
+	racp_answer(e, m->link, e->racp_opcode,
+		    RADIANT_BLE_ECOMP_RACP_NOT_COMPLETED);
 }
 
 /* ── Bonds behind slots (10.2: revocation) ──────────────────────────────── */
@@ -528,6 +603,9 @@ void radiant_ble_ecomp_security(struct radiant_ble_ecomp *e, uint8_t link,
 	e->links[link].level = level;
 	e->links[link].sc = sc;
 	e->links[link].bonded = bonded;
+	if (!link_trusted(e, link)) {
+		racp_end(e, link);
+	}
 }
 
 void radiant_ble_ecomp_subscribe(struct radiant_ble_ecomp *e, uint8_t link,
@@ -561,9 +639,7 @@ void radiant_ble_ecomp_disconnected(struct radiant_ble_ecomp *e,
 	}
 	slot = radiant_ble_ecomp_link_slot(e, link);
 	e->links[link].used = false;
-	if (e->racp_active && e->racp_link == link) {
-		e->racp_active = false;
-	}
+	racp_end(e, link);
 	for (uint16_t i = 0; i < e->q_n; i++) {
 		struct radiant_ble_ecomp_msg *m =
 			&e->q[(e->q_head + i) % RADIANT_BLE_ECOMP_QUEUE];
@@ -664,7 +740,11 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 	} else if (!racp_operator_valid(req.opcode, req.op)) {
 		code = RADIANT_BLE_ECOMP_RACP_INVALID_OPERATOR;
 	} else if (req.opcode == RADIANT_ACT_RACP_ABORT) {
-		e->racp_active = false;
+		/* the requester's own transfer: a record already queued goes
+		 * out whole, then this response */
+		if (e->racp_link == link) {
+			e->racp_active = false;
+		}
 		code = RADIANT_ACT_RACP_SUCCESS;
 	} else if (filter == RADIANT_ACT_FILTER_EVENT &&
 		   !events_op_supported(req.op)) {
@@ -683,6 +763,7 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 		}
 		/* the records, then the response, as the queue drains */
 		e->racp_active = true;
+		e->racp_stream = false;
 		e->racp_link = link;
 		e->racp_opcode = req.opcode;
 		e->racp_n = s.n;
@@ -692,7 +773,7 @@ static uint8_t racp(struct radiant_ble_ecomp *e, uint8_t link, int slot,
 	} else if (e->kind != NULL && e->kind->racp != NULL) {
 		code = e->kind->racp(e->kind->user, e, link, &req);
 		if (code == 0u) {
-			return ATT(OK); /* it answered itself (Report Number) */
+			return ATT(OK); /* a Report Number, or a transfer */
 		}
 	} else {
 		code = RADIANT_BLE_ECOMP_RACP_OPERAND_UNSUPPORTED;
@@ -901,6 +982,7 @@ void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 
 		if (l->used && memcmp(l->address, address, 6) == 0) {
 			l->bonded = false;
+			racp_end(e, i);
 		}
 	}
 	(void)radiant_act_ble_unpaired(e->core, now, address);
@@ -1006,6 +1088,20 @@ void radiant_ble_ecomp_racp_number(struct radiant_ble_ecomp *e, uint8_t link,
 			 (uint8_t)count, (uint8_t)(count >> 8) };
 
 	push(e, link, CHR(RACP), r, sizeof(r), NULL, 0);
+}
+
+void radiant_ble_ecomp_racp_stream(struct radiant_ble_ecomp *e, uint8_t link)
+{
+	if (e->kind == NULL || e->kind->racp_next == NULL) {
+		racp_answer(e, link, RADIANT_ACT_RACP_REPORT,
+			    RADIANT_BLE_ECOMP_RACP_NOT_COMPLETED);
+		return;
+	}
+	e->racp_active = true;
+	e->racp_stream = true;
+	e->racp_link = link;
+	e->racp_opcode = RADIANT_ACT_RACP_REPORT;
+	wake(e);
 }
 
 int radiant_ble_ecomp_stored(struct radiant_ble_ecomp *e, uint8_t link,

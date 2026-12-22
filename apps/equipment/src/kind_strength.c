@@ -148,6 +148,13 @@ static uint8_t ble_racp(void *user, struct radiant_ble_ecomp *e, uint8_t link,
 			    : radiant_act_strength_ble_racp(core, e, link, req);
 }
 
+static uint8_t ble_racp_next(void *user, struct radiant_ble_ecomp *e,
+			     uint8_t link)
+{
+	ARG_UNUSED(user);
+	return radiant_act_strength_ble_racp_next(core, e, link);
+}
+
 /* Data, Attempt, Set and Live notifications to every subscriber: under the
  * core's lock already (the mutex nests). */
 static void ble_notify(void *user, uint8_t which, const uint8_t *v, size_t len)
@@ -159,6 +166,7 @@ static void ble_notify(void *user, uint8_t which, const uint8_t *v, size_t len)
 static const struct radiant_ble_ecomp_kind strength_ble = {
 	.data = ble_data,
 	.racp = ble_racp,
+	.racp_next = ble_racp_next,
 };
 #define STRENGTH_BLE (&strength_ble)
 #else

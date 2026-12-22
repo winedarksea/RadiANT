@@ -60,6 +60,13 @@ static struct bt_conn *conns[CONFIG_BT_MAX_CONN];
 /* Counts the connections each link index has carried: a message taken
  * from the queue for one connection is never sent on the next. */
 static uint32_t conn_gen[CONFIG_BT_MAX_CONN];
+/* Notifications of stored records the host holds: at most all of its
+ * buffers but one, so a history transfer to a slow or lost link leaves one
+ * for live values. A lost connection drops its callbacks: a new epoch
+ * starts the count again. */
+#define STORED_MAX MAX(CONFIG_BT_ATT_TX_COUNT - 1, 1)
+static atomic_t stored_n;
+static atomic_t stored_epoch;
 static void (*adv_cb)(const uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN]);
 static uint8_t adv_flags_sent = 0xFF;
 static bool ready;
@@ -411,6 +418,8 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 		conns[link] = NULL;
 	}
 	conn_gen[link]++;
+	(void)atomic_inc(&stored_epoch);
+	(void)atomic_set(&stored_n, 0);
 	radiant_ble_ecomp_svc_unlock();
 	radiant_ble_ecomp_svc_kick();
 }
@@ -527,6 +536,38 @@ static void ind_destroy(struct bt_gatt_indicate_params *params)
 	radiant_ble_ecomp_svc_kick();
 }
 
+static void stored_sent(struct bt_conn *conn, void *user_data)
+{
+	ARG_UNUSED(conn);
+	if ((atomic_val_t)(intptr_t)user_data == atomic_get(&stored_epoch)) {
+		(void)atomic_dec(&stored_n);
+		radiant_ble_ecomp_svc_kick();
+	}
+}
+
+static int send_stored(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+		       const struct radiant_ble_ecomp_msg *m)
+{
+	struct bt_gatt_notify_params p = {
+		.attr = attr,
+		.data = m->data,
+		.len = m->len,
+		.func = stored_sent,
+		.user_data = (void *)(intptr_t)atomic_get(&stored_epoch),
+	};
+	int err;
+
+	if (atomic_get(&stored_n) >= STORED_MAX) {
+		return -EAGAIN;   /* stored_sent kicks */
+	}
+	(void)atomic_inc(&stored_n);
+	err = bt_gatt_notify_cb(conn, &p);
+	if (err != 0) {
+		(void)atomic_dec(&stored_n);
+	}
+	return err == -ENOMEM ? -EAGAIN : (err != 0 ? -EIO : 0);
+}
+
 /* The connection of a message taken for link index `link` while it carried
  * connection number `gen`: referenced, or NULL when that connection is
  * gone (the message is dropped). Under the lock. */
@@ -539,7 +580,8 @@ static struct bt_conn *conn_of(uint8_t link, uint32_t gen)
 	return bt_conn_ref(conns[link]);
 }
 
-/* 0 sent (or dropped: nobody to send it to), -EAGAIN keep and retry.
+/* 0 sent (or dropped: nobody to send it to), -EAGAIN keep and retry, -EIO
+ * a stored record's notification that cannot be sent.
  * `conn` is referenced (NULL: to every subscriber). */
 static int send_one(struct bt_conn *conn, const struct radiant_ble_ecomp_msg *m)
 {
@@ -547,7 +589,7 @@ static int send_one(struct bt_conn *conn, const struct radiant_ble_ecomp_msg *m)
 	int err;
 
 	if (attr == NULL) {
-		return 0;
+		return radiant_ble_ecomp_is_stored(m) ? -EIO : 0;
 	}
 	/* a send to one link skips ccc_match: the level is checked here */
 	if (conn != NULL &&
@@ -555,7 +597,10 @@ static int send_one(struct bt_conn *conn, const struct radiant_ble_ecomp_msg *m)
 				    indicates(m->chr) ? BT_GATT_CCC_INDICATE
 						      : BT_GATT_CCC_NOTIFY) ||
 	     !level_ok(conn, m->chr))) {
-		return 0;
+		return radiant_ble_ecomp_is_stored(m) ? -EIO : 0;
+	}
+	if (radiant_ble_ecomp_is_stored(m)) {
+		return send_stored(conn, attr, m);
 	}
 	if (!indicates(m->chr)) {
 		err = bt_gatt_notify(conn, attr, m->data, m->len);
@@ -643,6 +688,7 @@ static void drain_fn(struct k_work *w)
 	uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN];
 	bool adv_changed = false;
 	bool do_sweep;
+	bool more;
 
 	ARG_UNUSED(w);
 	for (;;) {
@@ -685,6 +731,11 @@ static void drain_fn(struct k_work *w)
 			 * latest value, the next one replaces it */
 			LOG_WRN("Equipment Component: notification dropped");
 		}
+		if (r != 0) {
+			radiant_ble_ecomp_svc_lock();
+			radiant_ble_ecomp_not_sent(&ecomp, &pending);
+			radiant_ble_ecomp_svc_unlock();
+		}
 		tries = 0;
 		have_pending = false;
 	}
@@ -724,6 +775,9 @@ static void drain_fn(struct k_work *w)
 	}
 	/* 23.8: the service data follows the window */
 	radiant_ble_ecomp_svc_lock();
+	/* a history transfer that waited for the revocations goes on */
+	more = !have_pending && ecomp.racp_active && ecomp.unpair_n == 0u &&
+	       !ecomp.sweep;
 	if (ready && radiant_ble_ecomp_adv_flags(&ecomp) != adv_flags_sent) {
 		adv_flags_sent = radiant_ble_ecomp_adv_flags(&ecomp);
 		radiant_ble_ecomp_adv_data(&ecomp, sd);
@@ -732,6 +786,9 @@ static void drain_fn(struct k_work *w)
 	radiant_ble_ecomp_svc_unlock();
 	if (adv_changed && adv_cb != NULL) {
 		adv_cb(sd);
+	}
+	if (more) {
+		radiant_ble_ecomp_svc_kick();
 	}
 }
 

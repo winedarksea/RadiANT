@@ -313,6 +313,16 @@ struct radiant_strength {
 	struct radiant_strength_set sets[RADIANT_STRENGTH_STORED_SETS];
 	uint16_t nsets;
 
+	/* a BLE history transfer (6.2): the records still to send, as places
+	 * in att[] or sets[]; dropping a stored record moves them with it */
+	struct {
+		uint8_t ftype;         /* RADIANT_STRENGTH_FILTER_*, 0 none */
+		bool missed;           /* a record went before it was sent */
+		uint16_t next;
+		uint16_t end;
+		uint16_t att;          /* sets: the next attempt to look at */
+	} hist;
+
 	/* the schedule (4.6) */
 	uint32_t n;                /* the last message index picked */
 	uint32_t since1;           /* messages since page 1 */
@@ -471,28 +481,30 @@ int radiant_act_strength_live_encode(uint8_t flags, uint16_t sequence,
 				     const int16_t *samples, size_t nsamples,
 				     uint8_t n, uint8_t *out, size_t cap);
 
-/* BLE RACP for the kind's streams (6.2): the response code, or 0 after a
- * Report Number (its count went out through `number`). The records go out
- * through `emit` (which 1 Attempt, 2 Set), oldest first. `op` operators
- * as RACP; `has_operand_2` for within range. */
+/* BLE RACP for the kind's streams (6.2). `op` operators as RACP;
+ * `has_operand_2` for within range. A Report Number gives its count in
+ * `count` and returns Success; a Report selects the records and returns
+ * Success when there are any (else the response code), and _racp_next()
+ * then gives them one by one, one transfer at a time. */
 uint8_t radiant_act_strength_racp(struct radiant_act_core *c, uint8_t opcode,
 				  uint8_t op, uint8_t filter_type,
 				  uint16_t operand, bool has_operand_2,
-				  uint16_t operand_2, uint16_t mtu,
-				  radiant_strength_emit_fn emit,
-				  void (*number)(void *ctx, uint16_t count),
-				  void *ctx);
+				  uint16_t operand_2, uint16_t *count);
+/* The next record, whole, through `emit` (which 1 Attempt, 2 Set), oldest
+ * first: 0, or with none left the response code: Success, or Procedure Not
+ * Completed when the store dropped a selected record before its turn. */
+uint8_t radiant_act_strength_racp_next(struct radiant_act_core *c, uint16_t mtu,
+				       radiant_strength_emit_fn emit, void *ctx);
 
 /* ── The BLE binding (radiant_ble_ecomp.h) ──────────────────────────────────
  *
  * struct radiant_ble_ecomp_kind for this kind: { .data =
  * radiant_act_strength_ble_data, .racp = radiant_act_strength_ble_racp,
- * .user = the core }, and the kind's notify hook
+ * .racp_next = radiant_act_strength_ble_racp_next, .user = the core }, and the kind's notify hook
  * radiant_act_strength_ble_notify with user the struct radiant_ble_ecomp
  * (an app on the service glue may push through its own notify instead).
  * Stored records go out at ATT_MTU 23 (the binding's queue carries 20
- * bytes); a transfer the queue cannot hold whole answers Procedure Not
- * Completed. */
+ * bytes), one record at a time as the queue empties. */
 struct radiant_ble_ecomp;
 struct radiant_ble_ecomp_racp;
 int radiant_act_strength_ble_data(void *user, uint8_t which, uint8_t *out,
@@ -500,6 +512,9 @@ int radiant_act_strength_ble_data(void *user, uint8_t which, uint8_t *out,
 uint8_t radiant_act_strength_ble_racp(void *user, struct radiant_ble_ecomp *e,
 				      uint8_t link,
 				      const struct radiant_ble_ecomp_racp *req);
+uint8_t radiant_act_strength_ble_racp_next(void *user,
+					   struct radiant_ble_ecomp *e,
+					   uint8_t link);
 void radiant_act_strength_ble_notify(void *user, uint8_t which,
 				     const uint8_t *v, size_t len);
 

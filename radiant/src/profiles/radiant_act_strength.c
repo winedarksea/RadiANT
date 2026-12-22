@@ -708,6 +708,59 @@ static bool att_in_set(const struct radiant_strength_attempt *a,
 	       (uint32_t)a->id < (uint32_t)s->first_attempt + s->attempts;
 }
 
+/* Stored attempt `i` goes; a history transfer keeps its place. */
+static void drop_attempt(struct radiant_strength *s, uint16_t i)
+{
+	if (s->hist.ftype == RADIANT_STRENGTH_FILTER_ATTEMPT) {
+		if (i < s->hist.end) {
+			s->hist.end--;
+			if (i < s->hist.next) {
+				s->hist.next--;
+			} else {
+				s->hist.missed = true;
+			}
+		}
+	} else if (s->hist.ftype == RADIANT_STRENGTH_FILTER_SET) {
+		if (i < s->hist.att) {
+			s->hist.att--;
+		} else {
+			for (uint16_t k = s->hist.next; k < s->hist.end; k++) {
+				if (att_in_set(&s->att[i], &s->sets[k])) {
+					s->hist.missed = true;
+				}
+			}
+		}
+	}
+	memmove(&s->att[i], &s->att[i + 1u],
+		(s->natt - 1u - i) * sizeof(s->att[0]));
+	s->natt--;
+}
+
+/* The oldest stored set goes, with its attempts. */
+static void drop_oldest_set(struct radiant_strength *s)
+{
+	struct radiant_strength_set old = s->sets[0];
+	uint16_t i = 0;
+
+	while (i < s->natt) {
+		if (att_in_set(&s->att[i], &old)) {
+			drop_attempt(s, i);
+		} else {
+			i++;
+		}
+	}
+	if (s->hist.ftype == RADIANT_STRENGTH_FILTER_SET && s->hist.end > 0u) {
+		s->hist.end--;
+		if (s->hist.next > 0u) {
+			s->hist.next--;
+		} else {
+			s->hist.missed = true;
+		}
+	}
+	memmove(&s->sets[0], &s->sets[1], (s->nsets - 1u) * sizeof(s->sets[0]));
+	s->nsets--;
+}
+
 /* Strength._trim_store: the oldest set goes with its attempts, then the
  * oldest attempts beyond the cap. */
 static void trim_store(struct radiant_strength *s)
@@ -719,21 +772,10 @@ static void trim_store(struct radiant_strength *s)
 				   : RADIANT_STRENGTH_STORED_ATTEMPTS;
 
 	while (s->nsets > cap_sets) {
-		struct radiant_strength_set old = s->sets[0];
-		uint16_t k = 0;
-
-		memmove(&s->sets[0], &s->sets[1], (s->nsets - 1u) * sizeof(s->sets[0]));
-		s->nsets--;
-		for (uint16_t i = 0; i < s->natt; i++) {
-			if (!att_in_set(&s->att[i], &old)) {
-				s->att[k++] = s->att[i];
-			}
-		}
-		s->natt = k;
+		drop_oldest_set(s);
 	}
 	while (s->natt > cap_att) {
-		memmove(&s->att[0], &s->att[1], (s->natt - 1u) * sizeof(s->att[0]));
-		s->natt--;
+		drop_attempt(s, 0);
 	}
 }
 
@@ -741,8 +783,7 @@ static void store_attempt(struct radiant_strength *s,
 			  const struct radiant_strength_attempt *a)
 {
 	if (s->natt == RADIANT_STRENGTH_STORED_ATTEMPTS) {
-		memmove(&s->att[0], &s->att[1], (s->natt - 1u) * sizeof(s->att[0]));
-		s->natt--;
+		drop_attempt(s, 0);
 	}
 	s->att[s->natt++] = *a;
 	trim_store(s);
@@ -752,17 +793,7 @@ static void store_set(struct radiant_strength *s, const struct radiant_strength_
 {
 	if (s->nsets == RADIANT_STRENGTH_STORED_SETS) {
 		/* past the compile-time room: the model's cap rule first */
-		struct radiant_strength_set old = s->sets[0];
-		uint16_t k = 0;
-
-		memmove(&s->sets[0], &s->sets[1], (s->nsets - 1u) * sizeof(s->sets[0]));
-		s->nsets--;
-		for (uint16_t i = 0; i < s->natt; i++) {
-			if (!att_in_set(&s->att[i], &old)) {
-				s->att[k++] = s->att[i];
-			}
-		}
-		s->natt = k;
+		drop_oldest_set(s);
 	}
 	s->sets[s->nsets++] = *set;
 	trim_store(s);
@@ -1600,80 +1631,91 @@ static bool hook_records(struct radiant_act_core *c, struct radiant_act_proc *p,
 
 /* BLE RACP (Strength.kind_racp). */
 struct racp_ctx {
-	struct radiant_act_core *c;
+	const struct radiant_strength *s;
 	uint8_t ftype;
-	uint16_t mtu;
-	radiant_strength_emit_fn emit;
-	void *ctx;
-	uint32_t count;
+	uint32_t count;            /* records, a set's attempts with it */
+	uint16_t first;
+	uint16_t end;
 };
 
-static void racp_count(void *ctx, uint16_t i)
+static void racp_pick(void *ctx, uint16_t i)
 {
 	struct racp_ctx *r = ctx;
-	const struct radiant_strength *s = ST(r->c);
 
+	/* the records an operator takes are consecutive in the store: every
+	 * session, or one session's, whose IDs only rise */
+	if (r->count == 0u) {
+		r->first = i;
+	}
+	r->end = (uint16_t)(i + 1u);
 	r->count++;
 	if (r->ftype == RADIANT_STRENGTH_FILTER_SET) {
-		for (uint16_t k = 0; k < s->natt; k++) {
-			if (att_in_set(&s->att[k], &s->sets[i])) {
+		for (uint16_t k = 0; k < r->s->natt; k++) {
+			if (att_in_set(&r->s->att[k], &r->s->sets[i])) {
 				r->count++;
 			}
 		}
 	}
 }
 
-static void racp_send(void *ctx, uint16_t i)
-{
-	struct racp_ctx *r = ctx;
-	const struct radiant_strength *s = ST(r->c);
-
-	if (r->ftype == RADIANT_STRENGTH_FILTER_ATTEMPT) {
-		(void)radiant_act_strength_attempt_record(r->c, &s->att[i], true, r->mtu,
-							  r->emit, r->ctx);
-		return;
-	}
-	for (uint16_t k = 0; k < s->natt; k++) {
-		if (att_in_set(&s->att[k], &s->sets[i])) {
-			(void)radiant_act_strength_attempt_record(r->c, &s->att[k], true,
-								  r->mtu, r->emit, r->ctx);
-		}
-	}
-	(void)radiant_act_strength_set_record(r->c, &s->sets[i], true, r->mtu, r->emit,
-					      r->ctx);
-}
-
 uint8_t radiant_act_strength_racp(struct radiant_act_core *c, uint8_t opcode,
 				  uint8_t op, uint8_t filter_type,
 				  uint16_t operand, bool has_operand_2,
-				  uint16_t operand_2, uint16_t mtu,
-				  radiant_strength_emit_fn emit,
-				  void (*number)(void *ctx, uint16_t count),
-				  void *ctx)
+				  uint16_t operand_2, uint16_t *count)
 {
-	struct racp_ctx r = { c, filter_type, mtu, emit, ctx, 0 };
-	int n;
+	struct radiant_strength *s = ST(c);
+	struct racp_ctx r = { s, filter_type, 0, 0, 0 };
 
 	if (filter_type != RADIANT_STRENGTH_FILTER_ATTEMPT &&
 	    filter_type != RADIANT_STRENGTH_FILTER_SET) {
 		return 9u;  /* Operand Not Supported */
 	}
-	n = select_records(c, filter_type, op, operand, has_operand_2, operand_2, true,
-			   NULL, NULL);
-	if (n < 0) {
+	if (select_records(c, filter_type, op, operand, has_operand_2, operand_2, true,
+			   racp_pick, &r) < 0) {
 		return 4u;  /* Operator Not Supported */
 	}
 	if (opcode == RADIANT_ACT_RACP_REPORT_NUMBER) {
-		(void)select_records(c, filter_type, op, operand, has_operand_2,
-				     operand_2, true, racp_count, &r);
-		if (number != NULL) {
-			number(ctx, (uint16_t)(r.count > 0xFFFFu ? 0xFFFFu : r.count));
-		}
-		return 0u;
+		*count = (uint16_t)(r.count > 0xFFFFu ? 0xFFFFu : r.count);
+		return RADIANT_ACT_RACP_SUCCESS;
 	}
-	(void)select_records(c, filter_type, op, operand, has_operand_2, operand_2, true,
-			     racp_send, &r);
-	return n > 0 ? RADIANT_ACT_RACP_SUCCESS : RADIANT_ACT_RACP_NO_RECORDS;
+	if (r.count == 0u) {
+		return RADIANT_ACT_RACP_NO_RECORDS;
+	}
+	s->hist.ftype = filter_type;
+	s->hist.missed = false;
+	s->hist.next = r.first;
+	s->hist.end = r.end;
+	s->hist.att = 0;
+	return RADIANT_ACT_RACP_SUCCESS;
+}
+
+uint8_t radiant_act_strength_racp_next(struct radiant_act_core *c, uint16_t mtu,
+				       radiant_strength_emit_fn emit, void *ctx)
+{
+	struct radiant_strength *s = ST(c);
+
+	if (s->hist.ftype == 0u || s->hist.next >= s->hist.end) {
+		s->hist.ftype = 0;
+		return s->hist.missed ? 8u /* Procedure Not Completed */
+				      : RADIANT_ACT_RACP_SUCCESS;
+	}
+	if (s->hist.ftype == RADIANT_STRENGTH_FILTER_ATTEMPT) {
+		(void)radiant_act_strength_attempt_record(c, &s->att[s->hist.next++],
+							  true, mtu, emit, ctx);
+		return 0;
+	}
+	/* a set's attempts, oldest first, then the set */
+	for (uint16_t k = s->hist.att; k < s->natt; k++) {
+		if (att_in_set(&s->att[k], &s->sets[s->hist.next])) {
+			s->hist.att = (uint16_t)(k + 1u);
+			(void)radiant_act_strength_attempt_record(c, &s->att[k], true,
+								  mtu, emit, ctx);
+			return 0;
+		}
+	}
+	(void)radiant_act_strength_set_record(c, &s->sets[s->hist.next++], true, mtu,
+					      emit, ctx);
+	return 0;
 }
 
 /* ── The schedule (4.6) ─────────────────────────────────────────────────── */
@@ -2315,53 +2357,34 @@ static void ble_stored(void *ctx, uint8_t which, const uint8_t *v, size_t len)
 	(void)radiant_ble_ecomp_stored(b->e, b->link, which, v, len);
 }
 
-static void ble_count(void *ctx, uint8_t which, const uint8_t *v, size_t len)
-{
-	(void)which;
-	(void)v;
-	(void)len;
-	(*(uint32_t *)ctx)++;
-}
-
-static void ble_number(void *ctx, uint16_t count)
-{
-	struct ble_racp *b = ctx;
-
-	radiant_ble_ecomp_racp_number(b->e, b->link, count);
-}
-
 uint8_t radiant_act_strength_ble_racp(void *user, struct radiant_ble_ecomp *e,
 				      uint8_t link,
 				      const struct radiant_ble_ecomp_racp *req)
 {
-	struct radiant_act_core *c = user;
-	struct ble_racp b = { e, link };
-	uint32_t dropped = e->dropped;
-	uint8_t code;
-
-	if (req->opcode == RADIANT_ACT_RACP_REPORT) {
-		/* the reply must fit the queue whole, with its response: one
-		 * that would not is answered Procedure Not Completed with
-		 * nothing sent */
-		uint32_t need = 0;
-
-		code = radiant_act_strength_racp(c, req->opcode, req->op,
+	uint16_t count = 0;
+	uint8_t code = radiant_act_strength_racp(user, req->opcode, req->op,
 						 req->filter_type,
 						 req->has_operand ? req->operand : 0u,
-						 req->has_operand_2, req->operand_2, 23,
-						 ble_count, NULL, &need);
-		if ((code == RADIANT_ACT_RACP_SUCCESS) &&
-		    (uint32_t)e->q_n + need + 1u > RADIANT_BLE_ECOMP_QUEUE) {
-			return 8u;
-		}
+						 req->has_operand_2, req->operand_2,
+						 &count);
+
+	if (code != RADIANT_ACT_RACP_SUCCESS) {
+		return code;
 	}
-	code = radiant_act_strength_racp(c, req->opcode, req->op, req->filter_type,
-					 req->has_operand ? req->operand : 0u,
-					 req->has_operand_2, req->operand_2, 23,
-					 ble_stored, ble_number, &b);
-	if (code != 0u && e->dropped != dropped) {
-		return 8u;  /* Procedure Not Completed: the queue was full */
+	if (req->opcode == RADIANT_ACT_RACP_REPORT_NUMBER) {
+		radiant_ble_ecomp_racp_number(e, link, count);
+	} else {
+		radiant_ble_ecomp_racp_stream(e, link);
 	}
-	return code;
+	return 0;
+}
+
+uint8_t radiant_act_strength_ble_racp_next(void *user,
+					   struct radiant_ble_ecomp *e,
+					   uint8_t link)
+{
+	struct ble_racp b = { e, link };
+
+	return radiant_act_strength_racp_next(user, 23, ble_stored, &b);
 }
 #endif /* CONFIG_RADIANT_BLE_ECOMP */

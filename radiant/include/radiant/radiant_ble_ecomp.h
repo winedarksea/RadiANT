@@ -110,6 +110,7 @@ uint16_t radiant_ble_ecomp_chr_alias(uint8_t chr, uint8_t kind);
 #define RADIANT_BLE_ECOMP_RACP_OPERATOR_UNSUPPORTED 4u
 /* The SIG operator Null, Abort's only operator. */
 #define RADIANT_BLE_ECOMP_RACP_OP_NULL            0u
+#define RADIANT_BLE_ECOMP_RACP_NOT_COMPLETED      8u
 #define RADIANT_BLE_ECOMP_RACP_OPERAND_UNSUPPORTED 9u
 
 /* Advertising service data flags (23.8). */
@@ -197,12 +198,18 @@ struct radiant_ble_ecomp_kind {
 	 * read: its length, or 0 (an empty value). */
 	int (*data)(void *user, uint8_t which, uint8_t *out, size_t cap);
 	/* A RACP request whose filter type names one of the kind's streams
-	 * (0x10 onwards): the RACP response code. Its stored records go out
-	 * through radiant_ble_ecomp_stored() during the call, to the
-	 * requester only (23.6). NULL: Operand Not Supported. 0: the hook
-	 * answered itself (a Report Number's count), no response code. */
+	 * (0x10 onwards): the RACP response code. NULL: Operand Not
+	 * Supported. 0: no response code now - the hook answered itself (a
+	 * Report Number's count, radiant_ble_ecomp_racp_number()), or began
+	 * a transfer (radiant_ble_ecomp_racp_stream()). */
 	uint8_t (*racp)(void *user, struct radiant_ble_ecomp *e, uint8_t link,
 			const struct radiant_ble_ecomp_racp *req);
+	/* The next record of that transfer, asked for each time the queue is
+	 * empty: queue all of its notifications with
+	 * radiant_ble_ecomp_stored() and return 0, or with none left return
+	 * the response code. */
+	uint8_t (*racp_next)(void *user, struct radiant_ble_ecomp *e,
+			     uint8_t link);
 	void *user;
 };
 
@@ -245,8 +252,11 @@ struct radiant_ble_ecomp {
 	uint8_t req_link;
 	uint8_t req_slot;
 
-	/* A RACP report of events in progress: sent as the queue drains. */
+	/* A RACP report in progress: sent as the queue drains. Events are in
+	 * racp_pages; the kind's records (racp_stream) come from its
+	 * racp_next hook, one whole record into the empty queue at a time. */
 	bool racp_active;
+	bool racp_stream;
 	uint8_t racp_link;
 	uint8_t racp_opcode;
 	uint8_t racp_n;
@@ -357,12 +367,23 @@ int radiant_ble_ecomp_notify_data(struct radiant_ble_ecomp *e, uint8_t which,
 				  const uint8_t *v, size_t len);
 int radiant_ble_ecomp_stored(struct radiant_ble_ecomp *e, uint8_t link,
 			     uint8_t which, const uint8_t *v, size_t len);
+/* The kind's racp hook begins a transfer of stored records to `link` (it
+ * then returns 0): the records come from racp_next. */
+void radiant_ble_ecomp_racp_stream(struct radiant_ble_ecomp *e, uint8_t link);
+/* True for a notification of a stored record. */
+bool radiant_ble_ecomp_is_stored(const struct radiant_ble_ecomp_msg *m);
+/* The glue could not send `m`: a transfer it belonged to ends with
+ * Procedure Not Completed (Success means that every record was sent). */
+void radiant_ble_ecomp_not_sent(struct radiant_ble_ecomp *e,
+				const struct radiant_ble_ecomp_msg *m);
 /* A kind's Report Number answer (its racp hook then returns 0). */
 void radiant_ble_ecomp_racp_number(struct radiant_ble_ecomp *e, uint8_t link,
 				  uint16_t count);
 
-/* The glue's drain: the next message (false: none), after the RACP
- * transfer moved what fits. `pop_unpair`: the next bond to delete. */
+/* The glue's drain: the next message (false: none). What is queued goes
+ * first, a RACP transfer in progress when the queue is empty; a transfer of
+ * the kind's records waits while a bond is to be deleted. `pop_unpair`: the
+ * next bond to delete. */
 bool radiant_ble_ecomp_pop(struct radiant_ble_ecomp *e,
 			   struct radiant_ble_ecomp_msg *out);
 bool radiant_ble_ecomp_pop_unpair(struct radiant_ble_ecomp *e,

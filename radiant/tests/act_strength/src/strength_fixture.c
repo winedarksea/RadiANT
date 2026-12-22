@@ -70,6 +70,7 @@ void rig_init(struct rig *r, uint32_t features,
 	r->st.user = &r->e;
 	r->kind.data = radiant_act_strength_ble_data;
 	r->kind.racp = radiant_act_strength_ble_racp;
+	r->kind.racp_next = radiant_act_strength_ble_racp_next;
 	r->kind.user = &r->core;
 	radiant_ble_ecomp_init(&r->e, &app, &r->kind, &io);
 	zassert_ok(radiant_act_core_init(&r->core, &cfg,

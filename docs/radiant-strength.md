@@ -817,6 +817,14 @@ came next).
   for connections, RadiANT for data out (owner ruling 2026-12-17). A page
   naming an earlier session is additive, if a RadiANT-only logger ever
   needs it.
+- **RadiANT fetches the newest few attempts; the full history is fetched
+  over BLE** (owner ruling 2026-12-22). A RadiANT reply is queued whole, and
+  the queue holds 32 pages: a longer reply is refused with *Procedure not
+  completed* (8) and no records. An attempt takes a head page and a page for
+  each detail the device has, so about six attempts of a device with four
+  detail pages fit, or one short set. The very first attempt can be asked
+  for with *first*, and nothing in between. RACP over BLE has no such limit
+  (section 6.2).
 - A stored record that the device has since overwritten is answered *no
   records*. It is never filled in from totals.
 - The storage limit is declared in sets and in attempts (declaration 23).
@@ -1107,8 +1115,29 @@ filter-type byte names the stream, and without it they mean events.
   group. That is BLE's alone: RadiANT history is of the current session
   (section 4.6, owner ruling 2026-12-17).
 - A request for records that have been overwritten is answered *No
-  records found* (6). If storage moves on during a transfer, the transfer
-  ends with *Procedure not completed* (8).
+  records found* (6).
+- **A reply can be as long as the store** (owner ruling 2026-12-22). The
+  device reads the records from its store as the link takes them. It sends
+  the response code after the last one: *Success* only if every selected
+  record was sent.
+- The request selects the records. One stored during the transfer is not
+  part of it: the client had it live. One overwritten before its turn is
+  left out, the others are still sent, each once, and the transfer ends
+  with *Procedure not completed* (8). A set overwritten during its own
+  attempts ends the same way: its attempts already sent stand, its set
+  record never comes. A client that gets 8 may ask again.
+- A record, once begun, is sent whole, as it was when it was begun, and
+  no other record, live or stored, goes between its notifications on that
+  link (*Reassembly*, above). Between two stored records everything live
+  goes first, so a live value waits behind one stored record at most.
+- One transfer runs at a time. Another request, from any client, is
+  answered with the ATT error *Procedure Already in Progress* (`0xFE`).
+  *Abort* from the client that asked ends the transfer after the record
+  begun, with the response to the *Abort* alone; another client's *Abort*
+  does not touch it. It also ends, with no response, when the link goes, is
+  no longer encrypted, or loses its bond or its controller slot. A client
+  that has not subscribed to the record's characteristic, or whose link
+  takes nothing for a second, gets *Procedure not completed*.
 - *Report number* counts the records a *report* with the same operand
   would send, attempt and set records alike.
 
