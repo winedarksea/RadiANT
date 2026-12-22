@@ -814,7 +814,9 @@ min_scenarios: 96
 # radiant.act_strength.history +2, radiant.ble_ecomp +8: 32203 + 10.
 # 2026-12-22 (wip/ec-9g, bluefin e9gf): the scheduler and gate fixes, +5 in 13 radiant.unit
 # scenarios with a floor, radiant.unit.diag +7, +1 in the four radiant.gate scenarios: 32213 + 76.
-min_testcases: 32289
+# 2026-12-22 (wip/ec-9i, bluefin e9if): the ride and the merge cap, +2 in the 14 radiant.unit
+# scenarios with a floor that run test_sched.c: 32289 + 28.
+min_testcases: 32317
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -898,7 +900,8 @@ min_testcases: 32289
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit: 1763
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit: 1765
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -940,7 +943,8 @@ min_cases.radiant.unit: 1763
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.sec_modes: 1763
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.sec_modes: 1765
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -982,7 +986,8 @@ min_cases.radiant.unit.sec_modes: 1763
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.no_pairing: 1686
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.no_pairing: 1688
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -1033,7 +1038,8 @@ min_cases.radiant.unit.no_pairing: 1686
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.pairing_no_rng: 1750
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.pairing_no_rng: 1752
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1257,7 +1263,8 @@ min_cases.treadmill.energy: 16
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.ack_faults: 1772
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.ack_faults: 1774
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -1315,7 +1322,8 @@ min_cases.radiant.unit.ack_faults: 1772
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +7 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend; burst air by phase, own-booking refusals).
-min_cases.radiant.unit.diag: 1790
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.diag: 1792
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -1496,7 +1504,8 @@ min_cases.scale.wss: 13
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.rules_outputs_off: 1757
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.rules_outputs_off: 1759
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -1753,7 +1762,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.provenance: 1990
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.provenance: 1992
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -1794,7 +1804,8 @@ min_cases.radiant.unit.provenance: 1990
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.provenance_psa: 1871
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.provenance_psa: 1873
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -1818,7 +1829,8 @@ min_cases.radiant.unit.provenance_psa: 1871
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.provenance_ble: 1991
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.provenance_ble: 1993
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
 # plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
@@ -1833,7 +1845,8 @@ min_cases.radiant.unit.provenance_ble: 1991
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.provenance_lobj: 1997
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.provenance_lobj: 1999
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -1877,7 +1890,8 @@ min_cases.radiant.cps: 41
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.multi_addr: 1771
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.multi_addr: 1773
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
@@ -1903,7 +1917,8 @@ min_cases.radiant.ble_source: 21
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.matter_bike_light: 1765
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.matter_bike_light: 1767
 # radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
 # CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
 # are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
@@ -1933,7 +1948,8 @@ min_cases.radiant.api.fast_offset: 220
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +3 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none. test_sched.c 1: a burst's transmit books its own air only alone).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +5 (test_sched.c: latching, a starved sweep, a booking that waits, turns on a booking backend).
-min_cases.radiant.unit.mpsl_ext: 1772
+# 2026-12-22 (bluefin e9if, wip/ec-9i): +2 (test_sched.c: three slots inside one lead, a pair held at the merge cap).
+min_cases.radiant.unit.mpsl_ext: 1774
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
