@@ -37,6 +37,11 @@ bool eq_call_parse(const uint8_t *ad, size_t len)
 	return false;
 }
 
+uint16_t eq_call_scan_interval(const struct eq_call *c)
+{
+	return c->any ? EQ_CALL_SCAN_INTERVAL_FAST : EQ_CALL_SCAN_INTERVAL;
+}
+
 void eq_call_reset(struct eq_call *c)
 {
 	memset(c, 0, sizeof(*c));

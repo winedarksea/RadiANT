@@ -1007,6 +1007,25 @@ ZTEST(rm_ble, test_call_parse)
 	zassert_false(eq_call_parse(NULL, 0));
 }
 
+/* The call scan leaves the RadiANT master its slots until a remote calls,
+ * and is dense only while calls are collected. */
+ZTEST(rm_ble, test_call_scan_interval)
+{
+	static const uint8_t a1[7] = { 1, 1, 2, 3, 4, 5, 0xC0 };
+	uint8_t out[7];
+	struct eq_call c;
+
+	eq_call_reset(&c);
+	zassert_equal(eq_call_scan_interval(&c), EQ_CALL_SCAN_INTERVAL);
+	zassert_true(EQ_CALL_SCAN_WINDOW * 10u <= EQ_CALL_SCAN_INTERVAL, "a tenth of the air");
+	zassert_not_equal((EQ_CALL_SCAN_INTERVAL * 5u / 8u) % 250u, 0u,
+			  "never in step with an 8190-count listener");
+	eq_call_heard(&c, 100, a1);
+	zassert_equal(eq_call_scan_interval(&c), EQ_CALL_SCAN_INTERVAL_FAST);
+	zassert_equal(eq_call_decide(&c, 1100, out), EQ_CALL_TAKE);
+	zassert_equal(eq_call_scan_interval(&c), EQ_CALL_SCAN_INTERVAL, "the next window");
+}
+
 ZTEST(rm_ble, test_call_collect)
 {
 	static const uint8_t a1[7] = { 0, 1, 2, 3, 4, 5, 6 };

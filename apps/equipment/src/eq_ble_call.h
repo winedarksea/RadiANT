@@ -42,6 +42,19 @@ struct eq_call {
 	int64_t t0;
 };
 
+/* The call scan, in 0.625 ms. While nobody has called: 30 ms every 300 ms,
+ * so a RadiANT master at 120 Hz keeps about 85 % of its slots (4 to 5 of each
+ * 36 lost) for the RadiANT remotes and gear changers that pair in the same
+ * window; a remote that advertises every 30-60 ms is heard within 2.5 s at
+ * P99. 300 ms and not 250 or 500: an 8190-count listener (250 ms) is never
+ * covered twice running. While a call is being collected (EQ_CALL_COLLECT_MS)
+ * and answered: 30 ms every 60 ms, so a second remote that calls is heard
+ * (5.5) and the connection is made at once. */
+#define EQ_CALL_SCAN_WINDOW        48u
+#define EQ_CALL_SCAN_INTERVAL      480u
+#define EQ_CALL_SCAN_INTERVAL_FAST 96u
+uint16_t eq_call_scan_interval(const struct eq_call *c);
+
 void eq_call_reset(struct eq_call *c);
 /* A call heard from `addr` (type byte then 6 bytes). */
 void eq_call_heard(struct eq_call *c, int64_t now, const uint8_t addr[7]);

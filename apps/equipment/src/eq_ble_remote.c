@@ -14,7 +14,9 @@
  *
  * What it does, from a 250 ms work item:
  *   - In a remote window: a passive scan for the pairing call (service data
- *     under alias 0x0007), collected for 1 s (eq_ble_call.c). One remote:
+ *     under alias 0x0007), 30 ms every 300 ms until one is heard, then
+ *     30 ms every 60 ms while calls are collected for 1 s (eq_ble_call.h:
+ *     a RadiANT remote may be pairing in the same window). One remote:
  *     connect, and ask for encryption; the service's pairing hooks take the
  *     bond. Two: neither (5.5).
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
@@ -52,6 +54,7 @@ LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 static struct eq_glue *glue;
 static struct eq_call call;
 static bool scanning;            /* our call scan */
+static uint16_t scan_interval;   /* its interval, 0.625 ms */
 static bool auto_on;             /* bt_conn_le_create_auto pending */
 static bool create_on;           /* a bt_conn_le_create pending */
 static struct bt_conn *creating;
@@ -103,18 +106,29 @@ static void window_step(int64_t now)
 {
 	uint8_t a[7];
 	enum eq_call_verdict v;
+	uint16_t want;
 	int rc;
 
 	auto_stop();
 	if (create_on) {
 		return;
 	}
+	(void)eq_lock();
 	if (!scanning) {
 		eq_call_reset(&call);
+	}
+	want = eq_call_scan_interval(&call);
+	eq_unlock();
+	if (scanning && want != scan_interval) {
+		scan_stop();            /* the calls collected so far stay */
+	}
+	if (!scanning) {
 		rc = bt_le_scan_start(BT_LE_SCAN_PARAM(BT_LE_SCAN_TYPE_PASSIVE,
-						       BT_LE_SCAN_OPT_NONE, 0x0060, 0x0030),
+						       BT_LE_SCAN_OPT_NONE, want,
+						       EQ_CALL_SCAN_WINDOW),
 				      on_scan);
 		scanning = rc == 0;
+		scan_interval = want;
 		if (rc != 0) {
 			LOG_WRN("BLE remote: scan %d", rc);
 		}
@@ -135,7 +149,11 @@ static void window_step(int64_t now)
 
 		memcpy(peer.a.val, &a[1], 6);
 		scan_stop();
-		rc = bt_conn_le_create(&peer, BT_CONN_LE_CREATE_CONN, conn_param(), &creating);
+		rc = bt_conn_le_create(&peer,
+				       BT_CONN_LE_CREATE_PARAM(BT_CONN_LE_OPT_NONE,
+							       EQ_CALL_SCAN_INTERVAL_FAST,
+							       EQ_CALL_SCAN_WINDOW),
+				       conn_param(), &creating);
 		create_on = rc == 0;
 		if (rc != 0) {
 			LOG_WRN("BLE remote: connect %d", rc);
