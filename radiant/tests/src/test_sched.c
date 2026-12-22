@@ -5172,6 +5172,32 @@ ZTEST(radiant_sched, test_a_booking_waits_for_the_neighbours_next_slot)
 	}
 }
 
+/*
+ * MORE OPERATIONS THAN SESSIONS (bench 2026-12-20..22, about half the runs).
+ * FE-C and strength less than one arm lead apart, and the light drifting through
+ * both: for the 8 to 20 s that all three lie inside one lead, the last had no
+ * session to be booked in and expired every time, however far apart the frames
+ * were. It has to ride the grant of the one in front (join_ride()), and a sweep
+ * chunk has to end early enough to book what does not. 45 s, one whole pass of
+ * the light. Before: 5 to 33 slots lost at these phases.
+ */
+ZTEST(radiant_sched, test_three_slots_inside_one_lead_are_all_served)
+{
+	static const uint32_t offs[] = {10000u, 17500u, 110000u, 116000u};
+
+	for (uint32_t scan = 0u; scan < 2u; scan++) {
+		for (size_t i = 0u; i < ARRAY_SIZE(offs); i++) {
+			struct starve_result r;
+
+			starve_measure(offs[i], 0x7u, scan != 0u, &r);
+			starve_print(0x7u, scan != 0u, offs[i], &r);
+			zassert_true(r.lost[0] + r.lost[1] + r.lost[2] <= 2u,
+				     "sweep %u fe+%u: lost %u %u %u", scan, offs[i],
+				     r.lost[0], r.lost[1], r.lost[2]);
+		}
+	}
+}
+
 /* Three tracked, no sweep: no channel loses 16 in a row (a search,
  * RADIANT_CHANNEL_DENY_TO_SEARCH) as the light drifts through the pair. */
 ZTEST(radiant_sched, test_three_tracked_channels_without_a_sweep_lose_no_run)

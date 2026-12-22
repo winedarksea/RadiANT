@@ -2966,7 +2966,11 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 	g.cur_bk = bk_idx;
 	g.cur_elastic = (req->flags & RADIANT_RX_ELASTIC) != 0u;
 	g.cur_rides = bk_idx < 0 && in_held;
-	g.held_tail_end = 0u;
+	/* An arm riding the held grant leaves it held, so another can ride
+	 * behind it: gate_acquire() serves any arm whose air ends inside. */
+	if (!g.cur_rides) {
+		g.held_tail_end = 0u;
+	}
 	if (bk_idx >= 0) {
 		g.bstats.hits++;
 	} else if (g.caps.booking && !g.cur_elastic) {

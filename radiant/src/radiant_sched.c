@@ -706,6 +706,74 @@ static void bk_drop_join(uint8_t ch)
 }
 
 /*
+ * MORE OPERATIONS THAN SESSIONS. The gate has two, and one is free for the next
+ * request only once the operation it carries has run; that request then needs a
+ * whole lead. So of three operations inside about one lead the last can have no
+ * request of its own, however far apart they are, and it expired every period
+ * until drift parted them. The one that follows c must then ride c's grant, as
+ * one within RADIANT_SCHED_JOIN_GAP_US does.
+ *
+ * Returns the operation to take in past `end` (c's air, joiners included), or -1
+ * if every operation that follows can still be booked for itself.
+ */
+static int join_ride(uint8_t c, radiant_time_t open, radiant_time_t end)
+{
+	const radiant_time_t now = radiant_radio_now();
+	radiant_time_t       free_at = (s.ch[c].kind == (uint8_t)SLOT_TX) ?
+					       s.ch[c].t_start : s.ch[c].t_end;
+	radiant_time_t       m_end;
+	bool                 waits = false;
+	int                  first = -1;
+	int                  second = -1;
+
+	/* A booking still to run has the other session. */
+	for (uint32_t i = 0u; i < RADIANT_SCHED_BOOK_MAX; i++) {
+		if (s.bk[i].used && s.bk[i].open > now) {
+			waits = true;
+			free_at = t_min(free_at, s.bk[i].close);
+		}
+	}
+	free_at = t_fwd(free_at, arm_lead() + RADIANT_SCHED_BOOK_TAIL_US);
+	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		const struct sched_slot *m = &s.ch[k];
+
+		if ((uint8_t)k == c || !slot_bounded(m) || m->in_flight ||
+		    m->t_start < end || m->t_start >= free_at || is_booked(m)) {
+			continue;
+		}
+		if (first < 0 || m->t_start < s.ch[first].t_start) {
+			first = (int)k;
+		}
+	}
+	if (first < 0) {
+		return -1;
+	}
+	m_end = t_fwd(slot_air_end(&s.ch[first]), RADIANT_SCHED_JOIN_SLACK_US);
+	for (uint32_t k = 0u; !waits && k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		const struct sched_slot *m = &s.ch[k];
+
+		/* One close behind the first joins the first's own booking. */
+		if ((uint8_t)k != c && slot_bounded(m) && !m->in_flight &&
+		    m->t_start >= t_fwd(m_end, RADIANT_SCHED_JOIN_GAP_US) &&
+		    m->t_start < free_at) {
+			second = (int)k;
+			break;
+		}
+	}
+	if ((!waits && second < 0) || m_end - open > RADIANT_SCHED_JOIN_MAX_US) {
+		return -1;
+	}
+	/* Not over air another booking holds: the whole request would be refused. */
+	for (uint32_t i = 0u; i < RADIANT_SCHED_BOOK_MAX; i++) {
+		if (s.bk[i].used && s.bk[i].open > open &&
+		    s.bk[i].open < t_fwd(m_end, RADIANT_SCHED_JOIN_GAP_US)) {
+			return -1;
+		}
+	}
+	return first;
+}
+
+/*
  * PHASE 3C R1 JOIN. Extends an operation's air past committed operations that
  * start within RADIANT_SCHED_JOIN_GAP_US of it, so they ride its grant instead
  * of being refused. Chains. Returns air_end unchanged if none joins.
@@ -713,6 +781,7 @@ static void bk_drop_join(uint8_t ch)
 static radiant_time_t join_end(uint8_t c, radiant_time_t open, radiant_time_t air_end)
 {
 	radiant_time_t end = air_end;
+	int            ride;
 	bool           grew = true;
 
 	while (grew) {
@@ -731,6 +800,14 @@ static radiant_time_t join_end(uint8_t c, radiant_time_t open, radiant_time_t ai
 				continue;
 			}
 			end = m_end;
+			grew = true;
+		}
+		if (grew) {
+			continue;
+		}
+		ride = join_ride(c, open, end);
+		if (ride >= 0) {
+			end = t_fwd(slot_air_end(&s.ch[ride]), RADIANT_SCHED_JOIN_SLACK_US);
 			grew = true;
 		}
 	}
@@ -2821,7 +2898,12 @@ static enum step arm_next(radiant_time_t earliest)
 						 : k1->t_end;
 				c1_end += (radiant_time_t)k1->follow_on_us;
 				c2 = next_committed(k1->t_start + 1u, c1);
-				if (c2 >= 0 && !is_booked(&s.ch[c2]) &&
+				/* One that has its air needs no request: the test is for
+				 * the first that does. */
+				while (c2 >= 0 && is_booked(&s.ch[c2])) {
+					c2 = next_committed(s.ch[c2].t_start + 1u, c1);
+				}
+				if (c2 >= 0 &&
 				    t_fwd(c1_end, book_lead()) >
 					    t_back(s.ch[c2].t_start, arm_lead())) {
 					radiant_time_t r1 = t_back(
