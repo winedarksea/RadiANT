@@ -998,8 +998,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7). The booking-notice
-  change in decision 8, the ride in decision 9 and the burst-air rule in
-  decision 10 are **Proposed**: built, waiting for the owner.
+  change in decision 8, the ride in decision 9 and the burst-air rules in
+  decisions 10 and 11 are **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1053,10 +1053,19 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      that are known. It also left the burst's air out beside a neighbour near
      *now*, since that one might be back a period later, when the booking ran.
      Bookings are now made about a lead ahead (decision 8), so such a neighbour
-     is over before the burst, and with one near now no booking a period ahead
-     is made. The scan tail keeps the check. In the scheduler simulation (three
-     tracked channels and a sweep, not on air) 81 % of commands get through at
-     the first attempt instead of 74 %.
+     is over before the burst, and with one near now a booking a period ahead is
+     hardly ever made. The scan tail keeps the check. In the scheduler simulation
+     (three tracked channels and a sweep, not on air) 80 % of commands get
+     through at the first attempt instead of 74 %.
+  11. **Proposed 2026-12-22:** a booking that carries operations of more than one
+     channel also holds the air of a burst on any of them (`burst_end()`). It
+     asked for the join alone, or, led by a neighbour that has no bursts, for
+     that one's needs, so a burst beside a neighbour within about 2.5 ms ended
+     after packet 0 or 1 on every slot the two share. Not if an operation
+     outside the booking is in the way, or past the 30 ms of a joined request.
+     In the same simulation 87 % get through at the first attempt, and 91 %
+     instead of 51 % with the neighbour 1.3 to 2.2 ms behind. The cost: a longer
+     request beside such a neighbour, which MPSL may refuse more often.
 - **Why:** Under Thread, MPSL refuses extensions and grants requests placed
   with a full lead, so a tracked slot can only
   depend on a request placed with notice. A second session lets that notice run

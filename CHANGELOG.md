@@ -212,6 +212,10 @@ reads.
   keeps back the air the command's later packets need, so more commands get
   through at the first attempt (ADR 0021, proposed).
 
+- On MPSL builds a command to a component gets through when another sensor's slot
+  lies within about 2.5 ms of the component's. Its later packets had no air, on
+  every slot the two share (ADR 0021, proposed).
+
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are
   booked later, but still with full notice (ADR 0021, proposed).
