@@ -322,6 +322,7 @@
           "attrs": {"mode": "MODE_AUTOMATIC"},
           "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}
         },
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
         {"do": "local", "call": "automatic_change", "args": [100, 16], "expect": {"returns": true}},
         {
           "do": "advance",
@@ -359,6 +360,7 @@
       "device": "fan-three-speed",
       "steps": [
         {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
         {"do": "local", "call": "local_speed", "args": [100]},
         {
           "do": "advance",
@@ -386,6 +388,33 @@
             "pages": [{"page": 1, "fields": {"at_fallback": 0}}]
           },
           "notes": "nobody was heard, and the timer does not run a second time"
+        }
+      ]
+    },
+    {
+      "name": "communication loss: a fan started at its own knob with no controller heard since power-up keeps running",
+      "covers": ["Owner ruling 91 (2026-12-22): actuator section 9"],
+      "device": "fan-three-speed",
+      "steps": [
+        {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "local", "call": "local_speed", "args": [100]},
+        {
+          "do": "advance",
+          "ms": 60000,
+          "expect": {
+            "state": {"speed": 100, "at_fallback": false},
+            "pages": [{"page": 1, "fields": {"requested": 100, "at_fallback": 0}}]
+          }
+        },
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"speed": 0, "at_fallback": true}
+          },
+          "notes": "heard once and then lost: T runs"
         }
       ]
     }

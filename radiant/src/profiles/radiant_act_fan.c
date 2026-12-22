@@ -453,7 +453,8 @@ static struct radiant_act_proc *own_proc(struct radiant_act_core *c,
 }
 
 /* Fan.fallback: communication loss with *safe position after T* stops
- * the fan. */
+ * the fan; not before a controller is heard (comm_loss_once_heard, owner
+ * ruling 91: one started at its own knob keeps running). */
 static void fallback(struct radiant_act_core *c)
 {
 	stop(c, own_proc(c, RADIANT_ACT_COMPONENT, OP(STOP),
@@ -871,6 +872,7 @@ const struct radiant_act_kind_ops radiant_act_fan_ops = {
 	.action = action,
 	.default_action = default_action,
 	.fallback = fallback,
+	.comm_loss_once_heard = true,
 	.stop_motion = stop_motion,
 	.motion_survives = motion_survives,
 	.on_power_loss = on_power_loss,

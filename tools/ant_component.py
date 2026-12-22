@@ -3137,6 +3137,9 @@ class Component:
     relative_ops = (OP_STEP, OP_TOGGLE, OP_INPUT)
     teach_list = ()          # [(name, action, value)]
     latency = (LATENCY_C, LATENCY_C)
+    # True: the communication-loss rule waits for the first controller heard
+    # since power-up; False: T runs from power-up
+    comm_loss_once_heard = False
 
     def __init__(self, clock=None, devnum=0x1234, seed=1, table_size=8,
                  policy=POLICY_WINDOWED, open_role=ROLE_NONE, has_ble=True,
@@ -3214,7 +3217,7 @@ class Component:
         self.at_fallback = False        # page 1's bit
         # the communication-loss rule has run: not again until a controller
         # whose role may command motion is heard (owner ruling 83)
-        self.comm_loss_acted = False
+        self.comm_loss_acted = self.comm_loss_once_heard
         self.activity_source = None     # None: no fresh source
         self.stationary_until = None
         self.config_holder = None
@@ -3343,7 +3346,7 @@ class Component:
         self.mode = MODE_MANUAL
         self.override = None
         self.at_fallback = False
-        self.comm_loss_acted = False
+        self.comm_loss_acted = self.comm_loss_once_heard
         self.battery_acted = 0      # RAM: a low level read again acts again
         for pid, pd in list(COMMON_PARAMS.items()) + list(
                 KIND_PARAMS.get(self.kind, {}).items()):
@@ -8385,6 +8388,7 @@ class Fan(_Moving):
     teach_list = (("faster", A_STEP, 1), ("slower", A_STEP, 0xFF),
                   ("toggle", A_TOGGLE, 0xFF))
     latency = (LATENCY_D, LATENCY_C)
+    comm_loss_once_heard = True     # owner ruling 91
 
     def __init__(self, steps=0, lowest=20, spin_up_ms=3000, spin_down_ms=5000,
                  feedback=0, oscillation=True, **kw):

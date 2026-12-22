@@ -494,6 +494,10 @@ until a controller whose role may command motion while riding is heard. A
 critical battery keeps the report whatever moves the component (*Battery*
 below).
 
+**A fan's T runs only once such a controller has been heard since power-up**
+(owner ruling 91, 2026-12-22), so a fan started at its own knob with none
+around keeps running; every other kind's T runs from power-up.
+
 **Dropper releases.**
 
 - *Latched* (default): released until `HOLD` or another release ends it.

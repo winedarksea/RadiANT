@@ -622,6 +622,13 @@ static bool comm_loss_due(const struct radiant_act_core *c)
 	       t != 0xFFFF && c->now - c->last_rider_heard >= 1000 * t;
 }
 
+/* Power-up: nothing to act on, or for a kind with comm_loss_once_heard
+ * nothing to act on until a controller is heard (owner ruling 91). */
+static void comm_loss_power_up(struct radiant_act_core *c)
+{
+	c->comm_loss_acted = c->kind != NULL && c->kind->comm_loss_once_heard;
+}
+
 bool radiant_act_left_fallback(struct radiant_act_core *c)
 {
 	if (!c->at_fallback || radiant_act_battery_critical(c)) {
@@ -5776,7 +5783,7 @@ void radiant_act_power_loss(struct radiant_act_core *c, radiant_act_ms_t now,
 	c->mode = ST(MODE_MANUAL);
 	c->override = false;
 	c->at_fallback = false;
-	c->comm_loss_acted = false;
+	comm_loss_power_up(c);
 	c->battery_acted = 0u;  /* RAM: a low level read again acts again */
 	param_defaults(c, true);
 	if (c->kind != NULL && c->kind->on_power_loss != NULL) {
@@ -5873,6 +5880,7 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	c->window_until = NEVER;
 	c->awake_until = NEVER;
 	c->last_rider_heard = now;
+	comm_loss_power_up(c);
 	radiant_act_rate_reset(&c->rate);
 	c->s28.x_auth = cfg->x_auth;
 	c->s28.w = cfg->w != 0u ? cfg->w : 4u;

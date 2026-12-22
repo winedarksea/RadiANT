@@ -1330,10 +1330,39 @@ class LeftFallbackTests(unittest.TestCase):
         c.mode = A.MODE_AUTOMATIC
         if kind == "aero":
             c.inputs(True)
+        if kind == "fan":
+            paired(c)       # its T runs only once one is heard (ruling 91)
         self.assertTrue(c.automatic_change(value, 5))
         c.advance(12000)
         self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 1))
         return c
+
+    def test_fan_never_heard_keeps_running(self):
+        # ruling 91, after a power loss too
+        c = make("fan", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5)
+        for _ in range(2):
+            c.local_speed(100)
+            c.advance(60000)
+            self.assertEqual((c.speed, self.bit(c), self.fallbacks(c)),
+                             (100, 0, 0))
+            c.power_loss()
+            self.assertEqual(c.speed, 0)
+        c.local_speed(100)
+        c.advance(60000)
+        paired(c)                       # heard, then lost
+        c.advance(12000)
+        self.assertEqual((c.speed, self.bit(c), self.fallbacks(c)), (0, 1, 1))
+        # heard before a power loss is not heard since power-up
+        c.power_loss()
+        c.local_speed(100)
+        c.advance(60000)
+        self.assertEqual((c.speed, self.bit(c)), (100, 0))
+
+    def test_other_kinds_run_t_from_power_up(self):
+        c = make("aero", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5)
+        c.local_move(100)
+        c.advance(20000)
+        self.assertEqual((c.position, self.bit(c)), (0, 1))
 
     def test_every_kind_with_automation(self):
         for kind, attr, first, back, away in (

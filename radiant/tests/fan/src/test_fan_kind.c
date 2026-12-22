@@ -913,6 +913,67 @@ ZTEST(fan_kind, test_r88_own_knob_ends_at_fallback)
 	zassert_false(event_logged(RADIANT_ACT_EV_FALLBACK));
 }
 
+/* Still running well past T, with no stop by rule. */
+static void runs_past_t(void)
+{
+	struct radiant_act_fan_page1 p;
+
+	clear_events();
+	advance(120000, 100);
+	page1(&p, NULL);
+	zassert_equal(p.speed, 100, "stopped");
+	zassert_false(p.at_fallback);
+	zassert_false(event_logged(RADIANT_ACT_EV_FALLBACK));
+}
+
+/* Owner ruling 91: started at its own knob with no controller heard since
+ * power-up, the fan keeps running, although it stops after T. */
+ZTEST(fan_kind, test_r91_never_heard_keeps_running)
+{
+	start(three_speed, NULL);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	runs_past_t();
+}
+
+/* Ruling 91: heard once and then lost, it stops after T; started by hand
+ * again, not a second time until one is heard. */
+ZTEST(fan_kind, test_r91_heard_then_lost_stops_once)
+{
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	runs_past_t();
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	advance(29000, 100);
+	zassert_equal(fx.fan.requested, 100, "before T");
+	advance(2000, 100);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(fx.fan.requested, 0, "heard, then lost");
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	runs_past_t();
+	expect(set_speed(remote, 100), ST(COMPLETED), ST(BASIS_ALREADY));
+	advance(31000, 100);
+	zassert_true(fx.core.at_fallback, "heard again: T runs again");
+	zassert_equal(fx.fan.requested, 0);
+}
+
+/* Ruling 91: a controller heard before a power loss, its slot kept, is not
+ * heard since power-up. */
+ZTEST(fan_kind, test_r91_paired_but_absent_after_power_up)
+{
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(remote, 100), ST(EXECUTING), R(NONE));
+	advance(5000, 100);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	zassert_equal(fx.fan.requested, 0);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	runs_past_t();
+}
+
 /* Review 2 (actuator 8): a press the fan refuses starts no override. */
 ZTEST(fan_kind, test_refused_press_starts_no_override)
 {

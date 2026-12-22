@@ -67,7 +67,8 @@ config EQUIPMENT_FAN_STOP_AFTER_T
 	bool "communication loss: stop after T (otherwise hold)"
 	help
 	  Section 12.6: hold is the default; a fan may declare safe position
-	  after T, the safe position being stopped.
+	  after T, the safe position being stopped. T runs only once a
+	  controller has been heard since power-up (owner ruling 91).
 
 config EQUIPMENT_FAN_COMM_LOSS_T_S
 	int "communication loss T, s"

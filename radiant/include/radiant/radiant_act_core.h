@@ -449,6 +449,10 @@ struct radiant_act_kind_ops {
 	bool (*stop_as)(struct radiant_act_core *c, struct radiant_act_proc *p,
 			uint8_t policy);
 	void (*fallback)(struct radiant_act_core *c);
+	/* true: the communication-loss rule waits for the first controller
+	 * heard since power-up (the fan, owner ruling 91). false: T runs from
+	 * power-up. */
+	bool comm_loss_once_heard;
 	void (*on_low_battery)(struct radiant_act_core *c);
 	void (*on_mode_changed)(struct radiant_act_core *c);
 	void (*on_parameter)(struct radiant_act_core *c, uint8_t pid);
@@ -665,7 +669,8 @@ struct radiant_act_core {
 	bool at_fallback;          /* page 1's bit: at the fallback by rule */
 	/* the communication-loss rule has run: it does not run again until a
 	 * controller whose role may command motion is heard, also once a move
-	 * of the component's own has ended *at fallback* (ruling 83) */
+	 * of the component's own has ended *at fallback* (ruling 83). Set from
+	 * power-up for a kind with comm_loss_once_heard (ruling 91) */
 	bool comm_loss_acted;
 	int8_t activity_source;    /* -1 none, 0 stationary, 1 active */
 	bool has_stationary_until;

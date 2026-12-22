@@ -2498,7 +2498,9 @@ section 9), not in a fan declaration.
   automation, or the rider with the fan's own controls, starts it again
   after such a stop, it no longer reports *at fallback* (page 1 byte 4 bit
   5), and T does not run again until a controller whose role may command
-  motion is heard (owner rulings 83 and 88, 2026-12-22).
+  motion is heard (owner rulings 83 and 88, 2026-12-22). Nor does T run
+  before one is heard since power-up: a fan started at its own knob with no
+  controller around keeps running (owner ruling 91, 2026-12-22).
 - **Battery is conditional.** A mains fan sends neither page 82 nor the
   Battery Service. It says so with the power source in common declaration
   4, so a
