@@ -2672,6 +2672,10 @@ class Section28Hooks:
         """Page 1 as sent: every copy in one period the same (28.2.2)."""
         return page
 
+    def page1_sent(self, component):
+        """True when this message period has its (frozen) page 1."""
+        return False
+
     def stale_window_index(self, component):
         """(message index, W) when stale-session windows align to page 1's
         X_AUTH windows (28.2.6), or None: any 4 consecutive messages."""
@@ -3201,7 +3205,9 @@ class Component:
         self.slot_index = 0
         self.held_page = None
         self.held_left = 0
-        self.held_p60 = None
+        self.held_frame = None
+        self.held_m = None
+        self.sent_page1 = None
         self.awake_until = None
         self.asleep = False
         self.window = WINDOW_CLOSED
@@ -5540,21 +5546,29 @@ class Component:
         else:
             page, slot, counter = self._pick(n)
         if slot is not None:
-            s = self.slot_of(slot)
-            k_sess = s.k_sess if s is not None else \
-                self._removed_keys.get(slot)   # its own removal's answer
-            if k_sess is None:
-                return self.radiant_message()
-            packets = [page[:8], encode_tagged_page(
-                k_sess, self.device_type, self.devnum, self.session_id, slot,
-                counter, page[:8])[8:16]]
-        else:
-            packets = [page]
-        tx = RadiantTx(packets, page[0], slot)
+            return self._tagged_tx(slot, counter, page) or \
+                self.radiant_message()
+        return self._send_page(page)
+
+    def _send_page(self, page):
+        self.s28.note_sent(self, page)
+        self._trace("radiant", "tx", page[0], page)
+        return RadiantTx([page], page[0], None)
+
+    def _tagged_tx(self, slot, counter, page):
+        """The page and its tag packet, or None with no key left for it."""
+        s = self.slot_of(slot)
+        k_sess = s.k_sess if s is not None else \
+            self._removed_keys.get(slot)       # its own removal's answer
+        if k_sess is None:
+            return None
+        packets = [page[:8], encode_tagged_page(
+            k_sess, self.device_type, self.devnum, self.session_id, slot,
+            counter, page[:8])[8:16]]
         self.s28.note_sent(self, page)
         for p in packets:
             self._trace("radiant", "tx", page[0], p)
-        return tx
+        return RadiantTx(packets, page[0], slot)
 
     @property
     def standby(self):
@@ -5562,15 +5576,46 @@ class Component:
             return False
         return self.awake_until is not None and self.now >= self.awake_until
 
-    def _something_new(self):
-        return bool(self.wake48 or self.tagged_q or self.public_q or
-                    self.status_q or self.event_q or
-                    (self._stale is not None and self._stale["on"]))
+    def page60_over(self):
+        """What page 60 carries has changed (the window ended, its result is
+        out, the root was replaced): the frame held is stale."""
+        if self.held_page == PAGE_PAIRING:
+            self.held_page, self.held_left = None, 0
+
+    def _step_over(self):
+        """What ends the step of the page held before its 30 slots are over."""
+        if self.wake48:
+            return True
+        if self.held_page == PAGE_PAIRING:
+            return False            # a key set needs each of its frames whole
+        stale = self._stale is not None and self._stale["on"]
+        if self.held_page < 32:     # the state gives way to anything queued
+            return bool(self.public_q or self.status_q or self.event_q or
+                        stale)
+        index = self.s28.stale_window_index(self)
+        if index is not None:       # X_AUTH: a message is one index period
+            if index[0] != self.held_m:
+                return True
+            if self.s28.page1_sent(self):
+                return False
+        if stale:
+            return False            # a clear window: nothing else goes in it
+        # new state goes out in the next slot (radiant-shifting.md 5.1)
+        return bytes(self.kind_page(1)) != self.sent_page1
+
+    def _hold(self, tx):
+        index = self.s28.stale_window_index(self)
+        self.held_page, self.held_left = tx.page, STANDBY_EVERY - 1
+        self.held_m = index[0] if index is not None else None
+        self.held_frame = tx.packets[0]
+        return tx
 
     def radiant_slot(self):
         """One slot of the standby grid (dropper, suspension, gear changer):
-        None in a slot that standby leaves out; otherwise the message, the
-        page repeated for 30 slots unless something new is due."""
+        None in a slot that standby leaves out. A message is a step of 30
+        slots: its page goes out in each of them, so a receiver at 8190
+        counts meets it whichever slot it listens to. A tagged answer takes
+        one slot out of the step; new state does not wait for its end."""
         self.tick()
         i = self.slot_index
         self.slot_index += 1
@@ -5578,29 +5623,39 @@ class Component:
             if self.held_left > 0:          # the hold counts physical slots:
                 self.held_left -= 1         # one message per 30-slot step
             return None
-        if self.held_page is not None and self.held_left > 0 and \
-                not self._something_new() and \
-                not (self.held_page == PAGE_PAIRING and
-                     self.window == WINDOW_CLOSED):
+        while self.tagged_q:
+            slot, counter, page = self.tagged_q.popleft()
+            tx = self._tagged_tx(slot, counter, page)
+            if tx is not None:
+                return tx
+        over = self.held_page is None or self.held_left <= 0 or \
+            self._step_over()
+        stale = self._stale is not None and self._stale["on"]
+        if over and self.held_page is not None and self.held_page >= 32 and \
+                self.held_left > 0 and not self.wake48 and not stale:
+            raw = bytes(self.kind_page(1))
+            if raw != self.sent_page1:      # cut short by new state
+                self.sent_page1 = raw
+                page = self.page1()
+                self._trace("radiant", "tx", page[0], page)
+                return self._hold(RadiantTx([page], page[0], None))
+        if not over:
             self.held_left -= 1
-            if self.held_page == PAGE_PAIRING:
-                page = self.held_p60        # the same frame (28.1.1)
-            else:
-                page = self.page1() if self.held_page == 1 else \
-                    self.kind_page(self.held_page) or self.page1()
-            for_tx = RadiantTx([page], page[0], None)
+            if self.held_page >= 32:
+                return self._send_page(self.held_frame)   # the same frame
+            page = None if self.held_page == 1 else \
+                self.kind_page(self.held_page)
+            if not page:
+                self.sent_page1 = bytes(self.kind_page(1))
+                page = self.page1()
             self._trace("radiant", "tx", page[0], page)
-            return for_tx
+            return RadiantTx([page], page[0], None)
         tx = self.radiant_message()
-        if tx.tagged_to is None and (tx.page < 32 or tx.page == PAGE_PAIRING):
-            # a page repeats over the 30 slots of a step; page 60 too, so a
-            # search at 8190 counts meets each window frame (28.1.1)
-            self.held_page, self.held_left = tx.page, STANDBY_EVERY - 1
-            if tx.page == PAGE_PAIRING:
-                self.held_p60 = tx.packets[0]
-        else:
-            self.held_page, self.held_left = None, 0
-        return tx
+        if tx.tagged_to is not None:
+            return tx                       # a kind's own tagged page
+        if tx.page == 1:
+            self.sent_page1 = bytes(self.kind_page(1))
+        return self._hold(tx)
 
     # ------------------------------------------------------------------
     # BLE (10.2, 23)

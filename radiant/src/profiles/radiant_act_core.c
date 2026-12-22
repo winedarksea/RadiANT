@@ -1438,6 +1438,7 @@ static void s28_session_started(struct radiant_act_core *c);
 static bool s28_subpage3(struct radiant_act_core *c,
 			 struct radiant_act_p49 *out);
 static bool s28_keyed(const struct radiant_act_core *c);
+static void s28_page60_over(struct radiant_act_core *c);
 static void gesture_end(struct radiant_act_core *c, struct radiant_act_gesture *g,
 			uint8_t cause);
 static bool teach_capture(struct radiant_act_core *c, struct radiant_act_proc *p);
@@ -4196,6 +4197,18 @@ static bool s28_keyed(const struct radiant_act_core *c)
 	return c->s28.x_auth && c->s28.flash_ok && c->s28.has_root;
 }
 
+/* What page 60 carries has changed (the window ended, its result is out, the
+ * root was replaced): the frame held over the step is stale and does not go
+ * again. Every other page 60 frame repeats over its step, the result and the
+ * root frames as the window's own (28.1.1). */
+static void s28_page60_over(struct radiant_act_core *c)
+{
+	if (c->held_page == RADIANT_ACT_PAGE_PAIRING) {
+		c->held_page = 0;
+		c->held_left = 0;
+	}
+}
+
 static void s28_clear_pages(struct radiant_act_s28 *s)
 {
 	s->page_n = 0;
@@ -4260,6 +4273,9 @@ static void s28_rotate(struct radiant_act_core *c)
 	s->epoch_t0 = c->now;
 	s28_clear_pages(s);
 	s->rootq_n = 0;
+	if (s->win == RADIANT_ACT_WIN_NONE) {
+		s28_page60_over(c); /* a frame of the old root's set */
+	}
 	s->root_n = 0;
 	s->root_i = 0;
 	c->wake493 = true;
@@ -4402,6 +4418,7 @@ static void s28_window_opened(struct radiant_act_core *c)
 	(void)pub;
 	return;
 #endif
+	s28_page60_over(c); /* a result of the window before */
 	s->win = RADIANT_ACT_WIN_TAKING;
 	s->held_mask = 0;
 	s->complete = false;
@@ -4419,6 +4436,7 @@ static void s28_result(struct radiant_act_core *c, uint8_t status, uint8_t slot,
 	struct radiant_act_s28 *s = &c->s28;
 
 	s->win = RADIANT_ACT_WIN_RESULT;
+	s28_page60_over(c); /* the result goes next, not the window's frame */
 	/* the exchange is over: the window's private key and the peer's set
 	 * are not needed again (C6) */
 	radiant_sec_wipe(s->scalar, sizeof(s->scalar));
@@ -4447,6 +4465,7 @@ static void s28_window_closed(struct radiant_act_core *c)
 		s28_result(c, RADIANT_ACT_PAIR_INCOMPLETE, 0xFF, 0xFFFFFFFFu);
 	} else {
 		s->win = RADIANT_ACT_WIN_NONE;
+		s28_page60_over(c);
 		radiant_sec_wipe(s->scalar, sizeof(s->scalar));
 	}
 }
@@ -4469,6 +4488,7 @@ static void s28_power_lost(struct radiant_act_core *c)
 		}
 	}
 	s->win = RADIANT_ACT_WIN_NONE;
+	s28_page60_over(c);
 	s->has_slot = false;
 	radiant_sec_wipe(s->scalar, sizeof(s->scalar));
 	radiant_sec_wipe(s->peer, sizeof(s->peer));
@@ -4556,6 +4576,7 @@ static void s28_tick(struct radiant_act_core *c)
 	if (s->win == RADIANT_ACT_WIN_RESULT) {
 		if (s->status == RADIANT_ACT_PAIR_ACCEPTED && s->confirmed) {
 			s->win = RADIANT_ACT_WIN_NONE;
+			s28_page60_over(c); /* it is on the air until confirmed */
 		} else if (c->now >= s->until) {
 			if (s->status == RADIANT_ACT_PAIR_ACCEPTED && s->has_slot) {
 				struct radiant_act_slot *sl = radiant_act_slot_of(c, s->slot);
@@ -4568,6 +4589,7 @@ static void s28_tick(struct radiant_act_core *c)
 				}
 			}
 			s->win = RADIANT_ACT_WIN_NONE;
+			s28_page60_over(c);
 		}
 	}
 }
@@ -4894,6 +4916,50 @@ static struct radiant_act_peer peer_of(const struct radiant_act_core *c,
 	return peer;
 }
 
+/* When the beacon that a verified frame answered went out, from when the
+ * frame arrived: a one-frame reply ends about 3 ms after its beacon, a
+ * 3-packet burst about 9 ms (2190 us, then 3100 us a packet). A controller at
+ * 8190 counts hears the component again whole steps after that beacon. */
+#define REPLY_FRAME_MS 3
+#define REPLY_BURST_MS 9
+
+static struct radiant_act_result_ref *result_ref(struct radiant_act_slot *s,
+						 uint32_t key)
+{
+	for (uint8_t i = 0; i < s->nresults; i++) {
+		if (s->results[i].key == key) {
+			return &s->results[i];
+		}
+	}
+	return NULL;
+}
+
+/* The terminal answer to the slot's last command goes in the slot the
+ * controller listens to, within the next RADIANT_ACT_LATE_MS. */
+static void answer_late(struct radiant_act_core *c, struct radiant_act_slot *s)
+{
+	s->late = true;
+	s->late_until = c->now + RADIANT_ACT_LATE_MS;
+}
+
+/* A repeat: answered with its result (14.1 check 6). When its answer has had
+ * to go again before, the controller listens one slot in a step, and the
+ * answer goes straight to that slot. */
+static void answer_repeat(struct radiant_act_core *c, struct radiant_act_slot *s,
+			  uint32_t counter, struct radiant_act_proc *p)
+{
+	struct radiant_act_result_ref *r = result_ref(s, counter);
+	uint8_t page[8];
+
+	if (c->slot_index != 0u && r != NULL && r->resent &&
+	    counter == s->last_counter && radiant_act_proc_terminal(p)) {
+		answer_late(c, s);
+		return;
+	}
+	page33(c, p, page);
+	tag_push(c, s->index, counter, page);
+}
+
 static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 					   const uint8_t data[24])
 {
@@ -4940,12 +5006,10 @@ static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 		c->failed_total = sat24(c->failed_total);
 		return NULL;
 	}
+	s->heard_ms = c->now - REPLY_BURST_MS;
 	p = slot_result(c, s, counter);
 	if (p != NULL) {
-		uint8_t page[8];
-
-		page33(c, p, page);
-		tag_push(c, index, counter, page);
+		answer_repeat(c, s, counter, p);
 		return p;
 	}
 	if (s->has_last_counter && counter <= s->last_counter) {
@@ -4953,6 +5017,7 @@ static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 	}
 	s->has_last_counter = true;
 	s->last_counter = counter;
+	s->late = false; /* a newer command: its answer supersedes */
 	age0 = data[7] >= RADIANT_ACT_MAX_AGE_SO_FAR ? 2520 : 10 * (int64_t)data[7];
 	(void)radiant_act_body_decode(&data[8], 8, true,
 				      c->kind != NULL && data[8] >= 0x10u &&
@@ -4990,6 +5055,8 @@ static struct radiant_act_proc *ri_accepted(struct radiant_act_core *c,
 
 	s->has_last_counter = true;
 	s->last_counter = counter;
+	s->heard_ms = c->now - REPLY_FRAME_MS;
+	s->late = false; /* a newer command: its answer supersedes */
 	memset(&f, 0, sizeof(f));
 	f.opcode = OP(INPUT);
 	f.reason = 0xFF;
@@ -5037,13 +5104,12 @@ static struct radiant_act_proc *rx_ri(struct radiant_act_core *c,
 			    radiant_act_ri_verify(&s->k_sess, &peer, k, data)) {
 				struct radiant_act_proc *p =
 					result_proc(c, &s->results[r]);
-				uint8_t page[8];
 
 				if (p == NULL) {
 					continue;
 				}
-				page33(c, p, page);
-				tag_push(c, s->index, k, page);
+				s->heard_ms = c->now - REPLY_FRAME_MS;
+				answer_repeat(c, s, k, p);
 				return p;
 			}
 		}
@@ -5333,6 +5399,37 @@ static bool stale_pick(struct radiant_act_core *c, uint8_t out[8])
 	return true;
 }
 
+/* `page` and its tag to `slot` under `counter`, as one 2-packet burst. False:
+ * no key left to tag it with. */
+static bool tagged_tx(struct radiant_act_core *c, uint8_t slot,
+		      uint32_t counter, const uint8_t page[8],
+		      struct radiant_act_tx *tx)
+{
+	const struct radiant_act_slot *s = radiant_act_slot_of(c, slot);
+	const struct radiant_sec_key *k = NULL;
+	struct radiant_act_peer peer;
+	uint8_t both[16];
+
+	if (s != NULL) {
+		k = s->has_key ? &s->k_sess : NULL;
+	} else if (c->removed_key_valid && c->removed_slot == slot) {
+		k = &c->removed_k_sess; /* its own removal's answer */
+	}
+	if (k == NULL) {
+		return false;
+	}
+	peer = peer_of(c, slot);
+	(void)radiant_act_tagged_page(k, &peer, counter, page, both);
+	memcpy(tx->packets[0], both, 8);
+	memcpy(tx->packets[1], both + 8, 8);
+	tx->npackets = 2;
+	tx->page = page[0];
+	tx->tagged_to = slot;
+	tx->counter = counter;
+	s28_note_sent(c, page);
+	return true;
+}
+
 void radiant_act_radiant_message(struct radiant_act_core *c,
 				 radiant_act_ms_t now,
 				 struct radiant_act_tx *tx)
@@ -5341,7 +5438,6 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 
 	c->now = now;
 	for (;;) {
-		const struct radiant_sec_key *k = NULL;
 		uint32_t n;
 
 		tick(c);
@@ -5354,33 +5450,16 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 			radiant_act_pick_default(c, n, &pk);
 		}
 		if (pk.slot != 0xFFu) {
-			const struct radiant_act_slot *s = radiant_act_slot_of(c, pk.slot);
-
-			if (s != NULL) {
-				k = s->has_key ? &s->k_sess : NULL;
-			} else if (c->removed_key_valid && c->removed_slot == pk.slot) {
-				k = &c->removed_k_sess; /* its own removal's answer */
-			}
-			if (k == NULL) {
+			if (!tagged_tx(c, pk.slot, pk.counter, pk.page, tx)) {
 				continue;
 			}
-			{
-				struct radiant_act_peer peer = peer_of(c, pk.slot);
-				uint8_t both[16];
-
-				(void)radiant_act_tagged_page(k, &peer, pk.counter, pk.page,
-							      both);
-				memcpy(tx->packets[0], both, 8);
-				memcpy(tx->packets[1], both + 8, 8);
-				tx->npackets = 2;
-			}
-		} else {
-			memcpy(tx->packets[0], pk.page, 8);
-			tx->npackets = 1;
+			return;
 		}
+		memcpy(tx->packets[0], pk.page, 8);
+		tx->npackets = 1;
 		tx->page = pk.page[0];
-		tx->tagged_to = pk.slot;
-		tx->counter = pk.slot != 0xFFu ? pk.counter : 0u;
+		tx->tagged_to = 0xFF;
+		tx->counter = 0;
 		s28_note_sent(c, pk.page);
 		return;
 	}
@@ -5415,6 +5494,16 @@ bool radiant_act_tagged_failed(struct radiant_act_core *c,
 	if (p == NULL || r->resent || !radiant_act_proc_terminal(p)) {
 		return false;   /* no longer kept, or sent again once already */
 	}
+	if (c->slot_index != 0u) {
+		/* the standby grid: nobody heard the slot after the change, so
+		 * the controller listens at 8190 counts, one slot in 30. The
+		 * answer goes again in that slot (late_answer()), whatever else is
+		 * queued for it: those bursts go at once and are over. */
+		r->resent = true;
+		c->tagged_resent++;
+		answer_late(c, s);
+		return true;
+	}
 	for (uint16_t i = 0; i < c->tagged_q.n; i++) {
 		if (q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, i)->slot ==
 		    tx->tagged_to) {
@@ -5441,16 +5530,125 @@ bool radiant_act_standby(struct radiant_act_core *c)
 	return c->awake_until != NEVER && c->now >= c->awake_until;
 }
 
-static bool something_new(const struct radiant_act_core *c)
+/* What ends the step of the page held before its 30 slots are over. */
+static bool step_over(struct radiant_act_core *c)
 {
-	return c->wake48 || c->tagged_q.n != 0u || c->public_q.n != 0u ||
-	       c->status_q.n != 0u || c->event_q.n != 0u ||
-	       (c->stale && c->stale_on);
+	uint8_t page1[8];
+
+	if (c->wake48) {
+		return true;
+	}
+	if (c->held_page == RADIANT_ACT_PAGE_PAIRING) {
+		return false;   /* a key set needs each of its frames whole */
+	}
+	if (c->held_page < 32u) {
+		/* a page of the state gives way to anything queued */
+		return c->public_q.n != 0u || c->status_q.n != 0u ||
+		       c->event_q.n != 0u || (c->stale && c->stale_on);
+	}
+	if (s28_keyed(c)) {
+		uint32_t m = s28_message_index(c);
+
+		/* 28.2.2: a message is one period of the index. A page that
+		 * ran on into the next one would spoil a second window (and
+		 * subpage 3 names its index). New state waits for the period
+		 * when this one has its page 1 (frozen_page1). */
+		if (m != c->held_m) {
+			return true;
+		}
+		if (s28_page_find(&c->s28, m) >= 0) {
+			return false;
+		}
+	}
+	if (c->stale && c->stale_on) {
+		return false;   /* a clear window: nothing else goes in it */
+	}
+	/* new state goes out in the next slot (radiant-shifting.md 5.1) */
+	raw_page1(c, page1);
+	return memcmp(page1, c->sent_page1, sizeof(page1)) != 0;
 }
 
+/* The step of `page` begins, or goes on with the frame in tx. */
+static void hold(struct radiant_act_core *c, const struct radiant_act_tx *tx)
+{
+	c->held_page = tx->page;
+	c->held_left = RADIANT_ACT_STANDBY_EVERY - 1u;
+	c->held_m = s28_keyed(c) ? s28_message_index(c) : 0u;
+	memcpy(c->held_frame, tx->packets[0], 8);
+}
+
+static void one_page(struct radiant_act_tx *tx, const uint8_t page[8])
+{
+	memcpy(tx->packets[0], page, 8);
+	tx->npackets = 1;
+	tx->page = page[0];
+}
+
+/* True when the slot being filled now, the next on the air, is one that a
+ * controller at 8190 counts hears: whole steps after the beacon its command
+ * answered. By the clock and not by counting slots: a burst covers slots that
+ * are never asked for here. */
+#define STEP_US     249939   /* 8190 counts */
+#define SLOT_US     8331     /* 273 counts */
+
+static bool in_step_with(const struct radiant_act_core *c,
+			 const struct radiant_act_slot *s)
+{
+	int64_t d = (c->now - s->heard_ms) * 1000 + SLOT_US;
+	int64_t off;
+
+	if (d < STEP_US / 2) {
+		return false;   /* not the slot it has just used */
+	}
+	off = d % STEP_US;
+	return off <= SLOT_US / 2 || off >= STEP_US - SLOT_US / 2;
+}
+
+/* A terminal answer whose burst nobody took, in the slot its controller
+ * listens to (14.3). True: tx is that burst; the step held goes on after it. */
+static bool late_answer(struct radiant_act_core *c, struct radiant_act_tx *tx)
+{
+	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
+		struct radiant_act_slot *s = &c->slots[i];
+		struct radiant_act_result_ref *r;
+		struct radiant_act_proc *p;
+		uint8_t page[8];
+
+		if (!s->late) {
+			continue;
+		}
+		r = s->used && s->has_key ? result_ref(s, s->last_counter) : NULL;
+		p = r != NULL ? result_proc(c, r) : NULL;
+		if (p == NULL || !radiant_act_proc_terminal(p) ||
+		    c->now >= s->late_until) {
+			s->late = false;
+			continue;
+		}
+		/* in standby every slot sent is a step's own */
+		if (!radiant_act_standby(c) && !in_step_with(c, s)) {
+			continue;
+		}
+		s->late = false;
+		page33(c, p, page);
+		if (tagged_tx(c, s->index, r->key, page, tx)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * One slot of the standby grid (13.3, radiant-shifting.md 5.1). A message is
+ * a step of 30 slots: its page goes out in every one of them, so a receiver
+ * at 8190 counts, which hears one slot in 30, meets it whichever slot it
+ * listens to. That holds for every single-frame page. A tagged answer is a
+ * burst to one controller and takes one slot out of the step; the page goes
+ * on after it. New state never waits for a step to end (step_over()).
+ */
 void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 			      struct radiant_act_tx *tx)
 {
+	bool over;
 	uint32_t i;
 
 	c->now = now;
@@ -5466,37 +5664,57 @@ void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 		}
 		return;
 	}
-	if (c->held_page != 0u && c->held_left > 0u && !something_new(c) &&
-	    !(c->held_page == RADIANT_ACT_PAGE_PAIRING &&
-	      c->window == RADIANT_ACT_WINDOW_CLOSED)) {
+	if (late_answer(c, tx)) {
+		return;
+	}
+	while (c->tagged_q.n != 0u) {
+		struct radiant_act_queued q =
+			*q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, 0);
+
+		/* one slot out of the step under way, which goes on after it */
+		q_pop(&c->tagged_q, RADIANT_ACT_TAGGED_Q);
+		if (tagged_tx(c, q.slot, q.counter, q.page, tx)) {
+			return;
+		}
+	}
+	over = c->held_page == 0u || c->held_left == 0u || step_over(c);
+	if (over && c->held_page >= 32u && c->held_left != 0u && !c->wake48 &&
+	    !(c->stale && c->stale_on)) {
+		uint8_t page1[8];
+
+		raw_page1(c, page1);
+		if (memcmp(page1, c->sent_page1, sizeof(page1)) != 0) {
+			/* cut short by new state: that goes now, for a step */
+			memcpy(c->sent_page1, page1, sizeof(page1));
+			radiant_act_page1(c, page1);
+			one_page(tx, page1);
+			hold(c, tx);
+			return;
+		}
+	}
+	if (!over) {
 		uint8_t page[8];
 
 		c->held_left--;
-		if (c->held_page == RADIANT_ACT_PAGE_PAIRING) {
-			memcpy(page, c->held_p60, 8); /* the same frame (28.1.1) */
+		if (c->held_page >= 32u) {
+			memcpy(page, c->held_frame, 8); /* the same frame */
+			s28_note_sent(c, page);
 		} else if (c->held_page == RADIANT_ACT_PAGE_STATE ||
 			   !kind_page(c, c->held_page, page)) {
+			raw_page1(c, c->sent_page1);
 			radiant_act_page1(c, page);
 		}
-		memcpy(tx->packets[0], page, 8);
-		tx->npackets = 1;
-		tx->page = page[0];
+		one_page(tx, page);
 		return;
 	}
 	radiant_act_radiant_message(c, now, tx);
-	if (tx->tagged_to == 0xFFu &&
-	    (tx->page < 32u || tx->page == RADIANT_ACT_PAGE_PAIRING)) {
-		/* a page repeats over the 30 slots of a step; page 60 too, so a
-		 * search at 8190 counts meets each window frame (28.1.1) */
-		c->held_page = tx->page;
-		c->held_left = RADIANT_ACT_STANDBY_EVERY - 1u;
-		if (tx->page == RADIANT_ACT_PAGE_PAIRING) {
-			memcpy(c->held_p60, tx->packets[0], 8);
-		}
-	} else {
-		c->held_page = 0;
-		c->held_left = 0;
+	if (tx->tagged_to != 0xFFu) {
+		return;         /* a kind's own tagged page */
 	}
+	if (tx->page == RADIANT_ACT_PAGE_STATE) {
+		raw_page1(c, c->sent_page1);
+	}
+	hold(c, tx);
 }
 
 /* ── BLE (10.2, 23) ─────────────────────────────────────────────────────── */

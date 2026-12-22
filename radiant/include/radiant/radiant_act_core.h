@@ -116,6 +116,7 @@ typedef int64_t radiant_act_ms_t;
 #define RADIANT_ACT_PAIR_COLLECT_MS   1000
 #define RADIANT_ACT_PAIR_RESULT_MS    3000
 #define RADIANT_ACT_PAIR_ROOT_PASSES  3u
+#define RADIANT_ACT_LATE_MS           1000 /* a late tagged answer, the grid */
 #define RADIANT_ACT_STALE_MESSAGES    4u  /* a stale-session window, no X_AUTH */
 
 /* Slot identities (10.3): what a later pairing of the same controller
@@ -201,6 +202,12 @@ struct radiant_act_slot {
 	bool session_active;
 	bool has_last_counter;
 	uint32_t last_counter;
+	/* the standby grid: when the beacon its last frame answered went out,
+	 * and the terminal answer to last_counter still owed to it one or more
+	 * whole steps after that (radiant_act_tagged_failed()) */
+	radiant_act_ms_t heard_ms;
+	bool late;
+	radiant_act_ms_t late_until;
 	/* the last results: RadiANT by counter, BLE by (opcode, sequence) */
 	struct radiant_act_result_ref results[RADIANT_ACT_RESULTS_KEPT];
 	uint8_t nresults;
@@ -720,7 +727,9 @@ struct radiant_act_core {
 	uint32_t slot_index;
 	uint8_t held_page;         /* 0 none */
 	uint8_t held_left;
-	uint8_t held_p60[8];       /* the page 60 frame held over a step */
+	uint8_t held_frame[8];     /* pages from 32: the frame held over a step */
+	uint32_t held_m;           /* the message index the step began in */
+	uint8_t sent_page1[8];     /* page 1 as last sent, byte 7 as the kind's */
 	uint32_t discovery_count;
 	uint32_t discovery_cycle;
 	uint32_t discovery_due;
@@ -823,6 +832,10 @@ bool radiant_act_standby(struct radiant_act_core *c);
  * message like any tagged answer, through the tagged queue and its cap, so
  * the rotation and section 28's windows rule it as before. True when it
  * was queued again.
+ * On the standby grid the resend waits for the slot the controller listens
+ * to when it hears one slot in 30 (8190 counts): whole steps after the
+ * beacon its command answered. A repeat of a command whose answer had to go
+ * again is answered in that slot too.
  */
 bool radiant_act_tagged_failed(struct radiant_act_core *c,
 			       const struct radiant_act_tx *tx);

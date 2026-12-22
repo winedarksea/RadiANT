@@ -241,6 +241,8 @@ class ComponentSection28(A.Section28Hooks):
         self._carry_stale(c)
         self.epoch_t0 = c.now
         self._pages, self._holes = {}, set()
+        if self.win is None:
+            c.page60_over()                     # a frame of the old root's set
         self.root_queue, self.root_frames = [], []
         c.wake493 = True
         self._count(c, "rotations")
@@ -299,6 +301,7 @@ class ComponentSection28(A.Section28Hooks):
 
     def window_opened(self, c):
         scalar = bytes(c.rng.getrandbits(8) for _ in range(32))
+        c.page60_over()
         self.win = {"state": "taking", "scalar": scalar,
                     "pub": A.x25519_public(scalar), "held": {}, "first_t": None,
                     "last_t": None, "complete_t": None, "result": None,
@@ -316,6 +319,7 @@ class ComponentSection28(A.Section28Hooks):
             self._result(c, A.PAIR_INCOMPLETE)
         else:
             self.win = None
+            c.page60_over()
 
     def receive(self, c, data):
         win = self.win
@@ -347,6 +351,7 @@ class ComponentSection28(A.Section28Hooks):
     def _result(self, c, status, slot=0xFF, kid=0xFFFFFFFF):
         win = self.win
         win["state"] = "result"
+        c.page60_over()         # the result goes next, not the window's frame
         win["result"] = A.encode_pairing_result(status, slot, kid)
         win["status"] = status
         win["until"] = c.now + (A.PAIR_PENDING_MS if status == A.PAIR_ACCEPTED
@@ -379,6 +384,7 @@ class ComponentSection28(A.Section28Hooks):
         if win["state"] == "result":
             if win["status"] == A.PAIR_ACCEPTED and win["confirmed"]:
                 self.win = None
+                c.page60_over()
             elif c.now >= win["until"]:
                 index = win["slot"]
                 if win["status"] == A.PAIR_ACCEPTED and index is not None:
@@ -389,6 +395,7 @@ class ComponentSection28(A.Section28Hooks):
                         self._freeing = False
                         self._count(c, "pending_freed")
                 self.win = None
+                c.page60_over()
 
     def keeps_awake(self, c):
         return self.win is not None or bool(self.root_frames) or \
@@ -462,6 +469,7 @@ class ComponentSection28(A.Section28Hooks):
                 self._freeing = False
                 self._count(c, "pending_freed")
         self.win = None
+        c.page60_over()
         self.root_queue, self.root_frames = [], []
 
     def stale_answer_allowed(self, c):
@@ -514,6 +522,10 @@ class ComponentSection28(A.Section28Hooks):
         for old in [i for i in self._pages if i < m - 2 * self.w]:
             del self._pages[old]
         return got
+
+    def page1_sent(self, c):
+        """This index period has its page 1 already (frozen)."""
+        return self.keyed and self.message_index(c) in self._pages
 
     def note_sent(self, c, page):
         if self.keyed and page[0] != 1:

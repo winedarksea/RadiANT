@@ -600,6 +600,14 @@ def channel_period(kind) -> int:
     return A.CHANNEL_PERIODS.get(kind, 8192)
 
 
+def message_period_ms(kind) -> float:
+    """One message of the component's rotation: a step of 30 slots on the
+    standby grid (13.3), whatever period this controller listens at."""
+    if kind in A.STANDBY_GRID_KINDS:
+        return A.period_ms(A.PERIOD_STANDBY)
+    return A.period_ms(channel_period(kind))
+
+
 class ModelLink:
     """An in-process component (tools/ant_component.py) stands in for the
     radio: recv() moves the component's clock one channel period (on the
@@ -1091,6 +1099,7 @@ class ComponentSession:
         since = 0
         end = self.clock.now + timeout_s * 1000.0
         period = self.link.period_ms
+        message = message_period_ms(self.link.kind)
         try:
             while self.clock.now < end and not self.link.lost:
                 data = self.pump()
@@ -1123,13 +1132,13 @@ class ComponentSession:
                     if not pr.x_auth or pr.k_bcast is not None:
                         break
                     if pr.asks >= S28.ROOT_ASKS and self.clock.now - \
-                            pr.asked[2] >= S28.ROOT_MISS_MESSAGES * period:
+                            pr.asked[2] >= S28.ROOT_MISS_MESSAGES * message:
                         # 28.2.4: asked three times; page 1 is used
                         # unverified. The slot is ours all the same.
                         self.out("  no X_AUTH root set after three asks: "
                                  "page 1 unverified")
                         break
-                    if pr.needs_root(period):
+                    if pr.needs_root(message):
                         pr.request_sent(self.session_id, self.ctl.counter)
                         self.ctl.send(dict(RC_FIELDS))
             else:
