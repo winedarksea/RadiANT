@@ -176,7 +176,9 @@
 # discovery rows: Equipment Component rows first, owner ruling 2026-12-20).
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): 95, radiant.api.bcast_replace (the api suite with
 # CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT: owner ruling 75).
-min_scenarios: 95
+# 2026-12-22 (wip/ec-9a): 96, radiant.act_strength.history (the stored history over BLE
+# at a product's queue sizes).
+min_scenarios: 96
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -805,7 +807,8 @@ min_scenarios: 95
 # 2026-12-22 (wip/ec-9b): owner rulings 88 and 89 (a move at the component, and the
 # automation after a battery fallback, end *at fallback*), radiant.act_aero +4,
 # radiant.fan +1, radiant.fan_sink +1: 32134 + 6.
-min_testcases: 32140
+# 2026-12-22 (wip/ec-9a): owner ruling 85, radiant.act_strength.history, new (18): 32140 + 18.
+min_testcases: 32158
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1579,6 +1582,10 @@ min_cases.radiant.act_tire: 46
 # +4 (2026-12-19, fx1): T11, the 3.5 low-byte history.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +1 (page 1 bound outside a window).
 min_cases.radiant.act_strength: 42
+# radiant.act_strength.history (2026-12-22, wip/ec-9a, owner ruling 85): the same suite's
+# test_strength_history.c alone - a full store read over BLE while live values, evictions,
+# a second client and a lost link come between.
+min_cases.radiant.act_strength.history: 18
 # radiant.act_aero (2026-12-19, bluefin aero, EC plan 4 wave B): radiant/tests/act_aero -
 # the aero kind on the core: the section 4 cases, devices 3 and 4 and the aero traces
 # written out (26), every aero.json vector and trace byte string (2), and the aero
