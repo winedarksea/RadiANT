@@ -4830,6 +4830,68 @@ ZTEST(radiant_sched, test_d2_a_burst_transmit_books_its_own_air_only_alone)
 	finish();
 }
 
+/*
+ * A neighbour about to run, and over before the burst, does not keep the
+ * burst's air back. Bookings are made about a lead ahead (book_can_wait()), so
+ * a neighbour is often near now when a burst's slot is booked, and the check
+ * for one that is back a period later took it for one beside the burst. Both a
+ * tracked window and the transmit that starts a burst, 25 ms after it.
+ */
+ZTEST(radiant_sched, test_d2_a_neighbour_over_before_the_burst_leaves_its_air)
+{
+	for (uint32_t tx = 0u; tx < 2u; tx++) {
+		const uint32_t fo = (tx != 0u) ? 1960u : 4150u;
+		radiant_time_t t0;
+
+		sched_before(NULL);
+		fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+		fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+		fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+		fake_radio_caps_mut()->booking = true;
+		fake_radio_book_arbiter(250u, 1400u);
+		bring_up();
+		t0 = radiant_radio_now() + 40000u;
+		log.follow_on_us[0] = 4150u;
+		log.follow_on_us[1] = 4150u;
+		log.burst_tail_us[0] = 10530u;
+
+		/* The neighbour, 2 ms before it opens. */
+		post_track(1u, t0, t0 + 500u);
+		zassert_ok(radiant_sched_tick());
+		fake_radio_advance_to(t0 - 2000u);
+		zassert_equal(0u, radiant_sched_stats_get()->burst_tail);
+
+		if (tx != 0u) {
+			struct radiant_sched_tx t;
+
+			tx_req_init(&t, 0u, t0 + 25000u);
+			t.follow_on_us = 1960u;
+			t.burst_tail_us = 10530u;
+			zassert_ok(radiant_sched_request_tx(0u, &t));
+		} else {
+			post_track(0u, t0 + 25000u, t0 + 25500u);
+		}
+		zassert_ok(radiant_sched_tick());
+		zassert_equal(1u, radiant_sched_stats_get()->burst_tail,
+			      "tx %u: no burst air beside a neighbour that is over", tx);
+		zassert_equal(fo + 10530u, fake_radio_book_stats()->fo_max, "tx %u: %u",
+			      tx, fake_radio_book_stats()->fo_max);
+
+		/* Neither loses its slot to the other's air. (The fake arms no
+		 * transmit from its booking, so that one stops at the request.) */
+		if (tx != 0u) {
+			zassert_ok(radiant_sched_cancel(0u));
+		}
+		fake_radio_advance_to(t0 + 60000u);
+		zassert_equal(0u, fake_radio_book_stats()->overlaps, "tx %u", tx);
+		for (uint8_t ch = 0u; ch < 2u; ch++) {
+			zassert_equal(0u, log.missed_count[ch] + log.denied_count[ch],
+				      "tx %u: channel %u", tx, ch);
+		}
+		finish();
+	}
+}
+
 #if defined(CONFIG_RADIANT_SCHED_DIAG)
 /*
  * How near a neighbour keeps a component's window from asking for its burst's

@@ -893,6 +893,12 @@ static bool tail_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail
  * lead: beside one neighbour the other session carries it, so only a real
  * overlap loses it. Two neighbours in reach do need the lead (both sessions are
  * wanted), so that keeps the old rule.
+ *
+ * Only known instants count, not a neighbour near now that might be back a
+ * period on, as tail_clear() has it. book_ahead() leaves c until the armed
+ * operation is over (book_can_wait()), so with a neighbour near now c is
+ * a lead or so off: that one is over before the burst, and its next slot is
+ * posted before any booking a period ahead is made.
  */
 static bool burst_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tail)
 {
@@ -915,8 +921,7 @@ static bool burst_clear(uint8_t c, radiant_time_t now, uint16_t fo, uint32_t tai
 			continue;
 		}
 		m_end = slot_air_end(m);
-		if ((m->t_start <= now + len + gap && m_end + gap >= now) ||
-		    (m->t_start <= first + len + gap && m_end + gap >= first)) {
+		if (m->t_start <= first + len + gap && m_end + gap >= first) {
 			SDA_NEAR(k, (int64_t)(m->t_start - first));
 			return false;
 		}
