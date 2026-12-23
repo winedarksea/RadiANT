@@ -56,6 +56,8 @@ void eq_gpair_wipe(struct eq_gpair *g)
 	g->old_on = false;
 	g->resend = false;
 	g->away = false;
+	g->at_once = false;
+	g->rooming = false;
 }
 
 static struct radiant_act_ctl *step_ctl(struct eq_gpair *g);
@@ -244,7 +246,8 @@ static bool left_find(struct eq_gpair *g)
 {
 	uint8_t n = g->n_left - (g->left_new ? 1u : 0u);
 
-	while (g->left_i < n && g->left[g->left_i].devnum != g->pairer.devnum) {
+	while (g->left_i < n && (g->left[g->left_i].devnum != g->pairer.devnum ||
+				 (g->rooming && g->left[g->left_i].slot == g->keep))) {
 		g->left_i++;
 	}
 	return g->left_i < n;
@@ -279,6 +282,9 @@ static void left_next(struct eq_gpair *g)
 	if (left_find(g)) {
 		side_start(g, &g->left[g->left_i], left_persist);
 		next_step(g, STEP_RC_LEFT);
+	} else if (g->rooming) {
+		side_end(g);
+		g->rooming = false;     /* the next frame 0 says whether it helped */
 	} else if (g->cleaning) {
 		clean_end(g);
 	} else if (g->n_removed != g->fit_n) {
@@ -325,6 +331,7 @@ static void finish(struct eq_gpair *g, enum eq_gpair_state st)
 {
 	g->state = st;
 	g->pairing = false;
+	g->rooming = false;
 	if (st == EQ_GPAIR_GROUPED || st == EQ_GPAIR_UNCONFIRMED) {
 		old_remember(g);
 		return;
@@ -350,6 +357,66 @@ uint8_t eq_gpair_prev_slot(const struct eq_gpair *g)
 	return g->state == EQ_GPAIR_UNCONFIRMED && g->old_kept && old_here(g)
 		       ? g->old_rec.slot
 		       : 0xFFu;
+}
+
+bool eq_gpair_after(struct eq_gpair *g)
+{
+	bool clean = g->state == EQ_GPAIR_GROUPED && !g->left_new;
+
+	if (!eq_gpair_finished(g)) {
+		return false;
+	}
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+	clean = clean && (g->test & EQ_GPAIR_TEST_OLD) == 0u;
+#endif
+	g->left_i = 0;
+	if (!clean || !left_find(g)) {
+		eq_gpair_wipe(g);
+		return false;
+	}
+	wipe_exchange(g);
+	radiant_act_ctl_destroy(&g->ctl);
+	g->ctl_on = false;
+	g->at_once = true;
+	clean_begin(g);
+	left_next(g);
+	return true;
+}
+
+/* Frame 0 of the window wanted came, and slots of this rear that are no longer used
+ * are in the way: there is no room, or the list of them is full, and the slot now
+ * replaced would push out the oldest, which nobody could remove then. True: the page
+ * is not the pairer's. */
+static bool room_begin(struct eq_gpair *g, int64_t now, const uint8_t page[8])
+{
+	struct radiant_act_pair_decoded fr;
+
+	if (g->pairer.state != RADIANT_ACT_PAIRER_MATCHING ||
+	    page[0] != RADIANT_ACT_PAGE_PAIRING) {
+		return false;
+	}
+	radiant_act_pair_decode(page, &fr);
+	if (g->room_tried) {
+		/* the front built this one before the slot went: a later one
+		 * says the room there is */
+		return fr.frame == RADIANT_ACT_PF_BEACON && fr.beacon.room == 0u &&
+		       now - g->room_t < EQ_GPAIR_ROOM_STALE_MS;
+	}
+	if (fr.frame != RADIANT_ACT_PF_BEACON ||
+	    (fr.beacon.room != 0u && g->n_left < EQ_GPAIR_LEFT_MAX) ||
+	    fr.beacon.window != g->pairer.window || fr.beacon.kind != g->pairer.kind) {
+		return false;
+	}
+	g->room_tried = true;
+	g->rooming = true;
+	g->room_t = now;
+	g->left_i = 0;
+	if (!left_find(g)) {
+		g->rooming = false;
+		return false;
+	}
+	left_next(g);
+	return true;
 }
 
 bool eq_gpair_release(struct eq_gpair *g, uint16_t devnum,
@@ -504,6 +571,7 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
 		g->persist_user = persist_user;
 	}
 	g->pairing = true;
+	g->keep = 0xFFu;
 	g->t0 = now;
 	g->state = EQ_GPAIR_SEARCHING;
 	return 0;
@@ -790,7 +858,8 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 			g->session_id = p48.session_id;
 		}
 	}
-	if (g->pairing && len == 8u) {
+	if (g->pairing && len == 8u && !g->rooming &&
+	    !room_begin(g, now, data)) {
 		/* any room from 1: the front checks the room it keeps on Set
 		 * Controller Role (STEP_SET_ROLE); room 0 is the pairer's own
 		 * table full */
@@ -831,6 +900,11 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 			step_answered(g, state, reason);
 		}
 	}
+}
+
+static int64_t retry_ms(const struct eq_gpair *g)
+{
+	return g->at_once ? EQ_GPAIR_AT_ONCE_RETRY_MS : EQ_GPAIR_STEP_RETRY_MS;
 }
 
 /* The step's command body. */
@@ -898,7 +972,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 	if (g->out || !eq_gpair_active(g)) {
 		return 0u;
 	}
-	if (g->pairing && g->state != EQ_GPAIR_JOINING) {
+	if (g->pairing && g->state != EQ_GPAIR_JOINING && !g->rooming) {
 		if (!radiant_act_pairer_next_reply(&g->pairer, out)) {
 			return 0u;
 		}
@@ -906,7 +980,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		g->out_pair = true;
 		return 8u;
 	}
-	if (g->state != EQ_GPAIR_JOINING && !g->cleaning) {
+	if (g->state != EQ_GPAIR_JOINING && !g->cleaning && !g->rooming) {
 		return 0u;
 	}
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
@@ -932,7 +1006,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		return (uint8_t)len;
 	}
 	if (g->step_out) {
-		if (now - g->step_t < EQ_GPAIR_STEP_RETRY_MS) {
+		if (now - g->step_t < retry_ms(g)) {
 			return 0u;
 		}
 		if (g->step_tries >= EQ_GPAIR_STEP_TRIES ||
@@ -997,11 +1071,29 @@ void eq_gpair_sent(struct eq_gpair *g, int64_t now, bool ok)
 	}
 }
 
+void eq_gpair_refused(struct eq_gpair *g, int64_t now)
+{
+	bool step = g->out && g->out_step;
+
+	eq_gpair_sent(g, now, false);
+	if (step && g->step_out && g->step_tries != 0u) {
+		/* never on the air: no try, and the same bytes at the next slot */
+		g->step_tries--;
+		g->step_t = now - retry_ms(g);
+	}
+}
+
 enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 {
 	enum eq_gpair_state before = g->state;
 
-	if (g->pairing && running(g)) {
+	if (g->rooming) {
+		/* the pairer's times stand still */
+		g->pairer.since_ms = now;
+		g->pairer.candidate_ms = now;
+		g->pairer.started_ms += now - g->room_t;
+		g->room_t = now;
+	} else if (g->pairing && running(g)) {
 		enum radiant_act_pair_state st =
 			radiant_act_pairer_tick(&g->pairer, now);
 
@@ -1018,9 +1110,8 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 	}
 	/* by time as well as by tries: a front gone quiet sends nothing to
 	 * reply to, so take() is never asked for the next try */
-	if ((g->state == EQ_GPAIR_JOINING || g->cleaning) && g->step_out &&
-	    now - g->step_t0 >= (int64_t)EQ_GPAIR_STEP_TRIES *
-				       EQ_GPAIR_STEP_RETRY_MS) {
+	if ((g->state == EQ_GPAIR_JOINING || g->cleaning || g->rooming) && g->step_out &&
+	    now - g->step_t0 >= EQ_GPAIR_STEP_TRIES * retry_ms(g)) {
 		step_gave_up(g);
 	}
 	/* the pairer has no timer while it sends page 61 (each frame waits
@@ -1031,6 +1122,8 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 	}
 	if (g->cleaning) {
 		bool look = g->away && !g->away_heard; /* not found yet */
+		int64_t silent = g->at_once ? EQ_GPAIR_AT_ONCE_SILENT_MS
+					    : EQ_GPAIR_CLEAN_SILENT_MS;
 
 		if (!g->clean_timed) {
 			g->clean_timed = true;
@@ -1040,8 +1133,9 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 		/* what is left stays stored for the next grouping */
 		if (now - g->clean_t0 >= (look ? EQ_GPAIR_OTHER_MS
 					  : g->away ? EQ_GPAIR_AFTER_MS
-						    : EQ_GPAIR_CLEAN_MS) ||
-		    (!look && now - g->heard_t >= EQ_GPAIR_CLEAN_SILENT_MS)) {
+					  : g->at_once ? EQ_GPAIR_AT_ONCE_MS
+						       : EQ_GPAIR_CLEAN_MS) ||
+		    (!look && now - g->heard_t >= silent)) {
 			clean_end(g);
 		}
 	}

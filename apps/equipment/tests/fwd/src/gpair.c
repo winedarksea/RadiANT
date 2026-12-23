@@ -74,6 +74,9 @@ static bool lose_steps;         /* none of the pairer's commands does */
 #define T_BIT(step)        (1u << (step))
 static uint32_t lost_steps;
 static uint32_t deaf_steps;
+/* As the radio: a burst is refused in the slot a tagged answer came in, as that is
+ * still being acknowledged. */
+static bool radio_acks;
 static bool front_gone;         /* off the air: neither side hears the other */
 static const struct side *off_air; /* the same for this front only */
 /* What the rear has in flash ("eq/gleft"): it outlives the pairer's state. */
@@ -138,6 +141,7 @@ static void before(void *f)
 	lose_set_role = false;
 	lose_steps = false;
 	lost_steps = 0;
+	radio_acks = false;
 	deaf_steps = 0;
 	front_gone = false;
 	flash_n = 0;
@@ -245,7 +249,9 @@ static void hear(struct side *f, int fi, const struct radiant_act_tx *tx,
 		eq_gpair_hear(g, now, f->devnum, buf, 8u * tx->npackets);
 	}
 	len = eq_gpair_take(g, now, out);
-	if (len != 0u) {
+	if (len == 24u && radio_acks && tx->npackets == 2u) {
+		eq_gpair_refused(g, now);
+	} else if (len != 0u) {
 		bool lost = len == 24u &&
 			    (lose_steps || (lost_steps & T_BIT(g->step)) != 0u ||
 			     (lose_set_role && g->step == T_STEP_SET_ROLE));
@@ -290,6 +296,7 @@ static void until_done(int64_t max_ms, bool with_b)
 {
 	for (int64_t t = 0; t < max_ms && eq_gpair_active(&gp); t += 100) {
 		air(100, with_b);
+		(void)eq_gpair_follow(&gf, &fa.core); /* as the front does at any change */
 	}
 }
 
@@ -1774,8 +1781,8 @@ ZTEST(eq_gpair, test_leftover_the_front_no_longer_has)
 }
 
 /* The front went off the air at the worst moment, twelve times over (the
- * table has 8 slots). The table is never stuck full: with it full before the
- * keys, the clean-up makes the room, and the next grouping is made. */
+ * table has 8 slots). The table is never full of the attempts' slots: the next
+ * one removes them before the keys when the list of them is full. */
 ZTEST(eq_gpair, test_repeated_failures_never_fill_the_table)
 {
 	struct eq_gpair_old res;
@@ -1798,16 +1805,9 @@ ZTEST(eq_gpair, test_repeated_failures_never_fill_the_table)
 		zassert_true(flash_n <= EQ_GPAIR_LEFT_MAX);
 		air(70000, false);
 	}
-	zassert_true(full > 0, "the case is reached");
+	zassert_equal(full, 0);
 	front_gone = false;
-	if (attempt(NULL) == EQ_GPAIR_TABLE_FULL) {
-		zassert_true(gp.cleaning);
-		(void)clean_done();
-		air(1000, false);
-		group(&res, NULL);
-	} else {
-		zassert_equal(gp.state, EQ_GPAIR_GROUPED);
-	}
+	zassert_equal(attempt(NULL), EQ_GPAIR_GROUPED);
 
 	/* the usual failure, the front there: not one slot is left by it */
 	before(NULL);
@@ -2618,4 +2618,147 @@ ZTEST(eq_gpair, test_old_front_in_range_does_not_take_the_link)
 	}
 	zassert_equal(pri.ctl.session_id, fa.core.session_id);
 	zassert_true(eq_fwd_primary_ready(&pri));
+}
+
+/* ── Bench 2026-12-23: grouping again and again with the same front ─────── */
+
+/* The rider groups again each time before the clean-up had its turn. The first
+ * version ended in *table full* after some rounds, on account of the rear's own old
+ * slots, with levers in the table sooner. */
+ZTEST(eq_gpair, test_grouping_again_and_again_never_fills_the_table)
+{
+	for (uint8_t levers = 0; levers < 5u; levers++) {
+		struct eq_gpair_old cur;
+		struct eq_gpair_old next;
+
+		before(NULL);
+		group(&cur, NULL);
+		for (uint8_t i = 0; i < levers; i++) {
+			uint8_t key[16];
+
+			memset(key, 0x50 + i, sizeof(key));
+			zassert_true(radiant_act_pair_radiant(&fa.core, now, key,
+							      RADIANT_ACT_ROUTE_APP,
+							      RADIANT_ACT_ROLE_RIDER,
+							      false) >= 0);
+		}
+		for (int i = 0; i < 12; i++) {
+			regroup(&next, &cur, false, EQ_GPAIR_GROUPED);
+			eq_gpair_kept(&gp);
+			eq_gpair_wipe(&gp);
+			zassert_equal(follow(), next.slot, "%u levers, round %d", levers, i);
+			zassert_true(radiant_act_used_slots(&fa.core) <= levers + 1u + flash_n,
+				     "%u levers, round %d: a slot nobody knows", levers, i);
+			cur = next;
+		}
+		/* and the group shown works */
+		zassert_true(link_works(&cur, 5000));
+	}
+}
+
+/* No room, and the leftover in the way is the slot the front may still follow (the
+ * grouping is not confirmed): it stays, as does the group. */
+ZTEST(eq_gpair, test_no_room_keeps_the_slot_that_may_be_followed)
+{
+	for (int may = 0; may < 2; may++) {
+		struct eq_gpair_old first;
+		struct eq_gpair_old second;
+		uint8_t key[16];
+
+		before(NULL);
+		group(&first, NULL);
+		regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+		eq_gpair_kept(&gp);
+		eq_gpair_wipe(&gp);
+		zassert_equal(flash_n, 1u);
+		air(70000, false);
+		riders(1);
+		memset(key, 0x77, sizeof(key));
+		zassert_true(radiant_act_pair_radiant(&fa.core, now, key,
+						      RADIANT_ACT_ROUTE_APP,
+						      RADIANT_ACT_ROLE_CONFIG_APP, false) >= 0);
+		zassert_ok(radiant_act_open_window(&fa.core, now, RADIANT_ACT_WINDOW_APP,
+						   RADIANT_ACT_LOCAL));
+		zassert_ok(rear_button(&gp, &second));
+		if (may != 0) {
+			gp.keep = first.slot;
+		}
+		until_done(EQ_GPAIR_ACTION_MS, false);
+		zassert_equal(gp.state, may != 0 ? EQ_GPAIR_TABLE_FULL : EQ_GPAIR_GROUPED,
+			      "may %d: state %s, %u removed", may,
+			      eq_gpair_state_name(gp.state), gp.n_removed);
+	}
+}
+
+/* The next step's burst, refused by the radio while it acknowledges the last answer,
+ * goes at the next page: each cost a whole EQ_GPAIR_STEP_RETRY_MS (2026-12-23). */
+ZTEST(eq_gpair, test_a_burst_the_radio_refused_goes_at_the_next_page)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	int64_t t0;
+
+	radio_acks = true;
+	group(&first, NULL);
+	zassert_ok(radiant_act_open_window(&fa.core, now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rear_button(&gp, &first));
+	while (eq_gpair_running(&gp) && gp.state != EQ_GPAIR_JOINING) {
+		air(SLOT_MS, false);
+	}
+	t0 = now;
+	until_done(EQ_GPAIR_STEP_RETRY_MS, false);
+	zassert_equal(gp.state, EQ_GPAIR_GROUPED, "state %s", eq_gpair_state_name(gp.state));
+	zassert_true(eq_gpair_result(&gp, &second));
+	eq_gpair_kept(&gp);
+	zassert_true(eq_gpair_after(&gp));
+	while (eq_gpair_active(&gp)) {
+		air(SLOT_MS, false);
+	}
+	zassert_true(now - t0 < EQ_GPAIR_STEP_RETRY_MS, "%d ms", (int)(now - t0));
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+}
+
+/* The slots left go at once, on the front's own channel, and the caller's link need
+ * not wait long. */
+ZTEST(eq_gpair, test_old_slots_go_at_once)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+	int64_t t0;
+
+	group(&first, NULL);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	eq_gpair_kept(&gp);
+	eq_gpair_wipe(&gp);
+	regroup(&third, &second, false, EQ_GPAIR_GROUPED);
+	eq_gpair_kept(&gp);
+	zassert_equal(radiant_act_used_slots(&fa.core), 3);
+	t0 = now;
+	zassert_true(eq_gpair_after(&gp));
+	zassert_false(eq_gpair_finished(&gp), "taken");
+	while (eq_gpair_active(&gp)) {
+		air(SLOT_MS, false);
+	}
+	zassert_true(now - t0 < 500, "%d ms", (int)(now - t0));
+	zassert_equal(gp.state, EQ_GPAIR_GROUPED);
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_equal(flash_n, 0u);
+	zassert_equal(follow(), third.slot);
+	no_keys_left();
+	zassert_true(link_works(&third, 5000));
+
+	/* a front that does not answer: not for long, and they stay stored */
+	regroup(&first, &third, false, EQ_GPAIR_GROUPED);
+	eq_gpair_kept(&gp);
+	lost_steps = T_BIT(T_STEP_RC_LEFT);
+	t0 = now;
+	zassert_true(eq_gpair_after(&gp));
+	while (eq_gpair_active(&gp)) {
+		air(SLOT_MS, false);
+	}
+	zassert_true(now - t0 <= EQ_GPAIR_AT_ONCE_MS + 100, "%d ms", (int)(now - t0));
+	zassert_equal(flash_n, 1u);
+	no_keys_left();
 }

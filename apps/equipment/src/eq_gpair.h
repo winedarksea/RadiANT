@@ -24,8 +24,8 @@
  *      checks the room it keeps (12.20) here (decided 2026-12-19);
  *   3. only now, with the new grouping made and stored, removes the old
  *      one's slot (owner ruling 105, 2026-12-23: confirm the new one first).
- *      The state is GROUPED already, and the caller starts this when its link
- *      to the new front works, which is what the rider waits for
+ *      The state is GROUPED already. At the same front the caller starts this at
+ *      once (eq_gpair_after()), and what that does not reach when its link works
  *      (eq_gpair_release()): Request Control on the old slot under the old key
  *      (only the holder of that key is answered, so a slot index the front
  *      has since given to another controller is never touched), then Remove
@@ -67,6 +67,12 @@
  *     made (owner ruling 102). Step 3 removes it; what that does not reach
  *     goes at the next grouping with that front, or when that front is heard
  *     again (eq_gpair_release()).
+ *
+ * The clean-up may never get its turn: a rider groups again and again because the
+ * shifts do not start. So when the window has no room, or the list of leftovers is
+ * full, the ones at that front go before the keys, each under its own key, and the
+ * same action goes on in the same window (2026-12-23). Such a table fills with
+ * other controllers only.
  *
  * A front does not answer a slot it does not hold, or one that has another
  * key. So a slot is gone when its removal is answered *completed*, when it is
@@ -112,8 +118,8 @@ extern "C" {
  * 30 s to find a window, 20 s for the keys, 5 s for the result, 9.5 s for
  * the first answer and 4 s for each of the eleven other steps (Set Role
  * three times, two for each of three older leftovers, two for the old slot),
- * 108.5 s. */
-#define EQ_GPAIR_ACTION_MS     111000
+ * 108.5 s, and two for each of three leftovers that make room before it. */
+#define EQ_GPAIR_ACTION_MS     135000
 /* No page 48 yet when the join starts: page 70 asks for it this often. */
 #define EQ_GPAIR_ASK_MS        1000
 
@@ -125,6 +131,14 @@ extern "C" {
 /* The same for eq_gpair_release(), which nobody waits for: time for one slot
  * whose key the front no longer has, 4 s for each of its two steps. */
 #define EQ_GPAIR_AFTER_MS        9000
+/* eq_gpair_after(): the link waits for it. */
+#define EQ_GPAIR_AT_ONCE_MS        3000
+#define EQ_GPAIR_AT_ONCE_SILENT_MS 1000
+/* A step of it goes again after this: the front sends every own slot for a second
+ * only (EQ_GLUE_GONE_MS), and one whose answer was lost is not answered again. */
+#define EQ_GPAIR_AT_ONCE_RETRY_MS  250
+/* Room was made: *no room* in the window's frame 0 is not believed for this long. */
+#define EQ_GPAIR_ROOM_STALE_MS     1000
 /* A front the rear is no longer grouped with has to be found first: this long,
  * and then EQ_GPAIR_AFTER_MS. */
 #define EQ_GPAIR_OTHER_MS        6000
@@ -202,6 +216,12 @@ struct eq_gpair {
 	uint8_t fit;            /* Set Role refused for want of room: 1 the
 				 * leftovers go, 2 the old slot */
 	uint8_t fit_n;          /* n_removed when that began */
+	bool rooming;           /* leftovers go before the exchange: no room */
+	bool room_tried;
+	int64_t room_t;
+	uint8_t keep;           /* a leftover's slot the front may follow (0xFF
+				 * none): not removed to make room */
+	bool at_once;           /* the clean-up is eq_gpair_after()'s */
 	bool away;              /* the clean-up is eq_gpair_release()'s */
 	bool away_heard;
 	bool old_kept;          /* the old slot is a leftover now (ruling 102) */
@@ -265,6 +285,11 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
  * leftover (a power loss between the two records) and is dropped. */
 void eq_gpair_leftovers(struct eq_gpair *g, const struct eq_gpair_old *left,
 			uint8_t n, eq_gpair_persist_left_t persist, void *user);
+/* GROUPED, and the caller has stored and taken the result: the slots left at
+ * this front go now, the replaced one too, on the front's own channel, which is
+ * still fast and answers in a slot or two. For EQ_GPAIR_AT_ONCE_MS at most; what
+ * is left then goes over the link. Wipes all else. False: nothing to do. */
+bool eq_gpair_after(struct eq_gpair *g);
 /* With no action active: remove the leftovers at front `devnum`, which was
  * heard. `cur` (NULL: none) is the grouping, never removed. False: busy, or
  * none there. The state stays. */
@@ -319,6 +344,9 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24]);
 /* The outcome of what take() gave. */
 void eq_gpair_sent(struct eq_gpair *g, int64_t now, bool ok);
+/* The radio did not take it: it still acknowledges the answer the step before
+ * got, for some milliseconds. It goes at the next page heard. */
+void eq_gpair_refused(struct eq_gpair *g, int64_t now);
 /* Run the timers; returns the state. */
 enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now);
 /* True while the search channel is needed: the action, and the clean-up after
