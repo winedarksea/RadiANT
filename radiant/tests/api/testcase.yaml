@@ -88,6 +88,10 @@ tests:
   # already booked after it. The repeat cases in test_api.c assert the host's
   # page here and the repeat everywhere else; every other case must pass with
   # the option on.
+  # Also the filter of the app on what a slave acknowledges, which a front gear
+  # changer uses (owner ruling 111, CONFIG_RADIANT_ANT_ANSWER_FILTER, default
+  # n): the test_answer_filter_* cases exist only here, and every other case
+  # must pass with the code compiled in and no filter set.
   radiant.api.bcast_replace:
     tags:
       - radiant
@@ -98,6 +102,7 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y
+      - CONFIG_RADIANT_ANT_ANSWER_FILTER=y
 
   radiant.api.sec:
     tags:

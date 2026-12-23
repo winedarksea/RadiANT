@@ -1274,6 +1274,57 @@ static bool api_shared_exchange(uint8_t ch, const struct radiant_frame *f,
 	return false;
 }
 
+#if defined(CONFIG_RADIANT_ANT_ANSWER_FILTER)
+/* The app's filter (radiant_ant_answer_filter_set()). Kept out of api_ch[],
+ * which unassign clears. */
+static struct {
+	radiant_ant_answer_filter_fn fn;
+	void                        *ctx;
+} api_answer_filter[API_CHANNELS];
+
+radiant_ant_err_t radiant_ant_answer_filter_set(uint8_t channel,
+						radiant_ant_answer_filter_fn fn,
+						void *ctx)
+{
+	unsigned int key;
+
+	if (!api_ch_valid(channel)) {
+		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
+	}
+	key = radiant_event_crit_enter();
+	api_answer_filter[channel].fn = fn;
+	api_answer_filter[channel].ctx = ctx;
+	radiant_event_crit_exit(key);
+	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
+}
+
+/* The app leaves the message this opener begins to another slave. */
+static bool api_answer_refused(uint8_t ch, const struct radiant_frame *f)
+{
+	return api_answer_filter[ch].fn != NULL && !radiant_channel_is_master(ch) &&
+	       !api_answer_filter[ch].fn(api_answer_filter[ch].ctx, ch, f->payload);
+}
+
+/*
+ * An acknowledged or burst packet outside a burst this slave accepted (that
+ * one's packets go from WAIT_NEXT to the engine). True: hand it to the engine.
+ * Only an opener says whom it is for; anything else, a continuation or a
+ * slave's own transfer to the master, was not accepted.
+ */
+static bool api_answer_wanted(uint8_t ch, const struct radiant_frame *f)
+{
+	if (api_answer_filter[ch].fn == NULL || radiant_channel_is_master(ch) ||
+	    (radiant_ctrl_is_slot_opener(f->ctrl_byte) && !api_answer_refused(ch, f))) {
+		return true;
+	}
+	api_stats.answer_filtered++;
+	return false;
+}
+#else
+#define api_answer_refused(ch, f) false
+#define api_answer_wanted(ch, f)  true
+#endif
+
 /* What an inbound burst's continuation window heard, before the engine sees it. */
 enum api_wait_next_rx {
 	API_WAIT_NEXT_RX_ENGINE,       /* the engine's: continuation or retry */
@@ -1334,6 +1385,13 @@ static enum api_wait_next_rx api_wait_next_classify(uint8_t ch,
 		    API_SHARED_MINE) {
 		return API_WAIT_NEXT_RX_OTHER_OPENER;
 	}
+#if defined(CONFIG_RADIANT_ANT_ANSWER_FILTER)
+	if (radiant_ctrl_is_master_opener(f.ctrl_byte) &&
+	    radiant_frame_msg_type(f.ctrl_byte) != RADIANT_MSG_BROADCAST &&
+	    api_answer_refused(ch, &f)) {
+		return API_WAIT_NEXT_RX_OTHER_OPENER;
+	}
+#endif
 	return API_WAIT_NEXT_RX_ENGINE;
 }
 
@@ -2293,7 +2351,8 @@ static void api_search_acquired(uint8_t channel,
 	/* After radiant_search_end(), for the reason the held command below
 	 * gives. A frame the policy guard dropped (D15) is not delivered. */
 	if (exchange && post &&
-	    api_shared_exchange(channel, &r->frame, r->id.trans_type)) {
+	    api_shared_exchange(channel, &r->frame, r->id.trans_type) &&
+	    api_answer_wanted(channel, &r->frame)) {
 		api_search_acquired_exchange(channel, r);
 	}
 
@@ -3735,7 +3794,8 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 #endif
 		/* radiant_transfer_on_data() arms the ack within 1.55 ms, before the
 		 * payload goes up. The host message is posted from api_xfer_rx_data(). */
-		if (!api_shared_exchange(ch, &f, w.body[0])) {
+		if (!api_shared_exchange(ch, &f, w.body[0]) ||
+		    !api_answer_wanted(ch, &f)) {
 			break;
 		}
 		/* Kept out of the LOG_DBG argument list: side effects there vanish

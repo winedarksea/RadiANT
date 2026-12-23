@@ -276,6 +276,11 @@ struct radiant_api_stats {
 	/* Acknowledged data a master addressed to all slaves (address 0):
 	 * delivered to the host, never acknowledged (sec 5.6 p.27). */
 	uint32_t shared_ack_to_all;
+#if defined(CONFIG_RADIANT_ANT_ANSWER_FILTER)
+	/* Packets of a master's acknowledged messages and bursts that the app's
+	 * filter left to another slave (radiant_ant_answer_filter_set()). */
+	uint32_t answer_filtered;
+#endif
 };
 
 const struct radiant_api_stats *radiant_api_stats_get(void);

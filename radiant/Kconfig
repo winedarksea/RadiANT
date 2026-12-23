@@ -2041,6 +2041,21 @@ config RADIANT_FAST_SLOT_OFFSET
 	  An experiment (docs/radiant-link-review.md priority 3), off by
 	  default. About 160 B of RAM for 32 channels.
 
+config RADIANT_ANT_ANSWER_FILTER
+	bool "the app says which acknowledged messages and bursts a slave answers"
+	depends on RADIANT_ANT_API
+	help
+	  Adds radiant_ant_answer_filter_set(). On an independent channel every
+	  two-way slave acknowledges the master's acknowledged messages and
+	  bursts, also those meant for another slave. Two acknowledgements at
+	  the same instant collide, and the master hears none. With a filter set
+	  on a slave channel, the app is shown the first packet, in the radio
+	  interrupt, and says whether it is for this device. If not, nothing is
+	  transmitted and nothing is delivered; the channel still follows the
+	  master by it. A front gear changer that follows a rear beside a lever
+	  needs it (docs/radiant-shifting.md section 3.6). Default n: nothing is
+	  compiled in, and every acknowledged message is answered.
+
 config RADIANT_MASTER_BROADCAST_REPLACES_REPEAT
 	bool "a master sends its host's broadcast, not a repeat, after a transfer"
 	depends on RADIANT_ANT_API

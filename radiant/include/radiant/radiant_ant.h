@@ -1444,6 +1444,33 @@ radiant_ant_err_t radiant_ant_sec_pair(uint8_t channel, uint8_t subcmd, const ui
 
 #endif /* CONFIG_RADIANT_SEC_HOST_MESSAGES */
 
+/* ── Which acknowledged messages a slave answers ───────────────────────────── */
+
+#if defined(CONFIG_RADIANT_ANT_ANSWER_FILTER)
+
+/*
+ * Is this acknowledged message, or burst, for this device? `payload` is the
+ * eight bytes of its first packet. RADIO INTERRUPT CONTEXT (on MPSL, above the
+ * kernel): O(1), plain reads only, no kernel call and no radiant_ant_* call.
+ */
+typedef bool (*radiant_ant_answer_filter_fn)(void *ctx, uint8_t channel,
+					     const uint8_t payload[8]);
+
+/*
+ * The filter of one SLAVE channel (fn NULL: none, which answers everything; a
+ * master channel ignores it). A message it returns false for is neither
+ * acknowledged nor delivered, no packet of its burst is, and the channel stays
+ * in step with the master by it. With a filter set, a packet from the middle of
+ * a burst that this device did not accept is dropped too. Broadcasts are not
+ * asked about. Set it while the channel is closed; it survives close, unassign
+ * and open. Returns 0 or RADIANT_WIRE_INVALID_MESSAGE (channel out of range).
+ */
+radiant_ant_err_t radiant_ant_answer_filter_set(uint8_t channel,
+						radiant_ant_answer_filter_fn fn,
+						void *ctx);
+
+#endif /* CONFIG_RADIANT_ANT_ANSWER_FILTER */
+
 /* ── ACK fault injection (test instrument only) ────────────────────────────── */
 
 #if defined(CONFIG_RADIANT_ACK_FAULTS)

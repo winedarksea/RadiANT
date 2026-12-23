@@ -12205,6 +12205,155 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
 	end_of_test();
 }
 
+#if defined(CONFIG_RADIANT_ANT_ANSWER_FILTER)
+/* ---------------------------------------------------------------------------
+ * radiant_ant_answer_filter_set() (owner ruling 111). The filter here takes a
+ * message whose first byte is 0x20, as a front gear changer takes a command
+ * and leaves the rear's answers (0x21) to the lever.
+ * ---------------------------------------------------------------------------
+ */
+static const uint8_t flt_mine[8] = { 0x20u, 0x01u, 1, 2, 3, 4, 5, 6 };
+static const uint8_t flt_next[8] = { 0x21u, 8, 8, 8, 8, 8, 8, 8 };
+static const uint8_t flt_other[8] = { 0x21u, 0x15u, 7, 7, 7, 7, 7, 7 };
+static uint32_t flt_asked;
+
+static bool flt_takes(void *ctx, uint8_t channel, const uint8_t payload[8])
+{
+	zassert_equal_ptr(ctx, &flt_asked);
+	zassert_equal(CH, channel);
+	flt_asked++;
+	return payload[0] == 0x20u;
+}
+
+static void flt_set(radiant_ant_answer_filter_fn fn)
+{
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_answer_filter_set(CH, fn, &flt_asked));
+}
+
+/* A slave that tracks, found by a broadcast. */
+static uint16_t flt_tracking(void)
+{
+	uint16_t dev;
+
+	open_and_acquire_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, &dev);
+	run_housekeeping();
+	shared_clear_log();
+	return dev;
+}
+
+static uint32_t flt_delivered(void)
+{
+	return count_msgs((uint8_t)RADIANT_WIRE_MESG_BURST_DATA_ID) +
+	       count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID);
+}
+
+ZTEST(api, test_answer_filter_leaves_another_slaves_messages_alone)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	uint8_t        ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	uint16_t       dev;
+	uint32_t       sent;
+	uint32_t       left;
+	radiant_time_t t;
+
+	api_long_match();
+	dev = flt_tracking();
+	flt_set(flt_takes);
+	sent = count_tx_all();
+	left = s->answer_filtered;
+
+	t = air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, 5u, flt_other);
+	zassert_equal(t + PERIOD_US, radiant_channel_next_slot(CH),
+		      "a message for another slave did not sync the channel");
+	(void)air_shared(dev, RADIANT_CTRL_ACK_DATA_OPEN, 5u, flt_other);
+	/* The middle of a burst not accepted, though its data looks like ours. */
+	(void)air_shared(dev, RADIANT_CTRL_BURST_SEQ1, 5u, flt_mine);
+	zassert_equal(sent, count_tx_all(), "it was acknowledged");
+	zassert_equal(0u, flt_delivered(), "it was delivered");
+	zassert_equal(left + 3u, s->answer_filtered);
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
+
+	/* Its own burst, whole; the later packets are not asked about. */
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, 5u, flt_mine);
+	zassert_equal(1u, count_tx_with_ctrl(ack0));
+	flt_asked = 0u;
+	air_shared_next(dev, RADIANT_CTRL_BURST_SEQ1, 5u, flt_next);
+	zassert_equal(1u, count_tx_with_ctrl(
+				  radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_SEQ1)));
+	zassert_equal(2u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BURST_DATA_ID));
+	zassert_equal(0u, flt_asked);
+
+	flt_set(NULL);
+	end_of_test();
+}
+
+/* No filter, or the filter of another channel: everything is answered. */
+ZTEST(api, test_answer_filter_none_answers_everything)
+{
+	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	uint16_t dev;
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE,
+		      radiant_ant_answer_filter_set(RADIANT_CHANNEL_COUNT, flt_takes, NULL));
+	api_long_match();
+	dev = flt_tracking();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_answer_filter_set(CH + 1u, flt_takes, &flt_asked));
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, 5u, flt_other);
+	zassert_equal(1u, count_tx_with_ctrl(ack0));
+	zassert_equal(1u, flt_delivered());
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_answer_filter_set(CH + 1u, NULL, NULL));
+	end_of_test();
+}
+
+/* Found by a message for another slave: the channel follows the master and
+ * says nothing. */
+ZTEST(api, test_answer_filter_acquires_without_answering)
+{
+	uint16_t       dev;
+	uint32_t       sent;
+	radiant_time_t t;
+
+	open_wildcard_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE);
+	flt_set(flt_takes);     /* it takes 0x20; peer_payload is not one */
+	zassert_not_equal(0x20u, peer_payload[0]);
+	sent = count_tx_all();
+	t = air_acquiring(RADIANT_CTRL_BURST_OPEN_SEQ0, &dev);
+	fake_radio_advance_to(t + RADIANT_TRANSFER_OPENER_REPLY_US + 1000u);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
+	zassert_equal(t + PERIOD_US, radiant_channel_next_slot(CH));
+	zassert_equal(sent, count_tx_all(), "it was acknowledged");
+	zassert_equal(0u, flt_delivered(), "it was delivered");
+	flt_set(NULL);
+	end_of_test();
+}
+
+/* A burst accepted and broken off, then a message for another slave in its
+ * window: not taken for a repeat of packet 0, whose acknowledgement would go
+ * out again. */
+ZTEST(api, test_answer_filter_holds_inside_an_accepted_burst)
+{
+	uint16_t dev;
+	uint32_t sent;
+
+	api_long_match();
+	dev = flt_tracking();
+	flt_set(flt_takes);
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, 5u, flt_mine);
+	zassert_equal(1u, flt_delivered());
+	sent = count_tx_all();
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, 5u, flt_other);
+	zassert_equal(sent, count_tx_all(), "it was acknowledged");
+	zassert_equal(1u, flt_delivered(), "it was delivered");
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_RX_FAILED));
+	flt_set(NULL);
+	end_of_test();
+}
+#endif /* CONFIG_RADIANT_ANT_ANSWER_FILTER */
+
 /* Review 2026-12-12: a frame on the same address bytes but another
  * transmission type is another sensor's. Heard in the continuation window as
  * an opener for another slave, it ended the accepted burst before anything
