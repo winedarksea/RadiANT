@@ -828,7 +828,22 @@ its short lead (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`), after Bluetooth has
 refused four of its slots in a row: for two seconds it sends one slot in four.
 What refused them on the bench is not measured.
 
-SIMTABLE
+**Simulation (2026-12-23)** of both gear changers and a real lever's firmware,
+with a 30 ms Bluetooth scan window twice a second at the primary, an advertiser
+at the member and random loss. 312 presses each: front shifts run, and the median
+time from the press to the front's shift.
+
+| | 5 % loss | 10 % loss |
+|---|---|---|
+| Four parts, short lead withdrawn after 4 refusals | 67 %, 365 ms | 55 %, 481 ms |
+| Five parts, after 4 refusals | 82 %, 295 ms | 67 %, 337 ms |
+| Four parts, after 16 refusals | 100 %, 57 ms | 100 %, 65 ms |
+| Five parts, after 16 refusals | 100 %, 54 ms | 100 %, 60 ms |
+
+So the number of refusals (`CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN`, 4 unless
+set) decides most of it, and the fifth part helps when slots are missing for
+another reason. 16 is a proposal; the default is unchanged.
+
 **What a listener can do.** A device that only listens to a gear changer
 SHOULD open a receive-only slave channel, which never acknowledges. A lever
 cannot: it sends on the same channel.
