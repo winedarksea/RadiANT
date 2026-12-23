@@ -1,0 +1,185 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The gear changer kind as it is, with the grouping given (as `eq gear
+ * coordinator` / `eq gear member` do), a lever that needs no radio on the
+ * rear, and a line a second of what `eq gear` shows.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include "pair.h"
+
+#include "../../../../apps/equipment/src/kind_shifting.c"
+
+static const uint8_t pair_key[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+static bool first_boot;
+
+#define T_MS ((unsigned)(pair_now() / 1000u))
+
+void pair_provision(void)
+{
+	first_boot = getenv("PAIR_T0") == NULL;
+#if defined(FWD_PRIMARY)
+	if (first_boot) {
+		struct fwd_rec r = { .devnum = 14351, .slot = 0 };
+
+		memcpy(r.key, pair_key, 16);
+		(void)settings_subsys_init();
+		(void)settings_save_one("eq/gfwd", &r, sizeof(r));
+	}
+#endif
+}
+
+void pair_report(const char *why)
+{
+#if defined(FWD_PRIMARY)
+	printf("R %u %s: %s, %u forwarded, %u bursts, %u heard, %u results, %u refused\n",
+	       T_MS, why,
+	       eq_fwd_primary_ready(&fwd) ? "ready"
+	       : fwd.ctl.have_session ? "asking" : "no session",
+	       fwd.n.commands, fwd.n.sent, fwd.n.heard, fwd.n.results, fwd.n.refused);
+#else
+	printf("F %u %s: period %u, %u pages, %u ev lost, rc %d, %u cmd, %u up, %u failed, %u dropped, lock %u, out %d busy %d\n",
+	       T_MS, why, lst_period, lst_heard, lst_dropped, lst_rc, mem.n.received,
+	       mem.n.relayed, mem.n.up_failed, mem.n.up_dropped, lst_lock.devnum,
+	       mem.up_out, up_busy);
+#endif
+}
+
+#if defined(FWD_PRIMARY)
+static uint32_t lat[4096];
+static uint32_t first[4096];    /* to the front's first answer */
+static uint32_t n_lat, n_press, n_fail;
+
+static int cmp(const void *a, const void *b)
+{
+	uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+
+	return x < y ? -1 : x > y;
+}
+
+static void lever_run(void)
+{
+	static const uint8_t addr[6] = { 1, 2, 3, 4, 5, 0xC0 };
+	uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	uint64_t from = pair_env("PAIR_PRESS", 0);
+	uint64_t every = pair_env("PAIR_PRESS_EVERY", 700000);
+	uint64_t next = from;
+	uint64_t report = 0, t0 = 0;
+	uint64_t each = pair_env("PAIR_REPORT", 1000000);
+	struct radiant_act_proc *p = NULL;
+	uint32_t serial = 0, results = 0, n_first = 0;
+	bool answered = true;
+	uint8_t seq = 0, cp;
+	bool was = false;
+	int slot;
+
+	(void)eq_lock();
+	core->cfg.has_ble = true;       /* for the lever only */
+	core->cfg.awake_ms = (uint32_t)pair_env("PAIR_AWAKE", 0);
+	(void)radiant_act_open_window(core, eq_now(), RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_LOCAL);
+	slot = radiant_act_ble_pair(core, eq_now(), addr);
+	eq_unlock();
+	for (;;) {
+		uint64_t now = pair_now();
+
+		(void)eq_lock();
+		if (eq_fwd_primary_ready(&fwd) != was) {
+			was = !was;
+			printf("R %u %s\n", T_MS, was ? "READY" : "NOT READY");
+		}
+		if (!answered && fwd.n.results != results) {
+			answered = true;
+			first[n_first++ % 4096u] = (uint32_t)(now - t0);
+		}
+		if (p != NULL && (p->serial != serial || radiant_act_proc_terminal(p))) {
+			bool ok = p->serial == serial && p->state == RADIANT_ACT_COMPLETED;
+
+			if (ok) {
+				lat[n_lat++ % 4096u] = (uint32_t)(now - t0);
+			} else {
+				n_fail++;
+				printf("R %u press failed: state %u reason %u after %u us\n", T_MS,
+				       p->state, p->reason, (unsigned)(now - t0));
+			}
+			p = NULL;
+		}
+		if (from != 0u && now >= next && p == NULL) {
+			uint8_t b[7];
+			size_t len;
+
+			(void)radiant_act_ble_command(core, eq_now(), (uint8_t)slot, request,
+						      sizeof(request), &cp);
+			seq++;
+			len = radiant_act_shifting_input_body(
+				seq, 2,
+				(n_press & 1u) ? RADIANT_ACT_SHIFTING_FN_FRONT_EASIER
+					       : RADIANT_ACT_SHIFTING_FN_FRONT_HARDER,
+				RADIANT_ACT_ACTION_PRESSED, seq, 0, b);
+			p = radiant_act_ble_command(core, eq_now(), (uint8_t)slot, b, len, &cp);
+			n_press++;
+			results = fwd.n.results;
+			answered = false;
+			t0 = now;
+			if (p != NULL) {
+				serial = p->serial;
+			} else {
+				printf("R %u press refused cp %u\n", T_MS, cp);
+				n_fail++;
+			}
+			/* any phase of the grid */
+			next = now + every + (now * 7919u) % 8333u;
+		}
+		eq_unlock();
+		eq_kick();
+		if (now >= report) {
+			report = now + each;
+			pair_report("st");
+			if (n_press != 0u) {
+				static uint32_t s[4096];
+				uint32_t n = MIN(n_lat, 4096u);
+
+				memcpy(s, lat, sizeof(s));
+				qsort(s, n, sizeof(s[0]), cmp);
+				printf("R %u PRESS %u ok %u fail %u median %u p95 %u max %u us\n",
+				       T_MS, n_press, n_lat, n_fail, n ? s[n / 2u] : 0u,
+				       n ? s[n * 95u / 100u] : 0u, n ? s[n - 1u] : 0u);
+				n = MIN(n_first, 4096u);
+				memcpy(s, first, sizeof(s));
+				qsort(s, n, sizeof(s[0]), cmp);
+				printf("R %u FIRST %u median %u p95 %u max %u us\n", T_MS, n_first,
+				       n ? s[n / 2u] : 0u, n ? s[n * 95u / 100u] : 0u,
+				       n ? s[n - 1u] : 0u);
+			}
+		}
+		k_sleep(K_USEC(1000));
+	}
+}
+
+void pair_run(void) { lever_run(); }
+#else
+void pair_run(void)
+{
+	uint64_t each = pair_env("PAIR_REPORT", 1000000);
+
+	if (first_boot) {
+		int slot;
+
+		(void)eq_lock();
+		slot = radiant_act_pair_radiant(core, eq_now(), pair_key, RADIANT_ACT_ROUTE_APP,
+						RADIANT_ACT_ROLE_COORDINATOR, false);
+		radiant_act_shifting_set_primary_slot(core, (uint8_t)slot);
+		eq_fwd_member_init(&mem, (uint8_t)slot);
+		lst_member_slot(0xFFu);
+		eq_unlock();
+		printf("F slot %d\n", slot);
+	}
+	core->cfg.awake_ms = (uint32_t)pair_env("PAIR_AWAKE", 0);
+	/* FAST=1: the front's own beacon at 120 Hz, as with a lever of its own */
+	eq_lock()->coordinator_elsewhere = pair_env("PAIR_FAST", 0) == 0u;
+	eq_unlock();
+	for (;;) {
+		pair_report("st");
+		k_sleep(K_USEC(each));
+	}
+}
+#endif
