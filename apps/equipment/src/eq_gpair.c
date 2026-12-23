@@ -1284,6 +1284,12 @@ bool eq_gpair_follow_lent(const struct eq_gpair_follow *f,
 	return lent_bit(c, f->cur, f->cur_id) != 0u;
 }
 
+bool eq_gpair_follow_prev_lent(const struct eq_gpair_follow *f,
+			       const struct radiant_act_core *c)
+{
+	return lent_bit(c, f->prev, f->prev_id) != 0u;
+}
+
 enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 				       const struct radiant_act_core *c)
 {

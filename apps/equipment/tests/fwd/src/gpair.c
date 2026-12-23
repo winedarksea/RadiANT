@@ -2761,10 +2761,13 @@ ZTEST(eq_gpair, test_follow_a_lent_slot)
 	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_JOINED);
 	zassert_equal(gf.cur, b);
 	zassert_false(eq_gpair_follow_lent(&gf, &fa.core));
+	/* the new one's rear may give it up yet, whatever it commands */
+	zassert_true(eq_gpair_follow_prev_lent(&gf, &fa.core));
 	memset(&fa.core.slots[b], 0, sizeof(fa.core.slots[b]));
 	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_BACK);
 	zassert_equal(gf.cur, a);
 	zassert_true(eq_gpair_follow_lent(&gf, &fa.core));
+	zassert_false(eq_gpair_follow_prev_lent(&gf, &fa.core));
 	/* its index given to an app of another key */
 	fa.core.slots[a].key_id++;
 	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_NONE);

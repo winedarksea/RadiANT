@@ -885,7 +885,8 @@ static void mem_ran(struct eq_glue *g, const struct radiant_act_proc *p, uint16_
 		eq_kick();
 #if defined(GPAIR_FRONT)
 		mem_decided(&g->core, p);
-		if (p->slot == mem.slot) {
+		if (p->slot == mem.slot &&
+		    !eq_gpair_follow_prev_lent(&gp_f, &g->core)) {
 			mem_proven();
 		}
 #endif
@@ -1209,6 +1210,11 @@ static uint8_t fwd_prev_slot = 0xFF;
  * third byte of "eq/gver", 0xFF none). Neither may be the coordinator, so the link
  * sets the role, and the record is never given up. */
 static uint8_t fwd_lent_slot = 0xFF;
+/* Under the core lock. The rider was told that the grouping failed (fwd_undo()):
+ * the old slot is the only one to go on with, and this is how many more times the
+ * new one is removed for it when it is still at the front (fwd_undo_step()). */
+#define FWD_UNDO_TRIES 3u
+static uint8_t fwd_undo_n;
 /* Under the core lock: the slots left at the front go first, on its own channel,
  * where it does not hear this one (eq_gpair_after()). */
 static bool fwd_waits;
@@ -1332,15 +1338,25 @@ static bool gp_link_take(int64_t now, uint8_t out[24]);
 static bool gp_link_done(int64_t now, bool ok);
 static void gp_link_hear(int64_t now, const uint8_t *data, uint8_t len);
 
+static bool fwd_undoes(void)
+{
+	return fwd_undo_n != 0u && fwd_unverified && fwd_lent_slot == fwd_rec.slot;
+}
+
+/* The slots left at this front may go now. Their front is the one that answers. */
+static bool fwd_cleans(int64_t now)
+{
+	return fwd_clean_t != 0 && now >= fwd_clean_t &&
+	       (eq_fwd_primary_ready(&fwd) || (fwd_undoes() && fwd.rc_done));
+}
+
 /* Something of the link for gp_verify_fn (under the eq thread's calls). */
 static bool fwd_asks(int64_t now)
 {
 	return (fwd_unverified && !fwd_verify_told &&
 		eq_fwd_primary_verified(&fwd) != EQ_FWD_VERIFY_PENDING) ||
 	       (eq_fwd_primary_taken(&fwd) && !fwd_taken_told) ||
-	       fwd.stranger_seen ||
-	       (fwd_clean_t != 0 && now >= fwd_clean_t &&
-		eq_fwd_primary_ready(&fwd));
+	       fwd.stranger_seen || fwd_cleans(now);
 }
 #endif
 
@@ -1999,6 +2015,17 @@ static int fwd_unsure(uint8_t prev)
 	return settings_save_one("eq/gver", v, sizeof(v));
 }
 
+/* The grouping that lent the stored slot failed, and the rider is told: "eq/gver"
+ * names no other slot from here on, so a restart does not finish the new one.
+ * Under the core lock. */
+static void fwd_undo(void)
+{
+	fwd_undo_n = FWD_UNDO_TRIES;
+	fwd_other_tried = false;
+	fwd_clean(eq_now() + FWD_CLEAN_MS);
+	(void)fwd_unsure(0xFFu);
+}
+
 /* eq_gpair.h `lend`, under the core lock: from here on the stored group needs its
  * role back, unless the new one is made. */
 static int gp_lend(void *user)
@@ -2008,6 +2035,7 @@ static int gp_lend(void *user)
 
 	ARG_UNUSED(user);
 	fwd_lent_slot = fwd_rec.slot;
+	fwd_undo_n = 0u;
 	fwd_other_tried = false;
 	rc = fwd_unsure(gp.ctl.slot);
 	if (rc != 0) {
@@ -2184,7 +2212,8 @@ static bool gp_release(bool here)
 	struct gp_left l;
 	uint16_t dn = here ? fwd_rec.devnum : 0u;
 
-	if (radiant_act_activity(core) == RADIANT_ACT_ACTIVE) {
+	if (radiant_act_activity(core) == RADIANT_ACT_ACTIVE &&
+	    !(here && fwd_undoes())) {
 		fwd_clean_t = here ? eq_now() + FWD_CLEAN_AGAIN_MS : fwd_clean_t;
 		return false;
 	}
@@ -2297,6 +2326,24 @@ static bool fwd_taken(int64_t now)
 	return true;
 }
 
+/* After fwd_undo() the front has the old slot and does not give it its role: it still
+ * has the new one, and follows it when its Set Role ran. That one is removed over the
+ * link while the old one is asked on. True when that began. Under the core lock and
+ * gp_mutex. */
+static bool fwd_undo_step(void)
+{
+	if (!fwd_undoes() || !fwd.rc_done) {
+		return false;
+	}
+	fwd_undo_n--;
+	fwd_clean_t = 0;
+	if (!gp_release(true)) {
+		return false;
+	}
+	fwd_verify();
+	return true;
+}
+
 /* What the link found out: an unconfirmed grouping is confirmed or does not
  * work, the front follows another rear, or an old front was heard. */
 static void gp_verify_fn(struct k_work *w)
@@ -2332,6 +2379,10 @@ static void gp_verify_fn(struct k_work *w)
 		if (fwd.stranger_seen) {
 			fwd.stranger_seen = false;
 			(void)gp_release(false);
+		} else if (fwd_undoes()) {
+			if (fwd_cleans(now)) {
+				(void)fwd_undo_step();
+			}
 		} else if (fwd_clean_t != 0 && now >= fwd_clean_t) {
 			fwd_clean_t = 0;
 			if (!gp_release(true) && fwd_away && fwd_clean_t == 0) {
@@ -2354,6 +2405,11 @@ static void gp_verify_fn(struct k_work *w)
 		 * that time and does not take this slot is asked with the other. */
 		bool late = eq_fwd_primary_verify_timed_out(&fwd);
 
+		if (!late && fwd_undo_step()) {
+			eq_unlock();
+			(void)k_mutex_unlock(&gp_mutex);
+			return;
+		}
 		if (!fwd_other_tried &&
 		    (!late || (fwd_prev_slot != 0xFFu && fwd.n.heard != 0u &&
 			       now - fwd.heard_t < EQ_FWD_VERIFY_QUIET_MS))) {
@@ -2461,6 +2517,9 @@ static void gp_step(int64_t now)
 		 * old slot's own steps may have used counters past the RAM
 		 * counter of fwd, and stored their block there (fwd_persist) */
 		gp_paused = false;
+		if (fwd_have && fwd_lent_slot == fwd_rec.slot) {
+			fwd_undo();
+		}
 		/* a lent slot gets its role back first (fwd_start()) */
 		fwd_kept = fwd_have && fwd_lent_slot == 0xFFu;
 		if (fwd_have) {
@@ -3141,13 +3200,15 @@ static int init(struct radiant_act_core *c)
 						   NULL);
 		fwd_start(c);
 #if defined(GPAIR_REAR)
-		if (fwd_lent_slot == fwd_rec.slot) {
+		if (fwd_lent_slot == fwd_rec.slot && fwd_prev_slot == 0xFFu) {
+			fwd_undo_n = FWD_UNDO_TRIES;
+		} else if (fwd_lent_slot == fwd_rec.slot) {
 			/* A restart while it was lent. The new slot first: when
 			 * its Set Role ran the front follows it, and is slow to
 			 * say so to the old one. When not, it gets the role */
 			(void)fwd_swap(fwd_prev_slot, true);
 		}
-		fwd_clean(eq_now() + 10 * FWD_CLEAN_MS);
+		fwd_clean(eq_now() + (fwd_undoes() ? 1 : 10) * FWD_CLEAN_MS);
 #endif
 	}
 #endif

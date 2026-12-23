@@ -428,6 +428,10 @@ void eq_gpair_follow_init(struct eq_gpair_follow *f);
  * again. */
 bool eq_gpair_follow_lent(const struct eq_gpair_follow *f,
 			  const struct radiant_act_core *c);
+/* The slot followed before is lent to the new one's rear: a command under the new one
+ * proves nothing yet, as that rear gives it up with commands too (its removal). */
+bool eq_gpair_follow_prev_lent(const struct eq_gpair_follow *f,
+			       const struct radiant_act_core *c);
 /* After the table may have changed. */
 enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 				       const struct radiant_act_core *c);

@@ -228,7 +228,8 @@ rear: group again*; one that hears nothing says for how long. The old slot goes
 right after the grouping is made, on the front's own channel. When the front's
 table has no other room for Set Role, the old slot has a configuration app's role
 until the new grouping is made (its place counts as the app's), and gets its own back
-over the link when that fails, also after a restart (`eq/gver`): `eq gear` says *not
+over the link when that fails, also after a restart (`eq/gver`; a new slot still at
+the front is removed over the link first): `eq gear` says *not
 grouped until the front answers*, or *NOT grouped any more: group again* when the front
 refuses both slots. Slots left by earlier groupings go before the keys when the front
 has no room.

@@ -818,11 +818,11 @@ works again with nobody asked:
 
 | In that time | What follows |
 |---|---|
-| Stopped by the rider, or the new slot refused | The new slot is removed and the old one gets its role back. While the new one is still there the front may have no room for that: asked again each 1.5 s, 8 times |
+| Stopped by the rider, or the new slot refused | The new slot is removed and the old one gets its role back. While the new one is still there the front may have no room for that: asked again each 1.5 s, 8 times. When the new one was not reached then, it is removed over the link, 1 s after the end or when the front is back. So a grouping that the rider saw fail does not come about later, unless the front answers on the new slot only |
 | Set Role not answered | *Grouped, not confirmed*, as below: the new slot is confirmed or gets the role on the link; refused, the old one does |
 | The front is off or away | The old slot, or the new one, gets the role when the front is back. This wait has no end, and stores nothing |
 | The front restarts | Its table is stored: the grouping goes on, or as above |
-| The rear restarts | From its record, the new slot first: it has the role when Set Role ran, else it gets it, and the grouping is made. Refused, or gone: the old one |
+| The rear restarts | After a stop or a failure it has shown: the old one, as above. Else, from its record, the new slot first: it has the role when Set Role ran, else it gets it, and the grouping is made. Refused, or gone: the old one |
 
 There are two ways left to have no group: another controller, or a wiped front, took
 both slots or their roles away; or the front has been given another app in the same
