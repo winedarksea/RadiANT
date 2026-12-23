@@ -181,7 +181,9 @@
 # 2026-12-22 (bluefin e9n, wip/ec-9n): 97, radiant.api.booking (the api suite with the MPSL
 # gate's booking options and CONFIG_RADIANT_BURST_GIVE_WAY).
 # 2026-12-22 (wip/ec-9r): 98, equipment.grid (the standby grid heard one slot in 30).
-min_scenarios: 98
+# 2026-12-22 (wip/ec-9r): 100, remote.radio and remote.radio.multi (apps/remote's own main on a
+# simulated radio).
+min_scenarios: 100
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -835,7 +837,11 @@ min_scenarios: 98
 # exchange, +10 in the 12 radiant.api scenarios with a floor: 32626 + 120.
 # 2026-12-22 (wip/ec-9r, cassandra e9s3): the standby grid at every phase, equipment.grid 6 (new),
 # equipment.fwd +2, remote.link +1, remote.ble +1: 32746 + 10.
-min_testcases: 32756
+# 2026-12-22 (wip/ec-9r): the pairer keeps a candidate that has a window, a quiet rear, a remote
+# leaves a wrong candidate. radiant.act +2 in both scenarios, equipment.grid +2, equipment.fwd
+# +1, equipment.glue +1 in both, remote.link +1, remote.radio 3 and remote.radio.multi 3 (new):
+# 32756 + 16.
+min_testcases: 32772
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1622,7 +1628,8 @@ min_cases.radiant.ftms: 34
 # 2026-12-21 (wip/ec-8c): +4, owner ruling 66 (test_act_core.c: a failed terminal answer goes
 # again once; not a non-terminal one; not when superseded by a newer counter; not when an
 # answer to the slot is already queued).
-min_cases.radiant.act: 61
+# 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
+min_cases.radiant.act: 63
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1632,7 +1639,8 @@ min_cases.radiant.act: 61
 # 2026-12-19 (bluefin x7x, wip/ec-7x): owner rulings 22-24, +3, the same cases.
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45, the same two test_act_fixes.c cases.
 # 2026-12-21 (wip/ec-8c): +4, owner ruling 66, the same test_act_core.c cases.
-min_cases.radiant.act.production_queues: 60
+# 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
+min_cases.radiant.act.production_queues: 62
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -2088,13 +2096,15 @@ min_cases.radiant.gate.txg: 118
 # +1 (2026-12-21, wip/ec-8c): owner ruling 66, a failed terminal tagged burst goes again once.
 # +6 (2026-12-21, wip/ec-8q): parameters, input map and lock are the kind's, bonds are not.
 # +1 (2026-12-22, wip/ec-8t): owner ruling 84, a component without a lock ignores an old one.
-min_cases.equipment.glue: 24
+# 2026-12-22 (wip/ec-9r): +1, quiet: the standby rate while awake, the fast rate for commands and motions.
+min_cases.equipment.glue: 25
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
 # +6 (2026-12-21, wip/ec-8q): the same change-of-kind cases.
 # +1 (2026-12-22, wip/ec-8t): the same ruling 84 case.
-min_cases.equipment.glue.l4_all: 22
+# 2026-12-22 (wip/ec-9r): +1, quiet: the standby rate while awake, the fast rate for commands and motions.
+min_cases.equipment.glue.l4_all: 23
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2117,11 +2127,14 @@ min_cases.equipment.glue.l4_all: 22
 # or trimming: waited for, until the 5 min cap; confirmed in time; from boot; regroup after).
 # 2026-12-22 (wip/ec-9r): +2, the primary's own commands are bounded (an absent front is asked
 # less and less and taken when it wakes; a front that is heard but never answers).
-min_cases.equipment.fwd: 46
+# 2026-12-22 (wip/ec-9r): +1, a join step has 4 s from its first try, new procedure or not.
+min_cases.equipment.fwd: 47
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
-min_cases.equipment.grid: 6
+# 2026-12-22 (wip/ec-9r): +2, a lever's pairing and a rear's grouping with frame 0, a key frame and
+# page 48 lost for longer than the old waits, at every phase.
+min_cases.equipment.grid: 8
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2134,7 +2147,14 @@ min_cases.equipment.grid: 6
 # 2026-12-19 (bluefin b7b, wip/ec-7b): 22, review d55671e7 finding 06 (every unsent gesture
 # remade in order with its own press id and release).
 # 2026-12-22 (wip/ec-9r): +1, the channel opens at the awake rate for the standby-grid kinds.
-min_cases.remote.link: 23
+# 2026-12-22 (wip/ec-9r): +1, a candidate that is left is told to the radio half, once.
+min_cases.remote.link: 24
+# remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
+# simulated radio with two gear changers: one without a window, or with an app's, is left (channel
+# closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
+# fades is found again and no other is taken for it.
+min_cases.remote.radio: 3
+min_cases.remote.radio.multi: 3
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
