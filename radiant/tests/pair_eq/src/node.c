@@ -241,14 +241,22 @@ void pair_run(void)
 	uint64_t each = pair_env("PAIR_REPORT", 1000000);
 
 	if (first_boot) {
+		/* OLD=1: the front that was grouped before this one, by another
+		 * key, and still follows the rear */
+		bool old = pair_env("PAIR_OLD", 0) != 0u;
 		int slot;
 
 		(void)eq_lock();
-		slot = radiant_act_pair_radiant(core, eq_now(), pair_key, RADIANT_ACT_ROUTE_APP,
+		slot = radiant_act_pair_radiant(core, eq_now(), old ? lever_key : pair_key,
+						RADIANT_ACT_ROUTE_APP,
 						RADIANT_ACT_ROLE_COORDINATOR, false);
 		radiant_act_shifting_set_primary_slot(core, (uint8_t)slot);
 		eq_fwd_member_init(&mem, (uint8_t)slot);
 		lst_member_slot(0xFFu);
+		if (old) {
+			lst_lock.devnum = 14206;
+			lst_lock.slot = (uint8_t)slot;
+		}
 		eq_unlock();
 		printf("F slot %d\n", slot);
 	}

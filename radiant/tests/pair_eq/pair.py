@@ -8,6 +8,9 @@ GROUP=20000000 GROUP_EVERY=30000000 groups the two again by their buttons.
 AWAKE=8000 sends both to standby after 8 s, OWN=<us> puts the front's slot
 elsewhere, V=1 prints every frame.
 
+The front's EXE as the third node with L_OLD=1 is a front that was grouped before
+the other one and still follows the rear.
+
 With LEVER_EXE the presses come from a real lever, the third node: L_PRESS and
 L_PRESS_EVERY. PRESS presses the rear's own lever, which needs no radio.
 R_KEEP=1: of two frames at once the rear hears the front's, =2 the lever's.

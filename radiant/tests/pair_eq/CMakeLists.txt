@@ -22,7 +22,7 @@ else()
   set(app_main ${eq}/main.c)
 endif()
 set_source_files_properties(${app_main} PROPERTIES COMPILE_DEFINITIONS "main=app_main")
-target_include_directories(app PRIVATE ".." "../../src/ant_api" ${eq} ${rm})
+target_include_directories(app PRIVATE ".." "../../src/ant_api" "../../../apps/common" ${eq} ${rm})
 # Entries of the logs, 320 bytes each or so: 2000000 for runs of many minutes.
 set(PAIR_LOG 200000 CACHE STRING "entries of the fake radio logs")
 target_compile_definitions(app PRIVATE FAKE_RADIO_ARM_LOG_MAX=${PAIR_LOG} FAKE_RADIO_EVENT_LOG_MAX=${PAIR_LOG})
