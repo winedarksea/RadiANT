@@ -100,6 +100,16 @@ def group(c, seed=7, old=None, limit=600):
     return "grouped", p.slot, p.k_slot, removed
 
 
+def confirmed(c, key):
+    """A slot of a grouping that failed after Request Control."""
+    c.open_window(A.WINDOW_APP)
+    index = c.pair_radiant(key)
+    ctl = A.RadiantController(key, index, c.device_type, c.devnum, c.clock,
+                              component=c)
+    assert run(ctl, REQUEST)[0] == A.COMPLETED
+    return ctl, index
+
+
 def fill_riders(c, until_room):
     n = 0
     while c.room_for(A.ROLE_CONFIG_APP) > until_room:
@@ -196,6 +206,36 @@ class GroupingTests(unittest.TestCase):
         self.assertFalse(removed)
         self.assertEqual(c.slots[lever].role, A.ROLE_RIDER)
         self.assertEqual(c.slots[slot].role, A.ROLE_COORDINATOR)
+
+    # Owner ruling 100: a failed grouping cleans up after itself. What the
+    # rear relies on: a slot removes itself in either role, once.
+
+    def test_a_failed_groupings_slot_removes_itself(self):
+        for made_coordinator in (False, True):
+            c = make()
+            ctl, index = confirmed(c, bytes([0x99]) * 16)
+            if made_coordinator:
+                self.assertEqual(run(ctl, {
+                    "opcode": A.OP_SET_ROLE, "slot": index,
+                    "role": A.ROLE_COORDINATOR})[0], A.COMPLETED)
+            remove = {"opcode": A.OP_REMOVE_CONTROLLER, "slot": index}
+            self.assertEqual(run(ctl, remove)[0], A.COMPLETED)
+            self.assertIsNone(c.slots[index])
+            # not a slot any more: silence, never an answer
+            self.assertIsNone(run(ctl, remove))
+
+    def test_a_pending_slot_refuses_its_removal(self):
+        """*Not permitted* tells the rear the front frees it by itself."""
+        c = make()
+        c.open_window(A.WINDOW_APP)
+        key = bytes([0x98]) * 16
+        index = c.pair_radiant(key)
+        c.slots[index].pending = True
+        ctl = A.RadiantController(key, index, c.device_type, c.devnum,
+                                  c.clock, component=c)
+        got = run(ctl, {"opcode": A.OP_REMOVE_CONTROLLER, "slot": index})
+        self.assertEqual(got[:2], (A.REJECTED, A.R_NOT_PERMITTED))
+        self.assertIsNotNone(c.slots[index])
 
 
 if __name__ == "__main__":
