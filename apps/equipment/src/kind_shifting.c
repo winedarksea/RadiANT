@@ -1525,6 +1525,10 @@ static bool gp_paused;           /* under the core lock: fwd held for it */
  * link reaches the front at any time. A press goes before it. */
 static bool gp_link;
 static bool gp_link_out;         /* the burst out is this one's */
+/* Its next burst, made ahead by the gp work item (gp_link_make()): that may store a
+ * counter block, and nothing that is asked for every slot may wait for flash. */
+static bool gp_link_ready;
+static uint8_t gp_link_burst[24];
 static uint8_t gp_turn;          /* which other front's slot goes next */
 static int gp_store_rc;
 static int gp_left_rc;           /* under the core lock: storing "eq/gleft" */
@@ -1818,21 +1822,29 @@ static int gp_left_load_cb(const char *key, size_t len,
 	return 0;
 }
 
+/* Under the core lock: records still to be stored (gp_left_flush()), which are the
+ * ones that count, and whether that is going on. */
+static struct gp_left gp_left_next;
+static bool gp_left_due;
+static bool gp_left_busy;
+
 static void gp_left_load(struct gp_left *l)
 {
+	if (gp_left_due) {
+		*l = gp_left_next;
+		return;
+	}
 	memset(l, 0, sizeof(*l));
 	(void)settings_load_subtree_direct("eq/gleft", gp_left_load_cb, l);
 }
 
-/* eq_gpair_persist_left_t; under the core lock. */
-static int gp_left_store(void *user, const struct eq_gpair_old *left, uint8_t n)
+static int gp_left_save(const struct eq_gpair_old *left, uint8_t n)
 {
 	struct fwd_rec r[EQ_GPAIR_LEFT_MAX] = { 0 };
+	int rc;
 
-	ARG_UNUSED(user);
 	if (n == 0u) {
-		gp_left_rc = settings_delete("eq/gleft");
-		return gp_left_rc;
+		return settings_delete("eq/gleft");
 	}
 	for (uint8_t i = 0; i < n; i++) {
 		r[i].devnum = left[i].devnum;
@@ -1840,9 +1852,60 @@ static int gp_left_store(void *user, const struct eq_gpair_old *left, uint8_t n)
 		memcpy(r[i].key, left[i].key, sizeof(r[i].key));
 		r[i].end = left[i].end;
 	}
-	gp_left_rc = settings_save_one("eq/gleft", r, sizeof(r[0]) * n);
+	rc = settings_save_one("eq/gleft", r, sizeof(r[0]) * n);
 	radiant_sec_wipe(r, sizeof(r));
+	return rc;
+}
+
+/* eq_gpair_persist_left_t over the link; under the core lock. The gp work item
+ * stores it, and lets no burst go that needs it before (gp_link_make()). */
+static int gp_left_later(void *user, const struct eq_gpair_old *left, uint8_t n)
+{
+	ARG_UNUSED(user);
+	radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
+	memcpy(gp_left_next.rec, left, sizeof(left[0]) * n);
+	gp_left_next.n = n;
+	gp_left_due = true;
+	(void)k_work_submit(&gp_work);
+	return 0;
+}
+
+/* eq_gpair_persist_left_t; under the core lock. */
+static int gp_left_store(void *user, const struct eq_gpair_old *left, uint8_t n)
+{
+	if (gp_left_busy) {
+		return gp_left_later(user, left, n); /* in turn */
+	}
+	gp_left_due = false;
+	radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
+	gp_left_rc = gp_left_save(left, n);
 	return gp_left_rc;
+}
+
+/* The gp work item, without the core lock while it writes: the radio's slots go on.
+ * 0, or the error of the store. */
+static int gp_left_flush(void)
+{
+	struct gp_left l;
+	int rc = 0;
+
+	(void)eq_lock();
+	while (gp_left_due && rc == 0) {
+		l = gp_left_next;
+		gp_left_due = false;
+		gp_left_busy = true;
+		eq_unlock();
+		rc = gp_left_save(l.rec, l.n);
+		(void)eq_lock();
+		gp_left_busy = false;
+		gp_left_rc = rc;
+	}
+	if (!gp_left_due) {
+		radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
+	}
+	eq_unlock();
+	radiant_sec_wipe(&l, sizeof(l));
+	return rc;
 }
 
 static bool gp_left_is(const struct eq_gpair_old *l, const struct fwd_rec *r)
@@ -2071,10 +2134,12 @@ static bool gp_release(bool here)
 	}
 	gp_turn += here ? 0u : 1u;
 	begun = dn != 0u && eq_gpair_release(&gp, dn, &c, l.rec, l.n,
-					     gp_left_store, NULL);
+					     here ? gp_left_later : gp_left_store,
+					     NULL);
 	if (begun) {
 		LOG_INF("gear grouping: removing a slot no longer used at front #%u", dn);
 		gp_link = here;
+		gp_link_ready = false;
 		if (here) {
 			eq_gpair_linked(&gp, eq_now(), fwd.ctl.session_id);
 		}
@@ -2087,20 +2152,42 @@ static bool gp_release(bool here)
 
 static bool gp_link_take(int64_t now, uint8_t out[24])
 {
-	uint8_t len = 0;
+	bool have;
 
 	(void)eq_lock();
-	if (gp_link && !gp_link_out && eq_gpair_active(&gp) &&
-	    eq_fwd_primary_room(&fwd, now)) {
-		len = eq_gpair_take(&gp, now, out);
-		if (len == 24u) {
-			gp_link_out = true;
-		} else if (len != 0u) {
-			eq_gpair_sent(&gp, now, false); /* page 70: not here */
+	have = gp_link && gp_link_ready && eq_gpair_active(&gp) &&
+	       eq_fwd_primary_room(&fwd, now);
+	if (have) {
+		memcpy(out, gp_link_burst, sizeof(gp_link_burst));
+		gp_link_ready = false;
+		gp_link_out = true;
+	}
+	eq_unlock();
+	return have;
+}
+
+/* The gp work item: the burst for gp_link_take(), when what it needs is stored. */
+static void gp_link_make(void)
+{
+	uint8_t len = 0;
+	int rc;
+
+	(void)eq_lock();
+	if (gp_link && !gp_link_ready && !gp_link_out && eq_gpair_active(&gp)) {
+		len = eq_gpair_take(&gp, eq_now(), gp_link_burst);
+		if (len != 0u && len != 24u) {
+			eq_gpair_sent(&gp, eq_now(), false); /* page 70: not here */
 		}
 	}
 	eq_unlock();
-	return len == 24u;
+	rc = gp_left_flush();
+	(void)eq_lock();
+	if (gp_link && rc != 0) {
+		eq_gpair_cancel(&gp);   /* no counter that is not stored */
+	} else if (gp_link && len == 24u) {
+		gp_link_ready = true;
+	}
+	eq_unlock();
 }
 
 static bool gp_link_done(int64_t now, bool ok)
@@ -2122,6 +2209,7 @@ static void gp_link_hear(int64_t now, const uint8_t *data, uint8_t len)
 {
 	if (gp_link) {
 		eq_gpair_hear(&gp, now, fwd_rec.devnum, data, len);
+		(void)k_work_submit(&gp_work); /* the next step at once */
 	}
 }
 
@@ -2446,6 +2534,7 @@ static void gp_fn(struct k_work *w)
 		}
 	}
 	gp_step(eq_now());
+	gp_link_make();
 }
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
@@ -2479,6 +2568,7 @@ static int gp_start(void)
 	fwd_kept = false;
 	fwd_waits = false;
 	gp_link = false;
+	gp_link_ready = false;
 	if (fwd_have) {
 		/* its controller stops; the old slot's own counters go on
 		 * from where it stopped */
@@ -3159,7 +3249,9 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		    g_state, g_kept ? ", old group kept" : "",
 		    g_cleaning ? " (cleaning up)" : "",
 		    g_open ? "open" : "closed", g_rc, g_dropped);
+	(void)eq_lock();
 	gp_left_load(&g_left);
+	eq_unlock();
 	for (uint8_t i = 0; i < g_left.n; i++) {
 		shell_print(sh, "leftover: front #%u slot %u, removed at the next "
 			    "grouping with it", g_left.rec[i].devnum,
