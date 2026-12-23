@@ -818,7 +818,7 @@ works again with nobody asked:
 | Set Role not answered | *Grouped, not confirmed*, as below: the new slot is confirmed or gets the role on the link; refused, the old one does |
 | The front is off or away | The old slot, or the new one, gets the role when the front is back. This wait has no end, and stores nothing |
 | The front restarts | Its table is stored: the grouping goes on, or as above |
-| The rear restarts | The same as for the front away, from its record: the old slot first, then the new one, which has the role if Set Role ran |
+| The rear restarts | From its record, the new slot first: it has the role when Set Role ran, else it gets it, and the grouping is made. Refused, or gone: the old one |
 
 There are two ways left to have no group: another controller, or a wiped front, took
 both slots or their roles away; or the front has been given another app in the same

@@ -3059,6 +3059,12 @@ static int init(struct radiant_act_core *c)
 						   NULL);
 		fwd_start(c);
 #if defined(GPAIR_REAR)
+		if (fwd_lent_slot == fwd_rec.slot) {
+			/* A restart while it was lent. The new slot first: when
+			 * its Set Role ran the front follows it, and is slow to
+			 * say so to the old one. When not, it gets the role */
+			(void)fwd_swap(fwd_prev_slot, true);
+		}
 		fwd_clean(eq_now() + 10 * FWD_CLEAN_MS);
 #endif
 	}

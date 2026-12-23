@@ -2525,7 +2525,7 @@ ZTEST(eq_gpair, test_a_lent_slot_gets_its_role_back)
 {
 	enum { STOP, REFUSED, STAYS_FULL, ROLE_NEVER, ROLE_UNHEARD, LEND_NEVER,
 	       LEND_UNHEARD, LEND_REFUSED, FRONT_GONE, FRONT_RESTARTS,
-	       REAR_RESTARTS, REAR_RESTARTS_MADE, REAR_RESTARTS_EARLY, NO_FLASH, N };
+	       REAR_RESTARTS, REAR_RESTARTS_MADE, REAR_RESTARTS_GONE, NO_FLASH, N };
 	struct eq_gpair_old first;
 	struct eq_gpair_old mine;
 	struct eq_gpair_old res;
@@ -2597,7 +2597,7 @@ ZTEST(eq_gpair, test_a_lent_slot_gets_its_role_back)
 					radiant_act_new_session(&fa.core, 0);
 					break;
 				case REAR_RESTARTS:
-				case REAR_RESTARTS_EARLY:
+				case REAR_RESTARTS_GONE:
 					restarted = true;
 					break;
 				default:
@@ -2624,9 +2624,16 @@ ZTEST(eq_gpair, test_a_lent_slot_gets_its_role_back)
 			memset(&gp, 0, sizeof(gp)); /* what flash has goes on */
 			zassert_equal(n_lent, 1u);
 			zassert_equal(flash_n, 1u);
-			works = lent_link(&first, &mine, first.slot);
-			zassert_equal(works, c == REAR_RESTARTS_MADE ? mine.slot
-								      : first.slot,
+			if (c == REAR_RESTARTS_GONE) {
+				/* in the clean-up: the new slot is no more */
+				memset(&fa.core.slots[mine.slot], 0,
+				       sizeof(fa.core.slots[0]));
+			}
+			works = c == REAR_RESTARTS_GONE
+					? lent_link(&first, NULL, first.slot)
+					: lent_link(&mine, &first, first.slot);
+			zassert_equal(works, c == REAR_RESTARTS_GONE ? first.slot
+								      : mine.slot,
 				      "case %d", c);
 			continue;
 		}
