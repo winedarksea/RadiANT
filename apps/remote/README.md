@@ -53,7 +53,11 @@ double-tap.
 - **A new session** at the component (it lost power): the remote learns
   the session from page 48, joins again with Request Control, and the
   next press goes through. The press made while it had no session is
-  refused (`-EAGAIN`).
+  refused (`-EAGAIN`). A restart it did not hear of shows as an input the
+  radio delivered and nobody answered: after 400 ms (or two messages) the
+  remote asks for page 48 (page 70, at most 3 times, 1 s apart) and keeps
+  the channel open meanwhile. That press is lost, never sent again; the next
+  one runs. `rm status` counts these as `unanswered`.
 
 `src/rm_link.c` holds all of this and is kernel-free; `src/main.c` is the
 radio, buttons and settings. `tests/link` runs `rm_link` against

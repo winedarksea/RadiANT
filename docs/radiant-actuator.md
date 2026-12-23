@@ -1820,7 +1820,15 @@ is one 8-byte frame in a beacon's reply slot.
   1 s and four standby beacon intervals (the kind's declaration 17).
 - **No session byte.** A frame made for an old session fails its tag and is
   dropped and counted like a forged one. A remote with no answer reads
-  page 48 before it tries again.
+  page 48 before it tries again. Page 48 is rare in the routine schedule
+  and a remote's link is short, so the remote **asks** for it (2026-12-23):
+  an input its radio delivered, with no verified answer within 400 ms (two
+  messages and 100 ms where the messages are further apart), makes it send
+  page 70 for page 48 and keep its link open for the answer. At most 3 such
+  asks, 1 s apart, then the next input starts again. An answered input costs
+  nothing. The unanswered input is not sent again (section 6, ruling 23).
+  On the bench a lever without this stayed dead after a battery change:
+  more than 10 presses acknowledged by the radio, none run.
 - **The answer** is the tagged page 33 in the component's next message.
 
 ## 15. Opcodes, results and reasons

@@ -266,6 +266,14 @@ not ask for, or lose one the rider did.
    any such command is (actuator section 6). In the owner's words: losing
    the tap is fine, since pressing again is easy, and a double shift would
    be more annoying and surprising than a second tap.
+   **So the first press after a cold restart the lever did not hear of is
+   lost, and brings the new session** (2026-12-23): a RadiANT input carries
+   no session byte, so the gear changer cannot say that it is of an old
+   session. The lever has no answer after 400 ms, asks for page 48 with
+   page 70 and keeps its link open until it comes (actuator section 14.4).
+   In simulation that took 0.7 s from the press at an awake gear changer
+   and 1.5 s at one in standby, at worst. A press made after that shifts,
+   once; one made before it is lost as well.
    **The same holds for an answer lost on a BLE link** (owner ruling 28,
    2026-12-19). A BLE lever has one Control Point write outstanding, and
    the response names the opcode, not the write. An `INPUT` with no
