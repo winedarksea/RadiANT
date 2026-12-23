@@ -880,6 +880,8 @@ min_scenarios: 105
 # +3 (two of them were not counted before): 35152 + 7.
 # 2026-12-23 (cassandra e11di, wip/ec-11d): owner ruling 105, a regrouping confirms the new slot
 # first: equipment.fwd +12: 32997 + 12.
+# 2026-12-23 (cassandra tn7, wip/ec-11d): owner ruling 112 and grouping again and again:
+# equipment.glue +7 in both, equipment.fwd +4: 33009 + 18.
 min_testcases: 35159
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
@@ -2173,6 +2175,8 @@ min_cases.radiant.gate.slrun: 118
 # every slot until the joining has ended or failed.
 # 2026-12-23 (wip/ec-10f): +1, the joining ends when no slot waits for its role.
 # 2026-12-23 (cassandra e11hG, wip/ec-11h): +1, a slot the kind takes leaves the grid whole.
+# 2026-12-23 (wip/ec-11d): +7, the end of a silent pairing (owner ruling 112), a delivered answer, a
+# full window and a removal free the own channel.
 min_cases.equipment.glue: 37
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
@@ -2184,6 +2188,7 @@ min_cases.equipment.glue: 37
 # 2026-12-22 (wip/ec-9y): +7, the same member cases.
 # 2026-12-23 (wip/ec-10f): +1, the same joining case.
 # 2026-12-23 (cassandra e11hG, wip/ec-11h): as equipment.glue, whose 37 cases it runs.
+# 2026-12-23 (wip/ec-11d): +7, the same cases; the floor is the count again (43).
 min_cases.equipment.glue.l4_all: 37
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
@@ -2235,6 +2240,8 @@ min_cases.equipment.glue.l4_all: 37
 # from standby keep their order, one behind an unheard answer runs in time.
 # 2026-12-23 (wip/ec-11d): +12, confirm the new slot first (owner ruling 105): every failure keeps
 # the old group, a take-over, another front in and out of range, a full table, the link clean-up.
+# 2026-12-23 (wip/ec-11d): +4, grouping again and again, a slot the front may follow stays, old
+# slots go at once, a burst the radio refused.
 min_cases.equipment.fwd: 107
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,

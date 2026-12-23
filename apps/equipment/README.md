@@ -213,7 +213,9 @@ stands for the hold. `eq gear` shows how it goes on both, and the log says
 each change: on the rear *looking for the front's window*, *exchanging
 keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
 found*, *table full* or *refused: not stationary*; on the front *joined,
-the primary's slot is N* or *the window ended, no primary joined*.
+the primary's slot is N* or *the window ended, no primary joined*. The front ends its
+window itself 10 s after a key exchange that went silent (owner ruling 112); to try
+again, hold both buttons.
 
 The new grouping is confirmed first, and the old one removed only after it
 (owner ruling 105). A grouping that fails leaves the old one working: both
@@ -223,7 +225,9 @@ with the one before it, which is only followed again when the new slot is
 removed before its rear was ever heard. A rear whose front was grouped with
 another rear is refused, stops, and `eq gear` says *the front follows another
 rear: group again*; one that hears nothing says for how long. The old slot goes
-first in one case only: the front's table has no other room for Set Role.
+right after the grouping is made, on the front's own channel. It goes
+first in one case only: the front's table has no other room for Set Role. Slots left
+by earlier groupings go before the keys when the front has no room.
 
 A regrouping with the same front whose Set Role answer was lost ends *grouped,
 not confirmed*. The rear keeps the new record (settings `eq/gver` marks it, and

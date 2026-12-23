@@ -546,13 +546,14 @@ a shell stays for factory pairing.
    the **newest** coordinator slot it holds, so the link starts at the next
    burst.
 6. **Only now the old grouping goes**, if the rear had one (*Confirm the new
-   one first*, below), and only once the forwarding link to the front is ready:
-   the rider waits for that link, and a clean-up takes air. The rear's old slot
-   at **this front** answers Request Control under its own key and then removes
-   itself, over the link. A slot left by an earlier grouping goes the same way.
-   When the old grouping was with **another front**, the rear then looks for
-   that front for up to 6 s and removes its slot there. What it cannot reach it
-   removes later.
+   one first*, below). The rear's old slot at **this front** answers Request
+   Control under its own key and then removes itself, at once and on the
+   front's own channel, where the front still answers (2026-12-23). A slot left by
+   an earlier grouping goes the same way. The link starts right after, 0.1 s
+   later in simulation, 3 s at most. What is left goes over the link. When the
+   old grouping was with **another front**, the rear looks for that front once
+   the link is ready, for up to 6 s, and removes its slot there. What it cannot
+   reach it removes later.
 
 **Confirm the new one first** (owner ruling 105, 2026-12-23: *"Let's do the
 'confirm new first' but carefully. Users will be very frustrated if it seems
@@ -564,11 +565,19 @@ at all. The rules now:
   the front has answered Set Role. When the grouping fails, or the rider stops
   it, the rear goes back to the old group at once. Both sides say so: the rear
   *failed, old group kept*, the front *the window ended, no primary joined, old
-  group kept*. They never show the old group as the result. One limit: while
-  the front's window is still open (60 s at most from its button), the front
-  sends its own beacon in every slot and may not hear the rear. When no key
-  was exchanged, the old group can stay without shifts until that window ends.
-  The rider can also press the rear's button again and use the same window.
+  group kept*. They never show the old group as the result.
+- **A grouping that went silent ends the front's window** (owner ruling 112,
+  2026-12-23). While its window is open, the front sends its own beacon in every
+  slot and may not hear the rear, so the old group does not shift. When a key
+  exchange (page 61) began in the window and nothing new of it came for 10 s, the
+  front closes the window, as at its end, and the old group works again. To try
+  again the rider presses **both** buttons. A slow exchange is not ended: the
+  front drops a part of a key set after 2 s, so one that succeeds has no gap that
+  long. A controller that joined and went silent does not hold the front's slots
+  for more than 10 s either. A window in which no exchange began keeps its 60 s,
+  and so does a window for remotes. One limit: a rear that stopped before its
+  first page 61 leaves the window open, and the old group can stay without shifts
+  until it ends.
 - **While it groups, the old partner is out.** The rear forwards nothing to
   the old front, and shows the member as *held*. The front's window takes keys
   only from page 61: an old slot or an old key cannot use it.
@@ -609,7 +618,7 @@ at all. The rules now:
 | No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out (2.5 s with no page 60 of a window, at once on a remote window) and the search goes on; after 30 s *failed: no window* | Unchanged |
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
-| The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged. *Set Controller Role* refused *controllers full*: the rear makes room with its own slots there (*Room*, below), or ends with *table full*. The old group is kept. After *table full* the rear removes its own leftover slots there, and the rider groups again | The slots the rear removes are free |
+| The front's table is full | Frame 0 with room 0: the rear first removes its own leftover slots there (*Room*, below). Still room 0 ends the attempt with *table full* before any key is exchanged. *Set Controller Role* refused *controllers full*: the rear makes room with its own slots there (*Room*, below), or ends with *table full*. The old group is kept. After *table full* the rear removes its own leftover slots there, and the rider groups again | The slots the rear removes are free. A window that had no room for 10 s stays open, but no longer takes every slot, so the old group shifts |
 | A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control: *failed, old group kept*. Set Role: *grouped, not confirmed* with the front of the old group, else *failed, old group kept* (below). A step after Set Role: the grouping is made, and the old slot is removed later | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
 | Grouping again with the same front | Replaces the old group once the new one is made; a failure keeps the old one | Follows the new slot. Goes back to the old one if the new slot is removed before its rear was heard |
 | Grouping with another front | The same. The old front's slot is removed when that front is in range, else later | The new front follows the rear. The old front lets go when its slot is removed; until then it has no rear that shifts it |
@@ -665,12 +674,14 @@ when it is not reached:
 - the old front is **another front** and was not found within 6 s;
 - the new grouping is *not confirmed* (below): the old slot may still be needed.
 
-**When it goes.** At this front, 1 s after the link is ready, over the link: on
-the rear's own channel, after any press that waits. In simulation it took 0.2 s.
+**When it goes.** At this front at once, on the front's own channel, before the link
+starts: a step not answered goes again after 0.25 s, and the rear stops after 3 s, or
+1 s after the front was last heard. (On 2026-12-23 the removal waited for the link.
+A rider who groups again because the shifts do not start then left one slot more
+each time, until the front said *table full*.) What is left goes 1 s after the link
+is ready, over the link: on the rear's own channel, after any press that waits.
 Not while riding; not answered, again after 60 s, 5 times at most, and once after
-every start of the rear. (The search channel needs the front's fast beacon, which
-ends 3 s after the grouping, and the rear at the standby rate, which made the front
-find it later. A failed grouping still cleans up there, at once.) At another
+every start of the rear. At another
 front it goes after that, on the search channel, or when that front is heard on
 this rear's channel, or at the next grouping with it. After a *not confirmed*
 grouping it goes when that is confirmed.
@@ -748,8 +759,11 @@ lost. The first procedure answered that way is still a failure, also when its
 burst was sent more than once: every copy gets the same answer.
 
 **The front's joining ends with the role** (2026-12-23). After a key exchange
-the front sends every slot until 3 s after a primary has its role (section
-5.1.1). It learns that from its own table: no slot is left that waits for its
+the front sends every slot until 0.3 s after the primary's radio acknowledged the
+answer to its Set Role, or 3 s after the role when that is not seen (section
+5.1.1). A front that sends every slot does not hear the primary, whose first
+Request Control is then lost: with 3 s in every grouping, the link was ready
+3.1 s after *grouped*; now after 0.6 s (simulation, median). It learns that from its own table: no slot is left that waits for its
 role. Before, it waited for a message of the primary on the listening channel.
 A radio shared with Bluetooth that sends every own slot may not hear one, and
 the front then went on for the whole 30 s (about 20 s late on the bench).
@@ -774,8 +788,14 @@ Role is refused for that, only this rear's own slots may go, in this order:
    controller to take the place in the same second;
 3. else *table full*, the new slot removed, the old group kept.
 
-With room 0 in frame 0 nothing is exchanged and the old group is kept, although
-the rear's old slot might be the one in the way. Removing it before the keys
+**Leftovers go before the keys when they are in the way** (2026-12-23): with room 0
+in frame 0, or with the rear's list of leftovers full. The rear removes its own
+leftover slots at that front first, each under its own key, and the same action goes
+on in the same window. So grouping again and again with one front never ends in
+*table full* because of this rear's own slots. The slot of the group shown is never
+one of them, nor, after a grouping *not confirmed*, the slot the front may still
+follow. With room 0 after that nothing is exchanged and the old group is kept, although
+its slot might be the one in the way. Removing it before the keys
 would leave no group when the exchange then fails. The rider removes a
 controller, or an app does. No slot of another controller is ever removed.
 (Decided 2026-12-19; before then the rear asked
@@ -794,11 +814,12 @@ patterns of the guideline (dual-radio section 5.5).
 1 s, 4 tries, given up 4 s after its first try whether or not the front
 still sends (its maximum age, 5 s, covers every try). A try later than
 2.52 s is a new procedure and does not start the 4 s again. The whole action
-has 111 s, more than all its waits together (30 s for a window, 20 s for the
+has 135 s, more than all its waits together (30 s for a window, 20 s for the
 keys, 5 s for the result, 9.5 s for the first answer, 4 s for each of the
 eleven other steps when three leftovers and the old slot must make room:
-108.5 s), so it only ends an action whose front went quiet
-while page 61 was going. With no page 48 heard yet, the rear asks for it with page 70
+108.5 s, and 8 s for each of three leftovers that make room before the keys), so it only ends an action whose front went quiet
+while page 61 was going. A step's burst that the rear's own radio refuses, because it still
+acknowledges the answer before, goes at the next page and is no try. With no page 48 heard yet, the rear asks for it with page 70
 once a second.
 
 **The front listens to its own rear** (section 3.7). Until it is grouped
@@ -1117,7 +1138,7 @@ rate is the press latency (section 8):
 |---|---|---|
 | Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
-| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel, during a pairing window or a key exchange and until 3 s after the primary has its role, at most 30 s after the exchange (section 5.1.1; 2026-12-22, for the owner to confirm) |
+| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel (1 s when it removed its own controller, 0.3 s once an answer to the primary was acknowledged), during a pairing window with room or a key exchange and until the primary has its role, at most 30 s after the exchange, and 10 s when it went silent (section 5.1.1; 2026-12-22, for the owner to confirm) |
 
 - **The awake rate is for links that wait on a beacon**: a paired RadiANT
   lever, or a member that takes routed shifts over RadiANT. A gear changer
@@ -1190,7 +1211,11 @@ channel. A lever paired with the member itself finds a beacon within 250 ms, and
 its first command brings every slot back for 3 s. A window or a key exchange
 does so too, and for longer: the controller just paired still confirms its
 slot and sets its role there, and each step is tried for 4 s. Every slot stays
-until 3 s after a primary has its role, and at most 30 s after the exchange. A
+until 0.3 s after the primary's radio acknowledged the answer to its Set Role (3 s
+after the role when that is not seen), at most 30 s after the exchange, and at most
+10 s after the last command of the one that joins. A window that has had no room
+for 10 s does not bring every slot either: nobody can pair in it, and who asks still
+meets its frame 0. A
 member that thinned its slots in the middle of that would lose the primary,
 which listens at 273 counts.
 
