@@ -202,7 +202,7 @@ reads.
 - A slave with a burst queued acknowledges an exchange its master opens in the
   same slot, and sends its own packet 0 in a later one. It sent packet 0 where
   the acknowledgement was due, and both transfers were lost: 83 of 180 answers
-  on a 120 Hz link (also in 1.3.0). ADR 0021 decision 14, proposed.
+  on a 120 Hz link (also in 1.3.0). ADR 0021 decision 14.
 
 - On MPSL builds with three or more tracked sensors, one of them could go
   unheard for many slots in a row, and be searched for again, while it was
@@ -230,7 +230,7 @@ reads.
 
 - On MPSL builds a 120 Hz component no longer falls silent for about 33 ms after
   every burst it receives, nor for about 25 ms before each answer it sends
-  (ADR 0021, proposed).
+  (ADR 0021).
 
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are

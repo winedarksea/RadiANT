@@ -42,7 +42,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decisions 14 and 15 are Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22 | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -999,8 +999,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0021"></a>
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
-- **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 11
-  added). Decisions 14 and 15 are **Proposed**: built, waiting for the owner.
+- **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 15
+  added).
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1123,7 +1123,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      20 of 20 were taken: 8 at 1.4 to 1.65 ms, 6 at 2.9 to 3.1 ms and 6 at 4.2
      to 4.4 ms. Before, 0 of 4 were at 1.2 to 1.5 ms. **Not tested** on air: 2.1
      to 2.3 ms.
-  14. **Proposed 2026-12-22:** a tracking slave listens to its master's frame
+  14. **2026-12-22 (owner approved):** a tracking slave listens to its master's frame
      before it sends packet 0 of a transfer. This is in the shared core, on
      every backend, with no option. Packet 0 was armed ahead, for the projected
      reply slot, and took the channel's tracked window's place, so the slave was
@@ -1157,7 +1157,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      channel still sends on its old grid. On the bench (2026-12-22, a USB stick
      and a 120 Hz dropper seatpost, 34 s): 0 of 263 openers were answered `0x82`,
      where it was 36 of 239 with the old stick and the same seatpost.
-  15. **Proposed 2026-12-22:** a master's own next slot is chosen with the lead of a
+  15. **2026-12-22 (owner approved):** a master's own next slot is chosen with the lead of a
      transmit, not of a receive (`caps.min_arm_lead_tx_us`, only with
      `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`). The gate places a receive 24 ms
      ahead and a transmit 3 ms ahead, and the scheduler knew both. The ANT layer
