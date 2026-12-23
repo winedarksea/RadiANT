@@ -21,12 +21,21 @@ static bool first_boot;
 static bool group_now(uint64_t now, uint64_t early)
 {
 	static uint64_t next;
+	static bool up;
 	uint64_t from = pair_env("PAIR_GROUP", 0);
+	uint64_t each = pair_env("PAIR_GROUP_EVERY", 30000000);
 
+	if (!up && from != 0u) {
+		/* after a restart, no button of the past is pressed again */
+		up = true;
+		for (next = from; !first_boot && next <= now + early;) {
+			next += each;
+		}
+	}
 	if (from == 0u || now + early < MAX(next, from)) {
 		return false;
 	}
-	next = MAX(next, from) + pair_env("PAIR_GROUP_EVERY", 30000000);
+	next = MAX(next, from) + each;
 	return true;
 }
 
