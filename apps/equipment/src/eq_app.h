@@ -61,6 +61,9 @@ int eq_ble_start(struct eq_glue *g);
  * the lock: true and the 3 packets to send instead of the core's payload.
  * Asked only when no burst is in flight. */
 bool eq_kind_burst_take(int64_t now, uint8_t out[24]);
+/* The end of that burst, before the next slot is asked for: `ok` when every
+ * packet was acknowledged. */
+void eq_kind_burst_done(int64_t now, bool ok);
 #endif
 
 #if defined(CONFIG_EQUIPMENT_BLE_REMOTE)

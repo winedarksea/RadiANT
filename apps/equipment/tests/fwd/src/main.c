@@ -184,6 +184,7 @@ static void slot(void)
 		}
 		bursts_heard++;
 	}
+	eq_fwd_primary_sent(&pri, now, !lose_down);
 	if (eq_fwd_member_take(&mem, up, &len)) {
 		bool lost = lose_up ||
 			    (lose_up_page != 0u && len == 8u && up[0] == lose_up_page);
@@ -291,8 +292,8 @@ ZTEST(eq_fwd, test_no_session_is_member_missing)
 	zassert_equal(front.gc.gear, 0);
 }
 
-/* The answers are lost for a while: the primary sends the burst again at
- * every slot, the member runs it once and answers each copy, and the press
+/* The answers are lost for a while: the primary sends the burst again every
+ * EQ_FWD_ANSWER_MS, the member runs it once and answers each copy, and the press
  * completes once an answer gets through. */
 ZTEST(eq_fwd, test_lost_answers_resent_and_run_once)
 {
@@ -303,7 +304,7 @@ ZTEST(eq_fwd, test_lost_answers_resent_and_run_once)
 	lose_up = true;
 	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
 	slots_for(300);
-	zassert_true(bursts_heard > 3, "resent: %d", bursts_heard);
+	zassert_between_inclusive(bursts_heard, 4, 5, "with Request Control: %d", bursts_heard);
 	expect(p, RADIANT_ACT_PENDING, RADIANT_ACT_R_WAIT_MEMBER);
 	lose_up = false;
 	slots_for(400);
@@ -334,8 +335,8 @@ ZTEST(eq_fwd, test_lost_bursts_time_out)
 
 /* The front was heard (its session is known) and is gone before it answered
  * Request Control. Every burst takes a slot of the rear's own channel, so
- * the asking is bounded: a try is two steps of 30 slots, and the tries come
- * further and further apart. Before 2026-12-22 it filled two slots in three
+ * the asking is bounded: a try is two steps of 30 slots with broadcasts between
+ * its bursts, and the tries come further and further apart. Before 2026-12-22 it filled two slots in three
  * for as long as the front was away. */
 ZTEST(eq_fwd, test_absent_front_is_asked_less_and_less)
 {
@@ -350,13 +351,13 @@ ZTEST(eq_fwd, test_absent_front_is_asked_less_and_less)
 	lose_up = true;                 /* gone */
 	slots_for(1300);
 	first = pri.n.sent;
-	zassert_true(first > 30u, "a step of 30 slots at least: %u", first);
-	zassert_true(first <= 60u, "a try is bounded: %u", first);
+	zassert_true(first >= 10u, "a try is several bursts: %u", first);
+	zassert_true(first <= 20u, "a try is bounded: %u", first);
 	slots_for(60000);               /* the waits grow to the longest */
 	sent = pri.n.sent;
-	zassert_true(sent <= 6u * 60u, "the first minute: %u bursts", sent);
+	zassert_true(sent <= 6u * 20u, "the first minute: %u bursts", sent);
 	slots_for(60000);
-	zassert_true(pri.n.sent - sent <= 2u * 60u, "a minute later: %u",
+	zassert_true(pri.n.sent - sent <= 2u * 20u, "a minute later: %u",
 		     pri.n.sent - sent);
 	zassert_false(eq_fwd_primary_ready(&pri));
 
@@ -385,8 +386,8 @@ ZTEST(eq_fwd, test_heard_front_that_never_answers_is_bounded)
 	sent = pri.n.sent;
 	slots_for(60000);
 	sent = pri.n.sent - sent;
-	zassert_true(sent >= 9u * 60u, "still asked: %u", sent);
-	zassert_true(sent <= 11u * 60u, "at most one slot in twelve: %u", sent);
+	zassert_true(sent >= 9u * 10u, "still asked: %u", sent);
+	zassert_true(sent <= 11u * 20u, "at most one slot in twelve: %u", sent);
 	lose_down = false;
 	t0 = now;
 	while (now - t0 < 10000 && !eq_fwd_primary_ready(&pri)) {
@@ -841,4 +842,172 @@ ZTEST(eq_fwd, test_listen_skip_none_when_not_grouped)
 		      EQ_FWD_SKIP_NONE);
 	zassert_equal(wait, -1);
 	zassert_equal(skip.n, 0u);
+}
+
+/* ── What the radio makes of a burst (shifting 3.6, 5.1.1) ──────────────── */
+
+/* A command waiting, and the link as the bench has it. */
+static void forwarded(void)
+{
+	setup();
+	slots_for(40 * SLOT_MS);
+	zassert_not_null(press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER));
+}
+
+/* The member has it: its answer rides the reply slot of a broadcast, so the
+ * primary sends none for EQ_FWD_ANSWER_MS, and then the burst once more. */
+ZTEST(eq_fwd, test_acknowledged_burst_leaves_the_answer_its_slots)
+{
+	uint8_t b[24];
+	int64_t t0;
+
+	forwarded();
+	zassert_true(eq_fwd_primary_take(&pri, now, b));
+	eq_fwd_primary_sent(&pri, now, true);
+	for (t0 = now; now < t0 + EQ_FWD_ANSWER_MS; now += SLOT_MS) {
+		zassert_false(eq_fwd_primary_take(&pri, now, b), "after %d ms", (int)(now - t0));
+	}
+	zassert_true(eq_fwd_primary_take(&pri, now, b), "never again");
+}
+
+/* Nobody had it: at once again, and from the third on with room for a member
+ * that searches to find a broadcast. */
+ZTEST(eq_fwd, test_failed_bursts_leave_broadcasts_between_them)
+{
+	uint8_t b[24];
+
+	forwarded();
+	for (unsigned int i = 1u; i <= 6u; i++) {
+		zassert_true(eq_fwd_primary_take(&pri, now, b), "burst %u", i);
+		now += 3 * SLOT_MS;
+		eq_fwd_primary_sent(&pri, now, false);
+		for (unsigned int k = 0; i >= EQ_FWD_GAP_AFTER && k < EQ_FWD_GAP_SLOTS; k++) {
+			zassert_false(eq_fwd_primary_take(&pri, now, b), "burst %u, slot %u", i, k);
+			now += SLOT_MS;
+		}
+	}
+}
+
+/* Out of standby the member listens at the slot the standby beacon kept: the
+ * bursts, three slots each, begin there and never lie over it. The end of a
+ * failed burst comes 21 ms after its start, not a whole slot. */
+ZTEST(eq_fwd, test_bursts_begin_at_the_slot_standby_kept)
+{
+	const int64_t us = 8331;
+
+	for (int64_t wake = 1; wake < 30; wake++) {
+		int64_t kept;
+		uint32_t at = 0u;
+		int64_t k = wake;
+
+		forwarded();
+		kept = now * 1000;
+		eq_fwd_primary_standby(&pri, now);
+		while (k < 57) {
+			uint8_t b[24];
+			int64_t ask = kept + (k - 1) * us + 1000;
+
+			if (!eq_fwd_primary_take(&pri, ask / 1000, b)) {
+				k++;
+				continue;
+			}
+			at += k % 30 == 0;
+			zassert_false(k % 30 > 27, "wake %d: slots %d to %d", (int)wake, (int)k,
+				      (int)k + 2);
+			k += 3;
+			eq_fwd_primary_sent(&pri, (kept + (k - 3) * us + 21140) / 1000, false);
+		}
+		zassert_equal(1u, at, "wake %d: %u bursts began there", (int)wake, at);
+	}
+}
+
+/* The same command again while its answer still waits for a slot: one answer. */
+ZTEST(eq_fwd, test_repeats_queue_one_answer)
+{
+	uint8_t b[24];
+	uint8_t tagged = 0;
+
+	forwarded();
+	zassert_true(eq_fwd_primary_take(&pri, now, b));
+	for (int n = 0; n < 10; n++) {
+		for (uint8_t i = 0; i < 3u; i++) {
+			(void)eq_fwd_member_burst(&mem, &front.core, now, i, i == 2u, &b[8u * i]);
+		}
+		eq_fwd_member_poll(&mem, &front.core, now);
+		now += SLOT_MS;
+		radiant_act_advance(&front.core, now);
+	}
+	for (uint8_t i = 0; i < mem.up_n; i++) {
+		tagged += mem.up[i].len == 16u;
+	}
+	zassert_equal(1, tagged, "%u answers wait", tagged);
+	zassert_equal(0, mem.n.up_dropped);
+}
+
+/* The member's pages change with the shift the answer is about: the answer
+ * goes first, and page 48, which it is verified against, before both. */
+ZTEST(eq_fwd, test_answers_go_before_state_pages)
+{
+	uint8_t up[16];
+	uint8_t len;
+	uint8_t b[24];
+
+	forwarded();
+	mem.has_last = false;
+	eq_fwd_member_poll(&mem, &front.core, now);
+	zassert_equal(2, mem.up_n, "page 1 and 2");
+	zassert_true(eq_fwd_primary_take(&pri, now, b));
+	for (uint8_t i = 0; i < 3u; i++) {
+		(void)eq_fwd_member_burst(&mem, &front.core, now, i, i == 2u, &b[8u * i]);
+	}
+	eq_fwd_member_poll(&mem, &front.core, now);
+	zassert_true(eq_fwd_member_take(&mem, up, &len));
+	zassert_equal(16, len, "page %u first", up[0]);
+	eq_fwd_member_sent(&mem, true);
+	mem.told = false;
+	eq_fwd_member_poll(&mem, &front.core, now);
+	zassert_true(eq_fwd_member_take(&mem, up, &len));
+	zassert_equal(RADIANT_ACT_PAGE_DISCOVERY, up[0]);
+	eq_fwd_member_sent(&mem, true);
+	zassert_true(eq_fwd_member_take(&mem, up, &len));
+	zassert_equal(1, up[0]);
+}
+
+/* The listening period: 273 as soon as the primary is found; 8190 once it was
+ * lost there at once (it is in standby), then tried less and less; and 273
+ * again when it shows that it is awake. */
+ZTEST(eq_fwd, test_pace_tries_the_awake_rate)
+{
+	struct eq_fwd_pace p = { 0 };
+	int64_t t = 1000;
+
+	zassert_true(eq_fwd_pace_heard(&p, t, false, false));
+	eq_fwd_pace_closed(&p);
+	for (int64_t wait = EQ_FWD_SLOW_MS; wait <= EQ_FWD_SLOW_MAX_MS; wait *= 2) {
+		zassert_false(eq_fwd_pace_heard(&p, t, true, false));
+		t += 70;
+		eq_fwd_pace_lost(&p, t, true);
+		zassert_false(eq_fwd_pace_heard(&p, t + wait - 1, false, false));
+		t += wait;
+		zassert_true(eq_fwd_pace_heard(&p, t, false, false), "after %d ms", (int)wait);
+	}
+	/* it holds: the next loss is a new one */
+	zassert_false(eq_fwd_pace_heard(&p, t, true, false));
+	t += EQ_FWD_FAST_HELD_MS;
+	zassert_false(eq_fwd_pace_heard(&p, t, true, false));
+	eq_fwd_pace_lost(&p, t, true);
+	zassert_true(eq_fwd_pace_heard(&p, t, false, false));
+}
+
+/* A member in standby does not try, unless the primary is awake. */
+ZTEST(eq_fwd, test_pace_in_standby_waits_for_a_sign)
+{
+	struct eq_fwd_pace p = { 0 };
+
+	zassert_false(eq_fwd_pace_heard(&p, 1000, false, true));
+	eq_fwd_pace_awake(&p);
+	zassert_true(eq_fwd_pace_heard(&p, 1100, false, true));
+	zassert_false(eq_fwd_pace_heard(&p, 1200, true, true));
+	eq_fwd_pace_lost(&p, 1300, true);
+	zassert_false(eq_fwd_pace_heard(&p, 99999, false, true), "lost: no longer a sign");
 }

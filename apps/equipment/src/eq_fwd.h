@@ -30,14 +30,19 @@
  * OWNER-PENDING: the specification says the member answers and that a
  * member follows the primary's channel, not on which channel the answer
  * goes. This takes the primary's channel (the member's reply slot), so
- * the primary needs no second channel; the member's own channel still
- * carries the same tagged pages in its rotation.
+ * the primary needs no second channel. The tagged pages for that slot go
+ * there only: on the member's own channel nobody listens for them, and each
+ * is a burst of three slots.
  *
- * The primary sends a forwarded command again, with its age so far, at
- * every slot until the member has answered it (any state) or its maximum age
- * has passed, as rm_link resends an input (its own Request Control and Set
- * Role are bounded, EQ_FWD_OWN_SLOTS); the kind's own rule (ask again once
- * after 1 s, give up after 2 s, 3.6) sits on top through retransmit().
+ * The primary sends a forwarded command again, with its age so far, until
+ * the member has answered it (any state) or its maximum age has passed (its
+ * own Request Control and Set Role are bounded, EQ_FWD_OWN_SLOTS). A burst
+ * the member did not acknowledge goes again at once. One it did acknowledge
+ * is with the member, and its answer needs a slot the primary leaves to its
+ * broadcast: the primary then waits EQ_FWD_ANSWER_MS before it repeats.
+ * Until 2026-12-22 it repeated at every slot, which left the member no slot
+ * to answer in. The kind's own rule (ask again once after 1 s, give up after
+ * 2 s, 3.6) sits on top through retransmit().
  *
  * Everything here runs under the caller's lock and touches no radio.
  */
@@ -60,6 +65,23 @@ extern "C" {
 #define EQ_FWD_TRACK      4u     /* member: procedures of the primary's slot */
 #define EQ_FWD_UP         6u     /* member: upstream messages waiting */
 #define EQ_FWD_UP_TRIES   4u     /* an upstream message unacknowledged */
+/* The primary: how long a burst the member acknowledged waits for its answer
+ * before it goes again: a dozen slots, so an answer has its four tries. */
+#define EQ_FWD_ANSWER_MS  100
+/* A burst nobody acknowledges takes three slots of the 273-count grid (its
+ * first packet and five retries), so bursts back to back begin at every third
+ * slot, and a member at 8190 counts (one slot in 30) could miss them all. The
+ * first EQ_FWD_KEPT_BURSTS leave the slot the standby beacon kept as a first
+ * packet's: a member that slept through the wake listens there. After that,
+ * and when that slot is not known, EQ_FWD_GAP_SLOTS of broadcasts follow each
+ * burst from the EQ_FWD_GAP_AFTERth on: a member that searches must find the
+ * primary by a broadcast, since a repeated first packet is not on the grid
+ * and its acknowledgement is not heard (docs/radiant-shifting.md 5.1.1).
+ * 3 + 4 slots have no factor in common with 30, so the first packets still
+ * move over the whole step. */
+#define EQ_FWD_KEPT_BURSTS 20u
+#define EQ_FWD_GAP_AFTER   3u
+#define EQ_FWD_GAP_SLOTS   4u
 #define EQ_FWD_STATE_MS   250    /* member: page 1 / 2 sent again at most */
 /* Member: page 1 and 2 sent again, unchanged, after this: well inside a
  * reader's staleness limit (the 0x22 leader's 3 s), so two lost refreshes
@@ -133,6 +155,9 @@ struct eq_fwd_item {
 	bool terminal_only;     /* asked again: kept until a terminal answer */
 	bool own;               /* the link's: at most `left` slots more */
 	uint8_t left;
+	uint8_t failed;         /* bursts in a row nobody acknowledged */
+	uint8_t gap;            /* slots still left to broadcasts */
+	int64_t hold;           /* acknowledged: not again before this */
 	uint8_t burst[24];
 };
 
@@ -141,6 +166,9 @@ struct eq_fwd_primary {
 	bool ready;             /* a member is configured */
 	struct eq_fwd_item out[EQ_FWD_OUT];
 	int64_t now;            /* the clock, for the link's callbacks */
+	uint8_t flight;         /* out[] index + 1 of the burst on the air */
+	bool has_kept;
+	int64_t kept_t;         /* the last slot sent on the standby beacon */
 	bool has_p1;
 	bool has_p2;
 	uint8_t p1[8];          /* the member's page 1 and 2, as relayed */
@@ -196,6 +224,12 @@ void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now);
  * it instead of the broadcast. */
 bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			 uint8_t burst[24]);
+/* The end of the burst eq_fwd_primary_take() gave last: `ok` when the member
+ * acknowledged every packet of it. */
+void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok);
+/* A slot of the standby beacon went by (one slot in 30 of the awake grid): a
+ * member that follows it listens at that place of the grid. */
+void eq_fwd_primary_standby(struct eq_fwd_primary *p, int64_t now);
 /* An upstream message from the member (8 or 16 bytes). */
 void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 			 const uint8_t *data, size_t len);
@@ -230,6 +264,7 @@ bool eq_fwd_primary_busy(const struct eq_fwd_primary *p);
 struct eq_fwd_up {
 	uint8_t len;            /* 8 or 16 */
 	uint8_t tries;
+	uint32_t counter;       /* 16: the command it answers */
 	uint8_t data[16];
 };
 
@@ -247,10 +282,12 @@ struct eq_fwd_member {
 	uint8_t burst[24];
 	uint8_t burst_n;        /* packets held */
 	struct eq_fwd_track track[EQ_FWD_TRACK];
+	/* What waits to go up, oldest first; at most one of each page and one
+	 * answer to each command, beside the message with the radio. */
 	struct eq_fwd_up up[EQ_FWD_UP];
-	uint8_t up_head;
 	uint8_t up_n;
-	bool up_out;            /* [up_head] is with the radio */
+	bool up_out;            /* [up_at] is with the radio */
+	uint8_t up_at;
 	bool told;              /* the primary has had page 48 of `told_id` */
 	uint32_t told_id;
 	uint8_t last_p1[8];     /* page 1 / 2 last relayed (bytes 2-6) */
@@ -275,10 +312,43 @@ void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 			int64_t now);
 /* The reply slot of a message from the primary: true and the upstream
  * message to send in it (`*len` 8: acknowledged data; 16: a 2-packet
- * burst). The caller reports the outcome with eq_fwd_member_sent(). */
+ * burst): page 48, then the answers, then the state pages. The caller reports the outcome with eq_fwd_member_sent(). */
 bool eq_fwd_member_take(struct eq_fwd_member *m, uint8_t out[16],
 			uint8_t *len);
 void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok);
+
+/* ── The member's listening period (5.1) ────────────────────────────────── */
+
+/* The listening channel at 273 counts hears every slot of an awake primary;
+ * at 8190 it hears one in 30, enough for a primary in standby. The member
+ * cannot tell which it found, so it tries: a primary found at 8190 is
+ * followed at 273, and one lost there within EQ_FWD_FAST_HELD_MS was in
+ * standby. Then the member stays at 8190 until a burst, a command status page
+ * or a shift of the primary shows it awake, or tries again after
+ * EQ_FWD_SLOW_MS, and after twice as long each time that fails: the loss
+ * may have had another reason. A member that is in standby itself does not
+ * try: the primary most likely is too, and each try costs a search. */
+#define EQ_FWD_FAST_HELD_MS 2000
+#define EQ_FWD_SLOW_MS      5000
+#define EQ_FWD_SLOW_MAX_MS  80000
+
+struct eq_fwd_pace {
+	bool found;
+	int64_t since;          /* found at 273 */
+	int64_t slow_until;     /* 273 did not hold */
+	bool awake;             /* the primary showed that it is */
+	uint32_t slow_ms;       /* the last wait; 0: none */
+};
+
+/* The channel, open at 273 (`fast`) or 8190 counts, heard its primary: true
+ * when it should go to 273 now. `standby`: the member is in standby. */
+bool eq_fwd_pace_heard(struct eq_fwd_pace *p, int64_t now, bool fast, bool standby);
+/* The channel lost its primary (it goes on at 8190 counts). */
+void eq_fwd_pace_lost(struct eq_fwd_pace *p, int64_t now, bool fast);
+/* The channel closed for a change of period. */
+void eq_fwd_pace_closed(struct eq_fwd_pace *p);
+/* A burst, a page 33 or a shift: the primary is awake. */
+void eq_fwd_pace_awake(struct eq_fwd_pace *p);
 
 /* ── The member's listening lock (3.7) ──────────────────────────────────── */
 

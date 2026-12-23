@@ -68,7 +68,16 @@ int eq_glue_init(struct eq_glue *g, const struct eq_kind *k,
 	}
 	g->period = eq_glue_period(radiant_act_observer_period(&g->core), &g->grid);
 	g->every = 1u;
+	g->thin = EQ_GRID_EVERY;
+	g->relayed_slot = 0xFFu;
 	return 0;
+}
+
+/* A tagged answer the kind carries another way (relayed_slot). */
+static bool relayed(const struct eq_glue *g, const struct radiant_act_tx *tx)
+{
+	return g->relayed_slot != 0xFFu && tx->npackets == 2u &&
+	       tx->tagged_to == g->relayed_slot;
 }
 
 static void note(struct eq_glue *g, const struct radiant_act_tx *tx)
@@ -79,6 +88,30 @@ static void note(struct eq_glue *g, const struct radiant_act_tx *tx)
 	}
 }
 
+#define SLOT_US ((int64_t)RADIANT_ACT_PERIOD_AWAKE * 1000000 / 32768)
+
+/* A slot went by: which one of the standby cycle, and the divisor after
+ * which the cycle's kept slot comes. The slot after this one is staged
+ * already, g->every slots on, and a larger divisor counts from there. */
+static void count_slot(struct eq_glue *g, int64_t now)
+{
+	int64_t us = now * 1000;
+	int64_t n = 0;
+
+	if (g->slot_us != 0) {
+		n = (us - g->slot_us + SLOT_US / 2) / SLOT_US;
+		/* an event can be late (a burst's end): follow slowly */
+		g->slot_us += n * SLOT_US;
+		g->slot_us += (us - g->slot_us) / 8;
+	} else {
+		g->slot_us = us;
+	}
+	g->phase = (uint8_t)((g->phase + n) % EQ_GRID_EVERY);
+	g->thin = (uint8_t)(EQ_GRID_EVERY -
+			    (g->phase + g->every) % EQ_GRID_EVERY);
+	g->pull_in = false;
+}
+
 bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
 {
 	bool have = false;
@@ -86,8 +119,14 @@ bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
 	if (!g->grid) {
 		radiant_act_radiant_message(&g->core, now, tx);
 		g->n.slots++;
+		if (relayed(g, tx)) {
+			return false;
+		}
 		note(g, tx);
 		return true;
+	}
+	if (g->coordinator_elsewhere) {
+		count_slot(g, now);
 	}
 	/* A thinned radio slot stands for EQ_GRID_EVERY core slots: run them
 	 * all, so the core's own count of the grid stays whole, and send the
@@ -99,6 +138,9 @@ bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
 		g->n.slots++;
 		if (one.npackets == 0u) {
 			g->n.left_out++;
+			continue;
+		}
+		if (relayed(g, &one)) {
 			continue;
 		}
 		*tx = one;
@@ -119,12 +161,63 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx)
 	return true;
 }
 
+/* A coordinator talks to this component on the coordinator's channel, and
+ * nothing needs this one now. */
+static bool own_beacon_idle(const struct eq_glue *g)
+{
+	if (!g->coordinator_elsewhere || g->core.now < g->own_until ||
+	    radiant_act_pairing_busy(&g->core)) {
+		return false;
+	}
+	for (uint8_t i = 0; i < g->core.cfg.table_size; i++) {
+		const struct radiant_act_slot *s = &g->core.slots[i];
+
+		if (s->used && s->transport == RADIANT_ACT_TRANSPORT_RADIANT &&
+		    s->role == RADIANT_ACT_ROLE_COORDINATOR) {
+			return true;
+		}
+	}
+	return false;
+}
+
 uint8_t eq_glue_every(struct eq_glue *g)
 {
-	if (!g->grid) {
+	if (!g->grid ||
+	    (!radiant_act_standby(&g->core) && !own_beacon_idle(g))) {
 		return 1u;
 	}
-	return radiant_act_standby(&g->core) ? EQ_GRID_EVERY : 1u;
+	if (!g->coordinator_elsewhere) {
+		return EQ_GRID_EVERY;
+	}
+	return g->pull_in ? 1u : g->thin;
+}
+
+void eq_glue_pull_in(struct eq_glue *g)
+{
+	g->pull_in = g->coordinator_elsewhere;
+}
+
+void eq_glue_step_away(struct eq_glue *g)
+{
+	g->phase = (uint8_t)((g->phase + EQ_GLUE_ASIDE_SLOTS) % EQ_GRID_EVERY);
+}
+
+void eq_glue_step_aside(struct eq_glue *g, int64_t now)
+{
+	const int64_t cycle = EQ_GRID_EVERY * SLOT_US;
+	int64_t since; /* a kept slot, 0 to a cycle */
+
+	if (!g->coordinator_elsewhere || g->slot_us == 0) {
+		return;
+	}
+	since = (now * 1000 - g->slot_us + g->phase * SLOT_US) % cycle;
+	if (since < 0) {
+		since += cycle;
+	}
+	if (since < EQ_GLUE_ASIDE_MS * 1000 ||
+	    since > cycle - EQ_GLUE_ASIDE_MS * 1000) {
+		eq_glue_step_away(g);
+	}
 }
 
 void eq_glue_set_every(struct eq_glue *g, uint8_t every)
@@ -189,6 +282,7 @@ struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
 		g->n.rx_bursts++;
 		p = radiant_act_radiant_receive(&g->core, now, g->burst, 24u);
 		if (p != NULL) {
+			g->own_until = now + EQ_GLUE_OWN_MS;
 			g->n.rx_ran++;
 		}
 	} else {
@@ -206,6 +300,7 @@ struct radiant_act_proc *eq_glue_frame(struct eq_glue *g, int64_t now,
 	g->n.rx_frames++;
 	p = radiant_act_radiant_receive(&g->core, now, data, 8u);
 	if (p != NULL) {
+		g->own_until = now + EQ_GLUE_OWN_MS;
 		g->n.rx_ran++;
 	}
 	return p;

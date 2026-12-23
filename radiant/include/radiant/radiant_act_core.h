@@ -820,6 +820,9 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 			      struct radiant_act_tx *tx);
 bool radiant_act_standby(struct radiant_act_core *c);
+/* An open pairing window, or key frames still to go (section 28): every slot
+ * is needed, whatever the app would leave out. */
+bool radiant_act_pairing_busy(const struct radiant_act_core *c);
 /*
  * Quiet: a component on the standby grid that needs its radio for something
  * else (a gear changer that groups with another one, radiant-shifting.md

@@ -214,6 +214,7 @@ static bool tagged_inflight;
  * hand over (3: all given), the rest after NEXT_DATA_BLOCK. */
 static uint8_t kb_blk[24];
 static uint8_t kb_next = 3u;
+static bool kb_inflight;         /* the burst with the radio is the kind's */
 
 static void kb_feed(void)
 {
@@ -226,6 +227,7 @@ static void kb_feed(void)
 			if (kb_next == 0u) {
 				counts.load_refused++;
 				burst_busy = false;
+				kb_inflight = false;
 				kb_next = 3u;
 			}
 			return;
@@ -395,6 +397,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #endif
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 			kb_next = 3u;
+			kb_inflight = false;
 #endif
 		}
 		switch (e.type) {
@@ -420,6 +423,10 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #endif
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 			kb_next = 3u;
+			if (kb_inflight) {
+				kb_inflight = false;
+				eq_kind_burst_done(now, e.last == 0u);
+			}
 #endif
 			counts.slot_events++;
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
@@ -467,6 +474,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		}
 		if (kb) {
 			burst_busy = true;
+			kb_inflight = true;
 			kb_next = 0u;
 			kb_feed();
 		}

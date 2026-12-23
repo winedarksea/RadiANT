@@ -48,6 +48,9 @@ static void io_send(void *user, const uint8_t burst[24], uint32_t counter)
 	}
 	memcpy(it->burst, burst, 24);
 	it->due = true;
+	it->failed = 0u;
+	it->gap = 0u;
+	it->hold = 0;
 }
 
 void eq_fwd_primary_init(struct eq_fwd_primary *p, const uint8_t k_slot[16],
@@ -134,6 +137,9 @@ static bool link_send(void *user, const uint8_t *body, size_t len,
 	it->due = true;
 	it->terminal_only = false;
 	it->own = false;
+	it->failed = 0u;
+	it->gap = 0u;
+	it->hold = 0;
 	*handle = counter;
 	p->n.commands++;
 	return true;
@@ -171,9 +177,12 @@ static bool link_retransmit(void *user, uint32_t handle)
 		it->t0 = p->now;
 		it->max_age_ms = RADIANT_ACT_SHIFTING_FORWARD_TIMEOUT_MS;
 		it->own = false;
+		it->failed = 0u;
+		it->gap = 0u;
 	}
 	memcpy(it->burst, burst, sizeof(burst));
 	it->due = true;
+	it->hold = 0;
 	it->terminal_only = true;
 	return true;
 }
@@ -294,6 +303,9 @@ static bool own_command(struct eq_fwd_primary *p, int64_t now,
 	it->terminal_only = true;
 	it->own = true;
 	it->left = EQ_FWD_OWN_SLOTS;
+	it->failed = 0u;
+	it->gap = 0u;
+	it->hold = 0;
 	if (p->misses < UINT8_MAX) {
 		p->misses++;            /* until it is answered */
 	}
@@ -448,6 +460,58 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	verify_try(p);
 }
 
+/* The awake grid, in us: 273 counts, and the 30 slots of a standby step. */
+#define SLOT_US 8331
+#define STEP_US (30 * SLOT_US)
+#define BURST_SLOTS 3u          /* one that nobody acknowledges */
+/* The next slot is asked for just after a broadcast, and up to 4.5 ms after
+ * the third slot's start when a burst has failed: whole slots, less this. */
+#define TAKE_EARLY_US 2500
+
+/* The next slot stays a broadcast, though `it` waits for one
+ * (EQ_FWD_KEPT_BURSTS). */
+static bool leave_out(const struct eq_fwd_primary *p,
+		      const struct eq_fwd_item *it, int64_t now)
+{
+	int64_t in = ((now - p->kept_t) * 1000) % STEP_US;
+	uint32_t next = (uint32_t)((in + TAKE_EARLY_US) / SLOT_US) + 1u;
+
+	return p->has_kept && it->failed < EQ_FWD_KEPT_BURSTS &&
+	       next < 30u && next + BURST_SLOTS > 30u;
+}
+
+void eq_fwd_primary_standby(struct eq_fwd_primary *p, int64_t now)
+{
+	p->has_kept = true;
+	p->kept_t = now;
+}
+
+void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok)
+{
+	struct eq_fwd_item *it;
+
+	if (p->flight == 0u) {
+		return;
+	}
+	it = &p->out[p->flight - 1u];
+	p->flight = 0u;
+	if (!it->used) {
+		return;
+	}
+	if (ok) {
+		it->failed = 0u;
+		it->hold = now + EQ_FWD_ANSWER_MS;
+	} else {
+		if (it->failed < UINT8_MAX) {
+			it->failed++;
+		}
+		if (it->failed >= (p->has_kept ? EQ_FWD_KEPT_BURSTS
+					       : EQ_FWD_GAP_AFTER)) {
+			it->gap = EQ_FWD_GAP_SLOTS;
+		}
+	}
+}
+
 bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			 uint8_t burst[24])
 {
@@ -471,8 +535,19 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			it->used = false;     /* past its age: never run late */
 			continue;
 		}
-		if (it->own && it->left == 0u) {
+		if (it->own && (it->left == 0u ||
+				(now - it->t0) * 1000 > EQ_FWD_OWN_SLOTS * SLOT_US)) {
 			continue;             /* sent enough: its answer may come */
+		}
+		if (now < it->hold) {
+			continue;             /* the member has it: its answer */
+		}
+		if (it->gap != 0u) {
+			it->gap--;
+			continue;
+		}
+		if (leave_out(p, it, now)) {
+			continue;
 		}
 		if (!it->due &&
 		    radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
@@ -485,6 +560,7 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			it->left--;
 		}
 		memcpy(burst, it->burst, 24);
+		p->flight = (uint8_t)(i + 1u);
 		p->n.sent++;
 		return true;
 	}
@@ -575,19 +651,38 @@ void eq_fwd_member_synced(struct eq_fwd_member *m)
 	m->has_last = false;    /* and the state pages */
 }
 
-static bool up_push(struct eq_fwd_member *m, const uint8_t *data, uint8_t len)
+/* The message waiting that a new one of its kind replaces: the same page, or
+ * an answer to the same command. Not the one with the radio, unless `any`. */
+static struct eq_fwd_up *up_find(struct eq_fwd_member *m, uint8_t len,
+				 uint8_t page, uint32_t counter, bool any)
 {
-	struct eq_fwd_up *u;
+	for (uint8_t i = 0; i < m->up_n; i++) {
+		struct eq_fwd_up *u = &m->up[i];
 
-	if (m->up_n == EQ_FWD_UP) {
-		m->n.up_dropped++;
-		return false;
+		if (u->len == len && (any || !m->up_out || i != m->up_at) &&
+		    (len == 8u ? u->data[0] == page : u->counter == counter)) {
+			return u;
+		}
 	}
-	u = &m->up[(m->up_head + m->up_n) % EQ_FWD_UP];
+	return NULL;
+}
+
+static bool up_push(struct eq_fwd_member *m, const uint8_t *data, uint8_t len,
+		    uint32_t counter)
+{
+	struct eq_fwd_up *u = up_find(m, len, data[0], counter, false);
+
+	if (u == NULL) {
+		if (m->up_n == EQ_FWD_UP) {
+			m->n.up_dropped++;
+			return false;
+		}
+		u = &m->up[m->up_n++];
+	}
 	memset(u, 0, sizeof(*u));
 	u->len = len;
+	u->counter = counter;
 	memcpy(u->data, data, len);
-	m->up_n++;
 	return true;
 }
 
@@ -626,6 +721,8 @@ struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
 	if (p->slot == m->slot && p->has_counter) {
 		uint8_t idx = radiant_act_proc_index(c, p);
 		struct eq_fwd_track *free_t = NULL;
+		/* its answer still waits here: it needs no second one */
+		bool queued = up_find(m, 16u, 0u, p->counter, true) != NULL;
 		bool have = false;
 
 		for (size_t i = 0; i < EQ_FWD_TRACK; i++) {
@@ -633,12 +730,15 @@ struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
 
 			if (t->used && t->proc == idx && t->serial == p->serial) {
 				/* a repeat: its answer goes up again */
-				t->state = 0xFF;
+				if (!queued) {
+					t->state = 0xFF;
+				}
 				have = true;
 			} else if (!t->used && free_t == NULL) {
 				free_t = t;
 			}
 		}
+		have = have || (queued && radiant_act_proc_terminal(p));
 		if (!have && free_t == NULL) {
 			/* full: the oldest procedure's entry is reused */
 			free_t = &m->track[0];
@@ -700,7 +800,7 @@ static void relay_result(struct eq_fwd_member *m, struct radiant_act_core *c,
 	}
 	if (radiant_act_tagged_page(&s->k_sess, &peer, p->counter, page,
 				    both) != 0 ||
-	    !up_push(m, both, 16u)) {
+	    !up_push(m, both, 16u, p->counter)) {
 		return;                 /* tried again at the next poll */
 	}
 	t->state = p->state;
@@ -721,7 +821,7 @@ void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 		uint8_t p48[8];
 
 		radiant_act_page48(c, p48);
-		if (up_push(m, p48, 8u)) {
+		if (up_push(m, p48, 8u, 0u)) {
 			m->told = true;
 			m->told_id = c->session_id;
 		}
@@ -744,8 +844,8 @@ void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 		     now - m->state_t >= EQ_FWD_REFRESH_MS) &&
 		    (!m->has_last || now - m->state_t >= EQ_FWD_STATE_MS) &&
 		    m->up_n + 2u <= EQ_FWD_UP) {
-			(void)up_push(m, p1, 8u);
-			(void)up_push(m, p2, 8u);
+			(void)up_push(m, p1, 8u, 0u);
+			(void)up_push(m, p2, 8u, 0u);
 			memcpy(m->last_p1, p1, 8);
 			memcpy(m->last_p2, p2, 8);
 			m->has_last = true;
@@ -761,7 +861,20 @@ bool eq_fwd_member_take(struct eq_fwd_member *m, uint8_t out[16], uint8_t *len)
 	if (m->up_out || m->up_n == 0u) {
 		return false;
 	}
-	u = &m->up[m->up_head];
+	/* Page 48 before the answers it lets the primary verify; the answers
+	 * before the state pages, which a shift changes at the same time. */
+	m->up_at = 0u;
+	for (uint8_t i = 0; i < m->up_n; i++) {
+		if (m->up[i].len == 8u &&
+		    m->up[i].data[0] == RADIANT_ACT_PAGE_DISCOVERY) {
+			m->up_at = i;
+			break;
+		}
+		if (m->up[i].len == 16u && m->up[m->up_at].len != 16u) {
+			m->up_at = i;
+		}
+	}
+	u = &m->up[m->up_at];
 	memcpy(out, u->data, u->len);
 	*len = u->len;
 	m->up_out = true;
@@ -776,7 +889,7 @@ void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok)
 		return;
 	}
 	m->up_out = false;
-	u = &m->up[m->up_head];
+	u = &m->up[m->up_at];
 	if (!ok && ++u->tries < EQ_FWD_UP_TRIES) {
 		return;                 /* the same message in the next slot */
 	}
@@ -790,8 +903,50 @@ void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok)
 			m->has_last = false;
 		}
 	}
-	m->up_head = (uint8_t)((m->up_head + 1u) % EQ_FWD_UP);
 	m->up_n--;
+	memmove(u, u + 1, (size_t)(m->up_n - m->up_at) * sizeof(*u));
+}
+
+/* ── The member's listening period ──────────────────────────────────────── */
+
+bool eq_fwd_pace_heard(struct eq_fwd_pace *p, int64_t now, bool fast, bool standby)
+{
+	if (!fast) {
+		return p->awake || (!standby && now >= p->slow_until);
+	}
+	if (!p->found) {
+		p->found = true;
+		p->since = now;
+	} else if (now - p->since >= EQ_FWD_FAST_HELD_MS) {
+		p->slow_ms = 0u;        /* it holds */
+	}
+	return false;
+}
+
+void eq_fwd_pace_lost(struct eq_fwd_pace *p, int64_t now, bool fast)
+{
+	if (fast && p->found && now - p->since < EQ_FWD_FAST_HELD_MS) {
+		if (p->slow_ms == 0u) {
+			p->slow_ms = EQ_FWD_SLOW_MS;
+		} else if (p->slow_ms < EQ_FWD_SLOW_MAX_MS) {
+			p->slow_ms *= 2u;
+		}
+		p->slow_until = now + p->slow_ms;
+	}
+	p->found = false;
+	p->awake = false;
+}
+
+void eq_fwd_pace_closed(struct eq_fwd_pace *p)
+{
+	p->found = false;
+}
+
+void eq_fwd_pace_awake(struct eq_fwd_pace *p)
+{
+	p->slow_until = 0;
+	p->slow_ms = 0u;
+	p->awake = true;
 }
 
 /* ── The member's listening lock ────────────────────────────────────────── */

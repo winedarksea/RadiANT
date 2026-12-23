@@ -242,6 +242,7 @@ static uint16_t lst_devnum(void);
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 static void lst_exclude(uint16_t dn);
 static void lst_skip_begin(void);
+static void lst_search(void);
 #endif
 
 static void lst_open_fn(struct k_work *w)
@@ -280,12 +281,38 @@ static void lst_open_fn(struct k_work *w)
 		lst_period = lst_want;
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 		lst_skip_begin();
+		lst_search();
 #endif
 	} else {
 		lst_period = 0;
 		(void)k_work_reschedule(&lst_open_work, K_SECONDS(5));
 	}
 }
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+static bool lst_tracking;
+
+/* The search has found nothing: perhaps the own beacon is where the rear's
+ * is. Once a search: a rear that is off is no reason to go on moving. */
+static void lst_deaf_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (!lst_tracking) {
+		eq_glue_step_away(eq_lock());
+		eq_unlock();
+	}
+}
+static K_WORK_DELAYABLE_DEFINE(lst_deaf_work, lst_deaf_fn);
+
+/* The channel starts to search: not behind the own beacon. */
+static void lst_search(void)
+{
+	eq_glue_pull_in(eq_lock());
+	eq_unlock();
+	eq_kick();
+	(void)k_work_reschedule(&lst_deaf_work, K_MSEC(EQ_GLUE_DEAF_MS));
+}
+#endif
 
 /* A change of period: close; the reopen follows EVENT_CHANNEL_CLOSED. */
 static void lst_follow(uint16_t period)
@@ -314,7 +341,8 @@ static int lst_lock_rc;
  * eq_fwd.h, owner ruling 31), and whether the channel tracks a master (the
  * system work queue only, as the channel's other work). */
 static struct eq_fwd_skip lst_skip = { .slot = 0xFF };
-static bool lst_tracking;
+/* 273 or 8190 counts (eq_fwd.h's pace); on the system work queue only. */
+static struct eq_fwd_pace lst_pace;
 static uint32_t lst_skips;
 static uint8_t up_blk[16];
 static bool up_busy;
@@ -413,6 +441,25 @@ static void lst_found(void)
 	}
 }
 
+/* It heard a frame outside a burst: the period may change here, which closes
+ * the channel and would end a burst half way. */
+static void lst_pace_fn(struct k_work *w)
+{
+	bool standby = radiant_act_standby(&eq_lock()->core);
+
+	ARG_UNUSED(w);
+	eq_unlock();
+	if (lst_tracking &&
+	    eq_fwd_pace_heard(&lst_pace, eq_now(), lst_period == 273u, standby)) {
+		lst_follow(273u);
+	}
+}
+/* After the last packet of a burst: once its acknowledgement has gone out.
+ * After any other: once no more can be coming (a repeat is 3.7 ms later). */
+#define LST_PACE_LAST K_MSEC(3)
+#define LST_PACE_MORE K_MSEC(25)
+static K_WORK_DELAYABLE_DEFINE(lst_pace_work, lst_pace_fn);
+
 /* The opening channel's exclusion list: the rears skipped, when it searches
  * on the wildcard; none otherwise. */
 BUILD_ASSERT(EQ_FWD_SKIP_MAX <= 4u,
@@ -449,6 +496,8 @@ static void lst_member_slot(uint8_t slot)
 	bool skipped = eq_fwd_skip_follow(&lst_skip, slot, now);
 
 	skipped = eq_fwd_skip_follow(&lst_skip, mem.slot, now) || skipped;
+	eq_lock()->relayed_slot = 0xFFu; /* until a burst comes under it */
+	eq_unlock();
 	if (eq_fwd_lock_follow(&lst_lock, slot)) {
 		lst_unlocked = true;
 		lst_store = true;
@@ -632,6 +681,7 @@ static void lst_fn(struct k_work *w)
 			/* a message with the radio stays its own until its
 			 * TX_FAILED (or UP_STUCK_MS) */
 			mem_synced();
+			eq_fwd_pace_closed(&lst_pace);
 #endif
 			lst_period = 0;
 			(void)k_work_reschedule(&lst_open_work, K_NO_WAIT);
@@ -640,7 +690,9 @@ static void lst_fn(struct k_work *w)
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 			mem_synced();
 			lst_tracking = false;
+			eq_fwd_pace_lost(&lst_pace, eq_now(), lst_period == 273u);
 			lst_skip_begin();
+			lst_search();
 #endif
 			lst_last_count = -1;
 			if (lst_period != 0u && lst_devnum() != lst_open_dn) {
@@ -659,7 +711,10 @@ static void lst_fn(struct k_work *w)
 			uint16_t dn = 0u;
 			bool learnt;
 
+			eq_fwd_pace_awake(&lst_pace); /* no beacon: awake */
 			lst_found();
+			(void)k_work_reschedule(&lst_pace_work, e.last != 0u ? LST_PACE_LAST
+									   : LST_PACE_MORE);
 			if (e.last != 0u) {
 				uint8_t type;
 				uint8_t tt;
@@ -677,6 +732,10 @@ static void lst_fn(struct k_work *w)
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
 			learnt = eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn);
+			/* the primary hears its answers on its own channel */
+			g->relayed_slot =
+				eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
+					? mem.slot : 0xFFu;
 			if (learnt) {
 				eq_fwd_skip_clear(&lst_skip);
 				lst_store = true;
@@ -687,7 +746,6 @@ static void lst_fn(struct k_work *w)
 			}
 			if (p != NULL) {
 				eq_kick();
-				lst_follow(273u); /* a forwarded command: awake */
 			}
 			if (e.last != 0u) {
 				mem_reply();
@@ -708,7 +766,16 @@ static void lst_fn(struct k_work *w)
 #endif
 		default:
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+			if (e.body[0] == RADIANT_ACT_PAGE_STATUS) {
+				/* results of commands: not from standby */
+				eq_fwd_pace_awake(&lst_pace);
+			}
 			lst_found();
+			if (lst_period == RADIANT_ACT_PERIOD_STANDBY) {
+				eq_glue_step_aside(eq_lock(), eq_now());
+				eq_unlock();
+			}
+			lst_pace_fn(NULL);
 #endif
 			if (e.body[0] != 1u) {
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
@@ -723,6 +790,9 @@ static void lst_fn(struct k_work *w)
 			eq_unlock();
 			count = e.body[6] & 0x0F;
 			if (lst_last_count >= 0 && count != lst_last_count) {
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
+				eq_fwd_pace_awake(&lst_pace);
+#endif
 				lst_follow(273u);   /* it shifted: awake */
 			}
 			lst_last_count = count;
@@ -907,9 +977,20 @@ static void gp_verify_fn(struct k_work *w);
 static K_WORK_DEFINE(gp_verify_work, gp_verify_fn);
 #endif
 
+void eq_kind_burst_done(int64_t now, bool ok)
+{
+	eq_fwd_primary_sent(&fwd, now, ok);
+}
+
 bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
-	bool have = fwd_have && eq_fwd_primary_take(&fwd, now, out);
+	bool have;
+
+	if (eq_lock()->every > 1u) {
+		eq_fwd_primary_standby(&fwd, now); /* this slot is a kept one */
+	}
+	eq_unlock();
+	have = fwd_have && eq_fwd_primary_take(&fwd, now, out);
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
 	if (fwd_unverified && !fwd_verify_told &&
@@ -1958,6 +2039,11 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 
 static void ant_opened(void)
 {
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	/* the primary's commands come on its own channel */
+	eq_lock()->coordinator_elsewhere = true;
+	eq_unlock();
+#endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
 	lst_opened();
 #endif

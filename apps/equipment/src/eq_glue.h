@@ -69,6 +69,22 @@ struct eq_glue {
 	uint8_t every;         /* the slot divisor the radio has now */
 	uint8_t burst[24];
 	uint8_t burst_n;       /* packets held, 0-3 */
+	/* The slot whose tagged answers the kind sends its own way (the gear
+	 * changer's primary, src/eq_fwd.h): not on this channel, where nobody
+	 * acknowledges them and each takes three slots. 0xFF: none. */
+	uint8_t relayed_slot;
+	/* A bike coordinator over RadiANT talks to this component on the
+	 * coordinator's own channel (the gear changer's front, which follows
+	 * its primary): eq_glue_every(). */
+	bool coordinator_elsewhere;
+	int64_t own_until;     /* a command came on this channel: every slot */
+	/* Which slot of the standby cycle the radio is in, kept for such a
+	 * component so that every return to the standby rate keeps the same
+	 * slots, and an observer that listens to those hears no gap. */
+	uint8_t phase;         /* of the slot last sent, 0 the kept one */
+	uint8_t thin;          /* the divisor that leads back to slot 0 */
+	bool pull_in;          /* eq_glue_pull_in(), until the next slot */
+	int64_t slot_us;       /* that slot's time; 0 before the first */
 	struct eq_glue_counts n;
 };
 
@@ -111,9 +127,33 @@ bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx);
 bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
 
 /* The slot divisor the radio should have now: 1, or EQ_GRID_EVERY on the
- * standby grid in standby. The caller sets it on the radio and then records
- * it with eq_glue_set_every(). */
+ * standby grid in standby, and also awake while a coordinator has a slot and
+ * talks elsewhere (coordinator_elsewhere): own slots at 120 Hz take the air
+ * that the coordinator's channel needs, for ever, because both grids have one
+ * period (docs/radiant-shifting.md 5.1.1), and observers listen at the
+ * standby rate anyway. An open window, a key exchange, and EQ_GLUE_OWN_MS
+ * from a command on this channel (a lever of its own) keep every slot. The
+ * caller sets it on the radio and then records it with eq_glue_set_every(). */
+#define EQ_GLUE_OWN_MS 3000
 uint8_t eq_glue_every(struct eq_glue *g);
+/* Another channel of this component starts to search. The scheduler arms a
+ * transmit as soon as the radio is idle and gives it up for no search, so at
+ * the standby rate the search would begin after the own slot, up to 250 ms
+ * later. This asks for one own slot at once; the search has the air after
+ * it. The caller then runs the core (eq_glue_every()). */
+void eq_glue_pull_in(struct eq_glue *g);
+/* The coordinator was heard at its standby rate. Both send one slot in 30
+ * then, so a kept slot of ours beside its own would stay there, and with an
+ * arbiter's lead it takes the coordinator's slot every time: ours moves
+ * EQ_GLUE_ASIDE_SLOTS away once. An observer of this component that listens
+ * at the standby rate searches once. */
+#define EQ_GLUE_ASIDE_MS    16
+#define EQ_GLUE_ASIDE_SLOTS 8u
+void eq_glue_step_aside(struct eq_glue *g, int64_t now);
+/* The same without having heard it: a search that has found nothing for
+ * EQ_GLUE_DEAF_MS may be deaf in just that slot. */
+#define EQ_GLUE_DEAF_MS     2000
+void eq_glue_step_away(struct eq_glue *g);
 void eq_glue_set_every(struct eq_glue *g, uint8_t every);
 
 #if defined(CONFIG_EQUIPMENT_BATTERY)

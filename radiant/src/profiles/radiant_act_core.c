@@ -5544,6 +5544,11 @@ bool radiant_act_tagged_failed(struct radiant_act_core *c,
 	return true;
 }
 
+bool radiant_act_pairing_busy(const struct radiant_act_core *c)
+{
+	return s28_keeps_awake(c);
+}
+
 bool radiant_act_standby(struct radiant_act_core *c)
 {
 	if (s28_keeps_awake(c)) {

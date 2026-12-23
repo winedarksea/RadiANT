@@ -776,6 +776,201 @@ ZTEST(eq_glue, test_failed_tagged_answer_goes_again_once)
 	zassert_equal(g.n.resent, 1u);
 }
 
+/* A slot whose answers the kind sends its own way (a front's to its rear) has
+ * none on this channel, and the pages go on in their place. */
+ZTEST(eq_glue, test_relayed_slot_gets_no_tagged_answers_here)
+{
+	struct radiant_act_tx tx;
+	uint32_t pages = 0u;
+
+	start(0, 0);
+	g.relayed_slot = (uint8_t)paired_slot();
+	(void)command(RC, sizeof(RC));
+	for (int i = 0; i < 40; i++) {
+		if (eq_glue_slot(&g, now, &tx)) {
+			zassert_equal(1u, tx.npackets, "a tagged answer at %d", i);
+			pages++;
+		}
+		now += 250;
+		radiant_act_advance(&g.core, now);
+	}
+	zassert_true(pages >= 30u, "%u", pages);
+}
+
+/* The radio's side of the slot divisor (radiant_ant_master_slot_every_set()),
+ * on the 273 grid from `rad.t0`: the slot after a transmission is staged at
+ * once, a larger divisor counts from that one, a smaller one takes it back to
+ * the first slot still to come. */
+static struct {
+	int64_t t0;
+	int64_t at;             /* the slot last sent */
+	int64_t next;           /* the slot staged */
+} rad;
+
+static int64_t slot_ms(int64_t n)
+{
+	return rad.t0 + (n * 273 * 1000) / 32768;
+}
+
+static void radio_rate(void)
+{
+	uint8_t want = eq_glue_every(&g);
+	int64_t first = rad.at + 1;
+
+	if (want < g.every) {
+		while (slot_ms(first) <= now) {
+			first++;
+		}
+		rad.next = MIN(rad.next, first);
+	}
+	eq_glue_set_every(&g, want);
+}
+
+/* The staged slot goes out. Returns which it was. */
+static int64_t radio_slot(void)
+{
+	struct radiant_act_tx tx;
+
+	rad.at = rad.next;
+	rad.next += g.every;
+	now = slot_ms(rad.at);
+	radiant_act_advance(&g.core, now);
+	(void)eq_glue_slot(&g, now, &tx);
+	radio_rate();
+	return rad.at;
+}
+
+/* A front with a coordinator that commands it on the coordinator's channel,
+ * at rest, its own beacon at the standby rate. Returns a kept slot. */
+static int64_t followed_front(void)
+{
+	start(RADIANT_ACT_PERIOD_STANDBY, 60000);
+	g.coordinator_elsewhere = true;
+	(void)paired_slot();
+	radiant_act_confirm_stationary(&g.core, now);
+	for (uint8_t i = 0; i < g.core.cfg.table_size; i++) {
+		if (g.core.slots[i].used) {
+			g.core.slots[i].role = RADIANT_ACT_ROLE_COORDINATOR;
+		}
+	}
+	rad.t0 = now + 8;
+	rad.at = 0;
+	rad.next = 0;
+	while (now < rad.t0 + EQ_GLUE_OWN_MS + 500) {
+		(void)radio_slot();
+	}
+	zassert_equal(rad.next - rad.at, EQ_GRID_EVERY);
+	return radio_slot();
+}
+
+/* Its own slots come at the standby rate though it is awake and moving, and
+ * every slot again for a window or for a while after a command on its own
+ * channel. */
+ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
+{
+	uint32_t msgs;
+	int64_t kept;
+	int64_t t0;
+
+	start(RADIANT_ACT_PERIOD_STANDBY, 60000);
+	g.coordinator_elsewhere = true;
+	zassert_equal(rated_slot(), 1u, "no controller");
+	(void)paired_slot();
+	radiant_act_confirm_stationary(&g.core, now);
+	zassert_equal(rated_slot(), 1u, "a remote only");
+
+	kept = followed_front();
+	msgs = g.n.messages;
+	for (int i = 1; i <= 10; i++) {
+		zassert_equal(radio_slot(), kept + i * EQ_GRID_EVERY);
+	}
+	zassert_equal(g.n.messages - msgs, 10, "a message in every radio slot");
+	zassert_false(radiant_act_standby(&g.core), "awake all the time");
+	radiant_act_wake(&g.core, now, true);
+	radio_rate();
+	kept = radio_slot();
+	zassert_equal(rad.next, kept + EQ_GRID_EVERY, "a command heard elsewhere");
+
+	(void)command(RC, sizeof(RC));
+	radio_rate();
+	t0 = now;
+	while (now - t0 < EQ_GLUE_OWN_MS - 16) {
+		int64_t was = rad.at;
+
+		zassert_equal(radio_slot(), was + 1, "at %d ms", (int)(now - t0));
+	}
+	while (now - t0 < EQ_GLUE_OWN_MS + 300) {
+		(void)radio_slot();
+	}
+	/* and back in the slots an observer at the standby rate listens to */
+	zassert_equal((rad.at - kept) % EQ_GRID_EVERY, 0, "%d", (int)(rad.at - kept));
+	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+
+	radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_APP, RADIANT_ACT_LOCAL);
+	radio_rate();
+	kept = rad.at;
+	zassert_equal(radio_slot(), kept + 1, "a window");
+}
+
+/* The listening channel starts to search between two own slots: one own slot
+ * at once, so that the search does not wait behind the staged one, and then
+ * the slots that were kept before. */
+ZTEST(eq_glue, test_a_search_does_not_wait_for_the_own_slot)
+{
+	for (int into = 1; into < 240; into += 7) {
+		int64_t kept = followed_front();
+		int64_t from;
+
+		now = slot_ms(kept) + into;
+		radiant_act_advance(&g.core, now);
+		from = now;
+		eq_glue_pull_in(&g);
+		radio_rate();
+		(void)radio_slot();
+		zassert_true(now - from <= 9, "%d ms after %d", (int)(now - from), into);
+		(void)radio_slot();
+		while (rad.at < kept + EQ_GRID_EVERY) {
+			(void)radio_slot();
+		}
+		zassert_equal(rad.at, kept + EQ_GRID_EVERY, "from %d ms: %d", into,
+			      (int)(rad.at - kept));
+		zassert_equal(radio_slot(), kept + 2 * EQ_GRID_EVERY);
+	}
+	g.coordinator_elsewhere = false;
+	eq_glue_pull_in(&g);
+	zassert_false(g.pull_in, "for such a component only");
+}
+
+/* Both in standby: a kept slot beside the coordinator's moves away once, any
+ * other stays. */
+ZTEST(eq_glue, test_the_kept_slot_steps_aside_for_the_coordinators)
+{
+	for (int off = 0; off < 250; off += 5) {
+		int64_t kept = followed_front();
+		int64_t gap = MIN(off, 250 - off);
+		int moved = 0;
+
+		for (int i = 0; i < 6; i++) {
+			int64_t heard = slot_ms(kept + i * EQ_GRID_EVERY) + off;
+			uint8_t was = g.phase;
+
+			while (slot_ms(rad.next) <= heard) {
+				(void)radio_slot();
+			}
+			was = g.phase;
+			now = heard;
+			eq_glue_step_aside(&g, now);
+			moved += g.phase != was ? 1 : 0;
+		}
+		zassert_equal(moved, gap < EQ_GLUE_ASIDE_MS ? 1 : 0, "at %d: %d", off,
+			      moved);
+		(void)radio_slot();
+		zassert_equal((rad.at - kept) % EQ_GRID_EVERY,
+			      moved != 0 ? EQ_GRID_EVERY - EQ_GLUE_ASIDE_SLOTS : 0,
+			      "at %d: %d", off, (int)(rad.at - kept));
+	}
+}
+
 /* ── One board, flashed as another kind (records left in place) ─────────── */
 
 /* The layout stored records already have: a kind byte in what was padding. */
