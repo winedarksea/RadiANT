@@ -464,6 +464,16 @@ Rules of forwarding, so that a mixed pair behaves one way:
   repeated: a newer state of the same procedure takes the place of the one
   that waits. The answers for the primary's slot go on the primary's channel
   only, not in the member's own rotation too.
+- **The member says its session again until it is asked** (2026-12-23). The
+  primary can command only a member whose session id (page 48) it knows. The
+  member sends page 48 when it finds the primary, and again after 2 s, 4 s and
+  so on up to every 32 s until a command of the primary reaches it. The radio's
+  acknowledgement does not show that the primary kept the page.
+- **The primary keeps the session it grouped with.** The session id from the
+  grouping, and the control it holds, pass to the forwarding link. The link
+  does not wait for another page 48. On the bench a primary that dropped the
+  page while it was still grouping had no session and sent nothing for the
+  rest of the round.
 
 A primary that runs the optional `0x22` leader runs it for the whole
 drivetrain, and reports its levers there (section 9).
@@ -658,6 +668,18 @@ member's slot, its listening lock (`eq/glst`) and the rears it skipped
 (section 3.7). The attempt's slot is a leftover from then on (above): the
 next grouping with that front removes it, makes a coordinator slot of its
 own, and the member follows that one.
+
+**A repeated Set Role** (2026-12-23). During the grouping, a second or later
+try of Set Role that is answered *rejected: not permitted* also counts as done,
+for the reason above: an earlier try ran and its answer was lost. The first try
+answered that way is still a failure.
+
+**The front's joining ends with the role** (2026-12-23). After a key exchange
+the front sends every slot until 3 s after a primary has its role (section
+5.1.1). It learns that from its own table: no slot is left that waits for its
+role. Before, it waited for a message of the primary on the listening channel.
+A radio shared with Bluetooth that sends every own slot may not hear one, and
+the front then went on for the whole 30 s (about 20 s late on the bench).
 
 **Room.** Page 60 byte 6 counts the room for the window's role, the
 configuration app. The slot becomes a coordinator, after which the front
@@ -1041,16 +1063,22 @@ longer window after a repeat, and a member that treats the slot it learnt from
 a burst's first packet as unconfirmed until a second frame fits it. The first
 part alone was tried and did not help.
 
-**Known limit: the primary's own `0x22` beacon, on a shared (MPSL) radio.** The
-primary sends the shifting beacon at 8192 counts and its kept slots at 8190, so
-the two slide past each other about every 17 minutes. In a simulation whose
-arbiter also refuses transmits, a kept slot 5 ms after the beacon was not sent
-at all, nor were the beacon and the slot between them, for at least 2 s. A
-member still listening at 8190 counts hears nothing in that time, and a press
-that should wake it expires. In the same simulation 33 of 144 presses that woke
-both gear changers failed. One of the 12 runs was looked at closely: this
-explains the first of its two groups of failures, and the second is open. It
-has not been measured on the bench.
+**The primary's own `0x22` beacon keeps clear of the kept slot** (2026-12-23,
+for the owner to confirm). The primary sends the shifting beacon at 8192 counts
+and its kept slots at 8190, so the two slide past each other about every 17
+minutes. While they lie side by side on a shared (MPSL) radio, a press that
+should wake the member can fail. So a primary with a member closes the `0x22`
+channel when its slot comes within 20 ms before or 10 ms after the kept one, and
+opens it again so that it lies 30 ms after it. From there it drifts away for
+about 14 minutes. A head unit that follows the beacon searches once each time.
+In simulation, without a Bluetooth connection, 30 of 173 presses that woke both
+gear changers were lost before the change, and 2 of 192 after it.
+
+**Known limit: a press from standby with a Bluetooth connection on the
+primary.** On the bench (2026-12-23, a lever on BLE) all 40 presses reached the
+front with both gear changers awake, median 218 ms. From standby 31 of 40 did,
+median 551 ms. Without the `0x22` beacon it was 25 of 40 in one run each, so the
+beacon is not the cause.
 
 **A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
 the radio is idle and does not give it up for a search that starts later. A
@@ -1570,6 +1598,10 @@ runs, it is filled this way:
 | Page 2 events, function sets 1-8 | *Auxiliary 1-8* inputs, with the press type (single, double, long) as the gear changer timed it. This is how a hood button turns a head unit's page, as it does on today's groupsets |
 | Page 4 trim | The trim offset |
 | Pages 78, 79, 82 per component | Each gear changer, and each lever from its `Request Control` data |
+
+On a primary with a RadiANT member the channel is closed and opened again when
+its slot comes beside the primary's standby beacon (section 5.1.1), at most about
+once in 14 minutes. A head unit searches once then.
 
 The kind's own pages are authoritative. A head unit that knows only `0x22`
 loses nothing it has today, on a drivetrain that runs the leader.
