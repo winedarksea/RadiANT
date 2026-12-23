@@ -884,7 +884,8 @@ min_scenarios: 105
 # equipment.glue +7 in both, equipment.fwd +5: 33009 + 19.
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): the two on one branch, and the fixes of a review: over
 # wip/ec-11h's 35159, equipment.fwd +23, equipment.glue +8 in both.
-min_testcases: 35198
+# 2026-12-23 (cassandra f1, wip/ec-11i): equipment.fwd +1: 35198 + 1.
+min_testcases: 35199
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2249,7 +2250,8 @@ min_cases.equipment.glue.l4_all: 45
 # slots go at once, a burst the radio refused, several old slots and no record of the one followed.
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): +7, a command lent to the parts, a guess stays one, a slot
 # that may be followed stays, a lent slot at every end of the grouping, its room and its front.
-min_cases.equipment.fwd: 130
+# 2026-12-23 (cassandra f1, wip/ec-11i): +1, silence over the link keeps the record of a slot.
+min_cases.equipment.fwd: 131
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
