@@ -830,7 +830,9 @@ min_scenarios: 97
 # radiant.api scenarios with a floor that run it, and radiant.api.booking (212): 32385 + 237.
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): a master's own slot on the short lead,
 # radiant.api.booking +3, radiant.gate.txg +1: 32622 + 4.
-min_testcases: 32626
+# 2026-12-22 (wip/ec-9u, cassandra e9u9): a slave's transfer queued where its master opens an
+# exchange, +10 in the 12 radiant.api scenarios with a floor: 32626 + 120.
+min_testcases: 32746
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1081,10 +1083,14 @@ min_cases.radiant.unit.pairing_no_rng: 1757
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api: 210
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api: 220
 # 2026-12-22 (bluefin e9n): the observed count.
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +3 (test_api.c: a 120 Hz master's slot after a burst, and its own burst's).
-min_cases.radiant.api.booking: 215
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.booking: 225
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1096,7 +1102,9 @@ min_cases.radiant.api.booking: 215
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.sec: 221
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.sec: 231
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -1114,7 +1122,9 @@ min_cases.radiant.api.sec: 221
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.sec_host: 300
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.sec_host: 310
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
@@ -1128,7 +1138,9 @@ min_cases.radiant.api.sec_host: 300
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.crc_repair: 215
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.crc_repair: 225
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
@@ -1142,7 +1154,9 @@ min_cases.radiant.api.crc_repair: 215
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.crc_bits: 224
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.crc_bits: 234
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
@@ -1157,7 +1171,9 @@ min_cases.radiant.api.crc_bits: 224
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.diag: 218
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.diag: 228
 # radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
 # suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
 # observed count (radiant.api ran 160 in the same run).
@@ -1168,13 +1184,17 @@ min_cases.radiant.api.diag: 218
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.reply_window: 210
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.reply_window: 220
 # radiant.api.bcast_replace (2026-12-21, bluefin e8ka, wip/ec-8k): the api suite with
 # CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y (owner ruling 75), the observed count.
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.bcast_replace: 212
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.bcast_replace: 222
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -1974,7 +1994,9 @@ min_cases.radiant.unit.multi_addr: 1778
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.multi_addr: 208
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.multi_addr: 218
 
 # radiant.ble_source (2026-12-09, bluefin bl6f, wip/ble-6b): radiant/tests/ble_source - the BLE source
 # (each kind's BLE samples equal the ANT+ adapter's for the same reading; RR and synthesised beats,
@@ -2011,7 +2033,9 @@ min_cases.radiant.unit.ch4: 1569
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.ch4: 205
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.ch4: 215
 # radiant.api.fast_offset (2026-12-18, bluefin fbo3): every radiant.api case with the
 # fast-beacon timing offset built in, plus test_api_fast_offset.c and the master's
 # offset slots in test_api.c.
@@ -2019,7 +2043,9 @@ min_cases.radiant.api.ch4: 205
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
 # 2026-12-21 (wip/ec-8p): +1 (a burst past its old grid is refused until the channel tracks, test_api.c).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
-min_cases.radiant.api.fast_offset: 221
+# 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
+# master opens an exchange).
+min_cases.radiant.api.fast_offset: 231
 
 # radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
 # case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
