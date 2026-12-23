@@ -180,6 +180,14 @@ static void lever_run(void)
 		    gp.state == EQ_GPAIR_JOINING && gp.step_out) {
 			gp.step_counter = 0u;   /* no answer is this step's */
 		}
+		/* STOP=<step>: the rider stops it when that step (eq_gpair.c enum
+		 * step) goes out while the old slot is lent (FILL=6) */
+		if (gp.old_lent && eq_gpair_running(&gp) && gp.step_out && gp.out &&
+		    gp.step == pair_env("PAIR_STOP", 0)) {
+			eq_gpair_cancel(&gp);
+			(void)k_work_submit(&gp_work);
+			printf("R %u stopped\n", T_MS);
+		}
 		if (g_t0 != 0u && (gp.state != g_state || gp.step != g_step)) {
 			g_state = gp.state;
 			g_step = gp.step;
