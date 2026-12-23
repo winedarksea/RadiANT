@@ -1628,8 +1628,9 @@ static int gp_start(void)
 		return -EIO;
 	}
 	g = eq_lock();
-	/* a clean-up still going on gives way: what it had left is stored */
-	if (eq_gpair_running(&gp)) {
+	/* a clean-up still going on gives way: what it had left is stored; a
+	 * grouping made and not applied yet (gp_step) does not */
+	if (eq_gpair_running(&gp) || eq_gpair_finished(&gp)) {
 		eq_unlock();
 		memset(scalar, 0, sizeof(scalar));
 		return -EALREADY;
@@ -2464,6 +2465,7 @@ static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
 static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 {
 	enum eq_gpair_state st;
+	bool done;
 	int rc;
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
@@ -2496,10 +2498,12 @@ static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 		(void)eq_lock();
+		done = eq_gpair_finished(&gp);
 		eq_gpair_cancel(&gp);
 		eq_unlock();
 		(void)k_work_submit(&gp_work);
-		shell_print(sh, "grouping stopped");
+		shell_print(sh, done ? "too late: grouped already"
+				     : "grouping stopped");
 		return 0;
 	}
 	rc = gp_start();

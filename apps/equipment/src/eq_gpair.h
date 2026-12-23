@@ -272,13 +272,17 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now);
 bool eq_gpair_active(const struct eq_gpair *g);
 /* True while the action runs; false from its end, the clean-up included. */
 bool eq_gpair_running(const struct eq_gpair *g);
+/* GROUPED or UNCONFIRMED, and the result not taken yet (eq_gpair_wipe()):
+ * the front follows the new slot, so nothing may discard it. */
+bool eq_gpair_finished(const struct eq_gpair *g);
 /* GROUPED or UNCONFIRMED: the new grouping. */
 bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out);
 /* The old slot was removed, or may have been: after a failure the old
  * grouping no longer works either, and the pairing must be repeated. */
 bool eq_gpair_old_gone(const struct eq_gpair *g);
 /* Stop where it is: FAILED, with the clean-up of any failure. A second one
- * ends the clean-up too, and wipes every key. */
+ * ends the clean-up too, and wipes every key. Nothing when the grouping is
+ * finished and its result not taken yet. */
 void eq_gpair_cancel(struct eq_gpair *g);
 /* Wipe every key after the result was taken (the state stays). */
 void eq_gpair_wipe(struct eq_gpair *g);

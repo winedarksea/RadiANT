@@ -303,6 +303,9 @@ static void finish(struct eq_gpair *g, enum eq_gpair_state st)
 
 void eq_gpair_cancel(struct eq_gpair *g)
 {
+	if (eq_gpair_finished(g)) {
+		return;         /* too late: the front follows the new slot */
+	}
 	if (running(g)) {
 		finish(g, EQ_GPAIR_FAILED);
 	} else if (g->cleaning) {
@@ -928,10 +931,15 @@ bool eq_gpair_old_gone(const struct eq_gpair *g)
 	return g->old_gone;
 }
 
+bool eq_gpair_finished(const struct eq_gpair *g)
+{
+	return (g->state == EQ_GPAIR_GROUPED ||
+		g->state == EQ_GPAIR_UNCONFIRMED) && g->ctl_on;
+}
+
 bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out)
 {
-	if ((g->state != EQ_GPAIR_GROUPED &&
-	     g->state != EQ_GPAIR_UNCONFIRMED) || !g->ctl_on) {
+	if (!eq_gpair_finished(g)) {
 		return false;
 	}
 	out->devnum = g->ctl.devnum;

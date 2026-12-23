@@ -1315,6 +1315,51 @@ ZTEST(eq_gpair, test_stopped_grouping_removes_its_slot)
 	zassert_equal(flash_n, 0u);
 }
 
+/* A stop that comes after the grouping is made and before the caller took it:
+ * the front follows the new slot and the old one is gone, so the result
+ * stays. Once it is taken a stop has nothing to do. */
+ZTEST(eq_gpair, test_stop_after_the_end_keeps_the_grouping)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+
+	for (int lost = 0; lost < 2; lost++) {
+		before(NULL);
+		group(&first, NULL);
+		zassert_false(eq_gpair_finished(&gp), "taken");
+		air(70000, false);      /* the last window is over */
+		lose_set_role = lost != 0;
+		(void)attempt(&first);
+		zassert_equal(gp.state, lost != 0 ? EQ_GPAIR_UNCONFIRMED
+						  : EQ_GPAIR_GROUPED);
+		zassert_true(gp.old_removed);
+		zassert_true(eq_gpair_finished(&gp));
+		eq_gpair_cancel(&gp);
+		zassert_true(eq_gpair_finished(&gp));
+		zassert_true(eq_gpair_result(&gp, &res), "thrown away");
+		zassert_not_null(slot_at(&fa, res.slot));
+		zassert_mem_equal(slot_at(&fa, res.slot)->k_slot, res.key, 16);
+		eq_gpair_kept(&gp);
+		eq_gpair_wipe(&gp);
+		zassert_false(eq_gpair_finished(&gp));
+		eq_gpair_cancel(&gp);
+		zassert_false(eq_gpair_active(&gp));
+		zassert_equal(flash_n, 0u);
+		no_keys_left();
+	}
+}
+
+/* No store works while it groups: the grouping is made all the same. */
+ZTEST(eq_gpair, test_failed_store_does_not_stop_the_grouping)
+{
+	struct eq_gpair_old res;
+
+	flash_fails = true;
+	group(&res, NULL);
+	zassert_equal(flash_n, 0u);
+	zassert_not_null(slot_at(&fa, res.slot));
+}
+
 /* The front goes off the air after it confirmed the slot. The failure is
  * shown, the rear gives the clean-up up after 2 s, and the slot is stored;
  * the next grouping with the front removes it. */
