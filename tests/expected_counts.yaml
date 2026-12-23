@@ -845,7 +845,8 @@ min_scenarios: 101
 # 32756 + 16.
 # 2026-12-22 (cassandra e9x1, wip/ec-9x): a 120 Hz slave on the short lead:
 # radiant.api.booking +3, radiant.unit.mpsl_ext +3, radiant.gate.slrx 120, new: 32772 + 126.
-min_testcases: 32898
+# 2026-12-22 (wip/ec-9s): owner ruling 100, a failed grouping cleans up: equipment.fwd +13: 32898 + 13.
+min_testcases: 32911
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2136,7 +2137,11 @@ min_cases.equipment.glue.l4_all: 23
 # 2026-12-22 (wip/ec-9r): +2, the primary's own commands are bounded (an absent front is asked
 # less and less and taken when it wakes; a front that is heard but never answers).
 # 2026-12-22 (wip/ec-9r): +1, a join step has 4 s from its first try, new procedure or not.
-min_cases.equipment.fwd: 47
+# 2026-12-22 (wip/ec-9s): +13, owner ruling 100 - a failed grouping removes its slot (at each step,
+# stopped, pending, the old grouping kept, the front gone and back, a removal or its answer lost, a
+# front restart, a power loss, a slot the front no longer has, twelve failures, unconfirmed not
+# cleaned, the list of leftovers).
+min_cases.equipment.fwd: 60
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
