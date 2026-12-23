@@ -311,6 +311,16 @@ void pair_run(void)
 #endif
 		eq_unlock();
 		printf("F slot %d\n", slot);
+		/* FILL=<n>: so many levers have a slot here too */
+		for (uint64_t i = 0; i < pair_env("PAIR_FILL", 0); i++) {
+			uint8_t key[16];
+
+			memset(key, 0x31 + (int)i, sizeof(key));
+			(void)eq_lock();
+			(void)radiant_act_pair_radiant(core, eq_now(), key, RADIANT_ACT_ROUTE_APP,
+						       RADIANT_ACT_ROLE_RIDER, false);
+			eq_unlock();
+		}
 	}
 	core->cfg.awake_ms = (uint32_t)pair_env("PAIR_AWAKE", 0);
 	/* FAST=1: the front's own beacon at 120 Hz, as with a lever of its own */
