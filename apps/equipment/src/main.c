@@ -107,6 +107,7 @@ enum ev_type {
 	EV_NEXT_BLOCK, /* the radio took the burst's first block */
 	EV_FRAME,      /* an 8-byte frame from a controller */
 	EV_BURST,      /* one packet of a controller's burst */
+	EV_BURST_WAIT, /* eq_kind_burst_wait() is over */
 };
 
 struct ev {
@@ -239,12 +240,33 @@ static void kb_feed(void)
 	}
 }
 
+static void kb_wait_fn(struct k_timer *t)
+{
+	struct ev e = { .type = EV_BURST_WAIT };
+
+	ARG_UNUSED(t);
+	(void)k_msgq_put(&evq, &e, K_NO_WAIT);
+}
+
+static K_TIMER_DEFINE(kb_wait, kb_wait_fn, NULL);
+
 /* A slot: the kind's burst if it has one (under the lock). */
 static bool kb_slot(int64_t now)
 {
-	if (burst_busy || !eq_kind_burst_take(now, kb_blk)) {
+	int32_t wait;
+
+	if (burst_busy) {
 		return false;
 	}
+	if (!eq_kind_burst_take(now, kb_blk)) {
+		/* at the standby rate every slot is a kept one */
+		wait = glue.every > 1u ? -1 : eq_kind_burst_wait(now);
+		if (wait >= 0) {
+			k_timer_start(&kb_wait, K_MSEC(wait), K_NO_WAIT);
+		}
+		return false;
+	}
+	k_timer_stop(&kb_wait);
 	radiant_act_advance(&glue.core, now);
 	return true;
 }
@@ -437,6 +459,12 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #endif
 			have = eq_glue_slot(&glue, now, &tx);
 			break;
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+		case EV_BURST_WAIT:
+			/* no slot went by: the payload loaded stays */
+			kb = glue.every == 1u && kb_slot(now);
+			break;
+#endif
 		case EV_FRAME:
 			p = eq_glue_frame(&glue, now, e.data);
 			break;

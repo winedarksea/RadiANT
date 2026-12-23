@@ -1020,6 +1020,36 @@ ZTEST(eq_fwd, test_burst_never_sent_is_no_failure)
 	zassert_equal(pri.out[0].failed, 1u, "this one was");
 }
 
+/* The slots before the kept one carry broadcasts, and Bluetooth can have the
+ * radio for the last of them, which then says nothing. The burst for the kept
+ * slot is taken by time instead. */
+ZTEST(eq_fwd, test_burst_for_the_kept_slot_needs_no_slot_before_it)
+{
+	uint8_t b[24];
+	int64_t kept;
+
+	forwarded();
+	zassert_equal(eq_fwd_primary_wait(&pri, now), -1, "no kept slot known");
+	kept = now;
+	eq_fwd_primary_standby(&pri, kept);
+	for (int k = 27; k <= 28; k++) {
+		int64_t t = kept + k * 8331 / 1000 + 1;
+		int32_t wait;
+
+		zassert_false(eq_fwd_primary_take(&pri, t, b), "slot %d", k + 1);
+		wait = eq_fwd_primary_wait(&pri, t);
+		zassert_true(wait > 0, "%d", wait);
+		zassert_within(t + wait, kept + 250 - EQ_FWD_KEPT_LEAD_MS, 1);
+		if (k == 28) {
+			zassert_true(eq_fwd_primary_take(&pri, t + wait, b));
+			zassert_equal(eq_fwd_primary_wait(&pri, t + wait), -1, "in flight");
+		}
+	}
+	setup();
+	eq_fwd_primary_standby(&pri, now);
+	zassert_equal(eq_fwd_primary_wait(&pri, now + 226), -1, "nothing to send");
+}
+
 /* The primary's other channel, the 0x22 leader, is sent away from beside the
  * standby beacon, and stays where it is put for minutes. */
 ZTEST(eq_fwd, test_other_channel_keeps_clear_of_the_standby_beacon)

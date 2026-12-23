@@ -61,6 +61,9 @@ int eq_ble_start(struct eq_glue *g);
  * the lock: true and the 3 packets to send instead of the core's payload.
  * Asked only when no burst is in flight. */
 bool eq_kind_burst_take(int64_t now, uint8_t out[24]);
+/* After a slot whose take gave nothing: ask again after so many ms though no
+ * slot went by then (-1: no need). */
+int32_t eq_kind_burst_wait(int64_t now);
 /* The end of that burst, before the next slot is asked for: `ok` when every
  * packet was acknowledged. */
 void eq_kind_burst_done(int64_t now, bool ok);

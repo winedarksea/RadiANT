@@ -250,6 +250,15 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 /* The end of the burst eq_fwd_primary_take() gave last: `ok` when the member
  * acknowledged every packet of it. */
 void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok);
+/* After a take that gave nothing: the ms after which to take again, though no
+ * slot went by, or -1. The slots before the standby beacon's are left to
+ * broadcasts (EQ_FWD_KEPT_BURSTS), and the burst for that slot is taken when the
+ * last of them has gone out. A slot that Bluetooth has the radio for sends
+ * nothing and reports nothing. Without this the burst then missed the kept slot,
+ * and with a connection interval that divides 250 ms it did so at every step
+ * until the press had expired. */
+#define EQ_FWD_KEPT_LEAD_MS 7
+int32_t eq_fwd_primary_wait(const struct eq_fwd_primary *p, int64_t now);
 /* A slot of the standby beacon went by (one slot in 30 of the awake grid): a
  * member that follows it listens at that place of the grid. */
 void eq_fwd_primary_standby(struct eq_fwd_primary *p, int64_t now);

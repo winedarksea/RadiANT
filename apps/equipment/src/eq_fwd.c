@@ -546,6 +546,24 @@ static bool leave_out(const struct eq_fwd_primary *p,
 	       next < 30u && next + BURST_SLOTS > 30u;
 }
 
+int32_t eq_fwd_primary_wait(const struct eq_fwd_primary *p, int64_t now)
+{
+	int64_t left;
+
+	if (p->flight != 0u) {
+		return -1;
+	}
+	for (size_t i = 0; i < EQ_FWD_OUT; i++) {
+		if (!p->out[i].used || !leave_out(p, &p->out[i], now)) {
+			continue;
+		}
+		left = STEP_US - ((now - p->kept_t) * 1000) % STEP_US;
+		left = left / 1000 - EQ_FWD_KEPT_LEAD_MS;
+		return left > 0 ? (int32_t)left : -1;
+	}
+	return -1;
+}
+
 void eq_fwd_primary_standby(struct eq_fwd_primary *p, int64_t now)
 {
 	p->has_kept = true;

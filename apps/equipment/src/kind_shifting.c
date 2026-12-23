@@ -990,6 +990,11 @@ void eq_kind_burst_done(int64_t now, bool ok)
 	eq_fwd_primary_sent(&fwd, now, ok);
 }
 
+int32_t eq_kind_burst_wait(int64_t now)
+{
+	return fwd_have ? eq_fwd_primary_wait(&fwd, now) : -1;
+}
+
 bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
 	bool have;
