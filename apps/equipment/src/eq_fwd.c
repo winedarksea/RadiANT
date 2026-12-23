@@ -912,12 +912,6 @@ bool eq_fwd_primary_lend(struct eq_fwd_primary *p, int64_t now, const uint8_t cm
 	return true;
 }
 
-bool eq_fwd_primary_lent_ok(const struct eq_fwd_primary *p, int64_t now)
-{
-	return p->lent_left <= (EQ_FWD_LENT_PASSES - 1u) * EQ_FWD_PARTS &&
-	       eq_fwd_primary_ready(p) && now - p->heard_t <= EQ_FWD_REFRESH_MS;
-}
-
 static bool lent_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
 {
 	if (!eq_fwd_primary_lent(p, now)) {

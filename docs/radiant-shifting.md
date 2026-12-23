@@ -668,7 +668,10 @@ removes its own slot:
   the front frees it; or it is not answered although the front's radio
   acknowledged 3 of its tries. A front does not answer a slot it does not
   hold under that key: the removal ran and its answer was lost, or the front
-  was wiped, or gave the slot to another controller, which is not touched.
+  was wiped, or gave the slot to another controller, which is not touched. Over
+  the link (below) only the answer counts: nobody acknowledges page 62, so a
+  front that missed the removal would keep the slot for good. The record then
+  stays for the next grouping with that front.
 - **The bound.** The rear stores 3 records, for any fronts, the slot of the
   grouping under way included. A fourth drops the oldest, and that slot
   stays until an app or the hold removes it. While it groups, the rear holds
@@ -701,7 +704,8 @@ this rear's channel, or at the next grouping with it. After a *not confirmed*
 grouping it goes when that is confirmed.
 
 A front that was wiped does not answer the old slot. The removal then takes up
-to 8 s, finds that the slot is gone and drops the record. Step 6 ends 9 s after
+to 8 s, finds that the slot is gone and drops the record; over the link the record
+stays. Step 6 ends 9 s after
 it began at a front, or 2 s after that front was last heard. The rider does not
 wait for it.
 

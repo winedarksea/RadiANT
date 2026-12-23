@@ -473,6 +473,7 @@ void eq_gpair_linked(struct eq_gpair *g, int64_t now, uint32_t session_id)
 		return;
 	}
 	g->away_heard = true;
+	g->linked = true;
 	g->clean_timed = true;
 	g->clean_t0 = now;
 	g->heard_t = now;
@@ -839,7 +840,7 @@ static void step_gave_up(struct eq_gpair *g)
 	case STEP_REMOVE_SELF:
 	case STEP_REMOVE_LEFT:
 		/* silent: gone when the front's radio took the tries */
-		left_done(g, g->step_acks >= EQ_GPAIR_GONE_ACKS);
+		left_done(g, !g->linked && g->step_acks >= EQ_GPAIR_GONE_ACKS);
 		break;
 	default:
 		finish(g, EQ_GPAIR_FAILED);

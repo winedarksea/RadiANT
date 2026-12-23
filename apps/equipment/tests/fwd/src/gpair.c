@@ -978,6 +978,12 @@ static struct radiant_act_proc *to_member(const uint8_t cmd[24])
 	return p;
 }
 
+/* Over the link: the front misses the commands of the clean-up's step. */
+static bool step_lost(void)
+{
+	return (lost_steps & T_BIT(gp.step)) != 0u;
+}
+
 /* A slot of the primary's channel with the link in parts (kind_shifting.c
  * eq_kind_page_take()): the clean-up's bursts are lent to it. */
 static void parts_slot(void)
@@ -987,7 +993,7 @@ static void parts_slot(void)
 
 	if (gp_link && !eq_fwd_primary_lent(&pri, now)) {
 		if (lent) {
-			eq_gpair_sent(&gp, now, eq_fwd_primary_lent_ok(&pri, now));
+			eq_gpair_sent(&gp, now, true);
 			lent = false;
 		}
 		if (eq_gpair_take(&gp, now, cmd) == 24u) {
@@ -995,7 +1001,8 @@ static void parts_slot(void)
 			lent = true;
 		}
 	}
-	if (eq_fwd_primary_part(&pri, now, page)) {
+	if (eq_fwd_primary_part(&pri, now, page) &&
+	    !(gp_link && page[1] >> 4 == pri.lent_no && step_lost())) {
 		mem.guess = (gf.guess & EQ_GPAIR_GUESS_CUR) != 0u;
 		member_ran(eq_fwd_member_part(&mem, &fa.core, now, page));
 	}
@@ -1031,14 +1038,17 @@ static void link_run(int slots)
 		}
 		if (eq_fwd_member_take(&mem, up, &ulen)) {
 			eq_fwd_primary_hear(&pri, now, up, ulen);
-			if (gp_link) {
+			if (gp_link && (ulen != 16u || (deaf_steps & T_BIT(gp.step)) == 0u)) {
 				eq_gpair_hear(&gp, now, FRONT_A, up, ulen);
 			}
 			eq_fwd_member_sent(&mem, true);
 		}
 		if (gp_link && !link_parts && eq_fwd_primary_room(&pri, now) &&
 		    eq_gpair_take(&gp, now, burst) == 24u) {
-			(void)to_member(burst);
+			if (!step_lost()) {
+				(void)to_member(burst);
+			}
+			/* another follower of the channel acknowledges it too */
 			eq_gpair_sent(&gp, now, true);
 		}
 		if (gp_link) {
@@ -2809,6 +2819,7 @@ static void old_slot_over_the_link(bool parts)
 	lost_steps = T_BIT(T_STEP_RC_LEFT);
 	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
 	stored();
+	lost_steps = 0;
 	zassert_equal(flash_n, 1u);
 	zassert_true(link_works(&second, 5000));
 	memcpy(left, flash_left, sizeof(left));
@@ -2836,9 +2847,57 @@ ZTEST(eq_gpair, test_old_slot_goes_over_the_link)
 	old_slot_over_the_link(true);
 }
 
-/* A command lent to the link: not while one is out, not as sent when a press took
- * all the slots, and not as had by a front that is not heard any more. */
-ZTEST(eq_gpair, test_a_lent_command_counts_only_when_it_went_out)
+/* Over the link nothing but an answer says that a slot is gone: page 62 is not
+ * acknowledged, and a burst may be by another follower of the channel. The front did
+ * not hear the removal, or its answer was lost: the record stays, and the next
+ * grouping with the front settles it. */
+ZTEST(eq_gpair, test_silence_over_the_link_keeps_the_record)
+{
+	for (int c = 0; c < 4; c++) {
+		struct eq_gpair_old first;
+		struct eq_gpair_old second;
+		struct eq_gpair_old third;
+		struct eq_gpair_old left[EQ_GPAIR_LEFT_MAX];
+		bool deaf = (c & 1) != 0;
+
+		before(NULL);
+		link_parts = (c & 2) != 0;
+		group(&first, NULL);
+		(void)follow();
+		lost_steps = T_BIT(T_STEP_RC_LEFT);
+		regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+		stored();
+		zassert_true(link_works(&second, 5000));
+		lost_steps = deaf ? 0u : T_BIT(T_STEP_REMOVE_LEFT);
+		deaf_steps = deaf ? T_BIT(T_STEP_REMOVE_LEFT) : 0u;
+		memcpy(left, flash_left, sizeof(left));
+		zassert_true(eq_gpair_release(&gp, FRONT_A, &second, left, flash_n,
+					      left_flash, NULL));
+		eq_gpair_linked(&gp, now, fa.core.session_id);
+		eq_fwd_primary_sent(&pri, now, true);
+		gp_link = true;
+		while (eq_gpair_active(&gp)) {
+			link_run(1);
+		}
+		gp_link = false;
+		zassert_equal(slot_at(&fa, first.slot) == NULL, deaf, "case %d", c);
+		zassert_equal(gp.n_removed, 0u, "case %d", c);
+		zassert_equal(flash_n, 1u, "case %d: forgotten", c);
+		is_left(0, &first);
+
+		lost_steps = 0;
+		deaf_steps = 0;
+		second.end = pri.ctl.reserved_end;
+		regroup(&third, &second, false, EQ_GPAIR_GROUPED);
+		stored();
+		zassert_equal(radiant_act_used_slots(&fa.core), 1, "case %d", c);
+		zassert_equal(flash_n, 0u, "case %d", c);
+	}
+}
+
+/* A command lent to the link: not while one is out, and not for longer than its age
+ * may stand still. */
+ZTEST(eq_gpair, test_one_lent_command_at_a_time)
 {
 	struct eq_gpair_old res;
 	uint8_t cmd[24] = { 0 };
@@ -2850,13 +2909,10 @@ ZTEST(eq_gpair, test_a_lent_command_counts_only_when_it_went_out)
 	link_run(RUN_SLOTS(EQ_FWD_REFRESH_MS));
 	zassert_true(eq_fwd_primary_lend(&pri, now, cmd));
 	zassert_false(eq_fwd_primary_lend(&pri, now, cmd), "one at a time");
-	zassert_false(eq_fwd_primary_lent_ok(&pri, now), "nothing sent yet");
 	for (int i = 0; i < 5; i++) {
 		zassert_true(eq_fwd_primary_part(&pri, now, page));
 		zassert_equal(page[0], EQ_FWD_PAGE);
 	}
-	zassert_true(eq_fwd_primary_lent_ok(&pri, now));
-	zassert_false(eq_fwd_primary_lent_ok(&pri, now + EQ_FWD_REFRESH_MS + 1));
 	zassert_true(eq_fwd_primary_lent(&pri, now));
 	zassert_false(eq_fwd_primary_lent(&pri, now + EQ_FWD_FLIGHT_MS));
 }

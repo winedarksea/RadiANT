@@ -1364,7 +1364,7 @@ bool eq_kind_page_take(int64_t now, uint8_t page[8])
 	if (go && !eq_fwd_primary_lent(&fwd, now)) {
 		uint8_t cmd[24];
 
-		(void)gp_link_done(now, eq_fwd_primary_lent_ok(&fwd, now));
+		(void)gp_link_done(now, true);
 		if (gp_link_take(now, cmd)) {
 			(void)eq_fwd_primary_lend(&fwd, now, cmd);
 		}

@@ -87,9 +87,11 @@
  * answered *not permitted* (still pending: the front frees it itself within
  * 10 s), and when it stays silent while the front's radio acknowledged
  * EQ_GPAIR_GONE_ACKS tries of the removal (removed with the answer lost, or a front wiped
- * or given another pairing in that slot since). The removal for want of room
- * goes on the new slot, which may always ask: *out of range* there says that
- * the front holds no such slot, and *not permitted* says nothing.
+ * or given another pairing in that slot since). Not over the caller's link: page 62
+ * is not acknowledged, and a burst may be by another follower of the channel. Only
+ * an answer counts there; without one the record stays for the next grouping. *Out
+ * of range* is never an answer: a slot removes only itself, and a front does not
+ * answer a slot it does not hold.
  *
  * The result (device number, slot, K_slot and the counter block's end) is
  * what `eq gear member` stores by hand ("eq/gfwd"). Refused before any
@@ -234,6 +236,7 @@ struct eq_gpair {
 	bool at_once;           /* the clean-up is eq_gpair_after()'s */
 	bool away;              /* the clean-up is eq_gpair_release()'s */
 	bool away_heard;
+	bool linked;            /* over the caller's link: silence says nothing */
 	bool old_kept;          /* the old slot is a leftover now (ruling 102) */
 	uint8_t step;
 	bool step_out;

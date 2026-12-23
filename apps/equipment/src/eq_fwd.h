@@ -328,10 +328,6 @@ bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
  * own commands do not need. One at a time; false while the last is going out. */
 bool eq_fwd_primary_lend(struct eq_fwd_primary *p, int64_t now, const uint8_t cmd[24]);
 bool eq_fwd_primary_lent(const struct eq_fwd_primary *p, int64_t now);
-/* It is over. Nobody acknowledges a broadcast, but a member that follows sends its
- * pages every EQ_FWD_REFRESH_MS: true when a whole pass went out and the member was
- * heard within that time. */
-bool eq_fwd_primary_lent_ok(const struct eq_fwd_primary *p, int64_t now);
 /* The end of the burst eq_fwd_primary_take() gave last: `ok` when the member
  * acknowledged every packet of it. */
 void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok);
