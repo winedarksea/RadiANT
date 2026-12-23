@@ -859,7 +859,9 @@ min_scenarios: 101
 # 2026-12-23 (wip/ec-10f): review findings, equipment.fwd +3: 32959 + 3.
 # 2026-12-23 (wip/ec-10f-next): presses from standby beside Bluetooth, equipment.fwd +4,
 # equipment.glue +1 in both: 32962 + 11.
-min_testcases: 32973
+# 2026-12-23 (cassandra e11f3, wip/ec-11f): a lever after a cold restart of its component asks for
+# page 48: remote.link +6, remote.radio +1 in both, equipment.grid +2: 32973 + 10.
+min_testcases: 32983
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2186,7 +2188,8 @@ min_cases.equipment.fwd: 96
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
 # 2026-12-22 (wip/ec-9r): +2, a lever's pairing and a rear's grouping with frame 0, a key frame and
 # page 48 lost for longer than the old waits, at every phase.
-min_cases.equipment.grid: 8
+# 2026-12-23 (wip/ec-11f): +2, a press after a cold restart, awake and in standby.
+min_cases.equipment.grid: 10
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2201,13 +2204,16 @@ min_cases.equipment.grid: 8
 # 2026-12-22 (wip/ec-9r): +1, the channel opens at the awake rate for the standby-grid kinds.
 # 2026-12-22 (wip/ec-9r): +1, a candidate that is left is told to the radio half, once.
 # 2026-12-22 (wip/ec-10a): +2, a component reboot from its own records; the description lost.
-min_cases.remote.link: 26
+# 2026-12-23 (wip/ec-11f): +6, an input nobody answers asks for page 48 (a cold restart, a hold
+# across it, answers that cost nothing, a lost answer, a forged page 48, the limit of the asks).
+min_cases.remote.link: 32
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
 # fades is found again and no other is taken for it.
-min_cases.remote.radio: 3
-min_cases.remote.radio.multi: 3
+# 2026-12-23 (wip/ec-11f): +1, a press after the component restarted while the channel was closed.
+min_cases.remote.radio: 4
+min_cases.remote.radio.multi: 4
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
