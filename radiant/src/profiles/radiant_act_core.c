@@ -776,6 +776,17 @@ static void keep_awake(struct radiant_act_core *c)
 {
 	c->awake_until = c->now + (c->cfg.awake_ms != 0u ? (int64_t)c->cfg.awake_ms
 							  : 30 * 60 * 1000);
+	c->quiet_from = c->now + RADIANT_ACT_QUIET_FAST_MS;
+}
+
+void radiant_act_set_quiet(struct radiant_act_core *c, radiant_act_ms_t now,
+			   bool quiet)
+{
+	c->now = now;
+	if (quiet && !c->quiet) {
+		c->quiet_from = now; /* the action's own wake is not a need */
+	}
+	c->quiet = quiet;
 }
 
 void radiant_act_set_sensor(struct radiant_act_core *c, radiant_act_ms_t now,
@@ -5535,6 +5546,9 @@ bool radiant_act_standby(struct radiant_act_core *c)
 {
 	if (s28_keeps_awake(c)) {
 		return false;
+	}
+	if (c->quiet && c->now >= c->quiet_from && c->motion == NO_PROC) {
+		return true;
 	}
 	return c->awake_until != NEVER && c->now >= c->awake_until;
 }

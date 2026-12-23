@@ -1364,11 +1364,17 @@ static void gp_step(int64_t now)
 	enum eq_gpair_state st;
 	bool active;
 	bool reopen;
+	bool was_quiet;
 
 	(void)eq_lock();
 	st = eq_gpair_tick(&gp, now);
 	active = eq_gpair_active(&gp);
-	/* the pairer dropped its candidate (no window in 2.5 s) */
+	/* Its own slots at 120 Hz take the air its search channel needs: at
+	 * the standby rate while it groups, and as before when it ends, however
+	 * it ends (3.6.1). */
+	was_quiet = core->quiet;
+	radiant_act_set_quiet(core, now, active);
+	/* the pairer dropped its candidate (28.1.2) */
 	reopen = gp_master != 0u && eq_gpair_searching(&gp);
 	if ((st == EQ_GPAIR_GROUPED || st == EQ_GPAIR_UNCONFIRMED) &&
 	    eq_gpair_result(&gp, &res)) {
@@ -1386,6 +1392,9 @@ static void gp_step(int64_t now)
 		}
 	}
 	eq_unlock();
+	if (was_quiet != active) {
+		eq_kick();      /* the slot rate follows now, not at a tick */
+	}
 	if (st != gp_shown) {
 		gp_shown = st;
 		if (st == EQ_GPAIR_GROUPED) {

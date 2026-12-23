@@ -388,6 +388,82 @@ ZTEST(eq_glue, test_standby_grid_thins)
 	zassert_equal(eq_glue_every(&g), 1);
 }
 
+/* A radio slot as eq_radio.c runs it: at the rate the glue asks for. */
+static uint32_t rated_slot(void)
+{
+	uint32_t every = eq_glue_every(&g);
+
+	eq_glue_set_every(&g, every);
+	zassert_true(slot(every == 1u ? 8u : 250u), "every radio slot carries a message");
+	return every;
+}
+
+/* Quiet (radiant_act_set_quiet): a gear changer that groups needs its radio
+ * for the search, so it beacons at the standby rate although it is awake.
+ * A command or a motion is given the fast rate, a window too, and the end of
+ * the quiet puts the normal rate back at once. */
+ZTEST(eq_glue, test_quiet_beacons_at_the_standby_rate)
+{
+	static const uint8_t move[] = { RADIANT_ACT_OP_MOVE_TO, 80 };
+	uint32_t msgs;
+	uint32_t left;
+	uint32_t n;
+	int64_t t0;
+
+	start(RADIANT_ACT_PERIOD_STANDBY, 60000);
+	(void)paired_slot();
+	radiant_act_confirm_stationary(&g.core, now);
+	zassert_equal(rated_slot(), 1u, "awake");
+	radiant_act_set_quiet(&g.core, now, true);
+	msgs = g.n.messages;
+	left = g.n.left_out;
+	for (int i = 0; i < 10; i++) {
+		zassert_equal(rated_slot(), EQ_GRID_EVERY);
+	}
+	zassert_equal(g.n.messages - msgs, 10);
+	zassert_equal(g.n.left_out - left, 10 * (EQ_GRID_EVERY - 1));
+
+	/* a command: the fast rate for 2 s, and its answer */
+	n = command(RC, sizeof(RC));
+	t0 = now;
+	while (now - t0 < RADIANT_ACT_QUIET_FAST_MS - 8) {
+		zassert_equal(rated_slot(), 1u, "at %d ms", (int)(now - t0));
+	}
+	zassert_equal(result_of(n, 0, 8), RADIANT_ACT_STATE_NONE);
+	{
+		uint8_t state = RADIANT_ACT_STATE_NONE;
+		uint8_t reason;
+
+		zassert_true(radiant_act_ctl_result(&ctl, n, &state, &reason));
+		zassert_equal(state, RADIANT_ACT_COMPLETED);
+	}
+	slots(4, 8);
+	zassert_equal(rated_slot(), EQ_GRID_EVERY, "quiet again");
+
+	/* a motion: the fast rate to its end */
+	(void)command(move, sizeof(move));
+	zassert_equal(rated_slot(), 1u);
+	for (n = 0; n < 4000u && (n < 300u || g.core.motion != RADIANT_ACT_NO_PROC); n++) {
+		if (g.core.motion != RADIANT_ACT_NO_PROC) {
+			zassert_equal(rated_slot(), 1u);
+		} else {
+			(void)rated_slot();
+		}
+	}
+	zassert_equal(g.core.motion, RADIANT_ACT_NO_PROC);
+	zassert_equal(rated_slot(), EQ_GRID_EVERY);
+
+	/* over: awake as before, at once */
+	radiant_act_set_quiet(&g.core, now, false);
+	zassert_equal(eq_glue_every(&g), 1u);
+	/* and its own window is fast, quiet or not (28.1.1) */
+	radiant_act_set_quiet(&g.core, now, true);
+	zassert_equal(eq_glue_every(&g), EQ_GRID_EVERY);
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_equal(eq_glue_every(&g), 1u);
+}
+
 /* Bursts: three packets in order make a command; anything else is dropped
  * and counted, and the next start recovers. */
 ZTEST(eq_glue, test_burst_assembly)

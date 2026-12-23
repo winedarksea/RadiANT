@@ -721,6 +721,8 @@ struct radiant_act_core {
 	radiant_act_ms_t window_until;
 	bool asleep;
 	radiant_act_ms_t awake_until;
+	bool quiet;                /* radiant_act_set_quiet() */
+	radiant_act_ms_t quiet_from; /* the fast rate until then */
 	bool wake48;
 	bool wake493;
 	uint32_t msg_index;
@@ -818,6 +820,20 @@ void radiant_act_radiant_message(struct radiant_act_core *c,
 void radiant_act_radiant_slot(struct radiant_act_core *c, radiant_act_ms_t now,
 			      struct radiant_act_tx *tx);
 bool radiant_act_standby(struct radiant_act_core *c);
+/*
+ * Quiet: a component on the standby grid that needs its radio for something
+ * else (a gear changer that groups with another one, radiant-shifting.md
+ * 3.6.1) beacons at the standby rate although it is awake. The awake time
+ * runs on, so with `quiet` false the rate is at once what it would have
+ * been. What needs the fast rate still gets it: an open window and a root
+ * set (as in standby), a motion under way, and RADIANT_ACT_QUIET_FAST_MS
+ * from every accepted command or input, which covers a held control's
+ * keep-alives and a tagged answer asked for again. The app calls it with
+ * the state it wants as often as it likes.
+ */
+#define RADIANT_ACT_QUIET_FAST_MS 2000
+void radiant_act_set_quiet(struct radiant_act_core *c, radiant_act_ms_t now,
+			   bool quiet);
 /*
  * A tagged burst failed on the radio (no transfer-complete event: EVENT_
  * TRANSFER_TX_FAILED), `tx` the message radiant_act_radiant_message() or
