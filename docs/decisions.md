@@ -1094,7 +1094,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      now runs in full (6.8 % instead of 2.2 % at 8.8 ms after, a burst about
      every 0.6 s), and requests beside a neighbour are longer, which MPSL may
      refuse more often. **Not tested** on air.
-  13. **Proposed 2026-12-22:** packet 0 of a slave's burst waits a period rather
+  13. **2026-12-22 (owner approved):** packet 0 of a slave's burst waits a period rather
      than cut into another burst (`CONFIG_RADIANT_BURST_GIVE_WAY`, selected by
      `CONFIG_RADIANT_GATE_MPSL_D2`). Bursts to two masters of one period, given
      in the same period, interleave. With the second master 1.3 to 1.8 ms behind
@@ -1118,8 +1118,11 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      second command arrives a period later, also at some phases where the two
      fitted between each other, and its slave does not hear its master's beacon
      in the slot packet 0 takes. Not helped: 2.1 to 2.3 ms, where the second
-     master's beacon covers our packet 0 to the first on the air. **Not tested**
-     on air.
+     master's beacon covers our packet 0 to the first on the air. On the bench
+     (2026-12-22, the Thread dongle and two tires at 4 Hz, one preset to both),
+     20 of 20 were taken: 8 at 1.4 to 1.65 ms, 6 at 2.9 to 3.1 ms and 6 at 4.2
+     to 4.4 ms. Before, 0 of 4 were at 1.2 to 1.5 ms. **Not tested** on air: 2.1
+     to 2.3 ms.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
