@@ -388,6 +388,15 @@ static void set_every(uint8_t want)
 #endif
 }
 
+#else
+
+static bool page_slot(int64_t now, struct radiant_act_tx *tx)
+{
+	ARG_UNUSED(now);
+	ARG_UNUSED(tx);
+	return false;
+}
+
 #endif /* CONFIG_EQUIPMENT_ANT */
 
 #if defined(CONFIG_EQUIPMENT_BATTERY)
