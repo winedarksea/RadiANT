@@ -426,6 +426,13 @@ struct fake_radio_book_stats {
  * others, as MPSL does with the gate's margins. Off (the default, and after
  * every reset) while tail_us is 0. */
 void fake_radio_book_arbiter(uint32_t head_us, uint32_t tail_us);
+/* The strict arbiter for transmits too, as MPSL has it: one that rides no held
+ * air is refused EDENIED for air a booking holds, and holds its own, with its
+ * reply window, against later bookings. Off by default. */
+void fake_radio_book_arbiter_tx(bool on);
+/* Another stack (BLE) holds len_us of every every_us: a fixed request that
+ * touches it is refused. 0, 0 (the default): none. */
+void fake_radio_book_other(uint32_t every_us, uint32_t len_us);
 /* How many request slots the backend has (default 2: a two-session gate). */
 void fake_radio_book_sessions(uint32_t n);
 /* Count the slots as the MPSL gate does (its den_nosess): a scan chunk that

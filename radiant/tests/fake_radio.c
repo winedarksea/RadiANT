@@ -288,6 +288,9 @@ struct fake_state {
 	uint32_t       arb_tail_us;
 	radiant_time_t held_lo;
 	radiant_time_t held_hi;
+	bool           arb_tx;        /* fake_radio_book_arbiter_tx() */
+	uint32_t       other_every_us; /* fake_radio_book_other() */
+	uint32_t       other_len_us;
 	struct fake_radio_book_stats bstats;
 #endif
 };
@@ -2014,6 +2017,18 @@ static bool fbk_air_overlaps(radiant_time_t a_open, radiant_time_t a_close, uint
 	       fbk_lo(b_open) < fbk_hi(a_close, a_fo);
 }
 
+/* Air the other stack holds (fake_radio_book_other()). */
+static bool fbk_other_has(radiant_time_t open, radiant_time_t close, uint32_t fo)
+{
+	radiant_time_t lo = fbk_lo(open);
+
+	if (g.other_every_us == 0u) {
+		return false;
+	}
+	return lo % g.other_every_us < g.other_len_us ||
+	       lo / g.other_every_us != fbk_hi(close, fo) / g.other_every_us;
+}
+
 /* The booking an arm lies inside, or -1. */
 static int32_t fbk_match(uint8_t kind, radiant_time_t open, radiant_time_t close,
 			 uint16_t follow_on_us)
@@ -2329,8 +2344,10 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 		}
 	}
 	/* Strict: and the air the current fixed request holds. */
-	if (!g.bk[i].refused && g.arb_tail_us != 0u && g.held_hi > g.now &&
-	    fbk_lo(open) < g.held_hi && g.held_lo < fbk_hi(close, fo)) {
+	if (!g.bk[i].refused && g.arb_tail_us != 0u &&
+	    ((g.held_hi > g.now && fbk_lo(open) < g.held_hi &&
+	      g.held_lo < fbk_hi(close, fo)) ||
+	     fbk_other_has(open, close, fo))) {
 		g.bk[i].refused = true;
 		g.bstats.overlaps++;
 	}
@@ -2379,6 +2396,13 @@ void fake_radio_book_arbiter(uint32_t head_us, uint32_t tail_us)
 {
 	g.arb_head_us = head_us;
 	g.arb_tail_us = tail_us;
+}
+
+void fake_radio_book_arbiter_tx(bool on) { g.arb_tx = on; }
+void fake_radio_book_other(uint32_t every_us, uint32_t len_us)
+{
+	g.other_every_us = every_us;
+	g.other_len_us = len_us;
 }
 
 void fake_radio_book_sessions(uint32_t n) { g.book_sessions = n; }
@@ -2650,6 +2674,30 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 			rc = RADIANT_RADIO_ETIME;
 		}
 	}
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/* The strict arbiter with fake_radio_book_arbiter_tx(): a transmit
+	 * that rides no held air is a fresh request too. */
+	if (rc == RADIANT_RADIO_OK_RC && g.arb_tx && g.arb_tail_us != 0u &&
+	    lead_for(req->t_sync_at) == g.caps.min_arm_lead_us &&
+	    !(g.held_tail_end != 0u && req->t_sync_at <= g.held_tail_end)) {
+		bool taken = fbk_other_has(req->t_sync_at, req->t_sync_at,
+					   req->follow_on_us);
+
+		for (uint32_t k = 0u; k < FBK_N && !taken; k++) {
+			taken = g.bk[k].used && !g.bk[k].refused &&
+				fbk_air_overlaps(req->t_sync_at, req->t_sync_at,
+						 req->follow_on_us, g.bk[k].open,
+						 g.bk[k].close, g.bk[k].follow_on_us);
+		}
+		if (taken) {
+			rc = RADIANT_RADIO_EDENIED;
+			g.bstats.fresh_refused++;
+		} else {
+			g.held_lo = fbk_lo(req->t_sync_at);
+			g.held_hi = fbk_hi(req->t_sync_at, req->follow_on_us);
+		}
+	}
+#endif
 
 	rec->rc = rc;
 	count_rc(rc);
@@ -2904,7 +2952,9 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 			g.held_hi = fbk_hi(g.bk[bk_idx].close, g.bk[bk_idx].follow_on_us);
 		} else if (!in_held) {
 			if (fbk_refuse_long_fresh(req->t_open, req->t_close,
-						  req->follow_on_us)) {
+						  req->follow_on_us) ||
+			    fbk_other_has(req->t_open, req->t_close,
+					  req->follow_on_us)) {
 				rc = RADIANT_RADIO_EDENIED;
 				g.bstats.fresh_refused++;
 			}

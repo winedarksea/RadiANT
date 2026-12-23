@@ -94,7 +94,8 @@ static uint32_t rnd(void)
 
 /* PAIR_MPSL=1 (mpsl.conf): this node on the MPSL gate, as radiant.api.booking
  * models it (ADR 0021 decision 16): a strict arbiter, 24 ms of placement lead, 3 ms
- * on the short leads, 250 us of head margin, every grant extension given. */
+ * on the short leads, 250 us of head margin, every grant extension given.
+ * PAIR_BLE_EVERY and PAIR_BLE: BLE holds the second of every first us. */
 #if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
 static bool gate;
 
@@ -115,6 +116,9 @@ static void gate_init(void)
 	c->booking = true;
 	c->follow_on_held_only = true;
 	fake_radio_book_arbiter(250, 1000);
+	fake_radio_book_arbiter_tx(pair_env("PAIR_ARBTX", 1) != 0u);
+	fake_radio_book_other((uint32_t)pair_env("PAIR_BLE_EVERY", 0),
+			      (uint32_t)pair_env("PAIR_BLE", 3000));
 }
 
 /* The grant: the armed operation's air and the follow-on it asked for. */
