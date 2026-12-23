@@ -853,8 +853,8 @@ min_scenarios: 101
 # 2026-12-22 (cassandra e10ag, wip/ec-10a): a paired slot is stored when confirmed, +8: radiant.act +2 in
 # both scenarios, equipment.glue +1 in both, remote.link +2: 32920 + 8.
 # 2026-12-22 (wip/ec-9y): a front with a RadiANT primary beacons one slot in 30, forwarded presses
-# are answered: equipment.fwd +7, equipment.glue +4 in both: 32928 + 15.
-min_testcases: 32943
+# are answered: equipment.fwd +9, equipment.glue +4 in both: 32928 + 17.
+min_testcases: 32945
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2160,10 +2160,10 @@ min_cases.equipment.glue.l4_all: 28
 # removed unheard, another front, unconfirmed, a power loss, a full list, counters stored first).
 # 2026-12-22 (wip/ec-10a): +2, a stop after the end keeps the grouping; a failed store does not
 # stop one.
-# 2026-12-22 (wip/ec-9y): +7, a burst that was acknowledged leaves slots for the answer, one answer
+# 2026-12-22 (wip/ec-9y): +9, a burst that was acknowledged leaves slots for the answer, one answer
 # for each change, bursts nobody acknowledges leave broadcasts and the kept slot, the member's
-# listening period.
-min_cases.equipment.fwd: 76
+# listening period, the link's own commands no sign of an awake primary, late answers to them count.
+min_cases.equipment.fwd: 78
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
