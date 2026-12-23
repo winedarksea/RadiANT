@@ -344,6 +344,14 @@ static struct eq_fwd_skip lst_skip = { .slot = 0xFF };
 /* 273 or 8190 counts (eq_fwd.h's pace); on the system work queue only. */
 static struct eq_fwd_pace lst_pace;
 static uint32_t lst_skips;
+/* What the channel heard (`eq gear heard`; the system work queue only).
+ * alone: times it was found (again) and then heard LST_ALONE bursts begin with
+ * no broadcast and no whole burst, so its slots are not the primary's. */
+#define LST_ALONE 3u
+static struct {
+	uint32_t found, lost, broadcasts, begun, whole, alone, again;
+	uint8_t run;            /* bursts begun since found, 0xFF: on the grid */
+} lst_n;
 static uint8_t up_blk[16];
 static bool up_busy;
 static bool up_blk1_pending;
@@ -436,6 +444,8 @@ static void lst_skip_begin(void)
 static void lst_found(void)
 {
 	if (!lst_tracking) {
+		lst_n.found++;
+		lst_n.run = 0u;
 		lst_tracking = true;
 		lst_skip_begin();
 	}
@@ -451,6 +461,7 @@ static void lst_pace_fn(struct k_work *w)
 	eq_unlock();
 	if (lst_tracking && lst_period == 273u && eq_fwd_pace_off_grid(&lst_pace)) {
 		eq_fwd_pace_awake(&lst_pace);
+		lst_n.again++;
 		lst_want = 273u;
 		(void)radiant_ant_channel_close(LST_CH);
 		return;
@@ -697,6 +708,7 @@ static void lst_fn(struct k_work *w)
 		case LST_LOST:
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 			mem_synced();
+			lst_n.lost++;
 			lst_tracking = false;
 			eq_fwd_pace_lost(&lst_pace, eq_now(), lst_period == 273u);
 			lst_skip_begin();
@@ -721,6 +733,16 @@ static void lst_fn(struct k_work *w)
 
 			eq_fwd_pace_burst(&lst_pace, e.seq, e.last != 0u, e.body);
 			lst_found();
+			if (e.last != 0u) {
+				lst_n.whole++;
+				lst_n.run = 0xFFu;
+			} else if (e.seq == 0u) {
+				lst_n.begun++;
+				if (lst_n.run < LST_ALONE &&
+				    ++lst_n.run == LST_ALONE) {
+					lst_n.alone++;
+				}
+			}
 			(void)k_work_reschedule(
 				&lst_pace_work,
 				e.last != 0u ? LST_PACE_LAST
@@ -783,6 +805,8 @@ static void lst_fn(struct k_work *w)
 				eq_fwd_pace_awake(&lst_pace);
 			}
 			lst_found();
+			lst_n.broadcasts++;
+			lst_n.run = 0xFFu;
 			eq_fwd_pace_broadcast(&lst_pace);
 			if (lst_period == RADIANT_ACT_PERIOD_STANDBY) {
 				eq_glue_step_aside(eq_lock(), eq_now());
@@ -2448,6 +2472,20 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+static int cmd_heard(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	shell_print(sh, "rear found %u, lost %u; %u broadcasts, %u bursts begun, "
+		    "%u whole", lst_n.found, lst_n.lost, lst_n.broadcasts,
+		    lst_n.begun, lst_n.whole);
+	shell_print(sh, "found off its grid %u, searched again %u", lst_n.alone,
+		    lst_n.again);
+	return 0;
+}
+#endif
+
 static int cmd_impact(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -2762,6 +2800,9 @@ static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD(impact, NULL, "an impact release", cmd_impact),
+#if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	SHELL_CMD_ARG(heard, NULL, "what the listening channel heard", cmd_heard, 1, 0),
+#endif
 	SHELL_CMD_ARG(auto, NULL, "<gear> [reason]: an automatic shift",
 		      cmd_auto, 2, 1),
 	SHELL_CMD_ARG(protect, NULL, "<mask>: gears the protection refuses",
