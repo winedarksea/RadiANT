@@ -2350,8 +2350,16 @@ static void gp_verify_fn(struct k_work *w)
 	lent = fwd_lent_slot != 0xFFu;
 	if (v == EQ_FWD_VERIFY_FAILED && lent) {
 		/* The front holds one slot or both, and may be off for long: the
-		 * wait has no end, and stores nothing. */
-		if (eq_fwd_primary_verify_timed_out(&fwd)) {
+		 * wait has no end, and stores nothing. A front that is heard all
+		 * that time and does not take this slot is asked with the other. */
+		bool late = eq_fwd_primary_verify_timed_out(&fwd);
+
+		if (!fwd_other_tried &&
+		    (!late || (fwd_prev_slot != 0xFFu && fwd.n.heard != 0u &&
+			       now - fwd.heard_t < EQ_FWD_VERIFY_QUIET_MS))) {
+			other = fwd_swap(fwd_prev_slot, true);
+		}
+		if (late && !other) {
 			fwd_verify();
 			eq_unlock();
 			(void)k_mutex_unlock(&gp_mutex);
@@ -2360,7 +2368,6 @@ static void gp_verify_fn(struct k_work *w)
 				"again", dn);
 			return;
 		}
-		other = !fwd_other_tried && fwd_swap(fwd_prev_slot, true);
 		fwd_other_tried = true;
 		fwd_verify_told = !other;       /* kept: tried again at boot */
 	} else if (v == EQ_FWD_VERIFY_FAILED && fwd_prev_slot != 0xFFu &&
@@ -2385,7 +2392,7 @@ static void gp_verify_fn(struct k_work *w)
 	}
 	(void)k_mutex_unlock(&gp_mutex);
 	if (other) {
-		LOG_WRN("gear grouping: the front refused slot %u: trying slot %u",
+		LOG_WRN("gear grouping: the front did not take slot %u: trying slot %u",
 			slot, fwd_rec.slot);
 	} else if (lent && v == EQ_FWD_VERIFY_FAILED) {
 		LOG_ERR("gear grouping: the gear changers are NOT grouped any more: "
