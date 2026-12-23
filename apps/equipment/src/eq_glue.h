@@ -71,7 +71,9 @@ struct eq_glue {
 	uint8_t burst_n;       /* packets held, 0-3 */
 	/* The slot whose tagged answers the kind sends its own way (the gear
 	 * changer's primary, src/eq_fwd.h): not on this channel, where nobody
-	 * acknowledges them and each takes three slots. 0xFF: none. */
+	 * acknowledges them and each takes three slots. 0xFF: none, and so
+	 * after a command of that slot on this channel, until the kind sets it
+	 * again: a controller is answered where it asks. */
 	uint8_t relayed_slot;
 	/* A bike coordinator over RadiANT talks to this component on the
 	 * coordinator's own channel (the gear changer's front, which follows
@@ -135,6 +137,8 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
  * from a command on this channel (a lever of its own) keep every slot. The
  * caller sets it on the radio and then records it with eq_glue_set_every(). */
 #define EQ_GLUE_OWN_MS 3000
+/* The same after a window or a key exchange: a joining step is tried for 4 s. */
+#define EQ_GLUE_JOIN_MS 5000
 uint8_t eq_glue_every(struct eq_glue *g);
 /* Another channel of this component starts to search. The scheduler arms a
  * transmit as soon as the radio is idle and gives it up for no search, so at

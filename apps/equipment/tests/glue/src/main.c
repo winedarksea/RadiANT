@@ -781,11 +781,16 @@ ZTEST(eq_glue, test_failed_tagged_answer_goes_again_once)
 ZTEST(eq_glue, test_relayed_slot_gets_no_tagged_answers_here)
 {
 	struct radiant_act_tx tx;
+	uint8_t burst[24];
+	uint32_t counter;
 	uint32_t pages = 0u;
 
 	start(0, 0);
 	g.relayed_slot = (uint8_t)paired_slot();
-	(void)command(RC, sizeof(RC));
+	/* on the controller's own channel: the core gets it, not eq_glue */
+	zassert_ok(radiant_act_ctl_command(&ctl, now, RC, sizeof(RC), 0, burst,
+					   &counter));
+	zassert_not_null(radiant_act_radiant_receive(&g.core, now, burst, 24));
 	for (int i = 0; i < 40; i++) {
 		if (eq_glue_slot(&g, now, &tx)) {
 			zassert_equal(1u, tx.npackets, "a tagged answer at %d", i);
@@ -795,6 +800,18 @@ ZTEST(eq_glue, test_relayed_slot_gets_no_tagged_answers_here)
 		radiant_act_advance(&g.core, now);
 	}
 	zassert_true(pages >= 30u, "%u", pages);
+}
+
+/* The same controller on this channel (a regrouping removes the old slot
+ * here): it is answered here, or it waits in vain for each step. */
+ZTEST(eq_glue, test_relayed_slot_is_answered_where_it_asks)
+{
+	uint32_t counter;
+
+	start(0, 0);
+	g.relayed_slot = (uint8_t)paired_slot();
+	counter = command(RC, sizeof(RC));
+	zassert_equal(result_of(counter, 40, 250), RADIANT_ACT_COMPLETED);
 }
 
 /* The radio's side of the slot divisor (radiant_ant_master_slot_every_set()),
@@ -910,6 +927,18 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 	radio_rate();
 	kept = rad.at;
 	zassert_equal(radio_slot(), kept + 1, "a window");
+
+	/* the window ends: the one just paired still has steps to do here */
+	g.core.s28.win = RADIANT_ACT_WIN_NONE;
+	t0 = now;
+	while (now - t0 < EQ_GLUE_JOIN_MS - 16) {
+		kept = rad.at;
+		zassert_equal(radio_slot(), kept + 1, "%d ms after", (int)(now - t0));
+	}
+	while (now - t0 < EQ_GLUE_JOIN_MS + 300) {
+		(void)radio_slot();
+	}
+	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
 }
 
 /* The listening channel starts to search between two own slots: one own slot

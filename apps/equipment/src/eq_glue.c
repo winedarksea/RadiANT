@@ -182,6 +182,11 @@ static bool own_beacon_idle(const struct eq_glue *g)
 
 uint8_t eq_glue_every(struct eq_glue *g)
 {
+	if (radiant_act_pairing_busy(&g->core)) {
+		/* the controller just paired goes on here: it confirms its
+		 * slot and sets its role */
+		g->own_until = g->core.now + EQ_GLUE_JOIN_MS;
+	}
 	if (!g->grid ||
 	    (!radiant_act_standby(&g->core) && !own_beacon_idle(g))) {
 		return 1u;
@@ -243,6 +248,18 @@ bool eq_glue_battery(struct eq_glue *g, int percent)
 }
 #endif
 
+/* A command came on this component's own channel and ran. */
+static void own_command(struct eq_glue *g, const struct radiant_act_proc *p,
+			int64_t now)
+{
+	g->own_until = now + EQ_GLUE_OWN_MS;
+	g->n.rx_ran++;
+	if (p->slot == g->relayed_slot) {
+		/* its controller listens here now, for this answer too */
+		g->relayed_slot = 0xFFu;
+	}
+}
+
 struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
 				       uint8_t seq, bool last,
 				       const uint8_t data[8])
@@ -282,8 +299,7 @@ struct radiant_act_proc *eq_glue_burst(struct eq_glue *g, int64_t now,
 		g->n.rx_bursts++;
 		p = radiant_act_radiant_receive(&g->core, now, g->burst, 24u);
 		if (p != NULL) {
-			g->own_until = now + EQ_GLUE_OWN_MS;
-			g->n.rx_ran++;
+			own_command(g, p, now);
 		}
 	} else {
 		g->n.rx_broken++;
@@ -300,8 +316,7 @@ struct radiant_act_proc *eq_glue_frame(struct eq_glue *g, int64_t now,
 	g->n.rx_frames++;
 	p = radiant_act_radiant_receive(&g->core, now, data, 8u);
 	if (p != NULL) {
-		g->own_until = now + EQ_GLUE_OWN_MS;
-		g->n.rx_ran++;
+		own_command(g, p, now);
 	}
 	return p;
 }
