@@ -304,9 +304,16 @@ static void lst_deaf_fn(struct k_work *w)
 }
 static K_WORK_DELAYABLE_DEFINE(lst_deaf_work, lst_deaf_fn);
 
+#define LST_SILENT_MS 20
+static uint8_t lst_silent;
+static void lst_silent_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(lst_silent_work, lst_silent_fn);
+
 /* The channel starts to search: not behind the own beacon. */
 static void lst_search(void)
 {
+	lst_silent = 0u;
+	(void)k_work_reschedule(&lst_silent_work, K_MSEC(LST_SILENT_MS));
 	eq_glue_pull_in(eq_lock());
 	eq_unlock();
 	eq_kick();
@@ -350,6 +357,7 @@ static uint32_t lst_skips;
 #define LST_ALONE 3u
 static struct {
 	uint32_t found, lost, broadcasts, begun, whole, alone, again;
+	uint32_t silent;        /* found by a burst the radio stack dropped */
 	uint8_t run;            /* bursts begun since found, 0xFF: on the grid */
 } lst_n;
 static uint8_t up_blk[16];
@@ -476,6 +484,35 @@ static void lst_pace_fn(struct k_work *w)
 #define LST_PACE_LAST K_MSEC(3)
 #define LST_PACE_MORE K_MSEC(25)
 static K_WORK_DELAYABLE_DEFINE(lst_pace_work, lst_pace_fn);
+
+/* A search can find the rear by a burst's first packet and give the app
+ * nothing: beside Bluetooth the packet comes too late for its acknowledgement,
+ * and the radio stack drops it, but follows the slot it came in. When it was a
+ * repeated packet that is no slot of the rear's, and at 8190 counts nothing was
+ * heard for 2 s, 8 missed slots (bench 2026-12-23: 4 presses in a row). A burst
+ * is a rear awake, so search again at 273. */
+static void lst_silent_fn(struct k_work *w)
+{
+	uint8_t st = 0u;
+
+	if (lst_tracking || lst_period == 0u) {
+		return;
+	}
+	if (radiant_ant_channel_status_get(LST_CH, &st) != 0 ||
+	    (st & RADIANT_WIRE_STATUS_CHANNEL_STATE_MASK) !=
+		    RADIANT_WIRE_STATUS_TRACKING_CHANNEL) {
+		lst_silent = 0u;
+	} else if (++lst_silent > 1u) {
+		/* twice: a message found with it has had its time to arrive */
+		lst_n.silent++;
+		eq_fwd_pace_awake(&lst_pace);
+		lst_want = 273u;
+		(void)radiant_ant_channel_close(LST_CH);
+		return;
+	}
+	(void)k_work_reschedule(k_work_delayable_from_work(w),
+				K_MSEC(LST_SILENT_MS));
+}
 
 /* The opening channel's exclusion list: the rears skipped, when it searches
  * on the wildcard; none otherwise. */
@@ -2483,8 +2520,8 @@ static int cmd_heard(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "rear found %u, lost %u; %u broadcasts, %u bursts begun, "
 		    "%u whole", lst_n.found, lst_n.lost, lst_n.broadcasts,
 		    lst_n.begun, lst_n.whole);
-	shell_print(sh, "found off its grid %u, searched again %u", lst_n.alone,
-		    lst_n.again);
+	shell_print(sh, "found off its grid %u, searched again %u, found and silent %u",
+		    lst_n.alone, lst_n.again, lst_n.silent);
 	return 0;
 }
 #endif
