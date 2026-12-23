@@ -344,6 +344,16 @@ static struct eq_fwd_lock lst_lock = { .slot = 0xFF };
 static bool lst_unlocked;        /* under the core lock: search again */
 static bool lst_store;           /* under the core lock: store the lock */
 static int lst_lock_rc;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+#include "eq_gpair.h"
+/* Which coordinator slot is the primary's (under the core lock; eq_gpair.h),
+ * stored as "eq/gfol" by lst_lock_fn; and the lock on the rear of the slot
+ * before it, for when the new grouping fails. Until the new rear is heard,
+ * "eq/glst" is that one's. */
+static struct eq_gpair_follow gp_f = { .cur = 0xFF, .prev = 0xFF };
+static bool gp_f_store;
+static struct eq_fwd_lock gp_prev_lock = { .slot = 0xFF };
+#endif
 /* The rears skipped while grouped and not locked (under the core lock;
  * eq_fwd.h, owner ruling 31), and whether the channel tracks a master (the
  * system work queue only, as the channel's other work). */
@@ -377,15 +387,29 @@ static void lst_lock_fn(struct k_work *w)
 	struct eq_fwd_lock k;
 	bool reopen;
 	bool store;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	struct eq_gpair_follow f;
+	bool f_store;
+#endif
 
 	ARG_UNUSED(w);
 	(void)eq_lock();
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	f = gp_f;
+	f_store = gp_f_store;
+	gp_f_store = false;
+#endif
 	k = lst_lock;
 	reopen = lst_unlocked;
 	lst_unlocked = false;
 	store = lst_store;
 	lst_store = false;
 	eq_unlock();
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	if (f_store) {
+		(void)settings_save_one("eq/gfol", &f, sizeof(f));
+	}
+#endif
 	if (store) {
 		lst_lock_rc = k.devnum != 0u
 				      ? settings_save_one("eq/glst", &k, sizeof(k))
@@ -578,7 +602,7 @@ static int lst_lock_load_cb(const char *key, size_t len,
 }
 
 /* The primary's coordinator slot, as stored (the app route). */
-static uint8_t coordinator_slot(const struct radiant_act_core *c)
+static __maybe_unused uint8_t coordinator_slot(const struct radiant_act_core *c)
 {
 	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
 		const struct radiant_act_slot *s = &c->slots[i];
@@ -596,47 +620,145 @@ static uint8_t coordinator_slot(const struct radiant_act_core *c)
 #define GPAIR_FRONT 1
 #include <zephyr/logging/log.h>
 
-#include "eq_gpair.h"
-
 LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 
-/* Under the core lock: the coordinator slots seen, and whether a primary
- * joined since the last window opened by `eq gear pair`. */
-static uint16_t gp_seen;
+/* Under the core lock: whether a primary joined since the last window opened
+ * by `eq gear pair`, or one did and its slot is gone again, so that the
+ * grouping before it goes on. */
 static bool gp_joined;
+static bool gp_back;
+static uint8_t gp_rev;           /* the table revision last looked at */
+
+/* The slot followed changed (gp_f): the listening channel lets the rear of the
+ * old one go and searches, for any rear or, back at the old grouping, for its
+ * own again. Under the core lock. */
+static void mem_moved(struct radiant_act_core *c, enum eq_gpair_followed how)
+{
+	struct eq_fwd_lock was = lst_lock;
+
+	radiant_act_shifting_set_primary_slot(c, gp_f.cur);
+	eq_fwd_member_init(&mem, gp_f.cur);
+	mem.unlocked = true;
+	/* 0xFF: a new grouping, though it may have the old one's index */
+	lst_member_slot(0xFFu);
+	if (how == EQ_GPAIR_F_JOINED) {
+		if (gp_f.prev == 0xFFu) {
+			gp_prev_lock.devnum = 0u;
+		} else if (was.devnum != 0u && was.slot == gp_f.prev) {
+			gp_prev_lock = was;
+		}
+		lst_store = lst_store && gp_prev_lock.devnum == 0u;
+		lst_skip.old = gp_prev_lock.devnum;
+	} else {
+		if (how == EQ_GPAIR_F_BACK && gp_prev_lock.devnum != 0u &&
+		    gp_prev_lock.slot == gp_f.cur) {
+			lst_lock = gp_prev_lock;
+		}
+		gp_prev_lock.devnum = 0u;
+		lst_store = true;
+	}
+	lst_unlocked = true;
+	gp_f_store = true;
+	(void)k_work_submit(&lst_lock_work);
+}
 
 /* A grouping just made (Set Controller Role on the rear's new slot), or a
- * removed one: the member moves to the newest coordinator slot. */
+ * removed one: which slot is the primary's now (eq_gpair_follow()). Only a new
+ * one is shown as *joined*. */
 static void mem_follow(struct eq_glue *g)
 {
-	struct radiant_act_core *c = &g->core;
-	uint8_t slot = eq_gpair_follow(&gp_seen, c, mem.slot);
+	enum eq_gpair_followed how;
 
-	if (slot == mem.slot) {
+	gp_rev = g->core.state_rev;
+	how = eq_gpair_follow(&gp_f, &g->core);
+	if (how == EQ_GPAIR_F_SAME) {
 		return;
 	}
-	radiant_act_shifting_set_primary_slot(c, slot);
-	eq_fwd_member_init(&mem, slot);
-	lst_member_slot(slot);
-	if (slot != 0xFFu) {
-		gp_joined = true;
+	mem_moved(&g->core, how);
+	gp_joined = how == EQ_GPAIR_F_JOINED;
+	gp_back = how == EQ_GPAIR_F_BACK;
+	if (gp_joined) {
 		eq_glue_joined(g, eq_now());
-		LOG_INF("gear grouping: joined, the primary's slot is %u", slot);
+		LOG_INF("gear grouping: joined, the primary's slot is %u", mem.slot);
+	} else if (gp_back) {
+		LOG_WRN("gear grouping: the new rear gave up, old group kept "
+			"(slot %u)", mem.slot);
 	} else {
 		LOG_INF("gear grouping: no primary");
+	}
+}
+
+/* The table changed: looked at now, not at the next message of a rear. The
+ * listening channel may be searching for an old rear that is not there, and
+ * would hear nothing until the new one is followed. */
+static void gp_table_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	mem_follow(eq_lock());
+	eq_unlock();
+}
+
+static K_WORK_DEFINE(gp_table_work, gp_table_fn);
+
+/* A command under the slot followed, verified: the grouping works, and the one
+ * before it is over. Under the core lock. */
+static void mem_proven(void)
+{
+	if (eq_gpair_follow_proven(&gp_f)) {
+		gp_prev_lock.devnum = 0u;
+		gp_f_store = true;
+		(void)k_work_submit(&lst_lock_work);
+	}
+}
+
+static int gp_f_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			void *cb_arg, void *param)
+{
+	struct eq_gpair_follow f;
+
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len == sizeof(f) && read_cb(cb_arg, &f, sizeof(f)) == sizeof(f)) {
+		gp_f = f;
+	}
+	return 0;
+}
+
+/* At boot, the table and "eq/glst" restored: the slot followed before, or one
+ * whose grouping was made just before the restart. */
+static void mem_restore(struct radiant_act_core *c)
+{
+	(void)settings_load_subtree_direct("eq/gfol", gp_f_load_cb, NULL);
+	gp_f_store = eq_gpair_follow(&gp_f, c) != EQ_GPAIR_F_SAME;
+	gp_rev = c->state_rev;
+	if (gp_f.prev != 0xFFu && lst_lock.devnum != 0u &&
+	    lst_lock.slot == gp_f.prev) {
+		gp_prev_lock = lst_lock;
+		lst_lock.devnum = 0u;
+		lst_lock.slot = 0xFFu;
+	}
+	radiant_act_shifting_set_primary_slot(c, gp_f.cur);
+	eq_fwd_member_init(&mem, gp_f.cur);
+	lst_member_slot(gp_f.cur);
+	lst_skip.old = gp_prev_lock.devnum;
+	if (gp_f_store) {
+		(void)k_work_submit(&lst_lock_work);
 	}
 }
 
 static void gp_window_fn(struct k_work *w)
 {
 	bool joined;
+	uint8_t slot;
 
 	ARG_UNUSED(w);
 	(void)eq_lock();
 	joined = gp_joined;
+	slot = mem.slot;
 	eq_unlock();
 	if (!joined) {
-		LOG_WRN("gear grouping: the window ended, no primary joined");
+		LOG_WRN("gear grouping: the window ended, no primary joined%s",
+			slot != 0xFFu ? ", old group kept" : "");
 	}
 }
 
@@ -673,6 +795,8 @@ static void mem_reply(void)
 #if defined(GPAIR_FRONT)
 	mem_follow(g);
 #endif
+	mem.unlocked = lst_open_dn == 0u &&
+		       eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) == 0u;
 	eq_fwd_member_poll(&mem, &g->core, eq_now());
 	have = eq_fwd_member_take(&mem, up_blk, &len);
 	eq_unlock();
@@ -697,13 +821,26 @@ static void mem_reply(void)
 	}
 }
 
-/* The primary's burst or parts gave `p` (NULL: nothing), heard from the rear
- * `dn` (under the core lock). */
+/* Before a burst or a part heard from the rear `dn` (under the core lock). */
+static void mem_from(uint16_t dn)
+{
+	mem.strange = mem.slot != 0xFFu &&
+		      (dn == 0u || eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != dn);
+	mem.unlocked = lst_open_dn == 0u &&
+		       eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) == 0u;
+}
+
+/* It gave `p`, NULL: nothing (under the core lock). */
 static void mem_ran(struct eq_glue *g, const struct radiant_act_proc *p, uint16_t dn)
 {
 	if (p != NULL) {
 		eq_retain();
 		eq_kick();
+#if defined(GPAIR_FRONT)
+		if (p->slot == mem.slot) {
+			mem_proven();
+		}
+#endif
 	}
 	if (eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn)) {
 		eq_fwd_skip_clear(&lst_skip);
@@ -817,6 +954,7 @@ static void lst_fn(struct k_work *w)
 #if defined(GPAIR_FRONT)
 			mem_follow(g);
 #endif
+			mem_from(dn);
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
 			mem_ran(g, p, dn);
@@ -855,6 +993,7 @@ static void lst_fn(struct k_work *w)
 #if defined(GPAIR_FRONT)
 				mem_follow(g);
 #endif
+				mem_from(dn);
 				p = eq_fwd_member_part(&mem, &g->core, eq_now(),
 						       e.body);
 				if (p != NULL) {
@@ -912,6 +1051,12 @@ static bool lst_message(const struct radiant_ant_msg *msg)
 {
 	struct lst_ev e = { 0 };
 
+#if defined(GPAIR_FRONT)
+	/* any event: the own beacon gives four a second at least */
+	if (core != NULL && core->state_rev != gp_rev) {
+		(void)k_work_submit(&gp_table_work);
+	}
+#endif
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
 		if (msg->len < RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE ||
 		    msg->data[0] != LST_CH) {
@@ -1008,6 +1153,27 @@ static int fwd_store_rc;
  * link confirms it with the front before it forwards (review finding 04). */
 static bool fwd_unverified;
 static bool fwd_verify_told;
+/* Under the core lock. The slot of the grouping before an unconfirmed one, at
+ * the same front (in "eq/gver" too, 0xFF none): it is the grouping again when
+ * the new one is not confirmed. */
+static uint8_t fwd_prev_slot = 0xFF;
+/* The front follows another slot: said, and the other slot tried. */
+static bool fwd_taken_told;
+static bool fwd_other_tried;
+static bool fwd_kept;            /* the last grouping failed, this one stayed */
+/* An old slot may be left at this front: when to remove it over the link (0:
+ * not), and how many more times to try. */
+#define FWD_CLEAN_MS    1000
+#define FWD_CLEAN_AGAIN_MS 60000
+#define FWD_CLEAN_TRIES 5u
+static int64_t fwd_clean_t;
+static uint8_t fwd_clean_n;
+
+static void fwd_clean(int64_t t)
+{
+	fwd_clean_t = t;
+	fwd_clean_n = FWD_CLEAN_TRIES;
+}
 K_MSGQ_DEFINE(fwd_q, sizeof(struct fwd_up), 8, 4);
 static uint32_t fwd_dropped;
 /* radiant's event thread only: a tagged page 33 burst being taken */
@@ -1059,13 +1225,15 @@ static void fwd_start(struct radiant_act_core *c)
 static int fwd_ver_load_cb(const char *key, size_t len,
 			   settings_read_cb read_cb, void *cb_arg, void *param)
 {
-	uint8_t slot;
+	uint8_t v[2] = { 0xFF, 0xFF };
 
 	ARG_UNUSED(key);
 	ARG_UNUSED(param);
-	if (len == 1u && read_cb(cb_arg, &slot, 1u) == 1 && fwd_have &&
-	    slot == fwd_rec.slot) {
+	if (len >= 1u && len <= sizeof(v) &&
+	    read_cb(cb_arg, v, len) == (ssize_t)len && fwd_have &&
+	    v[0] == fwd_rec.slot) {
 		fwd_unverified = true;
+		fwd_prev_slot = v[1];
 	}
 	return 0;
 }
@@ -1078,15 +1246,36 @@ static __maybe_unused void fwd_verified(void)
 		(void)settings_delete("eq/gver");
 	}
 	fwd_verify_told = false;
+	fwd_prev_slot = 0xFFu;
 }
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
 static void gp_verify_fn(struct k_work *w);
 static K_WORK_DEFINE(gp_verify_work, gp_verify_fn);
+
+static bool gp_link_take(int64_t now, uint8_t out[24]);
+static bool gp_link_done(int64_t now, bool ok);
+static void gp_link_hear(int64_t now, const uint8_t *data, uint8_t len);
+
+/* Something of the link for gp_verify_fn (under the eq thread's calls). */
+static bool fwd_asks(int64_t now)
+{
+	return (fwd_unverified && !fwd_verify_told &&
+		eq_fwd_primary_verified(&fwd) != EQ_FWD_VERIFY_PENDING) ||
+	       (eq_fwd_primary_taken(&fwd) && !fwd_taken_told) ||
+	       fwd.stranger_seen ||
+	       (fwd_clean_t != 0 && now >= fwd_clean_t &&
+		eq_fwd_primary_ready(&fwd));
+}
 #endif
 
 void eq_kind_burst_done(int64_t now, bool ok)
 {
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	if (gp_link_done(now, ok)) {
+		return;
+	}
+#endif
 	eq_fwd_primary_sent(&fwd, now, ok);
 }
 
@@ -1124,10 +1313,14 @@ bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 	}
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
-	if (fwd_unverified && !fwd_verify_told &&
-	    eq_fwd_primary_verified(&fwd) != EQ_FWD_VERIFY_PENDING) {
+	if (eq_fwd_primary_ready(&fwd)) {
+		fwd_taken_told = false;
+		fwd_other_tried = false;
+	}
+	if (fwd_have && fwd_asks(now)) {
 		(void)k_work_submit(&gp_verify_work);
 	}
+	have = have || gp_link_take(now, out);
 #endif
 	return have;
 }
@@ -1144,6 +1337,9 @@ static void fwd_fn(struct k_work *w)
 		 * record of that slot, start from */
 		if (fwd_have && fwd.ready) {
 			eq_fwd_primary_hear(&fwd, eq_now(), u.data, u.len);
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+			gp_link_hear(eq_now(), u.data, u.len);
+#endif
 		}
 		eq_unlock();
 		eq_kick();
@@ -1239,6 +1435,11 @@ struct gp_ev {
 K_MSGQ_DEFINE(gp_q, sizeof(struct gp_ev), 8, 4);
 static struct eq_gpair gp;       /* under the core lock */
 static bool gp_paused;           /* under the core lock: fwd held for it */
+/* Under the core lock: a slot at this rear's own front is being removed over
+ * the link, not the search channel. That one needs the front's fast beacon; the
+ * link reaches the front at any time. A press goes before it. */
+static bool gp_link;
+static bool gp_link_out;         /* the burst out is this one's */
 static int gp_store_rc;
 static int gp_left_rc;           /* under the core lock: storing "eq/gleft" */
 static uint32_t gp_dropped;
@@ -1332,19 +1533,24 @@ static int gp_chan_open(void)
 {
 	uint16_t ex[EQ_ID_LIST_MAX];
 	const uint16_t *list;
+	uint16_t target;
 	uint8_t n;
 	int rc;
 
 	(void)eq_lock();
+	/* the front before this grouping, to remove its slot: that one only */
+	target = eq_gpair_target(&gp);
 	/* the 4 most recent: an older one is refused in gp_heard() */
-	n = eq_gpair_excluded_radio(&gp, &list);
-	memcpy(ex, list, sizeof(ex[0]) * n);
+	n = target == 0u ? eq_gpair_excluded_radio(&gp, &list) : 0u;
+	if (n != 0u) {
+		memcpy(ex, list, sizeof(ex[0]) * n);
+	}
 	eq_unlock();
 	(void)radiant_ant_channel_unassign(GP_CH);
 	rc = radiant_ant_channel_assign(GP_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
 					GP_NET, 0u);
 	if (rc == 0) {
-		rc = radiant_ant_channel_id_set(GP_CH, 0u,
+		rc = radiant_ant_channel_id_set(GP_CH, target,
 						RADIANT_ACT_SHIFTING_DEVICE_TYPE,
 						0u);
 	}
@@ -1371,8 +1577,9 @@ static int gp_chan_open(void)
 		/* best effort: a radio that cannot lower its power or filter
 		 * by RSSI still groups, only from further away */
 		(void)radiant_ant_channel_radio_tx_power_set(
-			GP_CH, CONFIG_EQUIPMENT_SHIFTING_PAIR_TX_LEVEL, 0u);
-		if (CONFIG_EQUIPMENT_SHIFTING_PAIR_PROX_BIN != 0 &&
+			GP_CH, target == 0u ? CONFIG_EQUIPMENT_SHIFTING_PAIR_TX_LEVEL
+					    : 3u, 0u);
+		if (target == 0u && CONFIG_EQUIPMENT_SHIFTING_PAIR_PROX_BIN != 0 &&
 		    radiant_ant_prox_search_set(
 			    GP_CH, CONFIG_EQUIPMENT_SHIFTING_PAIR_PROX_BIN,
 			    0u) != 0) {
@@ -1579,6 +1786,18 @@ static int gp_left_by_hand(struct fwd_rec *in)
 	return rc;
 }
 
+/* The grouping stored waits for the front to confirm it; `prev` is the slot to
+ * go back to. Under the core lock. */
+static void fwd_unsure(uint8_t prev)
+{
+	uint8_t v[2] = { fwd_rec.slot, prev };
+
+	fwd_unverified = true;
+	fwd_verify_told = false;
+	fwd_prev_slot = prev;
+	(void)settings_save_one("eq/gver", v, sizeof(v));
+}
+
 /* The grouping made: what `eq gear member` stores, and forwarding starts
  * on it (under the core lock). Not stored: it runs from RAM, and the first
  * counter block it reserves stores it (fwd_persist). `unconfirmed`: its
@@ -1596,10 +1815,12 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 	gp_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
 	fwd_rec = r;
 	fwd_have = true;
+	fwd_kept = false;
+	fwd_taken_told = false;
+	fwd_other_tried = unconfirmed;
+	fwd_clean_t = 0;
 	if (unconfirmed) {
-		fwd_unverified = true;
-		fwd_verify_told = false;
-		(void)settings_save_one("eq/gver", &r.slot, 1u);
+		fwd_unsure(eq_gpair_prev_slot(&gp));
 	} else {
 		fwd_verified();
 	}
@@ -1644,46 +1865,232 @@ static int fwd_clear(void)
 	fwd_have = false;
 	fwd_unverified = false;
 	fwd_verify_told = false;
+	fwd_prev_slot = 0xFFu;
+	fwd_clean_t = 0;
 	memset(&fwd_rec, 0, sizeof(fwd_rec));
 	(void)settings_delete("eq/gver");
 	fwd_store_rc = settings_delete("eq/gfwd");
 	return 0;
 }
 
-/* The link has confirmed an unconfirmed grouping, or found it does not
- * work: said once. */
+/* The grouping and the record of slot `slot` (0xFF: the newest) at the same
+ * front change places: the rear holds both keys, and the front follows one of
+ * them. `unsure`: the front is to confirm the one that comes in. False: there
+ * is no such record. Under the core lock. */
+static bool fwd_swap(uint8_t slot, bool unsure)
+{
+	struct eq_gpair_old out = {
+		.devnum = fwd_rec.devnum, .slot = fwd_rec.slot,
+		.end = MAX(fwd.ctl.reserved_end, fwd_rec.end),
+	};
+	struct fwd_rec r = { 0 };
+	struct eq_gpair_old in;
+	struct gp_left l;
+	struct gp_left both;
+	bool known = fwd.ctl.have_session;
+	uint32_t sid = fwd.ctl.session_id;
+
+	memcpy(out.key, fwd_rec.key, sizeof(out.key));
+	gp_left_load(&l);
+	both = l;
+	if (!eq_gpair_left_take(l.rec, &l.n, out.devnum, slot, &in)) {
+		radiant_sec_wipe(&l, sizeof(l));
+		radiant_sec_wipe(&both, sizeof(both));
+		radiant_sec_wipe(&out, sizeof(out));
+		return false;
+	}
+	l.n = eq_gpair_left_put(l.rec, l.n, &out);
+	if (both.n < EQ_GPAIR_LEFT_MAX) {
+		/* a power loss in between loses neither */
+		both.n = eq_gpair_left_put(both.rec, both.n, &out);
+		(void)gp_left_store(NULL, both.rec, both.n);
+	}
+	r.devnum = in.devnum;
+	r.slot = in.slot;
+	r.end = in.end;
+	memcpy(r.key, in.key, sizeof(r.key));
+	fwd_verified();
+	fwd_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
+	(void)gp_left_store(NULL, l.rec, l.n);
+	fwd_rec = r;
+	if (unsure) {
+		fwd_unsure(out.slot);
+	}
+	fwd_clean(eq_now() + FWD_CLEAN_MS);
+	radiant_act_ctl_destroy(&fwd.ctl);
+	fwd_start(core);
+	if (known) {
+		eq_fwd_primary_session(&fwd, sid, false);
+	}
+	radiant_sec_wipe(&l, sizeof(l));
+	radiant_sec_wipe(&both, sizeof(both));
+	radiant_sec_wipe(&out, sizeof(out));
+	radiant_sec_wipe(&in, sizeof(in));
+	radiant_sec_wipe(&r, sizeof(r));
+	return true;
+}
+
+/* Remove the slots left at this front, or (`here` false) at others, one of
+ * which was just heard on this channel. Not while riding: it takes the search
+ * channel for some seconds. Under the core lock. */
+static void gp_release(bool here)
+{
+	static uint8_t turn;     /* which other front: the page heard names none */
+	const struct eq_gpair_old cur = {
+		.devnum = fwd_rec.devnum, .slot = fwd_rec.slot,
+	};
+	struct eq_gpair_old c = cur;
+	struct gp_left l;
+	uint16_t dn = here ? fwd_rec.devnum : 0u;
+
+	if (radiant_act_activity(core) == RADIANT_ACT_ACTIVE) {
+		fwd_clean_t = here ? eq_now() + FWD_CLEAN_AGAIN_MS : fwd_clean_t;
+		return;
+	}
+	memcpy(c.key, fwd_rec.key, sizeof(c.key));
+	gp_left_load(&l);
+	turn++;
+	for (uint8_t i = 0; i < l.n && dn == 0u; i++) {
+		uint16_t d = l.rec[(uint8_t)(turn + i) % l.n].devnum;
+
+		dn = d != fwd_rec.devnum ? d : 0u;
+	}
+	if (dn != 0u && eq_gpair_release(&gp, dn, &c, l.rec, l.n, gp_left_store,
+					 NULL)) {
+		LOG_INF("gear grouping: removing the old slot at front #%u", dn);
+		gp_link = here;
+		if (here) {
+			eq_gpair_linked(&gp, eq_now(), fwd.ctl.session_id);
+		}
+		(void)k_work_submit(&gp_work);
+	}
+	radiant_sec_wipe(&l, sizeof(l));
+	radiant_sec_wipe(&c, sizeof(c));
+}
+
+static bool gp_link_take(int64_t now, uint8_t out[24])
+{
+	uint8_t len = 0;
+
+	(void)eq_lock();
+	if (gp_link && !gp_link_out && eq_gpair_active(&gp) &&
+	    eq_fwd_primary_room(&fwd, now)) {
+		len = eq_gpair_take(&gp, now, out);
+		if (len == 24u) {
+			gp_link_out = true;
+		} else if (len != 0u) {
+			eq_gpair_sent(&gp, now, false); /* page 70: not here */
+		}
+	}
+	eq_unlock();
+	return len == 24u;
+}
+
+static bool gp_link_done(int64_t now, bool ok)
+{
+	bool mine;
+
+	(void)eq_lock();
+	mine = gp_link_out;
+	gp_link_out = false;
+	if (mine && gp_link) {
+		eq_gpair_sent(&gp, now, ok);
+	}
+	eq_unlock();
+	return mine;
+}
+
+/* Under the core lock. */
+static void gp_link_hear(int64_t now, const uint8_t *data, uint8_t len)
+{
+	if (gp_link) {
+		eq_gpair_hear(&gp, now, fwd_rec.devnum, data, len);
+	}
+}
+
+/* The front refused this slot: it follows another. When the rear holds a slot
+ * of a grouping that failed there, the front may have made that one after all;
+ * else another rear has it. Under the core lock; true when it is said. */
+static bool fwd_taken(int64_t now)
+{
+	if (!fwd_other_tried) {
+		if (fwd.cmd_t != 0 &&
+		    now - fwd.cmd_t <= RADIANT_ACT_SHIFTING_FORWARD_TIMEOUT_MS) {
+			return false;   /* the kind still asks for its result */
+		}
+		fwd_other_tried = true;
+		if (fwd_swap(0xFFu, true)) {
+			LOG_INF("gear grouping: the front follows another slot: "
+				"trying slot %u", fwd_rec.slot);
+			return false;
+		}
+	}
+	fwd_taken_told = true;
+	return true;
+}
+
+/* What the link found out: an unconfirmed grouping is confirmed or does not
+ * work, the front follows another rear, or an old front was heard. */
 static void gp_verify_fn(struct k_work *w)
 {
 	uint8_t v;
 	uint16_t dn;
 	uint8_t slot;
 	bool timed_out = false;
+	bool back = false;
+	int64_t now = eq_now();
 
 	ARG_UNUSED(w);
 	(void)eq_lock();
 	v = eq_fwd_primary_verified(&fwd);
 	dn = fwd_rec.devnum;
 	slot = fwd_rec.slot;
-	if (!fwd_have || !fwd_unverified || fwd_verify_told ||
-	    v == EQ_FWD_VERIFY_PENDING) {
+	/* a grouping running now replaces it, or restarts the wait: asked again
+	 * at the next slot */
+	if (!fwd_have || !fwd_asks(now) || eq_gpair_active(&gp) ||
+	    eq_gpair_finished(&gp)) {
 		eq_unlock();
 		return;
 	}
-	if (v == EQ_FWD_VERIFY_FAILED && eq_fwd_primary_verify_timed_out(&fwd)) {
-		/* a grouping running now replaces it, or restarts the wait */
-		if (eq_gpair_active(&gp)) {
-			eq_unlock();
-			return;         /* asked again at the next slot */
+	if (!fwd_unverified || fwd_verify_told || v == EQ_FWD_VERIFY_PENDING) {
+		bool taken = eq_fwd_primary_taken(&fwd) && !fwd_taken_told &&
+			     fwd_taken(now);
+
+		if (fwd.stranger_seen) {
+			fwd.stranger_seen = false;
+			gp_release(false);
+		} else if (fwd_clean_t != 0 && now >= fwd_clean_t) {
+			fwd_clean_t = 0;
+			gp_release(true);
 		}
+		eq_unlock();
+		if (taken) {
+			LOG_WRN("gear grouping: front #%u follows another rear "
+				"now; group again to take it back", dn);
+		}
+		return;
+	}
+	if (v == EQ_FWD_VERIFY_FAILED && fwd_prev_slot != 0xFFu &&
+	    fwd_swap(fwd_prev_slot, false)) {
+		fwd_kept = true;
+		fwd_other_tried = true; /* not back and forth */
+		back = true;
+	} else if (v == EQ_FWD_VERIFY_FAILED &&
+		   eq_fwd_primary_verify_timed_out(&fwd)) {
 		timed_out = fwd_clear() == 0;
 		fwd_verify_told = !timed_out;
 	} else if (v == EQ_FWD_VERIFY_FAILED) {
 		fwd_verify_told = true;  /* kept: verified again at boot */
 	} else {
 		fwd_verified();
+		fwd_kept = false;
+		fwd_clean(now);
 	}
 	eq_unlock();
-	if (timed_out) {
+	if (back) {
+		LOG_ERR("gear grouping: failed, the front did not confirm slot %u: "
+			"old group kept (slot %u)", slot, fwd_rec.slot);
+	} else if (timed_out) {
 		LOG_ERR("gear grouping: the front did not confirm slot %u in "
 			"time: the pairing must be repeated (record cleared)",
 			slot);
@@ -1703,20 +2110,13 @@ static void gp_step(int64_t now)
 	bool reopen;
 	bool was_quiet;
 	bool cleaning;
+	bool kept_old;
+	bool was_link = false;
 	uint8_t removed;
 	uint8_t kept;
 
 	(void)eq_lock();
 	st = eq_gpair_tick(&gp, now);
-	active = eq_gpair_active(&gp);
-	/* Its own slots at 120 Hz take the air its search channel needs: at
-	 * the standby rate while it groups, and as before when it ends, however
-	 * it ends (3.6.1). A failed one is shown at once and cleans up for at
-	 * most EQ_GPAIR_CLEAN_MS more (ruling 100). */
-	was_quiet = core->quiet;
-	radiant_act_set_quiet(core, now, active);
-	/* the pairer dropped its candidate (28.1.2) */
-	reopen = gp_master != 0u && eq_gpair_searching(&gp);
 	if ((st == EQ_GPAIR_GROUPED || st == EQ_GPAIR_UNCONFIRMED) &&
 	    eq_gpair_result(&gp, &res)) {
 		gp_paused = false;
@@ -1726,13 +2126,14 @@ static void gp_step(int64_t now)
 			 * a leftover */
 			eq_gpair_kept(&gp);
 		}
-		eq_gpair_wipe(&gp);
+		eq_gpair_after(&gp);    /* only now the old slot goes */
 		memset(&res, 0, sizeof(res));
 	} else if (!eq_gpair_running(&gp) && gp_paused) {
 		/* the old grouping goes on, from the end its record holds: the
 		 * old slot's own steps may have used counters past the RAM
 		 * counter of fwd, and stored their block there (fwd_persist) */
 		gp_paused = false;
+		fwd_kept = fwd_have && !eq_gpair_old_gone(&gp);
 		if (fwd_have) {
 			bool known = fwd.ctl.have_session;
 			uint32_t sid = fwd.ctl.session_id;
@@ -1744,6 +2145,34 @@ static void gp_step(int64_t now)
 			}
 		}
 	}
+	active = eq_gpair_active(&gp);
+	if (gp_link) {
+		was_link = true;
+		gp_link = active;
+		active = false;         /* no channel, and no quiet */
+	}
+	if (!eq_gpair_active(&gp) && gp_cleaning) {
+		/* what it did not reach at this front goes over the link */
+		if (!was_link) {
+			fwd_clean(now + FWD_CLEAN_MS);
+		} else if (fwd_clean_n > 1u) {
+			fwd_clean_n--;
+			fwd_clean_t = now + FWD_CLEAN_AGAIN_MS;
+		}
+	}
+	/* Its own slots at 120 Hz take the air its search channel needs: at
+	 * the standby rate while it groups, and as before when it ends, however
+	 * it ends (3.6.1). The result is shown at once, and the clean-up takes at
+	 * most EQ_GPAIR_CLEAN_MS more (ruling 100), EQ_GPAIR_OTHER_MS at a front
+	 * it was grouped with before. */
+	was_quiet = core->quiet;
+	radiant_act_set_quiet(core, now, active);
+	/* the pairer dropped its candidate (28.1.2), or the clean-up goes on at
+	 * another front */
+	reopen = gp_master != 0u &&
+		 (eq_gpair_searching(&gp) ||
+		  (eq_gpair_target(&gp) != 0u && eq_gpair_target(&gp) != gp_master));
+	kept_old = fwd_kept;
 	cleaning = gp.cleaning;
 	removed = gp.n_removed;
 	kept = gp.n_kept;
@@ -1756,20 +2185,20 @@ static void gp_step(int64_t now)
 		if (st == EQ_GPAIR_GROUPED) {
 			LOG_INF("gear grouping: grouped, member #%u slot %u%s "
 				"(store %d)", fwd_rec.devnum, fwd_rec.slot,
-				gp.old_removed ? ", old slot removed"
-				: gp.old_kept
-					? ", old slot kept for the next "
-					  "grouping with its front"
-					: "",
+				gp.old_removed ? ", old slot removed" : "",
 				gp_store_rc);
 		} else if (st == EQ_GPAIR_UNCONFIRMED) {
-			LOG_WRN("gear grouping: member #%u slot %u, %s%s",
+			LOG_WRN("gear grouping: member #%u slot %u, %s",
 				fwd_rec.devnum, fwd_rec.slot,
-				eq_gpair_state_name(st),
-				gp.old_kept ? ", old slot kept" : "");
-		} else if (st == EQ_GPAIR_FAILED && eq_gpair_old_gone(&gp)) {
-			LOG_ERR("gear grouping: failed after the old slot was "
-				"removed: the pairing must be repeated");
+				eq_gpair_state_name(st));
+		} else if (!eq_gpair_running(&gp) && eq_gpair_old_gone(&gp)) {
+			LOG_ERR("gear grouping: %s after the old slot was "
+				"removed: the pairing must be repeated",
+				eq_gpair_state_name(st));
+		} else if (!eq_gpair_running(&gp) && kept_old) {
+			LOG_WRN("gear grouping: %s, old group kept: member #%u "
+				"slot %u", eq_gpair_state_name(st),
+				fwd_rec.devnum, fwd_rec.slot);
 		} else {
 			LOG_INF("gear grouping: %s", eq_gpair_state_name(st));
 		}
@@ -1787,8 +2216,13 @@ static void gp_step(int64_t now)
 			gp_rc = gp_chan_open();
 		}
 		(void)k_work_reschedule(&gp_tick_work, K_MSEC(GP_TICK_MS));
-	} else if (gp_open && !gp_closing) {
-		gp_chan_close();
+	} else {
+		if (gp_open && !gp_closing) {
+			gp_chan_close();
+		}
+		if (cleaning) {         /* over the link */
+			(void)k_work_reschedule(&gp_tick_work, K_MSEC(GP_TICK_MS));
+		}
 	}
 }
 
@@ -1874,6 +2308,8 @@ static int gp_start(void)
 	}
 	now = eq_now();
 	radiant_act_confirm_stationary(&g->core, now);
+	fwd_kept = false;
+	gp_link = false;
 	if (fwd_have) {
 		/* its controller stops; the old slot's own counters go on
 		 * from where it stopped */
@@ -1900,6 +2336,7 @@ static int gp_start(void)
 	if (rc != 0 && gp_paused) {
 		gp_paused = false;
 		fwd.ready = true;
+		fwd_kept = true;
 	}
 	eq_unlock();
 	memset(&old, 0, sizeof(old));
@@ -2358,17 +2795,24 @@ static int init(struct radiant_act_core *c)
 		(void)settings_load_subtree_direct("eq/gver", fwd_ver_load_cb,
 						   NULL);
 		fwd_start(c);
+#if defined(GPAIR_REAR)
+		fwd_clean(eq_now() + 10 * FWD_CLEAN_MS);
+#endif
 	}
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
 	{
+		(void)settings_load_subtree_direct("eq/glst", lst_lock_load_cb,
+						   NULL);
+#if defined(GPAIR_FRONT)
+		mem_restore(c);
+#else
 		uint8_t slot = coordinator_slot(c);
 
 		radiant_act_shifting_set_primary_slot(c, slot);
 		eq_fwd_member_init(&mem, slot);
-		(void)settings_load_subtree_direct("eq/glst", lst_lock_load_cb,
-						   NULL);
 		lst_member_slot(slot);
+#endif
 	}
 #endif
 	return 0;
@@ -2420,10 +2864,12 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	uint16_t f_devnum;
 	uint8_t f_slot;
 	const char *f_state;
+	int64_t f_silent;
 	struct eq_fwd_counts f_n;
 	int f_store_rc;
 #if defined(GPAIR_REAR)
 	const char *g_state;
+	bool g_kept;
 	struct gp_left g_left;
 	bool g_cleaning;
 	bool g_open;
@@ -2443,6 +2889,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	bool w_open;
 	int64_t w_left;
 	bool w_joined;
+	bool w_back;
 #endif
 #endif
 
@@ -2459,17 +2906,22 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	f_have = fwd_have;
 	f_devnum = fwd_rec.devnum;
 	f_slot = fwd_rec.slot;
-	f_state = eq_fwd_primary_ready(&fwd) ? "ready"
+	f_state = fwd_have && !fwd.ready ? "held, a grouping is under way"
+		  : eq_fwd_primary_taken(&fwd)
+			  ? "the front follows another rear: group again"
+		  : eq_fwd_primary_ready(&fwd) ? "ready"
 		  : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_FAILED
 			  ? "not confirmed: group again"
 		  : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_PENDING
 			  ? "confirming the grouping"
 		  : fwd.ctl.have_session ? "asking control"
 					 : "no session";
+	f_silent = fwd.n.heard == 0u ? -1 : (eq_now() - fwd.heard_t) / 1000;
 	f_n = fwd.n;
 	f_store_rc = fwd_store_rc;
 #if defined(GPAIR_REAR)
 	g_state = eq_gpair_state_name(gp.state);
+	g_kept = fwd_kept && !eq_gpair_running(&gp);
 	g_cleaning = gp.cleaning;
 	g_open = gp_open;
 	g_rc = gp_rc;
@@ -2489,6 +2941,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	w_left = core->window_until - eq_now();
 	w_open = core->window == RADIANT_ACT_WINDOW_APP && w_left > 0;
 	w_joined = gp_joined;
+	w_back = gp_back;
 #endif
 #endif
 	eq_unlock();
@@ -2515,12 +2968,19 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 			    "%u heard, %u results, %u refused, store %d",
 			    f_devnum, f_slot, f_state, f_n.commands, f_n.sent,
 			    f_n.heard, f_n.results, f_n.refused, f_store_rc);
+		if (f_silent < 0) {
+			shell_print(sh, "front not heard yet");
+		} else if (f_silent * 1000 >= EQ_FWD_SILENT_MS) {
+			shell_print(sh, "front not heard for %lld s",
+				    (long long)f_silent);
+		}
 	} else {
 		shell_print(sh, "no member: eq gear member <devnum> <slot> <key>");
 	}
 #if defined(GPAIR_REAR)
-	shell_print(sh, "grouping: %s%s, search channel %s (rc %d), %u dropped",
-		    g_state, g_cleaning ? " (cleaning up)" : "",
+	shell_print(sh, "grouping: %s%s%s, search channel %s (rc %d), %u dropped",
+		    g_state, g_kept ? ", old group kept" : "",
+		    g_cleaning ? " (cleaning up)" : "",
 		    g_open ? "open" : "closed", g_rc, g_dropped);
 	gp_left_load(&g_left);
 	for (uint8_t i = 0; i < g_left.n; i++) {
@@ -2544,7 +3004,10 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "grouping: app window open, %lld s left",
 			    (long long)(w_left / 1000));
 	} else {
-		shell_print(sh, "grouping: %s", w_joined ? "joined" : "no window");
+		shell_print(sh, "grouping: %s",
+			    w_joined ? "joined"
+			    : w_back ? "failed, old group kept"
+				     : "no window");
 	}
 #endif
 #endif
@@ -2716,6 +3179,11 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 		fwd_rec = r;
 		fwd_have = true;
 		fwd_verified();          /* factory pairing: as given */
+#if defined(GPAIR_REAR)
+		fwd_kept = false;
+		fwd_taken_told = false;
+		fwd_other_tried = false;
+#endif
 		fwd_start(core);
 	}
 	eq_unlock();
@@ -2755,6 +3223,10 @@ static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
 	slot = radiant_act_pair_radiant(core, eq_now(), key,
 					RADIANT_ACT_ROUTE_APP,
 					RADIANT_ACT_ROLE_COORDINATOR, false);
+#if defined(GPAIR_FRONT)
+	mem_follow(eq_lock());
+	eq_unlock();
+#else
 	if (slot >= 0) {
 		radiant_act_shifting_set_primary_slot(core, (uint8_t)slot);
 		eq_fwd_member_init(&mem, (uint8_t)slot);
@@ -2762,6 +3234,7 @@ static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
 		 * slot index before it was removed and given out again */
 		lst_member_slot(0xFFu);
 	}
+#endif
 	eq_unlock();
 	if (slot < 0) {
 		memset(key, 0, sizeof(key));
@@ -2864,6 +3337,7 @@ static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 				     RADIANT_ACT_LOCAL);
 	if (rc == 0) {
 		gp_joined = false;
+		gp_back = false;
 	}
 	eq_unlock();
 	eq_kick();

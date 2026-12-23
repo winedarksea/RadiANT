@@ -164,6 +164,7 @@ struct eq_fwd_counts {
 	uint32_t relayed;       /* member: upstream messages sent */
 	uint32_t up_failed;     /* member: upstream given up */
 	uint32_t up_dropped;    /* member: upstream queue full */
+	uint32_t foreign;       /* member: commands of a slot not followed */
 };
 
 /* ── The primary ────────────────────────────────────────────────────────── */
@@ -249,6 +250,22 @@ struct eq_fwd_primary {
 	uint32_t rc_first;      /* the first try in a row (own_result()) */
 	uint32_t rc_session;
 	int64_t rc_t;
+	/* The member refused this slot, under its key, *not permitted*: it
+	 * follows another primary's slot (owner ruling 105). Nothing is sent
+	 * until its page 48 comes again. */
+	bool taken;
+	/* Page 48 carries no tag, and another front may still follow this
+	 * channel: the one this primary was grouped with before. So the session
+	 * known to work is kept beside a new id until a tagged answer comes
+	 * under one of the two, Request Control asked for under each in turn.
+	 * An id that lost to the old one is a stranger's. */
+	bool trial;
+	uint32_t trial_old;
+	uint32_t trial_new;
+	bool has_stranger;
+	uint32_t stranger;
+	bool stranger_seen;     /* one was found: for the caller to clear */
+	int64_t cmd_t;          /* the last command forwarded */
 	uint8_t misses;         /* the link's own commands in a row unanswered */
 	int64_t heard_t;        /* the member's last upstream message */
 	/* An unconfirmed grouping being verified (eq_fwd_primary_verify_role) */
@@ -349,6 +366,11 @@ uint8_t eq_fwd_primary_verified(const struct eq_fwd_primary *p);
 /* EQ_FWD_VERIFY_FAILED because the front did not confirm in time (owner
  * ruling 41): the caller clears the record; the pairing must be repeated. */
 bool eq_fwd_primary_verify_timed_out(const struct eq_fwd_primary *p);
+/* A burst of the caller's own may go in the next slot: the link has none, and
+ * the slot kept for a broadcast stays free. */
+bool eq_fwd_primary_room(const struct eq_fwd_primary *p, int64_t now);
+/* The member follows another primary's slot (`taken`). */
+bool eq_fwd_primary_taken(const struct eq_fwd_primary *p);
 /* True when the channel should run at its fast rate for the link (a
  * forwarded command not yet answered). */
 bool eq_fwd_primary_busy(const struct eq_fwd_primary *p);
@@ -373,6 +395,14 @@ struct eq_fwd_track {
 
 struct eq_fwd_member {
 	uint8_t slot;           /* the primary's coordinator slot, 0xFF none */
+	/* Set by the caller before each call that matters: the channel follows
+	 * a rear that is not known to be the primary (no lock on it).
+	 * `strange`: this one is not. It may not make itself the primary
+	 * (Set Controller Role is for the front's own channel, or for the
+	 * primary's second try). `unlocked`: none is known yet, and only page
+	 * 48 goes up, so that no old rear shows this front as its own. */
+	bool strange;
+	bool unlocked;
 	uint8_t burst[24];
 	uint8_t burst_n;        /* packets held */
 	/* Commands in parts: two copies side by side. */
@@ -406,7 +436,12 @@ void eq_fwd_member_init(struct eq_fwd_member *m, uint8_t slot);
 void eq_fwd_member_synced(struct eq_fwd_member *m);
 /* One packet of a burst from the primary (`seq` 0 the first). A complete
  * 3-packet page 32 burst goes to the core; returns the procedure it ran or
- * answered, or NULL. */
+ * answered, or NULL.
+ *
+ * Only the coordinator slot followed commands this member (owner ruling 105).
+ * The table may hold others: a rear it was grouped with before. Their commands
+ * are verified and refused, *not permitted*, Request Control too, so that
+ * rear learns it and stops. Such a slot can still remove itself. */
 struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
 					     struct radiant_act_core *c,
 					     int64_t now, uint8_t seq,
@@ -527,12 +562,17 @@ bool eq_fwd_lock_follow(struct eq_fwd_lock *k, uint8_t slot);
  * fifth rear to skip starts the set again, and a search that finds nothing
  * for EQ_FWD_SKIP_MS while the set holds any rear empties it. */
 #define EQ_FWD_SKIP_MS  10000
+/* The same for the rear the member followed before the grouping: it is likely
+ * near, and is its own rear only when the same two were grouped again, which
+ * then asks within this time. */
+#define EQ_FWD_SKIP_OLD_MS 5000
 #define EQ_FWD_SKIP_MAX 4u
 
 struct eq_fwd_skip {
 	uint16_t dn[EQ_FWD_SKIP_MAX]; /* the rears skipped, [0, n) */
 	uint8_t n;
 	uint8_t slot;           /* the member's slot they were skipped under */
+	uint16_t old;           /* the rear before it (EQ_FWD_SKIP_OLD_MS) */
 	int64_t since;          /* the channel opened, found or lost a rear,
 				 * or the member was grouped */
 };

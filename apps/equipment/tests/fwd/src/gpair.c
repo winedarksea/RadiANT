@@ -52,7 +52,7 @@ static struct eq_gpair gp2;     /* a second rear answering the same window */
 static struct eq_fwd_primary pri;
 static struct eq_fwd_member mem;
 static int64_t now;
-static uint16_t seen;
+static struct eq_gpair_follow gf;
 static uint8_t mem_slot = 0xFF;
 static uint32_t scalar_n;
 /* Each pairer's search channel: the last message it heard of each front. */
@@ -75,12 +75,14 @@ static bool lose_steps;         /* none of the pairer's commands does */
 static uint32_t lost_steps;
 static uint32_t deaf_steps;
 static bool front_gone;         /* off the air: neither side hears the other */
+static const struct side *off_air; /* the same for this front only */
 /* What the rear has in flash ("eq/gleft"): it outlives the pairer's state. */
 static struct eq_gpair_old flash_left[EQ_GPAIR_LEFT_MAX];
 static uint8_t flash_n;
 static bool flash_fails;        /* a store is refused, the flash as it was */
 static bool front_off;
 static bool front_busy;
+static bool gp_link;            /* the clean-up goes over the link */
 
 static uint32_t rnd(void *user, uint8_t bits)
 {
@@ -130,7 +132,8 @@ static void before(void *f)
 {
 	(void)f;
 	now = 1000;
-	seen = 0;
+	eq_gpair_follow_init(&gf);
+	off_air = NULL;
 	mem_slot = 0xFF;
 	lose_set_role = false;
 	lose_steps = false;
@@ -142,6 +145,7 @@ static void before(void *f)
 	memset(flash_left, 0, sizeof(flash_left));
 	front_off = false;
 	front_busy = false;
+	gp_link = false;
 	memset(&gp, 0, sizeof(gp));
 	memset(&gp2, 0, sizeof(gp2));
 	memset(heard_t, 0, sizeof(heard_t));
@@ -220,7 +224,7 @@ static void hear(struct side *f, int fi, const struct radiant_act_tx *tx,
 	uint8_t out[24];
 	uint8_t len;
 
-	if (!eq_gpair_active(g) || tx->npackets == 0u || front_gone ||
+	if (!eq_gpair_active(g) || tx->npackets == 0u || front_gone || f == off_air ||
 	    now - heard_t[gi][fi] < HEAR_MS) {
 		return;
 	}
@@ -297,6 +301,52 @@ static const struct radiant_act_slot *slot_at(const struct side *s,
 		       : NULL;
 }
 
+/* The coordinator slot the front follows now. */
+static uint8_t follow(void)
+{
+	(void)eq_gpair_follow(&gf, &fa.core);
+	return gf.cur;
+}
+
+/* As kind_shifting.c's mem_follow(). */
+static void member_follows(void)
+{
+	mem_slot = follow();
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+}
+
+/* The rear keeps no key once an action is over. */
+static void no_keys_left(void)
+{
+	static const uint8_t none[sizeof(gp.left)];
+	static const uint8_t zero[32];
+
+	zassert_mem_equal(gp.left, none, sizeof(none));
+	zassert_mem_equal(gp.ctl.k_slot, zero, 16);
+	zassert_mem_equal(gp.old.k_slot, zero, 16);
+	zassert_mem_equal(gp.old_rec.key, zero, 16);
+	zassert_mem_equal(gp.pairer.k_slot, zero, 16);
+	zassert_mem_equal(gp.pairer.scalar, zero, 32);
+}
+
+/* What the caller does once it has stored the grouping: only then does the
+ * old slot go. Front B is on the air too. */
+static void stored(void)
+{
+	int64_t t0 = now;
+
+	eq_gpair_kept(&gp);
+	eq_gpair_after(&gp);
+	zassert_false(eq_gpair_finished(&gp), "taken");
+	while (eq_gpair_active(&gp)) {
+		air(SLOT_MS, true);
+		zassert_true(now - t0 <= 2 * EQ_GPAIR_AFTER_MS +
+						 EQ_GPAIR_OTHER_MS + 100);
+	}
+	no_keys_left();
+}
+
 /* Group with front A from an open app window; the result in `res`. */
 static void group(struct eq_gpair_old *res, const struct eq_gpair_old *old)
 {
@@ -308,9 +358,8 @@ static void group(struct eq_gpair_old *res, const struct eq_gpair_old *old)
 	zassert_equal(gp.state, EQ_GPAIR_GROUPED, "state %s",
 		      eq_gpair_state_name(gp.state));
 	zassert_true(eq_gpair_result(&gp, res));
-	eq_gpair_kept(&gp);
-	eq_gpair_wipe(&gp);
 	zassert_equal(res->devnum, FRONT_A);
+	stored();
 }
 
 ZTEST_SUITE(eq_gpair, NULL, NULL, before, NULL, NULL);
@@ -334,7 +383,7 @@ ZTEST(eq_gpair, test_button_grouping_makes_a_coordinator_slot)
 	zassert_equal(radiant_act_used_slots(&fa.core), 1);
 	zassert_true(radiant_act_room_for(&fa.core, RADIANT_ACT_ROLE_CONFIG_APP) >= 1u,
 		     "an app can still pair");
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, 0xFF), res.slot);
+	zassert_equal(follow(), res.slot);
 }
 
 /* The grouping is what `eq gear member` stores: the forwarding link runs on
@@ -351,9 +400,7 @@ ZTEST(eq_gpair, test_forwarding_runs_on_the_grouping)
 	int lever;
 
 	group(&res, NULL);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	member_follows();
 	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
 			    NULL);
 	zassert_ok(radiant_act_shifting_attach_member(
@@ -567,27 +614,27 @@ ZTEST(eq_gpair, test_room_one_with_the_app_present_groups)
 	zassert_equal(radiant_act_used_slots(&fa.core), (uint8_t)(n + 2));
 }
 
-/* Grouping again with the same front replaces the old grouping: the old
- * slot answers its own key, is removed from the new slot, and the front
- * follows the new coordinator slot. */
+/* Grouping again with the same front replaces the old grouping: the front
+ * follows the new coordinator slot, and then the old slot answers its own key
+ * and removes itself. */
 ZTEST(eq_gpair, test_regroup_replaces_the_old_slot)
 {
 	struct eq_gpair_old first;
 	struct eq_gpair_old second;
 
 	group(&first, NULL);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	mem_slot = follow();
 	zassert_equal(mem_slot, first.slot);
 	air(70000, false);              /* the first window is over */
 	group(&second, &first);
-	zassert_true(gp.old_removed, "the old slot removed");
+	zassert_equal(gp.n_removed, 1u, "the old slot removed");
 	zassert_not_equal(second.slot, first.slot);
 	zassert_is_null(slot_at(&fa, first.slot));
 	zassert_equal(slot_at(&fa, second.slot)->role,
 		      RADIANT_ACT_ROLE_COORDINATOR);
 	zassert_equal(radiant_act_used_slots(&fa.core), 1);
 	zassert_true(second.end > 1u);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	mem_slot = follow();
 	zassert_equal(mem_slot, second.slot, "the member follows the new slot");
 }
 
@@ -615,32 +662,98 @@ ZTEST(eq_gpair, test_regroup_leaves_a_reused_slot_alone)
 	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
 }
 
-/* The member's side: a coordinator slot new since the last look is the one
- * to follow; one removed falls back to the lowest left, then none. */
+/* A front with two coordinator slots, a then b; the keys are 1 and 2. */
+static int coordinator(uint8_t key)
+{
+	uint8_t k[16];
+	int slot;
+
+	memset(k, key, sizeof(k));
+	slot = radiant_act_pair_radiant(&fa.core, now, k, RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_COORDINATOR, false);
+	zassert_true(slot >= 0);
+	return slot;
+}
+
+/* The member's side: the newest coordinator slot is the one to follow. While
+ * its rear was not heard on it, its removal is a grouping that failed, and the
+ * one before it goes on. */
 ZTEST(eq_gpair, test_follow_takes_the_newest_coordinator)
 {
-	uint8_t k1[16];
-	uint8_t k2[16];
 	int a;
 	int b;
 
-	memset(k1, 1, sizeof(k1));
-	memset(k2, 2, sizeof(k2));
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, 0xFF), 0xFF);
-	a = radiant_act_pair_radiant(&fa.core, now, k1, RADIANT_ACT_ROUTE_APP,
-				     RADIANT_ACT_ROLE_COORDINATOR, false);
-	zassert_true(a >= 0);
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, 0xFF), a);
-	b = radiant_act_pair_radiant(&fa.core, now, k2, RADIANT_ACT_ROUTE_APP,
-				     RADIANT_ACT_ROLE_COORDINATOR, false);
-	zassert_true(b >= 0);
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, (uint8_t)a), b);
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, (uint8_t)b), b,
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_SAME);
+	zassert_equal(gf.cur, 0xFF);
+	a = coordinator(1);
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_JOINED);
+	zassert_equal(gf.cur, a);
+	zassert_true(eq_gpair_follow_proven(&gf));
+	zassert_false(eq_gpair_follow_proven(&gf), "once");
+	b = coordinator(2);
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_JOINED);
+	zassert_equal(gf.cur, b);
+	zassert_equal(gf.prev, a);
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_SAME,
 		      "still the newest");
 	fa.core.slots[b].used = false;  /* removed */
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, (uint8_t)b), a);
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_BACK);
+	zassert_equal(gf.cur, a);
 	fa.core.slots[a].used = false;
-	zassert_equal(eq_gpair_follow(&seen, &fa.core, (uint8_t)a), 0xFF);
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_NONE);
+	zassert_equal(gf.cur, 0xFF);
+}
+
+/* Owner ruling 105: once the new rear was heard, the old one's slot is never
+ * followed again, also when the new slot is removed: not at once, and not
+ * after a restart (the record is stored). */
+ZTEST(eq_gpair, test_follow_never_goes_back_to_an_old_rear)
+{
+	struct eq_gpair_follow flash;
+	int a = coordinator(1);
+	int b;
+
+	(void)follow();
+	(void)eq_gpair_follow_proven(&gf);
+	b = coordinator(2);
+	zassert_equal(follow(), b);
+	zassert_true(eq_gpair_follow_proven(&gf));
+	flash = gf;                     /* the front restarts */
+	zassert_equal(eq_gpair_follow(&flash, &fa.core), EQ_GPAIR_F_SAME);
+	zassert_equal(flash.cur, b, "not the lowest slot");
+	fa.core.slots[b].used = false;
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_NONE);
+	zassert_not_null(slot_at(&fa, (uint8_t)a), "its slot is still there");
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_SAME);
+	zassert_equal(gf.cur, 0xFF);
+}
+
+/* A grouping made just before the front restarted, its record not stored: the
+ * slot is new to the old record, and followed. And an index given out again
+ * under another key is a new grouping, not the old one. */
+ZTEST(eq_gpair, test_follow_after_a_restart_and_a_reused_index)
+{
+	struct eq_gpair_follow flash;
+	int a = coordinator(1);
+	int b;
+
+	(void)follow();
+	(void)eq_gpair_follow_proven(&gf);
+	flash = gf;
+	b = coordinator(2);
+	zassert_equal(eq_gpair_follow(&flash, &fa.core), EQ_GPAIR_F_JOINED);
+	zassert_equal(flash.cur, b);
+	zassert_equal(flash.prev, a);
+
+	fa.core.slots[a].used = false;
+	zassert_equal(follow(), b);
+	zassert_equal(gf.prev, 0xFF, "the old slot is gone");
+	fa.core.slots[b].used = false;
+	zassert_equal(coordinator(3), a, "the lowest free index");
+	zassert_equal(coordinator(4), b);
+	fa.core.slots[a].used = false;
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_JOINED);
+	zassert_equal(gf.cur, b);
 }
 
 /* Silence: the rear's clock alone, nothing heard. */
@@ -816,7 +929,21 @@ static void link_run(int slots)
 		}
 		if (eq_fwd_member_take(&mem, up, &ulen)) {
 			eq_fwd_primary_hear(&pri, now, up, ulen);
+			if (gp_link) {
+				eq_gpair_hear(&gp, now, FRONT_A, up, ulen);
+			}
 			eq_fwd_member_sent(&mem, true);
+		}
+		if (gp_link && eq_fwd_primary_room(&pri, now) &&
+		    eq_gpair_take(&gp, now, burst) == 24u) {
+			for (uint8_t k = 0; k < 3u; k++) {
+				(void)eq_fwd_member_burst(&mem, &fa.core, now, k,
+							  k == 2u, &burst[8u * k]);
+			}
+			eq_gpair_sent(&gp, now, true);
+		}
+		if (gp_link) {
+			(void)eq_gpair_tick(&gp, now);
 		}
 	}
 }
@@ -826,11 +953,11 @@ static void link_run(int slots)
 #define RUN_SLOTS(ms) ((int)((ms) / SLOT_MS))
 
 /* A regrouping with the same front whose Set Role ran at the front with
- * its answer lost, after the old slot was removed. */
+ * its answer lost. The old slot is still there (owner ruling 105). */
 static void regroup_set_role_lost(struct eq_gpair_old *first)
 {
 	group(first, NULL);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	mem_slot = follow();
 	air(70000, false);              /* the first window is over */
 	zassert_ok(radiant_act_open_window(&fa.core, now,
 					   RADIANT_ACT_WINDOW_APP,
@@ -847,12 +974,11 @@ static void regroup_set_role_lost(struct eq_gpair_old *first)
 		zassert_true(eq_gpair_active(&gp), "state %s",
 			     eq_gpair_state_name(gp.state));
 	}
-	zassert_true(gp.old_removed, "the old slot went first");
+	zassert_not_null(slot_at(&fa, first->slot), "the old slot is untouched");
 	quiet(EQ_GPAIR_ACTION_MS);
 }
 
-/* Finding 04: the answer to Set Role is lost after the old slot was
- * removed. The rear does not discard the new pairing: it keeps it,
+/* Finding 04: the answer to Set Role is lost. The rear does not discard the new pairing: it keeps it,
  * unconfirmed, and the link confirms the slot's role when the front is
  * back before it forwards anything. */
 ZTEST(eq_gpair, test_lost_set_role_answer_is_recovered)
@@ -863,12 +989,13 @@ ZTEST(eq_gpair, test_lost_set_role_answer_is_recovered)
 	regroup_set_role_lost(&first);
 	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED, "state %s",
 		      eq_gpair_state_name(gp.state));
-	zassert_true(eq_gpair_old_gone(&gp));
+	zassert_false(eq_gpair_old_gone(&gp));
+	zassert_equal(eq_gpair_prev_slot(&gp), first.slot, "to go back to");
 	zassert_true(eq_gpair_result(&gp, &res), "the new record is kept");
 	eq_gpair_wipe(&gp);
 	zassert_not_equal(res.slot, first.slot);
-	zassert_is_null(slot_at(&fa, first.slot), "the old slot is gone");
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	zassert_not_null(slot_at(&fa, first.slot), "until it is confirmed");
+	mem_slot = follow();
 	zassert_equal(mem_slot, res.slot, "the front follows the new slot");
 
 	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
@@ -918,9 +1045,7 @@ ZTEST(eq_gpair, test_unconfirmed_needs_no_page_48)
 	uint8_t len;
 
 	regroup_set_role_lost(&first);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	member_follows();
 	eq_fwd_member_poll(&mem, &fa.core, now);
 	while (eq_fwd_member_take(&mem, up, &len)) {
 		eq_fwd_member_sent(&mem, true); /* acknowledged, not kept */
@@ -931,8 +1056,8 @@ ZTEST(eq_gpair, test_unconfirmed_needs_no_page_48)
 	zassert_true(eq_fwd_primary_ready(&pri));
 }
 
-/* Round 4: Set Role never ran, so the front holds no coordinator slot and says
- * nothing. The rear sends it on the link, the front follows, and answers. */
+/* Round 4: Set Role never ran, so the front follows the old slot, or none. The
+ * rear sends it on the link, the front follows, and answers. */
 static void regroup_set_role_never_ran(struct eq_gpair_old *first,
 				       struct eq_gpair_old *res);
 ZTEST(eq_gpair, test_unconfirmed_set_role_goes_on_the_link)
@@ -946,12 +1071,8 @@ ZTEST(eq_gpair, test_unconfirmed_set_role_goes_on_the_link)
 	eq_fwd_primary_session(&pri, sid, true);
 	for (int i = 0; i < RUN_SLOTS(10000) && !eq_fwd_primary_ready(&pri); i++) {
 		link_run(1);
-		if (mem.slot == 0xFFu) {        /* mem_follow() */
-			mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-			if (mem_slot != 0xFFu) {
-				radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-				eq_fwd_member_init(&mem, mem_slot);
-			}
+		if (follow() != mem.slot) {     /* mem_follow() */
+			member_follows();
 		}
 	}
 	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_OK);
@@ -1036,9 +1157,7 @@ ZTEST(eq_gpair, test_set_role_of_the_session_before_is_no_answer)
 	int i;
 
 	regroup_set_role_lost(&first);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	member_follows();
 	unconfirmed_link(&res);
 	pri.rc_done = false;            /* Request Control goes on the link */
 	for (i = 0; i < RUN_SLOTS(5000) && !pri.vr_out; i++) {
@@ -1076,9 +1195,7 @@ ZTEST(eq_gpair, test_unconfirmed_grouping_that_fails_says_so)
 	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED);
 	zassert_true(eq_gpair_result(&gp, &res));
 	eq_gpair_wipe(&gp);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	member_follows();
 	res.key[0] ^= 0x5Au;
 	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
 			    NULL);
@@ -1091,13 +1208,12 @@ ZTEST(eq_gpair, test_unconfirmed_grouping_that_fails_says_so)
 /* ── Owner ruling 41 (2026-12-19): an unconfirmed grouping gives up ────── */
 
 /* A regrouping with the same front whose Set Role never reached the front,
- * after the old slot was removed: the front holds no coordinator slot and
- * its member says nothing upstream. `res` the record the rear keeps. */
+ * so that the front follows the old slot. `res` the record the rear keeps. */
 static void regroup_set_role_never_ran(struct eq_gpair_old *first,
 				       struct eq_gpair_old *res)
 {
 	group(first, NULL);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	mem_slot = follow();
 	air(70000, false);              /* the first window is over */
 	zassert_ok(radiant_act_open_window(&fa.core, now,
 					   RADIANT_ACT_WINDOW_APP,
@@ -1108,23 +1224,21 @@ static void regroup_set_role_never_ran(struct eq_gpair_old *first,
 	lose_set_role = false;
 	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED, "state %s",
 		      eq_gpair_state_name(gp.state));
-	zassert_true(gp.old_removed, "the old slot went first");
+	zassert_equal(eq_gpair_prev_slot(&gp), first->slot);
 	zassert_true(eq_gpair_result(&gp, res));
-	eq_gpair_kept(&gp);
-	eq_gpair_wipe(&gp);
-	zassert_is_null(slot_at(&fa, first->slot));
+	stored();
+	zassert_not_null(slot_at(&fa, first->slot));
 	zassert_equal(slot_at(&fa, res->slot)->role, RADIANT_ACT_ROLE_CONFIG_APP,
 		      "Set Role never ran");
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	zassert_equal(mem_slot, 0xFF, "no coordinator slot to follow");
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	mem_slot = follow();
+	zassert_equal(mem_slot, first->slot, "it follows the old slot");
+	member_follows();
 	eq_fwd_primary_init(&pri, res->key, res->slot, res->devnum, res->end,
 			    NULL, NULL);
 	eq_fwd_primary_verify_role(&pri);
 }
 
-/* The front ran no Set Role: nothing comes upstream, ever. The rear gives
+/* The front is off after that: nothing comes upstream, ever. The rear gives
  * up after EQ_FWD_VERIFY_QUIET_MS of its running time, not one slot
  * before, and says the pairing must be repeated; nothing was forwarded. */
 ZTEST(eq_gpair, test_unconfirmed_silent_front_gives_up_at_60_s)
@@ -1133,6 +1247,7 @@ ZTEST(eq_gpair, test_unconfirmed_silent_front_gives_up_at_60_s)
 	struct eq_gpair_old res;
 
 	regroup_set_role_never_ran(&first, &res);
+	front_off = true;
 	/* the first slot starts the clock: QUIET_MS later is one slot more */
 	link_run(RUN_SLOTS(EQ_FWD_VERIFY_QUIET_MS));
 	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING);
@@ -1158,9 +1273,7 @@ ZTEST(eq_gpair, test_unconfirmed_busy_front_waits_until_the_cap)
 	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED);
 	zassert_true(eq_gpair_result(&gp, &res));
 	eq_gpair_wipe(&gp);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	member_follows();
 	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
 			    NULL);
 	eq_fwd_primary_verify_role(&pri);
@@ -1238,9 +1351,7 @@ ZTEST(eq_gpair, test_unconfirmed_confirmed_in_time_cancels_the_timeout)
 	regroup_set_role_lost(&first);
 	zassert_true(eq_gpair_result(&gp, &res));
 	eq_gpair_wipe(&gp);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
+	member_follows();
 	eq_fwd_primary_init(&pri, res.key, res.slot, res.devnum, res.end, NULL,
 			    NULL);
 	eq_fwd_primary_verify_role(&pri);
@@ -1293,63 +1404,44 @@ ZTEST(eq_gpair, test_unconfirmed_restored_at_boot_starts_the_clock_at_boot)
 		      "%d slots", n);
 }
 
-/* After it gave up the rear clears the record (kind_shifting.c fwd_clear)
- * and keeps the attempt's slot as a leftover: a new grouping with the same
- * front is a first grouping, works, and removes that slot (changed for owner
- * ruling 100; it stayed for an app or the hold before). The member follows
- * the new slot, its listening lock and skipped rears were let go with the
- * old slot, and the link runs with nothing left to confirm. */
-ZTEST(eq_gpair, test_new_grouping_works_after_giving_up)
+/* After it gave up the rear goes back to the old grouping (kind_shifting.c
+ * fwd_swap()), which the front never left: that link runs, and the slot of the
+ * attempt is a leftover. The next grouping works, and removes both. */
+ZTEST(eq_gpair, test_not_confirmed_goes_back_to_the_old_group)
 {
 	struct eq_gpair_old first;
 	struct eq_gpair_old res;
+	struct eq_gpair_old old;
 	struct eq_gpair_old again;
-	struct eq_fwd_lock lock = { .devnum = REAR_DN, .slot = 0xFF };
-	struct eq_fwd_skip skip;
 
-	eq_fwd_skip_init(&skip, now);
 	regroup_set_role_never_ran(&first, &res);
-	/* the front's lock and skip set as the first grouping left them */
-	lock.slot = first.slot;
-	(void)eq_fwd_skip_follow(&skip, first.slot, now);
-	skip.dn[0] = 9999u;
-	skip.n = 1u;
-	/* the old slot removed: the member follows no slot (lst_member_slot) */
-	zassert_true(eq_fwd_lock_follow(&lock, mem_slot),
-		     "the lock went with the old slot");
-	zassert_true(eq_fwd_skip_follow(&skip, mem_slot, now),
-		     "and the rears skipped");
-	zassert_equal(eq_fwd_lock_devnum(&lock, mem_slot, 0u), 0u);
+	zassert_equal(flash_n, 1u, "the old record, to go back to");
 	front_off = true;
 	link_run(RUN_SLOTS(EQ_FWD_VERIFY_QUIET_MS) + 1);
 	zassert_true(eq_fwd_primary_verify_timed_out(&pri));
-	/* the record cleared: no old grouping for the next one, a leftover */
 	res.end = pri.ctl.reserved_end;
+	zassert_true(eq_gpair_left_take(flash_left, &flash_n, res.devnum,
+					first.slot, &old));
+	zassert_mem_equal(old.key, first.key, 16);
 	flash_n = eq_gpair_left_put(flash_left, flash_n, &res);
 	radiant_act_ctl_destroy(&pri.ctl);
-	memset(&pri, 0, sizeof(pri));
+	eq_fwd_primary_init(&pri, old.key, old.slot, old.devnum, old.end, NULL,
+			    NULL);
 	front_off = false;
-
-	group(&again, NULL);
-	zassert_not_equal(again.slot, res.slot);
-	zassert_equal(slot_at(&fa, again.slot)->role,
-		      RADIANT_ACT_ROLE_COORDINATOR);
-	zassert_is_null(slot_at(&fa, res.slot), "the attempt's slot is gone");
-	zassert_equal(flash_n, 0u);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
-	zassert_equal(mem_slot, again.slot, "the member follows the new slot");
-	zassert_false(eq_fwd_lock_follow(&lock, mem_slot), "nothing to let go");
-	zassert_false(eq_fwd_skip_follow(&skip, mem_slot, now),
-		      "no rear skipped under the new slot");
-	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
-	eq_fwd_member_init(&mem, mem_slot);
-	eq_fwd_primary_init(&pri, again.key, again.slot, again.devnum,
-			    again.end, NULL, NULL);
+	member_follows();
 	for (int i = 0; i < 600 && !eq_fwd_primary_ready(&pri); i++) {
 		link_run(1);
 	}
-	zassert_true(eq_fwd_primary_ready(&pri), "the link runs");
-	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_NONE);
+	zassert_true(eq_fwd_primary_ready(&pri), "the old group works");
+	old.end = pri.ctl.reserved_end;
+	air(31000, false);              /* configuration is free again */
+
+	group(&again, &old);
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_equal(slot_at(&fa, again.slot)->role,
+		      RADIANT_ACT_ROLE_COORDINATOR);
+	zassert_equal(flash_n, 0u);
+	zassert_equal(follow(), again.slot);
 }
 
 /* ── Owner ruling 100 (2026-12-22): a failed grouping cleans up ─────────── */
@@ -1379,20 +1471,6 @@ static int64_t clean_done(void)
 			     "the rear is quiet for a few seconds at most");
 	}
 	return now - t0;
-}
-
-/* The rear keeps no key once an action is over. */
-static void no_keys_left(void)
-{
-	static const uint8_t none[sizeof(gp.left)];
-	static const uint8_t zero[32];
-
-	zassert_mem_equal(gp.left, none, sizeof(none));
-	zassert_mem_equal(gp.ctl.k_slot, zero, 16);
-	zassert_mem_equal(gp.old.k_slot, zero, 16);
-	zassert_mem_equal(gp.old_rec.key, zero, 16);
-	zassert_mem_equal(gp.pairer.k_slot, zero, 16);
-	zassert_mem_equal(gp.pairer.scalar, zero, 32);
 }
 
 /* A first grouping fails at each step whose slot the front has confirmed,
@@ -1440,21 +1518,17 @@ ZTEST(eq_gpair, test_failed_grouping_with_a_pending_slot)
 	zassert_equal(radiant_act_used_slots(&fa.core), 0);
 }
 
-/* A regrouping that fails before the old slot is touched, with the new slot
- * confirmed at the front: the new slot goes, the old grouping is as it was,
- * and the front follows it (also when Set Role ran unheard). */
+/* A regrouping that fails with the new slot confirmed at the front: the new
+ * slot goes, the old grouping is as it was, and the front follows it. */
 ZTEST(eq_gpair, test_failed_regrouping_keeps_the_old_one)
 {
 	static const uint32_t deaf[] = {
 		T_BIT(T_STEP_RC_NEW),
-		/* the old slot's steps unheard, then Set Role: the old slot
-		 * was not removed, so this is a failure, not unconfirmed */
-		T_BIT(T_STEP_RC_OLD) | T_BIT(T_STEP_SET_ROLE),
 	};
 	struct eq_gpair_old first;
 
 	group(&first, NULL);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	mem_slot = follow();
 	for (size_t i = 0; i < ARRAY_SIZE(deaf); i++) {
 		air(70000, false);
 		deaf_steps = deaf[i];
@@ -1465,7 +1539,7 @@ ZTEST(eq_gpair, test_failed_regrouping_keeps_the_old_one)
 		zassert_equal(radiant_act_used_slots(&fa.core), 1, "case %u",
 			      (unsigned int)i);
 		zassert_not_null(slot_at(&fa, first.slot));
-		mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+		mem_slot = follow();
 		zassert_equal(mem_slot, first.slot, "the front follows the old");
 		zassert_equal(flash_n, 0u);
 	}
@@ -1491,8 +1565,7 @@ ZTEST(eq_gpair, test_stopped_grouping_removes_its_slot)
 }
 
 /* A stop that comes after the grouping is made and before the caller took it:
- * the front follows the new slot and the old one is gone, so the result
- * stays. Once it is taken a stop has nothing to do. */
+ * the front follows the new slot, so the result stays. Once it is taken a stop has nothing to do. */
 ZTEST(eq_gpair, test_stop_after_the_end_keeps_the_grouping)
 {
 	struct eq_gpair_old first;
@@ -1507,19 +1580,18 @@ ZTEST(eq_gpair, test_stop_after_the_end_keeps_the_grouping)
 		(void)attempt(&first);
 		zassert_equal(gp.state, lost != 0 ? EQ_GPAIR_UNCONFIRMED
 						  : EQ_GPAIR_GROUPED);
-		zassert_true(gp.old_removed);
+		zassert_false(gp.old_removed);
 		zassert_true(eq_gpair_finished(&gp));
 		eq_gpair_cancel(&gp);
 		zassert_true(eq_gpair_finished(&gp));
 		zassert_true(eq_gpair_result(&gp, &res), "thrown away");
 		zassert_not_null(slot_at(&fa, res.slot));
 		zassert_mem_equal(slot_at(&fa, res.slot)->k_slot, res.key, 16);
-		eq_gpair_kept(&gp);
-		eq_gpair_wipe(&gp);
+		stored();
 		zassert_false(eq_gpair_finished(&gp));
 		eq_gpair_cancel(&gp);
 		zassert_false(eq_gpair_active(&gp));
-		zassert_equal(flash_n, 0u);
+		zassert_equal(flash_n, lost != 0 ? 1u : 0u, "the old slot");
 		no_keys_left();
 	}
 }
@@ -1564,7 +1636,7 @@ ZTEST(eq_gpair, test_front_gone_then_the_next_grouping_removes_it)
 	zassert_is_null(slot_at(&fa, left));
 	zassert_equal(radiant_act_used_slots(&fa.core), 1);
 	zassert_equal(flash_n, 0u);
-	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	mem_slot = follow();
 	zassert_equal(mem_slot, res.slot);
 }
 
@@ -1650,7 +1722,6 @@ ZTEST(eq_gpair, test_power_loss)
 	deaf_steps = 0;
 	air(70000, false);
 	group(&second, &first);
-	zassert_true(gp.old_removed, "replaced as the old grouping");
 	zassert_equal(radiant_act_used_slots(&fa.core), 1);
 	zassert_equal(flash_n, 0u);
 }
@@ -1742,10 +1813,12 @@ ZTEST(eq_gpair, test_unconfirmed_is_not_cleaned)
 	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED);
 	zassert_false(eq_gpair_active(&gp), "no clean-up");
 	zassert_true(eq_gpair_result(&gp, &res));
-	zassert_equal(flash_n, 1u, "until the grouping is stored");
-	eq_gpair_kept(&gp);
-	zassert_equal(flash_n, 0u);
+	zassert_equal(flash_n, 2u, "until the grouping is stored");
+	stored();
+	zassert_equal(flash_n, 1u);
+	zassert_equal(flash_left[0].slot, first.slot, "the old slot's");
 	zassert_not_null(slot_at(&fa, res.slot));
+	zassert_not_null(slot_at(&fa, first.slot), "not cleaned either");
 }
 
 /* The list: a front has one pairing in a slot, and a fourth record drops the
@@ -1793,14 +1866,6 @@ static void regroup(struct eq_gpair_old *res, const struct eq_gpair_old *old,
 	zassert_equal(res->devnum, f->devnum);
 }
 
-/* The caller has stored the grouping. */
-static void stored(void)
-{
-	eq_gpair_kept(&gp);
-	eq_gpair_wipe(&gp);
-	no_keys_left();
-}
-
 static void is_left(uint8_t i, const struct eq_gpair_old *r)
 {
 	zassert_true(flash_n > i, "record %u of %u", i, flash_n);
@@ -1810,8 +1875,7 @@ static void is_left(uint8_t i, const struct eq_gpair_old *r)
 	zassert_true(flash_left[i].end >= r->end, "no counter is used twice");
 }
 
-/* The old slot's Request Control never arrives, or its answers are lost, or
- * its removal never arrives: the grouping is made, the old slot is a
+/* The old slot's Request Control never arrives, or its removal: the grouping is made, the old slot is a
  * leftover, and the next grouping removes it. The front refuses a counter it
  * has had, so the removal also shows that the record goes on after those the
  * old slot's own steps used. */
@@ -1820,9 +1884,9 @@ ZTEST(eq_gpair, test_regroup_old_slot_unanswered_goes_next_time)
 	static const struct {
 		uint32_t lost, deaf;
 	} c[] = {
-		{ T_BIT(T_STEP_RC_OLD), 0 },
-		{ 0, T_BIT(T_STEP_RC_OLD) },
-		{ T_BIT(T_STEP_REMOVE_OLD), 0 },
+		{ T_BIT(T_STEP_RC_LEFT), 0 },
+		{ T_BIT(T_STEP_REMOVE_LEFT), 0 },
+		{ T_BIT(T_STEP_REMOVE_LEFT), T_BIT(T_STEP_RC_LEFT) },
 	};
 	struct eq_gpair_old first;
 	struct eq_gpair_old second;
@@ -1845,9 +1909,8 @@ ZTEST(eq_gpair, test_regroup_old_slot_unanswered_goes_next_time)
 		lost_steps = 0;
 		deaf_steps = 0;
 		regroup(&third, &second, false, EQ_GPAIR_GROUPED);
-		zassert_equal(gp.n_removed, 1u, "case %u", (unsigned int)i);
-		zassert_true(gp.old_removed);
 		stored();
+		zassert_equal(gp.n_removed, 2u, "case %u", (unsigned int)i);
 		zassert_is_null(slot_at(&fa, first.slot));
 		zassert_equal(radiant_act_used_slots(&fa.core), 1);
 		zassert_equal(flash_n, 0u);
@@ -1855,68 +1918,88 @@ ZTEST(eq_gpair, test_regroup_old_slot_unanswered_goes_next_time)
 }
 
 /* The removal ran. Its answers all lost, with the tries acknowledged: gone,
- * as for any leftover. Only the first procedure's lost: the next one is
- * refused *out of range*, which says that it is gone, so a lost Set Role is
- * *not confirmed* and never a failure back to the old slot. */
+ * as for any leftover. */
 ZTEST(eq_gpair, test_regroup_old_slot_removed_unheard_is_gone)
 {
 	struct eq_gpair_old first;
 	struct eq_gpair_old second;
 
 	group(&first, NULL);
-	deaf_steps = T_BIT(T_STEP_REMOVE_OLD);
+	deaf_steps = T_BIT(T_STEP_REMOVE_LEFT);
 	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_is_null(slot_at(&fa, first.slot));
 	zassert_equal(flash_n, 0u);
-
-	before(NULL);
-	group(&first, NULL);
-	air(70000, false);
-	zassert_ok(radiant_act_open_window(&fa.core, now,
-					   RADIANT_ACT_WINDOW_APP,
-					   RADIANT_ACT_LOCAL));
-	deaf_steps = T_BIT(T_STEP_REMOVE_OLD) | T_BIT(T_STEP_SET_ROLE);
-	zassert_ok(rear_button(&gp, &first));
-	for (int i = 0; i < 20000 && eq_gpair_running(&gp); i++) {
-		if (gp.step == T_STEP_REMOVE_OLD && gp.step_tries == 4u) {
-			deaf_steps = T_BIT(T_STEP_SET_ROLE);
-		}
-		air(SLOT_MS, false);
-	}
-	zassert_true(gp.old_removed, "out of range: it is not there");
-	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED, "state %s",
-		      eq_gpair_state_name(gp.state));
-	stored();
-	zassert_equal(flash_n, 0u);
 }
 
-/* The rear moves to another front: its slot on the first one is a leftover,
- * untouched until that front is grouped with again. */
-ZTEST(eq_gpair, test_regroup_with_another_front_keeps_the_old_slot)
+/* The rear moves to another front, the old one still in range: its slot there
+ * goes too, but only after the new grouping is made and stored. */
+ZTEST(eq_gpair, test_regroup_with_another_front_frees_the_old_one)
 {
 	struct eq_gpair_old on_a;
 	struct eq_gpair_old on_b;
-	struct eq_gpair_old again;
 
 	group(&on_a, NULL);
 	regroup(&on_b, &on_a, true, EQ_GPAIR_GROUPED);
-	stored();
 	zassert_not_null(slot_at(&fa, on_a.slot));
-	zassert_equal(flash_n, 1u);
-	is_left(0, &on_a);
-
-	regroup(&again, &on_b, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_is_null(slot_at(&fa, on_a.slot));
-	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_equal(follow(), 0xFF, "front A follows nobody");
 	zassert_not_null(slot_at(&fb, on_b.slot));
-	zassert_equal(flash_n, 1u);
-	is_left(0, &on_b);
+	zassert_equal(flash_n, 0u);
 }
 
-/* *Grouped, not confirmed* with a removal that never arrived: the old slot is
- * a leftover beside the grouping, and when the link gives that up (ruling
+/* The old front out of range: its slot is a leftover. It is removed when that
+ * front is heard again (eq_gpair_release()), or at the next grouping with
+ * it. */
+ZTEST(eq_gpair, test_regroup_with_another_front_out_of_range)
+{
+	struct eq_gpair_old on_a;
+	struct eq_gpair_old on_b;
+	struct eq_gpair_old left[EQ_GPAIR_LEFT_MAX];
+
+	for (int heard = 0; heard < 2; heard++) {
+		before(NULL);
+		group(&on_a, NULL);
+		off_air = &fa;
+		regroup(&on_b, &on_a, true, EQ_GPAIR_GROUPED);
+		stored();
+		zassert_not_null(slot_at(&fa, on_a.slot));
+		zassert_equal(flash_n, 1u);
+		is_left(0, &on_a);
+
+		off_air = NULL;
+		if (heard != 0) {
+			memcpy(left, flash_left, sizeof(left));
+			zassert_false(eq_gpair_release(&gp, FRONT_B, &on_b, left,
+						       flash_n, left_flash, NULL),
+				      "nothing left at front B");
+			zassert_true(eq_gpair_release(&gp, FRONT_A, &on_b, left,
+						      flash_n, left_flash, NULL));
+			zassert_equal(eq_gpair_target(&gp), FRONT_A);
+			zassert_false(eq_gpair_finished(&gp));
+			while (eq_gpair_active(&gp)) {
+				air(SLOT_MS, true);
+			}
+			no_keys_left();
+			zassert_equal(gp.state, EQ_GPAIR_GROUPED, "still");
+			zassert_equal(radiant_act_used_slots(&fa.core), 0);
+			zassert_equal(flash_n, 0u);
+		} else {
+			struct eq_gpair_old again;
+
+			off_air = &fb;
+			regroup(&again, &on_b, false, EQ_GPAIR_GROUPED);
+			stored();
+			zassert_equal(radiant_act_used_slots(&fa.core), 1);
+			zassert_equal(flash_n, 1u);
+			is_left(0, &on_b);
+		}
+		zassert_not_null(slot_at(&fb, on_b.slot));
+	}
+}
+
+/* *Grouped, not confirmed*: the old slot is a leftover beside the grouping, and when the link gives that up (ruling
  * 41) both are, for the next grouping to remove. */
 ZTEST(eq_gpair, test_regroup_unconfirmed_keeps_the_old_slot)
 {
@@ -1925,7 +2008,7 @@ ZTEST(eq_gpair, test_regroup_unconfirmed_keeps_the_old_slot)
 	struct eq_gpair_old third;
 
 	group(&first, NULL);
-	lost_steps = T_BIT(T_STEP_REMOVE_OLD) | T_BIT(T_STEP_SET_ROLE);
+	lost_steps = T_BIT(T_STEP_SET_ROLE);
 	regroup(&second, &first, false, EQ_GPAIR_UNCONFIRMED);
 	stored();
 	zassert_equal(flash_n, 1u);
@@ -1934,8 +2017,8 @@ ZTEST(eq_gpair, test_regroup_unconfirmed_keeps_the_old_slot)
 	flash_n = eq_gpair_left_put(flash_left, flash_n, &second);
 	lost_steps = 0;
 	regroup(&third, NULL, false, EQ_GPAIR_GROUPED);
-	zassert_equal(gp.n_removed, 2u);
 	stored();
+	zassert_equal(gp.n_removed, 2u);
 	zassert_equal(radiant_act_used_slots(&fa.core), 1);
 	zassert_not_null(slot_at(&fa, third.slot));
 	zassert_equal(flash_n, 0u);
@@ -1953,7 +2036,6 @@ ZTEST(eq_gpair, test_regroup_power_loss)
 	for (int after = 0; after < 2; after++) {
 		before(NULL);
 		group(&first, NULL);
-		lost_steps = T_BIT(T_STEP_RC_OLD);
 		regroup(&second, &first, false, EQ_GPAIR_GROUPED);
 		memset(&gp, 0, sizeof(gp));
 		zassert_equal(flash_n, 2u);
@@ -1962,10 +2044,8 @@ ZTEST(eq_gpair, test_regroup_power_loss)
 		first.end = flash_left[0].end;  /* as "eq/gfwd" has it */
 		second.end += 640u;             /* the link ran on it */
 
-		lost_steps = 0;
 		regroup(&third, after != 0 ? &second : &first, false,
 			EQ_GPAIR_GROUPED);
-		zassert_true(gp.old_removed);
 		stored();
 		zassert_equal(radiant_act_used_slots(&fa.core), 1);
 		zassert_not_null(slot_at(&fa, third.slot));
@@ -1991,7 +2071,7 @@ ZTEST(eq_gpair, test_regroup_with_a_full_list)
 	group(&first, NULL);
 	flash_n = eq_gpair_left_put(flash_left, 0, &b[0]);
 	flash_n = eq_gpair_left_put(flash_left, flash_n, &b[1]);
-	lost_steps = T_BIT(T_STEP_RC_OLD);
+	lost_steps = T_BIT(T_STEP_RC_LEFT);
 	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_equal(flash_n, 3u);
@@ -1999,7 +2079,9 @@ ZTEST(eq_gpair, test_regroup_with_a_full_list)
 	is_left(1, &b[1]);
 	is_left(2, &first);
 
-	/* the oldest is this front's: removed, and nothing dropped */
+	/* the oldest is this front's: it goes, the slot replaced too, and
+	 * nothing is dropped */
+	lost_steps = 0;
 	flash_left[2] = b[1];
 	flash_left[1] = b[0];
 	flash_left[0] = first;
@@ -2007,16 +2089,17 @@ ZTEST(eq_gpair, test_regroup_with_a_full_list)
 	regroup(&third, &second, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_is_null(slot_at(&fa, first.slot));
-	zassert_equal(flash_n, 3u);
+	zassert_is_null(slot_at(&fa, second.slot));
+	zassert_equal(flash_n, 2u);
 	is_left(0, &b[0]);
 	is_left(1, &b[1]);
-	is_left(2, &second);
 
 	/* three of the other front: the oldest goes */
 	flash_n = 0;
 	for (uint8_t i = 0; i < 3u; i++) {
 		flash_n = eq_gpair_left_put(flash_left, flash_n, &b[i]);
 	}
+	lost_steps = T_BIT(T_STEP_RC_LEFT);
 	regroup(&first, &third, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_equal(flash_n, 3u);
@@ -2035,7 +2118,7 @@ ZTEST(eq_gpair, test_leftover_counters_are_stored_before_use)
 	struct eq_gpair_old was;
 
 	group(&first, NULL);
-	lost_steps = T_BIT(T_STEP_RC_OLD);
+	lost_steps = T_BIT(T_STEP_RC_LEFT);
 	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_equal(flash_n, 1u);
@@ -2049,9 +2132,468 @@ ZTEST(eq_gpair, test_leftover_counters_are_stored_before_use)
 	zassert_mem_equal(&flash_left[0], &was, sizeof(was));
 
 	flash_fails = false;
+	(void)follow();
 	regroup(&second, &third, false, EQ_GPAIR_GROUPED);
 	stored();
 	zassert_is_null(slot_at(&fa, first.slot));
-	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	/* and the one whose record no flash took: it can command nobody */
+	zassert_equal(radiant_act_used_slots(&fa.core), 2);
+	zassert_equal(follow(), second.slot);
 	zassert_equal(flash_n, 0u);
+}
+
+/* ── Owner ruling 105 (2026-12-23): confirm the new one first ───────────── */
+
+/* The rear's link on `rec`, for `ms`: true when it is ready. */
+static bool link_works(struct eq_gpair_old *rec, int64_t ms)
+{
+	bool ready;
+
+	eq_fwd_primary_init(&pri, rec->key, rec->slot, rec->devnum, rec->end,
+			    NULL, NULL);
+	member_follows();
+	for (int i = 0; i < RUN_SLOTS(ms) && !eq_fwd_primary_ready(&pri); i++) {
+		link_run(1);
+	}
+	ready = eq_fwd_primary_ready(&pri);
+	rec->end = pri.ctl.reserved_end;
+	return ready;
+}
+
+/* Riders (levers) in the front's table until an app has room `room`. */
+static void riders(uint8_t room)
+{
+	uint8_t key[16];
+
+	for (uint8_t i = 0; i < 16u && radiant_act_room_for(
+		     &fa.core, RADIANT_ACT_ROLE_CONFIG_APP) > room; i++) {
+		memset(key, 0x30 + i, sizeof(key));
+		zassert_true(radiant_act_pair_radiant(&fa.core, now, key,
+						      RADIANT_ACT_ROUTE_APP,
+						      RADIANT_ACT_ROLE_RIDER,
+						      false) >= 0);
+	}
+	zassert_equal(radiant_act_room_for(&fa.core, RADIANT_ACT_ROLE_CONFIG_APP),
+		      room);
+}
+
+/* A regrouping that ends early, at each point it can: the old slot is there,
+ * the front follows it, and the old link runs. Nothing of the attempt stays. */
+ZTEST(eq_gpair, test_failure_at_every_step_keeps_the_old_group)
+{
+	enum { NO_WINDOW, KEYS_SILENT, RC_LOST, RC_UNHEARD, JOIN_GONE, STOP_KEYS,
+	       STOP_JOIN, STOP_ROLE, ROLE_REFUSED, KEYS_RESTART, N };
+	struct eq_gpair_old first;
+
+	for (int c = 0; c < N; c++) {
+		bool done = false;
+
+		before(NULL);
+		group(&first, NULL);
+		zassert_true(link_works(&first, 5000));
+		(void)eq_gpair_follow_proven(&gf);
+		air(70000, false);
+		if (c != NO_WINDOW) {
+			zassert_ok(radiant_act_open_window(
+				&fa.core, now, RADIANT_ACT_WINDOW_APP,
+				RADIANT_ACT_LOCAL));
+		}
+		lost_steps = c == RC_LOST ? T_BIT(T_STEP_RC_NEW) : 0u;
+		deaf_steps = c == RC_UNHEARD ? T_BIT(T_STEP_RC_NEW) : 0u;
+		zassert_ok(rear_button(&gp, &first));
+		for (int i = 0; i < 20000 && eq_gpair_running(&gp); i++) {
+			bool keys = gp.state == EQ_GPAIR_EXCHANGING;
+			bool join = gp.state == EQ_GPAIR_JOINING && gp.step_out;
+			bool role = join && gp.step == T_STEP_SET_ROLE;
+
+			if (done) {
+				/* once */
+			} else if (c == KEYS_SILENT && keys) {
+				front_gone = done = true;
+			} else if (c == JOIN_GONE && join) {
+				front_gone = done = true;
+			} else if (c == STOP_KEYS && keys) {
+				eq_gpair_cancel(&gp);
+				done = true;
+			} else if ((c == STOP_JOIN && join) ||
+				   (c == STOP_ROLE && role)) {
+				eq_gpair_cancel(&gp);
+				done = true;
+			} else if (c == ROLE_REFUSED && join &&
+				   !slot_at(&fa, gp.ctl.slot)->pending) {
+				fa.core.slots[gp.ctl.slot].role =
+					RADIANT_ACT_ROLE_HEAD_UNIT;
+				done = true;
+			} else if (c == KEYS_RESTART && keys) {
+				radiant_act_power_loss(&fa.core, now, 0);
+				radiant_act_new_session(&fa.core, 0);
+				done = true;
+			}
+			(void)follow();
+			if (eq_gpair_running(&gp)) {
+				air(SLOT_MS, false);
+			}
+		}
+		zassert_false(eq_gpair_running(&gp), "case %d", c);
+		zassert_true(gp.state == EQ_GPAIR_FAILED ||
+				     gp.state == EQ_GPAIR_NO_WINDOW,
+			     "case %d: %s", c, eq_gpair_state_name(gp.state));
+		zassert_false(eq_gpair_old_gone(&gp), "case %d", c);
+		(void)clean_done();
+		no_keys_left();
+		front_gone = false;
+		air(RADIANT_ACT_PAIR_PENDING_MS, false);
+		zassert_not_null(slot_at(&fa, first.slot), "case %d", c);
+		zassert_mem_equal(slot_at(&fa, first.slot)->k_slot, first.key, 16);
+		zassert_equal(follow(), first.slot, "case %d", c);
+		zassert_equal(radiant_act_used_slots(&fa.core), 1u + flash_n,
+			      "case %d: a slot nobody knows", c);
+		first.end += 64u;       /* as "eq/gfwd" has it */
+		zassert_true(link_works(&first, 5000), "case %d", c);
+	}
+}
+
+/* The front restarts in the join: its slot is confirmed and stored, so the
+ * grouping goes on under the new session. The rear restarts there: the old
+ * group is what it has stored, and the attempt's slot is a leftover. */
+ZTEST(eq_gpair, test_a_restart_in_the_join)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+
+	for (int rear_too = 0; rear_too < 2; rear_too++) {
+		before(NULL);
+		group(&first, NULL);
+		zassert_true(link_works(&first, 5000));
+		(void)eq_gpair_follow_proven(&gf);
+		air(70000, false);
+		zassert_ok(radiant_act_open_window(&fa.core, now,
+						   RADIANT_ACT_WINDOW_APP,
+						   RADIANT_ACT_LOCAL));
+		zassert_ok(rear_button(&gp, &first));
+		for (int i = 0; i < 20000 && !(gp.state == EQ_GPAIR_JOINING &&
+					       gp.step_out); i++) {
+			air(SLOT_MS, false);
+		}
+		if (rear_too != 0) {
+			memset(&gp, 0, sizeof(gp));
+			air(70000, false);
+			zassert_equal(follow(), first.slot);
+			first.end += 64u;
+			zassert_true(link_works(&first, 5000));
+			zassert_equal(flash_n, 1u, "the attempt's slot");
+			continue;
+		}
+		radiant_act_power_loss(&fa.core, now, 0);
+		radiant_act_new_session(&fa.core, 0);
+		until_done(EQ_GPAIR_ACTION_MS, false);
+		zassert_equal(gp.state, EQ_GPAIR_GROUPED);
+		zassert_true(eq_gpair_result(&gp, &second));
+		stored();
+		zassert_is_null(slot_at(&fa, first.slot));
+		zassert_equal(follow(), second.slot);
+		zassert_true(link_works(&second, 5000));
+	}
+}
+
+/* Set Role never ran and the attempt is given up: the front kept following the
+ * old slot all the time (nothing to come back from). It ran, and the new slot
+ * is removed: the front goes back by itself. */
+ZTEST(eq_gpair, test_front_goes_back_when_the_new_slot_goes)
+{
+	struct eq_gpair_old first;
+
+	group(&first, NULL);
+	zassert_true(link_works(&first, 5000));
+	zassert_true(eq_gpair_follow_proven(&gf));
+	air(70000, false);
+	/* another rear, which holds no slot here: Set Role ran, unheard */
+	deaf_steps = T_BIT(T_STEP_SET_ROLE);
+	zassert_equal(attempt(NULL), EQ_GPAIR_FAILED);
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_JOINED);
+	(void)clean_done();
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_BACK);
+	zassert_equal(gf.cur, first.slot);
+	first.end += 64u;
+	zassert_true(link_works(&first, 5000), "the old rear shifts again");
+}
+
+/* Room for one slot, which the front keeps for its app: Set Role is refused.
+ * An older leftover of this rear makes the room, and the old grouping's slot
+ * is not touched before the new one is made. */
+ZTEST(eq_gpair, test_nearly_full_table_leftover_goes_first)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+
+	group(&first, NULL);
+	lost_steps = T_BIT(T_STEP_RC_LEFT);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	stored();
+	lost_steps = 0;
+	zassert_equal(flash_n, 1u);
+	air(70000, false);
+	riders(1);
+	lost_steps = T_BIT(T_STEP_RC_OLD) | T_BIT(T_STEP_REMOVE_OLD);
+	regroup(&third, &second, false, EQ_GPAIR_GROUPED);
+	zassert_false(gp.old_removed);
+	zassert_equal(gp.n_removed, 1u);
+	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_not_null(slot_at(&fa, second.slot), "works until now");
+	stored();
+	zassert_is_null(slot_at(&fa, second.slot));
+	zassert_equal(follow(), third.slot);
+}
+
+/* The same with no leftover: only the old slot can make the room. It goes
+ * first in this one case, after it answered its key; no other slot does. */
+ZTEST(eq_gpair, test_nearly_full_table_old_slot_goes_first)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	uint8_t used;
+
+	group(&first, NULL);
+	air(70000, false);
+	riders(1);
+	used = radiant_act_used_slots(&fa.core);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	zassert_true(gp.old_removed);
+	stored();
+	zassert_equal(radiant_act_used_slots(&fa.core), used, "the riders stay");
+	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_equal(slot_at(&fa, second.slot)->role,
+		      RADIANT_ACT_ROLE_COORDINATOR);
+	zassert_equal(flash_n, 0u);
+
+	/* its removal unheard, then *out of range*: gone, so a lost Set Role
+	 * after it is *not confirmed*, with nothing to go back to */
+	before(NULL);
+	group(&first, NULL);
+	air(70000, false);
+	riders(1);
+	zassert_ok(radiant_act_open_window(&fa.core, now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	deaf_steps = T_BIT(T_STEP_REMOVE_OLD);
+	zassert_ok(rear_button(&gp, &first));
+	for (int i = 0; i < 20000 && eq_gpair_running(&gp); i++) {
+		if (gp.step == T_STEP_REMOVE_OLD && gp.step_tries == 4u) {
+			deaf_steps = T_BIT(T_STEP_SET_ROLE);
+		}
+		air(SLOT_MS, false);
+	}
+	zassert_true(gp.old_removed, "out of range: it is not there");
+	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED, "state %s",
+		      eq_gpair_state_name(gp.state));
+	zassert_equal(eq_gpair_prev_slot(&gp), 0xFF);
+	stored();
+	zassert_equal(flash_n, 0u);
+}
+
+/* The old slot does not answer its key, or the table has no room at all (room
+ * 0, refused before any key): *table full*, the old group works on. */
+ZTEST(eq_gpair, test_full_table_keeps_the_old_group)
+{
+	struct eq_gpair_old first;
+	uint8_t used;
+
+	for (uint8_t room = 0; room < 2u; room++) {
+		before(NULL);
+		group(&first, NULL);
+		air(70000, false);
+		riders(1);
+		if (room == 0u) {
+			uint8_t key[16];
+
+			memset(key, 0x77, sizeof(key));
+			zassert_true(radiant_act_pair_radiant(
+				&fa.core, now, key, RADIANT_ACT_ROUTE_APP,
+				RADIANT_ACT_ROLE_CONFIG_APP, false) >= 0);
+		}
+		used = radiant_act_used_slots(&fa.core);
+		lost_steps = T_BIT(T_STEP_RC_OLD);
+		zassert_equal(attempt(&first), EQ_GPAIR_TABLE_FULL);
+		zassert_false(eq_gpair_old_gone(&gp));
+		(void)clean_done();
+		zassert_equal(radiant_act_used_slots(&fa.core), used);
+		zassert_not_null(slot_at(&fa, first.slot));
+		zassert_equal(follow(), first.slot);
+		first.end += 64u;
+		zassert_true(link_works(&first, 5000), "room %u", room);
+	}
+}
+
+/* The old slot was not reached on the search channel: it goes over the link,
+ * whose member follows the new slot and refuses the old one anything else. Its
+ * own answer to the removal comes back, under the key that is gone. */
+ZTEST(eq_gpair, test_old_slot_goes_over_the_link)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old left[EQ_GPAIR_LEFT_MAX];
+	int64_t t0;
+
+	group(&first, NULL);
+	(void)follow();
+	lost_steps = T_BIT(T_STEP_RC_LEFT);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_equal(flash_n, 1u);
+	zassert_true(link_works(&second, 5000));
+	memcpy(left, flash_left, sizeof(left));
+	zassert_true(eq_gpair_release(&gp, FRONT_A, &second, left, flash_n,
+				      left_flash, NULL));
+	eq_gpair_linked(&gp, now, fa.core.session_id);
+	eq_fwd_primary_sent(&pri, now, true);   /* its Request Control ended */
+	gp_link = true;
+	t0 = now;
+	while (eq_gpair_active(&gp)) {
+		link_run(1);
+	}
+	zassert_true(now - t0 < 1000, "answered, %d ms", (int)(now - t0));
+	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_equal(flash_n, 0u);
+	zassert_equal(follow(), second.slot);
+	zassert_true(eq_fwd_primary_ready(&pri), "the link runs on");
+	no_keys_left();
+}
+
+/* Another rear takes the front over while the old one is near and sends. The
+ * front runs nothing for the old one: its commands and Request Control are
+ * refused, it cannot make itself the primary again, and it learns that and
+ * stops. What it may do is give its slot back. */
+ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
+{
+	static const uint8_t role[] = { RADIANT_ACT_OP_SET_ROLE, 0,
+					RADIANT_ACT_ROLE_COORDINATOR };
+	struct eq_gpair_old old_rear;
+	struct eq_gpair_old new_rear;
+	uint8_t body[4];
+	uint8_t burst[24];
+	uint32_t counter;
+	uint32_t bursts;
+	uint8_t gear;
+
+	group(&old_rear, NULL);
+	zassert_true(link_works(&old_rear, 5000));
+	(void)eq_gpair_follow_proven(&gf);
+	air(70000, false);
+	flash_n = 0;                    /* the new rear's own flash */
+	group(&new_rear, NULL);
+	zassert_not_equal(new_rear.slot, old_rear.slot);
+	member_follows();
+	zassert_equal(mem.slot, new_rear.slot);
+	mem.strange = true;             /* on the old rear's channel */
+
+	/* its link was ready, with control of this very session */
+	zassert_true(eq_fwd_primary_ready(&pri));
+	gear = fa.gc.gear;
+	zassert_equal(radiant_act_shifting_shift_body(1u, 1, 0xFFu, body), 3u);
+	zassert_ok(radiant_act_ctl_command(&pri.ctl, now, body, 3u,
+					   radiant_act_max_age_code(1000), burst,
+					   &counter));
+	for (uint8_t k = 0; k < 3u; k++) {
+		const struct radiant_act_proc *p = eq_fwd_member_burst(
+			&mem, &fa.core, now, k, k == 2u, &burst[8u * k]);
+
+		if (k == 2u) {
+			zassert_not_null(p);
+			zassert_equal(p->state, RADIANT_ACT_REJECTED);
+			zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
+		}
+	}
+	zassert_equal(fa.gc.gear, gear);
+	zassert_equal(mem.n.foreign, 1u);
+	zassert_equal(slot_at(&fa, old_rear.slot)->role,
+		      RADIANT_ACT_ROLE_COORDINATOR, "its slot is as it was");
+
+	/* it starts again, and asks for control: refused, and it stops */
+	old_rear.end = pri.ctl.reserved_end;
+	eq_fwd_primary_init(&pri, old_rear.key, old_rear.slot, old_rear.devnum,
+			    old_rear.end, NULL, NULL);
+	eq_fwd_primary_session(&pri, fa.core.session_id, false);
+	for (int i = 0; i < RUN_SLOTS(5000) && !eq_fwd_primary_taken(&pri); i++) {
+		link_run(1);
+	}
+	zassert_true(eq_fwd_primary_taken(&pri), "it knows");
+	zassert_false(eq_fwd_primary_ready(&pri));
+	bursts = pri.n.sent;
+	front_off = true;
+	link_run(RUN_SLOTS(120000));
+	front_off = false;
+	zassert_equal(pri.n.sent, bursts, "and sends nothing more");
+
+	/* Set Role of a slot of its own, from its channel: not even run */
+	memcpy(body, role, sizeof(role));
+	body[1] = old_rear.slot;
+	zassert_ok(radiant_act_ctl_command(&pri.ctl, now, body, sizeof(role),
+					   radiant_act_max_age_code(1000), burst,
+					   &counter));
+	for (uint8_t k = 0; k < 3u; k++) {
+		zassert_is_null(eq_fwd_member_burst(&mem, &fa.core, now, k,
+						    k == 2u, &burst[8u * k]));
+	}
+	zassert_equal(follow(), new_rear.slot);
+
+	/* it is grouped elsewhere: it may free its slot */
+	body[0] = RADIANT_ACT_OP_REMOVE_CONTROLLER;
+	body[1] = old_rear.slot;
+	air(31000, false);
+	zassert_ok(radiant_act_ctl_command(&pri.ctl, now, body, 2u,
+					   radiant_act_max_age_code(1000), burst,
+					   &counter));
+	for (uint8_t k = 0; k < 3u; k++) {
+		(void)eq_fwd_member_burst(&mem, &fa.core, now, k, k == 2u,
+					  &burst[8u * k]);
+	}
+	zassert_is_null(slot_at(&fa, old_rear.slot));
+	zassert_equal(follow(), new_rear.slot);
+	mem.strange = false;
+	zassert_true(link_works(&new_rear, 5000), "the new rear shifts it");
+}
+
+static void page48(uint32_t session, uint8_t out[8])
+{
+	struct radiant_act_p48 p = { .kind = RADIANT_ACT_KIND_GEAR_CHANGER,
+				     .session_id = session };
+
+	radiant_act_p48_encode(&p, out);
+}
+
+/* The front of the grouping before, still in range, says its page 48 on this
+ * rear's channel. It names no front, so both sessions are asked: the grouping
+ * is not lost to it, and the rear learns that an old front is near. */
+ZTEST(eq_gpair, test_old_front_in_range_does_not_take_the_link)
+{
+	struct eq_gpair_old res;
+	uint8_t page[8];
+
+	group(&res, NULL);
+	zassert_true(link_works(&res, 5000));
+	page48(fa.core.session_id ^ 0x00123456u, page);
+	eq_fwd_primary_hear(&pri, now, page, 8u);
+	for (int i = 0; i < RUN_SLOTS(20000) && !pri.stranger_seen; i++) {
+		link_run(1);
+	}
+	zassert_true(pri.stranger_seen);
+	for (int i = 0; i < RUN_SLOTS(5000) && !eq_fwd_primary_ready(&pri); i++) {
+		link_run(1);
+	}
+	zassert_true(eq_fwd_primary_ready(&pri), "the own front's session");
+	zassert_equal(pri.ctl.session_id, fa.core.session_id);
+	eq_fwd_primary_hear(&pri, now, page, 8u);
+	link_run(10);
+	zassert_true(eq_fwd_primary_ready(&pri), "known: not asked again");
+
+	/* the own front restarts: a new session, found the same way */
+	radiant_act_new_session(&fa.core, 0);
+	for (int i = 0; i < RUN_SLOTS(20000) &&
+			(pri.ctl.session_id != fa.core.session_id ||
+			 !eq_fwd_primary_ready(&pri)); i++) {
+		link_run(1);
+	}
+	zassert_equal(pri.ctl.session_id, fa.core.session_id);
+	zassert_true(eq_fwd_primary_ready(&pri));
 }

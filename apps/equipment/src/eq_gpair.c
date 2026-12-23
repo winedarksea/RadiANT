@@ -18,7 +18,8 @@
 
 enum step {
 	STEP_RC_NEW = 0,        /* Request Control: confirms the slot */
-	STEP_RC_OLD,            /* the old slot still answers its key */
+	STEP_RC_OLD,            /* for want of room: the old slot still
+				 * answers its key */
 	STEP_REMOVE_OLD,        /* Remove Controller of it, from the new slot */
 	STEP_SET_ROLE,          /* the new slot becomes the coordinator */
 	STEP_REMOVE_SELF,       /* failed: the new slot removes itself */
@@ -54,6 +55,8 @@ void eq_gpair_wipe(struct eq_gpair *g)
 	g->ctl_on = false;
 	g->old_on = false;
 	g->resend = false;
+	g->other = 0u;
+	g->away = false;
 }
 
 static struct radiant_act_ctl *step_ctl(struct eq_gpair *g);
@@ -213,6 +216,24 @@ static void side_start(struct eq_gpair *g, const struct eq_gpair_old *rec,
 	}
 }
 
+/* The keys that are over; the pairer keeps who the front is. */
+static void wipe_exchange(struct eq_gpair *g)
+{
+	radiant_sec_wipe(g->pairer.scalar, sizeof(g->pairer.scalar));
+	radiant_sec_wipe(g->pairer.k_slot, sizeof(g->pairer.k_slot));
+	radiant_sec_wipe(&g->pairer.root, sizeof(g->pairer.root));
+	radiant_sec_wipe(g->pairer.root_chunks, sizeof(g->pairer.root_chunks));
+	radiant_sec_wipe(&g->old_rec, sizeof(g->old_rec));
+}
+
+static void clean_begin(struct eq_gpair *g)
+{
+	g->cleaning = true;
+	g->clean_timed = false;
+	g->self_asked = false;
+	g->left_i = 0;
+}
+
 static void clean_end(struct eq_gpair *g)
 {
 	g->n_kept = g->n_left < EQ_GPAIR_LEFT_MAX ? g->n_left : EQ_GPAIR_LEFT_MAX;
@@ -231,23 +252,77 @@ static bool left_find(struct eq_gpair *g)
 }
 
 static int old_persist(void *user, uint32_t end);
+static void finish(struct eq_gpair *g, enum eq_gpair_state st);
 
-/* Remove the next leftover; after the last one the clean-up ends, or the join
- * goes on with the old grouping's slot, which has worked until here. */
+/* The old grouping is with the front of the new one. */
+static bool old_here(const struct eq_gpair *g)
+{
+	return g->have_old && g->old_rec.devnum == g->ctl.devnum;
+}
+
+/* The clean-up is over at this front: on to the one it was grouped with
+ * before, or the end. */
+static void clean_next(struct eq_gpair *g)
+{
+	side_end(g);
+	if (g->other != 0u) {
+		g->pairer.devnum = g->other;
+		g->pairer.have_devnum = true;
+		g->other = 0u;
+		g->away = true;
+		g->away_heard = false;
+		g->have_session = false;
+		g->asked_t = 0;
+		clean_begin(g);
+		if (left_find(g)) {
+			side_start(g, &g->left[g->left_i], left_persist);
+			next_step(g, STEP_RC_LEFT);
+			return;
+		}
+	}
+	clean_end(g);
+}
+
+/* Set Role needs room, and no leftover is left to go: the old grouping's slot,
+ * the last thing that is this rear's to remove, and only when it answers. */
+static void room_old(struct eq_gpair *g)
+{
+	if (g->fit < 2u && old_here(g) && g->old_rec.slot != g->ctl.slot) {
+		g->fit = 2u;
+		side_start(g, &g->old_rec, old_persist);
+		next_step(g, STEP_RC_OLD);
+	} else {
+		finish(g, EQ_GPAIR_TABLE_FULL);
+	}
+}
+
+/* Remove the next leftover; after the last one the clean-up ends, or Set Role
+ * goes again with the room they made. */
 static void left_next(struct eq_gpair *g)
 {
 	if (left_find(g)) {
 		side_start(g, &g->left[g->left_i], left_persist);
 		next_step(g, STEP_RC_LEFT);
 	} else if (g->cleaning) {
-		clean_end(g);
-	} else if (g->have_old && g->old_rec.devnum == g->ctl.devnum &&
-		   g->old_rec.slot != g->ctl.slot) {
-		side_start(g, &g->old_rec, old_persist);
-		next_step(g, STEP_RC_OLD);
-	} else {
+		clean_next(g);
+	} else if (g->n_removed != g->fit_n) {
 		side_end(g);
 		next_step(g, STEP_SET_ROLE);
+	} else {
+		room_old(g);
+	}
+}
+
+/* The front checks the room it keeps (12.20): this slot would take its app's. */
+static void make_room(struct eq_gpair *g)
+{
+	if (g->fit == 0u) {
+		g->fit = 1u;
+		g->fit_n = g->n_removed;
+		g->left_i = 0;
+		left_next(g);
+	} else {
+		room_old(g);
 	}
 }
 
@@ -285,20 +360,104 @@ static void finish(struct eq_gpair *g, enum eq_gpair_state st)
 		eq_gpair_wipe(g);
 		return;
 	}
-	/* the keys that are over; the pairer keeps who the front is */
-	radiant_sec_wipe(g->pairer.scalar, sizeof(g->pairer.scalar));
-	radiant_sec_wipe(g->pairer.k_slot, sizeof(g->pairer.k_slot));
-	radiant_sec_wipe(&g->pairer.root, sizeof(g->pairer.root));
-	radiant_sec_wipe(g->pairer.root_chunks, sizeof(g->pairer.root_chunks));
-	radiant_sec_wipe(&g->old_rec, sizeof(g->old_rec));
-	g->cleaning = true;
-	g->clean_timed = false;
-	g->self_asked = false;
+	wipe_exchange(g);
+	clean_begin(g);
 	if (g->left_new) {
 		next_step(g, STEP_REMOVE_SELF);
 	} else {
 		left_next(g);
 	}
+}
+
+uint8_t eq_gpair_prev_slot(const struct eq_gpair *g)
+{
+	return g->state == EQ_GPAIR_UNCONFIRMED && g->old_kept && old_here(g)
+		       ? g->old_rec.slot
+		       : 0xFFu;
+}
+
+void eq_gpair_after(struct eq_gpair *g)
+{
+	bool clean = g->state == EQ_GPAIR_GROUPED && !g->left_new;
+
+	if (!eq_gpair_finished(g)) {
+		return;
+	}
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+	clean = clean && (g->test & EQ_GPAIR_TEST_OLD) == 0u;
+#endif
+	if (!clean) {
+		/* not confirmed: the old slot may have to work again. Not
+		 * stored: the old record is the one a restart finds */
+		eq_gpair_wipe(g);
+		return;
+	}
+	g->other = g->have_old && !old_here(g) ? g->old_rec.devnum : 0u;
+	wipe_exchange(g);
+	radiant_act_ctl_destroy(&g->ctl);
+	g->ctl_on = false;
+	clean_begin(g);
+	left_next(g);
+}
+
+bool eq_gpair_release(struct eq_gpair *g, uint16_t devnum,
+		      const struct eq_gpair_old *cur,
+		      const struct eq_gpair_old *left, uint8_t n,
+		      eq_gpair_persist_left_t persist, void *user)
+{
+	enum eq_gpair_state st = g->state;
+
+	if (eq_gpair_active(g) || eq_gpair_finished(g)) {
+		return false;
+	}
+	eq_gpair_wipe(g);
+	memset(g, 0, sizeof(*g));
+	g->state = st;
+	if (cur != NULL) {
+		g->have_old = true;
+		g->old_rec = *cur;
+	}
+	eq_gpair_leftovers(g, left, n, persist, user);
+	g->have_old = false;
+	radiant_sec_wipe(&g->old_rec, sizeof(g->old_rec));
+	g->other = devnum;
+	clean_next(g);
+	return g->cleaning;
+}
+
+void eq_gpair_linked(struct eq_gpair *g, int64_t now, uint32_t session_id)
+{
+	if (!g->away) {
+		return;
+	}
+	g->away_heard = true;
+	g->clean_timed = true;
+	g->clean_t0 = now;
+	g->heard_t = now;
+	g->have_session = true;
+	g->session_id = session_id;
+	if (g->old_on) {
+		(void)radiant_act_ctl_set_session(&g->old, session_id);
+	}
+}
+
+uint16_t eq_gpair_target(const struct eq_gpair *g)
+{
+	return g->away ? g->pairer.devnum : 0u;
+}
+
+bool eq_gpair_left_take(struct eq_gpair_old *left, uint8_t *n, uint16_t devnum,
+			uint8_t slot, struct eq_gpair_old *out)
+{
+	for (uint8_t i = *n; i-- > 0u;) {
+		if (left[i].devnum == devnum &&
+		    (slot == 0xFFu || left[i].slot == slot)) {
+			*out = left[i];
+			left_drop(left, n, i);
+			return true;
+		}
+	}
+	return false;
 }
 
 void eq_gpair_cancel(struct eq_gpair *g)
@@ -537,13 +696,15 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		if (!ok) {
 			finish(g, EQ_GPAIR_FAILED);
 		} else {
-			left_next(g);
+			next_step(g, STEP_SET_ROLE);
 		}
 		break;
 	case STEP_RC_OLD:
-		/* refused: not removed now; the grouping goes on, and the
-		 * slot is a leftover (ruling 102) */
-		next_step(g, ok ? STEP_REMOVE_OLD : STEP_SET_ROLE);
+		if (ok) {
+			next_step(g, STEP_REMOVE_OLD);
+		} else {
+			finish(g, EQ_GPAIR_TABLE_FULL); /* it stays */
+		}
 		break;
 	case STEP_REMOVE_OLD:
 		/* *out of range*: the front holds no such slot. An earlier
@@ -564,9 +725,7 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 			    g->step_procs > 1u);
 		if (state == RADIANT_ACT_REJECTED &&
 		    reason == RADIANT_ACT_R_CONTROLLERS_FULL) {
-			/* the front checks the room it keeps (12.20): this
-			 * slot would take its app's room, and goes again */
-			finish(g, EQ_GPAIR_TABLE_FULL);
+			make_room(g);
 		} else if (!ok) {
 			finish(g, EQ_GPAIR_FAILED);
 		} else {
@@ -594,8 +753,7 @@ static void step_gave_up(struct eq_gpair *g)
 {
 	switch (g->step) {
 	case STEP_RC_OLD:
-		/* the old slot stays: a leftover (ruling 102) */
-		next_step(g, STEP_SET_ROLE);
+		finish(g, EQ_GPAIR_TABLE_FULL); /* the old slot stays */
 		break;
 	case STEP_REMOVE_OLD:
 		/* it may have run with its answer lost; it counts as gone when
@@ -606,10 +764,11 @@ static void step_gave_up(struct eq_gpair *g)
 		break;
 	case STEP_SET_ROLE:
 		/* it may have run with its answer lost, and the front then
-		 * follows the new slot: with the old one gone, or perhaps gone,
-		 * the new record is kept and confirmed when the front is back
-		 * (review finding 04) */
-		if (g->old_gone) {
+		 * follows the new slot. At the front of the old grouping, which
+		 * may then no longer work, the new record is kept and
+		 * confirmed when the front is back (review finding 04). At
+		 * another front the old grouping works, and is kept */
+		if (old_here(g)) {
 			side_end(g);
 			finish(g, EQ_GPAIR_UNCONFIRMED);
 		} else {
@@ -660,6 +819,10 @@ void eq_gpair_hear(struct eq_gpair *g, int64_t now, uint16_t devnum,
 		return;
 	}
 	g->heard_t = now;
+	if (g->away && !g->away_heard) {
+		g->away_heard = true;
+		g->clean_t0 = now;
+	}
 	if (len == 8u && data[0] == RADIANT_ACT_PAGE_DISCOVERY) {
 		struct radiant_act_p48 p48;
 
@@ -791,10 +954,6 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 	if (g->cleaning && (g->test & EQ_GPAIR_TEST_SILENT) != 0u) {
 		return 0u;
 	}
-	if ((g->test & EQ_GPAIR_TEST_OLD) != 0u && g->step == STEP_RC_OLD) {
-		step_gave_up(g);        /* as if nothing had answered */
-		return 0u;
-	}
 #endif
 	ctl = step_ctl(g);
 	if (g->resend) {
@@ -912,15 +1071,20 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 							 : EQ_GPAIR_FAILED);
 	}
 	if (g->cleaning) {
+		bool look = g->away && !g->away_heard; /* not found yet */
+
 		if (!g->clean_timed) {
 			g->clean_timed = true;
 			g->clean_t0 = now;
 			g->heard_t = now;
 		}
 		/* what is left stays stored for the next grouping */
-		if (now - g->clean_t0 >= EQ_GPAIR_CLEAN_MS ||
-		    now - g->heard_t >= EQ_GPAIR_CLEAN_SILENT_MS) {
-			clean_end(g);
+		if (now - g->clean_t0 >= (look ? EQ_GPAIR_OTHER_MS
+					  : g->away || g->state == EQ_GPAIR_GROUPED
+						  ? EQ_GPAIR_AFTER_MS
+						  : EQ_GPAIR_CLEAN_MS) ||
+		    (!look && now - g->heard_t >= EQ_GPAIR_CLEAN_SILENT_MS)) {
+			clean_next(g);
 		}
 	}
 	return g->state;
@@ -1000,11 +1164,27 @@ const char *eq_gpair_state_name(enum eq_gpair_state s)
 
 /* ── The member's side ──────────────────────────────────────────────────── */
 
-uint8_t eq_gpair_follow(uint16_t *seen, const struct radiant_act_core *c,
-			uint8_t current)
+void eq_gpair_follow_init(struct eq_gpair_follow *f)
+{
+	memset(f, 0, sizeof(*f));
+	f->cur = 0xFFu;
+	f->prev = 0xFFu;
+}
+
+/* Slot `index` is a primary's, under the key with `id`. */
+static bool holds(const struct radiant_act_core *c, uint16_t mask,
+		  uint8_t index, uint32_t id)
+{
+	return index < 16u && ((mask >> index) & 1u) != 0u &&
+	       c->slots[index].key_id == id;
+}
+
+enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
+				       const struct radiant_act_core *c)
 {
 	uint16_t mask = 0;
 	uint16_t fresh;
+	bool lost;
 
 	for (uint8_t i = 0; i < c->cfg.table_size && i < 16u; i++) {
 		const struct radiant_act_slot *s = &c->slots[i];
@@ -1015,20 +1195,47 @@ uint8_t eq_gpair_follow(uint16_t *seen, const struct radiant_act_core *c,
 			mask |= (uint16_t)(1u << i);
 		}
 	}
-	fresh = mask & (uint16_t)~*seen;
-	*seen = mask;
+	lost = f->cur != 0xFFu && !holds(c, mask, f->cur, f->cur_id);
+	fresh = mask & (uint16_t)~f->seen;
+	if (lost && f->cur < 16u) {
+		/* the same index under another key is a new grouping */
+		fresh |= mask & (uint16_t)(1u << f->cur);
+	}
+	if (f->prev != 0xFFu && !holds(c, mask, f->prev, f->prev_id)) {
+		f->prev = 0xFFu;
+	}
+	f->seen = mask;
 	for (uint8_t i = 0; i < 16u; i++) {
-		if (((fresh >> i) & 1u) != 0u) {
-			return c->slots[i].index;
+		if (((fresh >> i) & 1u) == 0u) {
+			continue;
 		}
-	}
-	if (current < 16u && ((mask >> current) & 1u) != 0u) {
-		return current;
-	}
-	for (uint8_t i = 0; i < 16u; i++) {
-		if (((mask >> i) & 1u) != 0u) {
-			return c->slots[i].index;
+		/* rather one that worked than one nobody was heard on yet */
+		if (f->cur != 0xFFu && !lost &&
+		    (f->proven != 0u || f->prev == 0xFFu)) {
+			f->prev = f->cur;
+			f->prev_id = f->cur_id;
 		}
+		f->cur = i;
+		f->cur_id = c->slots[i].key_id;
+		f->proven = 0u;
+		return EQ_GPAIR_F_JOINED;
 	}
-	return 0xFFu;
+	if (!lost) {
+		return EQ_GPAIR_F_SAME;
+	}
+	f->cur = f->prev;
+	f->cur_id = f->prev_id;
+	f->proven = f->prev != 0xFFu ? 1u : 0u;
+	f->prev = 0xFFu;
+	return f->cur != 0xFFu ? EQ_GPAIR_F_BACK : EQ_GPAIR_F_NONE;
+}
+
+bool eq_gpair_follow_proven(struct eq_gpair_follow *f)
+{
+	if (f->cur == 0xFFu || (f->proven != 0u && f->prev == 0xFFu)) {
+		return false;
+	}
+	f->proven = 1u;
+	f->prev = 0xFFu;
+	return true;
 }

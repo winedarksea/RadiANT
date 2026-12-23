@@ -166,8 +166,8 @@ config EQUIPMENT_SHIFTING_PAIR_TEST
 	  fails once the front has confirmed the new slot; with `role` it
 	  hears no answer to Set Controller Role instead; with `silent` it
 	  sends no clean-up, so the slot is left for the next grouping; with
-	  `old` it groups, but sends nothing for the slot of the grouping it
-	  replaces, so that one is left for the next grouping.
+	  `old` it groups, and removes no slot after it: the one of the grouping it
+	  replaces is left for the next grouping.
 
 config EQUIPMENT_SHIFTING_LEADER
 	bool "the stock ANT+ Shifting leader (device type 0x22) beside the kind (9)"

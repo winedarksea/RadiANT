@@ -173,6 +173,7 @@ static bool link_send(void *user, const uint8_t *body, size_t len,
 	it->failed = 0u;
 	it->gap = 0u;
 	it->hold = 0;
+	p->cmd_t = p->now;
 	*handle = counter;
 	p->n.commands++;
 	return true;
@@ -226,6 +227,11 @@ const struct radiant_act_shifting_link eq_fwd_link = {
 	.result = link_result,
 	.retransmit = link_retransmit,
 };
+
+bool eq_fwd_primary_taken(const struct eq_fwd_primary *p)
+{
+	return p->ready && p->taken;
+}
 
 bool eq_fwd_primary_ready(const struct eq_fwd_primary *p)
 {
@@ -477,6 +483,50 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 	}
 }
 
+/* A tagged answer came: the session it came under is the member's. */
+static void trial_end(struct eq_fwd_primary *p)
+{
+	if (p->trial && p->ctl.session_id == p->trial_old) {
+		p->has_stranger = true;
+		p->stranger = p->trial_new;
+		p->stranger_seen = true;
+	}
+	p->trial = false;
+}
+
+/* Request Control was not answered: under the other id then. */
+static void trial_other(struct eq_fwd_primary *p)
+{
+	if (p->trial) {
+		(void)radiant_act_ctl_set_session(
+			&p->ctl, p->ctl.session_id == p->trial_old
+					 ? p->trial_new : p->trial_old);
+		p->rc_t = 0;
+	}
+}
+
+/* Page 48 with session `id`: false when it is another front's. */
+static bool trial_page48(struct eq_fwd_primary *p, uint32_t id)
+{
+	if (p->has_stranger && id == p->stranger) {
+		return false;
+	}
+	if (!p->ctl.have_session || id == p->ctl.session_id) {
+		return true;
+	}
+	if (p->trial) {
+		if (id == p->trial_old || id == p->trial_new) {
+			return false;   /* both are being asked */
+		}
+		p->trial_new = id;
+	} else if (p->rc_done && p->rc_session == p->ctl.session_id) {
+		p->trial = true;
+		p->trial_old = p->ctl.session_id;
+		p->trial_new = id;
+	}
+	return true;
+}
+
 /* Request Control on the member's slot, once per member session. */
 static void control_session(struct eq_fwd_primary *p, int64_t now)
 {
@@ -487,7 +537,7 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	uint8_t reason;
 
 	verify_clock(p, now);
-	if (!p->ready || !p->ctl.have_session) {
+	if (!p->ready || !p->ctl.have_session || p->taken) {
 		return;
 	}
 	if (p->rc_out) {
@@ -499,6 +549,9 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 			p->rc_first = 0u;
 			p->rc_done = state == RADIANT_ACT_COMPLETED;
 			p->rc_t = now;
+			trial_end(p);
+			p->taken = state == RADIANT_ACT_REJECTED &&
+				   reason == RADIANT_ACT_R_NOT_PERMITTED;
 			if (!p->rc_done && verify_busy(p, state, reason)) {
 				return; /* again after EQ_FWD_RC_RETRY_MS */
 			}
@@ -510,6 +563,7 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 			return;
 		} else {
 			p->rc_out = false;
+			trial_other(p);
 		}
 	}
 	if (p->rc_done && p->rc_session == p->ctl.session_id) {
@@ -573,6 +627,14 @@ static bool leave_out(const struct eq_fwd_primary *p,
 
 	return p->has_kept && it->failed < EQ_FWD_KEPT_BURSTS &&
 	       next < 30u && next + BURST_SLOTS > 30u;
+}
+
+bool eq_fwd_primary_room(const struct eq_fwd_primary *p, int64_t now)
+{
+	uint32_t next = next_slot(p, now);
+
+	return p->flight == 0u &&
+	       !(p->has_kept && next < 30u && next + BURST_SLOTS > 30u);
 }
 
 int32_t eq_fwd_primary_wait(const struct eq_fwd_primary *p, int64_t now)
@@ -854,7 +916,9 @@ bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
  * member that resumed its session without it (a warm restart) shows the same
  * session id, so nothing else would ever ask again. Only for a command sent after
  * the last Request Control: the answer to an earlier one, late or replayed, says
- * nothing of the control session there is now. */
+ * nothing of the control session there is now. *Not permitted* may say that the
+ * member follows another primary now: Request Control tells. (To Set Role it
+ * says something else: role_held().) */
 static void control_lost(struct eq_fwd_primary *p, uint32_t counter)
 {
 	uint8_t state;
@@ -864,7 +928,9 @@ static void control_lost(struct eq_fwd_primary *p, uint32_t counter)
 	    counter > p->rc_counter &&
 	    radiant_act_ctl_result(&p->ctl, counter, &state, &reason) &&
 	    state == RADIANT_ACT_REJECTED &&
-	    reason == RADIANT_ACT_R_STALE_SESSION) {
+	    (reason == RADIANT_ACT_R_STALE_SESSION ||
+	     (reason == RADIANT_ACT_R_NOT_PERMITTED &&
+	      p->verify != EQ_FWD_VERIFY_PENDING && counter > p->vr_counter))) {
 		p->rc_done = false;
 		p->rc_first = 0u;
 		p->rc_t = 0;            /* in the next slot */
@@ -876,8 +942,21 @@ void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 {
 	uint32_t counter;
 	bool back = p->n.heard == 0u || now - p->heard_t >= EQ_FWD_SILENT_MS;
+	struct radiant_act_p48 p48;
 
 	p->now = now;
+	if (len == 8u && data[0] == RADIANT_ACT_PAGE_DISCOVERY &&
+	    radiant_act_p48_decode(data, &p48) == 0) {
+		if (!trial_page48(p, p48.session_id)) {
+			return;
+		}
+		if (p->taken) {
+			/* it follows a channel of ours, perhaps this slot too */
+			p->taken = false;
+			p->rc_out = false;
+			p->rc_t = 0;
+		}
+	}
 	p->n.heard++;
 	p->heard_t = now;
 	if (back || (len == 8u && data[0] == RADIANT_ACT_PAGE_DISCOVERY)) {
@@ -997,6 +1076,43 @@ static void untrack(struct eq_fwd_track *t)
 	t->used = false;
 }
 
+/* The whole command to the core. A coordinator slot that is not the one followed
+ * goes there without a role that commands, so the core refuses it as it does
+ * any other, its counter used up. Request Control, which no role is refused,
+ * is refused here: every copy gets this answer, as the procedure holds it. */
+static struct radiant_act_proc *receive(struct eq_fwd_member *m,
+					struct radiant_act_core *c, int64_t now,
+					const uint8_t cmd[24], bool *foreign)
+{
+	uint8_t index = cmd[1] & 0x0Fu;
+	uint8_t op = cmd[8];
+	struct radiant_act_slot *s = radiant_act_slot_of(c, index);
+	struct radiant_act_proc *p;
+	uint32_t id;
+
+	if (index != m->slot && m->strange && op == RADIANT_ACT_OP_SET_ROLE) {
+		m->n.foreign++;
+		return NULL;
+	}
+	*foreign = s != NULL && index != m->slot && !s->pending &&
+		   s->role == RADIANT_ACT_ROLE_COORDINATOR;
+	if (!*foreign) {
+		return radiant_act_radiant_receive(c, now, cmd, 24);
+	}
+	id = s->key_id;
+	s->role = RADIANT_ACT_ROLE_OBSERVER;
+	p = radiant_act_radiant_receive(c, now, cmd, 24);
+	if (s->used && s->key_id == id) {       /* it did not remove itself */
+		s->role = RADIANT_ACT_ROLE_COORDINATOR;
+	}
+	if (p != NULL && op == RADIANT_ACT_OP_REQUEST_CONTROL &&
+	    p->state == RADIANT_ACT_COMPLETED) {
+		p->state = RADIANT_ACT_REJECTED;
+		p->reason = RADIANT_ACT_R_NOT_PERMITTED;
+	}
+	return p;
+}
+
 static struct radiant_act_proc *member_command(struct eq_fwd_member *m,
 					       struct radiant_act_core *c,
 					       int64_t now, const uint8_t cmd[24]);
@@ -1071,13 +1187,19 @@ static struct radiant_act_proc *member_command(struct eq_fwd_member *m,
 					       struct radiant_act_core *c,
 					       int64_t now, const uint8_t cmd[24])
 {
-	struct radiant_act_proc *p = radiant_act_radiant_receive(c, now, cmd, 24);
+	bool foreign = false;
+	struct radiant_act_proc *p = receive(m, c, now, cmd, &foreign);
 
 	if (p == NULL) {
 		return NULL;
 	}
-	m->n.received++;
-	if (p->slot == m->slot && p->has_counter) {
+	if (foreign) {
+		m->n.foreign++;
+	} else {
+		m->n.received++;
+	}
+	/* whoever asked on this channel is answered on it */
+	if (p->has_counter) {
 		uint8_t idx = radiant_act_proc_index(c, p);
 		struct eq_fwd_track *free_t = NULL;
 		/* its answer still waits here: it needs no second one */
@@ -1123,18 +1245,23 @@ static void relay_result(struct eq_fwd_member *m, struct radiant_act_core *c,
 			 struct eq_fwd_track *t)
 {
 	struct radiant_act_proc *p = radiant_act_proc_at(c, t->proc);
-	struct radiant_act_slot *s = radiant_act_slot_of(c, m->slot);
+	const struct radiant_act_slot *s =
+		p != NULL ? radiant_act_slot_of(c, p->slot) : NULL;
+	const struct radiant_sec_key *k =
+		s != NULL && s->has_key ? &s->k_sess
+		: p != NULL && c->removed_key_valid && c->removed_slot == p->slot
+			? &c->removed_k_sess /* it removed itself */
+			: NULL;
 	struct radiant_act_peer peer = {
 		.device_type = c->device_type,
 		.devnum = c->cfg.devnum,
 		.session_id = c->session_id,
-		.slot = m->slot,
+		.slot = p != NULL ? p->slot : 0xFFu,
 	};
 	uint8_t page[8];
 	uint8_t both[16];
 
-	if (p == NULL || !p->used || p->serial != t->serial || s == NULL ||
-	    !s->has_key) {
+	if (p == NULL || !p->used || p->serial != t->serial || k == NULL) {
 		untrack(t);
 		return;
 	}
@@ -1157,7 +1284,7 @@ static void relay_result(struct eq_fwd_member *m, struct radiant_act_core *c,
 
 		radiant_act_p33_encode(&f, page);
 	}
-	if (radiant_act_tagged_page(&s->k_sess, &peer, p->counter, page,
+	if (radiant_act_tagged_page(k, &peer, p->counter, page,
 				    both) != 0 ||
 	    !up_push(m, both, 16u, p->counter)) {
 		return;                 /* tried again at the next poll */
@@ -1202,7 +1329,7 @@ void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 			relay_result(m, c, &m->track[i]);
 		}
 	}
-	{
+	if (!m->unlocked) {
 		uint8_t p1[8];
 		uint8_t p2[8];
 
@@ -1412,6 +1539,7 @@ bool eq_fwd_skip_follow(struct eq_fwd_skip *s, uint8_t slot, int64_t now)
 		return false;
 	}
 	s->n = 0u;
+	s->old = 0u;
 	s->slot = slot;
 	s->since = now;         /* grouped: its own rear gets its time */
 	return had;
@@ -1420,6 +1548,7 @@ bool eq_fwd_skip_follow(struct eq_fwd_skip *s, uint8_t slot, int64_t now)
 void eq_fwd_skip_clear(struct eq_fwd_skip *s)
 {
 	s->n = 0u;
+	s->old = 0u;
 }
 
 enum eq_fwd_skip_do eq_fwd_skip_check(struct eq_fwd_skip *s,
@@ -1436,7 +1565,9 @@ enum eq_fwd_skip_do eq_fwd_skip_check(struct eq_fwd_skip *s,
 		*wait_ms = -1;
 		return EQ_FWD_SKIP_NONE;
 	}
-	left = EQ_FWD_SKIP_MS - (now - s->since);
+	left = (tracked != 0u && tracked == s->old ? EQ_FWD_SKIP_OLD_MS
+						   : EQ_FWD_SKIP_MS) -
+	       (now - s->since);
 	if (left > 0) {
 		*wait_ms = left;
 		return EQ_FWD_SKIP_NONE;

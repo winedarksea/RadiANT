@@ -15,21 +15,34 @@
  * *configuration app* slot. With that slot it then:
  *
  *   1. sends Request Control, which confirms the slot (28.1.6);
- *   2. when it is replacing a grouping with the SAME front: Request
- *      Control on its old slot under the old key (only the holder of that
- *      key is answered, so a slot index the front has since given to
- *      another controller is never touched), then Remove Controller of the
- *      old slot from the new one (a configuration app may remove any slot,
- *      section 8);
- *   3. Set Controller Role of its own slot to *bike coordinator*, the role
+ *   2. Set Controller Role of its own slot to *bike coordinator*, the role
  *      a primary holds on its members (12.10). From then on it is the
  *      coordinator slot of eq_fwd.h, and the configuration room is free
  *      again for an app. Page 60 byte 6 counts the room for the window's
  *      role (*configuration app*), and frame 0 cannot say whether an app
  *      already holds a slot: so any room from 1 is taken, and the front
- *      checks the room it keeps (12.20) here (decided 2026-12-19). Set
- *      Role refused *controllers full* removes the slot again (Remove
- *      Controller of itself) and ends with EQ_GPAIR_TABLE_FULL.
+ *      checks the room it keeps (12.20) here (decided 2026-12-19);
+ *   3. only now, with the new grouping made and stored, removes the old
+ *      one's slot (owner ruling 105, 2026-12-23: confirm the new one first).
+ *      The state is GROUPED already, and this is part of the clean-up below
+ *      (eq_gpair_after()): Request Control on the old slot under the old key
+ *      (only the holder of that key is answered, so a slot index the front
+ *      has since given to another controller is never touched), then Remove
+ *      Controller of itself. An old front that is not the new one is looked
+ *      for for EQ_GPAIR_OTHER_MS.
+ *
+ * Until Set Role is answered the old grouping is not touched, so a grouping
+ * that fails leaves it as it was. When Set Role goes unanswered at the same
+ * front it may have run: EQ_GPAIR_UNCONFIRMED, and the caller's link finds out
+ * and goes back to the old grouping when the new one is not there
+ * (eq_gpair_prev_slot()).
+ *
+ * Set Role refused *controllers full* (room 1, and no app there): the rear's
+ * own slots are what is in the way, if anything is. It removes its older
+ * leftovers there and asks again. Only when that is not enough the old
+ * grouping's slot goes first, if it answers its key, and Set Role is asked a
+ * last time: the one case with no working slot in between. If the table is
+ * still full: EQ_GPAIR_TABLE_FULL. No other controller's slot is ever removed.
  *
  * A failed grouping cleans up after itself (owner ruling 100, 2026-12-22).
  * From the first Request Control on, the front may have confirmed the new
@@ -43,25 +56,25 @@
  *     the new slot on that slot, under its own key (any role may remove its
  *     own slot, section 8), then the same for older leftovers there;
  *   - what could not be removed stays stored, and the next grouping with the
- *     same front removes it after step 1: Request Control on it under its
- *     key, then Remove Controller of itself. Before Set Role, which needs
- *     the room, and before the old grouping's slot, which works until then;
+ *     same front removes it after step 2: Request Control on it under its
+ *     key, then Remove Controller of itself (before Set Role only when that
+ *     needs the room);
  *   - EQ_GPAIR_UNCONFIRMED is not a failure: its slot is the grouping. When
  *     the link gives it up (ruling 41) the caller makes it a leftover
  *     (eq_gpair_left_put());
- *   - the grouping replaced is a leftover too, once the new one is made and
- *     its slot is not known to be gone (owner ruling 102): the front did not
- *     answer one of step 2's commands or refused it, or it is another front.
- *     It is removed at the next grouping with that front.
+ *   - the grouping replaced is a leftover too, from the moment the new one is
+ *     made (owner ruling 102). Step 3 removes it; what that does not reach
+ *     goes at the next grouping with that front, or when that front is heard
+ *     again (eq_gpair_release()).
  *
  * A front does not answer a slot it does not hold, or one that has another
  * key. So a slot is gone when its removal is answered *completed*, when it is
  * answered *not permitted* (still pending: the front frees it itself within
  * 10 s), and when it stays silent while the front's radio acknowledged
  * EQ_GPAIR_GONE_ACKS tries of the removal (removed with the answer lost, or a front wiped
- * or given another pairing in that slot since). Step 2's removal goes on the
- * new slot, which may always ask: *out of range* there says that the front
- * holds no such slot, and *not permitted* says nothing.
+ * or given another pairing in that slot since). The removal for want of room
+ * goes on the new slot, which may always ask: *out of range* there says that
+ * the front holds no such slot, and *not permitted* says nothing.
  *
  * The result (device number, slot, K_slot and the counter block's end) is
  * what `eq gear member` stores by hand ("eq/gfwd"). Refused before any
@@ -96,9 +109,10 @@ extern "C" {
 /* The whole action. It only ends what no other timer does (a front that goes
  * quiet while page 61 is going), so it is longer than all of them together:
  * 30 s to find a window, 20 s for the keys, 5 s for the result, 9.5 s for
- * the first answer and 4 s for each of the nine other steps (two for each
- * of three older leftovers, two for the old slot, Set Role), 100.5 s. */
-#define EQ_GPAIR_ACTION_MS     105000
+ * the first answer and 4 s for each of the eleven other steps (Set Role
+ * three times, two for each of three older leftovers, two for the old slot),
+ * 108.5 s. */
+#define EQ_GPAIR_ACTION_MS     111000
 /* No page 48 yet when the join starts: page 70 asks for it this often. */
 #define EQ_GPAIR_ASK_MS        1000
 
@@ -107,6 +121,12 @@ extern "C" {
  * before it starts. */
 #define EQ_GPAIR_CLEAN_MS        5000
 #define EQ_GPAIR_CLEAN_SILENT_MS 2000
+/* The same after a grouping that was made, which nobody waits for: time for one
+ * slot whose key the front no longer has, 4 s for each of its two steps. */
+#define EQ_GPAIR_AFTER_MS        9000
+/* A front the rear is no longer grouped with has to be found first: this long,
+ * and then EQ_GPAIR_AFTER_MS. */
+#define EQ_GPAIR_OTHER_MS        6000
 /* Tries of a removal the front's radio acknowledged, with no answer: the
  * front does not hold that slot under that key (any more). */
 #define EQ_GPAIR_GONE_ACKS       3u
@@ -122,16 +142,17 @@ enum eq_gpair_state {
 	EQ_GPAIR_IDLE = 0,
 	EQ_GPAIR_SEARCHING,     /* looking for an open app window (30 s) */
 	EQ_GPAIR_EXCHANGING,    /* frame 0, the keys, page 61, the result */
-	EQ_GPAIR_JOINING,       /* Request Control, the old slot, Set Role */
+	EQ_GPAIR_JOINING,       /* Request Control, Set Role */
 	EQ_GPAIR_GROUPED,       /* done: eq_gpair_result() */
 	EQ_GPAIR_FAILED,        /* two senders, a bad key, no answer */
 	EQ_GPAIR_TABLE_FULL,    /* the front has no room for a coordinator */
 	EQ_GPAIR_NO_WINDOW,     /* no app window found within 30 s */
 	EQ_GPAIR_RIDING,        /* refused: the rear is not stationary */
-	/* Set Role went unanswered after the old slot may have been removed
-	 * (review finding 04): neither record is known to work, so the new
-	 * one is kept, eq_gpair_result() gives it, and the forwarding link
-	 * confirms it when the front is back (eq_fwd_primary_verify_role) */
+	/* Set Role went unanswered at the front of the old grouping (review
+	 * finding 04): the front may follow either slot. The new one is kept,
+	 * eq_gpair_result() gives it, and the forwarding link confirms it when
+	 * the front is back (eq_fwd_primary_verify_role), or the caller goes
+	 * back to the old one (eq_gpair_prev_slot()) */
 	EQ_GPAIR_UNCONFIRMED,
 };
 
@@ -174,9 +195,15 @@ struct eq_gpair {
 	struct eq_gpair_old old_rec;
 	int (*persist_old)(void *user, uint32_t end);
 	void *persist_user;
-	bool old_removed;       /* GROUPED: the old slot is gone */
+	bool old_removed;       /* the old slot went first, for want of room */
 	bool old_gone;          /* the old slot was or may have been removed */
 	bool old_counts_gone;   /* by the rules above: no leftover */
+	uint8_t fit;            /* Set Role refused for want of room: 1 the
+				 * leftovers go, 2 the old slot */
+	uint8_t fit_n;          /* n_removed when that began */
+	uint16_t other;         /* the clean-up goes on at this front, 0 none */
+	bool away;              /* it is there: not the front grouped with */
+	bool away_heard;
 	bool old_kept;          /* the old slot is a leftover now (ruling 102) */
 	uint8_t step;
 	bool step_out;
@@ -216,7 +243,7 @@ struct eq_gpair {
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
 /* Bench only: fail when Request Control is answered; hear no answer to Set
  * Role; send nothing while cleaning (the slot is left for the next time);
- * group, but send nothing for the old slot (it is left for the next time). */
+ * group, and remove no slot after it (the old one is left for the next time). */
 #define EQ_GPAIR_TEST_FAIL   0x01u
 #define EQ_GPAIR_TEST_ROLE   0x02u
 #define EQ_GPAIR_TEST_SILENT 0x04u
@@ -238,6 +265,29 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
  * leftover (a power loss between the two records) and is dropped. */
 void eq_gpair_leftovers(struct eq_gpair *g, const struct eq_gpair_old *left,
 			uint8_t n, eq_gpair_persist_left_t persist, void *user);
+/* GROUPED or UNCONFIRMED, and the caller has taken the result (and called
+ * eq_gpair_kept() when it was stored): wipes its keys, and, when GROUPED and
+ * stored, removes the old grouping's slot and older leftovers at its front,
+ * then those at the front it was grouped with before. The state stays; the
+ * action is active until that ends (`cleaning`). */
+void eq_gpair_after(struct eq_gpair *g);
+/* With no action active: remove the leftovers at front `devnum`, which was
+ * heard. `cur` (NULL: none) is the grouping, never removed. False: busy, or
+ * none there. The state stays. */
+bool eq_gpair_release(struct eq_gpair *g, uint16_t devnum,
+		      const struct eq_gpair_old *cur,
+		      const struct eq_gpair_old *left, uint8_t n,
+		      eq_gpair_persist_left_t persist, void *user);
+/* The same without a search: the front is on a channel of the caller's, which
+ * carries what eq_gpair_take() gives and brings its answers to
+ * eq_gpair_hear(). Its session id is known. */
+void eq_gpair_linked(struct eq_gpair *g, int64_t now, uint32_t session_id);
+/* The front the search channel is to look for: 0 any with a window. */
+uint16_t eq_gpair_target(const struct eq_gpair *g);
+/* UNCONFIRMED, before eq_gpair_after(): the slot of the old grouping at the
+ * same front, which is among the leftovers and is the grouping again when the
+ * new one is not confirmed. 0xFF: none. */
+uint8_t eq_gpair_prev_slot(const struct eq_gpair *g);
 /* GROUPED or UNCONFIRMED, and the caller has stored the result: its slot is
  * the grouping's, no leftover. The grouping it replaced was stored as one
  * before the state said so, when it is one: a power loss on either side of
@@ -248,6 +298,10 @@ void eq_gpair_kept(struct eq_gpair *g);
  * oldest. Returns the new count. */
 uint8_t eq_gpair_left_put(struct eq_gpair_old *left, uint8_t n,
 			  const struct eq_gpair_old *rec);
+/* Take the record of `devnum` and `slot` (0xFF: the newest of `devnum`) out of
+ * the list. False: none. */
+bool eq_gpair_left_take(struct eq_gpair_old *left, uint8_t *n, uint16_t devnum,
+			uint8_t slot, struct eq_gpair_old *out);
 /* The search acquired the master `devnum`: true when it is the candidate
  * to try (or the candidate found again after a loss); false: search again
  * without it. */
@@ -299,13 +353,36 @@ void eq_gpair_cancel(struct eq_gpair *g);
 void eq_gpair_wipe(struct eq_gpair *g);
 const char *eq_gpair_state_name(enum eq_gpair_state s);
 
-/* The member's side: the coordinator slot its primary holds. `seen` keeps
- * the coordinator slots known at the last call (a bit per slot, 0 at
- * start); a coordinator slot new since then (a grouping just made) is
- * followed, else `current` while it is still one, else the lowest, else
- * 0xFF. */
-uint8_t eq_gpair_follow(uint16_t *seen, const struct radiant_act_core *c,
-			uint8_t current);
+/* The member's side: which coordinator slot is its primary's. The newest one
+ * is: a rider made that grouping last. The one before it is only gone back to
+ * when the new slot is removed before its primary was ever heard on it, which
+ * is a grouping that failed (owner ruling 105). Once the new primary was
+ * heard, no older slot is followed again, whatever becomes of the new one.
+ *
+ * Stored as it is (settings "eq/gfol"), so a restart changes nothing: without
+ * it the lowest slot was followed after one, which could be an old rear's. */
+struct eq_gpair_follow {
+	uint16_t seen;          /* the coordinator slots known, a bit each */
+	uint8_t cur;            /* followed, 0xFF none */
+	uint8_t prev;           /* before it, while !proven; 0xFF none */
+	uint32_t cur_id;        /* their key ids: an index is given out again */
+	uint32_t prev_id;
+	uint8_t proven;         /* the primary was heard under `cur` */
+	uint8_t reserved[3];
+};
+enum eq_gpair_followed {
+	EQ_GPAIR_F_SAME = 0,
+	EQ_GPAIR_F_JOINED,      /* a new slot: a grouping was made */
+	EQ_GPAIR_F_BACK,        /* it is gone again: the old one goes on */
+	EQ_GPAIR_F_NONE,        /* the slot followed is gone */
+};
+void eq_gpair_follow_init(struct eq_gpair_follow *f);
+/* After the table may have changed. */
+enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
+				       const struct radiant_act_core *c);
+/* A command under slot `cur` was verified on the primary's own channel: true
+ * when that is new (store it). */
+bool eq_gpair_follow_proven(struct eq_gpair_follow *f);
 
 #ifdef __cplusplus
 }
