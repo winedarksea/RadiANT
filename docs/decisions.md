@@ -42,7 +42,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decision 15 is Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decisions 14 and 15 are Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -1000,7 +1000,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 11
-  added). Decision 15 is **Proposed**: built, waiting for the owner.
+  added). Decisions 14 and 15 are **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1123,6 +1123,40 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      20 of 20 were taken: 8 at 1.4 to 1.65 ms, 6 at 2.9 to 3.1 ms and 6 at 4.2
      to 4.4 ms. Before, 0 of 4 were at 1.2 to 1.5 ms. **Not tested** on air: 2.1
      to 2.3 ms.
+  14. **Proposed 2026-12-22:** a tracking slave listens to its master's frame
+     before it sends packet 0 of a transfer. This is in the shared core, on
+     every backend, with no option. Packet 0 was armed ahead, for the projected
+     reply slot, and took the channel's tracked window's place, so the slave was
+     deaf in that slot. When the master opened an exchange there, packet 0
+     (`0x82`) went out where the acknowledgement (`0xD2`) was due, and both
+     transfers were lost. Measured at 120 Hz over 34 s with a sniffer: of 180
+     openers 93 were answered `0xD2` and 83 `0x82`, and none of those 83 was
+     acknowledged; the master counted 85 wrong acknowledgements. Now the window
+     runs as in any slot. After a broadcast from the master packet 0 goes 2190
+     us after the frame as heard. An exchange opener is answered and its
+     exchange received, and packet 0 waits for the next slot. A window that ran
+     and heard nothing sends packet 0 at the projected instant, as before. It is
+     posted when the window ends, not from the frame: a transmit posted there
+     would end a window shared with another channel's acknowledgement. Rev 5.1
+     says the same of a slave's acknowledged data: sent "immediately after a
+     message is received from the master", and not at all after GO_TO_SEARCH,
+     which now ends a waiting transfer.
+     A slot let pass unsent is not one of the five retries: Rev 5.1 sec 5.4.3
+     counts packets that fail to transmit, and a component that answers in
+     several slots running would use them up. It has a bound of its own, 16
+     slots, after which the transfer fails, so a master that opens in every slot
+     is always answered and the slave's host is always told. This also replaces
+     the count in decision 13 while the channel tracks, and the slave now hears
+     its master's frame in the slot packet 0 takes.
+     The cost: the receiver is on for one tracked window per packet 0, a slot
+     not heard is reported as EVENT_RX_FAIL while a transfer waits (it was not
+     reported at all), and 704 B of flash on a plain nRF52840 stick, with no
+     RAM. On the MPSL gate packet 0 goes into the tracked window's own grant, as
+     acknowledged data does. After a window that heard nothing, the grant may
+     already be given back; packet 0 then waits a slot. Not changed: a searching
+     channel still sends on its old grid. On the bench (2026-12-22, a USB stick
+     and a 120 Hz dropper seatpost, 34 s): 0 of 263 openers were answered `0x82`,
+     where it was 36 of 239 with the old stick and the same seatpost.
   15. **Proposed 2026-12-22:** a master's own next slot is chosen with the lead of a
      transmit, not of a receive (`caps.min_arm_lead_tx_us`, only with
      `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`). The gate places a receive 24 ms
@@ -1146,7 +1180,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      without the adaptive lead, and waking from standby, which still takes the full
      lead. On the bench (2026-12-22, same test): no silence to slot 5 in 170
      bursts, 15 of 150 queries unanswered, median answer 100 ms instead of 151.
-     **Not tested:** a long run, and beside a Bluetooth connection.
+     With decision 14 in the stick, 9 of 186. Beside a Bluetooth connection, idle
+     to 50 writes/s, every one of 54 commands was answered. **Not tested:** a long
+     run.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
