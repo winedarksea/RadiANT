@@ -78,6 +78,7 @@ static bool front_gone;         /* off the air: neither side hears the other */
 /* What the rear has in flash ("eq/gleft"): it outlives the pairer's state. */
 static struct eq_gpair_old flash_left[EQ_GPAIR_LEFT_MAX];
 static uint8_t flash_n;
+static bool flash_fails;        /* a store is refused, the flash as it was */
 static bool front_off;
 static bool front_busy;
 
@@ -137,6 +138,7 @@ static void before(void *f)
 	deaf_steps = 0;
 	front_gone = false;
 	flash_n = 0;
+	flash_fails = false;
 	memset(flash_left, 0, sizeof(flash_left));
 	front_off = false;
 	front_busy = false;
@@ -163,13 +165,17 @@ static void scalar(uint8_t out[32])
 	}
 }
 
-static void left_flash(void *user, const struct eq_gpair_old *left, uint8_t n)
+static int left_flash(void *user, const struct eq_gpair_old *left, uint8_t n)
 {
 	(void)user;
 	zassert_true(n <= EQ_GPAIR_LEFT_MAX);
+	if (flash_fails) {
+		return -EIO;
+	}
 	memset(flash_left, 0, sizeof(flash_left));
 	memcpy(flash_left, left, n * sizeof(left[0]));
 	flash_n = n;
+	return 0;
 }
 
 /* The rear's button: confirm stationary (12.9), then the pairer. */
@@ -1203,7 +1209,7 @@ static int64_t clean_done(void)
 /* The rear keeps no key once an action is over. */
 static void no_keys_left(void)
 {
-	static const struct eq_gpair_old none[EQ_GPAIR_LEFT_MAX];
+	static const uint8_t none[sizeof(gp.left)];
 	static const uint8_t zero[32];
 
 	zassert_mem_equal(gp.left, none, sizeof(none));
@@ -1545,4 +1551,287 @@ ZTEST(eq_gpair, test_leftover_list)
 	zassert_equal(l[2].end, 77u);
 	zassert_equal(l[0].slot, 1u);
 	zassert_equal(l[1].slot, 3u);
+}
+
+/* ── Owner ruling 102 (2026-12-22): the slot a regrouping leaves behind ─── */
+
+/* A grouping with front A (front B when `b`) that replaces `old`, up to its
+ * end: neither stored by the caller nor told to eq_gpair_kept(). */
+static void regroup(struct eq_gpair_old *res, const struct eq_gpair_old *old,
+		    bool b, enum eq_gpair_state want)
+{
+	struct side *f = b ? &fb : &fa;
+
+	air(70000, false);              /* the last window is over */
+	zassert_ok(radiant_act_open_window(&f->core, now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rear_button(&gp, old));
+	until_done(EQ_GPAIR_ACTION_MS + 1000, b);
+	zassert_equal(gp.state, want, "state %s", eq_gpair_state_name(gp.state));
+	zassert_true(eq_gpair_result(&gp, res));
+	zassert_equal(res->devnum, f->devnum);
+}
+
+/* The caller has stored the grouping. */
+static void stored(void)
+{
+	eq_gpair_kept(&gp);
+	eq_gpair_wipe(&gp);
+	no_keys_left();
+}
+
+static void is_left(uint8_t i, const struct eq_gpair_old *r)
+{
+	zassert_true(flash_n > i, "record %u of %u", i, flash_n);
+	zassert_equal(flash_left[i].devnum, r->devnum);
+	zassert_equal(flash_left[i].slot, r->slot);
+	zassert_mem_equal(flash_left[i].key, r->key, sizeof(r->key));
+	zassert_true(flash_left[i].end >= r->end, "no counter is used twice");
+}
+
+/* The old slot's Request Control never arrives, or its answers are lost, or
+ * its removal never arrives: the grouping is made, the old slot is a
+ * leftover, and the next grouping removes it. The front refuses a counter it
+ * has had, so the removal also shows that the record goes on after those the
+ * old slot's own steps used. */
+ZTEST(eq_gpair, test_regroup_old_slot_unanswered_goes_next_time)
+{
+	static const struct {
+		uint32_t lost, deaf;
+	} c[] = {
+		{ T_BIT(T_STEP_RC_OLD), 0 },
+		{ 0, T_BIT(T_STEP_RC_OLD) },
+		{ T_BIT(T_STEP_REMOVE_OLD), 0 },
+	};
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+
+	for (size_t i = 0; i < ARRAY_SIZE(c); i++) {
+		before(NULL);
+		group(&first, NULL);
+		lost_steps = c[i].lost;
+		deaf_steps = c[i].deaf;
+		regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+		stored();
+		zassert_equal(radiant_act_used_slots(&fa.core), 2, "case %u",
+			      (unsigned int)i);
+		zassert_equal(flash_n, 1u, "case %u", (unsigned int)i);
+		is_left(0, &first);
+		zassert_true(flash_left[0].end > first.end, "case %u: %u",
+			     (unsigned int)i, flash_left[0].end);
+
+		lost_steps = 0;
+		deaf_steps = 0;
+		regroup(&third, &second, false, EQ_GPAIR_GROUPED);
+		zassert_equal(gp.n_removed, 1u, "case %u", (unsigned int)i);
+		zassert_true(gp.old_removed);
+		stored();
+		zassert_is_null(slot_at(&fa, first.slot));
+		zassert_equal(radiant_act_used_slots(&fa.core), 1);
+		zassert_equal(flash_n, 0u);
+	}
+}
+
+/* The removal ran. Its answers all lost, with the tries acknowledged: gone,
+ * as for any leftover. Only the first procedure's lost: the next one is
+ * refused *out of range*, which says that it is gone, so a lost Set Role is
+ * *not confirmed* and never a failure back to the old slot. */
+ZTEST(eq_gpair, test_regroup_old_slot_removed_unheard_is_gone)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+
+	group(&first, NULL);
+	deaf_steps = T_BIT(T_STEP_REMOVE_OLD);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_equal(flash_n, 0u);
+
+	before(NULL);
+	group(&first, NULL);
+	air(70000, false);
+	zassert_ok(radiant_act_open_window(&fa.core, now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	deaf_steps = T_BIT(T_STEP_REMOVE_OLD) | T_BIT(T_STEP_SET_ROLE);
+	zassert_ok(rear_button(&gp, &first));
+	for (int i = 0; i < 20000 && eq_gpair_running(&gp); i++) {
+		if (gp.step == T_STEP_REMOVE_OLD && gp.step_tries == 4u) {
+			deaf_steps = T_BIT(T_STEP_SET_ROLE);
+		}
+		air(SLOT_MS, false);
+	}
+	zassert_true(gp.old_removed, "out of range: it is not there");
+	zassert_equal(gp.state, EQ_GPAIR_UNCONFIRMED, "state %s",
+		      eq_gpair_state_name(gp.state));
+	stored();
+	zassert_equal(flash_n, 0u);
+}
+
+/* The rear moves to another front: its slot on the first one is a leftover,
+ * untouched until that front is grouped with again. */
+ZTEST(eq_gpair, test_regroup_with_another_front_keeps_the_old_slot)
+{
+	struct eq_gpair_old on_a;
+	struct eq_gpair_old on_b;
+	struct eq_gpair_old again;
+
+	group(&on_a, NULL);
+	regroup(&on_b, &on_a, true, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_not_null(slot_at(&fa, on_a.slot));
+	zassert_equal(flash_n, 1u);
+	is_left(0, &on_a);
+
+	regroup(&again, &on_b, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_is_null(slot_at(&fa, on_a.slot));
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_not_null(slot_at(&fb, on_b.slot));
+	zassert_equal(flash_n, 1u);
+	is_left(0, &on_b);
+}
+
+/* *Grouped, not confirmed* with a removal that never arrived: the old slot is
+ * a leftover beside the grouping, and when the link gives that up (ruling
+ * 41) both are, for the next grouping to remove. */
+ZTEST(eq_gpair, test_regroup_unconfirmed_keeps_the_old_slot)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+
+	group(&first, NULL);
+	lost_steps = T_BIT(T_STEP_REMOVE_OLD) | T_BIT(T_STEP_SET_ROLE);
+	regroup(&second, &first, false, EQ_GPAIR_UNCONFIRMED);
+	stored();
+	zassert_equal(flash_n, 1u);
+	is_left(0, &first);
+
+	flash_n = eq_gpair_left_put(flash_left, flash_n, &second);
+	lost_steps = 0;
+	regroup(&third, NULL, false, EQ_GPAIR_GROUPED);
+	zassert_equal(gp.n_removed, 2u);
+	stored();
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_not_null(slot_at(&fa, third.slot));
+	zassert_equal(flash_n, 0u);
+}
+
+/* Power lost before the new grouping is stored, and after it with the
+ * leftovers not yet told: either way the flash names both slots, and the next
+ * grouping leaves only its own. */
+ZTEST(eq_gpair, test_regroup_power_loss)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+
+	for (int after = 0; after < 2; after++) {
+		before(NULL);
+		group(&first, NULL);
+		lost_steps = T_BIT(T_STEP_RC_OLD);
+		regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+		memset(&gp, 0, sizeof(gp));
+		zassert_equal(flash_n, 2u);
+		is_left(0, &first);
+		is_left(1, &second);
+		first.end = flash_left[0].end;  /* as "eq/gfwd" has it */
+		second.end += 640u;             /* the link ran on it */
+
+		lost_steps = 0;
+		regroup(&third, after != 0 ? &second : &first, false,
+			EQ_GPAIR_GROUPED);
+		zassert_true(gp.old_removed);
+		stored();
+		zassert_equal(radiant_act_used_slots(&fa.core), 1);
+		zassert_not_null(slot_at(&fa, third.slot));
+		zassert_equal(flash_n, 0u);
+	}
+}
+
+/* The bound: 3 stored, always (left_flash()). A record is dropped only when
+ * more than 3 are left at the end, and then the oldest; one this grouping
+ * removes makes room, the oldest too. */
+ZTEST(eq_gpair, test_regroup_with_a_full_list)
+{
+	struct eq_gpair_old b[3];
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+
+	for (uint8_t i = 0; i < 3u; i++) {
+		b[i] = (struct eq_gpair_old){ .devnum = FRONT_B, .slot = i,
+					      .end = 65 };
+		memset(b[i].key, 0xB0 + i, sizeof(b[i].key));
+	}
+	group(&first, NULL);
+	flash_n = eq_gpair_left_put(flash_left, 0, &b[0]);
+	flash_n = eq_gpair_left_put(flash_left, flash_n, &b[1]);
+	lost_steps = T_BIT(T_STEP_RC_OLD);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_equal(flash_n, 3u);
+	is_left(0, &b[0]);              /* room for all three */
+	is_left(1, &b[1]);
+	is_left(2, &first);
+
+	/* the oldest is this front's: removed, and nothing dropped */
+	flash_left[2] = b[1];
+	flash_left[1] = b[0];
+	flash_left[0] = first;
+	flash_left[0].end += 640u;
+	regroup(&third, &second, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_equal(flash_n, 3u);
+	is_left(0, &b[0]);
+	is_left(1, &b[1]);
+	is_left(2, &second);
+
+	/* three of the other front: the oldest goes */
+	flash_n = 0;
+	for (uint8_t i = 0; i < 3u; i++) {
+		flash_n = eq_gpair_left_put(flash_left, flash_n, &b[i]);
+	}
+	regroup(&first, &third, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_equal(flash_n, 3u);
+	is_left(0, &b[1]);
+	is_left(1, &b[2]);
+	is_left(2, &third);
+}
+
+/* A leftover whose next counters cannot be stored sends nothing: a reboot
+ * would use them again. The grouping goes on, and the record stays. */
+ZTEST(eq_gpair, test_leftover_counters_are_stored_before_use)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+	struct eq_gpair_old third;
+	struct eq_gpair_old was;
+
+	group(&first, NULL);
+	lost_steps = T_BIT(T_STEP_RC_OLD);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_equal(flash_n, 1u);
+	was = flash_left[0];
+
+	lost_steps = 0;
+	flash_fails = true;
+	regroup(&third, &second, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_not_null(slot_at(&fa, first.slot), "nothing was sent for it");
+	zassert_mem_equal(&flash_left[0], &was, sizeof(was));
+
+	flash_fails = false;
+	regroup(&second, &third, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_equal(flash_n, 0u);
 }
