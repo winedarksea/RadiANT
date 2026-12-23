@@ -1071,23 +1071,24 @@ ZTEST(eq_fwd, test_pace_in_standby_waits_for_a_sign)
 ZTEST(eq_fwd, test_pace_link_commands_are_no_sign)
 {
 	struct eq_fwd_pace p = { 0 };
-	struct radiant_act_proc proc = {
-		.used = true, .opcode = RADIANT_ACT_OP_REQUEST_CONTROL,
-	};
+	uint8_t pkt[8] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF };
 
 	zassert_true(eq_fwd_pace_heard(&p, 1000, false, false));
 	eq_fwd_pace_closed(&p);
 	zassert_false(eq_fwd_pace_heard(&p, 1100, true, false));
 	eq_fwd_pace_lost(&p, 1200, true);
-	eq_fwd_pace_burst(&p, &proc);
+	eq_fwd_pace_burst(&p, 1u, true, pkt);
 	zassert_false(eq_fwd_pace_heard(&p, 1300, false, false));
-	proc.opcode = RADIANT_ACT_OP_SET_ROLE;
-	eq_fwd_pace_burst(&p, &proc);
+	pkt[0] = RADIANT_ACT_OP_SET_ROLE;
+	eq_fwd_pace_burst(&p, 1u, false, pkt);
+	eq_fwd_pace_burst(&p, 2u, true, pkt);
 	zassert_false(eq_fwd_pace_heard(&p, 1400, false, false));
-	proc.opcode = RADIANT_ACT_SHIFTING_OP_SHIFT;
-	eq_fwd_pace_burst(&p, &proc);
+	pkt[0] = RADIANT_ACT_SHIFTING_OP_SHIFT;
+	eq_fwd_pace_burst(&p, 1u, false, pkt);
+	eq_fwd_pace_burst(&p, 2u, true, pkt);
 	zassert_true(eq_fwd_pace_heard(&p, 1500, false, false), "a shift: awake");
 	eq_fwd_pace_lost(&p, 1600, true);
-	eq_fwd_pace_burst(&p, NULL);
-	zassert_true(eq_fwd_pace_heard(&p, 1700, false, false), "not known: awake");
+	/* only first packets come: the way out of the wrong slot */
+	eq_fwd_pace_burst(&p, 0u, false, pkt);
+	zassert_true(eq_fwd_pace_heard(&p, 1700, false, false), "broken off");
 }

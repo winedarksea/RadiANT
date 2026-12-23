@@ -340,6 +340,7 @@ struct eq_fwd_pace {
 	int64_t since;          /* found at 273 */
 	int64_t slow_until;     /* 273 did not hold */
 	bool awake;             /* the primary showed that it is */
+	bool cut;               /* a burst began and has not ended */
 	uint32_t slow_ms;       /* the last wait; 0: none */
 };
 
@@ -352,12 +353,17 @@ void eq_fwd_pace_lost(struct eq_fwd_pace *p, int64_t now, bool fast);
 void eq_fwd_pace_closed(struct eq_fwd_pace *p);
 /* A page 33 or a shift: the primary is awake. A burst: eq_fwd_pace_burst(). */
 void eq_fwd_pace_awake(struct eq_fwd_pace *p);
-/* The last packet of a burst from the primary, and the procedure it made
- * (NULL: none). A command shows that the primary is awake, except the link's
- * own (Request Control, Set Controller Role): those also go out on the
- * standby grid, and a member that changed to 273 for them would lose the
- * primary and the answer's reply slots each time. */
-void eq_fwd_pace_burst(struct eq_fwd_pace *p, const struct radiant_act_proc *proc);
+/* A packet of a burst from the primary, by its sequence number. A command
+ * shows that the primary is awake, except the link's own (Request Control,
+ * Set Controller Role): those also go out on the standby grid, and a member
+ * that changed to 273 for them would lose the primary and the answer's reply
+ * slots each time. The second packet begins with the opcode. A burst that
+ * broke off (no last packet by the next eq_fwd_pace_heard()) counts, whatever
+ * it was: a member that found the primary by a repeated first packet gets
+ * nothing else from it, and the change of period makes it search again
+ * (docs/radiant-shifting.md 5.1.1). */
+void eq_fwd_pace_burst(struct eq_fwd_pace *p, uint8_t seq, bool last,
+		       const uint8_t data[8]);
 
 /* ── The member's listening lock (3.7) ──────────────────────────────────── */
 

@@ -956,6 +956,10 @@ void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok)
 
 bool eq_fwd_pace_heard(struct eq_fwd_pace *p, int64_t now, bool fast, bool standby)
 {
+	if (p->cut) {
+		p->cut = false;
+		eq_fwd_pace_awake(p);
+	}
 	if (!fast) {
 		return p->awake || (!standby && now >= p->slow_until);
 	}
@@ -994,10 +998,12 @@ void eq_fwd_pace_awake(struct eq_fwd_pace *p)
 	p->awake = true;
 }
 
-void eq_fwd_pace_burst(struct eq_fwd_pace *p, const struct radiant_act_proc *proc)
+void eq_fwd_pace_burst(struct eq_fwd_pace *p, uint8_t seq, bool last,
+		       const uint8_t data[8])
 {
-	if (proc == NULL || (proc->opcode != RADIANT_ACT_OP_REQUEST_CONTROL &&
-			     proc->opcode != RADIANT_ACT_OP_SET_ROLE)) {
+	p->cut = !last;
+	if (seq == 1u && data[0] != RADIANT_ACT_OP_REQUEST_CONTROL &&
+	    data[0] != RADIANT_ACT_OP_SET_ROLE) {
 		eq_fwd_pace_awake(p);
 	}
 }
