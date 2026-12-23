@@ -1041,6 +1041,17 @@ longer window after a repeat, and a member that treats the slot it learnt from
 a burst's first packet as unconfirmed until a second frame fits it. The first
 part alone was tried and did not help.
 
+**Known limit: the primary's own `0x22` beacon, on a shared (MPSL) radio.** The
+primary sends the shifting beacon at 8192 counts and its kept slots at 8190, so
+the two slide past each other about every 17 minutes. In a simulation whose
+arbiter also refuses transmits, a kept slot 5 ms after the beacon was not sent
+at all, nor were the beacon and the slot between them, for at least 2 s. A
+member still listening at 8190 counts hears nothing in that time, and a press
+that should wake it expires. In the same simulation 33 of 144 presses that woke
+both gear changers failed. One of the 12 runs was looked at closely: this
+explains the first of its two groups of failures, and the second is open. It
+has not been measured on the bench.
+
 **A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
 the radio is idle and does not give it up for a search that starts later. A
 member that starts to search therefore sends one own slot at once, which is at
