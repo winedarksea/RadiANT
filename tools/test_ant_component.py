@@ -3625,5 +3625,146 @@ class LostAnswerAskTests(unittest.TestCase):
         self.assertIsNone(ctl.ask())
 
 
+class StandbyGridPhaseTests(unittest.TestCase):
+    """The standby grid heard at 8190 counts: one slot in 30, always the same
+    one. Whatever the slot (all 30 phases), each page of 13.3 and 28.1 is met
+    (bench 2026-12-22; apps/equipment/tests/grid is the C side). The tagged
+    answers, one slot each, are taken as heard here: when they go again is
+    the C core's, and tested there."""
+
+    PHASES = A.STANDBY_EVERY
+
+    @staticmethod
+    def _slot(c):
+        tx = c.radiant_slot()
+        c.clock.advance(c.observer_period_ms() / A.STANDBY_EVERY)
+        return tx
+
+    def _slots(self, c, n):
+        return [self._slot(c) for _ in range(n)]
+
+    def _missed(self, slots, wanted):
+        """The phases that meet no frame for which wanted(frame) is true."""
+        return [ph for ph in range(self.PHASES)
+                if not any(tx is not None and len(tx.packets) == 1 and
+                           wanted(tx.packets[0])
+                           for tx in slots[ph::self.PHASES])]
+
+    def _pair(self, phase, x_auth):
+        """A window and a pairer that hears one slot in 30. (pairer, c)"""
+        c = make("gear_changer", gear_count=11,
+                 section28=S28.ComponentSection28(x_auth=x_auth))
+        self._slots(c, 7)
+        c.open_window(A.WINDOW_REMOTE)
+        p = S28.RadiantPairer(c.clock, A.WINDOW_REMOTE,
+                              kind=A.KIND_GEAR_CHANGER)
+        p.candidate(c.devnum)
+        asked = False
+        for k in range(80 * A.STANDBY_EVERY):
+            tx = self._slot(c)
+            if k % A.STANDBY_EVERY == phase and tx is not None and \
+                    len(tx.packets) == 1:
+                p.hear(c.devnum, tx.packets[0])
+                frame = p.next_reply()
+                if frame is not None:
+                    c.radiant_receive(frame)
+                    p.acked(True)
+                if p.state == "confirming" and not asked:
+                    asked = True
+                    ctl = A.RadiantController(p.k_slot, p.slot, c.device_type,
+                                              c.devnum, c.clock)
+                    ctl.session_id = c.session_id
+                    p.request_sent(c.session_id, ctl.counter)
+                    c.radiant_receive(ctl.command(REQUEST))
+                    p.answered(not c.slots[p.slot].pending)
+            p.tick()
+            if p.state in ("failed", "table full") or (
+                    p.state == "joined" and
+                    (not x_auth or p.k_bcast is not None)):
+                break
+        return p, c
+
+    def test_result_heard_at_every_phase(self):
+        for phase in range(self.PHASES):
+            with self.subTest(phase=phase):
+                p, c = self._pair(phase, x_auth=False)
+                self.assertEqual(p.state, "joined")
+                self.assertEqual(c.pair_counts["completed"], 1)
+
+    def test_root_heard_at_every_phase(self):
+        for phase in range(self.PHASES):
+            with self.subTest(phase=phase):
+                p, c = self._pair(phase, x_auth=True)
+                self.assertEqual(p.state, "joined")
+                self.assertEqual(p.k_bcast, c.s28.k_bcast)
+
+    def test_page48_heard_at_every_phase(self):
+        for kind in ("dropper", "suspension", "gear_changer"):
+            with self.subTest(kind=kind):
+                c = make(kind)
+                self._slots(c, 400)
+                c.wake48 = True                     # a new session, a wake
+                slots = self._slots(c, 2 * A.STANDBY_EVERY)
+                self.assertEqual(self._missed(slots, lambda f: f[0] == 48), [])
+
+    def test_page33_broadcast_heard_at_every_phase(self):
+        # the command at each slot of a step: its page 33 starts anywhere
+        for at in range(self.PHASES):
+            with self.subTest(at=at):
+                c = make("suspension")
+                ctl = radiant(c)
+                self._slots(c, 300 + at)
+                n = ctl.counter
+                c.radiant_receive(ctl.command({"opcode": A.OP_SET_POSITION,
+                                               "semantic": 2}))
+                slots = self._slots(c, 12 * A.STANDBY_EVERY)
+                tagged = [tx for tx in slots
+                          if tx is not None and tx.tagged_to is not None]
+                self.assertTrue(tagged)
+                self.assertTrue(all(len(tx.packets) == 2 for tx in tagged))
+
+                def completed(f, n=n):
+                    return f[0] == 33 and f[1] & 0x0F == A.COMPLETED and \
+                        A.from_le(f[2:4]) == n & 0xFFFF
+                self.assertEqual(self._missed(slots, completed), [])
+
+    def test_page34_heard_at_every_phase(self):
+        for at in range(self.PHASES):
+            with self.subTest(at=at):
+                c = make("suspension")
+                self._slots(c, 300 + at)
+                c.log_event(A.EV_CALIBRATION, [0, 0])
+                slots = self._slots(c, 10 * A.STANDBY_EVERY)
+                self.assertEqual(self._missed(slots, lambda f: f[0] == 34), [])
+
+    def test_new_state_cuts_a_step_short(self):
+        """New state in the next slot, and for a whole step of its own."""
+        for at in range(1, self.PHASES):
+            with self.subTest(at=at):
+                c = make("gear_changer", gear_count=11, gear=4)
+                c.radiant_slot()
+                self._slots(c, 300)
+                c.wake48 = True
+                self.assertEqual(self._slots(c, at)[-1].page, 48)
+                c.gear = 5
+                slots = self._slots(c, A.STANDBY_EVERY)
+                want = bytes(c.page1())
+                self.assertEqual([bytes(tx.packets[0]) for tx in slots],
+                                 [want] * A.STANDBY_EVERY)
+
+    def test_no_page60_after_its_window(self):
+        """Closed at each slot of two messages: the frame held goes too."""
+        for at in range(2 * self.PHASES):
+            with self.subTest(at=at):
+                c = make("gear_changer", gear_count=11)
+                c.open_window(A.WINDOW_REMOTE)
+                before = self._slots(c, 4 * A.STANDBY_EVERY + at)
+                self.assertIn(60, [tx.page for tx in before])
+                c.window_until = c.now
+                after = self._slots(c, 6 * A.STANDBY_EVERY)
+                self.assertEqual(c.window, A.WINDOW_CLOSED)
+                self.assertNotIn(60, [tx.page for tx in after])
+
+
 if __name__ == "__main__":
     unittest.main()
