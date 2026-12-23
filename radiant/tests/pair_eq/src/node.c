@@ -98,6 +98,20 @@ static int cmp(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+/* The front to its other gear, and back with the next press. */
+static struct radiant_act_proc *press_front(int slot, uint8_t seq)
+{
+	uint8_t b[7];
+	uint8_t cp;
+	size_t len = radiant_act_shifting_input_body(
+		seq, 2,
+		(seq & 1u) == 0u ? RADIANT_ACT_SHIFTING_FN_FRONT_EASIER
+				 : RADIANT_ACT_SHIFTING_FN_FRONT_HARDER,
+		RADIANT_ACT_ACTION_PRESSED, seq, 0, b);
+
+	return radiant_act_ble_command(core, eq_now(), (uint8_t)slot, b, len, &cp);
+}
+
 static void lever_run(void)
 {
 	static const uint8_t addr[6] = { 1, 2, 3, 4, 5, 0xC0 };
@@ -107,6 +121,7 @@ static void lever_run(void)
 	uint64_t next = from;
 	uint64_t report = 0, t0 = 0;
 	uint64_t each = pair_env("PAIR_REPORT", 1000000);
+	uint64_t press2 = pair_env("PAIR_PRESS2", 0), next2 = 0;
 	struct radiant_act_proc *p = NULL;
 	uint32_t serial = 0, results = 0, n_first = 0;
 	bool answered = true;
@@ -163,28 +178,27 @@ static void lever_run(void)
 			}
 			p = NULL;
 		}
+		if (next2 != 0u && now >= next2) {
+			next2 = 0;
+			(void)press_front(slot, ++seq);
+			printf("R %llu us press %u\n", (unsigned long long)now,
+			       fwd.ctl.counter - 1u);
+		}
 		if (from != 0u && now >= next && p == NULL) {
-			uint8_t b[7];
-			size_t len;
-
 			(void)radiant_act_ble_command(core, eq_now(), (uint8_t)slot, request,
 						      sizeof(request), &cp);
-			seq++;
-			len = radiant_act_shifting_input_body(
-				seq, 2,
-				(n_press & 1u) ? RADIANT_ACT_SHIFTING_FN_FRONT_EASIER
-					       : RADIANT_ACT_SHIFTING_FN_FRONT_HARDER,
-				RADIANT_ACT_ACTION_PRESSED, seq, 0, b);
-			p = radiant_act_ble_command(core, eq_now(), (uint8_t)slot, b, len, &cp);
+			p = press_front(slot, ++seq);
 			n_press++;
-			printf("R %llu us press\n", (unsigned long long)now);
+			next2 = press2 != 0u ? now + press2 : 0u;
+			printf("R %llu us press %u\n", (unsigned long long)now,
+			       fwd.ctl.counter - 1u);
 			results = fwd.n.results;
 			answered = false;
 			t0 = now;
 			if (p != NULL) {
 				serial = p->serial;
 			} else {
-				printf("R %u press refused cp %u\n", T_MS, cp);
+				printf("R %u press refused\n", T_MS);
 				n_fail++;
 			}
 			/* any phase of the grid */
@@ -223,10 +237,15 @@ void pair_run(void) { lever_run(); }
 static void shift_watch(uint64_t now)
 {
 	static struct radiant_act_shifting_p1 was;
+	static uint32_t got;
 	struct radiant_act_shifting_p1 p1;
 	uint8_t raw[8];
 
 	radiant_act_shifting_page1_raw(&eq_lock()->core, raw);
+	if (mem.slot < 16u && core->slots[mem.slot].last_counter != got) {
+		got = core->slots[mem.slot].last_counter;
+		printf("F %llu us got %u\n", (unsigned long long)now, got);
+	}
 	eq_unlock();
 	radiant_act_shifting_p1_decode(raw, &p1);
 	if ((p1.requested_gear != 0xFFu && p1.requested_gear != was.requested_gear) ||

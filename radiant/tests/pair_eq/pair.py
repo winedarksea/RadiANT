@@ -12,7 +12,9 @@ The front's EXE as the third node with L_OLD=1 is a front that was grouped befor
 the other one and still follows the rear.
 
 With LEVER_EXE the presses come from a real lever, the third node: L_PRESS and
-L_PRESS_EVERY. PRESS presses the rear's own lever, which needs no radio.
+L_PRESS_EVERY. PRESS presses the rear's own lever, which needs no radio, and
+PRESS2=<us> presses it again so long after each press. "press" and "got" lines
+give the command's counter at the rear and at the front.
 R_KEEP=1: of two frames at once the rear hears the front's, =2 the lever's.
 
 LATE=<ms> checks that no forwarded shift begins to run at the front more than
