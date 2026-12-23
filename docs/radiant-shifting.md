@@ -1092,11 +1092,12 @@ about 14 minutes. A head unit that follows the beacon searches once each time.
 In simulation, without a Bluetooth connection, 30 of 173 presses that woke both
 gear changers were lost before the change, and 2 of 192 after it.
 
-**Known limit: a press from standby with a Bluetooth connection on the
-primary.** On the bench (2026-12-23, a lever on BLE) all 40 presses reached the
-front with both gear changers awake, median 218 ms. From standby 31 of 40 did,
-median 551 ms. Without the `0x22` beacon it was 25 of 40 in one run each, so the
-beacon is not the cause.
+**A press with a Bluetooth connection on the primary.** On the bench
+(2026-12-23, a lever on BLE) 300 of 300 presses reached the front with both gear
+changers awake, median 216 ms, and 77 of 80 from standby, median 519 ms
+([record](evidence/bench/2026-12-23-ecomp-forwarding.md)). Known limit: a few
+first presses from standby are still lost. Before the changes below it was 34 of
+40 awake and 31 of 40 from standby.
 
 More was found in simulation and on the bench, and changed (2026-12-23):
 
