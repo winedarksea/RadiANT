@@ -9,7 +9,7 @@ SPOIL=1 with it: the rear hears no answer to Set Role; SPOIL=2: and the front's
 new slot goes then. TAKEOVER=20000000: another rear groups with the front.
 FILL=4: so many levers in the front's table too. STOP=2 or 3 with FILL=6: the
 rider stops the grouping when the old slot has lent its place, before or after the
-new one's Set Role.
+new one's Set Role; STOP2=1 with it: and the clean-up too.
 AWAKE=8000 sends both to standby after 8 s, OWN=<us> puts the front's slot
 elsewhere, V=1 prints every frame.
 

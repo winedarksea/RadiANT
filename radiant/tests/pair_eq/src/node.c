@@ -185,6 +185,9 @@ static void lever_run(void)
 		if (gp.old_lent && eq_gpair_running(&gp) && gp.step_out && gp.out &&
 		    gp.step == pair_env("PAIR_STOP", 0)) {
 			eq_gpair_cancel(&gp);
+			if (pair_env("PAIR_STOP2", 0) != 0u) {
+				eq_gpair_cancel(&gp);
+			}
 			(void)k_work_submit(&gp_work);
 			printf("R %u stopped\n", T_MS);
 		}
