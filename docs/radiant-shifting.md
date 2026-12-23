@@ -768,6 +768,54 @@ member's choice of slot), `apps/equipment/src/eq_fwd.c` (the lock,
 `EQ_FWD_SKIP_MS`), `CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`; tests
 in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
 
+### 3.6.2 Forwarding while others listen (proposed)
+
+*(2026-12-23. A proposal, for the owner to decide. The reference has it as an
+option that is off by default, `CONFIG_EQUIPMENT_SHIFTING_RELAY`. Simulation
+only so far.)*
+
+**The problem.** The primary's channel is an independent ANT channel. Every
+two-way slave that follows it acknowledges a burst, not only the one the burst
+is for. So the member and a lever that follows the same channel send their
+acknowledgements at the same instant, and they collide at the primary. It
+hears none, repeats the first packet and gives up, and the member never gets
+the rest. On the bench (2026-12-23) 2 of 60 front presses were run with a real
+lever; with a lever changed not to acknowledge these bursts it was 51 of 60.
+Any third slave does the same: a head unit too, on a stock ANT chip. One that
+is much stronger or weaker at the primary than the member can go unnoticed.
+
+**The proposal.** The primary sends the 24 bytes of the command (actuator
+section 14.1, unchanged: slot, session check, counter, age, tag) as four
+broadcasts, page 62, and repeats them until the member answers. A broadcast is
+not acknowledged, so any number may listen. The member's answer in the reply
+slot is what it is today.
+
+| Byte | Page 62 |
+|---|---|
+| 0 | 62 |
+| 1 | Bits 0-1: the part, 0-3. Bits 2-3: 0; a page with another value is ignored. Bits 4-7: the copy's number |
+| 2-7 | Bytes 6 x part to 6 x part + 5 of the command |
+
+- **A copy** is one building of the command, with its age and tag. Parts of
+  one copy may come from different passes. A receiver drops the parts it holds
+  when the copy's number changes, or 160 ms after the first of them.
+- The primary makes a new copy, with the next number, at the first pass that
+  begins 90 ms or more after the last copy was made. So the age in it is never
+  older than the 160 ms the primary allows for (section 3.6).
+- **Slots.** Eight passes go back to back. After that three slots of the
+  channel's own pages follow each pass. A press ends after 1000 ms, as before.
+- **Nothing changes in security.** The member checks the whole command as it
+  checks one that came as a burst. A forged part can spoil a copy, not make one.
+
+**What a listener can do.** A device that only listens to a gear changer
+SHOULD open a receive-only slave channel, which never acknowledges. A lever
+cannot: it sends on the same channel.
+
+**The same fault the other way is not solved by this.** The primary's tagged
+answers to a lever (actuator section 14.3) are bursts too, and the member
+acknowledges them. The press is run, but the lever often misses the result,
+and it cannot finish joining while a member follows (simulation).
+
 ### 3.7 Front trim: hearing the other gear changer
 
 A front derailleur's cage position depends on the rear gear, and a
