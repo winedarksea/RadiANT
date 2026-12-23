@@ -197,6 +197,12 @@ uint8_t eq_glue_every(struct eq_glue *g)
 	return g->pull_in ? 1u : g->thin;
 }
 
+void eq_glue_joined(struct eq_glue *g, int64_t now)
+{
+	/* its last answer may have to go out again */
+	g->own_until = now + EQ_GLUE_OWN_MS;
+}
+
 void eq_glue_pull_in(struct eq_glue *g)
 {
 	g->pull_in = g->coordinator_elsewhere;
@@ -252,7 +258,9 @@ bool eq_glue_battery(struct eq_glue *g, int percent)
 static void own_command(struct eq_glue *g, const struct radiant_act_proc *p,
 			int64_t now)
 {
-	g->own_until = now + EQ_GLUE_OWN_MS;
+	if (g->own_until < now + EQ_GLUE_OWN_MS) {
+		g->own_until = now + EQ_GLUE_OWN_MS;
+	}
 	g->n.rx_ran++;
 	if (p->slot == g->relayed_slot) {
 		/* its controller listens here now, for this answer too */

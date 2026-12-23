@@ -553,8 +553,9 @@ static bool gp_joined;
 
 /* A grouping just made (Set Controller Role on the rear's new slot), or a
  * removed one: the member moves to the newest coordinator slot. */
-static void mem_follow(struct radiant_act_core *c)
+static void mem_follow(struct eq_glue *g)
 {
+	struct radiant_act_core *c = &g->core;
 	uint8_t slot = eq_gpair_follow(&gp_seen, c, mem.slot);
 
 	if (slot == mem.slot) {
@@ -565,6 +566,7 @@ static void mem_follow(struct radiant_act_core *c)
 	lst_member_slot(slot);
 	if (slot != 0xFFu) {
 		gp_joined = true;
+		eq_glue_joined(g, eq_now());
 		LOG_INF("gear grouping: joined, the primary's slot is %u", slot);
 	} else {
 		LOG_INF("gear grouping: no primary");
@@ -615,7 +617,7 @@ static void mem_reply(void)
 	}
 	g = eq_lock();
 #if defined(GPAIR_FRONT)
-	mem_follow(&g->core);
+	mem_follow(g);
 #endif
 	eq_fwd_member_poll(&mem, &g->core, eq_now());
 	have = eq_fwd_member_take(&mem, up_blk, &len);
@@ -727,7 +729,7 @@ static void lst_fn(struct k_work *w)
 			}
 			g = eq_lock();
 #if defined(GPAIR_FRONT)
-			mem_follow(&g->core);
+			mem_follow(g);
 #endif
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);

@@ -888,7 +888,7 @@ rate is the press latency (section 8):
 |---|---|---|
 | Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
-| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel, during a pairing window or a key exchange and for 5 s after it (section 5.1.1; 2026-12-22, for the owner to confirm) |
+| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel, during a pairing window or a key exchange and until 3 s after the primary has its role, at most 30 s after the exchange (section 5.1.1; 2026-12-22, for the owner to confirm) |
 
 - **The awake rate is for links that wait on a beacon**: a paired RadiANT
   lever, or a member that takes routed shifts over RadiANT. A gear changer
@@ -959,8 +959,11 @@ with a RadiANT primary sends its own beacon in one slot of 30, awake too.** Its
 observers listen at that rate anyway, and its commands come on the primary's
 channel. A lever paired with the member itself finds a beacon within 250 ms, and
 its first command brings every slot back for 3 s. A window or a key exchange
-does so too, and for 5 s after it, because the controller just paired still
-confirms its slot and sets its role there.
+does so too, and for longer: the controller just paired still confirms its
+slot and sets its role there, and each step is tried for 4 s. Every slot stays
+until 3 s after a primary has its role, and at most 30 s after the exchange. A
+member that thinned its slots in the middle of that would lose the primary,
+which listens at 273 counts.
 
 A controller is answered where it asks. The primary's answers go up in the
 reply slots of its own channel, but in a regrouping it removes its old slot on

@@ -934,7 +934,62 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 	while (now - t0 < EQ_GLUE_JOIN_MS - 16) {
 		kept = rad.at;
 		zassert_equal(radio_slot(), kept + 1, "%d ms after", (int)(now - t0));
+		if (now - t0 < 24) {
+			/* a step of it is a command here: no less time for that */
+			(void)command(RC, sizeof(RC));
+		}
 	}
+	while (now - t0 < EQ_GLUE_JOIN_MS + 300) {
+		(void)radio_slot();
+	}
+	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+}
+
+/* The primary has its role: the own channel need not wait out the rest. */
+ZTEST(eq_glue, test_the_joining_ends_with_the_role)
+{
+	int64_t t0;
+
+	(void)followed_front();
+	radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_APP, RADIANT_ACT_LOCAL);
+	radio_rate();
+	(void)radio_slot();
+	g.core.s28.win = RADIANT_ACT_WIN_NONE;
+	(void)radio_slot();
+	eq_glue_joined(&g, now);
+	t0 = now;
+	while (now - t0 < EQ_GLUE_OWN_MS - 16) {
+		int64_t was = rad.at;
+
+		zassert_equal(radio_slot(), was + 1, "%d ms after", (int)(now - t0));
+	}
+	while (now - t0 < EQ_GLUE_OWN_MS + 300) {
+		(void)radio_slot();
+	}
+	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+}
+
+/* Nobody joins, or the one that joined goes silent: no role, and the window
+ * runs out. That ends too, without anything that says so. */
+ZTEST(eq_glue, test_a_joining_that_fails_ends)
+{
+	int64_t t0;
+
+	(void)followed_front();
+	radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_APP, RADIANT_ACT_LOCAL);
+	radio_rate();
+	t0 = now;
+	while (radiant_act_pairing_busy(&g.core)) {
+		int64_t was = rad.at;
+
+		zassert_equal(radio_slot(), was + 1);
+		zassert_true(now - t0 <= RADIANT_ACT_WINDOW_MS + 1000, "the window ends");
+	}
+	t0 = now;
+	while (now - t0 < EQ_GLUE_JOIN_MS / 2) {
+		(void)radio_slot();
+	}
+	(void)command(RC, sizeof(RC));  /* its last try does not extend it */
 	while (now - t0 < EQ_GLUE_JOIN_MS + 300) {
 		(void)radio_slot();
 	}

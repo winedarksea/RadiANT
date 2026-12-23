@@ -137,9 +137,13 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
  * from a command on this channel (a lever of its own) keep every slot. The
  * caller sets it on the radio and then records it with eq_glue_set_every(). */
 #define EQ_GLUE_OWN_MS 3000
-/* The same after a window or a key exchange: a joining step is tried for 4 s. */
-#define EQ_GLUE_JOIN_MS 5000
+/* The same after a window or a key exchange: the controller goes on here, each
+ * step tried for 4 s, and at one slot in 30 it would lose this component half
+ * way. eq_glue_joined() ends it. */
+#define EQ_GLUE_JOIN_MS 30000
 uint8_t eq_glue_every(struct eq_glue *g);
+/* The controller that joins has its role: EQ_GLUE_OWN_MS more, no longer. */
+void eq_glue_joined(struct eq_glue *g, int64_t now);
 /* Another channel of this component starts to search. The scheduler arms a
  * transmit as soon as the radio is idle and gives it up for no search, so at
  * the standby rate the search would begin after the own slot, up to 250 ms
