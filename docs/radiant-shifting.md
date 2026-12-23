@@ -503,8 +503,9 @@ a shell stays for factory pairing.
    new one (a configuration app may remove any slot, actuator section 8).
    Only the holder of the old key gets an answer, so a slot index the
    front has since given to someone else is never touched. No answer
-   within the step's tries: the old slot is left for an app or the hold
-   to remove. A slot left by an earlier failed grouping with this front goes
+   within the step's tries: the grouping goes on, and the rear remembers the
+   old slot and removes it at the next grouping with that front (*The slot a
+   regrouping leaves behind*, below). A slot left by an earlier grouping with this front goes
    just before it (*A failed grouping cleans up*, below).
 6. **Set Controller Role** of its own slot to *bike coordinator*. From
    then on it is the coordinator slot of the forwarding link (section 3.6,
@@ -522,7 +523,7 @@ a shell stays for factory pairing.
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
 | The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join. Either way the rear then removes its own leftover slots there (below), and the rider groups again | The slots the rear removes are free |
-| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays. Set Role after the old slot was removed, or may have been: *grouped, not confirmed* (below) | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
+| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, and the old slot is removed at the next one (below). Set Role after the old slot was removed, or may have been: *grouped, not confirmed* (below) | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
 | Grouping again | Replaces its grouping once the new one is made. A failure before the old slot is removed keeps the old one. Once the old slot may be gone, a Set Role with no answer keeps the new one, not confirmed (below); a refused Set Role means the pairing must be repeated | Follows the new coordinator slot; the old one is removed (step 5) |
 
 **A failed grouping cleans up** (owner ruling 100, 2026-12-22). Request
@@ -554,9 +555,44 @@ removes its own slot:
   acknowledged 3 of its tries. A front does not answer a slot it does not
   hold under that key: the removal ran and its answer was lost, or the front
   was wiped, or gave the slot to another controller, which is not touched.
-- **The bound.** The rear keeps 3 records, for any fronts, the slot of the
+- **The bound.** The rear stores 3 records, for any fronts, the slot of the
   grouping under way included. A fourth drops the oldest, and that slot
-  stays until an app or the hold removes it.
+  stays until an app or the hold removes it. While it groups, the rear holds
+  the ones over the bound in RAM, so a record is lost only when more than 3
+  are still left at the end of the grouping (or power is lost before it).
+- **Counters.** A record's counters go on from the end of the last block
+  reserved, and the next block's end is stored before the first of them is
+  used. When that store fails, nothing is sent for the record.
+
+**The slot a regrouping leaves behind** (owner ruling 102, 2026-12-22). A
+regrouping that succeeds, *grouped, not confirmed* included, may leave the
+old slot at the front. Before 2026-12-22 it stayed until an app or the hold
+removed it. Now the rear keeps it as a record of the same kind, in the same
+list and under the same bound, and the next grouping with that front removes
+it. It becomes a record when:
+
+- its Request Control was not answered, or was refused;
+- its removal was refused, or was not answered and the front's radio
+  acknowledged fewer than 3 of its tries;
+- the rear has moved to **another front**. It cannot reach the first one
+  then. That slot is a record for the first front, and goes when the rear is
+  grouped with that front again.
+
+It is gone, and no record, when the removal is answered *completed*, or
+*rejected: out of range* (the front holds no such slot: an earlier try
+removed it), or is not answered with 3 tries acknowledged, or when the front
+gave the new grouping the same slot index. *Not permitted* does not count
+here: this removal comes from the new slot, and the old one is not pending.
+
+A front that was wiped does not answer the old slot either. The rear then
+keeps a record of a slot that is not there. The next grouping with that front
+takes up to 8 s longer, finds that the slot is gone and drops the record.
+
+**A power loss** at any point loses neither slot. The rear first stores the
+old slot beside the new one as records, then the new grouping (`eq/gfwd`),
+then drops the new slot's record. A record that is also the stored grouping is
+never removed as a leftover. The exception is a full list: the oldest of the
+records over the bound is not stored in between.
 
 *Grouped, not confirmed* (below) is not a failure, and its slot is not
 cleaned up. The front never removes a slot on its own account.
@@ -630,9 +666,9 @@ patterns of the guideline (dual-radio section 5.5).
 1 s, 4 tries, given up 4 s after its first try whether or not the front
 still sends (its maximum age, 5 s, covers every try). A try later than
 2.52 s is a new procedure and does not start the 4 s again. The whole action
-has 100 s, more than all its waits together (30 s for a window, 20 s for the
+has 105 s, more than all its waits together (30 s for a window, 20 s for the
 keys, 5 s for the result, 9.5 s for the first answer and 4 s for each of the
-seven other steps, with two leftovers to remove: 92.5 s), so it only ends an action whose front went quiet
+nine other steps, with three leftovers to remove: 100.5 s), so it only ends an action whose front went quiet
 while page 61 was going. With no page 48 heard yet, the rear asks for it with page 70
 once a second.
 

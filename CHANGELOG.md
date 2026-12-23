@@ -51,7 +51,8 @@ reads.
   stock `0x22` leader beside it (`CONFIG_EQUIPMENT_SHIFTING_LEADER`), and
   the two are grouped by their buttons
   (`CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`). A grouping that fails removes
-  its slot from the front again.
+  its slot from the front again, and one that replaces another removes the
+  old slot, at the next grouping when the front did not answer.
 
 - The MQTT bridge as an Equipment Component controller
   (`apps/dongle_thread/ecomp.conf`, `CONFIG_ANT_DONGLE_ECOMP_CONTROL`): a

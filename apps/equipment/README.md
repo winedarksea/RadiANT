@@ -228,12 +228,17 @@ the front was last heard (`EQ_GPAIR_CLEAN_MS`, `EQ_GPAIR_CLEAN_SILENT_MS` in
 grouping*. The slot is stored as settings `eq/gleft` before the front can
 confirm it (3 records at most, the oldest dropped), so one that could not be
 removed, or a power loss, is made good by the next grouping with that front.
-A grouping given up as above becomes such a record too. After *table full*
+A grouping given up as above becomes such a record too, and so does the old
+slot when a regrouping succeeds without removing it (owner ruling 102): the
+front did not answer for it, or the rear moved to another front. The log says
+*old slot kept for the next grouping with its front*. After *table full*
 the rear removes the leftovers it holds there, so group once more. `eq gear`
 lists them. For the bench only, `EQUIPMENT_SHIFTING_PAIR_TEST` (default n)
-adds `eq gear pair fail [role] [silent]` on the rear: a grouping that fails
+adds `eq gear pair fail [role] [silent] [old]` on the rear: a grouping that fails
 once the front has confirmed the slot; `role`: that hears no answer to Set
-Controller Role; `silent`: and sends no clean-up, so the slot is left.
+Controller Role; `silent`: and sends no clean-up, so the slot is left;
+`old`: a regrouping that succeeds but sends nothing for the old slot, which is
+left.
 
 The search channel's exclusion list takes the 4 most recent gear changers
 left out, and the pairer refuses the older ones itself. While it groups the
