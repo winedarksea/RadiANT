@@ -537,6 +537,7 @@ removes its own slot:
   front's device number, the slot, `K_slot` and the end of the counter
   block (`eq/gleft`). The record goes when the grouping is made and stored,
   or when the slot is gone. A power loss in the middle leaves the record.
+  When this store fails, the grouping goes on without the record.
 - **At once.** When the grouping fails, or the rider stops it, the rear
   shows that at once. The old grouping, if there is one, works again from
   the same moment. Then the rear sends *Remove Controller* of the new slot
@@ -638,6 +639,8 @@ it reports that **the pairing must be repeated**, as above, and clears the
 record: the stored grouping (`eq/gfwd`), its *not confirmed* mark
 (`eq/gver`) and the link to the front. The rear is then ungrouped, and the
 next grouping by buttons is a first grouping, with no old slot to replace.
+When the slot cannot be stored as a leftover, the record is kept instead, and
+the next grouping replaces it.
 The front needs nothing. Its old slot went in step 5, and with it the
 member's slot, its listening lock (`eq/glst`) and the rears it skipped
 (section 3.7). The attempt's slot is a leftover from then on (above): the

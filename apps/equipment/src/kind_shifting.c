@@ -1341,11 +1341,13 @@ static bool gp_left_is(const struct eq_gpair_old *l, const struct fwd_rec *r)
 /* `in` replaces the grouping by hand (`eq gear member`). A power loss can
  * leave a grouping in "eq/gleft" too, its end there standing still while the
  * link counts on: the higher end is the one to go on from, for the record
- * coming in and for the one going out. Under the core lock. */
-static void gp_left_by_hand(struct fwd_rec *in)
+ * coming in and for the one going out. Not 0: that end is not stored, and the
+ * record going out must stay. Under the core lock. */
+static int gp_left_by_hand(struct fwd_rec *in)
 {
 	struct gp_left l;
 	bool changed = false;
+	int rc = 0;
 
 	gp_left_load(&l);
 	for (uint8_t i = 0; i < l.n; i++) {
@@ -1359,9 +1361,10 @@ static void gp_left_by_hand(struct fwd_rec *in)
 		}
 	}
 	if (changed) {
-		(void)gp_left_store(NULL, l.rec, l.n);
+		rc = gp_left_store(NULL, l.rec, l.n);
 	}
 	radiant_sec_wipe(&l, sizeof(l));
+	return rc;
 }
 
 /* The grouping made: what `eq gear member` stores, and forwarding starts
@@ -1394,21 +1397,27 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
  * 41): the record goes, in RAM and stored, and the rear is ungrouped, so
  * the next `eq gear pair` is a first grouping with no old slot to replace.
  * The front may hold the slot all the same: it is a leftover from here on,
- * which that grouping removes (ruling 100). Under the core lock. */
-static void fwd_clear(void)
+ * which that grouping removes (ruling 100). Not 0: the leftover could not be
+ * stored, and nothing is cleared, as the record is then all that names the
+ * slot. Under the core lock. */
+static int fwd_clear(void)
 {
 	struct eq_gpair_old rec = {
 		.devnum = fwd_rec.devnum, .slot = fwd_rec.slot,
 		.end = MAX(fwd.ctl.reserved_end, fwd_rec.end),
 	};
 	struct gp_left l;
+	int rc;
 
 	memcpy(rec.key, fwd_rec.key, sizeof(rec.key));
 	gp_left_load(&l);
 	l.n = eq_gpair_left_put(l.rec, l.n, &rec);
-	(void)gp_left_store(NULL, l.rec, l.n);
+	rc = gp_left_store(NULL, l.rec, l.n);
 	radiant_sec_wipe(&l, sizeof(l));
 	radiant_sec_wipe(&rec, sizeof(rec));
+	if (rc != 0) {
+		return rc;
+	}
 	radiant_act_shifting_detach_member(core, 1);
 	radiant_act_ctl_destroy(&fwd.ctl);
 	memset(&fwd, 0, sizeof(fwd));
@@ -1418,6 +1427,7 @@ static void fwd_clear(void)
 	memset(&fwd_rec, 0, sizeof(fwd_rec));
 	(void)settings_delete("eq/gver");
 	fwd_store_rc = settings_delete("eq/gfwd");
+	return 0;
 }
 
 /* The link has confirmed an unconfirmed grouping, or found it does not
@@ -1445,8 +1455,8 @@ static void gp_verify_fn(struct k_work *w)
 			eq_unlock();
 			return;         /* asked again at the next slot */
 		}
-		timed_out = true;
-		fwd_clear();
+		timed_out = fwd_clear() == 0;
+		fwd_verify_told = !timed_out;
 	} else if (v == EQ_FWD_VERIFY_FAILED) {
 		fwd_verify_told = true;  /* kept: verified again at boot */
 	} else {
@@ -2369,7 +2379,7 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 	unsigned long dn;
 	unsigned long slot;
 	struct fwd_rec r = { 0 };
-	int rc;
+	int rc = 0;
 
 	ARG_UNUSED(argc);
 	if (num_arg(sh, argv[1], 0xFFFF, &dn) != 0 ||
@@ -2380,6 +2390,16 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 	r.devnum = (uint16_t)dn;
 	r.slot = (uint8_t)slot;
 	(void)eq_lock();
+#if defined(GPAIR_REAR)
+	/* it holds the old record, and its counters are still stored there */
+	if (eq_gpair_active(&gp) || eq_gpair_finished(&gp)) {
+		eq_unlock();
+		memset(&r, 0, sizeof(r));
+		shell_error(sh, "refused: grouping or cleaning up; wait, or "
+			    "`eq gear pair stop` (twice)");
+		return -EBUSY;
+	}
+#endif
 	if (fwd_have && fwd_rec.devnum == r.devnum && fwd_rec.slot == r.slot &&
 	    memcmp(fwd_rec.key, r.key, sizeof(r.key)) == 0) {
 		/* the same pairing again: its counters go on, never back
@@ -2387,9 +2407,11 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 		r.end = fwd_rec.end;
 	}
 #if defined(GPAIR_REAR)
-	gp_left_by_hand(&r);
+	rc = gp_left_by_hand(&r);
 #endif
-	rc = settings_save_one("eq/gfwd", &r, sizeof(r));
+	if (rc == 0) {
+		rc = settings_save_one("eq/gfwd", &r, sizeof(r));
+	}
 	if (rc == 0) {
 		fwd_rec = r;
 		fwd_have = true;

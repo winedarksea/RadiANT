@@ -202,7 +202,9 @@ link overlay. The rear is the pairer, as a controller is (actuator 28.1):
 | hold 3 s | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, removes its old slot on that front, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would |
 
 Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
-under way (its old grouping goes on, and the attempt's slot is removed). The board has no button driver, so the shell
+under way (its old grouping goes on, and the attempt's slot is removed); it
+does nothing to one just made. `eq gear member` is refused until a grouping
+and its clean-up are over. The board has no button driver, so the shell
 stands for the hold. `eq gear` shows how it goes on both, and the log says
 each change: on the rear *looking for the front's window*, *exchanging
 keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
