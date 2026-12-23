@@ -1875,7 +1875,9 @@ class PairingTests(unittest.TestCase):
         p = S28.RadiantPairer(c.clock, A.WINDOW_REMOTE)
         p.candidate(c.devnum)
         t0 = c.clock.now
-        while p.state == "matching":
+        for _ in range(30):
+            if p.state != "matching":
+                break
             p.hear(c.devnum, step(c).packets[0])
             p.tick()
         self.assertEqual(p.state, "searching")
@@ -1903,7 +1905,9 @@ class PairingTests(unittest.TestCase):
         t0 = clock.now
         p = S28.RadiantPairer(clock, A.WINDOW_REMOTE)
         p.candidate(5)
-        while p.state == "matching":
+        for _ in range(30):
+            if p.state != "matching":
+                break
             clock.now += 500
             p.hear(5, A.encode_key_frame(60, 1, bytes(range(32))))
             p.tick()
@@ -1915,12 +1919,13 @@ class PairingTests(unittest.TestCase):
         c.open_window(A.WINDOW_APP)
         p = S28.RadiantPairer(c.clock, A.WINDOW_REMOTE)
         p.candidate(c.devnum)
-        while step(c).packets[0][0] != A.PAGE_PAIRING:
-            pass
-        while p.state == "matching":
+        for _ in range(12):
             page = step(c).packets[0]
             p.hear(c.devnum, page)
+            if page[0] == A.PAGE_PAIRING:
+                break
         self.assertEqual(page[:2], bytes([A.PAGE_PAIRING, 0x06]))
+        self.assertEqual(p.state, "searching")
         self.assertIn(c.devnum, p.exclude)
         self.assertFalse(p.candidate(c.devnum))
 
