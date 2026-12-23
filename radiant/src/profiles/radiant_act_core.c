@@ -1551,6 +1551,7 @@ uint8_t radiant_act_room_for(const struct radiant_act_core *c, uint8_t role)
 static bool remove_slot(struct radiant_act_core *c, uint8_t index, uint8_t cause)
 {
 	struct radiant_act_slot gone;
+	bool map_changed = false;
 
 	if (index >= c->cfg.table_size || !c->slots[index].used) {
 		return false;
@@ -1582,12 +1583,17 @@ static bool remove_slot(struct radiant_act_core *c, uint8_t index, uint8_t cause
 		    (c->input_map[e][0] & 0x0Fu) == index) {
 			c->map_used &= (uint16_t)~(1u << e);
 			memset(c->input_map[e], 0xFF, 5);
+			map_changed = true;
 		}
 	}
 	c->state_rev++;
 	log4(c, EV(CONTROLLER_REMOVED), index, gone.role, cause, 0, 3);
 	radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
 	nvm(c, RADIANT_ACT_NVM_SLOT, index);
+	if (map_changed) {
+		/* else a restart gives its entries to the next one in this slot */
+		nvm(c, RADIANT_ACT_NVM_INPUT_MAP, 0);
+	}
 	s28_slot_removed(c, &gone);
 	radiant_sec_wipe(&gone, sizeof(gone));
 	return true;
@@ -5892,6 +5898,52 @@ bool radiant_act_ble_unpaired(struct radiant_act_core *c, radiant_act_ms_t now,
 	return slot >= 0 && remove_slot(c, (uint8_t)slot, 1);
 }
 #endif
+
+/* ── A reset at the component (guideline 5.5) ───────────────────────────── */
+
+bool radiant_act_forget_refused(struct radiant_act_core *c, radiant_act_ms_t now)
+{
+	radiant_act_confirm_stationary(c, now);
+	return radiant_act_activity(c) != ST(STATIONARY) || c->motion != NO_PROC;
+}
+
+int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now)
+{
+	c->now = now;
+	if (c->s28.x_auth) {
+		/* once for all of them, and first: when it cannot be written
+		 * nothing has gone yet */
+		s28_rotate(c);
+		if (!c->s28.flash_ok) {
+			return -EIO;
+		}
+	}
+	c->window = RADIANT_ACT_WINDOW_CLOSED;
+	c->window_until = NEVER;
+	s28_power_lost(c);
+	if (c->teach) {
+		teach_end(c);
+	}
+	c->s28.freeing = true;  /* the root is a new one already */
+	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
+		if (c->slots[i].used) {
+			end_slot_activity(c, i, 1);
+			(void)remove_slot(c, i, 1);
+		}
+	}
+	c->s28.freeing = false;
+	memset(&c->tagged_q, 0, sizeof(c->tagged_q)); /* nobody has the keys */
+	if (c->removed_key_valid) {
+		radiant_sec_key_destroy(&c->removed_k_sess);
+		c->removed_key_valid = false;
+	}
+	c->has_config_holder = false;
+	/* as at power-up: no controller is late that is not there */
+	c->last_rider_heard = c->now;
+	comm_loss_power_up(c);
+	radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
+	return 0;
+}
 
 /* ── Sessions, sleep and power (6) ──────────────────────────────────────── */
 

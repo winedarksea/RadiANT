@@ -903,6 +903,20 @@ int radiant_act_select_events(const struct radiant_act_core *c,
 			      void *ctx);
 
 /* Local actions at the component. */
+
+/* A reset at the component (the 10 s hold, docs/radiant-dual-radio.md 5.5):
+ * every controller goes, pending ones too, each as Remove Controller removes
+ * it (event 7, cause 1) and with its keys wiped. An open window ends unseen.
+ * All else stays: the parameters, the lock, the session, the event ring, G.
+ * The broadcast root is replaced once, before the first slot goes (28.2.5).
+ * 0, or -EIO when that could not be written: then every slot stays. The
+ * caller decides first whether the component is still
+ * (radiant_act_forget_refused()). */
+int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now);
+/* The rule of every pairing action at the component: it confirms
+ * *stationary* (12.9). True when that is not enough: a source says *active*,
+ * or a motion is still running. */
+bool radiant_act_forget_refused(struct radiant_act_core *c, radiant_act_ms_t now);
 int radiant_act_open_window(struct radiant_act_core *c, radiant_act_ms_t now,
 			    uint8_t window, uint8_t slot);
 void radiant_act_confirm_stationary(struct radiant_act_core *c,

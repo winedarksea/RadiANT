@@ -37,6 +37,8 @@ static struct {
 	int xauth_writes;
 	int other_writes;
 	int slot_writes;
+	int map_writes;
+	uint8_t slots_blank; /* the slots last stored as unused, a bit each */
 	bool slot_pending;  /* the slot as the last of them would store it */
 	bool slot_desc;
 	bool fail_xauth;
@@ -59,6 +61,8 @@ static int nvm(void *user, uint8_t record, uint8_t index)
 	(void)user;
 	if (record == RADIANT_ACT_NVM_SLOT) {
 		f.slot_writes++;
+		f.slots_blank &= (uint8_t)~(1u << index);
+		f.slots_blank |= f.core.slots[index].used ? 0u : (uint8_t)(1u << index);
 		f.slot_pending = f.core.slots[index].pending;
 		f.slot_desc = f.core.slots[index].has_desc_rev;
 	}
@@ -66,6 +70,7 @@ static int nvm(void *user, uint8_t record, uint8_t index)
 		f.xauth_writes++;
 		return f.fail_xauth ? -EIO : 0;
 	}
+	f.map_writes += record == RADIANT_ACT_NVM_INPUT_MAP ? 1 : 0;
 	f.other_writes++;
 	return 0;
 }
@@ -1023,6 +1028,105 @@ ZTEST(act_fixes, test_battery_reading_lost)
 	zassert_false(f.core.battery_unknown);
 	zassert_equal(f.core.nfaults, 0);
 	zassert_equal(f.core.battery, 80);
+}
+
+/* The 10 s hold (guideline 5.5, owner ruling 114): a full table, a pending slot
+ * of an open window among it, a controller's map entry and its keys all go,
+ * each slot is stored empty, and the root is replaced once. What is the
+ * component's own stays. */
+static void fill_table(void)
+{
+	uint8_t k[16];
+
+	for (uint8_t i = 0; i < 8u; i++) {
+		memcpy(k, K_A, 16);
+		k[1] = (uint8_t)(0x40u + i);
+		zassert_equal(radiant_act_pair_radiant(&f.core, f.now, k,
+						       RADIANT_ACT_ROUTE_APP,
+						       i == 7u ? RADIANT_ACT_ROLE_CONFIG_APP
+							       : RADIANT_ACT_ROLE_RIDER,
+						       i == 6u), i);
+	}
+	zassert_equal(radiant_act_used_slots(&f.core), 8);
+}
+
+ZTEST(act_fixes, test_forget_all_clears_a_full_table)
+{
+	static const uint8_t none[16];
+	uint8_t root[16];
+	uint32_t generation;
+	uint32_t session;
+	int writes;
+
+	start(true);
+	fill_table();
+	f.core.input_map[3][0] = 0x02u; /* slot 2 */
+	f.core.map_used |= BIT(3);
+	zassert_ok(radiant_act_open_window(&f.core, f.now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	f.core.locked = true;
+	memcpy(root, f.core.s28.k_bcast, 16);
+	generation = f.core.s28.generation;
+	session = f.core.session_id;
+	writes = f.xauth_writes;
+
+	zassert_false(radiant_act_forget_refused(&f.core, f.now));
+	zassert_ok(radiant_act_forget_all(&f.core, f.now));
+	zassert_equal(radiant_act_used_slots(&f.core), 0);
+	zassert_equal(f.slots_blank, 0xFFu, "every slot stored empty");
+	for (uint8_t i = 0; i < 8u; i++) {
+		zassert_mem_equal(f.core.slots[i].k_slot, none, 16, "key %u", i);
+		zassert_false(f.core.slots[i].has_key);
+	}
+	zassert_equal(f.core.map_used, 0u);
+	zassert_equal(f.map_writes, 1, "the map stored without its entry");
+	zassert_equal(f.core.window, RADIANT_ACT_WINDOW_CLOSED);
+	zassert_equal(f.core.s28.win, RADIANT_ACT_WIN_NONE);
+	zassert_equal(f.core.s28.generation, generation + 1u, "G goes on, by one");
+	zassert_equal(f.xauth_writes, writes + 1);
+	zassert_true(memcmp(root, f.core.s28.k_bcast, 16) != 0);
+	zassert_false(f.core.s28.freeing);
+	zassert_equal(f.core.session_id, session);
+	zassert_true(f.core.locked, "a locked component stays locked");
+	/* and the table takes 8 again, under the rules it had */
+	fill_table();
+	zassert_true(radiant_act_pair_radiant(&f.core, f.now, K_A, RADIANT_ACT_ROUTE_APP,
+					      RADIANT_ACT_ROLE_RIDER, false) < 0);
+}
+
+/* The root cannot be written: every slot stays (28.2.5). */
+ZTEST(act_fixes, test_forget_all_failed_write_removes_nothing)
+{
+	start(true);
+	fill_table();
+	f.fail_xauth = true;
+	f.slots_blank = 0u;
+	zassert_equal(radiant_act_forget_all(&f.core, f.now), -EIO);
+	zassert_equal(radiant_act_used_slots(&f.core), 8);
+	zassert_equal(f.slots_blank, 0u);
+	f.fail_xauth = false;
+	zassert_ok(radiant_act_forget_all(&f.core, f.now), "the next one writes it");
+	zassert_equal(radiant_act_used_slots(&f.core), 0);
+}
+
+/* Refused by a sensor that says *active*, and by a motion that runs: the hold
+ * confirms *stationary* as the pairing window does, and no more. */
+ZTEST(act_fixes, test_forget_refused_in_use)
+{
+	static const uint8_t mv[] = { RADIANT_ACT_OP_MOVE_TO, 10 };
+
+	start(false);
+	f.core.cfg.activity_gated = true;
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	zassert_false(radiant_act_forget_refused(&f.core, f.now), "unknown, confirmed");
+	radiant_act_set_sensor(&f.core, f.now, 1);
+	zassert_true(radiant_act_forget_refused(&f.core, f.now));
+	radiant_act_set_sensor(&f.core, f.now, 0);
+	zassert_false(radiant_act_forget_refused(&f.core, f.now));
+	zassert_equal(run(mv, sizeof(mv), 0)->state, RADIANT_ACT_EXECUTING);
+	zassert_true(radiant_act_forget_refused(&f.core, f.now), "it moves");
+	step_to(f.now + TEST_KIND_MOVE_MS + 10);
+	zassert_false(radiant_act_forget_refused(&f.core, f.now));
 }
 
 ZTEST_SUITE(act_fixes, NULL, NULL, NULL, NULL, NULL);
