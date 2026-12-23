@@ -277,6 +277,29 @@ ZTEST(eq_fwd, test_front_press_forwarded_over_the_air)
 	zassert_false(eq_fwd_primary_busy(&pri));
 }
 
+/* Bench 2026-12-23: a front that resumed its session after a restart without
+ * the slot's control session refused every forwarded press as *stale session*,
+ * for as long as it ran: its session id was the one the rear knew. The refusal
+ * makes the rear ask for control again, and the next press is run. */
+ZTEST(eq_fwd, test_control_lost_in_the_same_session_is_asked_again)
+{
+	struct radiant_act_proc *p;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	zassert_true(eq_fwd_primary_ready(&pri));
+	front.core.slots[mem.slot].session_active = false;
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	expect(p, RADIANT_ACT_REJECTED, RADIANT_ACT_R_STALE_SESSION);
+	zassert_true(front.core.slots[mem.slot].session_active, "asked again");
+	zassert_true(eq_fwd_primary_ready(&pri));
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+	zassert_equal(front.gc.gear, 1);
+}
+
 /* Bench 2026-12-23, round 24: the radio acknowledged page 48 and the primary
  * did not keep it. The member says it again until a command comes, and then
  * no more. */

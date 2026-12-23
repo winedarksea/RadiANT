@@ -711,6 +711,25 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 	return false;
 }
 
+/* The member answered `counter` under the slot's key: *stale session* says
+ * that the slot has no control session there, though this side thinks so. A
+ * member that resumed its session without it (a warm restart) shows the same
+ * session id, so nothing else would ever ask again. */
+static void control_lost(struct eq_fwd_primary *p, uint32_t counter)
+{
+	uint8_t state;
+	uint8_t reason;
+
+	if (p->rc_done && p->rc_session == p->ctl.session_id &&
+	    radiant_act_ctl_result(&p->ctl, counter, &state, &reason) &&
+	    state == RADIANT_ACT_REJECTED &&
+	    reason == RADIANT_ACT_R_STALE_SESSION) {
+		p->rc_done = false;
+		p->rc_first = 0u;
+		p->rc_t = 0;            /* in the next slot */
+	}
+}
+
 void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 			 const uint8_t *data, size_t len)
 {
@@ -759,6 +778,7 @@ void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 	    radiant_act_ctl_hear(&p->ctl, now, data, len, &counter) == 1) {
 		p->misses = 0;
 		p->n.results++;
+		control_lost(p, counter);
 	}
 }
 

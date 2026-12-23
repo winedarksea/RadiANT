@@ -858,8 +858,8 @@ min_scenarios: 101
 # equipment.fwd +6, equipment.glue +1 in both: 32951 + 8.
 # 2026-12-23 (wip/ec-10f): review findings, equipment.fwd +3: 32959 + 3.
 # 2026-12-23 (wip/ec-10f-next): presses from standby beside Bluetooth, equipment.fwd +4,
-# equipment.glue +1 in both: 32962 + 6.
-min_testcases: 32968
+# equipment.glue +1 in both: 32962 + 7.
+min_testcases: 32969
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2178,7 +2178,8 @@ min_cases.equipment.glue.l4_all: 33
 # a refusal, a Set Role of the session before is no answer, the first burst says its age.
 # 2026-12-23 (wip/ec-10f-next): +4, the burst for the kept slot by time, a press lives 1000 ms, a
 # primary found by a repeat is searched again, broadcasts between bursts beside the kept slot.
-min_cases.equipment.fwd: 91
+# +1, control lost in the same session is asked for again.
+min_cases.equipment.fwd: 92
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
