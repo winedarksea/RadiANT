@@ -388,6 +388,38 @@ ZTEST(eq_glue, test_standby_grid_thins)
 	zassert_equal(eq_glue_every(&g), 1);
 }
 
+/* A slot that carries the kind's own page (a forwarded part) or burst runs the
+ * clock only, not the core's slot (main.c). The core's count of the grid falls
+ * behind by those slots, whole steps of 30 on the thinned grid, and any number
+ * awake. Every thinned slot afterwards still has one message, no more. */
+ZTEST(eq_glue, test_a_slot_the_kind_takes_leaves_the_grid_whole)
+{
+	for (int taken = 0; taken < (int)EQ_GRID_EVERY; taken++) {
+		start(RADIANT_ACT_PERIOD_STANDBY, 1000);
+		radiant_act_confirm_stationary(&g.core, now);
+		eq_glue_set_every(&g, eq_glue_every(&g));
+		slots(7, 8);
+		now += 8 * (30 - taken);        /* awake, at every slot */
+		radiant_act_advance(&g.core, now);
+		slots(taken, 8);                /* the count ends anywhere */
+		now += 1200;
+		radiant_act_advance(&g.core, now);
+		zassert_equal(eq_glue_every(&g), EQ_GRID_EVERY);
+		eq_glue_set_every(&g, EQ_GRID_EVERY);
+		for (int i = 0; i < 60; i++) {
+			uint32_t msgs = g.n.messages;
+
+			if ((i % 7) < (taken % 4)) {
+				now += 250;     /* taken, on the thinned grid */
+				radiant_act_advance(&g.core, now);
+				continue;
+			}
+			zassert_true(slot(250), "%d, %d", taken, i);
+			zassert_equal(g.n.messages - msgs, 1u);
+		}
+	}
+}
+
 /* A radio slot as eq_radio.c runs it: at the rate the glue asks for. */
 static uint32_t rated_slot(void)
 {
