@@ -42,7 +42,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decisions 12 and 13 are Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22; its decision 15 is Proposed | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
@@ -1000,7 +1000,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 11
-  added). Decisions 12 and 13 are **Proposed**: built, waiting for the owner.
+  added). Decision 15 is **Proposed**: built, waiting for the owner.
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1123,6 +1123,30 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      20 of 20 were taken: 8 at 1.4 to 1.65 ms, 6 at 2.9 to 3.1 ms and 6 at 4.2
      to 4.4 ms. Before, 0 of 4 were at 1.2 to 1.5 ms. **Not tested** on air: 2.1
      to 2.3 ms.
+  15. **Proposed 2026-12-22:** a master's own next slot is chosen with the lead of a
+     transmit, not of a receive (`caps.min_arm_lead_tx_us`, only with
+     `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`). The gate places a receive 24 ms
+     ahead and a transmit 3 ms ahead, and the scheduler knew both. The ANT layer
+     used the 24 ms twice: for the first slot after an inbound burst, and for the
+     slot packet 0 of the master's own burst or acknowledged data goes in, while no
+     beacon is sent. At 120 Hz that is slot 5 after the beacon and slot 4. In 34 s
+     with an over-the-air sniffer, a 120 Hz dropper seatpost on RadiANT and BLE
+     (nRF52840) was silent to slot 5 after 131 inbound bursts, and to slot 4
+     before its own transfers 130 times. The same application without MPSL did it
+     once. 44 of 81 queries went unanswered, against 4 of 232 without MPSL.
+     Now it is slot 2 after a three-packet burst, and slot 1 for its own.
+     Its own burst then takes the slot its beacon is already staged for. MPSL holds
+     that request and cannot take it back, so with `CONFIG_RADIANT_GATE_MPSL_TX_GROW`
+     the request serves the burst's packet 0, and the burst's follow-on is asked for
+     when the grant starts, as a beacon's is. While the gate has withdrawn the short
+     lead, both use the full one, as before.
+     The cost: packet 0 has the notice of a beacon, so a stack that refuses short
+     notice can refuse it, and the transfer then fails; and if the beacon's slot is
+     too near for packet 0, that slot goes empty. Not changed: a slave, a build
+     without the adaptive lead, and waking from standby, which still takes the full
+     lead. On the bench (2026-12-22, same test): no silence to slot 5 in 170
+     bursts, 15 of 150 queries unanswered, median answer 100 ms instead of 151.
+     **Not tested:** a long run, and beside a Bluetooth connection.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own

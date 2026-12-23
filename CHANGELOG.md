@@ -223,6 +223,10 @@ reads.
   milliseconds apart no longer cancel each other out at every attempt: the second
   goes out one period later (ADR 0021).
 
+- On MPSL builds a 120 Hz component no longer falls silent for about 33 ms after
+  every burst it receives, nor for about 25 ms before each answer it sends
+  (ADR 0021, proposed).
+
 - On MPSL builds the search is no longer starved by booked slots, and a fast
   sensor just beside a slower one no longer loses every other message. Slots are
   booked later, but still with full notice (ADR 0021).
