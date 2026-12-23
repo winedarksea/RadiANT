@@ -34,7 +34,9 @@
  * A failed grouping cleans up after itself (owner ruling 100, 2026-12-22).
  * From the first Request Control on, the front may have confirmed the new
  * slot, and it never frees a confirmed one. So the slot is stored as a
- * *leftover* before that command goes (persist_left), and:
+ * *leftover* before that command goes (persist_left). A store that fails does
+ * not stop the grouping: only the record is missing, so a power loss, or a
+ * clean-up that does not reach the front, then leaves the slot there. And:
  *
  *   - when the grouping fails, the state says so at once and the rear goes
  *     on for at most EQ_GPAIR_CLEAN_MS (`cleaning`): Remove Controller of
@@ -148,8 +150,9 @@ struct eq_gpair_old {
 };
 
 /* Store the leftovers: `n` records, the oldest first (0: none left). The keys
- * are the caller's to protect as it does the grouping's. 0 when stored: a
- * leftover's counters are not used before their block's end is. */
+ * are the caller's to protect as it does the grouping's. 0 when stored: an
+ * older leftover's counters are not used before their block's end is. The
+ * new slot's are, whatever this returns. */
 typedef int (*eq_gpair_persist_left_t)(void *user,
 				       const struct eq_gpair_old *left,
 				       uint8_t n);
