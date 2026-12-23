@@ -916,6 +916,17 @@ rate is the press latency (section 8):
   at 8190 a front shift waits up to a quarter of a second in the middle of
   a ride, and at 273 the member searches almost all the time while the
   primary is in standby (section 8).
+- **The link's own commands are no sign that the primary is awake.** Request
+  Control and Set Controller Role also go out from standby, on the 4 Hz grid,
+  so a member at 8190 counts stays there when one reaches it. A member that
+  moved to 273 counts each time lost the primary within a slot or two and
+  answered about one message a second; on the bench 5 groupings in 25 then
+  stayed without a control session (2026-12-22).
+- **An answer to an earlier try counts.** At four reply slots a second the
+  answer to one Request Control can come after the next was sent. The primary
+  takes *completed* for any try of the same session, and for Set Controller
+  Role also *rejected: not permitted*, which means that the slot has the role
+  already. Any other refusal counts only for the newest try.
 - **The awake time is longer than the longest input age** (section 8). A
   primary must not go back to standby while it is still forwarding a shift.
 - **The page rotation moves on once every 30 slots**, and the slots between
