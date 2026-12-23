@@ -850,7 +850,9 @@ min_scenarios: 101
 # 2026-12-22 (wip/ec-9s): owner ruling 102, a regrouping's old slot is remembered: equipment.fwd +7:
 # 32911 + 7.
 # 2026-12-22 (cassandra e10a, wip/ec-10a): review findings, equipment.fwd +2: 32918 + 2.
-min_testcases: 32920
+# 2026-12-22 (cassandra e10ag, wip/ec-10a): a paired slot is stored when confirmed, +8: radiant.act +2 in
+# both scenarios, equipment.glue +1 in both, remote.link +2: 32920 + 8.
+min_testcases: 32928
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1638,7 +1640,8 @@ min_cases.radiant.ftms: 34
 # again once; not a non-terminal one; not when superseded by a newer counter; not when an
 # answer to the slot is already queued).
 # 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
-min_cases.radiant.act: 63
+# 2026-12-22 (wip/ec-10a): +2, a confirmed slot and its description are stored, not a press.
+min_cases.radiant.act: 65
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1649,7 +1652,8 @@ min_cases.radiant.act: 63
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45, the same two test_act_fixes.c cases.
 # 2026-12-21 (wip/ec-8c): +4, owner ruling 66, the same test_act_core.c cases.
 # 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
-min_cases.radiant.act.production_queues: 62
+# 2026-12-22 (wip/ec-10a): +2, as radiant.act.
+min_cases.radiant.act.production_queues: 64
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -2110,14 +2114,16 @@ min_cases.radiant.gate.slrx: 120
 # +6 (2026-12-21, wip/ec-8q): parameters, input map and lock are the kind's, bonds are not.
 # +1 (2026-12-22, wip/ec-8t): owner ruling 84, a component without a lock ignores an old one.
 # 2026-12-22 (wip/ec-9r): +1, quiet: the standby rate while awake, the fast rate for commands and motions.
-min_cases.equipment.glue: 25
+# 2026-12-22 (wip/ec-10a): +1, a slot stored as pending is freed by a reset.
+min_cases.equipment.glue: 26
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
 # +6 (2026-12-21, wip/ec-8q): the same change-of-kind cases.
 # +1 (2026-12-22, wip/ec-8t): the same ruling 84 case.
 # 2026-12-22 (wip/ec-9r): +1, quiet: the standby rate while awake, the fast rate for commands and motions.
-min_cases.equipment.glue.l4_all: 23
+# 2026-12-22 (wip/ec-10a): +1, as equipment.glue.
+min_cases.equipment.glue.l4_all: 24
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2169,7 +2175,8 @@ min_cases.equipment.grid: 8
 # remade in order with its own press id and release).
 # 2026-12-22 (wip/ec-9r): +1, the channel opens at the awake rate for the standby-grid kinds.
 # 2026-12-22 (wip/ec-9r): +1, a candidate that is left is told to the radio half, once.
-min_cases.remote.link: 24
+# 2026-12-22 (wip/ec-10a): +2, a component reboot from its own records; the description lost.
+min_cases.remote.link: 26
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
