@@ -387,7 +387,12 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 		bool kb = false;
 #endif
-		int rc = k_msgq_get(&evq, &e, K_MSEC(CONFIG_EQUIPMENT_TICK_MS));
+		/* late_have: this thread's own (eq_glue_late()) */
+		int rc = k_msgq_get(&evq, &e,
+				    K_MSEC(glue.late_have
+						   ? MIN(EQ_GLUE_LATE_MS,
+							 CONFIG_EQUIPMENT_TICK_MS)
+						   : CONFIG_EQUIPMENT_TICK_MS));
 #if defined(CONFIG_EQUIPMENT_BATTERY)
 		int battery = -ENOTSUP;
 		bool battery_read;
@@ -510,6 +515,19 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		if (have) {
 			load(&tx);
 		}
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+		if (kb || e.type == EV_SLOT || e.type == EV_XFER_END) {
+			eq_glue_loaded(&glue, now, have && tx.npackets == 1u
+							   ? tx.packets[0]
+							   : NULL);
+		} else {
+			uint8_t page[8];
+
+			if (eq_glue_late(&glue, now, page)) {
+				(void)radiant_ant_broadcast_message_tx(EQ_CH, 8u, page);
+			}
+		}
+#endif
 		if (want != now_every) {
 			set_every(want);
 		}

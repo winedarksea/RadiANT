@@ -1363,3 +1363,35 @@ ZTEST(eq_glue, test_bonds_survive_a_change_of_kind)
 	zassert_equal(cfg.generation, 6);
 	zassert_equal(cfg.epoch, 2, "the epoch never goes back");
 }
+
+/* A broadcast that no slot has taken is written to the radio again, every
+ * EQ_GLUE_LATE_MS, unchanged; not after a slot, not while a burst has the
+ * channel, and never at the standby rate, where slots are far apart. */
+ZTEST(eq_glue, test_a_late_slot_writes_the_same_page_again)
+{
+	const uint8_t a[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+	const uint8_t b[8] = { 9, 2, 3, 4, 5, 6, 7, 8 };
+	uint8_t out[8] = { 0 };
+	uint32_t slots;
+
+	(void)followed_front();
+	eq_glue_set_every(&g, 1u);
+	slots = g.n.slots;
+	zassert_false(eq_glue_late(&g, now + 1000, out), "nothing written yet");
+	eq_glue_loaded(&g, now, a);
+	zassert_false(eq_glue_late(&g, now + EQ_GLUE_LATE_MS - 1, out));
+	zassert_true(eq_glue_late(&g, now + EQ_GLUE_LATE_MS, out));
+	zassert_mem_equal(out, a, 8);
+	zassert_false(eq_glue_late(&g, now + EQ_GLUE_LATE_MS + 1, out), "once a wait");
+	zassert_true(eq_glue_late(&g, now + 2 * EQ_GLUE_LATE_MS, out));
+	eq_glue_loaded(&g, now + 25, b);
+	zassert_false(eq_glue_late(&g, now + 30, out), "a slot went by");
+	zassert_true(eq_glue_late(&g, now + 35, out));
+	zassert_mem_equal(out, b, 8, "the newest");
+	eq_glue_loaded(&g, now + 40, NULL);
+	zassert_false(eq_glue_late(&g, now + 1000, out), "a burst has the channel");
+	eq_glue_loaded(&g, now + 50, a);
+	eq_glue_set_every(&g, EQ_GRID_EVERY);
+	zassert_false(eq_glue_late(&g, now + 1000, out), "standby");
+	zassert_equal(g.n.slots, slots, "the core's pages do not move on");
+}

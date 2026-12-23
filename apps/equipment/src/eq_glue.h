@@ -88,6 +88,9 @@ struct eq_glue {
 	uint8_t thin;          /* the divisor that leads back to slot 0 */
 	bool pull_in;          /* eq_glue_pull_in(), until the next slot */
 	int64_t slot_us;       /* that slot's time; 0 before the first */
+	uint8_t late[8];       /* eq_glue_loaded() */
+	bool late_have;
+	int64_t late_t;
 	struct eq_glue_counts n;
 };
 
@@ -123,6 +126,18 @@ int eq_glue_init(struct eq_glue *g, const struct eq_kind *k,
  * payload in `tx`. False: nothing new, the radio repeats what it has (a slot
  * standby leaves out, while the radio still has every slot). */
 bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx);
+
+/* A slot went by, and `page` is the broadcast the radio has for the next one;
+ * NULL when it has a burst or nothing new. */
+void eq_glue_loaded(struct eq_glue *g, int64_t now, const uint8_t page[8]);
+/* Every slot is sent, and none has gone by for EQ_GLUE_LATE_MS: Bluetooth had
+ * the radio. The radio stack may then wait up to 50 ms before it tries again,
+ * several times over, and a component that follows every slot loses this one
+ * after 67 ms (docs/radiant-shifting.md 5.1.1). True: write `page` to the radio
+ * again, which makes it try at once. It is what the radio already has and has
+ * not sent, so nothing goes out twice. */
+#define EQ_GLUE_LATE_MS 10
+bool eq_glue_late(struct eq_glue *g, int64_t now, uint8_t page[8]);
 
 /* The tagged burst of `tx` (from eq_glue_slot) failed on the radio
  * (EVENT_TRANSFER_TX_FAILED): a terminal page 33 goes again once, in a

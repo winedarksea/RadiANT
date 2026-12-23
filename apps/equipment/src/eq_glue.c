@@ -152,6 +152,25 @@ bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
 	return have;
 }
 
+void eq_glue_loaded(struct eq_glue *g, int64_t now, const uint8_t page[8])
+{
+	g->late_have = page != NULL;
+	g->late_t = now;
+	if (page != NULL) {
+		memcpy(g->late, page, sizeof(g->late));
+	}
+}
+
+bool eq_glue_late(struct eq_glue *g, int64_t now, uint8_t page[8])
+{
+	if (!g->late_have || g->every > 1u || now - g->late_t < EQ_GLUE_LATE_MS) {
+		return false;
+	}
+	g->late_t = now;
+	memcpy(page, g->late, sizeof(g->late));
+	return true;
+}
+
 bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx)
 {
 	if (!radiant_act_tagged_failed(&g->core, tx)) {
