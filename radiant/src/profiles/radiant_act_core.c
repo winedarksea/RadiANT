@@ -5259,11 +5259,17 @@ void radiant_act_pick_due(struct radiant_act_core *c, uint32_t n)
 	}
 	cad = cadence_page(n);
 	if (cad != 0u) {
-		if (c->cadence_q.n == RADIANT_ACT_CADENCE_Q) {
-			c->cadence_q.head = (uint16_t)((c->cadence_q.head + 1u) %
-						       RADIANT_ACT_CADENCE_Q);
-			c->cadence_q.n--;
-			c->dropped++;
+		uint8_t owed = 0;
+
+		/* two of each a cycle (13.3): behind a long run of queued pages
+		 * no more than one cycle's worth is owed. Three pages, so the
+		 * queue holds at most six. */
+		for (uint16_t i = 0; i < c->cadence_q.n; i++) {
+			owed += c->cadence[(c->cadence_q.head + i) %
+					   RADIANT_ACT_CADENCE_Q] == cad;
+		}
+		if (owed >= 2u) {
+			return;
 		}
 		c->cadence[(c->cadence_q.head + c->cadence_q.n) % RADIANT_ACT_CADENCE_Q] = cad;
 		c->cadence_q.n++;

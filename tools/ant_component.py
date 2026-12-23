@@ -5505,7 +5505,8 @@ class Component:
         if cad is not None:
             if self._cadence_due is None:
                 self._cadence_due = collections.deque()
-            self._cadence_due.append(cad)
+            if self._cadence_due.count(cad) < 2:    # one cycle's worth owed
+                self._cadence_due.append(cad)
 
     def _stale_pick(self):
         """A stale-session answer's whole clear window (14.1 check 3,
