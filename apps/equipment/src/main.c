@@ -25,6 +25,7 @@
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_wire.h>
 
+#include "app_restart.h"
 #include "eq_app.h"
 
 LOG_MODULE_REGISTER(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
@@ -40,7 +41,8 @@ static uint16_t devnum;
 #if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
 /* Section 6: the session id and the last counter of each slot, kept through
  * a warm reset. __noinit: the C runtime leaves it as the last image left it,
- * and its check value tells a real block from power-up noise. */
+ * and its check value tells a real block from power-up noise. Not used after
+ * a crash or a hang (main()). */
 static __noinit struct radiant_act_retained retained;
 #endif
 
@@ -138,6 +140,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 {
 	struct ev e = { 0 };
 
+	app_restart_radio_seen();
 	if (!IS_ENABLED(CONFIG_EQUIPMENT_ANT) || msg == NULL || msg->data == NULL ||
 	    msg->len < 1u) {
 		return;
@@ -406,6 +409,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #endif
 
 		now = k_uptime_get();
+		app_restart_alive(now, IS_ENABLED(CONFIG_EQUIPMENT_ANT));
 #if defined(CONFIG_EQUIPMENT_BATTERY)
 		battery_read = now >= battery_next;
 		if (battery_read) {
@@ -549,7 +553,15 @@ int main(void)
 {
 	struct radiant_act_config cfg;
 	struct radiant_act_io io = { .user = NULL, .random = io_random };
+	bool fault;
 	int rc;
+
+	fault = app_restart_begin();
+	/* After repeated crashes: still, under the lock, so that no `eq` command
+	 * but `eq status` and `eq uf2` reaches a core that has not started. */
+	(void)eq_lock();
+	app_restart_wait();
+	eq_unlock();
 
 	devnum = pick_devnum();
 	eq_glue_config(&eq_kind, &cfg);
@@ -579,7 +591,7 @@ int main(void)
 		eq_store_apply(&glue.core);
 #endif
 #if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
-		counts.resumed = eq_glue_resume(&glue, &retained) ? 1u : 0u;
+		counts.resumed = eq_glue_restart(&glue, &retained, fault) ? 1u : 0u;
 		radiant_act_retain(&glue.core, &retained);
 #endif
 		if (eq_kind.init != NULL) {
@@ -589,6 +601,7 @@ int main(void)
 	eq_unlock();
 	if (rc != 0) {
 		LOG_ERR("%s: start failed (%d), staying off the air", eq_kind.name, rc);
+		app_restart_idle();
 		return 0;
 	}
 
@@ -596,6 +609,7 @@ int main(void)
 	rc = open_channel();
 	if (rc != 0) {
 		LOG_ERR("RadiANT channel refused (0x%02x)", rc);
+		app_restart_idle();
 		return 0;
 	}
 	if (eq_kind.ant_opened != NULL) {

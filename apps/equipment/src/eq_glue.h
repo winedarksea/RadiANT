@@ -211,6 +211,11 @@ struct radiant_act_proc *eq_glue_frame(struct eq_glue *g, int64_t now,
  * that a resumed session refuses every command *stale session* while page
  * 48 shows the same id, and no controller ever asks again. */
 bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block);
+/* The same at boot, unless the last run ended in a crash or a hang (`fault`):
+ * then the block is cleared and a new session starts, event 15 cause 2
+ * (section 6). A command may have run whose counter was not in the block yet;
+ * under the old session id it would run again. */
+bool eq_glue_restart(struct eq_glue *g, struct radiant_act_retained *block, bool fault);
 
 /* ── Stored records (the core's radiant_act_io.nvm_write) ───────────────── */
 

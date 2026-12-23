@@ -12,6 +12,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 
+#include "app_restart.h"
 #include "eq_app.h"
 
 static const char *const role_names[] = {
@@ -47,6 +48,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (!app_restart_shell_status(sh)) {
+		return 0;
+	}
 	g = eq_lock();
 	kname = g->kind->name;
 	kkind = g->kind->kind;
@@ -236,6 +240,10 @@ static int cmd_uf2(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 SHELL_SUBCMD_ADD((eq), uf2, NULL, "reboot into the UF2 bootloader", cmd_uf2, 1, 0);
+#endif
+
+#if defined(CONFIG_APP_RESTART_TEST)
+SHELL_SUBCMD_ADD((eq), crash, NULL, APP_RESTART_CRASH_HELP, app_restart_shell_crash, 2, 1);
 #endif
 
 SHELL_SUBCMD_ADD((eq), status, NULL, "kind, radios, session, window, counters", cmd_status, 1, 0);

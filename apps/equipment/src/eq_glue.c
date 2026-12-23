@@ -373,6 +373,16 @@ bool eq_glue_resume(struct eq_glue *g, const struct radiant_act_retained *block)
 	return radiant_act_resume(&g->core, block);
 }
 
+bool eq_glue_restart(struct eq_glue *g, struct radiant_act_retained *block, bool fault)
+{
+	if (!fault) {
+		return eq_glue_resume(g, block);
+	}
+	radiant_act_retained_clear(block);
+	radiant_act_new_session(&g->core, 2u);
+	return false;
+}
+
 /* ── Stored records ─────────────────────────────────────────────────────── */
 
 void eq_nvm_slot_pack(const struct radiant_act_slot *s, struct eq_nvm_slot *r)

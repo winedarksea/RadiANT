@@ -704,6 +704,58 @@ ZTEST(eq_glue, test_retained_session_resumes)
 	zassert_false(g.core.slots[s].session_active);
 }
 
+/* Owner ruling 103: after a crash or a hang the block is not used though it
+ * verifies. The command that ran last may not be in it, and must not run
+ * again when the controller repeats it. */
+ZTEST(eq_glue, test_a_crash_starts_a_new_session)
+{
+	static const uint8_t move[] = { RADIANT_ACT_OP_MOVE_TO, 9 };
+	struct radiant_act_retained ret;
+	struct eq_nvm_slot rec;
+	uint8_t burst[24];
+	uint32_t session, counter;
+	int s;
+
+	start(0, 0);
+	s = paired_slot();
+	radiant_act_retain(&g.core, &ret);      /* the block before the command */
+	eq_nvm_slot_pack(&g.core.slots[s], &rec);
+	zassert_ok(radiant_act_ctl_command(&ctl, now, move, sizeof(move), 0, burst, &counter));
+	for (uint8_t i = 0; i < 3; i++) {
+		(void)eq_glue_burst(&g, now, i, i == 2u, &burst[8u * i]);
+	}
+	zassert_equal(result_of(counter, 40, 250), RADIANT_ACT_COMPLETED);
+	session = g.core.session_id;
+
+	start(0, 0);
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_true(radiant_act_retained_ok(&ret));
+	zassert_false(eq_glue_restart(&g, &ret, true));
+	zassert_false(radiant_act_retained_ok(&ret), "nor by a later warm reset");
+	zassert_not_equal(g.core.session_id, session);
+	zassert_false(g.core.slots[s].session_active);
+	zassert_false(g.core.slots[s].has_last_counter);
+	zassert_true(g.core.slots[s].used, "still paired");
+	for (uint8_t i = 0; i < 3; i++) {
+		(void)eq_glue_burst(&g, now, i, i == 2u, &burst[8u * i]);
+	}
+	for (int i = 0; i < 40; i++) {
+		now += 250;
+		radiant_act_advance(&g.core, now);
+	}
+	zassert_equal(stub_state()->position, 0, "the repeated command does not run");
+
+	/* any other reset resumes as before */
+	start(0, 0);
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	radiant_act_retain(&g.core, &ret);
+	session = ret.session_id;
+	start(0, 0);
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_true(eq_glue_restart(&g, &ret, false));
+	zassert_equal(g.core.session_id, session);
+}
+
 /* 28.2.5: the root, its generation and the epoch as one record, back into
  * the next start's configuration. */
 ZTEST(eq_glue, test_xauth_record)

@@ -185,7 +185,9 @@
 # simulated radio).
 # 2026-12-22 (cassandra e9x1, wip/ec-9x): 101, radiant.gate.slrx (the gate with
 # CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX, ADR 0021 decision 16).
-min_scenarios: 101
+# 2026-12-23 (cassandra e11a, wip/ec-11a): 102, equipment.restart (owner ruling 103: restart
+# after a crash or a hang).
+min_scenarios: 102
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -862,7 +864,9 @@ min_scenarios: 101
 # 2026-12-23 (cassandra e11f3, wip/ec-11f): a lever after a cold restart of its component asks for
 # page 48: remote.link +6, remote.radio +1 in both, equipment.grid +2: 32973 + 10.
 # review of it: remote.link +1 (a failed join ends the wait): 32983 + 1.
-min_testcases: 32984
+# 2026-12-23 (cassandra e11a, wip/ec-11a): owner ruling 103, equipment.restart 11 (new),
+# equipment.glue +1 in both: 32984 + 13.
+min_testcases: 32997
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2129,7 +2133,7 @@ min_cases.radiant.gate.slrx: 120
 # rotation but where it asks, one own slot in 30, a search does not wait for it, it steps aside from the primary's,
 # every slot until the joining has ended or failed.
 # 2026-12-23 (wip/ec-10f): +1, the joining ends when no slot waits for its role.
-min_cases.equipment.glue: 35
+min_cases.equipment.glue: 36
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2139,7 +2143,7 @@ min_cases.equipment.glue: 35
 # 2026-12-22 (wip/ec-10a): +1, as equipment.glue.
 # 2026-12-22 (wip/ec-9y): +7, the same member cases.
 # 2026-12-23 (wip/ec-10f): +1, the same joining case.
-min_cases.equipment.glue.l4_all: 33
+min_cases.equipment.glue.l4_all: 34
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2191,6 +2195,9 @@ min_cases.equipment.fwd: 96
 # page 48 lost for longer than the old waits, at every phase.
 # 2026-12-23 (wip/ec-11f): +2, a press after a cold restart, awake and in standby.
 min_cases.equipment.grid: 10
+# equipment.restart (2026-12-23, wip/ec-11a): apps/common/restart_record.c, the record of a
+# crash, the wait after repeated ones and when the watchdog may be fed.
+min_cases.equipment.restart: 11
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

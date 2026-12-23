@@ -166,8 +166,8 @@ config EQUIPMENT_RETAINED_RAM
 	help
 	  The core's retained block (radiant_act_retain, section 6) in a
 	  __noinit variable with its check value, written after every
-	  accepted receive and read back at boot: a warm reset (sys_reboot,
-	  a watchdog) resumes the session, so a controller's commands keep
+	  accepted receive and read back at boot: a warm reset (sys_reboot)
+	  resumes the session, so a controller's commands keep
 	  verifying. A cold start finds no valid block and draws a new
 	  session id. System OFF on the nRF52 needs the RAM section retained
 	  too (not configured here).
@@ -227,6 +227,8 @@ config EQUIPMENT_UF2_REBOOT
 	  Writes 0x57 (DFU_MAGIC_UF2_RESET) to GPREGRET and reboots, so the
 	  Adafruit nRF52 bootloader on a Feather or Pro Micro mounts its
 	  drive without a RESET button. Bench boards only.
+
+rsource "../common/Kconfig.restart"
 
 module = EQUIPMENT
 module-str = equipment
