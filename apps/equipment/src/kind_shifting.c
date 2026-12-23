@@ -1291,21 +1291,35 @@ static void fwd_start(struct radiant_act_core *c)
 						 true, &eq_fwd_link, &fwd);
 }
 
+/* What "eq/gver" held at the start. */
+enum fwd_ver { FWD_VER_NONE, FWD_VER_OK, FWD_VER_OTHER, FWD_VER_BAD };
+
 static int fwd_ver_load_cb(const char *key, size_t len,
 			   settings_read_cb read_cb, void *cb_arg, void *param)
 {
 	uint8_t v[3] = { 0xFF, 0xFF, 0xFF };
+	enum fwd_ver *ver = param;
 
 	ARG_UNUSED(key);
-	ARG_UNUSED(param);
-	if (len >= 1u && len <= sizeof(v) &&
-	    read_cb(cb_arg, v, len) == (ssize_t)len && fwd_have &&
-	    /* one is lent: also when "eq/gfwd" changed to the other just before
-	     * the restart */
-	    (v[0] == fwd_rec.slot || (v[2] != 0xFFu && v[1] == fwd_rec.slot))) {
+	if (!fwd_have) {
+		*ver = FWD_VER_OTHER;
+	} else if (len < 1u || len > sizeof(v) ||
+		   read_cb(cb_arg, v, len) != (ssize_t)len) {
+		/* There is a mark. As a lent slot: its role is asked for, which does
+		 * no harm when it has it, and the record is never given up. */
+		*ver = FWD_VER_BAD;
+		fwd_unverified = true;
+		fwd_lent_slot = fwd_rec.slot;
+	} else if (v[0] == fwd_rec.slot ||
+		   /* one is lent: also when "eq/gfwd" changed to the other just
+		    * before the restart */
+		   (v[2] != 0xFFu && v[1] == fwd_rec.slot)) {
+		*ver = FWD_VER_OK;
 		fwd_unverified = true;
 		fwd_prev_slot = v[0] == fwd_rec.slot ? v[1] : v[0];
 		fwd_lent_slot = v[2];
+	} else {
+		*ver = FWD_VER_OTHER;
 	}
 	return 0;
 }
@@ -3194,14 +3208,27 @@ static int init(struct radiant_act_core *c)
 						 true, &front_link, &front);
 #endif
 #if defined(FWD_PRIMARY)
+	enum fwd_ver ver = FWD_VER_NONE;
+
 	(void)settings_load_subtree_direct("eq/gfwd", fwd_load_cb, NULL);
+	(void)settings_load_subtree_direct("eq/gver", fwd_ver_load_cb, &ver);
+	if (ver == FWD_VER_OTHER) {
+		(void)settings_delete("eq/gver"); /* else it may fit a later one */
+	}
+#if defined(GPAIR_REAR)
+	if (ver == FWD_VER_OTHER || ver == FWD_VER_BAD) {
+		LOG_WRN("gear grouping: the mark \"not confirmed\" %s",
+			ver == FWD_VER_BAD
+				? "cannot be read: the front is asked"
+				: "is of another grouping: deleted");
+	}
+#endif
 	if (fwd_have) {
-		(void)settings_load_subtree_direct("eq/gver", fwd_ver_load_cb,
-						   NULL);
 		fwd_start(c);
 #if defined(GPAIR_REAR)
 		if (fwd_lent_slot == fwd_rec.slot && fwd_prev_slot == 0xFFu) {
-			fwd_undo_n = FWD_UNDO_TRIES;
+			/* the rider was told: the old one, and no other */
+			fwd_undo_n = ver == FWD_VER_OK ? FWD_UNDO_TRIES : 0u;
 		} else if (fwd_lent_slot == fwd_rec.slot) {
 			/* A restart while it was lent. The new slot first: when
 			 * its Set Role ran the front follows it, and is slow to
