@@ -202,7 +202,7 @@ link overlay. The rear is the pairer, as a controller is (actuator 28.1):
 | hold 3 s | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, removes its old slot on that front, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would |
 
 Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
-under way (its old grouping goes on). The board has no button driver, so the shell
+under way (its old grouping goes on, and the attempt's slot is removed). The board has no button driver, so the shell
 stands for the hold. `eq gear` shows how it goes on both, and the log says
 each change: on the rear *looking for the front's window*, *exchanging
 keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
@@ -220,6 +220,21 @@ or after 5 minutes in all (owner ruling 41; `EQ_FWD_VERIFY_QUIET_MS`,
 result, or from boot when `eq/gver` is restored. It then logs *the pairing
 must be repeated (record cleared)* and deletes `eq/gfwd` and `eq/gver`: the
 rear is ungrouped and the next `eq gear pair` is a first grouping.
+
+A failed grouping removes its slot from the front again (owner ruling 100).
+The failure is shown first; the clean-up takes at most 5 s more, or 2 s after
+the front was last heard (`EQ_GPAIR_CLEAN_MS`, `EQ_GPAIR_CLEAN_SILENT_MS` in
+`src/eq_gpair.h`), and logs *cleaned up, N slots removed, M kept for the next
+grouping*. The slot is stored as settings `eq/gleft` before the front can
+confirm it (3 records at most, the oldest dropped), so one that could not be
+removed, or a power loss, is made good by the next grouping with that front.
+A grouping given up as above becomes such a record too. After *table full*
+the rear removes the leftovers it holds there, so group once more. `eq gear`
+lists them. For the bench only, `EQUIPMENT_SHIFTING_PAIR_TEST` (default n)
+adds `eq gear pair fail [role] [silent]` on the rear: a grouping that fails
+once the front has confirmed the slot; `role`: that hears no answer to Set
+Controller Role; `silent`: and sends no clean-up, so the slot is left.
+
 The search channel's exclusion list takes the 4 most recent gear changers
 left out, and the pairer refuses the older ones itself. While it groups the
 rear beacons at the standby rate (`radiant_act_set_quiet`, 4 Hz), because

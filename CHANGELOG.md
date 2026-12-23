@@ -50,7 +50,8 @@ reads.
   front member over RadiANT (`CONFIG_EQUIPMENT_SHIFTING_LINK`), keeps a
   stock `0x22` leader beside it (`CONFIG_EQUIPMENT_SHIFTING_LEADER`), and
   the two are grouped by their buttons
-  (`CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`).
+  (`CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`). A grouping that fails removes
+  its slot from the front again.
 
 - The MQTT bridge as an Equipment Component controller
   (`apps/dongle_thread/ecomp.conf`, `CONFIG_ANT_DONGLE_ECOMP_CONTROL`): a

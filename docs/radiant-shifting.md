@@ -504,7 +504,8 @@ a shell stays for factory pairing.
    Only the holder of the old key gets an answer, so a slot index the
    front has since given to someone else is never touched. No answer
    within the step's tries: the old slot is left for an app or the hold
-   to remove.
+   to remove. A slot left by an earlier failed grouping with this front goes
+   just before it (*A failed grouping cleans up*, below).
 6. **Set Controller Role** of its own slot to *bike coordinator*. From
    then on it is the coordinator slot of the forwarding link (section 3.6,
    actuator section 12.10), and the configuration room is free again for
@@ -520,9 +521,45 @@ a shell stays for factory pairing.
 | No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out (2.5 s with no page 60 of a window, at once on a remote window) and the search goes on; after 30 s *failed: no window* | Unchanged |
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
-| The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join | The slot stays a configuration app slot |
-| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays. Set Role after the old slot was removed, or may have been: *grouped, not confirmed* (below) | A pending slot is freed after 10 s. A confirmed slot that never became the coordinator stays a configuration app slot |
+| The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join. Either way the rear then removes its own leftover slots there (below), and the rider groups again | The slots the rear removes are free |
+| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, the old slot stays. Set Role after the old slot was removed, or may have been: *grouped, not confirmed* (below) | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
 | Grouping again | Replaces its grouping once the new one is made. A failure before the old slot is removed keeps the old one. Once the old slot may be gone, a Set Role with no answer keeps the new one, not confirmed (below); a refused Set Role means the pairing must be repeated | Follows the new coordinator slot; the old one is removed (step 5) |
+
+**A failed grouping cleans up** (owner ruling 100, 2026-12-22). Request
+Control confirms the new slot at the front, and the front never frees a
+confirmed slot. A grouping that fails later would leave a configuration app
+slot, or a coordinator slot when Set Role ran and its answer was lost, and
+after a few such failures the front would say *table full*. So the rear
+removes its own slot:
+
+- **Stored first.** Before its first Request Control the rear stores the
+  front's device number, the slot, `K_slot` and the end of the counter
+  block (`eq/gleft`). The record goes when the grouping is made and stored,
+  or when the slot is gone. A power loss in the middle leaves the record.
+- **At once.** When the grouping fails, or the rider stops it, the rear
+  shows that at once. The old grouping, if there is one, works again from
+  the same moment. Then the rear sends *Remove Controller* of the new slot
+  on that slot, under its own key (every role may remove its own slot,
+  actuator section 15.1), and the same for older leftovers at that front,
+  each after a Request Control. With the front there this took under 0.5 s
+  in simulation; it has not been measured on the air. It ends after 5 s, or 2 s after the front was last heard,
+  whatever is left, and the rear leaves the standby rate then. A new
+  grouping does not wait for it.
+- **At the next grouping.** What could not be removed stays stored. The
+  next grouping with the same front removes it after step 4: Request
+  Control on it under its own key, then *Remove Controller* of itself.
+- **When a slot is gone.** The removal is answered *completed*; or
+  *rejected: not permitted*, which means that the slot is still pending and
+  the front frees it; or it is not answered although the front's radio
+  acknowledged 3 of its tries. A front does not answer a slot it does not
+  hold under that key: the removal ran and its answer was lost, or the front
+  was wiped, or gave the slot to another controller, which is not touched.
+- **The bound.** The rear keeps 3 records, for any fronts, the slot of the
+  grouping under way included. A fourth drops the oldest, and that slot
+  stays until an app or the hold removes it.
+
+*Grouped, not confirmed* (below) is not a failure, and its slot is not
+cleaned up. The front never removes a slot on its own account.
 
 **A lost answer to Set Role** (review finding 04, 2026-12-19). When the
 rear regroups with the same front, the old slot goes (step 5) before Set
@@ -564,12 +601,12 @@ A front that is only heard, idle, is not working. When the rear gives up
 it reports that **the pairing must be repeated**, as above, and clears the
 record: the stored grouping (`eq/gfwd`), its *not confirmed* mark
 (`eq/gver`) and the link to the front. The rear is then ungrouped, and the
-next grouping by buttons is a first grouping, with no old slot to remove.
+next grouping by buttons is a first grouping, with no old slot to replace.
 The front needs nothing. Its old slot went in step 5, and with it the
 member's slot, its listening lock (`eq/glst`) and the rears it skipped
-(section 3.7). The attempt's slot stays a configuration app slot until an
-app or the hold removes it. It takes no coordinator's place, so the new
-grouping makes a coordinator slot of its own and the member follows it.
+(section 3.7). The attempt's slot is a leftover from then on (above): the
+next grouping with that front removes it, makes a coordinator slot of its
+own, and the member follows that one.
 
 **Room.** Page 60 byte 6 counts the room for the window's role, the
 configuration app. The slot becomes a coordinator, after which the front
@@ -579,7 +616,7 @@ rear takes any room from 1 and leaves the check to the front: the
 component checks the room kept on *Set Controller Role*
 ([radiant-actuator.md](radiant-actuator.md) section 12.20) and refuses
 one that would take the app's room, *rejected: controllers full*. The rear
-then shows *table full* (decided 2026-12-19; before then the rear asked
+then shows *table full* and removes its slot (decided 2026-12-19; before then the rear asked
 for room 2 and refused a front with exactly one slot left that already had
 its app).
 
@@ -593,9 +630,9 @@ patterns of the guideline (dual-radio section 5.5).
 1 s, 4 tries, given up 4 s after its first try whether or not the front
 still sends (its maximum age, 5 s, covers every try). A try later than
 2.52 s is a new procedure and does not start the 4 s again. The whole action
-has 90 s, more than all its waits together (30 s for a window, 20 s for the
+has 100 s, more than all its waits together (30 s for a window, 20 s for the
 keys, 5 s for the result, 9.5 s for the first answer and 4 s for each of the
-four other steps: 80.5 s), so it only ends an action whose front went quiet
+seven other steps, with two leftovers to remove: 92.5 s), so it only ends an action whose front went quiet
 while page 61 was going. With no page 48 heard yet, the rear asks for it with page 70
 once a second.
 

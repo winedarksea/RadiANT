@@ -2973,7 +2973,9 @@ any step leaves it one working slot; a pairing that fails goes back to the
 old one. It then sends `Request Control` on the new slot again, for the root
 the removal drew. It removes the old slot first only when frame 0 shows room
 0, where a pairing that then fails leaves it none, and not on a gear changer,
-whose room kept by role (section 12.20) may leave room 0 all the same.
+whose room kept by role (section 12.20) may leave room 0 all the same. A gear
+changer whose grouping fails also removes the slot it had just been given,
+at once or at the next grouping (shifting section 3.6.1).
 
 **One rule for the window's end.** The window takes page 61 frames until
 its 60 s run out or the collection ends, whichever is first. After that
