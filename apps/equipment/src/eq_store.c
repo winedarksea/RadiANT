@@ -126,7 +126,9 @@ static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *c
 		loaded.xauth_have = rc == 0;
 		return rc;
 	}
-	return -ENOENT;
+	/* a key of the kind or the link (eq/gfwd, eq/glst, eq/gleft), which loads
+	 * it itself: no error, which settings would log at each boot */
+	return 0;
 }
 
 SETTINGS_STATIC_HANDLER_DEFINE(eq, "eq", NULL, h_set, NULL, NULL);
