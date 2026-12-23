@@ -203,7 +203,7 @@ link overlay. The rear is the pairer, as a controller is (actuator 28.1):
 
 | Button | Shell | Front (device 4) | Rear (device 3) |
 | --- | --- | --- | --- |
-| hold 3 s | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, removes its old slot on that front, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would |
+| hold 3 s | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would, and only then removes its old slot |
 
 Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
 under way (its old grouping goes on, and the attempt's slot is removed); it
@@ -213,19 +213,31 @@ stands for the hold. `eq gear` shows how it goes on both, and the log says
 each change: on the rear *looking for the front's window*, *exchanging
 keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
 found*, *table full* or *refused: not stationary*; on the front *joined,
-the primary's slot is N* or *the window ended, no primary joined*. A
-regrouping whose Set Role answer was lost after the old slot was removed
-ends *grouped, not confirmed*. The rear keeps the new record (settings
-`eq/gver` marks it), confirms the slot with the front on the link before it
-forwards anything, and logs *confirmed* or *the pairing must be repeated*.
-A front that never ran Set Role says nothing on the link, so the rear also
+the primary's slot is N* or *the window ended, no primary joined*.
+
+The new grouping is confirmed first, and the old one removed only after it
+(owner ruling 105). A grouping that fails leaves the old one working: both
+sides add *old group kept*. The front follows one coordinator slot, the newest,
+and refuses the commands of any other; the slot is stored as settings `eq/gfol`,
+with the one before it, which is only followed again when the new slot is
+removed before its rear was ever heard. A rear whose front was grouped with
+another rear is refused, stops, and `eq gear` says *the front follows another
+rear: group again*; one that hears nothing says for how long. The old slot goes
+first in one case only: the front's table has no other room for Set Role.
+
+A regrouping with the same front whose Set Role answer was lost ends *grouped,
+not confirmed*. The rear keeps the new record (settings `eq/gver` marks it, and
+names the old slot), confirms the slot with the front on the link before it
+forwards anything, and logs *confirmed*, or goes back to the old slot and logs
+*failed ... old group kept*. A front out of range says nothing, so the rear also
 gives up after 60 s of its running time without work from the front (a
 *busy* answer, a page 1 moving or with a request, a page 2 trim change),
 or after 5 minutes in all (owner ruling 41; `EQ_FWD_VERIFY_QUIET_MS`,
 `EQ_FWD_VERIFY_CAP_MS` in `src/eq_fwd.h`). It counts from the unconfirmed
-result, or from boot when `eq/gver` is restored. It then logs *the pairing
-must be repeated (record cleared)* and deletes `eq/gfwd` and `eq/gver`: the
-rear is ungrouped and the next `eq gear pair` is a first grouping.
+result, or from boot when `eq/gver` is restored. With no old slot to go back to
+it logs *the pairing must be repeated (record cleared)* and deletes `eq/gfwd`
+and `eq/gver`: the rear is ungrouped and the next `eq gear pair` is a first
+grouping.
 
 A failed grouping removes its slot from the front again (owner ruling 100).
 The failure is shown first; the clean-up takes at most 5 s more, or 2 s after
@@ -235,15 +247,17 @@ grouping*. The slot is stored as settings `eq/gleft` before the front can
 confirm it (3 records at most, the oldest dropped), so one that could not be
 removed, or a power loss, is made good by the next grouping with that front.
 A grouping given up as above becomes such a record too, and so does the old
-slot when a regrouping succeeds without removing it (owner ruling 102): the
-front did not answer for it, or the rear moved to another front. The log says
-*old slot kept for the next grouping with its front*. After *table full*
+slot of every regrouping (owner ruling 102). The clean-up after the grouping
+removes it, at another front too when that one is found within 6 s
+(`EQ_GPAIR_OTHER_MS`). Else, while not being ridden, the rear removes it over the
+link once that is ready (its own front), or when it hears that front again
+(another one), or at the next grouping with that front. After *table full*
 the rear removes the leftovers it holds there, so group once more. `eq gear`
 lists them. For the bench only, `EQUIPMENT_SHIFTING_PAIR_TEST` (default n)
 adds `eq gear pair fail [role] [silent] [old]` on the rear: a grouping that fails
 once the front has confirmed the slot; `role`: that hears no answer to Set
 Controller Role; `silent`: and sends no clean-up, so the slot is left;
-`old`: a regrouping that succeeds but sends nothing for the old slot, which is
+`old`: a grouping that succeeds and removes no slot after it, so the old one is
 left.
 
 The search channel's exclusion list takes the 4 most recent gear changers

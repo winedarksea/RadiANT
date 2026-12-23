@@ -2984,7 +2984,10 @@ any step leaves it one working slot; a pairing that fails goes back to the
 old one. It then sends `Request Control` on the new slot again, for the root
 the removal drew. It removes the old slot first only when frame 0 shows room
 0, where a pairing that then fails leaves it none, and not on a gear changer,
-whose room kept by role (section 12.20) may leave room 0 all the same. A gear
+whose room kept by role (section 12.20) may leave room 0 all the same. A rear
+gear changer that groups with a front removes its old slot later still, after
+*Set Controller Role* is answered (owner ruling 105): its old slot works until
+the front follows the new one. A gear
 changer whose grouping fails also removes the slot it had just been given,
 at once or at the next grouping (shifting section 3.6.1).
 

@@ -538,22 +538,62 @@ a shell stays for factory pairing.
    *configuration app* slot, pending.
 4. **Request Control** on the slot confirms it (28.1.6). Both sides show
    *joined* once it is answered.
-5. **The old grouping goes**, if the rear had one with the **same front**:
-   it sends Request Control on its old slot under the old key, and when
-   that is answered *completed*, *Remove Controller* of the old slot on the
-   new one (a configuration app may remove any slot, actuator section 8).
-   Only the holder of the old key gets an answer, so a slot index the
-   front has since given to someone else is never touched. No answer
-   within the step's tries: the grouping goes on, and the rear remembers the
-   old slot and removes it at the next grouping with that front (*The slot a
-   regrouping leaves behind*, below). A slot left by an earlier grouping with this front goes
-   just before it (*A failed grouping cleans up*, below).
-6. **Set Controller Role** of its own slot to *bike coordinator*. From
+5. **Set Controller Role** of its own slot to *bike coordinator*. From
    then on it is the coordinator slot of the forwarding link (section 3.6,
    actuator section 12.10), and the configuration room is free again for
    an app. The rear stores the device number, the slot, `K_slot` and the
-   end of its counter block. The front's member follows the **newest**
-   coordinator slot it holds, so the link starts at the next burst.
+   end of its counter block, and shows *grouped*. The front's member follows
+   the **newest** coordinator slot it holds, so the link starts at the next
+   burst.
+6. **Only now the old grouping goes**, if the rear had one (*Confirm the new
+   one first*, below). The rear's old slot at **this front** answers Request
+   Control under its own key and then removes itself. A slot left by an
+   earlier grouping goes the same way. When the old grouping was with
+   **another front**, the rear looks for that front for up to 6 s and removes
+   its slot there. What it cannot reach it removes later.
+
+**Confirm the new one first** (owner ruling 105, 2026-12-23: *"Let's do the
+'confirm new first' but carefully. Users will be very frustrated if it seems
+like the old device is 'stealing' the new pairing"*). Until 2026-12-23 the old
+slot went before Set Role, and a grouping that failed after it left no group
+at all. The rules now:
+
+- **A failed grouping changes nothing.** The old slot is not touched before
+  the front has answered Set Role. When the grouping fails, or the rider stops
+  it, the old group works again at once. Both sides say so: the rear *failed,
+  old group kept*, the front *the window ended, no primary joined, old group
+  kept*. They never show the old group as the result.
+- **While it groups, the old partner is out.** The rear forwards nothing to
+  the old front, and shows the member as *held*. The front's window takes keys
+  only from page 61: an old slot or an old key cannot use it.
+- **The front follows one rear, the newest.** It runs commands of that slot
+  only. A slot of another rear may still be in its table. That rear's shifts,
+  Set Role and Request Control are refused, *not permitted*, so two rears never
+  command one front. The old slot can do one thing: remove itself.
+- **The front does not go back by itself.** The front stores which slot it
+  follows, which one it followed before, and whether the new rear was heard on
+  its slot (`eq/gfol`). It goes back to the slot before only when the new slot
+  is **removed** before the new rear was heard: that is a grouping that failed.
+  After the new rear was heard once, no older slot is followed again, also not
+  when the new slot goes and not after a restart. The front then has no rear
+  until it is grouped again.
+- **The front lets the old rear go.** The listening channel searches again. If
+  it finds the old rear first, it skips it after 5 s (*A front that found
+  another bike's rear*, below); until it is locked again it sends that rear
+  only page 48, no gear and no trim.
+- **The old rear learns it.** When the front answers it *rejected: not
+  permitted*, it stops sending and shows *the front follows another rear: group
+  again*. When the front is not heard at all, a press ends after 1 s as always,
+  Request Control goes out every 30 s at most, and the rear shows how long the
+  front was not heard. It never takes the front back by itself.
+- **The rear with a new front** forwards to that one only. The old front may
+  still listen to this rear and send its page 48, which carries no device
+  number. The rear then asks for control under both session ids, keeps the one
+  that answers under its key, and ignores the other. When it is not being
+  ridden it then also removes its slot at the old front, so that front lets go.
+- **Set Role with no answer** is the one unclear end. With the front of the old
+  group it is *grouped, not confirmed* (below) and may go back. With any other
+  front it is a failure: the new slot is removed and the old group kept.
 
 **What can go wrong, and what each side does:**
 
@@ -563,9 +603,12 @@ a shell stays for factory pairing.
 | No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out (2.5 s with no page 60 of a window, at once on a remote window) and the search goes on; after 30 s *failed: no window* | Unchanged |
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
-| The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join. Either way the rear then removes its own leftover slots there (below), and the rider groups again | The slots the rear removes are free |
-| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control or Set Role: *failed*. The old slot's steps: the grouping goes on, and the old slot is removed at the next one (below). Set Role after the old slot was removed, or may have been: *grouped, not confirmed* (below) | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
-| Grouping again | Replaces its grouping once the new one is made. A failure before the old slot is removed keeps the old one. Once the old slot may be gone, a Set Role with no answer keeps the new one, not confirmed (below); a refused Set Role means the pairing must be repeated | Follows the new coordinator slot; the old one is removed (step 5) |
+| The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged. *Set Controller Role* refused *controllers full*: the rear makes room with its own slots there (*Room*, below), or ends with *table full*. The old group is kept. After *table full* the rear removes its own leftover slots there, and the rider groups again | The slots the rear removes are free |
+| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control: *failed, old group kept*. Set Role: *grouped, not confirmed* with the front of the old group, else *failed, old group kept* (below). A step after Set Role: the grouping is made, and the old slot is removed later | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
+| Grouping again with the same front | Replaces the old group once the new one is made; a failure keeps the old one | Follows the new slot. Goes back to the old one if the new slot is removed before its rear was heard |
+| Grouping with another front | The same. The old front's slot is removed when that front is in range, else later | The new front follows the rear. The old front lets go when its slot is removed; until then it has no rear that shifts it |
+| Another rear groups with this front | The old rear is refused, stops, and shows *the front follows another rear: group again*. Out of range it shows how long the front was not heard | Follows the new rear only, whether the old one is near, sends, or comes back later |
+| A restart in the middle | The old group is stored until the new one is. A slot confirmed at the front is a record, and goes later | It follows the slot it followed, or a coordinator slot made just before the restart. The window is closed |
 
 **A failed grouping cleans up** (owner ruling 100, 2026-12-22). Request
 Control confirms the new slot at the front, and the front never frees a
@@ -589,7 +632,7 @@ removes its own slot:
   whatever is left, and the rear leaves the standby rate then. A new
   grouping does not wait for it.
 - **At the next grouping.** What could not be removed stays stored. The
-  next grouping with the same front removes it after step 4: Request
+  next grouping with the same front removes it in step 6: Request
   Control on it under its own key, then *Remove Controller* of itself.
 - **When a slot is gone.** The removal is answered *completed*; or
   *rejected: not permitted*, which means that the slot is still pending and
@@ -606,45 +649,44 @@ removes its own slot:
   reserved, and the next block's end is stored before the first of them is
   used. When that store fails, nothing is sent for the record.
 
-**The slot a regrouping leaves behind** (owner ruling 102, 2026-12-22). A
-regrouping that succeeds, *grouped, not confirmed* included, may leave the
-old slot at the front. Before 2026-12-22 it stayed until an app or the hold
-removed it. Now the rear keeps it as a record of the same kind, in the same
-list and under the same bound, and the next grouping with that front removes
-it. It becomes a record when:
+**The slot a regrouping leaves behind** (owner ruling 102, 2026-12-22). From
+the moment the new grouping is made, the old slot is a record of the same kind,
+in the same list and under the same bound. Step 6 removes it. It stays a record
+when it is not reached:
 
-- its Request Control was not answered, or was refused;
-- its removal was refused, or was not answered and the front's radio
-  acknowledged fewer than 3 of its tries;
-- the rear has moved to **another front**. It cannot reach the first one
-  then. That slot is a record for the first front, and goes when the rear is
-  grouped with that front again.
+- Request Control or the removal was refused, or was not answered and the
+  front's radio acknowledged fewer than 3 of its tries;
+- the old front is **another front** and was not found within 6 s;
+- the new grouping is *not confirmed* (below): the old slot may still be needed.
 
-It is gone, and no record, when the removal is answered *completed*, or
-*rejected: out of range* (the front holds no such slot: an earlier try
-removed it), or is not answered with 3 tries acknowledged, or when the front
-gave the new grouping the same slot index. *Not permitted* does not count
-here: this removal comes from the new slot, and the old one is not pending.
+At **this front** it then goes over the forwarding link, 1 s after the link is
+ready: the same two commands under the old key, on the rear's own channel, after
+any press that waits (again after 60 s, 5 times at most, not while riding, and
+once after every start of the rear). The search channel needs the front's fast
+beacon, which ends 3 s after the grouping; the link does not. In simulation it
+took 0.2 s. At **another front** it goes when that front is heard on this rear's
+channel, not while riding, or at the next grouping with it. After a *not
+confirmed* grouping it goes when that is confirmed.
 
-A front that was wiped does not answer the old slot either. The rear then
-keeps a record of a slot that is not there. The next grouping with that front
-takes up to 8 s longer, finds that the slot is gone and drops the record.
+A front that was wiped does not answer the old slot. The removal then takes up
+to 8 s after the grouping is made, finds that the slot is gone and drops the
+record. Step 6 ends 9 s after it began at a front, or 2 s after that front was
+last heard. The rider does not wait for it.
 
 **A power loss** at any point loses neither slot. The rear first stores the
 old slot beside the new one as records, then the new grouping (`eq/gfwd`),
-then drops the new slot's record. A record that is also the stored grouping is
+then drops the new slot's record, and only then removes the old slot. A record that is also the stored grouping is
 never removed as a leftover. The exception is a full list: the oldest of the
 records over the bound is not stored in between.
 
 *Grouped, not confirmed* (below) is not a failure, and its slot is not
 cleaned up. The front never removes a slot on its own account.
 
-**A lost answer to Set Role** (review finding 04, 2026-12-19). When the
-rear regroups with the same front, the old slot goes (step 5) before Set
-Role. If Set Role then gets no answer, the front may have run it and
-followed the new slot, so the old record no longer works. The rear keeps
-the new record, stores that it is not confirmed, and shows *grouped, not
-confirmed*. When the front is back on the forwarding link, the rear sends
+**A lost answer to Set Role** (review finding 04, 2026-12-19). When Set Role
+gets no answer at the front of the old group, the front may have run it and
+follow the new slot, or not. The rear holds the keys of both. It keeps the new
+record, stores that it is not confirmed and which slot was the old one, and
+shows *grouped, not confirmed*. When the front is back on the forwarding link, the rear sends
 Request Control and then Set Role on the new slot again, and forwards
 nothing until one of them answers:
 
@@ -655,12 +697,13 @@ nothing until one of them answers:
   coordinator. (Another configuration app could have given the slot a role
   in between. The answer does not tell the two apart.);
 - anything else except *busy* (below), or 8 tries while the front is heard
-  but does not answer the slot's key: the rear reports that **the pairing
-  must be repeated**. The record is kept and confirmed again at the next
-  boot.
+  but does not answer the slot's key: the new grouping failed. The rear goes
+  back to the old slot by itself and shows *failed, old group kept*; the new
+  slot is a leftover. With no old slot left to go back to (it went first, for
+  want of room) it reports that **the pairing must be repeated**, and the
+  record is kept and confirmed again at the next boot.
 
-A front that did not run Set Role has no coordinator slot and says nothing
-upstream, so nothing above ends the wait. **The rear gives up** (owner
+A front out of range says nothing, so nothing above ends the wait. **The rear gives up** (owner
 ruling 41, 2026-12-19) after 60 s of its own running time in which the
 front showed no work, or after 5 minutes of it in all, whatever the
 front shows. The time counts from when the grouping became *not
@@ -677,15 +720,17 @@ start again, when it:
 - relays a page 2 whose trim changed: its alignment trim.
 
 A front that is only heard, idle, is not working. When the rear gives up
-it reports that **the pairing must be repeated**, as above, and clears the
+it goes back to the old slot, as above. With no old slot
+it reports that **the pairing must be repeated** and clears the
 record: the stored grouping (`eq/gfwd`), its *not confirmed* mark
 (`eq/gver`) and the link to the front. The rear is then ungrouped, and the
 next grouping by buttons is a first grouping, with no old slot to replace.
 When the slot cannot be stored as a leftover, the record is kept instead, and
 the next grouping replaces it.
-The front needs nothing. Its old slot went in step 5, and with it the
-member's slot, its listening lock (`eq/glst`) and the rears it skipped
-(section 3.7). The attempt's slot is a leftover from then on (above): the
+After going back, the front may follow the new slot after all (Set Role ran,
+and every answer was lost). It then refuses the old one *not permitted*, and the
+rear tries its other slot once before it says *the front follows another rear*.
+The front needs nothing. The attempt's slot is a leftover from then on (above): the
 next grouping with that front removes it, makes a coordinator slot of its
 own, and the member follows that one.
 
@@ -709,24 +754,43 @@ kept*). Frame 0 cannot say whether an app already holds a slot, so the
 rear takes any room from 1 and leaves the check to the front: the
 component checks the room kept on *Set Controller Role*
 ([radiant-actuator.md](radiant-actuator.md) section 12.20) and refuses
-one that would take the app's room, *rejected: controllers full*. The rear
-then shows *table full* and removes its slot (decided 2026-12-19; before then the rear asked
+one that would take the app's room, *rejected: controllers full*.
+
+The new slot needs one free place for a moment, beside the old one. When Set
+Role is refused for that, only this rear's own slots may go, in this order:
+
+1. its older leftovers at this front, then Set Role again;
+2. still refused, and the old group is with this front: the old slot, after it
+   answered its own key, then Set Role a last time. This is **the only case
+   where the old slot goes first**. A Set Role refused after that leaves no
+   group; the refusal's reason is gone by then, so this needs another
+   controller to take the place in the same second;
+3. else *table full*, the new slot removed, the old group kept.
+
+With room 0 in frame 0 nothing is exchanged and the old group is kept, although
+the rear's old slot might be the one in the way. Removing it before the keys
+would leave no group when the exchange then fails. The rider removes a
+controller, or an app does. No slot of another controller is ever removed.
+(Decided 2026-12-19; before then the rear asked
 for room 2 and refused a front with exactly one slot left that already had
-its app).
+its app; the order of the three is of 2026-12-23.)
 
 **Feedback.** The rear shows *looking for the window*, *exchanging keys*,
 *joining*, *grouped*, *failed*, *failed: no window*, *table full* and *not
-stationary*; the front *pairing open, app*, *joined* when it follows the
-new slot, and *the window ended, no primary joined*. With one light, the
+stationary*, with *old group kept* after a failure that had one; the front
+*pairing open, app*, *joined* when it follows a new slot (never for the old
+one), *failed, old group kept* when it goes back, and *the window ended, no
+primary joined*. The clean-up of step 6 changes none of them. With one light, the
 patterns of the guideline (dual-radio section 5.5).
 
 **Timers:** those of section 28.1.6; a step of the join sent again after
 1 s, 4 tries, given up 4 s after its first try whether or not the front
 still sends (its maximum age, 5 s, covers every try). A try later than
 2.52 s is a new procedure and does not start the 4 s again. The whole action
-has 105 s, more than all its waits together (30 s for a window, 20 s for the
-keys, 5 s for the result, 9.5 s for the first answer and 4 s for each of the
-nine other steps, with three leftovers to remove: 100.5 s), so it only ends an action whose front went quiet
+has 111 s, more than all its waits together (30 s for a window, 20 s for the
+keys, 5 s for the result, 9.5 s for the first answer, 4 s for each of the
+eleven other steps when three leftovers and the old slot must make room:
+108.5 s), so it only ends an action whose front went quiet
 while page 61 was going. With no page 48 heard yet, the rear asks for it with page 70
 once a second.
 
@@ -745,7 +809,8 @@ taken in its place.
 **A front that found another bike's rear first skips it** (owner ruling
 31, 2026-12-19). It never hears its own rear's verified bursts, so it would
 never lock. When the front is grouped but still not locked 10 s after its
-channel opened, found a rear, lost one, or after the grouping, it reopens
+channel opened, found a rear, lost one, or after the grouping (5 s when it is
+the rear it followed before the grouping), it reopens
 the channel on the wildcard with the rear it was tracking on the channel's
 exclusion list, and looks for the next one. Up to 4 rears are skipped. The
 set is kept in RAM only, and the lock, a regrouping, an ungrouping or a
