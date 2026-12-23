@@ -749,6 +749,9 @@ function New-EcEquipmentRow([hashtable]$d, [string]$radio, [string]$dir, [string
             $asserts = $ecDualAsserts + $kindLines + @("CONFIG_RADIANT_BLE_ECOMP_KIND=$($d.id)")
             $refuse = @()
             if ($d.fast) { $asserts += $lead } else { $refuse += $lead }
+            # the short receive lead is a gear changer's only (owner ruling 101)
+            $rxLead = 'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y'
+            if ($d.k -eq 'SHIFTING') { $asserts += $rxLead } else { $refuse += $rxLead }
             $rb = 'nrf'
         }
         'ant' {

@@ -1183,8 +1183,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      With decision 14 in the stick, 9 of 186. Beside a Bluetooth connection, idle
      to 50 writes/s, every one of 54 commands was answered. **Not tested:** a long
      run.
-  16. **PROPOSED 2026-12-22, not approved:** a tracked window may be placed on the
-     short lead too, in `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX` (default n).
+  16. **Accepted 2026-12-22 (owner).** A tracked window may be placed on the
+     short lead too, in `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX` (default n;
+     on in gear changer images on MPSL, in no other).
      A slave of a 120 Hz master posts its next window one period, 8.3 ms, ahead,
      and the gate wants 24.6 ms for a receive. So it hears one slot in three at
      the best, and after a transfer of its own it is deaf for four or five slots.
@@ -1202,8 +1203,13 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      another stack finds less free air. What Bluetooth has already placed still
      wins. Not solved: a device that is also a 120 Hz master, with its own beacon
      less than about 4.5 ms after the tracked one, hears nothing on either lead,
-     since the beacon's lead then takes the window's slot. Simulated only
-     (evidence file). **Not tested** on air.
+     since the beacon's lead then takes the window's slot (simulated only).
+     On air, two gear changers on nRF52840 with Bluetooth on: grouping by buttons
+     worked in 6 tries of 6, and in 1 of 6 without the option. The answer's
+     openers acknowledged went from 3 of 105 to 20 of 45. A Bluetooth lever's
+     200 presses all shifted at an unchanged median of 73 ms, and the adverts heard
+     did not drop. **Not tested:** the nRF54L15, the Thread dongle, and the power
+     cost.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
