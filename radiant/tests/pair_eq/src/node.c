@@ -51,6 +51,21 @@ static void reply_plan(void *ctx, uint8_t ch, const uint8_t *payload, uint64_t t
 	}
 }
 #endif
+/* What a grouping meets (owner ruling 105). SPOIL=1: the rear hears no answer
+ * to Set Role, which ran; SPOIL=2: and the front's new slot goes then, as if a
+ * hold cleared it. TAKEOVER=<us>: another rear, not on this air, gets a
+ * coordinator slot at the front. */
+static bool once_at(uint64_t now, const char *name)
+{
+	uint64_t at = pair_env(name, 0);
+	static bool done;
+
+	if (done || at == 0u || now < at || !first_boot) {
+		return false;
+	}
+	done = true;
+	return true;
+}
 
 void pair_provision(void)
 {
@@ -76,6 +91,7 @@ void pair_report(const char *why)
 	printf("R %u %s: %s, %u forwarded, %u bursts, %u heard, %u results, %u refused\n",
 	       T_MS, why,
 	       eq_fwd_primary_ready(&fwd) ? "ready"
+	       : eq_fwd_primary_taken(&fwd) ? "taken"
 	       : fwd.ctl.have_session ? "asking" : "no session",
 	       fwd.n.commands, fwd.n.sent, fwd.n.heard, fwd.n.results, fwd.n.refused);
 #else
@@ -151,6 +167,10 @@ static void lever_run(void)
 			printf("R %u GROUP rc %d\n", T_MS, gp_start());
 		}
 		(void)eq_lock();
+		if (pair_env("PAIR_SPOIL", 0) != 0u && gp.step == 3u &&
+		    gp.state == EQ_GPAIR_JOINING && gp.step_out) {
+			gp.step_counter = 0u;   /* no answer is this step's */
+		}
 		if (g_t0 != 0u && (gp.state != g_state || gp.step != g_step)) {
 			g_state = gp.state;
 			g_step = gp.step;
@@ -276,6 +296,10 @@ void pair_run(void)
 			lst_lock.devnum = 14206;
 			lst_lock.slot = (uint8_t)slot;
 		}
+#if defined(GPAIR_FRONT)
+		(void)eq_gpair_follow(&gp_f, core);
+		gp_rev = core->state_rev;
+#endif
 		eq_unlock();
 		printf("F slot %d\n", slot);
 	}
@@ -296,6 +320,24 @@ void pair_run(void)
 			eq_kick();
 			printf("F %u window rc %d\n", T_MS, rc);
 		}
+		(void)eq_lock();
+		if (once_at(now, "PAIR_TAKEOVER")) {
+			uint8_t other[16];
+
+			memset(other, 0xB7, sizeof(other));
+			printf("F %u taken over, slot %d\n", T_MS,
+			       radiant_act_pair_radiant(core, eq_now(), other,
+							RADIANT_ACT_ROUTE_APP,
+							RADIANT_ACT_ROLE_COORDINATOR,
+							false));
+		}
+		if (pair_env("PAIR_SPOIL", 0) == 2u && gp_joined) {
+			gp_joined = false;
+			core->slots[mem.slot].used = false;
+			core->state_rev++;
+			printf("F %u slot %u cleared\n", T_MS, mem.slot);
+		}
+		eq_unlock();
 		shift_watch(now);
 		if (now >= report) {
 			report = now + each;

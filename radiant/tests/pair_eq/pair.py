@@ -5,6 +5,8 @@ R_x=v, F_x=v and L_x=v set PAIR_x of one node, x=v of all (src/harness.c), for
 example F_START=101590 (the front's grid 1.59 ms after the rear's, which
 starts at 100000), F_REBOOT=8000000, PRESS=5000000, END=30000000, LOSS=20.
 GROUP=20000000 GROUP_EVERY=30000000 groups the two again by their buttons.
+SPOIL=1 with it: the rear hears no answer to Set Role; SPOIL=2: and the front's
+new slot goes then. TAKEOVER=20000000: another rear groups with the front.
 AWAKE=8000 sends both to standby after 8 s, OWN=<us> puts the front's slot
 elsewhere, V=1 prints every frame.
 
