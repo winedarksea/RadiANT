@@ -83,6 +83,8 @@ struct eq_glue {
 	int64_t fast_until;    /* the kind needs every slot until then */
 	bool joining;          /* own_until is EQ_GLUE_JOIN_MS's */
 	int64_t join_t;        /* the key exchange or a command on it, last */
+	uint8_t other_slot;    /* the last controller here that is no coordinator */
+	int64_t other_until;   /* what it needs of own_until, its joining aside */
 	int64_t group_t;       /* a command here of a coordinator's slot, or of
 				* one that removed itself, last */
 	int64_t room_t;        /* the open window has had room until then */

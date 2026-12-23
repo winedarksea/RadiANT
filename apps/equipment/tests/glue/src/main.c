@@ -1698,3 +1698,58 @@ ZTEST(eq_glue, test_a_late_slot_writes_the_same_page_again)
 	zassert_false(eq_glue_late(&g, now + 1000, out), "standby");
 	zassert_equal(g.n.slots, slots, "the core's pages do not move on");
 }
+
+/* A command of another controller keeps every own slot for EQ_GLUE_OWN_MS. An old
+ * coordinator slot that removes itself meanwhile, and the answer to that, take
+ * nothing from it. */
+ZTEST(eq_glue, test_a_removal_leaves_another_controller_its_time)
+{
+	uint8_t remove[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0u };
+	struct radiant_act_tx tx = { .npackets = 2u };
+	struct radiant_act_ctl old;
+	uint8_t key[16];
+	int64_t t0;
+	int slot;
+
+	(void)followed_front();
+	old = ctl;
+	memset(key, 0x6D, sizeof(key));
+	(void)radiant_act_pair_radiant(&g.core, now, key, RADIANT_ACT_ROUTE_APP,
+				       RADIANT_ACT_ROLE_COORDINATOR, false);
+	memset(key, 0x6E, sizeof(key));
+	slot = radiant_act_pair_radiant(&g.core, now, key, RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_CONFIG_APP, false);
+	zassert_true(slot >= 0);
+	radiant_act_ctl_init(&ctl, key, (uint8_t)slot, g.core.device_type, DEVNUM, 0, NULL);
+	zassert_ok(radiant_act_ctl_set_session(&ctl, g.core.session_id));
+	(void)command(RC, sizeof(RC));
+	t0 = now;
+	radio_rate();
+	while (now - t0 < 200) {
+		(void)radio_slot();
+	}
+	ctl = old;
+	remove[1] = ctl.slot;
+	(void)command(remove, sizeof(remove));
+	zassert_is_null(radiant_act_slot_of(&g.core, ctl.slot));
+	tx.tagged_to = ctl.slot;
+	eq_glue_tagged_done(&g, now, &tx);
+	radio_rate();
+	every_slot_for(EQ_GLUE_OWN_MS - (now - t0));
+
+	/* one that has just paired and sent nothing yet */
+	(void)followed_front();
+	memset(key, 0x6D, sizeof(key));
+	(void)radiant_act_pair_radiant(&g.core, now, key, RADIANT_ACT_ROUTE_APP,
+				       RADIANT_ACT_ROLE_COORDINATOR, false);
+	(void)app_joins();
+	remove[1] = ctl.slot;
+	(void)command(remove, sizeof(remove));
+	tx.tagged_to = ctl.slot;
+	eq_glue_tagged_done(&g, now, &tx);
+	for (int i = 0; i < 120; i++) {
+		int64_t was = rad.at;
+
+		zassert_equal(radio_slot(), was + 1, "it joins");
+	}
+}

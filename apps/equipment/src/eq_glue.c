@@ -256,16 +256,26 @@ static bool full_window(struct eq_glue *g)
 	return c->now - g->room_t >= EQ_GLUE_SILENT_MS;
 }
 
+/* `t`, or as long as a controller that is no coordinator needs this channel. */
+static int64_t or_other(struct eq_glue *g, int64_t t)
+{
+	const struct radiant_act_slot *s = radiant_act_slot_of(&g->core, g->other_slot);
+
+	return s != NULL && s->role != RADIANT_ACT_ROLE_COORDINATOR && g->other_until > t
+		       ? g->other_until : t;
+}
+
 void eq_glue_tagged_done(struct eq_glue *g, int64_t now, const struct radiant_act_tx *tx)
 {
 	const struct radiant_act_slot *s = radiant_act_slot_of(&g->core, tx->tagged_to);
 
 	if (!g->coordinator_elsewhere || tx->npackets != 2u ||
-	    (s != NULL && s->role != RADIANT_ACT_ROLE_COORDINATOR)) {
+	    (s != NULL && s->role != RADIANT_ACT_ROLE_COORDINATOR) ||
+	    (s == NULL && g->joining && joins(g))) {        /* another one joins */
 		return;
 	}
 	if (g->own_until > now + EQ_GLUE_STEP_MS) {
-		g->own_until = now + EQ_GLUE_STEP_MS;
+		g->own_until = or_other(g, now + EQ_GLUE_STEP_MS);
 	}
 	g->joining = false;
 }
@@ -374,8 +384,12 @@ static void own_command(struct eq_glue *g, const struct radiant_act_proc *p,
 	if (s == NULL || s->role == RADIANT_ACT_ROLE_COORDINATOR) {
 		g->group_t = now;
 	}
+	if (s != NULL && s->role != RADIANT_ACT_ROLE_COORDINATOR) {
+		g->other_slot = p->slot;        /* while it has that role */
+		g->other_until = now + EQ_GLUE_OWN_MS;
+	}
 	if (s == NULL && g->coordinator_elsewhere && !g->joining) {
-		g->own_until = now + EQ_GLUE_GONE_MS;
+		g->own_until = or_other(g, now + EQ_GLUE_GONE_MS);
 	}
 	g->n.rx_ran++;
 	if (p->slot == g->relayed_slot) {
