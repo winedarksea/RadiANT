@@ -20,7 +20,8 @@ enum step {
 	STEP_RC_NEW = 0,        /* Request Control: confirms the slot */
 	STEP_RC_OLD,            /* for want of room: the old slot still
 				 * answers its key */
-	STEP_REMOVE_OLD,        /* Remove Controller of it, from the new slot */
+	STEP_LEND_OLD,          /* it takes the app's place in the table: its role
+				 * is configuration app, set from the new slot */
 	STEP_SET_ROLE,          /* the new slot becomes the coordinator */
 	STEP_REMOVE_SELF,       /* failed: the new slot removes itself */
 	STEP_RC_SELF,           /* the same after a restart of the front: the
@@ -146,7 +147,7 @@ static void old_remember(struct eq_gpair *g)
 {
 	struct eq_gpair_old mine;
 
-	if (!g->have_old || g->old_counts_gone ||
+	if (!g->have_old ||
 	    (g->old_rec.devnum == g->ctl.devnum &&
 	     g->old_rec.slot == g->ctl.slot)) {
 		return;         /* the last: the front gave that slot anew */
@@ -275,8 +276,10 @@ static bool old_here(const struct eq_gpair *g)
 	return g->have_old && g->old_rec.devnum == g->ctl.devnum;
 }
 
-/* Set Role needs room, and no leftover is left to go: the old grouping's slot,
- * the last thing that is this rear's to remove, and only when it answers. */
+/* Set Role needs room, and no leftover is left to go. What is short is the place
+ * kept for an app (12.20), and the old grouping's slot can be that app: it keeps
+ * its place and its key, and has its role back when the new grouping fails. Only
+ * when it answers its key. */
 static void room_old(struct eq_gpair *g)
 {
 	if (g->fit < 2u && old_here(g) && g->old_rec.slot != g->ctl.slot) {
@@ -741,20 +744,24 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		break;
 	case STEP_RC_OLD:
 		if (ok) {
-			next_step(g, STEP_REMOVE_OLD);
+			/* stored first: a restart from here on finds the
+			 * slot that has to get its role back */
+			if (g->lend != NULL && g->lend(g->persist_user) != 0) {
+				finish(g, EQ_GPAIR_TABLE_FULL);
+				break;
+			}
+			g->old_lent = true;
+			next_step(g, STEP_LEND_OLD);
 		} else {
 			finish(g, EQ_GPAIR_TABLE_FULL); /* it stays */
 		}
 		break;
-	case STEP_REMOVE_OLD:
-		/* *out of range*: the front holds no such slot. An earlier
-		 * procedure of this step removed it, its answer lost */
-		ok = ok || (state == RADIANT_ACT_REJECTED &&
-			    reason == RADIANT_ACT_R_OUT_OF_RANGE);
-		g->old_removed = ok;
-		g->old_gone = ok;
-		g->old_counts_gone = ok;
-		next_step(g, STEP_SET_ROLE);
+	case STEP_LEND_OLD:
+		if (ok) {
+			next_step(g, STEP_SET_ROLE);
+		} else {
+			finish(g, EQ_GPAIR_TABLE_FULL);
+		}
 		break;
 	case STEP_SET_ROLE:
 		/* *not permitted* to a later procedure: an earlier one ran and
@@ -795,12 +802,15 @@ static void step_gave_up(struct eq_gpair *g)
 	case STEP_RC_OLD:
 		finish(g, EQ_GPAIR_TABLE_FULL); /* the old slot stays */
 		break;
-	case STEP_REMOVE_OLD:
-		/* it may have run with its answer lost; it counts as gone when
-		 * the front's radio took the tries, as a leftover does */
-		g->old_gone = true;
-		g->old_counts_gone = g->step_acks >= EQ_GPAIR_GONE_ACKS;
-		next_step(g, STEP_SET_ROLE);
+	case STEP_LEND_OLD:
+		/* it may have run with its answer lost: Set Role finds out.
+		 * Not at a front that went quiet: it would wait for its next
+		 * page, and the link gives the slot its role back */
+		if (g->heard_t > g->step_t0) {
+			next_step(g, STEP_SET_ROLE);
+		} else {
+			finish(g, EQ_GPAIR_FAILED);
+		}
 		break;
 	case STEP_SET_ROLE:
 		/* it may have run with its answer lost, and the front then
@@ -933,10 +943,11 @@ static size_t step_body(const struct eq_gpair *g, uint8_t body[4])
 		body[2] = 0xFFu;        /* battery unknown */
 		body[3] = 0xFFu;
 		return 4u;
-	case STEP_REMOVE_OLD:
-		body[0] = RADIANT_ACT_OP_REMOVE_CONTROLLER;
+	case STEP_LEND_OLD:
+		body[0] = RADIANT_ACT_OP_SET_ROLE;
 		body[1] = g->old_rec.slot;
-		return 2u;
+		body[2] = RADIANT_ACT_ROLE_CONFIG_APP;
+		return 3u;
 	case STEP_SET_ROLE:
 		body[0] = RADIANT_ACT_OP_SET_ROLE;
 		body[1] = g->pairer.slot;
@@ -1169,9 +1180,9 @@ bool eq_gpair_running(const struct eq_gpair *g)
 	return running(g);
 }
 
-bool eq_gpair_old_gone(const struct eq_gpair *g)
+bool eq_gpair_old_lent(const struct eq_gpair *g)
 {
-	return g->old_gone;
+	return g->old_lent;
 }
 
 bool eq_gpair_finished(const struct eq_gpair *g)
@@ -1248,6 +1259,30 @@ static bool holds(const struct radiant_act_core *c, uint16_t mask,
 	       c->slots[index].key_id == id;
 }
 
+/* Slot `index`, followed until now, is a configuration app's under the same key:
+ * its rear groups again in a table with no room (STEP_LEND_OLD). It stays the
+ * primary's until there is another, or the rear could not get its role back. */
+static uint16_t lent_bit(const struct radiant_act_core *c, uint8_t index, uint32_t id)
+{
+	const struct radiant_act_slot *s;
+
+	if (index >= 16u || index >= c->cfg.table_size) {
+		return 0u;
+	}
+	s = &c->slots[index];
+	return s->used && !s->pending && s->has_key && s->key_id == id &&
+			       s->role == RADIANT_ACT_ROLE_CONFIG_APP &&
+			       s->transport == RADIANT_ACT_TRANSPORT_RADIANT
+		       ? (uint16_t)(1u << index)
+		       : 0u;
+}
+
+bool eq_gpair_follow_lent(const struct eq_gpair_follow *f,
+			  const struct radiant_act_core *c)
+{
+	return lent_bit(c, f->cur, f->cur_id) != 0u;
+}
+
 enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 				       const struct radiant_act_core *c)
 {
@@ -1264,6 +1299,7 @@ enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 			mask |= (uint16_t)(1u << i);
 		}
 	}
+	mask |= lent_bit(c, f->cur, f->cur_id) | lent_bit(c, f->prev, f->prev_id);
 	lost = f->cur != 0xFFu && !holds(c, mask, f->cur, f->cur_id);
 	fresh = mask & (uint16_t)~f->seen;
 	if (lost && f->cur < 16u) {

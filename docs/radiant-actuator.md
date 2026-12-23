@@ -2986,7 +2986,9 @@ the removal drew. It removes the old slot first only when frame 0 shows room
 0, where a pairing that then fails leaves it none, and not on a gear changer,
 whose room kept by role (section 12.20) may leave room 0 all the same. A rear
 gear changer that groups with a front removes its old slot later still, after
-*Set Controller Role* is answered (owner ruling 105): its old slot works until
+*Set Controller Role* is answered (owner ruling 105), also in a table with no room to
+spare, where the new slot first sets the old one's role to *configuration app*, the
+role whose place is short (shifting section 3.6.1). Its old slot works until
 the front follows the new one. A gear
 changer whose grouping fails also removes the slot it had just been given,
 at once or at the next grouping (shifting section 3.6.1).

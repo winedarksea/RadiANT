@@ -673,6 +673,7 @@ static void mem_follow(struct eq_glue *g)
 
 	gp_rev = g->core.state_rev;
 	how = eq_gpair_follow(&gp_f, &g->core);
+	g->followed_lent = eq_gpair_follow_lent(&gp_f, &g->core);
 	if (how == EQ_GPAIR_F_SAME) {
 		return;
 	}
@@ -773,6 +774,8 @@ static void mem_restore(struct radiant_act_core *c)
 	if (lst_lock.devnum != 0u) {
 		(void)eq_gpair_follow_use(&gp_f, c, lst_lock.slot);
 	}
+	eq_lock()->followed_lent = eq_gpair_follow_lent(&gp_f, c);
+	eq_unlock();
 	gp_rev = c->state_rev;
 	if (gp_f.prev != 0xFFu && lst_lock.devnum != 0u &&
 	    lst_lock.slot == gp_f.prev) {
@@ -1202,6 +1205,10 @@ static bool fwd_verify_told;
  * the same front (in "eq/gver" too, 0xFF none): it is the grouping again when
  * the new one is not confirmed. */
 static uint8_t fwd_prev_slot = 0xFF;
+/* Under the core lock: the one of the two that is lent (eq_gpair_old_lent(); the
+ * third byte of "eq/gver", 0xFF none). Neither may be the coordinator, so the link
+ * sets the role, and the record is never given up. */
+static uint8_t fwd_lent_slot = 0xFF;
 /* Under the core lock: the slots left at the front go first, on its own channel,
  * where it does not hear this one (eq_gpair_after()). */
 static bool fwd_waits;
@@ -1252,6 +1259,13 @@ static int fwd_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	return 0;
 }
 
+/* Under the core lock: the link asks the front to confirm the slot. */
+static void fwd_verify(void)
+{
+	eq_fwd_primary_verify_role(&fwd);
+	fwd.vr_room = fwd_lent_slot != 0xFFu && fwd_lent_slot == fwd_rec.slot;
+}
+
 /* Under the core lock. */
 static void fwd_start(struct radiant_act_core *c)
 {
@@ -1265,7 +1279,7 @@ static void fwd_start(struct radiant_act_core *c)
 	fwd.has_kept = has_kept;
 	fwd.kept_t = kept_t;
 	if (fwd_unverified) {
-		eq_fwd_primary_verify_role(&fwd);
+		fwd_verify();
 	}
 	(void)radiant_act_shifting_attach_member(c, 1, RADIANT_ACT_SHIFTING_FRONT,
 						 true, &eq_fwd_link, &fwd);
@@ -1274,15 +1288,18 @@ static void fwd_start(struct radiant_act_core *c)
 static int fwd_ver_load_cb(const char *key, size_t len,
 			   settings_read_cb read_cb, void *cb_arg, void *param)
 {
-	uint8_t v[2] = { 0xFF, 0xFF };
+	uint8_t v[3] = { 0xFF, 0xFF, 0xFF };
 
 	ARG_UNUSED(key);
 	ARG_UNUSED(param);
 	if (len >= 1u && len <= sizeof(v) &&
 	    read_cb(cb_arg, v, len) == (ssize_t)len && fwd_have &&
-	    v[0] == fwd_rec.slot) {
+	    /* one is lent: also when "eq/gfwd" changed to the other just before
+	     * the restart */
+	    (v[0] == fwd_rec.slot || (v[2] != 0xFFu && v[1] == fwd_rec.slot))) {
 		fwd_unverified = true;
-		fwd_prev_slot = v[1];
+		fwd_prev_slot = v[0] == fwd_rec.slot ? v[1] : v[0];
+		fwd_lent_slot = v[2];
 	}
 	return 0;
 }
@@ -1296,6 +1313,7 @@ static __maybe_unused void fwd_verified(void)
 	}
 	fwd_verify_told = false;
 	fwd_prev_slot = 0xFFu;
+	fwd_lent_slot = 0xFFu;
 }
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
@@ -1864,14 +1882,31 @@ static int gp_left_by_hand(struct fwd_rec *in)
 
 /* The grouping stored waits for the front to confirm it; `prev` is the slot to
  * go back to. Under the core lock. */
-static void fwd_unsure(uint8_t prev)
+static int fwd_unsure(uint8_t prev)
 {
-	uint8_t v[2] = { fwd_rec.slot, prev };
+	uint8_t v[3] = { fwd_rec.slot, prev, fwd_lent_slot };
 
 	fwd_unverified = true;
 	fwd_verify_told = false;
 	fwd_prev_slot = prev;
-	(void)settings_save_one("eq/gver", v, sizeof(v));
+	return settings_save_one("eq/gver", v, sizeof(v));
+}
+
+/* eq_gpair.h `lend`, under the core lock: from here on the stored group needs its
+ * role back, unless the new one is made. */
+static int gp_lend(void *user)
+{
+	uint8_t was = fwd_lent_slot;
+	int rc;
+
+	ARG_UNUSED(user);
+	fwd_lent_slot = fwd_rec.slot;
+	fwd_other_tried = false;
+	rc = fwd_unsure(gp.ctl.slot);
+	if (rc != 0) {
+		fwd_lent_slot = was;    /* confirmed again: it does no harm */
+	}
+	return rc;
 }
 
 /* The grouping made: what `eq gear member` stores, and forwarding starts
@@ -1893,10 +1928,10 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 	fwd_have = true;
 	fwd_kept = false;
 	fwd_taken_told = false;
-	fwd_other_tried = unconfirmed;
+	fwd_other_tried = unconfirmed && fwd_lent_slot == 0xFFu;
 	fwd_clean_t = 0;
 	if (unconfirmed) {
-		fwd_unsure(eq_gpair_prev_slot(&gp));
+		(void)fwd_unsure(eq_gpair_prev_slot(&gp));
 	} else {
 		fwd_verified();
 	}
@@ -1942,6 +1977,7 @@ static int fwd_clear(void)
 	fwd_unverified = false;
 	fwd_verify_told = false;
 	fwd_prev_slot = 0xFFu;
+	fwd_lent_slot = 0xFFu;
 	fwd_clean_t = 0;
 	memset(&fwd_rec, 0, sizeof(fwd_rec));
 	(void)settings_delete("eq/gver");
@@ -1985,12 +2021,14 @@ static bool fwd_swap(uint8_t slot, bool unsure)
 	r.slot = in.slot;
 	r.end = in.end;
 	memcpy(r.key, in.key, sizeof(r.key));
-	fwd_verified();
+	if (fwd_lent_slot == 0xFFu) {
+		fwd_verified();
+	}                               /* else the mark names both slots */
 	fwd_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
 	(void)gp_left_store(NULL, l.rec, l.n);
 	fwd_rec = r;
 	if (unsure) {
-		fwd_unsure(out.slot);
+		(void)fwd_unsure(out.slot);
 	}
 	fwd_clean(eq_now() + FWD_CLEAN_MS);
 	radiant_act_ctl_destroy(&fwd.ctl);
@@ -2117,6 +2155,8 @@ static void gp_verify_fn(struct k_work *w)
 	uint8_t slot;
 	bool timed_out = false;
 	bool back = false;
+	bool lent;
+	bool other = false;
 	int64_t now = eq_now();
 
 	ARG_UNUSED(w);
@@ -2152,7 +2192,22 @@ static void gp_verify_fn(struct k_work *w)
 		}
 		return;
 	}
-	if (v == EQ_FWD_VERIFY_FAILED && fwd_prev_slot != 0xFFu &&
+	lent = fwd_lent_slot != 0xFFu;
+	if (v == EQ_FWD_VERIFY_FAILED && lent) {
+		/* The front holds one slot or both, and may be off for long: the
+		 * wait has no end, and stores nothing. */
+		if (eq_fwd_primary_verify_timed_out(&fwd)) {
+			fwd_verify();
+			eq_unlock();
+			LOG_WRN("gear grouping: not grouped, front #%u does not "
+				"answer: when it is near and this goes on, group "
+				"again", dn);
+			return;
+		}
+		other = !fwd_other_tried && fwd_swap(fwd_prev_slot, true);
+		fwd_other_tried = true;
+		fwd_verify_told = !other;       /* kept: tried again at boot */
+	} else if (v == EQ_FWD_VERIFY_FAILED && fwd_prev_slot != 0xFFu &&
 	    fwd_swap(fwd_prev_slot, false)) {
 		fwd_kept = true;
 		fwd_other_tried = true; /* not back and forth */
@@ -2164,12 +2219,18 @@ static void gp_verify_fn(struct k_work *w)
 	} else if (v == EQ_FWD_VERIFY_FAILED) {
 		fwd_verify_told = true;  /* kept: verified again at boot */
 	} else {
+		fwd_kept = lent && fwd_lent_slot == fwd_rec.slot;
 		fwd_verified();
-		fwd_kept = false;
 		fwd_clean(now);
 	}
 	eq_unlock();
-	if (back) {
+	if (other) {
+		LOG_WRN("gear grouping: the front refused slot %u: trying slot %u",
+			slot, fwd_rec.slot);
+	} else if (lent && v == EQ_FWD_VERIFY_FAILED) {
+		LOG_ERR("gear grouping: the gear changers are NOT grouped any more: "
+			"group them again");
+	} else if (back) {
 		LOG_ERR("gear grouping: failed, the front did not confirm slot %u: "
 			"old group kept (slot %u)", slot, fwd_rec.slot);
 	} else if (timed_out) {
@@ -2194,6 +2255,7 @@ static void gp_step(int64_t now)
 	bool cleaning;
 	bool lingers;
 	bool kept_old;
+	bool lent;
 	bool was_link = false;
 	uint8_t removed;
 	uint8_t kept;
@@ -2232,7 +2294,8 @@ static void gp_step(int64_t now)
 		 * old slot's own steps may have used counters past the RAM
 		 * counter of fwd, and stored their block there (fwd_persist) */
 		gp_paused = false;
-		fwd_kept = fwd_have && !eq_gpair_old_gone(&gp);
+		/* a lent slot gets its role back first (fwd_start()) */
+		fwd_kept = fwd_have && !eq_gpair_old_lent(&gp);
 		if (fwd_have) {
 			bool known = fwd.ctl.have_session;
 			uint32_t sid = fwd.ctl.session_id;
@@ -2276,6 +2339,7 @@ static void gp_step(int64_t now)
 		 (eq_gpair_searching(&gp) ||
 		  (eq_gpair_target(&gp) != 0u && eq_gpair_target(&gp) != gp_master));
 	kept_old = fwd_kept;
+	lent = fwd_lent_slot != 0xFFu;
 	cleaning = gp.cleaning;
 	removed = gp.n_removed;
 	kept = gp.n_kept;
@@ -2286,17 +2350,16 @@ static void gp_step(int64_t now)
 	if (st != gp_shown) {
 		gp_shown = st;
 		if (st == EQ_GPAIR_GROUPED) {
-			LOG_INF("gear grouping: grouped, member #%u slot %u%s "
+			LOG_INF("gear grouping: grouped, member #%u slot %u "
 				"(store %d)", fwd_rec.devnum, fwd_rec.slot,
-				gp.old_removed ? ", old slot removed" : "",
 				gp_store_rc);
 		} else if (st == EQ_GPAIR_UNCONFIRMED) {
 			LOG_WRN("gear grouping: member #%u slot %u, %s",
 				fwd_rec.devnum, fwd_rec.slot,
 				eq_gpair_state_name(st));
-		} else if (!eq_gpair_running(&gp) && eq_gpair_old_gone(&gp)) {
-			LOG_ERR("gear grouping: %s after the old slot was "
-				"removed: the pairing must be repeated",
+		} else if (!eq_gpair_running(&gp) && lent) {
+			LOG_WRN("gear grouping: %s, and the front has to take the "
+				"old group back: no front shifts until then",
 				eq_gpair_state_name(st));
 		} else if (!eq_gpair_running(&gp) && kept_old) {
 			LOG_WRN("gear grouping: %s, old group kept: member #%u "
@@ -2434,6 +2497,7 @@ static int gp_start(void)
 		gp_left_load(&left);
 		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
 		radiant_sec_wipe(&left, sizeof(left));
+		gp.lend = gp_lend;
 		if (fwd_unverified) {
 			eq_gpair_keep(&gp, fwd_prev_slot); /* the front may follow it */
 		}
@@ -3019,6 +3083,10 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		  : eq_fwd_primary_taken(&fwd)
 			  ? "the front follows another rear: group again"
 		  : eq_fwd_primary_ready(&fwd) ? "ready"
+		  : fwd_lent_slot != 0xFFu && fwd_verify_told
+			  ? "NOT grouped any more: group again"
+		  : fwd_lent_slot != 0xFFu
+			  ? "not grouped until the front answers"
 		  : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_FAILED
 			  ? "not confirmed: group again"
 		  : eq_fwd_primary_verified(&fwd) == EQ_FWD_VERIFY_PENDING

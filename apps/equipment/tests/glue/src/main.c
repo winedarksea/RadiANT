@@ -1007,6 +1007,19 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 	}
 	zassert_equal(g.n.messages - msgs, 10, "a message in every radio slot");
 	zassert_false(radiant_act_standby(&g.core), "awake all the time");
+	/* its slot is lent (eq_gpair_old_lent()): it is still to be heard */
+	for (int lent = 1; lent >= 0; lent--) {
+		for (uint8_t i = 0; i < g.core.cfg.table_size; i++) {
+			if (g.core.slots[i].used) {
+				g.core.slots[i].role = lent != 0
+					? RADIANT_ACT_ROLE_CONFIG_APP
+					: RADIANT_ACT_ROLE_COORDINATOR;
+			}
+		}
+		zassert_equal(eq_glue_every(&g), lent != 0 ? 1u : EQ_GRID_EVERY);
+		g.followed_lent = lent != 0;
+		zassert_equal(eq_glue_every(&g), EQ_GRID_EVERY);
+	}
 	radiant_act_wake(&g.core, now, true);
 	radio_rate();
 	kept = radio_slot();

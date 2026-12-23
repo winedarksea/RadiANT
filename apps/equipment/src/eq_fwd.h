@@ -284,6 +284,9 @@ struct eq_fwd_primary {
 	uint8_t vr_tries;
 	uint32_t vr_heard;      /* n.heard at the last try */
 	bool vr_wait;           /* answered busy: the next try after a wait */
+	bool vr_room;           /* set after eq_fwd_primary_verify_role(): the
+				 * slot of a failed grouping may still be going,
+				 * so *controllers full* is asked again */
 	bool vr_clock;          /* the give-up clock runs (vr_last is set) */
 	bool vr_timed_out;      /* FAILED by EQ_FWD_VERIFY_QUIET_MS or _CAP_MS */
 	bool vr_has_trim;

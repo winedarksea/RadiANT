@@ -248,6 +248,7 @@ void eq_fwd_primary_verify_role(struct eq_fwd_primary *p)
 	p->vr_first = 0u;
 	p->vr_tries = 0u;
 	p->vr_wait = false;
+	p->vr_room = false;
 	p->vr_clock = false;    /* started by the next slot */
 	p->vr_timed_out = false;
 	p->vr_has_trim = false;
@@ -450,6 +451,12 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 			p->vr_first = 0u;
 			if (verify_busy(p, state, reason)) {
 				p->vr_wait = true;      /* again, after a wait */
+				p->vr_t = now;
+				return;
+			}
+			if (p->vr_room && state == RADIANT_ACT_REJECTED &&
+			    reason == RADIANT_ACT_R_CONTROLLERS_FULL) {
+				p->vr_wait = true;      /* a try all the same */
 				p->vr_t = now;
 				return;
 			}

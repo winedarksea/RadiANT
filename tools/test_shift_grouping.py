@@ -12,9 +12,10 @@ apps/equipment/tests/fwd. The component model needs no change for it: these
 cases pin what the rear relies on (a configuration app may set its own role
 and remove any slot; a rider may not; every slot may remove itself), and the
 room kept for an app: the component refuses a Set Controller Role that would
-take it (12.20), so the rear takes any window with room and, refused, lets its
-old slot go first in that one case, or removes its own new slot and ends *table
-full* (2026-12-19 follow-up; the old room-2 rule is gone)."""
+take it (12.20), so the rear takes any window with room and, refused, gives its
+old slot the app's role until the new one is made (the old slot is never removed
+before that), or removes its own new slot and ends *table full* (2026-12-19
+follow-up; the old room-2 rule is gone)."""
 
 from __future__ import annotations
 
@@ -60,10 +61,15 @@ def controlled(c, old):
     return ctl if got is not None and got[0] == A.COMPLETED else None
 
 
-def group(c, seed=7, old=None, limit=600, lose_role=False):
+def set_role(slot, role):
+    return {"opcode": A.OP_SET_ROLE, "slot": slot, "role": role}
+
+
+def group(c, seed=7, old=None, limit=600, lose_role=False, lent=None):
     """The rear's pairing action on `c`'s open app window, then the join.
     `old`: (k_slot, slot, first counter) of the grouping it replaces.
-    `lose_role`: Set Role never arrives.
+    `lose_role`: Set Role never arrives. `lent`: called when the old slot has the
+    app's role; the rear stops then.
     Returns (state, slot, k_slot, removed)."""
     p = S28.RadiantPairer(c.clock, A.WINDOW_APP, kind=A.KIND_GEAR_CHANGER,
                           seed=seed)
@@ -97,9 +103,13 @@ def group(c, seed=7, old=None, limit=600, lose_role=False):
     got = run(ctl, role)
     if (got is not None and got[:2] == (A.REJECTED, A.R_CONTROLLERS_FULL)
             and old is not None and controlled(c, old) is not None):
-        # only here the old slot goes first
-        got = run(ctl, {"opcode": A.OP_REMOVE_CONTROLLER, "slot": old[1]})
-        removed = got is not None and got[0] == A.COMPLETED
+        # the old slot takes the place kept for an app
+        got = run(ctl, set_role(old[1], A.ROLE_CONFIG_APP))
+        assert got[0] == A.COMPLETED, got
+        if lent is not None:
+            lent(p.slot)
+            run(ctl, {"opcode": A.OP_REMOVE_CONTROLLER, "slot": p.slot})
+            return "failed", None, None, False
         got = run(ctl, role)
     if got is not None and (got[0], got[1]) == (A.REJECTED,
                                                 A.R_CONTROLLERS_FULL):
@@ -227,7 +237,7 @@ class GroupingTests(unittest.TestCase):
         self.assertEqual(c.slots[first].role, A.ROLE_COORDINATOR)
         self.assertIsNotNone(controlled(c, (key1, first, 2000)))
 
-    def test_the_old_slot_goes_first_only_for_want_of_room(self):
+    def test_the_old_slot_lends_its_place_for_want_of_room(self):
         c = make()
         c.open_window(A.WINDOW_APP)
         _, first, key1, _ = group(c, seed=1)
@@ -243,6 +253,27 @@ class GroupingTests(unittest.TestCase):
                                      old=(bytes([0xAA]) * 16, second, 1000))
         self.assertEqual((state, removed), ("table full", False))
         self.assertEqual(len(c.used_slots()), riders + 1)
+
+    def test_a_lent_slot_takes_its_own_role_back(self):
+        c = make()
+        c.open_window(A.WINDOW_APP)
+        _, first, key1, _ = group(c, seed=1)
+        fill_riders(c, until_room=1)
+        c.open_window(A.WINDOW_APP)
+        seen = []
+
+        def lent(new):
+            seen.append((c.slots[first].role, c.slots[new].role))
+
+        state, _, _, removed = group(c, seed=2, old=(key1, first, 1000),
+                                     lent=lent)
+        self.assertEqual((state, removed), ("failed", False))
+        self.assertEqual(seen, [(A.ROLE_CONFIG_APP, A.ROLE_CONFIG_APP)])
+        ctl = controlled(c, (key1, first, 2000))
+        self.assertIsNotNone(ctl)
+        self.assertEqual(run(ctl, set_role(first, A.ROLE_COORDINATOR))[0],
+                         A.COMPLETED)
+        self.assertEqual(c.slots[first].role, A.ROLE_COORDINATOR)
 
     def test_regroup_leaves_a_slot_held_by_another_key(self):
         c = make()

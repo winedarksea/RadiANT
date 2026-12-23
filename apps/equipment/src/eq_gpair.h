@@ -40,10 +40,18 @@
  *
  * Set Role refused *controllers full* (room 1, and no app there): the rear's
  * own slots are what is in the way, if anything is. It removes its older
- * leftovers there and asks again. Only when that is not enough the old
- * grouping's slot goes first, if it answers its key, and Set Role is asked a
- * last time: the one case with no working slot in between. If the table is
- * still full: EQ_GPAIR_TABLE_FULL. No other controller's slot is ever removed.
+ * leftovers there and asks again. When that is not enough, the old grouping's
+ * slot takes the app's place, if it answers its key: the new slot sets its role
+ * to *configuration app*, and Set Role is asked a last time. So it is never
+ * removed before the new one is made, and no other controller can take the
+ * place. If the table is still full: EQ_GPAIR_TABLE_FULL. No other controller's
+ * slot is ever removed.
+ *
+ * The old slot is *lent* then (eq_gpair_old_lent()): its rear cannot shift the front
+ * until the new grouping is made, or the old slot has its role back. The caller
+ * stores that before it is so (`lend`), and after any end but GROUPED its link sets
+ * the role again, from the old slot itself (eq_fwd_primary_verify_role()), also
+ * after a restart. The front goes on following a lent slot, so it is reached.
  *
  * A failed grouping cleans up after itself (owner ruling 100, 2026-12-22).
  * From the first Request Control on, the front may have confirmed the new
@@ -118,7 +126,8 @@ extern "C" {
  * 30 s to find a window, 20 s for the keys, 5 s for the result, 9.5 s for
  * the first answer and 4 s for each of the eleven other steps (Set Role
  * three times, two for each of three older leftovers, two for the old slot),
- * 108.5 s, and two for each of three leftovers that make room before it. */
+ * 108.5 s, and two steps, 8 s, for each of three leftovers that make room
+ * before it: 132.5 s. */
 #define EQ_GPAIR_ACTION_MS     135000
 /* No page 48 yet when the join starts: page 70 asks for it this often. */
 #define EQ_GPAIR_ASK_MS        1000
@@ -210,11 +219,12 @@ struct eq_gpair {
 	struct eq_gpair_old old_rec;
 	int (*persist_old)(void *user, uint32_t end);
 	void *persist_user;
-	bool old_removed;       /* the old slot went first, for want of room */
-	bool old_gone;          /* the old slot was or may have been removed */
-	bool old_counts_gone;   /* by the rules above: no leftover */
+	int (*lend)(void *user); /* set after eq_gpair_start(), or NULL: store
+				 * that the old slot is lent; `user` is
+				 * persist_old's. Not 0: it is not */
+	bool old_lent;          /* the old slot has, or may have, the app's role */
 	uint8_t fit;            /* Set Role refused for want of room: 1 the
-				 * leftovers go, 2 the old slot */
+				 * leftovers go, 2 the old slot is lent */
 	uint8_t fit_n;          /* n_removed when that began */
 	bool rooming;           /* leftovers go before the exchange: no room */
 	bool room_tried;
@@ -369,9 +379,9 @@ bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out);
  * (eq_fwd_primary_session()). */
 bool eq_gpair_session(const struct eq_gpair *g, uint32_t *session_id,
 		      bool *controlled);
-/* The old slot was removed, or may have been: after a failure the old
- * grouping no longer works either, and the pairing must be repeated. */
-bool eq_gpair_old_gone(const struct eq_gpair *g);
+/* The old slot has the app's role, or may have: after anything but GROUPED the
+ * link must give it its own back before it shifts. */
+bool eq_gpair_old_lent(const struct eq_gpair *g);
 /* Stop where it is: FAILED, with the clean-up of any failure. A second one
  * ends the clean-up too, and wipes every key. Nothing when the grouping is
  * finished and its result not taken yet. */
@@ -411,6 +421,10 @@ enum eq_gpair_followed {
 	EQ_GPAIR_F_NONE,        /* the slot followed is gone */
 };
 void eq_gpair_follow_init(struct eq_gpair_follow *f);
+/* The slot followed is lent (above): its rear is to be heard, to set its role
+ * again. */
+bool eq_gpair_follow_lent(const struct eq_gpair_follow *f,
+			  const struct radiant_act_core *c);
 /* After the table may have changed. */
 enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 				       const struct radiant_act_core *c);

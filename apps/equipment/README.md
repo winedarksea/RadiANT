@@ -225,9 +225,13 @@ with the one before it, which is only followed again when the new slot is
 removed before its rear was ever heard. A rear whose front was grouped with
 another rear is refused, stops, and `eq gear` says *the front follows another
 rear: group again*; one that hears nothing says for how long. The old slot goes
-right after the grouping is made, on the front's own channel. It goes
-first in one case only: the front's table has no other room for Set Role. Slots left
-by earlier groupings go before the keys when the front has no room.
+right after the grouping is made, on the front's own channel. When the front's
+table has no other room for Set Role, the old slot has a configuration app's role
+until the new grouping is made (its place counts as the app's), and gets its own back
+over the link when that fails, also after a restart (`eq/gver`): `eq gear` says *not
+grouped until the front answers*, or *NOT grouped any more: group again* when the front
+refuses both slots. Slots left by earlier groupings go before the keys when the front
+has no room.
 
 A regrouping with the same front whose Set Role answer was lost ends *grouped,
 not confirmed*. The rear keeps the new record (settings `eq/gver` marks it, and

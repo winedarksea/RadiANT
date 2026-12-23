@@ -561,8 +561,9 @@ like the old device is 'stealing' the new pairing"*). Until 2026-12-23 the old
 slot went before Set Role, and a grouping that failed after it left no group
 at all. The rules now:
 
-- **A failed grouping changes nothing.** The old slot is not touched before
-  the front has answered Set Role. When the grouping fails, or the rider stops
+- **A failed grouping changes nothing.** The old slot is not removed before
+  the front has answered Set Role, and is not touched at all but in a table with
+  no other room, where it lends its place (*Room*, below). When the grouping fails, or the rider stops
   it, the rear goes back to the old group at once. Both sides say so: the rear
   *failed, old group kept*, the front *the window ended, no primary joined, old
   group kept*. They never show the old group as the result.
@@ -584,15 +585,18 @@ at all. The rules now:
 - **The front follows one rear, the newest.** It runs commands of that slot
   only. A slot of another rear may still be in its table. That rear's shifts,
   Set Role and Request Control are refused, *not permitted*, so two rears never
-  command one front. The old slot can do one thing: remove itself.
+  command one front. The old slot can do one thing: remove itself. The one
+  exception is the next case, until its first command.
 - **A front with several slots and no record of the one it follows** (2026-12-23):
   one updated from a version before `eq/gfol`, whose table may hold slots of
   earlier groupings of the same rear. That version followed the lowest one after a
   restart. The rear, which holds another, was refused for good. Now the front takes the
   slot its lock on the rear names, else the lowest, as a guess: until a rear is
-  heard, commands under any of its coordinator slots run, and the first one verified
-  decides which slot is followed. From then on it is stored, and every other slot
-  is refused. The old slots stay in the table until the rear, if it has their
+  heard, a command under any of its coordinator slots runs, and the first one verified
+  decides which slot is followed. When two rears hold such slots, the one heard first
+  has the front, and it need not be the one grouped last; the other shows *the front
+  follows another rear: group again*. From the first command on the slot is stored,
+  and every other one is refused. The old slots stay in the table until the rear, if it has their
   records, an app or the front's hold removes them.
 - **The front does not go back by itself.** The front stores which slot it
   follows, which one it followed before, and whether the new rear was heard on
@@ -633,6 +637,7 @@ at all. The rules now:
 | Grouping with another front | The same. The old front's slot is removed when that front is in range, else later | The new front follows the rear. The old front lets go when its slot is removed; until then it has no rear that shifts it |
 | Another rear groups with this front | The old rear is refused, stops, and shows *the front follows another rear: group again*. Out of range it shows how long the front was not heard | Follows the new rear only, whether the old one is near, sends, or comes back later |
 | A restart in the middle | The old group is stored until the new one is. A slot confirmed at the front is a record, and goes later | It follows the slot it followed, or a coordinator slot made just before the restart. The window is closed |
+| Stopped, refused, no answer, a restart or a front that is gone, while the old slot lends its place (*Room*, below) | Shows *not grouped until the front answers*, gives the old slot its role back over the link, and then *old group kept*. When the front refuses both slots: *not grouped any more: group again* | Goes on listening to the old rear |
 
 **A failed grouping cleans up** (owner ruling 100, 2026-12-22). Request
 Control confirms the new slot at the front, and the front never frees a
@@ -726,9 +731,9 @@ nothing until one of them answers:
 - anything else except *busy* (below), or 8 tries while the front is heard
   but does not answer the slot's key: the new grouping failed. The rear goes
   back to the old slot by itself and shows *failed, old group kept*; the new
-  slot is a leftover. With no old slot left to go back to (it went first, for
-  want of room) it reports that **the pairing must be repeated**, and the
-  record is kept and confirmed again at the next boot.
+  slot is a leftover. With no old slot to go back to it reports that **the
+  pairing must be repeated**, and the record is kept and confirmed again at the
+  next boot.
 
 A front out of range says nothing, so nothing above ends the wait. **The rear gives up** (owner
 ruling 41, 2026-12-19) after 60 s of its own running time in which the
@@ -790,12 +795,39 @@ The new slot needs one free place for a moment, beside the old one. When Set
 Role is refused for that, only this rear's own slots may go, in this order:
 
 1. its older leftovers at this front, then Set Role again;
-2. still refused, and the old group is with this front: the old slot, after it
-   answered its own key, then Set Role a last time. This is **the only case
-   where the old slot goes first**. A Set Role refused after that leaves no
-   group; the refusal's reason is gone by then, so this needs another
-   controller to take the place in the same second;
+2. still refused, and the old group is with this front: the old slot **lends its
+   place**, after it answered its own key (2026-12-23; until then it was removed
+   here, and a failure after that left no group). The new slot sets the old one's
+   role to *configuration app*. The place the front keeps for an app is taken
+   then, Set Role is sent a last time, and the old slot is removed after it like
+   any other. It never leaves the table before the new grouping is made, so no
+   other controller can take its place;
 3. else *table full*, the new slot removed, the old group kept.
+
+**While the old slot is lent** the rear cannot shift the front with it: 0.1 s in
+simulation when all goes well. The rear stores that before it sends the command (the
+third byte of `eq/gver`; when that fails: *table full*, nothing sent). The front goes
+on listening to the rear of a slot that it followed and that now has the app's role
+under the same key. Whatever ends the grouping, the link then sends Request
+Control and Set Role on the old slot itself, which an app's slot may, and the old group
+works again with nobody asked:
+
+| In that time | What follows |
+|---|---|
+| Stopped by the rider, or the new slot refused | The new slot is removed and the old one gets its role back. While the new one is still there the front may have no room for that: asked again each 1.5 s, 8 times |
+| Set Role not answered | *Grouped, not confirmed*, as below: the new slot is confirmed or gets the role on the link; refused, the old one does |
+| The front is off or away | The old slot, or the new one, gets the role when the front is back. This wait has no end, and stores nothing |
+| The front restarts | Its table is stored: the grouping goes on, or as above |
+| The rear restarts | The same as for the front away, from its record: the old slot first, then the new one, which has the role if Set Role ran |
+
+There are two ways left to have no group: another controller, or a wiped front, took
+both slots or their roles away; or the front has been given another app in the same
+seconds and has no place for a coordinator any more. The rear then shows *NOT grouped
+any more: group again* (log: *the gear changers are NOT grouped any more: group them
+again*), and tries once more at each start. While the front does not answer at all it
+shows *not grouped until the front answers*. A front with firmware from before
+2026-12-23 does not listen to a lent slot: there only a failure in this 0.1 s
+needs a new grouping.
 
 **Leftovers go before the keys when they are in the way** (2026-12-23): with room 0
 in frame 0, or with the rear's list of leftovers full. The rear removes its own
@@ -826,7 +858,8 @@ still sends (its maximum age, 5 s, covers every try). A try later than
 has 135 s, more than all its waits together (30 s for a window, 20 s for the
 keys, 5 s for the result, 9.5 s for the first answer, 4 s for each of the
 eleven other steps when three leftovers and the old slot must make room:
-108.5 s, and 8 s for each of three leftovers that make room before the keys), so it only ends an action whose front went quiet
+108.5 s, and two steps, 8 s, for each of three leftovers that make room before the
+keys: 132.5 s), so it only ends an action whose front went quiet
 while page 61 was going. A step's burst that the rear's own radio refuses, because it still
 acknowledges the answer before, goes at the next page and is no try. With no page 48 heard yet, the rear asks for it with page 70
 once a second.

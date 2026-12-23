@@ -79,6 +79,8 @@ struct eq_glue {
 	 * coordinator's own channel (the gear changer's front, which follows
 	 * its primary): eq_glue_every(). */
 	bool coordinator_elsewhere;
+	bool followed_lent;    /* its slot has a configuration app's role for now
+				* (eq_gpair_follow_lent()): it talks there still */
 	int64_t own_until;     /* a command came on this channel: every slot */
 	int64_t fast_until;    /* the kind needs every slot until then */
 	bool joining;          /* own_until is EQ_GLUE_JOIN_MS's */

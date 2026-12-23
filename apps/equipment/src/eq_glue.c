@@ -189,6 +189,9 @@ static bool own_beacon_idle(const struct eq_glue *g)
 	     g->core.now - g->room_t < EQ_GLUE_SILENT_MS)) {
 		return false;
 	}
+	if (g->followed_lent) {
+		return true;
+	}
 	for (uint8_t i = 0; i < g->core.cfg.table_size; i++) {
 		const struct radiant_act_slot *s = &g->core.slots[i];
 
