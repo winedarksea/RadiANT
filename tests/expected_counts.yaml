@@ -191,7 +191,9 @@
 # options of ADR 0021 decisions 17 and 18).
 # 2026-12-23 (cassandra e11r1, wip/ec-11e): 105, radiant.gate.slrun (the gate with
 # CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16).
-min_scenarios: 105
+# 2026-12-23 (cassandra e11j_full, wip/ec-11j): 106, equipment.reset (owner ruling 114: every
+# pairing removed at the component).
+min_scenarios: 106
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -885,7 +887,10 @@ min_scenarios: 105
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): the two on one branch, and the fixes of a review: over
 # wip/ec-11h's 35159, equipment.fwd +23, equipment.glue +8 in both.
 # 2026-12-23 (cassandra f1, wip/ec-11i): equipment.fwd +1: 35198 + 1.
-min_testcases: 35199
+# 2026-12-23 (cassandra e11j_full, wip/ec-11j): owner ruling 114, equipment.reset 9 (new),
+# radiant.act +3 in both scenarios, equipment.fwd +3, remote.link +5, remote.radio +3 in both,
+# remote.multi +1: 35199 + 30.
+min_testcases: 35229
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1681,7 +1686,8 @@ min_cases.radiant.ftms: 34
 # answer to the slot is already queued).
 # 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
 # 2026-12-22 (wip/ec-10a): +2, a confirmed slot and its description are stored, not a press.
-min_cases.radiant.act: 65
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +3, a reset of a full table, a root that cannot be written, in use.
+min_cases.radiant.act: 68
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1693,7 +1699,8 @@ min_cases.radiant.act: 65
 # 2026-12-21 (wip/ec-8c): +4, owner ruling 66, the same test_act_core.c cases.
 # 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
 # 2026-12-22 (wip/ec-10a): +2, as radiant.act.
-min_cases.radiant.act.production_queues: 64
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as radiant.act.
+min_cases.radiant.act.production_queues: 67
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -2251,7 +2258,8 @@ min_cases.equipment.glue.l4_all: 45
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): +7, a command lent to the parts, a guess stays one, a slot
 # that may be followed stays, a lent slot at every end of the grouping, its room and its front.
 # 2026-12-23 (cassandra f1, wip/ec-11i): +1, silence over the link keeps the record of a slot.
-min_cases.equipment.fwd: 131
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +3, grouping again after a reset of the rear or the front, and in the middle of one.
+min_cases.equipment.fwd: 134
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
@@ -2262,6 +2270,10 @@ min_cases.equipment.grid: 10
 # equipment.restart (2026-12-23, wip/ec-11a): apps/common/restart_record.c, the record of a
 # crash, the wait after repeated ones and when the watchdog may be fed.
 min_cases.equipment.restart: 11
+# equipment.reset (2026-12-23, wip/ec-11j, owner ruling 114): src/eq_reset.c on a store in RAM -
+# what goes and what stays, a power cut and a failed write at every write, refused in use - and
+# src/eq_hold.c: 3, 7 and 10 s, a stuck button, the light.
+min_cases.equipment.reset: 9
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2278,18 +2290,22 @@ min_cases.equipment.restart: 11
 # 2026-12-22 (wip/ec-10a): +2, a component reboot from its own records; the description lost.
 # 2026-12-23 (wip/ec-11f): +6, an input nobody answers asks for page 48 (a cold restart, a hold
 # across it, answers that cost nothing, a lost answer, a forged page 48, the limit of the asks).
-min_cases.remote.link: 33
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +5, a forgotten pairing frees its slot: in and out of range, 20 times.
+min_cases.remote.link: 38
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
 # fades is found again and no other is taken for it.
 # 2026-12-23 (wip/ec-11f): +1, a press after the component restarted while the channel was closed.
-min_cases.remote.radio: 4
-min_cases.remote.radio.multi: 4
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +3, the same with the real main.
+min_cases.remote.radio: 7
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
+min_cases.remote.radio.multi: 7
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
-min_cases.remote.multi: 10
+# 2026-12-23 (wip/ec-11j, owner ruling 114): +1, one pairing leaves.
+min_cases.remote.multi: 11
 # remote.ble (2026-12-19, bluefin gcx1): the BLE lever link (rm_ble) and its inactivity end,
 # with the lever route vectors of tools/gen_lever_route_vectors.py.
 # 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence
