@@ -2435,7 +2435,7 @@ static int gp_start(void)
 		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
 		radiant_sec_wipe(&left, sizeof(left));
 		if (fwd_unverified) {
-			gp.keep = fwd_prev_slot; /* the front may follow it */
+			eq_gpair_keep(&gp, fwd_prev_slot); /* the front may follow it */
 		}
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
 		gp.test = gp_test;

@@ -124,6 +124,12 @@ void eq_gpair_leftovers(struct eq_gpair *g, const struct eq_gpair_old *left,
 	}
 }
 
+void eq_gpair_keep(struct eq_gpair *g, uint8_t slot)
+{
+	g->keep = slot;
+	g->keep_dn = g->have_old && slot != 0xFFu ? g->old_rec.devnum : 0u;
+}
+
 void eq_gpair_kept(struct eq_gpair *g)
 {
 	if (g->left_new) {
@@ -241,13 +247,20 @@ static void clean_end(struct eq_gpair *g)
 	eq_gpair_wipe(g);
 }
 
+/* The slot the front may still follow: it goes when the new grouping is made. */
+static bool kept(const struct eq_gpair *g, const struct eq_gpair_old *l)
+{
+	return g->state != EQ_GPAIR_GROUPED && g->keep_dn != 0u &&
+	       l->devnum == g->keep_dn && l->slot == g->keep;
+}
+
 /* The next older leftover of this front, from left_i; false: none. */
 static bool left_find(struct eq_gpair *g)
 {
 	uint8_t n = g->n_left - (g->left_new ? 1u : 0u);
 
 	while (g->left_i < n && (g->left[g->left_i].devnum != g->pairer.devnum ||
-				 (g->rooming && g->left[g->left_i].slot == g->keep))) {
+				 kept(g, &g->left[g->left_i]))) {
 		g->left_i++;
 	}
 	return g->left_i < n;
@@ -571,7 +584,6 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
 		g->persist_user = persist_user;
 	}
 	g->pairing = true;
-	g->keep = 0xFFu;
 	g->t0 = now;
 	g->state = EQ_GPAIR_SEARCHING;
 	return 0;

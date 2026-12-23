@@ -219,8 +219,8 @@ struct eq_gpair {
 	bool rooming;           /* leftovers go before the exchange: no room */
 	bool room_tried;
 	int64_t room_t;
-	uint8_t keep;           /* a leftover's slot the front may follow (0xFF
-				 * none): not removed to make room */
+	uint8_t keep;           /* eq_gpair_keep(): the leftover, and its front */
+	uint16_t keep_dn;       /* (0: none) */
 	bool at_once;           /* the clean-up is eq_gpair_after()'s */
 	bool away;              /* the clean-up is eq_gpair_release()'s */
 	bool away_heard;
@@ -286,6 +286,10 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
  * leftover (a power loss between the two records) and is dropped. */
 void eq_gpair_leftovers(struct eq_gpair *g, const struct eq_gpair_old *left,
 			uint8_t n, eq_gpair_persist_left_t persist, void *user);
+/* With an old grouping that is not confirmed: the front may follow the leftover
+ * `slot` there instead (0xFF: none). It is not removed before the new grouping is
+ * made: not to make room, and not after a failure. */
+void eq_gpair_keep(struct eq_gpair *g, uint8_t slot);
 /* GROUPED, and the caller has stored and taken the result: the slots left at
  * this front go now, the replaced one too, on the front's own channel, which is
  * still fast and answers in a slot or two. For EQ_GPAIR_AT_ONCE_MS at most; what

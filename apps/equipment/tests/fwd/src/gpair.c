@@ -2770,7 +2770,7 @@ ZTEST(eq_gpair, test_no_room_keeps_the_slot_that_may_be_followed)
 						   RADIANT_ACT_LOCAL));
 		zassert_ok(rear_button(&gp, &second));
 		if (may != 0) {
-			gp.keep = first.slot;
+			eq_gpair_keep(&gp, first.slot);
 		}
 		until_done(EQ_GPAIR_ACTION_MS, false);
 		zassert_equal(gp.state, may != 0 ? EQ_GPAIR_TABLE_FULL : EQ_GPAIR_GROUPED,
@@ -2950,4 +2950,45 @@ ZTEST(eq_gpair, test_the_slot_before_a_guess_stays_a_guess)
 	zassert_true(eq_gpair_follow_use(&gf, &fa.core, (uint8_t)b));
 	zassert_true(eq_gpair_follow_proven(&gf));
 	zassert_equal(gf.cur, b);
+}
+
+/* The slot the front may still follow is not removed before the new grouping is made:
+ * not to make room for Set Role, and not by the clean-up of a failure. */
+ZTEST(eq_gpair, test_the_slot_that_may_be_followed_stays_until_the_end)
+{
+	for (int fails = 0; fails < 2; fails++) {
+		struct eq_gpair_old first;
+		struct eq_gpair_old second;
+		struct eq_gpair_old third;
+
+		before(NULL);
+		group(&first, NULL);
+		regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+		eq_gpair_kept(&gp);
+		eq_gpair_wipe(&gp);
+		zassert_equal(flash_n, 1u);
+		air(70000, false);
+		riders(1);
+		zassert_ok(radiant_act_open_window(&fa.core, now, RADIANT_ACT_WINDOW_APP,
+						   RADIANT_ACT_LOCAL));
+		zassert_ok(rear_button(&gp, &second));
+		eq_gpair_keep(&gp, first.slot);
+		if (fails != 0) {
+			deaf_steps = T_BIT(T_STEP_RC_NEW);
+		}
+		for (int i = 0; i < 20000 && eq_gpair_running(&gp); i++) {
+			air(SLOT_MS, false);
+			(void)follow();
+		}
+		zassert_equal(gp.state, fails != 0 ? EQ_GPAIR_FAILED : EQ_GPAIR_GROUPED);
+		if (fails != 0) {
+			(void)clean_done();
+			zassert_not_null(slot_at(&fa, first.slot), "cleaned up");
+			continue;
+		}
+		zassert_not_null(slot_at(&fa, first.slot), "made room");
+		zassert_true(eq_gpair_result(&gp, &third));
+		stored();
+		zassert_is_null(slot_at(&fa, first.slot), "no use any more");
+	}
 }
