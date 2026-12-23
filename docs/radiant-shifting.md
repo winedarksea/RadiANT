@@ -888,7 +888,7 @@ rate is the press latency (section 8):
 |---|---|---|
 | Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
-| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel, during a pairing window and during a key exchange (section 5.1.1; 2026-12-22, for the owner to confirm) |
+| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel, during a pairing window or a key exchange and for 5 s after it (section 5.1.1; 2026-12-22, for the owner to confirm) |
 
 - **The awake rate is for links that wait on a beacon**: a paired RadiANT
   lever, or a member that takes routed shifts over RadiANT. A gear changer
@@ -921,7 +921,8 @@ rate is the press latency (section 8):
   so a member at 8190 counts stays there when one reaches it. A member that
   moved to 273 counts each time lost the primary within a slot or two and
   answered about one message a second; on the bench 5 groupings in 25 then
-  stayed without a control session (2026-12-22).
+  stayed without a control session (2026-12-22). A burst that breaks off
+  counts as a sign whatever it was (section 5.1.1, the known limit).
 - **An answer to an earlier try counts.** At four reply slots a second the
   answer to one Request Control can come after the next was sent. The primary
   takes *completed* for any try of the same session, and for Set Controller
@@ -957,7 +958,13 @@ minutes, and at about half of the offsets the pair does not work. **So a member
 with a RadiANT primary sends its own beacon in one slot of 30, awake too.** Its
 observers listen at that rate anyway, and its commands come on the primary's
 channel. A lever paired with the member itself finds a beacon within 250 ms, and
-its first command brings every slot back for 3 s.
+its first command brings every slot back for 3 s. A window or a key exchange
+does so too, and for 5 s after it, because the controller just paired still
+confirms its slot and sets its role there.
+
+A controller is answered where it asks. The primary's answers go up in the
+reply slots of its own channel, but in a regrouping it removes its old slot on
+the member's channel, and is answered there.
 
 The times on the air, in ms after the primary's frame (period 8.33 ms; a frame
 is on the air from 0.05 before its time to 0.10 after it):
@@ -1013,6 +1020,23 @@ acknowledgement. One slot in 30 is the only arrangement that works there.
   standby beacon within 16 ms of its own kept slot moves its own by 8 slots,
   and so does one whose search has found nothing for 2 s, once a search. Its
   observers then search once.
+
+**Known limit: a primary found by a repeated packet.** A burst that is not
+acknowledged sends its first packet again 3.74 ms later, and up to five times.
+Nothing in the packet says that it is a repeat. A member that searches at that
+moment takes the repeat for the primary's slot, and two things go wrong: it
+answers 2.19 ms after it, where the primary listens only after a first attempt
+(after a repeat, 1.56 ms); and it puts its listening slots a multiple of
+3.74 ms off the primary's. It then hears first packets and nothing else, until
+it changes the period or loses the primary and searches again. The press can
+expire in that time (*failed: timeout*, 2 s). In simulation of a shared (MPSL)
+radio at 5 % loss about 1 press in 400 was lost, at the member offsets 1.75,
+4.5, 4.75, 5.75 and 8.25 ms of the 19 tried; on a direct radio none of 1122
+awake presses, and about 1 in 200 that woke both gear changers. It has not been
+seen on the bench. A cure needs the radio core, in two parts: the primary's
+longer window after a repeat, and a member that treats the slot it learnt from
+a burst's first packet as unconfirmed until a second frame fits it. The first
+part alone was tried and did not help.
 
 **A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
 the radio is idle and does not give it up for a search that starts later. A
