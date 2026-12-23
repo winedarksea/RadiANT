@@ -30,6 +30,7 @@
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_wire.h>
 
+#include "app_restart.h"
 #include "rm_app.h"
 
 LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
@@ -552,6 +553,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			e.type = EV_TICK;
 		}
 		now = k_uptime_get();
+		app_restart_alive(now, false); /* no channel between presses */
 		(void)rm_lock();
 		if (atomic_set(&lost_close, 0) != 0) {
 			(void)atomic_set(&lost_end, 0);
@@ -647,6 +649,13 @@ int main(void)
 	const struct rm_pairing *restored = NULL;
 	int rc;
 
+	/* Under the lock: after repeated crashes the start waits, and no `rm`
+	 * command but `rm status` and `rm uf2` reaches a link not set up. */
+	(void)rm_lock();
+	(void)app_restart_begin();
+	app_restart_wait();
+	rm_unlock();
+
 #if defined(CONFIG_REMOTE_SETTINGS)
 	rc = settings_subsys_init();
 	if (rc == 0) {
@@ -670,6 +679,7 @@ int main(void)
 	}
 	if (rc != 0) {
 		LOG_ERR("radiant init failed (0x%02x)", rc);
+		app_restart_idle();
 		return 0;
 	}
 	buttons_init();

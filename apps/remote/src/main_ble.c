@@ -40,6 +40,7 @@
 #include <zephyr/shell/shell.h>
 #endif
 
+#include "app_restart.h"
 #include "rm_ble.h"
 
 LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
@@ -471,6 +472,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			e.type = EV_TICK;
 		}
 		now = k_uptime_get();
+		app_restart_alive(now, false);
 		(void)k_mutex_lock(&rm_mutex, K_FOREVER);
 		if (atomic_set(&lost_disconnect, 0) != 0 && e.type != EV_DISCONNECTED) {
 			if (conn != NULL) {
@@ -554,6 +556,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (!app_restart_shell_status(sh)) {
+		return 0;
+	}
 	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
 	state = ble.state;
 	pairing = ble.pairing;
@@ -629,6 +634,9 @@ static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(rm_cmds,
 	SHELL_CMD_ARG(status, NULL, "link, join, counters", cmd_status, 1, 0),
+#if defined(CONFIG_APP_RESTART_TEST)
+	SHELL_CMD_ARG(crash, NULL, APP_RESTART_CRASH_HELP, app_restart_shell_crash, 2, 1),
+#endif
 	SHELL_CMD_ARG(pair, NULL, "call for a component's remote window (30 s)", cmd_pair, 1, 0),
 	SHELL_CMD_ARG(forget, NULL, "forget the pairing and the bond", cmd_forget, 1, 0),
 	SHELL_CMD_ARG(press, NULL, "<control> [ms]: press a control (default 80 ms)", cmd_press,
@@ -649,9 +657,17 @@ int main(void)
 	const struct rm_ble_record *restored = NULL;
 	int rc;
 
+	/* Under the lock: after repeated crashes the start waits, and no `rm`
+	 * command but `rm status` and `rm uf2` reaches a link not set up. */
+	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+	(void)app_restart_begin();
+	app_restart_wait();
+	k_mutex_unlock(&rm_mutex);
+
 	rc = bt_enable(NULL);
 	if (rc != 0) {
 		LOG_ERR("bt_enable %d", rc);
+		app_restart_idle();
 		return 0;
 	}
 	(void)bt_conn_auth_cb_register(&auth_cb);

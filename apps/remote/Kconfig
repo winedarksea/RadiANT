@@ -134,6 +134,8 @@ config REMOTE_BLE_IDLE_S
 	  round (tens to hundreds of ms) that a shift should not pay each
 	  time. 20 minutes covers a ride's pauses between shifts.
 
+rsource "../common/Kconfig.restart"
+
 module = REMOTE
 module-str = remote
 source "subsys/logging/Kconfig.template.log_config"

@@ -10,6 +10,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 
+#include "app_restart.h"
 #include "rm_app.h"
 
 static const char *const state_names[] = {
@@ -101,6 +102,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (!app_restart_shell_status(sh)) {
+		return 0;
+	}
 	m = rm_multi_lock();
 	nlinks = MIN(m->n, (uint8_t)RM_MULTI_MAX);
 	for (uint8_t i = 0; i < nlinks; i++) {
@@ -138,6 +142,9 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (!app_restart_shell_status(sh)) {
+		return 0;
+	}
 	link_view(rm_lock(), &v);
 	rm_unlock();
 	print_link(sh, &v);
@@ -261,6 +268,10 @@ static int cmd_uf2(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 SHELL_SUBCMD_ADD((rm), uf2, NULL, "reboot into the UF2 bootloader", cmd_uf2, 1, 0);
+#endif
+
+#if defined(CONFIG_APP_RESTART_TEST)
+SHELL_SUBCMD_ADD((rm), crash, NULL, APP_RESTART_CRASH_HELP, app_restart_shell_crash, 2, 1);
 #endif
 
 SHELL_SUBCMD_ADD((rm), status, NULL, "pairing, session, counters", cmd_status, 1, 0);

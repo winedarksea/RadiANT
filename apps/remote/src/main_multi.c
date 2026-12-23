@@ -28,6 +28,7 @@
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_wire.h>
 
+#include "app_restart.h"
 #include "rm_app.h"
 
 LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
@@ -658,6 +659,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 			e.ch = 0u;
 		}
 		now = k_uptime_get();
+		app_restart_alive(now, false); /* no channel between presses */
 		(void)rm_multi_lock();
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
 			if (atomic_set(&lost_close[ch], 0) != 0) {
@@ -768,6 +770,13 @@ int main(void)
 	const struct rm_multi_io mio = { .persist_route = io_persist_route };
 	int rc;
 
+	/* Under the lock: after repeated crashes the start waits, and no `rm`
+	 * command but `rm status` and `rm uf2` reaches a link not set up. */
+	(void)rm_multi_lock();
+	(void)app_restart_begin();
+	app_restart_wait();
+	rm_unlock();
+
 	for (uint8_t i = 0; i < RM_LINKS; i++) {
 		io[i] = (struct rm_io){
 			.user = (void *)(uintptr_t)i,
@@ -804,6 +813,7 @@ int main(void)
 	}
 	if (rc != 0) {
 		LOG_ERR("radiant init failed (0x%02x)", rc);
+		app_restart_idle();
 		return 0;
 	}
 	buttons_init();
