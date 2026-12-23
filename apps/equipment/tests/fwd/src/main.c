@@ -1455,6 +1455,37 @@ ZTEST(eq_fwd, test_pace_link_commands_are_no_sign)
 	zassert_true(eq_fwd_pace_heard(&p, 1700, false, false), "broken off");
 }
 
+/* Ruling 111: on the rear's channel the front acknowledges the rear's commands
+ * to its own slot, whole ones and repeats, and nothing that is a lever's. */
+ZTEST(eq_fwd, test_the_front_wants_only_commands_to_its_slot)
+{
+	uint8_t page[8] = { RADIANT_ACT_PAGE_COMMAND };
+	uint8_t burst[24];
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	zassert_true(mem.slot < 15u);
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	zassert_true(eq_fwd_primary_take(&pri, now, burst));
+	zassert_true(eq_fwd_member_wants(&mem, burst), "the rear's own burst");
+	for (unsigned int v = 0; v < 256u; v++) {
+		page[1] = (uint8_t)v;
+		page[0] = RADIANT_ACT_PAGE_COMMAND;
+		zassert_equal(eq_fwd_member_wants(&mem, page), (v & 0x0Fu) == mem.slot,
+			      "%u", v);
+		page[0] = RADIANT_ACT_PAGE_STATUS;
+		zassert_false(eq_fwd_member_wants(&mem, page), "an answer, %u", v);
+		page[0] = 51u;          /* a tagged parameter page */
+		zassert_false(eq_fwd_member_wants(&mem, page));
+	}
+	eq_fwd_member_init(&mem, 0xFFu);
+	page[0] = RADIANT_ACT_PAGE_COMMAND;
+	for (unsigned int v = 0; v < 256u; v++) {
+		page[1] = (uint8_t)v;
+		zassert_false(eq_fwd_member_wants(&mem, page), "not grouped");
+	}
+}
+
 /* Found by the first packet of a burst that broke off: perhaps a repeat, which
  * is not on the primary's grid. A broadcast or a whole burst says it is. */
 ZTEST(eq_fwd, test_a_primary_found_by_a_repeat_is_searched_again)

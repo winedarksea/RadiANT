@@ -189,7 +189,9 @@ it. The rear sends a forwarded command as broadcasts of page 62 on its own
 channel until the front has answered (`EQUIPMENT_SHIFTING_RELAY`, on in both
 link overlays; without it, as a 3-packet page 32 burst). The front, following
 that channel, answers in the reply slot (page 48, the tagged page 33, its page
-1 and 2). The rear's own Request Control and Set Role go in at most 60 slots
+1 and 2). Its radio acknowledges only what is for it there, so that a lever on
+the same channel gets its answers (`EQUIPMENT_SHIFTING_ANSWER_OWN`, on in
+`shifting_front_link.conf`). The rear's own Request Control and Set Role go in at most 60 slots
 a try, with a growing wait while the front does not answer (`EQ_FWD_OWN_SLOTS`
 and the times after it in `src/eq_fwd.h`). While the rear has a slot on it,
 the front sends its own beacon in one slot of 30, awake too: two 120 Hz grids

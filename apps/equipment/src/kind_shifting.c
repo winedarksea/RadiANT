@@ -245,6 +245,9 @@ static void lst_exclude(uint16_t dn);
 static void lst_skip_begin(void);
 static void lst_search(void);
 #endif
+#if defined(CONFIG_EQUIPMENT_SHIFTING_ANSWER_OWN)
+static bool lst_answers(void *ctx, uint8_t ch, const uint8_t payload[8]);
+#endif
 
 static void lst_open_fn(struct k_work *w)
 {
@@ -252,6 +255,9 @@ static void lst_open_fn(struct k_work *w)
 
 	ARG_UNUSED(w);
 	(void)radiant_ant_channel_unassign(LST_CH);
+#if defined(CONFIG_EQUIPMENT_SHIFTING_ANSWER_OWN)
+	(void)radiant_ant_answer_filter_set(LST_CH, lst_answers, NULL);
+#endif
 	rc = radiant_ant_channel_assign(LST_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
 					0u, 0u);
 	if (rc == 0) {
@@ -339,6 +345,15 @@ static void lst_follow(uint16_t period)
 /* The member's end of the link (under the core lock), and the upstream
  * message with the radio (the eq work item only). */
 static struct eq_fwd_member mem = { .slot = 0xFF };
+#if defined(CONFIG_EQUIPMENT_SHIFTING_ANSWER_OWN)
+/* Radio interrupt: one byte of `mem` is read, without the lock. */
+static bool lst_answers(void *ctx, uint8_t ch, const uint8_t payload[8])
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(ch);
+	return eq_fwd_member_wants(&mem, payload);
+}
+#endif
 /* The rear the listening channel follows once grouped (under the core
  * lock; eq_fwd.h): stored as "eq/glst" by lst_lock_fn. */
 static struct eq_fwd_lock lst_lock = { .slot = 0xFF };

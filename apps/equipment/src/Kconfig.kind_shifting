@@ -138,6 +138,20 @@ config EQUIPMENT_SHIFTING_BUTTON_PAIR
 	  "eq/gleft"). The shell handover stays for factory pairing.
 	  Overlay: shifting_button_pair.conf after a link overlay.
 
+config EQUIPMENT_SHIFTING_ANSWER_OWN
+	bool "the front acknowledges only the rear's commands to it (ruling 111)"
+	depends on EQUIPMENT_SHIFTING_LINK && EQUIPMENT_SHIFTING_FRONT
+	select RADIANT_ANT_ANSWER_FILTER
+	help
+	  The front follows the rear's channel, as a lever does. Without this
+	  its radio also acknowledges the rear's tagged answers to the lever;
+	  the two acknowledgements collide and the lever misses its answer
+	  (docs/radiant-shifting.md 3.6). With it the front answers, on that
+	  channel, only a page 32 burst whose first packet names the slot that
+	  this rear holds here. It works with a rear that forwards as bursts and
+	  with one that forwards as broadcasts. The front's own channel is not
+	  changed. On in shifting_front_link.conf.
+
 config EQUIPMENT_SHIFTING_PAIR_PROX_BIN
 	int "the rear's proximity search bin while grouping (0: none)"
 	range 0 10

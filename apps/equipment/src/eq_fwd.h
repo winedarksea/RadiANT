@@ -450,6 +450,11 @@ struct eq_fwd_member {
 };
 
 void eq_fwd_member_init(struct eq_fwd_member *m, uint8_t slot);
+/* Is the burst of the primary's channel that begins with `first` this member's
+ * to acknowledge: a command (page 32) to the slot the primary holds here? The
+ * rest, its tagged answers, is a lever's or an app's, which follow the same
+ * channel (CONFIG_EQUIPMENT_SHIFTING_ANSWER_OWN). Any context. */
+bool eq_fwd_member_wants(const struct eq_fwd_member *m, const uint8_t first[8]);
 /* The channel to the primary was (re)acquired: page 48 goes up again. */
 void eq_fwd_member_synced(struct eq_fwd_member *m);
 /* One packet of a burst from the primary (`seq` 0 the first). A complete

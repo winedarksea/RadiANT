@@ -854,7 +854,7 @@ $ecBench = @(
     # the stock 0x22 leader beside it; on the MPSL set also the central of
     # BLE levers (ble_remote.conf needs BT, so the direct set goes without).
     @{ name='feather_shifting_rear_link'; board=$feather;  dev='shifting_rear';  addconf='shifting_rear_link.conf;shifting_button_pair.conf;shifting_leader.conf'; addmpsl='ble_remote.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_RELAY=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y', 'CONFIG_EQUIPMENT_SHIFTING_LEADER=y') }
-    @{ name='promicro_shifting_front_link'; board=$promicro; dev='shifting_front'; addconf='shifting_front_link.conf;shifting_button_pair.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_RELAY=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y') }
+    @{ name='promicro_shifting_front_link'; board=$promicro; dev='shifting_front'; addconf='shifting_front_link.conf;shifting_button_pair.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_RELAY=y', 'CONFIG_EQUIPMENT_SHIFTING_ANSWER_OWN=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y') }
     # B0's 120 Hz MPSL master (a standby-grid kind: the adaptive lead) and
     # its direct control.
     @{ name='l15_shifting_rear';         board='nrf54l15dk/nrf54l15/cpuapp'; dev='shifting_rear' }

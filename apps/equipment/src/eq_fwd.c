@@ -1068,6 +1068,12 @@ void eq_fwd_member_init(struct eq_fwd_member *m, uint8_t slot)
 	m->slot = slot;
 }
 
+bool eq_fwd_member_wants(const struct eq_fwd_member *m, const uint8_t first[8])
+{
+	/* 0xFF, no slot, matches none */
+	return first[0] == RADIANT_ACT_PAGE_COMMAND && (first[1] & 0x0Fu) == m->slot;
+}
+
 void eq_fwd_member_synced(struct eq_fwd_member *m)
 {
 	m->told = false;
