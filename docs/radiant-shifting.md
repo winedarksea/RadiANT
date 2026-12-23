@@ -810,8 +810,11 @@ slot is what it is with bursts.
   flight. It drops the parts of a copy 450 ms after the first of them.
 - **Slots.** Six passes of five parts go back to back. After that two slots of
   the channel's own pages follow each pass. Of two commands in flight the older
-  has its first six passes alone, because its counter is the lower and the member
-  refuses it after the newer one. Then they take turns.
+  goes alone until it is answered or ends, because its counter is the lower and the
+  member refuses it after the newer one. Until 2026-12-23 they took turns after
+  six passes. A member in standby needs longer than that to wake, and then often
+  got the newer one first: in simulation (5 to 10 % loss) 7 to 23 % of
+  double presses from standby lost their first press, now 0 to 1.3 %.
 - **The end.** A press still ends after 1000 ms. Its parts stop 160 ms before
   that, always, as the member would refuse them. When no final answer has come
   after 1000 ms, the primary sends nothing more. It waits 1 s longer for a late

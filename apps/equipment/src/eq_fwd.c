@@ -769,39 +769,31 @@ static int copy_make(struct eq_fwd_primary *p, struct eq_fwd_item *it, int64_t n
 	return 0;
 }
 
-/* The command the next pass is for: the oldest alone for its first
- * EQ_FWD_PASSES, since a member that has run a later one refuses it; then all
- * that wait take turns, from out[] index `from`. EQ_FWD_OUT: none. */
-static size_t pass_for(struct eq_fwd_primary *p, uint8_t from, int64_t now)
+/* The command the next pass is for: the oldest, until it is answered or over,
+ * since a member that has had a later one refuses it. They took turns after
+ * six passes (250 ms). A member in standby needs about 320 ms to wake and hear a
+ * command, so it often had the second of two quick presses first and lost the
+ * first. EQ_FWD_OUT: none. */
+static size_t pass_for(struct eq_fwd_primary *p, int64_t now)
 {
 	size_t old = EQ_FWD_OUT;
-	size_t turn = EQ_FWD_OUT;
 
-	for (size_t k = 0; k < EQ_FWD_OUT; k++) {
-		size_t i = (from + k) % EQ_FWD_OUT;
-
-		if (!part_wanted(p, i, now)) {
-			continue;
-		}
-		if (turn == EQ_FWD_OUT) {
-			turn = i;
-		}
-		if (p->out[i].failed < EQ_FWD_PASSES &&
+	for (size_t i = 0; i < EQ_FWD_OUT; i++) {
+		if (part_wanted(p, i, now) &&
 		    (old == EQ_FWD_OUT || p->out[i].counter < p->out[old].counter)) {
 			old = i;
 		}
 	}
-	return old != EQ_FWD_OUT ? old : turn;
+	return old;
 }
 
 /* A pass begins: its command, and a new copy of it unless it has a fresh one. */
 static bool pass_begin(struct eq_fwd_primary *p, int64_t now)
 {
-	uint8_t last = p->copy_at;
 	size_t i;
 
 	p->copy_at = 0u;
-	while ((i = pass_for(p, last, now)) < EQ_FWD_OUT) {
+	while ((i = pass_for(p, now)) < EQ_FWD_OUT) {
 		struct eq_fwd_item *it = &p->out[i];
 
 		if ((it->due || now - it->copy_t >= EQ_FWD_COPY_MS) &&

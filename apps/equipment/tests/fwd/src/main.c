@@ -1626,6 +1626,32 @@ ZTEST(eq_fwd, test_parts_of_a_slow_rear_add_up)
 	}
 }
 
+/* A front that runs the first of two presses but whose answers are lost: the
+ * first goes on to its end, and the second still arrives in its time. */
+ZTEST(eq_fwd, test_a_press_behind_an_unheard_answer_still_runs)
+{
+	for (int gap = 7; gap <= 100; gap++) {
+		struct radiant_act_proc *b;
+		int64_t t1;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		in_parts = true;
+		lose_up = true;
+		(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		slots_for(gap * SLOT_MS);
+		b = press(RADIANT_ACT_SHIFTING_FN_FRONT_EASIER);
+		t1 = now;
+		while ((front.gc.shift_count & 0x0F) < 2u && now - t1 < 2000) {
+			slot();
+		}
+		zassert_true(now - t1 <= 1000, "%d: %d ms", gap, (int)(now - t1));
+		lose_up = false;
+		slots_for(500);
+		expect(b, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+	}
+}
+
 /* Two commands at once, and a front that hears two slots in three: it gets both.
  * With turns from the start it got the second one first, and then refused the
  * first for its counter. */
@@ -1650,6 +1676,35 @@ ZTEST(eq_fwd, test_parts_of_two_commands_side_by_side)
 	}
 	zassert_true(mem.n.received >= received + 2u, "%u of %u", mem.n.received - received,
 		     pri.n.commands);
+}
+
+/* Two presses while the front sleeps: however long it takes to wake, it gets the
+ * first one first, and runs both. With turns after six passes (250 ms) it often had
+ * the second one first. Later than here the second one can expire while it waits
+ * at the front for the first to end: a copy says the age it will have. */
+ZTEST(eq_fwd, test_two_presses_from_standby_keep_their_order)
+{
+	const int last = (1000 - EQ_FWD_FLIGHT_MS - EQ_FWD_COPY_MS) / SLOT_MS - 10;
+
+	for (int gap = 7; gap <= 40; gap += 11) {
+		for (int gone = gap; gone <= last; gone++) {
+			struct radiant_act_proc *a, *b;
+
+			setup();
+			slots_for(12 * SLOT_MS);
+			in_parts = true;
+			lose_down = true;
+			a = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+			slots_for(gap * SLOT_MS);
+			b = press(RADIANT_ACT_SHIFTING_FN_FRONT_EASIER);
+			slots_for((gone - gap) * SLOT_MS);
+			lose_down = false;
+			slots_for(1200);
+			zassert_equal(front.gc.shift_count & 0x0F, 2, "%d, %d", gap, gone);
+			expect(a, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+			expect(b, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+		}
+	}
 }
 
 /* However late the parts get through, the front begins no shift more than

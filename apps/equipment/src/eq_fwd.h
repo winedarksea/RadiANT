@@ -375,7 +375,7 @@ struct eq_fwd_member {
 	uint8_t slot;           /* the primary's coordinator slot, 0xFF none */
 	uint8_t burst[24];
 	uint8_t burst_n;        /* packets held */
-	/* Commands in parts: two, since the passes of two can take turns. */
+	/* Commands in parts: two copies side by side. */
 	struct eq_fwd_copy {
 		uint8_t part[EQ_FWD_PARTS][6];
 		uint8_t no;
