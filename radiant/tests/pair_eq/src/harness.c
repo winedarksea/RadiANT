@@ -18,6 +18,7 @@
  *   PAIR_REBOOT t,t,...  the process starts again (its flash file stays)
  *   PAIR_BOOT   how long a reboot takes
  *   PAIR_END    when to stop
+ *   PAIR_TXLEAD, PAIR_RXLEAD  24578: this node (PAIR_MPSL=1) has no short lead
  *   PAIR_LOSS   frames lost, per mille; PAIR_V 1: every frame sent, 2: and
  *               every receive window
  */
@@ -178,6 +179,7 @@ static void sky_show(uint64_t now)
  * PAIR_BLE_EVERY and PAIR_BLE: BLE holds the second of every first us. */
 #if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
 static bool gate;
+static uint32_t pair_withdrawn;
 
 static void gate_init(void)
 {
@@ -190,7 +192,7 @@ static void gate_init(void)
 	fake_radio_allow_inside_lead(true);
 	c->min_arm_lead_us = 24578;
 	c->min_arm_lead_elastic_us = 3578;
-	c->min_arm_lead_tx_us = 3578;
+	c->min_arm_lead_tx_us = pair_env("PAIR_TXLEAD", 3578);
 	c->min_arm_lead_rx_us = pair_env("PAIR_RXLEAD", 3578);
 	c->max_window_us = 93000;
 	c->booking = true;
@@ -199,6 +201,76 @@ static void gate_init(void)
 	fake_radio_book_arbiter_tx(pair_env("PAIR_ARBTX", 1) != 0u);
 	fake_radio_book_other((uint32_t)pair_env("PAIR_BLE_EVERY", 0),
 			      (uint32_t)pair_env("PAIR_BLE", 3000));
+}
+
+/* The gate's short lead as it is on the board (sl_withdraw(), sl_poll() of
+ * radiant_radio_nrf_gate_mpsl.c): withdrawn for 2 s when four transmits placed on it
+ * are refused in a row (PAIR_RUN, RADIANT_GATE_MPSL_SHORT_LEAD_RUN), or 16
+ * windows. A 120 Hz master then has the air for one slot in four, which is what
+ * the bench showed on 2026-12-23. PAIR_WITHDRAW=0: never. */
+static void gate_lead(void)
+{
+	static uint32_t seen, run_tx, run_rx;
+	static uint64_t back, last;
+	static uint32_t lead_tx, lead_rx;
+	struct radiant_radio_caps *c = fake_radio_caps_mut();
+
+	if (!gate || pair_env("PAIR_WITHDRAW", 1) == 0u) {
+		return;
+	}
+	if (lead_tx == 0u) {
+		lead_tx = c->min_arm_lead_tx_us;
+		lead_rx = c->min_arm_lead_rx_us;
+	}
+	for (; seen < fake_radio_arm_count(); seen++) {
+		const struct fake_radio_arm *a = fake_radio_arm(seen);
+		bool is_tx = a != NULL && a->kind == FAKE_RADIO_ARM_TX;
+		uint64_t notice;
+
+		if (a == NULL || (a->flags & RADIANT_RX_ELASTIC) != 0u) {
+			continue;
+		}
+		/* asked of MPSL, on less than a full lead: nearer than 2.25 ms
+		 * the gate refuses it itself */
+		notice = (is_tx ? a->t_sync_at : a->t_open) - a->t_arm;
+		if (notice < 2500u || notice >= 18000u) {
+			continue;
+		}
+		/* The board hears of a refusal later, so the scheduler does not ask
+		 * again for the same instant at once, as it does here. */
+		if (a->rc != 0 && last == (is_tx ? a->t_sync_at : a->t_open)) {
+			continue;
+		}
+		last = is_tx ? a->t_sync_at : a->t_open;
+		if (pair_env("PAIR_V", 0) > 2u && a->rc != 0) {
+			printf("%c %llu refused %s rc %d notice %u for %llu len %u fo %u\n", role,
+			       (unsigned long long)(a->t_arm - org), is_tx ? "tx" : "rx", a->rc,
+			       (unsigned)notice,
+			       (unsigned long long)((is_tx ? a->t_sync_at : a->t_open) - org),
+			       (unsigned)(is_tx ? 0u : a->t_close - a->t_open), a->follow_on_us);
+		}
+		if (a->rc == 0) {
+			run_tx = 0u;
+			run_rx = 0u;
+		} else if (a->rc == RADIANT_RADIO_EDENIED &&
+			   (is_tx ? ++run_tx >= pair_env("PAIR_RUN", 4) : ++run_rx >= 16u)) {
+			run_tx = 0u;
+			run_rx = 0u;
+			back = radiant_radio_now() + 2000000u;
+			pair_withdrawn++;
+			if (pair_env("PAIR_V", 0) != 0u) {
+				printf("%c %llu lead withdrawn (%s)\n", role,
+				       (unsigned long long)pair_now(), is_tx ? "tx" : "rx");
+			}
+			c->min_arm_lead_tx_us = c->min_arm_lead_us;
+			c->min_arm_lead_rx_us = c->min_arm_lead_us;
+		}
+	}
+	if (back != 0u && radiant_radio_now() >= back) {
+		back = 0u;
+		c->min_arm_lead_tx_us = lead_tx;
+		c->min_arm_lead_rx_us = lead_rx;
+	}
 }
 
 /* The grant: the armed operation's air and the follow-on it asked for. */
@@ -231,7 +303,13 @@ static void gate_due(void)
 	}
 }
 #else
+static const uint32_t pair_withdrawn;
+
 static void gate_init(void)
+{
+}
+
+static void gate_lead(void)
 {
 }
 
@@ -328,6 +406,9 @@ static void harness(void *a, void *b, void *c)
 			if (n_hit != 0u) {
 				printf("%c hit %u\n", tag, n_hit);
 			}
+			if (pair_withdrawn != 0u) {
+				printf("%c lead withdrawn %u\n", tag, pair_withdrawn);
+			}
 			done();
 		}
 		if (now >= again) {
@@ -381,6 +462,7 @@ static void harness(void *a, void *b, void *c)
 		t = MAX(t, now + 1u);
 		k_sleep(K_TIMEOUT_ABS_US(base + t - t_boot));
 		k_sched_lock();
+		gate_lead();
 		gate_hold();
 		fake_radio_advance_to(org + t);
 		gate_due();

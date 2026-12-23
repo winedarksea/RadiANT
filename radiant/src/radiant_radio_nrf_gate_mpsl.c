@@ -1102,7 +1102,7 @@ BUILD_ASSERT(ELASTIC_FLOOR_US > END_MARGIN_EXTEND_US,
  * a transmit alone is placed on SHORT_LEAD_US (caps.min_arm_lead_tx_us), with
  * the too-near floor at three quarters of it, as PLACE_MIN_US is of
  * PLACE_LEAD_US. Receive windows and scans keep their leads. The lead is
- * withdrawn when MPSL refuses SL_BLOCK_RUN_OFF short-notice transmits in a row,
+ * withdrawn when MPSL refuses CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN of them in a row,
  * or when the elastic lead goes CONTENDED (a stack that needs long notice, such
  * as Thread, is busy), and tried again SL_OFF_US later.
  */
@@ -1121,7 +1121,6 @@ BUILD_ASSERT(SHORT_LEAD_US < PLACE_LEAD_US,
 #else
 #define SHORT_LEAD_OP(op, elastic) ((op) == GATE_OP_TX)
 #endif
-#define SL_BLOCK_RUN_OFF 4u
 #define SL_OFF_US        2000000u
 static bool           sl_on;
 static uint32_t       sl_run;
@@ -2390,7 +2389,7 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 #endif
 		if (signal == MPSL_TIMESLOT_SIGNAL_BLOCKED && s->ng.short_notice) {
 			stats.sl_blocked++;
-			if (++sl_run >= SL_BLOCK_RUN_OFF) {
+			if (++sl_run >= CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN) {
 				sl_withdraw();
 			}
 		}

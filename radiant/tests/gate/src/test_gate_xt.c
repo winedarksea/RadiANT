@@ -566,7 +566,7 @@ ZTEST(radiant_gate_xt, test_only_a_transmit_is_placed_on_the_short_lead)
 
 ZTEST(radiant_gate_xt, test_a_run_of_refusals_withdraws_the_short_lead)
 {
-	for (uint32_t i = 0u; i < 3u; i++) {
+	for (uint32_t i = 0u; i + 1u < CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN; i++) {
 		short_tx_blocked();
 	}
 	gate_probe_xt_read(&x);
@@ -586,7 +586,7 @@ ZTEST(radiant_gate_xt, test_a_run_of_refusals_withdraws_the_short_lead)
 			      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_START), NULL);
 		release_and_end();
 	}
-	for (uint32_t i = 0u; i < 3u; i++) {
+	for (uint32_t i = 0u; i + 1u < CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN; i++) {
 		short_tx_blocked();
 	}
 	gate_probe_xt_read(&x);
@@ -594,7 +594,7 @@ ZTEST(radiant_gate_xt, test_a_run_of_refusals_withdraws_the_short_lead)
 
 	short_tx_blocked();
 	gate_probe_xt_read(&x);
-	zassert_false(x.sl_on, "four refusals in a row did not withdraw it");
+	zassert_false(x.sl_on, "the run of refusals did not withdraw it");
 	zassert_equal(1u, x.sl_withdrawn, NULL);
 	zassert_equal(0u, fake_backend()->tx_lead_us, "the withdrawal was not published");
 	gate_probe_refresh_anchor(0u);

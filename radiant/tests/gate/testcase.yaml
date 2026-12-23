@@ -91,3 +91,18 @@ tests:
       - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y
       - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y
       - CONFIG_RADIANT_GATE_MPSL_TX_GROW=y
+  radiant.gate.slrun:
+    # radiant.gate.txg with CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN at 16 (default 4):
+    # the short lead outlives a Bluetooth scan window over a 120 Hz master.
+    tags:
+      - radiant
+      - mpsl
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_GATE_MPSL_EXTEND=y
+      - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y
+      - CONFIG_RADIANT_GATE_MPSL_TX_GROW=y
+      - CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16

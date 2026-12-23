@@ -1420,6 +1420,21 @@ config RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX
 	  about 6 ms in each, so another stack finds less air that is not
 	  already taken.
 
+config RADIANT_GATE_MPSL_SHORT_LEAD_RUN
+	int "MPSL gate: refused short-notice transmits in a row that withdraw the short lead"
+	depends on RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+	range 4 64
+	default 4
+	help
+	  After so many the gate places transmits (and tracked windows) on the
+	  full lead for two seconds, and a 120 Hz master sends one slot in
+	  four. That is meant for a stack that needs long notice, such as
+	  OpenThread. But at 120 Hz four slots are 33 ms: a Bluetooth scan
+	  window of 30 ms, or an advertising event next to a second master
+	  channel of our own, refuses as many, and a longer notice would not
+	  have helped. Proposed 2026-12-23: 16, as for windows, in a component
+	  beside Bluetooth only; the default is unchanged.
+
 config RADIANT_GATE_MPSL_TX_GROW
 	bool "MPSL gate: place a transmit for its own air, grow it for its follow-on"
 	# No `depends on RADIANT_BACKEND_NRF_GATE_MPSL`, as RADIANT_GATE_MPSL_EXTEND.

@@ -1101,7 +1101,7 @@ bool eq_kind_page_take(int64_t now, uint8_t page[8])
 {
 	bool have = fwd_have && eq_fwd_primary_part(&fwd, now, page);
 
-	/* four parts need the fast slots, for the link's own commands too */
+	/* the parts need the fast slots, for the link's own commands too */
 	eq_lock()->fast_until = fwd_have && eq_fwd_primary_busy(&fwd) ? now + 500 : 0;
 	eq_unlock();
 	return have;

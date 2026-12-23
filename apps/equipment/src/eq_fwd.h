@@ -181,24 +181,36 @@ struct eq_fwd_item {
 	uint8_t gap;            /* slots still left to broadcasts */
 	int64_t hold;           /* acknowledged: not again before this */
 	uint8_t burst[24];
+	/* the copy of it that goes out in parts */
+	uint8_t copy_no;
+	int64_t copy_t;         /* when it was made */
 };
 
 /* The 24 bytes of a command as EQ_FWD_PARTS broadcasts (EQUIPMENT_SHIFTING_RELAY):
  *   byte 0    page 62
- *   byte 1    bits 0-1 the part, bits 2-3 0, bits 4-7 the copy
- *   bytes 2-7 bytes 6 x part to 6 x part + 5 of the command
- * They repeat until the command is answered, so parts of one copy may come
- * from different passes. The age in a command is of the time the copy was made:
- * a new copy (the next number) is made at a pass that begins EQ_FWD_COPY_MS
- * after the last, which with the pass itself stays inside EQ_FWD_FLIGHT_MS. */
+ *   byte 1    bits 0-2 the part (0-4), bit 3 0, bits 4-7 the copy
+ *   bytes 2-7 parts 0-3: bytes 6 x part to 6 x part + 5 of the command;
+ *             part 4: the exclusive or of parts 0-3
+ * Any four parts give the command. They repeat until it is answered, and parts
+ * of one copy may come from any passes. Beside Bluetooth both radios can be
+ * down to one slot in four, so a member may hear every second, third or fourth
+ * slot: with five parts in turn, and seven slots from pass to pass later, no such
+ * step meets the same parts again and again, as it did with four.
+ * A new copy (the next number) is made at a pass that begins EQ_FWD_COPY_MS after
+ * the last. The age in it is the one it has when the next is made, so the
+ * command is never older than it says, but for EQ_FWD_FLIGHT_MS on the way. */
 #define EQ_FWD_PAGE        62u
-#define EQ_FWD_PARTS       4u
-#define EQ_FWD_COPY_MS     90
+#define EQ_FWD_DATA_PARTS  4u
+#define EQ_FWD_PARTS       5u
+#define EQ_FWD_COPY_MS     250
+/* A pass at one slot in four takes 5 x 34 ms, so the last one of a copy can end
+ * this long after its first part. */
+#define EQ_FWD_COPY_HELD_MS (EQ_FWD_COPY_MS + 200)
 /* Passes back to back until a member at 8190 counts (one slot in 30) has had a
  * part, which sends it to 273 counts; then EQ_FWD_PASS_GAP slots of the
  * channel's own pages follow each. */
-#define EQ_FWD_PASSES      8u
-#define EQ_FWD_PASS_GAP    3u
+#define EQ_FWD_PASSES      6u
+#define EQ_FWD_PASS_GAP    2u
 
 struct eq_fwd_primary {
 	struct radiant_act_ctl ctl;
@@ -209,10 +221,9 @@ struct eq_fwd_primary {
 	int64_t flight_t;       /* when it was taken */
 	/* the copy going out in parts */
 	uint8_t copy_at;        /* out[] index + 1, 0 none */
-	uint8_t copy_no;
+	uint8_t copy_no;        /* the last number given */
 	uint8_t copy_part;      /* the next part */
 	uint8_t copy_gap;       /* slots left to the channel's own pages */
-	int64_t copy_t;         /* when it was made */
 	bool has_kept;
 	int64_t kept_t;         /* the last slot sent on the standby beacon */
 	bool has_p1;
@@ -361,10 +372,13 @@ struct eq_fwd_member {
 	uint8_t slot;           /* the primary's coordinator slot, 0xFF none */
 	uint8_t burst[24];
 	uint8_t burst_n;        /* packets held */
-	uint8_t copy[24];       /* a command in parts */
-	uint8_t copy_no;
-	uint8_t copy_have;      /* a bit for each part held */
-	int64_t copy_t;         /* the first of them */
+	/* Commands in parts: two, since the passes of two can take turns. */
+	struct eq_fwd_copy {
+		uint8_t part[EQ_FWD_PARTS][6];
+		uint8_t no;
+		uint8_t have;   /* a bit for each part held */
+		int64_t t;      /* the first of them */
+	} copy[2];
 	struct eq_fwd_track track[EQ_FWD_TRACK];
 	/* What waits to go up, oldest first; at most one of each page and one
 	 * answer to each command, beside the message with the radio. */

@@ -1501,7 +1501,7 @@ ZTEST(eq_fwd, test_parts_reach_the_front_beside_a_third_slave)
 		if (in_parts) {
 			expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
 			zassert_equal(front.gc.shift_count & 0x0F, 1, "run once");
-			zassert_true(parts_sent <= 12, "%d", parts_sent);
+			zassert_true(parts_sent <= 15, "%d", parts_sent);
 			zassert_false(eq_fwd_primary_busy(&pri));
 		} else {
 			expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
@@ -1535,13 +1535,13 @@ ZTEST(eq_fwd, test_parts_of_several_passes_make_a_command)
  * has come round, and a page with a reserved bit is not one. */
 ZTEST(eq_fwd, test_parts_of_two_copies_do_not_mix)
 {
-	uint8_t page[4][8];
+	uint8_t page[EQ_FWD_PARTS][8];
 	uint32_t received;
 
 	setup();
 	slots_for(12 * SLOT_MS);
 	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < (int)EQ_FWD_PARTS; i++) {
 		zassert_true(eq_fwd_primary_part(&pri, now, page[i]));
 		zassert_equal(page[i][0], EQ_FWD_PAGE);
 		zassert_equal(page[i][1] & 0x0F, i);
@@ -1551,17 +1551,105 @@ ZTEST(eq_fwd, test_parts_of_two_copies_do_not_mix)
 	for (int i = 0; i < 3; i++) {
 		zassert_is_null(eq_fwd_member_part(&mem, &front.core, now, page[i]));
 	}
-	page[3][1] ^= 0x10;             /* the next copy's */
+	page[3][1] ^= 0x20;             /* another copy's */
 	zassert_is_null(eq_fwd_member_part(&mem, &front.core, now, page[3]));
-	page[3][1] ^= 0x10;
+	page[3][1] ^= 0x20;
 	zassert_is_null(eq_fwd_member_part(&mem, &front.core, now, page[3]));
 	for (int i = 0; i < 3; i++) {
 		zassert_is_null(eq_fwd_member_part(&mem, &front.core, now + 1440, page[i]));
 	}
-	page[0][1] |= 0x04;
+	page[0][1] |= 0x08;
 	zassert_is_null(eq_fwd_member_part(&mem, &front.core, now + 1440, page[0]));
 	zassert_equal(mem.n.received, received);
 	zassert_equal(front.gc.gear, 0);
+}
+
+/* Beside Bluetooth the front may hear only every second, third or fourth slot,
+ * and the rear may send only every fourth (bench 2026-12-23: 4 presses of 25
+ * lost). With four parts in turn a front at one slot in two or four heard the
+ * same parts for ever. */
+ZTEST(eq_fwd, test_parts_reach_a_front_that_hears_one_slot_in_n)
+{
+	for (int n = 1; n <= 4; n++) {
+		for (int at = 0; at < n; at++) {
+			for (int late = 0; late <= 1; late++) {
+				struct radiant_act_proc *p;
+
+				setup();
+				slots_for(12 * SLOT_MS);
+				zassert_true(eq_fwd_primary_ready(&pri));
+				in_parts = true;
+				lose_down = late != 0;
+				p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+				/* late: past the passes back to back */
+				slots_for(late * 40 * SLOT_MS);
+				for (int i = 0; i < 8 * n; i++) {
+					lose_down = i % n != at;
+					slot();
+				}
+				lose_down = true;
+				slots_for(300);
+				lose_down = false;
+				zassert_equal(front.gc.shift_count & 0x0F, 1,
+					      "1 in %d, at %d, late %d", n, at, late);
+				slots_for(800);
+				expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+			}
+		}
+	}
+}
+
+/* A rear without a short lead sends one part in 34 ms, and the front misses
+ * every third: they still add up, as one copy lives longer than a pass. */
+ZTEST(eq_fwd, test_parts_of_a_slow_rear_add_up)
+{
+	uint8_t page[8];
+
+	for (int miss = 0; miss < 3; miss++) {
+		int64_t t0;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		t0 = now;
+		for (int i = 0; front.gc.shift_count == 0u && now - t0 < 1000; i++) {
+			radiant_act_advance(&rear.core, now);
+			radiant_act_advance(&front.core, now);
+			if (eq_fwd_primary_part(&pri, now, page) && i % 3 != miss) {
+				(void)eq_fwd_member_part(&mem, &front.core, now, page);
+			}
+			now += 34;
+			radiant_act_advance(&front.core, now);
+		}
+		zassert_equal(front.gc.shift_count & 0x0F, 1, "%d", miss);
+		zassert_true(now - t0 <= 300, "after %d ms", (int)(now - t0));
+	}
+}
+
+/* Two commands at once, and a front that hears two slots in three: it gets both.
+ * With turns from the start it got the second one first, and then refused the
+ * first for its counter. */
+ZTEST(eq_fwd, test_parts_of_two_commands_side_by_side)
+{
+	static const uint8_t body[] = {
+		RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF,
+	};
+	uint8_t page[8];
+	uint32_t received, handle;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	received = mem.n.received;
+	zassert_true(eq_fwd_link.send(&pri, body, sizeof(body), 1000, &handle));
+	zassert_true(eq_fwd_link.send(&pri, body, sizeof(body), 1000, &handle));
+	for (int i = 0; i < 60; i++) {
+		if (eq_fwd_primary_part(&pri, now, page) && i % 3 != 1) {
+			(void)eq_fwd_member_part(&mem, &front.core, now, page);
+		}
+		now += SLOT_MS;
+	}
+	zassert_true(mem.n.received >= received + 2u, "%u of %u", mem.n.received - received,
+		     pri.n.commands);
 }
 
 /* However late the parts get through, the front begins no shift more than
@@ -1611,7 +1699,7 @@ ZTEST(eq_fwd, test_parts_leave_slots_to_the_channel)
 	zassert_equal(parts_sent, EQ_FWD_PASSES * EQ_FWD_PARTS);
 	parts_sent = 0;
 	slots_for(70 * SLOT_MS);
-	zassert_equal(parts_sent, 40, "%d", parts_sent);
+	zassert_equal(parts_sent, 50, "%d", parts_sent);
 	slots_for(3000);
 	first = parts_sent;
 	slots_for(1000);

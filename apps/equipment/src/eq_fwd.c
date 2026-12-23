@@ -710,6 +710,13 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 	return false;
 }
 
+/* For how long parts of a command are sent: what is on the way at the end still
+ * has to arrive inside its maximum age. */
+static int64_t part_life(const struct eq_fwd_item *it)
+{
+	return it->own ? it->max_age_ms : it->max_age_ms - EQ_FWD_FLIGHT_MS;
+}
+
 /* The command of out[i] is still to be sent; frees one that is over. */
 static bool part_wanted(struct eq_fwd_primary *p, size_t i, int64_t now)
 {
@@ -722,38 +729,72 @@ static bool part_wanted(struct eq_fwd_primary *p, size_t i, int64_t now)
 	}
 	if ((radiant_act_ctl_result(&p->ctl, it->counter, &state, &reason) &&
 	     (!it->terminal_only || radiant_act_state_terminal(state))) ||
-	    now - it->t0 > it->max_age_ms) {
+	    now - it->t0 >= part_life(it)) {
 		it->used = false;       /* the member has it, or too late */
 		return false;
 	}
 	return !it->own || (now - it->t0) * 1000 <= EQ_FWD_OWN_SLOTS * SLOT_US;
 }
 
-/* A pass begins: the next command that waits, in turn, and a new copy of it
- * unless the last one is its own and fresh. */
-static bool pass_begin(struct eq_fwd_primary *p, int64_t now)
+/* A new copy of out[i], with the age it has when the next one is due: 0, or an
+ * error when the command is over. */
+static int copy_make(struct eq_fwd_primary *p, struct eq_fwd_item *it, int64_t now)
 {
-	uint8_t last = p->copy_at;
+	int64_t end = it->t0 + part_life(it);
+	int64_t at = now + EQ_FWD_COPY_MS;
+	int err;
 
-	p->copy_at = 0u;
+	err = radiant_act_ctl_retransmit(&p->ctl, at < end ? at : end, it->counter,
+					 it->burst);
+	if (err != 0 && (err == -ETIMEDOUT || !it->due)) {
+		return err;
+	}
+	p->copy_no = (uint8_t)((p->copy_no + 1u) & 0x0Fu);
+	it->copy_no = p->copy_no;
+	it->copy_t = now;
+	it->due = false;
+	return 0;
+}
+
+/* The command the next pass is for: the oldest alone for its first
+ * EQ_FWD_PASSES, since a member that has run a later one refuses it; then all
+ * that wait take turns, from out[] index `from`. EQ_FWD_OUT: none. */
+static size_t pass_for(struct eq_fwd_primary *p, uint8_t from, int64_t now)
+{
+	size_t old = EQ_FWD_OUT;
+	size_t turn = EQ_FWD_OUT;
+
 	for (size_t k = 0; k < EQ_FWD_OUT; k++) {
-		size_t i = (last + k) % EQ_FWD_OUT;     /* the one after it first */
-		struct eq_fwd_item *it = &p->out[i];
-		int err;
+		size_t i = (from + k) % EQ_FWD_OUT;
 
 		if (!part_wanted(p, i, now)) {
 			continue;
 		}
-		if (last != i + 1u || it->due || now - p->copy_t >= EQ_FWD_COPY_MS) {
-			err = radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
-							 it->burst);
-			if (err == -ETIMEDOUT || (err != 0 && !it->due)) {
-				it->used = false;
-				continue;
-			}
-			p->copy_no = (uint8_t)((p->copy_no + 1u) & 0x0Fu);
-			p->copy_t = now;
-			it->due = false;
+		if (turn == EQ_FWD_OUT) {
+			turn = i;
+		}
+		if (p->out[i].failed < EQ_FWD_PASSES &&
+		    (old == EQ_FWD_OUT || p->out[i].counter < p->out[old].counter)) {
+			old = i;
+		}
+	}
+	return old != EQ_FWD_OUT ? old : turn;
+}
+
+/* A pass begins: its command, and a new copy of it unless it has a fresh one. */
+static bool pass_begin(struct eq_fwd_primary *p, int64_t now)
+{
+	uint8_t last = p->copy_at;
+	size_t i;
+
+	p->copy_at = 0u;
+	while ((i = pass_for(p, last, now)) < EQ_FWD_OUT) {
+		struct eq_fwd_item *it = &p->out[i];
+
+		if ((it->due || now - it->copy_t >= EQ_FWD_COPY_MS) &&
+		    copy_make(p, it, now) != 0) {
+			it->used = false;
+			continue;
 		}
 		p->copy_at = (uint8_t)(i + 1u);
 		p->copy_part = 0u;
@@ -768,6 +809,8 @@ static bool pass_begin(struct eq_fwd_primary *p, int64_t now)
 
 bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
 {
+	struct eq_fwd_item *it;
+
 	p->now = now;
 	control_session(p, now);
 	if (p->copy_at != 0u && p->copy_part < EQ_FWD_PARTS &&
@@ -783,12 +826,19 @@ bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
 			return false;
 		}
 	}
+	it = &p->out[p->copy_at - 1u];
 	page[0] = EQ_FWD_PAGE;
-	page[1] = (uint8_t)(p->copy_part | (p->copy_no << 4));
-	memcpy(&page[2], &p->out[p->copy_at - 1u].burst[6u * p->copy_part], 6);
+	page[1] = (uint8_t)(p->copy_part | (it->copy_no << 4));
+	if (p->copy_part < EQ_FWD_DATA_PARTS) {
+		memcpy(&page[2], &it->burst[6u * p->copy_part], 6);
+	} else {
+		for (size_t i = 0; i < 6u; i++) {
+			page[2u + i] = it->burst[i] ^ it->burst[6u + i] ^
+				       it->burst[12u + i] ^ it->burst[18u + i];
+		}
+	}
 	p->copy_part++;
-	if (p->copy_part == EQ_FWD_PARTS &&
-	    p->out[p->copy_at - 1u].failed >= EQ_FWD_PASSES) {
+	if (p->copy_part == EQ_FWD_PARTS && it->failed >= EQ_FWD_PASSES) {
 		p->copy_gap = EQ_FWD_PASS_GAP;
 	}
 	return true;
@@ -950,26 +1000,39 @@ struct radiant_act_proc *eq_fwd_member_part(struct eq_fwd_member *m,
 					    struct radiant_act_core *c,
 					    int64_t now, const uint8_t page[8])
 {
-	uint8_t part = page[1] & 3u;
+	const uint8_t all = (1u << EQ_FWD_PARTS) - 1u;
+	uint8_t part = page[1] & 7u;
 	uint8_t no = page[1] >> 4;
+	struct eq_fwd_copy *k = &m->copy[no & 1u];
+	uint8_t cmd[24];
+	uint8_t gone;
 
-	if (page[0] != EQ_FWD_PAGE || (page[1] & 0x0Cu) != 0u) {
+	if (page[0] != EQ_FWD_PAGE || (page[1] & 0x08u) != 0u || part >= EQ_FWD_PARTS) {
 		return NULL;
 	}
 	/* its number comes round again after 16 copies */
-	if (m->copy_have == 0u || no != m->copy_no ||
-	    now - m->copy_t > EQ_FWD_FLIGHT_MS) {
-		m->copy_have = 0u;
-		m->copy_no = no;
-		m->copy_t = now;
+	if (k->have == 0u || no != k->no || now - k->t > EQ_FWD_COPY_HELD_MS) {
+		k->have = 0u;
+		k->no = no;
+		k->t = now;
 	}
-	memcpy(&m->copy[6u * part], &page[2], 6);
-	m->copy_have |= (uint8_t)(1u << part);
-	if (m->copy_have != (1u << EQ_FWD_PARTS) - 1u) {
-		return NULL;
+	memcpy(k->part[part], &page[2], 6);
+	k->have |= (uint8_t)(1u << part);
+	gone = all & (uint8_t)~k->have;
+	if ((gone & (gone - 1u)) != 0u) {
+		return NULL;                    /* two are missing */
 	}
-	m->copy_have = 0u;
-	return member_command(m, c, now, m->copy);
+	for (size_t i = 0; i < EQ_FWD_DATA_PARTS; i++) {
+		for (size_t j = 0; j < 6u; j++) {
+			cmd[6u * i + j] = (gone & (1u << i)) == 0u
+						  ? k->part[i][j]
+						  : k->part[0][j] ^ k->part[1][j] ^
+							    k->part[2][j] ^ k->part[3][j] ^
+							    k->part[4][j] ^ k->part[i][j];
+		}
+	}
+	k->have = 0u;
+	return member_command(m, c, now, cmd);
 }
 
 struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
