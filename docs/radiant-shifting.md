@@ -968,8 +968,10 @@ SHOULD open a receive-only slave channel, which never acknowledges. A lever
 cannot: it sends on the same channel.
 
 **Grouping a second front.** The commands of the forwarding link itself
-(Request Control, Set Role) go by page 62 too. The steps of a grouping do not:
-the primary sends them as a slave on the new front's own channel, which no other
+(Request Control, Set Role) go by page 62 too, and so does the removal of a slot
+that is no longer used, which the primary sends on its own channel once the new
+link works: the front grouped before may still follow that channel. The other
+steps of a grouping go as bursts on the new front's own channel, which no other
 member follows.
 
 **The same fault the other way is not solved by this.** The primary's tagged

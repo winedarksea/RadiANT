@@ -1338,10 +1338,25 @@ int32_t eq_kind_burst_wait(int64_t now)
 bool eq_kind_page_take(int64_t now, uint8_t page[8])
 {
 	bool go = fwd_have && !fwd_waits;
-	bool have = go && eq_fwd_primary_part(&fwd, now, page);
+	bool have;
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	/* The removal of an old slot goes this way too: a front grouped before may
+	 * still follow this channel, and would acknowledge a burst as well. */
+	if (go && !eq_fwd_primary_lent(&fwd, now)) {
+		uint8_t cmd[24];
+
+		(void)gp_link_done(now, eq_fwd_primary_lent_ok(&fwd, now));
+		if (gp_link_take(now, cmd)) {
+			(void)eq_fwd_primary_lend(&fwd, now, cmd);
+		}
+	}
+#endif
+	have = go && eq_fwd_primary_part(&fwd, now, page);
 	/* the parts need the fast slots, for the link's own commands too */
-	eq_lock()->fast_until = go && eq_fwd_primary_busy(&fwd) ? now + 500 : 0;
+	eq_lock()->fast_until = go && (eq_fwd_primary_busy(&fwd) ||
+				       eq_fwd_primary_lent(&fwd, now))
+					? now + 500 : 0;
 	eq_unlock();
 	return have;
 }
@@ -1370,7 +1385,9 @@ bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 	if (fwd_have && fwd_asks(now)) {
 		(void)k_work_submit(&gp_verify_work);
 	}
-	have = have || gp_link_take(now, out);
+	if (!IS_ENABLED(CONFIG_EQUIPMENT_SHIFTING_RELAY)) {
+		have = have || gp_link_take(now, out);
+	}
 #endif
 	return have;
 }

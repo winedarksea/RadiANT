@@ -874,6 +874,53 @@ static bool pass_begin(struct eq_fwd_primary *p, int64_t now)
 	return false;
 }
 
+static void part_page(const uint8_t cmd[24], uint8_t no, uint8_t part, uint8_t page[8])
+{
+	page[0] = EQ_FWD_PAGE;
+	page[1] = (uint8_t)(part | (no << 4));
+	if (part < EQ_FWD_DATA_PARTS) {
+		memcpy(&page[2], &cmd[6u * part], 6);
+		return;
+	}
+	for (size_t i = 0; i < 6u; i++) {
+		page[2u + i] = cmd[i] ^ cmd[6u + i] ^ cmd[12u + i] ^ cmd[18u + i];
+	}
+}
+
+bool eq_fwd_primary_lent(const struct eq_fwd_primary *p, int64_t now)
+{
+	return p->lent_left != 0u && now - p->lent_t < EQ_FWD_FLIGHT_MS;
+}
+
+bool eq_fwd_primary_lend(struct eq_fwd_primary *p, int64_t now, const uint8_t cmd[24])
+{
+	if (eq_fwd_primary_lent(p, now)) {
+		return false;
+	}
+	p->copy_no = (uint8_t)((p->copy_no + 1u) & 0x0Fu);
+	p->lent_no = p->copy_no;
+	p->lent_left = EQ_FWD_LENT_PASSES * EQ_FWD_PARTS;
+	p->lent_t = now;
+	memcpy(p->lent, cmd, sizeof(p->lent));
+	return true;
+}
+
+bool eq_fwd_primary_lent_ok(const struct eq_fwd_primary *p, int64_t now)
+{
+	return p->lent_left <= (EQ_FWD_LENT_PASSES - 1u) * EQ_FWD_PARTS &&
+	       eq_fwd_primary_ready(p) && now - p->heard_t <= EQ_FWD_REFRESH_MS;
+}
+
+static bool lent_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
+{
+	if (!eq_fwd_primary_lent(p, now)) {
+		return false;
+	}
+	p->lent_left--;
+	part_page(p->lent, p->lent_no, p->lent_left % EQ_FWD_PARTS, page);
+	return true;
+}
+
 bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
 {
 	struct eq_fwd_item *it;
@@ -890,20 +937,11 @@ bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
 			return false;
 		}
 		if (!pass_begin(p, now)) {
-			return false;
+			return lent_part(p, now, page);
 		}
 	}
 	it = &p->out[p->copy_at - 1u];
-	page[0] = EQ_FWD_PAGE;
-	page[1] = (uint8_t)(p->copy_part | (it->copy_no << 4));
-	if (p->copy_part < EQ_FWD_DATA_PARTS) {
-		memcpy(&page[2], &it->burst[6u * p->copy_part], 6);
-	} else {
-		for (size_t i = 0; i < 6u; i++) {
-			page[2u + i] = it->burst[i] ^ it->burst[6u + i] ^
-				       it->burst[12u + i] ^ it->burst[18u + i];
-		}
-	}
+	part_page(it->burst, it->copy_no, p->copy_part, page);
 	p->copy_part++;
 	if (p->copy_part == EQ_FWD_PARTS && it->failed >= EQ_FWD_PASSES) {
 		p->copy_gap = EQ_FWD_PASS_GAP;

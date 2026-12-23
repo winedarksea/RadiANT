@@ -86,6 +86,8 @@ static bool flash_fails;        /* a store is refused, the flash as it was */
 static bool front_off;
 static bool front_busy;
 static bool gp_link;            /* the clean-up goes over the link */
+static bool link_parts;         /* the link's commands go as page 62 (EQUIPMENT_SHIFTING_RELAY) */
+static bool lent;               /* a part of the clean-up is with the link */
 
 static uint32_t rnd(void *user, uint8_t bits)
 {
@@ -150,6 +152,8 @@ static void before(void *f)
 	front_off = false;
 	front_busy = false;
 	gp_link = false;
+	link_parts = false;
+	lent = false;
 	memset(&gp, 0, sizeof(gp));
 	memset(&gp2, 0, sizeof(gp2));
 	memset(heard_t, 0, sizeof(heard_t));
@@ -925,6 +929,66 @@ static void busy_burst(const uint8_t burst[24])
 	}
 }
 
+/* The member had a command or not, as kind_shifting.c's mem_decided() and
+ * mem_proven(). */
+static void member_ran(const struct radiant_act_proc *p)
+{
+	if (p != NULL && eq_gpair_follow_use(&gf, &fa.core, p->slot)) {
+		mem.slot = gf.cur;
+		radiant_act_shifting_set_primary_slot(&fa.core, gf.cur);
+	}
+	if (p != NULL && p->slot == mem.slot && gf.guess != 0u) {
+		(void)eq_gpair_follow_proven(&gf);
+	}
+}
+
+/* A command to the member, as the link in use carries it. */
+static struct radiant_act_proc *to_member(const uint8_t cmd[24])
+{
+	static uint8_t no;
+	struct radiant_act_proc *p = NULL;
+
+	mem.guess = (gf.guess & EQ_GPAIR_GUESS_CUR) != 0u;
+	no = (no + 1u) & 0x0Fu;
+	for (uint8_t k = 0; k < (link_parts ? EQ_FWD_DATA_PARTS : 3u); k++) {
+		uint8_t page[8] = { EQ_FWD_PAGE, (uint8_t)(k | (no << 4)) };
+
+		zassert_is_null(p);
+		if (link_parts) {
+			memcpy(&page[2], &cmd[6u * k], 6);
+			p = eq_fwd_member_part(&mem, &fa.core, now, page);
+		} else {
+			p = eq_fwd_member_burst(&mem, &fa.core, now, k, k == 2u,
+						&cmd[8u * k]);
+		}
+	}
+	member_ran(p);
+	return p;
+}
+
+/* A slot of the primary's channel with the link in parts (kind_shifting.c
+ * eq_kind_page_take()): the clean-up's bursts are lent to it. */
+static void parts_slot(void)
+{
+	uint8_t cmd[24];
+	uint8_t page[8];
+
+	if (gp_link && !eq_fwd_primary_lent(&pri, now)) {
+		if (lent) {
+			eq_gpair_sent(&gp, now, eq_fwd_primary_lent_ok(&pri, now));
+			lent = false;
+		}
+		if (eq_gpair_take(&gp, now, cmd) == 24u) {
+			zassert_true(eq_fwd_primary_lend(&pri, now, cmd));
+			lent = true;
+		}
+	}
+	if (eq_fwd_primary_part(&pri, now, page)) {
+		mem.guess = (gf.guess & EQ_GPAIR_GUESS_CUR) != 0u;
+		member_ran(eq_fwd_member_part(&mem, &fa.core, now, page));
+	}
+}
+
 /* The primary's link to the member for `slots` slots (as in
  * test_forwarding_runs_on_the_grouping). front_off: only the rear's slots
  * run; front_busy: busy_burst(). */
@@ -944,29 +1008,13 @@ static void link_run(int slots)
 		}
 		radiant_act_advance(&fa.core, now);
 		eq_fwd_member_poll(&mem, &fa.core, now);
-		if (eq_fwd_primary_take(&pri, now, burst)) {
+		if (link_parts) {
+			parts_slot();
+		} else if (eq_fwd_primary_take(&pri, now, burst)) {
 			if (front_busy) {
 				busy_burst(burst);
 			} else {
-				for (uint8_t k = 0; k < 3u; k++) {
-					struct radiant_act_proc *p;
-
-					mem.guess = (gf.guess & EQ_GPAIR_GUESS_CUR) != 0u;
-					p = eq_fwd_member_burst(
-						&mem, &fa.core, now, k, k == 2u,
-						&burst[8u * k]);
-					/* as kind_shifting.c's mem_decided(), mem_proven() */
-					if (p != NULL && eq_gpair_follow_use(&gf, &fa.core,
-									     p->slot)) {
-						mem.slot = gf.cur;
-						radiant_act_shifting_set_primary_slot(
-							&fa.core, gf.cur);
-					}
-					if (p != NULL && p->slot == mem.slot &&
-					    gf.guess != 0u) {
-						(void)eq_gpair_follow_proven(&gf);
-					}
-				}
+				(void)to_member(burst);
 			}
 		}
 		if (eq_fwd_member_take(&mem, up, &ulen)) {
@@ -976,12 +1024,9 @@ static void link_run(int slots)
 			}
 			eq_fwd_member_sent(&mem, true);
 		}
-		if (gp_link && eq_fwd_primary_room(&pri, now) &&
+		if (gp_link && !link_parts && eq_fwd_primary_room(&pri, now) &&
 		    eq_gpair_take(&gp, now, burst) == 24u) {
-			for (uint8_t k = 0; k < 3u; k++) {
-				(void)eq_fwd_member_burst(&mem, &fa.core, now, k,
-							  k == 2u, &burst[8u * k]);
-			}
+			(void)to_member(burst);
 			eq_gpair_sent(&gp, now, true);
 		}
 		if (gp_link) {
@@ -2464,13 +2509,14 @@ ZTEST(eq_gpair, test_full_table_keeps_the_old_group)
 /* The old slot was not reached on the search channel: it goes over the link,
  * whose member follows the new slot and refuses the old one anything else. Its
  * own answer to the removal comes back, under the key that is gone. */
-ZTEST(eq_gpair, test_old_slot_goes_over_the_link)
+static void old_slot_over_the_link(bool parts)
 {
 	struct eq_gpair_old first;
 	struct eq_gpair_old second;
 	struct eq_gpair_old left[EQ_GPAIR_LEFT_MAX];
 	int64_t t0;
 
+	link_parts = parts;
 	group(&first, NULL);
 	(void)follow();
 	lost_steps = T_BIT(T_STEP_RC_LEFT);
@@ -2496,11 +2542,43 @@ ZTEST(eq_gpair, test_old_slot_goes_over_the_link)
 	no_keys_left();
 }
 
+ZTEST(eq_gpair, test_old_slot_goes_over_the_link)
+{
+	old_slot_over_the_link(false);
+	before(NULL);
+	old_slot_over_the_link(true);
+}
+
+/* A command lent to the link: not while one is out, not as sent when a press took
+ * all the slots, and not as had by a front that is not heard any more. */
+ZTEST(eq_gpair, test_a_lent_command_counts_only_when_it_went_out)
+{
+	struct eq_gpair_old res;
+	uint8_t cmd[24] = { 0 };
+	uint8_t page[8];
+
+	group(&res, NULL);
+	link_parts = true;
+	zassert_true(link_works(&res, 5000));
+	link_run(RUN_SLOTS(EQ_FWD_REFRESH_MS));
+	zassert_true(eq_fwd_primary_lend(&pri, now, cmd));
+	zassert_false(eq_fwd_primary_lend(&pri, now, cmd), "one at a time");
+	zassert_false(eq_fwd_primary_lent_ok(&pri, now), "nothing sent yet");
+	for (int i = 0; i < 5; i++) {
+		zassert_true(eq_fwd_primary_part(&pri, now, page));
+		zassert_equal(page[0], EQ_FWD_PAGE);
+	}
+	zassert_true(eq_fwd_primary_lent_ok(&pri, now));
+	zassert_false(eq_fwd_primary_lent_ok(&pri, now + EQ_FWD_REFRESH_MS + 1));
+	zassert_true(eq_fwd_primary_lent(&pri, now));
+	zassert_false(eq_fwd_primary_lent(&pri, now + EQ_FWD_FLIGHT_MS));
+}
+
 /* Another rear takes the front over while the old one is near and sends. The
  * front runs nothing for the old one: its commands and Request Control are
  * refused, it cannot make itself the primary again, and it learns that and
  * stops. What it may do is give its slot back. */
-ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
+static void take_over(bool parts)
 {
 	static const uint8_t role[] = { RADIANT_ACT_OP_SET_ROLE, 0,
 					RADIANT_ACT_ROLE_COORDINATOR };
@@ -2511,7 +2589,9 @@ ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
 	uint32_t counter;
 	uint32_t bursts;
 	uint8_t gear;
+	const struct radiant_act_proc *p;
 
+	link_parts = parts;
 	group(&old_rear, NULL);
 	zassert_true(link_works(&old_rear, 5000));
 	(void)eq_gpair_follow_proven(&gf);
@@ -2530,16 +2610,10 @@ ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
 	zassert_ok(radiant_act_ctl_command(&pri.ctl, now, body, 3u,
 					   radiant_act_max_age_code(1000), burst,
 					   &counter));
-	for (uint8_t k = 0; k < 3u; k++) {
-		const struct radiant_act_proc *p = eq_fwd_member_burst(
-			&mem, &fa.core, now, k, k == 2u, &burst[8u * k]);
-
-		if (k == 2u) {
-			zassert_not_null(p);
-			zassert_equal(p->state, RADIANT_ACT_REJECTED);
-			zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
-		}
-	}
+	p = to_member(burst);
+	zassert_not_null(p);
+	zassert_equal(p->state, RADIANT_ACT_REJECTED);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
 	zassert_equal(fa.gc.gear, gear);
 	zassert_equal(mem.n.foreign, 1u);
 	zassert_equal(slot_at(&fa, old_rear.slot)->role,
@@ -2567,10 +2641,7 @@ ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
 	zassert_ok(radiant_act_ctl_command(&pri.ctl, now, body, sizeof(role),
 					   radiant_act_max_age_code(1000), burst,
 					   &counter));
-	for (uint8_t k = 0; k < 3u; k++) {
-		zassert_is_null(eq_fwd_member_burst(&mem, &fa.core, now, k,
-						    k == 2u, &burst[8u * k]));
-	}
+	zassert_is_null(to_member(burst));
 	zassert_equal(follow(), new_rear.slot);
 
 	/* it is grouped elsewhere: it may free its slot */
@@ -2580,14 +2651,18 @@ ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
 	zassert_ok(radiant_act_ctl_command(&pri.ctl, now, body, 2u,
 					   radiant_act_max_age_code(1000), burst,
 					   &counter));
-	for (uint8_t k = 0; k < 3u; k++) {
-		(void)eq_fwd_member_burst(&mem, &fa.core, now, k, k == 2u,
-					  &burst[8u * k]);
-	}
+	(void)to_member(burst);
 	zassert_is_null(slot_at(&fa, old_rear.slot));
 	zassert_equal(follow(), new_rear.slot);
 	mem.strange = false;
 	zassert_true(link_works(&new_rear, 5000), "the new rear shifts it");
+}
+
+ZTEST(eq_gpair, test_the_old_rear_commands_nothing_after_a_take_over)
+{
+	take_over(false);
+	before(NULL);
+	take_over(true);
 }
 
 static void page48(uint32_t session, uint8_t out[8])

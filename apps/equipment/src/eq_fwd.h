@@ -215,6 +215,9 @@ struct eq_fwd_item {
  * channel's own pages follow each. */
 #define EQ_FWD_PASSES      6u
 #define EQ_FWD_PASS_GAP    2u
+/* A command built elsewhere (eq_fwd_primary_lend()): at most this many passes,
+ * and no longer than EQ_FWD_FLIGHT_MS, since its age stands still meanwhile. */
+#define EQ_FWD_LENT_PASSES 4u
 
 struct eq_fwd_primary {
 	struct radiant_act_ctl ctl;
@@ -228,6 +231,10 @@ struct eq_fwd_primary {
 	uint8_t copy_no;        /* the last number given */
 	uint8_t copy_part;      /* the next part */
 	uint8_t copy_gap;       /* slots left to the channel's own pages */
+	uint8_t lent[24];       /* eq_fwd_primary_lend(): its parts left, its number */
+	uint8_t lent_left;
+	uint8_t lent_no;
+	int64_t lent_t;
 	bool has_kept;
 	int64_t kept_t;         /* the last slot sent on the standby beacon */
 	bool has_p1;
@@ -313,6 +320,15 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			 uint8_t burst[24]);
 /* The same with broadcasts: true and the page for this slot. */
 bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8]);
+/* A 24-byte command to the member that this link did not build (the removal of an
+ * old slot, under that slot's key): it goes out in parts too, in slots the link's
+ * own commands do not need. One at a time; false while the last is going out. */
+bool eq_fwd_primary_lend(struct eq_fwd_primary *p, int64_t now, const uint8_t cmd[24]);
+bool eq_fwd_primary_lent(const struct eq_fwd_primary *p, int64_t now);
+/* It is over. Nobody acknowledges a broadcast, but a member that follows sends its
+ * pages every EQ_FWD_REFRESH_MS: true when a whole pass went out and the member was
+ * heard within that time. */
+bool eq_fwd_primary_lent_ok(const struct eq_fwd_primary *p, int64_t now);
 /* The end of the burst eq_fwd_primary_take() gave last: `ok` when the member
  * acknowledged every packet of it. */
 void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok);
