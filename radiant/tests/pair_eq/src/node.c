@@ -15,6 +15,20 @@ static bool first_boot;
 
 #define T_MS ((unsigned)(pair_now() / 1000u))
 
+/* GROUP=<us>: the two are grouped again by their buttons, as `eq gear pair`
+ * on the front and half a second later on the rear, every GROUP_EVERY us. */
+static bool group_now(uint64_t now, uint64_t early)
+{
+	static uint64_t next;
+	uint64_t from = pair_env("PAIR_GROUP", 0);
+
+	if (from == 0u || now + early < MAX(next, from)) {
+		return false;
+	}
+	next = MAX(next, from) + pair_env("PAIR_GROUP_EVERY", 30000000);
+	return true;
+}
+
 void pair_provision(void)
 {
 	first_boot = getenv("PAIR_T0") == NULL;
@@ -81,8 +95,21 @@ static void lever_run(void)
 	eq_unlock();
 	for (;;) {
 		uint64_t now = pair_now();
+		static uint8_t g_state, g_step;
+		static uint64_t g_t0;
 
+		if (group_now(now, 0u)) {
+			g_t0 = now;
+			printf("R %u GROUP rc %d\n", T_MS, gp_start());
+		}
 		(void)eq_lock();
+		if (g_t0 != 0u && (gp.state != g_state || gp.step != g_step)) {
+			g_state = gp.state;
+			g_step = gp.step;
+			printf("R %u group: %s, step %u, after %u ms\n", T_MS,
+			       eq_gpair_state_name(g_state), g_step,
+			       (unsigned)((now - g_t0) / 1000u));
+		}
 		if (eq_fwd_primary_ready(&fwd) != was) {
 			was = !was;
 			printf("R %u %s\n", T_MS, was ? "READY" : "NOT READY");
@@ -177,9 +204,24 @@ void pair_run(void)
 	/* FAST=1: the front's own beacon at 120 Hz, as with a lever of its own */
 	eq_lock()->coordinator_elsewhere = pair_env("PAIR_FAST", 0) == 0u;
 	eq_unlock();
-	for (;;) {
-		pair_report("st");
-		k_sleep(K_USEC(each));
+	for (uint64_t report = 0;;) {
+		uint64_t now = pair_now();
+
+		if (group_now(now, 500000u)) {
+			int rc = radiant_act_open_window(&eq_lock()->core, eq_now(),
+							 RADIANT_ACT_WINDOW_APP,
+							 RADIANT_ACT_LOCAL);
+
+			gp_joined = false;
+			eq_unlock();
+			eq_kick();
+			printf("F %u window rc %d\n", T_MS, rc);
+		}
+		if (now >= report) {
+			report = now + each;
+			pair_report("st");
+		}
+		k_sleep(K_USEC(1000));
 	}
 }
 #endif
