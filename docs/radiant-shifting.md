@@ -432,6 +432,14 @@ Rules of forwarding, so that a mixed pair behaves one way:
 - **The time budget travels.** The forwarded command carries what is left
   of the input's maximum age. A retry reuses the same downstream
   procedure, so the member answers it and never runs it twice.
+  The maximum age on the air is a code, 640 or 1280 ms, and 1000 ms lies
+  between them. The primary sends the code above and adds the difference to
+  the age so far: 280 ms, and 40 ms more for the time the burst takes on the
+  air. So a member refuses the command 960 ms after the primary took the press,
+  and no shift begins later than 1000 ms after it. The age in a forwarded
+  command is therefore not the press's true age. A member uses it for this
+  limit only. (Until 2026-12-23 the code below was sent, and a press ended
+  after 640 ms.)
 - **The member's result is the result.** The lever's input ends with the
   member's terminal result. If the member's answer is lost, the primary
   asks again for the same procedure. If nothing comes back it reports
@@ -1056,14 +1064,19 @@ answers 2.19 ms after it, where the primary listens only after a first attempt
 (after a repeat, 1.56 ms); and it puts its listening slots a multiple of
 3.74 ms off the primary's. It then hears first packets and nothing else, until
 it changes the period or loses the primary and searches again. The press can
-expire in that time (*failed: timeout*, 2 s). In simulation of a shared (MPSL)
+expire in that time (*failed: timeout*, 2 s). Since 2026-12-23 a member that
+follows every slot searches again at once when it was found by the beginning of a
+burst that broke off, and has heard neither a broadcast nor a whole burst since.
+And the primary sends four broadcasts after each burst from the third
+unanswered one on, so that a search finds a slot of its grid. The numbers that
+follow are from before that. In simulation of a shared (MPSL)
 radio at 5 % loss about 1 press in 400 was lost, at the member offsets 1.75,
 4.5, 4.75, 5.75 and 8.25 ms of the 19 tried; on a direct radio none of 1122
-awake presses, and about 1 in 200 that woke both gear changers. It has not been
-seen on the bench. A cure needs the radio core, in two parts: the primary's
-longer window after a repeat, and a member that treats the slot it learnt from
-a burst's first packet as unconfirmed until a second frame fits it. The first
-part alone was tried and did not help.
+awake presses, and about 1 in 200 that woke both gear changers. A full cure
+needs the radio core, in two parts: the primary's longer window after a repeat,
+and a member that treats the slot it learnt from a burst's first packet as
+unconfirmed until a second frame fits it. The first part alone was tried and did
+not help.
 
 **The primary's own `0x22` beacon keeps clear of the kept slot** (2026-12-23,
 for the owner to confirm). The primary sends the shifting beacon at 8192 counts
@@ -1081,6 +1094,18 @@ primary.** On the bench (2026-12-23, a lever on BLE) all 40 presses reached the
 front with both gear changers awake, median 218 ms. From standby 31 of 40 did,
 median 551 ms. Without the `0x22` beacon it was 25 of 40 in one run each, so the
 beacon is not the cause.
+
+Three things were found in simulation, and changed (2026-12-23):
+
+- The burst for the kept slot is prepared when the slot before it has gone out.
+  A slot that Bluetooth takes says nothing, so the burst missed the kept slot. It
+  is now also prepared by time, 7 ms before.
+- A press ended after 640 ms, not 1000 (section 3.6).
+- After a slot that Bluetooth took, the radio stack may wait for its 50 ms tick
+  before it tries again, several times over. A member that follows every slot
+  loses the primary after 67 ms, also while both are awake. When no slot has gone
+  by for 10 ms, the primary now writes its last payload again, which makes the
+  stack try at once. Nothing is sent twice by that.
 
 **A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
 the radio is idle and does not give it up for a search that starts later. A

@@ -857,7 +857,9 @@ min_scenarios: 101
 # 2026-12-23 (cassandra e10fa, wip/ec-10f): the gear changers' link after a grouping,
 # equipment.fwd +6, equipment.glue +1 in both: 32951 + 8.
 # 2026-12-23 (wip/ec-10f): review findings, equipment.fwd +3: 32959 + 3.
-min_testcases: 32962
+# 2026-12-23 (wip/ec-10f-next): presses from standby beside Bluetooth, equipment.fwd +4,
+# equipment.glue +1 in both: 32962 + 6.
+min_testcases: 32968
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2124,7 +2126,7 @@ min_cases.radiant.gate.slrx: 120
 # rotation but where it asks, one own slot in 30, a search does not wait for it, it steps aside from the primary's,
 # every slot until the joining has ended or failed.
 # 2026-12-23 (wip/ec-10f): +1, the joining ends when no slot waits for its role.
-min_cases.equipment.glue: 34
+min_cases.equipment.glue: 35
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2134,7 +2136,7 @@ min_cases.equipment.glue: 34
 # 2026-12-22 (wip/ec-10a): +1, as equipment.glue.
 # 2026-12-22 (wip/ec-9y): +7, the same member cases.
 # 2026-12-23 (wip/ec-10f): +1, the same joining case.
-min_cases.equipment.glue.l4_all: 32
+min_cases.equipment.glue.l4_all: 33
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2174,7 +2176,9 @@ min_cases.equipment.glue.l4_all: 32
 # "not permitted" has run, a burst never sent is no failure, the 0x22 beacon beside the kept slot.
 # 2026-12-23 (wip/ec-10f): review findings, +3: *not permitted* to a repeat of the first Set Role is
 # a refusal, a Set Role of the session before is no answer, the first burst says its age.
-min_cases.equipment.fwd: 87
+# 2026-12-23 (wip/ec-10f-next): +4, the burst for the kept slot by time, a press lives 1000 ms, a
+# primary found by a repeat is searched again, broadcasts between bursts beside the kept slot.
+min_cases.equipment.fwd: 91
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
