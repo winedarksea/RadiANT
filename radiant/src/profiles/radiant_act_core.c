@@ -5292,6 +5292,10 @@ void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 	if (s28_pick(c, out->page)) {
 		return;
 	}
+	/* Before the queues: a discovery or cadence page that this message makes
+	 * due goes later when a queued page takes the message, and is not lost
+	 * (13.3). */
+	radiant_act_pick_due(c, n);
 	if (c->tagged_q.n != 0u) {
 		const struct radiant_act_queued *q =
 			q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, 0);
@@ -5321,7 +5325,6 @@ void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 		}
 		return;
 	}
-	radiant_act_pick_due(c, n);
 	if (!s28_routine_allowed(c)) {
 		radiant_act_page1(c, out->page); /* due pages wait (28.2.6) */
 		return;

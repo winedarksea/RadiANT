@@ -5466,6 +5466,7 @@ class Component:
         got = self.s28.pick(self, n)
         if got is not None:
             return got, None, None
+        self._pick_due(n)           # due, whatever goes in this message
         if self.tagged_q:
             slot, counter, page = self.tagged_q.popleft()
             return page, slot, counter
@@ -5478,7 +5479,6 @@ class Component:
                 if item[1] <= 0:
                     q.popleft()
                 return item[0], None, None
-        self._pick_due(n)
         if not self.s28.routine_allowed(self, n):
             return self.page1(), None, None   # due pages wait (28.2.6)
         if self._discovery_due:

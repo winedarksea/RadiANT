@@ -3737,6 +3737,22 @@ class StandbyGridPhaseTests(unittest.TestCase):
                 slots = self._slots(c, 10 * A.STANDBY_EVERY)
                 self.assertEqual(self._missed(slots, lambda f: f[0] == 34), [])
 
+    def test_page48_not_lost_behind_queued_pages(self):
+        """13.3: page 48 at least every 128 messages, also when a page 33
+        or 34 takes the very message that makes it due."""
+        c = make("suspension")
+        starts, last = [], None
+        for m in range(600):
+            if m % 64 in (62, 63):
+                c.log_event(A.EV_CALIBRATION, [0, 0])
+            tx = c.radiant_message()
+            if tx.page == 48 and last != 48:
+                starts.append(m)
+            last = tx.page
+        self.assertGreaterEqual(len(starts), 4)
+        self.assertTrue(all(b - a <= 136 for a, b in
+                            zip(starts, starts[1:])), starts)
+
     def test_new_state_cuts_a_step_short(self):
         """New state in the next slot, and for a whole step of its own."""
         for at in range(1, self.PHASES):

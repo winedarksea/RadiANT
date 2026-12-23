@@ -1576,7 +1576,10 @@ A receiver ignores a page it does not know.
   page 48. The others go round page 49 subpages 0, 1 and 2, then the
   page 57 records, then start again. So page 48 goes at least every 128
   messages. When page 1 carries `X_AUTH`, every fourth discovery message
-  is page 49 subpage 3 (one message in 256, section 28.2.3).
+  is page 49 subpage 3 (one message in 256, section 28.2.3). A discovery or
+  common page whose message is taken by a page 33, 34, a requested page or a
+  tagged answer goes in the first free message after it. (Until 2026-12-22 the
+  reference dropped it.)
 - **Page 48 goes in the first message after waking**, after a new session
   id, and with every *rejected: stale session*, in the same clear window
   (section 14.1).

@@ -1520,9 +1520,12 @@ class TestEquipmentComponentProfiles(unittest.TestCase):
         for name in sorted(n for n in ant_sim.SENSORS if n.startswith("ec-")):
             with self.subTest(name):
                 s = build(name)
-                records = ant_sim.dry_run([s], 20.0)
-                self.assertTrue(records)
                 kind = s.component.kind
+                # page 48 goes at least every 128 messages (actuator 13.3):
+                # 32 s on the standby grid, plus the queued pages before it
+                records = ant_sim.dry_run(
+                    [s], 40.0 if kind in A.STANDBY_GRID_KINDS else 20.0)
+                self.assertTrue(records)
                 self.assertEqual(s.device_type, s.component.device_type)
                 self.assertEqual(s.period, A.CHANNEL_PERIODS[kind])
                 pages = {p[0] for _t, _d, _n, p in records}
