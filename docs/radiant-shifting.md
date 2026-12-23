@@ -434,9 +434,12 @@ Rules of forwarding, so that a mixed pair behaves one way:
   procedure, so the member answers it and never runs it twice.
   The maximum age on the air is a code, 640 or 1280 ms, and 1000 ms lies
   between them. The primary sends the code above and adds the difference to
-  the age so far: 280 ms, and 40 ms more for the time the burst takes on the
-  air. So a member refuses the command 960 ms after the primary took the press,
-  and no shift begins later than 1000 ms after it. The age in a forwarded
+  the age so far: 280 ms, and 160 ms more for the time between building the
+  burst and its last packet. So a member refuses the command 840 ms after the
+  primary took the press, and a shift begins no later than 1000 ms after it if the
+  radio stack held the burst for no longer than was ever seen (133 ms; it sets no
+  bound). A longer maximum age from a controller is cut to 1000 ms for the
+  forwarded command. The age in a forwarded
   command is therefore not the press's true age. A member uses it for this
   limit only. (Until 2026-12-23 the code below was sent, and a press ended
   after 640 ms.)

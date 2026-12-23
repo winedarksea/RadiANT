@@ -90,7 +90,6 @@ void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now)
 
 /* The largest age code whose age is not above `ms`: a forwarded command
  * carries what is left of the input's maximum age, never more (3.6). */
-#define EQ_FWD_AGE_LIMIT_MS 1280        /* a code whose whole span an age can say */
 static uint8_t age_code_down(int64_t ms)
 {
 	uint8_t code = radiant_act_max_age_code(ms > 0 ? (uint32_t)ms : 0u);
@@ -110,13 +109,9 @@ static uint8_t age_code_exact(int64_t ms, int64_t *early)
 {
 	int64_t life = ms > EQ_FWD_FLIGHT_MS ? ms - EQ_FWD_FLIGHT_MS : 0;
 	uint8_t code = radiant_act_max_age_code((uint32_t)life);
-	int64_t lim = radiant_act_max_age_ms(code, 0u);
 
-	*early = 0;
-	if (lim > EQ_FWD_AGE_LIMIT_MS) {
-		return age_code_down(life);     /* past what an age can say */
-	}
-	*early = lim - life;
+	/* at most 1280 ms (EQ_FWD_LIFE_MAX_MS), which an age can say */
+	*early = radiant_act_max_age_ms(code, 0u) - life;
 	return code;
 }
 
@@ -147,8 +142,12 @@ static bool link_send(void *user, const uint8_t *body, size_t len,
 	struct eq_fwd_item *it;
 	uint32_t counter;
 	int64_t early;
-	uint8_t code = age_code_exact(max_age_ms, &early);
+	uint8_t code;
 
+	if (max_age_ms > EQ_FWD_LIFE_MAX_MS) {
+		max_age_ms = EQ_FWD_LIFE_MAX_MS;
+	}
+	code = age_code_exact(max_age_ms, &early);
 	if (p->clock != NULL) {
 		p->now = p->clock();
 	}
@@ -714,13 +713,16 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 /* The member answered `counter` under the slot's key: *stale session* says
  * that the slot has no control session there, though this side thinks so. A
  * member that resumed its session without it (a warm restart) shows the same
- * session id, so nothing else would ever ask again. */
+ * session id, so nothing else would ever ask again. Only for a command sent after
+ * the last Request Control: the answer to an earlier one, late or replayed, says
+ * nothing of the control session there is now. */
 static void control_lost(struct eq_fwd_primary *p, uint32_t counter)
 {
 	uint8_t state;
 	uint8_t reason;
 
 	if (p->rc_done && p->rc_session == p->ctl.session_id &&
+	    counter > p->rc_counter &&
 	    radiant_act_ctl_result(&p->ctl, counter, &state, &reason) &&
 	    state == RADIANT_ACT_REJECTED &&
 	    reason == RADIANT_ACT_R_STALE_SESSION) {

@@ -50,6 +50,7 @@ static int lever;              /* the rear's BLE lever slot */
 static bool lose_down;         /* the primary's bursts are lost */
 static bool lose_up;           /* the member's answers are lost */
 static uint8_t lose_up_page;   /* only the member's upstream page this */
+static uint8_t *keep_up;       /* a copy of the member's next answer goes here */
 static int bursts_heard;       /* complete bursts the member got */
 static uint32_t persisted;
 /* The front's listening lock, fed from every burst the member got as
@@ -127,6 +128,7 @@ static void setup(void)
 	lose_down = false;
 	lose_up = false;
 	lose_up_page = 0;
+	keep_up = NULL;
 	bursts_heard = 0;
 	persisted = 0;
 	memset(&lock, 0, sizeof(lock));
@@ -191,6 +193,10 @@ static void slot(void)
 		bool lost = lose_up ||
 			    (lose_up_page != 0u && len == 8u && up[0] == lose_up_page);
 
+		if (keep_up != NULL && len == 16u) {
+			memcpy(keep_up, up, 16);
+			keep_up = NULL;
+		}
 		if (!lost) {
 			eq_fwd_primary_hear(&pri, now, up, len);
 		}
@@ -298,6 +304,24 @@ ZTEST(eq_fwd, test_control_lost_in_the_same_session_is_asked_again)
 	slots_for(400);
 	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
 	zassert_equal(front.gc.gear, 1);
+}
+
+/* The same refusal heard again, late or replayed, after control was given
+ * again: it changes nothing. */
+ZTEST(eq_fwd, test_a_replayed_refusal_does_not_take_control)
+{
+	uint8_t up[16];
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	front.core.slots[mem.slot].session_active = false;
+	keep_up = up;
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	zassert_is_null(keep_up, "the refusal was heard");
+	zassert_true(eq_fwd_primary_ready(&pri));
+	eq_fwd_primary_hear(&pri, now, up, sizeof(up));
+	zassert_true(eq_fwd_primary_ready(&pri));
 }
 
 /* A front that never keeps the control session: one Request Control for each
@@ -441,7 +465,7 @@ ZTEST(eq_fwd, test_first_burst_says_its_age)
  * the time is over. The flight is taken off, so no shift begins later. */
 ZTEST(eq_fwd, test_forwarded_press_lives_its_whole_time)
 {
-	static const int at[] = { 0, 630, 700, 900, 950, 960, 970, 990, 1000 };
+	static const int at[] = { 0, 630, 700, 830, 840, 850, 900, 990, 1000 };
 
 	for (size_t i = 0; i < ARRAY_SIZE(at); i++) {
 		struct radiant_act_proc *p = NULL;
@@ -470,6 +494,36 @@ ZTEST(eq_fwd, test_forwarded_press_lives_its_whole_time)
 		uint8_t burst[24];
 
 		zassert_false(eq_fwd_primary_take(&pri, now, burst), "over");
+	}
+}
+
+/* A controller may give a press a longer maximum age: forwarded, it lives
+ * 1000 ms all the same. */
+ZTEST(eq_fwd, test_forwarded_press_lives_no_longer_than_1000_ms)
+{
+	uint8_t body[5];
+	size_t len = radiant_act_shifting_shift_body(1, 1, 0xFF, body);
+
+	body[len++] = RADIANT_ACT_CR_FORWARDED << 4;
+	for (int k = 0; k < 2; k++) {
+		struct radiant_act_proc *p = NULL;
+		uint8_t burst[24];
+		uint32_t handle;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		eq_fwd_primary_time(&pri, now);
+		zassert_true(eq_fwd_link.send(&pri, body, len, 5120, &handle));
+		now += k == 0 ? 840 : 850;
+		zassert_true(eq_fwd_primary_take(&pri, now, burst));
+		radiant_act_advance(&front.core, now);
+		for (uint8_t i = 0; i < 3u; i++) {
+			p = eq_fwd_member_burst(&mem, &front.core, now, i, i == 2u,
+						&burst[8u * i]);
+		}
+		zassert_not_null(p);
+		zassert_equal(p->state == RADIANT_ACT_EXPIRED, k == 1, "%d: state %u", k,
+			      p->state);
 	}
 }
 

@@ -90,8 +90,14 @@ extern "C" {
 #define EQ_FWD_SLOT_MS     8
 /* A forwarded command is refused by the member this long before its limit: the
  * time between building a burst and the member's last packet of it, which its
- * age does not hold. */
-#define EQ_FWD_FLIGHT_MS   40
+ * age does not hold. A burst takes up to 27 ms with its repeats. Before it the
+ * radio stack can hold it, beside Bluetooth, for as long as it sends nothing: 133
+ * ms is the longest seen (in simulation; 95 ms before a burst). The stack sets no
+ * bound, and a loaded burst cannot be taken back. */
+#define EQ_FWD_FLIGHT_MS   160
+/* A press is forwarded for this long at most, whatever maximum age its
+ * controller gave it: a shift later than that surprises the rider. */
+#define EQ_FWD_LIFE_MAX_MS 1000
 #define EQ_FWD_STATE_MS   250    /* member: page 1 / 2 sent again at most */
 /* Member: page 1 and 2 sent again, unchanged, after this: well inside a
  * reader's staleness limit (the 0x22 leader's 3 s), so two lost refreshes
