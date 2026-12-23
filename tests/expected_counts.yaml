@@ -861,7 +861,8 @@ min_scenarios: 101
 # equipment.glue +1 in both: 32962 + 11.
 # 2026-12-23 (cassandra e11f3, wip/ec-11f): a lever after a cold restart of its component asks for
 # page 48: remote.link +6, remote.radio +1 in both, equipment.grid +2: 32973 + 10.
-min_testcases: 32983
+# review of it: remote.link +1 (a failed join ends the wait): 32983 + 1.
+min_testcases: 32984
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2206,7 +2207,7 @@ min_cases.equipment.grid: 10
 # 2026-12-22 (wip/ec-10a): +2, a component reboot from its own records; the description lost.
 # 2026-12-23 (wip/ec-11f): +6, an input nobody answers asks for page 48 (a cold restart, a hold
 # across it, answers that cost nothing, a lost answer, a forged page 48, the limit of the asks).
-min_cases.remote.link: 32
+min_cases.remote.link: 33
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that

@@ -1069,6 +1069,23 @@ ZTEST(rm_link, test_forged_page_48_is_left_again)
 	zassert_equal(stub_state()->position, 2);
 }
 
+/* Review of 26189c71: the join behind a restart is refused while an input
+ * waits for its answer. Nothing asks in that state, so nothing may keep the
+ * channel wanted either: it stayed open until the remote was reset. */
+ZTEST(rm_link, test_a_failed_join_ends_the_wait)
+{
+	pair();
+	air.never48 = true;
+	air.lose_tagged = true;
+	zassert_ok(press(0, 0));
+	zassert_true(l.unheard);
+	l.state = RM_FAILED;
+	l.rejoin = false;
+	periods(16);
+	zassert_false(l.unheard);
+	zassert_false(rm_link_busy(&l), "the channel may close");
+}
+
 /* Neither an answer nor page 48 ever comes: three asks, a second apart, and
  * the channel may close; presses every second do not ask faster. */
 ZTEST(rm_link, test_asks_are_limited)

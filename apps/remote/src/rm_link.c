@@ -450,6 +450,10 @@ static int32_t unheard_wait_ms(const struct rm_link *l)
  * ruling 23), and page 48 is taken as any other is. */
 static void ask_unheard(struct rm_link *l, int64_t now)
 {
+	if (l->state != RM_READY) {
+		l->unheard = false; /* a join refused: the channel may close */
+		return;
+	}
 	if (!l->unheard || now - l->unheard_t < unheard_wait_ms(l)) {
 		return;
 	}
@@ -931,8 +935,8 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 		if (!l->ctl.have_session && (l->q_n != 0u || rm_link_busy(l))) {
 			(void)ask_session(l, now, SESSION_ASK_MS);
 		}
-		ask_unheard(l, now);
 	}
+	ask_unheard(l, now);
 	pump(l, now);
 }
 
