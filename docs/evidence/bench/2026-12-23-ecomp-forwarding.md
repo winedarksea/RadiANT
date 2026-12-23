@@ -71,7 +71,8 @@ the Bluetooth connection up: 93 % of the messages during standby presses and
 
 ## Not shown
 
-- A real lever and the Pro Micro front on this code. With RadiANT only, an
+- A real lever and the Pro Micro front on this code (later that day:
+  [second part](2026-12-23-ecomp-regroup.md)). With RadiANT only, an
   earlier build gave 60 of 60 forwarded presses with both, median 132 ms.
 - That a shift can never run after 1000 ms. None was seen, and the simulation's
   slowest was 761 ms from standby, but the radio stack sets no limit on how long
