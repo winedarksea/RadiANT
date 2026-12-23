@@ -697,6 +697,24 @@ static void mem_reply(void)
 	}
 }
 
+/* The primary's burst or parts gave `p` (NULL: nothing), heard from the rear
+ * `dn` (under the core lock). */
+static void mem_ran(struct eq_glue *g, const struct radiant_act_proc *p, uint16_t dn)
+{
+	if (p != NULL) {
+		eq_retain();
+		eq_kick();
+	}
+	if (eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn)) {
+		eq_fwd_skip_clear(&lst_skip);
+		lst_store = true;
+		(void)k_work_submit(&lst_lock_work);
+	}
+	/* the primary hears its answers on its own channel */
+	g->relayed_slot = eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
+				  ? mem.slot : 0xFFu;
+}
+
 static void mem_synced(void)
 {
 	(void)eq_lock();
@@ -766,7 +784,6 @@ static void lst_fn(struct k_work *w)
 		case LST_BURST: {
 			struct radiant_act_proc *p;
 			uint16_t dn = 0u;
-			bool learnt;
 
 			eq_fwd_pace_burst(&lst_pace, e.seq, e.last != 0u, e.body);
 			lst_found();
@@ -802,25 +819,8 @@ static void lst_fn(struct k_work *w)
 #endif
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
-			if (p != NULL) {
-				eq_retain();
-			}
-			learnt = eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn);
-			/* the primary hears its answers on its own channel */
-			g->relayed_slot =
-				eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != 0u
-					? mem.slot : 0xFFu;
-			if (learnt) {
-				eq_fwd_skip_clear(&lst_skip);
-				lst_store = true;
-			}
+			mem_ran(g, p, dn);
 			eq_unlock();
-			if (learnt) {
-				(void)k_work_submit(&lst_lock_work);
-			}
-			if (p != NULL) {
-				eq_kick();
-			}
 			if (e.last != 0u) {
 				mem_reply();
 			}
@@ -839,6 +839,31 @@ static void lst_fn(struct k_work *w)
 			break;
 #endif
 		default:
+#if defined(CONFIG_EQUIPMENT_SHIFTING_RELAY)
+			if (e.body[0] == EQ_FWD_PAGE) {
+				struct radiant_act_proc *p;
+				uint16_t dn;
+				uint8_t type;
+				uint8_t tt;
+
+				eq_fwd_pace_awake(&lst_pace);
+				if (radiant_ant_channel_id_get(LST_CH, &dn, &type,
+							       &tt) != 0) {
+					dn = 0u;
+				}
+				g = eq_lock();
+#if defined(GPAIR_FRONT)
+				mem_follow(g);
+#endif
+				p = eq_fwd_member_part(&mem, &g->core, eq_now(),
+						       e.body);
+				if (p != NULL) {
+					lst_n.whole++;
+					mem_ran(g, p, dn);
+				}
+				eq_unlock();
+			}
+#endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 			if (e.body[0] == RADIANT_ACT_PAGE_STATUS) {
 				/* results of commands: not from standby */
@@ -1067,8 +1092,21 @@ void eq_kind_burst_done(int64_t now, bool ok)
 
 int32_t eq_kind_burst_wait(int64_t now)
 {
-	return fwd_have ? eq_fwd_primary_wait(&fwd, now) : -1;
+	return fwd_have && !IS_ENABLED(CONFIG_EQUIPMENT_SHIFTING_RELAY)
+		       ? eq_fwd_primary_wait(&fwd, now) : -1;
 }
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_RELAY)
+bool eq_kind_page_take(int64_t now, uint8_t page[8])
+{
+	bool have = fwd_have && eq_fwd_primary_part(&fwd, now, page);
+
+	/* four parts need the fast slots, for the link's own commands too */
+	eq_lock()->fast_until = fwd_have && eq_fwd_primary_busy(&fwd) ? now + 500 : 0;
+	eq_unlock();
+	return have;
+}
+#endif
 
 bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
@@ -1078,7 +1116,12 @@ bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 		eq_fwd_primary_standby(&fwd, now); /* this slot is a kept one */
 	}
 	eq_unlock();
-	have = fwd_have && eq_fwd_primary_take(&fwd, now, out);
+	if (IS_ENABLED(CONFIG_EQUIPMENT_SHIFTING_RELAY)) {
+		ARG_UNUSED(out);
+		have = false;           /* eq_kind_page_take() */
+	} else {
+		have = fwd_have && eq_fwd_primary_take(&fwd, now, out);
+	}
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
 	if (fwd_unverified && !fwd_verify_told &&

@@ -183,6 +183,23 @@ struct eq_fwd_item {
 	uint8_t burst[24];
 };
 
+/* The 24 bytes of a command as EQ_FWD_PARTS broadcasts (EQUIPMENT_SHIFTING_RELAY):
+ *   byte 0    page 62
+ *   byte 1    bits 0-1 the part, bits 2-3 0, bits 4-7 the copy
+ *   bytes 2-7 bytes 6 x part to 6 x part + 5 of the command
+ * They repeat until the command is answered, so parts of one copy may come
+ * from different passes. The age in a command is of the time the copy was made:
+ * a new copy (the next number) is made at a pass that begins EQ_FWD_COPY_MS
+ * after the last, which with the pass itself stays inside EQ_FWD_FLIGHT_MS. */
+#define EQ_FWD_PAGE        62u
+#define EQ_FWD_PARTS       4u
+#define EQ_FWD_COPY_MS     90
+/* Passes back to back until a member at 8190 counts (one slot in 30) has had a
+ * part, which sends it to 273 counts; then EQ_FWD_PASS_GAP slots of the
+ * channel's own pages follow each. */
+#define EQ_FWD_PASSES      8u
+#define EQ_FWD_PASS_GAP    3u
+
 struct eq_fwd_primary {
 	struct radiant_act_ctl ctl;
 	bool ready;             /* a member is configured */
@@ -190,6 +207,12 @@ struct eq_fwd_primary {
 	int64_t now;            /* the clock, for the link's callbacks */
 	uint8_t flight;         /* out[] index + 1 of the burst on the air */
 	int64_t flight_t;       /* when it was taken */
+	/* the copy going out in parts */
+	uint8_t copy_at;        /* out[] index + 1, 0 none */
+	uint8_t copy_no;
+	uint8_t copy_part;      /* the next part */
+	uint8_t copy_gap;       /* slots left to the channel's own pages */
+	int64_t copy_t;         /* when it was made */
 	bool has_kept;
 	int64_t kept_t;         /* the last slot sent on the standby beacon */
 	bool has_p1;
@@ -257,6 +280,8 @@ void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now);
  * it instead of the broadcast. */
 bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 			 uint8_t burst[24]);
+/* The same with broadcasts: true and the page for this slot. */
+bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8]);
 /* The end of the burst eq_fwd_primary_take() gave last: `ok` when the member
  * acknowledged every packet of it. */
 void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok);
@@ -336,6 +361,10 @@ struct eq_fwd_member {
 	uint8_t slot;           /* the primary's coordinator slot, 0xFF none */
 	uint8_t burst[24];
 	uint8_t burst_n;        /* packets held */
+	uint8_t copy[24];       /* a command in parts */
+	uint8_t copy_no;
+	uint8_t copy_have;      /* a bit for each part held */
+	int64_t copy_t;         /* the first of them */
 	struct eq_fwd_track track[EQ_FWD_TRACK];
 	/* What waits to go up, oldest first; at most one of each page and one
 	 * answer to each command, beside the message with the radio. */
@@ -365,6 +394,10 @@ struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
 					     struct radiant_act_core *c,
 					     int64_t now, uint8_t seq,
 					     bool last, const uint8_t data[8]);
+/* A part of a command (page EQ_FWD_PAGE), the same way. */
+struct radiant_act_proc *eq_fwd_member_part(struct eq_fwd_member *m,
+					    struct radiant_act_core *c,
+					    int64_t now, const uint8_t page[8]);
 /* After the core ran (a tick, a receive): queue what changed. */
 void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 			int64_t now);

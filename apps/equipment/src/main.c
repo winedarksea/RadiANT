@@ -282,6 +282,29 @@ static bool kb_slot(int64_t now)
 }
 #endif
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_RELAY) && defined(CONFIG_EQUIPMENT_KIND_BURST)
+/* A slot: the kind's page if it has one (under the lock). */
+static bool page_slot(int64_t now, struct radiant_act_tx *tx)
+{
+	if (!eq_kind_page_take(now, tx->packets[0])) {
+		return false;
+	}
+	tx->npackets = 1u;
+	tx->page = tx->packets[0][0];
+	tx->tagged_to = 0xFFu;
+	tx->counter = 0u;
+	radiant_act_advance(&glue.core, now);
+	return true;
+}
+#else
+static bool page_slot(int64_t now, struct radiant_act_tx *tx)
+{
+	ARG_UNUSED(now);
+	ARG_UNUSED(tx);
+	return false;
+}
+#endif
+
 static void load(const struct radiant_act_tx *tx)
 {
 	int rc;
@@ -447,7 +470,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 				break;
 			}
 #endif
-			have = eq_glue_slot(&glue, now, &tx);
+			have = page_slot(now, &tx) || eq_glue_slot(&glue, now, &tx);
 			break;
 		case EV_XFER_END:
 #if defined(CONFIG_EQUIPMENT_ANT)
@@ -473,7 +496,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 				break;
 			}
 #endif
-			have = eq_glue_slot(&glue, now, &tx);
+			have = page_slot(now, &tx) || eq_glue_slot(&glue, now, &tx);
 			break;
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 		case EV_BURST_WAIT:

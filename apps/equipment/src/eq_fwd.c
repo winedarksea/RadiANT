@@ -710,6 +710,90 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 	return false;
 }
 
+/* The command of out[i] is still to be sent; frees one that is over. */
+static bool part_wanted(struct eq_fwd_primary *p, size_t i, int64_t now)
+{
+	struct eq_fwd_item *it = &p->out[i];
+	uint8_t state;
+	uint8_t reason;
+
+	if (!it->used) {
+		return false;
+	}
+	if ((radiant_act_ctl_result(&p->ctl, it->counter, &state, &reason) &&
+	     (!it->terminal_only || radiant_act_state_terminal(state))) ||
+	    now - it->t0 > it->max_age_ms) {
+		it->used = false;       /* the member has it, or too late */
+		return false;
+	}
+	return !it->own || (now - it->t0) * 1000 <= EQ_FWD_OWN_SLOTS * SLOT_US;
+}
+
+/* A pass begins: the next command that waits, in turn, and a new copy of it
+ * unless the last one is its own and fresh. */
+static bool pass_begin(struct eq_fwd_primary *p, int64_t now)
+{
+	uint8_t last = p->copy_at;
+
+	p->copy_at = 0u;
+	for (size_t k = 0; k < EQ_FWD_OUT; k++) {
+		size_t i = (last + k) % EQ_FWD_OUT;     /* the one after it first */
+		struct eq_fwd_item *it = &p->out[i];
+		int err;
+
+		if (!part_wanted(p, i, now)) {
+			continue;
+		}
+		if (last != i + 1u || it->due || now - p->copy_t >= EQ_FWD_COPY_MS) {
+			err = radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
+							 it->burst);
+			if (err == -ETIMEDOUT || (err != 0 && !it->due)) {
+				it->used = false;
+				continue;
+			}
+			p->copy_no = (uint8_t)((p->copy_no + 1u) & 0x0Fu);
+			p->copy_t = now;
+			it->due = false;
+		}
+		p->copy_at = (uint8_t)(i + 1u);
+		p->copy_part = 0u;
+		if (it->failed < UINT8_MAX) {
+			it->failed++;           /* passes */
+		}
+		p->n.sent++;
+		return true;
+	}
+	return false;
+}
+
+bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
+{
+	p->now = now;
+	control_session(p, now);
+	if (p->copy_at != 0u && p->copy_part < EQ_FWD_PARTS &&
+	    (!part_wanted(p, p->copy_at - 1u, now) || p->out[p->copy_at - 1u].due)) {
+		p->copy_part = EQ_FWD_PARTS;    /* answered, or rebuilt */
+	}
+	if (p->copy_at == 0u || p->copy_part >= EQ_FWD_PARTS) {
+		if (p->copy_gap != 0u) {
+			p->copy_gap--;
+			return false;
+		}
+		if (!pass_begin(p, now)) {
+			return false;
+		}
+	}
+	page[0] = EQ_FWD_PAGE;
+	page[1] = (uint8_t)(p->copy_part | (p->copy_no << 4));
+	memcpy(&page[2], &p->out[p->copy_at - 1u].burst[6u * p->copy_part], 6);
+	p->copy_part++;
+	if (p->copy_part == EQ_FWD_PARTS &&
+	    p->out[p->copy_at - 1u].failed >= EQ_FWD_PASSES) {
+		p->copy_gap = EQ_FWD_PASS_GAP;
+	}
+	return true;
+}
+
 /* The member answered `counter` under the slot's key: *stale session* says
  * that the slot has no control session there, though this side thinks so. A
  * member that resumed its session without it (a warm restart) shows the same
@@ -858,6 +942,36 @@ static void untrack(struct eq_fwd_track *t)
 	t->used = false;
 }
 
+static struct radiant_act_proc *member_command(struct eq_fwd_member *m,
+					       struct radiant_act_core *c,
+					       int64_t now, const uint8_t cmd[24]);
+
+struct radiant_act_proc *eq_fwd_member_part(struct eq_fwd_member *m,
+					    struct radiant_act_core *c,
+					    int64_t now, const uint8_t page[8])
+{
+	uint8_t part = page[1] & 3u;
+	uint8_t no = page[1] >> 4;
+
+	if (page[0] != EQ_FWD_PAGE || (page[1] & 0x0Cu) != 0u) {
+		return NULL;
+	}
+	/* its number comes round again after 16 copies */
+	if (m->copy_have == 0u || no != m->copy_no ||
+	    now - m->copy_t > EQ_FWD_FLIGHT_MS) {
+		m->copy_have = 0u;
+		m->copy_no = no;
+		m->copy_t = now;
+	}
+	memcpy(&m->copy[6u * part], &page[2], 6);
+	m->copy_have |= (uint8_t)(1u << part);
+	if (m->copy_have != (1u << EQ_FWD_PARTS) - 1u) {
+		return NULL;
+	}
+	m->copy_have = 0u;
+	return member_command(m, c, now, m->copy);
+}
+
 struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
 					     struct radiant_act_core *c,
 					     int64_t now, uint8_t seq,
@@ -878,9 +992,19 @@ struct radiant_act_proc *eq_fwd_member_burst(struct eq_fwd_member *m,
 		return NULL;
 	}
 	if (m->burst_n == 3u) {
-		p = radiant_act_radiant_receive(c, now, m->burst, 24);
+		p = member_command(m, c, now, m->burst);
 	}
 	m->burst_n = 0;
+	return p;
+}
+
+/* A whole command from the primary: the core's, and its answer goes up. */
+static struct radiant_act_proc *member_command(struct eq_fwd_member *m,
+					       struct radiant_act_core *c,
+					       int64_t now, const uint8_t cmd[24])
+{
+	struct radiant_act_proc *p = radiant_act_radiant_receive(c, now, cmd, 24);
+
 	if (p == NULL) {
 		return NULL;
 	}

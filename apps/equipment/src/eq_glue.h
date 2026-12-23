@@ -80,6 +80,7 @@ struct eq_glue {
 	 * its primary): eq_glue_every(). */
 	bool coordinator_elsewhere;
 	int64_t own_until;     /* a command came on this channel: every slot */
+	int64_t fast_until;    /* the kind needs every slot until then */
 	bool joining;          /* own_until is EQ_GLUE_JOIN_MS's */
 	/* Which slot of the standby cycle the radio is in, kept for such a
 	 * component so that every return to the standby rate keeps the same

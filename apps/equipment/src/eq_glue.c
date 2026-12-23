@@ -228,6 +228,9 @@ uint8_t eq_glue_every(struct eq_glue *g)
 	    (!radiant_act_standby(&g->core) && !own_beacon_idle(g))) {
 		return 1u;
 	}
+	if (g->core.now < g->fast_until) {
+		return 1u;
+	}
 	if (!g->coordinator_elsewhere) {
 		return EQ_GRID_EVERY;
 	}

@@ -70,6 +70,9 @@ bool eq_kind_burst_take(int64_t now, uint8_t out[24]);
 /* After a slot whose take gave nothing: ask again after so many ms though no
  * slot went by then (-1: no need). */
 int32_t eq_kind_burst_wait(int64_t now);
+/* The kind's own page for this slot (CONFIG_EQUIPMENT_SHIFTING_RELAY), the same
+ * way: true and the 8 bytes to broadcast. */
+bool eq_kind_page_take(int64_t now, uint8_t page[8]);
 /* The end of that burst, before the next slot is asked for: `ok` when every
  * packet was acknowledged. */
 void eq_kind_burst_done(int64_t now, bool ok);
