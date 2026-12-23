@@ -66,8 +66,16 @@ native_sim. `tests/radio` runs `src/main.c` and `src/main_multi.c`
 themselves on a simulated radio, with two gear changers on the air.
 
 `rm status` shows the link, with the period the channel listens at (273
-counts on a standby-grid kind) and the message period beside it; `rm forget`
-drops the pairing.
+counts on a standby-grid kind) and the message period beside it.
+
+`rm forget` forgets the pairing at once, also in settings, and then asks the
+component to free the slot (Request Control, then Remove Controller of its own
+slot; owner ruling 114), for at most 3 s. It says which of the two happened: *the
+component freed its slot*, or *forgotten here only* when nobody answered or it was
+refused. The slot then stays at the component until its button is held for 10 s, or an
+app removes it. `rm pair` over a pairing does the same first, so a lever that pairs
+again and again does not fill the component's table. A pod with several pairings
+leaves the one named, or all; the others go on. The levers have no button for it.
 
 ## A pod with several pairings (`CONFIG_REMOTE_MULTI`)
 
@@ -98,7 +106,9 @@ GATT client of the component's Control Point; the component
 (`apps/equipment` with `ble_remote.conf`) is the central. `rm pair`
 advertises the pairing call (LE Limited Discoverable, service data under
 alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
-remote window, connects and bonds. The join is the RadiANT one (the
+remote window, connects and bonds. `rm forget` drops the bond here only: the
+component knows the lever by its address and gives it the same slot at the next
+pairing, so no slot is lost. The join is the RadiANT one (the
 description, then Request Control). A press is an INPUT (`0x08`) write
 with a new request sequence. The link stays up across presses and ends
 after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next

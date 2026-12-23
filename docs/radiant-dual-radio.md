@@ -471,6 +471,22 @@ route that uses one. The RadiANT message bytes and timers are in
 | Short press while *joined* still shows (10 s) | **Undoes** that pairing: the wrong remote joined |
 | Hold 10 s | Removes **every** controller. It shows its own signal first, and letting go before 10 s cancels |
 
+**The 10 s hold** (owner ruling 114, 2026-12-23). A component with a button
+**should** offer it: without it a rider whose table is full needs an app.
+
+- What the hold started at 3 s ends when the warning starts, at about 7 s.
+  Letting go from there on changes nothing: no window stays open.
+- It counts one press from its start. A button that is already down at power-on,
+  or that sticks, does nothing until it has been up.
+- It is refused, and shows *failed*, where a pairing window is refused: a source
+  says that the bike is ridden, or the component moves.
+- It removes the slots on both radios, the bonds, and what the component keeps
+  about a partner (a gear changer's group). The settings, the calibration, the lock
+  and the device number stay, and so do the counters that must never go back
+  ([radiant-actuator.md](radiant-actuator.md) section 28.2.5).
+- It is all or nothing. When the power goes in the middle, the next start does
+  the rest before the component is on the air.
+
 A component with no button, or one that is hard to reach, offers another
 deliberate physical action and says so in its manual. Being switched on or
 getting a new battery is never that action: it would open a window to
@@ -501,6 +517,8 @@ shows these states apart. With one light of one colour they **should** be:
 | Joined, but no control has a job yet | On for 10 s, then three blinks |
 | Failed | Fast blink for 3 s |
 | Table full | Four blinks, twice |
+| Held for 7 s: let go, or every controller goes | On, with a short gap twice a second |
+| Every controller removed | Two long flashes |
 
 A remote with no light relies on the component's.
 
@@ -566,6 +584,10 @@ transmit power while pairing, so that only parts within a few metres meet.
   sent on that slot under the old key (every role may remove its own
   slot), or an app or the 10 s hold removes it
   ([radiant-actuator.md](radiant-actuator.md) section 28.1.6).
+- **A remote told to forget** a component **should** first ask it to free the
+  slot, for 2 to 3 s, and forget it in every case (owner ruling 114,
+  2026-12-23). It says which of the two happened when it can. Else each time it
+  forgets and pairs again takes one more slot, until the table is full.
 - **One side lost its key** (a reset, or a replaced part): the remote shows
   *failed*, and the rider pairs again. On BLE the component removes the old
   key only when that remote pairs inside an open window. On RadiANT the old

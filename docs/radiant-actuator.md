@@ -887,6 +887,13 @@ because the session key changed.
   windowed pairing when the windowed slots are full, with *Controllers full* on the
   Control Point and an event. Removing a slot is always an explicit command
   (or a factory reset at the component).
+- **A reset at the component.** A maker SHOULD offer a way to remove every
+  controller at the component itself, without an app: the 10 s hold of guideline
+  [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component)
+  (owner ruling 114, 2026-12-23). Each slot goes as with *Remove Controller*
+  (event 7, cause 1), its bond and its input map entries with it. The root is
+  rotated once for all of them, and first (section 28.2.5). The parameters, the
+  lock, G and the pairing counter (section 28.1.4) stay.
 - **Revocation.** Removing a BLE slot deletes its bond (`bt_unpair`). A
   removed controller that reconnects has no keys: its link is unencrypted,
   its Control Point write fails with *Insufficient Encryption*, and it cannot
@@ -2970,7 +2977,8 @@ see that two slots are one controller. The old slot goes by one of:
 
 - the controller itself: `Remove Controller` naming its old slot, sent on
   that slot under the old `K_slot`. Every role may remove its own slot
-  (section 15.1);
+  (section 15.1). A controller SHOULD do so when it is told to forget the
+  component, after a `Request Control`, and give up after 2 to 3 s;
 - an app;
 - the 10 s hold.
 

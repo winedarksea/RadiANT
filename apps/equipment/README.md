@@ -208,8 +208,8 @@ link overlay. The rear is the pairer, as a controller is (actuator 28.1):
 Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
 under way (its old grouping goes on, and the attempt's slot is removed); it
 does nothing to one just made. `eq gear member` is refused until a grouping
-and its clean-up are over. The board has no button driver, so the shell
-stands for the hold. `eq gear` shows how it goes on both, and the log says
+and its clean-up are over. On a board with a button the hold is real
+(`EQUIPMENT_BUTTON`, below); the shell does the same. `eq gear` shows how it goes on both, and the log says
 each change: on the rear *looking for the front's window*, *exchanging
 keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
 found*, *table full* or *refused: not stationary*; on the front *joined,
@@ -290,6 +290,40 @@ regrouping or a reboot). A fifth rear, or 10 s of search that finds
 nothing, starts the set again, so the front's own rear is never locked
 out (owner ruling 31, `struct eq_fwd_skip` in `src/eq_fwd.c`). `eq gear`
 shows the rear listened to, the lock and the rears skipped.
+
+## The button, the light and a reset of the pairings
+
+`EQUIPMENT_BUTTON` (`src/eq_button.c`, `src/eq_hold.c`; on in the `.conf` of the
+Feather and of the nRF52840 and nRF54L15 DKs) uses the board's first button (alias
+`sw0`) and, if there is one, its first light (`led0`), for every kind
+(`docs/radiant-dual-radio.md` 5.5, owner ruling 114):
+
+| Held for | What happens | Light |
+| --- | --- | --- |
+| 3 s | The pairing action: a window for a remote (`eq pair remote`), or `eq gear pair` in a gear changer built with `EQUIPMENT_SHIFTING_BUTTON_PAIR` | slow blink (remote); double blink once a second (app window, grouping) |
+| 7 s | That action ends again. Letting go from here on changes nothing | on, with a short gap twice a second |
+| 10 s | Every pairing is removed | two long flashes; a fast blink for 3 s when it was refused or could not be stored |
+
+A gear changer that groups by buttons has no 3 s hold for a lever: `eq pair remote`
+or an app opens that window. A button that is down at power-on does nothing until it
+has been let go. The short presses of 5.5 are not built. The Pro Micro has no button.
+
+`eq forget` does what the 10 s do, on every board. Both are refused while a source
+says that the bike is ridden, or while the component moves (*stationary*, the rule
+of the pairing window).
+
+What goes (`src/eq_reset.c`): every RadiANT and BLE slot, every bond, an open window or
+a grouping under way, the input map, and a gear changer's group (`eq/gfwd`,
+`eq/gver`, `eq/gleft`, `eq/gfol`, `eq/glst`). What stays: the device number, the
+parameters, the gear and the trim, the lock, the generation G of the broadcast root
+(one more than before) and the pairing counter `eq/pairctr`. The mark `eq/reset` is
+stored first and deleted last. A start that finds it does the rest before a
+channel opens, so a power loss leaves all of it or none. When the new root
+cannot be stored, every slot stays. When a later write fails, the pairings are gone
+from RAM, the light shows *failed*, and the next start finishes it.
+
+After a reset of the rear or of the front, group the two again (hold both buttons for
+3 s). The rear's old slot stays in the front's table until the front is reset too.
 
 ## Work items and their stack
 

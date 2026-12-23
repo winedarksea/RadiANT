@@ -703,6 +703,18 @@ front it goes after that, on the search channel, or when that front is heard on
 this rear's channel, or at the next grouping with it. After a *not confirmed*
 grouping it goes when that is confirmed.
 
+**A reset at one of the two** (the 10 s hold; owner ruling 114, 2026-12-23) removes
+its half of the group, and the other one does not learn of it:
+
+- *The rear was reset.* It has no key of the front any more. The front still follows
+  the slot nobody uses until the rider groups again; then it follows the new one,
+  the newest. The dead slot stays in the front's table, one for each reset of
+  the rear, until the front is reset too or an app removes it: the front never
+  removes a slot on its own account.
+- *The front was reset.* It follows nobody. Nobody answers the rear, so each front
+  shift ends *failed* after 2 s, until the rider groups again. The rear's record of
+  the old slot then goes as below.
+
 A front that was wiped does not answer the old slot. The removal then takes up
 to 8 s, finds that the slot is gone and drops the record; over the link the record
 stays. Step 6 ends 9 s after
@@ -1129,8 +1141,9 @@ window (owner ruling 20): section 3.6.1.
 - **Joining and leaving are per slot.** Pairing a new lever changes no
   other slot. Nothing is ever "re-paired as a system".
 - **Removal is explicit**: a Controllers command from a configuration app
-  removes one slot, and a long hold at the gear changer clears them all (a
-  factory reset). A full table refuses a new lever with *Controllers full*.
+  removes one slot, and a hold of 10 s at the gear changer clears them all, the
+  group with the other gear changer included (section 3.6.1); a lever that is told
+  to forget frees its own slot first. A full table refuses a new lever with *Controllers full*.
   It never evicts one (owner ruling).
 - **Pairings persist** through sleep, a flat battery and a battery swap, on
   both sides.
