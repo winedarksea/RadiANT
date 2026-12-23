@@ -184,6 +184,8 @@ static void slot(void)
 		}
 		bursts_heard++;
 	}
+	/* the radio gives a lost one up after its five retries */
+	pri.flight_t -= lose_down ? 21 : 0;
 	eq_fwd_primary_sent(&pri, now, !lose_down);
 	if (eq_fwd_member_take(&mem, up, &len)) {
 		bool lost = lose_up ||
@@ -967,6 +969,68 @@ ZTEST(eq_fwd, test_failed_bursts_leave_broadcasts_between_them)
 			now += SLOT_MS;
 		}
 	}
+}
+
+/* A burst the radio gives up at once was never on the air: it waits a slot,
+ * and the slot the standby beacon kept stays free of the next ones however
+ * often that happens. */
+ZTEST(eq_fwd, test_burst_never_sent_is_no_failure)
+{
+	uint8_t b[24];
+	unsigned int n = 0;
+	int64_t kept;
+
+	forwarded();
+	kept = now;
+	eq_fwd_primary_standby(&pri, kept);
+	for (int k = 0; k < 90; k++) {
+		int in = (k + 1) % 30;  /* the slot it would begin in */
+		int64_t t = kept + k * 8331 / 1000 + 1;
+		bool took = eq_fwd_primary_take(&pri, t, b);
+
+		zassert_false(took && (in == 28 || in == 29), "over the kept slot, %d", k);
+		if (took) {
+			n++;
+			eq_fwd_primary_sent(&pri, t + 1, false);
+			zassert_false(eq_fwd_primary_take(&pri, t + 2, b), "not at once");
+		}
+		zassert_equal(pri.out[0].failed, 0u);
+	}
+	zassert_true(n > EQ_FWD_KEPT_BURSTS, "%u", n);
+	now = kept + 800;
+	zassert_true(eq_fwd_primary_take(&pri, now, b));
+	eq_fwd_primary_sent(&pri, now + 21, false);
+	zassert_equal(pri.out[0].failed, 1u, "this one was");
+}
+
+/* The primary's other channel, the 0x22 leader, is sent away from beside the
+ * standby beacon, and stays where it is put for minutes. */
+ZTEST(eq_fwd, test_other_channel_keeps_clear_of_the_standby_beacon)
+{
+	const int64_t kept = 1000000;
+	int64_t t = kept + 100000;      /* a whole number of steps later */
+	int32_t wait;
+
+	setup();
+	zassert_equal(eq_fwd_primary_other(&pri, t), -1, "no standby beacon yet");
+	eq_fwd_primary_standby(&pri, kept);
+	t = kept + 24993;               /* 100 steps of 249.93 ms */
+	for (int off = -124; off <= 124; off++) {
+		bool beside = off >= -EQ_FWD_OTHER_BEFORE_MS && off <= EQ_FWD_OTHER_AFTER_MS;
+
+		wait = eq_fwd_primary_other(&pri, t + off);
+		zassert_equal(wait >= 0, beside, "at %d ms: %d", off, wait);
+		if (!beside) {
+			continue;
+		}
+		zassert_within(off + wait, EQ_FWD_OTHER_AT_MS, 1, "at %d ms: %d", off, wait);
+		zassert_equal(eq_fwd_primary_other(&pri, t + off + wait), -1);
+		/* 8192 counts against 30 slots of 273: 70 us a step more */
+		zassert_equal(eq_fwd_primary_other(&pri, t + off + wait + 2400 * 250), -1,
+			      "ten minutes on");
+	}
+	pri.ready = false;              /* a grouping runs */
+	zassert_equal(eq_fwd_primary_other(&pri, t), -1);
 }
 
 /* Out of standby the member listens at the slot the standby beacon kept: the

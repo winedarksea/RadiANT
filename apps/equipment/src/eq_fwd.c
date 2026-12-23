@@ -543,6 +543,25 @@ void eq_fwd_primary_standby(struct eq_fwd_primary *p, int64_t now)
 	p->kept_t = now;
 }
 
+int32_t eq_fwd_primary_other(const struct eq_fwd_primary *p, int64_t t)
+{
+	int64_t off;
+
+	if (!p->ready || !p->has_kept) {
+		return -1;
+	}
+	off = ((t - p->kept_t) * 1000) % STEP_US;
+	if (off < 0) {
+		off += STEP_US;
+	}
+	if (off > EQ_FWD_OTHER_AFTER_MS * 1000 &&
+	    off < STEP_US - EQ_FWD_OTHER_BEFORE_MS * 1000) {
+		return -1;
+	}
+	return (int32_t)(((EQ_FWD_OTHER_AT_MS * 1000 - off + STEP_US) % STEP_US) /
+			 1000);
+}
+
 void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok)
 {
 	struct eq_fwd_item *it;
@@ -558,6 +577,11 @@ void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok)
 	if (ok) {
 		it->failed = 0u;
 		it->hold = now + EQ_FWD_ANSWER_MS;
+	} else if (now - p->flight_t < EQ_FWD_SENT_MS) {
+		it->hold = now + EQ_FWD_SLOT_MS;
+		if (it->own) {
+			it->left++;
+		}
 	} else {
 		if (it->failed < UINT8_MAX) {
 			it->failed++;
@@ -618,6 +642,7 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 		}
 		memcpy(burst, it->burst, 24);
 		p->flight = (uint8_t)(i + 1u);
+		p->flight_t = now;
 		p->n.sent++;
 		return true;
 	}

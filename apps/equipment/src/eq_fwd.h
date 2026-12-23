@@ -82,6 +82,12 @@ extern "C" {
 #define EQ_FWD_KEPT_BURSTS 20u
 #define EQ_FWD_GAP_AFTER   3u
 #define EQ_FWD_GAP_SLOTS   4u
+/* A burst the radio gave up sooner than this was never sent: its first packet
+ * and five retries take 19 ms. It counts as no failure, and goes again a slot
+ * later (beside the 0x22 beacon the radio refused 14 in a row in 25 ms, and
+ * the 20 of EQ_FWD_KEPT_BURSTS were used up before the member listened). */
+#define EQ_FWD_SENT_MS     10
+#define EQ_FWD_SLOT_MS     8
 #define EQ_FWD_STATE_MS   250    /* member: page 1 / 2 sent again at most */
 /* Member: page 1 and 2 sent again, unchanged, after this: well inside a
  * reader's staleness limit (the 0x22 leader's 3 s), so two lost refreshes
@@ -173,6 +179,7 @@ struct eq_fwd_primary {
 	struct eq_fwd_item out[EQ_FWD_OUT];
 	int64_t now;            /* the clock, for the link's callbacks */
 	uint8_t flight;         /* out[] index + 1 of the burst on the air */
+	int64_t flight_t;       /* when it was taken */
 	bool has_kept;
 	int64_t kept_t;         /* the last slot sent on the standby beacon */
 	bool has_p1;
@@ -246,6 +253,19 @@ void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok);
 /* A slot of the standby beacon went by (one slot in 30 of the awake grid): a
  * member that follows it listens at that place of the grid. */
 void eq_fwd_primary_standby(struct eq_fwd_primary *p, int64_t now);
+/* The primary's other master channel (the 0x22 leader, 8192 counts) sent at
+ * `t`. On a radio shared with Bluetooth its slot must not lie beside the
+ * standby beacon's: from 16 ms before it to 4 ms after it neither goes out
+ * while the primary is awake, so a member that sleeps cannot be woken, and up
+ * to 6 ms after it the member's answers are lost (simulation,
+ * docs/radiant-shifting.md 5.1.1). -1: it is clear of it. Else the ms from
+ * `t` after which the channel is to be opened again: its slots then lie
+ * EQ_FWD_OTHER_AT_MS after the standby beacon's, and drift away from there
+ * for 14 minutes. */
+#define EQ_FWD_OTHER_BEFORE_MS 20
+#define EQ_FWD_OTHER_AFTER_MS  10
+#define EQ_FWD_OTHER_AT_MS     30
+int32_t eq_fwd_primary_other(const struct eq_fwd_primary *p, int64_t t);
 /* An upstream message from the member (8 or 16 bytes). */
 void eq_fwd_primary_hear(struct eq_fwd_primary *p, int64_t now,
 			 const uint8_t *data, size_t len);

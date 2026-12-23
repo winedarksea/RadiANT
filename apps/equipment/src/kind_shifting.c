@@ -940,9 +940,15 @@ static int fwd_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 /* Under the core lock. */
 static void fwd_start(struct radiant_act_core *c)
 {
+	bool has_kept = fwd.has_kept;
+	int64_t kept_t = fwd.kept_t;
+
 	eq_fwd_primary_init(&fwd, fwd_rec.key, fwd_rec.slot, fwd_rec.devnum,
 			    fwd_rec.end, fwd_persist, NULL);
 	fwd.clock = eq_now;
+	/* the channel's slots stay where they are, whoever the member is */
+	fwd.has_kept = has_kept;
+	fwd.kept_t = kept_t;
 	if (fwd_unverified) {
 		eq_fwd_primary_verify_role(&fwd);
 	}
@@ -1793,17 +1799,23 @@ static int gp_start(void)
 /* The member's pages older than this read unknown on page 1. */
 #define LDR_MEMBER_STALE_MS 3000
 
-enum ldr_what { LDR_OPEN, LDR_SLOT, LDR_RX };
+enum ldr_what { LDR_OPEN, LDR_SLOT, LDR_RX, LDR_CLOSED };
 
 struct ldr_ev {
 	uint8_t what;
-	uint8_t body[8];
+	union {
+		uint8_t body[8];
+		int64_t t;      /* LDR_SLOT, LDR_CLOSED: when */
+	};
 };
 
 K_MSGQ_DEFINE(ldr_q, sizeof(struct ldr_ev), 8, 4);
 static struct radiant_profile_shift ldr;  /* the ldr work item only */
 static uint32_t ldr_events_seen;
 static int ldr_rc = -EAGAIN;
+static bool ldr_ready;           /* the profile is set up */
+static bool ldr_moving;          /* closed to open elsewhere (ldr_move) */
+static uint32_t ldr_moves;
 static uint32_t ldr_slots;
 static uint32_t ldr_dropped;
 
@@ -1890,7 +1902,7 @@ static void ldr_send(void)
 	}
 }
 
-static int ldr_open(void)
+static int ldr_profile(void)
 {
 	struct radiant_profile_shift_cfg cfg = {
 		.api_level = 1,
@@ -1921,6 +1933,16 @@ static int ldr_open(void)
 		(void)eq_lock();
 		ldr_events_seen = core->events_total;
 		eq_unlock();
+		ldr_ready = true;
+	}
+	return rc;
+}
+
+static int ldr_open(void)
+{
+	int rc = ldr_ready ? 0 : ldr_profile();
+
+	if (rc == 0) {
 		(void)radiant_ant_channel_unassign(LDR_CH);
 		rc = radiant_ant_channel_assign(LDR_CH,
 						RADIANT_WIRE_CHANNEL_TYPE_MASTER,
@@ -1951,6 +1973,34 @@ static int ldr_open(void)
 static void ldr_retry_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(ldr_retry_work, ldr_retry_fn);
 
+/* The beacon went out at `t`, or its channel closed then. One that drifted
+ * beside this gear changer's own standby beacon is closed and opened again
+ * clear of it: a master's first slot comes one period after its open, so the
+ * time of the open is its place. Its observers search once. */
+static void ldr_move(int64_t t, bool closed)
+{
+#if defined(FWD_PRIMARY)
+	int32_t wait;
+
+	(void)eq_lock();
+	wait = fwd_have ? eq_fwd_primary_other(&fwd, t) : -1;
+	eq_unlock();
+	if (closed) {
+		wait = MAX(wait - (int32_t)(eq_now() - t), 0);
+		(void)k_work_reschedule(&ldr_retry_work, K_MSEC(wait));
+	} else if (wait >= 0 && !ldr_moving &&
+		   radiant_ant_channel_close(LDR_CH) == 0) {
+		ldr_moving = true;
+		ldr_moves++;
+		/* if its CHANNEL_CLOSED is lost */
+		(void)k_work_reschedule(&ldr_retry_work, K_SECONDS(5));
+	}
+#else
+	ARG_UNUSED(t);
+	ARG_UNUSED(closed);
+#endif
+}
+
 static void ldr_fn(struct k_work *w)
 {
 	struct ldr_ev e;
@@ -1959,6 +2009,7 @@ static void ldr_fn(struct k_work *w)
 	while (k_msgq_get(&ldr_q, &e, K_NO_WAIT) == 0) {
 		switch (e.what) {
 		case LDR_OPEN:
+			ldr_moving = false;
 			ldr_rc = ldr_open();
 			if (ldr_rc != 0) {
 				(void)k_work_reschedule(&ldr_retry_work,
@@ -1966,8 +2017,14 @@ static void ldr_fn(struct k_work *w)
 			}
 			break;
 		case LDR_SLOT:
-			if (ldr_rc == 0) {
+			if (ldr_rc == 0 && !ldr_moving) {
 				ldr_send();
+				ldr_move(e.t, false);
+			}
+			break;
+		case LDR_CLOSED:
+			if (ldr_moving) {
+				ldr_move(e.t, true);
 			}
 			break;
 		default:
@@ -2007,8 +2064,11 @@ static bool ldr_message(const struct radiant_ant_msg *msg)
 			return false;
 		}
 		if (msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID &&
-		    msg->data[2] == RADIANT_WIRE_EVENT_TX) {
-			e.what = LDR_SLOT;
+		    (msg->data[2] == RADIANT_WIRE_EVENT_TX ||
+		     msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_CLOSED)) {
+			e.what = msg->data[2] == RADIANT_WIRE_EVENT_TX ? LDR_SLOT
+								       : LDR_CLOSED;
+			e.t = eq_now();
 			ldr_post(&e);
 		}
 		return true;
