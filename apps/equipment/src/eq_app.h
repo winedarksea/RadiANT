@@ -26,6 +26,12 @@ int64_t eq_now(void);
  * shell, a kind's hardware): run the core and the radio divisor now. */
 void eq_kick(void);
 
+/* Under the lock, after a RadiANT command ran, on whichever channel it came:
+ * the retained block (CONFIG_EQUIPMENT_RETAINED_RAM) follows the slot's last
+ * counter and its control session. A block left behind resumes a session whose
+ * slot has no control session, and every command is then *stale session*. */
+void eq_retain(void);
+
 struct eq_radio_counts {
 	uint32_t slot_events;    /* EVENT_TX and transfer ends seen */
 	uint32_t loaded;         /* payloads handed to the radio */

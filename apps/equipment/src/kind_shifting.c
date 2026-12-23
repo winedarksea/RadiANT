@@ -765,6 +765,9 @@ static void lst_fn(struct k_work *w)
 #endif
 			p = eq_fwd_member_burst(&mem, &g->core, eq_now(), e.seq,
 						e.last != 0u, e.body);
+			if (p != NULL) {
+				eq_retain();
+			}
 			learnt = eq_fwd_lock_learn(&lst_lock, mem.slot, p, dn);
 			/* the primary hears its answers on its own channel */
 			g->relayed_slot =

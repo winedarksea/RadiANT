@@ -44,6 +44,13 @@ static uint16_t devnum;
 static __noinit struct radiant_act_retained retained;
 #endif
 
+void eq_retain(void)
+{
+#if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
+	radiant_act_retain(&glue.core, &retained);
+#endif
+}
+
 struct eq_glue *eq_lock(void)
 {
 	(void)k_mutex_lock(&core_mutex, K_FOREVER);
@@ -482,14 +489,10 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			radiant_act_advance(&glue.core, now);
 			break;
 		}
-#if defined(CONFIG_EQUIPMENT_RETAINED_RAM)
 		if (p != NULL) {
 			/* A command ran: the slot's last counter moved. */
-			radiant_act_retain(&glue.core, &retained);
+			eq_retain();
 		}
-#else
-		ARG_UNUSED(p);
-#endif
 		want = eq_glue_every(&glue);
 		now_every = glue.every;
 		eq_unlock();

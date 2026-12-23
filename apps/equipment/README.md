@@ -281,8 +281,8 @@ up with `k_work_init()` is not seen, so keep the radio out of those.
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session
   block (`radiant_act_retain`), sealed, rewritten after each message that
   ran, so a reset without a power loss keeps the session and its counters.
-  The core does not retain *session active*; `eq_glue_resume` sets it again
-  on the slots that held a counter.
+  That is each RadiANT message, also a forwarded command that a front gear
+  changer hears on the rear's channel. *Session active* is in the block.
 - **Settings** (`CONFIG_EQUIPMENT_SETTINGS`, subtree `eq/`): the core's NVM
   records (each slot, parameters, input map, lock, X_AUTH), written from a
   work item after the core asks. A failed X_AUTH write tells the core the
