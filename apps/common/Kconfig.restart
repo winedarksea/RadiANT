@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Restart after a crash or a hang (app_restart.h). rsourced by
+# apps/equipment and apps/remote only; their prj.conf turns it on.
+
+config APP_RESTART
+	bool "restart after a crash or a hang, and say why"
+	select HWINFO
+	select REBOOT
+	imply HW_STACK_PROTECTION
+	imply THREAD_MONITOR
+	imply THREAD_NAME
+	help
+	  Owner ruling 103 (2026-12-23). A fatal error (a fault, a stack
+	  overflow, k_oops, k_panic) resets the board, and a hang resets it
+	  through the watchdog (APP_RESTART_WATCHDOG). What happened is kept
+	  in RAM through the reset, with a count since power-up, for the
+	  app's `status` command.
+
+	  A board that keeps crashing within a minute of its start waits
+	  before it starts again: the first two restarts are immediate, then
+	  5, 10, 20, 40 and 60 s. While it waits nothing is started: no
+	  radio, no kind, no motion. The console works.
+
+	  Replaces CONFIG_RESET_ON_FATAL_ERROR, which records nothing and
+	  defines the same handler: leave that one n.
+
+config APP_RESTART_WATCHDOG
+	bool "the hardware watchdog resets a hang"
+	depends on APP_RESTART
+	default y if $(dt_alias_enabled,watchdog0)
+	select WATCHDOG
+	help
+	  The app's own thread feeds the watchdog, every 2 s on a wakeup it
+	  has anyway, and only after the system work queue, MPSL's work
+	  queue and the Bluetooth receive queue have each run an item since
+	  the last time, and the radio has reported something. Needs the
+	  devicetree alias watchdog0, enabled. Without it a fatal error
+	  still resets, a hang does not.
+
+	  It runs on while the CPU sleeps and stops while a debugger halts
+	  it. On the nRF52 it cannot be stopped, and it runs on through a
+	  software reset: the Adafruit bootloader feeds it (since 0.2.0). An
+	  image without a watchdog loaded over UF2 is reset once.
+
+config APP_RESTART_WATCHDOG_MS
+	int "watchdog timeout, milliseconds"
+	depends on APP_RESTART_WATCHDOG
+	range 10000 600000
+	default 20000
+	help
+	  Longer than any work that is not a hang: a settings write beside
+	  Bluetooth waits for a timeslot for each flash operation, and a
+	  garbage collection takes many.
+
+config APP_RESTART_TEST
+	bool "BENCH ONLY: a shell command that crashes or hangs the board"
+	depends on APP_RESTART && SHELL
+	help
+	  `eq crash <how>` / `rm crash <how>`.

@@ -80,6 +80,13 @@ if(CONFIG_ANT_DONGLE_TRANSPORT_USB_LEGACY OR CONFIG_ANT_DONGLE_TRANSPORT_USB_NEX
   target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ant_reset_cause.c")
 endif()
 
+# Restart after a crash or a hang (Kconfig.restart: apps/equipment and
+# apps/remote only).
+target_sources_ifdef(CONFIG_APP_RESTART app PRIVATE
+  "${CMAKE_CURRENT_LIST_DIR}/app_restart.c"
+  "${CMAKE_CURRENT_LIST_DIR}/restart_record.c"
+  "${CMAKE_CURRENT_LIST_DIR}/ant_reset_cause.c")
+
 target_sources_ifdef(CONFIG_ANT_DONGLE_FLASH_LOG app PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/diag_flash_log.c")
 

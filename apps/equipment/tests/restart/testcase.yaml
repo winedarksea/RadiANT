@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Restart after a crash or a hang (CONFIG_APP_RESTART). Reached by the ztest
+# job's `-T app/apps/equipment/tests`.
+tests:
+  equipment.restart:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - equipment
+      - remote
