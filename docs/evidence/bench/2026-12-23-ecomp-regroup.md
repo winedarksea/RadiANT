@@ -12,7 +12,7 @@ bench PC and go to `archive/benchmarks/` with the rest of the sitting.
 - Rear: Feather nRF52840. Front: Pro Micro nRF52840. Lever: nRF54L15 DK, a real
   RadiANT lever (`apps/remote`), its presses given over its console.
 - MPSL (RadiANT beside Bluetooth) on both gear changers, if not said otherwise.
-  Both awake.
+  Both awake, if not said otherwise.
 - A hit is a new shift in the front's own shift counter, read over its console.
   The times run from the console command at the lever and include the reading.
 - Two presses in a row always go to different gears. The first press after a
@@ -34,6 +34,9 @@ bench PC and go to `archive/benchmarks/` with the rest of the sitting.
 The three misses in the third row are the first presses of that run, before the
 script knew the front's gears; the front received all 25.
 
+- **From standby** (`c42a032f`, a rear that stays awake for 3 s instead of
+  30 min, each press at a random moment of its standby): 69 of 70, median about
+  520 ms, slowest 953 ms.
 - **Bursts.** The lever stays on the rear's channel after a press and
   acknowledges the rear's bursts to the front at the same moment as the front.
   With a lever that left them alone 51 of 60 arrived, with the normal one 2 of 60.
@@ -93,9 +96,9 @@ lever lost its first press and shifted with the second, 4 of 4.
 
 ## Not shown
 
-- Forwarding from standby with page 62 and a real lever. In simulation 8 to 10 %
-  of single presses were lost there when a 500 ms Bluetooth scan kept step with
-  the rear's kept slot, and none without Bluetooth.
+- The loss from standby that the simulation gives (8 to 10 %) when a 500 ms
+  Bluetooth scan keeps step with the rear's kept slot. The bench did not control
+  that phase.
 - A front shift pressed while a grouping runs. In simulation with dense Bluetooth
   it often ended the grouping.
 - A full table at the front, and buttons pressed by hand.
