@@ -605,6 +605,30 @@ ZTEST(rm_link, test_pairing_fails_when_window_lost)
 }
 
 /* Unpaired, an input is refused at once and nothing is sent. */
+/* The candidate has no window: it is left after 2.5 s, the radio half is
+ * told once, and the pairing no longer names it, so the next search is for
+ * any other one. */
+ZTEST(rm_link, test_dropped_candidate_is_told_once)
+{
+	uint8_t scalar[32];
+
+	memset(scalar, 0x5A, sizeof(scalar));
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, NULL);
+	zassert_ok(rm_link_pair(&l, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar,
+				g.core.device_type, 8192u));
+	zassert_equal(rm_link_take_dropped(&l), 0u);
+	zassert_true(rm_link_candidate(&l, now, DEVNUM));
+	zassert_equal(l.p.devnum, DEVNUM);
+	zassert_equal(rm_link_take_dropped(&l), 0u);
+	periods(12);
+	zassert_equal(l.state, RM_PAIRING);
+	zassert_equal(l.p.devnum, 0u);
+	zassert_equal(rm_link_take_dropped(&l), DEVNUM);
+	zassert_equal(rm_link_take_dropped(&l), 0u);
+	zassert_false(rm_link_candidate(&l, now, DEVNUM));
+	zassert_true(rm_link_candidate(&l, now, DEVNUM + 1u));
+}
+
 ZTEST(rm_link, test_unpaired_input_refused)
 {
 	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 1u, NULL);

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/remote's radio half: src/main.c, and src/main_multi.c, unmodified on a
+# simulated radio. Reached by the ztest job's `-T app/apps/remote/tests`.
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - remote
+tests:
+  remote.radio: {}
+  remote.radio.multi:
+    extra_args: RM_MULTI=1

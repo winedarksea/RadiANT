@@ -86,6 +86,7 @@ enum ev_type {
 	EV_FAILED,
 	EV_NEXT_BLOCK,
 	EV_CLOSED,
+	EV_LOST,         /* back to search: whoever it finds next is asked */
 	EV_REOPEN,
 };
 
@@ -147,6 +148,9 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			break;
 		case RADIANT_WIRE_EVENT_CHANNEL_CLOSED:
 			e.type = EV_CLOSED;
+			break;
+		case RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH:
+			e.type = EV_LOST;
 			break;
 		default:
 			return;
@@ -327,6 +331,9 @@ static void exclude(uint16_t devnum)
 /* A page from the master: find out who it is while pairing, then hear it. */
 static void heard(int64_t now, const uint8_t *data, size_t len)
 {
+	if (ch_closing) {
+		return; /* what was queued before the close */
+	}
 	if (master == 0u) {
 		uint8_t type;
 		uint8_t tt;
@@ -334,8 +341,15 @@ static void heard(int64_t now, const uint8_t *data, size_t len)
 		if (radiant_ant_channel_id_get(RM_CH, &master, &type, &tt) != 0 || master == 0u) {
 			return;
 		}
+		if (link.p.devnum != 0u && master != link.p.devnum) {
+			/* lost and another one found: look for ours by number */
+			master = 0u;
+			channel_close();
+			return;
+		}
 #if defined(CONFIG_RADIANT_SEC_X25519)
-		if (link.state == RM_PAIRING && !rm_link_candidate(&link, now, master)) {
+		if (link.state == RM_PAIRING && link.p.devnum == 0u &&
+		    !rm_link_candidate(&link, now, master)) {
 			exclude(master);
 			master = 0u;
 			channel_close(); /* reopened by the loop, with the exclusion */
@@ -345,6 +359,25 @@ static void heard(int64_t now, const uint8_t *data, size_t len)
 	}
 	counts.heard++;
 	rm_link_hear(&link, now, master, data, len);
+}
+
+/* The pairer left its candidate (no window in time, or the wrong one): the
+ * channel still tracks it, so it is closed, and the loop opens it again with
+ * the exclusion. */
+static void leave_dropped(void)
+{
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	uint16_t devnum = rm_link_take_dropped(&link);
+
+	if (devnum == 0u) {
+		return;
+	}
+	exclude(devnum);
+	master = 0u;
+	if (ch_open && !ch_closing) {
+		channel_close();
+	}
+#endif
 }
 
 /* ── Buttons ────────────────────────────────────────────────────────────── */
@@ -573,6 +606,9 @@ static void rm_thread_fn(void *a, void *b, void *c)
 		case EV_CLOSED:
 			ch_closed(now);
 			break;
+		case EV_LOST:
+			master = 0u;
+			break;
 		case EV_REOPEN:
 			if (ch_open && !ch_closing) {
 				channel_close();
@@ -582,6 +618,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		}
 		rm_link_tick(&link, now);
+		leave_dropped();
 		want = rm_link_busy(&link) || now < linger_until;
 		rm_unlock();
 

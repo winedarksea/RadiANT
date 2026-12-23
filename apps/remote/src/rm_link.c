@@ -330,6 +330,7 @@ void rm_link_forget(struct rm_link *l)
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
+	l->dropped = 0u;
 #endif
 	memset(l->down, 0, sizeof(l->down));
 	persist(l);
@@ -552,8 +553,25 @@ bool rm_link_candidate(struct rm_link *l, int64_t now, uint16_t devnum)
 	return true;
 }
 
+uint16_t rm_link_take_dropped(struct rm_link *l)
+{
+	uint16_t devnum = l->dropped;
+
+	l->dropped = 0u;
+	return devnum;
+}
+
 static void pairer_state(struct rm_link *l, enum radiant_act_pair_state st)
 {
+	if (st == RADIANT_ACT_PAIRER_SEARCHING && l->state == RM_PAIRING &&
+	    l->p.devnum != 0u) {
+		/* the pairer left its candidate: any device number again, or
+		 * the next open would look for this one by its number */
+		l->dropped = l->p.devnum;
+		l->p.devnum = 0u;
+		l->p.have_session = 0u;
+		return;
+	}
 	if (st == RADIANT_ACT_PAIRER_FAILED || st == RADIANT_ACT_PAIRER_TABLE_FULL) {
 		if (l->state == RM_PAIRING || l->state == RM_JOINING) {
 			l->state = RM_FAILED;

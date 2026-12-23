@@ -151,6 +151,7 @@ struct rm_link {
 	struct radiant_act_pairer pairer;
 	bool pairer_on;
 	bool pairer_reply_out;
+	uint16_t dropped;        /* rm_link_take_dropped() */
 #endif
 	struct rm_io io;
 	const struct rm_control *controls;
@@ -228,6 +229,11 @@ int rm_link_pair(struct rm_link *l, int64_t now, uint8_t window, uint8_t kind,
 		 const uint8_t scalar[32], uint8_t device_type, uint16_t period);
 /* The search acquired a master: true when it is the one to pair with. */
 bool rm_link_candidate(struct rm_link *l, int64_t now, uint16_t devnum);
+/* The candidate the pairer has left since the last call (no window, or not
+ * the one wanted: 28.1.2), or 0. The caller puts it on the radio's exclusion
+ * list, closes the channel and opens it again: until then the channel stays
+ * on that master and no other can be found. Ask after every tick. */
+uint16_t rm_link_take_dropped(struct rm_link *l);
 #endif
 
 /* A message of the master tracked (8 bytes, or 16 for a tagged page). */

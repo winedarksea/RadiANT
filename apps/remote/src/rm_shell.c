@@ -27,7 +27,8 @@ struct link_view {
 	uint8_t device_type;
 	uint16_t devnum;
 	uint8_t slot;
-	uint16_t period;
+	uint16_t period;        /* the channel's, while it is open */
+	uint16_t message_period;
 	bool session_known;
 	uint32_t session_id;
 	uint32_t counter;
@@ -45,7 +46,8 @@ static void link_view(const struct rm_link *l, struct link_view *v)
 	v->device_type = l->p.device_type;
 	v->devnum = l->p.devnum;
 	v->slot = l->p.slot;
-	v->period = l->p.period;
+	v->period = rm_channel_period(&l->p, CONFIG_REMOTE_PERIOD);
+	v->message_period = l->p.period;
 	v->session_known = l->ctl_ready && l->ctl.have_session;
 	v->session_id = l->p.session_id;
 	v->counter = l->ctl_ready ? l->ctl.counter : 0u;
@@ -59,9 +61,10 @@ static void link_view(const struct rm_link *l, struct link_view *v)
 /* Not under the mutex. */
 static void print_link(const struct shell *sh, const struct link_view *v)
 {
-	shell_print(sh, "state %s; component 0x%02x #%u slot %u, period %u",
+	shell_print(sh, "state %s; component 0x%02x #%u slot %u, period %u "
+		    "(messages %u)",
 		    state_names[v->state < ARRAY_SIZE(state_names) ? v->state : 0],
-		    v->device_type, v->devnum, v->slot, v->period);
+		    v->device_type, v->devnum, v->slot, v->period, v->message_period);
 	shell_print(sh, "session %s%08x, next counter %u (reserved to %u)%s",
 		    v->session_known ? "" : "unknown, last ", v->session_id,
 		    v->counter, v->counter_end, v->has_root ? ", root held" : "");

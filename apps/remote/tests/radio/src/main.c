@@ -1,0 +1,483 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/remote/tests/radio - pairing with two gear changers of one type near
+ * the remote, on the application's own channel handling (main.c or
+ * main_multi.c). The simulated radio finds the first master on the air that
+ * the channel ID and the exclusion list let through, stays on it until the
+ * channel is closed or the master is gone for 8 slots, and reports what the
+ * radiant module reports. So a remote that does not close its channel, or
+ * does not give the radio the exclusion, never hears the second one: the
+ * bench fault of 2026-12-22 (4 of 5 pairings beside another gear changer).
+ *
+ * Provenance: this project's own specification (docs/radiant-actuator.md
+ * 13.1, 28.1.2). No ANT+ document was read for it.
+ */
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_core.h>
+#include <radiant/radiant_act_shifting.h>
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_profile_actuator.h>
+#include <radiant/radiant_wire.h>
+
+#include "rm_app.h"
+
+int remote_main(void);
+
+#define NEAR     14351u         /* found first */
+#define FAR      14206u
+#define CHANS    2u
+#define LIST_MAX 4u
+#define REFUSED  0x15u          /* any code that is not 0 */
+#define MISSES   8u             /* then back to search */
+
+struct comp {
+	struct radiant_act_core core;
+	struct radiant_act_shifting gc;
+	struct radiant_act_shifting_config sc;
+	struct radiant_act_config cfg;
+	bool on_air;
+	struct radiant_act_tx tx;
+};
+
+static struct comp comps[2];
+static uint32_t rng = 0x13579BDFu;
+
+static struct chan {
+	bool assigned;
+	bool open;
+	bool closing;
+	uint16_t devnum;
+	uint8_t type;
+	uint16_t period;
+	uint16_t list[LIST_MAX];
+	uint8_t list_n;         /* in use, an exclusion list */
+	struct comp *on;        /* the master tracked */
+	uint8_t misses;
+	uint8_t out[24];
+	uint8_t out_n;
+	bool out_whole;
+	uint32_t opens;
+	uint32_t most_excluded;
+} chans[CHANS];
+
+static uint32_t rnd(void *user, uint8_t bits)
+{
+	(void)user;
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return bits >= 32 ? rng : (rng & ((1u << bits) - 1u));
+}
+
+/* ── The radio the application calls ────────────────────────────────────── */
+
+radiant_ant_err_t radiant_ant_init(void)
+{
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t *key)
+{
+	(void)network;
+	(void)key;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_assign(uint8_t channel, uint8_t type, uint8_t network,
+					     uint8_t ext_assign)
+{
+	struct chan *c = &chans[channel];
+	uint32_t opens = c->opens;
+	uint32_t most = c->most_excluded;
+
+	(void)type;
+	(void)network;
+	(void)ext_assign;
+	if (c->assigned) {
+		return REFUSED;
+	}
+	memset(c, 0, sizeof(*c));
+	c->assigned = true;
+	c->opens = opens;
+	c->most_excluded = most;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_unassign(uint8_t channel)
+{
+	if (chans[channel].open) {
+		return REFUSED;
+	}
+	chans[channel].assigned = false;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_id_set(uint8_t channel, uint16_t device_number,
+					     uint8_t device_type, uint8_t trans_type)
+{
+	(void)trans_type;
+	chans[channel].devnum = device_number;
+	chans[channel].type = device_type;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_id_get(uint8_t channel, uint16_t *device_number,
+					     uint8_t *device_type, uint8_t *trans_type)
+{
+	const struct chan *c = &chans[channel];
+
+	*device_number = c->on != NULL ? c->on->cfg.devnum : c->devnum;
+	*device_type = c->type;
+	*trans_type = 5u;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_id_list_add(uint8_t channel, const uint8_t *device_id,
+					  uint8_t index)
+{
+	if (index >= LIST_MAX) {
+		return REFUSED;
+	}
+	chans[channel].list[index] = (uint16_t)(device_id[0] | (device_id[1] << 8));
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_id_list_config(uint8_t channel, uint8_t size, uint8_t inc_exc)
+{
+	if (size > LIST_MAX || inc_exc != 1u) {
+		return REFUSED;
+	}
+	chans[channel].list_n = size;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t period)
+{
+	chans[channel].period = period;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_radio_freq_set(uint8_t channel, uint8_t freq)
+{
+	(void)channel;
+	return freq == 57u ? 0 : REFUSED;
+}
+
+radiant_ant_err_t radiant_ant_channel_search_timeout_set(uint8_t channel, uint8_t timeout)
+{
+	(void)channel;
+	(void)timeout;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_open_with_offset(uint8_t channel, uint16_t offset)
+{
+	struct chan *c = &chans[channel];
+
+	(void)offset;
+	if (!c->assigned || c->open) {
+		return REFUSED;
+	}
+	c->open = true;
+	c->opens++;
+	c->most_excluded = MAX(c->most_excluded, c->list_n);
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_channel_close(uint8_t channel)
+{
+	if (!chans[channel].open || chans[channel].closing) {
+		return REFUSED;
+	}
+	chans[channel].closing = true;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t size,
+						     const uint8_t *data)
+{
+	struct chan *c = &chans[channel];
+
+	if (!c->open || c->closing || c->out_n != 0u || size != 8u) {
+		return REFUSED;
+	}
+	memcpy(c->out, data, 8u);
+	c->out_n = 8u;
+	c->out_whole = true;
+	return 0;
+}
+
+radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *data,
+				       uint8_t segment)
+{
+	struct chan *c = &chans[channel];
+	bool start = (segment & RADIANT_ANT_BURST_SEGMENT_START) != 0u;
+
+	if (!c->open || c->closing || start != (c->out_n == 0u) || c->out_n > 16u ||
+	    size != 8u) {
+		return REFUSED;
+	}
+	memcpy(&c->out[c->out_n], data, 8u);
+	c->out_n += 8u;
+	c->out_whole = (segment & RADIANT_ANT_BURST_SEGMENT_END) != 0u;
+	return 0;
+}
+
+/* ── The air ────────────────────────────────────────────────────────────── */
+
+static void event(uint8_t ch, uint8_t code)
+{
+	uint8_t d[3] = { ch, RADIANT_WIRE_MESG_EVENT_ID, code };
+	struct radiant_ant_msg m = { .id = RADIANT_WIRE_MESG_RESPONSE_EVENT_ID, .len = 3u,
+				     .data = d };
+
+	radiant_ant_on_message(&m);
+}
+
+static void message(uint8_t ch, const struct radiant_act_tx *tx)
+{
+	for (uint8_t i = 0; i < tx->npackets; i++) {
+		uint8_t d[9];
+		struct radiant_ant_msg m = { .id = RADIANT_WIRE_MESG_BROADCAST_DATA_ID,
+					     .len = 9u, .data = d };
+
+		d[0] = ch;
+		if (tx->npackets == 2u) {
+			m.id = RADIANT_WIRE_MESG_BURST_DATA_ID;
+			d[0] |= (uint8_t)(i << RADIANT_WIRE_BURST_HEADER_SEQ_SHIFT);
+			d[0] |= i == 1u ? RADIANT_WIRE_BURST_HEADER_LAST : 0u;
+		}
+		memcpy(&d[1], tx->packets[i], 8u);
+		radiant_ant_on_message(&m);
+	}
+}
+
+static bool excluded(const struct chan *c, uint16_t devnum)
+{
+	for (uint8_t i = 0; i < c->list_n; i++) {
+		if (c->list[i] == devnum) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void chan_slot(uint8_t ch)
+{
+	struct chan *c = &chans[ch];
+
+	if (c->closing) {
+		c->closing = false;
+		c->open = false;
+		c->on = NULL;
+		event(ch, RADIANT_WIRE_EVENT_CHANNEL_CLOSED);
+		return;
+	}
+	if (!c->open) {
+		return;
+	}
+	for (size_t i = 0; c->on == NULL && i < ARRAY_SIZE(comps); i++) {
+		struct comp *m = &comps[i];
+
+		if (m->on_air && m->core.device_type == c->type &&
+		    (c->devnum == 0u || c->devnum == m->cfg.devnum) &&
+		    !excluded(c, m->cfg.devnum)) {
+			c->on = m;
+			c->misses = 0u;
+		}
+	}
+	if (c->on == NULL) {
+		return;
+	}
+	if (!c->on->on_air) {
+		if (++c->misses >= MISSES) {
+			c->on = NULL;
+			event(ch, RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH);
+		}
+		return;
+	}
+	c->misses = 0u;
+	if (c->on->tx.npackets != 0u) {
+		message(ch, &c->on->tx);
+	}
+	if (c->out_whole) {
+		uint8_t n = c->out_n;
+
+		c->out_n = 0u;
+		c->out_whole = false;
+		(void)radiant_act_radiant_receive(&c->on->core, k_uptime_get(), c->out, n);
+		event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED);
+	}
+}
+
+static void slot(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(comps); i++) {
+		radiant_act_advance(&comps[i].core, k_uptime_get());
+		radiant_act_radiant_slot(&comps[i].core, k_uptime_get(), &comps[i].tx);
+	}
+	for (uint8_t ch = 0; ch < CHANS; ch++) {
+		chan_slot(ch);
+	}
+	k_sleep(K_USEC(8331));
+}
+
+static void run_ms(int64_t ms)
+{
+	for (int64_t end = k_uptime_get() + ms; k_uptime_get() < end;) {
+		slot();
+	}
+}
+
+static void comp_start(struct comp *m, uint16_t devnum)
+{
+	static const struct radiant_act_io io = { .random = rnd };
+
+	memset(m, 0, sizeof(*m));
+	radiant_act_shifting_config_defaults(&m->sc);
+	m->sc.gear_count = 12;
+	m->sc.gear = 4;
+	zassert_ok(radiant_act_shifting_init(&m->gc, &m->sc));
+	radiant_act_config_defaults(&m->cfg, RADIANT_ACT_KIND_GEAR_CHANGER);
+	radiant_act_shifting_configure(&m->sc, &m->cfg);
+	m->cfg.devnum = devnum;
+	m->cfg.has_radiant = true;
+	zassert_ok(radiant_act_core_init(&m->core, &m->cfg, &radiant_act_shifting_ops, &m->gc,
+					 &io, k_uptime_get()));
+	radiant_act_shifting_start(&m->core);
+	m->on_air = true;
+}
+
+static void window(struct comp *m, uint8_t which)
+{
+	zassert_ok(radiant_act_open_window(&m->core, k_uptime_get(), which, RADIANT_ACT_LOCAL));
+}
+
+/* ── The remote ─────────────────────────────────────────────────────────── */
+
+static enum rm_state state(uint16_t *devnum)
+{
+	const struct rm_link *l = rm_lock();
+	enum rm_state st = l->state;
+
+	*devnum = l->p.devnum;
+	rm_unlock();
+	return st;
+}
+
+/* The time `rm pair 67` takes to be ready, or -1. */
+static int64_t pair_ms(void)
+{
+	int64_t t0 = k_uptime_get();
+	uint16_t dn;
+
+	zassert_ok(rm_pair_start(RADIANT_ACT_SHIFTING_DEVICE_TYPE, false));
+	while (k_uptime_get() - t0 < 45000) {
+		enum rm_state st = state(&dn);
+
+		if (st == RM_READY) {
+			return k_uptime_get() - t0;
+		}
+		if (st == RM_FAILED) {
+			break;
+		}
+		slot();
+	}
+	return -1;
+}
+
+static void before(void *f)
+{
+	static bool started;
+
+	(void)f;
+	comp_start(&comps[0], NEAR);
+	comp_start(&comps[1], FAR);
+	if (!started) {
+		started = true;
+		(void)remote_main();
+	} else {
+		rm_forget();
+		run_ms(4000);           /* past the linger: closed */
+	}
+	for (uint8_t ch = 0; ch < CHANS; ch++) {
+		zassert_false(chans[ch].open, "channel %u open", ch);
+		chans[ch].opens = 0u;
+		chans[ch].most_excluded = 0u;
+	}
+}
+
+ZTEST_SUITE(rm_radio, NULL, NULL, before, NULL, NULL);
+
+/* The nearest has no window: it is left after 2.5 s, the radio is told, and
+ * the other one is paired in the same attempt. */
+ZTEST(rm_radio, test_a_master_without_a_window_is_left)
+{
+	uint32_t was = rm_radio_counts()->excluded;
+	int64_t ms;
+	uint16_t dn;
+
+	window(&comps[1], RADIANT_ACT_WINDOW_REMOTE);
+	ms = pair_ms();
+	(void)state(&dn);
+	printk("  paired after %d ms, %u opens\n", (int)ms, chans[0].opens);
+	zassert_true(ms >= 0, "not paired (on #%u)", dn);
+	zassert_true(ms < 30000, "%d ms", (int)ms);
+	zassert_equal(dn, FAR);
+	zassert_equal(chans[0].most_excluded, 1u, "the radio's own list");
+	zassert_equal(rm_radio_counts()->excluded - was, 1u);
+	zassert_equal(chans[0].period, RADIANT_ACT_PERIOD_AWAKE, "273 counts while open");
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
+	zassert_equal(radiant_act_used_slots(&comps[1].core), 1);
+}
+
+/* The nearest has the window of an app: its first frame 0 says so, and it is
+ * left there and then. */
+ZTEST(rm_radio, test_a_master_with_another_window_is_left)
+{
+	int64_t ms;
+	uint16_t dn;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_APP);
+	window(&comps[1], RADIANT_ACT_WINDOW_REMOTE);
+	ms = pair_ms();
+	(void)state(&dn);
+	printk("  paired after %d ms, %u opens\n", (int)ms, chans[0].opens);
+	zassert_true(ms >= 0 && ms < 30000, "%d ms (on #%u)", (int)ms, dn);
+	zassert_equal(dn, FAR);
+	zassert_equal(chans[0].most_excluded, 1u);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
+}
+
+/* The candidate fades for a second and the radio finds the other one: its
+ * messages are not the candidate's, and the pairing is made with the one
+ * that has the window. */
+ZTEST(rm_radio, test_a_lost_candidate_is_found_again)
+{
+	int64_t t0 = k_uptime_get();
+	uint16_t dn = 0;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_ok(rm_pair_start(RADIANT_ACT_SHIFTING_DEVICE_TYPE, false));
+	while (state(&dn) == RM_PAIRING && dn == 0u) {
+		slot();
+	}
+	zassert_equal(dn, NEAR);
+	run_ms(300);
+	comps[0].on_air = false;
+	run_ms(1000);
+	(void)state(&dn);
+	zassert_equal(dn, NEAR, "still the one it looks for");
+	zassert_true(chans[0].on == NULL, "it does not stay on the other one");
+	comps[0].on_air = true;
+	while (state(&dn) != RM_READY && k_uptime_get() - t0 < 30000) {
+		slot();
+	}
+	zassert_equal(state(&dn), RM_READY);
+	zassert_equal(dn, NEAR);
+	zassert_equal(radiant_act_used_slots(&comps[1].core), 0);
+}
