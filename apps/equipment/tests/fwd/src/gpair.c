@@ -3338,3 +3338,95 @@ ZTEST(eq_gpair, test_the_slot_that_may_be_followed_stays_until_the_end)
 		zassert_is_null(slot_at(&fa, first.slot), "no use any more");
 	}
 }
+
+/* ── A reset of the pairings (owner ruling 114) ─────────────────────────── */
+
+/* The rear was reset: it knows no group and no leftovers. The front still
+ * follows the slot nobody has the key of, until the rider groups again: then it
+ * follows the new one. Each reset leaves one slot at the front, and the front's
+ * own reset takes them all. */
+ZTEST(eq_gpair, test_regroup_after_a_rear_reset)
+{
+	struct eq_gpair_old rec;
+	uint8_t was;
+
+	group(&rec, NULL);
+	zassert_true(link_works(&rec, 5000));
+	for (uint8_t i = 1; i <= 3u; i++) {
+		was = rec.slot;
+		zassert_ok(radiant_act_forget_all(&rear.core, now));
+		memset(&gp, 0, sizeof(gp));
+		memset(&rec, 0, sizeof(rec));
+		memset(flash_left, 0, sizeof(flash_left));
+		flash_n = 0;
+		air(3000, false);
+		zassert_equal(follow(), was, "nothing else to follow");
+		group(&rec, NULL);
+		zassert_not_equal(rec.slot, was);
+		zassert_equal(follow(), rec.slot, "reset %u: the live rear", i);
+		zassert_true(link_works(&rec, 5000), "reset %u", i);
+		zassert_equal(radiant_act_used_slots(&fa.core), i + 1u);
+	}
+	zassert_ok(radiant_act_forget_all(&fa.core, now));
+	eq_gpair_follow_init(&gf);
+	zassert_equal(radiant_act_used_slots(&fa.core), 0);
+	zassert_equal(follow(), 0xFF, "no dead rear");
+	group(&rec, &rec);
+	zassert_equal(follow(), rec.slot);
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_true(link_works(&rec, 5000));
+}
+
+/* The front was reset: the rear's group is dead until the rider groups again,
+ * from the record it still has, whose slot number the new one may get. */
+ZTEST(eq_gpair, test_regroup_after_a_front_reset)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old second;
+
+	group(&first, NULL);
+	zassert_true(link_works(&first, 5000));
+	zassert_ok(radiant_act_forget_all(&fa.core, now));
+	eq_gpair_follow_init(&gf);
+	zassert_false(link_works(&first, 20000), "nobody has its slot");
+	zassert_equal(radiant_act_used_slots(&fa.core), 0);
+	regroup(&second, &first, false, EQ_GPAIR_GROUPED);
+	stored();
+	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+	zassert_equal(follow(), second.slot);
+	zassert_true(link_works(&second, 5000));
+	zassert_mem_equal(slot_at(&fa, second.slot)->k_slot, second.key, 16);
+}
+
+/* A reset of either in the middle of a grouping: it fails, or never took, and the
+ * next one makes one slot. */
+ZTEST(eq_gpair, test_reset_while_grouping)
+{
+	for (int64_t at = 100; at <= 4100; at += 200) {
+		for (int side = 0; side < 2; side++) {
+			struct eq_gpair_old rec;
+
+			before(NULL);
+			zassert_ok(radiant_act_open_window(&fa.core, now,
+							   RADIANT_ACT_WINDOW_APP,
+							   RADIANT_ACT_LOCAL));
+			zassert_ok(rear_button(&gp, NULL));
+			air(at, false);
+			if (side == 0) {
+				memset(&gp, 0, sizeof(gp));
+				flash_n = 0;
+			} else {
+				zassert_ok(radiant_act_forget_all(&fa.core, now));
+				eq_gpair_follow_init(&gf);
+				until_done(90000, false);
+				eq_gpair_kept(&gp);
+				eq_gpair_wipe(&gp);
+			}
+			air(30000, false);      /* a slot never confirmed goes */
+			group(&rec, NULL);
+			zassert_equal(follow(), rec.slot, "side %d at %d", side, (int)at);
+			zassert_true(link_works(&rec, 5000), "side %d at %d", side, (int)at);
+			zassert_true(radiant_act_used_slots(&fa.core) <= (side == 0 ? 2 : 1));
+		}
+	}
+}

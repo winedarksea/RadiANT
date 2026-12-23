@@ -448,6 +448,11 @@ static void lst_skip_fn(struct k_work *w)
 		}
 	}
 	(void)eq_lock();
+	if (core->window == RADIANT_ACT_WINDOW_APP) {
+		/* a rear is about to group: a search now would take the air of
+		 * the own beacon, which that rear looks for */
+		eq_fwd_skip_start(&lst_skip, eq_now());
+	}
 	act = eq_fwd_skip_check(&lst_skip, &lst_lock, mem.slot, eq_now(), dn,
 				&wait);
 	eq_unlock();
@@ -806,6 +811,14 @@ static int gp_window(bool start)
 		if (rc == 0) {
 			gp_joined = false;
 			gp_back = false;
+			if (lst_skip.n != 0u) {
+				/* the rear skipped may be the one to group with (it
+				 * was reset): no search for another meanwhile */
+				lst_skip.n = 0u;
+				eq_fwd_skip_start(&lst_skip, eq_now());
+				lst_unlocked = true;
+				(void)k_work_submit(&lst_lock_work);
+			}
 		}
 	} else {
 		radiant_act_close_window(&g->core, eq_now());

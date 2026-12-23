@@ -10,6 +10,8 @@ new slot goes then. TAKEOVER=20000000: another rear groups with the front.
 FILL=4: so many levers in the front's table too. STOP=2 or 3 with FILL=6: the
 rider stops the grouping when the old slot has lent its place, before or after the
 new one's Set Role; STOP2=1 with it: and the clean-up too.
+R_RESET=<us> or F_RESET=<us> removes every pairing there, as its button held for
+10 s; with R_REBOOT or F_REBOOT a little later the power goes in the middle.
 AWAKE=8000 sends both to standby after 8 s, OWN=<us> puts the front's slot
 elsewhere, V=1 prints every frame.
 

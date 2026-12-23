@@ -76,6 +76,24 @@ static bool once_at(uint64_t now, const char *name)
 	return true;
 }
 
+/* RESET=<us>: every pairing goes, as the button held for 10 s or `eq forget`. */
+static bool reset_now(uint64_t now)
+{
+	static bool done;
+	uint64_t at = pair_env("PAIR_RESET", 0);
+	int rc;
+
+	if (done || at == 0u || now < at || !first_boot) {
+		return false;
+	}
+	done = true;
+	rc = eq_reset(false);
+	printf("%c %u RESET rc %d, %u slots left\n", pair_rear ? 'R' : 'F', T_MS, rc,
+	       radiant_act_used_slots(&eq_lock()->core));
+	eq_unlock();
+	return true;
+}
+
 void pair_provision(void)
 {
 	first_boot = getenv("PAIR_T0") == NULL;
@@ -171,6 +189,14 @@ static void lever_run(void)
 		static uint8_t g_state, g_step;
 		static uint64_t g_t0;
 
+		if (reset_now(now)) {
+			/* the lever pairs again */
+			(void)eq_lock();
+			(void)radiant_act_open_window(core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
+						      RADIANT_ACT_LOCAL);
+			slot = radiant_act_ble_pair(core, eq_now(), addr);
+			eq_unlock();
+		}
 		if (group_now(now, 0u)) {
 			g_t0 = now;
 			printf("R %u GROUP rc %d\n", T_MS, gp_start());
@@ -340,15 +366,9 @@ void pair_run(void)
 	for (uint64_t report = 0;;) {
 		uint64_t now = pair_now();
 
+		(void)reset_now(now);
 		if (group_now(now, 500000u)) {
-			int rc = radiant_act_open_window(&eq_lock()->core, eq_now(),
-							 RADIANT_ACT_WINDOW_APP,
-							 RADIANT_ACT_LOCAL);
-
-			gp_joined = false;
-			eq_unlock();
-			eq_kick();
-			printf("F %u window rc %d\n", T_MS, rc);
+			printf("F %u window rc %d\n", T_MS, gp_window(true));
 		}
 		(void)eq_lock();
 		if (once_at(now, "PAIR_TAKEOVER")) {
