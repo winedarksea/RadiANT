@@ -919,6 +919,8 @@ int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now);
 bool radiant_act_forget_refused(struct radiant_act_core *c, radiant_act_ms_t now);
 int radiant_act_open_window(struct radiant_act_core *c, radiant_act_ms_t now,
 			    uint8_t window, uint8_t slot);
+/* The window ends now, as at its time. Nothing when none is open. */
+void radiant_act_close_window(struct radiant_act_core *c, radiant_act_ms_t now);
 void radiant_act_confirm_stationary(struct radiant_act_core *c,
 				    radiant_act_ms_t now);
 /* An activity source: 1 active, 0 stationary, -1 no fresh source. */

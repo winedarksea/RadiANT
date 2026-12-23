@@ -1502,6 +1502,14 @@ int radiant_act_open_window(struct radiant_act_core *c, radiant_act_ms_t now,
 	return 0;
 }
 
+void radiant_act_close_window(struct radiant_act_core *c, radiant_act_ms_t now)
+{
+	c->now = now;
+	if (c->window != RADIANT_ACT_WINDOW_CLOSED) {
+		close_window(c);
+	}
+}
+
 static struct radiant_act_slot *find_identity(struct radiant_act_core *c,
 					      uint8_t transport, uint8_t id_type,
 					      const uint8_t *id)
@@ -5932,6 +5940,12 @@ int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now)
 		}
 	}
 	c->s28.freeing = false;
+	if (c->map_used != 0u) {
+		/* of a slot whose removal was stored and the map's was not */
+		c->map_used = 0u;
+		memset(c->input_map, 0xFF, sizeof(c->input_map));
+		nvm(c, RADIANT_ACT_NVM_INPUT_MAP, 0);
+	}
 	memset(&c->tagged_q, 0, sizeof(c->tagged_q)); /* nobody has the keys */
 	if (c->removed_key_valid) {
 		radiant_sec_key_destroy(&c->removed_k_sess);
