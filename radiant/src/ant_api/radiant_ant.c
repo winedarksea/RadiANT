@@ -1459,26 +1459,38 @@ radiant_ant_err_t radiant_ant_reply_stats_get(uint8_t channel, struct radiant_an
 }
 #endif /* CONFIG_RADIANT_ACK_FAULTS */
 
-static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t *at);
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+static bool api_xfer_t_sync_after(uint8_t ch, radiant_time_t after, radiant_time_t *at);
+#define api_xfer_t_sync_for(ch, at) api_xfer_t_sync_after((ch), 0u, (at))
+#else
+static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at);
+#endif
 
 /* Retry point for a slave's burst packet 0: the master's next reply window,
  * or NEVER when none can be reached (the transfer then ends). */
 #if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 static radiant_time_t api_xfer_retry_t_sync(void *ctx, radiant_time_t after)
 {
-#else
-static radiant_time_t api_xfer_retry_t_sync(void *ctx)
-{
-	const radiant_time_t after = 0u;
-#endif
 	uint8_t ch = (uint8_t)(uintptr_t)ctx;
 	radiant_time_t at;
 
-	if (!api_ch_valid(ch) || !api_xfer_t_sync_for(ch, after, &at)) {
+	if (!api_ch_valid(ch) || !api_xfer_t_sync_after(ch, after, &at)) {
 		return RADIANT_TIME_NEVER;
 	}
 	return at;
 }
+#else
+static radiant_time_t api_xfer_retry_t_sync(void *ctx)
+{
+	uint8_t ch = (uint8_t)(uintptr_t)ctx;
+	radiant_time_t at;
+
+	if (!api_ch_valid(ch) || !api_xfer_t_sync_for(ch, &at)) {
+		return RADIANT_TIME_NEVER;
+	}
+	return at;
+}
+#endif
 
 /*
  * Ends an unfinished inbound burst: EVENT_TRANSFER_RX_FAILED (0x04) to the host, and
@@ -5957,7 +5969,11 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  */
 #define API_XFER_SLIP_MAX 16u
 
-static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t *at)
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
+static bool api_xfer_t_sync_after(uint8_t ch, radiant_time_t after, radiant_time_t *at)
+#else
+static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
+#endif
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
 	radiant_time_t                   slot = radiant_channel_next_slot(ch);
@@ -5992,8 +6008,6 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t
 	if (earliest <= after) {
 		earliest = after + 1u;
 	}
-#else
-	ARG_UNUSED(after);
 #endif
 
 	if (slot < earliest &&
@@ -6250,7 +6264,7 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 	}
 	radiant_time_t at;
 
-	if (!api_xfer_t_sync_for(channel, 0u, &at)) {
+	if (!api_xfer_t_sync_for(channel, &at)) {
 		api_stats.xfer_no_slot++;
 		radiant_event_crit_exit(key);
 		k_mutex_unlock(&api_lock);
@@ -6335,7 +6349,7 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	 * search left running: the caller offers it again. A busy engine
 	 * refuses a START itself, whatever the instant. */
 	if ((segment & RADIANT_ANT_BURST_SEGMENT_START) != 0u &&
-	    !api_xfer_t_sync_for(channel, 0u, &at) && was_idle) {
+	    !api_xfer_t_sync_for(channel, &at) && was_idle) {
 		api_stats.xfer_no_slot++;
 		radiant_event_crit_exit(key);
 		k_mutex_unlock(&api_lock);
