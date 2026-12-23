@@ -1805,6 +1805,7 @@ static struct radiant_act_proc *session_command(struct radiant_act_core *c,
 			s->has_desc_rev = true;
 			s->desc_rev = s->desc[0][1];
 			s->desc_held = true;
+			nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
 			c->state_rev++;
 			if (c->kind != NULL && c->kind->on_description != NULL) {
 				c->kind->on_description(c, s);
@@ -4376,6 +4377,7 @@ static void s28_slot_removed(struct radiant_act_core *c,
 static void s28_confirm(struct radiant_act_core *c, struct radiant_act_slot *s)
 {
 	s->pending = false;
+	nvm(c, RADIANT_ACT_NVM_SLOT, s->index); /* once per pairing */
 	c->s28.completed++;
 	if (c->s28.win != RADIANT_ACT_WIN_NONE && c->s28.has_slot &&
 	    c->s28.slot == s->index) {

@@ -628,6 +628,44 @@ ZTEST(eq_glue, test_slot_record_survives_power_cycle)
 	zassert_equal(radiant_act_used_slots(&g.core), 1);
 }
 
+/* 28.1.6: a slot stored while it was pending is freed by the reset, its 10 s
+ * being gone with the RAM. That is no removal: the root is not rotated
+ * (28.2.5). A confirmed one comes back with its description. */
+ZTEST(eq_glue, test_pending_slot_is_freed_by_a_reset)
+{
+	static const uint8_t K_NEW[16] = { 0x77, 1, 2, 3 };
+	struct eq_nvm_slot rec;
+	struct eq_nvm_slot conf;
+	uint32_t generation;
+	int s;
+
+	start(0, 0);
+	s = radiant_act_pair_radiant(&g.core, now, K_NEW, RADIANT_ACT_ROUTE_APP,
+				     RADIANT_ACT_ROLE_RIDER, true);
+	zassert_true(s >= 0);
+	eq_nvm_slot_pack(&g.core.slots[s], &rec);
+	zassert_equal(rec.pending, 1);
+	conf = rec;
+	conf.pending = 0;
+	conf.has_desc_rev = 1;
+	conf.desc_rev = 3;
+
+	start(0, 0);
+	g.core.s28.x_auth = true;
+	generation = g.core.s28.generation;
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_equal(radiant_act_used_slots(&g.core), 0, "freed");
+	zassert_false(g.core.slots[s].has_key);
+	zassert_equal(g.core.s28.generation, generation, "not a removal");
+	eq_nvm_slot_pack(&g.core.slots[s], &rec);
+	zassert_equal(rec.used, 0, "and stored as empty next");
+
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &conf));
+	zassert_equal(radiant_act_used_slots(&g.core), 1);
+	zassert_true(g.core.slots[s].desc_held);
+	zassert_equal(g.core.slots[s].desc_rev, 3);
+}
+
 /* The retained block: after a warm reset the session id and the counters
  * resume, so the controller's next command verifies with no page 48. */
 ZTEST(eq_glue, test_retained_session_resumes)

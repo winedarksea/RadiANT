@@ -161,6 +161,11 @@ void eq_store_apply(struct radiant_act_core *c)
 		    eq_nvm_slot_apply(c, i, &loaded.slots[i]) != 0) {
 			LOG_WRN("settings: slot %u not restored", i);
 		}
+		if ((loaded.slots_have & BIT(i)) != 0u && loaded.slots[i].used != 0u &&
+		    loaded.slots[i].pending != 0u) {
+			LOG_WRN("settings: slot %u was never confirmed, freed", i);
+			(void)eq_store_note(NULL, RADIANT_ACT_NVM_SLOT, i);
+		}
 	}
 	if (loaded.params_have) {
 		note_apply("eq/params", eq_nvm_params_apply(c, &loaded.params));

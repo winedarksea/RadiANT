@@ -256,14 +256,16 @@ int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
 	s = &c->slots[index];
 	memset(s, 0, sizeof(*s));
 	s->index = index;
-	if (!r->used) {
+	if (!r->used || r->pending != 0u) {
+		/* a pending slot's 10 s and its window went with the RAM: freed
+		 * unconfirmed, which is no removal and rotates no root (28.1.6,
+		 * 28.2.5) */
 		return 0;
 	}
 	s->used = true;
 	s->role = r->role;
 	s->transport = r->transport;
 	s->route = r->route;
-	s->pending = r->pending != 0u;
 	s->has_key = r->has_key != 0u;
 	s->id_type = r->id_type;
 	memcpy(s->k_slot, r->k_slot, sizeof(s->k_slot));
@@ -274,6 +276,7 @@ int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
 	s->desc_have = r->desc_have;
 	s->has_desc_rev = r->has_desc_rev != 0u;
 	s->desc_rev = r->desc_rev;
+	s->desc_held = s->has_desc_rev; /* page 53's bit 6 */
 	s->battery = r->battery;
 	s->battery_status = r->battery_status;
 	s->last_used = c->now;

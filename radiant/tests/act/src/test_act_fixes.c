@@ -36,6 +36,9 @@ static struct {
 	uint32_t rng;
 	int xauth_writes;
 	int other_writes;
+	int slot_writes;
+	bool slot_pending;  /* the slot as the last of them would store it */
+	bool slot_desc;
 	bool fail_xauth;
 	int scalars;
 	int scalar_rc;
@@ -54,7 +57,11 @@ static uint32_t rnd(void *user, uint8_t bits)
 static int nvm(void *user, uint8_t record, uint8_t index)
 {
 	(void)user;
-	(void)index;
+	if (record == RADIANT_ACT_NVM_SLOT) {
+		f.slot_writes++;
+		f.slot_pending = f.core.slots[index].pending;
+		f.slot_desc = f.core.slots[index].has_desc_rev;
+	}
 	if (record == RADIANT_ACT_NVM_XAUTH) {
 		f.xauth_writes++;
 		return f.fail_xauth ? -EIO : 0;
@@ -427,6 +434,80 @@ ZTEST(act_fixes, test_age_before_opcode_checks)
 	p = run(sp, sizeof(sp), 0);
 	zassert_equal(p->state, RADIANT_ACT_REJECTED);
 	zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
+}
+
+/* A pending slot and its controller, session known, nothing sent yet. */
+static void pending_controller(void)
+{
+	int slot;
+
+	start(false);
+	slot = radiant_act_pair_radiant(&f.core, f.now, K_A, RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_RIDER, true);
+	zassert_true(slot >= 0, "pair %d", slot);
+	radiant_act_ctl_init(&f.ctl, K_A, (uint8_t)slot, f.core.device_type,
+			     f.cfg.devnum, 0, NULL);
+	zassert_ok(radiant_act_ctl_set_session(&f.ctl, f.core.session_id));
+}
+
+/* 28.1.6: the confirmation is stored (a slot stored as pending is refused
+ * everything after a reboot), and so is the description when it is whole;
+ * a second Request Control and an input store nothing. */
+ZTEST(act_fixes, test_confirmed_slot_is_stored)
+{
+	static const uint8_t rc[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 90, 0 };
+	static const uint8_t rc_rev[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 5, 90, 0 };
+	static const uint8_t head[] = { RADIANT_ACT_OP_DESCRIBE, 0, 5, 1u << 2,
+					255, 0, 0, 0 };
+	static const uint8_t ctls[] = { RADIANT_ACT_OP_DESCRIBE, 1, 0,
+					RADIANT_ACT_FN_INCREASE, 0xFF, 0xFF, 0xFF, 0xFF };
+	static const uint8_t ident[] = { RADIANT_ACT_OP_DESCRIBE, 7, 1, 2, 3, 4,
+					 0xFF, 0xFF };
+	uint8_t frame[8];
+	uint32_t n;
+	int w;
+
+	pending_controller();
+	w = f.slot_writes;
+	zassert_equal(run(rc_rev, sizeof(rc_rev), 0)->reason,
+		      RADIANT_ACT_R_NOT_CONFIGURED);
+	zassert_equal(f.slot_writes, w + 1, "confirmed whatever its result");
+	zassert_false(f.slot_pending);
+
+	(void)run(head, sizeof(head), 0);
+	(void)run(ctls, sizeof(ctls), 0);
+	zassert_equal(f.slot_writes, w + 1, "a part of it is not stored");
+	(void)run(ident, sizeof(ident), 0);
+	zassert_equal(f.slot_writes, w + 2);
+	zassert_true(f.slot_desc);
+
+	zassert_equal(run(rc_rev, sizeof(rc_rev), 0)->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(run(rc, sizeof(rc), 0)->state, RADIANT_ACT_COMPLETED);
+	zassert_ok(radiant_act_ctl_ri(&f.ctl, f.now, 0, RADIANT_ACT_ACTION_PRESSED, 1,
+				      0, frame, &n));
+	(void)radiant_act_radiant_receive(&f.core, f.now, frame, 8);
+	zassert_equal(f.slot_writes, w + 2, "no write per command or press");
+}
+
+/* The same when that Request Control came too late to run. */
+ZTEST(act_fixes, test_slot_confirmed_by_an_expired_request_is_stored)
+{
+	static const uint8_t rc[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 90, 0 };
+	uint8_t burst[24];
+	uint32_t n;
+	struct radiant_act_proc *p;
+	int w;
+
+	pending_controller();
+	w = f.slot_writes;
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, rc, sizeof(rc), 1, burst, &n));
+	step_to(f.now + 50);
+	zassert_ok(radiant_act_ctl_retransmit(&f.ctl, f.now, n, burst));
+	p = radiant_act_radiant_receive(&f.core, f.now, burst, 24);
+	zassert_not_null(p);
+	zassert_equal(p->state, RADIANT_ACT_EXPIRED);
+	zassert_equal(f.slot_writes, w + 1);
+	zassert_false(f.slot_pending);
 }
 
 /* R-D 3: Set Parameter's value is the length its type fixes. */

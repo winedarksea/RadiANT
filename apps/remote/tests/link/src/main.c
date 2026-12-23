@@ -93,9 +93,41 @@ static const struct rm_io RM_IO = {
 	.send_frame = send_frame, .send_burst = send_burst, .persist = persist,
 };
 
+/* The component's slot records in flash, written as eq_store.c does: the
+ * core only notes the record, and it is packed after (component_store()). */
+static struct {
+	struct eq_nvm_slot slot[RADIANT_ACT_SLOTS];
+	uint32_t have;
+	uint32_t dirty;
+	int writes;
+} flash;
+
+static int component_note(void *user, uint8_t record, uint8_t index)
+{
+	(void)user;
+	if (record == RADIANT_ACT_NVM_SLOT) {
+		flash.dirty |= BIT(index);
+	}
+	return 0;
+}
+
+static void component_store(void)
+{
+	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
+		if ((flash.dirty & BIT(i)) != 0u) {
+			eq_nvm_slot_pack(&g.core.slots[i], &flash.slot[i]);
+			flash.have |= BIT(i);
+			flash.writes++;
+		}
+	}
+	flash.dirty = 0u;
+}
+
 static void component_start(void)
 {
-	static const struct radiant_act_io io = { .random = rnd };
+	static const struct radiant_act_io io = {
+		.random = rnd, .nvm_write = component_note,
+	};
 	struct radiant_act_config cfg;
 
 	eq_glue_config(&eq_kind, &cfg);
@@ -148,6 +180,7 @@ static void period(bool remote_listens)
 			rm_link_sent(&l, now, true);
 		}
 	}
+	component_store();
 	now += PERIOD_MS;
 	radiant_act_advance(&g.core, now);
 	rm_link_tick(&l, now);
@@ -199,6 +232,7 @@ static void before(void *f)
 {
 	(void)f;
 	memset(&air, 0, sizeof(air));
+	memset(&flash, 0, sizeof(flash));
 	pair_side = 0u;
 	now = 1000;
 	component_start();
@@ -331,6 +365,62 @@ ZTEST(rm_link, test_new_session_at_component)
 		      stub_state()->position, air.sent_frames);
 	zassert_ok(press(0, 0));
 	zassert_equal(stub_state()->position, 1, "the next input runs, once");
+}
+
+/* The component restarts with what it stored. */
+static void component_reboot(void)
+{
+	component_start();
+	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
+		if ((flash.have & BIT(i)) != 0u) {
+			zassert_ok(eq_nvm_slot_apply(&g.core, i, &flash.slot[i]));
+		}
+	}
+}
+
+/* A remote paired in a window works after the component's reboot, from the
+ * record the component stored itself (bench, 2026-12-22: stored as pending,
+ * it refused every press for ever). Presses store nothing. */
+ZTEST(rm_link, test_paired_remote_survives_a_component_reboot)
+{
+	int writes;
+
+	pair();
+	zassert_false(flash.slot[l.p.slot].pending, "stored as confirmed");
+	zassert_equal(flash.slot[l.p.slot].desc_rev, 1);
+	writes = flash.writes;
+	zassert_ok(press(0, 0));
+	zassert_equal(flash.writes, writes, "no write per press");
+
+	component_reboot();
+	(void)press(0, 0);              /* finds the new session (ruling 23) */
+	periods(20);
+	zassert_equal(l.state, RM_READY);
+	zassert_false(l.rejoin, "Request Control answered");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "the press runs");
+}
+
+/* A component that lost the description, or stored the slot without it
+ * (firmware before 2026-12-22): *not configured*, and the remote describes
+ * itself again (16.4), at each such restart. */
+ZTEST(rm_link, test_description_goes_again_when_the_component_lost_it)
+{
+	pair();
+	for (int i = 0; i < 2; i++) {
+		struct eq_nvm_slot *r = &flash.slot[l.p.slot];
+
+		memset(r->desc, 0, sizeof(r->desc));
+		r->desc_have = 0;
+		r->has_desc_rev = 0;
+		component_reboot();
+		(void)press(0, 0);
+		periods(40);
+		zassert_equal(l.state, RM_READY, "%d: state %d", i, l.state);
+		zassert_true(g.core.slots[l.p.slot].has_desc_rev);
+		zassert_ok(press(0, 0));
+		zassert_equal(stub_state()->position, 1);
+	}
 }
 
 /* Ruling 23: a press known not to have run goes again. The radio refused
