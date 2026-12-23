@@ -168,7 +168,7 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
  * 2026-12-23): the joining ends, and eq_glue_silent_window() ends the window. No
  * living one is silent that long: the core drops a part of a key set after 2 s,
  * so an exchange that succeeds has no longer gap, and a step of the join is sent
- * every second and given up after 4. */
+ * twice a second and given up after 4 s. */
 #define EQ_GLUE_SILENT_MS 10000
 uint8_t eq_glue_every(struct eq_glue *g);
 /* An answer to the coordinator, sent on this channel, was acknowledged. It goes on
@@ -183,8 +183,8 @@ void eq_glue_tagged_done(struct eq_glue *g, int64_t now, const struct radiant_ac
  * once the window has been without room for EQ_GLUE_SILENT_MS: nobody can pair in it,
  * and who asks meets frame 0 at the standby rate too.) True:
  * a key exchange began in this window (page 61), or a coordinator removed slots of
- * its own to make room for one, and nothing of it came for EQ_GLUE_SILENT_MS, and the window is closed now, as at its time. A window in
- * which none began keeps its whole time, as does one for remotes. */
+ * its own to make room for one, and nothing of it came for EQ_GLUE_SILENT_MS, and
+ * the window is closed now, as at its time. A window in which none began keeps its whole time, as does one for remotes. */
 bool eq_glue_silent_window(struct eq_glue *g, int64_t now);
 /* The controller that joins has its role: EQ_GLUE_OWN_MS more, no longer. */
 void eq_glue_joined(struct eq_glue *g, int64_t now);

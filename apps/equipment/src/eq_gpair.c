@@ -676,6 +676,7 @@ static void next_step(struct eq_gpair *g, uint8_t step)
 {
 	g->step = step;
 	g->step_out = false;
+	g->step_now = false;
 	g->step_tries = 0;
 	g->step_procs = 0;
 	g->resend = false;
@@ -1006,7 +1007,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		return (uint8_t)len;
 	}
 	if (g->step_out) {
-		if (now - g->step_t < retry_ms(g)) {
+		if (!g->step_now && now - g->step_t < retry_ms(g)) {
 			return 0u;
 		}
 		if (g->step_tries >= EQ_GPAIR_STEP_TRIES ||
@@ -1044,7 +1045,10 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 			g->step_t0 = now; /* a new procedure is the same step */
 		}
 	}
-	g->step_t = now;
+	if (!g->step_now) {
+		g->step_t = now;
+	}
+	g->step_now = false;
 	g->step_tries++;
 	g->out = true;
 	g->out_pair = false;
@@ -1077,9 +1081,10 @@ void eq_gpair_refused(struct eq_gpair *g, int64_t now)
 
 	eq_gpair_sent(g, now, false);
 	if (step && g->step_out && g->step_tries != 0u) {
-		/* never on the air: no try, and the same bytes at the next slot */
+		/* never on the air: no try, and the same bytes at the next slot.
+		 * The later tries keep their times */
 		g->step_tries--;
-		g->step_t = now - retry_ms(g);
+		g->step_now = true;
 	}
 }
 
@@ -1266,6 +1271,13 @@ enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 		    (f->proven != 0u || f->prev == 0xFFu)) {
 			f->prev = f->cur;
 			f->prev_id = f->cur_id;
+			f->guess = (f->guess & EQ_GPAIR_GUESS_CUR) != 0u
+					   ? EQ_GPAIR_GUESS_PREV : 0u;
+		}
+		f->guess &= EQ_GPAIR_GUESS_PREV;
+		if ((fresh & (fresh - 1u)) != 0u) {
+			f->guess |= EQ_GPAIR_GUESS_CUR; /* several at once: a table
+							 * from before the record */
 		}
 		f->cur = i;
 		f->cur_id = c->slots[i].key_id;
@@ -1275,9 +1287,18 @@ enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 	if (!lost) {
 		return EQ_GPAIR_F_SAME;
 	}
+	if (f->guess == EQ_GPAIR_GUESS_CUR && mask != 0u) {
+		f->cur = 0u;            /* one of the others, then */
+		while (((mask >> f->cur) & 1u) == 0u) {
+			f->cur++;
+		}
+		f->cur_id = c->slots[f->cur].key_id;
+		return EQ_GPAIR_F_BACK;
+	}
+	f->guess = f->guess == EQ_GPAIR_GUESS_PREV ? EQ_GPAIR_GUESS_CUR : 0u;
 	f->cur = f->prev;
 	f->cur_id = f->prev_id;
-	f->proven = f->prev != 0xFFu ? 1u : 0u;
+	f->proven = f->prev != 0xFFu && f->guess == 0u ? 1u : 0u;
 	f->prev = 0xFFu;
 	return f->cur != 0xFFu ? EQ_GPAIR_F_BACK : EQ_GPAIR_F_NONE;
 }
@@ -1289,5 +1310,18 @@ bool eq_gpair_follow_proven(struct eq_gpair_follow *f)
 	}
 	f->proven = 1u;
 	f->prev = 0xFFu;
+	f->guess = 0u;
+	return true;
+}
+
+bool eq_gpair_follow_use(struct eq_gpair_follow *f, const struct radiant_act_core *c,
+			 uint8_t slot)
+{
+	if ((f->guess & EQ_GPAIR_GUESS_CUR) == 0u || slot == f->cur || slot >= 16u ||
+	    ((f->seen >> slot) & 1u) == 0u) {
+		return false;
+	}
+	f->cur = slot;
+	f->cur_id = c->slots[slot].key_id;
 	return true;
 }

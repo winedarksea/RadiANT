@@ -737,6 +737,19 @@ static void mem_proven(void)
 	}
 }
 
+/* `p` ran, verified under its slot's key, while the slot followed was a guess: that
+ * rear is the primary. Its channel is the one tracked, so nothing is searched again.
+ * Under the core lock. */
+static void mem_decided(struct radiant_act_core *c, const struct radiant_act_proc *p)
+{
+	if (p != NULL && p->has_counter && eq_gpair_follow_use(&gp_f, c, p->slot)) {
+		mem.slot = gp_f.cur;    /* what waits to go up stays */
+		radiant_act_shifting_set_primary_slot(c, gp_f.cur);
+		LOG_INF("gear grouping: the primary's slot is %u, by its command",
+			mem.slot);
+	}
+}
+
 static int gp_f_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			void *cb_arg, void *param)
 {
@@ -756,6 +769,10 @@ static void mem_restore(struct radiant_act_core *c)
 {
 	(void)settings_load_subtree_direct("eq/gfol", gp_f_load_cb, NULL);
 	gp_f_store = eq_gpair_follow(&gp_f, c) != EQ_GPAIR_F_SAME;
+	/* several, and none known: the one the rear was last heard on */
+	if (lst_lock.devnum != 0u) {
+		(void)eq_gpair_follow_use(&gp_f, c, lst_lock.slot);
+	}
 	gp_rev = c->state_rev;
 	if (gp_f.prev != 0xFFu && lst_lock.devnum != 0u &&
 	    lst_lock.slot == gp_f.prev) {
@@ -852,6 +869,9 @@ static void mem_from(uint16_t dn)
 		      (dn == 0u || eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) != dn);
 	mem.unlocked = lst_open_dn == 0u &&
 		       eq_fwd_lock_devnum(&lst_lock, mem.slot, 0u) == 0u;
+#if defined(GPAIR_FRONT)
+	mem.guess = (gp_f.guess & EQ_GPAIR_GUESS_CUR) != 0u;
+#endif
 }
 
 /* It gave `p`, NULL: nothing (under the core lock). */
@@ -861,6 +881,7 @@ static void mem_ran(struct eq_glue *g, const struct radiant_act_proc *p, uint16_
 		eq_retain();
 		eq_kick();
 #if defined(GPAIR_FRONT)
+		mem_decided(&g->core, p);
 		if (p->slot == mem.slot) {
 			mem_proven();
 		}

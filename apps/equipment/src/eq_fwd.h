@@ -403,6 +403,9 @@ struct eq_fwd_member {
 	 * 48 goes up, so that no old rear shows this front as its own. */
 	bool strange;
 	bool unlocked;
+	/* `slot` is a guess among several (eq_gpair.h): the commands of any
+	 * coordinator slot run, and the caller follows the first one's. */
+	bool guess;
 	uint8_t burst[24];
 	uint8_t burst_n;        /* packets held */
 	/* Commands in parts: two copies side by side. */

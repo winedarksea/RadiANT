@@ -108,8 +108,8 @@ extern "C" {
 
 /* A step of the join with no verified answer is sent again after this, at
  * most EQ_GPAIR_STEP_TRIES times in all. */
-#define EQ_GPAIR_STEP_RETRY_MS 1000
-#define EQ_GPAIR_STEP_TRIES    4u
+#define EQ_GPAIR_STEP_RETRY_MS 500
+#define EQ_GPAIR_STEP_TRIES    8u
 /* A step's maximum age covers all its tries: a retransmission carries the
  * age so far, and one past the maximum is refused *expired*. */
 #define EQ_GPAIR_STEP_MAX_AGE_MS 5000
@@ -136,7 +136,7 @@ extern "C" {
 #define EQ_GPAIR_AT_ONCE_SILENT_MS 1000
 /* A step of it goes again after this: the front sends every own slot for a second
  * only (EQ_GLUE_GONE_MS), and one whose answer was lost is not answered again. */
-#define EQ_GPAIR_AT_ONCE_RETRY_MS  250
+#define EQ_GPAIR_AT_ONCE_RETRY_MS  125
 /* Room was made: *no room* in the window's frame 0 is not believed for this long. */
 #define EQ_GPAIR_ROOM_STALE_MS     1000
 /* A front the rear is no longer grouped with has to be found first: this long,
@@ -227,6 +227,7 @@ struct eq_gpair {
 	bool old_kept;          /* the old slot is a leftover now (ruling 102) */
 	uint8_t step;
 	bool step_out;
+	bool step_now;          /* refused by the radio: at the next page */
 	uint32_t step_counter;
 	int64_t step_t;         /* the last try */
 	int64_t step_t0;        /* the first try */
@@ -382,7 +383,13 @@ const char *eq_gpair_state_name(enum eq_gpair_state s);
  * heard, no older slot is followed again, whatever becomes of the new one.
  *
  * Stored as it is (settings "eq/gfol"), so a restart changes nothing: without
- * it the lowest slot was followed after one, which could be an old rear's. */
+ * it the lowest slot was followed after one, which could be an old rear's.
+ *
+ * A front updated from such a version may hold several of those slots, and nothing
+ * says which one its rear uses. `guess`: it follows one, and the first command that is
+ * verified under any of them decides (eq_gpair_follow_use()). */
+#define EQ_GPAIR_GUESS_CUR  1u
+#define EQ_GPAIR_GUESS_PREV 2u
 struct eq_gpair_follow {
 	uint16_t seen;          /* the coordinator slots known, a bit each */
 	uint8_t cur;            /* followed, 0xFF none */
@@ -390,7 +397,8 @@ struct eq_gpair_follow {
 	uint32_t cur_id;        /* their key ids: an index is given out again */
 	uint32_t prev_id;
 	uint8_t proven;         /* the primary was heard under `cur` */
-	uint8_t reserved[3];
+	uint8_t guess;          /* EQ_GPAIR_GUESS_*; 0 in a record without it */
+	uint8_t reserved[2];
 };
 enum eq_gpair_followed {
 	EQ_GPAIR_F_SAME = 0,
@@ -405,6 +413,10 @@ enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 /* A command under slot `cur` was verified on the primary's own channel: true
  * when that is new (store it). */
 bool eq_gpair_follow_proven(struct eq_gpair_follow *f);
+/* While `cur` is a guess: slot `slot` is a primary's too, and the likelier one. True
+ * when it is followed now, still as a guess (eq_gpair_follow_proven()). */
+bool eq_gpair_follow_use(struct eq_gpair_follow *f, const struct radiant_act_core *c,
+			 uint8_t slot);
 
 #ifdef __cplusplus
 }

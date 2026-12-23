@@ -585,6 +585,15 @@ at all. The rules now:
   only. A slot of another rear may still be in its table. That rear's shifts,
   Set Role and Request Control are refused, *not permitted*, so two rears never
   command one front. The old slot can do one thing: remove itself.
+- **A front with several slots and no record of the one it follows** (2026-12-23):
+  one updated from a version before `eq/gfol`, whose table may hold slots of
+  earlier groupings of the same rear. That version followed the lowest one after a
+  restart. The rear, which holds another, was refused for good. Now the front takes the
+  slot its lock on the rear names, else the lowest, as a guess: until a rear is
+  heard, commands under any of its coordinator slots run, and the first one verified
+  decides which slot is followed. From then on it is stored, and every other slot
+  is refused. The old slots stay in the table until the rear, if it has their
+  records, an app or the front's hold removes them.
 - **The front does not go back by itself.** The front stores which slot it
   follows, which one it followed before, and whether the new rear was heard on
   its slot (`eq/gfol`). It goes back to the slot before only when the new slot
@@ -619,7 +628,7 @@ at all. The rules now:
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
 | The front's table is full | Frame 0 with room 0: the rear first removes its own leftover slots there (*Room*, below). Still room 0 ends the attempt with *table full* before any key is exchanged. *Set Controller Role* refused *controllers full*: the rear makes room with its own slots there (*Room*, below), or ends with *table full*. The old group is kept. After *table full* the rear removes its own leftover slots there, and the rider groups again | The slots the rear removes are free. A window that had no room for 10 s stays open, but no longer takes every slot, so the old group shifts |
-| A step not answered (sent again after 1 s; given up 4 s after its first try) | Request Control: *failed, old group kept*. Set Role: *grouped, not confirmed* with the front of the old group, else *failed, old group kept* (below). A step after Set Role: the grouping is made, and the old slot is removed later | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
+| A step not answered (sent again after 0.5 s; given up 4 s after its first try) | Request Control: *failed, old group kept*. Set Role: *grouped, not confirmed* with the front of the old group, else *failed, old group kept* (below). A step after Set Role: the grouping is made, and the old slot is removed later | A pending slot is freed after 10 s. A confirmed slot stays until the rear removes it (below); the front never frees one itself |
 | Grouping again with the same front | Replaces the old group once the new one is made; a failure keeps the old one | Follows the new slot. Goes back to the old one if the new slot is removed before its rear was heard |
 | Grouping with another front | The same. The old front's slot is removed when that front is in range, else later | The new front follows the rear. The old front lets go when its slot is removed; until then it has no rear that shifts it |
 | Another rear groups with this front | The old rear is refused, stops, and shows *the front follows another rear: group again*. Out of range it shows how long the front was not heard | Follows the new rear only, whether the old one is near, sends, or comes back later |
@@ -675,7 +684,7 @@ when it is not reached:
 - the new grouping is *not confirmed* (below): the old slot may still be needed.
 
 **When it goes.** At this front at once, on the front's own channel, before the link
-starts: a step not answered goes again after 0.25 s, and the rear stops after 3 s, or
+starts: a step not answered goes again after 0.125 s, and the rear stops after 3 s, or
 1 s after the front was last heard. (On 2026-12-23 the removal waited for the link.
 A rider who groups again because the shifts do not start then left one slot more
 each time, until the front said *table full*.) What is left goes 1 s after the link
@@ -811,7 +820,7 @@ primary joined*. The clean-up of step 6 changes none of them. With one light, th
 patterns of the guideline (dual-radio section 5.5).
 
 **Timers:** those of section 28.1.6; a step of the join sent again after
-1 s, 4 tries, given up 4 s after its first try whether or not the front
+0.5 s, 8 tries, given up 4 s after its first try whether or not the front
 still sends (its maximum age, 5 s, covers every try). A try later than
 2.52 s is a new procedure and does not start the 4 s again. The whole action
 has 135 s, more than all its waits together (30 s for a window, 20 s for the

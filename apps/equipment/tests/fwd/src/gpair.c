@@ -846,7 +846,7 @@ ZTEST(eq_gpair, test_a_step_has_4_s_from_its_first_try)
 	join_begins();
 	air(3300, false);
 	zassert_equal(gp.state, EQ_GPAIR_JOINING);
-	zassert_equal(gp.step_tries, 4u);
+	zassert_equal(gp.step_tries, 7u);
 	quiet(900);
 	zassert_equal(gp.state, EQ_GPAIR_FAILED, "state %s",
 		      eq_gpair_state_name(gp.state));
@@ -949,9 +949,23 @@ static void link_run(int slots)
 				busy_burst(burst);
 			} else {
 				for (uint8_t k = 0; k < 3u; k++) {
-					(void)eq_fwd_member_burst(
+					struct radiant_act_proc *p;
+
+					mem.guess = (gf.guess & EQ_GPAIR_GUESS_CUR) != 0u;
+					p = eq_fwd_member_burst(
 						&mem, &fa.core, now, k, k == 2u,
 						&burst[8u * k]);
+					/* as kind_shifting.c's mem_decided(), mem_proven() */
+					if (p != NULL && eq_gpair_follow_use(&gf, &fa.core,
+									     p->slot)) {
+						mem.slot = gf.cur;
+						radiant_act_shifting_set_primary_slot(
+							&fa.core, gf.cur);
+					}
+					if (p != NULL && p->slot == mem.slot &&
+					    gf.guess != 0u) {
+						(void)eq_gpair_follow_proven(&gf);
+					}
 				}
 			}
 		}
@@ -2717,6 +2731,80 @@ ZTEST(eq_gpair, test_a_burst_the_radio_refused_goes_at_the_next_page)
 	}
 	zassert_true(now - t0 < EQ_GPAIR_STEP_RETRY_MS, "%d ms", (int)(now - t0));
 	zassert_equal(radiant_act_used_slots(&fa.core), 1);
+}
+
+/* Bench 2026-12-23: a front with several slots of the same rear, from a version without
+ * the record of the slot followed, went back to its lowest slot at a restart. The rear
+ * held another one and was refused for good. Now: the front updated follows the slot
+ * its rear commands under, and a grouping made after that survives a restart of the
+ * front, and then of the rear. */
+ZTEST(eq_gpair, test_several_old_slots_and_no_record)
+{
+	enum { UPDATED, GROUPED_AGAIN, FAILED_AGAIN, N };
+
+	for (int c = 0; c < N; c++) {
+		struct eq_gpair_old old[3];
+		struct eq_gpair_old next;
+		struct eq_gpair_follow flash;
+
+		before(NULL);
+		group(&old[0], NULL);
+		for (int i = 1; i < 3; i++) {
+			regroup(&old[i], &old[i - 1], false, EQ_GPAIR_GROUPED);
+			eq_gpair_kept(&gp);
+			eq_gpair_wipe(&gp);
+			flash_n = 0;            /* that rear kept no list either */
+		}
+		zassert_equal(radiant_act_used_slots(&fa.core), 3);
+		zassert_not_equal(old[2].slot, old[0].slot);
+
+		/* the update: a restart, and no record */
+		radiant_act_power_loss(&fa.core, now, 0);
+		radiant_act_new_session(&fa.core, 0);
+		eq_gpair_follow_init(&gf);
+		if (c == UPDATED) {
+			zassert_equal(follow(), old[0].slot, "one of them");
+			zassert_not_equal(gf.guess, 0u);
+			zassert_true(link_works(&old[2], 5000));
+			zassert_equal(gf.cur, old[2].slot, "the one its rear uses");
+			zassert_equal(gf.guess, 0u);
+			next = old[2];
+		} else if (c == GROUPED_AGAIN) {
+			(void)follow();
+			regroup(&next, &old[2], false, EQ_GPAIR_GROUPED);
+			eq_gpair_kept(&gp);
+			eq_gpair_wipe(&gp);
+			zassert_equal(follow(), next.slot);
+		} else {
+			/* a new slot comes and goes: a guess again, not the lowest
+			 * for good */
+			int slot;
+
+			(void)follow();
+			slot = coordinator(9);
+			zassert_equal(follow(), slot);
+			fa.core.slots[slot].used = false;
+			(void)follow();
+			zassert_equal(gf.guess, EQ_GPAIR_GUESS_CUR);
+			zassert_true(link_works(&old[2], 5000));
+			next = old[2];
+		}
+		/* the front restarts, before the rear was heard or after */
+		flash = gf;
+		radiant_act_power_loss(&fa.core, now, 0);
+		radiant_act_new_session(&fa.core, 0);
+		gf = flash;
+		zassert_equal(follow(), next.slot, "case %d", c);
+		zassert_true(link_works(&next, 5000), "case %d", c);
+		/* and the rear, its session with the front not known */
+		next.end += 64u;
+		zassert_true(link_works(&next, 5000), "case %d", c);
+		/* decided: another slot's rear is refused again */
+		if (c != GROUPED_AGAIN) {
+			zassert_false(link_works(&old[0], 5000));
+			zassert_equal(follow(), next.slot);
+		}
+	}
 }
 
 /* The slots left go at once, on the front's own channel, and the caller's link need

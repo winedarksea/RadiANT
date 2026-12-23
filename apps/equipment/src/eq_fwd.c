@@ -1090,11 +1090,11 @@ static struct radiant_act_proc *receive(struct eq_fwd_member *m,
 	struct radiant_act_proc *p;
 	uint32_t id;
 
-	if (index != m->slot && m->strange && op == RADIANT_ACT_OP_SET_ROLE) {
+	if (index != m->slot && m->strange && !m->guess && op == RADIANT_ACT_OP_SET_ROLE) {
 		m->n.foreign++;
 		return NULL;
 	}
-	*foreign = s != NULL && index != m->slot && !s->pending &&
+	*foreign = s != NULL && index != m->slot && !m->guess && !s->pending &&
 		   s->role == RADIANT_ACT_ROLE_COORDINATOR;
 	if (!*foreign) {
 		return radiant_act_radiant_receive(c, now, cmd, 24);

@@ -881,7 +881,7 @@ min_scenarios: 105
 # 2026-12-23 (cassandra e11di, wip/ec-11d): owner ruling 105, a regrouping confirms the new slot
 # first: equipment.fwd +12: 32997 + 12.
 # 2026-12-23 (cassandra tn7, wip/ec-11d): owner ruling 112 and grouping again and again:
-# equipment.glue +7 in both, equipment.fwd +4: 33009 + 18.
+# equipment.glue +7 in both, equipment.fwd +5: 33009 + 19.
 min_testcases: 35159
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
@@ -2241,7 +2241,7 @@ min_cases.equipment.glue.l4_all: 37
 # 2026-12-23 (wip/ec-11d): +12, confirm the new slot first (owner ruling 105): every failure keeps
 # the old group, a take-over, another front in and out of range, a full table, the link clean-up.
 # 2026-12-23 (wip/ec-11d): +4, grouping again and again, a slot the front may follow stays, old
-# slots go at once, a burst the radio refused.
+# slots go at once, a burst the radio refused, several old slots and no record of the one followed.
 min_cases.equipment.fwd: 107
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
