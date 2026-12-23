@@ -959,6 +959,38 @@ ZTEST(eq_gpair, test_unconfirmed_set_role_goes_on_the_link)
 	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
 }
 
+/* Bench 2026-12-23, rounds 10 and 14: Set Role ran and its answers were lost
+ * until a new procedure went out, 3 s on. That one is *rejected: not permitted*,
+ * as the slot has its role: the grouping is made. It was taken for a refusal,
+ * and the rear removed the slot the front followed. */
+ZTEST(eq_gpair, test_set_role_not_permitted_means_it_ran)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+	const struct radiant_act_slot *s = NULL;
+
+	group(&first, NULL);
+	air(70000, false);
+	zassert_ok(radiant_act_open_window(&fa.core, now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rear_button(&gp, &first));
+	deaf_steps = T_BIT(T_STEP_SET_ROLE);
+	for (int i = 0; i < 100000 && (s == NULL || s->role != RADIANT_ACT_ROLE_COORDINATOR);
+	     i++) {
+		air(SLOT_MS, false);
+		s = gp.ctl_on ? slot_at(&fa, gp.ctl.slot) : NULL;
+	}
+	air(2700, false);               /* past the retransmit limit, 2.52 s */
+	deaf_steps = 0;
+	until_done(10000, false);
+	zassert_equal(gp.state, EQ_GPAIR_GROUPED, "state %s",
+		      eq_gpair_state_name(gp.state));
+	zassert_true(eq_gpair_result(&gp, &res));
+	eq_gpair_wipe(&gp);
+	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
+}
+
 /* Finding 04, recovery failing: the slot kept does not answer its key
  * while the front is heard (here a record whose key is not the slot's).
  * The link gives up after its tries and says the pairing must be repeated;

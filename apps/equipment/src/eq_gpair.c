@@ -555,6 +555,12 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_SET_ROLE:
+		/* *not permitted* to a later try: an earlier one ran, its answer
+		 * lost. The slot has left the configuration app role, which
+		 * only its own Set Role does (as eq_fwd.c role_held()) */
+		ok = ok || (state == RADIANT_ACT_REJECTED &&
+			    reason == RADIANT_ACT_R_NOT_PERMITTED &&
+			    g->step_tries > 1u);
 		if (state == RADIANT_ACT_REJECTED &&
 		    reason == RADIANT_ACT_R_CONTROLLERS_FULL) {
 			/* the front checks the room it keeps (12.20): this
