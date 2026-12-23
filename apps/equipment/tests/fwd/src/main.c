@@ -355,8 +355,48 @@ ZTEST(eq_fwd, test_first_burst_says_its_age)
 	now += 200;
 	zassert_true(eq_fwd_primary_take(&pri, now, burst));
 	zassert_equal(burst[0], RADIANT_ACT_PAGE_COMMAND);
-	zassert_equal(burst[7], radiant_act_age_so_far_byte(200), "age %u",
-		      burst[7]);
+	/* 1280 ms less the 1000 ms of a press and the flight, and its age */
+	zassert_equal(burst[1] >> 4, radiant_act_max_age_code(1280));
+	zassert_equal(burst[7],
+		      radiant_act_age_so_far_byte(280 + EQ_FWD_FLIGHT_MS + 200),
+		      "age %u", burst[7]);
+}
+
+/* A press lives 1000 ms from when the rear took it, not 640: a burst built
+ * just inside that runs, one built after it is refused, and none is built once
+ * the time is over. The flight is taken off, so no shift begins later. */
+ZTEST(eq_fwd, test_forwarded_press_lives_its_whole_time)
+{
+	static const int at[] = { 0, 630, 700, 900, 950, 960, 970, 990, 1000 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(at); i++) {
+		struct radiant_act_proc *p = NULL;
+		uint8_t burst[24];
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		now += at[i];
+		zassert_true(eq_fwd_primary_take(&pri, now, burst), "%d ms", at[i]);
+		radiant_act_advance(&front.core, now);
+		for (uint8_t k = 0; k < 3u; k++) {
+			p = eq_fwd_member_burst(&mem, &front.core, now, k, k == 2u,
+						&burst[8u * k]);
+		}
+		zassert_not_null(p);
+		zassert_equal(p->state == RADIANT_ACT_EXPIRED,
+			      at[i] > 1000 - EQ_FWD_FLIGHT_MS, "%d ms: state %u",
+			      at[i], p->state);
+	}
+	setup();
+	slots_for(12 * SLOT_MS);
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	now += 1001;
+	{
+		uint8_t burst[24];
+
+		zassert_false(eq_fwd_primary_take(&pri, now, burst), "over");
+	}
 }
 
 /* The bursts are lost: nothing reaches the member, and the rear gives up

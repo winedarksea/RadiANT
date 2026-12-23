@@ -90,6 +90,7 @@ void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now)
 
 /* The largest age code whose age is not above `ms`: a forwarded command
  * carries what is left of the input's maximum age, never more (3.6). */
+#define EQ_FWD_AGE_LIMIT_MS 1280        /* a code whose whole span an age can say */
 static uint8_t age_code_down(int64_t ms)
 {
 	uint8_t code = radiant_act_max_age_code(ms > 0 ? (uint32_t)ms : 0u);
@@ -97,6 +98,25 @@ static uint8_t age_code_down(int64_t ms)
 	if (code > 1u && (int64_t)radiant_act_max_age_ms(code, 0u) > ms) {
 		code--;
 	}
+	return code;
+}
+
+/* The limit of a forwarded command, to 10 ms. The age codes are a factor of two
+ * apart (640, 1280), so 1000 ms went out as 640, and a press that arrived after
+ * 0.7 s was refused. Instead: the next code up, and *early, the ms by which
+ * the command says it is older than it is. The member then refuses it `ms` from
+ * now, less EQ_FWD_FLIGHT_MS. It uses the age for nothing but this limit. */
+static uint8_t age_code_exact(int64_t ms, int64_t *early)
+{
+	int64_t life = ms > EQ_FWD_FLIGHT_MS ? ms - EQ_FWD_FLIGHT_MS : 0;
+	uint8_t code = radiant_act_max_age_code((uint32_t)life);
+	int64_t lim = radiant_act_max_age_ms(code, 0u);
+
+	*early = 0;
+	if (lim > EQ_FWD_AGE_LIMIT_MS) {
+		return age_code_down(life);     /* past what an age can say */
+	}
+	*early = lim - life;
 	return code;
 }
 
@@ -126,6 +146,8 @@ static bool link_send(void *user, const uint8_t *body, size_t len,
 	struct eq_fwd_primary *p = user;
 	struct eq_fwd_item *it;
 	uint32_t counter;
+	int64_t early;
+	uint8_t code = age_code_exact(max_age_ms, &early);
 
 	if (p->clock != NULL) {
 		p->now = p->clock();
@@ -136,9 +158,9 @@ static bool link_send(void *user, const uint8_t *body, size_t len,
 		p->n.refused++;
 		return false;
 	}
-	if (radiant_act_ctl_command(&p->ctl, p->now, body, len,
-				    age_code_down(max_age_ms), it->burst,
-				    &counter) != 0) {
+	if (radiant_act_ctl_command(&p->ctl, p->now - early, body, len, code,
+				    it->burst, &counter) != 0 ||
+	    radiant_act_ctl_retransmit(&p->ctl, p->now, counter, it->burst) != 0) {
 		p->n.refused++;
 		return false;
 	}
