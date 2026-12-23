@@ -27,7 +27,11 @@
  *     dropped before it ever went takes its keep-alives and release with
  *     it; one that went keeps its release.
  *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the
- *     remote asks for page 48 with page 70 before it sends an input. A new
+ *     remote asks for page 48 with page 70 before it sends an input. An
+ *     input the radio delivered that no verified answer follows in time
+ *     (400 ms, or two messages) asks for it too: a page 35 frame made for
+ *     an old session is dropped in silence (14.4). That input itself is
+ *     not sent again. A new
  *     session drops the old session's unsent page 35 frames. A *pressed*
  *     the radio never took is made again under the new id (it cannot have
  *     run), with its *released*; one the radio took is not sent again, nor
@@ -139,6 +143,8 @@ struct rm_counts {
 	uint32_t results;       /* tagged results heard */
 	uint32_t refused;       /* results other than completed */
 	uint32_t session_asks;  /* page 70 asks for page 48 */
+	uint32_t unheard;       /* inputs delivered and not answered in time:
+				 * each such time asked for page 48 */
 	uint32_t dropped;       /* queue full */
 };
 
@@ -186,6 +192,11 @@ struct rm_link {
 	uint8_t q_n;
 	bool busy;
 	int64_t asked_session_t;
+	/* an input went at `unheard_t`, acknowledged by the radio, and neither a
+	 * verified answer nor page 48 has come since */
+	bool unheard;
+	uint8_t unheard_asks;
+	int64_t unheard_t;
 	int64_t hear_t;          /* `now` of the hear the controller's resends
 				  * come from (their queue age starts there) */
 
@@ -252,7 +263,8 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed);
 void rm_link_tick(struct rm_link *l, int64_t now);
 
 /* True while the channel should stay open: a window, the join, a queued
- * frame, a control held, or no session to send under. */
+ * frame, a control held, or an input whose answer is still out (at most
+ * 3.5 s). */
 bool rm_link_busy(const struct rm_link *l);
 /* Forget the pairing. */
 void rm_link_forget(struct rm_link *l);

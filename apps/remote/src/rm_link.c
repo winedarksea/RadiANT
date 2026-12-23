@@ -14,6 +14,14 @@
 #define STEP_GIVE_UP_MS 2600   /* past radiant_act_ctl_retransmit's 2.52 s */
 #define SESSION_ASK_MS 2000
 
+/* An input the radio delivered and no verified answer followed (unheard). */
+#define UNHEARD_WAIT_MS  400   /* past the answer sent a second time, a step of
+				* 30 slots after the first (actuator 14.3) */
+#define UNHEARD_GAP_MS   1000  /* between two asks */
+#define UNHEARD_RETRY_MS 250   /* after one the radio could not deliver */
+#define UNHEARD_ASKS     3u
+#define UNHEARD_MAX_MS   3500  /* then it is let go: the channel may close */
+
 uint16_t rm_period_for(uint8_t device_type, uint16_t fallback)
 {
 	switch (device_type) {
@@ -327,6 +335,7 @@ void rm_link_forget(struct rm_link *l)
 	l->state = RM_UNPAIRED;
 	l->q_n = 0u;
 	l->busy = false;
+	l->unheard = false;
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
@@ -396,7 +405,8 @@ static int send_command(struct rm_link *l, int64_t now, const uint8_t *body, siz
 	return rc;
 }
 
-static void ask_session(struct rm_link *l, int64_t now)
+/* Page 70 for page 48, at most once in `gap_ms`. True: it is queued. */
+static bool ask_session(struct rm_link *l, int64_t now, int32_t gap_ms)
 {
 	struct radiant_act_p70 r = {
 		.command_type = 1u,
@@ -408,13 +418,51 @@ static void ask_session(struct rm_link *l, int64_t now)
 	};
 	uint8_t frame[8];
 
-	if (l->asked_session_t != 0 && now - l->asked_session_t < SESSION_ASK_MS) {
+	if (l->asked_session_t != 0 && now - l->asked_session_t < gap_ms) {
+		return false;
+	}
+	if (radiant_act_p70_encode(&r, frame) != 0 ||
+	    enqueue(l, RM_ITEM_FRAME, frame, 8u, 0u, now) != 0) {
+		return false;
+	}
+	l->asked_session_t = now;
+	l->n.session_asks++;
+	return true;
+}
+
+/* How long an answer may take: the component answers an input in its next
+ * message, and an answer nobody took once more. */
+static int32_t unheard_wait_ms(const struct rm_link *l)
+{
+	int32_t two;
+
+	if (l->p.period == RADIANT_ACT_PERIOD_STANDBY) {
+		return UNHEARD_WAIT_MS; /* 120 slots a second while it is awake */
+	}
+	two = (int32_t)(2u * l->p.period * 1000u / 32768u) + 100;
+	return two > UNHEARD_WAIT_MS ? two : UNHEARD_WAIT_MS;
+}
+
+/* A page 35 frame has no session byte: a component that restarted cannot
+ * verify it and says nothing (actuator 14.4), while its radio acknowledges
+ * it. So an input delivered and not answered in time asks for page 48. It
+ * only asks: the input is not sent again, whatever page 48 says (owner
+ * ruling 23), and page 48 is taken as any other is. */
+static void ask_unheard(struct rm_link *l, int64_t now)
+{
+	if (!l->unheard || now - l->unheard_t < unheard_wait_ms(l)) {
 		return;
 	}
-	if (radiant_act_p70_encode(&r, frame) == 0 &&
-	    enqueue(l, RM_ITEM_FRAME, frame, 8u, 0u, now) == 0) {
-		l->asked_session_t = now;
-		l->n.session_asks++;
+	if (!l->ctl.have_session || now - l->unheard_t >= UNHEARD_MAX_MS ||
+	    (l->unheard_asks >= UNHEARD_ASKS &&
+	     now - l->asked_session_t >= UNHEARD_GAP_MS)) {
+		l->unheard = false; /* the next input tries again */
+		return;
+	}
+	if (l->unheard_asks < UNHEARD_ASKS && ask_session(l, now, UNHEARD_GAP_MS)) {
+		if (l->unheard_asks++ == 0u) {
+			l->n.unheard++;
+		}
 	}
 }
 
@@ -434,7 +482,7 @@ static void join_step(struct rm_link *l, int64_t now)
 		return;
 	}
 	if (!l->ctl.have_session) {
-		ask_session(l, now);
+		(void)ask_session(l, now, SESSION_ASK_MS);
 		return;
 	}
 	step = l->plan[l->plan_i];
@@ -608,8 +656,12 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 	}
 	if (data[0] == RADIANT_ACT_PAGE_DISCOVERY && len == 8u) {
 		struct radiant_act_p48 p48;
+		bool ok = radiant_act_p48_decode(data, &p48) == 0;
 
-		if (radiant_act_p48_decode(data, &p48) == 0 &&
+		if (ok) {
+			l->unheard = false; /* what was asked for is here */
+		}
+		if (ok &&
 		    (!l->p.have_session || p48.session_id != l->p.session_id)) {
 			l->p.have_session = 1u;
 			l->p.session_id = p48.session_id;
@@ -646,6 +698,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 
 		(void)radiant_act_ctl_result(&l->ctl, counter, &state, &reason);
 		l->n.results++;
+		l->unheard = false; /* it verifies what this session seals */
 		l->last_state = state;
 		l->last_reason = reason;
 		if (state != RADIANT_ACT_COMPLETED) {
@@ -697,6 +750,12 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 		break;
 	case RM_ITEM_RI:
 		if (ok) {
+			if (!l->unheard && l->ctl.have_session &&
+			    it->session == l->ctl.session_id) {
+				l->unheard = true;
+				l->unheard_t = now;
+				l->unheard_asks = 0u;
+			}
 			pop(l);
 		}
 		/* else the same counter goes again with its age so far, or
@@ -710,6 +769,9 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 		break;
 	case RM_ITEM_FRAME:
 	default:
+		if (!ok && l->unheard) {
+			l->asked_session_t = now - (UNHEARD_GAP_MS - UNHEARD_RETRY_MS);
+		}
 		pop(l);
 		break;
 	}
@@ -806,7 +868,7 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	if (!l->ctl.have_session) {
 		/* Not sent: no *held* or *released* may follow it. */
 		l->down[index] = false;
-		ask_session(l, now);
+		(void)ask_session(l, now, SESSION_ASK_MS);
 		pump(l, now);
 		return -EAGAIN;
 	}
@@ -867,8 +929,9 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 			}
 		}
 		if (!l->ctl.have_session && (l->q_n != 0u || rm_link_busy(l))) {
-			ask_session(l, now);
+			(void)ask_session(l, now, SESSION_ASK_MS);
 		}
+		ask_unheard(l, now);
 	}
 	pump(l, now);
 }
@@ -876,7 +939,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 bool rm_link_busy(const struct rm_link *l)
 {
 	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->rejoin || l->q_n != 0u ||
-	    l->busy) {
+	    l->busy || l->unheard) {
 		return true;
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)

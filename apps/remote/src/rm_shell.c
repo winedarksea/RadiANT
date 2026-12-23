@@ -69,10 +69,11 @@ static void print_link(const struct shell *sh, const struct link_view *v)
 		    v->session_known ? "" : "unknown, last ", v->session_id,
 		    v->counter, v->counter_end, v->has_root ? ", root held" : "");
 	shell_print(sh, "inputs: presses %u frames %u failed %u expired %u; commands %u, results "
-		    "%u (refused %u, last state %u reason %u); session asks %u, dropped %u",
+		    "%u (refused %u, last state %u reason %u); session asks %u, dropped %u, "
+		    "unanswered %u",
 		    v->n.presses, v->n.frames, v->n.failed, v->n.expired, v->n.commands,
 		    v->n.results, v->n.refused, v->last_state, v->last_reason, v->n.session_asks,
-		    v->n.dropped);
+		    v->n.dropped, v->n.unheard);
 }
 
 static void print_radio(const struct shell *sh)

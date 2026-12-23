@@ -78,6 +78,7 @@ static struct {
 	uint8_t reply_len;
 	uint32_t failed_bursts;
 	uint32_t stale60;       /* page 60 after its window and result */
+	bool no48;              /* page 48 is missed until it is asked for */
 } air;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -157,6 +158,9 @@ static void reply(int64_t t)
 {
 	if (air.reply_len == 8u) {
 		now = t + 3;
+		if (air.reply[0] == RADIANT_ACT_PAGE_REQUEST) {
+			air.no48 = false;
+		}
 		(void)radiant_act_radiant_receive(&comp.core, now, air.reply, 8);
 	} else if (air.reply_len == 24u) {
 		now = t + 9;
@@ -233,6 +237,9 @@ static void slot(void)
 		}
 	}
 	if (heard && n == 1u && air.lossy && loses(buf)) {
+		heard = false;
+	}
+	if (n == 1u && air.no48 && buf[0] == RADIANT_ACT_PAGE_DISCOVERY) {
 		heard = false;
 	}
 	load();                         /* slot k + 1, before the reply to k */
@@ -471,6 +478,7 @@ static void presses(bool every_slot, int64_t limit_ms, const char *what)
 			uint8_t gear = comp.gc.gear;
 			uint8_t to = (i & 1) == 0 ? gear + 1u : gear - 1u;
 			uint32_t results = l.n.results;
+			uint32_t asks = l.n.session_asks;
 			int64_t t0 = now;
 			int64_t t1 = 0;
 			bool ok;
@@ -495,6 +503,9 @@ static void presses(bool every_slot, int64_t limit_ms, const char *what)
 			}
 			zassert_equal(comp.gc.gear, to, "phase %u: gear %u, one press is one shift",
 				      ph, comp.gc.gear);
+			if (every_slot) {
+				zassert_equal(l.n.session_asks, asks, "answered: no page 70");
+			}
 		}
 	}
 	say("window to joined, 273 counts", &paired);
@@ -652,4 +663,103 @@ ZTEST(eq_grid, test_no_page_60_after_its_window)
 		run_ms(1000);
 		zassert_equal(air.stale60, 0u, "%u after a pairing", air.stale60);
 	}
+}
+
+/* The gear changer after a battery change: the slots as they are stored, a
+ * new session. */
+static void comp_restart(void)
+{
+	const struct radiant_act_slot was = comp.core.slots[l.p.slot];
+	struct radiant_act_slot *s = &comp.core.slots[l.p.slot];
+	uint32_t k = air.k;
+	uint32_t phase = air.phase;
+	bool late_host = air.late_host;
+
+	component_start(false, RADIANT_ACT_SHIFTING_REAR);
+	air.k = k;
+	air.phase = phase;
+	air.late_host = late_host;
+	air.every_slot = true;
+	s->used = true;
+	s->role = was.role;
+	s->transport = was.transport;
+	s->has_key = true;
+	memcpy(s->k_slot, was.k_slot, sizeof(s->k_slot));
+	s->key_id = was.key_id;
+	memcpy(s->desc, was.desc, sizeof(s->desc));
+	s->desc_have = was.desc_have;
+	s->has_desc_rev = was.has_desc_rev;
+	s->desc_rev = was.desc_rev;
+	zassert_ok(radiant_act_k_sess(s->k_slot, comp.core.session_id, DEVNUM, &s->k_sess));
+}
+
+static void tap(uint8_t control)
+{
+	zassert_ok(rm_link_input(&l, now, control, true));
+	run_ms(60);
+	zassert_ok(rm_link_input(&l, now, control, false));
+}
+
+/* The wait for the answer (400 ms), then page 48: awake it may have to let the
+ * step of another page end (250 ms); in standby the press and the ask each
+ * wait for a beacon too.
+ * The bench fault of 2026-12-23: a lever (its channel at 273 counts) after a
+ * cold restart of the gear changer, whose first page 48 it did not hear. The
+ * first press is lost and gets the new session, the second shifts, once. */
+static void cold(bool standby, int64_t limit_ms, const char *what)
+{
+	struct worst w = { 0 };
+
+	for (uint32_t ph = 0; ph < 2u * PHASES; ph++) {
+		struct took t;
+		uint32_t asks;
+		uint8_t gear;
+		int64_t t0;
+
+		start(ph % PHASES, ph >= PHASES, false, RADIANT_ACT_SHIFTING_REAR);
+		air.every_slot = true;
+		zassert_true(lever_pair(&t));
+		run_ms(1000);
+		comp_restart();
+		who = &DEAF;            /* the lever's channel is closed */
+		run_ms(3000 + 37 * ph);
+		if (standby) {
+			comp.core.awake_until = now;
+			run_ms(500);
+		}
+		zassert_equal(radiant_act_standby(&comp.core), standby);
+		zassert_not_equal(l.ctl.session_id, comp.core.session_id);
+		who = &LEVER;
+		air.no48 = true;
+		gear = comp.gc.gear;
+		asks = l.n.session_asks;
+		t0 = now;
+		tap(0u);
+		while (now - t0 < 5000 && l.ctl.session_id != comp.core.session_id) {
+			zassert_true(rm_link_busy(&l), "the channel stays open");
+			slot();
+		}
+		note(&w, now - t0, l.ctl.session_id == comp.core.session_id);
+		zassert_equal(l.n.session_asks, asks + 1u);
+		run_ms(1000);
+		zassert_equal(comp.gc.gear, gear, "the lost press never shifts");
+		zassert_false(l.rejoin, "Request Control answered");
+		tap(0u);
+		run_ms(3000);
+		zassert_equal(comp.gc.gear, gear + 1u, "phase %u: gear %u", ph, comp.gc.gear);
+		zassert_equal(l.n.session_asks, asks + 1u);
+	}
+	say(what, &w);
+	zassert_equal(w.bad, 0u, "%u levers stay dead", w.bad);
+	zassert_true(w.max <= limit_ms, "worst %d ms", (int)w.max);
+}
+
+ZTEST(eq_grid, test_a_press_after_a_cold_restart_awake)
+{
+	cold(false, 750, "press to new session, awake");
+}
+
+ZTEST(eq_grid, test_a_press_after_a_cold_restart_standby)
+{
+	cold(true, 1600, "press to new session, standby");
 }

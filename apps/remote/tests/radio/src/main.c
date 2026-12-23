@@ -45,6 +45,7 @@ struct comp {
 
 static struct comp comps[2];
 static uint32_t rng = 0x13579BDFu;
+static bool no48;               /* page 48 is missed until it is asked for */
 
 static struct chan {
 	bool assigned;
@@ -301,7 +302,9 @@ static void chan_slot(uint8_t ch)
 		return;
 	}
 	c->misses = 0u;
-	if (c->on->tx.npackets != 0u) {
+	if (c->on->tx.npackets != 0u &&
+	    !(no48 && c->on->tx.npackets == 1u &&
+	      c->on->tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY)) {
 		message(ch, &c->on->tx);
 	}
 	if (c->out_whole) {
@@ -309,6 +312,9 @@ static void chan_slot(uint8_t ch)
 
 		c->out_n = 0u;
 		c->out_whole = false;
+		if (n == 8u && c->out[0] == RADIANT_ACT_PAGE_REQUEST) {
+			no48 = false;
+		}
 		(void)radiant_act_radiant_receive(&c->on->core, k_uptime_get(), c->out, n);
 		event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED);
 	}
@@ -480,4 +486,65 @@ ZTEST(rm_radio, test_a_lost_candidate_is_found_again)
 	zassert_equal(state(&dn), RM_READY);
 	zassert_equal(dn, NEAR);
 	zassert_equal(radiant_act_used_slots(&comps[1].core), 0);
+}
+
+static void tap(void)
+{
+	rm_post_input(0u, true);
+	run_ms(80);
+	rm_post_input(0u, false);
+}
+
+/* The gear changer restarts with a new session while the remote's channel is
+ * closed (bench, 2026-12-23: no press ever ran again). The first press opens
+ * the channel, is lost, and brings the new session before the channel
+ * closes; the next one shifts, once. */
+ZTEST(rm_radio, test_a_press_after_the_component_restarts)
+{
+	struct radiant_act_slot was;
+	struct radiant_act_slot *s;
+	uint32_t session;
+	uint8_t slot_n;
+	uint8_t gear;
+	uint16_t dn;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	(void)state(&dn);
+	zassert_equal(dn, NEAR);
+	run_ms(5000);
+	zassert_false(chans[0].open, "closed after the linger");
+	slot_n = rm_lock()->p.slot;
+	rm_unlock();
+	was = comps[0].core.slots[slot_n];
+	session = comps[0].core.session_id;
+	comp_start(&comps[0], NEAR);
+	zassert_not_equal(comps[0].core.session_id, session);
+	s = &comps[0].core.slots[slot_n];
+	s->used = true;
+	s->role = was.role;
+	s->transport = was.transport;
+	s->has_key = true;
+	memcpy(s->k_slot, was.k_slot, sizeof(s->k_slot));
+	s->key_id = was.key_id;
+	memcpy(s->desc, was.desc, sizeof(s->desc));
+	s->desc_have = was.desc_have;
+	s->has_desc_rev = was.has_desc_rev;
+	s->desc_rev = was.desc_rev;
+	zassert_ok(radiant_act_k_sess(s->k_slot, comps[0].core.session_id, NEAR, &s->k_sess));
+	gear = comps[0].gc.gear;
+	run_ms(2000);
+
+	no48 = true;
+	tap();
+	run_ms(2000);
+	session = rm_lock()->ctl.session_id;
+	rm_unlock();
+	no48 = false;
+	zassert_equal(session, comps[0].core.session_id, "the new session, from one press");
+	zassert_equal(comps[0].gc.gear, gear, "the lost press never shifts");
+	tap();
+	run_ms(6000);
+	zassert_equal(comps[0].gc.gear, gear + 1u, "gear %u", comps[0].gc.gear);
+	zassert_false(chans[0].open, "closed again");
 }

@@ -49,6 +49,13 @@ static struct {
 	int released_frames;    /* ... of them *released* */
 	uint8_t last_age;       /* the age code of the last page 35 delivered */
 	uint16_t last_counter_lo; /* ... and its counter's low 12 bits */
+	bool no48;              /* the remote misses page 48 until it asks */
+	bool never48;           /* ... or for ever */
+	bool lose_tagged;       /* it misses every tagged answer */
+	bool late_tagged;       /* it hears each one a message late */
+	uint8_t late_n;
+	uint8_t late[16];
+	int asks70;             /* page 70 frames delivered */
 } air;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -136,6 +143,15 @@ static void component_start(void)
 	zassert_ok(eq_kind.init(&g.core));
 }
 
+static bool missed(const struct radiant_act_tx *tx)
+{
+	if (tx->npackets == 2u) {
+		return air.lose_tagged;
+	}
+	return (air.no48 || air.never48) &&
+	       tx->packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY;
+}
+
 /* One channel period: the component's message, the remote hears it, and
  * whatever the remote queued goes in the reply slot. */
 static void period(bool remote_listens)
@@ -143,12 +159,23 @@ static void period(bool remote_listens)
 	struct radiant_act_tx tx;
 	uint8_t buf[16];
 
+	if (air.late_n != 0u) {
+		rm_link_hear(&l, now, DEVNUM, air.late, air.late_n);
+		air.late_n = 0u;
+	}
 	if (eq_glue_slot(&g, now, &tx) && remote_listens) {
 		memcpy(buf, tx.packets[0], 8);
 		if (tx.npackets == 2u) {
 			memcpy(&buf[8], tx.packets[1], 8);
 		}
-		rm_link_hear(&l, now, DEVNUM, buf, 8u * tx.npackets);
+		if (missed(&tx)) {
+			/* its content alone: the reply slot is still there */
+		} else if (tx.npackets == 2u && air.late_tagged) {
+			memcpy(air.late, buf, 16);
+			air.late_n = 16u;
+		} else {
+			rm_link_hear(&l, now, DEVNUM, buf, 8u * tx.npackets);
+		}
 		if (air.frame) {
 			air.frame = false;
 			air.sent_frames++;
@@ -160,6 +187,10 @@ static void period(bool remote_listens)
 				air.released_frames += h.action == RADIANT_ACT_ACTION_RELEASED;
 				air.last_age = h.age_code;
 				air.last_counter_lo = h.counter_lo;
+			}
+			if (air.f[0] == RADIANT_ACT_PAGE_REQUEST) {
+				air.asks70++;
+				air.no48 = false;
 			}
 			if (air.drop_next > 0) {
 				/* it arrived, the acknowledgement did not */
@@ -888,4 +919,180 @@ ZTEST(rm_link, test_release_outside_ready_clears_hold)
 
 		zassert_false(it->kind == RM_ITEM_RI && it->action == 2u, "no keep-alive left");
 	}
+}
+
+/* ── An input nobody answers (bench, 2026-12-23) ────────────────────────── */
+
+/* The component restarts and its first page 48 goes by while the remote's
+ * channel is closed; the next one comes only when it is asked for. */
+static void cold_restart(void)
+{
+	component_reboot();
+	for (int i = 0; i < 8; i++) {
+		period(false);
+	}
+	air.no48 = true;
+	zassert_not_equal(l.ctl.session_id, g.core.session_id);
+}
+
+/* The fault: every press went out under the old session, was acknowledged by
+ * the radio and dropped, for ever. The first press is lost, and it is not
+ * sent again (ruling 23), but the remote asks for page 48 and the second
+ * one runs. The channel stays wanted all that time. */
+ZTEST(rm_link, test_unanswered_press_asks_for_the_session)
+{
+	uint32_t asks;
+
+	pair();
+	asks = l.n.session_asks;
+	cold_restart();
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	for (int i = 0; i < 6 && l.ctl.session_id != g.core.session_id; i++) {
+		period(true);
+		zassert_true(rm_link_busy(&l), "the channel stays open (%d)", i);
+	}
+	zassert_equal(l.ctl.session_id, g.core.session_id, "asked, and heard");
+	zassert_equal(l.n.session_asks, asks + 1u);
+	zassert_equal(l.n.unheard, 1u);
+	periods(12);
+	zassert_false(l.rejoin);
+	zassert_equal(stub_state()->position, 0, "the lost press never runs");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "the second press runs, once");
+	periods(20);
+	zassert_equal(stub_state()->position, 1);
+	zassert_equal(l.n.session_asks, asks + 1u, "not asked again");
+	zassert_false(rm_link_busy(&l));
+}
+
+/* The same with the control held across it: its *held* go on under the new
+ * session, where they renew nothing, and its release is not sent. */
+ZTEST(rm_link, test_unanswered_hold_runs_nothing)
+{
+	int released;
+
+	pair();
+	cold_restart();
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	periods(16);
+	zassert_equal(l.ctl.session_id, g.core.session_id);
+	released = air.released_frames;
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(8);
+	zassert_equal(air.released_frames, released);
+	zassert_equal(stub_state()->position, 0, "no step for a press of unknown fate");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* Answers that arrive cost nothing: no page 70, in taps and in a hold, also
+ * when each comes a message late. */
+ZTEST(rm_link, test_answered_presses_ask_nothing)
+{
+	uint32_t asks;
+
+	pair();
+	periods(8);
+	asks = l.n.session_asks;
+	for (int late = 0; late < 2; late++) {
+		air.late_tagged = late != 0;
+		for (int i = 0; i < 10; i++) {
+			zassert_ok(press((uint8_t)(i & 1), 0));
+			zassert_false(rm_link_busy(&l));
+		}
+		zassert_ok(press(2, 12));
+	}
+	zassert_equal(l.n.session_asks, asks);
+	zassert_equal(air.asks70, 0);
+	zassert_equal(l.n.unheard, 0u);
+	zassert_equal(stub_state()->position, 0);
+}
+
+/* The answer alone is lost, the session is the same: the press ran once, the
+ * remote asks once, and page 48 with the id it knows changes nothing. */
+ZTEST(rm_link, test_lost_answer_never_runs_twice)
+{
+	uint32_t asks;
+
+	pair();
+	asks = l.n.session_asks;
+	air.no48 = true;
+	air.lose_tagged = true;
+	zassert_ok(press(0, 0));
+	zassert_equal(l.n.session_asks, asks + 1u, "%u", l.n.session_asks - asks);
+	zassert_equal(stub_state()->position, 1);
+	air.lose_tagged = false;
+	periods(20);
+	zassert_equal(stub_state()->position, 1, "run once");
+	zassert_false(l.rejoin, "the same session");
+	zassert_false(rm_link_busy(&l));
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 2);
+	zassert_equal(l.n.session_asks, asks + 1u);
+}
+
+/* A forged page 48 after a press that ran with its answer lost: the press is
+ * not made again under either id, the forged id confirms nothing, and the
+ * press made under it gets the component's own page 48. */
+ZTEST(rm_link, test_forged_page_48_is_left_again)
+{
+	struct radiant_act_p48 p48 = { .kind = 0u };
+	uint8_t page[8];
+
+	pair();
+	air.never48 = true;
+	air.lose_tagged = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(2);
+	zassert_equal(stub_state()->position, 1);
+	p48.session_id = g.core.session_id ^ 0x00A50000u;
+	radiant_act_p48_encode(&p48, page);
+	rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+	zassert_equal(l.ctl.session_id, p48.session_id);
+	zassert_false(l.ctl.confirmed, "a candidate");
+	air.lose_tagged = false;
+	air.never48 = false;
+	air.no48 = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(2);
+	zassert_false(l.ctl.confirmed, "still one");
+	zassert_equal(air.asks70, 0);
+	periods(16);
+	zassert_true(air.asks70 >= 1);
+	zassert_equal(l.ctl.session_id, g.core.session_id, "its own again");
+	zassert_true(l.ctl.confirmed);
+	zassert_equal(stub_state()->position, 1, "nothing ran twice, nothing late");
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 2);
+}
+
+/* Neither an answer nor page 48 ever comes: three asks, a second apart, and
+ * the channel may close; presses every second do not ask faster. */
+ZTEST(rm_link, test_asks_are_limited)
+{
+	uint32_t asks;
+	int64_t t0;
+
+	pair();
+	asks = l.n.session_asks;
+	air.never48 = true;
+	air.lose_tagged = true;
+	zassert_ok(press(0, 0));
+	periods(8);
+	zassert_equal(l.n.session_asks, asks + 3u, "%u", l.n.session_asks - asks);
+	zassert_false(rm_link_busy(&l), "given up");
+	periods(8);
+	zassert_equal(l.n.session_asks, asks + 3u);
+	asks = l.n.session_asks;
+	t0 = now;
+	for (int i = 0; i < 10; i++) {
+		zassert_ok(rm_link_input(&l, now, 2, true));
+		zassert_ok(rm_link_input(&l, now, 2, false));
+		periods(4);
+	}
+	zassert_true(l.n.session_asks - asks <= (uint32_t)((now - t0) / 1000), "%u in %d ms",
+		     l.n.session_asks - asks, (int)(now - t0));
 }
