@@ -110,14 +110,14 @@ config EQUIPMENT_SHIFTING_RELAY
 	bool "forwarded commands as broadcasts, without radio acknowledgements"
 	depends on EQUIPMENT_SHIFTING_LINK
 	help
-	  Adopted 2026-12-23 (owner ruling 110) on condition that the bench
-	  passes; off until then. Both gear changers need it. Every slave that
-	  follows the rear's channel acknowledges a 3-packet burst: with a lever
-	  or a head unit listening too, the acknowledgements collide, the rear
-	  repeats the first packet and the front never gets the rest. With this
-	  the rear sends the same 24 bytes as five broadcast pages (page 62,
-	  src/eq_fwd.h), any four of which are enough, until the front answers in
-	  the reply slot, so any number may listen.
+	  Owner ruling 110; the bench passed on 2026-12-23. Both gear changers
+	  need it: on in shifting_rear_link.conf and shifting_front_link.conf.
+	  Every slave that follows the rear's channel acknowledges a 3-packet
+	  burst: with a lever or a head unit listening too, the acknowledgements
+	  collide, the rear repeats the first packet and the front never gets the
+	  rest. With this the rear sends the same 24 bytes as five broadcast
+	  pages (page 62, src/eq_fwd.h), any four of which are enough, until the
+	  front answers in the reply slot, so any number may listen.
 
 config EQUIPMENT_SHIFTING_BUTTON_PAIR
 	bool "group the rear and the front by buttons over RadiANT (ruling 20)"

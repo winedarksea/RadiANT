@@ -1432,8 +1432,8 @@ config RADIANT_GATE_MPSL_SHORT_LEAD_RUN
 	  OpenThread. But at 120 Hz four slots are 33 ms: a Bluetooth scan
 	  window of 30 ms, or an advertising event next to a second master
 	  channel of our own, refuses as many, and a longer notice would not
-	  have helped. Proposed 2026-12-23: 16, as for windows, in a component
-	  beside Bluetooth only; the default is unchanged.
+	  have helped. apps/equipment sets 16 for its front and rear gear
+	  changers (owner ruling 113, 2026-12-23).
 
 config RADIANT_GATE_MPSL_TX_GROW
 	bool "MPSL gate: place a transmit for its own air, grow it for its follow-on"

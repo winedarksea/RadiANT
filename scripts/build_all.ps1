@@ -754,6 +754,10 @@ function New-EcEquipmentRow([hashtable]$d, [string]$radio, [string]$dir, [string
             # the short receive lead is a gear changer's only (owner ruling 101)
             $rxLead = 'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y'
             if ($d.k -eq 'SHIFTING') { $asserts += $rxLead } else { $refuse += $rxLead }
+            # 16 refused slots before the short lead goes: front and rear only (owner ruling 113)
+            $run = 'CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN='
+            if ($d.dev -in 'shifting_rear', 'shifting_front') { $asserts += "${run}16" }
+            elseif ($d.fast) { $asserts += "${run}4" }
             $rb = 'nrf'
         }
         'ant' {
@@ -849,8 +853,8 @@ $ecBench = @(
     # B8: the rear primary forwarding to its front member over RadiANT, with
     # the stock 0x22 leader beside it; on the MPSL set also the central of
     # BLE levers (ble_remote.conf needs BT, so the direct set goes without).
-    @{ name='feather_shifting_rear_link'; board=$feather;  dev='shifting_rear';  addconf='shifting_rear_link.conf;shifting_button_pair.conf;shifting_leader.conf'; addmpsl='ble_remote.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y', 'CONFIG_EQUIPMENT_SHIFTING_LEADER=y') }
-    @{ name='promicro_shifting_front_link'; board=$promicro; dev='shifting_front'; addconf='shifting_front_link.conf;shifting_button_pair.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y') }
+    @{ name='feather_shifting_rear_link'; board=$feather;  dev='shifting_rear';  addconf='shifting_rear_link.conf;shifting_button_pair.conf;shifting_leader.conf'; addmpsl='ble_remote.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_RELAY=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y', 'CONFIG_EQUIPMENT_SHIFTING_LEADER=y') }
+    @{ name='promicro_shifting_front_link'; board=$promicro; dev='shifting_front'; addconf='shifting_front_link.conf;shifting_button_pair.conf'; assert=@('CONFIG_EQUIPMENT_SHIFTING_LINK=y', 'CONFIG_EQUIPMENT_SHIFTING_RELAY=y', 'CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR=y') }
     # B0's 120 Hz MPSL master (a standby-grid kind: the adaptive lead) and
     # its direct control.
     @{ name='l15_shifting_rear';         board='nrf54l15dk/nrf54l15/cpuapp'; dev='shifting_rear' }

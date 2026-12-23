@@ -183,9 +183,10 @@ The member on another board (`EQUIPMENT_SHIFTING_LINK`, `src/eq_fwd.c`):
 `eq gear coordinator` gives the primary a coordinator slot and prints the
 line to run on the rear, and `shifting_rear_link.conf` after
 `shifting_rear.conf`, where `eq gear member <devnum> <slot> <key>` stores
-it. The rear sends a forwarded command as a 3-packet page 32 burst on its
-own channel in place of a slot's broadcast; the front, following that
-channel, answers in the reply slot (page 48, the tagged page 33, its page
+it. The rear sends a forwarded command as broadcasts of page 62 on its own
+channel until the front has answered (`EQUIPMENT_SHIFTING_RELAY`, on in both
+link overlays; without it, as a 3-packet page 32 burst). The front, following
+that channel, answers in the reply slot (page 48, the tagged page 33, its page
 1 and 2). The rear's own Request Control and Set Role go in at most 60 slots
 a try, with a growing wait while the front does not answer (`EQ_FWD_OWN_SLOTS`
 and the times after it in `src/eq_fwd.h`). While the rear has a slot on it,

@@ -770,9 +770,10 @@ in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
 
 ### 3.6.2 Forwarding while others listen
 
-*(Adopted by the owner on 2026-12-23, ruling 110, on condition that the format
-below passes the bench. Only its first version, with four parts, has been on
-air. In the reference it is `CONFIG_EQUIPMENT_SHIFTING_RELAY`, off by default.)*
+*(Adopted by the owner on 2026-12-23, ruling 110. The bench passed the same day,
+with five parts and 16 refusals, see below. In the reference it is
+`CONFIG_EQUIPMENT_SHIFTING_RELAY`, on in the link overlays of both gear
+changers.)*
 
 **The problem.** The primary's channel is an independent ANT channel. Every
 two-way slave that follows it acknowledges a burst, not only the one the burst
@@ -828,6 +829,12 @@ its short lead (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`), after Bluetooth has
 refused four of its slots in a row: for two seconds it sends one slot in four.
 What refused them on the bench is not measured.
 
+**Bench, as adopted (2026-12-23, five parts, the short lead withdrawn after 16
+refusals):** 200 of 200 forwarded front shifts arrived, with a third-party ANT
+stick following the primary's channel and without it. The median was about
+145 ms, the slowest 448 ms. With 4 refusals the median was 314 ms and the slowest
+919 ms.
+
 **Simulation (2026-12-23)** of both gear changers and a real lever's firmware,
 with a 30 ms Bluetooth scan window twice a second at the primary, an advertiser
 at the member and random loss. 312 presses each: front shifts run, and the median
@@ -840,9 +847,12 @@ time from the press to the front's shift.
 | Four parts, after 16 refusals | 100 %, 57 ms | 100 %, 65 ms |
 | Five parts, after 16 refusals | 100 %, 54 ms | 100 %, 60 ms |
 
-So the number of refusals (`CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN`, 4 unless
-set) decides most of it, and the fifth part helps when slots are missing for
-another reason. 16 is a proposal; the default is unchanged.
+So the number of refusals (`CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN`) decides
+most of it, and the fifth part helps when slots are missing for another reason.
+It is 16 in a front and a rear gear changer beside Bluetooth, and 4 in every other
+device (owner ruling 113, 2026-12-23). The cost: where Bluetooth does go on
+refusing, the gear changer notices after about 0.13 s instead of 0.03 s awake, and
+after about 4 s instead of 1 s in standby.
 
 **What a listener can do.** A device that only listens to a gear changer
 SHOULD open a receive-only slave channel, which never acknowledges. A lever
@@ -855,8 +865,15 @@ member follows.
 
 **The same fault the other way is not solved by this.** The primary's tagged
 answers to a lever (actuator section 14.3) are bursts too, and the member
-acknowledges them. The press is run, but the lever often misses the result,
-and it cannot finish joining while a member follows (simulation).
+acknowledges them, at the same instant as the lever. The press is run, but the
+lever can miss the result. The fault is real in simulation, and on air while the
+primary sent at the reduced slot rate (one slot in four, see above): 7 of 20
+presses of a lever got no answer with the front on, 1 of 20 with it off. At the
+full slot rate (page 62, 16 refusals) this bench does not show it any more: 3 of
+60 presses unanswered with the front on, 1 of 40 without a front, and a new lever
+joined 12 times of 12. A front that acknowledges only the commands to its own
+slot had 1 of 60 there, no measurable gain. So that option is not in the
+reference (owner ruling 111); it is kept on a branch, not merged.
 
 ### 3.7 Front trim: hearing the other gear changer
 

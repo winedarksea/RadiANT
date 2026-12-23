@@ -1564,7 +1564,7 @@ on page 57.
 | 58-59 | Kind declarations, reserved | | | |
 | 60 | Pairing: window, key set, result, wrapped root | component | M (speaks RadiANT) | 28.1 |
 | 61 | Pairing answer: the controller's key set | controller | M (speaks RadiANT) | 28.1 |
-| 62 | Adopted 2026-12-23 (owner ruling 110, on condition of the bench): a part of a forwarded command, [shifting document](radiant-shifting.md) section 3.6.2 | component | | |
+| 62 | Adopted 2026-12-23 (owner ruling 110, bench passed): a part of a forwarded command, [shifting document](radiant-shifting.md) section 3.6.2 | component | | |
 | 63-69 | Reserved | | | |
 | 70 | Request | controller | M | 22 |
 | 71-79 | Reserved | | | |

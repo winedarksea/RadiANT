@@ -132,8 +132,9 @@ default. If MPSL refuses four short-notice transmits in a row, or the scan lead 
 contended, the gate goes back to the full lead for two seconds. At 120 Hz four
 slots are 33 ms, about one 30 ms Bluetooth scan window, and on the full lead such a
 master sends one slot in four. `CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN` sets the
-number (default 4; 16 is proposed for a 120 Hz master beside Bluetooth, simulated
-only). The two recipes are
+number (default 4). `apps/equipment` sets 16 for its front and rear gear changers
+(owner ruling 113, 2026-12-23): forwarded shifts took 145 ms in the median on the
+bench, not 314 ms. The two recipes are
 alternatives: with `ADAPTIVE_LEAD`, leave `PLACE_LEAD_US` above
 `SHORT_LEAD_US` (the build refuses a short lead at or above the full one, where it
 would do nothing).
