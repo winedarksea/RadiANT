@@ -915,7 +915,9 @@ min_scenarios: 113
 # 2026-12-24 (cassandra e11ofull, wip/ec-11o): a join in a lossy room. equipment.lossy 11 (new),
 # radiant.act +1 in both scenarios: 35366 + 13.
 # 2026-12-24 (wip/ec-11o): remote.link +1: 35379 + 1.
-min_testcases: 35380
+# 2026-12-23 (cassandra e11gF, wip/ec-11g): owner ruling 111, what a front acknowledges:
+# radiant.api.bcast_replace +4, equipment.fwd +1: 35380 + 5.
+min_testcases: 35385
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1281,7 +1283,8 @@ min_cases.radiant.api.reply_window: 220
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.bcast_replace: 222
+# 2026-12-23 (wip/ec-11g): +4 (CONFIG_RADIANT_ANT_ANSWER_FILTER, test_answer_filter_* in test_api.c).
+min_cases.radiant.api.bcast_replace: 226
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -2303,7 +2306,8 @@ min_cases.equipment.glue.l4_all: 46
 # that may be followed stays, a lent slot at every end of the grouping, its room and its front.
 # 2026-12-23 (cassandra f1, wip/ec-11i): +1, silence over the link keeps the record of a slot.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, grouping again after a reset of the rear or the front, and in the middle of one.
-min_cases.equipment.fwd: 134
+# 2026-12-23 (wip/ec-11g): +1, the front acknowledges only commands to its own slot.
+min_cases.equipment.fwd: 135
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
