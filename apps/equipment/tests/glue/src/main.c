@@ -880,6 +880,26 @@ static int64_t followed_front(void)
 	return radio_slot();
 }
 
+/* A window has ended with a controller paired in it: a configuration app slot,
+ * which waits for its role. */
+static struct radiant_act_slot *app_joins(void)
+{
+	uint8_t key[16];
+	int slot;
+
+	memset(key, 0x6B, sizeof(key));
+	(void)radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_APP,
+				      RADIANT_ACT_LOCAL);
+	radio_rate();
+	slot = radiant_act_pair_radiant(&g.core, now, key, RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_CONFIG_APP, false);
+	zassert_true(slot >= 0);
+	(void)radio_slot();
+	g.core.s28.win = RADIANT_ACT_WIN_NONE;
+	(void)radio_slot();
+	return radiant_act_slot_of(&g.core, (uint8_t)slot);
+}
+
 /* Its own slots come at the standby rate though it is awake and moving, and
  * every slot again for a window or for a while after a command on its own
  * channel. */
@@ -929,7 +949,7 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 	zassert_equal(radio_slot(), kept + 1, "a window");
 
 	/* the window ends: the one just paired still has steps to do here */
-	g.core.s28.win = RADIANT_ACT_WIN_NONE;
+	(void)app_joins();
 	t0 = now;
 	while (now - t0 < EQ_GLUE_JOIN_MS - 16) {
 		kept = rad.at;
@@ -943,6 +963,41 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 		(void)radio_slot();
 	}
 	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+}
+
+/* Bench 2026-12-23, rounds 20 and 23: the primary has its role, but the kind
+ * learns it only from a message of the primary, which a radio busy with every
+ * own slot does not hear. The slot's role alone ends the joining; so does a
+ * slot removed again. */
+ZTEST(eq_glue, test_the_joining_ends_with_the_slots_role)
+{
+	for (int removed = 0; removed < 2; removed++) {
+		struct radiant_act_slot *s;
+		int64_t t0;
+
+		(void)followed_front();
+		s = app_joins();
+		while (now - s->last_used < 6000) {
+			int64_t was = rad.at;
+
+			zassert_equal(radio_slot(), was + 1, "no role yet");
+		}
+		if (removed != 0) {
+			s->used = false;
+		} else {
+			s->role = RADIANT_ACT_ROLE_COORDINATOR;
+		}
+		t0 = now;
+		while (now - t0 < EQ_GLUE_OWN_MS - 16) {
+			int64_t was = rad.at;
+
+			zassert_equal(radio_slot(), was + 1, "%d ms after", (int)(now - t0));
+		}
+		while (now - t0 < EQ_GLUE_OWN_MS + 300) {
+			(void)radio_slot();
+		}
+		zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+	}
 }
 
 /* The primary has its role: the own channel need not wait out the rest. */

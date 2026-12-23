@@ -180,12 +180,30 @@ static bool own_beacon_idle(const struct eq_glue *g)
 	return false;
 }
 
+/* A controller over RadiANT that is paired and not done: its slot is not
+ * confirmed, or has no role of its own yet. */
+static bool joins(const struct eq_glue *g)
+{
+	for (uint8_t i = 0; i < g->core.cfg.table_size; i++) {
+		const struct radiant_act_slot *s = &g->core.slots[i];
+
+		if (s->used && s->transport == RADIANT_ACT_TRANSPORT_RADIANT &&
+		    (s->pending || s->role == RADIANT_ACT_ROLE_CONFIG_APP)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 uint8_t eq_glue_every(struct eq_glue *g)
 {
 	if (radiant_act_pairing_busy(&g->core)) {
 		/* the controller just paired goes on here: it confirms its
 		 * slot and sets its role */
 		g->own_until = g->core.now + EQ_GLUE_JOIN_MS;
+		g->joining = true;
+	} else if (g->joining && !joins(g)) {
+		eq_glue_joined(g, g->core.now);
 	}
 	if (!g->grid ||
 	    (!radiant_act_standby(&g->core) && !own_beacon_idle(g))) {
@@ -201,6 +219,7 @@ void eq_glue_joined(struct eq_glue *g, int64_t now)
 {
 	/* its last answer may have to go out again */
 	g->own_until = now + EQ_GLUE_OWN_MS;
+	g->joining = false;
 }
 
 void eq_glue_pull_in(struct eq_glue *g)

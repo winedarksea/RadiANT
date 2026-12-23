@@ -80,6 +80,7 @@ struct eq_glue {
 	 * its primary): eq_glue_every(). */
 	bool coordinator_elsewhere;
 	int64_t own_until;     /* a command came on this channel: every slot */
+	bool joining;          /* own_until is EQ_GLUE_JOIN_MS's */
 	/* Which slot of the standby cycle the radio is in, kept for such a
 	 * component so that every return to the standby rate keeps the same
 	 * slots, and an observer that listens to those hears no gap. */
@@ -139,7 +140,9 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
 #define EQ_GLUE_OWN_MS 3000
 /* The same after a window or a key exchange: the controller goes on here, each
  * step tried for 4 s, and at one slot in 30 it would lose this component half
- * way. eq_glue_joined() ends it. */
+ * way. It ends, as with eq_glue_joined(), when no slot is left that waits for
+ * its role: the kind may not hear its coordinator, and so not say that it
+ * joined, for as long as every own slot is sent (bench 2026-12-23: 20 s). */
 #define EQ_GLUE_JOIN_MS 30000
 uint8_t eq_glue_every(struct eq_glue *g);
 /* The controller that joins has its role: EQ_GLUE_OWN_MS more, no longer. */
