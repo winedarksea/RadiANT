@@ -288,4 +288,37 @@ ZTEST(radiant_gate_txg, test_a_window_with_a_follow_on_is_placed_whole)
 	assert_invariant();
 }
 
+/* A master's burst takes the slot its beacon was staged for (ADR 0021 decision
+ * 15). MPSL cannot be asked for that air again, so the beacon's request serves the
+ * burst's packet 0, and START asks for the burst's own follow-on. */
+ZTEST(radiant_gate_txg, test_a_burst_takes_over_its_beacons_request)
+{
+	const uint16_t       fo = REPLY_US + GUARD_US + MRX_TAIL_US;
+	const radiant_time_t t = place(GATE_OP_TX, FRAME_US, FO_TX_US);
+	const uint32_t       placed = fake_mpsl_requests();
+
+	gate_forget_pending();
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_TX, t, t + FRAME_US, fo, RADIANT_GATE_PRIO_HIGH),
+		      "refused in the slot MPSL already holds for it");
+	k_msleep(WORK_MS);
+	zassert_equal(placed, fake_mpsl_requests(), "asked MPSL for its own air again");
+
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE, start_at(t), NULL);
+	gate_probe_read(&p);
+	zassert_true(p.granted_flag, "the grant was handed back as nobody's");
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_EXTEND,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0), NULL);
+	zassert_equal(fo, fake_mpsl_last_extend_us(), "not the burst's follow-on");
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_EXTEND_SUCCEEDED), NULL);
+	gate_probe_xt_read(&x);
+	zassert_equal(t + FRAME_US + fo + TAIL_US, x.grant_end, NULL);
+	gate_release();
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_END,
+		      fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_TIMER0), NULL);
+	k_msleep(WORK_MS);
+	assert_invariant();
+}
+
 #endif /* CONFIG_RADIANT_GATE_MPSL_TX_GROW */

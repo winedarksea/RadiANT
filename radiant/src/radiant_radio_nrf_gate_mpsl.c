@@ -3154,9 +3154,23 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		if (!b->open || b->role != ROLE_BOOK) {
 			continue;
 		}
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+		/*
+		 * A transmit in the slot of one placed for its own air (below) and then
+		 * replaced: a master's burst or acknowledged data takes the slot its
+		 * beacon was staged for. MPSL still holds that request and would refuse
+		 * a second one over it. It covers this frame too, and its follow-on is
+		 * asked for at START as the beacon's would have been.
+		 */
+		const bool regrow = op == GATE_OP_TX && b->ng.xt_want_len_us != 0u &&
+				    end > b->r_end &&
+				    t_to + (radiant_time_t)TAIL_MARGIN_US <= b->r_end;
+#else
+		const bool regrow = false;
+#endif
 		/* Same class only: a chunk's booking grows and must not serve a tracked
 		 * window (ADR 0013 rule 1), and a chunk must not take a tracked booking. */
-		if (start >= b->r_start && end <= b->r_end &&
+		if (start >= b->r_start && (end <= b->r_end || regrow) &&
 		    b->ng.extendable == extendable) {
 			if (b->book_failed) {
 				b->book_failed = false;
@@ -3172,6 +3186,13 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 				const bool     still_booked = (b->role == ROLE_BOOK);
 
 				if (still_booked) {
+#if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
+					if (regrow) {
+						b->ng.xt_want_len_us =
+							(uint32_t)(end - b->r_start) +
+							end_margin_us;
+					}
+#endif
 					g.op_sess = (uint8_t)i;
 					g.pending = true;
 					b->role = ROLE_OP;

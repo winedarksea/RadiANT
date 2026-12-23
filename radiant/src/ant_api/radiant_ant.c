@@ -1519,6 +1519,28 @@ static void api_xfer_rx_failed(void *ctx)
 }
 
 /*
+ * The notice the channel's next own slot needs. A slave's is a receive window: the
+ * full arm lead. A master's is a transmit, so caps.min_arm_lead_tx_us where the
+ * backend offers it (the MPSL gate's adaptive lead), as the scheduler plans it
+ * (tx_lead()). Stepping a 120 Hz master over the full 24 ms placement lead left it
+ * silent for four slots after every inbound burst and before every one of its own
+ * (ADR 0021 decision 15). Withdrawn (0) means the full lead again.
+ */
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+static uint32_t api_own_slot_lead_us(uint8_t ch, const struct radiant_radio_caps *caps)
+{
+	const uint32_t tx = caps->min_arm_lead_tx_us;
+
+	return (tx != 0u && tx < caps->min_arm_lead_us && radiant_channel_is_master(ch))
+		       ? tx
+		       : caps->min_arm_lead_us;
+}
+#define API_OWN_SLOT_LEAD_US(ch, caps) api_own_slot_lead_us((ch), (caps))
+#else
+#define API_OWN_SLOT_LEAD_US(ch, caps) ((caps)->min_arm_lead_us)
+#endif
+
+/*
  * The engine is idle after an inbound burst. The channel was owed no tracked work
  * during the burst (the pump skips a busy engine), so its next window is armed now,
  * from this terminal. Its slot clock may be stale, since continuation packets never
@@ -1536,14 +1558,14 @@ static void api_xfer_inbound_ended(void *ctx)
 	}
 	earliest = radiant_radio_now() +
 		   (radiant_time_t)radiant_channel_guard_us(ch) +
-		   (radiant_time_t)((caps != NULL) ? caps->min_arm_lead_us : 0u);
+		   (radiant_time_t)((caps != NULL) ? API_OWN_SLOT_LEAD_US(ch, caps) : 0u);
 	radiant_channel_catch_up(ch, earliest);
 	/* Stepping widens the guard, which can open the window before the
 	 * instant just checked. Recheck with the wide guard so the first window
 	 * after the burst stays reachable. */
 	earliest = radiant_radio_now() +
 		   (radiant_time_t)radiant_channel_guard_us(ch) +
-		   (radiant_time_t)((caps != NULL) ? caps->min_arm_lead_us : 0u);
+		   (radiant_time_t)((caps != NULL) ? API_OWN_SLOT_LEAD_US(ch, caps) : 0u);
 	radiant_channel_catch_up(ch, earliest);
 	api_ch[ch].track_repost = true;
 }
@@ -6001,7 +6023,7 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
 	 * instant, and a refused one reaches the host as TRANSFER_IN_ERROR. Slipping a
 	 * period keeps the same phase, so it costs only latency.
 	 */
-	lead = (caps != NULL) ? (uint32_t)caps->min_arm_lead_us : 0u;
+	lead = (caps != NULL) ? (uint32_t)API_OWN_SLOT_LEAD_US(ch, caps) : 0u;
 	earliest = radiant_radio_now() + (radiant_time_t)lead +
 		   (radiant_time_t)RADIANT_TRANSFER_ARM_SLACK_US;
 #if defined(CONFIG_RADIANT_BURST_GIVE_WAY)

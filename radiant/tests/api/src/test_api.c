@@ -12424,3 +12424,130 @@ ZTEST(api, test_thinning_is_for_masters_and_ends_with_the_assignment)
 		      "the divisor outlived its assignment");
 	end_of_test();
 }
+
+#if defined(CONFIG_RADIANT_SCHED_BOOKING) && defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD) && \
+	defined(CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE)
+/*
+ * A 120 HZ MASTER ON THE MPSL GATE, AROUND A BURST (ADR 0021 decision 15).
+ *
+ * The gate places a receive with 24 ms of notice and a transmit with 3. The
+ * master's slot after an inbound burst, and the slot its own burst opens in, were
+ * chosen with the 24: on the air (2026-12-22) it was silent for four slots after
+ * almost every burst it received, and for three before every one it sent.
+ */
+#define FAST_COUNTS 273u
+#define FAST_US     ((radiant_time_t)radiant_channel_counts_to_us(FAST_COUNTS))
+/* PLACE_LEAD 24000, or SHORT_LEAD 3000, + HEAD_MARGIN 250 + the nRF52's ARM_LEAD 328. */
+#define FAST_LEAD_US    24578u
+#define FAST_TX_LEAD_US 3578u
+/* What the grant of a slot has grown to by the end of a three-packet burst. */
+#define FAST_HELD_US    14000u
+
+/* The master, its next slot staged, on the gate's leads. Returns its last slot;
+ * its turnaround is closed unless `open`. */
+static radiant_time_t fast_master_slot(uint16_t tx_lead_us, bool open)
+{
+	struct radiant_radio_caps *c;
+	radiant_time_t             t;
+
+	zassert_ok(radiant_ant_network_address_set(0u, ant_plus_key));
+	open_master_on(CH, FAST_COUNTS, DEVNUM);
+	(void)run_one_quiet_period();
+	host_writes_broadcast();
+	k_sched_lock();
+	c = fake_radio_caps_mut();
+	c->min_arm_lead_us = FAST_LEAD_US;
+	c->min_arm_lead_in_grant_us = 328u;
+	c->min_arm_lead_tx_us = tx_lead_us;
+	c->max_window_us = 93000u;
+	c->booking = true;
+	c->follow_on_held_only = true;
+	k_sched_unlock();
+	fake_radio_set_held_until(last_tx_with_ctrl(RADIANT_CTRL_BROADCAST)->t_sync_at +
+				  FAST_HELD_US);
+	t = run_one_master_slot();
+	if (!open) {
+		fake_radio_advance_past_close(t + RADIANT_TRANSFER_SLOT_REPLY_US +
+					      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+		drain();
+	}
+	return t;
+}
+
+/* A three-packet command into the turnaround. Returns how many slots after the
+ * beacon it answered the master's next beacon is staged for. */
+static uint32_t fast_slots_after_a_command(uint16_t tx_lead_us)
+{
+	const radiant_time_t         t_tx = fast_master_slot(tx_lead_us, true);
+	const struct fake_radio_arm *tx;
+	radiant_time_t               t = t_tx + RADIANT_TRANSFER_SLOT_REPLY_US;
+	uint8_t                      frame[AIR_LEN];
+
+	for (uint32_t i = 0u; i < 3u; i++) {
+		uint8_t ctrl = 0u;
+
+		zassert_ok(radiant_transfer_ctrl(i, i == 2u, false, &ctrl));
+		(void)build_peer_frame(frame, ctrl, peer_payload);
+		zassert_ok(fake_radio_air_frame(t, frame, AIR_LEN));
+		fake_radio_advance_past_frame(t);
+		tx = last_arm_of(FAKE_RADIO_ARM_TX);
+		zassert_equal(radiant_ctrl_reply_for(ctrl), tx->body[BODY_CTRL],
+			      "packet %u was not acknowledged", i);
+		fake_radio_advance_past_tx(tx->t_sync_at);
+		t = tx->t_sync_at + RADIANT_TRANSFER_NEXT_PACKET_US;
+	}
+	/* The window for a repeat of the last packet closes: the burst is over. */
+	fake_radio_advance_to(t + RADIANT_TRANSFER_ACK_GUARD_US + 300u);
+	drain();
+	zassert_true(radiant_sched_pending(CH), "no slot was posted after the burst");
+	tx = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_false(tx->terminated, "the next beacon is not staged");
+	zassert_equal(0u, (uint32_t)((tx->t_sync_at - t_tx) % FAST_US), "off the grid");
+	return (uint32_t)((tx->t_sync_at - t_tx) / FAST_US);
+}
+
+/* The master's own two-packet burst, given with its next beacon staged. Returns how
+ * many slots after its last beacon packet 0 goes. */
+static uint32_t fast_slots_before_an_answer(uint16_t tx_lead_us)
+{
+	static uint8_t               blk[8] = { 0x21u, 0x13u, 0xCCu };
+	const radiant_time_t         t_tx = fast_master_slot(tx_lead_us, false);
+	const struct fake_radio_arm *tx;
+	uint8_t                      ctrl = 0u;
+
+	zassert_ok(radiant_transfer_ctrl(0u, false, true, &ctrl));
+	zassert_ok(radiant_ant_burst_tx(CH, 8u, blk, RADIANT_ANT_BURST_SEGMENT_START));
+	tx = last_tx_with_ctrl(ctrl);
+	zassert_not_null(tx, "packet 0 was not armed");
+	zassert_equal(0u, (uint32_t)((tx->t_sync_at - t_tx) % FAST_US), "off the grid");
+	return (uint32_t)((tx->t_sync_at - t_tx) / FAST_US);
+}
+
+static void fast_end(void)
+{
+	fake_radio_set_held_until(0u);
+	end_of_test();
+}
+
+ZTEST(api, test_a_120hz_master_beacons_in_the_slot_after_a_burst)
+{
+	zassert_equal(2u, fast_slots_after_a_command(FAST_TX_LEAD_US));
+	fast_end();
+}
+
+ZTEST(api, test_a_120hz_masters_burst_takes_the_next_slot)
+{
+	zassert_equal(1u, fast_slots_before_an_answer(FAST_TX_LEAD_US));
+	fast_end();
+}
+
+/* The short lead withdrawn (a contending stack): the full one, as before. */
+ZTEST(api, test_a_120hz_master_keeps_the_full_lead_while_the_short_is_withdrawn)
+{
+	zassert_equal(5u, fast_slots_after_a_command(0u));
+	fast_end();
+	api_reset(false);
+	zassert_equal(4u, fast_slots_before_an_answer(0u));
+	fast_end();
+}
+#endif
