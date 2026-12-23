@@ -313,6 +313,28 @@ uint8_t eq_glue_every(struct eq_glue *g)
 	return g->pull_in ? 1u : g->thin;
 }
 
+int eq_glue_forget(struct eq_glue *g, int64_t now, bool resume)
+{
+	int rc;
+
+	if (!resume && radiant_act_forget_refused(&g->core, now)) {
+		return -EBUSY;
+	}
+	rc = radiant_act_forget_all(&g->core, now);
+	if (rc != 0) {
+		return rc;
+	}
+	g->burst_n = 0u;
+	g->relayed_slot = 0xFFu;
+	g->followed_lent = false;
+	g->own_until = 0;
+	g->fast_until = 0;
+	g->joining = false;
+	g->other_until = 0;
+	g->group_t = 0;
+	return 0;
+}
+
 void eq_glue_joined(struct eq_glue *g, int64_t now)
 {
 	if (g->joining) {

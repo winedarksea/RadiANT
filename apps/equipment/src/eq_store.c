@@ -12,6 +12,7 @@
  *   eq/klist     struct eq_nvm_klist    a kind's persisting list (19)
  *   eq/xauth     struct eq_nvm_xauth    root, generation, epoch (28.2.5)
  *   eq/pairctr   uint32_t               the pairing-scalar counter (28.1.4)
+ *   eq/reset     uint8_t                a reset of the pairings is under way
  *
  * params, map and lock carry the kind that wrote them, and another kind
  * boots without them (eq_glue.h); the rest survives a change of kind.
@@ -67,6 +68,7 @@ static struct {
 BUILD_ASSERT(RADIANT_ACT_SLOTS + 4 <= 32, "dirty bits");
 
 static atomic_t dirty;
+static bool reset_due;
 static atomic_t klist_pid; /* the list parameter DIRTY_KLIST writes */
 static uint32_t failures;
 static uint32_t pair_counter;
@@ -126,6 +128,10 @@ static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *c
 		loaded.xauth_have = rc == 0;
 		return rc;
 	}
+	if (settings_name_steq(name, "reset", &next) && next == NULL) {
+		reset_due = true;       /* whatever it holds */
+		return 0;
+	}
 	/* a key of the kind or the link (eq/gfwd, eq/glst, eq/gleft), which loads
 	 * it itself: no error, which settings would log at each boot */
 	return 0;
@@ -137,6 +143,7 @@ int eq_store_load(struct radiant_act_config *cfg)
 {
 	int rc = settings_subsys_init();
 
+	reset_due = false;
 	if (rc == 0) {
 		rc = settings_load_subtree("eq");
 	}
@@ -284,6 +291,27 @@ static void store_fn(struct k_work *w)
 }
 
 static K_WORK_DEFINE(store_work, store_fn);
+
+int eq_store_flush(void)
+{
+	uint32_t before = failures;
+
+	store_fn(NULL);
+	return failures == before ? 0 : -EIO;
+}
+
+int eq_store_reset_mark(bool on)
+{
+	uint8_t v = 1u;
+
+	return on ? settings_save_one("eq/reset", &v, sizeof(v))
+		  : settings_delete("eq/reset");
+}
+
+bool eq_store_reset_due(void)
+{
+	return reset_due;
+}
 
 static int write_xauth_now(void)
 {

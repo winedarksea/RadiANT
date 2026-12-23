@@ -303,7 +303,7 @@ static bool page_slot(int64_t now, struct radiant_act_tx *tx)
 	ARG_UNUSED(tx);
 	return false;
 }
-#endif
+#endif /* CONFIG_EQUIPMENT_SHIFTING_RELAY && CONFIG_EQUIPMENT_KIND_BURST */
 
 static void load(const struct radiant_act_tx *tx)
 {
@@ -638,6 +638,11 @@ int main(void)
 		app_restart_idle();
 		return 0;
 	}
+#if defined(CONFIG_EQUIPMENT_SETTINGS)
+	if (eq_store_reset_due()) {
+		(void)eq_reset(true);
+	}
+#endif
 
 #if defined(CONFIG_EQUIPMENT_ANT)
 	rc = open_channel();
@@ -660,6 +665,9 @@ int main(void)
 	}
 #endif
 	k_thread_start(eq_thread);
+#if defined(CONFIG_EQUIPMENT_BUTTON)
+	eq_button_start();
+#endif
 	LOG_INF("equipment: kind %s (%u), device type 0x%02x #%u, period %u%s, session %08x%s",
 		eq_kind.name, eq_kind.kind, glue.core.device_type, devnum, glue.period,
 		glue.grid ? " (standby grid)" : "", glue.core.session_id,

@@ -30,7 +30,7 @@ if(CONFIG_BT AND NOT CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL AND CONFIG_EQUIPMENT_A
     "(CONFIG_EQUIPMENT_BLE selects it); without it the radio falls back to null.")
 endif()
 
-target_sources(app PRIVATE src/main.c src/eq_glue.c)
+target_sources(app PRIVATE src/main.c src/eq_glue.c src/eq_reset.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SETTINGS app PRIVATE src/eq_store.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SHELL app PRIVATE src/eq_shell.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_BLE app PRIVATE src/eq_ble.c)

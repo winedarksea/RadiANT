@@ -95,6 +95,15 @@ static void watch_fn(struct k_timer *t)
 
 static K_TIMER_DEFINE(watch, watch_fn, NULL);
 
+static bool bt_up;
+
+void eq_ble_forget(void)
+{
+	if (bt_up) {
+		(void)bt_unpair(BT_ID_DEFAULT, NULL);
+	}
+}
+
 int eq_ble_init(void)
 {
 	int err;
@@ -109,6 +118,7 @@ int eq_ble_init(void)
 		LOG_ERR("BLE: bt_enable %d", err);
 		return err;
 	}
+	bt_up = true;
 #if defined(CONFIG_BT_SETTINGS)
 	/* the bonds, before attach compares them with the slots */
 	err = settings_load_subtree("bt");

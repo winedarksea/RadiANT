@@ -792,6 +792,35 @@ static void mem_restore(struct radiant_act_core *c)
 	}
 }
 
+/* The front's button: its configuration window, for the rear to group; or
+ * (`start` false) that window ends. */
+static int gp_window(bool start)
+{
+	struct eq_glue *g = eq_lock();
+	int rc = 0;
+
+	if (start) {
+		/* RADIANT_ACT_LOCAL: at the component, which confirms stationary */
+		rc = radiant_act_open_window(&g->core, eq_now(), RADIANT_ACT_WINDOW_APP,
+					     RADIANT_ACT_LOCAL);
+		if (rc == 0) {
+			gp_joined = false;
+			gp_back = false;
+		}
+	} else {
+		radiant_act_close_window(&g->core, eq_now());
+	}
+	eq_unlock();
+	eq_kick();
+	if (start && rc == 0) {
+		/* the window, then at most 10 s of a pending slot (28.1.6), and
+		 * 2 s for the join after it */
+		(void)k_work_reschedule(&gp_window_work,
+					K_MSEC(RADIANT_ACT_WINDOW_MS + 12000));
+	}
+	return rc;
+}
+
 static void gp_window_fn(struct k_work *w)
 {
 	bool joined;
@@ -808,6 +837,41 @@ static void gp_window_fn(struct k_work *w)
 	}
 }
 #endif
+
+/* A reset removed every slot (eq_reset.c): no primary, no rear listened to, and
+ * nothing of either stored. The listening channel searches for any rear, which
+ * is what an ungrouped front does. On the system work queue. */
+static int mem_forget(void)
+{
+	int64_t now = eq_now();
+	int rc = 0;
+
+	(void)eq_lock();
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	eq_gpair_follow_init(&gp_f);
+	gp_rev = core->state_rev;
+	gp_f_store = false;             /* deleted below, not stored empty */
+	gp_joined = false;
+	gp_back = false;
+	memset(&gp_prev_lock, 0, sizeof(gp_prev_lock));
+	gp_prev_lock.slot = 0xFFu;
+#endif
+	radiant_act_shifting_set_primary_slot(core, 0xFFu);
+	eq_fwd_member_init(&mem, 0xFFu);
+	mem.unlocked = true;
+	memset(&lst_lock, 0, sizeof(lst_lock));
+	lst_lock.slot = 0xFFu;
+	eq_fwd_skip_init(&lst_skip, now);
+	lst_store = true;
+	lst_unlocked = true;
+	eq_unlock();
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+	(void)k_work_cancel_delayable(&gp_window_work);
+	rc = settings_delete("eq/gfol");
+#endif
+	lst_lock_fn(NULL);              /* deletes "eq/glst", opens it again */
+	return rc != 0 ? rc : lst_lock_rc;
+}
 
 static void mem_done(bool ok)
 {
@@ -1342,6 +1406,21 @@ static __maybe_unused void fwd_verified(void)
 	if (fwd_sure()) {
 		(void)settings_delete("eq/gver");
 	}
+}
+
+/* The grouping goes from RAM, and the member with it. Under the core lock. */
+static void fwd_drop(void)
+{
+	radiant_act_shifting_detach_member(core, 1);
+	radiant_act_ctl_destroy(&fwd.ctl);
+	memset(&fwd, 0, sizeof(fwd));
+	fwd_have = false;
+	fwd_unverified = false;
+	fwd_verify_told = false;
+	fwd_prev_slot = 0xFFu;
+	fwd_lent_slot = 0xFFu;
+	fwd_clean_t = 0;
+	radiant_sec_wipe(&fwd_rec, sizeof(fwd_rec));
 }
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
@@ -2121,16 +2200,7 @@ static int fwd_clear(void)
 		fwd.ready = true;
 		return rc;
 	}
-	radiant_act_shifting_detach_member(core, 1);
-	radiant_act_ctl_destroy(&fwd.ctl);
-	memset(&fwd, 0, sizeof(fwd));
-	fwd_have = false;
-	fwd_unverified = false;
-	fwd_verify_told = false;
-	fwd_prev_slot = 0xFFu;
-	fwd_lent_slot = 0xFFu;
-	fwd_clean_t = 0;
-	memset(&fwd_rec, 0, sizeof(fwd_rec));
+	fwd_drop();
 	eq_unlock();
 	rc = settings_delete("eq/gfwd"); /* first: else it looks confirmed */
 	(void)settings_delete("eq/gver");
@@ -2762,7 +2832,78 @@ static int gp_start(void)
 	(void)k_work_submit(&gp_work);
 	return rc;
 }
+
+/* The rear's button: group, or stop that as `eq gear pair stop` does. */
+static int gp_button(bool start)
+{
+	int rc = 0;
+
+	if (start) {
+		rc = gp_start();
+		return rc == -EALREADY ? 0 : rc;
+	}
+	(void)eq_lock();
+	eq_gpair_cancel(&gp);
+	eq_unlock();
+	(void)k_work_submit(&gp_work);
+	return 0;
+}
+
+static bool gp_busy(void)
+{
+	bool busy;
+
+	(void)eq_lock();
+	busy = eq_gpair_running(&gp);
+	eq_unlock();
+	return busy;
+}
 #endif /* CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR */
+
+/* A reset (eq_reset.c): a grouping under way ends where it is, the group and the
+ * slots left at other fronts are forgotten, and so are their stored records. The
+ * front keeps the slot it gave this rear: nobody has its key any more, and it
+ * goes with a reset there or an app. On the system work queue, as all channel
+ * work of the grouping. */
+static int fwd_forget(void)
+{
+	int rc;
+	int rc2;
+
+#if defined(GPAIR_REAR)
+	(void)k_mutex_lock(&gp_mutex, K_FOREVER);
+#endif
+	(void)eq_lock();
+#if defined(GPAIR_REAR)
+	eq_gpair_wipe(&gp);
+	radiant_sec_wipe(&gp, sizeof(gp));      /* idle */
+	gp_paused = false;
+	gp_link = false;
+	gp_link_ready = false;
+	gp_left_due = false;
+	radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
+	radiant_sec_wipe(gp_link_burst, sizeof(gp_link_burst));
+	gp_cleaning = false;
+	fwd_undo_n = 0u;
+	fwd_waits = false;
+	fwd_taken_told = false;
+	fwd_other_tried = false;
+	fwd_kept = false;
+	fwd_away = false;
+#endif
+	fwd_drop();
+	eq_unlock();
+	rc = settings_delete("eq/gfwd");        /* first: else it looks confirmed */
+	rc2 = settings_delete("eq/gver");
+	rc = rc != 0 ? rc : rc2;
+#if defined(GPAIR_REAR)
+	rc2 = settings_delete("eq/gleft");
+	rc = rc != 0 ? rc : rc2;
+	(void)k_mutex_unlock(&gp_mutex);
+	(void)k_work_submit(&gp_work);          /* closes the search channel */
+#endif
+	return rc;
+}
 #endif /* CONFIG_EQUIPMENT_SHIFTING_LINK && CONFIG_EQUIPMENT_SHIFTING_REAR */
 
 /* ── The stock 0x22 leader (CONFIG_EQUIPMENT_SHIFTING_LEADER, section 9) ── */
@@ -3268,6 +3409,17 @@ const struct eq_kind eq_kind = {
 	.ble = GC_BLE,
 	.ant_opened = GC_ANT_OPENED,
 	.ant_message = GC_ANT_MESSAGE,
+#if defined(GPAIR_REAR)
+	.button = gp_button,
+	.pairing = gp_busy,
+#elif defined(GPAIR_FRONT)
+	.button = gp_window,
+#endif
+#if defined(FWD_PRIMARY)
+	.forget = fwd_forget,
+#elif defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
+	.forget = mem_forget,
+#endif
 };
 
 #if defined(CONFIG_EQUIPMENT_SHELL)
@@ -3778,29 +3930,15 @@ static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 /* The front's button: its configuration window, for the rear to group. */
 static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 {
-	struct eq_glue *g;
 	int rc;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	g = eq_lock();
-	/* RADIANT_ACT_LOCAL: at the component, which confirms stationary */
-	rc = radiant_act_open_window(&g->core, eq_now(), RADIANT_ACT_WINDOW_APP,
-				     RADIANT_ACT_LOCAL);
-	if (rc == 0) {
-		gp_joined = false;
-		gp_back = false;
-	}
-	eq_unlock();
-	eq_kick();
+	rc = gp_window(true);
 	if (rc != 0) {
 		shell_error(sh, "window refused (%d)", rc);
 		return rc;
 	}
-	/* the window, then at most 10 s of a pending slot (28.1.6), and
-	 * 2 s for the join after it */
-	(void)k_work_reschedule(&gp_window_work,
-				K_MSEC(RADIANT_ACT_WINDOW_MS + 12000));
 	shell_print(sh, "grouping: app window open for %u s; now `eq gear pair` "
 		    "on the rear", RADIANT_ACT_WINDOW_MS / 1000u);
 	return 0;

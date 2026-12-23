@@ -55,12 +55,42 @@ int eq_store_note(void *user, uint8_t record, uint8_t index);
 int eq_store_pair_scalar(void *user, uint8_t out[32]);
 uint32_t eq_store_failures(void);
 
+/* Write what waits now; on the system work queue only, as the store's own work
+ * item. 0, or -EIO when a record was not written. */
+int eq_store_flush(void);
+/* The mark of a reset under way ("eq/reset"): set, or deleted. */
+int eq_store_reset_mark(bool on);
+/* eq_store_load() found that mark: a power loss cut a reset. */
+bool eq_store_reset_due(void);
+
+/* Remove every pairing (eq_reset.c): the slots of both radios with their keys and
+ * bonds, the kind's own partners (a gear changer's group), an open window.
+ * Everything else stays. `resume`: the rest of one that a power loss cut, at
+ * boot, before a channel is open.
+ *   0        done
+ *   -EBUSY   in use, nothing changed
+ *   -EIO     not written: nothing changed, or (the mark stands) the next start
+ *            finishes it
+ * eq_reset_run() on the system work queue; eq_reset() from any other thread,
+ * without the core's lock: it waits. */
+int eq_reset_run(bool resume);
+int eq_reset(bool resume);
+#if defined(CONFIG_EQUIPMENT_BUTTON)
+/* The button and the light (eq_button.c). */
+void eq_button_start(void);
+/* A reset ended, however it was asked for: show it. */
+void eq_button_show_reset(int rc);
+#endif
+
 /* BLE (CONFIG_EQUIPMENT_BLE). eq_ble_init() before the core starts: 0 when
  * a GATT service will run, so the core declares BLE (has_ble).
  * eq_ble_start() once the core is up: the GATT service (eq_ble.c) on this
  * app's core, under the same lock. A failed init declares no BLE. */
 int eq_ble_init(void);
 int eq_ble_start(struct eq_glue *g);
+/* Every slot was removed: every bond goes, which ends its link. On the system
+ * work queue; nothing when the stack did not start. */
+void eq_ble_forget(void);
 
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 /* The kind's own burst for this slot (CONFIG_EQUIPMENT_KIND_BURST), under
