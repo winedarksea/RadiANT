@@ -504,6 +504,31 @@ Rules of forwarding, so that a mixed pair behaves one way:
   does not wait for another page 48. On the bench a primary that dropped the
   page while it was still grouping had no session and sent nothing for the
   rest of the round.
+- **The member acknowledges only commands to its own slot** (owner ruling 111,
+  2026-12-23). The primary's channel is an independent ANT channel: every
+  two-way slave that follows it acknowledges a burst, also one for another
+  slave. The primary's tagged answers to a lever (actuator section 14.3) are
+  bursts, so the member's radio and the lever's answered at the same instant,
+  the two collided, and the primary heard neither. Bench: 7 of 20 presses of a
+  lever got no answer with the front on (twice), 1 of 20 with it off. The
+  presses were run. Now the member decides from the first packet: on the
+  primary's channel it acknowledges a page 32 burst that names the slot this
+  primary holds on it, and nothing else. It loses nothing by that. Of all that
+  the primary sends as acknowledged data or a burst there, only those commands
+  are for the member:
+
+  | On the primary's channel | For the member | Acknowledged by it |
+  |---|---|---|
+  | Page 32 to its slot: a forwarded input, the link's *Request Control* and *Set Role*, every repeat of them | Yes | Yes |
+  | Page 33 tagged, and any other tagged page (actuator section 14.3) | No: a lever's or an app's | No |
+  | Page 32 to another slot | No | No |
+  | The later packets of a burst it did not accept | No | No |
+
+  Grouping (section 3.6.1), the pairing before it and the removal of an old
+  slot run on the *member's* channel, where the primary is the slave: nothing
+  changes there. What the member sends in its reply slots does not change
+  either. A member that is not grouped acknowledges nothing on the channel it
+  follows. The channel stays in step by a burst that it leaves alone.
 
 A primary that runs the optional `0x22` leader runs it for the whole
 drivetrain, and reports its levers there (section 9).
@@ -932,7 +957,10 @@ never skips.
 member's choice of slot), `apps/equipment/src/eq_fwd.c` (the lock,
 `struct eq_fwd_lock`, and the skipping, `struct eq_fwd_skip`,
 `EQ_FWD_SKIP_MS`), `CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`; tests
-in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
+in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`. What the
+member acknowledges (section 3.6): `CONFIG_EQUIPMENT_SHIFTING_ANSWER_OWN`,
+`eq_fwd_member_wants()`, and in the radio stack
+`radiant_ant_answer_filter_set()`.
 
 ### 3.6.2 Forwarding while others listen
 

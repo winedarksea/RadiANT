@@ -1816,6 +1816,17 @@ rules recover it:
   not run, and is made again too. In simulation an answer lost
   both times costs a lever 0.65 s instead of 2.6 s.
 
+**A device acknowledges only what is for it** (2026-12-23). Every two-way
+slave on the component's channel acknowledges a burst, and two
+acknowledgements at the same instant collide: the component hears neither and
+gives the answer up. So a device that follows a component's channel for another
+reason than its own commands SHOULD leave the tagged answers of others
+unacknowledged. The first packet of page 33 names the slot (byte 1, bits 4-7),
+and that of a command does (page 32, byte 1, bits 0-3). The other tagged pages
+do not name it. A front gear changer that follows its rear does this
+([shifting document](radiant-shifting.md) section 3.6). A stock ANT chip
+cannot choose: there, a device that only listens opens a receive-only channel.
+
 **Any page may be tagged the same way.** The answer to a Query, Get
 Parameter or Get Parameter Descriptor command is the answered page
 (50, 51, 52, 53, ...) followed by its tag packet, under the counter of the
