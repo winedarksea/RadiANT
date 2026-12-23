@@ -195,7 +195,7 @@ static void reboot(uint64_t now)
 		 (unsigned long long)(now + pair_env("PAIR_BOOT", 300000)));
 	setenv("PAIR_START", v, 1);
 	snprintf(a1, sizeof(a1), "-flash=%s", getenv("PAIR_FLASH"));
-	snprintf(a2, sizeof(a2), "-seed=%llu", (unsigned long long)now % 100000u);
+	snprintf(a2, sizeof(a2), "-seed=%llu", (unsigned long long)now % 4294967291u);
 	execv("/proc/self/exe", argv);
 	exit(1);
 }
