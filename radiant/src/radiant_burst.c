@@ -98,6 +98,7 @@ static void reset_transfer(struct radiant_transfer *t)
 	t->next_t_sync = RADIANT_TIME_NEVER;
 	t->data_t_sync = RADIANT_TIME_NEVER;
 	t->retries = 0u;
+	t->waits = 0u;
 }
 
 /* Hand the block back and ask for the next one. State moves to WAIT_BLOCK
@@ -176,6 +177,15 @@ static void finish(struct radiant_transfer *t, enum radiant_transfer_event ev,
 
 	if (ops != NULL && ops->done != NULL) {
 		ops->done(ctx, &r);
+	}
+}
+
+/* Packet 0 lets its slot pass unsent and waits for the next one. */
+static void wait_slot(struct radiant_transfer *t)
+{
+	t->state = RADIANT_TRANSFER_STATE_WAIT_SLOT;
+	if (++t->waits > (uint8_t)RADIANT_TRANSFER_SLOT_WAITS_MAX) {
+		finish(t, RADIANT_TRANSFER_EV_TX_FAILED, RADIANT_TRANSFER_FAIL_NO_ACK);
 	}
 }
 
@@ -528,6 +538,10 @@ static void end_inbound(struct radiant_transfer *t)
 	if (failed) {
 		report_rx_failed(t);
 	}
+	/* A block in hand: our own packet 0 waited behind the burst. */
+	if (t->block != NULL) {
+		wait_slot(t);
+	}
 	if (t->cfg.ops != NULL && t->cfg.ops->inbound_ended != NULL) {
 		t->cfg.ops->inbound_ended(t->cfg.ctx);
 	}
@@ -558,13 +572,18 @@ static int try_send(struct radiant_transfer *t, uint32_t index, bool last,
 	if (rc != RADIANT_TRANSFER_OK) {
 		return rc;
 	}
-	rc = radiant_transfer_arm_tx(t, ctrl, payload, RADIANT_TRANSFER_PKT_BYTES, at);
-	if (rc != RADIANT_TRANSFER_OK) {
-		return rc;
+	if (at == RADIANT_TRANSFER_AT_SLOT) {
+		t->state = RADIANT_TRANSFER_STATE_WAIT_SLOT;
+	} else {
+		rc = radiant_transfer_arm_tx(t, ctrl, payload,
+					     RADIANT_TRANSFER_PKT_BYTES, at);
+		if (rc != RADIANT_TRANSFER_OK) {
+			return rc;
+		}
+		t->state = RADIANT_TRANSFER_STATE_TX_DATA;
 	}
 
 	t->cur_ctrl = ctrl;
-	t->state = RADIANT_TRANSFER_STATE_TX_DATA;
 	/* A new packet: its retries start from zero. A retry does not come
 	 * through here (retry_packet() re-arms directly), so this is exactly
 	 * "per packet", not per attempt. */
@@ -580,6 +599,7 @@ static int try_send(struct radiant_transfer *t, uint32_t index, bool last,
  */
 static bool retry_packet(struct radiant_transfer *t)
 {
+	enum radiant_transfer_state next = RADIANT_TRANSFER_STATE_TX_DATA;
 	radiant_time_t at;
 
 	if (!t->own_block || t->block == NULL ||
@@ -626,17 +646,47 @@ static bool retry_packet(struct radiant_transfer *t)
 	 * must not move, or the receiver takes the repeat for the next
 	 * packet. Not try_send(), which would zero the retry count. A repeat,
 	 * so its reserve is the burst turnaround's. */
-	if (arm_tx(t, t->cur_ctrl,
-		   &t->block[(size_t)t->pkt_in_block * RADIANT_TRANSFER_PKT_BYTES],
-		   RADIANT_TRANSFER_PKT_BYTES, at, true) != RADIANT_TRANSFER_OK) {
+	if (at == RADIANT_TRANSFER_AT_SLOT) {
+		next = RADIANT_TRANSFER_STATE_WAIT_SLOT;
+	} else if (arm_tx(t, t->cur_ctrl,
+			  &t->block[(size_t)t->pkt_in_block * RADIANT_TRANSFER_PKT_BYTES],
+			  RADIANT_TRANSFER_PKT_BYTES, at, true) != RADIANT_TRANSFER_OK) {
 		return false;
 	}
 
 	t->retries++;
 	t->stats.retries++;
 	t->data_t_sync = RADIANT_TIME_NEVER;
-	t->state = RADIANT_TRANSFER_STATE_TX_DATA;
+	t->state = next;
 	return true;
+}
+
+void radiant_transfer_slot_heard(struct radiant_transfer *t, radiant_time_t at)
+{
+	if (t != NULL && t->state == RADIANT_TRANSFER_STATE_WAIT_SLOT) {
+		t->next_t_sync = at;
+	}
+}
+
+void radiant_transfer_slot(struct radiant_transfer *t, radiant_time_t at)
+{
+	if (t == NULL || t->state != RADIANT_TRANSFER_STATE_WAIT_SLOT) {
+		return;
+	}
+	if (t->next_t_sync != RADIANT_TIME_NEVER) {
+		at = t->next_t_sync;
+		t->next_t_sync = RADIANT_TIME_NEVER;
+	}
+	if (at == RADIANT_TIME_NEVER ||
+	    at < radiant_radio_now() + (radiant_time_t)t->min_lead_us +
+			 (radiant_time_t)RADIANT_TRANSFER_ARM_SLACK_US ||
+	    radiant_transfer_arm_tx(t, t->cur_ctrl, t->block,
+				    RADIANT_TRANSFER_PKT_BYTES, at) !=
+		    RADIANT_TRANSFER_OK) {
+		wait_slot(t);
+		return;
+	}
+	t->state = RADIANT_TRANSFER_STATE_TX_DATA;
 }
 
 /* ---------------------------------------------------------------------------
@@ -770,8 +820,7 @@ int radiant_transfer_submit(struct radiant_transfer *t, uint8_t *block, uint8_t 
 		}
 		starting = false;
 		index = t->pkt_index;
-	} else if ((t->state == RADIANT_TRANSFER_STATE_TX_DATA ||
-		    t->state == RADIANT_TRANSFER_STATE_WAIT_ACK) &&
+	} else if (t->state != RADIANT_TRANSFER_STATE_ABORTING &&
 		   t->own_block && owned && t->staged == NULL &&
 		   (t->block_seg & RADIANT_TRANSFER_SEG_END) == 0u &&
 		   (segment & RADIANT_TRANSFER_SEG_START) == 0u) {
@@ -784,7 +833,8 @@ int radiant_transfer_submit(struct radiant_transfer *t, uint8_t *block, uint8_t 
 		 * -> bridge -> this call, which on the cc26xx (600 us arm lead)
 		 * did not fit inside 1550 us and lost every chained packet
 		 * (2026-11-12 bench). Never behind an END block: that block is
-		 * the transfer's last, so nothing may follow it.
+		 * the transfer's last, so nothing may follow it. Packet 0 may
+		 * still wait for its slot, behind a burst of the peer's too.
 		 *
 		 * Nothing is armed here, so nothing can fail: the block is the
 		 * engine's from this return until it is released by NEXT_BLOCK
@@ -880,6 +930,7 @@ int radiant_transfer_abort(struct radiant_transfer *t)
 	case RADIANT_TRANSFER_STATE_IDLE:
 		return RADIANT_TRANSFER_OK;
 	case RADIANT_TRANSFER_STATE_WAIT_BLOCK:
+	case RADIANT_TRANSFER_STATE_WAIT_SLOT:
 		/* Nothing is armed; there is no terminal event to wait for. */
 		finish(t, RADIANT_TRANSFER_EV_TX_FAILED, RADIANT_TRANSFER_FAIL_ABORTED);
 		return RADIANT_TRANSFER_OK;
@@ -908,6 +959,11 @@ int radiant_transfer_abort(struct radiant_transfer *t)
 		t->state = RADIANT_TRANSFER_STATE_IDLE;
 		if (unfinished) {
 			report_rx_failed(t);
+		}
+		/* Our own transfer, waiting behind it, ends too. */
+		if (t->block != NULL) {
+			finish(t, RADIANT_TRANSFER_EV_TX_FAILED,
+			       RADIANT_TRANSFER_FAIL_ABORTED);
 		}
 		return RADIANT_TRANSFER_OK;
 	}
@@ -1099,7 +1155,10 @@ void radiant_transfer_on_tx_event(struct radiant_transfer *t,
 		 * The HAL defines t_sync only on OK, and the scheduler's path
 		 * (api_feed_xfer_terminal()) hands a clock reading for a failure. */
 		t->op = 0u;
-		t->state = RADIANT_TRANSFER_STATE_IDLE;
+		/* Our own packet 0 waits on: the slot is counted by its window's
+		 * completion (radiant_transfer_slot()), which follows this. */
+		t->state = (t->block != NULL) ? RADIANT_TRANSFER_STATE_WAIT_SLOT :
+						RADIANT_TRANSFER_STATE_IDLE;
 		t->reply_t_sync = (e->status == RADIANT_RADIO_STATUS_OK) ?
 					  e->t_sync : t->in_ack_at;
 		if (e->status == RADIANT_RADIO_STATUS_OK) {
@@ -1116,8 +1175,15 @@ void radiant_transfer_on_tx_event(struct radiant_transfer *t,
 	if (e->status != RADIANT_RADIO_STATUS_OK) {
 #if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 		/* Packet 0 never went out: the master's next reply window takes
-		 * it, on the retries' count. */
+		 * it. A slot let pass while the channel tracks, else on the
+		 * retries' count. */
 		if (can_wait_a_slot(t, t->cur_ctrl)) {
+			if (t->cfg.ops->retry_t_sync(t->cfg.ctx, t->tx_at) ==
+			    RADIANT_TRANSFER_AT_SLOT) {
+				t->op = 0u;
+				wait_slot(t);
+				return;
+			}
 			t->data_t_sync = t->tx_at;
 			if (retry_packet(t)) {
 				return;
@@ -1341,6 +1407,12 @@ int radiant_transfer_set_power(struct radiant_transfer *t,
 bool radiant_transfer_is_idle(const struct radiant_transfer *t)
 {
 	return (t == NULL) || (t->state == RADIANT_TRANSFER_STATE_IDLE);
+}
+
+bool radiant_transfer_busy(const struct radiant_transfer *t)
+{
+	return !radiant_transfer_is_idle(t) &&
+	       t->state != RADIANT_TRANSFER_STATE_WAIT_SLOT;
 }
 
 const struct radiant_transfer_stats *radiant_transfer_stats(const struct radiant_transfer *t)

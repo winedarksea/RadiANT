@@ -8067,6 +8067,8 @@ ZTEST(api, test_a_burst_past_its_old_grid_is_refused_until_the_channel_tracks)
 		      "the search did not reacquire");
 	slot = radiant_channel_next_slot(CH);
 	zassert_ok(radiant_ant_burst_tx(CH, 8u, blk, seg), "refused while tracking");
+	/* It waits for the master's frame, and goes without it (decision 14). */
+	fake_radio_advance_to(slot + RADIANT_TRANSFER_SLOT_REPLY_US - 100u);
 	tx = last_arm_of(FAKE_RADIO_ARM_TX);
 	zassert_not_null(tx);
 	zassert_equal(slot + RADIANT_TRANSFER_SLOT_REPLY_US, tx->t_sync_at,

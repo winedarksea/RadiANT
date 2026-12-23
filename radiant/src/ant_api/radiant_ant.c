@@ -648,6 +648,10 @@ static void api_search_drop_hold(uint8_t ch);
 
 static void api_xfer_superseded(uint8_t ch)
 {
+	/* Packet 0 waits for the master's frame: its window runs on. */
+	if (radiant_transfer_state(&api_xfer[ch]) == RADIANT_TRANSFER_STATE_WAIT_SLOT) {
+		return;
+	}
 	api_ch[ch].slot_kind = (uint8_t)API_SLOT_NONE;
 	api_search_drop_hold(ch);
 }
@@ -1459,38 +1463,32 @@ radiant_ant_err_t radiant_ant_reply_stats_get(uint8_t channel, struct radiant_an
 }
 #endif /* CONFIG_RADIANT_ACK_FAULTS */
 
-#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
-static bool api_xfer_t_sync_after(uint8_t ch, radiant_time_t after, radiant_time_t *at);
-#define api_xfer_t_sync_for(ch, at) api_xfer_t_sync_after((ch), 0u, (at))
-#else
-static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at);
-#endif
+static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t *at);
+static void api_xfer_inbound_ended(void *ctx);
 
 /* Retry point for a slave's burst packet 0: the master's next reply window,
  * or NEVER when none can be reached (the transfer then ends). */
 #if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 static radiant_time_t api_xfer_retry_t_sync(void *ctx, radiant_time_t after)
 {
-	uint8_t ch = (uint8_t)(uintptr_t)ctx;
-	radiant_time_t at;
-
-	if (!api_ch_valid(ch) || !api_xfer_t_sync_after(ch, after, &at)) {
-		return RADIANT_TIME_NEVER;
-	}
-	return at;
-}
 #else
 static radiant_time_t api_xfer_retry_t_sync(void *ctx)
 {
+	const radiant_time_t after = 0u;
+#endif
 	uint8_t ch = (uint8_t)(uintptr_t)ctx;
 	radiant_time_t at;
 
-	if (!api_ch_valid(ch) || !api_xfer_t_sync_for(ch, &at)) {
+	if (!api_ch_valid(ch) || !api_xfer_t_sync_for(ch, after, &at)) {
 		return RADIANT_TIME_NEVER;
+	}
+	if (at == RADIANT_TRANSFER_AT_SLOT) {
+		/* The window of this slot is spent, and the next one is owed. */
+		api_ch[ch].slot_kind = (uint8_t)API_SLOT_NONE;
+		api_xfer_inbound_ended(ctx);
 	}
 	return at;
 }
-#endif
 
 /*
  * Ends an unfinished inbound burst: EVENT_TRANSFER_RX_FAILED (0x04) to the host, and
@@ -1771,9 +1769,9 @@ static void api_ack_pending_fail(uint8_t ch)
 }
 
 /* The channel dropped to search with a command still waiting for its
- * opener: fail it now rather than at its deadline. Only ack_pending: a
- * transfer the engine already started ends through its own terminal, and
- * bcast_pending simply waits. Radio callback context. */
+ * opener: fail it now rather than at its deadline. A transfer whose packet 0
+ * still waits for a master frame goes the same way; one on the air ends through
+ * its own terminal, and bcast_pending simply waits. Radio callback context. */
 static void api_ack_pending_lost_track(uint8_t ch)
 {
 	unsigned int key;
@@ -1785,6 +1783,10 @@ static void api_ack_pending_lost_track(uint8_t ch)
 	if (api_ch[ch].ack_pending) {
 		api_stats.xfer_pending_lost_track++;
 		api_ack_pending_fail(ch);
+	}
+	if (radiant_transfer_state(&api_xfer[ch]) == RADIANT_TRANSFER_STATE_WAIT_SLOT) {
+		api_stats.xfer_pending_lost_track++;
+		(void)radiant_transfer_abort(&api_xfer[ch]);
 	}
 	radiant_event_crit_exit(key);
 }
@@ -3247,7 +3249,7 @@ static void api_pump_locked(void)
 		}
 		/* The transfer engine arms through the same slot, with the tighter
 		 * deadline (1.55 ms against a 250 ms period). */
-		if (!radiant_transfer_is_idle(&api_xfer[ch])) {
+		if (radiant_transfer_busy(&api_xfer[ch])) {
 			continue;
 		}
 
@@ -3579,6 +3581,16 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 		(unsigned)api_ch[ch].bcast_valid);
 	switch (mt) {
 	case RADIANT_MSG_BROADCAST:
+		/* The master listens now: a transfer's packet 0 that waits for
+		 * its frame goes, from this window's completion. Not from a
+		 * repaired frame, as a held command does not. On a secured
+		 * channel the frame is not verified yet, but it moves nothing
+		 * the slot clock above has not taken from it, and packet 0 goes
+		 * in this slot heard or not. */
+		if (!crc_failed && radiant_ctrl_is_slot_opener(f.ctrl_byte)) {
+			radiant_transfer_slot_heard(&api_xfer[ch],
+				evt->t_sync + RADIANT_TRANSFER_SLOT_REPLY_US);
+		}
 		/* A shared slave's frame for another slave is synced on and goes
 		 * no further (sec 5.6): ahead of the policy guard, which would
 		 * otherwise hold it and deliver it later, unfiltered. */
@@ -3708,7 +3720,7 @@ static void api_sched_rx(uint8_t ch, uint8_t filter_index,
 			radiant_ant_health_note(RADIANT_ANT_HEALTH_RX_NOT_OWNER);
 			return;
 		}
-		if (!radiant_transfer_is_idle(&api_xfer[ch])) {
+		if (radiant_transfer_busy(&api_xfer[ch])) {
 			/* A transfer in flight is arming an ack within a 1.55 ms
 			 * turnaround, so it is not offered repaired frames. */
 			return;
@@ -3786,7 +3798,7 @@ static void api_sched_rx(uint8_t ch, uint8_t filter_index,
 	slot_was_heard = api_ch[ch].slot_heard;
 	api_ch[ch].slot_heard = true;
 
-	if (!radiant_transfer_is_idle(&api_xfer[ch])) {
+	if (radiant_transfer_busy(&api_xfer[ch])) {
 		/* A frame routed to a non-idle transfer never reaches
 		 * api_tracked_frame(), so a wedged engine looks like silence. */
 		LOG_DBG("rx to xfer ch=%u xfer=%d", (unsigned)ch,
@@ -3809,7 +3821,7 @@ static void api_sched_tx(uint8_t ch, const struct radiant_tx_event *evt, void *u
 		return;
 	}
 
-	if (!radiant_transfer_is_idle(&api_xfer[ch])) {
+	if (radiant_transfer_busy(&api_xfer[ch])) {
 		/* EVENT_TRANSFER_TX_START (0x0A): the first packet of a multi-packet
 		 * burst. Not raised for acknowledged data, a one-packet burst or a
 		 * retry. */
@@ -4002,6 +4014,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 	radiant_time_t            now;
 	uint32_t              op;
 	bool                  keep_search = false;
+	radiant_time_t            packet_0 = RADIANT_TIME_NEVER;
 
 	(void)user;
 	if (!api_ch_valid(ch)) {
@@ -4034,7 +4047,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 
 		if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_SEARCH) {
 			role = RADIANT_SCHED_DIAG_ROLE_OTHER;
-		} else if (!radiant_transfer_is_idle(&api_xfer[ch]) &&
+		} else if (radiant_transfer_busy(&api_xfer[ch]) &&
 			   !radiant_sched_pending(ch)) {
 			role = RADIANT_SCHED_DIAG_ROLE_XFER;
 		} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_RX) {
@@ -4128,7 +4141,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 				api_search_slot = RADIANT_SCHED_CH_NONE;
 			}
 		}
-	} else if (!radiant_transfer_is_idle(&api_xfer[ch]) &&
+	} else if (radiant_transfer_busy(&api_xfer[ch]) &&
 		   !radiant_sched_pending(ch)) {
 		/* If the engine has not re-posted, this completion ends its
 		 * operation. If it has, the slot holds the new request. */
@@ -4245,6 +4258,11 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 				api_inbound_failed(ch);
 			}
 		} else {
+			/* A transfer's packet 0 that waits for the frame goes
+			 * where it would have put it: read before the miss moves
+			 * the clock. */
+			packet_0 = radiant_channel_next_slot(ch) +
+				   (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
 			api_stats.slots_missed++;
 			if (!radiant_channel_on_slot_missed(ch, now)) {
 				(void)radiant_event_post_channel_event(
@@ -4262,6 +4280,17 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * flag routes it through the repost block below, which checks state.
 		 */
 		api_ch[ch].track_repost = true;
+	}
+
+	/* A transfer's packet 0 that waits for this window's frame goes, if the
+	 * master broadcast or was not heard; not if the window never ran, or an
+	 * exchange took the slot. From here, not from the frame: a transmit posted
+	 * there ends a merged window, and with it another channel's wait for an
+	 * acknowledgement. A merged window is shorter than the slot reply's
+	 * turnaround (RADIANT_SCHED_MERGE_SPAN_MAX_US), an unmerged one is over with
+	 * its frame. */
+	if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_TRACK_RX) {
+		radiant_transfer_slot(&api_xfer[ch], packet_0);
 	}
 
 	op = api_ch[ch].op;
@@ -4306,7 +4335,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		api_ch[ch].track_repost = false;
 		if (radiant_channel_state_get(ch) == RADIANT_CH_STATE_TRACKING &&
 		    !radiant_sched_pending(ch) &&
-		    radiant_transfer_is_idle(&api_xfer[ch])) {
+		    !radiant_transfer_busy(&api_xfer[ch])) {
 			if (radiant_channel_is_master(ch)) {
 				/* A secured master is not re-posted from this callback: the
 				 * transform runs the shared AES key schedule, so the pump posts
@@ -4506,7 +4535,7 @@ static enum api_wait api_wait_locked(radiant_time_t now, radiant_time_t *until)
 		if (!radiant_sched_pending(ch)) {
 			/* What api_pump_locked() would post. */
 			if (st == RADIANT_CH_STATE_TRACKING &&
-			    radiant_transfer_is_idle(&api_xfer[ch])) {
+			    !radiant_transfer_busy(&api_xfer[ch])) {
 				goto tick;
 			}
 			if (api_xfer_awaits_radio(ch)) {
@@ -5981,6 +6010,10 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  * attempt this one repeats, or 0 for a first one: a packet that gave its slot up
  * unsent does so while the slot is still ahead.
  *
+ * A tracking slave has no instant to give: packet 0 waits for the master's frame
+ * (RADIANT_TRANSFER_AT_SLOT; ADR 0021 decision 14), as Rev 5.1 sec 9.5.5.2 has it: sent
+ * "immediately after a message is received from the master".
+ *
  * False when the grid has no slot left to reach: the clock is more than
  * API_XFER_SLIP_MAX steps behind. Only a searching channel gets there, since
  * nothing moves its clock, and past that the phase is a guess. *at is then in
@@ -5991,11 +6024,7 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  */
 #define API_XFER_SLIP_MAX 16u
 
-#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
-static bool api_xfer_t_sync_after(uint8_t ch, radiant_time_t after, radiant_time_t *at)
-#else
-static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
-#endif
+static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t *at)
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
 	radiant_time_t                   slot = radiant_channel_next_slot(ch);
@@ -6014,6 +6043,10 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
 	/* A slave replies in its master's reply window: the master's expected
 	 * t_sync plus the 2190 us turnaround. */
 	if (!radiant_channel_is_master(ch)) {
+		if (radiant_channel_state_get(ch) == RADIANT_CH_STATE_TRACKING) {
+			*at = RADIANT_TRANSFER_AT_SLOT;
+			return true;
+		}
 		reply = (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US;
 		slot += reply;
 	}
@@ -6030,6 +6063,8 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t *at)
 	if (earliest <= after) {
 		earliest = after + 1u;
 	}
+#else
+	ARG_UNUSED(after);
 #endif
 
 	if (slot < earliest &&
@@ -6286,7 +6321,7 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 	}
 	radiant_time_t at;
 
-	if (!api_xfer_t_sync_for(channel, &at)) {
+	if (!api_xfer_t_sync_for(channel, 0u, &at)) {
 		api_stats.xfer_no_slot++;
 		radiant_event_crit_exit(key);
 		k_mutex_unlock(&api_lock);
@@ -6371,7 +6406,7 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	 * search left running: the caller offers it again. A busy engine
 	 * refuses a START itself, whatever the instant. */
 	if ((segment & RADIANT_ANT_BURST_SEGMENT_START) != 0u &&
-	    !api_xfer_t_sync_for(channel, &at) && was_idle) {
+	    !api_xfer_t_sync_for(channel, 0u, &at) && was_idle) {
 		api_stats.xfer_no_slot++;
 		radiant_event_crit_exit(key);
 		k_mutex_unlock(&api_lock);

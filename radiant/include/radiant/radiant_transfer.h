@@ -368,6 +368,25 @@ extern "C" {
  */
 #define RADIANT_TRANSFER_TX_RETRIES_MAX  5u
 
+/*
+ * ADR 0021 decision 14. As t_sync_at, or as retry_t_sync()'s answer: a slave's
+ * packet 0 goes in its master's reply window, once the master's frame in that slot
+ * has been heard. Until then the engine waits (RADIANT_TRANSFER_STATE_WAIT_SLOT)
+ * with nothing armed, and the owner keeps its tracked window and says what came
+ * of it with radiant_transfer_slot(). Armed ahead instead, packet 0 took that
+ * window's place: a master that opened an exchange in the slot was not heard, and
+ * got packet 0 where its acknowledgement was due.
+ */
+#define RADIANT_TRANSFER_AT_SLOT  (RADIANT_TIME_NEVER - 1u)
+
+/*
+ * Slots a packet 0 lets pass unsent before its transfer fails: the master opened an
+ * exchange in them, or our own radio had no time. Not retries, which are attempts
+ * on the air (Rev 5.1 sec 5.4.3), but bounded, or a master that opens in every
+ * slot would hold the transfer for ever. 133 ms at 120 Hz, 4 s at 4 Hz.
+ */
+#define RADIANT_TRANSFER_SLOT_WAITS_MAX  16u
+
 /* Added to caps.min_arm_lead_us when a caller says "as soon as possible"
  * (RADIANT_TIME_NEVER). Small, because the point of the arm-lead figure is that it
  * is already the whole cost of getting a frame out. */
@@ -599,7 +618,8 @@ struct radiant_transfer_ops {
 	 * listens in the reply window of its own next slot (slot + 2190 us),
 	 * not 3110 us after the missed attempt. Returns RADIANT_TIME_NEVER if
 	 * there is no slot to project, and then packet 0 is not retried. NULL
-	 * means the same. Radio interrupt context.
+	 * means the same. RADIANT_TRANSFER_AT_SLOT waits for the master's frame.
+	 * Radio interrupt context.
 	 *
 	 * With CONFIG_RADIANT_BURST_GIVE_WAY an attempt can end unsent, with its
 	 * slot still ahead: `after` is that attempt's instant, and the answer is
@@ -735,7 +755,12 @@ enum radiant_transfer_state {
 	 * +/- ACK_GUARD_US. Only reached once a non-LAST packet has been heard;
 	 * acknowledged data never enters it. A window also follows the LAST
 	 * packet's acknowledgement, once, for the peer's retry of LAST. */
-	RADIANT_TRANSFER_STATE_WAIT_NEXT
+	RADIANT_TRANSFER_STATE_WAIT_NEXT,
+	/* Packet 0 of our own transfer waits for the master's next frame
+	 * (RADIANT_TRANSFER_AT_SLOT). Nothing of the engine's is armed, and it
+	 * answers an exchange the master opens (TX_REPLY, WAIT_NEXT), then waits
+	 * on. */
+	RADIANT_TRANSFER_STATE_WAIT_SLOT
 };
 
 struct radiant_transfer_stats {
@@ -834,6 +859,7 @@ struct radiant_transfer {
 	 * "now", ~1.8 ms later. */
 	radiant_time_t data_t_sync;
 	uint8_t    retries;        /* of the packet in flight; 0 on a new one */
+	uint8_t    waits;          /* slots packet 0 let pass; see SLOT_WAITS_MAX */
 #if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	/* The instant the packet in flight was asked for, sent or not. */
 	radiant_time_t tx_at;
@@ -917,7 +943,9 @@ int radiant_transfer_init(struct radiant_transfer *t, const struct radiant_trans
  * @param t_sync_at  Absolute t_sync for the first packet, or RADIANT_TIME_NEVER for
  *                   "as soon as the backend can". A slave answering its master
  *                   passes master_t_sync + RADIANT_TRANSFER_SLOT_REPLY_US; a master
- *                   passes its own slot instant. Ignored on a continuation
+ *                   passes its own slot instant. A slave that has not heard
+ *                   its master's frame yet passes RADIANT_TRANSFER_AT_SLOT.
+ *                   Ignored on a continuation
  *                   block, which is already scheduled at
  *                   ack_t_sync + RADIANT_TRANSFER_NEXT_PACKET_US.
  *
@@ -976,6 +1004,8 @@ int radiant_transfer_ack_data(struct radiant_transfer *t, const uint8_t *payload
  * Either way exactly one TX_FAILED with RADIANT_TRANSFER_FAIL_ABORTED ends
  * the transfer, releasing any block still held.
  *
+ * A transfer that waits for its slot has nothing armed and ends at once.
+ *
  * An engine only acknowledging a peer (TX_REPLY) has no transfer to end: it
  * returns to IDLE and raises nothing, and the armed reply is the caller's to
  * cancel (its scheduler slot).
@@ -983,6 +1013,18 @@ int radiant_transfer_ack_data(struct radiant_transfer *t, const uint8_t *payload
  * Returns RADIANT_TRANSFER_OK, including when there was nothing to cancel.
  */
 int radiant_transfer_abort(struct radiant_transfer *t);
+
+/*
+ * For a packet 0 that waits; both do nothing unless the engine is in
+ * RADIANT_TRANSFER_STATE_WAIT_SLOT. Radio interrupt context.
+ *
+ * _slot_heard(): the master listens for it at `at` (its frame's t_sync +
+ * RADIANT_TRANSFER_SLOT_REPLY_US). Arms nothing.
+ * _slot(): the slot's window is over. Packet 0 goes at the instant heard, or else
+ * at `at`; with neither (RADIANT_TIME_NEVER), or too late, the slot passes unsent.
+ */
+void radiant_transfer_slot_heard(struct radiant_transfer *t, radiant_time_t at);
+void radiant_transfer_slot(struct radiant_transfer *t, radiant_time_t at);
 
 /* ---------------------------------------------------------------------------
  * Receiving - the path that has to transmit
@@ -1149,6 +1191,10 @@ int radiant_transfer_set_power(struct radiant_transfer *t,
 enum radiant_transfer_state radiant_transfer_state(const struct radiant_transfer *t);
 uint32_t                radiant_transfer_op(const struct radiant_transfer *t);
 bool                    radiant_transfer_is_idle(const struct radiant_transfer *t);
+/* Does the engine need its channel's scheduler slot? Not when idle, and not in
+ * WAIT_SLOT: the channel's tracked window runs then, and its frames are the
+ * owner's. */
+bool                    radiant_transfer_busy(const struct radiant_transfer *t);
 /* Never NULL for a non-NULL engine. */
 const struct radiant_transfer_stats *radiant_transfer_stats(const struct radiant_transfer *t);
 /*

@@ -269,8 +269,8 @@ int radiant_transfer_on_data(struct radiant_transfer *t, const struct radiant_fr
 	if (!t->ready) {
 		return RADIANT_TRANSFER_ESTATE;
 	}
-	if (t->state != RADIANT_TRANSFER_STATE_IDLE &&
-	    t->state != RADIANT_TRANSFER_STATE_WAIT_NEXT) {
+	if (t->state != RADIANT_TRANSFER_STATE_WAIT_NEXT &&
+	    radiant_transfer_busy(t)) {
 		/* Either we are mid-transfer as the originator, or the previous
 		 * acknowledgement has not left yet. Neither can be answered
 		 * with the radio we do not have. WAIT_NEXT is the inbound
