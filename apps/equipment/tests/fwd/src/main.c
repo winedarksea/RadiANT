@@ -300,6 +300,57 @@ ZTEST(eq_fwd, test_control_lost_in_the_same_session_is_asked_again)
 	zassert_equal(front.gc.gear, 1);
 }
 
+/* A front that never keeps the control session: one Request Control for each
+ * refused press, none of the link's own accord. */
+ZTEST(eq_fwd, test_control_lost_for_good_does_not_loop)
+{
+	uint32_t asked = 0;
+	uint32_t last;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	last = pri.rc_counter;
+	for (int k = 0; k < 5; k++) {
+		int64_t end = now + 4000;
+		struct radiant_act_proc *p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+
+		while (now < end) {
+			front.core.slots[mem.slot].session_active = false;
+			slot();
+			if (pri.rc_counter != last) {
+				last = pri.rc_counter;
+				asked++;
+			}
+		}
+		expect(p, RADIANT_ACT_REJECTED, RADIANT_ACT_R_STALE_SESSION);
+	}
+	zassert_equal(asked, 5, "%u", asked);
+}
+
+/* The front begins a new session while a press is under way that it refused
+ * as stale in the old one, the refusal still unheard: the press ends, and the
+ * next one is run. */
+ZTEST(eq_fwd, test_new_session_while_a_refused_press_is_under_way)
+{
+	struct radiant_act_proc *p;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	front.core.slots[mem.slot].session_active = false;
+	lose_up = true;
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(3 * SLOT_MS);
+	front_start(0x5A5A1234u);
+	lose_up = false;
+	slots_for(3000);
+	zassert_true(radiant_act_state_terminal(p->state));
+	zassert_equal(front.gc.gear, 0, "not run in the new session");
+	zassert_true(eq_fwd_primary_ready(&pri));
+	p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	slots_for(400);
+	expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+}
+
 /* Bench 2026-12-23, round 24: the radio acknowledged page 48 and the primary
  * did not keep it. The member says it again until a command comes, and then
  * no more. */
