@@ -205,6 +205,7 @@ void eq_fwd_primary_verify_role(struct eq_fwd_primary *p)
 {
 	p->verify = EQ_FWD_VERIFY_PENDING;
 	p->vr_out = false;
+	p->vr_first = 0u;
 	p->vr_tries = 0u;
 	p->vr_wait = false;
 	p->vr_clock = false;    /* started by the next slot */
@@ -339,6 +340,45 @@ static void verify_try(struct eq_fwd_primary *p)
 	}
 }
 
+/* An answer to Set Controller Role that says the slot is the coordinator. */
+static bool role_held(uint8_t state, uint8_t reason)
+{
+	return state == RADIANT_ACT_COMPLETED ||
+	       (state == RADIANT_ACT_REJECTED &&
+		reason == RADIANT_ACT_R_NOT_PERMITTED);
+}
+
+/* The end of a link command that was tried with the counters `first` to
+ * `last` in a row (nothing else is sent meanwhile). On a slow link the answer
+ * to one try comes after the next has begun: *completed* for an earlier try
+ * counts, or the primary would stay one answer behind for ever, and so does
+ * *not permitted* for Set Role, whose slot has the role already
+ * (role_held()). Any other refusal counts for the last try only. */
+static bool own_result(struct eq_fwd_primary *p, uint32_t first, uint32_t last,
+		       bool role, uint8_t *state, uint8_t *reason)
+{
+	if (radiant_act_ctl_result(&p->ctl, last, state, reason) &&
+	    radiant_act_state_terminal(*state)) {
+		return true;
+	}
+	/* further back the controller has forgotten them */
+	for (uint32_t n = 1u; n <= last - first && n < RADIANT_ACT_CTL_PROCS; n++) {
+		uint32_t c = last - n;
+
+		if (radiant_act_ctl_result(&p->ctl, c, state, reason) &&
+		    (role ? role_held(*state, *reason)
+			  : *state == RADIANT_ACT_COMPLETED)) {
+			struct eq_fwd_item *it = item_of(p, last);
+
+			if (it != NULL) {
+				it->used = false;       /* not needed any more */
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
 /* An unconfirmed grouping (eq_fwd_primary_verify_role()): once the slot's
  * control session is open, Set Controller Role of the slot to *bike
  * coordinator* again. Completed: it was still a configuration app slot and
@@ -356,18 +396,16 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 	uint8_t reason;
 
 	if (p->vr_out) {
-		if (radiant_act_ctl_result(&p->ctl, p->vr_counter, &state,
-					   &reason) &&
-		    radiant_act_state_terminal(state)) {
+		if (own_result(p, p->vr_first, p->vr_counter, true, &state,
+			       &reason)) {
 			p->vr_out = false;
+			p->vr_first = 0u;
 			if (verify_busy(p, state, reason)) {
 				p->vr_wait = true;      /* again, after a wait */
 				p->vr_t = now;
 				return;
 			}
-			p->verify = state == RADIANT_ACT_COMPLETED ||
-						    (state == RADIANT_ACT_REJECTED &&
-						     reason == RADIANT_ACT_R_NOT_PERMITTED)
+			p->verify = role_held(state, reason)
 					    ? EQ_FWD_VERIFY_OK
 					    : EQ_FWD_VERIFY_FAILED;
 			return;
@@ -388,6 +426,9 @@ static void verify_role(struct eq_fwd_primary *p, int64_t now)
 		return;
 	}
 	if (own_command(p, now, body, sizeof(body), &p->vr_counter)) {
+		if (p->vr_first == 0u) {
+			p->vr_first = p->vr_counter;
+		}
 		p->vr_out = true;
 		p->vr_t = now;
 		verify_try(p);
@@ -410,10 +451,10 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	if (p->rc_out) {
 		if (p->rc_session != p->ctl.session_id) {
 			p->rc_out = false;      /* a new session: ask again */
-		} else if (radiant_act_ctl_result(&p->ctl, p->rc_counter, &state,
-						  &reason) &&
-			   radiant_act_state_terminal(state)) {
+		} else if (own_result(p, p->rc_first, p->rc_counter, false,
+				      &state, &reason)) {
 			p->rc_out = false;
+			p->rc_first = 0u;
 			p->rc_done = state == RADIANT_ACT_COMPLETED;
 			p->rc_t = now;
 			if (!p->rc_done && verify_busy(p, state, reason)) {
@@ -454,6 +495,10 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 	if (!own_command(p, now, rc, sizeof(rc), &p->rc_counter)) {
 		return;
 	}
+	if (p->rc_first == 0u || p->rc_session != p->ctl.session_id) {
+		p->rc_first = p->rc_counter;
+	}
+	p->vr_first = 0u;       /* Set Role begins again after it */
 	p->rc_out = true;
 	p->rc_session = p->ctl.session_id;
 	p->rc_t = now;
@@ -947,6 +992,14 @@ void eq_fwd_pace_awake(struct eq_fwd_pace *p)
 	p->slow_until = 0;
 	p->slow_ms = 0u;
 	p->awake = true;
+}
+
+void eq_fwd_pace_burst(struct eq_fwd_pace *p, const struct radiant_act_proc *proc)
+{
+	if (proc == NULL || (proc->opcode != RADIANT_ACT_OP_REQUEST_CONTROL &&
+			     proc->opcode != RADIANT_ACT_OP_SET_ROLE)) {
+		eq_fwd_pace_awake(p);
+	}
 }
 
 /* ── The member's listening lock ────────────────────────────────────────── */

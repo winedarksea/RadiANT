@@ -396,6 +396,60 @@ ZTEST(eq_fwd, test_heard_front_that_never_answers_is_bounded)
 	zassert_true(now - t0 <= 6500);
 }
 
+/* A link so slow that each answer comes after the next try has begun: the
+ * answer to an earlier Request Control opens the control session, and one to
+ * an earlier Set Controller Role confirms the grouping. */
+ZTEST(eq_fwd, test_late_answers_to_the_links_commands_count)
+{
+	struct {
+		int64_t at;
+		uint8_t len;
+		uint8_t up[16];
+	} q[64];
+	size_t head = 0;
+	size_t tail = 0;
+	const int64_t t0 = 1000;
+
+	setup();
+	/* as after a grouping whose Set Role went unanswered */
+	eq_fwd_primary_verify_role(&pri);
+	while (now - t0 < 15000 && !eq_fwd_primary_ready(&pri)) {
+		uint8_t burst[24];
+		uint8_t up[16];
+		uint8_t len;
+
+		now += SLOT_MS;
+		eq_fwd_primary_time(&pri, now);
+		radiant_act_advance(&front.core, now);
+		eq_fwd_member_poll(&mem, &front.core, now);
+		if (eq_fwd_primary_take(&pri, now, burst)) {
+			for (uint8_t i = 0; i < 3u; i++) {
+				(void)eq_fwd_member_burst(&mem, &front.core, now, i,
+							  i == 2u, &burst[8u * i]);
+			}
+		}
+		eq_fwd_primary_sent(&pri, now, true);
+		if (eq_fwd_member_take(&mem, up, &len)) {
+			eq_fwd_member_sent(&mem, true);
+			if (len == 16u || up[0] == RADIANT_ACT_PAGE_DISCOVERY) {
+				zassert_true(tail - head < ARRAY_SIZE(q));
+				q[tail % ARRAY_SIZE(q)].at = now + 1800;
+				q[tail % ARRAY_SIZE(q)].len = len;
+				memcpy(q[tail % ARRAY_SIZE(q)].up, up, 16);
+				tail++;
+			}
+		}
+		if (head != tail && q[head % ARRAY_SIZE(q)].at <= now) {
+			eq_fwd_primary_hear(&pri, now, q[head % ARRAY_SIZE(q)].up,
+					    q[head % ARRAY_SIZE(q)].len);
+			head++;
+		}
+	}
+	zassert_true(eq_fwd_primary_ready(&pri));
+	zassert_equal(EQ_FWD_VERIFY_OK, eq_fwd_primary_verified(&pri));
+	zassert_true(now - t0 < 8000, "after %d ms", (int)(now - t0));
+}
+
 /* The member restarts (a new session): its page 48 goes up again, the
  * primary takes the new session, and the next press runs. */
 ZTEST(eq_fwd, test_member_restart_new_session)
@@ -1010,4 +1064,30 @@ ZTEST(eq_fwd, test_pace_in_standby_waits_for_a_sign)
 	zassert_false(eq_fwd_pace_heard(&p, 1200, true, true));
 	eq_fwd_pace_lost(&p, 1300, true);
 	zassert_false(eq_fwd_pace_heard(&p, 99999, false, true), "lost: no longer a sign");
+}
+
+/* The link's own commands also come from a primary in standby: they are no
+ * sign that it is awake, and leave the wait after a loss as it was. */
+ZTEST(eq_fwd, test_pace_link_commands_are_no_sign)
+{
+	struct eq_fwd_pace p = { 0 };
+	struct radiant_act_proc proc = {
+		.used = true, .opcode = RADIANT_ACT_OP_REQUEST_CONTROL,
+	};
+
+	zassert_true(eq_fwd_pace_heard(&p, 1000, false, false));
+	eq_fwd_pace_closed(&p);
+	zassert_false(eq_fwd_pace_heard(&p, 1100, true, false));
+	eq_fwd_pace_lost(&p, 1200, true);
+	eq_fwd_pace_burst(&p, &proc);
+	zassert_false(eq_fwd_pace_heard(&p, 1300, false, false));
+	proc.opcode = RADIANT_ACT_OP_SET_ROLE;
+	eq_fwd_pace_burst(&p, &proc);
+	zassert_false(eq_fwd_pace_heard(&p, 1400, false, false));
+	proc.opcode = RADIANT_ACT_SHIFTING_OP_SHIFT;
+	eq_fwd_pace_burst(&p, &proc);
+	zassert_true(eq_fwd_pace_heard(&p, 1500, false, false), "a shift: awake");
+	eq_fwd_pace_lost(&p, 1600, true);
+	eq_fwd_pace_burst(&p, NULL);
+	zassert_true(eq_fwd_pace_heard(&p, 1700, false, false), "not known: awake");
 }

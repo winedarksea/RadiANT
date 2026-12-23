@@ -186,6 +186,7 @@ struct eq_fwd_primary {
 	bool rc_out;
 	bool rc_done;
 	uint32_t rc_counter;
+	uint32_t rc_first;      /* the first try in a row (own_result()) */
 	uint32_t rc_session;
 	int64_t rc_t;
 	uint8_t misses;         /* the link's own commands in a row unanswered */
@@ -194,6 +195,7 @@ struct eq_fwd_primary {
 	uint8_t verify;         /* EQ_FWD_VERIFY_* */
 	bool vr_out;
 	uint32_t vr_counter;
+	uint32_t vr_first;
 	int64_t vr_t;
 	uint8_t vr_tries;
 	uint32_t vr_heard;      /* n.heard at the last try */
@@ -323,8 +325,9 @@ void eq_fwd_member_sent(struct eq_fwd_member *m, bool ok);
  * at 8190 it hears one in 30, enough for a primary in standby. The member
  * cannot tell which it found, so it tries: a primary found at 8190 is
  * followed at 273, and one lost there within EQ_FWD_FAST_HELD_MS was in
- * standby. Then the member stays at 8190 until a burst, a command status page
- * or a shift of the primary shows it awake, or tries again after
+ * standby. Then the member stays at 8190 until a command (not the link's own),
+ * a command status page or a shift of the primary shows it awake, or tries
+ * again after
  * EQ_FWD_SLOW_MS, and after twice as long each time that fails: the loss
  * may have had another reason. A member that is in standby itself does not
  * try: the primary most likely is too, and each try costs a search. */
@@ -347,8 +350,14 @@ bool eq_fwd_pace_heard(struct eq_fwd_pace *p, int64_t now, bool fast, bool stand
 void eq_fwd_pace_lost(struct eq_fwd_pace *p, int64_t now, bool fast);
 /* The channel closed for a change of period. */
 void eq_fwd_pace_closed(struct eq_fwd_pace *p);
-/* A burst, a page 33 or a shift: the primary is awake. */
+/* A page 33 or a shift: the primary is awake. A burst: eq_fwd_pace_burst(). */
 void eq_fwd_pace_awake(struct eq_fwd_pace *p);
+/* The last packet of a burst from the primary, and the procedure it made
+ * (NULL: none). A command shows that the primary is awake, except the link's
+ * own (Request Control, Set Controller Role): those also go out on the
+ * standby grid, and a member that changed to 273 for them would lose the
+ * primary and the answer's reply slots each time. */
+void eq_fwd_pace_burst(struct eq_fwd_pace *p, const struct radiant_act_proc *proc);
 
 /* ── The member's listening lock (3.7) ──────────────────────────────────── */
 

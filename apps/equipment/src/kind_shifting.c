@@ -711,7 +711,6 @@ static void lst_fn(struct k_work *w)
 			uint16_t dn = 0u;
 			bool learnt;
 
-			eq_fwd_pace_awake(&lst_pace); /* no beacon: awake */
 			lst_found();
 			(void)k_work_reschedule(&lst_pace_work, e.last != 0u ? LST_PACE_LAST
 									   : LST_PACE_MORE);
@@ -741,6 +740,9 @@ static void lst_fn(struct k_work *w)
 				lst_store = true;
 			}
 			eq_unlock();
+			if (e.last != 0u) {
+				eq_fwd_pace_burst(&lst_pace, p);
+			}
 			if (learnt) {
 				(void)k_work_submit(&lst_lock_work);
 			}
