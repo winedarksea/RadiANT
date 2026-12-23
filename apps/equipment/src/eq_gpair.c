@@ -69,8 +69,8 @@ static void left_drop(struct eq_gpair_old *left, uint8_t *n, uint8_t i)
 	radiant_sec_wipe(&left[*n], sizeof(left[0]));
 }
 
-uint8_t eq_gpair_left_put(struct eq_gpair_old *left, uint8_t n,
-			  const struct eq_gpair_old *rec)
+static uint8_t left_put(struct eq_gpair_old *left, uint8_t n, uint8_t room,
+			const struct eq_gpair_old *rec)
 {
 	/* a front has one pairing in a slot: the older one is gone */
 	for (uint8_t i = 0; i < n; i++) {
@@ -79,18 +79,30 @@ uint8_t eq_gpair_left_put(struct eq_gpair_old *left, uint8_t n,
 			break;
 		}
 	}
-	if (n >= EQ_GPAIR_LEFT_MAX) {
+	if (n >= room) {
 		left_drop(left, &n, 0);
 	}
 	left[n] = *rec;
 	return (uint8_t)(n + 1u);
 }
 
-static void left_store(struct eq_gpair *g)
+uint8_t eq_gpair_left_put(struct eq_gpair_old *left, uint8_t n,
+			  const struct eq_gpair_old *rec)
 {
-	if (g->persist_left != NULL) {
-		g->persist_left(g->left_user, g->left, g->n_left);
-	}
+	return left_put(left, n, EQ_GPAIR_LEFT_MAX, rec);
+}
+
+/* The newest EQ_GPAIR_LEFT_MAX of them. */
+static int left_store(struct eq_gpair *g)
+{
+	uint8_t old = g->n_left > EQ_GPAIR_LEFT_MAX
+			      ? (uint8_t)(g->n_left - EQ_GPAIR_LEFT_MAX)
+			      : 0u;
+
+	return g->persist_left == NULL
+		       ? 0
+		       : g->persist_left(g->left_user, &g->left[old],
+					 (uint8_t)(g->n_left - old));
 }
 
 void eq_gpair_leftovers(struct eq_gpair *g, const struct eq_gpair_old *left,
@@ -113,8 +125,35 @@ void eq_gpair_kept(struct eq_gpair *g)
 	if (g->left_new) {
 		g->left_new = false;
 		left_drop(g->left, &g->n_left, (uint8_t)(g->n_left - 1u));
-		left_store(g);
+		(void)left_store(g);
 	}
+}
+
+/* The grouping is made, and the one it replaced may still hold its slot, at
+ * this front or another (ruling 102). Put before the new slot, which stays
+ * the last one until the caller has stored the grouping. */
+static void old_remember(struct eq_gpair *g)
+{
+	struct eq_gpair_old mine;
+
+	if (!g->have_old || g->old_counts_gone ||
+	    (g->old_rec.devnum == g->ctl.devnum &&
+	     g->old_rec.slot == g->ctl.slot)) {
+		return;         /* the last: the front gave that slot anew */
+	}
+	if (g->left_new) {
+		mine = g->left[g->n_left - 1u];
+		g->n_left--;
+	}
+	g->n_left = left_put(g->left, g->n_left, EQ_GPAIR_LEFT_RAM,
+			     &g->old_rec);
+	if (g->left_new) {
+		g->n_left = left_put(g->left, g->n_left, EQ_GPAIR_LEFT_RAM,
+				     &mine);
+		radiant_sec_wipe(&mine, sizeof(mine));
+	}
+	g->old_kept = true;
+	(void)left_store(g);
 }
 
 /* The new slot's counter block, before its first counter: the front may hold
@@ -129,23 +168,24 @@ static int new_persist(void *user, uint32_t end)
 
 	memcpy(rec.key, g->ctl.k_slot, sizeof(rec.key));
 	/* put last: left_i, an older one's place, stays right */
-	g->n_left = eq_gpair_left_put(g->left, g->n_left, &rec);
+	g->n_left = left_put(g->left, g->n_left, EQ_GPAIR_LEFT_RAM, &rec);
 	g->left_new = true;
-	left_store(g);
+	(void)left_store(g);
 	radiant_sec_wipe(&rec, sizeof(rec));
 	return 0;
 }
 
-/* The next counters of the leftover being removed. */
+/* The next counters of the leftover being removed: none is used that a power
+ * loss would make it use again. */
 static int left_persist(void *user, uint32_t end)
 {
 	struct eq_gpair *g = user;
 
-	if (g->left_i < g->n_left) {
-		g->left[g->left_i].end = end;
-		left_store(g);
+	if (g->left_i >= g->n_left) {
+		return 0;
 	}
-	return 0;
+	g->left[g->left_i].end = end;
+	return left_store(g);
 }
 
 static void side_end(struct eq_gpair *g)
@@ -175,7 +215,7 @@ static void side_start(struct eq_gpair *g, const struct eq_gpair_old *rec,
 
 static void clean_end(struct eq_gpair *g)
 {
-	g->n_kept = g->n_left;
+	g->n_kept = g->n_left < EQ_GPAIR_LEFT_MAX ? g->n_left : EQ_GPAIR_LEFT_MAX;
 	eq_gpair_wipe(g);
 }
 
@@ -223,7 +263,7 @@ static void left_done(struct eq_gpair *g, bool gone)
 			g->left_new = false;
 		}
 		g->n_removed++;
-		left_store(g);
+		(void)left_store(g);
 	} else if (!self) {
 		g->left_i++;
 	}
@@ -235,6 +275,7 @@ static void finish(struct eq_gpair *g, enum eq_gpair_state st)
 	g->state = st;
 	g->pairing = false;
 	if (st == EQ_GPAIR_GROUPED || st == EQ_GPAIR_UNCONFIRMED) {
+		old_remember(g);
 		return;
 	}
 	/* the old slot is not touched again: the caller's link goes on on it */
@@ -304,8 +345,13 @@ static void old_resend(void *user, const uint8_t burst[24], uint32_t counter)
 static int old_persist(void *user, uint32_t end)
 {
 	struct eq_gpair *g = user;
+	int rc = g->persist_old != NULL ? g->persist_old(g->persist_user, end)
+					: 0;
 
-	return g->persist_old != NULL ? g->persist_old(g->persist_user, end) : 0;
+	if (rc == 0) {
+		g->old_rec.end = end;   /* what a leftover of it starts from */
+	}
+	return rc;
 }
 
 int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
@@ -489,12 +535,18 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		}
 		break;
 	case STEP_RC_OLD:
-		/* refused: not ours to remove; the grouping goes on */
+		/* refused: not removed now; the grouping goes on, and the
+		 * slot is a leftover (ruling 102) */
 		next_step(g, ok ? STEP_REMOVE_OLD : STEP_SET_ROLE);
 		break;
 	case STEP_REMOVE_OLD:
+		/* *out of range*: the front holds no such slot. An earlier
+		 * procedure of this step removed it, its answer lost */
+		ok = ok || (state == RADIANT_ACT_REJECTED &&
+			    reason == RADIANT_ACT_R_OUT_OF_RANGE);
 		g->old_removed = ok;
 		g->old_gone = ok;
+		g->old_counts_gone = ok;
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_SET_ROLE:
@@ -530,12 +582,14 @@ static void step_gave_up(struct eq_gpair *g)
 {
 	switch (g->step) {
 	case STEP_RC_OLD:
-		/* the old slot stays: an app or the hold removes it */
+		/* the old slot stays: a leftover (ruling 102) */
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_REMOVE_OLD:
-		/* it may have run with its answer lost */
+		/* it may have run with its answer lost; it counts as gone when
+		 * the front's radio took the tries, as a leftover does */
 		g->old_gone = true;
+		g->old_counts_gone = g->step_acks >= EQ_GPAIR_GONE_ACKS;
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_SET_ROLE:
@@ -725,6 +779,10 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 	if (g->cleaning && (g->test & EQ_GPAIR_TEST_SILENT) != 0u) {
 		return 0u;
 	}
+	if ((g->test & EQ_GPAIR_TEST_OLD) != 0u && g->step == STEP_RC_OLD) {
+		step_gave_up(g);        /* as if nothing had answered */
+		return 0u;
+	}
 #endif
 	ctl = step_ctl(g);
 	if (g->resend) {
@@ -760,11 +818,15 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 	}
 	if (!g->step_out) {
 		len = step_body(g, body);
-		if (len == 0u ||
-		    radiant_act_ctl_command(ctl, now, body, len,
+		if (len == 0u) {
+			return 0u;
+		}
+		if (radiant_act_ctl_command(ctl, now, body, len,
 					    radiant_act_max_age_code(
 						    EQ_GPAIR_STEP_MAX_AGE_MS),
 					    out, &g->step_counter) != 0) {
+			/* no counter: its block could not be stored */
+			step_gave_up(g);
 			return 0u;
 		}
 		if (g->step == STEP_RC_NEW) {

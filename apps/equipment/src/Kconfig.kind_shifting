@@ -152,7 +152,9 @@ config EQUIPMENT_SHIFTING_PAIR_TEST
 	  For the bench, never for a product. `eq gear pair fail` groups and
 	  fails once the front has confirmed the new slot; with `role` it
 	  hears no answer to Set Controller Role instead; with `silent` it
-	  sends no clean-up, so the slot is left for the next grouping.
+	  sends no clean-up, so the slot is left for the next grouping; with
+	  `old` it groups, but sends nothing for the slot of the grouping it
+	  replaces, so that one is left for the next grouping.
 
 config EQUIPMENT_SHIFTING_LEADER
 	bool "the stock ANT+ Shifting leader (device type 0x22) beside the kind (9)"
