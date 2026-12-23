@@ -548,3 +548,66 @@ ZTEST(rm_radio, test_a_press_after_the_component_restarts)
 	zassert_equal(comps[0].gc.gear, gear + 1u, "gear %u", comps[0].gc.gear);
 	zassert_false(chans[0].open, "closed again");
 }
+
+/* `rm forget` with the channel closed: it opens, the slot goes, it closes. */
+ZTEST(rm_radio, test_forget_frees_the_slot)
+{
+	uint16_t dn;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	run_ms(5000);
+	zassert_false(chans[0].open);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 1);
+	rm_forget();
+	run_ms(1000);
+	zassert_equal(state(&dn), RM_UNPAIRED);
+	zassert_equal(rm_forget_wait(0u), RM_LEFT_FREED);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
+	run_ms(3000);
+	zassert_false(chans[0].open, "closed again");
+}
+
+/* The component is away: forgotten all the same, in 3 s, and it is told that
+ * the slot may still be there. */
+ZTEST(rm_radio, test_forget_out_of_range)
+{
+	uint16_t dn;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	run_ms(5000);
+	comps[0].on_air = false;
+	rm_forget();
+	run_ms(2500);
+	zassert_equal(state(&dn), RM_LEAVING);
+	run_ms(700);
+	zassert_equal(state(&dn), RM_UNPAIRED);
+	zassert_equal(rm_forget_wait(0u), RM_LEFT_UNHEARD);
+	run_ms(500);
+	zassert_false(chans[0].open);
+	comps[0].on_air = true;
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 1);
+}
+
+/* 20 pairings with one gear changer: `rm pair` over the old one (a pod with
+ * several places forgets it first). Its table never fills. */
+ZTEST(rm_radio, test_pairing_again_and_again)
+{
+	for (int i = 0; i < 20; i++) {
+		int64_t ms;
+		uint16_t dn;
+
+#if defined(CONFIG_REMOTE_MULTI)
+		rm_forget();
+		run_ms(1000);
+#endif
+		window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+		ms = pair_ms();
+		(void)state(&dn);
+		zassert_true(ms >= 0, "pairing %d", i);
+		zassert_equal(dn, NEAR);
+		zassert_equal(radiant_act_used_slots(&comps[0].core), 1, "pairing %d", i);
+		run_ms(i % 2 == 0 ? 100 : 5000);
+	}
+}

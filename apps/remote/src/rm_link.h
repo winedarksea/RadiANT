@@ -67,6 +67,7 @@ extern "C" {
 #define RM_INPUT_MAX_AGE_MS 1000  /* the larger of 1 s and 4 standby beacons */
 #define RM_RETRY_MS       300     /* a command with no answer goes again */
 #define RM_JOIN_STEPS     10u
+#define RM_LEAVE_MS       3000    /* rm_link_leave(): then without an answer */
 
 /* A control: its id (0-15) and the function its maker gives it (16.1). */
 struct rm_control {
@@ -111,6 +112,15 @@ enum rm_state {
 	RM_JOINING,     /* Request Control and the description */
 	RM_READY,
 	RM_FAILED,      /* the last pairing failed; rm_link_pair() again */
+	RM_LEAVING,     /* forgotten; the component is asked to free the slot */
+};
+
+/* How the last rm_link_leave() ended. */
+enum rm_left {
+	RM_LEFT_NOTHING = 0,    /* there was no pairing */
+	RM_LEFT_FREED,          /* the component removed the slot */
+	RM_LEFT_UNHEARD,        /* no answer in RM_LEAVE_MS: it may keep the slot */
+	RM_LEFT_REFUSED,        /* it said no (last_state, last_reason) */
 };
 
 enum rm_item_kind {
@@ -177,6 +187,8 @@ struct rm_link {
 	bool step_out;
 	uint32_t step_counter;
 	int64_t step_t;
+	int64_t leave_t;         /* RM_LEAVING: since */
+	enum rm_left left;
 	bool first_rc_answered;
 	bool described;
 	/* READY, and Request Control again in the background after the
@@ -266,8 +278,16 @@ void rm_link_tick(struct rm_link *l, int64_t now);
  * frame, a control held, or an input whose answer is still out (at most
  * 3.5 s). */
 bool rm_link_busy(const struct rm_link *l);
-/* Forget the pairing. */
+/* Forget the pairing, here only. */
 void rm_link_forget(struct rm_link *l);
+/* Forget it, and ask the component to free the slot (actuator 28.1.6: every
+ * role may remove its own). The stored record goes at once, so a power loss
+ * leaves this side unpaired; the key stays in RAM for the Remove Controller,
+ * at most RM_LEAVE_MS (the channel stays open: rm_link_busy()). Then the state
+ * is RM_UNPAIRED and `left` says how it went. Without a pairing it is
+ * rm_link_forget(). The caller closes the channel when the state leaves
+ * RM_LEAVING: the link knows no device number any more. */
+void rm_link_leave(struct rm_link *l, int64_t now);
 
 #ifdef __cplusplus
 }

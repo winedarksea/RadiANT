@@ -596,7 +596,10 @@ static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	post_type(EV_FORGET, 0u);
-	shell_print(sh, "pairing forgotten");
+	/* no slot is lost: the component knows the lever by its address, and
+	 * its next pairing takes the same slot (dual-radio 5.5) */
+	shell_print(sh, "forgotten here only; the component keeps the slot for this lever's "
+		    "next pairing (hold its button for 10 s to clear it)");
 	return 0;
 }
 

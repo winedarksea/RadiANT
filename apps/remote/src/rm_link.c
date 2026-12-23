@@ -11,6 +11,9 @@
 #include "rm_link.h"
 
 #define STEP_RC        0xFFu
+#define STEP_REMOVE    0xFEu   /* Remove Controller of the own slot */
+#define LEAVE_STEP_MS  700     /* a step of rm_link_leave() with no answer:
+				* past the answer's second time (14.3) */
 #define STEP_GIVE_UP_MS 2600   /* past radiant_act_ctl_retransmit's 2.52 s */
 #define SESSION_ASK_MS 2000
 
@@ -51,6 +54,10 @@ uint16_t rm_channel_period(const struct rm_pairing *p, uint16_t fallback)
 
 static void persist(struct rm_link *l)
 {
+	if (l->state == RM_LEAVING) {
+		return; /* the stored record is blank already, and stays so: with
+			 * its key gone no counter can come twice */
+	}
 	if (l->io.persist != NULL) {
 		l->io.persist(l->io.user, &l->p);
 	}
@@ -326,10 +333,14 @@ void rm_link_init(struct rm_link *l, const struct rm_io *io,
 	}
 }
 
-void rm_link_forget(struct rm_link *l)
+/* The pairing goes from RAM. */
+static void clear(struct rm_link *l)
 {
 	memset(&l->p, 0, sizeof(l->p));
 	l->p.version = RM_PAIRING_VERSION;
+	if (l->ctl_ready) {
+		radiant_act_ctl_destroy(&l->ctl);
+	}
 	l->ctl_ready = false;
 	l->rejoin = false;
 	l->state = RM_UNPAIRED;
@@ -342,7 +353,60 @@ void rm_link_forget(struct rm_link *l)
 	l->dropped = 0u;
 #endif
 	memset(l->down, 0, sizeof(l->down));
-	persist(l);
+}
+
+void rm_link_forget(struct rm_link *l)
+{
+	bool stored = l->state != RM_LEAVING; /* else it is blank already */
+
+	clear(l);
+	if (stored) {
+		persist(l);
+	}
+}
+
+void rm_link_leave(struct rm_link *l, int64_t now)
+{
+	const struct rm_pairing blank = { .version = RM_PAIRING_VERSION };
+
+	if (l->state == RM_LEAVING) {
+		return;
+	}
+	if (l->p.valid == 0u || !l->ctl_ready) {
+		l->left = RM_LEFT_NOTHING;
+		rm_link_forget(l);
+		return;
+	}
+	/* only what the radio holds stays: its terminal is still to come */
+	if (l->q_n != 0u) {
+		l->q_n = l->busy ? 1u : 0u;
+	}
+	memset(l->down, 0, sizeof(l->down));
+	l->unheard = false;
+	l->rejoin = false;
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	l->pairer_on = false;
+	l->pairer_reply_out = false;
+	l->dropped = 0u;
+#endif
+	l->plan[0] = STEP_RC;
+	l->plan[1] = STEP_REMOVE;
+	l->plan_n = 2u;
+	l->plan_i = 0u;
+	l->step_out = false;
+	l->asked_session_t = 0;
+	l->leave_t = now;
+	if (l->io.persist != NULL) {
+		l->io.persist(l->io.user, &blank);
+	}
+	l->p.valid = 0u;
+	l->state = RM_LEAVING;
+}
+
+static void leave_end(struct rm_link *l, enum rm_left left)
+{
+	l->left = left;
+	clear(l);
 }
 
 /* ── The join ───────────────────────────────────────────────────────────── */
@@ -477,10 +541,15 @@ static void join_step(struct rm_link *l, int64_t now)
 	uint8_t step;
 
 	if (l->step_out) {
-		if (now - l->step_t < STEP_GIVE_UP_MS) {
+		if (now - l->step_t <
+		    (l->state == RM_LEAVING ? LEAVE_STEP_MS : STEP_GIVE_UP_MS)) {
 			return;
 		}
 		l->step_out = false; /* no answer in its whole age: ask again */
+		if (l->state == RM_LEAVING) {
+			/* it may have started again: its new session */
+			(void)ask_session(l, now, UNHEARD_GAP_MS);
+		}
 	}
 	if (l->plan_i >= l->plan_n) {
 		return;
@@ -492,7 +561,8 @@ static void join_step(struct rm_link *l, int64_t now)
 	step = l->plan[l->plan_i];
 	if (step == STEP_RC) {
 		body[0] = RADIANT_ACT_OP_REQUEST_CONTROL;
-		body[1] = l->revision;
+		/* leaving: no description is worth asking for */
+		body[1] = l->state == RM_LEAVING ? 0xFFu : l->revision;
 		body[2] = 0xFFu; /* battery unknown */
 		body[3] = 0xFFu;
 		len = 4u;
@@ -502,6 +572,10 @@ static void join_step(struct rm_link *l, int64_t now)
 							l->ctl.counter);
 		}
 #endif
+	} else if (step == STEP_REMOVE) {
+		body[0] = RADIANT_ACT_OP_REMOVE_CONTROLLER;
+		body[1] = l->p.slot;
+		len = 2u;
 	} else {
 		len = description(l, step, body);
 	}
@@ -524,6 +598,17 @@ static void join_result(struct rm_link *l, uint8_t state, uint8_t reason)
 	uint8_t step = l->plan[l->plan_i];
 
 	l->step_out = false;
+	if (l->state == RM_LEAVING) {
+		if (step == STEP_REMOVE) {
+			leave_end(l, state == RADIANT_ACT_COMPLETED ? RM_LEFT_FREED
+								    : RM_LEFT_REFUSED);
+		} else if (state == RADIANT_ACT_COMPLETED) {
+			l->plan_i++;
+		} else {
+			leave_end(l, RM_LEFT_REFUSED);
+		}
+		return;
+	}
 	if (step == STEP_RC) {
 #if defined(CONFIG_RADIANT_SEC_X25519)
 		if (!l->first_rc_answered && l->pairer_on) {
@@ -687,6 +772,9 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 				/* a component without this description answers
 				 * *not configured*: it goes again, once (16.4) */
 				l->described = false;
+			} else if (l->state == RM_LEAVING) {
+				l->plan_i = 0u; /* Request Control again */
+				l->step_out = false;
 			}
 		}
 	}
@@ -708,7 +796,8 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		if (state != RADIANT_ACT_COMPLETED) {
 			l->n.refused++;
 		}
-		if ((l->state == RM_JOINING || l->rejoin) && l->step_out &&
+		if ((l->state == RM_JOINING || l->state == RM_LEAVING || l->rejoin) &&
+		    l->step_out &&
 		    counter == l->step_counter) {
 			join_result(l, state, reason);
 		}
@@ -761,6 +850,8 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 				l->unheard_asks = 0u;
 			}
 			pop(l);
+		} else if (l->state == RM_LEAVING) {
+			pop(l); /* an input of a pairing that goes */
 		}
 		/* else the same counter goes again with its age so far, or
 		 * expires, as pump() decides: a repeat by counter is answered,
@@ -920,7 +1011,11 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 		}
 	}
 #endif
-	if (l->state == RM_JOINING || (l->state == RM_READY && l->rejoin)) {
+	if (l->state == RM_LEAVING && now - l->leave_t >= RM_LEAVE_MS) {
+		leave_end(l, RM_LEFT_UNHEARD);
+	}
+	if (l->state == RM_JOINING || l->state == RM_LEAVING ||
+	    (l->state == RM_READY && l->rejoin)) {
 		join_step(l, now);
 	}
 	if (l->state == RM_READY) {
@@ -942,8 +1037,8 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 
 bool rm_link_busy(const struct rm_link *l)
 {
-	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->rejoin || l->q_n != 0u ||
-	    l->busy || l->unheard) {
+	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->state == RM_LEAVING ||
+	    l->rejoin || l->q_n != 0u || l->busy || l->unheard) {
 		return true;
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)

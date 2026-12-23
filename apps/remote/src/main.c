@@ -428,6 +428,33 @@ static void buttons_init(void)
 
 /* ── Pairing and the stored record ──────────────────────────────────────── */
 
+static void reopen(void)
+{
+	struct ev e = { .type = EV_REOPEN };
+
+	post(&e);
+}
+
+#if defined(CONFIG_RADIANT_SEC_X25519)
+/* A pairing that waits for the old one to leave (at most RM_LEAVE_MS). Under the
+ * link mutex. */
+static struct {
+	bool have;
+	bool app;
+	uint8_t device_type;
+	uint8_t scalar[32];
+} next_pair;
+
+static int pair_now(const uint8_t scalar[32], uint8_t device_type, bool app)
+{
+	n_excluded = 0u;
+	return rm_link_pair(&link, k_uptime_get(),
+			    app ? RADIANT_ACT_WINDOW_APP : RADIANT_ACT_WINDOW_REMOTE, 0u,
+			    scalar, device_type,
+			    rm_period_for(device_type, CONFIG_REMOTE_PERIOD));
+}
+#endif
+
 int rm_pair_start(uint8_t device_type, bool app)
 {
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -445,18 +472,20 @@ int rm_pair_start(uint8_t device_type, bool app)
 		return rc;
 	}
 	(void)rm_lock();
-	rc = rm_link_pair(&link, k_uptime_get(), app ? RADIANT_ACT_WINDOW_APP
-						     : RADIANT_ACT_WINDOW_REMOTE,
-			  0u, scalar, device_type,
-			  rm_period_for(device_type, CONFIG_REMOTE_PERIOD));
-	n_excluded = 0u;
+	if (link.p.valid != 0u) {
+		rm_link_leave(&link, k_uptime_get());
+	}
+	next_pair.have = link.state == RM_LEAVING;
+	if (next_pair.have) {
+		next_pair.app = app;
+		next_pair.device_type = device_type;
+		memcpy(next_pair.scalar, scalar, sizeof(scalar));
+	} else {
+		rc = pair_now(scalar, device_type, app);
+		reopen();
+	}
 	rm_unlock();
 	memset(scalar, 0, sizeof(scalar));
-	{
-		struct ev e = { .type = EV_REOPEN };
-
-		post(&e);
-	}
 	return rc;
 #else
 	ARG_UNUSED(device_type);
@@ -467,12 +496,54 @@ int rm_pair_start(uint8_t device_type, bool app)
 
 void rm_forget(void)
 {
-	struct ev e = { .type = EV_REOPEN };
-
 	(void)rm_lock();
-	rm_link_forget(&link);
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	memset(&next_pair, 0, sizeof(next_pair));
+#endif
+	rm_link_leave(&link, k_uptime_get());
+	if (link.state != RM_LEAVING) {
+		reopen();
+	}
 	rm_unlock();
-	post(&e);
+}
+
+enum rm_left rm_forget_wait(uint8_t i)
+{
+	enum rm_left left;
+	bool leaving;
+
+	ARG_UNUSED(i);
+	for (;;) {
+		leaving = rm_lock()->state == RM_LEAVING;
+		left = link.left;
+		rm_unlock();
+		if (!leaving) {
+			return left;
+		}
+		k_sleep(K_MSEC(20));
+	}
+}
+
+/* The old pairing has left: its channel goes, and a pairing that waited for
+ * that begins. In the rm thread, under the link mutex. */
+static void has_left(void)
+{
+	LOG_INF("remote: pairing forgotten%s", link.left == RM_LEFT_FREED
+						       ? ", the component freed its slot"
+						       : ", the component did not confirm");
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	if (next_pair.have) {
+		int rc = pair_now(next_pair.scalar, next_pair.device_type, next_pair.app);
+
+		memset(&next_pair, 0, sizeof(next_pair));
+		if (rc != 0) {
+			LOG_ERR("pair: %d", rc);
+		}
+	}
+#endif
+	if (ch_open && !ch_closing) {
+		channel_close();
+	}
 }
 
 #if defined(CONFIG_REMOTE_SETTINGS)
@@ -545,6 +616,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 
 	for (;;) {
 		struct ev e;
+		bool leaving;
 		bool want;
 		int64_t now;
 		int rc = k_msgq_get(&evq, &e, K_MSEC(20));
@@ -561,6 +633,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 				ch_closed(now);
 			}
 		}
+		leaving = link.state == RM_LEAVING;
 		switch (atomic_set(&lost_end, 0)) {
 		case 1:
 			out_ended(now, true);
@@ -620,6 +693,9 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		}
 		rm_link_tick(&link, now);
+		if (leaving && link.state != RM_LEAVING) {
+			has_left();
+		}
 		leave_dropped();
 		want = rm_link_busy(&link) || now < linger_until;
 		rm_unlock();

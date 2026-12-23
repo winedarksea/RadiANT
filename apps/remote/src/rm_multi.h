@@ -140,6 +140,9 @@ int rm_multi_free(const struct rm_multi *m);
  * routes to it are kept (they name a pairing place, as a lever's own app
  * would; the rule takes over while it is empty). */
 void rm_multi_forget(struct rm_multi *m, uint8_t i);
+/* The same, and its component is asked to free the slot (rm_link_leave());
+ * the place is free for a new pairing once that has ended. */
+void rm_multi_leave(struct rm_multi *m, uint8_t i, int64_t now);
 
 void rm_multi_tick(struct rm_multi *m, int64_t now);
 

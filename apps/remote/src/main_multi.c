@@ -547,9 +547,30 @@ void rm_forget_one(uint8_t i)
 		return;
 	}
 	(void)rm_multi_lock();
-	rm_multi_forget(&multi, i);
+	rm_multi_leave(&multi, i, k_uptime_get());
+	if (multi.link[i].state != RM_LEAVING) {
+		reopen(i);
+	}
 	rm_unlock();
-	reopen(i);
+}
+
+enum rm_left rm_forget_wait(uint8_t i)
+{
+	enum rm_left left;
+	bool leaving;
+
+	if (i >= RM_LINKS) {
+		return RM_LEFT_NOTHING;
+	}
+	for (;;) {
+		leaving = rm_multi_lock()->link[i].state == RM_LEAVING;
+		left = multi.link[i].left;
+		rm_unlock();
+		if (!leaving) {
+			return left;
+		}
+		k_sleep(K_MSEC(20));
+	}
 }
 
 void rm_forget(void)
@@ -650,6 +671,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 
 	for (;;) {
 		struct ev e;
+		bool leaving[RM_LINKS];
 		bool want[RM_LINKS];
 		int64_t now;
 		int rc = k_msgq_get(&evq, &e, K_MSEC(20));
@@ -662,6 +684,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 		app_restart_alive(now, false); /* no channel between presses */
 		(void)rm_multi_lock();
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
+			leaving[ch] = multi.link[ch].state == RM_LEAVING;
 			if (atomic_set(&lost_close[ch], 0) != 0) {
 				(void)atomic_set(&lost_end[ch], 0);
 				if (chans[ch].open) {
@@ -738,6 +761,15 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 		}
 		rm_multi_tick(&multi, now);
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
+			if (leaving[ch] && multi.link[ch].state != RM_LEAVING) {
+				LOG_INF("remote: pairing %u forgotten%s", ch,
+					multi.link[ch].left == RM_LEFT_FREED
+						? ", the component freed its slot"
+						: ", the component did not confirm");
+				if (chans[ch].open && !chans[ch].closing) {
+					channel_close(ch); /* its number is gone */
+				}
+			}
 			leave_dropped(ch);
 			want[ch] = rm_link_busy(&multi.link[ch]) || now < chans[ch].linger_until;
 		}

@@ -1113,3 +1113,95 @@ ZTEST(rm_link, test_asks_are_limited)
 	zassert_true(l.n.session_asks - asks <= (uint32_t)((now - t0) / 1000), "%u in %d ms",
 		     l.n.session_asks - asks, (int)(now - t0));
 }
+
+/* ── Leaving (owner ruling 114) ─────────────────────────────────────────── */
+
+/* Until the link has left, in ms. */
+static int64_t left_ms(bool listens)
+{
+	int64_t t0 = now;
+
+	while (l.state == RM_LEAVING && now - t0 < 10000) {
+		zassert_true(rm_link_busy(&l), "the channel stays open");
+		period(listens);
+	}
+	zassert_equal(l.state, RM_UNPAIRED);
+	zassert_false(rm_link_busy(&l));
+	return now - t0;
+}
+
+ZTEST(rm_link, test_leave_frees_the_slot)
+{
+	uint8_t k[16] = { 1u };
+	int persists;
+
+	zassert_true(radiant_act_pair_radiant(&g.core, now, k, RADIANT_ACT_ROUTE_APP,
+					      RADIANT_ACT_ROLE_RIDER, false) >= 0);
+	pair();
+	zassert_equal(radiant_act_used_slots(&g.core), 2);
+	persists = air.persists;
+	zassert_ok(rm_link_input(&l, now, 0u, true));
+	rm_link_leave(&l, now);
+	zassert_equal(air.stored.valid, 0u, "a power loss from here: not paired");
+	zassert_equal(rm_link_input(&l, now, 0u, false), 0);
+	zassert_equal(rm_link_input(&l, now, 0u, true), -ENOTCONN);
+	zassert_true(left_ms(true) <= RM_LEAVE_MS);
+	zassert_equal(l.left, RM_LEFT_FREED);
+	zassert_equal(radiant_act_used_slots(&g.core), 1, "its own, and no other");
+	zassert_true(g.core.slots[0].used);
+	zassert_equal(air.persists, persists + 1, "one write");
+	zassert_equal(air.stored.valid, 0u);
+	zassert_equal(l.p.devnum, 0u);
+	periods(20);
+	zassert_equal(l.state, RM_UNPAIRED);
+	rm_link_leave(&l, now);
+	zassert_equal(l.left, RM_LEFT_NOTHING);
+	zassert_equal(l.state, RM_UNPAIRED);
+}
+
+ZTEST(rm_link, test_leave_out_of_range)
+{
+	int64_t ms;
+
+	pair();
+	rm_link_leave(&l, now);
+	ms = left_ms(false);
+	zassert_true(ms >= RM_LEAVE_MS && ms <= RM_LEAVE_MS + 2 * PERIOD_MS, "%d ms", (int)ms);
+	zassert_equal(l.left, RM_LEFT_UNHEARD);
+	zassert_equal(radiant_act_used_slots(&g.core), 1, "the component does not know");
+	zassert_equal(air.stored.valid, 0u);
+}
+
+/* It ran, and its answer was lost every time: not claimed. */
+ZTEST(rm_link, test_leave_answers_lost)
+{
+	pair();
+	air.lose_tagged = true;
+	rm_link_leave(&l, now);
+	(void)left_ms(true);
+	zassert_equal(l.left, RM_LEFT_UNHEARD);
+}
+
+ZTEST(rm_link, test_leave_after_a_component_restart)
+{
+	pair();
+	component_reboot();
+	zassert_equal(radiant_act_used_slots(&g.core), 1);
+	rm_link_leave(&l, now);
+	(void)left_ms(true);
+	zassert_equal(l.left, RM_LEFT_FREED);
+	zassert_equal(radiant_act_used_slots(&g.core), 0);
+}
+
+/* Without the removal the ninth pairing finds a full table. */
+ZTEST(rm_link, test_pairing_again_and_again_never_fills_the_table)
+{
+	for (int i = 0; i < 20; i++) {
+		pair();
+		zassert_equal(radiant_act_used_slots(&g.core), 1, "pairing %d", i);
+		rm_link_leave(&l, now);
+		(void)left_ms(true);
+		zassert_equal(l.left, RM_LEFT_FREED, "pairing %d", i);
+		zassert_equal(radiant_act_used_slots(&g.core), 0);
+	}
+}

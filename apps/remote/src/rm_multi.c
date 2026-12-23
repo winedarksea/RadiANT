@@ -192,7 +192,7 @@ void rm_multi_hear(struct rm_multi *m, uint8_t i, int64_t now, uint16_t devnum,
 	}
 	l = &m->link[i];
 	if (len >= 8u && data[0] == PAGE_DECLARATION && data[1] == DECL_GEAR_CHANGER &&
-	    l->p.device_type == RM_GEAR_CHANGER &&
+	    l->p.device_type == RM_GEAR_CHANGER && l->state != RM_LEAVING &&
 	    (l->p.devnum == 0u || devnum == l->p.devnum) && m->r.gc_type[i] != data[2]) {
 		m->r.gc_type[i] = data[2];
 		m->n_.learned++;
@@ -215,12 +215,8 @@ int rm_multi_free(const struct rm_multi *m)
 	return -ENOSPC;
 }
 
-void rm_multi_forget(struct rm_multi *m, uint8_t i)
+static void drop_learned(struct rm_multi *m, uint8_t i)
 {
-	if (i >= m->n) {
-		return;
-	}
-	rm_link_forget(&m->link[i]);
 	for (uint8_t c = 0; c < RM_CONTROLS_MAX; c++) {
 		if (m->pressed_to[c] == i) {
 			m->pressed_to[c] = RM_ROUTE_NONE;
@@ -229,6 +225,22 @@ void rm_multi_forget(struct rm_multi *m, uint8_t i)
 	if (m->r.gc_type[i] != RM_GC_UNKNOWN) {
 		m->r.gc_type[i] = RM_GC_UNKNOWN;
 		persist_route(m);
+	}
+}
+
+void rm_multi_forget(struct rm_multi *m, uint8_t i)
+{
+	if (i < m->n) {
+		rm_link_forget(&m->link[i]);
+		drop_learned(m, i);
+	}
+}
+
+void rm_multi_leave(struct rm_multi *m, uint8_t i, int64_t now)
+{
+	if (i < m->n) {
+		rm_link_leave(&m->link[i], now);
+		drop_learned(m, i);
 	}
 }
 

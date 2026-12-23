@@ -352,3 +352,29 @@ ZTEST(rm_multi, test_release_while_pairing_rejoins)
 	zassert_equal(air.frames[1], 0);
 	zassert_equal(m.link[1].state, RM_READY);
 }
+
+/* One pairing leaves: its place is not free until that has ended, its controls
+ * go to the other one at once, and nothing is learned from it any more. */
+ZTEST(rm_multi, test_leave_one)
+{
+	const uint8_t types[] = { GC, GC };
+
+	start(2, types, 2, NULL);
+	hear_decl16(1, RM_GC_FRONT);
+	zassert_equal(tap(2), 1);
+	zassert_ok(rm_multi_input(&m, now, 2, true));
+	ack_all();
+	rm_multi_leave(&m, 1, now);
+	zassert_equal(m.link[1].state, RM_LEAVING);
+	zassert_equal(rm_multi_free(&m), -ENOSPC);
+	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
+	hear_decl16(1, RM_GC_FRONT);
+	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
+	zassert_ok(rm_multi_input(&m, now, 2, false), "its press went with it");
+	zassert_equal(tap(2), 0);
+	now += RM_LEAVE_MS;
+	rm_multi_tick(&m, now);
+	zassert_equal(m.link[1].left, RM_LEFT_UNHEARD);
+	zassert_equal(rm_multi_free(&m), 1);
+	zassert_equal(m.link[0].state, RM_READY);
+}

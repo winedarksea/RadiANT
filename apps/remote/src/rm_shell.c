@@ -14,7 +14,7 @@
 #include "rm_app.h"
 
 static const char *const state_names[] = {
-	"unpaired", "pairing", "joining", "ready", "failed",
+	"unpaired", "pairing", "joining", "ready", "failed", "leaving",
 };
 
 /*
@@ -168,18 +168,47 @@ static int cmd_pair(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+/* Waits for the component's answer, at most RM_LEAVE_MS, and says which of the
+ * two sides has forgotten. */
+static void print_left(const struct shell *sh, uint8_t i)
+{
+	switch (rm_forget_wait(i)) {
+	case RM_LEFT_NOTHING:
+		shell_print(sh, "pairing %u: there was none", i);
+		break;
+	case RM_LEFT_FREED:
+		shell_print(sh, "pairing %u: forgotten, and the component freed its slot", i);
+		break;
+	case RM_LEFT_REFUSED:
+		shell_print(sh, "pairing %u: forgotten here only; the component refused to "
+			    "free its slot", i);
+		break;
+	case RM_LEFT_UNHEARD:
+	default:
+		shell_print(sh, "pairing %u: forgotten here only; no answer, so the component "
+			    "may keep the slot (hold its button for 10 s, or an app)", i);
+		break;
+	}
+}
+
 #if defined(CONFIG_REMOTE_MULTI)
 static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc > 1) {
 		uint8_t i = (uint8_t)strtoul(argv[1], NULL, 0);
 
+		if (i >= CONFIG_REMOTE_LINKS) {
+			shell_error(sh, "pairing 0-%u", CONFIG_REMOTE_LINKS - 1);
+			return -EINVAL;
+		}
 		rm_forget_one(i);
-		shell_print(sh, "pairing %u forgotten", i);
+		print_left(sh, i);
 		return 0;
 	}
 	rm_forget();
-	shell_print(sh, "every pairing forgotten");
+	for (uint8_t i = 0; i < CONFIG_REMOTE_LINKS; i++) {
+		print_left(sh, i);
+	}
 	return 0;
 }
 
@@ -209,7 +238,7 @@ static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	rm_forget();
-	shell_print(sh, "pairing forgotten");
+	print_left(sh, 0u);
 	return 0;
 }
 #endif

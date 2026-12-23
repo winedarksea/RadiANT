@@ -21,9 +21,15 @@ void rm_unlock(void);
 /* A control went down or up (index into the control list). */
 void rm_post_input(uint8_t index, bool pressed);
 /* Open a pairing with a component of `device_type` (`app`: an app window).
- * 0, or a negative errno. */
+ * 0, or a negative errno. A pod with one pairing leaves the old one first, as
+ * rm_forget() does, so its slot does not stay behind. */
 int rm_pair_start(uint8_t device_type, bool app);
+/* Forget the pairing (a pod: all of them), and ask the component to free the
+ * slot, for at most RM_LEAVE_MS (rm_link_leave()). */
 void rm_forget(void);
+/* Wait until pairing `i` (0 without REMOTE_MULTI) has left, and how that ended.
+ * May sleep; not from the rm thread. */
+enum rm_left rm_forget_wait(uint8_t i);
 uint8_t rm_controls(void);
 
 struct rm_radio_counts {
