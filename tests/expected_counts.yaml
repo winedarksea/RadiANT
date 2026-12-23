@@ -852,7 +852,9 @@ min_scenarios: 101
 # 2026-12-22 (cassandra e10a, wip/ec-10a): review findings, equipment.fwd +2: 32918 + 2.
 # 2026-12-22 (cassandra e10ag, wip/ec-10a): a paired slot is stored when confirmed, +8: radiant.act +2 in
 # both scenarios, equipment.glue +1 in both, remote.link +2: 32920 + 8.
-min_testcases: 32928
+# 2026-12-22 (wip/ec-9y): a front with a RadiANT primary beacons one slot in 30, forwarded presses
+# are answered: equipment.fwd +7, equipment.glue +4 in both: 32928 + 15.
+min_testcases: 32943
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2115,7 +2117,9 @@ min_cases.radiant.gate.slrx: 120
 # +1 (2026-12-22, wip/ec-8t): owner ruling 84, a component without a lock ignores an old one.
 # 2026-12-22 (wip/ec-9r): +1, quiet: the standby rate while awake, the fast rate for commands and motions.
 # 2026-12-22 (wip/ec-10a): +1, a slot stored as pending is freed by a reset.
-min_cases.equipment.glue: 26
+# 2026-12-22 (wip/ec-9y): +4, a member with a RadiANT primary: no tagged answers in the own
+# rotation, one own slot in 30, a search does not wait for it, it steps aside from the primary's.
+min_cases.equipment.glue: 30
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2123,7 +2127,8 @@ min_cases.equipment.glue: 26
 # +1 (2026-12-22, wip/ec-8t): the same ruling 84 case.
 # 2026-12-22 (wip/ec-9r): +1, quiet: the standby rate while awake, the fast rate for commands and motions.
 # 2026-12-22 (wip/ec-10a): +1, as equipment.glue.
-min_cases.equipment.glue.l4_all: 24
+# 2026-12-22 (wip/ec-9y): +4, the same member cases.
+min_cases.equipment.glue.l4_all: 28
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2155,7 +2160,10 @@ min_cases.equipment.glue.l4_all: 24
 # removed unheard, another front, unconfirmed, a power loss, a full list, counters stored first).
 # 2026-12-22 (wip/ec-10a): +2, a stop after the end keeps the grouping; a failed store does not
 # stop one.
-min_cases.equipment.fwd: 69
+# 2026-12-22 (wip/ec-9y): +7, a burst that was acknowledged leaves slots for the answer, one answer
+# for each change, bursts nobody acknowledges leave broadcasts and the kept slot, the member's
+# listening period.
+min_cases.equipment.fwd: 76
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
