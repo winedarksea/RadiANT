@@ -187,7 +187,9 @@
 # CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX, ADR 0021 decision 16).
 # 2026-12-23 (cassandra e11a, wip/ec-11a): 102, equipment.restart (owner ruling 103: restart
 # after a crash or a hang).
-min_scenarios: 102
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): 104, radiant.unit.held_retry and radiant.api.held_past (the
+# options of ADR 0021 decisions 17 and 18).
+min_scenarios: 104
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -866,7 +868,9 @@ min_scenarios: 102
 # review of it: remote.link +1 (a failed join ends the wait): 32983 + 1.
 # 2026-12-23 (cassandra e11a, wip/ec-11a): owner ruling 103, equipment.restart 11 (new),
 # equipment.glue +1 in both: 32984 + 13.
-min_testcases: 32997
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): two options, default n: +1 in the 15 radiant.unit scenarios
+# with a floor; radiant.unit.held_retry 1784 and radiant.api.held_past 230, new: 32997 + 2029.
+min_testcases: 35026
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -955,7 +959,8 @@ min_testcases: 32997
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit: 1770
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit: 1771
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1002,7 +1007,8 @@ min_cases.radiant.unit: 1770
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.sec_modes: 1770
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.sec_modes: 1771
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1049,7 +1055,8 @@ min_cases.radiant.unit.sec_modes: 1770
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.no_pairing: 1693
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.no_pairing: 1694
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -1105,7 +1112,8 @@ min_cases.radiant.unit.no_pairing: 1693
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.pairing_no_rng: 1757
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.pairing_no_rng: 1758
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1363,7 +1371,8 @@ min_cases.treadmill.energy: 16
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.ack_faults: 1779
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.ack_faults: 1780
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -1426,7 +1435,8 @@ min_cases.radiant.unit.ack_faults: 1779
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.diag: 1797
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.diag: 1798
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -1612,7 +1622,8 @@ min_cases.scale.wss: 13
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.rules_outputs_off: 1764
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.rules_outputs_off: 1765
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -1879,7 +1890,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.provenance: 1997
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.provenance: 1998
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -1925,7 +1937,8 @@ min_cases.radiant.unit.provenance: 1997
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.provenance_psa: 1878
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.provenance_psa: 1879
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -1954,7 +1967,8 @@ min_cases.radiant.unit.provenance_psa: 1878
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.provenance_ble: 1998
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.provenance_ble: 1999
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
 # plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
@@ -1974,7 +1988,8 @@ min_cases.radiant.unit.provenance_ble: 1998
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.provenance_lobj: 2004
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.provenance_lobj: 2005
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -2023,7 +2038,8 @@ min_cases.radiant.cps: 41
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.multi_addr: 1778
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.multi_addr: 1779
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
@@ -2057,14 +2073,16 @@ min_cases.radiant.ble_source: 21
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.matter_bike_light: 1772
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.matter_bike_light: 1773
 # radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
 # CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
 # are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
 # written against the full table skip (radiant/tests/full_table.h).
 # 2026-12-21 (bluefin e8m3, wip/ec-8m): +2 (test_transfer.c 2: a slave's burst books the air its later packets need; a one-packet transfer books none).
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +4 (test_light_adapter.c 4: AVAILABLE is a presence marker; an unchanging light is never stale; the keepalive survives lost pages; a gone light is stale once - bench B2).
-min_cases.radiant.unit.ch4: 1569
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.ch4: 1570
 # radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
 # without the bridge's burst-buffer ledger.
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
@@ -2098,7 +2116,14 @@ min_cases.radiant.api.fast_offset: 231
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.mpsl_ext: 1782
+# 2026-12-23 (cassandra e11bf, wip/ec-11b): +1 (test_sched.c: a held request beside a waiting one, the default).
+min_cases.radiant.unit.mpsl_ext: 1783
+# radiant.unit.held_retry (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.unit.mpsl_ext with
+# CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS: two cases for the option, less the one for its default.
+min_cases.radiant.unit.held_retry: 1784
+# radiant.api.held_past (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.api.booking with that option
+# and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
+min_cases.radiant.api.held_past: 230
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
