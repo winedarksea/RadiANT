@@ -30,9 +30,35 @@ static bool group_now(uint64_t now, uint64_t early)
 	return true;
 }
 
+#if defined(CONFIG_RADIANT_ACK_FAULTS) && !defined(FWD_PRIMARY)
+/* PAIR_DEAF on the front: 1, it acknowledges only a burst that is a command
+ * (page 32), not the rear's answers to a lever; 2, nothing at all. */
+static uint32_t deaf;
+
+static void reply_plan(void *ctx, uint8_t ch, const uint8_t *payload, uint64_t t,
+		       struct radiant_ant_reply_plan *out)
+{
+	static bool command;
+
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(ch);
+	ARG_UNUSED(t);
+	/* the later packets of one burst follow its first */
+	command = payload[0] == RADIANT_ACT_PAGE_COMMAND ||
+		  (command && payload[0] != RADIANT_ACT_PAGE_STATUS);
+	if (deaf == 2u || (deaf == 1u && !command)) {
+		out->action = RADIANT_ANT_REPLY_DEAF;
+	}
+}
+#endif
+
 void pair_provision(void)
 {
 	first_boot = getenv("PAIR_T0") == NULL;
+#if defined(CONFIG_RADIANT_ACK_FAULTS) && !defined(FWD_PRIMARY)
+	deaf = (uint32_t)pair_env("PAIR_DEAF", 0);
+	(void)radiant_ant_reply_plan_hook_set(LST_CH, reply_plan, NULL);
+#endif
 #if defined(FWD_PRIMARY)
 	if (first_boot) {
 		struct fwd_rec r = { .devnum = 14351, .slot = 0 };
