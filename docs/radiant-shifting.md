@@ -562,9 +562,13 @@ at all. The rules now:
 
 - **A failed grouping changes nothing.** The old slot is not touched before
   the front has answered Set Role. When the grouping fails, or the rider stops
-  it, the old group works again at once. Both sides say so: the rear *failed,
-  old group kept*, the front *the window ended, no primary joined, old group
-  kept*. They never show the old group as the result.
+  it, the rear goes back to the old group at once. Both sides say so: the rear
+  *failed, old group kept*, the front *the window ended, no primary joined, old
+  group kept*. They never show the old group as the result. One limit: while
+  the front's window is still open (60 s at most from its button), the front
+  sends its own beacon in every slot and may not hear the rear. When no key
+  was exchanged, the old group can stay without shifts until that window ends.
+  The rider can also press the rear's button again and use the same window.
 - **While it groups, the old partner is out.** The rear forwards nothing to
   the old front, and shows the member as *held*. The front's window takes keys
   only from page 61: an old slot or an old key cannot use it.
