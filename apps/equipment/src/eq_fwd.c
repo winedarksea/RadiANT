@@ -1086,11 +1086,24 @@ void eq_fwd_pace_lost(struct eq_fwd_pace *p, int64_t now, bool fast)
 	}
 	p->found = false;
 	p->awake = false;
+	p->on_grid = false;
 }
 
 void eq_fwd_pace_closed(struct eq_fwd_pace *p)
 {
 	p->found = false;
+	p->on_grid = false;
+	p->cut = false;
+}
+
+bool eq_fwd_pace_off_grid(const struct eq_fwd_pace *p)
+{
+	return p->cut && !p->on_grid;
+}
+
+void eq_fwd_pace_broadcast(struct eq_fwd_pace *p)
+{
+	p->on_grid = true;
 }
 
 void eq_fwd_pace_awake(struct eq_fwd_pace *p)
@@ -1104,6 +1117,7 @@ void eq_fwd_pace_burst(struct eq_fwd_pace *p, uint8_t seq, bool last,
 		       const uint8_t data[8])
 {
 	p->cut = !last;
+	p->on_grid = p->on_grid || last;
 	if (seq == 1u && data[0] != RADIANT_ACT_OP_REQUEST_CONTROL &&
 	    data[0] != RADIANT_ACT_OP_SET_ROLE) {
 		eq_fwd_pace_awake(p);

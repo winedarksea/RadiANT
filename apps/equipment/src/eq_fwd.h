@@ -391,12 +391,22 @@ struct eq_fwd_pace {
 	int64_t slow_until;     /* 273 did not hold */
 	bool awake;             /* the primary showed that it is */
 	bool cut;               /* a burst began and has not ended */
+	bool on_grid;           /* a broadcast or a whole burst was heard */
 	uint32_t slow_ms;       /* the last wait; 0: none */
 };
 
 /* The channel, open at 273 (`fast`) or 8190 counts, heard its primary: true
  * when it should go to 273 now. `standby`: the member is in standby. */
 bool eq_fwd_pace_heard(struct eq_fwd_pace *p, int64_t now, bool fast, bool standby);
+/* The channel at 273 counts found the primary by a packet of a burst that then
+ * broke off, and has heard neither a broadcast nor a whole burst since it
+ * opened: most likely that was a repeated first packet, which is not on the
+ * primary's grid, so nothing else will be heard there. True: search again. Asked
+ * EQ_FWD_REPEAT_MS after the packet: a next one comes 3.7 ms after it. */
+#define EQ_FWD_REPEAT_MS    8
+bool eq_fwd_pace_off_grid(const struct eq_fwd_pace *p);
+/* A broadcast of the primary: the channel is on its grid. */
+void eq_fwd_pace_broadcast(struct eq_fwd_pace *p);
 /* The channel lost its primary (it goes on at 8190 counts). */
 void eq_fwd_pace_lost(struct eq_fwd_pace *p, int64_t now, bool fast);
 /* The channel closed for a change of period. */

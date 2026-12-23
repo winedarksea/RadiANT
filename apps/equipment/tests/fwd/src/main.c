@@ -1270,3 +1270,32 @@ ZTEST(eq_fwd, test_pace_link_commands_are_no_sign)
 	eq_fwd_pace_burst(&p, 0u, false, pkt);
 	zassert_true(eq_fwd_pace_heard(&p, 1700, false, false), "broken off");
 }
+
+/* Found by the first packet of a burst that broke off: perhaps a repeat, which
+ * is not on the primary's grid. A broadcast or a whole burst says it is. */
+ZTEST(eq_fwd, test_a_primary_found_by_a_repeat_is_searched_again)
+{
+	const uint8_t head[8] = { RADIANT_ACT_PAGE_COMMAND };
+	struct eq_fwd_pace p = { 0 };
+
+	zassert_false(eq_fwd_pace_off_grid(&p));
+	eq_fwd_pace_burst(&p, 0u, false, head);
+	zassert_true(eq_fwd_pace_off_grid(&p));
+	eq_fwd_pace_closed(&p);
+	zassert_false(eq_fwd_pace_off_grid(&p), "a new search");
+
+	eq_fwd_pace_broadcast(&p);
+	eq_fwd_pace_burst(&p, 0u, false, head);
+	zassert_false(eq_fwd_pace_off_grid(&p), "on the grid: only a lost packet");
+	eq_fwd_pace_lost(&p, 1000, true);
+	eq_fwd_pace_burst(&p, 0u, false, head);
+	zassert_true(eq_fwd_pace_off_grid(&p), "found again after a loss");
+
+	eq_fwd_pace_closed(&p);
+	eq_fwd_pace_burst(&p, 0u, false, head);
+	eq_fwd_pace_burst(&p, 1u, false, head);
+	eq_fwd_pace_burst(&p, 2u, true, head);
+	zassert_false(eq_fwd_pace_off_grid(&p));
+	eq_fwd_pace_burst(&p, 0u, false, head);
+	zassert_false(eq_fwd_pace_off_grid(&p), "a whole burst was heard");
+}

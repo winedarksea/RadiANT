@@ -449,6 +449,12 @@ static void lst_pace_fn(struct k_work *w)
 
 	ARG_UNUSED(w);
 	eq_unlock();
+	if (lst_tracking && lst_period == 273u && eq_fwd_pace_off_grid(&lst_pace)) {
+		eq_fwd_pace_awake(&lst_pace);
+		lst_want = 273u;
+		(void)radiant_ant_channel_close(LST_CH);
+		return;
+	}
 	if (lst_tracking &&
 	    eq_fwd_pace_heard(&lst_pace, eq_now(), lst_period == 273u, standby)) {
 		lst_follow(273u);
@@ -715,8 +721,12 @@ static void lst_fn(struct k_work *w)
 
 			eq_fwd_pace_burst(&lst_pace, e.seq, e.last != 0u, e.body);
 			lst_found();
-			(void)k_work_reschedule(&lst_pace_work, e.last != 0u ? LST_PACE_LAST
-									   : LST_PACE_MORE);
+			(void)k_work_reschedule(
+				&lst_pace_work,
+				e.last != 0u ? LST_PACE_LAST
+				: lst_period == 273u && eq_fwd_pace_off_grid(&lst_pace)
+					? K_MSEC(EQ_FWD_REPEAT_MS)
+					: LST_PACE_MORE);
 			if (e.last != 0u) {
 				uint8_t type;
 				uint8_t tt;
@@ -773,6 +783,7 @@ static void lst_fn(struct k_work *w)
 				eq_fwd_pace_awake(&lst_pace);
 			}
 			lst_found();
+			eq_fwd_pace_broadcast(&lst_pace);
 			if (lst_period == RADIANT_ACT_PERIOD_STANDBY) {
 				eq_glue_step_aside(eq_lock(), eq_now());
 				eq_unlock();
