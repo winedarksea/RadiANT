@@ -71,6 +71,18 @@ void eq_fwd_primary_init(struct eq_fwd_primary *p, const uint8_t k_slot[16],
 	p->ready = true;
 }
 
+void eq_fwd_primary_session(struct eq_fwd_primary *p, uint32_t session_id,
+			    bool controlled)
+{
+	if (radiant_act_ctl_set_session(&p->ctl, session_id) != 0) {
+		return;
+	}
+	if (controlled) {
+		p->rc_done = true;
+		p->rc_session = session_id;
+	}
+}
+
 void eq_fwd_primary_time(struct eq_fwd_primary *p, int64_t now)
 {
 	p->now = now;
@@ -693,6 +705,7 @@ void eq_fwd_member_init(struct eq_fwd_member *m, uint8_t slot)
 void eq_fwd_member_synced(struct eq_fwd_member *m)
 {
 	m->told = false;
+	m->tell_ms = 0u;
 	m->has_last = false;    /* and the state pages */
 }
 
@@ -862,13 +875,25 @@ void eq_fwd_member_poll(struct eq_fwd_member *m, struct radiant_act_core *c,
 	if (m->slot == 0xFFu) {
 		return;
 	}
-	if (!m->told || m->told_id != c->session_id) {
+	if (m->told_id != c->session_id) {
+		m->told = false;
+		m->tell_ms = 0u;
+	}
+	if (!m->told ||
+	    (m->n.received == m->told_rx && now - m->told_t >= m->tell_ms)) {
 		uint8_t p48[8];
 
 		radiant_act_page48(c, p48);
 		if (up_push(m, p48, 8u, 0u)) {
 			m->told = true;
 			m->told_id = c->session_id;
+			m->told_t = now;
+			m->told_rx = m->n.received;
+			if (m->tell_ms == 0u) {
+				m->tell_ms = EQ_FWD_TELL_MS;
+			} else if (m->tell_ms < EQ_FWD_TELL_MAX_MS) {
+				m->tell_ms *= 2u;
+			}
 		}
 	}
 	for (size_t i = 0; i < EQ_FWD_TRACK; i++) {

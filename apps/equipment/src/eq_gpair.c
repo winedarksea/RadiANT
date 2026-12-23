@@ -528,6 +528,8 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		/* a verified answer confirms the slot whatever it says
 		 * (28.1.6); the grouping itself needs it completed */
 		radiant_act_pairer_answered(&g->pairer, ok);
+		g->rc_done = ok;
+		g->rc_session = g->ctl.session_id;
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
 		ok = ok && (g->test & EQ_GPAIR_TEST_FAIL) == 0u;
 #endif
@@ -946,6 +948,17 @@ bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out)
 	out->slot = g->ctl.slot;
 	memcpy(out->key, g->ctl.k_slot, sizeof(out->key));
 	out->end = g->ctl.reserved_end;
+	return true;
+}
+
+bool eq_gpair_session(const struct eq_gpair *g, uint32_t *session_id,
+		      bool *controlled)
+{
+	if (!eq_gpair_finished(g) || !g->ctl.have_session) {
+		return false;
+	}
+	*session_id = g->ctl.session_id;
+	*controlled = g->rc_done && g->rc_session == g->ctl.session_id;
 	return true;
 }
 

@@ -87,6 +87,12 @@ extern "C" {
  * reader's staleness limit (the 0x22 leader's 3 s), so two lost refreshes
  * still leave the front gear known (review 11). */
 #define EQ_FWD_REFRESH_MS 1000
+/* Member: page 48 again while no command of the primary has come since it went
+ * up. The radio's acknowledgement does not say that the primary kept it: one
+ * that was grouping dropped it, had no session, and asked nothing for as
+ * long as the link held (bench 2026-12-23). The wait doubles each time. */
+#define EQ_FWD_TELL_MS     2000
+#define EQ_FWD_TELL_MAX_MS 32000
 #define EQ_FWD_RC_MS      1000   /* Request Control's maximum age */
 #define EQ_FWD_RC_RETRY_MS 1500  /* a Request Control unanswered: again */
 /* The link's own commands (Request Control, Set Role) go out in at most this
@@ -218,6 +224,14 @@ void eq_fwd_primary_init(struct eq_fwd_primary *p, const uint8_t k_slot[16],
 			 uint8_t slot, uint16_t devnum, uint32_t restored_end,
 			 int (*persist)(void *user, uint32_t end),
 			 void *persist_user);
+/* The member's session as the caller knows it, from a grouping just made or from
+ * the link before it was set up again: commands go out at once, and the
+ * member's page 48 is not waited for. `controlled`: Request Control has
+ * completed on this slot in that session, so an unconfirmed grouping goes on
+ * with Set Role, which is all that a member without a coordinator slot, and
+ * so silent upstream, needs. */
+void eq_fwd_primary_session(struct eq_fwd_primary *p, uint32_t session_id,
+			    bool controlled);
 /* The kind's member link (radiant_act_shifting_attach_member, user = p). */
 extern const struct radiant_act_shifting_link eq_fwd_link;
 /* Move the clock (before the kind runs, so send() stamps the right time). */
@@ -292,6 +306,9 @@ struct eq_fwd_member {
 	uint8_t up_at;
 	bool told;              /* the primary has had page 48 of `told_id` */
 	uint32_t told_id;
+	int64_t told_t;         /* when it was last queued */
+	uint32_t told_rx;       /* n.received then */
+	uint32_t tell_ms;       /* the wait before it goes again */
 	uint8_t last_p1[8];     /* page 1 / 2 last relayed (bytes 2-6) */
 	uint8_t last_p2[8];
 	bool has_last;

@@ -1460,6 +1460,8 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 	struct fwd_rec r = {
 		.devnum = res->devnum, .slot = res->slot, .end = res->end,
 	};
+	uint32_t sid;
+	bool controlled;
 
 	memcpy(r.key, res->key, sizeof(r.key));
 	gp_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
@@ -1473,6 +1475,12 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 		fwd_verified();
 	}
 	fwd_start(core);
+	/* The front said its session once, and to a rear that was still
+	 * grouping. A confirmed grouping asks for control all the same: the
+	 * front learns from it which rear to listen to. */
+	if (eq_gpair_session(&gp, &sid, &controlled)) {
+		eq_fwd_primary_session(&fwd, sid, controlled && unconfirmed);
+	}
 	memset(&r, 0, sizeof(r));
 }
 
@@ -1597,7 +1605,14 @@ static void gp_step(int64_t now)
 		 * counter of fwd, and stored their block there (fwd_persist) */
 		gp_paused = false;
 		if (fwd_have) {
+			bool known = fwd.ctl.have_session;
+			uint32_t sid = fwd.ctl.session_id;
+
 			fwd_start(core);
+			if (known) {
+				/* the front does not say it again soon */
+				eq_fwd_primary_session(&fwd, sid, false);
+			}
 		}
 	}
 	cleaning = gp.cleaning;

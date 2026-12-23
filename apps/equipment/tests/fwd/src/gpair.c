@@ -821,6 +821,10 @@ static void link_run(int slots)
 	}
 }
 
+/* The slots of the rear's running time `ms` takes (eq_fwd_primary_take()
+ * starts the give-up clock at its first slot, then counts each gap). */
+#define RUN_SLOTS(ms) ((int)((ms) / SLOT_MS))
+
 /* A regrouping with the same front whose Set Role ran at the front with
  * its answer lost, after the old slot was removed. */
 static void regroup_set_role_lost(struct eq_gpair_old *first)
@@ -884,6 +888,77 @@ ZTEST(eq_gpair, test_lost_set_role_answer_is_recovered)
 	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
 }
 
+/* The primary's record of an unconfirmed grouping, as kind_shifting.c's
+ * gp_apply() makes it: with the session the join knew. */
+static void unconfirmed_link(struct eq_gpair_old *res)
+{
+	uint32_t sid;
+	bool controlled;
+
+	zassert_true(eq_gpair_result(&gp, res));
+	zassert_true(eq_gpair_session(&gp, &sid, &controlled));
+	zassert_equal(sid, fa.core.session_id);
+	zassert_true(controlled, "its Request Control completed");
+	eq_gpair_kept(&gp);
+	eq_gpair_wipe(&gp);
+	eq_fwd_primary_init(&pri, res->key, res->slot, res->devnum, res->end,
+			    NULL, NULL);
+	eq_fwd_primary_verify_role(&pri);
+	eq_fwd_primary_session(&pri, sid, controlled);
+}
+
+/* Bench 2026-12-23, round 12: Set Role ran, the front followed its new slot and
+ * said page 48 at once, to a rear that was still grouping and dropped it. It
+ * was never said again, and the rear sent nothing. */
+ZTEST(eq_gpair, test_unconfirmed_needs_no_page_48)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+	uint8_t up[16];
+	uint8_t len;
+
+	regroup_set_role_lost(&first);
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+	eq_fwd_member_poll(&mem, &fa.core, now);
+	while (eq_fwd_member_take(&mem, up, &len)) {
+		eq_fwd_member_sent(&mem, true); /* acknowledged, not kept */
+	}
+	unconfirmed_link(&res);
+	link_run(RUN_SLOTS(1000));
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_OK);
+	zassert_true(eq_fwd_primary_ready(&pri));
+}
+
+/* Round 4: Set Role never ran, so the front holds no coordinator slot and says
+ * nothing. The rear sends it on the link, the front follows, and answers. */
+static void regroup_set_role_never_ran(struct eq_gpair_old *first,
+				       struct eq_gpair_old *res);
+ZTEST(eq_gpair, test_unconfirmed_set_role_goes_on_the_link)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+	uint32_t sid;
+
+	regroup_set_role_never_ran(&first, &res);
+	sid = fa.core.session_id;
+	eq_fwd_primary_session(&pri, sid, true);
+	for (int i = 0; i < RUN_SLOTS(10000) && !eq_fwd_primary_ready(&pri); i++) {
+		link_run(1);
+		if (mem.slot == 0xFFu) {        /* mem_follow() */
+			mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+			if (mem_slot != 0xFFu) {
+				radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+				eq_fwd_member_init(&mem, mem_slot);
+			}
+		}
+	}
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_OK);
+	zassert_true(eq_fwd_primary_ready(&pri));
+	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
+}
+
 /* Finding 04, recovery failing: the slot kept does not answer its key
  * while the front is heard (here a record whose key is not the slot's).
  * The link gives up after its tries and says the pairing must be repeated;
@@ -910,10 +985,6 @@ ZTEST(eq_gpair, test_unconfirmed_grouping_that_fails_says_so)
 }
 
 /* ── Owner ruling 41 (2026-12-19): an unconfirmed grouping gives up ────── */
-
-/* The slots of the rear's running time `ms` takes (eq_fwd_primary_take()
- * starts the give-up clock at its first slot, then counts each gap). */
-#define RUN_SLOTS(ms) ((int)((ms) / SLOT_MS))
 
 /* A regrouping with the same front whose Set Role never reached the front,
  * after the old slot was removed: the front holds no coordinator slot and

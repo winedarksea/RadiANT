@@ -165,6 +165,8 @@ struct eq_gpair {
 	uint32_t session_id;
 	struct radiant_act_ctl ctl;     /* the new slot */
 	bool ctl_on;
+	bool rc_done;           /* its Request Control completed in rc_session */
+	uint32_t rc_session;
 	/* the old slot, or the leftover being removed (same front only) */
 	struct radiant_act_ctl old;
 	bool old_on;
@@ -280,6 +282,11 @@ bool eq_gpair_running(const struct eq_gpair *g);
 bool eq_gpair_finished(const struct eq_gpair *g);
 /* GROUPED or UNCONFIRMED: the new grouping. */
 bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out);
+/* With it: the front's session as the join knew it (false: none), and whether
+ * the new slot's Request Control completed in it. For the forwarding link
+ * (eq_fwd_primary_session()). */
+bool eq_gpair_session(const struct eq_gpair *g, uint32_t *session_id,
+		      bool *controlled);
 /* The old slot was removed, or may have been: after a failure the old
  * grouping no longer works either, and the pairing must be repeated. */
 bool eq_gpair_old_gone(const struct eq_gpair *g);

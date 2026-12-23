@@ -275,6 +275,33 @@ ZTEST(eq_fwd, test_front_press_forwarded_over_the_air)
 	zassert_false(eq_fwd_primary_busy(&pri));
 }
 
+/* Bench 2026-12-23, round 24: the radio acknowledged page 48 and the primary
+ * did not keep it. The member says it again until a command comes, and then
+ * no more. */
+ZTEST(eq_fwd, test_page_48_goes_again_until_a_command_comes)
+{
+	uint32_t told;
+
+	setup();
+	eq_fwd_member_poll(&mem, &front.core, now);
+	for (int i = 0; i < 3; i++) {           /* page 48, 1 and 2 */
+		uint8_t up[16];
+		uint8_t len;
+
+		zassert_true(eq_fwd_member_take(&mem, up, &len));
+		zassert_equal(up[0], i == 0 ? RADIANT_ACT_PAGE_DISCOVERY : i);
+		eq_fwd_member_sent(&mem, true);
+	}
+	slots_for(EQ_FWD_TELL_MS - 2 * SLOT_MS);
+	zassert_false(pri.ctl.have_session);
+	slots_for(200);
+	zassert_true(pri.ctl.have_session);
+	zassert_true(eq_fwd_primary_ready(&pri));
+	told = (uint32_t)mem.told_t;
+	slots_for(3 * EQ_FWD_TELL_MAX_MS);
+	zassert_equal((uint32_t)mem.told_t, told, "said once more only");
+}
+
 /* No page 48 from the member yet: the command cannot be sent, and the
  * press fails *member missing* at once. */
 ZTEST(eq_fwd, test_no_session_is_member_missing)
