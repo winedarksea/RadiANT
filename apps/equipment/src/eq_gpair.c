@@ -1295,7 +1295,7 @@ enum eq_gpair_followed eq_gpair_follow(struct eq_gpair_follow *f,
 		f->cur_id = c->slots[f->cur].key_id;
 		return EQ_GPAIR_F_BACK;
 	}
-	f->guess = f->guess == EQ_GPAIR_GUESS_PREV ? EQ_GPAIR_GUESS_CUR : 0u;
+	f->guess = (f->guess & EQ_GPAIR_GUESS_PREV) != 0u ? EQ_GPAIR_GUESS_CUR : 0u;
 	f->cur = f->prev;
 	f->cur_id = f->prev_id;
 	f->proven = f->prev != 0xFFu && f->guess == 0u ? 1u : 0u;

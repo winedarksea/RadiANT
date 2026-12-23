@@ -2925,3 +2925,29 @@ ZTEST(eq_gpair, test_old_slots_go_at_once)
 	zassert_equal(flash_n, 1u);
 	no_keys_left();
 }
+
+/* Several old slots and no record, then two new ones at once: `cur` is a guess, and so
+ * is the one before it. When `cur` goes, that one is still a guess: nobody was heard
+ * on it, and the first rear that commands decides. */
+ZTEST(eq_gpair, test_the_slot_before_a_guess_stays_a_guess)
+{
+	int a = coordinator(1);
+	int b = coordinator(2);
+
+	(void)follow();
+	zassert_equal(gf.guess, EQ_GPAIR_GUESS_CUR);
+	zassert_equal(gf.cur, a);
+	(void)coordinator(3);
+	(void)coordinator(4);
+	(void)follow();
+	zassert_equal(gf.guess, EQ_GPAIR_GUESS_CUR | EQ_GPAIR_GUESS_PREV);
+	zassert_equal(gf.prev, a);
+	fa.core.slots[gf.cur].used = false;
+	zassert_equal(eq_gpair_follow(&gf, &fa.core), EQ_GPAIR_F_BACK);
+	zassert_equal(gf.cur, a);
+	zassert_equal(gf.proven, 0u, "never heard");
+	zassert_equal(gf.guess, EQ_GPAIR_GUESS_CUR);
+	zassert_true(eq_gpair_follow_use(&gf, &fa.core, (uint8_t)b));
+	zassert_true(eq_gpair_follow_proven(&gf));
+	zassert_equal(gf.cur, b);
+}
