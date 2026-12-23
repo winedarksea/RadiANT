@@ -144,6 +144,7 @@ static void lever_run(void)
 				RADIANT_ACT_ACTION_PRESSED, seq, 0, b);
 			p = radiant_act_ble_command(core, eq_now(), (uint8_t)slot, b, len, &cp);
 			n_press++;
+			printf("R %llu us press\n", (unsigned long long)now);
 			results = fwd.n.results;
 			answered = false;
 			t0 = now;
@@ -184,6 +185,24 @@ static void lever_run(void)
 
 void pair_run(void) { lever_run(); }
 #else
+/* When a forwarded shift begins to run here (the primary prints when it took
+ * the press; pair.py LATE=<ms> compares the two). */
+static void shift_watch(uint64_t now)
+{
+	static struct radiant_act_shifting_p1 was;
+	struct radiant_act_shifting_p1 p1;
+	uint8_t raw[8];
+
+	radiant_act_shifting_page1_raw(&eq_lock()->core, raw);
+	eq_unlock();
+	radiant_act_shifting_p1_decode(raw, &p1);
+	if ((p1.requested_gear != 0xFFu && p1.requested_gear != was.requested_gear) ||
+	    (p1.shift_count != was.shift_count && was.requested_gear == 0xFFu)) {
+		printf("F %llu us shift\n", (unsigned long long)now);
+	}
+	was = p1;
+}
+
 void pair_run(void)
 {
 	uint64_t each = pair_env("PAIR_REPORT", 1000000);
@@ -217,6 +236,7 @@ void pair_run(void)
 			eq_kick();
 			printf("F %u window rc %d\n", T_MS, rc);
 		}
+		shift_watch(now);
 		if (now >= report) {
 			report = now + each;
 			pair_report("st");
