@@ -46,6 +46,12 @@ reads.
   a pod with several pairings (`CONFIG_REMOTE_MULTI`) and a BLE lever
   (`shift_lever_ble.conf`, with `ble_remote.conf` on the component).
 
+- `apps/equipment` and `apps/remote` restart after a crash (a fault, a stack
+  overflow) and, by the watchdog, after a hang (`CONFIG_APP_RESTART`, on in
+  both). A component then starts a new session, so that no command runs twice,
+  and moves nothing by itself. `eq status` and `rm status` show the cause and
+  the count.
+
 - Gear changers group: a rear primary forwards the front functions to its
   front member over RadiANT (`CONFIG_EQUIPMENT_SHIFTING_LINK`), keeps a
   stock `0x22` leader beside it (`CONFIG_EQUIPMENT_SHIFTING_LEADER`), and

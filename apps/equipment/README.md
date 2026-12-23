@@ -276,11 +276,43 @@ closes or sends on a channel runs a whole scheduler pass there. The queue has
 work item does not fit. It finds work items that are defined statically; one set
 up with `k_work_init()` is not seen, so keep the radio out of those.
 
+## Restart after a crash or a hang
+
+`CONFIG_APP_RESTART` (on in `prj.conf`, also in `apps/remote`; code in
+`apps/common/app_restart.*`):
+
+- **A fatal error** (a fault, a stack overflow, `k_oops`, `k_panic`) resets
+  the board. The nRF52840 images turn on the MPU stack guard for this: without
+  it a stack overflow is not noticed.
+- **A hang** ends in a watchdog reset after 20 s. The `eq` thread feeds the
+  watchdog every 2 s, on a wakeup it has anyway, and only when the system work
+  queue, MPSL's work queue and the Bluetooth receive queue have each run an
+  item and the radio has reported something in the last 20 s. A silent radio
+  therefore takes up to 40 s. A debugger that halts the CPU halts the watchdog.
+- **The start after it is a cold one.** The retained session is not used: the
+  last command may have run without its counter being stored, and would run
+  again. The component draws a new session id (event 15, cause *fault reset*,
+  actuator section 6), its controllers send Request Control again, and pairings
+  and groups stay. Nothing moves by itself: each kind starts as after a power
+  cut. A reset for another reason still resumes the session.
+- **`eq status`** begins with the crashes and hangs since power-up, the last
+  one (its reason, thread and address, or who did not answer) and the reset
+  cause.
+- **A board that keeps crashing** within a minute of its start restarts twice
+  at once, then waits 5, 10, 20, 40 and from then on 60 s. While it waits it is
+  off the air and moves nothing. The console works: `eq status` says how long.
+- **Bench**: `CONFIG_APP_RESTART_TEST=y` adds `eq crash <how>`.
+
+The watchdog of the nRF52 cannot be stopped and runs on through a software
+reset. The Adafruit bootloader feeds it (since 0.2.0). An image without a
+watchdog loaded with `eq uf2` is reset once, after at most 20 s.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session
   block (`radiant_act_retain`), sealed, rewritten after each message that
-  ran, so a reset without a power loss keeps the session and its counters.
+  ran, so a reset without a power loss, a crash or a hang keeps the session and
+  its counters.
   That is each RadiANT message, also a forwarded command that a front gear
   changer hears on the rear's channel. *Session active* is in the block.
 - **Settings** (`CONFIG_EQUIPMENT_SETTINGS`, subtree `eq/`): the core's NVM

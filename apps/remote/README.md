@@ -114,5 +114,12 @@ resets. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
 component's core and the service's BLE binding); `src/main_ble.c` is the
 Bluetooth host glue.
 
+## Restart after a crash or a hang
+
+As `apps/equipment` (its README; `CONFIG_APP_RESTART`), without the check on
+the radio: a lever has no channel open between presses. `rm status` shows what
+happened. The procedure counters and the pairing are in settings, as after a
+battery swap, and a button held during the restart sends no press.
+
 Every bool symbol of the app defaults to n; `prj.conf` turns on what a
 build needs.
