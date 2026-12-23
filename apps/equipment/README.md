@@ -56,6 +56,16 @@ period is the kind's observer period (`struct radiant_act_config`):
 core's slots into a broadcast or a two-packet tagged burst; it is
 kernel-free and tested on native_sim (`tests/glue`).
 
+On the standby grid every one-frame page is repeated over 30 slots, so a
+listener at 8190 counts meets it in whichever slot it hears
+(`docs/radiant-actuator.md` 13.3). `tests/grid` runs a lever's pairing, join
+and presses, and a rear's grouping with a front, for a listener in each of
+the 30 slots.
+
+With `ble_remote.conf` the component scans for a BLE lever's call only in a
+remote pairing window: 30 ms every 300 ms until it hears one, then 30 ms
+every 60 ms while it collects calls and connects (`src/eq_ble_call.h`).
+
 ## Adding a kind
 
 A kind is three files in this app, plus its protocol half under
@@ -175,7 +185,9 @@ line to run on the rear, and `shifting_rear_link.conf` after
 it. The rear sends a forwarded command as a 3-packet page 32 burst on its
 own channel in place of a slot's broadcast; the front, following that
 channel, answers in the reply slot (page 48, the tagged page 33, its page
-1 and 2). `shifting_leader.conf` (`EQUIPMENT_SHIFTING_LEADER`) adds the
+1 and 2). The rear's own Request Control and Set Role go in at most 60 slots
+a try, with a growing wait while the front does not answer (`EQ_FWD_OWN_SLOTS`
+and the times after it in `src/eq_fwd.h`). `shifting_leader.conf` (`EQUIPMENT_SHIFTING_LEADER`) adds the
 stock ANT+ Shifting leader on channel 2 (device type `0x22`, section 9):
 its gears from the gear changer and the member, page 2 from the auxiliary
 inputs.

@@ -42,7 +42,11 @@ double-tap.
 - **The channel**: a slave on the component's channel, open only while
   something is queued and `CONFIG_REMOTE_LINGER_MS` after, so a press
   opens it and goes in the reply slot of the first beacon heard (the
-  Phase 0B spike remote's link, without its bench instrumentation).
+  Phase 0B spike remote's link, without its bench instrumentation). For a
+  standby-grid kind (seat post, suspension, gear changer) it opens at 273
+  counts, for a pairing, a join and a press alike, and stays there until it
+  closes (`rm_channel_period`, docs/radiant-actuator.md 13.1). The stored
+  period stays 8190, the message period that the waits are counted in.
 - **A new session** at the component (it lost power): the remote learns
   the session from page 48, joins again with Request Control, and the
   next press goes through. The press made while it had no session is

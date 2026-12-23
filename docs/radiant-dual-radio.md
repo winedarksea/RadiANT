@@ -402,6 +402,9 @@ What the bench adds for such a link:
   [bench](evidence/bench/2026-12-16-act-forward.md#scanning-more-slowly-for-a-closed-link)
   P95 was 0.5 s with a scan every 0.5 s, and 2 s with one every 2 s, which costs
   about as much as a 4 Hz RadiANT beacon.
+- **Scan sparsely beside a fast RadiANT beacon.** A scan takes slots from the
+  component's own RadiANT channel. How often it scans in a pairing window is in
+  section 5.5.
 - **Reserve a short connection event** (2.5 ms) in a component that holds more
   than one link, or a link beside a fast RadiANT beacon. A controller that
   reserves the whole interval makes its links collide for minutes at a time.
@@ -510,6 +513,14 @@ A remote with no light relies on the component's.
 | What the call carries | *Ready to pair*, and *also has RadiANT* | *Window open*, for a remote or an app, and *also has BLE* |
 | After the pairing | The remote reads the component's service and keeps its handles | Nothing is handed over: the remote keeps the channel ID it found. The result frame names its slot, and its `Request Control` confirms the key |
 
+- **A component with both radios scans for the BLE call 30 ms in every
+  300 ms** until it hears one (owner ruling 97, 2026-12-22), then 30 ms in every
+  60 ms while it collects calls and connects. A RadiANT remote may be pairing
+  in the same window and needs the component's slots. By estimate a 120 Hz
+  master keeps 86-89 % of them, and a BLE remote is heard after about 0.7 s on
+  average and 2.3 s at worst. With 30 ms in every 60 ms for the whole window,
+  the bench master sent only about 32 of its 120 slots a second. The new scan
+  has not been measured on the bench yet.
 - On RadiANT each window is on its own component's channel, and a remote
   near several open windows meets the nearest first (proximity search). Two
   remotes answering one window fail it, as below.

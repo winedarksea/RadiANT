@@ -1107,9 +1107,10 @@ static bool gp_message(const struct radiant_ant_msg *msg)
 }
 
 /* Wildcard device number, the gear changer's device type, any transmission
- * type, at the awake slot: page 60 is in one slot of the front's grid (the
- * standby step holds only pages below 32), so a search at 8190 counts
- * would see it once in 31 steps. Proximity and a lowered power (28.1.2). */
+ * type, at the awake slot: a reply slot every 8.3 ms, and the tagged answers
+ * of the join, which take one slot each, are heard. Page 60 would be met at
+ * 8190 counts too: it is repeated over its step (28.1.1). Proximity and a
+ * lowered power (28.1.2). */
 static int gp_chan_open(void)
 {
 	uint16_t ex[EQ_ID_LIST_MAX];

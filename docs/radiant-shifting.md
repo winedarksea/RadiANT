@@ -441,6 +441,17 @@ Rules of forwarding, so that a mixed pair behaves one way:
   A rear shift is never done in its place.
 - **The member decides a toggle.** *Front toggle* is forwarded as `TOGGLE`,
   not as a gear worked out from telemetry the primary heard.
+- **The primary's own commands are bounded.** To forward, it needs control of
+  the member (*Request Control*, and *Set Role* for an unconfirmed grouping).
+  Each such burst takes a slot of its own channel, so one try is at most 60
+  slots, two steps. The next try starts 1.5 s after the last one began, and
+  the wait doubles while nothing answers: up to 6 s for a member that is
+  heard, 30 s for a silent one. An answer or the member's page 48 starts again
+  from 1.5 s, and a member heard after 3 s of silence is asked at once. While
+  an unconfirmed grouping is being confirmed (section 3.6.1) with the member
+  heard, the wait stays 1.5 s. Until 2026-12-22 an absent front took two slots
+  in three for as long as it was away. The new limits are tested in
+  simulation, not on the air yet. A forwarded press is not changed by this.
 
 A primary that runs the optional `0x22` leader runs it for the whole
 drivetrain, and reports its levers there (section 9).
@@ -466,9 +477,12 @@ a shell stays for factory pairing.
    riding. Otherwise it runs a controller's pairing action (actuator
    section 28.1.2) for a gear changer's configuration window: device type
    `0x67`, any device number, proximity search, its transmit power
-   lowered. It searches at the awake slot (273 counts), because page 60
-   is sent in one slot of the grid and a search at 8190 counts would
-   rarely meet frame 0.
+   lowered. It searches at the awake slot (273 counts), where it also has
+   a reply slot every 8.3 ms and hears the tagged answers, which take one
+   slot each. Page 60 itself is repeated over its step, so it is met at 8190
+   counts too (actuator section 28.1.1). Grouping passes in simulation in any
+   slot, also at 8190 counts. It is not yet confirmed on the air: 0 of 10
+   attempts passed on 2026-12-22, before these fixes.
 3. **The keys** go as for any controller (28.1.4-28.1.6). The rear gets a
    *configuration app* slot, pending.
 4. **Request Control** on the slot confirms it (28.1.6). Both sides show
@@ -577,7 +591,7 @@ its listening channel takes the first rear it finds. Once grouped, the
 first page 32 burst that the coordinator slot's key verifies on that
 channel locks it to the device number of the master it tracks. Its own
 rear sends Request Control as soon as the front's page 48 reaches it, and
-again every 1.5 s until it is answered, so that lock comes within a few
+again until it is answered (section 3.6), so that lock comes within a few
 seconds. The front stores the lock beside its grouping. A regrouping or an
 ungrouping lets it go, and so does factory grouping from the shell. After
 that the channel searches for any rear again. A locked channel that loses
@@ -799,8 +813,15 @@ rate is the press latency (section 8):
   primary must not go back to standby while it is still forwarding a shift.
 - **The page rotation moves on once every 30 slots**, and the slots between
   repeat the page. If it moved on at every slot, an observer at 4 Hz could
-  meet the same page each time and never see the others. New state goes out
-  in the next slot, and stays for 30.
+  meet the same page each time and never see the others. This holds for every
+  one-frame page, also page 48, 33, 34 and 60 (actuator section 13.3). New
+  state goes out in the next slot, and stays for 30. It waits only for a page
+  60 frame, for the clear window of a *stale session* answer, and with
+  `X_AUTH` for the next message period.
+- **A lever listens at 273 counts for as long as its link is open** (owner
+  ruling 95, 2026-12-22): it has a reply slot and a chance of the answer every
+  8.3 ms. In simulation a press was answered after 34 ms on average, against
+  592 ms at 8190 counts. Not measured on the air yet.
 - **Only an accepted input or command counts.** A frame that fails its tag,
   a replay or a repeat does not wake a gear changer or keep it awake, so a
   stranger cannot drain its battery that way.

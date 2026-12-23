@@ -1518,6 +1518,14 @@ takes routed shifts over RadiANT). With only BLE controllers paired it stays
 at the standby rate (guideline section 5.4). An open pairing window counts
 as such a need (section 28.1.1).
 
+**A controller chooses its own period on the standby grid.** At 273 counts it
+hears every slot and has a reply slot every 8.3 ms. At 8190 counts it hears
+one slot in 30, always the same one. Both work (section 13.3). A remote
+SHOULD listen at 273 counts for as long as its link is open (owner ruling 95,
+2026-12-22), since it opens the link only for a press, a join or a pairing.
+In simulation a press was answered after 34 ms on average at 273 counts and
+592 ms at 8190. This has not been measured on the air yet.
+
 ### 13.2 Page map
 
 The same for every kind. A kind fills pages 1-15 and declares its own ids
@@ -1589,6 +1597,25 @@ A receiver ignores a page it does not know.
   the next messages, as many times as asked.
 - On a component that repeats each page over several slots (the standby
   grid), a *message* here is one step of the rotation.
+
+**The steps of the standby grid.** A step is 30 slots, and a listener at 8190
+counts hears only one of them. So:
+
+- **Every one-frame page goes out in all 30 slots of its step**: page 1 and
+  the kind's pages, and also pages 33, 34, 48, 49, 60 and the other pages from
+  32 up. Until 2026-12-22 the pages from 32 up, except page 60's window
+  frames, went in one slot, and a listener at 8190 counts missed most of them.
+- **A page from 32 up repeats the same frame.** A page below 32 shows the
+  state of each slot.
+- **New state cuts a step short.** When page 1 changes while a page from 32 up
+  is being repeated, page 1 goes in the next slot and starts a step of its
+  own. There are three exceptions: page 60, because a key set needs each of
+  its frames; the clear window of a *stale session* answer; and, with
+  `X_AUTH`, a period that already sent its page 1 (section 28.2.2).
+- **A page below 32 gives way** to a page 33, 34 or requested page that is
+  waiting. The page 48 of a wake or a new session ends any step.
+- **A tagged answer takes one slot** out of the step, and the page goes on
+  after it. A listener at 8190 counts can miss it (section 14.3).
 
 ## 14. Commands on RadiANT
 
@@ -1714,6 +1741,13 @@ rules recover it:
   an answer superseded since: the slot gone, a higher counter accepted from
   it, the result no longer among the 4 kept, or an answer to that slot
   already waiting. The resend takes a message like any tagged answer.
+  **On the standby grid** the resend waits for the slot the controller
+  listens to. A failed burst there usually means a controller at 8190 counts,
+  which hears one slot in 30: the ones a whole number of steps after the
+  beacon it answered. The component sends the answer in the next such slot,
+  within 1 s, also when another answer to that slot is waiting. When the
+  controller repeats a command whose answer had to be sent again, that answer
+  goes in such a slot too. In standby every slot sent is one of them.
 - **The controller SHOULD ask again.** When a broadcast page 33 names the
   controller's slot and an outstanding command's procedure number in a
   terminal state, and no terminal tagged answer to that command has
@@ -1728,7 +1762,11 @@ rules recover it:
 **Any page may be tagged the same way.** The answer to a Query, Get
 Parameter or Get Parameter Descriptor command is the answered page
 (50, 51, 52, 53, ...) followed by its tag packet, under the counter of the
-command that asked for it.
+command that asked for it. **It is not sent again when its burst failed**
+(owner ruling 96, 2026-12-22): the resend above is for terminal page 33
+answers only. A controller that missed such an answer asks again. One at 8190
+counts on the standby grid can miss it often; at 273 counts it hears every
+slot.
 
 ### 14.4 Page 35: *Input*, one frame
 
@@ -2711,11 +2749,14 @@ it. The frames are those of `radiant_profile_enrol`, as section 10.1 asks.
   page 1 the others. A *message* is one step of the rotation (section 13.3):
   on the standby grid one 8190-count step (4 Hz, awake or not, because a
   page is repeated over the 30 slots of a step), and one frame on every
-  other kind. A page 60 frame is repeated over its step too, so a
-  controller searching at 8190 counts meets every frame, whichever slot of
-  the step it lands on (the reference held only pages below 32 until
-  2026-12-19). Page 60's frames go in the order 0, 1, 2, 3, 0, 4, 5, 6 and
-  then again: frame 0 every eighth message.
+  other kind. Every page 60 frame is repeated over its step: the
+  window's frames, the result frame and the root set. So a controller at 8190
+  counts meets each of them, whichever slot of the step it listens to (the
+  result and the root set only since 2026-12-22). Page 60's frames go in the
+  order 0, 1, 2, 3, 0, 4, 5, 6 and then again: frame 0 every eighth message.
+- **A page 60 frame stops when what it says is over**, also in the middle of
+  its step: when the window closes, when the result replaces the key set, when
+  the pending slot is confirmed or freed, and when a removal replaces the root.
 
   | Message rate | Kinds | Frame 0 every | Whole key set every |
   |---|---|---|---|
@@ -2739,7 +2780,12 @@ another's group (shifting section 4).
 1. It opens a RadiANT slave search on RF 57: device number 0 (any), device
    type the kind it pairs with (or 0 for any kind), transmission type 0
    (any), with **proximity search** (ANT `0x71`; threshold bin 1 to start,
-   the maker's choice) and its transmit power lowered.
+   the maker's choice) and its transmit power lowered. On the standby grid it
+   searches at 273 or at 8190 counts: it meets every page 60 frame either
+   way. 273 is better, because it also hears the tagged answers of the join.
+   In simulation, from the window to the end of the join took 5.2 s on
+   average at 273 counts and about 10.5 s at 8190. Not measured on the air
+   yet.
 2. On acquiring a master, it waits for page 60 frame 0 for **2.5 s**. A frame
    0 whose window (byte 3) is the one it wants and whose room (byte 6) is
    not 0 is a match.
