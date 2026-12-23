@@ -1304,16 +1304,24 @@ static int fwd_ver_load_cb(const char *key, size_t len,
 	return 0;
 }
 
-/* A record that needs no confirmation (under the core lock). */
-static __maybe_unused void fwd_verified(void)
+/* A record that needs no confirmation (under the core lock). True: "eq/gver" is to
+ * be deleted. */
+static bool fwd_sure(void)
 {
-	if (fwd_unverified) {
-		fwd_unverified = false;
-		(void)settings_delete("eq/gver");
-	}
+	bool was = fwd_unverified;
+
+	fwd_unverified = false;
 	fwd_verify_told = false;
 	fwd_prev_slot = 0xFFu;
 	fwd_lent_slot = 0xFFu;
+	return was;
+}
+
+static __maybe_unused void fwd_verified(void)
+{
+	if (fwd_sure()) {
+		(void)settings_delete("eq/gver");
+	}
 }
 
 #if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
@@ -1551,6 +1559,7 @@ static uint8_t gp_out[24];
 static uint8_t gp_next = 3u;
 static bool gp_owned;
 
+static int gp_left_flush(void);
 static void gp_fn(struct k_work *w);
 static K_WORK_DEFINE(gp_work, gp_fn);
 static void gp_tick_fn(struct k_work *w);
@@ -1758,6 +1767,7 @@ static void gp_send(int64_t now, uint8_t len)
 static void gp_heard(int64_t now, const uint8_t *data, uint8_t len)
 {
 	uint8_t out = 0;
+	bool away;
 	bool ok;
 
 	if (gp_closing) {
@@ -1786,7 +1796,14 @@ static void gp_heard(int64_t now, const uint8_t *data, uint8_t len)
 	if (!gp_owned) {
 		out = eq_gpair_take(&gp, now, gp_out);
 	}
+	away = gp.away;
 	eq_unlock();
+	if (out != 0u && away && gp_left_flush() != 0) {
+		out = 0u;       /* no counter that is not stored */
+		(void)eq_lock();
+		eq_gpair_cancel(&gp);
+		eq_unlock();
+	}
 	if (out != 0u) {
 		gp_send(now, out);
 	}
@@ -1823,19 +1840,31 @@ static int gp_left_load_cb(const char *key, size_t len,
 }
 
 /* Under the core lock: records still to be stored (gp_left_flush()), which are the
- * ones that count, and whether that is going on. */
+ * ones that count. */
 static struct gp_left gp_left_next;
 static bool gp_left_due;
-static bool gp_left_busy;
+/* Held, and taken before the core lock, by who changes the stored grouping with the
+ * core lock let go: the gp work items, against the shell's gp_start() and
+ * cmd_member(). So nobody reads a list while a newer one is written, whose counters
+ * would be used twice then. */
+static K_MUTEX_DEFINE(gp_mutex);
 
-static void gp_left_load(struct gp_left *l)
+/* The list. `let_go`: without the core lock while it reads, so the radio's slots go
+ * on. */
+static void gp_left_load(struct gp_left *l, bool let_go)
 {
 	if (gp_left_due) {
 		*l = gp_left_next;
 		return;
 	}
 	memset(l, 0, sizeof(*l));
+	if (let_go) {
+		eq_unlock();
+	}
 	(void)settings_load_subtree_direct("eq/gleft", gp_left_load_cb, l);
+	if (let_go) {
+		(void)eq_lock();
+	}
 }
 
 static int gp_left_save(const struct eq_gpair_old *left, uint8_t n)
@@ -1857,8 +1886,9 @@ static int gp_left_save(const struct eq_gpair_old *left, uint8_t n)
 	return rc;
 }
 
-/* eq_gpair_persist_left_t over the link; under the core lock. The gp work item
- * stores it, and lets no burst go that needs it before (gp_link_make()). */
+/* eq_gpair_persist_left_t of gp_release(); under the core lock. The gp work item
+ * stores it, and lets no burst go that needs it before (gp_link_make(),
+ * gp_heard()). */
 static int gp_left_later(void *user, const struct eq_gpair_old *left, uint8_t n)
 {
 	ARG_UNUSED(user);
@@ -1873,13 +1903,25 @@ static int gp_left_later(void *user, const struct eq_gpair_old *left, uint8_t n)
 /* eq_gpair_persist_left_t; under the core lock. */
 static int gp_left_store(void *user, const struct eq_gpair_old *left, uint8_t n)
 {
-	if (gp_left_busy) {
-		return gp_left_later(user, left, n); /* in turn */
-	}
+	ARG_UNUSED(user);
 	gp_left_due = false;
 	radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
 	gp_left_rc = gp_left_save(left, n);
 	return gp_left_rc;
+}
+
+/* The same with gp_mutex held, and the core lock let go while it writes. */
+static int gp_left_write(const struct gp_left *l)
+{
+	int rc;
+
+	gp_left_due = false;
+	radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
+	eq_unlock();
+	rc = gp_left_save(l->rec, l->n);
+	(void)eq_lock();
+	gp_left_rc = rc;
+	return rc;
 }
 
 /* The gp work item, without the core lock while it writes: the radio's slots go on.
@@ -1889,21 +1931,14 @@ static int gp_left_flush(void)
 	struct gp_left l;
 	int rc = 0;
 
+	(void)k_mutex_lock(&gp_mutex, K_FOREVER);
 	(void)eq_lock();
 	while (gp_left_due && rc == 0) {
 		l = gp_left_next;
-		gp_left_due = false;
-		gp_left_busy = true;
-		eq_unlock();
-		rc = gp_left_save(l.rec, l.n);
-		(void)eq_lock();
-		gp_left_busy = false;
-		gp_left_rc = rc;
-	}
-	if (!gp_left_due) {
-		radiant_sec_wipe(&gp_left_next, sizeof(gp_left_next));
+		rc = gp_left_write(&l);
 	}
 	eq_unlock();
+	(void)k_mutex_unlock(&gp_mutex);
 	radiant_sec_wipe(&l, sizeof(l));
 	return rc;
 }
@@ -1925,7 +1960,7 @@ static int gp_left_by_hand(struct fwd_rec *in)
 	bool changed = false;
 	int rc = 0;
 
-	gp_left_load(&l);
+	gp_left_load(&l, false);
 	for (uint8_t i = 0; i < l.n; i++) {
 		if (fwd_have && gp_left_is(&l.rec[i], &fwd_rec)) {
 			l.rec[i].end = MAX(l.rec[i].end,
@@ -1943,15 +1978,24 @@ static int gp_left_by_hand(struct fwd_rec *in)
 	return rc;
 }
 
-/* The grouping stored waits for the front to confirm it; `prev` is the slot to
- * go back to. Under the core lock. */
-static int fwd_unsure(uint8_t prev)
+/* The grouping on `slot` waits for the front to confirm it; `prev` is the slot to
+ * go back to: from now on, and what "eq/gver" has for it. Under the core lock. */
+static void fwd_mark(uint8_t v[3], uint8_t slot, uint8_t prev)
 {
-	uint8_t v[3] = { fwd_rec.slot, prev, fwd_lent_slot };
-
 	fwd_unverified = true;
 	fwd_verify_told = false;
 	fwd_prev_slot = prev;
+	v[0] = slot;
+	v[1] = prev;
+	v[2] = fwd_lent_slot;
+}
+
+/* The grouping stored does. */
+static int fwd_unsure(uint8_t prev)
+{
+	uint8_t v[3];
+
+	fwd_mark(v, fwd_rec.slot, prev);
 	return settings_save_one("eq/gver", v, sizeof(v));
 }
 
@@ -2014,7 +2058,7 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
  * The front may hold the slot all the same: it is a leftover from here on,
  * which that grouping removes (ruling 100). Not 0: the leftover could not be
  * stored, and nothing is cleared, as the record is then all that names the
- * slot. Under the core lock. */
+ * slot. Under the core lock and gp_mutex; it lets the first go while it writes. */
 static int fwd_clear(void)
 {
 	struct eq_gpair_old rec = {
@@ -2024,13 +2068,15 @@ static int fwd_clear(void)
 	struct gp_left l;
 	int rc;
 
+	fwd.ready = false;      /* it takes no counter past rec.end meanwhile */
 	memcpy(rec.key, fwd_rec.key, sizeof(rec.key));
-	gp_left_load(&l);
+	gp_left_load(&l, true);
 	l.n = eq_gpair_left_put(l.rec, l.n, &rec);
-	rc = gp_left_store(NULL, l.rec, l.n);
+	rc = gp_left_write(&l);
 	radiant_sec_wipe(&l, sizeof(l));
 	radiant_sec_wipe(&rec, sizeof(rec));
 	if (rc != 0) {
+		fwd.ready = true;
 		return rc;
 	}
 	radiant_act_shifting_detach_member(core, 1);
@@ -2043,15 +2089,19 @@ static int fwd_clear(void)
 	fwd_lent_slot = 0xFFu;
 	fwd_clean_t = 0;
 	memset(&fwd_rec, 0, sizeof(fwd_rec));
+	eq_unlock();
+	rc = settings_delete("eq/gfwd"); /* first: else it looks confirmed */
 	(void)settings_delete("eq/gver");
-	fwd_store_rc = settings_delete("eq/gfwd");
+	(void)eq_lock();
+	fwd_store_rc = rc;
 	return 0;
 }
 
 /* The grouping and the record of slot `slot` (0xFF: the newest) at the same
  * front change places: the rear holds both keys, and the front follows one of
  * them. `unsure`: the front is to confirm the one that comes in. False: there
- * is no such record. Under the core lock. */
+ * is no such record. Under the core lock, which it lets go while it writes, and
+ * gp_mutex. The link stands still from the start, and goes on when all is stored. */
 static bool fwd_swap(uint8_t slot, bool unsure)
 {
 	struct eq_gpair_old out = {
@@ -2064,11 +2114,15 @@ static bool fwd_swap(uint8_t slot, bool unsure)
 	struct gp_left both;
 	bool known = fwd.ctl.have_session;
 	uint32_t sid = fwd.ctl.session_id;
+	uint8_t ver[3];
+	int rc;
 
+	fwd.ready = false;
 	memcpy(out.key, fwd_rec.key, sizeof(out.key));
-	gp_left_load(&l);
+	gp_left_load(&l, true);
 	both = l;
 	if (!eq_gpair_left_take(l.rec, &l.n, out.devnum, slot, &in)) {
+		fwd.ready = true;
 		radiant_sec_wipe(&l, sizeof(l));
 		radiant_sec_wipe(&both, sizeof(both));
 		radiant_sec_wipe(&out, sizeof(out));
@@ -2078,20 +2132,29 @@ static bool fwd_swap(uint8_t slot, bool unsure)
 	if (both.n < EQ_GPAIR_LEFT_MAX) {
 		/* a power loss in between loses neither */
 		both.n = eq_gpair_left_put(both.rec, both.n, &out);
-		(void)gp_left_store(NULL, both.rec, both.n);
+		(void)gp_left_write(&both);
 	}
 	r.devnum = in.devnum;
 	r.slot = in.slot;
 	r.end = in.end;
 	memcpy(r.key, in.key, sizeof(r.key));
-	if (fwd_lent_slot == 0xFFu) {
-		fwd_verified();
-	}                               /* else the mark names both slots */
-	fwd_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
-	(void)gp_left_store(NULL, l.rec, l.n);
-	fwd_rec = r;
+	/* the mark of the one that comes in before it, and it before the mark of the
+	 * other goes: a power loss leaves none that looks confirmed and is not */
+	fwd_mark(ver, r.slot, out.slot);
+	eq_unlock();
 	if (unsure) {
-		(void)fwd_unsure(out.slot);
+		(void)settings_save_one("eq/gver", ver, sizeof(ver));
+	}
+	rc = settings_save_one("eq/gfwd", &r, sizeof(r));
+	if (!unsure) {
+		(void)settings_delete("eq/gver");
+	}
+	(void)eq_lock();
+	fwd_store_rc = rc;
+	(void)gp_left_write(&l);
+	fwd_rec = r;
+	if (!unsure) {
+		(void)fwd_sure();
 	}
 	fwd_clean(eq_now() + FWD_CLEAN_MS);
 	radiant_act_ctl_destroy(&fwd.ctl);
@@ -2109,7 +2172,8 @@ static bool fwd_swap(uint8_t slot, bool unsure)
 
 /* Remove the slots left at this front, or (`here` false) at others, one of
  * which was just heard on this channel. Not while riding: it takes the search
- * channel for some seconds. Under the core lock. */
+ * channel for some seconds. Under the core lock and gp_mutex; it lets the first go
+ * while it reads. */
 static bool gp_release(bool here)
 {
 	bool begun;
@@ -2125,7 +2189,7 @@ static bool gp_release(bool here)
 		return false;
 	}
 	memcpy(c.key, fwd_rec.key, sizeof(c.key));
-	gp_left_load(&l);
+	gp_left_load(&l, true);
 	/* the newest first, then in turn: the page heard names no front */
 	for (uint8_t i = 0; i < l.n && dn == 0u; i++) {
 		uint16_t d = l.rec[l.n - 1u - (uint8_t)(gp_turn + i) % l.n].devnum;
@@ -2134,8 +2198,7 @@ static bool gp_release(bool here)
 	}
 	gp_turn += here ? 0u : 1u;
 	begun = dn != 0u && eq_gpair_release(&gp, dn, &c, l.rec, l.n,
-					     here ? gp_left_later : gp_left_store,
-					     NULL);
+					     gp_left_later, NULL);
 	if (begun) {
 		LOG_INF("gear grouping: removing a slot no longer used at front #%u", dn);
 		gp_link = here;
@@ -2245,9 +2308,11 @@ static void gp_verify_fn(struct k_work *w)
 	bool back = false;
 	bool lent;
 	bool other = false;
+	bool unmark = false;
 	int64_t now = eq_now();
 
 	ARG_UNUSED(w);
+	(void)k_mutex_lock(&gp_mutex, K_FOREVER);
 	(void)eq_lock();
 	v = eq_fwd_primary_verified(&fwd);
 	dn = fwd_rec.devnum;
@@ -2257,6 +2322,7 @@ static void gp_verify_fn(struct k_work *w)
 	if (!fwd_have || !fwd_asks(now) || eq_gpair_active(&gp) ||
 	    eq_gpair_finished(&gp)) {
 		eq_unlock();
+		(void)k_mutex_unlock(&gp_mutex);
 		return;
 	}
 	if (!fwd_unverified || fwd_verify_told || v == EQ_FWD_VERIFY_PENDING) {
@@ -2274,6 +2340,7 @@ static void gp_verify_fn(struct k_work *w)
 			}
 		}
 		eq_unlock();
+		(void)k_mutex_unlock(&gp_mutex);
 		if (taken) {
 			LOG_WRN("gear grouping: front #%u follows another rear "
 				"now; group again to take it back", dn);
@@ -2287,6 +2354,7 @@ static void gp_verify_fn(struct k_work *w)
 		if (eq_fwd_primary_verify_timed_out(&fwd)) {
 			fwd_verify();
 			eq_unlock();
+			(void)k_mutex_unlock(&gp_mutex);
 			LOG_WRN("gear grouping: not grouped, front #%u does not "
 				"answer: when it is near and this goes on, group "
 				"again", dn);
@@ -2308,10 +2376,14 @@ static void gp_verify_fn(struct k_work *w)
 		fwd_verify_told = true;  /* kept: verified again at boot */
 	} else {
 		fwd_kept = lent && fwd_lent_slot == fwd_rec.slot;
-		fwd_verified();
+		unmark = fwd_sure();    /* after a power loss it is asked again */
 		fwd_clean(now);
 	}
 	eq_unlock();
+	if (unmark) {
+		(void)settings_delete("eq/gver");
+	}
+	(void)k_mutex_unlock(&gp_mutex);
 	if (other) {
 		LOG_WRN("gear grouping: the front refused slot %u: trying slot %u",
 			slot, fwd_rec.slot);
@@ -2555,11 +2627,13 @@ static int gp_start(void)
 	if (sys_csrand_get(scalar, sizeof(scalar)) != 0) {
 		return -EIO;
 	}
+	(void)k_mutex_lock(&gp_mutex, K_FOREVER);
 	g = eq_lock();
 	/* a clean-up still going on gives way: what it had left is stored; a
 	 * grouping made and not applied yet (gp_step) does not */
 	if (eq_gpair_running(&gp) || eq_gpair_finished(&gp)) {
 		eq_unlock();
+		(void)k_mutex_unlock(&gp_mutex);
 		memset(scalar, 0, sizeof(scalar));
 		return -EALREADY;
 	}
@@ -2584,7 +2658,7 @@ static int gp_start(void)
 	rc = eq_gpair_start(&gp, now, scalar, radiant_act_activity(&g->core),
 			    fwd_have ? &old : NULL, fwd_persist, NULL);
 	if (rc == 0) {
-		gp_left_load(&left);
+		gp_left_load(&left, false);
 		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
 		radiant_sec_wipe(&left, sizeof(left));
 		gp.lend = gp_lend;
@@ -2602,6 +2676,7 @@ static int gp_start(void)
 		fwd_kept = true;
 	}
 	eq_unlock();
+	(void)k_mutex_unlock(&gp_mutex);
 	memset(&old, 0, sizeof(old));
 	memset(scalar, 0, sizeof(scalar));
 	(void)k_work_submit(&gp_work);
@@ -3256,7 +3331,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		    g_cleaning ? " (cleaning up)" : "",
 		    g_open ? "open" : "closed", g_rc, g_dropped);
 	(void)eq_lock();
-	gp_left_load(&g_left);
+	gp_left_load(&g_left, true);
 	eq_unlock();
 	for (uint8_t i = 0; i < g_left.n; i++) {
 		shell_print(sh, "leftover: front #%u slot %u, removed at the next "
@@ -3427,11 +3502,15 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 	}
 	r.devnum = (uint16_t)dn;
 	r.slot = (uint8_t)slot;
+#if defined(GPAIR_REAR)
+	(void)k_mutex_lock(&gp_mutex, K_FOREVER);
+#endif
 	(void)eq_lock();
 #if defined(GPAIR_REAR)
 	/* it holds the old record, and its counters are still stored there */
 	if (eq_gpair_active(&gp) || eq_gpair_finished(&gp)) {
 		eq_unlock();
+		(void)k_mutex_unlock(&gp_mutex);
 		memset(&r, 0, sizeof(r));
 		shell_error(sh, "refused: grouping or cleaning up; wait, or "
 			    "`eq gear pair stop` (twice)");
@@ -3462,6 +3541,9 @@ static int cmd_member(const struct shell *sh, size_t argc, char **argv)
 		fwd_start(core);
 	}
 	eq_unlock();
+#if defined(GPAIR_REAR)
+	(void)k_mutex_unlock(&gp_mutex);
+#endif
 	memset(&r, 0, sizeof(r));
 	if (rc != 0) {
 		shell_error(sh, "not stored (%d)", rc);
