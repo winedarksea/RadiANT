@@ -870,7 +870,9 @@ min_scenarios: 104
 # equipment.glue +1 in both: 32984 + 13.
 # 2026-12-23 (cassandra e11bf, wip/ec-11b): two options, default n: +1 in the 15 radiant.unit scenarios
 # with a floor; radiant.unit.held_retry 1784 and radiant.api.held_past 230, new: 32997 + 2029.
-min_testcases: 35026
+# 2026-12-23 (cassandra e11e, wip/ec-11e): forwarded commands in broadcast parts, equipment.fwd +5:
+# 35026 + 5.
+min_testcases: 35031
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2212,7 +2214,9 @@ min_cases.equipment.glue.l4_all: 34
 # primary found by a repeat is searched again, broadcasts between bursts beside the kept slot.
 # +4, control lost in the same session is asked for again, once a press, not on a replay.
 # +1, a forwarded press lives 1000 ms at most.
-min_cases.equipment.fwd: 96
+# 2026-12-23 (wip/ec-11e): +5, forwarded commands as page 62 parts: beside a third slave, of
+# several passes, of two copies, the 1000 ms, the slots left to the channel.
+min_cases.equipment.fwd: 101
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.

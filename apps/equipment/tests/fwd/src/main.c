@@ -53,6 +53,15 @@ static uint8_t lose_up_page;   /* only the member's upstream page this */
 static uint8_t *keep_up;       /* a copy of the member's next answer goes here */
 static int bursts_heard;       /* complete bursts the member got */
 static uint32_t persisted;
+/* Forwarding as CONFIG_EQUIPMENT_SHIFTING_RELAY does it: page 62, one part in
+ * each slot, `parts_lost` of 100 of them lost. */
+static bool in_parts;
+static uint32_t parts_lost;
+static int parts_sent;
+/* A lever or a head unit follows the primary's channel too and acknowledges a
+ * burst at the same time as the member: the primary hears neither, repeats
+ * the first packet and gives up. */
+static bool third_slave;
 /* The front's listening lock, fed from every burst the member got as
  * kind_shifting.c feeds it: the master its channel tracked was `heard_from`. */
 static struct eq_fwd_lock lock;
@@ -131,6 +140,10 @@ static void setup(void)
 	keep_up = NULL;
 	bursts_heard = 0;
 	persisted = 0;
+	in_parts = false;
+	parts_lost = 0;
+	parts_sent = 0;
+	third_slave = false;
 	memset(&lock, 0, sizeof(lock));
 	lock.slot = 0xFF;
 	heard_from = REAR_DEVNUM;
@@ -174,7 +187,16 @@ static void slot(void)
 	radiant_act_advance(&rear.core, now);
 	radiant_act_advance(&front.core, now);
 	eq_fwd_member_poll(&mem, &front.core, now);
-	if (eq_fwd_primary_take(&pri, now, burst) && !lose_down) {
+	if (in_parts) {
+		if (eq_fwd_primary_part(&pri, now, burst)) {
+			parts_sent++;
+			if (!lose_down && rnd(&rear, 16) % 100u >= parts_lost) {
+				(void)eq_fwd_member_part(&mem, &front.core, now, burst);
+			}
+		}
+	} else if (eq_fwd_primary_take(&pri, now, burst) && third_slave) {
+		(void)eq_fwd_member_burst(&mem, &front.core, now, 0u, false, burst);
+	} else if (pri.flight != 0u && !lose_down) {
 		for (uint8_t i = 0; i < 3u; i++) {
 			struct radiant_act_proc *p =
 				eq_fwd_member_burst(&mem, &front.core, now, i,
@@ -187,8 +209,8 @@ static void slot(void)
 		bursts_heard++;
 	}
 	/* the radio gives a lost one up after its five retries */
-	pri.flight_t -= lose_down ? 21 : 0;
-	eq_fwd_primary_sent(&pri, now, !lose_down);
+	pri.flight_t -= lose_down || third_slave ? 21 : 0;
+	eq_fwd_primary_sent(&pri, now, !lose_down && !third_slave);
 	if (eq_fwd_member_take(&mem, up, &len)) {
 		bool lost = lose_up ||
 			    (lose_up_page != 0u && len == 8u && up[0] == lose_up_page);
@@ -1460,4 +1482,138 @@ ZTEST(eq_fwd, test_a_primary_found_by_a_repeat_is_searched_again)
 	zassert_false(eq_fwd_pace_off_grid(&p));
 	eq_fwd_pace_burst(&p, 0u, false, head);
 	zassert_false(eq_fwd_pace_off_grid(&p), "a whole burst was heard");
+}
+
+/* Bench 2026-12-23: with a lever on the rear's channel 1 of 30 front presses
+ * was run. Bursts need one acknowledgement; parts need none. */
+ZTEST(eq_fwd, test_parts_reach_the_front_beside_a_third_slave)
+{
+	for (int k = 0; k < 2; k++) {
+		struct radiant_act_proc *p;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		zassert_true(eq_fwd_primary_ready(&pri));
+		third_slave = true;
+		in_parts = k == 1;
+		p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		slots_for(2500);
+		if (in_parts) {
+			expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+			zassert_equal(front.gc.shift_count & 0x0F, 1, "run once");
+			zassert_true(parts_sent <= 12, "%d", parts_sent);
+			zassert_false(eq_fwd_primary_busy(&pri));
+		} else {
+			expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
+			zassert_equal(front.gc.gear, 0);
+		}
+	}
+}
+
+/* The link's own Request Control goes in parts too, and three parts in ten
+ * lost: every press is run, once. */
+ZTEST(eq_fwd, test_parts_of_several_passes_make_a_command)
+{
+	setup();
+	in_parts = true;
+	parts_lost = 30u;
+	slots_for(1000);
+	zassert_true(eq_fwd_primary_ready(&pri));
+	for (int k = 0; k < 60; k++) {
+		struct radiant_act_proc *p =
+			press((k & 1) == 0 ? RADIANT_ACT_SHIFTING_FN_FRONT_HARDER
+					   : RADIANT_ACT_SHIFTING_FN_FRONT_EASIER);
+
+		slots_for(1200);
+		expect(p, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ASSUMED);
+		zassert_equal(front.gc.gear, (k & 1) == 0 ? 1 : 0, "%d", k);
+		zassert_equal(front.gc.shift_count & 0x0F, (k + 1) & 0x0F, "%d", k);
+	}
+}
+
+/* Parts of two copies are never put together, not even when the copy's number
+ * has come round, and a page with a reserved bit is not one. */
+ZTEST(eq_fwd, test_parts_of_two_copies_do_not_mix)
+{
+	uint8_t page[4][8];
+	uint32_t received;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	for (int i = 0; i < 4; i++) {
+		zassert_true(eq_fwd_primary_part(&pri, now, page[i]));
+		zassert_equal(page[i][0], EQ_FWD_PAGE);
+		zassert_equal(page[i][1] & 0x0F, i);
+		zassert_equal(page[i][1] >> 4, page[0][1] >> 4);
+	}
+	received = mem.n.received;
+	for (int i = 0; i < 3; i++) {
+		zassert_is_null(eq_fwd_member_part(&mem, &front.core, now, page[i]));
+	}
+	page[3][1] ^= 0x10;             /* the next copy's */
+	zassert_is_null(eq_fwd_member_part(&mem, &front.core, now, page[3]));
+	page[3][1] ^= 0x10;
+	zassert_is_null(eq_fwd_member_part(&mem, &front.core, now, page[3]));
+	for (int i = 0; i < 3; i++) {
+		zassert_is_null(eq_fwd_member_part(&mem, &front.core, now + 1440, page[i]));
+	}
+	page[0][1] |= 0x04;
+	zassert_is_null(eq_fwd_member_part(&mem, &front.core, now + 1440, page[0]));
+	zassert_equal(mem.n.received, received);
+	zassert_equal(front.gc.gear, 0);
+}
+
+/* However late the parts get through, the front begins no shift more than
+ * 1000 ms after the rear took the press; until shortly before, it does. */
+ZTEST(eq_fwd, test_parts_run_no_press_later_than_1000_ms)
+{
+	for (int gone = 0; gone <= 1100; gone += 10) {
+		struct radiant_act_proc *p;
+		int64_t t0;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		in_parts = true;
+		lose_down = true;
+		p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		t0 = now;
+		slots_for(gone);
+		lose_down = false;
+		while (now - t0 < 2500 && front.gc.shift_count == 0u) {
+			slot();
+		}
+		if (front.gc.shift_count != 0u) {
+			zassert_true(now - t0 <= 1000, "%d: after %d ms", gone,
+				     (int)(now - t0));
+		} else {
+			zassert_true(gone >= 600, "%d ms: not run", gone);
+			slots_for(1000);
+			zassert_true(radiant_act_state_terminal(p->state));
+		}
+	}
+}
+
+/* A front that is gone does not take the channel's own pages away for good:
+ * after EQ_FWD_PASSES passes EQ_FWD_PASS_GAP slots of them follow each, and a
+ * press that nobody answers ends. */
+ZTEST(eq_fwd, test_parts_leave_slots_to_the_channel)
+{
+	int first;
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	in_parts = true;
+	lose_down = true;
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	parts_sent = 0;
+	slots_for((int)(EQ_FWD_PASSES * EQ_FWD_PARTS) * SLOT_MS);
+	zassert_equal(parts_sent, EQ_FWD_PASSES * EQ_FWD_PARTS);
+	parts_sent = 0;
+	slots_for(70 * SLOT_MS);
+	zassert_equal(parts_sent, 40, "%d", parts_sent);
+	slots_for(3000);
+	first = parts_sent;
+	slots_for(1000);
+	zassert_equal(parts_sent, first, "over");
 }
