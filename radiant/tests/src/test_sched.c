@@ -3062,6 +3062,113 @@ ZTEST(radiant_sched, test_a_held_slot_that_expires_is_denied_not_missed)
 	finish();
 }
 
+/*
+ * Two channels beside a busy arbiter (a gear changer: its own beacon and the
+ * one stock displays read). Channel 0's slot is held; the pass that held it
+ * ended there, so channel 1's request is neither held nor booked, and
+ * radiant_sched_recheck_at() answers 0 for it: the owner's 50 ms tick, six of
+ * channel 0's slots. CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS keeps the retry.
+ */
+static radiant_time_t held_beside_waiting(void)
+{
+	radiant_time_t base;
+
+	bring_up();
+	base = radiant_radio_now() + 20000u;
+	log.repost = true;
+	log.repost_mask = 1u;
+	log.repost_period_us = FAST_PERIOD_US;
+	log.next_open[0] = base;
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EDENIED, UINT32_MAX);
+	post_track(0u, base, base + TEST_WINDOW_US);
+	/* clear of channel 0's windows, and after its second */
+	post_track(1u, base + FAST_PERIOD_US + 4000u,
+		   base + FAST_PERIOD_US + 4000u + TEST_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	zassert_equal(1u, radiant_sched_stats_get()->arm_held, "setup: nothing held");
+	zassert_true(radiant_sched_pending(1u), "setup: channel 1 is not waiting");
+	zassert_equal(0u, log.denied_count[1], "setup: channel 1 was tried");
+	return base;
+}
+
+#if defined(CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS)
+ZTEST(radiant_sched, test_a_held_retry_outlives_a_waiting_request)
+{
+	radiant_time_t base = held_beside_waiting();
+	radiant_time_t t0 = radiant_radio_now();
+	uint32_t       passes = 0u;
+
+	while (radiant_radio_now() < t0 + 10000u) {
+		radiant_time_t at = radiant_sched_recheck_at();
+
+		zassert_true(at > radiant_radio_now() &&
+				     at <= radiant_radio_now() + RADIANT_SCHED_HELD_RETRY_US,
+			     "the held retry was not kept: %llu at %llu",
+			     (unsigned long long)at,
+			     (unsigned long long)radiant_radio_now());
+		fake_radio_advance_to(at);
+		zassert_ok(radiant_sched_tick());
+		passes++;
+	}
+	zassert_equal(10u, passes, "%u passes in 10 ms of refusals", passes);
+
+	/* The arbiter has room again: both go out, in time. */
+	fake_radio_force_arm_repeat(RADIANT_RADIO_OK_RC, 0u);
+	fake_radio_advance_to(radiant_sched_recheck_at());
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(base + 3u * FAST_PERIOD_US);
+	zassert_equal(1u, log.ok_count[1], "channel 1's slot was lost");
+	zassert_true(log.ok_count[0] >= 1u, "channel 0's slot was lost");
+	zassert_equal(0u, log.missed_count[0] + log.missed_count[1], NULL);
+	log.repost = false;
+	fake_radio_advance_to(radiant_radio_now() + 2u * FAST_PERIOD_US);
+	assert_every_window_bounded();
+	finish();
+}
+
+/* A pass that stops at another channel's request (EBUSY) never tries the held
+ * one, so its instant is not moved on and passes. The next is a whole interval
+ * away all the same: an instant in the past would be a pass every microsecond. */
+ZTEST(radiant_sched, test_a_held_retry_never_tried_does_not_spin)
+{
+	radiant_time_t base = held_beside_waiting();
+	radiant_time_t t0;
+	uint32_t       passes = 0u;
+
+	/* Channel 1 comes first now, and the backend cannot take it. */
+	post_track(1u, base + 4000u, base + 4000u + TEST_WINDOW_US);
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, UINT32_MAX);
+	t0 = radiant_radio_now();
+	while (radiant_radio_now() < t0 + 10000u) {
+		fake_radio_advance_to(radiant_sched_recheck_at());
+		zassert_ok(radiant_sched_tick());
+		passes++;
+		zassert_true(passes <= 10u, "a pass every %llu us",
+			     (unsigned long long)((radiant_radio_now() - t0) / passes));
+	}
+	zassert_equal(10u, passes, "the held retry was given up: %u passes", passes);
+
+	log.repost = false;
+	fake_radio_force_arm_repeat(RADIANT_RADIO_OK_RC, 0u);
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(base + 4u * FAST_PERIOD_US);
+	assert_every_window_bounded();
+	finish();
+}
+#else
+ZTEST(radiant_sched, test_a_waiting_request_leaves_a_held_one_to_the_tick)
+{
+	(void)held_beside_waiting();
+	zassert_equal(0u, radiant_sched_recheck_at(), "the default changed");
+	log.repost = false;
+	fake_radio_force_arm_repeat(RADIANT_RADIO_OK_RC, 0u);
+	zassert_ok(radiant_sched_tick());
+	fake_radio_advance_to(radiant_radio_now() + 60000u);
+	assert_every_window_bounded();
+	finish();
+}
+#endif
+
 /* The same fact arriving late: accepted, then never granted. This is the
  * ordinary MPSL shape - the request is placed, the other stack wins the slot,
  * BLOCKED comes back after the window should have opened - and it must reach

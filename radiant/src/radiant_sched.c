@@ -4003,6 +4003,9 @@ radiant_time_t radiant_sched_recheck_at(void)
 			   (radiant_time_t)RADIANT_SCHED_ARMED_STALE_US + 1u);
 	} else {
 		const radiant_time_t now = radiant_radio_now();
+#if defined(CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS)
+		radiant_time_t held = RADIANT_TIME_NEVER;
+#endif
 
 		for (uint32_t i = 0u; i < RADIANT_SCHED_MAX_CHANNELS; i++) {
 			const struct sched_slot *sl = &s.ch[i];
@@ -4030,13 +4033,32 @@ radiant_time_t radiant_sched_recheck_at(void)
 			}
 #endif
 			if (sl->held) {
+#if defined(CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS)
+				/* held_at has passed if the last pass stopped at
+				 * another channel's request and did not try this
+				 * one: a whole interval again, never a spin. */
+				held = (s.held_at > now)
+					       ? s.held_at
+					       : now + RADIANT_SCHED_HELD_RETRY_US;
+				at = t_min(at, held);
+#else
 				/* Never in the past: that would mean the slow tick. */
 				at = t_min(at, t_max(s.held_at, now + 1u));
+#endif
 				continue;
 			}
 			at = 0u;
+#if !defined(CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS)
 			break;
+#endif
 		}
+#if defined(CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS)
+		/* The tick a request neither booked nor held waits for is a
+		 * pass, and the held one's retry is a pass that comes sooner. */
+		if (at == 0u && held != RADIANT_TIME_NEVER) {
+			at = held;
+		}
+#endif
 	}
 	radiant_event_crit_exit(key);
 	return at;

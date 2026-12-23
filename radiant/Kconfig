@@ -1483,6 +1483,25 @@ config RADIANT_SCHED_RX_SHORT_LEAD
 	  bounded receive that a full lead would cut or miss needs only that
 	  lead, unless a scan is pending. Inert at 0.
 
+config RADIANT_SCHED_HELD_RETRY_ALWAYS
+	bool "scheduler: a held request keeps its 1 ms retry beside a waiting one"
+	default n
+	help
+	  A request an arbiter refused twice over is held and tried again every
+	  RADIANT_SCHED_HELD_RETRY_US (1 ms). radiant_sched_recheck_at() forgets
+	  that as soon as another channel has a request that is neither booked
+	  nor held, and the owner's thread waits for its 50 ms tick. Beside
+	  Bluetooth a device with two channels can then send nothing for more
+	  than 100 ms, and a slave of its 120 Hz channel gives up after 67 ms.
+	  With this the held request's retry stands.
+
+	  The cost: while an arbiter goes on refusing, up to 1000 scheduler
+	  passes a second (as with one channel now) instead of 20. Nothing
+	  when nothing is held, and no RAM.
+
+	  ADR 0021 decision 17. Off, and in no image: a product may turn it on
+	  only after the bench set named there and the owner's approval.
+
 config RADIANT_TRANSFER_BURST_ACK_RESERVE
 	bool "an inbound burst's acknowledgement reserves the next window's air"
 	depends on RADIANT_SCHED_HELD_RESERVE

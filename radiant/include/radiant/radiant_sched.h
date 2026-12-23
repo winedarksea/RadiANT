@@ -769,7 +769,9 @@ int radiant_sched_tick(void);
  *                        not yet tried, or a booked one inside the arm lead
  *                        that book_due did not arm (refused; book_due then
  *                        rings radiant_event_wakeup()). Only a tick retries
- *                        it.
+ *                        it. With CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS, not
+ *                        while another request is held: that one's instant,
+ *                        whose pass serves both.
  *   an instant           a request refused twice over is held, and tried again
  *                        then (RADIANT_SCHED_HELD_RETRY_US). Or:
  *                        the armed operation's terminal is owed by its end;

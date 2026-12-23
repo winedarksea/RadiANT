@@ -150,6 +150,24 @@ tests:
       - CONFIG_RADIANT_SCHED_RX_SHORT_LEAD=y
       - CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y
 
+  # radiant.unit.mpsl_ext with CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS (default
+  # n, in no image): its cases in test_sched.c exist only here, and every other
+  # case runs here too.
+  radiant.unit.held_retry:
+    timeout: 300
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SCHED_HELD_RESERVE=y
+      - CONFIG_RADIANT_SCHED_TX_SHORT_LEAD=y
+      - CONFIG_RADIANT_SCHED_RX_SHORT_LEAD=y
+      - CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y
+      - CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS=y
+
   # The same suites with the 0xF7 diagnostic counters COMPILED IN
   # (CONFIG_RADIANT_DIAG_COUNTERS, ADR 0023). Page 7's scheduler counters
   # (ADR 0022 gate 3) are counted inside radiant_sched.c, which only this
