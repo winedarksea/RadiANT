@@ -140,12 +140,26 @@ static void gate_hold(void)
 	}
 	fake_radio_set_held_until(radiant_radio_now() < held ? held : 0u);
 }
+
+/* The gate's timer, 2 ms before a booking that nothing is armed into. Without
+ * it a slot held behind the booking waited for the thread's 50 ms tick, and
+ * the node fell silent for up to 1.5 s. */
+static void gate_due(void)
+{
+	if (gate && fake_radio_is_idle() && fake_radio_book_due_within(2000u)) {
+		fake_radio_fire_book_due();
+	}
+}
 #else
 static void gate_init(void)
 {
 }
 
 static void gate_hold(void)
+{
+}
+
+static void gate_due(void)
 {
 }
 #endif
@@ -282,6 +296,7 @@ static void harness(void *a, void *b, void *c)
 		k_sched_lock();
 		gate_hold();
 		fake_radio_advance_to(org + t);
+		gate_due();
 		k_sched_unlock();
 		k_yield();
 		k_sleep(K_TIMEOUT_ABS_US(base + t - t_boot));
