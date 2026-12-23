@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Removing every pairing at the component (owner ruling 114). Reached by the
+# ztest job's `-T app/apps/equipment/tests`.
+tests:
+  equipment.reset:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - equipment
