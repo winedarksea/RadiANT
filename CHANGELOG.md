@@ -201,6 +201,12 @@ reads.
 
 ### Fixed
 
+- An Equipment Component keeps a RadiANT controller paired in a window across a
+  reboot. It stored the slot as not yet confirmed, and without the controller's
+  description, so after a reboot it refused every press. A slot stored that way
+  by earlier firmware is freed at boot, and its controller pairs again. A remote
+  sends its description again when the component has lost it.
+
 - A slave with a burst queued acknowledges an exchange its master opens in the
   same slot, and sends its own packet 0 in a later one. It sent packet 0 where
   the acknowledgement was due, and both transfers were lost: 83 of 180 answers

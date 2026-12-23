@@ -628,6 +628,9 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 				l->plan_i = 0u;
 				l->step_out = false;
 				l->rejoin = true;
+				/* a component without this description answers
+				 * *not configured*: it goes again, once (16.4) */
+				l->described = false;
 			}
 		}
 	}
