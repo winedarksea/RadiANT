@@ -183,6 +183,10 @@ struct radiant_api_stats {
 	 * that could not be released): the channel acquired, the message was
 	 * dropped unacknowledged, as a missed packet is (api_search_acquired()). */
 	uint32_t acq_exchange_dropped;
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+	/* The same openers, not taken: the search went on (api_search_takes()). */
+	uint32_t acq_exchange_passed;
+#endif
 	/* Frames a background scan heard and did not post: an acknowledgement
 	 * or an unknown control byte, which carry no message of their own. */
 	uint32_t scan_unposted;

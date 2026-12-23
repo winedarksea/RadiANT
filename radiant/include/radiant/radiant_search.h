@@ -391,6 +391,11 @@ struct radiant_search_result {
  * straight back to the device it just refused - a device pinned on another
  * channel is the most recent match in the cache, every time. Asked here, a
  * turned-down device consumes nothing and the channel keeps its place.
+ *
+ * takes() (CONFIG_RADIANT_SEARCH_PAST_UNANSWERED) asks the same of one frame:
+ * may this ACQUIRE channel's search end on it? Called last, in the radio
+ * interrupt only, after permit() said yes. NULL is yes. A frame turned down
+ * costs the channel nothing, and the next channel is offered it.
  */
 struct radiant_search_cbs {
 	void (*acquired)(uint8_t channel, const struct radiant_search_result *r,
@@ -398,6 +403,10 @@ struct radiant_search_cbs {
 	void (*timeout)(uint8_t channel, void *user);
 	bool (*permit)(uint8_t channel, const struct radiant_channel_id *id,
 		       void *user);
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+	bool (*takes)(uint8_t channel, const struct radiant_search_result *r,
+		      void *user);
+#endif
 };
 
 /* ---------------------------------------------------------------------------

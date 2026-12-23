@@ -2052,6 +2052,31 @@ config RADIANT_MASTER_BROADCAST_REPLACES_REPEAT
 	  14.3). Leave it off everywhere else. About 30 B of RAM per channel
 	  (a second transmit body).
 
+config RADIANT_SEARCH_PAST_UNANSWERED
+	bool "a search goes on past an exchange it cannot acknowledge"
+	depends on RADIANT_ANT_API
+	default n
+	help
+	  A search normally ends on the first frame of a master's slot. When
+	  that is acknowledged data or a burst whose acknowledgement can no
+	  longer be armed (on the MPSL gate always; elsewhere while another
+	  channel searches too), the message is dropped and the channel tracks,
+	  with nothing said to the host. If the frame was the repeat of a
+	  burst's first packet, which nothing in it says, the channel then
+	  tracks a slot the master does not send in.
+
+	  With this such a frame does not end the search. The channel stays in
+	  the search until a broadcast, or an exchange it can answer, so the
+	  first thing the host learns of a found master is a message, as
+	  always. After 1 s of such exchanges the next is taken as without
+	  the option, for a master that sends nothing else.
+
+	  The cost: a search can last up to 1 s longer, with the receiver on.
+	  16 B of RAM per channel. No new event or message.
+
+	  ADR 0021 decision 18. Off, and in no image: a product may turn it on
+	  only after the bench set named there and the owner's approval.
+
 config RADIANT_MASTER_REPLY_EARLY_US
 	int "master turnaround: listen this long before the slave reply (us)"
 	depends on RADIANT_ANT_API

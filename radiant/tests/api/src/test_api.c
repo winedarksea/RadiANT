@@ -6357,6 +6357,135 @@ ZTEST(api, test_acquiring_on_a_burst_opener_then_abandoned_raises_rx_failed)
 	end_of_test();
 }
 
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+/* A frame of the device air_acquiring() put on the air, at `t`. */
+static void air_same_device(uint16_t dev, uint8_t ctrl, radiant_time_t t)
+{
+	uint8_t frame[FAKE_RADIO_AIR_FRAME_MAX];
+	uint8_t len = fake_radio_build_ant_frame(frame, dev, 0x0Bu, 5u, peer_payload);
+
+	frame[6] = ctrl;
+	zassert_equal(RADIANT_RADIO_OK_RC, fake_radio_air_frame(t, frame, len));
+}
+
+/* CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: a burst's packet 0 and its repeat
+ * 3.74 ms on, both heard too late to acknowledge, leave the channel searching
+ * and the host untold; the broadcast after them is what it acquires on, on
+ * the master's grid. */
+ZTEST(api, test_a_search_goes_on_past_a_burst_it_cannot_answer)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	const struct fake_radio_arm    *w;
+	uint16_t       dev;
+	uint32_t       passed;
+	uint32_t       dropped;
+	uint32_t       arms_tx;
+	radiant_time_t t;
+	radiant_time_t t_bc;
+
+	open_wildcard_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE);
+	passed = s->acq_exchange_passed;
+	dropped = s->acq_exchange_dropped;
+	arms_tx = fake_radio_stats()->arms_tx;
+	w = armed_search_window();
+
+	fake_radio_set_rx_frame_delay_us(RADIANT_TRANSFER_OPENER_REPLY_US + 1000u);
+	t = air_acquiring(RADIANT_CTRL_BURST_OPEN_SEQ0, &dev);
+	air_same_device(dev, RADIANT_CTRL_BURST_OPEN_SEQ0,
+			t + RADIANT_TRANSFER_OPENER_REPLY_US +
+				RADIANT_TRANSFER_NEXT_PACKET_US);
+	t_bc = t + 20000u;
+	zassert_true(t_bc + 5000u < w->t_close, "setup: the window is too short");
+	air_same_device(dev, RADIANT_CTRL_BROADCAST, t_bc);
+
+	fake_radio_advance_to(t_bc - 1000u);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH),
+		      "the search ended on a burst nobody was told of");
+	zassert_equal(passed + 2u, s->acq_exchange_passed);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BURST_DATA_ID));
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID));
+
+	fake_radio_advance_to(t_bc + RADIANT_TRANSFER_OPENER_REPLY_US + 3000u);
+	drain();
+	fake_radio_restore_delays();
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
+		      "the broadcast did not end the search");
+	zassert_equal(t_bc + PERIOD_US, radiant_channel_next_slot(CH),
+		      "acquired off the master's grid");
+	zassert_equal(1u, count_bcast_from(dev));
+	zassert_equal(dropped, s->acq_exchange_dropped);
+	zassert_equal(arms_tx, fake_radio_stats()->arms_tx, "something was transmitted");
+
+	end_of_test();
+}
+
+/* A master that sends nothing but exchanges is not searched for without end:
+ * the first one 1 s after the first passed over is taken, and dropped, as
+ * without the option. The next search has its whole second again. */
+ZTEST(api, test_a_search_passes_unanswered_exchanges_for_a_second_at_most)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	uint16_t       dev;
+	uint32_t       passed;
+	uint32_t       dropped;
+	uint32_t       heard = 0u;
+	radiant_time_t t;
+	radiant_time_t first = 0u;
+
+	open_wildcard_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE);
+	passed = s->acq_exchange_passed;
+	dropped = s->acq_exchange_dropped;
+	fake_radio_set_rx_frame_delay_us(RADIANT_TRANSFER_OPENER_REPLY_US + 1000u);
+	do {
+		const struct fake_radio_arm *w = armed_search_window();
+
+		t = air_acquiring(RADIANT_CTRL_ACK_DATA_OPEN, &dev);
+		first = (heard == 0u) ? t : first;
+		heard++;
+		fake_radio_advance_to(t + RADIANT_TRANSFER_OPENER_REPLY_US + 3000u);
+		drain();
+		zassert_equal(t - first >= 1000000u,
+			      radiant_channel_state_get(CH) == RADIANT_CH_STATE_TRACKING,
+			      "%u us after the first", (uint32_t)(t - first));
+		if (radiant_channel_state_get(CH) == RADIANT_CH_STATE_SEARCHING) {
+			/* the next chunk; the pump posts it if the set is done */
+			fake_radio_advance_past_close(w->t_close);
+			drain();
+			radiant_ant_test_kick();
+			k_sleep(K_MSEC(1));
+		}
+		zassert_true(heard < 100u, "never taken");
+	} while (radiant_channel_state_get(CH) == RADIANT_CH_STATE_SEARCHING);
+	fake_radio_restore_delays();
+
+	zassert_true(heard > 2u, "setup: only %u heard", heard);
+	zassert_equal(passed + heard - 1u, s->acq_exchange_passed);
+	zassert_equal(dropped + 1u, s->acq_exchange_dropped);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID));
+
+	end_of_test();
+}
+
+/* A receive-only channel owes no acknowledgement, so late is not too late. */
+ZTEST(api, test_a_receive_only_search_ends_on_a_late_exchange)
+{
+	uint16_t       dev;
+	radiant_time_t t;
+
+	open_wildcard_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY);
+	fake_radio_set_rx_frame_delay_us(RADIANT_TRANSFER_OPENER_REPLY_US + 1000u);
+	t = air_acquiring(RADIANT_CTRL_ACK_DATA_OPEN, &dev);
+	fake_radio_advance_to(t + RADIANT_TRANSFER_OPENER_REPLY_US + 3000u);
+	drain();
+	fake_radio_restore_delays();
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
+	zassert_equal(1u, count_msgs_from((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID,
+					  dev));
+
+	end_of_test();
+}
+#else
 /* The callback runs past the arm lead (an MPSL search frame can reach it
  * ~23 ms late): the ACK slot cannot be reached, so the channel acquires and
  * the message is dropped, unacknowledged and undelivered, and counted. */
@@ -6391,6 +6520,7 @@ ZTEST(api, test_acquiring_on_acknowledged_data_too_late_to_ack_drops_it)
 
 	end_of_test();
 }
+#endif
 
 /* A background scan reports each frame as its kind (Rev 5.1 section 9.5.4.5;
  * api_scan_msg()). One frame of `ctrl` in the scan's window; returns how many

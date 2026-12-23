@@ -1384,6 +1384,12 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 			s->stats.permit_rejected++;
 			continue;
 		}
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+		if (ch->mode == RADIANT_SEARCH_MODE_ACQUIRE && s->cbs.takes != NULL &&
+		    !s->cbs.takes(c, &r, s->user)) {
+			continue;
+		}
+#endif
 		if (ch->mode == RADIANT_SEARCH_MODE_ACQUIRE) {
 			acquire_claimed = true;
 		}

@@ -368,6 +368,14 @@ struct api_chan {
 	 * in the radio interrupt. */
 	bool           offaddr_logged;
 	bool           offaddr_acquire;
+
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+	/* This search passed over an exchange, and when it did first
+	 * (api_search_takes()). Cleared in thread context before the search
+	 * record is published, written in the radio interrupt. */
+	bool           passed;
+	radiant_time_t passed_since;
+#endif
 };
 
 static struct api_chan     api_ch[API_CHANNELS];
@@ -2516,10 +2524,69 @@ static bool api_search_permit(uint8_t channel, const struct radiant_channel_id *
 	return api_id_list_permits(channel, id);
 }
 
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+/* How long a search passes over exchanges it cannot answer. A master that
+ * opens an exchange in every slot is then taken as without the option, well
+ * inside the shortest search timeout (2.5 s). */
+#define API_SEARCH_PAST_US 1000000u
+
+/*
+ * May this channel's search end on this frame? Not on an exchange that
+ * api_search_acquired_exchange() would drop unanswered: the channel would track
+ * its slot and the host be told nothing, and when the frame was the repeat of
+ * a burst's packet 0 (the same bytes, 3.74 ms later) it is no slot of the
+ * sender's. The search goes on instead, as if the frame had been missed, to a
+ * broadcast or an exchange that can be answered. Radio interrupt context.
+ */
+static bool api_search_takes(uint8_t channel,
+			     const struct radiant_search_result *r, void *user)
+{
+	struct api_chan *c = &api_ch[channel];
+	bool             shared = false;
+
+	(void)user;
+	if (radiant_frame_msg_type(r->frame.ctrl_byte) == RADIANT_MSG_BROADCAST ||
+	    radiant_channel_type_get(channel) ==
+		    (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY) {
+		return true;
+	}
+	/* The guards of api_search_acquired_exchange(), repeated: a helper for
+	 * both would change builds without the option. The sweep's carrier is
+	 * not released while another channel searches
+	 * (api_search_release_carrier()). */
+	if (api_search_slot == channel) {
+		for (uint8_t o = 0u; o < API_CHANNELS; o++) {
+			shared = shared ||
+				 (o != channel &&
+				  radiant_channel_state_get(o) ==
+					  RADIANT_CH_STATE_SEARCHING);
+		}
+	}
+	if (!shared && r->t_sync_exact &&
+	    radiant_radio_now() +
+			    (radiant_time_t)radiant_radio_caps_get()->min_arm_lead_us <
+		    r->t_sync + (radiant_time_t)RADIANT_TRANSFER_OPENER_REPLY_US &&
+	    radiant_transfer_is_idle(&api_xfer[channel])) {
+		return true;
+	}
+	if (!c->passed) {
+		c->passed = true;
+		c->passed_since = r->t_sync;
+	} else if (r->t_sync - c->passed_since >= API_SEARCH_PAST_US) {
+		return true;
+	}
+	api_stats.acq_exchange_passed++;
+	return false;
+}
+#endif
+
 static const struct radiant_search_cbs api_search_cbs = {
 	.acquired = api_search_acquired,
 	.timeout = api_search_timeout,
 	.permit = api_search_permit,
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+	.takes = api_search_takes,
+#endif
 };
 
 /* Does the channel's network have a key installed? */
@@ -2549,6 +2616,9 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 	if (radiant_channel_id_get(ch, &id) != RADIANT_CH_OK) {
 		return;
 	}
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
+	api_ch[ch].passed = false;
+#endif
 
 	memset(&want, 0, sizeof(want));
 	want.device_number = id.device_number;
