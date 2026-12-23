@@ -196,9 +196,12 @@ struct eq_fwd_item {
  * down to one slot in four, so a member may hear every second, third or fourth
  * slot: with five parts in turn, and seven slots from pass to pass later, no such
  * step meets the same parts again and again, as it did with four.
- * A new copy (the next number) is made at a pass that begins EQ_FWD_COPY_MS after
- * the last. The age in it is the one it has when the next is made, so the
- * command is never older than it says, but for EQ_FWD_FLIGHT_MS on the way. */
+ * A new copy (the next number) is made at a pass of the command: the first, the
+ * first after the command was built again (a new session), and one that begins
+ * EQ_FWD_COPY_MS or more after that command's last copy. The age in it is the
+ * one it has EQ_FWD_COPY_MS later, so the command is never older than it says,
+ * but for EQ_FWD_FLIGHT_MS on the way. No part goes out later than
+ * EQ_FWD_FLIGHT_MS before the end of the press's life. */
 #define EQ_FWD_PAGE        62u
 #define EQ_FWD_DATA_PARTS  4u
 #define EQ_FWD_PARTS       5u

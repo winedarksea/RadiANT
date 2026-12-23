@@ -1682,6 +1682,58 @@ ZTEST(eq_fwd, test_parts_run_no_press_later_than_1000_ms)
 	}
 }
 
+/* The parts of a press end EQ_FWD_FLIGHT_MS before its 1000 ms are over, however
+ * often the kind or the controller asks for it again: the front refuses it then,
+ * and they would take the slots of a new press. */
+ZTEST(eq_fwd, test_parts_of_a_press_end_with_it)
+{
+	uint8_t page[8];
+	uint32_t handle;
+	int64_t t0;
+
+	for (int k = 0; k < 2; k++) {
+		struct radiant_act_proc *p;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		in_parts = true;
+		lose_down = k == 0;     /* never heard, or the end not answered */
+		p = press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		t0 = now;
+		while (k == 1 && pri.n.results < 2u) {
+			slot();
+		}
+		zassert_false(radiant_act_state_terminal(p->state));
+		lose_up = true;
+		slots_for(1000 - EQ_FWD_FLIGHT_MS - (now - t0));
+		zassert_true(parts_sent > 0);
+		parts_sent = 0;
+		slots_for(2500);
+		zassert_equal(parts_sent, 0, "%d: %d", k, parts_sent);
+		expect(p, RADIANT_ACT_FAILED, RADIANT_ACT_R_TIMEOUT);
+	}
+
+	/* and the controller's own way to send it again */
+	setup();
+	slots_for(12 * SLOT_MS);
+	{
+		static const uint8_t body[] = {
+			RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF,
+		};
+
+		zassert_true(eq_fwd_link.send(&pri, body, sizeof(body), 1000, &handle));
+	}
+	t0 = now;
+	zassert_true(eq_fwd_primary_part(&pri, now, page));
+	now = t0 + 1000 - EQ_FWD_FLIGHT_MS;
+	zassert_false(eq_fwd_primary_part(&pri, now, page));
+	zassert_false(eq_fwd_primary_busy(&pri));
+	pri.ctl.io.send(pri.ctl.io.user, pri.out[0].burst, handle);
+	zassert_true(eq_fwd_primary_busy(&pri));
+	zassert_false(eq_fwd_primary_part(&pri, now, page));
+	zassert_false(eq_fwd_primary_busy(&pri));
+}
+
 /* A front that is gone does not take the channel's own pages away for good:
  * after EQ_FWD_PASSES passes EQ_FWD_PASS_GAP slots of them follow each, and a
  * press that nobody answers ends. */

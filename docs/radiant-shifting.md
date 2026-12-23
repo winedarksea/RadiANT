@@ -799,11 +799,13 @@ slot is what it is with bursts.
 
 - **Any four parts give the command.** They may come from different passes, as
   long as they are of one copy.
-- **A copy** is one building of the command, with its tag. The primary makes a
-  new one, with the next number, at the first pass that begins 250 ms or
-  more after the last was made. The age in a copy is the one it will have at the
-  end of those 250 ms. So the command is never older than it says, except for
-  the 160 ms the primary allows for the way (section 3.6).
+- **A copy** is one building of the command, with its tag. Each command has its
+  own copies. The primary makes the first one, with the next number, when its
+  first pass begins, and a new one at each later pass that begins 250 ms or more
+  after that command's last copy, or after the command was built again for a new
+  session. The age in a copy is the one it will have at the end of those 250 ms. So
+  the command is never older than it says, except for the 160 ms the primary
+  allows for the way (section 3.6).
 - **The member** collects two copies side by side, for two commands in
   flight. It drops the parts of a copy 450 ms after the first of them.
 - **Slots.** Six passes of five parts go back to back. After that two slots of
@@ -811,7 +813,9 @@ slot is what it is with bursts.
   has its first six passes alone, because its counter is the lower and the member
   refuses it after the newer one. Then they take turns.
 - **The end.** A press still ends after 1000 ms. Its parts stop 160 ms before
-  that, as the member would refuse them.
+  that, always, as the member would refuse them. When no final answer has come
+  after 1000 ms, the primary sends nothing more. It waits 1 s longer for a late
+  answer, then reports *failed: timeout*.
 - **Nothing changes in security.** The member checks the whole command as it
   checks one that came as a burst. A forged part can spoil a copy, not make one.
 

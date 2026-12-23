@@ -187,7 +187,8 @@ static bool link_result(void *user, uint32_t handle, uint8_t *state,
 }
 
 /* The kind asks again (3.6, once after 1 s): the same procedure with its
- * age so far, resent until a terminal answer or its age is up. */
+ * age so far, resent until a terminal answer or its age is up. In parts nothing
+ * more is sent (part_end()): the kind only waits longer for the answer. */
 static bool link_retransmit(void *user, uint32_t handle)
 {
 	struct eq_fwd_primary *p = user;
@@ -710,11 +711,23 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 	return false;
 }
 
-/* For how long parts of a command are sent: what is on the way at the end still
- * has to arrive inside its maximum age. */
-static int64_t part_life(const struct eq_fwd_item *it)
+/* When the parts of a command end. A press: when the member begins to refuse it
+ * as too old (age_code_exact()), by the controller's record of it and not by
+ * it->t0, which starts again when the kind asks again for a press whose item is
+ * gone. */
+static int64_t part_end(const struct eq_fwd_primary *p, const struct eq_fwd_item *it)
 {
-	return it->own ? it->max_age_ms : it->max_age_ms - EQ_FWD_FLIGHT_MS;
+	if (it->own) {
+		return it->t0 + it->max_age_ms;
+	}
+	for (size_t i = 0; i < RADIANT_ACT_CTL_PROCS; i++) {
+		const struct radiant_act_ctl_proc *r = &p->ctl.procs[i];
+
+		if (r->used && r->counter == it->counter) {
+			return r->t0_ms + radiant_act_max_age_ms(r->max_age_code, 0u);
+		}
+	}
+	return it->t0;          /* forgotten there: over */
 }
 
 /* The command of out[i] is still to be sent; frees one that is over. */
@@ -729,7 +742,7 @@ static bool part_wanted(struct eq_fwd_primary *p, size_t i, int64_t now)
 	}
 	if ((radiant_act_ctl_result(&p->ctl, it->counter, &state, &reason) &&
 	     (!it->terminal_only || radiant_act_state_terminal(state))) ||
-	    now - it->t0 >= part_life(it)) {
+	    now >= part_end(p, it)) {
 		it->used = false;       /* the member has it, or too late */
 		return false;
 	}
@@ -740,7 +753,7 @@ static bool part_wanted(struct eq_fwd_primary *p, size_t i, int64_t now)
  * error when the command is over. */
 static int copy_make(struct eq_fwd_primary *p, struct eq_fwd_item *it, int64_t now)
 {
-	int64_t end = it->t0 + part_life(it);
+	int64_t end = part_end(p, it);
 	int64_t at = now + EQ_FWD_COPY_MS;
 	int err;
 
