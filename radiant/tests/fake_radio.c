@@ -2055,9 +2055,23 @@ static uint32_t lead_for(radiant_time_t end)
 	return g.caps.min_arm_lead_us;
 }
 
+/* A bounded window's: caps.min_arm_lead_rx_us where it is the shorter (ADR 0021
+ * decision 16). */
+static uint32_t lead_for_rx(radiant_time_t end)
+{
+	const uint32_t lead = lead_for(end);
+
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+	if (g.caps.min_arm_lead_rx_us != 0u && g.caps.min_arm_lead_rx_us < lead) {
+		return g.caps.min_arm_lead_rx_us;
+	}
+#endif
+	return lead;
+}
+
 static bool too_late(radiant_time_t t, radiant_time_t end)
 {
-	return t < g.now + (radiant_time_t)lead_for(end);
+	return t < g.now + (radiant_time_t)lead_for_rx(end);
 }
 
 /* The model behind fake_radio_arm_floor_us(), before the cap at the lead. */
@@ -2123,7 +2137,7 @@ static bool refuse_late_lead(radiant_time_t t, uint32_t lead)
 
 static bool refuse_late(radiant_time_t t, radiant_time_t end)
 {
-	return refuse_late_lead(t, lead_for(end));
+	return refuse_late_lead(t, lead_for_rx(end));
 }
 
 /* A transmit's: caps.min_arm_lead_tx_us where it is the shorter (EC plan 3a,
@@ -3047,7 +3061,7 @@ int radiant_radio_ed(const struct radiant_ed_req *req, uint32_t *op)
 		rc = RADIANT_RADIO_ENOTSUP;
 		goto refuse;
 	}
-	if (too_late(req->t_start, RADIANT_TIME_NEVER)) {
+	if (req->t_start < g.now + (radiant_time_t)lead_for(RADIANT_TIME_NEVER)) {
 		rc = RADIANT_RADIO_ETIME;
 		goto refuse;
 	}

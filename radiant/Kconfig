@@ -1398,6 +1398,27 @@ config RADIANT_GATE_MPSL_ADAPTIVE_LEAD
 	  Replaces the hand-set PLACE_LEAD_US=3000 / PLACE_MIN_US=2250 that a
 	  120 Hz master beside Bluetooth needed (radiant/docs/integration.md).
 
+config RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX
+	bool "MPSL gate: the short placement lead for a tracked window too"
+	depends on RADIANT_GATE_MPSL_ADAPTIVE_LEAD
+	select RADIANT_SCHED_RX_SHORT_LEAD
+	help
+	  ADR 0021 decision 16. A slave that tracks a 120 Hz master posts its
+	  next window one period (8.3 ms) ahead. On the full 24 ms placement
+	  lead it can be placed for every third or fourth slot at best, and
+	  after a transfer the slave is deaf for four or five slots, which is
+	  when the master answers. With this, a tracked window that the full
+	  lead would miss is placed on RADIANT_GATE_MPSL_SHORT_LEAD_US, as a
+	  transmit is. Not while a search is pending on any channel: the
+	  windows of a 120 Hz slave would leave it no air.
+
+	  The short lead is withdrawn with the transmit's, by a contending
+	  stack (OpenThread), and after 16 of these windows are refused in a
+	  row. The cost: the receiver and the crystal are on for a window in
+	  every slot of such a master, not in every third or fourth, and MPSL
+	  is asked for about 6 ms in each, so another stack finds less air
+	  that is not already taken.
+
 config RADIANT_GATE_MPSL_TX_GROW
 	bool "MPSL gate: place a transmit for its own air, grow it for its follow-on"
 	# No `depends on RADIANT_BACKEND_NRF_GATE_MPSL`, as RADIANT_GATE_MPSL_EXTEND.
@@ -1450,6 +1471,16 @@ config RADIANT_SCHED_TX_SHORT_LEAD
 	  caps.min_arm_lead_tx_us: when non-zero and below min_arm_lead_us, a
 	  transmit with no booking and no held reserve needs only that lead,
 	  and the gap in front of it is sized with it. Inert at 0.
+
+config RADIANT_SCHED_RX_SHORT_LEAD
+	bool "scheduler support for a shorter lead for fresh tracked windows"
+	depends on RADIANT_SCHED_TX_SHORT_LEAD
+	default n
+	help
+	  Selected by RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX. Compiles
+	  caps.min_arm_lead_rx_us: when non-zero and below min_arm_lead_us, a
+	  bounded receive that a full lead would cut or miss needs only that
+	  lead, unless a scan is pending. Inert at 0.
 
 config RADIANT_TRANSFER_BURST_ACK_RESERVE
 	bool "an inbound burst's acknowledgement reserves the next window's air"

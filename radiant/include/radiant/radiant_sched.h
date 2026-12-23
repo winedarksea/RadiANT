@@ -786,6 +786,11 @@ int radiant_sched_tick(void);
 radiant_time_t radiant_sched_recheck_at(void);
 
 const struct radiant_sched_stats *radiant_sched_stats_get(void);
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+/* The lead a tracked window posted now needs: caps.min_arm_lead_rx_us, or
+ * min_arm_lead_us while that is 0 or a scan is pending. */
+uint32_t radiant_sched_rx_lead_us(void);
+#endif
 void                          radiant_sched_stats_reset(void);
 
 #ifdef __cplusplus

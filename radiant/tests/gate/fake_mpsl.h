@@ -126,6 +126,8 @@ struct fake_backend_counts {
 	/* radiant_nrf_gate_set_tx_lead() (EC plan 3a adaptive lead). */
 	uint32_t tx_lead_us;
 	uint32_t tx_lead_sets;
+	/* radiant_nrf_gate_set_rx_lead() (ADR 0021 decision 16). */
+	uint32_t rx_lead_us;
 	/*
 	 * Assert 69:108: radiant_nrf_gate_radio_irq_unpend(). irq_unpend counts
 	 * calls; irq_unpend_cleared those that cleared a pending RADIO vector.

@@ -529,6 +529,50 @@ static radiant_time_t tx_lead(void)
 #define TX_LEAD(full) (full)
 #endif
 
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+/*
+ * The same for a bounded receive (ADR 0021 decision 16): caps.min_arm_lead_rx_us
+ * where the backend offers it. A slave of a 120 Hz master posts its next window
+ * 8.3 ms ahead, and on the full lead it lost three slots of four, and the
+ * master's answer after every transfer.
+ *
+ * Not while a scan is pending: with a window in every 8.3 ms slot no chunk fits
+ * between them, where on the full lead the scan has the slots the slave loses.
+ */
+static radiant_time_t rx_lead(void)
+{
+	const radiant_time_t l =
+		(s.caps != NULL) ? (radiant_time_t)s.caps->min_arm_lead_rx_us : 0u;
+
+	if (l == 0u || l >= arm_lead()) {
+		return arm_lead();
+	}
+	for (uint32_t k = 0u; k < RADIANT_SCHED_MAX_CHANNELS; k++) {
+		if (s.ch[k].kind == (uint8_t)SLOT_RX && s.ch[k].continuous) {
+			return arm_lead();
+		}
+	}
+	return l;
+}
+
+uint32_t radiant_sched_rx_lead_us(void)
+{
+	return (uint32_t)rx_lead();
+}
+
+/* The floor for a bounded receive that `earliest` (a full lead) would cut. */
+static radiant_time_t rx_floor(const struct sched_slot *sl, radiant_time_t earliest)
+{
+	if (sl->kind != (uint8_t)SLOT_RX || sl->continuous || sl->t_start >= earliest) {
+		return earliest;
+	}
+	return earliest - arm_lead() + rx_lead();
+}
+#define RX_FLOOR(sl, e) rx_floor((sl), (e))
+#else
+#define RX_FLOOR(sl, e) (e)
+#endif
+
 /*
  * Does this request fall inside the follow-on reserve the last completed
  * operation asked the backend to hold (an ACK reply, a queued command)? If so,
@@ -1375,7 +1419,7 @@ static radiant_time_t slot_earliest(const struct sched_slot *sl,
 	if (sl->kind == (uint8_t)SLOT_TX) {
 		return earliest - arm_lead() + tx_lead();
 	}
-	return earliest;
+	return RX_FLOOR(sl, earliest);
 #else
 	return in_reserve(sl) ? (earliest - arm_lead() + in_grant_lead())
 			      : earliest;
@@ -2384,7 +2428,7 @@ static enum step arm_rx_leader(uint8_t leader, radiant_time_t earliest,
 		return arm_rx_window(leader, slot_earliest(sl, earliest),
 				     t_min(limit, s.reserve_end));
 	}
-	return arm_rx_window(leader, earliest, limit);
+	return arm_rx_window(leader, RX_FLOOR(sl, earliest), limit);
 }
 
 static enum step arm_tx_op(uint8_t ch)

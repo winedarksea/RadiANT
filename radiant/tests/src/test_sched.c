@@ -3770,6 +3770,66 @@ ZTEST(radiant_sched, test_the_short_lead_leaves_slow_channels_alone)
 }
 #endif /* CONFIG_RADIANT_SCHED_TX_SHORT_LEAD */
 
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+/* ADR 0021 decision 16: a tracked window posted one 120 Hz period ahead, for ten
+ * slots, with or without a scan pending. Returns how many windows were armed. */
+static uint32_t fast_slave_run(uint16_t rx_lead_us, bool scan)
+{
+	uint32_t n = 0u;
+
+	arbitrated_leads();
+	fake_radio_caps_mut()->min_arm_lead_rx_us = rx_lead_us;
+	bring_up();
+	if (scan) {
+		struct radiant_sched_rx r;
+
+		rx_req_init(&r, radiant_frame_format(RADIANT_FRAME_CFG_SEARCH),
+			    search_filter, 8u, radiant_radio_now(),
+			    RADIANT_TIME_NEVER);
+		zassert_ok(radiant_sched_request_rx(3u, &r));
+	}
+	for (uint32_t k = 0u; k < TEST_120HZ_SLOTS; k++) {
+		const radiant_time_t open = radiant_radio_now() + TEST_120HZ_PERIOD_US;
+
+		post_track(1u, open, open + TEST_WINDOW_US);
+		zassert_ok(radiant_sched_tick());
+		fake_radio_advance_to(open + TEST_WINDOW_US + 100u);
+	}
+	for (uint32_t i = 0u; i < fake_radio_arm_count(); i++) {
+		const struct fake_radio_arm *a = fake_radio_arm(i);
+
+		n += (a->rc == RADIANT_RADIO_OK_RC &&
+		      a->t_close - a->t_open <= TEST_WINDOW_US) ? 1u : 0u;
+	}
+	return n;
+}
+
+ZTEST(radiant_sched, test_a_120hz_slave_keeps_its_slots_on_the_short_lead)
+{
+	zassert_equal(TEST_120HZ_SLOTS, fast_slave_run(TEST_TX_SHORT_LEAD_US, false));
+	zassert_equal(0u, log.missed_count[1], NULL);
+	zassert_equal(TEST_TX_SHORT_LEAD_US, radiant_sched_rx_lead_us(), NULL);
+	finish();
+}
+
+ZTEST(radiant_sched, test_a_120hz_slave_misses_its_slots_on_the_full_lead)
+{
+	/* The control. */
+	zassert_equal(0u, fast_slave_run(0u, false), NULL);
+	zassert_equal(radiant_radio_caps_get()->min_arm_lead_us,
+		      radiant_sched_rx_lead_us(), NULL);
+	finish();
+}
+
+ZTEST(radiant_sched, test_a_pending_scan_keeps_the_full_receive_lead)
+{
+	(void)fast_slave_run(TEST_TX_SHORT_LEAD_US, true);
+	zassert_equal(radiant_radio_caps_get()->min_arm_lead_us,
+		      radiant_sched_rx_lead_us(), "the short lead beside a scan");
+	finish();
+}
+#endif /* CONFIG_RADIANT_SCHED_RX_SHORT_LEAD */
+
 /* Eight sensors plus a continuous search, with the first pair swept across
  * the merge/serial-arm boundary. Compare the former 1960 us grant metadata
  * with the full 4150 us exchange: on a direct backend neither extends RX or

@@ -991,6 +991,14 @@ struct radiant_radio_caps {
 	 */
 	uint16_t min_arm_lead_tx_us;
 #endif
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+	/*
+	 * The same for a fresh bounded receive (ADR 0021 decision 16), for a
+	 * slave whose master's period is shorter than the placement lead. The
+	 * scheduler does not use it while a scan is pending.
+	 */
+	uint16_t min_arm_lead_rx_us;
+#endif
 };
 
 /*

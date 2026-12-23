@@ -183,7 +183,9 @@
 # 2026-12-22 (wip/ec-9r): 98, equipment.grid (the standby grid heard one slot in 30).
 # 2026-12-22 (wip/ec-9r): 100, remote.radio and remote.radio.multi (apps/remote's own main on a
 # simulated radio).
-min_scenarios: 100
+# 2026-12-22 (cassandra e9x1, wip/ec-9x): 101, radiant.gate.slrx (the gate with
+# CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX, ADR 0021 decision 16).
+min_scenarios: 101
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -841,7 +843,9 @@ min_scenarios: 100
 # leaves a wrong candidate. radiant.act +2 in both scenarios, equipment.grid +2, equipment.fwd
 # +1, equipment.glue +1 in both, remote.link +1, remote.radio 3 and remote.radio.multi 3 (new):
 # 32756 + 16.
-min_testcases: 32772
+# 2026-12-22 (cassandra e9x1, wip/ec-9x): a 120 Hz slave on the short lead:
+# radiant.api.booking +3, radiant.unit.mpsl_ext +3, radiant.gate.slrx 120, new: 32772 + 126.
+min_testcases: 32898
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1099,7 +1103,7 @@ min_cases.radiant.api: 220
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +3 (test_api.c: a 120 Hz master's slot after a burst, and its own burst's).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.booking: 225
+min_cases.radiant.api.booking: 228
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -2071,7 +2075,7 @@ min_cases.radiant.api.fast_offset: 231
 # 2026-12-22 (bluefin e9kq1, wip/ec-9j): +1 (test_sched.c: a burst sharing a booking has its air).
 # 2026-12-22 (bluefin e9m, wip/ec-9m): +2 (test_sched.c: a window before a burst, a neighbour in its air).
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_sched.c: a transmit that can wait gives way to an exchange).
-min_cases.radiant.unit.mpsl_ext: 1779
+min_cases.radiant.unit.mpsl_ext: 1782
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
@@ -2084,6 +2088,10 @@ min_cases.radiant.gate.ext: 122
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +1 (a burst takes over its beacon's request).
 min_cases.radiant.gate.txg: 118
+
+# radiant.gate.slrx (2026-12-22, wip/ec-9x): radiant.gate.txg with the short lead for
+# tracked windows, and its two cases.
+min_cases.radiant.gate.slrx: 120
 
 # equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM

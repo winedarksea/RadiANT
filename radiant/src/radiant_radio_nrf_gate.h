@@ -251,6 +251,10 @@ void radiant_nrf_gate_on_booking_due(void);
  * its own ARM_LEAD_US. Signal-safe: writes the caps struct only. */
 void radiant_nrf_gate_set_tx_lead(uint32_t us);
 #endif
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+/* The same for caps.min_arm_lead_rx_us (ADR 0021 decision 16). */
+void radiant_nrf_gate_set_rx_lead(uint32_t us);
+#endif
 
 /* ---------------------------------------------------------------------------
  * The other direction: what a gate calls back into radiant_radio_nrf.c.

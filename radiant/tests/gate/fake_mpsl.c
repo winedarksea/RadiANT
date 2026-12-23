@@ -411,3 +411,10 @@ void radiant_nrf_gate_set_tx_lead(uint32_t us)
 	b.tx_lead_sets++;
 }
 #endif
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+void radiant_nrf_gate_set_rx_lead(uint32_t us)
+{
+	b.rx_lead_us = us;
+}
+#endif

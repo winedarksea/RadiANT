@@ -293,6 +293,10 @@ struct next_grant {
 	/* A transmit placed with less notice than PLACE_MIN_US, on the short lead
 	 * (EC plan 3a). Its refusals count toward withdrawing that lead. */
 	bool           short_notice;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+	/* It is a tracked window (ADR 0021 decision 16). */
+	bool           short_rx;
+#endif
 #endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 	/* A transmit placed for its own air only (RADIANT_GATE_MPSL_TX_GROW): the
@@ -656,6 +660,10 @@ static struct {
 	uint32_t sl_placed;
 	uint32_t sl_blocked;
 	uint32_t sl_withdrawn;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+	uint32_t slrx_placed;
+	uint32_t slrx_blocked;
+#endif
 #endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_TX_GROW)
 	/* Transmits placed for their own air, the follow-on asked for at START
@@ -1106,10 +1114,27 @@ BUILD_ASSERT(ELASTIC_FLOOR_US > END_MARGIN_EXTEND_US,
 BUILD_ASSERT(SHORT_LEAD_US < PLACE_LEAD_US,
 	     "RADIANT_GATE_MPSL_SHORT_LEAD_US must be below PLACE_LEAD_US, or "
 	     "RADIANT_GATE_MPSL_ADAPTIVE_LEAD does nothing");
+/* What may be placed on it: a transmit, and with
+ * RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX a tracked window. */
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+#define SHORT_LEAD_OP(op, elastic) ((op) == GATE_OP_TX || !(elastic))
+#else
+#define SHORT_LEAD_OP(op, elastic) ((op) == GATE_OP_TX)
+#endif
 #define SL_BLOCK_RUN_OFF 4u
 #define SL_OFF_US        2000000u
 static bool           sl_on;
 static uint32_t       sl_run;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+/*
+ * A tracked window on the short lead (ADR 0021 decision 16). Its request is
+ * several times as long as a transmit's, so BLE events refuse more of them at
+ * any notice, and a run of four is no sign of a stack that needs long notice.
+ * Counted apart, as EL_BLOCK_RUN_CONTENDED is for scan chunks.
+ */
+#define SLRX_BLOCK_RUN_OFF 16u
+static uint32_t       slrx_run;
+#endif
 static radiant_time_t sl_retry_at;
 
 /* From a signal, so no kernel call: writes the caps struct and nothing else. */
@@ -1118,11 +1143,17 @@ static void sl_publish(void)
 	radiant_nrf_gate_set_tx_lead((sl_on && SHORT_LEAD_US < PLACE_LEAD_US)
 					     ? SHORT_LEAD_US + HEAD_MARGIN_US
 					     : 0u);
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+	radiant_nrf_gate_set_rx_lead(sl_on ? SHORT_LEAD_US + HEAD_MARGIN_US : 0u);
+#endif
 }
 
 static void sl_withdraw(void)
 {
 	sl_run = 0u;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+	slrx_run = 0u;
+#endif
 	sl_retry_at = radiant_radio_now() + (radiant_time_t)SL_OFF_US;
 	if (sl_on) {
 		sl_on = false;
@@ -1929,6 +1960,9 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
 		if (s->ng.short_notice) {
 			sl_run = 0u;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+			slrx_run = 0u;
+#endif
 		}
 #endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS)
@@ -2342,6 +2376,15 @@ static mpsl_timeslot_signal_return_param_t *on_signal(
 		/* Answered, and refused. See struct sess::mpsl_owes. */
 		s->mpsl_owes = false;
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+		if (signal == MPSL_TIMESLOT_SIGNAL_BLOCKED && s->ng.short_notice &&
+		    s->ng.short_rx) {
+			stats.slrx_blocked++;
+			if (++slrx_run >= SLRX_BLOCK_RUN_OFF) {
+				sl_withdraw();
+			}
+		} else
+#endif
 		if (signal == MPSL_TIMESLOT_SIGNAL_BLOCKED && s->ng.short_notice) {
 			stats.sl_blocked++;
 			if (++sl_run >= SL_BLOCK_RUN_OFF) {
@@ -2775,6 +2818,10 @@ static void gate_stats_fn(struct k_work *w)
 		LOG_INF("D2SL on=%u placed=%u blocked=%u withdrawn=%u",
 			(unsigned)sl_on, stats.sl_placed, stats.sl_blocked,
 			stats.sl_withdrawn);
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+		LOG_INF("D2SLRX placed=%u blocked=%u", stats.slrx_placed,
+			stats.slrx_blocked);
+#endif
 #endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_EXTEND)
 		LOG_INF("D2XT asked=%u ok=%u failed=%u capped=%u late=%u txg=%u",
@@ -2861,6 +2908,9 @@ int gate_init(void)
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
 	sl_on = true;
 	sl_run = 0u;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+	slrx_run = 0u;
+#endif
 	sl_retry_at = 0u;
 	sl_publish();
 #endif
@@ -3247,7 +3297,7 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		}
 #endif
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
-		if (op == GATE_OP_TX) {
+		if (SHORT_LEAD_OP(op, extendable)) {
 			sl_poll(now);
 			if (sl_on && SHORT_MIN_US < place_min) {
 				place_min = SHORT_MIN_US;
@@ -3327,9 +3377,18 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		s->ng.ext_lead_us = (uint32_t)follow_on_us + EXT_LEAD_SLACK_US;
 	}
 #if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD)
-	if (op == GATE_OP_TX && start < now + (radiant_time_t)PLACE_MIN_US) {
+	if (SHORT_LEAD_OP(op, extendable) &&
+	    start < now + (radiant_time_t)PLACE_MIN_US) {
 		s->ng.short_notice = true;
-		stats.sl_placed++;
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+		s->ng.short_rx = (op != GATE_OP_TX);
+		if (s->ng.short_rx) {
+			stats.slrx_placed++;
+		} else
+#endif
+		{
+			stats.sl_placed++;
+		}
 	}
 #endif
 

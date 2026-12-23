@@ -654,9 +654,11 @@ ZTEST(radiant_gate_d2, test_d2_the_elastic_lead_starts_open)
 		      "the published lead must include the head margin");
 
 	/* A tracked window at 3 ms of notice is too near; a scan chunk is not. */
+#if !defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
 	zassert_equal(GATE_DENIED,
 		      gate_acquire(GATE_OP_RX, now + 3000u, now + 4000u, 0u,
 				   RADIANT_GATE_PRIO_HIGH), NULL);
+#endif
 	zassert_equal(GATE_PENDING,
 		      gate_acquire(GATE_OP_RX, now + 3000u, now + 43000u, 0u,
 				   RADIANT_GATE_PRIO_NORMAL), NULL);

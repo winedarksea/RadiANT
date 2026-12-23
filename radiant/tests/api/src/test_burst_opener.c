@@ -69,6 +69,8 @@ static struct {
 } m;
 
 static uint32_t op_ev_seen;
+/* Another channel's frames, a master of this device. */
+static uint32_t op_own_tx;
 static uint8_t  op_blk[2][8];
 static uint8_t  op_next;
 static uint8_t  op_blks;
@@ -169,10 +171,44 @@ static void op_feed(void)
 	}
 }
 
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+/* The MPSL gate's leads (ADR 0021 decision 16): PLACE_LEAD 24000 or SHORT_LEAD
+ * 3000, + HEAD_MARGIN 250 + ARM_LEAD 328. */
+#define FS_LEAD  24578u
+#define FS_SHORT 3578u
+static bool fs_on;
+
+/* What the gate's grant holds: the armed operation's air and the follow-on it
+ * asked for, every extension granted. */
+static void fs_hold(void)
+{
+	const struct fake_radio_arm *a = NULL;
+	radiant_time_t               held;
+
+	if (!fs_on) {
+		return;
+	}
+	for (uint32_t i = fake_radio_arm_count(); i > 0u && a == NULL; i--) {
+		a = (fake_radio_arm(i - 1u)->rc == RADIANT_RADIO_OK_RC) ?
+			    fake_radio_arm(i - 1u) : NULL;
+	}
+	if (a == NULL) {
+		return;
+	}
+	held = ((a->kind == FAKE_RADIO_ARM_TX) ? a->t_sync_at : a->t_close) +
+	       a->follow_on_us;
+	fake_radio_set_held_until((a->follow_on_us != 0u && radiant_radio_now() < held) ?
+					  held : 0u);
+}
+#endif
+
 static void op_step(void)
 {
 	const radiant_time_t d = m.beacon - OP_LOOK;
 
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+	fs_hold();
+#endif
 	if (fake_radio_next_due() <= d) {
 		(void)fake_radio_step();
 	} else {
@@ -183,7 +219,13 @@ static void op_step(void)
 		const struct fake_radio_event *e = fake_radio_event(op_ev_seen);
 
 		if (e->kind == FAKE_RADIO_ARM_TX && e->status == RADIANT_RADIO_STATUS_OK) {
-			op_hears(fake_radio_arm_for_op(e->op)->body[1], e->t_sync);
+			const struct fake_radio_arm *a = fake_radio_arm_for_op(e->op);
+
+			if (a->addr[2] != (uint8_t)OP_DEV) {
+				op_own_tx++;
+				continue;
+			}
+			op_hears(a->body[1], e->t_sync);
 		}
 	}
 	(void)radiant_event_drain(0u);
@@ -427,3 +469,144 @@ ZTEST(api, test_opener_a_close_ends_both_bursts)
 	zassert_equal(1u, op_events(RADIANT_WIRE_EVENT_TRANSFER_RX_FAILED));
 	zassert_ok(radiant_ant_channel_unassign(OP_CH));
 }
+
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+#define FS_SLOTS   48u
+#define FS_OWN_CH  1u
+#define FS_OWN_DEV 14351u
+
+/* From here the backend is the MPSL gate's, with or without the short receive
+ * lead, and the slave has run on it for a while. */
+static void fs_gate(uint16_t rx_lead)
+{
+	struct radiant_radio_caps *c = fake_radio_caps_mut();
+
+	fake_radio_allow_inside_lead(true);
+	c->min_arm_lead_us = FS_LEAD;
+	c->min_arm_lead_in_grant_us = 328u;
+	c->min_arm_lead_elastic_us = FS_SHORT;
+	c->min_arm_lead_tx_us = FS_SHORT;
+	c->min_arm_lead_rx_us = rx_lead;
+	c->max_window_us = 93000u;
+	c->booking = true;
+	c->follow_on_held_only = true;
+	fake_radio_book_arbiter(250u, 1000u);
+	fs_on = true;
+}
+
+/* A fresh stack on a fresh radio, so that two runs compare. */
+static void fs_open(void)
+{
+	k_sched_lock();
+	fake_radio_caps_preset_nrf();
+	k_sched_unlock();
+	(void)radiant_ant_stack_reset();
+	k_sched_lock();
+	fake_radio_reset();
+	(void)radiant_radio_init(radiant_sched_radio_cbs(), NULL);
+	(void)radiant_radio_enable();
+	k_sched_unlock();
+	op_open("b");
+}
+
+static void fs_done(void)
+{
+	fs_on = false;
+	fake_radio_set_held_until(0u);
+	op_close();
+	zassert_ok(radiant_ant_channel_unassign(OP_CH));
+}
+
+/* Of FS_SLOTS beacons, those the slave heard. */
+static uint32_t fs_heard(uint32_t slots)
+{
+	const uint32_t before = fake_radio_stats()->air_delivered;
+
+	op_run(m.slot + slots - 1u);
+	return fake_radio_stats()->air_delivered - before;
+}
+
+/* The measured fault: a slave of a 120 Hz master heard a slot in three or four. */
+ZTEST(api, test_fast_slave_hears_every_slot_on_the_short_lead)
+{
+	uint32_t n[2];
+
+	for (uint32_t k = 0u; k < 2u; k++) {
+		fs_open();
+		fs_gate((k == 0u) ? 0u : FS_SHORT);
+		op_run(m.slot + 8u);
+		n[k] = fs_heard(FS_SLOTS);
+		fs_done();
+	}
+	TC_PRINT("of %u slots: %u on the full lead, %u on the short one\n", FS_SLOTS,
+		 n[0], n[1]);
+	zassert_true(n[0] <= FS_SLOTS / 3u, "%u on the full lead", n[0]);
+	zassert_true(n[1] >= FS_SLOTS - 1u, "%u on the short lead", n[1]);
+}
+
+/* The slave's burst ends in one slot, and the master's answer opens two later. */
+ZTEST(api, test_fast_slave_answers_the_opener_after_its_own_burst)
+{
+	uint32_t answered[2];
+
+	for (uint32_t k = 0u; k < 2u; k++) {
+		fs_open();
+		fs_gate((k == 0u) ? 0u : FS_SHORT);
+		op_run(m.slot + 8u);
+		op_burst(2u);
+		while (m.p0_heard == 0u) {
+			op_step();
+		}
+		m.script = "bBb";
+		m.slot = 0u;
+		op_run(3u);
+		zassert_equal(1u, api_ev_xfer_ok[OP_CH], "the slave's burst");
+		zassert_equal(1u, m.opened);
+		answered[k] = m.answered;
+		fs_done();
+	}
+	zassert_equal(0u, answered[0], "answered on the full lead");
+	zassert_equal(1u, answered[1], "not answered on the short lead");
+}
+
+/* A 120 Hz master of this device beside it, its beacon `off` after the tracked
+ * one: on the short lead the slave hears its master from about +4.5 to +7.3 ms.
+ * Nearer behind the window, the beacon's own lead takes the slot, on either lead.
+ * The master loses nothing. */
+ZTEST(api, test_fast_slave_leaves_its_own_masters_slots_alone)
+{
+	static const uint16_t offs[] = {2100u, 4900u, 6900u};
+
+	for (uint32_t i = 0u; i < ARRAY_SIZE(offs); i++) {
+		uint32_t heard, sent;
+
+		fs_open();
+		while (radiant_radio_now() < m.last + offs[i]) {
+			fake_radio_advance_to(MIN(m.last + offs[i], fake_radio_next_due()));
+			if (fake_radio_next_due() <= radiant_radio_now()) {
+				(void)fake_radio_step();
+			}
+		}
+		zassert_ok(radiant_ant_channel_assign(
+			FS_OWN_CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER, 0u, 0u));
+		zassert_ok(radiant_ant_channel_id_set(FS_OWN_CH, FS_OWN_DEV, OP_DEVTYPE,
+						     OP_TT));
+		zassert_ok(radiant_ant_channel_period_set(FS_OWN_CH, OP_COUNTS));
+		zassert_ok(radiant_ant_channel_radio_freq_set(FS_OWN_CH, OP_RF));
+		zassert_ok(radiant_ant_channel_open(FS_OWN_CH));
+		fs_gate(FS_SHORT);
+		op_run(m.slot + 12u);
+		sent = op_own_tx;
+		heard = fs_heard(24u);
+		sent = op_own_tx - sent;
+		TC_PRINT("+%u us: heard %u, sent %u of 24\n", offs[i], heard, sent);
+		zassert_true(sent >= 23u, "+%u us: own slots %u", offs[i], sent);
+		if (offs[i] > 4500u) {
+			zassert_true(heard >= 23u, "+%u us: heard %u", offs[i], heard);
+		}
+		(void)radiant_ant_channel_close(FS_OWN_CH);
+		fs_done();
+		(void)radiant_ant_channel_unassign(FS_OWN_CH);
+	}
+}
+#endif /* CONFIG_RADIANT_SCHED_RX_SHORT_LEAD */

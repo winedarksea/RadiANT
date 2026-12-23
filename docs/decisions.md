@@ -1183,6 +1183,27 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      With decision 14 in the stick, 9 of 186. Beside a Bluetooth connection, idle
      to 50 writes/s, every one of 54 commands was answered. **Not tested:** a long
      run.
+  16. **PROPOSED 2026-12-22, not approved:** a tracked window may be placed on the
+     short lead too, in `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX` (default n).
+     A slave of a 120 Hz master posts its next window one period, 8.3 ms, ahead,
+     and the gate wants 24.6 ms for a receive. So it hears one slot in three at
+     the best, and after a transfer of its own it is deaf for four or five slots.
+     That is when the master answers, two slots later. With the option a window
+     that the full lead would cut or miss needs 3.6 ms, as a transmit does, and
+     the slot after a transfer is chosen with the same lead.
+     Not while any channel searches: windows in every 8.3 ms slot would leave the
+     search no air, so then the full lead stays. Sixteen refused windows in a row
+     withdraw the short lead for both, for two seconds, and so does a contending
+     stack such as Thread. Four in a row, the transmit's limit, says little here:
+     a window's request is several times longer, and Bluetooth refuses more of
+     them at any notice.
+     The cost: the receiver and the crystal run in every slot of such a master
+     instead of one in three, and MPSL is asked for about 6 ms of each 8.3 ms, so
+     another stack finds less free air. What Bluetooth has already placed still
+     wins. Not solved: a device that is also a 120 Hz master, with its own beacon
+     less than about 4.5 ms after the tracked one, hears nothing on either lead,
+     since the beacon's lead then takes the window's slot. Simulated only
+     (evidence file). **Not tested** on air.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own

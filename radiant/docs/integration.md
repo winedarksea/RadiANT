@@ -134,6 +134,11 @@ alternatives: with `ADAPTIVE_LEAD`, leave `PLACE_LEAD_US` above
 `SHORT_LEAD_US` (the build refuses a short lead at or above the full one, where it
 would do nothing).
 
+A slave of a 120 Hz master has the same trouble with its windows: on the default lead
+it hears one slot in three at the best. `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y`
+places those on the short lead too, except while a channel searches (proposed, ADR
+0021 decision 16; not tested on air).
+
 A Bluetooth advertiser still refuses some of those slots: its events are in MPSL's
 timeline an advertising interval ahead, and MPSL refuses a timeslot request whole
 if any of it meets one. A listening master's request is mostly follow-on (the

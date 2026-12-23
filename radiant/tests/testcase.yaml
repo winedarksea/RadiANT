@@ -147,6 +147,7 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_SCHED_HELD_RESERVE=y
       - CONFIG_RADIANT_SCHED_TX_SHORT_LEAD=y
+      - CONFIG_RADIANT_SCHED_RX_SHORT_LEAD=y
       - CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y
 
   # The same suites with the 0xF7 diagnostic counters COMPILED IN

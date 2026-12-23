@@ -75,3 +75,19 @@ tests:
       - CONFIG_RADIANT_GATE_MPSL_EXTEND=y
       - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y
       - CONFIG_RADIANT_GATE_MPSL_TX_GROW=y
+  radiant.gate.slrx:
+    # ADR 0021 decision 16: radiant.gate.txg plus
+    # CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX (default n), the short lead for
+    # tracked windows. The test_slrx_* cases of test_gate_xt.c exist only here.
+    tags:
+      - radiant
+      - mpsl
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_GATE_MPSL_EXTEND=y
+      - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y
+      - CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y
+      - CONFIG_RADIANT_GATE_MPSL_TX_GROW=y

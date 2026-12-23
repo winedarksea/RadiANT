@@ -907,6 +907,14 @@ void radiant_nrf_gate_set_tx_lead(uint32_t us)
 }
 #endif
 
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX) && defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
+void radiant_nrf_gate_set_rx_lead(uint32_t us)
+{
+	radiant_nrf_caps.min_arm_lead_rx_us =
+		(us != 0u) ? (uint16_t)(ARM_LEAD_US + us) : 0u;
+}
+#endif
+
 /*
  * t_sync is the instant the last address bit reached the antenna. EVENTS_ADDRESS
  * differs from that by demodulator delay, filter latency and capture offset: a

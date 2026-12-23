@@ -1529,6 +1529,12 @@ static uint32_t api_own_slot_lead_us(uint8_t ch, const struct radiant_radio_caps
 {
 	const uint32_t tx = caps->min_arm_lead_tx_us;
 
+#if defined(CONFIG_RADIANT_SCHED_RX_SHORT_LEAD)
+	/* A slave's window may have a shorter one too (decision 16). */
+	if (!radiant_channel_is_master(ch)) {
+		return radiant_sched_rx_lead_us();
+	}
+#endif
 	return (tx != 0u && tx < caps->min_arm_lead_us && radiant_channel_is_master(ch))
 		       ? tx
 		       : caps->min_arm_lead_us;

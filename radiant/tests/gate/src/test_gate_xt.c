@@ -539,8 +539,10 @@ ZTEST(radiant_gate_xt, test_the_short_lead_is_published_at_init)
 
 ZTEST(radiant_gate_xt, test_only_a_transmit_is_placed_on_the_short_lead)
 {
+#if !defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
 	zassert_equal(GATE_DENIED, place_at(GATE_OP_RX, SHORT_LEAD_US),
 		      "a window was placed on the transmit lead");
+#endif
 	zassert_equal(GATE_PENDING, place_at(GATE_OP_TX, SHORT_LEAD_US),
 		      "a transmit was refused on its short lead");
 	gate_probe_xt_read(&x);
@@ -610,6 +612,46 @@ ZTEST(radiant_gate_xt, test_a_run_of_refusals_withdraws_the_short_lead)
 	k_msleep(WORK_MS);
 	assert_invariant();
 }
+
+#if defined(CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX)
+/* ADR 0021 decision 16: a tracked window on the short lead. */
+static void short_rx_blocked(void)
+{
+	gate_probe_refresh_anchor(0u);
+	zassert_equal(GATE_PENDING, place_at(GATE_OP_RX, SHORT_LEAD_US), NULL);
+	k_msleep(SHORT_WORK_MS);
+	(void)fake_mpsl_signal(MPSL_TIMESLOT_SIGNAL_BLOCKED);
+	k_msleep(WORK_MS);
+}
+
+ZTEST(radiant_gate_xt, test_slrx_a_tracked_window_is_placed)
+{
+	zassert_equal(SHORT_LEAD_US + HEAD_US, fake_backend()->rx_lead_us, NULL);
+	short_rx_blocked();
+	gate_probe_refresh_anchor(0u);
+	zassert_equal(GATE_DENIED, place_at(GATE_OP_RX, SHORT_MIN_US), NULL);
+	gate_probe_xt_read(&x);
+	zassert_equal(0u, x.sl_placed, "a window counted as a transmit");
+	assert_invariant();
+}
+
+ZTEST(radiant_gate_xt, test_slrx_sixteen_refusals_withdraw_it)
+{
+	for (uint32_t i = 0u; i < 15u; i++) {
+		short_rx_blocked();
+	}
+	gate_probe_xt_read(&x);
+	zassert_true(x.sl_on, "withdrawn too early");
+	short_rx_blocked();
+	gate_probe_xt_read(&x);
+	zassert_false(x.sl_on, "sixteen refusals did not withdraw it");
+	zassert_equal(0u, fake_backend()->rx_lead_us, NULL);
+	zassert_equal(0u, fake_backend()->tx_lead_us, NULL);
+	gate_probe_refresh_anchor(0u);
+	zassert_equal(GATE_DENIED, place_at(GATE_OP_RX, SHORT_LEAD_US), NULL);
+	assert_invariant();
+}
+#endif /* CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX */
 
 #if defined(CONFIG_RADIANT_GATE_MPSL_D2)
 ZTEST(radiant_gate_xt, test_a_contended_elastic_lead_withdraws_the_short_lead)
