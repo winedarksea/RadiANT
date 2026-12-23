@@ -189,7 +189,9 @@
 # after a crash or a hang).
 # 2026-12-23 (cassandra e11bf, wip/ec-11b): 104, radiant.unit.held_retry and radiant.api.held_past (the
 # options of ADR 0021 decisions 17 and 18).
-min_scenarios: 104
+# 2026-12-23 (cassandra e11r1, wip/ec-11e): 103, radiant.gate.slrun (the gate with
+# CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16).
+min_scenarios: 105
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -872,7 +874,9 @@ min_scenarios: 104
 # with a floor; radiant.unit.held_retry 1784 and radiant.api.held_past 230, new: 32997 + 2029.
 # 2026-12-23 (cassandra e11e, wip/ec-11e): forwarded commands in broadcast parts, equipment.fwd +5:
 # 35026 + 5.
-min_testcases: 35031
+# parts that add up whichever slots the member hears: equipment.fwd +3, radiant.gate.slrun 118 (new):
+# 35031 + 121.
+min_testcases: 35152
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2143,6 +2147,10 @@ min_cases.radiant.gate.txg: 118
 # tracked windows, and its two cases.
 min_cases.radiant.gate.slrx: 120
 
+# radiant.gate.slrun (2026-12-23, wip/ec-11e): radiant.gate.txg with
+# CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16.
+min_cases.radiant.gate.slrun: 118
+
 # equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM
 # records across a power cycle, the retained session block - with the stub kind.
@@ -2216,7 +2224,8 @@ min_cases.equipment.glue.l4_all: 34
 # +1, a forwarded press lives 1000 ms at most.
 # 2026-12-23 (wip/ec-11e): +5, forwarded commands as page 62 parts: beside a third slave, of
 # several passes, of two copies, the 1000 ms, the slots left to the channel.
-min_cases.equipment.fwd: 101
+# +3, parts that reach a member hearing one slot in n, of a slow primary, of two commands at once.
+min_cases.equipment.fwd: 104
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.

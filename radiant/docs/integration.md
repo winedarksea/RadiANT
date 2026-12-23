@@ -129,7 +129,11 @@ Or, pending its bench check (EC plan 3a, bench block B0), let the gate pick:
 `CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y` places only transmits on a 3 ms lead
 (`CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_US`) and leaves every other request on the
 default. If MPSL refuses four short-notice transmits in a row, or the scan lead goes
-contended, the gate goes back to the full lead for two seconds. The two recipes are
+contended, the gate goes back to the full lead for two seconds. At 120 Hz four
+slots are 33 ms, about one 30 ms Bluetooth scan window, and on the full lead such a
+master sends one slot in four. `CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN` sets the
+number (default 4; 16 is proposed for a 120 Hz master beside Bluetooth, simulated
+only). The two recipes are
 alternatives: with `ADAPTIVE_LEAD`, leave `PLACE_LEAD_US` above
 `SHORT_LEAD_US` (the build refuses a short lead at or above the full one, where it
 would do nothing).

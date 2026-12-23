@@ -768,49 +768,75 @@ member's choice of slot), `apps/equipment/src/eq_fwd.c` (the lock,
 `EQ_FWD_SKIP_MS`), `CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`; tests
 in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
 
-### 3.6.2 Forwarding while others listen (proposed)
+### 3.6.2 Forwarding while others listen
 
-*(2026-12-23. A proposal, for the owner to decide. The reference has it as an
-option that is off by default, `CONFIG_EQUIPMENT_SHIFTING_RELAY`. First bench
-run, both gear changers beside Bluetooth and a real lever that acknowledges: 26
-of 30 front presses were run, against 0 of 30 with bursts.)*
+*(Adopted by the owner on 2026-12-23, ruling 110, on condition that the format
+below passes the bench. Only its first version, with four parts, has been on
+air. In the reference it is `CONFIG_EQUIPMENT_SHIFTING_RELAY`, off by default.)*
 
 **The problem.** The primary's channel is an independent ANT channel. Every
 two-way slave that follows it acknowledges a burst, not only the one the burst
 is for. So the member and a lever that follows the same channel send their
 acknowledgements at the same instant, and they collide at the primary. It
 hears none, repeats the first packet and gives up, and the member never gets
-the rest. On the bench (2026-12-23) 2 of 60 front presses were run with a real
-lever; with a lever changed not to acknowledge these bursts it was 51 of 60.
-Any third slave does the same: a head unit too, on a stock ANT chip. One that
-is much stronger or weaker at the primary than the member can go unnoticed.
+the rest. On the bench (2026-12-23) 1 of 60 front presses was run with a
+real lever, and 0 of 30 later the same day. Any third slave does the same: a
+head unit too, on a stock ANT chip. One that is much stronger or weaker at the
+primary than the member can go unnoticed.
 
-**The proposal.** The primary sends the 24 bytes of the command (actuator
-section 14.1, unchanged: slot, session check, counter, age, tag) as four
+**The rule.** The primary sends the 24 bytes of the command (actuator
+section 14.1, unchanged: slot, session check, counter, age, tag) as five
 broadcasts, page 62, and repeats them until the member answers. A broadcast is
 not acknowledged, so any number may listen. The member's answer in the reply
-slot is what it is today.
+slot is what it is with bursts.
 
 | Byte | Page 62 |
 |---|---|
 | 0 | 62 |
-| 1 | Bits 0-1: the part, 0-3. Bits 2-3: 0; a page with another value is ignored. Bits 4-7: the copy's number |
-| 2-7 | Bytes 6 x part to 6 x part + 5 of the command |
+| 1 | Bits 0-2: the part, 0-4. Bit 3: 0. A page with another value is ignored. Bits 4-7: the copy's number |
+| 2-7 | Parts 0-3: bytes 6 x part to 6 x part + 5 of the command. Part 4: the exclusive or of parts 0-3 |
 
-- **A copy** is one building of the command, with its age and tag. Parts of
-  one copy may come from different passes. A receiver drops the parts it holds
-  when the copy's number changes, or 160 ms after the first of them.
-- The primary makes a new copy, with the next number, at the first pass that
-  begins 90 ms or more after the last copy was made. So the age in it is never
-  older than the 160 ms the primary allows for (section 3.6).
-- **Slots.** Eight passes go back to back. After that three slots of the
-  channel's own pages follow each pass. A press ends after 1000 ms, as before.
+- **Any four parts give the command.** They may come from different passes, as
+  long as they are of one copy.
+- **A copy** is one building of the command, with its tag. The primary makes a
+  new one, with the next number, at the first pass that begins 250 ms or
+  more after the last was made. The age in a copy is the one it will have at the
+  end of those 250 ms. So the command is never older than it says, except for
+  the 160 ms the primary allows for the way (section 3.6).
+- **The member** collects two copies side by side, for two commands in
+  flight. It drops the parts of a copy 450 ms after the first of them.
+- **Slots.** Six passes of five parts go back to back. After that two slots of
+  the channel's own pages follow each pass. Of two commands in flight the older
+  has its first six passes alone, because its counter is the lower and the member
+  refuses it after the newer one. Then they take turns.
+- **The end.** A press still ends after 1000 ms. Its parts stop 160 ms before
+  that, as the member would refuse them.
 - **Nothing changes in security.** The member checks the whole command as it
   checks one that came as a burst. A forged part can spoil a copy, not make one.
 
+**Why five parts.** Beside Bluetooth either radio can lose three slots in four
+for seconds (see below). With four parts in turn, a member that hears every
+second or fourth slot meets the same parts again and again and never has the
+whole command. Five parts, and seven slots from pass to pass later, have no
+factor in common with either step.
+
+**Bench, first version (four parts):** 23 of 25 presses, and 21 of 25 with an
+ANT stick listening too. The median was 390 ms. At every miss the primary had
+got only 7 passes out in the 1000 ms, where 120 slots a second have room for
+30. Simulation gives the same picture when the primary's MPSL gate withdraws
+its short lead (`CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD`), after Bluetooth has
+refused four of its slots in a row: for two seconds it sends one slot in four.
+What refused them on the bench is not measured.
+
+SIMTABLE
 **What a listener can do.** A device that only listens to a gear changer
 SHOULD open a receive-only slave channel, which never acknowledges. A lever
 cannot: it sends on the same channel.
+
+**Grouping a second front.** The commands of the forwarding link itself
+(Request Control, Set Role) go by page 62 too. The steps of a grouping do not:
+the primary sends them as a slave on the new front's own channel, which no other
+member follows.
 
 **The same fault the other way is not solved by this.** The primary's tagged
 answers to a lever (actuator section 14.3) are bursts too, and the member
