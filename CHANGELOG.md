@@ -52,7 +52,9 @@ reads.
   the two are grouped by their buttons
   (`CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR`). A grouping that fails removes
   its slot from the front again, and one that replaces another removes the
-  old slot, at the next grouping when the front did not answer.
+  old slot, at the next grouping when the front did not answer. A grouped
+  front beacons at the standby rate while it is awake too, so that it hears
+  the rear and answers it wherever its own slots lie.
 
 - The MQTT bridge as an Equipment Component controller
   (`apps/dongle_thread/ecomp.conf`, `CONFIG_ANT_DONGLE_ECOMP_CONTROL`): a

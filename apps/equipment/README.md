@@ -188,7 +188,10 @@ own channel in place of a slot's broadcast; the front, following that
 channel, answers in the reply slot (page 48, the tagged page 33, its page
 1 and 2). The rear's own Request Control and Set Role go in at most 60 slots
 a try, with a growing wait while the front does not answer (`EQ_FWD_OWN_SLOTS`
-and the times after it in `src/eq_fwd.h`). `shifting_leader.conf` (`EQUIPMENT_SHIFTING_LEADER`) adds the
+and the times after it in `src/eq_fwd.h`). While the rear has a slot on it,
+the front sends its own beacon in one slot of 30, awake too: two 120 Hz grids
+on one radio get in each other's way at about half of the offsets
+(`docs/radiant-shifting.md` 5.1.1, `eq_glue_every()`). `shifting_leader.conf` (`EQUIPMENT_SHIFTING_LEADER`) adds the
 stock ANT+ Shifting leader on channel 2 (device type `0x22`, section 9):
 its gears from the gear changer and the member, page 2 from the auxiliary
 inputs.

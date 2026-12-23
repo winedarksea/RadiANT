@@ -452,6 +452,18 @@ Rules of forwarding, so that a mixed pair behaves one way:
   heard, the wait stays 1.5 s. Until 2026-12-22 an absent front took two slots
   in three for as long as it was away. The new limits are tested in
   simulation, not on the air yet. A forwarded press is not changed by this.
+- **A repeat leaves the member a slot to answer in** (2026-12-22). The member
+  answers in the reply slot of a *broadcast* of the primary, so a primary that
+  repeats its command in every slot never hears the answer. A burst the member
+  acknowledged is with the member: the primary sends broadcasts for 100 ms and
+  only then repeats it. A burst nobody acknowledged goes again at once. From
+  the third on (the twentieth after a standby, whose beacon slot it keeps free
+  meanwhile) 4 broadcasts follow each, so that a member that searches can find
+  the primary by a broadcast.
+- **The member answers once for each change**, however often the command was
+  repeated: a newer state of the same procedure takes the place of the one
+  that waits. The answers for the primary's slot go on the primary's channel
+  only, not in the member's own rotation too.
 
 A primary that runs the optional `0x22` leader runs it for the whole
 drivetrain, and reports its levers there (section 9).
@@ -876,6 +888,7 @@ rate is the press latency (section 8):
 |---|---|---|
 | Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
+| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel, during a pairing window and during a key exchange (section 5.1.1; 2026-12-22, for the owner to confirm) |
 
 - **The awake rate is for links that wait on a beacon**: a paired RadiANT
   lever, or a member that takes routed shifts over RadiANT. A gear changer
@@ -892,7 +905,12 @@ rate is the press latency (section 8):
   moment.
 - **A member that takes routed shifts follows its primary** (section 3.6).
   It listens at 273 counts from the moment a routed shift reaches it or it
-  sees the primary's gear or shift count change. When it loses the primary
+  sees the primary's gear or shift count change. *Added 2026-12-22, for the
+  owner to confirm:* it also tries 273 counts as soon as it finds the primary,
+  unless it is in standby itself, because the first press after a power-up is
+  otherwise the slow one. If the primary is lost again within 2 s it was in
+  standby, and the next try waits 5 s, then twice as long each time, up to
+  80 s. When it loses the primary
   it goes back to 8190 counts. It need not know whether the loss was standby
   or a fade, because 8190 is right for both. Neither fixed period will do:
   at 8190 a front shift waits up to a quarter of a second in the middle of
@@ -914,6 +932,82 @@ rate is the press latency (section 8):
 - **Only an accepted input or command counts.** A frame that fails its tag,
   a replay or a repeat does not wake a gear changer or keep it awake, so a
   stranger cannot drain its battery that way.
+
+#### 5.1.1 A member that beacons and follows: its own slots
+
+*(2026-12-22. The rule is for the owner to confirm. Direct radio: 40 of 40
+forwarded presses on the bench, median 132 ms. The standby and MPSL parts are
+simulation only.)*
+
+An awake member would be a 120 Hz master and at the same time a 120 Hz slave
+of its primary, on one radio and one RF channel. Both grids have the same
+period, so the member's slot would stay where it happened to start for many
+minutes, and at about half of the offsets the pair does not work. **So a member
+with a RadiANT primary sends its own beacon in one slot of 30, awake too.** Its
+observers listen at that rate anyway, and its commands come on the primary's
+channel. A lever paired with the member itself finds a beacon within 250 ms, and
+its first command brings every slot back for 3 s.
+
+The times on the air, in ms after the primary's frame (period 8.33 ms; a frame
+is on the air from 0.05 before its time to 0.10 after it):
+
+| Exchange | Command or answer packets | Acknowledgements |
+|---|---|---|
+| Primary's command, 3 packets | 0, 3.74, 6.85 | 2.19, 5.30, 8.41 |
+| Member's tagged answer, 2 packets | 2.19, 5.30 | 3.75, 6.86 |
+| Member's page 48, 1 or 2 (acknowledged) | 2.19 | 3.75 |
+| A lever's command to the primary, 3 packets | 2.19, 5.30, 8.41 | 3.75, 6.86, 9.97 |
+
+What a member that sends **every** slot meets, by the offset of its slot after
+the primary's (nRF52840, arm lead 0.33 ms, radio not shared; simulation, and
+the bench of 2026-12-20 where a value is given):
+
+| Own slot | What fails |
+|---|---|
+| 0-0.5 | The primary is never heard: own frame, reply window (1.94-2.44 after it) and arm lead cover it. Bench: 0.35 |
+| 0.5-1.6 | Works |
+| 1.6-2.2 | The primary is heard, but the answer at 2.19 cannot be armed: *no session* for ever. Bench: 1.67, 1.9 |
+| 2.2-3.4 | Works |
+| 3.4-4.0 | The answer goes out, and the member's own frame covers the acknowledgement at 3.75. Bench: 3.63 |
+| 4.0-5.5 | Works, except on the second packets at 5.30 |
+| 5.5-8.25 | A search never hears the primary: it ends at each own slot and starts again after the reply window. Bench: 6.86, 7.20, 7.26, 7.98 |
+
+**The lever's exchange with the primary** is on the same RF channel. A frame of
+the member within about 0.15 ms of one of its packets or acknowledgements
+destroys it: offsets **0-0.2, 1.64, 2.19, 3.75, 5.30 and 6.86**, and for a
+packet that goes again 3.19, 4.75, 6.30 and 7.86, together about a fifth of the
+period. With every slot sent the band is met again in every slot, so each retry
+fails in the same way. The bench saw it on 2026-12-22: at one offset four presses
+had 43-70 failed sends each and inputs expired; at five others six presses
+had 7-18 together and none expired. At one slot in 30 the next try is clear.
+
+**What cannot be avoided.** A gear changer that is not in the group, a
+neighbour's for example, sends every slot while it is awake and follows nobody.
+Its frames drift through those bands with the two clocks: at 10 ppm a band of
+0.3 ms takes 30 s, at 40 ppm 7 s. In that time presses need many retries or
+expire. Only another RF channel would help (the open question below).
+
+**A radio shared with Bluetooth (MPSL).** There the own frame is asked for
+3.6 ms ahead and its reply window ends 2.4 ms after it, so one own slot takes
+about 6 of the 8.33 ms, and no offset leaves room for an answer and its
+acknowledgement. One slot in 30 is the only arrangement that works there.
+
+**Two rules for the kept slot.**
+
+- *It keeps its place.* A member that goes back from every slot to one in 30
+  returns to the slots it kept before, so an observer at 8190 counts hears no
+  gap when the member shifts.
+- *It steps aside from the primary's.* In standby both send one slot in 30, and
+  two that lie side by side stay there. A member that hears the primary's
+  standby beacon within 16 ms of its own kept slot moves its own by 8 slots,
+  and so does one whose search has found nothing for 2 s, once a search. Its
+  observers then search once.
+
+**A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
+the radio is idle and does not give it up for a search that starts later. A
+member that starts to search therefore sends one own slot at once, which is at
+most 8.3 ms away. Otherwise the search waits up to 250 ms, and a press that
+wakes both gear changers took about 1.4 s in simulation instead of 0.36 s.
 
 One finding of the transport experiment (Phase 0B) bears on the
 channel itself: two fast gear changers sharing an RF channel collide. So the

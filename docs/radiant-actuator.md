@@ -1598,7 +1598,9 @@ A receiver ignores a page it does not know.
   after it. A RadiANT controller's procedure gets both; a BLE controller's
   gets the broadcast form only. A terminal tagged answer whose burst failed
   goes once more, and a controller that missed one asks again (section
-  14.3, *A lost terminal answer*).
+  14.3, *A lost terminal answer*). A group member that follows its primary's
+  channel sends the tagged answers for the primary's slot there, in its reply
+  slots, and not on its own channel (shifting section 3.6).
 - **Page 34.** A new event goes out twice within the 8 messages after it
   is logged.
 - **Page 53** goes in the slow rotation while the fault list is not empty,
