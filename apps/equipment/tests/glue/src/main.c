@@ -1038,7 +1038,7 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 	while (now - t0 < EQ_GLUE_JOIN_MS - 16) {
 		kept = rad.at;
 		zassert_equal(radio_slot(), kept + 1, "%d ms after", (int)(now - t0));
-		if (now - t0 < 24) {
+		if ((now - t0) % 5000 < 9 && now - t0 < EQ_GLUE_JOIN_MS - EQ_GLUE_OWN_MS) {
 			/* a step of it is a command here: no less time for that */
 			(void)command(RC, sizeof(RC));
 		}
@@ -1047,6 +1047,225 @@ ZTEST(eq_glue, test_a_followed_coordinator_frees_the_own_channel)
 		(void)radio_slot();
 	}
 	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+}
+
+/* Every slot until `ms` from now, then the standby rate again. */
+static void every_slot_for(int64_t ms)
+{
+	int64_t t0 = now;
+
+	while (now - t0 < ms - 16) {
+		int64_t was = rad.at;
+
+		zassert_equal(radio_slot(), was + 1, "%d ms after", (int)(now - t0));
+	}
+	while (now - t0 < ms + 300) {
+		(void)radio_slot();
+	}
+	zassert_equal(rad.next, rad.at + EQ_GRID_EVERY);
+}
+
+/* Owner ruling 112: the one that joins confirmed its slot and is gone. */
+ZTEST(eq_glue, test_a_joining_that_goes_silent_ends)
+{
+	(void)followed_front();
+	(void)app_joins();
+	every_slot_for(EQ_GLUE_SILENT_MS);
+}
+
+/* Part `i` of a rear's key set (page 61) on the own channel. */
+static void key_part(uint8_t i)
+{
+	uint8_t scalar[32];
+	uint8_t pub[32];
+	uint8_t set[36];
+	uint8_t page[8];
+
+	memset(scalar, 0x42, sizeof(scalar));
+	zassert_ok(radiant_act_public_key(scalar, pub));
+	zassert_ok(radiant_act_key_set(pub, set));
+	zassert_ok(radiant_act_key_frame_encode(RADIANT_ACT_PAGE_PAIRING_REPLY, i, set, page));
+	(void)eq_glue_frame(&g, now, page);
+}
+
+static void window(uint8_t which)
+{
+	(void)radiant_act_open_window(&g.core, now, which, RADIANT_ACT_LOCAL);
+	radio_rate();
+}
+
+/* `ms` of slots, looked at in each as kind_shifting.c does twice a second: how
+ * long until eq_glue_silent_window() ended the window, -1 not. */
+static int64_t looked(int64_t ms)
+{
+	int64_t t0 = now;
+
+	while (now - t0 < ms) {
+		(void)radio_slot();
+		if (eq_glue_silent_window(&g, now)) {
+			radio_rate();
+			return now - t0;
+		}
+	}
+	return -1;
+}
+
+/* Owner ruling 112: a key exchange that stops half way ends the window, and the
+ * coordinator is heard again at once. */
+ZTEST(eq_glue, test_a_silent_key_exchange_ends_the_window)
+{
+	int64_t t;
+
+	for (uint8_t parts = 1; parts < RADIANT_ACT_PAIR_KEY_FRAMES; parts++) {
+		(void)followed_front();
+		window(RADIANT_ACT_WINDOW_APP);
+		zassert_equal(looked(8000), -1);
+		for (uint8_t i = 0; i < parts; i++) {
+			zassert_equal(looked(100), -1);
+			key_part(i);
+		}
+		t = looked(RADIANT_ACT_WINDOW_MS);
+		zassert_within(t, EQ_GLUE_SILENT_MS, 16, "%d parts: %d", parts, (int)t);
+		zassert_equal(g.core.window, RADIANT_ACT_WINDOW_CLOSED);
+		zassert_false(radiant_act_pairing_busy(&g.core));
+		zassert_false(eq_glue_silent_window(&g, now), "once");
+		(void)radio_slot();
+		(void)radio_slot();     /* the kept one */
+		zassert_equal(rad.next - rad.at, EQ_GRID_EVERY, "the standby rate at once");
+
+		/* the next window is a new one: its whole time */
+		window(RADIANT_ACT_WINDOW_APP);
+		zassert_equal(looked(RADIANT_ACT_WINDOW_MS + 500), -1);
+		zassert_equal(g.core.window, RADIANT_ACT_WINDOW_CLOSED);
+	}
+}
+
+/* A key exchange as slow as the core lets it be succeeds; its slot is there to be
+ * confirmed. */
+ZTEST(eq_glue, test_a_slow_key_exchange_is_not_ended)
+{
+	(void)followed_front();
+	window(RADIANT_ACT_WINDOW_APP);
+	zassert_equal(looked(20000), -1, "the front's keys took long");
+	for (uint8_t i = 0; i < RADIANT_ACT_PAIR_KEY_FRAMES; i++) {
+		key_part(i);
+		zassert_equal(looked(i == 0u ? 500 : RADIANT_ACT_PAIR_PARTIAL_MS - 50), -1);
+		key_part(i);            /* its acknowledgement was lost */
+	}
+	zassert_equal(looked(RADIANT_ACT_PAIR_COLLECT_MS), -1);
+	zassert_equal(g.core.s28.status, RADIANT_ACT_PAIR_ACCEPTED);
+	zassert_true(g.core.s28.has_slot);
+}
+
+/* The coordinator joined and has the answer to its Set Role, or gave an old slot of
+ * its own back: it goes on on its own channel, where this one must listen. Until
+ * 2026-12-23 every own slot went on for 3 s and the first commands were not heard. */
+ZTEST(eq_glue, test_a_delivered_answer_frees_the_own_channel)
+{
+	for (int gone = 0; gone < 2; gone++) {
+		struct radiant_act_tx tx = { .npackets = 2u };
+		struct radiant_act_slot *s;
+
+		(void)followed_front();
+		s = app_joins();
+		tx.tagged_to = s->index;
+		eq_glue_tagged_done(&g, now, &tx);
+		for (int i = 0; i < 120; i++) {
+			int64_t was = rad.at;
+
+			zassert_equal(radio_slot(), was + 1, "it still waits for its role");
+		}
+		if (gone != 0) {
+			s->used = false;
+		} else {
+			s->role = RADIANT_ACT_ROLE_COORDINATOR;
+		}
+		(void)radio_slot();
+		eq_glue_tagged_done(&g, now, &tx);
+		eq_glue_joined(&g, now);        /* the kind says so later */
+		every_slot_for(EQ_GLUE_STEP_MS);
+	}
+}
+
+/* A controller that removed itself: its answer alone is still to come. */
+ZTEST(eq_glue, test_a_removal_of_itself_keeps_the_own_channel_for_a_second)
+{
+	uint8_t remove[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0u };
+	uint8_t key[16];
+	int slot;
+
+	(void)followed_front();
+	memset(key, 0x6D, sizeof(key));
+	slot = radiant_act_pair_radiant(&g.core, now, key, RADIANT_ACT_ROUTE_APP,
+					RADIANT_ACT_ROLE_COORDINATOR, false);
+	zassert_true(slot >= 0);
+	remove[1] = ctl.slot;
+	(void)command(remove, sizeof(remove));
+	zassert_is_null(radiant_act_slot_of(&g.core, ctl.slot));
+	radio_rate();
+	every_slot_for(EQ_GLUE_GONE_MS);
+}
+
+/* A window without room for the one it is open for: its coordinator is heard again
+ * after a while, and frame 0 still says so to who asks. */
+ZTEST(eq_glue, test_a_full_window_does_not_keep_the_own_channel)
+{
+	bool said = false;
+
+	(void)followed_front();
+	for (uint8_t i = 0; radiant_act_room_for(&g.core, RADIANT_ACT_ROLE_CONFIG_APP) != 0u;
+	     i++) {
+		uint8_t key[16];
+
+		memset(key, 0x20 + i, sizeof(key));
+		zassert_true(radiant_act_pair_radiant(&g.core, now, key, RADIANT_ACT_ROUTE_APP,
+						      RADIANT_ACT_ROLE_RIDER, false) >= 0);
+	}
+	window(RADIANT_ACT_WINDOW_APP);
+	every_slot_for(EQ_GLUE_SILENT_MS);
+	zassert_equal(g.core.window, RADIANT_ACT_WINDOW_APP, "it is still open");
+	for (int i = 0; i < 80; i++) {
+		struct radiant_act_tx tx;
+
+		rad.at = rad.next;
+		rad.next += g.every;
+		now = slot_ms(rad.at);
+		if (eq_glue_slot(&g, now, &tx) && tx.packets[0][0] == RADIANT_ACT_PAGE_PAIRING) {
+			struct radiant_act_pair_decoded fr;
+
+			radiant_act_pair_decode(tx.packets[0], &fr);
+			said = said || (fr.frame == RADIANT_ACT_PF_BEACON && fr.beacon.room == 0u);
+		}
+	}
+	zassert_true(said, "no room, to who looks");
+	/* a slot goes: a key exchange may come */
+	for (uint8_t i = 0; i < g.core.cfg.table_size; i++) {
+		if (g.core.slots[i].used && g.core.slots[i].role == RADIANT_ACT_ROLE_RIDER) {
+			g.core.slots[i].used = false;
+			break;
+		}
+	}
+	(void)radio_slot();
+	(void)radio_slot();
+	zassert_equal(rad.next, rad.at + 1);
+}
+
+/* Not for these: no exchange begun, a window for remotes, a component whose
+ * coordinator commands it on its own channel. */
+ZTEST(eq_glue, test_other_windows_keep_their_time)
+{
+	for (int c = 0; c < 3; c++) {
+		(void)followed_front();
+		g.coordinator_elsewhere = c != 2;
+		window(c == 1 ? RADIANT_ACT_WINDOW_REMOTE : RADIANT_ACT_WINDOW_APP);
+		if (c != 0) {
+			key_part(0);
+		}
+		zassert_equal(looked(RADIANT_ACT_WINDOW_MS - 100), -1, "case %d", c);
+		zassert_not_equal(g.core.window, RADIANT_ACT_WINDOW_CLOSED);
+		(void)looked(500);
+		zassert_equal(g.core.window, RADIANT_ACT_WINDOW_CLOSED);
+	}
 }
 
 /* Bench 2026-12-23, rounds 20 and 23: the primary has its role, but the kind

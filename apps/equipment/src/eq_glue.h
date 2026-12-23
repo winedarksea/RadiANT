@@ -82,6 +82,10 @@ struct eq_glue {
 	int64_t own_until;     /* a command came on this channel: every slot */
 	int64_t fast_until;    /* the kind needs every slot until then */
 	bool joining;          /* own_until is EQ_GLUE_JOIN_MS's */
+	int64_t join_t;        /* the key exchange or a command on it, last */
+	int64_t group_t;       /* a command here of a coordinator's slot, or of
+				* one that removed itself, last */
+	int64_t room_t;        /* the open window has had room until then */
 	/* Which slot of the standby cycle the radio is in, kept for such a
 	 * component so that every return to the standby rate keeps the same
 	 * slots, and an observer that listens to those hears no gap. */
@@ -160,7 +164,28 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx);
  * its role: the kind may not hear its coordinator, and so not say that it
  * joined, for as long as every own slot is sent (bench 2026-12-23: 20 s). */
 #define EQ_GLUE_JOIN_MS 30000
+/* A pairing that began and went silent for this long is over (owner ruling 112,
+ * 2026-12-23): the joining ends, and eq_glue_silent_window() ends the window. No
+ * living one is silent that long: the core drops a part of a key set after 2 s,
+ * so an exchange that succeeds has no longer gap, and a step of the join is sent
+ * every second and given up after 4. */
+#define EQ_GLUE_SILENT_MS 10000
 uint8_t eq_glue_every(struct eq_glue *g);
+/* An answer to the coordinator, sent on this channel, was acknowledged. It goes on
+ * on its own channel, and this component does not hear it there while every own slot
+ * is sent: only EQ_GLUE_STEP_MS more, for a next step here. */
+#define EQ_GLUE_STEP_MS 300
+/* A controller removed itself: only that answer is still to come, for this long. */
+#define EQ_GLUE_GONE_MS 1000
+void eq_glue_tagged_done(struct eq_glue *g, int64_t now, const struct radiant_act_tx *tx);
+/* For a component whose coordinator talks elsewhere, while its app window is
+ * open: every own slot is sent then, and the coordinator it had is not heard. (Not
+ * once the window has been without room for EQ_GLUE_SILENT_MS: nobody can pair in it,
+ * and who asks meets frame 0 at the standby rate too.) True:
+ * a key exchange began in this window (page 61), or a coordinator removed slots of
+ * its own to make room for one, and nothing of it came for EQ_GLUE_SILENT_MS, and the window is closed now, as at its time. A window in
+ * which none began keeps its whole time, as does one for remotes. */
+bool eq_glue_silent_window(struct eq_glue *g, int64_t now);
 /* The controller that joins has its role: EQ_GLUE_OWN_MS more, no longer. */
 void eq_glue_joined(struct eq_glue *g, int64_t now);
 /* Another channel of this component starts to search. The scheduler arms a

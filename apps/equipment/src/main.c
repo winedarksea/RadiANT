@@ -479,6 +479,8 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			if (tagged_inflight && e.last != 0u) {
 				/* a terminal answer goes again, once */
 				(void)eq_glue_tagged_failed(&glue, &tagged_tx);
+			} else if (tagged_inflight) {
+				eq_glue_tagged_done(&glue, now, &tagged_tx);
 			}
 			tagged_inflight = false;
 #endif

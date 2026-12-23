@@ -185,7 +185,8 @@ bool eq_glue_tagged_failed(struct eq_glue *g, const struct radiant_act_tx *tx)
 static bool own_beacon_idle(const struct eq_glue *g)
 {
 	if (!g->coordinator_elsewhere || g->core.now < g->own_until ||
-	    radiant_act_pairing_busy(&g->core)) {
+	    (radiant_act_pairing_busy(&g->core) &&
+	     g->core.now - g->room_t < EQ_GLUE_SILENT_MS)) {
 		return false;
 	}
 	for (uint8_t i = 0; i < g->core.cfg.table_size; i++) {
@@ -214,15 +215,77 @@ static bool joins(const struct eq_glue *g)
 	return false;
 }
 
+/* Nobody is there that joins: the own channel has nothing to wait for. */
+static void join_over(struct eq_glue *g, int64_t now)
+{
+	g->own_until = now;
+	g->joining = false;
+}
+
+bool eq_glue_silent_window(struct eq_glue *g, int64_t now)
+{
+	struct radiant_act_core *c = &g->core;
+	const struct radiant_act_s28 *s = &c->s28;
+	int64_t last;
+
+	/* last_t: a part of a key set that was new. It may be of a window before */
+	last = s->last_t > g->group_t ? s->last_t : g->group_t;
+	if (!g->coordinator_elsewhere || c->window != RADIANT_ACT_WINDOW_APP ||
+	    s->win != RADIANT_ACT_WIN_TAKING || s->complete ||
+	    last <= c->window_until - RADIANT_ACT_WINDOW_MS ||
+	    now - last < EQ_GLUE_SILENT_MS) {
+		return false;
+	}
+	c->window_until = now;
+	radiant_act_advance(c, now);
+	join_over(g, now);
+	return true;
+}
+
+/* The window has no room for who it is open for, and has had none for a while. */
+static bool full_window(struct eq_glue *g)
+{
+	const struct radiant_act_core *c = &g->core;
+
+	if (!g->coordinator_elsewhere || c->window != RADIANT_ACT_WINDOW_APP ||
+	    c->s28.win != RADIANT_ACT_WIN_TAKING || c->s28.held_mask != 0u ||
+	    c->s28.complete ||
+	    radiant_act_room_for(c, RADIANT_ACT_ROLE_CONFIG_APP) != 0u) {
+		g->room_t = c->now;
+	}
+	return c->now - g->room_t >= EQ_GLUE_SILENT_MS;
+}
+
+void eq_glue_tagged_done(struct eq_glue *g, int64_t now, const struct radiant_act_tx *tx)
+{
+	const struct radiant_act_slot *s = radiant_act_slot_of(&g->core, tx->tagged_to);
+
+	if (!g->coordinator_elsewhere || tx->npackets != 2u ||
+	    (s != NULL && s->role != RADIANT_ACT_ROLE_COORDINATOR)) {
+		return;
+	}
+	if (g->own_until > now + EQ_GLUE_STEP_MS) {
+		g->own_until = now + EQ_GLUE_STEP_MS;
+	}
+	g->joining = false;
+}
+
 uint8_t eq_glue_every(struct eq_glue *g)
 {
-	if (radiant_act_pairing_busy(&g->core)) {
+	if (full_window(g)) {
+		if (g->joining) {
+			join_over(g, g->core.now);
+		}
+	} else if (radiant_act_pairing_busy(&g->core)) {
 		/* the controller just paired goes on here: it confirms its
 		 * slot and sets its role */
 		g->own_until = g->core.now + EQ_GLUE_JOIN_MS;
 		g->joining = true;
+		g->join_t = g->core.now;
 	} else if (g->joining && !joins(g)) {
 		eq_glue_joined(g, g->core.now);
+	} else if (g->joining && g->core.now - g->join_t >= EQ_GLUE_SILENT_MS) {
+		join_over(g, g->core.now);
 	}
 	if (!g->grid ||
 	    (!radiant_act_standby(&g->core) && !own_beacon_idle(g))) {
@@ -239,8 +302,10 @@ uint8_t eq_glue_every(struct eq_glue *g)
 
 void eq_glue_joined(struct eq_glue *g, int64_t now)
 {
-	/* its last answer may have to go out again */
-	g->own_until = now + EQ_GLUE_OWN_MS;
+	if (g->joining) {
+		/* its last answer may have to go out again */
+		g->own_until = now + EQ_GLUE_OWN_MS;
+	}
 	g->joining = false;
 }
 
@@ -299,8 +364,18 @@ bool eq_glue_battery(struct eq_glue *g, int percent)
 static void own_command(struct eq_glue *g, const struct radiant_act_proc *p,
 			int64_t now)
 {
+	const struct radiant_act_slot *s;
+
 	if (g->own_until < now + EQ_GLUE_OWN_MS) {
 		g->own_until = now + EQ_GLUE_OWN_MS;
+	}
+	g->join_t = now;
+	s = radiant_act_slot_of(&g->core, p->slot);
+	if (s == NULL || s->role == RADIANT_ACT_ROLE_COORDINATOR) {
+		g->group_t = now;
+	}
+	if (s == NULL && g->coordinator_elsewhere && !g->joining) {
+		g->own_until = now + EQ_GLUE_GONE_MS;
 	}
 	g->n.rx_ran++;
 	if (p->slot == g->relayed_slot) {
