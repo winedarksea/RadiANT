@@ -13,6 +13,12 @@ reads.
 
 ### Added
 
+- Two radio core options for MPSL builds, off by default and simulated only:
+  `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
+  every 1 ms with a second channel too) and
+  `CONFIG_RADIANT_SEARCH_PAST_UNANSWERED` (a search does not end on a burst
+  it cannot acknowledge). ADR 0021 decisions 17 and 18.
+
 - The MQTT bridge can open its pairing window for one profile:
   `open <profile>` on `radiant/<bridge>/pairing/set` (also `open` and
   `close`), answered on `pairing/result`. Every self channel then searches

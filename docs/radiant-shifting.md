@@ -1128,6 +1128,11 @@ More was found in simulation and on the bench, and changed (2026-12-23):
   keeps the control session, and a primary that gets this answer sends *Request
   Control* again.
 
+The third and the fourth of these are ways round the radio core. The core has an
+option for each, off by default and in no image
+([ADR 0021](decisions.md#adr-0021), decisions 17 and 18). The app keeps its own
+ways with them on.
+
 **A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
 the radio is idle and does not give it up for a search that starts later. A
 member that starts to search therefore sends one own slot at once, which is at

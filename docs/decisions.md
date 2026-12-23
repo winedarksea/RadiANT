@@ -1000,7 +1000,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 15
-  added).
+  added) and 2026-12-23 (options 17 and 18).
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1218,6 +1218,54 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      200 presses all shifted at an unchanged median of 73 ms, and the adverts heard
      did not drop. **Not tested:** the nRF54L15, the Thread dongle, and the power
      cost.
+  17. **2026-12-23 (owner ruling 104: allowed as an option, off by default).** A
+     held request keeps its 1 ms retry beside a waiting one
+     (`CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS`, default n, in no image).
+     A request the arbiter refused twice over is held, and
+     `radiant_sched_recheck_at()` tells the owner's thread to try it again after
+     1 ms. The pass that held it ends there, so the request of a second channel is
+     left neither booked nor held. For that one the function answered "only the
+     50 ms tick helps", and the held one waited too. A gear changer with two
+     channels then sent nothing for up to 183 ms in simulation, and a slave at
+     120 Hz gives up after 67 ms.
+     With the option the held retry's instant stands, and its pass serves every
+     request. It cannot spin. A refusal moves the instant on by 1 ms, and when a pass stopped
+     at the other request and did not try the held one, the next is 1 ms from now,
+     not at once.
+     The cost: while the arbiter goes on refusing, up to 1000 passes a second
+     instead of 20, as with one channel today; each runs with interrupts off. In
+     simulation, a press a second, the rear's thread ran 303 to 346 passes a second
+     instead of 269 to 332, for all its work. No RAM.
+  18. **2026-12-23 (owner ruling 104: allowed as an option, off by default).** A
+     search goes on past an exchange it cannot acknowledge
+     (`CONFIG_RADIANT_SEARCH_PAST_UNANSWERED`, default n, in no image).
+     On the gate the frame that ends a search always comes too late for its
+     acknowledgement. When it is a burst's packet 0 or acknowledged data the core
+     drops it, tracks its slot, and tells the host nothing. Packet 0 is repeated
+     every 3.74 ms with the same bytes, so that slot may be none of the master's.
+     With the option such a frame is passed over, as if it had been missed. The
+     channel stays in the search until a broadcast, or an exchange it can answer.
+     Two other forms were tried in the same simulation. *Telling the app* (a
+     callback; the app then searches again) did as well (5 %), but every app has to
+     handle it, a USB host could learn of it only by an event code that ANT does
+     not have, and the wrong slot is still tracked until then. *Passing over only
+     what may be a repeat* (nothing heard for 4 ms before it) did worse (13 %): a lost
+     packet 0 makes its repeat look like the first.
+     The host sees what ANT describes: searching until a message comes, then
+     tracking. A receive-only channel owes no acknowledgement and is not affected,
+     nor is a background scan.
+     The cost and the risk: a master that sends only exchanges is acquired up to
+     1 s later, after which the next one is taken as without the option
+     (`API_SEARCH_PAST_US`); the search holds the receiver, and air another stack
+     wants, for that time. A held command waits as long. 16 B of RAM per channel.
+
+     **Before either option is on in an image** (owner ruling 104) it needs a
+     bench set beside Bluetooth and the owner's approval. The set is listed in the
+     evidence record. Both are simulated only. The simulated gate refuses a second
+     channel's requests more strictly than MPSL does, so the gain is overstated.
+     In simulation with the app's own ways round off, option 17 took the presses
+     lost while awake from 18.1 % to 1.9 %, and option 18 those from standby from
+     23 % to 5 %. With the app's own ways on, neither changes the result.
 
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
