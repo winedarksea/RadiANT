@@ -1025,9 +1025,11 @@ K_MSGQ_DEFINE(gp_q, sizeof(struct gp_ev), 8, 4);
 static struct eq_gpair gp;       /* under the core lock */
 static bool gp_paused;           /* under the core lock: fwd held for it */
 static int gp_store_rc;
+static int gp_left_rc;           /* under the core lock: storing "eq/gleft" */
 static uint32_t gp_dropped;
 /* The gp work item only. */
 static enum eq_gpair_state gp_shown;
+static bool gp_cleaning;
 static bool gp_open;
 static bool gp_closing;
 static int gp_rc;
@@ -1270,6 +1272,62 @@ static void gp_heard(int64_t now, const uint8_t *data, uint8_t len)
 	}
 }
 
+/* The slots of failed groupings a front may still hold ("eq/gleft", owner
+ * ruling 100): 1 to EQ_GPAIR_LEFT_MAX records as "eq/gfwd" has them, the
+ * oldest first; no key, none. Read when a grouping starts and kept in RAM
+ * only while it runs. */
+struct gp_left {
+	struct eq_gpair_old rec[EQ_GPAIR_LEFT_MAX];
+	uint8_t n;
+};
+
+static int gp_left_load_cb(const char *key, size_t len,
+			   settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	struct fwd_rec r[EQ_GPAIR_LEFT_MAX];
+	struct gp_left *l = param;
+
+	ARG_UNUSED(key);
+	if (len != 0u && len <= sizeof(r) && len % sizeof(r[0]) == 0u &&
+	    read_cb(cb_arg, r, len) == (ssize_t)len) {
+		l->n = (uint8_t)(len / sizeof(r[0]));
+		for (uint8_t i = 0; i < l->n; i++) {
+			l->rec[i].devnum = r[i].devnum;
+			l->rec[i].slot = r[i].slot;
+			memcpy(l->rec[i].key, r[i].key, sizeof(r[i].key));
+			l->rec[i].end = r[i].end;
+		}
+	}
+	radiant_sec_wipe(r, sizeof(r));
+	return 0;
+}
+
+static void gp_left_load(struct gp_left *l)
+{
+	memset(l, 0, sizeof(*l));
+	(void)settings_load_subtree_direct("eq/gleft", gp_left_load_cb, l);
+}
+
+/* eq_gpair_persist_left_t; under the core lock. */
+static void gp_left_store(void *user, const struct eq_gpair_old *left, uint8_t n)
+{
+	struct fwd_rec r[EQ_GPAIR_LEFT_MAX] = { 0 };
+
+	ARG_UNUSED(user);
+	if (n == 0u) {
+		gp_left_rc = settings_delete("eq/gleft");
+		return;
+	}
+	for (uint8_t i = 0; i < n; i++) {
+		r[i].devnum = left[i].devnum;
+		r[i].slot = left[i].slot;
+		memcpy(r[i].key, left[i].key, sizeof(r[i].key));
+		r[i].end = left[i].end;
+	}
+	gp_left_rc = settings_save_one("eq/gleft", r, sizeof(r[0]) * n);
+	radiant_sec_wipe(r, sizeof(r));
+}
+
 /* The grouping made: what `eq gear member` stores, and forwarding starts
  * on it (under the core lock). Not stored: it runs from RAM, and the first
  * counter block it reserves stores it (fwd_persist). `unconfirmed`: its
@@ -1298,10 +1356,23 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 
 /* An unconfirmed grouping the front never confirmed in time (owner ruling
  * 41): the record goes, in RAM and stored, and the rear is ungrouped, so
- * the next `eq gear pair` is a first grouping with no old slot to remove.
- * Under the core lock. */
+ * the next `eq gear pair` is a first grouping with no old slot to replace.
+ * The front may hold the slot all the same: it is a leftover from here on,
+ * which that grouping removes (ruling 100). Under the core lock. */
 static void fwd_clear(void)
 {
+	struct eq_gpair_old rec = {
+		.devnum = fwd_rec.devnum, .slot = fwd_rec.slot,
+		.end = MAX(fwd.ctl.reserved_end, fwd_rec.end),
+	};
+	struct gp_left l;
+
+	memcpy(rec.key, fwd_rec.key, sizeof(rec.key));
+	gp_left_load(&l);
+	l.n = eq_gpair_left_put(l.rec, l.n, &rec);
+	gp_left_store(NULL, l.rec, l.n);
+	radiant_sec_wipe(&l, sizeof(l));
+	radiant_sec_wipe(&rec, sizeof(rec));
 	radiant_act_shifting_detach_member(core, 1);
 	radiant_act_ctl_destroy(&fwd.ctl);
 	memset(&fwd, 0, sizeof(fwd));
@@ -1336,7 +1407,7 @@ static void gp_verify_fn(struct k_work *w)
 		/* a grouping running now replaces it, or restarts the wait */
 		if (eq_gpair_active(&gp)) {
 			eq_unlock();
-			return;
+			return;         /* asked again at the next slot */
 		}
 		timed_out = true;
 		fwd_clear();
@@ -1365,13 +1436,17 @@ static void gp_step(int64_t now)
 	bool active;
 	bool reopen;
 	bool was_quiet;
+	bool cleaning;
+	uint8_t removed;
+	uint8_t kept;
 
 	(void)eq_lock();
 	st = eq_gpair_tick(&gp, now);
 	active = eq_gpair_active(&gp);
 	/* Its own slots at 120 Hz take the air its search channel needs: at
 	 * the standby rate while it groups, and as before when it ends, however
-	 * it ends (3.6.1). */
+	 * it ends (3.6.1). A failed one is shown at once and cleans up for at
+	 * most EQ_GPAIR_CLEAN_MS more (ruling 100). */
 	was_quiet = core->quiet;
 	radiant_act_set_quiet(core, now, active);
 	/* the pairer dropped its candidate (28.1.2) */
@@ -1380,9 +1455,14 @@ static void gp_step(int64_t now)
 	    eq_gpair_result(&gp, &res)) {
 		gp_paused = false;
 		gp_apply(&res, st == EQ_GPAIR_UNCONFIRMED);
+		if (gp_store_rc == 0) {
+			/* else a reboot loses the grouping: its slot is then
+			 * a leftover */
+			eq_gpair_kept(&gp);
+		}
 		eq_gpair_wipe(&gp);
 		memset(&res, 0, sizeof(res));
-	} else if (!active && gp_paused) {
+	} else if (!eq_gpair_running(&gp) && gp_paused) {
 		/* the old grouping goes on, from the end its record holds: the
 		 * old slot's own steps may have used counters past the RAM
 		 * counter of fwd, and stored their block there (fwd_persist) */
@@ -1391,6 +1471,9 @@ static void gp_step(int64_t now)
 			fwd_start(core);
 		}
 	}
+	cleaning = gp.cleaning;
+	removed = gp.n_removed;
+	kept = gp.n_kept;
 	eq_unlock();
 	if (was_quiet != active) {
 		eq_kick();      /* the slot rate follows now, not at a tick */
@@ -1413,6 +1496,12 @@ static void gp_step(int64_t now)
 			LOG_INF("gear grouping: %s", eq_gpair_state_name(st));
 		}
 	}
+	if (gp_cleaning && !cleaning && !active) {
+		LOG_INF("gear grouping: cleaned up, %u slot%s removed, %u kept "
+			"for the next grouping (store %d)", removed,
+			removed == 1u ? "" : "s", kept, gp_left_rc);
+	}
+	gp_cleaning = cleaning;
 	if (active) {
 		if (reopen && gp_open && !gp_closing) {
 			gp_chan_close();
@@ -1479,11 +1568,16 @@ static void gp_fn(struct k_work *w)
 	gp_step(eq_now());
 }
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+static uint8_t gp_test;         /* EQ_GPAIR_TEST_*, for the next one */
+#endif
+
 /* The rear's button (`eq gear pair`): confirm stationary, hold the old
  * grouping's link, and start. */
 static int gp_start(void)
 {
 	struct eq_gpair_old old;
+	struct gp_left left;
 	uint8_t scalar[32];
 	struct eq_glue *g;
 	int64_t now;
@@ -1493,7 +1587,8 @@ static int gp_start(void)
 		return -EIO;
 	}
 	g = eq_lock();
-	if (eq_gpair_active(&gp)) {
+	/* a clean-up still going on gives way: what it had left is stored */
+	if (eq_gpair_running(&gp)) {
 		eq_unlock();
 		memset(scalar, 0, sizeof(scalar));
 		return -EALREADY;
@@ -1514,6 +1609,15 @@ static int gp_start(void)
 	}
 	rc = eq_gpair_start(&gp, now, scalar, radiant_act_activity(&g->core),
 			    fwd_have ? &old : NULL, fwd_persist, NULL);
+	if (rc == 0) {
+		gp_left_load(&left);
+		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
+		radiant_sec_wipe(&left, sizeof(left));
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+		gp.test = gp_test;
+		gp_test = 0u;
+#endif
+	}
 	if (rc != 0 && gp_paused) {
 		gp_paused = false;
 		fwd.ready = true;
@@ -1982,6 +2086,8 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	int f_store_rc;
 #if defined(GPAIR_REAR)
 	const char *g_state;
+	struct gp_left g_left;
+	bool g_cleaning;
 	bool g_open;
 	int g_rc;
 	uint32_t g_dropped;
@@ -2026,6 +2132,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	f_store_rc = fwd_store_rc;
 #if defined(GPAIR_REAR)
 	g_state = eq_gpair_state_name(gp.state);
+	g_cleaning = gp.cleaning;
 	g_open = gp_open;
 	g_rc = gp_rc;
 	g_dropped = gp_dropped;
@@ -2074,8 +2181,16 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "no member: eq gear member <devnum> <slot> <key>");
 	}
 #if defined(GPAIR_REAR)
-	shell_print(sh, "grouping: %s, search channel %s (rc %d), %u dropped",
-		    g_state, g_open ? "open" : "closed", g_rc, g_dropped);
+	shell_print(sh, "grouping: %s%s, search channel %s (rc %d), %u dropped",
+		    g_state, g_cleaning ? " (cleaning up)" : "",
+		    g_open ? "open" : "closed", g_rc, g_dropped);
+	gp_left_load(&g_left);
+	for (uint8_t i = 0; i < g_left.n; i++) {
+		shell_print(sh, "leftover: front #%u slot %u, removed at the next "
+			    "grouping with it", g_left.rec[i].devnum,
+			    g_left.rec[i].slot);
+	}
+	radiant_sec_wipe(&g_left, sizeof(g_left));
 #endif
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
@@ -2297,14 +2412,38 @@ static int cmd_coordinator(const struct shell *sh, size_t argc, char **argv)
 
 #if defined(GPAIR_REAR)
 /* The rear's button: look for the front's open app window and group;
- * `eq gear pair stop` ends a grouping under way (the old one goes on). */
+ * `eq gear pair stop` ends a grouping under way (the old one goes on, and the
+ * attempt's slot is removed; a second one ends that too). With
+ * CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST, `eq gear pair fail [role] [silent]`
+ * starts one that fails on purpose. */
 static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 {
 	enum eq_gpair_state st;
 	int rc;
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+	if (argc > 1 && strcmp(argv[1], "fail") == 0) {
+		uint8_t test = EQ_GPAIR_TEST_FAIL;
+
+		for (size_t i = 2; i < argc; i++) {
+			if (strcmp(argv[i], "role") == 0) {
+				test &= (uint8_t)~EQ_GPAIR_TEST_FAIL;
+				test |= EQ_GPAIR_TEST_ROLE;
+			} else if (strcmp(argv[i], "silent") == 0) {
+				test |= EQ_GPAIR_TEST_SILENT;
+			} else {
+				shell_error(sh, "fail [role] [silent]");
+				return -EINVAL;
+			}
+		}
+		(void)eq_lock();
+		gp_test = test;
+		eq_unlock();
+		argc = 1;
+	}
+#endif
 	if (argc > 1) {
-		if (strcmp(argv[1], "stop") != 0) {
+		if (strcmp(argv[1], "stop") != 0 || argc > 2) {
 			shell_error(sh, "stop, or nothing");
 			return -EINVAL;
 		}
@@ -2318,6 +2457,9 @@ static int cmd_gpair(const struct shell *sh, size_t argc, char **argv)
 	rc = gp_start();
 	(void)eq_lock();
 	st = gp.state;
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+	gp_test = 0u;           /* refused: not for a later one */
+#endif
 	eq_unlock();
 	if (rc == -EALREADY) {
 		shell_print(sh, "grouping: %s", eq_gpair_state_name(st));
@@ -2392,7 +2534,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD_ARG(pair, NULL,
 		      "[stop]: group the front and the rear by buttons (front "
 		      "first)",
-		      cmd_gpair, 1, 1),
+		      cmd_gpair, 1,
+		      IS_ENABLED(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST) ? 3 : 1),
 #endif
 	SHELL_SUBCMD_SET_END);
 SHELL_SUBCMD_ADD((eq), gear, &gear_cmds,

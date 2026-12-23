@@ -31,6 +31,30 @@
  *      Role refused *controllers full* removes the slot again (Remove
  *      Controller of itself) and ends with EQ_GPAIR_TABLE_FULL.
  *
+ * A failed grouping cleans up after itself (owner ruling 100, 2026-12-22).
+ * From the first Request Control on, the front may have confirmed the new
+ * slot, and it never frees a confirmed one. So the slot is stored as a
+ * *leftover* before that command goes (persist_left), and:
+ *
+ *   - when the grouping fails, the state says so at once and the rear goes
+ *     on for at most EQ_GPAIR_CLEAN_MS (`cleaning`): Remove Controller of
+ *     the new slot on that slot, under its own key (any role may remove its
+ *     own slot, section 8), then the same for older leftovers there;
+ *   - what could not be removed stays stored, and the next grouping with the
+ *     same front removes it after step 1: Request Control on it under its
+ *     key, then Remove Controller of itself. Before Set Role, which needs
+ *     the room, and before the old grouping's slot, which works until then;
+ *   - EQ_GPAIR_UNCONFIRMED is not a failure: its slot is the grouping. When
+ *     the link gives it up (ruling 41) the caller makes it a leftover
+ *     (eq_gpair_left_put()).
+ *
+ * A front does not answer a slot it does not hold, or one that has another
+ * key. So a slot is gone when its removal is answered *completed*, when it is
+ * answered *not permitted* (still pending: the front frees it itself within
+ * 10 s), and when it stays silent while the front's radio acknowledged
+ * EQ_GPAIR_GONE_ACKS tries of the removal (removed with the answer lost, or a front wiped
+ * or given another pairing in that slot since).
+ *
  * The result (device number, slot, K_slot and the counter block's end) is
  * what `eq gear member` stores by hand ("eq/gfwd"). Refused before any
  * key is exchanged: while the rear is not *stationary* (12.9), and a
@@ -64,10 +88,23 @@ extern "C" {
 /* The whole action. It only ends what no other timer does (a front that goes
  * quiet while page 61 is going), so it is longer than all of them together:
  * 30 s to find a window, 20 s for the keys, 5 s for the result, 9.5 s for
- * the first answer and 4 s for each of the four other steps, 80.5 s. */
-#define EQ_GPAIR_ACTION_MS     90000
+ * the first answer and 4 s for each of the seven other steps (two for each
+ * of two older leftovers, two for the old slot, Set Role), 92.5 s. */
+#define EQ_GPAIR_ACTION_MS     100000
 /* No page 48 yet when the join starts: page 70 asks for it this often. */
 #define EQ_GPAIR_ASK_MS        1000
+
+/* The clean-up after a failure: at most this long in all, and no longer than
+ * CLEAN_SILENT_MS after the front was last heard. The failure is shown
+ * before it starts. */
+#define EQ_GPAIR_CLEAN_MS        5000
+#define EQ_GPAIR_CLEAN_SILENT_MS 2000
+/* Tries of a removal the front's radio acknowledged, with no answer: the
+ * front does not hold that slot under that key (any more). */
+#define EQ_GPAIR_GONE_ACKS       3u
+/* Leftovers kept, the slot of the grouping under way included. One more
+ * drops the oldest. */
+#define EQ_GPAIR_LEFT_MAX        3u
 
 enum eq_gpair_state {
 	EQ_GPAIR_IDLE = 0,
@@ -100,6 +137,12 @@ struct eq_gpair_old {
 	uint32_t end;
 };
 
+/* Store the leftovers: `n` records, the oldest first (0: none left). The keys
+ * are the caller's to protect as it does the grouping's. */
+typedef void (*eq_gpair_persist_left_t)(void *user,
+					const struct eq_gpair_old *left,
+					uint8_t n);
+
 struct eq_gpair {
 	enum eq_gpair_state state;
 	struct radiant_act_pairer pairer;
@@ -108,7 +151,8 @@ struct eq_gpair {
 	uint32_t session_id;
 	struct radiant_act_ctl ctl;     /* the new slot */
 	bool ctl_on;
-	struct radiant_act_ctl old;     /* the old slot, same front only */
+	/* the old slot, or the leftover being removed (same front only) */
+	struct radiant_act_ctl old;
 	bool old_on;
 	bool have_old;
 	struct eq_gpair_old old_rec;
@@ -129,7 +173,34 @@ struct eq_gpair {
 	bool out;               /* a frame or burst is with the radio */
 	bool out_pair;          /* it is a page 61 frame */
 	uint32_t ignored;       /* frames from other masters, dropped */
+	/* the leftovers (ruling 100), the oldest first */
+	struct eq_gpair_old left[EQ_GPAIR_LEFT_MAX];
+	uint8_t n_left;
+	uint8_t left_i;         /* the one being removed, or the next */
+	bool left_new;          /* the last one is this action's own slot */
+	eq_gpair_persist_left_t persist_left;
+	void *left_user;
+	bool cleaning;          /* after a failure: the slots are removed */
+	bool clean_timed;       /* clean_t0 and heard_t are set */
+	bool self_asked;        /* Request Control went again (a new session) */
+	int64_t clean_t0;
+	int64_t heard_t;        /* the front, while cleaning */
+	uint8_t step_acks;      /* tries of this step the radio saw acked */
+	bool out_step;          /* what is out is a try of this step */
+	uint8_t n_removed;      /* leftovers gone in this action */
+	uint8_t n_kept;         /* stored when the clean-up ended */
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+	uint8_t test;           /* EQ_GPAIR_TEST_*: a failure on purpose */
+#endif
 };
+
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+/* Bench only: fail when Request Control is answered; hear no answer to Set
+ * Role; send nothing while cleaning (the slot is left for the next time). */
+#define EQ_GPAIR_TEST_FAIL   0x01u
+#define EQ_GPAIR_TEST_ROLE   0x02u
+#define EQ_GPAIR_TEST_SILENT 0x04u
+#endif
 
 /* Start a pairing action at `now`. `scalar` a fresh X25519 private key
  * (one per action); `activity` radiant_act_activity() of the rear after
@@ -141,6 +212,19 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
 		   uint8_t activity, const struct eq_gpair_old *old,
 		   int (*persist_old)(void *user, uint32_t end),
 		   void *persist_user);
+/* After eq_gpair_start() returned 0: the leftovers stored, and what stores
+ * them (NULL: not stored). One that is the grouping being replaced is no
+ * leftover (a power loss between the two records) and is dropped. */
+void eq_gpair_leftovers(struct eq_gpair *g, const struct eq_gpair_old *left,
+			uint8_t n, eq_gpair_persist_left_t persist, void *user);
+/* GROUPED or UNCONFIRMED, and the caller has stored the result: its slot is
+ * the grouping's, no leftover. */
+void eq_gpair_kept(struct eq_gpair *g);
+/* Put `rec` in a list of `n` (EQ_GPAIR_LEFT_MAX long) as the newest; it
+ * replaces the one with its front and slot, and a full list drops the
+ * oldest. Returns the new count. */
+uint8_t eq_gpair_left_put(struct eq_gpair_old *left, uint8_t n,
+			  const struct eq_gpair_old *rec);
 /* The search acquired the master `devnum`: true when it is the candidate
  * to try (or the candidate found again after a loss); false: search again
  * without it. */
@@ -166,14 +250,18 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24]);
 void eq_gpair_sent(struct eq_gpair *g, int64_t now, bool ok);
 /* Run the timers; returns the state. */
 enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now);
-/* True while the search channel is needed. */
+/* True while the search channel is needed: the action, and the clean-up after
+ * one that failed. */
 bool eq_gpair_active(const struct eq_gpair *g);
+/* True while the action runs; false from its end, the clean-up included. */
+bool eq_gpair_running(const struct eq_gpair *g);
 /* GROUPED or UNCONFIRMED: the new grouping. */
 bool eq_gpair_result(const struct eq_gpair *g, struct eq_gpair_old *out);
 /* The old slot was removed, or may have been: after a failure the old
  * grouping no longer works either, and the pairing must be repeated. */
 bool eq_gpair_old_gone(const struct eq_gpair *g);
-/* Stop where it is (FAILED) and wipe every key. */
+/* Stop where it is: FAILED, with the clean-up of any failure. A second one
+ * ends the clean-up too, and wipes every key. */
 void eq_gpair_cancel(struct eq_gpair *g);
 /* Wipe every key after the result was taken (the state stays). */
 void eq_gpair_wipe(struct eq_gpair *g);

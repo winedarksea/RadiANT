@@ -119,7 +119,9 @@ config EQUIPMENT_SHIFTING_BUTTON_PAIR
 	  its bike coordinator slot with Set Controller Role. The rear
 	  stores what `eq gear member` stores ("eq/gfwd"); the front follows
 	  the newest coordinator slot. Refused while the rear is not
-	  stationary. The shell handover stays for factory pairing.
+	  stationary. A failed grouping removes its slot from the front
+	  again, at once or at the next grouping with it (settings
+	  "eq/gleft"). The shell handover stays for factory pairing.
 	  Overlay: shifting_button_pair.conf after a link overlay.
 
 config EQUIPMENT_SHIFTING_PAIR_PROX_BIN
@@ -141,6 +143,16 @@ config EQUIPMENT_SHIFTING_PAIR_TX_LEVEL
 	  Both sides lower their power while pairing (dual-radio 5.5): the
 	  level of the grouping search channel's page 61 frames and
 	  commands (RADIANT_WIRE_RADIO_TX_POWER_LVL_n).
+
+config EQUIPMENT_SHIFTING_PAIR_TEST
+	bool "eq gear pair fail: a grouping that fails on purpose (bench only)"
+	depends on EQUIPMENT_SHIFTING_BUTTON_PAIR && EQUIPMENT_SHIFTING_REAR
+	depends on EQUIPMENT_SHELL
+	help
+	  For the bench, never for a product. `eq gear pair fail` groups and
+	  fails once the front has confirmed the new slot; with `role` it
+	  hears no answer to Set Controller Role instead; with `silent` it
+	  sends no clean-up, so the slot is left for the next grouping.
 
 config EQUIPMENT_SHIFTING_LEADER
 	bool "the stock ANT+ Shifting leader (device type 0x22) beside the kind (9)"
