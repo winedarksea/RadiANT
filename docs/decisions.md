@@ -1193,11 +1193,19 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      that the full lead would cut or miss needs 3.6 ms, as a transmit does, and
      the slot after a transfer is chosen with the same lead.
      Not while any channel searches: windows in every 8.3 ms slot would leave the
-     search no air, so then the full lead stays. Sixteen refused windows in a row
-     withdraw the short lead for both, for two seconds, and so does a contending
-     stack such as Thread. Four in a row, the transmit's limit, says little here:
-     a window's request is several times longer, and Bluetooth refuses more of
-     them at any notice.
+     search no air, so then the full lead stays. Sixteen refused windows withdraw
+     the short lead for both, for two seconds, and so does a contending stack such
+     as Thread. Four, the transmit's limit, says little here: a window's request is
+     several times longer, and Bluetooth refuses more of them at any notice.
+     Windows and transmits are counted apart, but one granted short-lead request
+     of either kind ends both counts (text corrected 2026-12-23; it said "sixteen
+     in a row", and the code always did this). The counts look for a stack that
+     refuses short notice as such, and a grant is evidence against one. So on a
+     device that also sends a 120 Hz beacon, its granted beacons keep the lead
+     while many windows are refused. Counting each kind strictly by itself was
+     tried in simulation and left out: it withdraws the lead where only Bluetooth's
+     timing is in the way, and the device then hears and sends less
+     ([evidence](evidence/adr/0021.md)).
      The cost: the receiver and the crystal run in every slot of such a master
      instead of one in three, and MPSL is asked for about 6 ms of each 8.3 ms, so
      another stack finds less free air. What Bluetooth has already placed still

@@ -1130,7 +1130,10 @@ static uint32_t       sl_run;
  * A tracked window on the short lead (ADR 0021 decision 16). Its request is
  * several times as long as a transmit's, so BLE events refuse more of them at
  * any notice, and a run of four is no sign of a stack that needs long notice.
- * Counted apart, as EL_BLOCK_RUN_CONTENDED is for scan chunks.
+ * Counted apart, as EL_BLOCK_RUN_CONTENDED is for scan chunks. But one granted
+ * short-notice request of either kind ends both runs, on purpose: it shows that
+ * MPSL takes short notice, so the refusals are Bluetooth's timing, for which a
+ * longer lead is no help (simulated: ADR 0021 evidence).
  */
 #define SLRX_BLOCK_RUN_OFF 16u
 static uint32_t       slrx_run;
