@@ -171,7 +171,7 @@ struct fake_state {
 	int32_t  tx_offset_us;
 	/* The last accepted arm's follow_on_us reserve, as an absolute end (0 =
 	 * none): an arbitrated backend serves an operation ending inside it at
-	 * caps.min_arm_lead_in_grant_us. See too_late(). */
+	 * caps.min_arm_lead_in_grant_us. See lead_for(). */
 	radiant_time_t reserve_end;
 	/* radiant_radio_held_until() (fake_radio_set_held_until()): air an
 	 * arbitrated backend still holds past the operation in progress, as the
@@ -2069,11 +2069,6 @@ static uint32_t lead_for_rx(radiant_time_t end)
 	return lead;
 }
 
-static bool too_late(radiant_time_t t, radiant_time_t end)
-{
-	return t < g.now + (radiant_time_t)lead_for_rx(end);
-}
-
 /* The model behind fake_radio_arm_floor_us(), before the cap at the lead. */
 static uint32_t floor_raw(enum fake_radio_arm_kind kind,
 			  const struct radiant_pkt_format *fmt,
@@ -2242,7 +2237,8 @@ static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
 	 * refusal, DENIED rather than ETIME: the instant is reachable, the air
 	 * is not. */
 	if (!elastic && g.caps.booking && g.arb_tail_us != 0u &&
-	    t >= g.now + (radiant_time_t)ig && too_late(t, close)) {
+	    t >= g.now + (radiant_time_t)ig &&
+	    t < g.now + (radiant_time_t)lead_for_rx(close)) {
 		*denied = true;
 		return false;
 	}
