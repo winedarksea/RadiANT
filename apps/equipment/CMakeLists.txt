@@ -23,6 +23,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(radiant_equipment)
 
 radiant_assert_backend("equipment")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 if(CONFIG_BT AND NOT CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL AND CONFIG_EQUIPMENT_ANT)
   message(FATAL_ERROR "equipment: CONFIG_BT with RadiANT needs the MPSL gate "

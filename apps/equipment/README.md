@@ -264,6 +264,15 @@ nothing, starts the set again, so the front's own rear is never locked
 out (owner ruling 31, `struct eq_fwd_skip` in `src/eq_fwd.c`). `eq gear`
 shows the rear listened to, the lock and the rears skipped.
 
+## Work items and their stack
+
+A kind's work items run on the system work queue, and a call that opens,
+closes or sends on a channel runs a whole scheduler pass there. The queue has
+4096 bytes with the radio. Every build of this app and of `apps/remote` runs
+`scripts/check_workq_stack.py` on the linked image and fails when the deepest
+work item does not fit. It finds work items that are defined statically; one set
+up with `k_work_init()` is not seen, so keep the radio out of those.
+
 ## What the app keeps
 
 - **Retained RAM** (`CONFIG_EQUIPMENT_RETAINED_RAM`): the core's session

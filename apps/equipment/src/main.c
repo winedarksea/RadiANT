@@ -186,6 +186,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 
 #if defined(CONFIG_EQUIPMENT_ANT)
 
+/* A kind's work items run the radio's scheduler. The real depth is checked on
+ * the linked image (scripts/check_workq_stack.py). */
+BUILD_ASSERT(CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE >= 4096,
+	     "the system work queue's stack is too small for the radio");
+
 static const uint8_t ant_plus_key[8] = {
 	0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45,
 };

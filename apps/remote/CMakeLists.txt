@@ -23,6 +23,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(radiant_remote)
 
 radiant_assert_backend("remote")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # The Pro Micro has no button: an image that cannot reboot itself into the
 # UF2 bootloader strands it until someone shorts RST twice.
