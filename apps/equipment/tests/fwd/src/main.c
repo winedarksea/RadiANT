@@ -1090,6 +1090,40 @@ ZTEST(eq_fwd, test_burst_for_the_kept_slot_needs_no_slot_before_it)
 	zassert_equal(eq_fwd_primary_wait(&pri, now + 226), -1, "nothing to send");
 }
 
+/* From the third burst nobody acknowledged on, broadcasts follow each one, so
+ * that a member that searches finds a slot of the grid and not a repeated
+ * packet; and the kept slot is still the first packet's in every step. */
+ZTEST(eq_fwd, test_broadcasts_between_bursts_beside_the_kept_slot)
+{
+	uint8_t b[24];
+	int64_t kept;
+	int begun[40];
+	unsigned int n = 0;
+
+	forwarded();
+	kept = now;
+	eq_fwd_primary_standby(&pri, kept);
+	/* `k`: the slot that has just gone by; a burst takes the next three */
+	for (int k = 0; k < 110; k++) {
+		int64_t t = kept + k * 8331 / 1000 + 1;
+
+		if (!eq_fwd_primary_take(&pri, t, b)) {
+			zassert_not_equal((k + 1) % 30, 0, "the kept slot, %d", k + 1);
+			continue;
+		}
+		begun[n++] = k + 1;
+		eq_fwd_primary_sent(&pri, t + 22, false);
+		k += 2;
+	}
+	zassert_true(n >= 10u, "%u", n);
+	for (unsigned int i = EQ_FWD_GAP_AFTER; i < n; i++) {
+		if (begun[i] % 30 != 0) {
+			zassert_true(begun[i] - begun[i - 1] >= 3 + (int)EQ_FWD_GAP_SLOTS,
+				     "%d after %d", begun[i], begun[i - 1]);
+		}
+	}
+}
+
 /* The primary's other channel, the 0x22 leader, is sent away from beside the
  * standby beacon, and stays where it is put for minutes. */
 ZTEST(eq_fwd, test_other_channel_keeps_clear_of_the_standby_beacon)

@@ -556,13 +556,20 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
  * the third slot's start when a burst has failed: whole slots, less this. */
 #define TAKE_EARLY_US 2500
 
+/* The slot that would be sent next, 1 to 30 (30: the kept one). */
+static uint32_t next_slot(const struct eq_fwd_primary *p, int64_t now)
+{
+	int64_t in = ((now - p->kept_t) * 1000) % STEP_US;
+
+	return (uint32_t)((in + TAKE_EARLY_US) / SLOT_US) + 1u;
+}
+
 /* The next slot stays a broadcast, though `it` waits for one
  * (EQ_FWD_KEPT_BURSTS). */
 static bool leave_out(const struct eq_fwd_primary *p,
 		      const struct eq_fwd_item *it, int64_t now)
 {
-	int64_t in = ((now - p->kept_t) * 1000) % STEP_US;
-	uint32_t next = (uint32_t)((in + TAKE_EARLY_US) / SLOT_US) + 1u;
+	uint32_t next = next_slot(p, now);
 
 	return p->has_kept && it->failed < EQ_FWD_KEPT_BURSTS &&
 	       next < 30u && next + BURST_SLOTS > 30u;
@@ -635,8 +642,7 @@ void eq_fwd_primary_sent(struct eq_fwd_primary *p, int64_t now, bool ok)
 		if (it->failed < UINT8_MAX) {
 			it->failed++;
 		}
-		if (it->failed >= (p->has_kept ? EQ_FWD_KEPT_BURSTS
-					       : EQ_FWD_GAP_AFTER)) {
+		if (it->failed >= EQ_FWD_GAP_AFTER) {
 			it->gap = EQ_FWD_GAP_SLOTS;
 		}
 	}
@@ -675,7 +681,11 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 		}
 		if (it->gap != 0u) {
 			it->gap--;
-			continue;
+			if (!p->has_kept || it->failed >= EQ_FWD_KEPT_BURSTS ||
+			    next_slot(p, now) != 30u) {
+				continue;
+			}
+			it->gap = 0u;   /* the kept slot is a burst's */
 		}
 		if (leave_out(p, it, now)) {
 			continue;
