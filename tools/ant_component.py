@@ -2444,10 +2444,11 @@ PAIR_PARTIAL_DROP_MS = 2000.0                  # a partial page 61 set
 # 1 failed (two senders), 2 table full, 3 window ended with a set incomplete
 PAIR_ACCEPTED, PAIR_FAILED, PAIR_TABLE_FULL, PAIR_INCOMPLETE = 0, 1, 2, 3
 PAIR_PENDING_MS = 10000.0          # a pending slot unconfirmed is freed
-PAIR_KEYS_WAIT_MS = 10000.0        # controller: six key frames after frame 0
-PAIR_ANSWER_WAIT_MS = 5000.0       # controller: Request Control answered
+PAIR_KEYS_WAIT_MS = 20000.0        # controller: six key frames after frame 0
+PAIR_ANSWER_WAIT_MS = 9500.0       # controller: Request Control answered
 PAIR_WINDOW_MS = 60000.0
-PAIR_CANDIDATE_WAIT_MS = 2500.0
+PAIR_CANDIDATE_WAIT_MS = 2500.0    # no page 60 of a window from a candidate
+PAIR_CANDIDATE_MAX_MS = 10000.0    # a candidate that never shows frame 0
 PAIR_COLLECT_MS = 1000.0
 PAIR_RESULT_MS = 3000.0
 PAIR_READY_MS = 30000.0

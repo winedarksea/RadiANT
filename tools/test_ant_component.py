@@ -1823,7 +1823,7 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(c.pair_counts["pending_freed"], 1)
         self.assertEqual(c.s28.generation, gen)           # not a removal
         p.tick()
-        self.assertEqual(p.state, "failed")             # 5 s answer wait
+        self.assertEqual(p.state, "failed")             # 9.5 s answer wait
 
     def test_two_controllers_fail_the_window(self):
         c = make("dropper")
@@ -1870,14 +1870,57 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(state, "table full")
         self.assertIsNone(p.k_slot)
 
-    def test_wrong_window_excluded_after_2_5_s(self):
+    def test_no_window_excluded_after_2_5_s(self):
+        c = make("suspension")
+        p = S28.RadiantPairer(c.clock, A.WINDOW_REMOTE)
+        p.candidate(c.devnum)
+        t0 = c.clock.now
+        while p.state == "matching":
+            p.hear(c.devnum, step(c).packets[0])
+            p.tick()
+        self.assertEqual(p.state, "searching")
+        self.assertGreaterEqual(c.clock.now - t0, A.PAIR_CANDIDATE_WAIT_MS)
+        self.assertLess(c.clock.now - t0, A.PAIR_CANDIDATE_WAIT_MS + 1000)
+        self.assertFalse(p.candidate(c.devnum))
+
+    def test_key_frames_keep_the_candidate(self):
+        """Frame 0 lost for 8 s: the key frames say there is a window."""
+        clock = A.FakeClock()
+        p = S28.RadiantPairer(clock, A.WINDOW_REMOTE)
+        p.candidate(5)
+        for i in range(8):
+            clock.now += 1000
+            p.hear(5, A.encode_key_frame(60, 1 + i % 6, bytes(range(32))))
+            p.tick()
+            self.assertEqual(p.state, "matching")
+        p.hear(5, A.encode_pairing_beacon(dict(
+            kind=A.KIND_FAN, window=A.WINDOW_REMOTE, has_ble=0,
+            position=0, room=2, remaining_s=50)))
+        self.assertEqual(p.state, "keys")
+
+    def test_key_frames_alone_are_left_after_10_s(self):
+        clock = A.FakeClock()
+        t0 = clock.now
+        p = S28.RadiantPairer(clock, A.WINDOW_REMOTE)
+        p.candidate(5)
+        while p.state == "matching":
+            clock.now += 500
+            p.hear(5, A.encode_key_frame(60, 1, bytes(range(32))))
+            p.tick()
+        self.assertEqual(clock.now - t0, A.PAIR_CANDIDATE_MAX_MS)
+        self.assertFalse(p.candidate(5))
+
+    def test_wrong_window_excluded_at_once(self):
         c = make("suspension")
         c.open_window(A.WINDOW_APP)
         p = S28.RadiantPairer(c.clock, A.WINDOW_REMOTE)
         p.candidate(c.devnum)
-        for _ in range(12):
-            p.hear(c.devnum, step(c).packets[0])
-            p.tick()
+        while step(c).packets[0][0] != A.PAGE_PAIRING:
+            pass
+        while p.state == "matching":
+            page = step(c).packets[0]
+            p.hear(c.devnum, page)
+        self.assertEqual(page[:2], bytes([A.PAGE_PAIRING, 0x06]))
         self.assertIn(c.devnum, p.exclude)
         self.assertFalse(p.candidate(c.devnum))
 

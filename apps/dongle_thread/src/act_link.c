@@ -829,10 +829,10 @@ bool act_link_candidate(struct act_link *l, int64_t now, uint16_t devnum)
 /* Page 60 frame 0 offering the window this pairer wants, for its kind (or
  * with room 0: the pairer then ends on *table full*). Another page 60
  * frame - a key frame, or the window of another kind or role - does not
- * name the candidate: the pairer would give it 2.5 s to show a frame 0
- * that comes only every 2 s at 4 Hz, one lost frame would exclude the
- * channel's only master for the rest of the attempt, and a remote window
- * would exclude it even if the app window opened next. */
+ * name the candidate: the pairer leaves a candidate whose window is another
+ * one at once, and one that shows none after 2.5 s, and that would exclude
+ * the channel's only master for the rest of the attempt even if the app
+ * window opened next. */
 static bool window_offered(const struct act_link *l, const uint8_t data[8], uint8_t *room)
 {
 	struct radiant_act_pair_decoded fr;

@@ -712,8 +712,23 @@ bool radiant_act_pairer_candidate(struct radiant_act_pairer *p,
 	p->devnum = devnum;
 	p->have_devnum = true;
 	p->since_ms = now_ms;
+	p->candidate_ms = now_ms;
 	p->state = RADIANT_ACT_PAIRER_MATCHING;
 	return true;
+}
+
+/* The candidate is not the one: the search goes on without it (28.1.2). */
+static void leave_candidate(struct radiant_act_pairer *p)
+{
+	if (p->n_exclude < RADIANT_ACT_PAIRER_EXCLUDE) {
+		p->exclude[p->n_exclude++] = p->devnum;
+	} else {
+		memmove(&p->exclude[0], &p->exclude[1],
+			sizeof(p->exclude) - sizeof(p->exclude[0]));
+		p->exclude[RADIANT_ACT_PAIRER_EXCLUDE - 1] = p->devnum;
+	}
+	p->have_devnum = false;
+	p->state = RADIANT_ACT_PAIRER_SEARCHING;
 }
 
 static void root_unwrap(struct radiant_act_pairer *p)
@@ -772,9 +787,17 @@ enum radiant_act_pair_state radiant_act_pairer_hear(
 	radiant_act_pair_decode(page, &fr);
 	switch (p->state) {
 	case RADIANT_ACT_PAIRER_MATCHING:
-		if (fr.frame != RADIANT_ACT_PF_BEACON ||
-		    fr.beacon.window != p->window ||
+		if (fr.frame == RADIANT_ACT_PF_KEY) {
+			/* it has a window: its frame 0 is worth waiting for */
+			p->since_ms = now_ms;
+			break;
+		}
+		if (fr.frame != RADIANT_ACT_PF_BEACON) {
+			break;          /* a result or a root: a window's end */
+		}
+		if (fr.beacon.window != p->window ||
 		    (p->kind != 0 && fr.beacon.kind != p->kind)) {
+			leave_candidate(p); /* not the window wanted */
 			break;
 		}
 		if (fr.beacon.room == 0) {
@@ -938,16 +961,9 @@ enum radiant_act_pair_state radiant_act_pairer_tick(
 		break;
 	}
 	if (p->state == RADIANT_ACT_PAIRER_MATCHING &&
-	    now_ms - p->since_ms >= RADIANT_ACT_PAIRER_CANDIDATE_WAIT_MS) {
-		if (p->n_exclude < RADIANT_ACT_PAIRER_EXCLUDE) {
-			p->exclude[p->n_exclude++] = p->devnum;
-		} else {
-			memmove(&p->exclude[0], &p->exclude[1],
-				sizeof(p->exclude) - sizeof(p->exclude[0]));
-			p->exclude[RADIANT_ACT_PAIRER_EXCLUDE - 1] = p->devnum;
-		}
-		p->have_devnum = false;
-		p->state = RADIANT_ACT_PAIRER_SEARCHING;
+	    (now_ms - p->since_ms >= RADIANT_ACT_PAIRER_CANDIDATE_WAIT_MS ||
+	     now_ms - p->candidate_ms >= RADIANT_ACT_PAIRER_CANDIDATE_MAX_MS)) {
+		leave_candidate(p);
 	}
 	if (p->state == RADIANT_ACT_PAIRER_KEYS &&
 	    now_ms - p->since_ms >= RADIANT_ACT_PAIRER_KEYS_WAIT_MS) {

@@ -61,9 +61,11 @@ extern "C" {
 /* A step's maximum age covers all its tries: a retransmission carries the
  * age so far, and one past the maximum is refused *expired*. */
 #define EQ_GPAIR_STEP_MAX_AGE_MS 5000
-/* The whole action: 30 s to find a window, the keys and the join after it
- * (each of 28.1.6's waits holds within it). */
-#define EQ_GPAIR_ACTION_MS     60000
+/* The whole action. It only ends what no other timer does (a front that goes
+ * quiet while page 61 is going), so it is longer than all of them together:
+ * 30 s to find a window, 20 s for the keys, 5 s for the result, 9.5 s for
+ * the first answer and 4 s for each of the four other steps, 80.5 s. */
+#define EQ_GPAIR_ACTION_MS     90000
 /* No page 48 yet when the join starts: page 70 asks for it this often. */
 #define EQ_GPAIR_ASK_MS        1000
 
@@ -143,7 +145,7 @@ int eq_gpair_start(struct eq_gpair *g, int64_t now, const uint8_t scalar[32],
  * to try (or the candidate found again after a loss); false: search again
  * without it. */
 bool eq_gpair_candidate(struct eq_gpair *g, int64_t now, uint16_t devnum);
-/* The pairer dropped its candidate (no window in 2.5 s): the search must
+/* The pairer dropped its candidate (no window, or another one): the search must
  * go on without it (eq_gpair_excluded() lists what to leave out). */
 bool eq_gpair_searching(const struct eq_gpair *g);
 /* The device numbers to leave out of the next search: all of them (the

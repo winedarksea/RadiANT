@@ -62,6 +62,7 @@ static int64_t heard_t[2][2];
  * slots run, nothing is heard), or answers the link's own commands busy. */
 #define T_STEP_SET_ROLE 3u
 static bool lose_set_role;
+static bool lose_steps;         /* none of the pairer's commands does */
 static bool front_off;
 static bool front_busy;
 
@@ -116,6 +117,7 @@ static void before(void *f)
 	seen = 0;
 	mem_slot = 0xFF;
 	lose_set_role = false;
+	lose_steps = false;
 	front_off = false;
 	front_busy = false;
 	memset(&gp, 0, sizeof(gp));
@@ -195,8 +197,9 @@ static void hear(struct side *f, int fi, const struct radiant_act_tx *tx,
 	eq_gpair_hear(g, now, f->devnum, buf, 8u * tx->npackets);
 	len = eq_gpair_take(g, now, out);
 	if (len != 0u) {
-		if (!(lose_set_role && len == 24u &&
-		      g->step == T_STEP_SET_ROLE)) {
+		if (len != 24u ||
+		    !(lose_steps || (lose_set_role &&
+				     g->step == T_STEP_SET_ROLE))) {
 			(void)radiant_act_radiant_receive(&f->core, now, out,
 							  len);
 		}
@@ -398,13 +401,16 @@ ZTEST(eq_gpair, test_skips_a_gear_changer_without_a_window)
 	zassert_equal(radiant_act_used_slots(&fb.core), 0);
 }
 
-/* A remote window is not a grouping window: the rear never answers it. */
+/* A remote window is not a grouping window: the rear never answers it, and
+ * leaves it at its first frame 0, not after 2.5 s. */
 ZTEST(eq_gpair, test_remote_window_is_not_taken)
 {
 	zassert_ok(radiant_act_open_window(&fa.core, now,
 					   RADIANT_ACT_WINDOW_REMOTE,
 					   RADIANT_ACT_LOCAL));
 	zassert_ok(rear_button(&gp, NULL));
+	air(1000, false);
+	zassert_true(excluded(&gp, FRONT_A), "left at once");
 	until_done(40000, false);
 	zassert_equal(gp.state, EQ_GPAIR_NO_WINDOW);
 	zassert_equal(radiant_act_used_slots(&fa.core), 0);
@@ -622,7 +628,7 @@ ZTEST(eq_gpair, test_front_silent_while_keys_go_fails)
 
 /* The front goes quiet after a step of the join went: the step is given
  * up by time, not only by tries (no message, no reply slot, no try). */
-ZTEST(eq_gpair, test_front_silent_while_joining_fails)
+static void join_begins(void)
 {
 	zassert_ok(radiant_act_open_window(&fa.core, now,
 					   RADIANT_ACT_WINDOW_APP,
@@ -633,7 +639,26 @@ ZTEST(eq_gpair, test_front_silent_while_joining_fails)
 		air(SLOT_MS, false);
 	}
 	zassert_equal(gp.state, EQ_GPAIR_JOINING);
+}
+
+ZTEST(eq_gpair, test_front_silent_while_joining_fails)
+{
+	join_begins();
 	quiet((int64_t)EQ_GPAIR_STEP_TRIES * EQ_GPAIR_STEP_RETRY_MS + 200);
+	zassert_equal(gp.state, EQ_GPAIR_FAILED, "state %s",
+		      eq_gpair_state_name(gp.state));
+}
+
+/* The 4 s are the step's, from its first try: the new procedure that a try
+ * past 2.52 s is does not start them again. */
+ZTEST(eq_gpair, test_a_step_has_4_s_from_its_first_try)
+{
+	lose_steps = true;
+	join_begins();
+	air(3300, false);
+	zassert_equal(gp.state, EQ_GPAIR_JOINING);
+	zassert_equal(gp.step_tries, 4u);
+	quiet(900);
 	zassert_equal(gp.state, EQ_GPAIR_FAILED, "state %s",
 		      eq_gpair_state_name(gp.state));
 }

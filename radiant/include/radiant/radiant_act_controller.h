@@ -241,10 +241,17 @@ enum radiant_act_pair_state {
 	RADIANT_ACT_PAIRER_TABLE_FULL,
 };
 
+/* The waits of 28.1.6. A candidate is left when no page 60 frame of a window
+ * came from it for CANDIDATE_WAIT_MS, or when it has shown no frame 0 for
+ * CANDIDATE_MAX_MS although it sends key frames: frame 0 comes every 2 s at
+ * 4 Hz, so that is four of them missed in a row, and two such candidates
+ * still leave time for a third in the 30 s. */
 #define RADIANT_ACT_PAIRER_CANDIDATE_WAIT_MS 2500
-#define RADIANT_ACT_PAIRER_KEYS_WAIT_MS      10000
+#define RADIANT_ACT_PAIRER_CANDIDATE_MAX_MS  10000
+#define RADIANT_ACT_PAIRER_KEYS_WAIT_MS      20000
 #define RADIANT_ACT_PAIRER_RESULT_WAIT_MS    5000
-#define RADIANT_ACT_PAIRER_ANSWER_WAIT_MS    5000
+/* The component frees the pending slot 10 s after its result. */
+#define RADIANT_ACT_PAIRER_ANSWER_WAIT_MS    9500
 #define RADIANT_ACT_PAIRER_READY_MS          30000
 #define RADIANT_ACT_PAIRER_FRAME_RETRIES     4
 #define RADIANT_ACT_PAIRER_EXCLUDE           8
@@ -274,6 +281,7 @@ struct radiant_act_pairer {
 	uint8_t my_set[36];
 	int64_t started_ms;
 	int64_t since_ms;
+	int64_t candidate_ms;       /* MATCHING: this candidate was taken */
 	bool have_devnum;
 	uint16_t devnum;
 	uint16_t exclude[RADIANT_ACT_PAIRER_EXCLUDE];
@@ -310,7 +318,10 @@ int radiant_act_pairer_init(struct radiant_act_pairer *p, int64_t now_ms,
 /* The search acquired a master: true when it becomes the candidate. */
 bool radiant_act_pairer_candidate(struct radiant_act_pairer *p,
 				  int64_t now_ms, uint16_t devnum);
-/* A page from the master it tracks; returns the state. */
+/* A page from the master it tracks; returns the state. SEARCHING after a
+ * hear or a tick means the candidate was left (no window, or not the one
+ * wanted): the caller closes its channel and searches again without that
+ * device number, on the radio's exclusion list too (28.1.2). */
 enum radiant_act_pair_state radiant_act_pairer_hear(
 	struct radiant_act_pairer *p, int64_t now_ms, uint16_t devnum,
 	const uint8_t page[8]);

@@ -1026,6 +1026,9 @@ class ComponentSession:
         if first[0] == A.PAGE_DISCOVERY:
             self.session_id = A.from_le(first[2:6])
         if self.pairer is not None:
+            if self.pairer.state == "searching" and \
+                    self._window_offered(self.pairer, first):
+                self.pairer.candidate(self.devnum)
             self.pairer.hear(self.devnum, first)
         if self.ctl is not None:
             if self.ctl.session_id is None and self.session_id is not None \
@@ -1085,6 +1088,19 @@ class ComponentSession:
 
     # --- pairing (28.1, 28.2.4) ---------------------------------------
 
+    @staticmethod
+    def _window_offered(pr, page):
+        """Page 60 frame 0 of the window `pr` wants names the candidate, as
+        the dongle's act_link.c does. The channel follows one component, so
+        one that shows no window yet must not be excluded: the user may
+        press its button any time in the pairer's 30 s."""
+        if page[0] != A.PAGE_PAIRING:
+            return False
+        frame = A.decode_pairing_frame(page)
+        return frame["frame"] == "beacon" and \
+            frame["window"] == pr.window and \
+            (not pr.kind or frame["kind"] == pr.kind)
+
     def pair(self, window=A.WINDOW_REMOTE, timeout_s=PAIR_TIMEOUT_S,
              scalar=None, press=True):
         """Pair in the component's window. Returns the Key, or raises
@@ -1093,7 +1109,6 @@ class ComponentSession:
             self.link.press_button(window)
         pr = S28.RadiantPairer(self.clock, window, kind=self.kind,
                                scalar=scalar or os.urandom(32))
-        pr.candidate(self.devnum)
         self.pairer = pr
         rc_counter = None
         since = 0
@@ -1127,6 +1142,12 @@ class ComponentSession:
                         # Past 2.52 s nothing is sent; the pairer times out.
                         self.ctl.retransmit(rc_counter)
                 if pr.state in ("failed", "table full"):
+                    if pr.devnum is None:
+                        raise RuntimeError(
+                            f"pairing failed: component #{self.devnum} "
+                            "showed no such window in "
+                            f"{A.PAIR_READY_MS / 1000:.0f} s (another one "
+                            "nearby? name yours by its device number)")
                     raise RuntimeError(f"pairing {pr.state}")
                 if pr.state == "joined":
                     if not pr.x_auth or pr.k_bcast is not None:

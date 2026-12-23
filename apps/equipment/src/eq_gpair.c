@@ -524,7 +524,9 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 							g->step_counter);
 		}
 		g->step_out = true;
-		g->step_t0 = now;
+		if (g->step_tries == 0u) {
+			g->step_t0 = now; /* a new procedure is the same step */
+		}
 	}
 	g->step_t = now;
 	g->step_tries++;
@@ -557,7 +559,7 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 			radiant_act_pairer_tick(&g->pairer, now);
 
 		/* the join's own timers run below once it started; the
-		 * pairer's 5 s for the first answer still holds */
+		 * pairer's 9.5 s for the first answer still holds */
 		if (g->state != EQ_GPAIR_JOINING ||
 		    st == RADIANT_ACT_PAIRER_FAILED) {
 			pairer_moved(g, st, before);

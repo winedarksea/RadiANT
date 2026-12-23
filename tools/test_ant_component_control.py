@@ -161,6 +161,23 @@ class Pairing(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             s.pair(scalar=SCALAR, press=False, timeout_s=40)
 
+    def test_window_opened_late_pairs(self):
+        """The user presses the component's button 12 s after the tool
+        started: the channel follows one component, which is not left."""
+        c = C.build_model("tire-reservoir")
+        link = C.ModelLink(c)
+        s = C.ComponentSession(link, c.kind)
+        recv, t0, opened = link.recv, c.clock.now, []
+
+        def late(*a, **kw):
+            if not opened and c.clock.now - t0 >= 12000:
+                opened.append(c.open_window(A.WINDOW_REMOTE))
+            return recv(*a, **kw)
+        link.recv = late
+        s.pair(scalar=SCALAR, press=False)
+        self.assertTrue(opened)
+        self.assertEqual(c.pair_counts["completed"], 1)
+
     def test_table_full(self):
         c = C.build_model("tire-reservoir", )
         c.table_size = 1

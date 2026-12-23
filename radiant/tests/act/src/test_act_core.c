@@ -701,7 +701,7 @@ ZTEST(act_core, test_pairer_table_full_and_timeouts)
 	zassert_equal(radiant_act_pairer_tick(&p, 30000),
 		      RADIANT_ACT_PAIRER_FAILED);
 
-	/* keys that never complete: failed after 10 s */
+	/* keys that never complete: failed after 20 s */
 	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
 					   SCALAR, NULL, NULL));
 	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
@@ -709,15 +709,109 @@ ZTEST(act_core, test_pairer_table_full_and_timeouts)
 	radiant_act_p60_beacon_encode(&b, page);
 	zassert_equal(radiant_act_pairer_hear(&p, 10, 0x1234, page),
 		      RADIANT_ACT_PAIRER_KEYS);
-	zassert_equal(radiant_act_pairer_tick(&p, 10010),
+	zassert_equal(radiant_act_pairer_tick(&p, 20009),
+		      RADIANT_ACT_PAIRER_KEYS);
+	zassert_equal(radiant_act_pairer_tick(&p, 20010),
 		      RADIANT_ACT_PAIRER_FAILED);
 
-	/* a beacon of another window is not ours */
+	/* a beacon of another window is not ours: left at once */
 	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_APP, 0,
 					   SCALAR, NULL, NULL));
 	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
 	zassert_equal(radiant_act_pairer_hear(&p, 10, 0x1234, page),
+		      RADIANT_ACT_PAIRER_SEARCHING);
+	zassert_false(radiant_act_pairer_candidate(&p, 20, 0x1234));
+	/* nor is one of another kind */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_KIND_GEAR_CHANGER,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	b.kind = RADIANT_ACT_KIND_FAN;
+	radiant_act_p60_beacon_encode(&b, page);
+	zassert_equal(radiant_act_pairer_hear(&p, 10, 0x1234, page),
+		      RADIANT_ACT_PAIRER_SEARCHING);
+	zassert_false(radiant_act_pairer_candidate(&p, 20, 0x1234));
+}
+
+static void key_page(uint8_t index, uint8_t page[8])
+{
+	static const uint8_t set[36] = { 9 };
+	struct radiant_act_pair_decoded d;
+
+	zassert_ok(radiant_act_key_frame_encode(RADIANT_ACT_PAGE_PAIRING, index,
+						set, page));
+	radiant_act_pair_decode(page, &d);
+	zassert_equal(d.frame, RADIANT_ACT_PF_KEY);
+}
+
+/* Frame 0 is one page 60 frame in four, and is lost like any other: a
+ * candidate that sends key frames has a window, and is kept while they come
+ * (28.1.2; on the air a gap of 4.1 s, 2026-12-22). Not for ever: 10 s
+ * without a frame 0 and it is left. */
+ZTEST(act_core, test_pairer_key_frames_keep_the_candidate)
+{
+	struct radiant_act_pairer p;
+	struct radiant_act_p60_beacon b = {
+		.window = RADIANT_ACT_WINDOW_REMOTE, .room = 2,
+		.remaining_s = 50,
+	};
+	uint8_t page[8];
+	int64_t t;
+
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	for (t = 1100; t < 8000; t += 1100) {
+		key_page((uint8_t)(1 + t / 1100 % 6), page);
+		zassert_equal(radiant_act_pairer_hear(&p, t, 0x1234, page),
+			      RADIANT_ACT_PAIRER_MATCHING, "at %d", (int)t);
+		zassert_equal(radiant_act_pairer_tick(&p, t + 1099),
+			      RADIANT_ACT_PAIRER_MATCHING);
+	}
+	radiant_act_p60_beacon_encode(&b, page);
+	zassert_equal(radiant_act_pairer_hear(&p, 8800, 0x1234, page),
+		      RADIANT_ACT_PAIRER_KEYS);
+
+	/* key frames only */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	for (t = 500; t < 10000; t += 500) {
+		key_page(1, page);
+		radiant_act_pairer_hear(&p, t, 0x1234, page);
+		zassert_equal(radiant_act_pairer_tick(&p, t),
+			      RADIANT_ACT_PAIRER_MATCHING);
+	}
+	radiant_act_pairer_hear(&p, 9999, 0x1234, page);
+	zassert_equal(radiant_act_pairer_tick(&p, 10000),
+		      RADIANT_ACT_PAIRER_SEARCHING);
+	zassert_false(radiant_act_pairer_candidate(&p, 10000, 0x1234));
+
+	/* the result of a window that is over does not keep it */
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	zassert_true(radiant_act_pairer_candidate(&p, 0, 0x1234));
+	radiant_act_p60_result_encode(0, 1, 0x11223344u, page);
+	zassert_equal(radiant_act_pairer_hear(&p, 2000, 0x1234, page),
 		      RADIANT_ACT_PAIRER_MATCHING);
+	zassert_equal(radiant_act_pairer_tick(&p, 2500),
+		      RADIANT_ACT_PAIRER_SEARCHING);
+}
+
+/* The slot's confirmation: the component keeps it 10 s, and the pairer
+ * waits nearly as long for the answer to its Request Control (28.1.6). */
+ZTEST(act_core, test_pairer_answer_wait)
+{
+	struct radiant_act_pairer p;
+
+	zassert_ok(radiant_act_pairer_init(&p, 0, RADIANT_ACT_WINDOW_REMOTE, 0,
+					   SCALAR, NULL, NULL));
+	p.state = RADIANT_ACT_PAIRER_CONFIRMING;
+	p.since_ms = 1000;
+	zassert_equal(radiant_act_pairer_tick(&p, 10499),
+		      RADIANT_ACT_PAIRER_CONFIRMING);
+	zassert_equal(radiant_act_pairer_tick(&p, 10500),
+		      RADIANT_ACT_PAIRER_FAILED);
 }
 
 ZTEST(act_core, test_pairer_keeps_highest_generation)

@@ -570,6 +570,7 @@ class RadiantPairer:
         self.exclude = set()
         self.devnum = None
         self.since = None
+        self.candidate_t = None
         self.asm = None
         self.peer = None
         self.k_slot = None
@@ -593,7 +594,13 @@ class RadiantPairer:
         if self.state != "searching" or devnum in self.exclude:
             return False
         self.devnum, self.since, self.state = devnum, self.clock.now, "matching"
+        self.candidate_t = self.clock.now
         return True
+
+    def _leave(self):
+        """Not the one: the search goes on without it (28.1.2)."""
+        self.exclude.add(self.devnum)
+        self.devnum, self.state = None, "searching"
 
     def hear(self, devnum, page):
         page = bytes(page)
@@ -607,9 +614,12 @@ class RadiantPairer:
         if page[0] != A.PAGE_PAIRING:
             return self.state
         frame = A.decode_pairing_frame(page)
-        if self.state == "matching" and frame["frame"] == "beacon":
+        if self.state == "matching" and frame["frame"] == "key":
+            self.since = self.clock.now     # it has a window: wait for frame 0
+        elif self.state == "matching" and frame["frame"] == "beacon":
             if frame["window"] != self.window or (
                     self.kind and frame["kind"] != self.kind):
+                self._leave()               # not the window wanted
                 return self.state
             if frame["room"] == 0:
                 self._fail("table full")
@@ -717,10 +727,10 @@ class RadiantPairer:
         now = self.clock.now
         if self.state in ("joined", "failed", "table full"):
             return self.state
-        if self.state == "matching" and now - self.since >= \
-                A.PAIR_CANDIDATE_WAIT_MS:
-            self.exclude.add(self.devnum)
-            self.devnum, self.state = None, "searching"
+        if self.state == "matching" and (
+                now - self.since >= A.PAIR_CANDIDATE_WAIT_MS or
+                now - self.candidate_t >= A.PAIR_CANDIDATE_MAX_MS):
+            self._leave()
         if self.state == "keys" and now - self.since >= A.PAIR_KEYS_WAIT_MS:
             self._fail()
         if self.state == "result" and now - self.since >= A.PAIR_RESULT_WAIT_MS:

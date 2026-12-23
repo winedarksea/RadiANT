@@ -16,6 +16,7 @@
  *   - a tagged answer is a 2-packet burst: heard, it is over in its slot;
  *     not heard, the radio tries five times, the next slot has no beacon,
  *     and the host learns of the failure and loads the slot after it.
+ * The *_lossy tests lose whole messages on top of that (air.lossy).
  *
  * Provenance: this project's own specification (docs/radiant-actuator.md
  * 13.1, 13.3, 14.3, 15.1, 28.1; docs/radiant-shifting.md 3.6.1, 5.1). No
@@ -66,6 +67,12 @@ static struct {
 	uint32_t phase;
 	bool every_slot;        /* a channel at 273 counts instead */
 	bool late_host;         /* replies a heard beacon late */
+	bool lossy;             /* loses() */
+	uint32_t n_beacons;     /* page 60 frame 0s that came by */
+	uint32_t n_last;        /* and last key frames */
+	int64_t result_t;       /* when the window's result was heard */
+	int64_t gap_t;          /* the last page 60 frame 0 heard, */
+	int64_t gap;            /* and the longest time without one */
 	struct radiant_act_tx tx;
 	uint8_t reply[24];
 	uint8_t reply_len;
@@ -161,6 +168,38 @@ static void reply(int64_t t)
 	}
 }
 
+/*
+ * The air of the bench of 2026-12-22 (frame 0 gaps to 4.1 s), regular and a
+ * little worse. Only every third page 60 frame 0 is heard, the first after
+ * more than 4 s; from then on the last key frame comes through the fourth
+ * time, so the keys take more than 12 s; and no page 48 until 6 s after the
+ * window's result, so the first command after it is that late.
+ */
+static bool loses(const uint8_t *page)
+{
+	struct radiant_act_pair_decoded f;
+
+	if (page[0] == RADIANT_ACT_PAGE_DISCOVERY) {
+		return air.result_t == 0 || now - air.result_t < 6000;
+	}
+	if (page[0] != RADIANT_ACT_PAGE_PAIRING) {
+		return false;
+	}
+	radiant_act_pair_decode(page, &f);
+	if (f.frame == RADIANT_ACT_PF_BEACON) {
+		if (++air.n_beacons % 3u != 0u) {
+			return true;
+		}
+		air.gap = MAX(air.gap, now - air.gap_t);
+		air.gap_t = now;
+	} else if (f.frame == RADIANT_ACT_PF_KEY && f.index == 6u) {
+		return air.n_beacons >= 3u && ++air.n_last < 4u;
+	} else if (f.frame == RADIANT_ACT_PF_RESULT && air.result_t == 0) {
+		air.result_t = now;
+	}
+	return false;
+}
+
 static void slot(void)
 {
 	int64_t t;
@@ -192,6 +231,9 @@ static void slot(void)
 			who->tick();
 			return;
 		}
+	}
+	if (heard && n == 1u && air.lossy && loses(buf)) {
+		heard = false;
 	}
 	load();                         /* slot k + 1, before the reply to k */
 	if (heard && n != 0u) {
@@ -368,6 +410,26 @@ ZTEST(eq_grid, test_a_lever_pairs_and_joins_at_every_phase)
 	zassert_true(join.max <= 10000, "worst join %d ms", (int)join.max);
 }
 
+/* The same with messages lost: the lever keeps a candidate whose key frames
+ * it hears, and its waits cover the late last key frame and page 48. */
+ZTEST(eq_grid, test_a_lever_pairs_lossy)
+{
+	struct worst ready = { 0 };
+
+	for (uint32_t ph = 0; ph < 2u * PHASES; ph++) {
+		struct took t;
+
+		start(ph % PHASES, ph >= PHASES, false, RADIANT_ACT_SHIFTING_REAR);
+		air.lossy = true;
+		air.gap_t = now;
+		(void)lever_pair(&t);
+		note(&ready, t.ready, t.ready != NEVER_MS);
+		zassert_true(air.gap > 2500, "a gap of %d ms", (int)air.gap);
+	}
+	say("window to joined, lossy", &ready);
+	zassert_equal(ready.bad, 0u, "%u phases never joined", ready.bad);
+}
+
 /* X_AUTH: the root set (page 60 frames, once the window is over) arrives
  * too, and without the second and third ask. */
 ZTEST(eq_grid, test_a_lever_gets_the_broadcast_root_at_every_phase)
@@ -481,7 +543,7 @@ static const struct listener REAR = {
 	.hear = rear_hear, .take = rear_take, .sent = rear_sent, .tick = rear_tick,
 };
 
-ZTEST(eq_grid, test_a_rear_groups_with_a_front_at_every_phase)
+static void groups(bool lossy)
 {
 	struct worst w = { 0 };
 
@@ -492,6 +554,8 @@ ZTEST(eq_grid, test_a_rear_groups_with_a_front_at_every_phase)
 		int64_t t0;
 
 		start(ph % PHASES, ph >= PHASES, false, RADIANT_ACT_SHIFTING_FRONT);
+		air.lossy = lossy;
+		air.gap_t = now;
 		zassert_ok(radiant_act_open_window(&comp.core, now, RADIANT_ACT_WINDOW_APP,
 						   RADIANT_ACT_LOCAL));
 		scalar(s);
@@ -511,9 +575,21 @@ ZTEST(eq_grid, test_a_rear_groups_with_a_front_at_every_phase)
 		}
 		eq_gpair_wipe(&gp);
 	}
-	say("button to grouped", &w);
+	say(lossy ? "button to grouped, lossy" : "button to grouped", &w);
 	zassert_equal(w.bad, 0u, "%u phases not grouped", w.bad);
 	zassert_true(w.max < EQ_GPAIR_ACTION_MS, "worst %d ms", (int)w.max);
+}
+
+ZTEST(eq_grid, test_a_rear_groups_with_a_front_at_every_phase)
+{
+	groups(false);
+}
+
+/* Bench, 2026-12-22: a frame 0 gap past 2.5 s had the rear leave the front
+ * whose window it wanted, for the rest of its 30 s. */
+ZTEST(eq_grid, test_a_rear_groups_lossy)
+{
+	groups(true);
 }
 
 /* ── No page 60 frame outlives what it says ─────────────────────────────── */
