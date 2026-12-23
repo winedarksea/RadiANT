@@ -2455,7 +2455,7 @@ static void gp_step(int64_t now)
 		 * counter of fwd, and stored their block there (fwd_persist) */
 		gp_paused = false;
 		/* a lent slot gets its role back first (fwd_start()) */
-		fwd_kept = fwd_have && !eq_gpair_old_lent(&gp);
+		fwd_kept = fwd_have && fwd_lent_slot == 0xFFu;
 		if (fwd_have) {
 			bool known = fwd.ctl.have_session;
 			uint32_t sid = fwd.ctl.session_id;
@@ -2673,7 +2673,7 @@ static int gp_start(void)
 	if (rc != 0 && gp_paused) {
 		gp_paused = false;
 		fwd.ready = true;
-		fwd_kept = true;
+		fwd_kept = fwd_lent_slot == 0xFFu;
 	}
 	eq_unlock();
 	(void)k_mutex_unlock(&gp_mutex);
