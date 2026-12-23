@@ -856,7 +856,8 @@ min_scenarios: 101
 # are answered: equipment.fwd +9, equipment.glue +7 in both: 32928 + 23.
 # 2026-12-23 (cassandra e10fa, wip/ec-10f): the gear changers' link after a grouping,
 # equipment.fwd +6, equipment.glue +1 in both: 32951 + 8.
-min_testcases: 32959
+# 2026-12-23 (wip/ec-10f): review findings, equipment.fwd +3: 32959 + 3.
+min_testcases: 32962
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2171,7 +2172,9 @@ min_cases.equipment.glue.l4_all: 32
 # 2026-12-23 (wip/ec-10f): +6, the link keeps the session of the grouping (no page 48 needed, an
 # unconfirmed Set Role goes out on it), page 48 again until a command comes, a repeated Set Role
 # "not permitted" has run, a burst never sent is no failure, the 0x22 beacon beside the kept slot.
-min_cases.equipment.fwd: 84
+# 2026-12-23 (wip/ec-10f): review findings, +3: *not permitted* to a repeat of the first Set Role is
+# a refusal, a Set Role of the session before is no answer, the first burst says its age.
+min_cases.equipment.fwd: 87
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.

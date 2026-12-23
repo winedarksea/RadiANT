@@ -185,6 +185,7 @@ struct eq_gpair {
 	int64_t step_t0;        /* the first try */
 	int64_t t0;             /* the action started */
 	uint8_t step_tries;
+	uint8_t step_procs;     /* the tries under a counter of their own */
 	int64_t asked_t;
 	bool resend;            /* the ctl rebuilt a step (stale session) */
 	uint8_t resend_burst[24];

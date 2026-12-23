@@ -352,7 +352,13 @@ static void verify_try(struct eq_fwd_primary *p)
 	}
 }
 
-/* An answer to Set Controller Role that says the slot is the coordinator. */
+/* An answer to Set Controller Role that says the slot is the coordinator, or
+ * most likely is. The answer is verified under the slot's key and comes after
+ * its Request Control, so the slot exists and is not pending; *not permitted*
+ * then says that its role is no longer the configuration app's. This link asks
+ * only after the grouping's own Set Role went unanswered, so that one ran. The
+ * other way is another configuration app that gave the slot a role in between:
+ * the answer does not tell the two apart. */
 static bool role_held(uint8_t state, uint8_t reason)
 {
 	return state == RADIANT_ACT_COMPLETED ||
@@ -372,6 +378,9 @@ static bool own_result(struct eq_fwd_primary *p, uint32_t first, uint32_t last,
 	if (radiant_act_ctl_result(&p->ctl, last, state, reason) &&
 	    radiant_act_state_terminal(*state)) {
 		return true;
+	}
+	if (first == 0u) {
+		return false;           /* no try but the last is known */
 	}
 	/* further back the controller has forgotten them */
 	for (uint32_t n = 1u; n <= last - first && n < RADIANT_ACT_CTL_PROCS; n++) {
@@ -395,8 +404,7 @@ static bool own_result(struct eq_fwd_primary *p, uint32_t first, uint32_t last,
  * control session is open, Set Controller Role of the slot to *bike
  * coordinator* again. Completed: it was still a configuration app slot and
  * is the coordinator now. *Rejected: not permitted*: the slot has already
- * left the configuration app role, which only this key's own Set Role
- * moves it out of, so it is the coordinator. Anything else, or
+ * left the configuration app role, as role_held() explains. Anything else, or
  * EQ_FWD_VERIFY_TRIES tries the member heard and never answered: failed,
  * the pairing must be repeated. */
 static void verify_role(struct eq_fwd_primary *p, int64_t now)
@@ -511,6 +519,7 @@ static void control_session(struct eq_fwd_primary *p, int64_t now)
 		p->rc_first = p->rc_counter;
 	}
 	p->vr_first = 0u;       /* Set Role begins again after it */
+	p->vr_out = false;      /* one sent in the session before is no answer */
 	p->rc_out = true;
 	p->rc_session = p->ctl.session_id;
 	p->rc_t = now;
@@ -602,6 +611,7 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 		struct eq_fwd_item *it = &p->out[i];
 		uint8_t state;
 		uint8_t reason;
+		int err;
 
 		if (!it->used) {
 			continue;
@@ -630,9 +640,11 @@ bool eq_fwd_primary_take(struct eq_fwd_primary *p, int64_t now,
 		if (leave_out(p, it, now)) {
 			continue;
 		}
-		if (!it->due &&
-		    radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
-					       it->burst) != 0) {
+		/* the first time too: it can have waited for this slot, and
+		 * the burst says how old the command is */
+		err = radiant_act_ctl_retransmit(&p->ctl, now, it->counter,
+						 it->burst);
+		if (err == -ETIMEDOUT || (err != 0 && !it->due)) {
 			it->used = false;     /* retired, or past 2.52 s */
 			continue;
 		}

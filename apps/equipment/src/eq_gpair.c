@@ -491,6 +491,7 @@ static void next_step(struct eq_gpair *g, uint8_t step)
 	g->step = step;
 	g->step_out = false;
 	g->step_tries = 0;
+	g->step_procs = 0;
 	g->resend = false;
 	g->step_t0 = 0;
 	g->step_acks = 0;
@@ -555,12 +556,12 @@ static void step_answered(struct eq_gpair *g, uint8_t state, uint8_t reason)
 		next_step(g, STEP_SET_ROLE);
 		break;
 	case STEP_SET_ROLE:
-		/* *not permitted* to a later try: an earlier one ran, its answer
-		 * lost. The slot has left the configuration app role, which
-		 * only its own Set Role does (as eq_fwd.c role_held()) */
+		/* *not permitted* to a later procedure: an earlier one ran and
+		 * its answer was lost (as eq_fwd.c role_held()). Not to a
+		 * repeat of the first: that is the first one's own answer */
 		ok = ok || (state == RADIANT_ACT_REJECTED &&
 			    reason == RADIANT_ACT_R_NOT_PERMITTED &&
-			    g->step_tries > 1u);
+			    g->step_procs > 1u);
 		if (state == RADIANT_ACT_REJECTED &&
 		    reason == RADIANT_ACT_R_CONTROLLERS_FULL) {
 			/* the front checks the room it keeps (12.20): this
@@ -846,6 +847,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 							g->step_counter);
 		}
 		g->step_out = true;
+		g->step_procs++;
 		if (g->step_tries == 0u) {
 			g->step_t0 = now; /* a new procedure is the same step */
 		}

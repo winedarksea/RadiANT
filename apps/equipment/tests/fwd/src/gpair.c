@@ -991,6 +991,78 @@ ZTEST(eq_gpair, test_set_role_not_permitted_means_it_ran)
 	zassert_equal(slot_at(&fa, res.slot)->role, RADIANT_ACT_ROLE_COORDINATOR);
 }
 
+/* The same answer to the first Set Role is a refusal, also when it was sent
+ * twice: the repeat has the same counter, so it is one procedure, and the
+ * answer to both is its own. Here another configuration app gave the slot a
+ * role before it. */
+ZTEST(eq_gpair, test_set_role_not_permitted_to_a_repeat_is_a_refusal)
+{
+	struct radiant_act_slot *s = NULL;
+	uint8_t tries = 0;
+	bool changed = false;
+
+	zassert_ok(radiant_act_open_window(&fa.core, now,
+					   RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rear_button(&gp, NULL));
+	deaf_steps = T_BIT(T_STEP_SET_ROLE);
+	for (int i = 0; i < 20000 && eq_gpair_running(&gp); i++) {
+		if (!changed && gp.ctl_on && slot_at(&fa, gp.ctl.slot) != NULL &&
+		    !slot_at(&fa, gp.ctl.slot)->pending) {
+			s = &fa.core.slots[gp.ctl.slot];
+			s->role = RADIANT_ACT_ROLE_HEAD_UNIT;
+			changed = true;
+		}
+		if (gp.step == T_STEP_SET_ROLE) {
+			tries = MAX(tries, gp.step_tries);
+			if (gp.step_tries >= 2u) {
+				deaf_steps = 0; /* hears the repeat's answer */
+			}
+		}
+		air(SLOT_MS, false);
+	}
+	zassert_true(changed);
+	zassert_true(tries >= 2u, "sent again (%u)", tries);
+	zassert_not_equal(gp.state, EQ_GPAIR_GROUPED, "not our role");
+}
+
+/* Set Role is out on the link when the front starts a new session. The new
+ * Request Control completes: that is no answer to Set Role, nor is the one to
+ * the Request Control before it. Only a Set Role of the new session is. */
+ZTEST(eq_gpair, test_set_role_of_the_session_before_is_no_answer)
+{
+	struct eq_gpair_old first;
+	struct eq_gpair_old res;
+	int i;
+
+	regroup_set_role_lost(&first);
+	mem_slot = eq_gpair_follow(&seen, &fa.core, mem_slot);
+	radiant_act_shifting_set_primary_slot(&fa.core, mem_slot);
+	eq_fwd_member_init(&mem, mem_slot);
+	unconfirmed_link(&res);
+	pri.rc_done = false;            /* Request Control goes on the link */
+	for (i = 0; i < RUN_SLOTS(5000) && !pri.vr_out; i++) {
+		link_run(1);
+	}
+	zassert_true(pri.vr_out, "Set Role is out");
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING);
+	radiant_act_new_session(&fa.core, 0);
+	eq_fwd_primary_session(&pri, fa.core.session_id, false);
+	for (i = 0; i < RUN_SLOTS(5000) &&
+		    (!pri.rc_done || pri.rc_session != fa.core.session_id); i++) {
+		link_run(1);
+	}
+	zassert_true(pri.rc_done && pri.rc_session == fa.core.session_id,
+		     "control in the new session");
+	front_off = true;               /* no Set Role arrives */
+	link_run(RUN_SLOTS(1000));
+	front_off = false;
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_PENDING,
+		      "confirmed by an answer of the old session");
+	link_run(RUN_SLOTS(10000));
+	zassert_equal(eq_fwd_primary_verified(&pri), EQ_FWD_VERIFY_OK);
+}
+
 /* Finding 04, recovery failing: the slot kept does not answer its key
  * while the front is heard (here a record whose key is not the slot's).
  * The link gives up after its tries and says the pairing must be repeated;

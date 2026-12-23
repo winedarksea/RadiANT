@@ -632,8 +632,9 @@ nothing until one of them answers:
 - *completed*: the slot was still a configuration app slot, and it is the
   coordinator now;
 - *rejected: not permitted*: the slot has already left the configuration
-  app role, which only this key's own Set Role does, so it is the
-  coordinator;
+  app role, so the grouping's own Set Role ran and the slot is the
+  coordinator. (Another configuration app could have given the slot a role
+  in between. The answer does not tell the two apart.);
 - anything else except *busy* (below), or 8 tries while the front is heard
   but does not answer the slot's key: the rear reports that **the pairing
   must be repeated**. The record is kept and confirmed again at the next
@@ -669,10 +670,11 @@ member's slot, its listening lock (`eq/glst`) and the rears it skipped
 next grouping with that front removes it, makes a coordinator slot of its
 own, and the member follows that one.
 
-**A repeated Set Role** (2026-12-23). During the grouping, a second or later
-try of Set Role that is answered *rejected: not permitted* also counts as done,
-for the reason above: an earlier try ran and its answer was lost. The first try
-answered that way is still a failure.
+**A repeated Set Role** (2026-12-23). During the grouping, a second Set Role
+procedure (a new counter) that is answered *rejected: not permitted* also
+counts as done, for the reason above: an earlier one ran and its answer was
+lost. The first procedure answered that way is still a failure, also when its
+burst was sent more than once: every copy gets the same answer.
 
 **The front's joining ends with the role** (2026-12-23). After a key exchange
 the front sends every slot until 3 s after a primary has its role (section

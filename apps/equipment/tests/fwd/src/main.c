@@ -342,6 +342,23 @@ ZTEST(eq_fwd, test_lost_answers_resent_and_run_once)
 	zassert_equal(front.gc.shift_count & 0x0F, 1);
 }
 
+/* A press whose first burst had to wait for its slot (the grid, an answer
+ * expected, Bluetooth) says how old it is: the member counts its age from
+ * there. */
+ZTEST(eq_fwd, test_first_burst_says_its_age)
+{
+	uint8_t burst[24];
+
+	setup();
+	slots_for(12 * SLOT_MS);
+	(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+	now += 200;
+	zassert_true(eq_fwd_primary_take(&pri, now, burst));
+	zassert_equal(burst[0], RADIANT_ACT_PAGE_COMMAND);
+	zassert_equal(burst[7], radiant_act_age_so_far_byte(200), "age %u",
+		      burst[7]);
+}
+
 /* The bursts are lost: nothing reaches the member, and the rear gives up
  * after its 2 s (asked again once at 1 s). */
 ZTEST(eq_fwd, test_lost_bursts_time_out)
