@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""pair.py REAR_EXE FRONT_EXE [KEY=VALUE ...]: the two-node simulation.
+"""pair.py REAR_EXE FRONT_EXE [LEVER_EXE] [KEY=VALUE ...]: the simulation.
 
-R_x=v and F_x=v set PAIR_x of one node, x=v of both (src/harness.c), for
+R_x=v, F_x=v and L_x=v set PAIR_x of one node, x=v of all (src/harness.c), for
 example F_START=101590 (the front's grid 1.59 ms after the rear's, which
 starts at 100000), F_REBOOT=8000000, PRESS=5000000, END=30000000, LOSS=20.
 GROUP=20000000 GROUP_EVERY=30000000 groups the two again by their buttons.
 AWAKE=8000 sends both to standby after 8 s, OWN=<us> puts the front's slot
 elsewhere, V=1 prints every frame.
+
+With LEVER_EXE the presses come from a real lever, the third node: L_PRESS and
+L_PRESS_EVERY. PRESS presses the rear's own lever, which needs no radio.
+R_KEEP=1: of two frames at once the rear hears the front's, =2 the lever's.
 
 LATE=<ms> checks that no forwarded shift begins to run at the front more than
 that after the rear took its press, prints the longest time and exits 1 when
@@ -19,26 +23,30 @@ import sys
 import tempfile
 
 
-def run(rear, front, opts, out=None):
-    r1, w1 = os.pipe()
-    r2, w2 = os.pipe()
+def run(exes, opts, out=None):
+    nodes = list(zip("RFL", "msl", exes, (100000, 101590, 100000)))
+    ids = range(len(nodes))
+    pipe = {(a, b): os.pipe() for a in ids for b in ids if a != b}  # from a to b
     ps = []
     with tempfile.TemporaryDirectory() as d:
-        for role, exe, rd, wr, start in (("R", rear, r1, w2, 100000), ("F", front, r2, w1, 101590)):
+        for i, (role, name, exe, start) in enumerate(nodes):
+            rd = [pipe[k, i][0] for k in ids if k != i]
+            wr = [pipe[i, k][1] for k in ids if k != i]
             flash = os.path.join(d, role)
-            env = dict(os.environ, PAIR_ROLE="m" if role == "R" else "s", PAIR_RD=str(rd),
-                       PAIR_WR=str(wr), PAIR_START=str(start), PAIR_FLASH=flash)
+            env = dict(os.environ, PAIR_ROLE=name, PAIR_RD=",".join(map(str, rd)),
+                       PAIR_WR=",".join(map(str, wr)), PAIR_LEVER=str(int(len(nodes) > 2)),
+                       PAIR_START=str(start), PAIR_FLASH=flash)
             for k, v in opts.items():
-                if k[:2] in ("R_", "F_"):
+                if k[:2] in ("R_", "F_", "L_"):
                     if k[0] == role:
                         env["PAIR_" + k[2:]] = v
                 else:
                     env["PAIR_" + k] = v
             seed = opts.get("SEED", "1")
             ps.append(subprocess.Popen(
-                [exe, "-flash=" + flash, "-seed=%d" % (int(seed) * 2 + (role == "R"))],
-                env=env, pass_fds=(rd, wr), stdout=out, stderr=subprocess.STDOUT))
-        for f in (r1, w1, r2, w2):
+                [exe, "-flash=" + flash, "-seed=%d" % (int(seed) * 2 + (role == "R") + 1000003 * (role == "L"))],
+                env=env, pass_fds=rd + wr, stdout=out, stderr=subprocess.STDOUT))
+        for f in sum(pipe.values(), ()):
             os.close(f)
         for p in ps:
             p.wait()
@@ -47,7 +55,7 @@ def run(rear, front, opts, out=None):
 def late(text, limit_ms):
     """The ms from the press to the shift, for each shift; the late ones. The
     presses are further apart than a press lives, so the last one is its own."""
-    ev = sorted((int(t), what) for t, what in re.findall(r"^[RF] (\d+) us (press|shift)", text, re.M))
+    ev = sorted((int(t), what) for t, what in re.findall(r"^[RFL] (\d+) us (press|shift)", text, re.M))
     took, press = [], None
     for t, what in ev:
         if what == "press":
@@ -58,13 +66,14 @@ def late(text, limit_ms):
 
 
 if __name__ == "__main__":
-    opts = dict(a.split("=", 1) for a in sys.argv[3:])
+    exes = [a for a in sys.argv[1:] if "=" not in a]
+    opts = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
     if "LATE" not in opts:
-        run(sys.argv[1], sys.argv[2], opts)
+        run(exes, opts)
         sys.exit(0)
     limit = float(opts.pop("LATE"))
     with tempfile.TemporaryFile("w+", errors="replace") as f:
-        run(sys.argv[1], sys.argv[2], opts, f)
+        run(exes, opts, f)
         f.seek(0)
         text = f.read()
     took, bad = late(text, limit)

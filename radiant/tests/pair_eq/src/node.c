@@ -11,6 +11,7 @@
 #include "../../../../apps/equipment/src/kind_shifting.c"
 
 static const uint8_t pair_key[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+static const uint8_t __maybe_unused lever_key[16] = PAIR_LEVER_KEY;
 static bool first_boot;
 
 #define T_MS ((unsigned)(pair_now() / 1000u))
@@ -90,6 +91,12 @@ static void lever_run(void)
 	(void)eq_lock();
 	core->cfg.has_ble = true;       /* for the lever only */
 	core->cfg.awake_ms = (uint32_t)pair_env("PAIR_AWAKE", 0);
+	if (first_boot && pair_env("PAIR_LEVER", 0) != 0u) {
+		printf("R lever slot %d\n",
+		       radiant_act_pair_radiant(core, eq_now(), lever_key,
+						RADIANT_ACT_ROUTE_APP,
+						RADIANT_ACT_ROLE_RIDER, false));
+	}
 	(void)radiant_act_open_window(core, eq_now(), RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_LOCAL);
 	slot = radiant_act_ble_pair(core, eq_now(), addr);
 	eq_unlock();

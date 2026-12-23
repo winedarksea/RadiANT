@@ -2,14 +2,18 @@
 /*
  * Two gear changers on one simulated air, in lockstep: this process is one of
  * them, apps/equipment as it is built, on tests/fake_radio.c; the other is a
- * second process. pair.py joins the two with pipes and starts them. Each step
- * they exchange the next frame either sends and the time each wants to stop
- * at, and both clocks move to the earlier one. Kernel time follows the
- * radio's clock.
+ * second process, and a lever (apps/remote, src/lever.c) may be a third.
+ * pair.py joins them with pipes and starts them. Each step they exchange the
+ * next frame each sends and the time each wants to stop at, and the clocks
+ * move to the earliest one. Kernel time follows the radio's clock. Two frames
+ * on the air at once destroy each other at the third node (PAIR_KEEP).
  *
  * Environment (times in us on the common clock):
- *   PAIR_ROLE   m the rear (moves first), s the front
- *   PAIR_RD/WR  the pipes' descriptors
+ *   PAIR_ROLE   m the rear, s the front, l the lever
+ *   PAIR_RD/WR  the pipes' descriptors, one of each other node
+ *   PAIR_KEEP   of two frames at once this node hears the one of the first
+ *               other node (1) or of the second (2), the stronger one there;
+ *               0: neither
  *   PAIR_START  when this node's main() runs (sets the grid's phase)
  *   PAIR_REBOOT t,t,...  the process starts again (its flash file stays)
  *   PAIR_BOOT   how long a reboot takes
@@ -38,12 +42,28 @@ struct step {
 	uint8_t rsv;
 };
 
-static int rd, wr;
+#define PEERS 2u
+#define FRAME_AIR_US 150u       /* two this close overlap */
+#define FRAME_TAIL_US 133u      /* a frame is delivered this long after t_sync */
+
+static int rd[PEERS], wr[PEERS];
+static uint32_t peers;
+/* What is on the air here: the other nodes' frames, until they are heard. */
+static struct sky {
+	uint64_t t;
+	uint8_t b[15];
+	uint8_t from;
+	bool used;
+	bool hit;
+	bool lost;
+} sky[8];
+static uint32_t n_hit;
 static uint64_t org;            /* the common clock's zero on the radio's */
 static uint32_t seed;
 static uint64_t t_boot;
 static uint64_t t_start;
 bool pair_rear;
+static char role;
 
 uint64_t pair_env(const char *n, uint64_t d)
 {
@@ -64,12 +84,12 @@ static void done(void)
 	exit(0);
 }
 
-static void rx(void *p, unsigned long n)
+static void rx(int fd, void *p, unsigned long n)
 {
 	uint8_t *c = p;
 
 	while (n != 0u) {
-		long r = read(rd, c, n);
+		long r = read(fd, c, n);
 
 		if (r <= 0) {
 			done();
@@ -79,9 +99,9 @@ static void rx(void *p, unsigned long n)
 	}
 }
 
-static void tx(const void *p, unsigned long n)
+static void tx(int fd, const void *p, unsigned long n)
 {
-	if (write(wr, p, n) != (long)n) {
+	if (write(fd, p, n) != (long)n) {
 		done();
 	}
 }
@@ -90,6 +110,66 @@ static uint32_t rnd(void)
 {
 	seed = seed * 1103515245u + 12345u;
 	return (seed >> 16) & 0x7fffu;
+}
+
+static uint32_t fds(const char *name, int *fd)
+{
+	const char *s = getenv(name);
+	uint32_t n = 0u;
+
+	while (s != NULL && *s != '\0' && n < PEERS) {
+		char *e;
+
+		fd[n++] = (int)strtoul(s, &e, 0);
+		s = *e == ',' ? e + 1 : NULL;
+	}
+	return n;
+}
+
+/* Another node's frame goes on the air here. One that is on it already is
+ * hit by it and hits it. */
+static void sky_add(uint8_t from, uint64_t t, const uint8_t *b, bool lost)
+{
+	uint32_t keep = (uint32_t)pair_env("PAIR_KEEP", 0);
+	struct sky *s = NULL;
+
+	for (uint32_t i = 0; i < ARRAY_SIZE(sky); i++) {
+		if (!sky[i].used && s == NULL) {
+			s = &sky[i];
+		}
+	}
+	if (s == NULL) {
+		printf("sky full\n");
+		exit(1);
+	}
+	*s = (struct sky){ .t = t, .from = from, .used = true, .lost = lost };
+	memcpy(s->b, b, 15);
+	for (uint32_t i = 0; i < ARRAY_SIZE(sky); i++) {
+		struct sky *o = &sky[i];
+
+		if (!o->used || o == s || o->from == from || o->t + FRAME_AIR_US <= t ||
+		    t + FRAME_AIR_US <= o->t) {
+			continue;
+		}
+		n_hit++;
+		s->hit = s->hit || keep != from + 1u;
+		o->hit = o->hit || keep != o->from + 1u;
+	}
+}
+
+static void sky_show(uint64_t now)
+{
+	fake_radio_air_clear();
+	for (uint32_t i = 0; i < ARRAY_SIZE(sky); i++) {
+		struct sky *s = &sky[i];
+
+		if (s->used && s->t + FRAME_AIR_US <= now) {
+			s->used = false;
+		}
+		if (s->used && s->t + FRAME_TAIL_US >= now && !s->hit && !s->lost) {
+			(void)fake_radio_air_frame(org + s->t, s->b, 15);
+		}
+	}
 }
 
 /* PAIR_MPSL=1 (mpsl.conf): this node on the MPSL gate, as radiant.api.booking
@@ -177,7 +257,8 @@ static int early(void)
 	t_boot = pair_env("PAIR_T0", 0);
 	org = radiant_radio_now();
 	fake_radio_advance_to(org + t_boot + 1u);
-	pair_rear = getenv("PAIR_ROLE")[0] == 'm';
+	role = getenv("PAIR_ROLE")[0];
+	pair_rear = role == 'm';
 	return 0;
 }
 SYS_INIT(early, POST_KERNEL, 0);
@@ -225,23 +306,28 @@ static void harness(void *a, void *b, void *c)
 	uint32_t loss = (uint32_t)pair_env("PAIR_LOSS", 0);
 	int verbose = (int)pair_env("PAIR_V", 0);
 	uint32_t told = 0, seen = 0;
+	const char tag = role == 'm' ? 'R' : role == 's' ? 'F' : 'L';
 	uint64_t base;
 
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
-	rd = (int)pair_env("PAIR_RD", 0);
-	wr = (int)pair_env("PAIR_WR", 0);
-	seed = (uint32_t)pair_env("PAIR_SEED", 7) + (pair_rear ? 0u : 1000u);
+	peers = fds("PAIR_RD", rd);
+	(void)fds("PAIR_WR", wr);
+	seed = (uint32_t)pair_env("PAIR_SEED", 7) +
+	       (role == 'm' ? 0u : role == 's' ? 1000u : 2000u);
 	t_start = pair_env("PAIR_START", 0);
 	base = k_ticks_to_us_floor64(k_uptime_ticks()) + 1000u;
 	for (;;) {
-		struct step me = { 0 }, ot;
+		struct step me = { 0 }, ot[PEERS];
 		uint64_t now = pair_now();
 		uint32_t n = fake_radio_arm_count();
 		uint64_t t;
 
 		if (now >= end) {
+			if (n_hit != 0u) {
+				printf("%c hit %u\n", tag, n_hit);
+			}
 			done();
 		}
 		if (now >= again) {
@@ -269,29 +355,30 @@ static void harness(void *a, void *b, void *c)
 			const struct fake_radio_arm *q = fake_radio_arm(seen);
 
 			if (q != NULL && q->kind == FAKE_RADIO_ARM_RX && q->rc == 0) {
-				printf("%c %llu RX to %llu\n", pair_rear ? 'R' : 'F',
+				printf("%c %llu RX to %llu\n", tag,
 				       (unsigned long long)(q->t_open - org),
 				       (unsigned long long)(q->t_close - org));
 			}
 		}
 		if (me.tx != 0u && verbose > 0) {
 			printf("%c %llu AIR %02x%02x ctl %02x %02x%02x%02x%02x%02x%02x%02x%02x\n",
-			       pair_rear ? 'R' : 'F', (unsigned long long)me.t, me.b[4],
+			       tag, (unsigned long long)me.t, me.b[4],
 			       me.b[3], me.b[6], me.b[7], me.b[8], me.b[9], me.b[10],
 			       me.b[11], me.b[12], me.b[13], me.b[14]);
 		}
-		if (pair_rear) {
-			tx(&me, sizeof(me));
-			rx(&ot, sizeof(ot));
-		} else {
-			rx(&ot, sizeof(ot));
-			tx(&me, sizeof(me));
+		for (uint32_t k = 0; k < peers; k++) {
+			tx(wr[k], &me, sizeof(me));
 		}
-		if (ot.tx != 0u && rnd() % 1000u >= loss) {
-			fake_radio_air_clear();
-			(void)fake_radio_air_frame(org + ot.t, ot.b, 15);
+		t = me.due;
+		for (uint32_t k = 0; k < peers; k++) {
+			rx(rd[k], &ot[k], sizeof(ot[k]));
+			t = MIN(t, ot[k].due);
+			if (ot[k].tx != 0u) {
+				sky_add((uint8_t)k, ot[k].t, ot[k].b, rnd() % 1000u < loss);
+			}
 		}
-		t = MAX(MIN(me.due, ot.due), now + 1u);
+		sky_show(now);
+		t = MAX(t, now + 1u);
 		k_sleep(K_TIMEOUT_ABS_US(base + t - t_boot));
 		k_sched_lock();
 		gate_hold();
@@ -305,7 +392,7 @@ static void harness(void *a, void *b, void *c)
 K_THREAD_DEFINE(harness_thread, 16384, harness, NULL, NULL, NULL,
 		K_LOWEST_APPLICATION_THREAD_PRIO, 0, 0);
 
-int eq_main(void);
+int app_main(void);
 
 int main(void)
 {
@@ -315,7 +402,7 @@ int main(void)
 		k_sleep(K_USEC(20));
 	}
 	pair_provision();
-	(void)eq_main();
+	(void)app_main();
 	pair_run();
 	return 0;
 }

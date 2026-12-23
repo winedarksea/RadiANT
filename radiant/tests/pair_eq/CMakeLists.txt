@@ -1,14 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-# Two-node lockstep simulation of the rear and the front gear changer
+# Lockstep simulation of the rear and the front gear changer, and a lever
 # (README in src/harness.c). A bench tool, not in the suite: no testcase.yaml.
+# The lever's build: west build --no-sysbuild ... -- -DPAIR_LEVER=1 -DCONF_FILE=lever.conf.
 cmake_minimum_required(VERSION 3.20.0)
 list(APPEND ZEPHYR_EXTRA_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+if(PAIR_LEVER)
+  set(KCONFIG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/remote/Kconfig")
+endif()
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(radiant_pair_eq)
 set(eq ../../../apps/equipment/src)
-target_sources(app PRIVATE src/harness.c src/node.c ../fake_radio.c
-  ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_fwd.c ${eq}/eq_store.c)
-target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR app PRIVATE ${eq}/eq_gpair.c)
-set_source_files_properties(${eq}/main.c PROPERTIES COMPILE_DEFINITIONS "main=eq_main")
-target_include_directories(app PRIVATE ".." "../../src/ant_api" ${eq})
+set(rm ../../../apps/remote/src)
+target_sources(app PRIVATE src/harness.c ../fake_radio.c)
+if(PAIR_LEVER)
+  target_sources(app PRIVATE src/lever.c ${rm}/main.c ${rm}/rm_link.c)
+  set(app_main ${rm}/main.c)
+else()
+  target_sources(app PRIVATE src/node.c
+    ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_fwd.c ${eq}/eq_store.c)
+  target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR app PRIVATE ${eq}/eq_gpair.c)
+  set(app_main ${eq}/main.c)
+endif()
+set_source_files_properties(${app_main} PROPERTIES COMPILE_DEFINITIONS "main=app_main")
+target_include_directories(app PRIVATE ".." "../../src/ant_api" ${eq} ${rm})
 target_compile_definitions(app PRIVATE FAKE_RADIO_ARM_LOG_MAX=2000000 FAKE_RADIO_EVENT_LOG_MAX=2000000)
