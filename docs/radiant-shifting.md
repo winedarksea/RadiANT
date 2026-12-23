@@ -771,8 +771,9 @@ in `apps/equipment/tests/fwd` and `tools/test_shift_grouping.py`.
 ### 3.6.2 Forwarding while others listen (proposed)
 
 *(2026-12-23. A proposal, for the owner to decide. The reference has it as an
-option that is off by default, `CONFIG_EQUIPMENT_SHIFTING_RELAY`. Simulation
-only so far.)*
+option that is off by default, `CONFIG_EQUIPMENT_SHIFTING_RELAY`. First bench
+run, both gear changers beside Bluetooth and a real lever that acknowledges: 26
+of 30 front presses were run, against 0 of 30 with bursts.)*
 
 **The problem.** The primary's channel is an independent ANT channel. Every
 two-way slave that follows it acknowledges a burst, not only the one the burst
