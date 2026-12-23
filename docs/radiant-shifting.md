@@ -1095,7 +1095,7 @@ front with both gear changers awake, median 218 ms. From standby 31 of 40 did,
 median 551 ms. Without the `0x22` beacon it was 25 of 40 in one run each, so the
 beacon is not the cause.
 
-Three things were found in simulation, and changed (2026-12-23):
+More was found in simulation and on the bench, and changed (2026-12-23):
 
 - The burst for the kept slot is prepared when the slot before it has gone out.
   A slot that Bluetooth takes says nothing, so the burst missed the kept slot. It
@@ -1106,6 +1106,15 @@ Three things were found in simulation, and changed (2026-12-23):
   loses the primary after 67 ms, also while both are awake. When no slot has gone
   by for 10 ms, the primary now writes its last payload again, which makes the
   stack try at once. Nothing is sent twice by that.
+- Beside Bluetooth, a burst that ends a member's search comes too late to be
+  acknowledged. The radio stack drops it and tells the app nothing, but follows
+  its slot. When that was a repeated packet, a member at 8190 counts heard nothing
+  for 2 s. It now asks for the channel's state every 20 ms while it searches, and
+  searches at 273 counts when the channel tracks and no message came.
+- A member that restarted warm took up its session again without the primary's
+  control session, and refused every forwarded press as *stale session*. It now
+  keeps the control session, and a primary that gets this answer sends *Request
+  Control* again.
 
 **A search and the own slot.** The RadiANT scheduler arms a transmit as soon as
 the radio is idle and does not give it up for a search that starts later. A
