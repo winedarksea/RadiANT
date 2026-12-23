@@ -597,12 +597,19 @@ struct radiant_transfer_ops {
 	/*
 	 * Optional. Where a retry of a SLAVE's packet 0 goes: the master only
 	 * listens in the reply window of its own next slot (slot + 2190 us),
-	 * not 3110 us after the missed attempt. `after` is that attempt's
-	 * instant, and the answer is later than it. Returns RADIANT_TIME_NEVER
-	 * if there is no slot to project, and then packet 0 is not retried.
-	 * NULL means the same. Radio interrupt context.
+	 * not 3110 us after the missed attempt. Returns RADIANT_TIME_NEVER if
+	 * there is no slot to project, and then packet 0 is not retried. NULL
+	 * means the same. Radio interrupt context.
+	 *
+	 * With CONFIG_RADIANT_BURST_GIVE_WAY an attempt can end unsent, with its
+	 * slot still ahead: `after` is that attempt's instant, and the answer is
+	 * later than it.
 	 */
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	radiant_time_t (*retry_t_sync)(void *ctx, radiant_time_t after);
+#else
+	radiant_time_t (*retry_t_sync)(void *ctx);
+#endif
 
 	/*
 	 * Optional. An inbound multi-packet burst ended before its LAST packet

@@ -355,10 +355,12 @@ struct radiant_sched_rx {
 	 * air (an acknowledgement, or a burst's next packet): a transmit that
 	 * may wait (struct radiant_sched_tx::may_wait) gives way to it.
 	 * next_tx_us: this channel's own next transmit, after t_close; 0 = none
-	 * follows. Used only with CONFIG_RADIANT_BURST_GIVE_WAY.
+	 * follows.
 	 */
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	bool     exchange;
 	uint16_t next_tx_us;
+#endif
 };
 
 /*
@@ -396,9 +398,10 @@ struct radiant_sched_tx {
 	uint16_t                     burst_tail_us;
 	/* This transmit starts an exchange that can start a period later. It is
 	 * reported MISSED, unsent, where it would cost another channel's running
-	 * exchange a frame (struct radiant_sched_rx::exchange). Used only with
-	 * CONFIG_RADIANT_BURST_GIVE_WAY. */
+	 * exchange a frame (struct radiant_sched_rx::exchange). */
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	bool                         may_wait;
+#endif
 };
 
 /*

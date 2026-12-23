@@ -1463,8 +1463,14 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t
 
 /* Retry point for a slave's burst packet 0: the master's next reply window,
  * or NEVER when none can be reached (the transfer then ends). */
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 static radiant_time_t api_xfer_retry_t_sync(void *ctx, radiant_time_t after)
 {
+#else
+static radiant_time_t api_xfer_retry_t_sync(void *ctx)
+{
+	const radiant_time_t after = 0u;
+#endif
 	uint8_t ch = (uint8_t)(uintptr_t)ctx;
 	radiant_time_t at;
 
@@ -5982,9 +5988,13 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t
 	lead = (caps != NULL) ? (uint32_t)caps->min_arm_lead_us : 0u;
 	earliest = radiant_radio_now() + (radiant_time_t)lead +
 		   (radiant_time_t)RADIANT_TRANSFER_ARM_SLACK_US;
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	if (earliest <= after) {
 		earliest = after + 1u;
 	}
+#else
+	ARG_UNUSED(after);
+#endif
 
 	if (slot < earliest &&
 	    radiant_channel_period_get(ch, &period_counts) == RADIANT_CH_OK &&

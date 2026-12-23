@@ -412,10 +412,12 @@ static int arm_ack_window(struct radiant_transfer *t, radiant_time_t t_data_sync
 	 * the grant's end), held 1550 us per acknowledged message for nothing. */
 	req.follow_on_us = one_packet_transfer(t) ?
 			   0u : (uint16_t)RADIANT_TRANSFER_NEXT_PACKET_US;
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	req.exchange = true;
 	req.next_tx_us = radiant_ctrl_is_last(t->cur_ctrl) ?
 			 0u : (uint16_t)(RADIANT_TRANSFER_NEXT_PACKET_US -
 					 RADIANT_TRANSFER_ACK_GUARD_US);
+#endif
 
 	rc = radiant_sched_request_rx(t->cfg.channel, &req);
 	if (rc != RADIANT_RADIO_OK_RC) {
@@ -458,9 +460,11 @@ static int arm_next_window(struct radiant_transfer *t, radiant_time_t ack_t_sync
 	req.follow_on_us = (uint16_t)(RADIANT_TRANSFER_REPLY_US +
 				      RADIANT_TRANSFER_ACK_GUARD_US +
 				      radiant_frame_tail_us(t->fmt));
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	req.exchange = true;
 	req.next_tx_us = (uint16_t)(RADIANT_TRANSFER_REPLY_US -
 				    RADIANT_TRANSFER_ACK_GUARD_US);
+#endif
 
 	rc = radiant_sched_request_rx(t->cfg.channel, &req);
 	if (rc != RADIANT_RADIO_OK_RC) {
@@ -596,7 +600,11 @@ static bool retry_packet(struct radiant_transfer *t)
 		if (t->cfg.ops == NULL || t->cfg.ops->retry_t_sync == NULL) {
 			return false;
 		}
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 		at = t->cfg.ops->retry_t_sync(t->cfg.ctx, t->data_t_sync);
+#else
+		at = t->cfg.ops->retry_t_sync(t->cfg.ctx);
+#endif
 		if (at == RADIANT_TIME_NEVER) {
 			return false;
 		}
