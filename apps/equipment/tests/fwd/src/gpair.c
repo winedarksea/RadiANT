@@ -330,19 +330,40 @@ static void no_keys_left(void)
 	zassert_mem_equal(gp.pairer.scalar, zero, 32);
 }
 
-/* What the caller does once it has stored the grouping: only then does the
- * old slot go. Front B is on the air too. */
-static void stored(void)
+/* The leftovers at one front go, but not the grouping's slot. */
+static void release_at(uint16_t devnum, const struct eq_gpair_old *cur)
 {
+	struct eq_gpair_old left[EQ_GPAIR_LEFT_MAX];
 	int64_t t0 = now;
 
-	eq_gpair_kept(&gp);
-	eq_gpair_after(&gp);
-	zassert_false(eq_gpair_finished(&gp), "taken");
+	memcpy(left, flash_left, sizeof(left));
+	(void)eq_gpair_release(&gp, devnum, cur, left, flash_n, left_flash, NULL);
 	while (eq_gpair_active(&gp)) {
+		zassert_equal(eq_gpair_target(&gp), devnum);
 		air(SLOT_MS, true);
-		zassert_true(now - t0 <= 2 * EQ_GPAIR_AFTER_MS +
-						 EQ_GPAIR_OTHER_MS + 100);
+		zassert_true(now - t0 <= EQ_GPAIR_AFTER_MS + EQ_GPAIR_OTHER_MS +
+						 100);
+	}
+}
+
+/* What the caller does once it has stored the grouping: only then do the old
+ * slots go (kind_shifting.c gp_release(), here on the search channel). Not
+ * confirmed: none does. Front B is on the air too. */
+static void stored(void)
+{
+	bool made = gp.state == EQ_GPAIR_GROUPED;
+	uint16_t was = gp.old_kept ? gp.old_rec.devnum : 0u;
+	struct eq_gpair_old cur;
+
+	zassert_true(eq_gpair_result(&gp, &cur));
+	eq_gpair_kept(&gp);
+	eq_gpair_wipe(&gp);
+	zassert_false(eq_gpair_finished(&gp), "taken");
+	if (made) {
+		if (was != 0u && was != cur.devnum) {
+			release_at(was, &cur);
+		}
+		release_at(cur.devnum, &cur);
 	}
 	no_keys_left();
 }
@@ -2079,8 +2100,9 @@ ZTEST(eq_gpair, test_regroup_with_a_full_list)
 	is_left(1, &b[1]);
 	is_left(2, &first);
 
-	/* the oldest is this front's: it goes, the slot replaced too, and
-	 * nothing is dropped */
+	/* four once the grouping is made: the oldest record goes, this
+	 * front's. Its slot stays, but the front follows another one and runs
+	 * nothing of it */
 	lost_steps = 0;
 	flash_left[2] = b[1];
 	flash_left[1] = b[0];
@@ -2088,7 +2110,7 @@ ZTEST(eq_gpair, test_regroup_with_a_full_list)
 	flash_left[0].end += 640u;
 	regroup(&third, &second, false, EQ_GPAIR_GROUPED);
 	stored();
-	zassert_is_null(slot_at(&fa, first.slot));
+	zassert_not_null(slot_at(&fa, first.slot));
 	zassert_is_null(slot_at(&fa, second.slot));
 	zassert_equal(flash_n, 2u);
 	is_left(0, &b[0]);

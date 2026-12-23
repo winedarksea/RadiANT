@@ -247,11 +247,11 @@ grouping*. The slot is stored as settings `eq/gleft` before the front can
 confirm it (3 records at most, the oldest dropped), so one that could not be
 removed, or a power loss, is made good by the next grouping with that front.
 A grouping given up as above becomes such a record too, and so does the old
-slot of every regrouping (owner ruling 102). The clean-up after the grouping
-removes it, at another front too when that one is found within 6 s
-(`EQ_GPAIR_OTHER_MS`). Else, while not being ridden, the rear removes it over the
-link once that is ready (its own front), or when it hears that front again
-(another one), or at the next grouping with that front. After *table full*
+slot of every regrouping (owner ruling 102). Once the link to the front is ready,
+and while not being ridden, the rear removes it: at its own front over that link,
+at another one on the search channel when it is found within 6 s
+(`EQ_GPAIR_OTHER_MS`). Else it goes when the rear hears that front again, or at the
+next grouping with it. After *table full*
 the rear removes the leftovers it holds there, so group once more. `eq gear`
 lists them. For the bench only, `EQUIPMENT_SHIFTING_PAIR_TEST` (default n)
 adds `eq gear pair fail [role] [silent] [old]` on the rear: a grouping that fails

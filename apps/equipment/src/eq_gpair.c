@@ -55,7 +55,6 @@ void eq_gpair_wipe(struct eq_gpair *g)
 	g->ctl_on = false;
 	g->old_on = false;
 	g->resend = false;
-	g->other = 0u;
 	g->away = false;
 }
 
@@ -260,29 +259,6 @@ static bool old_here(const struct eq_gpair *g)
 	return g->have_old && g->old_rec.devnum == g->ctl.devnum;
 }
 
-/* The clean-up is over at this front: on to the one it was grouped with
- * before, or the end. */
-static void clean_next(struct eq_gpair *g)
-{
-	side_end(g);
-	if (g->other != 0u) {
-		g->pairer.devnum = g->other;
-		g->pairer.have_devnum = true;
-		g->other = 0u;
-		g->away = true;
-		g->away_heard = false;
-		g->have_session = false;
-		g->asked_t = 0;
-		clean_begin(g);
-		if (left_find(g)) {
-			side_start(g, &g->left[g->left_i], left_persist);
-			next_step(g, STEP_RC_LEFT);
-			return;
-		}
-	}
-	clean_end(g);
-}
-
 /* Set Role needs room, and no leftover is left to go: the old grouping's slot,
  * the last thing that is this rear's to remove, and only when it answers. */
 static void room_old(struct eq_gpair *g)
@@ -304,7 +280,7 @@ static void left_next(struct eq_gpair *g)
 		side_start(g, &g->left[g->left_i], left_persist);
 		next_step(g, STEP_RC_LEFT);
 	} else if (g->cleaning) {
-		clean_next(g);
+		clean_end(g);
 	} else if (g->n_removed != g->fit_n) {
 		side_end(g);
 		next_step(g, STEP_SET_ROLE);
@@ -376,30 +352,6 @@ uint8_t eq_gpair_prev_slot(const struct eq_gpair *g)
 		       : 0xFFu;
 }
 
-void eq_gpair_after(struct eq_gpair *g)
-{
-	bool clean = g->state == EQ_GPAIR_GROUPED && !g->left_new;
-
-	if (!eq_gpair_finished(g)) {
-		return;
-	}
-#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
-	clean = clean && (g->test & EQ_GPAIR_TEST_OLD) == 0u;
-#endif
-	if (!clean) {
-		/* not confirmed: the old slot may have to work again. Not
-		 * stored: the old record is the one a restart finds */
-		eq_gpair_wipe(g);
-		return;
-	}
-	g->other = g->have_old && !old_here(g) ? g->old_rec.devnum : 0u;
-	wipe_exchange(g);
-	radiant_act_ctl_destroy(&g->ctl);
-	g->ctl_on = false;
-	clean_begin(g);
-	left_next(g);
-}
-
 bool eq_gpair_release(struct eq_gpair *g, uint16_t devnum,
 		      const struct eq_gpair_old *cur,
 		      const struct eq_gpair_old *left, uint8_t n,
@@ -420,9 +372,16 @@ bool eq_gpair_release(struct eq_gpair *g, uint16_t devnum,
 	eq_gpair_leftovers(g, left, n, persist, user);
 	g->have_old = false;
 	radiant_sec_wipe(&g->old_rec, sizeof(g->old_rec));
-	g->other = devnum;
-	clean_next(g);
-	return g->cleaning;
+	g->pairer.devnum = devnum;
+	g->pairer.have_devnum = true;
+	g->away = true;
+	if (!left_find(g)) {
+		clean_end(g);
+		return false;
+	}
+	clean_begin(g);
+	left_next(g);
+	return true;
 }
 
 void eq_gpair_linked(struct eq_gpair *g, int64_t now, uint32_t session_id)
@@ -1080,11 +1039,10 @@ enum eq_gpair_state eq_gpair_tick(struct eq_gpair *g, int64_t now)
 		}
 		/* what is left stays stored for the next grouping */
 		if (now - g->clean_t0 >= (look ? EQ_GPAIR_OTHER_MS
-					  : g->away || g->state == EQ_GPAIR_GROUPED
-						  ? EQ_GPAIR_AFTER_MS
-						  : EQ_GPAIR_CLEAN_MS) ||
+					  : g->away ? EQ_GPAIR_AFTER_MS
+						    : EQ_GPAIR_CLEAN_MS) ||
 		    (!look && now - g->heard_t >= EQ_GPAIR_CLEAN_SILENT_MS)) {
-			clean_next(g);
+			clean_end(g);
 		}
 	}
 	return g->state;

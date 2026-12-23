@@ -1168,6 +1168,7 @@ static bool fwd_kept;            /* the last grouping failed, this one stayed */
 #define FWD_CLEAN_TRIES 5u
 static int64_t fwd_clean_t;
 static uint8_t fwd_clean_n;
+static bool fwd_away;            /* and one at the front before this one */
 
 static void fwd_clean(int64_t t)
 {
@@ -1440,6 +1441,7 @@ static bool gp_paused;           /* under the core lock: fwd held for it */
  * link reaches the front at any time. A press goes before it. */
 static bool gp_link;
 static bool gp_link_out;         /* the burst out is this one's */
+static uint8_t gp_turn;          /* which other front's slot goes next */
 static int gp_store_rc;
 static int gp_left_rc;           /* under the core lock: storing "eq/gleft" */
 static uint32_t gp_dropped;
@@ -1933,9 +1935,9 @@ static bool fwd_swap(uint8_t slot, bool unsure)
 /* Remove the slots left at this front, or (`here` false) at others, one of
  * which was just heard on this channel. Not while riding: it takes the search
  * channel for some seconds. Under the core lock. */
-static void gp_release(bool here)
+static bool gp_release(bool here)
 {
-	static uint8_t turn;     /* which other front: the page heard names none */
+	bool begun;
 	const struct eq_gpair_old cur = {
 		.devnum = fwd_rec.devnum, .slot = fwd_rec.slot,
 	};
@@ -1945,19 +1947,21 @@ static void gp_release(bool here)
 
 	if (radiant_act_activity(core) == RADIANT_ACT_ACTIVE) {
 		fwd_clean_t = here ? eq_now() + FWD_CLEAN_AGAIN_MS : fwd_clean_t;
-		return;
+		return false;
 	}
 	memcpy(c.key, fwd_rec.key, sizeof(c.key));
 	gp_left_load(&l);
-	turn++;
+	/* the newest first, then in turn: the page heard names no front */
 	for (uint8_t i = 0; i < l.n && dn == 0u; i++) {
-		uint16_t d = l.rec[(uint8_t)(turn + i) % l.n].devnum;
+		uint16_t d = l.rec[l.n - 1u - (uint8_t)(gp_turn + i) % l.n].devnum;
 
 		dn = d != fwd_rec.devnum ? d : 0u;
 	}
-	if (dn != 0u && eq_gpair_release(&gp, dn, &c, l.rec, l.n, gp_left_store,
-					 NULL)) {
-		LOG_INF("gear grouping: removing the old slot at front #%u", dn);
+	gp_turn += here ? 0u : 1u;
+	begun = dn != 0u && eq_gpair_release(&gp, dn, &c, l.rec, l.n,
+					     gp_left_store, NULL);
+	if (begun) {
+		LOG_INF("gear grouping: removing a slot no longer used at front #%u", dn);
 		gp_link = here;
 		if (here) {
 			eq_gpair_linked(&gp, eq_now(), fwd.ctl.session_id);
@@ -1966,6 +1970,7 @@ static void gp_release(bool here)
 	}
 	radiant_sec_wipe(&l, sizeof(l));
 	radiant_sec_wipe(&c, sizeof(c));
+	return begun;
 }
 
 static bool gp_link_take(int64_t now, uint8_t out[24])
@@ -2058,10 +2063,13 @@ static void gp_verify_fn(struct k_work *w)
 
 		if (fwd.stranger_seen) {
 			fwd.stranger_seen = false;
-			gp_release(false);
+			(void)gp_release(false);
 		} else if (fwd_clean_t != 0 && now >= fwd_clean_t) {
 			fwd_clean_t = 0;
-			gp_release(true);
+			if (!gp_release(true) && fwd_away && fwd_clean_t == 0) {
+				fwd_away = false;
+				(void)gp_release(false);
+			}
 		}
 		eq_unlock();
 		if (taken) {
@@ -2126,7 +2134,20 @@ static void gp_step(int64_t now)
 			 * a leftover */
 			eq_gpair_kept(&gp);
 		}
-		eq_gpair_after(&gp);    /* only now the old slot goes */
+		if (st == EQ_GPAIR_GROUPED) {
+			/* Only once the link works does the old slot go: the
+			 * clean-up takes air, and the rider waits for the link */
+#if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
+			if ((gp.test & EQ_GPAIR_TEST_OLD) == 0u)
+#endif
+			{
+				fwd_clean(now + FWD_CLEAN_MS);
+				fwd_away = gp.old_kept &&
+					   gp.old_rec.devnum != fwd_rec.devnum;
+				gp_turn = 0;
+			}
+		}
+		eq_gpair_wipe(&gp);
 		memset(&res, 0, sizeof(res));
 	} else if (!eq_gpair_running(&gp) && gp_paused) {
 		/* the old grouping goes on, from the end its record holds: the

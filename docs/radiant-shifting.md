@@ -546,11 +546,13 @@ a shell stays for factory pairing.
    the **newest** coordinator slot it holds, so the link starts at the next
    burst.
 6. **Only now the old grouping goes**, if the rear had one (*Confirm the new
-   one first*, below). The rear's old slot at **this front** answers Request
-   Control under its own key and then removes itself. A slot left by an
-   earlier grouping goes the same way. When the old grouping was with
-   **another front**, the rear looks for that front for up to 6 s and removes
-   its slot there. What it cannot reach it removes later.
+   one first*, below), and only once the forwarding link to the front is ready:
+   the rider waits for that link, and a clean-up takes air. The rear's old slot
+   at **this front** answers Request Control under its own key and then removes
+   itself, over the link. A slot left by an earlier grouping goes the same way.
+   When the old grouping was with **another front**, the rear then looks for
+   that front for up to 6 s and removes its slot there. What it cannot reach it
+   removes later.
 
 **Confirm the new one first** (owner ruling 105, 2026-12-23: *"Let's do the
 'confirm new first' but carefully. Users will be very frustrated if it seems
@@ -659,19 +661,20 @@ when it is not reached:
 - the old front is **another front** and was not found within 6 s;
 - the new grouping is *not confirmed* (below): the old slot may still be needed.
 
-At **this front** it then goes over the forwarding link, 1 s after the link is
-ready: the same two commands under the old key, on the rear's own channel, after
-any press that waits (again after 60 s, 5 times at most, not while riding, and
-once after every start of the rear). The search channel needs the front's fast
-beacon, which ends 3 s after the grouping; the link does not. In simulation it
-took 0.2 s. At **another front** it goes when that front is heard on this rear's
-channel, not while riding, or at the next grouping with it. After a *not
-confirmed* grouping it goes when that is confirmed.
+**When it goes.** At this front, 1 s after the link is ready, over the link: on
+the rear's own channel, after any press that waits. In simulation it took 0.2 s.
+Not while riding; not answered, again after 60 s, 5 times at most, and once after
+every start of the rear. (The search channel needs the front's fast beacon, which
+ends 3 s after the grouping, and the rear at the standby rate, which made the front
+find it later. A failed grouping still cleans up there, at once.) At another
+front it goes after that, on the search channel, or when that front is heard on
+this rear's channel, or at the next grouping with it. After a *not confirmed*
+grouping it goes when that is confirmed.
 
 A front that was wiped does not answer the old slot. The removal then takes up
-to 8 s after the grouping is made, finds that the slot is gone and drops the
-record. Step 6 ends 9 s after it began at a front, or 2 s after that front was
-last heard. The rider does not wait for it.
+to 8 s, finds that the slot is gone and drops the record. Step 6 ends 9 s after
+it began at a front, or 2 s after that front was last heard. The rider does not
+wait for it.
 
 **A power loss** at any point loses neither slot. The rear first stores the
 old slot beside the new one as records, then the new grouping (`eq/gfwd`),
