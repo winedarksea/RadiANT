@@ -1518,6 +1518,15 @@ takes routed shifts over RadiANT). With only BLE controllers paired it stays
 at the standby rate (guideline section 5.4). An open pairing window counts
 as such a need (section 28.1.1).
 
+**A component that needs its own radio for a search may go quiet:** it
+beacons at the standby rate although it is awake. A gear changer does so
+while it groups with another one (shifting section 3.6.1): its own slots at
+120 Hz take the air its search channel listens on. It still gives the fast
+rate to an open window of its own, to a root set, to a motion until it ends,
+and for 2 s after each accepted command or input, so a held control and an
+answer asked for again are served as before. The time awake runs on
+meanwhile, and the normal rate is back at once when the search ends.
+
 **A controller chooses its own period on the standby grid.** At 273 counts it
 hears every slot and has a reply slot every 8.3 ms. At 8190 counts it hears
 one slot in 30, always the same one. Both work (section 13.3). A remote
@@ -2789,11 +2798,23 @@ another's group (shifting section 4).
    In simulation, from the window to the end of the join took 5.2 s on
    average at 273 counts and about 10.5 s at 8190. Not measured on the air
    yet.
-2. On acquiring a master, it waits for page 60 frame 0 for **2.5 s**. A frame
-   0 whose window (byte 3) is the one it wants and whose room (byte 6) is
-   not 0 is a match.
-3. Otherwise it adds that device number to its **exclusion list** (ANT
-   `0x59`/`0x5A`) and searches again.
+2. On acquiring a master, it waits for page 60 frame 0. A frame 0 whose
+   window (byte 3) is the one it wants and whose room (byte 6) is not 0 is a
+   match. It leaves the master:
+   - **at once** on a frame 0 with another window, or with another kind than
+     the one it wants;
+   - after **2.5 s** in which no page 60 frame of a window came. A key frame
+     (index 1-6) shows that there is a window, so each one starts the 2.5 s
+     again. Frame 0 is one page 60 frame in four, every 2 s at 4 Hz, and one
+     lost makes a gap of 4 s (4.1 s seen on the bench, 2026-12-22). A result
+     or root frame does not count: that window is over;
+   - after **10 s** without a frame 0, whatever else it sent. That is four
+     frame 0s missed in a row, and two such masters still leave time for a
+     third in the 30 s.
+3. When it leaves a master, it adds that device number to its **exclusion
+   list** (ANT `0x59`/`0x5A`), closes the channel and opens the search
+   again. The list has to reach the radio: a channel left open goes on
+   tracking the master that was left.
 4. A frame 0 with room 0 ends the attempt with *table full*: the rider sees
    it at once, and no key is exchanged.
 5. With no match **30 s** after its pairing action, it stops and shows
@@ -2840,8 +2861,10 @@ rewrites a key rewrites its check too. It catches a set spliced from two
 windows, nothing more. What binds the two parts is the window, the
 collection rule (section 28.1.6) and key confirmation.
 
-A controller that has not held all six frames **10 s** after its matching
-frame 0 shows *failed*.
+A controller that has not held all six frames **20 s** after its matching
+frame 0 shows *failed*. The set goes round every 4 s at 4 Hz, so that is
+five rounds. On the bench it took 7 to 10 s (2026-12-22; the wait was 10 s
+until then).
 
 #### 28.1.5 Page 61: the controller's public key
 
@@ -2965,7 +2988,10 @@ page 60 carries only:
 
 **The controller's waits.** It shows *failed* if no result frame arrives
 within **5 s after its sixth frame was acknowledged**, or if its `Request
-Control` is not answered within 5 s of the result.
+Control` is not answered within **9.5 s** of the result: the component
+keeps the pending slot for 10 s from the moment it made it, so a join that
+ends later than that cannot succeed, and one that ends sooner must not be
+given up (5 s until 2026-12-22).
 
 **Timers, in one place:**
 
@@ -2973,12 +2999,15 @@ Control` is not answered within 5 s of the result.
 |---|---|
 | Window | 60 s (guideline section 5.5) |
 | Controller ready after its pairing action | 30 s, then *failed* |
-| Wait for frame 0 on one candidate | 2.5 s |
-| Controller's wait for the six key frames after frame 0 | 10 s |
+| A candidate that sends no page 60 frame of a window | Left after 2.5 s |
+| A candidate whose frame 0 shows another window or kind | Left at once |
+| A candidate that sends key frames and never a frame 0 | Left after 10 s |
+| Controller's wait for the six key frames after frame 0 | 20 s |
 | Tries of one page 61 frame | 4 |
 | Collection after the set is complete | 1 s |
 | Controller's wait for the result | 5 s after its sixth frame was acknowledged |
 | A partial page 61 set with no new frame | Dropped after 2 s |
+| Controller's wait for the answer to its `Request Control` | 9.5 s after the result |
 | Pending slot, unconfirmed | Freed 10 s after the result |
 | Result frame on the air | Until confirmed or freed; 3 s for status 1-3 |
 | Root set | 3 passes of its 5 frames (30 messages) |

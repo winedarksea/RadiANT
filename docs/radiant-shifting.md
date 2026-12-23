@@ -481,8 +481,18 @@ a shell stays for factory pairing.
    a reply slot every 8.3 ms and hears the tagged answers, which take one
    slot each. Page 60 itself is repeated over its step, so it is met at 8190
    counts too (actuator section 28.1.1). Grouping passes in simulation in any
-   slot, also at 8190 counts. It is not yet confirmed on the air: 0 of 10
-   attempts passed on 2026-12-22, before these fixes.
+   slot, also at 8190 counts, and with two of three frame 0s lost. On the
+   air, 0 of 10 attempts passed on 2026-12-22 before the page 60 fix. After
+   it the right front was still left out about every other time, on a gap
+   between two frame 0s: that is the 2.5 s rule of 28.1.2 as it is now. The
+   rate since then has not been measured.
+
+   **The rear is quiet meanwhile.** From the button until the action ends,
+   in any state, it beacons at the standby rate (4 Hz) although it is awake:
+   its own slots at 120 Hz take the air its search channel needs. A lever
+   paired with it is not worse off: an accepted input brings the fast rate
+   back for 2 s and a shift until it ends (actuator section 13.1). Only the
+   first press waits for a standby beacon, as it does in standby.
 3. **The keys** go as for any controller (28.1.4-28.1.6). The rear gets a
    *configuration app* slot, pending.
 4. **Request Control** on the slot confirms it (28.1.6). Both sides show
@@ -507,7 +517,7 @@ a shell stays for factory pairing.
 | Case | Rear | Front |
 |---|---|---|
 | The rear is not stationary | Refuses at once, *not stationary*. Nothing goes on the air | Unchanged |
-| No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out after 2.5 s and the search goes on; after 30 s *failed: no window* | Unchanged |
+| No configuration window within 30 s (none opened, it ran out, or a remote window) | A gear changer acquired without a match is left out (2.5 s with no page 60 of a window, at once on a remote window) and the search goes on; after 30 s *failed: no window* | Unchanged |
 | Two fronts with a window | Proximity search meets the nearest first; the rear takes the first window that matches and never compares signals (dual-radio guideline section 5.5) | The other keeps its window |
 | Two rears answer one window | Both show *failed* | Takes neither (28.1.6) |
 | The front's table is full | Frame 0 with room 0 ends the attempt with *table full* before any key is exchanged; *Set Controller Role* refused *controllers full* ends it with *table full* after the join | The slot stays a configuration app slot |
@@ -581,9 +591,12 @@ patterns of the guideline (dual-radio section 5.5).
 
 **Timers:** those of section 28.1.6; a step of the join sent again after
 1 s, 4 tries, given up 4 s after its first try whether or not the front
-still sends (its maximum age, 5 s, covers every try); and 60 s for the
-whole action, which also ends one whose front went quiet while page 61
-was going. With no page 48 heard yet, the rear asks for it with page 70
+still sends (its maximum age, 5 s, covers every try). A try later than
+2.52 s is a new procedure and does not start the 4 s again. The whole action
+has 90 s, more than all its waits together (30 s for a window, 20 s for the
+keys, 5 s for the result, 9.5 s for the first answer and 4 s for each of the
+four other steps: 80.5 s), so it only ends an action whose front went quiet
+while page 61 was going. With no page 48 heard yet, the rear asks for it with page 70
 once a second.
 
 **The front listens to its own rear** (section 3.7). Until it is grouped
@@ -786,7 +799,7 @@ rate is the press latency (section 8):
 | State | Period | When |
 |---|---|---|
 | Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
-| Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command |
+| Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
 
 - **The awake rate is for links that wait on a beacon**: a paired RadiANT
   lever, or a member that takes routed shifts over RadiANT. A gear changer

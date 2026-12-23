@@ -20,7 +20,10 @@ double-tap.
   window open (`eq pair remote` on `apps/equipment`), the remote searches
   for a master of that device type on transmission type `0x05`, runs the
   X25519 pairer against the first candidate (page 61, section 28.1) and
-  excludes a master that refuses it. The pairing (slot, device number,
+  leaves a master that has no window or not the one wanted: it closes the
+  channel and searches again with that device number on the radio's
+  exclusion list (`excluded` in `rm status`, the 4 most recent). If the
+  candidate fades, the search is for its number only. The pairing (slot, device number,
   key, counter block, broadcast key) is stored in settings (`rm/pair`)
   before the counter block is used.
 - **The join**: Request Control; on *not configured* it sends the control
@@ -55,9 +58,12 @@ double-tap.
 `src/rm_link.c` holds all of this and is kernel-free; `src/main.c` is the
 radio, buttons and settings. `tests/link` runs `rm_link` against
 `apps/equipment`'s glue and stub kind over a simulated channel on
-native_sim.
+native_sim. `tests/radio` runs `src/main.c` and `src/main_multi.c`
+themselves on a simulated radio, with two gear changers on the air.
 
-`rm status` shows the link; `rm forget` drops the pairing.
+`rm status` shows the link, with the period the channel listens at (273
+counts on a standby-grid kind) and the message period beside it; `rm forget`
+drops the pairing.
 
 ## A pod with several pairings (`CONFIG_REMOTE_MULTI`)
 

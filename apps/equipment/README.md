@@ -60,7 +60,8 @@ On the standby grid every one-frame page is repeated over 30 slots, so a
 listener at 8190 counts meets it in whichever slot it hears
 (`docs/radiant-actuator.md` 13.3). `tests/grid` runs a lever's pairing, join
 and presses, and a rear's grouping with a front, for a listener in each of
-the 30 slots.
+the 30 slots. The pairings run once more with page 60 and page 48 messages
+lost for longer than the usual gaps.
 
 With `ble_remote.conf` the component scans for a BLE lever's call only in a
 remote pairing window: 30 ms every 300 ms until it hears one, then 30 ms
@@ -220,7 +221,10 @@ result, or from boot when `eq/gver` is restored. It then logs *the pairing
 must be repeated (record cleared)* and deletes `eq/gfwd` and `eq/gver`: the
 rear is ungrouped and the next `eq gear pair` is a first grouping.
 The search channel's exclusion list takes the 4 most recent gear changers
-left out, and the pairer refuses the older ones itself. A
+left out, and the pairer refuses the older ones itself. While it groups the
+rear beacons at the standby rate (`radiant_act_set_quiet`, 4 Hz), because
+its own slots at 120 Hz take the air of its search. A command or a shift
+gets the fast rate, and the normal rate is back when the action ends. A
 board with one light shows them with the patterns of
 `docs/radiant-dual-radio.md` 5.5. `eq gear coordinator` and `eq gear
 member` stay for factory pairing.
