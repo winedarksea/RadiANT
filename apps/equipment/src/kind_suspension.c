@@ -19,6 +19,7 @@
  *   eq susp                       setting, request, mode, lock, override
  *   eq susp auto <id> [reason]    an automatic change to semantic id <id>
  *                                 (mode automatic only; 19 terrain default)
+ *   eq susp at <id>               the simulated element is at <id> now
  *   eq susp travel <0.1mm|none>   the travel sensor (with the travel page)
  *
  * With CONFIG_EQUIPMENT_BLE the GATT service gets the Suspension Data
@@ -258,6 +259,35 @@ static int cmd_auto(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+/* The simulated element is at a setting that no command chose. */
+static int cmd_at(const struct shell *sh, size_t argc, char **argv)
+{
+	struct eq_glue *g;
+	bool ok = false;
+	uint8_t sem;
+
+	ARG_UNUSED(argc);
+	if (byte_arg(sh, argv[1], &sem) != 0) {
+		return -EINVAL;
+	}
+	g = eq_lock();
+	for (uint8_t i = 0; i < susp.cfg.nsettings; i++) {
+		ok = ok || susp.cfg.settings[i].semantic == sem;
+	}
+	ok = ok && radiant_act_motion(&g->core) == NULL;
+	if (ok) {
+		susp.setting = sem;
+		radiant_act_state_page_changed(&g->core);
+	}
+	eq_unlock();
+	if (!ok) {
+		shell_error(sh, "no such setting, or it is changing");
+		return -EINVAL;
+	}
+	eq_kick();
+	return 0;
+}
+
 static int cmd_travel(const struct shell *sh, size_t argc, char **argv)
 {
 	struct eq_glue *g;
@@ -288,6 +318,8 @@ static int cmd_travel(const struct shell *sh, size_t argc, char **argv)
 SHELL_STATIC_SUBCMD_SET_CREATE(susp_cmds,
 	SHELL_CMD_ARG(auto, NULL, "<semantic id> [reason]: an automatic change",
 		      cmd_auto, 2, 1),
+	SHELL_CMD_ARG(at, NULL, "<semantic id>: the simulated element is there now",
+		      cmd_at, 2, 0),
 	SHELL_CMD_ARG(travel, NULL, "<0.1 mm|none>: the travel sensor",
 		      cmd_travel, 2, 0),
 	SHELL_SUBCMD_SET_END);

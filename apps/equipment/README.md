@@ -151,8 +151,9 @@ and `eq strength sim <on|off>`. History is RAM only (lost at a power loss).
 `radiant/src/profiles/radiant_act_dropper.c`). `dropper_powered.conf` is the
 powered post that extends after T; `dropper_passive.conf` the hydraulic
 post with an electric valve (release only). Add `dropper_ble.conf` after
-`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq dropper` and
-`eq dropper force <down|up|none>` (what moves a released passive post).
+`ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq dropper`,
+`eq dropper force <down|up|none>` (what moves a released passive post) and
+`eq dropper at <0-100>` (the rider puts the simulated post there).
 
 `src/kind_suspension.c` is the suspension element (kind 2, `0x74`; ops in
 `radiant/src/profiles/radiant_act_suspension.c`). `suspension_fork.conf` is
@@ -161,7 +162,8 @@ reference rear shock (open, support, firm) with a travel sensor and the
 fallback setting after 30 s of communication loss. Both run the scripted
 automatic mode (`EQUIPMENT_SUSPENSION_SIM`: every 5 s the next setting, in
 mode automatic). Add `suspension_ble.conf` after `ble.conf` or `dual.conf`
-for the BLE kind number. Shell: `eq susp`, `eq susp auto <id> [reason]` and
+for the BLE kind number. Shell: `eq susp`, `eq susp auto <id> [reason]`,
+`eq susp at <id>` (the simulated element is at that setting now) and
 `eq susp travel <0.1 mm|none>`.
 
 `src/kind_shifting.c` is the gear changer (kind 7, `0x67`; ops in
@@ -403,7 +405,7 @@ watchdog loaded with `eq uf2` is reset once, after at most 20 s.
   restored; a lock is.
 - **Shell** (`CONFIG_EQUIPMENT_SHELL`): `eq status`, `eq pair [remote|app]`
   (opens the pairing window, as the component's own button would),
-  `eq sessions`, `eq faults [clear|raise <s> <p> <f>]`, `eq uf2`.
+  `eq sessions` (the slots, which of them can be lost, and T), `eq faults [clear|raise <s> <p> <f>]`, `eq uf2`.
 
 Every bool symbol of the app defaults to n; `prj.conf` turns on what a build
 needs.

@@ -154,18 +154,25 @@ static int cmd_sessions(const struct shell *sh, size_t argc, char **argv)
 {
 	struct row {
 		uint8_t i, role, route, desc_rev;
-		bool radiant, pending, keyed, active, has_last, has_desc;
+		bool radiant, pending, keyed, active, has_last, has_desc, heard;
 		uint32_t last, failed_tags;
 	} rows[RADIANT_ACT_SLOTS];
 	uint8_t nrows = 0u;
 	uint8_t used;
 	uint8_t table_size;
 	struct eq_glue *g;
+	int64_t loss = 0, t = 0;
+	uint32_t silent;
+	bool ran;
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	g = eq_lock();
 	table_size = g->core.cfg.table_size;
+	(void)radiant_act_param(&g->core, RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, &loss);
+	(void)radiant_act_param(&g->core, RADIANT_ACT_P_COMM_LOSS_T, &t);
+	silent = (uint32_t)((eq_now() - g->core.last_rider_heard) / 1000);
+	ran = g->core.comm_loss_acted;
 	for (uint8_t i = 0; i < table_size && i < RADIANT_ACT_SLOTS; i++) {
 		const struct radiant_act_slot *s = &g->core.slots[i];
 
@@ -178,6 +185,7 @@ static int cmd_sessions(const struct shell *sh, size_t argc, char **argv)
 			.pending = s->pending, .keyed = s->has_key, .active = s->session_active,
 			.has_last = s->has_last_counter, .has_desc = s->has_desc_rev,
 			.last = s->last_counter, .failed_tags = s->failed_tags,
+			.heard = s->heard && s->role <= RADIANT_ACT_ROLE_HEAD_UNIT,
 		};
 		nrows++;
 	}
@@ -188,13 +196,20 @@ static int cmd_sessions(const struct shell *sh, size_t argc, char **argv)
 		const struct row *r = &rows[k];
 
 		shell_print(sh, "slot %u: %s, %s, route %u%s%s, session %s, last %s%u, desc rev %s%u, "
-			    "failed tags %u",
+			    "failed tags %u%s",
 			    r->i, role_name(r->role), r->radiant ? "RadiANT" : "BLE", r->route,
 			    r->pending ? ", pending" : "", r->keyed ? ", keyed" : "",
 			    r->active ? "active" : "idle", r->has_last ? "" : "-", r->last,
-			    r->has_desc ? "" : "-", r->desc_rev, r->failed_tags);
+			    r->has_desc ? "" : "-", r->desc_rev, r->failed_tags,
+			    r->heard ? ", can be lost" : "");
 	}
 	shell_print(sh, "%u of %u slots used", used, table_size);
+	if (loss == RADIANT_ACT_COMM_SAFE_AFTER_T) {
+		/* counted from power-up, or from the last command of one that may
+		 * command motion while riding (section 9) */
+		shell_print(sh, "communication loss: safe position after %u s, %u s passed%s",
+			    (uint32_t)t, silent, ran ? ", done or waiting for a controller" : "");
+	}
 	return 0;
 }
 

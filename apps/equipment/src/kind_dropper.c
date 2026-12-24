@@ -36,6 +36,7 @@
 #if defined(CONFIG_EQUIPMENT_KIND_DROPPER)
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/sys/util.h>
@@ -212,7 +213,37 @@ static int cmd_force(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+/* The rider puts the simulated post at a height: what no command did. */
+static int cmd_at(const struct shell *sh, size_t argc, char **argv)
+{
+	struct eq_glue *g;
+	char *end;
+	unsigned long v = strtoul(argv[1], &end, 0);
+	bool busy;
+
+	ARG_UNUSED(argc);
+	if (end == argv[1] || *end != '\0' || v > 100u) {
+		shell_error(sh, "a height 0-100 %%");
+		return -EINVAL;
+	}
+	g = eq_lock();
+	busy = radiant_act_motion(&g->core) != NULL;
+	if (!busy) {
+		post.position = (double)v;
+		radiant_act_state_page_changed(&g->core);
+	}
+	eq_unlock();
+	if (busy) {
+		shell_error(sh, "it is moving");
+		return -EBUSY;
+	}
+	eq_kick();
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(dropper_cmds,
+	SHELL_CMD_ARG(at, NULL, "<0-100>: the rider puts the simulated post there",
+		      cmd_at, 2, 0),
 	SHELL_CMD_ARG(force, NULL,
 		      "<down|up|none>: what moves a released passive post",
 		      cmd_force, 2, 0),
