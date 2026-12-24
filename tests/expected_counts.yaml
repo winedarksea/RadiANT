@@ -910,7 +910,8 @@ min_scenarios: 112
 # 2026-12-24 (cassandra e11n_full, wip/ec-11l): owner rulings 123 and 124 and a review. remote.btn +4,
 # remote.ble +3, remote.replace +3, remote.radio +2, .multi +1, .one_button +2, equipment.queue.front
 # and .rear +1: 35312 + 17.
-min_testcases: 35365
+# 2026-12-24 (wip/ec-11l): remote.link +1: 35365 + 1.
+min_testcases: 35366
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2342,7 +2343,8 @@ min_cases.equipment.queue.aero: 7
 # across it, answers that cost nothing, a lost answer, a forged page 48, the limit of the asks).
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +5, a forgotten pairing frees its slot: in and out of range, 20 times.
 # 2026-12-23 (wip/ec-11j): +1, the first answers to the removal lost.
-min_cases.remote.link: 39
+# 2026-12-24 (wip/ec-11l): +1, no counter goes beyond the stored block.
+min_cases.remote.link: 40
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that

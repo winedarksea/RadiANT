@@ -312,13 +312,21 @@ static void pump(struct rm_link *l, int64_t now)
 
 /* ── The controller's hooks ─────────────────────────────────────────────── */
 
+/* No counter goes out before the block that holds it is stored: a failed write refuses
+ * the command (-EIO), and the record keeps the end that is stored. Else the counters
+ * would come again after a restart. */
 static int ctl_persist(void *user, uint32_t end)
 {
 	struct rm_link *l = user;
+	uint32_t was = l->p.counter_end;
+	int rc;
 
 	l->p.counter_end = end;
-	(void)persist(l);
-	return 0;
+	rc = persist(l);
+	if (rc != 0) {
+		l->p.counter_end = was;
+	}
+	return rc;
 }
 
 static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)

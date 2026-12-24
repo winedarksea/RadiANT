@@ -43,6 +43,7 @@ static struct {
 	int sent_bursts;
 	struct rm_pairing stored;
 	int persists;
+	bool fail_persist;      /* the record cannot be written */
 	bool refuse;            /* the radio refuses every start */
 	bool refuse_on_drop;    /* ... from the first lost acknowledgement on */
 	int ri_frames;          /* page 35 frames delivered */
@@ -94,6 +95,9 @@ static int send_burst(void *user, const uint8_t burst[24])
 static int persist(void *user, const struct rm_pairing *p)
 {
 	(void)user;
+	if (air.fail_persist) {
+		return -EIO;
+	}
 	air.stored = *p;
 	air.persists++;
 	return 0;
@@ -1229,4 +1233,30 @@ ZTEST(rm_link, test_pairing_again_and_again_never_fills_the_table)
 		zassert_equal(l.left, RM_LEFT_FREED, "pairing %d", i);
 		zassert_equal(radiant_act_used_slots(&g.core), 0);
 	}
+}
+
+/* The counter block cannot be stored: presses run while the stored block lasts, then
+ * none goes, so no counter comes twice after a restart. Once it can, they go again. */
+ZTEST(rm_link, test_no_counter_beyond_the_stored_block)
+{
+	uint32_t end;
+	int refused = 0;
+
+	pair();
+	end = air.stored.counter_end;
+	air.fail_persist = true;
+	for (uint32_t i = 0; i < 2u * RADIANT_ACT_CTL_BLOCK; i++) {
+		int rc = press(0, 0);
+
+		zassert_true(rc == 0 || rc == -EIO, "%d", rc);
+		refused += rc != 0;
+		zassert_true(l.ctl.counter <= end, "counter %u, stored up to %u", l.ctl.counter, end);
+	}
+	zassert_true(refused > 0);
+	zassert_equal(air.stored.counter_end, end);
+	zassert_equal(l.p.counter_end, end);
+
+	air.fail_persist = false;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_true(air.stored.counter_end > end);
 }
