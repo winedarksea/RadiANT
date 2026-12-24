@@ -7,8 +7,9 @@
  * light's own 0x23 master channel, and the 0x24 shared channel when a head
  * unit puts it in a network (master as the main light, slave as a
  * secondary), with radiant_light_master deciding everything and the LED
- * following its pattern clock. The pattern clock, the dimming and the
- * order of ticks are apps/bike_light's own headers, shared.
+ * following its pattern clock. The pattern clock, the dimming, the button,
+ * the mode to wake up in and the order of ticks are apps/bike_light's own
+ * headers, shared.
  *
  * Contexts: the radio's interrupts (radiant_radio_phy62xx.c) and this loop.
  * radiant_ant_on_message() runs in the loop, from radiant_ant_poll(), and so
@@ -32,6 +33,7 @@
 #include <radiant/radiant_wire.h>
 
 #include "phy62xx_board.h"
+#include "phy62xx_store.h"
 #include "radiant_phy62xx.h"
 
 #include "light_config.h"
@@ -39,9 +41,11 @@
 /* apps/bike_light's pure helpers. Dimming is software PWM here, so the
  * light advertises the dimmed steady modes 2-5 as a PWM light does. */
 #define CONFIG_BIKE_LIGHT_PWM 1
+#include "light_button.h"
 #include "light_clock.h"
 #include "light_duty.h"
 #include "light_glue.h"
+#include "light_last.h"
 #include "light_slot.h"
 
 #define LIGHT_CH  0u
@@ -56,7 +60,22 @@
 #define SHARED_PHASE_SLACK_US 2000u
 /* Software PWM: 500 Hz. */
 #define PWM_PERIOD_US 2000u
+/* How often the button and the store are looked at. */
+#define HOUSE_LOOK_US 5000u
+/* The most the light waits, already dark, for its network and its channels
+ * to close. */
+#define OFF_CLOSE_MS 3000u
+/* A light sends 8 times a second: silent for this long, its radio hangs and
+ * the watchdog is not fed any more. */
+#define RADIO_DEAD_US 20000000u
 #define NEVER RADIANT_TIME_NEVER
+
+#define HAVE_BUTTON (LIGHT_BUTTON_GPIO >= 0)
+_Static_assert(!HAVE_BUTTON || (LIGHT_BUTTON_GPIO <= 22 && LIGHT_BUTTON_GPIO != 2 &&
+				LIGHT_BUTTON_GPIO != 3 && LIGHT_BUTTON_GPIO != LIGHT_LED_GPIO &&
+				(!LIGHT_CONSOLE || (LIGHT_BUTTON_GPIO != PHY62XX_UART_TX_GPIO &&
+						    LIGHT_BUTTON_GPIO != PHY62XX_UART_RX_GPIO))),
+	       "LIGHT_BUTTON_GPIO: 0-22, not the debug port (2, 3), the LED or the console");
 
 _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
 	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63");
@@ -93,6 +112,17 @@ static radiant_time_t phase_check_due;
 static bool rephasing;       /* 0x23 closed (or closing) to move */
 static radiant_time_t reopen_due; /* then: open it by this time anyway */
 static unsigned int rephases;
+
+/* The rider switched the light off: dark, and no controller changes it. */
+static enum {
+	OFF_NO = 0,
+	OFF_NETWORK, /* the secondaries are told, the shared channel closes */
+	OFF_RADIO,   /* the 0x23 channel closes */
+	OFF_STORE,   /* the mode to wake up in is written */
+	OFF_BUTTON,  /* until the button is up: then the chip goes off */
+} off;
+static bool light_closed;         /* EVENT_CHANNEL_CLOSED on 0x23 */
+static radiant_time_t radio_seen; /* the radio reported something */
 
 static struct {
 	unsigned int light_tx, shared_tx, shared_fail, shared_rx;
@@ -153,12 +183,12 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	    radiant_ant_channel_radio_tx_power_set(SHARED_CH, LIGHT_TX_POWER_LEVEL, 0u) != 0 ||
 	    (kind == SH_SLAVE &&
 	     radiant_ant_channel_search_timeout_set(SHARED_CH, SHARED_SEARCH_TIMEOUT) != 0)) {
-		phy62xx_uart_puts("shared channel set-up refused\r\n");
+		phy62xx_uart_puts("shared open refused\r\n");
 		(void)radiant_ant_channel_unassign(SHARED_CH);
 		return -1;
 	}
 	if (radiant_ant_channel_open(SHARED_CH) != 0) {
-		phy62xx_uart_puts("shared channel open refused\r\n");
+		phy62xx_uart_puts("shared open refused\r\n");
 		(void)radiant_ant_channel_unassign(SHARED_CH);
 		return -1;
 	}
@@ -237,6 +267,20 @@ static void shared_work(void)
 	}
 }
 
+/* Both channels closed, for good: nothing opens one again. */
+static void radio_close(void)
+{
+	rephasing = false;      /* a CLOSED event must not reopen 0x23 */
+	open_kind = SH_NONE;    /* nor count as the main light lost */
+	shared_due = NEVER;
+	secondary_due = NEVER;
+	light_closed = false;
+	(void)radiant_ant_channel_close(LIGHT_CH);
+	if (cur_kind != SH_NONE) {
+		(void)radiant_ant_channel_close(SHARED_CH);
+	}
+}
+
 /* ── A secondary's 0x23 slot, away from its main's shared slot ───────── */
 
 /* EVENT_CHANNEL_CLOSED on 0x23, or the wait for it timed out, or an open
@@ -269,7 +313,7 @@ static void light_reopen(void)
 	take_action();
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
-	phy62xx_uart_puts("0x23 moved half a period from the shared slot\r\n");
+	phy62xx_uart_puts("0x23 moved from the shared slot\r\n");
 }
 
 /* Once a second (light_slot.h): a skipped slot keeps its grid, so the
@@ -374,6 +418,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if (msg == NULL || msg->data == NULL || msg->len < 1u) {
 		return;
 	}
+	radio_seen = radiant_radio_now();
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE &&
 	    msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID) {
@@ -394,6 +439,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			}
 			on_shared_master_tx();
 		} else if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
+			light_closed = true;
 			light_reopen();
 		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			if (open_kind == SH_SLAVE) {
@@ -412,7 +458,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		return;
 	}
 	if (is_data(msg->id) && msg->len >= 9u) {
-		if (msg->data[0] == LIGHT_CH) {
+		if (msg->data[0] == LIGHT_CH && off == OFF_NO) {
 			(void)radiant_light_master_rx(&lm, &msg->data[1]);
 			take_action();
 			kick();
@@ -433,15 +479,224 @@ static void apply(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity)
 			    intensity);
 }
 
+#if LIGHT_CONSOLE
+/* The LED's duty as it was driven, since the last `s`. */
+static uint32_t duty_on_us, duty_all_us;
+
+static void duty_count(uint32_t now, bool on)
+{
+	static uint32_t at;
+	static bool was;
+
+	duty_all_us += now - at;
+	duty_on_us += was ? now - at : 0u;
+	at = now;
+	was = on;
+}
+#endif
+
 /* The LED, by software PWM: the duty the pattern asks for, this instant. */
 static void led_update(radiant_time_t now)
 {
+	bool on;
 	uint8_t level = radiant_light_master_output(&lm, light_clock_since(&clk, (uint32_t)now));
 	uint8_t duty = light_duty(lm.mode, level, shown_intensity,
 				  radiant_light_master_overrides(&lm));
 	uint32_t pos = (uint32_t)(now % PWM_PERIOD_US);
 
-	phy62xx_gpio_set(LIGHT_LED_GPIO, pos * LIGHT_DUTY_MAX < (uint32_t)duty * PWM_PERIOD_US);
+	on = off == OFF_NO && pos * LIGHT_DUTY_MAX < (uint32_t)duty * PWM_PERIOD_US;
+	phy62xx_gpio_set(LIGHT_LED_GPIO, on);
+#if LIGHT_CONSOLE
+	duty_count((uint32_t)now, on);
+#endif
+}
+
+/* ── Button, off and the mode to wake up in ───────────────────────────── */
+
+static struct light_button button;
+#if LIGHT_CONSOLE
+static uint32_t press_end; /* `p`: the button counts as down until then */
+static bool pressing;
+#endif
+#if LIGHT_LAST_MODE
+static struct light_last last;
+static uint8_t writing;
+static bool off_wrote;
+#endif
+
+static uint8_t last_mode(void)
+{
+#if LIGHT_LAST_MODE
+	return last.mode;
+#else
+	return 0u;
+#endif
+}
+
+static uint8_t start_mode(void)
+{
+#if LIGHT_LAST_MODE
+	uint8_t stored = 0u;
+
+	(void)phy62xx_store_begin(&stored);
+	light_last_init(&last, stored);
+	/* A stored mode this build no longer has is not kept. */
+	if (last.mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(last.mode)) {
+		return last.mode;
+	}
+	light_last_init(&last, 0u);
+#endif
+	return LIGHT_INITIAL_MODE;
+}
+
+static bool button_down(uint32_t ms)
+{
+#if LIGHT_CONSOLE
+	if (pressing) {
+		pressing = (int32_t)(press_end - ms) > 0;
+		return true;
+	}
+#else
+	(void)ms;
+#endif
+#if HAVE_BUTTON
+	return phy62xx_button_down(LIGHT_BUTTON_GPIO, LIGHT_BUTTON_ACTIVE_LOW);
+#else
+	return false;
+#endif
+}
+
+static void button_press(void)
+{
+	static const uint8_t modes[] = {LIGHT_BUTTON_MODES};
+	uint8_t mode = lm.mode;
+	uint8_t back = last_mode();
+
+	/* A mode of the list that the light does not have is passed over. */
+	for (uint8_t i = 0u; i < sizeof(modes); i++) {
+		mode = light_button_next(modes, sizeof(modes), mode, back);
+		if (radiant_light_master_set_local_mode(&lm, mode) == 0) {
+			break;
+		}
+		back = 0u;
+	}
+	take_action();
+	kick();
+}
+
+static void off_begin(void)
+{
+	off = OFF_NETWORK;
+	phy62xx_uart_puts("off\r\n");
+	radiant_light_master_leave(&lm);
+	take_action();
+	kick();
+}
+
+/* Dark since off_begin(). The secondaries are told first, or they search for
+ * this light for 30 s; then the radio, the store and the chip. */
+static void off_step(uint32_t ms, bool stored)
+{
+	static uint32_t since;
+	static bool timed;
+	bool late;
+
+	if (!timed) {
+		timed = true;
+		since = ms;
+	}
+	late = (uint32_t)(ms - since) >= OFF_CLOSE_MS;
+	switch (off) {
+	case OFF_NETWORK:
+		if (late || (want_kind == SH_NONE && cur_kind == SH_NONE && !kick_wanted &&
+			     lm.role == RADIANT_LIGHT_UNCONNECTED && !rephasing)) {
+			radio_close();
+			off = OFF_RADIO;
+			timed = false;
+		}
+		break;
+	case OFF_RADIO:
+		if (late || light_closed) {
+			off = OFF_STORE;
+		}
+		break;
+	case OFF_STORE:
+		if (stored) {
+			off = OFF_BUTTON;
+		}
+		break;
+	default:
+		if (light_button_is_up(&button)) {
+			(void)radiant_radio_disable();
+			phy62xx_uart_flush();
+#if HAVE_BUTTON
+			phy62xx_power_off(LIGHT_BUTTON_GPIO, LIGHT_BUTTON_ACTIVE_LOW);
+#endif
+		}
+		break;
+	}
+}
+
+/* Nothing here waits: the flash works beside the loop (phy62xx_store.h). */
+static bool last_step(uint32_t ms)
+{
+#if LIGHT_LAST_MODE
+	bool ending = off == OFF_STORE;
+
+	if (off == OFF_NO) {
+		light_last_note(&last, lm.mode, ms);
+	}
+	switch (phy62xx_store_poll(ms)) {
+	case PHY62XX_STORE_IDLE:
+		if (!light_last_changed(&last) || (ending && off_wrote)) {
+			return true;
+		}
+		if (ending || light_last_due(&last, ms)) {
+			off_wrote = ending; /* one try, then off without it */
+			writing = last.mode;
+			if (!phy62xx_store_write(writing)) {
+				light_last_retry(&last, ms);
+			}
+		}
+		break;
+	case PHY62XX_STORE_DONE:
+		light_last_written(&last, writing);
+		break;
+	case PHY62XX_STORE_FAILED:
+		light_last_retry(&last, ms);
+		phy62xx_uart_puts("mode not stored\r\n");
+		break;
+	default:
+		break;
+	}
+	return false;
+#else
+	(void)ms;
+	return true;
+#endif
+}
+
+static void house(radiant_time_t now)
+{
+	static radiant_time_t due;
+	enum light_button_event e;
+	bool stored;
+	uint32_t ms;
+
+	if (now < due) {
+		return;
+	}
+	due = now + HOUSE_LOOK_US;
+	ms = (uint32_t)(now / 1000u);
+	e = light_button_look(&button, ms, button_down(ms));
+	stored = last_step(ms);
+	if (off != OFF_NO) {
+		off_step(ms, stored);
+	} else if (e == LIGHT_BUTTON_PRESS) {
+		button_press();
+	} else if (e == LIGHT_BUTTON_HOLD) {
+		off_begin();
+	}
 }
 
 /* ── Quiet and RAM loader (console q, L, J) ───────────────────────────── */
@@ -467,14 +722,7 @@ static void go_quiet(void)
 {
 	if (!quiet) {
 		quiet = true;
-		rephasing = false;      /* a CLOSED event must not reopen 0x23 */
-		open_kind = SH_NONE;    /* nor count as the main light lost */
-		shared_due = NEVER;
-		secondary_due = NEVER;
-		(void)radiant_ant_channel_close(LIGHT_CH);
-		if (cur_kind != SH_NONE) {
-			(void)radiant_ant_channel_close(SHARED_CH);
-		}
+		radio_close();
 		phy62xx_gpio_set(LIGHT_LED_GPIO, false);
 	}
 	phy62xx_uart_printf("quiet, channels %s (R to reset)\r\n",
@@ -589,6 +837,12 @@ static void console_line(const char *l)
 				    LIGHT_DEVICE_NUMBER, LIGHT_TRANS_TYPE, role_name(lm.role), lm.index,
 				    lm.mode, lm.n_secondaries, (unsigned int)(uint16_t)(lm.tick - lm.phase_origin),
 				    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
+		phy62xx_uart_printf("duty %u/1000, wakes up in %u, button %u, start %u\r\n",
+				    (unsigned int)(duty_on_us / (duty_all_us / 1000u + 1u)),
+				    last_mode(), button.raw,
+				    (unsigned int)phy62xx_start_cause());
+		duty_on_us = 0u;
+		duty_all_us = 0u;
 		break;
 	case 'c':
 		phy62xx_uart_printf("0x23 tx %u moved %u, 0x24 tx %u failed %u rx %u | radio tx %u/%u "
@@ -617,13 +871,11 @@ static void console_line(const char *l)
 
 		(void)radiant_ant_channel_status_get(LIGHT_CH, &st0);
 		(void)radiant_ant_channel_status_get(SHARED_CH, &st1);
-		phy62xx_uart_printf("sched: tx %u win %u missed %u ebusy %u rej %u enotsup %u "
-				    "preempt %u held %u stale %u | status 0x%02x 0x%02x\r\n",
+		phy62xx_uart_printf("sched: tx %u win %u missed %u ebusy %u rej %u "
+				    "| status 0x%02x 0x%02x\r\n",
 				    (unsigned int)k->tx_armed, (unsigned int)k->windows_armed,
 				    (unsigned int)k->missed, (unsigned int)k->arm_ebusy,
-				    (unsigned int)k->arm_rejected, (unsigned int)k->arm_enotsup,
-				    (unsigned int)k->preempted, (unsigned int)k->arm_held,
-				    (unsigned int)k->stale_events, st0, st1);
+				    (unsigned int)k->arm_rejected, st0, st1);
 		break;
 	}
 	case 'b':
@@ -632,6 +884,15 @@ static void console_line(const char *l)
 							    : RADIANT_PROFILE_LIGHT_LEVEL_OFF,
 						    v != 0u ? LIGHT_BRAKE_TIMEOUT_MS : 0u);
 		break;
+	case 'p':
+		press_end = (uint32_t)(radiant_radio_now() / 1000u) + (v != 0u ? v : 200u);
+		pressing = true;
+		break;
+	case 'X':
+		phy62xx_uart_puts("hang\r\n");
+		phy62xx_uart_flush();
+		for (;;) {
+		}
 	case 'R':
 		phy62xx_reset();
 		break;
@@ -646,8 +907,7 @@ static void console_line(const char *l)
 		break;
 	}
 	default:
-		phy62xx_uart_puts("s status, c counts, k sched, m <mode>, b 1|0 brake, R reset, "
-				  "q quiet, L <len> <sum>, J\r\n");
+		phy62xx_uart_puts("s c k m b p X R q L J (README.md)\r\n");
 		break;
 	}
 }
@@ -675,6 +935,15 @@ static void console_poll(void)
 
 /* ── Start ────────────────────────────────────────────────────────────── */
 
+/* Says so until the watchdog resets the chip, about 2 s later. */
+static void start_refused(void)
+{
+	phy62xx_uart_puts("start refused\r\n");
+	for (;;) {
+		phy62xx_uart_drain();
+	}
+}
+
 int main(void)
 {
 	struct radiant_light_master_cfg cfg;
@@ -682,6 +951,10 @@ int main(void)
 
 	phy62xx_board_init();
 	phy62xx_gpio_out_init(LIGHT_LED_GPIO);
+#if HAVE_BUTTON
+	phy62xx_button_init(LIGHT_BUTTON_GPIO, LIGHT_BUTTON_ACTIVE_LOW);
+#endif
+	light_button_init(&button, 0u);
 	phy62xx_uart_printf("\r\nRadiANT light on PHY62xx: #%u tt 0x%02x type %u\r\n",
 			    LIGHT_DEVICE_NUMBER, LIGHT_TRANS_TYPE, LIGHT_TYPE);
 
@@ -691,7 +964,7 @@ int main(void)
 	cfg.beacon_modes = BIKE_LIGHT_BEACON_MODES;
 	cfg.battery_capacity = 0xFFu;
 	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
-	cfg.initial_mode = LIGHT_INITIAL_MODE;
+	cfg.initial_mode = start_mode();
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = LIGHT_MANUFACTURER_ID;
 	cfg.id.model_number = 1u;
@@ -707,10 +980,7 @@ int main(void)
 	cfg.brake_timeout_ms = LIGHT_BRAKE_TIMEOUT_MS;
 	cfg.apply = apply;
 	if (radiant_light_master_init(&lm, &cfg) != 0) {
-		phy62xx_uart_puts("light init refused\r\n");
-		for (;;) {
-			phy62xx_uart_drain();
-		}
+		start_refused();
 	}
 	shown_intensity = lm.intensity;
 
@@ -728,10 +998,7 @@ int main(void)
 	    radiant_ant_channel_radio_tx_power_set(LIGHT_CH, LIGHT_TX_POWER_LEVEL, 0u) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		phy62xx_uart_puts("0x23 channel set-up refused\r\n");
-		for (;;) {
-			phy62xx_uart_drain();
-		}
+		start_refused();
 	}
 	/* The first page once it is open (a write before is refused). */
 	radiant_light_master_next(&lm, body);
@@ -744,9 +1011,16 @@ int main(void)
 		radiant_time_t now;
 		radiant_time_t t_poll = radiant_radio_now();
 
-		phy62xx_wdt_feed();
 		(void)radiant_ant_poll();
 		now = radiant_radio_now();
+#if LIGHT_CONSOLE
+		if (quiet) {
+			phy62xx_wdt_feed();
+		}
+#endif
+		if (off != OFF_NO || now - radio_seen < RADIO_DEAD_US) {
+			phy62xx_wdt_feed();
+		}
 		if (now - t_poll > poll_max_us) {
 			poll_max_us = (uint32_t)(now - t_poll);
 		}
@@ -768,6 +1042,7 @@ int main(void)
 			secondary_due += LIGHT_CLOCK_PERIOD_US;
 		}
 		phase_check(now);
+		house(now);
 		led_update(now);
 #if LIGHT_CONSOLE
 		console_poll();

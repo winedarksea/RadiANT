@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * phy62xx_board.h - the little a bare-metal PHY62xx image needs around
- * RadiANT: start-up, clock, watchdog, a UART for a console and logs, and
- * one GPIO. Written for the Ai-Thinker PB-03F kit; another board changes
+ * RadiANT: start-up, clock, watchdog, a UART for a console and logs, GPIOs
+ * and the off mode with a pin to wake from. Written for the Ai-Thinker PB-03F kit; another board changes
  * the pins in its build (PHY62XX_UART_TX_PIN and friends below).
  */
 
@@ -62,6 +62,27 @@ uint32_t phy62xx_stack_unused(void);
 /* GPIO number `gpio` as an output, driven high when on. */
 void phy62xx_gpio_out_init(uint8_t gpio);
 void phy62xx_gpio_set(uint8_t gpio, bool on);
+
+/* GPIO number `gpio` as a button's input: pulled up (strong) and pressed when
+ * low, or pulled down and pressed when high. Not 2 and 3 (P2, P3: the debug
+ * port). phy62xx_button_down() reads it. */
+void phy62xx_button_init(uint8_t gpio, bool active_low);
+bool phy62xx_button_down(uint8_t gpio, bool active_low);
+
+/*
+ * The chip off until that button is pressed: every GPIO can wake it, by level
+ * (Phyplus's PHY6202 specification, 3.6.1.4 and 3.10: "All PortA and PortB pins
+ * support wake-up"; the PHY6222 SDK's hal_pwrmgr_poweroff() takes any pin).
+ * SRAM is lost and the boot ROM starts the image in FLASH, also after a RAM-loaded one. Call it
+ * with the button up: held, it wakes the chip at once. Does not return; if the
+ * chip stays on, the watchdog resets it.
+ */
+void phy62xx_power_off(uint8_t wake_gpio, bool active_low) __attribute__((noreturn));
+
+/* What the software left for the boot ROM before this start: 2 the off mode,
+ * 4 a reset (phy62xx_reset()), 0 after power-up. A watchdog reset keeps the
+ * last one. */
+uint32_t phy62xx_start_cause(void);
 
 /* UART: output is buffered (phy62xx_uart_drain() sends it whenever the loop
  * comes round), so printing never moves the radio's timing. */

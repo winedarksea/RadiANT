@@ -425,6 +425,77 @@ void phy62xx_gpio_set(uint8_t gpio, bool on)
 	}
 }
 
+/* ── Button and off ─────────────────────────────────────────────────────── */
+
+/* A GPIO's pad: its number (P<n>) and the always-on block's word and bits for
+ * its pull, two of them, with the wake polarity just below. From the SDK's
+ * gpio.h and gpio.c; IOCTL[3] is PMCTL0. */
+struct pad {
+	uint8_t p;
+	uint8_t word : 2;
+	uint8_t pull : 6;
+};
+
+static const struct pad pads[] = {
+	{0, 0, 1},   {1, 0, 4},   {2, 0, 7},   {3, 0, 10},  {7, 0, 22},  {9, 0, 28},
+	{10, 1, 1},  {11, 1, 4},  {14, 1, 13}, {15, 1, 16}, {16, 1, 19}, {17, 1, 22},
+	{18, 1, 25}, {20, 2, 1},  {23, 2, 10}, {24, 2, 13}, {25, 2, 16}, {26, 2, 19},
+	{27, 2, 22}, {31, 3, 4},  {32, 3, 7},  {33, 3, 10}, {34, 3, 13},
+};
+
+static volatile uint32_t *pad_word(const struct pad *d)
+{
+	return d->word < 3u ? &AP_AON->IOCTL[d->word] : &AP_AON->PMCTL0;
+}
+
+void phy62xx_button_init(uint8_t gpio, bool active_low)
+{
+	const struct pad *d = &pads[gpio];
+	volatile uint32_t *w = pad_word(d);
+
+	AP_IOMUX->full_mux0_en &= ~BIT(gpio);
+	if (gpio >= 7u && gpio <= 16u) {
+		AP_IOMUX->Analog_IO_en &= ~BIT(gpio - 7u); /* P11 to P25 */
+	}
+	AP_GPIO->swporta_ddr &= ~BIT(gpio);
+	/* 1 a strong pull-up, 3 a pull-down. */
+	*w = (*w & ~(3u << d->pull)) | ((active_low ? 1u : 3u) << d->pull);
+}
+
+bool phy62xx_button_down(uint8_t gpio, bool active_low)
+{
+	return ((AP_GPIO->ext_porta & BIT(gpio)) != 0u) != active_low;
+}
+
+void phy62xx_power_off(uint8_t wake_gpio, bool active_low)
+{
+	const struct pad *d = &pads[wake_gpio];
+	volatile uint32_t *w = pad_word(d);
+
+	__asm volatile("cpsid i" ::: "memory");
+	AP_AON->PMCTL2_0 &= ~BIT(6); /* the 32 kHz clock back to the hardware */
+	if (active_low) {
+		*w |= BIT(d->pull - 1u);
+	} else {
+		*w &= ~BIT(d->pull - 1u);
+	}
+	if (d->p < 32u) {
+		AP_AON->REG_S9 |= BIT(d->p);
+	} else {
+		AP_AON->REG_S10 |= BIT(d->p - 32u);
+	}
+	AP_AON->SLEEP_R[1] = 0u;
+	AP_AON->SLEEP_R[0] = 2u;
+	AP_AON->PWROFF = 0x5A5AA5A5u;
+	for (;;) {
+	}
+}
+
+uint32_t phy62xx_start_cause(void)
+{
+	return AP_AON->SLEEP_R[0];
+}
+
 /* ── Fault ──────────────────────────────────────────────────────────────── */
 
 void phy62xx_fault(void)

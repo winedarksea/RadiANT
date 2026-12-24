@@ -17,6 +17,13 @@
 #define RADIANT_EVENT_QUEUE_DEPTH 16u
 #define RADIANT_EVENT_TERMINAL_RESERVE 6u
 
+/* The search (radiant_search.h) is only ever for one light, by its full
+ * channel id on one frequency: no crowd to remember. This radio matches one
+ * address at a time. */
+#define RADIANT_SEARCH_MAX_FILTERS 1
+#define RADIANT_SEARCH_SEEN_ENTRIES 4
+#define RADIANT_SEARCH_RF_CURSORS 1
+
 /* The PHY62xx is a Cortex-M0: the port's interrupt lock is PRIMASK. */
 #define RADIANT_PORT_CORTEX_M 1
 

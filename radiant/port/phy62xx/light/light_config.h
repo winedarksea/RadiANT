@@ -30,10 +30,30 @@
 #define LIGHT_MANUFACTURER_ID 255
 #endif
 
-/* The mode at power-up: 0 off until a head unit asks, or 1 steady, 6 slow
- * flash, 7 fast flash, 2-5 steady dimmed, 62/63 RadiANT Beacon. */
+/* The mode at power-up, with LIGHT_LAST_MODE only until one was stored: 0 off
+ * until a head unit asks, or 1 steady, 6 slow flash, 7 fast flash, 2-5 steady
+ * dimmed, 62/63 RadiANT Beacon. A light without a console starts lit. */
 #ifndef LIGHT_INITIAL_MODE
-#define LIGHT_INITIAL_MODE 0
+#define LIGHT_INITIAL_MODE (LIGHT_CONSOLE ? 0 : 1)
+#endif
+
+/* The button: a GPIO number as LIGHT_LED_GPIO, or -1 for none. A press is the
+ * next mode of LIGHT_BUTTON_MODES, a 2 s hold is off, the next press wakes the
+ * light. 9 is P15, the kit's "Restore" button, to 3.3 V when pressed. */
+#ifndef LIGHT_BUTTON_GPIO
+#define LIGHT_BUTTON_GPIO 9
+#endif
+#ifndef LIGHT_BUTTON_ACTIVE_LOW
+#define LIGHT_BUTTON_ACTIVE_LOW 0
+#endif
+#ifndef LIGHT_BUTTON_MODES
+#define LIGHT_BUTTON_MODES 1, 3, 5, 6, 7
+#endif
+
+/* Start in the last lit mode, kept in one flash sector (phy62xx_store.h):
+ * written 5 s after the last change and at off. */
+#ifndef LIGHT_LAST_MODE
+#define LIGHT_LAST_MODE 1
 #endif
 
 /* A taillight shows the network's brake light (page 34). */
@@ -60,7 +80,7 @@
 #define LIGHT_TX_POWER_LEVEL 3
 #endif
 
-/* A serial console on UART0 (status, mode, brake, counts): 1 on, 0 off. */
+/* A serial console on UART0 (status, mode, brake, counts, press): 1 on, 0 off. */
 #ifndef LIGHT_CONSOLE
 #define LIGHT_CONSOLE 1
 #endif

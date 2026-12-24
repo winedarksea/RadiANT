@@ -20,13 +20,15 @@ get_filename_component(RADIANT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUT
 include(${RADIANT_ROOT}/port/baremetal/radiant_baremetal.cmake)
 include(${RADIANT_ROOT}/port/phy62xx/phy62xx.cmake)
 
-add_executable(radiant_light main.c)
+add_executable(radiant_light main.c ${RADIANT_ROOT}/port/phy62xx/phy62xx_store.c)
 target_include_directories(radiant_light PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}
-	# apps/bike_light's pattern clock, dimming and tick order, shared.
+	# apps/bike_light's pattern clock, dimming, button and tick order, shared.
 	${RADIANT_ROOT}/../apps/bike_light/src)
 target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})
-target_compile_options(radiant_light PRIVATE -Wall)
+# -fno-tree-forwprop: 600 B smaller with GCC 14.3, and the console build does
+# not fit without it.
+target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop)
 radiant_baremetal_add(radiant_light NO_NOISE_LOG PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(radiant_light)
