@@ -11,7 +11,8 @@ frames directly. This folder holds:
 - a **RAM loader** (`loader/`): from the light's console, another image is loaded
   into RAM and run, with no button and nothing written to flash;
 - **spectrum_tx** (`spectrum_tx/`): back-to-back ANT frames for a spectrum
-  analyser, loaded into RAM through that loader;
+  analyser, or a BLE reference frame, at 0 or +5 dBm, loaded into RAM through
+  that loader;
 - **rx_bench** (`rx_bench/`): a bench image that logs every receive window and
   sends numbered frames, loaded the same way.
 

@@ -243,6 +243,25 @@ ZTEST(ecomp_flow, test_open_link_reads_feature_only)
 		      ATT(OK));
 }
 
+/* While a reset is not all written nothing is added: the next start would remove it. */
+ZTEST(ecomp_flow, test_add_controller_refused_while_held)
+{
+	uint8_t add[19] = { RADIANT_ACT_OP_ADD_CONTROLLER, 0, 0 };
+	uint8_t used;
+
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS);
+	radiant_ble_ecomp_security(&fx.e, 0, 4, true, true);
+	used = radiant_act_used_slots(&fx.core);
+	fx.core.windows_held = true;
+	(void)fx_write(0, CHR(CP), add, sizeof(add));
+	zassert_equal(radiant_act_used_slots(&fx.core), used);
+	fx.core.windows_held = false;
+	(void)fx_write(0, CHR(CP), add, sizeof(add));
+	zassert_equal(radiant_act_used_slots(&fx.core), used + 1u);
+}
+
 /* Add Controller carries a key: level 4 always, declared or not (10.2). */
 ZTEST(ecomp_flow, test_add_controller_needs_level4)
 {

@@ -58,6 +58,9 @@ static uint16_t scan_interval;   /* its interval, 0.625 ms */
 static bool auto_on;             /* bt_conn_le_create_auto pending */
 static bool create_on;           /* a bt_conn_le_create pending */
 static struct bt_conn *creating;
+static bt_addr_le_t called;      /* the last remote connected for its call */
+static atomic_t call_link;       /* the newest link is that one */
+static atomic_t called_no_key;   /* and it does not have its key any more */
 static bt_addr_le_t listed[MAX_REMOTES];
 static uint8_t n_listed;
 
@@ -252,6 +255,13 @@ static void tick_fn(struct k_work *w)
 	int64_t now = k_uptime_get();
 
 	ARG_UNUSED(w);
+	if (atomic_clear(&called_no_key) != 0) {
+		/* it forgot this component, and calls it: a new pairing
+		 * (5.5). This ends the link; its call is heard again. The
+		 * slot stays, and is the one it gets. */
+		LOG_INF("BLE remote: a remote without its key: paired anew");
+		(void)bt_unpair(BT_ID_DEFAULT, &called);
+	}
 	(void)eq_lock();
 	window = glue->core.window == RADIANT_ACT_WINDOW_REMOTE &&
 		 glue->core.now < glue->core.window_until;
@@ -267,11 +277,14 @@ static void tick_fn(struct k_work *w)
 static void on_connected(struct bt_conn *c, uint8_t err)
 {
 	struct bt_conn_info info;
+	bool by_call = false;
 
 	if (creating != NULL && c == creating) {
+		bt_addr_le_copy(&called, bt_conn_get_dst(c));
 		bt_conn_unref(creating);
 		creating = NULL;
 		create_on = false;
+		by_call = true;
 	}
 	if (bt_conn_get_info(c, &info) != 0 || info.role != BT_CONN_ROLE_CENTRAL) {
 		return;
@@ -283,6 +296,7 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 	}
 	auto_on = false; /* the automatic connection ends with its link */
 	n_listed = 0u;
+	atomic_set(&call_link, by_call ? 1 : 0);
 	if (bt_conn_set_security(c, BT_SECURITY_L2) != 0) {
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
 	}
@@ -297,9 +311,31 @@ static void on_disconnected(struct bt_conn *c, uint8_t reason)
 	(void)k_work_reschedule(&tick, K_MSEC(10));
 }
 
+/* A remote that has not the key: nobody else ends the link, and it would stay,
+ * not encrypted, for as long as the remote does. */
+static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security_err err)
+{
+	struct bt_conn_info info;
+
+	ARG_UNUSED(level);
+	if (err == BT_SECURITY_ERR_SUCCESS || bt_conn_get_info(c, &info) != 0 ||
+	    info.role != BT_CONN_ROLE_CENTRAL) {
+		return;
+	}
+	LOG_WRN("BLE remote: not encrypted (%d)", err);
+	if (err == BT_SECURITY_ERR_PIN_OR_KEY_MISSING && atomic_get(&call_link) != 0 &&
+	    bt_addr_le_eq(bt_conn_get_dst(c), &called)) {
+		atomic_set(&called_no_key, 1);
+		(void)k_work_reschedule(&tick, K_NO_WAIT);
+		return;
+	}
+	(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
+}
+
 BT_CONN_CB_DEFINE(eq_ble_remote_cb) = {
 	.connected = on_connected,
 	.disconnected = on_disconnected,
+	.security_changed = on_security,
 };
 
 int eq_ble_remote_start(struct eq_glue *g)

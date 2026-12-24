@@ -534,9 +534,12 @@ static bool reserved(uint8_t end, uint8_t v, uint8_t block)
  * every value written lies below the stored ends, and a restart, which
  * begins at them, never reuses one; the next press id after any number of
  * restarts is at most RM_BLE_PRESS_BLOCK past the component's newest. One
- * record write per block, as before. */
+ * record write per block, as before. A block that cannot be stored is tried
+ * again at the next input; this one goes all the same, as the link is
+ * encrypted and a rider would else have no lever. */
 static void reserve(struct rm_ble *b, const struct rm_ble_item *it)
 {
+	struct rm_ble_record was = b->r;
 	bool dirty = false;
 
 	if (!reserved(b->r.seq, it->body[1], RM_BLE_SEQ_BLOCK)) {
@@ -548,8 +551,8 @@ static void reserve(struct rm_ble *b, const struct rm_ble_item *it)
 		b->r.press_end[it->control] = (uint8_t)(it->press + RM_BLE_PRESS_BLOCK);
 		dirty = true;
 	}
-	if (dirty) {
-		(void)persist(b);
+	if (dirty && persist(b) != 0) {
+		b->r = was;
 	}
 }
 

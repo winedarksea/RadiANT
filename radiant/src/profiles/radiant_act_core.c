@@ -1627,6 +1627,7 @@ static bool remove_slot(struct radiant_act_core *c, uint8_t index, uint8_t cause
 	}
 	c->removed_key_valid = gone.has_key;
 	c->removed_answered = false;
+	c->removed_late = false;        /* it was the slot before this one's */
 	c->removed_slot = index;
 	if (gone.has_key) {
 		c->removed_k_sess = gone.k_sess; /* its own removal's answer */
@@ -1945,6 +1946,11 @@ static void op_add_controller(struct radiant_act_core *c,
 	const struct radiant_act_fields *f = &p->f;
 	int got;
 
+	if (c->windows_held) {
+		/* the next start would remove it with the rest */
+		set_rs(c, p, ST(REJECTED), R(NOT_PERMITTED));
+		return;
+	}
 	if (f->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
 		got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_RADIANT,
 			       RADIANT_ACT_ROUTE_APP, f->key, NULL,
@@ -2061,8 +2067,11 @@ static bool core_handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 		return true;
 	}
 	case OP(OPEN_WINDOW):
-		(void)radiant_act_open_window(c, c->now, (uint8_t)fp(f, 0, 0),
-					      p->slot);
+		if (radiant_act_open_window(c, c->now, (uint8_t)fp(f, 0, 0),
+					    p->slot) != 0) {
+			set_rs(c, p, ST(REJECTED), R(NOT_PERMITTED));
+			return true;
+		}
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
 		return true;
 	case OP(TEACH):
