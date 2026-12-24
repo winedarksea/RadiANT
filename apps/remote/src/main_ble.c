@@ -134,6 +134,8 @@ static uint8_t wbuf[RM_BLE_BODY];
 static atomic_t write_pending;
 static atomic_t pairing_open;           /* pairing_accept takes a bond only now */
 static atomic_t paired_now;             /* this connection began a pairing */
+static atomic_t call_bonded;            /* call_bond is the bond made in this call */
+static bt_addr_le_t call_bond;
 
 static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p,
 			   const void *data, uint16_t len)
@@ -186,6 +188,9 @@ static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
 	sub.ccc_handle = 0u; /* found by the host */
 	sub.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
 	sub.disc_params = &ccc_disc;
+	/* it ends with the link: the host would else keep it for a bonded
+	 * component, and one `sub` serves the next component too */
+	atomic_set_bit(sub.flags, BT_GATT_SUBSCRIBE_FLAG_VOLATILE);
 	rc = bt_gatt_subscribe(c, &sub);
 	if (rc != 0 && rc != -EALREADY) {
 		LOG_WRN("BLE: subscribe %d", rc);
@@ -239,6 +244,13 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 		LOG_WRN("BLE: security %d err %d", level, err);
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
 		return;
+	}
+	if (atomic_get(&paired_now) != 0) {
+		bt_addr_le_copy(&call_bond, bt_conn_get_dst(c));
+		atomic_set(&call_bonded, 1);
+	} else if (atomic_get(&pairing_open) != 0 && atomic_get(&call_bonded) != 0 &&
+		   bt_addr_le_eq(&call_bond, bt_conn_get_dst(c))) {
+		atomic_set(&paired_now, 1); /* its link broke before it had joined */
 	}
 	if (atomic_get(&pairing_open) != 0 && atomic_get(&paired_now) == 0) {
 		/* the call is for a new bond, and this is one of the old ones:
@@ -496,8 +508,10 @@ static bool by_button;          /* the call under way was begun by a hold */
 
 static void pair(int64_t now, bool button)
 {
-	int rc = rm_ble_pair(&ble, now);
+	int rc;
 
+	atomic_set(&call_bonded, 0);
+	rc = rm_ble_pair(&ble, now);
 	by_button = button;
 	if (rc != 0 && rc != -EBUSY) {
 		LOG_WRN("pair: %d", rc);
@@ -703,7 +717,7 @@ static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 	/* no slot is lost: the component knows the lever by its address, and
 	 * its next pairing takes the same slot (dual-radio 5.5) */
 	shell_print(sh, "forgotten here only; the component keeps the slot for this lever's "
-		    "next pairing (hold its button for 10 s to clear it)");
+		    "next pairing (hold its button for 15 s to clear it)");
 	return 0;
 }
 

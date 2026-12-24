@@ -1034,6 +1034,8 @@ ZTEST(act_fixes, test_battery_reading_lost)
  * of an open window among it, a controller's map entry and its keys all go,
  * each slot is stored empty, and the root is replaced once. What is the
  * component's own stays. */
+static void remove_one(int slot);
+
 static void fill_table(void)
 {
 	uint8_t k[16];
@@ -1124,6 +1126,56 @@ ZTEST(act_fixes, test_own_removal_is_answered_again)
 	zassert_false(next_tagged(12, &again), "not under the new key");
 	zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
 	zassert_false(next_tagged(12, &again));
+}
+
+/* The second copy of a removal's answer waits for its slot on the grid; another slot
+ * removed meanwhile ends it, as the key kept is then the other one's. */
+ZTEST(act_fixes, test_late_answer_of_a_removal_ends_with_the_next)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+	uint8_t burst[24];
+	static const uint8_t k[16] = { 0xC0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+	struct radiant_act_tx first;
+	struct radiant_act_ctl app;
+	uint32_t counter;
+	int other;
+	int b;
+
+	start(true);
+	other = radiant_act_pair_radiant(&f.core, f.now, k, RADIANT_ACT_ROUTE_APP,
+					 RADIANT_ACT_ROLE_RIDER, false);
+	(void)controller(K_A, RADIANT_ACT_ROLE_CONFIG_APP);
+	app = f.ctl;
+	b = controller(K_B, RADIANT_ACT_ROLE_RIDER);
+	messages(12);
+	rm[1] = (uint8_t)b;
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, rm, sizeof(rm), 0u, burst, &counter));
+	zassert_not_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_true(next_tagged(12, &first));
+	f.core.slot_index = 1u;         /* on the grid the copy waits */
+	zassert_true(radiant_act_tagged_failed(&f.core, &first));
+	zassert_true(f.core.removed_late);
+	f.ctl = app;
+	remove_one(other);
+	zassert_equal(f.core.removed_slot, other);
+	zassert_false(f.core.removed_late);
+}
+
+/* While a reset is not all written no window opens, and the app that asks is told. */
+ZTEST(act_fixes, test_held_windows_refuse_an_app)
+{
+	static const uint8_t open[] = { RADIANT_ACT_OP_OPEN_WINDOW, RADIANT_ACT_WINDOW_REMOTE };
+	struct radiant_act_proc *p;
+
+	start(true);
+	(void)controller(K_A, RADIANT_ACT_ROLE_CONFIG_APP);
+	f.core.windows_held = true;
+	p = run(open, sizeof(open), 0);
+	zassert_equal(p->state, RADIANT_ACT_REJECTED);
+	zassert_equal(p->reason, RADIANT_ACT_R_NOT_PERMITTED);
+	zassert_equal(f.core.window, RADIANT_ACT_WINDOW_CLOSED);
+	f.core.windows_held = false;
+	zassert_equal(run(open, sizeof(open), 0)->state, RADIANT_ACT_COMPLETED);
 }
 
 /* The rest of a reset that has begun: a root that cannot be written keeps no slot. */

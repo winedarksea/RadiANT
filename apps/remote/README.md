@@ -186,7 +186,8 @@ lever's address, and gives it back at a new pairing. A lever that calls the
 component it is already paired with ends in *failed*, and the old pairing goes on: forget first.
 `rm forget` drops the bond here only: the
 component knows the lever by its address and gives it the same slot at the next
-pairing, so no slot is lost. The join is the RadiANT one (the
+pairing, so no slot is lost. It finds then that the lever has no key, drops its own bond
+and pairs anew, in its open window only. The join is the RadiANT one (the
 description, then Request Control). A press is an INPUT (`0x08`) write
 with a new request sequence. The link stays up across presses and ends
 after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next

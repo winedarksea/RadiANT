@@ -139,6 +139,11 @@ static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	/* held back after crashes: the reset would wait for the core with the
+	 * system work queue, and find it not started */
+	if (!app_restart_shell_status(sh)) {
+		return -EAGAIN;
+	}
 	rc = eq_reset(false);
 	if (rc == -EBUSY) {
 		shell_error(sh, "refused: in use (moving, or a sensor says active)");
