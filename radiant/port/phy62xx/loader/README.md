@@ -65,8 +65,8 @@ must by the same 2 KB floor.
 |---|---|---|
 | Light before the loader | 56596 B | 2740 B |
 | Light with `q`/`L`/`J` (UART output buffer cut from 1024 to 512 B) | 56868 B | 2468 B (the bench used 1664) |
-| Light with the button, off, last mode and watchdog (2026-12-24) | 56984 B | 2352 B |
-| The same without the console, so without the loader (2026-12-24) | 54472 B | 4864 B |
+| Light with the button, off, last mode and watchdog (2026-12-24) | 57176 B | 2160 B |
+| The same without the console, so without the loader (2026-12-24) | 54520 B | 4816 B |
 | Stage 2 | 472 of 512 B | top of SRAM |
 | spectrum_tx (`../spectrum_tx`), with the BLE reference frame (2026-12-24) | 10260 B | 48 KB |
 

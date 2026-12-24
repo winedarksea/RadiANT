@@ -95,8 +95,13 @@ void phy62xx_wdt_feed(void)
 	AP_WDT->CRR = 0x76u;
 }
 
+__attribute__((weak)) void phy62xx_reset_wait(void)
+{
+}
+
 void phy62xx_reset(void)
 {
+	phy62xx_reset_wait();
 	AP_AON->SLEEP_R[0] = 4u;
 	AP_AON->SLEEP_R[1] = 0u;
 	AP_PCR->SW_RESET1 = 0u;

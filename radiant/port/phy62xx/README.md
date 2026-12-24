@@ -59,8 +59,8 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-56,984 B and leaves 2,352 B for the stack; without the console 54,472 B and
-4,864 B (GCC 14.3, 2026-12-24). The link refuses less than 2 KB of stack; the
+57,176 B and leaves 2,160 B for the stack; without the console 54,520 B and
+4,816 B (GCC 14.3, 2026-12-24). The link refuses less than 2 KB of stack; the
 2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
 channels, a 16-entry event queue, one search filter and no noise log
 (`light/radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
@@ -128,12 +128,13 @@ The console takes one command per line:
 
 | Command | Does |
 |---|---|
-| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s`, the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset) |
+| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset) |
 | `c` | Counts: frames sent and heard per channel, the radio's own counters, the longest pass of the stack, unused stack |
 | `k` | The scheduler's counters and both channels' status |
 | `m <mode>` | Set a mode, as a controller's Settings for every light would |
 | `b 1` / `b 0` | Brake light on / off |
-| `p [ms]` | Press the button for that long (200): `p 2100` is off |
+| `p [ms]` | Press the button for that long (200). `p 2100` goes through all of off (dark, radio closed, mode stored) but ends in `q`'s quiet, with the chip and the console on; `R` brings the light back |
+| `O 1` | The same hold with the real end: the chip goes off, and only the button or the reset button starts it again. Not on an unattended board, and not there without a button (`LIGHT_BUTTON_GPIO` -1) |
 | `X` | Hang, for the watchdog to end |
 | `R` | Reset |
 | `q` | Quiet: close the light's channels and stop, for the loader (only `R` brings the light back) |
@@ -161,6 +162,14 @@ flash:
 Each write is a new 4-byte record, read back afterwards. The sector is erased
 once in 1024 writes, beside the running radio. The stored mode survives writing a
 new image, since THB2's script erases only the sectors it writes.
+
+A reset by the software (`R`, a restart, a fault) first waits for a write under
+way, a few seconds at most, because a flash that is still erasing may not
+answer the boot ROM, which could then stay in its programming mode. The watchdog
+and the reset button do not wait. An erase is 0.4 s at most, once in 1024 writes
+(and on the first write to a sector with foreign data), so for them the risk is
+small but there; a second reset should then start the light. None of this has
+been seen or tried on hardware.
 
 ## Load it
 

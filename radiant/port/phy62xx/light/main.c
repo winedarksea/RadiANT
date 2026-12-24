@@ -123,6 +123,9 @@ static enum {
 	OFF_BUTTON,  /* until the button is up: then the chip goes off */
 } off;
 static bool off_wake; /* pressed again meanwhile: a restart, not off */
+#if LIGHT_CONSOLE
+static bool off_stay; /* the last look, at the hold `p`'s: quiet, not off */
+#endif
 static bool light_closed;         /* EVENT_CHANNEL_CLOSED on 0x23 */
 static radiant_time_t radio_seen; /* the radio reported something */
 
@@ -492,6 +495,11 @@ static void duty_count(uint32_t now, bool on)
 
 	duty_all_us += now - at;
 	duty_on_us += was ? now - at : 0u;
+	/* Hours without an `s`: older time counts less, and neither wraps. */
+	if ((duty_all_us >> 31) != 0u) {
+		duty_all_us >>= 1;
+		duty_on_us >>= 1;
+	}
 	at = now;
 	was = on;
 }
@@ -518,7 +526,9 @@ static void led_update(radiant_time_t now)
 static struct light_button button;
 #if LIGHT_CONSOLE
 static uint32_t press_end; /* `p`: the button counts as down until then */
-static bool pressing;
+static enum { PRESS_NONE = 0, PRESS_P, PRESS_O } pressing;
+
+static void go_quiet(void);
 #endif
 #if LIGHT_LAST_MODE
 static struct light_last last;
@@ -554,8 +564,13 @@ static uint8_t start_mode(void)
 static bool button_down(uint32_t ms)
 {
 #if LIGHT_CONSOLE
-	if (pressing) {
-		pressing = (int32_t)(press_end - ms) > 0;
+	if (off == OFF_NO) {
+		off_stay = pressing == PRESS_P;
+	}
+	if (pressing != PRESS_NONE) {
+		if ((int32_t)(press_end - ms) <= 0) {
+			pressing = PRESS_NONE;
+		}
 		return true;
 	}
 #else
@@ -634,6 +649,14 @@ static void off_step(uint32_t ms, bool stored)
 			if (off_wake) {
 				phy62xx_reset();
 			}
+#if LIGHT_CONSOLE
+			/* Nobody may be there to press the button: the chip and
+			 * the console stay on (`O 1` is the real thing). */
+			if (off_stay) {
+				go_quiet();
+				break;
+			}
+#endif
 #if HAVE_BUTTON
 			phy62xx_power_off(LIGHT_BUTTON_GPIO, LIGHT_BUTTON_ACTIVE_LOW);
 #endif
@@ -708,9 +731,9 @@ static void house(radiant_time_t now)
 /* ── Quiet and RAM loader (console q, L, J) ───────────────────────────── */
 
 #if LIGHT_CONSOLE
-/* `q`: the light stops being a light, so that `L` and `J` have the radio and
- * the stack to themselves (loader/README.md). Only a reset (`R`) brings it
- * back. */
+/* `q`, or the end of an off that `p` began: the light stops being a light, so
+ * that `L` and `J` have the radio and the stack to themselves
+ * (loader/README.md). Only a reset (`R`) brings it back. */
 static bool quiet;
 
 static bool channels_closed(void)
@@ -890,9 +913,18 @@ static void console_line(const char *l)
 							    : RADIANT_PROFILE_LIGHT_LEVEL_OFF,
 						    v != 0u ? LIGHT_BRAKE_TIMEOUT_MS : 0u);
 		break;
+#if HAVE_BUTTON
+	case 'O':
+		/* Off for real: only the button or RST starts the chip again. */
+		if (v != 1u) {
+			goto help;
+		}
+		v = LIGHT_BUTTON_HOLD_MS + 100u;
+		__attribute__((fallthrough));
+#endif
 	case 'p':
 		press_end = (uint32_t)(radiant_radio_now() / 1000u) + (v != 0u ? v : 200u);
-		pressing = true;
+		pressing = l[0] == 'p' ? PRESS_P : PRESS_O;
 		break;
 	case 'X':
 		phy62xx_uart_puts("hang\r\n");
@@ -913,7 +945,10 @@ static void console_line(const char *l)
 		break;
 	}
 	default:
-		phy62xx_uart_puts("s c k m b p X R q L J (README.md)\r\n");
+#if HAVE_BUTTON
+	help:
+#endif
+		phy62xx_uart_puts("s c k m b p O X R q L J (README.md)\r\n");
 		break;
 	}
 }

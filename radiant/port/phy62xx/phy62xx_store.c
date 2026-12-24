@@ -18,6 +18,8 @@
 
 #include <stddef.h>
 
+#include "phy62xx_board.h"
+
 #ifdef PHY62XX_STORE_TEST
 /* tests/phy62xx_store: a model of the controller and the flash. */
 uint32_t store_test_rd(uint32_t reg);
@@ -70,6 +72,9 @@ void store_test_wr(uint32_t reg, uint32_t v);
 /* Writes that fail in a row: then none until a reset, or a bad flash would be
  * erased again and again. */
 #define FAILS_MAX 3u
+/* Status looks before a reset goes ahead anyway: 2 us or more each (two bytes
+ * at 8 MHz), so at least 1 s. */
+#define RESET_LOOKS 500000u
 
 /* A whole sector, above any image and the maker's data, inside the first
  * 512 KB (phy62xx_store.h). */
@@ -214,4 +219,21 @@ enum phy62xx_store_state phy62xx_store_poll(uint32_t now_ms)
 		step = ST_PROG;
 	}
 	return PHY62XX_STORE_BUSY;
+}
+
+/* A flash still busy does not answer the boot ROM, which may then not start the
+ * image. Only after a command of ours, so the controller is set up. */
+void phy62xx_reset_wait(void)
+{
+	if (step < ST_ERASE) {
+		return;
+	}
+	for (uint32_t n = 0u; n < RESET_LOOKS; n++) {
+		uint8_t s = status();
+
+		if ((s & SR_WIP) == 0u || s == 0xFFu) {
+			return;
+		}
+		phy62xx_wdt_feed();
+	}
 }

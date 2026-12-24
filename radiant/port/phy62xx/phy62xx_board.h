@@ -52,8 +52,10 @@ void phy62xx_board_init(void);
 /* Feed the watchdog. The main loop calls it every time round. */
 void phy62xx_wdt_feed(void);
 
-/* Reset the chip. */
+/* Reset the chip, after phy62xx_reset_wait(): nothing, but in an image with
+ * phy62xx_store.c it waits for a flash write under way. */
 void phy62xx_reset(void);
+void phy62xx_reset_wait(void);
 
 /* Bytes of stack never used since start: the stack is all SRAM the image
  * leaves (phy62xx.ld), and interrupts share it. */

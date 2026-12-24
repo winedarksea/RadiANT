@@ -28,6 +28,7 @@ static uint32_t busy;
 static uint32_t reg_addr, reg_wdata, reg_rdata[2];
 static uint32_t n_erase, n_prog, n_strange, n_outside;
 static bool hang, wel_dead, prog_dead, wip_stuck;
+static uint32_t n_looks, n_feeds; /* register reads, watchdog feeds */
 static int cut_after;      /* >= 0: bytes of the next program that arrive */
 
 static void outside(uint32_t a, uint32_t n)
@@ -113,8 +114,14 @@ static void run(uint32_t fcmd)
 	sr = busy != 0u ? 3u : 0u;
 }
 
+void phy62xx_wdt_feed(void)
+{
+	n_feeds++;
+}
+
 uint32_t store_test_rd(uint32_t reg)
 {
+	n_looks++;
 	switch (reg) {
 	case 0x00:
 		return hang ? 0u : 1u << 31;
@@ -175,6 +182,7 @@ static void setup(void *f)
 	busy = 0u;
 	busy_looks = 3u;
 	n_erase = n_prog = n_strange = n_outside = 0u;
+	n_looks = n_feeds = 0u;
 	hang = wel_dead = prog_dead = wip_stuck = false;
 	cut_after = -1;
 	step = ST_OFF;
@@ -441,4 +449,47 @@ ZTEST(phy62xx_store, test_one_write_at_a_time)
 	zassert_false(phy62xx_store_write(2u));
 	zassert_equal(PHY62XX_STORE_DONE, settle(&now));
 	zassert_equal(1, get());
+}
+
+/* A reset in the middle of an erase waits for it, and feeds the watchdog. The
+ * erase here takes 0.4 s of status reads at their fastest. */
+ZTEST(phy62xx_store, test_reset_waits_for_the_erase)
+{
+	flash[S1 - 1u] = 0u; /* no blank record left */
+	zassert_equal(-1, get());
+	busy_looks = 200000u;
+	zassert_true(phy62xx_store_write(1u));
+	zassert_equal(PHY62XX_STORE_BUSY, phy62xx_store_poll(0u));
+	zassert_equal(1u, n_erase);
+	zassert_equal(1u, sr & 1u);
+	phy62xx_reset_wait();
+	zassert_equal(0u, sr & 1u);
+	zassert_true(n_feeds > 0u);
+	rest_untouched();
+}
+
+/* The wait ends: a flash that stays busy, a controller that hangs. Without a
+ * write under way the controller is not even looked at. */
+ZTEST(phy62xx_store, test_reset_wait_ends)
+{
+	phy62xx_reset_wait(); /* never set up */
+	zassert_equal(0u, n_looks);
+	zassert_equal(-1, get());
+	n_looks = 0u;
+	phy62xx_reset_wait();
+	zassert_true(phy62xx_store_write(1u));
+	phy62xx_reset_wait(); /* asked for, not sent */
+	zassert_equal(0u, n_looks);
+
+	zassert_equal(PHY62XX_STORE_BUSY, phy62xx_store_poll(0u));
+	wip_stuck = true;
+	phy62xx_reset_wait();
+	zassert_equal(1u, sr & 1u);
+	zassert_equal(500000u, n_feeds);
+	hang = true;
+	n_looks = 0u;
+	phy62xx_reset_wait();
+	zassert_true(n_looks <= 2u * 20000u);
+	zassert_equal(500000u, n_feeds);
+	rest_untouched();
 }

@@ -21,5 +21,5 @@ include(${RADIANT_ROOT}/port/phy62xx/phy62xx.cmake)
 add_executable(spectrum_tx main.c)
 target_compile_options(spectrum_tx PRIVATE -Wall)
 radiant_baremetal_add(spectrum_tx
-	CONFIG_HEADER ${RADIANT_ROOT}/port/phy62xx/light/radiant_config.h)
+	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(spectrum_tx)
