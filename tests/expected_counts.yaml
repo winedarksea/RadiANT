@@ -924,7 +924,8 @@ min_scenarios: 115
 # bike_light.clock: 35395 + 139.
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): 35534 + 16 + 2.
 # 2026-12-24 (wip/mod-1e): radiant.phy62xx_store 13 (new): 35552 + 13.
-min_testcases: 35565
+# 2026-12-24 (cassandra mod1ef3, wip/mod-1e): 38 floors raised to the executed counts; the sum is 35812.
+min_testcases: 35812
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1017,7 +1018,7 @@ min_testcases: 35565
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit: 1780
+min_cases.radiant.unit: 1793
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1068,7 +1069,7 @@ min_cases.radiant.unit: 1780
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.sec_modes: 1780
+min_cases.radiant.unit.sec_modes: 1793
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1119,7 +1120,7 @@ min_cases.radiant.unit.sec_modes: 1780
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.no_pairing: 1703
+min_cases.radiant.unit.no_pairing: 1716
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -1179,7 +1180,7 @@ min_cases.radiant.unit.no_pairing: 1703
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.pairing_no_rng: 1767
+min_cases.radiant.unit.pairing_no_rng: 1780
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1193,7 +1194,7 @@ min_cases.radiant.unit.pairing_no_rng: 1767
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api: 220
+min_cases.radiant.api: 221
 # 2026-12-22 (bluefin e9n): the observed count.
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +3 (test_api.c: a 120 Hz master's slot after a burst, and its own burst's).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
@@ -1212,7 +1213,7 @@ min_cases.radiant.api.booking: 228
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.sec: 231
+min_cases.radiant.api.sec: 232
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -1232,7 +1233,7 @@ min_cases.radiant.api.sec: 231
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.sec_host: 310
+min_cases.radiant.api.sec_host: 312
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
@@ -1248,7 +1249,7 @@ min_cases.radiant.api.sec_host: 310
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.crc_repair: 225
+min_cases.radiant.api.crc_repair: 226
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
@@ -1264,7 +1265,7 @@ min_cases.radiant.api.crc_repair: 225
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.crc_bits: 234
+min_cases.radiant.api.crc_bits: 235
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
@@ -1281,7 +1282,7 @@ min_cases.radiant.api.crc_bits: 234
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.diag: 228
+min_cases.radiant.api.diag: 229
 # radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
 # suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
 # observed count (radiant.api ran 160 in the same run).
@@ -1294,7 +1295,7 @@ min_cases.radiant.api.diag: 228
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.reply_window: 220
+min_cases.radiant.api.reply_window: 221
 # radiant.api.bcast_replace (2026-12-21, bluefin e8ka, wip/ec-8k): the api suite with
 # CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y (owner ruling 75), the observed count.
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
@@ -1311,7 +1312,7 @@ min_cases.radiant.api.bcast_replace: 226
 # +1 (item 7): the MPSL gate's lead and window ceiling against caps_presets.h.
 # 2026-11-24: raised to the observed count on 430562b (was 88).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
-min_cases.radiant.gate: 107
+min_cases.radiant.gate: 109
 # radiant.backend (ADR 0021): the backend completion path against register models.
 # 10 with the option-off preempted-arm cases (observed 45), 11 with the
 # staged-path sweep, 12 with the stale-denial-then-START case.
@@ -1344,7 +1345,7 @@ min_cases.radiant.backend.cc4: 82
 # radiant.backend.ble_1mbit (2026-12-16): the 71 radiant.backend cases but the two
 # caps parity ones, plus 3 in src_ble_1mbit/ (the mode each direction writes).
 min_cases.radiant.backend.ble_1mbit: 72
-min_cases.hrm_ble.sim_sched: 4
+min_cases.hrm_ble.sim_sched: 5
 # hrm_ble.publish (2026-11-27): apps/hrm_ble/tests/publish - radiant_ble_hrs_encode()
 # (flags, RR packing, MTU cap), the beat ring (N coalesced beats give N
 # intervals, overflow drops RR and never mis-states one) and hrm_publish (rate
@@ -1376,7 +1377,7 @@ min_cases.hrm_ble.standby: 20
 # 2026-12-09 (bluefin bl4b, wip/ble-4 review 1): +1, SDM cadence is floor plus fraction.
 # 2026-12-11: +2, the FTMS 4.19 split record and Expended Energy's Reset baseline.
 min_cases.treadmill.pages: 84
-min_cases.treadmill.hr_rx: 3
+min_cases.treadmill.hr_rx: 4
 # 2026-12-11: new, the calorie estimate (treadmill_energy.c); 16 with the
 # extreme-profile resting floor.
 min_cases.treadmill.energy: 16
@@ -1442,7 +1443,7 @@ min_cases.treadmill.energy: 16
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.ack_faults: 1789
+min_cases.radiant.unit.ack_faults: 1802
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -1509,7 +1510,7 @@ min_cases.radiant.unit.ack_faults: 1789
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.diag: 1807
+min_cases.radiant.unit.diag: 1820
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -1561,7 +1562,7 @@ min_cases.radiant.backend.lp_e2: 60
 # 115 with EXTEND_FAILED leaving a staged request pending (as radiant.gate).
 # +1 (item 7): as radiant.gate.
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
-min_cases.radiant.gate.lp: 117
+min_cases.radiant.gate.lp: 119
 # radiant.backend_cc26xx: the TI backend (radiant_radio_cc26xx.c) against a fake
 # RF driver and hal_ti's driverlib headers; 7 smoke + 11 arm-path + 20 terminal/abort cases.
 # 2026-11-20: 47 (third review), 50 with +3 HAL drift item 5 cases (requested t_sync on FAILED/DENIED/ABORTED).
@@ -1617,7 +1618,7 @@ min_cases.dongle_thread.binding_store: 7
 # uptime wrap, and the ISR/work-item model: a continuous hold resets at the
 # hold, a short one never, press-release-press only a full hold after the
 # last press, a lost re-press edge inherits nothing.
-min_cases.dongle_thread.factory_reset_hold: 10
+min_cases.dongle_thread.factory_reset_hold: 11
 # dongle_thread.mqtt_backoff (2026-12-04): the MQTT sink's reconnect backoff -
 # doubling to the cap, once per attempt, no reset at CONNACK, the reset only
 # after 60 s connected (a busy short session keeps doubling), each CONNACK
@@ -1646,12 +1647,12 @@ min_cases.dongle_thread.light_ctrl: 9
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): 36, +9 (button.c: button, last mode, battery) +2 (duty.c:
 # steady modes dimmed once).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +2, a USB cable is no start; a press while going off.
-min_cases.bike_light.clock: 38
+min_cases.bike_light.clock: 52
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
 # a wake's full count, and the sw0 stop/resume toggle.
-min_cases.power_meter.idle: 12
+min_cases.power_meter.idle: 13
 # scale.wss (2026-12-09, bluefin bl5b, wip/ble-5): the scale's first suite - the
 # Weight Measurement bytes it indicates (as the old hand-written service), the
 # SI/imperial conversions, every optional field, Measurement Unsuccessful, the
@@ -1702,7 +1703,7 @@ min_cases.scale.wss: 13
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.rules_outputs_off: 1774
+min_cases.radiant.unit.rules_outputs_off: 1787
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -2001,7 +2002,7 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.provenance: 2007
+min_cases.radiant.unit.provenance: 2020
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -2051,7 +2052,7 @@ min_cases.radiant.unit.provenance: 2007
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.provenance_psa: 1888
+min_cases.radiant.unit.provenance_psa: 1901
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -2084,7 +2085,7 @@ min_cases.radiant.unit.provenance_psa: 1888
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.provenance_ble: 2008
+min_cases.radiant.unit.provenance_ble: 2021
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
 # plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
@@ -2108,7 +2109,7 @@ min_cases.radiant.unit.provenance_ble: 2008
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.provenance_lobj: 2014
+min_cases.radiant.unit.provenance_lobj: 2027
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -2132,7 +2133,7 @@ min_cases.radiant.sensor_settings_glue: 2
 # 2026-12-09 (bluefin bl6c): 50, +1 legacy sint16-resistance case after the GSS type fixes.
 # 2026-12-09 (bl5d, wip/ble-5): 52 - Resistance Level read as sint16 (the legacy case
 # became the smart-trainer record case), +2 encoder/decoder round trips.
-min_cases.radiant.ble_decode: 52
+min_cases.radiant.ble_decode: 55
 
 # radiant.cps (2026-12-09, wip/ble-2): CPS measurement encoder, CPS control point
 # decisions/responses and the radiant_sensor_power publisher.
@@ -2161,7 +2162,7 @@ min_cases.radiant.cps: 41
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.multi_addr: 1788
+min_cases.radiant.unit.multi_addr: 1801
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
@@ -2172,7 +2173,7 @@ min_cases.radiant.unit.multi_addr: 1788
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.multi_addr: 218
+min_cases.radiant.api.multi_addr: 219
 
 # radiant.ble_source (2026-12-09, bluefin bl6f, wip/ble-6b): radiant/tests/ble_source - the BLE source
 # (each kind's BLE samples equal the ANT+ adapter's for the same reading; RR and synthesised beats,
@@ -2199,7 +2200,7 @@ min_cases.radiant.ble_source: 21
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.matter_bike_light: 1782
+min_cases.radiant.unit.matter_bike_light: 1795
 # radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
 # CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
 # are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
@@ -2210,7 +2211,7 @@ min_cases.radiant.unit.matter_bike_light: 1782
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.ch4: 1579
+min_cases.radiant.unit.ch4: 1587
 # radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
 # without the bridge's burst-buffer ledger.
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
@@ -2219,7 +2220,7 @@ min_cases.radiant.unit.ch4: 1579
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.ch4: 215
+min_cases.radiant.api.ch4: 216
 # radiant.api.fast_offset (2026-12-18, bluefin fbo3): every radiant.api case with the
 # fast-beacon timing offset built in, plus test_api_fast_offset.c and the master's
 # offset slots in test_api.c.
@@ -2229,7 +2230,7 @@ min_cases.radiant.api.ch4: 215
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.fast_offset: 231
+min_cases.radiant.api.fast_offset: 232
 
 # radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
 # case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
@@ -2248,13 +2249,13 @@ min_cases.radiant.api.fast_offset: 231
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.mpsl_ext: 1792
+min_cases.radiant.unit.mpsl_ext: 1805
 # radiant.unit.held_retry (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.unit.mpsl_ext with
 # CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS: two cases for the option, less the one for its default.
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
 # a network).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
-min_cases.radiant.unit.held_retry: 1793
+min_cases.radiant.unit.held_retry: 1806
 # radiant.api.held_past (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.api.booking with that option
 # and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
 min_cases.radiant.api.held_past: 230
@@ -2262,22 +2263,22 @@ min_cases.radiant.api.held_past: 230
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
-min_cases.radiant.gate.ext: 122
+min_cases.radiant.gate.ext: 124
 # radiant.gate.txg (2026-12-20, bluefin ec7m, wip/ec-7m): radiant.gate.ext with
 # CONFIG_RADIANT_GATE_MPSL_TX_GROW on (observed 118): radiant.gate's cases less the two
 # that pin a transmit holding its whole follow-on from the request (104), test_gate_xt.c's
 # 15 less the 8 burst cases that start from such a grant (7), and test_gate_txg.c's 5.
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +1 (a burst takes over its beacon's request).
-min_cases.radiant.gate.txg: 118
+min_cases.radiant.gate.txg: 120
 
 # radiant.gate.slrx (2026-12-22, wip/ec-9x): radiant.gate.txg with the short lead for
 # tracked windows, and its two cases.
-min_cases.radiant.gate.slrx: 120
+min_cases.radiant.gate.slrx: 122
 
 # radiant.gate.slrun (2026-12-23, wip/ec-11e): radiant.gate.txg with
 # CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16.
-min_cases.radiant.gate.slrun: 118
+min_cases.radiant.gate.slrun: 120
 
 # equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM
