@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Restart after a crash or a hang (app_restart.h). rsourced by
-# apps/equipment and apps/remote only; their prj.conf turns it on.
+# apps/equipment and apps/remote, whose prj.conf turns it on, and by
+# apps/bike_light (light.conf).
 
 config APP_RESTART
 	bool "restart after a crash or a hang, and say why"
@@ -57,4 +58,4 @@ config APP_RESTART_TEST
 	bool "BENCH ONLY: a shell command that crashes or hangs the board"
 	depends on APP_RESTART && SHELL
 	help
-	  `eq crash <how>` / `rm crash <how>`.
+	  `eq crash <how>` / `rm crash <how>` / `light crash <how>`.

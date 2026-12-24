@@ -22,7 +22,24 @@ project(radiant_bike_light)
 
 radiant_assert_backend("bike_light")
 
+# The Pro Micro has no button: an image that cannot reboot itself into the
+# UF2 bootloader strands it until someone shorts RST twice.
+if(BOARD MATCHES "^promicro" AND NOT CONFIG_BIKE_LIGHT_UF2_REBOOT)
+  message(FATAL_ERROR "bike_light: a Pro Micro image needs CONFIG_BIKE_LIGHT_UF2_REBOOT=y "
+    "(on by default with the shell; light.conf is not for this board).")
+endif()
+
 target_sources(app PRIVATE src/main.c)
+
+# The button's modes as a list of numbers; src/main.c checks each.
+if(CONFIG_BIKE_LIGHT_BUTTON)
+  if(NOT CONFIG_BIKE_LIGHT_BUTTON_MODES MATCHES "^[0-9]+(,[0-9]+)*$")
+    message(FATAL_ERROR "CONFIG_BIKE_LIGHT_BUTTON_MODES=\"${CONFIG_BIKE_LIGHT_BUTTON_MODES}\": "
+      "mode numbers with commas, as 1,6,7")
+  endif()
+  target_compile_definitions(app PRIVATE
+    "BIKE_LIGHT_BUTTON_MODES=${CONFIG_BIKE_LIGHT_BUTTON_MODES}")
+endif()
 
 # The radiant_ant_* adapter, as every radiant application uses it.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
