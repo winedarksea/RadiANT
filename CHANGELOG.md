@@ -13,6 +13,13 @@ reads.
 
 ### Added
 
+- `apps/bike_light` builds as a starter light (`light.conf`): a button for the
+  modes and for off (System OFF), the last lit mode kept in flash, a watchdog
+  and the battery level. `module.conf` checks a certified module's transmit
+  settings at build time. `radiant_light_master_set_local_mode()` holds a mode
+  picked on the light until a controller asks for something else;
+  `radiant_light_master_leave()` ends its network before it switches off.
+
 - Two radio core options for MPSL builds, off by default and simulated only:
   `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
   every 1 ms with a second channel too) and
@@ -184,6 +191,10 @@ reads.
   `CONFIG_REMOTE_SIDE` for a one-button pod).
 
 ### Changed
+
+- The dimmable bike light no longer dims its steady modes twice: 100, 80, 60,
+  40 and 20 % are now those duties. `apps/bike_light` on the Feather and the
+  Pro Micro has `light uf2` only with the shell.
 
 - The MQTT bridge's pairing window searches in the order of the bridge's
   role, a sensor hub: the sensor rows first, then (on the controller dongle)

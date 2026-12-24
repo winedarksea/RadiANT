@@ -2,8 +2,9 @@
 
 An ANT+ bike light on a board: `radiant_light_master` on the light's `0x23`
 channel, the `0x24` shared channel once a controller puts it in a network,
-and the board's LEDs driven by the pattern clock. It is the fixture for the
-Bike Lights bench gates in `docs/device-profiles.md` §3.21: a controller (a
+and the board's LEDs driven by the pattern clock. With `light.conf` it is a
+starter light for a bike: a button, a real off, no console ([below](#the-starter-light)).
+The default build is the fixture for the Bike Lights bench gates in `docs/device-profiles.md` §3.21: a controller (a
 Garmin Edge, the dongle with `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`, or
 `tools/ant_light_control.py`) connects it, forms a network with it and
 changes its mode, and several of these flash in step.
@@ -15,7 +16,8 @@ west build -b nrf54l15dk/nrf54l15/cpuapp apps/bike_light -- \
 ```
 
 Builds for `nrf54l15dk/nrf54l15/cpuapp`, `nrf52840dk/nrf52840` (also
-dimmable, `_pwm`) and the Seeed XIAO nRF54LM20A
+dimmable, `_pwm`), `nrf52dk/nrf52832`, the Adafruit Feather nRF52840
+(`adafruit_feather_nrf52840/nrf52840/uf2`) and the Seeed XIAO nRF54LM20A
 (`xiao_nrf54lm20a/nrf54lm20a/cpuapp`, with `-DBOARD_ROOT=<repo>`; its console
 is the SAMD11's serial port at 115200) (`sample.yaml`). The Pro Micro is not
 a target: it has no LED in its board file and takes only images that can
@@ -28,6 +30,57 @@ different ones), and the mode at power-up: one the light advertises (0
 off, 1, 6, 7, 62 or 63, 2–5 when it dims, and 61 when it is offered,
 `src/light_glue.h`); any other fails the build.
 
+## The starter light
+
+```
+west build -b nrf52dk/nrf52832 apps/bike_light -- -DRADIANT_BACKEND=nrf \
+    "-Dbike_light_EXTRA_CONF_FILE=light.conf;module.conf"
+```
+
+`light.conf` turns on `CONFIG_BIKE_LIGHT_PRODUCT` and takes out the shell,
+console and logs. Built for the Feather, the nRF52 DK and the nRF54L15 DK
+(`bike_light.light`).
+
+- **Button** (`sw0`, `src/light_button.h`). A press is the next mode:
+  `CONFIG_BIKE_LIGHT_BUTTON_MODES`, by default steady 100, 60 and 20 %, slow
+  flash, fast flash (`1,3,5,6,7`), without dimming `1,6,7`. It changes only the
+  light it is on and holds until a controller asks for something else; the rule
+  and its one limit are in `docs/device-profiles.md` §3.21. On a light a
+  controller switched off, a press brings back the last lit mode.
+- **Off.** Holding it 2 s: dark at once, a main light disconnects its
+  secondaries, the radio closes, and once the button is up the chip goes into
+  System OFF. The next press wakes it. Mode 0 from a controller is not this:
+  the radio stays on.
+- **Last mode** (`src/light_last.h`). The light starts in the last mode it was
+  lit in, written to flash 5 s after a change and at off. On the nRF52 a flash
+  erase, once in some hundred writes, may stop the radio for about 85 ms.
+- **Watchdog** (`CONFIG_APP_RESTART`). A crash or a hang of the LED thread, the
+  button thread, the work queue or the radio restarts the light, a hang after
+  about 20 to 40 s.
+- **Battery.** Page 1's level from the board's `/vbatt` divider: the Feather
+  only. The voltage steps are an estimate (`src/light_batt.h`).
+- **Low power** (`CONFIG_RADIANT_NRF_LOW_POWER`) where the board has the 32 kHz
+  crystal; not on the nRF52832, whose RTC counter is too short for it.
+
+`module.conf` is for a certified BLE module: BLE's modulation, no coded PHY,
+2457 MHz, power level 3 (0 dBm) unless `CONFIG_BIKE_LIGHT_TX_POWER_LEVEL` says
+otherwise, 4 (+4 dBm) at most. The build fails if a setting breaks this.
+
+`light_bench.conf`, added last, puts the console back for the bench:
+`light press [ms]` is the button (2100 or more: off), `light crash <how>`
+crashes or hangs the light (`led`, `main`, `workq`, `radio`, `irq`, `panic`,
+...), and `light status` shows the reset cause, the duty and the mode it wakes
+up in.
+
+**The Feather** has no debugger. `light.conf` has no `light uf2`, so go back
+with a double tap on RESET; with the light off it takes three taps, because
+the first one only wakes it. The bootloader reads the same button (P1.02) as
+"stay in the bootloader", so the light tells it to skip that once before it
+goes off (`light_off()` in `src/main.c`). Holding the button through a tap on
+RESET still enters the bootloader.
+
+## The fixture
+
 **LEDs.** In the default build, `led0` is lit at any level but off. `led1`,
 if the board has one, is lit at HIGH only, so Beacon + steady (mode 62)
 shows its base on `led0` and its 100 ms pulse on `led1`. Put the logic
@@ -36,8 +89,9 @@ analyser on these pins.
 With `CONFIG_BIKE_LIGHT_PWM` the light dims: the board's `pwm-led0` alone
 shows it, at a 1 kHz duty cycle set by `src/light_duty.h`. Off is dark. A
 brake (page 34's or `light brake on`) is full bright whatever the intensity.
-Anything else is 255 × intensity % × the level's weight (LOW ⅓, MED ⅔,
-HIGH 1), linear, never rounding a lit level to dark. Intensity is the
+In the steady modes 1–5 the duty is 255 × intensity %. Anything else is
+255 × intensity % × the level's weight (LOW ⅓, MED ⅔, HIGH 1). Both are
+linear and never round a lit level to dark. Intensity is the
 mode's (steady 80/60/40/20 % for modes 2–5, which the light then
 advertises) or a controller's Light Settings adjustment; the auto and
 invalid sentinels count as 100 %. Page 2 reports the light intensity
