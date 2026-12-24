@@ -6,7 +6,8 @@
 #   include(<radiant>/port/baremetal/radiant_baremetal.cmake)
 #   radiant_baremetal_add(my_image PROFILES light)
 #
-# adds the sources and include paths to `my_image`. The port supplies the
+# adds the sources and include paths to `my_image`. NO_NOISE_LOG leaves out the
+# noise-floor record (radiant_noise_none.c), for an image that logs nothing. The port supplies the
 # rest: a radio backend (radiant_radio_hal.h), radiant_port_uptime_ms() and,
 # for a real console or fault handler, the other hooks in radiant_port.h.
 # Configuration is a header forced in with -include, which sets what the
@@ -42,8 +43,12 @@ set(RADIANT_BAREMETAL_PROFILE_light
 )
 
 function(radiant_baremetal_add target)
-	cmake_parse_arguments(RB "" "CONFIG_HEADER" "PROFILES" ${ARGN})
+	cmake_parse_arguments(RB "NO_NOISE_LOG" "CONFIG_HEADER" "PROFILES" ${ARGN})
 	set(srcs ${RADIANT_BAREMETAL_CORE_SOURCES})
+	if(RB_NO_NOISE_LOG)
+		list(REMOVE_ITEM srcs ${RADIANT_ROOT}/src/radiant_noise.c)
+		list(APPEND srcs ${RADIANT_ROOT}/port/baremetal/radiant_noise_none.c)
+	endif()
 	if(RB_PROFILES)
 		list(APPEND srcs ${RADIANT_BAREMETAL_PROFILE_common})
 	endif()

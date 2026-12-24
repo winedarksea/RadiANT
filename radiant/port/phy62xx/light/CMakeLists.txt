@@ -27,7 +27,7 @@ target_include_directories(radiant_light PRIVATE
 	${RADIANT_ROOT}/../apps/bike_light/src)
 target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})
 target_compile_options(radiant_light PRIVATE -Wall)
-radiant_baremetal_add(radiant_light PROFILES light
+radiant_baremetal_add(radiant_light NO_NOISE_LOG PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(radiant_light)
 phy62xx_stage2()

@@ -8,8 +8,14 @@
 #ifndef RADIANT_LIGHT_RADIANT_CONFIG_H_
 #define RADIANT_LIGHT_RADIANT_CONFIG_H_
 
-/* The light's own 0x23 channel and the 0x24 shared one; one spare. */
-#define CONFIG_RADIANT_MAX_CHANNELS 3
+/* The light's own 0x23 channel and the 0x24 shared one. */
+#define CONFIG_RADIANT_MAX_CHANNELS 2
+
+/* The event queue (radiant_event.h), for two channels at 8 Hz that the main
+ * loop empties every time round: 10 messages, and 6 kept for the three each
+ * channel's transfers and close may owe. The default 32 costs 768 B more. */
+#define RADIANT_EVENT_QUEUE_DEPTH 16u
+#define RADIANT_EVENT_TERMINAL_RESERVE 6u
 
 /* The PHY62xx is a Cortex-M0: the port's interrupt lock is PRIMASK. */
 #define RADIANT_PORT_CORTEX_M 1
