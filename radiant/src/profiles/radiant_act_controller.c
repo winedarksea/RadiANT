@@ -713,6 +713,7 @@ bool radiant_act_pairer_candidate(struct radiant_act_pairer *p,
 	p->have_devnum = true;
 	p->since_ms = now_ms;
 	p->candidate_ms = now_ms;
+	p->key_have = 0;                /* another master's are not this one's */
 	p->state = RADIANT_ACT_PAIRER_MATCHING;
 	return true;
 }
@@ -762,6 +763,45 @@ static void root_unwrap(struct radiant_act_pairer *p)
 	memset(&got, 0, sizeof(got));
 }
 
+/* Frame 0 gives the window's time left in whole seconds, and is repeated for a step. */
+#define KEY_SLACK_MS 500
+
+/* With all six key frames, on the window wanted (a frame 0 said so): the exchange. */
+static void exchange(struct radiant_act_pairer *p)
+{
+	if (p->key_have != 0x3Fu) {
+		return;
+	}
+	if (!radiant_act_key_set_ok(p->key_chunks)) {
+		p->key_have = 0;          /* start the set again */
+		return;
+	}
+	if (radiant_act_k_slot_exchange(p->scalar, NULL, p->key_chunks,
+					p->k_slot) != 0) {
+		pair_fail(p, RADIANT_ACT_PAIRER_FAILED); /* refused key */
+		return;
+	}
+	/* one exchange per window: the private key is spent (its
+	 * public set, sent on every try, stays in my_set) */
+	radiant_sec_wipe(p->scalar, sizeof(p->scalar));
+	p->state = RADIANT_ACT_PAIRER_SENDING;
+	p->reply_index = 0;
+	p->tries = 0;
+}
+
+static void key_frame(struct radiant_act_pairer *p, int64_t now_ms,
+		      const struct radiant_act_pair_decoded *fr)
+{
+	if (fr->index < 1 || fr->index > RADIANT_ACT_PAIR_KEY_FRAMES) {
+		return;
+	}
+	if (p->key_have == 0u) {
+		p->key_ms = now_ms;
+	}
+	memcpy(&p->key_chunks[6u * (fr->index - 1u)], fr->chunk, 6);
+	p->key_have |= (uint8_t)(1u << (fr->index - 1u));
+}
+
 enum radiant_act_pair_state radiant_act_pairer_hear(
 	struct radiant_act_pairer *p, int64_t now_ms, uint16_t devnum,
 	const uint8_t page[8])
@@ -788,8 +828,10 @@ enum radiant_act_pair_state radiant_act_pairer_hear(
 	switch (p->state) {
 	case RADIANT_ACT_PAIRER_MATCHING:
 		if (fr.frame == RADIANT_ACT_PF_KEY) {
-			/* it has a window: its frame 0 is worth waiting for */
+			/* it has a window: its frame 0 is worth waiting for, and
+			 * the key frames before it need not come round again */
 			p->since_ms = now_ms;
+			key_frame(p, now_ms, &fr);
 			break;
 		}
 		if (fr.frame != RADIANT_ACT_PF_BEACON) {
@@ -807,38 +849,19 @@ enum radiant_act_pair_state radiant_act_pairer_hear(
 		p->x_auth = fr.beacon.x_auth;
 		p->state = RADIANT_ACT_PAIRER_KEYS;
 		p->since_ms = now_ms;
-		p->key_have = 0;
+		if (now_ms - p->key_ms > RADIANT_ACT_PAIRER_WINDOW_MS + KEY_SLACK_MS -
+						 1000 * (int64_t)fr.beacon.remaining_s) {
+			p->key_have = 0; /* from before this window opened, which
+					  * has a key of its own */
+		}
+		exchange(p);
 		break;
-	case RADIANT_ACT_PAIRER_KEYS: {
-		uint8_t i;
-
-		if (fr.frame != RADIANT_ACT_PF_KEY || fr.index < 1 ||
-		    fr.index > RADIANT_ACT_PAIR_KEY_FRAMES) {
-			break;
+	case RADIANT_ACT_PAIRER_KEYS:
+		if (fr.frame == RADIANT_ACT_PF_KEY) {
+			key_frame(p, now_ms, &fr);
+			exchange(p);
 		}
-		i = fr.index - 1u;
-		memcpy(&p->key_chunks[6u * i], fr.chunk, 6);
-		p->key_have |= (uint8_t)(1u << i);
-		if (p->key_have != 0x3Fu) {
-			break;
-		}
-		if (!radiant_act_key_set_ok(p->key_chunks)) {
-			p->key_have = 0;          /* start the set again */
-			break;
-		}
-		if (radiant_act_k_slot_exchange(p->scalar, NULL, p->key_chunks,
-						p->k_slot) != 0) {
-			pair_fail(p, RADIANT_ACT_PAIRER_FAILED); /* refused key */
-			break;
-		}
-		/* one exchange per window: the private key is spent (its
-		 * public set, sent on every try, stays in my_set) */
-		radiant_sec_wipe(p->scalar, sizeof(p->scalar));
-		p->state = RADIANT_ACT_PAIRER_SENDING;
-		p->reply_index = 0;
-		p->tries = 0;
 		break;
-	}
 	case RADIANT_ACT_PAIRER_RESULT: {
 		uint32_t id;
 

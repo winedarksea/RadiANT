@@ -1898,7 +1898,26 @@ class PairingTests(unittest.TestCase):
         p.hear(5, A.encode_pairing_beacon(dict(
             kind=A.KIND_FAN, window=A.WINDOW_REMOTE, has_ble=0,
             position=0, room=2, remaining_s=50)))
-        self.assertEqual(p.state, "keys")
+        self.assertEqual(p.state, "sending")    # all six were heard already
+
+    def test_key_frames_before_frame_0_count(self):
+        """28.1.2: kept, but not those of a window before this one."""
+        def run(remaining):
+            clock = A.FakeClock()
+            p = S28.RadiantPairer(clock, A.WINDOW_REMOTE)
+            p.candidate(5)
+            for i in range(1, 7):
+                clock.now += 500
+                p.hear(5, A.encode_key_frame(60, i, bytes(range(32))))
+            clock.now += 500
+            p.hear(5, A.encode_pairing_beacon(dict(
+                kind=A.KIND_FAN, window=A.WINDOW_REMOTE, has_ble=0,
+                position=0, room=2, remaining_s=remaining)))
+            return p.state
+        self.assertEqual(run(50), "sending")
+        self.assertEqual(run(57), "sending")
+        self.assertEqual(run(58), "keys")
+        self.assertEqual(run(60), "keys")
 
     def test_key_frames_alone_are_left_after_10_s(self):
         clock = A.FakeClock()

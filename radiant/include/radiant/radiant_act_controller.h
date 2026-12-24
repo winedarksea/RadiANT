@@ -246,6 +246,7 @@ enum radiant_act_pair_state {
  * CANDIDATE_MAX_MS although it sends key frames: frame 0 comes every 2 s at
  * 4 Hz, so that is four of them missed in a row, and two such candidates
  * still leave time for a third in the 30 s. */
+#define RADIANT_ACT_PAIRER_WINDOW_MS         60000 /* a window, from opening it */
 #define RADIANT_ACT_PAIRER_CANDIDATE_WAIT_MS 2500
 #define RADIANT_ACT_PAIRER_CANDIDATE_MAX_MS  10000
 #define RADIANT_ACT_PAIRER_KEYS_WAIT_MS      20000
@@ -288,6 +289,7 @@ struct radiant_act_pairer {
 	uint8_t n_exclude;
 	uint8_t key_chunks[36];
 	uint8_t key_have;           /* bit i: chunk i */
+	int64_t key_ms;             /* the first of them was heard */
 	uint8_t k_slot[16];
 	uint8_t slot;
 	uint8_t reply_index;

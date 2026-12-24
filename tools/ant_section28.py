@@ -57,6 +57,8 @@ TENTATIVE_LIFE_W = 16              # rule 5: dropped 16W messages after
 ANCHOR_LIFE_PERIODS = 1200         # rule 9
 SUSPENSION_PERIODS = 1024          # rule 3, a listener with no slot
 ROOT_MISS_MESSAGES = 40            # 28.2.4: then Request Control again
+# Frame 0 gives the window's time left in whole seconds, repeated for a step.
+KEY_SLACK_MS = 500
 ROOT_ASKS = 3                      # ... at most three times
 MISMATCH_ASK_PERIODS = 256         # 28.2.5: at most once per 256 periods
 
@@ -572,6 +574,7 @@ class RadiantPairer:
         self.since = None
         self.candidate_t = None
         self.asm = None
+        self.asm_t = None                 # its first frame was heard
         self.peer = None
         self.k_slot = None
         self.slot = None
@@ -595,6 +598,7 @@ class RadiantPairer:
             return False
         self.devnum, self.since, self.state = devnum, self.clock.now, "matching"
         self.candidate_t = self.clock.now
+        self.asm = None                   # another master's keys are not its own
         return True
 
     def _leave(self):
@@ -616,6 +620,7 @@ class RadiantPairer:
         frame = A.decode_pairing_frame(page)
         if self.state == "matching" and frame["frame"] == "key":
             self.since = self.clock.now     # it has a window: wait for frame 0
+            self._key(page)                 # and it need not come round again
         elif self.state == "matching" and frame["frame"] == "beacon":
             if frame["window"] != self.window or (
                     self.kind and frame["kind"] != self.kind):
@@ -626,18 +631,13 @@ class RadiantPairer:
                 return self.state
             self.x_auth = bool(frame["x_auth"])
             self.state, self.since = "keys", self.clock.now
-            self.asm = A.KeySetAssembler(A.PAGE_PAIRING)
+            if self.asm is not None and self.clock.now - self.asm_t > \
+                    A.PAIR_WINDOW_MS + KEY_SLACK_MS - 1000 * frame["remaining_s"]:
+                self.asm = None     # from before this window opened
+            self._exchange()
         elif self.state == "keys" and frame["frame"] == "key":
-            got = self.asm.feed(page)
-            if got is False:
-                self.asm = A.KeySetAssembler(A.PAGE_PAIRING)
-            elif got:
-                if A.x25519(self.scalar, got) == bytes(32):
-                    self._fail()                    # a refused key
-                    return self.state
-                self.peer = got
-                self.k_slot = A.k_slot_exchange(self.scalar, got)
-                self.state, self.reply_index, self.tries = "sending", 0, 0
+            self._key(page)
+            self._exchange()
         elif self.state == "result" and frame["frame"] == "result":
             if frame["status"] == A.PAIR_TABLE_FULL:
                 self._fail("table full")
@@ -653,6 +653,27 @@ class RadiantPairer:
             if len(self.root_chunks) == A.PAIR_ROOT_FRAMES:
                 self._unwrap()
         return self.state
+
+    def _key(self, page):
+        if self.asm is None:
+            self.asm, self.asm_t = A.KeySetAssembler(A.PAGE_PAIRING), self.clock.now
+        self.asm.feed(page)
+
+    def _exchange(self):
+        """With all six key frames, on the window wanted (28.1.2)."""
+        if self.asm is None or len(self.asm.chunks) < A.PAIR_KEY_FRAMES:
+            return
+        data = b"".join(self.asm.chunks[i] for i in range(A.PAIR_KEY_FRAMES))
+        if not A.key_set_ok(data):
+            self.asm = None                         # start the set again
+            return
+        got = data[:32]
+        if A.x25519(self.scalar, got) == bytes(32):
+            self._fail()                            # a refused key
+            return
+        self.peer = got
+        self.k_slot = A.k_slot_exchange(self.scalar, got)
+        self.state, self.reply_index, self.tries = "sending", 0, 0
 
     def _unwrap(self):
         root_set = b"".join(self.root_chunks[i]

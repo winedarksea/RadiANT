@@ -798,6 +798,62 @@ ZTEST(act_core, test_pairer_key_frames_keep_the_candidate)
 		      RADIANT_ACT_PAIRER_SEARCHING);
 }
 
+/* Key frames heard before the window's frame 0 count, and the exchange still waits
+ * for that frame. Not those of a window before this one, which had another key: frame 0
+ * says how old its window is. Nor those of another master. */
+ZTEST(act_core, test_pairer_key_frames_before_frame_0_count)
+{
+	static const struct {
+		uint8_t remaining_s;
+		uint8_t frames;
+		uint8_t window;
+		enum radiant_act_pair_state want;
+	} T[] = {
+		{ 50, 6, RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_PAIRER_SENDING },
+		{ 50, 5, RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_PAIRER_KEYS },
+		{ 57, 6, RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_PAIRER_SENDING },
+		{ 58, 6, RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_PAIRER_KEYS },
+		{ 60, 6, RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_PAIRER_KEYS },
+		{ 0xFF, 6, RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_PAIRER_KEYS },
+		{ 50, 6, RADIANT_ACT_WINDOW_APP, RADIANT_ACT_PAIRER_SEARCHING },
+	};
+	uint8_t pub[32];
+	uint8_t set[36];
+	uint8_t page[8];
+
+	zassert_ok(radiant_act_public_key((const uint8_t[32]){ 77 }, pub));
+	zassert_ok(radiant_act_key_set(pub, set));
+	for (size_t t = 0; t < ARRAY_SIZE(T); t++) {
+		struct radiant_act_pairer p;
+		struct radiant_act_p60_beacon b = {
+			.window = T[t].window, .room = 2, .remaining_s = T[t].remaining_s,
+		};
+		int64_t now = 100000;
+
+		zassert_ok(radiant_act_pairer_init(&p, now, RADIANT_ACT_WINDOW_REMOTE, 0,
+						   SCALAR, NULL, NULL));
+		zassert_true(radiant_act_pairer_candidate(&p, now, 0x1234));
+		for (uint8_t i = 1; i <= T[t].frames; i++) {
+			now += 500;
+			zassert_ok(radiant_act_key_frame_encode(RADIANT_ACT_PAGE_PAIRING, i,
+								set, page));
+			zassert_equal(radiant_act_pairer_hear(&p, now, 0x1234, page),
+				      RADIANT_ACT_PAIRER_MATCHING);
+		}
+		now += T[t].frames == 6u ? 500 : 1000;
+		radiant_act_p60_beacon_encode(&b, page);
+		zassert_equal(radiant_act_pairer_hear(&p, now, 0x1234, page), T[t].want,
+			      "case %u", (unsigned int)t);
+		if (T[t].want == RADIANT_ACT_PAIRER_SEARCHING) {
+			b.window = RADIANT_ACT_WINDOW_REMOTE;
+			radiant_act_p60_beacon_encode(&b, page);
+			zassert_true(radiant_act_pairer_candidate(&p, now, 0x4321));
+			zassert_equal(radiant_act_pairer_hear(&p, now, 0x4321, page),
+				      RADIANT_ACT_PAIRER_KEYS);
+		}
+	}
+}
+
 /* The slot's confirmation: the component keeps it 10 s, and the pairer
  * waits nearly as long for the answer to its Request Control (28.1.6). */
 ZTEST(act_core, test_pairer_answer_wait)
