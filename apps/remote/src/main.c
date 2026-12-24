@@ -531,7 +531,7 @@ int rm_pair_start(uint8_t device_type, bool app)
 		rc = 0;
 	}
 	rm_unlock();
-	memset(scalar, 0, sizeof(scalar));
+	radiant_sec_wipe(scalar, sizeof(scalar));
 	return rc;
 #else
 	ARG_UNUSED(device_type);

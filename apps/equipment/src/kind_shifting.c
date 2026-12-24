@@ -1689,6 +1689,7 @@ static bool gp_open;
 static bool gp_closing;
 static int gp_rc;
 static uint16_t gp_master;       /* the master tracked, 0 not known yet */
+static uint16_t gp_target;       /* the one its search is for, 0 any */
 static uint8_t gp_in[16];
 static uint8_t gp_in_n;
 /* The channel stays open this long after a burst was heard on it: its last packet
@@ -1834,6 +1835,7 @@ static int gp_chan_open(void)
 		return rc;
 	}
 	gp_open = true;
+	gp_target = target;
 	gp_closing = false;
 	gp_master = 0u;
 	gp_in_n = 0u;
@@ -2179,8 +2181,17 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 	};
 	uint32_t sid;
 	bool controlled;
+	/* its mark before it, as in fwd_swap(). Not when the old record is in the
+	 * same slot of another front, which the mark would then be for. */
+	bool first = !fwd_have || fwd_rec.slot != r.slot;
 
 	memcpy(r.key, res->key, sizeof(r.key));
+	if (unconfirmed && first) {
+		uint8_t v[3];
+
+		fwd_mark(v, r.slot, eq_gpair_prev_slot(&gp));
+		(void)settings_save_one("eq/gver", v, sizeof(v));
+	}
 	gp_store_rc = settings_save_one("eq/gfwd", &r, sizeof(r));
 	fwd_rec = r;
 	fwd_have = true;
@@ -2188,9 +2199,9 @@ static void gp_apply(const struct eq_gpair_old *res, bool unconfirmed)
 	fwd_taken_told = false;
 	fwd_other_tried = unconfirmed && fwd_lent_slot == 0xFFu;
 	fwd_clean_t = 0;
-	if (unconfirmed) {
+	if (unconfirmed && !first) {
 		(void)fwd_unsure(eq_gpair_prev_slot(&gp));
-	} else {
+	} else if (!unconfirmed) {
 		fwd_verified();
 	}
 	fwd_start(core);
@@ -2674,9 +2685,10 @@ static void gp_step(int64_t now)
 	was_quiet = core->quiet;
 	radiant_act_set_quiet(core, now, active);
 	/* the pairer dropped its candidate (28.1.2), or the clean-up goes on at
-	 * another front */
-	reopen = gp_master != 0u && !lingers &&
-		 (eq_gpair_searching(&gp) ||
+	 * another front, or it still searches for one that no longer matters */
+	reopen = !lingers &&
+		 (gp_master == 0u ? eq_gpair_target(&gp) != gp_target :
+		  eq_gpair_searching(&gp) ||
 		  (eq_gpair_target(&gp) != 0u && eq_gpair_target(&gp) != gp_master));
 	kept_old = fwd_kept;
 	lent = fwd_lent_slot != 0xFFu;
@@ -2815,7 +2827,7 @@ static int gp_start(void)
 		rc = g->core.windows_held ? -EIO : -EALREADY;
 		eq_unlock();
 		(void)k_mutex_unlock(&gp_mutex);
-		memset(scalar, 0, sizeof(scalar));
+		radiant_sec_wipe(scalar, sizeof(scalar));
 		return rc;
 	}
 	now = eq_now();
@@ -2862,7 +2874,7 @@ static int gp_start(void)
 	eq_unlock();
 	(void)k_mutex_unlock(&gp_mutex);
 	memset(&old, 0, sizeof(old));
-	memset(scalar, 0, sizeof(scalar));
+	radiant_sec_wipe(scalar, sizeof(scalar));
 	eq_kick();
 	(void)k_work_submit(&gp_work);
 	return rc;

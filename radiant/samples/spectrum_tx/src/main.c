@@ -8,8 +8,8 @@
  *
  * The measurement (docs/radiant-link-review.md, "Measure it with a low-cost
  * analyser") compares the spectrum of RadiANT's 1 Mbit/s frames in the nRF
- * RADIO's Nrf_1Mbit mode with the same frames in Ble_1Mbit mode
- * (CONFIG_RADIANT_NRF_TX_BLE_1MBIT) and with a BLE reference. An analyser needs
+ * RADIO's Nrf_1Mbit mode (CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n) with the same
+ * frames in Ble_1Mbit mode (=y) and with a BLE reference. An analyser needs
  * the transmitter on for as much of the time as possible, so this drives the
  * backend HAL directly (radiant_radio_tx()), with no scheduler and no channel:
  * each transmit's completion arms the next one at the backend's minimum arm
@@ -20,10 +20,12 @@
  * ANT does not whiten its data, so the spectrum can depend on the bits.
  * `pay` chooses the eight payload bytes: all zero, all one, 0x55, a PRBS9
  * stream, or a heart-rate page. The address, the header and the CRC are the
- * rest of each frame whatever the payload.
+ * rest of each frame whatever the payload. `pay ble` sends another frame
+ * instead, the BLE reference (ble_ref.h): only in the Ble_1Mbit build, since
+ * BLE's packet in another modulation is no reference.
  *
- * Shell commands: rf <2..80>, pwr <dBm>, pay zero|ones|alt|prbs|hr, start,
- * stop, stats [reset].
+ * Shell commands: rf <2..80>, pwr <dBm>, pay zero|ones|alt|prbs|hr|ble,
+ * start, stop, stats [reset]; uf2 on the Feather.
  */
 
 #include <stdlib.h>
@@ -34,6 +36,13 @@
 
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_radio_hal.h>
+
+#include "ble_ref.h"
+
+#if defined(CONFIG_BUILD_OUTPUT_UF2)
+#include <zephyr/sys/reboot.h>
+#include <hal/nrf_power.h>
+#endif
 
 BUILD_ASSERT(IS_ENABLED(CONFIG_RADIANT_BACKEND_NRF),
 	     "spectrum_tx transmits: CONFIG_RADIANT_BACKEND_NRF did not take (it "
@@ -50,8 +59,8 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_BT), "the nrf backend owns the RADIO outright");
  * late does not see its arm refused with ETIME. */
 #define ST_SLACK_US 30u
 
-enum pattern { PAT_ZERO, PAT_ONES, PAT_ALT, PAT_PRBS, PAT_HR, PAT_COUNT };
-static const char *const pat_name[PAT_COUNT] = {"zero", "ones", "alt", "prbs", "hr"};
+enum pattern { PAT_ZERO, PAT_ONES, PAT_ALT, PAT_PRBS, PAT_HR, PAT_BLE, PAT_COUNT };
+static const char *const pat_name[PAT_COUNT] = {"zero", "ones", "alt", "prbs", "hr", "ble"};
 
 static const struct radiant_channel_id st_id = {
 	.device_number = ST_DEVNUM,
@@ -84,6 +93,7 @@ static uint8_t hr_count;
 /* The backend reads the body until the terminal event, which is when the next
  * one is built, so one buffer is enough. */
 static struct radiant_frame_wire wire;
+static uint8_t ble_body[BLE_REF_BODY_LEN];
 
 static K_SEM_DEFINE(rearm_sem, 0, 1);
 
@@ -144,20 +154,34 @@ static int arm_next(void)
 	uint32_t op = 0u;
 	int rc;
 
-	payload_fill(payload);
-	if (radiant_frame_make(&f, &st_id, &ctrl, payload, sizeof(payload)) != RADIANT_FRAME_OK ||
-	    radiant_frame_encode(RADIANT_FRAME_CFG_TRACKING, radiant_net_addr_ant_plus, &f, &wire) !=
-		    RADIANT_FRAME_OK) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	memset(&req, 0, sizeof(req));
-	req.fmt = radiant_frame_format(RADIANT_FRAME_CFG_TRACKING);
 	req.rf_index = st_rf;
 	req.power.dbm = st_dbm;
-	memcpy(req.addr, wire.addr, RADIANT_RADIO_ADDR_MAX);
-	req.addr_len = wire.addr_len;
-	req.body = wire.body;
-	req.body_len = wire.body_len;
+	if (st_pat == PAT_BLE) {
+		uint8_t rand[BLE_REF_RAND_LEN];
+
+		for (size_t i = 0; i < sizeof(rand); i++) {
+			rand[i] = prbs_byte();
+		}
+		ble_ref_build(req.rf_index, rand, req.addr, ble_body);
+		req.fmt = &ble_ref_fmt;
+		req.addr_len = BLE_REF_ADDR_LEN;
+		req.body = ble_body;
+		req.body_len = BLE_REF_BODY_LEN;
+	} else {
+		payload_fill(payload);
+		if (radiant_frame_make(&f, &st_id, &ctrl, payload, sizeof(payload)) !=
+			    RADIANT_FRAME_OK ||
+		    radiant_frame_encode(RADIANT_FRAME_CFG_TRACKING, radiant_net_addr_ant_plus,
+					 &f, &wire) != RADIANT_FRAME_OK) {
+			return RADIANT_RADIO_EINVAL;
+		}
+		req.fmt = radiant_frame_format(RADIANT_FRAME_CFG_TRACKING);
+		memcpy(req.addr, wire.addr, RADIANT_RADIO_ADDR_MAX);
+		req.addr_len = wire.addr_len;
+		req.body = wire.body;
+		req.body_len = wire.body_len;
+	}
 	req.t_sync_at = radiant_radio_now() + (radiant_time_t)caps->min_arm_lead_us + ST_SLACK_US;
 	rc = radiant_radio_tx(&req, &op);
 	if (rc == RADIANT_RADIO_OK_RC) {
@@ -226,8 +250,12 @@ static int cmd_pay(const struct shell *sh, size_t argc, char **argv)
 		for (i = 0; i < PAT_COUNT && strcmp(argv[1], pat_name[i]) != 0; i++) {
 		}
 		if (i == PAT_COUNT) {
-			shell_error(sh, "pay zero|ones|alt|prbs|hr");
+			shell_error(sh, "pay zero|ones|alt|prbs|hr|ble");
 			return -EINVAL;
+		}
+		if (i == PAT_BLE && !IS_ENABLED(CONFIG_RADIANT_NRF_TX_BLE_1MBIT)) {
+			shell_error(sh, "pay ble needs CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y");
+			return -ENOTSUP;
 		}
 		st_pat = (enum pattern)i;
 	}
@@ -282,9 +310,35 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_BUILD_OUTPUT_UF2)
+/* DFU_MAGIC_UF2_RESET in the Adafruit nRF52 bootloader, as apps/bike_light's
+ * `light uf2`: it reads GPREGRET at reset, stays in UF2 mode and clears it. */
+static void uf2_reboot_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	NRF_POWER->GPREGRET = 0x57u;
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+static K_WORK_DELAYABLE_DEFINE(uf2_reboot_work, uf2_reboot_fn);
+
+static int cmd_uf2(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	st_running = false;
+	shell_print(sh, "rebooting into the UF2 bootloader");
+	/* Let the reply drain over CDC ACM first. */
+	k_work_schedule(&uf2_reboot_work, K_MSEC(200));
+	return 0;
+}
+
+SHELL_CMD_ARG_REGISTER(uf2, NULL, "reboot into the UF2 bootloader", cmd_uf2, 1, 0);
+#endif
+
 SHELL_CMD_ARG_REGISTER(rf, NULL, "[2..80]: RF channel, 2400+N MHz", cmd_rf, 1, 1);
 SHELL_CMD_ARG_REGISTER(pwr, NULL, "[dBm]: transmit power", cmd_pwr, 1, 1);
-SHELL_CMD_ARG_REGISTER(pay, NULL, "[zero|ones|alt|prbs|hr]: payload bytes", cmd_pay, 1, 1);
+SHELL_CMD_ARG_REGISTER(pay, NULL, "[zero|ones|alt|prbs|hr|ble]: payload bytes", cmd_pay, 1, 1);
 SHELL_CMD_ARG_REGISTER(start, NULL, "transmit back to back", cmd_start, 1, 0);
 SHELL_CMD_ARG_REGISTER(stop, NULL, "stop transmitting", cmd_stop, 1, 0);
 SHELL_CMD_ARG_REGISTER(stats, NULL, "[reset]: counters and frame rate", cmd_stats, 1, 1);

@@ -32,7 +32,7 @@ the sitting.
   dropped, and the channel never opened again. Such events now have a place of
   their own.
 - **The hold by hand** (`d66dc57a`): the light blinked, warned at 7 s and gave two long
-  flashes at 10 s. No slot and no group were left. Grouped again in 12 s, lever
+  flashes at 10 s (15 s since the [next day](2026-12-24-ecomp-buttons.md)). No slot and no group were left. Grouped again in 12 s, lever
   paired, 15 of 15 front shifts.
 - **A full table** (`d66dc57a`): with 7 slots used the rear refused the lever twice, each
   time within 1 s. After a reset the group was back in 11 s and the lever in 7 s.
@@ -62,7 +62,7 @@ Each case ran once. The restarts were by the debugger, not a power cut.
 ## Open
 
 - **Pairing a lever failed 2 times in about 78.** The next try worked both times. The
-  cause is not known. The last 45 in a row all worked, median about 9 s, slowest 16.5 s.
+  cause is probably [four tries of a key frame](2026-12-24-ecomp-buttons.md). The last 45 in a row all worked, median about 9 s, slowest 16.5 s.
 - The lever's DK restarted once by its watchdog when it was first flashed that day, and
   not on two later flashes. The cause is not known.
 - Each reset of the rear leaves one dead slot in the front's table, until the front is

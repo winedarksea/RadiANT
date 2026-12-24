@@ -44,7 +44,7 @@ Groupings, each followed by 14 s in which the link must become ready:
 
 | Front | Radio | Grouped |
 |---|---|---|
-| `8b887c9f` | MPSL | 25 of 25, and 25 of 25 with the `f0cb6e31` rear |
+| `8b887c9f` | MPSL | 25 of 25, and 25 of 25 with the `f0cb6e31` rear (one of them ready only after 4 s more) |
 | `22ba786a` = `f0cb6e31` | MPSL | 23 of 25, 15 of 15, 25 of 25 |
 | `f0cb6e31` | RadiANT only | 15 of 15 |
 
