@@ -12,7 +12,8 @@
  * The time counts from the last moment the button was seen up. A button that is
  * down when the component starts, or stuck, does nothing until it was seen up. A
  * gap between two looks longer than EQ_HOLD_GAP_MS starts the time again: a
- * release may have gone unseen in it.
+ * release may have gone unseen in it. The pairing action does not begin a second
+ * time for that.
  */
 #ifndef EQ_HOLD_H_
 #define EQ_HOLD_H_
@@ -40,7 +41,8 @@ enum eq_hold_do {
 struct eq_hold {
 	bool armed;             /* seen up since the start */
 	bool down;
-	uint8_t stage;          /* of this press: the last enum given */
+	bool paired;            /* EQ_HOLD_PAIR was given since it was seen up */
+	uint8_t stage;          /* of this press: the last enum reached */
 	int64_t t0;
 	int64_t seen_t;         /* the last look */
 };

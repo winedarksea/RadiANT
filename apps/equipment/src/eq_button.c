@@ -70,24 +70,66 @@ static enum eq_light pairing_light(void)
 						   : EQ_LIGHT_OFF;
 }
 
-static int pair(bool start)
+/* What this hold began, and what the 7 s end: a window or a grouping that the shell
+ * or an app opened before it, or since, goes on. */
+static bool began;
+static uint8_t began_window;            /* CLOSED: a grouping, not a window */
+static radiant_act_ms_t began_until;    /* that window's end, which names it */
+
+static int pair_start(void)
 {
 	struct eq_glue *g;
-	int rc = 0;
+	int rc;
 
+	began = false;
 	if (eq_kind.button != NULL) {
-		return eq_kind.button(start);
-	}
-	g = eq_lock();
-	if (start) {
+		rc = eq_kind.button(true);
+		if (rc == -EALREADY) {
+			return 0;
+		}
+	} else {
+		g = eq_lock();
+		if (g->core.window == RADIANT_ACT_WINDOW_REMOTE) {
+			eq_unlock();
+			return 0;
+		}
 		rc = radiant_act_open_window(&g->core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
 					     RADIANT_ACT_LOCAL);
-	} else {
+		eq_unlock();
+		eq_kick();
+	}
+	if (rc == 0) {
+		g = eq_lock();
+		began = true;
+		began_window = g->core.window;
+		began_until = g->core.window_until;
+		eq_unlock();
+	}
+	return rc;
+}
+
+static void pair_stop(void)
+{
+	struct eq_glue *g;
+
+	if (!began) {
+		return;
+	}
+	began = false;
+	g = eq_lock();
+	if (began_window != RADIANT_ACT_WINDOW_CLOSED &&
+	    (g->core.window != began_window || g->core.window_until != began_until)) {
+		eq_unlock();
+		return;
+	}
+	if (eq_kind.button == NULL) {
 		radiant_act_close_window(&g->core, eq_now());
 	}
 	eq_unlock();
+	if (eq_kind.button != NULL) {
+		(void)eq_kind.button(false);
+	}
 	eq_kick();
-	return rc;
 }
 
 static void light(int64_t now)
@@ -114,12 +156,12 @@ static void button_fn(struct k_work *w)
 	ARG_UNUSED(w);
 	switch (eq_hold_step(&hold, now, gpio_pin_get_dt(&button) > 0)) {
 	case EQ_HOLD_PAIR:
-		if (pair(true) != 0) {
+		if (pair_start() != 0) {
 			show(EQ_LIGHT_FAILED);
 		}
 		break;
 	case EQ_HOLD_WARN:
-		(void)pair(false);
+		pair_stop();
 		show(EQ_LIGHT_WARN);
 		LOG_WRN("button: let go, or every pairing is removed in 3 s");
 		break;

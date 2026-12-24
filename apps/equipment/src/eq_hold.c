@@ -21,6 +21,7 @@ enum eq_hold_do eq_hold_step(struct eq_hold *h, int64_t now, bool down)
 	if (!down) {
 		h->armed = true;
 		h->down = false;
+		h->paired = false;
 		h->stage = EQ_HOLD_NOTHING;
 		return was == EQ_HOLD_WARN ? EQ_HOLD_LET_GO : EQ_HOLD_NOTHING;
 	}
@@ -44,6 +45,10 @@ enum eq_hold_do eq_hold_step(struct eq_hold *h, int64_t now, bool down)
 	/* one stage a look, so each has its effect before the next */
 	if (was == EQ_HOLD_NOTHING && held >= EQ_HOLD_PAIR_MS) {
 		h->stage = EQ_HOLD_PAIR;
+		if (h->paired) {        /* before a gap: once a hold */
+			return EQ_HOLD_NOTHING;
+		}
+		h->paired = true;
 	} else if (was == EQ_HOLD_PAIR && held >= EQ_HOLD_WARN_MS) {
 		h->stage = EQ_HOLD_WARN;
 	} else if (was == EQ_HOLD_WARN && held >= EQ_HOLD_RESET_MS) {

@@ -73,8 +73,9 @@ struct eq_kind {
 	bool (*ant_message)(const struct radiant_ant_msg *msg);
 	/* The button held for 3 s (CONFIG_EQUIPMENT_BUTTON, eq_button.c), on the
 	 * system work queue: `start` the kind's pairing action, or, as the hold
-	 * goes on towards the reset, stop what that started. 0, or a negative
-	 * errno (shown as *failed*). NULL: a window for a remote. */
+	 * goes on towards the reset, stop what that started. 0, -EALREADY
+	 * when one was under way (it is not stopped), or another negative errno
+	 * (shown as *failed*). NULL: a window for a remote. */
 	int (*button)(bool start);
 	/* That action still runs, for the light. NULL: only the core's windows. */
 	bool (*pairing)(void);

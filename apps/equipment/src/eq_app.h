@@ -71,10 +71,18 @@ bool eq_store_reset_due(void);
  *   -EBUSY   in use, nothing changed
  *   -EIO     not written: nothing changed, or (the mark stands) the next start
  *            finishes it
+ * While the mark stands no window opens and no grouping begins: the next start would
+ * remove what they pair. Another reset finishes it too.
  * eq_reset_run() on the system work queue; eq_reset() from any other thread,
  * without the core's lock: it waits. */
 int eq_reset_run(bool resume);
 int eq_reset(bool resume);
+/* At boot, before a channel is open: the rest of a reset that was cut, tried
+ * EQ_RESET_TRIES times. When it still cannot be written the component starts all
+ * the same, with no controller and no window: its own controls work. */
+#define EQ_RESET_TRIES   4
+#define EQ_RESET_WAIT_MS 250
+int eq_reset_finish(void);
 #if defined(CONFIG_EQUIPMENT_BUTTON)
 /* The button and the light (eq_button.c). */
 void eq_button_start(void);

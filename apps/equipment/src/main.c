@@ -626,7 +626,7 @@ int main(void)
 	}
 #if defined(CONFIG_EQUIPMENT_SETTINGS)
 	if (eq_store_reset_due()) {
-		(void)eq_reset(true);
+		(void)eq_reset_finish();
 	}
 #endif
 

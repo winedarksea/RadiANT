@@ -835,6 +835,15 @@ static int gp_window(bool start)
 	return rc;
 }
 
+static int __maybe_unused gp_window_button(bool start)
+{
+	bool open;
+
+	open = eq_lock()->core.window == RADIANT_ACT_WINDOW_APP;
+	eq_unlock();
+	return start && open ? -EALREADY : gp_window(start);
+}
+
 static void gp_window_fn(struct k_work *w)
 {
 	bool joined;
@@ -2790,11 +2799,12 @@ static int gp_start(void)
 	g = eq_lock();
 	/* a clean-up still going on gives way: what it had left is stored; a
 	 * grouping made and not applied yet (gp_step) does not */
-	if (eq_gpair_running(&gp) || eq_gpair_finished(&gp)) {
+	if (eq_gpair_running(&gp) || eq_gpair_finished(&gp) || g->core.windows_held) {
+		rc = g->core.windows_held ? -EIO : -EALREADY;
 		eq_unlock();
 		(void)k_mutex_unlock(&gp_mutex);
 		memset(scalar, 0, sizeof(scalar));
-		return -EALREADY;
+		return rc;
 	}
 	now = eq_now();
 	radiant_act_confirm_stationary(&g->core, now);
@@ -2845,11 +2855,8 @@ static int gp_start(void)
 /* The rear's button: group, or stop that as `eq gear pair stop` does. */
 static int gp_button(bool start)
 {
-	int rc = 0;
-
 	if (start) {
-		rc = gp_start();
-		return rc == -EALREADY ? 0 : rc;
+		return gp_start();      /* -EALREADY: one is under way */
 	}
 	(void)eq_lock();
 	eq_gpair_cancel(&gp);
@@ -3419,7 +3426,7 @@ const struct eq_kind eq_kind = {
 	.button = gp_button,
 	.pairing = gp_busy,
 #elif defined(GPAIR_FRONT)
-	.button = gp_window,
+	.button = gp_window_button,
 #endif
 #if defined(FWD_PRIMARY)
 	.forget = fwd_forget,

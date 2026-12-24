@@ -30,6 +30,7 @@ static struct {
 static int writes;
 static int cut_after;           /* the power goes after so many: -1 never */
 static int fail_at;             /* this one gives an error: -1 none */
+static int fail_from;           /* ... and every one from this: -1 none */
 
 static ssize_t rec_read(void *arg, void *data, size_t len)
 {
@@ -69,7 +70,7 @@ static int s_save(struct settings_store *cs, const char *name, const char *value
 	int n = writes++;
 
 	ARG_UNUSED(cs);
-	if (n == fail_at) {
+	if (n == fail_at || (fail_from >= 0 && n >= fail_from)) {
 		return -EIO;
 	}
 	if (cut_after >= 0 && n >= cut_after) {
@@ -182,6 +183,7 @@ static void boot(void)
 	writes = 0;
 	cut_after = -1;
 	fail_at = -1;
+	fail_from = -1;
 	partner = false;
 	eq_glue_config(&eq_kind, &cfg);
 	cfg.devnum = 0x4321;
@@ -281,7 +283,7 @@ static void own_stays(void)
 	zassert_true(glue.core.locked);
 	zassert_true(i >= 0);
 	memcpy(&ctr, recs[i].val, sizeof(ctr));
-	zassert_equal(ctr, 1u, "the pairing counter never goes back");
+	zassert_true(ctr >= 1u, "the pairing counter never goes back");
 }
 
 ZTEST_SUITE(eq_reset, NULL, NULL, NULL, NULL, NULL);
@@ -379,6 +381,83 @@ ZTEST(eq_reset, test_failed_write_at_every_write)
 		finish();
 		zassert_true(n < 2 ? all_there() : all_gone(), "write %d", n);
 		own_stays();
+	}
+}
+
+/* A start with the mark, and every slot still stored. */
+static void full_and_marked(void)
+{
+	full();
+	cut_after = 1;
+	(void)eq_reset(false);
+	boot();
+	zassert_true(eq_store_reset_due());
+	zassert_true(all_there());
+}
+
+/* One write of the start that finishes a reset fails: it is tried again. */
+ZTEST(eq_reset, test_start_tries_again)
+{
+	int total;
+
+	full_and_marked();
+	zassert_ok(eq_reset_finish());
+	total = writes;
+	for (int n = 0; n < total; n++) {
+		full_and_marked();
+		fail_at = n;
+		zassert_ok(eq_reset_finish(), "write %d", n);
+		zassert_true(all_gone(), "write %d", n);
+		zassert_false(glue.core.windows_held);
+		own_stays();
+		boot();
+		zassert_true(all_gone(), "and stays so: write %d", n);
+	}
+}
+
+/* Nothing can be written from some point on: the component starts with no
+ * controller and pairs none, whatever is stored. A later reset, or the next start,
+ * finishes it. */
+ZTEST(eq_reset, test_start_that_cannot_write)
+{
+	int total;
+
+	full_and_marked();
+	zassert_ok(eq_reset_finish());
+	total = writes;
+	for (int n = 0; n < total; n++) {
+		for (int how = 0; how < 3; how++) {
+			full_and_marked();
+			fail_from = n;
+			zassert_equal(eq_reset_finish(), -EIO, "write %d", n);
+			zassert_equal(radiant_act_used_slots(&glue.core), 0, "write %d", n);
+			zassert_false(partner);
+			zassert_equal(glue.core.map_used, 0u);
+			zassert_equal(radiant_act_open_window(&glue.core, eq_now(),
+							      RADIANT_ACT_WINDOW_REMOTE,
+							      RADIANT_ACT_LOCAL), -EIO);
+			zassert_true(find("eq/reset") >= 0, "the mark stands");
+			if (how == 0) {
+				fail_from = -1;
+				zassert_ok(eq_reset(false), "asked for again");
+			} else {
+				if (how == 1) {
+					/* asked for again too early: the slots
+					 * stored must not come back */
+					(void)eq_reset(false);
+				}
+				boot();
+				zassert_true(eq_store_reset_due());
+				zassert_ok(eq_reset_finish());
+			}
+			zassert_true(all_gone(), "write %d", n);
+			zassert_ok(radiant_act_open_window(&glue.core, eq_now(),
+							   RADIANT_ACT_WINDOW_REMOTE,
+							   RADIANT_ACT_LOCAL));
+			boot();
+			zassert_true(all_gone(), "and stays so");
+			own_stays();
+		}
 	}
 }
 

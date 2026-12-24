@@ -17,7 +17,10 @@
  *   5. every bond goes (a bond is only ever a slot's, 10.2);
  *   6. the mark is deleted.
  *
- * A start that finds the mark does 2 to 6 again before a channel is open.
+ * A start that finds the mark does 2 to 6 again before a channel is open, a few
+ * times when a write fails. Then the slots go from RAM whether the root can be written
+ * or not: a controller that was to go never drives the component again. With the root
+ * unwritten X_AUTH fails closed (28.2.4).
  *
  * What stays: the device number, the kind's settings, calibration and gear, the
  * lock (a locked component never comes back unlocked), the generation G and the
@@ -47,6 +50,16 @@ static int mark(bool on)
 #endif
 }
 
+/* The mark stands. The system work queue only. */
+static bool unfinished;
+
+static void unfinished_set(bool on)
+{
+	unfinished = on;
+	eq_lock()->core.windows_held = on;
+	eq_unlock();
+}
+
 static int reset(bool resume)
 {
 	struct eq_glue *g;
@@ -63,7 +76,8 @@ static int reset(bool resume)
 			LOG_WRN("reset of the pairings refused: in use");
 			return -EBUSY;
 		}
-		if (mark(true) != 0) {
+		resume = unfinished;    /* the slots stored have yet to go */
+		if (!resume && mark(true) != 0) {
 			LOG_ERR("reset of the pairings: not written, nothing changed");
 			return -EIO;
 		}
@@ -72,15 +86,26 @@ static int reset(bool resume)
 	n = radiant_act_used_slots(&g->core);
 	rc = eq_glue_forget(g, eq_now(), resume);
 	eq_unlock();
-	if (rc != 0) {
-		if (!resume) {
-			(void)mark(false);
-		}
+	if (rc != 0 && !resume) {
+		(void)mark(false);
 		LOG_ERR("reset of the pairings failed (%d), every slot stays", rc);
 		return rc;
 	}
 #if defined(CONFIG_EQUIPMENT_SETTINGS)
-	rc = eq_store_flush();
+	{
+		int src;
+
+		if (resume) {
+			/* a slot whose write failed is empty in RAM already, and
+			 * the core has nothing to say about it */
+			for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
+				(void)eq_store_note(NULL, RADIANT_ACT_NVM_SLOT, i);
+			}
+			(void)eq_store_note(NULL, RADIANT_ACT_NVM_INPUT_MAP, 0);
+		}
+		src = eq_store_flush();
+		rc = rc != 0 ? rc : src;
+	}
 #endif
 	if (eq_kind.forget != NULL) {
 		int krc = eq_kind.forget();
@@ -96,6 +121,7 @@ static int reset(bool resume)
 	if (rc == 0) {
 		rc = mark(false);
 	}
+	unfinished_set(rc != 0);
 	eq_kick();
 	if (rc != 0) {
 		LOG_ERR("reset of the pairings: not all written (%d), the next start "
@@ -141,5 +167,20 @@ int eq_reset(bool resume)
 	(void)k_work_flush(&reset_work, &sync);
 	rc = ask_rc;
 	(void)k_mutex_unlock(&ask_mutex);
+	return rc;
+}
+
+int eq_reset_finish(void)
+{
+	int rc = eq_reset(true);
+
+	for (int i = 1; i < EQ_RESET_TRIES && rc != 0; i++) {
+		k_msleep(EQ_RESET_WAIT_MS);
+		rc = eq_reset(true);
+	}
+	if (rc != 0) {
+		LOG_ERR("reset: not finished: no controller, and none pairs until a "
+			"reset or a start can write it");
+	}
 	return rc;
 }

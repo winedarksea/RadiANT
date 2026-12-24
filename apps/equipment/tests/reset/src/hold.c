@@ -109,6 +109,10 @@ ZTEST(eq_hold, test_a_gap_starts_again)
 	zassert_equal(n[EQ_HOLD_RESET], 0);
 	look(200, true);
 	zassert_equal(n[EQ_HOLD_RESET], 1);
+	zassert_equal(n[EQ_HOLD_PAIR], 1, "once a hold");
+	look(100, false);
+	look(3100, true);
+	zassert_equal(n[EQ_HOLD_PAIR], 2, "a new one pairs again");
 }
 
 /* The patterns are apart: how often the light comes on in 3 s, and how long it
