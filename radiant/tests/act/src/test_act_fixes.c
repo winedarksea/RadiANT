@@ -1050,6 +1050,97 @@ static void fill_table(void)
 	zassert_equal(radiant_act_used_slots(&f.core), 8);
 }
 
+/* The next tagged message, or false in `n`. */
+static bool next_tagged(int n, struct radiant_act_tx *tx)
+{
+	for (int i = 0; i < n; i++) {
+		step_to(f.now + PERIOD_MS);
+		radiant_act_radiant_message(&f.core, f.now, tx);
+		if (tx->npackets == 2u) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The answer to a slot's removal of itself went lost: it goes once more by itself
+ * (14.3), and to each repeat of that command (14.1 check 6), byte for byte. The key of
+ * the slot answers nothing else, and nothing at all once the place is another's. */
+ZTEST(act_fixes, test_own_removal_is_answered_again)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+	uint8_t burst[24];
+	struct radiant_act_tx first;
+	struct radiant_act_tx again;
+	uint32_t counter;
+	uint32_t generation;
+	int b;
+
+	start(true);
+	b = controller(K_B, RADIANT_ACT_ROLE_RIDER);
+	messages(12);
+	rm[1] = (uint8_t)b;
+	zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, rm, sizeof(rm), 0u, burst, &counter));
+	zassert_not_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_equal(radiant_act_used_slots(&f.core), 0);
+	generation = f.core.s28.generation;
+	zassert_true(next_tagged(12, &first));
+	zassert_equal(first.tagged_to, b);
+	zassert_equal(first.counter, counter);
+
+	zassert_true(radiant_act_tagged_failed(&f.core, &first));
+	zassert_true(next_tagged(12, &again));
+	zassert_mem_equal(first.packets, again.packets, 16);
+	zassert_false(radiant_act_tagged_failed(&f.core, &again), "once");
+	zassert_false(next_tagged(12, &again));
+
+	for (int i = 0; i < 3; i++) {
+		zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24), "not run");
+		zassert_true(next_tagged(12, &again), "repeat %d", i);
+		zassert_mem_equal(first.packets, again.packets, 16);
+		zassert_false(next_tagged(12, &again));
+	}
+	zassert_equal(f.core.s28.generation, generation, "removed once");
+
+	/* another command under the old key, and the same one with a wrong tag */
+	{
+		uint8_t other[24];
+		uint8_t rc[4] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF };
+
+		zassert_ok(radiant_act_ctl_command(&f.ctl, f.now, rc, sizeof(rc), 0u, other,
+						   &counter));
+		zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, other, 24));
+		memcpy(other, burst, sizeof(other));
+		other[23] ^= 1u;
+		zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, other, 24));
+		zassert_false(next_tagged(12, &again));
+	}
+
+	/* the place is another's */
+	zassert_equal(radiant_act_pair_radiant(&f.core, f.now, K_A, RADIANT_ACT_ROUTE_APP,
+					       RADIANT_ACT_ROLE_RIDER, false), b);
+	zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_false(next_tagged(12, &again));
+}
+
+/* The rest of a reset that has begun: a root that cannot be written keeps no slot. */
+ZTEST(act_fixes, test_forget_all_forced)
+{
+	uint8_t page[8];
+
+	start(true);
+	fill_table();
+	f.fail_xauth = true;
+	zassert_equal(radiant_act_forget_all(&f.core, f.now, true), -EIO);
+	zassert_equal(radiant_act_used_slots(&f.core), 0);
+	radiant_act_page1(&f.core, page);
+	zassert_equal(page[7], 0xFF, "fails closed (28.2.4)");
+	f.core.windows_held = true;
+	zassert_equal(radiant_act_open_window(&f.core, f.now, RADIANT_ACT_WINDOW_REMOTE,
+					      RADIANT_ACT_LOCAL), -EIO);
+	zassert_equal(f.core.window, RADIANT_ACT_WINDOW_CLOSED);
+}
+
 ZTEST(act_fixes, test_forget_all_clears_a_full_table)
 {
 	static const uint8_t none[16];
@@ -1071,7 +1162,7 @@ ZTEST(act_fixes, test_forget_all_clears_a_full_table)
 	writes = f.xauth_writes;
 
 	zassert_false(radiant_act_forget_refused(&f.core, f.now));
-	zassert_ok(radiant_act_forget_all(&f.core, f.now));
+	zassert_ok(radiant_act_forget_all(&f.core, f.now, false));
 	zassert_equal(radiant_act_used_slots(&f.core), 0);
 	zassert_equal(f.slots_blank, 0xFFu, "every slot stored empty");
 	for (uint8_t i = 0; i < 8u; i++) {
@@ -1101,11 +1192,11 @@ ZTEST(act_fixes, test_forget_all_failed_write_removes_nothing)
 	fill_table();
 	f.fail_xauth = true;
 	f.slots_blank = 0u;
-	zassert_equal(radiant_act_forget_all(&f.core, f.now), -EIO);
+	zassert_equal(radiant_act_forget_all(&f.core, f.now, false), -EIO);
 	zassert_equal(radiant_act_used_slots(&f.core), 8);
 	zassert_equal(f.slots_blank, 0u);
 	f.fail_xauth = false;
-	zassert_ok(radiant_act_forget_all(&f.core, f.now), "the next one writes it");
+	zassert_ok(radiant_act_forget_all(&f.core, f.now, false), "the next one writes it");
 	zassert_equal(radiant_act_used_slots(&f.core), 0);
 }
 

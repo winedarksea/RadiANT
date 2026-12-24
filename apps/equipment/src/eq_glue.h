@@ -250,8 +250,9 @@ bool eq_glue_restart(struct eq_glue *g, struct radiant_act_retained *block, bool
 /* The 10 s hold and `eq forget` (docs/radiant-dual-radio.md 5.5): every
  * controller goes (radiant_act_forget_all()), and what this glue knows of them.
  * `resume`: a reset that a power loss cut, which was allowed when it began.
- * -EBUSY: in use (radiant_act_forget_refused()); -EIO: the root could not be
- * written. Nothing has changed then. */
+ * -EBUSY: in use (radiant_act_forget_refused()), nothing has changed. -EIO: the
+ * root could not be written; nothing has changed, or with `resume` every
+ * controller has gone from RAM all the same. */
 int eq_glue_forget(struct eq_glue *g, int64_t now, bool resume);
 
 /* ── Stored records (the core's radiant_act_io.nvm_write) ───────────────── */

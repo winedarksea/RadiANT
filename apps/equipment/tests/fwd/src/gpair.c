@@ -3354,7 +3354,7 @@ ZTEST(eq_gpair, test_regroup_after_a_rear_reset)
 	zassert_true(link_works(&rec, 5000));
 	for (uint8_t i = 1; i <= 3u; i++) {
 		was = rec.slot;
-		zassert_ok(radiant_act_forget_all(&rear.core, now));
+		zassert_ok(radiant_act_forget_all(&rear.core, now, false));
 		memset(&gp, 0, sizeof(gp));
 		memset(&rec, 0, sizeof(rec));
 		memset(flash_left, 0, sizeof(flash_left));
@@ -3367,7 +3367,7 @@ ZTEST(eq_gpair, test_regroup_after_a_rear_reset)
 		zassert_true(link_works(&rec, 5000), "reset %u", i);
 		zassert_equal(radiant_act_used_slots(&fa.core), i + 1u);
 	}
-	zassert_ok(radiant_act_forget_all(&fa.core, now));
+	zassert_ok(radiant_act_forget_all(&fa.core, now, false));
 	eq_gpair_follow_init(&gf);
 	zassert_equal(radiant_act_used_slots(&fa.core), 0);
 	zassert_equal(follow(), 0xFF, "no dead rear");
@@ -3386,7 +3386,7 @@ ZTEST(eq_gpair, test_regroup_after_a_front_reset)
 
 	group(&first, NULL);
 	zassert_true(link_works(&first, 5000));
-	zassert_ok(radiant_act_forget_all(&fa.core, now));
+	zassert_ok(radiant_act_forget_all(&fa.core, now, false));
 	eq_gpair_follow_init(&gf);
 	zassert_false(link_works(&first, 20000), "nobody has its slot");
 	zassert_equal(radiant_act_used_slots(&fa.core), 0);
@@ -3416,7 +3416,7 @@ ZTEST(eq_gpair, test_reset_while_grouping)
 				memset(&gp, 0, sizeof(gp));
 				flash_n = 0;
 			} else {
-				zassert_ok(radiant_act_forget_all(&fa.core, now));
+				zassert_ok(radiant_act_forget_all(&fa.core, now, false));
 				eq_gpair_follow_init(&gf);
 				until_done(90000, false);
 				eq_gpair_kept(&gp);

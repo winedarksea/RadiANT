@@ -739,9 +739,20 @@ struct radiant_act_core {
 	struct radiant_act_queue cadence_q;
 	bool has_last_stale_msg;
 	uint32_t last_stale_msg;
+	bool windows_held;         /* no window opens: a reset is not all written,
+				    * and what is paired now would go with the rest */
 	bool removed_key_valid;
 	uint8_t removed_slot;
 	struct radiant_sec_key removed_k_sess;
+	/* a slot's removal of itself, answered: the answer as it went, for a burst
+	 * nobody took and a repeat of the command (14.1 check 6, 14.3) */
+	bool removed_answered;
+	bool removed_resent;
+	bool removed_late;
+	uint32_t removed_counter;
+	uint8_t removed_answer[8];
+	radiant_act_ms_t removed_heard_ms;
+	radiant_act_ms_t removed_late_until;
 	/* a stale-session answer's clear window (14.1 check 3, 28.2.6) */
 	bool stale;
 	bool stale_on;
@@ -909,10 +920,11 @@ int radiant_act_select_events(const struct radiant_act_core *c,
  * it (event 7, cause 1) and with its keys wiped. An open window ends unseen.
  * All else stays: the parameters, the lock, the session, the event ring, G.
  * The broadcast root is replaced once, before the first slot goes (28.2.5).
- * 0, or -EIO when that could not be written: then every slot stays. The
- * caller decides first whether the component is still
- * (radiant_act_forget_refused()). */
-int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now);
+ * 0, or -EIO when that could not be written: then every slot stays, or with
+ * `force` goes all the same (the rest of a reset that has begun). X_AUTH fails
+ * closed meanwhile (28.2.4). The caller decides first whether the component is
+ * still (radiant_act_forget_refused()). */
+int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now, bool force);
 /* The rule of every pairing action at the component: it confirms
  * *stationary* (12.9). True when that is not enough: a source says *active*,
  * or a motion is still running. */

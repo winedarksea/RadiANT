@@ -1490,6 +1490,9 @@ int radiant_act_open_window(struct radiant_act_core *c, radiant_act_ms_t now,
 	if (window != RADIANT_ACT_WINDOW_REMOTE && window != RADIANT_ACT_WINDOW_APP) {
 		return -EINVAL;
 	}
+	if (c->windows_held) {
+		return -EIO;
+	}
 	c->window = window;
 	c->window_until = now + RADIANT_ACT_WINDOW_MS;
 	if (c->cfg.has_radiant) {
@@ -1577,6 +1580,7 @@ static bool remove_slot(struct radiant_act_core *c, uint8_t index, uint8_t cause
 		radiant_sec_key_destroy(&c->removed_k_sess);
 	}
 	c->removed_key_valid = gone.has_key;
+	c->removed_answered = false;
 	c->removed_slot = index;
 	if (gone.has_key) {
 		c->removed_k_sess = gone.k_sess; /* its own removal's answer */
@@ -4987,6 +4991,52 @@ static void answer_repeat(struct radiant_act_core *c, struct radiant_act_slot *s
 	tag_push(c, s->index, counter, page);
 }
 
+/* The key of the slot that has just removed itself still answers for it, and for
+ * nothing else: `p` is that removal, done. */
+static void removed_answer(struct radiant_act_core *c, const struct radiant_act_slot *s,
+			   uint32_t counter, const struct radiant_act_proc *p)
+{
+	page33(c, p, c->removed_answer);
+	c->removed_counter = counter;
+	c->removed_heard_ms = s->heard_ms;
+	c->removed_answered = true;
+	c->removed_resent = false;
+	c->removed_late = false;
+}
+
+/* The same answer once more, byte for byte: now, or on the grid (as
+ * answer_repeat()) in the slot the controller listens to. */
+static void removed_again(struct radiant_act_core *c, bool late)
+{
+	if (late && c->slot_index != 0u) {
+		c->removed_late = true;
+		c->removed_late_until = c->now + RADIANT_ACT_LATE_MS;
+	} else if (c->tagged_q.n < RADIANT_ACT_TAGGED_Q) {
+		tag_push(c, c->removed_slot, c->removed_counter, c->removed_answer);
+	}
+}
+
+/* A command on a slot that is not there: answered when it is the removal of
+ * itself again, whose answer went lost. Any other one says nothing. */
+static bool removed_repeat(struct radiant_act_core *c, uint8_t index, uint32_t counter,
+			   const uint8_t data[24])
+{
+	struct radiant_act_peer peer;
+
+	if (!c->removed_key_valid || !c->removed_answered || index != c->removed_slot ||
+	    counter != c->removed_counter || data[2] != (uint8_t)(c->session_id & 0xFFu) ||
+	    !radiant_act_rate_ok(&c->rate, (uint32_t)c->now)) {
+		return false;
+	}
+	peer = peer_of(c, index);
+	if (!radiant_act_burst_verify(&c->removed_k_sess, &peer, data)) {
+		return false;
+	}
+	c->removed_heard_ms = c->now - REPLY_BURST_MS;
+	removed_again(c, c->removed_resent);
+	return true;
+}
+
 static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 					   const uint8_t data[24])
 {
@@ -4998,6 +5048,9 @@ static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 	struct radiant_act_fields f;
 	int64_t age0;
 
+	if (s == NULL && removed_repeat(c, index, counter, data)) {
+		return NULL;
+	}
 	if (s == NULL || s->transport != RADIANT_ACT_TRANSPORT_RADIANT) {
 		c->failed_total = sat24(c->failed_total);
 		return NULL;
@@ -5057,6 +5110,9 @@ static struct radiant_act_proc *rx_command(struct radiant_act_core *c,
 					   (uint32_t)default_max_age(c)),
 		    (uint16_t)(counter & 0xFFFFu));
 	slot_remember(c, s, counter, radiant_act_proc_index(c, p));
+	if (!s->used && c->removed_key_valid && c->removed_slot == index) {
+		removed_answer(c, s, counter, p);
+	}
 	return p;
 }
 
@@ -5517,6 +5573,16 @@ bool radiant_act_tagged_failed(struct radiant_act_core *c,
 		return false;   /* only a terminal answer: a later one follows */
 	}
 	s = radiant_act_slot_of(c, tx->tagged_to);
+	if (s == NULL && c->removed_key_valid && c->removed_answered &&
+	    c->removed_slot == tx->tagged_to && c->removed_counter == tx->counter) {
+		if (c->removed_resent) {
+			return false;
+		}
+		c->removed_resent = true;
+		c->tagged_resent++;
+		removed_again(c, true);
+		return true;
+	}
 	if (s == NULL || s->transport != RADIANT_ACT_TRANSPORT_RADIANT || !s->has_key ||
 	    !s->has_last_counter || s->last_counter != tx->counter) {
 		return false;   /* gone, or a newer command from the slot */
@@ -5635,10 +5701,9 @@ static void one_page(struct radiant_act_tx *tx, const uint8_t page[8])
 #define STEP_US     249939   /* 8190 counts */
 #define SLOT_US     8331     /* 273 counts */
 
-static bool in_step_with(const struct radiant_act_core *c,
-			 const struct radiant_act_slot *s)
+static bool in_step_with(const struct radiant_act_core *c, radiant_act_ms_t heard_ms)
 {
-	int64_t d = (c->now - s->heard_ms) * 1000 + SLOT_US;
+	int64_t d = (c->now - heard_ms) * 1000 + SLOT_US;
 	int64_t off;
 
 	if (d < STEP_US / 2) {
@@ -5669,13 +5734,23 @@ static bool late_answer(struct radiant_act_core *c, struct radiant_act_tx *tx)
 			continue;
 		}
 		/* in standby every slot sent is a step's own */
-		if (!radiant_act_standby(c) && !in_step_with(c, s)) {
+		if (!radiant_act_standby(c) && !in_step_with(c, s->heard_ms)) {
 			continue;
 		}
 		s->late = false;
 		page33(c, p, page);
 		if (tagged_tx(c, s->index, r->key, page, tx)) {
 			return true;
+		}
+	}
+	if (c->removed_late) {
+		if (!c->removed_key_valid || radiant_act_slot_of(c, c->removed_slot) != NULL ||
+		    c->now >= c->removed_late_until) {
+			c->removed_late = false;
+		} else if (radiant_act_standby(c) || in_step_with(c, c->removed_heard_ms)) {
+			c->removed_late = false;
+			return tagged_tx(c, c->removed_slot, c->removed_counter,
+					 c->removed_answer, tx);
 		}
 	}
 	return false;
@@ -5915,15 +5990,20 @@ bool radiant_act_forget_refused(struct radiant_act_core *c, radiant_act_ms_t now
 	return radiant_act_activity(c) != ST(STATIONARY) || c->motion != NO_PROC;
 }
 
-int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now)
+int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now, bool force)
 {
+	int rc = 0;
+
 	c->now = now;
 	if (c->s28.x_auth) {
 		/* once for all of them, and first: when it cannot be written
 		 * nothing has gone yet */
 		s28_rotate(c);
 		if (!c->s28.flash_ok) {
-			return -EIO;
+			if (!force) {
+				return -EIO;
+			}
+			rc = -EIO;
 		}
 	}
 	c->window = RADIANT_ACT_WINDOW_CLOSED;
@@ -5956,7 +6036,7 @@ int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now)
 	c->last_rider_heard = c->now;
 	comm_loss_power_up(c);
 	radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
-	return 0;
+	return rc;
 }
 
 /* ── Sessions, sleep and power (6) ──────────────────────────────────────── */

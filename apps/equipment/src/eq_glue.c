@@ -320,8 +320,8 @@ int eq_glue_forget(struct eq_glue *g, int64_t now, bool resume)
 	if (!resume && radiant_act_forget_refused(&g->core, now)) {
 		return -EBUSY;
 	}
-	rc = radiant_act_forget_all(&g->core, now);
-	if (rc != 0) {
+	rc = radiant_act_forget_all(&g->core, now, resume);
+	if (rc != 0 && !resume) {
 		return rc;
 	}
 	g->burst_n = 0u;
@@ -332,7 +332,7 @@ int eq_glue_forget(struct eq_glue *g, int64_t now, bool resume)
 	g->joining = false;
 	g->other_until = 0;
 	g->group_t = 0;
-	return 0;
+	return rc;
 }
 
 void eq_glue_joined(struct eq_glue *g, int64_t now)
