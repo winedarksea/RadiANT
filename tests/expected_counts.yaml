@@ -198,7 +198,8 @@
 # 2026-12-23 (cassandra e11l_full, wip/ec-11l): 112, remote.replace, remote.btn and
 # remote.radio.one_button (owner rulings 119 and 120).
 # 2026-12-24 (wip/ec-11o): 113, equipment.lossy (a pairing, the join and a grouping with frames lost).
-min_scenarios: 113
+# 2026-12-24 (wip/mod-1d): 114, radiant.phy62xx_rx_bench.
+min_scenarios: 114
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -917,7 +918,8 @@ min_scenarios: 113
 # 2026-12-24 (wip/ec-11o): remote.link +1: 35379 + 1.
 # 2026-12-23 (cassandra e11gF, wip/ec-11g): owner ruling 111, what a front acknowledges:
 # radiant.api.bcast_replace +4, equipment.fwd +1: 35380 + 5.
-min_testcases: 35385
+# 2026-12-24 (cassandra mod1d, wip/mod-1d): radiant.phy62xx_rx_bench 11 (new): 35385 + 11.
+min_testcases: 35396
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2454,3 +2456,7 @@ min_cases.dongle_thread.act_link: 47
 # not disturb it) and ruling 60 (four channels on bridge.conf, 7 to 4, host keeps 0-3).
 # 2026-12-21 (wip/ec-8r, bluefin e8r2): 26, the bike speed row (0x7B) and its key.
 min_cases.dongle_thread.self_rows: 26
+# radiant.phy62xx_rx_bench (2026-12-24, cassandra mod1d, wip/mod-1d): the PB-03F reception
+# bench image's logic (7), and corrupted heart-rate frames through CRC repair and the payload
+# check, with the rate of wrong values accepted (4).
+min_cases.radiant.phy62xx_rx_bench: 11
