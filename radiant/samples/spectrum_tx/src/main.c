@@ -8,8 +8,8 @@
  *
  * The measurement (docs/radiant-link-review.md, "Measure it with a low-cost
  * analyser") compares the spectrum of RadiANT's 1 Mbit/s frames in the nRF
- * RADIO's Nrf_1Mbit mode with the same frames in Ble_1Mbit mode
- * (CONFIG_RADIANT_NRF_TX_BLE_1MBIT) and with a BLE reference. An analyser needs
+ * RADIO's Nrf_1Mbit mode (CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n) with the same
+ * frames in Ble_1Mbit mode (=y) and with a BLE reference. An analyser needs
  * the transmitter on for as much of the time as possible, so this drives the
  * backend HAL directly (radiant_radio_tx()), with no scheduler and no channel:
  * each transmit's completion arms the next one at the backend's minimum arm
