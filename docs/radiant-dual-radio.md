@@ -488,7 +488,9 @@ route that uses one. The RadiANT message bytes and timers are in
   ([radiant-actuator.md](radiant-actuator.md) section 28.2.5).
 - The component then stays as it is. No loss of a controller moves it until one
   is paired and heard again, also after a power cycle (owner ruling 115,
-  2026-12-23; [radiant-actuator.md](radiant-actuator.md) section 9).
+  2026-12-23; [radiant-actuator.md](radiant-actuator.md) section 9). A new
+  component, and one whose last controller was removed, do the same (owner
+  ruling 121, 2026-12-23). Only a fan still stops after its last one is removed.
 - It is all or nothing. When the power goes in the middle, the next start does
   the rest before the component is on the air. When its store refuses then too, the
   component starts with no controller and opens no pairing window until a reset or a

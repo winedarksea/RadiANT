@@ -496,15 +496,27 @@ below).
 
 **A fan's T runs only once such a controller has been heard since power-up**
 (owner ruling 91, 2026-12-22), so a fan started at its own knob with none
-around keeps running; every other kind's T runs from power-up.
+around keeps running. Every other kind's T runs from power-up, while there is a
+controller to lose.
 
-**After a reset at the component every kind waits like the fan** (owner ruling
-115, 2026-12-23). When the 10 s hold (section 10.2) has removed every
-controller, T does not run until a controller whose role may command motion
-while riding is paired and heard again. A powered post, a shock or an aero
-element stays where it is, and a passive post that holds is not released. The
-component stores this, so it also holds after a power cycle. The rule is for the
-reset only: *Remove Controller* on the last controller does not stop T.
+**With no controller to lose, nothing moves** (owner rulings 115 and 121,
+2026-12-23). A controller can be lost when it is paired, its role may command
+motion while riding, and it has been heard since it was paired. Without one, T
+does not run. A powered post, a shock or an aero element stays where it is, and
+a passive post that holds is not released. This is so:
+
+- on a new component, until its first remote is paired and heard;
+- after the 10 s hold (section 10.2);
+- after the last such controller is removed, by an app, by itself or with its
+  bond. A configuration app or a service tool that stays paired does not count.
+
+It also holds after a power cycle: the component stores with each slot whether
+its controller was heard. A remote that is paired and silent can be lost, also
+after a power cycle or a battery change: T runs from power-up, and the component
+goes to its safe position. A slot stored by older firmware counts as heard.
+
+The fan differs in one point: when its last controller is removed, T still runs.
+Otherwise a fan that a remote started would run on with nothing to stop it.
 
 **Dropper releases.**
 
@@ -902,8 +914,9 @@ because the session key changed.
   (event 7, cause 1), its bond and its input map entries with it. The root is
   rotated once for all of them, and first (section 28.2.5). The parameters, the
   lock, G and the pairing counter (section 28.1.4) stay. Nothing moves for
-  communication loss until a controller is heard again (section 9, owner ruling
-  115).
+  communication loss until a controller is paired and heard again (section 9,
+  owner ruling 115). The same holds after *Remove Controller* on the last one
+  (owner ruling 121, 2026-12-23), except for a fan, which stops.
 - **Revocation.** Removing a BLE slot deletes its bond (`bt_unpair`). A
   removed controller that reconnects has no keys: its link is unencrypted,
   its Control Point write fails with *Insufficient Encryption*, and it cannot
