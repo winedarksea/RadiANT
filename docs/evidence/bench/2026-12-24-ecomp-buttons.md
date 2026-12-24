@@ -4,9 +4,10 @@ Block B8 of the [Equipment Component runbook](2026-12-19-ecomp-runbook.md),
 fourth part, after [removing pairings](2026-12-23-ecomp-reset.md). It covers pairing,
 grouping and forgetting by the buttons, a new pairing that replaces the old one, the
 time a lever needs to pair, and a front gear changer that acknowledges only what is
-for it. Nothing re-runs the on-air part. `remote.btn`, `remote.replace`,
-`equipment.fwd` and `equipment.lossy` in twister cover the logic. The raw files are
-still on the bench PC and go to `archive/benchmarks/` with the rest of the sitting.
+for it. `remote.btn`, `remote.replace`, `equipment.fwd` and `equipment.lossy` in twister
+cover the logic. Three short runs were read from the console and are in no raw file:
+the 11 s and 10 of 10 after the reset at 15 s, the first 5 presses from standby, and the
+presses with the front switched off.
 
 ## Setup
 
@@ -58,15 +59,14 @@ last two more often, so compare within a pair.
 | | Pairings | Median | Slowest |
 |---|---|---|---|
 | Before (`36323792`) | 12 | 13.6 s | 25.7 s |
-| A join step with no answer repeated after 0.4 s (`352faadb`) | 12 | 10.0 s | 12.6 s |
+| A join step with no answer repeated after 0.4 s (`352faadb`) | 12 | 10.1 s | 12.6 s |
 | The same | 80 | 10.1 and 10.8 s | 16.3 s |
 | The same, with the front below (`1e54392c`) | 80 | 7.4 s | 9.7 s |
 
 ## A front that acknowledges only what is for it
 
 The front follows the rear's channel, and used to acknowledge the rear's answers to
-the lever at the same instant as the lever. The count of the day before (presses with
-no answer at all) showed no gain. Counting every answer does:
+the lever at the same instant as the lever. With the filter:
 
 | | Normal front | Front with the filter |
 |---|---|---|
@@ -77,25 +77,35 @@ no answer at all) showed no gain. Counting every answer does:
 | Their median | about 520 ms | about 450 ms |
 | Lever paired | 76 of 80 | 79 of 80 |
 | Failed tries of its key frames in those 80 | 73 | 42 |
+| Failed tries in the join after them | 21 | 57 |
 | The two gear changers grouped | | 6 of 6 |
 
-With the front switched off, the lever hears 67. The three forwarded shifts awake that
-are missing are each the first press of a run, which finds the gear.
+With the front switched off, the lever heard 67, twice. The three forwarded shifts awake
+that are missing are each the first press of a run, which finds the gear.
+
+- **What it shows:** more answers heard, and pairings about 3 s faster, in both pairs of
+  runs.
+- **What it does not:** 79 against 76 of 80 paired is within chance, and so is the
+  standby row, from two days and two builds. The join had more failed tries with the
+  filter, not fewer, and was still faster; why is not known.
+- **The day before** the same count was equal for both fronts, 53 to 58 answers to 20
+  presses, with older builds ([2026-12-23](2026-12-23-ecomp-regroup.md)). Why the normal
+  front did worse on this day is not known.
 
 ## Four tries of a key frame
 
-In the 160 pairings above, 5 failed, each with 4 failed tries of the lever's key
-frames. In an earlier failure that was logged in full, the lever sent one frame 4
-times within about 60 ms, got no acknowledgement and gave up, as actuator section
-28.1.5 said then. A single try fails about 5 to 15 % of the time, so 4 in a row are a short
-silence, not chance. Pairing again worked each time.
+In the 160 pairings above 5 failed. Six had 4 or more failed tries of a key frame, and
+the counts are per pairing, not per frame. One failure was logged in full: the
+lever sent one frame 4 times within about 60 ms, got no acknowledgement and gave up,
+as actuator section 28.1.5 said then. Pairing again worked each time.
 
 | Tries of one frame | Paired |
 |---|---|
 | 4, as the specification said | 44 of 45 |
-| 8, trial build | 45 of 45; two of them had 4 and 6 failed tries |
+| 8, trial build | 45 of 45 |
 
-The number is 8 since `07bdbd69` (owner ruling 126, the same day).
+One failure in 45 is too few to show a difference. The reason for 8 is the logged failure:
+more tries outlast a short silence and cost nothing otherwise. The number is 8 since `07bdbd69` (owner ruling 126, the same day).
 
 ## Not shown
 
