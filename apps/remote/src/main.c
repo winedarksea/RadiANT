@@ -132,12 +132,20 @@ K_MSGQ_DEFINE(evq, sizeof(struct ev), 32, 4);
 
 static atomic_t lost_end[RM_LINKS];    /* 1 sent, 2 failed */
 static atomic_t lost_close[RM_LINKS];
+static atomic_t lost_release;          /* controls, a bit each */
 static atomic_t reopen;                /* channels to close, a bit each */
 
 static void post(const struct ev *e)
 {
 	if (k_msgq_put(&evq, e, K_NO_WAIT) != 0) {
 		counts.queue_full++;
+		if (e->type == EV_INPUT) {
+			if (e->b == 0u) {
+				/* a lost *released* would leave the button down for good */
+				(void)atomic_set_bit(&lost_release, e->a);
+			}
+			return;
+		}
 		if (e->ch >= RM_LINKS) {
 			return;
 		}
@@ -146,6 +154,8 @@ static void post(const struct ev *e)
 		} else if (e->type == EV_CLOSED) {
 			(void)atomic_set(&lost_close[e->ch], 1);
 		}
+	} else if (e->type == EV_INPUT && e->b != 0u) {
+		(void)atomic_clear_bit(&lost_release, e->a); /* it ends the old press */
 	}
 }
 
@@ -827,6 +837,15 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 			break;
 		default:
 			break;
+		}
+		if (k_msgq_num_used_get(&evq) == 0u) { /* after the press it ends */
+			atomic_val_t up = atomic_clear(&lost_release);
+
+			for (uint8_t i = 0; up != 0 && i < ARRAY_SIZE(controls); i++) {
+				if ((up & BIT(i)) != 0) {
+					(void)rm_multi_input(&multi, now, i, false);
+				}
+			}
 		}
 		run_buttons();
 		rm_multi_tick(&multi, now);

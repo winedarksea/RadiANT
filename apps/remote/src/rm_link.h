@@ -68,6 +68,8 @@ extern "C" {
 #define RM_RETRY_MS       300     /* a command with no answer goes again */
 #define RM_JOIN_STEPS     10u
 #define RM_LEAVE_MS       3000    /* rm_link_leave(): then without an answer */
+#define RM_BLANK_TRIES    10u     /* a forgotten record that could not be blanked: so */
+#define RM_BLANK_RETRY_MS 1000    /* many times more, and this far apart */
 #define RM_JOIN_MS        30000   /* a new pairing's join: then it failed */
 
 /* A control: its id (0-15) and the function its maker gives it (16.1). */
@@ -113,9 +115,9 @@ struct rm_io {
 	 * across a power loss. 0, or a negative errno. May be NULL. */
 	int (*persist)(void *user, const struct rm_pairing *p);
 	/* A new pairing is complete and about to be stored for the first time: set its
-	 * `seq` and `place`. True when it replaces another: then it counts only if it
-	 * could be stored, else it fails and the other stays. May be NULL. */
-	bool (*claim)(void *user, struct rm_pairing *p);
+	 * `seq` and `place`. It counts only if it could be stored, else it fails. May be
+	 * NULL. */
+	void (*claim)(void *user, struct rm_pairing *p);
 };
 
 enum rm_state {
@@ -202,6 +204,8 @@ struct rm_link {
 	int64_t leave_t;         /* RM_LEAVING: since */
 	int64_t join_t;          /* RM_JOINING of a new pairing: since */
 	enum rm_left left;
+	uint8_t blank_tries;     /* the stored record is to be blank and is not */
+	int64_t blank_t;
 	bool first_rc_answered;
 	bool described;
 	/* READY, and Request Control again in the background after the

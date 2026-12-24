@@ -132,7 +132,7 @@ static bool same_component(const struct rm_pairing *a, const struct rm_pairing *
 /* The place of a new pairing: that of the same component, else an empty one, else
  * the one of the oldest pairing. The record written next decides it: until then the
  * old one stands, and from then on the new one does (rm_multi_init()). */
-static bool link_claim(void *user, struct rm_pairing *p)
+static void link_claim(void *user, struct rm_pairing *p)
 {
 	const struct rm_multi_hook *h = user;
 	struct rm_multi *m = h->m;
@@ -160,7 +160,6 @@ static bool link_claim(void *user, struct rm_pairing *p)
 	place = same != RM_LINK_NONE ? same : empty != RM_LINK_NONE ? empty : oldest;
 	p->place = (uint8_t)(place + 1u);
 	p->seq = seq + 1u;
-	return m->at[place] != RM_LINK_NONE;
 }
 
 void rm_multi_init(struct rm_multi *m, uint8_t n, const struct rm_io io[],

@@ -94,6 +94,7 @@ struct ev {
 
 K_MSGQ_DEFINE(evq, sizeof(struct ev), 24, 4);
 static atomic_t queue_full;
+static atomic_t lost_release;     /* of a button, a bit each: likewise */
 static atomic_t lost_disconnect;  /* an EV_DISCONNECTED the queue could not take */
 
 static void post(const struct ev *e)
@@ -102,7 +103,12 @@ static void post(const struct ev *e)
 		atomic_inc(&queue_full);
 		if (e->type == EV_DISCONNECTED) {
 			atomic_set(&lost_disconnect, 1);
+		} else if (e->type == EV_INPUT && e->b == 0u) {
+			/* a lost *released* would leave the button down for good */
+			(void)atomic_set_bit(&lost_release, e->a);
 		}
+	} else if (e->type == EV_INPUT && e->b != 0u) {
+		(void)atomic_clear_bit(&lost_release, e->a); /* it ends the old press */
 	}
 }
 
@@ -411,7 +417,7 @@ static int io_write_cp(void *user, const uint8_t *body, size_t len)
 	return rc;
 }
 
-static void io_persist(void *user, const struct rm_ble_record *r)
+static int io_persist(void *user, const struct rm_ble_record *r)
 {
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMOTE_SETTINGS)
@@ -420,8 +426,10 @@ static void io_persist(void *user, const struct rm_ble_record *r)
 	if (rc != 0) {
 		LOG_ERR("settings: record write failed (%d)", rc);
 	}
+	return rc;
 #else
 	ARG_UNUSED(r);
+	return 0;
 #endif
 }
 
@@ -612,6 +620,15 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		default:
 			break;
+		}
+		if (k_msgq_num_used_get(&evq) == 0u) { /* after the press it ends */
+			atomic_val_t up = atomic_clear(&lost_release);
+
+			for (uint8_t i = 0; up != 0 && i < ARRAY_SIZE(controls); i++) {
+				if ((up & BIT(i)) != 0) {
+					(void)rm_ble_input(&ble, now, i, false);
+				}
+			}
 		}
 		run_buttons(now);
 		rm_ble_tick(&ble, now);

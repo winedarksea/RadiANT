@@ -13,11 +13,14 @@
 
 #define STEP_RC 0xFFu
 
-static void persist(struct rm_ble *b)
+static int persist(struct rm_ble *b)
 {
-	if (b->io.persist != NULL) {
-		b->io.persist(b->io.user, &b->r);
+	int rc = b->io.persist != NULL ? b->io.persist(b->io.user, &b->r) : 0;
+
+	if (rc == 0) {
+		b->store_tries = 0u;
 	}
+	return rc;
 }
 
 size_t rm_ble_input_body(uint8_t seq, const struct rm_control *c, uint8_t action,
@@ -423,20 +426,34 @@ static void call_ended(struct rm_ble *b, enum rm_ble_pair_end end)
 	}
 }
 
+/* The record names this link's component. False: a new pairing that could not be
+ * stored. After a reboot it would be gone, so the old one stays. */
+static bool join_stored(struct rm_ble *b)
+{
+	const struct rm_ble_record was = b->r;
+
+	b->r.version = RM_BLE_RECORD_VERSION;
+	b->r.joined = 1u;
+	b->r.have_peer = 1u;
+	memcpy(b->r.peer, b->peer, sizeof(b->r.peer));
+	if (persist(b) != 0 && b->pairing) {
+		b->r = was;
+		return false;
+	}
+	return true;
+}
+
 static void join_answer(struct rm_ble *b, int64_t now, uint8_t opcode, uint8_t result)
 {
 	if (opcode == RADIANT_ACT_OP_REQUEST_CONTROL) {
 		if (result == RADIANT_ACT_CP_SUCCESS) {
-			b->state = RM_BLE_READY;
-			b->r.version = RM_BLE_RECORD_VERSION;
-			b->r.joined = 1u;
-			b->r.have_peer = 1u;
-			memcpy(b->r.peer, b->peer, sizeof(b->r.peer));
-			persist(b);     /* from here the new one, and only it */
-			call_ended(b, RM_BLE_PAIR_JOINED);
-			return;
-		}
-		if (!b->retried_described) {
+			if (join_stored(b)) {
+				/* from here the new one, and only it */
+				b->state = RM_BLE_READY;
+				call_ended(b, RM_BLE_PAIR_JOINED);
+				return;
+			}
+		} else if (!b->retried_described) {
 			/* maybe *not configured*: describe, and ask once more */
 			b->retried_described = true;
 			plan(b, true);
@@ -451,7 +468,7 @@ static void join_answer(struct rm_ble *b, int64_t now, uint8_t opcode, uint8_t r
 		join_next(b, now);
 		return;
 	}
-	/* refused: end the link; a new pairing is the rider's remedy */
+	/* refused, or not stored: end the link; a new pairing is the rider's remedy */
 	call_ended(b, RM_BLE_PAIR_FAILED);
 	b->state = RM_BLE_FAILED;
 	filter(b, is_join, 0u);
@@ -532,7 +549,7 @@ static void reserve(struct rm_ble *b, const struct rm_ble_item *it)
 		dirty = true;
 	}
 	if (dirty) {
-		persist(b);
+		(void)persist(b);
 	}
 }
 
@@ -618,7 +635,10 @@ void rm_ble_forget(struct rm_ble *b)
 	b->r.described = 0u;
 	b->r.have_peer = 0u;
 	memset(b->r.peer, 0, sizeof(b->r.peer));
-	persist(b);
+	if (persist(b) != 0) {
+		b->store_tries = RM_BLANK_TRIES; /* else it is back after a reboot */
+		b->store_t = 0;
+	}
 }
 
 void rm_ble_connected(struct rm_ble *b, int64_t now)
@@ -822,6 +842,11 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 {
 	struct rm_ble_item *it;
 
+	if (b->store_tries != 0u && now >= b->store_t) {
+		b->store_tries--;
+		b->store_t = now + RM_BLANK_RETRY_MS;
+		(void)persist(b);
+	}
 	/* the call, and the advertising for a press, end */
 	if (b->state == RM_BLE_ADVERTISING) {
 		if (b->pairing ? now >= b->pair_until : now >= b->adv_until) {

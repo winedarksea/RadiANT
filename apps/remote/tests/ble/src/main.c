@@ -60,6 +60,7 @@ static struct {
 	int cut_after_write;     /* links to cut after a write arrives */
 	struct rm_ble_record rec;
 	int persists;
+	int fail_persist;        /* writes of the record to fail */
 	bool hold;               /* Control Point responses held back (late) */
 	struct radiant_ble_ecomp_msg held[16];
 	int nheld;
@@ -116,11 +117,16 @@ static int io_write(void *user, const uint8_t *body, size_t len)
 	return 0;
 }
 
-static void io_persist(void *user, const struct rm_ble_record *r)
+static int io_persist(void *user, const struct rm_ble_record *r)
 {
 	(void)user;
+	if (air.fail_persist > 0) {
+		air.fail_persist--;
+		return -EIO;
+	}
 	air.rec = *r;
 	air.persists++;
+	return 0;
 }
 
 static const struct rm_ble_io IO = {
@@ -607,6 +613,60 @@ ZTEST(rm_ble, test_a_new_pairing_replaces_the_old_in_one_write)
 	zassert_equal(b.pair_end, RM_BLE_PAIR_JOINED);
 	zassert_ok(tap(0));
 	zassert_equal(stub_state()->position, 1);
+}
+
+/* The record of the new pairing cannot be written: *failed*, and the old one stays, in
+ * RAM too, since main_ble.c removes every bond but that of the record in RAM. */
+ZTEST(rm_ble, test_a_new_pairing_that_cannot_be_stored)
+{
+	uint8_t old[RM_BLE_PEER_LEN];
+
+	pair();
+	run(50);
+	memcpy(old, peer, sizeof(old));
+	(void)rm_ble_pair(&b, now);
+	run(100);
+	peer[1] = 0xC1u;
+	air.fail_persist = 1;
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(connect());
+	for (int i = 0; i < 300 && b.pair_end == RM_BLE_PAIR_RUNS; i++) {
+		step();
+	}
+	zassert_equal(air.fail_persist, 0);
+	zassert_equal(b.pair_end, RM_BLE_PAIR_FAILED);
+	zassert_true(b.r.joined && air.rec.joined);
+	zassert_mem_equal(b.r.peer, old, sizeof(old));
+	zassert_mem_equal(air.rec.peer, old, sizeof(old));
+	run(200);
+	zassert_false(air.connected);
+}
+
+/* The first one that cannot be stored: failed, and the lever is unpaired. */
+ZTEST(rm_ble, test_a_first_pairing_that_cannot_be_stored)
+{
+	air.fail_persist = 1;
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rm_ble_pair(&b, now));
+	run(200);
+	zassert_ok(connect());
+	run(3000);
+	zassert_equal(b.pair_end, RM_BLE_PAIR_FAILED);
+	zassert_equal(b.r.joined, 0u);
+	zassert_equal(rm_ble_input(&b, now, 0, true), -ENOTCONN);
+}
+
+/* Forgotten, and the record cannot be written at first: it is written later. */
+ZTEST(rm_ble, test_a_forget_that_cannot_be_stored_at_first)
+{
+	pair();
+	air.fail_persist = 3;
+	rm_ble_forget(&b);
+	zassert_true(air.rec.joined);
+	run(5000);
+	zassert_false(air.rec.joined);
 }
 
 /* The 12 s of a hold end the call, with nothing said and nothing replaced. */

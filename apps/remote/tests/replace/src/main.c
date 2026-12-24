@@ -63,6 +63,7 @@ static struct {
 	int writes_left;        /* -1: no power cut */
 	bool off;
 	int fail_valid;         /* so many writes of a valid record fail */
+	int fail_blank;         /* and so many of a blank one */
 	struct {
 		uint8_t key[16];
 		uint32_t end;
@@ -144,6 +145,10 @@ static int persist(void *user, const struct rm_pairing *p)
 
 	if (p->valid != 0u && nv.fail_valid > 0) {
 		nv.fail_valid--;
+		return -EIO;
+	}
+	if (p->devnum == 0u && nv.fail_blank > 0) {
+		nv.fail_blank--;
 		return -EIO;
 	}
 	if (!write_one()) {
@@ -562,6 +567,60 @@ ZTEST(rm_replace, test_a_record_that_cannot_be_stored_replaces_nothing)
 	SHIFTS(0);
 	boot();
 	SHIFTS(0);
+}
+
+/* The same with no old one: it would be gone after a reboot, so it is *failed*, and the
+ * component gets its slot back. */
+ZTEST(rm_replace, test_a_first_pairing_that_cannot_be_stored_fails)
+{
+	start(2);
+	pair_with(0);
+	window(1);
+	nv.fail_valid = 1;
+	zassert_equal(attempt(), RM_PAIR_FAILED);
+	run(3500);
+	zassert_equal(slots(1), 0);
+	zassert_equal(at(1), 0u);
+	SHIFTS(0);
+	pair_with(1);
+	zassert_equal(at(1), 101u, "the next one is stored");
+}
+
+/* A forgotten or a replaced record that cannot be blanked at first is blanked later:
+ * else a start would bring a forgotten pairing back. */
+ZTEST(rm_replace, test_a_record_that_cannot_be_blanked_at_first)
+{
+	start(1);
+	pair_with(0);
+	nv.fail_blank = 3;
+	rm_multi_leave(&m, 0u, now);
+	run(5000);
+	zassert_equal(nv.fail_blank, 0);
+	zassert_equal(at(0), 0u);
+	boot();
+	zassert_equal(at(0), 0u, "it is back");
+
+	pair_with(0);
+	window(1);
+	nv.fail_blank = 3;
+	zassert_equal(attempt(), RM_PAIR_JOINED);
+	run(5000);
+	for (uint8_t i = 0; i < m.links; i++) {
+		zassert_true(!nv.rec[i].valid || nv.rec[i].devnum == 101u, "record %u", i);
+	}
+	boot();
+	SHIFTS(1);
+}
+
+/* It gives up: a flash that is broken is not written for ever. */
+ZTEST(rm_replace, test_blanking_ends)
+{
+	start(1);
+	pair_with(0);
+	nv.fail_blank = 1000;
+	rm_multi_leave(&m, 0u, now);
+	run(60000);
+	zassert_equal(nv.fail_blank, 1000 - 1 - (int)RM_BLANK_TRIES);
 }
 
 /* Stopped (12 s of the hold), while it searches and after it got a slot. */

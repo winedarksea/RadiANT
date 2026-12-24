@@ -148,7 +148,8 @@ struct rm_ble_io {
 	void (*disconnect)(void *user);
 	/* A Control Point write (with response). 0: sent. */
 	int (*write_cp)(void *user, const uint8_t *body, size_t len);
-	void (*persist)(void *user, const struct rm_ble_record *r);
+	/* Store the record. 0, or a negative errno: a new pairing then fails. */
+	int (*persist)(void *user, const struct rm_ble_record *r);
 };
 
 enum rm_ble_state {
@@ -250,6 +251,9 @@ struct rm_ble {
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
+
+	uint8_t store_tries;     /* the record forgotten could not be written */
+	int64_t store_t;
 
 	uint8_t last_result;
 	struct rm_ble_counts n;

@@ -52,13 +52,47 @@ uint16_t rm_channel_period(const struct rm_pairing *p, uint16_t fallback)
 	return p->period != 0u ? p->period : fallback;
 }
 
+static int write_record(struct rm_link *l, const struct rm_pairing *p)
+{
+	int rc = l->io.persist != NULL ? l->io.persist(l->io.user, p) : 0;
+
+	if (rc == 0) {
+		l->blank_tries = 0u;    /* the old record is gone */
+	}
+	return rc;
+}
+
 static int persist(struct rm_link *l)
 {
 	if (l->state == RM_LEAVING) {
 		return 0; /* the stored record is blank already, and stays so: with
 			   * its key gone no counter can come twice */
 	}
-	return l->io.persist != NULL ? l->io.persist(l->io.user, &l->p) : 0;
+	return write_record(l, &l->p);
+}
+
+/* The record becomes blank. One that cannot be written is tried again by the tick: a
+ * valid record left in flash would be a pairing again at the next start. */
+static void blank(struct rm_link *l)
+{
+	const struct rm_pairing none = { .version = RM_PAIRING_VERSION };
+
+	if (write_record(l, &none) != 0) {
+		l->blank_tries = RM_BLANK_TRIES;
+		l->blank_t = 0;
+	}
+}
+
+static void blank_again(struct rm_link *l, int64_t now)
+{
+	const struct rm_pairing none = { .version = RM_PAIRING_VERSION };
+
+	if (l->blank_tries == 0u || l->p.valid != 0u || now < l->blank_t) {
+		return;
+	}
+	l->blank_tries--;
+	l->blank_t = now + RM_BLANK_RETRY_MS;
+	(void)write_record(l, &none);
 }
 
 /* ── The transmit queue ─────────────────────────────────────────────────── */
@@ -359,14 +393,12 @@ void rm_link_forget(struct rm_link *l)
 
 	clear(l);
 	if (stored) {
-		(void)persist(l);
+		blank(l);
 	}
 }
 
 void rm_link_leave(struct rm_link *l, int64_t now)
 {
-	const struct rm_pairing blank = { .version = RM_PAIRING_VERSION };
-
 	if (l->state == RM_LEAVING) {
 		return;
 	}
@@ -394,9 +426,7 @@ void rm_link_leave(struct rm_link *l, int64_t now)
 	l->step_out = false;
 	l->asked_session_t = 0;
 	l->leave_t = now;
-	if (l->io.persist != NULL) {
-		(void)l->io.persist(l->io.user, &blank);
-	}
+	blank(l);
 	l->p.valid = 0u;
 	l->state = RM_LEAVING;
 }
@@ -602,15 +632,17 @@ static void join_step(struct rm_link *l, int64_t now)
 
 static void joined(struct rm_link *l)
 {
-	bool replaces = l->p.valid == 0u && l->io.claim != NULL &&
-			l->io.claim(l->io.user, &l->p);
+	bool first = l->p.valid == 0u;
 
+	if (first && l->io.claim != NULL) {
+		l->io.claim(l->io.user, &l->p);
+	}
 	l->state = RM_READY;
 	l->p.version = RM_PAIRING_VERSION;
 	l->p.valid = 1u;
-	if (persist(l) != 0 && replaces) {
-		/* the one it replaces is still stored, and would be back after a
-		 * reboot: it stays, and this one goes */
+	if (persist(l) != 0 && first) {
+		/* it would be gone after a reboot, and the one it replaces, if any,
+		 * back: that one stays, and this one goes */
 		l->p.valid = 0u;
 		l->state = RM_FAILED;
 	}
@@ -1035,6 +1067,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 		}
 	}
 #endif
+	blank_again(l, now);
 	if (l->state == RM_LEAVING && now - l->leave_t >= RM_LEAVE_MS) {
 		leave_end(l, RM_LEFT_UNHEARD);
 	}

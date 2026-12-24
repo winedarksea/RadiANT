@@ -654,6 +654,62 @@ ZTEST(rm_radio, test_the_old_pairing_stays_until_the_new_one)
 #endif
 }
 
+#if !defined(CONFIG_REMOTE_MULTI)
+/* The replaced pairing leaves: once its component has freed the slot, the lever knows it
+ * and its radio is off within a second (bench 2026-12-23: the log line about it was read
+ * a minute later). */
+ZTEST(rm_radio, test_the_radio_is_off_after_a_replaced_pairing_left)
+{
+	int64_t t0;
+	bool on = true;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	run_ms(5000);
+	window(&comps[1], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	t0 = k_uptime_get();
+	while (radiant_act_used_slots(&comps[0].core) != 0u) {
+		zassert_true(k_uptime_get() - t0 < 3500);
+		slot();
+	}
+	t0 = k_uptime_get();
+	while (on) {
+		slot();
+		on = rm_multi_leaving(rm_multi_lock());
+		rm_unlock();
+		for (uint8_t ch = 0; ch < CHANS; ch++) {
+			on = on || chans[ch].open;
+		}
+		zassert_true(k_uptime_get() - t0 < 1000, "still on");
+	}
+}
+#endif
+
+/* The queue to the rm thread is full as a button is let go: its *released* still
+ * goes, and the hold does not run through the gears. */
+ZTEST(rm_radio, test_a_released_the_queue_drops)
+{
+	uint32_t full = rm_radio_counts()->queue_full;
+	uint8_t gear;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	run_ms(1000);
+	gear = comps[0].gc.gear;
+	rm_post_input(0u, true);        /* no other thread runs until slot() */
+	while (rm_radio_counts()->queue_full == full) {
+		rm_post_input(3u, false);
+	}
+	rm_post_input(0u, false);
+	run_ms(3000);
+	zassert_equal(comps[0].gc.gear, gear + 1u, "gear %u", comps[0].gc.gear);
+	run_ms(4000);
+	for (uint8_t ch = 0; ch < CHANS; ch++) {
+		zassert_false(chans[ch].open, "channel %u", ch);
+	}
+}
+
 /* ── The buttons and the light (rm_buttons.c; tests/btn has their timing) ── */
 
 static const struct gpio_dt_spec sw[2] = {

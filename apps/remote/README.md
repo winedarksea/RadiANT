@@ -75,14 +75,16 @@ pairing attempt went.
 ## The buttons and the light
 
 `REMOTE_BUTTON_PAIR` (`src/rm_btn.c`, `src/rm_buttons.c`, `apps/common/eq_hold.c`; on
-in the `.conf` of the Feather and of the nRF52840 and nRF54L15 DKs; owner ruling 119,
+in the `.conf` of the Feather and of the nRF52840 and nRF54L15 DKs; owner rulings 119,
+123 and 124 of 2026-12-23,
 `docs/radiant-dual-radio.md` 5.5). `REMOTE_BUTTONS` says how many buttons the lever has.
 
 | Held for | Two buttons together, of two to four | One button (`shift_lever_left.conf`, `shift_lever_right.conf`, the Feather) |
 | --- | --- | --- |
 | 3 s | `rm pair` | `rm pair` when it has no pairing; otherwise *released* and nothing else |
 | 12 s | A pairing under way ends, and the light warns. Letting go forgets nothing | |
-| 15 s | `rm forget`, all of a pod's pairings | `rm pair` when it has a pairing |
+| 15 s | | `rm pair` when it has a pairing |
+| 20 s | `rm forget`, all of a pod's pairings | |
 
 It pairs with the build's component type (`REMOTE_DEVICE_TYPE`), or with that of the
 newest pairing when the build names none. Open the component's window first: a
@@ -90,15 +92,20 @@ component that is near and has no window is not asked a second time in one attem
 
 What is an input (`src/rm_btn.h` has the rules):
 
-- A press with no other button down goes at once.
-- A second press less than 1 s after the first, with the first still down, is held
-  back until one of them is let go. After 0.2 s together it is dropped, the first one's *released* goes, and
-  nothing more goes until every button is up.
-- With `shift_lever_two_button.conf` (*harder* and *easier*, no front button) a second
-  press within 0.2 s goes at once: it is the gear changer's chord. Holding both to pair
-  therefore toggles the front first, or shifts once each way.
+- Every press goes at once, also one that overlaps another (ruling 123). A chord of any
+  two buttons therefore works, and pairing with *harder* and *easier*
+  (`shift_lever_two_button.conf`) toggles the front first, or shifts once each way.
+- Of two buttons that went down less than 1 s apart and are both held on, each is
+  *released* 0.4 s after its press (`RM_BTN_CUT_MS`), before the gear changer's 0.5 s hold
+  delay. A first one that was past that goes with the second. No further press goes
+  while both are held, nor after the 3 s until every button is up.
+- A button that has been down for 1 s or longer goes on when another is pressed.
 - One button sends *released* just before 3 s.
 - A button that is down at power-on does nothing until it has been let go.
+- A *released* that finds the queue to the radio's thread full goes a little later.
+
+The log has a line for each button going down and up, with the time it was held, and one
+when nobody looked at the buttons for more than 0.5 s: the hold then counts again.
 
 The light is `led0`: a slow blink while ready to pair, on for 10 s when joined, a fast
 blink for 3 s when failed, on with short gaps for the warning, two long flashes when
@@ -113,11 +120,16 @@ forgotten.
 3. The old record is blanked and its component asked to free the slot, as below.
 
 When nobody answers in 30 s, the component is full, or the record cannot be stored, the
-old pairing stays. After a power loss the lever has the old pairing or the new one,
+pairing has failed and the old one stays; so does an empty place. An old record that cannot
+be blanked is tried again, 10 times, a second apart. After a power loss the lever has the old pairing or the new one,
 whole. What such a loss can leave is a slot in use at a component: the new one's before
 step 2, the old one's in step 3. The same component again takes a new slot, and its old one
 goes after that; a table with no free slot refuses.
 
+
+When one line of the log about a pairing that has gone appears late, look at its own time:
+while another program types commands, the shell keeps a second waiting line until the next
+one comes. The radio is off by then (`tests/radio`).
 
 `rm forget` forgets the pairing at once, also in settings, and then asks the
 component to free the slot (Request Control, then Remove Controller of its own
@@ -163,7 +175,8 @@ alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
 remote window, connects and bonds. The buttons and the light are as above. Over an
 old pairing (owner ruling 119): the old bond and record stay until the new
 component has answered Request Control, and then the new record is stored and the old
-bond removed. No shift goes during the call, since a lever has one link. A call nobody
+bond removed. When the record cannot be stored the pairing has failed and the new bond
+goes instead. No shift goes during the call, since a lever has one link. A call nobody
 answers leaves the old pairing. The old component is not told; it keeps its slot for this
 lever's address, and gives it back at a new pairing. A lever that calls the
 component it is already paired with ends in *failed*, and the old pairing goes on: forget first.
