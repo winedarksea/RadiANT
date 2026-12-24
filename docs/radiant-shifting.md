@@ -382,12 +382,17 @@ condition of rule 5.
      up until both are released: neither shifts the rear. If the first was
      released before the second arrived, they are two separate inputs.
    - The window is timed at the gear changer that holds the entry.
-   - A lever whose buttons also pair (two held together,
-     [dual-radio](radiant-dual-radio.md) section 5.5) holds back a second press
-     while another button is down. It does not do so with its own *harder* and
-     *easier* when it has no front button, within 0.2 s, or this chord could not
-     come from one lever. A chord a rider maps to two **other** buttons of one such
-     lever does not work: the second press arrives too late.
+   - A lever sends every press at once, also one that overlaps another (owner
+     ruling 123, 2026-12-23). So a chord a rider maps to any two buttons of one lever
+     works. Until then a lever whose buttons also pair held the second press back.
+   - Two buttons of such a lever held on together also pair it
+     ([dual-radio](radiant-dual-radio.md) section 5.5). It sends *released* for both 0.4 s
+     after the press, before the *hold delay* of rule 2 ends, so that hold gives at most
+     one shift each. Holding two buttons of one lever on purpose never repeats.
+   - **Two presses at the same moment that are no chord, rear and front, are two
+     shifts.** Both at once is the default. Whether the two derailleurs move together or
+     one after the other is partly the maker's decision (ruling 123): the battery, the
+     chain and the frame decide it. The steps of one derailleur queue as in section 3.9.
 6. **Auxiliary functions** change nothing. They become events.
 
 ### 3.6 The primary: one lever, two gear changers

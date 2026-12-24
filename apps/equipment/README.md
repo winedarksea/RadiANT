@@ -207,6 +207,8 @@ link overlay. The rear is the pairer, as a controller is (actuator 28.1):
 | --- | --- | --- | --- |
 | hold 3 s, then a short press | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would, and only then removes its old slot |
 
+`eq gear pair` closes a window that is open at the same gear changer, as the short press
+does: with one for a remote open, 2 of 3 groupings failed on the bench (2026-12-23).
 Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
 under way (its old grouping goes on, and the attempt's slot is removed); it
 does nothing to one just made. `eq gear member` is refused until a grouping
@@ -315,6 +317,9 @@ A short press is one of 40 ms to 1 s; with nothing open it does nothing. A butto
 is down at power-on does nothing until it has been let go. The other short press of
 5.5, *undo* while *joined* shows, is not built, and neither is the *joined* light. The
 Pro Micro has no button.
+
+The log says when the button went down, how long it was held, and when nobody looked at
+it for more than 0.5 s: the hold then counts again from there.
 
 `eq forget` does what the 10 s do, on every board. Both are refused while a source
 says that the bike is ridden, or while the component moves (*stationary*, the rule

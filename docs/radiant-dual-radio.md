@@ -510,9 +510,10 @@ whoever is near at every battery change.
 **Every remote has a pairing action, and the maker chooses it** (owner ruling
 2026-12-15). The manual says what it is:
 
-- **Best: a pairing button, or two buttons held together.** It sends no
-  input. With two buttons, the remote holds back a press that starts while
-  the other button is down.
+- **Best: a pairing button, or two buttons held together.** A pairing button sends no
+  input. Two buttons send theirs as always, both at once (owner ruling 123,
+  2026-12-23). While both are held on, the remote sends *released* for them early, so
+  that nothing repeats.
 - **Workable on a remote with one button: a long hold of about 15 s**, well
   past any hold a rider uses. The press at its start still acts on whatever
   the remote drives, and the manual says so. The remote sends *released*
@@ -520,30 +521,37 @@ whoever is near at every battery change.
 
 The remote then stays ready for 30 s, and stops.
 
-**The buttons of the reference levers** (owner ruling 119, 2026-12-23):
+**The buttons of the reference levers** (owner rulings 119, 123 and 124, 2026-12-23):
 
 | Held | Two or more buttons: two together | One button |
 |---|---|---|
 | 3 s | Ready to pair | Ready to pair, when it has no pairing. Otherwise only *released* |
 | 12 s | That ends, and the light warns. Letting go from here forgets nothing | |
-| 15 s | Forgets its pairing | Ready to pair, when it has a pairing |
+| 15 s | | Ready to pair, when it has a pairing |
+| 20 s | Forgets its pairing | |
 
 - **The new pairing replaces the old one, and only once it is complete.** When
-  nothing pairs within the 30 s, or it fails, the old pairing stays and works. A
+  nothing pairs within the 30 s, or it fails, or the lever cannot store the new one,
+  the old pairing stays and works. A
   lever with room for several gives the new one an empty place first, and when it is
   full replaces the pairing made longest ago (owner ruling 120).
 - **The old component is asked to free its slot after that**, as when the remote is
   told to forget (below).
 - One button of several, held alone, never pairs.
-- The first of the two buttons may still have acted once. Its *released* follows
-  0.2 s after the second button went down.
-- A second press less than 1 s after the first, with the first still down, waits
-  until one of them is let go. After 0.2 s together the two are the combination, and
-  the second press is dropped. A press alone never waits. The exception is a lever that can give
-  the chord by itself, one *harder* and one *easier* button and no front button
-  ([shifting](radiant-shifting.md) section 3.5): a second press within 0.2 s goes at
-  once there, as the chord needs. Pairing with these two buttons therefore gives a front
-  shift, or one shift each way, first.
+- **The 20 s** were 15 s until ruling 124: 3 s of warning were too short to react to.
+- **Both presses go at once** (ruling 123), so pairing gives one shift of each button
+  first, or a front shift when the two are a chord
+  ([shifting](radiant-shifting.md) section 3.5; accepted by owner ruling 122). What the
+  gear changer makes of two presses at once is its own (the same section).
+- **At most one shift each.** Each button's *released* goes 0.4 s after its press,
+  though the rider holds on. A gear changer begins to repeat after 0.5 s
+  (its *hold delay*, as it is made), and the 0.1 s between is for the radio. A gear
+  changer set to a hold delay of 0.4 s or less may repeat before that.
+- Two buttons are held together when they went down less than 1 s apart. When the
+  second comes more than 0.4 s after the first, the first is *released* 0.4 s after the
+  second, and may have repeated before.
+- A button that has been down for 1 s or longer is not part of this: another press
+  does not end its hold. Neither does a short tap of another button.
 
 **What the rider sees.** Every component, and every remote with a light,
 shows these states apart. With one light of one colour they **should** be:
