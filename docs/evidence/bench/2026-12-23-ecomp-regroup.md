@@ -76,6 +76,8 @@ The column *before* used the nRF54L15 DK as the front, the others the Pro Micro.
 - **A front updated from the old firmware** with four slots of the same rear took
   the right one without a new grouping (6 of 6 shifts). The old firmware took
   the lowest one after a restart and refused every press.
+- **Front shifts pressed while a grouping runs** (`c42a032f`, 3 presses each time):
+  10 of 10 grouped, and the first press after it shifted.
 
 ## Restart after a crash
 
@@ -99,9 +101,7 @@ lever lost its first press and shifted with the second, 4 of 4.
 - The loss from standby that the simulation gives (8 to 10 %) when a 500 ms
   Bluetooth scan keeps step with the rear's kept slot. The bench did not control
   that phase.
-- A front shift pressed while a grouping runs. In simulation with dense Bluetooth
-  it often ended the grouping.
-- A full table at the front, and buttons pressed by hand.
+- A full table at the front.
 - Other distances and positions of the three boards. The result for the filter may
   depend on them.
 - Current draw.
