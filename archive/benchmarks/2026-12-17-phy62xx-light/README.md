@@ -16,6 +16,7 @@ a770e12c (light_slot.h).
 | `net_gap.txt`, `con_gap.txt` | As `net_sec`, with the main light's shared channel closed for 4 s |
 | `net_flash_ack.txt`, `con_flash_ack.txt` | Evening, from flash: as `net_ack` |
 | `con_edge.txt` | The owner's Edge pairs #23199; main on its own (the Varia off) |
+| `edge_main_raw.txt` | The Edge pairs #23171 (an earlier build, modes 1, 6 and 7) and its rider changes modes: every controller frame, raw; replayed by `radiant/tests/src/test_light_master.c` |
 | `con_varia.txt`, `sniff_varia.txt` | Varia on: the Edge's Connect into the Varia's network forwarded (the fault), then, after a reset, light 2 under the Varia and the slot crossing (CRC errors, 16 misses, lost). `sniff.py` on the light's 0x23 and shared channels |
 | `con_live.txt`, `sniff_live.txt` | Light 2 under the Varia, healthy, 90 s; `sniff.py` on the light's and the Varia's 0x23 (the Varia relays light 2's page 1) |
 | `con_move.txt` | With both fixes: Varia off (main), Varia on (moves to light 2), 4.5 min as light 2 |
