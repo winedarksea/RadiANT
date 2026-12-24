@@ -914,7 +914,8 @@ min_scenarios: 113
 # 2026-12-24 (wip/ec-11l): remote.link +1: 35365 + 1.
 # 2026-12-24 (cassandra e11ofull, wip/ec-11o): a join in a lossy room. equipment.lossy 11 (new),
 # radiant.act +1 in both scenarios: 35366 + 13.
-min_testcases: 35379
+# 2026-12-24 (wip/ec-11o): remote.link +1: 35379 + 1.
+min_testcases: 35380
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2354,7 +2355,8 @@ min_cases.equipment.queue.aero: 7
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +5, a forgotten pairing frees its slot: in and out of range, 20 times.
 # 2026-12-23 (wip/ec-11j): +1, the first answers to the removal lost.
 # 2026-12-24 (wip/ec-11l): +1, no counter goes beyond the stored block.
-min_cases.remote.link: 40
+# 2026-12-24 (wip/ec-11o): +1, a forgotten pairing leaves no private key.
+min_cases.remote.link: 41
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that

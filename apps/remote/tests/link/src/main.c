@@ -1260,3 +1260,24 @@ ZTEST(rm_link, test_no_counter_beyond_the_stored_block)
 	zassert_ok(rm_link_input(&l, now, 0, true));
 	zassert_true(air.stored.counter_end > end);
 }
+
+/* Forgotten in the middle of a pairing: its private key does not stay in RAM. */
+ZTEST(rm_link, test_forget_while_pairing_wipes_the_private_key)
+{
+	static const uint8_t none[32];
+	uint8_t scalar[32];
+
+	for (int leave = 0; leave < 2; leave++) {
+		memset(scalar, 0x5A, sizeof(scalar));
+		rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, NULL);
+		zassert_ok(rm_link_pair(&l, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar,
+					g.core.device_type, 8192u));
+		zassert_true(memcmp(l.pairer.scalar, none, 32) != 0);
+		if (leave != 0) {
+			rm_link_leave(&l, now);
+		} else {
+			rm_link_forget(&l);
+		}
+		zassert_mem_equal(l.pairer.scalar, none, 32);
+	}
+}

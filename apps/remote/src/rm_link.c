@@ -427,6 +427,7 @@ static void clear(struct rm_link *l)
 	l->busy = false;
 	l->unheard = false;
 #if defined(CONFIG_RADIANT_SEC_X25519)
+	radiant_sec_wipe(&l->pairer, sizeof(l->pairer)); /* its private key, unused yet */
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
 	l->dropped = 0u;
@@ -462,6 +463,7 @@ void rm_link_leave(struct rm_link *l, int64_t now)
 	l->unheard = false;
 	l->rejoin = false;
 #if defined(CONFIG_RADIANT_SEC_X25519)
+	radiant_sec_wipe(&l->pairer, sizeof(l->pairer)); /* its private key, unused yet */
 	l->pairer_on = false;
 	l->pairer_reply_out = false;
 	l->dropped = 0u;
