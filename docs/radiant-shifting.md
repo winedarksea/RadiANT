@@ -1072,11 +1072,11 @@ acknowledges them, at the same instant as the lever. The press is run, but the
 lever can miss the result. The fault is real in simulation, and on air while the
 primary sent at the reduced slot rate (one slot in four, see above): 7 of 20
 presses of a lever got no answer with the front on, 1 of 20 with it off. At the
-full slot rate (page 62, 16 refusals) this bench does not show it any more: 3 of
-60 presses unanswered with the front on, 1 of 40 without a front, and a new lever
-joined 12 times of 12. A front that acknowledges only the commands to its own
-slot had 1 of 60 there, no measurable gain. So that option is not in the
-reference (owner ruling 111); it is kept on a branch, not merged.
+full slot rate (page 62, 16 refusals) nearly every press gets some answer either
+way, but the lever hears only half of the answers while the front acknowledges
+them, and pairing a lever takes longer. So the member acknowledges only the
+commands to its own slot (owner ruling 111; section 3.6). Measured:
+[2026-12-24](evidence/bench/2026-12-24-ecomp-buttons.md).
 
 ### 3.7 Front trim: hearing the other gear changer
 

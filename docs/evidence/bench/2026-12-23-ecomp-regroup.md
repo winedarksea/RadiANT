@@ -48,7 +48,8 @@ script knew the front's gears; the front received all 25.
 
 ## A front that leaves the answers to the lever alone
 
-Tried and not adopted (branch only). At the reduced slot rate the lever got no
+Not adopted that day, because this count shows no gain. A finer one the next day did,
+and it was adopted then: [2026-12-24](2026-12-24-ecomp-buttons.md). At the reduced slot rate the lever got no
 answer to 7 of 20 presses with the front on and 1 of 20 with it off. At the full
 slot rate the difference is gone:
 
