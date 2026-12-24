@@ -1,8 +1,9 @@
 # RAM loader for PHY62xx images
 
 The light in flash can load another image into RAM and run it, from its
-serial console and without a button. Nothing is written to flash, so a reset
-brings back the light. This is how later images reach a PB-03F that is
+serial console and without a button. The loader writes nothing to flash, so a
+reset brings back the light. (A light it loads still stores its last mode,
+[in its own sector](../README.md#the-flash-the-light-writes).) This is how later images reach a PB-03F that is
 already on the bench: spectrum_tx for the analyser, a light under test, or a
 new light before it is worth a flash.
 
@@ -51,19 +52,21 @@ few hundred bytes at the top of the stack. `L` also checks the stack pointer
 itself before it writes.
 
 A permanent 1 KB `.noinit` reservation was the first plan. It does not fit:
-the light uses 56.6 KB of the 58 KB, and a reservation would have left 1.7 KB
+the light then used 56.6 KB of the 58 KB, and a reservation would have left 1.7 KB
 of stack where the bench measured 1.66 KB in use.
 
 The stage 2 runs in place with its stack at the top of SRAM, above the window.
 A loaded image's code and data must end below the window, as any image's
 must by the same 2 KB floor.
 
-## Sizes (2026-12-18)
+## Sizes (2026-12-18, and 2026-12-24 where it says so)
 
 | Image | SRAM used | Stack |
 |---|---|---|
 | Light before the loader | 56596 B | 2740 B |
 | Light with `q`/`L`/`J` (UART output buffer cut from 1024 to 512 B) | 56868 B | 2468 B (the bench used 1664) |
+| Light with the button, off, last mode and watchdog (2026-12-24) | 56984 B | 2352 B |
+| The same without the console, so without the loader (2026-12-24) | 54472 B | 4864 B |
 | Stage 2 | 472 of 512 B | top of SRAM |
 | spectrum_tx (`../spectrum_tx`), with the BLE reference frame (2026-12-24) | 10260 B | 48 KB |
 

@@ -5,7 +5,9 @@ system and without the vendor's BLE stack. The radio sends and receives ANT
 frames directly. This folder holds:
 
 - a radio backend for those chips (`radiant_radio_phy62xx.c`);
-- the board code an image needs (`phy62xx_board.c`: start-up, clock, watchdog, UART console, a GPIO);
+- the board code an image needs (`phy62xx_board.c`: start-up, clock, watchdog, UART console, a GPIO,
+  a button, off mode);
+- one byte kept in flash (`phy62xx_store.c`), which only the light is built with;
 - **a complete bike light** (`light/`), which a maker can build for their own
   module by changing a few settings;
 - a **RAM loader** (`loader/`): from the light's console, another image is loaded
@@ -56,10 +58,14 @@ much of the RAM they use.
 
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
-58 KB. The light uses about 55.5 KB with link-time optimisation, which the build
-turns on, and 2.4 KB is left for the stack (about 1.7 KB used on the bench; the
-link refuses less than 2 KB). A bigger product would need code
-in flash run in place (XIP), as the vendor's own images do. That is not done yet.
+58 KB. With link-time optimisation, which the build turns on, the light uses
+56,984 B and leaves 2,352 B for the stack; without the console 54,472 B and
+4,864 B (GCC 14.3, 2026-12-24). The link refuses less than 2 KB of stack; the
+2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
+channels, a 16-entry event queue, one search filter and no noise log
+(`light/radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
+code in flash run in place (XIP), as the vendor's own images do. That is not
+done yet.
 
 ## Make it your light
 
@@ -72,7 +78,11 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_TRANS_TYPE` | 5 | Transmission type |
 | `LIGHT_TYPE` | 2 (taillight) | ANT+ light type: 0 headlight, 2 taillight, and so on |
 | `LIGHT_MANUFACTURER_ID` | 255 | Your ANT+ manufacturer ID, if you have one |
-| `LIGHT_INITIAL_MODE` | 0 (off) | The mode at power-on |
+| `LIGHT_INITIAL_MODE` | 0 (off) with the console, 1 without | The mode at power-on while none is stored |
+| `LIGHT_LAST_MODE` | 1 | Start in the last lit mode, kept in flash |
+| `LIGHT_BUTTON_GPIO` | 9 (pin P15) | The button, in the SDK's numbering; -1 for none |
+| `LIGHT_BUTTON_ACTIVE_LOW` | 0 | 1 for a button to ground (the pull follows it) |
+| `LIGHT_BUTTON_MODES` | `1, 3, 5, 6, 7` | The modes a press steps through |
 | `LIGHT_BRAKE_TIMEOUT_MS` | 5000 | How long a brake signal holds |
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
 | `LIGHT_TX_POWER_LEVEL` | 3 (0 dBm) | ANT power level 0-4: -20, -12, -4, 0, +4 dBm (+5 on this chip). Stay at or below what the module was tested at |
@@ -88,6 +98,29 @@ lights, as the main light or as a secondary. The LED follows the light's mode,
 dimmed by software PWM at 500 Hz, and steps in time with the network's pattern
 clock.
 
+The rest is `apps/bike_light`'s starter light, from the same headers:
+
+- **Button.** A press is the next mode, on this light only, and holds until a
+  controller asks for something else.
+- **Off.** Holding it 2 s: dark at once, a main light disconnects its
+  secondaries, the radio closes, the mode is stored, and once the button is up
+  the chip goes into its off mode. The next press wakes it, and one made while
+  it is still closing restarts it. Mode 0 from a controller is not this: the
+  radio stays on.
+- **Last mode.** The light starts in the last mode it was lit in, written 5 s
+  after a change and at off.
+- **Dimming.** The steady modes 2-5 run at 80, 60, 40 and 20 %.
+- **Watchdog.** The chip resets about 2 s after the main loop stops, or after
+  the radio has reported nothing for 20 s.
+
+On the PB-03F kit, P15 is the button that the
+[kit's specification](https://datasheet.lcsc.com/datasheet/pdf/383baf733e5b7cf7272c2f37cbbc0245.pdf?productCode=C2976335)
+calls KEY2 "Restore": it connects the pin to 3.3 V, with no resistor to ground,
+so the chip's pull-down is on. The other button cuts the module's supply. Every
+pin can wake the chip
+([PHY6202 specification](https://cdn.hackaday.io/files/1674877165763808/PHY6202_BLE_SOC_Datasheet0809.pdf), 3.10).
+Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
+
 Not included: group sync across riders. It needs a search for any light's device
 number, and this radio matches only one address at a time.
 
@@ -95,14 +128,39 @@ The console takes one command per line:
 
 | Command | Does |
 |---|---|
-| `s` | Status: role, index, mode, secondaries, shared channel |
+| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s`, the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset) |
 | `c` | Counts: frames sent and heard per channel, the radio's own counters, the longest pass of the stack, unused stack |
 | `k` | The scheduler's counters and both channels' status |
 | `m <mode>` | Set a mode, as a controller's Settings for every light would |
 | `b 1` / `b 0` | Brake light on / off |
+| `p [ms]` | Press the button for that long (200): `p 2100` is off |
+| `X` | Hang, for the watchdog to end |
 | `R` | Reset |
 | `q` | Quiet: close the light's channels and stop, for the loader (only `R` brings the light back) |
 | `L <len> <sum>`, `J` | Take a stage 2 into the loader window, start it (quiet only; [loader/README.md](loader/README.md)) |
+
+## The flash the light writes
+
+`phy62xx_store.c` writes one 4 KB sector, 0x3F000-0x3FFFF, and nothing else. No
+call takes an address, and a chip whose JEDEC ID says it is too small for the
+sector is not written. The sector is clear of everything known to be in the
+flash:
+
+- it is the last one of a 256 KB part, the size the kit's specification gives,
+  and exists on larger ones;
+- the image has its header at 0x2000 and starts at 0x5000. It cannot be
+  larger than the RAM, so it ends below 0x14000;
+- the chip's own data lies lower. By the SDK's headers: chip ID 0x800, MAC
+  address 0x900 (`flash.h`), a retention flag 0x181C (`pwrmgr.h`), crystal
+  calibration 0x1E08 and 0x1E0C, on older parts 0x4008 and 0x400C (`clock.h`);
+- the SDK's own settings store, which this image does not have, is at
+  0x3C000-0x3FFFF (`osal_snv.c`). A light that replaces vendor firmware may
+  find its records there: they read as "no mode stored", and the first write
+  erases them. Keep a copy of the flash if you want to go back.
+
+Each write is a new 4-byte record, read back afterwards. The sector is erased
+once in 1024 writes, beside the running radio. The stored mode survives writing a
+new image, since THB2's script erases only the sectors it writes.
 
 ## Load it
 
@@ -141,6 +199,10 @@ and with a Zephyr light in the same network,
 
 Not yet tested:
 
+- on hardware, everything added on 2026-12-24: the button, off and the wake, the
+  store, the dimmed modes, the watchdog on the radio, and the smaller tables.
+  The store has unit tests against a model of the flash (`radiant/tests/phy62xx_store`);
+- the current in off mode;
 - flash timing against the network clock;
 - range;
 - the bandwidth measurement (spectrum_tx and the analyser script are ready;

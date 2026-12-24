@@ -20,6 +20,9 @@ reads.
   picked on the light until a controller asks for something else;
   `radiant_light_master_leave()` ends its network before it switches off.
 
+- The PB-03F light (`radiant/port/phy62xx/light`) has the same button, off, last
+  mode and watchdog. Not yet tested on hardware.
+
 - Two radio core options for MPSL builds, off by default and simulated only:
   `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
   every 1 ms with a second channel too) and
