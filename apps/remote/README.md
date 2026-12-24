@@ -59,14 +59,65 @@ double-tap.
   the channel open meanwhile. That press is lost, never sent again; the next
   one runs. `rm status` counts these as `unanswered`.
 
-`src/rm_link.c` holds all of this and is kernel-free; `src/main.c` is the
-radio, buttons and settings. `tests/link` runs `rm_link` against
+`src/rm_link.c` holds all of this for one pairing, and `src/rm_multi.c` several of
+them and how one replaces another; both are kernel-free. `src/main.c` is the
+radio and settings, `src/rm_buttons.c` the buttons and the light. `tests/link` runs `rm_link` against
 `apps/equipment`'s glue and stub kind over a simulated channel on
 native_sim. `tests/radio` runs `src/main.c` and `src/main_multi.c`
-themselves on a simulated radio, with two gear changers on the air.
+themselves on a simulated radio, with two gear changers on the air, and the buttons
+on an emulated GPIO. `tests/replace` cuts the power at every write of a new pairing,
+and `tests/btn` has the edges of every hold.
 
 `rm status` shows the link, with the period the channel listens at (273
-counts on a standby-grid kind) and the message period beside it.
+counts on a standby-grid kind) and the message period beside it, and how the newest
+pairing attempt went.
+
+## The buttons and the light
+
+`REMOTE_BUTTON_PAIR` (`src/rm_btn.c`, `src/rm_buttons.c`, `apps/common/eq_hold.c`; on
+in the `.conf` of the Feather and of the nRF52840 and nRF54L15 DKs; owner ruling 119,
+`docs/radiant-dual-radio.md` 5.5). `REMOTE_BUTTONS` says how many buttons the lever has.
+
+| Held for | Two buttons together, of two to four | One button (`shift_lever_left.conf`, `shift_lever_right.conf`, the Feather) |
+| --- | --- | --- |
+| 3 s | `rm pair` | `rm pair` when it has no pairing; otherwise *released* and nothing else |
+| 12 s | A pairing under way ends, and the light warns. Letting go forgets nothing | |
+| 15 s | `rm forget`, all of a pod's pairings | `rm pair` when it has a pairing |
+
+It pairs with the build's component type (`REMOTE_DEVICE_TYPE`), or with that of the
+newest pairing when the build names none. Open the component's window first: a
+component that is near and has no window is not asked a second time in one attempt.
+
+What is an input (`src/rm_btn.h` has the rules):
+
+- A press with no other button down goes at once.
+- A second press less than 1 s after the first, with the first still down, is held
+  back until one of them is let go. After 0.2 s together it is dropped, the first one's *released* goes, and
+  nothing more goes until every button is up.
+- With `shift_lever_two_button.conf` (*harder* and *easier*, no front button) a second
+  press within 0.2 s goes at once: it is the gear changer's chord. Holding both to pair
+  therefore toggles the front first, or shifts once each way.
+- One button sends *released* just before 3 s.
+- A button that is down at power-on does nothing until it has been let go.
+
+The light is `led0`: a slow blink while ready to pair, on for 10 s when joined, a fast
+blink for 3 s when failed, on with short gaps for the warning, two long flashes when
+forgotten.
+
+## A new pairing over an old one
+
+`rm pair` and the buttons (owner rulings 119 and 120; `src/rm_multi.h`):
+
+1. The new component is paired and joined on a channel of its own. The old pairing goes on.
+2. The new pairing's record is stored. This one write is the change.
+3. The old record is blanked and its component asked to free the slot, as below.
+
+When nobody answers in 30 s, the component is full, or the record cannot be stored, the
+old pairing stays. After a power loss the lever has the old pairing or the new one,
+whole. What such a loss can leave is a slot in use at a component: the new one's before
+step 2, the old one's in step 3. The same component again takes a new slot, and its old one
+goes after that; a table with no free slot refuses.
+
 
 `rm forget` forgets the pairing at once, also in settings, and then asks the
 component to free the slot (Request Control, then Remove Controller of its own
@@ -74,20 +125,19 @@ slot; owner ruling 114), for at most 3 s. It says which of the two happened: *th
 component freed its slot*, or *forgotten here* when it was refused or no answer came.
 Without an answer the slot can be free or not: the removal may have run and its answer
 been lost, though the lever asks again under the same counter. A slot that did stay is
-the component's until its button is held for 10 s, or an app removes it. `rm pair` over
-a pairing does the same first, so a lever that pairs again and again does not fill the
-component's table. A pod with several pairings leaves the one named, or all; the others
-go on, and `rm pair` waits for a place that is being left. The levers have no button
-for it.
+the component's until its button is held for 10 s, or an app removes it. A pod with
+several pairings leaves the one named, or all; the others go on, and `rm pair` waits
+until nothing leaves any more.
 
 ## A pod with several pairings (`CONFIG_REMOTE_MULTI`)
 
-`shift_pod_multi.conf`: one pod drives several components, pairing *i* an
-`rm_link` of its own on ANT channel *i* (`CONFIG_REMOTE_LINKS`, 2–4;
-`src/main_multi.c` is built instead of `src/main.c`). `rm pair <type>`
-takes the next free pairing; a full pod refuses and never drops one.
-Pairing 0 is stored as `rm/pair` (a single pod built again keeps its
-pairing), pairing *i* as `rm/pair<i>`, the routes as `rm/route`.
+`shift_pod_multi.conf`: one pod drives several components (`CONFIG_REMOTE_LINKS`
+places, 2–4), each with an `rm_link` and an ANT channel of its own, and one more of both
+for a new pairing. A new pairing takes the place of the same component, else an empty
+one, else that of the pairing **made longest ago** (owner ruling 120, 2026-12-23). The
+records count the pairings, so that is known after a restart. They are stored as
+`rm/pair` and `rm/pair<i>` with their place in them, the routes as `rm/route`
+(`src/main_multi.c`). A lever with one place works the same way, with two records.
 
 Every control has **one** route, never two (docs/radiant-shifting.md
 3.6): by default `rm_route_rule()` (`src/rm_multi.c`) by its function and
@@ -96,7 +146,8 @@ changer whose declaration 16 says *front* (else the first gear changer),
 *harder*, *easier* and *adjust* to the first one that is not a front,
 the generic functions (`0x09`–`0x0C`) to the first pairing that is not a
 gear changer, anything else to the first pairing.
-`rm route <control> <pairing|auto|none>` sets one by hand (stored). A
+`rm route <control> <pairing|auto|none>` sets one by hand (stored). It names the
+place, so when the pairing there is replaced the control goes to the new one. A
 release and its keep-alives follow their press. `tests/multi` checks the
 rule against `tools/ec_reference.py` `lever_route()`'s vectors
 (`tools/gen_lever_route_vectors.py`, `tools/test_lever_route.py`).
@@ -109,7 +160,14 @@ GATT client of the component's Control Point; the component
 (`apps/equipment` with `ble_remote.conf`) is the central. `rm pair`
 advertises the pairing call (LE Limited Discoverable, service data under
 alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
-remote window, connects and bonds. `rm forget` drops the bond here only: the
+remote window, connects and bonds. The buttons and the light are as above. Over an
+old pairing (owner ruling 119): the old bond and record stay until the new
+component has answered Request Control, and then the new record is stored and the old
+bond removed. No shift goes during the call, since a lever has one link. A call nobody
+answers leaves the old pairing. The old component is not told; it keeps its slot for this
+lever's address, and gives it back at a new pairing. A lever that calls the
+component it is already paired with ends in *failed*, and the old pairing goes on: forget first.
+`rm forget` drops the bond here only: the
 component knows the lever by its address and gives it the same slot at the next
 pairing, so no slot is lost. The join is the RadiANT one (the
 description, then Request Control). A press is an INPUT (`0x08`) write

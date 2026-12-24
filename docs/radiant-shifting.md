@@ -382,6 +382,12 @@ condition of rule 5.
      up until both are released: neither shifts the rear. If the first was
      released before the second arrived, they are two separate inputs.
    - The window is timed at the gear changer that holds the entry.
+   - A lever whose buttons also pair (two held together,
+     [dual-radio](radiant-dual-radio.md) section 5.5) holds back a second press
+     while another button is down. It does not do so with its own *harder* and
+     *easier* when it has no front button, within 0.2 s, or this chord could not
+     come from one lever. A chord a rider maps to two **other** buttons of one such
+     lever does not work: the second press arrives too late.
 6. **Auxiliary functions** change nothing. They become events.
 
 ### 3.6 The primary: one lever, two gear changers
@@ -508,11 +514,14 @@ a shell stays for factory pairing.
 
 **The steps:**
 
-1. **The front.** Hold its button (or use its configuration app, which
-   sends *Open Pairing Window* 2): it opens its **configuration window**
+1. **The front.** Hold its button for 3 s, let go, and press it once more briefly
+   (owner ruling 118, 2026-12-23; until then the hold did it). The hold opens the
+   window for a lever, as at every component, and the short press changes it. Or
+   use its configuration app, which sends *Open Pairing Window* 2. The front opens its **configuration window**
    (page 60 byte 3 window 2) for 60 s and shows *pairing open, app*. The
    action confirms *stationary* at the front (actuator section 12.9).
-2. **The rear.** Hold its button. It confirms *stationary*, and refuses at
+2. **The rear.** The same: hold 3 s, let go, one short press. Another short press
+   stops it. It confirms *stationary*, and refuses at
    once (*not stationary*) if its activity state is still not *stationary*
    (a source says *active*): grouping is configuration, never done while
    riding. Otherwise it runs a controller's pairing action (actuator
@@ -1126,9 +1135,10 @@ The lever gets a *rider remote* slot and the default map applies. Nothing
 else is needed to ride when the defaults give each control an assignment
 (section 3.5). The gear changer says so: see *Feedback* below.
 
-**Grouping two gear changers** (a front and a rear derailleur): open the
-window on one, then hold the button of the other until it shows *joined*.
-A gear changer whose button is held looks for another's open window for 2 s
+**Grouping two gear changers** (a front and a rear derailleur): hold the button of
+one for 3 s, which opens the window for a lever, and press it once more briefly,
+which changes that to the grouping (owner ruling 118, 2026-12-23). Then the same at
+the other. A gear changer that can be either looks for another's open window for 2 s
 first, and opens its own only if it finds none.
 The one whose window was open becomes the member, and the other its
 primary, if it has that function. If neither has it, the two are grouped
@@ -1145,6 +1155,9 @@ window (owner ruling 20): section 3.6.1.
   group with the other gear changer included (section 3.6.1); a lever that is told
   to forget frees its own slot first. A full table refuses a new lever with *Controllers full*.
   It never evicts one (owner ruling).
+- **A lever's new pairing replaces its old one**, at a lever with room for several
+  the oldest when it is full, once the new one is complete (owner rulings 119 and
+  120, 2026-12-23; [dual-radio](radiant-dual-radio.md) section 5.5).
 - **Pairings persist** through sleep, a flat battery and a battery swap, on
   both sides.
 - **A lever may hold several pairings** (two at least: one for each gear

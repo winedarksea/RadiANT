@@ -467,9 +467,15 @@ route that uses one. The RadiANT message bytes and timers are in
 | At the component | Effect |
 |---|---|
 | Hold 3 s | Opens the window for a **remote** |
-| Short press while that window is open | Changes it to a window for an **app**, a head unit or a coordinator. Another short press closes it |
+| Short press while that window is open | Changes it to a window for an **app**, a head unit or a coordinator. In a gear changer that groups by buttons it starts the grouping of the front and the rear instead ([shifting](radiant-shifting.md) section 3.6.1). Another short press closes it |
 | Short press while *joined* still shows (10 s) | **Undoes** that pairing: the wrong remote joined |
 | Hold 10 s | Removes **every** controller. It shows its own signal first, and letting go before 10 s cancels |
+
+**The first hold is for a remote, in every kind** (owner ruling 118, 2026-12-23):
+levers are paired more often than two gear changers are grouped. A short press is
+one of 40 ms to 1 s. It does nothing when no window is open. The reference firmware
+builds the hold and both short presses that follow it; it does not build the undo
+while *joined* shows.
 
 **The 10 s hold** (owner ruling 114, 2026-12-23). A component with a button
 **should** offer it: without it a rider whose table is full needs an app.
@@ -502,8 +508,7 @@ getting a new battery is never that action: it would open a window to
 whoever is near at every battery change.
 
 **Every remote has a pairing action, and the maker chooses it** (owner ruling
-2026-12-15). The manual says what it is. A remote may already drive another
-component, so pairing it with a derailleur should not drop the post:
+2026-12-15). The manual says what it is:
 
 - **Best: a pairing button, or two buttons held together.** It sends no
   input. With two buttons, the remote holds back a press that starts while
@@ -514,6 +519,31 @@ component, so pairing it with a derailleur should not drop the post:
   after 3 s at the latest, so a hold that repeats shifts does not run on.
 
 The remote then stays ready for 30 s, and stops.
+
+**The buttons of the reference levers** (owner ruling 119, 2026-12-23):
+
+| Held | Two or more buttons: two together | One button |
+|---|---|---|
+| 3 s | Ready to pair | Ready to pair, when it has no pairing. Otherwise only *released* |
+| 12 s | That ends, and the light warns. Letting go from here forgets nothing | |
+| 15 s | Forgets its pairing | Ready to pair, when it has a pairing |
+
+- **The new pairing replaces the old one, and only once it is complete.** When
+  nothing pairs within the 30 s, or it fails, the old pairing stays and works. A
+  lever with room for several gives the new one an empty place first, and when it is
+  full replaces the pairing made longest ago (owner ruling 120).
+- **The old component is asked to free its slot after that**, as when the remote is
+  told to forget (below).
+- One button of several, held alone, never pairs.
+- The first of the two buttons may still have acted once. Its *released* follows
+  0.2 s after the second button went down.
+- A second press less than 1 s after the first, with the first still down, waits
+  until one of them is let go. After 0.2 s together the two are the combination, and
+  the second press is dropped. A press alone never waits. The exception is a lever that can give
+  the chord by itself, one *harder* and one *easier* button and no front button
+  ([shifting](radiant-shifting.md) section 3.5): a second press within 0.2 s goes at
+  once there, as the chord needs. Pairing with these two buttons therefore gives a front
+  shift, or one shift each way, first.
 
 **What the rider sees.** Every component, and every remote with a light,
 shows these states apart. With one light of one colour they **should** be:
@@ -529,7 +559,9 @@ shows these states apart. With one light of one colour they **should** be:
 | Held for 7 s: let go, or every controller goes | On, with a short gap twice a second |
 | Every controller removed | Two long flashes |
 
-A remote with no light relies on the component's.
+A remote with no light relies on the component's. The reference lever shows *pairing
+open, remote* while it is ready, then *joined* or *failed* (a full table too), the
+warning, and *every controller removed* when it forgot.
 
 **How the parts find each other:**
 
@@ -584,15 +616,18 @@ transmit power while pairing, so that only parts within a few metres meet.
 
 - **Reconnecting is not pairing.** A bonded remote advertises without *ready
   to pair*, and the component connects only to remotes it knows.
-- **A full table refuses**, on both sides. Neither part drops a pairing to
-  make room.
+- **A full component refuses.** It never drops a controller to make room.
+- **A full lever replaces its oldest pairing** (owner ruling 120, 2026-12-23; levers
+  only). Until then it refused too.
 - **Pairing the same remote again.** On BLE the bond's identity address
   shows it is the same remote, and the new pairing replaces its slot. On
   RadiANT the remote's fixed identity is only declared, so it replaces
   nothing: the remote removes its old slot itself, with `Remove Controller`
   sent on that slot under the old key (every role may remove its own
   slot), or an app or the 10 s hold removes it
-  ([radiant-actuator.md](radiant-actuator.md) section 28.1.6).
+  ([radiant-actuator.md](radiant-actuator.md) section 28.1.6). It does so after
+  the new slot is confirmed, so for a moment it has two. A table with no free slot
+  refuses it, and the old pairing goes on.
 - **A remote told to forget** a component **should** first ask it to free the
   slot, for 2 to 3 s, and forget it in every case (owner ruling 114,
   2026-12-23). It says which of the two happened when it can. Else each time it

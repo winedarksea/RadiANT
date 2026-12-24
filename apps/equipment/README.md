@@ -205,7 +205,7 @@ link overlay. The rear is the pairer, as a controller is (actuator 28.1):
 
 | Button | Shell | Front (device 4) | Rear (device 3) |
 | --- | --- | --- | --- |
-| hold 3 s | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would, and only then removes its old slot |
+| hold 3 s, then a short press | `eq gear pair` | opens its configuration (app) window for 60 s | confirms stationary, then looks for a gear changer's app window for 30 s on channel 1 (proximity bin `EQUIPMENT_SHIFTING_PAIR_PROX_BIN`, power `EQUIPMENT_SHIFTING_PAIR_TX_LEVEL`), pairs, sends Request Control, and makes its slot the coordinator slot with Set Controller Role; stores it as `eq gear member` would, and only then removes its old slot |
 
 Front first, then the rear; `eq gear pair stop` on the rear ends a grouping
 under way (its old grouping goes on, and the attempt's slot is removed); it
@@ -217,7 +217,7 @@ keys*, *joining*, *grouped* (member, slot), *failed*, *failed: no window
 found*, *table full* or *refused: not stationary*; on the front *joined,
 the primary's slot is N* or *the window ended, no primary joined*. The front ends its
 window itself 10 s after a key exchange that went silent (owner ruling 112); to try
-again, hold both buttons.
+again, do both buttons again.
 
 The new grouping is confirmed first, and the old one removed only after it
 (owner ruling 105). A grouping that fails leaves the old one working: both
@@ -295,24 +295,26 @@ shows the rear listened to, the lock and the rears skipped.
 
 ## The button, the light and a reset of the pairings
 
-`EQUIPMENT_BUTTON` (`src/eq_button.c`, `src/eq_hold.c`; on in the `.conf` of the
+`EQUIPMENT_BUTTON` (`src/eq_button.c`, `apps/common/eq_hold.c`; on in the `.conf` of the
 Feather and of the nRF52840 and nRF54L15 DKs) uses the board's first button (alias
 `sw0`) and, if there is one, its first light (`led0`), for every kind
-(`docs/radiant-dual-radio.md` 5.5, owner ruling 114):
+(`docs/radiant-dual-radio.md` 5.5, owner rulings 114 and 118):
 
 | Held for | What happens | Light |
 | --- | --- | --- |
-| 3 s | The pairing action: a window for a remote (`eq pair remote`), or `eq gear pair` in a gear changer built with `EQUIPMENT_SHIFTING_BUTTON_PAIR` | slow blink (remote); double blink once a second (app window, grouping) |
+| 3 s | The window for a remote (`eq pair remote`), in every kind | slow blink |
+| a short press while that window is open | The window for an app (`eq pair app`), or `eq gear pair` in a gear changer built with `EQUIPMENT_SHIFTING_BUTTON_PAIR` | double blink once a second |
+| another short press | Closes it, or stops the grouping | off |
 | 7 s | What the hold itself began ends again. Letting go from here on changes nothing | on, with a short gap twice a second |
 | 10 s | Every pairing is removed | two long flashes; a fast blink for 3 s when it was refused or could not be stored |
 
-The button wins: at 3 s its window replaces an open one of the other type (an app's for
-a remote's, or the reverse), and at 7 s it closes. A window of its own type, or a
-grouping, that was under way before the hold goes on.
+The button wins: at 3 s its window replaces an app's window, or a grouping under way,
+and at 7 s it closes. A window for a remote that was open before the hold goes on.
 
-A gear changer that groups by buttons has no 3 s hold for a lever: `eq pair remote`
-or an app opens that window. A button that is down at power-on does nothing until it
-has been let go. The short presses of 5.5 are not built. The Pro Micro has no button.
+A short press is one of 40 ms to 1 s; with nothing open it does nothing. A button that
+is down at power-on does nothing until it has been let go. The other short press of
+5.5, *undo* while *joined* shows, is not built, and neither is the *joined* light. The
+Pro Micro has no button.
 
 `eq forget` does what the 10 s do, on every board. Both are refused while a source
 says that the bike is ridden, or while the component moves (*stationary*, the rule
@@ -344,8 +346,8 @@ remote that was heard and is silent still counts: the post extends and the shock
 30 s later, also after a power cycle. A fan still stops after its last remote is
 removed.
 
-After a reset of the rear or of the front, group the two again (hold both buttons for
-3 s). The rear's old slot stays in the front's table until the front is reset too.
+After a reset of the rear or of the front, group the two again (on each: hold for 3 s,
+then a short press; the front first). The rear's old slot stays in the front's table until the front is reset too.
 
 ## Work items and their stack
 

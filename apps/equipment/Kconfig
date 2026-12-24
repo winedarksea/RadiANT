@@ -224,8 +224,9 @@ config EQUIPMENT_BUTTON
 	depends on GPIO && $(dt_alias_enabled,sw0)
 	help
 	  The button is the devicetree alias sw0, the light led0 (optional).
-	  Held for 3 s it starts the kind's pairing action: a window for a
-	  remote, or `eq gear pair` in a gear changer that groups by buttons.
+	  Held for 3 s it opens a window for a remote. A short press then
+	  changes that to a window for an app, or to `eq gear pair` in a gear
+	  changer that groups by buttons, and another one ends it.
 	  Held on, the light warns from 7 s, and letting go then changes
 	  nothing. At 10 s every pairing is removed (src/eq_reset.c,
 	  docs/radiant-dual-radio.md 5.5). The .conf of a board with a button

@@ -124,7 +124,8 @@ config EQUIPMENT_SHIFTING_BUTTON_PAIR
 	depends on EQUIPMENT_SHIFTING_LINK && RADIANT_ACT_PAIRING
 	help
 	  docs/radiant-shifting.md 3.6.1 (src/eq_gpair.c). `eq gear pair` on
-	  the front (its button held) opens its configuration window; then
+	  the front (its button held for 3 s, then pressed once briefly)
+	  opens its configuration window; then
 	  `eq gear pair` on the rear runs a controller's pairing action
 	  (actuator 28.1.2) on channel 1 with proximity search: it takes a
 	  configuration app slot on the front, confirms it with Request
