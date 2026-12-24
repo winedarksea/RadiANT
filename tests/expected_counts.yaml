@@ -199,7 +199,8 @@
 # remote.radio.one_button (owner rulings 119 and 120).
 # 2026-12-24 (wip/ec-11o): 113, equipment.lossy (a pairing, the join and a grouping with frames lost).
 # 2026-12-24 (wip/mod-1a): 114, radiant.spectrum_ref (the BLE reference frame of spectrum_tx).
-min_scenarios: 114
+# 2026-12-24 (wip/mod-1e): 115, radiant.phy62xx_store (the PB-03F light's flash writer).
+min_scenarios: 115
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -922,7 +923,8 @@ min_scenarios: 114
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +139: +8 in each of the 16 radiant.unit builds, +11 in
 # bike_light.clock: 35395 + 139.
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): 35534 + 16 + 2.
-min_testcases: 35552
+# 2026-12-24 (wip/mod-1e): radiant.phy62xx_store 11 (new): 35552 + 11.
+min_testcases: 35563
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1868,6 +1870,9 @@ min_cases.radiant.fan_sink: 38
 # radiant.spectrum_ref (2026-12-24, wip/mod-1a): radiant/tests/spectrum_ref - the BLE
 # reference frame both spectrum_tx images send: channel index, whitening, the bytes.
 min_cases.radiant.spectrum_ref: 4
+# radiant.phy62xx_store (2026-12-24, wip/mod-1e): radiant/tests/phy62xx_store - the PB-03F
+# light's last mode in flash, against a model of the controller and the chip. 11 cases.
+min_cases.radiant.phy62xx_store: 11
 # radiant.act_motion (2026-12-19, bluefin p5r, wip/ec-5r): radiant/tests/act_motion -
 # the motion in flight under the lock, a fault and a low battery: a shift finishes,
 # a tire change stops, and the manufacturer's radiant_act_motion_policy overrides

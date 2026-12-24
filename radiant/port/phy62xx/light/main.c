@@ -47,6 +47,7 @@
 #include "light_glue.h"
 #include "light_last.h"
 #include "light_slot.h"
+#include "light_wake.h"
 
 #define LIGHT_CH  0u
 #define SHARED_CH 1u
@@ -121,6 +122,7 @@ static enum {
 	OFF_STORE,   /* the mode to wake up in is written */
 	OFF_BUTTON,  /* until the button is up: then the chip goes off */
 } off;
+static bool off_wake; /* pressed again meanwhile: a restart, not off */
 static bool light_closed;         /* EVENT_CHANNEL_CLOSED on 0x23 */
 static radiant_time_t radio_seen; /* the radio reported something */
 
@@ -626,9 +628,12 @@ static void off_step(uint32_t ms, bool stored)
 		}
 		break;
 	default:
-		if (light_button_is_up(&button)) {
+		if (off_wake || light_button_is_up(&button)) {
 			(void)radiant_radio_disable();
 			phy62xx_uart_flush();
+			if (off_wake) {
+				phy62xx_reset();
+			}
 #if HAVE_BUTTON
 			phy62xx_power_off(LIGHT_BUTTON_GPIO, LIGHT_BUTTON_ACTIVE_LOW);
 #endif
@@ -691,6 +696,7 @@ static void house(radiant_time_t now)
 	e = light_button_look(&button, ms, button_down(ms));
 	stored = last_step(ms);
 	if (off != OFF_NO) {
+		off_wake = off_wake || light_wake_pressed(&button, e);
 		off_step(ms, stored);
 	} else if (e == LIGHT_BUTTON_PRESS) {
 		button_press();
