@@ -155,6 +155,19 @@ ZTEST(eq_button, test_short_presses)
 	second_open();
 }
 
+#if defined(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR)
+/* What `eq gear pair` and `eq pair app` do, without the button: the window for a remote
+ * that was open is closed (a grouping beside it failed 2 of 3 times, bench 2026-12-23). */
+ZTEST(eq_button, test_the_second_closes_the_window_itself)
+{
+	zassert_ok(radiant_act_open_window(&eq_lock()->core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	eq_unlock();
+	zassert_ok(eq_kind.second(true));
+	second_open();
+}
+#endif
+
 /* The hold wins over the second window, and its 7 s close what it opened. */
 ZTEST(eq_button, test_hold_replaces_the_second)
 {

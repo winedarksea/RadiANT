@@ -154,11 +154,7 @@ static int next_window(void)
 	}
 	eq_unlock();
 	if (window == RADIANT_ACT_WINDOW_REMOTE) {
-		rc = eq_kind.second(true);
-		if (rc == 0 && second_runs()) {
-			window_close();         /* the front's own replaced it */
-		}
-		return rc;
+		return eq_kind.second(true);    /* its own replaces this window */
 	}
 	if (window == RADIANT_ACT_WINDOW_APP) {
 		if (eq_kind.second != NULL) {
@@ -186,12 +182,35 @@ static void light(int64_t now)
 	}
 }
 
+/* What the looks saw, for a bench: a hold that did nothing was let go early, was no
+ * press, or had a gap. */
+static void log_look(int64_t now, bool down)
+{
+	static bool was;
+	static int64_t down_t;
+
+	if (down && !was) {
+		down_t = now;
+		LOG_INF("button: down");
+	} else if (!down && was) {
+		LOG_INF("button: up after %d ms", (int)(now - down_t));
+	}
+	was = down;
+	if (hold.gap_ms != 0u) {
+		LOG_INF("button: nobody looked for %u ms, the hold counts again", hold.gap_ms);
+		hold.gap_ms = 0u;
+	}
+}
+
 static void button_fn(struct k_work *w)
 {
 	int64_t now = k_uptime_get();
+	bool down = gpio_pin_get_dt(&button) > 0;
+	enum eq_hold_do what = eq_hold_step(&hold, now, down);
 
 	ARG_UNUSED(w);
-	switch (eq_hold_step(&hold, now, gpio_pin_get_dt(&button) > 0)) {
+	log_look(now, down);
+	switch (what) {
 	case EQ_HOLD_PAIR:
 		if (pair_start() != 0) {
 			show(EQ_LIGHT_FAILED);

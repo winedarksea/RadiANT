@@ -111,6 +111,7 @@ ZTEST(eq_hold, test_a_gap_starts_again)
 	look(200, true);
 	zassert_equal(n[EQ_HOLD_RESET], 1);
 	zassert_equal(n[EQ_HOLD_PAIR], 1, "once a hold");
+	zassert_equal(h.gap_ms, EQ_HOLD_GAP_MS + 1 + LOOK, "for the log");
 	look(100, false);
 	look(3100, true);
 	zassert_equal(n[EQ_HOLD_PAIR], 2, "a new one pairs again");

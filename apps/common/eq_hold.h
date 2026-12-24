@@ -64,6 +64,8 @@ struct eq_hold {
 	uint8_t stage;          /* of this press: the last enum reached */
 	int64_t t0;
 	int64_t seen_t;         /* the last look */
+	uint32_t gap_ms;        /* the gap that started the time again, for a log; the
+				 * caller sets it back to 0 */
 };
 
 void eq_hold_init(struct eq_hold *h, struct eq_hold_times times);

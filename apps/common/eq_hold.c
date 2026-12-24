@@ -30,7 +30,8 @@ static uint8_t next_stage(const struct eq_hold *h, int64_t held)
 
 enum eq_hold_do eq_hold_step(struct eq_hold *h, int64_t now, bool down)
 {
-	bool gap = now - h->seen_t > EQ_HOLD_GAP_MS;
+	int64_t since = now - h->seen_t;
+	bool gap = since > EQ_HOLD_GAP_MS;
 	uint8_t was = h->stage;
 	int64_t held = now - h->t0;
 	bool pressed;
@@ -62,6 +63,7 @@ enum eq_hold_do eq_hold_step(struct eq_hold *h, int64_t now, bool down)
 		return EQ_HOLD_NOTHING;
 	}
 	if (gap) {
+		h->gap_ms = (uint32_t)since;
 		h->gapped = true;
 		h->t0 = now;
 		h->stage = EQ_HOLD_NOTHING;

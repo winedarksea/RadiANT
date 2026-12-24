@@ -2778,8 +2778,8 @@ static void gp_fn(struct k_work *w)
 static uint8_t gp_test;         /* EQ_GPAIR_TEST_*, for the next one */
 #endif
 
-/* The rear's button (`eq gear pair`): confirm stationary, hold the old
- * grouping's link, and start. */
+/* The rear's short press and `eq gear pair`: confirm stationary, hold the old
+ * grouping's link, close a window open here, and start. */
 static int gp_start(void)
 {
 	struct eq_gpair_old old;
@@ -2824,6 +2824,9 @@ static int gp_start(void)
 	rc = eq_gpair_start(&gp, now, scalar, radiant_act_activity(&g->core),
 			    fwd_have ? &old : NULL, fwd_persist, NULL);
 	if (rc == 0) {
+		/* with one for a remote open here, 2 of 3 groupings failed (bench,
+		 * 2026-12-23) */
+		radiant_act_close_window(&g->core, now);
 		gp_left_load(&left, false);
 		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
 		radiant_sec_wipe(&left, sizeof(left));
@@ -2845,6 +2848,7 @@ static int gp_start(void)
 	(void)k_mutex_unlock(&gp_mutex);
 	memset(&old, 0, sizeof(old));
 	memset(scalar, 0, sizeof(scalar));
+	eq_kick();
 	(void)k_work_submit(&gp_work);
 	return rc;
 }
