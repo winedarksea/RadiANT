@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pairing, join and grouping with frames lost both ways. Reached by the ztest job's
+# `-T app/apps/equipment/tests`.
+tests:
+  equipment.lossy:
+    timeout: 300
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - equipment
