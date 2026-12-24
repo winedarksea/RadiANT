@@ -193,7 +193,9 @@
 # CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16).
 # 2026-12-23 (cassandra e11j_full, wip/ec-11j): 106, equipment.reset (owner ruling 114: every
 # pairing removed at the component).
-min_scenarios: 106
+# 2026-12-23 (cassandra e11j_full3, wip/ec-11j): 109, equipment.queue.front, .rear and .aero (a state
+# event is never lost to pages while the system work queue is busy).
+min_scenarios: 109
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -890,7 +892,9 @@ min_scenarios: 106
 # 2026-12-23 (cassandra e11j_full, wip/ec-11j): owner ruling 114, equipment.reset 9 (new),
 # radiant.act +3 in both scenarios, equipment.fwd +3, remote.link +5, remote.radio +3 in both,
 # remote.multi +1: 35199 + 30.
-min_testcases: 35229
+# 2026-12-23 (cassandra e11j_full3, wip/ec-11j): the bench's faults, equipment.queue 5, 4 and 2 (new),
+# equipment.reset +3, radiant.act +2 in both scenarios, remote.link +1: 35229 + 19.
+min_testcases: 35248
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1687,7 +1691,8 @@ min_cases.radiant.ftms: 34
 # 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
 # 2026-12-22 (wip/ec-10a): +2, a confirmed slot and its description are stored, not a press.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, a reset of a full table, a root that cannot be written, in use.
-min_cases.radiant.act: 68
+# 2026-12-23 (wip/ec-11j): +2, the answer to a slot's own removal goes again; a forced reset.
+min_cases.radiant.act: 70
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1700,7 +1705,8 @@ min_cases.radiant.act: 68
 # 2026-12-22 (wip/ec-9r): +2, key frames keep a pairing candidate (10 s at most), the 9.5 s answer wait.
 # 2026-12-22 (wip/ec-10a): +2, as radiant.act.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as radiant.act.
-min_cases.radiant.act.production_queues: 67
+# 2026-12-23 (wip/ec-11j): +2, as radiant.act.
+min_cases.radiant.act.production_queues: 69
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -2273,7 +2279,14 @@ min_cases.equipment.restart: 11
 # equipment.reset (2026-12-23, wip/ec-11j, owner ruling 114): src/eq_reset.c on a store in RAM -
 # what goes and what stays, a power cut and a failed write at every write, refused in use - and
 # src/eq_hold.c: 3, 7 and 10 s, a stuck button, the light.
-min_cases.equipment.reset: 9
+# 2026-12-23 (wip/ec-11j): +3, a start that tries again, one that cannot write, a mark that cannot go.
+min_cases.equipment.reset: 12
+# equipment.queue.* (2026-12-23, wip/ec-11j): kind_shifting.c and kind_aero.c on a fake radio with a
+# busy system work queue and 0 to 40 pages before a close, a loss or the end of a transfer; and
+# eq_evq.c with any mix of events.
+min_cases.equipment.queue.front: 5
+min_cases.equipment.queue.rear: 4
+min_cases.equipment.queue.aero: 2
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2291,7 +2304,8 @@ min_cases.equipment.reset: 9
 # 2026-12-23 (wip/ec-11f): +6, an input nobody answers asks for page 48 (a cold restart, a hold
 # across it, answers that cost nothing, a lost answer, a forged page 48, the limit of the asks).
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +5, a forgotten pairing frees its slot: in and out of range, 20 times.
-min_cases.remote.link: 38
+# 2026-12-23 (wip/ec-11j): +1, the first answers to the removal lost.
+min_cases.remote.link: 39
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
