@@ -629,8 +629,26 @@ void radiant_act_state_page_changed(struct radiant_act_core *c)
 	c->seq = (uint8_t)((c->seq + 1u) & 0x0Fu);
 }
 
+static bool role_rides(uint8_t role);
+
+/* There is a controller to lose: one that is paired, may command motion while
+ * riding, and has been heard since it was paired (owner rulings 115 and 121). */
+static bool can_lose_one(const struct radiant_act_core *c)
+{
+	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
+		const struct radiant_act_slot *s = &c->slots[i];
+
+		if (s->used && s->heard && role_rides(s->role)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* *Safe position after T* is declared, and T has passed with no controller
- * whose role may command motion heard (9). */
+ * whose role may command motion heard (9). With none to lose nothing moves,
+ * except for a kind with comm_loss_once_heard: what a remote started there
+ * must stop when that remote is removed. */
 static bool comm_loss_due(const struct radiant_act_core *c)
 {
 	int64_t t;
@@ -638,26 +656,17 @@ static bool comm_loss_due(const struct radiant_act_core *c)
 	return param_or(c, RADIANT_ACT_P_COMM_LOSS_BEHAVIOUR, 0) ==
 		       ST(COMM_SAFE_AFTER_T) &&
 	       radiant_act_param(c, RADIANT_ACT_P_COMM_LOSS_T, &t) &&
-	       t != 0xFFFF && c->now - c->last_rider_heard >= 1000 * t;
+	       t != 0xFFFF && c->now - c->last_rider_heard >= 1000 * t &&
+	       ((c->kind != NULL && c->kind->comm_loss_once_heard) ||
+		can_lose_one(c));
 }
 
-/* Power-up, or a reset of the pairings. For a kind with comm_loss_once_heard
- * (owner ruling 91), and for every kind after such a reset (owner ruling 115),
- * there is nothing to act on until a controller is heard. */
+/* Power-up, or a reset of the pairings: nothing to act on, or for a kind with
+ * comm_loss_once_heard nothing to act on until a controller is heard (owner
+ * ruling 91). */
 static void comm_loss_power_up(struct radiant_act_core *c)
 {
-	c->comm_loss_acted = c->comm_loss_wait ||
-			     (c->kind != NULL && c->kind->comm_loss_once_heard);
-}
-
-/* A controller whose role may command motion is heard: the rule runs again. */
-static void comm_loss_rearm(struct radiant_act_core *c)
-{
-	c->comm_loss_acted = false;
-	if (c->comm_loss_wait) {
-		c->comm_loss_wait = false;
-		nvm(c, RADIANT_ACT_NVM_COMM_LOSS_WAIT, 0);
-	}
+	c->comm_loss_acted = c->kind != NULL && c->kind->comm_loss_once_heard;
 }
 
 bool radiant_act_left_fallback(struct radiant_act_core *c)
@@ -1101,6 +1110,12 @@ static enum verdict permission(uint8_t role, uint8_t cls)
 	default: /* observer, and any unknown role */
 		return cls == CLS(QUERY) ? V_PUBLIC : V_NO;
 	}
+}
+
+/* 9: this role may command motion while riding, so its loss counts. */
+static bool role_rides(uint8_t role)
+{
+	return permission(role, CLS(MOTION)) == V_YES;
 }
 
 static uint8_t rank_of(struct radiant_act_core *c, uint8_t slot,
@@ -2037,6 +2052,9 @@ static bool core_handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 			set_rs(c, p, ST(REJECTED), R(CONTROLLERS_FULL));
 			return true;
 		}
+		if (!role_rides(was)) {
+			s->heard = false; /* not yet as one that may move it */
+		}
 		c->state_rev++;
 		nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
@@ -2105,17 +2123,23 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 		 * (owner ruling 2026-12-19): a bridge driving a fan from a
 		 * head-unit slot holds it as a rider remote would. */
 		if (p->rank == RADIANT_ACT_RANK_RIDER ||
-		    permission(s->role, CLS(MOTION)) == V_YES) {
+		    role_rides(s->role)) {
 			c->last_rider_heard = c->now;
+			if (!s->heard) {
+				s->heard = true;
+				if (!s->pending) { /* else stored confirmed */
+					nvm(c, RADIANT_ACT_NVM_SLOT, slot_index);
+				}
+			}
 			/* 9: *at fallback* is a current state, and the timer
 			 * that set it runs again from here; a critical battery
 			 * keeps it (owner ruling 43: no command, STOP
 			 * included, overrides it) */
 			if (!c->at_fallback) {
-				comm_loss_rearm(c);
+				c->comm_loss_acted = false;
 			} else if (!radiant_act_battery_critical(c)) {
 				c->at_fallback = false;
-				comm_loss_rearm(c);
+				c->comm_loss_acted = false;
 				radiant_act_state_page_changed(c);
 			}
 		}
@@ -6064,11 +6088,8 @@ int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now, boo
 		c->removed_key_valid = false;
 	}
 	c->has_config_holder = false;
-	/* no controller is late that is not there: the component stays as it is
-	 * (owner ruling 115). Always written: an earlier try may have failed */
+	/* as at power-up: no controller is late that is not there */
 	c->last_rider_heard = c->now;
-	c->comm_loss_wait = true;
-	nvm(c, RADIANT_ACT_NVM_COMM_LOSS_WAIT, 0);
 	comm_loss_power_up(c);
 	radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
 	return rc;
@@ -6309,7 +6330,6 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	c->window_until = NEVER;
 	c->awake_until = NEVER;
 	c->last_rider_heard = now;
-	c->comm_loss_wait = cfg->comm_loss_wait;
 	comm_loss_power_up(c);
 	radiant_act_rate_reset(&c->rate);
 	c->s28.x_auth = cfg->x_auth;

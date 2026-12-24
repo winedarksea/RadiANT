@@ -224,6 +224,41 @@ static void pair_one(uint8_t id, bool radiant_slot)
 	zassert_true(got >= 0, "%d", got);
 }
 
+/* A remote over BLE, not heard yet. */
+static uint8_t pair_ble(uint8_t id)
+{
+	const uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, id };
+	int slot;
+
+	(void)eq_lock();
+	zassert_ok(radiant_act_open_window(&glue.core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	slot = radiant_act_ble_pair(&glue.core, eq_now(), addr);
+	eq_unlock();
+	zassert_true(slot >= 0, "%d", slot);
+	return (uint8_t)slot;
+}
+
+static void ble_command(uint8_t slot, const uint8_t *body, size_t len)
+{
+	struct radiant_act_proc *p;
+	uint8_t state;
+	uint8_t cp;
+
+	(void)eq_lock();
+	p = radiant_act_ble_command(&glue.core, eq_now(), slot, body, len, &cp);
+	state = p != NULL ? p->state : 0xFFu;
+	eq_unlock();
+	zassert_equal(state, RADIANT_ACT_COMPLETED, "%u", state);
+}
+
+static void hear(uint8_t slot)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+
+	ble_command(slot, request, sizeof(request));
+}
+
 static struct eq_nvm_xauth xauth(void)
 {
 	struct eq_nvm_xauth x;
@@ -267,15 +302,13 @@ static void full(void)
 static bool all_there(void)
 {
 	return radiant_act_used_slots(&glue.core) == 8u && partner &&
-	       glue.core.map_used == 1u && find("eq/gfwd") >= 0 &&
-	       !glue.core.comm_loss_wait && find("eq/clwait") < 0;
+	       glue.core.map_used == 1u && find("eq/gfwd") >= 0;
 }
 
 static bool all_gone(void)
 {
 	return radiant_act_used_slots(&glue.core) == 0u && !partner &&
-	       glue.core.map_used == 0u && find("eq/gfwd") < 0 && find("eq/reset") < 0 &&
-	       glue.core.comm_loss_wait && find("eq/clwait") >= 0;
+	       glue.core.map_used == 0u && find("eq/gfwd") < 0 && find("eq/reset") < 0;
 }
 
 static void own_stays(void)
@@ -506,45 +539,152 @@ static bool falls_back(void)
 	return fell;
 }
 
+/* ... now, and after a start from the store. */
+static bool falls_back_ever(void)
+{
+	bool fell = falls_back();
+
+	boot();
+	zassert_equal(falls_back(), fell, "not the same after a restart");
+	boot();
+	return fell;
+}
+
+/* A new component: nothing stored. */
+static void blank(void)
+{
+	memset(recs, 0, sizeof(recs));
+	boot();
+}
+
 /* Owner ruling 115: after a reset the component stays as it is when T passes, and
- * after a restart, also with a remote that is paired and not heard yet. Heard, the
- * record goes, and T counts again. */
+ * after a restart, also with a remote that is paired and not heard yet. Heard, T
+ * counts again. */
 ZTEST(eq_reset, test_stays_put_until_a_controller_is_heard)
 {
-	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
-	static const uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, 1 };
-	uint8_t cp;
-	int slot;
+	uint8_t slot;
 
-	full();
-	zassert_true(falls_back(), "without a reset T counts from the start");
-	full();
+	blank();
+	hear(pair_ble(1));
+	zassert_true(falls_back_ever(), "paired, heard and silent");
 	zassert_ok(eq_reset(false));
-	zassert_false(falls_back());
-	boot();
 	zassert_true(all_gone());
-	zassert_false(falls_back(), "after a restart");
+	zassert_false(falls_back_ever());
 
-	boot();
-	pair_one(1, true);
-	boot();
+	slot = pair_ble(1);
+	zassert_false(falls_back_ever(), "paired, not heard");
 	zassert_equal(radiant_act_used_slots(&glue.core), 1);
-	zassert_false(falls_back(), "paired, not heard");
+	hear(slot);
+	zassert_true(falls_back_ever(), "heard: T counts again");
+}
 
-	boot();
-	(void)eq_lock();
-	zassert_ok(radiant_act_open_window(&glue.core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
-					   RADIANT_ACT_LOCAL));
-	slot = radiant_act_ble_pair(&glue.core, eq_now(), addr);
-	zassert_true(slot >= 0, "%d", slot);
-	zassert_not_null(radiant_act_ble_command(&glue.core, eq_now(), (uint8_t)slot, request,
-						 sizeof(request), &cp));
-	eq_unlock();
+/* Owner ruling 121: a new component stays as it is too. */
+ZTEST(eq_reset, test_new_one_stays_put)
+{
+	blank();
+	zassert_false(falls_back_ever(), "never paired");
+	pair_one(1, false);
+	zassert_false(falls_back_ever(), "an app alone");
+	pair_one(2, true);
+	zassert_false(falls_back_ever(), "a remote not heard yet");
+	hear(pair_ble(3));
+	zassert_true(falls_back_ever());
+}
+
+/* Owner ruling 121: the last remote goes, by an app's Remove Controller or by its
+ * own. */
+ZTEST(eq_reset, test_last_one_removed_stays_put)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+
+	for (int how = 0; how < 2; how++) {
+		uint8_t remote;
+
+		blank();
+		remote = pair_ble(1);
+		hear(remote);
+		rm[1] = remote;
+		if (how == 0) {
+			uint8_t app;
+
+			(void)eq_lock();
+			zassert_ok(radiant_act_open_window(&glue.core, eq_now(),
+							   RADIANT_ACT_WINDOW_APP,
+							   RADIANT_ACT_LOCAL));
+			app = (uint8_t)radiant_act_ble_pair(
+				&glue.core, eq_now(),
+				(const uint8_t[6]){ 0xC0, 0xFF, 0xEE, 0, 0, 2 });
+			eq_unlock();
+			hear(app);
+			ble_command(app, rm, sizeof(rm));
+		} else {
+			ble_command(remote, rm, sizeof(rm));
+		}
+		zassert_equal(radiant_act_used_slots(&glue.core), how == 0 ? 1 : 0);
+		zassert_false(falls_back_ever(), "%d", how);
+	}
+}
+
+/* The power goes after any write of a pairing, or of a removal: the component falls
+ * back when, and only when, a remote that was heard is stored. */
+ZTEST(eq_reset, test_heard_and_power_cuts)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+	bool ends[2] = { false, false };
+
+	for (int n = 0; n <= 4; n++) {
+		uint8_t slot;
+		bool lose;
+
+		blank();
+		cut_after = n;
+		slot = pair_ble(1);
+		k_msleep(20);
+		hear(slot);
+		boot();
+		lose = glue.core.slots[slot].used && glue.core.slots[slot].heard;
+		ends[lose] = true;
+		zassert_equal(falls_back_ever(), lose, "pairing cut after %d", n);
+	}
+	zassert_true(ends[0] && ends[1], "both ends seen");
+
+	memset(ends, 0, sizeof(ends));
+	for (int n = 0; n <= 4; n++) {
+		bool there;
+
+		blank();
+		rm[1] = pair_ble(1);
+		hear(rm[1]);
+		boot();
+		hear(rm[1]);            /* a new session */
+		cut_after = n;
+		ble_command(rm[1], rm, sizeof(rm));
+		boot();
+		there = glue.core.slots[rm[1]].used;
+		ends[there] = true;
+		zassert_equal(falls_back_ever(), there, "removal cut after %d", n);
+	}
+	zassert_true(ends[0] && ends[1], "both ends seen");
+}
+
+/* Slots stored by firmware from before ruling 121: heard, for all it knows. A paired
+ * remote that stays silent after the update must not leave the post where it is. */
+ZTEST(eq_reset, test_slots_of_older_firmware)
+{
+	struct eq_nvm_slot r;
+	int i;
+
+	blank();
+	pair_one(1, true);
 	k_msleep(20);
-	zassert_true(find("eq/clwait") < 0, "heard: the record goes");
+	i = find("eq/slot/0");
+	zassert_true(i >= 0 && recs[i].len == sizeof(r));
+	memcpy(&r, recs[i].val, sizeof(r));
+	zassert_equal(r.unheard, 1);
+	r.unheard = 0;
+	memcpy(recs[i].val, &r, sizeof(r));
 	boot();
-	zassert_false(glue.core.comm_loss_wait);
-	zassert_true(falls_back(), "T counts again");
+	zassert_true(falls_back_ever());
 }
 
 ZTEST(eq_reset, test_refused_in_use)

@@ -677,6 +677,7 @@ ZTEST(eq_glue, test_pending_slot_is_freed_by_a_reset)
 	zassert_true(s >= 0);
 	eq_nvm_slot_pack(&g.core.slots[s], &rec);
 	zassert_equal(rec.pending, 1);
+	zassert_equal(rec.unheard, 1);
 	conf = rec;
 	conf.pending = 0;
 	conf.has_desc_rev = 1;
@@ -696,6 +697,34 @@ ZTEST(eq_glue, test_pending_slot_is_freed_by_a_reset)
 	zassert_equal(radiant_act_used_slots(&g.core), 1);
 	zassert_true(g.core.slots[s].desc_held);
 	zassert_equal(g.core.slots[s].desc_rev, 3);
+}
+
+/* Owner ruling 121: whether a slot was heard is stored with it, in the byte that was
+ * the record's padding. Older firmware wrote 0 there: such a slot's loss counts. */
+BUILD_ASSERT(offsetof(struct eq_nvm_slot, unheard) ==
+	     offsetof(struct eq_nvm_slot, battery_status) + 1u);
+BUILD_ASSERT(sizeof(struct eq_nvm_slot) == 112u);
+
+ZTEST(eq_glue, test_slot_heard_is_stored)
+{
+	struct eq_nvm_slot rec;
+	int s;
+
+	start(0, 0);
+	s = radiant_act_pair_radiant(&g.core, now, K_SLOT, RADIANT_ACT_ROUTE_APP,
+				     RADIANT_ACT_ROLE_RIDER, false);
+	zassert_true(s >= 0);
+	for (int heard = 0; heard < 2; heard++) {
+		g.core.slots[s].heard = heard != 0;
+		eq_nvm_slot_pack(&g.core.slots[s], &rec);
+		zassert_equal(rec.unheard, heard == 0);
+		zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+		zassert_equal(g.core.slots[s].heard, heard != 0);
+	}
+	g.core.slots[s].heard = false;
+	rec.unheard = 0;                /* older firmware */
+	zassert_ok(eq_nvm_slot_apply(&g.core, (uint8_t)s, &rec));
+	zassert_true(g.core.slots[s].heard);
 }
 
 /* The retained block: after a warm reset the session id and the counters
@@ -1478,11 +1507,15 @@ static void boot_aero(void)
 					 &ak.aero, &IO, 1000));
 }
 
-/* The element deployed at 1 s, and nothing heard until 40 s: its position. */
+/* The element deployed at 1 s, and its remote not heard until 40 s: its position. */
 static uint8_t aero_after_silence(void)
 {
 	struct radiant_act_aero_page1 p;
+	int s = radiant_act_pair_radiant(&ak.core, 1000, K_SLOT, RADIANT_ACT_ROUTE_APP,
+					 RADIANT_ACT_ROLE_RIDER, false);
 
+	zassert_true(s >= 0);
+	ak.core.slots[s].heard = true;
 	zassert_not_null(radiant_act_aero_local_move(&ak.core, 1000, 100));
 	for (int64_t t = 1100; t <= 40000; t += 100) {
 		radiant_act_advance(&ak.core, t);

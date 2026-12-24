@@ -417,6 +417,32 @@
           "notes": "heard once and then lost: T runs"
         }
       ]
+    },
+    {
+      "name": "communication loss: a fan that a remote started stops after that remote, its last, is removed",
+      "covers": ["Owner rulings 91 and 121 (2026-12-23): actuator section 9"],
+      "device": "fan-three-speed",
+      "steps": [
+        {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
+        {"do": "command", "as": "remote", "id": "on", "fields": {"opcode": "OP_MOVE_TO", "target": 100}},
+        {"do": "advance", "ms": 4000, "expect": {"state": {"speed": 100}}},
+        {
+          "do": "command",
+          "as": "remote",
+          "id": "leave",
+          "fields": {"opcode": "OP_REMOVE_CONTROLLER", "slot": "$slot:remote"},
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"speed": 0, "at_fallback": true}
+          }
+        }
+      ]
     }
   ]
 }

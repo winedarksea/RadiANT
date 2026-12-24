@@ -1309,6 +1309,7 @@ static void safe_after_5(void)
 static void r83_at_fallback(void)
 {
 	start(plain, safe_after_5);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 7);
 	fx.core.mode = ST(MODE_AUTOMATIC);
 	radiant_act_aero_inputs(&fx.core, fx.now, true);
 	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
@@ -1339,6 +1340,37 @@ ZTEST(aero_kind, test_r115_stays_after_a_reset)
 	zassert_equal(page1().position, 100, "before T");
 	advance(2000);
 	zassert_true(page1().at_fallback, "heard, then lost: the rule runs again");
+	zassert_equal(page1().position, 0);
+}
+
+/* Owner ruling 121: with no remote yet, or the last one removed by an app, the
+ * element stays where it is, after a power cycle too. One that is paired and silent
+ * since before a power loss still stows it. */
+ZTEST(aero_kind, test_r121_none_to_lose_stays)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+
+	for (int removed = 0; removed < 2; removed++) {
+		start(panel, safe_after_5);
+		if (removed != 0) {
+			rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+			zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm,
+					  sizeof(rm))->state, ST(COMPLETED));
+		}
+		zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+		for (int i = 0; i < 2; i++) {
+			advance(60000);
+			zassert_equal(page1().position, 100, "%d %d", removed, i);
+			zassert_false(page1().at_fallback);
+			radiant_act_power_loss(&fx.core, fx.now, 0);
+		}
+	}
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	radiant_act_power_loss(&fx.core, fx.now, 1);
+	advance(4500);
+	zassert_equal(page1().position, 100, "before T");
+	advance(2000);
+	zassert_true(page1().at_fallback);
 	zassert_equal(page1().position, 0);
 }
 
@@ -1436,6 +1468,7 @@ ZTEST(aero_kind, test_r88_own_control_ends_at_fallback)
 
 	/* stopped on the way there: the rider's choice of position */
 	start(plain, safe_after_5);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
 	advance(5400);
 	zassert_true(page1().at_fallback);
@@ -1466,6 +1499,7 @@ ZTEST(aero_kind, test_r88_no_effect_keeps_at_fallback)
 	zassert_true(page1().at_fallback);
 
 	start(plain, hold_after_5);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 40));
 	advance(6000);
 	zassert_true(page1().at_fallback);
@@ -1504,6 +1538,7 @@ ZTEST(aero_kind, test_r88_own_lock_ends_at_fallback)
 ZTEST(aero_kind, test_r89_battery_fallback_and_the_link)
 {
 	start(plain, safe_after_5);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	fx.core.mode = ST(MODE_AUTOMATIC);
 	radiant_act_aero_inputs(&fx.core, fx.now, true);
 	radiant_act_set_battery(&fx.core, 3);

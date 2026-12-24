@@ -755,6 +755,7 @@ ZTEST(act_susp_kind, test_r83_own_automation_ends_at_fallback)
 	struct radiant_act_susp_page1 p;
 
 	start(radiant_act_susp_config_fork, safe_after_5);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	fx.core.mode = ST(MODE_AUTOMATIC);
 	zassert_true(radiant_act_susp_automatic(&fx.core, now, LOCK, 19));
 	advance(6000, 5);
@@ -777,6 +778,7 @@ ZTEST(act_susp_kind, test_r83_own_automation_ends_at_fallback)
 	zassert_equal(p.setting, SUPPORT);
 
 	start(radiant_act_susp_config_fork, hold_fallback);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	fx.core.mode = ST(MODE_AUTOMATIC);
 	zassert_true(radiant_act_susp_automatic(&fx.core, now, LOCK, 19));
 	advance(6000, 5);
@@ -811,6 +813,39 @@ ZTEST(act_susp_kind, test_r115_stays_after_a_reset)
 	zassert_equal(fx.susp.setting, OPEN, "before T");
 	advance(1500, 5);
 	zassert_true(fx.core.at_fallback, "heard, then lost: the rule runs again");
+	zassert_equal(fx.susp.setting, SUPPORT);
+}
+
+/* Owner ruling 121: with no remote yet, or the last one removed by an app, the shock
+ * keeps its setting, after a power cycle too. One that is paired and silent since
+ * before a power loss still brings it to the fallback setting. */
+ZTEST(act_susp_kind, test_r121_none_to_lose_stays)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+
+	for (int removed = 0; removed < 2; removed++) {
+		start(radiant_act_susp_config_shock, safe_after_5);
+		fx.susp.setting = FIRM;
+		if (removed != 0) {
+			rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+			zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm,
+					  sizeof(rm))->state, ST(COMPLETED));
+		}
+		for (int i = 0; i < 2; i++) {
+			advance(60000, 50);
+			zassert_equal(fx.susp.setting, FIRM, "%d %d", removed, i);
+			zassert_false(fx.core.at_fallback);
+			radiant_act_power_loss(&fx.core, now, 0);
+			fx.susp.setting = FIRM;
+		}
+	}
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	radiant_act_power_loss(&fx.core, now, 1);
+	fx.susp.setting = FIRM;
+	advance(4500, 5);
+	zassert_equal(fx.susp.setting, FIRM, "before T");
+	advance(1500, 5);
+	zassert_true(fx.core.at_fallback);
 	zassert_equal(fx.susp.setting, SUPPORT);
 }
 

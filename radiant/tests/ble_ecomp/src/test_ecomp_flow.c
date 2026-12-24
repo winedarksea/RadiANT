@@ -508,6 +508,31 @@ ZTEST(ecomp_flow, test_racp_within_range_not_supported)
 	}
 }
 
+static void safe_after_2(struct radiant_act_config *cfg)
+{
+	cfg->comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+	cfg->comm_loss_t_s = 2;
+}
+
+/* Owner ruling 121: a remote whose bond is deleted at the component is gone: with no
+ * other, communication loss moves nothing. */
+ZTEST(ecomp_flow, test_unpaired_remote_is_none_to_lose)
+{
+	uint8_t a[6];
+
+	fx_addr(1, a);
+	for (int gone = 0; gone < 2; gone++) {
+		fx_init(safe_after_2);
+		zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
+		zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS);
+		if (gone != 0) {
+			zassert_true(radiant_act_ble_unpaired(&fx.core, fx.now, a));
+		}
+		fx_advance(5000);
+		zassert_equal(fx.core.at_fallback, gone == 0);
+	}
+}
+
 ZTEST(ecomp_flow, test_remove_controller_deletes_its_bond)
 {
 	uint8_t a1[6];

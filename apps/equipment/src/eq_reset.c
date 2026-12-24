@@ -12,8 +12,8 @@
  *   2. the core draws a new root (generation G + 1, written at once) and
  *      removes every slot. When the root cannot be written the mark goes
  *      again and every slot stays (28.2.5);
- *   3. the slots, now empty, are written, and that communication loss moves
- *      nothing until a controller is heard again (owner ruling 115);
+ *   3. the slots, now empty, are written. With none, communication loss moves
+ *      nothing (owner rulings 115 and 121);
  *   4. the kind drops its own partners (a gear changer's group);
  *   5. every bond goes (a bond is only ever a slot's, 10.2);
  *   6. the mark is deleted.

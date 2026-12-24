@@ -182,6 +182,9 @@ struct radiant_act_slot {
 	uint8_t transport;
 	uint8_t route;
 	bool pending;              /* 28.1.6: Request Control only */
+	/* heard since it was paired, in a role that may command motion while
+	 * riding: its loss counts (9, owner rulings 115 and 121). Persists */
+	bool heard;
 	bool has_key;
 	uint8_t k_slot[16];
 	uint32_t key_id;
@@ -457,8 +460,9 @@ struct radiant_act_kind_ops {
 			uint8_t policy);
 	void (*fallback)(struct radiant_act_core *c);
 	/* true: the communication-loss rule waits for the first controller
-	 * heard since power-up (the fan, owner ruling 91). false: T runs from
-	 * power-up. */
+	 * heard since power-up (the fan, owner ruling 91), and then runs also
+	 * when the last one is removed. false: T runs from power-up, while a
+	 * controller is paired that was heard before (owner ruling 121). */
 	bool comm_loss_once_heard;
 	void (*on_low_battery)(struct radiant_act_core *c);
 	void (*on_mode_changed)(struct radiant_act_core *c);
@@ -571,8 +575,6 @@ struct radiant_act_config {
 	 * no (E, index) repeats across a restart. false: none yet. */
 	bool has_epoch;
 	uint16_t epoch;
-	/* restored: RADIANT_ACT_NVM_COMM_LOSS_WAIT as last written */
-	bool comm_loss_wait;
 };
 
 /* NVM records the core asks the port to write. */
@@ -586,9 +588,6 @@ enum radiant_act_nvm {
 	 * parameter id in `index`; its entries are read back through the
 	 * kind's list_param and restored through its set_list_param */
 	RADIANT_ACT_NVM_KIND_LIST,
-	/* core.comm_loss_wait (owner ruling 115), read back into the
-	 * configuration */
-	RADIANT_ACT_NVM_COMM_LOSS_WAIT,
 };
 
 struct radiant_act_io {
@@ -682,12 +681,8 @@ struct radiant_act_core {
 	/* the communication-loss rule has run: it does not run again until a
 	 * controller whose role may command motion is heard, also once a move
 	 * of the component's own has ended *at fallback* (ruling 83). Set from
-	 * power-up for a kind with comm_loss_once_heard (ruling 91), and for
-	 * every kind while comm_loss_wait */
+	 * power-up for a kind with comm_loss_once_heard (ruling 91) */
 	bool comm_loss_acted;
-	/* every pairing was removed at the component, and no such controller
-	 * has been heard since (owner ruling 115). Kept over a power loss */
-	bool comm_loss_wait;
 	int8_t activity_source;    /* -1 none, 0 stationary, 1 active */
 	bool has_stationary_until;
 	radiant_act_ms_t stationary_until;
@@ -928,8 +923,8 @@ int radiant_act_select_events(const struct radiant_act_core *c,
  * every controller goes, pending ones too, each as Remove Controller removes
  * it (event 7, cause 1) and with its keys wiped. An open window ends unseen.
  * All else stays: the parameters, the lock, the session, the event ring, G.
- * No kind moves for communication loss until a controller is heard again (owner
- * ruling 115), also after a power loss: RADIANT_ACT_NVM_COMM_LOSS_WAIT is written.
+ * No kind moves for communication loss until a controller is paired and heard
+ * again (owner ruling 115), as with no controller at all (ruling 121).
  * The broadcast root is replaced once, before the first slot goes (28.2.5).
  * 0, or -EIO when that could not be written: then every slot stays, or with
  * `force` goes all the same (the rest of a reset that has begun). X_AUTH fails

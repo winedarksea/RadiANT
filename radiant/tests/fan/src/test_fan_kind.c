@@ -990,6 +990,25 @@ ZTEST(fan_kind, test_r115_reset_then_heard_again)
 	zassert_equal(fx.fan.requested, 0);
 }
 
+/* Not as the other kinds (owner ruling 121): a fan that a remote started stops after T
+ * when that remote, its last, is removed. */
+ZTEST(fan_kind, test_r121_last_remote_removed_still_stops)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+
+	start(three_speed, NULL);
+	rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	expect(set_speed(rm[1], 100), ST(EXECUTING), R(NONE));
+	advance(5000, 100);
+	zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm, sizeof(rm))->state,
+		      ST(COMPLETED));
+	advance(20000, 100);
+	zassert_equal(fx.fan.requested, 100, "before T");
+	advance(12000, 100);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(fx.fan.requested, 0);
+}
+
 /* Review 2 (actuator 8): a press the fan refuses starts no override. */
 ZTEST(fan_kind, test_refused_press_starts_no_override)
 {

@@ -247,6 +247,7 @@ class KeepAliveTests(unittest.TestCase):
 
     def falls_back(self, role):
         c = make("aero", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=2)
+        paired(c)               # the rider's, heard once: the one to lose
         ctl = paired(c, role=role)
         fell = False
         for _ in range(8):
@@ -1330,8 +1331,7 @@ class LeftFallbackTests(unittest.TestCase):
         c.mode = A.MODE_AUTOMATIC
         if kind == "aero":
             c.inputs(True)
-        if kind == "fan":
-            paired(c)       # its T runs only once one is heard (ruling 91)
+        paired(c)           # T runs only once one is heard (ruling 121)
         self.assertTrue(c.automatic_change(value, 5))
         c.advance(12000)
         self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 1))
@@ -1359,7 +1359,10 @@ class LeftFallbackTests(unittest.TestCase):
         self.assertEqual((c.speed, self.bit(c)), (100, 0))
 
     def test_other_kinds_run_t_from_power_up(self):
+        # while one is paired that was heard, also before the power loss
         c = make("aero", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5)
+        paired(c)
+        c.power_loss()
         c.local_move(100)
         c.advance(20000)
         self.assertEqual((c.position, self.bit(c)), (0, 1))
@@ -1507,6 +1510,92 @@ class LeftFallbackTests(unittest.TestCase):
         c.advance(30000)
         self.assertEqual(c.position, 0.0)
         self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 2))
+
+
+class NoneToLoseTests(unittest.TestCase):
+    """Owner ruling 121 (2026-12-23): with no controller paired and heard
+    whose role may command motion, communication loss moves nothing."""
+
+    KINDS = (("aero", "position", 100, 0), ("dropper", "position", 0, 100),
+             ("suspension", "setting", 2, 0))
+
+    def at(self, kind, value):
+        cfg = {"powered": True} if kind == "dropper" else {}
+        c = make(kind, comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5, **cfg)
+        setattr(c, {"suspension": "setting"}.get(kind, "position"), value)
+        return c
+
+    def stays(self, c, attr, value):
+        for _ in range(2):
+            c.advance(60000)
+            self.assertEqual(getattr(c, attr), value)
+            self.assertFalse(c.at_fallback)
+            c.power_loss()
+
+    def test_never_paired(self):
+        for kind, attr, value, safe in self.KINDS:
+            with self.subTest(kind=kind):
+                c = self.at(kind, value)
+                self.stays(c, attr, value)
+                paired(c, request=False)        # paired and not heard
+                self.stays(c, attr, value)
+                paired(c)
+                c.advance(12000)
+                self.assertEqual(getattr(c, attr), safe)
+                self.assertTrue(c.at_fallback)
+
+    def test_last_one_removed(self):
+        for kind, attr, value, safe in self.KINDS:
+            with self.subTest(kind=kind):
+                c = self.at(kind, value)
+                first, second = paired(c), paired(c)
+                app = paired(c, role=A.ROLE_CONFIG_APP)
+                for ctl in (first, second):
+                    n = app.send({"opcode": A.OP_REMOVE_CONTROLLER,
+                                  "slot": ctl.slot})
+                    self.assertEqual(app.result(n)[0], A.COMPLETED)
+                    c.advance(1000)
+                self.stays(c, attr, value)
+                # one of two removed: the other can still be lost
+                c = self.at(kind, value)
+                first, second = paired(c), paired(c)
+                c._remove_slot(second.slot)
+                c.advance(12000)
+                self.assertEqual(getattr(c, attr), safe)
+
+    def test_silent_since_before_a_power_loss(self):
+        for kind, attr, value, safe in self.KINDS:
+            with self.subTest(kind=kind):
+                c = self.at(kind, value)
+                paired(c)
+                c.power_loss()
+                c.advance(12000)
+                self.assertEqual(getattr(c, attr), safe)
+
+    def test_role_changed(self):
+        # a remote made a configuration app is none to lose; made one that
+        # rides again, only once it is heard as such
+        c = self.at("aero", 100)
+        index = paired(c).slot
+        app = paired(c, role=A.ROLE_CONFIG_APP)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": index,
+                  "role": A.ROLE_CONFIG_APP})
+        self.stays(c, "position", 100)
+        app = paired(c, role=A.ROLE_CONFIG_APP)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": index,
+                  "role": A.ROLE_COORDINATOR})
+        self.assertEqual(c.slots[index].role, A.ROLE_COORDINATOR)
+        self.stays(c, "position", 100)
+
+    def test_a_fan_still_stops(self):
+        c = make("fan", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5)
+        ctl = paired(c)
+        move(ctl, 100)
+        c.advance(4000)
+        self.assertEqual(c.speed, 100)
+        c._remove_slot(ctl.slot)
+        c.advance(12000)
+        self.assertEqual((c.speed, c.at_fallback), (0, True))
 
 
 class CriticalThresholdTests(unittest.TestCase):

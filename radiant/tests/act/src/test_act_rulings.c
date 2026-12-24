@@ -371,7 +371,8 @@ ZTEST(act_rulings, test_normal_command_timing_unchanged)
 /* ── The communication-loss keep-alive ──────────────────────────────────── */
 
 /* Commands every second from a slot of `role` for 8 s, T = 2 s: true if the
- * component fell back meanwhile. */
+ * component fell back meanwhile. A rider's remote is paired and was heard at
+ * the start: without one to lose nothing falls back (owner ruling 121). */
 static bool falls_back_with(uint8_t role)
 {
 	bool fell = false;
@@ -384,6 +385,9 @@ static bool falls_back_with(uint8_t role)
 	uint8_t body[8];
 
 	start(RADIANT_ACT_COMM_SAFE_AFTER_T, 2);
+	(void)paired_as(RADIANT_ACT_ROLE_RIDER);
+	request_control();
+	r.core.wake48 = true;           /* for the second one to hear */
 	(void)paired_as(role);
 	request_control();
 	zassert_ok(radiant_act_p70_encode(&req, page));

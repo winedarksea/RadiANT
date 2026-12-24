@@ -544,6 +544,7 @@
           "attrs": {"mode": "MODE_AUTOMATIC"},
           "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}
         },
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
         {"do": "local", "call": "inputs", "args": [true]},
         {"do": "local", "call": "automatic_change", "args": [100, "DR_SPEED"], "expect": {"returns": true}},
         {
@@ -582,6 +583,7 @@
       "device": "aero-panel",
       "steps": [
         {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
         {"do": "local", "call": "local_move", "args": [100]},
         {
           "do": "advance",
@@ -652,6 +654,65 @@
             "returns": true,
             "state": {"at_fallback": false},
             "pages": [{"page": 1, "fields": {"requested": 100, "at_fallback": 0}}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "communication loss: with no remote paired, or the last one removed, the element stays where it is",
+      "covers": ["Owner ruling 121 (2026-12-23): actuator section 9"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "local", "call": "local_move", "args": [100]},
+        {
+          "do": "advance",
+          "ms": 20000,
+          "expect": {
+            "state": {"position": 100, "at_fallback": false},
+            "pages": [{"page": 1, "fields": {"at_fallback": 0}}]
+          },
+          "notes": "never paired"
+        },
+        {"do": "power_loss", "cause": 0},
+        {"do": "advance", "ms": 20000, "expect": {"state": {"position": 100, "at_fallback": false}}},
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
+        {
+          "do": "command",
+          "as": "remote",
+          "id": "leave",
+          "fields": {"opcode": "OP_REMOVE_CONTROLLER", "slot": "$slot:remote"},
+          "expect": {"result": ["COMPLETED", 0]}
+        },
+        {
+          "do": "advance",
+          "ms": 20000,
+          "expect": {
+            "state": {"position": 100, "at_fallback": false},
+            "pages": [{"page": 1, "fields": {"at_fallback": 0}}]
+          },
+          "notes": "heard, and then removed"
+        },
+        {"do": "power_loss", "cause": 0},
+        {"do": "advance", "ms": 20000, "expect": {"state": {"position": 100, "at_fallback": false}}}
+      ]
+    },
+    {
+      "name": "communication loss: a remote that is paired and silent since before a power loss is lost after T",
+      "covers": ["Owner ruling 121 (2026-12-23): actuator section 9"],
+      "device": "aero-panel",
+      "steps": [
+        {"do": "set", "params": {"3": "COMM_SAFE_AFTER_T", "2": 5}},
+        {"do": "pair", "as": "remote", "window": "WINDOW_REMOTE"},
+        {"do": "local", "call": "local_move", "args": [100]},
+        {"do": "advance", "ms": 2000, "expect": {"state": {"position": 100}}},
+        {"do": "power_loss", "cause": 1},
+        {
+          "do": "advance",
+          "ms": 12000,
+          "expect": {
+            "events": ["EV_FALLBACK"],
+            "state": {"position": 0, "at_fallback": true}
           }
         }
       ]

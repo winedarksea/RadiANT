@@ -939,6 +939,85 @@ ZTEST(dropper_kind, test_r115_passive_holds_after_a_reset)
 	zassert_equal(position(), 100, "heard, then lost");
 }
 
+/* An app removes a controller. */
+static void app_removes(uint8_t slot)
+{
+	uint8_t b[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, slot };
+
+	zassert_equal(cmd(config_app(), b, sizeof(b))->state, ST(COMPLETED));
+	radiant_act_set_sensor(&fx.core, fx.now, -1);
+}
+
+/* Nothing moves the post, before and after a power cycle. */
+static void stays_at(uint8_t pct)
+{
+	for (int i = 0; i < 2; i++) {
+		advance(60000);
+		zassert_equal(position(), pct, "it moved, %d", i);
+		zassert_false(fx.core.at_fallback);
+		zassert_equal(fx.post.release, RADIANT_ACT_DROPPER_HOLDING);
+		radiant_act_power_loss(&fx.core, fx.now, 0);
+	}
+}
+
+/* Owner ruling 121: a post that was never paired stays where the rider put it,
+ * powered or passive, until a remote is paired and heard. */
+ZTEST(dropper_kind, test_r121_never_paired_stays)
+{
+	start(powered, after_t);
+	fx.post.position = 0.0;
+	stays_at(0);
+	(void)rider();
+	advance(3000);
+	zassert_equal(position(), 100, "heard, then lost");
+
+	start(passive, after_t);
+	fx.post.position = 40.0;
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	stays_at(40);
+	(void)rider();
+	advance(3000);
+	zassert_equal(position(), 100, "heard, then lost");
+}
+
+/* Owner ruling 121: the last remote is removed by an app. */
+ZTEST(dropper_kind, test_r121_last_remote_removed_stays)
+{
+	uint8_t slot;
+
+	start(powered, after_t);
+	slot = rider();
+	expect(move_to(slot, 0), ST(EXECUTING), R(NONE));
+	advance(600);
+	app_removes(slot);
+	stays_at(0);
+
+	start(passive, after_t);
+	slot = rider();
+	fx.post.position = 40.0;
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	app_removes(slot);
+	stays_at(40);
+}
+
+/* The safety function: a remote that is paired and silent, also since before a power
+ * loss, still lets the post extend T later. */
+ZTEST(dropper_kind, test_r121_silent_remote_after_a_power_loss)
+{
+	uint8_t slot;
+
+	start(powered, after_t);
+	slot = rider();
+	expect(move_to(slot, 0), ST(EXECUTING), R(NONE));
+	advance(600);
+	radiant_act_power_loss(&fx.core, fx.now, 1);
+	advance(1200);
+	zassert_equal(position(), 0, "before T");
+	advance(1500);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(position(), 100);
+}
+
 /* ── Pages, rotation, Seatpost Data ─────────────────────────────────────── */
 
 ZTEST(dropper_kind, test_rotation)

@@ -526,6 +526,7 @@ void eq_nvm_slot_pack(const struct radiant_act_slot *s, struct eq_nvm_slot *r)
 	r->desc_rev = s->desc_rev;
 	r->battery = s->battery;
 	r->battery_status = s->battery_status;
+	r->unheard = s->heard ? 0u : 1u;
 }
 
 int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
@@ -562,6 +563,7 @@ int eq_nvm_slot_apply(struct radiant_act_core *c, uint8_t index,
 	s->desc_held = s->has_desc_rev; /* page 53's bit 6 */
 	s->battery = r->battery;
 	s->battery_status = r->battery_status;
+	s->heard = r->unheard == 0u;
 	s->last_used = c->now;
 	if (s->has_key &&
 	    radiant_act_k_sess(s->k_slot, c->session_id, c->cfg.devnum, &s->k_sess) != 0) {

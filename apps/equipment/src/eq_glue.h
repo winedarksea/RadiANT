@@ -302,6 +302,11 @@ struct eq_nvm_slot {
 	uint8_t desc_rev;
 	uint8_t battery;
 	uint8_t battery_status;
+	/* paired and not heard yet, so communication loss moves nothing for it
+	 * (owner ruling 121). In the byte that was the record's padding: the
+	 * size and the version are unchanged, and a slot of older firmware reads
+	 * 0, heard, so its loss still counts */
+	uint8_t unheard;
 };
 
 struct eq_nvm_params {

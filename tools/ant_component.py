@@ -3036,6 +3036,7 @@ class Slot:
         self.battery = 0xFF
         self.battery_status = 0xFF
         self.pending = False             # 28.1.6: Request Control only
+        self.heard = False      # since paired, in a role that rides (9)
         self.root_gen = None             # 28.2.4: generation of root sent
         self.reset_session()
 
@@ -3143,7 +3144,8 @@ class Component:
     teach_list = ()          # [(name, action, value)]
     latency = (LATENCY_C, LATENCY_C)
     # True: the communication-loss rule waits for the first controller heard
-    # since power-up; False: T runs from power-up
+    # since power-up, and runs also once the last one is removed; False: T
+    # runs from power-up, while one is paired that was heard before
     comm_loss_once_heard = False
 
     def __init__(self, clock=None, devnum=0x1234, seed=1, table_size=8,
@@ -3742,6 +3744,7 @@ class Component:
             if proc.rank == RANK_RIDER or \
                     permission(slot.role, CLS_MOTION) == YES:
                 self.last_rider_heard = self.now
+                slot.heard = True
                 # 9: *at fallback* is a current state, and the timer that
                 # set it runs again from here; a critical battery keeps it
                 # (owner ruling 43: no command, STOP included, overrides it)
@@ -4197,6 +4200,8 @@ class Component:
         # 2026-12-19). The slot is counted as its new role.
         if role != s.role and self._room_refuses(role, replacing=s):
             return self._set(proc, REJECTED, R_CONTROLLERS_FULL)
+        if permission(s.role, CLS_MOTION) != YES:
+            s.heard = False         # not yet as one that may move it
         s.role = role
         self.state_rev = (self.state_rev + 1) & 0xFF
         self._done(proc)
@@ -4970,11 +4975,16 @@ class Component:
 
     def _comm_loss_due(self):
         """*Safe position after T* is declared, and T has passed with no
-        controller whose role may command motion heard."""
+        controller whose role may command motion heard. With none paired
+        and heard there is none to lose, and nothing moves (owner rulings
+        115 and 121); but a fan stops when its last one is removed."""
         t = self.param(P_COMM_LOSS_T)
         return self.param(P_COMM_LOSS_BEHAVIOUR) == COMM_SAFE_AFTER_T and \
             t is not None and t != 0xFFFF and \
-            self.now - self.last_rider_heard >= 1000.0 * t
+            self.now - self.last_rider_heard >= 1000.0 * t and \
+            (self.comm_loss_once_heard or
+             any(s.heard and permission(s.role, CLS_MOTION) == YES
+                 for s in self.used_slots()))
 
     def _tick_comm_loss(self):
         if self.at_fallback or self.comm_loss_acted or self.locked or \
