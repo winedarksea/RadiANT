@@ -2,27 +2,34 @@
 # SPDX-License-Identifier: Apache-2.0
 """The PB-03F's receive settings A/B, on a real strap, beside a Garmin stick.
 
-  strap_ab.py record OUT.json --pb COM18 --stick 006 --dev 8265 --seconds 600
-      [--settings 6,7,9] [--weight 3] [--seed 1] [--type 0x78] [--tt 0] [--period 8070]
+  strap_ab.py record OUT.json --pb COM18 --stick 006 --dev 8265 --planned 2
+      [--seconds 600] [--settings 6,7,9] [--weight 3] [--seed 1] [--type 0x78]
+      [--tt 0] [--period 8070]
   strap_ab.py analyse OUT.json [MORE.json ...]
 
 rx_bench must already be loaded (README.md). One recording has the baseline
 (clean frames), CRC repair (clean and repaired) and every setting: they are
 dealt window by window in shuffled blocks, so they share the minute, the body
-and the lock. The stick logs the same strap as the reference for wrong values.
+and the lock. The stick logs the same strap as the reference for wrong values:
+it hears the strap before the PB-03F starts and stops after it. --planned says
+how many recordings the comparison was to have, before the first is seen.
 
 analyse exits 0 only if no wrong heart rate was accepted: 1 for a wrong one,
-2 if a value could not be checked against anything.
+2 if a value could not be checked against anything, or a recording is suspect.
 """
 from __future__ import annotations
 
 import argparse
 import bisect
 import json
-import random
+import math
+import re
+import statistics
 import sys
 import threading
 import time
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,9 +41,11 @@ from rx_settings import BY_N, SETTINGS  # noqa: E402
 
 GOAL = 95.0            # % usable: reported, not a limit
 ALPHA = 0.05           # shared between the settings tested
-PERMS = 4000
 NEAR_S = 0.06          # a stick frame this close is the same slot
 AROUND_S = 2.5         # how far the values either side may be, to vouch
+FIRST_S = 30.0         # for the stick to hear the strap
+LAST_S = 3.0           # for its frame after the PB-03F has stopped
+OUTSIDE_MAX = 20       # accepted frames the stick was not there for: 5 s
 HR_TYPE = 0x78
 
 
@@ -123,11 +132,11 @@ def program(pb: Console, wanted: list[int], weight: int, seed: int):
 
 
 def record(a) -> int:
-    with open(a.out, "x"):     # before ten minutes of somebody's time
-        pass
     stop, why = threading.Event(), None
     lines, stat = [], []
     pb, stick = Console(a.pb), Stick(a, stop)
+    with open(a.out, "x"):     # before ten minutes of somebody's time
+        pass
     t0 = time.time()
     regs, block, dropped = {}, [], []
     try:
@@ -137,6 +146,13 @@ def record(a) -> int:
         stick.ready.wait(20)
         if stick.error or not stick.ready.is_set():
             raise RuntimeError(f"stick: {stick.error or 'not listening after 20 s'}")
+        # An open channel is still searching: its first frame says it is not.
+        end = time.monotonic() + FIRST_S
+        while not stick.frames:
+            if stick.error or time.monotonic() > end:
+                raise RuntimeError("stick: " + (stick.error or "the stick heard no strap "
+                                                f"{a.dev} in {FIRST_S:.0f} s"))
+            time.sleep(0.02)
         pb.cmd(f"rx {a.dev} {a.type:#x} {a.tt} {a.period} 0", "ok rx")
         t0 = note = time.time()
         while time.time() - t0 < a.seconds:
@@ -153,23 +169,30 @@ def record(a) -> int:
     except Exception as exc:  # noqa: BLE001 - give both devices back first
         why = str(exc) or repr(exc)
     finally:
-        stop.set()
-        if stick.ident is not None:
-            stick.join(15)
+        t1 = time.time()
         try:
             # Windows printed while it closes, then RXSTATUS and the counts.
             stat = pb.cmd("rx stop", "RXSTATUS", 5.0)
-            lines += [[round(time.time(), 4), x] for x in stat if x.startswith("W ")]
+            lines += [[round(time.time(), 4), x] for x in stat if x.startswith(("W ", "LOST"))]
             stat = stat[-1:]
         except Exception as exc:  # noqa: BLE001
-            why = why or f"PB-03F: {exc}"
+            stat, why = [], why or f"PB-03F: {exc}"
         pb.close()
+        if stick.ident is not None:
+            # The stick last: a frame of its own after the PB-03F's last window.
+            over = time.time()
+            while stick.is_alive() and time.time() < over + LAST_S \
+                    and not (stick.frames and stick.frames[-1][0] > over):
+                time.sleep(0.02)
+            stop.set()
+            stick.join(15)
     if not lines:
+        Path(a.out).unlink()
         print(f"not recorded: {why or 'the PB-03F printed nothing'}")
         return 1
     Path(a.out).write_text(json.dumps({
         "args": {k: v for k, v in vars(a).items() if k != "fn"}, "started": t0,
-        "seconds": round(time.time() - t0, 1), "cut_short": why, "block": block,
+        "stopped": t1, "cut_short": why, "block": block,
         "dropped": dropped, "regs": {f"{k:08x}": v for k, v in regs.items()},
         "rxstatus": stat, "lines": lines, "stick": stick.frames}))
     if why:
@@ -182,17 +205,21 @@ def record(a) -> int:
 def windows(d) -> tuple[list, dict]:
     """([(chip seconds, Window)], notes). Leaves out windows that were cut
     short, and the misses that ended in a lost channel: no strap, no test."""
-    clock, out, run = Unwrap(), [], []
+    clock, out, run, lost = Unwrap(), [], [], 0
     notes = {"cut lines": 0, "aborted": 0, "before a lost lock": 0, "locks lost": 0}
     for _, line in d["lines"]:
-        if line.startswith("LOST"):
+        m = re.fullmatch(r"LOST (\d+)", line)
+        if m:
+            # The next window's number. The line of the miss that lost the
+            # lock is still to come: the image prints the event first.
+            lost = int(m[1])
             notes["locks lost"] += 1
             notes["before a lost lock"] += len(run)
             run = []
             continue
         w = parse_window(line)
         if w is None:
-            notes["cut lines"] += line.startswith("W ")
+            notes["cut lines"] += line.startswith(("W ", "LOST"))
             continue
         t = clock(w.t_us) / 1e6
         if w.outcome == "N":
@@ -200,9 +227,24 @@ def windows(d) -> tuple[list, dict]:
         elif w.outcome in "CR":
             out += run + [(t, w)]
             run = []
+        elif w.n < lost:
+            notes["before a lost lock"] += 1
         else:
             run.append((t, w))
     return out + run, notes
+
+
+def of_all_slots(d) -> tuple[float, int, int]:
+    """(usable %, slots, slots with no window) from `rx` to its stop, for the
+    default registers with repair. Every window counts, also the misses before
+    a lost lock; a slot with no window (searching, refused, cut short) belongs
+    to no setting, and is a loss in the same share for each. The frame that
+    ends a search is not a window either: one a lock."""
+    ws = [w for w in (parse_window(x) for _, x in d["lines"]) if w and w.outcome != "N"]
+    slots = round((d["stopped"] - d["started"]) * 32768 / d["args"]["period"])
+    base = [w.outcome in "CR" for w in ws if w.setting == 0]
+    share = sum(base) / max(len(base), 1) * min(1.0, len(ws) / max(slots, 1))
+    return 100 * share, slots, max(slots - len(ws), 0)
 
 
 def check_deal(d, ws):
@@ -215,48 +257,68 @@ def check_deal(d, ws):
         raise ValueError(f"{bad} windows ran under a setting the seed does not deal")
 
 
-def compare_settings(blocks: list[list[tuple[int, int]]], perms=None, seed=1) -> dict:
-    """{setting: (windows, rate, gain, se, p)} against setting 0, in points.
+@dataclass
+class Row:
+    """One setting, in % and points, averaged over the blocks it was dealt in."""
+    n: int                 # its windows
+    rate: float
+    base: float            # the default's, in the same blocks
+    gain: float
+    se: float
+    p: float               # one-sided
 
-    blocks: per dealt block its (setting, usable) pairs. p is one-sided, by
-    dealing the settings again within each block, which is how they were
-    dealt: exact whatever the strap did from one block to the next."""
-    perms = perms or PERMS
-    names = sorted({s for b in blocks for s, _ in b})
-    n = {s: sum(x == s for b in blocks for x, _ in b) for s in names}
 
-    def gains(k):
-        base = k.get(0, 0) / max(n.get(0, 0), 1)
-        return {s: k[s] / n[s] - base for s in names}
+def compare_settings(blocks: list[list[tuple[int, int]]]) -> dict[int, Row]:
+    """Each setting against setting 0. blocks: per dealt block its (setting,
+    usable) pairs.
 
-    k = dict.fromkeys(names, 0)
-    for b in blocks:
-        for s, u in b:
-            k[s] += u
-    seen = gains(k)
-    rng = random.Random(seed)
-    atleast, sq = dict.fromkeys(names, 0), dict.fromkeys(names, 0.0)
-    # A block where all or none were usable is the same however it is dealt.
-    fixed, mixed = dict.fromkeys(names, 0), []
-    for b in blocks:
-        us = [u for _, u in b]
-        if 0 < sum(us) < len(us):
-            mixed.append(([s for s, _ in b], sum(us)))
-        else:
-            for s, u in b:
-                fixed[s] += u
-    for _ in range(perms):
-        k = dict(fixed)
-        for ss, hits in mixed:
-            for s in rng.sample(ss, hits):
-                k[s] += 1
-        for s, g in gains(k).items():
-            atleast[s] += g >= seen[s] - 1e-12
-            sq[s] += g * g
-    return {s: (n[s], 100 * (seen[s] + (sum(u for b in blocks for x, u in b if x == 0)
-                                        / max(n.get(0, 0), 1))),
-                100 * seen[s], 100 * (sq[s] / perms) ** 0.5, (atleast[s] + 1) / (perms + 1))
-            for s in names}
+    The gain is the mean of the blocks' own differences, so a setting that was
+    in one recording only is not compared with another recording's default. p
+    is over every way to deal that setting's windows and the default's again
+    within each block, which is how they were dealt: if the two are equal it is
+    right whatever the strap did from block to block, and whatever other
+    settings do."""
+    out = {}
+    for s in sorted({x for b in blocks for x, _ in b}):
+        pairs = [([u for x, u in b if x == s], [u for x, u in b if x == 0]) for b in blocks]
+        pairs = [(us, base) for us, base in pairs if us and base]
+        n = sum(x == s for b in blocks for x, _ in b)
+        if not pairs:
+            out[s] = Row(n, 0.0, 0.0, 0.0, 0.0, 1.0)
+            continue
+        rate = statistics.fmean(sum(us) / len(us) for us, _ in pairs)
+        base = statistics.fmean(sum(b) / len(b) for _, b in pairs)
+        diffs = [sum(us) / len(us) - sum(b) / len(b) for us, b in pairs]
+        se = statistics.stdev(diffs) / len(diffs) ** 0.5 if len(diffs) > 1 else 0.0
+        out[s] = Row(n, 100 * rate, 100 * base, 100 * (rate - base), 100 * se,
+                     1.0 if s == 0 else chance(pairs, sum(diffs)))
+    return out
+
+
+def chance(pairs, seen) -> float:
+    """How often dealing again gives a sum of block differences like `seen`:
+    exact. The blocks with the same counts are added to it together."""
+    kinds = Counter((len(us), len(base), sum(us) + sum(base)) for us, base in pairs)
+    odds = {0.0: 1.0}
+    for (k, m, hits), n in kinds.items():
+        if hits in (0, k + m):
+            continue               # no difference, however it is dealt
+        ways = math.comb(k + m, hits)
+        steps = [(h / k - (hits - h) / m, math.comb(k, h) * math.comb(m, hits - h) / ways)
+                 for h in range(max(0, hits - m), min(k, hits) + 1)]
+        if len(steps) == 2:        # a setting dealt once a block: binomial
+            (a, p), (b, q) = steps
+            steps = [(i * a + (n - i) * b, math.comb(n, i) * p ** i * q ** (n - i))
+                     for i in range(n + 1)]
+            n = 1
+        for _ in range(n):
+            more = {}
+            for at, p in odds.items():
+                for step, q in steps:
+                    x = round(at + step, 9)
+                    more[x] = more.get(x, 0.0) + p * q
+            odds = {x: p for x, p in more.items() if p > 1e-15}
+    return min(1.0, sum(p for x, p in odds.items() if x >= seen - 1e-6))
 
 
 def by_block(runs, usable) -> list:
@@ -292,9 +354,9 @@ def clock_offset(ws, stick) -> float | None:
 
 def against_stick(ws, stick, hr: bool) -> dict:
     """Every accepted frame against the stick's: {outcome letter: counts} and
-    the frames to look at."""
+    the frames to look at. Judged from the stick's first frame to its last."""
     out = {o: {"accepted": 0, "same": 0, "wrong payload": 0, "wrong HR": 0,
-               "vouched": 0, "unchecked": 0} for o in "CR"}
+               "vouched": 0, "unchecked": 0, "outside the stick's recording": 0} for o in "CR"}
     look = []
     # Five minutes at a time, so that the two clocks' drift stays small.
     parts = {}
@@ -309,11 +371,14 @@ def against_stick(ws, stick, hr: bool) -> dict:
             if w.outcome not in "CR":
                 continue
             c = out[w.outcome]
+            at = None if off is None else t + off
+            if at is not None and not times[0] - NEAR_S <= at <= times[-1] + NEAR_S:
+                c["outside the stick's recording"] += 1
+                continue
             c["accepted"] += 1
-            if off is None:
+            if at is None:
                 c["unchecked"] += 1
                 continue
-            at = t + off
             j = bisect.bisect_left(times, at)
             near = min((x for x in (j - 1, j) if 0 <= x < len(times)),
                        key=lambda x: abs(times[x] - at))
@@ -342,14 +407,14 @@ def against_stick(ws, stick, hr: bool) -> dict:
 
 
 def analyse(paths) -> int:
-    runs, result = [], 0
+    runs, doubts = [], []
     totals = {o: {} for o in "CR"}
     for p in paths:
         d = json.loads(Path(p).read_text())
         ws, notes = windows(d)
         check_deal(d, ws)
         runs.append((d, ws))
-        print(f"{Path(p).name}: dev {d['args']['dev']}, {d['seconds']:.0f} s, {len(ws)} windows; "
+        print(f"{Path(p).name}: dev {d['args']['dev']}, {d['stopped'] - d['started']:.0f} s, {len(ws)} windows; "
               + ", ".join(f"{v} {k}" for k, v in notes.items() if v))
         if d.get("cut_short"):
             print(f"  ! cut short: {d['cut_short']}")
@@ -362,17 +427,28 @@ def analyse(paths) -> int:
                 print(f"  ! {s.name}: the chip's default is {have & s.mask:#x}, "
                       f"not the published {s.default:#x}")
         st = fields(d["rxstatus"][-1]) if d["rxstatus"] else {}
-        for k in ("differs", "lost_lines", "regs_changed", "engine_lost"):
+        for k in ("lost_lines", "regs_changed", "engine_lost"):
             if st.get(k):
                 print(f"  ! {k}={st[k]}")
+        # What the stack delivered is not what came in, so the payloads it
+        # printed for repaired frames may not be theirs either.
+        if st.get("differs") or not st:
+            why = f"differs={st['differs']}" if st else "no final counters"
+            print(f"  SUSPECT: {why}")
+            doubts.append(f"{Path(p).name} is suspect ({why})")
         base = [w for _, w in ws if w.setting == 0]
         if base:
             n = len(base)
             pc = {o: 100 * sum(w.outcome in o for w in base) / n
                   for o in ("C", "CR", "R", "XTPA", "U", "W")}
+            share, slots, none = of_all_slots(d)
             print(f"  default registers, {n} windows: clean {pc['C']:.1f} %, with repair "
-                  f"{pc['CR']:.1f} % (goal {GOAL:.0f}); refused {pc['XTPA']:.1f}, "
+                  f"{pc['CR']:.1f} % while locked; refused {pc['XTPA']:.1f}, "
                   f"unheard {pc['U'] + pc['W']:.1f}")
+            print(f"  of all {slots} slots: {share:.1f} % usable (goal {GOAL:.0f}); {none} without "
+                  f"a window: {st.get('collisions', '?')} collisions, {st.get('arm_late', '?')} "
+                  f"late and {st.get('arm_busy', '?')} busy arms, "
+                  f"{st.get('search_ms', 0) / 1000:.1f} s without a lock")
         stick = d["stick"]
         if len(stick) > 1:
             slots = (stick[-1][0] - stick[0][0]) * 32768 / d["args"]["period"] + 1
@@ -383,26 +459,36 @@ def analyse(paths) -> int:
         for o, c in ref["by"].items():
             for k, v in c.items():
                 totals[o][k] = totals[o].get(k, 0) + v
+        outside = sum(c["outside the stick's recording"] for c in ref["by"].values())
+        if outside > OUTSIDE_MAX:
+            doubts.append(f"{outside} frames of {Path(p).name} are outside the stick's recording")
 
-    print("\nsettings against the default, clean or repaired frames count as usable:")
-    print(f"  {'':12}{'windows':>8}{'clean %':>9}{'usable %':>10}{'gain':>7}{'+-':>6}{'p':>8}")
-    clean = compare_settings(by_block(runs, "C"), perms=1)
+    planned = sorted({r[0]["args"]["planned"] for r in runs})
+    more = len(runs) > planned[0]
+    print(f"\n{len(runs)} recording{'s' * (len(runs) > 1)} of "
+          f"{' or '.join(map(str, planned))} planned" + (": MORE THAN PLANNED" if more else ""))
+    print("\nsettings against the default in the same blocks; clean or repaired is usable:")
+    print(f"  {'':12}{'windows':>8}{'clean %':>9}{'usable %':>10}{'default %':>11}"
+          f"{'gain':>7}{'+-':>6}{'p':>8}")
+    clean = compare_settings(by_block(runs, "C"))
     use = compare_settings(by_block(runs, "CR"))
     tested = [s for s in use if s != 0]
     limit = ALPHA / max(len(tested), 1)
-    each = [compare_settings(by_block([r], "CR"), perms=1) for r in runs]
-    for s, (n, rate, gain, se, p) in use.items():
+    each = [compare_settings(by_block([r], "CR")) for r in runs]
+    for s, row in use.items():
         name = BY_N[s].name if s else "default"
-        line = f"  {name:12}{n:8}{clean[s][1]:9.1f}{rate:10.1f}"
+        line = f"  {name:12}{row.n:8}{clean[s].rate:9.1f}{row.rate:10.1f}"
         if s:
-            line += f"{gain:+7.1f}{1.96 * se:6.1f}{p:8.4f}  "
-            better = [e[s][2] > 0 for e in each if s in e]
-            if p > limit:
+            line += f"{row.base:11.1f}{row.gain:+7.1f}{1.96 * row.se:6.1f}{row.p:8.4f}  "
+            better = [e[s].gain > 0 for e in each if s in e]
+            if row.p > limit:
                 line += "leave"
             elif len(better) < 2:
                 line += "better here: confirm in a second recording"
+            elif not all(better):
+                line += "leave: not better in every recording"
             else:
-                line += "KEEP" if all(better) else "leave: not better in every recording"
+                line += "KEEP" + (", but more recordings than planned" if more else "")
         print(line)
     if tested:
         print(f"  a setting is better at p <= {limit:.4f} ({ALPHA} over {len(tested)} settings), "
@@ -416,14 +502,14 @@ def analyse(paths) -> int:
     accepted = sum(totals[o].get("accepted", 0) for o in "CR")
     if wrong:
         print(f"FAIL: {wrong} wrong heart rates accepted")
-        result = 1
-    elif unchecked or not accepted:
-        print(f"UNCLEAR: no wrong heart rate seen, but {unchecked} of {accepted} accepted "
-              "frames could not be checked")
-        result = 2
-    else:
-        print(f"PASS: no wrong heart rate in {accepted} accepted frames")
-    return result
+        return 1
+    if unchecked or not accepted:
+        doubts.insert(0, f"{unchecked} of {accepted} accepted frames could not be checked")
+    if doubts:
+        print("UNCLEAR: no wrong heart rate seen, but " + "; ".join(doubts))
+        return 2
+    print(f"PASS: no wrong heart rate in {accepted} accepted frames")
+    return 0
 
 
 def numbers(text: str) -> list[int]:
@@ -451,6 +537,8 @@ def main() -> int:
     r.add_argument("--weight", type=int, choices=range(1, 23), default=3, metavar="1-22",
                    help="default windows in a block, to one of each setting")
     r.add_argument("--seed", type=int, default=1, help="another one for each recording")
+    r.add_argument("--planned", type=int, required=True, choices=range(1, 21), metavar="N",
+                   help="how many recordings this comparison is to have, this one included")
     r.set_defaults(fn=record)
     s = sub.add_parser("analyse")
     s.add_argument("out", nargs="+")

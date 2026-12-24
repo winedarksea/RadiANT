@@ -22,7 +22,7 @@
  * Console (UART0, 115200), one command a line; anything else prints it:
  *   rx <dev> <type> <tt> <period> <numbered 0|1>   listen (tt 0 = any)
  *   rx stop | rx stat
- *   set <n> <addr> <mask> <value>   setting n (1-10): register bits
+ *   set <n> <addr> <mask> <value>   setting n (1-10): register bits, tried once
  *   block <n> <n> ...               the block, up to 32; none = all default
  *   seed <n> | clear | regs
  *   act run <dev> <seed> <mask> <flags>   transmit (flag 1: null)
@@ -86,6 +86,8 @@ static uint32_t reg_last[RXB_N_REGS];
 static bool reg_written;
 static volatile uint32_t reg_changed; /* a bit under test moved by itself */
 static struct rxb_block rx_block;
+static uint8_t rx_entries[32];       /* the block as the console gave it */
+static uint8_t rx_n_entries;
 static uint32_t rx_seed = 1u;
 
 static struct rec cur;               /* the window armed or open */
@@ -100,6 +102,13 @@ static uint32_t counts[RXB_N_CFG][RXB_N_OUTCOMES];
 static bool numbered;
 static uint8_t delivered[8];         /* the last payload the stack handed up */
 static uint32_t n_delivered, n_payload_differs;
+
+/* Slots with no window: collisions (EVENT_CHANNEL_COLLISION: never opened, or
+ * cut short), refused arms, and the time without a lock. */
+static uint32_t n_collisions;
+static uint32_t search_ms, search_t0;
+static bool searching;
+static struct radiant_phy62xx_stats rx_stats0; /* the backend's, at `rx` */
 
 static void repair_counts(struct rxb_repair *r)
 {
@@ -352,6 +361,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		return;
 	}
 	if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID && msg->len >= 9u) {
+		if (searching) {
+			search_ms += radiant_port_uptime_ms() - search_t0;
+			searching = false;
+		}
 		memcpy(delivered, &msg->data[1], 8u);
 		n_delivered++;
 		return;
@@ -364,7 +377,13 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		tx.tx_events++;
 		send_next();
 	} else if (msg->data[2] == RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH && mode == M_RX) {
+		/* The window that lost it is counted in n_win, but its own
+		 * line is printed after this one. */
 		phy62xx_uart_printf("LOST %u\r\n", (unsigned int)n_win);
+		searching = true;
+		search_t0 = radiant_port_uptime_ms();
+	} else if (msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_COLLISION && mode == M_RX) {
+		n_collisions++;
 	}
 }
 
@@ -408,6 +427,10 @@ static void ch_stop(void)
 	if (mode == M_IDLE) {
 		return;
 	}
+	if (searching) {
+		search_ms += t0 - search_t0;
+		searching = false;
+	}
 	(void)radiant_ant_channel_close(CH);
 	while (radiant_port_uptime_ms() - t0 < 3000u) {
 		uint32_t upto = rec_head;
@@ -431,11 +454,19 @@ static void rx_status(void)
 	const struct radiant_phy62xx_stats *s = radiant_phy62xx_stats_get();
 
 	phy62xx_uart_printf("RXSTATUS run=%u windows=%u delivered=%u differs=%u lost_lines=%u "
-			    "regs_changed=%u engine_lost=%u late=%u unused_stack=%u\r\n",
+			    "regs_changed=%u engine_lost=%u late=%u unused_stack=%u ",
 			    mode == M_RX, (unsigned int)n_win, (unsigned int)n_delivered,
 			    (unsigned int)n_payload_differs, (unsigned int)rec_lost,
-			    (unsigned int)reg_changed, (unsigned int)s->engine_lost,
-			    (unsigned int)s->late, (unsigned int)phy62xx_stack_unused());
+			    (unsigned int)reg_changed,
+			    (unsigned int)(s->engine_lost - rx_stats0.engine_lost),
+			    (unsigned int)(s->late - rx_stats0.late),
+			    (unsigned int)phy62xx_stack_unused());
+	phy62xx_uart_printf("collisions=%u arm_late=%u arm_busy=%u search_ms=%u\r\n",
+			    (unsigned int)n_collisions,
+			    (unsigned int)(s->arm_late - rx_stats0.arm_late),
+			    (unsigned int)(s->arm_busy - rx_stats0.arm_busy),
+			    (unsigned int)(search_ms +
+					   (searching ? radiant_port_uptime_ms() - search_t0 : 0u)));
 	for (uint32_t c = 0u; c < RXB_N_CFG; c++) {
 		uint32_t sum = 0u;
 
@@ -523,20 +554,43 @@ static const char *after(const char *l, const char *word)
 static void settings_clear(void)
 {
 	memset(&set, 0, sizeof(set));
-	memset(&rx_block, 0, sizeof(rx_block));
+	rx_n_entries = 0u;
 	for (size_t r = 0u; r < RXB_N_REGS; r++) {
 		set.base[r] = REG(rxb_regs[r].addr);
 	}
 	reg_written = false;
 }
 
+/* Setting `cfg` in the registers once, and back out: does the chip hold it?
+ * If not, the setting is forgotten. The radio is idle. */
+static bool setting_holds(uint32_t cfg)
+{
+	unsigned int key = radiant_port_irq_lock();
+	bool ok = true;
+
+	settings_apply(cfg);
+	for (size_t r = 0u; r < RXB_N_REGS; r++) {
+		uint32_t got = REG(rxb_regs[r].addr) & set.used[r];
+
+		if (got != reg_last[r] && set.used[r] != 0u) {
+			phy62xx_uart_printf("bad: %08x reads back %08x, not %08x\r\n",
+					    (unsigned int)rxb_regs[r].addr, (unsigned int)got,
+					    (unsigned int)reg_last[r]);
+			ok = false;
+		}
+	}
+	settings_apply(0u);
+	if (!ok) {
+		rxb_setting_drop(&set, cfg);
+	}
+	radiant_port_irq_unlock(key);
+	return ok;
+}
+
 static void rx_start(const uint32_t *a)
 {
-	uint32_t n = rx_block.n;
-
 	/* The same block order for the same seed, whatever ran before. */
-	rx_block.at = 0u;
-	rx_block.rng = rx_seed;
+	rxb_block_start(&rx_block, rx_entries, rx_n_entries, rx_seed);
 	rec_head = 0u;
 	rec_tail = 0u;
 	rec_lost = 0u;
@@ -544,6 +598,11 @@ static void rx_start(const uint32_t *a)
 	n_win = 0u;
 	n_delivered = 0u;
 	n_payload_differs = 0u;
+	n_collisions = 0u;
+	rx_stats0 = *radiant_phy62xx_stats_get();
+	search_ms = 0u;
+	search_t0 = radiant_port_uptime_ms();
+	searching = true;
 	memset(counts, 0, sizeof(counts));
 	numbered = a[4] != 0u;
 	rx_addr[0] = 0xA6u;
@@ -554,10 +613,11 @@ static void rx_start(const uint32_t *a)
 	if (!ch_open(RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY, (uint16_t)a[0], (uint8_t)a[1],
 		     (uint8_t)a[2], (uint16_t)a[3])) {
 		mode = M_IDLE;
+		searching = false;
 		return;
 	}
 	phy62xx_uart_printf("ok rx dev %u type 0x%02x block %u\r\n", (unsigned int)a[0],
-			    (unsigned int)a[1], (unsigned int)n);
+			    (unsigned int)a[1], (unsigned int)rx_n_entries);
 }
 
 static void tx_start(const uint32_t *a)
@@ -622,7 +682,9 @@ static void console_line(const char *l)
 		tx_start(a);
 	} else if ((p = after(l, "set")) != NULL && nums(p, a, 4) == 4 &&
 		   rxb_setting_add(&set, a[0], a[1], a[2], a[3]) == 0) {
-		phy62xx_uart_puts("ok\r\n");
+		if (setting_holds(a[0])) {
+			phy62xx_uart_puts("ok\r\n");
+		}
 	} else if ((p = after(l, "block")) != NULL && (n = nums(p, a, 32)) >= 0) {
 		bool ok = true;
 
@@ -630,10 +692,9 @@ static void console_line(const char *l)
 			ok = ok && a[i] < RXB_N_CFG;
 		}
 		if (ok) {
-			rx_block.n = (uint8_t)n;
-			rx_block.at = 0u;
+			rx_n_entries = (uint8_t)n;
 			for (int i = 0; i < n; i++) {
-				rx_block.e[i] = (uint8_t)a[i];
+				rx_entries[i] = (uint8_t)a[i];
 			}
 		}
 		phy62xx_uart_puts(ok ? "ok\r\n" : "bad setting\r\n");

@@ -920,8 +920,8 @@ min_scenarios: 115
 # 2026-12-23 (cassandra e11gF, wip/ec-11g): owner ruling 111, what a front acknowledges:
 # radiant.api.bcast_replace +4, equipment.fwd +1: 35380 + 5.
 # 2026-12-24 (wip/mod-1a): radiant.spectrum_ref 4 (new): 35391 + 4.
-# 2026-12-24 (wip/mod-1d): radiant.phy62xx_rx_bench 11 (new): 35395 + 11.
-min_testcases: 35406
+# 2026-12-24 (wip/mod-1d): radiant.phy62xx_rx_bench 13 (new): 35395 + 13.
+min_testcases: 35408
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2466,6 +2466,6 @@ min_cases.dongle_thread.act_link: 47
 # 2026-12-21 (wip/ec-8r, bluefin e8r2): 26, the bike speed row (0x7B) and its key.
 min_cases.dongle_thread.self_rows: 26
 # radiant.phy62xx_rx_bench (2026-12-24, cassandra mod1d, wip/mod-1d): the PB-03F reception
-# bench image's logic (7), and corrupted heart-rate frames through CRC repair and the payload
+# bench image's logic (9), and corrupted heart-rate frames through CRC repair and the payload
 # check, with the rate of wrong values accepted (4).
-min_cases.radiant.phy62xx_rx_bench: 11
+min_cases.radiant.phy62xx_rx_bench: 13

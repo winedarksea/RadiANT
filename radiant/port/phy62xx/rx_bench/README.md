@@ -35,9 +35,9 @@ RAM when the port closes.
 |---|---|
 | `rx <dev> <type> <tt> <period> <numbered 0\|1>` | Listen. `tt` 0 is any. `numbered` adds the sequence number and condition to each line |
 | `rx stop`, `rx stat` | Stop; the counters by setting |
-| `set <n> <addr> <mask> <value>` | Setting `n` (1-10) changes these bits. Only the receive bits listed in `rxb_core.h` are taken |
+| `set <n> <addr> <mask> <value>` | Setting `n` (1-10) changes these bits. Only the receive bits listed in `rxb_core.h` are taken, and no supply bits. The value is written once and read back: a mismatch is refused |
 | `block <n> <n> ...` | The settings dealt in each shuffled block, up to 32. 0 is the default registers |
-| `seed <n>`, `clear`, `regs` | The shuffle's seed; forget the settings; print the registers |
+| `seed <n>`, `clear`, `regs` | The shuffle's seed (the same seed deals the same order again); forget the settings; print the registers |
 | `act run <dev> <seed> <mask> <flags>` | Transmit. Mask bit n is power n of +5, 0, -5, -10, -15, -20 dBm. Flag 1 is a null run |
 | `act stop`, `act status` | As ble1m_tx's |
 | `R` | Reset, back to the light |
@@ -58,36 +58,63 @@ W <n> <setting> <outcome> <t us, hex> <13 bytes or -> <rssi> <kHz off> <carrier>
 | `U`, `N` | unheard; the window was cut short |
 
 A search always runs on the default registers, so a setting that hears nothing
-does not cost the others their channel. `LOST <n>` marks a dropped channel.
+does not cost the others their channel. `LOST <n>` marks a dropped channel; the
+line of the window that lost it follows.
 
-## The scripts
+A slot with no window has no line. `RXSTATUS` counts what took them:
+`collisions` (never opened or cut short), `arm_late` and `arm_busy` (refused by
+the radio), and `search_ms` (time without a lock). `differs` counts clean
+frames whose delivered payload is not the one received: such a run is suspect.
+
+## The script
 
 `strap_ab.py` records the PB-03F and a Garmin stick on the same strap, and
 analyses one or more recordings:
 
 ```sh
-python strap_ab.py record run1.json --pb COM18 --stick 006 --dev 8265 --seconds 600
+python strap_ab.py record run1.json --pb COM18 --stick 006 --dev 8265 --planned 2 --seed 1
+python strap_ab.py record run2.json --pb COM18 --stick 006 --dev 8265 --planned 2 --seed 2
 python strap_ab.py analyse run1.json run2.json
 ```
 
-One recording holds the baseline, CRC repair and the settings A/B. They are
-dealt window by window, so they share the lock and the room. A setting counts
-as better when dealing the same outcomes again at random, within each block,
-does as well in at most 5 % of cases, shared between the settings tested. It is
-kept when at least two recordings agree.
+`--planned` is how many recordings the comparison is to have. It is kept in the
+file, and the analysis says so when there are more: adding recordings until
+something passes would make the test worthless.
 
-Every accepted frame is checked against the stick's frame of the same moment.
-Where the stick missed the slot, the heart rate must lie between the stick's
-values on either side. The exit code is 0 only when no wrong value was accepted
-and none was left unchecked.
+**Settings.** One recording holds the baseline, CRC repair and the settings
+A/B, dealt window by window, so they share the lock and the room. A setting's
+gain is the mean of its differences from the default within each block. It
+counts as better when dealing only its own and the default's windows again
+within each block does as well in at most 5 % of cases, shared between the
+settings tested. It is kept when at least two recordings agree.
 
 Ten minutes of a strap is about 2440 windows: with all ten settings, about 185
-each, where a gain has to be about 8 points to show. So screen the settings
-first on a board that can run for hours, then try the best few on the strap
-with `--settings`.
+each. From 3000 simulated runs each, with the limit at 0.5 %:
 
-`archive/spikes/ble1m_tx/b1m_pb03f.py` makes this image a receiver and a
-transmitter for `b1m.py`.
+| The default, and eight other settings | Called better with no difference | A real gain seen |
+|---|---|---|
+| 85 %, all equal | 0.5 % | +8 points 64 %, +10 points 91 % |
+| 85 %, four of them dead | - | +10 points 91 % |
+| 50 %, the others at 98 % | 0.3 % | +10 points 38 %, +15 points 83 % |
+| 30 %, the others dead | 0.2 % | +15 points 85 % |
+
+So screen the settings first on a board that can run for hours, then try the
+best few on the strap with `--settings`.
+
+**The goal.** The share of usable frames is printed twice: while locked, and of
+all slots from `rx` to its stop. The 95 % goal is for the second.
+
+**Wrong values.** The stick hears the strap before the PB-03F starts, and stops
+after it. Every accepted frame between the stick's first and last is checked
+against the stick's frame of the same moment; the rest are counted apart. Where
+the stick missed the slot, the heart rate must lie between the stick's values on
+either side. A wrong payload with the right heart rate is a printed count. The
+exit code is 0 only when no wrong heart rate was accepted, none was left
+unchecked, at most 20 frames fell outside the stick's recording, and no
+recording is suspect.
+
+`b1m.py`'s PB-03F receiver and transmitter are on the bench branch
+`wip/mod-1b-pb`, with `ble1m_tx`.
 
 ## The settings to try
 

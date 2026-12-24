@@ -58,6 +58,23 @@ ZTEST(rxb_core, test_every_block_deals_each_entry_once)
 	}
 }
 
+ZTEST(rxb_core, test_the_same_seed_deals_the_same_order_again)
+{
+	static const uint8_t e[5] = {0u, 0u, 0u, 6u, 7u};
+	struct rxb_block b;
+	uint8_t first[15];
+
+	rxb_block_start(&b, e, 5u, 9u);
+	for (uint32_t i = 0u; i < 15u; i++) {
+		first[i] = rxb_block_next(&b);
+	}
+	(void)rxb_block_next(&b); /* and stopped inside a block */
+	rxb_block_start(&b, e, 5u, 9u);
+	for (uint32_t i = 0u; i < 15u; i++) {
+		zassert_equal(first[i], rxb_block_next(&b), "window %u", i);
+	}
+}
+
 ZTEST(rxb_core, test_an_empty_block_is_the_default)
 {
 	struct rxb_block b;
@@ -97,6 +114,22 @@ ZTEST(rxb_core, test_a_setting_changes_its_bits_and_no_others)
 	zassert_equal(0u, rxb_setting_bits(&s, 0u, 5));
 }
 
+ZTEST(rxb_core, test_a_dropped_setting_leaves_the_others)
+{
+	static struct rxb_settings s;
+
+	memset(&s, 0, sizeof(s));
+	s.base[3] = 0x22086680u;
+	zassert_ok(rxb_setting_add(&s, 2u, 0x40030050u, 0x0000001Fu, 0x10u));
+	zassert_ok(rxb_setting_add(&s, 3u, 0x40030050u, 0xFFFFFFFFu, 0x22085580u));
+	rxb_setting_drop(&s, 3u);
+	zassert_equal(0x1Fu, s.used[3]);
+	zassert_equal(0x10u, rxb_setting_bits(&s, 2u, 3));
+	zassert_equal(0u, rxb_setting_bits(&s, 3u, 3));
+	rxb_setting_drop(&s, 2u);
+	zassert_equal(0u, s.used[3]);
+}
+
 ZTEST(rxb_core, test_only_listed_receive_bits_can_be_set)
 {
 	static struct rxb_settings s;
@@ -105,6 +138,7 @@ ZTEST(rxb_core, test_only_listed_receive_bits_can_be_set)
 	/* Another register, bits outside the list, a value outside the mask,
 	 * no bits, the default itself, a setting past the last. */
 	zassert_not_ok(rxb_setting_add(&s, 1u, 0x40030040u, 1u, 1u));
+	zassert_not_ok(rxb_setting_add(&s, 1u, 0x400300DCu, 0x20u, 0x20u)); /* LNA supply */
 	zassert_not_ok(rxb_setting_add(&s, 1u, 0x40030000u, 0xFF000001u, 1u));
 	zassert_not_ok(rxb_setting_add(&s, 1u, 0x40030000u, 0xFF000000u, 0x00100000u));
 	zassert_not_ok(rxb_setting_add(&s, 1u, 0x40030000u, 0u, 0u));

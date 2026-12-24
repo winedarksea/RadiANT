@@ -51,6 +51,17 @@ static inline uint8_t rxb_block_next(struct rxb_block *b)
 	return c;
 }
 
+/* Deal these entries from the start: the same order for the same entries and
+ * seed, whatever was dealt before (each deal shuffles the last one's order). */
+static inline void rxb_block_start(struct rxb_block *b, const uint8_t *e, uint8_t n,
+				   uint32_t seed)
+{
+	memset(b, 0, sizeof(*b));
+	memcpy(b->e, e, n);
+	b->n = n;
+	b->rng = seed;
+}
+
 /* ── Numbered frames (ble1m_tx's page) ──────────────────────────────────── */
 
 #define RXB_COND_VALID 0x80u
@@ -87,7 +98,8 @@ static inline uint8_t rxb_cond_of(const uint8_t *body, uint8_t len)
 /* ── Receive settings ───────────────────────────────────────────────────── */
 
 /* The registers a console may touch, and which of their bits: receive only,
- * each described by a public source (rx_settings.py has the list). */
+ * each described by a public source (rx_settings.py has the list). No supply
+ * or bias bits: a wrong one could stress the part. */
 struct rxb_reg {
 	uint32_t addr;
 	uint32_t bits;
@@ -100,7 +112,6 @@ static const struct rxb_reg rxb_regs[] = {
 	{0x40030050u, 0xFFFFFFFFu}, /* AGC control */
 	{0x40030078u, 0xFFC00000u}, /* channel filter */
 	{0x400300B4u, 0x00FF0000u}, /* receive frequency offset, 4 kHz a step */
-	{0x400300DCu, 0x00000060u}, /* LNA supply */
 	{0x400300E0u, 0x00000180u}, /* PGA bandwidth */
 };
 #define RXB_N_REGS (sizeof(rxb_regs) / sizeof(rxb_regs[0]))
@@ -134,6 +145,19 @@ static inline int rxb_setting_add(struct rxb_settings *s, uint32_t cfg, uint32_t
 		}
 	}
 	return -1;
+}
+
+/* Forget setting cfg. */
+static inline void rxb_setting_drop(struct rxb_settings *s, uint32_t cfg)
+{
+	for (size_t r = 0u; r < RXB_N_REGS; r++) {
+		s->mask[cfg][r] = 0u;
+		s->val[cfg][r] = 0u;
+		s->used[r] = 0u;
+		for (uint32_t c = 1u; c < RXB_N_CFG; c++) {
+			s->used[r] |= s->mask[c][r];
+		}
+	}
 }
 
 /* Register r's `used` bits under setting cfg; the rest of the register is
