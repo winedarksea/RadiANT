@@ -86,6 +86,32 @@ int __wrap_eq_store_reset_mark(bool on)
 	return __real_eq_store_reset_mark(on);
 }
 
+#if defined(FWD_PRIMARY)
+/* AWAY=<us>: an old slot is left at a front that is off, and the rear searches for it. */
+static void away_now(uint64_t now)
+{
+	static bool done;
+	uint64_t at = pair_env("PAIR_AWAY", 0);
+	struct eq_gpair_old rec = { .devnum = 999u, .slot = 1u, .end = 64u };
+	struct gp_left l;
+
+	if (done || at == 0u || now < at || !first_boot) {
+		return;
+	}
+	done = true;
+	memset(rec.key, 0x5A, sizeof(rec.key));
+	(void)k_mutex_lock(&gp_mutex, K_FOREVER);
+	(void)eq_lock();
+	gp_left_load(&l, true);
+	l.n = eq_gpair_left_put(l.rec, l.n, &rec);
+	(void)gp_left_write(&l);
+	gp_turn = 0u;
+	printf("R %u AWAY %d\n", T_MS, gp_release(false));
+	eq_unlock();
+	(void)k_mutex_unlock(&gp_mutex);
+}
+#endif
+
 /* RESET=<us>: every pairing goes, as the button held for 15 s or `eq forget`. */
 static bool reset_now(uint64_t now)
 {
@@ -207,6 +233,7 @@ static void lever_run(void)
 			slot = radiant_act_ble_pair(core, eq_now(), addr);
 			eq_unlock();
 		}
+		away_now(now);
 		if (group_now(now, 0u)) {
 			g_t0 = now;
 			printf("R %u GROUP rc %d\n", T_MS, gp_start());
