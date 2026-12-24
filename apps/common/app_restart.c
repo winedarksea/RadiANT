@@ -180,7 +180,8 @@ static bool waiting(uint32_t *ms)
 
 void app_restart_wait(void)
 {
-	uint32_t ms = restart_record_delay_ms(&record);
+	uint32_t ms = MIN(restart_record_delay_ms(&record),
+			  CONFIG_APP_RESTART_WAIT_MAX_S * 1000u);
 	uint32_t left;
 
 	if (ms != 0u) {

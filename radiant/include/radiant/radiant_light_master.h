@@ -39,6 +39,10 @@
  *   (radiant_light_master_override()); a maker may add its own. An override
  *   never touches the phase, the mode or sync: the pattern runs on beneath
  *   it and shows in step when it ends. A light in mode 0 stays dark.
+ * - A press on the light (radiant_light_master_set_local_mode()) changes this
+ *   light only and holds until a controller asks for something else. A Garmin
+ *   Edge sends a setting again every ~2 s, each time with a new sequence
+ *   number, so a repeat is told by what it asks for, not by its number.
  * - Group sync across riders (cfg.group_sync): page 0xF9 in the 0x23
  *   rotation and the decisions of radiant_light_sync.h, which the app joins
  *   to this master (radiant_light_master_group_*()). A rider turns it off
@@ -222,6 +226,18 @@ struct radiant_light_pattern {
 	uint8_t  seg[RADIANT_PROFILE_LIGHT_SEGMENTS];
 };
 
+/* What controllers last asked of this light, followed or not. A light without
+ * a beam, a settable intensity or auto intensity never notes those. */
+union radiant_light_ask {
+	struct {
+		uint8_t mode;         /* 0 off, 0xFF nothing asked */
+		uint8_t intensity;    /* %, 0xFF the mode's own */
+		uint8_t beam;         /* RADIANT_PROFILE_LIGHT_BEAM_* */
+		uint8_t auto_setting; /* page 34: 1 off, 2 on, 0 not asked */
+	} f;
+	uint32_t all;             /* to compare */
+};
+
 struct radiant_light_secondary {
 	uint8_t index;   /* 2-63, 0 = slot free or disconnected */
 	bool    heard;   /* page 1 received since connect */
@@ -242,6 +258,8 @@ struct radiant_light_master {
 	uint8_t  intensity;
 	uint8_t  battery;
 	bool     auto_on;         /* auto intensity (cfg.auto_intensity) */
+	bool     local;           /* a local mode holds */
+	union radiant_light_ask ask;
 	/* Overrides: messages left (0 off, RADIANT_LIGHT_OVR_UNTIL_CLEARED
 	 * held) and level, per source. */
 	uint16_t ovr_left[RADIANT_LIGHT_OVERRIDES];
@@ -313,6 +331,32 @@ struct radiant_light_master {
  * above HIGH, or device number 0. */
 int radiant_light_master_init(struct radiant_light_master *m,
 			      const struct radiant_light_master_cfg *cfg);
+
+/* The rider picked `mode` on this light: applied at the mode's own intensity,
+ * auto intensity off, and page 1 reports it. No other light is told, also not
+ * by a main light, and in a network the network's phase is kept. The mode then
+ * holds until a controller asks for something else: a command (or a Connect's
+ * state) that asks for what was last asked changes neither mode, beam,
+ * intensity nor auto intensity, though it is confirmed as ever and its brake
+ * setting is obeyed. A command that changes only the intensity or the beam
+ * and keeps the mode is followed, and the hold goes on. What was last asked is
+ * forgotten when the light leaves its network and when a controller with
+ * another ID connects it, so a new controller's first command counts as new.
+ * -ENOTSUP for a mode the light does not support.
+ *
+ * Limit: a rider who picks on the controller the very mode it asked for last,
+ * before the press, looks like a repeat, and the press holds. Another mode
+ * first, and then that one works. Off is such a mode too: if off was asked last
+ * and a press lit the light, a second off is held, and a lit mode must be
+ * picked before off works (docs/device-profiles.md 3.21). */
+int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t mode);
+
+/* This light leaves its network by itself, as before it switches off: a main
+ * light tells its secondaries first (RADIANT_LIGHT_DISCONNECT_REPEATS
+ * messages of the shared channel, so that they need not search for it), a
+ * secondary just goes. Done once RADIANT_LIGHT_ACT_CLOSE_SHARED was served;
+ * nothing to do for a light on its own. */
+void radiant_light_master_leave(struct radiant_light_master *m);
 
 /* Next page for the 0x23 broadcast channel, broadcast layout. Call once
  * per message. radiant_light_master_next_at() also says when the frame goes

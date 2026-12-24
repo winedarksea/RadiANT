@@ -13,3 +13,61 @@
 &timer4 {
 	status = "okay";
 };
+
+/*
+ * light.conf: the red LED (P1.15, led0) dimmed, and the battery on AIN5
+ * behind the board's 100k/100k divider (/vbatt), which needs a long
+ * acquisition.
+ */
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	aliases {
+		pwm-led0 = &light_pwm;
+	};
+
+	pwmleds {
+		compatible = "pwm-leds";
+
+		light_pwm: light_pwm {
+			pwms = <&pwm0 0 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+		};
+	};
+};
+
+&pinctrl {
+	light_pwm_default: light_pwm_default {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 1, 15)>;
+		};
+	};
+
+	light_pwm_sleep: light_pwm_sleep {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 1, 15)>;
+			low-power-enable;
+		};
+	};
+};
+
+&pwm0 {
+	status = "okay";
+	pinctrl-0 = <&light_pwm_default>;
+	pinctrl-1 = <&light_pwm_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+&adc {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@5 {
+		reg = <5>;
+		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+		zephyr,input-positive = <NRF_SAADC_AIN5>;
+		zephyr,resolution = <12>;
+	};
+};

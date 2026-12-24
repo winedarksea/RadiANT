@@ -1,0 +1,4 @@
+/* The watchdog of app_restart.c (alias watchdog0): off in the SoC's dtsi. */
+&wdt31 {
+	status = "okay";
+};

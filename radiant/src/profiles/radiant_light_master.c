@@ -346,6 +346,21 @@ static void set_action(struct radiant_light_master *m, enum radiant_light_action
 	m->action_args.trans_type = tt;
 }
 
+/* `mode` is asked: another mode than before comes at its own intensity. */
+static void ask_mode(union radiant_light_ask *a, uint8_t mode)
+{
+	if (a->f.mode != mode) {
+		a->f.mode = mode;
+		a->f.intensity = 0xFFu;
+	}
+}
+
+static void ask_clear(struct radiant_light_master *m)
+{
+	m->ask.all = 0u;
+	ask_mode(&m->ask, 0xFFu);
+}
+
 static bool shared_open(const struct radiant_light_master *m)
 {
 	return (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries > 0u) ||
@@ -377,6 +392,7 @@ static void to_unconnected(struct radiant_light_master *m, bool tell_secondaries
 	m->marker_heard = false;
 	m->main_sync_off = false;
 	memset(m->sec, 0, sizeof(m->sec));
+	ask_clear(m);
 	event(m);
 }
 
@@ -415,6 +431,7 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	m->intensity = default_intensity(m, cfg->initial_mode);
 	m->prev_intensity = m->intensity;
 	m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
+	ask_clear(m);
 	if (m->cfg.brake_timeout_ms == 0u) {
 		m->cfg.brake_timeout_ms = RADIANT_LIGHT_BRAKE_TIMEOUT_MS;
 	}
@@ -621,20 +638,62 @@ static bool type_matches(const struct radiant_light_master *m, uint8_t cmd_type)
 		 m->cfg.light_type == RADIANT_PROFILE_LIGHT_TYPE_SIGNAL_RIGHT));
 }
 
-/* Apply a Light Settings page to this light. -ENOTSUP for an unsupported
- * mode (7.18.9: the whole command is ignored). */
-static int apply_settings(struct radiant_light_master *m,
-			  const struct radiant_profile_light_settings *s)
+/* What is asked of this light once `s` came: fields it leaves alone keep what
+ * was asked before. */
+static void settings_ask(const struct radiant_light_master *m,
+			 const struct radiant_profile_light_settings *s,
+			 union radiant_light_ask *a)
 {
+	if (s->beam == RADIANT_PROFILE_LIGHT_BEAM_OFF) {
+		ask_mode(a, 0u);
+		return;
+	}
+	if (s->mode != 0u) {
+		ask_mode(a, s->mode);
+	}
+	if (m->cfg.beam && s->beam != RADIANT_PROFILE_LIGHT_BEAM_KEEP) {
+		a->f.beam = s->beam;
+	}
+	if (m->cfg.intensity_capable && s->adjust_intensity && s->adjustment <= 100u) {
+		a->f.intensity = s->adjustment;
+	}
+	if (m->cfg.auto_intensity && (s->auto_setting == 1u || s->auto_setting == 2u)) {
+		a->f.auto_setting = s->auto_setting;
+	}
+}
+
+/* Apply a Light Settings page to this light (a repeat a local mode holds
+ * against is cleared from `s`). -ENOTSUP for an unsupported mode (7.18.9: the
+ * whole command is ignored). */
+static int apply_settings(struct radiant_light_master *m,
+			  struct radiant_profile_light_settings *s)
+{
+	/* A command for one sub-light is not this light's: it has none. */
+	bool mine = type_matches(m, s->light_type) && (s->sub_index == 0u || s->all_sublights);
+	uint32_t before = m->ask.all;
+
+	if (mine) {
+		/* Noted also when the light has no such mode: the mode asked
+		 * before it is then new again when it comes back. */
+		settings_ask(m, s, &m->ask);
+	}
 	if (s->mode != 0u && !mode_supported(m, s->mode)) {
 		return -ENOTSUP;
 	}
-	/* A command for one sub-light is not this light's: it has none. */
-	if (type_matches(m, s->light_type) && (s->sub_index == 0u || s->all_sublights)) {
+	if (mine) {
+		if (m->local && m->ask.all == before) {
+			/* A repeat: the rider's own choice holds. */
+			s->beam = RADIANT_PROFILE_LIGHT_BEAM_KEEP;
+			s->mode = 0u;
+			s->adjust_intensity = false;
+			s->auto_setting = 0u;
+		}
 		if (s->beam == RADIANT_PROFILE_LIGHT_BEAM_OFF) {
+			m->local = false;
 			set_mode(m, 0u);
 		} else {
 			if (s->mode != 0u) {
+				m->local = false;
 				set_mode(m, s->mode);
 			}
 			if (m->cfg.beam && s->beam != RADIANT_PROFILE_LIGHT_BEAM_KEEP) {
@@ -672,7 +731,7 @@ static int apply_settings(struct radiant_light_master *m,
 
 static void apply_connect_state(struct radiant_light_master *m, uint8_t state)
 {
-	uint8_t mode = m->mode;
+	uint8_t mode = 0xFFu;
 
 	if (state == RADIANT_PROFILE_LIGHT_CONNECT_STATE_OFF) {
 		mode = 0u;
@@ -690,9 +749,39 @@ static void apply_connect_state(struct radiant_light_master *m, uint8_t state)
 			}
 		}
 	}
+	if (mode == 0xFFu || (m->local && mode == m->ask.f.mode)) {
+		return; /* keep, or a repeat as in apply_settings() */
+	}
+	m->local = false;
+	ask_mode(&m->ask, mode);
 	if (mode != m->mode) {
 		set_mode(m, mode);
 		output(m);
+	}
+}
+
+int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t mode)
+{
+	if (m == NULL) {
+		return -EINVAL;
+	}
+	if (!mode_supported(m, mode)) {
+		return -ENOTSUP;
+	}
+	set_mode(m, mode);
+	/* Also when the mode was on already, at a controller's intensity. */
+	m->intensity = default_intensity(m, mode);
+	m->auto_on = false;
+	m->local = true;
+	output(m);
+	event(m);
+	return 0;
+}
+
+void radiant_light_master_leave(struct radiant_light_master *m)
+{
+	if (m != NULL && m->role != RADIANT_LIGHT_UNCONNECTED) {
+		to_unconnected(m, true);
 	}
 }
 
@@ -847,6 +936,10 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 	} else {
 		return -ENOTSUP;
 	}
+	if (c.controller_id != m->controller_id) {
+		/* What the one before it asked is no repeat of this one's. */
+		ask_clear(m);
+	}
 	m->controller_id = c.controller_id;
 	m->seq = c.controller_id; /* 7.4.7 */
 	apply_connect_state(m, c.state);
@@ -863,12 +956,8 @@ static int rx_settings(struct radiant_light_master *m, const uint8_t *body)
 		return -EINVAL;
 	}
 	/* A main light forwards a mode it lacks itself: a secondary may have
-	 * it. Only a command for this light alone is refused here. */
-	if (s.mode != 0u && !mode_supported(m, s.mode) &&
-	    (m->role != RADIANT_LIGHT_MAIN ||
-	     s.light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN)) {
-		return -ENOTSUP;
-	}
+	 * it. Only a command for this light alone is refused for it
+	 * (apply_settings()). */
 	switch (m->role) {
 	case RADIANT_LIGHT_MAIN:
 		if (s.light_index == 0u) {

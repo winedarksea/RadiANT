@@ -1,16 +1,19 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * light_duty.h - how bright a dimmable bike light is: the PWM duty for the
- * level radiant_light_master_output() gives, the light's intensity (the
- * apply() callback's) and its active overrides. Pure so that tests/clock
- * covers it on native_sim. It needs only <stdint.h> and two radiant headers,
- * so a light on another part (the PHY6222, the CH572) includes it unchanged;
+ * light's mode, the level radiant_light_master_output() gives, the light's
+ * intensity (the apply() callback's) and its active overrides. Pure so that
+ * tests/clock covers it on native_sim. It needs only <stdint.h> and two
+ * radiant headers, so a light on another part (the PHY6222, the CH572) includes it unchanged;
  * only the PWM write is the port's own.
  *
  * The rule:
  * - level OFF is dark (0);
  * - a brake (the page 34 brake or the light's own) is full bright (255),
  *   whatever the intensity: a brake light is never dimmed;
+ * - in the steady modes 1-5 the intensity alone sets the duty: 255 x
+ *   intensity %, so that steady 80/60/40/20 % is what its name says. Their
+ *   LOW and MED levels, which a page 5 needs, would dim them twice;
  * - otherwise 255 x intensity % x the level's weight (LOW 1/3, MED 2/3,
  *   HIGH 1), rounded. Linear, no gamma: the plain reading of "intensity %".
  *   Intensity 0-100 is taken as is; AUTO, BRAKE, INVALID and anything above
@@ -34,7 +37,8 @@
 
 #define LIGHT_DUTY_MAX 255u
 
-static inline uint8_t light_duty(uint8_t level, uint8_t intensity, uint8_t overrides)
+static inline uint8_t light_duty(uint8_t mode, uint8_t level, uint8_t intensity,
+				 uint8_t overrides)
 {
 	const uint8_t brake = (uint8_t)((1u << RADIANT_LIGHT_OVR_BRAKE) |
 					(1u << RADIANT_LIGHT_OVR_BRAKE_LOCAL));
@@ -48,7 +52,12 @@ static inline uint8_t light_duty(uint8_t level, uint8_t intensity, uint8_t overr
 	if ((overrides & brake) != 0u) {
 		return LIGHT_DUTY_MAX;
 	}
-	weight = level >= RADIANT_PROFILE_LIGHT_LEVEL_HIGH ? 3u : level;
+	if (level > RADIANT_PROFILE_LIGHT_LEVEL_HIGH ||
+	    (mode >= RADIANT_PROFILE_LIGHT_MODE_STEADY_100 &&
+	     mode <= RADIANT_PROFILE_LIGHT_MODE_STEADY_20)) {
+		level = RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
+	}
+	weight = level;
 	/* 255 x pct/100 x weight/3, rounded to nearest. */
 	d = (LIGHT_DUTY_MAX * pct * weight + 150u) / 300u;
 	return (uint8_t)(d == 0u ? 1u : d);

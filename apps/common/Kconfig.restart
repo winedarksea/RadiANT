@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Restart after a crash or a hang (app_restart.h). rsourced by
-# apps/equipment and apps/remote only; their prj.conf turns it on.
+# apps/equipment and apps/remote, whose prj.conf turns it on, and by
+# apps/bike_light (light.conf).
 
 config APP_RESTART
 	bool "restart after a crash or a hang, and say why"
@@ -24,6 +25,14 @@ config APP_RESTART
 
 	  Replaces CONFIG_RESET_ON_FATAL_ERROR, which records nothing and
 	  defines the same handler: leave that one n.
+
+config APP_RESTART_WAIT_MAX_S
+	int "Longest wait before a start after repeated crashes, seconds"
+	depends on APP_RESTART
+	range 0 60
+	default 60
+	help
+	  Caps the waits above. 60 leaves them as they are.
 
 config APP_RESTART_WATCHDOG
 	bool "the hardware watchdog resets a hang"
@@ -57,4 +66,4 @@ config APP_RESTART_TEST
 	bool "BENCH ONLY: a shell command that crashes or hangs the board"
 	depends on APP_RESTART && SHELL
 	help
-	  `eq crash <how>` / `rm crash <how>`.
+	  `eq crash <how>` / `rm crash <how>` / `light crash <how>`.

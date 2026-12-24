@@ -2143,4 +2143,423 @@ ZTEST(radiant_light_master, test_main_ignores_a_reply_under_index_0)
 	}
 }
 
+/* ── A mode picked on the light itself ─────────────────────────────────── */
+
+/* Every Light Settings a Garmin Edge sent the PB-03F light while its rider
+ * changed modes, in order: archive/benchmarks/2026-12-17-phy62xx-light/
+ * edge_main_raw.txt (53 s; the light offered modes 1, 6 and 7 and was main,
+ * index 1). A setting comes again every 2 s with the next sequence number
+ * and is otherwise the same eight bytes; between them come commands that ask
+ * for nothing (mode 0, beam 0) and "off" to every light. */
+static const uint8_t edge_log[][8] = {
+	{0x22, 0x01, 0xF8, 0x80, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0x28, 0x81, 0x52, 0x10, 0x00, 0xFF},
+	{0x22, 0x01, 0x28, 0x82, 0x52, 0x11, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x83, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x84, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x85, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x86, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x00, 0xF8, 0x87, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x01, 0xF8, 0x88, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x89, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x8A, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x00, 0xF8, 0x8B, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x01, 0x28, 0x8C, 0x52, 0x10, 0x1A, 0xFF},
+	{0x22, 0x00, 0xF8, 0x8D, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x01, 0x28, 0x8E, 0x52, 0x10, 0x1A, 0xFF},
+	{0x22, 0x01, 0xF8, 0x8F, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x90, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x00, 0xF8, 0x91, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x01, 0x28, 0x92, 0x52, 0x10, 0x1A, 0xFF},
+	{0x22, 0x01, 0xF8, 0x93, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x94, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x00, 0xF8, 0x95, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x01, 0x28, 0x96, 0x52, 0x10, 0x1A, 0xFF},
+	{0x22, 0x01, 0xF8, 0x97, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x98, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x00, 0xF8, 0x99, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x01, 0x28, 0x9A, 0x52, 0x10, 0x1A, 0xFF},
+	{0x22, 0x01, 0xF8, 0x9B, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x9C, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0x28, 0x9D, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x9E, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0x9F, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0xA0, 0x52, 0x10, 0x1E, 0xFF},
+	{0x22, 0x01, 0x28, 0xA1, 0x52, 0x10, 0x00, 0xFF},
+	{0x22, 0x01, 0xF8, 0xA2, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0x28, 0xA3, 0x52, 0x10, 0x00, 0xFF},
+	{0x22, 0x01, 0xF8, 0xA4, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0xA4, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0xA5, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x01, 0xF8, 0xA6, 0x52, 0x10, 0x06, 0xFF},
+	{0x22, 0x00, 0xF8, 0xA7, 0x52, 0x10, 0x01, 0xFF},
+	{0x22, 0x00, 0xF8, 0xA8, 0x52, 0x10, 0x01, 0xFF},
+};
+
+/* As a secondary (con_move.txt there, 108-144 s): the mode of every command
+ * the main light (a Varia) passed on, mode 3 repeated as long as it was set. */
+static const struct {
+	uint8_t mode;
+	uint8_t n;
+} edge_secondary_log[] = {{3, 10}, {7, 4}, {3, 30}, {7, 10}};
+
+/* What one of those frames asks, read here on its own: 0-63, or -1. */
+static int frame_asks(const uint8_t *b)
+{
+	if ((b[6] & 3u) == RADIANT_PROFILE_LIGHT_BEAM_OFF) {
+		return 0;
+	}
+	return (b[6] >> 2) != 0u ? b[6] >> 2 : -1;
+}
+
+/* One controller frame to a light in `role`: straight to a light on its own
+ * (index 0) or a main (index 1); to a secondary as its main passes it on,
+ * twice when it is for every light. */
+static void edge_frame(enum radiant_light_role role, const uint8_t *frame)
+{
+	uint8_t b[8];
+
+	memcpy(b, frame, 8u);
+	if (role == RADIANT_LIGHT_SECONDARY) {
+		bool all = b[1] == 0u;
+
+		b[1] = all ? 0u : 2u;
+		(void)radiant_profile_light_to_shared(b);
+		zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+		if (all) {
+			zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+		}
+		return;
+	}
+	if (role == RADIANT_LIGHT_UNCONNECTED) {
+		b[1] = 0u;
+	}
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+}
+
+static void role_setup(enum radiant_light_role role)
+{
+	init_tail(&lm);
+	if (role == RADIANT_LIGHT_MAIN) {
+		connect_main(&lm, 1u);
+	} else if (role == RADIANT_LIGHT_SECONDARY) {
+		zassert_equal(radiant_light_master_rx(&lm, edge_connect_sec), 0);
+	}
+	zassert_equal(lm.role, role);
+}
+
+/* The log in each role, with a press after each of its frames in turn: the
+ * pressed mode shows until a frame asks for something other than the frame
+ * before the press did, and every frame is confirmed. */
+ZTEST(radiant_light_master, test_local_mode_against_the_edge_log)
+{
+	static const enum radiant_light_role roles[] = {
+		RADIANT_LIGHT_UNCONNECTED, RADIANT_LIGHT_MAIN, RADIANT_LIGHT_SECONDARY,
+	};
+	const int n = ARRAY_SIZE(edge_log);
+
+	for (size_t r = 0; r < ARRAY_SIZE(roles); r++) {
+		unsigned int held = 0u;
+
+		for (int press = 0; press < n; press++) {
+			int asked = -1;
+			bool holds = false;
+
+			role_setup(roles[r]);
+			for (int i = 0; i < n; i++) {
+				int asks = frame_asks(edge_log[i]);
+
+				edge_frame(roles[r], edge_log[i]);
+				if (asks >= 0 && asks != asked) {
+					holds = false;
+				}
+				if (holds) {
+					held++;
+				}
+				asked = asks >= 0 ? asks : asked;
+				zassert_equal(lm.mode, holds ? RADIANT_LIGHT_MODE_BEACON : asked,
+					      "role %d press %d frame %d: mode %u", roles[r], press, i,
+					      lm.mode);
+				zassert_equal(lm.seq, edge_log[i][3], "confirmed");
+				zassert_equal(lm.event_left, RADIANT_LIGHT_EVENT_REPEATS);
+				if (i == press) {
+					zassert_equal(radiant_light_master_set_local_mode(
+							      &lm, RADIANT_LIGHT_MODE_BEACON), 0);
+					holds = true;
+				}
+			}
+		}
+		zassert_true(held > 50u, "role %d: %u repeats held", roles[r], held);
+	}
+}
+
+/* The secondary's log: a press during a run of repeats holds to its end, the
+ * next mode ends it. */
+ZTEST(radiant_light_master, test_local_mode_under_a_main_light)
+{
+	uint8_t seq = 0u;
+
+	role_setup(RADIANT_LIGHT_SECONDARY);
+	for (size_t r = 0; r < ARRAY_SIZE(edge_secondary_log); r++) {
+		/* The light in that log dims; this one takes mode 4 for its 3. */
+		uint8_t mode = edge_secondary_log[r].mode == 3u ? 4u : edge_secondary_log[r].mode;
+
+		for (uint8_t i = 0u; i < edge_secondary_log[r].n; i++) {
+			uint8_t b[8] = {0x02, 0x22, 0xF8, 0, 0x52, 0x10, 0, 0xFF};
+
+			b[3] = (uint8_t)(seq++ / 2u); /* each is heard about twice */
+			b[6] = (uint8_t)((mode << 2) | 2u);
+			zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
+			zassert_equal(lm.mode, i < 2u ? mode : 6u, "run %zu frame %u", r, i);
+			if (i == 1u) {
+				zassert_equal(radiant_light_master_set_local_mode(&lm, 6u), 0);
+			}
+		}
+	}
+}
+
+/* What a Garmin main passed its secondary (varia-c2, 2026-11-25), raw. */
+ZTEST(radiant_light_master, test_local_mode_garmin_main_frames)
+{
+	static const uint8_t on[8] = {0x02, 0x22, 0x28, 0x81, 0x04, 0x10, 0x12, 0xFF};
+	static const uint8_t off[8] = {0x02, 0x22, 0xF8, 0x83, 0x04, 0x10, 0x01, 0xFF};
+	static const uint8_t off_all[8] = {0x00, 0x22, 0xF8, 0x84, 0x04, 0x10, 0x01, 0xFF};
+
+	role_setup(RADIANT_LIGHT_SECONDARY);
+	zassert_equal(radiant_light_master_rx_shared(&lm, on), 0);
+	zassert_equal(lm.mode, 4u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	zassert_equal(radiant_light_master_rx_shared(&lm, on), 0, "the second copy");
+	zassert_equal(lm.mode, 7u);
+	zassert_equal(radiant_light_master_rx_shared(&lm, off), 0);
+	zassert_equal(lm.mode, 0u);
+	/* Off to every light repeats the off: a press after it holds. */
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	for (int i = 0; i < 5; i++) {
+		zassert_equal(radiant_light_master_rx_shared(&lm, off_all), 0);
+		zassert_equal(lm.mode, 7u);
+	}
+	zassert_equal(radiant_light_master_rx_shared(&lm, on), 0);
+	zassert_equal(lm.mode, 4u);
+}
+
+/* The mode the controller had before the press, picked again there: the
+ * same bytes as a repeat but for the number, so the press holds. Another mode
+ * first, and it is taken; off too, unless off was what was asked last. */
+ZTEST(radiant_light_master, test_local_mode_same_choice_is_a_repeat)
+{
+	init_tail(&lm);
+	set_mode_cmd(&lm, 0u, 4u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	set_mode_cmd(&lm, 0u, 4u);
+	zassert_equal(lm.mode, 7u, "the known limit");
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(lm.mode, 0u);
+	set_mode_cmd(&lm, 0u, 4u);
+	zassert_equal(lm.mode, 4u);
+
+	/* Off, a press, off again: held too, until a lit mode was asked. */
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(lm.mode, 7u, "the known limit");
+	set_mode_cmd(&lm, 0u, 4u);
+	zassert_equal(lm.mode, 4u);
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(lm.mode, 0u);
+}
+
+/* This light only, at the mode's own intensity, reported on page 1 with the
+ * sequence number left alone, in the network's phase. */
+ZTEST(radiant_light_master, test_local_mode_is_this_light_only)
+{
+	struct radiant_profile_light_state s;
+	uint8_t b[8];
+	bool    acked;
+
+	init_tail(&lm);
+	zassert_equal(radiant_light_master_set_local_mode(NULL, 1u), -EINVAL);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 3u), -ENOTSUP);
+	zassert_equal(applied, 0u);
+	connect_main(&lm, 1u);
+	settings(b, 1u, 0u, 0x30u, 1u, 30u);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.intensity, 30u);
+	for (int i = 0; i < 3; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	while (lm.event_left > 0u) {
+		(void)next_page(&lm, b);
+	}
+	/* The mode it already had: back to its own intensity. */
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 1u), 0);
+	zassert_equal(applied_intensity, 100u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 6u), 0);
+	zassert_equal(applied_mode, 6u);
+	zassert_equal(net_count(&lm), 3u, "in a network: the phase runs on");
+	for (int i = 0; i < 3; i++) {
+		zassert_equal(next_page(&lm, b), 1u, "an event");
+		zassert_equal(radiant_profile_light_decode_state(b, &s), 0);
+		zassert_equal(s.mode, 6u);
+		zassert_equal(s.intensity, 100u);
+		zassert_equal(s.seq, 0x90u, "the controller's last");
+	}
+	for (int i = 0; i < 20; i++) {
+		zassert_equal(radiant_light_master_next_shared(&lm, b, &acked), 0);
+		zassert_not_equal(b[1], RADIANT_PROFILE_LIGHT_PAGE_SETTINGS, "forwarded");
+	}
+}
+
+/* What ends the hold, and what does not. */
+ZTEST(radiant_light_master, test_local_mode_other_commands)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	uint8_t b[8];
+
+	c.sync_brake = true;
+	c.auto_intensity = true;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	settings(b, 0u, 0u, 0x32u, 1u, 30u); /* mode 1 at 30 %, auto on */
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_true(lm.auto_on);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 6u), 0);
+	zassert_false(lm.auto_on);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 6u);
+	zassert_equal(lm.intensity, 100u, "a repeat changes nothing of it");
+	zassert_false(lm.auto_on);
+	/* Its brake setting is obeyed all the same. */
+	b[5] = 0x36u;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 6u);
+	zassert_equal(radiant_light_master_overrides(&lm), BIT(RADIANT_LIGHT_OVR_BRAKE));
+	/* An intensity alone is new and is followed; the mode still holds. */
+	settings(b, 0u, 0u, 0x30u, 0u, 70u);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 6u);
+	zassert_equal(lm.intensity, 70u);
+	settings(b, 0u, 0u, 0x10u, 1u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 6u, "mode 1 again");
+	/* The same mode at another intensity is new as a whole. */
+	settings(b, 0u, 0u, 0x30u, 1u, 40u);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 1u);
+	zassert_equal(lm.intensity, 40u);
+
+	/* A mode this light lacks is not followed, but what was asked before
+	 * it is new after it. */
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 6u), 0);
+	settings(b, 0u, 0u, 0x10u, 3u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), -ENOTSUP);
+	zassert_equal(lm.mode, 6u);
+	settings(b, 0u, 0u, 0x10u, 1u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 1u);
+	/* Another type's command says nothing about this light. */
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 6u), 0);
+	settings(b, 0u, 0u, 0x10u, 7u, 0xFFu);
+	b[2] = 0u;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	settings(b, 0u, 0u, 0x10u, 1u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 6u);
+}
+
+/* A Connect sent again to a connected light repeats its state; one after the
+ * light left its network is a new command, as is the first ever. */
+ZTEST(radiant_light_master, test_local_mode_and_connect)
+{
+	init_tail(&lm);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	connect_main(&lm, 1u); /* state 3: steady */
+	zassert_equal(lm.mode, 1u, "the first command counts");
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	connect_main(&lm, 1u);
+	zassert_equal(lm.mode, 7u);
+	connect_main(&lm, 2u); /* the network grows: the same state */
+	zassert_equal(lm.mode, 7u);
+	radiant_light_master_leave(&lm);
+	for (uint32_t i = 0u; i <= RADIANT_LIGHT_DISCONNECT_REPEATS; i++) {
+		uint8_t b[8];
+		bool acked;
+
+		(void)radiant_light_master_next_shared(&lm, b, &acked);
+	}
+	zassert_equal(lm.mode, 7u);
+	connect_main(&lm, 1u);
+	zassert_equal(lm.mode, 1u);
+}
+
+/* Another controller connects a light that stayed connected: its first command
+ * is new, though it asks for what the one before it asked. The same
+ * controller connecting again changes nothing. */
+ZTEST(radiant_light_master, test_local_mode_and_a_new_controller)
+{
+	uint8_t con[8];
+	uint8_t b[8];
+
+	init_tail(&lm);
+	connect_main(&lm, 1u); /* state 3: steady */
+	settings(b, 1u, 0u, 0x10u, 4u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	memcpy(con, edge_connect_main, 8u);
+	con[2] = 1u;
+	con[4] = (uint8_t)(con[4] & ~0x18u); /* state 0: keep */
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 7u, "the same controller: a repeat");
+
+	con[3]++;
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 7u, "a Connect alone asks for nothing");
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 4u, "a new controller's first command");
+
+	/* The Connect's own state counts too. */
+	con[4] |= 0x18u;
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 1u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 7u);
+	con[3]++;
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 1u);
+}
+
+/* Before the light switches off: a main tells its secondaries, a secondary
+ * goes at once, a light on its own has nothing to do, and a second call does
+ * not cut the Disconnects short. */
+ZTEST(radiant_light_master, test_leave)
+{
+	struct radiant_light_action_args a;
+	uint8_t b[8];
+	bool    acked;
+
+	init_tail(&lm);
+	radiant_light_master_leave(NULL);
+	radiant_light_master_leave(&lm);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE);
+
+	connect_main(&lm, 2u);
+	(void)radiant_light_master_action(&lm, &a);
+	radiant_light_master_leave(&lm);
+	radiant_light_master_leave(&lm);
+	for (uint32_t i = 0u; i < RADIANT_LIGHT_DISCONNECT_REPEATS; i++) {
+		zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE);
+		zassert_equal(radiant_light_master_next_shared(&lm, b, &acked), 0);
+		zassert_equal(b[1], RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT);
+	}
+	zassert_equal(radiant_light_master_next_shared(&lm, b, &acked), -EAGAIN);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
+
+	role_setup(RADIANT_LIGHT_SECONDARY);
+	(void)radiant_light_master_action(&lm, &a);
+	radiant_light_master_leave(&lm);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
+	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+}
+
 ZTEST_SUITE(radiant_light_master, NULL, NULL, NULL, NULL, NULL);

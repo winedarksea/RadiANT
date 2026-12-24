@@ -31,6 +31,12 @@
  * led1. With CONFIG_BIKE_LIGHT_PWM, pwm-led0 alone shows the light, dimmed
  * by level, intensity and brake (light_duty.h), and led0/led1 are left
  * alone: pwm-led0 is one of their pins on the boards this runs on.
+ *
+ * The starter light (light.conf, CONFIG_BIKE_LIGHT_PRODUCT) adds the house
+ * thread: the button (light_button.h), the mode to wake up in
+ * (light_last.h), the battery (light_batt.h) and the watchdog's proof that
+ * this thread, the LED thread and the radio run. A 2 s hold ends in System
+ * OFF; the button is the way out, a USB cable is not (light_wake.h).
  */
 
 #include <errno.h>
@@ -51,6 +57,7 @@
 #include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_wire.h>
 
+#include "app_restart.h"
 #include "light_clock.h"
 #include "light_glue.h"
 #include "light_slot.h"
@@ -73,6 +80,19 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 /* A shared channel that would not open is tried again after this long, for
  * as long as the light still wants it. */
 #define SHARED_RETRY_MS 1000
+
+/* A certified module's transmitter (module.conf): BLE's modulation, no coded
+ * PHY, 2457 MHz and +4 dBm at most, for the whole image. */
+#if defined(CONFIG_BIKE_LIGHT_CERTIFIED_MODULE)
+BUILD_ASSERT(IS_ENABLED(CONFIG_RADIANT_NRF_TX_BLE_1MBIT),
+	     "a certified module transmits with BLE's modulation: "
+	     "CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_RADIANT_PHY_LR_CODED),
+	     "a certified module's light has no coded PHY: CONFIG_RADIANT_PHY_LR_CODED=n");
+BUILD_ASSERT(RADIANT_PROFILE_LIGHT_RF_FREQ == 57u, "the light only uses 2457 MHz");
+BUILD_ASSERT(CONFIG_BIKE_LIGHT_TX_POWER_LEVEL <= RADIANT_WIRE_RADIO_TX_POWER_LVL_4,
+	     "+4 dBm at most");
+#endif
 
 /* The channel period, 4084 / 32768 s: exact in ticks on a 32768 Hz clock. */
 #if CONFIG_SYS_CLOCK_TICKS_PER_SEC == 32768
@@ -113,6 +133,8 @@ static atomic_t slot_moving;             /* the 0x23 channel is closing to move 
 static atomic_t light_closed;            /* its EVENT_CHANNEL_CLOSED came */
 static uint8_t slot_waits;               /* the slot work item's */
 static atomic_t n_slot_moves;
+/* The rider switched the light off: dark, and no controller changes it. */
+static atomic_t going_off;
 
 static void shared_work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(shared_work, shared_work_fn);
@@ -177,6 +199,8 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	    radiant_ant_channel_id_set(SHARED_CH, a->device_number,
 				       RADIANT_PROFILE_LIGHT_SHARED_DEVICE_TYPE,
 				       a->trans_type) != 0 ||
+	    radiant_ant_channel_radio_tx_power_set(SHARED_CH, CONFIG_BIKE_LIGHT_TX_POWER_LEVEL,
+						   0u) != 0 ||
 	    radiant_ant_channel_period_set(SHARED_CH, RADIANT_PROFILE_LIGHT_PERIOD) != 0 ||
 	    radiant_ant_channel_radio_freq_set(SHARED_CH, RADIANT_PROFILE_LIGHT_RF_FREQ) != 0 ||
 	    (kind == SH_SLAVE &&
@@ -558,13 +582,13 @@ static atomic_t n_light_tx;
 static atomic_t n_shared_tx;
 static atomic_t n_shared_fail;
 static atomic_t n_shared_rx;
-static atomic_t counts_since;
 
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 {
 	if (msg == NULL || msg->data == NULL || msg->len < 1u) {
 		return;
 	}
+	app_restart_radio_seen();
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE &&
 	    msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID) {
@@ -612,7 +636,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		return;
 	}
 	if (is_data(msg->id) && msg->len >= 9u) {
-		if (msg->data[0] == LIGHT_CH) {
+		if (msg->data[0] == LIGHT_CH && atomic_get(&going_off) == 0) {
 			k_spinlock_key_t key = k_spin_lock(&lock);
 			int rc = radiant_light_master_rx(&lm, &msg->data[1]);
 
@@ -631,6 +655,23 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 
 /* ── LEDs ─────────────────────────────────────────────────────────────── */
 
+/* The LED thread's sign of life, for the house thread. */
+static atomic_t led_looks;
+#if defined(CONFIG_APP_RESTART_TEST)
+static atomic_t hang_led;
+#endif
+
+/* Once a look, first thing. */
+static void led_alive(void)
+{
+	atomic_inc(&led_looks);
+#if defined(CONFIG_APP_RESTART_TEST)
+	if (atomic_get(&hang_led) != 0) {
+		k_sleep(K_FOREVER);
+	}
+#endif
+}
+
 #if defined(CONFIG_BIKE_LIGHT_PWM)
 #include <zephyr/drivers/pwm.h>
 
@@ -644,6 +685,8 @@ static const struct pwm_dt_spec pwm_led = PWM_DT_SPEC_GET(DT_ALIAS(pwm_led0));
 
 /* apply()'s intensity (% or a 0xFD-0xFF sentinel), under lock. */
 static uint8_t shown_intensity;
+/* The duty on the pin, 0-255: a bench reads it over SWD or in `light status`. */
+static atomic_t led_duty;
 
 /* Samples the light as the GPIO thread does and writes the duty only when
  * it changes. The PWM write never masks interrupts (light_duty.h); the
@@ -651,28 +694,33 @@ static uint8_t shown_intensity;
  * most one period. */
 static void led_thread_fn(void *a, void *b, void *c)
 {
+	bool ready = pwm_is_ready_dt(&pwm_led);
 	int last = -1;
 
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
-	if (!pwm_is_ready_dt(&pwm_led)) {
+	if (!ready) {
 		LOG_ERR("pwm-led0 (%s) not ready: the light stays dark", pwm_led.dev->name);
-		return;
 	}
 	for (;;) {
 		k_spinlock_key_t key = k_spin_lock(&lock);
 		uint8_t level = radiant_light_master_output(&lm, light_clock_since(&clk, now_us()));
-		uint8_t duty = light_duty(level, shown_intensity,
+		uint8_t duty = light_duty(lm.mode, level, shown_intensity,
 					  radiant_light_master_overrides(&lm));
 
 		k_spin_unlock(&lock, key);
-		if ((int)duty != last) {
+		led_alive();
+		if (atomic_get(&going_off) != 0) {
+			duty = 0u;
+		}
+		if (ready && (int)duty != last) {
 			uint32_t pulse = (uint32_t)(((uint64_t)LED_PWM_PERIOD * duty) /
 						    LIGHT_DUTY_MAX);
 
 			if (pwm_set_dt(&pwm_led, LED_PWM_PERIOD, pulse) == 0) {
 				last = duty;
+				(void)atomic_set(&led_duty, duty);
 			}
 		}
 		k_usleep(LED_POLL_US);
@@ -705,6 +753,10 @@ static void led_thread_fn(void *a, void *b, void *c)
 		uint8_t level = radiant_light_master_output(&lm, light_clock_since(&clk, now_us()));
 
 		k_spin_unlock(&lock, key);
+		led_alive();
+		if (atomic_get(&going_off) != 0) {
+			level = RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+		}
 #if defined(HAVE_LED_ON)
 		(void)gpio_pin_set_dt(&led_on, level != RADIANT_PROFILE_LIGHT_LEVEL_OFF);
 #endif
@@ -722,7 +774,360 @@ static void led_thread_fn(void *a, void *b, void *c)
 K_THREAD_DEFINE(led_thread, 1024, led_thread_fn, NULL, NULL, NULL, K_PRIO_COOP(2), 0,
 		SYS_FOREVER_MS);
 
+/* ── The house thread: button, wake-up mode, battery, watchdog ────────── */
+
+#if defined(CONFIG_BIKE_LIGHT_HOUSE)
+#define HOUSE_LOOK_MS 10
+/* The most the light waits, already dark, for its network and its channels
+ * to close. */
+#define OFF_CLOSE_MS  3000
+
+#if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
+#include <zephyr/settings/settings.h>
+
+#include "light_last.h"
+
+#define LAST_KEY "light/last"
+
+static struct light_last last;
+static int store_rc;
+
+static int last_load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+			void *param)
+{
+	uint8_t v;
+
+	ARG_UNUSED(key);
+	if (len == sizeof(v) && read_cb(cb_arg, &v, sizeof(v)) == (ssize_t)sizeof(v)) {
+		*(uint8_t *)param = v;
+	}
+	return 0;
+}
+
+static void last_load(void)
+{
+	uint8_t stored = 0u;
+
+	store_rc = settings_subsys_init();
+	if (store_rc == 0) {
+		store_rc = settings_load_subtree_direct(LAST_KEY, last_load_cb, &stored);
+	}
+	light_last_init(&last, stored);
+}
+
+/* A flash erase may stop the CPU, and with it the radio, for about 85 ms on
+ * the nRF52. Rare: a sector is erased once in some hundred writes. */
+static void last_save(uint32_t now)
+{
+	uint8_t mode = last.mode;
+
+	store_rc = settings_save_one(LAST_KEY, &mode, sizeof(mode));
+	if (store_rc == 0) {
+		light_last_written(&last, mode);
+	} else {
+		light_last_retry(&last, now);
+		LOG_ERR("mode %u not stored: %d", mode, store_rc);
+	}
+}
+#endif /* CONFIG_BIKE_LIGHT_LAST_MODE */
+
+#if defined(CONFIG_BIKE_LIGHT_BATTERY)
+#include <zephyr/drivers/adc.h>
+
+#include "light_batt.h"
+
+#define VBATT      DT_PATH(vbatt)
+#define BATT_MS    60000u
+
+static const struct adc_dt_spec batt_adc = ADC_DT_SPEC_GET(VBATT);
+static int32_t batt_mv = -1;
+static uint8_t batt_level;
+static bool batt_ready;
+
+static void batt_begin(void)
+{
+	batt_ready = adc_is_ready_dt(&batt_adc) && adc_channel_setup_dt(&batt_adc) == 0;
+	if (!batt_ready) {
+		LOG_ERR("battery ADC not ready: the level stays unknown");
+	}
+}
+
+static void batt_look(void)
+{
+	int16_t raw = 0;
+	struct adc_sequence seq = {.buffer = &raw, .buffer_size = sizeof(raw)};
+	int32_t mv;
+	k_spinlock_key_t key;
+
+	if (!batt_ready || adc_sequence_init_dt(&batt_adc, &seq) != 0 ||
+	    adc_read_dt(&batt_adc, &seq) != 0) {
+		return;
+	}
+	mv = raw;
+	if (adc_raw_to_millivolts_dt(&batt_adc, &mv) != 0) {
+		return;
+	}
+	batt_mv = (int32_t)(((int64_t)mv * DT_PROP(VBATT, full_ohms)) /
+			    DT_PROP(VBATT, output_ohms));
+	batt_level = light_batt_level(batt_mv, batt_level);
+	key = k_spin_lock(&lock);
+	radiant_light_master_set_battery(&lm, batt_level);
+	k_spin_unlock(&lock, key);
+}
+#endif /* CONFIG_BIKE_LIGHT_BATTERY */
+
+/* The watchdog is fed while this thread, the LED thread and (`has_radio`)
+ * the radio run. */
+static void house_alive(bool has_radio)
+{
+	static atomic_val_t seen;
+	atomic_val_t looks = atomic_get(&led_looks);
+
+	if (looks != seen) {
+		seen = looks;
+		app_restart_alive(k_uptime_get(), has_radio);
+	}
+}
+
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+#include <zephyr/sys/poweroff.h>
+#include <zephyr/sys/reboot.h>
+#include <helpers/nrfx_reset_reason.h>
+#if defined(CONFIG_SOC_SERIES_NRF52) && defined(CONFIG_BUILD_OUTPUT_UF2)
+#include <hal/nrf_power.h>
+#endif
+
+#include "light_button.h"
+#include "light_wake.h"
+
+/* BIKE_LIGHT_BUTTON_MODES: CONFIG_BIKE_LIGHT_BUTTON_MODES as numbers
+ * (CMakeLists.txt). */
+static const uint8_t button_modes[] = {BIKE_LIGHT_BUTTON_MODES};
+#define BUTTON_MODE_OK(m)                                                                      \
+	BUILD_ASSERT((m) != 0 && BIKE_LIGHT_MODE_ADVERTISED(m),                                \
+		     "CONFIG_BIKE_LIGHT_BUTTON_MODES: a mode the light does not advertise, or 0")
+FOR_EACH(BUTTON_MODE_OK, (;), BIKE_LIGHT_BUTTON_MODES);
+
+static const struct gpio_dt_spec button_pin = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
+static struct light_button button;
+#if defined(CONFIG_SHELL)
+static atomic_t press_ms; /* `light press`: still down for so long */
+#endif
+
+static bool button_down(void)
+{
+#if defined(CONFIG_SHELL)
+	atomic_val_t left = atomic_get(&press_ms);
+
+	if (left > 0) {
+		(void)atomic_set(&press_ms, MAX(left - HOUSE_LOOK_MS, 0));
+		return true;
+	}
+#endif
+	return gpio_pin_get_dt(&button_pin) > 0;
+}
+
+static void button_press(void)
+{
+	uint8_t back = 0u;
+	uint8_t mode;
+	k_spinlock_key_t key;
+
+#if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
+	back = last.mode;
+#endif
+	key = k_spin_lock(&lock);
+	mode = light_button_next(button_modes, ARRAY_SIZE(button_modes), lm.mode, back);
+	(void)radiant_light_master_set_local_mode(&lm, mode);
+	take_action();
+	k_spin_unlock(&lock, key);
+	kick();
+	LOG_INF("button: mode %u", mode);
+}
+
+/* Nothing on the shared channel, nothing to come, no 0x23 move under way. */
+static bool network_closed(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	bool closed = want_kind == SH_NONE && cur_kind == SH_NONE && !kick_wanted &&
+		      lm.role == RADIANT_LIGHT_UNCONNECTED && atomic_get(&slot_moving) == 0;
+
+	k_spin_unlock(&lock, key);
+	return closed;
+}
+
+/* The next start runs the application, not the Adafruit bootloader. The press
+ * that starts the light is still down then, and on the Feather that pin asks
+ * the bootloader to stay (BUTTON_DFU). DFU_MAGIC_SKIP in GPREGRET, which a
+ * software reset and System OFF keep, comes before that (its src/main.c,
+ * check_dfu_mode(), 0.11.0). It also uses up one reset: from off, three taps
+ * on RESET reach the bootloader, not two. */
+static void skip_bootloader(void)
+{
+#if defined(CONFIG_SOC_SERIES_NRF52) && defined(CONFIG_BUILD_OUTPUT_UF2)
+	NRF_POWER->GPREGRET = 0x6Du;
+#endif
+}
+
+/* System OFF, the button armed as the wake. The reset causes are cleared, so
+ * the next start sees its own only. */
+static void power_off(void)
+{
+	skip_bootloader();
+	nrfx_reset_reason_clear(UINT32_MAX);
+	(void)gpio_pin_interrupt_configure_dt(&button_pin, GPIO_INT_LEVEL_ACTIVE);
+	sys_poweroff();
+}
+
+/* First in main(): a light that was off and started only because a USB cable
+ * was plugged in goes off again, before the LED or the radio starts. The
+ * charger does not need the chip. hwinfo cannot tell this start from a
+ * power-on (RESET_POR for both), and app_restart_begin() clears the register. */
+static void check_wake(void)
+{
+#if NRFX_RESET_REASON_HAS_VBUS
+	uint32_t causes = nrfx_reset_reason_get();
+
+	if (!light_wake_stay_off(causes, NRFX_RESET_REASON_VBUS_MASK, false) ||
+	    gpio_pin_configure_dt(&button_pin, GPIO_INPUT) != 0) {
+		return;
+	}
+	k_msleep(1); /* the pull-up */
+	if (light_wake_stay_off(causes, NRFX_RESET_REASON_VBUS_MASK, button_down())) {
+		power_off();
+	}
+#endif
+}
+
+/* One look at the button while the light goes off. A press after the hold is
+ * the rider wanting it on again. */
+static bool off_wake;
+
+static void off_look(bool has_radio)
+{
+	enum light_button_event e;
+
+	house_alive(has_radio);
+	e = light_button_look(&button, k_uptime_get_32(), button_down());
+	if (!off_wake && light_wake_pressed(&button, e)) {
+		off_wake = true;
+		LOG_INF("button: on again");
+	}
+	k_msleep(HOUSE_LOOK_MS);
+}
+
+/* Dark at once, the secondaries told, the radio closed, the mode stored,
+ * then System OFF once the button is up, or a restart if it was pressed
+ * again. Does not return. */
+static void light_off(void)
+{
+	static struct k_work_sync sync;
+	k_spinlock_key_t key;
+	int64_t end;
+
+	LOG_INF("button: off");
+	(void)atomic_set(&going_off, 1);
+	key = k_spin_lock(&lock);
+	radiant_light_master_leave(&lm);
+	take_action();
+	k_spin_unlock(&lock, key);
+	kick();
+	end = k_uptime_get() + OFF_CLOSE_MS;
+	while (!network_closed() && k_uptime_get() < end) {
+		off_look(true);
+	}
+	(void)k_work_cancel_delayable_sync(&shared_work, &sync);
+	(void)k_work_cancel_delayable_sync(&slot_work, &sync);
+	(void)k_work_cancel_delayable_sync(&group_work, &sync);
+	if (scan_is_open) {
+		(void)radiant_ant_channel_close(SCAN_CH);
+	}
+	(void)radiant_ant_channel_close(SHARED_CH); /* only if the wait ran out */
+	(void)atomic_set(&light_closed, 0);
+	(void)radiant_ant_channel_close(LIGHT_CH);
+	end = k_uptime_get() + OFF_CLOSE_MS;
+	while (atomic_get(&light_closed) == 0 && k_uptime_get() < end) {
+		off_look(false);
+	}
+#if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
+	if (light_last_changed(&last)) {
+		last_save(k_uptime_get_32());
+	}
+#endif
+	/* Armed while it is down, the wake would come at once. */
+	while (!off_wake && !light_button_is_up(&button)) {
+		off_look(false);
+	}
+	LOG_INF("off");
+	end = k_uptime_get() + 100; /* the log goes out */
+	while (k_uptime_get() < end) {
+		off_look(false);
+	}
+	if (off_wake || button_down()) {
+		skip_bootloader();
+		sys_reboot(SYS_REBOOT_COLD);
+	}
+	/* A press from here on wakes it: the pin's level is armed. */
+	power_off();
+}
+#endif /* CONFIG_BIKE_LIGHT_BUTTON */
+
+static void house_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+#if defined(CONFIG_BIKE_LIGHT_BATTERY)
+	uint32_t batt_at = k_uptime_get_32();
+
+	batt_begin();
+	batt_look();
+#endif
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+	(void)gpio_pin_configure_dt(&button_pin, GPIO_INPUT);
+	light_button_init(&button, k_uptime_get_32());
+#endif
+	for (;;) {
+		uint32_t now = k_uptime_get_32();
+
+		ARG_UNUSED(now);
+		house_alive(true);
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+		switch (light_button_look(&button, now, button_down())) {
+		case LIGHT_BUTTON_PRESS:
+			button_press();
+			break;
+		case LIGHT_BUTTON_HOLD:
+			light_off();
+			break;
+		default:
+			break;
+		}
+#endif
+#if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
+		light_last_note(&last, lm.mode, now); /* one byte: no lock */
+		if (light_last_due(&last, now)) {
+			last_save(now);
+		}
+#endif
+#if defined(CONFIG_BIKE_LIGHT_BATTERY)
+		if ((uint32_t)(now - batt_at) >= BATT_MS) {
+			batt_at = now;
+			batt_look();
+		}
+#endif
+		k_msleep(HOUSE_LOOK_MS);
+	}
+}
+
+/* Started by main() once the light is on the air. */
+K_THREAD_DEFINE(house_thread, 2048, house_fn, NULL, NULL, NULL, K_PRIO_PREEMPT(8), 0,
+		SYS_FOREVER_MS);
+#endif /* CONFIG_BIKE_LIGHT_HOUSE */
+
 /* ── Shell ────────────────────────────────────────────────────────────── */
+
+#if defined(CONFIG_SHELL)
 
 static const char *role_name(enum radiant_light_role r)
 {
@@ -746,13 +1151,28 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	k_spin_unlock(&lock, key);
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (!app_restart_shell_status(sh)) {
+		return 0;
+	}
 	shell_print(sh, "#%u tt 0x%02x: %s, index %u, mode %u, %u secondaries, "
 		    "network count %u, shared %s", CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
 		    CONFIG_BIKE_LIGHT_TRANS_TYPE, role_name(role), index, mode, n_sec,
 		    (unsigned int)(uint16_t)(tick - origin),
 		    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
+#if defined(CONFIG_BIKE_LIGHT_PWM)
+	shell_print(sh, "duty %ld/255", atomic_get(&led_duty));
+#endif
+#if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
+	shell_print(sh, "wakes up in mode %u (stored %u, rc %d)", last.mode, last.stored,
+		    store_rc);
+#endif
+#if defined(CONFIG_BIKE_LIGHT_BATTERY)
+	shell_print(sh, "battery %d mV, level %u", (int)batt_mv, batt_level);
+#endif
 	return 0;
 }
+
+static atomic_t counts_since;
 
 static int cmd_counts(const struct shell *sh, size_t argc, char **argv)
 {
@@ -909,6 +1329,35 @@ static int cmd_sync(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+/* `light press [ms]`: the button down for so long (default 200), through the
+ * same debounce. 2100 or more switches the light off. */
+static int cmd_press(const struct shell *sh, size_t argc, char **argv)
+{
+	unsigned long ms = argc > 1 ? strtoul(argv[1], NULL, 10) : 200u;
+
+	if (ms == 0u || ms > 60000u) {
+		shell_error(sh, "press [1-60000 ms]");
+		return -EINVAL;
+	}
+	(void)atomic_set(&press_ms, (atomic_val_t)ms);
+	return 0;
+}
+#endif
+
+#if defined(CONFIG_APP_RESTART_TEST)
+/* BENCH ONLY. `led` hangs the LED thread, the rest is app_restart.c's. */
+static int cmd_crash(const struct shell *sh, size_t argc, char **argv)
+{
+	if (strcmp(argv[1], "led") == 0) {
+		shell_print(sh, "crash test: led");
+		(void)atomic_set(&hang_led, 1);
+		return 0;
+	}
+	return app_restart_shell_crash(sh, argc, argv);
+}
+#endif
+
 #if defined(CONFIG_BIKE_LIGHT_UF2_REBOOT)
 #include <zephyr/sys/reboot.h>
 #include <hal/nrf_power.h>
@@ -945,11 +1394,18 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 		      cmd_brake, 1, 1),
 	SHELL_CMD_ARG(counts, NULL, "[reset]: 0x23/0x24 events since the last reset", cmd_counts,
 		      1, 1),
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+	SHELL_CMD_ARG(press, NULL, "[ms]: the button, down for so long (200)", cmd_press, 1, 1),
+#endif
+#if defined(CONFIG_APP_RESTART_TEST)
+	SHELL_CMD_ARG(crash, NULL, "led, or " APP_RESTART_CRASH_HELP, cmd_crash, 2, 1),
+#endif
 #if defined(CONFIG_BIKE_LIGHT_UF2_REBOOT)
 	SHELL_CMD_ARG(uf2, NULL, "reboot into the UF2 bootloader", cmd_uf2, 1, 0),
 #endif
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
+#endif /* CONFIG_SHELL */
 
 /* ── Start ────────────────────────────────────────────────────────────── */
 
@@ -971,12 +1427,31 @@ static void apply(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity)
 	LOG_INF("mode %u%s, intensity %u", mode, high_beam ? ", high beam" : "", intensity);
 }
 
+/* The mode the light starts in. */
+static uint8_t start_mode(void)
+{
+#if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
+	last_load();
+	/* A stored mode this build no longer has is not kept. */
+	if (last.mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(last.mode)) {
+		return last.mode;
+	}
+	light_last_init(&last, 0u);
+#endif
+	return CONFIG_BIKE_LIGHT_INITIAL_MODE;
+}
+
 int main(void)
 {
 	struct radiant_light_master_cfg cfg;
 	uint8_t body[8];
 	int err;
 
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+	check_wake();
+#endif
+	(void)app_restart_begin();
+	app_restart_wait();
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.light_type = CONFIG_BIKE_LIGHT_TYPE;
 	cfg.std_modes = BIKE_LIGHT_STD_MODES;
@@ -984,7 +1459,7 @@ int main(void)
 	cfg.brake_only_mode = BIKE_LIGHT_BRAKE_ONLY;
 	cfg.battery_capacity = 0xFFu;
 	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
-	cfg.initial_mode = CONFIG_BIKE_LIGHT_INITIAL_MODE;
+	cfg.initial_mode = start_mode();
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = CONFIG_BIKE_LIGHT_MANUFACTURER_ID;
 	cfg.id.model_number = 1u;
@@ -1003,6 +1478,7 @@ int main(void)
 	err = radiant_light_master_init(&lm, &cfg);
 	if (err != 0) {
 		LOG_ERR("radiant_light_master_init: %d", err);
+		app_restart_idle();
 		return 0;
 	}
 #if defined(CONFIG_BIKE_LIGHT_PWM)
@@ -1022,15 +1498,19 @@ int main(void)
 	    radiant_ant_channel_id_set(LIGHT_CH, CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
 				       RADIANT_PROFILE_LIGHT_DEVICE_TYPE,
 				       CONFIG_BIKE_LIGHT_TRANS_TYPE) != RADIANT_WIRE_RESPONSE_NO_ERROR ||
+	    radiant_ant_channel_radio_tx_power_set(LIGHT_CH, CONFIG_BIKE_LIGHT_TX_POWER_LEVEL,
+						   0u) != RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_period_set(LIGHT_CH, RADIANT_PROFILE_LIGHT_PERIOD) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_radio_freq_set(LIGHT_CH, RADIANT_PROFILE_LIGHT_RF_FREQ) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("0x23 channel set-up refused");
+		app_restart_idle();
 		return 0;
 	}
 	if (radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("0x23 channel open refused");
+		app_restart_idle();
 		return 0;
 	}
 	/* The first page once it is open (a write before is refused). */
@@ -1060,5 +1540,8 @@ int main(void)
 			(void)k_work_reschedule(&group_work, K_NO_WAIT);
 		}
 	}
+#if defined(CONFIG_BIKE_LIGHT_HOUSE)
+	k_thread_start(house_thread);
+#endif
 	return 0;
 }

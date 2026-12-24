@@ -437,7 +437,8 @@ static void apply(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity)
 static void led_update(radiant_time_t now)
 {
 	uint8_t level = radiant_light_master_output(&lm, light_clock_since(&clk, (uint32_t)now));
-	uint8_t duty = light_duty(level, shown_intensity, radiant_light_master_overrides(&lm));
+	uint8_t duty = light_duty(lm.mode, level, shown_intensity,
+				  radiant_light_master_overrides(&lm));
 	uint32_t pos = (uint32_t)(now % PWM_PERIOD_US);
 
 	phy62xx_gpio_set(LIGHT_LED_GPIO, pos * LIGHT_DUTY_MAX < (uint32_t)duty * PWM_PERIOD_US);

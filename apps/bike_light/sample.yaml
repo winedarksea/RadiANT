@@ -41,6 +41,34 @@ tests:
     extra_args:
       - RADIANT_BACKEND=nrf
 
+  # The Feather's fixture: UF2, `light uf2`.
+  bike_light.ant_feather:
+    platform_allow:
+      - adafruit_feather_nrf52840/nrf52840/uf2
+    extra_args:
+      - RADIANT_BACKEND=nrf
+
+  # The starter light (light.conf) on a certified module's settings
+  # (module.conf): the Feather's is a Raytac MDBT50Q.
+  bike_light.light:
+    platform_allow:
+      - adafruit_feather_nrf52840/nrf52840/uf2
+      - nrf52dk/nrf52832
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "bike_light_EXTRA_CONF_FILE=light.conf;module.conf"
+
+  # BENCH ONLY: the same with the console and `light crash`.
+  bike_light.light_bench:
+    platform_allow:
+      - adafruit_feather_nrf52840/nrf52840/uf2
+      - nrf52dk/nrf52832
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "bike_light_EXTRA_CONF_FILE=light.conf;module.conf;light_bench.conf"
+
   # Seeed XIAO nRF54LM20A, dimmable on its red LED (the board .conf sets
   # CONFIG_BIKE_LIGHT_PWM). A board this repository defines: twister needs
   # --board-root <repo>, as apps/dongle's xiao_nrf54lm20a row.
