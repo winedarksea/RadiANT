@@ -195,7 +195,9 @@
 # pairing removed at the component).
 # 2026-12-23 (cassandra e11j_full3, wip/ec-11j): 109, equipment.queue.front, .rear and .aero (a state
 # event is never lost to pages while the system work queue is busy).
-min_scenarios: 109
+# 2026-12-23 (cassandra e11l_full, wip/ec-11l): 112, remote.replace, remote.btn and
+# remote.radio.one_button (owner rulings 119 and 120).
+min_scenarios: 112
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -900,7 +902,10 @@ min_scenarios: 109
 # 2026-12-23 (cassandra e11m_full2, wip/ec-11k): owner ruling 121, radiant.act and radiant.act_suspension
 # and radiant.act_aero +3 (radiant.act in both scenarios), radiant.dropper +5, equipment.reset +4,
 # equipment.glue +1 in both scenarios, radiant.ble_ecomp and radiant.fan +1: 35259 + 25.
-min_testcases: 35284
+# 2026-12-23 (cassandra e11l_full, wip/ec-11l): owner rulings 118 to 120, the buttons.
+# equipment.queue +5 in each of three, equipment.reset +3, remote.replace 13, remote.btn 13 and
+# remote.radio.one_button 9 (new), remote.radio +3 in both, remote.ble +4: 35248 + 63.
+min_testcases: 35347
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2303,13 +2308,16 @@ min_cases.equipment.restart: 11
 # 2026-12-23 (wip/ec-11j): +3, a start that tries again, one that cannot write, a mark that cannot go.
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +4, nothing moves with no controller to lose, through the store.
-min_cases.equipment.reset: 17
+# 2026-12-23 (wip/ec-11l, owner ruling 118): +3, a short press, one unseen, other times.
+min_cases.equipment.reset: 20
 # equipment.queue.* (2026-12-23, wip/ec-11j): kind_shifting.c and kind_aero.c on a fake radio with a
 # busy system work queue and 0 to 40 pages before a close, a loss or the end of a transfer; and
 # eq_evq.c with any mix of events.
-min_cases.equipment.queue.front: 5
-min_cases.equipment.queue.rear: 4
-min_cases.equipment.queue.aero: 2
+# 2026-12-23 (wip/ec-11l, owner ruling 118): +5 in each of the three, src/eq_button.c on an emulated GPIO: the
+# hold is for a remote, a short press for the app or the grouping, another closes it.
+min_cases.equipment.queue.front: 10
+min_cases.equipment.queue.rear: 9
+min_cases.equipment.queue.aero: 7
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2335,9 +2343,19 @@ min_cases.remote.link: 39
 # fades is found again and no other is taken for it.
 # 2026-12-23 (wip/ec-11f): +1, a press after the component restarted while the channel was closed.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, the same with the real main.
-min_cases.remote.radio: 7
+# 2026-12-23 (wip/ec-11l, owner ruling 119): +3, the old pairing stays until the new one, the buttons pair and forget.
+min_cases.remote.radio: 10
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 7
+min_cases.remote.radio.multi: 10
+# remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
+min_cases.remote.radio.one_button: 9
+# remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
+# three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
+# power cut at every write, records from before.
+min_cases.remote.replace: 13
+# remote.btn (2026-12-23, wip/ec-11l, owner ruling 119): src/rm_btn.c, the edges of every hold, the
+# press held back, the chord of one lever, a button down at the start.
+min_cases.remote.btn: 13
 # remote.multi (2026-12-19, bluefin gcx1): apps/remote's multi-pairing pod (rm_multi) - one
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
@@ -2354,7 +2372,9 @@ min_cases.remote.multi: 11
 # 2026-12-19 (bluefin b7b, wip/ec-7b): 30, review d55671e7 finding 05 (press ids reserved
 # at the write: offline restarts, an expired offline tap).
 # 2026-12-22 (wip/ec-9r): +1, the component's call scan interval (sparse until a call is heard).
-min_cases.remote.ble: 31
+# 2026-12-23 (wip/ec-11l, owner ruling 119): +4, a call that fails or is stopped keeps the old pairing, one write
+# replaces it, the old component does not take the call.
+min_cases.remote.ble: 35
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
