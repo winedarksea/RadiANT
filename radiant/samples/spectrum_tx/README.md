@@ -93,9 +93,10 @@ the source over its console. A run is one image at one power, so changing the
 image is a separate step between runs, and nothing waits for a key.
 
 **Keep the input safe.** The tinySA's absolute maximum is +6 dBm and it
-compresses near -1 dBm. Start at -20 dBm and a metre (the PB-03F: 0 dBm and a
-metre), then move closer until `place` says good: a peak of -35 to -20 dBm in a
-100 kHz filter. The tool stops above -10 dBm. It sends the analyser only the
+compresses near -1 dBm. Make first contact at -20 dBm and a metre (the PB-03F: 0
+dBm and a metre). Then, at 0 dBm, move closer until `place` says good: a peak of
+-35 to -20 dBm in a 100 kHz filter. Aim for -25 or less, since the later runs are
+4 or 5 dB stronger at the same place. The tool stops above -10 dBm. It sends the analyser only the
 few commands it needs, always with `ultra on` (2.4 GHz needs Ultra mode), and
 leaves it as it was found: 0-5.5 GHz, automatic RBW, no attenuation, running.
 
@@ -103,6 +104,7 @@ leaves it as it was found: 0-5.5 GHz, automatic RBW, no attenuation, running.
 T="python tools/tinysa_compare.py"
 O="--sa COM19 --out build/tsa"
 $T place   --sa COM19 --source radio_test:COM5 --dbm -20
+$T place   --sa COM19 --source radio_test:COM5 --dbm 0
 $T trust   $O --source radio_test:COM5
 $T measure $O --source nrf-ble:COM8 --name feather --dbm 0
 $T measure $O --source nrf-ble:COM8 --name feather --dbm 4
