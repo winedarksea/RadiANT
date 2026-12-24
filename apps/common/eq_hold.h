@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * eq_hold.h - when a held button pairs, warns and resets, and what the light
- * shows (docs/radiant-dual-radio.md 5.5, owner rulings 114, 118 and 119).
+ * shows (docs/radiant-dual-radio.md 5.5, owner rulings 114, 118, 119 and 129).
  * Kernel-free, for a component (apps/equipment/src/eq_button.c) and for a lever
  * (apps/remote/src/rm_btn.c), whose times differ. A component's:
  *
@@ -9,7 +9,7 @@
  *   3 s    the pairing action begins
  *   7 s    it is stopped, and the light warns. Letting go from here on changes
  *          nothing: no window, no reset
- *   10 s   every pairing is removed
+ *   15 s   every pairing is removed
  *
  * The time counts from the last moment the button was seen up. A button that is
  * down when the component starts, or stuck, does nothing until it was seen up. A
@@ -29,7 +29,7 @@ extern "C" {
 
 #define EQ_HOLD_PAIR_MS  3000
 #define EQ_HOLD_WARN_MS  7000
-#define EQ_HOLD_RESET_MS 10000
+#define EQ_HOLD_RESET_MS 15000
 #define EQ_HOLD_GAP_MS   500
 /* A short press: longer than a contact bounces, and no hold that was given up. */
 #define EQ_HOLD_PRESS_MIN_MS 40

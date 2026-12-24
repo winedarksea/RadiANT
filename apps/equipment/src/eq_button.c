@@ -219,7 +219,8 @@ static void button_fn(struct k_work *w)
 	case EQ_HOLD_WARN:
 		pair_stop();
 		show(EQ_LIGHT_WARN);
-		LOG_WRN("button: let go, or every pairing is removed in 3 s");
+		LOG_WRN("button: let go, or every pairing is removed in %d s",
+			(EQ_HOLD_RESET_MS - EQ_HOLD_WARN_MS) / 1000);
 		break;
 	case EQ_HOLD_LET_GO:
 		show(EQ_LIGHT_OFF);

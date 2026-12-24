@@ -742,7 +742,7 @@ front it goes after that, on the search channel, or when that front is heard on
 this rear's channel, or at the next grouping with it. After a *not confirmed*
 grouping it goes when that is confirmed.
 
-**A reset at one of the two** (the 10 s hold; owner ruling 114, 2026-12-23) removes
+**A reset at one of the two** (the 15 s hold; owner ruling 114, 2026-12-23) removes
 its half of the group, and the other one does not learn of it:
 
 - *The rear was reset.* It has no key of the front any more. The front still follows
@@ -1185,7 +1185,7 @@ window (owner ruling 20): section 3.6.1.
 - **Joining and leaving are per slot.** Pairing a new lever changes no
   other slot. Nothing is ever "re-paired as a system".
 - **Removal is explicit**: a Controllers command from a configuration app
-  removes one slot, and a hold of 10 s at the gear changer clears them all, the
+  removes one slot, and a hold of 15 s at the gear changer clears them all, the
   group with the other gear changer included (section 3.6.1); a lever that is told
   to forget frees its own slot first. A full table refuses a new lever with *Controllers full*.
   It never evicts one (owner ruling).

@@ -195,10 +195,10 @@ ZTEST(eq_button, test_an_older_window_goes_on)
 	zassert_equal(resets, 0);
 }
 
-ZTEST(eq_button, test_ten_seconds)
+ZTEST(eq_button, test_fifteen_seconds)
 {
 	down(true);
-	k_msleep(9900);
+	k_msleep(14900);
 	zassert_equal(resets, 0);
 	k_msleep(200);
 	zassert_equal(resets, 1);

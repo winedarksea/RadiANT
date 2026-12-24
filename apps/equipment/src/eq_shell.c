@@ -132,7 +132,7 @@ static int cmd_pair(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-/* The 10 s hold of the button: every pairing goes (eq_reset.c). */
+/* The 15 s hold of the button: every pairing goes (eq_reset.c). */
 static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 {
 	int rc;
@@ -281,7 +281,7 @@ SHELL_SUBCMD_ADD((eq), crash, NULL, APP_RESTART_CRASH_HELP, app_restart_shell_cr
 
 SHELL_SUBCMD_ADD((eq), status, NULL, "kind, radios, session, window, counters", cmd_status, 1, 0);
 SHELL_SUBCMD_ADD((eq), pair, NULL, "[remote|app]: open a pairing window (60 s)", cmd_pair, 1, 1);
-SHELL_SUBCMD_ADD((eq), forget, NULL, "remove every pairing, as the button held for 10 s",
+SHELL_SUBCMD_ADD((eq), forget, NULL, "remove every pairing, as the button held for 15 s",
 		 cmd_forget, 1, 0);
 SHELL_SUBCMD_ADD((eq), sessions, NULL, "the controller slots", cmd_sessions, 1, 0);
 SHELL_SUBCMD_ADD((eq), faults, NULL, "[clear | raise <severity> <part> <failure>]", cmd_faults,

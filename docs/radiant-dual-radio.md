@@ -469,7 +469,7 @@ route that uses one. The RadiANT message bytes and timers are in
 | Hold 3 s | Opens the window for a **remote** |
 | Short press while that window is open | Changes it to a window for an **app**, a head unit or a coordinator. In a gear changer that groups by buttons it starts the grouping of the front and the rear instead ([shifting](radiant-shifting.md) section 3.6.1). Another short press closes it |
 | Short press while *joined* still shows (10 s) | **Undoes** that pairing: the wrong remote joined |
-| Hold 10 s | Removes **every** controller. It shows its own signal first, and letting go before 10 s cancels |
+| Hold 15 s | Removes **every** controller. It shows its own signal from 7 s, and letting go before 15 s cancels |
 
 **The first hold is for a remote, in every kind** (owner ruling 118, 2026-12-23):
 levers are paired more often than two gear changers are grouped. A short press is
@@ -477,7 +477,7 @@ one of 40 ms to 1 s. It does nothing when no window is open. The reference firmw
 builds the hold and both short presses that follow it; it does not build the undo
 while *joined* shows.
 
-**The 10 s hold** (owner ruling 114, 2026-12-23). A component with a button
+**The 15 s hold** (owner ruling 114, 2026-12-23; 10 s until ruling 129, 2026-12-24). A component with a button
 **should** offer it: without it a rider whose table is full needs an app.
 
 - What the hold started at 3 s ends when the warning starts, at about 7 s.
@@ -632,7 +632,7 @@ transmit power while pairing, so that only parts within a few metres meet.
   RadiANT the remote's fixed identity is only declared, so it replaces
   nothing: the remote removes its old slot itself, with `Remove Controller`
   sent on that slot under the old key (every role may remove its own
-  slot), or an app or the 10 s hold removes it
+  slot), or an app or the 15 s hold removes it
   ([radiant-actuator.md](radiant-actuator.md) section 28.1.6). It does so after
   the new slot is confirmed, so for a moment it has two. A table with no free slot
   refuses it, and the old pairing goes on.
@@ -643,12 +643,12 @@ transmit power while pairing, so that only parts within a few metres meet.
 - **One side lost its key** (a reset, or a replaced part): the remote shows
   *failed*, and the rider pairs again. On BLE the component removes the old
   key only when that remote pairs inside an open window. On RadiANT the old
-  slot stays until it is removed in an app or by the 10 s hold, since the
+  slot stays until it is removed in an app or by the 15 s hold, since the
   remote can no longer remove it itself. It never does so because a
   connection reported a missing key, which anyone could fake to unpair a
   rider.
 - **A lost or stolen remote** is removed in an app, or with everything else
-  by the 10 s hold.
+  by the 15 s hold.
 
 ### 5.6 A second route: adding a remote with an app
 

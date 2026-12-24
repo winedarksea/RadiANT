@@ -228,7 +228,7 @@ config EQUIPMENT_BUTTON
 	  changes that to a window for an app, or to `eq gear pair` in a gear
 	  changer that groups by buttons, and another one ends it.
 	  Held on, the light warns from 7 s, and letting go then changes
-	  nothing. At 10 s every pairing is removed (src/eq_reset.c,
+	  nothing. At 15 s every pairing is removed (src/eq_reset.c,
 	  docs/radiant-dual-radio.md 5.5). The .conf of a board with a button
 	  turns it on. Without it `eq forget` does the same.
 

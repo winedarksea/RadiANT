@@ -302,7 +302,7 @@ shows the rear listened to, the lock and the rears skipped.
 `EQUIPMENT_BUTTON` (`src/eq_button.c`, `apps/common/eq_hold.c`; on in the `.conf` of the
 Feather and of the nRF52840 and nRF54L15 DKs) uses the board's first button (alias
 `sw0`) and, if there is one, its first light (`led0`), for every kind
-(`docs/radiant-dual-radio.md` 5.5, owner rulings 114 and 118):
+(`docs/radiant-dual-radio.md` 5.5, owner rulings 114, 118 and 129):
 
 | Held for | What happens | Light |
 | --- | --- | --- |
@@ -310,7 +310,7 @@ Feather and of the nRF52840 and nRF54L15 DKs) uses the board's first button (ali
 | a short press while that window is open | The window for an app (`eq pair app`), or `eq gear pair` in a gear changer built with `EQUIPMENT_SHIFTING_BUTTON_PAIR` | double blink once a second |
 | another short press | Closes it, or stops the grouping | off |
 | 7 s | What the hold itself began ends again. Letting go from here on changes nothing | on, with a short gap twice a second |
-| 10 s | Every pairing is removed | two long flashes; a fast blink for 3 s when it was refused or could not be stored |
+| 15 s | Every pairing is removed | two long flashes; a fast blink for 3 s when it was refused or could not be stored |
 
 The button wins: at 3 s its window replaces an app's window, or a grouping under way,
 and at 7 s it closes. A window for a remote that was open before the hold goes on.

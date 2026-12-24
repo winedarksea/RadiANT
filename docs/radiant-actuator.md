@@ -506,7 +506,7 @@ does not run. A powered post, a shock or an aero element stays where it is, and
 a passive post that holds is not released. This is so:
 
 - on a new component, until its first remote is paired and heard;
-- after the 10 s hold (section 10.2);
+- after the 15 s hold (section 10.2);
 - after the last such controller is removed, by an app, by itself or with its
   bond. A configuration app or a service tool that stays paired does not count.
 
@@ -908,7 +908,7 @@ because the session key changed.
   Control Point and an event. Removing a slot is always an explicit command
   (or a factory reset at the component).
 - **A reset at the component.** A maker SHOULD offer a way to remove every
-  controller at the component itself, without an app: the 10 s hold of guideline
+  controller at the component itself, without an app: the 15 s hold of guideline
   [section 5.5](radiant-dual-radio.md#55-pairing-a-controller-with-a-component)
   (owner ruling 114, 2026-12-23). Each slot goes as with *Remove Controller*
   (event 7, cause 1), its bond and its input map entries with it. The root is
@@ -3033,7 +3033,7 @@ see that two slots are one controller. The old slot goes by one of:
   (section 15.1). A controller SHOULD do so when it is told to forget the
   component, after a `Request Control`, and give up after 2 to 3 s;
 - an app;
-- the 10 s hold.
+- the 15 s hold.
 
 Each is a removal, and rotates the broadcast root (section 28.2.5). A full
 table refuses a new pairing, so re-pairing into a full table needs one free
@@ -3250,7 +3250,7 @@ receiver may do with each. W is not in it: W is pinned with the root
 
 - **When.** The component draws a new `K_bcast` when it removes **any
   RadiANT slot whose key is not `K_open`** (`Remove Controller`, the undo
-  press, the 10 s hold), whether or not that slot was sent the root, and
+  press, the 15 s hold), whether or not that slot was sent the root, and
   at a factory reset. It keeps no record of who was sent it. A full
   rotation also follows a wrap of `E`. A pending slot freed unconfirmed
   (section 28.1.6) is not a removal: it was never sent the root, and the
@@ -3261,7 +3261,7 @@ receiver may do with each. W is not in it: W is pinned with the root
   **G survives a factory reset**, so a generation is never reused for a
   component, and one (`K_slot`, G) never wraps two roots.
 - **A failed write changes nothing.** The slot stays, `Remove Controller`
-  ends *failed* (reason 7), and the undo press and the 10 s hold show
+  ends *failed* (reason 7), and the undo press and the 15 s hold show
   *failed* (guideline section 5.5). Page 1 fails closed (section 28.2.4).
 - **Who gets the new root.** Each remaining slot that may hold it, at its
   next accepted `Request Control` (section 28.2.4). A controller that hears

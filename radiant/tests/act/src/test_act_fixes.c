@@ -1030,7 +1030,7 @@ ZTEST(act_fixes, test_battery_reading_lost)
 	zassert_equal(f.core.battery, 80);
 }
 
-/* The 10 s hold (guideline 5.5, owner ruling 114): a full table, a pending slot
+/* The 15 s hold (guideline 5.5, owner ruling 114): a full table, a pending slot
  * of an open window among it, a controller's map entry and its keys all go,
  * each slot is stored empty, and the root is replaced once. What is the
  * component's own stays. */

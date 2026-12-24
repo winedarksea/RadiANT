@@ -141,7 +141,7 @@ slot; owner ruling 114), for at most 3 s. It says which of the two happened: *th
 component freed its slot*, or *forgotten here* when it was refused or no answer came.
 Without an answer the slot can be free or not: the removal may have run and its answer
 been lost, though the lever asks again under the same counter. A slot that did stay is
-the component's until its button is held for 10 s, or an app removes it. A pod with
+the component's until its button is held for 15 s, or an app removes it. A pod with
 several pairings leaves the one named, or all; the others go on, and `rm pair` waits
 until nothing leaves any more.
 

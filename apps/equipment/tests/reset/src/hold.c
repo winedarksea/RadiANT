@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * apps/common/eq_hold.c: the 3, 7 and 10 s of the button, a short press, a stuck
+ * apps/common/eq_hold.c: the 3, 7 and 15 s of the button, a short press, a stuck
  * one, a lever's times, and the light.
  */
 #include <zephyr/ztest.h>
@@ -41,12 +41,12 @@ ZTEST(eq_hold, test_stages)
 
 	look(1000, false);
 	t0 = now;
-	look(9900, true);
+	look(14900, true);
 	zassert_equal(n[EQ_HOLD_PAIR], 1);
 	zassert_equal(at[EQ_HOLD_PAIR] - t0, EQ_HOLD_PAIR_MS);
 	zassert_equal(n[EQ_HOLD_WARN], 1);
 	zassert_equal(at[EQ_HOLD_WARN] - t0, EQ_HOLD_WARN_MS);
-	zassert_equal(n[EQ_HOLD_RESET], 0, "not before 10 s");
+	zassert_equal(n[EQ_HOLD_RESET], 0, "not before 15 s");
 	look(200, true);
 	zassert_equal(n[EQ_HOLD_RESET], 1);
 	zassert_equal(at[EQ_HOLD_RESET] - t0, EQ_HOLD_RESET_MS);
@@ -57,7 +57,7 @@ ZTEST(eq_hold, test_stages)
 	look(100, false);
 	zassert_equal(n[EQ_HOLD_LET_GO], 0);
 	/* a fresh press counts from its own start */
-	look(9900, true);
+	look(14900, true);
 	zassert_equal(n[EQ_HOLD_RESET], 1);
 }
 
@@ -72,14 +72,14 @@ ZTEST(eq_hold, test_let_go)
 	zassert_equal(n[EQ_HOLD_PAIR], 1);
 	zassert_equal(n[EQ_HOLD_WARN], 0);
 	zassert_equal(n[EQ_HOLD_LET_GO], 0);
-	look(9500, true);               /* warned, and let go */
+	look(14500, true);               /* warned, and let go */
 	look(5000, false);
 	zassert_equal(n[EQ_HOLD_WARN], 1);
 	zassert_equal(n[EQ_HOLD_LET_GO], 1);
 	zassert_equal(n[EQ_HOLD_RESET], 0);
 	/* two presses do not add up */
 	for (int i = 0; i < 5; i++) {
-		look(9500, true);
+		look(14500, true);
 		look(LOOK, false);
 	}
 	zassert_equal(n[EQ_HOLD_RESET], 0);
@@ -91,7 +91,7 @@ ZTEST(eq_hold, test_stuck_at_power_on)
 	look(3600000, true);
 	zassert_equal(n[EQ_HOLD_NOTHING], 3600000 / LOOK);
 	look(100, false);
-	look(9900, true);
+	look(14900, true);
 	zassert_equal(n[EQ_HOLD_PAIR], 1);
 	zassert_equal(n[EQ_HOLD_RESET], 0);
 	look(200, true);
@@ -105,7 +105,7 @@ ZTEST(eq_hold, test_a_gap_starts_again)
 	look(8000, true);
 	zassert_equal(n[EQ_HOLD_WARN], 1);
 	now += EQ_HOLD_GAP_MS + 1;
-	look(9900, true);
+	look(14900, true);
 	zassert_equal(n[EQ_HOLD_LET_GO], 1, "the warning ends");
 	zassert_equal(n[EQ_HOLD_RESET], 0);
 	look(200, true);
@@ -141,7 +141,7 @@ ZTEST(eq_hold, test_short_press)
 	look(100, false);
 	look(8000, true);
 	look(100, false);
-	look(11000, true);
+	look(16000, true);
 	look(100, false);
 	zassert_equal(n[EQ_HOLD_PRESS], 2, "holds are no short press");
 }

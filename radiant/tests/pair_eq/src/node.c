@@ -86,7 +86,7 @@ int __wrap_eq_store_reset_mark(bool on)
 	return __real_eq_store_reset_mark(on);
 }
 
-/* RESET=<us>: every pairing goes, as the button held for 10 s or `eq forget`. */
+/* RESET=<us>: every pairing goes, as the button held for 15 s or `eq forget`. */
 static bool reset_now(uint64_t now)
 {
 	static bool done;

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * eq_reset.c - remove every pairing: the button held for 10 s and `eq forget`
+ * eq_reset.c - remove every pairing: the button held for 15 s and `eq forget`
  * (owner ruling 114, docs/radiant-dual-radio.md 5.5).
  *
  * Provenance: this project's own specification (docs/radiant-actuator.md 10.2,

@@ -919,7 +919,7 @@ int radiant_act_select_events(const struct radiant_act_core *c,
 
 /* Local actions at the component. */
 
-/* A reset at the component (the 10 s hold, docs/radiant-dual-radio.md 5.5):
+/* A reset at the component (the 15 s hold, docs/radiant-dual-radio.md 5.5):
  * every controller goes, pending ones too, each as Remove Controller removes
  * it (event 7, cause 1) and with its keys wiped. An open window ends unseen.
  * All else stays: the parameters, the lock, the session, the event ring, G.
