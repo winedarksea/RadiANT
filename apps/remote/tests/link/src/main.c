@@ -52,6 +52,8 @@ static struct {
 	bool no48;              /* the remote misses page 48 until it asks */
 	bool never48;           /* ... or for ever */
 	bool lose_tagged;       /* it misses every tagged answer */
+	int lose_answers;       /* ... or so many of them to a removal */
+	int lost_removals;
 	bool late_tagged;       /* it hears each one a message late */
 	uint8_t late_n;
 	uint8_t late[16];
@@ -145,6 +147,12 @@ static void component_start(void)
 
 static bool missed(const struct radiant_act_tx *tx)
 {
+	if (tx->npackets == 2u && air.lose_answers != 0 &&
+	    radiant_act_used_slots(&g.core) == 0u) {
+		air.lose_answers--;
+		air.lost_removals++;
+		return true;
+	}
 	if (tx->npackets == 2u) {
 		return air.lose_tagged;
 	}
@@ -1180,6 +1188,22 @@ ZTEST(rm_link, test_leave_answers_lost)
 	rm_link_leave(&l, now);
 	(void)left_ms(true);
 	zassert_equal(l.left, RM_LEFT_UNHEARD);
+}
+
+/* The slot went and the first answers were lost (bench, 2026-12-23, 3 of 8): the
+ * same command again is answered again, and it is said right. */
+ZTEST(rm_link, test_leave_first_answers_lost)
+{
+	for (int n = 1; n <= 2; n++) {
+		pair();
+		air.lose_answers = n;
+		air.lost_removals = 0;
+		rm_link_leave(&l, now);
+		zassert_true(left_ms(true) <= RM_LEAVE_MS);
+		zassert_equal(air.lost_removals, n);
+		zassert_equal(l.left, RM_LEFT_FREED, "%d lost", n);
+		zassert_equal(radiant_act_used_slots(&g.core), 0);
+	}
 }
 
 ZTEST(rm_link, test_leave_after_a_component_restart)

@@ -469,6 +469,17 @@ static int send_command(struct rm_link *l, int64_t now, const uint8_t *body, siz
 	return rc;
 }
 
+/* The same command under its own counter. The component runs it once and answers
+ * each time: when it was the removal of this slot, a new command would find no slot
+ * and get no answer. */
+static bool repeat_command(struct rm_link *l, int64_t now, uint32_t counter)
+{
+	uint8_t burst[24];
+
+	return radiant_act_ctl_retransmit(&l->ctl, now, counter, burst) == 0 &&
+	       enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, now) == 0;
+}
+
 /* Page 70 for page 48, at most once in `gap_ms`. True: it is queued. */
 static bool ask_session(struct rm_link *l, int64_t now, int32_t gap_ms)
 {
@@ -543,6 +554,12 @@ static void join_step(struct rm_link *l, int64_t now)
 	if (l->step_out) {
 		if (now - l->step_t <
 		    (l->state == RM_LEAVING ? LEAVE_STEP_MS : STEP_GIVE_UP_MS)) {
+			return;
+		}
+		if (l->state == RM_LEAVING && l->plan[l->plan_i] == STEP_REMOVE &&
+		    repeat_command(l, now, l->step_counter)) {
+			l->step_t = now;
+			(void)ask_session(l, now, UNHEARD_GAP_MS);
 			return;
 		}
 		l->step_out = false; /* no answer in its whole age: ask again */

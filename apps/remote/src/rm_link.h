@@ -119,7 +119,7 @@ enum rm_state {
 enum rm_left {
 	RM_LEFT_NOTHING = 0,    /* there was no pairing */
 	RM_LEFT_FREED,          /* the component removed the slot */
-	RM_LEFT_UNHEARD,        /* no answer in RM_LEAVE_MS: it may keep the slot */
+	RM_LEFT_UNHEARD,        /* no answer in RM_LEAVE_MS: it may still have the slot */
 	RM_LEFT_REFUSED,        /* it said no (last_state, last_reason) */
 };
 
@@ -285,8 +285,9 @@ void rm_link_forget(struct rm_link *l);
  * leaves this side unpaired; the key stays in RAM for the Remove Controller,
  * at most RM_LEAVE_MS (the channel stays open: rm_link_busy()). Then the state
  * is RM_UNPAIRED and `left` says how it went. Without a pairing it is
- * rm_link_forget(). The caller closes the channel when the state leaves
- * RM_LEAVING: the link knows no device number any more. */
+ * rm_link_forget(). From the call `p.valid` is 0; `p.devnum` and the rest of `p`
+ * stay for the channel until the state leaves RM_LEAVING. Then they are gone, and
+ * the caller closes the channel. */
 void rm_link_leave(struct rm_link *l, int64_t now);
 
 #ifdef __cplusplus
