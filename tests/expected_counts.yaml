@@ -905,7 +905,9 @@ min_scenarios: 112
 # 2026-12-23 (cassandra e11l_full, wip/ec-11l): owner rulings 118 to 120, the buttons.
 # equipment.queue +5 in each of three, equipment.reset +3, remote.replace 13, remote.btn 13 and
 # remote.radio.one_button 9 (new), remote.radio +3 in both, remote.ble +4: 35248 + 63.
-min_testcases: 35347
+# equipment.queue +5 in each of three, equipment.reset +3, remote.replace 14, remote.btn 13 and
+# remote.radio.one_button 9 (new), remote.radio +3 in both, remote.ble +4: 35248 + 64.
+min_testcases: 35348
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2352,7 +2354,7 @@ min_cases.remote.radio.one_button: 9
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.
-min_cases.remote.replace: 13
+min_cases.remote.replace: 14
 # remote.btn (2026-12-23, wip/ec-11l, owner ruling 119): src/rm_btn.c, the edges of every hold, the
 # press held back, the chord of one lever, a button down at the start.
 min_cases.remote.btn: 13

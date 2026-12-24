@@ -69,6 +69,8 @@ static struct {
 	} ends[32];             /* the counter each key was reserved to */
 	uint8_t n_ends;
 	uint8_t most_channels;  /* open at one component at a time */
+	uint16_t newest;        /* the component of the newest pairing stored whole */
+	uint32_t newest_seq;
 } nv;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -152,6 +154,10 @@ static int persist(void *user, const struct rm_pairing *p)
 	}
 	nv.rec[i] = *p;
 	nv.have[i] = true;
+	if (p->valid != 0u && p->seq > nv.newest_seq) {
+		nv.newest = p->devnum;
+		nv.newest_seq = p->seq;
+	}
 	return 0;
 }
 
@@ -459,17 +465,49 @@ ZTEST(rm_replace, test_a_component_that_goes_away_replaces_nothing)
 	SHIFTS(0);
 }
 
+/* It goes away later still: Request Control was answered (the slot is confirmed, and
+ * the pairer done), and the description is not. */
+ZTEST(rm_replace, test_a_join_that_gets_no_further_ends)
+{
+	uint8_t scalar[32] = { 0x14 };
+	int64_t t0;
+
+	start(1);
+	pair_with(0);
+	window(1);
+	zassert_true(rm_multi_pair(&m, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar, GC,
+				   rm_period_for(GC, 0u)) >= 0);
+	while (!(m.link[m.fresh].first_rc_answered && m.link[m.fresh].described)) {
+		slot();
+	}
+	comps[1].on_air = false;
+	t0 = now;
+	while (m.pair_end == RM_PAIR_RUNS) {
+		zassert_true(now - t0 < 35000);
+		slot();
+	}
+	zassert_equal(m.pair_end, RM_PAIR_FAILED);
+	SHIFTS(0);
+}
+
 /* Again with the component it is paired with: one slot afterwards, a new key, and
  * never two channels on it. */
 ZTEST(rm_replace, test_the_same_component_again)
 {
 	uint8_t key[16];
+	uint8_t old;
 
 	start(1);
 	pair_with(0);
 	for (int i = 0; i < 7; i++) { /* as many as there are gears */
 		memcpy(key, rm_multi_at(&m, 0u)->p.k_slot, sizeof(key));
-		pair_with(0);
+		window(0);
+		old = m.at[0];
+		zassert_equal(attempt(), RM_PAIR_JOINED);
+		slot();
+		zassert_equal(m.link[old].state, RM_LEAVING);
+		zassert_false(rm_multi_want(&m, old), "over the new one's channel");
+		run(3500);
 		zassert_equal(slots(0), 1, "time %d", i);
 		zassert_true(memcmp(key, rm_multi_at(&m, 0u)->p.k_slot, sizeof(key)) != 0);
 		SHIFTS(0);
@@ -574,6 +612,7 @@ static int cut_at(int cut, bool same)
 	run(1000);
 	boot();
 	zassert_not_equal(at(0), 0u, "cut %d: no pairing", cut);
+	zassert_equal(at(0), nv.newest, "cut %d: not the newest stored", cut);
 	on = (uint8_t)(at(0) - 100u);
 	zassert_true(on == 0u || on == new);
 	run(12000);
