@@ -49,14 +49,18 @@ console and logs. Built for the Feather, the nRF52 DK and the nRF54L15 DK
   controller switched off, a press brings back the last lit mode.
 - **Off.** Holding it 2 s: dark at once, a main light disconnects its
   secondaries, the radio closes, and once the button is up the chip goes into
-  System OFF. The next press wakes it. Mode 0 from a controller is not this:
-  the radio stays on.
+  System OFF. The next press wakes it, also one made while it is still
+  closing. Plugging in USB wakes the nRF52840 too; if that alone started it,
+  the light goes off again before the LED or the radio starts
+  (`src/light_wake.h`), and the battery charges on. Mode 0 from a controller is
+  not this: the radio stays on.
 - **Last mode** (`src/light_last.h`). The light starts in the last mode it was
   lit in, written to flash 5 s after a change and at off. On the nRF52 a flash
   erase, once in some hundred writes, may stop the radio for about 85 ms.
 - **Watchdog** (`CONFIG_APP_RESTART`). A crash or a hang of the LED thread, the
   button thread, the work queue or the radio restarts the light, a hang after
-  about 20 to 40 s.
+  about 20 to 40 s. After three crashes in a row it waits 1 s before each start
+  (`CONFIG_APP_RESTART_WAIT_MAX_S`), not up to 60 s as the other apps.
 - **Battery.** Page 1's level from the board's `/vbatt` divider: the Feather
   only. The voltage steps are an estimate (`src/light_batt.h`).
 - **Low power** (`CONFIG_RADIANT_NRF_LOW_POWER`) where the board has the 32 kHz

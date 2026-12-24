@@ -36,7 +36,7 @@
  * thread: the button (light_button.h), the mode to wake up in
  * (light_last.h), the battery (light_batt.h) and the watchdog's proof that
  * this thread, the LED thread and the radio run. A 2 s hold ends in System
- * OFF; the button is the way out.
+ * OFF; the button is the way out, a USB cable is not (light_wake.h).
  */
 
 #include <errno.h>
@@ -891,11 +891,14 @@ static void house_alive(bool has_radio)
 
 #if defined(CONFIG_BIKE_LIGHT_BUTTON)
 #include <zephyr/sys/poweroff.h>
+#include <zephyr/sys/reboot.h>
+#include <helpers/nrfx_reset_reason.h>
 #if defined(CONFIG_SOC_SERIES_NRF52) && defined(CONFIG_BUILD_OUTPUT_UF2)
 #include <hal/nrf_power.h>
 #endif
 
 #include "light_button.h"
+#include "light_wake.h"
 
 /* BIKE_LIGHT_BUTTON_MODES: CONFIG_BIKE_LIGHT_BUTTON_MODES as numbers
  * (CMakeLists.txt). */
@@ -953,8 +956,69 @@ static bool network_closed(void)
 	return closed;
 }
 
+/* The next start runs the application, not the Adafruit bootloader. The press
+ * that starts the light is still down then, and on the Feather that pin asks
+ * the bootloader to stay (BUTTON_DFU). DFU_MAGIC_SKIP in GPREGRET, which a
+ * software reset and System OFF keep, comes before that (its src/main.c,
+ * check_dfu_mode(), 0.11.0). It also uses up one reset: from off, three taps
+ * on RESET reach the bootloader, not two. */
+static void skip_bootloader(void)
+{
+#if defined(CONFIG_SOC_SERIES_NRF52) && defined(CONFIG_BUILD_OUTPUT_UF2)
+	NRF_POWER->GPREGRET = 0x6Du;
+#endif
+}
+
+/* System OFF, the button armed as the wake. The reset causes are cleared, so
+ * the next start sees its own only. */
+static void power_off(void)
+{
+	skip_bootloader();
+	nrfx_reset_reason_clear(UINT32_MAX);
+	(void)gpio_pin_interrupt_configure_dt(&button_pin, GPIO_INT_LEVEL_ACTIVE);
+	sys_poweroff();
+}
+
+/* First in main(): a light that was off and started only because a USB cable
+ * was plugged in goes off again, before the LED or the radio starts. The
+ * charger does not need the chip. hwinfo cannot tell this start from a
+ * power-on (RESET_POR for both), and app_restart_begin() clears the register. */
+static void check_wake(void)
+{
+#if NRFX_RESET_REASON_HAS_VBUS
+	uint32_t causes = nrfx_reset_reason_get();
+
+	if (!light_wake_stay_off(causes, NRFX_RESET_REASON_VBUS_MASK, false) ||
+	    gpio_pin_configure_dt(&button_pin, GPIO_INPUT) != 0) {
+		return;
+	}
+	k_msleep(1); /* the pull-up */
+	if (light_wake_stay_off(causes, NRFX_RESET_REASON_VBUS_MASK, button_down())) {
+		power_off();
+	}
+#endif
+}
+
+/* One look at the button while the light goes off. A press after the hold is
+ * the rider wanting it on again. */
+static bool off_wake;
+
+static void off_look(bool has_radio)
+{
+	enum light_button_event e;
+
+	house_alive(has_radio);
+	e = light_button_look(&button, k_uptime_get_32(), button_down());
+	if (!off_wake && light_wake_pressed(&button, e)) {
+		off_wake = true;
+		LOG_INF("button: on again");
+	}
+	k_msleep(HOUSE_LOOK_MS);
+}
+
 /* Dark at once, the secondaries told, the radio closed, the mode stored,
- * then System OFF once the button is up. Does not return. */
+ * then System OFF once the button is up, or a restart if it was pressed
+ * again. Does not return. */
 static void light_off(void)
 {
 	static struct k_work_sync sync;
@@ -970,9 +1034,7 @@ static void light_off(void)
 	kick();
 	end = k_uptime_get() + OFF_CLOSE_MS;
 	while (!network_closed() && k_uptime_get() < end) {
-		house_alive(true);
-		(void)light_button_look(&button, k_uptime_get_32(), button_down());
-		k_msleep(HOUSE_LOOK_MS);
+		off_look(true);
 	}
 	(void)k_work_cancel_delayable_sync(&shared_work, &sync);
 	(void)k_work_cancel_delayable_sync(&slot_work, &sync);
@@ -985,7 +1047,7 @@ static void light_off(void)
 	(void)radiant_ant_channel_close(LIGHT_CH);
 	end = k_uptime_get() + OFF_CLOSE_MS;
 	while (atomic_get(&light_closed) == 0 && k_uptime_get() < end) {
-		k_msleep(HOUSE_LOOK_MS);
+		off_look(false);
 	}
 #if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
 	if (light_last_changed(&last)) {
@@ -993,24 +1055,20 @@ static void light_off(void)
 	}
 #endif
 	/* Armed while it is down, the wake would come at once. */
-	while (!light_button_is_up(&button)) {
-		house_alive(false);
-		(void)light_button_look(&button, k_uptime_get_32(), button_down());
-		k_msleep(HOUSE_LOOK_MS);
+	while (!off_wake && !light_button_is_up(&button)) {
+		off_look(false);
 	}
 	LOG_INF("off");
-	k_msleep(100); /* the log goes out */
-#if defined(CONFIG_SOC_SERIES_NRF52) && defined(CONFIG_BUILD_OUTPUT_UF2)
-	/* The press that wakes the light is still down when the Adafruit
-	 * bootloader starts, and on the Feather that pin asks it to stay
-	 * (BUTTON_DFU). DFU_MAGIC_SKIP in GPREGRET, which System OFF keeps, starts
-	 * the application instead (its src/main.c, check_dfu_mode()). It also
-	 * uses up one reset: from off, three taps on RESET reach the
-	 * bootloader, not two. */
-	NRF_POWER->GPREGRET = 0x6Du;
-#endif
-	(void)gpio_pin_interrupt_configure_dt(&button_pin, GPIO_INT_LEVEL_ACTIVE);
-	sys_poweroff();
+	end = k_uptime_get() + 100; /* the log goes out */
+	while (k_uptime_get() < end) {
+		off_look(false);
+	}
+	if (off_wake || button_down()) {
+		skip_bootloader();
+		sys_reboot(SYS_REBOOT_COLD);
+	}
+	/* A press from here on wakes it: the pin's level is armed. */
+	power_off();
 }
 #endif /* CONFIG_BIKE_LIGHT_BUTTON */
 
@@ -1389,6 +1447,9 @@ int main(void)
 	uint8_t body[8];
 	int err;
 
+#if defined(CONFIG_BIKE_LIGHT_BUTTON)
+	check_wake();
+#endif
 	(void)app_restart_begin();
 	app_restart_wait();
 	memset(&cfg, 0, sizeof(cfg));
