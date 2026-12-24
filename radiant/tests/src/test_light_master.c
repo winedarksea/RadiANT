@@ -2344,8 +2344,8 @@ ZTEST(radiant_light_master, test_local_mode_garmin_main_frames)
 }
 
 /* The mode the controller had before the press, picked again there: the
- * same bytes as a repeat but for the number, so the press holds. Off, or any
- * other mode, first, and it is taken. */
+ * same bytes as a repeat but for the number, so the press holds. Another mode
+ * first, and it is taken; off too, unless off was what was asked last. */
 ZTEST(radiant_light_master, test_local_mode_same_choice_is_a_repeat)
 {
 	init_tail(&lm);
@@ -2357,6 +2357,16 @@ ZTEST(radiant_light_master, test_local_mode_same_choice_is_a_repeat)
 	zassert_equal(lm.mode, 0u);
 	set_mode_cmd(&lm, 0u, 4u);
 	zassert_equal(lm.mode, 4u);
+
+	/* Off, a press, off again: held too, until a lit mode was asked. */
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(lm.mode, 7u, "the known limit");
+	set_mode_cmd(&lm, 0u, 4u);
+	zassert_equal(lm.mode, 4u);
+	edge_frame(RADIANT_LIGHT_UNCONNECTED, edge_off_all);
+	zassert_equal(lm.mode, 0u);
 }
 
 /* This light only, at the mode's own intensity, reported on page 1 with the
@@ -2478,6 +2488,44 @@ ZTEST(radiant_light_master, test_local_mode_and_connect)
 	}
 	zassert_equal(lm.mode, 7u);
 	connect_main(&lm, 1u);
+	zassert_equal(lm.mode, 1u);
+}
+
+/* Another controller connects a light that stayed connected: its first command
+ * is new, though it asks for what the one before it asked. The same
+ * controller connecting again changes nothing. */
+ZTEST(radiant_light_master, test_local_mode_and_a_new_controller)
+{
+	uint8_t con[8];
+	uint8_t b[8];
+
+	init_tail(&lm);
+	connect_main(&lm, 1u); /* state 3: steady */
+	settings(b, 1u, 0u, 0x10u, 4u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	memcpy(con, edge_connect_main, 8u);
+	con[2] = 1u;
+	con[4] = (uint8_t)(con[4] & ~0x18u); /* state 0: keep */
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 7u, "the same controller: a repeat");
+
+	con[3]++;
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 7u, "a Connect alone asks for nothing");
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 4u, "a new controller's first command");
+
+	/* The Connect's own state counts too. */
+	con[4] |= 0x18u;
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 1u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
+	zassert_equal(lm.mode, 7u);
+	con[3]++;
+	zassert_equal(radiant_light_master_rx(&lm, con), 0);
 	zassert_equal(lm.mode, 1u);
 }
 
