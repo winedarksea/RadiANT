@@ -190,6 +190,26 @@ class AnalyserTest(unittest.TestCase):
             self.assertEqual(sa.lines[-5], last)
             self.assertEqual(sa.auto_att, auto)
 
+    def test_unplugged_analyser_does_not_hide_a_running_source(self):
+        class Gone:
+            def __getattr__(self, name):
+                raise OSError("unplugged")
+
+        world = tc.World()
+        port = tc.FakeTinySA(world)
+        src = tc.FakeSpectrumTx(world)
+
+        def work(sa, source):
+            sa.s = Gone()
+            source.stop = lambda: (_ for _ in ()).throw(OSError("no answer"))
+            raise tc.Stop("the first error")
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaisesRegex(tc.Stop, "the first error"):
+            tc.session(port, src, "nrf-ble", work)
+        self.assertIn("SOURCE STILL ON? no answer", err.getvalue())
+        self.assertIn("ANALYSER NOT RESTORED: its port: unplugged", err.getvalue())
+
     def test_restore_goes_on_after_a_failure(self):
         sa_port, src = tc.fakes("nrf-ble")
         real = sa_port.answer

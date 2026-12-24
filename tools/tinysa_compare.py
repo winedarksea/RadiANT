@@ -237,15 +237,18 @@ class TinySA:
         """Leave it as it was found. Tries every step, whatever happened
         before; returns what failed."""
         # A sweep that was interrupted is still coming in: let it finish.
+        failed = []
         quiet = time.time()
         end = quiet + 60
-        while time.time() - quiet < SETTLE_S and time.time() < end:
-            if self.s.in_waiting:
-                self.s.read(self.s.in_waiting)
-                quiet = time.time()
-            else:
-                time.sleep(0.02)
-        failed = []
+        try:
+            while time.time() - quiet < SETTLE_S and time.time() < end:
+                if self.s.in_waiting:
+                    self.s.read(self.s.in_waiting)
+                    quiet = time.time()
+                else:
+                    time.sleep(0.02)
+        except Exception as e:  # noqa: BLE001 - unplugged: say so, do not raise
+            failed.append("its port: %s" % e)
         for line in ("", self.found_att) + self.RESTORE:
             try:
                 self.cmd(line)
@@ -1335,6 +1338,7 @@ def session(sa_port, src_port, kind, work):
     src = SOURCES[kind](src_port)
     sa = None
     failed = []
+    src_failed = False
     try:
         sa = TinySA(sa_port)
         sa.open()
@@ -1345,13 +1349,14 @@ def session(sa_port, src_port, kind, work):
         try:
             src.stop()
         except Exception as e:  # noqa: BLE001 - the analyser comes next
-            failed.append("SOURCE STILL ON? %s" % e)
+            print("SOURCE STILL ON? %s" % e, file=sys.stderr)    # before anything else can fail
+            src_failed = True
         if sa is not None:
             failed += ["ANALYSER NOT RESTORED: %s" % f for f in sa.restore()]
         for f in failed:
             print(f, file=sys.stderr)
         signal.signal(signal.SIGINT, old)
-    return rc or int(bool(failed))
+    return rc or int(bool(failed) or src_failed)
 
 
 def place(sa, src, pay, dbm):

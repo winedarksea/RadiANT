@@ -124,6 +124,7 @@ $T place   --sa COM19 $RT --dbm -20
 $T place   --sa COM19 $RT --dbm 0
 $T trust   $O $RT --image build/rt_52/radio_test/zephyr/zephyr.hex
 F="--source nrf-ble:COM8 --name feather --image build/st_fb/spectrum_tx/zephyr/zephyr.uf2"
+$T place   --sa COM19 --source nrf-ble:COM8 --dbm -20
 $T place   --sa COM19 --source nrf-ble:COM8 --dbm 0
 $T measure $O $F --dbm 0
 $T measure $O $F --dbm 4
@@ -137,7 +138,8 @@ $T report  --out build/tsa --expect feather_0dBm,feather_4dBm,pb03f_0dBm,pb03f_5
 ```
 
 About how long, at the sweep times expected without spur removal: `place` 16
-seconds, `trust` 6 minutes, `measure` 19 minutes for an nRF52 and 26 for the PB-03F.
+seconds, `trust` 6 minutes, `measure` 19 minutes for an nRF52, 26 for the PB-03F
+and 15 for the narrow build.
 Each command prints its own estimate.
 
 Each trace is saved as a CSV when it finishes, so the same command carries on
@@ -176,11 +178,14 @@ first averaged over 100 kHz (11 points), and the outermost points 6 dB below the
 peak of that are used. The average widens the lobe. A model of the bursts and the
 analyser ([tools/tinysa_width_sim.py](../../../tools/tinysa_width_sim.py)) puts that
 at 14 to 58 kHz where the figure is used, so a smoothed width stands for a raw one
-**10 to 60 kHz narrower**, and every limit is held against the stricter end:
+**10 to 60 kHz narrower**, and the limits are held against the stricter end:
 
 - 550 kHz, 1.25 times, and "no more than 15 % narrower than `ble`" use the
   smoothed width less 60 kHz (and the reference less 10);
 - nRF mode "below 550 kHz" uses the smoothed width less 10 kHz.
+
+The exception is "no more than 15 % wider than `ble`": it takes both traces to be
+widened alike, so a raw ratio of up to about 1.2 can pass.
 
 The limits themselves are unchanged. The report shows both ends, the smoothed
 width, the raw outermost width and the raw width out to the first dip. `zero`,
@@ -200,7 +205,10 @@ for a Gaussian and for a steep 100 kHz filter, since the real shape is not known
 
 So a real width just above 550 kHz is refused as well. A single failure of `trust`,
 `conv` or "within 15 %" can be chance: repeat it once with `--redo`, and with twice the
-`--sweeps` if it stays close.
+`--sweeps` if it stays close. A repeat replaces the traces, so copy `--out` first
+to keep the failing plots. In the model all six widths of one nRF52 run pass in
+75-92 % of cases at the default sweeps and in 97-100 % with `--sweeps 120`
+(27 minutes).
 
 **Not proven until the analyser has run:** the real sweep times, the filter's
 shape, and what `spur off` costs. Without spur removal the analyser's own spurs and
