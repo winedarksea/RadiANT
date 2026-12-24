@@ -936,6 +936,10 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 	} else {
 		return -ENOTSUP;
 	}
+	if (c.controller_id != m->controller_id) {
+		/* What the one before it asked is no repeat of this one's. */
+		ask_clear(m);
+	}
 	m->controller_id = c.controller_id;
 	m->seq = c.controller_id; /* 7.4.7 */
 	apply_connect_state(m, c.state);

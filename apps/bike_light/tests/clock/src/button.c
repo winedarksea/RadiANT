@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Provenance: original work, against apps/bike_light/src/light_button.h,
- * light_last.h and light_batt.h.
+ * light_last.h, light_batt.h and light_wake.h.
  */
 
 #include <zephyr/ztest.h>
@@ -10,6 +10,7 @@
 #include "light_batt.h"
 #include "light_button.h"
 #include "light_last.h"
+#include "light_wake.h"
 
 #define LOOK 10u
 
@@ -18,6 +19,7 @@ static uint32_t now;
 static unsigned int presses;
 static unsigned int holds;
 static uint32_t event_at;
+static bool wake;
 
 /* The pin at `down` for `ms`, a look every LOOK ms. */
 static void pin(bool down, uint32_t ms)
@@ -25,6 +27,7 @@ static void pin(bool down, uint32_t ms)
 	for (uint32_t t = 0u; t < ms; t += LOOK) {
 		enum light_button_event e = light_button_look(&b, now, down);
 
+		wake = wake || light_wake_pressed(&b, e);
 		if (e != LIGHT_BUTTON_NOTHING) {
 			event_at = now;
 			presses += e == LIGHT_BUTTON_PRESS ? 1u : 0u;
@@ -213,6 +216,46 @@ ZTEST(light_button, test_battery_level)
 	zassert_equal(light_batt_level(4200, 5u), 1u);
 	zassert_equal(light_batt_level(3849, 3u), 3u);
 	zassert_equal(light_batt_level(3780, 2u), 3u);
+}
+
+/* RESETREAS of the nRF52840: OFF (DETECT) is bit 16, VBUS bit 20. */
+ZTEST(light_button, test_a_cable_is_no_start)
+{
+	const uint32_t vbus = BIT(20);
+	static const uint32_t others[] = {BIT(0), BIT(1), BIT(2), BIT(3), BIT(16), BIT(18)};
+
+	zassert_true(light_wake_stay_off(vbus, vbus, false));
+	zassert_false(light_wake_stay_off(vbus, vbus, true), "pressed at the same moment");
+	zassert_false(light_wake_stay_off(0u, vbus, false), "a power-on");
+	for (size_t i = 0u; i < ARRAY_SIZE(others); i++) {
+		zassert_false(light_wake_stay_off(others[i], vbus, false), "%zu", i);
+		zassert_false(light_wake_stay_off(others[i] | vbus, vbus, false), "%zu", i);
+	}
+	zassert_false(light_wake_stay_off(0u, 0u, false), "a part without the bit");
+	zassert_false(light_wake_stay_off(BIT(16), 0u, false));
+}
+
+ZTEST(light_button, test_a_press_while_going_off)
+{
+	pin(false, 100u);
+	pin(true, 2100u);
+	zassert_equal(holds, 1u);
+	/* The hold, however long, its release and a bounce are not a press. */
+	wake = false;
+	pin(true, 5000u);
+	pin(false, 10u);
+	pin(true, 10u);
+	pin(false, 100u);
+	zassert_false(wake);
+	/* A quick press is, and so is one that is still down. */
+	pin(true, 50u);
+	pin(false, 100u);
+	zassert_true(wake);
+	wake = false;
+	pin(false, 1000u);
+	zassert_false(wake);
+	pin(true, 40u);
+	zassert_true(wake);
 }
 
 ZTEST_SUITE(light_button, NULL, NULL, before, NULL, NULL);

@@ -18,8 +18,12 @@
  *
  * Console (UART0, 115200), one command a line:
  *   T <rf> <pattern> <count>  rf 2..80 (2400+rf MHz); pattern 0 zero,
- *                             1 ones, 2 0x55, 3 PRBS9, 4 heart-rate page;
+ *                             1 ones, 2 0x55, 3 PRBS9, 4 heart-rate page,
+ *                             5 the BLE reference frame (ble_ref.h);
  *                             count frames, 0 = until H or the next T
+ *   P <0|5>                   transmit power in dBm, 0 at start. No setting
+ *                             between them in the backend's table, so any
+ *                             other value is refused
  *   H                         halt (after the frame on the air)
  *   S                         counters and frames a second
  *   R                         reset (back to the image in flash)
@@ -34,6 +38,8 @@
 #include <radiant/radiant_port.h>
 #include <radiant/radiant_radio_hal.h>
 
+/* The nRF sample's BLE reference frame, so both images send the same one. */
+#include "../../../samples/spectrum_tx/src/ble_ref.h"
 #include "phy62xx_board.h"
 #include "radiant_phy62xx.h"
 
@@ -44,16 +50,18 @@
  * little late does not see its arm refused. */
 #define ST_SLACK_US 30u
 
-enum pattern { PAT_ZERO, PAT_ONES, PAT_ALT, PAT_PRBS, PAT_HR, PAT_COUNT };
+enum pattern { PAT_ZERO, PAT_ONES, PAT_ALT, PAT_PRBS, PAT_HR, PAT_BLE, PAT_COUNT };
 
 static const struct radiant_channel_id st_id = {
 	.device_number = ST_DEVNUM, .device_type = ST_DEVTYPE, .trans_type = ST_TT};
 
 static const struct radiant_radio_caps *caps;
 static struct radiant_frame_wire wire[2];
+static uint8_t ble_body[2][BLE_REF_BODY_LEN];
 static volatile uint8_t buf;
 static volatile uint8_t st_rf = 57u;
 static volatile uint8_t st_pat = PAT_PRBS;
+static volatile int8_t st_dbm;
 static volatile bool forever;
 static volatile uint32_t left;      /* frames still to arm */
 static volatile bool in_flight;     /* armed, terminal event not yet in */
@@ -132,22 +140,36 @@ static void arm_next(void)
 	if (in_flight || (!forever && left == 0u)) {
 		return;
 	}
-	payload_fill(payload);
-	if (radiant_frame_make(&f, &st_id, &ctrl, payload, sizeof(payload)) != RADIANT_FRAME_OK ||
-	    radiant_frame_encode(RADIANT_FRAME_CFG_TRACKING, radiant_net_addr_ant_plus, &f, w) !=
-		    RADIANT_FRAME_OK) {
-		n_refused++;
-		last_refusal = RADIANT_RADIO_EINVAL;
-		return;
-	}
 	memset(&req, 0, sizeof(req));
-	req.fmt = radiant_frame_format(RADIANT_FRAME_CFG_TRACKING);
 	req.rf_index = st_rf;
-	req.power.dbm = 0;
-	memcpy(req.addr, w->addr, RADIANT_RADIO_ADDR_MAX);
-	req.addr_len = w->addr_len;
-	req.body = w->body;
-	req.body_len = w->body_len;
+	req.power.dbm = st_dbm;
+	if (st_pat == PAT_BLE) {
+		uint8_t rand[BLE_REF_RAND_LEN];
+
+		for (uint32_t i = 0u; i < sizeof(rand); i++) {
+			rand[i] = prbs_byte();
+		}
+		ble_ref_build(req.rf_index, rand, req.addr, ble_body[buf ^ 1u]);
+		req.fmt = &ble_ref_fmt;
+		req.addr_len = BLE_REF_ADDR_LEN;
+		req.body = ble_body[buf ^ 1u];
+		req.body_len = BLE_REF_BODY_LEN;
+	} else {
+		payload_fill(payload);
+		if (radiant_frame_make(&f, &st_id, &ctrl, payload, sizeof(payload)) !=
+			    RADIANT_FRAME_OK ||
+		    radiant_frame_encode(RADIANT_FRAME_CFG_TRACKING, radiant_net_addr_ant_plus,
+					 &f, w) != RADIANT_FRAME_OK) {
+			n_refused++;
+			last_refusal = RADIANT_RADIO_EINVAL;
+			return;
+		}
+		req.fmt = radiant_frame_format(RADIANT_FRAME_CFG_TRACKING);
+		memcpy(req.addr, w->addr, RADIANT_RADIO_ADDR_MAX);
+		req.addr_len = w->addr_len;
+		req.body = w->body;
+		req.body_len = w->body_len;
+	}
 	req.t_sync_at = radiant_radio_now() + (radiant_time_t)caps->min_arm_lead_us + ST_SLACK_US;
 	rc = radiant_radio_tx(&req, &op);
 	if (rc == RADIANT_RADIO_OK_RC) {
@@ -187,9 +209,9 @@ static void stats_print(void)
 	uint32_t ms = radiant_port_uptime_ms() - t_start_ms;
 	uint32_t sent = n_sent - sent_at_start;
 
-	phy62xx_uart_printf("rf %u pattern %u %s | sent %u failed %u refused %u (last %d) | "
+	phy62xx_uart_printf("rf %u pattern %u power %d dBm %s | sent %u failed %u refused %u (last %d) | "
 			    "%u frames/s over %u ms\r\n",
-			    st_rf, st_pat, (forever || left != 0u) ? "running" : "stopped",
+			    st_rf, st_pat, st_dbm, (forever || left != 0u) ? "running" : "stopped",
 			    (unsigned int)sent, (unsigned int)n_failed, (unsigned int)n_refused,
 			    last_refusal, ms != 0u ? (unsigned int)((uint64_t)sent * 1000u / ms) : 0u,
 			    (unsigned int)ms);
@@ -231,7 +253,7 @@ static void console_line(const char *l)
 	case 'T':
 		n = parse_nums(l + 1, a, 3);
 		if (n != 3 || a[0] < 2u || a[0] > 80u || a[1] >= PAT_COUNT) {
-			phy62xx_uart_puts("T <rf 2..80> <pattern 0-4> <count, 0 = until H>\r\n");
+			phy62xx_uart_puts("T <rf 2..80> <pattern 0-5> <count, 0 = until H>\r\n");
 			break;
 		}
 		{
@@ -262,6 +284,14 @@ static void console_line(const char *l)
 		stats_print();
 		break;
 	}
+	case 'P':
+		if (parse_nums(l + 1, a, 1) != 1 || (a[0] != 0u && a[0] != 5u)) {
+			phy62xx_uart_puts("P <0|5> dBm\r\n");
+			break;
+		}
+		st_dbm = (int8_t)a[0];
+		phy62xx_uart_printf("P %d dBm\r\n", st_dbm);
+		break;
 	case 'S':
 		stats_print();
 		break;
@@ -269,7 +299,7 @@ static void console_line(const char *l)
 		phy62xx_reset();
 		break;
 	default:
-		phy62xx_uart_puts("T <rf> <pattern> <count>, H halt, S stats, R reset\r\n");
+		phy62xx_uart_puts("T <rf> <pattern> <count>, P <0|5> power, H halt, S stats, R reset\r\n");
 		break;
 	}
 }

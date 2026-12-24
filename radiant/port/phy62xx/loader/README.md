@@ -65,7 +65,7 @@ must by the same 2 KB floor.
 | Light before the loader | 56596 B | 2740 B |
 | Light with `q`/`L`/`J` (UART output buffer cut from 1024 to 512 B) | 56868 B | 2468 B (the bench used 1664) |
 | Stage 2 | 472 of 512 B | top of SRAM |
-| spectrum_tx (`../spectrum_tx`) | 9768 B | 49 KB |
+| spectrum_tx (`../spectrum_tx`), with the BLE reference frame (2026-12-24) | 10260 B | 48 KB |
 
 A `T` test-transmit command in the light itself would have cost about 900 B
 more and broken the 2 KB stack floor. So spectrum_tx is a separate image,

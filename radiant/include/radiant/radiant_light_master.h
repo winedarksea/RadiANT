@@ -340,12 +340,15 @@ int radiant_light_master_init(struct radiant_light_master *m,
  * intensity nor auto intensity, though it is confirmed as ever and its brake
  * setting is obeyed. A command that changes only the intensity or the beam
  * and keeps the mode is followed, and the hold goes on. What was last asked is
- * forgotten when the light leaves its network, so the next controller's first
- * command counts as new. -ENOTSUP for a mode the light does not support.
+ * forgotten when the light leaves its network and when a controller with
+ * another ID connects it, so a new controller's first command counts as new.
+ * -ENOTSUP for a mode the light does not support.
  *
- * Limit: a rider who picks on the controller the very mode it already had
- * before the press looks like a repeat, and the press holds; any other mode,
- * or off, and then that one works (docs/device-profiles.md 3.21). */
+ * Limit: a rider who picks on the controller the very mode it asked for last,
+ * before the press, looks like a repeat, and the press holds. Another mode
+ * first, and then that one works. Off is such a mode too: if off was asked last
+ * and a press lit the light, a second off is held, and a lit mode must be
+ * picked before off works (docs/device-profiles.md 3.21). */
 int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t mode);
 
 /* This light leaves its network by itself, as before it switches off: a main
