@@ -1344,27 +1344,42 @@ ZTEST(aero_kind, test_r115_stays_after_a_reset)
 }
 
 /* Owner ruling 121: with no remote yet, or the last one removed by an app, the
- * element stays where it is, after a power cycle too. One that is paired and silent
- * since before a power loss still stows it. */
-ZTEST(aero_kind, test_r121_none_to_lose_stays)
+ * element stays where it is, after a power cycle too. */
+static void r121_stays(bool removed)
 {
 	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
 
-	for (int removed = 0; removed < 2; removed++) {
-		start(panel, safe_after_5);
-		if (removed != 0) {
-			rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
-			zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm,
-					  sizeof(rm))->state, ST(COMPLETED));
-		}
-		zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
-		for (int i = 0; i < 2; i++) {
-			advance(60000);
-			zassert_equal(page1().position, 100, "%d %d", removed, i);
-			zassert_false(page1().at_fallback);
-			radiant_act_power_loss(&fx.core, fx.now, 0);
-		}
+	start(panel, safe_after_5);
+	if (removed) {
+		rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm, sizeof(rm))->state,
+			      ST(COMPLETED));
 	}
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	for (int i = 0; i < 2; i++) {
+		advance(60000);
+		zassert_equal(page1().position, 100, "%d", i);
+		zassert_false(page1().at_fallback);
+		radiant_act_power_loss(&fx.core, fx.now, 0);
+	}
+}
+
+ZTEST(aero_kind, test_r121_never_paired_stays)
+{
+	r121_stays(false);
+}
+
+ZTEST(aero_kind, test_r121_last_remote_removed_stays)
+{
+	r121_stays(true);
+}
+
+/* One that is paired and silent since before a power loss still stows it. */
+ZTEST(aero_kind, test_r121_silent_remote_after_a_power_loss)
+{
+	start(panel, safe_after_5);
+	zassert_not_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	advance(2000);
 	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	radiant_act_power_loss(&fx.core, fx.now, 1);
 	advance(4500);

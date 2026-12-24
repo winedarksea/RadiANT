@@ -962,7 +962,7 @@ static void stays_at(uint8_t pct)
 
 /* Owner ruling 121: a post that was never paired stays where the rider put it,
  * powered or passive, until a remote is paired and heard. */
-ZTEST(dropper_kind, test_r121_never_paired_stays)
+ZTEST(dropper_kind, test_r121_powered_never_paired_stays)
 {
 	start(powered, after_t);
 	fx.post.position = 0.0;
@@ -970,7 +970,10 @@ ZTEST(dropper_kind, test_r121_never_paired_stays)
 	(void)rider();
 	advance(3000);
 	zassert_equal(position(), 100, "heard, then lost");
+}
 
+ZTEST(dropper_kind, test_r121_passive_never_paired_stays)
+{
 	start(passive, after_t);
 	fx.post.position = 40.0;
 	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
@@ -981,7 +984,7 @@ ZTEST(dropper_kind, test_r121_never_paired_stays)
 }
 
 /* Owner ruling 121: the last remote is removed by an app. */
-ZTEST(dropper_kind, test_r121_last_remote_removed_stays)
+ZTEST(dropper_kind, test_r121_powered_last_removed_stays)
 {
 	uint8_t slot;
 
@@ -991,6 +994,11 @@ ZTEST(dropper_kind, test_r121_last_remote_removed_stays)
 	advance(600);
 	app_removes(slot);
 	stays_at(0);
+}
+
+ZTEST(dropper_kind, test_r121_passive_last_removed_stays)
+{
+	uint8_t slot;
 
 	start(passive, after_t);
 	slot = rider();

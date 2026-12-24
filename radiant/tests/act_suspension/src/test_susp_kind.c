@@ -817,28 +817,42 @@ ZTEST(act_susp_kind, test_r115_stays_after_a_reset)
 }
 
 /* Owner ruling 121: with no remote yet, or the last one removed by an app, the shock
- * keeps its setting, after a power cycle too. One that is paired and silent since
- * before a power loss still brings it to the fallback setting. */
-ZTEST(act_susp_kind, test_r121_none_to_lose_stays)
+ * keeps its setting, after a power cycle too. */
+static void r121_stays(bool removed)
 {
 	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
 
-	for (int removed = 0; removed < 2; removed++) {
-		start(radiant_act_susp_config_shock, safe_after_5);
-		fx.susp.setting = FIRM;
-		if (removed != 0) {
-			rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
-			zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm,
-					  sizeof(rm))->state, ST(COMPLETED));
-		}
-		for (int i = 0; i < 2; i++) {
-			advance(60000, 50);
-			zassert_equal(fx.susp.setting, FIRM, "%d %d", removed, i);
-			zassert_false(fx.core.at_fallback);
-			radiant_act_power_loss(&fx.core, now, 0);
-			fx.susp.setting = FIRM;
-		}
+	start(radiant_act_susp_config_shock, safe_after_5);
+	fx.susp.setting = FIRM;
+	if (removed) {
+		rm[1] = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		zassert_equal(cmd(pair(RADIANT_ACT_WINDOW_APP, 2), rm, sizeof(rm))->state,
+			      ST(COMPLETED));
 	}
+	for (int i = 0; i < 2; i++) {
+		advance(60000, 50);
+		zassert_equal(fx.susp.setting, FIRM, "%d", i);
+		zassert_false(fx.core.at_fallback);
+		radiant_act_power_loss(&fx.core, now, 0);
+		fx.susp.setting = FIRM;
+	}
+}
+
+ZTEST(act_susp_kind, test_r121_never_paired_stays)
+{
+	r121_stays(false);
+}
+
+ZTEST(act_susp_kind, test_r121_last_remote_removed_stays)
+{
+	r121_stays(true);
+}
+
+/* One that is paired and silent since before a power loss still brings it to the
+ * fallback setting. */
+ZTEST(act_susp_kind, test_r121_silent_remote_after_a_power_loss)
+{
+	start(radiant_act_susp_config_shock, safe_after_5);
 	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
 	radiant_act_power_loss(&fx.core, now, 1);
 	fx.susp.setting = FIRM;
