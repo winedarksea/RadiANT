@@ -42,6 +42,23 @@ the sitting.
   183 ms. Two presses 150 ms apart: both ran, 10 of 10. After the rear had been away,
   17 of 18; the miss is the first press of a run, which finds the gear.
 
+## A dropper and a shock with no controller
+
+`913d8647`, 2026-12-24. The nRF54L15 DK was the component, on both radios, with a
+simulated post and shock; the Pro Micro was the remote. T is 30 s. The post was put at
+0 % (down) and the shock at setting 2 (firm), and watched for 34 s or more.
+
+| | Powered post | Shock |
+|---|---|---|
+| Never paired | stays | stays |
+| Never paired, after a restart | stays | |
+| Last controller removed over the air | stays | stays |
+| Every pairing removed (`eq forget`) | stays | stays |
+| Paired and heard, then silent | up at 30 s | open at 30 s |
+| The same, restarted while the remote is silent | up at 30 s | |
+
+Each case ran once. The restarts were by the debugger, not a power cut.
+
 ## Open
 
 - **Pairing a lever failed 2 times in about 78.** The next try worked both times. The
