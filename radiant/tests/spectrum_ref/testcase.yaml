@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Reached by the ztest job's `-T app/radiant/tests` (twister walks
+# subdirectories).
+tests:
+  radiant.spectrum_ref:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

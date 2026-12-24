@@ -13,8 +13,10 @@ common:
   integration_platforms:
     - nrf52dk/nrf52832
 tests:
-  # Nrf_1Mbit, as every RadiANT product transmits today.
-  sample.radiant.spectrum_tx: {}
+  # The narrow row, Nrf_1Mbit: always said, never the option's default.
+  sample.radiant.spectrum_tx:
+    extra_configs:
+      - CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n
   # The same frames in BLE's modulation (radiant/Kconfig).
   sample.radiant.spectrum_tx.ble_1mbit:
     extra_configs:
