@@ -96,45 +96,119 @@ image is a separate step between runs, and nothing waits for a key.
 compresses near -1 dBm. Make first contact at -20 dBm and a metre (the PB-03F: 0
 dBm and a metre). Then, at 0 dBm, move closer until `place` says good: a peak of
 -35 to -20 dBm in a 100 kHz filter. Aim for -25 or less, since the later runs are
-4 or 5 dB stronger at the same place. The tool stops above -10 dBm. It sends the analyser only the
-few commands it needs, always with `ultra on` (2.4 GHz needs Ultra mode), and
-leaves it as it was found: 0-5.5 GHz, automatic RBW, no attenuation, running.
+4 or 5 dB stronger at the same place. The tool stops above -10 dBm.
+
+**A burst can be missed, and then a strong source reads weak.** The tinySA takes
+one short sample per point. With `ultra on`, its spur removal reads every point
+twice and keeps the lower value. A PB-03F sends 144 µs in every 766 µs, so the two
+readings are almost never both in a frame: at any distance it would read as
+nothing. So:
+
+- the tool sends `spur off`, and proves it from the time a sweep takes before it
+  switches the source on. If the time does not fall below 75 % (about half is
+  expected), it stops;
+- `place` counts how many readings saw the source. It says "move it closer" only
+  if that fits how often the source sends. Otherwise it says `CANNOT TELL`: then
+  do **not** move closer.
+
+The analyser is left as it was found: 0-5.5 GHz, automatic RBW and spur removal,
+running, attenuation automatic or 0. The console does not tell whether 0 dB is
+automatic; the tool finds out by asking for automatic, which starts at 30 dB only
+if it was manual.
 
 ```sh
 T="python tools/tinysa_compare.py"
 O="--sa COM19 --out build/tsa"
-$T place   --sa COM19 --source radio_test:COM5 --dbm -20
-$T place   --sa COM19 --source radio_test:COM5 --dbm 0
-$T trust   $O --source radio_test:COM5
-$T measure $O --source nrf-ble:COM8 --name feather --dbm 0
-$T measure $O --source nrf-ble:COM8 --name feather --dbm 4
-$T measure $O --source nrf-narrow:COM8 --name feather_narrow --ref feather_0dBm
-$T measure $O --source pb03f:COM18 --name pb03f --dbm 0
-$T measure $O --source pb03f:COM18 --name pb03f --dbm 5
+RT="--source radio_test:COM5"
+$T place   --sa COM19 $RT --dbm -20
+$T place   --sa COM19 $RT --dbm 0
+$T trust   $O $RT --image build/rt_52/radio_test/zephyr/zephyr.hex
+F="--source nrf-ble:COM8 --name feather --image build/st_fb/spectrum_tx/zephyr/zephyr.uf2"
+$T place   --sa COM19 --source nrf-ble:COM8 --dbm 0
+$T measure $O $F --dbm 0
+$T measure $O $F --dbm 4
+$T measure $O --source nrf-narrow:COM8 --name feather_narrow --ref feather_0dBm \
+    --image build/st_fn/spectrum_tx/zephyr/zephyr.uf2
+P="--source pb03f:COM18 --name pb03f --image build/pb_spec/spectrum_tx.elf"
+$T place   --sa COM19 --source pb03f:COM18 --dbm 0
+$T measure $O $P --dbm 0
+$T measure $O $P --dbm 5
 $T report  --out build/tsa --expect feather_0dBm,feather_4dBm,pb03f_0dBm,pb03f_5dBm
 ```
 
+About how long, at the sweep times expected without spur removal: `place` 16
+seconds, `trust` 6 minutes, `measure` 19 minutes for an nRF52 and 26 for the PB-03F.
+Each command prints its own estimate.
+
 Each trace is saved as a CSV when it finishes, so the same command carries on
-after a stop. The background, with the transmitter off, is swept beside every
-group. `report` judges the files, and writes `summary.csv` and the plots. It
-needs matplotlib, which the NCS Python lacks, and fails without it.
-`--simulate` runs any of this with no hardware.
+after a stop. It measures again everything that a missing trace is compared with,
+so that no comparison spans two sessions, between which something may have moved.
+Asking for another `--sweeps` measures again too. `--image` is the file that was
+put on the board. Its hash is kept, and another image needs another `--name`; the
+tool cannot check what the board really runs. The background, with the
+transmitter off, is swept beside every group.
+
+`report` judges the files, and writes `summary.csv` and the plots. It exits with
+0 if all passed, 1 if something failed, is missing or cannot be told, and 2 if
+only the owner's rows are left. It needs matplotlib, which the NCS Python lacks,
+and fails without it. `--simulate` runs any of this with no hardware.
 
 | Step | What | Pass |
 |---|---|---|
-| trust | `radio_test` in BLE and nRF 1 Mbit/s, three times each | Repeats within 5 %; within 25 % of 670 and 470 kHz; nRF below 550 kHz; BLE at least 1.25 times as wide; centre within 100 kHz. If not, no bandwidth figure is used |
-| conv | 20 sweeps against 40, once per run | Within 0.5 dB and 5 % of width |
-| bw | -6 dB width, 100 kHz filter, 20 sweeps, on RF 2, 57 and 80 | `prbs` and `hr`: at least 550 kHz and within 15 % of `ble`. The others are reported; below 500 kHz goes to the owner |
-| psd | Peak in a 3 kHz filter, 3 to 5 sweeps | Reported against `ble`; more than 3 dB higher goes to the owner |
-| edge | 2310-2400 MHz on RF 2, 2483.5-2500 MHz on RF 80 | At least 20 dB below the in-band peak, and no more than 2 dB worse than `ble` |
+| trust | `radio_test` in BLE and nRF 1 Mbit/s, three times each, 160 sweeps | Repeats within 5 %; within 25 % of 670 and 470 kHz; nRF below 550 kHz; BLE at least 1.25 times as wide; centre within 100 kHz. If not, no bandwidth figure is used |
+| conv | The sweeps used against twice as many, once per run | Within 0.5 dB and 5 % of width. If not, no bandwidth figure of the run is used |
+| bw | -6 dB width, 100 kHz filter, 60 sweeps (PB-03F: 100), on RF 2, 57 and 80 | `prbs` and `hr`: at least 550 kHz and within 15 % of `ble`. The others are reported; below 500 kHz goes to the owner |
+| psd | Peak in a 3 kHz filter, 5 sweeps (PB-03F: 10) | Reported against `ble`; more than 3 dB higher goes to the owner |
+| edge | 2310-2400 MHz on RF 2, 2483.5-2500 MHz on RF 80, 40 sweeps | At least 20 dB below the in-band peak, and no more than 2 dB worse than `ble` |
 | harm | 4909-4919 MHz on RF 57, without and with 10 dB attenuation | No more than 2 dB worse than `ble`, or not detected, or made in the analyser |
 
-- The width is between the outermost points 6 dB down. The width out to the
-  first dip is kept beside it.
 - Less than 10 dB above the background is "not detected". A width needs 20 dB.
-- The tinySA adds its attenuation back to what it reports. With 10 dB more, a
-  real harmonic therefore reads the same, and one made in its own mixer reads
-  about 10 dB less. The tool calls it the analyser's own from 5 dB less.
+- The harmonic: the tinySA adds its attenuation back to what it reports. With 10
+  dB more, a real harmonic reads the same, one made in its own mixer reads 10 dB
+  less, **and its noise reads 10 dB more**. From the two readings the tool works out
+  how much can be real, allowing 1 dB on each. Only if the most that can be real is
+  within the limit does it pass. If the noise hides the answer the verdict is
+  `INVALID`: move the source away, or lower its power, and repeat.
+
+**How the width is made.** A max hold of single samples is ragged, and its
+outermost point 6 dB down jumps by tens of kHz from run to run. So the power is
+first averaged over 100 kHz (11 points), and the outermost points 6 dB below the
+peak of that are used. The average widens the lobe. A model of the bursts and the
+analyser ([tools/tinysa_width_sim.py](../../../tools/tinysa_width_sim.py)) puts that
+at 14 to 58 kHz where the figure is used, so a smoothed width stands for a raw one
+**10 to 60 kHz narrower**, and every limit is held against the stricter end:
+
+- 550 kHz, 1.25 times, and "no more than 15 % narrower than `ble`" use the
+  smoothed width less 60 kHz (and the reference less 10);
+- nRF mode "below 550 kHz" uses the smoothed width less 10 kHz.
+
+The limits themselves are unchanged. The report shows both ends, the smoothed
+width, the raw outermost width and the raw width out to the first dip. `zero`,
+`ones` and `alt` are a few lines that the average distorts, so their 500 kHz is held
+against the raw outermost width.
+
+What that model expects (`python tools/tinysa_width_sim.py verdicts --trials 100`),
+for a Gaussian and for a steep 100 kHz filter, since the real shape is not known:
+
+| | Gaussian | Steep |
+|---|---:|---:|
+| A good analyser passes `trust` | 99 % | 87 % |
+| `conv` passes, nRF52 / PB-03F | 99 / 98 % | 96 / 100 % |
+| BLE modulation passes `bw`, one trace, the worse payload | 99 % | 95 % |
+| A raw width of 460-535 kHz passes `bw` | 0 % | 0 % |
+| A raw width of 535-560 kHz passes `bw` | 0-1 % | 0 % |
+
+So a real width just above 550 kHz is refused as well. A single failure of `trust`,
+`conv` or "within 15 %" can be chance: repeat it once with `--redo`, and with twice the
+`--sweeps` if it stays close.
+
+**Not proven until the analyser has run:** the real sweep times, the filter's
+shape, and what `spur off` costs. Without spur removal the analyser's own spurs and
+images show. Those that do not depend on the source are in the background. An
+image of the source itself is not, and 10 dB of attenuation does not tell it from a
+real signal; the BLE reference has the same one. The background also catches
+short Wi-Fi frames that spur removal used to hide, so it can be stronger than on
+2026-12-24.
 
 **What this can and cannot show.** It compares ANT frames with a BLE frame from
 the same radio, at the same place and power. It is not a conformance test.
@@ -160,6 +234,11 @@ Every setting decoded, with the payload the board was sending. The few
 missed slots (rx_fail 0-5 in 64) are this room's loss floor. At about 2990
 frames a second, the transmitter is on for about 45 % of the time (a
 150 µs frame every 334 µs).
+
+An nRF52 needs 160 µs more ahead of each frame than the nRF54L15
+(`ARM_LEAD_US`), so about 2000 frames a second and 29 % are expected of it. That
+comes from the code and has not been measured. The tool takes the duty cycle
+from the rate that the image reports.
 
 The PHY62xx spectrum_tx sent 1306 frames a second on RF 57, loaded into RAM
 through the light in flash (2026-12-18, port/phy62xx/loader/README.md). RF 2 and
