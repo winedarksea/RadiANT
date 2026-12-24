@@ -205,7 +205,7 @@ static void print_left(const struct shell *sh, uint8_t i)
 	case RM_LEFT_UNHEARD:
 	default:
 		shell_print(sh, "pairing %u: forgotten here; no answer, so the component "
-			    "may still keep the slot (hold its button for 10 s, or an app)", i);
+			    "may still keep the slot (hold its button for 15 s, or an app)", i);
 		break;
 	}
 }

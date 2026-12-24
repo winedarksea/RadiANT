@@ -323,7 +323,7 @@ Pro Micro has no button.
 The log says when the button went down, how long it was held, and when nobody looked at
 it for more than 0.5 s: the hold then counts again from there.
 
-`eq forget` does what the 10 s do, on every board. Both are refused while a source
+`eq forget` does what the 15 s do, on every board. Both are refused while a source
 says that the bike is ridden, or while the component moves (*stationary*, the rule
 of the pairing window).
 

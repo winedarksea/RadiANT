@@ -759,6 +759,24 @@ ZTEST(rm_ble, test_reboot_keeps_request_sequence)
 	zassert_equal(b.n.refused, 0u);
 }
 
+/* A block that could not be stored is stored at the next input, so that a restart after it
+ * goes on past what was sent. The press goes all the same. */
+ZTEST(rm_ble, test_a_block_not_stored_is_tried_again)
+{
+	int persists;
+
+	pair();
+	b.r.seq = b.seq;                /* the next input needs a new block */
+	persists = air.persists;
+	air.fail_persist = 1;
+	zassert_ok(tap(0));
+	zassert_equal(air.fail_persist, 0);
+	zassert_equal(stub_state()->position, 1, "it went");
+	zassert_true(air.persists > persists, "stored with the release");
+	reboot_and_press(0);
+	zassert_equal(stub_state()->position, 2, "the press after the reboot ran");
+}
+
 /* Review 07: nor go back on a control's press id: an older id fails the
  * component's new-press test. The first press after the reboot lies in the
  * forward half of the 8-bit window. */
