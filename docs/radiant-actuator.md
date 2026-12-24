@@ -2952,7 +2952,7 @@ does (`radiant_profile_enrol_rx_frame()`):
 - **First write wins.** The component holds the first frame it accepts at
   each index. A later frame at that index with the **same bytes** is a
   repeat and changes nothing, so a controller resends a frame whose
-  acknowledgement was lost, up to 4 tries. A later frame with **different
+  acknowledgement was lost, up to 8 tries. A later frame with **different
   bytes** means a second sender, and ends the window *failed* (section
   28.1.6). So does a complete set whose check fails.
 - **A partial set is dropped**, not failed, when no new frame of it has
@@ -2960,8 +2960,10 @@ does (`radiant_profile_enrol_rx_frame()`):
 - **Denying a pairing is cheap**: one differing frame ends the window. That
   is accepted. The rider sees *failed* and opens another window; ignoring
   the frame instead would let whoever sent first win silently.
-- A controller whose 4 tries of one frame all fail shows *failed*. The
-  rider may try again while the window is open.
+- A controller whose 8 tries of one frame all fail shows *failed*. The
+  rider may try again while the window is open. (4 tries until 2026-12-24: they
+  can all fall into one silence of 60 ms. On the bench 5 of 160 pairings
+  ended that way.)
 - There is no role and no name in page 61. A component with no window
   taking sets ignores page 61 and counts it (below). Page 61 is never
   broadcast.
@@ -3080,7 +3082,7 @@ given up (5 s until 2026-12-22).
 | A candidate whose frame 0 shows another window or kind | Left at once |
 | A candidate that sends key frames and never a frame 0 | Left after 10 s |
 | Controller's wait for the six key frames after frame 0 | 20 s |
-| Tries of one page 61 frame | 4 |
+| Tries of one page 61 frame | 8 |
 | Collection after the set is complete | 1 s |
 | Controller's wait for the result | 5 s after its sixth frame was acknowledged |
 | A partial page 61 set with no new frame | Dropped after 2 s |
@@ -3106,7 +3108,7 @@ its step. The time is the page's own: about 3.5 s for the seven frames of the se
 one in 0.5 s, 1 s for the collection, and up to 0.5 s until the result frame. In the
 join, each lost answer costs time. The runs that failed (1 % at 10 %, 7 % at 20 %,
 32 % at 30 %) all failed before the lever had its slot, most of them on the 4 tries of
-one page 61 frame.
+one page 61 frame that were allowed then (8 now, section 28.1.5).
 
 **Counted:** windows opened, completed, failed by two senders, pending
 slots freed unconfirmed, page 61 frames ignored. They go on page 53 as a

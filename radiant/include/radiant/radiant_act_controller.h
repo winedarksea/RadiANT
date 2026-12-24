@@ -254,7 +254,7 @@ enum radiant_act_pair_state {
 /* The component frees the pending slot 10 s after its result. */
 #define RADIANT_ACT_PAIRER_ANSWER_WAIT_MS    9500
 #define RADIANT_ACT_PAIRER_READY_MS          30000
-#define RADIANT_ACT_PAIRER_FRAME_RETRIES     4
+#define RADIANT_ACT_PAIRER_FRAME_RETRIES     8
 #define RADIANT_ACT_PAIRER_EXCLUDE           8
 #define RADIANT_ACT_ROOT_MISS_MESSAGES       40
 #define RADIANT_ACT_ROOT_ASKS                3
