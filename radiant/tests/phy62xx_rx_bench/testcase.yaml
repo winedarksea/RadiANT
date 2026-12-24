@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# native_sim only, as radiant.api: no hardware, and a 32-bit host shares the
+# target's pointer and long widths.
+tests:
+  radiant.phy62xx_rx_bench:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
