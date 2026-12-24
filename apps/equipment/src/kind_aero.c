@@ -375,7 +375,7 @@ static int cmd_aero(const struct shell *sh, size_t argc, char **argv)
 		    ninputs);
 #if defined(CONFIG_EQUIPMENT_AERO_SPEED_SENSOR)
 	shell_print(sh, "speed sensor: channel %s (0x%02x), %u values, %u dropped",
-		    spd_rc == 0 ? "open" : "refused", spd_rc, spd_frames, spd_dropped);
+		    spd_rc == 0 ? "open" : "refused", spd_rc, spd_frames, spd_q.dropped);
 #endif
 	return 0;
 }
