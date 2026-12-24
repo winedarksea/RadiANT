@@ -17,8 +17,10 @@ if(PAIR_LEVER)
   set(app_main ${rm}/main.c)
 else()
   target_sources(app PRIVATE src/node.c
-    ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_fwd.c ${eq}/eq_store.c ${eq}/eq_reset.c)
+    ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_fwd.c ${eq}/eq_store.c ${eq}/eq_reset.c
+    ${eq}/eq_evq.c)
   target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR app PRIVATE ${eq}/eq_gpair.c)
+  target_link_options(app PUBLIC -Wl,--wrap=eq_store_reset_mark)
   set(app_main ${eq}/main.c)
 endif()
 set_source_files_properties(${app_main} PROPERTIES COMPILE_DEFINITIONS "main=app_main")

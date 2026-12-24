@@ -47,6 +47,7 @@
 #include <radiant/radiant_act_aero.h>
 
 #include "eq_app.h"
+#include "eq_evq.h"
 #include "eq_kind.h"
 
 static struct radiant_act_aero aero;
@@ -128,14 +129,13 @@ static void auto_fn(struct k_work *w)
 #endif
 
 struct spd_frame {
+	uint8_t closed;         /* the channel closed: open it again (a state event) */
 	uint8_t body[8];
-	bool closed;            /* the channel closed: open it again */
 };
 
-K_MSGQ_DEFINE(spd_q, sizeof(struct spd_frame), 8, 4);
+EQ_EVQ_DEFINE(spd_q, struct spd_frame, 8);
 static struct radiant_profile_bsc_calc spd_calc;
 static uint32_t spd_frames;
-static uint32_t spd_dropped;
 static int spd_rc;              /* the last open's result */
 
 static int spd_open(void)
@@ -181,13 +181,13 @@ static void spd_fn(struct k_work *w)
 	struct spd_frame f;
 
 	ARG_UNUSED(w);
-	while (k_msgq_get(&spd_q, &f, K_NO_WAIT) == 0) {
+	while (eq_evq_get(&spd_q, &f, K_NO_WAIT) == 0) {
 		struct radiant_profile_bsc_event cad, spd;
 		struct radiant_profile_bsc_result r;
 		struct eq_glue *g;
 		int rc;
 
-		if (f.closed) {
+		if (f.closed != 0u) {
 			(void)k_work_reschedule(&spd_open_work, K_NO_WAIT);
 			continue;
 		}
@@ -230,7 +230,7 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 		}
 		if (msg->data[1] == RADIANT_WIRE_MESG_EVENT_ID &&
 		    msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
-			f.closed = true;
+			f.closed = 1u;
 		} else {
 			return true;    /* the channel's other events */
 		}
@@ -243,9 +243,7 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 	} else {
 		return false;
 	}
-	if (k_msgq_put(&spd_q, &f, K_NO_WAIT) != 0) {
-		spd_dropped++;
-	}
+	(void)eq_evq_put(&spd_q, &f, f.closed != 0u);
 	(void)k_work_submit(&spd_work);
 	return true;
 }

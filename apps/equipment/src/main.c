@@ -27,6 +27,7 @@
 
 #include "app_restart.h"
 #include "eq_app.h"
+#include "eq_evq.h"
 
 LOG_MODULE_REGISTER(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 
@@ -126,14 +127,14 @@ struct ev {
 	uint8_t data[8];
 };
 
-K_MSGQ_DEFINE(evq, sizeof(struct ev), 32, 4);
-static atomic_t xfer_end_lost;
+/* The end of a burst is never lost to frames (eq_evq.h), or it stays busy. */
+EQ_EVQ_DEFINE(evq, struct ev, 32);
 
 void eq_kick(void)
 {
 	struct ev e = { .type = EV_TICK };
 
-	(void)k_msgq_put(&evq, &e, K_NO_WAIT);
+	(void)eq_evq_put(&evq, &e, false); /* any event runs the core */
 }
 
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
@@ -186,12 +187,8 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	} else {
 		return;
 	}
-	if (k_msgq_put(&evq, &e, K_NO_WAIT) != 0) {
+	if (!eq_evq_put(&evq, &e, e.type == EV_XFER_END || e.type == EV_NEXT_BLOCK)) {
 		counts.queue_full++;
-		if (e.type == EV_XFER_END) {
-			/* the eq thread picks it up, or the burst stays busy */
-			(void)atomic_set(&xfer_end_lost, 1);
-		}
 	}
 }
 
@@ -255,7 +252,7 @@ static void kb_wait_fn(struct k_timer *t)
 	struct ev e = { .type = EV_BURST_WAIT };
 
 	ARG_UNUSED(t);
-	(void)k_msgq_put(&evq, &e, K_NO_WAIT);
+	(void)eq_evq_put(&evq, &e, true);
 }
 
 static K_TIMER_DEFINE(kb_wait, kb_wait_fn, NULL);
@@ -430,7 +427,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		bool kb = false;
 #endif
 		/* late_have: this thread's own (eq_glue_late()) */
-		int rc = k_msgq_get(&evq, &e,
+		int rc = eq_evq_get(&evq, &e,
 				    K_MSEC(glue.late_have
 						   ? MIN(EQ_GLUE_LATE_MS,
 							 CONFIG_EQUIPMENT_TICK_MS)
@@ -458,17 +455,6 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #endif
 		if (rc != 0) {
 			e.type = EV_TICK;
-		}
-		if (atomic_set(&xfer_end_lost, 0) != 0 && e.type != EV_XFER_END) {
-#if defined(CONFIG_EQUIPMENT_ANT)
-			burst_busy = false;
-			blk1_pending = false;
-			tagged_inflight = false; /* its outcome is unknown */
-#endif
-#if defined(CONFIG_EQUIPMENT_KIND_BURST)
-			kb_next = 3u;
-			kb_inflight = false;
-#endif
 		}
 		switch (e.type) {
 		case EV_SLOT:

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A state event of a kind's own channel is never lost to its pages. Reached by the
+# ztest job's `-T app/apps/equipment/tests`.
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - equipment
+tests:
+  equipment.queue.front:
+    extra_args: EXTRA_CONF_FILE=front.conf
+  equipment.queue.rear:
+    extra_args: EXTRA_CONF_FILE=rear.conf
+  equipment.queue.aero:
+    extra_args: EXTRA_CONF_FILE=aero.conf

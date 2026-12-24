@@ -62,6 +62,7 @@
 #include <radiant/radiant_act_shifting.h>
 
 #include "eq_app.h"
+#include "eq_evq.h"
 #include "eq_kind.h"
 
 static struct radiant_act_shifting gc;
@@ -213,6 +214,7 @@ static const struct radiant_act_shifting_link front_link = {
 
 #define LST_CH 1u
 
+/* a page or a burst packet is data, the others are state events (eq_evq.h) */
 enum lst_what {
 	LST_PAGE, LST_LOST, LST_CLOSED,
 	LST_BURST, LST_UP_OK, LST_UP_FAIL, LST_UP_NEXT, /* the link's */
@@ -227,13 +229,12 @@ struct lst_ev {
 	uint8_t body[8];
 };
 
-K_MSGQ_DEFINE(lst_q, sizeof(struct lst_ev), 8, 4);
+EQ_EVQ_DEFINE(lst_q, struct lst_ev, 8);
 static uint16_t lst_period;      /* the period open (0: not open) */
 static uint16_t lst_open_dn;     /* the device number it was opened with */
 static uint16_t lst_want = RADIANT_ACT_PERIOD_STANDBY;
 static int lst_last_count = -1;  /* the rear's last shift count heard */
 static uint32_t lst_heard;
-static uint32_t lst_dropped;
 static int lst_rc;
 
 static void lst_open_fn(struct k_work *w);
@@ -1008,7 +1009,7 @@ static void lst_fn(struct k_work *w)
 	struct lst_ev e;
 
 	ARG_UNUSED(w);
-	while (k_msgq_get(&lst_q, &e, K_NO_WAIT) == 0) {
+	while (eq_evq_get(&lst_q, &e, K_NO_WAIT) == 0) {
 		struct eq_glue *g;
 		int count;
 
@@ -1230,9 +1231,7 @@ static bool lst_message(const struct radiant_ant_msg *msg)
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
 post:
 #endif
-	if (k_msgq_put(&lst_q, &e, K_NO_WAIT) != 0) {
-		lst_dropped++;
-	}
+	(void)eq_evq_put(&lst_q, &e, e.what != LST_PAGE && e.what != LST_BURST);
 	(void)k_work_submit(&lst_work);
 	return true;
 }
@@ -1647,7 +1646,7 @@ struct gp_ev {
 	uint8_t body[8];
 };
 
-K_MSGQ_DEFINE(gp_q, sizeof(struct gp_ev), 8, 4);
+EQ_EVQ_DEFINE(gp_q, struct gp_ev, 8);
 static struct eq_gpair gp;       /* under the core lock */
 static bool gp_paused;           /* under the core lock: fwd held for it */
 /* Under the core lock: a slot at this rear's own front is being removed over
@@ -1662,7 +1661,6 @@ static uint8_t gp_link_burst[24];
 static uint8_t gp_turn;          /* which other front's slot goes next */
 static int gp_store_rc;
 static int gp_left_rc;           /* under the core lock: storing "eq/gleft" */
-static uint32_t gp_dropped;
 /* The gp work item only. */
 static enum eq_gpair_state gp_shown;
 static bool gp_cleaning;
@@ -1742,9 +1740,7 @@ static bool gp_message(const struct radiant_ant_msg *msg)
 	} else {
 		return false;
 	}
-	if (k_msgq_put(&gp_q, &e, K_NO_WAIT) != 0) {
-		gp_dropped++;
-	}
+	(void)eq_evq_put(&gp_q, &e, e.what != GP_PAGE && e.what != GP_BURST);
 	(void)k_work_submit(&gp_work);
 	return true;
 }
@@ -2721,7 +2717,7 @@ static void gp_fn(struct k_work *w)
 	struct gp_ev e;
 
 	ARG_UNUSED(w);
-	while (k_msgq_get(&gp_q, &e, K_NO_WAIT) == 0) {
+	while (eq_evq_get(&gp_q, &e, K_NO_WAIT) == 0) {
 		int64_t now = eq_now();
 
 		switch (e.what) {
@@ -2941,7 +2937,7 @@ struct ldr_ev {
 	};
 };
 
-K_MSGQ_DEFINE(ldr_q, sizeof(struct ldr_ev), 8, 4);
+EQ_EVQ_DEFINE(ldr_q, struct ldr_ev, 8);
 static struct radiant_profile_shift ldr;  /* the ldr work item only */
 static uint32_t ldr_events_seen;
 static int ldr_rc = -EAGAIN;
@@ -2949,7 +2945,6 @@ static bool ldr_ready;           /* the profile is set up */
 static bool ldr_moving;          /* closed to open elsewhere (ldr_move) */
 static uint32_t ldr_moves;
 static uint32_t ldr_slots;
-static uint32_t ldr_dropped;
 
 /* The leader's fields from the gear changer now, under the core lock, and
  * its auxiliary input events since the last call. */
@@ -3138,7 +3133,7 @@ static void ldr_fn(struct k_work *w)
 	struct ldr_ev e;
 
 	ARG_UNUSED(w);
-	while (k_msgq_get(&ldr_q, &e, K_NO_WAIT) == 0) {
+	while (eq_evq_get(&ldr_q, &e, K_NO_WAIT) == 0) {
 		switch (e.what) {
 		case LDR_OPEN:
 			ldr_moving = false;
@@ -3172,9 +3167,7 @@ static K_WORK_DEFINE(ldr_work, ldr_fn);
 
 static void ldr_post(const struct ldr_ev *e)
 {
-	if (k_msgq_put(&ldr_q, e, K_NO_WAIT) != 0) {
-		ldr_dropped++;
-	}
+	(void)eq_evq_put(&ldr_q, e, e->what == LDR_OPEN || e->what == LDR_CLOSED);
 	(void)k_work_submit(&ldr_work);
 }
 
@@ -3533,7 +3526,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 	g_cleaning = gp.cleaning;
 	g_open = gp_open;
 	g_rc = gp_rc;
-	g_dropped = gp_dropped;
+	g_dropped = gp_q.dropped;
 #endif
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
@@ -3564,7 +3557,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 		    p2.refused_harder, p2.failed, p2.source, trim);
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
 	shell_print(sh, "listening: period %u, %u pages heard, %u dropped, "
-		    "open rc %d", lst_period, lst_heard, lst_dropped, lst_rc);
+		    "open rc %d", lst_period, lst_heard, lst_q.dropped, lst_rc);
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
 	shell_print(sh, "front member: gear %u%s, %u sent", front.gear,
@@ -3623,7 +3616,7 @@ static int cmd_gear(const struct shell *sh, size_t argc, char **argv)
 #endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LEADER)
 	shell_print(sh, "0x22 leader: open rc %d, %u slots, %u dropped", ldr_rc,
-		    ldr_slots, ldr_dropped);
+		    ldr_slots, ldr_q.dropped);
 #endif
 	return 0;
 }

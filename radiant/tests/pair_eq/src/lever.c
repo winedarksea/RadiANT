@@ -7,6 +7,7 @@
  *   PAIR_JOIN   a press before those, not counted: the lever describes itself.
  *               Its commands are answered only while no front follows the rear.
  *   PAIR_HOLD   how long a press is held
+ *   PAIR_FORGET `rm forget` then, and what it says
  *   PAIR_DEAF   1: it does not acknowledge a burst that is a command (page 32,
  *               the rear's to the front), 2: nothing at all
  */
@@ -66,6 +67,7 @@ void pair_run(void)
 	uint64_t hold = pair_env("PAIR_HOLD", 80000);
 	uint64_t each = pair_env("PAIR_REPORT", 1000000);
 	uint64_t join = pair_env("PAIR_JOIN", 0);
+	uint64_t forget = pair_env("PAIR_FORGET", 0);
 	uint64_t up = 0, report = 0;
 	uint8_t control = 2u;           /* front harder, then easier */
 
@@ -88,6 +90,15 @@ void pair_run(void)
 			rm_post_input(control, true);
 			up = now + hold;
 			next = now + every + (now * 7919u) % 8333u;
+		}
+		if (forget != 0u && now >= forget && up == 0u) {
+			static const char *const said[] = { "nothing", "freed", "unheard",
+							    "refused" };
+
+			forget = 0u;
+			rm_forget();
+			printf("L FORGET %s", said[rm_forget_wait(0u)]);
+			printf(" after %u ms\n", (unsigned)((pair_now() - now) / 1000u));
 		}
 		if (now >= report) {
 			report = now + each;

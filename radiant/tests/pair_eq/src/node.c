@@ -76,6 +76,16 @@ static bool once_at(uint64_t now, const char *name)
 	return true;
 }
 
+/* BUSY=<ms>: the first and the last write of a reset take that long on the system
+ * work queue, as on real flash. The front closes its listening channel in between. */
+int __real_eq_store_reset_mark(bool on);
+int __wrap_eq_store_reset_mark(bool on);
+int __wrap_eq_store_reset_mark(bool on)
+{
+	k_msleep((int32_t)pair_env("PAIR_BUSY", 0));
+	return __real_eq_store_reset_mark(on);
+}
+
 /* RESET=<us>: every pairing goes, as the button held for 10 s or `eq forget`. */
 static bool reset_now(uint64_t now)
 {
@@ -123,7 +133,7 @@ void pair_report(const char *why)
 	       fwd.n.commands, fwd.n.sent, fwd.n.heard, fwd.n.results, fwd.n.refused);
 #else
 	printf("F %u %s: period %u, %u pages, %u ev lost, rc %d, %u cmd, %u up, %u failed, %u dropped, lock %u, out %d busy %d\n",
-	       T_MS, why, lst_period, lst_heard, lst_dropped, lst_rc, mem.n.received,
+	       T_MS, why, lst_period, lst_heard, lst_q.dropped, lst_rc, mem.n.received,
 	       mem.n.relayed, mem.n.up_failed, mem.n.up_dropped, lst_lock.devnum,
 	       mem.up_out, up_busy);
 #endif
