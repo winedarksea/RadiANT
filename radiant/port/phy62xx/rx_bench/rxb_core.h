@@ -2,7 +2,7 @@
 /*
  * rxb_core.h - rx_bench's logic with no hardware in it: the shuffled blocks,
  * the receive settings under test, and the one outcome of a window.
- * Tested on a PC by radiant/tests/src/test_phy62xx_rx_bench.c.
+ * Tested on a PC by radiant/tests/phy62xx_rx_bench.
  */
 
 #ifndef RXB_CORE_H_
@@ -54,16 +54,17 @@ static inline uint8_t rxb_block_next(struct rxb_block *b)
 /* ── Numbered frames (ble1m_tx's page) ──────────────────────────────────── */
 
 #define RXB_COND_VALID 0x80u
-#define RXB_COND_BLE   0x08u /* the second half of the block */
+#define RXB_COND_BLE   0x08u /* labelled Ble_1Mbit, the modulation this chip has */
 #define RXB_COND_POWER 0x07u
 
-/* ble1m_tx's block for a power mask: every enabled power, twice. */
+/* ble1m_tx's block for a power mask: every enabled power, labelled Ble_1Mbit;
+ * with null_run, under both labels. */
 static inline void rxb_block_powers(struct rxb_block *b, uint32_t seed, uint8_t mask,
-				    uint8_t n_powers)
+				    uint8_t n_powers, bool null_run)
 {
 	memset(b, 0, sizeof(*b));
 	b->rng = seed;
-	for (uint8_t m = 0u; m < 2u; m++) {
+	for (uint8_t m = null_run ? 0u : 1u; m < 2u; m++) {
 		for (uint8_t i = 0u; i < n_powers; i++) {
 			if ((mask & (1u << i)) != 0u) {
 				b->e[b->n++] = (uint8_t)(RXB_COND_VALID |

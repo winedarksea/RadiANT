@@ -16,7 +16,8 @@
  *
  * Transmit: a heart-rate master with ble1m_tx's numbered pages, schedule and
  * console (`act run`), its power chosen frame by frame. This chip has one
- * modulation, so the block's two halves are the same: a built-in null test.
+ * modulation, so every page is labelled Ble_1Mbit; a null run (flag 1) deals
+ * both labels, sent alike.
  *
  * Console (UART0, 115200), one command a line; anything else prints it:
  *   rx <dev> <type> <tt> <period> <numbered 0|1>   listen (tt 0 = any)
@@ -24,7 +25,7 @@
  *   set <n> <addr> <mask> <value>   setting n (1-10): register bits
  *   block <n> <n> ...               the block, up to 32; none = all default
  *   seed <n> | clear | regs
- *   act run <dev> <seed> <mask> <flags>   transmit (flag 1 is implied)
+ *   act run <dev> <seed> <mask> <flags>   transmit (flag 1: null)
  *   act stop | act status
  *   R                                     reset (back to the flash image)
  *
@@ -138,7 +139,11 @@ void radiant_phy62xx_bench_rx_arm(uint8_t addr_len, uint8_t dev_type,
 	 * must not cost the others their channel. */
 	cur_tracked = mode == M_RX && addr_len == 5u;
 	memset(&cur, 0, sizeof(cur));
-	cur.cfg = cur_tracked ? rxb_block_next(&rx_block) : 0u;
+	if (cur_tracked) {
+		/* Numbered as dealt, so a line's number gives its block. */
+		cur.n = n_win++;
+		cur.cfg = rxb_block_next(&rx_block);
+	}
 	cur.outcome = RXB_UNHEARD;
 	cur.t = (uint32_t)(t_open + (t_close - t_open) / 2u);
 	cur_open = t_open;
@@ -207,7 +212,6 @@ void radiant_phy62xx_bench_rx_end(enum radiant_radio_status status)
 	} else if (cur.outcome == RXB_UNHEARD && status != RADIANT_RADIO_STATUS_TIMEOUT) {
 		cur.outcome = RXB_ABORTED;
 	}
-	cur.n = n_win++;
 	counts[cur.cfg][cur.outcome]++;
 	if (rec_head - rec_tail >= N_REC) {
 		rec_lost++;
@@ -277,6 +281,7 @@ static const struct {
 
 static struct {
 	struct rxb_block block;
+	bool null_run;
 	uint16_t seq;
 	uint32_t queued[2];
 	uint32_t tx_events;
@@ -312,14 +317,24 @@ static void send_next(void)
 	tx.seq++;
 }
 
-/* ble1m_tx's line (b1m.py reads it), with this chip's own failures after. */
+/* ble1m_tx's two lines (b1m_io.py reads them), with this chip's own failures
+ * at the end. */
 static void tx_status(void)
 {
 	const struct radiant_phy62xx_stats *s = radiant_phy62xx_stats_get();
 
-	phy62xx_uart_printf("STATUS run=%u null=1 acked=0 seq=%u queued=%u/%u armed=%u/%u "
+	phy62xx_uart_puts("TX dbm=");
+	for (size_t i = 0u; i < N_POWERS; i++) {
+		phy62xx_uart_printf("%s%d", i != 0u ? "," : "", powers[i].dbm);
+	}
+	phy62xx_uart_puts(" txpower=");
+	for (size_t i = 0u; i < N_POWERS; i++) {
+		phy62xx_uart_printf("%s%x", i != 0u ? "," : "", powers[i].code);
+	}
+	phy62xx_uart_puts(" board=phy62xx\r\n");
+	phy62xx_uart_printf("STATUS run=%u null=%u acked=0 seq=%u queued=%u/%u armed=%u/%u "
 			    "txev=%u err=%u ok=0/0 fail=0/0 rx=0/0 ",
-			    mode == M_TX, tx.seq, (unsigned int)tx.queued[0],
+			    mode == M_TX, tx.null_run, tx.seq, (unsigned int)tx.queued[0],
 			    (unsigned int)tx.queued[1], (unsigned int)tx_armed[0],
 			    (unsigned int)tx_armed[1], (unsigned int)tx.tx_events,
 			    (unsigned int)tx.errors);
@@ -555,18 +570,14 @@ static void tx_start(const uint32_t *a)
 	tx.late0 = s->late;
 	tx.failed0 = s->tx_failed;
 	tx.refused0 = s->arm_late + s->arm_busy;
-	rxb_block_powers(&tx.block, a[1], (uint8_t)a[2], N_POWERS);
+	tx.null_run = a[3] != 0u;
+	rxb_block_powers(&tx.block, a[1], (uint8_t)a[2], N_POWERS, tx.null_run);
 	mode = M_TX;
 	if (!ch_open(RADIANT_WIRE_CHANNEL_TYPE_MASTER, (uint16_t)a[0], HR_TYPE, HR_TT,
 		     HR_PERIOD)) {
 		mode = M_IDLE;
 		return;
 	}
-	phy62xx_uart_puts("DBM");
-	for (size_t i = 0u; i < N_POWERS; i++) {
-		phy62xx_uart_printf(" %d", powers[i].dbm);
-	}
-	phy62xx_uart_puts("\r\n");
 	tx_status();
 }
 

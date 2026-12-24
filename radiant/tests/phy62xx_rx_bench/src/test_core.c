@@ -7,22 +7,31 @@
 
 ZTEST_SUITE(rxb_core, NULL, NULL, NULL, NULL, NULL);
 
-/* The first 24 of b1m.py's schedule(20261216, 0x3f, 24); test_rx_bench.py
- * holds the same list against pb_b1m.py. */
-static const uint8_t golden[24] = {
+/* The first of b1m.py's schedule(20261216, 0x3f, n), with modes (0, 1) and
+ * (1,). tools/test_phy62xx_rx_bench.py holds the same lists. */
+static const uint8_t golden_null[24] = {
 	0x89, 0x8C, 0x83, 0x88, 0x81, 0x8D, 0x84, 0x82,
 	0x8A, 0x85, 0x8B, 0x80, 0x80, 0x8C, 0x88, 0x82,
 	0x8B, 0x8A, 0x89, 0x84, 0x8D, 0x83, 0x85, 0x81,
+};
+static const uint8_t golden_ble[12] = {
+	0x8B, 0x8D, 0x8A, 0x89, 0x8C, 0x88,
+	0x8A, 0x89, 0x8D, 0x8C, 0x88, 0x8B,
 };
 
 ZTEST(rxb_core, test_the_schedule_is_b1ms)
 {
 	struct rxb_block b;
 
-	rxb_block_powers(&b, 20261216u, 0x3Fu, 6u);
+	rxb_block_powers(&b, 20261216u, 0x3Fu, 6u, true);
 	zassert_equal(12u, b.n);
 	for (uint32_t i = 0u; i < 24u; i++) {
-		zassert_equal(golden[i], rxb_block_next(&b), "frame %u", i);
+		zassert_equal(golden_null[i], rxb_block_next(&b), "frame %u", i);
+	}
+	rxb_block_powers(&b, 20261216u, 0x3Fu, 6u, false);
+	zassert_equal(6u, b.n);
+	for (uint32_t i = 0u; i < 12u; i++) {
+		zassert_equal(golden_ble[i], rxb_block_next(&b), "frame %u", i);
 	}
 }
 
