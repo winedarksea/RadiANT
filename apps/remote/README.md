@@ -71,11 +71,14 @@ counts on a standby-grid kind) and the message period beside it.
 `rm forget` forgets the pairing at once, also in settings, and then asks the
 component to free the slot (Request Control, then Remove Controller of its own
 slot; owner ruling 114), for at most 3 s. It says which of the two happened: *the
-component freed its slot*, or *forgotten here only* when nobody answered or it was
-refused. The slot then stays at the component until its button is held for 10 s, or an
-app removes it. `rm pair` over a pairing does the same first, so a lever that pairs
-again and again does not fill the component's table. A pod with several pairings
-leaves the one named, or all; the others go on. The levers have no button for it.
+component freed its slot*, or *forgotten here* when it was refused or no answer came.
+Without an answer the slot can be free or not: the removal may have run and its answer
+been lost, though the lever asks again under the same counter. A slot that did stay is
+the component's until its button is held for 10 s, or an app removes it. `rm pair` over
+a pairing does the same first, so a lever that pairs again and again does not fill the
+component's table. A pod with several pairings leaves the one named, or all; the others
+go on, and `rm pair` waits for a place that is being left. The levers have no button
+for it.
 
 ## A pod with several pairings (`CONFIG_REMOTE_MULTI`)
 

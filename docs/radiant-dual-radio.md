@@ -474,7 +474,8 @@ route that uses one. The RadiANT message bytes and timers are in
 **The 10 s hold** (owner ruling 114, 2026-12-23). A component with a button
 **should** offer it: without it a rider whose table is full needs an app.
 
-- What the hold started at 3 s ends when the warning starts, at about 7 s.
+- What the hold started at 3 s ends when the warning starts, at about 7 s. A
+  window that was open before the hold stays.
   Letting go from there on changes nothing: no window stays open.
 - It counts one press from its start. A button that is already down at power-on,
   or that sticks, does nothing until it has been up.
@@ -485,7 +486,9 @@ route that uses one. The RadiANT message bytes and timers are in
   and the device number stay, and so do the counters that must never go back
   ([radiant-actuator.md](radiant-actuator.md) section 28.2.5).
 - It is all or nothing. When the power goes in the middle, the next start does
-  the rest before the component is on the air.
+  the rest before the component is on the air. When its store refuses then too, the
+  component starts with no controller and opens no pairing window until a reset or a
+  start has finished it.
 
 A component with no button, or one that is hard to reach, offers another
 deliberate physical action and says so in its manual. Being switched on or

@@ -301,7 +301,7 @@ Feather and of the nRF52840 and nRF54L15 DKs) uses the board's first button (ali
 | Held for | What happens | Light |
 | --- | --- | --- |
 | 3 s | The pairing action: a window for a remote (`eq pair remote`), or `eq gear pair` in a gear changer built with `EQUIPMENT_SHIFTING_BUTTON_PAIR` | slow blink (remote); double blink once a second (app window, grouping) |
-| 7 s | That action ends again. Letting go from here on changes nothing | on, with a short gap twice a second |
+| 7 s | What the hold itself began ends again; a window that was open before stays. Letting go from here on changes nothing | on, with a short gap twice a second |
 | 10 s | Every pairing is removed | two long flashes; a fast blink for 3 s when it was refused or could not be stored |
 
 A gear changer that groups by buttons has no 3 s hold for a lever: `eq pair remote`
@@ -320,7 +320,14 @@ parameters, the gear and the trim, the lock, the generation G of the broadcast r
 stored first and deleted last. A start that finds it does the rest before a
 channel opens, so a power loss leaves all of it or none. When the new root
 cannot be stored, every slot stays. When a later write fails, the pairings are gone
-from RAM, the light shows *failed*, and the next start finishes it.
+from RAM, the light shows *failed*, and no pairing window opens or grouping starts
+until it is finished: by another reset, or by the next start.
+
+A start tries four times, 250 ms apart. When the store still refuses, the component
+starts all the same, without its controllers: every slot is empty in RAM, no window
+opens, and its own controls work. When the new root is what could not be written,
+`X_AUTH` stays closed (`docs/radiant-actuator.md` 28.2.4). The mark stays, so the slots
+still stored come back at no later start.
 
 After a reset of the rear or of the front, group the two again (hold both buttons for
 3 s). The rear's old slot stays in the front's table until the front is reset too.
