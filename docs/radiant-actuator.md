@@ -1803,6 +1803,18 @@ rules recover it:
   age so far, saturating at `0xFC`, so unlike a retransmission it may go
   past 2.52 s. The broadcast form is untagged: it only says when to ask and
   is never a result, and a forged one costs at most those 3 asks.
+- **A step of a join is repeated** (2026-12-24). A controller that joins
+  waits for each answer before it goes on. When the radio delivered its command
+  and no answer came in time, it SHOULD send the same command again: the same
+  counter and the same bytes, with the true age so far and the tag over it. The
+  component answers from its stored result (section 14.1, check 6) and runs
+  nothing, and the controller learns nothing that the first answer did not
+  say. The reference lever waits 400 ms from the delivery, or two
+  message periods and 100 ms where that is longer. On the standby grid the answer's second time is
+  250 ms after the first, so a repeat sent sooner would move it away. After 2.52 s
+  the step is a new command, under a new counter. A step answered *expired* did
+  not run, and is made again too. In simulation an answer lost
+  both times costs a lever 0.65 s instead of 2.6 s.
 
 **Any page may be tagged the same way.** The answer to a Query, Get
 Parameter or Get Parameter Descriptor command is the answered page
@@ -2837,8 +2849,8 @@ another's group (shifting section 4).
    searches at 273 or at 8190 counts: it meets every page 60 frame either
    way. 273 is better, because it also hears the tagged answers of the join.
    In simulation, from the window to the end of the join took 5.2 s on
-   average at 273 counts and about 10.5 s at 8190. Not measured on the air
-   yet.
+   average at 273 counts and about 9.8 s at 8190. *Where the time goes*
+   (section 28.1.6) has the figures for a room that loses frames.
 2. On acquiring a master, it waits for page 60 frame 0. A frame 0 whose
    window (byte 3) is the one it wants and whose room (byte 6) is not 0 is a
    match. It leaves the master:
@@ -2852,6 +2864,10 @@ another's group (shifting section 4).
    - after **10 s** without a frame 0, whatever else it sent. That is four
      frame 0s missed in a row, and two such masters still leave time for a
      third in the 30 s.
+   Key frames that come before frame 0 count (since 2026-12-24), so the set need
+   not come round again. The exchange still waits for a frame 0 that matches. Its
+   time left (byte 7) says when the window opened: key frames from before that
+   are dropped, since each window has a key of its own.
 3. When it leaves a master, it adds that device number to its **exclusion
    list** (ANT `0x59`/`0x5A`), closes the channel and opens the search
    again. The list has to reach the radio: a channel left open goes on
@@ -2976,7 +2992,8 @@ and no results, whatever it held before.
 **Key confirmation.** The controller compares the key id with the one it
 computed. A different id means another controller's set was taken, or a
 man in the middle: it shows *failed*. A match: it reads the session id from
-page 48 and sends `Request Control` on page 32 with that slot. **The slot
+page 48 (when it has none, it SHOULD ask with page 70 once its sixth frame is
+acknowledged, so that page 48 comes during the collection) and sends `Request Control` on page 32 with that slot. **The slot
 is confirmed by the first `Request Control` on it whose tag and counter
 verify, whatever its result** (a slot with no control description yet is
 answered *rejected: not configured*, section 16.4, and is confirmed all the
@@ -3060,6 +3077,25 @@ given up (5 s until 2026-12-22).
 | Pending slot, unconfirmed | Freed 10 s after the result |
 | Result frame on the air | Until confirmed or freed; 3 s for status 1-3 |
 | Root set | 3 passes of its 5 frames (30 messages) |
+
+**Where the time goes** (simulation, 2026-12-24, `apps/equipment/tests/lossy`: a
+gear changer beside Bluetooth and a lever at 273 counts, 300 runs each, every frame
+and every acknowledgement lost with the probability given, each way). The time
+starts when the lever's search has found the component:
+
+| Frames lost | Keys, collection and result: median | The join: median, 90 % | Together: median, 90 % |
+|---|---|---|---|
+| 0 % | 4.9 s | 0.25 s, 0.25 s | 5.1 s, 5.4 s |
+| 10 % | 5.0 s | 0.7 s, 1.6 s | 5.7 s, 6.6 s |
+| 20 % | 5.1 s | 1.9 s, 3.8 s | 7.0 s, 8.8 s |
+| 30 % | 5.2 s | 4.2 s, 7.2 s | 9.2 s, 12.4 s |
+
+Until the result, loss hardly matters, because each page 60 frame is repeated over
+its step. The time is the page's own: about 3.5 s for the seven frames of the set at
+one in 0.5 s, 1 s for the collection, and up to 0.5 s until the result frame. In the
+join, each lost answer costs time. The runs that failed (1 % at 10 %, 7 % at 20 %,
+32 % at 30 %) all failed before the lever had its slot, most of them on the 4 tries of
+one page 61 frame.
 
 **Counted:** windows opened, completed, failed by two senders, pending
 slots freed unconfirmed, page 61 frames ignored. They go on page 53 as a

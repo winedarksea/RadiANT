@@ -883,7 +883,8 @@ patterns of the guideline (dual-radio section 5.5).
 
 **Timers:** those of section 28.1.6; a step of the join sent again after
 0.5 s, 8 tries, given up 4 s after its first try whether or not the front
-still sends (its maximum age, 5 s, covers every try). A try later than
+still sends (its maximum age, 5 s, covers every try). A step that the front's radio
+did not acknowledge goes again after 50 ms, and is not one of the 8 tries. A try later than
 2.52 s is a new procedure and does not start the 4 s again. The whole action
 has 135 s, more than all its waits together (30 s for a window, 20 s for the
 keys, 5 s for the result, 9.5 s for the first answer, 4 s for each of the
@@ -892,7 +893,7 @@ eleven other steps when three leftovers and the old slot must make room:
 keys: 132.5 s), so it only ends an action whose front went quiet
 while page 61 was going. A step's burst that the rear's own radio refuses, because it still
 acknowledges the answer before, goes at the next page and is no try. With no page 48 heard yet, the rear asks for it with page 70
-once a second.
+once a second, from its sixth key frame on.
 
 **The front listens to its own rear** (section 3.7). Until it is grouped
 its listening channel takes the first rear it finds. Once grouped, the

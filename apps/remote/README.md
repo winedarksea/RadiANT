@@ -28,7 +28,11 @@ double-tap.
   before the counter block is used.
 - **The join**: Request Control; on *not configured* it sends the control
   description (records 0, 1..n, 7) and Request Control again. Once
-  answered the remote is ready.
+  answered the remote is ready. A step that was delivered and not answered in
+  400 ms (or two messages) goes again as the same command, which the component
+  answers and does not run again; after 2.5 s it goes as a new one. In simulation
+  a lever with two buttons joins in 0.25 s in a quiet room, and in 4 s (median) when
+  30 % of all frames are lost. A new session of the component starts the join again.
 - **Gear levers**: `shift_lever_two_button.conf` and
   `shift_lever_four_button.conf` pair with a gear changer (`0x67`) and
   give the buttons the gear functions (`0x10`-`0x13`);
