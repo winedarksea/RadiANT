@@ -129,11 +129,13 @@ config BIKE_LIGHT_BUTTON
 	bool "The button sw0: a press is the next mode, a 2 s hold is off"
 	depends on $(dt_alias_enabled,sw0)
 	select POWEROFF
+	select REBOOT
 	help
 	  A press (src/light_button.h) changes this light only, also on a
 	  main light, and holds until a controller asks for something else.
 	  Off is System OFF: the LED dark at once, the secondaries of a main
-	  light disconnected, the radio off. The next press wakes the light.
+	  light disconnected, the radio off. The next press wakes the light. A
+	  USB cable does not (src/light_wake.h).
 
 config BIKE_LIGHT_BUTTON_MODES
 	string "The modes the button steps through"
@@ -185,6 +187,10 @@ config BIKE_LIGHT_CERTIFIED_MODULE
 	  Fails the build (src/main.c) unless the radio transmits with BLE's
 	  modulation, has no coded PHY, and stays at 2457 MHz and +4 dBm or
 	  less. It checks this image's settings, not the module's grant.
+
+# A light that stays dark, with a dead button, is worse than a quick retry.
+config APP_RESTART_WAIT_MAX_S
+	default 1 if BIKE_LIGHT_PRODUCT
 
 rsource "../common/Kconfig.restart"
 
