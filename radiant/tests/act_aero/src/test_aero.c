@@ -1319,6 +1319,29 @@ static void r83_at_fallback(void)
 	zassert_equal(page1().position, 0);
 }
 
+/* Owner ruling 115: every pairing removed at the element, it stays where it is, after
+ * a power cycle too, until a rider's remote is paired and heard again. */
+ZTEST(aero_kind, test_r115_stays_after_a_reset)
+{
+	start(panel, safe_after_5);
+	(void)move_to(pair(RADIANT_ACT_WINDOW_REMOTE, 1), 100);
+	advance(2000);
+	zassert_equal(page1().position, 100);
+	zassert_ok(radiant_act_forget_all(&fx.core, fx.now, false));
+	advance(60000);
+	zassert_equal(page1().position, 100, "it moved with nobody paired");
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	advance(60000);
+	zassert_equal(page1().position, 100, "it moved after a power cycle");
+	zassert_false(page1().at_fallback);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	advance(4500);
+	zassert_equal(page1().position, 100, "before T");
+	advance(2000);
+	zassert_true(page1().at_fallback, "heard, then lost: the rule runs again");
+	zassert_equal(page1().position, 0);
+}
+
 ZTEST(aero_kind, test_r83_own_automation_ends_at_fallback)
 {
 	uint8_t seq;

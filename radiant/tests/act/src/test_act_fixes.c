@@ -38,6 +38,7 @@ static struct {
 	int other_writes;
 	int slot_writes;
 	int map_writes;
+	int wait_writes;
 	uint8_t slots_blank; /* the slots last stored as unused, a bit each */
 	bool slot_pending;  /* the slot as the last of them would store it */
 	bool slot_desc;
@@ -70,6 +71,7 @@ static int nvm(void *user, uint8_t record, uint8_t index)
 		f.xauth_writes++;
 		return f.fail_xauth ? -EIO : 0;
 	}
+	f.wait_writes += record == RADIANT_ACT_NVM_COMM_LOSS_WAIT ? 1 : 0;
 	f.map_writes += record == RADIANT_ACT_NVM_INPUT_MAP ? 1 : 0;
 	f.other_writes++;
 	return 0;
@@ -1221,6 +1223,79 @@ ZTEST(act_fixes, test_forget_refused_in_use)
 	zassert_true(radiant_act_forget_refused(&f.core, f.now), "it moves");
 	step_to(f.now + TEST_KIND_MOVE_MS + 10);
 	zassert_false(radiant_act_forget_refused(&f.core, f.now));
+}
+
+/* As a start: the configuration as it was stored, no controller heard yet. */
+static void restart(bool wait)
+{
+	f.cfg.comm_loss_wait = wait;
+	zassert_ok(radiant_act_core_init(&f.core, &f.cfg, &test_kind_ops, &f.kind, &IO,
+					 f.now));
+}
+
+static void start_after_t(void)
+{
+	start(false);
+	f.cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+	f.cfg.comm_loss_t_s = 2;
+	restart(false);
+}
+
+/* Owner ruling 115: after a reset the communication-loss rule waits for a controller
+ * whose role may command motion, over a restart too. The wait is stored once, and
+ * once more when it ends. */
+ZTEST(act_fixes, test_reset_waits_for_a_controller)
+{
+	start_after_t();
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	zassert_equal(f.wait_writes, 0, "nothing to store without a reset");
+	zassert_ok(radiant_act_forget_all(&f.core, f.now, false));
+	zassert_equal(f.wait_writes, 1);
+	zassert_true(f.core.comm_loss_wait);
+	step_to(f.now + 10000);
+	zassert_false(f.core.at_fallback);
+	restart(true);
+	step_to(f.now + 10000);
+	zassert_false(f.core.at_fallback, "after a restart");
+	radiant_act_power_loss(&f.core, f.now, 0);
+	step_to(f.now + 10000);
+	zassert_false(f.core.at_fallback, "after a power loss");
+
+	/* paired, and not heard as one that may move it */
+	(void)controller(K_B, RADIANT_ACT_ROLE_SERVICE);
+	step_to(f.now + 10000);
+	zassert_false(f.core.at_fallback, "a service tool");
+	zassert_true(f.core.comm_loss_wait);
+	zassert_equal(f.wait_writes, 1);
+
+	(void)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	zassert_false(f.core.comm_loss_wait);
+	zassert_equal(f.wait_writes, 2);
+	step_to(f.now + 3000);
+	zassert_true(f.core.at_fallback, "heard, then lost");
+	restart(false);
+	step_to(f.now + 3000);
+	zassert_true(f.core.at_fallback, "and after a restart, as before a reset");
+	zassert_equal(f.wait_writes, 2, "stored once each");
+}
+
+/* Ruling 115 is for the reset alone: the last controller removed by Remove
+ * Controller leaves the rule running. */
+ZTEST(act_fixes, test_remove_controller_does_not_wait)
+{
+	uint8_t rm[2] = { RADIANT_ACT_OP_REMOVE_CONTROLLER, 0 };
+
+	start_after_t();
+	rm[1] = (uint8_t)controller(K_A, RADIANT_ACT_ROLE_RIDER);
+	zassert_equal(run(rm, sizeof(rm), 0)->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(radiant_act_used_slots(&f.core), 0);
+	zassert_false(f.core.comm_loss_wait);
+	step_to(f.now + 3000);
+	zassert_true(f.core.at_fallback);
+	restart(false);
+	step_to(f.now + 3000);
+	zassert_true(f.core.at_fallback);
+	zassert_equal(f.wait_writes, 0);
 }
 
 ZTEST_SUITE(act_fixes, NULL, NULL, NULL, NULL, NULL);

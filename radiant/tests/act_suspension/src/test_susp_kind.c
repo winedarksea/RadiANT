@@ -787,6 +787,33 @@ ZTEST(act_susp_kind, test_r83_own_automation_ends_at_fallback)
 	zassert_false(p.at_fallback);
 }
 
+/* Owner ruling 115: every pairing removed at the shock, it keeps its setting, after
+ * a power cycle too, until a rider's remote is paired and heard again. */
+ZTEST(act_susp_kind, test_r115_stays_after_a_reset)
+{
+	uint8_t before;
+
+	start(radiant_act_susp_config_shock, safe_after_5);
+	expect(set_pos(pair(RADIANT_ACT_WINDOW_REMOTE, 1), FIRM), ST(EXECUTING), R(NONE));
+	advance(1000, 5);
+	zassert_equal(fx.susp.setting, FIRM);
+	zassert_ok(radiant_act_forget_all(&fx.core, now, false));
+	advance(60000, 50);
+	zassert_equal(fx.susp.setting, FIRM, "it changed with nobody paired");
+	zassert_false(fx.core.at_fallback);
+	radiant_act_power_loss(&fx.core, now, 0);
+	before = fx.susp.setting;
+	advance(60000, 50);
+	zassert_equal(fx.susp.setting, before, "it changed after a power cycle");
+	zassert_false(fx.core.at_fallback);
+	expect(set_pos(pair(RADIANT_ACT_WINDOW_REMOTE, 1), OPEN), ST(EXECUTING), R(NONE));
+	advance(4500, 5);
+	zassert_equal(fx.susp.setting, OPEN, "before T");
+	advance(1500, 5);
+	zassert_true(fx.core.at_fallback, "heard, then lost: the rule runs again");
+	zassert_equal(fx.susp.setting, SUPPORT);
+}
+
 /* ── A restart mid-change (section 9) ───────────────────────────────────── */
 
 ZTEST(act_susp_kind, test_power_loss_drops_the_change)

@@ -974,6 +974,22 @@ ZTEST(fan_kind, test_r91_paired_but_absent_after_power_up)
 	runs_past_t();
 }
 
+/* A reset of the pairings (owner rulings 91 and 115): a fan somebody started at its
+ * knob keeps running, and stops after T again once a remote was heard. */
+ZTEST(fan_kind, test_r115_reset_then_heard_again)
+{
+	start(three_speed, NULL);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)radiant_act_fan_local_speed(&fx.core, fx.now, 100);
+	advance(5000, 100);
+	zassert_ok(radiant_act_forget_all(&fx.core, fx.now, false));
+	runs_past_t();
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	advance(31000, 100);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(fx.fan.requested, 0);
+}
+
 /* Review 2 (actuator 8): a press the fan refuses starts no override. */
 ZTEST(fan_kind, test_refused_press_starts_no_override)
 {

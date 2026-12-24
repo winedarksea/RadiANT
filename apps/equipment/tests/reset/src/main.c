@@ -191,6 +191,8 @@ static void boot(void)
 	cfg.x_auth = true;
 	cfg.activity_gated = true;
 	cfg.has_lock = true;
+	cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+	cfg.comm_loss_t_s = 2;
 	zassert_ok(eq_store_load(&cfg));
 	(void)eq_lock();
 	zassert_ok(eq_glue_init(&glue, &eq_kind, &cfg, &io, eq_now()));
@@ -265,13 +267,15 @@ static void full(void)
 static bool all_there(void)
 {
 	return radiant_act_used_slots(&glue.core) == 8u && partner &&
-	       glue.core.map_used == 1u && find("eq/gfwd") >= 0;
+	       glue.core.map_used == 1u && find("eq/gfwd") >= 0 &&
+	       !glue.core.comm_loss_wait && find("eq/clwait") < 0;
 }
 
 static bool all_gone(void)
 {
 	return radiant_act_used_slots(&glue.core) == 0u && !partner &&
-	       glue.core.map_used == 0u && find("eq/gfwd") < 0 && find("eq/reset") < 0;
+	       glue.core.map_used == 0u && find("eq/gfwd") < 0 && find("eq/reset") < 0 &&
+	       glue.core.comm_loss_wait && find("eq/clwait") >= 0;
 }
 
 static void own_stays(void)
@@ -486,6 +490,61 @@ ZTEST(eq_reset, test_mark_that_cannot_go)
 						   RADIANT_ACT_WINDOW_REMOTE,
 						   RADIANT_ACT_LOCAL));
 	}
+}
+
+/* T seconds and more pass with nobody heard. True: the component went to its safe
+ * position. */
+static bool falls_back(void)
+{
+	bool fell;
+
+	(void)eq_lock();
+	glue.core.locked = false;       /* a locked one never moves */
+	radiant_act_advance(&glue.core, eq_now() + 10000);
+	fell = glue.core.at_fallback;
+	eq_unlock();
+	return fell;
+}
+
+/* Owner ruling 115: after a reset the component stays as it is when T passes, and
+ * after a restart, also with a remote that is paired and not heard yet. Heard, the
+ * record goes, and T counts again. */
+ZTEST(eq_reset, test_stays_put_until_a_controller_is_heard)
+{
+	static const uint8_t request[] = { 0x00, 0xFF, 90, 0 };
+	static const uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, 1 };
+	uint8_t cp;
+	int slot;
+
+	full();
+	zassert_true(falls_back(), "without a reset T counts from the start");
+	full();
+	zassert_ok(eq_reset(false));
+	zassert_false(falls_back());
+	boot();
+	zassert_true(all_gone());
+	zassert_false(falls_back(), "after a restart");
+
+	boot();
+	pair_one(1, true);
+	boot();
+	zassert_equal(radiant_act_used_slots(&glue.core), 1);
+	zassert_false(falls_back(), "paired, not heard");
+
+	boot();
+	(void)eq_lock();
+	zassert_ok(radiant_act_open_window(&glue.core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	slot = radiant_act_ble_pair(&glue.core, eq_now(), addr);
+	zassert_true(slot >= 0, "%d", slot);
+	zassert_not_null(radiant_act_ble_command(&glue.core, eq_now(), (uint8_t)slot, request,
+						 sizeof(request), &cp));
+	eq_unlock();
+	k_msleep(20);
+	zassert_true(find("eq/clwait") < 0, "heard: the record goes");
+	boot();
+	zassert_false(glue.core.comm_loss_wait);
+	zassert_true(falls_back(), "T counts again");
 }
 
 ZTEST(eq_reset, test_refused_in_use)

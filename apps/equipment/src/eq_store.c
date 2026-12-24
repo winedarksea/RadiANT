@@ -13,6 +13,8 @@
  *   eq/xauth     struct eq_nvm_xauth    root, generation, epoch (28.2.5)
  *   eq/pairctr   uint32_t               the pairing-scalar counter (28.1.4)
  *   eq/reset     uint8_t                a reset of the pairings is under way
+ *   eq/clwait    uint8_t                reset, and no controller heard since:
+ *                                       communication loss moves nothing (9)
  *
  * params, map and lock carry the kind that wrote them, and another kind
  * boots without them (eq_glue.h); the rest survives a change of kind.
@@ -58,6 +60,7 @@ static struct {
 	uint32_t pair_counter; /* kept after eq_store_apply(): no secret */
 	struct eq_nvm_xauth xauth;
 	bool xauth_have;
+	bool comm_loss_wait;
 } loaded;
 
 /* Records waiting to be written: one bit per slot, then the rest. */
@@ -65,7 +68,8 @@ static struct {
 #define DIRTY_MAP    BIT(RADIANT_ACT_SLOTS + 1)
 #define DIRTY_LOCK   BIT(RADIANT_ACT_SLOTS + 2)
 #define DIRTY_KLIST  BIT(RADIANT_ACT_SLOTS + 3)
-BUILD_ASSERT(RADIANT_ACT_SLOTS + 4 <= 32, "dirty bits");
+#define DIRTY_CLWAIT BIT(RADIANT_ACT_SLOTS + 4)
+BUILD_ASSERT(RADIANT_ACT_SLOTS + 5 <= 32, "dirty bits");
 
 static atomic_t dirty;
 static bool reset_due;
@@ -132,6 +136,10 @@ static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *c
 		reset_due = true;       /* whatever it holds */
 		return 0;
 	}
+	if (settings_name_steq(name, "clwait", &next) && next == NULL) {
+		loaded.comm_loss_wait = true;   /* whatever it holds */
+		return 0;
+	}
 	/* a key of the kind or the link (eq/gfwd, eq/glst, eq/gleft), which loads
 	 * it itself: no error, which settings would log at each boot */
 	return 0;
@@ -150,6 +158,7 @@ int eq_store_load(struct radiant_act_config *cfg)
 	if (rc == 0 && loaded.xauth_have) {
 		(void)eq_nvm_xauth_config(cfg, &loaded.xauth);
 	}
+	cfg->comm_loss_wait = loaded.comm_loss_wait;
 	return rc;
 }
 
@@ -230,6 +239,7 @@ union rec {
 	struct eq_nvm_map map;
 	struct eq_nvm_lock lock;
 	struct eq_nvm_klist klist;
+	uint8_t wait;
 };
 
 static void write_one(uint32_t bit)
@@ -260,6 +270,10 @@ static void write_one(uint32_t bit)
 		}
 		len = sizeof(r.klist);
 		strcpy(key, "eq/klist");
+	} else if (bit == DIRTY_CLWAIT) {
+		r.wait = 1u;
+		len = g->core.comm_loss_wait ? sizeof(r.wait) : 0u;
+		strcpy(key, "eq/clwait");
 	} else {
 		uint8_t i = (uint8_t)(31u - __builtin_clz(bit));
 
@@ -269,7 +283,7 @@ static void write_one(uint32_t bit)
 	}
 	eq_unlock();
 
-	rc = settings_save_one(key, &r, len);
+	rc = len != 0u ? settings_save_one(key, &r, len) : settings_delete(key);
 	memset(&r, 0, sizeof(r));
 	if (rc != 0) {
 		failures++;
@@ -357,6 +371,9 @@ int eq_store_note(void *user, uint8_t record, uint8_t index)
 	case RADIANT_ACT_NVM_KIND_LIST:
 		(void)atomic_set(&klist_pid, index);
 		bit = DIRTY_KLIST;
+		break;
+	case RADIANT_ACT_NVM_COMM_LOSS_WAIT:
+		bit = DIRTY_CLWAIT;
 		break;
 	default:
 		return -EINVAL;

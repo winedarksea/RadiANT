@@ -641,11 +641,23 @@ static bool comm_loss_due(const struct radiant_act_core *c)
 	       t != 0xFFFF && c->now - c->last_rider_heard >= 1000 * t;
 }
 
-/* Power-up: nothing to act on, or for a kind with comm_loss_once_heard
- * nothing to act on until a controller is heard (owner ruling 91). */
+/* Power-up, or a reset of the pairings. For a kind with comm_loss_once_heard
+ * (owner ruling 91), and for every kind after such a reset (owner ruling 115),
+ * there is nothing to act on until a controller is heard. */
 static void comm_loss_power_up(struct radiant_act_core *c)
 {
-	c->comm_loss_acted = c->kind != NULL && c->kind->comm_loss_once_heard;
+	c->comm_loss_acted = c->comm_loss_wait ||
+			     (c->kind != NULL && c->kind->comm_loss_once_heard);
+}
+
+/* A controller whose role may command motion is heard: the rule runs again. */
+static void comm_loss_rearm(struct radiant_act_core *c)
+{
+	c->comm_loss_acted = false;
+	if (c->comm_loss_wait) {
+		c->comm_loss_wait = false;
+		nvm(c, RADIANT_ACT_NVM_COMM_LOSS_WAIT, 0);
+	}
 }
 
 bool radiant_act_left_fallback(struct radiant_act_core *c)
@@ -2100,10 +2112,10 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 			 * keeps it (owner ruling 43: no command, STOP
 			 * included, overrides it) */
 			if (!c->at_fallback) {
-				c->comm_loss_acted = false;
+				comm_loss_rearm(c);
 			} else if (!radiant_act_battery_critical(c)) {
 				c->at_fallback = false;
-				c->comm_loss_acted = false;
+				comm_loss_rearm(c);
 				radiant_act_state_page_changed(c);
 			}
 		}
@@ -6052,8 +6064,11 @@ int radiant_act_forget_all(struct radiant_act_core *c, radiant_act_ms_t now, boo
 		c->removed_key_valid = false;
 	}
 	c->has_config_holder = false;
-	/* as at power-up: no controller is late that is not there */
+	/* no controller is late that is not there: the component stays as it is
+	 * (owner ruling 115). Always written: an earlier try may have failed */
 	c->last_rider_heard = c->now;
+	c->comm_loss_wait = true;
+	nvm(c, RADIANT_ACT_NVM_COMM_LOSS_WAIT, 0);
 	comm_loss_power_up(c);
 	radiant_act_status_record(c, RADIANT_ACT_ST_SESSIONS);
 	return rc;
@@ -6294,6 +6309,7 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	c->window_until = NEVER;
 	c->awake_until = NEVER;
 	c->last_rider_heard = now;
+	c->comm_loss_wait = cfg->comm_loss_wait;
 	comm_loss_power_up(c);
 	radiant_act_rate_reset(&c->rate);
 	c->s28.x_auth = cfg->x_auth;

@@ -883,6 +883,62 @@ ZTEST(dropper_kind, test_passive_extends_after_t)
 	expect_end(RADIANT_ACT_COMPONENT, END(CONDITION), -1);
 }
 
+/* Owner ruling 115: every pairing removed at the post, it stays where it is, after
+ * a power cycle too, until a rider's remote is paired and heard again. */
+ZTEST(dropper_kind, test_r115_powered_stays_after_a_reset)
+{
+	start(powered, after_t);
+	expect(move_to(rider(), 0), ST(EXECUTING), R(NONE));
+	advance(600);
+	zassert_equal(position(), 0);
+	zassert_ok(radiant_act_forget_all(&fx.core, fx.now, false));
+	advance(20000);
+	zassert_equal(position(), 0, "it moved with nobody paired");
+	zassert_false(fx.core.at_fallback);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	advance(20000);
+	zassert_equal(position(), 0, "it moved after a power cycle");
+	(void)rider();
+	advance(1500);
+	zassert_equal(position(), 0, "before T");
+	advance(1500);
+	zassert_true(fx.core.at_fallback, "heard, then lost: the rule runs again");
+	zassert_equal(position(), 100);
+}
+
+/* It had extended by the rule already, and was reset there: not a second time. */
+ZTEST(dropper_kind, test_r115_reset_at_the_fallback)
+{
+	start(powered, after_t);
+	(void)rider();
+	advance(5000);
+	zassert_true(fx.core.at_fallback);
+	zassert_ok(radiant_act_forget_all(&fx.core, fx.now, false));
+	clear_events();
+	advance(20000);
+	zassert_true(fx.core.at_fallback, "it is where the rule put it");
+	zassert_equal(position(), 100);
+	zassert_is_null(radiant_act_motion(&fx.core));
+}
+
+/* A passive post that holds is not released. */
+ZTEST(dropper_kind, test_r115_passive_holds_after_a_reset)
+{
+	start(passive, after_t);
+	radiant_act_dropper_set_force(&fx.core, fx.now, -1);
+	expect(rel(rider(), REL(TIMED), 3), ST(EXECUTING), R(NONE));
+	advance(400);
+	zassert_equal(position(), 40);
+	radiant_act_dropper_set_force(&fx.core, fx.now, 1);
+	zassert_ok(radiant_act_forget_all(&fx.core, fx.now, false));
+	advance(20000);
+	zassert_equal(fx.post.release, RADIANT_ACT_DROPPER_HOLDING);
+	zassert_equal(position(), 40, "released with nobody paired");
+	(void)rider();
+	advance(3000);
+	zassert_equal(position(), 100, "heard, then lost");
+}
+
 /* ── Pages, rotation, Seatpost Data ─────────────────────────────────────── */
 
 ZTEST(dropper_kind, test_rotation)

@@ -571,6 +571,8 @@ struct radiant_act_config {
 	 * no (E, index) repeats across a restart. false: none yet. */
 	bool has_epoch;
 	uint16_t epoch;
+	/* restored: RADIANT_ACT_NVM_COMM_LOSS_WAIT as last written */
+	bool comm_loss_wait;
 };
 
 /* NVM records the core asks the port to write. */
@@ -584,6 +586,9 @@ enum radiant_act_nvm {
 	 * parameter id in `index`; its entries are read back through the
 	 * kind's list_param and restored through its set_list_param */
 	RADIANT_ACT_NVM_KIND_LIST,
+	/* core.comm_loss_wait (owner ruling 115), read back into the
+	 * configuration */
+	RADIANT_ACT_NVM_COMM_LOSS_WAIT,
 };
 
 struct radiant_act_io {
@@ -677,8 +682,12 @@ struct radiant_act_core {
 	/* the communication-loss rule has run: it does not run again until a
 	 * controller whose role may command motion is heard, also once a move
 	 * of the component's own has ended *at fallback* (ruling 83). Set from
-	 * power-up for a kind with comm_loss_once_heard (ruling 91) */
+	 * power-up for a kind with comm_loss_once_heard (ruling 91), and for
+	 * every kind while comm_loss_wait */
 	bool comm_loss_acted;
+	/* every pairing was removed at the component, and no such controller
+	 * has been heard since (owner ruling 115). Kept over a power loss */
+	bool comm_loss_wait;
 	int8_t activity_source;    /* -1 none, 0 stationary, 1 active */
 	bool has_stationary_until;
 	radiant_act_ms_t stationary_until;
@@ -919,6 +928,8 @@ int radiant_act_select_events(const struct radiant_act_core *c,
  * every controller goes, pending ones too, each as Remove Controller removes
  * it (event 7, cause 1) and with its keys wiped. An open window ends unseen.
  * All else stays: the parameters, the lock, the session, the event ring, G.
+ * No kind moves for communication loss until a controller is heard again (owner
+ * ruling 115), also after a power loss: RADIANT_ACT_NVM_COMM_LOSS_WAIT is written.
  * The broadcast root is replaced once, before the first slot goes (28.2.5).
  * 0, or -EIO when that could not be written: then every slot stays, or with
  * `force` goes all the same (the rest of a reset that has begun). X_AUTH fails
