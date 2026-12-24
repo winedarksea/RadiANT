@@ -16,7 +16,10 @@
  *     (radiant_act_pairer), then the join: Request Control naming the
  *     description revision; *rejected: not configured* sends the control
  *     description (records 0, 1.., 7) and asks again. The first tagged
- *     answer confirms the slot (28.1.6).
+ *     answer confirms the slot (28.1.6). A step that was delivered and gets no
+ *     answer in 400 ms (or two messages) goes again as the same command, which
+ *     the component answers from its kept result and does not run again
+ *     (14.1 check 6); after its 2.52 s, as a new one.
  *   - Inputs: a press, a hold and a release of a control are page 35
  *     frames (radiant_act_ctl_ri), one per reply slot, *held* at the
  *     keep-alive interval while the control is down. Each input's age is
@@ -163,7 +166,8 @@ struct rm_counts {
 	uint32_t frames;        /* sent and acknowledged */
 	uint32_t failed;        /* sent and not acknowledged */
 	uint32_t expired;       /* inputs given up past their age */
-	uint32_t commands;
+	uint32_t commands;      /* each new one */
+	uint32_t repeats;       /* of a step of the join, under its own counter */
 	uint32_t results;       /* tagged results heard */
 	uint32_t refused;       /* results other than completed */
 	uint32_t session_asks;  /* page 70 asks for page 48 */

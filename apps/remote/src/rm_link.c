@@ -14,12 +14,18 @@
 #define STEP_REMOVE    0xFEu   /* Remove Controller of the own slot */
 #define LEAVE_STEP_MS  700     /* a step of rm_link_leave() with no answer:
 				* past the answer's second time (14.3) */
-#define STEP_GIVE_UP_MS 2600   /* past radiant_act_ctl_retransmit's 2.52 s */
+#define STEP_GIVE_UP_MS 2600   /* past radiant_act_ctl_retransmit's 2.52 s: Request
+				* Control again in the background, where an input
+				* must not wait behind a repeat */
 #define SESSION_ASK_MS 2000
 
-/* An input the radio delivered and no verified answer followed (unheard). */
+/* An input, or a step of the join, that the radio delivered and no verified answer
+ * followed. */
 #define UNHEARD_WAIT_MS  400   /* past the answer sent a second time, a step of
-				* 30 slots after the first (actuator 14.3) */
+				* 30 slots (250 ms) after the first (actuator
+				* 14.3), and 30 ms of the component's Bluetooth
+				* scan. Under 250 ms a repeat would move that
+				* second answer away each time */
 #define UNHEARD_GAP_MS   1000  /* between two asks */
 #define UNHEARD_RETRY_MS 250   /* after one the radio could not deliver */
 #define UNHEARD_ASKS     3u
@@ -239,6 +245,36 @@ static bool held_queued(const struct rm_link *l, uint8_t control)
 	return false;
 }
 
+/* The answer to command `counter` is here: a copy of it that still waits is worth
+ * nothing, and would only delay what comes after it. The one outstanding stays. */
+static void drop_command(struct rm_link *l, uint32_t counter)
+{
+	uint8_t n = 0u;
+
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item it = l->q[(l->q_head + k) % RM_QUEUE];
+
+		if ((k == 0u && l->busy) || it.kind != RM_ITEM_COMMAND ||
+		    it.counter != counter) {
+			l->q[(l->q_head + n) % RM_QUEUE] = it;
+			n++;
+		}
+	}
+	l->q_n = n;
+}
+
+static bool command_queued(const struct rm_link *l, uint32_t counter)
+{
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+
+		if (it->kind == RM_ITEM_COMMAND && it->counter == counter) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* The head input gives up: past its maximum age, or sealed under a session
  * that is no longer the controller's. A press never handed to the radio
  * cannot have been seen, so nothing of it may follow (a lone *released*
@@ -333,6 +369,9 @@ static void ctl_send(void *user, const uint8_t burst[24], uint32_t counter)
 {
 	struct rm_link *l = user;
 
+	if (l->state == RM_JOINING) {
+		return; /* join_step() makes and repeats every command of the join */
+	}
 	/* A resend after *rejected: stale session*, under the new id. */
 	(void)enqueue(l, RM_ITEM_COMMAND, burst, 24u, counter, l->hear_t);
 }
@@ -506,8 +545,8 @@ static int send_command(struct rm_link *l, int64_t now, const uint8_t *body, siz
 }
 
 /* The same command under its own counter. The component runs it once and answers
- * each time: when it was the removal of this slot, a new command would find no slot
- * and get no answer. */
+ * each time (actuator 14.1 check 6). Past its 2.52 s it is not sent any more. When it
+ * was the removal of this slot, a new command would find no slot and get no answer. */
 static bool repeat_command(struct rm_link *l, int64_t now, uint32_t counter)
 {
 	uint8_t burst[24];
@@ -587,7 +626,18 @@ static void join_step(struct rm_link *l, int64_t now)
 	size_t len;
 	uint8_t step;
 
-	if (l->step_out) {
+	if (l->step_out && l->state == RM_JOINING) {
+		/* step_t: since the radio delivered it */
+		if (command_queued(l, l->step_counter) || now - l->step_t < unheard_wait_ms(l)) {
+			return;
+		}
+		if (repeat_command(l, now, l->step_counter)) {
+			l->n.repeats++;
+			l->step_t = now;
+			return;
+		}
+		l->step_out = false; /* no answer in its whole age: a new command */
+	} else if (l->step_out) {
 		if (now - l->step_t <
 		    (l->state == RM_LEAVING ? LEAVE_STEP_MS : STEP_GIVE_UP_MS)) {
 			return;
@@ -661,6 +711,7 @@ static void join_result(struct rm_link *l, uint8_t state, uint8_t reason)
 	uint8_t step = l->plan[l->plan_i];
 
 	l->step_out = false;
+	drop_command(l, l->step_counter);
 	if (l->state == RM_LEAVING) {
 		if (step == STEP_REMOVE) {
 			leave_end(l, state == RADIANT_ACT_COMPLETED ? RM_LEFT_FREED
@@ -680,6 +731,11 @@ static void join_result(struct rm_link *l, uint8_t state, uint8_t reason)
 		}
 #endif
 		l->first_rc_answered = true;
+	}
+	if (state == RADIANT_ACT_EXPIRED) {
+		return; /* it came too late and did not run: the step again */
+	}
+	if (step == STEP_RC) {
 		if (state == RADIANT_ACT_COMPLETED) {
 			l->rejoin = false;
 			joined(l);
@@ -822,7 +878,18 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 				(void)persist(l);
 			}
 			n_remake = drop_old_session(l, remake);
-			if (l->state == RM_READY) {
+			if (l->state == RM_JOINING) {
+				/* It started again, or this is its first page 48:
+				 * from the beginning, the description too. */
+				if (l->step_out) {
+					drop_command(l, l->step_counter);
+				}
+				l->plan[0] = STEP_RC;
+				l->plan_n = 1u;
+				l->plan_i = 0u;
+				l->step_out = false;
+				l->described = false;
+			} else if (l->state == RM_READY) {
 				/* A new session has no control session for this
 				 * slot: Request Control again, in the background.
 				 * Inputs are not held back for it (owner ruling
@@ -884,6 +951,15 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 	pump(l, now);
 }
 
+/* The end of command `counter` is known: its acknowledgement alone was lost. */
+static bool answered(const struct rm_link *l, uint32_t counter)
+{
+	uint8_t state;
+
+	return radiant_act_ctl_result(&l->ctl, counter, &state, NULL) &&
+	       radiant_act_state_terminal(state);
+}
+
 void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 {
 	struct rm_item *it = head(l);
@@ -922,7 +998,12 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 		 * never run twice */
 		break;
 	case RM_ITEM_COMMAND:
-		if (ok || radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
+		if (ok && l->step_out && it->counter == l->step_counter &&
+		    l->state == RM_JOINING) {
+			l->step_t = now;
+		}
+		if (ok || answered(l, it->counter) ||
+		    radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
 			pop(l);
 		}
 		break;
@@ -930,6 +1011,8 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 	default:
 		if (!ok && l->unheard) {
 			l->asked_session_t = now - (UNHEARD_GAP_MS - UNHEARD_RETRY_MS);
+		} else if (!ok && (l->state == RM_PAIRING || l->state == RM_JOINING)) {
+			l->asked_session_t = now - (SESSION_ASK_MS - UNHEARD_RETRY_MS);
 		}
 		pop(l);
 		break;
@@ -1057,6 +1140,12 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 		uint32_t period_ms = (uint32_t)l->p.period * 1000u / 32768u;
 
 		pairer_state(l, now, radiant_act_pairer_tick(&l->pairer, now));
+		if (l->pairer_on && l->pairer.state == RADIANT_ACT_PAIRER_RESULT &&
+		    !l->p.have_session) {
+			/* the join needs page 48, and the component collects for
+			 * 1 s now (28.1.6): it is here when the slot is */
+			(void)ask_session(l, now, SESSION_ASK_MS);
+		}
 		if (l->pairer_on && l->ctl_ready &&
 		    radiant_act_pairer_needs_root(&l->pairer, now, period_ms ? period_ms : 250u)) {
 			static const uint8_t rc_body[4] = {
