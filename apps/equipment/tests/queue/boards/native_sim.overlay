@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The button of src/button.c, on the emulated GPIO (led0 is the board's). */
+/ {
+	keys {
+		compatible = "gpio-keys";
+
+		button0: button_0 {
+			gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;
+			label = "button";
+		};
+	};
+
+	aliases {
+		sw0 = &button0;
+	};
+};

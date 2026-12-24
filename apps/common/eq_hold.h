@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * eq_hold.h - when a held button pairs, warns and resets, and what the light
- * shows (docs/radiant-dual-radio.md 5.5, owner ruling 114). Kernel-free: the
- * board half is eq_button.c.
+ * shows (docs/radiant-dual-radio.md 5.5, owner rulings 114, 118 and 119).
+ * Kernel-free, for a component (apps/equipment/src/eq_button.c) and for a lever
+ * (apps/remote/src/rm_btn.c), whose times differ. A component's:
  *
+ *   short  a press let go within a second
  *   3 s    the pairing action begins
  *   7 s    it is stopped, and the light warns. Letting go from here on changes
  *          nothing: no window, no reset
@@ -29,6 +31,20 @@ extern "C" {
 #define EQ_HOLD_WARN_MS  7000
 #define EQ_HOLD_RESET_MS 10000
 #define EQ_HOLD_GAP_MS   500
+/* A short press: longer than a contact bounces, and no hold that was given up. */
+#define EQ_HOLD_PRESS_MIN_MS 40
+#define EQ_HOLD_PRESS_MAX_MS 1000
+
+/* When each stage begins, in ms from the press; 0: that stage and those after it
+ * never come. */
+struct eq_hold_times {
+	uint16_t pair;
+	uint16_t warn;
+	uint16_t reset;
+};
+
+#define EQ_HOLD_TIMES_COMPONENT \
+	((struct eq_hold_times){EQ_HOLD_PAIR_MS, EQ_HOLD_WARN_MS, EQ_HOLD_RESET_MS})
 
 enum eq_hold_do {
 	EQ_HOLD_NOTHING = 0,
@@ -36,18 +52,21 @@ enum eq_hold_do {
 	EQ_HOLD_WARN,           /* stop it, and warn */
 	EQ_HOLD_LET_GO,         /* released while it warned */
 	EQ_HOLD_RESET,          /* once; then nothing until it is released */
+	EQ_HOLD_PRESS,          /* released: it was a short press */
 };
 
 struct eq_hold {
+	struct eq_hold_times times; /* may change while the button is up */
 	bool armed;             /* seen up since the start */
 	bool down;
 	bool paired;            /* EQ_HOLD_PAIR was given since it was seen up */
+	bool gapped;            /* a gap since then: its end is no short press */
 	uint8_t stage;          /* of this press: the last enum reached */
 	int64_t t0;
 	int64_t seen_t;         /* the last look */
 };
 
-void eq_hold_init(struct eq_hold *h);
+void eq_hold_init(struct eq_hold *h, struct eq_hold_times times);
 /* A look at the button. At least every EQ_HOLD_GAP_MS while it is down. */
 enum eq_hold_do eq_hold_step(struct eq_hold *h, int64_t now, bool down);
 
@@ -60,6 +79,7 @@ enum eq_light {
 				 * short gap twice a second */
 	EQ_LIGHT_CLEARED,       /* every pairing went: two long flashes */
 	EQ_LIGHT_FAILED,        /* a fast blink for 3 s */
+	EQ_LIGHT_JOINED,        /* on for 10 s */
 };
 
 /* Whether the light is on, `t` ms after it began to show `l`; `*over` when a

@@ -838,15 +838,6 @@ static int gp_window(bool start)
 	return rc;
 }
 
-static int __maybe_unused gp_window_button(bool start)
-{
-	bool open;
-
-	open = eq_lock()->core.window == RADIANT_ACT_WINDOW_APP;
-	eq_unlock();
-	return start && open ? -EALREADY : gp_window(start);
-}
-
 static void gp_window_fn(struct k_work *w)
 {
 	bool joined;
@@ -2786,7 +2777,6 @@ static void gp_fn(struct k_work *w)
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
 static uint8_t gp_test;         /* EQ_GPAIR_TEST_*, for the next one */
 #endif
-static uint32_t gp_starts;      /* names a grouping, for the button */
 
 /* The rear's button (`eq gear pair`): confirm stationary, hold the old
  * grouping's link, and start. */
@@ -2834,7 +2824,6 @@ static int gp_start(void)
 	rc = eq_gpair_start(&gp, now, scalar, radiant_act_activity(&g->core),
 			    fwd_have ? &old : NULL, fwd_persist, NULL);
 	if (rc == 0) {
-		gp_starts++;
 		gp_left_load(&left, false);
 		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
 		radiant_sec_wipe(&left, sizeof(left));
@@ -2860,24 +2849,14 @@ static int gp_start(void)
 	return rc;
 }
 
-/* The rear's button: group, or stop that grouping (not a later one from the shell)
- * as `eq gear pair stop` does. */
+/* The rear's short press: group, or stop a grouping as `eq gear pair stop` does. */
 static int gp_button(bool start)
 {
-	static uint32_t mine;
-
 	if (start) {
-		int rc = gp_start();    /* -EALREADY: one is under way */
-
-		if (rc == 0) {
-			mine = gp_starts;
-		}
-		return rc;
+		return gp_start();
 	}
 	(void)eq_lock();
-	if (gp_starts == mine) {
-		eq_gpair_cancel(&gp);
-	}
+	eq_gpair_cancel(&gp);
 	eq_unlock();
 	(void)k_work_submit(&gp_work);
 	return 0;
@@ -3441,10 +3420,10 @@ const struct eq_kind eq_kind = {
 	.ant_opened = GC_ANT_OPENED,
 	.ant_message = GC_ANT_MESSAGE,
 #if defined(GPAIR_REAR)
-	.button = gp_button,
+	.second = gp_button,
 	.pairing = gp_busy,
 #elif defined(GPAIR_FRONT)
-	.button = gp_window_button,
+	.second = gp_window,
 #endif
 #if defined(FWD_PRIMARY)
 	.forget = fwd_forget,

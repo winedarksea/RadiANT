@@ -14,6 +14,8 @@ project(equipment_queue_tests)
 set(eq ../../src)
 set(radiant ../../../../radiant)
 target_sources(app PRIVATE src/main.c src/log.c ${radiant}/tests/fake_radio.c ${eq}/eq_glue.c ${eq}/eq_evq.c)
+# the button and the light, over the same kind (src/button.c)
+target_sources(app PRIVATE src/button.c ${eq}/eq_button.c ../../../common/eq_hold.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_LINK app PRIVATE ${eq}/eq_fwd.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR app PRIVATE ${eq}/eq_gpair.c)
 target_include_directories(app PRIVATE ${radiant}/tests ${radiant}/src/ant_api

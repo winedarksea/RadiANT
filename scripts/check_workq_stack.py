@@ -39,7 +39,7 @@ CALLBACKS = [
     (r"command|op_\w+|act|input_\w+|radiant_act_advance",
      r"radiant_act_(shifting|aero|fan|brake|dropper|tire|suspension|strength)_\w+"),
     # a kind's button and reset (struct eq_kind)
-    (r"button_fn|pair|reset|reset_fn|eq_reset\w*",
+    (r"button_fn|pair_start|next_window|second_runs|pairing_light|reset|reset_fn|eq_reset\w*",
      r"gp_button|gp_window|fwd_forget|mem_forget"),
     # settings and the flash under it
     (r"settings_save_one|settings_delete", r"settings_nvs_save"),

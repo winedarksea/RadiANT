@@ -71,14 +71,14 @@ struct eq_kind {
 	 * kind's (the app then ignores it). Either may be NULL. */
 	void (*ant_opened)(void);
 	bool (*ant_message)(const struct radiant_ant_msg *msg);
-	/* The button held for 3 s (CONFIG_EQUIPMENT_BUTTON, eq_button.c), on the
-	 * system work queue: `start` the kind's pairing action, or, as the hold
-	 * goes on towards the reset, stop what that started. 0, -EALREADY
-	 * when one was under way (it is not stopped); `false` stops only what the
-	 * last `true` began. Or another negative errno
-	 * (shown as *failed*). NULL: a window for a remote. */
-	int (*button)(bool start);
-	/* That action still runs, for the light. NULL: only the core's windows. */
+	/* The button's second window (CONFIG_EQUIPMENT_BUTTON, eq_button.c; owner
+	 * ruling 118), on the system work queue: `start` what a short press gives
+	 * while the window for a remote is open, or stop it. 0 or a negative errno
+	 * (shown as *failed*; the window for a remote stays). NULL: the window for an
+	 * app. */
+	int (*second)(bool start);
+	/* That action runs, without a window of the core: for the light, and for what
+	 * the next short press or hold stops. NULL: only the core's windows. */
 	bool (*pairing)(void);
 	/* A reset of the pairings (eq_reset.c), on the system work queue and
 	 * without the core's lock: every slot is gone already. Drop the records of

@@ -71,40 +71,45 @@ static enum eq_light pairing_light(void)
 }
 
 /* What this hold began, and what the 7 s end. The button wins over an open window of
- * the other type, which its own replaces; one of its own type, or a grouping, that was
- * under way before the hold goes on, and so does one that began since. */
+ * the other type and over a grouping, which its own window replaces; a window for a
+ * remote that was open before the hold goes on, and so does one opened since. */
 static bool began;
-static uint8_t began_window;            /* CLOSED: a grouping, not a window */
 static radiant_act_ms_t began_until;    /* that window's end, which names it */
 
+static void window_close(void)
+{
+	struct eq_glue *g = eq_lock();
+
+	radiant_act_close_window(&g->core, eq_now());
+	eq_unlock();
+	eq_kick();
+}
+
+/* A grouping runs that no window of the core stands for. */
+static bool second_runs(void)
+{
+	return eq_kind.second != NULL && eq_kind.pairing != NULL && eq_kind.pairing();
+}
+
+/* 3 s: the window for a remote, in every kind (owner ruling 118). */
 static int pair_start(void)
 {
-	struct eq_glue *g;
-	int rc;
+	struct eq_glue *g = eq_lock();
+	int rc = 0;
 
 	began = false;
-	if (eq_kind.button != NULL) {
-		rc = eq_kind.button(true);
-		if (rc == -EALREADY) {
-			return 0;
-		}
-	} else {
-		g = eq_lock();
-		if (g->core.window == RADIANT_ACT_WINDOW_REMOTE) {
-			eq_unlock();
-			return 0;
-		}
+	if (g->core.window != RADIANT_ACT_WINDOW_REMOTE) {
 		rc = radiant_act_open_window(&g->core, eq_now(), RADIANT_ACT_WINDOW_REMOTE,
 					     RADIANT_ACT_LOCAL);
-		eq_unlock();
+		began = rc == 0;
+		began_until = g->core.window_until;
+	}
+	eq_unlock();
+	if (began) {
 		eq_kick();
 	}
-	if (rc == 0) {
-		g = eq_lock();
-		began = true;
-		began_window = g->core.window;
-		began_until = g->core.window_until;
-		eq_unlock();
+	if (rc == 0 && second_runs()) {
+		(void)eq_kind.second(false);
 	}
 	return rc;
 }
@@ -112,25 +117,56 @@ static int pair_start(void)
 static void pair_stop(void)
 {
 	struct eq_glue *g;
+	bool ours;
 
 	if (!began) {
 		return;
 	}
 	began = false;
 	g = eq_lock();
-	if (began_window != RADIANT_ACT_WINDOW_CLOSED &&
-	    (g->core.window != began_window || g->core.window_until != began_until)) {
-		eq_unlock();
-		return;
+	ours = g->core.window == RADIANT_ACT_WINDOW_REMOTE &&
+	       g->core.window_until == began_until;
+	eq_unlock();
+	if (ours) {
+		window_close();
 	}
-	if (eq_kind.button == NULL) {
-		radiant_act_close_window(&g->core, eq_now());
+}
+
+/* A short press (5.5): from the window for a remote to the second one, from that to
+ * none. With nothing open it does nothing, so a knock never opens a window. */
+static int next_window(void)
+{
+	struct eq_glue *g;
+	uint8_t window;
+	int rc;
+
+	if (second_runs()) {
+		return eq_kind.second(false);
+	}
+	g = eq_lock();
+	window = g->core.window;
+	if (window == RADIANT_ACT_WINDOW_REMOTE && eq_kind.second == NULL) {
+		rc = radiant_act_open_window(&g->core, eq_now(), RADIANT_ACT_WINDOW_APP,
+					     RADIANT_ACT_LOCAL);
+		eq_unlock();
+		eq_kick();
+		return rc;
 	}
 	eq_unlock();
-	if (eq_kind.button != NULL) {
-		(void)eq_kind.button(false);
+	if (window == RADIANT_ACT_WINDOW_REMOTE) {
+		rc = eq_kind.second(true);
+		if (rc == 0 && second_runs()) {
+			window_close();         /* the front's own replaced it */
+		}
+		return rc;
 	}
-	eq_kick();
+	if (window == RADIANT_ACT_WINDOW_APP) {
+		if (eq_kind.second != NULL) {
+			return eq_kind.second(false);
+		}
+		window_close();
+	}
+	return 0;
 }
 
 static void light(int64_t now)
@@ -173,6 +209,11 @@ static void button_fn(struct k_work *w)
 	case EQ_HOLD_RESET:
 		(void)eq_reset_run(false);      /* shows how it went */
 		break;
+	case EQ_HOLD_PRESS:
+		if (next_window() != 0) {
+			show(EQ_LIGHT_FAILED);
+		}
+		break;
 	default:
 		break;
 	}
@@ -195,7 +236,7 @@ void eq_button_start(void)
 {
 	static struct gpio_callback cb;
 
-	eq_hold_init(&hold);
+	eq_hold_init(&hold, EQ_HOLD_TIMES_COMPONENT);
 	if (led.port != NULL && gpio_is_ready_dt(&led)) {
 		(void)gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
 	}

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * src/eq_hold.c: the 3, 7 and 10 s of the button, a stuck one, and the light.
+ * apps/common/eq_hold.c: the 3, 7 and 10 s of the button, a short press, a stuck
+ * one, a lever's times, and the light.
  */
 #include <zephyr/ztest.h>
 
@@ -10,8 +11,8 @@
 
 static struct eq_hold h;
 static int64_t now;
-static int n[EQ_HOLD_RESET + 1];
-static int64_t at[EQ_HOLD_RESET + 1];
+static int n[EQ_HOLD_PRESS + 1];
+static int64_t at[EQ_HOLD_PRESS + 1];
 
 /* Look at the button for `ms`; what it gives, counted, and when. */
 static void look(int64_t ms, bool down)
@@ -27,7 +28,7 @@ static void look(int64_t ms, bool down)
 static void before(void *f)
 {
 	ARG_UNUSED(f);
-	eq_hold_init(&h);
+	eq_hold_init(&h, EQ_HOLD_TIMES_COMPONENT);
 	now = 5000;
 	memset(n, 0, sizeof(n));
 }
@@ -115,6 +116,81 @@ ZTEST(eq_hold, test_a_gap_starts_again)
 	zassert_equal(n[EQ_HOLD_PAIR], 2, "a new one pairs again");
 }
 
+/* Let go within a second: one press, at its release. Neither a contact that
+ * bounces nor a hold given up is one, and a hold that did anything has none. */
+ZTEST(eq_hold, test_short_press)
+{
+	look(100, false);
+	look(LOOK, true);               /* a bounce */
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 0);
+	look(200, true);
+	zassert_equal(n[EQ_HOLD_PRESS], 0, "not while it is down");
+	look(LOOK, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 1);
+	look(1000, false);
+	look(EQ_HOLD_PRESS_MAX_MS - LOOK, true);
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 2);
+	look(EQ_HOLD_PRESS_MAX_MS, true);
+	look(100, false);
+	look(2900, true);
+	look(100, false);
+	look(5000, true);
+	look(100, false);
+	look(8000, true);
+	look(100, false);
+	look(11000, true);
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 2, "holds are no short press");
+}
+
+/* Down at power-on, or nobody looked for a while: a release may have gone by. */
+ZTEST(eq_hold, test_no_short_press_unseen)
+{
+	look(500, true);
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 0, "down at power-on");
+	look(100, true);
+	now += EQ_HOLD_GAP_MS + 1;
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 0, "a gap");
+	look(3100, true);
+	now += EQ_HOLD_GAP_MS + 1;
+	look(200, true);
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_PRESS], 0, "the end of a hold that paired");
+}
+
+/* A lever's times: 15 s with a warning from 12 s, or one stage only. */
+ZTEST(eq_hold, test_other_times)
+{
+	int64_t t0;
+
+	eq_hold_init(&h, (struct eq_hold_times){3000, 12000, 15000});
+	look(100, false);
+	t0 = now;
+	look(14900, true);
+	zassert_equal(at[EQ_HOLD_PAIR] - t0, 3000);
+	zassert_equal(at[EQ_HOLD_WARN] - t0, 12000);
+	zassert_equal(n[EQ_HOLD_RESET], 0);
+	look(200, true);
+	zassert_equal(at[EQ_HOLD_RESET] - t0, 15000);
+
+	before(NULL);
+	eq_hold_init(&h, (struct eq_hold_times){15000, 0, 0});
+	look(100, false);
+	t0 = now;
+	look(14900, true);
+	zassert_equal(n[EQ_HOLD_PAIR], 0);
+	look(120000, true);
+	zassert_equal(n[EQ_HOLD_PAIR], 1);
+	zassert_equal(at[EQ_HOLD_PAIR] - t0, 15000);
+	zassert_equal(n[EQ_HOLD_WARN] + n[EQ_HOLD_RESET], 0);
+	look(100, false);
+	zassert_equal(n[EQ_HOLD_LET_GO], 0);
+}
+
 /* The patterns are apart: how often the light comes on in 3 s, and how long it
  * is on. */
 ZTEST(eq_hold, test_light)
@@ -127,6 +203,7 @@ ZTEST(eq_hold, test_light)
 		{ EQ_LIGHT_OFF, 0, 0 },      { EQ_LIGHT_REMOTE, 3, 1500 },
 		{ EQ_LIGHT_APP, 6, 600 },    { EQ_LIGHT_WARN, 6, 2400 },
 		{ EQ_LIGHT_CLEARED, 2, 2500 }, { EQ_LIGHT_FAILED, 15, 1500 },
+		{ EQ_LIGHT_JOINED, 1, 3000 },
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(want); i++) {
@@ -147,6 +224,7 @@ ZTEST(eq_hold, test_light)
 		zassert_equal(on_ms, want[i].on_ms, "%d: %d", want[i].l, on_ms);
 		(void)eq_light_on(want[i].l, 10000, &over);
 		zassert_equal(over, want[i].l == EQ_LIGHT_CLEARED ||
-					    want[i].l == EQ_LIGHT_FAILED);
+					    want[i].l == EQ_LIGHT_FAILED ||
+					    want[i].l == EQ_LIGHT_JOINED);
 	}
 }

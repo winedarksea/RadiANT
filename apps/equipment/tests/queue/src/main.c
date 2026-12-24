@@ -140,11 +140,17 @@ static uint32_t rnd(void *user, uint8_t bits)
 	return bits >= 32u ? v : (v & ((1u << bits) - 1u));
 }
 
-static void *setup(void)
+/* Once, for both suites (src/button.c). */
+void *kind_setup(void)
 {
 	static const struct radiant_act_io io = { .random = rnd };
+	static bool done;
 	struct radiant_act_config cfg;
 
+	if (done) {
+		return NULL;
+	}
+	done = true;
 	eq_glue_config(&eq_kind, &cfg);
 	cfg.devnum = 0x1234u;
 	cfg.has_radiant = true;
@@ -159,7 +165,7 @@ static void *setup(void)
 	return NULL;
 }
 
-ZTEST_SUITE(eq_queue, NULL, setup, NULL, NULL, NULL);
+ZTEST_SUITE(eq_queue, NULL, kind_setup, NULL, NULL, NULL);
 
 /* ── The busy work queue, and what the radio says meanwhile ─────────────── */
 
@@ -343,23 +349,15 @@ ZTEST(eq_queue, test_a_late_end_is_nobody_elses)
 	}
 }
 #else
-/* The 7 s of a hold end the grouping that this hold began, not a later one. */
-ZTEST(eq_queue, test_the_button_stops_its_own_grouping)
+/* The rear's second window (src/button.c shows when it opens and closes). */
+ZTEST(eq_queue, test_the_button_groups_and_stops)
 {
 	zassert_ok(gp_button(true));
 	zassert_equal(gp_button(true), -EALREADY);
-	(void)gp_button(false);
+	zassert_true(gp_busy());
+	zassert_ok(gp_button(false));
 	k_msleep(300);
 	zassert_false(gp_busy());
-	zassert_ok(gp_start());
-	(void)gp_button(false);
-	k_msleep(300);
-	zassert_true(gp_busy(), "the shell's");
-	(void)eq_lock();
-	eq_gpair_cancel(&gp);
-	eq_unlock();
-	(void)k_work_submit(&gp_work);
-	k_msleep(300);
 }
 
 ZTEST(eq_queue, test_search_channel_of_a_grouping_ends)
