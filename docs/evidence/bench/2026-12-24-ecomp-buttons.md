@@ -26,6 +26,15 @@ still on the bench PC and go to `archive/benchmarks/` with the rest of the sitti
 | Lever, two buttons held on to 20 s | The warning from about 12 s, then its pairing is gone and the slot is free |
 | Lever, let go at 16.4 s | Nothing is forgotten |
 
+The reset of a component moved from 10 s to 15 s the same day (owner ruling 129,
+`410d6580`), by hand on the rear:
+
+| Hold | Seen |
+|---|---|
+| Let go at 10.4 s | The warning ends, nothing is removed |
+| Slipped off at 14.2 s | Nothing is removed |
+| Held on | Two long flashes at 15 s, all three pairings gone. Grouped again in 11 s, lever paired, 10 of 10 front shifts |
+
 One hold of 4 s on the rear, right after a grouping, did nothing. It may have been a
 bad press. It was not repeated.
 
@@ -78,15 +87,15 @@ are missing are each the first press of a run, which finds the gear.
 In the 160 pairings above, 5 failed, each with 4 failed tries of the lever's key
 frames. In an earlier failure that was logged in full, the lever sent one frame 4
 times within about 60 ms, got no acknowledgement and gave up, as actuator section
-28.1.5 says. A single try fails about 5 to 15 % of the time, so 4 in a row are a short
+28.1.5 said then. A single try fails about 5 to 15 % of the time, so 4 in a row are a short
 silence, not chance. Pairing again worked each time.
 
 | Tries of one frame | Paired |
 |---|---|
-| 4, as the specification says | 44 of 45 |
+| 4, as the specification said | 44 of 45 |
 | 8, trial build | 45 of 45; two of them had 4 and 6 failed tries |
 
-The number is still 4. Changing it is a change of the specification.
+The number is 8 since `07bdbd69` (owner ruling 126, the same day).
 
 ## Not shown
 
