@@ -741,7 +741,7 @@ ZTEST(rm_radio, test_buttons_pair)
 
 #if CONFIG_REMOTE_BUTTONS > 1
 /* 12 s: the light warns and the pairing the hold began has ended. Let go: nothing is
- * forgotten. 15 s: forgotten, and the component frees the slot. */
+ * forgotten. 20 s: forgotten, and the component frees the slot. */
 ZTEST(rm_radio, test_buttons_forget)
 {
 	bool off;
@@ -767,7 +767,7 @@ ZTEST(rm_radio, test_buttons_forget)
 	zassert_equal(n, 0);
 
 	keys(true);
-	run_ms(14800);
+	run_ms(19800);
 	zassert_equal(state(&dn), RM_READY);
 	run_ms(3000);
 	zassert_equal(state(&dn), RM_UNPAIRED);

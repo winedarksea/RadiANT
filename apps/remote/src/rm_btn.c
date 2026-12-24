@@ -6,43 +6,13 @@
 
 #include "rm_btn.h"
 
-#define FN_HARDER       0x10u
-#define FN_EASIER       0x11u
-#define FN_FRONT_FIRST  0x12u
-#define FN_FRONT_LAST   0x14u
-
-/* The gear changer's rule (shifting 3.5 rule 5), for this lever alone. */
-static void find_chord(struct rm_btn *b, const uint8_t functions[])
-{
-	uint8_t harder = 0u, easier = 0u, front = 0u;
-
-	b->chord[0] = RM_BTN_NONE;
-	b->chord[1] = RM_BTN_NONE;
-	for (uint8_t i = 0; i < b->n; i++) {
-		if (functions[i] == FN_HARDER) {
-			b->chord[0] = i;
-			harder++;
-		} else if (functions[i] == FN_EASIER) {
-			b->chord[1] = i;
-			easier++;
-		} else if (functions[i] >= FN_FRONT_FIRST && functions[i] <= FN_FRONT_LAST) {
-			front++;
-		}
-	}
-	if (harder != 1u || easier != 1u || front != 0u) {
-		b->chord[0] = RM_BTN_NONE;
-		b->chord[1] = RM_BTN_NONE;
-	}
-}
-
-void rm_btn_init(struct rm_btn *b, uint8_t n, bool holds, const uint8_t functions[],
-		 const bool down[], void (*input)(uint8_t index, bool pressed))
+void rm_btn_init(struct rm_btn *b, uint8_t n, bool holds, const bool down[],
+		 void (*input)(uint8_t index, bool pressed))
 {
 	memset(b, 0, sizeof(*b));
 	b->n = n > RM_BTN_MAX ? RM_BTN_MAX : n;
 	b->holds = holds;
 	b->input = input;
-	find_chord(b, functions);
 	for (uint8_t i = 0; i < b->n; i++) {
 		b->level[i] = down[i];
 		b->armed[i] = !down[i];
@@ -54,7 +24,6 @@ void rm_btn_init(struct rm_btn *b, uint8_t n, bool holds, const uint8_t function
 
 static void press(struct rm_btn *b, uint8_t i)
 {
-	b->back[i] = false;
 	b->sent[i] = true;
 	b->input(i, true);
 }
@@ -77,23 +46,15 @@ static uint8_t downs(const struct rm_btn *b)
 	return n;
 }
 
-/* Another button that went down so lately that `i` may be meant with it. */
-static uint8_t together_with(const struct rm_btn *b, int64_t now, uint8_t i)
+/* How many of the buttons held together are still down. */
+static uint8_t together(const struct rm_btn *b)
 {
-	for (uint8_t k = 0; k < b->n; k++) {
-		if (k != i && b->level[k] && b->armed[k] &&
-		    now - b->t0[k] < RM_BTN_TOGETHER_MS) {
-			return k;
-		}
-	}
-	return RM_BTN_NONE;
-}
+	uint8_t n = 0u;
 
-static bool chord(const struct rm_btn *b, int64_t now, uint8_t i, uint8_t k)
-{
-	return ((b->chord[0] == i && b->chord[1] == k) ||
-		(b->chord[0] == k && b->chord[1] == i)) &&
-	       now - b->t0[k] < RM_BTN_COMBO_MS;
+	for (uint8_t i = 0; i < b->n; i++) {
+		n += b->with[i] ? 1u : 0u;
+	}
+	return n;
 }
 
 static enum rm_btn_do hold_step(struct rm_btn *b, int64_t now, bool down)
@@ -112,44 +73,65 @@ static enum rm_btn_do hold_step(struct rm_btn *b, int64_t now, bool down)
 	}
 }
 
+/* Every press goes at once (owner ruling 123). With another one that went down less than
+ * RM_BTN_TOGETHER_MS ago it may be the combination, so both get a time for their
+ * *released*: each its own, or with this one when it is past that already. */
 static void went_down(struct rm_btn *b, int64_t now, uint8_t i)
 {
-	uint8_t k = together_with(b, now, i);
+	bool others = false;
 
 	b->t0[i] = now;
 	if (b->dead) {
 		return;
 	}
-	if (k == RM_BTN_NONE) {
-		press(b, i);
-		return;
+	press(b, i);
+	for (uint8_t k = 0; k < b->n; k++) {
+		if (k == i || !b->level[k] || !b->armed[k] ||
+		    now - b->t0[k] >= RM_BTN_TOGETHER_MS) {
+			continue;
+		}
+		others = true;
+		if (!b->with[k]) {
+			b->with[k] = true;
+			b->cut_t[k] = (now - b->t0[k] < RM_BTN_CUT_MS ? b->t0[k] : now) +
+				      RM_BTN_CUT_MS;
+		}
 	}
-	if (!b->two) {
-		b->two = true;
-		b->two_t = now;
-	}
-	if (chord(b, now, i, k)) {
-		press(b, i);
-	} else {
-		b->back[i] = true;
+	if (others) {
+		b->with[i] = true;
+		b->cut_t[i] = now + RM_BTN_CUT_MS;
 	}
 }
 
-/* The end of two together before they were the combination: they were two presses. */
-static void went_up(struct rm_btn *b, uint8_t i)
+/* The *released* that are due, while two are held together. */
+static void cut(struct rm_btn *b, int64_t now)
 {
-	if (b->back[i]) {
-		press(b, i);
-	}
-	release(b, i);
-	if (b->two && !b->dead && downs(b) < 2u) {
-		b->two = false;
-		for (uint8_t k = 0; k < b->n; k++) {
-			if (b->back[k]) {
-				press(b, k);
-			}
+	bool all = true;
+
+	for (uint8_t i = 0; i < b->n; i++) {
+		if (b->with[i] && now >= b->cut_t[i]) {
+			release(b, i);
 		}
+		all = all && !(b->with[i] && b->sent[i]);
 	}
+	b->dead = b->dead || all;
+}
+
+/* True: that was the end of two held together. */
+static bool went_up(struct rm_btn *b, uint8_t i)
+{
+	release(b, i);
+	if (!b->with[i]) {
+		return false;
+	}
+	b->with[i] = false;
+	if (together(b) >= 2u) {
+		return false;
+	}
+	memset(b->with, 0, sizeof(b->with));
+	/* given up before it paired: two presses, and the next one goes too */
+	b->dead = b->dead && b->hold.stage != EQ_HOLD_NOTHING;
+	return true;
 }
 
 enum rm_btn_do rm_btn_edge(struct rm_btn *b, int64_t now, uint8_t i, bool down, bool paired)
@@ -185,15 +167,13 @@ enum rm_btn_do rm_btn_edge(struct rm_btn *b, int64_t now, uint8_t i, bool down, 
 		}
 		return hold_step(b, now, down);
 	}
-	/* two of them, from the moment both are down; one let go ends it */
+	/* two of them, from the moment both are down; when fewer are it ends */
 	if (down) {
 		went_down(b, now, i);
-		return b->two && !b->dead ? hold_step(b, now, true) : RM_BTN_NOTHING;
+		return together(b) != 0u ? hold_step(b, now, true) : RM_BTN_NOTHING;
 	}
-	went_up(b, i);
-	d = hold_step(b, now, false);
+	d = went_up(b, i) ? hold_step(b, now, false) : RM_BTN_NOTHING;
 	if (downs(b) == 0u) {
-		b->two = false;
 		b->dead = false;
 	}
 	return d;
@@ -210,12 +190,8 @@ enum rm_btn_do rm_btn_look(struct rm_btn *b, int64_t now)
 		}
 		return b->hold.down ? hold_step(b, now, true) : RM_BTN_NOTHING;
 	}
-	if (b->two && !b->dead && now - b->two_t >= RM_BTN_COMBO_MS) {
-		b->dead = true;
-		for (uint8_t i = 0; i < b->n; i++) {
-			b->back[i] = false;
-			release(b, i);
-		}
+	if (together(b) != 0u) {
+		cut(b, now);
 	}
 	return b->hold.down ? hold_step(b, now, true) : RM_BTN_NOTHING;
 }
@@ -227,5 +203,5 @@ bool rm_btn_looks(const struct rm_btn *b)
 		return b->n == 1u ? b->hold.stage == EQ_HOLD_NOTHING
 				  : b->hold.stage != EQ_HOLD_RESET;
 	}
-	return b->two && !b->dead;
+	return false;
 }

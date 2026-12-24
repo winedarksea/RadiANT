@@ -81,7 +81,8 @@ static void act(enum rm_btn_do what)
 	}
 	if (what == RM_BTN_WARN) {
 		show(EQ_LIGHT_WARN);
-		LOG_WRN("buttons: let go, or the pairing is forgotten in 3 s");
+		LOG_WRN("buttons: let go, or the pairing is forgotten in %d s",
+			(RM_BTN_FORGET_MS - RM_BTN_WARN_MS) / 1000);
 	} else if (what == RM_BTN_LET_GO) {
 		show(EQ_LIGHT_OFF);
 		LOG_INF("buttons: let go, nothing forgotten");
@@ -89,10 +90,20 @@ static void act(enum rm_btn_do what)
 	rm_button_do(what);
 }
 
+static void log_gap(void)
+{
+	if (btn.hold.gap_ms != 0u) {
+		LOG_INF("buttons: nobody looked for %u ms, the hold counts again",
+			btn.hold.gap_ms);
+		btn.hold.gap_ms = 0u;
+	}
+}
+
 static void look_fn(struct k_work *w)
 {
 	ARG_UNUSED(w);
 	act(rm_btn_look(&btn, k_uptime_get()));
+	log_gap();
 	light();
 	if (rm_btn_looks(&btn) || (led.port != NULL && shown != EQ_LIGHT_OFF)) {
 		(void)k_work_reschedule(&look_work, K_MSEC(LOOK_MS));
@@ -114,17 +125,35 @@ void rm_buttons_show(enum eq_light l)
 }
 #endif
 
+static void log_edge(uint8_t i, int64_t now, bool down)
+{
+	static int64_t down_t[RM_BUTTONS_MAX];
+
+	if (down == btn.level[i]) {
+		return;                 /* a bounce */
+	}
+	if (down) {
+		down_t[i] = now;
+		LOG_INF("button %u: down", i);
+	} else {
+		LOG_INF("button %u: up after %d ms", i, (int)(now - down_t[i]));
+	}
+}
+
 static void button_settle(struct k_work *w)
 {
+	int64_t now = k_uptime_get();
 	struct k_work_delayable *d = k_work_delayable_from_work(w);
 	uint8_t i = (uint8_t)(d - button_work);
 	bool down = gpio_pin_get_dt(&buttons[i]) > 0;
 
+	log_edge(i, now, down);
 #if defined(CONFIG_REMOTE_BUTTON_PAIR)
-	act(rm_btn_edge(&btn, k_uptime_get(), i, down, atomic_get(&paired) != 0));
+	act(rm_btn_edge(&btn, now, i, down, atomic_get(&paired) != 0));
+	log_gap();
 	look_soon();
 #else
-	(void)rm_btn_edge(&btn, k_uptime_get(), i, down, false);
+	(void)rm_btn_edge(&btn, now, i, down, false);
 #endif
 }
 
@@ -137,7 +166,7 @@ static void button_isr(const struct device *dev, struct gpio_callback *cb, uint3
 	(void)k_work_reschedule(&button_work[i], K_MSEC(DEBOUNCE_MS));
 }
 
-void rm_buttons_start(const uint8_t functions[RM_BUTTONS_MAX])
+void rm_buttons_start(void)
 {
 	bool down[RM_BUTTONS_MAX] = { false };
 	uint8_t n = 0u;
@@ -153,8 +182,7 @@ void rm_buttons_start(const uint8_t functions[RM_BUTTONS_MAX])
 		down[n] = gpio_pin_get_dt(&buttons[n]) > 0;
 		n++;
 	}
-	rm_btn_init(&btn, n, IS_ENABLED(CONFIG_REMOTE_BUTTON_PAIR), functions, down,
-		    rm_post_input);
+	rm_btn_init(&btn, n, IS_ENABLED(CONFIG_REMOTE_BUTTON_PAIR), down, rm_post_input);
 	for (uint8_t i = 0; i < n; i++) {
 		k_work_init_delayable(&button_work[i], button_settle);
 		gpio_init_callback(&button_cb[i], button_isr, BIT(buttons[i].pin));

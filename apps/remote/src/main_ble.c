@@ -745,7 +745,6 @@ int main(void)
 		.persist = io_persist,
 	};
 	const struct rm_ble_record *restored = NULL;
-	uint8_t functions[RM_BUTTONS_MAX];
 	int rc;
 
 	/* Under the lock: after repeated crashes the start waits, and no `rm`
@@ -781,10 +780,7 @@ int main(void)
 	rm_buttons_state(ble.r.joined != 0u, false);
 	k_mutex_unlock(&rm_mutex);
 
-	for (uint8_t i = 0; i < ARRAY_SIZE(functions); i++) {
-		functions[i] = controls[i].function;
-	}
-	rm_buttons_start(functions);
+	rm_buttons_start();
 	k_thread_start(rm_thread);
 	LOG_INF("remote (BLE): %s", ble.r.joined ? "paired; a press connects"
 						 : "not paired (`rm pair` during a window)");

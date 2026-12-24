@@ -86,8 +86,8 @@ config REMOTE_BUTTON_PAIR
 	bool "hold the buttons to pair and to forget, and show it on led0"
 	depends on GPIO
 	help
-	  docs/radiant-dual-radio.md 5.5, owner ruling 119 (src/rm_btn.h). Two or
-	  more buttons: hold two together for 3 s to pair, and for 15 s to
+	  docs/radiant-dual-radio.md 5.5, owner rulings 119 and 124 (src/rm_btn.h). Two
+	  or more buttons: hold two together for 3 s to pair, and for 20 s to
 	  forget. One button: hold it for 3 s to pair a lever that has no
 	  pairing, for 15 s to replace the one it has. The component type is
 	  REMOTE_DEVICE_TYPE, or that of the newest pairing when it is 0. The

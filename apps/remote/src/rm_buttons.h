@@ -21,9 +21,8 @@
 void rm_post_input(uint8_t index, bool pressed);
 void rm_button_do(enum rm_btn_do what);
 
-/* The buttons the board has, the first CONFIG_REMOTE_BUTTONS of them, with their
- * functions (actuator 16.1). */
-void rm_buttons_start(const uint8_t functions[RM_BUTTONS_MAX]);
+/* The buttons the board has, the first CONFIG_REMOTE_BUTTONS of them. */
+void rm_buttons_start(void);
 
 #if defined(CONFIG_REMOTE_BUTTON_PAIR)
 /* The lever has a pairing; it is ready to pair (the slow blink). */

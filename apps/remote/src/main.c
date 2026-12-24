@@ -886,7 +886,6 @@ int main(void)
 #else
 	const struct rm_multi_io mio = { 0 };
 #endif
-	uint8_t functions[RM_BUTTONS_MAX];
 	bool paired = false;
 	int rc;
 
@@ -938,9 +937,6 @@ int main(void)
 		app_restart_idle();
 		return 0;
 	}
-	for (uint8_t i = 0; i < ARRAY_SIZE(functions); i++) {
-		functions[i] = controls[i].function;
-	}
 	for (uint8_t i = 0; i < RM_PLACES; i++) {
 		const struct rm_link *l = rm_multi_at(&multi, i);
 
@@ -954,7 +950,7 @@ int main(void)
 		LOG_INF("remote: not paired (`rm pair <device type>` during a window)");
 	}
 	rm_buttons_state(paired, false);
-	rm_buttons_start(functions);
+	rm_buttons_start();
 	k_thread_start(rm_thread);
 	return 0;
 }
