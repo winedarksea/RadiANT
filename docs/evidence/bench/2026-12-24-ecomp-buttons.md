@@ -107,6 +107,32 @@ as actuator section 28.1.5 said then. Pairing again worked each time.
 One failure in 45 is too few to show a difference. The reason for 8 is the logged failure:
 more tries outlast a short silence and cost nothing otherwise. The number is 8 since `07bdbd69` (owner ruling 126, the same day).
 
+## The lever on Bluetooth
+
+Its first time on hardware, on the nRF54L15 DK, from the console. "Before" is
+`1d5a21c0`, "after" `dc09d0e6`.
+
+| | Before | After |
+|---|---|---|
+| First pairing, then 10 shifts | 3.9 s, 10 of 10 | |
+| Forgotten at the lever, paired again, 2 shifts | 0 of 1: *connected* until the call ended | 5 of 5, in the same slot |
+| Paired with another component: writes answered after it | 0, three times | 8 of 8, six times |
+| The component restarted 0.45 to 0.85 s after the link of a first pairing | | 5 of 5 joined by themselves when it was back |
+| A call to the component it has | | *Failed*, the old pairing works |
+
+- **Replacing.** The lever's host kept the subscription of the old component, and
+  removing that bond ended the new one.
+- **Forgetting.** The component went on with a key the lever no longer had, and nobody
+  ended the link. It now drops its bond when that lever calls in its open window.
+- **Still open.** A component the lever has forgotten connects whenever the lever
+  advertises, and is turned away each time. Pairing worked beside it, 5 of 5 in 2.4 to
+  5.0 s. What it costs a lever that wakes was not measured.
+
+On the same images: 6 of 6 groupings, the RadiANT lever paired 5 of 5, 20 of 20
+forwarded shifts, 10 of 10 double presses. The grouping that did not find the front
+while the rear looked for an old one was seen in simulation only (4 of 6 failed before
+`530023b3`, 0 of 6 after).
+
 ## Not shown
 
 - The buttons of a lever on Bluetooth, and of a pod with several components.
