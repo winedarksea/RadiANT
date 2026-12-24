@@ -197,7 +197,8 @@
 # event is never lost to pages while the system work queue is busy).
 # 2026-12-23 (cassandra e11l_full, wip/ec-11l): 112, remote.replace, remote.btn and
 # remote.radio.one_button (owner rulings 119 and 120).
-min_scenarios: 112
+# 2026-12-24 (wip/ec-11o): 113, equipment.lossy (a pairing, the join and a grouping with frames lost).
+min_scenarios: 113
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -911,7 +912,9 @@ min_scenarios: 112
 # remote.ble +3, remote.replace +3, remote.radio +2, .multi +1, .one_button +2, equipment.queue.front
 # and .rear +1: 35312 + 17.
 # 2026-12-24 (wip/ec-11l): remote.link +1: 35365 + 1.
-min_testcases: 35366
+# 2026-12-24 (cassandra e11ofull, wip/ec-11o): a join in a lossy room. equipment.lossy 11 (new),
+# radiant.act +1 in both scenarios: 35366 + 13.
+min_testcases: 35379
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1711,7 +1714,8 @@ min_cases.radiant.ftms: 34
 # 2026-12-23 (wip/ec-11j): +2, the answer to a slot's own removal goes again; a forced reset.
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +2, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
-min_cases.radiant.act: 75
+# 2026-12-24 (wip/ec-11o): +1, key frames heard before the window's frame 0 count.
+min_cases.radiant.act: 76
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1727,7 +1731,8 @@ min_cases.radiant.act: 75
 # 2026-12-23 (wip/ec-11j): +2, as radiant.act.
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +2, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, as radiant.act.
-min_cases.radiant.act.production_queues: 74
+# 2026-12-24 (wip/ec-11o): +1, as radiant.act.
+min_cases.radiant.act.production_queues: 75
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -2305,6 +2310,11 @@ min_cases.equipment.fwd: 134
 # page 48 lost for longer than the old waits, at every phase.
 # 2026-12-23 (wip/ec-11f): +2, a press after a cold restart, awake and in standby.
 min_cases.equipment.grid: 10
+# equipment.lossy (2026-12-24, wip/ec-11o): a lever's pairing and join and a rear's grouping with 0
+# to 30 % of all frames lost each way, 300 runs each, with bounds; what one lost answer costs; a
+# repeat never runs again and ends at its age; a component restart at every step; a command that
+# comes too late; a press never waits behind a repeat.
+min_cases.equipment.lossy: 11
 # equipment.restart (2026-12-23, wip/ec-11a): apps/common/restart_record.c, the record of a
 # crash, the wait after repeated ones and when the watchdog may be fed.
 min_cases.equipment.restart: 11
