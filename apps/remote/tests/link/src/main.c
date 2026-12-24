@@ -91,11 +91,12 @@ static int send_burst(void *user, const uint8_t burst[24])
 	return 0;
 }
 
-static void persist(void *user, const struct rm_pairing *p)
+static int persist(void *user, const struct rm_pairing *p)
 {
 	(void)user;
 	air.stored = *p;
 	air.persists++;
+	return 0;
 }
 
 static const struct rm_io RM_IO = {

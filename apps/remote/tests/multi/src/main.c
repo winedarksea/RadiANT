@@ -28,8 +28,8 @@ static int64_t now;
 
 /* What each pairing put on its channel. */
 static struct {
-	int frames[RM_MULTI_MAX];
-	uint8_t last[RM_MULTI_MAX][8];
+	int frames[RM_LINKS_MAX];
+	uint8_t last[RM_LINKS_MAX][8];
 	int route_persists;
 	struct rm_route_record route;
 } air;
@@ -81,13 +81,13 @@ static struct rm_pairing pairing(uint8_t device_type, uint16_t devnum, uint8_t s
 static void start(uint8_t n, const uint8_t types[], uint8_t paired,
 		  const struct rm_route_record *route)
 {
-	static struct rm_pairing stored[RM_MULTI_MAX];
-	const struct rm_pairing *restored[RM_MULTI_MAX] = { 0 };
-	struct rm_io io[RM_MULTI_MAX];
+	static struct rm_pairing stored[RM_LINKS_MAX];
+	const struct rm_pairing *restored[RM_LINKS_MAX] = { 0 };
+	struct rm_io io[RM_LINKS_MAX];
 	const struct rm_multi_io mio = { .persist_route = persist_route };
 
 	memset(&air, 0, sizeof(air));
-	for (uint8_t i = 0; i < n; i++) {
+	for (uint8_t i = 0; i <= n; i++) {
 		io[i] = (struct rm_io){ .user = (void *)(uintptr_t)i, .send_frame = send_frame,
 					.send_burst = send_burst };
 		if (i < paired) {
@@ -102,8 +102,8 @@ static void start(uint8_t n, const uint8_t types[], uint8_t paired,
 /* The outstanding frame of every pairing acknowledged. */
 static void ack_all(void)
 {
-	for (uint8_t i = 0; i < m.n; i++) {
-		rm_link_sent(&m.link[i], now, true);
+	for (uint8_t ch = 0; ch < m.links; ch++) {
+		rm_multi_sent(&m, ch, now, true);
 	}
 }
 
@@ -272,8 +272,8 @@ ZTEST(rm_multi, test_route_record_restored)
 	zassert_equal(m.r.gc_type[0], RM_GC_UNKNOWN, "an unknown version is ignored");
 }
 
-/* A new pairing takes a free place; a full pod refuses; forgetting one
- * leaves the other. */
+/* A new pairing takes an empty place, if there is one (tests/replace has the full
+ * pod); forgetting one leaves the other. */
 ZTEST(rm_multi, test_free_full_forget)
 {
 	const uint8_t types[] = { GC, GC };
@@ -281,13 +281,13 @@ ZTEST(rm_multi, test_free_full_forget)
 	start(2, types, 1, NULL);
 	zassert_equal(rm_multi_free(&m), 1);
 	start(2, types, 2, NULL);
-	zassert_equal(rm_multi_free(&m), -ENOSPC, "never drops a pairing");
+	zassert_equal(rm_multi_free(&m), -ENOSPC);
 	m.link[0].state = RM_FAILED; /* a refused Request Control */
 	zassert_equal(rm_multi_free(&m), -ENOSPC, "a failed link still holds its pairing");
 	m.link[0].state = RM_READY;
 	hear_decl16(1, RM_GC_FRONT);
-	rm_multi_forget(&m, 1);
-	zassert_equal(m.link[1].state, RM_UNPAIRED);
+	rm_multi_leave(&m, 1, now);
+	zassert_is_null(rm_multi_at(&m, 1));
 	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
 	zassert_equal(m.link[0].state, RM_READY, "the other pairing stays");
 	zassert_equal(rm_multi_free(&m), 1);
@@ -353,11 +353,13 @@ ZTEST(rm_multi, test_release_while_pairing_rejoins)
 	zassert_equal(m.link[1].state, RM_READY);
 }
 
-/* One pairing leaves: its place is not free until that has ended, its controls
- * go to the other one at once, and nothing is learned from it any more. */
+/* One pairing leaves: its place is free, its controls go to the other one at once,
+ * and nothing is learned from it any more. A new pairing waits until it has gone. */
 ZTEST(rm_multi, test_leave_one)
 {
 	const uint8_t types[] = { GC, GC };
+	const uint8_t scalar[32] = { 0x5A, 1u };
+	bool leaving;
 
 	start(2, types, 2, NULL);
 	hear_decl16(1, RM_GC_FRONT);
@@ -366,8 +368,10 @@ ZTEST(rm_multi, test_leave_one)
 	ack_all();
 	rm_multi_leave(&m, 1, now);
 	zassert_equal(m.link[1].state, RM_LEAVING);
-	zassert_equal(rm_multi_free(&m), -ENOSPC);
-	zassert_equal(rm_multi_leaving(&m), 1, "soon");
+	zassert_equal(rm_multi_free(&m), 1);
+	zassert_true(rm_multi_leaving(&m));
+	zassert_equal(rm_multi_pair(&m, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar, GC, 8190u),
+		      -EAGAIN);
 	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
 	hear_decl16(1, RM_GC_FRONT);
 	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
@@ -375,8 +379,12 @@ ZTEST(rm_multi, test_leave_one)
 	zassert_equal(tap(2), 0);
 	now += RM_LEAVE_MS;
 	rm_multi_tick(&m, now);
-	zassert_equal(m.link[1].left, RM_LEFT_UNHEARD);
-	zassert_equal(rm_multi_free(&m), 1);
-	zassert_equal(rm_multi_leaving(&m), -ENOSPC);
+	zassert_equal(rm_multi_left(&m, 1, &leaving), RM_LEFT_UNHEARD);
+	zassert_false(leaving);
+	zassert_false(rm_multi_leaving(&m));
+	zassert_equal(rm_multi_take_left(&m), 2u, "its channel closes");
+	zassert_equal(rm_multi_take_left(&m), 0u);
+	zassert_equal(rm_multi_pair(&m, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar, GC, 8190u),
+		      1);
 	zassert_equal(m.link[0].state, RM_READY);
 }

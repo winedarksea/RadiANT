@@ -72,6 +72,29 @@ config REMOTE_SIDE
 	  (docs/radiant-shifting.md 3.5), so two one-button pods work
 	  without an input map.
 
+config REMOTE_BUTTONS
+	int "buttons the lever has"
+	range 1 4
+	default 4
+	help
+	  The first so many of sw0-sw3 are used, or those the board has when it
+	  has fewer. A one-button lever on a board with more is 1: with one
+	  button and with several, holding them means different things
+	  (REMOTE_BUTTON_PAIR).
+
+config REMOTE_BUTTON_PAIR
+	bool "hold the buttons to pair and to forget, and show it on led0"
+	depends on GPIO
+	help
+	  docs/radiant-dual-radio.md 5.5, owner ruling 119 (src/rm_btn.h). Two or
+	  more buttons: hold two together for 3 s to pair, and for 15 s to
+	  forget. One button: hold it for 3 s to pair a lever that has no
+	  pairing, for 15 s to replace the one it has. The component type is
+	  REMOTE_DEVICE_TYPE, or that of the newest pairing when it is 0. The
+	  light is the devicetree alias led0, if there is one. The .conf of a
+	  board with buttons turns it on. Without it `rm pair` and `rm forget`
+	  do the same.
+
 config REMOTE_SETTINGS
 	bool "keep the pairing, the counter block and the session in settings"
 	depends on SETTINGS
@@ -94,13 +117,14 @@ config REMOTE_MULTI
 	bool "a pod with several pairings, one component each"
 	help
 	  One pod drives several components (docs/radiant-shifting.md 3.6,
-	  section 4: "a lever may hold several pairings"): pairing i is its
-	  own rm_link on ANT channel i. Every control has ONE route, never
+	  section 4: "a lever may hold several pairings"), each an rm_link on
+	  its own ANT channel. A new pairing on a full pod replaces the one made
+	  longest ago (owner ruling 120). Every control has ONE route, never
 	  two: by default rm_route_rule() (rm_multi.h) by its function and
 	  what each pairing is (front functions to the front derailleur,
 	  harder/easier to the rear, the generic ones to a component that is
 	  not a gear changer), or an explicit one set with `rm route`, kept
-	  in settings. src/main_multi.c is built instead of src/main.c.
+	  in settings (src/main_multi.c, besides src/main.c).
 
 config REMOTE_LINKS
 	int "pairings a multi-component pod holds"

@@ -23,7 +23,7 @@ target_sources(app PRIVATE
   ${radiant}/src/radiant_sec_aes.c
   ${radiant}/src/ext/radiant_x25519.c
 )
-target_include_directories(app PRIVATE ${radiant}/include ../../src)
+target_include_directories(app PRIVATE ${radiant}/include ../../src ../../../common)
 target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_SEC=1
   CONFIG_RADIANT_SEC_PAIRING_X25519=1

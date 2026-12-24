@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * apps/remote/tests/radio - pairing with two gear changers of one type near
- * the remote, on the application's own channel handling (main.c or
- * main_multi.c). The simulated radio finds the first master on the air that
+ * the remote, on the application's own channel handling (main.c,
+ * with one place for a pairing or, -DRM_MULTI=1, two). The simulated radio finds the first master on the air that
  * the channel ID and the exclusion list let through, stays on it until the
  * channel is closed or the master is gone for 8 slots, and reports what the
  * radiant module reports. So a remote that does not close its channel, or
@@ -14,6 +14,8 @@
  */
 #include <string.h>
 
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
@@ -27,9 +29,12 @@
 
 int remote_main(void);
 
+/* `rm pair` names its type; a button uses the build's */
+BUILD_ASSERT(CONFIG_REMOTE_DEVICE_TYPE == RADIANT_ACT_SHIFTING_DEVICE_TYPE);
+
 #define NEAR     14351u         /* found first */
 #define FAR      14206u
-#define CHANS    2u
+#define CHANS    (RM_PLACES + 1u)
 #define LIST_MAX 4u
 #define REFUSED  0x15u          /* any code that is not 0 */
 #define MISSES   8u             /* then back to search */
@@ -375,23 +380,25 @@ static enum rm_state state(uint16_t *devnum)
 	return st;
 }
 
+static enum rm_pair_end pair_end(void)
+{
+	enum rm_pair_end end = rm_multi_lock()->pair_end;
+
+	rm_unlock();
+	return end;
+}
+
 /* The time `rm pair 67` takes to be ready, or -1. */
 static int64_t pair_ms(void)
 {
 	int64_t t0 = k_uptime_get();
-	uint16_t dn;
 
 	zassert_ok(rm_pair_start(RADIANT_ACT_SHIFTING_DEVICE_TYPE, false));
-	while (k_uptime_get() - t0 < 45000) {
-		enum rm_state st = state(&dn);
-
-		if (st == RM_READY) {
-			return k_uptime_get() - t0;
-		}
-		if (st == RM_FAILED) {
-			break;
-		}
+	while (k_uptime_get() - t0 < 45000 && pair_end() == RM_PAIR_RUNS) {
 		slot();
+	}
+	if (pair_end() == RM_PAIR_JOINED) {
+		return k_uptime_get() - t0;
 	}
 	return -1;
 }
@@ -590,24 +597,182 @@ ZTEST(rm_radio, test_forget_out_of_range)
 	zassert_equal(radiant_act_used_slots(&comps[0].core), 1);
 }
 
-/* 20 pairings with one gear changer: `rm pair` over the old one (a pod with
- * several places forgets it first). Its table never fills. */
+/* 20 pairings with one gear changer: `rm pair` over the old one, also while the one
+ * before still leaves. Its table never fills, and a pod uses one place. */
 ZTEST(rm_radio, test_pairing_again_and_again)
 {
 	for (int i = 0; i < 20; i++) {
 		int64_t ms;
 		uint16_t dn;
 
-#if defined(CONFIG_REMOTE_MULTI)
-		rm_forget();
-		run_ms(1000);
-#endif
 		window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
 		ms = pair_ms();
 		(void)state(&dn);
 		zassert_true(ms >= 0, "pairing %d", i);
 		zassert_equal(dn, NEAR);
-		zassert_equal(radiant_act_used_slots(&comps[0].core), 1, "pairing %d", i);
-		run_ms(i % 2 == 0 ? 100 : 5000);
+		zassert_true(radiant_act_used_slots(&comps[0].core) <= 2u, "pairing %d", i);
+		if (i % 2 != 0) {
+			run_ms(5000);
+			zassert_equal(radiant_act_used_slots(&comps[0].core), 1, "pairing %d", i);
+		}
+	}
+	zassert_equal(rm_multi_free(rm_multi_lock()), RM_PLACES == 1u ? -ENOSPC : 1);
+	rm_unlock();
+}
+
+/* The new component pairs and only then the old one loses its slot; with nobody to
+ * pair with, the old one stays (owner ruling 119, 2026-12-23). */
+ZTEST(rm_radio, test_the_old_pairing_stays_until_the_new_one)
+{
+	uint8_t gear;
+	uint16_t dn;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	run_ms(5000);
+	zassert_equal(pair_ms(), -1, "no window anywhere");
+	run_ms(4000);
+	(void)state(&dn);
+	zassert_equal(dn, NEAR);
+	gear = comps[0].gc.gear;
+	tap();
+	run_ms(1000);
+	zassert_equal(comps[0].gc.gear, gear + 1u);
+#if !defined(CONFIG_REMOTE_MULTI)
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	window(&comps[1], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	(void)state(&dn);
+	zassert_equal(dn, FAR);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 1, "not yet");
+	run_ms(5000);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
+	gear = comps[1].gc.gear;
+	tap();
+	run_ms(1000);
+	zassert_equal(comps[1].gc.gear, gear + 1u);
+#endif
+}
+
+/* ── The buttons and the light (rm_buttons.c; tests/btn has their timing) ── */
+
+static const struct gpio_dt_spec sw[2] = {
+	GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios), GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios),
+};
+static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+
+static void keys(bool on)
+{
+	for (uint8_t i = 0; i < MIN(CONFIG_REMOTE_BUTTONS, 2); i++) {
+		zassert_ok(gpio_emul_input_set(sw[i].port, sw[i].pin, on ? 1 : 0));
 	}
 }
+
+/* How often the light comes on in `ms`, and whether it was ever off. */
+static int blinks(int64_t ms, bool *was_off)
+{
+	bool was = true;
+	int n = 0;
+
+	*was_off = false;
+	for (int64_t end = k_uptime_get() + ms; k_uptime_get() < end;) {
+		bool on = gpio_emul_output_get(led.port, led.pin) > 0;
+
+		*was_off = *was_off || !on;
+		n += on && !was ? 1 : 0;
+		was = on;
+		slot();
+	}
+	return n;
+}
+
+/* The first pairing by the lever's own buttons, and a second one over it. */
+ZTEST(rm_radio, test_buttons_pair)
+{
+	const int64_t over = CONFIG_REMOTE_BUTTONS == 1 ? 15000 : 3000;
+	bool off;
+	uint16_t dn;
+	int n;
+
+	comps[0].on_air = false;        /* one without a window is not asked twice */
+	comps[1].on_air = false;
+	keys(true);
+	run_ms(2900);
+	zassert_not_equal(pair_end(), RM_PAIR_RUNS);
+	run_ms(300);
+	zassert_equal(pair_end(), RM_PAIR_RUNS);
+	keys(false);
+	n = blinks(3000, &off);
+	zassert_within(n, 3, 1, "ready: a slow blink");
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	comps[0].on_air = true;
+	while (pair_end() == RM_PAIR_RUNS) {
+		slot();
+	}
+	zassert_equal(pair_end(), RM_PAIR_JOINED);
+	run_ms(200);
+	(void)blinks(3000, &off);
+	zassert_false(off, "joined: on");
+	run_ms(8000);
+	n = blinks(1000, &off);
+	zassert_equal(n, 0);
+	(void)state(&dn);
+	zassert_equal(dn, NEAR);
+
+	/* over it, and nobody there: the old one stays */
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	keys(true);
+	run_ms(over - 200);
+	zassert_not_equal(pair_end(), RM_PAIR_RUNS);
+	run_ms(500);
+	zassert_equal(pair_end(), RM_PAIR_RUNS);
+	keys(false);
+	while (pair_end() == RM_PAIR_RUNS) {
+		slot();
+	}
+	zassert_equal(pair_end(), RM_PAIR_FAILED);
+	n = blinks(2000, &off);
+	zassert_true(n >= 6, "failed: a fast blink");
+	(void)state(&dn);
+	zassert_equal(dn, NEAR);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 1);
+	run_ms(3000);
+}
+
+#if CONFIG_REMOTE_BUTTONS > 1
+/* 12 s: the light warns and the pairing the hold began has ended. Let go: nothing is
+ * forgotten. 15 s: forgotten, and the component frees the slot. */
+ZTEST(rm_radio, test_buttons_forget)
+{
+	bool off;
+	uint16_t dn;
+	int n;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	run_ms(12000);
+	keys(true);
+	run_ms(11800);
+	zassert_equal(pair_end(), RM_PAIR_RUNS);
+	run_ms(400);
+	zassert_equal(pair_end(), RM_PAIR_NONE);
+	n = blinks(2000, &off);
+	zassert_within(n, 4, 1, "warning");
+	keys(false);
+	run_ms(5000);
+	zassert_equal(state(&dn), RM_READY);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 1);
+	n = blinks(1000, &off);
+	zassert_equal(n, 0);
+
+	keys(true);
+	run_ms(14800);
+	zassert_equal(state(&dn), RM_READY);
+	run_ms(3000);
+	zassert_equal(state(&dn), RM_UNPAIRED);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
+	keys(false);
+	run_ms(3000);
+}
+#endif

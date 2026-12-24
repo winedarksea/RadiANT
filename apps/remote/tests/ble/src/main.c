@@ -34,6 +34,8 @@ static const struct rm_control CONTROLS[] = {
 };
 
 static const uint8_t LEVER_ADDR[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0xC6 };
+/* the component's, as the lever sees it */
+static uint8_t peer[RM_BLE_PEER_LEN] = { 1u, 0xC0 };
 
 static struct eq_glue g;
 static struct radiant_ble_ecomp e;
@@ -240,7 +242,7 @@ static int connect(void)
 	}
 	radiant_ble_ecomp_subscribe(&e, LINK, RADIANT_BLE_ECOMP_CHR_CP, true);
 	radiant_ble_ecomp_subscribe(&e, LINK, RADIANT_BLE_ECOMP_CHR_STATUS, true);
-	rm_ble_ready(&b, now, pairing);
+	rm_ble_ready(&b, now, pairing, peer);
 	return 0;
 }
 
@@ -283,6 +285,7 @@ static void before(void *f)
 
 	(void)f;
 	memset(&air, 0, sizeof(air));
+	peer[1] = 0xC0u;
 	now = 1000;
 	eq_glue_config(&eq_kind, &cfg);
 	cfg.has_ble = true;
@@ -523,6 +526,102 @@ ZTEST(rm_ble, test_pair_while_joining_cleans_up)
 	zassert_equal(b.state, RM_BLE_ADVERTISING);
 	zassert_equal(b.q_n, 0u, "nothing waits for the next link");
 	zassert_equal(air.requests, 0, "the old join never got to Request Control");
+}
+
+/* Joined, and called again, with nobody there: the old pairing stays, as it was
+ * stored, and works (owner ruling 119). Until 2026-12-23 the call forgot it. */
+ZTEST(rm_ble, test_a_call_that_fails_keeps_the_old_pairing)
+{
+	pair();
+	zassert_equal(b.pair_end, RM_BLE_PAIR_JOINED);
+	zassert_mem_equal(air.rec.peer, peer, sizeof(peer));
+	run(50);
+	(void)rm_ble_pair(&b, now);
+	zassert_equal(rm_ble_input(&b, now, 0, true), -ENOTCONN, "no input in a call");
+	run(100);
+	zassert_true(air.advertising && air.call);
+	run(RM_BLE_PAIR_MS);
+	zassert_false(air.advertising);
+	zassert_equal(b.pair_end, RM_BLE_PAIR_FAILED);
+	zassert_true(air.rec.joined && b.r.joined);
+	zassert_mem_equal(air.rec.peer, peer, sizeof(peer));
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_true(air.advertising && !air.call, "a press reconnects");
+	zassert_ok(connect());
+	run(200);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* The old component connects to its lever whenever it advertises, so in a call
+ * too: that link is ended, and the call goes on to its 30 s. */
+ZTEST(rm_ble, test_the_old_component_does_not_take_the_call)
+{
+	int requests;
+
+	pair();
+	run(50);
+	(void)rm_ble_pair(&b, now);
+	run(100);
+	requests = air.requests;
+	for (int i = 0; i < 5; i++) {
+		zassert_true(air.advertising && air.call, "%d", i);
+		air.advertising = false;
+		air.connected = true;
+		rm_ble_connected(&b, now);
+		radiant_ble_ecomp_connected(&e, LINK, LEVER_ADDR, true);
+		rm_ble_ready(&b, now, false, peer);
+		run(100);
+		zassert_false(air.connected);
+	}
+	zassert_equal(air.requests, requests, "never joined again");
+	zassert_equal(b.pair_end, RM_BLE_PAIR_RUNS);
+	zassert_true(air.rec.joined);
+}
+
+/* The new pairing is one write of the record: up to it the old one is stored, from
+ * it the new one. */
+ZTEST(rm_ble, test_a_new_pairing_replaces_the_old_in_one_write)
+{
+	uint8_t old[RM_BLE_PEER_LEN];
+	int persists;
+
+	pair();
+	run(50);
+	memcpy(old, peer, sizeof(old));
+	(void)rm_ble_pair(&b, now);
+	run(100);
+	persists = air.persists;
+	peer[1] = 0xC1u;
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(connect());
+	while (b.state != RM_BLE_READY) {
+		zassert_equal(air.persists, persists, "nothing stored before the join");
+		zassert_mem_equal(air.rec.peer, old, sizeof(old));
+		step();
+	}
+	zassert_equal(air.persists, persists + 1);
+	zassert_mem_equal(air.rec.peer, peer, sizeof(peer));
+	zassert_equal(b.pair_end, RM_BLE_PAIR_JOINED);
+	zassert_ok(tap(0));
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* The 12 s of a hold end the call, with nothing said and nothing replaced. */
+ZTEST(rm_ble, test_a_call_is_stopped)
+{
+	pair();
+	run(50);
+	(void)rm_ble_pair(&b, now);
+	run(100);
+	rm_ble_pair_stop(&b);
+	zassert_equal(b.pair_end, RM_BLE_PAIR_NONE);
+	zassert_false(air.advertising);
+	zassert_true(air.rec.joined);
+	rm_ble_forget(&b);
+	zassert_false(air.rec.joined || air.rec.have_peer);
 }
 
 /* The component lost the description: Request Control is refused, the

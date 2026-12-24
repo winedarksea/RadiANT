@@ -68,6 +68,7 @@ extern "C" {
 #define RM_RETRY_MS       300     /* a command with no answer goes again */
 #define RM_JOIN_STEPS     10u
 #define RM_LEAVE_MS       3000    /* rm_link_leave(): then without an answer */
+#define RM_JOIN_MS        30000   /* a new pairing's join: then it failed */
 
 /* A control: its id (0-15) and the function its maker gives it (16.1). */
 struct rm_control {
@@ -77,7 +78,8 @@ struct rm_control {
 
 #define RM_PAIRING_VERSION 1u
 
-/* What survives a power cycle. */
+/* What survives a power cycle. Records stored before 2026-12-23 end at `seq`; read
+ * them with zeros after that (RM_PAIRING_BASE_LEN). */
 struct rm_pairing {
 	uint8_t version;
 	uint8_t valid;
@@ -93,7 +95,12 @@ struct rm_pairing {
 	uint8_t w;
 	uint32_t generation;
 	uint8_t k_bcast[16];
+	/* Of rm_multi.h, set as the pairing is made: */
+	uint32_t seq;             /* counts pairings: the lowest is the oldest */
+	uint8_t place;            /* 1 + its place; 0: the record's own number */
 };
+
+#define RM_PAIRING_BASE_LEN offsetof(struct rm_pairing, seq)
 
 struct rm_io {
 	void *user;
@@ -102,8 +109,13 @@ struct rm_io {
 	int (*send_frame)(void *user, const uint8_t frame[8]);
 	/* A 24-byte page 32 command as a 3-packet burst. */
 	int (*send_burst)(void *user, const uint8_t burst[24]);
-	/* Store the pairing record (called with every change). May be NULL. */
-	void (*persist)(void *user, const struct rm_pairing *p);
+	/* Store the pairing record (called with every change): all of it or none, also
+	 * across a power loss. 0, or a negative errno. May be NULL. */
+	int (*persist)(void *user, const struct rm_pairing *p);
+	/* A new pairing is complete and about to be stored for the first time: set its
+	 * `seq` and `place`. True when it replaces another: then it counts only if it
+	 * could be stored, else it fails and the other stays. May be NULL. */
+	bool (*claim)(void *user, struct rm_pairing *p);
 };
 
 enum rm_state {
@@ -188,6 +200,7 @@ struct rm_link {
 	uint32_t step_counter;
 	int64_t step_t;
 	int64_t leave_t;         /* RM_LEAVING: since */
+	int64_t join_t;          /* RM_JOINING of a new pairing: since */
 	enum rm_left left;
 	bool first_rc_answered;
 	bool described;
@@ -284,8 +297,9 @@ void rm_link_forget(struct rm_link *l);
  * role may remove its own). The stored record goes at once, so a power loss
  * leaves this side unpaired; the key stays in RAM for the Remove Controller,
  * at most RM_LEAVE_MS (the channel stays open: rm_link_busy()). Then the state
- * is RM_UNPAIRED and `left` says how it went. Without a pairing it is
- * rm_link_forget(). From the call `p.valid` is 0; `p.devnum` and the rest of `p`
+ * is RM_UNPAIRED and `left` says how it went. A pairing that has its slot's key and
+ * did not get done is given up the same way: it may have a slot. Without either it
+ * is rm_link_forget(). From the call `p.valid` is 0; `p.devnum` and the rest of `p`
  * stay for the channel until the state leaves RM_LEAVING. Then they are gone, and
  * the caller closes the channel. */
 void rm_link_leave(struct rm_link *l, int64_t now);

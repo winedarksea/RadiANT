@@ -52,15 +52,13 @@ uint16_t rm_channel_period(const struct rm_pairing *p, uint16_t fallback)
 	return p->period != 0u ? p->period : fallback;
 }
 
-static void persist(struct rm_link *l)
+static int persist(struct rm_link *l)
 {
 	if (l->state == RM_LEAVING) {
-		return; /* the stored record is blank already, and stays so: with
-			 * its key gone no counter can come twice */
+		return 0; /* the stored record is blank already, and stays so: with
+			   * its key gone no counter can come twice */
 	}
-	if (l->io.persist != NULL) {
-		l->io.persist(l->io.user, &l->p);
-	}
+	return l->io.persist != NULL ? l->io.persist(l->io.user, &l->p) : 0;
 }
 
 /* ── The transmit queue ─────────────────────────────────────────────────── */
@@ -285,7 +283,7 @@ static int ctl_persist(void *user, uint32_t end)
 	struct rm_link *l = user;
 
 	l->p.counter_end = end;
-	persist(l);
+	(void)persist(l);
 	return 0;
 }
 
@@ -361,7 +359,7 @@ void rm_link_forget(struct rm_link *l)
 
 	clear(l);
 	if (stored) {
-		persist(l);
+		(void)persist(l);
 	}
 }
 
@@ -372,7 +370,7 @@ void rm_link_leave(struct rm_link *l, int64_t now)
 	if (l->state == RM_LEAVING) {
 		return;
 	}
-	if (l->p.valid == 0u || !l->ctl_ready) {
+	if (!l->ctl_ready) {
 		l->left = RM_LEFT_NOTHING;
 		rm_link_forget(l);
 		return;
@@ -397,7 +395,7 @@ void rm_link_leave(struct rm_link *l, int64_t now)
 	l->asked_session_t = 0;
 	l->leave_t = now;
 	if (l->io.persist != NULL) {
-		l->io.persist(l->io.user, &blank);
+		(void)l->io.persist(l->io.user, &blank);
 	}
 	l->p.valid = 0u;
 	l->state = RM_LEAVING;
@@ -604,10 +602,18 @@ static void join_step(struct rm_link *l, int64_t now)
 
 static void joined(struct rm_link *l)
 {
+	bool replaces = l->p.valid == 0u && l->io.claim != NULL &&
+			l->io.claim(l->io.user, &l->p);
+
 	l->state = RM_READY;
 	l->p.version = RM_PAIRING_VERSION;
 	l->p.valid = 1u;
-	persist(l);
+	if (persist(l) != 0 && replaces) {
+		/* the one it replaces is still stored, and would be back after a
+		 * reboot: it stays, and this one goes */
+		l->p.valid = 0u;
+		l->state = RM_FAILED;
+	}
 }
 
 static void join_result(struct rm_link *l, uint8_t state, uint8_t reason)
@@ -669,7 +675,7 @@ static void keep_root(void *user, const struct radiant_act_root *root)
 	l->p.generation = root->generation;
 	memcpy(l->p.k_bcast, root->k_bcast, sizeof(l->p.k_bcast));
 	if (l->p.valid) {
-		persist(l);
+		(void)persist(l);
 	}
 }
 
@@ -715,7 +721,7 @@ uint16_t rm_link_take_dropped(struct rm_link *l)
 	return devnum;
 }
 
-static void pairer_state(struct rm_link *l, enum radiant_act_pair_state st)
+static void pairer_state(struct rm_link *l, int64_t now, enum radiant_act_pair_state st)
 {
 	if (st == RADIANT_ACT_PAIRER_SEARCHING && l->state == RM_PAIRING &&
 	    l->p.devnum != 0u) {
@@ -742,6 +748,7 @@ static void pairer_state(struct rm_link *l, enum radiant_act_pair_state st)
 		l->plan_n = 1u;
 		l->plan_i = 0u;
 		l->step_out = false;
+		l->join_t = now;
 		l->state = RM_JOINING;
 	}
 }
@@ -772,7 +779,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 			l->p.have_session = 1u;
 			l->p.session_id = p48.session_id;
 			if (l->p.valid) {
-				persist(l);
+				(void)persist(l);
 			}
 			n_remake = drop_old_session(l, remake);
 			if (l->state == RM_READY) {
@@ -797,7 +804,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	if (l->pairer_on && len == 8u) {
-		pairer_state(l, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
+		pairer_state(l, now, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
 #endif
 	l->hear_t = now;
@@ -1009,7 +1016,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 	if (l->pairer_on) {
 		uint32_t period_ms = (uint32_t)l->p.period * 1000u / 32768u;
 
-		pairer_state(l, radiant_act_pairer_tick(&l->pairer, now));
+		pairer_state(l, now, radiant_act_pairer_tick(&l->pairer, now));
 		if (l->pairer_on && l->ctl_ready &&
 		    radiant_act_pairer_needs_root(&l->pairer, now, period_ms ? period_ms : 250u)) {
 			static const uint8_t rc_body[4] = {
@@ -1030,6 +1037,9 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 #endif
 	if (l->state == RM_LEAVING && now - l->leave_t >= RM_LEAVE_MS) {
 		leave_end(l, RM_LEFT_UNHEARD);
+	}
+	if (l->state == RM_JOINING && l->p.valid == 0u && now - l->join_t >= RM_JOIN_MS) {
+		l->state = RM_FAILED; /* confirmed, and then no answer any more */
 	}
 	if (l->state == RM_JOINING || l->state == RM_LEAVING ||
 	    (l->state == RM_READY && l->rejoin)) {

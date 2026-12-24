@@ -13,24 +13,38 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "rm_link.h"
+#include "rm_multi.h"
 
+/* Places for a pairing. */
+#if defined(CONFIG_REMOTE_MULTI)
+#define RM_PLACES ((uint8_t)CONFIG_REMOTE_LINKS)
+#else
+#define RM_PLACES ((uint8_t)1)
+#endif
+
+struct rm_multi *rm_multi_lock(void);
+/* The same mutex, and the link that says most: the one that pairs, else the pairing
+ * at place 0, else one that leaves. */
 struct rm_link *rm_lock(void);
 void rm_unlock(void);
 
 /* A control went down or up (index into the control list). */
 void rm_post_input(uint8_t index, bool pressed);
-/* Open a pairing with a component of `device_type` (`app`: an app window).
- * 0, or a negative errno. A pod with one pairing leaves the old one first, as
- * rm_forget() does, so its slot does not stay behind. One with several takes a free
- * place, or waits for one that is leaving; -ENOSPC when it is full. */
+/* Open a pairing with a component of `device_type` (`app`: an app window) for 30 s.
+ * 0, or a negative errno. Every pairing works on meanwhile. The new one takes an
+ * empty place, else that of the same component or of the oldest pairing, once it is
+ * complete (rm_multi.h). It waits for a pairing that is leaving. */
 int rm_pair_start(uint8_t device_type, bool app);
+/* Stop it. Nothing is replaced. */
+void rm_pair_stop(void);
 /* Forget the pairing (a pod: all of them), and ask the component to free the
  * slot, for at most RM_LEAVE_MS (rm_link_leave()). */
 void rm_forget(void);
-/* Wait until pairing `i` (0 without REMOTE_MULTI) has left, and how that ended.
+/* Forget the pairing at one place. */
+void rm_forget_one(uint8_t place);
+/* Wait until the pairing last forgotten at `place` has left, and how that ended.
  * May sleep; not from the rm thread. */
-enum rm_left rm_forget_wait(uint8_t i);
+enum rm_left rm_forget_wait(uint8_t place);
 uint8_t rm_controls(void);
 
 struct rm_radio_counts {
@@ -40,17 +54,20 @@ struct rm_radio_counts {
 	uint32_t excluded;     /* masters the pairer turned down */
 	uint32_t refused;      /* a send the radio refused */
 	uint32_t queue_full;
+	uint32_t pairings;     /* begun */
 	bool open;
 };
 const struct rm_radio_counts *rm_radio_counts(void);
 
 #if defined(CONFIG_REMOTE_MULTI)
-#include "rm_multi.h"
+/* main_multi.c: the pod's stored routes. */
+void rm_route_persist(void *user, const struct rm_route_record *r);
+#if defined(CONFIG_REMOTE_SETTINGS)
+#include <zephyr/settings/settings.h>
 
-/* The pod's pairings (rm_lock() is pairing 0 under the same mutex). */
-struct rm_multi *rm_multi_lock(void);
-/* Forget pairing `i` (rm_forget() forgets them all). */
-void rm_forget_one(uint8_t i);
+int rm_route_set(size_t len, settings_read_cb read_cb, void *cb_arg);
+const struct rm_route_record *rm_route_stored(void);
+#endif
 #endif
 
 #endif /* RM_APP_H_ */

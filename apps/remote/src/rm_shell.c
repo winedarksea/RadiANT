@@ -79,8 +79,12 @@ static void print_link(const struct shell *sh, const struct link_view *v)
 
 static void print_radio(const struct shell *sh)
 {
+	static const char *const ends[] = { "none", "runs", "joined", "failed" };
 	const struct rm_radio_counts *rc = rm_radio_counts();
+	uint8_t end = (uint8_t)rm_multi_lock()->pair_end;
 
+	rm_unlock();
+	shell_print(sh, "newest pairing attempt: %s", ends[end & 3u]);
 	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
 		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
 		    rc->refused, rc->queue_full);
@@ -90,6 +94,8 @@ static void print_radio(const struct shell *sh)
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
 	struct link_view links[RM_MULTI_MAX];
+	struct link_view fresh = { 0 };
+	bool pairing;
 	uint8_t gc_type[RM_MULTI_MAX];
 	struct {
 		uint8_t function;
@@ -108,8 +114,17 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	m = rm_multi_lock();
 	nlinks = MIN(m->n, (uint8_t)RM_MULTI_MAX);
 	for (uint8_t i = 0; i < nlinks; i++) {
+		const struct rm_link *l = rm_multi_at(m, i);
+
 		gc_type[i] = m->r.gc_type[i];
-		link_view(&m->link[i], &links[i]);
+		memset(&links[i], 0, sizeof(links[i])); /* unpaired */
+		if (l != NULL) {
+			link_view(l, &links[i]);
+		}
+	}
+	pairing = m->fresh != RM_LINK_NONE;
+	if (pairing) {
+		link_view(&m->link[m->fresh], &fresh);
 	}
 	nctrls = MIN(m->ncontrols, (uint8_t)RM_CONTROLS_MAX);
 	for (uint8_t c = 0; c < nctrls; c++) {
@@ -123,6 +138,10 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	for (uint8_t i = 0; i < nlinks; i++) {
 		shell_print(sh, "pairing %u (gear changer type %u):", i, gc_type[i]);
 		print_link(sh, &links[i]);
+	}
+	if (pairing) {
+		shell_print(sh, "new pairing:");
+		print_link(sh, &fresh);
 	}
 	for (uint8_t c = 0; c < nctrls; c++) {
 		shell_print(sh, "control %u fn 0x%02x: route %s -> %u", c, ctrls[c].function,

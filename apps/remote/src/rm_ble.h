@@ -21,6 +21,14 @@
  *   - The call: rm_ble_pair() asks io.advertise(pairing true) for 30 s.
  *     Bonded, a press asks io.advertise(pairing false): connectable,
  *     without the call; the component connects only to remotes it knows.
+ *   - One pairing replaces another (owner ruling 119, 2026-12-23): the old one's
+ *     bond and record stay until the new one's Request Control is answered.
+ *     Then one write of the record, with the new component's address, is the
+ *     change, and the glue removes every other bond, also after a power loss.
+ *     Until then a link on an old bond is ended and the call goes on: the old
+ *     component connects to its lever whenever it advertises. When the call
+ *     ends without a new pairing, the old one works as before. There is one
+ *     link, so no input goes during the call.
  *   - The join, once the glue has the link encrypted, the Control Point
  *     found and its indications on (rm_ble_ready()): a new bond describes
  *     the controls (records 0, 1.., 7) then sends Request Control; a
@@ -82,6 +90,8 @@ extern "C" {
 #endif
 
 #define RM_BLE_PAIR_MS       30000   /* the remote stays ready to pair (5.5) */
+#define RM_BLE_PAIR_JOIN_MS  10000   /* then a join under way has this long */
+#define RM_BLE_PEER_LEN      7u      /* an address type and an address */
 /* OWNER-PENDING: how long a bonded remote advertises after a press while
  * the component has not connected. 10 s covers a component scanning every
  * 2 s several times over; the press itself is dropped at its maximum age. */
@@ -116,6 +126,8 @@ struct rm_ble_record {
 			       * begins here */
 	uint8_t press_end[RM_CONTROLS_MAX]; /* each control's press ids
 					     * reserved end, likewise */
+	uint8_t have_peer;
+	uint8_t peer[RM_BLE_PEER_LEN]; /* the component joined */
 };
 
 /* A record stored before press_end: read as the first bytes, the rest 0.
@@ -123,6 +135,9 @@ struct rm_ble_record {
  * seq was stored only at the join; press ids begin at 0), as before the
  * fix; every later restart has. */
 #define RM_BLE_RECORD_BASE_LEN offsetof(struct rm_ble_record, press_end)
+/* One stored before the component's address: the same way. The glue learns it from
+ * the one bond there is, or at the next link. */
+#define RM_BLE_RECORD_NO_PEER_LEN offsetof(struct rm_ble_record, have_peer)
 
 struct rm_ble_io {
 	void *user;
@@ -143,6 +158,14 @@ enum rm_ble_state {
 	RM_BLE_JOINING,        /* the description and Request Control */
 	RM_BLE_READY,
 	RM_BLE_FAILED,         /* the join was refused; the link is ended */
+};
+
+/* The newest call. */
+enum rm_ble_pair_end {
+	RM_BLE_PAIR_NONE = 0,  /* none, or it was stopped */
+	RM_BLE_PAIR_RUNS,
+	RM_BLE_PAIR_JOINED,
+	RM_BLE_PAIR_FAILED,
 };
 
 struct rm_ble_item {
@@ -190,7 +213,8 @@ struct rm_ble {
 	uint32_t idle_ms;
 
 	bool pairing;            /* the call is on (or the bond is new) */
-	bool new_bond;
+	enum rm_ble_pair_end pair_end;
+	uint8_t peer[RM_BLE_PEER_LEN]; /* of this link */
 	int64_t pair_until;
 	int64_t adv_until;
 	int64_t last_input;
@@ -237,16 +261,19 @@ void rm_ble_init(struct rm_ble *b, const struct rm_ble_io *io,
 		 uint32_t identity, uint32_t idle_ms, const struct rm_ble_record *record);
 
 /* The remote's pairing action: the call for RM_BLE_PAIR_MS. A live link is
- * ended first (one component; the new bond replaces it). */
+ * ended first; its pairing stays until a new one is joined. */
 int rm_ble_pair(struct rm_ble *b, int64_t now);
+/* End the call. Nothing is replaced. */
+void rm_ble_pair_stop(struct rm_ble *b);
 /* Forget the join (the glue removes the bond). */
 void rm_ble_forget(struct rm_ble *b);
 
 /* The component connected (advertising stopped with it). */
 void rm_ble_connected(struct rm_ble *b, int64_t now);
 /* Encrypted, the Control Point found and subscribed: start the join.
- * `bonded_now`: the bond was made on this connection. */
-void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now);
+ * `bonded_now`: the bond was made on this connection, with `peer`. */
+void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now,
+		  const uint8_t peer[RM_BLE_PEER_LEN]);
 /* The outstanding write's ATT outcome. false: the component refused the
  * write at the ATT layer, so it did not run and may go again; a write the
  * link took down with it is not refused (its fate is unknown), and the glue

@@ -415,16 +415,25 @@ static void join_next(struct rm_ble *b, int64_t now)
 	send_head(b, now);
 }
 
+static void call_ended(struct rm_ble *b, enum rm_ble_pair_end end)
+{
+	if (b->pairing) {
+		b->pairing = false;
+		b->pair_end = end;
+	}
+}
+
 static void join_answer(struct rm_ble *b, int64_t now, uint8_t opcode, uint8_t result)
 {
 	if (opcode == RADIANT_ACT_OP_REQUEST_CONTROL) {
 		if (result == RADIANT_ACT_CP_SUCCESS) {
 			b->state = RM_BLE_READY;
-			b->pairing = false;
-			b->new_bond = false;
 			b->r.version = RM_BLE_RECORD_VERSION;
 			b->r.joined = 1u;
-			persist(b);
+			b->r.have_peer = 1u;
+			memcpy(b->r.peer, b->peer, sizeof(b->r.peer));
+			persist(b);     /* from here the new one, and only it */
+			call_ended(b, RM_BLE_PAIR_JOINED);
 			return;
 		}
 		if (!b->retried_described) {
@@ -443,6 +452,7 @@ static void join_answer(struct rm_ble *b, int64_t now, uint8_t opcode, uint8_t r
 		return;
 	}
 	/* refused: end the link; a new pairing is the rider's remedy */
+	call_ended(b, RM_BLE_PAIR_FAILED);
 	b->state = RM_BLE_FAILED;
 	filter(b, is_join, 0u);
 	b->io.disconnect(b->io.user);
@@ -569,13 +579,27 @@ int rm_ble_pair(struct rm_ble *b, int64_t now)
 		 * for the next link) */
 		link_ended(b);
 	}
-	b->r.joined = 0u;
-	b->r.described = 0u;
-	persist(b);
+	b->q_n = 0u;            /* nothing waits for a component that may change */
+	memset(b->down, 0, sizeof(b->down));
 	b->pairing = true;
+	b->pair_end = RM_BLE_PAIR_RUNS;
 	b->pair_until = now + RM_BLE_PAIR_MS;
 	b->state = RM_BLE_ADVERTISING;
 	return b->io.advertise(b->io.user, true);
+}
+
+void rm_ble_pair_stop(struct rm_ble *b)
+{
+	if (!b->pairing) {
+		return;
+	}
+	call_ended(b, RM_BLE_PAIR_NONE);
+	if (b->state == RM_BLE_ADVERTISING) {
+		b->io.stop_advertising(b->io.user);
+		b->state = RM_BLE_IDLE;
+	} else {
+		b->io.disconnect(b->io.user); /* it ends as a lost link does */
+	}
 }
 
 void rm_ble_forget(struct rm_ble *b)
@@ -586,12 +610,14 @@ void rm_ble_forget(struct rm_ble *b)
 		b->io.disconnect(b->io.user);
 	}
 	b->state = RM_BLE_IDLE;
-	b->pairing = false;
+	call_ended(b, RM_BLE_PAIR_NONE);
 	b->q_n = 0u;
 	b->out = false;
 	memset(b->down, 0, sizeof(b->down));
 	b->r.joined = 0u;
 	b->r.described = 0u;
+	b->r.have_peer = 0u;
+	memset(b->r.peer, 0, sizeof(b->r.peer));
 	persist(b);
 }
 
@@ -610,9 +636,17 @@ void rm_ble_connected(struct rm_ble *b, int64_t now)
 	b->resetting = false;
 }
 
-void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now)
+void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now,
+		  const uint8_t peer[RM_BLE_PEER_LEN])
 {
 	if (b->state != RM_BLE_CONNECTED) {
+		return;
+	}
+	memcpy(b->peer, peer, sizeof(b->peer));
+	if (b->pairing && !bonded_now) {
+		/* a component of an old bond, which connects to this lever
+		 * whenever it advertises: the call goes on without it */
+		b->io.disconnect(b->io.user);
 		return;
 	}
 	if (!bonded_now && !b->r.joined && !b->pairing) {
@@ -621,7 +655,6 @@ void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now)
 		b->io.disconnect(b->io.user);
 		return;
 	}
-	b->new_bond = bonded_now;
 	b->state = RM_BLE_JOINING;
 	/* a new bond, or a description the component may not hold: describe
 	 * first, and do not again; else Request Control, describing once if
@@ -719,11 +752,14 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 	}
 	link_ended(b);
 	b->state = RM_BLE_IDLE;
-	if (joining && b->pairing && now < b->pair_until && !b->r.joined) {
+	if (joining && b->pairing && now < b->pair_until) {
 		/* the pairing did not get through: the call goes on */
 		b->state = RM_BLE_ADVERTISING;
 		(void)b->io.advertise(b->io.user, true);
-	} else if (b->q_n != 0u && b->r.joined) {
+		return;
+	}
+	call_ended(b, RM_BLE_PAIR_FAILED);
+	if (b->q_n != 0u && b->r.joined) {
 		b->adv_until = now + RM_BLE_RECONNECT_MS;
 		b->state = RM_BLE_ADVERTISING;
 		(void)b->io.advertise(b->io.user, false);
@@ -791,8 +827,11 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 		if (b->pairing ? now >= b->pair_until : now >= b->adv_until) {
 			b->io.stop_advertising(b->io.user);
 			b->state = RM_BLE_IDLE;
-			b->pairing = false;
+			call_ended(b, RM_BLE_PAIR_FAILED);
 		}
+	} else if (b->pairing && now >= b->pair_until + RM_BLE_PAIR_JOIN_MS) {
+		b->pair_until = now;    /* once in that time */
+		b->io.disconnect(b->io.user);
 	}
 	/* inputs past their age are worth nothing; a late answer to one given
 	 * up while written is drained (the writes in flight, above). A press
