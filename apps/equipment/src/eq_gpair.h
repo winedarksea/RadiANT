@@ -120,6 +120,9 @@ extern "C" {
  * most EQ_GPAIR_STEP_TRIES times in all. */
 #define EQ_GPAIR_STEP_RETRY_MS 500
 #define EQ_GPAIR_STEP_TRIES    8u
+/* A command of the join that the front's radio did not acknowledge goes again after
+ * this. It is no try of the 8: the step's 4 s end it. */
+#define EQ_GPAIR_UNACKED_MS    50
 /* A step's maximum age covers all its tries: a retransmission carries the
  * age so far, and one past the maximum is refused *expired*. */
 #define EQ_GPAIR_STEP_MAX_AGE_MS 5000
@@ -241,6 +244,7 @@ struct eq_gpair {
 	uint8_t step;
 	bool step_out;
 	bool step_now;          /* refused by the radio: at the next page */
+	bool unacked;           /* not acknowledged: soon again (EQ_GPAIR_UNACKED_MS) */
 	uint32_t step_counter;
 	int64_t step_t;         /* the last try */
 	int64_t step_t0;        /* the first try */

@@ -693,6 +693,7 @@ static void next_step(struct eq_gpair *g, uint8_t step)
 	g->step = step;
 	g->step_out = false;
 	g->step_now = false;
+	g->unacked = false;
 	g->step_tries = 0;
 	g->step_procs = 0;
 	g->resend = false;
@@ -998,6 +999,14 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		return 0u;
 	}
 	if (g->pairing && g->state != EQ_GPAIR_JOINING && !g->rooming) {
+		if (g->pairer.state == RADIANT_ACT_PAIRER_RESULT && !g->have_session) {
+			/* the join needs page 48, and the front collects for 1 s
+			 * now (28.1.6): it is here when the slot is */
+			len = ask_session(g, now, out);
+			g->out = len != 0u;
+			g->out_pair = false;
+			return (uint8_t)len;
+		}
 		if (!radiant_act_pairer_next_reply(&g->pairer, out)) {
 			return 0u;
 		}
@@ -1031,7 +1040,8 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		return (uint8_t)len;
 	}
 	if (g->step_out) {
-		if (!g->step_now && now - g->step_t < retry_ms(g)) {
+		if (!g->step_now &&
+		    now - g->step_t < (g->unacked ? EQ_GPAIR_UNACKED_MS : retry_ms(g))) {
 			return 0u;
 		}
 		if (g->step_tries >= EQ_GPAIR_STEP_TRIES ||
@@ -1065,7 +1075,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		}
 		g->step_out = true;
 		g->step_procs++;
-		if (g->step_tries == 0u) {
+		if (g->step_procs == 1u) {
 			g->step_t0 = now; /* a new procedure is the same step */
 		}
 	}
@@ -1073,6 +1083,7 @@ uint8_t eq_gpair_take(struct eq_gpair *g, int64_t now, uint8_t out[24])
 		g->step_t = now;
 	}
 	g->step_now = false;
+	g->unacked = false;
 	g->step_tries++;
 	g->out = true;
 	g->out_pair = false;
@@ -1092,10 +1103,18 @@ void eq_gpair_sent(struct eq_gpair *g, int64_t now, bool ok)
 		radiant_act_pairer_acked(&g->pairer, now, ok);
 		pairer_moved(g, g->pairer.state, before);
 	}
-	/* a command not acknowledged goes again at its retry time */
+	/* a command not acknowledged goes again at its retry time, and in the join soon:
+	 * no answer to it is on its way */
 	if (g->out_step) {
 		g->out_step = false;
 		g->step_acks += ok ? 1u : 0u;
+		if (!ok && g->state == EQ_GPAIR_JOINING && g->step_out &&
+		    g->step_tries != 0u) {
+			g->step_tries--;
+			g->unacked = true;
+		}
+	} else if (!ok && !g->out_pair && running(g)) {
+		g->asked_t = 0;         /* page 48 was not asked for */
 	}
 }
 
@@ -1104,10 +1123,13 @@ void eq_gpair_refused(struct eq_gpair *g, int64_t now)
 	bool step = g->out && g->out_step;
 
 	eq_gpair_sent(g, now, false);
-	if (step && g->step_out && g->step_tries != 0u) {
+	if (step && g->step_out && (g->unacked || g->step_tries != 0u)) {
 		/* never on the air: no try, and the same bytes at the next slot.
 		 * The later tries keep their times */
-		g->step_tries--;
+		if (!g->unacked) {
+			g->step_tries--;
+		}
+		g->unacked = false;
 		g->step_now = true;
 	}
 }

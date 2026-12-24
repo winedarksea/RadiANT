@@ -862,7 +862,7 @@ ZTEST(eq_gpair, test_a_step_has_4_s_from_its_first_try)
 	join_begins();
 	air(3300, false);
 	zassert_equal(gp.state, EQ_GPAIR_JOINING);
-	zassert_equal(gp.step_tries, 7u);
+	zassert_true(gp.step_procs >= 2u, "past the 2.52 s of the first");
 	quiet(900);
 	zassert_equal(gp.state, EQ_GPAIR_FAILED, "state %s",
 		      eq_gpair_state_name(gp.state));
