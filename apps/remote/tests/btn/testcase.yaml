@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The rules of a lever's buttons (rm_btn.c, eq_hold.c). Reached by the ztest job's
+# `-T app/apps/remote/tests`.
+tests:
+  remote.btn:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - remote
