@@ -87,7 +87,12 @@ static int reset(bool resume)
 	rc = eq_glue_forget(g, eq_now(), resume);
 	eq_unlock();
 	if (rc != 0 && !resume) {
-		(void)mark(false);
+		if (mark(false) != 0) {
+			unfinished_set(true);   /* the next start removes them all */
+			LOG_ERR("reset of the pairings: not written (%d), the next start "
+				"does it", rc);
+			return rc;
+		}
 		LOG_ERR("reset of the pairings failed (%d), every slot stays", rc);
 		return rc;
 	}

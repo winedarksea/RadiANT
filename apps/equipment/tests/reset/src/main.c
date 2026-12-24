@@ -461,6 +461,33 @@ ZTEST(eq_reset, test_start_that_cannot_write)
 	}
 }
 
+/* Neither the root nor the end of the mark can be written: every slot is there, but
+ * the next start removes them, so nothing pairs meanwhile. */
+ZTEST(eq_reset, test_mark_that_cannot_go)
+{
+	for (int how = 0; how < 2; how++) {
+		full();
+		fail_from = writes + 1;
+		zassert_equal(eq_reset(false), -EIO);
+		zassert_true(all_there());
+		zassert_true(find("eq/reset") >= 0, "the mark stands");
+		zassert_equal(radiant_act_open_window(&glue.core, eq_now(),
+						      RADIANT_ACT_WINDOW_REMOTE,
+						      RADIANT_ACT_LOCAL), -EIO);
+		fail_from = -1;
+		if (how == 0) {
+			zassert_ok(eq_reset(false), "asked for again");
+		} else {
+			boot();
+			zassert_ok(eq_reset_finish());
+		}
+		zassert_true(all_gone());
+		zassert_ok(radiant_act_open_window(&glue.core, eq_now(),
+						   RADIANT_ACT_WINDOW_REMOTE,
+						   RADIANT_ACT_LOCAL));
+	}
+}
+
 ZTEST(eq_reset, test_refused_in_use)
 {
 	full();

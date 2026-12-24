@@ -70,8 +70,9 @@ static enum eq_light pairing_light(void)
 						   : EQ_LIGHT_OFF;
 }
 
-/* What this hold began, and what the 7 s end: a window or a grouping that the shell
- * or an app opened before it, or since, goes on. */
+/* What this hold began, and what the 7 s end. The button wins over an open window of
+ * the other type, which its own replaces; one of its own type, or a grouping, that was
+ * under way before the hold goes on, and so does one that began since. */
 static bool began;
 static uint8_t began_window;            /* CLOSED: a grouping, not a window */
 static radiant_act_ms_t began_until;    /* that window's end, which names it */
