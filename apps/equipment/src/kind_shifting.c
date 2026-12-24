@@ -375,9 +375,11 @@ static uint8_t up_blk[16];
 static bool up_busy;
 static bool up_blk1_pending;
 static int64_t up_t;
-/* An upstream message whose end never came (an event lost to a full
- * queue, a block the radio would not take): given up after this. */
-#define UP_STUCK_MS 1000
+/* An upstream message with no end after this long with the primary heard (a block
+ * the radio would not take): the channel closes. Longer than every try of a burst at
+ * 8190 counts. A second message before the first one's end would take that end for
+ * its own. */
+#define UP_STUCK_MS 3000
 
 /* The lock changed: store it (or delete it), and after an unlock (or the
  * skipped rears let go) close the channel, which reopens searching for any
@@ -485,6 +487,7 @@ static void lst_found(void)
 		lst_n.found++;
 		lst_n.run = 0u;
 		lst_tracking = true;
+		up_t = k_uptime_get();  /* a message held meanwhile goes out now */
 		lst_skip_begin();
 	}
 }
@@ -916,10 +919,12 @@ static void mem_reply(void)
 	bool have;
 	int rc;
 
-	if (up_busy && k_uptime_get() - up_t > UP_STUCK_MS) {
-		mem_done(false);
-	}
 	if (up_busy) {
+		if (k_uptime_get() - up_t > UP_STUCK_MS) {
+			up_t = k_uptime_get();
+			lst_want = lst_period;
+			(void)radiant_ant_channel_close(LST_CH); /* LST_CLOSED ends it */
+		}
 		return;
 	}
 	g = eq_lock();
@@ -1025,8 +1030,9 @@ static void lst_fn(struct k_work *w)
 		switch (e.what) {
 		case LST_CLOSED:
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK)
-			/* a message with the radio stays its own until its
-			 * TX_FAILED (or UP_STUCK_MS) */
+			/* the end of a message with the radio comes before the
+			 * close: one that still waits has none to come */
+			mem_done(false);
 			mem_synced();
 			eq_fwd_pace_closed(&lst_pace);
 #endif
@@ -2780,6 +2786,7 @@ static void gp_fn(struct k_work *w)
 #if defined(CONFIG_EQUIPMENT_SHIFTING_PAIR_TEST)
 static uint8_t gp_test;         /* EQ_GPAIR_TEST_*, for the next one */
 #endif
+static uint32_t gp_starts;      /* names a grouping, for the button */
 
 /* The rear's button (`eq gear pair`): confirm stationary, hold the old
  * grouping's link, and start. */
@@ -2827,6 +2834,7 @@ static int gp_start(void)
 	rc = eq_gpair_start(&gp, now, scalar, radiant_act_activity(&g->core),
 			    fwd_have ? &old : NULL, fwd_persist, NULL);
 	if (rc == 0) {
+		gp_starts++;
 		gp_left_load(&left, false);
 		eq_gpair_leftovers(&gp, left.rec, left.n, gp_left_store, NULL);
 		radiant_sec_wipe(&left, sizeof(left));
@@ -2852,14 +2860,24 @@ static int gp_start(void)
 	return rc;
 }
 
-/* The rear's button: group, or stop that as `eq gear pair stop` does. */
+/* The rear's button: group, or stop that grouping (not a later one from the shell)
+ * as `eq gear pair stop` does. */
 static int gp_button(bool start)
 {
+	static uint32_t mine;
+
 	if (start) {
-		return gp_start();      /* -EALREADY: one is under way */
+		int rc = gp_start();    /* -EALREADY: one is under way */
+
+		if (rc == 0) {
+			mine = gp_starts;
+		}
+		return rc;
 	}
 	(void)eq_lock();
-	eq_gpair_cancel(&gp);
+	if (gp_starts == mine) {
+		eq_gpair_cancel(&gp);
+	}
 	eq_unlock();
 	(void)k_work_submit(&gp_work);
 	return 0;

@@ -304,7 +304,64 @@ ZTEST(eq_queue, test_an_answer_ends_and_a_rear_is_lost)
 	k_msleep(50);
 	zassert_true(lst_tracking, "heard again");
 }
+
+/* A message that goes up and has no end for 3 s: no other goes up, or it would take
+ * the late end for its own. The channel closes, and that is the way out. */
+ZTEST(eq_queue, test_a_late_end_is_nobody_elses)
+{
+	for (int how = 0; how < 2; how++) {
+		int shut;
+		int was;
+
+		closed_while_busy(LST_CH, 1);   /* heard: it opens at 273 counts */
+		pages(LST_CH, 1);
+		k_msleep(50);
+		shut = closes[LST_CH];
+		was = opens[LST_CH];
+		up_busy = true;
+		up_t = k_uptime_get();
+		/* held while the rear is gone: it goes when that is back */
+		lst_tracking = false;
+		k_msleep(UP_STUCK_MS + 1000);
+		pages(LST_CH, 1);
+		k_msleep(50);
+		zassert_true(up_busy);
+		zassert_equal(closes[LST_CH], shut);
+
+		k_msleep(UP_STUCK_MS);
+		pages(LST_CH, 3);
+		k_msleep(50);
+		zassert_true(up_busy, "it still waits for its end");
+		zassert_equal(closes[LST_CH], shut + 1);
+		if (how == 1) {
+			event(LST_CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+		}
+		event(LST_CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED);
+		k_msleep(300);
+		zassert_false(up_busy);
+		zassert_equal(opens[LST_CH], was + 1);
+	}
+}
 #else
+/* The 7 s of a hold end the grouping that this hold began, not a later one. */
+ZTEST(eq_queue, test_the_button_stops_its_own_grouping)
+{
+	zassert_ok(gp_button(true));
+	zassert_equal(gp_button(true), -EALREADY);
+	(void)gp_button(false);
+	k_msleep(300);
+	zassert_false(gp_busy());
+	zassert_ok(gp_start());
+	(void)gp_button(false);
+	k_msleep(300);
+	zassert_true(gp_busy(), "the shell's");
+	(void)eq_lock();
+	eq_gpair_cancel(&gp);
+	eq_unlock();
+	(void)k_work_submit(&gp_work);
+	k_msleep(300);
+}
+
 ZTEST(eq_queue, test_search_channel_of_a_grouping_ends)
 {
 	for (int n = 0; n < 40; n++) {
