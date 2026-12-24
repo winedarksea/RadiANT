@@ -3532,6 +3532,10 @@ class Component:
             self._remove_slot(index, cause=2)
         else:
             index = self.slots.index(None)
+        # the answers that wait are the last holder's, under its key
+        kept = [q for q in self.tagged_q if q[0] != index]
+        self.tagged_q.clear()
+        self.tagged_q.extend(kept)
         slot = Slot(index, role, transport, route, k_slot, address, identity)
         slot.last_used = self.now
         if slot.k_slot:

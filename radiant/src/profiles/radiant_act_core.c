@@ -176,6 +176,25 @@ static void tag_push(struct radiant_act_core *c, uint8_t slot, uint32_t counter,
 	e->counter = counter;
 }
 
+/* The answers that wait for `slot` go: they are the last holder's, and would go out
+ * under the key of the next. */
+static void tag_drop(struct radiant_act_core *c, uint8_t slot)
+{
+	uint16_t n = c->tagged_q.n;
+	uint16_t kept = 0;
+
+	for (uint16_t i = 0; i < n; i++) {
+		const struct radiant_act_queued *e =
+			q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, i);
+
+		if (e->slot != slot) {
+			*q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, kept) = *e;
+			kept++;
+		}
+	}
+	c->tagged_q.n = kept;
+}
+
 static void status_push(struct radiant_act_core *c, const uint8_t page[8])
 {
 	struct radiant_act_queued *e = STATUS_PUSH(c);
@@ -1657,6 +1676,7 @@ static int add_slot(struct radiant_act_core *c, uint8_t role, uint8_t transport,
 			}
 		}
 	}
+	tag_drop(c, index);
 	s = &c->slots[index];
 	memset(s, 0, sizeof(*s));
 	s->used = true;

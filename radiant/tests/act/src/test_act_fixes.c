@@ -1116,9 +1116,12 @@ ZTEST(act_fixes, test_own_removal_is_answered_again)
 		zassert_false(next_tagged(12, &again));
 	}
 
-	/* the place is another's */
+	/* the place is another's, while an answer to the one that left waits */
+	zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
+	zassert_equal(f.core.tagged_q.n, 1u);
 	zassert_equal(radiant_act_pair_radiant(&f.core, f.now, K_A, RADIANT_ACT_ROUTE_APP,
 					       RADIANT_ACT_ROLE_RIDER, false), b);
+	zassert_false(next_tagged(12, &again), "not under the new key");
 	zassert_is_null(radiant_act_radiant_receive(&f.core, f.now, burst, 24));
 	zassert_false(next_tagged(12, &again));
 }
