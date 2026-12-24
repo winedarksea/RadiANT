@@ -143,6 +143,8 @@ void rm_multi_forget(struct rm_multi *m, uint8_t i);
 /* The same, and its component is asked to free the slot (rm_link_leave());
  * the place is free for a new pairing once that has ended. */
 void rm_multi_leave(struct rm_multi *m, uint8_t i, int64_t now);
+/* A pairing that is leaving, and so free in RM_LEAVE_MS at most, or -ENOSPC. */
+int rm_multi_leaving(const struct rm_multi *m);
 
 void rm_multi_tick(struct rm_multi *m, int64_t now);
 

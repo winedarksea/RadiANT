@@ -215,6 +215,16 @@ int rm_multi_free(const struct rm_multi *m)
 	return -ENOSPC;
 }
 
+int rm_multi_leaving(const struct rm_multi *m)
+{
+	for (uint8_t i = 0; i < m->n; i++) {
+		if (m->link[i].state == RM_LEAVING) {
+			return i;
+		}
+	}
+	return -ENOSPC;
+}
+
 static void drop_learned(struct rm_multi *m, uint8_t i)
 {
 	for (uint8_t c = 0; c < RM_CONTROLS_MAX; c++) {

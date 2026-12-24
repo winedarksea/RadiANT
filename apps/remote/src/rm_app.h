@@ -22,7 +22,8 @@ void rm_unlock(void);
 void rm_post_input(uint8_t index, bool pressed);
 /* Open a pairing with a component of `device_type` (`app`: an app window).
  * 0, or a negative errno. A pod with one pairing leaves the old one first, as
- * rm_forget() does, so its slot does not stay behind. */
+ * rm_forget() does, so its slot does not stay behind. One with several takes a free
+ * place, or waits for one that is leaving; -ENOSPC when it is full. */
 int rm_pair_start(uint8_t device_type, bool app);
 /* Forget the pairing (a pod: all of them), and ask the component to free the
  * slot, for at most RM_LEAVE_MS (rm_link_leave()). */

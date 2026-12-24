@@ -367,6 +367,7 @@ ZTEST(rm_multi, test_leave_one)
 	rm_multi_leave(&m, 1, now);
 	zassert_equal(m.link[1].state, RM_LEAVING);
 	zassert_equal(rm_multi_free(&m), -ENOSPC);
+	zassert_equal(rm_multi_leaving(&m), 1, "soon");
 	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
 	hear_decl16(1, RM_GC_FRONT);
 	zassert_equal(m.r.gc_type[1], RM_GC_UNKNOWN);
@@ -376,5 +377,6 @@ ZTEST(rm_multi, test_leave_one)
 	rm_multi_tick(&m, now);
 	zassert_equal(m.link[1].left, RM_LEFT_UNHEARD);
 	zassert_equal(rm_multi_free(&m), 1);
+	zassert_equal(rm_multi_leaving(&m), -ENOSPC);
 	zassert_equal(m.link[0].state, RM_READY);
 }

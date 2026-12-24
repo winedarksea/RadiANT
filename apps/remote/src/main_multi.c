@@ -498,6 +498,50 @@ static void reopen(uint8_t ch)
 	post(&e);
 }
 
+#if defined(CONFIG_RADIANT_SEC_X25519)
+/* A pairing that waits for the place `ch` to be left (at most RM_LEAVE_MS). Under
+ * the link mutex. */
+static struct {
+	bool have;
+	bool app;
+	uint8_t ch;
+	uint8_t device_type;
+	uint8_t scalar[32];
+} next_pair;
+
+static int pair_now(uint8_t ch, const uint8_t scalar[32], uint8_t device_type, bool app)
+{
+	multi.r.gc_type[ch] = RM_GC_UNKNOWN;
+	chans[ch].n_excluded = 0u;
+	return rm_link_pair(&multi.link[ch], k_uptime_get(),
+			    app ? RADIANT_ACT_WINDOW_APP : RADIANT_ACT_WINDOW_REMOTE, 0u,
+			    scalar, device_type,
+			    rm_period_for(device_type, CONFIG_REMOTE_PERIOD));
+}
+#endif
+
+/* Pairing `ch` has left: a pairing that waited for its place begins. In the rm
+ * thread, under the link mutex. */
+static void has_left(uint8_t ch)
+{
+	LOG_INF("remote: pairing %u forgotten%s", ch,
+		multi.link[ch].left == RM_LEFT_FREED ? ", the component freed its slot"
+						     : ", the component did not confirm");
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	if (next_pair.have && next_pair.ch == ch) {
+		int rc = pair_now(ch, next_pair.scalar, next_pair.device_type, next_pair.app);
+
+		memset(&next_pair, 0, sizeof(next_pair));
+		if (rc != 0) {
+			LOG_ERR("pair: %d", rc);
+		}
+	}
+#endif
+	if (chans[ch].open && !chans[ch].closing) {
+		channel_close(ch); /* its number is gone */
+	}
+}
+
 int rm_pair_start(uint8_t device_type, bool app)
 {
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -519,14 +563,17 @@ int rm_pair_start(uint8_t device_type, bool app)
 	/* A free pairing: a full pod refuses, it never drops one. */
 	i = rm_multi_free(&multi);
 	if (i >= 0) {
-		rc = rm_link_pair(&multi.link[i], k_uptime_get(),
-				  app ? RADIANT_ACT_WINDOW_APP : RADIANT_ACT_WINDOW_REMOTE, 0u,
-				  scalar, device_type,
-				  rm_period_for(device_type, CONFIG_REMOTE_PERIOD));
-		multi.r.gc_type[i] = RM_GC_UNKNOWN;
-		chans[i].n_excluded = 0u;
+		rc = pair_now((uint8_t)i, scalar, device_type, app);
 	} else {
-		rc = i;
+		rc = rm_multi_leaving(&multi);
+		if (rc >= 0) {
+			next_pair.have = true;
+			next_pair.app = app;
+			next_pair.ch = (uint8_t)rc;
+			next_pair.device_type = device_type;
+			memcpy(next_pair.scalar, scalar, sizeof(scalar));
+			rc = 0;
+		}
 	}
 	rm_unlock();
 	memset(scalar, 0, sizeof(scalar));
@@ -547,6 +594,11 @@ void rm_forget_one(uint8_t i)
 		return;
 	}
 	(void)rm_multi_lock();
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	if (next_pair.ch == i) {
+		memset(&next_pair, 0, sizeof(next_pair));
+	}
+#endif
 	rm_multi_leave(&multi, i, k_uptime_get());
 	if (multi.link[i].state != RM_LEAVING) {
 		reopen(i);
@@ -762,13 +814,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 		rm_multi_tick(&multi, now);
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
 			if (leaving[ch] && multi.link[ch].state != RM_LEAVING) {
-				LOG_INF("remote: pairing %u forgotten%s", ch,
-					multi.link[ch].left == RM_LEFT_FREED
-						? ", the component freed its slot"
-						: ", the component did not confirm");
-				if (chans[ch].open && !chans[ch].closing) {
-					channel_close(ch); /* its number is gone */
-				}
+				has_left(ch);
 			}
 			leave_dropped(ch);
 			want[ch] = rm_link_busy(&multi.link[ch]) || now < chans[ch].linger_until;
