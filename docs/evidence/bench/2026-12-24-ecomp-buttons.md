@@ -64,12 +64,14 @@ no answer at all) showed no gain. Counting every answer does:
 | Answers the lever heard, 24 presses | 36, 34, 38 | 69, 65, 70 |
 | Forwarded front shifts | 88 of 90 | 89 of 90 |
 | Their median | 144 ms | 143 ms |
+| The same with the rear in standby | 69 of 70 (the day before) | 85 of 85 |
+| Their median | about 520 ms | about 450 ms |
 | Lever paired | 76 of 80 | 79 of 80 |
 | Failed tries of its key frames in those 80 | 73 | 42 |
 | The two gear changers grouped | | 6 of 6 |
 
-With the front switched off, the lever hears 67. The three forwarded shifts that are
-missing are each the first press of a run, which finds the gear.
+With the front switched off, the lever hears 67. The three forwarded shifts awake that
+are missing are each the first press of a run, which finds the gear.
 
 ## Four tries of a key frame
 
