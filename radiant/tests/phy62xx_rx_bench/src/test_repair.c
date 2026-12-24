@@ -406,8 +406,16 @@ ZTEST(rxb_repair, test_the_rate_of_wrong_values)
 		zassert_within((int)(t[m].right_clean / (t[m].n / 1000u)), 850, 30,
 			       "%s: %u of %u clean", name[m], t[m].right_clean, t[m].n);
 	}
-	/* Independent errors: under 1 wrong heart rate in 50000 frames. */
-	zassert_true(t[0].wrong_hr <= t[0].n / 50000u + 3u);
+	/* Wrong heart rates. This seed gives 0, 0 and 2 in 400,000; the README's
+	 * 20 million give 10, 12 and 107, so 0.2, 0.24 and 2.1 are expected here.
+	 * The limits are 2, 2 and 7 (22, 22 and 203 in 20 million): twice the
+	 * rate, and enough that another seed fails about once in 200. */
+	for (uint32_t m = 0u; m < 3u; m++) {
+		uint32_t max = m == 2u ? t[m].n / 100000u + 3u : t[m].n / 1000000u + 2u;
+
+		zassert_true(t[m].wrong_hr <= max, "%s: %u wrong heart rates, at most %u",
+			     name[m], t[m].wrong_hr, max);
+	}
 	/* Three bits: measured 1 in 241 over these 13 bytes. Not the 1 in 341 of
 	 * radiant_crc_repair.h, which takes the syndromes as evenly spread. */
 	zassert_true(t[4].wrong_repaired <= t[4].n / 200u);

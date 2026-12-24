@@ -5,6 +5,7 @@ image must agree on, and the A/B and wrong-value analysis on made-up runs."""
 import contextlib
 import io
 import json
+import math
 import random
 import re
 import struct
@@ -28,8 +29,8 @@ from rx_settings import SETTINGS  # noqa: E402
 GOLDEN_NULL = bytes.fromhex("898C838881 8D8482 8A858B80808C8882 8B8A89848D838581".replace(" ", ""))
 GOLDEN_BLE = bytes.fromhex("8B8D8A898C88 8A898D8C888B".replace(" ", ""))
 
-STATUS = ("RXSTATUS run=0 windows=3 differs=0 lost_lines=0 collisions=0 arm_late=0 arm_busy=0 "
-          "search_ms=0")
+STATUS = ("RXSTATUS run=0 windows={} delivered={} differs=0 lost_lines=0 regs_changed=0 "
+          "engine_lost=0 late=0 unused_stack=900 collisions=0 arm_late=0 arm_busy=0 search_ms=0")
 CLEAN_LINE = "W 12 3 C 0012d687 78010a04ff0000140114507fb6 -61 -12 40 -"
 
 
@@ -37,6 +38,12 @@ def line(n, setting, outcome, t_us, payload, fixed=None):
     raw = "-" if outcome in "NU" else (b"\x78\x01\x0a" + payload + b"\x7f\xb6").hex()
     return (f"W {n} {setting} {outcome} {t_us & 0xFFFFFFFF:08x} {raw} -61 -12 40 "
             + (fixed.hex() if outcome == "R" else "-"))
+
+
+def status_of(lines, locks=1):
+    """main.c's counters for these lines: a frame ends each search."""
+    ws = [w for w in (pc.parse_window(x) for _, x in lines) if w]
+    return STATUS.format(len(ws), sum(w.outcome in "CR" for w in ws) + locks)
 
 
 def recording(rate, seed=1, blocks=200, stick_hears=0.93, wrong=(), settings=(6, 7), planned=2):
@@ -63,7 +70,7 @@ def recording(rate, seed=1, blocks=200, stick_hears=0.93, wrong=(), settings=(6,
     return {"args": {"dev": 8265, "type": 0x78, "period": 8070, "seed": seed,
                      "planned": planned},
             "started": t0, "stopped": t0 + len(dealt) * 8070 / 32768, "cut_short": None, "block": block, "dropped": [],
-            "regs": {}, "rxstatus": [STATUS],
+            "regs": {}, "rxstatus": [status_of(lines)],
             "lines": lines, "stick": stick}
 
 
@@ -145,6 +152,13 @@ class Analysis(unittest.TestCase):
                 rc = ab.analyse(paths)
         return rc, out.getvalue()
 
+    def counting(self, d, name, value):
+        """The recording, with another value of one of its final counters."""
+        return {**d, "rxstatus": [re.sub(rf"\b{name}=\d+", f"{name}={value}", d["rxstatus"][0])]}
+
+    def usable(self, d, a, b):
+        return sum(pc.parse_window(x).outcome in "CR" for _, x in d["lines"][a:b])
+
     def row(self, text, name):
         return next(x for x in text.splitlines() if x.strip().startswith(name))
 
@@ -189,6 +203,17 @@ class Analysis(unittest.TestCase):
         # Uneven blocks, against every way counted by hand: 1/4 * 1/3 * 1.
         uneven = [one, one[:3], [(1, 1), (0, 1)]]
         self.assertAlmostEqual(1 / 12, ab.compare_settings(uneven)[1].p)
+
+    def test_the_chance_of_many_blocks(self):
+        # One of four usable in each block, the setting's as often as dealing
+        # gives: about even. Past 1030 blocks a float cannot hold the counts.
+        hit, miss = [(1, 1), (0, 0), (0, 0), (0, 0)], [(1, 0), (0, 1), (0, 0), (0, 0)]
+        for n in (100, 1040, 4000):
+            p = ab.compare_settings([hit, miss, miss, miss] * (n // 4))[1].p
+            self.assertTrue(0.5 < p < 0.55, (n, p))
+        # Against the same sum in floats, while those still can.
+        want = sum(math.comb(100, i) * 0.25 ** i * 0.75 ** (100 - i) for i in range(35, 101))
+        self.assertAlmostEqual(want, ab.compare_settings([hit] * 35 + [miss] * 65)[1].p, 12)
 
     def test_dead_settings_do_not_hide_a_better_one(self):
         rng, hits = random.Random(6), 0
@@ -263,7 +288,7 @@ class Analysis(unittest.TestCase):
     def test_slots_without_a_window_are_in_the_goals_share(self):
         d = recording({0: 1.0, 6: 1.0, 7: 1.0}, 6, blocks=100)
         d["stopped"] += 125 * 8070 / 32768        # 500 windows in 625 slots
-        d["rxstatus"] = [STATUS.replace("collisions=0", "collisions=25")
+        d["rxstatus"] = [d["rxstatus"][0].replace("collisions=0", "collisions=25")
                          .replace("arm_late=0", "arm_late=4").replace("search_ms=0", "search_ms=24600")]
         _, text = self.run_on(d)
         self.assertIn("with repair 100.0 % while locked", text)
@@ -281,10 +306,22 @@ class Analysis(unittest.TestCase):
 
     def test_the_ends_the_stick_did_not_hear_are_counted_apart(self):
         d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4, stick_hears=1.0)
-        d["stick"] = d["stick"][4:-4]
+        accepted = sum(w.outcome in "CR" for _, w in ab.windows(d)[0])
+        first = next(i for i in range(1, 9) if self.usable(d, 0, i) == 2)
+        d["stick"] = d["stick"][first:]
         rc, text = self.run_on(d)
         self.assertEqual(0, rc, text)
-        self.assertRegex(text, r"[4-8] outside the stick's recording")
+        self.assertIn(f"PASS: no wrong heart rate in {accepted - 2} accepted frames; "
+                      "2 more outside the stick's recording", text)
+
+    def test_more_than_three_the_stick_was_not_there_for_is_not_a_pass(self):
+        for n, want in ((3, 0), (4, 2)):
+            d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4, stick_hears=1.0)
+            first = next(i for i in range(1, 9) if self.usable(d, 0, i) == n)
+            d["stick"] = d["stick"][first:]
+            rc, text = self.run_on(d)
+            self.assertEqual(want, rc, text)
+        self.assertIn("4 frames of 0.json are outside the stick's recording", text)
 
     def test_a_stick_that_stopped_early_is_not_a_pass(self):
         d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4, stick_hears=1.0)
@@ -294,10 +331,57 @@ class Analysis(unittest.TestCase):
 
     def test_a_delivered_payload_that_differs_makes_the_run_suspect(self):
         d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4)
-        d["rxstatus"] = [STATUS.replace("differs=0", "differs=1")]
-        rc, text = self.run_on(d)
+        rc, text = self.run_on(self.counting(d, "differs", 1))
         self.assertEqual(2, rc, text)
         self.assertIn("SUSPECT", text)
+
+    def test_a_lost_line_may_have_held_a_wrong_heart_rate(self):
+        d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4, wrong=(500,))
+        self.assertEqual(1, self.run_on(d)[0])
+        whole = d["lines"][500]
+        for left, why in ((None, "1 of 1000 windows without a line"),
+                          ([whole[0], whole[1][:-3]], "1 cut lines"),
+                          ([whole[0], whole[1][9:]], "1 of 1000 windows without a line")):
+            d["lines"][500:501] = [left] if left else []
+            rc, text = self.run_on(d)
+            self.assertEqual(2, rc, text)
+            self.assertIn("SUSPECT: " + why, text)
+            d["lines"][500:501 if left else 500] = [whole]
+
+    def test_the_last_window_without_a_line_shows(self):
+        d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4)
+        d["lines"].pop()
+        rc, text = self.run_on(d)
+        self.assertEqual(2, rc, text)
+        self.assertIn("1 of 1000 windows without a line", text)
+
+    def test_counters_that_say_the_run_is_not_whole(self):
+        d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4)
+        real = pc.fields(d["rxstatus"][0])["delivered"]
+        for name, value, want in (("lost_lines", 1, 2), ("regs_changed", 1, 2),
+                                  ("delivered", real + 1, 2), ("delivered", real - 1, 2),
+                                  ("engine_lost", 2, 0)):
+            rc, text = self.run_on(self.counting(d, name, value))
+            self.assertEqual(want, rc, f"{name}={value}\n{text}")
+            self.assertRegex(text, rf"{name}={value}|{value} frames delivered")
+
+    def test_cut_counters_are_not_a_pass(self):
+        d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4)
+        d["rxstatus"] = [d["rxstatus"][0].split(" lost_lines")[0]]
+        rc, text = self.run_on(d)
+        self.assertEqual(2, rc, text)
+        self.assertIn("the final counters are cut", text)
+
+    def test_each_lock_delivers_one_frame_more(self):
+        d = recording({0: 1.0, 6: 1.0, 7: 1.0}, 6, blocks=5)
+        gone = [[0, line(n, 0, "U", n * 246000, b"")] for n in range(10, 18)]
+        lines = d["lines"][:10] + gone[:7] + [[0, "LOST 18"], gone[7]]
+        # Stopped before a window of the new lock: it may have come or not.
+        for tail, locks, want in ((d["lines"][18:], 2, []), (d["lines"][18:], 1, ["not whole"]),
+                                  ([], 1, []), ([], 2, []), ([], 3, ["not whole"])):
+            st = pc.fields(status_of(lines + tail, locks))
+            got = ab.not_whole({"lines": lines + tail}, st, 0)
+            self.assertEqual(bool(want), bool(got), (locks, got))
 
     def test_a_wrong_payload_with_the_right_heart_rate_is_a_count(self):
         d = recording({0: 0.9, 6: 0.9, 7: 0.9}, 4, stick_hears=1.0)
@@ -314,6 +398,29 @@ class Analysis(unittest.TestCase):
         text = self.run_on(*runs)[1]
         self.assertIn("3 recordings of 2 planned: MORE THAN PLANNED", text)
         self.assertIn("KEEP, but more recordings than planned", self.row(text, "offset+20k"))
+
+    def test_nothing_is_kept_before_the_planned_recordings_are_in(self):
+        rate = {0: 0.8, 6: 0.95, 7: 0.8}
+        runs = [recording(rate, i, planned=3) for i in (1, 2, 3)]
+        two, three = (self.row(self.run_on(*runs[:n])[1], "offset+20k") for n in (2, 3))
+        self.assertIn("better so far: 2 of 3 planned recordings", two)
+        self.assertNotIn("KEEP", two)
+        self.assertIn("KEEP", three)
+
+    def test_nothing_is_kept_if_a_register_moved(self):
+        rate = {0: 0.8, 6: 0.95, 7: 0.8}
+        a, b = recording(rate, 1), self.counting(recording(rate, 2), "regs_changed", 1)
+        rc, text = self.run_on(a, b)
+        self.assertEqual(2, rc, text)
+        self.assertNotIn("KEEP", text)
+        self.assertIn("not known: regs_changed", self.row(text, "offset+20k"))
+
+    def test_the_same_recording_twice_is_refused(self):
+        rate = {0: 0.8, 6: 0.95, 7: 0.8}
+        rc, text = self.run_on(recording(rate, 1), recording(rate, 1))
+        self.assertEqual(2, rc, text)
+        self.assertIn("is the same recording as", text)
+        self.assertNotIn("KEEP", text)
 
     def test_a_deal_that_is_not_the_seeds_is_refused(self):
         d = recording({0: 1.0, 6: 1.0, 7: 1.0}, 7, blocks=4)

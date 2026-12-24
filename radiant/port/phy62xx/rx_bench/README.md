@@ -79,14 +79,16 @@ python strap_ab.py analyse run1.json run2.json
 
 `--planned` is how many recordings the comparison is to have. It is kept in the
 file, and the analysis says so when there are more: adding recordings until
-something passes would make the test worthless.
+something passes would make the test worthless. The same recording given twice
+is refused.
 
 **Settings.** One recording holds the baseline, CRC repair and the settings
 A/B, dealt window by window, so they share the lock and the room. A setting's
 gain is the mean of its differences from the default within each block. It
 counts as better when dealing only its own and the default's windows again
 within each block does as well in at most 5 % of cases, shared between the
-settings tested. It is kept when at least two recordings agree.
+settings tested. It is kept when all planned recordings are given, at least two
+have it, and all of those agree.
 
 Ten minutes of a strap is about 2440 windows: with all ten settings, about 185
 each. From 3000 simulated runs each, with the limit at 0.5 %:
@@ -110,8 +112,23 @@ against the stick's frame of the same moment; the rest are counted apart. Where
 the stick missed the slot, the heart rate must lie between the stick's values on
 either side. A wrong payload with the right heart rate is a printed count. The
 exit code is 0 only when no wrong heart rate was accepted, none was left
-unchecked, at most 20 frames fell outside the stick's recording, and no
-recording is suspect.
+unchecked, at most 3 frames a recording fell outside the stick's (the PASS line
+counts them), and no recording is suspect.
+
+**Suspect recordings.** A line that is missing may have held a wrong heart rate,
+so each of these gives exit code 2:
+
+- `lost_lines` above 0, a cut line, or a window number without a line. The image
+  numbers its windows from 0. Characters its UART had no room for are counted
+  nowhere else.
+- `delivered` is not the `C` and `R` lines plus one frame for each lock (the
+  frame that ends a search has no window).
+- `differs` above 0, or missing or cut final counters.
+- `regs_changed` above 0: a register under test moved by itself, so the windows
+  did not run under their settings, and no setting is kept.
+
+`engine_lost` is only a note. Such a receive ends as `N`: it accepted nothing
+and is in no setting's share.
 
 `b1m.py`'s PB-03F receiver and transmitter are on the bench branch
 `wip/mod-1b-pb`, with `ble1m_tx`.

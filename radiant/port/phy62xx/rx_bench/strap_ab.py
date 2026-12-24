@@ -15,7 +15,8 @@ it hears the strap before the PB-03F starts and stops after it. --planned says
 how many recordings the comparison was to have, before the first is seen.
 
 analyse exits 0 only if no wrong heart rate was accepted: 1 for a wrong one,
-2 if a value could not be checked against anything, or a recording is suspect.
+2 if a value could not be checked against anything, or a recording is suspect
+or not whole (a window without its line may have held a wrong one).
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ NEAR_S = 0.06          # a stick frame this close is the same slot
 AROUND_S = 2.5         # how far the values either side may be, to vouch
 FIRST_S = 30.0         # for the stick to hear the strap
 LAST_S = 3.0           # for its frame after the PB-03F has stopped
-OUTSIDE_MAX = 20       # accepted frames the stick was not there for: 5 s
+OUTSIDE_MAX = 3        # accepted frames the stick was not there for, a recording
 HR_TYPE = 0x78
 
 
@@ -234,6 +235,40 @@ def windows(d) -> tuple[list, dict]:
     return out + run, notes
 
 
+def not_whole(d, st, cut) -> list[str]:
+    """Why the recording may not hold every window and every accepted frame.
+    st: the RXSTATUS fields; cut: how many lines were cut."""
+    need = {"windows", "delivered", "differs", "lost_lines", "regs_changed", "engine_lost"}
+    if not need <= st.keys():
+        return ["the final counters are cut"] if st else []
+    out = [f"lost_lines={st['lost_lines']}"] if st["lost_lines"] else []
+    if cut:
+        out.append(f"{cut} cut lines")
+    # The image numbers every window it opens from 0, and each ends in one
+    # line. Characters its UART had no room for are not counted anywhere.
+    seen, usable, last, locks, relocked = set(), 0, 0, 0, False
+    for _, line in d["lines"]:
+        m = re.fullmatch(r"LOST (\d+)", line)
+        if m:
+            last, locks, relocked = int(m[1]), locks + 1, False
+            continue
+        w = parse_window(line)
+        if w:
+            seen.add(w.n)
+            usable += w.outcome in "CR"
+            relocked = relocked or w.n >= last
+    gone = len(seen ^ set(range(st["windows"])))
+    if gone:
+        out.append(f"{gone} of {st['windows']} windows without a line")
+    # The stack hands up each clean and repaired frame, and the frame that
+    # ends a search, which has no window. After a last search with no window
+    # since, whether that one came is not known.
+    most = usable + locks + 1
+    if not most - (not relocked) <= st["delivered"] <= most:
+        out.append(f"{st['delivered']} frames delivered, not the {most} of the lines")
+    return out
+
+
 def of_all_slots(d) -> tuple[float, int, int]:
     """(usable %, slots, slots with no window) from `rx` to its stop, for the
     default registers with repair. Every window counts, also the misses before
@@ -307,8 +342,14 @@ def chance(pairs, seen) -> float:
         steps = [(h / k - (hits - h) / m, math.comb(k, h) * math.comb(m, hits - h) / ways)
                  for h in range(max(0, hits - m), min(k, hits) + 1)]
         if len(steps) == 2:        # a setting dealt once a block: binomial
-            (a, p), (b, q) = steps
-            steps = [(i * a + (n - i) * b, math.comb(n, i) * p ** i * q ** (n - i))
+            # In whole numbers up to the division: comb(n, i) is past what a
+            # float holds from about 1030 blocks.
+            (a, _), (b, _) = steps
+            p, q = (math.comb(m, hits - h) * math.comb(k, h)
+                    for h in range(max(0, hits - m), min(k, hits) + 1))
+            every = ways ** n
+            steps = [(i * a + (n - i) * b,
+                      math.comb(n, i) * p ** i * q ** (n - i) / every)
                      for i in range(n + 1)]
             n = 1
         for _ in range(n):
@@ -407,10 +448,18 @@ def against_stick(ws, stick, hr: bool) -> dict:
 
 
 def analyse(paths) -> int:
-    runs, doubts = [], []
+    runs, doubts, moved = [], [], False
     totals = {o: {} for o in "CR"}
+    given = []
     for p in paths:
         d = json.loads(Path(p).read_text())
+        # The lines carry their arrival times: no two recordings share them.
+        for q, other in given:
+            if d["lines"] == other["lines"]:
+                print(f"REFUSED: {p} is the same recording as {q}")
+                return 2
+        given.append((p, d))
+    for p, d in given:
         ws, notes = windows(d)
         check_deal(d, ws)
         runs.append((d, ws))
@@ -427,9 +476,19 @@ def analyse(paths) -> int:
                 print(f"  ! {s.name}: the chip's default is {have & s.mask:#x}, "
                       f"not the published {s.default:#x}")
         st = fields(d["rxstatus"][-1]) if d["rxstatus"] else {}
-        for k in ("lost_lines", "regs_changed", "engine_lost"):
-            if st.get(k):
-                print(f"  ! {k}={st[k]}")
+        # A receive whose end the engine never reported ends as an N window: it
+        # accepts nothing and is in no setting's rate, so it is only a note.
+        if st.get("engine_lost"):
+            print(f"  ! engine_lost={st['engine_lost']}")
+        bad = not_whole(d, st, notes["cut lines"])
+        # A register under test that moved by itself: the windows did not run
+        # under the settings they are counted for.
+        if st.get("regs_changed"):
+            moved = True
+            bad.append(f"regs_changed={st['regs_changed']}: the settings were not in force")
+        for why in bad:
+            print(f"  SUSPECT: {why}")
+            doubts.append(f"{Path(p).name}: {why}")
         # What the stack delivered is not what came in, so the payloads it
         # printed for repaired frames may not be theirs either.
         if st.get("differs") or not st:
@@ -481,18 +540,22 @@ def analyse(paths) -> int:
         if s:
             line += f"{row.base:11.1f}{row.gain:+7.1f}{1.96 * row.se:6.1f}{row.p:8.4f}  "
             better = [e[s].gain > 0 for e in each if s in e]
-            if row.p > limit:
+            if moved:
+                line += "not known: regs_changed"
+            elif row.p > limit:
                 line += "leave"
             elif len(better) < 2:
                 line += "better here: confirm in a second recording"
             elif not all(better):
                 line += "leave: not better in every recording"
+            elif len(runs) < planned[-1]:
+                line += f"better so far: {len(runs)} of {planned[-1]} planned recordings"
             else:
                 line += "KEEP" + (", but more recordings than planned" if more else "")
         print(line)
     if tested:
         print(f"  a setting is better at p <= {limit:.4f} ({ALPHA} over {len(tested)} settings), "
-              "and kept if two or more recordings all agree")
+              "and kept if two or more recordings all agree and all planned ones are in")
 
     print("\naccepted frames against the stick:")
     for o, what in (("C", "clean"), ("R", "repaired")):
@@ -508,7 +571,9 @@ def analyse(paths) -> int:
     if doubts:
         print("UNCLEAR: no wrong heart rate seen, but " + "; ".join(doubts))
         return 2
-    print(f"PASS: no wrong heart rate in {accepted} accepted frames")
+    outside = sum(totals[o].get("outside the stick's recording", 0) for o in "CR")
+    print(f"PASS: no wrong heart rate in {accepted} accepted frames; "
+          f"{outside} more outside the stick's recording, not checked")
     return 0
 
 
