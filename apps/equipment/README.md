@@ -333,6 +333,13 @@ opens, and its own controls work. When the new root is what could not be written
 `X_AUTH` stays closed (`docs/radiant-actuator.md` 28.2.4). The mark stays, so the slots
 still stored come back at no later start.
 
+After a reset nothing moves for communication loss (owner ruling 115). A powered post
+or a shock built to go to its safe position after 30 s stays as it is until a remote,
+a coordinator or a head unit is paired and heard again. The record `eq/clwait` keeps
+this over a power cycle: it is written with the reset, and goes when one is heard.
+`Remove Controller` on the last controller does not write it: the post still extends
+and the shock still opens after 30 s.
+
 After a reset of the rear or of the front, group the two again (hold both buttons for
 3 s). The rear's old slot stays in the front's table until the front is reset too.
 

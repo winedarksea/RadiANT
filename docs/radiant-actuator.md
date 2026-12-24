@@ -498,6 +498,14 @@ below).
 (owner ruling 91, 2026-12-22), so a fan started at its own knob with none
 around keeps running; every other kind's T runs from power-up.
 
+**After a reset at the component every kind waits like the fan** (owner ruling
+115, 2026-12-23). When the 10 s hold (section 10.2) has removed every
+controller, T does not run until a controller whose role may command motion
+while riding is paired and heard again. A powered post, a shock or an aero
+element stays where it is, and a passive post that holds is not released. The
+component stores this, so it also holds after a power cycle. The rule is for the
+reset only: *Remove Controller* on the last controller does not stop T.
+
 **Dropper releases.**
 
 - *Latched* (default): released until `HOLD` or another release ends it.
@@ -893,7 +901,9 @@ because the session key changed.
   (owner ruling 114, 2026-12-23). Each slot goes as with *Remove Controller*
   (event 7, cause 1), its bond and its input map entries with it. The root is
   rotated once for all of them, and first (section 28.2.5). The parameters, the
-  lock, G and the pairing counter (section 28.1.4) stay.
+  lock, G and the pairing counter (section 28.1.4) stay. Nothing moves for
+  communication loss until a controller is heard again (section 9, owner ruling
+  115).
 - **Revocation.** Removing a BLE slot deletes its bond (`bt_unpair`). A
   removed controller that reconnects has no keys: its link is unencrypted,
   its Control Point write fails with *Insufficient Encryption*, and it cannot
