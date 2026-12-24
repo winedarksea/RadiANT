@@ -897,7 +897,10 @@ min_scenarios: 109
 # 2026-12-23 (cassandra e11k_full, wip/ec-11k): owner ruling 115, radiant.act +2 in both scenarios,
 # radiant.dropper +3, radiant.act_suspension, radiant.act_aero, radiant.fan and equipment.reset +1:
 # 35248 + 11.
-min_testcases: 35259
+# 2026-12-23 (cassandra e11m_full2, wip/ec-11k): owner ruling 121, radiant.act and radiant.act_suspension
+# and radiant.act_aero +3 (radiant.act in both scenarios), radiant.dropper +5, equipment.reset +4,
+# equipment.glue +1 in both scenarios, radiant.ble_ecomp and radiant.fan +1: 35259 + 25.
+min_testcases: 35284
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1696,7 +1699,8 @@ min_cases.radiant.ftms: 34
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, a reset of a full table, a root that cannot be written, in use.
 # 2026-12-23 (wip/ec-11j): +2, the answer to a slot's own removal goes again; a forced reset.
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +2, nothing moves after a reset until a controller is heard.
-min_cases.radiant.act: 72
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
+min_cases.radiant.act: 75
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1711,7 +1715,8 @@ min_cases.radiant.act: 72
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as radiant.act.
 # 2026-12-23 (wip/ec-11j): +2, as radiant.act.
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +2, nothing moves after a reset until a controller is heard.
-min_cases.radiant.act.production_queues: 71
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +3, as radiant.act.
+min_cases.radiant.act.production_queues: 74
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1723,7 +1728,8 @@ min_cases.radiant.act.production_queues: 71
 # +1 (2026-12-19, x7x): RACP within range on the event store is Operator Not Supported.
 # +8 (2026-12-22, wip/ec-9e): a RACP report beside constant live values (2), and its short
 # connection interval, refused, late, lost, and the send wait (6).
-min_cases.radiant.ble_ecomp: 40
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a remote whose bond is deleted is none to lose.
+min_cases.radiant.ble_ecomp: 41
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1735,7 +1741,8 @@ min_cases.radiant.ble_ecomp: 40
 # 2026-12-22 (wip/ec-9b): +1, owner ruling 88 (its own knob ends *at fallback*).
 # 2026-12-22 (bluefin e9k, wip/ec-9k): +3, owner ruling 91 (no stop after T before a controller is heard; heard then lost; paired but absent after power-up).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
-min_cases.radiant.fan: 38
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a fan still stops after its last remote is removed.
+min_cases.radiant.fan: 39
 # radiant.act_brake (2026-12-19, bluefin brake, EC plan 4 wave A): radiant/tests/act_brake -
 # the brake kind on the core: the section 3 cases and its traces written out (15),
 # every brake.json vector and trace byte string (2), and the model's brake parity
@@ -1790,7 +1797,8 @@ min_cases.radiant.act_strength.history: 20
 # 2026-12-22 (wip/ec-9b): +4, owner rulings 88 and 89 (the element's own button and lock
 # control end *at fallback*; a battery fallback and the link).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
-min_cases.radiant.act_aero: 65
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
+min_cases.radiant.act_aero: 68
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1821,7 +1829,8 @@ min_cases.radiant.act_motion: 4
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +1, review d55671e7 08 (RETURN carries the settled height).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW takes a powered move, CRITICAL refuses it, extended passes).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +3, nothing moves after a reset until a controller is heard.
-min_cases.radiant.dropper: 43
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +5, nothing moves with no controller to lose.
+min_cases.radiant.dropper: 48
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
@@ -1831,7 +1840,8 @@ min_cases.radiant.dropper: 43
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW warns, CRITICAL refuses, the fallback setting passes).
 # 2026-12-22 (wip/ec-8t): +1, owner ruling 83 (the automation ends *at fallback*).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
-min_cases.radiant.act_suspension: 26
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
+min_cases.radiant.act_suspension: 29
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
@@ -2204,7 +2214,8 @@ min_cases.radiant.gate.slrun: 118
 # full window and a removal free the own channel.
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): +1, a removal leaves another controller its time; the
 # floor is the count of both branches (45).
-min_cases.equipment.glue: 45
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +1, that a slot was heard is stored.
+min_cases.equipment.glue: 46
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2217,7 +2228,8 @@ min_cases.equipment.glue: 45
 # 2026-12-23 (cassandra e11hG, wip/ec-11h): as equipment.glue, whose 37 cases it runs.
 # 2026-12-23 (wip/ec-11d): +7, the same cases; the floor is the count again (43).
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): as equipment.glue, whose 45 cases it runs.
-min_cases.equipment.glue.l4_all: 45
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +1, as equipment.glue.
+min_cases.equipment.glue.l4_all: 46
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2290,7 +2302,8 @@ min_cases.equipment.restart: 11
 # src/eq_hold.c: 3, 7 and 10 s, a stuck button, the light.
 # 2026-12-23 (wip/ec-11j): +3, a start that tries again, one that cannot write, a mark that cannot go.
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
-min_cases.equipment.reset: 13
+# 2026-12-23 (wip/ec-11k, owner ruling 121): +4, nothing moves with no controller to lose, through the store.
+min_cases.equipment.reset: 17
 # equipment.queue.* (2026-12-23, wip/ec-11j): kind_shifting.c and kind_aero.c on a fake radio with a
 # busy system work queue and 0 to 40 pages before a close, a loss or the end of a transfer; and
 # eq_evq.c with any mix of events.
