@@ -301,8 +301,12 @@ Feather and of the nRF52840 and nRF54L15 DKs) uses the board's first button (ali
 | Held for | What happens | Light |
 | --- | --- | --- |
 | 3 s | The pairing action: a window for a remote (`eq pair remote`), or `eq gear pair` in a gear changer built with `EQUIPMENT_SHIFTING_BUTTON_PAIR` | slow blink (remote); double blink once a second (app window, grouping) |
-| 7 s | What the hold itself began ends again; a window that was open before stays. Letting go from here on changes nothing | on, with a short gap twice a second |
+| 7 s | What the hold itself began ends again. Letting go from here on changes nothing | on, with a short gap twice a second |
 | 10 s | Every pairing is removed | two long flashes; a fast blink for 3 s when it was refused or could not be stored |
+
+The button wins: at 3 s its window replaces an open one of the other type (an app's for
+a remote's, or the reverse), and at 7 s it closes. A window of its own type, or a
+grouping, that was under way before the hold goes on.
 
 A gear changer that groups by buttons has no 3 s hold for a lever: `eq pair remote`
 or an app opens that window. A button that is down at power-on does nothing until it

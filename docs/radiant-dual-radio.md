@@ -474,9 +474,10 @@ route that uses one. The RadiANT message bytes and timers are in
 **The 10 s hold** (owner ruling 114, 2026-12-23). A component with a button
 **should** offer it: without it a rider whose table is full needs an app.
 
-- What the hold started at 3 s ends when the warning starts, at about 7 s. A
-  window that was open before the hold stays.
-  Letting go from there on changes nothing: no window stays open.
+- What the hold started at 3 s ends when the warning starts, at about 7 s.
+  Letting go from there on changes nothing. The button wins: what it starts at 3 s
+  replaces an open window of the other type. A window of the same type that was open
+  before the hold goes on.
 - It counts one press from its start. A button that is already down at power-on,
   or that sticks, does nothing until it has been up.
 - It is refused, and shows *failed*, where a pairing window is refused: a source
