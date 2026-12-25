@@ -43,6 +43,8 @@
  *   light only and holds until a controller asks for something else. A Garmin
  *   Edge sends a setting again every ~2 s, each time with a new sequence
  *   number, so a repeat is told by what it asks for, not by its number.
+ *   Page 1 then carries a number of the light's own (RADIANT_LIGHT_LOCAL_SEQ),
+ *   which is how the Edge notices the press.
  * - Group sync across riders (cfg.group_sync): page 0xF9 in the 0x23
  *   rotation and the decisions of radiant_light_sync.h, which the app joins
  *   to this master (radiant_light_master_group_*()). A rider turns it off
@@ -71,6 +73,16 @@ extern "C" {
 #define RADIANT_LIGHT_MODE_BEACON        63u
 #define RADIANT_LIGHT_MODE_BEACON_STEADY 62u
 #define RADIANT_LIGHT_MODE_BRAKE_ONLY    61u
+
+/* Page 1's sequence number after a press on the light: 0x60-0x7F, one more for
+ * each press, until the next command puts its own number there. The profile
+ * has the field hold the last command's number (7.4.7) and no way to tell of a
+ * press. Garmin's RTL510, RTL515 and RearVue 820 all count this way
+ * (varia-c7-modes, 2026-11-25), and an Edge in its Auto light mode goes to
+ * Individual on it; with the old number kept, its next Auto change overrode
+ * the press (bench 2026-12-25). */
+#define RADIANT_LIGHT_LOCAL_SEQ      0x60u
+#define RADIANT_LIGHT_LOCAL_SEQ_MASK 0x1Fu
 
 /* The phase marker: a manufacturer-range page on the 0x24 shared channel,
  * address 0. Shared layout: [0] address 0, [1] 0xF8, [2] 'R' (0x52),
@@ -259,6 +271,7 @@ struct radiant_light_master {
 	uint8_t  battery;
 	bool     auto_on;         /* auto intensity (cfg.auto_intensity) */
 	bool     local;           /* a local mode holds */
+	uint8_t  local_seq;       /* presses, 0..31: RADIANT_LIGHT_LOCAL_SEQ */
 	union radiant_light_ask ask;
 	/* Overrides: messages left (0 off, RADIANT_LIGHT_OVR_UNTIL_CLEARED
 	 * held) and level, per source. */
@@ -333,7 +346,8 @@ int radiant_light_master_init(struct radiant_light_master *m,
 			      const struct radiant_light_master_cfg *cfg);
 
 /* The rider picked `mode` on this light: applied at the mode's own intensity,
- * auto intensity off, and page 1 reports it. No other light is told, also not
+ * auto intensity off, and page 1 reports it with a number of its own
+ * (RADIANT_LIGHT_LOCAL_SEQ). No other light is told, also not
  * by a main light, and in a network the network's phase is kept. The mode then
  * holds until a controller asks for something else: a command (or a Connect's
  * state) that asks for what was last asked changes neither mode, beam,

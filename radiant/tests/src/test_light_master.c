@@ -2370,7 +2370,7 @@ ZTEST(radiant_light_master, test_local_mode_same_choice_is_a_repeat)
 }
 
 /* This light only, at the mode's own intensity, reported on page 1 with the
- * sequence number left alone, in the network's phase. */
+ * light's own number, in the network's phase. */
 ZTEST(radiant_light_master, test_local_mode_is_this_light_only)
 {
 	struct radiant_profile_light_state s;
@@ -2402,12 +2402,40 @@ ZTEST(radiant_light_master, test_local_mode_is_this_light_only)
 		zassert_equal(radiant_profile_light_decode_state(b, &s), 0);
 		zassert_equal(s.mode, 6u);
 		zassert_equal(s.intensity, 100u);
-		zassert_equal(s.seq, 0x90u, "the controller's last");
+		zassert_equal(s.seq, 0x62u, "the second press");
 	}
 	for (int i = 0; i < 20; i++) {
 		zassert_equal(radiant_light_master_next_shared(&lm, b, &acked), 0);
 		zassert_not_equal(b[1], RADIANT_PROFILE_LIGHT_PAGE_SETTINGS, "forwarded");
 	}
+}
+
+/* Page 1's number after a press, as the Varias count: 0x60-0x7F, one more
+ * each time, and never the number that was there. A command, a repeat too,
+ * puts its own number back. */
+ZTEST(radiant_light_master, test_local_mode_counts_presses)
+{
+	uint8_t b[8];
+
+	init_tail(&lm);
+	for (uint32_t i = 1u; i <= 70u; i++) {
+		zassert_equal(radiant_light_master_set_local_mode(&lm, (i & 1u) ? 6u : 7u), 0);
+		zassert_equal(lm.seq, 0x60u | (i & 0x1Fu), "press %u: 0x%02x", i, lm.seq);
+	}
+	/* 70 presses: the next would be 0x67. */
+	settings(b, 0u, 0u, 0x10u, 4u, 0xFFu);
+	b[3] = 0x67u;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.seq, 0x67u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 7u), 0);
+	zassert_equal(lm.seq, 0x68u, "not the command's own number");
+	/* A repeat is confirmed though the press holds. */
+	b[3] = 0x91u;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, 7u);
+	zassert_equal(lm.seq, 0x91u);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 6u), 0);
+	zassert_equal(lm.seq, 0x69u);
 }
 
 /* What ends the hold, and what does not. */

@@ -773,6 +773,11 @@ int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t 
 	m->intensity = default_intensity(m, mode);
 	m->auto_on = false;
 	m->local = true;
+	/* Page 1's number as Garmin's lights set it (radiant_light_master.h). */
+	do {
+		m->local_seq = (uint8_t)((m->local_seq + 1u) & RADIANT_LIGHT_LOCAL_SEQ_MASK);
+	} while ((RADIANT_LIGHT_LOCAL_SEQ | m->local_seq) == m->seq);
+	m->seq = (uint8_t)(RADIANT_LIGHT_LOCAL_SEQ | m->local_seq);
 	output(m);
 	event(m);
 	return 0;
