@@ -151,11 +151,18 @@ reads.
   strap, user information, vulnerability handling, a test record, the
   declaration of conformity and a technical file index.
 
-- `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` (experimental, default off): nRF transmits
-  1 Mbit/s ANT frames with BLE's modulation; receiving is unchanged. On the bench a
-  Garmin stick needed about 3 dB less power for the same loss, with acknowledged
-  data, bursts and timing unchanged
-  ([record](docs/evidence/bench/2026-12-16-ble-modulation.md)).
+- `CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, default y: nRF transmits 1 Mbit/s ANT frames
+  with BLE's modulation ([ADR 0032](docs/decisions.md#adr-0032)). Receiving is
+  unchanged. Say `=n` for the narrower mode of earlier releases, also in any
+  measurement of it. On the bench, in one room, a Garmin stick needed 2.1 to 3.7 dB
+  less power for the same loss (six runs) and an ANT USB Stick 2 3.0 to 3.5 dB less
+  (three runs), sent by an nRF52840, an nRF54L15 or an nRF52832, and by the nRF52840
+  also beside a Bluetooth connection
+  ([record](docs/evidence/bench/2026-12-24-ble-default.md)). Acknowledged data, bursts
+  and arrival time did not change in the
+  [first comparison](docs/evidence/bench/2026-12-16-ble-modulation.md). The bandwidth
+  is not measured, and the nRF5340 and the smaller nRF52 parts are untested in this
+  mode.
 
 - nRF52832 support: the dongle over UART and the module's samples, checked on air
   on the nRF52 DK. nRF52810 and nRF52805 build too, checked on the same DK in

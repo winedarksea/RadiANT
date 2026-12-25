@@ -1,0 +1,141 @@
+  . unsolicited 0x4E 00007f018c009cce78e0b952780510016d0067e1
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 0000810184009ecf78e0b952780510016d007320
+  . unsolicited 0x4E 0000820188009ecf78e0b952780510006800fa3f
+  . unsolicited 0x4E 000083018300a0d078e0b952780510016b007f5f
+  . unsolicited 0x4E 000084018100a0d078e0b952780510006800067f
+  . unsolicited 0x4E 000085018000a2d178e0b9527805100068008b9e
+  . unsolicited 0x4E 000086018900a2d178e0b95278051000680012be
+  . unsolicited 0x4E 000087018c00a4d278e0b952780510016d0097dd
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 000089018a00a6d378e0b952780510006900a31c
+  . unsolicited 0x4E 00008a018200a6d378e0b952780510006900293c
+  . unsolicited 0x4E 00008b018b00a8d478e0b952780510016b00ae5b
+  . unsolicited 0x4E 00008c018400a8d478e0b952780510016d00357b
+  . unsolicited 0x4E 00008d018800aad578e0b952780510006800ba9a
+  . unsolicited 0x4E 00008e018000aad578e0b95278051000680041ba
+  . unsolicited 0x4E 00008f018c00acd678e0b952780510016d00c7d9
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 000091018b00aed778e0b952780510016a00d318
+  . unsolicited 0x4E 000092018300aed778e0b952780510016b005938
+  . unsolicited 0x4E 000093018200b0d878e0b952780510006900df57
+  . unsolicited 0x4E 000094018a00b0d878e0b9527805100069006577
+  . unsolicited 0x4E 000095018100b2d978e0b952780510006800eb96
+  . unsolicited 0x4E 000096018900b2d978e0b95278051000680071b6
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 000098018d00b4da78e0b952780510016d007cf5
+  . unsolicited 0x4E 000099018800b6db78e0b9527805100068000315
+  . unsolicited 0x4E 00009a018b00b6db78e0b952780510016b008834
+  . unsolicited 0x4E 00009b018a00b8dc78e0b9527805100069000f54
+  . unsolicited 0x4E 00009c018200b8dc78e0b9527805100069009473
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 00009e018100badd78e0b952780510006800a0b2
+  . unsolicited 0x4E 00009f018300bcde78e0b952780510016b0027d2
+  . unsolicited 0x4E 0000a0018c00bcde78e0b952780510016d00acf1
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 0000a2018000bedf78e0b952780510006800b830
+  . unsolicited 0x4E 0000a3018900c0e078e0b9527805100068003e50
+  . response ch=0 to 0x01 code=52
+  . unsolicited 0x4E 0000a4018a00c0e078e0b952780510006900c46f
+  . unsolicited 0x4E 00007f018c009cce78e0b952780510016a003c54
+  . unsolicited 0x4E 0000800185009cce78e0b952780510016d00c273
+  . unsolicited 0x4E 0000810184009ecf78e0b952780510016a004893
+  . unsolicited 0x4E 0000820188009ecf78e0b952780510006800ceb2
+  . unsolicited 0x4E 000083018300a0d078e0b95278051000690054d2
+  . unsolicited 0x4E 000084018100a0d078e0b952780510006800daf1
+  . unsolicited 0x4E 000085018000a2d178e0b9527805100068006011
+  . unsolicited 0x4E 000086018900a2d178e0b952780510006800e630
+  . unsolicited 0x4E 000087018c00a4d278e0b952780510016b006c50
+  . unsolicited 0x4E 000088018d00a4d278e0b952780510016c00f36f
+  . unsolicited 0x4E 000089018a00a6d378e0b952780510006800788f
+  . unsolicited 0x4E 00008a018200a6d378e0b952780510006800ffae
+  . unsolicited 0x4E 00008b018b00a8d478e0b95278051000690084ce
+  . unsolicited 0x4E 00008c018400a8d478e0b952780510016b000bee
+  . unsolicited 0x4E 00008d018800aad578e0b952780510006800900d
+  . unsolicited 0x4E 00008e018000aad578e0b952780510006800172d
+  . unsolicited 0x4E 00008f018c00acd678e0b952780510016b009c4c
+  . unsolicited 0x4E 000090018d00acd678e0b952780510016d00236c
+  . unsolicited 0x4E 000091018b00aed778e0b952780510006800a88b
+  . unsolicited 0x4E 000092018300aed778e0b9527805100069002eab
+  . unsolicited 0x4E 000093018200b0d878e0b952780510006800b3ca
+  . unsolicited 0x4E 000094018a00b0d878e0b9527805100068003aea
+  . unsolicited 0x4E 000095018100b2d978e0b952780510006800c009
+  . unsolicited 0x4E 000096018900b2d978e0b9527805100068004629
+  . unsolicited 0x4E 000097018500b4da78e0b952780510016d00cc48
+  . unsolicited 0x4E 000098018d00b4da78e0b952780510016d005268
+  . unsolicited 0x4E 000099018800b6db78e0b952780510006800d887
+  . unsolicited 0x4E 00009a018b00b6db78e0b9527805100069005ea7
+  . unsolicited 0x4E 00009b018a00b8dc78e0b952780510006800e4c6
+  . unsolicited 0x4E 00009c018200b8dc78e0b9527805100068006ae6
+  . unsolicited 0x4E 00009d018400badd78e0b952780510016a00f005
+  . unsolicited 0x4E 00009e018100badd78e0b9527805100068007625
+  . response ch=0 to 0x01 code=52
+  . unsolicited 0x4E 00009f018300bcde78e0b952780510006900fd44
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  . unsolicited 0x4E 0000f300840046a378e0b952780520bb80cb22
+place_r3_60s.json: dev 21177 null=False acked=False ack_back=None
+  run=0 null=0 acked=0 seq=245 queued=122/123 armed=122/123 late=0/0 denied=0/0 cut=0/0 coll=0 txev=245 err=0 ok=0/0 fail=0/0 rx=0/0 board=nrf52dk
+  schedule Nrf/Ble 122/123; MODE register at the arm 122/123
+  TXPOWER register by power: 4:4 0:0 -8:f8 -12:f4 -16:f0 -20:ec
+  garmin (stock): 243 heard of 244, 0 out of lock, 0 repeats
+    covers 99.6 % of the 245 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 1
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    Ble %      0.0     0.0     0.0     5.0     0.0     0.0   (n 21)
+    5 % above floor: Nrf -24.9 dBm [-49.5, -23.6], Ble -26.0; Ble needs -1.15 dB [-1.16, +26.59]; floor 0.4 % (outside the powers sent)
+    free slopes: Ble needs +9.92 dB [-1.02, +17.32] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf -0.73 us +- 3.31 (240 frames)
+  second (stock): 241 heard of 242, 0 out of lock, 0 repeats
+    covers 98.8 % of the 245 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 1
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     0.0     4.8     0.0   (n 21)
+    Ble %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    5 % above floor: Nrf -23.2 dBm [-25.0, -19.8], Ble -39.8; Ble needs -16.58 dB [-22.95, -0.00]; floor 0.0 % (outside the powers sent)
+    free slopes: Ble needs -11.70 dB [-14.98, -0.00] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf +0.01 us +- 5.75 (240 frames)
+  l15: 236 heard of 243, 0 out of lock, 0 repeats
+    covers 99.2 % of the 245 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 7
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     5.0     0.0    19.0   (n 21)
+    Ble %      0.0     0.0     0.0     0.0     5.0     5.0   (n 21)
+    5 % above floor: Nrf -15.7 dBm [-23.6, -14.6], Ble -18.8; Ble needs -3.15 dB [-4.27, -0.00]; floor 0.0 %
+    free slopes: Ble needs -3.10 dB [-5.45, -0.00] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+  power needed for 5 % loss above the floor, receiver against receiver:
+    Nrf: garmin needs -1.0 dB [-4.9, +0.6] more than second
+    Ble: garmin needs -0.0 dB [-0.0, +0.0] more than second
+    Nrf: garmin needs -5.6 dB [-11.0, -0.0] more than l15
+    Ble: garmin needs -6.2 dB [-6.6, +0.0] more than l15
+    Nrf: second needs -4.6 dB [-11.0, +0.0] more than l15
+    Ble: second needs -6.2 dB [-6.6, +0.0] more than l15
+PLACEMENT garmin: 5 % at -24.9 dBm [-49.5, -23.6], wanted -16 to 0: too strong, move it away
+PLACEMENT second: 5 % at -23.2 dBm [-25.0, -19.8], wanted -16 to 0: too strong, move it away
+PLACEMENT FAIL

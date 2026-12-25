@@ -16,6 +16,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <nrfx.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "backend_lp_mpsl_probe.h"
@@ -204,6 +205,7 @@ ZTEST(radiant_backend_lp_mpsl, test_tx_in_slot_lands_where_asked)
 	t_sync = lmt_radio_now() + 1500u;
 	zassert_equal(lmt_tx_at(t_sync), RADIANT_RADIO_OK_RC);
 	zassert_true(lmt_tx_programmed(&start), "programmed in the timeslot");
+	zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_1MBIT, fake_radio_regs.MODE);
 	/* Within the 1 us the -30 ppm HFXO itself drifts over the 1.6 ms from
 	 * the START: none of it is carried in from the 50 timeslots before. */
 	zassert_true(start >= LMT_W0 + t_sync - lmt_tx_lead() &&

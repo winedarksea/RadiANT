@@ -52,6 +52,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
 | [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted, amended 2026-12-09 | Published keys (ANT+, public, ANT-FS) map to their real addresses; unkeyed networks are the public network; every other key gets RadiANT's own published address, never Garmin's function |
 | [0030](#adr-0030) | Provenance crypto suites and large-object carriage | Accepted | P-256 stays the only production suite for now; a one-byte suite id and a large-object carriage let another scheme be added beside it, and PQ candidates are tested off the production path |
+| [0032](#adr-0032) | nRF transmits 1 Mbit/s frames with BLE's modulation | Accepted | `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` is default y; receiving stays in `Nrf_1Mbit`; a build that means the narrow mode says `=n` |
 
 ---
 
@@ -1818,3 +1819,73 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   measurements). Specification:
   [radiant-provenance-spec.md](radiant-provenance-spec.md) §12.1.3 (suites),
   §12.1.13 and §12.3.16 (large-object carriage).
+
+<a id="adr-0032"></a>
+## ADR 0032 — nRF transmits 1 Mbit/s frames with BLE's modulation
+
+- **Status:** Accepted 2026-12-24.
+- **Decision:** `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` is default y on every nRF
+  build. A 1 Mbit/s transmit runs the RADIO in `Ble_1Mbit` (±250 kHz) instead of
+  `Nrf_1Mbit` (±160-170 kHz). The frame's bits, bit rate and timing stay the
+  same. Receiving stays in `Nrf_1Mbit`, the mode that stock sensors use, and
+  the coded PHY is not affected. `=n` gives the old mode.
+- **Why:** the stock receivers measured need less power for the same loss, and a wider signal
+  suits a pre-certified BLE module: the simulated 6 dB bandwidth is 670 kHz
+  against 460-480 kHz, where the US rule for digital modulation asks for 500 kHz.
+  The decision rests on reception alone. The bandwidth has **not been
+  measured**, and the decision did not wait for it.
+- **Limits, set before the runs, for each stock stick:** `Ble_1Mbit` needs no more
+  than 1 dB extra power at the upper end of the 95 % interval; the estimated
+  strong-signal loss is no more than 2 points worse; beside Bluetooth, late and
+  denied transmits are no more frequent than for `Nrf_1Mbit` frames in the same
+  run.
+- **Results** ([record](evidence/bench/2026-12-24-ble-default.md)). Every limit passed
+  on both sticks, Stick 2's power beside Bluetooth only in a repeat. Power is the
+  extra that `Ble_1Mbit` needs for 5 % loss, strong is its strong-signal loss minus
+  that of `Nrf_1Mbit`. Negative is better, and the brackets are 95 % intervals.
+
+  | Run (2026-12-24, 12 min) | Garmin USB-m | ANT Stick 2 |
+  |---|---|---|
+  | R1: Feather, no Bluetooth: power | -2.12 dB [-3.45, -1.15], pass | -2.99 dB [-4.77, -1.34], pass |
+  | R1: strong | -0.41 points [-1.27, +0.40], pass | +0.21 points [-0.41, +1.00], pass |
+  | R2: Feather, Bluetooth connected (MPSL): power | -2.58 dB [-3.56, -1.57], pass | unclear, see below |
+  | R2: strong | +0.00 points [-1.00, +1.03], pass | -0.21 points [-0.86, +0.42], pass |
+  | R2b, R2 repeated for Stick 2: power | -3.50 dB [-4.17, -2.87], pass | -3.37 dB [-4.05, -2.62], pass |
+  | R2b: strong | -3.29 points [-5.20, -1.48], pass | -2.67 points [-4.47, -1.00], pass |
+  | R3: nRF52 DK (nRF52832), no Bluetooth: power | -3.23 dB [-3.99, -2.51], pass | -3.52 dB [-4.10, -2.96], pass |
+  | R3: strong | -1.84 points [-4.09, +0.20], pass | -1.43 points [-3.27, +0.44], pass |
+
+  - **Late and denied transmits:** none in either mode in any run (1462 to 1464
+    frames a mode), pass. In R2 and R2b the Bluetooth link was up for 100 % of the
+    run.
+  - **Stick 2 received too well in R2 to judge its power:** its 5 % point for
+    `Nrf_1Mbit` came out at -22.9 dBm, outside the 0 to -16 dBm that the method
+    needs. R2b was fixed before it ran to decide Stick 2 only.
+  - **An Edge and a watch,** each paired to `hr_transmitter` on the nRF52 DK in the
+    default build, read steady nearby and in the next room. The owner watched them;
+    dropouts were not counted.
+  - The comparison of 2026-12-16 ([record](evidence/bench/2026-12-16-ble-modulation.md))
+    gave the same direction for the Garmin: -3.35 dB [-3.96, -2.80] with the
+    Feather sending and -3.65 dB [-5.37, -1.91] with the nRF54L15 DK. Two nRF
+    receivers needed 2.48 to 2.93 dB less. It found acknowledged data, bursts and
+    arrival time unchanged. Over both days the Garmin's figure is 2.12 to 3.65 dB
+    less (six runs), and Stick 2's 2.99 to 3.52 dB less (three runs, without R2).
+  - **This is two stock sticks, one Edge, one watch and one room.** Acknowledged data
+    and bursts were not run beside Bluetooth or from the nRF52832.
+  - **Untested on air in `Ble_1Mbit`,** though the default covers them:
+    - the nRF5340 network core;
+    - the nRF52810, nRF52805, nRF52811 and nRF52820. The nRF52810 and nRF52805
+      ran only in emulation on an nRF52832, and not in this mode
+      ([record](evidence/bench/2026-12-16-nrf52-small-parts.md#not-checked));
+    - an nRF54L under MPSL. The records have the nRF54L15 DK sending this mode
+      without MPSL only; R2 and R2b cover MPSL on the nRF52840;
+    - the nRF52832 under MPSL: R3 had no Bluetooth;
+    - `CONFIG_RADIANT_NRF_LOW_POWER`, on an nRF54L or any other part.
+- **Constraints on code:** a build or measurement that means the narrow mode says
+  `CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n`; it never relies on the default
+  (`radiant/samples/spectrum_tx`, whose image reports the RADIO's MODE register;
+  `tools/tinysa_compare.py` refuses the wrong one). The option changes the
+  transmit's own copy of the format in `radiant_radio_nrf.c`, never the memo that
+  the receive path shares. `radiant/tests/backend` sets the symbol by hand, so its
+  suites must follow this default; `radiant.backend.nrf_1mbit` covers the option
+  off.

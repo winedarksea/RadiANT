@@ -8,8 +8,9 @@
  *
  * The measurement (docs/radiant-link-review.md, "Measure it with a low-cost
  * analyser") compares the spectrum of RadiANT's 1 Mbit/s frames in the nRF
- * RADIO's Nrf_1Mbit mode (CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n) with the same
- * frames in Ble_1Mbit mode (=y) and with a BLE reference. An analyser needs
+ * RADIO's Nrf_1Mbit mode (CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n, which must be
+ * said) with the same frames in Ble_1Mbit mode (=y, the default) and with a
+ * BLE reference. An analyser needs
  * the transmitter on for as much of the time as possible, so this drives the
  * backend HAL directly (radiant_radio_tx()), with no scheduler and no channel:
  * each transmit's completion arms the next one at the backend's minimum arm
@@ -38,6 +39,8 @@
 #include <radiant/radiant_radio_hal.h>
 
 #include "ble_ref.h"
+
+#include <hal/nrf_radio.h>
 
 #if defined(CONFIG_BUILD_OUTPUT_UF2)
 #include <zephyr/sys/reboot.h>
@@ -84,6 +87,9 @@ static volatile uint32_t n_sent;
 static volatile uint32_t n_failed;
 static volatile uint32_t n_refused;
 static volatile int last_refusal;
+/* The RADIO's MODE register as the last transmit left it, -1 before the first:
+ * what was sent, where the Kconfig symbol only says what was meant. */
+static volatile int radio_mode = -1;
 static int64_t t_start_ms;
 static uint32_t sent_at_start;
 
@@ -199,6 +205,7 @@ static void on_tx(const struct radiant_tx_event *evt, void *user)
 
 	in_flight = false;
 	if (evt->status == RADIANT_RADIO_STATUS_OK) {
+		radio_mode = (int)nrf_radio_mode_get(NRF_RADIO);
 		n_sent++;
 	} else {
 		n_failed++;
@@ -263,6 +270,20 @@ static int cmd_pay(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static const char *radio_mode_name(void)
+{
+	switch (radio_mode) {
+	case -1:
+		return "none";
+	case NRF_RADIO_MODE_NRF_1MBIT:
+		return "Nrf_1Mbit";
+	case NRF_RADIO_MODE_BLE_1MBIT:
+		return "Ble_1Mbit";
+	default:
+		return "other";
+	}
+}
+
 static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -273,6 +294,7 @@ static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 	}
 	t_start_ms = k_uptime_get();
 	sent_at_start = n_sent;
+	radio_mode = -1;
 	st_running = true;
 	k_sem_give(&rearm_sem);
 	shell_print(sh, "started: rf %u, %d dBm, pay %s", st_rf, st_dbm, pat_name[st_pat]);
@@ -295,11 +317,12 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 
 	shell_print(sh,
 		    "%s, rf %u, %d dBm, pay %s, %s | sent %u failed %u refused %u (last %d) | "
-		    "%u frames/s over %u ms, lead %u us",
+		    "%u frames/s over %u ms, lead %u us, MODE register %d %s",
 		    IS_ENABLED(CONFIG_RADIANT_NRF_TX_BLE_1MBIT) ? "Ble_1Mbit" : "Nrf_1Mbit", st_rf,
 		    st_dbm, pat_name[st_pat], st_running ? "running" : "stopped", sent, n_failed,
 		    n_refused, last_refusal, (ms > 0) ? (uint32_t)((uint64_t)sent * 1000u / ms) : 0u,
-		    (uint32_t)ms, caps->min_arm_lead_us + ST_SLACK_US);
+		    (uint32_t)ms, caps->min_arm_lead_us + ST_SLACK_US, radio_mode,
+		    radio_mode_name());
 	if (argc > 1 && strcmp(argv[1], "reset") == 0) {
 		t_start_ms = k_uptime_get();
 		sent_at_start = n_sent;

@@ -559,6 +559,31 @@ class Gates(unittest.TestCase):
         self.assertEqual(result.verdict, ant_ab.PASS)
         self.assertTrue(any("--repeat 2" in w for w in result.warnings))
 
+    def test_unlike_transmitter_modulations_are_refused(self):
+        def verdict(mod_a, mod_b):
+            a, b = pair()
+            for base, mod in ((a, mod_a), (b, mod_b)):
+                if mod is not None:
+                    base.data["sensitivity"]["tx_modulation"] = mod
+                self.assertEqual(ant_ab.validate(base.data, SCHEMA), [])
+            return self.name(ant_ab.evaluate(gates(), a, b), "sensitivity")
+
+        result = verdict("Nrf_1Mbit", "Ble_1Mbit")
+        self.assertEqual(result.verdict, ant_ab.FAIL)
+        self.assertIn("different transmitter modulations", result.detail)
+
+        result = verdict("Ble_1Mbit", "Ble_1Mbit")
+        self.assertEqual(result.verdict, ant_ab.PASS)
+        self.assertFalse(any("modulation" in w for w in result.warnings))
+
+        # An older file has no field. Compared, and flagged.
+        for mods in ((None, None), (None, "Ble_1Mbit"),
+                     ("Ble_1Mbit", "unknown")):
+            result = verdict(*mods)
+            self.assertEqual(result.verdict, ant_ab.PASS)
+            self.assertTrue(any("tx_modulation is" in w
+                                for w in result.warnings), mods)
+
     def test_a_ladder_against_an_attenuator_is_refused(self):
         # The whole point of recording the method: the two carry different
         # systematic offsets and neither converts into the other.

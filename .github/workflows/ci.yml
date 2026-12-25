@@ -645,6 +645,10 @@ jobs:
             west build "app/radiant/samples/${sample}" \
               -b nrf52840dk/nrf52840 -d build -p always
             grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' build/zephyr/.config
+            # The shipped transmit modulation (docs/decisions.md, ADR 0032).
+            # Neither sample names the symbol, so this reads the default; the
+            # backend's unit tests define it by hand and cannot.
+            grep -qx 'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y' build/zephyr/.config
           done
           # The speed/cadence sample's ANT+ preset: nothing in it may need NCS.
           ZEPHYR_TOOLCHAIN_VARIANT=host west build app/radiant/samples/csc_sensor \

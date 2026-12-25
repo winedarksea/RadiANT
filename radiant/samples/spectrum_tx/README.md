@@ -5,8 +5,8 @@ another so that a low-cost analyser can see the spectrum of RadiANT's frames.
 It is the source for the measurement in
 [docs/radiant-link-review.md](../../../docs/radiant-link-review.md), "Measure it
 with a low-cost analyser": does a RadiANT frame sent in BLE's modulation
-(`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`) occupy the same spectrum as BLE, and how
-does the nRF RADIO's own `Nrf_1Mbit` mode differ?
+(`CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y`, the default) occupy the same spectrum as
+BLE, and how does the nRF RADIO's own `Nrf_1Mbit` mode (`=n`) differ?
 
 Each frame is a broadcast from device number 0x5EC7, type 0x60, transmission
 type 5, control 0x0A, on the ANT+ network address. Any ANT stick can open a
@@ -16,7 +16,8 @@ still be ANT.
 ## Build
 
 Two rows a board, one for each modulation (`sample.yaml`). Say which one
-every time, so a changed default cannot measure one and call it the other:
+every time: a build without the option sends in BLE's modulation
+([ADR 0032](../../../docs/decisions.md#adr-0032)), not in the narrow one.
 
 ```sh
 west build -b nrf52dk/nrf52832 radiant/samples/spectrum_tx -d build/st52 \
@@ -43,7 +44,7 @@ into RAM through the light's console loader. It has a smaller console
 | `pay zero\|ones\|alt\|prbs\|hr` | The eight payload bytes: all 0x00, all 0xFF, 0x55, a PRBS9 stream, or a heart-rate page 4 |
 | `pay ble` | The BLE reference frame, below. Only in the `Ble_1Mbit` build |
 | `start` / `stop` | Transmit back to back / stop |
-| `stats [reset]` | Modulation, settings, frames sent, failed and refused, and frames a second |
+| `stats [reset]` | Modulation the image was built for, settings, frames sent, failed and refused, frames a second, and the RADIO's MODE register read after the last transmit (`-1 none` before the first since `start`). `tools/tinysa_compare.py` stops if the register is not the mode asked for |
 | `uf2` | On the Feather: reboot into the UF2 bootloader, for the next image |
 
 ANT does not whiten its data, so the spectrum can depend on the bits. That

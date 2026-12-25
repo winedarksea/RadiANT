@@ -26,8 +26,8 @@ limits are in radiant/samples/spectrum_tx/README.md.
   python tools/tinysa_compare.py report  --out build/tsa --expect feather_0dBm,pb03f_0dBm
 
 Sources: radio_test (NCS's sample), nrf-ble and nrf-narrow (spectrum_tx built
-with CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y and =n; the image says which it is, and
-the wrong one is refused), pb03f (port/phy62xx/spectrum_tx). The tool drives
+with CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y, the default, and =n; the image says
+which it is, and the wrong one is refused), pb03f (port/phy62xx/spectrum_tx). The tool drives
 them over their consoles; swapping an image is a separate step, between runs.
 
 Each trace is a CSV, saved when it finishes. Running the same command again
@@ -327,6 +327,7 @@ class SpectrumTx(ZephyrShell):
 
     STATS = (r"(\w+), rf (\d+), (-?\d+) dBm, pay (\w+), (\w+) \| sent (\d+) failed (\d+) "
              r"refused (\d+) \(last -?\d+\) \| (\d+) frames/s[^\r\n]*")
+    MODE = r"MODE register -?\d+ (\w+)"
 
     def __init__(self, port, modulation):
         super().__init__(port)
@@ -360,6 +361,13 @@ class SpectrumTx(ZephyrShell):
         m = self.cmd("stats", self.STATS)
         if m.groups()[:5] != self.want:
             raise Stop("source: asked for %s, it says %r" % (self.want, m[0]))
+        # What the radio sent, not what the build meant. "none": no frame yet.
+        mode = re.search(self.MODE, m[0])
+        if not mode:
+            raise Stop("this image does not report the RADIO's MODE register: build a new one")
+        if mode[1] != self.modulation and not (settle and mode[1] == "none"):
+            raise Stop("source: the RADIO's MODE register is %s, not %s: %r"
+                       % (mode[1], self.modulation, m[0]))
         if not settle:
             self.check_rate(m[0], int(m[6]), int(m[7]) + int(m[8]), int(m[9]))
         return m[0]
@@ -1240,6 +1248,7 @@ class FakeSpectrumTx(FakePort):
     def __init__(self, world, modulation="Ble_1Mbit"):
         super().__init__()
         self.world, self.modulation = world, modulation
+        self.mode = {"Nrf_1Mbit": "0 Nrf_1Mbit", "Ble_1Mbit": "3 Ble_1Mbit"}[modulation]
         world.width = 670e3 if modulation == "Ble_1Mbit" else 470e3
         world.period = 1 / 2024.0        # an nRF52: see SpectrumTx
 
@@ -1266,8 +1275,9 @@ class FakeSpectrumTx(FakePort):
             r = "stopped"
         elif line.startswith("stats"):
             r = ("%s, rf %d, %d dBm, pay %s, %s | sent 2024 failed 0 refused 0 (last 0) | "
-                 "2024 frames/s over 1000 ms, lead 358 us" % (
-                     self.modulation, w.rf, w.dbm, w.pay, "running" if w.on else "stopped"))
+                 "2024 frames/s over 1000 ms, lead 358 us%s" % (
+                     self.modulation, w.rf, w.dbm, w.pay, "running" if w.on else "stopped",
+                     self.mode and ", MODE register " + self.mode))
         return (line + "\r\n" + (r and r + "\r\n") + "\x1b[mlocal:~$ ").encode()
 
 

@@ -22,6 +22,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <nrfx.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "backend_lp_probe.h"
@@ -84,6 +85,8 @@ ZTEST(radiant_backend_lp, test_far_arm_sleeps_and_fires_on_time)
 	lpt_run_to(ts - ARM_LEAD + 1u);
 	zassert_equal(lpt_state(), LPT_AWAKE);
 	zassert_true(lpt_tx_programmed(&start), "EDGE 2 granted the staged transmit");
+	zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_1MBIT, fake_radio_regs.MODE,
+		      "the staged transmit kept its mode");
 	zassert_within(start, ts, 1, "TXEN at %llu, wanted %llu",
 		       (unsigned long long)start, (unsigned long long)ts);
 	zassert_true(lpt_timer_at_anchor(), "the TIMER started on the edge");
@@ -116,6 +119,7 @@ ZTEST(radiant_backend_lp, test_near_arm_stays_awake)
 	zassert_equal(lpt_state(), LPT_AWAKE);
 	zassert_true(lpt_tx_programmed(&start));
 	zassert_within(start, t_start_world(t_sync), 1);
+	zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_1MBIT, fake_radio_regs.MODE);
 	zassert_true(lpt_hfxo_on());
 	lpt_stats(&st);
 	zassert_equal(st.sleeps, 0);

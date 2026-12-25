@@ -541,7 +541,8 @@ class TestSeveralReceivers(unittest.TestCase):
             ladders, profile="power", rf_channel=57, seconds=60.0,
             rungs=[d for d, _ in SYNTHETIC], part="nrf52840",
             max_repeat_delta_db=1.0, repeat=1, master_sent=100,
-            master_fallbacks=0, master_failures=[])
+            master_fallbacks=0, master_failures=[], tx_modulation="Ble_1Mbit")
+        self.assertEqual(result["tx_modulation"], "Ble_1Mbit")
         good = result["receivers"]["good"]["loss5pct_tx_power_dbm"]
         bad = result["receivers"]["bad"]["loss5pct_tx_power_dbm"]
         self.assertAlmostEqual(good, -13.0)
@@ -567,6 +568,7 @@ class TestSeveralReceivers(unittest.TestCase):
                     "steps", "loss5pct_tx_power_dbm", "loss5pct_rssi_dbm",
                     "repeat_spread_db", "checks", "pass"):
             self.assertIn(key, result)
+        self.assertEqual(result["tx_modulation"], "unknown")
         self.assertAlmostEqual(result["loss5pct_tx_power_dbm"], -13.0)
         self.assertEqual(result["steps"][0]["loss_exact_pct"], 0.4)
         self.assertEqual({c["name"] for c in result["checks"]},

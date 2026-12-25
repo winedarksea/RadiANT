@@ -102,7 +102,7 @@ module with a valid modular grant are different purchases.
    power, packet timing and update paths. Save the build hash and settings.
    [§2.1043(a)](https://www.law.cornell.edu/cfr/text/47/2.1043) allows software
    changes without further filing where they do not affect RF emissions.
-   [RadiANT's BLE modulation experiment](radiant-link-review.md#use-the-module-inside-what-was-tested)
+   [RadiANT's use of BLE's modulation](radiant-link-review.md#use-the-module-inside-what-was-tested)
    changes the packet format relative to BLE. Matching the PHY setting or
    passing a bandwidth check alone cannot establish unchanged emissions.
    Prefer a module with a documented matching proprietary mode. If uncertain,

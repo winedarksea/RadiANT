@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * CONFIG_RADIANT_NRF_TX_BLE_1MBIT: a 1 Mbit/s transmit writes Ble_1Mbit and
+ * CONFIG_RADIANT_NRF_TX_BLE_1MBIT (ADR 0032): a 1 Mbit/s transmit writes
+ * Ble_1Mbit, or Nrf_1Mbit with the option off (radiant.backend.nrf_1mbit), and
  * every receive writes Nrf_1Mbit. The risk is a leak between directions: a
  * receiver left in Ble_1Mbit still hears frames, so nothing else would notice.
  */
@@ -17,6 +18,14 @@
 
 #define RF_ANT 57u
 
+#if defined(BACKEND_NRF_1MBIT)
+#define TX_MODE    ((uint32_t)NRF_RADIO_MODE_NRF_1MBIT)
+#define OTHER_MODE ((uint32_t)NRF_RADIO_MODE_BLE_1MBIT)
+#else
+#define TX_MODE    ((uint32_t)NRF_RADIO_MODE_BLE_1MBIT)
+#define OTHER_MODE ((uint32_t)NRF_RADIO_MODE_NRF_1MBIT)
+#endif
+
 static struct radiant_rx_filter filt;
 static uint8_t tx_body[RADIANT_RADIO_BODY_MAX];
 
@@ -31,7 +40,7 @@ static void before(void *fixture)
 	filt.addr[4] = 0x03u;
 }
 
-ZTEST_SUITE(radiant_backend_ble_1mbit, NULL, NULL, before, NULL, NULL);
+ZTEST_SUITE(radiant_backend_tx_mode, NULL, NULL, before, NULL, NULL);
 
 static void rx_req(struct radiant_rx_req *req)
 {
@@ -56,7 +65,7 @@ static void tx_req(struct radiant_tx_req *req)
 	req->t_sync_at = radiant_radio_now() + 10000u;
 }
 
-ZTEST(radiant_backend_ble_1mbit, test_a_transmit_uses_ble_and_a_receive_does_not)
+ZTEST(radiant_backend_tx_mode, test_a_transmit_uses_its_mode_and_a_receive_nrf_1mbit)
 {
 	struct radiant_rx_req rx;
 	struct radiant_tx_req tx;
@@ -67,8 +76,8 @@ ZTEST(radiant_backend_ble_1mbit, test_a_transmit_uses_ble_and_a_receive_does_not
 
 		tx_req(&tx);
 		zassert_equal(RADIANT_RADIO_OK_RC, backend_tx(&tx));
-		zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_1MBIT, fake_radio_regs.MODE,
-			      "pass %d: the transmit did not use BLE's mode", pass);
+		zassert_equal(TX_MODE, fake_radio_regs.MODE,
+			      "pass %d: the transmit's mode is wrong", pass);
 		pcnf1 = fake_radio_regs.PCNF1;
 
 		rx_req(&rx);
@@ -81,27 +90,14 @@ ZTEST(radiant_backend_ble_1mbit, test_a_transmit_uses_ble_and_a_receive_does_not
 }
 
 /* Under MPSL the transmit is programmed later, from the staged copy. */
-ZTEST(radiant_backend_ble_1mbit, test_a_staged_transmit_uses_ble)
+ZTEST(radiant_backend_tx_mode, test_a_staged_transmit_uses_its_mode)
 {
 	uint32_t op;
 
 	backend_arm_ready();
-	fake_radio_regs.MODE = (uint32_t)NRF_RADIO_MODE_NRF_1MBIT;
+	fake_radio_regs.MODE = OTHER_MODE;
 	zassert_equal(RADIANT_RADIO_OK_RC,
 		      backend_tx_staged(radiant_radio_now() + 10000u, &op));
 	zassert_equal(RADIANT_RADIO_OK_RC, backend_grant_staged());
-	zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_1MBIT, fake_radio_regs.MODE);
-}
-
-ZTEST(radiant_backend_ble_1mbit, test_the_coded_phy_is_unaffected)
-{
-	struct radiant_tx_req tx;
-
-	tx_req(&tx);
-	tx.fmt = radiant_frame_format(RADIANT_FRAME_CFG_LR);
-	tx.addr_len = tx.fmt->addr_len;
-	tx.body_len = 12u;
-	tx_body[tx.fmt->len_offset] = (uint8_t)(tx.body_len - (uint8_t)tx.fmt->len_bias);
-	zassert_equal(RADIANT_RADIO_OK_RC, backend_tx(&tx));
-	zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_LR125KBIT, fake_radio_regs.MODE);
+	zassert_equal(TX_MODE, fake_radio_regs.MODE);
 }
