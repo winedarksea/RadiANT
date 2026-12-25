@@ -59,7 +59,12 @@ const struct radiant_radio_caps rs_chip_caps = {
 	.ramp_up_us = CH572_TX_WAIT_US,
 	.rx_to_tx_us = 150,
 	.tx_to_rx_us = 150,
-	.min_arm_lead_us = 400,
+	/* From the pass's clock to the arm is some 200 us of code in slow flash,
+	 * and a search takes more: at 400 a light's search for its main light
+	 * was refused every time (bench, 2026-12-25). A reply is planned from a
+	 * fresher clock. */
+	.min_arm_lead_us = 800,
+	.min_arm_lead_in_grant_us = 400,
 	.rx_close_hold_us = RS_WIN_MARGIN_US + 10u,
 	.time_resolution_ns = 1000,
 	.has_sync_timestamp = true,
