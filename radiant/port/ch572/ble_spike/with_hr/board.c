@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The heart-rate sensor's board with the BLE link beside it: BLE takes the
+ * radio in RadiANT's gaps. Console, besides the sensor's: B status of the
+ * link, Z its counters to zero, A <0|1> advertise.
+ */
+
+#include <string.h>
+
+#include <radiant/radiant_radio_simple.h>
+
+#define hr_board_poll hr_only_poll
+#define hr_board_command hr_only_command
+#include "../../hr/board.c"
+#undef hr_board_poll
+#undef hr_board_command
+
+#include "ble_link.h"
+
+bool __attribute__((section(".highcode.guest"))) ch572_guest_event(uint32_t sta, uint32_t systick)
+{
+	if (!ble_link_busy()) {
+		return false;
+	}
+	ble_link_radio((rfRole_States_t)sta, systick);
+	return true;
+}
+
+void __attribute__((section(".highcode.guest"))) ch572_guest_stop(void)
+{
+	if (ble_link_busy()) {
+		ble_link_stop();
+	}
+}
+
+void hr_board_poll(void);
+void hr_board_poll(void)
+{
+	static bool ready;
+
+	hr_only_poll();
+	if (!ready) {
+		ready = true;
+		ble_link_init();
+		ble_on = true;
+	}
+	ble_link_poll(rs_quiet_us());
+}
+
+int hr_board_command(const char *line);
+int hr_board_command(const char *line)
+{
+	switch (line[0]) {
+	case 'A':
+		ble_on = line[1] != '\0' && line[2] == '1';
+		return 1;
+	case 'B':
+		ble_link_print();
+		return 1;
+	case 'Z':
+		memset((void *)&ble_stats, 0, sizeof(ble_stats));
+		ble_stats.off_min = INT32_MAX;
+		ble_stats.off_max = INT32_MIN;
+		return 1;
+	default:
+		return hr_only_command(line);
+	}
+}

@@ -165,6 +165,11 @@ void LLE_IRQHandler(void)
 
 static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 {
+#if defined(CH572_RADIO_GUEST)
+	if (ch572_guest_event((uint32_t)sta, SysTick->CNT)) {
+		return;
+	}
+#endif
 	radiant_time_t now = radiant_radio_now();
 
 	(void)id;
@@ -361,6 +366,9 @@ bool rs_chip_tx_load(uint8_t rf_index, const struct radiant_tx_power *power, con
 
 FAST void rs_chip_tx_go(void)
 {
+#if defined(CH572_RADIO_GUEST)
+	ch572_guest_stop();
+#endif
 	busy = SENDING;
 	started = radiant_radio_now();
 	if (RFIP_StartTx(&tx) != 0u) {
@@ -396,6 +404,9 @@ bool rs_chip_rx_load(uint8_t rf_index, const uint8_t *addr, uint8_t addr_len, ui
 
 FAST void rs_chip_rx_go(uint32_t span_us)
 {
+#if defined(CH572_RADIO_GUEST)
+	ch572_guest_stop();
+#endif
 	busy = LISTENING;
 	started = radiant_radio_now();
 	rx.timeOut = span_us * 2u;
@@ -407,6 +418,9 @@ FAST void rs_chip_rx_go(uint32_t span_us)
 
 void rs_chip_stop(void)
 {
+#if defined(CH572_RADIO_GUEST)
+	ch572_guest_stop();
+#endif
 	if (busy == SENDING) {
 		/* A frame on the air ends by itself, and soon. */
 		radiant_time_t end = started + RS_TX_LEAD_US(5u) + 8u * tx.txLen + 20u;

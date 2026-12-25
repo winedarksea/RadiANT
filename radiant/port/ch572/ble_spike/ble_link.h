@@ -18,7 +18,8 @@
 struct ble_link_stats {
 	uint32_t adv, req, conn;          /* advertisements, scan and connect requests */
 	uint32_t events, heard, crcerr, missed; /* connection events and how each ended */
-	uint32_t skipped;                 /* given up to the other radio user */
+	uint32_t skipped, stolen;         /* not begun for, and ended by, RadiANT */
+	uint32_t unasked;                 /* ends told twice */
 	uint32_t late;                    /* listening began after its time */
 	uint32_t dropped, terminated;     /* supervision timeout; the peer's goodbye */
 	uint32_t updates, maps, refused;  /* parameters, channel map; starts refused */
@@ -41,6 +42,8 @@ void ble_link_print(void);
 void ble_link_poll(uint32_t free_us);
 /* A radio operation of ours is running. */
 bool ble_link_busy(void);
+/* End it now: the radio is wanted. */
+void ble_link_stop(void);
 /* The radio library's callback, for our operations. t: SysTick at its start. */
 void ble_link_radio(rfRole_States_t sta, uint32_t t);
 

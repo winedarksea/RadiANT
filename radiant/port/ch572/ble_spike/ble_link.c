@@ -20,7 +20,10 @@
 #define TX_WAIT_US 80u
 #define RX_SETTLE_US 140u
 #define RX_END_US 27u
-#define LOOP_US 300u /* how late the main loop may start a window */
+/* How late the main loop may start a window. */
+#ifndef LOOP_US
+#define LOOP_US 300u
+#endif
 #define SCA_PPM 550u /* the worst the peer may have, and our crystal */
 
 enum { PDU_ADV_IND = 0, PDU_SCAN_REQ = 3, PDU_SCAN_RSP = 4, PDU_CONNECT_IND = 5 };
@@ -43,6 +46,10 @@ static rfipRx_t rx;
 static volatile enum { IDLE, ADV, LISTEN, ANSWER, EV_LISTEN, EV_ANSWER } state;
 static volatile bool ended; /* the operation is over: the main loop goes on */
 static uint32_t started;    /* SysTick at the operation's start */
+
+/* A receiver register RadiANT sets to its own value: BLE's is the library's. */
+#define PKT_DET_CFG3 (*(volatile uint32_t *)0x4000C11Cu)
+static uint32_t det_cfg3;
 
 volatile struct ble_link_stats ble_stats;
 volatile uint32_t ble_delay_us = 17u;
@@ -96,6 +103,7 @@ static FAST void send(const uint8_t *pdu)
 
 static FAST void listen(uint32_t us)
 {
+	PKT_DET_CFG3 = det_cfg3;
 	rx.timeOut = us * 2u;
 	if (RFIP_SetRx(&rx) != 0u) {
 		ble_stats.refused++;
@@ -153,7 +161,14 @@ static FAST const uint8_t *exchange(bool good)
 FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 {
 	bool good = (sta & RF_STATE_RX) != 0u;
+	bool sending = state == ADV || state == ANSWER || state == EV_ANSWER;
 
+	/* The library reports some receives twice: only an end that fits what
+	 * is running counts. */
+	if (state == IDLE || sending != ((sta & RF_STATE_TX_FINISH) != 0u)) {
+		ble_stats.unasked++;
+		return;
+	}
 	if ((sta & RF_STATE_TX_FINISH) != 0u) {
 		if (state == ADV) {
 			state = LISTEN;
@@ -520,6 +535,18 @@ void ble_link_poll(uint32_t free_us)
 	send(adv_pdu);
 }
 
+FAST void ble_link_stop(void)
+{
+	if (state != IDLE) {
+		(void)RFRole_Stop();
+		PFIC_ClearPendingIRQ(BLEB_IRQn);
+		PFIC_ClearPendingIRQ(BLEL_IRQn);
+		state = IDLE;
+		ended = true;
+		ble_stats.stolen++;
+	}
+}
+
 bool ble_link_busy(void)
 {
 	return state != IDLE;
@@ -544,6 +571,7 @@ void ble_link_init(void)
 	rx.properties = PHY_MODE_PHY_1M | BB_WHITENING_CH;
 	rx.rxDMA = (uint32_t)rx_pdu;
 	rx.rxMaxLen = 40u;
+	det_cfg3 = PKT_DET_CFG3;
 	to_advertising();
 }
 
@@ -560,8 +588,9 @@ void ble_link_print(void)
 		     (unsigned int)n->skipped, (unsigned int)n->late, (int)n->off_min,
 		     (int)n->off_max);
 	ch572_printf("dropped %u bye %u why %u ctrl %u upd %u map %u att %u ntf %u "
-		     "refused %u\r\n",
+		     "refused %u stolen %u unasked %u\r\n",
 		     (unsigned int)n->dropped, (unsigned int)n->terminated, n->last_reason,
 		     n->last_ctrl, (unsigned int)n->updates, (unsigned int)n->maps,
-		     (unsigned int)n->att, (unsigned int)n->notified, (unsigned int)n->refused);
+		     (unsigned int)n->att, (unsigned int)n->notified, (unsigned int)n->refused,
+		     (unsigned int)n->stolen, (unsigned int)n->unasked);
 }
