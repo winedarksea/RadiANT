@@ -81,7 +81,7 @@ def xor(a, b):
 
 def recordings(c, recs, draws):
     hours = 0.0
-    kept = good = searching = 0
+    kept = good = searching = windows = 0
     bad, passed_bad = [], 0
     wrong = defaultdict(int)          # moved: accepted wrong, today and now
     sq = defaultdict(int)
@@ -95,6 +95,7 @@ def recordings(c, recs, draws):
         hours += (d["stopped"] - d["started"]) / 3600
         rnd = random.Random(20261225)
         c.rp_reset()
+        windows += len(fr)
         miss = MISSES           # MISSES and more: searching
         for f in fr:
             if f.outcome == "C":
@@ -139,6 +140,7 @@ def recordings(c, recs, draws):
     lo, hi = poisson(passed_bad)
     print(f"recordings: {len(recs)}, {hours:.2f} h")
     print(f"  good repairs kept: {share(kept, good)}")
+    print(f"  good repairs: {100 * good / windows:.2f} % of {windows} windows")
     if searching:
         print(f"  repairs recorded while this replay searched, not counted: {searching}")
     for r in refused:
