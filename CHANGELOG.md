@@ -17,6 +17,8 @@ reads.
   SRAM: a heart-rate sensor and a bike light that joins a light network, a USB
   console, and a resident loader, so the board is flashed and recovered with no
   button. Tested with a Garmin Edge 1040 and an nRF5340.
+- The same chip runs a smart trainer over ANT+ FE-C (`radiant/port/trainer`), from
+  `apps/smart_trainer`'s own files, with a simulated brake and rider.
 - Heart-rate sensors answer a display's request for each page they send, so a
   Garmin Edge shows the sensor's manufacturer, serial number and versions. New
   heart-rate pages: capabilities (6), battery (7, once the node knows it) and

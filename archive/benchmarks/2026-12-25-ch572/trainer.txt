@@ -1,0 +1,11 @@
+fec.py against the CH572 trainer #40278, nRF5340 as controller. First-try acknowledgements.
+15:57:07 commands 11 of 12, requests 11 of 12, page 71 right 9 (1.5 s limit) | pages heard 146 missed 2
+15:58:30 commands 37 of 40, requests 40 of 40, page 71 right 37 | pages heard 236 missed 5
+15:59:52 commands 42 of 45, requests 44 of 45, page 71 right 41 | pages heard 263 missed 2
+16:00:59 commands 45 of 45, requests 43 of 45, page 71 right 43 | pages heard 259 missed 4
+16:02:45 commands 44 of 45, requests 41 of 45, page 71 right 40 | pages heard 263 missed 1
+16:02:45 control, same minute: Garmin stick to the PB-03F light, 45 of 46
+After the Edge 1040 had used it:
+trainer #40278: running, mode resistance, power 200 W cadence 90 speed 981 mm/s, target 145 W, resistance 100/1000, grade 400/10000, epoch 2
+tx 4571 commands 424 dropped 0 other 0 collisions 0 skipped 0, poll 1191 us loop 14161 us model 13090 us
+radio: tx 4996 failed 0 rx 424 crc 2 outside 2 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 424 replies 424 time left min 470 mean 470 us

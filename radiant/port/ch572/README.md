@@ -22,6 +22,8 @@ connection beside RadiANT on the same radio.
 | `radiant_radio_ch572.c`, `radiant_radio_simple_chip.h` | The radio backend: the chip's side of the [shared engine](../baremetal/include/radiant/radiant_radio_simple.h) |
 | `ch572_port.c`, `ch572_mem.c` | RadiANT's port hooks; `memcpy` and `memset` in SRAM |
 | [`hr/`](hr/) | A heart-rate sensor ([`port/hr`](../hr/)) with simulated beats |
+| [`trainer/`](trainer/) | A smart trainer, ANT+ FE-C ([`port/trainer`](../trainer/)), with a simulated brake and rider |
+| `ch572_app_board.c` | The board of `hr/` and `trainer/` ([`port/app`](../app/app_board.h)) |
 | [`light/`](light/) | The bike light ([`port/light`](../light/)) |
 | [`rf_bench/`](rf_bench/) | ANT frames in and out, one console command each |
 | [`ble_spike/`](ble_spike/) | A BLE link of our own, alone and ([`with_hr/`](ble_spike/with_hr/)) beside the heart-rate sensor |
@@ -47,7 +49,7 @@ cmake -G Ninja -S radiant/port/ch572/bringup -B build/bringup
 cmake --build build/bringup
 ```
 
-`loader/`, `hr/`, `light/`, `rf_bench/`, `ble_spike/` and `ble_spike/with_hr/` build the same way. A light's or a
+`loader/`, `hr/`, `trainer/`, `light/`, `rf_bench/`, `ble_spike/` and `ble_spike/with_hr/` build the same way. A light's or a
 sensor's settings go in `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=23199"` or
 `-DHR_DEFINES=...`; give every unit its own device number. `loader_update/` also needs
 `-DCH572_LOADER_BIN=<...>/ch572_loader.bin`.
@@ -135,6 +137,17 @@ CRC is ours, in software.
   receiving otherwise, and about once a second reports noise as a frame.
 - **New work is planned 800 us ahead.** With 400 a light could not search:
   every receive was refused as too late.
+
+## The trainer
+
+`trainer/` is `apps/smart_trainer` without Bluetooth: resistance, target power and
+simulated road over ANT+ FE-C, each answered with page 71. Its console sets the
+rider: `w <watts>`, `c <cadence>`, and `x` and `r` for the trainer's own stop and
+reset buttons.
+
+**The physics model is slow here**, because the chip computes floating point in
+software: 13 ms with 16 halvings of the speed, 30 ms with the 40 the Nordic build
+uses. It runs only when the radio is free for 20 ms.
 
 ## BLE, a spike
 
