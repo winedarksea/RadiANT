@@ -1,0 +1,383 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * trainer_main.c - an ANT+ smart trainer (FE-C, equipment type 25) with no
+ * operating system, for any chip with a RadiANT port (port/README.md). One
+ * main loop.
+ *
+ * What the trainer decides is apps/smart_trainer's: the equipment state, the
+ * commands, the session and the page 71 answers are that application's own
+ * files, compiled here as they are. This file is what its main.c,
+ * trainer_source.c and trainer_sim.c do with threads.
+ *
+ * The brake and the rider are simulated, by apps/trainer's physics model; the
+ * console sets the rider. A real trainer supplies its own trainer_source_ops
+ * and calls report() with what it measures.
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_profile_fec_inbox.h>
+#include <radiant/radiant_profile_fec_tx.h>
+#include <radiant/radiant_radio_hal.h>
+#include <radiant/radiant_radio_simple.h>
+
+#include "app_board.h"
+#include "trainer_cmd.h"
+#include "trainer_equip.h"
+#include "trainer_inbox.h"
+#include "trainer_logic.h"
+#include "trainer_sim_model.h"
+
+#ifndef TRAINER_DEVICE_NUMBER
+#define TRAINER_DEVICE_NUMBER 40278u
+#endif
+#ifndef TRAINER_TRANS_TYPE
+#define TRAINER_TRANS_TYPE 5u
+#endif
+#ifndef TRAINER_MIN_POWER_W
+#define TRAINER_MIN_POWER_W 0u
+#endif
+#ifndef TRAINER_MAX_POWER_W
+#define TRAINER_MAX_POWER_W 2000u
+#endif
+/* radiant_ant_channel_radio_tx_power_set()'s level: 3 is 0 dBm. */
+#ifndef TRAINER_TX_POWER_LEVEL
+#define TRAINER_TX_POWER_LEVEL 3u
+#endif
+/* The model is solved in software floating point. It waits until the radio is
+ * this long free, or a command would be acknowledged late. */
+#ifndef TRAINER_MODEL_US
+#define TRAINER_MODEL_US 20000u
+#endif
+
+#define FEC_CHANNEL 0u
+#define FEC_NETWORK 0u
+#define FEC_RF_FREQ 57u
+#define TICK_MS 250u
+
+/* The ANT+ network key, as published by thisisant.com for ANT+ products. */
+static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
+
+static struct trainer_equip equip;
+static struct radiant_profile_fec_tx fec;
+static struct radiant_profile_fec_inbox commands;
+static struct trainer_inbox reports;
+static struct trainer_sim_model sim;
+static radiant_time_t tick_due;
+
+static struct {
+	uint32_t tx, rx_acked, rx_other, dropped, collisions, skipped;
+	uint32_t poll_max_us;  /* the longest radiant_ant_poll() */
+	uint32_t loop_max_us;  /* the longest time between two of them */
+	uint32_t model_max_us; /* the longest tick of the model */
+} counts;
+
+/* ── The brake: simulated ─────────────────────────────────────────────── */
+
+static int sim_target_power(uint16_t watts)
+{
+	return trainer_sim_model_set_target_power(&sim, watts);
+}
+
+static int sim_resistance(uint16_t permille)
+{
+	return trainer_sim_model_set_resistance(&sim, permille);
+}
+
+static int sim_road(const struct trainer_sim_params *p)
+{
+	return trainer_sim_model_set_sim(&sim, p);
+}
+
+static int sim_user(const struct trainer_user *u)
+{
+	return trainer_sim_model_set_user(&sim, u);
+}
+
+static int sim_workout(enum trainer_workout w)
+{
+	/* The brake moves only if its event was taken (trainer_sim.c). */
+	struct trainer_sim_model next = sim;
+	enum trainer_source_event evt;
+	int rc = trainer_sim_model_workout(&next, w, &evt);
+
+	if (rc == 0) {
+		rc = trainer_inbox_event(&reports, evt);
+	}
+	if (rc == 0) {
+		sim = next;
+	}
+	return rc;
+}
+
+static const struct trainer_source_ops brake = {
+	.name = "simulated",
+	.set_target_power = sim_target_power,
+	.set_resistance = sim_resistance,
+	.set_sim = sim_road,
+	.set_user = sim_user,
+	.workout = sim_workout,
+	.max_resistance_n = TRAINER_MAX_RESISTANCE_N,
+};
+
+/* ── The equipment ────────────────────────────────────────────────────── */
+
+static void publish(void)
+{
+	struct radiant_profile_fec_general g;
+	struct radiant_profile_fec_settings s;
+	struct radiant_profile_fec_trainer t;
+	struct radiant_profile_fec_cmd_wind_resistance w;
+	struct radiant_profile_fec_cmd_track_resistance tr;
+	struct radiant_profile_fec_cmd_user_config u;
+
+	trainer_equip_pages(&equip, &g, &s, &t);
+	trainer_equip_echo(&equip, &w, &tr, &u);
+	radiant_profile_fec_tx_set_general(&fec, &g);
+	radiant_profile_fec_tx_set_settings(&fec, &s);
+	radiant_profile_fec_tx_set_trainer(&fec, &t);
+	radiant_profile_fec_tx_set_wind(&fec, &w);
+	radiant_profile_fec_tx_set_track(&fec, &tr);
+	radiant_profile_fec_tx_set_user(&fec, &u);
+}
+
+/* One command, and what the brake reported. True if there was something. */
+static bool work(uint32_t ms)
+{
+	struct radiant_profile_fec_inbox_entry in;
+	struct trainer_report r;
+	enum trainer_source_event e;
+	enum trainer_inbox_item item = trainer_inbox_pop(&reports, &r, &e);
+
+	if (item == TRAINER_INBOX_EVENT) {
+		(void)trainer_logic_event(e);
+	} else if (item == TRAINER_INBOX_REPORT) {
+		trainer_logic_report(&r);
+	} else if (radiant_profile_fec_inbox_pop(&commands, &in) ==
+		   RADIANT_PROFILE_FEC_INBOX_PAGE) {
+		trainer_logic_fec_page(in.body, in.epoch, in.sequence, ms);
+	} else {
+		return false;
+	}
+	return true;
+}
+
+static void equipment(radiant_time_t now)
+{
+	bool changed = work((uint32_t)(now / 1000u));
+
+	if (now >= tick_due) {
+		if (rs_quiet_us() >= TRAINER_MODEL_US) {
+			radiant_time_t t = radiant_radio_now();
+			struct trainer_report r;
+
+			trainer_sim_model_tick(&sim, TICK_MS, &r);
+			trainer_inbox_report(&reports, &r);
+			t = radiant_radio_now() - t;
+			if (t > counts.model_max_us) {
+				counts.model_max_us = (uint32_t)t;
+			}
+			trainer_equip_tick(&equip, TICK_MS);
+			tick_due += TICK_MS * 1000u;
+			changed = true;
+		} else if (now >= tick_due + TICK_MS * 1000u) {
+			/* The radio left no room for a whole tick. */
+			trainer_equip_tick(&equip, TICK_MS);
+			tick_due += TICK_MS * 1000u;
+			counts.skipped++;
+			changed = true;
+		}
+	}
+	if (changed) {
+		publish();
+	}
+}
+
+/* ── The radio ────────────────────────────────────────────────────────── */
+
+static void next_page(void)
+{
+	uint8_t body[8];
+
+	if (radiant_profile_fec_tx_next(&fec, body) != RADIANT_PROFILE_SLOT_IDLE) {
+		(void)radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+	}
+}
+
+void radiant_ant_on_message(const struct radiant_ant_msg *msg)
+{
+	if (msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID && msg->len >= 9u) {
+		counts.rx_acked++;
+		if (radiant_profile_fec_inbox_push(&commands, &msg->data[1], equip.epoch) ==
+		    -ENOMEM) {
+			counts.dropped++;
+		}
+		return;
+	}
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
+	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE && msg->data[0] == FEC_CHANNEL) {
+		if (msg->data[2] == RADIANT_WIRE_EVENT_TX) {
+			counts.tx++;
+			next_page();
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_COLLISION) {
+			counts.collisions++;
+		}
+		return;
+	}
+	counts.rx_other++;
+}
+
+static bool radio_open(void)
+{
+	return radiant_ant_init() == RADIANT_WIRE_RESPONSE_NO_ERROR &&
+	       radiant_ant_network_address_set(FEC_NETWORK, ant_plus_key) == 0u &&
+	       radiant_ant_channel_assign(FEC_CHANNEL, RADIANT_WIRE_CHANNEL_TYPE_MASTER,
+					  FEC_NETWORK, 0u) == 0u &&
+	       radiant_ant_channel_id_set(FEC_CHANNEL, TRAINER_DEVICE_NUMBER,
+					  RADIANT_PROFILE_FEC_DEVICE_TYPE,
+					  TRAINER_TRANS_TYPE) == 0u &&
+	       radiant_ant_channel_period_set(FEC_CHANNEL, RADIANT_PROFILE_FEC_PERIOD) == 0u &&
+	       radiant_ant_channel_radio_freq_set(FEC_CHANNEL, FEC_RF_FREQ) == 0u &&
+	       radiant_ant_channel_radio_tx_power_set(FEC_CHANNEL, TRAINER_TX_POWER_LEVEL, 0u) ==
+		       0u &&
+	       radiant_ant_channel_open(FEC_CHANNEL) == 0u;
+}
+
+/* ── The console ──────────────────────────────────────────────────────── */
+
+static void status(void)
+{
+	static const char *const mode[] = {"free", "resistance", "power", "road"};
+	static const char *const run[] = {"idle", "running", "paused", "stopped"};
+
+	app_board_printf("trainer #%u: %s, mode %s, power %u W cadence %u speed %u mm/s, target "
+			 "%u W, resistance %u/1000, grade %d/10000, epoch %u\r\n",
+			 TRAINER_DEVICE_NUMBER, run[equip.run], mode[equip.mode],
+			 equip.rep.power_w, equip.rep.cadence_rpm,
+			 (unsigned int)equip.rep.speed_mm_s, equip.target_power_w,
+			 equip.resistance_permille, (int)equip.sim.grade_centi_pct,
+			 (unsigned int)equip.epoch);
+	app_board_printf("tx %u commands %u dropped %u other %u collisions %u skipped %u, poll %u "
+			 "us loop %u us model %u us\r\n",
+			 (unsigned int)counts.tx, (unsigned int)counts.rx_acked,
+			 (unsigned int)counts.dropped, (unsigned int)counts.rx_other,
+			 (unsigned int)counts.collisions, (unsigned int)counts.skipped,
+			 (unsigned int)counts.poll_max_us, (unsigned int)counts.loop_max_us,
+			 (unsigned int)counts.model_max_us);
+	app_console_radio();
+}
+
+static void console(void)
+{
+	const char *line = app_console_line();
+
+	if (line == NULL) {
+		return;
+	}
+	switch (line[0]) {
+	case 's':
+		status();
+		break;
+	case 'z': /* the maxima again */
+		counts.poll_max_us = 0u;
+		counts.loop_max_us = 0u;
+		counts.model_max_us = 0u;
+		break;
+	case 'w':
+		trainer_sim_model_set_rider(&sim, (uint16_t)app_console_number(&line[1]),
+					    sim.rider_cadence_rpm);
+		break;
+	case 'c':
+		trainer_sim_model_set_rider(&sim, sim.model.rider_power_w,
+					    (uint8_t)app_console_number(&line[1]));
+		break;
+	case 'x':
+		(void)trainer_inbox_event(&reports, TRAINER_EVT_CONSOLE_STOP);
+		break;
+	case 'r':
+		(void)trainer_inbox_event(&reports, TRAINER_EVT_CONSOLE_RESET);
+		break;
+	default:
+		app_board_printf("s status, z clear the maxima, w <rider's W>, c <cadence, 0 "
+				 "stops>, x stop, r reset\r\n");
+		break;
+	}
+}
+
+static bool trainer_init(void)
+{
+	const struct trainer_cmd_cfg cmd = {
+		.equip = &equip,
+		.src = &brake,
+		.allow_erg = true,
+		.allow_resistance = true,
+		.allow_sim = true,
+		.min_power_w = TRAINER_MIN_POWER_W,
+		.max_power_w = TRAINER_MAX_POWER_W,
+	};
+	const struct trainer_logic_cfg logic = {.equip = &equip, .fec = &fec};
+	struct radiant_profile_fec_tx_cfg cfg;
+
+	trainer_sim_model_init(&sim);
+	trainer_inbox_init(&reports);
+	trainer_equip_init(&equip, brake.max_resistance_n);
+	trainer_cmd_bind(&cmd);
+	trainer_logic_init(&logic);
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.id.hw_revision = 1u;
+	cfg.id.manufacturer_id = 255u; /* development */
+	cfg.id.model_number = 2u;
+	cfg.id.sw_revision_main = 1u;
+	cfg.id.sw_revision_supplemental = 0xFFu;
+	cfg.id.serial_number = TRAINER_DEVICE_NUMBER;
+	cfg.equipment_type = RADIANT_PROFILE_FEC_TYPE_TRAINER;
+	cfg.caps.capabilities = trainer_cmd_fec_capabilities();
+	cfg.caps.max_resistance_n = equip.max_resistance_n;
+	cfg.caps.max_resistance_valid = equip.max_resistance_n != 0u;
+	radiant_profile_fec_inbox_init(&commands, cfg.caps.capabilities, true);
+	if (radiant_profile_fec_tx_init(&fec, &cfg) != 0) {
+		return false;
+	}
+	publish();
+	return true;
+}
+
+int main(void)
+{
+	radiant_time_t last;
+
+	app_board_init();
+	if (!trainer_init() || !radio_open()) {
+		app_board_printf("trainer: start refused\r\n");
+		for (;;) {
+			app_board_poll();
+		}
+	}
+	last = radiant_radio_now();
+	tick_due = last;
+	/* The first page; EVENT_TX asks for each one after it. */
+	next_page();
+	status();
+	for (;;) {
+		radiant_time_t t = radiant_radio_now();
+		radiant_time_t after;
+
+		if (t - last > counts.loop_max_us) {
+			counts.loop_max_us = (uint32_t)(t - last);
+		}
+		last = t;
+		(void)radiant_ant_poll();
+		after = radiant_radio_now();
+		if (after - t > counts.poll_max_us) {
+			counts.poll_max_us = (uint32_t)(after - t);
+		}
+		equipment(after);
+		console();
+		app_board_poll();
+	}
+}

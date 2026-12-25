@@ -12,10 +12,11 @@ include(${RADIANT_ROOT}/port/baremetal/radiant_baremetal.cmake)
 set(CH572_RF_IN_SRAM ON)
 include(${RADIANT_ROOT}/port/ch572/ch572.cmake)
 
-add_executable(ch572_ble_hr ${RADIANT_ROOT}/port/hr/hr_sensor.c board.c ../ble_link.c ../att.c
+add_executable(ch572_ble_hr ${RADIANT_ROOT}/port/hr/hr_sensor.c
+	${RADIANT_ROOT}/port/app/app_console.c board.c ../ble_link.c ../att.c
 	${RADIANT_ROOT}/src/ble/radiant_ble_ftms_core.c
 	${RADIANT_ROOT}/src/ble/radiant_ble_ftms_data.c)
-target_include_directories(ch572_ble_hr PRIVATE ${RADIANT_ROOT}/port/hr ${CMAKE_CURRENT_LIST_DIR}/..)
+target_include_directories(ch572_ble_hr PRIVATE ${RADIANT_ROOT}/port/app ${CMAKE_CURRENT_LIST_DIR}/..)
 target_compile_options(ch572_ble_hr PRIVATE -Wall -Wextra)
 target_compile_definitions(ch572_ble_hr PRIVATE CH572_RADIO_GUEST=1 LOOP_US=800u
 	RS_FAST=) # RadiANT's replies can wait for flash, BLE's cannot

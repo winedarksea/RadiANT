@@ -17,9 +17,8 @@
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_profile_hr.h>
 #include <radiant/radiant_radio_hal.h>
-#include <radiant/radiant_radio_simple.h>
 
-#include "hr_board.h"
+#include "app_board.h"
 
 #ifndef HR_DEVICE_NUMBER
 #define HR_DEVICE_NUMBER 40277u
@@ -129,81 +128,39 @@ static bool radio_open(void)
 
 static void status(void)
 {
-	const struct rs_stats *r = rs_stats_get();
-
-	hr_board_printf("hr #%u type %u: bpm %u beats %u tx %u acked %u requests %u other %u "
+	app_board_printf("hr #%u type %u: bpm %u beats %u tx %u acked %u requests %u other %u "
 			"collisions %u poll %u us loop %u us\r\n",
 			HR_DEVICE_NUMBER, HR_TRANS_TYPE, (unsigned int)bpm, hr.beats,
 			(unsigned int)counts.tx, (unsigned int)counts.rx_acked,
 			(unsigned int)counts.requests, (unsigned int)counts.rx_other,
 			(unsigned int)counts.collisions, (unsigned int)counts.poll_max_us,
 			(unsigned int)counts.loop_max_us);
-	hr_board_printf("radio: tx %u failed %u rx %u crc %u outside %u late %u/%u us arm late %u "
-			"busy %u lost %u spurious %u aborts %u replies %u time left min %d mean %d us\r\n",
-			(unsigned int)r->tx_ok, (unsigned int)r->tx_failed, (unsigned int)r->rx_ok,
-			(unsigned int)r->rx_crc_fail, (unsigned int)r->window_drops,
-			(unsigned int)r->late, (unsigned int)r->late_max_us,
-			(unsigned int)r->arm_late, (unsigned int)r->arm_busy,
-			(unsigned int)r->engine_lost, (unsigned int)r->spurious,
-			(unsigned int)r->aborts, (unsigned int)r->replies,
-			(int)r->reply_left_min_us,
-			r->replies != 0u ? (int)r->reply_left_sum_us / (int)r->replies : 0);
-	hr_board_printf("windows %u of %u us, frames at min %u mean %u max %u us\r\n",
-			(unsigned int)r->windows, (unsigned int)r->window_us,
-			(unsigned int)r->at_min_us,
-			r->rx_ok != 0u ? (unsigned int)(r->at_sum_us / r->rx_ok) : 0u,
-			(unsigned int)r->at_max_us);
-	hr_board_status();
-}
-
-static uint32_t number(const char *p)
-{
-	uint32_t v = 0u;
-
-	while (*p == ' ') {
-		p++;
-	}
-	while (*p >= '0' && *p <= '9') {
-		v = v * 10u + (uint32_t)(*p++ - '0');
-	}
-	return v;
+	app_console_radio();
 }
 
 static void console(void)
 {
-	static char line[32];
-	static uint8_t n;
-	int c = hr_board_getc();
+	const char *line = app_console_line();
 
-	if (c < 0) {
+	if (line == NULL) {
 		return;
 	}
-	if (c != '\r' && c != '\n') {
-		if (n < sizeof(line) - 1u) {
-			line[n++] = (char)c;
-		}
-		return;
+	switch (line[0]) {
+	case 's':
+		status();
+		break;
+	case 'z': /* the maxima again */
+		counts.poll_max_us = 0u;
+		counts.loop_max_us = 0u;
+		break;
+	case 'b':
+		bpm = (uint32_t)app_console_number(&line[1]) % 256u;
+		beat_due = radiant_radio_now();
+		break;
+	default:
+		app_board_printf("s status, z clear the maxima, b <bpm>\r\n");
+		break;
 	}
-	line[n] = '\0';
-	if (n != 0u && hr_board_command(line) == 0) {
-		switch (line[0]) {
-		case 's':
-			status();
-			break;
-		case 'z': /* the maxima again */
-			counts.poll_max_us = 0u;
-			counts.loop_max_us = 0u;
-			break;
-		case 'b':
-			bpm = number(&line[1]) % 256u;
-			beat_due = radiant_radio_now();
-			break;
-		default:
-			hr_board_printf("s status, z clear the maxima, b <bpm>\r\n");
-			break;
-		}
-	}
-	n = 0u;
 }
 
 int main(void)
@@ -211,7 +168,7 @@ int main(void)
 	struct radiant_profile_hr_cfg cfg;
 	radiant_time_t last;
 
-	hr_board_init();
+	app_board_init();
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = 255u; /* development */
@@ -225,9 +182,9 @@ int main(void)
 	cfg.sw_version = 1u;
 	cfg.beats_computed = true; /* from `bpm`: there is no real heart here */
 	if (radiant_profile_hr_init(&hr, &cfg) != 0 || !radio_open()) {
-		hr_board_printf("heart-rate sensor: start refused\r\n");
+		app_board_printf("heart-rate sensor: start refused\r\n");
 		for (;;) {
-			hr_board_poll();
+			app_board_poll();
 		}
 	}
 	last = radiant_radio_now();
@@ -252,6 +209,6 @@ int main(void)
 		}
 		heart(after);
 		console();
-		hr_board_poll();
+		app_board_poll();
 	}
 }

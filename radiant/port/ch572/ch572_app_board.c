@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* The heart-rate sensor's board (port/hr/hr_board.h) on a CH572. */
+/* The small devices' board (port/app/app_board.h) on a CH572. */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -7,27 +7,27 @@
 
 #include <radiant/radiant_port_fmt.h>
 
+#include "app_board.h"
 #include "ch572_board.h"
 #include "ch572_usb.h"
-#include "hr_board.h"
 #include "radiant_ch572.h"
 
-void hr_board_init(void)
+void app_board_init(void)
 {
 	ch572_board_init();
 }
 
-void hr_board_poll(void)
+void app_board_poll(void)
 {
 	ch572_board_poll();
 }
 
-int hr_board_getc(void)
+int app_board_getc(void)
 {
 	return ch572_getc();
 }
 
-void hr_board_printf(const char *fmt, ...)
+void app_board_printf(const char *fmt, ...)
 {
 	va_list ap;
 
@@ -36,13 +36,13 @@ void hr_board_printf(const char *fmt, ...)
 	va_end(ap);
 }
 
-void hr_board_status(void)
+void app_board_status(void)
 {
 	const struct ch572_radio_seen *r = &ch572_radio_seen;
 	const struct ch572_fault_record *f = ch572_last_fault();
 
 	/* "ch572 " first: flash.py looks for it. */
-	ch572_printf("ch572 hr: up %u ms, start %u, bad starts %u, stack never used %u B, rf tx %u "
+	ch572_printf("ch572 app: up %u ms, start %u, bad starts %u, stack never used %u B, rf tx %u "
 		     "rx %u crcerr %u timeout %u other %u unasked %u (0x%x), tx took %u us, call %u us\r\n",
 		     (unsigned int)ch572_uptime_ms(), ch572_start_cause(), ch572_bad_starts(),
 		     (unsigned int)ch572_stack_unused(), (unsigned int)r->tx_done,
@@ -57,7 +57,7 @@ void hr_board_status(void)
 	}
 }
 
-int hr_board_command(const char *line)
+int app_board_command(const char *line)
 {
 	if (line[0] == 'R' && line[1] == '\0') {
 		ch572_reset();

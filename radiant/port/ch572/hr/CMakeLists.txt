@@ -13,8 +13,9 @@ get_filename_component(RADIANT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUT
 include(${RADIANT_ROOT}/port/baremetal/radiant_baremetal.cmake)
 include(${RADIANT_ROOT}/port/ch572/ch572.cmake)
 
-add_executable(ch572_hr ${RADIANT_ROOT}/port/hr/hr_sensor.c board.c)
-target_include_directories(ch572_hr PRIVATE ${RADIANT_ROOT}/port/hr)
+add_executable(ch572_hr ${RADIANT_ROOT}/port/hr/hr_sensor.c
+	${RADIANT_ROOT}/port/app/app_console.c ../ch572_app_board.c)
+target_include_directories(ch572_hr PRIVATE ${RADIANT_ROOT}/port/app)
 target_compile_options(ch572_hr PRIVATE -Wall -Wextra)
 target_compile_definitions(ch572_hr PRIVATE ${HR_DEFINES})
 radiant_baremetal_add(ch572_hr NO_NOISE_LOG PROFILES hr

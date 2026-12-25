@@ -58,9 +58,12 @@ extern "C" {
 #define TRAINER_DEFAULT_RIDER_CADENCE_RPM 90u
 
 /* Bisection bounds and depth. 30 m/s is 108 km/h; 40 halvings of that is far
- * below a millimetre per second, which is the resolution page 16 carries. */
+ * below a millimetre per second, which is the resolution page 16 carries. A chip
+ * with no floating point unit may take fewer: 16 are within half of one. */
 #define TRAINER_SPEED_MAX_MS     30.0f
+#if !defined(TRAINER_SOLVE_ITERATIONS)
 #define TRAINER_SOLVE_ITERATIONS 40u
+#endif
 
 enum trainer_mode {
 	TRAINER_MODE_SIM = 0,

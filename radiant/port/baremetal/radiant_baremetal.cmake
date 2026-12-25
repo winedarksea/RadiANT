@@ -50,6 +50,15 @@ set(RADIANT_BAREMETAL_PROFILE_hr
 	${RADIANT_ROOT}/src/profiles/radiant_profile_telemetry.c
 )
 
+set(RADIANT_BAREMETAL_PROFILE_fec
+	${RADIANT_ROOT}/src/profiles/radiant_profile_fec_inbox.c
+	${RADIANT_ROOT}/src/profiles/radiant_profile_fec_tx.c
+	${RADIANT_ROOT}/src/profiles/radiant_profile_handoff.c
+	${RADIANT_ROOT}/src/profiles/radiant_profile_sched.c
+	${RADIANT_ROOT}/src/profiles/radiant_profile_schedule.c
+	${RADIANT_ROOT}/src/profiles/radiant_profile_telemetry.c
+)
+
 function(radiant_baremetal_add target)
 	cmake_parse_arguments(RB "NO_NOISE_LOG" "CONFIG_HEADER" "PROFILES" ${ARGN})
 	set(srcs ${RADIANT_BAREMETAL_CORE_SOURCES})
