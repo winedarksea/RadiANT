@@ -1,0 +1,27 @@
+== start 02:46:17
+== A/B, 5 min each
+alone: 300 s, RadiANT received 1216 of 1219 = 99.8 % {'0x2': 2} | BLE values 0 longest gap 0.00 
+radio: tx 5723 failed 0 rx 0 crc 3 outside 3 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+ch572 hr: up 1409762 ms, start 0, bad starts 0, stack never used 1048 B, rf tx 5723 rx 6 crcerr 0 timeout 5721 other 0 unasked 33299 (0xd), tx took 276 us, call 6 us
+02:51:22
+with BLE: 300 s, RadiANT received 1216 of 1218 = 99.8 % {'0x2': 2} | BLE values 301 longest gap 1.09 
+ch572 ble: on 1 age 301 s interval 43750 us | adv 0 req 0 conn 0 | events 6927 heard 6784 crcerr 0 missed 1 skipped 142 late 4 off -2..5 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 220 att 0 ntf 300 refused 0 stolen 0 unasked 0 think 368 cyc
+radio: tx 6972 failed 0 rx 0 crc 3 outside 3 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+ch572 hr: up 1717251 ms, start 0, bad starts 0, stack never used 1048 B, rf tx 6972 rx 6 crcerr 0 timeout 6970 other 0 unasked 33494 (0xd), tx took 276 us, call 6 us
+02:56:29
+alone: 300 s, RadiANT received 1217 of 1219 = 99.8 % {'0x2': 2} | BLE values 0 longest gap 0.00 
+radio: tx 8210 failed 0 rx 0 crc 6 outside 3 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+ch572 hr: up 2022099 ms, start 0, bad starts 0, stack never used 1048 B, rf tx 8210 rx 9 crcerr 0 timeout 8208 other 0 unasked 33797 (0xd), tx took 275 us, call 6 us
+03:01:34
+with BLE: 300 s, RadiANT received 1216 of 1218 = 99.8 % {'0x2': 2} | BLE values 301 longest gap 1.05 
+ch572 ble: on 1 age 301 s interval 43750 us | adv 0 req 0 conn 0 | events 6929 heard 6776 crcerr 1 missed 5 skipped 146 late 5 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 210 att 0 ntf 300 refused 0 stolen 0 unasked 0 think 368 cyc
+radio: tx 9458 failed 0 rx 0 crc 7 outside 3 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+ch572 hr: up 2329422 ms, start 0, bad starts 0, stack never used 1048 B, rf tx 9458 rx 10 crcerr 0 timeout 9456 other 0 unasked 33958 (0xd), tx took 276 us, call 6 us
+03:06:41
+== both, 10 min
+with BLE: 600 s, RadiANT received 2432 of 2437 = 99.8 % {'0x2': 4} | BLE values 601 longest gap 2.56 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13784 heard 13454 crcerr 0 missed 45 skipped 285 late 4 off -988..1053 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 392 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 368 cyc
+radio: tx 11920 failed 0 rx 0 crc 9 outside 3 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+ch572 hr: up 2935812 ms, start 0, bad starts 0, stack never used 1048 B, rf tx 11920 rx 12 crcerr 0 timeout 11918 other 0 unasked 34098 (0xd), tx took 277 us, call 6 us
+03:16:48
+done in 1.5 s

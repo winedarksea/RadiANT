@@ -199,6 +199,17 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 			return;
 		}
 	} else if (state == EV_LISTEN) {
+		uint32_t start = t - CYC(RX_END_US + 80u + 8u * rx_pdu[1]);
+
+		if (good && (int32_t)(start - started) < (int32_t)CYC(100u)) {
+			/* Began before the receiver could hear (RX_SETTLE_US), so
+			 * not a packet: perhaps the last receive, told twice.
+			 * Two runs each had one such, which moved the schedule
+			 * by 1 ms; since this check, none has come to be caught
+			 * (bench record, 2026-12-25). Listening goes on. */
+			ble_stats.stale++;
+			return;
+		}
 		if (good || (sta & RF_STATE_RX_CRCERR) != 0u) {
 			const uint8_t *p = exchange(good);
 
@@ -206,7 +217,7 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 			wait_from(t, ble_delay_us);
 			send(p);
 			if (good) {
-				heard_at = t - CYC(RX_END_US + 80u + 8u * rx_pdu[1]);
+				heard_at = start;
 				heard_ever = true;
 				heard_now = true;
 				ble_stats.heard++;
@@ -663,10 +674,10 @@ void ble_link_print(void)
 		     (unsigned int)n->skipped, (unsigned int)n->late, (int)n->off_min,
 		     (int)n->off_max);
 	ch572_printf("dropped %u bye %u why %u ctrl %u upd %u map %u att %u ntf %u "
-		     "refused %u stolen %u unasked %u think %u cyc\r\n",
+		     "refused %u stolen %u unasked %u think %u cyc stale %u\r\n",
 		     (unsigned int)n->dropped, (unsigned int)n->terminated, n->last_reason,
 		     n->last_ctrl, (unsigned int)n->updates, (unsigned int)n->maps,
 		     (unsigned int)n->att, (unsigned int)n->notified, (unsigned int)n->refused,
 		     (unsigned int)n->stolen, (unsigned int)n->unasked,
-		     (unsigned int)n->think_max);
+		     (unsigned int)n->think_max, (unsigned int)n->stale);
 }

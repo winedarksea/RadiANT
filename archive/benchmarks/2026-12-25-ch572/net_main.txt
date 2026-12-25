@@ -1,0 +1,31 @@
+  0.47 LIGHT page1 index 0 010048000dff0464 seq 13 mode 1 
+  4.08 CTRL send connect main, 1 secondary 2101015258835a06
+  4.21 CTRL TX_COMPLETED
+  4.40 SHARED bcast 0000000000000000
+  4.46 LIGHT page1 index 1 0101480052ff0464 seq 82 mode 1 
+  4.52 SHARED bcast 0246ffffff010101
+  4.65 SHARED bcast 0246ffffff010101
+  4.83 LIGHT page1 index 2 01024800ffff04ff seq 255 mode 1 (relayed)
+  5.27 SHARED bcast 00f8520101d90000
+  6.27 SHARED bcast 00f8520101e10000
+ 14.24 CTRL send settings index 2 fast flash 2202f00a52001cff
+ 14.31 CTRL TX_COMPLETED
+ 14.49 SHARED acked 0222f00a52001cff
+ 14.55 LIGHT page1 index 1 010148000aff0464 seq 10 mode 1 
+ 14.62 SHARED bcast 0222f00a52001cff
+ 15.18 LIGHT page1 index 2 010248000aff1cff seq 10 mode 7 (relayed)
+ 24.34 CTRL send settings all slow flash 2200f00b520018ff
+ 24.40 CTRL TX_COMPLETED
+ 24.59 SHARED bcast 0022f00b520018ff
+ 24.65 LIGHT page1 index 1 010148000bff1864 seq 11 mode 6 
+ 24.71 SHARED bcast 0022f00b520018ff
+ 25.52 LIGHT page1 index 2 010248000bff18ff seq 11 mode 6 (relayed)
+ 34.43 CTRL send disconnect all 2000520000000000
+ 34.50 CTRL TX_COMPLETED
+ 34.68 SHARED bcast 0020520000000000
+ 34.75 LIGHT page1 index 0 0100480052ff1864 seq 82 mode 6 
+ 34.81 SHARED bcast 0020520000000000
+ 34.93 SHARED bcast 0020520000000000
+ 35.06 SHARED bcast 0020520000000000
+END polls 207 replies queued 207 secondary {'mode': 6, 'seq': 11} shared pages {(0, 0, 'bc'): 1, (2, 70, 'bc'): 207, (0, 248, 'bc'): 30, (2, 34, 'ack'): 1, (2, 34, 'bc'): 1, (0, 34, 'bc'): 2, (0, 32, 'bc'): 4}
+  . unsolicited 0x4E 0051ffff01835a0000e0835a230520d28038f7

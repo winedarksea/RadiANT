@@ -1,0 +1,17 @@
+  0.40 LIGHT page1 0100480014ff1c64 index 0 seq 20 mode 7
+  4.01 SEND connect index 2 under main 4321 2102ff5258e11006
+  4.14 connect index 2 under main 4321 -> TX_COMPLETED
+  4.39 LIGHT page1 0102480052ff0464 index 2 seq 82 mode 1
+  4.61 SHARED from PB 0201480052ff0464 index 2 page 1 seq 82 mode 1
+ 16.07 SEND shared: settings index 2 fast flash 0222f01452001cff
+ 16.20 shared: settings index 2 fast flash -> TX_COMPLETED
+ 16.32 SHARED from PB 0201480014ff1c64 index 2 page 1 seq 20 mode 7
+ 16.35 LIGHT page1 0102480014ff1c64 index 2 seq 20 mode 7
+ 18.06 SEND shared: close 
+ 23.08 SEND shared: open 
+ 25.07 SEND shared: settings all slow flash 0022f015520018ff
+ 35.04 SEND shared: disconnect all 0020520000000000
+ 49.38 LIGHT page1 0100480014ff1c64 index 0 seq 20 mode 7
+ch0 events since the close: {3: 216, 7: 1}
+END shared replies 107 acked results [True, True]
+  . unsolicited 0x4E 010100480014ff1c64e0835a230520d280ba8a

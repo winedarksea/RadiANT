@@ -1,0 +1,60 @@
+== 10b
+found D2:41:44:52:05:72: CH572SP
+feature 0240000000000000
+with BLE: 600 s, RadiANT received 2433 of 2437 = 99.8 % {'0x2': 4} | BLE values 601 longest gap 2.01 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13786 heard 13461 crcerr 0 missed 44 skipped 281 late 3 off -963..1046 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 389 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 352 cyc slow 0
+quiet 107503 us, wait 17 us
+hr #40277 type 1: bpm 72 beats 246 tx 2563 acked 0 requests 0 other 0 collisions 0 poll 1187 us loop 2622 us
+radio: tx 2563 failed 0 rx 0 crc 1 outside 1 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 2563 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 631379 ms, start 0, bad starts 0, stack never used 1000 B, rf tx 2563 rx 2 crcerr 0 timeout 2563 other 0 unasked 1005 (0xd), tx took 275 us, call 6 us
+== 10c1
+found D2:41:44:52:05:72: None
+feature 0240000000000000
+with BLE: 600 s, RadiANT received 2431 of 2437 = 99.8 % {'0x2': 6} | BLE values 601 longest gap 1.05 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13786 heard 13499 crcerr 0 missed 1 skipped 286 late 3 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 393 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 353 cyc stale 0
+quiet 72443 us, wait 17 us
+hr #40277 type 1: bpm 72 beats 248 tx 2569 acked 0 requests 0 other 0 collisions 0 poll 1195 us loop 2644 us
+radio: tx 2569 failed 0 rx 0 crc 1 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 2569 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 632893 ms, start 0, bad starts 0, stack never used 1016 B, rf tx 2569 rx 1 crcerr 0 timeout 2568 other 0 unasked 1046 (0xd), tx took 276 us, call 6 us
+== 10c2
+found D2:41:44:52:05:72: CH572SP
+feature 0240000000000000
+with BLE: 600 s, RadiANT received 2435 of 2437 = 99.9 % {'0x2': 2} | BLE values 601 longest gap 1.10 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13786 heard 13496 crcerr 0 missed 2 skipped 288 late 6 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 416 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 353 cyc stale 0
+quiet 112081 us, wait 17 us
+hr #40277 type 1: bpm 72 beats 232 tx 5114 acked 0 requests 0 other 0 collisions 0 poll 1195 us loop 2612 us
+radio: tx 5114 failed 0 rx 0 crc 2 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 5114 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 1259623 ms, start 0, bad starts 0, stack never used 1016 B, rf tx 5114 rx 2 crcerr 0 timeout 5112 other 0 unasked 1687 (0xd), tx took 276 us, call 6 us
+== 10d1
+found D2:41:44:52:05:72: None
+feature 0240000000000000
+with BLE: 600 s, RadiANT received 2435 of 2437 = 99.9 % {'0x2': 2} | BLE values 601 longest gap 1.05 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13788 heard 13494 crcerr 2 missed 5 skipped 287 late 7 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 418 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 379 cyc stale 0
+quiet 16834 us, wait 17 us
+hr #40277 type 1: bpm 72 beats 247 tx 2565 acked 0 requests 0 other 0 collisions 0 poll 1196 us loop 2612 us
+radio: tx 2565 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 2565 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 631959 ms, start 0, bad starts 0, stack never used 1016 B, rf tx 2565 rx 0 crcerr 0 timeout 2565 other 0 unasked 977 (0xd), tx took 276 us, call 5 us
+== 10d2
+found D2:41:44:52:05:72: CH572SP
+feature 0240000000000000
+with BLE: 600 s, RadiANT received 2429 of 2436 = 99.7 % {'0x2': 7} | BLE values 601 longest gap 1.05 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13785 heard 13497 crcerr 2 missed 1 skipped 285 late 4 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 386 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 379 cyc stale 0
+quiet 93399 us, wait 17 us
+hr #40277 type 1: bpm 72 beats 232 tx 5113 acked 0 requests 0 other 0 collisions 0 poll 1188 us loop 2611 us
+radio: tx 5113 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 5113 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 1259401 ms, start 0, bad starts 0, stack never used 1016 B, rf tx 5113 rx 0 crcerr 0 timeout 5113 other 0 unasked 1750 (0xd), tx took 275 us, call 5 us
+== 10d3
+found D2:41:44:52:05:72: None
+feature 0240000000000000
+with BLE: 600 s, RadiANT received 2401 of 2436 = 98.5 % {'0x2': 17, '0x8': 1} | BLE values 601 longest gap 1.05 
+ch572 ble: on 1 age 601 s interval 43750 us | adv 0 req 0 conn 0 | events 13785 heard 13501 crcerr 0 missed 0 skipped 284 late 2 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 425 att 0 ntf 600 refused 0 stolen 0 unasked 0 think 379 cyc stale 0
+quiet 122255 us, wait 17 us
+hr #40277 type 1: bpm 72 beats 215 tx 7657 acked 0 requests 0 other 0 collisions 0 poll 1189 us loop 2613 us
+radio: tx 7657 failed 0 rx 0 crc 2 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 7657 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 1885896 ms, start 0, bad starts 0, stack never used 968 B, rf tx 7657 rx 2 crcerr 0 timeout 7656 other 0 unasked 2591 (0xd), tx took 276 us, call 6 us

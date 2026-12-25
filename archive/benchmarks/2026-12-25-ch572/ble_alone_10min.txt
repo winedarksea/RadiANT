@@ -1,0 +1,19 @@
+   0.6 found D2:41:44:52:05:72: None
+   1.7 connected
+   1.7  service 00001800 ['2a00']
+   1.7  service 00001826 ['2acc', '2ad2']
+   1.7 feature 0240000000000000
+  62.1 61 4400b80bb400f200 start 0, stack 5632
+ 122.2 121 4400b80bb400ca00 start 0, stack 5616
+ 182.2 181 4400b80bb400d400 start 0, stack 5616
+ 242.0 241 4400b80bb400de00 start 0, stack 5616
+ 302.2 301 4400b80bb400e800 start 0, stack 5616
+ 362.0 361 4400b80bb400f200 start 0, stack 5616
+ 422.1 421 4400b80bb400ca00 start 0, stack 5616
+ 482.1 481 4400b80bb400d400 start 0, stack 5616
+ 542.1 541 4400b80bb400de00 start 0, stack 5616
+ 602.0 601 4400b80bb400e800 start 0, stack 5616
+ 602.0 held 600.2 s, 601 values, longest gap 1.05 s
+ 602.0 DISCONNECTED
+ 602.4 ['ch572 ble: on 1 age 601 s interval 43750 us | adv 23 req 7 conn 1 | events 13847 heard 13845 crcerr 0 missed 1 skipped 1 late 1 off -2..5 | dropped 0 bye 0 why 0 ctrl 1 upd 2 map 388 att 15 ntf 601 refused 0 stolen 0 unasked 46 think 370 cyc slow 0', 'start 0, stack 5616']
+

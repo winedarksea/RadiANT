@@ -1,0 +1,16 @@
+  0.29 LIGHT page1 0100480052ff1864 index 0 seq 82 mode 6
+  4.03 SEND connect index 2 under main 4321 2102ff5258e11006
+  4.16 connect index 2 under main 4321 -> TX_COMPLETED
+  4.40 LIGHT page1 0102480052ff0464 index 2 seq 82 mode 1
+  4.48 SHARED from PB 0201480052ff0464 index 2 page 1 seq 82 mode 1
+ 16.07 SEND shared: settings index 2 fast flash 0222f01452001cff
+ 16.20 shared: settings index 2 fast flash -> TX_COMPLETED
+ 16.32 SHARED from PB 0201480014ff1c64 index 2 page 1 seq 20 mode 7
+ 16.37 LIGHT page1 0102480014ff1c64 index 2 seq 20 mode 7
+ 26.04 SEND shared: settings all slow flash 0022f015520018ff
+ 26.54 SHARED from PB 0201480015ff1864 index 2 page 1 seq 21 mode 6
+ 26.59 LIGHT page1 0102480015ff1864 index 2 seq 21 mode 6
+ 36.01 SEND shared: disconnect all 0020520000000000
+ 36.31 LIGHT page1 0100480052ff1864 index 0 seq 82 mode 6
+phase of ch0 after 0x23, ms, by 2 s: [(0, 75.0), (2, 74.6), (4, 75.0), (6, 74.5), (8, 74.7), (10, 75.3), (12, 74.5), (14, 74.9), (16, 73.9), (18, 74.4), (20, 75.2), (22, 75.4), (24, 74.6), (26, 75.0), (28, 75.8), (30, 74.7), (32, 74.8), (34, 74.6), (36, 75.1), (38, 75.3), (40, 75.5), (42, 74.8)]
+END shared replies 250 acked results [True, True]
