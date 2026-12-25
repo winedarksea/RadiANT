@@ -5,10 +5,10 @@ with a 2.4 GHz radio and USB. The board used here is the CH572D-EVT-R0, whose
 only connection to the PC is its USB-C socket.
 
 **State, 2026-12-25: RadiANT runs on it.** A heart-rate sensor and a bike light
-work against a RadiANT dongle on an nRF5340: sent, received, acknowledged, and
-for the light a network of two in either role
+work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
+runs a light network or joins one, also with the Zephyr light
 ([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
-tried: a Garmin device, range, a wired LED or button, the off mode, and
+tried: a Garmin stick or watch, range, a wired button, the off mode, and
 running from anything but USB power. A [spike](#ble-a-spike) holds a BLE
 connection beside RadiANT on the same radio.
 
@@ -131,6 +131,8 @@ CRC is ours, in software.
 - **Speed.** Handling a request takes about 0.9 ms, from flash. With the C
   library's `memcpy` and `memset` in flash too it took 0.25 ms longer. About 0.4 ms
   is left before the answer in the light, 0.5 ms in the sensor.
+- **Stop the radio when an operation is over** (`RFRole_Stop()`). It goes on
+  receiving otherwise, and about once a second reports noise as a frame.
 - **New work is planned 800 us ahead.** With 400 a light could not search:
   every receive was refused as too late.
 
@@ -151,8 +153,8 @@ What sharing the radio takes:
 - Give a BLE receive 264 bytes of buffer, whatever `rxMaxLen` says.
 - Keep all of the library's fast code in SRAM (`CH572_RF_IN_SRAM`): an answer is
   due 150 us after a packet.
-- Ignore an end that does not fit what is running: the library reports some
-  receives twice.
+- Stop the radio at the end of an event, and accept a packet only near its
+  planned time. Noise can arrive as a packet, and the schedule would follow it.
 
 ## The light
 

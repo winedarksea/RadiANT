@@ -1,0 +1,17 @@
+  0.60 LIGHT page1 0100480052ff1864 index 0 seq 82 mode 6
+  4.09 SEND connect index 2 under main 4321 2102ff5258e11006
+  4.21 connect index 2 under main 4321 -> TX_COMPLETED
+  4.46 LIGHT page1 0102480052ff0464 index 2 seq 82 mode 1
+  4.48 SHARED from PB 0201480052ff0464 index 2 page 1 seq 82 mode 1
+ 16.01 SEND shared: settings index 2 fast flash 0222f01452001cff
+ 16.07 shared: settings index 2 fast flash -> TX_COMPLETED
+ 16.20 SHARED from PB 0201480014ff1c64 index 2 page 1 seq 20 mode 7
+ 16.26 LIGHT page1 0102480014ff1c64 index 2 seq 20 mode 7
+ 26.04 SEND shared: settings all slow flash 0022f015520018ff
+ 26.48 LIGHT page1 0102480015ff1864 index 2 seq 21 mode 6
+ 26.54 SHARED from PB 0201480015ff1864 index 2 page 1 seq 21 mode 6
+ 36.01 SEND shared: disconnect all 0020520000000000
+ 36.45 LIGHT page1 0100480052ff1864 index 0 seq 82 mode 6
+phase of ch0 after 0x23, ms, by 2 s: [(0, 16.8), (2, 16.0), (4, 16.4), (6, 17.6), (8, 60.5), (10, 60.7), (12, 60.1), (14, 60.0), (16, 59.7), (18, 60.0), (20, 59.8), (22, 59.7), (24, 60.0), (26, 60.0), (28, 59.8), (30, 63.2), (32, 60.5), (34, 60.8), (36, 61.3), (38, 60.0), (40, 61.4), (42, 61.2), (44, 60.8)]
+END shared replies 246 acked results [True, True]
+  . unsolicited 0x4E 0150ffff01ff000100e0835a230520d4803c1d

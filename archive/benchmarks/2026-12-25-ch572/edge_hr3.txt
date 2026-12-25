@@ -1,0 +1,456 @@
+08:16:28 hr #40277 type 1: bpm 72 beats 16 tx 52 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:28 radio: tx 52 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:28 windows 52 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:28 ch572 hr: up 12982 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 52 rx 0 crcerr 0 timeout 52 other 0 unasked 13 (0x5), tx took 294 us, call 21 us
+08:16:30 hr #40277 type 1: bpm 72 beats 18 tx 60 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:30 radio: tx 60 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:30 windows 60 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:30 ch572 hr: up 15050 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 60 rx 0 crcerr 0 timeout 60 other 0 unasked 18 (0x5), tx took 294 us, call 21 us
+08:16:33 hr #40277 type 1: bpm 72 beats 21 tx 69 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:33 radio: tx 69 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:33 windows 69 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:33 ch572 hr: up 17121 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 69 rx 0 crcerr 0 timeout 69 other 0 unasked 18 (0x5), tx took 294 us, call 21 us
+08:16:35 hr #40277 type 1: bpm 72 beats 23 tx 77 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:35 radio: tx 77 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:35 windows 77 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:35 ch572 hr: up 19185 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 77 rx 0 crcerr 0 timeout 77 other 0 unasked 19 (0x5), tx took 294 us, call 21 us
+08:16:37 hr #40277 type 1: bpm 72 beats 26 tx 85 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:37 radio: tx 85 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:37 windows 85 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:37 ch572 hr: up 21262 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 85 rx 0 crcerr 0 timeout 85 other 0 unasked 22 (0x5), tx took 296 us, call 21 us
+08:16:39 hr #40277 type 1: bpm 72 beats 28 tx 94 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:39 radio: tx 94 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:39 windows 94 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:39 ch572 hr: up 23337 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 94 rx 0 crcerr 0 timeout 94 other 0 unasked 25 (0x5), tx took 294 us, call 21 us
+08:16:41 hr #40277 type 1: bpm 72 beats 31 tx 102 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:41 radio: tx 102 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:41 windows 102 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:41 ch572 hr: up 25400 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 102 rx 0 crcerr 0 timeout 102 other 0 unasked 27 (0x5), tx took 296 us, call 21 us
+08:16:43 hr #40277 type 1: bpm 72 beats 33 tx 111 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:43 radio: tx 111 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:43 windows 111 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:43 ch572 hr: up 27473 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 111 rx 0 crcerr 0 timeout 111 other 0 unasked 30 (0x5), tx took 294 us, call 20 us
+08:16:45 hr #40277 type 1: bpm 72 beats 36 tx 119 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:45 radio: tx 119 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:45 windows 119 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:45 ch572 hr: up 29548 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 119 rx 0 crcerr 0 timeout 119 other 0 unasked 32 (0x5), tx took 293 us, call 21 us
+08:16:47 hr #40277 type 1: bpm 72 beats 38 tx 127 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:47 radio: tx 127 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:47 windows 127 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:47 ch572 hr: up 31617 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 127 rx 0 crcerr 0 timeout 127 other 0 unasked 36 (0x5), tx took 294 us, call 21 us
+08:16:49 hr #40277 type 1: bpm 72 beats 41 tx 136 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:49 radio: tx 136 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:49 windows 136 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:49 ch572 hr: up 33686 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 136 rx 0 crcerr 0 timeout 136 other 0 unasked 37 (0x5), tx took 294 us, call 20 us
+08:16:51 hr #40277 type 1: bpm 72 beats 43 tx 144 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:51 radio: tx 144 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:51 windows 144 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:51 ch572 hr: up 35758 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 144 rx 0 crcerr 0 timeout 144 other 0 unasked 40 (0x5), tx took 294 us, call 21 us
+08:16:53 hr #40277 type 1: bpm 72 beats 46 tx 153 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:53 radio: tx 153 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:53 windows 153 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:53 ch572 hr: up 37831 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 153 rx 0 crcerr 0 timeout 153 other 0 unasked 40 (0x5), tx took 294 us, call 21 us
+08:16:55 hr #40277 type 1: bpm 72 beats 48 tx 161 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:55 radio: tx 161 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:55 windows 161 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:55 ch572 hr: up 39900 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 161 rx 0 crcerr 0 timeout 161 other 0 unasked 40 (0x5), tx took 294 us, call 20 us
+08:16:57 hr #40277 type 1: bpm 72 beats 51 tx 170 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4181 us
+08:16:57 radio: tx 170 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:57 windows 170 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:57 ch572 hr: up 41978 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 170 rx 0 crcerr 0 timeout 170 other 0 unasked 40 (0x5), tx took 295 us, call 21 us
+08:16:59 hr #40277 type 1: bpm 72 beats 53 tx 178 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:16:59 radio: tx 178 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:16:59 windows 178 of 0 us, frames at min 0 mean 0 max 0 us
+08:16:59 ch572 hr: up 44056 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 178 rx 0 crcerr 0 timeout 178 other 0 unasked 41 (0x5), tx took 294 us, call 20 us
+08:17:02 hr #40277 type 1: bpm 72 beats 56 tx 186 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:02 radio: tx 186 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:02 windows 186 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:02 ch572 hr: up 46120 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 186 rx 0 crcerr 0 timeout 186 other 0 unasked 43 (0x5), tx took 297 us, call 21 us
+08:17:04 hr #40277 type 1: bpm 72 beats 58 tx 195 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:04 radio: tx 195 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:04 windows 195 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:04 ch572 hr: up 48191 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 195 rx 0 crcerr 0 timeout 195 other 0 unasked 45 (0x5), tx took 294 us, call 21 us
+08:17:06 hr #40277 type 1: bpm 72 beats 61 tx 203 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:06 radio: tx 203 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:06 windows 203 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:06 ch572 hr: up 50261 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 203 rx 0 crcerr 0 timeout 203 other 0 unasked 46 (0x5), tx took 297 us, call 21 us
+08:17:08 hr #40277 type 1: bpm 72 beats 63 tx 212 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:08 radio: tx 212 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:08 windows 212 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:08 ch572 hr: up 52323 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 212 rx 0 crcerr 0 timeout 212 other 0 unasked 46 (0x5), tx took 294 us, call 21 us
+08:17:10 hr #40277 type 1: bpm 72 beats 66 tx 220 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:10 radio: tx 220 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:10 windows 220 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:10 ch572 hr: up 54395 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 220 rx 0 crcerr 0 timeout 220 other 0 unasked 48 (0x5), tx took 294 us, call 21 us
+08:17:12 hr #40277 type 1: bpm 72 beats 68 tx 228 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:12 radio: tx 228 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:12 windows 228 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:12 ch572 hr: up 56460 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 228 rx 0 crcerr 0 timeout 228 other 0 unasked 51 (0x5), tx took 294 us, call 21 us
+08:17:14 hr #40277 type 1: bpm 72 beats 71 tx 237 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:14 radio: tx 237 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:14 windows 237 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:14 ch572 hr: up 58528 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 237 rx 0 crcerr 0 timeout 237 other 0 unasked 51 (0x5), tx took 294 us, call 21 us
+08:17:16 hr #40277 type 1: bpm 72 beats 73 tx 245 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:16 radio: tx 245 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:16 windows 245 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:16 ch572 hr: up 60601 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 245 rx 0 crcerr 0 timeout 245 other 0 unasked 53 (0x5), tx took 295 us, call 21 us
+08:17:18 hr #40277 type 1: bpm 72 beats 76 tx 254 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:18 radio: tx 254 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:18 windows 254 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:18 ch572 hr: up 62670 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 254 rx 0 crcerr 0 timeout 254 other 0 unasked 56 (0x5), tx took 296 us, call 21 us
+08:17:20 hr #40277 type 1: bpm 72 beats 78 tx 262 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:20 radio: tx 262 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:20 windows 262 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:20 ch572 hr: up 64729 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 262 rx 0 crcerr 0 timeout 262 other 0 unasked 57 (0x5), tx took 294 us, call 21 us
+08:17:22 hr #40277 type 1: bpm 72 beats 81 tx 270 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:22 radio: tx 270 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:22 windows 270 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:22 ch572 hr: up 66793 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 270 rx 0 crcerr 0 timeout 270 other 0 unasked 58 (0x5), tx took 294 us, call 21 us
+08:17:24 hr #40277 type 1: bpm 72 beats 83 tx 279 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:24 radio: tx 279 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:24 windows 279 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:24 ch572 hr: up 68863 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 279 rx 0 crcerr 0 timeout 279 other 0 unasked 61 (0x5), tx took 294 us, call 21 us
+08:17:26 hr #40277 type 1: bpm 72 beats 85 tx 287 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:26 radio: tx 287 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:26 windows 287 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:26 ch572 hr: up 70939 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 287 rx 0 crcerr 0 timeout 287 other 0 unasked 63 (0x5), tx took 294 us, call 21 us
+08:17:28 hr #40277 type 1: bpm 72 beats 88 tx 296 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:28 radio: tx 296 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:28 windows 296 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:28 ch572 hr: up 73015 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 296 rx 0 crcerr 0 timeout 296 other 0 unasked 64 (0x5), tx took 294 us, call 20 us
+08:17:30 hr #40277 type 1: bpm 72 beats 90 tx 304 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:30 radio: tx 304 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:30 windows 304 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:30 ch572 hr: up 75079 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 304 rx 0 crcerr 0 timeout 304 other 0 unasked 67 (0x5), tx took 294 us, call 21 us
+08:17:33 hr #40277 type 1: bpm 72 beats 93 tx 312 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:33 radio: tx 312 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:33 windows 312 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:33 ch572 hr: up 77149 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 312 rx 0 crcerr 0 timeout 312 other 0 unasked 70 (0x5), tx took 294 us, call 21 us
+08:17:35 hr #40277 type 1: bpm 72 beats 95 tx 321 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:35 radio: tx 321 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:35 windows 321 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:35 ch572 hr: up 79218 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 321 rx 0 crcerr 0 timeout 321 other 0 unasked 71 (0x5), tx took 293 us, call 21 us
+08:17:37 hr #40277 type 1: bpm 72 beats 98 tx 329 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:37 radio: tx 329 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:37 windows 329 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:37 ch572 hr: up 81290 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 329 rx 0 crcerr 0 timeout 329 other 0 unasked 72 (0x5), tx took 293 us, call 21 us
+08:17:39 hr #40277 type 1: bpm 72 beats 100 tx 338 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:39 radio: tx 338 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:39 windows 338 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:39 ch572 hr: up 83366 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 338 rx 0 crcerr 0 timeout 338 other 0 unasked 77 (0x5), tx took 294 us, call 21 us
+08:17:41 hr #40277 type 1: bpm 72 beats 103 tx 346 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:41 radio: tx 346 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:41 windows 346 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:41 ch572 hr: up 85445 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 346 rx 0 crcerr 0 timeout 346 other 0 unasked 81 (0x5), tx took 294 us, call 21 us
+08:17:43 hr #40277 type 1: bpm 72 beats 105 tx 354 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:43 radio: tx 354 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:43 windows 354 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:43 ch572 hr: up 87520 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 354 rx 0 crcerr 0 timeout 354 other 0 unasked 82 (0x5), tx took 294 us, call 20 us
+08:17:45 hr #40277 type 1: bpm 72 beats 108 tx 363 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:45 radio: tx 363 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:45 windows 363 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:45 ch572 hr: up 89598 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 363 rx 0 crcerr 0 timeout 363 other 0 unasked 82 (0x5), tx took 296 us, call 21 us
+08:17:47 hr #40277 type 1: bpm 72 beats 110 tx 371 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:47 radio: tx 371 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:47 windows 371 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:47 ch572 hr: up 91673 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 371 rx 0 crcerr 0 timeout 371 other 0 unasked 84 (0x5), tx took 294 us, call 21 us
+08:17:49 hr #40277 type 1: bpm 72 beats 113 tx 380 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:49 radio: tx 380 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:49 windows 380 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:49 ch572 hr: up 93746 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 380 rx 0 crcerr 0 timeout 380 other 0 unasked 85 (0x5), tx took 294 us, call 21 us
+08:17:51 hr #40277 type 1: bpm 72 beats 115 tx 388 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:51 radio: tx 388 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:51 windows 388 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:51 ch572 hr: up 95821 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 388 rx 0 crcerr 0 timeout 388 other 0 unasked 87 (0x5), tx took 294 us, call 21 us
+08:17:53 hr #40277 type 1: bpm 72 beats 118 tx 397 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:53 radio: tx 397 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:53 windows 397 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:53 ch572 hr: up 97887 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 397 rx 0 crcerr 0 timeout 397 other 0 unasked 88 (0x5), tx took 294 us, call 21 us
+08:17:55 hr #40277 type 1: bpm 72 beats 120 tx 405 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:55 radio: tx 405 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:55 windows 405 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:55 ch572 hr: up 99956 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 405 rx 0 crcerr 0 timeout 405 other 0 unasked 91 (0x5), tx took 294 us, call 21 us
+08:17:57 hr #40277 type 1: bpm 72 beats 123 tx 413 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:17:57 radio: tx 413 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:17:57 windows 413 of 0 us, frames at min 0 mean 0 max 0 us
+08:17:57 ch572 hr: up 102039 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 413 rx 0 crcerr 0 timeout 413 other 0 unasked 93 (0x5), tx took 294 us, call 20 us
+08:18:00 hr #40277 type 1: bpm 72 beats 125 tx 422 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:00 radio: tx 422 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:00 windows 422 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:00 ch572 hr: up 104110 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 422 rx 0 crcerr 0 timeout 422 other 0 unasked 97 (0x5), tx took 294 us, call 21 us
+08:18:02 hr #40277 type 1: bpm 72 beats 128 tx 430 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:02 radio: tx 430 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:02 windows 430 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:02 ch572 hr: up 106187 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 430 rx 0 crcerr 0 timeout 430 other 0 unasked 100 (0x5), tx took 294 us, call 21 us
+08:18:04 hr #40277 type 1: bpm 72 beats 130 tx 439 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:04 radio: tx 439 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:04 windows 439 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:04 ch572 hr: up 108251 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 439 rx 0 crcerr 0 timeout 439 other 0 unasked 106 (0x5), tx took 294 us, call 20 us
+08:18:06 hr #40277 type 1: bpm 72 beats 133 tx 447 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:06 radio: tx 447 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:06 windows 447 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:06 ch572 hr: up 110316 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 447 rx 0 crcerr 0 timeout 447 other 0 unasked 110 (0x5), tx took 294 us, call 21 us
+08:18:08 hr #40277 type 1: bpm 72 beats 135 tx 455 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:08 radio: tx 455 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:08 windows 455 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:08 ch572 hr: up 112385 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 455 rx 0 crcerr 0 timeout 455 other 0 unasked 111 (0x5), tx took 294 us, call 21 us
+08:18:10 hr #40277 type 1: bpm 72 beats 138 tx 464 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:10 radio: tx 464 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:10 windows 464 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:10 ch572 hr: up 114456 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 464 rx 0 crcerr 0 timeout 464 other 0 unasked 116 (0x5), tx took 294 us, call 21 us
+08:18:12 hr #40277 type 1: bpm 72 beats 140 tx 472 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:12 radio: tx 472 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:12 windows 472 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:12 ch572 hr: up 116526 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 472 rx 0 crcerr 0 timeout 472 other 0 unasked 117 (0x5), tx took 294 us, call 20 us
+08:18:14 hr #40277 type 1: bpm 72 beats 143 tx 481 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:14 radio: tx 481 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:14 windows 481 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:14 ch572 hr: up 118598 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 481 rx 0 crcerr 0 timeout 481 other 0 unasked 120 (0x5), tx took 294 us, call 21 us
+08:18:16 hr #40277 type 1: bpm 72 beats 145 tx 489 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:16 radio: tx 489 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:16 windows 489 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:16 ch572 hr: up 120667 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 489 rx 0 crcerr 0 timeout 489 other 0 unasked 121 (0x5), tx took 296 us, call 21 us
+08:18:18 hr #40277 type 1: bpm 72 beats 148 tx 497 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:18 radio: tx 497 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:18 windows 497 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:18 ch572 hr: up 122735 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 497 rx 0 crcerr 0 timeout 497 other 0 unasked 123 (0x5), tx took 294 us, call 21 us
+08:18:20 hr #40277 type 1: bpm 72 beats 150 tx 506 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:20 radio: tx 506 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:20 windows 506 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:20 ch572 hr: up 124804 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 506 rx 0 crcerr 0 timeout 506 other 0 unasked 126 (0x5), tx took 294 us, call 20 us
+08:18:22 hr #40277 type 1: bpm 72 beats 153 tx 514 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:22 radio: tx 514 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:22 windows 514 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:22 ch572 hr: up 126870 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 514 rx 0 crcerr 0 timeout 514 other 0 unasked 129 (0x5), tx took 294 us, call 21 us
+08:18:24 hr #40277 type 1: bpm 72 beats 155 tx 523 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:24 radio: tx 523 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:24 windows 523 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:24 ch572 hr: up 128949 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 523 rx 0 crcerr 0 timeout 523 other 0 unasked 130 (0x5), tx took 294 us, call 21 us
+08:18:26 hr #40277 type 1: bpm 72 beats 158 tx 531 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:26 radio: tx 531 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:26 windows 531 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:26 ch572 hr: up 131018 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 531 rx 0 crcerr 0 timeout 531 other 0 unasked 131 (0x5), tx took 294 us, call 21 us
+08:18:28 hr #40277 type 1: bpm 72 beats 160 tx 539 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:28 radio: tx 539 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:28 windows 539 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:28 ch572 hr: up 133085 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 539 rx 0 crcerr 0 timeout 539 other 0 unasked 134 (0x5), tx took 296 us, call 20 us
+08:18:31 hr #40277 type 1: bpm 72 beats 163 tx 548 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:31 radio: tx 548 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:31 windows 548 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:31 ch572 hr: up 135149 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 548 rx 0 crcerr 0 timeout 548 other 0 unasked 135 (0x5), tx took 294 us, call 21 us
+08:18:33 hr #40277 type 1: bpm 72 beats 165 tx 556 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:33 radio: tx 556 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:33 windows 556 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:33 ch572 hr: up 137222 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 556 rx 0 crcerr 0 timeout 556 other 0 unasked 137 (0x5), tx took 294 us, call 21 us
+08:18:35 hr #40277 type 1: bpm 72 beats 168 tx 565 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:35 radio: tx 565 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:35 windows 565 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:35 ch572 hr: up 139295 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 565 rx 0 crcerr 0 timeout 565 other 0 unasked 138 (0x5), tx took 294 us, call 21 us
+08:18:37 hr #40277 type 1: bpm 72 beats 170 tx 573 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:37 radio: tx 573 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:37 windows 573 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:37 ch572 hr: up 141367 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 573 rx 0 crcerr 0 timeout 573 other 0 unasked 140 (0x5), tx took 293 us, call 21 us
+08:18:39 hr #40277 type 1: bpm 72 beats 172 tx 581 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:39 radio: tx 581 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:39 windows 581 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:39 ch572 hr: up 143438 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 581 rx 0 crcerr 0 timeout 581 other 0 unasked 140 (0x5), tx took 294 us, call 21 us
+08:18:41 hr #40277 type 1: bpm 72 beats 175 tx 590 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:41 radio: tx 590 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:41 windows 590 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:41 ch572 hr: up 145512 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 590 rx 0 crcerr 0 timeout 590 other 0 unasked 140 (0x5), tx took 294 us, call 21 us
+08:18:43 hr #40277 type 1: bpm 72 beats 177 tx 598 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:43 radio: tx 598 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:43 windows 598 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:43 ch572 hr: up 147580 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 598 rx 0 crcerr 0 timeout 598 other 0 unasked 140 (0x5), tx took 294 us, call 21 us
+08:18:45 hr #40277 type 1: bpm 72 beats 180 tx 607 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:45 radio: tx 607 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:45 windows 607 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:45 ch572 hr: up 149659 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 607 rx 0 crcerr 0 timeout 607 other 0 unasked 142 (0x5), tx took 294 us, call 21 us
+08:18:47 hr #40277 type 1: bpm 72 beats 182 tx 615 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:47 radio: tx 615 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:47 windows 615 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:47 ch572 hr: up 151728 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 615 rx 0 crcerr 0 timeout 615 other 0 unasked 143 (0x5), tx took 294 us, call 21 us
+08:18:49 hr #40277 type 1: bpm 72 beats 185 tx 624 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:49 radio: tx 624 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:49 windows 624 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:49 ch572 hr: up 153810 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 624 rx 0 crcerr 0 timeout 624 other 0 unasked 145 (0x5), tx took 294 us, call 21 us
+08:18:51 hr #40277 type 1: bpm 72 beats 187 tx 632 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:51 radio: tx 632 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:51 windows 632 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:51 ch572 hr: up 155876 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 632 rx 0 crcerr 0 timeout 632 other 0 unasked 148 (0x5), tx took 294 us, call 20 us
+08:18:53 hr #40277 type 1: bpm 72 beats 190 tx 640 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:53 radio: tx 640 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:53 windows 640 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:53 ch572 hr: up 157942 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 640 rx 0 crcerr 0 timeout 640 other 0 unasked 149 (0x5), tx took 294 us, call 21 us
+08:18:55 hr #40277 type 1: bpm 72 beats 192 tx 649 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:55 radio: tx 649 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:55 windows 649 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:55 ch572 hr: up 160018 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 649 rx 0 crcerr 0 timeout 649 other 0 unasked 151 (0x5), tx took 294 us, call 21 us
+08:18:57 hr #40277 type 1: bpm 72 beats 195 tx 657 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:18:58 radio: tx 657 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:18:58 windows 657 of 0 us, frames at min 0 mean 0 max 0 us
+08:18:58 ch572 hr: up 162090 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 657 rx 0 crcerr 0 timeout 657 other 0 unasked 155 (0x5), tx took 294 us, call 21 us
+08:19:00 hr #40277 type 1: bpm 72 beats 197 tx 666 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:00 radio: tx 666 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:00 windows 666 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:00 ch572 hr: up 164165 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 666 rx 0 crcerr 0 timeout 666 other 0 unasked 159 (0x5), tx took 294 us, call 21 us
+08:19:02 hr #40277 type 1: bpm 72 beats 200 tx 674 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:02 radio: tx 674 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:02 windows 674 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:02 ch572 hr: up 166230 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 674 rx 0 crcerr 0 timeout 674 other 0 unasked 162 (0x5), tx took 294 us, call 21 us
+08:19:04 hr #40277 type 1: bpm 72 beats 202 tx 682 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:04 radio: tx 682 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:04 windows 682 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:04 ch572 hr: up 168302 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 682 rx 0 crcerr 0 timeout 682 other 0 unasked 162 (0x5), tx took 295 us, call 21 us
+08:19:06 hr #40277 type 1: bpm 72 beats 205 tx 691 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:06 radio: tx 691 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:06 windows 691 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:06 ch572 hr: up 170377 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 691 rx 0 crcerr 0 timeout 691 other 0 unasked 162 (0x5), tx took 295 us, call 20 us
+08:19:08 hr #40277 type 1: bpm 72 beats 207 tx 699 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:08 radio: tx 699 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:08 windows 699 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:08 ch572 hr: up 172450 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 699 rx 0 crcerr 0 timeout 699 other 0 unasked 162 (0x5), tx took 294 us, call 21 us
+08:19:10 hr #40277 type 1: bpm 72 beats 210 tx 708 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:10 radio: tx 708 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:10 windows 708 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:10 ch572 hr: up 174515 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 708 rx 0 crcerr 0 timeout 708 other 0 unasked 165 (0x5), tx took 294 us, call 21 us
+08:19:12 hr #40277 type 1: bpm 72 beats 212 tx 716 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:12 radio: tx 716 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:12 windows 716 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:12 ch572 hr: up 176597 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 716 rx 0 crcerr 0 timeout 716 other 0 unasked 169 (0x5), tx took 294 us, call 20 us
+08:19:14 hr #40277 type 1: bpm 72 beats 215 tx 724 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4778 us
+08:19:14 radio: tx 724 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:14 windows 724 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:14 ch572 hr: up 178656 ms, start 0, bad starts 0, stack never used 3416 B, rf tx 724 rx 0 crcerr 0 timeout 724 other 0 unasked 170 (0x5), tx took 296 us, call 21 us
+08:19:16 hr #40277 type 1: bpm 72 beats 217 tx 733 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:16 radio: tx 733 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:16 windows 733 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:16 ch572 hr: up 180711 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 733 rx 0 crcerr 0 timeout 733 other 0 unasked 174 (0x5), tx took 297 us, call 20 us
+08:19:18 hr #40277 type 1: bpm 72 beats 220 tx 741 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:18 radio: tx 741 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:18 windows 741 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:18 ch572 hr: up 182777 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 741 rx 0 crcerr 0 timeout 741 other 0 unasked 175 (0x5), tx took 294 us, call 21 us
+08:19:20 hr #40277 type 1: bpm 72 beats 222 tx 750 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:20 radio: tx 750 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:20 windows 750 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:20 ch572 hr: up 184843 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 750 rx 0 crcerr 0 timeout 750 other 0 unasked 177 (0x5), tx took 295 us, call 21 us
+08:19:22 hr #40277 type 1: bpm 72 beats 225 tx 758 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:22 radio: tx 758 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:22 windows 758 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:22 ch572 hr: up 186900 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 758 rx 0 crcerr 0 timeout 758 other 0 unasked 179 (0x5), tx took 293 us, call 21 us
+08:19:24 hr #40277 type 1: bpm 72 beats 227 tx 766 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:24 radio: tx 766 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:24 windows 766 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:24 ch572 hr: up 188966 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 766 rx 0 crcerr 0 timeout 766 other 0 unasked 180 (0x5), tx took 294 us, call 21 us
+08:19:26 hr #40277 type 1: bpm 72 beats 230 tx 775 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:26 radio: tx 775 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:26 windows 775 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:26 ch572 hr: up 191028 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 775 rx 0 crcerr 0 timeout 775 other 0 unasked 181 (0x5), tx took 295 us, call 21 us
+08:19:28 hr #40277 type 1: bpm 72 beats 232 tx 783 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:28 radio: tx 783 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:28 windows 783 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:29 ch572 hr: up 193089 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 783 rx 0 crcerr 0 timeout 783 other 0 unasked 181 (0x5), tx took 294 us, call 21 us
+08:19:31 hr #40277 type 1: bpm 72 beats 235 tx 791 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:31 radio: tx 791 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:31 windows 791 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:31 ch572 hr: up 195149 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 791 rx 0 crcerr 0 timeout 791 other 0 unasked 182 (0x5), tx took 294 us, call 21 us
+08:19:33 hr #40277 type 1: bpm 72 beats 237 tx 800 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:33 radio: tx 800 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:33 windows 800 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:33 ch572 hr: up 197201 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 800 rx 0 crcerr 0 timeout 800 other 0 unasked 184 (0x5), tx took 294 us, call 21 us
+08:19:35 hr #40277 type 1: bpm 72 beats 239 tx 808 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:35 radio: tx 808 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:35 windows 808 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:35 ch572 hr: up 199267 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 808 rx 0 crcerr 0 timeout 808 other 0 unasked 185 (0x5), tx took 294 us, call 21 us
+08:19:37 hr #40277 type 1: bpm 72 beats 242 tx 817 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:37 radio: tx 817 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:37 windows 817 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:37 ch572 hr: up 201327 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 817 rx 0 crcerr 0 timeout 817 other 0 unasked 187 (0x5), tx took 294 us, call 21 us
+08:19:39 hr #40277 type 1: bpm 72 beats 244 tx 825 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:39 radio: tx 825 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:39 windows 825 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:39 ch572 hr: up 203387 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 825 rx 0 crcerr 0 timeout 825 other 0 unasked 188 (0x5), tx took 294 us, call 20 us
+08:19:41 hr #40277 type 1: bpm 72 beats 247 tx 833 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:41 radio: tx 833 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:41 windows 833 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:41 ch572 hr: up 205445 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 833 rx 0 crcerr 0 timeout 833 other 0 unasked 190 (0x5), tx took 296 us, call 21 us
+08:19:43 hr #40277 type 1: bpm 72 beats 249 tx 842 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:43 radio: tx 842 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:43 windows 842 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:43 ch572 hr: up 207505 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 842 rx 0 crcerr 0 timeout 842 other 0 unasked 194 (0x5), tx took 294 us, call 21 us
+08:19:45 hr #40277 type 1: bpm 72 beats 252 tx 850 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:45 radio: tx 850 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:45 windows 850 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:45 ch572 hr: up 209567 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 850 rx 0 crcerr 0 timeout 850 other 0 unasked 195 (0x5), tx took 294 us, call 20 us
+08:19:47 hr #40277 type 1: bpm 72 beats 254 tx 858 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:47 radio: tx 858 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:47 windows 858 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:47 ch572 hr: up 211630 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 858 rx 0 crcerr 0 timeout 858 other 0 unasked 196 (0x5), tx took 294 us, call 21 us
+08:19:49 hr #40277 type 1: bpm 72 beats 1 tx 867 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:49 radio: tx 867 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:49 windows 867 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:49 ch572 hr: up 213701 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 867 rx 0 crcerr 0 timeout 867 other 0 unasked 196 (0x5), tx took 294 us, call 21 us
+08:19:51 hr #40277 type 1: bpm 72 beats 3 tx 875 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:51 radio: tx 875 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:51 windows 875 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:51 ch572 hr: up 215751 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 875 rx 0 crcerr 0 timeout 875 other 0 unasked 198 (0x5), tx took 297 us, call 21 us
+08:19:53 hr #40277 type 1: bpm 72 beats 6 tx 883 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:53 radio: tx 883 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:53 windows 883 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:53 ch572 hr: up 217810 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 883 rx 0 crcerr 0 timeout 883 other 0 unasked 202 (0x5), tx took 294 us, call 21 us
+08:19:55 hr #40277 type 1: bpm 72 beats 8 tx 892 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:55 radio: tx 892 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:55 windows 892 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:55 ch572 hr: up 219867 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 892 rx 0 crcerr 0 timeout 892 other 0 unasked 203 (0x5), tx took 294 us, call 21 us
+08:19:57 hr #40277 type 1: bpm 72 beats 11 tx 900 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:57 radio: tx 900 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:57 windows 900 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:57 ch572 hr: up 221935 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 900 rx 0 crcerr 0 timeout 900 other 0 unasked 204 (0x5), tx took 294 us, call 21 us
+08:19:59 hr #40277 type 1: bpm 72 beats 13 tx 909 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:19:59 radio: tx 909 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:19:59 windows 909 of 0 us, frames at min 0 mean 0 max 0 us
+08:19:59 ch572 hr: up 223991 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 909 rx 0 crcerr 0 timeout 909 other 0 unasked 207 (0x5), tx took 294 us, call 21 us
+08:20:01 hr #40277 type 1: bpm 72 beats 16 tx 917 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:01 radio: tx 917 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:01 windows 917 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:01 ch572 hr: up 226039 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 917 rx 0 crcerr 0 timeout 917 other 0 unasked 210 (0x5), tx took 296 us, call 21 us
+08:20:04 hr #40277 type 1: bpm 72 beats 18 tx 925 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:04 radio: tx 925 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:04 windows 925 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:04 ch572 hr: up 228097 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 925 rx 0 crcerr 0 timeout 925 other 0 unasked 214 (0x5), tx took 294 us, call 20 us
+08:20:06 hr #40277 type 1: bpm 72 beats 21 tx 934 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:06 radio: tx 934 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:06 windows 934 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:06 ch572 hr: up 230156 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 934 rx 0 crcerr 0 timeout 934 other 0 unasked 217 (0x5), tx took 296 us, call 21 us
+08:20:08 hr #40277 type 1: bpm 72 beats 23 tx 942 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:08 radio: tx 942 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:08 windows 942 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:08 ch572 hr: up 232207 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 942 rx 0 crcerr 0 timeout 942 other 0 unasked 218 (0x5), tx took 294 us, call 21 us
+08:20:10 hr #40277 type 1: bpm 72 beats 26 tx 950 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:10 radio: tx 950 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:10 windows 950 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:10 ch572 hr: up 234278 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 950 rx 0 crcerr 0 timeout 950 other 0 unasked 226 (0x5), tx took 294 us, call 21 us
+08:20:12 hr #40277 type 1: bpm 72 beats 28 tx 959 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:12 radio: tx 959 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:12 windows 959 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:12 ch572 hr: up 236347 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 959 rx 0 crcerr 0 timeout 959 other 0 unasked 231 (0x5), tx took 294 us, call 21 us
+08:20:14 hr #40277 type 1: bpm 72 beats 30 tx 967 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:14 radio: tx 967 failed 0 rx 0 crc 1 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:14 windows 967 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:14 ch572 hr: up 238422 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 967 rx 1 crcerr 0 timeout 967 other 0 unasked 231 (0x5), tx took 294 us, call 20 us
+08:20:16 hr #40277 type 1: bpm 72 beats 33 tx 976 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:16 radio: tx 976 failed 0 rx 0 crc 1 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:16 windows 976 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:16 ch572 hr: up 240491 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 976 rx 1 crcerr 0 timeout 976 other 0 unasked 234 (0x5), tx took 294 us, call 21 us
+08:20:18 hr #40277 type 1: bpm 72 beats 35 tx 984 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:18 radio: tx 984 failed 0 rx 0 crc 1 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:18 windows 984 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:18 ch572 hr: up 242564 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 984 rx 1 crcerr 0 timeout 984 other 0 unasked 235 (0x5), tx took 294 us, call 21 us
+08:20:20 hr #40277 type 1: bpm 72 beats 38 tx 992 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:20 radio: tx 992 failed 0 rx 0 crc 1 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:20 windows 992 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:20 ch572 hr: up 244619 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 992 rx 1 crcerr 0 timeout 992 other 0 unasked 235 (0x5), tx took 294 us, call 20 us
+08:20:22 hr #40277 type 1: bpm 72 beats 40 tx 1001 acked 0 requests 0 other 0 collisions 0 poll 1245 us loop 4899 us
+08:20:22 radio: tx 1001 failed 0 rx 0 crc 1 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+08:20:22 windows 1001 of 0 us, frames at min 0 mean 0 max 0 us
+08:20:22 ch572 hr: up 246677 ms, start 0, bad starts 0, stack never used 3388 B, rf tx 1001 rx 1 crcerr 0 timeout 1001 other 0 unasked 238 (0x5), tx took 296 us, call 20 us

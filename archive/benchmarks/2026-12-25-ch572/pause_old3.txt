@@ -1,0 +1,23 @@
+  OK: key
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+found D2:41:44:52:05:72: CH572SP
+feature 0240000000000000
+11:25:50 +10 s trace why 0 dup 272 max 105228 us late 257
+-132561L0/4/0 -131482B1/4/0 -131252B10/5/0 -88772L0/4/0 -87730B1/4/0 -87502B10/5/0 -44984L0/4/0 -43979B1/4/0 -43751B10/5/0 -26196R10/0/0 -23811R4/0/0 -1199L0/4/0 -228B1/4/0 0B10/5/0
+11:26:05 +25 s trace why 0 dup 274 max 30424 us late 259
+-175299B1/4/0 -175069B10/5/0 -132557L0/4/0 -131546B1/4/0 -131318B10/5/0 -88767L0/4/0 -87795B1/4/0 -87567B10/5/0 -45076L0/4/0 -44044B1/4/0 -43816B10/5/0 -1281L0/4/0 -228B1/4/8 0B10/5/8
+with BLE: 1200 s, RadiANT received 1329 of 4873 = 27.3 % {'0x2': 138, '0x8': 17} | BLE values 1201 longest gap 1.14 
+ch572 ble: on 1 age 1201 s interval 43750 us | adv 0 req 0 conn 0 | events 27498 heard 26784 crcerr 41 missed 95 skipped 578 late 21 off -2..6 | dropped 0 bye 0 why 0 ctrl 1 upd 1 map 765 att 0 ntf 1200 refused 0 stolen 0 unasked 0 think 443 cyc stale 0
+quiet 212645 us, wait 17 us
+trace why 0 dup 323 max 0 us late 308
+-132476L0/4/0 -131483B1/4/0 -131254B10/5/0 -88785L0/4/0 -87731B1/4/0 -87503B10/5/0 -77365R10/0/0 -74980R4/0/0 -45050L0/4/0 -43980B1/4/0 -43751B10/5/0 -1262L0/4/0 -228B1/4/0 0B10/5/0
+hr #40277 type 1: bpm 72 beats 222 tx 5081 acked 0 requests 0 other 0 collisions 0 poll 1195 us loop 5169 us
+radio: tx 5081 failed 0 rx 0 crc 1 outside 1 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+windows 5081 of 0 us, frames at min 0 mean 0 max 0 us
+ch572 hr: up 1251590 ms, start 0, bad starts 0, stack never used 552 B, rf tx 5081 rx 2 crcerr 0 timeout 5080 other 0 unasked 1527 (0xd), tx took 277 us, call 6 us
+  OK: close

@@ -11,6 +11,12 @@ The scripts are kept as they ran: paths are the bench PC's.
 | `ble_with_hr_5min.txt` | Heart rate alone and with BLE, 5 minutes each, twice; then 10 minutes of both, with a pause |
 | `ble_with_hr_10min.txt` | Both for 10 minutes: the other six runs, the first with a pause |
 | `ble_alone_10min.txt` | The BLE link alone |
+| `net_*_merged.txt` | The light again, on the final driver |
+| `hrack_old_new.txt` | Acknowledged heart-rate requests, the driver without ("old") and with ("new") the radio stop, in turn |
+| `edge_*.txt` | The CH572's console while the Edge 1040 used the light and the heart-rate sensor |
+| `pause_*.txt` | Eight 20-minute runs of heart rate and BLE, "old" and "new" as above. `pause_first_*` ran an earlier check that refused good packets |
+| `pause_interference_live.txt` | Every frame and miss while another transmitter started, from 62 s on |
+| `scripts/trace.py`, `pause.sh`, `abhr.sh`, `loss.py`, `lone.py`, `tdump.py`, `edgelog.py` | What produced those |
 | `scripts/both.py` | The 5340 receives the heart rate while the PC holds the BLE link |
 | `scripts/ble1.py`, `swp.py` | The PC as scanner, over a sweep of the answer's delay; alone and beside the sensor |
 | `scripts/ble2.py` | The PC as client: read, subscribe, stay |

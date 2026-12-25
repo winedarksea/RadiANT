@@ -1,0 +1,1207 @@
+07:50:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24067, shared none
+07:50:28 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24083, shared none
+07:50:30 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24100, shared none
+07:50:32 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24116, shared none
+07:50:35 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24133, shared none
+07:50:37 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24150, shared none
+07:50:39 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24166, shared none
+07:50:41 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24183, shared none
+07:50:43 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24199, shared none
+07:50:45 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24216, shared none
+07:50:47 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24232, shared none
+07:50:49 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24249, shared none
+07:50:51 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24265, shared none
+07:50:53 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24282, shared none
+07:50:55 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24298, shared none
+07:50:57 duty 999/1000, wakes up in 1, button 0, start 0
+07:50:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24315, shared none
+07:50:59 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24331, shared none
+07:51:01 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24348, shared none
+07:51:03 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24364, shared none
+07:51:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24381, shared none
+07:51:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24397, shared none
+07:51:10 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24414, shared none
+07:51:12 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24431, shared none
+07:51:14 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24447, shared none
+07:51:16 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24464, shared none
+07:51:18 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24480, shared none
+07:51:20 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24497, shared none
+07:51:22 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24513, shared none
+07:51:24 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24530, shared none
+07:51:26 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24546, shared none
+07:51:28 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24562, shared none
+07:51:30 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24579, shared none
+07:51:32 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24596, shared none
+07:51:34 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24612, shared none
+07:51:36 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24629, shared none
+07:51:38 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24645, shared none
+07:51:40 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24662, shared none
+07:51:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24678, shared none
+07:51:45 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24695, shared none
+07:51:47 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24711, shared none
+07:51:49 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24728, shared none
+07:51:51 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24744, shared none
+07:51:53 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24761, shared none
+07:51:55 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24777, shared none
+07:51:57 duty 999/1000, wakes up in 1, button 0, start 0
+07:51:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24794, shared none
+07:51:59 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24810, shared none
+07:52:01 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24827, shared none
+07:52:03 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24843, shared none
+07:52:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24860, shared none
+07:52:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24876, shared none
+07:52:09 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24893, shared none
+07:52:11 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24909, shared none
+07:52:13 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24926, shared none
+07:52:15 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24943, shared none
+07:52:17 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24959, shared none
+07:52:20 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24976, shared none
+07:52:22 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 24992, shared none
+07:52:24 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25009, shared none
+07:52:26 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25025, shared none
+07:52:28 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25042, shared none
+07:52:30 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25058, shared none
+07:52:32 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25075, shared none
+07:52:34 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25091, shared none
+07:52:36 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25108, shared none
+07:52:38 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25124, shared none
+07:52:40 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25141, shared none
+07:52:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25157, shared none
+07:52:44 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25174, shared none
+07:52:46 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25190, shared none
+07:52:48 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25207, shared none
+07:52:50 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25223, shared none
+07:52:52 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25240, shared none
+07:52:55 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25257, shared none
+07:52:57 duty 999/1000, wakes up in 1, button 0, start 0
+07:52:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25273, shared none
+07:52:59 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25290, shared none
+07:53:01 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25306, shared none
+07:53:03 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25323, shared none
+07:53:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25339, shared none
+07:53:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25356, shared none
+07:53:09 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25372, shared none
+07:53:11 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25389, shared none
+07:53:13 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25405, shared none
+07:53:15 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25422, shared none
+07:53:17 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25438, shared none
+07:53:19 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25455, shared none
+07:53:21 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25471, shared none
+07:53:23 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25488, shared none
+07:53:25 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25505, shared none
+07:53:28 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25521, shared none
+07:53:30 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25538, shared none
+07:53:32 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25554, shared none
+07:53:34 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25571, shared none
+07:53:36 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25587, shared none
+07:53:38 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25604, shared none
+07:53:40 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25620, shared none
+07:53:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25637, shared none
+07:53:44 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25653, shared none
+07:53:46 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25670, shared none
+07:53:48 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25686, shared none
+07:53:50 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25703, shared none
+07:53:52 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25719, shared none
+07:53:54 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25735, shared none
+07:53:56 duty 999/1000, wakes up in 1, button 0, start 0
+07:53:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25752, shared none
+07:53:58 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25768, shared none
+07:54:00 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25785, shared none
+07:54:02 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25801, shared none
+07:54:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25818, shared none
+07:54:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25834, shared none
+07:54:09 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25851, shared none
+07:54:11 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25867, shared none
+07:54:13 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25884, shared none
+07:54:15 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25900, shared none
+07:54:17 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25917, shared none
+07:54:19 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25933, shared none
+07:54:21 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25950, shared none
+07:54:23 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25966, shared none
+07:54:25 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:27 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25983, shared none
+07:54:27 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 25999, shared none
+07:54:29 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26016, shared none
+07:54:31 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26032, shared none
+07:54:33 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26049, shared none
+07:54:35 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26065, shared none
+07:54:37 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26082, shared none
+07:54:39 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26098, shared none
+07:54:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26115, shared none
+07:54:44 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26131, shared none
+07:54:46 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26148, shared none
+07:54:48 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26164, shared none
+07:54:50 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26181, shared none
+07:54:52 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26197, shared none
+07:54:54 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26214, shared none
+07:54:56 duty 999/1000, wakes up in 1, button 0, start 0
+07:54:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26230, shared none
+07:54:58 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26247, shared none
+07:55:00 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26263, shared none
+07:55:02 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:04 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26280, shared none
+07:55:04 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26296, shared none
+07:55:06 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:08 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26313, shared none
+07:55:08 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26329, shared none
+07:55:10 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26346, shared none
+07:55:12 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26362, shared none
+07:55:14 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26379, shared none
+07:55:16 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26395, shared none
+07:55:19 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26412, shared none
+07:55:21 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26428, shared none
+07:55:23 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26445, shared none
+07:55:25 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:27 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26461, shared none
+07:55:27 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26478, shared none
+07:55:29 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26494, shared none
+07:55:31 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26511, shared none
+07:55:33 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26527, shared none
+07:55:35 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26544, shared none
+07:55:37 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26560, shared none
+07:55:39 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26577, shared none
+07:55:41 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26593, shared none
+07:55:43 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26610, shared none
+07:55:45 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26626, shared none
+07:55:47 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26643, shared none
+07:55:49 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26659, shared none
+07:55:51 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26676, shared none
+07:55:54 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26692, shared none
+07:55:56 duty 999/1000, wakes up in 1, button 0, start 0
+07:55:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26709, shared none
+07:55:58 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26725, shared none
+07:56:00 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26742, shared none
+07:56:02 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:04 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26758, shared none
+07:56:04 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26775, shared none
+07:56:06 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:08 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26791, shared none
+07:56:08 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26808, shared none
+07:56:10 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26824, shared none
+07:56:12 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26841, shared none
+07:56:14 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26858, shared none
+07:56:16 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26874, shared none
+07:56:18 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26891, shared none
+07:56:20 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26907, shared none
+07:56:22 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26924, shared none
+07:56:24 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26940, shared none
+07:56:26 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26957, shared none
+07:56:29 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26973, shared none
+07:56:31 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 26990, shared none
+07:56:33 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27006, shared none
+07:56:35 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27023, shared none
+07:56:37 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27039, shared none
+07:56:39 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27056, shared none
+07:56:41 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27072, shared none
+07:56:43 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27088, shared none
+07:56:45 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27105, shared none
+07:56:47 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27121, shared none
+07:56:49 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27138, shared none
+07:56:51 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27154, shared none
+07:56:53 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27171, shared none
+07:56:55 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27187, shared none
+07:56:57 duty 999/1000, wakes up in 1, button 0, start 0
+07:56:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27203, shared none
+07:56:59 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27220, shared none
+07:57:01 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27236, shared none
+07:57:03 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27253, shared none
+07:57:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27269, shared none
+07:57:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27286, shared none
+07:57:10 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27302, shared none
+07:57:12 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27319, shared none
+07:57:14 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27335, shared none
+07:57:16 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27352, shared none
+07:57:18 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27368, shared none
+07:57:20 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27384, shared none
+07:57:22 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27401, shared none
+07:57:24 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27417, shared none
+07:57:26 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27434, shared none
+07:57:28 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27450, shared none
+07:57:30 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27467, shared none
+07:57:32 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27483, shared none
+07:57:34 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27500, shared none
+07:57:36 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27516, shared none
+07:57:38 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27533, shared none
+07:57:40 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27549, shared none
+07:57:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27566, shared none
+07:57:44 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27582, shared none
+07:57:46 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27599, shared none
+07:57:49 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27615, shared none
+07:57:51 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27632, shared none
+07:57:53 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27648, shared none
+07:57:55 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27665, shared none
+07:57:57 duty 999/1000, wakes up in 1, button 0, start 0
+07:57:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27681, shared none
+07:57:59 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27698, shared none
+07:58:01 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27714, shared none
+07:58:03 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27731, shared none
+07:58:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27747, shared none
+07:58:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27764, shared none
+07:58:09 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27780, shared none
+07:58:11 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27797, shared none
+07:58:13 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27813, shared none
+07:58:15 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27830, shared none
+07:58:17 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27846, shared none
+07:58:19 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27862, shared none
+07:58:21 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27879, shared none
+07:58:23 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27895, shared none
+07:58:25 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27912, shared none
+07:58:28 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27928, shared none
+07:58:30 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27945, shared none
+07:58:32 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27961, shared none
+07:58:34 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27978, shared none
+07:58:36 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 27994, shared none
+07:58:38 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28011, shared none
+07:58:40 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28027, shared none
+07:58:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28044, shared none
+07:58:44 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28060, shared none
+07:58:46 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28077, shared none
+07:58:48 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28093, shared none
+07:58:50 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28110, shared none
+07:58:52 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28127, shared none
+07:58:54 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28143, shared none
+07:58:56 duty 999/1000, wakes up in 1, button 0, start 0
+07:58:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28160, shared none
+07:58:58 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28176, shared none
+07:59:00 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28193, shared none
+07:59:03 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28209, shared none
+07:59:05 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28226, shared none
+07:59:07 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28242, shared none
+07:59:09 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28259, shared none
+07:59:11 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28275, shared none
+07:59:13 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28292, shared none
+07:59:15 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28308, shared none
+07:59:17 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28325, shared none
+07:59:19 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28341, shared none
+07:59:21 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28358, shared none
+07:59:23 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28375, shared none
+07:59:25 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:27 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28391, shared none
+07:59:27 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28408, shared none
+07:59:29 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28424, shared none
+07:59:31 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28441, shared none
+07:59:33 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28457, shared none
+07:59:36 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28474, shared none
+07:59:38 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28490, shared none
+07:59:40 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28507, shared none
+07:59:42 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28524, shared none
+07:59:44 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28540, shared none
+07:59:46 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28557, shared none
+07:59:48 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28573, shared none
+07:59:50 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28590, shared none
+07:59:52 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28606, shared none
+07:59:54 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28623, shared none
+07:59:56 duty 999/1000, wakes up in 1, button 0, start 0
+07:59:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28639, shared none
+07:59:58 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28656, shared none
+08:00:00 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28672, shared none
+08:00:02 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:04 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28689, shared none
+08:00:04 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28706, shared none
+08:00:06 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28722, shared none
+08:00:09 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28739, shared none
+08:00:11 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28756, shared none
+08:00:13 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28772, shared none
+08:00:15 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28789, shared none
+08:00:17 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28805, shared none
+08:00:19 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28822, shared none
+08:00:21 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28839, shared none
+08:00:23 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28855, shared none
+08:00:25 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:27 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28872, shared none
+08:00:27 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28888, shared none
+08:00:29 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28905, shared none
+08:00:31 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28921, shared none
+08:00:33 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28938, shared none
+08:00:35 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28954, shared none
+08:00:37 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28971, shared none
+08:00:40 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 28987, shared none
+08:00:42 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29004, shared none
+08:00:44 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29021, shared none
+08:00:46 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29037, shared none
+08:00:48 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29054, shared none
+08:00:50 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29070, shared none
+08:00:52 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29087, shared none
+08:00:54 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29103, shared none
+08:00:56 duty 999/1000, wakes up in 1, button 0, start 0
+08:00:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29120, shared none
+08:00:58 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29136, shared none
+08:01:00 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29153, shared none
+08:01:02 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:04 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29169, shared none
+08:01:04 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29186, shared none
+08:01:06 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:08 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29203, shared none
+08:01:08 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29219, shared none
+08:01:10 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29236, shared none
+08:01:13 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29252, shared none
+08:01:15 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29269, shared none
+08:01:17 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29285, shared none
+08:01:19 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29302, shared none
+08:01:21 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29319, shared none
+08:01:23 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29335, shared none
+08:01:25 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:27 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29352, shared none
+08:01:27 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29368, shared none
+08:01:29 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29384, shared none
+08:01:31 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29401, shared none
+08:01:33 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29418, shared none
+08:01:35 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29434, shared none
+08:01:37 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29451, shared none
+08:01:39 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29467, shared none
+08:01:41 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29484, shared none
+08:01:43 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29500, shared none
+08:01:46 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29517, shared none
+08:01:48 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29533, shared none
+08:01:50 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29550, shared none
+08:01:52 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29566, shared none
+08:01:54 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29583, shared none
+08:01:56 duty 999/1000, wakes up in 1, button 0, start 0
+08:01:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29599, shared none
+08:01:58 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29616, shared none
+08:02:00 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29633, shared none
+08:02:02 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:04 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29649, shared none
+08:02:04 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29666, shared none
+08:02:06 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:08 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29682, shared none
+08:02:08 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29699, shared none
+08:02:10 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29715, shared none
+08:02:12 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29732, shared none
+08:02:14 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29748, shared none
+08:02:16 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29765, shared none
+08:02:18 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29781, shared none
+08:02:21 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:23 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29798, shared none
+08:02:23 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:25 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29814, shared none
+08:02:25 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:27 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29831, shared none
+08:02:27 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:29 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29848, shared none
+08:02:29 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29864, shared none
+08:02:31 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29881, shared none
+08:02:33 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29897, shared none
+08:02:35 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29914, shared none
+08:02:37 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29930, shared none
+08:02:39 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29947, shared none
+08:02:41 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29963, shared none
+08:02:43 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29980, shared none
+08:02:45 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 29996, shared none
+08:02:47 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30013, shared none
+08:02:49 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30029, shared none
+08:02:51 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30045, shared none
+08:02:53 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30062, shared none
+08:02:56 duty 999/1000, wakes up in 1, button 0, start 0
+08:02:58 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30078, shared none
+08:02:58 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:00 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30095, shared none
+08:03:00 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:02 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30111, shared none
+08:03:02 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:04 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30128, shared none
+08:03:04 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30144, shared none
+08:03:06 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:08 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30161, shared none
+08:03:08 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30177, shared none
+08:03:10 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30194, shared none
+08:03:12 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30211, shared none
+08:03:14 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30227, shared none
+08:03:16 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30244, shared none
+08:03:18 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30260, shared none
+08:03:20 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30277, shared none
+08:03:22 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30293, shared none
+08:03:24 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30310, shared none
+08:03:26 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30326, shared none
+08:03:28 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:31 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30343, shared none
+08:03:31 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:33 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30359, shared none
+08:03:33 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:35 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30376, shared none
+08:03:35 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:37 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30392, shared none
+08:03:37 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:39 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30409, shared none
+08:03:39 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30426, shared none
+08:03:41 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30442, shared none
+08:03:43 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30459, shared none
+08:03:45 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30475, shared none
+08:03:47 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30492, shared none
+08:03:49 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30508, shared none
+08:03:51 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30525, shared none
+08:03:53 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30541, shared none
+08:03:55 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30558, shared none
+08:03:57 duty 999/1000, wakes up in 1, button 0, start 0
+08:03:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30574, shared none
+08:03:59 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30591, shared none
+08:04:01 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30607, shared none
+08:04:03 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:06 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30624, shared none
+08:04:06 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:08 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30640, shared none
+08:04:08 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:10 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30657, shared none
+08:04:10 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:12 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30673, shared none
+08:04:12 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:14 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30690, shared none
+08:04:14 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30706, shared none
+08:04:16 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30723, shared none
+08:04:18 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30739, shared none
+08:04:20 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30756, shared none
+08:04:22 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30772, shared none
+08:04:24 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30789, shared none
+08:04:26 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30805, shared none
+08:04:28 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30822, shared none
+08:04:30 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30838, shared none
+08:04:32 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30855, shared none
+08:04:34 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30871, shared none
+08:04:36 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30888, shared none
+08:04:38 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:41 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30904, shared none
+08:04:41 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:43 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30921, shared none
+08:04:43 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:45 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30938, shared none
+08:04:45 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:47 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30954, shared none
+08:04:47 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:49 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30971, shared none
+08:04:49 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 30987, shared none
+08:04:51 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31004, shared none
+08:04:53 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31020, shared none
+08:04:55 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31037, shared none
+08:04:57 duty 999/1000, wakes up in 1, button 0, start 0
+08:04:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31053, shared none
+08:04:59 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31070, shared none
+08:05:01 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31086, shared none
+08:05:03 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31103, shared none
+08:05:05 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31119, shared none
+08:05:07 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31136, shared none
+08:05:09 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31152, shared none
+08:05:11 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31169, shared none
+08:05:13 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:16 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31185, shared none
+08:05:16 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:18 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31202, shared none
+08:05:18 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:20 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31218, shared none
+08:05:20 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:22 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31235, shared none
+08:05:22 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31252, shared none
+08:05:24 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31268, shared none
+08:05:26 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31285, shared none
+08:05:28 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31301, shared none
+08:05:30 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31318, shared none
+08:05:32 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31334, shared none
+08:05:34 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31351, shared none
+08:05:36 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31367, shared none
+08:05:38 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31384, shared none
+08:05:40 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31400, shared none
+08:05:42 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31417, shared none
+08:05:44 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31433, shared none
+08:05:46 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31450, shared none
+08:05:48 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:51 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31466, shared none
+08:05:51 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:53 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31483, shared none
+08:05:53 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:55 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31500, shared none
+08:05:55 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:57 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31516, shared none
+08:05:57 duty 999/1000, wakes up in 1, button 0, start 0
+08:05:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31533, shared none
+08:05:59 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31549, shared none
+08:06:01 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31566, shared none
+08:06:03 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:05 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31582, shared none
+08:06:05 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:07 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31599, shared none
+08:06:07 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:09 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31615, shared none
+08:06:09 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:11 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31632, shared none
+08:06:11 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:13 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31648, shared none
+08:06:13 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:15 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31665, shared none
+08:06:15 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:17 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31681, shared none
+08:06:17 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:19 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31698, shared none
+08:06:19 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:21 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31715, shared none
+08:06:21 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:24 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31731, shared none
+08:06:24 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:26 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31748, shared none
+08:06:26 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:28 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31764, shared none
+08:06:28 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:30 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31781, shared none
+08:06:30 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:32 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31797, shared none
+08:06:32 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:34 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31814, shared none
+08:06:34 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:36 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31830, shared none
+08:06:36 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:38 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31847, shared none
+08:06:38 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:40 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31863, shared none
+08:06:40 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:42 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31880, shared none
+08:06:42 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:44 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31896, shared none
+08:06:44 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:46 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31913, shared none
+08:06:46 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:48 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31929, shared none
+08:06:48 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:50 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31946, shared none
+08:06:50 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:52 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31962, shared none
+08:06:52 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:54 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31979, shared none
+08:06:54 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:56 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 31995, shared none
+08:06:56 duty 999/1000, wakes up in 1, button 0, start 0
+08:06:59 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 32012, shared none
+08:06:59 duty 999/1000, wakes up in 1, button 0, start 0
+08:07:01 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 32028, shared none
+08:07:01 duty 999/1000, wakes up in 1, button 0, start 0
+08:07:03 #23171 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 32045, shared none
+08:07:03 duty 999/1000, wakes up in 1, button 0, start 0
+08:07:04 shared slave open: #23001 tt 0x06
+08:07:05 #23171 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 32060, shared slave
+08:07:05 duty 999/1000, wakes up in 1, button 0, start 0
+08:07:07 #23171 tt 0x05: secondary, index 2, mode 1, 0 secondaries, count 2759, shared slave
+08:07:07 duty 999/1000, wakes up in 1, button 0, start 0
+08:07:07 mode 7, intensity 100
+08:07:07 mode 7, intensity 100
+08:07:09 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2776, shared slave
+08:07:09 duty 548/1000, wakes up in 7, button 0, start 0
+08:07:10 mode 7, intensity 100
+08:07:10 mode 7, intensity 100
+08:07:11 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2794, shared slave
+08:07:11 duty 465/1000, wakes up in 7, button 0, start 0
+08:07:13 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2811, shared slave
+08:07:13 duty 520/1000, wakes up in 7, button 0, start 0
+08:07:13 mode 3, intensity 60
+08:07:13 mode 3, intensity 60
+08:07:15 #23171 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 2827, shared slave
+08:07:15 duty 622/1000, wakes up in 3, button 0, start 0
+08:07:17 mode 7, intensity 100
+08:07:17 mode 7, intensity 100
+08:07:17 mode 7, intensity 100
+08:07:17 mode 7, intensity 100
+08:07:17 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2844, shared slave
+08:07:17 duty 592/1000, wakes up in 7, button 0, start 0
+08:07:19 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2860, shared slave
+08:07:19 duty 500/1000, wakes up in 7, button 0, start 0
+08:07:21 mode 3, intensity 60
+08:07:21 mode 3, intensity 60
+08:07:21 #23171 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 2876, shared slave
+08:07:21 duty 475/1000, wakes up in 3, button 0, start 0
+08:07:22 mode 3, intensity 60
+08:07:22 mode 3, intensity 60
+08:07:22 mode 3, intensity 60
+08:07:22 mode 3, intensity 60
+08:07:23 #23171 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 2892, shared slave
+08:07:23 duty 598/1000, wakes up in 3, button 0, start 0
+08:07:24 mode 3, intensity 60
+08:07:24 mode 3, intensity 60
+08:07:25 #23171 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 2909, shared slave
+08:07:25 duty 598/1000, wakes up in 3, button 0, start 0
+08:07:26 mode 3, intensity 60
+08:07:26 mode 3, intensity 60
+08:07:27 mode 7, intensity 100
+08:07:27 mode 7, intensity 100
+08:07:28 mode 7, intensity 100
+08:07:28 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2927, shared slave
+08:07:28 duty 575/1000, wakes up in 7, button 0, start 0
+08:07:28 mode 7, intensity 100
+08:07:29 mode 3, intensity 60
+08:07:29 mode 3, intensity 60
+08:07:29 mode 3, intensity 60
+08:07:30 mode 3, intensity 60
+08:07:30 #23171 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 2944, shared slave
+08:07:30 duty 541/1000, wakes up in 3, button 0, start 0
+08:07:30 mode 3, intensity 60
+08:07:30 mode 3, intensity 60
+08:07:32 #23171 tt 0x05: secondary, index 2, mode 3, 0 secondaries, count 2961, shared slave
+08:07:32 duty 598/1000, wakes up in 3, button 0, start 0
+08:07:32 mode 3, intensity 60
+08:07:32 mode 3, intensity 60
+08:07:34 mode 7, intensity 100
+08:07:34 mode 7, intensity 100
+08:07:34 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2978, shared slave
+08:07:34 duty 562/1000, wakes up in 7, button 0, start 0
+08:07:34 mode 7, intensity 100
+08:07:34 mode 7, intensity 100
+08:07:36 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 2995, shared slave
+08:07:36 duty 494/1000, wakes up in 7, button 0, start 0
+08:07:36 mode 0, intensity 0
+08:07:37 mode 0, intensity 0
+08:07:38 #23171 tt 0x05: secondary, index 2, mode 0, 0 secondaries, count 3012, shared slave
+08:07:38 duty 88/1000, wakes up in 7, button 0, start 0
+08:07:39 mode 7, intensity 100
+08:07:39 mode 7, intensity 100
+08:07:39 mode 7, intensity 100
+08:07:39 mode 7, intensity 100
+08:07:40 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3029, shared slave
+08:07:40 duty 340/1000, wakes up in 7, button 0, start 0
+08:07:42 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3046, shared slave
+08:07:42 duty 488/1000, wakes up in 7, button 0, start 0
+08:07:45 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3062, shared slave
+08:07:45 duty 487/1000, wakes up in 7, button 0, start 0
+08:07:47 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3079, shared slave
+08:07:47 duty 501/1000, wakes up in 7, button 0, start 0
+08:07:49 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3095, shared slave
+08:07:49 duty 513/1000, wakes up in 7, button 0, start 0
+08:07:51 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3112, shared slave
+08:07:51 duty 511/1000, wakes up in 7, button 0, start 0
+08:07:53 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3128, shared slave
+08:07:53 duty 512/1000, wakes up in 7, button 0, start 0
+08:07:55 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3145, shared slave
+08:07:55 duty 512/1000, wakes up in 7, button 0, start 0
+08:07:57 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3161, shared slave
+08:07:57 duty 492/1000, wakes up in 7, button 0, start 0
+08:07:59 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3178, shared slave
+08:07:59 duty 485/1000, wakes up in 7, button 0, start 0
+08:08:01 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3194, shared slave
+08:08:01 duty 483/1000, wakes up in 7, button 0, start 0
+08:08:03 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3211, shared slave
+08:08:03 duty 491/1000, wakes up in 7, button 0, start 0
+08:08:05 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3227, shared slave
+08:08:05 duty 497/1000, wakes up in 7, button 0, start 0
+08:08:07 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3244, shared slave
+08:08:07 duty 512/1000, wakes up in 7, button 0, start 0
+08:08:09 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3260, shared slave
+08:08:09 duty 515/1000, wakes up in 7, button 0, start 0
+08:08:11 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3277, shared slave
+08:08:11 duty 508/1000, wakes up in 7, button 0, start 0
+08:08:13 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3293, shared slave
+08:08:13 duty 516/1000, wakes up in 7, button 0, start 0
+08:08:15 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3310, shared slave
+08:08:15 duty 490/1000, wakes up in 7, button 0, start 0
+08:08:17 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3326, shared slave
+08:08:17 duty 488/1000, wakes up in 7, button 0, start 0
+08:08:19 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3342, shared slave
+08:08:19 duty 487/1000, wakes up in 7, button 0, start 0
+08:08:22 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3359, shared slave
+08:08:22 duty 486/1000, wakes up in 7, button 0, start 0
+08:08:24 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3375, shared slave
+08:08:24 duty 490/1000, wakes up in 7, button 0, start 0
+08:08:26 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3392, shared slave
+08:08:26 duty 514/1000, wakes up in 7, button 0, start 0
+08:08:28 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3408, shared slave
+08:08:28 duty 512/1000, wakes up in 7, button 0, start 0
+08:08:30 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3425, shared slave
+08:08:30 duty 515/1000, wakes up in 7, button 0, start 0
+08:08:32 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3442, shared slave
+08:08:32 duty 514/1000, wakes up in 7, button 0, start 0
+08:08:34 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3458, shared slave
+08:08:34 duty 491/1000, wakes up in 7, button 0, start 0
+08:08:36 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3474, shared slave
+08:08:36 duty 487/1000, wakes up in 7, button 0, start 0
+08:08:38 #23171 tt 0x05: secondary, index 2, mode 7, 0 secondaries, count 3491, shared slave
+08:08:38 duty 484/1000, wakes up in 7, button 0, start 0
+08:08:39 shared channel closed
+08:08:40 #23171 tt 0x05: unconnected, index 0, mode 7, 0 secondaries, count 3509, shared none
+08:08:40 duty 519/1000, wakes up in 7, button 0, start 0
+08:08:42 #23171 tt 0x05: unconnected, index 0, mode 7, 0 secondaries, count 3525, shared none
+08:08:42 duty 513/1000, wakes up in 7, button 0, start 0
+08:08:44 #23171 tt 0x05: unconnected, index 0, mode 7, 0 secondaries, count 3542, shared none
+08:08:44 duty 512/1000, wakes up in 7, button 0, start 0
+08:08:46 #23171 tt 0x05: unconnected, index 0, mode 7, 0 secondaries, count 3558, shared none
+08:08:46 duty 508/1000, wakes up in 7, button 0, start 0
+08:08:48 mode 1, intensity 100
+08:08:48 shared master open: #23171 tt 0x06
+08:08:48 #23171 tt 0x05: main, index 1, mode 1, 1 secondaries, count 3575, shared master
+08:08:48 duty 601/1000, wakes up in 1, button 0, start 0
+08:08:49 mode 7, intensity 100
+08:08:49 mode 7, intensity 100
+08:08:49 mode 7, intensity 100
+08:08:49 mode 7, intensity 100
+08:08:49 mode 7, intensity 100
+08:08:49 mode 7, intensity 100
+08:08:49 mode 7, intensity 100
+08:08:50 mode 7, intensity 100
+08:08:50 mode 7, intensity 100
+08:08:50 mode 7, intensity 100
+08:08:50 mode 7, intensity 100
+08:08:50 mode 7, intensity 100
+08:08:50 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3592, shared master
+08:08:50 duty 541/1000, wakes up in 7, button 0, start 0
+08:08:51 mode 7, intensity 100
+08:08:51 mode 7, intensity 100
+08:08:51 mode 7, intensity 100
+08:08:51 mode 7, intensity 100
+08:08:51 mode 7, intensity 100
+08:08:52 mode 7, intensity 100
+08:08:53 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3609, shared master
+08:08:53 duty 529/1000, wakes up in 7, button 0, start 0
+08:08:55 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3626, shared master
+08:08:55 duty 513/1000, wakes up in 7, button 0, start 0
+08:08:57 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3642, shared master
+08:08:57 duty 503/1000, wakes up in 7, button 0, start 0
+08:08:59 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3659, shared master
+08:08:59 duty 486/1000, wakes up in 7, button 0, start 0
+08:09:01 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3675, shared master
+08:09:01 duty 488/1000, wakes up in 7, button 0, start 0
+08:09:03 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3692, shared master
+08:09:03 duty 486/1000, wakes up in 7, button 0, start 0
+08:09:05 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3708, shared master
+08:09:05 duty 486/1000, wakes up in 7, button 0, start 0
+08:09:07 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3725, shared master
+08:09:07 duty 499/1000, wakes up in 7, button 0, start 0
+08:09:09 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3741, shared master
+08:09:09 duty 512/1000, wakes up in 7, button 0, start 0
+08:09:11 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3758, shared master
+08:09:11 duty 511/1000, wakes up in 7, button 0, start 0
+08:09:13 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3774, shared master
+08:09:13 duty 512/1000, wakes up in 7, button 0, start 0
+08:09:15 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3791, shared master
+08:09:15 duty 516/1000, wakes up in 7, button 0, start 0
+08:09:17 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3807, shared master
+08:09:17 duty 489/1000, wakes up in 7, button 0, start 0
+08:09:19 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3823, shared master
+08:09:19 duty 489/1000, wakes up in 7, button 0, start 0
+08:09:21 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3840, shared master
+08:09:21 duty 489/1000, wakes up in 7, button 0, start 0
+08:09:23 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3856, shared master
+08:09:23 duty 488/1000, wakes up in 7, button 0, start 0
+08:09:25 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3873, shared master
+08:09:25 duty 486/1000, wakes up in 7, button 0, start 0
+08:09:27 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3889, shared master
+08:09:27 duty 502/1000, wakes up in 7, button 0, start 0
+08:09:29 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3906, shared master
+08:09:29 duty 510/1000, wakes up in 7, button 0, start 0
+08:09:32 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3922, shared master
+08:09:32 duty 509/1000, wakes up in 7, button 0, start 0
+08:09:34 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3938, shared master
+08:09:34 duty 514/1000, wakes up in 7, button 0, start 0
+08:09:36 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3955, shared master
+08:09:36 duty 512/1000, wakes up in 7, button 0, start 0
+08:09:38 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3971, shared master
+08:09:38 duty 498/1000, wakes up in 7, button 0, start 0
+08:09:40 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 3988, shared master
+08:09:40 duty 488/1000, wakes up in 7, button 0, start 0
+08:09:42 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4004, shared master
+08:09:42 duty 488/1000, wakes up in 7, button 0, start 0
+08:09:44 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4021, shared master
+08:09:44 duty 488/1000, wakes up in 7, button 0, start 0
+08:09:46 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4037, shared master
+08:09:46 duty 487/1000, wakes up in 7, button 0, start 0
+08:09:48 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4054, shared master
+08:09:48 duty 501/1000, wakes up in 7, button 0, start 0
+08:09:50 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4070, shared master
+08:09:50 duty 508/1000, wakes up in 7, button 0, start 0
+08:09:52 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4087, shared master
+08:09:52 duty 514/1000, wakes up in 7, button 0, start 0
+08:09:54 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4103, shared master
+08:09:54 duty 511/1000, wakes up in 7, button 0, start 0
+08:09:56 #23171 tt 0x05: main, index 1, mode 7, 1 secondaries, count 4120, shared master
+08:09:56 duty 514/1000, wakes up in 7, button 0, start 0
+08:09:58 #23171 tt 0x05: unconnected, index 0, mode 7, 0 secondaries, count 4136, shared master
+08:09:58 duty 489/1000, wakes up in 7, button 0, start 0
+08:09:58 shared channel closed
+08:09:59 mode 1, intensity 100
+08:09:59 shared master open: #23171 tt 0x06
+08:10:00 #23171 tt 0x05: main, index 1, mode 1, 1 secondaries, count 4153, shared master
+08:10:00 duty 688/1000, wakes up in 1, button 0, start 0
