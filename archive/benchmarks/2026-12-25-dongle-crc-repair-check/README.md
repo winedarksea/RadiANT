@@ -96,7 +96,18 @@ and let more wrong power ones through, so it was left out.
 
 ## Cost
 
-SIZES
+Sizes from the `size` tool, commit 1ca3b5af against this change:
+
+| Build | Flash (text + data) | RAM (data + bss) | RAM used after |
+|---|---|---|---|
+| `apps/dongle`, Feather nRF52840 | 110100 -> 110648 (+548) | +520 | 62340 B |
+| `apps/dongle`, nRF52832 DK | 89808 -> 90352 (+544) | +520 | 46852 B, 71.5 % |
+| `apps/dongle_ti`, CC26x2R1 LaunchPad | 99788 -> 100332 (+544) | +520 | 51076 B, 62.4 % |
+| PB-03F `rx_bench` (runs from RAM) | 41616 -> 42104 (+488) | +528 bss | 49408 B, 83.3 % |
+
+The "RAM used after" column is the linker's figure. The security size gate
+moves from 8064 to 8068 bytes of 8092; no gate is exceeded. The time the check
+adds to the receive interrupt has not been measured.
 
 One table of 32 pages serves all 32 channels (516 bytes), at most 6 pages a
 channel. When it is full the page heard longest ago gives way, and its next
