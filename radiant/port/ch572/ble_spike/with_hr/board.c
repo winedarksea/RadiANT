@@ -45,7 +45,7 @@ void hr_board_poll(void)
 		ble_link_init();
 		ble_on = true;
 	}
-	ble_link_poll(rs_quiet_us());
+	ble_link_poll(rs_quiet_us);
 }
 
 int hr_board_command(const char *line);

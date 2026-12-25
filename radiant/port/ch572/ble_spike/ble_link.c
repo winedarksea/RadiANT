@@ -49,7 +49,8 @@ static rfipTx_t tx;
 static rfipRx_t rx;
 static volatile enum { IDLE, ADV, LISTEN, ANSWER, EV_LISTEN, EV_ANSWER } state;
 static volatile bool ended; /* the operation is over: the main loop goes on */
-static uint32_t started;    /* SysTick at the operation's start */
+static uint32_t started;    /* SysTick at the operation's start, */
+static uint32_t lasts_us;   /* and the longest it can take */
 
 /* Two of the radio's registers keep what a 2.4G frame (RadiANT's) set, and the
  * library does not set them back for a BLE frame: after one, BLE neither sends
@@ -241,6 +242,20 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 
 /* ── Main loop ────────────────────────────────────────────────────────── */
 
+/* Between the check that the radio is free and its start, nothing may come. */
+static uint32_t irq_off(void)
+{
+	uint32_t s;
+
+	__asm volatile("csrrci %0, mstatus, 8" : "=r"(s) : : "memory");
+	return s & 8u;
+}
+
+static void irq_back(uint32_t s)
+{
+	__asm volatile("csrs mstatus, %0" : : "r"(s) : "memory");
+}
+
 static uint16_t get16(const uint8_t *p)
 {
 	return (uint16_t)(p[0] | (p[1] << 8));
@@ -249,6 +264,21 @@ static uint16_t get16(const uint8_t *p)
 static uint32_t get32(const uint8_t *p)
 {
 	return get16(p) | ((uint32_t)get16(p + 2) << 16);
+}
+
+/* At least two channels (4.5.8.1). */
+static bool map_ok(const uint8_t *m)
+{
+	return __builtin_popcount(m[0] | (uint32_t)m[1] << 8 | (uint32_t)m[2] << 16 |
+				  (uint32_t)m[3] << 24) +
+		       __builtin_popcount(m[4] & 0x1Fu) >= 2;
+}
+
+/* 7.5 ms to 4 s, and a timeout of 100 ms to 32 s that outlasts it (4.5.1, 4.5.2). */
+static bool timing_ok(uint32_t interval, uint32_t timeout)
+{
+	return interval >= 6u && interval <= 3200u && timeout >= 10u && timeout <= 3200u &&
+	       timeout * 10000u > 2u * interval * 1250u;
 }
 
 static void take_map(const uint8_t *m)
@@ -293,11 +323,11 @@ static void connect(void)
 {
 	const uint8_t *d = &rx_pdu[14];
 
-	take_map(&d[16]);
 	hop = d[21] & 31u;
-	if (n_used < 2u || hop < 5u || get16(&d[10]) < 6u) {
+	if (!map_ok(&d[16]) || hop < 5u || !timing_ok(get16(&d[10]), get16(&d[14]))) {
 		return;
 	}
+	take_map(&d[16]);
 	tx.accessAddress = get32(d);
 	rx.accessAddress = tx.accessAddress;
 	tx.crcInit = d[4] | ((uint32_t)d[5] << 8) | ((uint32_t)d[6] << 16);
@@ -373,6 +403,9 @@ static void control(const uint8_t *p, uint8_t len)
 	uint8_t *o = out_slot();
 	uint8_t n = 0u;
 
+	if (len == 0u) {
+		return;
+	}
 	ble_stats.last_ctrl = p[0];
 	if (o == NULL) {
 		return;
@@ -380,6 +413,9 @@ static void control(const uint8_t *p, uint8_t len)
 	memset(o, 0, 2u + 27u);
 	switch (p[0]) {
 	case 0x00: /* LL_CONNECTION_UPDATE_IND */
+		if (len != 12u || !timing_ok(get16(&p[4]), get16(&p[8]))) {
+			return;
+		}
 		update.window_us = p[1] * 1250u;
 		update.offset_us = get16(&p[2]) * 1250u;
 		update.interval_us = get16(&p[4]) * 1250u;
@@ -388,12 +424,15 @@ static void control(const uint8_t *p, uint8_t len)
 		update.on = true;
 		return;
 	case 0x01: /* LL_CHANNEL_MAP_IND */
+		if (len != 8u || !map_ok(&p[1])) {
+			return;
+		}
 		memcpy(new_map.map, &p[1], 5u);
 		new_map.instant = get16(&p[6]);
 		new_map.on = true;
 		return;
 	case 0x02: /* LL_TERMINATE_IND: our acknowledgement has gone or will not */
-		ble_stats.last_reason = p[1];
+		ble_stats.last_reason = len > 1u ? p[1] : 0u;
 		ble_stats.terminated++;
 		to_advertising();
 		return;
@@ -423,7 +462,6 @@ static void control(const uint8_t *p, uint8_t len)
 		n = 2u;
 		break;
 	}
-	(void)len;
 	o[0] = LLID_CTRL;
 	o[1] = n;
 	out_in = (out_in + 1u) % Q;
@@ -471,11 +509,12 @@ static void packets(void)
 	}
 }
 
-static void event_poll(uint32_t free_us)
+static void event_poll(uint32_t (*free_us)(void))
 {
 	/* From the last packet heard to the one planned; both 0 at first. */
 	uint32_t since = (anchor - heard_at) / CH572_HCLK_MHZ;
 	uint32_t wide = 50u + (uint32_t)((uint64_t)since * SCA_PPM / 1000000u);
+	uint32_t irq;
 	int32_t to;
 
 	/* Until the first packet, six intervals are all it gets (4.5.2). */
@@ -488,27 +527,33 @@ static void event_poll(uint32_t free_us)
 	if (to > 0) {
 		return;
 	}
+	irq = irq_off();
 	to = (int32_t)(anchor - CYC(RX_SETTLE_US) - SysTick->CNT) / (int32_t)CH572_HCLK_MHZ;
 	ble_stats.events++;
 	if (to < 0) {
 		ble_stats.late++;
 	}
 	if (to < -(int32_t)(wide + window_us) ||
-	    free_us < (uint32_t)(to + (int32_t)(wide + window_us + CONN_NEED_US))) {
+	    free_us() < (uint32_t)(to + (int32_t)(wide + window_us + CONN_NEED_US))) {
+		irq_back(irq);
 		ble_stats.skipped++;
 		next_event();
 		return;
 	}
 	state = EV_LISTEN;
 	started = SysTick->CNT;
-	listen((uint32_t)(to + (int32_t)(RX_SETTLE_US + 40u + wide + window_us)));
+	lasts_us = (uint32_t)(to + (int32_t)(RX_SETTLE_US + 40u + wide + window_us));
+	listen(lasts_us);
+	irq_back(irq);
 }
 
-void ble_link_poll(uint32_t free_us)
+void ble_link_poll(uint32_t (*free_us)(void))
 {
+	uint32_t irq;
+
 	if (state != IDLE) {
 		/* An end that never came. */
-		if (SysTick->CNT - started > CYC(20000u + window_us)) {
+		if (SysTick->CNT - started > CYC(20000u + lasts_us)) {
 			(void)RFRole_Stop();
 			ble_stats.refused += 1000u;
 			state = IDLE;
@@ -544,7 +589,12 @@ void ble_link_poll(uint32_t free_us)
 		}
 		return;
 	}
-	if (!ble_on || (int32_t)(SysTick->CNT - adv_due) < 0 || free_us < ADV_NEED_US) {
+	if (!ble_on || (int32_t)(SysTick->CNT - adv_due) < 0) {
+		return;
+	}
+	irq = irq_off();
+	if (free_us() < ADV_NEED_US) {
+		irq_back(irq);
 		return;
 	}
 	if (chan == 2u) {
@@ -555,8 +605,10 @@ void ble_link_poll(uint32_t free_us)
 	tx.frequency = rx.frequency = adv_khz[chan];
 	state = ADV;
 	started = SysTick->CNT;
+	lasts_us = ADV_NEED_US;
 	ble_frames(); /* an answer follows a listen, which did it */
 	send(adv_pdu);
+	irq_back(irq);
 }
 
 FAST void ble_link_stop(void)
@@ -571,7 +623,7 @@ FAST void ble_link_stop(void)
 	}
 }
 
-bool ble_link_busy(void)
+FAST bool ble_link_busy(void)
 {
 	return state != IDLE;
 }

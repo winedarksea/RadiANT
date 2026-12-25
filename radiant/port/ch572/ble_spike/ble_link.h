@@ -39,8 +39,9 @@ uint32_t ble_link_age_s(void);
 void ble_link_init(void);
 /* One line of status on the console. */
 void ble_link_print(void);
-/* From the main loop. free_us: how long the radio is ours from now. */
-void ble_link_poll(uint32_t free_us);
+/* From the main loop. free_us(): how long the radio is ours from now, asked
+ * with interrupts off just before it is used. */
+void ble_link_poll(uint32_t (*free_us)(void));
 /* A radio operation of ours is running. */
 bool ble_link_busy(void);
 /* End it now: the radio is wanted. */

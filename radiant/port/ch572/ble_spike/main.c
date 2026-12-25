@@ -35,6 +35,11 @@ void LLE_IRQHandler(void)
 	LLE_LibIRQHandler();
 }
 
+static uint32_t always(void)
+{
+	return UINT32_MAX;
+}
+
 static uint32_t number(const char *p)
 {
 	uint32_t v = 0u;
@@ -71,7 +76,7 @@ int main(void)
 		int c = ch572_getc();
 
 		ch572_board_poll();
-		ble_link_poll(1000000u);
+		ble_link_poll(always);
 		if (c < 0) {
 			continue;
 		}

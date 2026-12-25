@@ -19,7 +19,8 @@ reads.
   button. Tested against an nRF5340 only.
 - A radio engine for simple chips, shared (`radiant_radio_simple.h`), and the
   bike light as one source for every bare-metal chip (`radiant/port/light`).
-
+- A spike on the CH572: a small BLE peripheral of our own that serves an FTMS
+  characteristic beside a RadiANT heart-rate sensor, on one radio. Not a product.
 - `apps/bike_light` builds as a starter light (`light.conf`): a button for the
   modes and for off (System OFF), the last lit mode kept in flash, a watchdog
   and the battery level. `module.conf` checks a certified module's transmit

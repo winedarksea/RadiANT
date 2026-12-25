@@ -8,8 +8,9 @@ only connection to the PC is its USB-C socket.
 work against a RadiANT dongle on an nRF5340: sent, received, acknowledged, and
 for the light a network of two in either role
 ([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
-tried: a Garmin device, range, a wired LED or button, the off mode, BLE, and
-running from anything but USB power.
+tried: a Garmin device, range, a wired LED or button, the off mode, and
+running from anything but USB power. A [spike](#ble-a-spike) holds a BLE
+connection beside RadiANT on the same radio.
 
 | File | What it is |
 |---|---|
@@ -23,6 +24,7 @@ running from anything but USB power.
 | [`hr/`](hr/) | A heart-rate sensor ([`port/hr`](../hr/)) with simulated beats |
 | [`light/`](light/) | The bike light ([`port/light`](../light/)) |
 | [`rf_bench/`](rf_bench/) | ANT frames in and out, one console command each |
+| [`ble_spike/`](ble_spike/) | A BLE link of our own, alone and ([`with_hr/`](ble_spike/with_hr/)) beside the heart-rate sensor |
 | `ch572_profile.c`, `profile.py` | Where the time goes between a request and its answer (`CH572_PROFILE`) |
 | [`loader/`](loader/) | The resident loader: the first 8 KB of flash |
 | [`loader_update/`](loader_update/) | An app that replaces that loader |
@@ -45,7 +47,7 @@ cmake -G Ninja -S radiant/port/ch572/bringup -B build/bringup
 cmake --build build/bringup
 ```
 
-`loader/`, `hr/`, `light/` and `rf_bench/` build the same way. A light's or a
+`loader/`, `hr/`, `light/`, `rf_bench/`, `ble_spike/` and `ble_spike/with_hr/` build the same way. A light's or a
 sensor's settings go in `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=23199"` or
 `-DHR_DEFINES=...`; give every unit its own device number. `loader_update/` also needs
 `-DCH572_LOADER_BIN=<...>/ch572_loader.bin`.
@@ -122,7 +124,8 @@ CRC is ours, in software.
 - **There is no timestamp.** A frame's time is that of the interrupt at its end,
   less its length. Replies land within 5 us of each other.
 - **The two latencies** in `radiant_radio_simple_chip.h` were set so that a
-  slave's request, which comes 2190 us after our frame, lands in the middle of the window for it. Only their sum can be seen that way.
+  slave's request, which comes 2190 us after our frame, lands in the middle of
+  the window for it. Only their sum can be seen that way.
 - **Memory.** 1.6 KB of the library's 3.1 KB of SRAM code (`rf_ip.o`) runs from
   flash instead. That adds a constant 18 us to a start.
 - **Speed.** Handling a request takes about 0.9 ms, from flash. With the C
@@ -130,6 +133,26 @@ CRC is ours, in software.
   is left before the answer in the light, 0.5 ms in the sensor.
 - **New work is planned 800 us ahead.** With 400 a light could not search:
   every receive was refused as too late.
+
+## BLE, a spike
+
+`ble_spike/` is the smallest BLE peripheral that is useful to test with, written
+from the Bluetooth specification over the same radio library: it advertises,
+answers scans, holds one connection and serves an FTMS characteristic. With the
+heart-rate sensor beside it, BLE runs in the gaps between RadiANT's slots and
+gives way to them ([results](../../../docs/evidence/bench/2026-12-25-ch572.md#ble)).
+It is not a Bluetooth stack: no encryption, no pairing, not qualified.
+
+What sharing the radio takes:
+
+- Set `0x4000C154` back to `0x00010000` before a BLE frame that follows a 2.4G one.
+  The library does not, and BLE is then deaf and mute. The register is not
+  documented; the value was read from our own chip.
+- Give a BLE receive 264 bytes of buffer, whatever `rxMaxLen` says.
+- Keep all of the library's fast code in SRAM (`CH572_RF_IN_SRAM`): an answer is
+  due 150 us after a packet.
+- Ignore an end that does not fit what is running: the library reports some
+  receives twice.
 
 ## The light
 
@@ -139,6 +162,9 @@ It is `port/light/`, as on the PB-03F, with these differences:
   that takes a jumper from the `LED0` header pin to `PA4`.
 - **No button, and so no off mode.** The console's `p` counts as a press, and
   `p 2100` as a hold.
+- **A main light can stay unheard.** While it searches, the light is deaf for about
+  4 ms of every 125, around its own frame. A main light at the same period that
+  comes back inside those 4 ms stays there.
 - **It runs only while a PC is connected**, until it is built with
   `-DLIGHT_DEFINES="CH572_RESCUE_USB_MS=0"`: a bench image goes to the loader
   after 20 s without USB.
@@ -182,4 +208,5 @@ The datasheet V1.1, the register names in WCH's `CH572SFR.h`, WCH's published
 C sources for the clock settings and the use of the flash port, and measurements
 on our own board. The radio library is used through its header, WCH's examples and
 2.4G guide; its symbol and section names were listed to place it in memory.
-No closed library or ROM was disassembled (ADR 0002).
+The two registers under "BLE" were found by reading the radio block of a running
+chip before and after a frame. No closed library or ROM was disassembled (ADR 0002).
