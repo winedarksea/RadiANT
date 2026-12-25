@@ -462,8 +462,9 @@ ZTEST(ble_conn, test_a_full_queue_refuses_and_loses_nothing)
 	unsigned int sent = 0u;
 
 	/* The peer cannot hear us, and we answer: what it sends again and what it
-	 * sends new both wait their turn. */
-	for (unsigned int i = 0u; i < 60u; i++) {
+	 * sends new both wait their turn.
+	 * It hears the last one, or it would not know what it had sent. */
+	for (unsigned int i = 0u; i <= 60u; i++) {
 		uint8_t sn = peer.sn;
 
 		(void)event(2u, read_name, sizeof(read_name), 0, i % 3u != 0u);

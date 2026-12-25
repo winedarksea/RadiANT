@@ -49,7 +49,9 @@
               PAIRS THE HOST: it unpairs Windows from the device first (for
               the unencrypted case) and then pairs Just Works, so the
               device's pairing window must be open. -SkipUnencrypted keeps an
-              existing bond instead.
+              existing bond instead. -NoEncryption is for a device that
+              has none (radiant/port/ble): it never pairs, and skips the
+              two encryption cases.
     reconnect-soak
             - -Cycles cycles of connect -> subscribe (-Notify) -> first
               notification -> disconnect. Prints connect, data, teardown and
@@ -146,6 +148,7 @@ param(
     [ValidateRange(1, 3600)]
     [int]$ScanSeconds = 90,
     [switch]$SkipUnencrypted,
+    [switch]$NoEncryption,
     [switch]$UnpairAtEnd,
     [switch]$Uncached,
     [switch]$NoProbe,
@@ -264,6 +267,7 @@ if ($Mode -eq 'scan') {
     $a = @('ftms-conformance', $Name, '--machine', $Machine, '--scan-seconds', $ScanSeconds)
     if ($Json) { $a += @('--json', $Json) }
     if ($SkipUnencrypted) { $a += '--skip-unencrypted' }
+    if ($NoEncryption) { $a += '--no-encryption' }
     if ($UnpairAtEnd) { $a += '--unpair-at-end' }
     if ($Strict) { $a += '--strict' }
 } elseif ($Mode -eq 'reconnect-soak') {

@@ -373,7 +373,14 @@ static partial class BleCentral
 
             // ── CP-UNENCRYPTED ──────────────────────────────────────────────
             bool unencGranted = false;
-            if (!unencryptedPossible)
+            if (o.NoEncryption)
+            {
+                // A demonstrator with no pairing at all (port/ble): every other
+                // case runs on the open link, and these two say why they did not.
+                run.Add("CP-UNENCRYPTED", "Control Point write unencrypted is rejected", Verdict.Skip,
+                        "--no-encryption: the device has none, which FTMS Table 4.1 requires");
+            }
+            else if (!unencryptedPossible)
             {
                 run.Add("CP-UNENCRYPTED", "Control Point write unencrypted is rejected", Verdict.Skip,
                         "host already bonded and --skip-unencrypted given");
@@ -418,8 +425,12 @@ static partial class BleCentral
             }
 
             // ── PAIR ────────────────────────────────────────────────────────
-            bool paired = false;
-            await run.Run("PAIR", "Just Works pairing with encryption", async () =>
+            bool paired = o.NoEncryption;
+            if (o.NoEncryption)
+            {
+                run.Add("PAIR", "Just Works pairing with encryption", Verdict.Skip, "--no-encryption");
+            }
+            else await run.Run("PAIR", "Just Works pairing with encryption", async () =>
             {
                 var pairing = f.L.Dev.DeviceInformation.Pairing;
                 if (pairing.IsPaired)
@@ -477,7 +488,8 @@ static partial class BleCentral
             // Make every Control Point access insist on the encrypted link,
             // so a lost encryption is a failed write and not a silent
             // fall-back to the unencrypted case.
-            f.Cp.C.ProtectionLevel = GattProtectionLevel.EncryptionRequired;
+            f.Cp.C.ProtectionLevel = o.NoEncryption ? GattProtectionLevel.Plain
+                                                    : GattProtectionLevel.EncryptionRequired;
 
             // ── CP-NO-CCCD ──────────────────────────────────────────────────
             await run.Run("CP-NO-CCCD", "CP write without indications -> ATT 0xFD", async () =>
@@ -1097,7 +1109,8 @@ static partial class BleCentral
         {
             throw new Exception("Control Point missing after reconnect");
         }
-        cpC.ProtectionLevel = GattProtectionLevel.EncryptionRequired;
+        cpC.ProtectionLevel = run.O.NoEncryption ? GattProtectionLevel.Plain
+                                                 : GattProtectionLevel.EncryptionRequired;
         f.Cp = AttachChan(f, cpC);
         var sub = await WriteCccd(cpC, GattClientCharacteristicConfigurationDescriptorValue.Indicate);
         if (sub.Status != GattCommunicationStatus.Success)

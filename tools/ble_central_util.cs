@@ -35,6 +35,7 @@ static partial class BleCentral
         public string Notify = "hrs";        // hrs | treadmill | bike | SSSS:CCCC
         public string Json;                  // null = no JSON
         public bool SkipUnencrypted;
+        public bool NoEncryption;
         public bool UnpairAtEnd;
         public bool Uncached;
         public bool Strict;
@@ -90,6 +91,7 @@ static partial class BleCentral
                 case "--readv-timeout": o.ReadvTimeoutS = ParsePositive(next(), a); break;
                 case "--cp-timeout": o.CpTimeoutS = ParsePositive(next(), a); break;
                 case "--skip-unencrypted": o.SkipUnencrypted = true; break;
+                case "--no-encryption": o.NoEncryption = true; break;
                 case "--unpair-at-end": o.UnpairAtEnd = true; break;
                 case "--uncached": o.Uncached = true; break;
                 case "--strict": o.Strict = true; break;
