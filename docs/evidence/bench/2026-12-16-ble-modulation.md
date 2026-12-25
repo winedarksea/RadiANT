@@ -25,7 +25,7 @@ radio in `Ble_1Mbit` (±250 kHz deviation) as well as today's `Nrf_1Mbit`
   DK all 2437, every value right. No BLE header, no whitening and no hardware
   CRC were needed.
 - The option `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` went to master default off.
-  [ADR 0032](../../decisions.md#adr-0032) makes it the default.
+  [ADR 0032](../../decisions.md#adr-0032) proposes it as the default.
 
 ## Pass limits, set before the run
 

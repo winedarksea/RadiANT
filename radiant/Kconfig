@@ -807,8 +807,8 @@ config RADIANT_NRF_TX_BLE_1MBIT
 	  deviation is wider, as a BLE module's own transmissions are.
 	  Receiving is unchanged (Nrf_1Mbit), and so is the coded PHY.
 
-	  ADR 0032. Say n to transmit in Nrf_1Mbit, the narrower mode and the
-	  only one before that decision. A measurement of either mode must set
+	  ADR 0032 (proposed). Say n to transmit in Nrf_1Mbit, the narrower
+	  mode and the only one in earlier releases. A measurement of either mode must set
 	  this symbol explicitly, not rely on the default.
 
 config RADIANT_NRF_RX_DIAG

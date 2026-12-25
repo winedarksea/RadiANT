@@ -44,7 +44,7 @@ into RAM through the light's console loader. It has a smaller console
 | `pay zero\|ones\|alt\|prbs\|hr` | The eight payload bytes: all 0x00, all 0xFF, 0x55, a PRBS9 stream, or a heart-rate page 4 |
 | `pay ble` | The BLE reference frame, below. Only in the `Ble_1Mbit` build |
 | `start` / `stop` | Transmit back to back / stop |
-| `stats [reset]` | Modulation, settings, frames sent, failed and refused, and frames a second |
+| `stats [reset]` | Modulation the image was built for, settings, frames sent, failed and refused, frames a second, and the RADIO's MODE register read after the last transmit (`-1 none` before the first since `start`). `tools/tinysa_compare.py` stops if the register is not the mode asked for |
 | `uf2` | On the Feather: reboot into the UF2 bootloader, for the next image |
 
 ANT does not whiten its data, so the spectrum can depend on the bits. That

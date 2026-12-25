@@ -418,6 +418,11 @@ Three things about it are load-bearing:
   boards need moving apart — a number extrapolated past the end of the ladder is
   worse than no number.
 
+**Say the transmitter's modulation with `--tx-modulation`.** It moves the 5 %
+point by 2 to 4 dB ([ADR 0032](decisions.md#adr-0032)), and the board cannot be
+asked. `tools/ant_ab.py` refuses two different ones and warns if either is
+unknown, as it is in older files.
+
 **The Phase 0 acceptance run is `--repeat 2`.** Two ladders on an unchanged rig
 must agree to within 1 dB, which is `gates.sensitivity.repeat_max_delta_db`, and
 it is the same 1 dB as the gate itself because a gate cannot be tighter than the

@@ -391,6 +391,10 @@
           "description": "Same transmitter, same rig, receivers swapped. An open-air path is only comparable within one sitting. tx_ladder is tools/ant_sens.py: the master's transmit power stepped down to the receiver's knee, which is the same attenuation applied at the far end of the link and the only one of the three that needs no hardware this bench does not have. The three carry different systematic offsets and are never converted between; tools/ant_ab.py refuses a comparison across two methods.",
           "enum": ["inline_attenuator", "fixed_open_air", "tx_ladder"]
         },
+        "tx_modulation": {
+          "description": "The modulation the transmitter sent 1 Mbit/s frames in. It moves the 5% point by 2 to 4 dB (docs/decisions.md, ADR 0032), so tools/ant_ab.py refuses two different ones and warns if either is unknown. Absent (files from before 2026-12-24) means unknown.",
+          "enum": ["Ble_1Mbit", "Nrf_1Mbit", "other", "unknown"]
+        },
         "seconds_per_step": {
           "type": "number",
           "minimum": 1

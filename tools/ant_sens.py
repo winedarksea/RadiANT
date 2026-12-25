@@ -60,6 +60,11 @@ why both axes are checked rather than one.
 sensitivity ladder measures RF level (not timing) and both sides of any A/B
 see the same transmitter within one sitting. The JSON records
 `transmitter: ant_sim_py`.
+
+**The transmitter's modulation moves the knee by 2 to 4 dB** (docs/decisions.md,
+ADR 0032), more than the 1 dB gate, and no ANT message reports it. Say it with
+`--tx-modulation`: an nRF image with CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y sends
+Ble_1Mbit. Unsaid it is recorded as "unknown", and tools/ant_ab.py warns.
 """
 
 from __future__ import annotations
@@ -157,6 +162,9 @@ PART_FINE_DBM: dict[str, dict[int, int]] = {
 # ceiling while labelled as something louder - and the RSSI slope check would
 # then fail the whole ladder for a reason that is not the dial.
 PART_MAX_DBM = {"nrf52840": 8, "nrf5340net": 0, "nrf54l15": 8}
+
+# archive/benchmarks/baseline.schema.json's sensitivity.tx_modulation.
+TX_MODULATIONS = ("Ble_1Mbit", "Nrf_1Mbit", "other", "unknown")
 
 
 def encode_power(dbm: int, part: str | None = None) -> tuple[int, int]:
@@ -889,7 +897,8 @@ def assemble(ladders_by_rx: dict[str, list[dict]], *, profile: str,
              rf_channel: int, seconds: float, rungs: list[int],
              part: str | None, max_repeat_delta_db: float, repeat: int,
              master_sent: int, master_fallbacks: int,
-             master_failures: list[str]) -> dict:
+             master_failures: list[str],
+             tx_modulation: str = "unknown") -> dict:
     """The result document, from already-derived ladders.
 
     `ladders_by_rx` is {receiver name: [ladder, ...]} in receiver order, each
@@ -974,6 +983,7 @@ def assemble(ladders_by_rx: dict[str, list[dict]], *, profile: str,
         "seconds_per_step": seconds,
         "rungs": rungs,
         "tx_part": part,
+        "tx_modulation": tx_modulation,
         "ladders": head_ladders,
         # The fields archive/benchmarks/baseline.schema.json names, lifted from
         # the first ladder, so this block can be pasted into a baseline whole.
@@ -1032,6 +1042,11 @@ def main() -> int:
                         help="the transmitter's SoC, for --rungs fine. The raw "
                              "TXPOWER encoding differs between parts and there "
                              "is no way to ask the board (default: nrf52840)")
+    parser.add_argument("--tx-modulation", default="unknown",
+                        choices=TX_MODULATIONS,
+                        help="what the transmitter's image sends 1 Mbit/s "
+                             "frames in, recorded in the JSON. The board "
+                             "cannot be asked (default: unknown)")
     parser.add_argument("--top-dbm", type=int,
                         help="drop rungs above this")
     parser.add_argument("--bottom-dbm", type=int,
@@ -1138,7 +1153,8 @@ def main() -> int:
                       max_repeat_delta_db=args.max_repeat_delta_db,
                       repeat=args.repeat, master_sent=master.sent,
                       master_fallbacks=master.fallbacks,
-                      master_failures=master.failures)
+                      master_failures=master.failures,
+                      tx_modulation=args.tx_modulation)
     result["receiver_targets"] = {t.name: f"{t.kind}:{t.value}"
                                   for t in targets}
 

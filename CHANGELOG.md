@@ -143,13 +143,14 @@ reads.
   strap, user information, vulnerability handling, a test record, the
   declaration of conformity and a technical file index.
 
-- nRF transmits 1 Mbit/s ANT frames with BLE's modulation by default
-  (`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, [ADR 0032](docs/decisions.md#adr-0032));
+- `CONFIG_RADIANT_NRF_TX_BLE_1MBIT`: nRF transmits 1 Mbit/s ANT frames with BLE's
+  modulation. It is built default y, which
+  [ADR 0032](docs/decisions.md#adr-0032) proposes and does not yet settle;
   receiving is unchanged. Say `=n` for the narrower mode of earlier releases, also
-  in any measurement of it. On the bench a Garmin stick needed about 3 dB less
-  power for the same loss, with acknowledged data, bursts and timing unchanged
-  ([record](docs/evidence/bench/2026-12-16-ble-modulation.md)), and a second stock
-  stick 2.99 dB less.
+  in any measurement of it. On the bench a Garmin stick needed 2.1 to 3.7 dB less
+  power for the same loss (four runs) and a second stock stick 3.0 dB less (one
+  run), figures and sources in the ADR. Acknowledged data, bursts and arrival time
+  did not change ([record](docs/evidence/bench/2026-12-16-ble-modulation.md)).
   <!-- TODO(bench) before merge: ANT Stick 2 beside a live Bluetooth connection (R2
   repeat) and the nRF52832 (R3). ADR 0032 has the list. -->
 

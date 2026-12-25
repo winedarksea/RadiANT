@@ -251,6 +251,24 @@ class SourceTest(unittest.TestCase):
         with self.assertRaises(tc.Stop):
             s.start(57, "ble", 0)
 
+    def test_the_mode_register_must_be_the_mode_asked_for(self):
+        # The build says Ble_1Mbit throughout; only the register differs.
+        for mode, say in (("0 Nrf_1Mbit", "register is Nrf_1Mbit, not Ble_1Mbit"),
+                          ("5 other", "register is other"),
+                          ("", "does not report")):
+            port = tc.fakes("nrf-ble")[1]
+            s = tc.SOURCES["nrf-ble"](port)
+            port.mode = mode
+            with self.assertRaisesRegex(tc.Stop, say):
+                s.start(57, "prbs", 0)
+        # Before the first frame there is nothing to read; later there must be.
+        port = tc.fakes("nrf-ble")[1]
+        s = tc.SOURCES["nrf-ble"](port)
+        port.mode = "-1 none"
+        s.start(57, "prbs", 0)
+        with self.assertRaisesRegex(tc.Stop, "register is none"):
+            s.status()
+
     def test_pb03f(self):
         world = tc.World()
         _, port = tc.fakes("pb03f", world)

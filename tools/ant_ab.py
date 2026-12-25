@@ -522,6 +522,16 @@ def gate_sensitivity(cfg: dict, a: Baseline, b: Baseline) -> GateResult:
                           str(method_b), threshold, FAIL,
                           f"method {method_a!r} is not one of {allowed}")
 
+    # The transmitter's modulation alone moves the point by more than the gate
+    # (docs/decisions.md, ADR 0032). Files from before it was recorded have none.
+    mod_a = block_a.get("tx_modulation") or "unknown"
+    mod_b = block_b.get("tx_modulation") or "unknown"
+    if "unknown" not in (mod_a, mod_b) and mod_a != mod_b:
+        return GateResult("sensitivity (5 % loss point)", mod_a, mod_b,
+                          threshold, FAIL,
+                          f"different transmitter modulations ({mod_a} vs "
+                          f"{mod_b}) are not comparable")
+
     # Distance is the fallback with no inline attenuator; tx-power ladder is
     # the fallback with neither. All three are only comparable within one
     # sitting, already enforced above.
@@ -546,6 +556,12 @@ def gate_sensitivity(cfg: dict, a: Baseline, b: Baseline) -> GateResult:
 
     detail = f"method {method_a}"
     warnings = []
+    if "unknown" in (mod_a, mod_b):
+        warnings.append(
+            f"sensitivity.tx_modulation is {mod_a} in {a.path} and {mod_b} in "
+            f"{b.path}: if the transmitters' modulations differed, this result "
+            f"can be 2 to 4 dB off. Record it with tools/ant_sens.py "
+            f"--tx-modulation")
 
     # The instrument's own repeat (Phase 0). A sitting whose ladder can't
     # repeat to the gate's own tolerance has measured its own noise, not a
