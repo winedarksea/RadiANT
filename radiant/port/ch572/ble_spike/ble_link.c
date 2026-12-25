@@ -41,7 +41,8 @@ static uint8_t rsp_pdu[] __attribute__((aligned(4))) = {
 	PDU_SCAN_RSP | TX_ADD, 6 + 9, ADDR, 8, 0x09, 'C', 'H', '5', '7', '2', 'S', 'P'};
 static const uint8_t adv_addr[6] __attribute__((aligned(4), section(".data.ble"))) = {ADDR};
 /* WCH's guide asks for its longest frame, and means it: rxMaxLen does not stop a
- * packet whose length byte arrived wrong. */
+ * packet whose length byte arrived wrong. With 64 bytes the radio wrote 128,
+ * over RadiANT's state (bench, 2026-12-25). */
 static uint8_t rx_pdu[264] __attribute__((aligned(4)));
 
 static rfipTx_t tx;
@@ -67,7 +68,6 @@ static FAST void ble_frames(void)
 }
 
 volatile struct ble_link_stats ble_stats;
-uint32_t ble_rx_reach(void);
 volatile uint32_t ble_delay_us = 17u;
 bool ble_on;
 
@@ -586,17 +586,8 @@ uint32_t ble_link_age_s(void)
 	return connected ? (ch572_uptime_ms() - conn_ms) / 1000u : 0u;
 }
 
-/* TEST */
-uint32_t ble_rx_reach(void)
-{
-	uint32_t i = sizeof(rx_pdu);
-	while (i > 0u && rx_pdu[i - 1u] == 0xE7u) i--;
-	return i;
-}
-
 void ble_link_init(void)
 {
-	memset(rx_pdu, 0xE7, sizeof(rx_pdu));
 	tx.crcPoly = CRC_POLY;
 	tx.properties = PHY_MODE_PHY_1M | BB_WHITENING_CH;
 	tx.txPowerVal = LL_TX_PWR_0_DBM;
@@ -620,10 +611,10 @@ void ble_link_print(void)
 		     (unsigned int)n->skipped, (unsigned int)n->late, (int)n->off_min,
 		     (int)n->off_max);
 	ch572_printf("dropped %u bye %u why %u ctrl %u upd %u map %u att %u ntf %u "
-		     "refused %u stolen %u unasked %u think %u cyc reach %u\r\n",
+		     "refused %u stolen %u unasked %u think %u cyc\r\n",
 		     (unsigned int)n->dropped, (unsigned int)n->terminated, n->last_reason,
 		     n->last_ctrl, (unsigned int)n->updates, (unsigned int)n->maps,
 		     (unsigned int)n->att, (unsigned int)n->notified, (unsigned int)n->refused,
 		     (unsigned int)n->stolen, (unsigned int)n->unasked,
-		     (unsigned int)n->think_max, (unsigned)ble_rx_reach());
+		     (unsigned int)n->think_max);
 }
