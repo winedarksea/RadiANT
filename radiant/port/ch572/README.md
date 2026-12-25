@@ -104,8 +104,8 @@ cuts transfers short. All 8 cases passed on 2026-12-25.
   | Flash, start-up as WCH writes it | 140,985 |
   | Flash, with the cache on (`ROM_CACHE_EN`, what `ch572_start.S` sets) | 6,122 |
 
-  The cache holds 128 bytes. Code that is new to it still costs about 16 cycles an
-  instruction, so code with a deadline belongs in SRAM (`.highcode`).
+  The cache holds 128 bytes. Code that is new to it still costs about 16 cycles for
+  each 2-byte instruction, so code with a deadline belongs in SRAM (`.highcode`).
 - **The flash is scrambled**, a word at a time. Write it through the 32-bit data
   register; bytes sent through the 8-bit one read back changed. Erased flash
   reads as `0xF3F9BDA9`.
