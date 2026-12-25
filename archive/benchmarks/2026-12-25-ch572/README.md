@@ -10,6 +10,7 @@ The scripts are kept as they ran: paths are the bench PC's.
 | `net_cross_console.txt` | The end of the crossing run, and the light's own counters |
 | `ble_with_hr_5min.txt` | Heart rate alone and with BLE, 5 minutes each, twice; then 10 minutes of both, with a pause |
 | `ble_with_hr_10min.txt` | Both for 10 minutes: the other six runs, the first with a pause |
+| `ble_with_requests.txt` | A request to the heart-rate sensor in every slot, with and without BLE, from `scripts/cmdble.py` |
 | `ble_alone_10min.txt` | The BLE link alone |
 | `net_*_merged.txt` | The light again, on the final driver |
 | `hrack_old_new.txt` | Acknowledged heart-rate requests, the driver without ("old") and with ("new") the radio stop, in turn |

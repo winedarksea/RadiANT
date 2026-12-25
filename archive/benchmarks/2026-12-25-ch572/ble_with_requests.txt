@@ -1,0 +1,12 @@
+16:28:21 BLE 0: acked 443 of 471 = 94.1 % | frames 475 missed 15 lost 0 | chip: requests 700 time left min 417 mean 417 late 0/0 poll 1292 loop 2411
+16:30:33 BLE 1: acked 449 of 475 = 94.5 % | frames 478 missed 12 lost 0 | values 121 of 120 gap 1.05 | events 2762 heard 2690 missed 0 skipped 72 late 7 stolen 0 dropped 0 stale 0 off -1..6 | chip: requests 1163 time left min 417 mean 417 late 0/0 poll 1291 loop 2566
+16:32:41 BLE 1: acked 446 of 473 = 94.3 % | frames 477 missed 13 lost 0 | values 121 of 120 gap 1.05 | events 2770 heard 2697 missed 3 skipped 70 late 9 stolen 0 dropped 0 stale 0 off -2..6 | chip: requests 1619 time left min 417 mean 417 late 0/0 poll 1292 loop 2592
+16:34:44 BLE 0: acked 436 of 470 = 92.8 % | frames 474 missed 16 lost 0 | chip: requests 2072 time left min 417 mean 417 late 0/0 poll 1291 loop 2380
+16:36:47 BLE 0: acked 443 of 474 = 93.5 % | frames 478 missed 12 lost 0 | chip: requests 2530 time left min 417 mean 417 late 0/0 poll 1292 loop 2408
+16:39:06 BLE 1: acked 442 of 472 = 93.6 % | frames 476 missed 13 lost 0 | values 121 of 120 gap 1.05 | events 2760 heard 2688 missed 0 skipped 72 late 4 stolen 0 dropped 0 stale 0 off -1..6 | chip: requests 2987 time left min 417 mean 417 late 0/0 poll 1291 loop 3167
+16:41:15 BLE 1: acked 443 of 471 = 94.1 % | frames 474 missed 16 lost 0 | values 121 of 120 gap 1.05 | events 2759 heard 2687 missed 0 skipped 72 late 4 stolen 0 dropped 0 stale 0 off -1..6 | chip: requests 3445 time left min 417 mean 417 late 0/0 poll 1292 loop 2566
+16:43:17 BLE 0: acked 441 of 471 = 93.6 % | frames 474 missed 16 lost 0 | chip: requests 3902 time left min 417 mean 417 late 0/0 poll 1292 loop 2377
+16:45:20 BLE 0: acked 434 of 471 = 92.1 % | frames 476 missed 14 lost 0 | chip: requests 4355 time left min 417 mean 417 late 0/0 poll 1292 loop 2410
+16:47:40 BLE 1: acked 441 of 474 = 93.0 % | frames 477 missed 13 lost 0 | values 121 of 120 gap 1.05 | events 2759 heard 2687 missed 0 skipped 72 late 7 stolen 0 dropped 0 stale 0 off -1..5 | chip: requests 4814 time left min 417 mean 417 late 0/0 poll 1292 loop 2566
+TOTAL BLE 0: acked 2197 of 2357 = 93.21 %, frames missed 73 of 2450, values 0 of 0
+TOTAL BLE 1: acked 2221 of 2365 = 93.91 %, frames missed 67 of 2449, values 605 of 600
