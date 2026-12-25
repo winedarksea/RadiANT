@@ -2273,7 +2273,7 @@ config RADIANT_CRC_REPAIR
 	  encrypted payload, get no repair (crc_repair_unproven).
 	  radiant_crc_repair.h has the rule, and
 	  archive/benchmarks/2026-12-25-dongle-crc-repair-check what it keeps
-	  and refuses. It costs 514 bytes of RAM beside the 960-byte table.
+	  and refuses. It costs 516 bytes of RAM beside the 960-byte table.
 
 	  On a tracked window that is acceptable: the hardware matched a full
 	  5-byte address, so the frame is already known to be from the right

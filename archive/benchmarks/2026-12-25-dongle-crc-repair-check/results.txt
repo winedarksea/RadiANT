@@ -1,0 +1,87 @@
+$ replay.py --rec scr1.json scr2.json scr3.json --draws 400
+still for 8 frames, 3 bytes or more, 6 pages a channel, 32 in all
+recordings: 3, 1.50 h
+  good repairs kept: 108/108 = 100.0 % [96.6, 100.0]
+  wrong repair scr2 5165: refused
+  wrong accepted an hour, seen: 0.00 [0.00, 2.46]
+  wrong accepted an hour, moved errors, today: 0.1483 +- 0.0741 (89 of 400 draws a frame)
+  wrong accepted an hour, moved errors, checked: 0.0000 +- 0.0000 (0 of 400 draws a frame)
+
+$ replay.py --rec scr4.json scr5.json scr6.json --draws 400
+still for 8 frames, 3 bytes or more, 6 pages a channel, 32 in all
+recordings: 3, 1.50 h
+  good repairs kept: 111/111 = 100.0 % [96.7, 100.0]
+  wrong repair scr5 5347: refused
+  wrong accepted an hour, seen: 0.00 [0.00, 2.46]
+  wrong accepted an hour, moved errors, today: 0.0900 +- 0.0445 (54 of 400 draws a frame)
+  wrong accepted an hour, moved errors, checked: 0.0033 +- 0.0065 (2 of 400 draws a frame)
+
+$ replay.py --rec scr1.json ... scr6.json --draws 400
+still for 8 frames, 3 bytes or more, 6 pages a channel, 32 in all
+recordings: 6, 3.00 h
+  good repairs kept: 219/219 = 100.0 % [98.3, 100.0]
+  wrong repair scr2 5165: refused
+  wrong repair scr5 5347: refused
+  wrong accepted an hour, seen: 0.00 [0.00, 1.23]
+  wrong accepted an hour, moved errors, today: 0.1142 +- 0.0410 (137 of 400 draws a frame)
+  wrong accepted an hour, moved errors, checked: 0.0017 +- 0.0023 (2 of 400 draws a frame)
+
+$ replay.py --rec strap1.json strap2.json --draws 1500
+still for 8 frames, 3 bytes or more, 6 pages a channel, 32 in all
+recordings: 2, 0.17 h
+  good repairs kept: 27/29 = 93.1 % [78.0, 98.1]
+    refused: strap2 329 80ffffff82cb7a46
+    refused: strap2 330 80ffffff82cb7a46
+  wrong accepted an hour, seen: 0.00 [0.00, 22.12]
+  wrong accepted an hour, moved errors, today: 0.4437 +- 0.2597 (111 of 1500 draws a frame)
+  wrong accepted an hour, moved errors, checked: 0.0080 +- 0.0111 (2 of 1500 draws a frame)
+
+$ replay.py --streams streams.json --only fit
+still for 8 frames, 3 bytes or more, 6 pages a channel, 32 in all
+streams, by device type:
+    type  streams   frames  one-bit kept   (by stream)  3-bit that pass today  with the check  of them
+     0xb        6     3413         60.1%       45-74 %                 514867            3778     0.7%
+    0x22        1      310         91.9%       92-92 %                  50220            4833     9.6%
+    0x78        6     3243         62.9%       45-93 %                 524119           42385     8.1%
+
+$ replay.py --streams streams.json --only held
+still for 8 frames, 3 bytes or more, 6 pages a channel, 32 in all
+streams, by device type:
+    type  streams   frames  one-bit kept   (by stream)  3-bit that pass today  with the check  of them
+     0xb       14    13338         50.5%       15-99 %                1339228           28676     2.1%
+    0x10        2      994         99.2%       99-99 %                 161028               0     0.0%
+    0x11       11     9432         73.3%       61-96 %                1121700           81472     7.3%
+    0x22        1      542         95.4%       95-95 %                  87804            8952    10.2%
+    0x23        1      331         98.2%       98-98 %                  53622               0     0.0%
+    0x28        2     3299         95.8%       95-98 %                 146934            1152     0.8%
+    0x78       11    10953         51.2%       45-57 %                1241790           39215     3.2%
+    0x79        1     4000          2.1%         2-2 %                 129600             116     0.1%
+    0x7b        1      337         89.3%       89-89 %                  54594            6809    12.5%
+    0x7c        1      581         95.7%       96-96 %                  94122            1128     1.2%
+    0xfe        1     4000          0.0%         0-0 %                 129600               0     0.0%
+    0xff        1     4000          0.0%         0-0 %                 129600               0     0.0%
+
+$ replay.py --streams streams.json --only fit --still-bytes 2
+still for 8 frames, 2 bytes or more, 6 pages a channel, 32 in all
+streams, by device type:
+    type  streams   frames  one-bit kept   (by stream)  3-bit that pass today  with the check  of them
+     0xb        6     3413         74.9%       61-83 %                 514867           58185    11.3%
+    0x22        1      310         91.9%       92-92 %                  50220            4833     9.6%
+    0x78        6     3243         89.2%       86-93 %                 524119          184540    35.2%
+
+$ replay.py --streams streams.json --only held --still-bytes 2
+still for 8 frames, 2 bytes or more, 6 pages a channel, 32 in all
+streams, by device type:
+    type  streams   frames  one-bit kept   (by stream)  3-bit that pass today  with the check  of them
+     0xb       14    13338         72.2%       22-99 %                1339228          229724    17.2%
+    0x10        2      994         99.2%       99-99 %                 161028               0     0.0%
+    0x11       11     9432         95.6%       93-97 %                1121700          199577    17.8%
+    0x22        1      542         95.4%       95-95 %                  87804            8952    10.2%
+    0x23        1      331         98.2%       98-98 %                  53622               0     0.0%
+    0x28        2     3299         96.8%       97-98 %                 146934            1617     1.1%
+    0x78       11    10953         85.0%       65-90 %                1241790          471325    38.0%
+    0x79        1     4000          2.2%         2-2 %                 129600             120     0.1%
+    0x7b        1      337         91.1%       91-91 %                  54594            7278    13.3%
+    0x7c        1      581         95.7%       96-96 %                  94122            1128     1.2%
+    0xfe        1     4000          0.0%         0-0 %                 129600               0     0.0%
+    0xff        1     4000          0.0%         0-0 %                 129600               0     0.0%

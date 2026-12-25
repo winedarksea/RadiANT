@@ -143,6 +143,7 @@ def recordings(c, recs, draws):
 def streams(c, path, only):
     left = leftovers()
     total = defaultdict(lambda: [0, 0, 0, 0, 0])
+    each = defaultdict(list)
     rows = []
     for name, frames in json.loads(Path(path).read_text()).items():
         if only and not any(o in name for o in only):
@@ -165,14 +166,16 @@ def streams(c, path, only):
     for typ, name, n, keep, bad0, bad1 in rows:
         t = total[typ]
         t[0] += 1
+        each[typ].append(100 * keep / n)
         for i, v in enumerate((n, keep, bad0, bad1)):
             t[i + 1] += v
     print("streams, by device type:")
-    print(f"  {'type':>6}{'streams':>9}{'frames':>9}{'one-bit kept':>14}"
+    print(f"  {'type':>6}{'streams':>9}{'frames':>9}{'one-bit kept':>14}{'(by stream)':>14}"
           f"{'3-bit that pass today':>23}{'with the check':>16}{'of them':>9}")
     for typ in sorted(total):
         s, n, keep, b0, b1 = total[typ]
         print(f"  {typ:#6x}{s:9}{n:9}{100 * keep / n:13.1f}%"
+              f"{f'{min(each[typ]):.0f}-{max(each[typ]):.0f} %':>14}"
               f"{b0:23}{b1:16}{100 * b1 / max(1, b0):8.1f}%")
     return rows
 

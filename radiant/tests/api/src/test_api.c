@@ -5469,7 +5469,6 @@ static void acquire_and_learn_of_type(uint8_t type, uint16_t *dev)
 	open_and_acquire_slave_of_type(type, dev);
 	run_housekeeping();
 	(void)air_clean_tt(*dev, 0x0Bu, RADIANT_CTRL_BROADCAST, 5u);
-	run_housekeeping();
 }
 
 static void acquire_and_learn(uint16_t *dev)
@@ -5670,24 +5669,20 @@ ZTEST(api, test_a_repair_without_a_clean_frame_to_compare_is_refused)
 	clear_msglog();
 	missed = s->slots_missed;
 	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
-	run_housekeeping();
 	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
 	zassert_equal(unproven + 2u, s->crc_repair_unproven);
 	zassert_equal(repaired, s->crc_repaired);
 	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
 		      "a refused repair reached the host");
-	run_housekeeping();
 	zassert_true(s->slots_missed > missed, "a refused repair counted as heard");
 
 	/* Vouched for, once heard clean. */
 	(void)air_clean_tt(dev, 0x0Bu, RADIANT_CTRL_BROADCAST, 5u);
-	run_housekeeping();
 	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
 	zassert_equal(repaired + 1u, s->crc_repaired);
 
 	/* The same sensor again after a close: nothing is left of it. */
 	zassert_ok(radiant_ant_channel_close(CH));
-	run_housekeeping();
 	zassert_ok(radiant_ant_channel_unassign(CH));
 	open_and_acquire_slave(&dev);
 	run_housekeeping();
@@ -5724,7 +5719,6 @@ ZTEST(api, test_a_repair_after_a_loss_has_nothing_to_compare)
 	fake_radio_advance_past_close(w->t_close);
 	drain();
 	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
-	run_housekeeping();
 	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
 	zassert_equal(repaired + 1u, s->crc_repaired);
 	zassert_equal(unproven + 1u, s->crc_repair_unproven);

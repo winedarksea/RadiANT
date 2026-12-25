@@ -123,3 +123,6 @@ heard, so rules cannot be replayed on it. Dropping repairs at random
 three-bit errors get through. Their on-air records have 50 repairs and 0 wrong
 [0, 7 %], too few to show it. Neither kept the bytes of failed frames, so their
 rate cannot be worked out from them.
+
+Later the same day those two got a check like *still*:
+`../2026-12-25-dongle-crc-repair-check`.
