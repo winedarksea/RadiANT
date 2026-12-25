@@ -143,6 +143,6 @@ the check that every message went out. Every payload was known, so a wrong one s
 | A new beat every 4th message, 10 min | 9,601 | 80.8 % | 99.4 % | 675 | 4 | 0 |
 | A new beat every message, 5 min | 4,800 | 81.8 % | 99.6 % | 343 | 1 | 0 |
 
-Repair is worth about 7 points here (74 to 81 %). None wrong in about 1,013 repaired messages means fewer than 1 in 330, at
+Repair is worth about 7 points here (74 to 81 %). None wrong in 1,018 repaired messages means fewer than 1 in 340, at
 95 %; the replay above expects far fewer. Only the easy kind of payload was tried, and the time in the receive
 interrupt was not measured.
