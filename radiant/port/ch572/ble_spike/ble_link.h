@@ -20,7 +20,7 @@ struct ble_link_stats {
 	uint32_t events, heard, crcerr, missed; /* connection events and how each ended */
 	uint32_t skipped, stolen;         /* not begun for, and ended by, RadiANT */
 	uint32_t unasked;                 /* ends with nothing of ours on */
-	uint32_t stale;                   /* a receive too soon to be a packet */
+	uint32_t stale;                   /* a receive that cannot be the peer's */
 	uint32_t late;                    /* listening began after its time */
 	uint32_t dropped, terminated;     /* supervision timeout; the peer's goodbye */
 	uint32_t updates, maps, refused;  /* parameters, channel map; starts refused */

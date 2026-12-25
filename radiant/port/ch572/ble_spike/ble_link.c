@@ -84,6 +84,7 @@ static uint8_t map[5], used[37], n_used, hop, unmapped;
 static uint32_t interval_us, timeout_us, window_us;
 static uint16_t event;
 static uint32_t anchor;            /* SysTick, planned start of the peer's packet */
+static uint32_t slack;             /* cycles, how far from it a packet may be */
 static volatile uint32_t heard_at; /* the last one heard */
 static volatile bool heard_ever, heard_now;
 static uint32_t conn_ms, heard_ms;
@@ -266,16 +267,17 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 	} else if (state == EV_LISTEN) {
 		uint32_t start = t - CYC(RX_END_US + 80u + 8u * rx_pdu[1]);
 
-		if (good && (int32_t)(start - started) < (int32_t)CYC(100u)) {
-			/* Began before the receiver could hear (RX_SETTLE_US), so
-			 * not a packet: noise, from before this listen. Taken for
-			 * one, it moved the schedule by 1 ms, and the link was
-			 * silent for 2 s. Listening goes on. */
+		int32_t off = (int32_t)(start - anchor);
+		bool ours = off >= -(int32_t)slack && off <= (int32_t)(slack + CYC(window_us));
+
+		if (good && !ours) {
+			/* Not where the peer's can be: noise. Taken for the
+			 * peer's, one moved the schedule by 1 ms and the link
+			 * was silent for 2 s. */
 			ble_stats.stale++;
 			trace_freeze(1u);
-			return;
-		}
-		if (good || (sta & RF_STATE_RX_CRCERR) != 0u) {
+			good = false;
+		} else if (good || (sta & RF_STATE_RX_CRCERR) != 0u) {
 			const uint8_t *p = exchange(good);
 
 			state = EV_ANSWER;
@@ -623,6 +625,7 @@ static void event_poll(uint32_t (*free_us)(void))
 		return;
 	}
 	state = EV_LISTEN;
+	slack = CYC(wide + 20u);
 	started = SysTick->CNT;
 	ble_trace('L', 0u, started);
 	lasts_us = (uint32_t)(to + (int32_t)(RX_SETTLE_US + 40u + wide + window_us));
