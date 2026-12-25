@@ -12,6 +12,9 @@
  * The brake and the rider are simulated, by apps/trainer's physics model; the
  * console sets the rider. A real trainer supplies its own trainer_source_ops
  * and calls report() with what it measures.
+ *
+ * TRAINER_BLE: the same trainer over Bluetooth too (trainer_ble.c). One state;
+ * the arbiter decides which side's commands count.
  */
 
 #include <errno.h>
@@ -32,6 +35,12 @@
 #include "trainer_inbox.h"
 #include "trainer_logic.h"
 #include "trainer_sim_model.h"
+#if defined(TRAINER_BLE)
+#include <radiant/radiant_ctrl_arbiter.h>
+
+#include "trainer_ble.h"
+#include "trainer_node.h"
+#endif
 
 #ifndef TRAINER_DEVICE_NUMBER
 #define TRAINER_DEVICE_NUMBER 40278u
@@ -53,6 +62,11 @@
  * this long free, or a command would be acknowledged late. */
 #ifndef TRAINER_MODEL_US
 #define TRAINER_MODEL_US 20000u
+#endif
+
+/* An ANT+ controller that has said nothing for this long has gone. */
+#ifndef TRAINER_CTRL_ANT_TIMEOUT_MS
+#define TRAINER_CTRL_ANT_TIMEOUT_MS 30000u
 #endif
 
 #define FEC_CHANNEL 0u
@@ -146,6 +160,38 @@ static void publish(void)
 	radiant_profile_fec_tx_set_user(&fec, &u);
 }
 
+#if defined(TRAINER_BLE)
+/* trainer_node.h, for trainer_ble.c. */
+struct trainer_equip *trainer_node_equip(void)
+{
+	return &equip;
+}
+
+uint32_t trainer_node_epoch(void)
+{
+	return equip.epoch;
+}
+
+void trainer_node_ftms_reset_done(void)
+{
+	trainer_logic_ftms_reset_done();
+}
+
+static void on_session(enum trainer_run prev, enum trainer_run next, bool notify, void *ctx)
+{
+	(void)ctx;
+	if (notify && prev != next) {
+		trainer_ble_session_changed(prev, next);
+	}
+}
+
+static void on_status(const uint8_t *msg, size_t len, void *ctx)
+{
+	(void)ctx;
+	trainer_ble_notify_status(msg, len);
+}
+#endif
+
 /* One command, and what the brake reported. True if there was something. */
 static bool work(uint32_t ms)
 {
@@ -167,9 +213,14 @@ static bool work(uint32_t ms)
 	return true;
 }
 
-static void equipment(radiant_time_t now)
+static void __attribute__((noinline)) equipment(radiant_time_t now)
 {
-	bool changed = work((uint32_t)(now / 1000u));
+	uint32_t ms = (uint32_t)(now / 1000u);
+	bool changed = work(ms);
+
+#if defined(TRAINER_BLE)
+	radiant_ctrl_tick(ms);
+#endif
 
 	if (now >= tick_due) {
 		if (rs_quiet_us() >= TRAINER_MODEL_US) {
@@ -272,7 +323,7 @@ static void status(void)
 	app_console_radio();
 }
 
-static void console(void)
+static void __attribute__((noinline)) console(void)
 {
 	const char *line = app_console_line();
 
@@ -309,7 +360,9 @@ static void console(void)
 	}
 }
 
-static bool trainer_init(void)
+/* Not in main(), whose frame lies under every other: its locals are large, and
+ * needed once. */
+static bool __attribute__((noinline)) trainer_init(void)
 {
 	const struct trainer_cmd_cfg cmd = {
 		.equip = &equip,
@@ -319,8 +372,20 @@ static bool trainer_init(void)
 		.allow_sim = true,
 		.min_power_w = TRAINER_MIN_POWER_W,
 		.max_power_w = TRAINER_MAX_POWER_W,
+#if defined(TRAINER_BLE)
+		.ctrl_owner = radiant_ctrl_owner,
+		.ctrl_claim = radiant_ctrl_claim,
+		.ctrl_gated = radiant_ctrl_fec_page_is_gated,
+#endif
 	};
-	const struct trainer_logic_cfg logic = {.equip = &equip, .fec = &fec};
+	const struct trainer_logic_cfg logic = {
+		.equip = &equip,
+		.fec = &fec,
+#if defined(TRAINER_BLE)
+		.session_changed = on_session,
+		.ftms_status = on_status,
+#endif
+	};
 	struct radiant_profile_fec_tx_cfg cfg;
 
 	trainer_sim_model_init(&sim);
@@ -328,6 +393,9 @@ static bool trainer_init(void)
 	trainer_equip_init(&equip, brake.max_resistance_n);
 	trainer_cmd_bind(&cmd);
 	trainer_logic_init(&logic);
+#if defined(TRAINER_BLE)
+	radiant_ctrl_init(TRAINER_CTRL_ANT_TIMEOUT_MS, trainer_cmd_ctrl_gates());
+#endif
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = 255u; /* development */
@@ -344,6 +412,16 @@ static bool trainer_init(void)
 		return false;
 	}
 	publish();
+#if defined(TRAINER_BLE)
+	{
+		struct radiant_ble_ftms_caps caps;
+
+		trainer_cmd_ftms_caps(&caps);
+		if (trainer_ble_start(TRAINER_DEVICE_NUMBER, TRAINER_DEVICE_NUMBER, &caps) != 0) {
+			return false;
+		}
+	}
+#endif
 	return true;
 }
 
@@ -377,6 +455,9 @@ int main(void)
 			counts.poll_max_us = (uint32_t)(after - t);
 		}
 		equipment(after);
+#if defined(TRAINER_BLE)
+		trainer_ble_tick();
+#endif
 		console();
 		app_board_poll();
 	}

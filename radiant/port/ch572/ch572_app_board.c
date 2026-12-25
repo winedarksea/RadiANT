@@ -68,5 +68,9 @@ int app_board_command(const char *line)
 		return 1;
 	}
 #endif
+#if defined(CH572_RADIO_GUEST)
+	return ch572_ble_command(line);
+#else
 	return 0;
+#endif
 }

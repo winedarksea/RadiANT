@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The small BLE peripheral of port/ble, without a radio: the connection's
+# schedule and acknowledgements, the attribute server, and the Fitness Machine
+# Service over the real FTMS core and control arbiter. The tests play the
+# phone, honest and not.
+
+cmake_minimum_required(VERSION 3.20.0)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(radiant_port_ble_tests)
+
+target_sources(app PRIVATE
+  src/test_att.c
+  src/test_conn.c
+  src/test_ftms.c
+  ../../port/ble/ble_att.c
+  ../../port/ble/ble_conn.c
+  ../../port/ble/ble_ftms.c
+  ../../src/ble/radiant_ble_ftms_core.c
+  ../../src/ble/radiant_ctrl_arbiter.c
+)
+# src holds the fake chip's ble_chip.h.
+target_include_directories(app PRIVATE src ../../port/ble ../../include)

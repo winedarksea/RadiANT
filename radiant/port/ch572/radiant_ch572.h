@@ -39,11 +39,13 @@ void ch572_profile_print(void);
 #endif
 
 #if defined(CH572_RADIO_GUEST)
-/* A second user of the radio, in RadiANT's gaps (rs_quiet_us()): ble_spike/. An
+/* A second user of the radio, in RadiANT's gaps (rs_quiet_us()): ble_link.c. An
  * end of the guest's operation is offered to it first, true if it was that;
  * and RadiANT, about to use the radio, ends what the guest still has on. */
 bool ch572_guest_event(uint32_t sta, uint32_t systick);
 void ch572_guest_stop(void);
+/* A console line that is BLE's (ble_link.c): 1. */
+int ch572_ble_command(const char *line);
 #endif
 
 #endif /* RADIANT_CH572_H_ */
