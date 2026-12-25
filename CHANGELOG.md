@@ -26,10 +26,12 @@ reads.
   and the battery level. `module.conf` checks a certified module's transmit
   settings at build time. `radiant_light_master_set_local_mode()` holds a mode
   picked on the light until a controller asks for something else;
-  `radiant_light_master_leave()` ends its network before it switches off.
+  `radiant_light_master_leave()` ends its network before it switches off. A
+  press puts a number of the light's own on page 1, as Garmin's lights do, so
+  an Edge in Auto notices it and goes to Individual.
 
 - The PB-03F light (`radiant/port/phy62xx/light`) has the same button, off, last
-  mode and watchdog. Not yet tested on hardware.
+  mode and watchdog. Tested from RAM, the button only from its console.
 
 - Two radio core options for MPSL builds, off by default and simulated only:
   `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
