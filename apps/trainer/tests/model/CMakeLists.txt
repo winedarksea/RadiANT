@@ -31,6 +31,10 @@ target_sources(app PRIVATE
 )
 # As apps/trainer builds it: page 25's pair is the energy accumulator's.
 target_compile_definitions(app PRIVATE TRAINER_MODEL_ENERGY_OWNED=1)
+# trainer.model.integer: the tick as a chip without an FPU builds it.
+if(TRAINER_MODEL_INTEGER)
+  target_compile_definitions(app PRIVATE TRAINER_MODEL_INTEGER)
+endif()
 target_include_directories(app PRIVATE
   ../../src
   ../../../../radiant/include

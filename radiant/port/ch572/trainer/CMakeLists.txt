@@ -27,8 +27,8 @@ add_executable(ch572_trainer ${RADIANT_ROOT}/port/trainer/trainer_main.c
 target_include_directories(ch572_trainer PRIVATE ${RADIANT_ROOT}/port/app
 	${APPS}/smart_trainer/src ${APPS}/trainer/src)
 target_compile_options(ch572_trainer PRIVATE -Wall -Wextra)
-# 40 halvings block the loop for 30 ms here.
-target_compile_definitions(ch572_trainer PRIVATE TRAINER_SOLVE_ITERATIONS=16u
+# No FPU: the floating-point solver blocks the loop for 30 ms.
+target_compile_definitions(ch572_trainer PRIVATE TRAINER_MODEL_INTEGER
 	${TRAINER_DEFINES})
 radiant_baremetal_add(ch572_trainer NO_NOISE_LOG PROFILES fec
 	CONFIG_HEADER ${RADIANT_ROOT}/port/ch572/hr/radiant_config.h)
