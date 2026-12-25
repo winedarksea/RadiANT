@@ -103,10 +103,10 @@ class TestSimulatorPassesVerification(unittest.TestCase):
 
     def test_heart_rate(self):
         summary = self._run("heart-rate")
-        # All five heart-rate encoders (main page, four-page rotation, common
+        # The heart-rate encoders (main page, five-page rotation, common
         # pages) on the air in one run.
         self.assertEqual(set(summary["pages"]),
-                         {"0x00", "0x01", "0x02", "0x03", "0x04",
+                         {"0x00", "0x01", "0x02", "0x03", "0x04", "0x06",
                           "0x50", "0x51"})
         self.assertGreater(summary["heart_rate_bpm"]["n"], 0)
         self.assertAlmostEqual(summary["heart_rate_bpm"]["mean"],
