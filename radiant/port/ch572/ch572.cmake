@@ -6,6 +6,7 @@
 #   include(<radiant>/port/ch572/ch572.cmake)
 #   ch572_image(my_image)          # an app, for the resident loader
 #   ch572_image(my_image LOADER)   # the resident loader itself
+#   ch572_radio(my_image)          # RadiANT's radio backend, and WCH's library
 #
 # WCH's SDK (its register headers) is not in this repository and never copied
 # into it. Point at a copy, the EVT folder of https://github.com/openwch/ch570:
@@ -57,4 +58,15 @@ function(ch572_image target)
 		COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${target}> $<TARGET_FILE_DIR:${target}>/${target}.bin
 		COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${target}>
 		VERBATIM)
+endfunction()
+
+# RadiANT's radio backend. Call it after radiant_baremetal_add(). WCH's radio
+# library is linked from the SDK; it brings about 3 KB that runs from SRAM.
+function(ch572_radio target)
+	target_sources(${target} PRIVATE
+		${CH572_PORT_DIR}/ch572_port.c
+		${CH572_PORT_DIR}/radiant_radio_ch572.c
+		${CH572_PORT_DIR}/../baremetal/radiant_radio_simple.c)
+	target_include_directories(${target} SYSTEM PRIVATE ${CH572_SDK_DIR}/EXAM/RF/LIB)
+	target_link_libraries(${target} PRIVATE ${CH572_SDK_DIR}/EXAM/RF/LIB/libCH57xRF.a)
 endfunction()

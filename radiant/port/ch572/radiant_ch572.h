@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_ch572.h - the CH572 radio's settings that a bench image may change,
+ * and what it saw (radiant_radio_ch572.c).
+ */
+
+#ifndef RADIANT_CH572_H_
+#define RADIANT_CH572_H_
+
+#include <stdint.h>
+
+struct ch572_radio_knobs {
+	uint32_t mod_index; /* transmit: 0 0.5, 1 0.375, 2 0.3125, 3 0.25 */
+	uint32_t freq_khz;  /* 1: kHz to WCH's library, 0: the bare index */
+	uint32_t det4;      /* PKT_DET_CFG4; 0 leaves it as it is */
+	uint32_t det3;      /* PKT_DET_CFG3's low 10 bits; 0: WCH's for the address */
+	uint32_t preamble;  /* transmit and receive: 1 one byte, 3 three bytes */
+};
+extern struct ch572_radio_knobs ch572_radio_knobs;
+
+struct ch572_radio_seen {
+	uint32_t tx_done, rx, rx_crcerr, timeout;
+	uint32_t other;     /* a status with none of the four */
+	uint32_t unasked;   /* an event after a stop */
+	uint32_t rx_tail;   /* the four bytes after the last frame */
+	uint32_t tx_us;     /* RFIP_StartTx() to its end, the last one */
+	uint32_t start_us;  /* time inside the last RFIP_StartTx()/RFIP_SetRx() */
+};
+extern struct ch572_radio_seen ch572_radio_seen;
+
+#endif /* RADIANT_CH572_H_ */

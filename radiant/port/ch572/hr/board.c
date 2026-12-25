@@ -1,0 +1,65 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The heart-rate sensor's board (port/hr/hr_board.h) on a CH572. */
+
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_port_fmt.h>
+
+#include "ch572_board.h"
+#include "ch572_usb.h"
+#include "hr_board.h"
+#include "radiant_ch572.h"
+
+void hr_board_init(void)
+{
+	ch572_board_init();
+}
+
+void hr_board_poll(void)
+{
+	ch572_board_poll();
+}
+
+int hr_board_getc(void)
+{
+	return ch572_getc();
+}
+
+void hr_board_printf(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	radiant_port_vfmt(ch572_usb_putc, fmt, ap);
+	va_end(ap);
+}
+
+void hr_board_status(void)
+{
+	const struct ch572_radio_seen *r = &ch572_radio_seen;
+	const struct ch572_fault_record *f = ch572_last_fault();
+
+	/* "ch572 " first: flash.py looks for it. */
+	ch572_printf("ch572 hr: up %u ms, start %u, bad starts %u, stack never used %u B, rf tx %u "
+		     "rx %u crcerr %u timeout %u other %u unasked %u, tx took %u us, call %u us\r\n",
+		     (unsigned int)ch572_uptime_ms(), ch572_start_cause(), ch572_bad_starts(),
+		     (unsigned int)ch572_stack_unused(), (unsigned int)r->tx_done,
+		     (unsigned int)r->rx, (unsigned int)r->rx_crcerr, (unsigned int)r->timeout,
+		     (unsigned int)r->other, (unsigned int)r->unasked, (unsigned int)r->tx_us,
+		     (unsigned int)r->start_us);
+	if (f != NULL) {
+		ch572_printf("last fault: cause 0x%x pc 0x%x addr 0x%x sp 0x%x ra 0x%x\r\n",
+			     (unsigned int)f->cause, (unsigned int)f->pc, (unsigned int)f->addr,
+			     (unsigned int)f->sp, (unsigned int)f->ra);
+	}
+}
+
+int hr_board_command(const char *line)
+{
+	if (line[0] == 'R' && line[1] == '\0') {
+		ch572_reset();
+	}
+	return 0;
+}

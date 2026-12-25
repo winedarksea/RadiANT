@@ -133,7 +133,7 @@ Install SEGGER J-Link, or pass -JLinkExe <path>.
 "@
 }
 
-$script = Join-Path ([System.IO.Path]::GetTempPath()) 'ant_sim_flash.jlink'
+$script = Join-Path ([System.IO.Path]::GetTempPath()) "ant_sim_flash_$PID.jlink"
 
 # exec DisableAutoUpdateFW must be first: see the note above. The rest is
 # reset, halt, program, reset, run, quit.
