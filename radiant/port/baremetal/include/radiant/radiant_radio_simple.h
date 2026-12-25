@@ -25,6 +25,7 @@
  *                          enough to see every wrap
  *   RS_FAST                an attribute for the code with a deadline (empty,
  *                          or a RAM section)
+ *   RS_FAST_DATA           the same for its table; may be left out
  *
  * rs_chip_init() and rs_chip_enable() are called from the main loop,
  * radiant_radio_now() from anywhere, and all others with interrupts masked or

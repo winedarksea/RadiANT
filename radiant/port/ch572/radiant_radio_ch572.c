@@ -40,11 +40,20 @@
 
 #define FAST __attribute__((noinline, section(".highcode.ch572")))
 
+#if defined(CH572_PROFILE)
+#define RADIO_PRIO 0x80u
+#else
+#define RADIO_PRIO 0x00u
+#endif
+
 /* The two receiver registers WCH's examples write (RF_extend.h). */
 #define PKT_DET_CFG3 (*(volatile uint32_t *)0x4000C11Cu)
 #define PKT_DET_CFG4 (*(volatile uint32_t *)0x4000C120u)
 /* The synchronisation delay WCH gives for 1 Mbit/s and 4 or 5 address bytes. */
 #define DET3_1M_ADDR4_5 156u
+
+/* 2483 MHz: the library's limit is 2483.5. */
+#define RF_INDEX_TOP 83u
 
 static const enum radiant_phy phy_list[] = {RADIANT_PHY_1M_GFSK};
 
@@ -67,7 +76,8 @@ const struct radiant_radio_caps rs_chip_caps = {
 	.min_arm_lead_in_grant_us = 400,
 	.rx_close_hold_us = RS_WIN_MARGIN_US + 10u,
 	.time_resolution_ns = 1000,
-	.has_sync_timestamp = true,
+	/* No hardware capture: the end interrupt's time, less the frame. */
+	.has_sync_timestamp = false,
 	.has_rssi = true,
 	.has_rx_crc = true,
 	.crc_in_hw = false,
@@ -173,6 +183,12 @@ static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 	} else if ((sta & RF_STATE_RX) != 0u) {
 		uint8_t n = rx.rxMaxLen;
 
+		/* Sooner than any frame could have come: the last receive's,
+		 * told twice, and the engine is listening again already. */
+		if (now - started < 8u * (uint32_t)(n + 4u)) {
+			ch572_radio_seen.stale++;
+			return;
+		}
 		ch572_radio_seen.rx++;
 		memcpy(&ch572_radio_seen.rx_tail, &rxbuf[n], 4u);
 		busy = OFF;
@@ -285,10 +301,11 @@ static void detector(void)
 void rs_chip_init(void)
 {
 	(void)radiant_radio_now();
-	/* All the same; the sampling timer of ch572_profile.c is above them. */
-	PFIC_SetPriority(SysTick_IRQn, 0x80u);
-	PFIC_SetPriority(BLEB_IRQn, 0x80u);
-	PFIC_SetPriority(BLEL_IRQn, 0x80u);
+	/* All the same, so they never nest, and above USB. In a profile build
+	 * the sampling timer is above them (ch572_profile.c). */
+	PFIC_SetPriority(SysTick_IRQn, RADIO_PRIO);
+	PFIC_SetPriority(BLEB_IRQn, RADIO_PRIO);
+	PFIC_SetPriority(BLEL_IRQn, RADIO_PRIO);
 	PFIC_EnableIRQ(SysTick_IRQn);
 }
 
@@ -328,6 +345,9 @@ bool rs_chip_tx_load(uint8_t rf_index, const struct radiant_tx_power *power, con
 #if defined(CH572_PROFILE)
 	ch572_profile_run(false);
 #endif
+	if (addr_len < 4u || rf_index > RF_INDEX_TOP) {
+		return false;
+	}
 	memcpy(txbuf, data, len);
 	tx.accessAddress = address(addr, addr_len, &tx.accessAddressEx);
 	tx.frequency = frequency(rf_index);
@@ -343,7 +363,9 @@ FAST void rs_chip_tx_go(void)
 {
 	busy = SENDING;
 	started = radiant_radio_now();
-	(void)RFIP_StartTx(&tx);
+	if (RFIP_StartTx(&tx) != 0u) {
+		ch572_radio_seen.refused++;
+	}
 	ch572_radio_seen.start_us = (uint32_t)(radiant_radio_now() - started);
 }
 
@@ -351,6 +373,9 @@ bool rs_chip_rx_load(uint8_t rf_index, const uint8_t *addr, uint8_t addr_len, ui
 {
 	uint8_t four[4];
 
+	if (rf_index > RF_INDEX_TOP) {
+		return false;
+	}
 	/* A search. The library's own 3-byte address hears nothing (bench,
 	 * 2026-12-25); with the preamble's byte in front, as a 4-byte one, it
 	 * does: 0xAA before an address that starts with a 1. */
@@ -374,7 +399,9 @@ FAST void rs_chip_rx_go(uint32_t span_us)
 	busy = LISTENING;
 	started = radiant_radio_now();
 	rx.timeOut = span_us * 2u;
-	(void)RFIP_SetRx(&rx);
+	if (RFIP_SetRx(&rx) != 0u) {
+		ch572_radio_seen.refused++;
+	}
 	ch572_radio_seen.start_us = (uint32_t)(radiant_radio_now() - started);
 }
 

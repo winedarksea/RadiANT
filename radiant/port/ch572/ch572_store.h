@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * ch572_store.h - one byte that outlives a reset, in the last sector of the
- * flash, 0x3B000 to 0x3BFFF. No image reaches it (ch572.cmake).
+ * flash, 0x3B000 to 0x3BFFF. No image reaches it (ch572.cmake, flash.py).
  *
  * It cannot reach any other sector: no call takes an address, and the one
  * line that forms one stays inside the sector whatever index it is given.
@@ -23,10 +23,11 @@
 #define CH572_STORE_ADDR 0x3B000u
 
 /* What a step needs, and how long it waits for that before it goes on
- * regardless: a late frame is better than a mode never kept. */
+ * regardless: a late frame is better than a mode never kept. Longer than a
+ * light's 30 s search, all of which is on the air. */
 #define CH572_STORE_WRITE_US 2000u
 #define CH572_STORE_ERASE_US 50000u
-#define CH572_STORE_PATIENCE_MS 3000u
+#define CH572_STORE_PATIENCE_MS 40000u
 
 enum ch572_store_state {
 	CH572_STORE_IDLE = 0,

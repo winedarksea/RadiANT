@@ -301,7 +301,7 @@ static void bulk_out(void)
 	}
 }
 
-__attribute__((interrupt)) void USB_IRQHandler(void)
+static void usb_event(void)
 {
 	uint8_t flags = R8_USB_INT_FG;
 
@@ -344,6 +344,21 @@ __attribute__((interrupt)) void USB_IRQHandler(void)
 	} else {
 		R8_USB_INT_FG = flags;
 	}
+}
+
+/* The radio's interrupts may interrupt this one, and overwrite the two
+ * registers put back here. */
+__attribute__((interrupt)) void USB_IRQHandler(void)
+{
+	uint32_t epc, status;
+
+	__asm volatile("csrr %0, mepc" : "=r"(epc));
+	__asm volatile("csrr %0, mstatus" : "=r"(status));
+	__asm volatile("csrsi mstatus, 8" : : : "memory");
+	usb_event();
+	__asm volatile("csrci mstatus, 8" : : : "memory");
+	__asm volatile("csrw mepc, %0" : : "r"(epc));
+	__asm volatile("csrw mstatus, %0" : : "r"(status));
 }
 
 /* ── Main loop ────────────────────────────────────────────────────────── */

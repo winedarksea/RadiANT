@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The heart-rate sensor (port/hr/) on a CH572. Build: port/ch572/README.md.
-# A product passes names from hr_sensor.c in HR_DEFINES, HR_DEVICE_NUMBER=...
+# A product passes names from hr_sensor.c in HR_DEFINES, HR_DEVICE_NUMBER=...,
+# and CH572_RESCUE_USB_MS=0 to run without a PC.
 
 cmake_minimum_required(VERSION 3.20)
 project(ch572_hr C ASM)

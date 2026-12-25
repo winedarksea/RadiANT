@@ -19,6 +19,10 @@
 
 #include "radiant_radio_simple_chip.h"
 
+#ifndef RS_FAST_DATA
+#define RS_FAST_DATA
+#endif
+
 /* A transmit this soon after a frame is a reply to it. */
 #define REPLY_WITHIN_US 2500u
 
@@ -57,8 +61,8 @@ static struct {
 
 /* ── CRC ──────────────────────────────────────────────────────────────── */
 
-/* A nibble at a time. Not const: in RAM on a chip whose flash is slow. */
-static uint16_t crc_nib[16] = {
+/* A nibble at a time. */
+static RS_FAST_DATA uint16_t crc_nib[16] = {
 	0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50A5, 0x60C6, 0x70E7,
 	0x8108, 0x9129, 0xA14A, 0xB16B, 0xC18C, 0xD1AD, 0xE1CE, 0xF1EF,
 };

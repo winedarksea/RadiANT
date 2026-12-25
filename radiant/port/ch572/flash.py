@@ -25,7 +25,8 @@ from serial.tools import list_ports
 VID, PID, SERIAL = 0x1209, 0x0001, "RADIANTCH572"
 APP_BASE, APP_MAGIC = 0x2000, b"RAPP"
 LOADER = "ok ch572 loader"
-FLASH_SIZE, SECTOR, PAGE = 0x3C000, 4096, 256
+# The last 4 KB of the 240 are not an app's: ch572_store.c.
+FLASH_SIZE, SECTOR, PAGE = 0x3B000, 4096, 256
 
 
 class Failed(Exception):

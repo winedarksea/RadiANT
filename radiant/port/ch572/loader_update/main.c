@@ -21,7 +21,8 @@
 #include "ch572_board.h"
 #include "ch572_flash.h"
 
-#define TRIAL_BASE (CH572_FLASH_SIZE - CH572_APP_BASE)
+/* Below ch572_store.c's sector, the last one. */
+#define TRIAL_BASE (CH572_FLASH_SIZE - CH572_FLASH_SECTOR - CH572_APP_BASE)
 
 extern const uint8_t new_loader[], new_loader_end[];
 

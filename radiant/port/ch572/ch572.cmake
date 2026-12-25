@@ -40,6 +40,15 @@ function(ch572_image target)
 	target_include_directories(${target} SYSTEM PRIVATE
 		${_ch572_src}/StdPeriphDriver/inc
 		${_ch572_src}/RVMSIS)
+	# CH572_RF_IN_SRAM: all of the radio library's fast code in SRAM, 1.6 KB
+	# more, for an image that must turn round faster than ANT asks.
+	set(_ld ${CH572_PORT_DIR}/ch572.ld)
+	if(CH572_RF_IN_SRAM)
+		file(READ ${_ld} _script)
+		string(REPLACE "*libCH57xRF.a:rf_ip.o(.highcode)" "" _script "${_script}")
+		set(_ld ${CMAKE_CURRENT_BINARY_DIR}/ch572.ld)
+		file(WRITE ${_ld} "${_script}")
+	endif()
 	# INT_SOFT: the SDK's plain interrupt attribute, for a mainline GCC.
 	target_compile_definitions(${target} PRIVATE INT_SOFT FREQ_SYS=100000000)
 	# RV32IMBC (datasheet); the core has no atomics, so not rv32imac.
@@ -49,7 +58,7 @@ function(ch572_image target)
 		$<$<COMPILE_LANGUAGE:C>:-std=gnu11>)
 	target_link_options(${target} PRIVATE
 		${_arch} ${_layout} -Os -nostartfiles -Wl,--gc-sections
-		-T${CH572_PORT_DIR}/ch572.ld -Wl,-Map=$<TARGET_FILE:${target}>.map
+		-T${_ld} -Wl,-Map=$<TARGET_FILE:${target}>.map
 		-Wl,--print-memory-usage)
 	set_target_properties(${target} PROPERTIES SUFFIX ".elf"
 		LINK_DEPENDS "${CH572_PORT_DIR}/ch572.ld")

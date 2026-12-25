@@ -22,6 +22,8 @@ extern struct ch572_radio_knobs ch572_radio_knobs;
 struct ch572_radio_seen {
 	uint32_t tx_done, rx, rx_crcerr, timeout;
 	uint32_t other;     /* a status with none of the four */
+	uint32_t stale;     /* a receive told twice */
+	uint32_t refused;   /* the library did not start */
 	uint32_t unasked;   /* an event after a stop, */
 	uint32_t unasked_sta; /* and the status bits of all of them */
 	uint32_t rx_tail;   /* the four bytes after the last frame */

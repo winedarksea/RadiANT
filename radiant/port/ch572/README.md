@@ -122,8 +122,7 @@ CRC is ours, in software.
 - **There is no timestamp.** A frame's time is that of the interrupt at its end,
   less its length. Replies land within 5 us of each other.
 - **The two latencies** in `radiant_radio_simple_chip.h` were set so that a
-  stock-compatible slave's request, which comes 1560 us after our frame, lands
-  in the middle of the window for it. Only their sum can be seen that way.
+  slave's request, which comes 2190 us after our frame, lands in the middle of the window for it. Only their sum can be seen that way.
 - **Memory.** 1.6 KB of the library's 3.1 KB of SRAM code (`rf_ip.o`) runs from
   flash instead. That adds a constant 18 us to a start.
 - **Speed.** Handling a request takes about 0.9 ms, from flash. With the C
@@ -140,6 +139,9 @@ It is `port/light/`, as on the PB-03F, with these differences:
   that takes a jumper from the `LED0` header pin to `PA4`.
 - **No button, and so no off mode.** The console's `p` counts as a press, and
   `p 2100` as a hold.
+- **It runs only while a PC is connected**, until it is built with
+  `-DLIGHT_DEFINES="CH572_RESCUE_USB_MS=0"`: a bench image goes to the loader
+  after 20 s without USB.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 

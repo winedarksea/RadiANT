@@ -132,12 +132,13 @@ void lb_print_radio(void)
 		     (unsigned int)r->late, (unsigned int)r->late_max_us,
 		     (unsigned int)r->engine_lost);
 	ch572_printf("aborts %u spurious %u busy %u toolate %u unasked %u windows %u frames at "
-		     "%u-%u us, replies %u time left %d us\r\n",
+		     "%u-%u us, replies %u time left %d us, stale %u refused %u\r\n",
 		     (unsigned int)r->aborts, (unsigned int)r->spurious,
 		     (unsigned int)r->arm_busy, (unsigned int)r->arm_late,
 		     (unsigned int)c->unasked, (unsigned int)r->windows,
 		     (unsigned int)r->at_min_us, (unsigned int)r->at_max_us,
-		     (unsigned int)r->replies, (int)r->reply_left_min_us);
+		     (unsigned int)r->replies, (int)r->reply_left_min_us,
+		     (unsigned int)c->stale, (unsigned int)c->refused);
 	if (f != NULL) {
 		ch572_printf("last fault: cause 0x%x pc 0x%x addr 0x%x sp 0x%x ra 0x%x\r\n",
 			     (unsigned int)f->cause, (unsigned int)f->pc, (unsigned int)f->addr,
