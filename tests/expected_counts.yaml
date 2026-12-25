@@ -208,7 +208,9 @@
 # 2026-12-25 (wip/ch572): 118, radiant.radio_simple (the shared engine for simple radios)
 # and radiant.ch572_store (its flash writer).
 # Both merged: 119.
-min_scenarios: 119
+# 2026-12-25 (wip/ch572-physics): 120, trainer.model.integer (the same suite with the
+# tick in integers, TRAINER_MODEL_INTEGER, as the CH572 builds it).
+min_scenarios: 120
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -941,7 +943,8 @@ min_scenarios: 119
 # Both merged: 35825 + 81 + 54.
 # 2026-12-25 (wip/dongle-repair): +8 in each of 16 radiant.unit builds, +2 in radiant.api.crc_repair and
 # .crc_bits: 35960 + 132. Then +2 more in each of the last two: 36092 + 4.
-min_testcases: 36096
+# 2026-12-25 (wip/ch572-physics): +19, trainer.model 15 -> 17 and trainer.model.integer 17.
+min_testcases: 36115
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1546,7 +1549,10 @@ min_cases.radiant.unit.ack_faults: 1810
 min_cases.radiant.unit.diag: 1828
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
-min_cases.trainer.model: 15
+# 2026-12-25: 17 (cassandra ch572phys): the tick against the floating-point solver, and
+# a command between two ticks. Both matter in the integer build.
+min_cases.trainer.model: 17
+min_cases.trainer.model.integer: 17
 # radiant.lp_clock (power plan pass B2): the low-power timebase arithmetic,
 # 31 unit cases and seven 100 000-cycle drift simulations (three of them
 # negative controls).

@@ -306,6 +306,139 @@ ZTEST(trainer_model, test_a_late_tick_credits_the_time_that_passed)
 	zassert_equal(200u, t.inst_power_w);
 }
 
+/*
+ * The tick against the floating-point solver, which this image has whatever the
+ * tick uses. In trainer.model the two are the same code; trainer.model.integer
+ * builds the tick in integers (TRAINER_MODEL_INTEGER), and there this is what
+ * keeps the second copy of the equations equal to the first.
+ */
+static struct {
+	uint32_t n;
+	uint32_t differ;       /* speeds that are not equal */
+	uint32_t max_mm_s;
+	float    max_n;
+} diff;
+
+static void tick_and_compare(struct trainer_model *m)
+{
+	float    power = (m->mode == TRAINER_MODE_ERG) ? (float)m->target_power_qw * 0.25f
+						       : (float)m->rider_power_w;
+	float    speed = trainer_model_solve_speed(m, power);
+	uint32_t want = (uint32_t)(speed * 1000.0f + 0.5f);
+	uint32_t mm_s;
+	float    n;
+
+	trainer_model_tick(m, 250u);
+	mm_s = (m->speed_mm_s > want) ? m->speed_mm_s - want : want - m->speed_mm_s;
+	n = fabs_f(m->resistance_n - trainer_model_resistance_n(m, speed));
+	zassert_true(mm_s <= 1u,
+		     "mode %d grade %d crr %u wind %d c %u draft %u mass %u/%u brake %u, "
+		     "%d mW: %u mm/s, not %u",
+		     (int)m->mode, (int)m->grade_centi_pct, m->crr_5e5, m->wind_speed_kph,
+		     m->wind_coeff_centi, m->drafting_centi, m->user_weight_10g,
+		     m->bike_weight_50g, m->resistance_half_pct, (int)(power * 1000.0f),
+		     m->speed_mm_s, want);
+	diff.n++;
+	diff.differ += (mm_s != 0u);
+	diff.max_mm_s = MAX(diff.max_mm_s, mm_s);
+	diff.max_n = MAX(diff.max_n, n);
+}
+
+static void set_road(struct trainer_model *m, int32_t grade, int16_t wind, uint8_t coeff,
+		     uint8_t drafting, uint8_t crr)
+{
+	const struct radiant_profile_fec_cmd_wind_resistance w = {
+		.coefficient_centi = coeff,
+		.coefficient_valid = true,
+		.wind_speed_kph = wind,
+		.wind_speed_valid = true,
+		.drafting_centi = drafting,
+		.drafting_valid = true,
+	};
+	const struct radiant_profile_fec_cmd_track_resistance t = {
+		.grade_centi_pct = grade,
+		.grade_valid = true,
+		.rolling_resistance = crr,
+		.rolling_resistance_valid = true,
+	};
+
+	trainer_model_wind(m, &w);
+	trainer_model_track(m, &t);
+}
+
+ZTEST(trainer_model, test_the_tick_agrees_with_the_floating_point_solver)
+{
+	static const int32_t  grade[] = {-20000, -4000, -1500, -1000, -300, -41, -40, -39,
+					 -1,     0,     1,     50,    400,  1200, 2500, 20000};
+	static const int16_t  wind[] = {-127, -60, -36, -7, 0, 1, 20, 90, 127};
+	static const uint16_t power_w[] = {0, 1, 2, 25, 100, 200, 333, 1000, 2500, 16383, 65535};
+	static const struct {
+		uint16_t user_10g, bike_50g;
+		uint8_t  coeff, drafting, crr;
+	} rider[] = {
+		{7500, 200, 51, 100, 80},     /* the defaults */
+		{4000, 100, 20, 50, 20},
+		{12000, 400, 60, 100, 160},
+		{65534, 1000, 186, 100, 254}, /* the largest of each */
+		{0, 0, 1, 1, 0},              /* and the smallest */
+	};
+	struct trainer_model m;
+
+	memset(&diff, 0, sizeof(diff));
+	trainer_model_init(&m);
+	for (size_t r = 0; r < ARRAY_SIZE(rider); r++) {
+		m.user_weight_10g = rider[r].user_10g;
+		m.bike_weight_50g = rider[r].bike_50g;
+		for (size_t g = 0; g < ARRAY_SIZE(grade); g++) {
+			for (size_t w = 0; w < ARRAY_SIZE(wind); w++) {
+				for (size_t p = 0; p < ARRAY_SIZE(power_w); p++) {
+					set_road(&m, grade[g], wind[w], rider[r].coeff,
+						 rider[r].drafting, rider[r].crr);
+					trainer_model_set_rider(&m, power_w[p], 90u);
+					tick_and_compare(&m);
+					trainer_model_target_power(
+						&m, (uint16_t)(power_w[p] * 4u + 1u));
+					tick_and_compare(&m);
+					trainer_model_basic_resistance(
+						&m, (uint8_t)((g * 200u) /
+							      (ARRAY_SIZE(grade) - 1u)));
+					tick_and_compare(&m);
+				}
+			}
+		}
+	}
+	TC_PRINT("%u solutions, %u differ, by at most %u mm/s; resistance by %d mN\n", diff.n,
+		 diff.differ, diff.max_mm_s, (int)(diff.max_n * 1000.0f));
+}
+
+/* A command between two ticks changes nothing that is published until the next
+ * tick, and that one has all of it and nothing of the road before. */
+ZTEST(trainer_model, test_a_command_waits_for_the_next_tick_and_is_whole_there)
+{
+	struct trainer_model m;
+	uint32_t             before;
+
+	trainer_model_init(&m);
+	for (uint32_t i = 0u; i < 1000u; i++) {
+		tick_and_compare(&m);
+		before = m.speed_mm_s;
+		switch (i % 3u) {
+		case 0u:
+			set_road(&m, (int32_t)((i * 37u) % 3000u) - 1500,
+				 (int16_t)((i * 11u) % 80u) - 40, 51u, 100u, 80u);
+			break;
+		case 1u:
+			trainer_model_target_power(&m, (uint16_t)((i * 53u) % 4000u));
+			break;
+		default:
+			trainer_model_basic_resistance(&m, (uint8_t)(i % 201u));
+			break;
+		}
+		zassert_equal(before, m.speed_mm_s);
+		zassert_equal((i + 1u) * 250u, m.elapsed_ms);
+	}
+}
+
 /* ── The fault model ────────────────────────────────────────────────────── */
 
 #define DRAWS 10000u

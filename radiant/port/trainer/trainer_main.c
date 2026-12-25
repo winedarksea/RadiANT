@@ -58,10 +58,12 @@
 #ifndef TRAINER_TX_POWER_LEVEL
 #define TRAINER_TX_POWER_LEVEL 3u
 #endif
-/* The model is solved in software floating point. It waits until the radio is
- * this long free, or a command would be acknowledged late. */
+/* The model's tick waits until the radio is this long free, or a command would
+ * be acknowledged late. A chip without an FPU builds the model in integers
+ * (TRAINER_MODEL_INTEGER, trainer_model.h): in software floating point one tick
+ * is 30 ms at 100 MHz. */
 #ifndef TRAINER_MODEL_US
-#define TRAINER_MODEL_US 20000u
+#define TRAINER_MODEL_US 1000u
 #endif
 
 /* An ANT+ controller that has said nothing for this long has gone. */

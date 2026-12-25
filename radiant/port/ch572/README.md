@@ -145,9 +145,11 @@ simulated road over ANT+ FE-C, each answered with page 71. Its console sets the
 rider: `w <watts>`, `c <cadence>`, and `x` and `r` for the trainer's own stop and
 reset buttons.
 
-**The physics model is slow here**, because the chip computes floating point in
-software: 13 ms with 16 halvings of the speed, 30 ms with the 40 the Nordic build
-uses. It runs only when the radio is free for 20 ms.
+**The physics model runs in integers here** (`TRAINER_MODEL_INTEGER`), because the
+chip computes floating point in software: the Nordic build's solver takes 30 ms on
+it. The integer one is estimated at under 0.5 ms, not yet measured (`s` prints the
+longest tick), and its speed is within 1 mm/s of the other's. It runs only when the
+radio is free for 1 ms.
 
 ## BLE, a spike
 

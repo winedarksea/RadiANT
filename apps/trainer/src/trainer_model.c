@@ -156,10 +156,70 @@ float trainer_model_solve_speed(const struct trainer_model *m, float power_w)
 	return hi;
 }
 
+#if defined(TRAINER_MODEL_INTEGER)
+/*
+ * trainer_model_resistance_n() and trainer_model_solve_speed() in integers, for
+ * a chip without an FPU: the two must say the same, and tests/model's
+ * trainer.model.integer compares them.
+ *
+ * The force unit is 1 N / 6.48e12, in which every coefficient is a whole
+ * number and the wind's is 1. The speed unit is 0.5 mm/s.
+ */
+static uint64_t resistance_units(const struct trainer_model *m, int64_t still,
+				 uint32_t half_mm_s)
+{
+	/* m/s x 18000: 1 km/h is 5000. */
+	int32_t rel = (int32_t)(9u * half_mm_s) + 5000 * m->wind_speed_kph;
+	int64_t total = still + (int64_t)rel * (rel < 0 ? -rel : rel) *
+					(m->wind_coeff_centi * m->drafting_centi);
+
+	return (total < 0) ? 0u : (uint64_t)total;
+}
+
+/* Sets speed_mm_s and resistance_n for a power in 0.25 W. */
+static void solve_integer(struct trainer_model *m, uint32_t power_qw)
+{
+	/* 0.25 W in force x speed units, less the 16 bits both sides drop. */
+	uint64_t power = power_qw * (3240000000000000ull >> 16);
+	uint32_t mass_10g = m->user_weight_10g + 5u * m->bike_weight_50g;
+	int32_t slope = m->crr_5e5; /* 5e-5 */
+	int64_t still;              /* the terms that do not depend on speed */
+	uint32_t lo = 0u;
+	uint32_t hi = (uint32_t)TRAINER_SPEED_MAX_MS * 1000u;
+
+	if (m->mode != TRAINER_MODE_BASIC) {
+		slope += 2 * m->grade_centi_pct;
+	}
+	still = (int64_t)(mass_10g * 981u) * slope * 32400;
+	if (m->mode == TRAINER_MODE_BASIC) {
+		still += m->resistance_half_pct *
+			 (TRAINER_MAX_RESISTANCE_N * 32400000000ll);
+	}
+
+	/* The lowest mm/s whose upper edge, half a unit above it, takes the
+	 * power: the solution, rounded. */
+	while (lo < hi) {
+		uint32_t mid = (lo + hi) / 2u;
+		uint32_t edge = 2u * mid + 1u;
+
+		if ((resistance_units(m, still, edge) >> 16) * edge < power) {
+			lo = mid + 1u;
+		} else {
+			hi = mid;
+		}
+	}
+	m->speed_mm_s = hi;
+	m->resistance_n = (float)(uint32_t)(resistance_units(m, still, 2u * hi) >> 28) *
+			  (float)(268435456.0 / 6.48e12);
+}
+#endif
+
 void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms)
 {
 	float power;
+#if !defined(TRAINER_MODEL_INTEGER)
 	float speed;
+#endif
 
 	m->erg_speed_low = false;
 
@@ -174,9 +234,13 @@ void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms)
 		power = (float)m->rider_power_w;
 	}
 
+#if defined(TRAINER_MODEL_INTEGER)
+	solve_integer(m, (uint32_t)(power * 4.0f));
+#else
 	speed = trainer_model_solve_speed(m, power);
 	m->speed_mm_s = (uint32_t)(speed * 1000.0f + 0.5f);
 	m->resistance_n = trainer_model_resistance_n(m, speed);
+#endif
 	m->power_w = (uint16_t)(power + 0.5f);
 
 	/* Page 25's event count and accumulated power advance in the device's

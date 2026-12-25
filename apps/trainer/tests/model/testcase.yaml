@@ -15,3 +15,13 @@ tests:
       - native_sim
     integration_platforms:
       - native_sim
+  trainer.model.integer:
+    extra_args:
+      - TRAINER_MODEL_INTEGER=y
+    tags:
+      - radiant
+      - trainer
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
