@@ -200,8 +200,9 @@ struct radiant_api_stats {
 	/*
 	 * CRC failures on a tracked window recovered by flipping one bit back
 	 * (CONFIG_RADIANT_CRC_REPAIR). Kept apart from a clean receive:
-	 * about 1 in 341 unrepairable frames hits a valid syndrome by chance
-	 * and gets "repaired" wrong, so at full signal this must be zero.
+	 * three wrong bits hit a valid syndrome by chance 1 time in 138 and
+	 * get "repaired" wrong, unless a check below refuses it, so at full
+	 * signal this must be zero.
 	 * Counted only when the repaired frame reaches the host queue: one the
 	 * security policy guard holds or drops, or a full queue refuses, is not.
 	 */
@@ -223,6 +224,13 @@ struct radiant_api_stats {
 	 * different evidence (frame structure vs. payload meaning).
 	 */
 	uint32_t crc_repair_implausible;
+	/*
+	 * Repairs refused because the payload does not agree with what the
+	 * channel's clean frames held still, or there is too little to compare
+	 * (radiant_crc_repair_agrees()). Mostly good repairs that nothing could
+	 * vouch for, and the few wrong ones among them.
+	 */
+	uint32_t crc_repair_unproven;
 	/*
 	 * Clean tracked frames dropped because body byte 0 (the transmission
 	 * type) differs from the channel's non-zero configured or acquired one:

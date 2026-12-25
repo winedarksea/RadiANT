@@ -156,8 +156,8 @@ int radiant_crc_repair(enum radiant_frame_cfg cfg, const uint8_t *addr,
 	uint16_t byte_from_end;
 	uint16_t bit_in_byte;
 
-	/* TRACKING ONLY, decided here and not by the caller: the 1-in-341
-	 * false-accept rate is tolerable after a full 5-byte address match but
+	/* TRACKING ONLY, decided here and not by the caller: the false-accept
+	 * rate (1 in 138 for three wrong bits) is tolerable after a full 5-byte address match but
 	 * not against noise-triggered 3-byte matches - see the header. */
 	if (cfg != RADIANT_FRAME_CFG_TRACKING) {
 		return RADIANT_CRC_REPAIR_EINVAL;
@@ -206,4 +206,153 @@ int radiant_crc_repair(enum radiant_frame_cfg cfg, const uint8_t *addr,
 
 	body[body_len - 1u - byte_from_end] ^= (uint8_t)(1u << bit_in_byte);
 	return RADIANT_CRC_REPAIR_BODY;
+}
+
+/* ---------------------------------------------------------------------------
+ * The payload history (the rule is in the header)
+ * ---------------------------------------------------------------------------
+ */
+
+#define PAGE_MASK 0x7Fu /* byte 0 without the bit some profiles toggle */
+#define HELD_MAX  15u   /* a nibble */
+
+/* Byte i as it is compared. */
+static uint8_t hist_byte(const uint8_t *payload, unsigned int i)
+{
+	return (i == 0u) ? (uint8_t)(payload[0] & PAGE_MASK) : payload[i];
+}
+
+static uint32_t hist_held(const struct radiant_crc_repair_page *p, unsigned int i)
+{
+	return (p->held >> (4u * i)) & HELD_MAX;
+}
+
+/* The index of the channel's page `payload` is on, or RADIANT_CRC_REPAIR_PAGES.
+ * Runs for every clean tracked frame, in the radio callback, so it does nothing
+ * else. */
+static unsigned int
+hist_find(const struct radiant_crc_repair_history *h, uint8_t channel,
+	  const uint8_t *payload)
+{
+	uint8_t      page = hist_byte(payload, 0u);
+	unsigned int i;
+
+	for (i = 0u; i < RADIANT_CRC_REPAIR_PAGES; i++) {
+		if (h->page[i].owner == (uint8_t)(channel + 1u) &&
+		    h->page[i].last[0] == page) {
+			break;
+		}
+	}
+	return i;
+}
+
+/* An entry for a new page: the channel's own least recently heard one if it has
+ * its share, else a free one, else the table's least recently heard. */
+static struct radiant_crc_repair_page *
+hist_claim(struct radiant_crc_repair_history *h, uint8_t channel)
+{
+	unsigned int n_mine = 0u;
+	unsigned int mine = 0u;
+	unsigned int any = 0u;
+	uint32_t     mine_age = 0u;
+	uint32_t     any_age = 0u;
+	unsigned int i;
+
+	for (i = 0u; i < RADIANT_CRC_REPAIR_PAGES; i++) {
+		/* + 1 so that every entry beats the 0 above; a free one is older
+		 * than any. */
+		uint32_t age = (h->page[i].owner == 0u)
+				       ? UINT32_MAX
+				       : (uint32_t)(uint16_t)(h->clock - h->page[i].heard) + 1u;
+
+		if (age > any_age) {
+			any = i;
+			any_age = age;
+		}
+		if (h->page[i].owner == (uint8_t)(channel + 1u)) {
+			n_mine++;
+			if (age > mine_age) {
+				mine = i;
+				mine_age = age;
+			}
+		}
+	}
+	return &h->page[(n_mine >= RADIANT_CRC_REPAIR_CHAN_PAGES) ? mine : any];
+}
+
+void radiant_crc_repair_note(struct radiant_crc_repair_history *h, uint8_t channel,
+			     const uint8_t *payload, uint8_t len)
+{
+	struct radiant_crc_repair_page *p;
+	uint32_t     held = 0u;
+	unsigned int i;
+
+	if (h == NULL || payload == NULL || len != RADIANT_CRC_REPAIR_PAYLOAD_LEN) {
+		return;
+	}
+
+	h->clock++;
+	i = hist_find(h, channel, payload);
+	if (i < RADIANT_CRC_REPAIR_PAGES) {
+		p = &h->page[i];
+	} else {
+		p = hist_claim(h, channel);
+		p->owner = (uint8_t)(channel + 1u);
+		p->held = 0u; /* whatever was here counts for nothing */
+	}
+	for (i = 0u; i < RADIANT_CRC_REPAIR_PAYLOAD_LEN; i++) {
+		uint8_t  b = hist_byte(payload, i);
+		uint32_t k = hist_held(p, i);
+
+		if (k == 0u || b != p->last[i]) {
+			k = 1u;
+		} else if (k < HELD_MAX) {
+			k++;
+		}
+		p->last[i] = b;
+		held |= k << (4u * i);
+	}
+	p->held = held;
+	p->heard = h->clock;
+}
+
+bool radiant_crc_repair_agrees(const struct radiant_crc_repair_history *h,
+			       uint8_t channel, const uint8_t *payload, uint8_t len)
+{
+	const struct radiant_crc_repair_page *p;
+	unsigned int still = 0u; /* bytes that held their value, and still do */
+	bool same = true;        /* the last clean payload of this page again */
+	unsigned int i;
+
+	if (h == NULL || payload == NULL || len != RADIANT_CRC_REPAIR_PAYLOAD_LEN) {
+		return false;
+	}
+	i = hist_find(h, channel, payload);
+	if (i >= RADIANT_CRC_REPAIR_PAGES) {
+		return false;
+	}
+	p = &h->page[i];
+	for (i = 0u; i < RADIANT_CRC_REPAIR_PAYLOAD_LEN; i++) {
+		bool held = hist_held(p, i) >= RADIANT_CRC_REPAIR_STILL_FRAMES;
+
+		if (hist_byte(payload, i) == p->last[i]) {
+			still += held ? 1u : 0u;
+		} else if (held) {
+			return false;
+		} else {
+			same = false;
+		}
+	}
+	return same || still >= RADIANT_CRC_REPAIR_STILL_BYTES;
+}
+
+void radiant_crc_repair_forget(struct radiant_crc_repair_history *h, uint8_t channel)
+{
+	unsigned int i;
+
+	for (i = 0u; h != NULL && i < RADIANT_CRC_REPAIR_PAGES; i++) {
+		if (h->page[i].owner == (uint8_t)(channel + 1u)) {
+			h->page[i].owner = 0u;
+		}
+	}
 }

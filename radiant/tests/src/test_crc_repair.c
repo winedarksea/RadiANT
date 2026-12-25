@@ -317,8 +317,9 @@ ZTEST(radiant_crc_repair, test_three_bit_errors_collide_at_the_predicted_rate)
 	/*
 	 * The false-accept rate, measured rather than asserted: odd-weight
 	 * errors CAN collide with a single-bit syndrome (both have odd
-	 * popcount). 96 valid entries over 32768 odd-popcount syndromes gives
-	 * ~1 in 341 - the number RADIANT_CRC_REPAIR's help text promises.
+	 * popcount). Over body and CRC bits it is 1 in 138, the number
+	 * RADIANT_CRC_REPAIR's help text gives; three wrong BODY bits, as here,
+	 * come out near that.
 	 *
 	 * Subsampled with a fixed stride (80 choose 3 = 82160, too slow for
 	 * this suite's console budget); fixed rather than random so the test
@@ -667,4 +668,252 @@ ZTEST(radiant_crc_repair, test_an_event_that_carries_no_crc_says_so)
 
 	zassert_false(last_has_crc_rx, NULL);
 	zassert_equal(0u, last_crc_rx, NULL);
+}
+
+/* ---------------------------------------------------------------------------
+ * The payload history (radiant_crc_repair_agrees())
+ * ---------------------------------------------------------------------------
+ */
+
+#define STILL RADIANT_CRC_REPAIR_STILL_FRAMES
+
+static struct radiant_crc_repair_history hist;
+
+static void note(uint8_t ch, const uint8_t *p)
+{
+	radiant_crc_repair_note(&hist, ch, p, 8u);
+}
+
+static bool agrees(uint8_t ch, const uint8_t *p)
+{
+	return radiant_crc_repair_agrees(&hist, ch, p, 8u);
+}
+
+/* Frame `n` of a heart-rate strap: page 0 with its toggle, a beat a frame. */
+static void hr_page0(unsigned int n, uint8_t *p)
+{
+	static const uint8_t still[4] = { 0x00u, 0xFFu, 0xFFu, 0xFFu };
+	uint16_t t = (uint16_t)(n * 853u);
+
+	memcpy(p, still, 4u);
+	p[0] = ((n / 4u) & 1u) ? 0x80u : 0x00u;
+	p[4] = (uint8_t)t;
+	p[5] = (uint8_t)(t >> 8);
+	p[6] = (uint8_t)n;
+	p[7] = (uint8_t)(70u + (n & 1u));
+}
+
+/* The two wrong frames the study recorded: heard with three wrong bits each,
+ * and sent. Type, transmission type, control, d0..d7, CRC; device 12345. */
+ZTEST(radiant_crc_repair, test_the_two_recorded_wrong_repairs_are_refused)
+{
+	static const uint8_t heard[2][13] = {
+		{ 0x78, 0x05, 0x0A, 0x00, 0xBB, 0xF7, 0xFF, 0x00, 0x3E, 0x9F, 0x78, 0x31, 0xC5 },
+		{ 0x78, 0x05, 0x0A, 0x00, 0xFD, 0xDF, 0xFD, 0x91, 0x77, 0x45, 0x78, 0xF8, 0x3E },
+	};
+	static const uint8_t sent[2][8] = {
+		{ 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x3E, 0x9F, 0x78 },
+		{ 0x00, 0xFF, 0xFF, 0xFF, 0x91, 0x77, 0x45, 0x78 },
+	};
+	static const uint8_t addr[5] = { 0xA6, 0xC5, 0x39, 0x30, 0x78 };
+	unsigned int i;
+	unsigned int n;
+
+	for (i = 0u; i < 2u; i++) {
+		uint8_t body[10];
+		uint8_t p[8];
+
+		memset(&hist, 0, sizeof(hist));
+		for (n = 0u; n < STILL; n++) {
+			memcpy(p, sent[i], 8u);
+			p[5] = (uint8_t)(p[5] - 2u * (STILL - n)); /* beat time */
+			p[6] = (uint8_t)(p[6] - (STILL - n));      /* beat count */
+			note(0u, p);
+		}
+		memcpy(body, &heard[i][1], sizeof(body));
+		zassert_equal(RADIANT_CRC_REPAIR_BODY,
+			      radiant_crc_repair(RADIANT_FRAME_CFG_TRACKING, addr, 5u,
+						 body, 10u,
+						 ((uint32_t)heard[i][11] << 8) | heard[i][12]),
+			      "setup: frame %u no longer looks like one bit", i);
+		zassert_true(memcmp(&body[2], sent[i], 8u) != 0);
+		zassert_false(agrees(0u, &body[2]), "frame %u", i);
+		zassert_true(agrees(0u, sent[i]), "frame %u as sent", i);
+	}
+}
+
+ZTEST(radiant_crc_repair, test_one_flipped_still_bit_is_refused_and_moving_data_kept)
+{
+	uint8_t p[8];
+	unsigned int n;
+	unsigned int bit;
+
+	memset(&hist, 0, sizeof(hist));
+	for (n = 0u; n < 40u; n++) {
+		hr_page0(n, p);
+		note(3u, p);
+	}
+	hr_page0(n, p);
+	zassert_true(agrees(3u, p), "the next frame, as sent");
+	/* Bytes 0-3 hold still; byte 0's top bit is a toggle and is not judged. */
+	for (bit = 1u; bit < 32u; bit++) {
+		p[bit / 8u] ^= (uint8_t)(0x80u >> (bit % 8u));
+		zassert_false(agrees(3u, p), "bit %u", bit);
+		p[bit / 8u] ^= (uint8_t)(0x80u >> (bit % 8u));
+	}
+	zassert_false(agrees(2u, p), "another channel's history was used");
+}
+
+/* A new page or a new channel is trusted only for the payload it last sent,
+ * until STILL frames have shown what stands still. */
+ZTEST(radiant_crc_repair, test_too_little_history_is_refused)
+{
+	uint8_t p[8];
+	uint8_t next[8];
+	unsigned int n;
+
+	memset(&hist, 0, sizeof(hist));
+	hr_page0(0u, p);
+	zassert_false(agrees(0u, p), "nothing heard yet");
+	for (n = 0u; n < STILL + 2u; n++) {
+		hr_page0(n, p);
+		zassert_equal(n >= STILL, agrees(0u, p), "frame %u", n);
+		note(0u, p);
+		zassert_true(agrees(0u, p), "the same payload again, frame %u", n);
+	}
+	hr_page0(n, next);
+	next[0] = 0x02u;
+	zassert_false(agrees(0u, next), "a page never heard");
+	zassert_false(radiant_crc_repair_agrees(&hist, 0u, p, 7u));
+	zassert_false(radiant_crc_repair_agrees(NULL, 0u, p, 8u));
+	zassert_false(radiant_crc_repair_agrees(&hist, 0u, NULL, 8u));
+}
+
+/* Pages that alternate every frame, with nothing in common: each is compared
+ * with itself. A trainer's 0x19 and 0x10, and page 0x50 once a round. */
+ZTEST(radiant_crc_repair, test_rotating_pages_keep_their_repairs)
+{
+	uint8_t a[8] = { 0x19, 0x00, 0xFF, 0x00, 0x00, 0x72, 0x00, 0x30 };
+	uint8_t b[8] = { 0x10, 0x19, 0x00, 0x00, 0x00, 0x1B, 0xFF, 0x3C };
+	uint8_t c[8] = { 0x50, 0xFF, 0xFF, 0x01, 0x59, 0x00, 0x7F, 0x0C };
+	unsigned int n;
+
+	memset(&hist, 0, sizeof(hist));
+	for (n = 0u; n < 200u; n++) {
+		a[1] = (uint8_t)n;
+		a[3] = (uint8_t)(n * 37u);
+		a[4] = (uint8_t)((n * 37u) >> 8);
+		b[2] = (uint8_t)(n * 5u);
+		b[3] = (uint8_t)(n * 3u);
+		b[4] = (uint8_t)(n * 71u);
+		zassert_equal(n >= STILL, agrees(0u, a), "0x19, round %u", n);
+		zassert_equal(n >= STILL, agrees(0u, b), "0x10, round %u", n);
+		note(0u, a);
+		note(0u, b);
+		if ((n % 32u) == 31u) {
+			zassert_equal(n > 32u, agrees(0u, c), "0x50, round %u", n);
+			note(0u, c);
+		}
+	}
+	/* One page's bytes under the other's number. */
+	b[0] = 0x19u;
+	zassert_false(agrees(0u, b));
+}
+
+/* Nothing holds still, so nothing is vouched for: random data, and random data
+ * behind a page number. */
+ZTEST(radiant_crc_repair, test_encrypted_payloads_are_refused)
+{
+	uint32_t rng = 20261225u;
+	uint8_t p[8];
+	unsigned int clear;
+	unsigned int n;
+	unsigned int i;
+
+	for (clear = 0u; clear < 2u; clear++) {
+		memset(&hist, 0, sizeof(hist));
+		for (n = 0u; n < 2000u; n++) {
+			for (i = 0u; i < 8u; i++) {
+				rng = rng * 1664525u + 1013904223u;
+				p[i] = (uint8_t)(rng >> 24);
+			}
+			if (clear != 0u) {
+				p[0] = 0x16u;
+			}
+			zassert_false(agrees(0u, p), "frame %u", n);
+			note(0u, p);
+		}
+	}
+}
+
+ZTEST(radiant_crc_repair, test_forgetting_a_channel_leaves_the_others)
+{
+	uint8_t p[8];
+	unsigned int n;
+
+	memset(&hist, 0, sizeof(hist));
+	for (n = 0u; n < 20u; n++) {
+		hr_page0(n, p);
+		note(0u, p);
+		note(31u, p);
+	}
+	radiant_crc_repair_forget(&hist, 0u);
+	radiant_crc_repair_forget(NULL, 0u);
+	zassert_false(agrees(0u, p));
+	zassert_true(agrees(31u, p));
+	/* And starts from nothing, not from what the entry held. */
+	hr_page0(20u, p);
+	note(0u, p);
+	hr_page0(21u, p);
+	zassert_false(agrees(0u, p));
+	zassert_true(agrees(31u, p));
+}
+
+/* A channel whose byte 0 is random takes its share of the table and no more:
+ * the pages of others stay, across a wrap of the table's clock too. */
+ZTEST(radiant_crc_repair, test_a_random_channel_does_not_push_out_the_others)
+{
+	uint8_t p[8];
+	uint8_t junk[8] = { 0u };
+	unsigned int n;
+	unsigned int i;
+	unsigned int mine = 0u;
+
+	memset(&hist, 0, sizeof(hist));
+	hist.clock = 65000u;
+	for (n = 0u; n < 400u; n++) {
+		hr_page0(n, p);
+		if (n >= STILL) {
+			zassert_true(agrees(1u, p), "frame %u", n);
+		}
+		note(1u, p);
+		for (i = 0u; i < 5u; i++) {
+			junk[0] = (uint8_t)(n * 5u + i);
+			note(0u, junk);
+		}
+	}
+	for (i = 0u; i < RADIANT_CRC_REPAIR_PAGES; i++) {
+		mine += (hist.page[i].owner == 1u) ? 1u : 0u;
+	}
+	zassert_equal(RADIANT_CRC_REPAIR_CHAN_PAGES, mine);
+}
+
+/* More pages than the table holds: the oldest gives way, nothing breaks. */
+ZTEST(radiant_crc_repair, test_a_full_table_gives_up_the_oldest_page)
+{
+	uint8_t p[8] = { 0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u };
+	uint8_t ch;
+
+	memset(&hist, 0, sizeof(hist));
+	for (ch = 0u; ch < 32u; ch++) {
+		note(ch, p);
+	}
+	zassert_true(agrees(0u, p));
+	note(0u, p);          /* now channel 1's is the oldest */
+	p[0] = 1u;
+	note(0u, p);
+	p[0] = 0u;
+	zassert_true(agrees(0u, p));
+	zassert_false(agrees(1u, p));
+	zassert_true(agrees(2u, p));
 }

@@ -5458,6 +5458,26 @@ static void air_one_bit_off(uint16_t dev, uint8_t ctrl)
 	air_one_bit_off_tt(dev, ctrl, 5u);
 }
 
+static radiant_time_t air_clean_tt(uint16_t dev, uint8_t dev_type, uint8_t ctrl,
+				   uint8_t trans_type);
+static void drop_to_search(uint8_t ch);
+
+/* Tracking `dev`, and its payload heard clean once: a repaired frame with the
+ * same payload is then vouched for (radiant_crc_repair_agrees()). */
+static void acquire_and_learn_of_type(uint8_t type, uint16_t *dev)
+{
+	open_and_acquire_slave_of_type(type, dev);
+	run_housekeeping();
+	(void)air_clean_tt(*dev, 0x0Bu, RADIANT_CTRL_BROADCAST, 5u);
+	run_housekeeping();
+}
+
+static void acquire_and_learn(uint16_t *dev)
+{
+	acquire_and_learn_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
+				  dev);
+}
+
 /*
  * The one BROADCAST_DATA in the log, or NULL if there is not exactly one.
  * data[0] is the channel and data[1..8] the payload.
@@ -5495,8 +5515,7 @@ static void test_a_repaired_broadcast_reaches_the_host_run(void)
 	uint32_t dropped;
 	uint32_t posted;
 
-	open_and_acquire_slave(&dev);
-	run_housekeeping();
+	acquire_and_learn(&dev);
 	clear_msglog();
 
 	repaired = s->crc_repaired;
@@ -5560,8 +5579,7 @@ ZTEST(api, test_a_refuted_repair_is_not_delivered)
 
 	api_long_match();
 
-	open_and_acquire_slave(&dev);
-	run_housekeeping();
+	acquire_and_learn(&dev);
 	clear_msglog();
 
 	repaired = s->crc_repaired;
@@ -5604,8 +5622,7 @@ ZTEST(api, test_a_repaired_acknowledged_frame_is_neither_acked_nor_delivered)
 
 	api_long_match();
 
-	open_and_acquire_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, &dev);
-	run_housekeeping();
+	acquire_and_learn_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, &dev);
 
 	/* Control: a broadcast one bit off is repaired. */
 	repaired = s->crc_repaired;
@@ -5628,6 +5645,89 @@ ZTEST(api, test_a_repaired_acknowledged_frame_is_neither_acked_nor_delivered)
 		      "a repaired acknowledged frame reached the host");
 	zassert_equal(refuted + 1u, s->crc_repair_refuted,
 		      "the refusal was not counted");
+
+	end_of_test();
+}
+
+/*
+ * A repair nothing vouches for is refused, and counted apart: on a channel that
+ * has heard no clean frame since it acquired, and again after a close and a new
+ * open, whatever it had learned. A repaired frame does not vouch for itself:
+ * the second one is refused as the first was.
+ */
+ZTEST(api, test_a_repair_without_a_clean_frame_to_compare_is_refused)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	uint16_t dev;
+	uint32_t repaired = s->crc_repaired;
+	uint32_t unproven = s->crc_repair_unproven;
+	uint32_t missed;
+
+	api_long_match();
+
+	open_and_acquire_slave(&dev);
+	run_housekeeping();
+	clear_msglog();
+	missed = s->slots_missed;
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	run_housekeeping();
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(unproven + 2u, s->crc_repair_unproven);
+	zassert_equal(repaired, s->crc_repaired);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "a refused repair reached the host");
+	run_housekeeping();
+	zassert_true(s->slots_missed > missed, "a refused repair counted as heard");
+
+	/* Vouched for, once heard clean. */
+	(void)air_clean_tt(dev, 0x0Bu, RADIANT_CTRL_BROADCAST, 5u);
+	run_housekeeping();
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(repaired + 1u, s->crc_repaired);
+
+	/* The same sensor again after a close: nothing is left of it. */
+	zassert_ok(radiant_ant_channel_close(CH));
+	run_housekeeping();
+	zassert_ok(radiant_ant_channel_unassign(CH));
+	open_and_acquire_slave(&dev);
+	run_housekeeping();
+	unproven = s->crc_repair_unproven;
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(unproven + 1u, s->crc_repair_unproven,
+		      "the history outlived the channel");
+	zassert_equal(repaired + 1u, s->crc_repaired);
+
+	end_of_test();
+}
+
+/* The same after a loss: the channel went back to search and found its sensor
+ * again, which may be another one with that number. */
+ZTEST(api, test_a_repair_after_a_loss_has_nothing_to_compare)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	const struct fake_radio_arm    *w;
+	uint16_t dev;
+	uint32_t repaired;
+	uint32_t unproven;
+
+	api_long_match();
+
+	acquire_and_learn(&dev);
+	repaired = s->crc_repaired;
+	unproven = s->crc_repair_unproven;
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(repaired + 1u, s->crc_repaired, "control: not repaired");
+
+	drop_to_search(CH);
+	w = armed_search_window();
+	air_device(w, 0u, 0x0500u, 0x0Bu, 1000u, &dev);
+	fake_radio_advance_past_close(w->t_close);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
+	run_housekeeping();
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(repaired + 1u, s->crc_repaired);
+	zassert_equal(unproven + 1u, s->crc_repair_unproven);
 
 	end_of_test();
 }
@@ -5911,8 +6011,7 @@ ZTEST(api, test_a_bad_frame_after_a_repaired_one_keeps_the_window_heard)
 
 	api_long_match();
 
-	open_and_acquire_slave(&dev);
-	run_housekeeping();
+	acquire_and_learn(&dev);
 	clear_msglog();
 	if (fake_radio_is_idle()) {
 		run_housekeeping();
@@ -10495,10 +10594,10 @@ ZTEST(api, test_diag_xfer_page_reports_the_api_counters)
 	zassert_equal(st->xfer_bad_ack, diag_u32(out, RADIANT_DIAG_XFER_BAD_ACK));
 	zassert_equal(st->xfer_radio_failed,
 		      diag_u32(out, RADIANT_DIAG_XFER_RADIO_FAILED));
-	for (unsigned int f = 6u; f < RADIANT_DIAG_FIELDS; f++) {
-		zassert_equal(RADIANT_DIAG_NOT_MEASURED, diag_u32(out, f),
-			      "page 13 field %u", f);
-	}
+	zassert_equal(IS_ENABLED(CONFIG_RADIANT_CRC_REPAIR)
+			      ? st->crc_repair_unproven : RADIANT_DIAG_NOT_MEASURED,
+		      diag_u32(out, RADIANT_DIAG_XFER_CRC_REPAIR_UNPROVEN));
+	zassert_equal(RADIANT_DIAG_NOT_MEASURED, diag_u32(out, 7u));
 	end_of_test();
 }
 
@@ -10584,8 +10683,7 @@ ZTEST(api, test_diag_crc_bits_count_direction_and_syndrome_bit)
 
 	api_long_match();
 
-	open_and_acquire_slave(&dev);
-	run_housekeeping();
+	acquire_and_learn(&dev);
 	(void)build_peer_frame_for(frame, dev, RADIANT_CTRL_BROADCAST,
 				   peer_payload);
 	crc = radiant_crc16(RADIANT_CRC_INIT, frame, AIR_LEN);

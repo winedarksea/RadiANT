@@ -53,7 +53,7 @@ W <n> <setting> <outcome> <t us, hex> <13 bytes or -> <rssi> <kHz off> <carrier>
 | `C` | clean |
 | `R` | one bit repaired, and accepted |
 | `X` | CRC failed, and not by one bit |
-| `T`, `P` | repaired, then refused by the control byte or type, or by the payload check |
+| `T`, `P` | repaired, then refused by the control byte or type, or by the payload checks (since 2026-12-25 also: it does not agree with the clean frames before it) |
 | `A`, `W` | a frame with another type byte, or outside the window |
 | `U`, `N` | unheard; the window was cut short |
 
@@ -161,6 +161,9 @@ THB2 is [pvvx/THB2](https://github.com/pvvx/THB2), folder
 `radiant/tests/phy62xx_rx_bench` puts corrupted heart-rate frames through the
 repair and the payload check. CI runs 400,000 frames per row. This is 20
 million per row (2026-12-24, `RXB_MODEL_FRAMES=20000000`):
+
+That was before repaired frames had to agree with the clean ones before them
+(`radiant_crc_repair_agrees()`), so read it as the repair without that check.
 
 | Corruption | Repaired | Wrong payload accepted | Wrong heart rate accepted |
 |---|---|---|---|
