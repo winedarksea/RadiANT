@@ -177,6 +177,18 @@ static int hr_encode_requested(const struct radiant_profile_hr *hr, uint8_t page
 			       uint8_t *body)
 {
 	switch (page) {
+	/* Every page this master sends is also served on request.
+	 * An Edge 1040 asks for 0x02 and 0x03 right after pairing. */
+	case RADIANT_PROFILE_HR_PAGE_DEFAULT:
+		return radiant_profile_hr_encode_default(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_CUMULATIVE:
+		return radiant_profile_hr_encode_cumulative(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_MANUFACTURER:
+		return radiant_profile_hr_encode_manufacturer(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_PRODUCT:
+		return radiant_profile_hr_encode_product(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT:
+		return radiant_profile_hr_encode_previous_beat(hr, false, body);
 	case RADIANT_PROFILE_COMMON_PAGE_80:
 		return radiant_profile_common_80(&hr->cfg.id, body);
 	case RADIANT_PROFILE_COMMON_PAGE_81:

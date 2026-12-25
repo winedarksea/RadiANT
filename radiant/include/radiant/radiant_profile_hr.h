@@ -135,8 +135,9 @@ struct radiant_profile_hr_cfg {
 	struct radiant_profile_common_battery battery;
 
 	/*
-	 * Page 70: pages beyond 80/81/82 that this strap can send on request,
-	 * built by the node. NULL serves only 80, 81 and (when scheduled) 82.
+	 * Page 70: pages beyond 0-4 and 80/81/82 that this strap can send on
+	 * request, built by the node. NULL serves only 0-4, 80, 81 and (when
+	 * scheduled) 82.
 	 * Called with the page asked for; writes eight bytes WITHOUT the toggle
 	 * (the master adds it) and returns 0, or -ENOTSUP for a page it does
 	 * not serve. Called from the context that drives _next(), once when
@@ -283,7 +284,7 @@ void radiant_profile_hr_set_page4_byte1(struct radiant_profile_hr *hr, uint8_t v
 
 /*
  * Page 70 for this master: queue `count` broadcast copies of `page` (0 is
- * taken as 1). Served: 0x50, 0x51, 0x52 when common_82_every is set, and
+ * taken as 1). Served: 0x00-0x04, 0x50, 0x51, 0x52 when common_82_every is set, and
  * whatever cfg.request_page builds. -ENOTSUP otherwise, -EINVAL for a null
  * hr. Each copy takes one data slot in place of a page 0x04 (or the
  * background page due there, which then goes out in the next data slot's

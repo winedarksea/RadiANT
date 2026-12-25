@@ -316,6 +316,54 @@ ZTEST(radiant_profile_rd_session, test_hr_page70_returns_4a_with_toggle)
 	zassert_equal(body[0] & 0x7Fu, RADIANT_PROFILE_COMMON_PAGE_80);
 }
 
+/* What an Edge 1040 sends right after pairing: page 70 for 0x02 and 0x03, two
+ * copies each. It also asks for 0x06, 0x07 and 0x09, which are not
+ * implemented here and stay unanswered. */
+ZTEST(radiant_profile_rd_session, test_hr_page70_returns_own_pages)
+{
+	struct radiant_profile_hr hr;
+	uint8_t body[8];
+	uint8_t want[8];
+	uint8_t req[8] = {0x46u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x02u, 0x00u, 0x01u};
+
+	hr_init(&hr, NULL);
+	hr.cfg.manufacturer_id_8 = 0x21u;
+	hr.cfg.serial_upper16 = 0x4332u;
+	hr.cfg.hw_version = 0x54u;
+	hr.cfg.sw_version = 0x65u;
+	hr.cfg.model_number_8 = 0x76u;
+
+	for (uint8_t page = 0u; page <= RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT; page++) {
+		req[6] = page;
+		zassert_equal(radiant_profile_hr_handle_request(&hr, req), 0, "page %u", page);
+		for (int i = 0; i < 2; i++) {
+			bool toggle = radiant_profile_hr_toggle(&hr);
+
+			(void)radiant_profile_hr_next(&hr, 0u, body);
+			zassert_equal(body[0], page | (toggle ? 0x80u : 0u), "page %u", page);
+		}
+		if (page == RADIANT_PROFILE_HR_PAGE_MANUFACTURER) {
+			zassert_equal(radiant_profile_hr_encode_manufacturer(
+					      &hr, (body[0] & 0x80u) != 0u, want), 0);
+			zassert_mem_equal(body, want, 8);
+			zassert_equal(body[1], 0x21u);
+			zassert_equal(body[2], 0x32u);
+			zassert_equal(body[3], 0x43u);
+		}
+		if (page == RADIANT_PROFILE_HR_PAGE_PRODUCT) {
+			zassert_equal(body[1], 0x54u);
+			zassert_equal(body[2], 0x65u);
+			zassert_equal(body[3], 0x76u);
+		}
+	}
+	req[6] = 0x06u;
+	zassert_equal(radiant_profile_hr_handle_request(&hr, req), -ENOTSUP);
+	req[6] = 0x07u;
+	zassert_equal(radiant_profile_hr_handle_request(&hr, req), -ENOTSUP);
+	req[6] = 0x09u;
+	zassert_equal(radiant_profile_hr_handle_request(&hr, req), -ENOTSUP);
+}
+
 ZTEST(radiant_profile_rd_session, test_hr_request_keeps_background_cadence)
 {
 	struct radiant_profile_hr hr;
