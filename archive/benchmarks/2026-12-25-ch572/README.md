@@ -18,6 +18,7 @@ The scripts are kept as they ran: paths are the bench PC's.
 | `pause_*.txt` | Eight 20-minute runs of heart rate and BLE, "old" and "new" as above. `pause_first_*` ran an earlier check that refused good packets |
 | `pause_interference_live.txt` | Every frame and miss while another transmitter started, from 62 s on |
 | `scripts/trace.py`, `pause.sh`, `abhr.sh`, `loss.py`, `lone.py`, `tdump.py`, `edgelog.py` | What produced those |
+| `pb03f_*.txt` | The PB-03F light from flash against the Garmin stick (the settings test was not saved) |
 | `trainer.txt` | The smart trainer against the nRF5340, and its counters after the Edge; from `scripts/fec.py` and `feclisten.py` |
 | `scripts/both.py` | The 5340 receives the heart rate while the PC holds the BLE link |
 | `scripts/ble1.py`, `swp.py` | The PC as scanner, over a sweep of the answer's delay; alone and beside the sensor |
