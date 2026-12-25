@@ -52,6 +52,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
 | [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted, amended 2026-12-09 | Published keys (ANT+, public, ANT-FS) map to their real addresses; unkeyed networks are the public network; every other key gets RadiANT's own published address, never Garmin's function |
 | [0030](#adr-0030) | Provenance crypto suites and large-object carriage | Accepted | P-256 stays the only production suite for now; a one-byte suite id and a large-object carriage let another scheme be added beside it, and PQ candidates are tested off the production path |
+| [0032](#adr-0032) | nRF transmits 1 Mbit/s frames with BLE's modulation | Proposed | `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` is default y; receiving stays in `Nrf_1Mbit`; a build that means the narrow mode says `=n` |
 
 ---
 
@@ -1816,3 +1817,49 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   measurements). Specification:
   [radiant-provenance-spec.md](radiant-provenance-spec.md) §12.1.3 (suites),
   §12.1.13 and §12.3.16 (large-object carriage).
+
+<a id="adr-0032"></a>
+## ADR 0032 — nRF transmits 1 Mbit/s frames with BLE's modulation
+
+- **Status:** Proposed 2026-12-24, built. It is accepted when the results
+  marked TODO below are in and within the limits.
+- **Decision:** `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` is default y on every nRF
+  build. A 1 Mbit/s transmit runs the RADIO in `Ble_1Mbit` (±250 kHz) instead of
+  `Nrf_1Mbit` (±160-170 kHz). The frame's bits, bit rate and timing stay the
+  same. Receiving stays in `Nrf_1Mbit`, the mode that stock sensors use, and
+  the coded PHY is not affected. `=n` gives the old mode.
+- **Why:** stock receivers need less power for the same loss, and a wider signal
+  suits a pre-certified BLE module: the simulated 6 dB bandwidth is 670 kHz
+  against 460-480 kHz, where the US rule for digital modulation asks for 500 kHz.
+  Reception alone justifies the default. The bandwidth has **not been
+  measured**, and the default does not wait for it.
+- **Limits, set before the runs, for each stock stick:** `Ble_1Mbit` needs no more
+  than 1 dB extra power at the upper end of the 95 % interval; the estimated
+  strong-signal loss is no more than 2 points worse; beside Bluetooth, late and
+  denied transmits are no more frequent than for `Nrf_1Mbit` frames in the same
+  run.
+- **Results.** Negative means that `Ble_1Mbit` needs less power for 5 % loss.
+
+  | Run (2026-12-24, 12 min) | Garmin USB-m | ANT Stick 2 |
+  |---|---|---|
+  | R1: Feather, no Bluetooth | -2.12 dB [-3.45, -1.15], pass | -2.99 dB [-4.77, -1.34], pass |
+  | R2: Feather, Bluetooth connected (MPSL) | -2.58 dB [-3.56, -1.57], pass | **TODO(bench): repeat not run** |
+  | R3: nRF52 DK (nRF52832) | **TODO(bench): not run** | **TODO(bench): not run** |
+
+  - **TODO(bench):** strong-signal loss for each run, and R2's late and denied
+    counts.
+  - **TODO(bench):** an Edge and a watch, each paired to a heart-rate master with
+    the option on, near and in the next room.
+  - **TODO(bench):** link the dated bench record.
+  - The comparison of 2026-12-16 ([record](evidence/bench/2026-12-16-ble-modulation.md))
+    gave the same direction, and found acknowledged data, bursts and arrival
+    time unchanged.
+  - **Untested:** the nRF5340 network core, which gets the same default.
+- **Constraints on code:** a build or measurement that means the narrow mode says
+  `CONFIG_RADIANT_NRF_TX_BLE_1MBIT=n`; it never relies on the default
+  (`radiant/samples/spectrum_tx`, whose image names its mode;
+  `tools/tinysa_compare.py` refuses the wrong one). The option changes the
+  transmit's own copy of the format in `radiant_radio_nrf.c`, never the memo that
+  the receive path shares. `radiant/tests/backend` sets the symbol by hand, so its
+  suites must follow this default; `radiant.backend.nrf_1mbit` covers the option
+  off.

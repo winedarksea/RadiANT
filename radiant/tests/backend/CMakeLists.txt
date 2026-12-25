@@ -62,14 +62,19 @@ else()
   if(BACKEND_SHORT_MATCH)
     target_compile_definitions(app PRIVATE BACKEND_SHORT_MATCH=1)
   endif()
-  # -DBACKEND_BLE_1MBIT=1 (scenario radiant.backend.ble_1mbit): the same suite
-  # with CONFIG_RADIANT_NRF_TX_BLE_1MBIT and the coded PHY, plus src_ble_1mbit/.
-  # test_caps_parity.c is left out: its rows have no coded PHY.
-  if(BACKEND_BLE_1MBIT)
-    target_compile_definitions(app PRIVATE BACKEND_BLE_1MBIT=1)
-    file(GLOB ble_1mbit_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src_ble_1mbit/*.c")
+  # -DBACKEND_NRF_1MBIT=1 (scenario radiant.backend.nrf_1mbit): the same suite
+  # without CONFIG_RADIANT_NRF_TX_BLE_1MBIT, which every other build has (ADR 0032).
+  if(BACKEND_NRF_1MBIT)
+    target_compile_definitions(app PRIVATE BACKEND_NRF_1MBIT=1)
+  endif()
+  # -DBACKEND_LR_CODED=1 (scenario radiant.backend.lr_coded): the same suite with
+  # the coded PHY, plus src_lr_coded/. test_caps_parity.c is left out: its rows
+  # have no coded PHY.
+  if(BACKEND_LR_CODED)
+    target_compile_definitions(app PRIVATE BACKEND_LR_CODED=1)
+    file(GLOB lr_coded_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src_lr_coded/*.c")
     list(FILTER suite_sources EXCLUDE REGEX "/test_caps_parity\\.c$")
-    list(APPEND suite_sources ${ble_1mbit_sources})
+    list(APPEND suite_sources ${lr_coded_sources})
   endif()
   # -DBACKEND_CC4=1 (scenario radiant.backend.cc4): the same suite on a TIMER
   # with four compare channels, plus src_cc4/.

@@ -239,8 +239,11 @@ class SourceTest(unittest.TestCase):
             s.start(57, "prbs", 9)
 
     def test_the_wrong_build_is_refused(self):
-        for port_kind, asked in (("nrf-ble", "nrf-narrow"), ("nrf-narrow", "nrf-ble")):
-            with self.assertRaisesRegex(tc.Stop, "rebuild with CONFIG_RADIANT_NRF_TX_BLE_1MBIT="):
+        # nrf-ble is what a build that does not set the option gives (ADR 0032).
+        for port_kind, asked, say in (("nrf-ble", "nrf-narrow", "n"),
+                                      ("nrf-narrow", "nrf-ble", "y")):
+            with self.assertRaisesRegex(
+                    tc.Stop, "rebuild with CONFIG_RADIANT_NRF_TX_BLE_1MBIT=%s$" % say):
                 tc.SOURCES[asked](tc.fakes(port_kind)[1])
         # The narrow build has no BLE reference: `pay` refuses, `stats` shows it.
         s = tc.SOURCES["nrf-narrow"](tc.fakes("nrf-narrow")[1])

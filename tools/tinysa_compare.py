@@ -26,8 +26,8 @@ limits are in radiant/samples/spectrum_tx/README.md.
   python tools/tinysa_compare.py report  --out build/tsa --expect feather_0dBm,pb03f_0dBm
 
 Sources: radio_test (NCS's sample), nrf-ble and nrf-narrow (spectrum_tx built
-with CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y and =n; the image says which it is, and
-the wrong one is refused), pb03f (port/phy62xx/spectrum_tx). The tool drives
+with CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y, the default, and =n; the image says
+which it is, and the wrong one is refused), pb03f (port/phy62xx/spectrum_tx). The tool drives
 them over their consoles; swapping an image is a separate step, between runs.
 
 Each trace is a CSV, saved when it finishes. Running the same command again

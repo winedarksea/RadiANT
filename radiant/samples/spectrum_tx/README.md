@@ -5,8 +5,8 @@ another so that a low-cost analyser can see the spectrum of RadiANT's frames.
 It is the source for the measurement in
 [docs/radiant-link-review.md](../../../docs/radiant-link-review.md), "Measure it
 with a low-cost analyser": does a RadiANT frame sent in BLE's modulation
-(`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`) occupy the same spectrum as BLE, and how
-does the nRF RADIO's own `Nrf_1Mbit` mode differ?
+(`CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y`, the default) occupy the same spectrum as
+BLE, and how does the nRF RADIO's own `Nrf_1Mbit` mode (`=n`) differ?
 
 Each frame is a broadcast from device number 0x5EC7, type 0x60, transmission
 type 5, control 0x0A, on the ANT+ network address. Any ANT stick can open a
@@ -16,7 +16,8 @@ still be ANT.
 ## Build
 
 Two rows a board, one for each modulation (`sample.yaml`). Say which one
-every time, so a changed default cannot measure one and call it the other:
+every time: a build without the option sends in BLE's modulation
+([ADR 0032](../../../docs/decisions.md#adr-0032)), not in the narrow one.
 
 ```sh
 west build -b nrf52dk/nrf52832 radiant/samples/spectrum_tx -d build/st52 \

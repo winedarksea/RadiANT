@@ -1,7 +1,7 @@
 # ANT frames with BLE's modulation, 2026-12-16
 
 Checked by: nothing re-runs this record. The option has unit tests
-(`radiant.backend.ble_1mbit`); the on-air comparison needs the bench and the
+(`radiant.backend`, and `radiant.backend.nrf_1mbit` with it off); the on-air comparison needs the bench and the
 bench-only code on branch `wip/ble1m-tx`. Raw logs:
 [`archive/benchmarks/2026-12-16-ble-modulation/`](../../../archive/benchmarks/2026-12-16-ble-modulation/).
 
@@ -24,8 +24,8 @@ radio in `Ble_1Mbit` (±250 kHz deviation) as well as today's `Nrf_1Mbit`
   track.** Over 10 minutes the stick heard 2432 of 2436 messages and the nRF52
   DK all 2437, every value right. No BLE header, no whitening and no hardware
   CRC were needed.
-- The option `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` is on master, default off.
-  Which builds turn it on is the owner's decision.
+- The option `CONFIG_RADIANT_NRF_TX_BLE_1MBIT` went to master default off.
+  [ADR 0032](../../decisions.md#adr-0032) makes it the default.
 
 ## Pass limits, set before the run
 

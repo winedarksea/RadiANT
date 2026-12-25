@@ -67,6 +67,8 @@
  * scenario exists to test.
  */
 #define CONFIG_SOC_COMPATIBLE_NRF54LX 1
+/* The shipping default (ADR 0032). */
+#define CONFIG_RADIANT_NRF_TX_BLE_1MBIT 1
 #define CONFIG_RADIANT_NRF_LOW_POWER 1
 #define CONFIG_RADIANT_NRF_LP_KEEP_ON_US 3000
 #define CONFIG_RADIANT_NRF_LP_LINGER_MS 1000

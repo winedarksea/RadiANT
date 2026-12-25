@@ -42,10 +42,16 @@ static const uint32_t SystemCoreClock = 64000000u;
 #define CONFIG_RADIANT_SEARCH_SHORT_MATCH 1
 #endif
 
-/* -DBACKEND_BLE_1MBIT=1 (scenario radiant.backend.ble_1mbit): transmits in
- * BLE's modulation, with the coded PHY compiled in to show it is left alone. */
-#if defined(BACKEND_BLE_1MBIT)
+/* Transmits in BLE's modulation, the shipping default (ADR 0032).
+ * -DBACKEND_NRF_1MBIT=1 (scenario radiant.backend.nrf_1mbit) is the option
+ * off. */
+#if !defined(BACKEND_NRF_1MBIT)
 #define CONFIG_RADIANT_NRF_TX_BLE_1MBIT 1
+#endif
+
+/* -DBACKEND_LR_CODED=1 (scenario radiant.backend.lr_coded): the coded PHY
+ * compiled in, to show that BLE's modulation leaves it alone. */
+#if defined(BACKEND_LR_CODED)
 #define CONFIG_RADIANT_PHY_LR_CODED 1
 #define RADIO_MODE_MODE_Ble_LR125Kbit 1
 #endif

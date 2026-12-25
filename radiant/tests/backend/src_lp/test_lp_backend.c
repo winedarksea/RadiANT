@@ -22,6 +22,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <nrfx.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "backend_lp_probe.h"
@@ -116,6 +117,7 @@ ZTEST(radiant_backend_lp, test_near_arm_stays_awake)
 	zassert_equal(lpt_state(), LPT_AWAKE);
 	zassert_true(lpt_tx_programmed(&start));
 	zassert_within(start, t_start_world(t_sync), 1);
+	zassert_equal((uint32_t)NRF_RADIO_MODE_BLE_1MBIT, fake_radio_regs.MODE);
 	zassert_true(lpt_hfxo_on());
 	lpt_stats(&st);
 	zassert_equal(st.sleeps, 0);
