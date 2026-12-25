@@ -1,0 +1,20 @@
+300 s: garmin=1043
+txft1.json: dev 21177 null=False acked=False ack_back=None
+  run=0 null=0 acked=0 seq=1465 queued=733/732 armed=733/732 late=0/0 denied=0/0 cut=0/0 coll=0 txev=1465 err=0 ok=0/0 fail=0/0 rx=0/0 board=adafruit_feather_nrf52840
+  schedule Nrf/Ble 733/732; MODE register at the arm 733/732
+  TXPOWER register by power: 4:4 0:0 -4:fc -12:f4 -16:f0 -20:ec -40:d8
+  garmin (stock): 1254 heard of 1462, 0 out of lock, 0 repeats
+    covers 99.8 % of the 1465 pages, 13 blocks
+    lost without a receive-failure event (USB loss?): 0 of 208
+       dBm        4       0      -4     -12     -16     -20     -40
+    Nrf %      1.0     0.0     0.0     2.9     1.9     4.8   100.0   (n 105)
+    Ble %      0.0     0.0     0.0     1.0     1.9     2.9    83.8   (n 105)
+    5 % above floor: Nrf -20.2 dBm [-27.0, -17.1], Ble -29.7; Ble needs -9.54 dB [-17.09, -3.67]; floor 0.9 %
+    free slopes: Ble needs -2.64 dB [-11.57, +2.45] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf -0.48 points [-1.45, +0.00]
+    arrival Ble-Nrf +0.75 us +- 1.74 (1248 frames)
+  limits
+    UNCLEAR garmin: extra power Ble needs -9.54 dB [-17.09, -3.67], upper end at most +1; Nrf's 5 % point -20.2 dBm is not within -16 to 0; only 13 blocks, 20 needed
+    UNCLEAR garmin: strong-signal loss -0.48 points worse, at most +2 (interval [-1.45, +0.00], not judged); only 13 blocks, 20 needed
+    PASS    tx: late: Nrf 0/733 = 0.00 %, Ble 0/732 = 0.00 %, chance of that many more on Ble 1.000
+    PASS    tx: denied: Nrf 0/733 = 0.00 %, Ble 0/732 = 0.00 %, chance of that many more on Ble 1.000

@@ -1,11 +1,11 @@
 # One-bit CRC repair on the dongles: refuse what the clean frames contradict
 
-2026-12-25, offline. The study in `../2026-12-25-phy62xx-crc-repair` found that
+2026-12-25. The study in `../2026-12-25-phy62xx-crc-repair` found that
 CRC repair, on in `apps/dongle` and `apps/dongle_ti`, can hand the host wrong
 data: three wrong bits look like one 1 time in 138, and the repair adds a
 fourth. The owner asked for a stricter check, not for repair to be switched
-off. This is the check and what it keeps and refuses. **It has not run on the
-air.**
+off. This is the check and what it keeps and refuses. **It then [ran
+on the air](#on-the-air).**
 
 ## The rule
 
@@ -134,9 +134,15 @@ The recordings (`scr*`, `strap*`) and rides stay on the bench machine.
 
 ## On the air
 
-Not done. With a sensor at the edge of range on a build with
-`diag_counters.conf`, and a second receiver as reference: page 10
-`crc_repaired` still rises, page 13 `xfer_crc_repair_unproven` rises with it at
-about the shares above (nearly none for an `FF FF FF` strap after its first
-seconds, about half for the others), and no repaired payload differs from the
-reference. At close range both stay at 0.
+2026-12-25, `on_air/`. An nRF5340 DK sent a simple strap's payload (`FF FF FF` in bytes 1-3) 16 times a second at -20 dBm.
+A Feather with `apps/dongle` and `diag_counters.conf` lay out of easy reach. A Garmin stick beside the sender was
+the check that every message went out. Every payload was known, so a wrong one shows.
+
+| Payload | Sent | Feather heard | Garmin heard | Repaired | Refused as unproven | Wrong payloads |
+|---|---:|---:|---:|---:|---:|---:|
+| A new beat every 4th message, 10 min | 9,601 | 80.8 % | 99.4 % | 675 | 4 | 0 |
+| A new beat every message, 5 min | 4,800 | 81.8 % | 99.6 % | 343 | 1 | 0 |
+
+Repair is worth about 7 points here (74 to 81 %). None wrong in about 1,013 repaired messages means fewer than 1 in 330, at
+95 %; the replay above expects far fewer. Only the easy kind of payload was tried, and the time in the receive
+interrupt was not measured.

@@ -225,7 +225,6 @@ Not yet tested:
 - a real button, and the wake from off with it (none is wired on our kit);
 - the current in off mode;
 - flash timing against the network clock;
-- range;
 - the 6 dB bandwidth. Band edges, harmonic and power density are
   [measured](../../../docs/evidence/bench/2026-12-25-spectrum.md).
 

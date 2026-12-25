@@ -1,0 +1,13 @@
+300 s: garmin=1204
+txpb1.json: dev 21177 null=False acked=False ack_back=None
+  run=0 null=0 acked=0 seq=1463 queued=0/1463 armed=0/1463 txev=1463 err=0 ok=0/0 fail=0/0 rx=0/0 txlate=0 txfailed=1 txrefused=0 board=phy62xx
+  ! txfailed=1: pages that may not have left the transmitter count as loss here
+  schedule Nrf/Ble 0/1463; MODE register at the arm 0/1463
+  TXPOWER register by power: 5:3f 0:1f -5:a -10:4 -15:2 -20:1
+  ! late and denied were not counted
+  garmin (stock): 1446 heard of 1462, 0 out of lock, 0 repeats
+    covers 99.9 % of the 1463 pages, 13 blocks
+    lost without a receive-failure event (USB loss?): 0 of 16
+       dBm        5       0      -5     -10     -15     -20
+    Ble %      0.8     0.0     0.4     0.0     1.6     3.7   (n 244)
+    5 % above floor: -21.1 dBm; floor 0.3 % (outside the powers sent)
