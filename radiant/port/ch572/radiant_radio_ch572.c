@@ -147,11 +147,27 @@ void SysTick_Handler(void)
 	ch572_in_isr = 0u;
 }
 
+static volatile bool rest_due;
+
+/* After an operation the radio goes on receiving, unasked, until it is
+ * stopped: it then reported noise as a frame about once a second (bench,
+ * 2026-12-25). Outside the library's handler, with nothing started since. */
+static FAST void rest(void)
+{
+	if (rest_due) {
+		rest_due = false;
+		if (busy == OFF) {
+			(void)RFRole_Stop();
+		}
+	}
+}
+
 void BB_IRQHandler(void) __attribute__((interrupt, section(".highcode.ch572")));
 void BB_IRQHandler(void)
 {
 	ch572_in_isr = 1u;
 	BB_LibIRQHandler();
+	rest();
 	ch572_in_isr = 0u;
 }
 
@@ -160,6 +176,7 @@ void LLE_IRQHandler(void)
 {
 	ch572_in_isr = 1u;
 	LLE_LibIRQHandler();
+	rest();
 	ch572_in_isr = 0u;
 }
 
@@ -173,8 +190,9 @@ static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 	radiant_time_t now = radiant_radio_now();
 
 	(void)id;
-	/* The library reports some receives twice: only what fits the operation
-	 * that is on counts. */
+	/* A frame of ours may have a listen planned right behind it. */
+	rest_due = (sta & RF_STATE_TX_FINISH) == 0u;
+	/* Only what fits the operation that is on counts (see rest()). */
 	if (busy == OFF || (busy == SENDING) != ((sta & RF_STATE_TX_FINISH) != 0u)) {
 		ch572_radio_seen.unasked++;
 		ch572_radio_seen.unasked_sta |= (uint32_t)sta;
@@ -188,8 +206,8 @@ static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 	} else if ((sta & RF_STATE_RX) != 0u) {
 		uint8_t n = rx.rxMaxLen;
 
-		/* Sooner than any frame could have come: the last receive's,
-		 * told twice, and the engine is listening again already. */
+		/* Sooner than any frame could have come: noise the radio took in
+		 * before this listen (see rest()). */
 		if (now - started < 8u * (uint32_t)(n + 4u)) {
 			ch572_radio_seen.stale++;
 			return;

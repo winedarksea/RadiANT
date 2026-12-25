@@ -19,7 +19,14 @@ target_include_directories(ch572_ble_hr PRIVATE ${RADIANT_ROOT}/port/hr ${CMAKE_
 target_compile_options(ch572_ble_hr PRIVATE -Wall -Wextra)
 target_compile_definitions(ch572_ble_hr PRIVATE CH572_RADIO_GUEST=1 LOOP_US=800u
 	RS_FAST=) # RadiANT's replies can wait for flash, BLE's cannot
-target_link_options(ch572_ble_hr PRIVATE -Wl,--defsym=CH572_STACK_MIN=1536)
+option(BLE_TRACE "Keep the last radio events, and stop at a misplaced packet" OFF)
+if(BLE_TRACE)
+	target_compile_definitions(ch572_ble_hr PRIVATE BLE_TRACE=1)
+	target_link_options(ch572_ble_hr PRIVATE -Wl,--defsym=CH572_STACK_MIN=1280)
+else()
+	target_link_options(ch572_ble_hr PRIVATE -Wl,--defsym=CH572_STACK_MIN=1536)
+endif()
+
 radiant_baremetal_add(ch572_ble_hr NO_NOISE_LOG PROFILES hr
 	CONFIG_HEADER ${RADIANT_ROOT}/port/ch572/hr/radiant_config.h)
 ch572_image(ch572_ble_hr)

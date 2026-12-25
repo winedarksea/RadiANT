@@ -19,8 +19,8 @@ struct ble_link_stats {
 	uint32_t adv, req, conn;          /* advertisements, scan and connect requests */
 	uint32_t events, heard, crcerr, missed; /* connection events and how each ended */
 	uint32_t skipped, stolen;         /* not begun for, and ended by, RadiANT */
-	uint32_t unasked;                 /* ends told twice */
-	uint32_t stale;                   /* a receive told again in the next listen */
+	uint32_t unasked;                 /* ends with nothing of ours on */
+	uint32_t stale;                   /* a receive too soon to be a packet */
 	uint32_t late;                    /* listening began after its time */
 	uint32_t dropped, terminated;     /* supervision timeout; the peer's goodbye */
 	uint32_t updates, maps, refused;  /* parameters, channel map; starts refused */
@@ -49,6 +49,15 @@ bool ble_link_busy(void);
 void ble_link_stop(void);
 /* The radio library's callback, for our operations. t: SysTick at its start. */
 void ble_link_radio(rfRole_States_t sta, uint32_t t);
+
+/* BLE_TRACE: the last radio events, kept as they are once one looks wrong.
+ * who: 'B' ours, 'R' RadiANT's or nobody's, 'L' a listen started. */
+#ifdef BLE_TRACE
+void ble_trace(char who, uint32_t sta, uint32_t t);
+void ble_trace_print(void); /* and starts again */
+#else
+#define ble_trace(who, sta, t) ((void)0)
+#endif
 
 /* att.c. in and out are ATT PDUs, out has room for 23. Returns out's length. */
 uint8_t att_request(const uint8_t *in, uint8_t len, uint8_t *out);

@@ -128,6 +128,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     their documentation, their export/import tables and plain strings
     (inventory facts, as `nm` is), and their observed behaviour: calling the
     API, watching USB or the air, reading registers on our own hardware.
+    A register value found that way may also be written by our code, even
+    where the vendor does not document the register (owner ruling 2026-12-25,
+    for the CH572's `0x4000C154`).
     Disassembling RadiANT's own objects stays fine, and so does an image that
     links a closed blob, provided the analysis stays out of the blob's code.
     Nothing learned from a blob's code goes into a doc or a decision.

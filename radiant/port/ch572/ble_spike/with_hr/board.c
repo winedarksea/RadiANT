@@ -3,7 +3,7 @@
  * The heart-rate sensor's board with the BLE link beside it: BLE takes the
  * radio in RadiANT's gaps. Console, besides the sensor's: B status of the
  * link, Z its counters to zero, A <0|1> advertise, D <us>
- * the wait before an answer.
+ * the wait before an answer. With BLE_TRACE, T the last radio events.
  */
 
 #include <string.h>
@@ -21,6 +21,7 @@
 bool __attribute__((section(".highcode.guest"))) ch572_guest_event(uint32_t sta, uint32_t systick)
 {
 	if (!ble_link_busy()) {
+		ble_trace('R', sta, systick);
 		return false;
 	}
 	ble_link_radio((rfRole_States_t)sta, systick);
@@ -66,6 +67,11 @@ int hr_board_command(const char *line)
 		ch572_printf("quiet %u us, wait %u us\r\n", (unsigned int)rs_quiet_us(),
 			     (unsigned int)ble_delay_us);
 		return 1;
+#ifdef BLE_TRACE
+	case 'T':
+		ble_trace_print();
+		return 1;
+#endif
 	case 'Z':
 		memset((void *)&ble_stats, 0, sizeof(ble_stats));
 		ble_stats.off_min = INT32_MAX;

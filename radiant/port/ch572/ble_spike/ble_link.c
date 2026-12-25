@@ -109,6 +109,69 @@ static uint8_t inq[Q][2 + 27];
 static volatile uint8_t out_in, out_out, in_in, in_out;
 static uint8_t *flight; /* sent and not acknowledged */
 
+#ifdef BLE_TRACE
+#define TRACE_N 14u
+static struct {
+	uint32_t t;
+	uint8_t who, sta, state, len;
+} trace[TRACE_N];
+static volatile uint8_t trace_at, trace_stop;
+static volatile uint32_t ev_end;             /* our last event's end */
+static volatile uint32_t dup_n, dup_max, dup_late; /* cycles after ev_end */
+
+FAST void ble_trace(char who, uint32_t sta, uint32_t t)
+{
+	if (who == 'R' && (sta & RF_STATE_RX) != 0u) {
+		uint32_t d = t - ev_end;
+
+		dup_n++;
+		if (d > dup_max) {
+			dup_max = d;
+		}
+		if (d > CYC(1000u)) {
+			dup_late++;
+		}
+	}
+	if (trace_stop == 0u) {
+		trace[trace_at].t = t;
+		trace[trace_at].who = (uint8_t)who;
+		trace[trace_at].sta = (uint8_t)sta;
+		trace[trace_at].state = (uint8_t)state;
+		trace[trace_at].len = rx_pdu[1];
+		trace_at = (trace_at + 1u) % TRACE_N;
+	}
+}
+
+static FAST void trace_freeze(uint8_t why)
+{
+	if (trace_stop == 0u) {
+		trace_stop = why;
+	}
+}
+
+void ble_trace_print(void)
+{
+	ch572_printf("trace why %u dup %u max %u us late %u\r\n", trace_stop, (unsigned int)dup_n,
+		     (unsigned int)(dup_max / CH572_HCLK_MHZ), (unsigned int)dup_late);
+	trace_freeze(9u); /* not while it is printed */
+	{
+		uint32_t last = trace[(trace_at + TRACE_N - 1u) % TRACE_N].t;
+
+		for (uint8_t i = 0u; i < TRACE_N; i++) {
+			uint8_t k = (trace_at + i) % TRACE_N;
+
+			ch572_printf("%d%c%x/%u/%u ", (int)(trace[k].t - last) / (int)CH572_HCLK_MHZ,
+				     trace[k].who, trace[k].sta, trace[k].state, trace[k].len);
+		}
+		ch572_printf("\r\n");
+		trace_stop = 0u;
+	}
+	dup_max = 0u;
+}
+#else
+#define trace_freeze(why) ((void)0)
+#endif
+
 static FAST void send(const uint8_t *pdu)
 {
 	tx.txDMA = (uint32_t)pdu;
@@ -185,8 +248,10 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 	bool good = (sta & RF_STATE_RX) != 0u;
 	bool sending = state == ADV || state == ANSWER || state == EV_ANSWER;
 
-	/* The library reports some receives twice: only an end that fits what
-	 * is running counts. */
+	ble_trace('B', (uint32_t)sta, t);
+
+	/* A radio that was not stopped reports noise as a receive: only an end
+	 * that fits what is running counts. */
 	if (state == IDLE || sending != ((sta & RF_STATE_TX_FINISH) != 0u)) {
 		ble_stats.unasked++;
 		return;
@@ -203,11 +268,11 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 
 		if (good && (int32_t)(start - started) < (int32_t)CYC(100u)) {
 			/* Began before the receiver could hear (RX_SETTLE_US), so
-			 * not a packet: perhaps the last receive, told twice.
-			 * Two runs each had one such, which moved the schedule
-			 * by 1 ms; since this check, none has come to be caught
-			 * (bench record, 2026-12-25). Listening goes on. */
+			 * not a packet: noise, from before this listen. Taken for
+			 * one, it moved the schedule by 1 ms, and the link was
+			 * silent for 2 s. Listening goes on. */
 			ble_stats.stale++;
+			trace_freeze(1u);
 			return;
 		}
 		if (good || (sta & RF_STATE_RX_CRCERR) != 0u) {
@@ -249,6 +314,9 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 	}
 	state = IDLE;
 	ended = true;
+#ifdef BLE_TRACE
+	ev_end = t;
+#endif
 }
 
 /* ── Main loop ────────────────────────────────────────────────────────── */
@@ -374,6 +442,9 @@ static void next_event(void)
 	if (heard_now) {
 		int32_t off = (int32_t)(heard_at - anchor) / (int32_t)CH572_HCLK_MHZ;
 
+		if (window_us == 0u && (off < -200 || off > 200)) {
+			trace_freeze(2u);
+		}
 		if (window_us == 0u) {
 			if (off < ble_stats.off_min) {
 				ble_stats.off_min = off;
@@ -553,6 +624,7 @@ static void event_poll(uint32_t (*free_us)(void))
 	}
 	state = EV_LISTEN;
 	started = SysTick->CNT;
+	ble_trace('L', 0u, started);
 	lasts_us = (uint32_t)(to + (int32_t)(RX_SETTLE_US + 40u + wide + window_us));
 	listen(lasts_us);
 	irq_back(irq);
@@ -574,6 +646,13 @@ void ble_link_poll(uint32_t (*free_us)(void))
 	}
 	if (ended) {
 		ended = false;
+		/* The radio would go on receiving, and tell noise as a packet:
+		 * one just after a listen began moved the schedule by 1 ms. */
+		irq = irq_off();
+		if (free_us() != 0u) {
+			(void)RFRole_Stop();
+		}
+		irq_back(irq);
 		if (connected) {
 			next_event();
 		} else if (got_connect) {
