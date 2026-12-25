@@ -35,7 +35,7 @@ reads.
   an Edge in Auto notices it and goes to Individual.
 
 - The PB-03F light (`radiant/port/phy62xx/light`) has the same button, off, last
-  mode and watchdog. Tested from RAM, the button only from its console.
+  mode and watchdog. Its button was tested only from the console.
 
 - Two radio core options for MPSL builds, off by default and simulated only:
   `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
