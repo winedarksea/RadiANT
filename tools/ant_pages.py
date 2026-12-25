@@ -409,6 +409,9 @@ PAGE_HR_CUMULATIVE_TIME = 0x01
 PAGE_HR_MANUFACTURER = 0x02
 PAGE_HR_PRODUCT = 0x03
 PAGE_HR_PREVIOUS_BEAT = 0x04
+PAGE_HR_CAPABILITIES = 0x06
+PAGE_HR_BATTERY = 0x07
+PAGE_HR_DEVICE_INFO = 0x09
 
 HR_PAGE_TOGGLE = 0x80
 HR_PAGE_NUMBER_MASK = 0x7F
@@ -569,6 +572,80 @@ def decode_hr_previous_beat(payload: bytes) -> dict:
     return result
 
 
+def encode_hr_capabilities(event_time: int, beat_count: int,
+                           computed_hr: int | None, supported: int = 0,
+                           enabled: int = 0, toggle: bool = False) -> bytes:
+    """Page 0x06, capabilities. A background page.
+
+        [1] reserved, 0xFF
+        [2] features supported: bit 0 running, 1 cycling, 2 swimming, 3 gym mode
+        [3] features enabled, the same bits
+    """
+    return _hr_page(PAGE_HR_CAPABILITIES,
+                    bytes([INVALID_U8, _u8(supported), _u8(enabled)]),
+                    event_time, beat_count, computed_hr, toggle)
+
+
+def decode_hr_capabilities(payload: bytes) -> dict:
+    result = decode_hr_common(payload)
+    result["features_supported"] = payload[2]
+    result["features_enabled"] = payload[3]
+    return result
+
+
+def encode_hr_battery(level_percent: int | None, event_time: int,
+                      beat_count: int, computed_hr: int | None,
+                      volts: float | None = None, status: int = 7,
+                      toggle: bool = False) -> bytes:
+    """Page 0x07, battery status. Sent once something about it is known.
+
+        [1] battery level in percent, 0xFF = not used
+        [2] fractional voltage, 1/256 V
+        [3] bits 3:0 whole volts (15 = invalid), 6:4 status, 7 reserved
+    """
+    fraction, coarse = INVALID_U8, 0x0F
+    if volts is not None:
+        coarse, fraction = divmod(int(round(volts * 256)), 256)
+        if not 0 <= coarse <= 14:
+            raise ValueError(f"{volts} V does not fit 0..14 V")
+    if level_percent is not None and not 0 <= level_percent <= 100:
+        raise ValueError(f"battery level {level_percent} % is not 0..100")
+    return _hr_page(PAGE_HR_BATTERY,
+                    bytes([INVALID_U8 if level_percent is None
+                           else level_percent, fraction,
+                           coarse | (status & 7) << 4]),
+                    event_time, beat_count, computed_hr, toggle)
+
+
+def decode_hr_battery(payload: bytes) -> dict:
+    result = decode_hr_common(payload)
+    coarse = payload[3] & 0x0F
+    result["battery_level"] = payload[1] if payload[1] <= 100 else None
+    result["battery_volts"] = (None if coarse == 0x0F
+                               else coarse + payload[2] / 256)
+    result["battery_status"] = payload[3] >> 4 & 7
+    return result
+
+
+def encode_hr_device_info(computed: bool, event_time: int, beat_count: int,
+                          computed_hr: int | None,
+                          toggle: bool = False) -> bytes:
+    """Page 0x09, device information. Sent on request.
+
+        [1]    bits 1:0 beat times: 0 measured, 1 computed; the rest set
+        [2..3] reserved, 0xFF
+    """
+    return _hr_page(PAGE_HR_DEVICE_INFO,
+                    bytes([0xFC | int(computed), INVALID_U8, INVALID_U8]),
+                    event_time, beat_count, computed_hr, toggle)
+
+
+def decode_hr_device_info(payload: bytes) -> dict:
+    result = decode_hr_common(payload)
+    result["beat_time_type"] = payload[1] & 3
+    return result
+
+
 def heart_rate_bpm_from(delta_beats: int, delta_event_time: int) -> float:
     """Beats per minute between two heart-rate samples.
 
@@ -587,6 +664,9 @@ _HR_DECODERS = {
     PAGE_HR_MANUFACTURER: decode_hr_manufacturer,
     PAGE_HR_PRODUCT: decode_hr_product,
     PAGE_HR_PREVIOUS_BEAT: decode_hr_previous_beat,
+    PAGE_HR_CAPABILITIES: decode_hr_capabilities,
+    PAGE_HR_BATTERY: decode_hr_battery,
+    PAGE_HR_DEVICE_INFO: decode_hr_device_info,
 }
 
 
@@ -8446,7 +8526,8 @@ PROFILES = {
         "period": HRM_PERIOD,
         "pages": (PAGE_HR_DEFAULT, PAGE_HR_CUMULATIVE_TIME,
                   PAGE_HR_MANUFACTURER, PAGE_HR_PRODUCT,
-                  PAGE_HR_PREVIOUS_BEAT),
+                  PAGE_HR_PREVIOUS_BEAT, PAGE_HR_CAPABILITIES,
+                  PAGE_HR_BATTERY, PAGE_HR_DEVICE_INFO),
         "label": "heart rate, device type 0x78",
     },
     # The treadmill's two masters, run side by side on one radio by

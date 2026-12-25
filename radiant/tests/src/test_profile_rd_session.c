@@ -317,8 +317,7 @@ ZTEST(radiant_profile_rd_session, test_hr_page70_returns_4a_with_toggle)
 }
 
 /* What an Edge 1040 sends right after pairing: page 70 for 0x02 and 0x03, two
- * copies each. It also asks for 0x06, 0x07 and 0x09, which are not
- * implemented here and stay unanswered. */
+ * copies each, then 0x06, 0x07 and 0x09. */
 ZTEST(radiant_profile_rd_session, test_hr_page70_returns_own_pages)
 {
 	struct radiant_profile_hr hr;
@@ -356,12 +355,85 @@ ZTEST(radiant_profile_rd_session, test_hr_page70_returns_own_pages)
 			zassert_equal(body[3], 0x76u);
 		}
 	}
-	req[6] = 0x06u;
+	req[6] = 0x05u;
 	zassert_equal(radiant_profile_hr_handle_request(&hr, req), -ENOTSUP);
-	req[6] = 0x07u;
-	zassert_equal(radiant_profile_hr_handle_request(&hr, req), -ENOTSUP);
-	req[6] = 0x09u;
-	zassert_equal(radiant_profile_hr_handle_request(&hr, req), -ENOTSUP);
+}
+
+/* One requested page, without the toggle. */
+static void hr_ask(struct radiant_profile_hr *hr, uint8_t page, uint8_t *body)
+{
+	zassert_equal(radiant_profile_hr_request(hr, page, 1u), 0, "page %u", page);
+	(void)radiant_profile_hr_next(hr, 0u, body);
+	zassert_equal(body[0] & 0x7Fu, page);
+}
+
+ZTEST(radiant_profile_rd_session, test_hr_pages_6_7_9)
+{
+	const struct radiant_profile_common_battery batt = {
+		.fractional_voltage = 0x80u,
+		.coarse_voltage = 3u,
+		.status = 2u, /* good */
+	};
+	struct radiant_profile_hr hr;
+	uint8_t body[8];
+
+	hr_init(&hr, NULL);
+	radiant_profile_hr_beat(&hr, 0x1234u);
+	radiant_profile_hr_set_computed(&hr, 72u);
+
+	hr_ask(&hr, RADIANT_PROFILE_HR_PAGE_CAPABILITIES, body);
+	zassert_mem_equal(&body[1], ((uint8_t[]){0xFFu, 0u, 0u, 0x34u, 0x12u, 1u, 72u}), 7);
+
+	hr_ask(&hr, RADIANT_PROFILE_HR_PAGE_DEVICE_INFO, body);
+	zassert_mem_equal(&body[1], ((uint8_t[]){0xFCu, 0xFFu, 0xFFu}), 3, "measured");
+	hr.cfg.beats_computed = true;
+	hr_ask(&hr, RADIANT_PROFILE_HR_PAGE_DEVICE_INFO, body);
+	zassert_equal(body[1], 0xFDu, "computed");
+
+	/* No battery known: refused. A level alone, then the voltage too. */
+	zassert_equal(radiant_profile_hr_request(&hr, RADIANT_PROFILE_HR_PAGE_BATTERY, 1u),
+		      -ENOTSUP);
+	radiant_profile_hr_set_battery_level(&hr, 80u);
+	hr_ask(&hr, RADIANT_PROFILE_HR_PAGE_BATTERY, body);
+	zassert_mem_equal(&body[1], ((uint8_t[]){80u, 0xFFu, 0x7Fu}), 3);
+	radiant_profile_hr_set_battery(&hr, &batt);
+	hr_ask(&hr, RADIANT_PROFILE_HR_PAGE_BATTERY, body);
+	zassert_mem_equal(&body[1], ((uint8_t[]){80u, 0x80u, 0x23u}), 3);
+	radiant_profile_hr_set_battery_level(&hr, 101u);
+	hr_ask(&hr, RADIANT_PROFILE_HR_PAGE_BATTERY, body);
+	zassert_equal(body[1], 0xFFu, "a level above 100 is unknown");
+}
+
+/* The background pages in order; page 7 only joins once it has content. */
+ZTEST(radiant_profile_rd_session, test_hr_background_rotation)
+{
+	static const uint8_t without[] = {0u, 1u, 2u, 3u, 6u, 0u, 1u, 2u, 3u, 6u, 0u};
+	static const uint8_t with[] = {0u, 1u, 2u, 3u, 6u, 7u, 0u, 1u, 2u, 3u, 6u, 7u, 0u};
+	struct radiant_profile_hr hr;
+	uint8_t body[8];
+
+	for (int battery = 0; battery <= 1; battery++) {
+		const uint8_t *want = battery ? with : without;
+		size_t n = battery ? ARRAY_SIZE(with) : ARRAY_SIZE(without);
+		size_t got = 0;
+
+		hr_init(&hr, NULL);
+		if (battery) {
+			radiant_profile_hr_set_battery_level(&hr, 50u);
+		}
+		for (int i = 0; i < 2000 && got < n; i++) {
+			uint8_t page;
+
+			(void)radiant_profile_hr_next(&hr, 0u, body);
+			page = body[0] & 0x7Fu;
+			if (page != RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT && page < 0x50u) {
+				zassert_equal(page, want[got], "battery %d, page %u of %u",
+					      battery, page, (unsigned int)got);
+				got++;
+			}
+		}
+		zassert_equal(got, n);
+	}
 }
 
 ZTEST(radiant_profile_rd_session, test_hr_request_keeps_background_cadence)

@@ -592,7 +592,7 @@ class HeartRateSensor(Sensor):
         It is not part of the page number, which is why page numbers on this
         device type are 7-bit and why the compat pages had to fit under 0x7F.
       * A MAIN PAGE AND A BACKGROUND ROTATION. Page 0x04 carries the data every
-        message; pages 0x00 to 0x03 take one slot each in turn. Bytes [4..7] are
+        message; pages 0x00 to 0x03 and 0x06 take a slot each in turn. Bytes [4..7] are
         the same on all of them, so the rotation costs a receiver nothing.
     """
 
@@ -603,7 +603,8 @@ class HeartRateSensor(Sensor):
     TOGGLE_INTERVAL = 4
     BACKGROUND_INTERVAL = 64
     BACKGROUND_PAGES = (ap.PAGE_HR_DEFAULT, ap.PAGE_HR_CUMULATIVE_TIME,
-                        ap.PAGE_HR_MANUFACTURER, ap.PAGE_HR_PRODUCT)
+                        ap.PAGE_HR_MANUFACTURER, ap.PAGE_HR_PRODUCT,
+                        ap.PAGE_HR_CAPABILITIES)
 
     # What --page84 injects: subpage 1 (temperature) and subpage 3 (humidity),
     # so the Matter plane's Temperature and Humidity endpoints are what a
@@ -704,6 +705,8 @@ class HeartRateSensor(Sensor):
             return ap.encode_hr_manufacturer(MANUFACTURER_ID & 0xFF,
                                              (self.serial_number or 0) & 0xFFFF,
                                              **tail)
+        if page == ap.PAGE_HR_CAPABILITIES:
+            return ap.encode_hr_capabilities(**tail)
         return ap.encode_hr_product(HW_REVISION, SW_REVISION,
                                     MODEL_NUMBER & 0xFF, **tail)
 

@@ -1215,7 +1215,8 @@ class TestPage84Injection(unittest.TestCase):
             self.assertIn(neighbour[3][0] & 0x7F,
                           (ap.PAGE_HR_PREVIOUS_BEAT, ap.PAGE_HR_DEFAULT,
                            ap.PAGE_HR_CUMULATIVE_TIME, ap.PAGE_HR_MANUFACTURER,
-                           ap.PAGE_HR_PRODUCT, ap.PAGE_COMMON_MANUFACTURER,
+                           ap.PAGE_HR_PRODUCT, ap.PAGE_HR_CAPABILITIES,
+                           ap.PAGE_COMMON_MANUFACTURER,
                            ap.PAGE_COMMON_PRODUCT))
 
     def test_no_offsets_means_no_page_84(self):

@@ -145,7 +145,7 @@ registry that records only its successes invites the same proposal again.
 | `0x23` | Bike Lights | 4084 | pages `0x01`-`0x06`, `0x10`-`0x13`, `0x20`-`0x23`, `0x46`; `0x24` shared layout (§3.21) |
 | `0x28` | Bike Radar | 4084 | pages `0x01`, `0x02`, `0x30`, `0x31`, `0x46`, `0x57` (§3.18) |
 | `0x29` | Tracker (Asset Tracker) | 2048 | pages `0x01`, `0x02`, `0x03`, `0x10`, `0x11`, `0x20` |
-| `0x78` | Heart Rate | 8070 | pages `0x00`, `0x01`, `0x02`, `0x03`, `0x04` |
+| `0x78` | Heart Rate | 8070 | pages `0x00`-`0x04`, `0x06`, `0x07`, `0x09` |
 | `0x79` | Bike Speed and Cadence, combined | 8086 | the single page, which has no page number; C decoder `radiant/src/profiles/radiant_profile_bsc.c` |
 | `0x7A` | Bike Cadence | 8102 | pages `0x00`-`0x03` (C `radiant_profile_bsc.c`, Python `tools/ant_pages.py`) |
 | `0x7B` | Bike Speed | 8118 | pages `0x00`-`0x03` (C `radiant_profile_bsc.c`, Python `tools/ant_pages.py`) |
@@ -431,6 +431,14 @@ Bytes `[1..3]`, per page:
 | `0x02` | background, **required** | manufacturer id, u8 | serial number, **upper** 16 bits, u16 LE | |
 | `0x03` | background, **required** | hardware version, u8 | software version, u8 | model number, u8 |
 | `0x04` | main | manufacturer-specific, `0xFF` when unused | previous heartbeat event time, u16 LE, 1/1024 s | |
+| `0x06` | background, **required** | `0xFF` | features supported: bit 0 running, 1 cycling, 2 swimming, 3 gym mode; ours are 0 | features enabled, same bits |
+| `0x07` | background, **optional** | battery level, %, `0xFF` unknown | fractional voltage, 1/256 V | bits 3..0 whole volts (15 invalid), 6..4 status as in common page 82 |
+| `0x09` | on request | bits 1..0: beat times 0 measured, 1 computed from a heart rate; bits 7..2 set | `0xFF` | `0xFF` |
+
+A display may ask for any page the sensor sends, with common page 70. An Edge
+1040 asks for pages 2, 3, 6, 7 and 9 right after pairing, and shows no sensor
+details until 2 and 3 are answered. Page 7 is sent only once the node has
+reported a battery (`radiant_profile_hr_set_battery()` or `_set_battery_level()`).
 
 **Pages 2 and 3 are the two pages this profile document makes mandatory**
 ("must be implemented by all manufacturers"); page 1 is left to the

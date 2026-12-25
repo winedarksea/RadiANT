@@ -294,6 +294,18 @@ class TestHeartRatePages(unittest.TestCase):
              {"hw_version": 3, "sw_version": 7, "model_number": 9}),
             (ap.encode_hr_previous_beat(0x1200, **self.TAIL),
              ap.PAGE_HR_PREVIOUS_BEAT, {"previous_event_time": 0x1200}),
+            (ap.encode_hr_capabilities(supported=8, enabled=8, **self.TAIL),
+             ap.PAGE_HR_CAPABILITIES,
+             {"features_supported": 8, "features_enabled": 8}),
+            (ap.encode_hr_battery(80, volts=3.5, status=2, **self.TAIL),
+             ap.PAGE_HR_BATTERY,
+             {"battery_level": 80, "battery_volts": 3.5,
+              "battery_status": 2}),
+            (ap.encode_hr_battery(None, **self.TAIL), ap.PAGE_HR_BATTERY,
+             {"battery_level": None, "battery_volts": None,
+              "battery_status": 7}),
+            (ap.encode_hr_device_info(True, **self.TAIL),
+             ap.PAGE_HR_DEVICE_INFO, {"beat_time_type": 1}),
         ]
         for raw, page, extra in cases:
             with self.subTest(page=page):

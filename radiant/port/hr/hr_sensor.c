@@ -223,6 +223,7 @@ int main(void)
 	cfg.model_number_8 = 1u;
 	cfg.hw_version = 1u;
 	cfg.sw_version = 1u;
+	cfg.beats_computed = true; /* from `bpm`: there is no real heart here */
 	if (radiant_profile_hr_init(&hr, &cfg) != 0 || !radio_open()) {
 		hr_board_printf("heart-rate sensor: start refused\r\n");
 		for (;;) {

@@ -36,6 +36,8 @@ static const uint8_t hr_background[RADIANT_PROFILE_HR_BACKGROUND_PAGES] = {
 	RADIANT_PROFILE_HR_PAGE_CUMULATIVE,
 	RADIANT_PROFILE_HR_PAGE_MANUFACTURER,
 	RADIANT_PROFILE_HR_PAGE_PRODUCT,
+	RADIANT_PROFILE_HR_PAGE_CAPABILITIES,
+	RADIANT_PROFILE_HR_PAGE_BATTERY, /* skipped while unknown */
 };
 
 /* ── The pages ──────────────────────────────────────────────────────────── */
@@ -149,6 +151,52 @@ int radiant_profile_hr_encode_previous_beat(const struct radiant_profile_hr *hr,
 	return hr_page(hr, RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT, body3, toggle, out);
 }
 
+int radiant_profile_hr_encode_capabilities(const struct radiant_profile_hr *hr, bool toggle,
+				   uint8_t *out)
+{
+	/* Reserved, features supported, features enabled. */
+	const uint8_t body3[3] = { RADIANT_PROFILE_COMMON_INVALID_U8, 0u, 0u };
+
+	return hr_page(hr, RADIANT_PROFILE_HR_PAGE_CAPABILITIES, body3, toggle, out);
+}
+
+int radiant_profile_hr_encode_battery(const struct radiant_profile_hr *hr, bool toggle,
+			      uint8_t *out)
+{
+	uint8_t body3[3];
+
+	if (hr == NULL) {
+		return -EINVAL;
+	}
+	if (!hr->battery_known && hr->battery_level > 100u) {
+		return -ENOTSUP;
+	}
+	body3[0] = hr->battery_level;
+	if (hr->battery_known) {
+		body3[1] = hr->cfg.battery.fractional_voltage;
+		body3[2] = (uint8_t)((hr->cfg.battery.coarse_voltage & 0x0Fu) |
+				     ((hr->cfg.battery.status & 0x07u) << 4));
+	} else {
+		body3[1] = RADIANT_PROFILE_COMMON_INVALID_U8;
+		body3[2] = 0x7Fu; /* status and voltage invalid, bit 7 reserved */
+	}
+	return hr_page(hr, RADIANT_PROFILE_HR_PAGE_BATTERY, body3, toggle, out);
+}
+
+int radiant_profile_hr_encode_device_info(const struct radiant_profile_hr *hr, bool toggle,
+				  uint8_t *out)
+{
+	uint8_t body3[3];
+
+	if (hr == NULL) {
+		return -EINVAL;
+	}
+	body3[0] = (uint8_t)(0xFCu | (hr->cfg.beats_computed ? 1u : 0u));
+	body3[1] = RADIANT_PROFILE_COMMON_INVALID_U8;
+	body3[2] = RADIANT_PROFILE_COMMON_INVALID_U8;
+	return hr_page(hr, RADIANT_PROFILE_HR_PAGE_DEVICE_INFO, body3, toggle, out);
+}
+
 /* ── The master ─────────────────────────────────────────────────────────── */
 
 bool radiant_profile_hr_toggle(const struct radiant_profile_hr *hr)
@@ -189,6 +237,12 @@ static int hr_encode_requested(const struct radiant_profile_hr *hr, uint8_t page
 		return radiant_profile_hr_encode_product(hr, false, body);
 	case RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT:
 		return radiant_profile_hr_encode_previous_beat(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_CAPABILITIES:
+		return radiant_profile_hr_encode_capabilities(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_BATTERY:
+		return radiant_profile_hr_encode_battery(hr, false, body);
+	case RADIANT_PROFILE_HR_PAGE_DEVICE_INFO:
+		return radiant_profile_hr_encode_device_info(hr, false, body);
 	case RADIANT_PROFILE_COMMON_PAGE_80:
 		return radiant_profile_common_80(&hr->cfg.id, body);
 	case RADIANT_PROFILE_COMMON_PAGE_81:
@@ -249,6 +303,13 @@ static int hr_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 	background = hr_background[hr->background_next];
 	hr->background_next = (uint8_t)((hr->background_next + 1u) %
 					RADIANT_PROFILE_HR_BACKGROUND_PAGES);
+	if (background == RADIANT_PROFILE_HR_PAGE_BATTERY) {
+		if (radiant_profile_hr_encode_battery(hr, toggle, body) == 0) {
+			return 0;
+		}
+		background = hr_background[0];
+		hr->background_next = 1u;
+	}
 
 	switch (background) {
 	case RADIANT_PROFILE_HR_PAGE_DEFAULT:
@@ -257,6 +318,8 @@ static int hr_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return radiant_profile_hr_encode_cumulative(hr, toggle, body);
 	case RADIANT_PROFILE_HR_PAGE_MANUFACTURER:
 		return radiant_profile_hr_encode_manufacturer(hr, toggle, body);
+	case RADIANT_PROFILE_HR_PAGE_CAPABILITIES:
+		return radiant_profile_hr_encode_capabilities(hr, toggle, body);
 	default:
 		return radiant_profile_hr_encode_product(hr, toggle, body);
 	}
@@ -323,6 +386,8 @@ int radiant_profile_hr_init(struct radiant_profile_hr *hr, const struct radiant_
 	memset(hr, 0, sizeof(*hr));
 	hr->cfg = *cfg;
 	hr->page4_byte1 = RADIANT_PROFILE_COMMON_INVALID_U8;
+	hr->battery_level = RADIANT_PROFILE_COMMON_INVALID_U8;
+	hr->battery_known = cfg->common_82_every != 0u;
 	hr->rotation[0] = RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT;
 
 	memset(&sched_cfg, 0, sizeof(sched_cfg));
@@ -425,6 +490,15 @@ void radiant_profile_hr_set_battery(struct radiant_profile_hr *hr,
 		return;
 	}
 	hr->cfg.battery = *b;
+	hr->battery_known = true;
+}
+
+void radiant_profile_hr_set_battery_level(struct radiant_profile_hr *hr, uint8_t percent)
+{
+	if (hr != NULL) {
+		hr->battery_level =
+			percent <= 100u ? percent : RADIANT_PROFILE_COMMON_INVALID_U8;
+	}
 }
 
 void radiant_profile_hr_set_page4_byte1(struct radiant_profile_hr *hr, uint8_t v)

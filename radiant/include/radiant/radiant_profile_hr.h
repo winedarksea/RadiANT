@@ -85,6 +85,9 @@ extern "C" {
 #define RADIANT_PROFILE_HR_PAGE_MANUFACTURER   0x02u
 #define RADIANT_PROFILE_HR_PAGE_PRODUCT        0x03u
 #define RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT  0x04u
+#define RADIANT_PROFILE_HR_PAGE_CAPABILITIES   0x06u
+#define RADIANT_PROFILE_HR_PAGE_BATTERY        0x07u
+#define RADIANT_PROFILE_HR_PAGE_DEVICE_INFO    0x09u
 
 #define RADIANT_PROFILE_HR_PAGE_TOGGLE 0x80u
 #define RADIANT_PROFILE_HR_PAGE_MASK   0x7Fu
@@ -107,7 +110,7 @@ extern "C" {
  * the same stream. */
 #define RADIANT_PROFILE_HR_TOGGLE_INTERVAL     4u
 #define RADIANT_PROFILE_HR_BACKGROUND_INTERVAL 64u
-#define RADIANT_PROFILE_HR_BACKGROUND_PAGES    4u
+#define RADIANT_PROFILE_HR_BACKGROUND_PAGES    6u /* page 7 only once known */
 
 struct radiant_profile_hr_cfg {
 	/* Common pages 80 and 81, and page 82 when the node has a battery. */
@@ -129,15 +132,19 @@ struct radiant_profile_hr_cfg {
 	uint8_t  hw_version;
 	uint8_t  sw_version;
 
+	/* Page 0x09: the beat times are computed from a heart rate (an optical
+	 * sensor) rather than measured per beat. */
+	bool     beats_computed;
+
 	/* Page 82 every N data slots; 0 means never, and never is a perfectly
 	 * good answer for a strap with a coin cell it cannot measure. */
 	uint16_t common_82_every;
 	struct radiant_profile_common_battery battery;
 
 	/*
-	 * Page 70: pages beyond 0-4 and 80/81/82 that this strap can send on
-	 * request, built by the node. NULL serves only 0-4, 80, 81 and (when
-	 * scheduled) 82.
+	 * Page 70: pages beyond this profile's own and 80/81/82 that this
+	 * strap can send on request, built by the node. NULL serves only
+	 * those.
 	 * Called with the page asked for; writes eight bytes WITHOUT the toggle
 	 * (the master adds it) and returns 0, or -ENOTSUP for a page it does
 	 * not serve. Called from the context that drives _next(), once when
@@ -179,6 +186,12 @@ struct radiant_profile_hr {
 	 * writes its RD frequency enum here, 0 while the RD channel is closed. */
 	uint8_t  page4_byte1;
 
+	/* Page 0x07. The level is 0xFF while unknown; `battery_known` says
+	 * cfg.battery holds a real voltage and status. The page is sent, in the
+	 * rotation and on request, once either is known. */
+	uint8_t  battery_level;
+	bool     battery_known;
+
 	/* One pending page 70 request; a new one replaces it whole. */
 	uint8_t  on_request_page;
 	uint8_t  on_request_left;
@@ -209,6 +222,16 @@ int radiant_profile_hr_encode_product(const struct radiant_profile_hr *hr, bool 
 			      uint8_t *out);
 int radiant_profile_hr_encode_previous_beat(const struct radiant_profile_hr *hr, bool toggle,
 				    uint8_t *out);
+
+/* Page 0x06: no extended sport mode and no gym mode, so both fields are 0. */
+int radiant_profile_hr_encode_capabilities(const struct radiant_profile_hr *hr, bool toggle,
+				   uint8_t *out);
+/* Page 0x07. -ENOTSUP while nothing about the battery is known. */
+int radiant_profile_hr_encode_battery(const struct radiant_profile_hr *hr, bool toggle,
+			      uint8_t *out);
+/* Page 0x09, on request only: where the beat times come from. */
+int radiant_profile_hr_encode_device_info(const struct radiant_profile_hr *hr, bool toggle,
+				  uint8_t *out);
 
 /* ---------------------------------------------------------------------------
  * The master
@@ -266,7 +289,7 @@ enum radiant_profile_slot_kind radiant_profile_hr_next(struct radiant_profile_hr
 				       uint8_t *body);
 
 /*
- * Page 82 from now on carries `b` (copied). The runtime path for a battery
+ * Pages 82 and 0x07 from now on carry `b` (copied). The runtime path for a battery
  * that changes: radiant_battery_ant82() fills `b` from <radiant/radiant_battery.h>.
  * cfg.battery is only the value at init. Call from the context that drives
  * radiant_profile_hr_next(). Page 82 is on the air only when the master has it
@@ -274,6 +297,10 @@ enum radiant_profile_slot_kind radiant_profile_hr_next(struct radiant_profile_hr
  */
 void radiant_profile_hr_set_battery(struct radiant_profile_hr *hr,
 				  const struct radiant_profile_common_battery *b);
+
+/* Page 0x07's battery level from now on, 0..100 %; anything above is
+ * "unknown" (0xFF). Same calling context as radiant_profile_hr_set_battery(). */
+void radiant_profile_hr_set_battery_level(struct radiant_profile_hr *hr, uint8_t percent);
 
 /*
  * Page 0x04 byte [1] from now on. Init leaves it 0xFF, the HR profile's "not
@@ -284,7 +311,8 @@ void radiant_profile_hr_set_page4_byte1(struct radiant_profile_hr *hr, uint8_t v
 
 /*
  * Page 70 for this master: queue `count` broadcast copies of `page` (0 is
- * taken as 1). Served: 0x00-0x04, 0x50, 0x51, 0x52 when common_82_every is set, and
+ * taken as 1). Served: 0x00-0x04, 0x06, 0x09, 0x07 when the battery is known,
+ * 0x50, 0x51, 0x52 when common_82_every is set, and
  * whatever cfg.request_page builds. -ENOTSUP otherwise, -EINVAL for a null
  * hr. Each copy takes one data slot in place of a page 0x04 (or the
  * background page due there, which then goes out in the next data slot's

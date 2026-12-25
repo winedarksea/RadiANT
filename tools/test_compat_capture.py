@@ -80,7 +80,7 @@ POWER_CAPTURE = os.path.join(VECTORS, "compat-power.antcap")
 # else got in").
 HR_ANT_PLUS_PAGES = {
     ap.PAGE_HR_DEFAULT, ap.PAGE_HR_CUMULATIVE_TIME, ap.PAGE_HR_MANUFACTURER,
-    ap.PAGE_HR_PRODUCT, ap.PAGE_HR_PREVIOUS_BEAT,
+    ap.PAGE_HR_PRODUCT, ap.PAGE_HR_PREVIOUS_BEAT, ap.PAGE_HR_CAPABILITIES,
     ap.PAGE_COMMON_MANUFACTURER, ap.PAGE_COMMON_PRODUCT,
     ap.PAGE_COMMON_BATTERY,
 }
@@ -129,6 +129,10 @@ def reencode_hr(payload: bytes) -> bytes:
         return ap.encode_hr_previous_beat(
             got["previous_event_time"],
             manufacturer_specific=got["manufacturer_specific"], **tail)
+    if page == ap.PAGE_HR_CAPABILITIES:
+        return ap.encode_hr_capabilities(
+            supported=got["features_supported"],
+            enabled=got["features_enabled"], **tail)
 
     # A common page on device type 0x78 carries the toggle too, so
     # ant_pages.decode_hr() strips it before dispatching.

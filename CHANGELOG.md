@@ -17,6 +17,10 @@ reads.
   SRAM: a heart-rate sensor and a bike light that joins a light network, a USB
   console, and a resident loader, so the board is flashed and recovered with no
   button. Tested against an nRF5340 only.
+- Heart-rate sensors answer a display's request for each page they send, so a
+  Garmin Edge shows the sensor's manufacturer, serial number and versions. New
+  heart-rate pages: capabilities (6), battery (7, once the node knows it) and
+  device information (9).
 - A radio engine for simple chips, shared (`radiant_radio_simple.h`), and the
   bike light as one source for every bare-metal chip (`radiant/port/light`).
 - A spike on the CH572: a small BLE peripheral of our own that serves an FTMS

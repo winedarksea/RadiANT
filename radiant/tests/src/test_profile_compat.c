@@ -389,6 +389,7 @@ ZTEST(radiant_profile_compat, test_hr_emits_no_page_outside_the_allocation)
 		uint8_t page = (uint8_t)(log_buf[i].body[0] &
 					 RADIANT_PROFILE_COMPAT_PAGE_MASK);
 		bool    ant_plus = page <= RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT ||
+				   page == RADIANT_PROFILE_HR_PAGE_CAPABILITIES ||
 				   page == RADIANT_PROFILE_COMMON_PAGE_80 ||
 				   page == RADIANT_PROFILE_COMMON_PAGE_81 ||
 				   page == RADIANT_PROFILE_COMMON_PAGE_82;
@@ -404,6 +405,7 @@ ZTEST(radiant_profile_compat, test_hr_emits_no_page_outside_the_allocation)
 	zassert_true(count_page(RADIANT_PROFILE_HR_PAGE_CUMULATIVE) > 0u);
 	zassert_true(count_page(RADIANT_PROFILE_HR_PAGE_MANUFACTURER) > 0u);
 	zassert_true(count_page(RADIANT_PROFILE_HR_PAGE_PRODUCT) > 0u);
+	zassert_true(count_page(RADIANT_PROFILE_HR_PAGE_CAPABILITIES) > 0u);
 }
 
 ZTEST(radiant_profile_compat, test_the_toggle_counts_transmitted_messages)

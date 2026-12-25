@@ -422,6 +422,9 @@ rule this registry already states for device types.
 | `0x78` | `0x02` | Manufacturer information | `ant_pages.encode_hr_manufacturer` | Background page; 8-bit manufacturer id, not common page 80's 16 |
 | `0x78` | `0x03` | Product information | `ant_pages.encode_hr_product` | Background page |
 | `0x78` | `0x04` | Previous heartbeat time | `ant_pages.encode_hr_previous_beat` | Main page; two event times on one page give an R-R interval from one packet. **Byte `[1]` on an HR-RD strap is the RD frequency enum** (1 = 2403, 2 = 2439, 3 = 2475, 4 = 2461 MHz; 0 = RD capable, closed); on any other strap it is manufacturer data, `0xFF` from RadiANT, and must not be interpreted (`docs/device-profiles.md` 3.13) |
+| `0x78` | `0x06` | Capabilities | `ant_pages.encode_hr_capabilities` | Background page; RadiANT supports no sport mode and no gym mode |
+| `0x78` | `0x07` | Battery status | `ant_pages.encode_hr_battery` | Background page, only once the node knows its battery |
+| `0x78` | `0x09` | Device information | `ant_pages.encode_hr_device_info` | On request: beat times measured or computed |
 | `0x78` | `0x50` | Common page 80, manufacturer | `ant_pages.encode_common_80` | Byte-exact ANT+, and it carries the toggle in bit 7 like every page here |
 | `0x78` | `0x51` | Common page 81, product | `ant_pages.encode_common_81` | Byte-exact ANT+ |
 | `0x78` | `0x70` | RadiANT compat beacon | `ant_pages.encode_compat_beacon` | The same number as on `0x0B`, so a receiver has one rule |
