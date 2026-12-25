@@ -373,7 +373,7 @@ FAST void rs_chip_rx_go(uint32_t span_us)
 	ch572_radio_seen.start_us = (uint32_t)(radiant_radio_now() - started);
 }
 
-bool rs_chip_stop(void)
+void rs_chip_stop(void)
 {
 	if (busy == SENDING) {
 		/* A frame on the air ends by itself, and soon. */
@@ -386,5 +386,4 @@ bool rs_chip_stop(void)
 	(void)RFRole_Stop();
 	PFIC_ClearPendingIRQ(BLEB_IRQn);
 	PFIC_ClearPendingIRQ(BLEL_IRQn);
-	return true;
 }

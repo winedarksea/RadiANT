@@ -15,11 +15,11 @@
  * measured, how it is split between them is a guess, and only the sum matters
  * to a reply. */
 #ifndef CH572_TX_EXTRA_US
-#define CH572_TX_EXTRA_US 27u
+#define CH572_TX_EXTRA_US 47u
 #endif
 /* RFIP_SetRx() to a receiver that hears a preamble. */
 #ifndef CH572_RX_SETTLE_US
-#define CH572_RX_SETTLE_US 120u
+#define CH572_RX_SETTLE_US 140u
 #endif
 /* The end of a frame on the air to our reading of the clock. */
 #ifndef CH572_RX_END_US
@@ -29,7 +29,7 @@
 #define CH572_AIR_US(alen) (8u + 8u * (uint32_t)(alen))
 #define RS_TX_LEAD_US(alen) (CH572_TX_WAIT_US + CH572_TX_EXTRA_US + CH572_AIR_US(alen))
 #define RS_RX_LEAD_US(alen) (CH572_RX_SETTLE_US + CH572_AIR_US(alen))
-#define RS_ISR_LEAD_US 40u
+#define RS_ISR_LEAD_US 80u
 #define RS_LATE_LIMIT_US 20u
 #define RS_WIN_MARGIN_US 30u
 #define RS_HW_RX_MAX_US 500000u

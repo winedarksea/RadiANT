@@ -48,8 +48,7 @@ static struct {
 	uint8_t addr_len;
 	uint8_t body_len;
 
-	bool owed;           /* a stopped operation's end is still to come */
-	radiant_time_t owed_since;
+	radiant_time_t t_lost; /* on the air: the chip's end must come by then */
 
 	radiant_time_t heard_at; /* the last good frame's t_sync */
 
@@ -144,19 +143,10 @@ static RS_FAST bool rx_trigger(void)
 	}
 	span_us = last - now > RS_HW_RX_MAX_US ? RS_HW_RX_MAX_US : (uint32_t)(last - now);
 	g.st = ST_AIR;
-	rs_chip_alarm_at(now + span_us + RS_DONE_GUARD_US);
+	g.t_lost = now + span_us + RS_DONE_GUARD_US;
+	rs_chip_alarm_at(g.t_lost);
 	rs_chip_rx_go(span_us);
 	return true;
-}
-
-/* The chip is told to end; its own end, if one still comes, is not for the
- * next operation. */
-static void stop_chip(void)
-{
-	if (!rs_chip_stop()) {
-		g.owed = true;
-		g.owed_since = radiant_radio_now();
-	}
 }
 
 /* ── From the chip ────────────────────────────────────────────────────── */
@@ -164,10 +154,6 @@ static void stop_chip(void)
 /* True: this end is for the operation on the air, of this kind. */
 static RS_FAST bool expected(enum op_kind kind)
 {
-	if (g.owed) {
-		g.owed = false;
-		return false;
-	}
 	if (g.st != ST_AIR || g.kind != kind) {
 		g.stats.spurious++;
 		return false;
@@ -277,9 +263,14 @@ RS_FAST void rs_alarm_isr(void)
 	if (g.st == ST_AIR) {
 		enum op_kind kind = g.kind;
 
+		if (now < g.t_lost) {
+			/* Early: beyond the timer's reach. */
+			rs_chip_alarm_at(g.t_lost);
+			return;
+		}
 		/* The chip never said it ended. */
 		g.stats.engine_lost++;
-		stop_chip();
+		rs_chip_stop();
 		if (kind == OP_TX) {
 			finish_tx(RADIANT_RADIO_STATUS_FAILED);
 		} else {
@@ -316,7 +307,8 @@ RS_FAST void rs_alarm_isr(void)
 	}
 	g.st = ST_AIR;
 	rs_chip_tx_go();
-	rs_chip_alarm_at(g.t_trig + RS_DONE_GUARD_US);
+	g.t_lost = g.t_trig + RS_DONE_GUARD_US;
+	rs_chip_alarm_at(g.t_lost);
 }
 
 /* ── HAL ──────────────────────────────────────────────────────────────── */
@@ -329,6 +321,21 @@ const struct radiant_radio_caps *radiant_radio_caps_get(void)
 const struct rs_stats *rs_stats_get(void)
 {
 	return &g.stats;
+}
+
+uint32_t rs_quiet_us(void)
+{
+	unsigned int key = radiant_port_irq_lock();
+	radiant_time_t now = radiant_radio_now();
+	uint32_t left = UINT32_MAX;
+
+	if (g.st == ST_AIR || (g.st == ST_ARMED && g.t_trig <= now + RS_ISR_LEAD_US)) {
+		left = 0u;
+	} else if (g.st == ST_ARMED && g.t_trig - now - RS_ISR_LEAD_US < UINT32_MAX) {
+		left = (uint32_t)(g.t_trig - now - RS_ISR_LEAD_US);
+	}
+	radiant_port_irq_unlock(key);
+	return left;
 }
 
 int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
@@ -362,7 +369,6 @@ int radiant_radio_enable(void)
 		return rc;
 	}
 	key = radiant_port_irq_lock();
-	g.owed = false;
 	g.enabled = true;
 	keepalive();
 	radiant_port_irq_unlock(key);
@@ -372,15 +378,18 @@ int radiant_radio_enable(void)
 int radiant_radio_disable(void)
 {
 	unsigned int key;
+	bool was;
 
 	if (!g.inited) {
 		return RADIANT_RADIO_ESTATE;
 	}
-	(void)radiant_radio_abort();
 	key = radiant_port_irq_lock();
-	if (g.enabled) {
+	/* First, so that the aborted operation's callback cannot arm another. */
+	was = g.enabled;
+	g.enabled = false;
+	(void)radiant_radio_abort();
+	if (was) {
 		rs_chip_disable();
-		g.enabled = false;
 	}
 	/* The clock goes on. */
 	keepalive();
@@ -436,10 +445,7 @@ static int arm_check(void)
 	if (!g.inited || !g.enabled) {
 		return RADIANT_RADIO_ESTATE;
 	}
-	if (g.owed && radiant_radio_now() - g.owed_since > RS_DONE_GUARD_US) {
-		g.owed = false; /* it never came */
-	}
-	if (g.st != ST_IDLE || g.owed) {
+	if (g.st != ST_IDLE) {
 		g.stats.arm_busy++;
 		return RADIANT_RADIO_EBUSY;
 	}
@@ -562,7 +568,7 @@ int radiant_radio_abort(void)
 		return RADIANT_RADIO_OK_RC;
 	}
 	if (g.st == ST_AIR) {
-		stop_chip();
+		rs_chip_stop();
 	}
 	rs_chip_alarm_stop();
 	g.st = ST_IDLE;

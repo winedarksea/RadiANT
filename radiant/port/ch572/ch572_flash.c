@@ -18,7 +18,7 @@
 
 #include "ch572_flash.h"
 
-#define RAMCODE __attribute__((noinline, section(".highcode")))
+#define RAMCODE __attribute__((noinline, section(".highcode.flash")))
 
 #define CTRL_BUSY 0x80u
 #define CTRL_ON 0x05u /* port on, and shift at each access of the data */
@@ -37,25 +37,25 @@ static inline __attribute__((always_inline)) void port_wait(void)
 	}
 }
 
-static inline __attribute__((always_inline)) void port_out(uint8_t v)
+static RAMCODE void port_out(uint8_t v)
 {
 	port_wait();
 	R8_FLASH_DATA = v;
 }
 
-static inline __attribute__((always_inline)) uint8_t port_in(void)
+static RAMCODE uint8_t port_in(void)
 {
 	port_wait();
 	return R8_FLASH_DATA;
 }
 
-static inline __attribute__((always_inline)) void port_end(void)
+static RAMCODE void port_end(void)
 {
 	port_wait();
 	R8_FLASH_CTRL = 0u;
 }
 
-static inline __attribute__((always_inline)) void port_begin(uint8_t cmd)
+static RAMCODE void port_begin(uint8_t cmd)
 {
 	R8_FLASH_CTRL = 0u;
 	R8_FLASH_CTRL = CTRL_ON;

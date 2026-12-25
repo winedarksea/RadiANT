@@ -26,7 +26,8 @@
  *   RS_FAST                an attribute for the code with a deadline (empty,
  *                          or a RAM section)
  *
- * All chip functions but radiant_radio_now() are called with interrupts masked or
+ * rs_chip_init() and rs_chip_enable() are called from the main loop,
+ * radiant_radio_now() from anywhere, and all others with interrupts masked or
  * from the radio's own interrupts. The rs_on_*() calls and rs_alarm_isr() come
  * from interrupts of one priority, so they never nest.
  */
@@ -73,9 +74,9 @@ void rs_chip_tx_go(void);
 bool rs_chip_rx_load(uint8_t rf_index, const uint8_t *addr, uint8_t addr_len, uint8_t len);
 /* Listen now, for a frame whose address ends within `span_us`. */
 void rs_chip_rx_go(uint32_t span_us);
-/* End what rs_chip_*_go() started. True: it has ended, and no rs_on_*() comes
- * for it. False: its rs_on_*() still comes; the engine ignores that one. */
-bool rs_chip_stop(void);
+/* End what rs_chip_*_go() started: on return it has ended, no rs_on_*() comes
+ * for it, and another may start. Wait here if the chip needs it. */
+void rs_chip_stop(void);
 
 /* ── What the chip calls, from its interrupts ─────────────────────────── */
 
@@ -105,6 +106,11 @@ struct rs_stats {
 	uint32_t at_min_us, at_max_us, at_sum_us; /* and where in it frames came */
 };
 const struct rs_stats *rs_stats_get(void);
+
+/* For work that stops the CPU, such as a flash erase: the time until the radio
+ * needs it again. 0 while something is on the air, UINT32_MAX with nothing
+ * armed. */
+uint32_t rs_quiet_us(void);
 
 /* ANT's CRC-16 (CCITT-FALSE), start with 0xFFFF. */
 uint16_t rs_crc16(uint16_t crc, const uint8_t *p, uint32_t n);

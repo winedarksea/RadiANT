@@ -7,8 +7,9 @@
 #         -DCMAKE_TOOLCHAIN_FILE=../arm-gcc.cmake radiant/port/phy62xx/light
 #   cmake --build build
 #
-# A product changes light_config.h (device number, light type, LED pin,
-# power) or passes the same names with -DLIGHT_DEVICE_NUMBER=... in
+# The light itself is port/light/. A product changes light_config.h there
+# (device number, light type, power) and the pins here (light_chip_config.h), or
+# passes the same names with -DLIGHT_DEVICE_NUMBER=... in
 # LIGHT_DEFINES.
 
 cmake_minimum_required(VERSION 3.20)
@@ -20,9 +21,13 @@ get_filename_component(RADIANT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUT
 include(${RADIANT_ROOT}/port/baremetal/radiant_baremetal.cmake)
 include(${RADIANT_ROOT}/port/phy62xx/phy62xx.cmake)
 
-add_executable(radiant_light main.c ${RADIANT_ROOT}/port/phy62xx/phy62xx_store.c)
+add_executable(radiant_light
+	${RADIANT_ROOT}/port/light/light_main.c
+	light_chip.c
+	${RADIANT_ROOT}/port/phy62xx/phy62xx_store.c)
 target_include_directories(radiant_light PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}
+	${RADIANT_ROOT}/port/light
 	# apps/bike_light's pattern clock, dimming, button and tick order, shared.
 	${RADIANT_ROOT}/../apps/bike_light/src)
 target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})

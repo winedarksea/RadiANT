@@ -27,7 +27,7 @@ function(ch572_image target)
 		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0 -Wl,--defsym=CH572_FLASH_LEN=0x2000)
 		target_compile_definitions(${target} PRIVATE CH572_IS_LOADER)
 	else()
-		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0x2000 -Wl,--defsym=CH572_FLASH_LEN=0x3A000)
+		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0x2000 -Wl,--defsym=CH572_FLASH_LEN=0x39000)
 	endif()
 	target_sources(${target} PRIVATE
 		${CH572_PORT_DIR}/ch572_start.S

@@ -80,7 +80,7 @@ def status(timeout=15):
     if not port:
         raise Failed("no CH572 console found")
     with open_console(port) as s:
-        return port, ask(s, "s", [LOADER, "ch572 "])
+        return port, ask(s, "s", [LOADER, "ch572 ", "tt 0x"])
 
 
 def touch(port):

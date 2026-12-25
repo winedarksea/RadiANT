@@ -1,32 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/*
- * radiant_config.h - the light's RadiANT configuration (Kconfig's job in a
- * bare-metal build: port/baremetal/include/radiant/radiant_baremetal_config.h).
- * Forced into every source with -include by CMakeLists.txt.
- */
+/* The light's RadiANT configuration (port/light/light_radiant_config.h) on a
+ * PHY62xx. */
 
-#ifndef RADIANT_LIGHT_RADIANT_CONFIG_H_
-#define RADIANT_LIGHT_RADIANT_CONFIG_H_
-
-/* The light's own 0x23 channel and the 0x24 shared one. */
-#define CONFIG_RADIANT_MAX_CHANNELS 2
-
-/* The event queue (radiant_event.h), for two channels at 8 Hz that the main
- * loop empties every time round: 10 messages, and 6 kept for the three each
- * channel's transfers and close may owe. The default 32 costs 768 B more. */
-#define RADIANT_EVENT_QUEUE_DEPTH 16u
-#define RADIANT_EVENT_TERMINAL_RESERVE 6u
-
-/* The search (radiant_search.h) is only ever for one light, by its full
- * channel id on one frequency: no crowd to remember. This radio matches one
- * address at a time. */
-#define RADIANT_SEARCH_MAX_FILTERS 1
-#define RADIANT_SEARCH_SEEN_ENTRIES 4
-#define RADIANT_SEARCH_RF_CURSORS 1
+#ifndef PHY62XX_LIGHT_RADIANT_CONFIG_H_
+#define PHY62XX_LIGHT_RADIANT_CONFIG_H_
 
 /* The PHY62xx is a Cortex-M0: the port's interrupt lock is PRIMASK. */
 #define RADIANT_PORT_CORTEX_M 1
 
-#include <radiant/radiant_baremetal_config.h>
+#include "../../light/light_radiant_config.h"
 
-#endif /* RADIANT_LIGHT_RADIANT_CONFIG_H_ */
+#endif /* PHY62XX_LIGHT_RADIANT_CONFIG_H_ */

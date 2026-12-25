@@ -43,7 +43,7 @@ static uint8_t start_keep;
 
 /* The crystal and the PLL are both on after any reset (R8_HFCK_PWR_CTRL is
  * 0x14). In SRAM, because the flash's own timing changes on the way. */
-static void __attribute__((noinline, section(".highcode"))) clock_100mhz(void)
+static void __attribute__((noinline, section(".highcode.clock"))) clock_100mhz(void)
 {
 	sys_safe_access_enable();
 	R8_HFCK_PWR_CTRL |= RB_CLK_PLL_PON | RB_CLK_XT32M_PON;
@@ -147,7 +147,7 @@ void ch572_loader(uint8_t why)
  * RB_ROM_DATA_WE clear and 128 < R8_WDOG_COUNT < 192. In SRAM: enabling flash
  * writes must not meet an instruction fetch.
  */
-static void __attribute__((noreturn, noinline, section(".highcode")))
+static void __attribute__((noreturn, noinline, section(".highcode.isp")))
 isp_reset(uint8_t rom_cfg, uint8_t count, uint8_t wdog)
 {
 	R8_SAFE_ACCESS_SIG = SAFE_ACCESS_SIG1;

@@ -5,7 +5,8 @@
  * must run while the flash is not readable or be fast, are copied to SRAM.
  * The stack is all SRAM that is left, but for the fault record at the top,
  * which is in the same place in every image. The first 8 KB of flash are the
- * resident loader's: CH572_FLASH_BASE is 0 for it and 0x2000 for an app.
+ * resident loader's: CH572_FLASH_BASE is 0 for it and 0x2000 for an app. The
+ * last 4 KB are ch572_store.c's.
  */
 
 ENTRY(_start)
@@ -22,6 +23,7 @@ SECTIONS
 		KEEP(*(.init))
 		KEEP(*(.init.pad))
 		*(.text .text.*)
+		*libCH57xRF.a:rf_ip.o(.highcode)
 		*(.rodata .rodata.*)
 		*(.srodata .srodata.*)
 		. = ALIGN(4);
