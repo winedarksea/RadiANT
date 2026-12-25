@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include <radiant/radiant_radio_hal.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -37,6 +39,28 @@ struct radiant_phy62xx_stats {
 };
 
 const struct radiant_phy62xx_stats *radiant_phy62xx_stats_get(void);
+
+#if defined(RADIANT_PHY62XX_BENCH)
+/*
+ * Bench images only (rx_bench/): the image defines RADIANT_PHY62XX_BENCH and
+ * these four. Called from the radio interrupt or with interrupts held off, so
+ * they must be short. No product image defines the symbol, and then nothing
+ * here is compiled.
+ */
+
+/* A receive is armed, the engine idle and set up for it: receive registers may
+ * be changed here. dev_type is the fifth address byte (addr_len 5 only). */
+void radiant_phy62xx_bench_rx_arm(uint8_t addr_len, uint8_t dev_type,
+				  radiant_time_t t_open, radiant_time_t t_close);
+/* A frame came out of the FIFO, good or bad: `raw` is the `n` bytes after the
+ * sync word in on-air bit order, foot0/foot1 the engine's packet foot. */
+void radiant_phy62xx_bench_rx_frame(const uint8_t *raw, uint8_t n, radiant_time_t t_sync,
+				    uint32_t foot0, uint32_t foot1);
+/* The armed receive is over, its failed frames already given to the stack. */
+void radiant_phy62xx_bench_rx_end(enum radiant_radio_status status);
+/* The PA code for the frame about to be sent; `code` is what was asked for. */
+uint8_t radiant_phy62xx_bench_tx(const uint8_t *body, uint8_t len, uint8_t code);
+#endif
 
 #ifdef __cplusplus
 }

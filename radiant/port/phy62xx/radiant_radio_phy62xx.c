@@ -452,6 +452,9 @@ static void finish_rx(enum radiant_radio_status s)
 	g.kind = OP_NONE;
 	g.st = ST_IDLE;
 	keepalive();
+#if defined(RADIANT_PHY62XX_BENCH)
+	radiant_phy62xx_bench_rx_end(s);
+#endif
 	g.cbs->rx(&e, g.user);
 }
 
@@ -514,6 +517,12 @@ static bool rx_frame(uint32_t anchor)
 	for (i = 0u; i < g.frame_len; i++) {
 		raw[i] = rev8(raw[i]);
 	}
+#if defined(RADIANT_PHY62XX_BENCH)
+	/* Every frame the engine took, before any of them is refused. */
+	radiant_phy62xx_bench_rx_frame(raw, g.frame_len,
+		(radiant_time_t)((g.air_tick + (uint64_t)anchor * TICKS_PER_US / hclk_per_us) /
+				 TICKS_PER_US) + ((g.addr_len == 5u) ? 8u : 0u), f0, f1);
+#endif
 	/* The fifth address byte of a tracking address is ours to match. */
 	if (lead != 0u && raw[0] != g.addr[4]) {
 		g.stats.rx_other++;
@@ -556,6 +565,9 @@ static bool rx_frame(uint32_t anchor)
 		g.kind = OP_NONE;
 		g.st = ST_IDLE;
 		keepalive();
+#if defined(RADIANT_PHY62XX_BENCH)
+		radiant_phy62xx_bench_rx_end(RADIANT_RADIO_STATUS_OK);
+#endif
 		g.cbs->rx(&e, g.user);
 		return true;
 	}
@@ -870,7 +882,11 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	/* The engine is idle (one operation at a time): set it up now, so the
 	 * alarm only has to trigger. */
 	set_rf(req->rf_index);
+#if defined(RADIANT_PHY62XX_BENCH)
+	set_power(radiant_phy62xx_bench_tx(req->body, req->body_len, power_code(&req->power)));
+#else
 	set_power(power_code(&req->power));
+#endif
 	set_len(n);
 	*(volatile uint32_t *)0x4003004c = g.sync;
 	ll_hw_set_stx();
@@ -939,6 +955,9 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 	set_rf(req->rf_index);
 	set_len(g.frame_len);
 	*(volatile uint32_t *)0x4003004c = g.sync;
+#if defined(RADIANT_PHY62XX_BENCH)
+	radiant_phy62xx_bench_rx_arm(g.addr_len, g.addr[4], g.t_open, g.t_close);
+#endif
 
 	g.kind = OP_RX;
 	g.op = new_op();

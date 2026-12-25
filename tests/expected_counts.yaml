@@ -200,7 +200,9 @@
 # 2026-12-24 (wip/ec-11o): 113, equipment.lossy (a pairing, the join and a grouping with frames lost).
 # 2026-12-24 (wip/mod-1a): 114, radiant.spectrum_ref (the BLE reference frame of spectrum_tx).
 # 2026-12-24 (wip/mod-1e): 115, radiant.phy62xx_store (the PB-03F light's flash writer).
-min_scenarios: 115
+# 2026-12-24 (wip/mod-1d): 115, radiant.phy62xx_rx_bench.
+# Both merged: 116.
+min_scenarios: 116
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -925,7 +927,9 @@ min_scenarios: 115
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): 35534 + 16 + 2.
 # 2026-12-24 (wip/mod-1e): radiant.phy62xx_store 13 (new): 35552 + 13.
 # 2026-12-24 (cassandra mod1ef3, wip/mod-1e): 38 floors raised to the executed counts; the sum is 35812.
-min_testcases: 35812
+# 2026-12-24 (wip/mod-1d): radiant.phy62xx_rx_bench 13 (new): 35552 + 13.
+# Both merged, with the raised floors: 35812 + 13.
+min_testcases: 35825
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2523,3 +2527,7 @@ min_cases.dongle_thread.act_link: 47
 # not disturb it) and ruling 60 (four channels on bridge.conf, 7 to 4, host keeps 0-3).
 # 2026-12-21 (wip/ec-8r, bluefin e8r2): 26, the bike speed row (0x7B) and its key.
 min_cases.dongle_thread.self_rows: 26
+# radiant.phy62xx_rx_bench (2026-12-24, cassandra mod1d, wip/mod-1d): the PB-03F reception
+# bench image's logic (9), and corrupted heart-rate frames through CRC repair and the payload
+# check, with the rate of wrong values accepted (4).
+min_cases.radiant.phy62xx_rx_bench: 13
