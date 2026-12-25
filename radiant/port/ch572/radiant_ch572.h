@@ -7,6 +7,7 @@
 #ifndef RADIANT_CH572_H_
 #define RADIANT_CH572_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct ch572_radio_knobs {
@@ -21,11 +22,18 @@ extern struct ch572_radio_knobs ch572_radio_knobs;
 struct ch572_radio_seen {
 	uint32_t tx_done, rx, rx_crcerr, timeout;
 	uint32_t other;     /* a status with none of the four */
-	uint32_t unasked;   /* an event after a stop */
+	uint32_t unasked;   /* an event after a stop, */
+	uint32_t unasked_sta; /* and the status bits of all of them */
 	uint32_t rx_tail;   /* the four bytes after the last frame */
 	uint32_t tx_us;     /* RFIP_StartTx() to its end, the last one */
 	uint32_t start_us;  /* time inside the last RFIP_StartTx()/RFIP_SetRx() */
 };
 extern struct ch572_radio_seen ch572_radio_seen;
+
+#if defined(CH572_PROFILE)
+/* ch572_profile.c */
+void ch572_profile_run(bool on);
+void ch572_profile_print(void);
+#endif
 
 #endif /* RADIANT_CH572_H_ */

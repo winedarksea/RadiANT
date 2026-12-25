@@ -99,6 +99,10 @@ struct rs_stats {
 	uint32_t late_max_us; /* the worst trigger, against its plan */
 	uint32_t replies;     /* transmits armed right after a frame, and the */
 	int32_t reply_left_min_us; /* least time one had left before its alarm */
+	int32_t reply_left_sum_us; /* and all of them, for the mean */
+	uint32_t windows;     /* receives started for a new window */
+	uint32_t window_us;   /* the last window with a good frame: its length, */
+	uint32_t at_min_us, at_max_us, at_sum_us; /* and where in it frames came */
 };
 const struct rs_stats *rs_stats_get(void);
 

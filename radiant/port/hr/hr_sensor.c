@@ -139,14 +139,20 @@ static void status(void)
 			(unsigned int)counts.collisions, (unsigned int)counts.poll_max_us,
 			(unsigned int)counts.loop_max_us);
 	hr_board_printf("radio: tx %u failed %u rx %u crc %u outside %u late %u/%u us arm late %u "
-			"busy %u lost %u spurious %u aborts %u replies %u least left %d us\r\n",
+			"busy %u lost %u spurious %u aborts %u replies %u time left min %d mean %d us\r\n",
 			(unsigned int)r->tx_ok, (unsigned int)r->tx_failed, (unsigned int)r->rx_ok,
 			(unsigned int)r->rx_crc_fail, (unsigned int)r->window_drops,
 			(unsigned int)r->late, (unsigned int)r->late_max_us,
 			(unsigned int)r->arm_late, (unsigned int)r->arm_busy,
 			(unsigned int)r->engine_lost, (unsigned int)r->spurious,
 			(unsigned int)r->aborts, (unsigned int)r->replies,
-			(int)r->reply_left_min_us);
+			(int)r->reply_left_min_us,
+			r->replies != 0u ? (int)r->reply_left_sum_us / (int)r->replies : 0);
+	hr_board_printf("windows %u of %u us, frames at min %u mean %u max %u us\r\n",
+			(unsigned int)r->windows, (unsigned int)r->window_us,
+			(unsigned int)r->at_min_us,
+			r->rx_ok != 0u ? (unsigned int)(r->at_sum_us / r->rx_ok) : 0u,
+			(unsigned int)r->at_max_us);
 	hr_board_status();
 }
 

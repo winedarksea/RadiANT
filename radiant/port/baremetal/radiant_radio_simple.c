@@ -196,6 +196,18 @@ RS_FAST void rs_on_rx_none(void)
 	}
 }
 
+static RS_FAST void note_place(uint32_t at)
+{
+	g.stats.window_us = (uint32_t)(g.t_close - g.t_open);
+	if (g.stats.rx_ok == 1u || at < g.stats.at_min_us) {
+		g.stats.at_min_us = at;
+	}
+	if (at > g.stats.at_max_us) {
+		g.stats.at_max_us = at;
+	}
+	g.stats.at_sum_us += at;
+}
+
 RS_FAST void rs_on_rx_frame(const uint8_t *data, radiant_time_t t_sync, bool has_rssi, int8_t rssi_dbm)
 {
 	struct radiant_rx_event e;
@@ -225,6 +237,7 @@ RS_FAST void rs_on_rx_frame(const uint8_t *data, radiant_time_t t_sync, bool has
 		e.status = RADIANT_RADIO_STATUS_OK;
 		g.stats.rx_ok++;
 		g.heard_at = t_sync;
+		note_place((uint32_t)(t_sync - g.t_open));
 		if ((g.flags & RADIANT_RX_STOP_ON_FIRST) != 0u) {
 			set_idle();
 			g.cbs->rx(&e, g.user);
@@ -297,6 +310,7 @@ RS_FAST void rs_alarm_isr(void)
 	while (radiant_radio_now() < g.t_trig) {
 	}
 	if (g.kind == OP_RX) {
+		g.stats.windows++;
 		rx_go_on();
 		return;
 	}
@@ -410,6 +424,7 @@ static void note_reply(radiant_time_t t_us, uint32_t before_us)
 	}
 	g.heard_at = 0u;
 	left = (int32_t)(t_us - before_us - RS_ISR_LEAD_US - radiant_radio_now());
+	g.stats.reply_left_sum_us += left;
 	if (g.stats.replies++ == 0u || left < g.stats.reply_left_min_us) {
 		g.stats.reply_left_min_us = left;
 	}

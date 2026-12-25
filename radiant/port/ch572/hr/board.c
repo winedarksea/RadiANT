@@ -43,11 +43,12 @@ void hr_board_status(void)
 
 	/* "ch572 " first: flash.py looks for it. */
 	ch572_printf("ch572 hr: up %u ms, start %u, bad starts %u, stack never used %u B, rf tx %u "
-		     "rx %u crcerr %u timeout %u other %u unasked %u, tx took %u us, call %u us\r\n",
+		     "rx %u crcerr %u timeout %u other %u unasked %u (0x%x), tx took %u us, call %u us\r\n",
 		     (unsigned int)ch572_uptime_ms(), ch572_start_cause(), ch572_bad_starts(),
 		     (unsigned int)ch572_stack_unused(), (unsigned int)r->tx_done,
 		     (unsigned int)r->rx, (unsigned int)r->rx_crcerr, (unsigned int)r->timeout,
-		     (unsigned int)r->other, (unsigned int)r->unasked, (unsigned int)r->tx_us,
+		     (unsigned int)r->other, (unsigned int)r->unasked, (unsigned int)r->unasked_sta,
+		     (unsigned int)r->tx_us,
 		     (unsigned int)r->start_us);
 	if (f != NULL) {
 		ch572_printf("last fault: cause 0x%x pc 0x%x addr 0x%x sp 0x%x ra 0x%x\r\n",
@@ -61,5 +62,11 @@ int hr_board_command(const char *line)
 	if (line[0] == 'R' && line[1] == '\0') {
 		ch572_reset();
 	}
+#if defined(CH572_PROFILE)
+	if (line[0] == 'P') {
+		ch572_profile_print();
+		return 1;
+	}
+#endif
 	return 0;
 }

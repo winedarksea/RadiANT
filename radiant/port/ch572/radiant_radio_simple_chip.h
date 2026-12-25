@@ -10,9 +10,12 @@
 
 /* RFIP_StartTx()'s own wait for the synthesiser: WCH asks for 80 us. */
 #define CH572_TX_WAIT_US 80u
-/* What passes besides that wait and the frame's own bits. */
+/* What passes besides that wait and the frame's own bits. The bench sees only
+ * this and CH572_RX_END_US together, in where a reply lands: their sum is
+ * measured, how it is split between them is a guess, and only the sum matters
+ * to a reply. */
 #ifndef CH572_TX_EXTRA_US
-#define CH572_TX_EXTRA_US 10u
+#define CH572_TX_EXTRA_US 27u
 #endif
 /* RFIP_SetRx() to a receiver that hears a preamble. */
 #ifndef CH572_RX_SETTLE_US
@@ -20,7 +23,7 @@
 #endif
 /* The end of a frame on the air to our reading of the clock. */
 #ifndef CH572_RX_END_US
-#define CH572_RX_END_US 10u
+#define CH572_RX_END_US 27u
 #endif
 
 #define CH572_AIR_US(alen) (8u + 8u * (uint32_t)(alen))

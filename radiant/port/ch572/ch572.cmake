@@ -64,7 +64,9 @@ endfunction()
 # library is linked from the SDK; it brings about 3 KB that runs from SRAM.
 function(ch572_radio target)
 	target_sources(${target} PRIVATE
+		${CH572_PORT_DIR}/ch572_mem.c
 		${CH572_PORT_DIR}/ch572_port.c
+		${CH572_PORT_DIR}/ch572_profile.c
 		${CH572_PORT_DIR}/radiant_radio_ch572.c
 		${CH572_PORT_DIR}/../baremetal/radiant_radio_simple.c)
 	target_include_directories(${target} SYSTEM PRIVATE ${CH572_SDK_DIR}/EXAM/RF/LIB)

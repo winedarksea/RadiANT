@@ -153,8 +153,11 @@ static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 	radiant_time_t now = radiant_radio_now();
 
 	(void)id;
-	if (busy == OFF) {
+	/* The library reports some receives twice: only what fits the operation
+	 * that is on counts. */
+	if (busy == OFF || (busy == SENDING) != ((sta & RF_STATE_TX_FINISH) != 0u)) {
 		ch572_radio_seen.unasked++;
+		ch572_radio_seen.unasked_sta |= (uint32_t)sta;
 		return;
 	}
 	if ((sta & RF_STATE_TX_FINISH) != 0u) {
@@ -168,7 +171,25 @@ static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 		ch572_radio_seen.rx++;
 		memcpy(&ch572_radio_seen.rx_tail, &rxbuf[n], 4u);
 		busy = OFF;
+#if defined(CH572_PROFILE)
+		/* The sampling timer interrupts this one: interrupts on, the
+		 * others held off by priority, and what a nested one overwrites
+		 * put back. */
+		uint32_t epc, status;
+		unsigned int key = radiant_port_irq_lock();
+
+		__asm volatile("csrr %0, mepc" : "=r"(epc));
+		__asm volatile("csrr %0, mstatus" : "=r"(status));
+		ch572_profile_run(true);
+		__asm volatile("csrsi mstatus, 8");
+#endif
 		rs_on_rx_frame(rxbuf, now - 8u * n - CH572_RX_END_US, true, (int8_t)rxbuf[n + 2u]);
+#if defined(CH572_PROFILE)
+		__asm volatile("csrci mstatus, 8");
+		__asm volatile("csrw mepc, %0" : : "r"(epc));
+		__asm volatile("csrw mstatus, %0" : : "r"(status));
+		radiant_port_irq_unlock(key);
+#endif
 	} else if ((sta & (RF_STATE_RX_CRCERR | RF_STATE_TIMEOUT)) != 0u) {
 		if ((sta & RF_STATE_TIMEOUT) != 0u) {
 			ch572_radio_seen.timeout++;
@@ -259,9 +280,10 @@ static void detector(void)
 void rs_chip_init(void)
 {
 	(void)radiant_radio_now();
-	PFIC_SetPriority(SysTick_IRQn, 0u);
-	PFIC_SetPriority(BLEB_IRQn, 0u);
-	PFIC_SetPriority(BLEL_IRQn, 0u);
+	/* All the same; the sampling timer of ch572_profile.c is above them. */
+	PFIC_SetPriority(SysTick_IRQn, 0x80u);
+	PFIC_SetPriority(BLEB_IRQn, 0x80u);
+	PFIC_SetPriority(BLEL_IRQn, 0x80u);
 	PFIC_EnableIRQ(SysTick_IRQn);
 }
 
@@ -298,6 +320,9 @@ void rs_chip_disable(void)
 bool rs_chip_tx_load(uint8_t rf_index, const struct radiant_tx_power *power, const uint8_t *addr,
 		     uint8_t addr_len, const uint8_t *data, uint8_t len)
 {
+#if defined(CH572_PROFILE)
+	ch572_profile_run(false);
+#endif
 	memcpy(txbuf, data, len);
 	tx.accessAddress = address(addr, addr_len, &tx.accessAddressEx);
 	tx.frequency = frequency(rf_index);
