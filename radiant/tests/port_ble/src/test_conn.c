@@ -7,6 +7,7 @@
 #include <zephyr/ztest.h>
 
 #include "ble_conn.h"
+#include "ble_ftms.h"
 #include "peer.h"
 
 #define US(n) ((uint32_t)(n) * BLE_TICKS_PER_US)
@@ -119,6 +120,8 @@ ZTEST(ble_conn, test_requests_it_must_refuse)
 		{14, {9, 0}},    /* timeout 90 ms */
 		{14, {0x81, 0x0C}}, /* over 32 s */
 		{14, {6, 0}},    /* not longer than two intervals */
+		{8, {INTERVAL + 1, 0}}, /* the window further than an interval */
+		{8, {0xFF, 0xFF}},
 		{21, {4, 0}},    /* hop */
 		{21, {17, 0}},
 		{21, {0, 0}},
@@ -134,6 +137,9 @@ ZTEST(ble_conn, test_requests_it_must_refuse)
 		}
 		zassert_false(ble_conn_open(lldata, 0u, 0u), "case %u", (unsigned int)i);
 	}
+	memcpy(lldata, good, sizeof(good));
+	lldata[7] = 9u; /* a window over 10 ms */
+	zassert_false(ble_conn_open(lldata, 0u, 0u));
 	/* No channel, one channel, and three that do not exist. */
 	memcpy(lldata, good, sizeof(good));
 	memset(&lldata[16], 0, 5);
@@ -260,6 +266,26 @@ ZTEST(ble_conn, test_supervision)
 	zassert_true(ble_conn_timed_out(now_ms + 2001u));
 }
 
+ZTEST(ble_conn, test_an_indication_never_confirmed)
+{
+	uint8_t pkt[23];
+
+	idle();
+	zassert_equal(peer_write(H_CP_CFG, (const uint8_t[]){2, 0}, 2), 0u);
+	zassert_equal(peer_write(H_CP, (const uint8_t[]){0x00}, 1), 0u);
+	ble_ftms_poll(0u);
+	zassert_false(ble_conn_timed_out(now_ms));
+	zassert_equal(peer_next(pkt), 6u);
+	/* The client goes on talking, but the Control Point is shut to it. */
+	ble_conn.heard_ms = now_ms + 30000u;
+	zassert_false(ble_conn_timed_out(now_ms + 30000u));
+	ble_conn.heard_ms = now_ms + 30001u;
+	zassert_true(ble_conn_timed_out(now_ms + 30001u));
+	/* Confirmed in time, the count starts again. */
+	zassert_equal(ble_att_request((const uint8_t[]){0x1E}, 1u, pkt), 0u);
+	zassert_false(ble_conn_timed_out(now_ms + 30001u));
+}
+
 /* LL_CONNECTION_UPDATE_IND: window 2.5 ms, offset 3.75 ms, interval 50 ms,
  * timeout 4 s, at `instant`. */
 static void update_at(uint16_t instant)
@@ -383,12 +409,13 @@ ZTEST(ble_conn, test_bad_control_packets_change_nothing)
 	control((const uint8_t[]){0x00, 1, 2}, 3u);
 	control((const uint8_t[]){0x00, 1, 0, 0, 1, 0, 0, 0, 144, 1, 9, 0}, 12u); /* 1.25 ms */
 	control((const uint8_t[]){0x01, 1, 0, 0, 0, 0, 9, 0}, 8u);                /* one channel */
+	control((const uint8_t[]){0x00, 1, 41, 0, 40, 0, 0, 0, 144, 1, 9, 0}, 12u); /* far window */
 	for (unsigned int i = 0u; i < 10u; i++) {
 		idle();
 	}
 	zassert_equal(ble_conn.interval_us, INTERVAL_US);
 	zassert_equal(ble_conn.updates + ble_conn.maps, 0u);
-	zassert_equal(peer.n_got, 3u);
+	zassert_equal(peer.n_got, 4u);
 	expect_got(1u, (const uint8_t[]){2, 0x07, 0x00}, 3u);
 }
 
@@ -549,6 +576,9 @@ ZTEST(ble_conn, test_random_packets)
 			for (uint8_t k = 0u; k < sizeof(lldata); k++) {
 				lldata[k] = (uint8_t)peer_random();
 			}
+			lldata[7] %= 9u;
+			lldata[8] %= 7u;
+			lldata[9] = 0u;
 			lldata[10] = 6u + lldata[10] % 40u;
 			lldata[11] = 0u;
 			lldata[15] = 1u + lldata[15] % 12u;

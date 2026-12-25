@@ -38,6 +38,7 @@ struct ble_conn {
 	volatile bool heard_now;
 	bool heard_ever;
 	uint32_t open_ms, heard_ms;
+	uint32_t confirmed_ms; /* the last time no indication waited */
 	uint8_t reason; /* why the last connection ended: the peer's, or ours */
 	uint8_t last_ctrl;
 	int32_t off_min, off_max; /* us, the peer's packet against the plan */
@@ -55,7 +56,8 @@ void ble_conn_close(uint8_t reason);
 
 /* How far from the plan a packet may be, for two clocks that drift, in us. */
 uint32_t ble_conn_wide_us(void);
-/* Nothing heard for the supervision timeout, or in the first six events. */
+/* Nothing heard for the supervision timeout, or in the first six events; or an
+ * indication not confirmed for 30 s. Asked in every pass of the main loop. */
 bool ble_conn_timed_out(uint32_t now_ms);
 
 /* In the radio's interrupt. A packet that starts at `start` can be the peer's. */

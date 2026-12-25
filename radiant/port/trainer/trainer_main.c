@@ -177,6 +177,7 @@ uint32_t trainer_node_epoch(void)
 void trainer_node_ftms_reset_done(void)
 {
 	trainer_logic_ftms_reset_done();
+	publish();
 }
 
 static void on_session(enum trainer_run prev, enum trainer_run next, bool notify, void *ctx)

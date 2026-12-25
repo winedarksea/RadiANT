@@ -92,6 +92,7 @@ static bool connected; /* the last pass had a connection */
 static uint8_t chan;
 static uint32_t adv_due;
 static volatile bool got_connect;
+static uint8_t connect_data[22]; /* a copy: the radio still writes to rx_pdu */
 static volatile uint32_t connect_end; /* SysTick at the end of CONNECT_IND */
 static uint32_t wide_us;              /* this event's */
 
@@ -235,6 +236,7 @@ static BLE_FAST void on_radio(uint32_t sta, uint32_t t)
 			}
 			if (type == PDU_CONNECT_IND && rx_pdu[1] == 34u) {
 				connect_end = t - CYC(RX_END_US);
+				memcpy(connect_data, &rx_pdu[14], sizeof(connect_data));
 				got_connect = true;
 				stats.conn++;
 			}
@@ -366,7 +368,7 @@ static void ended_poll(void)
 		ble_conn_event_over(ch572_uptime_ms());
 	} else if (got_connect) {
 		got_connect = false;
-		if (ble_conn_open(&rx_pdu[14], connect_end, ch572_uptime_ms())) {
+		if (ble_conn_open(connect_data, connect_end, ch572_uptime_ms())) {
 			tx.accessAddress = rx.accessAddress = ble_conn.access;
 			tx.crcInit = rx.crcInit = ble_conn.crc_init;
 		}
@@ -380,10 +382,15 @@ void ble_link_poll(void)
 	if (state != IDLE) {
 		/* An end that never came. */
 		if (SysTick->CNT - started > CYC(20000u + lasts_us)) {
-			(void)RFRole_Stop();
-			stats.refused += 1000u;
-			state = IDLE;
-			ended = true;
+			uint32_t irq = irq_off();
+
+			if (state != IDLE) { /* or RadiANT has the radio now */
+				(void)RFRole_Stop();
+				stats.refused += 1000u;
+				state = IDLE;
+				ended = true;
+			}
+			irq_back(irq);
 		}
 		return;
 	}

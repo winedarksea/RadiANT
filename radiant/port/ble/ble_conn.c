@@ -66,6 +66,13 @@ static bool timing_ok(uint32_t interval, uint32_t timeout)
 	       timeout * 10000u > 2u * interval * 1250u;
 }
 
+/* The first packet's window, in 1.25 ms: at most an interval away and 10 ms long
+ * (4.5.3). Far more would not fit the clock. */
+static bool window_ok(uint32_t offset, uint32_t size, uint32_t interval)
+{
+	return offset <= interval && size <= 8u;
+}
+
 static void take_map(const uint8_t *m)
 {
 	memcpy(map, m, sizeof(map));
@@ -92,7 +99,8 @@ bool ble_conn_open(const uint8_t *d, uint32_t end, uint32_t now_ms)
 {
 	hop = d[21] & 31u;
 	if (map_count(&d[16]) < 2u || hop < 5u || hop > 16u ||
-	    !timing_ok(get16(&d[10]), get16(&d[14]))) {
+	    !timing_ok(get16(&d[10]), get16(&d[14])) ||
+	    !window_ok(get16(&d[8]), d[7], get16(&d[10]))) {
 		return false;
 	}
 	take_map(&d[16]);
@@ -108,6 +116,7 @@ bool ble_conn_open(const uint8_t *d, uint32_t end, uint32_t now_ms)
 	C.off_max = INT32_MIN;
 	C.open_ms = now_ms;
 	C.heard_ms = now_ms;
+	C.confirmed_ms = now_ms;
 	unmapped = 0u;
 	sn = 0u;
 	nesn = 0u;
@@ -139,6 +148,11 @@ uint32_t ble_conn_wide_us(void)
 
 bool ble_conn_timed_out(uint32_t now_ms)
 {
+	if (!ble_att_indicating()) {
+		C.confirmed_ms = now_ms;
+	} else if (now_ms - C.confirmed_ms > 30000u) {
+		return true; /* Vol 3, Part F, 3.3.3 */
+	}
 	/* Until the first packet, six intervals are all it gets (4.5.2). */
 	return C.heard_ever ? now_ms - C.heard_ms > C.timeout_us / 1000u : C.event >= 6u;
 }
@@ -270,7 +284,8 @@ static void control(const uint8_t *p, uint8_t len)
 	}
 	C.last_ctrl = p[0];
 	memset(o, 0, 27u);
-	if (p[0] == 0x00u && len == 12u && timing_ok(get16(&p[4]), get16(&p[8]))) {
+	if (p[0] == 0x00u && len == 12u && timing_ok(get16(&p[4]), get16(&p[8])) &&
+	    window_ok(get16(&p[2]), p[1], get16(&p[4]))) {
 		/* LL_CONNECTION_UPDATE_IND */
 		update.window_us = p[1] * 1250u;
 		update.offset_us = get16(&p[2]) * 1250u;
