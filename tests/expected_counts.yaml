@@ -940,8 +940,8 @@ min_scenarios: 119
 # 2026-12-25 (wip/ch572): radiant.radio_simple 45 and radiant.ch572_store 9 (new): 35825 + 54.
 # Both merged: 35825 + 81 + 54.
 # 2026-12-25 (wip/dongle-repair): +8 in each of 16 radiant.unit builds, +2 in radiant.api.crc_repair and
-# .crc_bits: 35960 + 132.
-min_testcases: 36092
+# .crc_bits: 35960 + 132. Then +2 more in each of the last two: 36092 + 4.
+min_testcases: 36096
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1270,7 +1270,8 @@ min_cases.radiant.api.sec_host: 312
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +2 (test_api.c: a repair with nothing to compare).
-min_cases.radiant.api.crc_repair: 228
+# 2026-12-25 (cassandra dongrepb, wip/dongle-repair): +2 (test_api.c: a repair after a handoff onto a closed channel).
+min_cases.radiant.api.crc_repair: 230
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
@@ -1287,7 +1288,8 @@ min_cases.radiant.api.crc_repair: 228
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +2 (test_api.c: a repair with nothing to compare).
-min_cases.radiant.api.crc_bits: 237
+# 2026-12-25 (cassandra dongrepb, wip/dongle-repair): +2 (test_api.c: a repair after a handoff onto a closed channel).
+min_cases.radiant.api.crc_bits: 239
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.

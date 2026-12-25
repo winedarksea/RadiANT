@@ -615,6 +615,13 @@ void radiant_channel_event_out(uint8_t channel, uint8_t event_code)
 		radiant_sec_pair_on_search(channel);
 	}
 #endif
+	/* Every way off the air ends here: a host's close, a search timeout, a
+	 * reset. No window is left to learn from. radiant_profile_handoff_apply()
+	 * opens and acquires below this adapter, so what the last sensor held
+	 * still must be gone already when a channel closes. */
+	if (event_code == (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
+		api_repair_forget(channel);
+	}
 	(void)radiant_event_post_channel_event(channel, event_code);
 	/* After the event, as the Garmin USB-m orders them (GO_TO_SEARCH, then
 	 * TX_FAILED about 1 ms later, 43 of 43 in the 2026-11-15 22:06 capture).
@@ -2277,8 +2284,9 @@ static void api_search_acquired(uint8_t channel,
 
 	if (!is_scan) {
 		radiant_channel_on_acquired(channel, &r->id, r->t_sync);
-		/* Every slave starts tracking here: after an open, a reassign or
-		 * a loss. Maybe another sensor, so its history starts again. */
+		/* A slave the sweep acquired: after an open, or again after a loss.
+		 * Maybe another sensor, so its history starts again. A handed-off
+		 * one never comes here (radiant_channel_event_out()). */
 		api_repair_forget(channel);
 		api_xfer_refresh_id(channel);
 		api_stats.acquired++;

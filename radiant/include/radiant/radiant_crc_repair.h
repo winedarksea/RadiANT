@@ -175,7 +175,7 @@ int radiant_crc_repair(enum radiant_frame_cfg cfg, const uint8_t *addr,
  * push out the others. A page pushed out is a page not heard yet.
  *
  * The caller serialises the calls (radiant_ant.c: the radio callback, and its
- * event critical section on open).
+ * event critical section when a channel opens, acquires or closes).
  */
 #ifndef RADIANT_CRC_REPAIR_STILL_FRAMES
 #define RADIANT_CRC_REPAIR_STILL_FRAMES 8u /* at most 15 */
@@ -213,7 +213,7 @@ void radiant_crc_repair_note(struct radiant_crc_repair_history *h, uint8_t chann
 bool radiant_crc_repair_agrees(const struct radiant_crc_repair_history *h,
 			       uint8_t channel, const uint8_t *payload, uint8_t len);
 
-/* Forget `channel`: another sensor, or the same one after a loss. */
+/* Forget `channel`: closed, another sensor, or the same one after a loss. */
 void radiant_crc_repair_forget(struct radiant_crc_repair_history *h, uint8_t channel);
 
 #ifdef __cplusplus

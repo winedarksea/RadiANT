@@ -28,6 +28,7 @@
 #include <radiant/radiant_diag.h>
 #include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
+#include <radiant/radiant_profile_handoff.h>
 #include <radiant/radiant_sched.h>
 #include <radiant/radiant_search.h>
 #include <radiant/radiant_sec.h>
@@ -5723,6 +5724,76 @@ ZTEST(api, test_a_repair_after_a_loss_has_nothing_to_compare)
 	zassert_equal(repaired + 1u, s->crc_repaired);
 	zassert_equal(unproven + 1u, s->crc_repair_unproven);
 
+	end_of_test();
+}
+
+/* Sensor `dev` handed off onto CH, assigned and closed, which then tracks it
+ * without an open or an acquisition of this adapter's. Its first frame, one bit
+ * off, carries the payload the sensor before it was heard with: only that
+ * sensor's history could vouch for it. */
+static void first_repair_after_a_handoff_is_refused(uint16_t dev)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	const struct radiant_profile_handoff h = {
+		.device_number = dev,
+		.period = RADIANT_CHANNEL_PERIOD_ANT_PLUS,
+		.phase = RADIANT_PROFILE_HANDOFF_PHASE_DEN / 2u,
+		.device_type = 0x0Bu,
+		.trans_type = 5u,
+		.clock_accuracy = RADIANT_PROFILE_HANDOFF_CLK_30PPM,
+	};
+	uint32_t repaired = s->crc_repaired;
+	uint32_t unproven = s->crc_repair_unproven;
+	uint32_t acquired = s->acquired;
+
+	zassert_equal(RADIANT_CH_OK,
+		      radiant_profile_handoff_apply(CH, &h, radiant_radio_now(),
+						    radiant_radio_now()));
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
+	clear_msglog();
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(acquired, s->acquired, "setup: acquired, not handed off");
+	zassert_equal(repaired, s->crc_repaired,
+		      "judged by the pages of the sensor before it");
+	zassert_equal(unproven + 1u, s->crc_repair_unproven);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID));
+
+	/* It is the history that was missing: heard clean, the same is repaired. */
+	(void)air_clean_tt(dev, 0x0Bu, RADIANT_CTRL_BROADCAST, 5u);
+	air_one_bit_off(dev, RADIANT_CTRL_BROADCAST);
+	zassert_equal(repaired + 1u, s->crc_repaired);
+}
+
+ZTEST(api, test_a_handoff_onto_a_closed_channel_has_nothing_to_compare)
+{
+	uint16_t dev;
+
+	api_long_match();
+
+	acquire_and_learn(&dev);
+	zassert_ok(radiant_ant_channel_close(CH));
+	drain();
+	first_repair_after_a_handoff_is_refused((uint16_t)(dev + 1u));
+	end_of_test();
+}
+
+/* A search that times out closes the channel without radiant_ant_channel_close(). */
+ZTEST(api, test_a_handoff_after_a_search_timeout_has_nothing_to_compare)
+{
+	uint16_t dev;
+
+	api_long_match();
+
+	acquire_and_learn(&dev);
+	zassert_ok(radiant_ant_channel_search_timeout_set(CH, 1u)); /* 2.5 s */
+	zassert_ok(radiant_ant_channel_low_priority_rx_search_timeout_set(CH, 0u));
+	drop_to_search(CH);
+	/* The search starts at the next slot, 2 s ahead: drop_to_search() misses
+	 * eight slots without waiting for them. */
+	run_virtual_us(6000000u);
+	zassert_equal(RADIANT_CH_STATE_ASSIGNED, radiant_channel_state_get(CH),
+		      "setup: the search did not time out");
+	first_repair_after_a_handoff_is_refused((uint16_t)(dev + 1u));
 	end_of_test();
 }
 #endif /* CONFIG_RADIANT_CRC_REPAIR */

@@ -416,19 +416,25 @@ ZTEST(rxb_repair, test_the_rate_of_wrong_values)
 		zassert_within((int)(t[m].right_clean / (t[m].n / 1000u)), 850, 30,
 			       "%s: %u of %u clean", name[m], t[m].right_clean, t[m].n);
 	}
-	/* Wrong heart rates. This seed gives 0, 0 and 2 in 400,000; the README's
-	 * 20 million give 10, 12 and 107, so 0.2, 0.24 and 2.1 are expected here.
-	 * The limits are 2, 2 and 7 (22, 22 and 203 in 20 million): twice the
-	 * rate, and enough that another seed fails about once in 200. */
+	/* What the check against the clean frames (radiant_crc_repair_agrees())
+	 * leaves. In 20 million frames a row, with it and without: wrong heart
+	 * rates 0, 1 and 7 (10, 12 and 107), wrong payloads from clumps 32 (273),
+	 * from three wrong bits 12,256 (81,462). This seed's 400,000 give 0, 0
+	 * and 0 (0, 0 and 2), 1 (12) and 228 (1,660). Every limit but the first
+	 * two fails this seed without the check; at 20 million all of them do. */
 	for (uint32_t m = 0u; m < 3u; m++) {
-		uint32_t max = m == 2u ? t[m].n / 100000u + 3u : t[m].n / 1000000u + 2u;
+		uint32_t max = m == 2u ? t[m].n / 1000000u + 1u : t[m].n / 4000000u;
 
 		zassert_true(t[m].wrong_hr <= max, "%s: %u wrong heart rates, at most %u",
 			     name[m], t[m].wrong_hr, max);
 	}
-	/* Three bits: measured 1 in 241 over these 13 bytes. Not the 1 in 341 of
-	 * radiant_crc_repair.h, which takes the syndromes as evenly spread. */
-	zassert_true(t[4].wrong_repaired <= t[4].n / 200u);
+	zassert_true(t[2].wrong_repaired <= t[2].n / 200000u + 1u, "%u wrong payloads",
+		     t[2].wrong_repaired);
+	/* 1 in 1,632 with the check. Without it 1 in 246 over these 13 bytes: a
+	 * mean of 1 in 138 over the bits the stack is shown
+	 * (radiant_crc_repair.h), less what the checks before this one refuse. */
+	zassert_true(t[4].wrong_repaired <= t[4].n / 1333u, "%u wrong payloads",
+		     t[4].wrong_repaired);
 	zassert_true(t[4].wrong_repaired > 0u, "the check cannot fail");
 }
 

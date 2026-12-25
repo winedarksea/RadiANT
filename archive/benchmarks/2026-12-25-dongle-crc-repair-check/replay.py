@@ -10,10 +10,16 @@ one). REC: strap_ab.py recordings from the PB-03F, where what was sent is known
 for every failed frame. STREAMS: {"name|type": [[seconds, "payload hex"], ...]},
 payloads a dongle delivered, to put errors into.
 
+As in the stack, a channel that searches (at first, and after 8 windows without
+a frame) takes the next clean frame to acquire, forgets, does not learn from
+that frame, and repairs nothing until then.
+
 Recordings: each recorded repair, kept or refused; and each failed frame's
 errors moved to other places of the same kind (../2026-12-25-phy62xx-crc-repair
 /analyse.py), --draws times.
-Streams: exact, not sampled. A one-bit error repaired is the payload sent, so
+Streams: a gap of 8 median frame times is a loss, except on channel 0, Zwift's
+background scan: it hears each sensor now and then, and a tracked channel would
+not have lost it there. Exact, not sampled. A one-bit error repaired is the payload sent, so
 it is kept if the check accepts that. Of the 142880 three-bit errors 648 look
 like one bit and leave the transmission type and control byte right; they come
 to 162 wrong payloads, four errors to each.
@@ -75,7 +81,7 @@ def xor(a, b):
 
 def recordings(c, recs, draws):
     hours = 0.0
-    kept = good = 0
+    kept = good = searching = 0
     bad, passed_bad = [], 0
     wrong = defaultdict(int)          # moved: accepted wrong, today and now
     sq = defaultdict(int)
@@ -89,12 +95,18 @@ def recordings(c, recs, draws):
         hours += (d["stopped"] - d["started"]) / 3600
         rnd = random.Random(20261225)
         c.rp_reset()
-        miss = 0
+        miss = MISSES           # MISSES and more: searching
         for f in fr:
             if f.outcome == "C":
                 assert c.rp_frame(0, addr, f.raw, tt, out) == CLEAN
-                c.rp_note(0, f.payload)
+                if miss >= MISSES:
+                    c.rp_forget(0)
+                else:
+                    c.rp_note(0, f.payload)
                 miss = 0
+                continue
+            if miss >= MISSES:
+                searching += f.outcome == "R"
                 continue
             v = DROPPED
             if f.outcome in "RXTP" and f.sent:
@@ -124,11 +136,11 @@ def recordings(c, recs, draws):
                         wrong[k] += n
                         sq[k] += n * n
             miss = 0 if v == REPAIRED else miss + 1
-            if miss == MISSES:
-                c.rp_forget(0)
     lo, hi = poisson(passed_bad)
     print(f"recordings: {len(recs)}, {hours:.2f} h")
     print(f"  good repairs kept: {share(kept, good)}")
+    if searching:
+        print(f"  repairs recorded while this replay searched, not counted: {searching}")
     for r in refused:
         print(f"    refused: {r}")
     for f, v in bad:
@@ -151,8 +163,17 @@ def streams(c, path, only):
         typ = int(name.split("|")[-1])
         c.rp_reset()
         n = keep = bad0 = bad1 = 0
-        for i, (_, p) in enumerate(frames):
+        gaps = sorted(b[0] - a[0] for a, b in zip(frames, frames[1:]))
+        scan = name.split("|")[1] == "0"
+        lost = float("inf") if scan else MISSES * gaps[len(gaps) // 2]
+        before = None
+        for i, (t, p) in enumerate(frames):
             p = bytes.fromhex(p)
+            if before is None or t - before > lost:
+                before = t
+                c.rp_forget(0)
+                continue
+            before = t
             n += 1
             keep += c.rp_agrees(0, p)
             if i % 5 == 0 or len(frames) < 1000:

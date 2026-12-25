@@ -178,3 +178,14 @@ One wrong bit is always repaired right, and two are always refused. The rate
 of wrong heart rates is small but **not zero**: about 1 in 2 million frames
 with independent errors, 1 in 190,000 with clumps. That is 0.001 and 0.013
 expected in ten minutes. Most are more than 10 bpm off.
+
+The same 20 million with that check (2026-12-25):
+
+| Corruption | Repaired | Wrong payload accepted | Wrong heart rate accepted |
+|---|---|---|---|
+| Independent bit errors | 2,470,856 | 2 | 0 |
+| Errors in runs of ones | 2,340,999 | 1 | 1 |
+| Clumps | 1,097,128 | 32 | 7 |
+| Noise after a right type byte | - | 0 | 0 |
+| Exactly 3 wrong bits | - | 12,256 | 3,316 |
+| Exactly 4 wrong bits (the CRC itself passes them) | - | 797 | 241 |

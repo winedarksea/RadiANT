@@ -107,7 +107,7 @@ def load(path) -> tuple[dict, list[Frame]]:
             side += [bytes.fromhex(d["stick"][x][1]) for x in (j - 1, j)
                      if 0 <= x < len(times) and abs(times[x] - at) < 1.1]
             cand = {bytes([p[0] & 0x7F | q[0] & 0x80]) + p[1:4] + r[4:7] + u[7:]: "neighbour"
-                    for p, q, r, u in product(set(side), repeat=4)}
+                    for p, q, r, u in product(sorted(set(side)), repeat=4)}
         best = None
         for p, how in cand.items():
             s = seal(p)

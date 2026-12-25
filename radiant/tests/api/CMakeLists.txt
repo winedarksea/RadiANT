@@ -53,6 +53,13 @@ else()
 endif()
 target_sources(app PRIVATE ${suite_sources})
 
+# A profile file, so the module leaves it out here. test_api.c hands a sensor off
+# onto a channel that repairs CRC errors.
+if(CONFIG_RADIANT_CRC_REPAIR AND NOT CONFIG_RADIANT_PROFILES)
+  target_sources(app PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_profile_handoff.c")
+endif()
+
 # The mock radio, shared with the parent application rather than copied. It is
 # the HAL implementation for this image too - prj.conf selects
 # CONFIG_RADIANT_BACKEND_NONE for the same reason.
