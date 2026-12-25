@@ -1,0 +1,24 @@
+60 s: PB-03F 240 windows, stick 240 frames
+120 s: PB-03F 484 windows, stick 482 frames
+180 s: PB-03F 726 windows, stick 646 frames
+240 s: PB-03F 880 windows, stick 736 frames
+strap2.json: dev 8265, 300 s, 1012 windows; 1 aborted, 88 before a lost lock, 11 locks lost
+  ! agc-coded: the chip's default is 0x22085580, not the published 0x22086680
+  ! agc-2m: the chip's default is 0x22085580, not the published 0x22086680
+  default registers, 1012 windows: clean 75.0 %, with repair 76.9 % while locked; refused 9.0, unheard 14.1
+  of all 1219 slots: 63.8 % usable (goal 95); 119 without a window: 0 collisions, 0 late and 12 busy arms, 29.3 s without a lock
+  stick: 798 frames, 65.3 % of slots
+  ! window 660 C 00ffffff1513d447: unchecked: the stick missed it, HR 72-72 either side
+  ! window 778 C 80ffffff8088f746: unchecked: the stick missed it, HR 71-71 either side
+  ! window 780 C 00ffffff8088f746: unchecked: the stick missed it, HR 71-71 either side
+
+1 recording of 2 planned
+
+settings against the default in the same blocks; clean or repaired is usable:
+               windows  clean %  usable %  default %   gain    +-       p
+  default         1012     74.9      76.8
+
+accepted frames against the stick:
+  clean    759 accepted, 687 same, 0 wrong payload, 0 wrong HR, 64 vouched, 8 unchecked, 0 outside the stick's recording
+  repaired 19 accepted, 12 same, 0 wrong payload, 0 wrong HR, 7 vouched, 0 unchecked, 0 outside the stick's recording
+UNCLEAR: no wrong heart rate seen, but 8 of 778 accepted frames could not be checked

@@ -1,0 +1,20 @@
+﻿  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+before, pages in 7 s 46
+~$ [00:01:30.382,537] <inf> radiant_api: rxpath/30048ms sched=42 tracked=0 on_data=0 up=0 posted=105 | xfer=0 dropped=0 tot=221 | missed=0 denied=0 collided=0
+
+uart:~$ [00:01:30.382,568] <inf> radiant_api: xfer failures: no_opener=0 lost_track=0 no_ack=0 bad_ack=0 radio=0 no_slot=0
+
+uart:~$ uart:~$
+after press 2100: pages in 12 s 17 last at 2.01
+light press 2100
+
+uart:~$
+next 10 s 0
+console after off: ''

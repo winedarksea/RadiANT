@@ -1,0 +1,62 @@
+  0.051 >> R
+  0.391
+  0.391 RadiANT light on PHY62xx: #23199 tt 0x05 type 2
+  0.391 0x23 open
+  3.034 >> s
+  3.108 #23199 tt 0x05: unconnected, index 0, mode 0, 0 secondaries, count 21, shared none
+== load
+['quiet, channels closed (R to reset)']
+['ready']
+['ok 0']
+['jump', 's2 ready']
+1fff0000   1024 B: ['ok']
+1fff1838  52888 B: ['ok']
+loaded in 9.3 s
+  0.13 go
+  0.25 RadiANT light on PHY62xx: #23199 tt 0x05 type 2
+  0.25 0x23 open
+>> s
+  1.15 #23199 tt 0x05: unconnected, index 0, mode 0, 0 secondaries, count 6, shared none
+  1.15 duty 0/1000, wakes up in 0, button 0, start 1
+== modes
+  1.007 >> m 6
+  1.074 mode 6, intensity 100
+ 10.044 >> s
+ 10.122 #23199 tt 0x05: unconnected, index 0, mode 6, 0 secondaries, count 73, shared none
+ 10.122 duty 310/1000, wakes up in 6, button 0, start 1
+ 11.002 >> p
+ 11.304 mode 7, intensity 100
+ 13.032 >> p
+ 13.326 mode 1, intensity 100
+ 22.008 >> s
+ 22.078 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 70, shared none
+ 22.078 duty 886/1000, wakes up in 1, button 0, start 1
+ 23.022 >> c
+ 23.101 0x23 tx 217 moved 0, 0x24 tx 0 failed 0 rx 0 | radio tx 217/0 rx 0 crc 0 other 0 drop 0 late 0 lost 0
+ 23.101 irqs radio 434 alarm 435, aborts 0 spurious 0 busy 0 toolate 0 empty 0, longest poll 385 us, stack never used 780 B
+== off
+  1.019 >> p 2100
+  3.086 off
+  3.230 quiet, channels closed (R to reset)
+ 10.014 >> s
+ 10.094 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 120, shared none
+ 10.094 duty 978/1000, wakes up in 1, button 0, start 1
+ 11.025 >> k
+ 11.092 sched: tx 260 win 259 missed 0 ebusy 0 rej 0 | status 0x11 0x00
+ 35.038 >> s
+ 35.116 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 120, shared none
+ 35.116 duty 0/1000, wakes up in 1, button 0, start 1
+== reload
+['quiet, channels closed (R to reset)']
+['ready']
+['ok 0']
+['jump', 's2 ready']
+1fff0000   1024 B: ['ok']
+1fff1838  52888 B: ['ok']
+loaded in 9.3 s
+  0.13 go
+  0.25 RadiANT light on PHY62xx: #23199 tt 0x05 type 2
+  0.25 0x23 open
+>> s
+  1.15 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 6, shared none
+  1.15 duty 221/1000, wakes up in 1, button 0, start 1

@@ -1,0 +1,43 @@
+  1.010 >> m 1
+  1.065 mode 1, intensity 100
+  1.614 >> s
+  1.693 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 66, shared none
+  1.693 duty 999/1000, wakes up in 1, button 0, start 1
+  6.001 >> s
+  6.075 #23199 tt 0x05: unconnected, index 0, mode 1, 0 secondaries, count 101, shared none
+  6.075 duty 999/1000, wakes up in 1, button 0, start 1
+  7.010 >> m 2
+  7.067 mode 2, intensity 80
+  7.615 >> s
+  7.695 #23199 tt 0x05: unconnected, index 0, mode 2, 0 secondaries, count 5, shared none
+  7.695 duty 924/1000, wakes up in 2, button 0, start 1
+ 12.006 >> s
+ 12.073 #23199 tt 0x05: unconnected, index 0, mode 2, 0 secondaries, count 40, shared none
+ 12.073 duty 800/1000, wakes up in 2, button 0, start 1
+ 13.014 >> m 3
+ 13.073 mode 3, intensity 60
+ 13.617 >> s
+ 13.684 #23199 tt 0x05: unconnected, index 0, mode 3, 0 secondaries, count 5, shared none
+ 13.684 duty 725/1000, wakes up in 3, button 0, start 1
+ 18.017 >> s
+ 18.098 #23199 tt 0x05: unconnected, index 0, mode 3, 0 secondaries, count 40, shared none
+ 18.098 duty 599/1000, wakes up in 3, button 0, start 1
+ 19.027 >> m 4
+ 19.095 mode 4, intensity 40
+ 19.634 >> s
+ 19.712 #23199 tt 0x05: unconnected, index 0, mode 4, 0 secondaries, count 5, shared none
+ 19.712 duty 524/1000, wakes up in 4, button 0, start 1
+ 24.030 >> s
+ 24.105 #23199 tt 0x05: unconnected, index 0, mode 4, 0 secondaries, count 40, shared none
+ 24.105 duty 399/1000, wakes up in 4, button 0, start 1
+ 25.044 >> m 5
+ 25.101 mode 5, intensity 20
+ 25.601 >> s
+ 25.671 #23199 tt 0x05: unconnected, index 0, mode 5, 0 secondaries, count 4, shared none
+ 25.671 duty 328/1000, wakes up in 5, button 0, start 1
+ 30.015 >> s
+ 30.089 #23199 tt 0x05: unconnected, index 0, mode 5, 0 secondaries, count 39, shared none
+ 30.089 duty 200/1000, wakes up in 5, button 0, start 1
+ 31.027 >> c
+ 31.102 0x23 tx 302 moved 0, 0x24 tx 0 failed 0 rx 0 | radio tx 302/0 rx 0 crc 0 other 0 drop 0 late 0 lost 0
+ 31.102 irqs radio 604 alarm 605, aborts 0 spurious 0 busy 0 toolate 0 empty 0, longest poll 355 us, stack never used 780 B

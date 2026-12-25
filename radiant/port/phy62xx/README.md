@@ -210,11 +210,19 @@ Records: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidenc
 and with a Zephyr light in the same network,
 [docs/evidence/bench/2026-12-18-mixed-light-network.md](../../../docs/evidence/bench/2026-12-18-mixed-light-network.md).
 
+On 2026-12-24 and 25 the light ran from RAM: dimmed modes, last mode, off, the
+watchdog's restart, and 45 minutes as secondary to an nRF52 light passed. An Edge
+in Auto noticed a press made on the console.
+[Reception and light](../../../docs/evidence/bench/2026-12-25-phy62xx-bench.md),
+[presses](../../../docs/evidence/bench/2026-12-25-light-press.md).
+
+**It receives less well than a Garmin stick:** 93 % of a steady sender's messages against
+99 %, and 84 % against 89 % from a strap being worn. No receiver setting we tried
+improved it.
+
 Not yet tested:
 
-- on hardware, everything added on 2026-12-24: the button, off and the wake, the
-  store, the dimmed modes, the watchdog on the radio, and the smaller tables.
-  The store has unit tests against a model of the flash (`radiant/tests/phy62xx_store`);
+- a real button, and the wake from off with it (none is wired on our kit);
 - the current in off mode;
 - flash timing against the network clock;
 - range;

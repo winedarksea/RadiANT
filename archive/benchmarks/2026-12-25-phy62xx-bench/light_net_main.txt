@@ -1,0 +1,50 @@
+  . unsolicited 0x4E 0050ffff01ff000100e09f5a2305100068001d7f
+  . unsolicited 0x4E 0051ffff019f5a0000e09f5a230510006800118f
+  . unsolicited 0x4E 000100480008ff0850e09f5a230510006800059f
+  . unsolicited 0x4E 00020024ffc8fe8004e09f5a230510006800f8ae
+  . unsolicited 0x4E 0050ffff01ff000100e09f5a230510006800ecbe
+  . unsolicited 0x4E 0051ffff019f5a0000e09f5a230510006800e0ce
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+  0.03 LIGHT page1 index 0 0100480008ff0850 seq 8 mode 2
+  4.02 CTRL send connect main, 1 secondary 21010152589f5a06
+  4.15 CTRL TX_COMPLETED
+  4.33 SHARED bcast 0000000000000000
+  4.39 LIGHT page1 index 1 0101480052ff0464 seq 82 mode 1
+  4.46 SHARED bcast 0246ffffff010101
+  4.58 SHARED bcast 0246ffffff010101
+  4.89 LIGHT page1 index 2 01024800ffff04ff seq 255 mode 1 (relayed)
+  5.21 SHARED bcast 00f85201013a0000
+  6.20 SHARED bcast 00f8520101420000
+ 14.18 CTRL send settings index 2 fast flash 2202f00a52001cff
+ 14.24 CTRL TX_COMPLETED
+ 14.43 SHARED acked 0222f00a52001cff
+ 14.49 LIGHT page1 index 1 010148000aff0464 seq 10 mode 1
+ 14.55 SHARED bcast 0222f00a52001cff
+ 15.24 LIGHT page1 index 2 010248000aff1cff seq 10 mode 7 (relayed)
+ 24.28 CTRL send settings all slow flash 2200f00b520018ff
+ 24.34 CTRL TX_COMPLETED
+ 24.52 SHARED bcast 0022f00b520018ff
+ 24.59 LIGHT page1 index 1 010148000bff1864 seq 11 mode 6
+ 24.65 SHARED bcast 0022f00b520018ff
+ 25.58 LIGHT page1 index 2 010248000bff18ff seq 11 mode 6 (relayed)
+ 34.37 CTRL send disconnect all 2000520000000000
+ 34.43 CTRL TX_COMPLETED
+ 34.62 SHARED bcast 0020520000000000
+ 34.68 LIGHT page1 index 0 0100480052ff1864 seq 82 mode 6
+ 34.74 SHARED bcast 0020520000000000
+ 34.87 SHARED bcast 0020520000000000
+ 34.99 SHARED bcast 0020520000000000
+END polls 208 replies queued 208 secondary {'mode': 6, 'seq': 11} shared pages {(0, 0, 'bc'): 1, (2, 70, 'bc'): 208, (0, 248, 'bc'): 30, (2, 34, 'ack'): 1, (2, 34, 'bc'): 1, (0, 34, 'bc'): 2, (0, 32, 'bc'): 4}

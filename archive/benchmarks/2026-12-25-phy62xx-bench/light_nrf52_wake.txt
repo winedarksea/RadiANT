@@ -1,0 +1,15 @@
+﻿
+
+uart:~$ light status
+
+restarts since power-up: 0 crashes, 0 hangs
+
+reset cause 0x1 pin
+
+#23001 tt 0x05: unconnected, index 0, mode 4, 0 secondaries, network count 7, shared none
+
+duty 102/255
+
+wakes up in mode 4 (stored 4, rc 0)
+
+uart:~$

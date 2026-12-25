@@ -1,0 +1,57 @@
+
+uart:~$ light mode 4
+uart:~$ [00:00:29.901,123] <inf> bike_light: mode 4, intensity 40
+uart:~$ [00:00:30.535,125] <inf> radiant_api: rxpath/30033ms sched=35 tracked=0 on_data=0 up=0 posted=35 | xfer=0 dropped=0 tot=35 | missed=0 denied=0 collided=0
+uart:~$ [00:00:30.535,217] <inf> radiant_api: xfer failures: no_opener=0 lost_track=0 no_ack=0 bad_ack=0 radio=0 no_slot=0
+uart:~$ uart:~$
+uart:~$ light crash panic
+crash test: panic
+[00:00:35.536,895] <err> os: r0/a1:  0x00000004  r1/Traceback (most recent call last):
+  File "con.py", line 7, in <module>
+    try: sys.stdout.write(s.read(4096).decode(errors="replace"))
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "encodings\cp1252.py", line 19, in encode
+UnicodeEncodeError: 'charmap' codec can't encode character '\ufffd' in position 506: character maps to <undefined>
+
+uart:~$ *** Booting nRF Connect SDK v3.4.3-6df3695c42f7 ***
+uart:~$ *** Using Zephyr OS v4.4.2-d3802faa1ae4 ***
+uart:~$ [00:00:00.262,756] <wrn> app_restart: restarted after a fault; restarts since power-up: 1 crashes, 0 hangs
+last: kernel panic (4) in shell_uart, pc 0x0000253a lr 0x0000252b, after 35 s
+reset cause 0x2 software
+uart:~$ [00:00:00.269,104] <inf> fs_nvs: 6 Sectors of 4096 bytes
+uart:~$ [00:00:00.269,134] <inf> fs_nvs: alloc wra: 0, fc0
+uart:~$ [00:00:00.269,134] <inf> fs_nvs: data wra: 0, 1c
+uart:~$ [00:00:00.269,409] <inf> bike_light: RadiANT bike light: ANT+ 0x23 #23001 tt 0x05, manufacturer 255
+uart:~$ [00:00:00.273,925] <inf> radiant_radio_nrf: timer @0x4001b000, 1196 us elapsed over a 1000 us wait
+uart:~$ [00:00:00.273,956] <inf> radiant_radio_nrf: die temperature at init: 19.00 degC
+uart:~$ [00:00:00.274,383] <inf> radiant_api: radiant up: 32 channels, 1 filters/window, 1 search sets
+uart:~$ uart:~$
+uart:~$ light status
+restarts since power-up: 1 crashes, 0 hangs
+last: kernel panic (4) in shell_uart, pc 0x0000253a lr 0x0000252b, after 35 s
+reset cause 0x2 software
+#23001 tt 0x05: unconnected, index 0, mode 4, 0 secondaries, network count 1, shared none
+duty 102/255
+wakes up in mode 4 (stored 4, rc 0)
+uart:~$ light crash workq
+crash test: workq
+uart:~$ *** Booting nRF Connect SDK v3.4.3-6df3695c42f7 ***
+uart:~$ *** Using Zephyr OS v4.4.2-d3802faa1ae4 ***
+uart:~$ [00:00:00.262,512] <wrn> app_restart: restarted after a fault; restarts since power-up: 1 crashes, 1 hangs
+last: hang after 0 s, no answer from: [system work queue]
+reset cause 0x10 watchdog
+uart:~$ [00:00:00.268,859] <inf> fs_nvs: 6 Sectors of 4096 bytes
+uart:~$ [00:00:00.268,890] <inf> fs_nvs: alloc wra: 0, fc0
+uart:~$ [00:00:00.268,890] <inf> fs_nvs: data wra: 0, 1c
+uart:~$ [00:00:00.269,165] <inf> bike_light: RadiANT bike light: ANT+ 0x23 #23001 tt 0x05, manufacturer 255
+uart:~$ [00:00:00.273,529] <inf> radiant_radio_nrf: timer @0x4001b000, 1198 us elapsed over a 1000 us wait
+uart:~$ [00:00:00.273,590] <inf> radiant_radio_nrf: die temperature at init: 19.00 degC
+uart:~$ [00:00:00.273,925] <inf> radiant_api: radiant up: 32 channels, 1 filters/window, 1 search sets
+uart:~$ uart:~$
+uart:~$ light status
+restarts since power-up: 1 crashes, 1 hangs
+last: hang after 0 s, no answer from: [system work queue]
+reset cause 0x10 watchdog
+#23001 tt 0x05: unconnected, index 0, mode 4, 0 secondaries, network count 216, shared none
+duty 102/255
+wakes up in mode 4 (stored 4, rc 0)

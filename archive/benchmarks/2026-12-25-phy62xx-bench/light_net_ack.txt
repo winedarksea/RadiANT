@@ -1,0 +1,10 @@
+  OK: key
+  OK: extended messages
+  OK: assign
+  OK: id
+  OK: freq
+  OK: period
+  OK: search
+  OK: open
+pages 145 (first at 0.02 s, 18.2/s over the first 8 s)
+acked Settings: ['OK', 'OK', 'OK', 'OK', 'OK', 'OK', 'OK', 'OK']

@@ -1,0 +1,7 @@
+ 12.030 >> X
+ 12.092 hang
+ 19.036 >> s
+ 19.221
+ 19.221 RadiANT light on PHY62xx: #23199 tt 0x05 type 2
+ 19.221 0x23 open
+ 19.221 #23199 tt 0x05: unconnected, index 0, mode 0, 0 secondaries, count 0, shared none

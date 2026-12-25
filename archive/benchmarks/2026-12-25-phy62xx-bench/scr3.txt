@@ -1,0 +1,57 @@
+60 s: PB-03F 243 windows, stick 240 frames
+120 s: PB-03F 487 windows, stick 484 frames
+180 s: PB-03F 731 windows, stick 727 frames
+240 s: PB-03F 975 windows, stick 969 frames
+300 s: PB-03F 1219 windows, stick 1210 frames
+361 s: PB-03F 1463 windows, stick 1454 frames
+421 s: PB-03F 1707 windows, stick 1697 frames
+481 s: PB-03F 1951 windows, stick 1940 frames
+541 s: PB-03F 2195 windows, stick 2181 frames
+601 s: PB-03F 2439 windows, stick 2423 frames
+661 s: PB-03F 2683 windows, stick 2663 frames
+721 s: PB-03F 2927 windows, stick 2907 frames
+781 s: PB-03F 3171 windows, stick 3148 frames
+841 s: PB-03F 3415 windows, stick 3391 frames
+901 s: PB-03F 3659 windows, stick 3632 frames
+961 s: PB-03F 3903 windows, stick 3875 frames
+1022 s: PB-03F 4147 windows, stick 4115 frames
+1082 s: PB-03F 4391 windows, stick 4358 frames
+1142 s: PB-03F 4635 windows, stick 4600 frames
+1202 s: PB-03F 4879 windows, stick 4844 frames
+1262 s: PB-03F 5123 windows, stick 5084 frames
+1322 s: PB-03F 5367 windows, stick 5327 frames
+1382 s: PB-03F 5611 windows, stick 5570 frames
+1442 s: PB-03F 5855 windows, stick 5814 frames
+1502 s: PB-03F 6099 windows, stick 6058 frames
+1562 s: PB-03F 6343 windows, stick 6301 frames
+1622 s: PB-03F 6587 windows, stick 6542 frames
+1683 s: PB-03F 6831 windows, stick 6781 frames
+1743 s: PB-03F 7075 windows, stick 7024 frames
+scr3.json: dev 12345, 1800 s, 7308 windows; 1 aborted
+  not tried, already the chip's value: agc-coded
+  ! agc-coded: the chip's default is 0x22085580, not the published 0x22086680
+  ! agc-2m: the chip's default is 0x22085580, not the published 0x22086680
+  default registers, 1827 windows: clean 92.8 %, with repair 93.6 % while locked; refused 2.0, unheard 4.4
+  of all 7309 slots: 93.6 % usable (goal 95); 1 without a window: 0 collisions, 0 late and 1 busy arms, 0.2 s without a lock
+  stick: 7255 frames, 99.2 % of slots
+
+1 recording of 6 planned
+
+settings against the default in the same blocks; clean or repaired is usable:
+               windows  clean %  usable %  default %   gain    +-       p
+  default         1827     92.8      93.6
+  demod-60         609     93.1      93.1       93.6   -0.5   2.3  0.7027  leave
+  gain-max         609     91.8      92.0       93.6   -1.6   2.4  0.9316  leave
+  agc-2m           609     92.0      92.4       93.6   -1.1   2.4  0.8587  leave
+  sync-34          609     91.8      92.4       93.6   -1.1   2.4  0.8582  leave
+  offset+20k       609     92.8      93.8       93.6   +0.2   2.2  0.4862  leave
+  offset+40k       609     91.6      92.0       93.6   -1.6   2.4  0.9308  leave
+  offset+60k       609     95.7      95.9       93.6   +2.3   2.0  0.0201  leave
+  pga-narrow       609     90.8      91.8       93.6   -1.8   2.4  0.9465  leave
+  filter-2m        609     91.6      92.3       93.6   -1.3   2.4  0.8868  leave
+  a setting is better at p <= 0.0056 (0.05 over 9 settings), and kept if two or more recordings all agree and all planned ones are in
+
+accepted frames against the stick:
+  clean    6757 accepted, 6748 same, 0 wrong payload, 0 wrong HR, 9 vouched, 0 unchecked, 0 outside the stick's recording
+  repaired 42 accepted, 41 same, 0 wrong payload, 0 wrong HR, 1 vouched, 0 unchecked, 0 outside the stick's recording
+PASS: no wrong heart rate in 6799 accepted frames; 0 more outside the stick's recording, not checked
