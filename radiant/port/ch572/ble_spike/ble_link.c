@@ -271,9 +271,9 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 		bool ours = off >= -(int32_t)slack && off <= (int32_t)(slack + CYC(window_us));
 
 		if (good && !ours) {
-			/* Not where the peer's can be: noise. Taken for the
-			 * peer's, one moved the schedule by 1 ms and the link
-			 * was silent for 2 s. */
+			/* Not where the peer's can be. The schedule would
+			 * follow it: a packet placed 1 ms early once left the
+			 * link silent for 2 s. */
 			ble_stats.stale++;
 			trace_freeze(1u);
 			good = false;
@@ -649,8 +649,7 @@ void ble_link_poll(uint32_t (*free_us)(void))
 	}
 	if (ended) {
 		ended = false;
-		/* The radio would go on receiving, and tell noise as a packet:
-		 * one just after a listen began moved the schedule by 1 ms. */
+		/* The radio would go on receiving, and tell noise as a packet. */
 		irq = irq_off();
 		if (free_us() != 0u) {
 			(void)RFRole_Stop();
