@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The CH572 platform for a bare-metal image: start-up, board, USB console and
+# the link (port/ch572/README.md).
+#
+#   include(<radiant>/port/ch572/ch572.cmake)
+#   ch572_image(my_image)          # an app, for the resident loader
+#   ch572_image(my_image LOADER)   # the resident loader itself
+#
+# WCH's SDK (its register headers) is not in this repository and never copied
+# into it. Point at a copy, the EVT folder of https://github.com/openwch/ch570:
+#
+#   cmake -DCH572_SDK_DIR=<.../ch570/EVT> ...
+
+get_filename_component(CH572_PORT_DIR "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
+
+set(CH572_SDK_DIR "$ENV{CH572_SDK_DIR}" CACHE PATH "WCH's CH572 SDK (its EXAM/)")
+set(_ch572_src "${CH572_SDK_DIR}/EXAM/SRC")
+if(NOT CH572_SDK_DIR OR NOT EXISTS "${_ch572_src}/StdPeriphDriver/inc/CH572SFR.h")
+	message(FATAL_ERROR "Set CH572_SDK_DIR to WCH's CH572 SDK (the EVT folder, with EXAM/)")
+endif()
+
+function(ch572_image target)
+	cmake_parse_arguments(A "LOADER" "" "" ${ARGN})
+	if(A_LOADER)
+		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0 -Wl,--defsym=CH572_FLASH_LEN=0x2000)
+		target_compile_definitions(${target} PRIVATE CH572_IS_LOADER)
+	else()
+		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0x2000 -Wl,--defsym=CH572_FLASH_LEN=0x3A000)
+	endif()
+	target_sources(${target} PRIVATE
+		${CH572_PORT_DIR}/ch572_start.S
+		${CH572_PORT_DIR}/ch572_board.c
+		${CH572_PORT_DIR}/ch572_usb.c
+		${CH572_PORT_DIR}/../baremetal/radiant_port_fmt.c)
+	target_include_directories(${target} PRIVATE
+		${CH572_PORT_DIR}
+		${CH572_PORT_DIR}/../baremetal/include)
+	target_include_directories(${target} SYSTEM PRIVATE
+		${_ch572_src}/StdPeriphDriver/inc
+		${_ch572_src}/RVMSIS)
+	# INT_SOFT: the SDK's plain interrupt attribute, for a mainline GCC.
+	target_compile_definitions(${target} PRIVATE INT_SOFT FREQ_SYS=100000000)
+	# RV32IMBC (datasheet); the core has no atomics, so not rv32imac.
+	set(_arch -march=rv32imc_zicsr_zifencei_zba_zbb_zbc_zbs -mabi=ilp32)
+	target_compile_options(${target} PRIVATE
+		${_arch} -Os -g -ffunction-sections -fdata-sections -fno-strict-aliasing
+		$<$<COMPILE_LANGUAGE:C>:-std=gnu11>)
+	target_link_options(${target} PRIVATE
+		${_arch} ${_layout} -Os -nostartfiles -Wl,--gc-sections
+		-T${CH572_PORT_DIR}/ch572.ld -Wl,-Map=$<TARGET_FILE:${target}>.map
+		-Wl,--print-memory-usage)
+	set_target_properties(${target} PROPERTIES SUFFIX ".elf"
+		LINK_DEPENDS "${CH572_PORT_DIR}/ch572.ld")
+	add_custom_command(TARGET ${target} POST_BUILD
+		COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${target}> $<TARGET_FILE_DIR:${target}>/${target}.hex
+		COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${target}> $<TARGET_FILE_DIR:${target}>/${target}.bin
+		COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${target}>
+		VERBATIM)
+endfunction()

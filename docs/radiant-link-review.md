@@ -191,7 +191,8 @@ that is not a BLE packet. The ANT frame is well suited to that:
 Two chips look promising. This comes from public datasheets, headers and
 examples read on 2026-12-16. **The PB-03F has since sent ANT frames on the bench**
 ([record](evidence/bench/2026-12-16-ble-modulation.md#pb-03f)): a Garmin stick tracked it for 10 minutes and lost 0.16 %.
-Its chip reports itself as a PHY6222. The CH572 is untested.
+Its chip reports itself as a PHY6222. The CH572 runs our images
+([`port/ch572`](../radiant/port/ch572/README.md)); its radio is untested.
 
 | | PHY6252 (PB-03F module) | CH572 |
 |---|---|---|

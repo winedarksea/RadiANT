@@ -13,6 +13,10 @@ reads.
 
 ### Added
 
+- A start on WCH's CH572 (`radiant/port/ch572`): start-up, USB console and a
+  resident loader, so the board is flashed and recovered with no button. No
+  radio yet.
+
 - `apps/bike_light` builds as a starter light (`light.conf`): a button for the
   modes and for off (System OFF), the last lit mode kept in flash, a watchdog
   and the battery level. `module.conf` checks a certified module's transmit
