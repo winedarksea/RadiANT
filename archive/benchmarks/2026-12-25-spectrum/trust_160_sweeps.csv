@@ -1,0 +1,8 @@
+step,run,item,verdict,detail
+trust,radio_test,trust_ble_1,REPORTED,"width 661 to 711 kHz (smoothed 721; raw outermost 615, to the first dip 615), centre 2456.994 MHz, peak -21.6 dBm"
+trust,radio_test,trust_ble_2,REPORTED,"width 640 to 690 kHz (smoothed 700; raw outermost 657, to the first dip 640), centre 2457.000 MHz, peak -22.1 dBm"
+trust,radio_test,trust_ble_3,REPORTED,"width 626 to 676 kHz (smoothed 686; raw outermost 650, to the first dip 606), centre 2457.010 MHz, peak -22.1 dBm"
+trust,radio_test,trust_nrf_1,REPORTED,"width 407 to 457 kHz (smoothed 467; raw outermost 441, to the first dip 391), centre 2456.999 MHz, peak -21.1 dBm"
+trust,radio_test,trust_nrf_2,REPORTED,"width 423 to 473 kHz (smoothed 483; raw outermost 465, to the first dip 465), centre 2456.991 MHz, peak -21.6 dBm"
+trust,radio_test,trust_nrf_3,REPORTED,"width 410 to 460 kHz (smoothed 470; raw outermost 461, to the first dip 421), centre 2457.002 MHz, peak -21.6 dBm"
+trust,radio_test,-,FAIL,"ble 642 to 692 kHz, nrf 413 to 463 kHz; ble repeats within 5.5 %, not 5"

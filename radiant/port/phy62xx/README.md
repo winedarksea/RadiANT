@@ -226,9 +226,8 @@ Not yet tested:
 - the current in off mode;
 - flash timing against the network clock;
 - range;
-- the bandwidth measurement (spectrum_tx and the analyser script are ready;
-  the light in flash, 47d6456d since 2026-12-18, loads spectrum_tx with no
-  press, see [loader/README.md](loader/README.md)).
+- the 6 dB bandwidth. Band edges, harmonic and power density are
+  [measured](../../../docs/evidence/bench/2026-12-25-spectrum.md).
 
 ## Notes for the next port
 

@@ -1835,8 +1835,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Why:** the stock receivers measured need less power for the same loss, and a wider signal
   suits a pre-certified BLE module: the simulated 6 dB bandwidth is 670 kHz
   against 460-480 kHz, where the US rule for digital modulation asks for 500 kHz.
-  The decision rests on reception alone. The bandwidth has **not been
-  measured**, and the decision did not wait for it.
+  The decision rests on reception alone. The 6 dB bandwidth has **not been
+  shown**, and the decision did not wait for it. On 2026-12-25 a tinySA could not
+  judge it, and found no major concern in band edges, harmonic or power density
+  ([record](evidence/bench/2026-12-25-spectrum.md)).
 - **Limits, set before the runs, for each stock stick:** `Ble_1Mbit` needs no more
   than 1 dB extra power at the upper end of the 95 % interval; the estimated
   strong-signal loss is no more than 2 points worse; beside Bluetooth, late and
@@ -1875,8 +1877,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     less (six runs), and Stick 2's 2.99 to 3.52 dB less (three runs, without R2).
   - **This is two stock sticks, one Edge, one watch and one room.** Acknowledged data
     and bursts were not run beside Bluetooth or from the nRF52832.
+  - **The nRF5340 network core** had a quick check on 2026-12-25 with one Garmin stick
+    close by, two minutes a mode at each power: at 0 dBm no message lost in either
+    mode, at -20 dBm 3 of 488 in `Ble_1Mbit` and 7 of 488 in `Nrf_1Mbit`.
   - **Untested on air in `Ble_1Mbit`,** though the default covers them:
-    - the nRF5340 network core;
     - the nRF52810, nRF52805, nRF52811 and nRF52820. The nRF52810 and nRF52805
       ran only in emulation on an nRF52832, and not in this mode
       ([record](evidence/bench/2026-12-16-nrf52-small-parts.md#not-checked));

@@ -1,0 +1,145 @@
+step,run,item,verdict,detail
+trust,radio_test,trust_ble_1,REPORTED,"width 636 to 686 kHz (smoothed 696; raw outermost 641, to the first dip 641), centre 2457.010 MHz, peak -21.6 dBm"
+trust,radio_test,trust_ble_2,REPORTED,"width 625 to 675 kHz (smoothed 685; raw outermost 619, to the first dip 619), centre 2456.991 MHz, peak -20.6 dBm"
+trust,radio_test,trust_ble_3,REPORTED,"width 616 to 666 kHz (smoothed 676; raw outermost 615, to the first dip 597), centre 2456.995 MHz, peak -21.6 dBm"
+trust,radio_test,trust_nrf_1,REPORTED,"width 361 to 411 kHz (smoothed 421; raw outermost 379, to the first dip 379), centre 2456.998 MHz, peak -21.1 dBm"
+trust,radio_test,trust_nrf_2,REPORTED,"width 365 to 415 kHz (smoothed 425; raw outermost 414, to the first dip 401), centre 2456.989 MHz, peak -21.6 dBm"
+trust,radio_test,trust_nrf_3,REPORTED,"width 434 to 484 kHz (smoothed 494; raw outermost 486, to the first dip 486), centre 2457.001 MHz, peak -21.6 dBm"
+trust,radio_test,-,FAIL,"ble 626 to 676 kHz, nrf 387 to 437 kHz; nrf repeats within 18.9 %, not 5"
+level,feather_0dBm,-,PASS,"peak -31.7 dBm, wanted -35 to -20"
+conv,feather_0dBm,conv_rf57_prbs,INVALID,"120 against 240 sweeps: peak +0.00 dB, width +5.0 %; no bandwidth is judged: repeat with --sweeps 240"
+bw,feather_0dBm,bw_rf2_ble,REJECTED,"trust check not passed; width 505 to 555 kHz (smoothed 565; raw outermost 511, to the first dip 220), centre 2402.029 MHz, peak -29.8 dBm, 0.91 to 1.00 of the BLE reference"
+bw,feather_0dBm,bw_rf2_prbs,REJECTED,"trust check not passed; width 507 to 557 kHz (smoothed 567; raw outermost 553, to the first dip 191), centre 2401.979 MHz, peak -30.3 dBm, 0.91 to 1.00 of the BLE reference"
+bw,feather_0dBm,bw_rf2_hr,REJECTED,"trust check not passed; width 565 to 615 kHz (smoothed 625; raw outermost 594, to the first dip 174), centre 2402.016 MHz, peak -30.3 dBm, 1.02 to 1.12 of the BLE reference"
+bw,feather_0dBm,bw_rf2_zero,REJECTED,"trust check not passed; width 445 to 495 kHz (smoothed 505; raw outermost 475, to the first dip 143), centre 2401.921 MHz, peak -30.3 dBm, 0.80 to 0.88 of the BLE reference"
+bw,feather_0dBm,bw_rf2_ones,REJECTED,"trust check not passed; width 553 to 603 kHz (smoothed 613; raw outermost 579, to the first dip 150), centre 2402.051 MHz, peak -26.8 dBm, 1.00 to 1.09 of the BLE reference"
+bw,feather_0dBm,bw_rf2_alt,REJECTED,"trust check not passed; width 351 to 401 kHz (smoothed 411; raw outermost 374, to the first dip 133), centre 2401.938 MHz, peak -26.8 dBm, 0.63 to 0.70 of the BLE reference"
+bw,feather_0dBm,bw_rf57_ble,REJECTED,"trust check not passed; width 550 to 600 kHz (smoothed 610; raw outermost 590, to the first dip 320), centre 2457.005 MHz, peak -34.2 dBm, 0.92 to 1.00 of the BLE reference"
+bw,feather_0dBm,bw_rf57_prbs,REJECTED,"trust check not passed; width 535 to 585 kHz (smoothed 595; raw outermost 342, to the first dip 143), centre 2456.994 MHz, peak -31.7 dBm, 0.89 to 0.97 of the BLE reference"
+bw,feather_0dBm,bw_rf57_hr,REJECTED,"trust check not passed; width 569 to 619 kHz (smoothed 629; raw outermost 582, to the first dip 217), centre 2457.013 MHz, peak -33.2 dBm, 0.95 to 1.04 of the BLE reference"
+bw,feather_0dBm,bw_rf57_zero,REJECTED,"trust check not passed; width 394 to 444 kHz (smoothed 454; raw outermost 392, to the first dip 91), centre 2456.896 MHz, peak -32.2 dBm, 0.66 to 0.72 of the BLE reference"
+bw,feather_0dBm,bw_rf57_ones,REJECTED,"trust check not passed; width 589 to 639 kHz (smoothed 649; raw outermost 588, to the first dip 19), centre 2457.046 MHz, peak -32.2 dBm, 0.98 to 1.07 of the BLE reference"
+bw,feather_0dBm,bw_rf57_alt,REJECTED,"trust check not passed; width 335 to 385 kHz (smoothed 395; raw outermost 359, to the first dip 154), centre 2456.939 MHz, peak -32.7 dBm, 0.56 to 0.61 of the BLE reference"
+bw,feather_0dBm,bw_rf80_ble,REJECTED,"trust check not passed; width 475 to 525 kHz (smoothed 535; raw outermost 592, to the first dip 303), centre 2480.034 MHz, peak -35.2 dBm, 0.90 to 1.00 of the BLE reference"
+bw,feather_0dBm,bw_rf80_prbs,REJECTED,"trust check not passed; width 522 to 572 kHz (smoothed 582; raw outermost 551, to the first dip 315), centre 2479.980 MHz, peak -35.2 dBm, 0.99 to 1.10 of the BLE reference"
+bw,feather_0dBm,bw_rf80_hr,REJECTED,"trust check not passed; width 585 to 635 kHz (smoothed 645; raw outermost 608, to the first dip 323), centre 2480.019 MHz, peak -35.2 dBm, 1.11 to 1.23 of the BLE reference"
+bw,feather_0dBm,bw_rf80_zero,REJECTED,"trust check not passed; width 447 to 497 kHz (smoothed 507; raw outermost 487, to the first dip 148), centre 2479.919 MHz, peak -35.2 dBm, 0.85 to 0.94 of the BLE reference"
+bw,feather_0dBm,bw_rf80_ones,REJECTED,"trust check not passed; width 604 to 654 kHz (smoothed 664; raw outermost 625, to the first dip 143), centre 2480.037 MHz, peak -34.7 dBm, 1.15 to 1.27 of the BLE reference"
+bw,feather_0dBm,bw_rf80_alt,REJECTED,"trust check not passed; width 418 to 468 kHz (smoothed 478; raw outermost 454, to the first dip 193), centre 2479.944 MHz, peak -35.2 dBm, 0.80 to 0.88 of the BLE reference"
+psd,feather_0dBm,psd_rf57_ble,REPORTED,"-54.2 dBm in 3 kHz, +0.0 dB to the BLE reference"
+psd,feather_0dBm,psd_rf57_prbs,OWNER,"-44.7 dBm in 3 kHz, +9.5 dB to the BLE reference"
+psd,feather_0dBm,psd_rf57_hr,REPORTED,"-51.2 dBm in 3 kHz, +3.0 dB to the BLE reference"
+psd,feather_0dBm,psd_rf57_zero,OWNER,"-50.7 dBm in 3 kHz, +3.5 dB to the BLE reference"
+psd,feather_0dBm,psd_rf57_ones,REPORTED,"-52.1 dBm in 3 kHz, +2.1 dB to the BLE reference"
+psd,feather_0dBm,psd_rf57_alt,OWNER,"-50.1 dBm in 3 kHz, +4.1 dB to the BLE reference"
+edge,feather_0dBm,edge_rf2_ble,PASS,"not detected, at least 57.0 dB below the in-band peak"
+edge,feather_0dBm,edge_rf2_prbs,PASS,"not detected, at least 56.5 dB below the in-band peak"
+edge,feather_0dBm,edge_rf2_hr,PASS,"not detected, at least 58.0 dB below the in-band peak"
+edge,feather_0dBm,edge_rf80_ble,PASS,"not detected, at least 54.0 dB below the in-band peak"
+edge,feather_0dBm,edge_rf80_prbs,PASS,"not detected, at least 54.5 dB below the in-band peak"
+edge,feather_0dBm,edge_rf80_hr,PASS,"not detected, at least 54.0 dB below the in-band peak"
+harm,feather_0dBm,harm_rf57_ble_att0,PASS,"not detected, below -80.8 dBm"
+harm,feather_0dBm,harm_rf57_prbs_att0,PASS,"not detected, below -80.3 dBm"
+harm,feather_0dBm,harm_rf57_hr_att0,PASS,"not detected, below -80.3 dBm"
+conv,feather_4dBm,conv_rf57_prbs,MISSING,
+bw,feather_4dBm,bw_rf2_ble,MISSING,
+bw,feather_4dBm,bw_rf2_prbs,MISSING,
+bw,feather_4dBm,bw_rf2_hr,MISSING,
+bw,feather_4dBm,bw_rf2_zero,MISSING,
+bw,feather_4dBm,bw_rf2_ones,MISSING,
+bw,feather_4dBm,bw_rf2_alt,MISSING,
+bw,feather_4dBm,bw_rf57_ble,MISSING,
+bw,feather_4dBm,bw_rf57_prbs,MISSING,
+bw,feather_4dBm,bw_rf57_hr,MISSING,
+bw,feather_4dBm,bw_rf57_zero,MISSING,
+bw,feather_4dBm,bw_rf57_ones,MISSING,
+bw,feather_4dBm,bw_rf57_alt,MISSING,
+bw,feather_4dBm,bw_rf80_ble,MISSING,
+bw,feather_4dBm,bw_rf80_prbs,MISSING,
+bw,feather_4dBm,bw_rf80_hr,MISSING,
+bw,feather_4dBm,bw_rf80_zero,MISSING,
+bw,feather_4dBm,bw_rf80_ones,MISSING,
+bw,feather_4dBm,bw_rf80_alt,MISSING,
+psd,feather_4dBm,psd_rf57_ble,REPORTED,"-47.1 dBm in 3 kHz, +0.0 dB to the BLE reference"
+psd,feather_4dBm,psd_rf57_prbs,REPORTED,"-44.1 dBm in 3 kHz, +3.0 dB to the BLE reference"
+psd,feather_4dBm,psd_rf57_hr,REPORTED,"-45.1 dBm in 3 kHz, +2.0 dB to the BLE reference"
+psd,feather_4dBm,psd_rf57_zero,REPORTED,"-44.6 dBm in 3 kHz, +2.5 dB to the BLE reference"
+psd,feather_4dBm,psd_rf57_ones,REPORTED,"-45.6 dBm in 3 kHz, +1.5 dB to the BLE reference"
+psd,feather_4dBm,psd_rf57_alt,OWNER,"-43.6 dBm in 3 kHz, +3.5 dB to the BLE reference"
+edge,feather_4dBm,edge_rf2_ble,PASS,"not detected, at least 57.5 dB below the in-band peak"
+edge,feather_4dBm,edge_rf2_prbs,PASS,"55.5 dB below the in-band peak, at 2393.99 MHz, +2.0 dB to the BLE reference"
+edge,feather_4dBm,edge_rf2_hr,PASS,"not detected, at least 58.5 dB below the in-band peak"
+edge,feather_4dBm,edge_rf80_ble,PASS,"58.5 dB below the in-band peak, at 2488.02 MHz, +0.0 dB to the BLE reference"
+edge,feather_4dBm,edge_rf80_prbs,PASS,"57.5 dB below the in-band peak, at 2488.02 MHz, +1.0 dB to the BLE reference"
+edge,feather_4dBm,edge_rf80_hr,PASS,"not detected, at least 59.5 dB below the in-band peak"
+harm,feather_4dBm,harm_rf57_ble_att0,PASS,"-69.2 dBm at 4914.06 MHz, +0.0 dB to the BLE reference; with 10 dB attenuation -67.7 dBm (background -70.7), so at most -69.2 dBm of it is real"
+harm,feather_4dBm,harm_rf57_prbs_att0,PASS,"-69.2 dBm at 4914.06 MHz, +0.0 dB to the BLE reference; with 10 dB attenuation -67.7 dBm (background -71.2), so at most -69.2 dBm of it is real"
+harm,feather_4dBm,harm_rf57_hr_att0,PASS,"-69.2 dBm at 4914.06 MHz, +0.0 dB to the BLE reference; with 10 dB attenuation -67.2 dBm (background -70.2), so at most -69.2 dBm of it is real"
+conv,pb03f_0dBm,conv_rf57_prbs,MISSING,
+bw,pb03f_0dBm,bw_rf2_ble,MISSING,
+bw,pb03f_0dBm,bw_rf2_prbs,MISSING,
+bw,pb03f_0dBm,bw_rf2_hr,MISSING,
+bw,pb03f_0dBm,bw_rf2_zero,MISSING,
+bw,pb03f_0dBm,bw_rf2_ones,MISSING,
+bw,pb03f_0dBm,bw_rf2_alt,MISSING,
+bw,pb03f_0dBm,bw_rf57_ble,MISSING,
+bw,pb03f_0dBm,bw_rf57_prbs,MISSING,
+bw,pb03f_0dBm,bw_rf57_hr,MISSING,
+bw,pb03f_0dBm,bw_rf57_zero,MISSING,
+bw,pb03f_0dBm,bw_rf57_ones,MISSING,
+bw,pb03f_0dBm,bw_rf57_alt,MISSING,
+bw,pb03f_0dBm,bw_rf80_ble,MISSING,
+bw,pb03f_0dBm,bw_rf80_prbs,MISSING,
+bw,pb03f_0dBm,bw_rf80_hr,MISSING,
+bw,pb03f_0dBm,bw_rf80_zero,MISSING,
+bw,pb03f_0dBm,bw_rf80_ones,MISSING,
+bw,pb03f_0dBm,bw_rf80_alt,MISSING,
+psd,pb03f_0dBm,psd_rf57_ble,REPORTED,"-52.5 dBm in 3 kHz, +0.0 dB to the BLE reference"
+psd,pb03f_0dBm,psd_rf57_prbs,REPORTED,"-52.0 dBm in 3 kHz, +0.5 dB to the BLE reference"
+psd,pb03f_0dBm,psd_rf57_hr,REPORTED,"-51.0 dBm in 3 kHz, +1.5 dB to the BLE reference"
+psd,pb03f_0dBm,psd_rf57_zero,OWNER,"-47.0 dBm in 3 kHz, +5.5 dB to the BLE reference"
+psd,pb03f_0dBm,psd_rf57_ones,OWNER,"-49.0 dBm in 3 kHz, +3.5 dB to the BLE reference"
+psd,pb03f_0dBm,psd_rf57_alt,OWNER,"-48.0 dBm in 3 kHz, +4.5 dB to the BLE reference"
+edge,pb03f_0dBm,edge_rf2_ble,PASS,"51.0 dB below the in-band peak, at 2400.00 MHz, +0.0 dB to the BLE reference"
+edge,pb03f_0dBm,edge_rf2_prbs,FAIL,"48.5 dB below the in-band peak, at 2400.00 MHz, +2.5 dB to the BLE reference; more than 2 dB worse"
+edge,pb03f_0dBm,edge_rf2_hr,FAIL,"47.0 dB below the in-band peak, at 2400.00 MHz, +4.0 dB to the BLE reference; more than 2 dB worse"
+edge,pb03f_0dBm,edge_rf80_ble,PASS,"not detected, at least 54.0 dB below the in-band peak"
+edge,pb03f_0dBm,edge_rf80_prbs,PASS,"not detected, at least 53.5 dB below the in-band peak"
+edge,pb03f_0dBm,edge_rf80_hr,PASS,"not detected, at least 53.0 dB below the in-band peak"
+harm,pb03f_0dBm,harm_rf57_ble_att0,PASS,"not detected, below -76.2 dBm"
+harm,pb03f_0dBm,harm_rf57_prbs_att0,PASS,"not detected, below -76.2 dBm"
+harm,pb03f_0dBm,harm_rf57_hr_att0,PASS,"not detected, below -76.7 dBm"
+conv,pb03f_5dBm,conv_rf57_prbs,MISSING,
+bw,pb03f_5dBm,bw_rf2_ble,MISSING,
+bw,pb03f_5dBm,bw_rf2_prbs,MISSING,
+bw,pb03f_5dBm,bw_rf2_hr,MISSING,
+bw,pb03f_5dBm,bw_rf2_zero,MISSING,
+bw,pb03f_5dBm,bw_rf2_ones,MISSING,
+bw,pb03f_5dBm,bw_rf2_alt,MISSING,
+bw,pb03f_5dBm,bw_rf57_ble,MISSING,
+bw,pb03f_5dBm,bw_rf57_prbs,MISSING,
+bw,pb03f_5dBm,bw_rf57_hr,MISSING,
+bw,pb03f_5dBm,bw_rf57_zero,MISSING,
+bw,pb03f_5dBm,bw_rf57_ones,MISSING,
+bw,pb03f_5dBm,bw_rf57_alt,MISSING,
+bw,pb03f_5dBm,bw_rf80_ble,MISSING,
+bw,pb03f_5dBm,bw_rf80_prbs,MISSING,
+bw,pb03f_5dBm,bw_rf80_hr,MISSING,
+bw,pb03f_5dBm,bw_rf80_zero,MISSING,
+bw,pb03f_5dBm,bw_rf80_ones,MISSING,
+bw,pb03f_5dBm,bw_rf80_alt,MISSING,
+psd,pb03f_5dBm,psd_rf57_ble,REPORTED,"-49.5 dBm in 3 kHz, +0.0 dB to the BLE reference"
+psd,pb03f_5dBm,psd_rf57_prbs,REPORTED,"-48.5 dBm in 3 kHz, +1.0 dB to the BLE reference"
+psd,pb03f_5dBm,psd_rf57_hr,REPORTED,"-49.0 dBm in 3 kHz, +0.5 dB to the BLE reference"
+psd,pb03f_5dBm,psd_rf57_zero,OWNER,"-44.0 dBm in 3 kHz, +5.5 dB to the BLE reference"
+psd,pb03f_5dBm,psd_rf57_ones,REPORTED,"-46.5 dBm in 3 kHz, +3.0 dB to the BLE reference"
+psd,pb03f_5dBm,psd_rf57_alt,OWNER,"-45.5 dBm in 3 kHz, +4.0 dB to the BLE reference"
+edge,pb03f_5dBm,edge_rf2_ble,PASS,"50.0 dB below the in-band peak, at 2386.17 MHz, +0.0 dB to the BLE reference"
+edge,pb03f_5dBm,edge_rf2_prbs,PASS,"51.0 dB below the in-band peak, at 2386.37 MHz, -1.0 dB to the BLE reference"
+edge,pb03f_5dBm,edge_rf2_hr,PASS,"50.5 dB below the in-band peak, at 2399.60 MHz, -0.5 dB to the BLE reference"
+edge,pb03f_5dBm,edge_rf80_ble,PASS,"not detected, at least 52.0 dB below the in-band peak"
+edge,pb03f_5dBm,edge_rf80_prbs,PASS,"not detected, at least 54.5 dB below the in-band peak"
+edge,pb03f_5dBm,edge_rf80_hr,PASS,"not detected, at least 53.0 dB below the in-band peak"
+harm,pb03f_5dBm,harm_rf57_ble_att0,PASS,"-75.7 dBm at 4913.68 MHz, +0.0 dB to the BLE reference; with 10 dB attenuation -67.7 dBm (background -69.7), so at most -75.7 dBm of it is real"
+harm,pb03f_5dBm,harm_rf57_prbs_att0,PASS,"-74.2 dBm at 4914.72 MHz, +1.0 dB to the BLE reference; with 10 dB attenuation -68.7 dBm (background -68.2), so at most -74.2 dBm of it is real"
+harm,pb03f_5dBm,harm_rf57_hr_att0,PASS,"-74.2 dBm at 4913.68 MHz, +1.5 dB to the BLE reference; with 10 dB attenuation -69.2 dBm (background -72.2), so at most -74.2 dBm of it is real"

@@ -28,13 +28,13 @@ cannot sign for a radio there. We still suggest
 [one paid lab session](#testing-and-declaring-it-yourself) for most makers, but the
 design should not be what makes it necessary.
 
-| Needed for the goal | State on 2026-12-18 | Next step |
+| Needed for the goal | State on 2026-12-25 | Next step |
 |---|---|---|
 | No licence fees, no Bluetooth | Ready. The library builds without BLE | None |
-| A light in an ANT+ compatible network | A Garmin Edge pairs with our light on the bench, and moved the PB-03F light into a Varia's network (12-17). A PB-03F and a Zephyr light form one network in either role, and the Zephyr light moves its slot on air ([bench](evidence/bench/2026-12-18-mixed-light-network.md)) | Both lights with an Edge and a Varia at once |
-| ANT frames with BLE's modulation | The nRF default ([ADR 0032](decisions.md#adr-0032), which lists what is untested). Stock receivers decode it: two ANT sticks in one room needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` ([bench](evidence/bench/2026-12-24-ble-default.md)). Bandwidth not yet measured | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
-| Proof on a certified module | Test firmware and capture script ready, not run. `radiant/samples/spectrum_tx` sends frames back to back in either modulation, and a stock stick decodes every payload in both. `tools/tinysa_compare.py` runs the checks below. The PB-03F's version loads into RAM through a console loader that is built but not yet flashed (one button press) | [Analyser comparison](#measure-it-with-a-low-cost-analyser), an attended session |
-| A product to start from | `apps/bike_light` is a bench fixture. It dims on boards with a PWM LED | [Starter light](#the-light-needs-no-phone) |
+| A light in an ANT+ compatible network | Works with a Garmin Edge and a Varia, on the PB-03F and on the nRF52. The three form one network, a press on our light is noticed by the Edge, and its Peloton override works ([bench](evidence/bench/2026-12-25-light-press.md)). A PB-03F and an nRF52 light ran as a network for 45 minutes ([bench](evidence/bench/2026-12-25-phy62xx-bench.md#the-light)) | None |
+| ANT frames with BLE's modulation | The nRF default ([ADR 0032](decisions.md#adr-0032), which lists what is untested). Stock receivers decode it: two ANT sticks in one room needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` ([bench](evidence/bench/2026-12-24-ble-default.md)). The bandwidth is still open: our analyser cannot judge it | A bandwidth figure from a lab or a better analyser |
+| Proof on a certified module | Measured on both modules ([bench](evidence/bench/2026-12-25-spectrum.md)): outside the band 47 to 60 dB below the signal, and the second harmonic the same as BLE's. The PB-03F at its lower power missed our own "within 2 dB of BLE" limit, which is finer than the set-up repeats | The bandwidth, as above |
+| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, on the nRF52 and nRF54L15. The PB-03F light has the same but for the battery level | Current in off mode, and a button on the PB-03F, are not measured |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
 
 The change of modulation should also help very cheap BLE chips work in an ANT+
@@ -205,7 +205,7 @@ Its chip reports itself as a PHY6222. **The CH572 runs RadiANT too** (2026-12-25
 | Packet that is not BLE | **Tested:** 4-byte sync, fixed length, no header and no CRC, bits reversed, CRC in software. From [example code](https://github.com/SoCXin/PHY6222/tree/master/src/PHY62XX_SDK_3.1.1/example/PhyPlusPhy/smart_rf/source) | **Tested:** a "2.4G" mode with a 4 or 5-byte address, no whitening, the CRC turned off and done in software. Its 3-byte address heard nothing |
 | 2457 MHz | Yes, tested | Yes, tested: the library takes the frequency in kHz |
 | Whitening off | Yes, tested: seed register 0 | Yes |
-| Receive | **Both modulations, with one register bit** (bench, 2026-12-17). In its BLE mode it reads only frames sent with BLE's modulation: a stock Garmin stick gave sync on every frame and 0 good payloads, about 8 % of bits wrong. Clearing bit 8 of register 0x40030008, which the vendor's nRF24-compatible mode does with the comment "diff demod" ([PB-03 SDK](https://github.com/Ai-Thinker-AIoT/AiThinker-Open-BlueTooth-PB-03/tree/HEAD/components/profiles/phy_plus_phy)), fixed it: 81 of 82 Garmin frames good at every Garmin power level, against 0 of 82 without. The same setting still reads BLE-modulated frames from another PB-03F (66 of 67). Frequency offset, DC, filter, AGC and sync-threshold settings made no difference. Range not yet measured | **ANT's own modulation, as an nRF5340 sends it** (bench, 2026-12-25): 193 of about 195 frames good at close range. Range not measured |
+| Receive | **Both modulations, with one register bit** (bench, 2026-12-17). In its BLE mode it reads only frames sent with BLE's modulation: a stock Garmin stick gave sync on every frame and 0 good payloads, about 8 % of bits wrong. Clearing bit 8 of register 0x40030008, which the vendor's nRF24-compatible mode does with the comment "diff demod" ([PB-03 SDK](https://github.com/Ai-Thinker-AIoT/AiThinker-Open-BlueTooth-PB-03/tree/HEAD/components/profiles/phy_plus_phy)), fixed it: 81 of 82 Garmin frames good at every Garmin power level, against 0 of 82 without. The same setting still reads BLE-modulated frames from another PB-03F (66 of 67). No other receiver setting helped, in 3 hours of shuffled comparison. 93 % of a steady sender's messages arrive, against a Garmin stick's 99 % ([bench](evidence/bench/2026-12-25-phy62xx-bench.md)) | **ANT's own modulation, as an nRF5340 sends it** (bench, 2026-12-25): 193 of about 195 frames good at close range. Range not measured |
 | Reply at 2190 µs | **Yes, timed in software**, with a stock Garmin at both ends of the exchange (bench, 2026-12-17, 30 s each). As slave: broadcast replies taken 117 of 118; acknowledged data taken 118 of 120, acks heard 117. As master: the Garmin's acknowledged data was read 61 times and acknowledged, and the Garmin reported 60 of 61 complete. PB-03F to PB-03F acknowledged data: 121 of 121. The reply is accepted over about 300 µs of reply time; no absolute calibration yet. The acks must use the measured pairs (A2→F2, B2→E2); a guessed rule that two PB-03Fs accepted, the Garmin refused | **Yes, timed in software.** The nRF5340's acknowledged data: 214 of 220 complete. No stock Garmin tried yet |
 | Memory | 64 KB RAM, 256 KB flash | 12 KB RAM, 240 KB flash. The light uses 9.5 KB and 71 KB |
 | Certified module | [FCC ID 2ATPO-PB03](https://fccid.io/2ATPO-PB03), 2402-2480 MHz | None found |
@@ -236,7 +236,7 @@ Reading on 2026-12-17 of the vendor SDK, public sources and our own code gives:
 | 1. A RadiANT-only bike light that receives and keeps flash sync | Send (done), follow its own reply window and acknowledge commands from a head unit | Receives, replies and acknowledges on the bench, both with another PB-03F and with a stock Garmin stick, as master and as slave. **With a Garmin Edge (12-17)** it is found and connected as a taillight, and it heard and acknowledged every command in an 8.7-minute session (48 of 48, no CRC errors); its red LED follows the modes. The Edge, which also knew a Varia, asked it to be main light with one secondary. That needs a second, shared channel, which the single-channel test firmware lacked. **RadiANT's own light on the PB-03F (12-17)** has both channels: it is main or secondary, and moved into the Varia's network on the Edge's command. **With a Zephyr light (12-18)** the two form one network in either role ([bench](evidence/bench/2026-12-18-mixed-light-network.md)) | **The same light runs on it** (12-25): commands, and a network as main or secondary, against an nRF5340. No Edge, LED or button tried yet | **Works on the bench.** A single light works with an Edge, and a network of a PB-03F and a Zephyr light works in either role. Flash sync timing not yet measured |
 | 2. A BLE-only shifting lever | BLE peripheral that advertises, plus GATT client, as the [pairing design](radiant-dual-radio.md#55-pairing-a-controller-with-a-component) gives the remote. No RadiANT radio work | Peripheral and GATT built in the vendor stack; client use not yet tried | BLE library is peripheral or broadcaster only, which is the role a lever needs | **Easiest.** It stays inside the module's own BLE approval |
 | 3. A BLE sensor that also sends a RadiANT frame at about 1 Hz | BLE advertising or a connection, plus one ANT frame per period at an exact time, in the gaps | No API lends the radio between BLE events. The stack can notify the app after each event, but gives no time to the next | No example mixes BLE and the 2.4G mode | **Research.** Telink documents this pattern (2.4G in the BLE idle gap), so the idea is proven, not on these chips |
-| 4. A fitness machine on RadiANT or BLE, taking commands and reading an ANT+ heart-rate strap | A master with reply windows, a slave following a strap, and a BLE connection, all at once for the dual-radio form | RadiANT-only is products 1 and 3's work combined. Simultaneous BLE has the gap of product 3, more often. **Reads a real ANT+ strap (12-17): about 85 % of messages clean** (82-88 % over runs of 25-60 s; the Garmin stick reaches 95 %), about 10 % fail CRC, the rest unheard. The errors are single 1-to-0 flips in long runs of ones, so they come from the demodulator, not the signal level. A receive frequency offset did not help reliably. Heart rate repeats in every message, so a display loses little | It receives ANT's own modulation. No strap tried | **RadiANT-only or BLE-only, chosen at start, is plausible, stock strap included. Both at once is the hardest and may not fit** |
+| 4. A fitness machine on RadiANT or BLE, taking commands and reading an ANT+ heart-rate strap | A master with reply windows, a slave following a strap, and a BLE connection, all at once for the dual-radio form | RadiANT-only is products 1 and 3's work combined. Simultaneous BLE has the gap of product 3, more often. **Reads a real ANT+ strap (12-17): about 85 % of messages clean** (82-88 % over runs of 25-60 s; the Garmin stick reaches 95 %), about 10 % fail CRC, the rest unheard. The errors are single 1-to-0 flips in long runs of ones, so they come from the demodulator, not the signal level. No receiver setting helped. On a worn strap it got 84 % where the Garmin got 89 % (12-25), with no wrong heart rate. Heart rate repeats in every message, so a display loses little | It receives ANT's own modulation. No strap tried | **RadiANT-only or BLE-only, chosen at start, is plausible, stock strap included. Both at once is the hardest and may not fit** |
 
 **Porting RadiANT itself is smaller than it looks.** The scheduler, channel,
 frame, burst, acknowledgement and search code has no Zephyr includes, only
@@ -334,19 +334,15 @@ in Ultra mode, and BLE should measure about 670 kHz. Measure BLE and the narrow
 `Nrf_1Mbit` mode first. If they do not come out near 670 and 470 kHz, do not use its
 bandwidth figure. Keep the input well below its +6 dBm limit.
 
-**Ready (2026-12-18), not yet run.**
+**Done on 2026-12-25** ([bench](evidence/bench/2026-12-25-spectrum.md)): no major concern in the band
+edges, the second harmonic or the power density of either module. **The tinySA failed the
+trust check above,** because its widths did not repeat within 5 %. So it gives no 6 dB
+bandwidth, which is the figure the rule needs. Take that from a lab.
 
-- The test builds: [`radiant/samples/spectrum_tx`](../radiant/samples/spectrum_tx/README.md)
-  for the Feather, the nRF52 DK and the nRF54L15 DK, and
-  [`radiant/port/phy62xx/spectrum_tx`](../radiant/port/phy62xx/spectrum_tx/) for
-  the PB-03F, loaded into RAM.
-- The BLE reference: NCS's `radio_test`.
-- The script: [`tools/tinysa_compare.py`](../tools/tinysa_compare.py). It has a
-  simulator, so it is tested without hardware.
-- The README has the method. A stick decoded every payload, in both
-  modulations, on RF 2, 57 and 80.
-- The PB-03F first needs the loader in its flash, which takes one button
-  press.
+To repeat it, use [`spectrum_tx`](../radiant/samples/spectrum_tx/README.md), which has the
+method, on an nRF board or
+[on the PB-03F](../radiant/port/phy62xx/spectrum_tx/), with NCS's `radio_test` as the BLE
+reference and the script [`tools/tinysa_compare.py`](../tools/tinysa_compare.py).
 
 **What this gives a maker:** an inexpensive way to find a problem early, and plots
 for the file. It does not certify a radio, and the finished product still needs its

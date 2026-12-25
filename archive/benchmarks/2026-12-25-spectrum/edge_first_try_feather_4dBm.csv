@@ -1,0 +1,7 @@
+step,run,item,verdict,detail
+edge,feather_4dBm,edge_rf2_ble,PASS,"not detected, at least 60.0 dB below the in-band peak"
+edge,feather_4dBm,edge_rf2_prbs,FAIL,"57.5 dB below the in-band peak, at 2393.99 MHz, +2.5 dB to the BLE reference; more than 2 dB worse"
+edge,feather_4dBm,edge_rf2_hr,PASS,"not detected, at least 58.0 dB below the in-band peak"
+edge,feather_4dBm,edge_rf80_ble,PASS,"not detected, at least 57.9 dB below the in-band peak"
+edge,feather_4dBm,edge_rf80_prbs,PASS,"not detected, at least 57.5 dB below the in-band peak"
+edge,feather_4dBm,edge_rf80_hr,PASS,"58.0 dB below the in-band peak, at 2488.02 MHz, +0.5 dB to the BLE reference"

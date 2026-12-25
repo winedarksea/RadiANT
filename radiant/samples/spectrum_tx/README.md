@@ -211,8 +211,10 @@ to keep the failing plots. In the model all six widths of one nRF52 run pass in
 75-92 % of cases at the default sweeps and in 97-100 % with `--sweeps 120`
 (27 minutes).
 
-**Not proven until the analyser has run:** the real sweep times, the filter's
-shape, and what `spur off` costs. Without spur removal the analyser's own spurs and
+**First run, 2026-12-25** ([record](../../../docs/evidence/bench/2026-12-25-spectrum.md)): `trust` failed
+twice on repeatability, so this analyser gave no bandwidth, and twice the sweeps did not
+help. Band edges repeat only to about 4 dB, so a miss of the 2 dB limit needs a second look.
+Fix the antenna: a few cm change the level by 25 dB. Without spur removal the analyser's own spurs and
 images show. Those that do not depend on the source are in the background. An
 image of the source itself is not, and 10 dB of attenuation does not tell it from a
 real signal; the BLE reference has the same one. The background also catches
