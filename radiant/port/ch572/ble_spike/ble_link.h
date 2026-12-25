@@ -24,6 +24,7 @@ struct ble_link_stats {
 	uint32_t dropped, terminated;     /* supervision timeout; the peer's goodbye */
 	uint32_t updates, maps, refused;  /* parameters, channel map; starts refused */
 	uint32_t att, notified;           /* requests answered, values sent */
+	uint32_t think_max;               /* cycles, a packet to a ready answer */
 	uint8_t last_ctrl, last_reason;
 	int32_t off_min, off_max;         /* us, the peer's packet against our plan */
 };

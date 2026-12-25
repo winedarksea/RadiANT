@@ -2,7 +2,8 @@
 /*
  * The heart-rate sensor's board with the BLE link beside it: BLE takes the
  * radio in RadiANT's gaps. Console, besides the sensor's: B status of the
- * link, Z its counters to zero, A <0|1> advertise.
+ * link, Z its counters to zero, A <0|1> advertise, D <us>
+ * the wait before an answer.
  */
 
 #include <string.h>
@@ -54,8 +55,16 @@ int hr_board_command(const char *line)
 	case 'A':
 		ble_on = line[1] != '\0' && line[2] == '1';
 		return 1;
+	case 'D':
+		ble_delay_us = 0u;
+		for (const char *p = &line[1]; *p != '\0'; p++) {
+			ble_delay_us = *p == ' ' ? 0u : ble_delay_us * 10u + (uint32_t)(*p - '0');
+		}
+		return 1;
 	case 'B':
 		ble_link_print();
+		ch572_printf("quiet %u us, wait %u us\r\n", (unsigned int)rs_quiet_us(),
+			     (unsigned int)ble_delay_us);
 		return 1;
 	case 'Z':
 		memset((void *)&ble_stats, 0, sizeof(ble_stats));

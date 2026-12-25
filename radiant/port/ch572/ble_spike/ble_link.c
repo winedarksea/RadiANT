@@ -39,7 +39,10 @@ static uint8_t adv_pdu[] __attribute__((aligned(4))) = {
 	PDU_ADV_IND | TX_ADD, 6 + 7, ADDR, 2, 0x01, 0x06, 3, 0x03, 0x26, 0x18};
 static uint8_t rsp_pdu[] __attribute__((aligned(4))) = {
 	PDU_SCAN_RSP | TX_ADD, 6 + 9, ADDR, 8, 0x09, 'C', 'H', '5', '7', '2', 'S', 'P'};
-static uint8_t rx_pdu[64] __attribute__((aligned(4)));
+static const uint8_t adv_addr[6] __attribute__((aligned(4), section(".data.ble"))) = {ADDR};
+/* WCH's guide asks for its longest frame, and means it: rxMaxLen does not stop a
+ * packet whose length byte arrived wrong. */
+static uint8_t rx_pdu[264] __attribute__((aligned(4)));
 
 static rfipTx_t tx;
 static rfipRx_t rx;
@@ -47,11 +50,24 @@ static volatile enum { IDLE, ADV, LISTEN, ANSWER, EV_LISTEN, EV_ANSWER } state;
 static volatile bool ended; /* the operation is over: the main loop goes on */
 static uint32_t started;    /* SysTick at the operation's start */
 
-/* A receiver register RadiANT sets to its own value: BLE's is the library's. */
-#define PKT_DET_CFG3 (*(volatile uint32_t *)0x4000C11Cu)
-static uint32_t det_cfg3;
+/* Two of the radio's registers keep what a 2.4G frame (RadiANT's) set, and the
+ * library does not set them back for a BLE frame: after one, BLE neither sends
+ * nor hears, not even after RFRole_BasicInit(). Found by comparing the block's
+ * registers before and after (bench, 2026-12-25); these are the values it has
+ * before the first 2.4G frame. The first is the one that matters. */
+#define RF_FRAME_CFG (*(volatile uint32_t *)0x4000C154u)
+#define RF_FRAME_CFG_BLE 0x00010000u
+#define PKT_DET_CFG5 (*(volatile uint32_t *)0x4000C124u)
+#define PKT_DET_CFG5_BLE 0x22521412u
+
+static FAST void ble_frames(void)
+{
+	RF_FRAME_CFG = RF_FRAME_CFG_BLE;
+	PKT_DET_CFG5 = PKT_DET_CFG5_BLE;
+}
 
 volatile struct ble_link_stats ble_stats;
+uint32_t ble_rx_reach(void);
 volatile uint32_t ble_delay_us = 17u;
 bool ble_on;
 
@@ -103,7 +119,7 @@ static FAST void send(const uint8_t *pdu)
 
 static FAST void listen(uint32_t us)
 {
-	PKT_DET_CFG3 = det_cfg3;
+	ble_frames();
 	rx.timeOut = us * 2u;
 	if (RFIP_SetRx(&rx) != 0u) {
 		ble_stats.refused++;
@@ -112,6 +128,11 @@ static FAST void listen(uint32_t us)
 
 static FAST void wait_from(uint32_t t, uint32_t us)
 {
+	uint32_t took = SysTick->CNT - t;
+
+	if (took > ble_stats.think_max) {
+		ble_stats.think_max = took;
+	}
 	while (SysTick->CNT - t < CYC(us)) {
 	}
 }
@@ -197,7 +218,9 @@ FAST void ble_link_radio(rfRole_States_t sta, uint32_t t)
 	} else if (state == LISTEN && good) {
 		uint8_t type = rx_pdu[0] & 0x0Fu;
 
-		if (memcmp(&rx_pdu[8], &adv_pdu[2], 6u) == 0) {
+		/* Not memcmp(): it is in flash, and there are 17 us. */
+		if (*(uint32_t *)&rx_pdu[8] == *(uint32_t *)&adv_addr[0] &&
+		    *(uint16_t *)&rx_pdu[12] == *(uint16_t *)&adv_addr[4]) {
 			if (type == PDU_SCAN_REQ && rx_pdu[1] == 12u) {
 				state = ANSWER;
 				wait_from(t, ble_delay_us);
@@ -532,6 +555,7 @@ void ble_link_poll(uint32_t free_us)
 	tx.frequency = rx.frequency = adv_khz[chan];
 	state = ADV;
 	started = SysTick->CNT;
+	ble_frames(); /* an answer follows a listen, which did it */
 	send(adv_pdu);
 }
 
@@ -562,8 +586,17 @@ uint32_t ble_link_age_s(void)
 	return connected ? (ch572_uptime_ms() - conn_ms) / 1000u : 0u;
 }
 
+/* TEST */
+uint32_t ble_rx_reach(void)
+{
+	uint32_t i = sizeof(rx_pdu);
+	while (i > 0u && rx_pdu[i - 1u] == 0xE7u) i--;
+	return i;
+}
+
 void ble_link_init(void)
 {
+	memset(rx_pdu, 0xE7, sizeof(rx_pdu));
 	tx.crcPoly = CRC_POLY;
 	tx.properties = PHY_MODE_PHY_1M | BB_WHITENING_CH;
 	tx.txPowerVal = LL_TX_PWR_0_DBM;
@@ -571,7 +604,6 @@ void ble_link_init(void)
 	rx.properties = PHY_MODE_PHY_1M | BB_WHITENING_CH;
 	rx.rxDMA = (uint32_t)rx_pdu;
 	rx.rxMaxLen = 40u;
-	det_cfg3 = PKT_DET_CFG3;
 	to_advertising();
 }
 
@@ -588,9 +620,10 @@ void ble_link_print(void)
 		     (unsigned int)n->skipped, (unsigned int)n->late, (int)n->off_min,
 		     (int)n->off_max);
 	ch572_printf("dropped %u bye %u why %u ctrl %u upd %u map %u att %u ntf %u "
-		     "refused %u stolen %u unasked %u\r\n",
+		     "refused %u stolen %u unasked %u think %u cyc reach %u\r\n",
 		     (unsigned int)n->dropped, (unsigned int)n->terminated, n->last_reason,
 		     n->last_ctrl, (unsigned int)n->updates, (unsigned int)n->maps,
 		     (unsigned int)n->att, (unsigned int)n->notified, (unsigned int)n->refused,
-		     (unsigned int)n->stolen, (unsigned int)n->unasked);
+		     (unsigned int)n->stolen, (unsigned int)n->unasked,
+		     (unsigned int)n->think_max, (unsigned)ble_rx_reach());
 }

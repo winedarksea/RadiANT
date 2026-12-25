@@ -35,7 +35,9 @@
 #define RS_HW_RX_MAX_US 500000u
 #define RS_DONE_GUARD_US 2000u
 #define RS_KEEPALIVE_US 1000000u
+#ifndef RS_FAST
 #define RS_FAST __attribute__((section(".highcode.rs")))
+#endif
 #define RS_FAST_DATA __attribute__((section(".data.rs")))
 
 #endif /* RADIANT_RADIO_SIMPLE_CHIP_H_ */

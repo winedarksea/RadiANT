@@ -74,4 +74,6 @@ SECTIONS
 }
 
 ASSERT(ORIGIN(RAM) == ADDR(.ramcode), "the interrupt table is not at the start of SRAM")
-ASSERT(_stack_top - _stack_low >= 2048, "less than 2 KB of SRAM left for the stack")
+/* An image that has measured its own (ch572_stack_unused()) may ask for less. */
+ASSERT(_stack_top - _stack_low >= (DEFINED(CH572_STACK_MIN) ? CH572_STACK_MIN : 2048),
+       "too little SRAM left for the stack")
