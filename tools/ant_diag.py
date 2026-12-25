@@ -103,10 +103,11 @@ PAGES: dict[int, tuple[str, list[str]]] = {
                    "stale_tx", "stale_ed", "crc_bit_dir", "crc_syn_0_7",
                    "crc_syn_8_15"]),
     # 2026-11-17 transfer outcomes, radiant_api_stats (TODO item 3). All
-    # counts; 6-7 reserved (always 0xFFFFFFFF until given a meaning).
+    # counts. 6 is not a transfer (page 10 is full): CRC repairs the payload
+    # history refused, 0xFFFFFFFF without CONFIG_RADIANT_CRC_REPAIR. 7 reserved.
     13: ("xfer", ["xfer_watchdogs", "xfer_no_opener", "xfer_lost_track",
                   "xfer_reacquired", "xfer_bad_ack", "xfer_radio_failed",
-                  "reserved_6", "reserved_7"]),
+                  "xfer_crc_repair_unproven", "reserved_7"]),
 }
 # Fields that are a level (min/max/last), not a running count: a difference
 # means nothing, so --diff reports the later value.

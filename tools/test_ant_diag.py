@@ -176,7 +176,7 @@ class Xfer(unittest.TestCase):
         idx = dict((m.group(1).lower(), int(m.group(2))) for m in re.finditer(
             r"#define RADIANT_DIAG_XFER_(\w+)\s+(\d+)u", text))
         fields = d.PAGES[13][1]
-        self.assertEqual(len(idx), 6)
+        self.assertEqual(len(idx), 7)
         for name, i in idx.items():
             self.assertEqual(fields[i], "xfer_" + name)
 

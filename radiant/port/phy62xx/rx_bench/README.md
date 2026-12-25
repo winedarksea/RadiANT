@@ -53,7 +53,7 @@ W <n> <setting> <outcome> <t us, hex> <13 bytes or -> <rssi> <kHz off> <carrier>
 | `C` | clean |
 | `R` | one bit repaired, and accepted |
 | `X` | CRC failed, and not by one bit |
-| `T`, `P` | repaired, then refused by the control byte or type, or by the payload check |
+| `T`, `P` | repaired, then refused by the control byte or type, or by the payload checks (since 2026-12-25 also: it does not agree with the clean frames before it) |
 | `A`, `W` | a frame with another type byte, or outside the window |
 | `U`, `N` | unheard; the window was cut short |
 
@@ -162,6 +162,9 @@ THB2 is [pvvx/THB2](https://github.com/pvvx/THB2), folder
 repair and the payload check. CI runs 400,000 frames per row. This is 20
 million per row (2026-12-24, `RXB_MODEL_FRAMES=20000000`):
 
+That was before repaired frames had to agree with the clean ones before them
+(`radiant_crc_repair_agrees()`), so read it as the repair without that check.
+
 | Corruption | Repaired | Wrong payload accepted | Wrong heart rate accepted |
 |---|---|---|---|
 | Independent bit errors, 85 % of frames clean | 2,554,622 | 43 | 10 |
@@ -175,3 +178,14 @@ One wrong bit is always repaired right, and two are always refused. The rate
 of wrong heart rates is small but **not zero**: about 1 in 2 million frames
 with independent errors, 1 in 190,000 with clumps. That is 0.001 and 0.013
 expected in ten minutes. Most are more than 10 bpm off.
+
+The same 20 million with that check (2026-12-25):
+
+| Corruption | Repaired | Wrong payload accepted | Wrong heart rate accepted |
+|---|---|---|---|
+| Independent bit errors | 2,470,856 | 2 | 0 |
+| Errors in runs of ones | 2,340,999 | 1 | 1 |
+| Clumps | 1,097,128 | 32 | 7 |
+| Noise after a right type byte | - | 0 | 0 |
+| Exactly 3 wrong bits | - | 12,256 | 3,316 |
+| Exactly 4 wrong bits (the CRC itself passes them) | - | 797 | 241 |

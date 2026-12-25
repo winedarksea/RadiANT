@@ -116,7 +116,8 @@ static void repair_counts(struct rxb_repair *r)
 
 	r->repaired = s->crc_repaired;
 	r->refuted = s->crc_repair_refuted;
-	r->implausible = s->crc_repair_implausible;
+	/* Both refuse a repair on its payload: outcome P. */
+	r->implausible = s->crc_repair_implausible + s->crc_repair_unproven;
 }
 
 /* The engine is idle: put setting `cfg` in force. */

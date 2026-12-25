@@ -189,9 +189,14 @@ static void err_noise(uint8_t *raw)
 
 enum verdict { DROPPED, CLEAN, REPAIRED };
 
+/* What the clean frames held still (radiant_crc_repair_agrees()). NULL: the
+ * repair alone, without that check. */
+static struct radiant_crc_repair_history hist;
+
 /* The backend's type check, then api_tracked_frame()'s rules for a broadcast
- * on a receive-only slave. */
-static enum verdict model(const uint8_t *a, const uint8_t *raw, uint8_t tt, uint8_t *out)
+ * on a receive-only slave. Learns nothing: the caller does. */
+static enum verdict model(const uint8_t *a, const uint8_t *raw, uint8_t tt,
+			  const struct radiant_crc_repair_history *h, uint8_t *out)
 {
 	struct radiant_frame_wire w;
 	struct radiant_frame f;
@@ -225,6 +230,9 @@ static enum verdict model(const uint8_t *a, const uint8_t *raw, uint8_t tt, uint
 	if (bad && radiant_profile_sanity_implausible(TYPE_HR, f.payload, f.payload_len)) {
 		return DROPPED;
 	}
+	if (bad && h != NULL && !radiant_crc_repair_agrees(h, CH, f.payload, f.payload_len)) {
+		return DROPPED;
+	}
 	memcpy(out, f.payload, 8u);
 	return bad ? REPAIRED : CLEAN;
 }
@@ -239,7 +247,7 @@ struct tally {
 static void tally_add(struct tally *t, const uint8_t *sent, const uint8_t *raw)
 {
 	uint8_t out[8];
-	enum verdict v = model(addr, raw, TT, out);
+	enum verdict v = model(addr, raw, TT, &hist, out);
 
 	t->n++;
 	if (v == DROPPED) {
@@ -319,7 +327,7 @@ ZTEST(rxb_repair, test_bench_frames_are_repaired_right_or_refused)
 
 	for (size_t i = 0u; i < ARRAY_SIZE(bench); i++) {
 		uint8_t out[8];
-		enum verdict v = model(a, bench[i].heard, 1u, out);
+		enum verdict v = model(a, bench[i].heard, 1u, NULL, out);
 
 		if (bench[i].sent[0] == 0u) {
 			zassert_equal(DROPPED, v, "frame %u", (unsigned int)i);
@@ -331,7 +339,7 @@ ZTEST(rxb_repair, test_bench_frames_are_repaired_right_or_refused)
 	}
 }
 
-/* Exact, not sampled: every one-bit error the stack is shown is put right,
+/* The repair alone. Exact, not sampled: every one-bit error the stack is shown is put right,
  * and no two-bit error is ever accepted. */
 ZTEST(rxb_repair, test_one_bit_is_repaired_and_two_never_accepted)
 {
@@ -345,17 +353,17 @@ ZTEST(rxb_repair, test_one_bit_is_repaired_and_two_never_accepted)
 			memcpy(raw, sent, RAW_LEN);
 			flip(raw, i);
 			if (i < 8u) {
-				zassert_equal(DROPPED, model(addr, raw, TT, out));
+				zassert_equal(DROPPED, model(addr, raw, TT, NULL, out));
 				continue;
 			}
-			zassert_equal(REPAIRED, model(addr, raw, TT, out));
+			zassert_equal(REPAIRED, model(addr, raw, TT, NULL, out));
 			zassert_mem_equal(&sent[3], out, 8u);
 			if (n > 500u) {
 				continue;
 			}
 			for (uint32_t j = i + 1u; j < RAW_BITS; j++) {
 				flip(raw, j);
-				zassert_equal(DROPPED, model(addr, raw, TT, out));
+				zassert_equal(DROPPED, model(addr, raw, TT, NULL, out));
 				flip(raw, j);
 			}
 		}
@@ -372,6 +380,7 @@ ZTEST(rxb_repair, test_the_rate_of_wrong_values)
 	uint8_t raw[RAW_LEN];
 
 	memset(t, 0, sizeof(t));
+	memset(&hist, 0, sizeof(hist));
 	rng = 20261224u;
 	for (uint32_t n = 0u; n < RXB_MODEL_FRAMES; n++) {
 		strap_frame(n, sent);
@@ -396,6 +405,7 @@ ZTEST(rxb_repair, test_the_rate_of_wrong_values)
 			}
 			tally_add(&t[m], sent, raw);
 		}
+		radiant_crc_repair_note(&hist, CH, &sent[3], 8u);
 	}
 	for (uint32_t m = 0u; m < ARRAY_SIZE(name); m++) {
 		tally_print(name[m], &t[m]);
@@ -406,19 +416,25 @@ ZTEST(rxb_repair, test_the_rate_of_wrong_values)
 		zassert_within((int)(t[m].right_clean / (t[m].n / 1000u)), 850, 30,
 			       "%s: %u of %u clean", name[m], t[m].right_clean, t[m].n);
 	}
-	/* Wrong heart rates. This seed gives 0, 0 and 2 in 400,000; the README's
-	 * 20 million give 10, 12 and 107, so 0.2, 0.24 and 2.1 are expected here.
-	 * The limits are 2, 2 and 7 (22, 22 and 203 in 20 million): twice the
-	 * rate, and enough that another seed fails about once in 200. */
+	/* What the check against the clean frames (radiant_crc_repair_agrees())
+	 * leaves. In 20 million frames a row, with it and without: wrong heart
+	 * rates 0, 1 and 7 (10, 12 and 107), wrong payloads from clumps 32 (273),
+	 * from three wrong bits 12,256 (81,462). This seed's 400,000 give 0, 0
+	 * and 0 (0, 0 and 2), 1 (12) and 228 (1,660). Every limit but the first
+	 * two fails this seed without the check; at 20 million all of them do. */
 	for (uint32_t m = 0u; m < 3u; m++) {
-		uint32_t max = m == 2u ? t[m].n / 100000u + 3u : t[m].n / 1000000u + 2u;
+		uint32_t max = m == 2u ? t[m].n / 1000000u + 1u : t[m].n / 4000000u;
 
 		zassert_true(t[m].wrong_hr <= max, "%s: %u wrong heart rates, at most %u",
 			     name[m], t[m].wrong_hr, max);
 	}
-	/* Three bits: measured 1 in 241 over these 13 bytes. Not the 1 in 341 of
-	 * radiant_crc_repair.h, which takes the syndromes as evenly spread. */
-	zassert_true(t[4].wrong_repaired <= t[4].n / 200u);
+	zassert_true(t[2].wrong_repaired <= t[2].n / 200000u + 1u, "%u wrong payloads",
+		     t[2].wrong_repaired);
+	/* 1 in 1,632 with the check. Without it 1 in 246 over these 13 bytes: a
+	 * mean of 1 in 138 over the bits the stack is shown
+	 * (radiant_crc_repair.h), less what the checks before this one refuse. */
+	zassert_true(t[4].wrong_repaired <= t[4].n / 1333u, "%u wrong payloads",
+		     t[4].wrong_repaired);
 	zassert_true(t[4].wrong_repaired > 0u, "the check cannot fail");
 }
 
@@ -469,7 +485,7 @@ static void air(const struct fake_radio_arm *w, const uint8_t *raw)
 	drain();
 }
 
-static void acquire(void)
+static void acquire(uint32_t n)
 {
 	static const uint8_t key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
 	const struct fake_radio_arm *w;
@@ -496,6 +512,14 @@ static void acquire(void)
 	strap_frame(0u, raw);
 	air(w, raw);
 	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH));
+	/* The stack forgets at an acquisition, and does not learn from its frame.
+	 * Then some clean frames, so that repairs have something to agree with. */
+	radiant_crc_repair_forget(&hist, CH);
+	for (uint32_t i = 0u; i < 10u; i++) {
+		strap_frame(n + i, raw);
+		air(open_window(), raw);
+		radiant_crc_repair_note(&hist, CH, &raw[3], 8u);
+	}
 }
 
 ZTEST(rxb_repair, test_the_stack_decides_as_the_model)
@@ -505,6 +529,7 @@ ZTEST(rxb_repair, test_the_stack_decides_as_the_model)
 	uint32_t wrong = 0u;
 	uint32_t repaired_by_stack = 0u;
 
+	memset(&hist, 0, sizeof(hist));
 	rng = 77u;
 	for (uint32_t n = 0u; n < STACK_FRAMES; n++) {
 		uint8_t sent[RAW_LEN];
@@ -515,7 +540,7 @@ ZTEST(rxb_repair, test_the_stack_decides_as_the_model)
 		uint32_t rep;
 
 		if (n % 40u == 0u) { /* the fake radio's logs are bounded */
-			acquire();
+			acquire(n);
 		}
 		strap_frame(n, sent);
 		memcpy(raw, sent, RAW_LEN);
@@ -540,7 +565,7 @@ ZTEST(rxb_repair, test_the_stack_decides_as_the_model)
 			err_runs(raw, 90000000u);
 			break;
 		}
-		v = model(addr, raw, TT, want);
+		v = model(addr, raw, TT, &hist, want);
 		before = n_got;
 		rep = radiant_api_stats_get()->crc_repaired;
 		air(open_window(), raw);
@@ -555,11 +580,14 @@ ZTEST(rxb_repair, test_the_stack_decides_as_the_model)
 			repaired += v == REPAIRED ? 1u : 0u;
 			wrong += memcmp(got, &sent[3], 8u) != 0 ? 1u : 0u;
 		}
+		if (v == CLEAN) {
+			radiant_crc_repair_note(&hist, CH, want, 8u);
+		}
 		repaired_by_stack += rep;
 	}
 	TC_PRINT("REPAIR stack n=%u accepted=%u repaired=%u wrong=%u\n", STACK_FRAMES, accepted,
 		 repaired, wrong);
-	zassert_true(repaired_by_stack > STACK_FRAMES / 8u, "the repair path hardly ran");
+	zassert_true(repaired_by_stack > STACK_FRAMES / 10u, "the repair path hardly ran");
 	zassert_equal(0u, n_other_data);
 	zassert_equal(0u, fake_radio_viol_count(), "%s",
 		      fake_radio_viol_name(fake_radio_viol(0)->code));

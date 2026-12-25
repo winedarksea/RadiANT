@@ -280,7 +280,11 @@ extern "C" {
  *                        reacquired its channel
  *   4 bad_ack            transfers failed on a wrong acknowledgement
  *   5 radio_failed       transfers the engine or radio refused to start
- *   6-7                  reserved, RADIANT_DIAG_NOT_MEASURED
+ *   6 crc_repair_unproven  not a transfer: page 10 is full. CRC repairs
+ *                        refused by the payload history (radiant_crc_repair.h).
+ *                        RADIANT_DIAG_NOT_MEASURED without
+ *                        CONFIG_RADIANT_CRC_REPAIR
+ *   7                    reserved, RADIANT_DIAG_NOT_MEASURED
  */
 #define RADIANT_DIAG_XFER_WATCHDOGS    0u
 #define RADIANT_DIAG_XFER_NO_OPENER    1u
@@ -288,6 +292,7 @@ extern "C" {
 #define RADIANT_DIAG_XFER_REACQUIRED   3u
 #define RADIANT_DIAG_XFER_BAD_ACK      4u
 #define RADIANT_DIAG_XFER_RADIO_FAILED 5u
+#define RADIANT_DIAG_XFER_CRC_REPAIR_UNPROVEN 6u
 
 #define RADIANT_DIAG_RXI_CRC_REPAIRED           0u
 #define RADIANT_DIAG_RXI_CRC_UNREPAIRABLE       1u

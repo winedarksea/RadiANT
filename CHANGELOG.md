@@ -250,6 +250,12 @@ reads.
 
 ### Fixed
 
+- **One-bit CRC repair no longer trusts a frame it cannot compare.** Three
+  wrong bits look like one 1 time in 138 (not 1 in 341, as the docs said), and
+  the repair then handed the host wrong data. A repaired frame must now agree
+  with the bytes that stood still in the sensor's clean frames. New sensors,
+  pages heard rarely and encrypted payloads get no repair. Refusals are
+  counted in `0xF7` page 13 (`xfer_crc_repair_unproven`).
 - An Equipment Component keeps a RadiANT controller paired in a window across a
   reboot. It stored the slot as not yet confirmed, and without the controller's
   description, so after a reboot it refused every press. A slot stored that way

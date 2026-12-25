@@ -420,6 +420,23 @@ static bool api_crc_repair_on;
  * when api_crc_repair_on is. */
 static bool api_profile_sanity_on;
 
+#if defined(CONFIG_RADIANT_CRC_REPAIR)
+/* What each tracked channel's clean payloads held still: a repaired one must
+ * agree (radiant_crc_repair.h). Written in the radio callback, and in thread
+ * context inside radiant_event_crit_enter() (api_repair_forget()). */
+static struct radiant_crc_repair_history api_repair_hist;
+
+static void api_repair_forget(uint8_t ch)
+{
+	unsigned int key = radiant_event_crit_enter();
+
+	radiant_crc_repair_forget(&api_repair_hist, ch);
+	radiant_event_crit_exit(key);
+}
+#else
+#define api_repair_forget(ch) ((void)(ch))
+#endif
+
 static struct radiant_api_stats api_stats;
 
 /*
@@ -598,6 +615,13 @@ void radiant_channel_event_out(uint8_t channel, uint8_t event_code)
 		radiant_sec_pair_on_search(channel);
 	}
 #endif
+	/* Every way off the air ends here: a host's close, a search timeout, a
+	 * reset. No window is left to learn from. radiant_profile_handoff_apply()
+	 * opens and acquires below this adapter, so what the last sensor held
+	 * still must be gone already when a channel closes. */
+	if (event_code == (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
+		api_repair_forget(channel);
+	}
 	(void)radiant_event_post_channel_event(channel, event_code);
 	/* After the event, as the Garmin USB-m orders them (GO_TO_SEARCH, then
 	 * TX_FAILED about 1 ms later, 43 of 43 in the 2026-11-15 22:06 capture).
@@ -2260,6 +2284,10 @@ static void api_search_acquired(uint8_t channel,
 
 	if (!is_scan) {
 		radiant_channel_on_acquired(channel, &r->id, r->t_sync);
+		/* A slave the sweep acquired: after an open, or again after a loss.
+		 * Maybe another sensor, so its history starts again. A handed-off
+		 * one never comes here (radiant_channel_event_out()). */
+		api_repair_forget(channel);
 		api_xfer_refresh_id(channel);
 		api_stats.acquired++;
 	}
@@ -3635,6 +3663,29 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 		return false;
 	}
 
+#if defined(CONFIG_RADIANT_CRC_REPAIR)
+	/*
+	 * And it must agree with what this channel's clean frames held still.
+	 * Three wrong bits can look like one, in any payload bit or in the CRC,
+	 * and no check above sees most of them. Only clean broadcasts are
+	 * learned from: a wrong repair must not vouch for the next one.
+	 */
+	if (crc_failed) {
+		if (!radiant_crc_repair_agrees(&api_repair_hist, ch, f.payload,
+					       f.payload_len)) {
+			api_stats.crc_repair_unproven++;
+			LOG_DBG("crc repair ch=%u refused: page 0x%02X does not "
+				"agree with its history", (unsigned)ch,
+				(unsigned)f.payload[0]);
+			return false;
+		}
+	} else if (api_crc_repair_on &&
+		   radiant_frame_msg_type(f.ctrl_byte) == RADIANT_MSG_BROADCAST) {
+		radiant_crc_repair_note(&api_repair_hist, ch, f.payload,
+					f.payload_len);
+	}
+#endif
+
 	if (crc_failed) {
 		/*
 		 * The repair is accepted, so from here on this is a good frame. The
@@ -4939,11 +4990,12 @@ static k_timeout_t api_housekeep(enum api_wait *mode)
 		if ((radiant_time_t)(now - crc_last) >= API_CRC_REPORT_US) {
 			crc_last = now;
 			LOG_DBG("crc repaired=%u unrepairable=%u refuted=%u "
-				"implausible=%u",
+				"implausible=%u unproven=%u",
 				(unsigned int)api_stats.crc_repaired,
 				(unsigned int)api_stats.crc_unrepairable,
 				(unsigned int)api_stats.crc_repair_refuted,
-				(unsigned int)api_stats.crc_repair_implausible);
+				(unsigned int)api_stats.crc_repair_implausible,
+				(unsigned int)api_stats.crc_repair_unproven);
 		}
 	}
 #endif /* API_CRC_LOG */
@@ -5428,6 +5480,9 @@ radiant_ant_err_t radiant_ant_channel_open_with_offset(uint8_t channel, uint16_t
 	if (rc == RADIANT_CH_OK) {
 		int trc = api_xfer_setup(channel);
 
+		/* A master hears its slaves without an acquisition. */
+		api_repair_forget(channel);
+
 		/* A secured channel's receive windows start afresh, so one left
 		 * pending before a close can't be judged by tag bytes heard
 		 * after it (an alias 256 counters on). Nothing for any other
@@ -5528,12 +5583,13 @@ radiant_ant_err_t radiant_ant_channel_close(uint8_t channel)
 		 * are logged. Cumulative across channels: read as a delta. Debug
 		 * level: 0xF7 page 10 is the read path on a shipping image. */
 		LOG_DBG("crc at close ch=%u repaired=%u unrepairable=%u "
-			"refuted=%u implausible=%u",
+			"refuted=%u implausible=%u unproven=%u",
 			(unsigned int)channel,
 			(unsigned int)api_stats.crc_repaired,
 			(unsigned int)api_stats.crc_unrepairable,
 			(unsigned int)api_stats.crc_repair_refuted,
-			(unsigned int)api_stats.crc_repair_implausible);
+			(unsigned int)api_stats.crc_repair_implausible,
+			(unsigned int)api_stats.crc_repair_unproven);
 #endif /* CONFIG_RADIANT_CRC_REPAIR */
 	}
 	k_mutex_unlock(&api_lock);
@@ -6998,7 +7054,11 @@ radiant_ant_err_t radiant_ant_diag_page(uint8_t page, uint8_t *out)
 		v[RADIANT_DIAG_XFER_REACQUIRED] = api_stats.xfer_pending_reacquired;
 		v[RADIANT_DIAG_XFER_BAD_ACK] = api_stats.xfer_bad_ack;
 		v[RADIANT_DIAG_XFER_RADIO_FAILED] = api_stats.xfer_radio_failed;
-		v[6] = RADIANT_DIAG_NOT_MEASURED;
+#if defined(CONFIG_RADIANT_CRC_REPAIR)
+		v[RADIANT_DIAG_XFER_CRC_REPAIR_UNPROVEN] = api_stats.crc_repair_unproven;
+#else
+		v[RADIANT_DIAG_XFER_CRC_REPAIR_UNPROVEN] = RADIANT_DIAG_NOT_MEASURED;
+#endif
 		v[7] = RADIANT_DIAG_NOT_MEASURED;
 		break;
 	case RADIANT_DIAG_PAGE_SEARCH_A:
