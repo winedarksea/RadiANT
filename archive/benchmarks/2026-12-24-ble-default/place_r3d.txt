@@ -1,0 +1,46 @@
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+place_r3d_60s.json: dev 21177 null=False acked=False ack_back=None
+  run=0 null=0 acked=0 seq=246 queued=122/124 armed=122/124 late=0/0 denied=0/0 cut=0/0 coll=0 txev=246 err=0 ok=0/0 fail=0/0 rx=0/0 board=nrf52dk
+  schedule Nrf/Ble 122/124; MODE register at the arm 122/124
+  TXPOWER register by power: 4:4 0:0 -8:f8 -12:f4 -16:f0 -20:ec
+  garmin (stock): 245 heard of 245, 0 out of lock, 0 repeats
+    covers 99.6 % of the 246 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 0
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    Ble %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    5 % above floor: Nrf -24.8 dBm [-25.1, -18.7], Ble -26.0; Ble needs -1.19 dB [-5.14, -1.16]; floor 0.0 % (outside the powers sent)
+    free slopes: Ble needs -1.06 dB [-5.27, -1.02] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf -0.13 us +- 2.60 (240 frames)
+  second (stock): 241 heard of 241, 0 out of lock, 0 repeats
+    covers 98.0 % of the 246 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 0
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    Ble %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    5 % above floor: Nrf -24.8 dBm [-25.1, -18.7], Ble -26.0; Ble needs -1.21 dB [-5.14, -1.16]; floor 0.0 % (outside the powers sent)
+    free slopes: Ble needs -1.08 dB [-5.27, -1.02] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf -0.56 us +- 1.42 (240 frames)
+  power needed for 5 % loss above the floor, receiver against receiver:
+    Nrf: garmin needs -0.0 dB [-0.1, +0.0] more than second
+    Ble: garmin needs +0.0 dB [-0.0, +0.0] more than second
+PLACEMENT garmin: 5 % at -24.8 dBm [-25.1, -18.7], wanted -16 to 0: too strong, move it away
+PLACEMENT second: 5 % at -24.8 dBm [-25.1, -18.7], wanted -16 to 0: too strong, move it away
+PLACEMENT FAIL

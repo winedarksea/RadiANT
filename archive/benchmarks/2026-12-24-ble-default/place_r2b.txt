@@ -1,0 +1,103 @@
+link up: xx:xx:xx:xx:xx:xx, interval 40000 us, latency 0
+  . unsolicited 0x4E 00020024ffc8fe8004e0d9592305100068002d22
+  . unsolicited 0x4E 0050ffff01ff000100e0d9592305100068002132
+  . unsolicited 0x4E 0051ffff01d9590000e0d9592305100068001542
+  . unsolicited 0x4E 0001004800ffff0464e0d9592305100068000952
+  . unsolicited 0x4E 00020024ffc8fe8004e0d959230510006800fd61
+  . unsolicited 0x4E 0050ffff01ff000100e0d959230510006800f171
+  . unsolicited 0x4E 00f952019b7fd95900e0d959230510006800e581
+  . unsolicited 0x4E 0051ffff01d9590000e0d959230510006800d991
+  . unsolicited 0x4E 0001004800ffff0464e0d959230510006800cda1
+  . unsolicited 0x4E 00020024ffc8fe8004e0d959230510006800c0b1
+  . unsolicited 0x4E 0050ffff01ff000100e0d959230510006800b4c1
+  . unsolicited 0x4E 0051ffff01d9590000e0d959230510006800a8d1
+  . unsolicited 0x4E 0001004800ffff0464e0d9592305100068009ce1
+  . unsolicited 0x4E 00020024ffc8fe8004e0d95923051000680091f1
+  . unsolicited 0x4E 00f952013bffd95900e0d9592305100068008501
+  . unsolicited 0x4E 0050ffff01ff000100e0d9592305100068007911
+  . unsolicited 0x4E 0051ffff01d9590000e0d9592305100068006d21
+  . unsolicited 0x4E 0001004800ffff0464e0d9592305100068006131
+  . unsolicited 0x4E 00020024ffc8fe8004e0d9592305100068005541
+  . unsolicited 0x4E 0050ffff01ff000100e0d9592305100068004951
+  . unsolicited 0x4E 0051ffff01d9590000e0d9592305100068003d61
+  . unsolicited 0x4E 0001004800ffff0464e0d9592305100068003171
+  . unsolicited 0x4E 00f95201db7ed95900e0d9592305100068002681
+  . unsolicited 0x4E 00020024ffc8fe8004e0d9592305100068001a91
+  . unsolicited 0x4E 0050ffff01ff000100e0d9592305100068000ea1
+  . unsolicited 0x4E 0051ffff01d9590000e0d95923051000680002b1
+  . unsolicited 0x4E 0001004800ffff0464e0d959230510006800f6c0
+  . unsolicited 0x4E 00020024ffc8fe8004e0d959230510006800ead0
+  . unsolicited 0x4E 0050ffff01ff000100e0d959230510006800dde0
+  . unsolicited 0x4E 0051ffff01d9590000e0d959230510006800d1f0
+  . unsolicited 0x4E 00f952017bfed95900e0d959230510006800c500
+  . unsolicited 0x4E 0001004800ffff0464e0d959230510006800b910
+  . response ch=0 to 0x01 code=52
+  . unsolicited 0x4E 00020024ffc8fe8004e0d959230510006800ad20
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  . unsolicited 0x4E 0000f400840048a478e0b952780520d08022e4
+place_r2b_60s.json: dev 21177 null=False acked=False ack_back=None
+  run=0 null=0 acked=0 seq=246 queued=123/123 armed=123/122 late=0/0 denied=0/0 cut=0/0 coll=0 txev=246 err=0 ok=0/0 fail=0/0 rx=0/0 board=adafruit_feather_nrf52840
+  schedule Nrf/Ble 123/123; MODE register at the arm 123/122
+  TXPOWER register by power: 4:4 0:0 -8:f8 -12:f4 -16:f0 -20:ec
+  link up 100.0 % of the run, interval 40000-40000 us, latency 0, 0 drops
+  notifications: sent 611 of 612 expected, 0 refused; this PC received 740, from before the run on
+  garmin (stock): 106 heard of 240, 0 out of lock, 0 repeats
+    covers 97.6 % of the 246 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 134
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0    15.0    65.0   100.0    95.0   100.0   (n 21)
+    Ble %      0.0     0.0    36.8    70.0    90.0   100.0   (n 20)
+    5 % above floor: Nrf 1.7 dBm [-2.1, 1.9], Ble -2.5; Ble needs -4.18 dB [-4.53, +0.00]; floor 0.0 %
+    free slopes: Ble needs -4.87 dB [-5.81, +0.00] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf -7.32 points [-10.00, +0.00]
+  second (stock): 177 heard of 245, 0 out of lock, 0 repeats
+    covers 99.6 % of the 246 pages, 3 blocks
+    lost without a receive-failure event (USB loss?): 0 of 68
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0    10.0    10.0    25.0    76.2   100.0   (n 21)
+    Ble %      0.0     0.0     4.8     4.8    20.0    80.0   (n 21)
+    5 % above floor: Nrf -9.5 dBm [-17.1, -8.5], Ble -13.7; Ble needs -4.21 dB [-5.21, -0.00]; floor 3.4 %
+    free slopes: Ble needs -5.00 dB [-8.96, -0.00] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf -4.88 points [-5.00, +0.00]
+  nrf52: 244 heard of 244, 0 out of lock, 0 repeats
+    covers 99.2 % of the 246 pages, 3 blocks
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    Ble %      0.0     0.0     0.0     0.0     0.0     0.0   (n 21)
+    5 % above floor: Nrf -24.9 dBm [-25.1, -23.6], Ble -26.0; Ble needs -1.15 dB [-1.16, -0.00]; floor 0.0 % (outside the powers sent)
+    free slopes: Ble needs -1.02 dB [-1.02, -0.00] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf +0.00 us +- 1.36 (240 frames)
+  power needed for 5 % loss above the floor, receiver against receiver:
+    Nrf: garmin needs +11.7 dB [+4.5, +15.0] more than second
+    Ble: garmin needs +10.6 dB [+7.7, +20.0] more than second
+    Nrf: garmin needs +26.7 dB [+18.2, +27.0] more than nrf52
+    Ble: garmin needs +22.2 dB [+20.0, +22.9] more than nrf52
+    Nrf: second needs +15.0 dB [+6.5, +15.4] more than nrf52
+    Ble: second needs +11.6 dB [+0.0, +14.0] more than nrf52
+PLACEMENT garmin: 5 % at 1.7 dBm [-2.1, 1.9], wanted -16 to 0: too weak, move it closer
+PLACEMENT second: 5 % at -9.5 dBm [-17.1, -8.5], wanted -16 to 0: good
+PLACEMENT FAIL

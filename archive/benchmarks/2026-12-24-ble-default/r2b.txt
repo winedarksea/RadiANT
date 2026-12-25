@@ -1,0 +1,78 @@
+link up: xx:xx:xx:xx:xx:xx, interval 40000 us, latency 0
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+  OK: key
+  OK: extended messages
+  OK: ch0 assign slave
+  OK: ch0 channel id
+  OK: ch0 radio frequency
+  OK: ch0 message period
+  OK: ch0 search timeout
+  OK: ch0 open
+300 s: garmin=746 second=862 nrf52=1215
+600 s: garmin=1537 second=1807 nrf52=2427
+  . unsolicited 0x4E 00006b0b88003a9d78e0b952780520e6805433
+r2b.json: dev 21177 null=False acked=False ack_back=None
+  run=0 null=0 acked=0 seq=2925 queued=1463/1462 armed=1462/1462 late=0/0 denied=0/0 cut=0/0 coll=0 txev=2925 err=0 ok=0/0 fail=0/0 rx=0/0 board=adafruit_feather_nrf52840
+  schedule Nrf/Ble 1463/1462; MODE register at the arm 1462/1462
+  TXPOWER register by power: 4:4 0:0 -8:f8 -12:f4 -16:f0 -20:ec
+  link up 100.0 % of the run, interval 40000-40000 us, latency 0, 0 drops
+  notifications: sent 7199 of 7209 expected, 0 refused; this PC received 7332, from before the run on
+  garmin (stock): 1875 heard of 2924, 0 out of lock, 0 repeats
+    covers 100.0 % of the 2925 pages, 25 blocks
+    lost without a receive-failure event (USB loss?): 0 of 1049
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      1.2     7.4    16.0    53.3    85.7    94.3   (n 244)
+    Ble %      1.2     0.8     6.6    16.8    57.6    89.3   (n 244)
+    5 % above floor: Nrf -5.0 dBm [-5.9, -3.9], Ble -8.5; Ble needs -3.50 dB [-4.17, -2.87]; floor 2.1 %
+    free slopes: Ble needs -5.03 dB [-7.11, -3.33] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf -3.29 points [-5.20, -1.48]
+    arrival Ble-Nrf -0.68 us +- 1.57 (1872 frames)
+  second (stock): 2207 heard of 2918, 0 out of lock, 0 repeats
+    covers 99.8 % of the 2925 pages, 25 blocks
+    lost without a receive-failure event (USB loss?): 0 of 711
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      1.2     5.7    10.3    22.2    57.8    86.8   (n 244)
+    Ble %      0.8     0.8     5.8     9.5    23.6    67.9   (n 244)
+    5 % above floor: Nrf -7.6 dBm [-8.8, -6.3], Ble -11.0; Ble needs -3.37 dB [-4.05, -2.62]; floor 2.3 %
+    free slopes: Ble needs -4.22 dB [-6.22, -2.13] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf -2.67 points [-4.47, -1.00]
+    arrival Ble-Nrf +0.35 us +- 1.10 (2160 frames)
+  nrf52: 2913 heard of 2923, 0 out of lock, 0 repeats
+    covers 99.9 % of the 2925 pages, 25 blocks
+    lost without a receive-failure event (USB loss?): 0 of 10
+       dBm        4       0      -8     -12     -16     -20
+    Nrf %      0.0     0.0     0.0     0.0     1.2     1.2   (n 244)
+    Ble %      0.0     0.0     0.0     0.0     0.4     1.2   (n 244)
+    5 % above floor: Nrf -23.5 dBm [-29.7, -20.9], Ble -24.8; Ble needs -1.33 dB [-17.03, +1.58]; floor 0.0 % (outside the powers sent)
+    free slopes: Ble needs +0.71 dB [-11.31, +5.56] at 5 % (a cross-check, not judged)
+    strong loss Ble-Nrf +0.00 points [+0.00, +0.00]
+    arrival Ble-Nrf -0.03 us +- 0.68 (2880 frames)
+  power needed for 5 % loss above the floor, receiver against receiver:
+    Nrf: garmin needs +3.1 dB [+1.7, +4.6] more than second
+    Ble: garmin needs +2.0 dB [+0.5, +3.2] more than second
+    Nrf: garmin needs +19.6 dB [+15.8, +25.9] more than nrf52
+    Ble: garmin needs +14.6 dB [+11.5, +26.8] more than nrf52
+    Nrf: second needs +16.5 dB [+12.6, +22.4] more than nrf52
+    Ble: second needs +12.6 dB [+9.0, +24.9] more than nrf52
+  limits
+    PASS    garmin: extra power Ble needs -3.50 dB [-4.17, -2.87], upper end at most +1
+    PASS    garmin: strong-signal loss -3.29 points worse, at most +2 (interval [-5.20, -1.48], not judged)
+    PASS    second: extra power Ble needs -3.37 dB [-4.05, -2.62], upper end at most +1
+    PASS    second: strong-signal loss -2.67 points worse, at most +2 (interval [-4.47, -1.00], not judged)
+    PASS    tx: late: Nrf 0/1463 = 0.00 %, Ble 0/1462 = 0.00 %, chance of that many more on Ble 1.000
+    PASS    tx: denied: Nrf 0/1463 = 0.00 %, Ble 0/1462 = 0.00 %, chance of that many more on Ble 1.000

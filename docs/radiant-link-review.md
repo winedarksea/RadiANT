@@ -32,7 +32,7 @@ design should not be what makes it necessary.
 |---|---|---|
 | No licence fees, no Bluetooth | Ready. The library builds without BLE | None |
 | A light in an ANT+ compatible network | A Garmin Edge pairs with our light on the bench, and moved the PB-03F light into a Varia's network (12-17). A PB-03F and a Zephyr light form one network in either role, and the Zephyr light moves its slot on air ([bench](evidence/bench/2026-12-18-mixed-light-network.md)) | Both lights with an Edge and a Varia at once |
-| ANT frames with BLE's modulation | Built as the nRF default, which [ADR 0032](decisions.md#adr-0032) proposes; it lists the reception checks still open. Stock receivers decode it: two ANT sticks needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` (the ADR has each run). Bandwidth not yet measured | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
+| ANT frames with BLE's modulation | The nRF default ([ADR 0032](decisions.md#adr-0032), which lists what is untested). Stock receivers decode it: two ANT sticks in one room needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` ([bench](evidence/bench/2026-12-24-ble-default.md)). Bandwidth not yet measured | [Analyser comparison](#measure-it-with-a-low-cost-analyser) |
 | Proof on a certified module | Test firmware and capture script ready, not run. `radiant/samples/spectrum_tx` sends frames back to back in either modulation, and a stock stick decodes every payload in both. `tools/tinysa_compare.py` runs the checks below. The PB-03F's version loads into RAM through a console loader that is built but not yet flashed (one button press) | [Analyser comparison](#measure-it-with-a-low-cost-analyser), an attended session |
 | A product to start from | `apps/bike_light` is a bench fixture. It dims on boards with a PWM LED | [Starter light](#the-light-needs-no-phone) |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
@@ -123,7 +123,7 @@ below that figure and BLE's 1 Mbit/s mode comfortably above it.
 | Radio mode | Frequency deviation | 6 dB bandwidth, simulated for an ANT heart-rate frame |
 |---|---:|---:|
 | `Nrf_1Mbit`, the only mode in earlier releases | ±160-170 kHz | 460-480 kHz |
-| `Ble_1Mbit`, the proposed default | ±250 kHz | 670 kHz |
+| `Ble_1Mbit`, the default | ±250 kHz | 670 kHz |
 
 A lab result agrees: one nRF52832 in the proprietary mode
 [measured just over 480 kHz and failed](https://devzone.nordicsemi.com/f/nordic-q-a/93664/nrf52832-6db-bandwidth-test-failed).
@@ -150,10 +150,11 @@ the open question.
 `Ble_1Mbit`, a Garmin stick needed 3.35 to 3.65 dB *less* power for the same
 loss, and two nRF receivers 2.5 to 2.9 dB less. Received power was the same in
 both modes. Acknowledged data, bursts and arrival time did not change, and a
-heart-rate display stayed steady near and far. Runs on 2026-12-24 gave 2.12 and
-2.58 dB less for the Garmin stick and 2.99 dB less for a second stock stick
-([ADR 0032](decisions.md#adr-0032)). The option is
-`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, built default y as that ADR proposes: a build
+heart-rate display stayed steady near and far. Runs on 2026-12-24 gave 2.12 to
+3.50 dB less for the Garmin stick and 2.99 to 3.52 dB less for a second stock stick,
+also beside a Bluetooth connection and from an nRF52832
+([record](evidence/bench/2026-12-24-ble-default.md)). The option is
+`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, default y ([ADR 0032](decisions.md#adr-0032)): a build
 that is meant to send the narrow mode must say `=n`. Receiving stays in
 `Nrf_1Mbit`.
 
@@ -282,8 +283,8 @@ Its one advantage is that a maker could have more range on a module tested for
 
 [47 CFR 2.1043(a)](https://www.law.cornell.edu/cfr/text/47/2.1043) permits
 software changes by someone other than the grantee without further filing
-when the change does not affect RF emissions. The BLE modulation proposal
-still uses different packet contents, whitening and timing. Compare emissions
+when the change does not affect RF emissions. RadiANT's use of BLE's modulation
+still has different packet contents, whitening and timing. Compare emissions
 and confirm that the shipping configuration remains covered before relying
 on the grant. Three points matter here.
 
@@ -1001,7 +1002,7 @@ legacy reception, before proposing a separate 1 M decision record.
    messages and bursts. Recheck the receive timing. Then
    [measure both modes](#measure-it-with-a-low-cost-analyser) on the Feather's
    Raytac module. The module route works if the bandwidth clears 500 kHz with
-   margin and stock devices lose no meaningful range. The proposed default
+   margin and stock devices lose no meaningful range. The default
    ([ADR 0032](decisions.md#adr-0032)) rests on reception alone; the bandwidth is still to be measured. The reception result also decides whether to go on with
    [cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips). The
    PB-03F kit is in hand. Send one fixed ANT frame from it on 2457 MHz and check

@@ -82,7 +82,7 @@ while the payload did not, and it is a **control byte**.
   and it matters: an RX filter bandwidth chosen for BLE 1M is the wrong bandwidth for this PHY, which
   is why the EFR32 sensitivity number cannot simply be quoted from a datasheet.
   This is ANT's own signal. RadiANT on nRF receives in that mode but transmits with BLE's ±250 kHz
-  in the default build ([ADR 0032](decisions.md#adr-0032), proposed).
+  in the default build ([ADR 0032](decisions.md#adr-0032)).
 - **Preamble is one byte**, `0x55` or `0xAA`, chosen so the alternating pattern runs continuously
   into the first bit of the address `[rtl_433]` `[patent US8855246B2]`. The nRF RADIO derives its
   preamble by the same rule, from the first address bit, with no software involvement
