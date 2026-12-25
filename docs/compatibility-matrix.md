@@ -283,7 +283,8 @@ This mode pairs the host Just Works, so open the pairing window first. It first
 unpairs Windows to test the unencrypted Control Point write. If the peripheral
 still holds a bond for this host from an earlier run, clear the peripheral's
 bonds first. Alternatively, pass `-SkipUnencrypted`, which reuses the bond and
-skips that case.
+skips that case. For a device without any encryption, such as the CH572 trainer,
+`-NoEncryption` skips pairing and that case; the result is then no full pass.
 
 **Pass criteria:**
 

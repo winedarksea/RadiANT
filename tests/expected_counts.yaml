@@ -210,7 +210,8 @@
 # Both merged: 119.
 # 2026-12-25 (wip/ch572-physics): 120, trainer.model.integer (the same suite with the
 # tick in integers, TRAINER_MODEL_INTEGER, as the CH572 builds it).
-min_scenarios: 120
+# 2026-12-25 (wip/ch572): 121, radiant.port_ble (the bare-metal BLE peripheral).
+min_scenarios: 121
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -944,7 +945,8 @@ min_scenarios: 120
 # 2026-12-25 (wip/dongle-repair): +8 in each of 16 radiant.unit builds, +2 in radiant.api.crc_repair and
 # .crc_bits: 35960 + 132. Then +2 more in each of the last two: 36092 + 4.
 # 2026-12-25 (wip/ch572-physics): +19, trainer.model 15 -> 17 and trainer.model.integer 17.
-min_testcases: 36115
+# 2026-12-25 (wip/ch572): +51, radiant.port_ble (new).
+min_testcases: 36166
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2582,3 +2584,6 @@ min_cases.radiant.radio_simple: 45
 # radiant.ch572_store (2026-12-25, wip/ch572): radiant/tests/ch572_store - the CH572 light's
 # flash writer against a model of the flash.
 min_cases.radiant.ch572_store: 9
+# radiant.port_ble (2026-12-25, cassandra ch572ble2, wip/ch572): radiant/tests/port_ble - port/ble's
+# connection, attribute server and Fitness Machine Service, with a phone played by the test.
+min_cases.radiant.port_ble: 51

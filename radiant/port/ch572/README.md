@@ -9,8 +9,8 @@ work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
 runs a light network or joins one, also with the Zephyr light
 ([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
 tried: a Garmin stick or watch, range, a wired button, the off mode, and
-running from anything but USB power. A [spike](#ble-a-spike) holds a BLE
-connection beside RadiANT on the same radio.
+running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
+at once, on the [same radio](#bluetooth-beside-radiant).
 
 | File | What it is |
 |---|---|
@@ -22,11 +22,11 @@ connection beside RadiANT on the same radio.
 | `radiant_radio_ch572.c`, `radiant_radio_simple_chip.h` | The radio backend: the chip's side of the [shared engine](../baremetal/include/radiant/radiant_radio_simple.h) |
 | `ch572_port.c`, `ch572_mem.c` | RadiANT's port hooks; `memcpy` and `memset` in SRAM |
 | [`hr/`](hr/) | A heart-rate sensor ([`port/hr`](../hr/)) with simulated beats |
-| [`trainer/`](trainer/) | A smart trainer, ANT+ FE-C ([`port/trainer`](../trainer/)), with a simulated brake and rider |
+| [`trainer/`](trainer/) | A smart trainer, ANT+ FE-C and Bluetooth FTMS ([`port/trainer`](../trainer/)), with a simulated brake and rider |
 | `ch572_app_board.c` | The board of `hr/` and `trainer/` ([`port/app`](../app/app_board.h)) |
 | [`light/`](light/) | The bike light ([`port/light`](../light/)) |
 | [`rf_bench/`](rf_bench/) | ANT frames in and out, one console command each |
-| [`ble_spike/`](ble_spike/) | A BLE link of our own, alone and ([`with_hr/`](ble_spike/with_hr/)) beside the heart-rate sensor |
+| `ble_link.c`, `ble_chip.h` | The radio's side of [`port/ble`](../ble/), a small BLE peripheral |
 | `ch572_profile.c`, `profile.py` | Where the time goes between a request and its answer (`CH572_PROFILE`) |
 | [`loader/`](loader/) | The resident loader: the first 8 KB of flash |
 | [`loader_update/`](loader_update/) | An app that replaces that loader |
@@ -49,7 +49,7 @@ cmake -G Ninja -S radiant/port/ch572/bringup -B build/bringup
 cmake --build build/bringup
 ```
 
-`loader/`, `hr/`, `trainer/`, `light/`, `rf_bench/`, `ble_spike/` and `ble_spike/with_hr/` build the same way. A light's or a
+`loader/`, `hr/`, `trainer/`, `light/` and `rf_bench/` build the same way. A light's or a
 sensor's settings go in `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=23199"` or
 `-DHR_DEFINES=...`; give every unit its own device number. `loader_update/` also needs
 `-DCH572_LOADER_BIN=<...>/ch572_loader.bin`.
@@ -140,25 +140,31 @@ CRC is ours, in software.
 
 ## The trainer
 
-`trainer/` is `apps/smart_trainer` without Bluetooth: resistance, target power and
-simulated road over ANT+ FE-C, each answered with page 71. Its console sets the
-rider: `w <watts>`, `c <cadence>`, and `x` and `r` for the trainer's own stop and
-reset buttons.
+`trainer/` is `apps/smart_trainer` without its operating system: resistance, target
+power and simulated road, over ANT+ FE-C and over Bluetooth FTMS at the same time.
+Both show one state, and `radiant_ctrl_arbiter.h` decides whose commands count: a
+Bluetooth client that asked for control has it until it lets go or leaves, and
+FE-C commands are then answered "rejected". `-DTRAINER_BLE=OFF` leaves Bluetooth
+out.
+
+The console sets the rider: `w <watts>`, `c <cadence>`, and `x` and `r` for the
+trainer's own stop and reset buttons.
 
 **The physics model runs in integers here** (`TRAINER_MODEL_INTEGER`), because the
-chip computes floating point in software: the Nordic build's solver takes 30 ms on
-it. The integer one is estimated at under 0.5 ms, not yet measured (`s` prints the
-longest tick), and its speed is within 1 mm/s of the other's. It runs only when the
-radio is free for 1 ms.
+chip computes floating point in software. A tick takes 0.3 ms; the Nordic build's
+solver takes 30 ms on it. Its speed is within 1 mm/s of the other's.
 
-## BLE, a spike
+## Bluetooth beside RadiANT
 
-`ble_spike/` is the smallest BLE peripheral that is useful to test with, written
-from the Bluetooth specification over the same radio library: it advertises,
-answers scans, holds one connection and serves an FTMS characteristic. With the
-heart-rate sensor beside it, BLE runs in the gaps between RadiANT's slots and
-gives way to them ([results](../../../docs/evidence/bench/2026-12-25-ch572.md#ble)).
-It is not a Bluetooth stack: no encryption, no pairing, not qualified.
+[`port/ble/`](../ble/) is a small BLE peripheral of our own, written from the Bluetooth
+specification: one connection, an attribute server, and the Fitness Machine
+Service. `ble_link.c` runs it over WCH's radio library, in the gaps between
+RadiANT's slots, and gives way to them
+([results](../../../docs/evidence/bench/2026-12-25-ch572.md#ble)).
+
+**It is for demonstration, not for a product.** It is not a qualified Bluetooth stack, and
+it has no pairing or encryption, which FTMS requires for the Control Point: anyone
+near can take control.
 
 What sharing the radio takes:
 
@@ -170,6 +176,9 @@ What sharing the radio takes:
   due 150 us after a packet.
 - Stop the radio at the end of an event, and accept a packet only near its
   planned time. Noise can arrive as a packet, and the schedule would follow it.
+
+Console: `B` status of the link, `Z` its counters to zero, `A <0|1>` advertise, and
+with `-DBLE_TRACE=ON`, `T` the last radio events.
 
 ## The light
 

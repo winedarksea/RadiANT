@@ -17,16 +17,19 @@ reads.
   SRAM: a heart-rate sensor and a bike light that joins a light network, a USB
   console, and a resident loader, so the board is flashed and recovered with no
   button. Tested with a Garmin Edge 1040 and an nRF5340.
-- The same chip runs a smart trainer over ANT+ FE-C (`radiant/port/trainer`), from
-  `apps/smart_trainer`'s own files, with a simulated brake and rider.
+- The same chip runs a smart trainer (`radiant/port/trainer`) that ANT+ FE-C and
+  Bluetooth FTMS control at once, on one radio, from `apps/smart_trainer`'s own
+  files, with a simulated brake and rider. Its small BLE peripheral
+  (`radiant/port/ble`) has no encryption: a demonstrator, not a product.
+- `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests such a device.
+- `apps/trainer`'s model can solve in integers (`TRAINER_MODEL_INTEGER`), for a chip
+  without floating point.
 - Heart-rate sensors answer a display's request for each page they send, so a
   Garmin Edge shows the sensor's manufacturer, serial number and versions. New
   heart-rate pages: capabilities (6), battery (7, once the node knows it) and
   device information (9).
 - A radio engine for simple chips, shared (`radiant_radio_simple.h`), and the
   bike light as one source for every bare-metal chip (`radiant/port/light`).
-- A spike on the CH572: a small BLE peripheral of our own that serves an FTMS
-  characteristic beside a RadiANT heart-rate sensor, on one radio. Not a product.
 - `apps/bike_light` builds as a starter light (`light.conf`): a button for the
   modes and for off (System OFF), the last lit mode kept in flash, a watchdog
   and the battery level. `module.conf` checks a certified module's transmit
