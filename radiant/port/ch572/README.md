@@ -4,9 +4,12 @@ WCH's CH572 is a small RISC-V chip (RV32IMBC, 100 MHz, 240 KB flash, 12 KB SRAM)
 with a 2.4 GHz radio and USB. The board used here is the CH572D-EVT-R0, whose
 only connection to the PC is its USB-C socket.
 
-**State, 2026-12-25: bring-up only.** The board runs our images, has a serial
-console over its own USB, and is flashed, watched and recovered with no button.
-The radio has not been used yet.
+**State, 2026-12-25: RadiANT runs on it.** A heart-rate sensor and a bike light
+work against a RadiANT dongle on an nRF5340: sent, received, acknowledged, and
+for the light a network of two in either role
+([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
+tried: a Garmin device, range, a wired LED or button, the off mode, BLE, and
+running from anything but USB power.
 
 | File | What it is |
 |---|---|
@@ -14,6 +17,13 @@ The radio has not been used yet.
 | `ch572_board.{h,c}` | 100 MHz clock, 64-bit cycle count, watchdog, resets, fault record, stack gauge, GPIO, console, rescue rules |
 | `ch572_usb.{h,c}` | The USB serial port |
 | `ch572_flash.{h,c}` | Erase and write the code flash from a running program |
+| `ch572_store.{h,c}` | One byte that outlives a reset, in the last flash sector |
+| `radiant_radio_ch572.c`, `radiant_radio_simple_chip.h` | The radio backend: the chip's side of the [shared engine](../baremetal/include/radiant/radiant_radio_simple.h) |
+| `ch572_port.c`, `ch572_mem.c` | RadiANT's port hooks; `memcpy` and `memset` in SRAM |
+| [`hr/`](hr/) | A heart-rate sensor ([`port/hr`](../hr/)) with simulated beats |
+| [`light/`](light/) | The bike light ([`port/light`](../light/)) |
+| [`rf_bench/`](rf_bench/) | ANT frames in and out, one console command each |
+| `ch572_profile.c`, `profile.py` | Where the time goes between a request and its answer (`CH572_PROFILE`) |
 | [`loader/`](loader/) | The resident loader: the first 8 KB of flash |
 | [`loader_update/`](loader_update/) | An app that replaces that loader |
 | [`bringup/`](bringup/) | The bring-up image, and `recovery.py`, the recovery test |
@@ -22,8 +32,9 @@ The radio has not been used yet.
 
 ## Build
 
-WCH's SDK is not in this repository and none of its code is compiled in: only
-its register headers are read. Get <https://github.com/openwch/ch570> and point at its `EVT`
+WCH's SDK is not in this repository. The build reads its register headers and,
+for an image with a radio (`ch572_radio()`), links its radio library
+`libCH57xRF.a`, a closed binary for WCH's chips. Get <https://github.com/openwch/ch570> and point at its `EVT`
 folder. Any mainline RISC-V GCC works; this was built with the Zephyr SDK's 12.2.
 
 ```
@@ -34,7 +45,9 @@ cmake -G Ninja -S radiant/port/ch572/bringup -B build/bringup
 cmake --build build/bringup
 ```
 
-`loader/` builds the same way. `loader_update/` also needs
+`loader/`, `hr/`, `light/` and `rf_bench/` build the same way. A light's or a
+sensor's settings go in `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=23199"` or
+`-DHR_DEFINES=...`; give every unit its own device number. `loader_update/` also needs
 `-DCH572_LOADER_BIN=<...>/ch572_loader.bin`.
 
 ## Set-up, once for each board
@@ -93,6 +106,43 @@ has not been tried.
 `bringup/recovery.py` flashes images that fault, hang and lose USB on purpose, and
 cuts transfers short. All 8 cases passed on 2026-12-25.
 
+## The radio
+
+WCH's library has a "2.4G" mode: one preamble byte, an address of 3 to 5 bytes, a
+fixed number of data bytes, no whitening, 1 Mbit/s. That is ANT's frame. The
+CRC is ours, in software.
+
+- **Frequency** is given in kHz: `2457000` is 2457 MHz. A bare channel number is
+  not.
+- **Receiving works with ANT's own modulation**, with the library's defaults and
+  the synchronisation delay WCH gives for its register `PKT_DET_CFG3`.
+  `PKT_DET_CFG4 = 0x3F`, which most of WCH's examples write, heard nothing.
+- **A 3-byte address hears nothing.** ANT's search has one, so the preamble's
+  byte goes in front of it as a fourth.
+- **There is no timestamp.** A frame's time is that of the interrupt at its end,
+  less its length. Replies land within 5 us of each other.
+- **The two latencies** in `radiant_radio_simple_chip.h` were set so that a
+  stock-compatible slave's request, which comes 1560 us after our frame, lands
+  in the middle of the window for it. Only their sum can be seen that way.
+- **Memory.** 1.6 KB of the library's 3.1 KB of SRAM code (`rf_ip.o`) runs from
+  flash instead. That adds a constant 18 us to a start.
+- **Speed.** Handling a request takes about 0.9 ms, from flash. With the C
+  library's `memcpy` and `memset` in flash too it took 0.25 ms longer. About 0.4 ms
+  is left before the answer in the light, 0.5 ms in the sensor.
+- **New work is planned 800 us ahead.** With 400 a light could not search:
+  every receive was refused as too late.
+
+## The light
+
+It is `port/light/`, as on the PB-03F, with these differences:
+
+- The LED is on PA4, on the chip's hardware PWM, and lit when low. On WCH's board
+  that takes a jumper from the `LED0` header pin to `PA4`.
+- **No button, and so no off mode.** The console's `p` counts as a press, and
+  `p 2100` as a hold.
+- The last mode is kept in flash. The CPU stops while the flash is written, so
+  that waits for a gap between two radio slots.
+
 ## What we learned about the chip
 
 - **Code in flash is slow, and the instruction cache is off by default.** 1000
@@ -128,4 +178,6 @@ The USB identity `1209:0001` is pid.codes' test ID: for a bench, not a product.
 
 The datasheet V1.1, the register names in WCH's `CH572SFR.h`, WCH's published
 C sources for the clock settings and the use of the flash port, and measurements
-on our own board. No closed library or ROM was read or disassembled (ADR 0002).
+on our own board. The radio library is used through its header, WCH's examples and
+2.4G guide; its symbol and section names were listed to place it in memory.
+No closed library or ROM was disassembled (ADR 0002).

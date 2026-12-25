@@ -9,7 +9,9 @@ that core in a plain main loop, for chips whose vendor offers no Zephyr port.
 |---|---|
 | [`baremetal/`](baremetal/) | What any bare-metal build needs: header shims for the few Zephyr calls the core makes, the configuration defaults Kconfig would give, the port hooks, and a CMake file that adds the core and the chosen profiles to an image |
 | [`phy62xx/`](phy62xx/) | The first port: the PHY6222/PHY6252 BLE chip (Ai-Thinker PB-03F module), with a complete bike light image. [Its README](phy62xx/README.md) covers building, loading and what was tested |
-| [`ch572/`](ch572/) | WCH's CH572, started: start-up, USB console, a resident loader and flashing with no button. No radio yet. [Its README](ch572/README.md) |
+| [`ch572/`](ch572/) | WCH's CH572, a RISC-V chip with 12 KB of SRAM: a heart-rate sensor and a bike light, a USB console, and flashing with no button. [Its README](ch572/README.md) |
+| [`light/`](light/) | The bike light itself, for every chip here. A chip's own `light/` folder supplies the board (`light_board.h`) |
+| [`hr/`](hr/) | A heart-rate sensor with simulated beats, the same way |
 
 ## How the core runs
 
@@ -46,7 +48,8 @@ is allowed, as in the Zephyr build.
 arrives, and the answer is armed from the main loop. The loop must get round,
 including one pass of `radiant_ant_poll()` after the frame, well inside that.
 On the PHY6222's Cortex-M0, one pass takes about 1.2 ms at 16 MHz, which failed
-every acknowledgement, and about 0.6 ms at 48 MHz, which passed. Keep the
+every acknowledgement, and about 0.6 ms at 48 MHz, which passed. The CH572 has
+100 MHz but runs from slow flash, and takes about 0.9 ms. Keep the
 application's own work in the loop short, and print through a buffer.
 
 ## What a port supplies
@@ -76,7 +79,7 @@ application's own work in the loop short, and print through a buffer.
    [`radiant_baremetal_config.h`](baremetal/include/radiant/radiant_baremetal_config.h)
    for the rest. Set `CONFIG_RADIANT_MAX_CHANNELS` to what the product opens: the
    default, 32, is a dongle's. An example:
-   [`phy62xx/light/radiant_config.h`](phy62xx/light/radiant_config.h).
+   [`light/light_radiant_config.h`](light/light_radiant_config.h).
 4. **Start-up, clocks and a link** for the chip, as for any bare-metal image.
 
 ## Building
@@ -91,7 +94,7 @@ radiant_baremetal_add(my_image PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 ```
 
-Profiles so far: `light`. Others follow the same pattern: list the profile's
+Profiles so far: `light` and `hr`. Others follow the same pattern: list the profile's
 `src/profiles/` files in the CMake file.
 
 ## Size

@@ -13,9 +13,12 @@ reads.
 
 ### Added
 
-- A start on WCH's CH572 (`radiant/port/ch572`): start-up, USB console and a
-  resident loader, so the board is flashed and recovered with no button. No
-  radio yet.
+- RadiANT on WCH's CH572 (`radiant/port/ch572`), a RISC-V chip with 12 KB of
+  SRAM: a heart-rate sensor and a bike light that joins a light network, a USB
+  console, and a resident loader, so the board is flashed and recovered with no
+  button. Tested against an nRF5340 only.
+- A radio engine for simple chips, shared (`radiant_radio_simple.h`), and the
+  bike light as one source for every bare-metal chip (`radiant/port/light`).
 
 - `apps/bike_light` builds as a starter light (`light.conf`): a button for the
   modes and for off (System OFF), the last lit mode kept in flash, a watchdog

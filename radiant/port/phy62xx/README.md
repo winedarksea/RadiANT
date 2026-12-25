@@ -8,8 +8,9 @@ frames directly. This folder holds:
 - the board code an image needs (`phy62xx_board.c`: start-up, clock, watchdog, UART console, a GPIO,
   a button, off mode);
 - one byte kept in flash (`phy62xx_store.c`), which only the light is built with;
-- **a complete bike light** (`light/`), which a maker can build for their own
-  module by changing a few settings;
+- **a complete bike light**, which a maker can build for their own module by
+  changing a few settings. `light/` is this chip's side of it; the light itself is
+  shared with other chips ([`port/light`](../light/));
 - a **RAM loader** (`loader/`): from the light's console, another image is loaded
   into RAM and run, with no button and nothing written to flash;
 - **spectrum_tx** (`spectrum_tx/`): back-to-back ANT frames for a spectrum
@@ -61,17 +62,18 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-57,176 B and leaves 2,160 B for the stack; without the console 54,520 B and
+57,152 B and leaves 2,160 B for the stack; without the console 54,520 B and
 4,816 B (GCC 14.3, 2026-12-24). The link refuses less than 2 KB of stack; the
 2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
 channels, a 16-entry event queue, one search filter and no noise log
-(`light/radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
+(`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
 code in flash run in place (XIP), as the vendor's own images do. That is not
 done yet.
 
 ## Make it your light
 
-Change [`light/light_config.h`](light/light_config.h), or pass the same names
+Change [`port/light/light_config.h`](../light/light_config.h) and, for the pins,
+[`light/light_chip_config.h`](light/light_chip_config.h), or pass the same names
 with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time:
 
 | Setting | Default | What it is |
@@ -226,7 +228,7 @@ Not yet tested:
   the main's, at one period, so they slide through each other. Met, both lose
   frames and the secondary loses its main (bench, under a Varia). The light
   reopens its 0x23 channel half a period from the shared slot when they come
-  within a sixth of a period (`phase_check()` in `light/main.c`, the
+  within a sixth of a period (`phase_check()` in `port/light/light_main.c`, the
   arithmetic in `apps/bike_light/src/light_slot.h`, which the Zephyr light
   shares).
 - The CPU runs at 48 MHz from the DLL (`PHY62XX_SYS_CLK`). At 16 MHz the stack

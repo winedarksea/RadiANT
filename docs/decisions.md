@@ -130,6 +130,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     Disassembling RadiANT's own objects stays fine, and so does an image that
     links a closed blob, provided the analysis stays out of the blob's code.
     Nothing learned from a blob's code goes into a doc or a decision.
+    Open source that was itself derived from such a disassembly is not a
+    permitted source either, whatever its licence (2026-12-25).
   - **Strict, for link-layer code in `radiant/**`:** no sdk-ant source,
     headers, samples or docs, and no non-redistributable documents for the link
     layer. Facts reach code only through
