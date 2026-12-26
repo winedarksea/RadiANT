@@ -869,7 +869,7 @@ class InputTests(unittest.TestCase):
         c.advance(400)
         p = self.ri(c, ctl, 0, A.ACT_HELD, 5)
         self.assertEqual((p.state, p.reason), (A.COMPLETED, A.BASIS_ALREADY))
-        self.assertEqual(p.fields["press_id"], 5)
+        self.assertEqual(p.fields["press_id"], 5 & 3)  # its P: the first id
         self.assertFalse(c.gestures)
         c.advance(1000)
         self.assertEqual(c.gear, 5)

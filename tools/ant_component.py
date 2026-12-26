@@ -1393,11 +1393,14 @@ def press_is_new(q: int, newest) -> bool:
 def ri_press_id(low2: int, action: int, newest, open_press):
     """Extend 2 bits to 8 (14.4). *pressed* takes the first id 1-4 ahead of
     P with those bits; *held* and *released* the open press when its bits
-    match, otherwise the first id 1-4 ahead of P."""
+    match, otherwise the first id 0-3 ahead of P: P's own bits mean P, a
+    press already accepted whose gesture has ended, so a late *released* is
+    no second tap. With no P all three take the bits themselves."""
     if action != ACT_PRESSED and open_press is not None and open_press & 3 == low2:
         return open_press
     p = -1 if newest is None else newest
-    for d in range(1, 5):
+    first = 1 if action == ACT_PRESSED or newest is None else 0
+    for d in range(first, 5):
         if (p + d) & 3 == low2:
             return (p + d) & 0xFF
     raise AssertionError("unreachable")
