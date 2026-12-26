@@ -1936,11 +1936,12 @@ Phase 0B of the actuator plan chooses for the dropper.
     446 ms at 4 Hz (0 missed of 200). Four beacons of press life are enough.
   - **Two 120 Hz gear changers on the same RF channel collide** for tens of
     seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
-    were lost. On separate RF channels they do not disturb each other. So
-    this link needs an RF channel per drivetrain, chosen at pairing, or a
-    rule that moves a master off a neighbour's phase. A second run with 72
-    random alignments lost the same 1 %
-    ([record](evidence/bench/2026-12-16-two-pairs.md)).
+    were lost. On separate RF channels they do not disturb each other.
+    A second run with 72 random alignments lost the same 1 %
+    ([record](evidence/bench/2026-12-16-two-pairs.md)). Every drivetrain
+    still uses RF 57 by owner ruling, and the timing offset is to keep two
+    of them apart ([actuator section 13.1.1](radiant-actuator.md), proposed
+    until its bench passes).
   - The lever's radio time per awake press is about 5 ms of receive and
     one frame of transmit.
   - No missed press, extra step or wrong direction in any arm on its own
