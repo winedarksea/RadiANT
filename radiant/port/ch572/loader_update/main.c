@@ -19,10 +19,11 @@
 #include "CH57x_common.h"
 
 #include "ch572_board.h"
+#include "ch572_bond.h"
 #include "ch572_flash.h"
 
-/* Below ch572_store.c's sector, the last one. */
-#define TRIAL_BASE (CH572_FLASH_SIZE - CH572_FLASH_SECTOR - CH572_APP_BASE)
+/* Below what outlives an app: ch572_bond.c's sectors, then ch572_store.c's. */
+#define TRIAL_BASE (CH572_BOND_ADDR - CH572_APP_BASE)
 
 extern const uint8_t new_loader[], new_loader_end[];
 
@@ -47,6 +48,18 @@ static bool same(uint32_t base)
 		}
 	}
 	return true;
+}
+
+/* An app, by its mark (ch572_start.S), given in place of a loader. */
+static bool is_app(void)
+{
+	uint32_t mark;
+
+	if (size() < 8u) {
+		return false;
+	}
+	memcpy(&mark, new_loader + 4u, sizeof(mark));
+	return mark == CH572_APP_MAGIC;
 }
 
 static bool page(uint32_t base, uint32_t at)
@@ -80,6 +93,8 @@ int main(void)
 	ch572_wait_us(500000u);
 	if (size() == 0u || size() > CH572_APP_BASE) {
 		what = "WRONG SIZE";
+	} else if (is_app()) {
+		what = "THAT IS AN APP, the old loader is untouched";
 	} else if (!same(0u) && !put(TRIAL_BASE)) {
 		what = "trial copy failed, the old loader is untouched";
 	} else if (!same(0u)) {
