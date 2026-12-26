@@ -21,40 +21,75 @@ weaker: it does not clear the nRF54L15, and that run would still be needed.
 ## 1. Limits, set before any run
 
 Six arms: RD **closed**, RD open at a **random** phase, and RD open at the
-**shipped** phase, each on an image with and without Bluetooth. At least 100
-requests an arm; the tool sends 200, 200 and 100.
+**shipped** phase, each on an image with and without Bluetooth.
 
-The limit, from the plan: *with RD open, within 5 points of the RD-closed arm,
-and no other channel worse.* The tool applies it to the Bluetooth image so:
+**The sample is fixed: two runs with different seeds, always both, judged
+together** (`--report run1.json run2.json`). That is 400 requests in each closed
+and random arm and 200 in each shipped one. The tool says NOT VALID to less. A run
+that looks good or bad on its own changes nothing, and there is no third.
 
-| Check | Limit |
+The plan's limit: *with RD open, within 5 points of the RD-closed arm, and no
+other channel worse.* The tool applies it to the Bluetooth image so:
+
+| Check | It fails when |
 |---|---|
-| Requests acknowledged on the first try, RD open (random, and shipped) | not more than 5 points below RD closed |
-| Heart-rate broadcasts lost, RD open | not worse than RD closed |
-| RD broadcasts lost | not worse than the same arm without Bluetooth |
-| RD heard at all, in each RD-open arm | at least once |
-| The run counts at all | 100 valid requests in every arm; 80 % acknowledged with RD closed on both images; 80 % of RD broadcasts heard in the random arm without Bluetooth; the strap itself said, after every block, that Bluetooth was on in one image and absent in the other |
+| Requests acknowledged on the first try, RD open (random, and shipped) | they are more than 5 points below RD closed, **and** the 99 % interval of the difference lies wholly below zero |
+| Heart-rate broadcasts lost, RD open | the 99 % interval of the difference to RD closed lies wholly above zero |
+| RD broadcasts lost | the same, against the same arm without Bluetooth |
+| RD heard at all, in each RD-open arm | never |
+| The strap restarted by itself (Bluetooth image) | once |
+| RD closed by itself during a block (Bluetooth image) | in more than one block of an arm |
 
-"Worse" means that the 99 % interval of the difference lies wholly above zero.
-Intervals come from resampling whole blocks. The image without Bluetooth is
-reported beside these and does not decide the result.
+**The first limit is not quite the plan's.** The plan names 5 points and no
+interval. On this many requests chance alone moves the difference by more than 5
+points now and then, so the interval was added. The price: a real shortfall of 6 or
+8 points can pass. The report says beside each check how much worse it could still
+be, and a PASS may claim no more than that.
 
-**The defect counts as reproduced** if an RD-open arm is more than 5 points
-below its closed arm and the 95 % interval excludes zero. The report names the
-arms on its `starved` line. An arm in which RD was opened and never heard has a
-line of its own: that is a result, not a loss rate.
+The intervals take the spread between whole blocks, with Student's t for their
+number. The image without Bluetooth is reported beside these and does not decide.
 
-**Silence counts, in every arm.** A block is done again only if a stick refused a
-message, if the strap says RD was not open or closed as wanted, or if its
-Bluetooth was not advertising. Before and after each block both sticks have to
+The result is **NOT VALID**, and decides nothing, if an arm lacks requests; if
+fewer than 80 % were acknowledged with RD closed on either image, or fewer than
+80 % of RD broadcasts heard in the random arm without Bluetooth; if the image
+*without* Bluetooth restarts or closes RD; if the strap did not say after every
+block that Bluetooth was on in one image and absent in the other; or if too many
+blocks were void.
+
+**Void blocks cannot hide a fault.** A block is void, and done again, only if a stick
+refused a message, or the strap says that RD was not open or closed as wanted, that
+Bluetooth stopped, or that it restarted. An arm may lose one block to each cause and
+two in all. Restarts and RD closing are the strap's own doing under the load that is
+tested (it closes RD when it no longer hears the display), so with Bluetooth they
+are a FAIL and not a gap in the data.
+
+**Silence counts, in every arm.** Before and after each block both sticks have to
 answer a request of their own, so a silent block is the strap's, and its requests
 count as not acknowledged. If a stick or the strap's console stops answering, the
 run stops.
 
-**How far to trust one run.** With a simulated strap that has no fault and loses
-5 % both ways, 5 of 60 runs still failed a limit by chance. So a FAIL without a
-`starved` arm needs a second run with another seed, judged together with the
-first (`--report run1.json run2.json`). A starved strap was found in 15 of 15.
+**The defect counts as reproduced** if an RD-open arm fails the first check. The
+report names the arms on its `starved` line. An arm in which RD was opened and never
+heard has a line of its own: that is a result, not a loss rate.
+
+**How far to trust a result.** From 400 simulated results a line. "Loss" is the
+share of messages lost each way; the shares missed are of what the strap would
+otherwise have heard.
+
+| Simulated strap | 5 % loss | 10 % loss |
+|---|---|---|
+| No fault: FAIL by chance | 3.0 % | 2.5 % |
+| Deaf with RD open, as on 2026-12-11: FAIL | 100 % | 100 % (300 results) |
+| The fault of section 2, shipped arm only: FAIL | 100 % | 99.8 %, the rest NOT VALID |
+| Misses 12 % in both RD-open arms (about 10 points): FAIL | 99.5 % | 91.5 % |
+| Misses 15 % (at 5 % loss) or 18 % (at 10 %) in the shipped arm only: FAIL | 96.8 % | 94.0 % |
+
+So a fault of 10 points in both arms, or of 15 in the shipped arm alone, is found
+nine times in ten. The false FAILs are chance: six intervals of 99 %, each with half
+a percent on the side that fails. Three in four came from the four checks of lost
+broadcasts. A FAIL is not run again for that; the report shows how clear it is. In the
+simulation messages are lost at random. A room where the loss comes and goes will do
+worse, which is why the two images take turns.
 
 ## 2. Why the shipped phase is an arm of its own
 
@@ -64,31 +99,43 @@ have the same period and the same clock, so the RD slots stay the same few
 milliseconds behind the heart-rate slots for the whole session. Random phases
 almost never land there.
 
-The simulation, two masters, 24 slots each, in steps of 0.05 to 0.1 ms near
-the edges and 1 to 30 ms between:
+The simulation, two masters, 24 slots each, in steps of 0.05 ms up to 40 ms
+(7.5 ms on the direct backend) and above 238 ms, and 1 ms between. `radiant.api`, `test_two_masters_by_phase`, holds
+both sides of every edge of the two tables:
 
 | RD slot behind the heart-rate slot, MPSL gate's shape | Requests acknowledged | RD broadcasts sent |
 |---|---|---|
-| 1.3 to 1.4 ms | 12 of 12 | **0 of 24** |
+| 0.05 to 1.4 ms | 12 of 12 | **0 of 24** |
 | 1.45 to 4.0 ms | **0 of 12** | 24 of 24 |
-| 4.05 to 4.4 ms | 12 of 12 | **12 of 24** |
-| 4.45 to 5.75 ms | 12 of 12 | **0 of 24** |
-| 5.8 to 240.4 ms | 12 of 12 | 24 of 24 |
-| 240.5 ms and more | heart rate itself is **not sent**, except at 241.9 to 244.8 ms | 24 of 24 |
+| 4.05 to 4.55 ms | 12 of 12 | **12 of 24** |
+| 4.6 to 5.95 ms | 12 of 12 | **0 of 24** |
+| 6.0 to 240.25 ms, but for the next row | 12 of 12 | 24 of 24 |
+| 26.6 to 27.05 ms | **0 of 12** | 24 of 24 |
+| 240.3 to 241.7 ms | heart rate itself is **not sent** | 24 of 24 |
+| 241.75 to 244.8 ms | **0 of 12** | 24 of 24 |
+| 244.85 to 246.25 ms | heart rate itself is **not sent** | 24 of 24 |
 
 In the second row the RD transmit fits the air the heart-rate slot's grant still
 holds, so it goes out, and the heart-rate reply window that would have been open
 2.19 ms after the beacon is given up for it. Every slot is sent and none is
 counted as missed. That is what the 2026-12-11 bench showed: 0 of 10, `missed=0
-collided=0`. It is a model of MPSL's arbiter, not a measurement, and the phase of
-that bench is not known.
+collided=0`. At 241.75 ms and more the heart-rate slot is the one that follows, and
+its own reply window ends past the air RD's grant holds. At 26.6 ms the scheduler
+cuts the heart-rate reply window short, to have its full 24.6 ms of notice for the RD
+slot behind it.
+
+It is a model of MPSL's arbiter, not a measurement, and the phase of that bench is
+not known. MPSL keeps up to 0.4 ms between two timeslots, which the table leaves
+out: with it, RD is not sent up to 6.35 ms, and heart rate not from 239.9 ms.
 
 | RD slot behind, the direct backend (no Bluetooth) | Requests acknowledged | RD broadcasts sent |
 |---|---|---|
+| 0.05 to 0.4 ms | 12 of 12 | **0 of 24** |
 | 1.8 to 2.8 ms and 3.35 to 3.75 ms | **0 of 12** | 24 of 24 |
 | 3.8 to 4.15 ms | 12 of 12 | **12 of 24** |
-| 245.7 ms and more | **0 of 12**, or heart rate not sent | 24 of 24 |
-| all others from 1.3 ms | 12 of 12 | 24 of 24 |
+| 245.7 to 245.8 ms | **0 of 12** | 24 of 24 |
+| 245.85 to 246.25 ms | heart rate itself is **not sent** | 24 of 24 |
+| all others | 12 of 12 | 24 of 24 |
 
 So the image without Bluetooth may do badly in the `shipped` arm too. On the
 bench, look at the `shipped` rows first, and at the phase the tool measured there.
@@ -96,7 +143,8 @@ bench, look at the `shipped` rows first, and at the phase the tool measured ther
 An earlier version of this page expected RD never to be sent in the shipped arm.
 That came from the test radio asking for a new grant before it looked at the one
 held; the real gate does it the other way round (`radiant.gate`,
-`test_d2_a_transmit_with_a_refused_booking_rides_the_held_grant`).
+`test_d2_a_transmit_with_a_refused_booking_rides_the_held_grant` and
+`test_d2_held_air_is_asked_first_and_to_the_frames_end`).
 
 ## 3. What is needed
 
@@ -118,7 +166,7 @@ What was tried on the bench that day: the gear changer's `eq uf2` and the copy o
 UF2 worked, and both sticks opened their channels and answered through the tool.
 The Garmin stick also heard an ANT device of type 0x23 (a bike light) on 2457 MHz.
 
-A complete run takes about 20 minutes (16 to 17 simulated, at 25 s a flash). It
+A result takes about 35 minutes: two runs of 17 (simulated, at 25 s a flash). Each
 flashes the strap ten times. The smoke test takes about 2 minutes.
 
 The nRF54L15 DK (J-Link `1057737173`, console last on COM11) can be the strap
@@ -147,7 +195,8 @@ For the nRF54L15 DK: `-b nrf54l15dk/nrf54l15/cpuapp`, and take `zephyr.hex`.
 One strap image per Bluetooth setting is enough: RD opens and closes at run
 time. `rd_bench.conf` lets page `0x4A` say how long the strap waits before it
 opens RD, which sets the phase; with 0 the strap behaves as shipped. It also adds
-`hrm status`, which gives the device number and whether Bluetooth advertises.
+`hrm status`, which gives the device number, whether Bluetooth advertises, how often
+it began to, and the uptime.
 Never put those options in a product.
 
 ## 5. Steps
@@ -174,7 +223,7 @@ Never put those options in a product.
    python -c "import serial,time; s=serial.Serial('COM14',115200,timeout=2); s.dtr=True; time.sleep(1); s.write(b'\r\nhrm status\r\n'); time.sleep(1); print(s.read(4000).decode(errors='replace'))"
    ```
 
-   Expect `hrm: device #N bluetooth none up ...`, N not 0. Then prove both ways
+   Expect `hrm: device #N bluetooth none starts 0 up ...`, N not 0. Then prove both ways
    back, and flash the same image again after each:
 
    ```powershell
@@ -184,39 +233,53 @@ Never put those options in a product.
 
    Each must bring the drive back. An error as the port vanishes is normal. If one
    does not, double-tap and stop: do not leave the board on that image. If both
-   work, flash `feather_ble.uf2` and do the same once more.
+   work, flash `feather_ble.uf2` and do the same once more. It should say
+   `bluetooth advertising starts 1`, and still 1 a minute later.
 5. **Rehearse without hardware**: `python tools\ant_two_master.py --dry-run`.
    Expect `starved ...: ble shipped`, `RESULT: FAIL`: the simulated strap has
    the fault of section 2.
 6. **Smoke test, then run.**
 
    ```powershell
-   $out = "build\img\two_master_$(Get-Date -Format yyyyMMdd_HHmm).json"
+   $out = "build\img\two_master_$(Get-Date -Format yyyyMMdd_HHmm)"
    $strap = '--strap-uf2','755972D7183A6183','--ant-image','build\img\feather_ant.uf2','--ble-image','build\img\feather_ble.uf2','--rd-port','COM5'
    python tools\ant_two_master.py @strap --smoke --out build\img\smoke.json
-   python tools\ant_two_master.py @strap --out $out
+   python tools\ant_two_master.py @strap --out "$out-1.json"
+   python tools\ant_two_master.py @strap --out "$out-2.json"
+   python tools\ant_two_master.py --report "$out-1.json" "$out-2.json"
    ```
 
-   The smoke test always ends `NOT VALID`, for want of requests. Look for: requests
-   acknowledged in the closed arms, RD heard in both `random` blocks, and a measured
-   phase 100 ms further on in `random` than in `shipped`.
+   The smoke test ends `NOT VALID`, for want of requests (or `FAIL`, if the strap
+   restarted). Look for: requests acknowledged in the closed arms, RD heard in both
+   `random` blocks, and a measured phase 100 ms further on in `random` than in
+   `shipped`.
 
-   Run the long one in the background; it needs no input. One line a block follows,
-   then the report. `$out` is rewritten after every block, so a run that stops keeps
-   what it measured. Exit code 0 is PASS, 1 FAIL or NOT VALID, 2 stopped early, 3
-   stopped early because a stick or a port went away. `$out.flash.log` and
-   `$out.console.log` hold the flash scripts' words and the strap's log.
+   Run the long ones in the background; they need no input. Each ends `NOT VALID`,
+   being half of a result. One line a block follows, then the report. The JSON is
+   rewritten after every block, so a run that stops keeps what it measured. Exit
+   code 0 is PASS, 1 FAIL or NOT VALID, 2 stopped early or refused by `--report`, 3
+   stopped early because a stick or a port went away. `<out>.flash.log` and
+   `<out>.console.log` hold the flash scripts' words and the strap's log.
+
+   `--report` takes the two runs of one result only. It refuses a smoke or dry run, a
+   run that stopped early, a third file, the same seed twice, and two runs with
+   different images, device number or set-up.
+
+   **A run that stopped early is done again whole, but look first why.** "The
+   strap's USB port is gone" is what a crash looks like: the image ends in the
+   bootloader (the drive `FTHR840BOOT` is there). That is a fault of the strap. Record
+   it, and do not run until one gets through. Keep every file, also of runs not used.
 7. **With the nRF54L15 DK as the strap** instead: save what it carries, use
    `--strap-jlink`, and put it back at the end.
 
    ```powershell
    .\scripts\flash_sim_jlink.ps1 -ReadbackPath build\img\l15_before.bin -Serial 1057737173
-   python tools\ant_two_master.py --strap-jlink 1057737173 --log-port COM11 --ant-image build\img\strap_ant.hex --ble-image build\img\strap_ble.hex --rd-port COM5 --out $out
+   python tools\ant_two_master.py --strap-jlink 1057737173 --log-port COM11 --ant-image build\img\strap_ant.hex --ble-image build\img\strap_ble.hex --rd-port COM5 --out "$out-1.json"
    .\scripts\flash_sim_jlink.ps1 -HexPath build\img\l15_before.bin -Serial 1057737173
    ```
 8. **Leave the Feather on `feather_ble.uf2`.** It can reboot itself. Going back to
    the gear changer image is the coordinating session's to ask for.
-9. **Record.** Copy the JSON and both logs to
+9. **Record.** Copy every JSON and its logs to
    `archive/benchmarks/<date>-two-masters-ble/`, write the result beside this
    page, update TODO.md, release your lock.
 
@@ -238,6 +301,10 @@ Never put those options in a product.
   it: nothing else says whether Bluetooth runs. The run stops there.
 - **Other heart-rate straps in the room** do no harm: both sticks listen for
   the strap's own number only.
+- **"Bluetooth on" is the strap's own word.** The tool asks for its state after each block,
+  and for the count of times advertising began, so a stop inside a block is seen once
+  advertising is back. Neither says that every advertising packet went out: MPSL may
+  give its air to ANT, and no board here listens for it.
 - **"heart rate silent"** or **"strap silent"** beside a block is a result, not a
   mishap (section 1).
 - The phase the tool measures comes from arrival times on two USB sticks, so it
