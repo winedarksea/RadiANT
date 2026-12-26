@@ -949,8 +949,8 @@ min_scenarios: 123
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
 # 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
 # 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
-# 2026-12-26 (wip/lr-2master): +6, radiant.api.booking and .held_past +3 each.
-min_testcases: 36293
+# 2026-12-26 (wip/lr-2master): +18, radiant.api.booking and .held_past +3 each, six radiant.gate scenarios +2 each.
+min_testcases: 36305
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1228,7 +1228,7 @@ min_cases.radiant.api: 221
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +3 (test_api.c: a 120 Hz master's slot after a burst, and its own burst's).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-# 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them expected failures).
+# 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them pin a known defect).
 min_cases.radiant.api.booking: 231
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
@@ -1346,7 +1346,8 @@ min_cases.radiant.api.bcast_replace: 226
 # +1 (item 7): the MPSL gate's lead and window ceiling against caps_presets.h.
 # 2026-11-24: raised to the observed count on 430562b (was 88).
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
-min_cases.radiant.gate: 109
+# 2026-12-26 (cassandra lr2g2, wip/lr-2master): +2 (a transmit and the bookings).
+min_cases.radiant.gate: 111
 # radiant.backend (ADR 0021): the backend completion path against register models.
 # 10 with the option-off preempted-arm cases (observed 45), 11 with the
 # staged-path sweep, 12 with the stale-denial-then-START case.
@@ -1608,7 +1609,8 @@ min_cases.radiant.backend.lp_e2: 60
 # 115 with EXTEND_FAILED leaving a staged request pending (as radiant.gate).
 # +1 (item 7): as radiant.gate.
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
-min_cases.radiant.gate.lp: 119
+# 2026-12-26 (cassandra lr2g2, wip/lr-2master): +2 (a transmit and the bookings).
+min_cases.radiant.gate.lp: 121
 # radiant.backend_cc26xx: the TI backend (radiant_radio_cc26xx.c) against a fake
 # RF driver and hal_ti's driverlib headers; 7 smoke + 11 arm-path + 20 terminal/abort cases.
 # 2026-11-20: 47 (third review), 50 with +3 HAL drift item 5 cases (requested t_sync on FAILED/DENIED/ABORTED).
@@ -2314,28 +2316,32 @@ min_cases.radiant.unit.mpsl_ext: 1813
 min_cases.radiant.unit.held_retry: 1814
 # radiant.api.held_past (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.api.booking with that option
 # and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
-# 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them expected failures).
+# 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them pin a known defect).
 min_cases.radiant.api.held_past: 233
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
-min_cases.radiant.gate.ext: 124
+# 2026-12-26 (cassandra lr2g2, wip/lr-2master): +2 (a transmit and the bookings).
+min_cases.radiant.gate.ext: 126
 # radiant.gate.txg (2026-12-20, bluefin ec7m, wip/ec-7m): radiant.gate.ext with
 # CONFIG_RADIANT_GATE_MPSL_TX_GROW on (observed 118): radiant.gate's cases less the two
 # that pin a transmit holding its whole follow-on from the request (104), test_gate_xt.c's
 # 15 less the 8 burst cases that start from such a grant (7), and test_gate_txg.c's 5.
 # 2026-12-22 (bluefin e9gf, wip/ec-9g): +1 (a refused tailed booking is placed again).
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +1 (a burst takes over its beacon's request).
-min_cases.radiant.gate.txg: 120
+# 2026-12-26 (cassandra lr2g2, wip/lr-2master): +2 (a transmit and the bookings).
+min_cases.radiant.gate.txg: 122
 
 # radiant.gate.slrx (2026-12-22, wip/ec-9x): radiant.gate.txg with the short lead for
 # tracked windows, and its two cases.
-min_cases.radiant.gate.slrx: 122
+# 2026-12-26 (cassandra lr2g2, wip/lr-2master): +2 (a transmit and the bookings).
+min_cases.radiant.gate.slrx: 124
 
 # radiant.gate.slrun (2026-12-23, wip/ec-11e): radiant.gate.txg with
 # CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=16.
-min_cases.radiant.gate.slrun: 120
+# 2026-12-26 (cassandra lr2g2, wip/lr-2master): +2 (a transmit and the bookings).
+min_cases.radiant.gate.slrun: 122
 
 # equipment.glue (2026-12-19, bluefin ec3d, EC plan 3d): apps/equipment's kernel-free
 # glue - the channel period per kind, the standby grid, burst assembly, the NVM

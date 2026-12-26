@@ -2046,7 +2046,9 @@ static int32_t fbk_match(uint8_t kind, radiant_time_t open, radiant_time_t close
 	return -1;
 }
 
-/* The booking whose air holds a transmit and its reply window, or -1. */
+/* The booking whose air holds a transmit and its reply window, or -1. Of either
+ * kind: gate_acquire() asks only that both are of the fixed class, and a booking
+ * always is (radiant.gate, test_d2_a_transmit_takes_a_tracked_windows_booking). */
 static int32_t fbk_match_air(radiant_time_t t, uint16_t follow_on_us)
 {
 	fbk_prune();
@@ -2689,13 +2691,16 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 		}
 	}
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
-	/* The strict arbiter with fake_radio_book_arbiter_tx(): a transmit
-	 * inside a booking's air is served by that booking or refused with it,
-	 * as gate_acquire() does; one that rides no held air either is a fresh
-	 * request too. */
+	/* The strict arbiter with fake_radio_book_arbiter_tx(), in
+	 * gate_acquire()'s order: a transmit that fits the air a grant still
+	 * holds rides it, whatever became of a booking of its own; else one
+	 * inside a booking's air is served by that booking or refused with it;
+	 * else it is a fresh request. */
+	const bool rides = lead_for(req->t_sync_at) != g.caps.min_arm_lead_us ||
+			   (g.held_tail_end != 0u && req->t_sync_at <= g.held_tail_end);
 	int32_t tx_bk = -1;
 
-	if (rc == RADIANT_RADIO_OK_RC && g.arb_tx && g.arb_tail_us != 0u) {
+	if (rc == RADIANT_RADIO_OK_RC && !rides && g.arb_tx && g.arb_tail_us != 0u) {
 		tx_bk = fbk_match_air(req->t_sync_at, req->follow_on_us);
 	}
 	if (tx_bk >= 0) {
@@ -2708,9 +2713,7 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 			g.held_hi = fbk_hi(g.bk[tx_bk].close, g.bk[tx_bk].follow_on_us);
 			g.bstats.hits++;
 		}
-	} else if (rc == RADIANT_RADIO_OK_RC && g.arb_tx && g.arb_tail_us != 0u &&
-	    lead_for(req->t_sync_at) == g.caps.min_arm_lead_us &&
-	    !(g.held_tail_end != 0u && req->t_sync_at <= g.held_tail_end)) {
+	} else if (rc == RADIANT_RADIO_OK_RC && !rides && g.arb_tx && g.arb_tail_us != 0u) {
 		bool taken = fbk_other_has(req->t_sync_at, req->t_sync_at,
 					   req->follow_on_us);
 

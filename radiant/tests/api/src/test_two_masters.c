@@ -235,29 +235,47 @@ ZTEST(api, test_two_masters_apart_are_both_served)
 }
 
 /*
- * KNOWN DEFECT (TODO.md, MPSL). The second master 3.9 ms behind: the scheduler
- * closes the first one's reply window 2076 us after its beacon to make room for
- * the second one's transmit, and the peer's frame comes at 2190 us. That
- * transmit is then refused, so its slot is lost as well. Expected to fail; when
- * it is fixed this case is reported as a failure, and the line above it goes.
+ * KNOWN DEFECT (TODO.md, MPSL), as it is today. The second master 1.5 to 4.0 ms
+ * behind: its transmit fits the air the first one's grant still holds, so it is
+ * sent, and the first one's reply window, due 1940 us after its beacon, never
+ * opens or closes before the peer's frame at 2190 us. Both masters send every
+ * slot and the first is deaf, as on the bench of 2026-12-11.
+ *
+ * A fix changes r.acked: some of the first master's frames have to be heard, at
+ * the price of some of the second one's slots.
  */
-ZTEST_EXPECT_FAIL(api, test_two_masters_close_the_first_hears_its_peer);
-ZTEST(api, test_two_masters_close_the_first_hears_its_peer)
+ZTEST(api, test_two_masters_close_the_first_is_deaf)
 {
-	struct tm_result r;
+	static const uint32_t off[] = {1500u, 3000u, 3900u};
+	struct tm_result      r;
 
-	tm_run(3900u, &r);
-	zassert_equal(TM_SLOTS / 2u, r.acked, "acknowledged %u of %u", r.acked, r.asked);
+	for (size_t i = 0u; i < ARRAY_SIZE(off); i++) {
+		tm_run(off[i], &r);
+		zassert_equal(TM_SLOTS, r.slots[0], "%u us: first sent %u", off[i], r.slots[0]);
+		zassert_equal(TM_SLOTS, r.slots[1], "%u us: second sent %u", off[i], r.slots[1]);
+		zassert_equal(TM_SLOTS / 2u, r.asked, "%u us: asked %u", off[i], r.asked);
+		zassert_equal(0u, r.acked, "%u us: acknowledged %u", off[i], r.acked);
+	}
 }
 
-/* KNOWN DEFECT, as above. Closer than about 5.8 ms, the second one's air lies in
- * the grant the first asks for, so all its slots are refused, every period. */
-ZTEST_EXPECT_FAIL(api, test_two_masters_close_the_second_sends);
-ZTEST(api, test_two_masters_close_the_second_sends)
+/*
+ * KNOWN DEFECT, as it is today. 4.5 to 5.7 ms behind, the second one's air is
+ * past what the first one's grant can serve and still inside what it asked for:
+ * MPSL refuses its request every period, and it is never sent.
+ *
+ * A fix changes r.slots[1], which should then be near TM_SLOTS, with r.acked
+ * still TM_SLOTS / 2.
+ */
+ZTEST(api, test_two_masters_close_the_second_is_never_sent)
 {
-	struct tm_result r;
+	static const uint32_t off[] = {4600u, 5600u};
+	struct tm_result      r;
 
-	tm_run(3000u, &r);
-	zassert_true(r.slots[1] != 0u, "the second master sent none of %u", TM_SLOTS);
+	for (size_t i = 0u; i < ARRAY_SIZE(off); i++) {
+		tm_run(off[i], &r);
+		zassert_equal(TM_SLOTS, r.slots[0], "%u us: first sent %u", off[i], r.slots[0]);
+		zassert_equal(0u, r.slots[1], "%u us: second sent %u", off[i], r.slots[1]);
+		zassert_equal(TM_SLOTS / 2u, r.acked, "%u us: acknowledged %u", off[i], r.acked);
+	}
 }
 #endif /* CONFIG_RADIANT_SCHED_BOOKING */
