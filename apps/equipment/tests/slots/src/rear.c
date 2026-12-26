@@ -2,7 +2,7 @@
 /*
  * The rear gear changer's own beacon, with the 0x22 leader beside it
  * (src/main.c, src/kind_shifting.c), as it leaves standby with a command for the
- * front.
+ * front, and as it goes back.
  *
  * A front that searches finds the rear by the first beacon it hears. When that
  * was still the page loaded in standby, the front listened at that place of the
@@ -16,9 +16,14 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <radiant/radiant_ant.h>
+
 #include "eq_app.h"
 #include "eq_fwd.h"
 #include "fake_radio.h"
+
+#define LDR_CH  2u              /* kind_shifting.c */
+#define STEP_US (EQ_GRID_EVERY * 8331u)
 
 int equipment_main(void);
 
@@ -136,4 +141,26 @@ ZTEST(eq_rear_slots, test_a_wake_begins_with_the_command)
 	TC_PRINT("of 60: %d just behind the leader, %d due already\n", behind, late);
 	zassert_true(late < 6);
 	zassert_true(behind > 0);
+}
+
+/* Every standby has the same slots, so the front and a display that listen to them
+ * hear no gap, and the leader keeps its distance from them. */
+ZTEST(eq_rear_slots, test_every_standby_keeps_the_same_slot)
+{
+	radiant_time_t t0 = 0u;
+
+	/* with no front the leader does not move out of the way: without it */
+	zassert_ok(radiant_ant_channel_close(LDR_CH));
+	for (int n = 0; n < 20; n++) {
+		radiant_time_t at;
+
+		wake();
+		run_us(1200000u + (uint32_t)n * 3700u);
+		at = beacon(radiant_radio_now())->t_sync_at;
+		if (n == 0) {
+			t0 = at;
+		}
+		zassert_equal((at - t0) % STEP_US, 0u, "standby %d: %u us from the first one's",
+			      n, (uint32_t)((at - t0) % STEP_US));
+	}
 }

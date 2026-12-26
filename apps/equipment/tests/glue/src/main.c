@@ -1425,6 +1425,47 @@ ZTEST(eq_glue, test_a_search_does_not_wait_for_the_own_slot)
 	zassert_false(g.pull_in, "for such a component only");
 }
 
+/* A gear changer whose member listens to its standby beacon (keeps_slot): each
+ * standby has the same slots, however long it was awake before, and awake the
+ * kept one is told apart too. */
+ZTEST(eq_glue, test_every_standby_keeps_the_same_slot)
+{
+	int64_t kept = -1;
+
+	start(RADIANT_ACT_PERIOD_STANDBY, 500);
+	g.keeps_slot = true;
+	rad.t0 = now + 8;
+	rad.at = 0;
+	rad.next = 0;
+	for (int round = 0; round < 40; round++) {
+		int seen = 0;
+
+		radiant_act_wake(&g.core, now, true);
+		radio_rate();
+		for (int i = 0; i < 90 + round || seen < 4; i++) {
+			bool is;
+
+			zassert_true(i < 400);
+			rad.at = rad.next;
+			rad.next += g.every;
+			now = slot_ms(rad.at);
+			radiant_act_advance(&g.core, now);
+			is = eq_glue_kept(&g, now);
+			(void)eq_glue_slot(&g, now, &(struct radiant_act_tx){ 0 });
+			radio_rate();
+			if (is) {
+				kept = kept < 0 ? rad.at % EQ_GRID_EVERY : kept;
+				zassert_equal(rad.at % EQ_GRID_EVERY, kept, "round %d", round);
+			}
+			if (rad.next - rad.at == EQ_GRID_EVERY) {
+				zassert_true(is, "round %d: standby at slot %d", round,
+					     (int)(rad.at % EQ_GRID_EVERY));
+				seen++;
+			}
+		}
+	}
+}
+
 /* Both in standby: a kept slot beside the coordinator's moves away once, any
  * other stays. */
 ZTEST(eq_glue, test_the_kept_slot_steps_aside_for_the_coordinators)

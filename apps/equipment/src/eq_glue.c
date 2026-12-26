@@ -112,6 +112,12 @@ static void count_slot(struct eq_glue *g, int64_t now)
 	g->pull_in = false;
 }
 
+bool eq_glue_kept(struct eq_glue *g, int64_t now)
+{
+	count_slot(g, now);
+	return g->phase == 0u;
+}
+
 bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
 {
 	bool have = false;
@@ -307,7 +313,7 @@ uint8_t eq_glue_every(struct eq_glue *g)
 	if (g->core.now < g->fast_until) {
 		return 1u;
 	}
-	if (!g->coordinator_elsewhere) {
+	if (!g->coordinator_elsewhere && !g->keeps_slot) {
 		return EQ_GRID_EVERY;
 	}
 	return g->pull_in ? 1u : g->thin;

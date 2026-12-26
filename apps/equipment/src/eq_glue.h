@@ -97,6 +97,9 @@ struct eq_glue {
 	uint8_t thin;          /* the divisor that leads back to slot 0 */
 	bool pull_in;          /* eq_glue_pull_in(), until the next slot */
 	int64_t slot_us;       /* that slot's time; 0 before the first */
+	/* The same for a component whose member listens to its standby beacon (the
+	 * gear changer's rear): the kind then calls eq_glue_kept() each slot. */
+	bool keeps_slot;
 	uint8_t late[8];       /* eq_glue_loaded() */
 	bool late_have;
 	int64_t late_t;
@@ -210,6 +213,9 @@ void eq_glue_step_aside(struct eq_glue *g, int64_t now);
  * EQ_GLUE_DEAF_MS may be deaf in just that slot. */
 #define EQ_GLUE_DEAF_MS     2000
 void eq_glue_step_away(struct eq_glue *g);
+/* A slot went by, on a component with keeps_slot, before anything is taken for
+ * the next one. True: it was the kept one, awake too. */
+bool eq_glue_kept(struct eq_glue *g, int64_t now);
 void eq_glue_set_every(struct eq_glue *g, uint8_t every);
 
 #if defined(CONFIG_EQUIPMENT_BATTERY)
