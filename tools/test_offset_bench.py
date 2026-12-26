@@ -19,10 +19,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import offset_bench as B  # noqa: E402
+import offset_stamps as T  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 SHA = "0123abcd"
-GOOD = B.invented_rows(random.Random(3), {"hit": 0.4}, {})
+GOOD = B.invented_rows(random.Random(3), {}, {})
 
 
 def rows():
@@ -111,6 +112,53 @@ class Reading(unittest.TestCase):
         shell.s, shell.log, shell.label = Port(), io.BytesIO(), None
         self.assertIn("12 broadcasts", shell.ask("eq gear heard", 0.5, B.HEARD.search))
         self.assertEqual(shell.label, ("on", "d", SHA))
+
+
+class Stamps(unittest.TestCase):
+    """The arithmetic of offset_stamps.py on invented receive times."""
+
+    def ticks(self, device=None, ppm=0.0, seconds=12.0, start=0.0, lost=0.1, seed=1):
+        rng, delays = random.Random(seed), T.pattern(device, 5) if device else T.FLAT
+        period = T.SLOT_US * (1 - ppm * 1e-6)
+        return [round((start + k * period + delays[k % 30] + rng.gauss(0, 12)) / T.US)
+                for k in range(int(seconds * 120)) if rng.random() > lost]
+
+    def test_a_pattern_is_known_from_an_even_beat_and_from_another(self):
+        for ppm in (0.0, 27.5, 147.6, 251.0, -60.0):
+            moved, even = self.ticks(20431, ppm), self.ticks(None, ppm)
+            fault, grid, _ = T.judge(moved, 20431, 5, True)
+            self.assertIsNone(fault)
+            self.assertAlmostEqual(grid.early_ppm, ppm, delta=1.0)
+            self.assertIn("evenly", T.judge(moved, 20431, 5, False)[0])
+            self.assertIn("pattern", T.judge(moved, 20432, 5, True)[0])
+            self.assertIn("pattern", T.judge(even, 20431, 5, True)[0])
+            self.assertIsNone(T.judge(even, 20431, 5, False)[0])
+        self.assertIn("only", T.judge(self.ticks(20431, seconds=1), 20431, 5, True)[0])
+
+    def test_where_one_grid_lies_against_the_other(self):
+        for first in (-4000.0, -200.0, 300.0, 4100.0):
+            a = T.fit(self.ticks(20431, 20.0), T.pattern(20431, 5))
+            # A whole number of beacons later, at another place of its pattern.
+            b = T.fit(self.ticks(30003, start=first + 7 * T.SLOT_US, seed=2), T.pattern(30003, 5))
+            rate = T.slide(a, b)
+            self.assertAlmostEqual(rate, 20.0, delta=1.0)
+            self.assertAlmostEqual(T.wrap(T.phase(a, b, a.middle) - first
+                                          - rate * a.middle / 1e6), 0.0, delta=8.0)
+
+    def test_one_second_is_enough_when_the_rate_is_known(self):
+        whole = T.fit(self.ticks(20431, 20.0), T.pattern(20431, 5))
+        part = T.fit(self.ticks(20431, 20.0, seconds=1.0, start=0.0, seed=5), T.pattern(20431, 5),
+                     period=whole.period)
+        self.assertLess(abs(T.phase(whole, part, part.middle)), 10)
+
+    def test_a_press_that_meets_the_neighbour(self):
+        times = [0.0, 1.4, 2.8, 4.2]
+        self.assertEqual(T.meeting(-280.0, 100.0, times, 0.25), 2)      # 0 us at 2.8 s
+        self.assertEqual(T.meeting(280.0, -100.0, times, 0.25), 2)
+        self.assertEqual(T.meeting(T.SLOT_US - 140.0, 100.0, times, 0.25), 1)   # the next beacon
+        self.assertIsNone(T.meeting(1000.0, 100.0, times, 0.25))
+        self.assertIsNone(T.meeting(110.0, 100.0, [0.0], 0.25))         # over in 0.1 s
+        self.assertEqual(T.meeting(110.0, -100.0, [0.0], 0.25), 0)      # it has just begun
 
 
 class Counting(unittest.TestCase):
@@ -218,15 +266,17 @@ class Boards(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertTrue(says(lines, "look: the console of the lever went away with the on code"))
 
-    def test_the_neighbours_offset_stays_off(self):
+    def test_the_neighbours_offset_is_as_ours(self):
         """The real shell refuses `act offset` while the channel is closed (rc 21), and then
         keeps the setting for the next start."""
-        rig = B.FakeRig()
-        rig.prepare("on", "d")
-        self.assertFalse(rig.near_offset(True))
-        self.assertFalse(rig.neighbour(True))       # it runs, with its offset on: told
-        self.assertTrue(rig.near_offset(False))
-        self.assertTrue(rig.neighbour(True))
+        for code in B.CODES:
+            rig = B.FakeRig()
+            rig.prepare(code, "d")
+            self.assertEqual(rig.spike.offset, code == "on")
+            self.assertFalse(rig.near_offset(code != "on"))
+            self.assertFalse(rig.neighbour(True))       # it runs, and not as ours: told
+            self.assertTrue(rig.near_offset(code == "on"))
+            self.assertTrue(rig.neighbour(True))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(B.near(None, rig), 0)
         self.assertNotIn("WRONG", out.getvalue())
@@ -234,24 +284,54 @@ class Boards(unittest.TestCase):
         self.assertEqual({r["invalid"] for r in rs if r["row"] == "segment"}, {None})
         self.assertFalse(rig.spike.offset)
 
-    def test_an_offset_that_does_nothing_is_not_passed(self):
-        dud = {"dud": True}
-        code, lines = B.judge(B.fake_rows(on=dud))
-        self.assertEqual(code, 3)
-        self.assertEqual(sum(x.startswith("NOT SHOWN: beside") for x in lines), 2)
+    def test_an_offset_that_does_nothing_is_refused(self):
+        for fault in ("dud", "flat"):       # as the old code; or the exact rate and no pattern
+            with self.assertRaisesRegex(B.Stop, "no proof on the air: the rear: it does not send "
+                                                "the pattern"):
+                B.fake_rows(blocks=[0, 1], on={fault: True})
+        # The proof is what catches the first: the neighbour's pattern is enough to end the
+        # collisions. The second is caught by the presses too.
+        self.assertEqual(B.judge(B.fake_rows(on={"dud": True, "blind": True}))[0], 0)
 
-        def both(rig, on):      # as it was: the neighbour's offset on in the "on" blocks too
-            if on:
-                rig.spike.offset = rig.code == "on"
-            return rig.near_took(f"act master {'on' if on else 'off'}", "rc 0")
-        with unittest.mock.patch.object(B.FakeRig, "neighbour", both):
-            self.assertEqual(B.judge(B.fake_rows(on=dud))[0], 0)    # the same dud passed
+    def test_a_pattern_in_the_old_image_is_refused(self):
+        def tune(rig, really=B.FakeRig.tune):
+            really(rig)
+            rig.grid["rear"] = (rig.grid["rear"][0], T.pattern(rig.devices["rear"], 5))
+        with unittest.mock.patch.object(B.FakeRig, "tune", tune), \
+                self.assertRaisesRegex(B.Stop, "the rear: it does not send evenly"):
+            B.fake_rows(blocks=[0])
 
-    def test_the_two_never_meet(self):
-        code, lines = B.judge(B.fake_rows(off={"hit": 0}, on={"hit": 0}))
+    def test_the_press_that_met_the_neighbour(self):
+        """Whatever the rates do: with the old code it is lost or late, with the new one not."""
+        for ppm, plain in ((20, 120), (20, 0), (-30, 240)):
+            rs = B.fake_rows(blocks=[0, 1], ppm=ppm, plain=plain)
+            for code in B.CODES:
+                near = [r for r in segments(rs, code) if r["near"]]
+                met = [p for r in near for p in r["presses"] if p.get("met")]
+                self.assertEqual({r["invalid"] for r in near}, {None})
+                self.assertGreater(len(met), 2)
+                for p in met:
+                    self.assertEqual(p["ran"] == 0 or p["ms"] > 200, code == "off", (ppm, plain, p))
+
+    def test_grids_that_do_not_end_where_they_should(self):
+        rig, out = B.FakeRig(), []
+        runner = B.Runner(rig, out.append, lambda _: None)
+        watch = rig.watch
+
+        def bump():             # the neighbour's beacons jump by 0.5 ms while the presses run
+            watch()
+            rig.start["near"] += 0.0005
+        rig.watch = bump
+        runner.block(0, 1)
+        self.assertEqual({r["invalid"] for r in out if r["row"] == "segment" and r["place"]},
+                         {"the two grids did not end where they should"})
+
+    def test_a_neighbour_too_weak_to_cover(self):
+        weak = {"weak": True}
+        code, lines = B.judge(B.fake_rows(off=weak, on=weak))
         self.assertEqual(code, 2)
-        self.assertTrue(says(lines, "NOT MEASURED: the two gear changers hardly ever met"))
-        code, lines = B.judge(B.fake_rows(off={"hit": 0}, on={"hit": 0, "lose": 0.1}))
+        self.assertTrue(says(lines, "NOT MEASURED: direct: the neighbour does not cover the rear"))
+        code, lines = B.judge(B.fake_rows(off=weak, on={**weak, "lose": 0.1}))
         self.assertEqual(code, 1)       # harm that needs no neighbour is a FAIL all the same
 
     def test_bluetooth_that_does_not_advertise(self):
@@ -260,7 +340,7 @@ class Boards(unittest.TestCase):
 
     def test_a_neighbour_that_ignores_its_command(self):
         rs = B.fake_rows(blocks=[0], off={"stuck": True})
-        self.assertEqual({r["invalid"] for r in segments(rs, "off")},
+        self.assertEqual({r["invalid"] for r in segments(rs, "off")[1:]},
                          {"the neighbour did not take its command"})
 
     def test_a_gear_that_cannot_be_read_is_told(self):
@@ -414,7 +494,7 @@ class Judging(unittest.TestCase):
     def test_displays(self):
         rs = rows()
         for s in segments(rs, "on"):
-            s["displays"]["rear"][0] -= 4
+            s["displays"]["front"][0] -= 8
         self.check(rs, 1, ["missed"])
         rs = rows()
         for s in segments(rs, "on")[::4]:
@@ -423,11 +503,41 @@ class Judging(unittest.TestCase):
 
     def test_the_offset_does_not_help(self):
         rs = rows()
-        old, new = segments(rs, "off"), segments(rs, "on")
-        for a, b in zip(old, new):
-            b["presses"], b["covered"] = copy.deepcopy(a["presses"]), copy.deepcopy(a["covered"])
+        for a, b in zip(segments(rs, "off"), segments(rs, "on")):
+            b["presses"], b["displays"] = copy.deepcopy(a["presses"]), copy.deepcopy(a["displays"])
         lines = self.check(rs, 3)
-        self.assertEqual(sum(x.startswith("NOT SHOWN: beside") for x in lines), 2)
+        self.assertEqual(sum(x.startswith("NOT SHOWN: ") and "of the shifts sent" in x
+                             for x in lines), 3)
+
+    def test_help_on_one_radio_only(self):
+        rs = rows()
+        for a, b in zip(segments(rs, "off"), segments(rs, "on")):
+            if a["radio"] == "m":
+                b["presses"] = copy.deepcopy(a["presses"])
+        self.assertTrue(says(self.check(rs, 3), "NOT SHOWN: mpsl: of the shifts sent"))
+
+    def test_the_rate_alone_is_no_help(self):
+        """Both without a pattern. However fast they slide, what becomes of the press that meets
+        the neighbour stays the same."""
+        for off, on in ((140.0, 20.0), (20.0, 140.0), (20.0, 260.0)):
+            rs = B.invented_rows(random.Random(5), {"rate": off}, {"rate": on, "pattern": False})
+            code, lines = B.judge(rs)
+            self.assertIn(code, (1, 3))
+            self.assertFalse(any(x.startswith("PASS") and "of the shifts sent" in x for x in lines))
+
+    def test_no_proof_on_the_air(self):
+        for spoil in (lambda a: a["boards"]["rear"].update(fault="it does not send evenly"),
+                      lambda a: a["boards"].pop("near"), lambda a: a.update(block=99)):
+            rs = rows()
+            spoil(next(r for r in rs if r["row"] == "air" and r["block"] == 5))
+            self.assertTrue(says(self.check(rs, 2), "block 6 has no proof on the air"))
+
+    def test_too_few_met(self):
+        rs = rows()
+        for s in segments(rs, "on")[:36]:
+            for p in s["presses"]:
+                p.pop("met", None)
+        self.assertTrue(says(self.check(rs, 2), "direct: too few presses met the neighbour"))
 
     def test_restart_in_a_block_that_was_done_again(self):
         rs = rows()

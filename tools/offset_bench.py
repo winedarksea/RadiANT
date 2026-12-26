@@ -13,19 +13,26 @@ bench: off against on, with a neighbour's gear changer on the same frequency and
 
 The boards: a rear gear changer (Feather), a front one that follows it (Pro Micro), a
 lever (nRF54L15 DK), a neighbour's gear changer (nRF5340 DK, network core: a bare 120 Hz
-master, archive/spikes/act_latency, whose own offset stays off with both codes) and a
-Garmin stick as a 4 Hz display on the rear and on the front. DIR is what scripts/build_offset_bench.ps1 made.
+master, archive/spikes/act_latency) and a Garmin stick: a 4 Hz display on the rear and on
+the front, and between them the clock that says when the two fast ones send. DIR is what
+scripts/build_offset_bench.ps1 made.
+
+The neighbour's offset is on when ours is, and off when ours is: two bicycles with the new
+firmware against two with the old. Its pattern alone would end the collisions
+(2026-12-18, arm 3), so each block first proves on the air that OUR gear changer sends the
+pattern of its number, or none. No proof, no result.
 
 `run` flashes the boards itself, in the order of ORDER, and goes on where the file ends:
-after a stop, start it again with the same --out. Every block of 10 segments restarts the
-neighbour at a random moment for each segment, since two equal beacon rates keep the place
-they start with: the segment is the sample, not the press. The two blocks of a pair, one
-of each code, get the same presses at the same times beside the same neighbour.
+after a stop, start it again with the same --out. For each segment beside it the neighbour
+is started again and again, until the stick says that the two grids will lie on one another
+while a press is due: left to chance that is rare. Then the question is what becomes of
+that press. How long the two stay so depends on their rates, which the offset changes too;
+what becomes of one press in that time does not.
 
 Exit code of `judge`: 0 when all limits are met, 1 when one is not, 2 when too little was
-measured to say or the two gear changers never met, 3 when no limit is broken but one was
-not shown to hold: the offset was not seen to help, or it doubled a shift or two. `run` ends with 0 when all blocks are
-there, 2 when it stopped early.
+measured to say or the neighbour did not cover the rear, 3 when no limit is broken but one
+was not shown to hold: the offset was not seen to help, or it doubled a shift or two. `run`
+ends with 0 when all blocks are there, 2 when it stopped early.
 
 The limits, their reasons and the bench steps:
 docs/evidence/bench/2026-12-26-timing-offset-runbook.md
@@ -34,7 +41,9 @@ docs/evidence/bench/2026-12-26-timing-offset-runbook.md
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import math
 import os
@@ -46,19 +55,33 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import offset_stamps as stamps  # noqa: E402
+from gen_fast_offset_vectors import FRAME_US, SLOTS, pattern  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 
 # ── Fixed before the first run ───────────────────────────────────────────────
 
-VERSION = 1
+VERSION = 2
 RADIOS = {"d": "direct", "m": "mpsl"}
 CODES = ("off", "on")
 ORDER = [(r, c) for r in RADIOS for c in ("off", "on", "on", "off", "off", "on", "on", "off")]
-SEGMENTS = {"near": 6, "alone": 4}      # of each block
+SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
 GAP_S = (1.30, 1.50)                    # from press to press
-RESTART_S = 0.25                        # the neighbour starts within this time
-SETTLE_S = 2.0
+RESTART_S = 0.02                        # the neighbour starts within this time: two beacons
+SETTLE_S = 3.0                          # from the end of a scan to the first press
+AIR_S = 12.0                            # the proof of the pattern, before each block
+SCAN_S = 1.0                            # where the two grids lie: good to about 5 us
+LEAST = 40                              # beacons of each in that second, or it is not known
+TRIES = 60                              # starts of the neighbour for one segment
+LEFT_S = 0.25                           # a press that meets the neighbour has so long to go
+#                                         in it, at least: far over what counts as late here
+AWAY_US = 100.0                         # the two may lie so far from where they should
+TRANSMISSION = 5
+NEAR_DEVICE = 30003
 PAIR_S = 45 * 60                        # the two blocks of a pair start within this time
 MAX_INVALID = 0.05                      # of the presses of each code, on each radio
 MAX_BROKEN = 2                          # blocks that broke off
@@ -68,11 +91,15 @@ SLIP_MS = 100.0                         # a press sent later than this was not a
 P95_MS = 3.0                            # the plan's
 POINTS = 0.5                            # the plan's
 MORE_P = 0.01                           # worse: so much worse by chance at most this often
-FEWER_P = 0.05                          # better: the same
+FEWER_P = 0.05                          # doubled: the same
+HELPS_P = 0.01                          # better beside the neighbour: the same
+HELPS = 0.25                            # and at most this share of what the old code has
 LATE_MS = {"rear": 50.0, "front": 150.0}    # after the P95 of the old code alone
 SENSE_MS = 12.0                         # a delay of this much has to break the P95 limit
-MIN_MET = 5                             # segments of the old code in which the two met: with
-#                                         fewer, no result could show help (1 in 2^4 by chance)
+MIN_MET = 8                             # of 16: presses of each code on each radio that met
+#                                         the neighbour
+MIN_COVER = 0.5                         # of those with the old code, lost or late: with fewer
+#                                         the neighbour does not cover the rear
 DEAF = 0.5                              # of 120 frames a second: under it the rear is covered
 SLOTS_S = 32768 / 273
 DISPLAY_S = 32768 / 8190
@@ -88,17 +115,15 @@ LIMITS = {
     "missed": "displays: missed frames no more than 0.5 points worse, by more than chance",
     "track": "displays: no more losses of track over both, by more than chance",
     "restart": "no board restarts with the new code",
-    "helps": "beside the neighbour fewer shifts are lost or late than with the old code, by "
-             "more than chance (both radios together)",
-    "covered": "beside the neighbour the front misses the rear's beacons for less time, by "
-               "more than chance (both radios together)",
+    "helps": "of the shifts sent while the two grids lie on one another, at most a quarter as "
+             "many are lost or late, by more than chance",
 }
 
 # What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook.
 PASS_MISSES = (
     "It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run "
-    "fails 18 %, of those 4 ms later 60 %, of those whose displays miss 1 point more frames "
-    "46 %. Nor does it show that the pattern is what helps.")
+    "fails 30 %, of those 4 ms later 63 %, of those whose displays miss 1 point more frames "
+    "53 %. Nor does it show that our offset would do alone: the neighbour had one too.")
 
 BOARDS = ("rear", "front", "lever", "near")
 
@@ -163,8 +188,7 @@ def block_plan(seed, n):
         for w in who:
             presses.append((round(t, 4), w, rng.choice((1, -1))))
             t += rng.uniform(*GAP_S)
-        out.append({"near": kind == "near", "wait": round(rng.uniform(0, RESTART_S), 4),
-                    "presses": presses, "length": round(t, 4)})
+        out.append({"near": kind == "near", "presses": presses, "length": round(t, 4)})
     return out
 
 
@@ -219,11 +243,13 @@ class Runner:
     """rig: now(), sleep(s), prepare(code, radio) -> boards it flashed, labels(), look(who),
     heard(), uptime(board) in ms, lever_presses(), press(control), neighbour(on)
     (whether it said so), neighbour_sent(), displays() -> {who: (heard, losses of track)},
-    ready(): the rear is awake and the front in its group, advertises(who)."""
+    ready(): the rear is awake and the front in its group, advertises(who), devices: the
+    device number of each. The stick does one of two things: scan(seconds) -> {who: ticks}
+    of rear and near, or, from watch() on, the two displays."""
 
     def __init__(self, rig, put, say=print):
         self.rig, self.put, self.say = rig, put, say
-        self.boots, self.partial = {}, []
+        self.boots, self.partial, self.grids = {}, [], {}
 
     def restarts(self):
         """Boards that began again since the last look: the moment of their start moved."""
@@ -252,8 +278,10 @@ class Runner:
                   "version": VERSION, "at": time.time(), "commit": labels["rear"][2],
                   "labels": {b: ".".join(v) for b, v in labels.items()}})
         early = self.restarts()     # since the last block, or since they were flashed
+        self.rng = random.Random(seed * 1000 + n)
         self.warm_up()
         self.bluetooth(radio)
+        self.air(n)
         for i, seg in enumerate(block_plan(seed, n)):
             row = self.segment(seg)
             row["restart"] = early + row["restart"]
@@ -263,10 +291,89 @@ class Runner:
             lost = sum(p["ran"] == 0 for p in row["presses"] if not p["invalid"])
             self.say(f"  {RADIOS[radio]} {code} block {n + 1}/{len(ORDER)} segment {i + 1} "
                      f"{'near ' if seg['near'] else 'alone'} lost {lost} of {len(row['presses'])}"
+                     + self.told(row)
                      + (f" RESTART {row['restart']}" if row["restart"] else "")
                      + (f" INVALID {row['invalid']}" if row["invalid"] else ""))
         self.bluetooth(radio)
         self.put({"row": "end", "block": n})
+
+    @staticmethod
+    def told(row):
+        if not row["near"]:
+            return ""
+        at = next((p for p in row["presses"] if p.get("met")), None)
+        return f", {row['place'] and row['place']['tries']} starts, " + (
+            "no press met it" if at is None else "the press that met it: " +
+            ("lost" if at["ran"] == 0 else f"{at['ms']} ms"))
+
+    def air(self, n):
+        """The proof, before any press of the block counts: does each of the two send the
+        pattern of its number, or none with the old code? And how fast do they slide?"""
+        want = self.code == "on"
+        for _ in range(8):
+            took = self.start_near()
+            got = self.rig.scan(AIR_S)
+            # Even beacons that lie on one another hide one of the two: start it again.
+            if took and min(map(len, got.values())) > 0.6 * AIR_S * SLOTS_S:
+                break
+        if not took:
+            raise Stop("the neighbour does not take its command")
+        row = {"row": "air", "block": n, "boards": {}}
+        for who, ticks in got.items():
+            fault, grid, text = stamps.judge(ticks, self.rig.devices[who], TRANSMISSION, want)
+            row["boards"][who] = {"fault": fault, "said": text,
+                                  "ppm": grid and round(grid.early_ppm, 1)}
+            self.grids[who] = grid
+        bad = [f"the {w}: {b['fault']} ({b['said']})" for w, b in row["boards"].items()
+               if b["fault"]]
+        row["slide"] = None if bad else round(stamps.slide(*self.both()), 2)
+        self.put(row)
+        if bad:
+            raise Stop("no proof on the air: " + "; ".join(bad))
+        self.say(f"  on the air: {row['boards']['rear']['said']}; the neighbour slides by "
+                 f"{row['slide']} us a second")
+
+    def both(self):
+        return self.grids["rear"], self.grids["near"]
+
+    def start_near(self):
+        took = self.rig.neighbour(False)
+        self.rig.sleep(self.rng.uniform(0, RESTART_S))
+        return self.rig.neighbour(True) and took
+
+    def place(self):
+        """(how long after the rear's beacon the neighbour's is due, at this moment), without
+        their patterns; or None where only one of the two is heard."""
+        got = self.rig.scan(SCAN_S)
+        at, now = {}, self.rig.now() - SCAN_S / 2
+        if min(map(len, got.values())) < LEAST:
+            return None, now
+        for who, ticks in got.items():
+            delays = pattern(self.rig.devices[who], TRANSMISSION) if self.code == "on" else (
+                stamps.FLAT)
+            at[who] = stamps.fit(ticks, delays, period=self.grids[who].period)
+            if at[who].rms > stamps.FITS_US:
+                return None, now
+        return stamps.phase(at["rear"], at["near"], at["rear"].middle), now
+
+    def approach(self, seg):
+        """Start the neighbour until a press of this segment will meet it. Both codes by the
+        same rule. (it did as told, where the two grids lie at `begin`)"""
+        rate = stamps.slide(*self.both())
+        for n in range(1, TRIES + 1):
+            took = self.start_near()
+            phase, now = self.place()
+            if not took:
+                return False, None
+            if phase is None:
+                continue
+            begin = now + SCAN_S / 2 + SETTLE_S
+            first = stamps.wrap(phase + rate * (begin - now))
+            if stamps.meeting(first, rate, [p[0] for p in seg["presses"]], LEFT_S) is not None:
+                break
+        else:
+            return took, None
+        return took, {"begin": begin, "phase": round(first, 1), "rate": round(rate, 2), "tries": n}
 
     def bluetooth(self, radio):
         """Beside Bluetooth, or not, as the block's name says: before and after the block."""
@@ -282,6 +389,7 @@ class Runner:
         presses are not counted. Both gear changers have to run one, and then the displays
         have to follow both."""
         self.rig.neighbour(False)
+        self.rig.watch()
         if not self.rig.ready():
             raise Stop("the rear is not awake, or the front is not in its group")
         todo, tries = ["rear", "front"], 0
@@ -310,14 +418,17 @@ class Runner:
 
     def segment(self, seg):
         rig = self.rig
-        took = rig.neighbour(False)
-        rig.sleep(seg["wait"])
         if seg["near"]:
-            took = rig.neighbour(True) and took
-        rig.sleep(SETTLE_S)
+            took, place = self.approach(seg)
+        else:
+            took, place = rig.neighbour(False), None
+        begin = place["begin"] if place else rig.now() + SETTLE_S
+        rig.watch()
+        rig.sleep(begin - 1.0 - rig.now())
         restart, why = self.restarts(), None
         lever, sent, shown = rig.lever_presses(), rig.neighbour_sent(), rig.displays()
         state = {w: rig.look(w) for w in PRESSES}
+        rig.sleep(begin - rig.now())
         heard, at = rig.heard(), rig.now()
         t0 = began = rig.now()
         rows, covered = self.partial, []
@@ -332,6 +443,7 @@ class Runner:
             else:
                 pressed = rig.now()
                 row["slip"] = round(1000 * (pressed - t0 - t), 1)
+                row["at"] = round(pressed - begin, 4)
                 rig.press(control(who, way, state[who]))
                 while rig.now() < end and row["ms"] is None:
                     g = rig.look(who)
@@ -371,7 +483,22 @@ class Runner:
             why = "the neighbour did not send at 120 Hz"
         elif not seg["near"] and sent2 != sent:
             why = "the neighbour was not silent"
-        return {"near": seg["near"], "presses": rows, "covered": covered, "restart": restart,
+        if place:
+            sent = [i for i, r in enumerate(rows) if "at" in r]
+            met = stamps.meeting(place["phase"], place["rate"], [rows[i]["at"] for i in sent],
+                                 LEFT_S)
+            if met is not None:
+                rows[sent[met]]["met"] = True
+            after, now = self.place()
+            due = stamps.wrap(place["phase"] + place["rate"] * (now - begin))
+            # Only one of two even ones is heard while they lie on one another.
+            if why is None and (abs(due) > FRAME_US + AWAY_US if after is None else
+                                abs(stamps.wrap(after - due)) > AWAY_US):
+                why = "the two grids did not end where they should"
+            place = {**{k: v for k, v in place.items() if k != "begin"},
+                     "due": round(due, 1), "after": after and round(after, 1)}
+        return {"near": seg["near"], "place": place, "presses": rows, "covered": covered,
+                "restart": restart,
                 "displays": {w: [shown2[w][0] - shown[w][0], round(secs * DISPLAY_S),
                                  shown2[w][1] - shown[w][1]] for w in shown},
                 "invalid": why, "seconds": round(secs, 1)}
@@ -393,8 +520,10 @@ def split(rows):
         if r["row"] == "block":
             broke()
             now = {"n": r["block"], "code": r["code"], "radio": r["radio"], "head": r,
-                   "segments": []}
+                   "segments": [], "air": None}
             why = None
+        elif now is not None and r["row"] == "air" and r["block"] == now["n"]:
+            now["air"] = r
         elif now is not None and r["row"] == "segment" and r["block"] == now["n"]:
             now["segments"].append(r)
         elif now is not None and r["row"] == "end" and r["block"] == now["n"]:
@@ -496,17 +625,27 @@ def deaf(seg):
     return sum(got < DEAF * want for got, want in seg["covered"])
 
 
-def met(pairs):
-    """In how many segments the old code collided: of the stretches between two presses, at
-    least two in which the front heard under half of the rear's beacons."""
-    return sum(old["near"] and deaf(old) > 1 for old, _ in pairs)
+def met(pairs, side):
+    """The presses sent while the two grids lay on one another, at most one of a segment. How
+    many more a segment has there depends on how slowly the two slide, and so on their rates.
+    What becomes of one does not: it has LEFT_S and more to go."""
+    return [p for pair in pairs for p in pair[side]["presses"] if p.get("met")]
 
 
-def display(seg, i):
-    """i = 1: frames missed, 2: losses of track; over both displays."""
+def so_many(a, m, b, n):
+    """How often at most b of n are bad, when a + b of m + n are and either code may as well
+    have each (Fisher's exact test, one side)."""
+    return sum(math.comb(n, k) * math.comb(m, a + b - k) for k in range(max(0, a + b - m), b + 1)
+               ) / math.comb(m + n, a + b)
+
+
+def display(seg, i, clear=False):
+    """i = 1: frames missed, 2: losses of track; over both displays. `clear`: without the
+    rear's beside the neighbour, which covers its beacons too."""
+    of = [d for w, d in seg["displays"].items() if not (clear and seg["near"] and w == "rear")]
     if i == 1:
-        return sum(max(0, want - got) for got, want, _ in seg["displays"].values())
-    return sum(d[2] for d in seg["displays"].values())
+        return sum(max(0, want - got) for got, want, _ in of)
+    return sum(d[2] for d in of)
 
 
 def diffs(pairs, value):
@@ -571,6 +710,12 @@ def not_measured(rows, done, notes, twice):
         if starts[n + 1] - starts[n] > PAIR_S:
             out.append(f"blocks {n + 1} and {n + 2} started over {PAIR_S // 60} minutes apart")
     for n, b in done.items():
+        air = (b["air"] or {}).get("boards", {})
+        fault = [f"{w}: {air[w]['fault'] if w in air else 'not looked at'}"
+                 for w in ("rear", "near") if air.get(w, {"fault": 1})["fault"]]
+        if fault:
+            out.append(f"block {n + 1} has no proof on the air of what its boards send ("
+                       + ", ".join(fault) + ")")
         want = [(s["near"], [p[1] for p in s["presses"]])
                 for s in block_plan(b["head"]["seed"], n)]
         if [(s["near"], [p["who"] for p in s["presses"]]) for s in b["segments"]] != want:
@@ -649,6 +794,15 @@ def judge(rows):
         return 2, lines
 
     results, groups = [], []
+    for radio, name in RADIOS.items():
+        for code in CODES:
+            airs = [b["air"] for b in done.values() if (b["radio"], b["code"]) == (radio, code)]
+            slid = [a["slide"] for a in airs]
+            early = [a["boards"]["rear"]["ppm"] for a in airs]
+            lines.append(f"{name} {code:3}: on the air the rear sent "
+                         f"{'its pattern' if code == 'on' else 'evenly'}, {min(early):+.1f} to "
+                         f"{max(early):+.1f} ppm fast; the neighbour slid past it by "
+                         f"{min(slid):+.1f} to {max(slid):+.1f} us a second")
 
     def limit(name, ok, note, where=""):
         word = ok if isinstance(ok, str) else "PASS" if ok else "FAIL"
@@ -709,38 +863,40 @@ def judge(rows):
             "it could not have failed" if more is None else f"{more} ms more would fail"), where)
         no_more("late", lambda s: count(s, late))
         no_more("forwarded", lambda s: count(s, bad, "front"))
-        def where_from(i):
-            """The neighbour covers a display's frames with either code: say where it was."""
-            a, b, _ = compare(alone, lambda s: display(s, i))
-            return f"; no neighbour: old {a}, new {b}"
-        a, b, p = compare(pairs, lambda s: display(s, 1))
-        frames = [sum(d[1] for pair in pairs for d in pair[side]["displays"].values())
-                  for side in (0, 1)]
-        points = 100 * (b / frames[1] - a / frames[0])
-        limit("missed", points <= POINTS or p > MORE_P, f"{points:+.2f} points, by chance {p:.3f}"
-              + where_from(1), where)
-        a, b, p = compare(pairs, lambda s: display(s, 2))
-        limit("track", b <= a or p > MORE_P, f"old {a}, new {b}, by chance {p:.3f}"
-              + where_from(2), where)
+        # The old code loses what the neighbour covers, and that would hide a loss elsewhere.
+        for i, what in ((1, "missed"), (2, "track")):
+            said, ok = [], True
+            for clear in (False, True):
+                a, b, p = compare(pairs, lambda s, i=i, c=clear: display(s, i, c))
+                frames = [sum(d[1] for pair in pairs for w, d in pair[side]["displays"].items()
+                              if not (clear and pair[side]["near"] and w == "rear"))
+                          for side in (0, 1)]
+                points = 100 * (b / frames[1] - a / frames[0])
+                ok = ok and (p > MORE_P or (points <= POINTS if i == 1 else b <= a))
+                said.append(f"{'clear of the neighbour' if clear else 'all'}: old {a}, new {b}"
+                            + (f", {points:+.2f} points" if i == 1 else "")
+                            + f", by chance {p:.3f}")
+            limit(what, ok, "; ".join(said), where)
     limit("restart", not new_crashed, "from every row of the file")
 
-    near = [p for p in groups[-1][1] if p[0]["near"]]
-
-    def better(name, value):
-        a, b, more = compare(near, value)
-        fewer = chance([-d for d in diffs(near, value)])
-        limit(name, "PASS" if b < a and fewer <= FEWER_P else
-              "FAIL" if b > a and more <= MORE_P else "NOT SHOWN",
-              f"old {a}, new {b}, by chance {min(fewer, more):.3f}")
-    better("helps", lambda s: count(s, bad))
-    better("covered", deaf)
+    blind = []
+    for name, pairs in groups:
+        old, new = met(pairs, 0), met(pairs, 1)
+        a, b, m, n = sum(map(bad, old)), sum(map(bad, new)), len(old), len(new)
+        fewer, more = so_many(a, m, b, n), so_many(b, n, a, m)
+        limit("helps", "PASS" if fewer <= HELPS_P and b * m <= HELPS * a * n else
+              "FAIL" if more <= MORE_P else "NOT SHOWN",
+              f"old {a} of {m}, new {b} of {n}, by chance {min(fewer, more):.3f}", name + ": ")
+        if min(m, n) < MIN_MET:
+            blind.append(f"{name}: too few presses met the neighbour, {m} and {n}, {MIN_MET} are "
+                         "the least")
+        elif a < MIN_COVER * m:
+            blind.append(f"{name}: the neighbour does not cover the rear: {a} of the {m} presses "
+                         "of the old code that met it were lost or late")
     code = 1 if "FAIL" in results else 3 if "NOT SHOWN" in results else 0
-    n = met(near)
-    lines.append(f"the old code met the neighbour in {n} of {len(near)} segments beside it")
-    if code != 1 and n < MIN_MET:       # a FAIL stays one: the new code did harm without it
+    if code != 1 and blind:             # a FAIL stays one: the new code did harm without it
         code = 2
-        lines.append(f"NOT MEASURED: the two gear changers hardly ever met: {MIN_MET} segments "
-                     "are the least that could show help")
+        lines += ["NOT MEASURED: " + x for x in blind]
     lines.append("RESULT: " + {
         0: "PASS. " + PASS_MISSES, 1: "FAIL", 2: "NOT MEASURED",
         3: "NOT SHOWN: no limit is broken, but not all of them were seen to hold"}[code])
@@ -751,7 +907,6 @@ def judge(rows):
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 USB = {"rear": ("755972D7183A6183", "FTHR840BOOT"), "front": ("EE6986854FD72803", "NICENANO")}
-NEAR_DEVICE = 30003
 
 
 class Shell:
@@ -795,30 +950,70 @@ class Shell:
             pass
 
 
-class Displays:
-    """The stick: a 4 Hz slave on each gear changer. It only listens."""
+class Stick:
+    """The ANT stick. It only listens: as two 4 Hz slaves, one on each gear changer, or in
+    scan mode, which hears every beacon and stamps it. A reset lies between the two."""
 
     def __init__(self, serial, devices):
         import ant_wire as w
         from rd_display import Radio
 
         try:
-            self.r = Radio(serial, False)
-        except SystemExit as exc:           # ant_probe's way to say "not found"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.r = Radio(serial, False)
+        except (SystemExit, RuntimeError) as exc:       # ant_probe's way to say "not found"
             raise Stop(f"the stick: {exc}") from None
-        self.w, self.lock = w, threading.Lock()
-        self.who = list(devices)
+        self.w, self.lock, self.devices = w, threading.Lock(), devices
+        self.who = [k for k in PRESSES if k in devices]
         self.n = {k: [0, 0] for k in self.who}
-        self.dead, self.alive = None, 0
-        for ch, k in enumerate(self.who):
-            self.r.open_slave(ch, devices[k], 0x67, 5, 57, 8190)
-        threading.Thread(target=self._read, daemon=True).start()
+        self.dead, self.alive, self.thread, self.going = None, 0, None, False
+
+    def begin(self):
+        from ant_fec_control import ANT_PLUS_KEY
+        from ant_probe import reset_stack
+
+        self.going = False
+        if self.thread:
+            self.thread.join(5)
+            self.thread = None
+        w = self.w
+        if self.dead or not reset_stack(self.r.dev, self.r.reader):
+            raise Stop(f"the stick does not answer ({self.dead})")
+        self.r.cmd(w.MESG_ANTLIB_CONFIG_ID, bytes([0, w.LIB_CONFIG_ALL_EXT_FIELDS]), "fields")
+        self.r.cmd(w.MESG_NETWORK_KEY_ID, bytes([0]) + ANT_PLUS_KEY, "key")
+
+    def quietly(self, what, *args):
+        """Its tools print every command. A refusal is a RuntimeError."""
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                return what(*args)
+        except RuntimeError as exc:
+            raise Stop(f"the stick: {exc}") from None
+
+    def watch(self):
+        def start():
+            self.begin()
+            for ch, k in enumerate(self.who):
+                self.r.open_slave(ch, self.devices[k], 0x67, TRANSMISSION, 57, 8190)
+        self.quietly(start)
+        self.going = True
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def scan(self, seconds):
+        def start():
+            self.begin()
+            return stamps.Scan(self.r)
+        scan = self.quietly(start)
+        got = scan.listen(seconds, [self.devices[k] for k in ("rear", "near")
+                                    if k in self.devices])
+        return {k: got[v] for k, v in self.devices.items() if v in got}
 
     def _read(self):
         w = self.w
-        while True:
+        while self.going:
             try:
-                f = self.r.reader.next_frame(time.monotonic() + 2.0)
+                f = self.r.reader.next_frame(time.monotonic() + 0.1)
             except Exception as exc:
                 self.dead = str(exc)
                 return
@@ -849,9 +1044,10 @@ class Displays:
 
 
 class Neighbour:
-    """The neighbour's gear changer, over self.ask("near", line, limit, read). Its own offset
-    stays off with both codes, as on a bicycle with old firmware: one that moves its beacons
-    is enough to end the collisions (2026-12-18, arm 3), and would hide that ours does not."""
+    """The neighbour's gear changer, over self.ask("near", line, limit, read). `near_on`:
+    its offset, on when ours is. The image is the same with both codes."""
+
+    near_on = False
 
     def near_took(self, line, answer):
         answer = re.compile(answer)
@@ -862,19 +1058,21 @@ class Neighbour:
         word = "on" if on else "off"
         return self.near_took(f"act offset {word}", rf"offset {word} \(rc 0\)")
 
-    def near_setup(self):
+    def near_setup(self, offset=False):
         for line in ("act stop", "act standby 0", "act link ri", f"act devnum {NEAR_DEVICE}",
                      "act period 273", "act freq 57"):
             self.ask("near", line, 3.0)
-        if not (self.near_took("act master on", r"master on rc 0") and self.near_offset(False)
+        if not (self.near_took("act master on", r"master on rc 0") and self.near_offset(offset)
                 and self.neighbour(False)):
             raise Stop("the neighbour does not do as it is told")
+        self.near_on = offset
 
     def neighbour(self, on):
         if not on:
             return self.near_took("act master off", r"master off rc 0")
         return (self.near_took("act master on", r"master on rc 0") and
-                self.near_took("act offset", r"offset off \(rc 0\)"))      # only asked
+                self.near_took("act offset",    # only asked
+                               rf"offset {'on' if self.near_on else 'off'} \(rc 0\)"))
 
     def neighbour_sent(self):
         def read(text):
@@ -1045,16 +1243,16 @@ class Rig(Neighbour):
                 flashed.append(board)
                 if self.open(board, 40).label != want:
                     raise Stop(f"the {board} runs {self.shell[board].label} after the flash")
-        self.near_setup()
+        self.near_setup(code == "on")
         if self.stick is None:
             number = re.compile(r"device type 0x67 #(\d+)")
-            devices = {}
+            devices = {"near": NEAR_DEVICE}
             for w in PRESSES:
                 m = number.search(self.ask(w, "eq status"))
                 if m is None:
                     raise Stop(f"the {w} does not say its device number")
                 devices[w] = int(m[1])
-            self.stick = Displays(self.args.stick, devices)
+            self.stick, self.devices = Stick(self.args.stick, devices), devices
         return flashed
 
     # -- what the runner asks --
@@ -1096,6 +1294,12 @@ class Rig(Neighbour):
     def displays(self):
         return self.stick.take()
 
+    def watch(self):
+        self.stick.watch()
+
+    def scan(self, seconds):
+        return self.stick.scan(seconds)
+
     def advertises(self, who):
         def read(text):
             m = ADVERTISES.search(text)
@@ -1114,6 +1318,9 @@ class Rig(Neighbour):
 
 
 # ── Invented boards, for the dry run and the tests ───────────────────────────
+
+PLAIN_PPM = 120.0       # how much faster a grid runs without the offset, on the nRF5340
+
 
 class FakeSpike:
     """The neighbour's shell, archive/spikes/act_latency/src/component.c, as the real board
@@ -1145,19 +1352,25 @@ class FakeSpike:
 
 
 class FakeRig(Neighbour):
-    """Boards that behave as told, on a clock of their own. `faults` by code: `lose`, `twice`,
-    `late` are chances for a press; `slow` ms more for each; `hit`: in how many segments the
-    neighbour starts in step with the rear: the two collide if both send evenly, or both do
-    not, and then `hit_lose` of the presses are lost; `dud`: the offset does nothing;
-    `silent`: no advertising; `restart`: the
-    chance of a restart of `board` at a press; `mute`: the lever does not press. It tests
-    this script and says nothing about a gear changer."""
+    """Boards that behave as told, on a clock of their own. Two masters with a grid each: with
+    the offset it is exact and each beacon late by its pattern, without it 120 ppm fast and
+    even. A beacon of the rear with one of the neighbour on it is lost, a press waits for the
+    next, and after a second it is given up. `faults` by code: `lose`, `twice`, `late` are
+    chances for a press; `slow` ms more for each; `weak`: the neighbour covers nothing;
+    `dud`: our offset does nothing; `flat`: ours changes the rate and no beacon is moved;
+    `blind`: and the stick is told that all is well; `silent`: no advertising; `restart`: the
+    chance of a restart of `board` at a press; `mute`: the lever does not press. `ppm`: the
+    two crystals, `plain`: what the rear's grid gains without the offset. It tests this script
+    and says nothing about a gear changer."""
 
-    def __init__(self, seed=1, off=None, on=None, commit="0123abcd", labels=None):
+    devices = {"rear": 20431, "front": 20432, "near": NEAR_DEVICE}
+
+    def __init__(self, seed=1, off=None, on=None, commit="0123abcd", labels=None, ppm=20.0,
+                 plain=PLAIN_PPM):
         self.rng = random.Random(seed)
         self.t = 1000.0
-        self.does = {c: {"hit": 0.4, "hit_lose": 0.3, **(d or {})}
-                     for c, d in (("off", off), ("on", on))}
+        self.does = {"off": off or {}, "on": on or {}}
+        self.ppm, self.plain, self.code = ppm, plain, "off"
         self.spike = FakeSpike()
         self.commit, self.wrong = commit, labels or {}
         self.runs = {b: None for b in BOARDS}
@@ -1165,9 +1378,33 @@ class FakeRig(Neighbour):
         self.born = {b: self.t - 5 for b in BOARDS}
         self.gears = {"rear": [4, 12, 0, 0], "front": [0, 2, 0, 0]}     # gear, of, shifts, refused
         self.due, self.pressed, self.flashes = [], 0, 0
-        self.beacons = 0.0
+        self.beacons, self.slot = 0, 0
         self.shown = {w: [0.0, 0] for w in PRESSES}
-        self.hit = False
+        self.start = {"rear": self.t, "near": self.t}
+        self.grid = {w: (stamps.SLOT_US / 1e6, stamps.FLAT) for w in self.start}
+
+    def sends(self, who, k):
+        period, delays = self.grid[who]
+        return self.start[who] + k * period + delays[k % SLOTS] / 1e6
+
+    def covered(self, k):
+        """Beacon k of the rear, by one of the neighbour's."""
+        if not self.spike.open or self.does[self.code].get("weak"):
+            return False
+        t = self.sends("rear", k)
+        near = round((t - self.start["near"]) / self.grid["near"][0])
+        return near >= 0 and abs(self.sends("near", near) - t) < FRAME_US / 1e6
+
+    def tune(self):
+        """The two grids, as the code and the neighbour's switch have them."""
+        d = self.does[self.code]
+        ours = self.code == "on" and not d.get("dud")
+        for who, on, more, crystal in (("rear", ours, self.plain, self.ppm),
+                                       ("near", self.spike.offset, PLAIN_PPM, 0.0)):
+            delays = pattern(self.devices[who], TRANSMISSION) if on and not (
+                who == "rear" and d.get("flat")) else stamps.FLAT
+            fast = crystal + (0.0 if on else more)
+            self.grid[who] = (stamps.SLOT_US * (1 - fast * 1e-6) / 1e6, delays)
 
     def now(self):
         return self.t
@@ -1177,7 +1414,9 @@ class FakeRig(Neighbour):
 
     def pass_time(self, s):
         self.t += s
-        self.beacons += s * SLOTS_S * (0.2 if self.hit else 0.95)
+        while self.sends("rear", self.slot) < self.t:
+            self.beacons += not self.covered(self.slot) and self.rng.random() < 0.95
+            self.slot += 1
         self.spike.tx += s * SLOTS_S * self.spike.open
         for w in self.shown:
             self.shown[w][0] += s * DISPLAY_S * 0.99
@@ -1200,9 +1439,12 @@ class FakeRig(Neighbour):
                 self.born[b] = self.t
                 flashed.append(b)
         self.code, self.radio = code, radio
+        if flashed:
+            self.start["rear"], self.slot = self.t, 0
+        self.tune()
         self.spike.stuck = False
-        self.near_setup()
-        self.spike.stuck = bool(self.does[code].get("stuck"))
+        self.near_setup(code == "on")
+        self.watched = 0
         return flashed
 
     def labels(self):
@@ -1223,7 +1465,7 @@ class FakeRig(Neighbour):
 
     def heard(self):
         self.pass_time(0.004)
-        return int(self.beacons)
+        return self.beacons
 
     def lever_presses(self):
         return self.pressed
@@ -1232,11 +1474,9 @@ class FakeRig(Neighbour):
         assert board == "near"
         self.pass_time(0.02)
         said = self.spike.says(line)
-        if line.startswith("act master"):
-            d = self.does[self.code]
-            ours = self.code == "on" and not d.get("dud")
-            self.hit = (self.spike.open and self.rng.random() < d["hit"] and
-                        ours == self.spike.offset)
+        if line == "act master on":
+            self.start["near"] = self.t + 0.003
+        self.tune()
         return f"{line}\r\n{said}\r\nnear.x.{self.commit}:~$ "
 
     def advertises(self, who):
@@ -1248,6 +1488,38 @@ class FakeRig(Neighbour):
     def ready(self):
         return True
 
+    def watch(self):
+        self.pass_time(0.2)
+        self.watched += 1           # 1: the warm-up, 2: the first segment
+        self.spike.stuck = self.watched > 1 and bool(self.does[self.code].get("stuck"))
+
+    def scan(self, seconds):
+        """The stick hears one of two frames that lie on one another, stamps to a tick, and in
+        a `blind` one it sees what it should."""
+        begin, k = self.t, self.slot
+        self.pass_time(seconds)
+        out = {"rear": [], "near": []}
+        true, d = dict(self.grid), self.does[self.code]
+        for who in out:
+            period = self.grid[who][0]
+            if d.get("blind"):
+                self.grid[who] = (period, pattern(self.devices[who], TRANSMISSION))
+        k = {"rear": k, "near": max(0, math.ceil((begin - self.start["near"]) /
+                                                 self.grid["near"][0]))}
+        for who, ticks in out.items():
+            while (who == "rear" or self.spike.open) and self.sends(who, k[who]) < self.t:
+                t = self.sends(who, k[who])
+                k[who] += 1
+                if self.rng.random() < 0.98 and not (who == "near" and self.hides(t)):
+                    ticks.append(round((t + self.rng.gauss(0, 12e-6)) * 32768))
+        self.grid = true
+        return out
+
+    def hides(self, t):
+        period = self.grid["rear"][0]
+        return abs(self.sends("rear", round((t - self.start["rear"]) / period)) - t
+                   ) < FRAME_US / 1e6
+
     def press(self, c):
         d = self.does[self.code]
         if d.get("mute"):
@@ -1256,9 +1528,13 @@ class FakeRig(Neighbour):
         if self.rng.random() < d.get("restart", 0):
             self.born[d.get("board", "rear")] = self.t
         who = "rear" if c < 2 else "front"
-        if self.rng.random() < (d.get("hit_lose", 0) if self.hit else d.get("lose", 0)):
+        k = self.slot + 1
+        while self.covered(k) and self.sends("rear", k) < self.t + 1:
+            k += 1
+        waits = self.sends("rear", k) - self.t
+        if waits > 1 or self.rng.random() < d.get("lose", 0):
             return
-        ms = (45 if who == "rear" else 140) + self.rng.uniform(0, 9) + d.get("slow", 0)
+        ms = (36 if who == "rear" else 131) + 1000 * waits + d.get("slow", 0)
         if self.rng.random() < d.get("late", 0):
             ms += 500
         for i in range(2 if self.rng.random() < d.get("twice", 0) else 1):
@@ -1302,59 +1578,100 @@ def invented_rows(rng, off, on, seed=1):
     """The rows of a whole run, made without boards. The numbers are guesses from the runs of
     2026-12-16 to 12-23: the PC asks a gear changer every 8 ms; a press waits for a beacon and
     for one more with each lost frame (5 %); one in 50 is held up by up to 0.2 s; a forwarded
-    one takes about 145 ms; every flash moves the times by 0.5 ms rms. `hit` of the segments
-    beside the neighbour collide: there `hit_lost` of the presses are lost, `hit_late` run 0.1
-    to 0.6 s late, and the front hears a fifth of the beacons. `lost`, `late`, `twice`,
-    `front_lost`: chances for any press; `slow`: ms more; `near_wait`: up to so many ms more
-    beside the neighbour; `slow_mpsl`: ms more on that radio; `tail`: of the presses, 20 ms later; `miss`: of a display's frames,
-    `track`: losses of track a segment. `show`: in how many segments beside the neighbour it
-    covers a display's frames, with either code (the beacon a display hears is never moved),
-    and `show_miss`: the share of the frames that this costs."""
-    base = {"hit": 0.0, "hit_lost": 0.07, "hit_late": 0.05, "lost": 0.002, "front_lost": 0.003,
-            "late": 0.002, "twice": 0.0, "tail": 0.0, "slow": 0.0, "near_wait": 4.0, "miss": 0.02,
-            "track": 0.01, "loss": 0.05, "show": 0.33, "show_miss": 0.1}
+    one takes about 145 ms; every flash moves the times by 0.5 ms rms.
+
+    Beside the neighbour the two grids slide past each other by `rate` microseconds a second:
+    by the two crystals, 20, with either code if the two chips gain alike without the offset,
+    and by up to 120 or 240 more with the old code if not. While they lie on one another, every
+    beacon is covered if both are even: a press waits for the end of that, or is given up after
+    0.95 s. With a `pattern` on either side only those beacons are covered where the two delays
+    are alike, 29 % at most. `fault`: what the proof on the air says. `kill`: the chance that a
+    covered beacon is lost.
+
+    `lost`, `late`, `twice`, `front_lost`: chances for any press; `slow`: ms more;
+    `slow_mpsl`: ms more on that radio; `tail`: of the presses, 20 ms later; `miss`: of a
+    display's frames, and 0.1 more in a segment of ten; `track`: losses of track a segment."""
+    base = {"rate": 20.0, "kill": 1.0, "fault": None, "lost": 0.002, "front_lost": 0.003,
+            "late": 0.002, "twice": 0.0, "tail": 0.0, "slow": 0.0, "miss": 0.02,
+            "track": 0.01, "loss": 0.05}
     rows = []
     for n, (radio, code) in enumerate(ORDER):
-        w = {**base, **(off if code == "off" else on)}
+        w = {**base, "pattern": code == "on", **(off if code == "off" else on)}
         w["slow"] += w.get("slow_mpsl", 0) if radio == "m" else 0
         shift = rng.gauss(0, 0.5)
         labels = {b: f"{code}.{radio}.00000000" for b in ("rear", "front")}
         labels.update(lever=f"{code}.x.00000000", near="near.x.00000000")
         rows.append({"row": "block", "block": n, "code": code, "radio": radio, "seed": seed,
                      "version": VERSION, "at": 300.0 * n, "commit": "00000000", "labels": labels})
+        rows.append({"row": "air", "block": n, "slide": w["rate"], "boards": {
+            b: {"fault": w["fault"] if b == "rear" else None, "said": "", "ppm": 0.0}
+            for b in ("rear", "near")}})
         for i, seg in enumerate(plan_of(seed, n)):
-            hit = seg["near"] and rng.random() < w["hit"]
-            presses = []
-            for _, who, _ in seg["presses"]:
+            place, meets = invented_place(rng, w, seg) if seg["near"] else (None, None)
+            presses, deafs, lain = [], [], 0.0
+            for j, (t, who, _) in enumerate(seg["presses"]):
+                held, lies = 0.0, 0.0
+                if place:
+                    x = stamps.wrap(place["phase"] + place["rate"] * t)
+                    if w["pattern"]:
+                        lies = max(0.0, 2 * FRAME_US / 1000 * (1 - abs(x) / 1000))
+                        while rng.random() < lies * w["kill"]:
+                            held += 8.33
+                    elif abs(x) < FRAME_US and rng.random() < w["kill"]:
+                        lies = 1.0
+                        held = 1000 * (FRAME_US - (x if w["rate"] > 0 else -x)) / abs(w["rate"])
+                lain += lies * 1.4
+                deafs.append(lies)
                 p = {"who": who, "ran": 1, "other": 0, "ms": None, "slip": 1.0, "invalid": None}
                 presses.append(p)
-                if rng.random() < w["lost"] + hit * w["hit_lost"] + (
-                        who == "front") * w["front_lost"]:
+                if j == meets:
+                    p["met"] = True
+                if held > 950 or rng.random() < w["lost"] + (who == "front") * w["front_lost"]:
                     p["ran"] = 0
                     continue
                 p["ran"] += rng.random() < w["twice"]
-                ms = 40 + shift + w["slow"] + rng.uniform(0, 8.33)
+                ms = 40 + shift + w["slow"] + rng.uniform(0, 8.33) + held
                 while rng.random() < w["loss"]:
                     ms += 8.33
                 ms += rng.uniform(20, 200) if rng.random() < 0.02 else 0
                 ms += 20 if w["tail"] and rng.random() < w["tail"] else 0
-                ms += rng.uniform(100, 600) if rng.random() < w["late"] + hit * w["hit_late"] else 0
-                ms += rng.uniform(0, w["near_wait"]) if seg["near"] else 0
+                ms += rng.uniform(100, 600) if rng.random() < w["late"] else 0
                 ms += 95 + rng.expovariate(1 / 25) if who == "front" else 0
                 p["ms"] = round(8 * -(-ms // 8) + rng.uniform(0, 1), 1)
             frames = round(seg["length"] * DISPLAY_S)
-            show = {who: seg["near"] and rng.random() < w["show"] for who in PRESSES}
+            # One beacon in 30, always the same: with a pattern it is covered all that time or
+            # not at all. The front's lies elsewhere in the slot.
+            out = {"rear": lain if not w["pattern"] else
+                   place is not None and rng.random() < 0.2 * w["kill"] and min(
+                       10.0, 288 / abs(w["rate"])),
+                   "front": 0.0}
             rows.append({
                 "row": "segment", "block": n, "seg": i, "code": code, "radio": radio,
-                "near": seg["near"], "presses": presses, "restart": [], "invalid": None,
-                "covered": [[round(168 * min(1.0, max(0.0, rng.gauss(0.2 if hit else 0.9, 0.08)))),
-                             168] for _ in presses],
-                "displays": {who: [frames - missed(rng, frames, w["miss"] + w["show_miss"] * show[who]),
-                                   frames, int(rng.random() < w["track"] / 2 + 0.3 * show[who])]
+                "near": seg["near"], "place": place, "presses": presses, "restart": [],
+                "invalid": None,
+                "covered": [[round(168 * min(1.0, max(0.0, rng.gauss(0.9 * (1 - x) + 0.05 * x,
+                                                                      0.05)))), 168] for x in deafs],
+                "displays": {who: [max(0, frames - missed(rng, frames, w["miss"] + 0.1 * (rng.random() < 0.1)) -
+                                       round(out[who] * DISPLAY_S)), frames,
+                                   int(rng.random() < w["track"] / 2) + (out[who] > 2.2)]
                              for who in PRESSES},
                 "seconds": seg["length"]})
         rows.append({"row": "end", "block": n})
     return rows
+
+
+def invented_place(rng, w, seg):
+    """As Runner.approach finds it, and the press that meets the neighbour."""
+    times = [p[0] for p in seg["presses"]]
+    for tries in range(1, TRIES + 1):
+        at = rng.uniform(-0.5, 0.5) * stamps.SLOT_US
+        if not w["pattern"] and abs(at) < FRAME_US:
+            continue                    # only one of the two is heard
+        first = stamps.wrap(at + w["rate"] * (SETTLE_S + SCAN_S / 2))
+        meets = stamps.meeting(first, w["rate"], times, LEFT_S)
+        if meets is not None:
+            return {"phase": first, "rate": w["rate"], "tries": tries}, meets
+    return None, None
 
 
 _plans = {}
@@ -1366,34 +1683,38 @@ def plan_of(seed, n):
     return _plans[seed, n]
 
 
-HIT = {"hit": 0.33}
+OLD = {"rate": 20.0}        # the rear's chip gains without the offset what the neighbour's does
+SEEN = "it does not send the pattern of its number"
+FLAT = {"pattern": False}
 CASES = [   # what, old, new, the limit it breaks (or None)
-    ("good: collisions as on 2026-12-18, the offset ends them", HIT, {}, None),
-    ("good, 15 % of the frames lost", {**HIT, "loss": 0.15}, {"loss": 0.15}, None),
-    ("good, 0.5 ms later, the offset's mean", HIT, {"slow": 0.5}, None),
-    ("good, 1 ms later, the offset's most", HIT, {"slow": 1.0}, None),
-    ("equal codes, both collide", HIT, HIT, None),
-    ("equal codes, 1 press in 1000 doubled by both", {**HIT, "twice": 0.001},
-     {"twice": 0.001}, None),
-    ("the two never meet", {}, {}, None),
-    # As on 2026-12-18, arm 3 against arm 1: an even beacon and a moved one slide past each other.
-    ("good, displays beside the neighbour lose track twice as often", HIT,
-     {"show": 0.66, "show_miss": 0.05}, None),
-    ("the new code collides twice as often", HIT, {"hit": 0.66}, "helps"),
-    ("the new code loses 1 % more", HIT, {"lost": 0.012}, "lost"),
-    ("the new code loses 3 % more", HIT, {"lost": 0.032}, "lost"),
-    ("the new code loses 5 % more", HIT, {"lost": 0.052}, "lost"),
-    ("the new code loses 8 % of the forwarded", HIT, {"front_lost": 0.08}, "forwarded"),
-    ("the new code doubles 1 %", HIT, {"twice": 0.01}, "doubled"),
-    ("4 ms later", HIT, {"slow": 4.0}, "p95"),
-    ("6 ms later", HIT, {"slow": 6.0}, "p95"),
-    ("one press in ten 20 ms later", HIT, {"tail": 0.1}, "p95"),
-    ("one beacon later (8.3 ms)", HIT, {"slow": 8.33}, "p95"),
-    ("one beacon later on one radio of the two", HIT, {"slow_mpsl": 8.33}, "p95"),
-    ("4 % of the presses 0.1 to 0.6 s late", HIT, {"late": 0.042}, "late"),
-    ("displays miss 1 point more", HIT, {"miss": 0.03}, "missed"),
-    ("displays miss 3 points more", HIT, {"miss": 0.05}, "missed"),
-    ("displays lose track in one segment of five", HIT, {"track": 0.2}, "track"),
+    ("good: the offset ends the collisions", OLD, {}, None),
+    ("good, the old code's grids slide by 140 and not 20", {"rate": 140.0}, {}, None),
+    ("good, the new code's slide by 140 and not 20", OLD, {"rate": 140.0}, None),
+    ("good, 15 % of the frames lost", {"loss": 0.15}, {"loss": 0.15}, None),
+    ("good, 0.5 ms later, the offset's mean", OLD, {"slow": 0.5}, None),
+    ("good, 1 ms later, the offset's most", OLD, {"slow": 1.0}, None),
+    ("our offset does nothing, the neighbour's works", OLD, {"rate": -100.0, "fault": SEEN}, None),
+    ("the same, if nobody had looked on the air", OLD, {"rate": -100.0}, None),
+    ("the offset changes only the rate, of both", {"rate": 140.0}, {**FLAT, "fault": SEEN}, None),
+    ("the same, not looked: it slides by 20 and not 140", {"rate": 140.0}, FLAT, None),
+    ("the same, not looked: by 140 and not 20", OLD, {**FLAT, "rate": 140.0}, None),
+    ("the same, not looked: by 260 and not 20", OLD, {**FLAT, "rate": 260.0}, None),
+    ("the neighbour is too weak to cover the rear", {"kill": 0.0}, {"kill": 0.0}, None),
+    ("equal codes, 1 press in 1000 doubled by both", {"twice": 0.001}, {"twice": 0.001}, None),
+    ("the new code loses 1 % more", OLD, {"lost": 0.012}, "lost"),
+    ("the new code loses 3 % more", OLD, {"lost": 0.032}, "lost"),
+    ("the new code loses 5 % more", OLD, {"lost": 0.052}, "lost"),
+    ("the new code loses 8 % of the forwarded", OLD, {"front_lost": 0.08}, "forwarded"),
+    ("the new code doubles 1 %", OLD, {"twice": 0.01}, "doubled"),
+    ("4 ms later", OLD, {"slow": 4.0}, "p95"),
+    ("6 ms later", OLD, {"slow": 6.0}, "p95"),
+    ("one press in ten 20 ms later", OLD, {"tail": 0.1}, "p95"),
+    ("one beacon later (8.3 ms)", OLD, {"slow": 8.33}, "p95"),
+    ("one beacon later on one radio of the two", OLD, {"slow_mpsl": 8.33}, "p95"),
+    ("4 % of the presses 0.1 to 0.6 s late", OLD, {"late": 0.042}, "late"),
+    ("displays miss 1 point more", OLD, {"miss": 0.03}, "missed"),
+    ("displays miss 3 points more", OLD, {"miss": 0.05}, "missed"),
+    ("displays lose track in one segment of five", OLD, {"track": 0.2}, "track"),
 ]
 
 
@@ -1429,7 +1750,7 @@ def load(path):
         for n, line in enumerate(f, 1):
             try:
                 row = json.loads(line)
-                if row["row"] not in ("block", "segment", "end", "stopped"):
+                if row["row"] not in ("block", "air", "segment", "end", "stopped"):
                     raise ValueError(row["row"])
             except (ValueError, KeyError, TypeError) as exc:
                 raise ValueError(f"line {n} is damaged: {exc}") from None
@@ -1439,8 +1760,9 @@ def load(path):
 
 DRY = [     # what, old, new, the exit code that is right
     ("the offset ends the collisions", None, None, 0),
-    ("the offset does nothing", None, {"dud": True}, 3),
-    ("the two never meet", {"hit": 0}, {"hit": 0}, 2),
+    ("our offset does nothing", None, {"dud": True}, 2),
+    ("our offset changes only the rate", None, {"flat": True}, 2),
+    ("the neighbour does not cover the rear", {"weak": True}, {"weak": True}, 2),
     ("no Bluetooth beside the radio with the new code", None, {"silent": True}, 2),
     ("the new code loses 10 %", None, {"lose": 0.1}, 1),
     ("the new code doubles 3 %", None, {"twice": 0.03}, 1),
@@ -1506,6 +1828,8 @@ class NearRig(Rig):
     def __init__(self, args):
         self.args, self.shell, self.ran = args, {}, {}
         self.log = open(args.out, "ab")
+        self.devices = {"near": NEAR_DEVICE}
+        self.stick = Stick(args.stick, self.devices)
 
 
 def near(args, rig=None):
@@ -1535,6 +1859,13 @@ def near(args, rig=None):
               took and r is not None and abs(r - SLOTS_S) < 2)
         took, r = rig.neighbour(False), rate(1.0)
         check(f"stop {i + 1}: {r} beacons", took and r == 0)
+    for on in (False, True):
+        rig.near_setup(on)
+        took = rig.neighbour(True)
+        fault, _, text = stamps.judge(rig.scan(AIR_S)["near"], NEAR_DEVICE, TRANSMISSION, on)
+        check(f"on the air, offset {'on' if on else 'off'}: {text}" + (f", {fault}" if fault
+                                                                     else ""), took and not fault)
+    rig.near_setup()
     return 1 if faults else 0
 
 
@@ -1553,6 +1884,7 @@ def main(argv=None):
     r.add_argument("--out", required=True)
     n = sub.add_parser("near", help="the neighbour's board alone: does it obey?")
     n.add_argument("--near-port", required=True)
+    n.add_argument("--stick", default="006", help="the USB serial number of the Garmin stick")
     n.add_argument("--out", default=os.devnull, help="what its console said")
     v = sub.add_parser("prove", help="flash every gear changer image, and away again")
     v.add_argument("--images", required=True)
