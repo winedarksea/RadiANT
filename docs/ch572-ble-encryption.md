@@ -12,9 +12,9 @@ SRAM; a smaller console input buffer gives 64 of those back.
 
 The conditions:
 
-1. **The stack rule must be tested again with ANT+ commands arriving.** We expect about 412
-   bytes never used against the limit of 400. That is a calculation: no ANT+
-   controller took part in this study.
+1. **About 70 bytes of SRAM must be found.** With commands from both sides, 364
+   bytes of stack were never used, against the limit of 400. The more realistic
+   simulated rider, added since, takes 32 more. [Savings](#where-more-sram-could-come-from) exist.
 2. **Random numbers need a decision.** The datasheet names no random number generator. The
    spike uses the jitter of the chip's slow oscillator, which looks good but has not been
    assessed properly.
@@ -82,7 +82,9 @@ At 100 MHz. "Stack" is the depth of the operation itself.
 
 **Why the stack hardly suffers:** the cryptography runs in the main loop, at less depth than
 RadiANT's planning already needs. So the worst case stays where it was, and only the
-static SRAM counts: 492 - 80 = 412 bytes.
+static SRAM counts: 492 - 80 = 412 bytes. **Measured later with ANT+ commands
+arriving, it was 364.** So the encrypted link does go deeper, by about 48 bytes; where was
+not looked into.
 
 ## What was tested on the air
 
@@ -118,7 +120,13 @@ over 80 s, and two of the twelve rounds found no trainer. We do not know which d
 was: the tablet with Zwift, or Windows. Everything here depends on who gets the
 single connection.
 
-**Not tested:** ANT+ commands during pairing or an encrypted link; a phone, a tablet or
+**With commands from both sides**, four minutes on the encrypted link, the 5340 as the
+ANT+ controller: the link held, 24 of 24 Bluetooth targets showed over ANT+ and 4 of 4 the
+other way, all 32 Control Point commands succeeded, no ANT+ reply was late, and 96 of 114 ANT+
+commands were acknowledged at the first try (84 %; 108 of 116 on the open link just
+before, and one run each does not separate them).
+
+**Not tested:** ANT+ commands during the pairing itself; a phone, a tablet or
 Zwift; a Control Point that refuses unencrypted writes; a range where packets
 get lost; an hour's run; attacks; a full key store.
 
@@ -175,8 +183,8 @@ The sizes are from the map, "about" where they are sums or estimates. Only the f
 Go on with Secure Connections, **optional for the client**: an app that pairs gets
 encryption, and one that does not works as today. In this order:
 
-1. Repeat the hour with commands from both sides, encrypted. Stop if fewer than 400 bytes of
-   stack stay unused, or take one of the savings above.
+1. Take savings of at least 70 bytes, then run an hour with commands from both sides,
+   encrypted. Stop if fewer than 400 bytes of stack stay unused.
 2. Decide on the random numbers and on who may pair.
 3. Unit tests and a review of the pairing and link code, then a phone and Zwift.
 
