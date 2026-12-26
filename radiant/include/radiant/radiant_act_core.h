@@ -1102,6 +1102,11 @@ bool radiant_act_set_mode(struct radiant_act_core *c, uint8_t mode,
 uint16_t radiant_act_log_event(struct radiant_act_core *c, uint8_t code,
 			       const uint8_t *data, size_t len);
 void radiant_act_state_page_changed(struct radiant_act_core *c);
+/* A kind that sets a state of its own that stops or refuses motion (a lock)
+ * without radiant_act_lock_now(), radiant_act_set_mode() or
+ * radiant_act_raise_fault(), which call this themselves: no press that is
+ * still undecided, or ended so, runs at its late *released* (16.2). */
+void radiant_act_void_undecided(struct radiant_act_core *c);
 /* A kind calls this when its own automation, or the rider's control at the
  * component, moves it away from its fallback: it is no longer *at fallback*
  * (owner rulings 83, 88 and 89, 2026-12-22). A critical battery keeps the

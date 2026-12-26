@@ -378,6 +378,7 @@ static void op_lock(struct radiant_act_core *c, struct radiant_act_proc *p)
 		return;
 	}
 	c->locked = true;
+	radiant_act_void_undecided(c);
 	nvm_lock(c);
 	start_lock_motion(c, p);
 }
@@ -471,6 +472,7 @@ void radiant_act_aero_lock_local(struct radiant_act_core *c,
 		return;
 	}
 	c->locked = true;
+	radiant_act_void_undecided(c);
 	nvm_lock(c);
 	start_lock_motion(c, own_proc(c, RADIANT_ACT_LOCAL, OP(LOCK), CLS(MODE),
 				      RADIANT_ACT_RANK_RIDER));

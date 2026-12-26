@@ -3827,6 +3827,8 @@ class Component:
         if proc.cls in (CLS_MOTION, CLS_MODE, CLS_INPUT) and not proc.terminal \
                 or proc.state == COMPLETED and proc.cls in (CLS_MOTION, CLS_MODE):
             self._override_note(proc)
+        if proc.cls == CLS_INPUT:
+            self._own_press_kept(proc)
         if not proc.reported:
             self._report(proc)
         return proc
@@ -4706,8 +4708,10 @@ class Component:
         unacted = newest is not None and q == newest and control in s.undecided
         if unacted:
             s.undecided.discard(control)
-        if (press_is_new(q, newest) or unacted) and \
-                press_age <= proc.max_age_ms:
+        fresh = press_is_new(q, newest)
+        if fresh and g is not None:
+            self._gesture_newer(g)
+        if (fresh or unacted) and press_age <= proc.max_age_ms:
             s.undecided.discard(control)
             s.newest_press[control] = q                      # rule 5
             g = Gesture(slot, control, q, function, self.now - press_age, proc)
@@ -4725,6 +4729,24 @@ class Component:
             g.void = True
         for s in self.used_slots():
             s.undecided.clear()
+
+    def _own_press_kept(self, proc):
+        """The press `proc` starts a rider override itself, or is what
+        notices that one has run out: its own command does not void it."""
+        for g in self.gestures.values():
+            if g.proc is proc:
+                g.void = False
+
+    def _gesture_newer(self, g):
+        """A *released* whose *pressed* was lost names a press newer than the
+        one open on its control, which is over (3.4 rule 4). A first tap
+        that waits for its double is whole: it acts now, before the newer
+        one."""
+        tap = g.waiting is not None and g.waiting.get("released_at") is not None
+        if tap:
+            g.waiting = None
+            self._act(g, g.proc, g.entry)
+        self._gesture_end(g, cause=1 if tap else 0)
 
     def _double_second(self, g, proc):
         """A press inside the double press window of a released first press
@@ -4975,10 +4997,12 @@ class Component:
             if g.released is None and self.now - g.last_msg >= gone:
                 # still waiting for a long or a double press: it did nothing.
                 # A chord can no longer take it: the longest chord window
-                # (200 ms) is shorter than `gone`.
+                # (200 ms) is shorter than `gone`. The mark is read against
+                # P, so only P may leave it.
                 if w is not None and not g.void:
                     s = self.slot_of(g.slot)
-                    if s is not None and g.control < 16:
+                    if s is not None and g.control < 16 and \
+                            s.newest_press.get(g.control) == g.press_id:
                         s.undecided.add(g.control)
                 self._gesture_end(g, cause=2)
                 continue
@@ -7535,6 +7559,7 @@ class Aero(_Moving):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
             return self._done(proc, BASIS_ALREADY)
         self.locked = True
+        self._void_undecided()
         self._start_lock_motion(proc)
 
     def _start_lock_motion(self, proc):
@@ -7574,6 +7599,7 @@ class Aero(_Moving):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
             return
         self.locked = True
+        self._void_undecided()
         proc = Procedure(slot, 0, OP_LOCK, CLS_MODE, TRANSPORT_RADIANT, {},
                          arrived=self.now, reported=True, rank=RANK_RIDER)
         before = self._bound_for()

@@ -514,13 +514,27 @@ static uint16_t control_bit(uint8_t control)
  * battery level that ends motion: no press that is still undecided, or ended
  * so, runs at its late *released*. (The other rules are unchanged: an open
  * gesture still acts by its own release or timer.) */
-static void void_undecided(struct radiant_act_core *c)
+void radiant_act_void_undecided(struct radiant_act_core *c)
 {
 	for (uint8_t g = 0; g < RADIANT_ACT_GESTURES; g++) {
 		c->gestures[g].void_late = true;
 	}
 	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
 		c->slots[i].undecided = 0;
+	}
+}
+
+/* _own_press_kept: the press `p` starts a rider override itself, or is what
+ * notices that one has run out: its own command does not void it. */
+static void own_press_kept(struct radiant_act_core *c,
+			   const struct radiant_act_proc *p)
+{
+	for (uint8_t i = 0; i < RADIANT_ACT_GESTURES; i++) {
+		struct radiant_act_gesture *g = &c->gestures[i];
+
+		if (g->used && g->proc == radiant_act_proc_index(c, p)) {
+			g->void_late = false;
+		}
 	}
 }
 
@@ -713,7 +727,7 @@ bool radiant_act_set_mode(struct radiant_act_core *c, uint8_t mode,
 	if (mode == before) {
 		return false;
 	}
-	void_undecided(c);
+	radiant_act_void_undecided(c);
 	c->mode = mode;
 	log4(c, EV(MODE_CHANGED), before, mode, slot, rclass, 4);
 	radiant_act_status_record(c, RADIANT_ACT_ST_MODE);
@@ -748,7 +762,7 @@ void radiant_act_raise_fault(struct radiant_act_core *c,
 			return;
 		}
 	}
-	void_undecided(c);
+	radiant_act_void_undecided(c);
 	if (c->nfaults == RADIANT_ACT_FAULTS_MAX) {
 		c->dropped++;
 		return;
@@ -1172,7 +1186,7 @@ static void end_override(struct radiant_act_core *c, uint8_t cause)
 	if (!c->override) {
 		return;
 	}
-	void_undecided(c);
+	radiant_act_void_undecided(c);
 	auto_before = c->override_auto_before;
 	c->override = false;
 	log4(c, EV(OVERRIDE_ENDED), cause, 0, 0, 0, 1);
@@ -1225,7 +1239,7 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 		    c->target_rank < RADIANT_ACT_RANK_RIDER)) {
 		int64_t timeout = param_or(c, RADIANT_ACT_P_OVERRIDE_TIMEOUT, 0);
 
-		void_undecided(c);
+		radiant_act_void_undecided(c);
 		c->override = true;
 		c->override_slot = p->slot;
 		c->override_since = c->now;
@@ -2266,7 +2280,7 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 		}
 	}
 	if (op == OP(STOP) || op == OP(CANCEL)) {
-		void_undecided(c);
+		radiant_act_void_undecided(c);
 	}
 	if (!(c->kind != NULL && c->kind->handle != NULL && c->kind->handle(c, p)) &&
 	    !core_handle(c, p)) {
@@ -2278,6 +2292,9 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	    (p->state == ST(COMPLETED) &&
 	     (p->cls == CLS(MOTION) || p->cls == CLS(MODE)))) {
 		override_note(c, p);
+	}
+	if (p->cls == CLS(INPUT)) {
+		own_press_kept(c, p);
 	}
 	if (!p->reported) {
 		report(c, p);
@@ -2358,7 +2375,7 @@ void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
 	struct radiant_act_proc *m = radiant_act_motion(c);
 	bool keep;
 
-	void_undecided(c);
+	radiant_act_void_undecided(c);
 	if (!c->cfg.moving || m == NULL || radiant_act_proc_terminal(m)) {
 		return;
 	}
@@ -3698,7 +3715,7 @@ static void run_action(struct radiant_act_core *c, struct radiant_act_proc *p,
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
 		return;
 	case RADIANT_ACT_A_STOP:
-		void_undecided(c);
+		radiant_act_void_undecided(c);
 		if (c->kind != NULL && c->kind->action != NULL &&
 		    c->kind->action(c, p, action, 0)) {
 			return;
@@ -3980,6 +3997,21 @@ static void gesture_released(struct radiant_act_core *c,
 	gesture_end(c, g, 1);
 }
 
+/* _gesture_newer: a *released* whose *pressed* was lost names a press newer
+ * than the one open on its control, which is over (3.4 rule 4). A first tap
+ * that waits for its double is whole: it acts now, before the newer one. */
+static void gesture_newer(struct radiant_act_core *c,
+			  struct radiant_act_gesture *g)
+{
+	bool tap = g->waiting && g->w_released;
+
+	if (tap) {
+		g->waiting = false;
+		act(c, g, &c->procs[g->proc], &g->entry, false);
+	}
+	gesture_end(c, g, tap ? 1 : 0);
+}
+
 /* _short_press: a *released* for a press never seen is one short press. */
 static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *g,
 			struct radiant_act_proc *p)
@@ -4076,11 +4108,15 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 		bool unacted = have && q == newest &&
 			       (s->undecided & control_bit(control)) != 0u;
 
+		bool fresh = radiant_act_press_is_new(q, have, newest);
+
 		if (unacted) {
 			s->undecided &= (uint16_t)~control_bit(control);
 		}
-		if ((radiant_act_press_is_new(q, have, newest) || unacted) &&
-		    press_age <= p->max_age_ms) {
+		if (fresh && g != NULL) {
+			gesture_newer(c, g);
+		}
+		if ((fresh || unacted) && press_age <= p->max_age_ms) {
 			struct radiant_act_gesture tmp;
 
 			newest_put(s, control, q); /* rule 5 */
@@ -4181,11 +4217,15 @@ static void tick_gestures(struct radiant_act_core *c)
 		}
 		if (!g->has_released && c->now - g->last_msg >= gone) {
 			struct radiant_act_slot *s = radiant_act_slot_of(c, g->slot);
+			uint8_t newest;
 
 			/* still waiting for a long or a double press: it did
 			 * nothing. A chord can no longer take it: the longest
-			 * chord window (200 ms) is shorter than `gone`. */
-			if (g->waiting && !g->void_late && s != NULL) {
+			 * chord window (200 ms) is shorter than `gone`. The
+			 * bit is read against P, so only P may set it. */
+			if (g->waiting && !g->void_late &&
+			    newest_get(s, g->control, &newest) &&
+			    newest == g->press_id) {
 				s->undecided |= control_bit(g->control);
 			}
 			gesture_end(c, g, 2);
