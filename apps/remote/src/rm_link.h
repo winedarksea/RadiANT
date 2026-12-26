@@ -86,7 +86,9 @@ extern "C" {
 				   * second with no answer at all need 5. With more
 				   * the oldest is shown as unconfirmed early */
 #define RM_KNOWN_FAR      64u     /* press ids: any 4 to 127 would do */
-#define RM_INPUT_MAX_AGE_MS 1000  /* the larger of 1 s and 4 standby beacons */
+#define RM_INPUT_MAX_AGE_MS 1000  /* 1 s, or 4 standby beacons where that is longer: it is not
+				   * at 4 Hz or faster, as every component of ours is. For a
+				   * slower one this must follow its declaration 17 */
 #define RM_RETRY_MS       300     /* a command with no answer goes again */
 #define RM_JOIN_STEPS     10u
 #define RM_LEAVE_MS       3000    /* rm_link_leave(): then without an answer */

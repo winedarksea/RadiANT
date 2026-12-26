@@ -1864,7 +1864,8 @@ is one 8-byte frame in a beacon's reply slot.
   when P's 2 bits match, and otherwise (a *released* whose press was lost)
   the id 1-3 ahead of P. With no P (a new session) the id is the 2 bits
   themselves. A remote using this form keeps at most 3 presses of one
-  control unanswered; one that has more uses page 32.
+  control unanswered; one that has more uses page 32. (`apps/remote` does not
+  count them. It shows a press it can no longer be sure of, section 14.4.1.)
 - **Why P itself** (coordinator's correction, 2026-12-26, following owner
   ruling 23: a lost tap over a double shift). A gesture can end before its
   *released* comes: its keep-alives stopped for 3 intervals, or it was the
@@ -1956,19 +1957,24 @@ and *released* too:
    each beacon it lets pass, with that beacon's gap: it goes on the next beacon
    as soon as `W` is 0 when the try fails, or no more than the beacons passed.
 5. When a *pressed* got through while beacons were slow, on the standby grid,
-   and not at its first try, the input already queued behind it (its
-   *released*) lets one beacon pass before its first try. The other lever's
-   press is due there.
+   and not at its first try, the input already queued behind it, whatever it is
+   (usually its *released*), lets one beacon pass before its first try. The
+   other lever's press is due there.
 6. **The maximum age** ends it: a frame is not handed to the radio 1 s or more
-   after it was made. (Where four standby beacons take longer than 1 s, that is
-   the limit.) A try is handed over when the beacon before its own is heard. A
+   after it was made. Where four standby beacons take longer than 1 s (standby
+   slower than 4 Hz, declaration 17), that time is the limit in its place, as it
+   is at the component. **`apps/remote` always uses 1 s**, which is right for a
+   component at 4 Hz or faster only. At a slower one its *released* of a press
+   given up would still be young enough to run as the tap, so a lever for such a
+   component has to read the interval. A try is handed over when the beacon before its own is heard. A
    *released* counts from its own making here. Its age code
    still gives the age of its press.
 
 **`Request Control`** of a paired lever, and every other page 32 command and
-page 70 question it sends, waits by rules 1 and 3 too, with `W` always the slot
+page 70 question (page 48) it sends, waits by rules 1 and 3 too, with `W` always the slot
 number. After a restart of the gear changer all its levers ask at the same
-beacon. Each try is a retransmission (section 14.1) and ends after 2.52 s. An
+beacon. Each try of a command is a retransmission (section 14.1) and ends after
+2.52 s. An
 input does not wait behind such a frame that is waiting: the lever drops that
 one and makes it again after the input. The frames of a first pairing and its
 join, and of leaving, do not wait.
@@ -2003,7 +2009,9 @@ to another counter.
 
 **How a press ends.** In exactly one of four ways, and **the last three are
 shown to the rider**, who looks at the gear and presses again if it did not
-change:
+change. The first end stands: a button still held 400 ms after an unanswered
+*pressed* has ended unconfirmed, whatever its *released* is answered later. A
+lever that has no room for one more open press ends the oldest as unconfirmed.
 
 | End | When |
 |---|---|
@@ -2024,7 +2032,9 @@ change:
   press is known to be accepted when it ends confirmed by an answer. After the
   lever itself has started, none is known. When it hears a new session, the
   first press it makes or makes again under that session counts as known, since
-  the gear changer has no P then. A lever forgets a known press before its own
+  the gear changer has no P then. A session is new only when its id differs from
+  the one the lever last had with this component, kept through a restart of the
+  lever. A lever that did not keep it cannot tell, and counts none as known. A lever forgets a known press before its own
   ids are 128 ahead.
   - *Example.* Press 7 was confirmed; 8, 9 and 10 were lost. Press 11 has the
     bits of 7. Its *pressed* is lost and its *released* is answered *already
@@ -2035,7 +2045,8 @@ change:
     were shown as unconfirmed (11,015 in place of 10,952).
 - **A refused press can pass for a confirmed one.** When the refusal was lost,
   its *released* is answered *already there*, as after a press that ran.
-- **The *released* of a press that was given up never runs as the tap.** If the
+- **The *released* of a press that was given up never runs as the tap** (with the
+  maximum age of rule 6). If the
   *pressed* was never handed to the radio, nothing of the press is sent. If it
   was, the gear changer may hold it: the *released* goes, but with an age code
   past the maximum age, which only ends the gesture (section 16.2). When the
