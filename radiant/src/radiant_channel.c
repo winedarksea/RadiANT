@@ -804,7 +804,12 @@ radiant_channel_err_t radiant_channel_unassign(uint8_t channel)
 	return RADIANT_CH_OK;
 }
 
-#if RADIANT_CHANNEL_COUNT > 1
+/* 0 in an image that chooses the phase of every master itself: about 300 B less code. */
+#ifndef RADIANT_CHANNEL_PLACE_MASTERS
+#define RADIANT_CHANNEL_PLACE_MASTERS (RADIANT_CHANNEL_COUNT > 1)
+#endif
+
+#if RADIANT_CHANNEL_PLACE_MASTERS
 /* The places in the new master's period that place_master() compares. */
 #define PLACE_STEPS       64u
 /* Masters whose slots come closer than half of this somewhere in every cycle, 8 ms
@@ -920,7 +925,7 @@ radiant_channel_err_t radiant_channel_open(uint8_t channel, uint16_t offset,
 		 * anyway, which is also the only reading under which offset
 		 * does what it's for (phasing one master's slot from another's). */
 		c->t_next = start + period_us(c);
-#if RADIANT_CHANNEL_COUNT > 1
+#if RADIANT_CHANNEL_PLACE_MASTERS
 		/* No phase asked for: the clearest one within a second period. */
 		if (offset == 0u) {
 			c->t_next += place_master(c, c->t_next);
