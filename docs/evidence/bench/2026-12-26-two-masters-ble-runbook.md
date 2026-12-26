@@ -338,12 +338,15 @@ heart rate, whatever the moment of its open.
 - **Smoke test:** in place of "100 ms further on in `random`", every block with RD open
   must show a phase of 115 to 131 ms: half of the 246.3 ms period, 2 ms for the
   steps the core chooses in, and the few milliseconds the tool's stamps are off.
-- **The limits of section 1 stay as they are.** Proposed, not decided, one more, which
-  makes them stricter: a block with RD open and a measured phase outside 115 to 131 ms
-  is a FAIL. The tool does not check it, so read the `phase` column.
+- **The limits of section 1 stay as they are**, and one more, which makes them
+  stricter, was added on 2026-12-26 before the run: a block with RD open and a measured
+  phase outside 115 to 131 ms is a FAIL. The tool does not check it; read the `phase`
+  column.
 - **The last limit of the result may fail again** ("RD broadcasts lost, against the same
   arm without Bluetooth", +1.2 points). The likely cause is the advertising, not the
-  phase. A decision on it belongs before the run, not after it.
+  phase. Decided before the run: it is not loosened, and a miss is reported as a FAIL.
+  If it is the only miss, it does not count against the fix, which is for the requests,
+  but stays open as a finding of its own.
 - **The rehearsal** (`--dry-run`) simulates the strap before the fix, so its FAIL
   still only shows that the tool finds the fault.
 - The two tables of section 2 hold for a phase the application asks for, but for one
