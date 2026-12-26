@@ -1563,6 +1563,10 @@ so the RadiANT command link matters as much.
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
   and the time and success of a pairing (once it is built).
+- [ ] **Long presses, small gaps** (review of 2026-12-26): over Bluetooth a press that is taken and is
+  *blocked* or *failed* later shows no light, and one answered after its 1 s age shows the failure light
+  though it may have run. A lever with `REMOTE_KEEPALIVE_MS` above 150 does not get the rule for holds
+  out of standby (actuator section 16.2).
 - [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon
   at a low rate for a short while after a shift, so the next shift in a burst skips the
   search (about half a beacon period less per press) and the lever can send on any change

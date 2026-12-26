@@ -2303,6 +2303,10 @@ a dropper describes itself once.
   late too. In a simulation of 20,000 holds of 500-900 ms out of standby with
   no loss, 6,150 ran as a tap without this rule and 34 with it. Of 20,000 taps of
   80-250 ms none ran as a long press either way.
+  This is evidence and not proof: the press age counts any time the *released*
+  waited for a resend, so with loss a short tap can still run as a long press. In
+  a simulation of 150,000 taps, 24 of its 30 runs with 10 to 30 % loss, 1,792 did, and 1,766 without this rule: nearly all because the
+  *released* came after the *long press time*.
 - **A press that ended undecided** (coordinator's correction, 2026-12-26).
   When P's gesture ended for want of keep-alives while it still waited for a
   long or a double press, nothing ran. P's *released* is then treated once
