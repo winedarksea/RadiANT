@@ -180,6 +180,31 @@ have to, though FTMS requires it for the Control Point
 ([how, and what it does not protect](../../../docs/ch572-ble-encryption.md)).
 `-DBLE_SECURITY=OFF` leaves encryption out.
 
+**A new app may pair at any time. That is for the development kit only**, which has no
+button to use. A product is expected to have a pairing button; build it with the
+button's pin:
+
+```
+-DBLE_PAIR_BUTTON=5        # PA5, a button to ground; the chip's own pull-up is used
+```
+
+- **Hold it for 3 s and one new app can start to pair in the next 60 s.** A pairing begun in that
+  time may finish after it. Otherwise a request to pair is refused, and the link goes on without encryption. The times are those of
+  [every RadiANT component](../../../docs/radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
+- **An app that has paired reconnects at any time.** If it lost its key it needs the
+  button again.
+- **It does not keep strangers out.** An app that never pairs still connects and controls
+  the trainer, because encryption stays optional.
+- **Pins:** PA2 to PA6 and PA9 to PA11. The build refuses PA1, which WCH's ROM bootloader
+  reads at power-up, PA7 and PA8, either of which can be the reset input, and PA0, which is
+  USB's.
+- **The build stops** if the option is set without Bluetooth or without encryption: no app can
+  pair then, so there is nothing for a button to allow.
+- There is no light for an open window and no hold that forgets the bonds; the console
+  prints `pairing open` and `pairing closed`, and `K 0` forgets.
+- It costs 296 bytes of flash and 8 of SRAM. The logic is tested on the PC. **No button has been
+  tried on a board.**
+
 What sharing the radio takes:
 
 - Set `0x4000C154` back to `0x00010000` before a BLE frame that follows a 2.4G one.

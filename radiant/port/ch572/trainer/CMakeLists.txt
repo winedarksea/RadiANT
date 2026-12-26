@@ -13,6 +13,19 @@ set(TRAINER_DEFINES "" CACHE STRING "Overrides, e.g. TRAINER_DEVICE_NUMBER=23199
 get_filename_component(RADIANT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 include(${RADIANT_ROOT}/port/baremetal/radiant_baremetal.cmake)
 option(BLE_SECURITY "Pairing and encryption, for clients that want them" ON)
+# Empty: a new app may pair at any time. For the development board only, which has
+# no button to use; a product names its button's pin.
+set(BLE_PAIR_BUTTON "" CACHE STRING "Pairing button to ground, e.g. 5 for PA5")
+if(NOT BLE_PAIR_BUTTON STREQUAL "")
+	if(NOT BLE_PAIR_BUTTON MATCHES "^[0-9]+$")
+		message(FATAL_ERROR "BLE_PAIR_BUTTON: a number, 5 for PA5")
+	endif()
+	if(NOT TRAINER_BLE OR NOT BLE_SECURITY)
+		message(FATAL_ERROR "BLE_PAIR_BUTTON does nothing in this build: without "
+			"TRAINER_BLE and BLE_SECURITY no app can pair, so there is nothing to "
+			"refuse, and with TRAINER_BLE any app can control the trainer")
+	endif()
+endif()
 if(TRAINER_BLE)
 	# A BLE answer is due 150 us after the packet: no room for flash.
 	set(CH572_RF_IN_SRAM ON)
@@ -51,6 +64,10 @@ if(TRAINER_BLE)
 			../../ble/ble_smp.c ../ch572_bond.c ../ch572_flash.c ../ch572_noise.c)
 		target_compile_definitions(ch572_trainer PRIVATE BLE_SECURITY=1 CH572_FLASH_LENT=1
 			CH572_USB_RX_RING=64u)
+	endif()
+	if(NOT BLE_PAIR_BUTTON STREQUAL "")
+		target_sources(ch572_trainer PRIVATE ../../ble/ble_pair.c)
+		target_compile_definitions(ch572_trainer PRIVATE BLE_PAIR_BUTTON=${BLE_PAIR_BUTTON})
 	endif()
 	option(BLE_TRACE "Keep the last radio events, and stop at a misplaced packet" OFF)
 	if(BLE_TRACE)

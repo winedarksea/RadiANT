@@ -1,6 +1,6 @@
 # Encryption on the CH572 trainer's Bluetooth link
 
-Checked by: `radiant.port_ble.security` and `radiant.ch572_bond` on every full test
+Checked by: `radiant.port_ble.security`, `radiant.port_ble.button` and `radiant.ch572_bond` on every full test
 run. The board's figures of 2026-12-25 are repeated by nothing; their scripts are in
 [`archive/benchmarks/2026-12-25-ch572-enc/`](../archive/benchmarks/2026-12-25-ch572-enc/).
 
@@ -48,8 +48,13 @@ listener the key.
 | A client without an identity key | It is remembered by its address if that is a lasting one, but cannot renew its bond. With a changing address it gets encryption for this connection and no bond |
 
 A stranger can still fill the free places, or take a place under an address that a
-later client will use. Both end with `K 0`; a product should allow pairing only for a while after a
-button press.
+later client will use. Both end with `K 0`.
+
+**Pairing that is always open is for the development kit only**, which has no button to use. A
+product is expected to have a pairing button. Built with `-DBLE_PAIR_BUTTON=<pin>`, the trainer takes a new
+pairing only if it starts within 60 s of a 3 s hold, and one for each hold. A pairing begun in time may finish later. Bonded clients reconnect without it. That stops
+strangers from filling the places at other times. It does not stop one from taking control without
+pairing ([details](../radiant/port/ch572/README.md#bluetooth-beside-radiant)). It has not been tried on a board.
 
 **Storage.** Two flash sectors take turns, as a log of 64-byte records with a check sum. A bond is one write
 of 0.3 ms with interrupts off, in a gap between radio slots. Erasing and moving happen only at

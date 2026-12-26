@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "ble_crypto.h"
+#include "ble_pair.h"
 #include "ble_rand.h"
 #include "ble_smp.h"
 
@@ -108,6 +109,15 @@ static void end(uint8_t why)
 	fail = why;
 }
 
+/* The client has paired. */
+static void done(void)
+{
+#ifdef BLE_PAIR_BUTTON
+	ble_pair_done();
+#endif
+	end(0u);
+}
+
 void ble_smp_closed(void)
 {
 	end(0u);
@@ -208,6 +218,11 @@ static uint8_t begin(const uint8_t *req)
 	bool bond = (req[3] & 3u) == AUTH_BOND &&
 		    (id || ble_smp_central.v[6] == 0u || random_kind(&ble_smp_central, 3u));
 
+#ifdef BLE_PAIR_BUTTON
+	if (!ble_pair_open()) {
+		return E_NO_PAIRING;
+	}
+#endif
 	if ((req[3] & AUTH_SC) == 0u) {
 		return E_AUTH;
 	}
@@ -332,7 +347,7 @@ void ble_smp_encrypted(void)
 	} else if ((p->io_b[2] & AUTH_BOND) != 0u) {
 		p->step = SAVE;
 	} else {
-		end(0u);
+		done();
 	}
 }
 
@@ -513,7 +528,7 @@ static void save(void)
 		return;
 	}
 	known = ble_chip_bond(i);
-	end(0u);
+	done();
 }
 
 void ble_smp_work(void)
