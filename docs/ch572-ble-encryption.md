@@ -1,200 +1,173 @@
-# Can the CH572 trainer encrypt its Bluetooth link?
+# Encryption on the CH572 trainer's Bluetooth link
 
-Checked by: nothing re-runs this record. The measurements of 2026-12-25 build from
-[`radiant/port/ch572/enc_bench/`](../radiant/port/ch572/enc_bench/) and from the
-trainer with `-DBLE_SECURITY=ON`; they need the board and a PC.
+Checked by: `radiant.port_ble.security` and `radiant.ch572_bond` on every full test
+run. The board's figures of 2026-12-25 are repeated by nothing; their scripts are in
+[`archive/benchmarks/2026-12-25-ch572-enc/`](../archive/benchmarks/2026-12-25-ch572-enc/).
 
-**Go, with conditions.** The trainer paired with a Windows PC by the current method, LE
-Secure Connections, in about 5 s. It then took commands over the encrypted link
-as fast as without encryption, while it sent ANT+ FE-C on the same radio. All
-cryptography is software, from flash. It costs 8 KB of flash and 144 bytes of
-SRAM; a smaller console input buffer gives 64 of those back.
+**It works, and it is optional.** An app may pair with the CH572 trainer, by LE Secure
+Connections "Just Works", and then its link is encrypted. An app that never pairs, like
+Zwift on Android, controls the trainer as before. All cryptography is software. Pairing takes
+about 5 s, once; commands are as fast as without, with ANT+ FE-C on the same radio.
+`-DBLE_SECURITY=OFF` builds the trainer without any of it.
 
-The conditions:
+**What that means for safety:**
 
-1. **About 70 bytes of SRAM must be found.** With commands from both sides, 364
-   bytes of stack were never used, against the limit of 400. The more realistic
-   simulated rider, added since, takes 32 more. [Savings](#where-more-sram-could-come-from) exist.
-2. **Random numbers need a decision.** The datasheet names no random number generator. The
-   spike uses the jitter of the chip's slow oscillator, which looks good but has not been
-   assessed properly.
-3. **Someone must decide who may pair.** Without a button or a display, any phone
-   nearby can pair with the trainer and control it.
-4. The code is a spike. It has had no review and has no unit tests of its own.
+- **A stranger can still take control without pairing**, because pairing is optional. Encryption
+  protects the rider who paired from listeners and from commands slipped into their link. It
+  does not decide who may connect.
+- **Just Works does not stop an attacker who is active during the pairing itself.** The board has no
+  display or keys to compare a number with.
+- **It is not a qualified Bluetooth stack**, and its random numbers are not from a certified
+  generator. It remains a demonstrator.
 
 ## What it protects against
 
-| | No encryption (today) | Legacy "Just Works" | Secure Connections "Just Works" | A bond, and new pairings only when allowed |
-|---|---|---|---|---|
-| Someone who listens reads the data | Yes | Yes, if they heard the pairing | No | No |
-| Someone injects commands into a running link | Yes | Yes, if they heard the pairing | No | No |
-| An attacker in the middle while pairing | Yes | Yes | **Yes** | Only in the allowed moment |
-| A stranger connects and takes control | Yes | **Yes** | **Yes** | No |
+| | Not paired | Paired |
+|---|---|---|
+| Someone who listens reads the data, also if they heard the pairing | Yes | No |
+| Someone injects commands into the running link | Yes | No |
+| An attacker in the middle while pairing | | **Yes** |
+| A stranger connects first and takes control | **Yes** | **Yes** |
 
-Encryption alone does not stop the stranger. That takes a rule such as "pair only in the
-first minutes after power-up". The first three columns follow from the
-[Core specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/security-manager-specification.html)
-and [NIST SP 800-121](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-121r2-upd1.pdf),
-which says legacy pairing "should be considered broken" against a listener.
-
-**What the FTMS specifications ask.** The
-[profile](https://files.bluetooth.com/download/ftmp_v1-0-1/), section 6.1, wants the Control
-Point at security mode 1, level 2 or higher: encrypted, where Just Works is
-enough. The other characteristics need nothing. Machines in public places
-"should not request bonding"; private ones may.
-
-**What is done in practice.** Zwift on Android controlled this trainer without encryption
-([bench record](evidence/bench/2026-12-25-ch572.md)). Two open-source trainers,
+The FTMS [profile](https://files.bluetooth.com/download/ftmp_v1-0-1/), section 6.1, wants an
+encrypted link for the Control Point, for which Just Works is enough. We do not insist,
+because an app that never pairs would be shut out. Two open-source trainers,
 [FortiusANT](https://github.com/WouterJD/FortiusANT) and
-[SmartSpin2k](https://github.com/doudar/SmartSpin2k), declare no encryption for the
-Control Point either. We found no source on what commercial trainers do. An
-app that never pairs would be shut out by a trainer that insists.
+[SmartSpin2k](https://github.com/doudar/SmartSpin2k), do not either. Legacy pairing is refused: it gives a
+listener the key.
 
-## What it costs
+## Who is known: the bonds
 
-At 100 MHz. "Stack" is the depth of the operation itself.
-
-| | Time | Stack | How known |
-|---|---|---|---|
-| AES-128, one block, from flash | 0.43 ms | 80 B | Measured |
-| The same with the code in SRAM (328 B) | 0.20 ms | 80 B | Measured |
-| The same with its table in SRAM too (256 B more) | 0.06 ms | 80 B | Measured |
-| Our provenance code's AES, from flash | 0.70 ms, and 176 B of static SRAM | 136 B | Measured; SRAM from its source |
-| Encrypt a full packet, 27 bytes | 3.1 ms | 224 B | Measured |
-| Decrypt and check one | 3.1 ms | 240 B | Measured |
-| Encrypt 9 bytes, a typical answer | 2.2 ms | 224 B | Measured |
-| CMAC over 65 bytes (pairing) | 3.0 ms | 176 B | Measured |
-| P-256, key pair or shared secret | 1.00 s, in 10,343 steps of at most 0.2 ms | 100 B, and 296 B lent | Measured |
-| The same with p256-m, in one piece | 1.70 and 1.69 s | 536 and 584 B | Measured |
-
-- **P-256 fits because it is cut into single field operations.** Its numbers live in the console's
-  output buffer, lent for the pairing. The console is mute meanwhile. Four
-  different private keys took exactly the same number of cycles.
-- **AES reads its table by secret values**, so its time can depend on the key. Nobody
-  has assessed whether that can be used from outside.
-
-| In the trainer image | Without | With | How known |
-|---|---|---|---|
-| Flash | 80.4 KB | 88.5 KB | Map |
-| Static SRAM | 10,576 B | 10,720 B; 10,656 B with a 64-byte console input | Map |
-| Main loop's depth while planning an ANT message | up to 788 B | the same | Measured, includes the probe |
-| Main loop's depth in AES, and in P-256 | | 496 B, 240 B | Measured |
-
-**Why the stack hardly suffers:** the cryptography runs in the main loop, at less depth than
-RadiANT's planning already needs. So the worst case stays where it was, and only the
-static SRAM counts: 492 - 80 = 412 bytes. **Measured later with ANT+ commands
-arriving, it was 364.** So the encrypted link does go deeper, by about 48 bytes; where was
-not looked into.
-
-## What was tested on the air
-
-The trainer image, the PC's Bluetooth, and FE-C sent on ANT+ with nobody
-listening.
-
-| Test | Result |
+| Case | What happens |
 |---|---|
-| Known answers from FIPS-197, RFC 4493 and the Core specification, on the chip | All right; a changed bit and a point beside the curve are refused |
-| Pairing | 30 of 30 in two test loops, 4.8 to 5.1 s each, a new key pair every time. ANT+ sent all of its messages on time. Before those loops the link was once lost right after a pairing; the cause is not known |
-| Reconnect with the stored key, also after a reset of the board | Encrypted each time, 1 of 1 each |
-| Key erased on the board only | The board refuses, and Windows does not connect until it forgets the board |
+| A new client pairs | It gets one of 8 places |
+| All 8 are taken | New clients are refused ("pairing not supported") and can go on without encryption. Nobody is pushed out. The console's `K 0` forgets all bonds |
+| A known client lost its key and pairs again | Its bond is replaced, if it sends the same secret identity key (IRK) as before. Phones and Windows do |
+| Someone else claims a known client's address | Refused; the old bond stays |
+| The board lost the key (after `K 0`) | It refuses to encrypt and the link stays open. The client must forget the trainer and pair again; Windows does not connect until then |
+| A client without an identity key | It is remembered by its address if that is a lasting one, but cannot renew its bond. With a changing address it gets encryption for this connection and no bond |
 
-Commands back to back, 60 or 90 s each but for one:
+A stranger can still fill the free places, or take a place under an address that a
+later client will use. Both end with `K 0`; a product should allow pairing only for a while after a
+button press.
 
-| Connection interval | | Commands, all answered right | Median | Events missed | Bike data, one a second |
-|---|---|---|---|---|---|
-| 15 ms | Not encrypted | 1392 and 953 | 60 ms | 8 of 6016, 1 of 4014 | all, longest gap 1.05 s |
-| 15 ms | Encrypted | 1433 and 1436 | 60 ms | 3 of 6016, 6 of 6015 | all, longest gap 1.04 s |
-| 15 ms, 5 minutes | Encrypted | 4765 | 60 ms | 8 of 20,017 | all 300, longest gap 1.05 s |
-| 40 ms | Not encrypted | 543 | 160 ms | 2 of 2260 | all, longest gap 1.08 s |
-| 48.75 ms, as Windows chose with a bond | Encrypted | 440 | 195 ms | 1 of 1852 | all, longest gap 1.12 s |
-
-In the last two rows the difference is the interval, four of which make a command. One command on
-the unencrypted link took 1.9 s; the rest at 15 ms took at most 0.12 s.
-
-The longest pass of the main loop grew from 2.4 to 4.2 ms, and to 5.1 ms while pairing. Encryption waits until neither
-radio needs the processor for 3.5 ms, so nothing collided. Lost packets were sent again and the
-packet counters stayed in step.
-
-**Another client.** During the first test loop some client held the link without encryption for
-over 80 s, and two of the twelve rounds found no trainer. We do not know which device that
-was: the tablet with Zwift, or Windows. Everything here depends on who gets the
-single connection.
-
-**With commands from both sides**, four minutes on the encrypted link, the 5340 as the
-ANT+ controller: the link held, 24 of 24 Bluetooth targets showed over ANT+ and 4 of 4 the
-other way, all 32 Control Point commands succeeded, no ANT+ reply was late, and 96 of 114 ANT+
-commands were acknowledged at the first try (84 %; 108 of 116 on the open link just
-before, and one run each does not separate them).
-
-**Not tested:** ANT+ commands during the pairing itself; a phone, a tablet or
-Zwift; a Control Point that refuses unencrypted writes; a range where packets
-get lost; an hour's run; attacks; a full key store.
+**Storage.** Two flash sectors take turns, as a log of 64-byte records with a check sum. A bond is one write
+of 0.3 ms with interrupts off, in a gap between radio slots. Erasing and moving happen only at
+a start, before the radio is on. A power cut at any write or erase leaves the old bonds or the
+new ones, never fewer; a test cuts the power at each. Between two starts about 30
+pairings fit, then new ones are refused until the next start. The light's stored mode is in another sector, and the
+trainer's image is linked so that it cannot reach either. **The keys are readable** by anyone with the board and a
+flash tool, as we do not set the chip's read protection.
 
 ## How it works
 
-- **Packet counters** follow the queue. A packet is encrypted once, when it enters the queue. Sent
-  again it is the same bytes, and a missed event changes nothing. Empty packets are not
-  encrypted. The answer after 150 us therefore needs no cryptography.
-- **Encryption start** needs three exchanges, and a pause for a new key is written but
-  untested. Reconnecting takes a few milliseconds of calculation, not a new pairing.
-- **Pairing** brings one packet longer than 27 bytes, the public key. It is put
-  together from its pieces in the lent buffer. The specification allows 30 s.
-- **One bond** is a 24-byte record in the last flash sector. Writing it takes 0.24 ms with
-  interrupts off. The sector holds 128 records and is erased only at a start, before the
-  radio is on. The light keeps its last mode in the same sector; the trainer keeps nothing there.
-- **The random seed** adds up 512 edges of the slow oscillator. Its period of 30.6 us varied with
-  a standard deviation of 0.51 us, about 4.6 bits an edge by simple counting over 2048
-  edges. We count on far less. That is no proper entropy test.
+- **The answer after 150 us needs no cryptography.** A packet is encrypted once, when it enters the
+  queue, and decrypted when it leaves. One sent again is the same bytes, so a missed event never uses
+  a nonce twice. Each start of encryption takes fresh random numbers of ours.
+- **Work waits for a gap.** Every step first asks how long both radios leave the
+  processor alone. P-256 is cut into 10,343 steps of at most 0.2 ms.
+- **Order is strict.** From the request for encryption on, a packet in the clear, out of its
+  turn or with a wrong check ends the connection. In pairing, a message that is wrong, repeated
+  or early ends the pairing. So does 30 s of silence, and then there is no pairing before the next
+  connection.
+- **Keys are checked.** A public key beside the curve, or with our own x, is refused.
+- **A bond is stored only once the link is encrypted with its key.**
+- **Pairing borrows the console's output buffer**, 512 bytes, which is wiped before it goes
+  back. The console is mute for those 5 s.
+- **A pause for a new key** (`LL_PAUSE_ENC_REQ`) is supported; only tests have used it.
 
-## Where more SRAM could come from
+## Random numbers
 
-| Saving | Bytes | Risk |
-|---|---|---|
-| Console input 128 to 64 | 64 | Done in the spike. Long pasted input waits |
-| A product without the USB console | about 340 | 850 bytes go, but pairing needs 512 of them. No console, and no flashing over USB |
-| ANT's encryption and burst settings, which a trainer never uses | 126 | A build switch in shared code |
-| ANT's search state, which a master never uses | 232 | The same, with more places to change |
-| FTMS description in flash | about 90 | Small; its limits are filled in at the start today |
-| Scan answer in flash | 34 | Small; the name holds the device number |
-| Radio counters | about 100 | Less to see on the bench |
-| Sharing the 264-byte Bluetooth receive buffer | none safely | The radio may write to it at any event |
-| Moving more radio code out of SRAM | none | Tried before: Bluetooth's answer comes too late |
+**Good enough by a wide margin in our measurement, on one board, and not certified.** The datasheet names no random
+number generator. A sample is the time between two edges of the chip's slow RC oscillator,
+in cycles of the crystal's clock, lowest byte.
 
-The sizes are from the map, "about" where they are sums or estimates. Only the first was tried.
+| 1000 starts of 7000 samples each, chip otherwise idle | Bits of min-entropy in a sample |
+|---|---|
+| Most common value, NIST SP 800-90B 6.3.1 | 2.3 |
+| Lowest of all NIST's estimates for one sequence, bit by bit | **1.85** |
+| Restart test, rows and columns | 2.27; NIST's check of the restarts passed |
+| **What the code counts on** | **0.5** |
+
+NIST's own [tool](https://github.com/usnistgov/SP800-90B_EntropyAssessment) made these figures, on the PC.
+
+- A start takes 1024 samples (at 0.5 bit, 512 bits; about 60 ms by calculation) and each pairing 512 more. CMAC
+  condenses them to a 128-bit state, keyed by the old one. AES draws numbers from it, and the state
+  moves on at each draw.
+- **Two health tests see every sample**: 61 equal ones in a row, or 422 of 512 like the first. The
+  most seen were 11 and 151. If one fails there is no pairing and no encryption until
+  the next start.
+- An earlier figure of 4.6 bits was too high: most of that spread came from USB
+  interrupts, which someone could predict. The figures above are without them.
+- Not tried: other boards, cold, heat, or an attacker who disturbs the supply.
+
+## What it costs
+
+| In the trainer image | Without | With | How known |
+|---|---|---|---|
+| Flash | 81.5 KB | 92.3 KB | Map |
+| Static SRAM | 10,608 B | 10,544 B | Map |
+| Stack never used, commands from both sides | 460 B, in an earlier image with 32 B less static SRAM | 492 B in the run paired and in the one not; 444 B was the lowest, with ANT+ commands during pairings | Measured |
+
+**It needs less SRAM than the build without.** The description of the machine moved to flash, and the
+advertisements use the connection's packet queue, which is idle then. The limit is 400 bytes of stack never used.
+
+**Encryption is not the deepest part of the stack.** By the compiler's figures its main loop needs up to
+464 bytes, and RadiANT's planning of a message up to 1104. A copy of the stack at its deepest, after seven
+pairings with ANT+ commands, showed that planning with a radio interrupt on top, and nothing of the
+encryption. So the figure depends on where an interrupt happens to land: 492, 460 and 444 bytes came from the
+same code. That most likely explains the 48 bytes that the prototype used beyond its calculation. It also means that
+a measurement is no upper limit.
+
+At 100 MHz, measured with [`enc_bench`](../radiant/port/ch572/enc_bench/):
+
+| | Time |
+|---|---|
+| AES-128, one block, from flash | 0.43 ms |
+| Encrypt or decrypt a full packet, 27 bytes | 3.1 ms |
+| Encrypt 9 bytes, a typical answer | 2.2 ms |
+| CMAC over 65 bytes | 3.0 ms |
+| P-256, key pair or shared secret | 1.00 s |
+
+AES reads its table by secret values, so its time can depend on the key. Nobody has assessed
+whether that can be used from outside. P-256 took the same number of cycles for four different keys.
+
+## What was tested
+
+**On the air**, with this PC's Bluetooth, and a RadiANT nRF5340 as the ANT+ controller:
+
+| Test | Result |
+|---|---|
+| Pairing, a new key pair each time | 34 of 34 in the counted loops, 5.0 to 5.3 s each, 17 of them with ANT+ commands at the same time |
+| ANT+ commands during 10 of those pairings | 35 of 45 acknowledged at the first try, all 35 answered right; no late answer |
+| Reconnect with the stored key, also after a reset of the board | Encrypted each time |
+| Key deleted on the PC only | It pairs again, and its bond is replaced |
+| Key deleted on the board only | Refused, and Windows does not connect until it forgets the trainer |
+| The board drops the link in the middle of a pairing, 6 moments | The next connection and the next pairing work, the old bond is kept |
+| FTMS conformance (`ble_central.ps1`) | Not paired: 20 pass, 0 fail. Paired: 21 pass, 0 fail. The check that an unencrypted command is refused fails, as intended |
+| Commands from both sides, 4.8 minutes each | Both links held. All 40 Control Point commands worked, each way every target arrived. ANT+ commands acknowledged at the first try: 136 of 147 encrypted, 117 of 145 not |
+| Bluetooth commands back to back at 15 ms, 3 x 25 s each | 1196 encrypted and 1202 not, none wrong, median 60 ms both |
+
+The longest pass of the main loop was 2.5 to 5.0 ms, paired or not. RadiANT lost no slot in any of these runs.
+
+One link was once lost right after a pairing, with the prototype. We did not find out why, and have not seen it
+again. The review found faults in the prototype that could do it: it took a request for encryption in any state, and could
+start a long calculation just before a radio event.
+
+**On the test server**, with a client that the test plays: published vectors for AES, CCM, CMAC, P-256 and
+the pairing functions; each pairing message missing, repeated, cut, too long, changed and
+out of order; a disconnect at every event; lost packets both ways; the start and the pause of encryption
+out of order; random packets at any point. All run with address and undefined-behaviour checks.
+
+**Not tested:** Zwift or the Garmin Edge with this image, a phone or tablet that pairs, range, an hour's run, attacks by anyone but us, and the bonds
+over years of use.
 
 ## Alternatives
 
-- **Legacy pairing** needs no P-256. It would save about 2 KB of flash and 5 s once, and
-  no SRAM that lasts. It gives a listener the key, so there is no reason to choose it. The spike
-  refuses a client that knows nothing newer.
-- **WCH's own Bluetooth library.** It offers pairing and an AES call (`LL_Encrypt()` in
-  `CH572BLEPeri_LIB.h`). WCH's peripheral example took about 85 KB of flash and 8.6 KB of
-  static SRAM in our own test link, which lacked a few small functions. That includes the library's 3.5 KB heap. RadiANT and
-  the trainer would not fit beside it, and it would have to share the radio with
-  RadiANT. We found no public description of the AES unit's registers in the
-  datasheet, the headers or the 2.4G guide.
-- **Another chip.** The [nRF52805](https://www.nordicsemi.com/Products/nRF52805) has documented AES and
-  24 KB of SRAM, at about $1.30 in quantity. RadiANT already builds for it, but it was only emulated.
-- **Protection above Bluetooth** would need our own app. FTMS apps know nothing of it.
-- **Staying without** works with the apps tried so far and does not follow the FTMS profile.
-
-## Recommendation
-
-Go on with Secure Connections, **optional for the client**: an app that pairs gets
-encryption, and one that does not works as today. In this order:
-
-1. Take savings of at least 70 bytes, then run an hour with commands from both sides,
-   encrypted. Stop if fewer than 400 bytes of stack stay unused.
-2. Decide on the random numbers and on who may pair.
-3. Unit tests and a review of the pairing and link code, then a phone and Zwift.
-
-It remains a demonstrator: encryption does not make this a qualified Bluetooth stack.
-
-## Sources
-
-p256-m by Manuel Pégourié-Gonnard (Apache-2.0 or GPL-2.0-or-later) was read, and its
-formulas and constants are used under Apache-2.0; it was linked only for the comparison.
-The pairing's key functions f5 and f6 have no test of
-their own: Windows accepted their results. micro-ecc (BSD-2-Clause) was not measured; its documents
-give 772 to 924 bytes of SRAM. No closed library was
-disassembled, and no undocumented register was tried.
+- **WCH's own Bluetooth library** has pairing and an AES call. Its peripheral example took about 85 KB of
+  flash and 8.6 KB of static SRAM, so RadiANT and the trainer would not fit beside it. We found no
+  public description of the AES unit's registers.
+- **Another chip.** The [nRF52805](https://www.nordicsemi.com/Products/nRF52805) has documented AES, a random
+  number generator and 24 KB of SRAM. RadiANT builds for it, but it was only emulated.
+- **p256-m** by Manuel Pégourié-Gonnard, whose formulas and constants we use under Apache-2.0
+  ([third-party.md](third-party.md)), does the same in one piece of 1.7 s with 536 to 584 bytes of stack.

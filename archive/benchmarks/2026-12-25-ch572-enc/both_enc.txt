@@ -1,0 +1,23 @@
+22:49:31 paired
+22:50:30 fec acked 25 of 30, pages 260 missed 8, values 58
+22:51:28 fec acked 28 of 31, pages 227 missed 6, values 58
+22:52:26 fec acked 26 of 28, pages 231 missed 2, values 58
+22:53:25 fec acked 27 of 27, pages 230 missed 2, values 58
+22:54:23 fec acked 30 of 31, pages 230 missed 3, values 59
+22:54:23 290 s held
+{'pages': 1178, 'miss': 21, 'lost': 0, 'cp': 40, 'cp ms': 4952, 'fec ble': 107, 'fec acked ble': 99, 'right ble': 97, 'ble targets': 30, 'seen in page 25': 30, 'fec ant': 40, 'fec acked ant': 37, 'right ant': 33, 'ant turns': 5, 'seen over BLE': 5}
+values 291, longest gap 1.12 s, statuses, problems 0
+ch572 app: up 676034 ms, start 0, bad starts 0, stack never used 492 B, rf tx 3222 rx 524 crcerr 0 timeout 2184 other 0 unasked 69 (0x5), tx took 276 us, call 5 us
+ch572 ble: on 1 age 298 s interval 40000 us | adv 0 req 0 conn 0 | events 7345 heard 7160 crcerr 4 missed 5 skipped 176 late 27 off -14..17 | dropped 0 ended 0 why 0 ctrl 1 upd 4 map 193 att 83 ntf 409 refused 0 stolen 0 unasked 0 think 402 cyc stale 0
+trainer #40278: running, mode power, power 320 W cadence 90 speed 8624 mm/s, target 340 W, resistance 0/1000, grade 0/10000, epoch 12
+tx 2706 commands 519 dropped 0 other 0 collisions 0 skipped 0, poll 1297 us loop 4055 us model 224 us
+radio: tx 3225 failed 0 rx 519 crc 3 outside 2 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 519 replies 519 time left min 392 mean 392 us
+windows 2706 of 500 us, frames at min 232 mean 233 max 239 us
+unpair None
+power minus target: mean -3.2 sd 9.4 min -35 max 15 of 40
+ch572 app: up 678732 ms, start 0, bad starts 0, stack never used 492 B, rf tx 3233 rx 524 crcerr 0 timeout 2195 other 0 unasked 69 (0x5), tx took 275 us, call 6 us
+ch572 ble: encrypted 0, bonds 1 of 8, room 1, random 1, slowest poll 3272 us, no plan 0, why 19
+trainer #40278: running, mode power, power 342 W cadence 89 speed 8564 mm/s, target 340 W, resistance 0/1000, grade 0/10000, epoch 12
+tx 2717 commands 519 dropped 0 other 0 collisions 0 skipped 0, poll 1297 us loop 4886 us model 224 us
+radio: tx 3236 failed 0 rx 519 crc 3 outside 2 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 519 replies 519 time left min 392 mean 392 us
+windows 2717 of 500 us, frames at min 232 mean 233 max 239 us

@@ -1,0 +1,18 @@
+Copied from the console on 2026-12-25, shortened. "in pairing" counts only what was sent while a pairing ran.
+
+during.py 10
+pairings 10 ok, cut 0, seconds 5.2 5.1 5.1 5.1 5.2 5.3 5.1 5.1 5.1 5.1
+{'pages': 252, 'missed': 0, 'sent': 54, 'acked': 45, 'answered right': 44, 'pages in pairing': 196, 'missed in pairing': 11, 'sent in pairing': 45, 'acked in pairing': 35, 'answered right in pairing': 35}
+stack never used 460 B; collisions 0, skipped 0, replies 273, time left min 392 us
+
+during.py 12 cut, with a script that asked Windows to disconnect: Windows finished each pairing first, so nothing was cut.
+{'pages': 253, 'missed': 6, 'sent': 54, 'acked': 51, 'answered right': 50, 'pages in pairing': 127, 'missed in pairing': 4, 'sent in pairing': 21, 'acked in pairing': 20, 'answered right in pairing': 20}
+stack never used 444 B (the lowest seen); collisions 0, skipped 0
+
+during.py 6 cut, the board closes the link by itself (ble_conn_close())
+cut at 0.00, 0.86, 2.01, 3.02, 3.60, 4.53 s; the PC gave up after 6.7 to 11.1 s; "bonds 1 of 8" after each
+after the cuts, unencrypted control: 800001; and a pairing worked
+sent in pairing 9, acked 9, answered right 9; stack never used 508 B
+
+rep.py 3 and rep.py 14: 17 of 17, 5.0 to 5.1 s
+Reflashed, during.py 7: 7 of 7, 5.1 to 5.2 s, stack never used 492 B (stk.txt); storing the bond took 305 us

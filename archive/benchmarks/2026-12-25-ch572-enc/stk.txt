@@ -1,0 +1,16 @@
+stk.py after during.py 7, 2026-12-25: 1220 bytes in use, from the deepest up (offset, function). Parts are left over
+from earlier calls.
+  64 finish_rx             interrupt
+ 192 enqueue
+ 224 radiant_event_post_rx
+ 304 api_post_rx_prox
+ 352 api_xfer_rx_data
+ 512 radiant_frame_encode  RadiANT's planning of a message
+ 592 api_post_master_tx
+ 672 arm
+ 688 radiant_radio_tx
+ 752 pass
+ 832 radiant_ant_broadcast_message_tx
+1056 deliver_owed
+1088 radiant_ant_poll
+1184 main

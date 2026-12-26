@@ -1,0 +1,4 @@
+load.py 25 1 at 15 ms, 2026-12-25, shortened. No collision or failed ANT+ slot in any; one CRC error.
+not encrypted: 402, 403, 397 commands, 0 bad; median 60 ms, p99 90, 78, 92, max 105, 91, 151; main loop at most 2451 us
+encrypted:     397, 399, 400 commands, 0 bad; median 60 ms, p99 90, 89, 90, max 105, 105, 91; main loop at most 3816 us
+bike data, one a second: all arrived, longest gap 1.04 s

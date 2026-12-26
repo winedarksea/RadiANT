@@ -1,0 +1,72 @@
+ent.py:
+1000 restarts; most common value per row min 1.99 median 2.23 max 2.39 bits
+likeliest next value given this one, per row min 1.52 median 1.91
+longest run 11
+most alike in 512: 151
+first sample over restarts 2.91
+
+ea_non_iid -i -v seq.bin 8 (first 1,000,000 samples):
+Opening file: '/tmp/seq.bin' (SHA-256 hash 1e3fabfc86b2bbe2f7c1e9a7ae88f6bd902919de85856a89121d9168d46d264c)
+Loaded 1000000 samples of 246 distinct 8-bit-wide symbols
+Number of Binary Symbols: 8000000
+
+Symbols have been translated.
+
+Running non-IID tests...
+
+Running Most Common Value Estimate...
+Bitstring MCV Estimate: mode = 5114218, p-hat = 0.63927725000000002, p_u = 0.63971457419414812
+	Most Common Value Estimate (bit string) = 0.644500 / 1 bit(s)
+Literal MCV Estimate: mode = 201092, p-hat = 0.20109199999999999, p_u = 0.20212443585489115
+	Most Common Value Estimate = 2.306684 / 8 bit(s)
+
+Running Entropic Statistic Estimates (bit strings only)...
+Bitstring Collision Estimate: X-bar = 2.6094339518017979, sigma-hat = 0.48787732867148459, p = 0.5
+	Collision Test Estimate (bit string) = 1.000000 / 1 bit(s)
+Bitstring Markov Estimate: P_0 = 0.36072274999999998, P_1 = 0.63927725000000002, P_0,0 = 0.30780599504744294, P_0,1 = 0.69219400495255701, P_1,0 = 0.39058197960704444, P_1,1 = 0.60941802039295556, p_max = 3.0898069481684083e-28
+	Markov Test Estimate (bit string) = 0.713957 / 1 bit(s)
+Bitstring Compression Estimate: X-bar = 4.1920031147329206, sigma-hat = 1.0915372568395916, p = 0.34555000430167365
+	Compression Test Estimate (bit string) = 0.255506 / 1 bit(s)
+
+Running Tuple Estimates...
+Bitstring t-Tuple Estimate: t = 55, p-hat_max = 0.8009726551969465187329, p_u = 0.8013362664645425860661
+Bitstring LRS Estimate: u = 56, v = 106, p-hat = 0.75673997893340249, p_u = 0.7571307125907961
+	T-Tuple Test Estimate (bit string) = 0.319520 / 1 bit(s)
+Literal t-Tuple Estimate: t = 6, p-hat_max = 0.2142079849417257500499, p_u = 0.2152647755141587703842
+Literal LRS Estimate: u = 7, v = 13, p-hat = 0.13281166434200699, p_u = 0.13368582673737036
+	T-Tuple Test Estimate = 2.215816 / 8 bit(s)
+	LRS Test Estimate (bit string) = 0.401386 / 1 bit(s)
+	LRS Test Estimate = 2.903082 / 8 bit(s)
+
+Running Predictor Estimates...
+Bitstring MultiMCW Prediction Estimate: N = 7999937, Pglobal' = 0.63969074133329729 (C = 5113987) Plocal can't affect result (r = 16)
+	Multi Most Common in Window (MultiMCW) Prediction Test Estimate (bit string) = 0.644553 / 1 bit(s)
+Literal MultiMCW Prediction Estimate: N = 999937, Pglobal' = 0.20660591219335683 (C = 205552) Plocal can't affect result (r = 9)
+	Multi Most Common in Window (MultiMCW) Prediction Test Estimate = 2.275047 / 8 bit(s)
+Bitstring Lag Prediction Estimate: N = 7999999, Pglobal' = 0.70950795740410855 (C = 5672754) Plocal = 0.74148657673255614 (r = 64)
+	Lag Prediction Test Estimate (bit string) = 0.431508 / 1 bit(s)
+Literal Lag Prediction Estimate: N = 999999, Pglobal' = 0.14689464987403086 (C = 145985) Plocal can't affect result (r = 7)
+	Lag Prediction Test Estimate = 2.767146 / 8 bit(s)
+Bitstring MultiMMC Prediction Estimate: N = 7999998, Pglobal' = 0.85213839221775056 (C = 6814517) Plocal can't affect result (r = 77)
+	Multi Markov Model with Counting (MultiMMC) Prediction Test Estimate (bit string) = 0.230840 / 1 bit(s)
+Literal MultiMMC Prediction Estimate: N = 999998, Pglobal' = 0.22635354326867732 (C = 225277) Plocal can't affect result (r = 9)
+	Multi Markov Model with Counting (MultiMMC) Prediction Test Estimate = 2.143350 / 8 bit(s)
+Bitstring LZ78Y Prediction Estimate: N = 7999983, Pglobal' = 0.63971455812729461 (C = 5114207) Plocal can't affect result (r = 16)
+	LZ78Y Prediction Test Estimate (bit string) = 0.644500 / 1 bit(s)
+Literal LZ78Y Prediction Estimate: N = 999983, Pglobal' = 0.22536824333338237 (C = 224290) Plocal can't affect result (r = 9)
+	LZ78Y Prediction Test Estimate = 2.149644 / 8 bit(s)
+
+H_original: 2.143350
+H_bitstring: 0.230840
+min(H_original, 8 X H_bitstring): 1.846723
+
+ea_restart -i -v rst.bin 8 2.0 (1000 x the first 1000), the end:
+
+H_r: 2.269405
+H_c: 2.269405
+H_I: 2.000000
+
+Validation Test Passed...
+
+min(H_r, H_c, H_I): 2.000000
+
