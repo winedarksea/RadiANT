@@ -19,6 +19,16 @@ if(RM_MULTI)
   target_sources(app PRIVATE ../../src/main_multi.c)
   target_compile_definitions(app PRIVATE CONFIG_REMOTE_MULTI=1 CONFIG_REMOTE_LINKS=2)
 endif()
+# as prj.conf has it; -DRM_NO_OFFSET=1: a build without the option
+if(NOT RM_NO_OFFSET)
+  target_compile_definitions(app PRIVATE CONFIG_RADIANT_MASTER_STANDBY=1
+    CONFIG_RADIANT_FAST_SLOT_OFFSET=1)
+endif()
+# -DRM_QUIET=1: levers with the option that is off as shipped
+if(RM_QUIET)
+  target_compile_definitions(app PRIVATE CONFIG_REMOTE_QUIET_LEVER=1
+    CONFIG_RADIANT_ANT_ANSWER_FILTER=1)
+endif()
 # its main() is the test's to call
 set_source_files_properties(../../src/main.c PROPERTIES COMPILE_DEFINITIONS "main=remote_main")
 target_sources(app PRIVATE

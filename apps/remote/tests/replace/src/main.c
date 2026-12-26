@@ -8,6 +8,10 @@
  * Three gear changers (the module's core), and rm_multi with a channel per link. A
  * channel stays on the first component it may take, as the radio does.
  *
+ * With CONFIG_REMOTE_QUIET_LEVER the lever asks rm_link_answers() before it acknowledges.
+ * Nobody else is on the air here, so every tagged answer is its own, and channel() checks
+ * that it takes each one: through pairing, join, replacement and leaving.
+ *
  * Provenance: this project's own specification.
  */
 #include <errno.h>
@@ -51,7 +55,9 @@ static struct {
 	uint8_t n;
 	uint16_t excluded[COMPS];
 	uint8_t n_excluded;
+	uint16_t slots;         /* as main.c's own_slots */
 } chans[RM_LINKS_MAX];
+static uint32_t took;           /* tagged answers */
 
 /* The lever's flash. With `writes_left` 0 the power is gone: `off`. */
 static struct {
@@ -94,6 +100,7 @@ static int send(void *user, const uint8_t *data, uint8_t n)
 	}
 	memcpy(chans[ch].out, data, n);
 	chans[ch].n = n;
+	chans[ch].slots = rm_multi_slots(&m, ch);
 	return 0;
 }
 
@@ -244,6 +251,12 @@ static void channel(uint8_t ch)
 	c = master(ch);
 	if (c != NULL && c->tx.npackets != 0u) {
 		memcpy(buf, c->tx.packets, 8u * c->tx.npackets);
+		if (c->tx.npackets == 2u) {
+			zassert_true(rm_link_answers(chans[ch].slots, buf),
+				     "its own answer, slot %u of 0x%x", buf[1] >> 4,
+				     chans[ch].slots);
+			took++;
+		}
 		rm_multi_hear(&m, ch, now, c->cfg.devnum, buf, 8u * c->tx.npackets);
 	}
 	if (c != NULL && !nv.off && chans[ch].n != 0u) {
@@ -277,6 +290,9 @@ static void slot(void)
 	}
 	if (!nv.off) {
 		rm_multi_tick(&m, now);
+		for (uint8_t ch = 0; ch < m.links; ch++) {
+			chans[ch].slots = rm_multi_slots(&m, ch);
+		}
 	}
 	now += SLOT_MS;
 }
@@ -396,6 +412,7 @@ static void before(void *f)
 	memset(&nv, 0, sizeof(nv));
 	now = 1000;
 	rng = 0x13579BDFu;
+	took = 0u;
 	for (uint8_t i = 0; i < COMPS; i++) {
 		comp_start(i);
 	}
@@ -410,6 +427,7 @@ ZTEST(rm_replace, test_the_new_pairing_replaces_the_old)
 	start(1);
 	pair_with(0);
 	SHIFTS(0);
+	zassert_true(took >= 3u, "the join and two inputs: %u", took);
 	window(1);
 	zassert_equal(attempt(), RM_PAIR_JOINED);
 	zassert_equal(at(0), 101u);

@@ -20,6 +20,7 @@
 #define radiant_ant_channel_search_timeout_set fake_timeout_set
 #define radiant_ant_channel_open_with_offset   fake_open
 #define radiant_ant_channel_close              fake_close
+#define radiant_ant_fast_offset_set            fake_offset_set
 
 /* what only the shell uses */
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -34,6 +35,8 @@
 
 static int opens[CHANNELS];
 static int closes[CHANNELS];
+static uint16_t periods[CHANNELS];
+static bool offsets[CHANNELS];  /* the timing offset, since the last assign */
 
 radiant_ant_err_t fake_unassign(uint8_t ch)
 {
@@ -43,10 +46,10 @@ radiant_ant_err_t fake_unassign(uint8_t ch)
 
 radiant_ant_err_t fake_assign(uint8_t ch, uint8_t type, uint8_t net, uint8_t ext)
 {
-	ARG_UNUSED(ch);
 	ARG_UNUSED(type);
 	ARG_UNUSED(net);
 	ARG_UNUSED(ext);
+	offsets[ch] = false;
 	return 0;
 }
 
@@ -61,8 +64,13 @@ radiant_ant_err_t fake_id_set(uint8_t ch, uint16_t dn, uint8_t type, uint8_t tt)
 
 radiant_ant_err_t fake_period_set(uint8_t ch, uint16_t period)
 {
-	ARG_UNUSED(ch);
-	ARG_UNUSED(period);
+	periods[ch] = period;
+	return 0;
+}
+
+radiant_ant_err_t fake_offset_set(uint8_t ch, bool on)
+{
+	offsets[ch] = on;
 	return 0;
 }
 
@@ -250,7 +258,23 @@ ZTEST(eq_queue, test_no_state_event_is_lost)
 	}
 }
 
+/* The timing offset of a 120 Hz beacon: for a channel at 273 counts, and no other. */
+static void offset_as_the_period(uint8_t ch, uint16_t period)
+{
+	zassert_equal(periods[ch], period);
+	zassert_equal(offsets[ch], period == 273u &&
+				   IS_ENABLED(CONFIG_RADIANT_FAST_SLOT_OFFSET),
+		      "channel %u at %u counts", ch, period);
+}
+
 #if defined(CONFIG_EQUIPMENT_KIND_AERO)
+ZTEST(eq_queue, test_speed_sensor_has_no_timing_offset)
+{
+	closed_while_busy(SPD_CH, 1);
+	offset_as_the_period(SPD_CH, periods[SPD_CH]);
+	zassert_not_equal(periods[SPD_CH], 273u);
+}
+
 ZTEST(eq_queue, test_speed_sensor_opens_again)
 {
 	for (int n = 0; n < 40; n++) {
@@ -261,6 +285,23 @@ ZTEST(eq_queue, test_speed_sensor_opens_again)
 	}
 }
 #elif defined(CONFIG_EQUIPMENT_SHIFTING_LISTEN)
+/* The front follows its rear at 8190 counts without it, and at 273 with it. */
+ZTEST(eq_queue, test_listening_channel_follows_the_timing_offset)
+{
+	closed_while_busy(LST_CH, 0);
+	event(LST_CH, RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH);
+	event(LST_CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED);
+	k_msleep(300);
+	offset_as_the_period(LST_CH, RADIANT_ACT_PERIOD_STANDBY);
+	eq_fwd_pace_awake(&lst_pace);
+	closed_while_busy(LST_CH, 1);           /* heard: it opens at 273 counts */
+	offset_as_the_period(LST_CH, 273u);
+	event(LST_CH, RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH);
+	event(LST_CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED);
+	k_msleep(300);
+	offset_as_the_period(LST_CH, RADIANT_ACT_PERIOD_STANDBY);
+}
+
 ZTEST(eq_queue, test_listening_channel_opens_again)
 {
 	for (int n = 0; n < 40; n++) {
@@ -349,6 +390,16 @@ ZTEST(eq_queue, test_a_late_end_is_nobody_elses)
 	}
 }
 #else
+/* The front sends every slot while it groups, each at its offset, and the 0x22
+ * leader's 8192 counts have none. */
+ZTEST(eq_queue, test_grouping_channel_follows_the_timing_offset)
+{
+	zassert_ok(gp_chan_open());
+	offset_as_the_period(GP_CH, 273u);
+	gp_open = false;
+	offset_as_the_period(LDR_CH, 8192u);
+}
+
 /* The rear's second window (src/button.c shows when it opens and closes). */
 ZTEST(eq_queue, test_the_button_groups_and_stops)
 {

@@ -75,6 +75,8 @@ static void print_link(const struct shell *sh, const struct link_view *v)
 		    v->n.presses, v->n.frames, v->n.failed, v->n.expired, v->n.commands,
 		    v->n.results, v->n.refused, v->last_state, v->last_reason, v->n.session_asks,
 		    v->n.dropped, v->n.unheard, v->n.repeats);
+	shell_print(sh, "presses: %u confirmed, %u unconfirmed, %u given up, %u refused",
+		    v->n.confirmed, v->n.unconfirmed, v->n.given_up, v->n.not_run);
 }
 
 static void print_radio(const struct shell *sh)
@@ -88,6 +90,9 @@ static void print_radio(const struct shell *sh)
 	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
 		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
 		    rc->refused, rc->queue_full);
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	shell_print(sh, "quiet lever: %u answers left to others", rm_answers_left());
+#endif
 }
 
 #if defined(CONFIG_REMOTE_MULTI)

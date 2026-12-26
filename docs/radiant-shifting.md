@@ -248,6 +248,8 @@ not ask for, or lose one the rider did.
    ...) not accepted either is lost, and so is, in one of four alignments,
    the first tap whose *pressed* was lost after a lever restarted within
    the session (coordinator's correction 2026-12-26, actuator section 14.4).
+   The lever shows such a tap as unconfirmed (proposed, actuator section
+   14.4.1).
    **A press that was seen but never ran is one tap as well**
    (coordinator's correction 2026-12-26): a control with a long press or
    double press entry waits, and if its keep-alives are lost for 3
@@ -1877,6 +1879,12 @@ Phase 0B of the actuator plan chooses for the dropper.
   Four, because a beacon can be missed and the acknowledgement can be lost.
   It reads the interval from the declaration when it pairs. For a gear
   changer that declares none it uses 1 s.
+- **Two levers pressed together** (proposed, 2026-12-26). The first try goes at
+  once. One that was not acknowledged goes again after a number of beacons
+  that depends on the lever's slot, and one that was acknowledged never does. A
+  press that was given up, refused or not confirmed is shown to the rider. The
+  whole rule, with vectors, is in
+  [actuator section 14.4.1](radiant-actuator.md#1441-what-a-lever-does-until-a-press-has-ended).
 - **Many systems side by side.** A start line has a hundred drivetrains in
   radio range. The SRAM patent has the lever listen first and add jitter to
   its repeats. Phase 0B runs its remote test once with several pairs on
@@ -2073,7 +2081,9 @@ battery swap (actuator section 6); send *pressed*, *held* and *released*
 with the press id, and no *held* before its *pressed* is answered; send
 its control description when it pairs; and keep a press alive for at least
 four of the gear changer's standby beacons (section 8), and no longer than
-its maximum age.
+its maximum age. On page 35 it also waits between its tries, and shows the
+rider a press that did not arrive or may not have, as actuator section 14.4.1
+says (proposed).
 
 Simulated reference devices, each on both radios, with scenario traces as
 in future-components section 6:

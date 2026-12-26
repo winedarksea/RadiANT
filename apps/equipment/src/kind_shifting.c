@@ -274,6 +274,13 @@ static void lst_open_fn(struct k_work *w)
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(LST_CH, lst_want);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0 && lst_want == RADIANT_ACT_PERIOD_AWAKE) {
+		/* the rear's every slot; at 8190 counts it hears one slot of the
+		 * pattern again and again, which needs nothing */
+		rc = radiant_ant_fast_offset_set(LST_CH, true);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(LST_CH, EQ_RF_CHANNEL);
 	}
@@ -1810,6 +1817,11 @@ static int gp_chan_open(void)
 		rc = radiant_ant_channel_period_set(GP_CH,
 						    RADIANT_ACT_PERIOD_AWAKE);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0) {
+		rc = radiant_ant_fast_offset_set(GP_CH, true); /* as the front */
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(GP_CH, EQ_RF_CHANNEL);
 	}

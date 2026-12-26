@@ -9,6 +9,11 @@
  * does not give the radio the exclusion, never hears the second one: the
  * bench fault of 2026-12-22 (4 of 5 pairings beside another gear changer).
  *
+ * The last part puts a second lever (another rm_link) on the first gear changer, pressed
+ * in the same slot as the application's: tests/link has the same for two rm_link alone.
+ * Both levers acknowledge a tagged answer they hear, and two acknowledgements of equal
+ * strength at once spoil each other. -DRM_QUIET=1: both are CONFIG_REMOTE_QUIET_LEVER.
+ *
  * Provenance: this project's own specification (docs/radiant-actuator.md
  * 13.1, 28.1.2). No ANT+ document was read for it.
  */
@@ -38,6 +43,7 @@ BUILD_ASSERT(CONFIG_REMOTE_DEVICE_TYPE == RADIANT_ACT_SHIFTING_DEVICE_TYPE);
 #define LIST_MAX 4u
 #define REFUSED  0x15u          /* any code that is not 0 */
 #define MISSES   8u             /* then back to search */
+#define GIVES_UP_MS 500         /* no beacon for a frame it holds (radiant_ant.c) */
 
 struct comp {
 	struct radiant_act_core core;
@@ -51,6 +57,30 @@ struct comp {
 static struct comp comps[2];
 static uint32_t rng = 0x13579BDFu;
 static bool no48;               /* page 48 is missed until it is asked for */
+static struct radiant_act_kind_ops ops;
+static uint8_t runs[RADIANT_ACT_SLOTS]; /* steps of comps[0] for each slot's inputs */
+
+/* What the gear changer hears when both levers reply to one beacon. */
+enum both { NEITHER, OTHER, APP };
+
+/* The other lever, on comps[0]. */
+static struct {
+	struct rm_link l;
+	bool on;
+	uint8_t out[24];
+	uint8_t out_n;
+	bool replies;           /* to the beacon under way */
+	enum both both;
+	uint32_t clashes;
+	int64_t linger;
+	uint32_t spoilt;        /* answers lost to two acknowledgements at once */
+} other;
+
+static struct {                 /* kept across an assign, as the radio's */
+	bool (*fn)(void *ctx, uint8_t channel, const uint8_t payload[8]);
+	void *ctx;
+} filters[CHANS];
+static bool answer_ok;          /* the tagged answer of comps[0] under way gets through */
 
 static struct chan {
 	bool assigned;
@@ -59,6 +89,7 @@ static struct chan {
 	uint16_t devnum;
 	uint8_t type;
 	uint16_t period;
+	uint32_t offset;        /* times the timing offset was turned on */
 	uint16_t list[LIST_MAX];
 	uint8_t list_n;         /* in use, an exclusion list */
 	struct comp *on;        /* the master tracked */
@@ -66,6 +97,7 @@ static struct chan {
 	uint8_t out[24];
 	uint8_t out_n;
 	bool out_whole;
+	int64_t out_t;
 	uint32_t opens;
 	uint32_t most_excluded;
 } chans[CHANS];
@@ -167,6 +199,31 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
 	return 0;
 }
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+radiant_ant_err_t radiant_ant_fast_offset_set(uint8_t channel, bool on)
+{
+	/* an assign clears it, as the radio's does */
+	if (!chans[channel].assigned || !on) {
+		return REFUSED;
+	}
+	chans[channel].offset++;
+	return 0;
+}
+#endif
+
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+radiant_ant_err_t radiant_ant_answer_filter_set(uint8_t channel, radiant_ant_answer_filter_fn fn,
+						void *ctx)
+{
+	if (channel >= CHANS || chans[channel].open) {
+		return REFUSED;
+	}
+	filters[channel].fn = fn;
+	filters[channel].ctx = ctx;
+	return 0;
+}
+#endif
+
 radiant_ant_err_t radiant_ant_channel_radio_freq_set(uint8_t channel, uint8_t freq)
 {
 	(void)channel;
@@ -208,12 +265,14 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 {
 	struct chan *c = &chans[channel];
 
+	/* Also while it searches: the frame then goes with the first beacon heard. */
 	if (!c->open || c->closing || c->out_n != 0u || size != 8u) {
 		return REFUSED;
 	}
 	memcpy(c->out, data, 8u);
 	c->out_n = 8u;
 	c->out_whole = true;
+	c->out_t = k_uptime_get();
 	return 0;
 }
 
@@ -223,7 +282,8 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	struct chan *c = &chans[channel];
 	bool start = (segment & RADIANT_ANT_BURST_SEGMENT_START) != 0u;
 
-	if (!c->open || c->closing || start != (c->out_n == 0u) || c->out_n > 16u ||
+	if (!c->open || c->closing || c->on == NULL || start != (c->out_n == 0u) ||
+	    c->out_n > 16u ||
 	    size != 8u) {
 		return REFUSED;
 	}
@@ -272,6 +332,44 @@ static bool excluded(const struct chan *c, uint16_t devnum)
 	return false;
 }
 
+static bool chan_answers(uint8_t ch, const struct radiant_act_tx *tx)
+{
+	return filters[ch].fn == NULL ||
+	       filters[ch].fn(filters[ch].ctx, ch, tx->packets[0]);
+}
+
+static bool other_listens(void)
+{
+	return other.on && comps[0].on_air &&
+	       (rm_link_busy(&other.l) || k_uptime_get() < other.linger);
+}
+
+static bool other_answers(void)
+{
+	uint16_t slots = other.l.ctl_ready ? (uint16_t)BIT(other.l.ctl.slot) : 0u;
+
+	return other_listens() && (!IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER) ||
+				   rm_link_answers(slots, comps[0].tx.packets[0]));
+}
+
+/* The acknowledgements of a tagged answer of comps[0]. */
+static void answer_acks(void)
+{
+	uint32_t n = other_answers() ? 1u : 0u;
+
+	for (uint8_t ch = 0; ch < CHANS; ch++) {
+		const struct chan *c = &chans[ch];
+
+		n += c->open && !c->closing && c->on == &comps[0] &&
+				     chan_answers(ch, &comps[0].tx) ? 1u : 0u;
+	}
+	answer_ok = n == 1u || (n > 1u && other.both != NEITHER);
+	if (!answer_ok) {
+		other.spoilt += n > 1u ? 1u : 0u;
+		(void)radiant_act_tagged_failed(&comps[0].core, &comps[0].tx);
+	}
+}
+
 static void chan_slot(uint8_t ch)
 {
 	struct chan *c = &chans[ch];
@@ -286,10 +384,15 @@ static void chan_slot(uint8_t ch)
 	if (!c->open) {
 		return;
 	}
+	if (c->out_n == 8u && c->out_whole && k_uptime_get() - c->out_t >= GIVES_UP_MS) {
+		c->out_n = 0u;
+		c->out_whole = false;
+		event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+	}
 	for (size_t i = 0; c->on == NULL && i < ARRAY_SIZE(comps); i++) {
 		struct comp *m = &comps[i];
 
-		if (m->on_air && m->core.device_type == c->type &&
+		if (m->on_air && m->tx.npackets != 0u && m->core.device_type == c->type &&
 		    (c->devnum == 0u || c->devnum == m->cfg.devnum) &&
 		    !excluded(c, m->cfg.devnum)) {
 			c->on = m;
@@ -299,24 +402,46 @@ static void chan_slot(uint8_t ch)
 	if (c->on == NULL) {
 		return;
 	}
-	if (!c->on->on_air) {
+	/* Out of range, or one of the slots a gear changer in standby leaves out. */
+	if (!c->on->on_air || c->on->tx.npackets == 0u) {
 		if (++c->misses >= MISSES) {
+			/* the order of radiant_channel_event_out() */
 			c->on = NULL;
 			event(ch, RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH);
+			if (c->out_n != 0u) {
+				c->out_n = 0u;
+				c->out_whole = false;
+				event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+			}
 		}
 		return;
 	}
 	c->misses = 0u;
-	if (c->on->tx.npackets != 0u &&
-	    !(no48 && c->on->tx.npackets == 1u &&
-	      c->on->tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY)) {
+	if (!(no48 && c->on->tx.npackets == 1u &&
+	      c->on->tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY) &&
+	    (c->on->tx.npackets != 2u ||
+	     ((c->on != &comps[0] || answer_ok) && chan_answers(ch, &c->on->tx)))) {
 		message(ch, &c->on->tx);
 	}
-	if (c->out_whole) {
+	/* a tagged answer is a burst: it has no reply slot */
+	if (c->out_whole && c->on->tx.npackets == 1u) {
 		uint8_t n = c->out_n;
 
 		c->out_n = 0u;
 		c->out_whole = false;
+		if (c->on == &comps[0] && other.replies) {
+			other.clashes++;
+			if (other.both == NEITHER) {
+				event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+				return;
+			}
+			if (other.both == OTHER) {
+				/* it takes the acknowledgement for its own; a burst breaks off */
+				event(ch, n == 8u ? RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED
+						  : RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+				return;
+			}
+		}
 		if (n == 8u && c->out[0] == RADIANT_ACT_PAGE_REQUEST) {
 			no48 = false;
 		}
@@ -325,14 +450,53 @@ static void chan_slot(uint8_t ch)
 	}
 }
 
+static void other_slot(uint32_t clashes)
+{
+	const struct radiant_act_tx *tx = &comps[0].tx;
+	bool clash = other.clashes != clashes;
+	uint8_t n = other.out_n;
+
+	if (other_listens() && tx->npackets != 0u &&
+	    (tx->npackets != 2u || (answer_ok && other_answers()))) {
+		uint8_t buf[16];
+
+		memcpy(buf, tx->packets[0], 8u);
+		memcpy(&buf[8], tx->packets[1], 8u);
+		rm_link_hear(&other.l, k_uptime_get(), NEAR, buf, 8u * tx->npackets);
+	}
+	if (other.replies) {
+		bool heard = !clash || other.both == OTHER;
+
+		other.replies = false;
+		if (heard) {
+			(void)radiant_act_radiant_receive(&comps[0].core, k_uptime_get(),
+							  other.out, n);
+		}
+		other.out_n = 0u;
+		rm_link_sent(&other.l, k_uptime_get(),
+			     heard || (other.both == APP && n == 8u));
+	}
+	rm_link_tick(&other.l, k_uptime_get());
+}
+
 static void slot(void)
 {
+	uint32_t clashes = other.clashes;
+
 	for (size_t i = 0; i < ARRAY_SIZE(comps); i++) {
 		radiant_act_advance(&comps[i].core, k_uptime_get());
 		radiant_act_radiant_slot(&comps[i].core, k_uptime_get(), &comps[i].tx);
 	}
+	if (comps[0].on_air && comps[0].tx.npackets == 2u) {
+		answer_acks();
+	}
+	other.replies = other.on && other.out_n != 0u && comps[0].on_air &&
+			comps[0].tx.npackets == 1u;
 	for (uint8_t ch = 0; ch < CHANS; ch++) {
 		chan_slot(ch);
+	}
+	if (other.on) {
+		other_slot(clashes);
 	}
 	k_sleep(K_USEC(8331));
 }
@@ -344,10 +508,22 @@ static void run_ms(int64_t ms)
 	}
 }
 
+/* The kind's own action, counted by the slot that asked for it. */
+static bool counted(struct radiant_act_core *c, struct radiant_act_proc *p, uint8_t action,
+		    int32_t value)
+{
+	if (c == &comps[0].core && p->slot < ARRAY_SIZE(runs) && !p->internal) {
+		runs[p->slot]++;
+	}
+	return radiant_act_shifting_ops.action(c, p, action, value);
+}
+
 static void comp_start(struct comp *m, uint16_t devnum)
 {
 	static const struct radiant_act_io io = { .random = rnd };
 
+	ops = radiant_act_shifting_ops;
+	ops.action = counted;
 	memset(m, 0, sizeof(*m));
 	radiant_act_shifting_config_defaults(&m->sc);
 	m->sc.gear_count = 12;
@@ -357,10 +533,41 @@ static void comp_start(struct comp *m, uint16_t devnum)
 	radiant_act_shifting_configure(&m->sc, &m->cfg);
 	m->cfg.devnum = devnum;
 	m->cfg.has_radiant = true;
-	zassert_ok(radiant_act_core_init(&m->core, &m->cfg, &radiant_act_shifting_ops, &m->gc,
-					 &io, k_uptime_get()));
+	zassert_ok(radiant_act_core_init(&m->core, &m->cfg, &ops, &m->gc, &io,
+					 k_uptime_get()));
 	radiant_act_shifting_start(&m->core);
 	m->on_air = true;
+}
+
+/* It restarts: a new session, and the slots it had. */
+static void comp_restart(struct comp *m)
+{
+	static struct radiant_act_slot was[RADIANT_ACT_SLOTS];
+	uint32_t session = m->core.session_id;
+	uint16_t devnum = m->cfg.devnum;
+
+	memcpy(was, m->core.slots, sizeof(was));
+	comp_start(m, devnum);
+	zassert_not_equal(m->core.session_id, session);
+	for (uint8_t i = 0; i < ARRAY_SIZE(was); i++) {
+		struct radiant_act_slot *s = &m->core.slots[i];
+
+		if (!was[i].used) {
+			continue;
+		}
+		s->used = true;
+		s->index = i;
+		s->role = was[i].role;
+		s->transport = was[i].transport;
+		s->has_key = true;
+		memcpy(s->k_slot, was[i].k_slot, sizeof(s->k_slot));
+		s->key_id = was[i].key_id;
+		memcpy(s->desc, was[i].desc, sizeof(s->desc));
+		s->desc_have = was[i].desc_have;
+		s->has_desc_rev = was[i].has_desc_rev;
+		s->desc_rev = was[i].desc_rev;
+		zassert_ok(radiant_act_k_sess(s->k_slot, m->core.session_id, devnum, &s->k_sess));
+	}
 }
 
 static void window(struct comp *m, uint8_t which)
@@ -408,6 +615,7 @@ static void before(void *f)
 	static bool started;
 
 	(void)f;
+	memset(&other, 0, sizeof(other));
 	comp_start(&comps[0], NEAR);
 	comp_start(&comps[1], FAR);
 	if (!started) {
@@ -444,8 +652,37 @@ ZTEST(rm_radio, test_a_master_without_a_window_is_left)
 	zassert_equal(chans[0].most_excluded, 1u, "the radio's own list");
 	zassert_equal(rm_radio_counts()->excluded - was, 1u);
 	zassert_equal(chans[0].period, RADIANT_ACT_PERIOD_AWAKE, "273 counts while open");
+	zassert_equal(chans[0].offset, IS_ENABLED(CONFIG_RADIANT_FAST_SLOT_OFFSET),
+		      "the timing offset, at this open");
 	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
 	zassert_equal(radiant_act_used_slots(&comps[1].core), 1);
+}
+
+/* A component that is not on the standby grid: every kind of it, at its own
+ * period, without the timing offset. */
+ZTEST(rm_radio, test_other_kinds_have_no_timing_offset)
+{
+	static const struct {
+		uint8_t type;
+		uint16_t period;
+	} kinds[] = {
+		{ 0x63, 4096 }, { 0x64, 4096 }, { 0x65, 4096 }, { 0x66, 4096 }, { 0x62, 8192 },
+		{ 0x73, RADIANT_ACT_PERIOD_AWAKE }, { 0x74, RADIANT_ACT_PERIOD_AWAKE },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(kinds); i++) {
+		bool grid = kinds[i].period == RADIANT_ACT_PERIOD_AWAKE;
+
+		zassert_ok(rm_pair_start(kinds[i].type, false));
+		run_ms(200);
+		zassert_true(chans[0].open, "type 0x%02x", kinds[i].type);
+		zassert_equal(chans[0].period, kinds[i].period, "type 0x%02x", kinds[i].type);
+		zassert_equal(chans[0].offset,
+			      grid && IS_ENABLED(CONFIG_RADIANT_FAST_SLOT_OFFSET),
+			      "type 0x%02x", kinds[i].type);
+		rm_forget();
+		run_ms(4000);
+	}
 }
 
 /* The nearest has the window of an app: its first frame 0 says so, and it is
@@ -508,10 +745,7 @@ static void tap(void)
  * closes; the next one shifts, once. */
 ZTEST(rm_radio, test_a_press_after_the_component_restarts)
 {
-	struct radiant_act_slot was;
-	struct radiant_act_slot *s;
 	uint32_t session;
-	uint8_t slot_n;
 	uint8_t gear;
 	uint16_t dn;
 
@@ -521,24 +755,7 @@ ZTEST(rm_radio, test_a_press_after_the_component_restarts)
 	zassert_equal(dn, NEAR);
 	run_ms(5000);
 	zassert_false(chans[0].open, "closed after the linger");
-	slot_n = rm_lock()->p.slot;
-	rm_unlock();
-	was = comps[0].core.slots[slot_n];
-	session = comps[0].core.session_id;
-	comp_start(&comps[0], NEAR);
-	zassert_not_equal(comps[0].core.session_id, session);
-	s = &comps[0].core.slots[slot_n];
-	s->used = true;
-	s->role = was.role;
-	s->transport = was.transport;
-	s->has_key = true;
-	memcpy(s->k_slot, was.k_slot, sizeof(s->k_slot));
-	s->key_id = was.key_id;
-	memcpy(s->desc, was.desc, sizeof(s->desc));
-	s->desc_have = was.desc_have;
-	s->has_desc_rev = was.has_desc_rev;
-	s->desc_rev = was.desc_rev;
-	zassert_ok(radiant_act_k_sess(s->k_slot, comps[0].core.session_id, NEAR, &s->k_sess));
+	comp_restart(&comps[0]);
 	gear = comps[0].gc.gear;
 	run_ms(2000);
 
@@ -832,3 +1049,303 @@ ZTEST(rm_radio, test_buttons_forget)
 	run_ms(3000);
 }
 #endif
+
+/* ── Two levers on one gear changer ─────────────────────────────────────── */
+
+static int other_send(const uint8_t *data, uint8_t n)
+{
+	if (other.out_n != 0u) {
+		return -EBUSY;
+	}
+	memcpy(other.out, data, n);
+	other.out_n = n;
+	return 0;
+}
+
+static int other_frame(void *user, const uint8_t frame[8])
+{
+	(void)user;
+	return other_send(frame, 8u);
+}
+
+static int other_burst(void *user, const uint8_t burst[24])
+{
+	(void)user;
+	return other_send(burst, 24u);
+}
+
+static void pair_other(void)
+{
+	static const struct rm_control control = {
+		.function = RADIANT_ACT_SHIFTING_FN_HARDER,
+	};
+	const struct rm_io io = { .send_frame = other_frame, .send_burst = other_burst };
+	uint8_t scalar[32];
+
+	for (uint8_t i = 0; i < sizeof(scalar); i++) {
+		scalar[i] = (uint8_t)rnd(NULL, 8);
+	}
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	rm_link_init(&other.l, &io, &control, 1u, 1u, 0xC0FFEE01u, NULL);
+	zassert_ok(rm_link_pair(&other.l, k_uptime_get(), RADIANT_ACT_WINDOW_REMOTE, 0u, scalar,
+				RADIANT_ACT_SHIFTING_DEVICE_TYPE, RADIANT_ACT_PERIOD_STANDBY));
+	zassert_true(rm_link_candidate(&other.l, k_uptime_get(), NEAR));
+	other.on = true;
+	for (int i = 0; i < 4000 && other.l.state != RM_READY; i++) {
+		slot();
+	}
+	zassert_equal(other.l.state, RM_READY, "state %d", other.l.state);
+}
+
+static struct rm_counts app_counts(uint8_t *slot_n)
+{
+	const struct rm_link *l = rm_lock();
+	struct rm_counts n = l->n;
+
+	*slot_n = l->p.slot;
+	rm_unlock();
+	return n;
+}
+
+/* Both paired, the application's lever in slot `mine`, and its channel closed. */
+static void two_levers(uint8_t mine)
+{
+	uint8_t at;
+
+	before(NULL);
+	comps[1].on_air = false;
+	if (mine != 0u) {
+		pair_other();
+	}
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	if (mine == 0u) {
+		run_ms(5000);           /* its channel closes: no acknowledgement from it */
+		pair_other();
+	}
+	(void)app_counts(&at);
+	zassert_equal(at, mine);
+	zassert_equal(other.l.p.slot, 1u - mine);
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	run_ms(12000);                  /* "joined" on the light too */
+	zassert_false(chans[0].open);
+}
+
+static void both_inputs(bool pressed)
+{
+	rm_post_input(0u, pressed);
+	k_sleep(K_USEC(200));           /* the rm thread: both before the next beacon */
+	other.linger = k_uptime_get() + CONFIG_REMOTE_LINGER_MS;
+	(void)rm_link_input(&other.l, k_uptime_get(), 0u, pressed);
+}
+
+/* Both pressed in one slot and let go in one slot, and `ms` more. How often the light
+ * came on. */
+static int press_two(int64_t ms)
+{
+	bool off;
+	int n;
+
+	memset(runs, 0, sizeof(runs));
+	comps[0].gc.gear = 4;
+	both_inputs(true);
+	n = blinks(80, &off);
+	both_inputs(false);
+	return n + blinks(ms, &off);
+}
+
+static void sleep_now(void)
+{
+	comps[0].core.awake_until = k_uptime_get();
+	run_ms(1000);
+}
+
+/* Equal strength: the gear changer hears neither frame and acknowledges nothing. The
+ * two go again on different beacons, and both presses shift, awake and out of standby.
+ * Quiet levers then hear their answers. The others spoil each other's, and the light says
+ * that a press failed which did shift. */
+ZTEST(rm_radio, test_two_levers_of_equal_strength)
+{
+	for (uint8_t k = 0; k < 4u; k++) {
+		uint8_t mine = k & 1u;
+		bool standby = k > 1u;
+		struct rm_counts was;
+		struct rm_counts n;
+		uint8_t at;
+
+		two_levers(mine);
+		other.both = NEITHER;
+		if (!standby) {
+			tap();          /* awake, and the channel open */
+			run_ms(500);
+		}
+		was = app_counts(&at);
+		for (int i = 0; i < 5; i++) {
+			uint32_t clashes = other.clashes;
+
+			if (standby) {
+				run_ms(4000);
+				sleep_now();
+			}
+			int sign = press_two(1500);
+
+			zassert_true(!IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER) || sign == 0,
+				     "no sign on the light");
+			zassert_true(other.clashes > clashes, "they met");
+			zassert_equal(runs[mine], 1u, "slot %u, standby %d, pair %d: %u", mine,
+				      standby, i, runs[mine]);
+			zassert_equal(runs[1u - mine], 1u, "the other: %u", runs[1u - mine]);
+		}
+		n = app_counts(&at);
+		if (IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER)) {
+			zassert_equal(n.confirmed - was.confirmed, 5u);
+			zassert_equal(n.unconfirmed + n.given_up, was.unconfirmed + was.given_up);
+			zassert_equal(other.spoilt, 0u);
+		} else {
+			zassert_equal(n.confirmed + n.unconfirmed - was.confirmed -
+				      was.unconfirmed, 5u);
+			zassert_true(other.spoilt != 0u);
+		}
+	}
+}
+
+/* Capture: the gear changer hears the other lever's press and *released*, and both levers
+ * take its acknowledgements for their own. The rider sees that this lever's press was not
+ * confirmed; it is not sent again, and the next one shifts. */
+ZTEST(rm_radio, test_a_press_lost_to_the_other_lever_is_shown)
+{
+	for (uint8_t k = 0; k < 4u; k++) {
+		uint8_t mine = k & 1u;
+		struct rm_counts was;
+		struct rm_counts n;
+		uint8_t at;
+		bool off;
+
+		two_levers(mine);
+		if (k > 1u) {
+			sleep_now();
+		} else {
+			tap();
+			run_ms(500);
+		}
+		other.both = OTHER;
+		was = app_counts(&at);
+		zassert_true(press_two(2000) >= 5, "a fast blink");
+		n = app_counts(&at);
+		zassert_equal(runs[mine], 0u);
+		zassert_equal(runs[1u - mine], 1u);
+		zassert_equal(n.unconfirmed - was.unconfirmed, 1u);
+		zassert_equal(n.confirmed, was.confirmed);
+		zassert_equal(n.given_up, was.given_up);
+		run_ms(3000);
+		zassert_equal(runs[mine], 0u, "not sent again");
+		tap();
+		zassert_equal(blinks(1500, &off), 0);
+		zassert_equal(runs[mine], 1u, "%u", runs[mine]);
+		zassert_equal(app_counts(&at).confirmed - was.confirmed, 1u);
+		run_ms(4000);
+		zassert_false(chans[0].open, "closed again");
+	}
+}
+
+/* The gear changer restarts while both frames wait for their beacons. Neither runs in the
+ * new session, the light says so, and both levers work again. */
+ZTEST(rm_radio, test_two_levers_and_a_restart)
+{
+	for (uint8_t mine = 0; mine < 2u; mine++) {
+		struct rm_counts was;
+		struct rm_counts n;
+		uint32_t clashes;
+		uint8_t at;
+		bool off;
+
+		two_levers(mine);
+		tap();
+		run_ms(500);
+		was = app_counts(&at);
+		other.both = NEITHER;
+		clashes = other.clashes;
+		memset(runs, 0, sizeof(runs));
+		both_inputs(true);
+		while (other.clashes == clashes) {
+			slot();
+		}
+		comp_restart(&comps[0]);
+		run_ms(60);
+		both_inputs(false);
+		zassert_true(blinks(3000, &off) >= 5, "a fast blink");
+		n = app_counts(&at);
+		zassert_equal(runs[0] + runs[1], 0, "of the old session");
+		zassert_equal(n.unconfirmed + n.given_up - was.unconfirmed - was.given_up, 1u);
+		run_ms(3000);
+		other.both = NEITHER;
+		tap();
+		run_ms(500);
+		at = (uint8_t)press_two(1500);
+		zassert_true(!IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER) || at == 0u);
+		zassert_equal(runs[0], 1u, "%u", runs[0]);
+		zassert_equal(runs[1], 1u, "%u", runs[1]);
+	}
+}
+
+/* One lever, and the gear changer out of range: the press is given up after its second,
+ * and shown. It does not run when the gear changer is back. */
+ZTEST(rm_radio, test_a_press_out_of_range_is_shown)
+{
+	struct rm_counts was;
+	uint8_t at;
+	bool off;
+
+	comps[1].on_air = false;
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	run_ms(12000);
+	was = app_counts(&at);
+	memset(runs, 0, sizeof(runs));
+	comps[0].on_air = false;
+	tap();
+	zassert_true(blinks(3000, &off) >= 5, "a fast blink");
+	zassert_equal(app_counts(&at).given_up - was.given_up, 1u);
+	comps[0].on_air = true;
+	run_ms(4000);
+	zassert_equal(runs[at], 0u);
+	tap();
+	zassert_equal(blinks(1500, &off), 0);
+	zassert_equal(runs[at], 1u);
+}
+
+/* In standby the gear changer sends one slot in 30, and the radio gives a frame back
+ * unsent when it has missed 8. One lever, its channel still open: a press at any moment
+ * between two beacons shifts, once, and at the next beacon, whatever the lever's slot. */
+ZTEST(rm_radio, test_a_press_between_two_standby_beacons)
+{
+	for (uint8_t mine = 0; mine < 2u; mine++) {
+		uint32_t lost = 0u;
+		uint32_t twice = 0u;
+		uint32_t late = 0u;
+
+		two_levers(mine);
+		other.on = false;
+		for (int i = 0; i < 30; i++) {
+			tap();
+			run_ms(300);
+			sleep_now();
+			for (int k = 0; k < i; k++) {
+				slot();
+			}
+			zassert_true(chans[0].open);
+			memset(runs, 0, sizeof(runs));
+			comps[0].gc.gear = 4;
+			tap();
+			run_ms(200);            /* 280 ms, and a beacon every 250 */
+			late += runs[mine] == 0u ? 1u : 0u;
+			run_ms(1300);
+			lost += runs[mine] == 0u ? 1u : 0u;
+			twice += runs[mine] > 1u ? 1u : 0u;
+		}
+		zassert_equal(lost, 0u, "slot %u: %u of 30 presses lost", mine, lost);
+		zassert_equal(twice, 0u, "slot %u: %u of 30 presses ran twice", mine, twice);
+		zassert_equal(late, 0u, "slot %u: %u of 30 presses late", mine, late);
+	}
+}
