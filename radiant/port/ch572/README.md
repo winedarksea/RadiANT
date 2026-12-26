@@ -181,7 +181,8 @@ What sharing the radio takes:
   due 150 us after a packet.
 - Watch the stack: it is what SRAM is left, 1.6 KB. The deepest case is a radio
   interrupt while the main loop plans a message. With both radios commanded at
-  once 492 bytes were never used. `C` on the console prints the figure.
+  once 492 bytes were never used, before the simulated brake took 32 more. `C`
+  on the console prints the figure.
 - Stop the radio at the end of an event, and accept a packet only near its
   planned time. Noise can arrive as a packet, and the schedule would follow it.
 

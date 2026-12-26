@@ -346,7 +346,8 @@ bumps the epoch (12.1.8).
   device that measures power in every mode signs kind `0`. A control-mode
   change never toggles it, so no over-the-air control page can bump the
   epoch through it. (`apps/trainer` and `apps/smart_trainer`: kind `2`,
-  fixed.)
+  fixed. Since 2026-12-25 their simulated ERG power is near the setpoint, not
+  equal to it, but they measure nothing, so they do not sign kind `0`.)
 - **The time and distance class follows its source the same way:** a
   treadmill whose source is `10` (modelled from the motor command) signs
   reported-speed kind `2`; source `9` (belt measured) signs kind `0`. The

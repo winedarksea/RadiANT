@@ -6,9 +6,10 @@ image. A manufacturer replaces the simulator with a brake driver and supplies
 identity strings. Everything else stays as it is.
 
 This app is not `apps/trainer`. That one is the FE-C simulator and ACK-fault
-instrument used for bench work, and it refuses BLE by design. The two share one
-file: `apps/trainer/src/trainer_model.c`, the FE-C §8.8.4 physics behind this
-app's simulated source. It is compiled in place, not copied.
+instrument used for bench work, and it refuses BLE by design. The two share two
+files from `apps/trainer/src`, compiled in place, not copied:
+`trainer_model.c`, the FE-C §8.8.4 physics and the rider behind this app's
+simulated source, and `trainer_erg.c`, which holds a target power (section 2a).
 
 It is not `apps/treadmill` either. The treadmill is the fitness-equipment
 design for a machine that moves a person: FE-C equipment type 19, an SDM
@@ -64,6 +65,45 @@ The units are transport-neutral, and the header lists them. Resistance is in
 per mille of the brake's maximum. FTMS resistance levels 0.0 to 20.0 (UINT8,
 0.1 resolution) map linearly onto 0–100 %. One 0.1 step is 0.5 %, which is
 exactly FE-C page 48's step, so the two radios share one scale.
+
+## 2a. Holding a target power
+
+**Report the power you measure, never the target.** `power_w` goes out on both
+radios as the rider's power, and nothing here can tell it from an echo of the
+target. That holds in every mode. If the machine cannot measure power, clear
+`power_valid`.
+
+In ERG the rider makes the power, and the brake changes its force so that this
+power comes near the target. Reported power therefore takes a few seconds to
+reach a new target, then moves around it, and drops when the rider eases off.
+
+The loop belongs in the driver, at the brake's own rate. `set_target_power()`
+only stores the target. `apps/trainer/src/trainer_erg.h` is a small loop any
+driver may use, and it is already in this build:
+
+```c
+trainer_erg_start(&erg, force_mn, speed_mm_s);          /* when ERG begins */
+force_mn = trainer_erg_step(&erg, &cfg, target_w,       /* 4 Hz or faster */
+			    speed_mm_s, cadence_rpm, measured_w, dt_ms);
+```
+
+| Situation | What the loop does |
+|---|---|
+| Steady riding | force = target / smoothed speed, plus a slow correction of up to 10 % from the measured power |
+| Target jumps, or the rider starts | the force rises by at most 6 N/s (100 W in about 2 s at 30 km/h) and falls by at most 20 N/s |
+| Below 7 km/h or 50 rpm | **less** force, none at a standstill, and `speed_low` set: report it as `erg_speed_low`. Target / speed alone would rise as the rider slows, and stall them |
+| No cadence or power sensor | pass -1 |
+
+**These are starting values, tried only in simulation.** Tune them with a
+rider on the real flywheel and brake, and keep the brake's own limits on force
+and temperature outside this loop.
+
+**The simulator uses the same loop.** Its rider keeps a cadence against the
+brake, in a fixed gear, and their effort and cadence wander by a few percent.
+Its brake is 3 % weaker than asked, so the correction has work to do. In
+simulation a step from 150 to 250 W takes about 2.5 s, and the power then stays
+within about 25 W of 250 W (standard deviation 8 W). The rider's inertia and
+strength are plausible numbers, not measured ones.
 
 ## 3. Success semantics, epoch and arbitration
 
@@ -234,8 +274,9 @@ the manufacturer's steps: [`provenance-manufacturer-guide.md`](provenance-manufa
   available slot 3 in three while it has something to send, and nothing
   changes while it has not. Serving starts at boot, before the FE-C channel
   opens. The simulator signs class 1 (trainer), source 2 (modelled),
-  reported-power kind 2 fixed at boot (ERG reports the setpoint, whichever
-  radio controls it), firmware variant 5, and vouch bit 0 ("simulated
+  reported-power kind 2 fixed at boot, whichever radio controls it (nothing is
+  measured, so it is not kind 0; in ERG the simulated power is near the
+  setpoint, not equal to it), firmware variant 5, and vouch bit 0 ("simulated
   source") as a floor no change or shell command can clear: a
   competition-mode verifier refuses it.
 - **Unprovisioned is invisible.** Until a certificate is written the unit
@@ -268,7 +309,8 @@ the manufacturer's steps: [`provenance-manufacturer-guide.md`](provenance-manufa
 ## 8. Production checklist
 
 1. Write the brake driver. Implement exactly the hooks the brake honours,
-   because the capability bits are derived from them.
+   because the capability bits are derived from them. Report measured power,
+   also in ERG, and tune the brake loop with a rider (section 2a).
 2. Copy `product.conf.example` to `product.conf`, fill it in, and build with
    `dual.conf`.
 3. State `max_resistance_n` (FE-C page 54) and the power range in the ops.
@@ -286,12 +328,13 @@ the manufacturer's steps: [`provenance-manufacturer-guide.md`](provenance-manufa
 `apps/smart_trainer/tests/glue` (native_sim) covers:
 
 - the equipment state;
-- the seam-to-model glue;
+- the seam-to-model glue, and that ERG reports the rider's power;
 - every FE-C and FTMS command path, through the real FTMS core and the real
   arbiter;
 - the page 70 → 54/55/71 round trips, through the real FE-C master.
 
-The FE-C transmitter's own cases are in `radiant/tests/src/test_profile_fec_tx.c`.
+The brake loop and the simulated rider are tested in
+`apps/trainer/tests/model`. The FE-C transmitter's own cases are in `radiant/tests/src/test_profile_fec_tx.c`.
 
 ## 10. Not done
 
