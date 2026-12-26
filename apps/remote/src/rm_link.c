@@ -10,6 +10,8 @@
 
 #include "rm_link.h"
 
+#define ARRAY_LEN(a)   (sizeof(a) / sizeof((a)[0]))
+
 #define STEP_RC        0xFFu
 #define STEP_REMOVE    0xFEu   /* Remove Controller of the own slot */
 #define LEAVE_STEP_MS  700     /* a step of rm_link_leave() with no answer:
@@ -18,6 +20,7 @@
 				* Control again in the background, where an input
 				* must not wait behind a repeat */
 #define SESSION_ASK_MS 2000
+#define COMMAND_MAX_MS 2520    /* radiant_act_ctl_retransmit()'s */
 
 /* An input, or a step of the join, that the radio delivered and no verified answer
  * followed. */
@@ -133,6 +136,7 @@ static int enqueue(struct rm_link *l, uint8_t kind, const uint8_t *data, uint8_t
 	it->t0 = now;
 	it->tried = false;
 	it->waiting = false;
+	it->tries = 0u;
 	it->settled = false;
 	l->q_n++;
 	return 0;
@@ -150,14 +154,47 @@ static void give_up(struct rm_link *l, struct rm_item *it, bool tell)
 	}
 }
 
-static void await_end(struct rm_link *l, uint8_t k, bool confirmed, bool tell)
+enum press_end {
+	PRESS_CONFIRMED,
+	PRESS_UNCONFIRMED,
+	PRESS_REFUSED,
+};
+
+static void press_ends(struct rm_link *l, enum press_end end, bool tell)
 {
-	if (confirmed) {
+	if (end == PRESS_CONFIRMED) {
 		l->n.confirmed++;
+		return;
+	}
+	if (end == PRESS_REFUSED) {
+		l->n.not_run++;
 	} else {
 		l->n.unconfirmed++;
-		l->press_failed = l->press_failed || tell;
 	}
+	l->press_failed = l->press_failed || tell;
+}
+
+/* What an answer says of the press. Refused: it did not run and will not. No gear left
+ * that way (*at limit*) and *already* are no failure: nothing to press again for. One that
+ * was accepted counts as confirmed, also if something cancels it later. */
+static enum press_end end_of(uint8_t state, uint8_t reason)
+{
+	switch (state) {
+	case RADIANT_ACT_BLOCKED:
+		return reason == RADIANT_ACT_R_AT_LIMIT ? PRESS_CONFIRMED : PRESS_REFUSED;
+	case RADIANT_ACT_REJECTED:
+	case RADIANT_ACT_FAILED:
+	case RADIANT_ACT_CANCELLED:
+	case RADIANT_ACT_EXPIRED:
+		return PRESS_REFUSED;
+	default:
+		return PRESS_CONFIRMED;
+	}
+}
+
+static void await_end(struct rm_link *l, uint8_t k, enum press_end end, bool tell)
+{
+	press_ends(l, end, tell);
 	l->await_n--;
 	memmove(&l->await[k], &l->await[k + 1u], sizeof(l->await[0]) * (l->await_n - k));
 }
@@ -165,7 +202,7 @@ static void await_end(struct rm_link *l, uint8_t k, bool confirmed, bool tell)
 static void await_all_end(struct rm_link *l, bool tell)
 {
 	while (l->await_n != 0u) {
-		await_end(l, 0u, false, tell);
+		await_end(l, 0u, PRESS_UNCONFIRMED, tell);
 	}
 }
 
@@ -200,8 +237,8 @@ static void delivered(struct rm_link *l, struct rm_item *it, int64_t now)
 	if (it->action == RADIANT_ACT_ACTION_RELEASED) {
 		a = await_of(l, it);
 		if (a != NULL && stands_for_press(l, it)) {
-			a->released = it->counter;
-			a->t = now;
+			a->released = (uint16_t)(it->counter - a->counter);
+			a->t = (uint32_t)now;
 		}
 		return;
 	}
@@ -209,31 +246,43 @@ static void delivered(struct rm_link *l, struct rm_item *it, int64_t now)
 		return;
 	}
 	if (l->await_n == RM_AWAIT) {
-		await_end(l, 0u, false, true);
+		await_end(l, 0u, PRESS_UNCONFIRMED, true);
 	}
 	l->await[l->await_n++] = (struct rm_await){
-		.counter = it->counter, .control = it->control, .press = it->press, .t = now,
+		.counter = it->counter,
+		.t = (uint32_t)now,
+		.control = it->control,
+		.press = it->press,
 	};
 	if (!l->ctl.have_session || it->session != l->ctl.session_id) {
-		await_end(l, (uint8_t)(l->await_n - 1u), false, true); /* no answer can come */
+		/* no answer can come */
+		await_end(l, (uint8_t)(l->await_n - 1u), PRESS_UNCONFIRMED, true);
 	}
 }
 
-/* A verified answer to `counter`. */
-static void answer(struct rm_link *l, uint32_t counter, uint8_t state)
+/* A verified answer to `counter`. The answer to a *released* stands for its press. When
+ * the press was refused and that answer was lost, its *released* is answered *already*, as
+ * it is when the press ran: the lever cannot tell the two apart, and counts the press as
+ * confirmed. */
+static void answer(struct rm_link *l, uint32_t counter, uint8_t state, uint8_t reason)
 {
+	enum press_end end = end_of(state, reason);
 	struct rm_item *it = NULL;
 
 	for (uint8_t k = 0; k < l->await_n; k++) {
-		if (l->await[k].counter != counter && l->await[k].released != counter) {
-			continue;
+		const struct rm_await *a = &l->await[k];
+
+		if (a->counter == counter) {
+			await_end(l, k, end, true);
+			return;
 		}
-		if (state != RADIANT_ACT_EXPIRED) {
-			await_end(l, k, true, false);
-		} else if (l->await[k].counter == counter) {
-			await_end(l, k, false, true); /* it came too late, and did not run */
+		if (a->released != 0u && a->counter + a->released == counter) {
+			/* a *released* that came too late says nothing of the press */
+			if (state != RADIANT_ACT_EXPIRED) {
+				await_end(l, k, end, true);
+			}
+			return;
 		}
-		return;
 	}
 	/* Before its acknowledgement, which was lost. */
 	for (uint8_t k = 0; k < l->q_n; k++) {
@@ -247,16 +296,12 @@ static void answer(struct rm_link *l, uint32_t counter, uint8_t state)
 		return;
 	}
 	if (it->action == RADIANT_ACT_ACTION_PRESSED) {
-		if (state == RADIANT_ACT_EXPIRED) {
-			give_up(l, it, true);
-		} else {
-			l->n.confirmed++;
-		}
+		press_ends(l, end, true);
 	} else if (stands_for_press(l, it) && state != RADIANT_ACT_EXPIRED) {
 		struct rm_await *a = await_of(l, it);
 
 		if (a != NULL) {
-			await_end(l, (uint8_t)(a - l->await), true, false);
+			await_end(l, (uint8_t)(a - l->await), end, true);
 		}
 	}
 	it->settled = true;
@@ -277,28 +322,92 @@ static void drop_queue(struct rm_link *l)
 	await_all_end(l, false);
 }
 
-/* ── The retry of an input ──────────────────────────────────────────────── */
+/* ── The retry, when two levers may have spoilt each other's frame ──────── */
 
-/* How many beacons an unacknowledged input lets pass: its slot number, so two levers
- * that spoilt each other's frame do not meet again. Slow beacons (`gap_ms` apart)
- * leave few tries inside the input's maximum age: two of them are kept, one the press
- * may have waited for already and one for the retry itself. At 4 Hz that is a wait of
- * at most 2 beacons, and slots 1 and 2, 3 and 4, ... still differ. */
-static uint8_t retry_beacons(uint8_t slot, int64_t gap_ms)
+/*
+ * THE RULE, in full. It holds for every frame of a lever that is paired: an input (page
+ * 35), a command (page 32) and the question for page 48 (page 70). Pairing, the join of a
+ * new pairing and the leave do not wait.
+ *
+ *   1. The first try goes in the reply slot of the next beacon.
+ *   2. After try n was not acknowledged (n = 1, 2, ...) the lever lets W beacons pass, and
+ *      tries again on the one after them.
+ *   3. W is the controller slot number, but for the first three tries of an input while
+ *      beacons are slow: then it is retry_slow[slot % 8][n - 1]. Slow is 60 ms or more
+ *      between the last two messages heard (standby, and every kind with slow beacons).
+ *      The lever looks at that again on every beacon: once a press has woken the
+ *      component, the other lever goes on with its slot number.
+ *   4. When a *pressed* got through out of standby and not at the first try, the frame
+ *      queued behind it, its *released*, lets one beacon pass: the other lever's press is
+ *      due there.
+ *   5. An input does not wait behind a command or a question that waits: that one is
+ *      dropped, and made again after the input.
+ *
+ * Why the table. A press may be handed over until it is 1 s old, and at 4 Hz that leaves
+ * the beacons 2, 3, 4 and, handed over just in time, 5 after the first try on beacon 1.
+ * Two levers are apart when one of them replies alone on beacon 2, 3 or 4; the other then
+ * still has its own try. Eight slots need eight different choices out of three beacons, so
+ * all are used, the empty one too:
+ *
+ *   slot      0      1    2    3    4    5    6    7
+ *   beacons   2 3 4  3    4    3 4  2 4  2    2 3  (5)
+ *
+ * and each that does not have beacon 4 has beacon 5. So every two of the slots 0-7 are
+ * apart, at 4 Hz and faster. Slot 7 pays for it: alone, and its first frame lost, it tries
+ * again only after 1 s. A gear changer has a slot 7 only while seven others are taken, an
+ * app's among them. No table can keep every three levers apart in three beacons: 18 of the
+ * 56 triples of slots stay, among the slots 0-3 only 1 2 3. Slots 8-14
+ * (CONFIG_RADIANT_ACT_SLOTS over 8) share a row with 0-6.
+ *
+ * Why the others do not use it. They have 2.5 s, and the first try of one lever may be any
+ * number of beacons after the other's: only two different, constant waits are apart then.
+ */
+#define RETRY_SLOW_MS 60
+
+static const uint8_t retry_slow[8][3] = {
+	{ 0, 0, 0 }, { 1, 1, 1 }, { 2, 2, 2 }, { 1, 0, 3 },
+	{ 0, 1, 3 }, { 0, 2, 3 }, { 0, 0, 1 }, { 3, 3, 3 },
+};
+
+/* W for an item that is not acknowledged, or that gives way (rule 4: no try yet). */
+static uint8_t retry_beacons(const struct rm_link *l, const struct rm_item *it)
 {
-	int64_t in_age = gap_ms > 0 ? (RM_INPUT_MAX_AGE_MS + gap_ms / 2) / gap_ms : 0;
-	int64_t cap = in_age > 3 ? in_age - 2 : 1;
+	uint8_t slot = l->ctl.slot;
 
-	return slot <= cap ? slot : (uint8_t)(1 + (slot - 1) % cap);
+	if (it->tries == 0u) {
+		return 1u;
+	}
+	if (it->kind != RM_ITEM_RI || !l->slow || it->tries > ARRAY_LEN(retry_slow[0])) {
+		return slot;
+	}
+	return retry_slow[slot % ARRAY_LEN(retry_slow)][it->tries - 1u];
 }
 
-/* A beacon with a reply slot, `gap_ms` after the message before it. What is handed
- * over now goes with the next one. */
-static void beacon(struct rm_link *l, int64_t gap_ms)
+/* The head was not acknowledged and stays. */
+static void retry_later(struct rm_link *l, struct rm_item *it)
+{
+	it->tries = it->tries < UINT8_MAX ? it->tries + 1u : UINT8_MAX;
+	it->passed = 0u;
+	it->waiting = retry_beacons(l, it) != 0u;
+}
+
+/* Rule 4, for what is now the head. */
+static void give_way(struct rm_link *l)
 {
 	struct rm_item *it = head(l);
 
-	if (it != NULL && it->waiting && ++it->passed >= retry_beacons(l->ctl.slot, gap_ms)) {
+	if (it != NULL && it->kind == RM_ITEM_RI) {
+		it->passed = 0u;
+		it->waiting = true;
+	}
+}
+
+/* A beacon with a reply slot. What is handed over now goes with the next one. */
+static void beacon(struct rm_link *l)
+{
+	struct rm_item *it = head(l);
+
+	if (it != NULL && it->waiting && ++it->passed >= retry_beacons(l, it)) {
 		it->waiting = false;
 	}
 }
@@ -448,18 +557,30 @@ static bool command_queued(const struct rm_link *l, uint32_t counter)
 /* The head input gives up: past its maximum age, or sealed under a session
  * that is no longer the controller's. A press never handed to the radio
  * cannot have been seen, so nothing of it may follow (a lone *released*
- * would run as a short press, late); a press that went keeps its control
- * down, so its release still ends the gesture the component may hold. */
+ * would run as a short press, late). A press that went may have run, its
+ * acknowledgement lost, and its control stays down, so its release still ends
+ * what the component may hold. But the rider has been told that it failed: its
+ * release must not run as the tap. It goes with a press age past the maximum, with
+ * which the component only takes it as an end (16.2 rule 5). A release that
+ * comes later has such an age by itself (rm_link_input()). */
 static void expire_head(struct rm_link *l)
 {
 	struct rm_item *it = head(l);
 	uint8_t control = it->control;
 	uint8_t press = it->press;
 	bool unseen_press = !it->tried && it->action == 1u;
+	bool failed_press = it->tried && it->action == 1u && !it->settled;
 
 	give_up(l, it, true);
 	l->n.expired++;
 	pop(l);
+	for (uint8_t k = 0; failed_press && k < l->q_n; k++) {
+		it = &l->q[(l->q_head + k) % RM_QUEUE];
+		if (it->kind == RM_ITEM_RI && it->action == RADIANT_ACT_ACTION_RELEASED &&
+		    it->control == control && it->press == press) {
+			it->age_ms = RM_INPUT_MAX_AGE_MS + 1u;
+		}
+	}
 	if (unseen_press) {
 		l->n.expired += drop_ri(l, DROP_PRESS, control, press);
 		if (control < l->ncontrols && l->press_id[control] == press) {
@@ -492,10 +613,38 @@ static bool ri_ready(struct rm_link *l, struct rm_item *it, int64_t now)
 	return radiant_act_ri_seal(&l->ctl.k_sess, &peer, it->counter, it->data) == 0;
 }
 
+/* Rule 5: the head waits, and an input is behind it. A verified input opens the control
+ * session as well as Request Control does (owner ruling 2026-12-19). */
+static bool yields(const struct rm_link *l, const struct rm_item *it)
+{
+	return it->waiting && l->state == RM_READY && l->q_n > 1u &&
+	       l->q[(l->q_head + 1u) % RM_QUEUE].kind == RM_ITEM_RI;
+}
+
+/* Whether a command handed over before may go again: its age so far goes into its
+ * burst. Past its 2.52 s it is not sent any more, and does not wait for beacons that
+ * may never come. */
+static bool command_ready(struct rm_link *l, struct rm_item *it, int64_t now)
+{
+	if (it->waiting) {
+		return now - it->t0 < COMMAND_MAX_MS;
+	}
+	return !it->tried ||
+	       radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) == 0;
+}
+
+/* Whether a question for page 48 that was not acknowledged is still worth asking. */
+static bool question_ready(const struct rm_link *l, const struct rm_item *it, int64_t now)
+{
+	return it->tries == 0u ||
+	       ((l->unheard || !l->ctl.have_session) && now - it->t0 < COMMAND_MAX_MS);
+}
+
 /* Hand the head to the radio. An input's age is checked here, before every
  * submission: the first, one after a refused start, and the next after a
- * transfer completes. One that waits for its beacons keeps its place: a later input
- * has a higher counter, after which the component would refuse this one. */
+ * transfer completes; so is a command's before it goes again. An input that waits
+ * for its beacons keeps its place: a later one has a higher counter, after which the
+ * component would refuse this one. */
 static void pump(struct rm_link *l, int64_t now)
 {
 	struct rm_item *it;
@@ -504,8 +653,23 @@ static void pump(struct rm_link *l, int64_t now)
 	if (l->busy) {
 		return;
 	}
-	while ((it = head(l)) != NULL && it->kind == RM_ITEM_RI && !ri_ready(l, it, now)) {
-		expire_head(l);
+	while ((it = head(l)) != NULL) {
+		if (it->kind == RM_ITEM_RI && !ri_ready(l, it, now)) {
+			expire_head(l);
+		} else if (it->kind == RM_ITEM_COMMAND && yields(l, it)) {
+			if (l->rejoin && it->counter == l->step_counter) {
+				l->step_out = false; /* join_step() makes a new one */
+			}
+			pop(l);
+		} else if (it->kind == RM_ITEM_FRAME &&
+			   (yields(l, it) || !question_ready(l, it, now))) {
+			l->asked_session_t = now - (UNHEARD_GAP_MS - UNHEARD_RETRY_MS);
+			pop(l);
+		} else if (it->kind == RM_ITEM_COMMAND && !command_ready(l, it, now)) {
+			pop(l);
+		} else {
+			break;
+		}
 	}
 	if (it == NULL || it->waiting) {
 		return;
@@ -742,6 +906,11 @@ static bool ask_session(struct rm_link *l, int64_t now, int32_t gap_ms)
 	if (l->asked_session_t != 0 && now - l->asked_session_t < gap_ms) {
 		return false;
 	}
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		if (l->q[(l->q_head + k) % RM_QUEUE].kind == RM_ITEM_FRAME) {
+			return false; /* it still tries */
+		}
+	}
 	if (radiant_act_p70_encode(&r, frame) != 0 ||
 	    enqueue(l, RM_ITEM_FRAME, frame, 8u, 0u, now) != 0) {
 		return false;
@@ -811,10 +980,10 @@ static void await_tick(struct rm_link *l, int64_t now)
 	for (uint8_t k = 0; k < l->await_n;) {
 		const struct rm_await *a = &l->await[k];
 
-		if (now - a->t < unheard_wait_ms(l) || release_queued(l, a)) {
+		if ((uint32_t)now - a->t < (uint32_t)unheard_wait_ms(l) || release_queued(l, a)) {
 			k++;
 		} else {
-			await_end(l, k, false, true);
+			await_end(l, k, PRESS_UNCONFIRMED, true);
 		}
 	}
 }
@@ -1066,7 +1235,6 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 	struct rm_remake remake[RM_QUEUE];
 	uint8_t n_remake = 0u;
 	uint32_t counter;
-	int64_t gap_ms = now - l->hear_t;
 
 	if (len < 8u || (l->p.devnum != 0u && devnum != l->p.devnum)) {
 		return;
@@ -1122,6 +1290,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		pairer_state(l, now, radiant_act_pairer_hear(&l->pairer, now, devnum, data));
 	}
 #endif
+	l->slow = now - l->hear_t >= RETRY_SLOW_MS;
 	l->hear_t = now;
 	if (l->ctl_ready && radiant_act_ctl_hear(&l->ctl, now, data, len, &counter) == 1) {
 		uint8_t state = RADIANT_ACT_STATE_NONE;
@@ -1130,7 +1299,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		(void)radiant_act_ctl_result(&l->ctl, counter, &state, &reason);
 		l->n.results++;
 		l->unheard = false; /* it verifies what this session seals */
-		answer(l, counter, state);
+		answer(l, counter, state, reason);
 		l->last_state = state;
 		l->last_reason = reason;
 		if (state != RADIANT_ACT_COMPLETED) {
@@ -1158,7 +1327,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 	}
 #endif
 	if (len == 8u) {
-		beacon(l, gap_ms); /* a tagged answer is a burst: no reply slot */
+		beacon(l); /* a tagged answer is a burst: no reply slot */
 	}
 	pump(l, now);
 }
@@ -1175,6 +1344,7 @@ static bool answered(const struct rm_link *l, uint32_t counter)
 void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 {
 	struct rm_item *it = head(l);
+	bool way;
 
 	if (!l->busy || it == NULL) {
 		return;
@@ -1202,18 +1372,20 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 				l->unheard_t = now;
 				l->unheard_asks = 0u;
 			}
+			way = it->action == RADIANT_ACT_ACTION_PRESSED && it->tries != 0u &&
+			      l->slow && l->p.period == RADIANT_ACT_PERIOD_STANDBY;
 			pop(l);
+			if (way) {
+				give_way(l);
+			}
 		} else if (l->state == RM_LEAVING) {
 			pop(l); /* an input of a pairing that goes */
-		} else if (l->ctl.slot != 0u) {
-			if (it->settled) {
-				pop(l); /* answered: its acknowledgement alone was lost */
-			} else {
-				it->waiting = true;
-				it->passed = 0u;
-			}
+		} else if (it->settled) {
+			pop(l); /* answered: its acknowledgement alone was lost */
+		} else {
+			retry_later(l, it);
 		}
-		/* else the same counter goes again with its age so far, or
+		/* The same counter goes again with its age so far, or
 		 * expires, as pump() decides: a repeat by counter is answered,
 		 * never run twice */
 		break;
@@ -1222,16 +1394,21 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 		    l->state == RM_JOINING) {
 			l->step_t = now;
 		}
-		if (ok || answered(l, it->counter) ||
-		    radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) != 0) {
+		if (ok || answered(l, it->counter)) {
 			pop(l);
+		} else if (l->p.valid != 0u) {
+			/* After a restart of the component every lever asks for its
+			 * control session again, and two of them at the same beacon. */
+			retry_later(l, it);
 		}
 		break;
 	case RM_ITEM_FRAME:
 	default:
-		if (!ok && l->unheard) {
-			l->asked_session_t = now - (UNHEARD_GAP_MS - UNHEARD_RETRY_MS);
-		} else if (!ok && (l->state == RM_PAIRING || l->state == RM_JOINING)) {
+		if (!ok && l->p.valid != 0u) {
+			retry_later(l, it);
+			break;
+		}
+		if (!ok && (l->state == RM_PAIRING || l->state == RM_JOINING)) {
 			l->asked_session_t = now - (SESSION_ASK_MS - UNHEARD_RETRY_MS);
 		}
 		pop(l);
@@ -1305,6 +1482,7 @@ static void remake_after(struct rm_link *l, struct rm_remake *remake, uint8_t n)
 
 int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 {
+	uint32_t age_ms;
 	int rc;
 
 	if (index >= l->ncontrols) {
@@ -1320,6 +1498,14 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		drop_held(l, index);
 	}
 	if (l->state != RM_READY || !l->ctl_ready) {
+		/* Paired, and the component wants the description again or refused it:
+		 * the rider is told. Without a pairing (none, a new one under way or
+		 * failed, one that leaves) there is no component to press for. */
+		if (pressed && l->p.valid != 0u) {
+			l->n.presses++;
+			l->n.given_up++;
+			l->press_failed = true;
+		}
 		return -ENOTCONN;
 	}
 	if (pressed) {
@@ -1348,8 +1534,11 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		pump(l, now);
 		return 0;
 	}
-	rc = send_ri(l, now, index, pressed ? 1u : 0u, l->press_id[index],
-		     pressed ? 0u : (uint32_t)(now - l->press_t0[index]));
+	age_ms = (uint32_t)(now - l->press_t0[index]); /* 0 for the press itself */
+	if (age_ms == RM_INPUT_MAX_AGE_MS) {
+		age_ms++; /* the press may just have been given up: no tap (expire_head()) */
+	}
+	rc = send_ri(l, now, index, pressed ? 1u : 0u, l->press_id[index], age_ms);
 	if (rc != 0 && pressed) {
 		/* not queued: no *held* may follow it (rm_multi routes no
 		 * release to a refused press) */

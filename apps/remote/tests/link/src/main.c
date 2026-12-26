@@ -854,8 +854,10 @@ ZTEST(rm_link, test_seen_press_keeps_its_release)
 {
 	pair();
 	air.drop_next = 5;
+	air.lose_tagged = true;         /* an answered press is not repeated */
 	zassert_ok(rm_link_input(&l, now, 2, true));
 	periods(5);
+	air.lose_tagged = false;
 	zassert_true(l.n.expired >= 1u, "the press expired unacknowledged");
 	zassert_true(l.down[2], "the component may hold it");
 	zassert_ok(rm_link_input(&l, now, 2, false));

@@ -48,16 +48,20 @@ double-tap.
   from the shell.
 - **Two levers at once**: both may answer the same beacon, and then the
   component hears neither, or only the stronger one. So an input that was not
-  acknowledged goes again after as many beacons as the lever's slot number:
-  at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
-  second) it waits for 2 at most, or its second would be over. The first try
-  never waits.
+  acknowledged goes again after a number of beacons that depends on the lever's
+  slot: at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
+  second) a table gives the waits, so that every two levers get through inside
+  the second. The first try never waits. The whole rule is in `src/rm_link.c`,
+  above `retry_slow[]`.
 - **Every press to its end**: an acknowledgement does not say which lever it is
   for, so only the component's answer to a press, or to its *released*, confirms it.
   `rm status` counts the presses *confirmed*, *unconfirmed* (sent, and no
-  answer) and *given up* (not sent within a second). After one of the last two the
-  light blinks fast. The press is not sent again: look at the gear, and press
-  again if it did not change. An unconfirmed press may have run.
+  answer), *given up* (not sent within a second, or the link to the component was
+  not up) and *refused* (the component answered that it does not run it, for
+  example while its motor is busy). After one of the last three the light blinks
+  fast. The press is not sent again: look at the gear, and press again if it did
+  not change. An unconfirmed press may have run. A press with no gear left that
+  way counts as confirmed, without a light.
 - **The channel**: a slave on the component's channel, open only while
   something is queued and `CONFIG_REMOTE_LINGER_MS` after, so a press
   opens it and goes in the reply slot of the first beacon heard (the

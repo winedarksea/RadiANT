@@ -639,8 +639,8 @@ static void run_buttons(void)
 	}
 }
 
-/* A press nobody answered, or that never went: the rider presses again if the gear did
- * not change. While a pairing runs the light belongs to it, and the same blink would say
+/* A press nobody answered, that never went, or that was refused: the rider presses again
+ * if the gear did not change. While a pairing runs the light belongs to it, and the same blink would say
  * that the pairing failed: then the log and `rm status` have the press alone. In the rm
  * thread, under the link mutex, before show_pairing(). */
 static void show_presses(void)

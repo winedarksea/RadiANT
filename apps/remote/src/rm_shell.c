@@ -75,8 +75,8 @@ static void print_link(const struct shell *sh, const struct link_view *v)
 		    v->n.presses, v->n.frames, v->n.failed, v->n.expired, v->n.commands,
 		    v->n.results, v->n.refused, v->last_state, v->last_reason, v->n.session_asks,
 		    v->n.dropped, v->n.unheard, v->n.repeats);
-	shell_print(sh, "presses: %u confirmed, %u unconfirmed, %u given up",
-		    v->n.confirmed, v->n.unconfirmed, v->n.given_up);
+	shell_print(sh, "presses: %u confirmed, %u unconfirmed, %u given up, %u refused",
+		    v->n.confirmed, v->n.unconfirmed, v->n.given_up, v->n.not_run);
 }
 
 static void print_radio(const struct shell *sh)

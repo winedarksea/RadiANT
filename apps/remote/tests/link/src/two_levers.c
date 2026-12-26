@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * Two levers (src/rm_link.c, unmodified) on one gear changer (radiant's core and its
+ * Two levers, and up to four (src/rm_link.c, unmodified), on one gear changer (radiant's core and its
  * shifting kind), pressed at the same moment.
  *
  * The gear changer is on the standby grid: slot k begins at k * 8.3313 ms, and in
  * standby only every 30th slot is sent. What goes in slot k + 1 is loaded at slot k. A
  * lever's frame goes in the reply slot of a beacon it hears, if the lever handed it over
- * before that beacon. A tagged answer is a burst: it has no reply slot. When both levers
+ * before that beacon. A tagged answer is a burst: it has no reply slot. When two levers
  * reply to one beacon,
  *   - of equal strength (EQUAL), the gear changer hears neither and acknowledges nothing;
  *   - with capture (CAPTURE), it hears one and acknowledges it, and both levers take that
@@ -39,6 +39,7 @@
 #define RADIO_GIVES_UP_MS 500  /* no beacon for a frame it holds (radiant_ant.c) */
 #define LINGER_MS  3000         /* CONFIG_REMOTE_LINGER_MS */
 #define PRESSES    400u
+#define LEVERS     4u
 /* of each row of test_print_the_numbers; -DLEVER_NUMBERS=400 for a table to quote */
 #if !defined(LEVER_NUMBERS)
 #define LEVER_NUMBERS 40
@@ -72,7 +73,9 @@ static struct lever {
 	bool wins;              /* CAPTURE: it is the stronger one now */
 	bool gone;              /* its battery is out */
 	bool after_end;         /* counted(): its *released* ran as another tap */
-} lev[2];
+} lev[LEVERS];
+
+static size_t levers = 2u;       /* of them in the case under way */
 
 static struct {
 	uint32_t k;
@@ -84,6 +87,7 @@ static struct {
 	uint32_t clashes;
 	uint32_t drop_acks;     /* frames that arrive and are not acknowledged */
 	uint32_t lose_answers;
+	bool deaf;              /* the gear changer hears no reply */
 	struct radiant_act_tx tx;
 } air;
 
@@ -91,6 +95,11 @@ static int64_t now;
 static uint32_t rng;
 static uint32_t dice;
 static struct radiant_act_kind_ops ops;
+static struct {                 /* what the gear changer says instead of shifting */
+	bool on;
+	uint8_t state;
+	uint8_t reason;
+} refuse;
 
 static uint32_t step(uint32_t *s)
 {
@@ -118,7 +127,7 @@ static bool arrives(void)
 static bool counted(struct radiant_act_core *c, struct radiant_act_proc *p, uint8_t action,
 		    int32_t value)
 {
-	for (size_t i = 0; i < ARRAY_SIZE(lev); i++) {
+	for (size_t i = 0; i < levers; i++) {
 		if (lev[i].l.ctl_ready && lev[i].l.ctl.slot == p->slot && !p->internal) {
 			/* A press whose *held* were all lost has ended at the gear changer
 			 * after 300 ms. Its *released* then has the 2 bits of the newest
@@ -127,6 +136,10 @@ static bool counted(struct radiant_act_core *c, struct radiant_act_proc *p, uint
 			if (lev[i].runs != 0u && p->f.p[3] == RADIANT_ACT_ACTION_RELEASED) {
 				lev[i].after_end = true;
 				continue;
+			}
+			if (refuse.on) {
+				radiant_act_set(c, p, refuse.state, refuse.reason, -1, -1);
+				return true;
 			}
 			if (lev[i].runs++ == 0u) {
 				lev[i].ran_t = now;
@@ -265,12 +278,12 @@ static void arrive(struct lever *v)
 	(void)radiant_act_radiant_receive(&comp.core, now, v->out, v->out_n);
 }
 
-static void replies(int64_t t, const bool heard[2])
+static void replies(int64_t t, const bool heard[LEVERS])
 {
-	struct lever *r[2];
+	struct lever *r[LEVERS];
 	size_t n = 0;
 
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		if (heard[i] && lev[i].latched) {
 			r[n++] = &lev[i];
 			if (lev[i].out[0] == RADIANT_ACT_PAGE_INPUT) {
@@ -283,7 +296,7 @@ static void replies(int64_t t, const bool heard[2])
 	}
 	now = t + 3;
 	if (n == 1u) {
-		bool there = arrives();
+		bool there = arrives() && !air.deaf;
 		bool ok = there && arrives();
 
 		if (there) {
@@ -295,35 +308,39 @@ static void replies(int64_t t, const bool heard[2])
 		}
 		air.busy = r[0]->out_n == 24u ? 1u : 0u;
 		sent(r[0], ok);
-	} else if (n == 2u) {
-		size_t w = r[0]->wins ? 0u : 1u;
+	} else if (n > 1u) {
+		size_t w = n - 1u;
 
 		air.clashes++;
-		if (air.mode == EQUAL) {
-			sent(r[0], false);
-			sent(r[1], false);
-			return;
+		for (size_t i = 0; i < n; i++) {
+			w = r[i]->wins ? i : w;
 		}
-		arrive(r[w]);
-		air.busy = r[w]->out_n == 24u ? 1u : 0u;
-		sent(r[w], true);
-		sent(r[1u - w], r[1u - w]->out_n == 8u); /* a burst breaks off */
+		if (air.mode == CAPTURE) {
+			arrive(r[w]);
+			air.busy = r[w]->out_n == 24u ? 1u : 0u;
+		}
+		for (size_t i = 0; i < n; i++) {
+			/* captured, a burst breaks off */
+			sent(r[i], air.mode == CAPTURE && (i == w || r[i]->out_n == 8u));
+		}
 	}
 }
 
 static void tagged(int64_t t)
 {
 	uint8_t buf[16];
-	bool there[2];
+	bool there[LEVERS];
 	bool ok = false;
+	uint32_t n = 0u;
 
 	memcpy(buf, air.tx.packets[0], 8);
 	memcpy(&buf[8], air.tx.packets[1], 8);
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		there[i] = listens(&lev[i]) && arrives();
+		n += there[i] ? 1u : 0u;
 		ok = ok || (there[i] && (air.both_ack || lev[i].l.ctl.slot == air.tx.tagged_to));
 	}
-	if (there[0] && there[1] && air.both_ack && air.mode == EQUAL) {
+	if (n > 1u && air.both_ack && air.mode == EQUAL) {
 		ok = false;     /* two acknowledgements at once */
 	}
 	if (air.lose_answers != 0u) {
@@ -337,7 +354,7 @@ static void tagged(int64_t t)
 	}
 	load();
 	now = t + 7;
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		if (there[i]) {
 			rm_link_hear(&lev[i].l, now, DEVNUM, buf, 16u);
 		}
@@ -348,7 +365,7 @@ static void slot(void)
 {
 	int64_t t = t_of(++air.k);
 
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		buttons(&lev[i], t);
 		if (lev[i].out_n != 0u && t - lev[i].out_t >= RADIO_GIVES_UP_MS) {
 			now = t;
@@ -366,24 +383,24 @@ static void slot(void)
 	} else if (air.tx.npackets == 2u) {
 		tagged(t);
 	} else {
-		bool heard[2];
+		bool heard[LEVERS];
 		bool sends = air.tx.npackets != 0u;
 		uint8_t buf[8];
 
-		for (size_t i = 0; i < 2u; i++) {
+		for (size_t i = 0; i < levers; i++) {
 			heard[i] = sends && listens(&lev[i]) && arrives();
 		}
 		memcpy(buf, air.tx.packets[0], 8);
 		load();                 /* slot k + 1, before the reply to k */
 		now = t + 1;
-		for (size_t i = 0; i < 2u; i++) {
+		for (size_t i = 0; i < levers; i++) {
 			if (heard[i]) {
 				rm_link_hear(&lev[i].l, now, DEVNUM, buf, 8u);
 			}
 		}
 		replies(t, heard);      /* its event comes after the message's */
 	}
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		rm_link_tick(&lev[i].l, now);
 	}
 }
@@ -399,12 +416,13 @@ static void run_ms(int64_t ms)
 
 static void pair(struct lever *v, uint8_t at, uint8_t function)
 {
-	static struct rm_control controls[2];
+	static struct rm_control controls[LEVERS];
 	struct rm_control *c = &controls[v - lev];
 	const struct rm_io io = {
 		.user = v, .send_frame = send_frame, .send_burst = send_burst,
 	};
 	bool filled[RADIANT_ACT_SLOTS] = { false };
+	bool app = false;
 	uint8_t scalar[32];
 
 	c->id = 0u;
@@ -412,9 +430,19 @@ static void pair(struct lever *v, uint8_t at, uint8_t function)
 	for (uint8_t i = 0; i < 32u; i++) {
 		scalar[i] = (uint8_t)rnd(NULL, 8);
 	}
+	/* The rows below are taken, one of them by an app: a gear changer keeps a row for one,
+	 * so without it the eighth remote finds the table full. */
 	for (uint8_t i = 0; i < at; i++) {
-		filled[i] = !comp.core.slots[i].used;
-		comp.core.slots[i].used = true;
+		struct radiant_act_slot *s = &comp.core.slots[i];
+
+		filled[i] = !s->used;
+		if (filled[i]) {
+			memset(s, 0, sizeof(*s));
+			s->index = i;
+			s->role = app ? RADIANT_ACT_ROLE_RIDER : RADIANT_ACT_ROLE_CONFIG_APP;
+			s->used = true;
+			app = true;
+		}
 	}
 	zassert_ok(radiant_act_open_window(&comp.core, now, RADIANT_ACT_WINDOW_REMOTE,
 					   RADIANT_ACT_LOCAL));
@@ -435,25 +463,41 @@ static void pair(struct lever *v, uint8_t at, uint8_t function)
 	run_ms(6000);
 }
 
-static void both(uint8_t slot_a, uint8_t slot_b)
+/* `n` levers, each in its slot. */
+static void start(const uint8_t *slots, size_t n)
 {
 	memset(&air, 0, sizeof(air));
 	memset(lev, 0, sizeof(lev));
+	memset(&refuse, 0, sizeof(refuse));
+	levers = n;
 	rng = 0x13579BDFu;
 	dice = 0x2468ACE1u;
 	now = 1000;
 	gear_start();
-	lev[1].gone = true;
-	pair(&lev[0], slot_a, RADIANT_ACT_SHIFTING_FN_HARDER);
-	lev[0].gone = true;
-	lev[1].gone = false;
-	pair(&lev[1], slot_b, RADIANT_ACT_SHIFTING_FN_EASIER);
-	lev[0].gone = false;
+	for (size_t i = 0; i < n; i++) {
+		lev[i].gone = true;
+	}
+	for (size_t i = 0; i < n; i++) {
+		lev[i].gone = false;
+		pair(&lev[i], slots[i], (i & 1u) == 0u ? RADIANT_ACT_SHIFTING_FN_HARDER
+						       : RADIANT_ACT_SHIFTING_FN_EASIER);
+		lev[i].gone = true;
+	}
+	for (size_t i = 0; i < n; i++) {
+		lev[i].gone = false;
+	}
+}
+
+static void both(uint8_t slot_a, uint8_t slot_b)
+{
+	const uint8_t slots[2] = { slot_a, slot_b };
+
+	start(slots, 2u);
 }
 
 static uint32_t shown(const struct lever *v)
 {
-	return v->l.n.unconfirmed + v->l.n.given_up;
+	return v->l.n.unconfirmed + v->l.n.given_up + v->l.n.not_run;
 }
 
 static void ready(struct lever *v)
@@ -464,10 +508,21 @@ static void ready(struct lever *v)
 	v->after_end = false;
 }
 
+/* Slots as long as `cond` holds: at most 10 s of them. */
+#define slots_while(cond)                                                                          \
+	do {                                                                                       \
+		int64_t end_ = now + 10000;                                                        \
+                                                                                                   \
+		while (cond) {                                                                     \
+			zassert_true(now < end_, "still " #cond);                                  \
+			slot();                                                                    \
+		}                                                                                  \
+	} while (0)
+
 /* Both pressed, `gap` ms apart, from the next slot on, and all of it over. */
 static void press_both(int64_t in, int64_t gap)
 {
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		ready(&lev[i]);
 		lev[i].press_t = now + in + (i == 0u ? 0 : gap);
 		lev[i].release_t = lev[i].press_t + HOLD_MS;
@@ -477,12 +532,13 @@ static void press_both(int64_t in, int64_t gap)
 
 static void accounted(void)
 {
-	for (size_t i = 0; i < 2u; i++) {
+	for (size_t i = 0; i < levers; i++) {
 		const struct rm_counts *n = &lev[i].l.n;
 
-		zassert_equal(n->presses, n->confirmed + n->unconfirmed + n->given_up,
-			      "%zu: %u pressed, %u + %u + %u", i, n->presses, n->confirmed,
-			      n->unconfirmed, n->given_up);
+		zassert_equal(n->presses,
+			      n->confirmed + n->unconfirmed + n->given_up + n->not_run,
+			      "%zu: %u pressed, %u + %u + %u + %u", i, n->presses, n->confirmed,
+			      n->unconfirmed, n->given_up, n->not_run);
 		zassert_equal(lev[i].l.await_n, 0u);
 	}
 }
@@ -524,17 +580,17 @@ static void tally(struct tally *t, uint32_t pairs, bool standby, bool lone)
 {
 	memset(t, 0, sizeof(*t));
 	for (uint32_t n = 0; n < pairs; n++) {
-		uint32_t failed[2];
-		uint32_t expired[2];
-		struct rm_counts was[2];
+		uint32_t failed[LEVERS];
+		uint32_t expired[LEVERS];
+		struct rm_counts was[LEVERS];
 
-		for (size_t i = 0; i < 2u; i++) {
+		for (size_t i = 0; i < levers; i++) {
 			was[i] = lev[i].l.n;
 			failed[i] = shown(&lev[i]);
 			expired[i] = lev[i].l.n.expired;
 			lev[i].wins = false;
 		}
-		lev[step(&dice) & 1u].wins = true;
+		lev[step(&dice) % levers].wins = true;
 		if (standby) {
 			sleep_now();
 			run_ms(1000);
@@ -548,7 +604,7 @@ static void tally(struct tally *t, uint32_t pairs, bool standby, bool lone)
 		} else {
 			press_both(1 + step(&dice) % 250u, step(&dice) % 11u);
 		}
-		for (size_t i = 0; i < (lone ? 1u : 2u); i++) {
+		for (size_t i = 0; i < (lone ? 1u : levers); i++) {
 			const struct lever *v = &lev[i];
 
 			t->presses++;
@@ -590,24 +646,55 @@ ZTEST(rm_levers, test_equal_awake)
 	zassert_true(pct(&tl, 100) < 60u, "%u ms", pct(&tl, 100));
 }
 
-/* The same out of standby, a beacon every 250 ms, for every two slots next to each
- * other. The press still goes inside its second. */
-ZTEST(rm_levers, test_equal_standby)
+/* Every two slots a gear changer hands out, at any phase of the beacon, awake and out of
+ * standby. The last frame may be handed over just inside the second and go a beacon later. */
+ZTEST(rm_levers, test_every_two_slots)
 {
-	for (uint8_t a = 0; a < 6u; a++) {
-		char what[40];
+	for (uint8_t a = 0; a < RADIANT_ACT_SLOTS; a++) {
+		for (uint8_t b = a + 1u; b < RADIANT_ACT_SLOTS; b++) {
+			for (int standby = 0; standby < 2; standby++) {
+				both(a, b);
+				air.mode = EQUAL;
+				tally(&tl, 40u, standby != 0, false);
+				accounted();
+				zassert_true(standby == 0 || air.clashes >= 30u, "%u", air.clashes);
+				zassert_equal(tl.ran, tl.presses, "slots %u %u, standby %d: %u of %u",
+					      a, b, standby, tl.ran, tl.presses);
+				zassert_equal(tl.twice, 0u);
+				zassert_equal(tl.given_up + tl.unconfirmed, 0u);
+				zassert_true(pct(&tl, 100) <= (standby != 0 ? 1030u : 240u),
+					     "slots %u %u, standby %d: %u ms", a, b, standby,
+					     pct(&tl, 100));
+			}
+		}
+	}
+}
 
-		both(a, a + 1u);
-		air.mode = EQUAL;
-		tally(&tl, 100u, true, false);
-		snprintk(what, sizeof(what), "equal, standby, slots %u %u", a, a + 1u);
-		print_tally(what, &tl);
-		accounted();
-		zassert_true(air.clashes >= 80u, "%u", air.clashes);
-		zassert_equal(tl.ran, tl.presses);
-		zassert_equal(tl.twice, 0u);
-		zassert_equal(tl.given_up + tl.unconfirmed, 0u);
-		zassert_true(pct(&tl, 100) <= 1000u, "%u ms", pct(&tl, 100));
+/* Three and four at once. Awake every one of them runs. Out of standby no table of waits can
+ * do that for all: among the slots 0-3 only 1 2 3 stay. Every press that did not run is
+ * shown. */
+ZTEST(rm_levers, test_three_and_four_levers)
+{
+	static const uint8_t sets[][LEVERS] = {
+		{ 0, 1, 2 }, { 0, 1, 3 }, { 0, 2, 3 }, { 0, 1, 2, 3 }, { 1, 2, 3 }, { 5, 6, 7 },
+		{ 4, 5, 6, 7 },
+	};
+
+	for (size_t k = 0; k < ARRAY_SIZE(sets); k++) {
+		size_t n = sets[k][3] != 0u ? 4u : 3u;
+
+		for (int standby = 0; standby < 2; standby++) {
+			start(sets[k], n);
+			air.mode = EQUAL;
+			tally(&tl, 40u, standby != 0, false);
+			accounted();
+			zassert_equal(tl.silent, 0u);
+			zassert_equal(tl.twice, 0u);
+			if (standby == 0 || k < 4u) {
+				zassert_equal(tl.ran, tl.presses, "set %zu, standby %d: %u of %u", k,
+					      standby, tl.ran, tl.presses);
+			}
+		}
 	}
 }
 
@@ -649,16 +736,12 @@ static void hidden_loss(bool standby)
 	/* both frames wait for the same beacon, twice */
 	(void)rm_link_input(&lev[0].l, now, 0u, true);
 	(void)rm_link_input(&v->l, now, 0u, true);
-	while (v->inputs_ok == 0u) {
-		slot();
-	}
+	slots_while(v->inputs_ok == 0u);
 	zassert_equal(air.clashes, 1u);
 	run_ms(30);
 	(void)rm_link_input(&lev[0].l, now, 0u, false);
 	(void)rm_link_input(&v->l, now, 0u, false);
-	while (v->inputs_ok == 1u) {
-		slot();
-	}
+	slots_while(v->inputs_ok == 1u);
 	zassert_equal(air.clashes, 2u);
 	zassert_equal(v->runs, 0u, "neither was heard");
 	zassert_equal(lev[0].runs, 1u);
@@ -710,17 +793,10 @@ ZTEST(rm_levers, test_restart_with_presses_under_way)
 		ready(&lev[1]);
 		(void)rm_link_input(&lev[0].l, now, 0u, true);
 		(void)rm_link_input(&lev[1].l, now, 0u, true);
-		while (lev[1].tries == 0u) {
-			slot();
-		}
+		slots_while(lev[1].tries == 0u);
 		zassert_equal(air.clashes, 1u);
 		zassert_true(lev[0].l.q[lev[0].l.q_head].waiting);
 		gear_restart();
-		/* The Request Control that takes each lever back into the new session does not
-		 * wait like an input: at equal strength the two would spoil each other on every
-		 * beacon. */
-		air.mode = CAPTURE;
-		lev[0].wins = true;
 		if (standby != 0) {
 			sleep_now();
 		}
@@ -728,14 +804,13 @@ ZTEST(rm_levers, test_restart_with_presses_under_way)
 		(void)rm_link_input(&lev[0].l, now, 0u, false);
 		(void)rm_link_input(&lev[1].l, now, 0u, false);
 		run_ms(8000);
-		for (size_t i = 0; i < 2u; i++) {
+		for (size_t i = 0; i < levers; i++) {
 			zassert_equal(lev[i].runs, 0u, "%zu: of the old session", i);
 			zassert_equal(shown(&lev[i]), 1u, "%zu: %u", i, shown(&lev[i]));
 			zassert_true(rm_link_take_failed(&lev[i].l));
 			zassert_equal(lev[i].l.ctl.session_id, comp.core.session_id);
 		}
 		accounted();
-		air.mode = EQUAL;
 		press_both(1, 5);
 		zassert_equal(lev[0].runs, 1u);
 		zassert_equal(lev[1].runs, 1u);
@@ -761,9 +836,7 @@ ZTEST(rm_levers, test_a_second_press_behind_a_waiting_one)
 	(void)rm_link_input(&lev[0].l, now, 0u, true);
 	v->press_t = now;
 	v->release_t = now + 80;
-	while (v->tries == 0u) {
-		slot();
-	}
+	slots_while(v->tries == 0u);
 	zassert_equal(air.clashes, 1u);
 	run_ms(100);
 	(void)rm_link_input(&lev[0].l, now, 0u, false);
@@ -806,15 +879,13 @@ ZTEST(rm_levers, test_out_of_range_while_it_waits)
 {
 	struct lever *v = &lev[1];
 
-	both(0u, 5u);
+	both(0u, 2u);
 	air.loss = 0u;
 	ready(v);
 	air.mode = EQUAL;
 	(void)rm_link_input(&lev[0].l, now, 0u, true);
 	(void)rm_link_input(&v->l, now, 0u, true);
-	while (v->tries == 0u) {
-		slot();
-	}
+	slots_while(v->tries == 0u);
 	zassert_true(v->l.q[v->l.q_head].waiting);
 	air.loss = 100u;
 	run_ms(100);
@@ -871,7 +942,7 @@ ZTEST(rm_levers, test_a_lone_lever)
 		(void)rm_link_input(&v->l, now, 0u, true);
 		v->press_t = 0;
 		for (int i = 0; i < 60 && v->tries < 4u; i++) {
-			bool heard[2] = { true, false };
+			bool heard[LEVERS] = { true };
 			uint8_t page[8];
 			int64_t t = t_of(++air.k);
 
@@ -892,6 +963,311 @@ ZTEST(rm_levers, test_a_lone_lever)
 				       (int)(v->try_t[i] - v->try_t[i - 1]));
 		}
 	}
+}
+
+static bool in_session(const struct lever *v)
+{
+	return !v->l.rejoin && v->l.state == RM_READY &&
+	       v->l.ctl.session_id == comp.core.session_id;
+}
+
+/* The gear changer restarts, and every two levers get back into its new session, although
+ * both ask for page 48 and for control at the same beacons. Slot 7 with slot 3, out of
+ * standby: the press of slot 7 may never get through, so that lever cannot know of the
+ * restart. It is shown, and the next press does it. */
+ZTEST(rm_levers, test_every_two_slots_after_a_restart)
+{
+	uint32_t again = 0u;
+
+	for (uint8_t a = 0; a < RADIANT_ACT_SLOTS; a++) {
+		for (uint8_t b = a + 1u; b < RADIANT_ACT_SLOTS; b++) {
+			for (uint32_t n = 0; n < 12u; n++) {
+				bool standby = (n & 1u) != 0u;
+				int64_t t0;
+
+				if (n == 0u) {
+					both(a, b);
+					air.mode = EQUAL;
+				}
+				run_ms(1000 + n * 37);
+				gear_restart();
+				if (standby) {
+					sleep_now();
+				}
+				t0 = now;
+				for (size_t i = 0; i < levers; i++) {
+					ready(&lev[i]);
+					lev[i].press_t = now + 1;
+					lev[i].release_t = now + 81;
+				}
+				while (!in_session(&lev[0]) || !in_session(&lev[1])) {
+					zassert_true(now - t0 < 4500, "slots %u %u, standby %d", a, b,
+						     standby);
+					slot();
+					if (now - t0 < 1500 ||
+					    (rm_link_busy(&lev[0].l) && rm_link_busy(&lev[1].l))) {
+						continue;
+					}
+					for (size_t i = 0; i < levers; i++) {
+						if (!rm_link_busy(&lev[i].l) && !in_session(&lev[i])) {
+							zassert_true(standby && a == 3u && b == 7u,
+								     "slots %u %u", a, b);
+							zassert_equal(i, 1u);
+							zassert_true(shown(&lev[i]) != 0u);
+							again++;
+							t0 = now;
+							lev[i].press_t = now + 1;
+							lev[i].release_t = now + 81;
+							run_ms(20);
+						}
+					}
+				}
+				run_ms(3000);
+				accounted();
+			}
+		}
+	}
+	zassert_true(again <= 6u, "%u", again);
+}
+
+/* A command that waits does not hold up a press. */
+ZTEST(rm_levers, test_a_press_does_not_wait_behind_a_command)
+{
+	struct lever *v = &lev[1];
+
+	both(0u, 6u);
+	gear_restart();
+	ready(v);
+	v->press_t = now + 1;
+	v->release_t = now + 81;
+	slots_while(!v->l.rejoin || !v->l.busy || v->out_n != 24u);
+	air.deaf = true;
+	slots_while(!v->l.q[v->l.q_head].waiting);
+	air.deaf = false;
+	zassert_equal(v->l.q[v->l.q_head].kind, RM_ITEM_COMMAND);
+	ready(v);
+	v->press_t = now + 1;
+	v->release_t = now + 81;
+	run_ms(1500);
+	zassert_equal(v->runs, 1u);
+	zassert_true(v->ran_t - v->pressed_t <= 25, "%d ms", (int)(v->ran_t - v->pressed_t));
+	zassert_true(in_session(v));
+	accounted();
+}
+
+/* What the gear changer says of a press it does not run, and what the rider sees. */
+ZTEST(rm_levers, test_a_refused_press_is_shown)
+{
+	static const struct {
+		uint8_t state;
+		uint8_t reason;
+		bool shown;
+	} rows[] = {
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BUSY, true },
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_PROTECTION, true },
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_OVERRIDDEN, true },
+		{ RADIANT_ACT_FAILED, RADIANT_ACT_R_MEMBER_MISSING, true },
+		{ RADIANT_ACT_REJECTED, RADIANT_ACT_R_NOT_PERMITTED, true },
+		{ RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE, true },
+		{ RADIANT_ACT_CANCELLED, RADIANT_ACT_R_NONE, true },
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_AT_LIMIT, false },
+		{ RADIANT_ACT_COMPLETED, RADIANT_ACT_R_NONE, false },
+		{ RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE, false },
+	};
+	struct lever *v = &lev[1];
+
+	both(0u, 1u);
+	for (size_t k = 0; k < ARRAY_SIZE(rows); k++) {
+		for (int way = 0; way < 3; way++) {
+			struct rm_counts was = v->l.n;
+
+			if (way == 2 && rows[k].state == RADIANT_ACT_EXPIRED) {
+				continue; /* a *released* has no age of its own */
+			}
+			ready(v);
+			refuse.on = true;
+			refuse.state = rows[k].state;
+			refuse.reason = rows[k].reason;
+			v->press_t = now + 1;
+			v->release_t = now + 81;
+			/* 1: the acknowledgement is lost, and the answer comes first */
+			air.drop_acks = way == 1 ? 1u : 0u;
+			if (way == 2) {
+				/* the other lever's acknowledgement: the *released* is the tap */
+				air.mode = CAPTURE;
+				lev[0].wins = true;
+				(void)rm_link_input(&lev[0].l, now, 0u, true);
+				(void)rm_link_input(&v->l, now, 0u, true);
+				v->press_t = 0;
+				run_ms(60);
+				zassert_equal(v->inputs_ok, 1u);
+			}
+			run_ms(1500);
+			(void)rm_link_input(&lev[0].l, now, 0u, false);
+			refuse.on = false;
+			run_ms(1500);
+			zassert_equal(v->l.n.not_run - was.not_run, rows[k].shown ? 1u : 0u,
+				      "row %zu way %d", k, way);
+			zassert_equal(v->l.n.confirmed - was.confirmed, rows[k].shown ? 0u : 1u,
+				      "row %zu way %d", k, way);
+			zassert_equal(v->l.n.unconfirmed + v->l.n.given_up,
+				      was.unconfirmed + was.given_up);
+			zassert_equal(rm_link_take_failed(&v->l), rows[k].shown);
+			(void)rm_link_take_failed(&lev[0].l);
+			zassert_equal(v->runs, 0u);
+			accounted();
+			air.mode = EQUAL;
+		}
+	}
+}
+
+/* The gear changer hears nothing of a tap for its whole second, and then everything again,
+ * with the *released* still inside its own second. The rider saw that the press failed: it
+ * does not run. */
+ZTEST(rm_levers, test_a_press_given_up_does_not_run)
+{
+	struct lever *v = &lev[0];
+
+	for (uint8_t at = 0; at < 4u; at++) {
+		/* given up on each millisecond of a slot, 1000 of them after the press too */
+		for (int64_t in = 1; in <= 9; in++) {
+			int64_t hold = 20 + (in - 1) * 120;
+			uint32_t given_up;
+
+			both(at, 5u);
+			ready(v);
+			given_up = v->l.n.given_up;
+			air.deaf = true;
+			v->press_t = now + in;
+			v->release_t = v->press_t + hold;
+			slots_while(v->l.n.given_up == given_up);
+			zassert_true(rm_link_take_failed(&v->l));
+			air.deaf = false;
+			run_ms(2000);
+			zassert_equal(v->runs, 0u, "slot %u, %d ms", at, (int)hold);
+			zassert_false(rm_link_busy(&v->l));
+			accounted();
+			/* let go in the millisecond it is given up */
+			ready(v);
+			given_up = v->l.n.given_up;
+			(void)rm_link_input(&v->l, now, 0u, true);
+			air.deaf = true;
+			slots_while(v->l.n.given_up == given_up);
+			v->l.press_t0[0] = now - RM_INPUT_MAX_AGE_MS;
+			(void)rm_link_input(&v->l, now, 0u, false);
+			air.deaf = false;
+			run_ms(2000);
+			zassert_equal(v->runs, 0u, "slot %u", at);
+			accounted();
+		}
+	}
+}
+
+/* The press ran, and neither its acknowledgement nor its answer came back in its whole
+ * second. The lever gives it up, and its *released* still goes: whatever is held at the gear
+ * changer ends. */
+ZTEST(rm_levers, test_a_press_that_ran_is_released)
+{
+	struct lever *v = &lev[0];
+
+	for (int queued = 0; queued < 2; queued++) {
+		uint32_t frames;
+
+		both(0u, 1u);
+		ready(v);
+		air.drop_acks = UINT32_MAX;
+		air.lose_answers = UINT32_MAX;
+		v->press_t = now + 1;
+		v->release_t = v->press_t + (queued != 0 ? 700 : 1200);
+		slots_while(v->l.n.given_up == 0u);
+		zassert_equal(v->runs, 1u);
+		air.drop_acks = 0u;
+		air.lose_answers = 0u;
+		frames = v->l.n.frames;
+		run_ms(1500);
+		zassert_true(v->l.n.frames > frames, "its released went");
+		zassert_equal(v->runs, 1u);
+		for (size_t g = 0; g < ARRAY_SIZE(comp.core.gestures); g++) {
+			zassert_false(comp.core.gestures[g].used && !comp.core.gestures[g].has_released);
+		}
+		accounted();
+	}
+}
+
+/* A press while the component wants the description again, or has refused this lever. */
+ZTEST(rm_levers, test_a_press_without_a_link_is_shown)
+{
+	static const enum rm_state none[] = { RM_JOINING, RM_FAILED };
+	struct lever *v = &lev[0];
+	uint32_t n = 0u;
+
+	both(0u, 1u);
+	gear_restart();
+	comp.core.slots[0].desc_have = 0u;
+	comp.core.slots[0].has_desc_rev = false;
+	v->press_t = now + 1;
+	v->release_t = now + 81;
+	while (v->l.state != RM_JOINING) {
+		slot();
+		zassert_true(++n < 1000u);
+	}
+	run_ms(1);
+	(void)rm_link_take_failed(&v->l);
+	n = v->l.n.given_up;
+	for (size_t i = 0; i < ARRAY_SIZE(none); i++) {
+		v->l.state = none[i];
+		zassert_equal(rm_link_input(&v->l, now, 0u, true), -ENOTCONN);
+		(void)rm_link_input(&v->l, now, 0u, false);
+		zassert_equal(v->l.n.given_up, n + 1u + i);
+		zassert_true(rm_link_take_failed(&v->l));
+	}
+	/* no pairing: a new one that is under way, or that failed */
+	v->l.p.valid = 0u;
+	for (size_t i = 0; i < ARRAY_SIZE(none); i++) {
+		v->l.state = none[i];
+		zassert_equal(rm_link_input(&v->l, now, 0u, true), -ENOTCONN);
+		zassert_false(rm_link_take_failed(&v->l));
+	}
+	zassert_equal(v->l.n.given_up, n + 2u);
+	v->l.p.valid = 1u;
+	v->l.state = RM_JOINING;
+	run_ms(8000);
+	zassert_true(in_session(v), "state %d", v->l.state);
+	accounted();
+}
+
+/* Ten taps a second, every one of them acknowledged by another component's radio and
+ * answered by nobody: the lever follows them all, five at once at the most. */
+ZTEST(rm_levers, test_fast_taps_without_an_answer)
+{
+	struct lever *v = &lev[0];
+	uint8_t most = 0u;
+	int64_t t;
+
+	both(0u, 1u);
+	air.mode = CAPTURE;
+	lev[1].wins = true;
+	ready(v);
+	t = now + 1;
+	for (int i = 0; i < 20; i++, t += 100) {
+		while (now < t) {
+			slot();
+			most = MAX(most, v->l.await_n);
+		}
+		(void)rm_link_input(&lev[1].l, now, 0u, true);
+		(void)rm_link_input(&v->l, now, 0u, true);
+		while (now < t + 50) {
+			slot();
+			most = MAX(most, v->l.await_n);
+		}
+		(void)rm_link_input(&lev[1].l, now, 0u, false);
+		(void)rm_link_input(&v->l, now, 0u, false);
+	}
+	run_ms(2000);
+	printk("  %u taps followed at once\n", most);
+	zassert_true(most >= 4u && most < RM_AWAIT, "%u", most);
+	zassert_equal(v->l.n.unconfirmed + v->l.n.confirmed, 20u);
+	accounted();
 }
 
 /* Everything at once: losses, capture and equal strength in turn, holds, restarts, a
@@ -922,7 +1298,7 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 			if ((d & 0x18u) == 0u) {
 				sleep_now();
 			}
-			for (size_t i = 0; i < 2u; i++) {
+			for (size_t i = 0; i < levers; i++) {
 				ready(&lev[i]);
 				lev[i].press_t = now + 1 + (i == 0u ? 0 : (d >> 16) % 30u);
 				lev[i].release_t = lev[i].press_t + 20 + (d >> 20) % 400u;
@@ -932,7 +1308,7 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 				gear_restart();
 			}
 			run_ms(5000);
-			for (size_t i = 0; i < 2u; i++) {
+			for (size_t i = 0; i < levers; i++) {
 				zassert_equal(lev[i].press_t, 0);
 				twice += lev[i].runs > 1u ? 1u : 0u;
 				ran += lev[i].runs != 0u ? 1u : 0u;

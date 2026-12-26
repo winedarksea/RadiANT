@@ -1181,7 +1181,6 @@ ZTEST(rm_radio, test_two_levers_and_a_restart)
 			slot();
 		}
 		comp_restart(&comps[0]);
-		other.both = APP;       /* or the two Request Control would never get through */
 		run_ms(60);
 		both_inputs(false);
 		zassert_true(blinks(3000, &off) >= 5, "a fast blink");

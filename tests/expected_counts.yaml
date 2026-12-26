@@ -957,7 +957,8 @@ min_scenarios: 127
 # each of three, remote.radio +1 in each of three: 36293 + 22.
 # 2026-12-26 (wip/lr-levers): two levers on one gear changer. remote.link +13, remote.radio +4 in each
 # of four: 36315 + 29.
-min_testcases: 36344
+# 2026-12-26 (wip/lr-levers): the review of it, remote.link +8: 36344 + 8.
+min_testcases: 36352
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2498,7 +2499,8 @@ min_cases.equipment.slots.no_offset: 1
 # 2026-12-24 (wip/ec-11l): +1, no counter goes beyond the stored block.
 # 2026-12-24 (wip/ec-11o): +1, a forgotten pairing leaves no private key.
 # 2026-12-26 (wip/lr-levers): +13, two levers pressed at once: equal strength, capture, standby, a restart.
-min_cases.remote.link: 54
+# 2026-12-26 (wip/lr-levers): +8, every two slots, three and four levers, refused presses, given up, no link.
+min_cases.remote.link: 62
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
