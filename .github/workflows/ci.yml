@@ -808,7 +808,7 @@ jobs:
           echo "CH572_SDK_DIR=${sdk}/EVT" >> "${GITHUB_ENV}"
 
       # The trainer with and without Bluetooth encryption, and with a pairing
-      # button, and `ble_smp_rx` or `ble_pair_button` read back from each: a misspelt CMake option changes nothing and says so
+      # button and its light, and `ble_smp_rx` or `ble_pair_button` read back from each: a misspelt CMake option changes nothing and says so
       # only in a warning.
       - name: Build the light, the heart-rate sensor and the trainer
         run: |
@@ -829,7 +829,7 @@ jobs:
           build hr hr
           build trainer trainer -DBLE_SECURITY=ON
           build trainer_open trainer -DBLE_SECURITY=OFF
-          build trainer_button trainer -DBLE_PAIR_BUTTON=5
+          build trainer_button trainer -DBLE_PAIR_BUTTON=5 -DBLE_PAIR_LIGHT=4
           has_pairing trainer
           if has_pairing trainer_open; then
             echo "::error::BLE_SECURITY=OFF left pairing in the image"

@@ -188,6 +188,15 @@ void ble_conn_close(uint8_t reason)
 	}
 }
 
+#ifdef BLE_PAIR_BUTTON
+void ble_conn_unpair(void)
+{
+	if (enc.state != CLEAR || ble_smp_pairing()) {
+		ble_conn_close(BLE_REASON_ERASED);
+	}
+}
+#endif
+
 uint32_t ble_conn_wide_us(void)
 {
 	/* From the last packet heard to the one planned; both 0 at first. */

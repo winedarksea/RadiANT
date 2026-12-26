@@ -16,9 +16,19 @@ option(BLE_SECURITY "Pairing and encryption, for clients that want them" ON)
 # Empty: a new app may pair at any time. For the development board only, which has
 # no button to use; a product names its button's pin.
 set(BLE_PAIR_BUTTON "" CACHE STRING "Pairing button to ground, e.g. 5 for PA5")
+# The button needs it: a hold of 15 s erases every pairing, and only the light warns.
+set(BLE_PAIR_LIGHT "" CACHE STRING "The pairing button's light, e.g. 4 for PA4")
+option(BLE_PAIR_LIGHT_ACTIVE_LOW "That light is on when its pin is low" ON)
+if(NOT BLE_PAIR_LIGHT STREQUAL "" AND BLE_PAIR_BUTTON STREQUAL "")
+	message(FATAL_ERROR "BLE_PAIR_LIGHT shows what BLE_PAIR_BUTTON does: name both")
+endif()
 if(NOT BLE_PAIR_BUTTON STREQUAL "")
 	if(NOT BLE_PAIR_BUTTON MATCHES "^[0-9]+$")
 		message(FATAL_ERROR "BLE_PAIR_BUTTON: a number, 5 for PA5")
+	endif()
+	if(NOT BLE_PAIR_LIGHT MATCHES "^[0-9]+$")
+		message(FATAL_ERROR "BLE_PAIR_BUTTON needs BLE_PAIR_LIGHT, the pin of a light, "
+			"4 for PA4: nothing else warns before a hold of 15 s erases every pairing")
 	endif()
 	if(NOT TRAINER_BLE OR NOT BLE_SECURITY)
 		message(FATAL_ERROR "BLE_PAIR_BUTTON does nothing in this build: without "
@@ -66,8 +76,11 @@ if(TRAINER_BLE)
 			CH572_USB_RX_RING=64u)
 	endif()
 	if(NOT BLE_PAIR_BUTTON STREQUAL "")
-		target_sources(ch572_trainer PRIVATE ../../ble/ble_pair.c)
-		target_compile_definitions(ch572_trainer PRIVATE BLE_PAIR_BUTTON=${BLE_PAIR_BUTTON})
+		target_sources(ch572_trainer PRIVATE ../../ble/ble_pair.c ${APPS}/common/eq_hold.c)
+		target_include_directories(ch572_trainer PRIVATE ${APPS}/common)
+		target_compile_definitions(ch572_trainer PRIVATE BLE_PAIR_BUTTON=${BLE_PAIR_BUTTON}
+			BLE_PAIR_LIGHT=${BLE_PAIR_LIGHT}
+			BLE_PAIR_LIGHT_ACTIVE_LOW=$<BOOL:${BLE_PAIR_LIGHT_ACTIVE_LOW}>)
 	endif()
 	option(BLE_TRACE "Keep the last radio events, and stop at a misplaced packet" OFF)
 	if(BLE_TRACE)

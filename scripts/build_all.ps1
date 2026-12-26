@@ -654,8 +654,8 @@ $bareTargets = @(
     @{ dir='ch572_hr';           port='ch572';   app='hr';      elf='ch572_hr' }
     @{ dir='ch572_trainer';      port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=ON');  pairing=$true }
     @{ dir='ch572_trainer_open'; port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=OFF'); pairing=$false }
-    # As a product: a pairing button, here on PA5.
-    @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5');  pairing=$true; button=$true }
+    # As a product: a pairing button and its light, here on PA5 and PA4.
+    @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5', '-DBLE_PAIR_LIGHT=4'); pairing=$true; button=$true }
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
 )
 

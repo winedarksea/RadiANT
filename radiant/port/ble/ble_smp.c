@@ -131,6 +131,13 @@ void ble_smp_forgotten(void)
 	known = NULL;
 }
 
+#ifdef BLE_PAIR_BUTTON
+bool ble_smp_pairing(void)
+{
+	return p != NULL;
+}
+#endif
+
 void ble_smp_tick(uint32_t now_ms)
 {
 	if (p == NULL) {

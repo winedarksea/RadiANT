@@ -33,7 +33,9 @@ if(SECURITY)
   target_compile_definitions(app PRIVATE BLE_SECURITY=1 BLE_CRYPTO_TEST=1)
   # BUTTON=1 as well: a pairing needs the button, which every test then holds.
   if(BUTTON)
-    target_sources(app PRIVATE src/test_pair.c ../../port/ble/ble_pair.c)
+    target_sources(app PRIVATE src/test_pair.c ../../port/ble/ble_pair.c
+      ../../../apps/common/eq_hold.c)
+    target_include_directories(app PRIVATE ../../../apps/common)
     target_compile_definitions(app PRIVATE BLE_PAIR_BUTTON=1)
   endif()
 endif()

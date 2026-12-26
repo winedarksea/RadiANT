@@ -1370,4 +1370,115 @@ ZTEST(ble_secure, test_button_and_a_client_that_wants_no_bond)
 	zassert_equal(fake_chip_bonds(), 0u);
 	zassert_false(ble_pair_open());
 }
+
+/* The hold of 15 s, and what the chip's link does at its end. */
+static void erase(void)
+{
+	static const uint32_t at[] = {0u, BLE_PAIR_HOLD_MS, BLE_PAIR_WARN_MS, BLE_PAIR_ERASE_MS};
+	bool erase_now = false;
+
+	(void)ble_pair_button(now_ms, false);
+	for (unsigned int i = 0u; i < ARRAY_SIZE(at); i++) {
+		zassert_false(erase_now);
+		erase_now = ble_pair_button(now_ms + at[i], true);
+	}
+	zassert_true(erase_now);
+	ble_conn_unpair();
+	zassert_false(fake_chip.lent, "a pairing goes on");
+	memset(fake_chip.have, 0, sizeof(fake_chip.have));
+	ble_smp_forgotten();
+	ble_pair_erased(now_ms + BLE_PAIR_ERASE_MS, true);
+	(void)ble_pair_button(now_ms + BLE_PAIR_ERASE_MS, false);
+	zassert_false(ble_pair_open());
+}
+
+/* The client of before comes back: without its key, and without a window. */
+static void a_stranger_again(void)
+{
+	no_hold = true;
+	link_down();
+	link_up();
+	enc_req();
+	events(12u);
+	zassert_true(ble_conn.on);
+	zassert_false(c.encrypted);
+	zassert_equal(c.reject, BLE_REASON_NO_KEY);
+	link_works();
+	zassert_false(pair());
+	zassert_equal(c.failed, 0x05u);
+	zassert_equal(fake_chip_bonds(), 0u);
+	hold();
+	zassert_true(pair());
+	zassert_equal(fake_chip_bonds(), 1u);
+	zassert_true(reconnect());
+	link_works();
+	no_hold = false;
+}
+
+ZTEST(ble_secure, test_erase_ends_an_encrypted_link)
+{
+	zassert_true(pair());
+	link_works();
+	erase();
+	zassert_false(ble_conn.on);
+	zassert_equal(ble_conn.reason, BLE_REASON_ERASED);
+	a_stranger_again();
+
+	/* In the middle of a pause for a new key, too. */
+	c.manual = true;
+	ctrl1(0x0Au);
+	events(2u);
+	zassert_false(c.encrypted);
+	erase();
+	zassert_false(ble_conn.on);
+	a_stranger_again();
+}
+
+ZTEST(ble_secure, test_erase_leaves_a_link_in_the_clear)
+{
+	/* A client that never paired. */
+	link_works();
+	erase();
+	link_works();
+
+	/* One that has a bond and has not used it on this connection. */
+	zassert_true(pair());
+	link_down();
+	link_up();
+	events(4u);
+	erase();
+	link_works();
+	enc_req();
+	events(12u);
+	zassert_equal(c.reject, BLE_REASON_NO_KEY);
+	zassert_false(c.encrypted);
+	link_works();
+	a_stranger_again();
+}
+
+ZTEST(ble_secure, test_erase_at_every_event_of_a_pairing)
+{
+	unsigned int n = 1u, ended = 0u;
+	bool done = false;
+
+	for (; !done; n++) {
+		before(NULL);
+		request();
+		events(n);
+		done = c.encrypted && !fake_chip.lent;
+		if (fake_chip.lent || c.encrypted) {
+			erase();
+			zassert_false(ble_conn.on, "event %u", n);
+			ended++;
+		} else {
+			erase();
+		}
+		zassert_equal(fake_chip_bonds(), 0u, "event %u", n);
+		if (n % 8u == 0u || done) {
+			a_stranger_again();
+		}
+		zassert_true(n < 1000u);
+	}
+	zassert_true(ended > 30u, "%u events", ended);
+}
 #endif

@@ -55,6 +55,12 @@ bool ble_conn_encrypted(void);
 extern uint8_t ble_conn_outq[BLE_CONN_QUEUE][36] __attribute__((aligned(4)));
 #define BLE_REASON_NO_KEY 0x06u
 #define BLE_REASON_MIC 0x3Du
+#ifdef BLE_PAIR_BUTTON
+#define BLE_REASON_ERASED 0x16u
+/* Before every pairing is erased: ends the connection if it is encrypted, or if a
+ * pairing runs, which would store a new key afterwards. Any other one goes on. */
+void ble_conn_unpair(void);
+#endif
 #else
 static inline bool ble_conn_encrypted(void)
 {

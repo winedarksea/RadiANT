@@ -181,29 +181,45 @@ have to, though FTMS requires it for the Control Point
 `-DBLE_SECURITY=OFF` leaves encryption out.
 
 **A new app may pair at any time. That is for the development kit only**, which has no
-button to use. A product is expected to have a pairing button; build it with the
-button's pin:
+button to use. A product is expected to have a pairing button; build it with the pins of the
+button and its light:
 
 ```
--DBLE_PAIR_BUTTON=5        # PA5, a button to ground; the chip's own pull-up is used
+-DBLE_PAIR_BUTTON=5              # PA5, a button to ground; the chip's own pull-up is used
+-DBLE_PAIR_LIGHT=4               # PA4, a light that is on when the pin is low
+-DBLE_PAIR_LIGHT_ACTIVE_LOW=OFF  # only for a light that is on when the pin is high
 ```
 
-- **Hold it for 3 s and one new app can start to pair in the next 60 s.** A pairing begun in that
-  time may finish after it. Otherwise a request to pair is refused, and the link goes on without encryption. The times are those of
-  [every RadiANT component](../../../docs/radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
+| Held for | What happens | Light |
+|---|---|---|
+| 3 s | One new app can start to pair in the next 60 s | Double blink, once a second, until that app has paired or the time is over |
+| 7 s | The window that this hold opened closes. Letting go from here on erases nothing | On, with a short gap twice a second |
+| 15 s | **Every paired app is erased**, and pairing is closed | Two long flashes once it is done. A fast blink for 3 s if it failed: restart the trainer and hold again |
+
+The times, their order and the light are those of
+[every RadiANT component](../../../docs/radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
+
+- **A pairing begun in the 60 s may finish after them**, and after the 7 s too. Otherwise a request
+  to pair is refused, and the link goes on without encryption.
 - **An app that has paired reconnects at any time.** If it lost its key it needs the
   button again.
+- **The erase ends the link of an app that is connected and encrypted, or is pairing**, without a
+  goodbye: the app notices when its time-out is over. Until it forgets the trainer and pairs again it has no
+  encryption; [some then do not connect](../../../docs/ch572-ble-encryption.md#who-is-known-the-bonds).
+  An app connected without encryption stays connected.
 - **It does not keep strangers out.** An app that never pairs still connects and controls
   the trainer, because encryption stays optional.
-- **Pins:** PA2 to PA6 and PA9 to PA11. The build refuses PA1, which WCH's ROM bootloader
+- **The button needs the light, and the build stops without one.** Nothing else would warn before the
+  15 s, or show that the erase worked. The trainer has no other light.
+- **Pins:** PA2 to PA6 and PA9 to PA11, for both. The build refuses PA1, which WCH's ROM bootloader
   reads at power-up, PA7 and PA8, either of which can be the reset input, and PA0, which is
   USB's.
-- **The build stops** if the option is set without Bluetooth or without encryption: no app can
+- **The build stops** if the options are set without Bluetooth or without encryption: no app can
   pair then, so there is nothing for a button to allow.
-- There is no light for an open window and no hold that forgets the bonds; the console
-  prints `pairing open` and `pairing closed`, and `K 0` forgets.
-- It costs 296 bytes of flash and 8 of SRAM. The logic is tested on the PC. **No button has been
-  tried on a board.**
+- The console prints `pairing open`, `pairing closed` and `every pairing erased`. In this build `K 0` does
+  what the 15 s do.
+- It costs 2.1 KB of flash and no more static SRAM than the build without. The logic is tested on the PC.
+  **No button and no light have been tried on a board.**
 
 What sharing the radio takes:
 
