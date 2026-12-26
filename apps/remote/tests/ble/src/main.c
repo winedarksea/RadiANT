@@ -1420,9 +1420,9 @@ ZTEST(rm_ble, test_again_bond_goes_once)
 /* A stranger with the remote's address cannot encrypt the link. */
 ZTEST(rm_ble, test_again_not_for_a_stranger)
 {
-	struct eq_again a = again_after(true, false, 1250, EQ_AGAIN_REASON);
+	struct eq_again a = again_after(true, false, 250, EQ_AGAIN_REASON);
 
-	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "never encrypted");
+	zassert_false(eq_again_take(&a, 300, 40000, AGAIN_A), "never encrypted");
 	/* nor can its own link, beside the remote's, end for it */
 	eq_again_linked(&a, 1, AGAIN_A, true);
 	eq_again_secured(&a, 1000, 1);
