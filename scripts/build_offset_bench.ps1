@@ -15,7 +15,8 @@
     radio, commit. tools\offset_bench.py reads it and refuses boards that do not
     belong together.
 
-    A tree with changes is refused: the name would be a lie. So is an image whose
+    A tree with changes, or with a new file git does not know, is refused: the name
+    would be a lie. So is an image whose
     .config is not what its name says.
 
     ASCII only: Windows PowerShell 5.1 reads .ps1 as ANSI without a BOM.
@@ -36,7 +37,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 . (Join-Path $PSScriptRoot 'env.ps1') -NcsVersion $NcsVersion | Out-Null
 $ncs = "C:\ncs\$NcsVersion"
 
-$dirty = git -C $repo status --porcelain --untracked-files=no
+$dirty = git -C $repo status --porcelain --untracked-files=all
 if ($dirty) { throw "The tree has changes. Commit them first:`n$($dirty -join "`n")" }
 $commit = (git -C $repo rev-parse HEAD).Trim()
 $sha = $commit.Substring(0, 8)
@@ -118,7 +119,7 @@ try {
     }
 } finally { Pop-Location }
 
-if ((git -C $repo rev-parse HEAD).Trim() -ne $commit -or (git -C $repo status --porcelain --untracked-files=no)) {
+if ((git -C $repo rev-parse HEAD).Trim() -ne $commit -or (git -C $repo status --porcelain --untracked-files=all)) {
     throw 'The tree changed while the images were built: build again.'
 }
 $have = foreach ($t in $todo) {
