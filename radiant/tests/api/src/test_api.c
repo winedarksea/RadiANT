@@ -5419,6 +5419,84 @@ ZTEST(api, test_both_dropped_releases_are_returned_at_the_next_drain)
 	zassert_true(idx_next >= 0, "the next burst got no buffer");
 	end_of_test();
 }
+
+/* The peer acknowledges burst packet `tx`, and everything about it is over. */
+static void ack_burst_packet(const struct fake_radio_arm *tx)
+{
+	const radiant_time_t t_ack = tx->t_sync_at + RADIANT_TRANSFER_REPLY_US;
+	uint8_t              frame[AIR_LEN];
+
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(tx->body[BODY_CTRL]),
+			       peer_payload);
+	zassert_ok(fake_radio_air_frame(t_ack, frame, AIR_LEN));
+	fake_radio_advance_to(t_ack + 200u);
+	drain();
+}
+
+/*
+ * A slave searches for DEVNUM and the host sends it a burst's first block
+ * alone. The block is acknowledged (by the master, or by anyone who forges
+ * 15 bytes), so the engine waits for the next one, and the pump has put a scan
+ * chunk in the channel's slot meanwhile. Both bridge buffers are free.
+ */
+static void searching_burst_awaits_its_next_block(uint8_t timeout)
+{
+	static const uint8_t         blk[8] = { 0xC1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u };
+	const struct fake_radio_arm *p0;
+	int                          idx;
+
+	zassert_ok(radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_ok(radiant_ant_channel_assign(CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE, 0u, 0u));
+	zassert_ok(radiant_ant_channel_id_set(CH, DEVNUM, DEVTYPE, TRANSTYPE));
+	zassert_ok(radiant_ant_channel_period_set(CH, RADIANT_CHANNEL_PERIOD_ANT_PLUS));
+	zassert_ok(radiant_ant_channel_radio_freq_set(CH, RF_INDEX));
+	zassert_ok(radiant_ant_channel_search_timeout_set(CH, timeout));
+	zassert_ok(radiant_ant_channel_open(CH));
+	bridge_ledger_on = true;
+
+	zassert_ok(bridge_burst_packet(CH, blk, RADIANT_ANT_BURST_SEGMENT_START, &idx));
+	p0 = last_tx_with_ctrl(RADIANT_CTRL_BURST_SEQ0);
+	zassert_not_null(p0, "setup: packet 0 was not armed");
+	ack_burst_packet(p0);
+	zassert_equal(2u, bridge_burst_free(),
+		      "setup: packet 0's block did not come back");
+	api_housekeep_passes();
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH));
+	(void)armed_search_window();
+}
+
+/*
+ * THE SECOND BLOCK OF A BURST ON THE SWEEP'S CARRIER DOES NOT STRAND THE SWEEP.
+ *
+ * As test_a_burst_on_the_sweep_carrier_does_not_strand_the_sweep, one block
+ * later (security review 2026-12-26): the next block replaced the scan chunk
+ * posted between the two, but only a transfer's first block ended the sweep's
+ * hold on the slot. The acknowledgement then went to the search, the transfer
+ * hung, and no channel of the device got a receive window again.
+ */
+ZTEST(api, test_a_bursts_next_block_on_the_sweep_carrier_does_not_strand_the_sweep)
+{
+	static const uint8_t         blk[8] = { 0xD1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u };
+	const struct fake_radio_arm *p1;
+	int                          idx;
+
+	searching_burst_awaits_its_next_block(RADIANT_CHANNEL_SEARCH_INFINITE);
+
+	zassert_ok(bridge_burst_packet(CH, blk, RADIANT_ANT_BURST_SEGMENT_END, &idx));
+	p1 = last_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1);
+	zassert_not_null(p1, "the second block was not armed");
+	ack_burst_packet(p1);
+
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "the acknowledged burst did not complete");
+	zassert_equal(2u, bridge_burst_free(), "%u of 2 buffers free",
+		      bridge_burst_free());
+	/* And the search goes on. */
+	api_housekeep_passes();
+	(void)armed_search_window();
+	end_of_test();
+}
 #endif /* RADIANT_TESTS_HAVE_BRIDGE */
 
 #if defined(CONFIG_RADIANT_CRC_REPAIR)

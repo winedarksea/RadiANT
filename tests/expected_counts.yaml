@@ -1231,14 +1231,16 @@ min_cases.radiant.unit.pairing_no_rng: 1788
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api: 222
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api: 223
 # 2026-12-22 (bluefin e9n): the observed count.
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +3 (test_api.c: a 120 Hz master's slot after a burst, and its own burst's).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them pin a known defect).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.booking: 232
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.booking: 233
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1253,7 +1255,8 @@ min_cases.radiant.api.booking: 232
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.sec: 233
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.sec: 234
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -1274,7 +1277,8 @@ min_cases.radiant.api.sec: 233
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.sec_host: 313
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.sec_host: 314
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
@@ -1293,7 +1297,8 @@ min_cases.radiant.api.sec_host: 313
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +2 (test_api.c: a repair with nothing to compare).
 # 2026-12-25 (cassandra dongrepb, wip/dongle-repair): +2 (test_api.c: a repair after a handoff onto a closed channel).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.crc_repair: 231
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.crc_repair: 232
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
@@ -1312,7 +1317,8 @@ min_cases.radiant.api.crc_repair: 231
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +2 (test_api.c: a repair with nothing to compare).
 # 2026-12-25 (cassandra dongrepb, wip/dongle-repair): +2 (test_api.c: a repair after a handoff onto a closed channel).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.crc_bits: 240
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.crc_bits: 241
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
@@ -1330,7 +1336,8 @@ min_cases.radiant.api.crc_bits: 240
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.diag: 230
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.diag: 231
 # radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
 # suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
 # observed count (radiant.api ran 160 in the same run).
@@ -1344,7 +1351,8 @@ min_cases.radiant.api.diag: 230
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.reply_window: 222
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.reply_window: 223
 # radiant.api.bcast_replace (2026-12-21, bluefin e8ka, wip/ec-8k): the api suite with
 # CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y (owner ruling 75), the observed count.
 # 2026-12-21 (bluefin e8l, wip/ec-8l): +1 (a burst on the sweep carrier does not strand the sweep, test_api.c).
@@ -1354,7 +1362,8 @@ min_cases.radiant.api.reply_window: 222
 # master opens an exchange).
 # 2026-12-23 (wip/ec-11g): +4 (CONFIG_RADIANT_ANT_ANSWER_FILTER, test_answer_filter_* in test_api.c).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.bcast_replace: 227
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.bcast_replace: 228
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -2254,7 +2263,8 @@ min_cases.radiant.unit.multi_addr: 1809
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.multi_addr: 220
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.multi_addr: 221
 
 # radiant.ble_source (2026-12-09, bluefin bl6f, wip/ble-6b): radiant/tests/ble_source - the BLE source
 # (each kind's BLE samples equal the ANT+ adapter's for the same reading; RR and synthesised beats,
@@ -2315,7 +2325,8 @@ min_cases.radiant.api.ch4: 217
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.fast_offset: 233
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.fast_offset: 234
 
 # radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
 # case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
@@ -2347,7 +2358,8 @@ min_cases.radiant.unit.held_retry: 1814
 # and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
 # 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them pin a known defect).
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
-min_cases.radiant.api.held_past: 234
+# 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
+min_cases.radiant.api.held_past: 235
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.

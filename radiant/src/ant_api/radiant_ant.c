@@ -665,8 +665,9 @@ static void api_bind_accepted(uint8_t ch, enum api_slot_kind kind)
  * a queued MASTER_TX) no longer describes the slot. Clear only the kind: `op`
  * stays, so a close during the transfer still completes on the engine's terminal.
  * Otherwise the transfer's done() is taken for a missed MASTER_TX and the clock
- * advances an extra period. Called only from the submit that starts a transfer,
- * under radiant_event_crit_enter(), after the engine's post.
+ * advances an extra period. Called only from a submit that posts into the slot
+ * (a transfer's start, or a burst block the engine was waiting for), under
+ * radiant_event_crit_enter(), after the engine's post.
  *
  * On the sweep's carrier the post has also replaced the scan chunk, and the
  * scheduler tells the reposting channel nothing (drop_slot()), so the sweep's
@@ -6539,6 +6540,7 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	radiant_ant_err_t err;
 	int        rc;
 	bool       was_idle;
+	bool       takes_slot;
 
 	if (!api_ch_valid(channel) || data == NULL) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
@@ -6592,6 +6594,12 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	}
 	api_xfer_refresh_id(channel);
 	was_idle = radiant_transfer_is_idle(&api_xfer[channel]);
+	/* Between two blocks the engine has nothing posted, so on a searching
+	 * channel the pump may have put a scan chunk in the slot: the next block
+	 * takes the slot as packet 0 does. A block staged behind a packet still
+	 * on the air posts nothing. */
+	takes_slot = was_idle || radiant_transfer_state(&api_xfer[channel]) ==
+					 RADIANT_TRANSFER_STATE_WAIT_BLOCK;
 	radiant_time_t at = RADIANT_TIME_NEVER;
 
 	/* A new burst with no slot to go in is refused, nothing taken and the
@@ -6606,7 +6614,7 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	}
 	rc = radiant_transfer_burst_block(&api_xfer[channel], data, (uint8_t)size,
 				      segment, at);
-	if (rc == RADIANT_TRANSFER_OK && was_idle) {
+	if (rc == RADIANT_TRANSFER_OK && takes_slot) {
 		api_xfer_superseded(channel);
 	}
 	radiant_event_crit_exit(key);
