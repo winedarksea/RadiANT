@@ -2118,7 +2118,10 @@ a dropper describes itself once.
   locked, raised a fault, changed its mode, started or ended a rider
   override, or reached a battery level that ends motion; or if the
   controller released its control. A newer press, a new session and an
-  unpairing forget it.
+  unpairing forget it. In a simulation of the same 59,879 presses at 0-20 %
+  loss, with a long press entry on every control, 616 taps ran this way and
+  none ran twice (384 with a double press entry). It does not help when no
+  *released* arrives: that tap is lost, and the lever may count it done.
 - **On page 35** the press id travels as its low 2 bits and is extended as
   section 14.4 says: a *released* that finds no matching press open, with
   P's bits, is P's own, and moves nothing unless P ended undecided. The age
