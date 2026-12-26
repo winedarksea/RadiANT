@@ -24,7 +24,8 @@ chip reports itself as a PHY6222). That module has a US grant,
 [FCC ID 2ATPO-PB03](https://fccid.io/2ATPO-PB03), for 2402-2480 MHz. Whether
 ANT frames sent through it stay inside that grant is argued in
 [docs/radiant-link-review.md](../../../docs/radiant-link-review.md#use-the-module-inside-what-was-tested),
-and has not been measured yet.
+and is measured only in part
+([record](../../../docs/evidence/bench/2026-12-25-spectrum.md)).
 
 ## The vendor's SDK stays outside this repository
 
@@ -210,22 +211,27 @@ Records: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidenc
 and with a Zephyr light in the same network,
 [docs/evidence/bench/2026-12-18-mixed-light-network.md](../../../docs/evidence/bench/2026-12-18-mixed-light-network.md).
 
-On 2026-12-24 and 25 the light ran from RAM: dimmed modes, last mode, off, the
-watchdog's restart, and 45 minutes as secondary to an nRF52 light passed. An Edge
+On 2026-12-24 and 25 the light ran from RAM: dimmed modes, last mode, the
+watchdog's restart, and 45 minutes as secondary to an nRF52 light passed. So did
+going off, up to the last step: the console command used (`p 2100`) stops before
+the chip's own off mode. The watchdog was then set to about 8 s, not the 2 s it
+is now, and the new time has not been run on the chip. An Edge
 in Auto noticed a press made on the console.
 [Reception and light](../../../docs/evidence/bench/2026-12-25-phy62xx-bench.md),
 [presses](../../../docs/evidence/bench/2026-12-25-light-press.md).
 
 **It receives less well than a Garmin stick:** 93 % of a steady sender's messages against
-99 %, and 84 % against 89 % from a strap being worn. No receiver setting we tried
-improved it.
+99 %, and about 84 % against 89 % from a strap being worn, both without CRC repair,
+which this light does not have. No receiver setting we tried improved it.
 
 Not yet tested:
 
-- a real button, and the wake from off with it (none is wired on our kit);
+- the chip's off mode: entering it, staying in it, and waking with a real button
+  (none is wired on our kit);
 - the current in off mode;
 - flash timing against the network clock;
-- the 6 dB bandwidth. Band edges, harmonic and power density are
+- the 6 dB bandwidth, and the restricted bands' absolute limits. Band edges,
+  harmonic and power density against BLE's are
   [measured](../../../docs/evidence/bench/2026-12-25-spectrum.md).
 
 ## Notes for the next port

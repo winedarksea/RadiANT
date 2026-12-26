@@ -172,8 +172,8 @@ reads.
   ([record](docs/evidence/bench/2026-12-24-ble-default.md)). Acknowledged data, bursts
   and arrival time did not change in the
   [first comparison](docs/evidence/bench/2026-12-16-ble-modulation.md). The bandwidth
-  is not measured, and the nRF5340 and the smaller nRF52 parts are untested in this
-  mode.
+  is not measured. The nRF5340 had only a quick check, and the smaller nRF52 parts
+  are untested in this mode.
 
 - nRF52832 support: the dongle over UART and the module's samples, checked on air
   on the nRF52 DK. nRF52810 and nRF52805 build too, checked on the same DK in
@@ -259,8 +259,8 @@ reads.
   wrong bits look like one 1 time in 138 (not 1 in 341, as the docs said), and
   the repair then handed the host wrong data. A repaired frame must now agree
   with the bytes that stood still in the sensor's clean frames. New sensors,
-  pages heard rarely and encrypted payloads get no repair. Refusals are
-  counted in `0xF7` page 13 (`xfer_crc_repair_unproven`).
+  pages heard rarely and encrypted payloads get no repair, unless the payload
+  repeats the page's last clean one exactly. Refusals are counted in `0xF7` page 13 (`xfer_crc_repair_unproven`).
 - An Equipment Component keeps a RadiANT controller paired in a window across a
   reboot. It stored the slot as not yet confirmed, and without the controller's
   description, so after a reboot it refused every press. A slot stored that way

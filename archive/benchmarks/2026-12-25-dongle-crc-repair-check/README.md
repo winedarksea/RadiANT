@@ -72,13 +72,17 @@ The replay does as the stack: the frame a channel acquires on is not learned
 from, and a gap of 8 frames in a ride is a loss, after which it starts again.
 The exception is channel 0, Zwift's background scan (speed, shifting, foot pod,
 controls and one power meter): it hears each sensor only now and then, so its
-gaps say nothing about a tracked channel, and are ignored.
+gaps say nothing about a tracked channel, and are ignored. The stack never
+repairs a scan's frames, so those rows only suggest what a tracked channel
+would keep.
 
 So page rotation alone costs little; new data in nearly every byte costs half.
 A repeat of the page's last clean payload is always kept, so what is refused
-always carries something new, or is on a page not heard yet.
+always carries something new, or is on a page not heard yet. The price is that an
+error which turns new data into exactly the old payload is accepted: the host then
+sees the old values once more.
 
-- **Encrypted payloads get no repair.** That costs all of what repair adds, by
+- **Encrypted payloads get no repair,** since they practically never repeat. That costs all of what repair adds, by
   the study: 0.6 points of usable windows with the simulated strap, 1.4 with the
   real one, and 1 to 4 dB of range.
 - **`0x79`** has no page number in byte 0, so it is treated the same.
@@ -142,6 +146,8 @@ the check that every message went out. Every payload was known, so a wrong one s
 |---|---:|---:|---:|---:|---:|---:|
 | A new beat every 4th message, 10 min | 9,601 | 80.8 % | 99.4 % | 675 | 4 | 0 |
 | A new beat every message, 5 min | 4,800 | 81.8 % | 99.6 % | 343 | 1 | 0 |
+
+`rep.py` is the first run's script. The second used `b=n` and `60+b//256%40` in its `pay()`.
 
 Repair is worth about 7 points here (74 to 81 %). None wrong in 1,018 repaired messages means fewer than 1 in 340, at
 95 %; the replay above expects far fewer. Only the easy kind of payload was tried, and the time in the receive

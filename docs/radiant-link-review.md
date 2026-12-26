@@ -33,8 +33,8 @@ design should not be what makes it necessary.
 | No licence fees, no Bluetooth | Ready. The library builds without BLE | None |
 | A light in an ANT+ compatible network | Works with a Garmin Edge and a Varia, on the PB-03F and on the nRF52. The three form one network, a press on our light is noticed by the Edge, and its Peloton override works ([bench](evidence/bench/2026-12-25-light-press.md)). A PB-03F and an nRF52 light ran as a network for 45 minutes ([bench](evidence/bench/2026-12-25-phy62xx-bench.md#the-light)) | None |
 | ANT frames with BLE's modulation | The nRF default ([ADR 0032](decisions.md#adr-0032), which lists what is untested). Stock receivers decode it: two ANT sticks in one room needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` ([bench](evidence/bench/2026-12-24-ble-default.md)). The bandwidth is still open: our analyser cannot judge it | A bandwidth figure from a lab or a better analyser |
-| Proof on a certified module | Measured on both modules ([bench](evidence/bench/2026-12-25-spectrum.md)): outside the band 47 to 60 dB below the signal, and the second harmonic the same as BLE's. The PB-03F at its lower power missed our own "within 2 dB of BLE" limit, which is finer than the set-up repeats | The bandwidth, as above |
-| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, on the nRF52 and nRF54L15. The PB-03F light has the same but for the battery level | Current in off mode, and a button on the PB-03F, are not measured |
+| Proof on a certified module | Measured on both modules ([bench](evidence/bench/2026-12-25-spectrum.md)): outside the band 47 to 60 dB below the signal, and the second harmonic the same as BLE's. The PB-03F at its lower power missed our own "within 2 dB of BLE" limit, which is finer than the set-up repeats. The restricted bands' absolute limits are not measured, and the harmonic could be close to them | The bandwidth and the restricted bands, from a lab |
+| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, on the nRF52 and nRF54L15. The PB-03F light has the same but for the battery level | On the PB-03F, a button and the chip's off mode have not been run. Current in off mode is not measured on either |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
 
 The change of modulation should also help very cheap BLE chips work in an ANT+
@@ -334,8 +334,9 @@ in Ultra mode, and BLE should measure about 670 kHz. Measure BLE and the narrow
 `Nrf_1Mbit` mode first. If they do not come out near 670 and 470 kHz, do not use its
 bandwidth figure. Keep the input well below its +6 dBm limit.
 
-**Done on 2026-12-25** ([bench](evidence/bench/2026-12-25-spectrum.md)): no major concern in the band
-edges, the second harmonic or the power density of either module. **The tinySA failed the
+**Done on 2026-12-25** ([bench](evidence/bench/2026-12-25-spectrum.md)): the band
+edges, the second harmonic and the power density of both modules were close to BLE's. The
+restricted bands' absolute limits were not measured; a lab must. **The tinySA failed the
 trust check above,** because its widths did not repeat within 5 %. So it gives no 6 dB
 bandwidth, which is the figure the rule needs. Take that from a lab.
 

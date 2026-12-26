@@ -2270,7 +2270,8 @@ config RADIANT_CRC_REPAIR
 	  channel heard: it repeats the last one of its page, or every byte
 	  that stood still for eight frames of that page still does, and there
 	  are three such bytes or more. So a page not heard enough, and an
-	  encrypted payload, get no repair (crc_repair_unproven).
+	  encrypted payload, get no repair (crc_repair_unproven) unless they
+	  repeat that last one exactly.
 	  radiant_crc_repair.h has the rule, and
 	  archive/benchmarks/2026-12-25-dongle-crc-repair-check what it keeps
 	  and refuses. It costs 516 bytes of RAM beside the 960-byte table.
