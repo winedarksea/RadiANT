@@ -155,6 +155,25 @@ class CarriageTests(unittest.TestCase):
         self.assertEqual(A.ri_press_id(0, A.ACT_RELEASED, 5, 4), 4)
         self.assertEqual(A.ri_press_id(2, A.ACT_RELEASED, 5, None), 6)
 
+    def test_ri_press_ids_with_no_open_press(self):
+        """14.4: P's own 2 bits mean P on *released* and *held*, and 4 ahead
+        of it on *pressed*. The other values mean 1-3 ahead on all three."""
+        for p in (0, 1, 5, 6, 7, 128, 253, 255):
+            for ahead in range(1, 4):
+                q = (p + ahead) & 0xFF
+                for action in (A.ACT_PRESSED, A.ACT_RELEASED, A.ACT_HELD):
+                    self.assertEqual(A.ri_press_id(q & 3, action, p, None), q)
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_PRESSED, p, None),
+                             (p + 4) & 0xFF)
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_RELEASED, p, None), p)
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_HELD, p, None), p)
+            # another press open (its bits differ): the same reading
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_RELEASED, p,
+                                           (p - 1) & 0xFF), p)
+        for low2 in range(4):                     # a new session: no P
+            for action in (A.ACT_PRESSED, A.ACT_RELEASED, A.ACT_HELD):
+                self.assertEqual(A.ri_press_id(low2, action, None, None), low2)
+
     def test_age_codes(self):
         self.assertEqual(A.max_age_ms(7, 1000), 640)
         self.assertEqual(A.max_age_ms(0, 1000), 1000)
@@ -819,6 +838,418 @@ class InputTests(unittest.TestCase):
         c.radiant_receive(bytes(bad))
         self.assertEqual(c.failed_total, failed + 1)
 
+    def ri(self, c, ctl, control, action, press_id, age_ms=0.0):
+        """One page 35 frame, heard: the procedure it made."""
+        return c.radiant_receive(ctl.ri(control, action, press_id, age_ms))
+
+    def test_ri_late_release_is_no_second_tap(self):
+        """14.4: the keep-alives stopped, so the gesture ended; its
+        *released* then comes late. One press, one shift (shifting 3.4)."""
+        c, ctl = self.gc()
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        c.advance(400)                                # past 3 intervals
+        self.assertEqual(c.gear, 5)
+        self.assertFalse(c.gestures)
+        p = self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=400)
+        self.assertEqual((p.state, p.reason), (A.COMPLETED, A.BASIS_ALREADY))
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        # a second *released* of the press under a new counter: the same
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=700)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 6)          # the next press shifts
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=80)
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+
+    def test_ri_late_held_moves_nothing(self):
+        c, ctl = self.gc()
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        c.advance(400)
+        p = self.ri(c, ctl, 0, A.ACT_HELD, 5)
+        self.assertEqual((p.state, p.reason), (A.COMPLETED, A.BASIS_ALREADY))
+        self.assertEqual(p.fields["press_id"], 5 & 3)  # its P: the first id
+        self.assertFalse(c.gestures)
+        c.advance(1000)
+        self.assertEqual(c.gear, 5)
+
+    def test_ri_double_press_release_is_no_tap(self):
+        """The second press of a double ends the gesture at once, so its own
+        *released*, not late at all, finds no press open."""
+        c, ctl = self.gc()
+        c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_STEP, 1])
+        c.input_map[1] = bytes([ctl.slot | A.PAT_DOUBLE << 6, 0, 0xFF,
+                                A.A_GOTO, 8])
+        for action, q in ((A.ACT_PRESSED, 1), (A.ACT_RELEASED, 1),
+                          (A.ACT_PRESSED, 2), (A.ACT_RELEASED, 2)):
+            self.ri(c, ctl, 0, action, q)
+            c.advance(60)
+        c.advance(2000)
+        self.assertEqual(c.gear, 8)
+
+    def test_ri_chord_late_releases_are_no_taps(self):
+        c, ctl = self.gc()
+        c.input_map[0] = bytes([ctl.slot | A.PAT_CHORD << 6, 0, 0xF1,
+                                A.A_GOTO, 8])
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 1)
+        c.advance(20)
+        self.ri(c, ctl, 1, A.ACT_PRESSED, 1)
+        c.advance(500)
+        self.assertFalse(c.gestures)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 1, age_ms=520)
+        c.advance(300)
+        self.assertEqual(c.gear, 8)
+        self.ri(c, ctl, 1, A.ACT_RELEASED, 1, age_ms=500)
+        c.advance(2000)
+        self.assertEqual(c.gear, 8)
+
+    def test_ri_long_press_late_release_is_no_tap(self):
+        c, ctl = self.gc()
+        c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_STEP, 1])
+        c.input_map[1] = bytes([ctl.slot | A.PAT_LONG << 6, 0, 0xFF,
+                                A.A_GOTO, 0])
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 1)
+        for _ in range(5):
+            c.advance(100)
+            self.ri(c, ctl, 0, A.ACT_HELD, 1)
+        c.advance(400)                                # keep-alives lost
+        self.assertFalse(c.gestures)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 1, age_ms=900)
+        c.advance(2000)
+        self.assertEqual(c.gear, 0)
+
+    def test_ri_lost_press_is_still_one_tap(self):
+        """A *released* whose *pressed* was lost is one tap when 0, 1 or 2
+        whole presses before it were unheard too. After exactly 3 its bits
+        are P's: that tap is lost (the price of the rule)."""
+        for unheard, gear in ((0, 6), (1, 6), (2, 6), (3, 5)):
+            with self.subTest(unheard=unheard):
+                c, ctl = self.gc()
+                self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, 5)
+                q = 6 + unheard
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, gear)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q, age_ms=400)
+                c.advance(300)
+                self.assertEqual(c.gear, gear)
+                self.ri(c, ctl, 0, A.ACT_PRESSED, q + 1)   # and the next one
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q + 1, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, gear + 1)
+
+    def test_ri_press_after_three_unheard_is_heard(self):
+        c, ctl = self.gc()
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=80)
+        c.advance(300)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 9)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 9, age_ms=80)
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+
+    def test_ri_first_release_of_a_session_is_a_tap(self):
+        for q in range(4):
+            with self.subTest(q=q):
+                c, ctl = self.gc()
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, 5)
+
+    # A press that waits for a pattern and whose gesture ends with nothing
+    # run: its own *released* is still its one short press (shifting 3.4
+    # rule 5, actuator 14.4 and 16.2).
+
+    def undecided(self, pattern=A.PAT_LONG, chord=False, **kw):
+        """A lever whose control 0 waits for `pattern`, pressed with id 5;
+        its keep-alives are lost, so the gesture ends."""
+        c, ctl = self.gc(**kw)
+        self.wait_map(c, ctl.slot, pattern, chord)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        c.advance(100)
+        return c, ctl
+
+    @staticmethod
+    def wait_map(c, slot, pattern, chord=False):
+        c.input_map[0] = bytes([slot, 0, 0xFF, A.A_STEP, 1])
+        c.input_map[1] = bytes([slot | pattern << 6, 0, 0xFF, A.A_GOTO, 9])
+        if chord:
+            c.input_map[2] = bytes([slot | A.PAT_CHORD << 6, 0, 0xF1,
+                                    A.A_GOTO, 8])
+
+    def late(self, c, ctl, age_ms=500, press_id=5):
+        """The late *released*, twice (two counters): the gears it moved."""
+        gear = c.gear
+        self.assertFalse(c.gestures)
+        for _ in range(2):
+            self.ri(c, ctl, 0, A.ACT_RELEASED, press_id, age_ms=age_ms)
+            c.advance(500)
+            self.assertFalse(c.gestures)
+        return c.gear - gear
+
+    def test_undecided_press_runs_at_its_release(self):
+        for pattern in (A.PAT_LONG, A.PAT_DOUBLE):
+            with self.subTest(pattern=pattern):
+                c, ctl = self.undecided(pattern)
+                c.advance(300)
+                self.assertEqual(c.gear, 4)              # it did nothing yet
+                # its *held* comes late: it moves nothing, revives nothing
+                self.ri(c, ctl, 0, A.ACT_HELD, 5)
+                c.advance(100)
+                self.assertFalse(c.gestures)
+                self.assertEqual(self.late(c, ctl), 1)
+                self.ri(c, ctl, 0, A.ACT_PRESSED, 6)     # the next is a tap
+                c.advance(80)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=80)
+                c.advance(1000)
+                self.assertEqual(c.gear, 6)
+
+    def test_undecided_press_on_page_32_and_ble(self):
+        for link in (lever, ble):
+            with self.subTest(link=link.__name__):
+                c = make("gear_changer", gear_count=11, gear=4)
+                c.confirm_stationary()
+                ctl = link(c) if link is lever else \
+                    ble(c, window=A.WINDOW_REMOTE)
+                self.wait_map(c, c.used_slots()[0].index, A.PAT_LONG)
+
+                def send(action, sequence, age):
+                    ctl.send({"opcode": A.OP_INPUT, "control_id": 0,
+                              "request_sequence": sequence, "press_id": 200,
+                              "function": A.FN_HARDER, "action": action,
+                              "press_age_10ms": age})
+
+                send(A.ACT_PRESSED, 1, 0)
+                c.advance(400)
+                self.assertFalse(c.gestures)
+                self.assertEqual(c.gear, 4)
+                for sequence, age in ((2, 40), (3, 60)):
+                    send(A.ACT_RELEASED, sequence, age)
+                    c.advance(200)
+                    self.assertEqual(c.gear, 5)
+
+    def test_undecided_press_too_old(self):
+        c, ctl = self.undecided()
+        c.advance(300)
+        self.assertEqual(self.late(c, ctl, age_ms=1100), 0)
+        # that *released* was its last word
+        self.assertEqual(self.late(c, ctl, age_ms=500), 0)
+
+    def test_undecided_press_and_a_stop_or_a_gate(self):
+        """Whatever ends or refuses motion between the press and its late
+        *released*, before or after the gesture ended: nothing runs."""
+        def stop(opcode):
+            return lambda c, o: o.send({"opcode": opcode})
+
+        def fault(c, _o):
+            c.raise_fault(1, 0, 1, degraded=False)
+            c.clear_faults()
+
+        def lock(c, _o):
+            c.lock_now()
+            c.locked = False
+
+        def mode(c, _o):
+            c._set_mode(A.MODE_AUTOMATIC, A.LOCAL, A.CR_NONE)
+            c._set_mode(A.MODE_MANUAL, A.LOCAL, A.CR_NONE)
+
+        def override(c, o):
+            c.target_rank = 0
+            press(o, 0, A.ACT_PRESSED, 1)
+            press(o, 0, A.ACT_RELEASED, 1)
+            self.assertIsNotNone(c.override)
+
+        def override_ends(c, _o):
+            c._end_override(0)
+
+        def battery(c, _o):
+            c.set_battery(1)
+            c.set_battery(90)
+
+        for name, act in (("STOP", stop(A.OP_STOP)),
+                          ("CANCEL", stop(A.OP_CANCEL)), ("fault", fault),
+                          ("lock", lock), ("mode", mode),
+                          ("battery", battery), ("override", override),
+                          ("override ends", override_ends)):
+            for wait in (0, 300):
+                with self.subTest(what=name, ended=bool(wait)):
+                    c, ctl = self.gc()
+                    other = lever(c, KEY2)
+                    self.wait_map(c, ctl.slot, A.PAT_LONG)
+                    if act is override_ends:
+                        c.override = {"slot": other.slot, "since": c.now,
+                                      "auto_before": False}
+                    self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                    c.advance(100 + wait)
+                    act(c, other)
+                    c.advance(400)
+                    self.assertEqual(self.late(c, ctl), 0)
+
+    def test_undecided_press_and_a_mapped_stop(self):
+        c, ctl = self.gc()
+        self.wait_map(c, ctl.slot, A.PAT_LONG)
+        c.input_map[3] = bytes([ctl.slot, 1, 0xFF, A.A_STOP, 0xFF])
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        c.advance(400)
+        self.ri(c, ctl, 1, A.ACT_PRESSED, 1)
+        self.ri(c, ctl, 1, A.ACT_RELEASED, 1, age_ms=20)
+        self.assertEqual(self.late(c, ctl), 0)
+
+    def test_undecided_press_and_its_session(self):
+        c, ctl = self.undecided()
+        c.advance(300)
+        ctl.send({"opcode": A.OP_RELEASE_CONTROL})
+        ctl.send(dict(REQUEST, description_revision=1))
+        self.assertEqual(self.late(c, ctl), 0)
+        # a new session has no P, and nothing of the old one
+        c, ctl = self.undecided()
+        c.advance(300)
+        c.power_loss()
+        self.assertFalse(any(s.undecided for s in c.used_slots()))
+
+    def test_undecided_press_with_a_chord_entry(self):
+        """The longest chord window (200 ms) ends before 3 keep-alive
+        intervals do: the press was no chord, so it runs. The other
+        control's press after that is its own."""
+        for window in (6, 20):
+            with self.subTest(window=window):
+                c, ctl = self.gc()
+                c.params[22] = window
+                self.wait_map(c, ctl.slot, A.PAT_LONG, chord=True)
+                self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                c.advance(400)
+                self.ri(c, ctl, 1, A.ACT_PRESSED, 1)
+                self.ri(c, ctl, 1, A.ACT_RELEASED, 1, age_ms=20)
+                c.advance(300)
+                self.assertEqual(c.gear, 3)
+                self.assertEqual(self.late(c, ctl, age_ms=700), 1)
+
+    def test_expired_wait_never_runs(self):
+        """The press was answered *expired* while it waited."""
+        c, ctl = self.gc()
+        self.wait_map(c, ctl.slot, A.PAT_LONG)
+        n = ctl.send({"opcode": A.OP_INPUT, "request_sequence": 0,
+                      "control_id": 0, "function": A.FN_HARDER,
+                      "action": A.ACT_PRESSED, "press_id": 5,
+                      "press_age_10ms": 0}, max_age_ms=160)
+        c.advance(400)
+        self.assertEqual(c.slots[ctl.slot].results[n].state, A.EXPIRED)
+        self.assertEqual(self.late(c, ctl), 0)
+
+    def test_undecided_press_and_a_newer_one(self):
+        """A newer press is P now; the old id is used."""
+        c, ctl = self.undecided()
+        c.advance(300)
+        press(ctl, 0, A.ACT_PRESSED, 6)
+        press(ctl, 0, A.ACT_RELEASED, 6)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        press(ctl, 0, A.ACT_RELEASED, 5, age_10ms=70)
+        press(ctl, 0, A.ACT_RELEASED, 6, age_10ms=30)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+
+    # A *released* whose *pressed* was lost is a newer press: it ends the
+    # gesture still open on its control (rule 4), so nothing of the older
+    # press acts after it and nothing of it is read against the newer id.
+
+    def test_newer_release_ends_a_waiting_press(self):
+        for pattern in (A.PAT_LONG, A.PAT_DOUBLE):
+            with self.subTest(pattern=pattern):
+                c, ctl = self.undecided(pattern)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=20)
+                c.advance(500)                   # past 5's keep-alives
+                self.assertEqual(c.gear, 5)
+                self.assertEqual(self.late(c, ctl, press_id=6), 0)
+
+    def test_undecided_is_of_the_newest_press_only(self):
+        """The mark names no press id: a gesture that is not the newest
+        press's leaves none."""
+        c, ctl = self.undecided()
+        slot = c.slot_of(ctl.slot)
+        slot.newest_press[0] = 6
+        c.advance(400)
+        self.assertFalse(c.gestures)
+        self.assertFalse(slot.undecided)
+
+    def test_newer_release_stops_the_long_press(self):
+        for age, gear in ((20, 5), (1100, 4)):   # run, and too old to run
+            with self.subTest(age=age):
+                c, ctl = self.undecided()
+                for _ in range(3):
+                    self.ri(c, ctl, 0, A.ACT_HELD, 5)
+                    c.advance(100)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=age)
+                c.advance(1000)
+                self.assertEqual(c.gear, gear)
+
+    def test_newer_release_after_a_tap_that_waits(self):
+        """The first tap of a possible double is a whole tap: it acts
+        before the newer one, and no third press makes a double of it."""
+        c, ctl = self.undecided(A.PAT_DOUBLE)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=100)
+        c.advance(60)
+        self.assertEqual(c.gear, 4)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=20)
+        c.advance(60)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 7)
+        c.advance(60)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 7, age_ms=60)
+        c.advance(1500)
+        self.assertEqual(c.gear, 7)
+
+    def test_lost_press_takes_the_default_action(self):
+        """A control with a pattern but no press entry keeps its default
+        action (3.5), whether its *pressed* was heard or lost. An entry
+        that says *nothing* moves nothing."""
+        def entry(pattern, action=A.A_GOTO, value=9):
+            second = 0xF1 if pattern == A.PAT_CHORD else 0xFF
+            return bytes([pattern << 6, 0, second, action, value])
+
+        cases = [("no entry", (), 1)]
+        cases += [(p, (entry(p),), 1)
+                  for p in (A.PAT_LONG, A.PAT_DOUBLE, A.PAT_CHORD)]
+        cases += [("nothing", (entry(A.PAT_PRESS, A.A_NOTHING, 0xFF),), 0),
+                  ("nothing, long", (entry(A.PAT_LONG),
+                                     entry(A.PAT_PRESS, A.A_NOTHING, 0xFF)), 0)]
+        for name, entries, moved in cases:
+            for heard in (True, False):
+                with self.subTest(entries=name, heard=heard):
+                    c, ctl = self.gc()
+                    for i, e in enumerate(entries):
+                        c.input_map[i] = bytes([e[0] | ctl.slot]) + e[1:]
+                    if heard:
+                        press(ctl, 0, A.ACT_PRESSED, 1)
+                    c.advance(80)
+                    press(ctl, 0, A.ACT_RELEASED, 1, age_10ms=8)
+                    c.advance(1000)
+                    self.assertEqual(c.gear, 4 + moved)
+
+    def test_undecided_press_in_automatic_mode(self):
+        """A press starts the rider's override itself: that one does not
+        clear it. An override that ended before the press does not either,
+        although the press is what notices the end."""
+        for before in ("automatic", "lapsed"):
+            for pattern in (A.PAT_LONG, A.PAT_DOUBLE):
+                with self.subTest(before=before, pattern=pattern):
+                    c, ctl = self.gc()
+                    self.wait_map(c, ctl.slot, pattern)
+                    if before == "automatic":
+                        c.mode = A.MODE_AUTOMATIC
+                    else:
+                        c.params[A.P_OVERRIDE_TIMEOUT] = 5
+                        c.override = {"slot": ctl.slot, "since": c.now - 6000,
+                                      "auto_before": False}
+                    self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                    self.assertEqual(c.override is not None,
+                                     before == "automatic")
+                    c.advance(400)
+                    self.assertEqual(self.late(c, ctl), 1)
+
     def test_teach(self):
         c, ctl = self.gc()
         other = lever(c, KEY2)
@@ -1097,6 +1528,31 @@ class AeroTests(unittest.TestCase):
         c.advance(2000)
         self.assertEqual((c.position, c.lock_state()),
                          (100.0, A.LOCK_VERIFIED))
+
+    def test_undecided_press_and_the_lock(self):
+        """A press that waited for a long press and lost its keep-alives,
+        then a lock: its late *released* changes no mode."""
+        for name in ("none", "LOCK", "own"):
+            for wait in (0, 300):
+                with self.subTest(lock=name, ended=bool(wait)):
+                    c = make("aero")
+                    ctl = lever(c)
+                    c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_MODE,
+                                            A.MODE_AUTOMATIC])
+                    c.input_map[1] = bytes([ctl.slot | A.PAT_LONG << 6, 0,
+                                            0xFF, A.A_MODE, A.MODE_SERVICE])
+                    press(ctl, 0, A.ACT_PRESSED, 5)
+                    c.advance(100 + wait)
+                    if name == "LOCK":
+                        ctl.send({"opcode": A.OP_LOCK})
+                    elif name == "own":
+                        c.lock_now()
+                    self.assertEqual(c.locked, name != "none")
+                    c.advance(400)
+                    self.assertFalse(c.gestures)
+                    press(ctl, 0, A.ACT_RELEASED, 5, age_10ms=50)
+                    self.assertEqual(c.mode, A.MODE_AUTOMATIC if name == "none"
+                                     else A.MODE_MANUAL)
 
 
 class TireTests(unittest.TestCase):

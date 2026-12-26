@@ -1393,11 +1393,14 @@ def press_is_new(q: int, newest) -> bool:
 def ri_press_id(low2: int, action: int, newest, open_press):
     """Extend 2 bits to 8 (14.4). *pressed* takes the first id 1-4 ahead of
     P with those bits; *held* and *released* the open press when its bits
-    match, otherwise the first id 1-4 ahead of P."""
+    match, otherwise the first id 0-3 ahead of P: P's own bits mean P, a
+    press already accepted whose gesture has ended, so a late *released* is
+    no second tap. With no P all three take the bits themselves."""
     if action != ACT_PRESSED and open_press is not None and open_press & 3 == low2:
         return open_press
     p = -1 if newest is None else newest
-    for d in range(1, 5):
+    first = 1 if action == ACT_PRESSED or newest is None else 0
+    for d in range(first, 5):
         if (p + d) & 3 == low2:
             return (p + d) & 0xFF
     raise AssertionError("unreachable")
@@ -3047,6 +3050,7 @@ class Slot:
         self.ble_seqs = collections.OrderedDict()
         self.failed_tags = 0
         self.newest_press = {}           # control -> P (16.2)
+        self.undecided = set()           # controls whose P ended unacted
         self.last_heard = None
 
     def remember(self, key, proc, table=None):
@@ -3111,6 +3115,7 @@ class Gesture:
         self.decided = False
         self.released = None
         self.chord_used = False
+        self.void = False          # a stop or a gate came: never run it late
         self.momentary = None      # the momentary procedure it keeps alive
         self.modifier = False      # an adjust modifier is held
 
@@ -3429,6 +3434,7 @@ class Component:
         rec = (severity, part, failure, maker_code)
         if rec in self.faults:
             return
+        self._void_undecided()
         self.faults.append(rec)
         self.faults.sort(key=lambda r: -r[0])
         self.log_event(EV_FAULT_RAISED, rec)
@@ -3814,11 +3820,15 @@ class Component:
                 self._override_active():
             if not (self.kind == KIND_TIRE and opcode in (OP_HOLD, OP_CANCEL)):
                 return self._refuse(proc, BLOCKED, R_OVERRIDDEN)
+        if opcode in (OP_STOP, OP_CANCEL):
+            self._void_undecided()
         handler = self._handler(opcode)
         handler(proc)
         if proc.cls in (CLS_MOTION, CLS_MODE, CLS_INPUT) and not proc.terminal \
                 or proc.state == COMPLETED and proc.cls in (CLS_MOTION, CLS_MODE):
             self._override_note(proc)
+        if proc.cls == CLS_INPUT:
+            self._own_press_kept(proc)
         if not proc.reported:
             self._report(proc)
         return proc
@@ -4007,6 +4017,9 @@ class Component:
         for key, g in list(self.gestures.items()):
             if key[0] == index:
                 self._gesture_end(g, cause=0)
+        slot = self.slot_of(index)
+        if slot is not None:
+            slot.undecided.clear()
 
     # --- Override (section 8 rules 1, 2 and 4; Phase 2 clarification) ---
 
@@ -4039,6 +4052,7 @@ class Component:
             self.override["since"] = self.now
         elif self.mode == MODE_AUTOMATIC or getattr(
                 self, "target_rank", RANK_RIDER) < RANK_RIDER:
+            self._void_undecided()
             self.override = {"slot": proc.slot, "since": self.now,
                              "auto_before": self.mode == MODE_AUTOMATIC}
             timeout = self.param(P_OVERRIDE_TIMEOUT) or 0
@@ -4053,6 +4067,7 @@ class Component:
         ov = self.override
         if ov is None:
             return
+        self._void_undecided()
         self.override = None
         self.log_event(EV_OVERRIDE_ENDED, [cause])
         if ov["auto_before"] and self.resume_after_override and cause != 2:
@@ -4065,6 +4080,7 @@ class Component:
         before = self.mode
         if mode == before:
             return False
+        self._void_undecided()
         self.mode = mode
         self.log_event(EV_MODE_CHANGED, [before, mode, slot & 0xFF, rclass])
         self._status_record(ST_MODE)
@@ -4108,6 +4124,7 @@ class Component:
         manufacturer's, through `motion_policy` (radiant_act_motion_policy
         in C): None, or a callable (component, proc, reason, kind_default)
         returning True to let the motion go on."""
+        self._void_undecided()
         m = self.motion
         if m is None or m.terminal:
             return
@@ -4662,6 +4679,7 @@ class Component:
             if not press_is_new(q, newest):
                 return self._done(proc, BASIS_ALREADY)     # rule 3: counted
             s.newest_press[control] = q
+            s.undecided.discard(control)
             if g is not None and self._double_second(g, proc):
                 return
             if g is not None:
@@ -4685,13 +4703,50 @@ class Component:
             self._gesture_released(g, proc)
             return
         press_age = 10.0 * f.get("press_age_10ms", 0)
-        if press_is_new(q, newest) and press_age <= proc.max_age_ms:
+        # P, when its gesture ended undecided (_tick_gestures), is as good as
+        # never seen, once: this is its last word, run or too old
+        unacted = newest is not None and q == newest and control in s.undecided
+        if unacted:
+            s.undecided.discard(control)
+        fresh = press_is_new(q, newest)
+        if fresh and g is not None:
+            self._gesture_newer(g)
+        if (fresh or unacted) and press_age <= proc.max_age_ms:
+            s.undecided.discard(control)
             s.newest_press[control] = q                      # rule 5
             g = Gesture(slot, control, q, function, self.now - press_age, proc)
             g.released = self.now
             self._short_press(g, proc)
             return
         self._done(proc, BASIS_ALREADY)
+
+    def _void_undecided(self):
+        """A stop, a lock, a fault, a mode or an override came, or a battery
+        level that ends motion: no press that is still undecided, or ended
+        so, runs at its late *released*. (The other rules are unchanged: an
+        open gesture still acts by its own release or timer.)"""
+        for g in self.gestures.values():
+            g.void = True
+        for s in self.used_slots():
+            s.undecided.clear()
+
+    def _own_press_kept(self, proc):
+        """The press `proc` starts a rider override itself, or is what
+        notices that one has run out: its own command does not void it."""
+        for g in self.gestures.values():
+            if g.proc is proc:
+                g.void = False
+
+    def _gesture_newer(self, g):
+        """A *released* whose *pressed* was lost names a press newer than the
+        one open on its control, which is over (3.4 rule 4). A first tap
+        that waits for its double is whole: it acts now, before the newer
+        one."""
+        tap = g.waiting is not None and g.waiting.get("released_at") is not None
+        if tap:
+            g.waiting = None
+            self._act(g, g.proc, g.entry)
+        self._gesture_end(g, cause=1 if tap else 0)
 
     def _double_second(self, g, proc):
         """A press inside the double press window of a released first press
@@ -4805,11 +4860,13 @@ class Component:
         self._gesture_end(g, cause=1)
 
     def _short_press(self, g, proc):
-        """Rule 5: a *released* for a press never seen is one short press."""
+        """Rule 5: a *released* for a press never seen is one short press:
+        the press entry's action, or the default one with no such entry, as
+        _gesture_start resolves a press that was heard."""
         entries = self._patterns_for(g)
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not [x for x in entries if x[1] != PAT_CHORD]:
+        if press is None:
             d = self.default_action(g.slot, g.control, g.function)
             entry = (d[0], d[1], 0) if d else None
         if entry and entry[0] & 0x0F == A_MOMENTARY:
@@ -4884,6 +4941,7 @@ class Component:
             proc.fields = dict(proc.fields, preset=value)
             return self.op_apply_preset(proc)
         if action == A_STOP:
+            self._void_undecided()
             return self.op_stop(proc)
         if action == A_FRONT_TOGGLE:
             return self.do_front_toggle(proc)
@@ -4939,6 +4997,15 @@ class Component:
                     self._act(g, g.proc, g.entry)
                     continue
             if g.released is None and self.now - g.last_msg >= gone:
+                # still waiting for a long or a double press: it did nothing.
+                # A chord can no longer take it: the longest chord window
+                # (200 ms) is shorter than `gone`. The mark is read against
+                # P, so only P may leave it.
+                if w is not None and not g.void:
+                    s = self.slot_of(g.slot)
+                    if s is not None and g.control < 16 and \
+                            s.newest_press.get(g.control) == g.press_id:
+                        s.undecided.add(g.control)
                 self._gesture_end(g, cause=2)
                 continue
             # hold-repeat (shifting 3.5 rule 2): a press entry's step
@@ -7494,6 +7561,7 @@ class Aero(_Moving):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
             return self._done(proc, BASIS_ALREADY)
         self.locked = True
+        self._void_undecided()
         self._start_lock_motion(proc)
 
     def _start_lock_motion(self, proc):
@@ -7533,6 +7601,7 @@ class Aero(_Moving):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
             return
         self.locked = True
+        self._void_undecided()
         proc = Procedure(slot, 0, OP_LOCK, CLS_MODE, TRANSPORT_RADIANT, {},
                          arrived=self.now, reported=True, rank=RANK_RIDER)
         before = self._bound_for()

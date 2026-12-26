@@ -230,6 +230,98 @@ ZTEST(radiant_gate_d2, test_d2_a_chunk_inside_a_booked_tail_is_served_from_the_g
 		      fake_mpsl_signal_s(0u, MPSL_TIMESLOT_SIGNAL_TIMER0), NULL);
 }
 
+/* The class a booking and its operation must share is fixed or elastic, not
+ * receive or transmit: a transmit inside a tracked window's booking takes it.
+ * tests/fake_radio.c's fbk_match_air() models this. */
+ZTEST(radiant_gate_d2, test_d2_a_transmit_takes_a_tracked_windows_booking)
+{
+	radiant_time_t t = radiant_radio_now() + TRACK_AFTER_US;
+	uint32_t       req;
+
+	zassert_equal(GATE_BOOK_OK, gate_book(t, t + TRACK_LEN_US, 0u), NULL);
+	k_msleep(WORK_MS);
+	req = fake_mpsl_requests();
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_TX, t + 100u, t + 400u, 0u, RADIANT_GATE_PRIO_HIGH),
+		      NULL);
+	k_msleep(WORK_MS);
+	gate_probe_read(&p);
+	zassert_equal(1u, p.book_hit, "the transmit did not take the booking");
+	zassert_equal(req, fake_mpsl_requests(), "a request of its own was placed");
+}
+
+/* Two masters 3 ms apart. MPSL refuses the second one's booking, whose air the
+ * first one's follow-on holds; its transmit is still served, from that held air,
+ * because the grant is asked before the bookings. fake_radio.c does it in the
+ * same order, and api's test_two_masters_close_the_first_is_deaf rests on it. */
+ZTEST(radiant_gate_d2, test_d2_a_transmit_with_a_refused_booking_rides_the_held_grant)
+{
+	const uint32_t air = 226u, follow = 4550u;
+	radiant_time_t t = radiant_radio_now() + TRACK_AFTER_US;
+	uint32_t       req;
+
+	zassert_equal(GATE_BOOK_OK, gate_book(t, t + air, (uint16_t)follow), NULL);
+	zassert_equal(GATE_BOOK_OK, gate_book(t + 3000u, t + 3000u + air, (uint16_t)follow), NULL);
+	k_msleep(WORK_MS);
+	(void)fake_mpsl_signal_s(1u, MPSL_TIMESLOT_SIGNAL_BLOCKED);
+	k_msleep(WORK_MS);
+	gate_probe_read(&p);
+	zassert_true(p.book_failed[1], NULL);
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_TX, t, t + air, (uint16_t)follow,
+				   RADIANT_GATE_PRIO_HIGH), NULL);
+	k_msleep(WORK_MS);
+	fake_radio_advance_to(t - 250u);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal_s(0u, MPSL_TIMESLOT_SIGNAL_START), NULL);
+	fake_radio_advance_to(t + air + 100u);
+	req = fake_mpsl_requests();
+	zassert_equal(GATE_GRANTED,
+		      gate_acquire(GATE_OP_TX, t + 3000u, t + 3000u + air, (uint16_t)follow,
+				   RADIANT_GATE_PRIO_HIGH), "not served from the held air");
+	k_msleep(WORK_MS);
+	zassert_equal(req, fake_mpsl_requests(), NULL);
+	gate_probe_read(&p);
+	zassert_equal(0u, p.book_denied, NULL);
+	/* 4.6 ms behind, its frame would end past the held air. */
+	zassert_not_equal(GATE_GRANTED,
+		      gate_acquire(GATE_OP_TX, t + 4600u, t + 4600u + air, (uint16_t)follow,
+				   RADIANT_GATE_PRIO_HIGH), NULL);
+}
+
+/* The same for a receive, and where the held air ends: a frame has to end 250 us
+ * (TAIL_MARGIN_US) before the grant does. tests/fake_radio.c's fbk_in_grant(). */
+ZTEST(radiant_gate_d2, test_d2_held_air_is_asked_first_and_to_the_frames_end)
+{
+	const uint32_t air = 96u, follow = 4550u;
+	radiant_time_t t = radiant_radio_now() + TRACK_AFTER_US;
+
+	zassert_equal(GATE_BOOK_OK, gate_book(t, t + air, (uint16_t)follow), NULL);
+	zassert_equal(GATE_BOOK_OK, gate_book(t + 2000u, t + 5000u, 0u), NULL);
+	k_msleep(WORK_MS);
+	(void)fake_mpsl_signal_s(1u, MPSL_TIMESLOT_SIGNAL_BLOCKED);
+	k_msleep(WORK_MS);
+	gate_probe_read(&p);
+	zassert_true(p.book_failed[1], NULL);
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_TX, t, t + air, (uint16_t)follow,
+				   RADIANT_GATE_PRIO_HIGH), NULL);
+	k_msleep(WORK_MS);
+	fake_radio_advance_to(t - 250u);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal_s(0u, MPSL_TIMESLOT_SIGNAL_START), NULL);
+	fake_radio_advance_to(t + air + 100u);
+	zassert_equal(t + air + follow, gate_held_until(), NULL);
+	zassert_equal(GATE_GRANTED,
+		      gate_acquire(GATE_OP_RX, t + 2000u, t + air + follow, 0u,
+				   RADIANT_GATE_PRIO_HIGH), "a receive ending where the air does");
+	gate_probe_read(&p);
+	zassert_equal(0u, p.book_denied, "the refused booking was asked first");
+	zassert_not_equal(GATE_GRANTED,
+			  gate_acquire(GATE_OP_RX, t + 2000u, t + air + follow + 1u, 0u,
+				       RADIANT_GATE_PRIO_HIGH), "one ending 1 us later");
+}
+
 ZTEST(radiant_gate_d2, test_d2_a_refused_booking_refuses_only_its_own_arm)
 {
 	radiant_time_t t = radiant_radio_now() + SCAN_LEAD_US;

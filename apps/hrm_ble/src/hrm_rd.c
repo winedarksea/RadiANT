@@ -194,6 +194,10 @@ static int rd_open(uint8_t freq)
 	if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		rc = radiant_ant_channel_radio_freq_set(HRM_RD_CHANNEL, freq);
 	}
+#if defined(CONFIG_HRM_RD_BENCH_OPEN_DELAY)
+	/* The open sets the slots' phase against the heart-rate master. */
+	k_msleep((int32_t)(rds.leader_24 & 0xFFu));
+#endif
 	if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		rc = radiant_ant_channel_open(HRM_RD_CHANNEL);
 	}

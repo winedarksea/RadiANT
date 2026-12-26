@@ -11,6 +11,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <radiant/radiant_act_controller.h>
 #include <radiant/radiant_act_core.h>
 #include <radiant/radiant_act_shifting.h>
 #include <radiant/radiant_profile_actuator.h>
@@ -745,6 +746,515 @@ ZTEST(act_shifting, test_first_press_after_a_new_session_is_new)
 	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
 	advance(300);
 	zassert_equal(fx.gc.gear, 6, "the same id after the restart is new");
+}
+
+/* ── 3.4 on page 35 (actuator 14.4) ─────────────────────────────────────── */
+
+static const uint8_t RI_KEY[16] = { 0x35, 0x01, 0x02, 0x03 };
+static struct radiant_act_ctl ri_ctl;
+
+/* A RadiANT lever whose control 0 is *harder* and 1 *easier*, by the map. */
+static void ri_start(void)
+{
+	static const struct radiant_act_ctl_io none;
+	uint8_t s;
+
+	defaults();
+	begin();
+	fx.slot = radiant_act_pair_radiant(&fx.core, fx.now, RI_KEY,
+					   RADIANT_ACT_ROUTE_APP,
+					   RADIANT_ACT_ROLE_RIDER, false);
+	zassert_true(fx.slot >= 0, "pair_radiant %d", fx.slot);
+	s = (uint8_t)fx.slot;
+	radiant_act_ctl_init(&ri_ctl, RI_KEY, s, fx.core.device_type,
+			     fx.cfg.devnum, 0, &none);
+	zassert_ok(radiant_act_ctl_set_session(&ri_ctl, fx.core.session_id));
+	memcpy(fx.core.input_map[0],
+	       ((const uint8_t[5]){ s, 0, 0xFF, RADIANT_ACT_A_STEP, 1 }), 5);
+	memcpy(fx.core.input_map[1],
+	       ((const uint8_t[5]){ s, 1, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
+	fx.core.map_used = 3u;
+}
+
+static struct radiant_act_proc *ri(uint8_t control, uint8_t action,
+				   uint8_t press_id, uint32_t age_ms)
+{
+	uint8_t frame[8];
+	uint32_t counter;
+	struct radiant_act_proc *p;
+
+	zassert_ok(radiant_act_ctl_ri(&ri_ctl, fx.now, control, action,
+				      press_id, age_ms, frame, &counter));
+	p = radiant_act_radiant_receive(&fx.core, fx.now, frame, sizeof(frame));
+	zassert_not_null(p, "the frame was dropped");
+	return p;
+}
+
+ZTEST(act_shifting, test_ri_late_release_is_no_second_shift)
+{
+	ri_start();
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+	advance(400);              /* past 3 keep-alive intervals */
+	zassert_equal(fx.gc.gear, 5);
+	/* its *held*, then its *released*, late: answered, nothing moves */
+	expect(ri(0, RADIANT_ACT_ACTION_HELD, 5, 0), RADIANT_ACT_COMPLETED,
+	       RADIANT_ACT_BASIS_ALREADY);
+	expect(ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 400), RADIANT_ACT_COMPLETED,
+	       RADIANT_ACT_BASIS_ALREADY);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5, "one press, one shift");
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 700);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5, "nor under a new counter");
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 6, 0);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 80);
+	advance(300);
+	zassert_equal(fx.gc.gear, 6, "the next press shifts");
+}
+
+/* The second press of a double ends its gesture at once: its *released*,
+ * not late at all, finds no press open. */
+ZTEST(act_shifting, test_ri_double_press_release_is_no_tap)
+{
+	ri_start();
+	memcpy(fx.core.input_map[1],
+	       ((const uint8_t[5]){ (uint8_t)(fx.slot |
+					      RADIANT_ACT_PAT_DOUBLE << 6),
+				    0, 0xFF, RADIANT_ACT_A_GOTO, 8 }), 5);
+	for (uint8_t q = 1; q <= 2; q++) {
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, q, 0);
+		advance(60);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, q, 60);
+		advance(60);
+	}
+	advance(2000);
+	zassert_equal(fx.gc.gear, 8, "gear %u", fx.gc.gear);
+}
+
+/* Both presses of a chord used up, the keep-alives lost, then both let go. */
+ZTEST(act_shifting, test_ri_chord_late_releases_are_no_taps)
+{
+	ri_start();
+	memcpy(fx.core.input_map[2],
+	       ((const uint8_t[5]){ (uint8_t)(fx.slot |
+					      RADIANT_ACT_PAT_CHORD << 6),
+				    0, 0xF1, RADIANT_ACT_A_GOTO, 8 }), 5);
+	fx.core.map_used = 7u;
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 1, 0);
+	advance(20);
+	(void)ri(1, RADIANT_ACT_ACTION_PRESSED, 1, 0);
+	advance(500);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 1, 520);
+	advance(100);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 1, 620);
+	(void)ri(1, RADIANT_ACT_ACTION_RELEASED, 1, 600);
+	advance(2000);
+	zassert_equal(fx.gc.gear, 8, "gear %u", fx.gc.gear);
+}
+
+/* A lost *pressed* with its *released* heard is one tap, with 0-2 whole
+ * presses unheard before it; after exactly 3 its bits are P's and the tap is
+ * lost. The press after it always shifts. */
+ZTEST(act_shifting, test_ri_lost_press_is_one_tap)
+{
+	for (uint8_t unheard = 0; unheard <= 3; unheard++) {
+		uint8_t q = (uint8_t)(6u + unheard);
+		uint8_t want = unheard < 3u ? 6u : 5u;
+
+		ri_start();
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 80);
+		advance(300);
+		zassert_equal(fx.gc.gear, 5);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, q, 80);
+		advance(300);
+		zassert_equal(fx.gc.gear, want, "%u unheard: gear %u", unheard,
+			      fx.gc.gear);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, (uint8_t)(q + 1u), 0);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, (uint8_t)(q + 1u), 80);
+		advance(300);
+		zassert_equal(fx.gc.gear, want + 1u);
+	}
+}
+
+/* A press that waits for a pattern and whose gesture ends with nothing run:
+ * its own *released* is still its one short press (3.4 rule 5). */
+
+/* Control 0 of `slot`: a press steps, `pattern` goes to gear 9; with `chord`
+ * 0 and 1 together go to gear 8. */
+static void wait_map(int slot, uint8_t pattern, bool chord)
+{
+	uint8_t s = (uint8_t)slot;
+
+	memcpy(fx.core.input_map[0],
+	       ((const uint8_t[5]){ s, 0, 0xFF, RADIANT_ACT_A_STEP, 1 }), 5);
+	memcpy(fx.core.input_map[1],
+	       ((const uint8_t[5]){ (uint8_t)(s | pattern << 6), 0, 0xFF,
+				    RADIANT_ACT_A_GOTO, 9 }), 5);
+	memcpy(fx.core.input_map[2],
+	       ((const uint8_t[5]){ (uint8_t)(s | RADIANT_ACT_PAT_CHORD << 6),
+				    0, 0xF1, RADIANT_ACT_A_GOTO, 8 }), 5);
+	fx.core.map_used = chord ? 7u : 3u;
+}
+
+/* The late *released* of press 5, twice: the gears it moved. */
+static int late_release(uint32_t age_ms)
+{
+	uint8_t gear = fx.gc.gear;
+
+	for (int i = 0; i < 2; i++) {
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, age_ms);
+		advance(500);
+	}
+	return (int)fx.gc.gear - (int)gear;
+}
+
+ZTEST(act_shifting, test_undecided_press_runs_at_its_release)
+{
+	static const uint8_t patterns[] = { RADIANT_ACT_PAT_LONG,
+					    RADIANT_ACT_PAT_DOUBLE };
+
+	for (size_t i = 0; i < ARRAY_SIZE(patterns); i++) {
+		ri_start();
+		wait_map(fx.slot, patterns[i], false);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		advance(400);              /* past 3 keep-alive intervals */
+		zassert_equal(fx.gc.gear, 4, "it did nothing yet");
+		(void)ri(0, RADIANT_ACT_ACTION_HELD, 5, 0);
+		advance(100);
+		zassert_equal(late_release(500), 1, "pattern %u", patterns[i]);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 6, 0);
+		advance(80);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 80);
+		advance(1000);
+		zassert_equal(fx.gc.gear, 6, "the next is a tap");
+		/* past its maximum age: its last word all the same */
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 9, 0);
+		advance(400);
+		zassert_equal(late_release(1100), 0);
+		zassert_equal(late_release(500), 0);
+	}
+}
+
+/* The whole press id of BLE and page 32: the same, and an older id is used. */
+ZTEST(act_shifting, test_undecided_press_with_a_whole_id)
+{
+	uint8_t b[7];
+
+	defaults();
+	start();
+	wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+	(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER,
+		    RADIANT_ACT_ACTION_PRESSED, 200);
+	advance(400);
+	zassert_equal(fx.gc.gear, 4);
+	for (uint8_t q = 199; q <= 200; q++) {
+		for (int i = 0; i < 2; i++) {
+			size_t len = radiant_act_shifting_input_body(
+				++fx.seq, 0, RADIANT_ACT_SHIFTING_FN_HARDER,
+				RADIANT_ACT_ACTION_RELEASED, q, 45, b);
+
+			(void)cmd(b, len);
+			advance(200);
+			zassert_equal(fx.gc.gear, q == 200 ? 5 : 4);
+		}
+	}
+}
+
+enum between { B_STOP, B_CANCEL, B_FAULT, B_LOCK, B_MODE, B_BATTERY, B_OVERRIDE,
+	       B_OVERRIDE_ENDS, B_MAPPED_STOP, B_RELEASE_CONTROL, B_COUNT };
+
+static void happens(enum between what, int other)
+{
+	static const uint8_t stop[] = { RADIANT_ACT_OP_STOP };
+	static const uint8_t cancel[] = { RADIANT_ACT_OP_CANCEL };
+	static const uint8_t end[] = { RADIANT_ACT_OP_RELEASE_CONTROL };
+	static const uint8_t manual[] = { RADIANT_ACT_OP_SET_MODE,
+					  RADIANT_ACT_MODE_MANUAL };
+	static const struct radiant_act_fault f = { .severity = 1, .failure = 1 };
+	uint8_t burst[24];
+	uint32_t counter;
+
+	switch (what) {
+	case B_STOP:
+		(void)cmd_on(other, stop, sizeof(stop), NULL);
+		break;
+	case B_CANCEL:
+		(void)cmd_on(other, cancel, sizeof(cancel), NULL);
+		break;
+	case B_FAULT:
+		radiant_act_raise_fault(&fx.core, &f, false);
+		radiant_act_clear_faults(&fx.core);
+		break;
+	case B_LOCK:
+		radiant_act_lock_now(&fx.core, RADIANT_ACT_LOCAL);
+		fx.core.locked = false;
+		break;
+	case B_MODE:
+		(void)radiant_act_set_mode(&fx.core, RADIANT_ACT_MODE_AUTOMATIC,
+					   RADIANT_ACT_LOCAL, RADIANT_ACT_CR_NONE);
+		(void)radiant_act_set_mode(&fx.core, RADIANT_ACT_MODE_MANUAL,
+					   RADIANT_ACT_LOCAL, RADIANT_ACT_CR_NONE);
+		break;
+	case B_BATTERY:
+		radiant_act_set_battery(&fx.core, 1);
+		radiant_act_set_battery(&fx.core, 90);
+		break;
+	case B_OVERRIDE: {
+		uint8_t b[7];
+		size_t len = radiant_act_shifting_input_body(
+			++fx.seq, 3, RADIANT_ACT_SHIFTING_FN_HARDER,
+			RADIANT_ACT_ACTION_PRESSED, 1, 0, b);
+
+		fx.core.has_target_rank = true;
+		fx.core.target_rank = RADIANT_ACT_RANK_CONTROLLER;
+		(void)cmd_on(other, b, len, NULL);
+		zassert_true(fx.core.override);
+		break;
+	}
+	case B_OVERRIDE_ENDS:
+		/* the mode it is in already: it ends the override alone */
+		(void)cmd_on(other, manual, sizeof(manual), NULL);
+		zassert_false(fx.core.override);
+		break;
+	case B_MAPPED_STOP:
+		(void)ri(1, RADIANT_ACT_ACTION_PRESSED, 1, 0);
+		break;
+	case B_RELEASE_CONTROL:
+		zassert_ok(radiant_act_ctl_command(&ri_ctl, fx.now, end,
+						   sizeof(end), 0, burst,
+						   &counter));
+		expect(radiant_act_radiant_receive(&fx.core, fx.now, burst,
+						   sizeof(burst)),
+		       RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+		break;
+	default:
+		break;
+	}
+}
+
+/* Whatever ends or refuses motion between the press and its late *released*,
+ * before or after the gesture ended: nothing runs. */
+ZTEST(act_shifting, test_undecided_press_and_a_stop_or_a_gate)
+{
+	for (int what = 0; what < B_COUNT; what++) {
+		for (int64_t wait = 0; wait <= 300; wait += 300) {
+			int other, moved;
+
+			ri_start();
+			other = pair(RADIANT_ACT_WINDOW_REMOTE, ADDR2);
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+			memcpy(fx.core.input_map[3],
+			       ((const uint8_t[5]){ (uint8_t)fx.slot, 1, 0xFF,
+						    RADIANT_ACT_A_STOP, 0xFF }),
+			       5);
+			fx.core.map_used |= 1u << 3;
+			if (what == B_OVERRIDE_ENDS) {
+				fx.core.override = true;
+				fx.core.override_slot = (uint8_t)other;
+				fx.core.override_since = fx.now;
+			}
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+			advance(100 + wait);
+			happens((enum between)what, other);
+			advance(600);
+			moved = late_release(700);
+			zassert_equal(moved, 0, "case %d wait %d moved %d", what,
+				      (int)wait, moved);
+		}
+	}
+}
+
+/* The longest chord window (200 ms) ends before 3 keep-alive intervals do: the
+ * press was no chord, so it runs. The other control's press is its own. */
+ZTEST(act_shifting, test_undecided_press_with_a_chord_entry)
+{
+	for (uint8_t window = 6; window <= 20; window += 14) {
+		int app;
+
+		ri_start();
+		app = pair(RADIANT_ACT_WINDOW_APP, ADDR2);
+		set_param(app, RADIANT_ACT_SHIFTING_P_CHORD_WINDOW, window,
+			  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+		wait_map(fx.slot, RADIANT_ACT_PAT_LONG, true);
+		memcpy(fx.core.input_map[3],
+		       ((const uint8_t[5]){ (uint8_t)fx.slot, 1, 0xFF,
+					    RADIANT_ACT_A_STEP, 0xFF }), 5);
+		fx.core.map_used |= 1u << 3;
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		advance(400);
+		(void)ri(1, RADIANT_ACT_ACTION_PRESSED, 1, 0);
+		(void)ri(1, RADIANT_ACT_ACTION_RELEASED, 1, 20);
+		advance(300);
+		zassert_equal(fx.gc.gear, 3);
+		zassert_equal(late_release(700), 1, "window %u: gear %u", window,
+			      fx.gc.gear);
+	}
+}
+
+/* The press was answered *expired* while it waited: it never runs. */
+ZTEST(act_shifting, test_undecided_press_expired)
+{
+	uint8_t b[7], burst[24];
+	uint32_t counter;
+	struct radiant_act_proc *p;
+	size_t len;
+
+	ri_start();
+	wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+	len = radiant_act_shifting_input_body(0, 0, RADIANT_ACT_SHIFTING_FN_HARDER,
+					      RADIANT_ACT_ACTION_PRESSED, 5, 0, b);
+	zassert_ok(radiant_act_ctl_command(&ri_ctl, fx.now, b, len, 1, burst,
+					   &counter));
+	p = radiant_act_radiant_receive(&fx.core, fx.now, burst, sizeof(burst));
+	advance(400);
+	expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+	zassert_equal(late_release(500), 0);
+}
+
+/* A *released* whose *pressed* was lost is a newer press: it ends the gesture
+ * still open on its control (3.4 rule 4), so nothing of the older press acts
+ * after it and nothing of it is read against the newer id. */
+ZTEST(act_shifting, test_newer_release_ends_a_waiting_press)
+{
+	static const uint8_t patterns[] = { RADIANT_ACT_PAT_LONG,
+					    RADIANT_ACT_PAT_DOUBLE };
+
+	for (size_t i = 0; i < ARRAY_SIZE(patterns); i++) {
+		ri_start();
+		wait_map(fx.slot, patterns[i], false);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		advance(100);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 20);
+		advance(500);              /* past 5's keep-alives */
+		zassert_equal(fx.gc.gear, 5);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 500);
+		advance(500);
+		zassert_equal(fx.gc.gear, 5, "pattern %u: gear %u", patterns[i],
+			      fx.gc.gear);
+	}
+	/* the mark names no press id: only the newest press leaves one */
+	ri_start();
+	wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+	fx.core.slots[fx.slot].newest_p[0]++;
+	advance(400);
+	zassert_equal(fx.core.slots[fx.slot].undecided, 0);
+	/* the long press does not act after the newer one, run or too old */
+	for (uint32_t age = 20; age <= 1100; age += 1080) {
+		ri_start();
+		wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		for (int i = 0; i < 4; i++) {
+			advance(100);
+			(void)ri(0, RADIANT_ACT_ACTION_HELD, 5, 0);
+		}
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, age);
+		advance(1000);
+		zassert_equal(fx.gc.gear, age == 20 ? 5 : 4, "age %u: gear %u",
+			      age, fx.gc.gear);
+	}
+}
+
+/* The first tap of a possible double is a whole tap: it acts before the newer
+ * one, and no third press makes a double of it. */
+ZTEST(act_shifting, test_newer_release_after_a_tap_that_waits)
+{
+	ri_start();
+	wait_map(fx.slot, RADIANT_ACT_PAT_DOUBLE, false);
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+	advance(100);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 100);
+	advance(60);
+	zassert_equal(fx.gc.gear, 4);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 20);
+	advance(60);
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 7, 0);
+	advance(60);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 7, 60);
+	advance(1500);
+	zassert_equal(fx.gc.gear, 7, "gear %u", fx.gc.gear);
+}
+
+/* A control with a pattern but no press entry keeps its default action (3.5),
+ * whether its *pressed* was heard or lost. An entry that says *nothing* moves
+ * nothing. */
+ZTEST(act_shifting, test_lost_press_takes_the_default_action)
+{
+	static const uint8_t P[] = { RADIANT_ACT_PAT_PRESS, RADIANT_ACT_PAT_LONG,
+				     RADIANT_ACT_PAT_DOUBLE, RADIANT_ACT_PAT_CHORD };
+
+	for (int k = 0; k < 6; k++) {
+		for (int heard = 0; heard < 2; heard++) {
+			uint8_t b[7];
+			uint8_t s, want = k < 4 ? 5 : 4;
+
+			defaults();
+			start();
+			s = (uint8_t)fx.slot;
+			/* 0 no entry, 1-3 one pattern, 4 *nothing*, 5 long and
+			 * *nothing* */
+			if (k >= 1 && k <= 3) {
+				memcpy(fx.core.input_map[0],
+				       ((const uint8_t[5]){
+					       (uint8_t)(s | P[k] << 6), 0,
+					       k == 3 ? 0xF1 : 0xFF,
+					       RADIANT_ACT_A_GOTO, 9 }), 5);
+				fx.core.map_used = 1u;
+			} else if (k >= 4) {
+				wait_map(s, RADIANT_ACT_PAT_LONG, false);
+				fx.core.input_map[0][3] = RADIANT_ACT_A_NOTHING;
+				fx.core.map_used = k == 4 ? 1u : 3u;
+			}
+			if (heard != 0) {
+				(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER,
+					    RADIANT_ACT_ACTION_PRESSED, 1);
+			}
+			advance(80);
+			(void)cmd(b, radiant_act_shifting_input_body(
+					     ++fx.seq, 0,
+					     RADIANT_ACT_SHIFTING_FN_HARDER,
+					     RADIANT_ACT_ACTION_RELEASED, 1, 8, b));
+			advance(1000);
+			zassert_equal(fx.gc.gear, want, "case %d heard %d gear %u",
+				      k, heard, fx.gc.gear);
+		}
+	}
+}
+
+/* A press starts the rider's override itself: that one does not clear it. An
+ * override that ended before the press does not either, although the press is
+ * what notices the end. */
+ZTEST(act_shifting, test_undecided_press_in_automatic_mode)
+{
+	static const uint8_t timeout[] = { RADIANT_ACT_OP_SET_PARAMETER,
+					   RADIANT_ACT_P_OVERRIDE_TIMEOUT, 5, 0 };
+	int moved;
+
+	for (uint8_t pattern = RADIANT_ACT_PAT_LONG;
+	     pattern <= RADIANT_ACT_PAT_DOUBLE; pattern++) {
+		for (int lapsed = 0; lapsed < 2; lapsed++) {
+			ri_start();
+			wait_map(fx.slot, pattern, false);
+			if (lapsed != 0) {
+				expect(cmd_on(pair(RADIANT_ACT_WINDOW_APP, ADDR2),
+					      timeout, sizeof(timeout), NULL),
+				       RADIANT_ACT_COMPLETED,
+				       RADIANT_ACT_BASIS_MEASURED);
+				fx.core.override = true;
+				fx.core.override_slot = (uint8_t)fx.slot;
+				fx.core.override_since = fx.now - 6000;
+			} else {
+				fx.core.mode = RADIANT_ACT_MODE_AUTOMATIC;
+			}
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+			zassert_equal(fx.core.override, lapsed == 0);
+			advance(400);
+			moved = late_release(500);
+			zassert_equal(moved, 1, "pattern %u lapsed %d moved %d",
+				      pattern, lapsed, moved);
+		}
+	}
 }
 
 /* ── 3.6, 3.7: the group ────────────────────────────────────────────────── */

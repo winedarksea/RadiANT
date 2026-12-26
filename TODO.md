@@ -320,6 +320,31 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 
 # MPSL
 
+- [ ] **A second master starves the first one's back channel beside Bluetooth.**
+  Bench 2026-12-11 (`docs/evidence/device-profiles/rd-bench-2026-12-11.md`,
+  section 1): the `apps/hrm_ble` strap with `ble.conf;rd.conf` heard **0 of 10**
+  acknowledged page 70s on heart rate with its running dynamics channel open,
+  and 3 of 3 with it closed; without Bluetooth, 7 of 10 with it open. Asking for
+  page 80 gave the same, and the strap counted `missed=0 collided=0`. Small
+  counts, and not reproduced since. Do not ship `rd.conf` with `ble.conf`.
+  - Simulated (2026-12-26, `radiant/tests/api/src/test_two_masters.c`): under
+    the MPSL gate's shape, a second master 1.45 to 4.0 ms behind the first is sent
+    from the air the first one's grant still holds, and the first one's reply
+    window is given up for it: 0 of 12 heard, no slot missed, as on the bench.
+    Up to 1.4 ms and from 4.6 to 5.95 ms the second master is never sent, and at
+    26.6 to 27.05 ms the scheduler cuts the first one's reply window short. The
+    cases pin every edge; a fix has to change them. The direct backend is deaf at
+    some phases too (1.8 to 2.8 and 3.35 to 3.75 ms), so this is not only an MPSL
+    matter.
+  - The strap always opens running dynamics a few ms behind heart rate, and
+    equal periods keep it there. Opening it at a clear phase
+    (`radiant_ant_channel_open_with_offset()`) may be enough for the strap; the
+    scheduler fault would stay for other pairs of masters.
+  - Next: the bench, two runs judged together, about 35 minutes. The Feather that is to be the strap
+    needs its RESET button double-tapped first. Limits and steps:
+    `docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md`; tool:
+    `tools/ant_two_master.py`.
+
 - [ ] **Multi-packet bursts on MPSL builds.** IMPLEMENTED on master (EC plan
   3a), PENDING BENCH B0; leave open until B0 passes, then remove this item
   and record the result in the CHANGELOG. `apps/equipment/dual.conf` and

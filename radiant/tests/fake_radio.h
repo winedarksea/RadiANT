@@ -411,7 +411,7 @@ struct fake_radio_book_stats {
 	uint32_t overlaps;       /* bookings refused: another holds that air */
 	uint32_t fo_min;         /* smallest follow-on a booking asked for */
 	uint32_t fo_max;         /* largest follow-on a booking asked for */
-	uint32_t rides;          /* fixed arms served from a booking's held air */
+	uint32_t rides;          /* fixed arms served from the running grant */
 	uint32_t fresh_refused;  /* strict: fresh fixed arms refused for air a
 				  * booking already holds */
 	uint32_t fresh_fixed;    /* fixed arms that were fresh requests: in no
@@ -572,7 +572,9 @@ void fake_radio_set_rx_frame_delay_us(uint32_t delay);
 /* What radiant_radio_held_until() answers (0 = nothing held, the default,
  * cleared by fake_radio_reset()). An arm whose air ends by it is accepted at
  * caps.min_arm_lead_in_grant_us, as the MPSL gate serves it from a held
- * grant. Models a scan chunk's grant outliving the frame it heard. */
+ * grant. Models a scan chunk's grant outliving the frame it heard. With
+ * caps.booking the fake keeps the gate's grant itself, answers with its end while
+ * this is 0, and serves an arm from either. */
 void fake_radio_set_held_until(radiant_time_t t);
 
 /* Deliver a transmit's terminal this far after its t_sync (the frame's END
