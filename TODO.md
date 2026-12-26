@@ -1141,6 +1141,9 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
 
 # Repository, packaging and docs
 
+- [ ] **Bike light: a device number for each light without a build for each** (2026-12-26, review of the
+  [maker guide](docs/radiant-light-maker-guide.md)). `CONFIG_BIKE_LIGHT_DEVICE_NUMBER` is built in, so a batch
+  needs one build per light. Take the number from the chip's ID or from flash instead.
 - [ ] **Move nRF52/53 to USB_NEXT** (firmware, bench, deferred). Nordic USBD
   parts default to `ANT_DONGLE_TRANSPORT_USB_LEGACY`; USB_NEXT is opt-in
   (`apps/dongle/next.conf`).

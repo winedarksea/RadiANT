@@ -38,7 +38,7 @@ design should not be what makes it necessary.
 | A light in an ANT+ compatible network | Works with a Garmin Edge and a Varia, on the PB-03F and on the nRF52. The three form one network, a press on our light is noticed by the Edge, and its Peloton override works ([bench](evidence/bench/2026-12-25-light-press.md)). A PB-03F and an nRF52 light ran as a network for 45 minutes ([bench](evidence/bench/2026-12-25-phy62xx-bench.md#the-light)). The CH572's light works with an Edge 1040 and an nRF52 light too ([bench](evidence/bench/2026-12-25-ch572.md#with-a-garmin-edge-1040)) | None |
 | ANT frames with BLE's modulation | The nRF default ([ADR 0032](decisions.md#adr-0032), which lists what is untested). Stock receivers decode it: two ANT sticks in one room needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` ([bench](evidence/bench/2026-12-24-ble-default.md)). The bandwidth is still open: our analyser cannot judge it | A bandwidth figure from a lab or a better analyser |
 | Proof on a certified module | Measured on both modules ([bench](evidence/bench/2026-12-25-spectrum.md)): outside the band 47 to 60 dB below the signal, and the second harmonic the same as BLE's. The PB-03F at its lower power missed our own "within 2 dB of BLE" limit, which is finer than the set-up repeats. The restricted bands' absolute limits are not measured, and the harmonic could be close to them | The bandwidth and the restricted bands, from a lab |
-| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, run on the nRF52 and built for the nRF54L15. The battery level is on the Feather nRF52840 only. The PB-03F light has the same but for the battery level | A one-page maker guide, being written. On the PB-03F, a button and the chip's off mode have not been run. Current in off mode is not measured on either |
+| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, run on the nRF52 and built for the nRF54L15. The battery level is on the Feather nRF52840 only. The PB-03F light has the same but for the battery level | A short [maker guide](radiant-light-maker-guide.md) is written. On the PB-03F, a button and the chip's off mode have not been run. Current in off mode is not measured on either |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
 
 The change of modulation should also help very cheap BLE chips work in an ANT+
@@ -60,7 +60,7 @@ else waits for a product that needs it.
 | Priority | Work | What it gives | State on 2026-12-26 |
 |---:|---|---|---|
 | 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: a US product on a pre-certified BLE module with no radio approval of its own, and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | **Done**, the nRF default since 2026-12-24. The bandwidth needs a lab |
-| 2 | A starter light with recommended module settings | A small maker has a product to copy | **Built and benched** (`light.conf;module.conf`, and on the PB-03F and CH572). The maker guide is being written |
+| 2 | A starter light with recommended module settings | A small maker has a product to copy | **Built and benched** (`light.conf;module.conf`, and on the PB-03F and CH572). The [maker guide](radiant-light-maker-guide.md) is written |
 | 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. On the test rig (2026-12-18, `CONFIG_RADIANT_FAST_SLOT_OFFSET`): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. One pre-set limit failed, on a single observer event | **Decided 2026-12-25 to adopt.** No app turns it on yet; bench pending with the real gear changers and lever |
 | 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | **Decided 2026-12-25; being built** |
 | 5 | Home beacon on RF 57, one computed fast frequency per component | Moves 29 of 30 awake slots off RF 57. No channel choice for the rider | Waits for a need. Medium effort |
@@ -116,8 +116,8 @@ file rather than a port.
 switches the light off, and it starts again in its last mode. It dims one PWM LED, by the
 pattern's level, the intensity a controller sets and the steady 80/60/40/20 % modes,
 and a brake is always full bright. The default build is still a bench fixture, with a
-debug shell and LEDs that are fully on or off. **Still missing:** a one-page guide that
-takes a maker from the module to the signed declaration (being written), and the current
+debug shell and LEDs that are fully on or off. The [maker guide](radiant-light-maker-guide.md)
+takes a maker from the module to the signed declaration. **Still missing:** the current
 in off mode, which is not measured.
 
 ### Use the module inside what was tested
