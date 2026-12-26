@@ -366,6 +366,7 @@ This file only links to them, and CI keeps it under 450 lines.
 | [RadiANT security](docs/radiant-security.md) | Threat model, the two independent payload switches, the identity rule and the limits. Compat mode is in [radiant-security-compat.md](docs/radiant-security-compat.md) and device provenance in [radiant-provenance-spec.md](docs/radiant-provenance-spec.md) |
 | [Preservation](docs/preservation.md) | What `archive/` holds, and why each item is or is not redistributable |
 | [Battery builds](docs/battery-builds.md) | The coin-cell preset for the power meter and heart-rate node: what it turns off, idle sleep and off-body standby, estimating current without a meter |
+| [Light maker guide](docs/radiant-light-maker-guide.md) | For a small maker: from a certified radio module to a bike light you can sell, in seven steps, and what is not proven yet |
 | [Third-party dependencies](docs/third-party.md) | What this project uses that it does not own, and the licence position of each |
 | [Decisions](docs/decisions.md) | Every architecture decision record (ADR 0001 onward), with its status, its constraints on code and its evidence |
 
