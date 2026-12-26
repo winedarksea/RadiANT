@@ -219,6 +219,10 @@ struct radiant_act_slot {
 	uint8_t newest_n;
 	uint8_t newest_ctl[RADIANT_ACT_CONTROLS];
 	uint8_t newest_p[RADIANT_ACT_CONTROLS];
+	/* bit n: control n's newest press ended while it still waited for a
+	 * pattern, so nothing ran: its *released* is its one short press
+	 * (shifting 3.4 rule 5) */
+	uint16_t undecided;
 };
 
 /* ── Gestures (shifting 3.4, actuator 16.2) ─────────────────────────────── */
@@ -258,6 +262,7 @@ struct radiant_act_gesture {
 	bool w_released;
 	radiant_act_ms_t w_released_at;
 	bool chord_used;
+	bool void_late;            /* a stop or a gate came: never run it late */
 	uint8_t momentary;         /* pool index, RADIANT_ACT_NO_PROC none */
 	bool modifier;
 };

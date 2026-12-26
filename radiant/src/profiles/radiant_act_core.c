@@ -448,6 +448,7 @@ static void slot_reset_session(struct radiant_act_slot *s)
 	s->nresults = 0;
 	s->failed_tags = 0;
 	s->newest_n = 0;
+	s->undecided = 0;
 }
 
 static void slot_remember(struct radiant_act_core *c,
@@ -503,11 +504,32 @@ static bool newest_get(const struct radiant_act_slot *s, uint8_t control,
 	return false;
 }
 
+/* The bit of `control` in a slot's `undecided`; ids are 0-15 (16.1). */
+static uint16_t control_bit(uint8_t control)
+{
+	return control < RADIANT_ACT_CONTROLS ? (uint16_t)(1u << control) : 0u;
+}
+
+/* _void_undecided: a stop, a lock, a fault, a mode or an override came, or a
+ * battery level that ends motion: no press that is still undecided, or ended
+ * so, runs at its late *released*. (The other rules are unchanged: an open
+ * gesture still acts by its own release or timer.) */
+static void void_undecided(struct radiant_act_core *c)
+{
+	for (uint8_t g = 0; g < RADIANT_ACT_GESTURES; g++) {
+		c->gestures[g].void_late = true;
+	}
+	for (uint8_t i = 0; i < RADIANT_ACT_SLOTS; i++) {
+		c->slots[i].undecided = 0;
+	}
+}
+
 static void newest_put(struct radiant_act_slot *s, uint8_t control, uint8_t q)
 {
 	if (s == NULL) {
 		return;
 	}
+	s->undecided &= (uint16_t)~control_bit(control);
 	for (uint8_t i = 0; i < s->newest_n; i++) {
 		if (s->newest_ctl[i] == control) {
 			s->newest_p[i] = q;
@@ -691,6 +713,7 @@ bool radiant_act_set_mode(struct radiant_act_core *c, uint8_t mode,
 	if (mode == before) {
 		return false;
 	}
+	void_undecided(c);
 	c->mode = mode;
 	log4(c, EV(MODE_CHANGED), before, mode, slot, rclass, 4);
 	radiant_act_status_record(c, RADIANT_ACT_ST_MODE);
@@ -725,6 +748,7 @@ void radiant_act_raise_fault(struct radiant_act_core *c,
 			return;
 		}
 	}
+	void_undecided(c);
 	if (c->nfaults == RADIANT_ACT_FAULTS_MAX) {
 		c->dropped++;
 		return;
@@ -1148,6 +1172,7 @@ static void end_override(struct radiant_act_core *c, uint8_t cause)
 	if (!c->override) {
 		return;
 	}
+	void_undecided(c);
 	auto_before = c->override_auto_before;
 	c->override = false;
 	log4(c, EV(OVERRIDE_ENDED), cause, 0, 0, 0, 1);
@@ -1200,6 +1225,7 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 		    c->target_rank < RADIANT_ACT_RANK_RIDER)) {
 		int64_t timeout = param_or(c, RADIANT_ACT_P_OVERRIDE_TIMEOUT, 0);
 
+		void_undecided(c);
 		c->override = true;
 		c->override_slot = p->slot;
 		c->override_since = c->now;
@@ -2239,6 +2265,9 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 			return refuse(c, p, ST(BLOCKED), R(OVERRIDDEN));
 		}
 	}
+	if (op == OP(STOP) || op == OP(CANCEL)) {
+		void_undecided(c);
+	}
 	if (!(c->kind != NULL && c->kind->handle != NULL && c->kind->handle(c, p)) &&
 	    !core_handle(c, p)) {
 		p->opcode_unknown = true;
@@ -2329,6 +2358,7 @@ void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
 	struct radiant_act_proc *m = radiant_act_motion(c);
 	bool keep;
 
+	void_undecided(c);
 	if (!c->cfg.moving || m == NULL || radiant_act_proc_terminal(m)) {
 		return;
 	}
@@ -3668,6 +3698,7 @@ static void run_action(struct radiant_act_core *c, struct radiant_act_proc *p,
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
 		return;
 	case RADIANT_ACT_A_STOP:
+		void_undecided(c);
 		if (c->kind != NULL && c->kind->action != NULL &&
 		    c->kind->action(c, p, action, 0)) {
 			return;
@@ -4039,8 +4070,16 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 	}
 	{
 		int64_t press_age = 10 * (int64_t)fp(f, 5, 0);
+		/* P, when its gesture ended undecided (tick_gestures()), is as
+		 * good as never seen, once: this is its last word, run or too
+		 * old */
+		bool unacted = have && q == newest &&
+			       (s->undecided & control_bit(control)) != 0u;
 
-		if (radiant_act_press_is_new(q, have, newest) &&
+		if (unacted) {
+			s->undecided &= (uint16_t)~control_bit(control);
+		}
+		if ((radiant_act_press_is_new(q, have, newest) || unacted) &&
 		    press_age <= p->max_age_ms) {
 			struct radiant_act_gesture tmp;
 
@@ -4141,6 +4180,14 @@ static void tick_gestures(struct radiant_act_core *c)
 			}
 		}
 		if (!g->has_released && c->now - g->last_msg >= gone) {
+			struct radiant_act_slot *s = radiant_act_slot_of(c, g->slot);
+
+			/* still waiting for a long or a double press: it did
+			 * nothing. A chord can no longer take it: the longest
+			 * chord window (200 ms) is shorter than `gone`. */
+			if (g->waiting && !g->void_late && s != NULL) {
+				s->undecided |= control_bit(g->control);
+			}
 			gesture_end(c, g, 2);
 			continue;
 		}
@@ -4193,6 +4240,7 @@ static void end_slot_activity(struct radiant_act_core *c, uint8_t index,
 			gesture_end(c, all[i], 0);
 		}
 	}
+	c->slots[index].undecided = 0;
 }
 
 /* ── Time (tick) ────────────────────────────────────────────────────────── */
