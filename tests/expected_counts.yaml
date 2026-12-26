@@ -974,7 +974,9 @@ min_scenarios: 130
 # Merged, both: 36508 + 3. And radiant.act_shifting +3, a hold that began in standby (2), a late stop.
 # 2026-12-26 (cassandra sec1a, wip/lr-sec-fixes): +84 (radiant.act.sec_lock 79, new; remote.ble +2,
 # remote.link, remote.link.quiet and radiant.ble_ecomp +1).
-min_testcases: 36598
+# 2026-12-26 (cassandra sec3d, wip/lr-sec-fixes): +4 (remote.multi, remote.replace,
+# dongle_thread.act_link and radiant.ble_ecomp +1).
+min_testcases: 36602
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1870,7 +1872,7 @@ min_cases.radiant.act.production_queues: 78
 # connection interval, refused, late, lost, and the send wait (6).
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a remote whose bond is deleted is none to lose.
 # 2026-12-24 (wip/ec-12a, review): +1, Add Controller refused while windows are held.
-min_cases.radiant.ble_ecomp: 43
+min_cases.radiant.ble_ecomp: 44
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -2584,7 +2586,7 @@ min_cases.remote.radio.one_button: 18
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.
 # 2026-12-24 (wip/ec-11l, review): +3, a first pairing that cannot be stored, a record that cannot be blanked.
-min_cases.remote.replace: 17
+min_cases.remote.replace: 18
 # remote.btn (2026-12-23, wip/ec-11l, owner ruling 119): src/rm_btn.c, the edges of every hold, the
 # press held back, the chord of one lever, a button down at the start.
 # 2026-12-24 (wip/ec-11l, owner rulings 123 and 124): +4, overlapping presses go, what is held together.
@@ -2594,7 +2596,7 @@ min_cases.remote.btn: 17
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +1, one pairing leaves.
 # 2026-12-26 (wip/lr-levers): +2, what a quiet lever leaves to others.
-min_cases.remote.multi: 13
+min_cases.remote.multi: 14
 # remote.ble (2026-12-19, bluefin gcx1): the BLE lever link (rm_ble) and its inactivity end,
 # with the lever route vectors of tools/gen_lever_route_vectors.py.
 # 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence
@@ -2650,7 +2652,7 @@ min_cases.dongle_thread.act_ctrl: 50
 # 2026-12-22 (wip/ec-9p, bluefin e9p): 47, pairing again: the old slot removed (stored first, a
 # restart, a full table, an answer lost, a slot no longer ours, the rotated root) and the old
 # link back after a timeout or a full table.
-min_cases.dongle_thread.act_link: 47
+min_cases.dongle_thread.act_link: 48
 # dongle_thread.self_rows (2026-12-20, bluefin ec7s, wip/ec-7s): src/self_rows.h - the
 # Equipment Component rows first and the sensor rows after them in their old order, a
 # window opening restarts at row 0, the cursor's wrap, the builds without the controller,
