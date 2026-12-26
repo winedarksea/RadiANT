@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from gen_fast_offset_vectors import FRAME_US, SLOTS, pattern
 
 PERIOD = 273                # ticks from beacon to beacon
+SHIFTING = 0x22             # the device type of the beacon for stock displays
 US = 1e6 / 32768
 SLOT_US = PERIOD * US       # 8331.3
 FLAT = (0,) * SLOTS
@@ -143,7 +144,8 @@ class Scan:
         self.r, self.last, self.base = radio, None, 0
 
     def listen(self, seconds, devices):
-        """{device: [ticks]} of these device numbers."""
+        """{device: [ticks]} of these device numbers. Not of a rear's Shifting beacon, which it
+        sends four times a second under the same number and between its own beacons."""
         from ant_verify import extended_fields
 
         out = {d: [] for d in devices}
@@ -161,6 +163,6 @@ class Scan:
                 self.base += step + 65536 * max(
                     0, round(((now - self.last[0]) * 32768 - step) / 65536))
             self.last = (now, f["rx_ticks"])
-            if f.get("device_number") in out:
+            if f.get("device_number") in out and f.get("device_type") != SHIFTING:
                 out[f["device_number"]].append(self.base)
         return out

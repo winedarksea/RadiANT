@@ -699,6 +699,33 @@ class Files(unittest.TestCase):
             self.assertIn(f"`{name}`", page)
 
 
+class Scan(unittest.TestCase):
+    def test_a_rears_shifting_beacon_is_not_one_of_its_beacons(self):
+        class W:
+            MESG_BROADCAST_DATA_ID = 0x4E
+
+        def frame(ticks, kind):
+            return 0x4E, bytes(9) + bytes([0xA0, 14206 & 255, 14206 >> 8, kind, 5]) + (
+                ticks % 65536).to_bytes(2, "little")
+        frames = [frame(273 * k, 0x67) for k in range(60)]
+        frames[30:30] = [frame(273 * 29 + 142, 0x22)]
+        near = [(m, b[:10] + (30003).to_bytes(2, "little") + b"\x74" + b[13:])
+                for m, b in frames[31:41]]           # the neighbour's own type
+        frames += near
+
+        class Reader:
+            def next_frame(self, _end):
+                return frames.pop(0) if frames else None
+        scan = object.__new__(B.stamps.Scan)
+        scan.r = type("R", (), {"w": W, "reader": Reader()})()
+        scan.last, scan.base = None, 0
+        got = scan.listen(0.05, [14206, 30003])
+        self.assertEqual(len(got[30003]), 10)
+        got = got[14206]
+        self.assertEqual({b - a for a, b in zip(got, got[1:])}, {273})
+        self.assertEqual(len(got), 60)
+
+
 class Rates(unittest.TestCase):
     """Few rounds, so wide bounds: that the simulation finds what it is asked for. The
     runbook has the numbers of 1000."""
