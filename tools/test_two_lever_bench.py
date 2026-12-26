@@ -28,7 +28,7 @@ def gear(g, shifts, requested=255, moving=False):
 def counts(code="new", presses=0, **more):
     c = dict(presses=presses, frames=0, failed=0, expired=0, code=code)
     if code == "new":
-        c.update(confirmed=0, unconfirmed=0, given_up=0)
+        c.update(confirmed=0, unconfirmed=0, given_up=0, refused=0)
     c.update(more)
     return c
 
@@ -47,18 +47,23 @@ class Parsing(unittest.TestCase):
     def test_the_line_that_only_the_new_code_has(self):
         old = "inputs: presses 7 frames 20 failed 3 expired 2; commands 1, results 8"
         self.assertEqual(B.read_lever(old)["code"], "old")
-        new = B.read_lever(old + "\npresses: 4 confirmed, 1 unconfirmed, 2 given up")
-        self.assertEqual((new["code"], new["confirmed"], new["unconfirmed"], new["given_up"]),
-                         ("new", 4, 1, 2))
+        line = old + "\npresses: 4 confirmed, 1 unconfirmed, 2 given up"
+        self.assertEqual(B.read_lever(line)["code"], "between")
+        new = B.read_lever(line + ", 3 refused")
+        self.assertEqual([new["code"]] + [new[f] for f in B.ENDINGS], ["new", 4, 1, 2, 3])
         self.assertIsNone(B.read_lever(""))
 
     def test_the_shells_print_these_lines(self):
         src = Path(__file__).resolve().parent.parent / "apps"
         rm = (src / "remote/src/rm_shell.c").read_text(encoding="utf-8")
         self.assertIn('"inputs: presses %u frames %u failed %u expired %u;', rm)
-        self.assertIn('"presses: %u confirmed, %u unconfirmed, %u given up"', rm)
+        self.assertIn('"presses: %u confirmed, %u unconfirmed, %u given up, %u refused"',
+                      rm)
         eq = (src / "equipment/src/kind_shifting.c").read_text(encoding="utf-8")
         self.assertIn('"gear %u of %u, requested %u%s, mode %u%s%s, shifts %u, "', eq)
+        eq = (src / "equipment/src/eq_shell.c").read_text(encoding="utf-8")
+        self.assertIn('"session %08x%s, mode', eq)
+        self.assertEqual(B.SESSION.search("session 0012ab9f, mode 1")[1], "0012ab9f")
 
 
 class Steps(unittest.TestCase):
@@ -102,6 +107,40 @@ class Rows(unittest.TestCase):
                            (gear(6, 0), {**ok, "b": counts(presses=2)}),
                            (gear(6, 0), {**ok, "a": counts("old", presses=1)})):
             self.assertIsNotNone(self.row(after, now)["invalid"])
+
+    def one(self, after, now, times=None, **more):
+        return B.make_row("lone", "new", ["a"], gear(6, 15), after, {"a": counts()},
+                          {"a": counts(presses=1, **now)}, times or {}, **more)
+
+    def test_a_lost_press(self):
+        r = self.one(gear(6, 15), {"given_up": 1, "failed": 4})
+        self.assertIsNone(r["invalid"])
+        self.assertEqual((r["a"]["ran"], r["a"]["given_up"], r["a"]["ms"]), (0, 1, None))
+        t = B.tally([r], "lone", "new", "a")
+        self.assertEqual((t["lost"], t["not_shown"], t["timed"]), (1, 0, 0))
+        t = B.tally([self.one(gear(6, 15), {"refused": 1})], "lone", "new", "a")
+        self.assertEqual((t["lost"], t["refused"], t["not_shown"]), (1, 1, 0))
+        t = B.tally([self.one(gear(6, 15), {"confirmed": 1})], "lone", "new", "a")
+        self.assertEqual((t["lost"], t["not_shown"]), (1, 1))
+
+    def test_a_late_press(self):
+        r = self.one(gear(7, 0), {"confirmed": 1, "failed": 3}, {"a": 980.0})
+        t = B.tally([r], "lone", "new", "a")
+        self.assertEqual((t["executed"], t["timed"], t["p95"], t["clean"]), (1, 1, 980.0, 0))
+        self.assertIsNotNone(self.one(gear(7, 0, 7, True), {})["invalid"])
+
+    def test_a_doubled_press(self):
+        t = B.tally([self.one(gear(8, 1), {"confirmed": 1})], "lone", "new", "a")
+        self.assertEqual((t["executed"], t["doubled"]), (1, 1))
+
+    def test_a_restart(self):
+        """The counter starts again, and by chance the numbers fit two shifts."""
+        self.assertIsNone(self.one(gear(8, 1), {})["invalid"])
+        for s in ((1, 2), (1, None)):
+            self.assertIn("restarted", self.one(gear(8, 1), {}, sessions=s)["invalid"])
+        r = B.make_row("lone", "new", ["a"], gear(6, 0), gear(7, 1),
+                       {"a": counts(presses=9)}, {"a": counts(presses=1)}, {})
+        self.assertIsNotNone(r["invalid"])
 
     def test_a_lone_press_and_the_wrong_lever(self):
         r = B.make_row("lone", "new", ["a"], gear(6, 0), gear(5, 1), {"a": counts()},
@@ -167,12 +206,65 @@ class Judgement(unittest.TestCase):
             "no times": [{**r, **{k: {**r[k], "ms": None} for k in "ab" if k in r}}
                          for r in rows],
             "not interleaved": sorted(rows, key=lambda r: r["code"]),
+            "one block missing": [r for r in rows if r["block"] != 600],
+            "two blocks the wrong way round": sorted(
+                rows, key=lambda r: {600: 1800, 1800: 600}.get(r["block"], r["block"])),
+            "a file put in order by hand": [{**r, "block": 1 + (r["block"] * 7) % 7200}
+                                            for r in rows],
+            "a day between two blocks": [{**r, "block": r["block"] * 100} for r in rows],
+            "scattered": [{**r, **{k: {**r[k], "ms": (i * 7919) % 1000}
+                                   for k in "ab" if k in r}} for i, r in enumerate(rows)],
         }
         for name, some in cases.items():
             with self.subTest(name):
                 code, lines = B.judge(some)
                 self.assertEqual(code, 2)
                 self.assertFalse([x for x in lines if x.startswith("PASS")])
+
+    def test_the_old_check_of_the_order_was_too_weak(self):
+        """Four long runs instead of twelve blocks."""
+        rows = B.fake_rows(**GOOD)
+        old, new = ([r for r in rows if r["code"] == c] for c in ("old", "new"))
+        code, lines = B.judge(old[:300] + new[:300] + old[300:] + new[300:])
+        self.assertEqual(code, 2, lines)
+
+    def test_a_block_that_broke_off_is_made_again(self):
+        rows = B.fake_rows(**GOOD)
+        broken = [{**r, "block": 1} for r in rows[:40]]
+        code, lines = B.judge(broken + [{**r, "block": r["block"] + 600} for r in rows])
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[0].startswith("left out"))
+
+    def test_shifts_that_come_after_their_row(self):
+        rows = B.fake_rows(old=GOOD["old"], new={"lose": 0.05, "late": 0.01})
+        self.assertGreater(sum(r["row"] == "late" for r in rows), 0)
+        code, lines = B.judge(rows)
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(failed(lines), ["FAIL: " + B.LIMITS[1]])
+
+    def test_restarts(self):
+        few = B.fake_rows(old=GOOD["old"], new={"lose": 0.05, "restart": 0.01})
+        self.assertGreater(sum(r["invalid"] is not None for r in few), 0)
+        self.assertEqual(B.judge(few)[0], 0)
+        many = B.fake_rows(old=GOOD["old"], new={"lose": 0.05, "restart": 0.2})
+        self.assertEqual(B.judge(many)[0], 2)
+
+    def test_a_retry_that_waits_is_not_slower(self):
+        """One lone press in ten lost its first frame, and the new code waits longer."""
+        rows = B.fake_rows(**GOOD)
+        for i, r in enumerate(rows):
+            if r["row"] == "lone" and i % 10 == 0 and not r["invalid"]:
+                u = r[r["pressed"]]
+                u["failed"], u["ms"] = 1, u["ms"] + (17 if r["code"] == "new" else 8)
+        self.assertEqual(B.judge(rows)[0], 0)
+
+    def test_equal_codes_and_one_beacon(self):
+        for line in B.simulate(60)[::5]:
+            fails = float(line.split("fails ")[1].split("%")[0])
+            if "0 ms later" in line:
+                self.assertLess(fails, 15, line)
+            else:
+                self.assertGreater(fails, 85, line)
 
     def test_a_dead_board(self):
         with self.assertRaises(SystemExit):
