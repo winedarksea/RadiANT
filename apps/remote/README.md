@@ -46,6 +46,18 @@ double-tap.
   acknowledgement sends the same frame again, which the component
   answers without running it twice. `rm press <control> [ms]` drives them
   from the shell.
+- **Two levers at once**: both may answer the same beacon, and then the
+  component hears neither, or only the stronger one. So an input that was not
+  acknowledged goes again after as many beacons as the lever's slot number:
+  at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
+  second) it waits for 2 at most, or its second would be over. The first try
+  never waits.
+- **Every press to its end**: an acknowledgement does not say which lever it is
+  for, so only the component's answer to a press, or to its *released*, confirms it.
+  `rm status` counts the presses *confirmed*, *unconfirmed* (sent, and no
+  answer) and *given up* (not sent within a second). After one of the last two the
+  light blinks fast. The press is not sent again: look at the gear, and press
+  again if it did not change. An unconfirmed press may have run.
 - **The channel**: a slave on the component's channel, open only while
   something is queued and `CONFIG_REMOTE_LINGER_MS` after, so a press
   opens it and goes in the reply slot of the first beacon heard (the
@@ -112,7 +124,7 @@ The log has a line for each button going down and up, with the time it was held,
 when nobody looked at the buttons for more than 0.5 s: the hold then counts again.
 
 The light is `led0`: a slow blink while ready to pair, on for 10 s when joined, a fast
-blink for 3 s when failed, on with short gaps for the warning, two long flashes when
+blink for 3 s when a pairing failed or a press was not confirmed, on with short gaps for the warning, two long flashes when
 forgotten.
 
 ## A new pairing over an old one

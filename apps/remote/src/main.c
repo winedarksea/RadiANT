@@ -639,6 +639,26 @@ static void run_buttons(void)
 	}
 }
 
+/* A press nobody answered, or that never went: the rider presses again if the gear did
+ * not change. While a pairing runs the light belongs to it, and the same blink would say
+ * that the pairing failed: then the log and `rm status` have the press alone. In the rm
+ * thread, under the link mutex, before show_pairing(). */
+static void show_presses(void)
+{
+	bool pairing = multi.fresh != RM_LINK_NONE;
+
+	if (!rm_multi_take_failed(&multi)) {
+		return;
+	}
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	pairing = pairing || next_pair.have;
+#endif
+	LOG_WRN("remote: a press was not confirmed (`rm status`)");
+	if (!pairing) {
+		rm_buttons_show(EQ_LIGHT_FAILED);
+	}
+}
+
 /* How the newest pairing went, once, and what the light shows meanwhile. In the rm
  * thread, under the link mutex. */
 static void show_pairing(void)
@@ -872,6 +892,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 #if defined(CONFIG_RADIANT_SEC_X25519)
 		pair_next();
 #endif
+		show_presses();
 		show_pairing();
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
 			if (atomic_test_and_clear_bit(&reopen, ch) && chans[ch].open &&

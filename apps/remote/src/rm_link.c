@@ -132,8 +132,175 @@ static int enqueue(struct rm_link *l, uint8_t kind, const uint8_t *data, uint8_t
 	it->counter = counter;
 	it->t0 = now;
 	it->tried = false;
+	it->waiting = false;
+	it->settled = false;
 	l->q_n++;
 	return 0;
+}
+
+/* ── Every press to its end ─────────────────────────────────────────────── */
+
+/* A queued press will not be delivered, or nobody will know. */
+static void give_up(struct rm_link *l, struct rm_item *it, bool tell)
+{
+	if (it->kind == RM_ITEM_RI && it->action == RADIANT_ACT_ACTION_PRESSED && !it->settled) {
+		it->settled = true;
+		l->n.given_up++;
+		l->press_failed = l->press_failed || tell;
+	}
+}
+
+static void await_end(struct rm_link *l, uint8_t k, bool confirmed, bool tell)
+{
+	if (confirmed) {
+		l->n.confirmed++;
+	} else {
+		l->n.unconfirmed++;
+		l->press_failed = l->press_failed || tell;
+	}
+	l->await_n--;
+	memmove(&l->await[k], &l->await[k + 1u], sizeof(l->await[0]) * (l->await_n - k));
+}
+
+static void await_all_end(struct rm_link *l, bool tell)
+{
+	while (l->await_n != 0u) {
+		await_end(l, 0u, false, tell);
+	}
+}
+
+static struct rm_await *await_of(struct rm_link *l, const struct rm_item *it)
+{
+	for (uint8_t k = l->await_n; k > 0u; k--) {
+		if (l->await[k - 1u].control == it->control && l->await[k - 1u].press == it->press) {
+			return &l->await[k - 1u];
+		}
+	}
+	return NULL;
+}
+
+/* Whether an answer to this *released* tells that its press ran: inside the maximum
+ * age the component has taken it for the tap if it had missed the press. Not a
+ * dropper's, whose *primary* moves only while it is held (actuator 16.1). */
+static bool stands_for_press(const struct rm_link *l, const struct rm_item *it)
+{
+	return it->action == RADIANT_ACT_ACTION_RELEASED && l->p.device_type != 0x73u &&
+	       (it->data[3] >> 4) <= RM_INPUT_MAX_AGE_MS / 100;
+}
+
+/* The radio delivered it: some component's radio acknowledged a frame. With two levers
+ * that may have been the other one's. */
+static void delivered(struct rm_link *l, struct rm_item *it, int64_t now)
+{
+	struct rm_await *a;
+
+	if (it->settled) {
+		return;
+	}
+	if (it->action == RADIANT_ACT_ACTION_RELEASED) {
+		a = await_of(l, it);
+		if (a != NULL && stands_for_press(l, it)) {
+			a->released = it->counter;
+			a->t = now;
+		}
+		return;
+	}
+	if (it->action != RADIANT_ACT_ACTION_PRESSED) {
+		return;
+	}
+	if (l->await_n == RM_AWAIT) {
+		await_end(l, 0u, false, true);
+	}
+	l->await[l->await_n++] = (struct rm_await){
+		.counter = it->counter, .control = it->control, .press = it->press, .t = now,
+	};
+	if (!l->ctl.have_session || it->session != l->ctl.session_id) {
+		await_end(l, (uint8_t)(l->await_n - 1u), false, true); /* no answer can come */
+	}
+}
+
+/* A verified answer to `counter`. */
+static void answer(struct rm_link *l, uint32_t counter, uint8_t state)
+{
+	struct rm_item *it = NULL;
+
+	for (uint8_t k = 0; k < l->await_n; k++) {
+		if (l->await[k].counter != counter && l->await[k].released != counter) {
+			continue;
+		}
+		if (state != RADIANT_ACT_EXPIRED) {
+			await_end(l, k, true, false);
+		} else if (l->await[k].counter == counter) {
+			await_end(l, k, false, true); /* it came too late, and did not run */
+		}
+		return;
+	}
+	/* Before its acknowledgement, which was lost. */
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		struct rm_item *q = &l->q[(l->q_head + k) % RM_QUEUE];
+
+		if (q->kind == RM_ITEM_RI && q->tried && q->counter == counter) {
+			it = q;
+		}
+	}
+	if (it == NULL || it->settled) {
+		return;
+	}
+	if (it->action == RADIANT_ACT_ACTION_PRESSED) {
+		if (state == RADIANT_ACT_EXPIRED) {
+			give_up(l, it, true);
+		} else {
+			l->n.confirmed++;
+		}
+	} else if (stands_for_press(l, it) && state != RADIANT_ACT_EXPIRED) {
+		struct rm_await *a = await_of(l, it);
+
+		if (a != NULL) {
+			await_end(l, (uint8_t)(a - l->await), true, false);
+		}
+	}
+	it->settled = true;
+	if (it->waiting) {
+		pop(l);         /* the head: nothing is left to repeat */
+	}
+}
+
+/* Drop the queue but for the item the radio holds, whose end is still to come. */
+static void drop_queue(struct rm_link *l)
+{
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		give_up(l, &l->q[(l->q_head + k) % RM_QUEUE], false);
+	}
+	if (l->q_n != 0u) {
+		l->q_n = l->busy ? 1u : 0u;
+	}
+	await_all_end(l, false);
+}
+
+/* ── The retry of an input ──────────────────────────────────────────────── */
+
+/* How many beacons an unacknowledged input lets pass: its slot number, so two levers
+ * that spoilt each other's frame do not meet again. Slow beacons (`gap_ms` apart)
+ * leave few tries inside the input's maximum age: two of them are kept, one the press
+ * may have waited for already and one for the retry itself. At 4 Hz that is a wait of
+ * at most 2 beacons, and slots 1 and 2, 3 and 4, ... still differ. */
+static uint8_t retry_beacons(uint8_t slot, int64_t gap_ms)
+{
+	int64_t in_age = gap_ms > 0 ? (RM_INPUT_MAX_AGE_MS + gap_ms / 2) / gap_ms : 0;
+	int64_t cap = in_age > 3 ? in_age - 2 : 1;
+
+	return slot <= cap ? slot : (uint8_t)(1 + (slot - 1) % cap);
+}
+
+/* A beacon with a reply slot, `gap_ms` after the message before it. What is handed
+ * over now goes with the next one. */
+static void beacon(struct rm_link *l, int64_t gap_ms)
+{
+	struct rm_item *it = head(l);
+
+	if (it != NULL && it->waiting && ++it->passed >= retry_beacons(l->ctl.slot, gap_ms)) {
+		it->waiting = false;
+	}
 }
 
 enum drop_what {
@@ -207,8 +374,9 @@ static uint8_t drop_old_session(struct rm_link *l, struct rm_remake remake[RM_QU
 {
 	uint8_t n = 0u;
 
+	await_all_end(l, true); /* their answers would come under the old id */
 	for (uint8_t k = 0; k < l->q_n; k++) {
-		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+		struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
 		bool own_press = false;
 
 		for (uint8_t j = 0; j < n; j++) {
@@ -227,6 +395,8 @@ static uint8_t drop_old_session(struct rm_link *l, struct rm_remake remake[RM_QU
 			remake[n].age_ms = it->age_ms;
 			remake[n].t0 = it->t0;
 			n++;
+		} else if (!(k == 0u && l->busy)) {
+			give_up(l, it, true); /* it went: whether it ran is unknown */
 		}
 	}
 	(void)drop_ri(l, DROP_ALL, 0u, 0u);
@@ -287,6 +457,7 @@ static void expire_head(struct rm_link *l)
 	uint8_t press = it->press;
 	bool unseen_press = !it->tried && it->action == 1u;
 
+	give_up(l, it, true);
 	l->n.expired++;
 	pop(l);
 	if (unseen_press) {
@@ -323,7 +494,8 @@ static bool ri_ready(struct rm_link *l, struct rm_item *it, int64_t now)
 
 /* Hand the head to the radio. An input's age is checked here, before every
  * submission: the first, one after a refused start, and the next after a
- * transfer completes. */
+ * transfer completes. One that waits for its beacons keeps its place: a later input
+ * has a higher counter, after which the component would refuse this one. */
 static void pump(struct rm_link *l, int64_t now)
 {
 	struct rm_item *it;
@@ -335,7 +507,7 @@ static void pump(struct rm_link *l, int64_t now)
 	while ((it = head(l)) != NULL && it->kind == RM_ITEM_RI && !ri_ready(l, it, now)) {
 		expire_head(l);
 	}
-	if (it == NULL) {
+	if (it == NULL || it->waiting) {
 		return;
 	}
 	rc = it->len == 24u ? l->io.send_burst(l->io.user, it->data)
@@ -423,8 +595,8 @@ static void clear(struct rm_link *l)
 	l->ctl_ready = false;
 	l->rejoin = false;
 	l->state = RM_UNPAIRED;
-	l->q_n = 0u;
 	l->busy = false;
+	drop_queue(l);
 	l->unheard = false;
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	radiant_sec_wipe(&l->pairer, sizeof(l->pairer)); /* its private key, unused yet */
@@ -455,10 +627,7 @@ void rm_link_leave(struct rm_link *l, int64_t now)
 		rm_link_forget(l);
 		return;
 	}
-	/* only what the radio holds stays: its terminal is still to come */
-	if (l->q_n != 0u) {
-		l->q_n = l->busy ? 1u : 0u;
-	}
+	drop_queue(l);
 	memset(l->down, 0, sizeof(l->down));
 	l->unheard = false;
 	l->rejoin = false;
@@ -620,6 +789,42 @@ static void ask_unheard(struct rm_link *l, int64_t now)
 			l->n.unheard++;
 		}
 	}
+}
+
+static bool release_queued(const struct rm_link *l, const struct rm_await *a)
+{
+	for (uint8_t k = 0; k < l->q_n; k++) {
+		const struct rm_item *it = &l->q[(l->q_head + k) % RM_QUEUE];
+
+		if (it->kind == RM_ITEM_RI && it->action == RADIANT_ACT_ACTION_RELEASED &&
+		    it->control == a->control && it->press == a->press) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Presses the radio delivered and nobody answered in time. An answer to another input
+ * does not help them: the acknowledgement may have been another lever's. */
+static void await_tick(struct rm_link *l, int64_t now)
+{
+	for (uint8_t k = 0; k < l->await_n;) {
+		const struct rm_await *a = &l->await[k];
+
+		if (now - a->t < unheard_wait_ms(l) || release_queued(l, a)) {
+			k++;
+		} else {
+			await_end(l, k, false, true);
+		}
+	}
+}
+
+bool rm_link_take_failed(struct rm_link *l)
+{
+	bool failed = l->press_failed;
+
+	l->press_failed = false;
+	return failed;
 }
 
 static void join_step(struct rm_link *l, int64_t now)
@@ -861,6 +1066,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 	struct rm_remake remake[RM_QUEUE];
 	uint8_t n_remake = 0u;
 	uint32_t counter;
+	int64_t gap_ms = now - l->hear_t;
 
 	if (len < 8u || (l->p.devnum != 0u && devnum != l->p.devnum)) {
 		return;
@@ -924,6 +1130,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		(void)radiant_act_ctl_result(&l->ctl, counter, &state, &reason);
 		l->n.results++;
 		l->unheard = false; /* it verifies what this session seals */
+		answer(l, counter, state);
 		l->last_state = state;
 		l->last_reason = reason;
 		if (state != RADIANT_ACT_COMPLETED) {
@@ -950,6 +1157,9 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		}
 	}
 #endif
+	if (len == 8u) {
+		beacon(l, gap_ms); /* a tagged answer is a burst: no reply slot */
+	}
 	pump(l, now);
 }
 
@@ -985,6 +1195,7 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 		break;
 	case RM_ITEM_RI:
 		if (ok) {
+			delivered(l, it, now);
 			if (!l->unheard && l->ctl.have_session &&
 			    it->session == l->ctl.session_id) {
 				l->unheard = true;
@@ -994,6 +1205,13 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 			pop(l);
 		} else if (l->state == RM_LEAVING) {
 			pop(l); /* an input of a pairing that goes */
+		} else if (l->ctl.slot != 0u) {
+			if (it->settled) {
+				pop(l); /* answered: its acknowledgement alone was lost */
+			} else {
+				it->waiting = true;
+				it->passed = 0u;
+			}
 		}
 		/* else the same counter goes again with its age so far, or
 		 * expires, as pump() decides: a repeat by counter is answered,
@@ -1066,6 +1284,8 @@ static void remake_after(struct rm_link *l, struct rm_remake *remake, uint8_t n)
 		    send_ri(l, l->hear_t, i, remake[k].action, remake[k].press,
 			    remake[k].age_ms) != 0) {
 			if (remake[k].action == RADIANT_ACT_ACTION_PRESSED) {
+				l->n.given_up++;
+				l->press_failed = true;
 				for (uint8_t j = (uint8_t)(k + 1u); j < n; j++) {
 					if (remake[j].control == i &&
 					    remake[j].press == remake[k].press) {
@@ -1112,6 +1332,10 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	if (!l->ctl.have_session) {
 		/* Not sent: no *held* or *released* may follow it. */
 		l->down[index] = false;
+		if (pressed) {
+			l->n.given_up++;
+			l->press_failed = true;
+		}
 		(void)ask_session(l, now, SESSION_ASK_MS);
 		pump(l, now);
 		return -EAGAIN;
@@ -1130,6 +1354,8 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		/* not queued: no *held* may follow it (rm_multi routes no
 		 * release to a refused press) */
 		l->down[index] = false;
+		l->n.given_up++;
+		l->press_failed = true;
 	}
 	pump(l, now);
 	return rc;
@@ -1191,13 +1417,14 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 		}
 	}
 	ask_unheard(l, now);
+	await_tick(l, now);
 	pump(l, now);
 }
 
 bool rm_link_busy(const struct rm_link *l)
 {
 	if (l->state == RM_PAIRING || l->state == RM_JOINING || l->state == RM_LEAVING ||
-	    l->rejoin || l->q_n != 0u || l->busy || l->unheard) {
+	    l->rejoin || l->q_n != 0u || l->busy || l->unheard || l->await_n != 0u) {
 		return true;
 	}
 #if defined(CONFIG_RADIANT_SEC_X25519)

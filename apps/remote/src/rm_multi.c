@@ -459,6 +459,16 @@ bool rm_multi_leaving(const struct rm_multi *m)
 	return false;
 }
 
+bool rm_multi_take_failed(struct rm_multi *m)
+{
+	bool failed = false;
+
+	for (uint8_t i = 0; i < m->links; i++) {
+		failed = rm_link_take_failed(&m->link[i]) || failed;
+	}
+	return failed;
+}
+
 uint8_t rm_multi_take_left(struct rm_multi *m)
 {
 	uint8_t left = m->left;

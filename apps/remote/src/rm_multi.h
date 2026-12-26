@@ -206,6 +206,8 @@ void rm_multi_leave(struct rm_multi *m, uint8_t place, int64_t now);
 enum rm_left rm_multi_left(const struct rm_multi *m, uint8_t place, bool *leaving);
 /* Some link is still leaving. */
 bool rm_multi_leaving(const struct rm_multi *m);
+/* rm_link_take_failed() of any link. */
+bool rm_multi_take_failed(struct rm_multi *m);
 /* The links that have left since the last call, a bit each: their channels close,
  * the number they were on is gone. */
 uint8_t rm_multi_take_left(struct rm_multi *m);
