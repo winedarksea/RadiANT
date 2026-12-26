@@ -230,7 +230,9 @@ not ask for, or lose one the rider did.
    nothing and renew nothing. So a lever sends no *held* until its
    *pressed* has been answered.
 4. **A new press on a control ends any gesture still open on it.** A
-   change of session ends every gesture.
+   change of session ends every gesture. The new press may be known only
+   from its *released* (rule 5): that ends the older gesture too
+   (coordinator's correction 2026-12-26, actuator section 16.2).
 5. **A press that was lost while its release arrived is still one tap.**
    The counter only goes up, so once a *released* is accepted, a late retry
    of its *pressed* is refused. So *released* also carries the age of its
@@ -251,8 +253,12 @@ not ask for, or lose one the rider did.
    double press entry waits, and if its keep-alives are lost for 3
    intervals its gesture ends with nothing run. Its *released* then counts
    as for a press never seen, once, in every form of the message; not after
-   a stop, a lock, a fault, a change of mode or a rider override came in
-   between (actuator section 16.2).
+   a stop, a lock, a fault, a change of mode, a rider override or a
+   battery level that ends motion came in between (actuator section 16.2;
+   the override that the press starts itself does not count). The one short
+   press of this rule is the press entry's action, or the default action
+   when the control has no press entry, as for a press that was heard
+   (section 3.5; coordinator's correction 2026-12-26).
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new

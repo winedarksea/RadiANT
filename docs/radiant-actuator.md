@@ -2117,11 +2117,33 @@ a dropper describes itself once.
   *released*, the component took a `STOP`, a `CANCEL` or a mapped stop, was
   locked, raised a fault, changed its mode, started or ended a rider
   override, or reached a battery level that ends motion; or if the
-  controller released its control. A newer press, a new session and an
+  controller released its control. The one exception is the override that
+  the press starts itself (in automatic mode): it does not count against
+  its own press. A newer press of that control, a new session and an
   unpairing forget it. In a simulation of the same 59,879 presses at 0-20 %
   loss, with a long press entry on every control, 616 taps ran this way and
-  none ran twice (384 with a double press entry). It does not help when no
+  none ran twice (397 with a double press entry). It does not help when no
   *released* arrives: that tap is lost, and the lever may count it done.
+- **A *released* can be the first news of a newer press** (coordinator's
+  correction, 2026-12-26). When a *released* carries a new press id while an
+  older press of that control is still open, the older press is over, as
+  when a new *pressed* comes (rule 4 of shifting section 3.4), even if the
+  *released* is too old to run. Its long press no longer acts. If it was
+  already released and only waited for a double press, it was a whole tap:
+  it acts first, then the newer one. Until this correction the older
+  gesture stayed open: its long press could act after the newer tap, and
+  when it ended undecided the newer tap could run a second time. In random
+  play of 60,000 presses with a long press entry, 0-59 % of the frames lost
+  and a lever that does not wait for its answers, the old rule ran 120
+  presses twice and this one none (100 and none with a double press entry).
+  With the lever of `apps/remote`, which waits, the old rule ran none twice
+  either.
+- **A press that was lost takes the same action as one that was heard**
+  (coordinator's correction, 2026-12-26): the press entry's, or the default
+  action when the control has only a long press, double press or chord entry
+  (shifting section 3.5). Until then such a tap did nothing on a control
+  with a long or double press entry and no press entry. An entry that says
+  *nothing* still means nothing.
 - **On page 35** the press id travels as its low 2 bits and is extended as
   section 14.4 says: a *released* that finds no matching press open, with
   P's bits, is P's own, and moves nothing unless P ended undecided. The age
