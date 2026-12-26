@@ -1,0 +1,16 @@
+/*
+ * As nrf52840dk_nrf52840.overlay: the TIMER the radiant nrf backend owns, and
+ * the RNG peripheral as the entropy source. The console and shell stay on the
+ * board's CDC ACM (boards/common/usb/cdc_acm_serial.dtsi), which is also the way
+ * into the UF2 bootloader: `hrm uf2` (CONFIG_HRM_UF2_REBOOT).
+ */
+/ {
+	chosen {
+		radiant,radio-timer = &timer4;
+		zephyr,entropy = &rng;
+	};
+};
+
+&timer4 {
+	status = "okay";
+};

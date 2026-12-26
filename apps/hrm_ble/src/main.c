@@ -35,6 +35,7 @@
 #include <radiant/radiant_profile_hr.h>
 #include <radiant/radiant_node_ident.h>
 #include <radiant/radiant_product.h>
+#include "hrm_bench.h"
 #include "hrm_sensor.h"
 #include <radiant/radiant_sensor_hr.h>
 #include "hrm_standby.h"
@@ -646,6 +647,9 @@ int main(void)
 
 	k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
 	LOG_INF("transmitting: device #%u, type 0x%02x", devnum, HR_DEVICE_TYPE);
+#if defined(CONFIG_HRM_BENCH_SHELL)
+	hrm_bench_set_device(devnum);
+#endif
 
 #if defined(CONFIG_HRM_BLE_HRS)
 	/* P8b, started last: bringing the controller up after the ANT+

@@ -28,6 +28,7 @@ target_sources(app PRIVATE
   ../../src/ble/radiant_ble_ecomp_core.c
   ../../src/profiles/radiant_profile_actuator.c
   ../../src/profiles/radiant_act_auth.c
+  ../../src/profiles/radiant_act_controller.c
   ../../src/profiles/radiant_act_core.c
   ../../src/radiant_sec_aes.c
   ../../src/ext/radiant_x25519.c

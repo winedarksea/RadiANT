@@ -4,6 +4,7 @@ An ANT+ bike light on a board: `radiant_light_master` on the light's `0x23`
 channel, the `0x24` shared channel once a controller puts it in a network,
 and the board's LEDs driven by the pattern clock. With `light.conf` it is a
 starter light for a bike: a button, a real off, no console ([below](#the-starter-light)).
+**To make and sell a light with it, start with the [maker guide](../../docs/radiant-light-maker-guide.md).**
 The default build is the fixture for the Bike Lights bench gates in `docs/device-profiles.md` §3.21: a controller (a
 Garmin Edge, the dongle with `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`, or
 `tools/ant_light_control.py`) connects it, forms a network with it and

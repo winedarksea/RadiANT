@@ -129,7 +129,10 @@ uint8_t radiant_act_ri_press_id(uint8_t low2, uint8_t action, bool have_p,
 	    (open_press & 3u) == low2) {
 		return open_press;
 	}
-	for (int d = 1; d <= 4; d++) {
+	/* P's own bits: P itself for a message of a press already accepted,
+	 * whose gesture has ended; 4 ahead for a new press. */
+	for (int d = have_p && action != RADIANT_ACT_ACTION_PRESSED ? 0 : 1;
+	     d <= 4; d++) {
 		if (((base + d) & 3) == (int)low2) {
 			return (uint8_t)((base + d) & 0xFF);
 		}

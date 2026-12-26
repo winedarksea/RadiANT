@@ -1009,7 +1009,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 21 | **Events carry no time stamp** in v1: a 16-bit wrapping event number orders them within a session, and the session id orders sessions | 17 |
 | 22 | **One new common declaration**: 4, power source (the fan's battery question, for every kind). Wake and standby stays the kind's: every kind on the standby grid declares it as its declaration 17 in the gear changer's layout ([radiant-shifting.md](radiant-shifting.md) section 5.3), so the dropper and the suspension copy it | 21, 24, 25 |
 | 23 | **Control ids are 0-15** everywhere: 4 bits fit the `ri` frame, and a control description holds 16 | 16.1 |
-| 24 | **The press id is 8 bits** on a burst and on BLE, wrapping; a press id is *new* when it is 1-127 ahead of the newest accepted for that slot and control ([radiant-shifting.md](radiant-shifting.md) section 5.4). An `ri` frame carries its low 2 bits, extended against that newest id (section 16.2) | 16.2 |
+| 24 | **The press id is 8 bits** on a burst and on BLE, wrapping; a press id is *new* when it is 1-127 ahead of the newest accepted for that slot and control ([radiant-shifting.md](radiant-shifting.md) section 5.4). An `ri` frame carries its low 2 bits, extended against that newest id (section 14.4, corrected 2026-12-26) | 16.2 |
 | 25 | **Parameter ids, declaration ids and event codes are common in 1-15 and the kind's from 16**, so two kinds use the same numbers for different things, as they do for opcodes `0x10`-`0x1F`. A parameter id is one byte. Reason codes are the exception: common 0-63, the kind's from 64, because the common table is already 32 long | 15.1, 15.5, 17, 19, 21 |
 | 26 | A parameter value is **at most 5 bytes**. A list parameter takes an index. A descriptor's names are UTF-8 in 4-byte chunks, at most 16 bytes | 19 |
 | 27 | **Channels.** Dropper and suspension use the gear changer's grid (273 counts awake, every 30th slot in standby, so observers open at 8190). Brake, aero and tire run at 4096 (8 Hz), the fan at 8192 (4 Hz). RF channel 57 (2457 MHz), transmission type `0x05` | 13.1 |
@@ -1859,11 +1859,37 @@ is one 8-byte frame in a beacon's reply slot.
   page 32.
 - **The press id** is extended to 8 bits against P, the newest press id
   accepted for that slot and control (section 16.2): *pressed* takes the
-  first id 1-4 ahead of P with those 2 bits; *held* and *released* take the
-  press open on that control when its 2 bits match, and otherwise (a
-  *released* whose press was lost) the first id 1-4 ahead of P. A remote
-  using this form keeps at most 3 presses of one control unanswered; one
-  that has more uses page 32.
+  first id 1-4 ahead of P with those 2 bits. *Held* and *released* take the
+  press open on that control when its 2 bits match; otherwise **P itself**
+  when P's 2 bits match, and otherwise (a *released* whose press was lost)
+  the id 1-3 ahead of P. With no P (a new session) the id is the 2 bits
+  themselves. A remote using this form keeps at most 3 presses of one
+  control unanswered; one that has more uses page 32.
+- **Why P itself** (coordinator's correction, 2026-12-26, following owner
+  ruling 23: a lost tap over a double shift). A gesture can end before its
+  *released* comes: its keep-alives stopped for 3 intervals, or it was the
+  second press of a double. Until this correction that *released* was read
+  as 4 ahead of P, so as a press never seen, and one press shifted twice.
+  Read as P it is a used id: answered, counted, moves nothing, unless P
+  ended without having acted (next point). The price: a
+  tap whose *pressed* was lost is lost too when exactly 3 presses (or 7, 11,
+  ...) of that control before it were not accepted either: nothing of them
+  was heard, or only messages past their maximum age. The lever is answered
+  *already there*, so it does not learn of it. That count holds while the
+  lever counts on. A lever that restarts within the same session (a battery
+  change) starts its ids anew, and they no longer line up with P: the first
+  tap of a control after that, if its *pressed* was lost, is lost in one of
+  the four alignments of its 2 bits with P's. In a simulation of 59,879 presses at 0-20 % loss
+  the old reading ran 758 of them twice, this one none, and 9 *released*
+  frames met the price. *Held* moves nothing in either reading, since
+  it only renews an open press; it takes P so that its procedure names the
+  press it belongs to.
+- **A press heard is not yet a press run** (coordinator's correction,
+  2026-12-26). A control with a long press or double press entry waits
+  before it acts (shifting section 3.5). If its keep-alives are lost for 3
+  intervals meanwhile, its gesture ends and nothing has run. The component
+  remembers that of P (section 16.2), and P's *released* then makes the one
+  short press.
 - **The age code stands for two burst fields.** On *pressed* and *held*
   it is the message's age, the burst's age so far (byte 7 of page 32), and
   the press age of `INPUT` parameter 5 is then 0, as on page 32. On
@@ -2082,8 +2108,46 @@ a dropper describes itself once.
   sent on *released* and 0 on *pressed* and *held*. A *released* with a new
   press id and a press age inside the maximum age counts as one short press
   (rule 5 of shifting section 3.4).
+- **A press that ended undecided** (coordinator's correction, 2026-12-26).
+  When P's gesture ended for want of keep-alives while it still waited for a
+  long or a double press, nothing ran. P's *released* is then treated once
+  as if P were new: one short press if its age allows, on page 32, page 35
+  and BLE. A P that acted, was refused, expired or was used in a chord is
+  used, as before. **Nothing runs** either if, between the press and that
+  *released*, the component took a `STOP`, a `CANCEL` or a mapped stop, was
+  locked, raised a fault, changed its mode, started or ended a rider
+  override, or reached a battery level that ends motion; or if the
+  controller released its control. The one exception is the override that
+  the press starts itself (in automatic mode): it does not count against
+  its own press. A newer press of that control, a new session and an
+  unpairing forget it. In a simulation of the same 59,879 presses at 0-20 %
+  loss, with a long press entry on every control, 616 taps ran this way and
+  none ran twice (397 with a double press entry). It does not help when no
+  *released* arrives: that tap is lost, and the lever may count it done.
+- **A *released* can be the first news of a newer press** (coordinator's
+  correction, 2026-12-26). When a *released* carries a new press id while an
+  older press of that control is still open, the older press is over, as
+  when a new *pressed* comes (rule 4 of shifting section 3.4), even if the
+  *released* is too old to run. Its long press no longer acts. If it was
+  already released and only waited for a double press, it was a whole tap:
+  it acts first, then the newer one. Until this correction the older
+  gesture stayed open: its long press could act after the newer tap, and
+  when it ended undecided the newer tap could run a second time. In random
+  play of 60,000 presses with a long press entry, 0-59 % of the frames lost
+  and a lever that does not wait for its answers, the old rule ran 120
+  presses twice and this one none (100 and none with a double press entry).
+  With the lever of `apps/remote`, which waits, the old rule ran none twice
+  either.
+- **A press that was lost takes the same action as one that was heard**
+  (coordinator's correction, 2026-12-26): the press entry's, or the default
+  action when the control has only a long press, double press or chord entry
+  (shifting section 3.5). Until then such a tap did nothing on a control
+  with a long or double press entry and no press entry. An entry that says
+  *nothing* still means nothing.
 - **On page 35** the press id travels as its low 2 bits and is extended as
-  section 14.4 says; the age code of a *released* is the press age.
+  section 14.4 says: a *released* that finds no matching press open, with
+  P's bits, is P's own, and moves nothing unless P ended undecided. The age
+  code of a *released* is the press age.
 - **Keep-alives.** A held control sends *held* at the component's declared
   keep-alive interval (the kind's declaration 17). A gesture with no *held*
   or *released* for 3 intervals ends, as a momentary release does (section

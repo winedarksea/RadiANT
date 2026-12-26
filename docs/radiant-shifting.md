@@ -230,7 +230,9 @@ not ask for, or lose one the rider did.
    nothing and renew nothing. So a lever sends no *held* until its
    *pressed* has been answered.
 4. **A new press on a control ends any gesture still open on it.** A
-   change of session ends every gesture.
+   change of session ends every gesture. The new press may be known only
+   from its *released* (rule 5): that ends the older gesture too
+   (coordinator's correction 2026-12-26, actuator section 16.2).
 5. **A press that was lost while its release arrived is still one tap.**
    The counter only goes up, so once a *released* is accepted, a late retry
    of its *pressed* is refused. So *released* also carries the age of its
@@ -239,7 +241,24 @@ not ask for, or lose one the rider did.
    id acts once only. This rule is tried against ordered delivery in the
    Phase 2 traces. The press id is 8 bits and wraps, and section 5.4 gives
    the window that says which ids are used, kept per slot and control
-   until the session changes.
+   until the session changes. The one-frame RadiANT form carries only 2 bits
+   of the id. There, with no matching press open, a *released* with the
+   newest press's bits is that press's own, late, and moves nothing. So a
+   tap whose *pressed* was lost right after exactly 3 presses (or 7, 11,
+   ...) not accepted either is lost, and so is, in one of four alignments,
+   the first tap whose *pressed* was lost after a lever restarted within
+   the session (coordinator's correction 2026-12-26, actuator section 14.4).
+   **A press that was seen but never ran is one tap as well**
+   (coordinator's correction 2026-12-26): a control with a long press or
+   double press entry waits, and if its keep-alives are lost for 3
+   intervals its gesture ends with nothing run. Its *released* then counts
+   as for a press never seen, once, in every form of the message; not after
+   a stop, a lock, a fault, a change of mode, a rider override or a
+   battery level that ends motion came in between (actuator section 16.2;
+   the override that the press starts itself does not count). The one short
+   press of this rule is the press entry's action, or the default action
+   when the control has no press entry, as for a press that was heard
+   (section 3.5; coordinator's correction 2026-12-26).
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -1613,7 +1632,8 @@ first press of each control in a new session is new, whatever its id
 (q - P) mod 256 is 1-127, and otherwise **used** (it was seen, or is
 older). Rule 5 of section 3.4 then reads: a
 *released* with a new press id and a press age inside the maximum age
-counts as one short press, and makes q the newest. A control cannot be
+counts as one short press, and makes q the newest; so does one with P's own
+id when P ended undecided (rule 5). A control cannot be
 pressed 128 times inside one maximum age, so the window never wraps onto a
 live press.
 
@@ -2495,7 +2515,8 @@ description bytes are the common model's
 **Reconciled with the common model** ([radiant-actuator.md](radiant-actuator.md)
 Part 3) at the Phase 1 merge: `INPUT` is the common `0x08` and the `ri`
 one-frame form is page 35 (section 14.4), whose 2 low press-id bits extend
-to this 8-bit press id; `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and
+to this 8-bit press id (for a *released* with no press open, the newest
+press's bits mean that press: corrected 2026-12-26); `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and
 `Request Control` are the common `0x05`, `0x06`, `0x07`, `0x22` and
 `0x00`; kind opcodes `0x10`-`0x1F` are kind-local; the input-map format and
 its pattern codes are common parameter 9 (section 16.3); parameter ids

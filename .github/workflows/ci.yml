@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# THE FAST LANE: everything that is cheap, and nothing that builds firmware.
+# THE FAST LANE: everything that is cheap, and no release image.
 #
 # This and release.yml were one 2,591-line `build.yml` that ran a 40-row
 # firmware matrix on every pull request and every push to master. Splitting it
@@ -9,7 +9,9 @@
 # run.
 #
 # What stays here is the correctness gate - the C unit tests, the Python host
-# tests, the generated-file and documentation checks. Every job in this file
+# tests, the generated-file and documentation checks - and builds of what
+# release.yml does not cover: the module's samples, the starter bike light and
+# the CH572 port. Every job in this file
 # runs WITHOUT ANY SECRET, and that property is load-bearing rather than
 # incidental: it is the documented reason the `ztest` job exists in the shape it
 # does. A fork, or a pull request from one, gets the whole of this lane.
@@ -672,3 +674,163 @@ jobs:
           grep -qx '# CONFIG_SERIAL is not set' build/zephyr/.config
           grep -qx '# CONFIG_LOG is not set' build/zephyr/.config
 
+  # The starter light (apps/bike_light with light.conf and module.conf), which
+  # a small maker is told to build, on the three boards its sample.yaml names.
+  # Twister leaves out a board it filters and still exits 0, and an overlay with
+  # the wrong image prefix is ignored without a word, so the second step looks
+  # for each board's image and reads the settings back from its .config.
+  bike-light:
+    name: starter bike light
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      BOARDS: >-
+        adafruit_feather_nrf52840/nrf52840/uf2
+        nrf52dk/nrf52832
+        nrf54l15dk/nrf54l15/cpuapp
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Zephyr workspace and toolchain
+        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        with:
+          app-path: app
+          toolchains: arm-zephyr-eabi
+          ccache-cache-key: bike-light
+
+      - name: Build bike_light.light
+        run: |
+          set -euxo pipefail
+          zephyr_base="$(west list -f '{abspath}' zephyr)"
+          if [[ -f "${zephyr_base}/scripts/requirements-run-test.txt" ]]; then
+            pip install -r "${zephyr_base}/scripts/requirements-run-test.txt"
+          fi
+          args=()
+          for board in ${BOARDS}; do args+=(-p "${board}"); done
+          "${zephyr_base}/scripts/twister" -T app/apps/bike_light \
+            -s bike_light.light "${args[@]}" --build-only --inline-logs -v
+
+      - name: Every board has an image with the light's settings
+        run: |
+          set -euo pipefail
+          for board in ${BOARDS}; do
+            dir="$(find "twister-out/${board//\//_}" -type d \
+              -path '*/bike_light.light/bike_light/zephyr' 2>/dev/null || true)"
+            if [[ -z "${dir}" || ! -s "${dir}/zephyr.elf" ]]; then
+              echo "::error::${board}: no image"
+              exit 1
+            fi
+            for line in \
+              CONFIG_RADIANT_BACKEND_NRF=y \
+              CONFIG_BIKE_LIGHT_PRODUCT=y \
+              CONFIG_BIKE_LIGHT_CERTIFIED_MODULE=y \
+              CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y \
+              '# CONFIG_SHELL is not set' \
+              '# CONFIG_SERIAL is not set'; do
+              if ! grep -qxF "${line}" "${dir}/.config"; then
+                echo "::error::${board}: '${line}' is not in .config"
+                exit 1
+              fi
+            done
+            echo "ok: ${board}"
+          done
+
+  # The bare-metal port on WCH's CH572 (radiant/port/ch572). No Zephyr: a
+  # compiler, CMake and WCH's SDK.
+  #
+  # The SDK is fetched here, at one commit, from WCH's own repository, whose
+  # LICENSE is Apache-2.0. Notices in some of the files say the software is for
+  # WCH's microcontrollers, and these images are. Nothing of it is kept: no
+  # copy in this repository, and this job has no cache or upload step. Do not
+  # add one.
+  #
+  # The PB-03F's light (radiant/port/phy62xx) is not built here. Its vendor's
+  # SDK licence forbids copying without an agreement, so it is a row of
+  # scripts/build_all.ps1, for whoever has a copy.
+  ch572:
+    name: CH572 images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # GCC 12.2, the compiler the port was tested with on the board, and not
+      # the 14.3 of the SDK the other jobs use: with that the trainer does not
+      # link with encryption on (450 bytes of flash code for 400 of SRAM). The
+      # digest is from the release's sha256.sum.
+      - name: Install the pinned RISC-V toolchain
+        env:
+          TOOLCHAIN_URL: https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v0.17.0/toolchain_linux-x86_64_riscv64-zephyr-elf.tar.xz
+          TOOLCHAIN_SHA256: cd97784c88de0207c93cf386f79d8d2606b46598dc74d4ad12cadd5617595964
+        run: |
+          set -euxo pipefail
+          curl -fsSL -o "${RUNNER_TEMP}/riscv.tar.xz" "${TOOLCHAIN_URL}"
+          echo "${TOOLCHAIN_SHA256}  ${RUNNER_TEMP}/riscv.tar.xz" | sha256sum -c -
+          tar xf "${RUNNER_TEMP}/riscv.tar.xz" -C "${RUNNER_TEMP}"
+          rm "${RUNNER_TEMP}/riscv.tar.xz"
+          prefix="${RUNNER_TEMP}/riscv64-zephyr-elf/bin/riscv64-zephyr-elf-"
+          "${prefix}gcc" --version
+          echo "RISCV_GCC_PREFIX=${prefix}" >> "${GITHUB_ENV}"
+
+      # Only the folders the build reads. The commit is WCH's "Update EVT to
+      # v1.5", whose radio library is the one tested on the board.
+      - name: Fetch WCH's SDK at the pinned commit
+        env:
+          WCH_SDK_URL: https://github.com/openwch/ch570.git
+          WCH_SDK_COMMIT: 432b527f0aad18941e706a09b3810112ac34f175
+        run: |
+          set -euxo pipefail
+          sdk="${RUNNER_TEMP}/ch570"
+          git init -q "${sdk}"
+          git -C "${sdk}" remote add origin "${WCH_SDK_URL}"
+          git -C "${sdk}" sparse-checkout set --no-cone /LICENSE \
+            /EVT/EXAM/SRC/StdPeriphDriver/inc/ /EVT/EXAM/SRC/RVMSIS/ /EVT/EXAM/RF/LIB/
+          git -C "${sdk}" fetch -q --depth 1 --filter=blob:none origin "${WCH_SDK_COMMIT}"
+          git -C "${sdk}" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          got="$(git -C "${sdk}" rev-parse HEAD)"
+          if [[ "${got}" != "${WCH_SDK_COMMIT}" ]]; then
+            echo "::error::WCH's SDK is at ${got}, not at ${WCH_SDK_COMMIT}"
+            exit 1
+          fi
+          echo "CH572_SDK_DIR=${sdk}/EVT" >> "${GITHUB_ENV}"
+
+      # The trainer with and without Bluetooth encryption, and `ble_smp_rx`
+      # read back from each: a misspelt CMake option changes nothing and says so
+      # only in a warning.
+      - name: Build the light, the heart-rate sensor and the trainer
+        run: |
+          set -euxo pipefail
+          build() {  # <build dir> <image> [cmake options]
+            local out="${RUNNER_TEMP}/build/$1" app="$2"
+            shift 2
+            cmake -S "radiant/port/ch572/${app}" -B "${out}" "$@" \
+              -DCMAKE_TOOLCHAIN_FILE="${PWD}/radiant/port/ch572/riscv-gcc.cmake"
+            cmake --build "${out}" -j "$(nproc)"
+            test -s "${out}/ch572_${app}.elf"
+            test -s "${out}/ch572_${app}.bin"
+          }
+          has_pairing() {
+            "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf" | grep ' ble_smp_rx$'
+          }
+          build light light
+          build hr hr
+          build trainer trainer -DBLE_SECURITY=ON
+          build trainer_open trainer -DBLE_SECURITY=OFF
+          has_pairing trainer
+          if has_pairing trainer_open; then
+            echo "::error::BLE_SECURITY=OFF left pairing in the image"
+            exit 1
+          fi

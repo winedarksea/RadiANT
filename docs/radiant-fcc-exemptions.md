@@ -166,12 +166,22 @@ an e-scooter's controller. This is the role the rule's own examples play in
 motor vehicles and aircraft. Clip-on accessories are next. A device worn on
 the body is the weakest case, because the person wearing it is not a vehicle.
 
-**One exception inside an e-bike: charging.** FAQ question 6 excludes "a
+### Charging
+
+**Charging is the exception.** FAQ question 6 excludes "a
 battery charger and associated digital electronics on-board a vehicle that is
 used for charging the vehicle's battery while parked and connected to AC power
 lines". By the same reading, an e-bike's off-board charger is not covered, and
 neither is any on-board charging electronics while it is plugged in. Buy a charger that has its own compliance,
 or test the charging path.
+
+**Read it the same way for an accessory with its own battery**, such as a clip-on light or radar that charges
+over USB. The FAQ names only the vehicle's battery, so this is our cautious reading, not the FCC's words. But the light
+is then parked in a home and powered from the mains through the adapter, which is the case the FAQ worries about.
+[§15.107(d)](https://www.ecfr.gov/current/title-47/section-15.107) also counts power drawn through another device
+as a connection to the mains. And if charging counts as a function that does not qualify, §15.103(i) takes the whole
+device out of the exemption, not only while it charges. So for such a product we recommend the Supplier's
+Declaration of Conformity, unless the FCC confirms the exemption. The grades below leave this question open.
 
 ## Device by device
 
@@ -194,7 +204,7 @@ and manual describe use on the vehicle and nothing else.
 | E-bike or e-scooter motor controller, display or battery management | LEV `0x14` | **Strong** | Built into the vehicle. Charging while plugged into the mains is the exception, see above |
 | Lights built into an e-bike | Bike Lights `0x23`/`0x24` | **Strong** | Part of the vehicle |
 | Radar built into an e-bike | Bike Radar `0x28` | **Strong** for the digital part | **The radar sensor is a second intentional radiator** with its own certification. Only the digital logic is exempt |
-| Clip-on bike light | Bike Lights `0x23`/`0x24` | **Strong** | Marketed for the bicycle. §15.3(k) does not help here, because the LED driver is an additional function, so this exemption is the one that matters. A USB charging port stays inside the claim. If the light also works as a USB device on a computer, it does not, because "if a device performs more than one function and all those functions do not meet the criteria for exemption, the device does not qualify" |
+| Clip-on bike light | Bike Lights `0x23`/`0x24` | **Strong** | Marketed for the bicycle. §15.3(k) does not help here, because the LED driver is an additional function, so this exemption is the one that matters. This grade is for a light that does not charge from the mains or USB. [One that does](#charging) is **Arguable** until the FCC has answered. If the light also works as a USB device on a computer, it does not, because "if a device performs more than one function and all those functions do not meet the criteria for exemption, the device does not qualify" |
 | Clip-on rear radar | Bike Radar `0x28` | **Strong** for the digital part | As above: the radar transmitter needs its own grant |
 | Electronic shifting: derailleur, gear changer, shifter | Shifting `0x22`; RadiANT gear changer (kind 7) | **Strong** | Part of the drivetrain |
 | Dropper seatpost, suspension | `0x73`/`0x74` V2 ([radiant-actuator.md](radiant-actuator.md)) | **Strong** | Components of the bicycle |

@@ -253,18 +253,40 @@ Checks and decisions left over from work that has otherwise landed.
 The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
 
-- [ ] **The bench sitting, blocks B0-B9.** Nothing of the service has run on
-  air yet. Build the images with `.\scripts\build_all.ps1 -Only "ec_*"` on the
-  final master (they land in `build\ecomp_<sha>\`), then follow the runbook.
+- [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
+  2026-12-20, but only B0 and B8 have records, and neither block is complete:
+  - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of
+    direct, [record](docs/evidence/bench/2026-12-20-mpsl-120hz-master.md)). Open: the
+    burst arms, and the master with a Bluetooth link up. That one missed the limit with
+    a PC at latency 0 (80.3 %, [record](docs/evidence/bench/2026-12-20-mpsl-120hz-connected.md));
+    latency 3, ruled since, is to be confirmed on air with a PC and a phone
+    (*Multi-packet bursts on MPSL builds*, below).
+  - **B8, steps 1-3 done** on RadiANT beside Bluetooth: grouping, a real lever with
+    forwarded front shifts, and presses from standby
+    ([12-23](docs/evidence/bench/2026-12-23-ecomp-forwarding.md),
+    [second part](docs/evidence/bench/2026-12-23-ecomp-regroup.md),
+    [third](docs/evidence/bench/2026-12-23-ecomp-reset.md),
+    [12-24](docs/evidence/bench/2026-12-24-ecomp-buttons.md)). Open: step 2's time from
+    press to acknowledgement at the rear, step 4's 200 presses with the Bluetooth lever
+    (it pairs and shifts, 10 of 10), and step 5, two bikes with the timing offset
+    (decided 2026-12-25 to adopt; no app turns it on yet, bench pending).
+  - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
+    2026-12-20 to 12-22. The raw files are untracked, in
+    `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that worktree.**
+    Next: write the record from them, then run what it does not show. The third
+    12-23 record has one part of the kinds' behaviour: a dropper and a shock whose
+    controller falls silent or is removed.
+  - **B9, open.** Only a 60 s baseline with one component was taken, also without a record.
+
+  For what must run again, build the images with `.\scripts\build_all.ps1 -Only "ec_*"`
+  on the final master (they land in `build\ecomp_<sha>\`) and follow the runbook.
   Results go to `docs/evidence/bench/<sitting date>-ecomp.md`, raw data to
   `archive/benchmarks/<sitting date>-ecomp/`.
-- [ ] **Bench prerequisites the runbook could not settle.** An MQTT broker
-  that the bench Thread network reaches (none is recorded on Bluefin; B2, B3
-  and B5 need one). B9 asks for all eight kinds on air at once, but the bench
-  has three component boards (the Feather, the Pro Micro, the nRF54L15 DK
-  when it is not the dongle); the runbook runs B9 with three kinds and the
-  simulator. B8's two-bike offset needs the spike rig of 2026-12-18
-  (`apps/equipment` does not use `CONFIG_RADIANT_FAST_SLOT_OFFSET`).
+- [ ] **Bench prerequisites the runbook could not settle.** B9 asks for all eight
+  kinds on air at once, but the bench has three component boards (the Feather, the
+  Pro Micro, the nRF54L15 DK when it is not the dongle); the runbook runs B9 with
+  three kinds and the simulator. The MQTT broker is settled (runbook section 0), but
+  only on the network that Bluefin is on.
 - [ ] **Scenario traces through the C core on both radios** (EC plan Phase
   6). The 73 traces in `tests/vectors/ecomp/traces/` run on both bindings in
   the Python model only (`tools/ec_trace_runner.py`, 59 of them on both, 14
@@ -284,6 +306,31 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   suite family.
 
 # MPSL
+
+- [ ] **A second master starves the first one's back channel beside Bluetooth.**
+  Bench 2026-12-11 (`docs/evidence/device-profiles/rd-bench-2026-12-11.md`,
+  section 1): the `apps/hrm_ble` strap with `ble.conf;rd.conf` heard **0 of 10**
+  acknowledged page 70s on heart rate with its running dynamics channel open,
+  and 3 of 3 with it closed; without Bluetooth, 7 of 10 with it open. Asking for
+  page 80 gave the same, and the strap counted `missed=0 collided=0`. Small
+  counts, and not reproduced since. Do not ship `rd.conf` with `ble.conf`.
+  - Simulated (2026-12-26, `radiant/tests/api/src/test_two_masters.c`): under
+    the MPSL gate's shape, a second master 1.45 to 4.0 ms behind the first is sent
+    from the air the first one's grant still holds, and the first one's reply
+    window is given up for it: 0 of 12 heard, no slot missed, as on the bench.
+    Up to 1.4 ms and from 4.6 to 5.95 ms the second master is never sent, and at
+    26.6 to 27.05 ms the scheduler cuts the first one's reply window short. The
+    cases pin every edge; a fix has to change them. The direct backend is deaf at
+    some phases too (1.8 to 2.8 and 3.35 to 3.75 ms), so this is not only an MPSL
+    matter.
+  - The strap always opens running dynamics a few ms behind heart rate, and
+    equal periods keep it there. Opening it at a clear phase
+    (`radiant_ant_channel_open_with_offset()`) may be enough for the strap; the
+    scheduler fault would stay for other pairs of masters.
+  - Next: the bench, two runs judged together, about 35 minutes. The Feather that is to be the strap
+    needs its RESET button double-tapped first. Limits and steps:
+    `docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md`; tool:
+    `tools/ant_two_master.py`.
 
 - [ ] **Multi-packet bursts on MPSL builds.** IMPLEMENTED on master (EC plan
   3a), PENDING BENCH B0; leave open until B0 passes, then remove this item
@@ -1119,6 +1166,9 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
 
 # Repository, packaging and docs
 
+- [ ] **Bike light: a device number for each light without a build for each** (2026-12-26, review of the
+  [maker guide](docs/radiant-light-maker-guide.md)). `CONFIG_BIKE_LIGHT_DEVICE_NUMBER` is built in, so a batch
+  needs one build per light. Take the number from the chip's ID or from flash instead.
 - [ ] **Move nRF52/53 to USB_NEXT** (firmware, bench, deferred). Nordic USBD
   parts default to `ANT_DONGLE_TRANSPORT_USB_LEGACY`; USB_NEXT is opt-in
   (`apps/dongle/next.conf`).
@@ -1505,8 +1555,10 @@ so the RadiANT command link matters as much.
 - [ ] **Before the Phase 1 byte freeze: keep two bikes' RadiANT levers apart.** Two awake 120 Hz gear
   changers on one RF channel collide for tens of seconds and lost 1 % of presses
   ([record](docs/evidence/bench/2026-12-16-two-pairs.md)). More RadiANT-only levers make this more
-  common. Next: run the same test with the
-  [timing offset](docs/radiant-link-review.md#fast-beacons-that-do-not-collide-for-long).
+  common. The [timing offset](docs/radiant-link-review.md#fast-beacons-that-do-not-collide-for-long)
+  ended it on the test rig: 0 of 1529 presses lost against 26 of 1530
+  ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
+  adopt; no app turns it on yet, and the bench with the real gear changers and lever is pending.
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,

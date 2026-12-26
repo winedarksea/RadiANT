@@ -798,6 +798,51 @@ ZTEST(aero_kind, test_local_lock_runs_the_lock_motion)
 	zassert_equal(page1().last_state, ST(COMPLETED));
 }
 
+static void input(uint8_t slot, uint8_t action, uint8_t age_10ms)
+{
+	static uint8_t seq;
+	const uint8_t b[7] = { RADIANT_ACT_OP_INPUT, ++seq, 0, 0, action, 5,
+			       age_10ms };
+
+	(void)cmd(slot, b, sizeof(b));
+}
+
+/* 16.2: a press that waited for a long press and lost its keep-alives, then a
+ * lock: its late *released* changes no mode. */
+ZTEST(aero_kind, test_undecided_press_and_the_lock)
+{
+	for (int lock = 0; lock < 3; lock++) {
+		for (int64_t wait = 0; wait <= 300; wait += 300) {
+			uint8_t s;
+
+			start(plain, NULL);
+			s = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+			memcpy(fx.core.input_map[0],
+			       ((const uint8_t[5]){ s, 0, 0xFF, RADIANT_ACT_A_MODE,
+						    ST(MODE_AUTOMATIC) }), 5);
+			memcpy(fx.core.input_map[1],
+			       ((const uint8_t[5]){
+				       (uint8_t)(s | RADIANT_ACT_PAT_LONG << 6), 0,
+				       0xFF, RADIANT_ACT_A_MODE,
+				       ST(MODE_SERVICE) }), 5);
+			fx.core.map_used = 3u;
+			input(s, RADIANT_ACT_ACTION_PRESSED, 0);
+			advance(100 + wait);
+			if (lock == 1) {
+				(void)op(s, RADIANT_ACT_OP_LOCK);
+			} else if (lock == 2) {
+				radiant_act_aero_lock_local(&fx.core, fx.now);
+			}
+			zassert_equal(fx.core.locked, lock != 0);
+			advance(400);
+			input(s, RADIANT_ACT_ACTION_RELEASED, 50);
+			zassert_equal(fx.core.mode, lock == 0 ? ST(MODE_AUTOMATIC)
+							      : ST(MODE_MANUAL),
+				      "lock %d wait %d", lock, (int)wait);
+		}
+	}
+}
+
 /* 4.5: the lock beats the commanded fallback; UNLOCK only stationary. */
 ZTEST(aero_kind, test_lock_beats_the_fallback)
 {
