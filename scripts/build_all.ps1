@@ -965,6 +965,12 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 # own $t.app (apps/dongle_ti). The sysbuild image folder under each row's -d
 # is therefore the app directory's basename ('dongle' or 'dongle_ti') -
 # sysbuild takes the image name from APP_DIR's basename, not from project().
+# A relative path is from where the caller stands, not from the NCS folder.
+$here = $ExecutionContext.SessionState.Path
+if ($Ch572SdkDir) { $Ch572SdkDir = $here.GetUnresolvedProviderPathFromPSPath($Ch572SdkDir) }
+if ($Phy62xxSdkDir) { $Phy62xxSdkDir = $here.GetUnresolvedProviderPathFromPSPath($Phy62xxSdkDir) }
+if ($RiscvGccPrefix -match '[\\/]') { $RiscvGccPrefix = $here.GetUnresolvedProviderPathFromPSPath($RiscvGccPrefix) }
+
 Push-Location "C:\ncs\$NcsVersion"
 try {
     $built = @()
@@ -1832,7 +1838,10 @@ try {
                     # Bundles with a pre-1.0 Zephyr SDK, GCC 12.2: no gnu\ in the path.
                     $gcc = Get-Item 'C:\ncs\toolchains\*\opt\zephyr-sdk\riscv64-zephyr-elf\bin\riscv64-zephyr-elf-gcc.exe' |
                         Select-Object -First 1
-                    if (-not $gcc) { throw "$($t.dir): no RISC-V GCC 12.2 under C:\ncs\toolchains; pass -RiscvGccPrefix" }
+                    if (-not $gcc) {
+                        Write-Host "  SKIPPED: no RISC-V GCC 12.2 under C:\ncs\toolchains. Pass -RiscvGccPrefix." -ForegroundColor DarkYellow
+                        continue
+                    }
                     $prefix = $gcc.FullName -replace 'gcc\.exe$', ''
                 }
             } else {
