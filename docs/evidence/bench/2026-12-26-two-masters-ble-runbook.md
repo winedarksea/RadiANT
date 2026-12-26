@@ -121,8 +121,8 @@ holds, so it goes out, and the heart-rate reply window that would have been open
 counted as missed. That is what the 2026-12-11 bench showed: 0 of 10, `missed=0
 collided=0`. At 241.75 ms and more the heart-rate slot is the one that follows, and
 its own reply window ends past the air RD's grant holds. At 26.6 ms the scheduler
-cuts the heart-rate reply window short, to have its full 24.6 ms of notice for the RD
-slot behind it.
+does not open the heart-rate reply window at all: it arms the RD slot behind it
+straight away, to have its full 24.6 ms of notice.
 
 It is a model of MPSL's arbiter, not a measurement, and the phase of that bench is
 not known. MPSL keeps up to 0.4 ms between two timeslots, which the table leaves
@@ -267,8 +267,10 @@ Never put those options in a product.
 
    **A run that stopped early is done again whole, but look first why.** "The
    strap's USB port is gone" is what a crash looks like: the image ends in the
-   bootloader (the drive `FTHR840BOOT` is there). That is a fault of the strap. Record
-   it, and do not run until one gets through. Keep every file, also of runs not used.
+   bootloader (the drive `FTHR840BOOT` is there). That is a fault of the strap:
+   the result is FAIL, although the tool can only say that the run stopped. Record it,
+   and find the cause before the next run. Never repeat runs until one happens to
+   finish. Keep every file, also of runs not used.
 7. **With the nRF54L15 DK as the strap** instead: save what it carries, use
    `--strap-jlink`, and put it back at the end.
 

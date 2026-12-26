@@ -611,8 +611,10 @@ class Bench:
         for i, visit in enumerate(plan):
             image = visit["image"]
             self.rig.flash(image)
-            self.fresh(image)
+            # Asked before the settling, so that a restart during it counts
+            # against the first block.
             said, said_at = self.rig.status(), self.rig.now()
+            self.fresh(image)
             if said is None or said["bluetooth"] != BLUETOOTH[image]:
                 raise RuntimeError(f"{image}: Bluetooth should be {BLUETOOTH[image]}, "
                                    f"the strap says {said and said['bluetooth']}")

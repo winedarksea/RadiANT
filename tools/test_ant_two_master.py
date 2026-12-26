@@ -409,6 +409,21 @@ class Visits(unittest.TestCase):
         self.assertEqual([(b["restarted"], b["why"]) for b in got],
                          [(True, m.RESTARTED), (False, "")])
 
+    def test_a_restart_while_the_strap_settles_is_seen(self):
+        """After the flash and before the first block: it counts against that block."""
+        class Rig(m.SimRig):
+            fell = False
+
+            def poll(self, until):
+                if not self.fell and self.t - self.booted > 2.0:
+                    self.fell, self.booted = True, self.t
+                return super().poll(until)
+        rig = Rig("none", 1)
+        got = self.visit(rig)
+        self.assertTrue(rig.fell)
+        self.assertEqual([(b["restarted"], b["why"]) for b in got],
+                         [(True, m.RESTARTED), (False, "")])
+
     def test_a_dead_console_stops_the_run(self):
         rig = m.SimRig("none", 1)
         self.says(rig, ("advertising", 1, 0), None)
