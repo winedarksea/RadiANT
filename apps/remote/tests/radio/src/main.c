@@ -59,6 +59,7 @@ static struct chan {
 	uint16_t devnum;
 	uint8_t type;
 	uint16_t period;
+	uint32_t offset;        /* times the timing offset was turned on */
 	uint16_t list[LIST_MAX];
 	uint8_t list_n;         /* in use, an exclusion list */
 	struct comp *on;        /* the master tracked */
@@ -166,6 +167,18 @@ radiant_ant_err_t radiant_ant_channel_period_set(uint8_t channel, uint16_t perio
 	chans[channel].period = period;
 	return 0;
 }
+
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+radiant_ant_err_t radiant_ant_fast_offset_set(uint8_t channel, bool on)
+{
+	/* an assign clears it, as the radio's does */
+	if (!chans[channel].assigned || !on) {
+		return REFUSED;
+	}
+	chans[channel].offset++;
+	return 0;
+}
+#endif
 
 radiant_ant_err_t radiant_ant_channel_radio_freq_set(uint8_t channel, uint8_t freq)
 {
@@ -444,8 +457,37 @@ ZTEST(rm_radio, test_a_master_without_a_window_is_left)
 	zassert_equal(chans[0].most_excluded, 1u, "the radio's own list");
 	zassert_equal(rm_radio_counts()->excluded - was, 1u);
 	zassert_equal(chans[0].period, RADIANT_ACT_PERIOD_AWAKE, "273 counts while open");
+	zassert_equal(chans[0].offset, IS_ENABLED(CONFIG_RADIANT_FAST_SLOT_OFFSET),
+		      "the timing offset, at this open");
 	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
 	zassert_equal(radiant_act_used_slots(&comps[1].core), 1);
+}
+
+/* A component that is not on the standby grid: every kind of it, at its own
+ * period, without the timing offset. */
+ZTEST(rm_radio, test_other_kinds_have_no_timing_offset)
+{
+	static const struct {
+		uint8_t type;
+		uint16_t period;
+	} kinds[] = {
+		{ 0x63, 4096 }, { 0x64, 4096 }, { 0x65, 4096 }, { 0x66, 4096 }, { 0x62, 8192 },
+		{ 0x73, RADIANT_ACT_PERIOD_AWAKE }, { 0x74, RADIANT_ACT_PERIOD_AWAKE },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(kinds); i++) {
+		bool grid = kinds[i].period == RADIANT_ACT_PERIOD_AWAKE;
+
+		zassert_ok(rm_pair_start(kinds[i].type, false));
+		run_ms(200);
+		zassert_true(chans[0].open, "type 0x%02x", kinds[i].type);
+		zassert_equal(chans[0].period, kinds[i].period, "type 0x%02x", kinds[i].type);
+		zassert_equal(chans[0].offset,
+			      grid && IS_ENABLED(CONFIG_RADIANT_FAST_SLOT_OFFSET),
+			      "type 0x%02x", kinds[i].type);
+		rm_forget();
+		run_ms(4000);
+	}
 }
 
 /* The nearest has the window of an app: its first frame 0 says so, and it is

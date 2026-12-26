@@ -337,6 +337,7 @@ static int channel_open(uint8_t ch)
 {
 	struct chan *c = &chans[ch];
 	const struct rm_pairing *p = &multi.link[ch].p;
+	uint16_t period = rm_channel_period(p, CONFIG_REMOTE_PERIOD);
 	int rc = radiant_ant_channel_assign(ch, RADIANT_WIRE_CHANNEL_TYPE_SLAVE, RM_NET, 0u);
 
 	if (rc == 0) {
@@ -354,9 +355,14 @@ static int channel_open(uint8_t ch)
 		}
 	}
 	if (rc == 0) {
-		rc = radiant_ant_channel_period_set(
-			ch, rm_channel_period(p, CONFIG_REMOTE_PERIOD));
+		rc = radiant_ant_channel_period_set(ch, period);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0 && period == RADIANT_ACT_PERIOD_AWAKE) {
+		/* every slot of a component on the standby grid */
+		rc = radiant_ant_fast_offset_set(ch, true);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(ch, 57u);
 	}

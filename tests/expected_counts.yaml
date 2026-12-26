@@ -212,7 +212,9 @@
 # tick in integers, TRAINER_MODEL_INTEGER, as the CH572 builds it).
 # 2026-12-25 (wip/ch572): 121, radiant.port_ble (the bare-metal BLE peripheral).
 # 2026-12-25 (wip/ch572-enc): 123, radiant.port_ble.security and radiant.ch572_bond.
-min_scenarios: 123
+# 2026-12-26 (wip/lr-offset): 127, equipment.slots.grid, .other_kind and .no_offset (which of the
+# component's own slots move) and remote.radio.no_offset (the lever built without the option).
+min_scenarios: 127
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -951,7 +953,9 @@ min_scenarios: 123
 # 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
 # 2026-12-26 (wip/lr-offset): the timing offset through standby and back, a lever that opens anywhere,
 # a slave on a plain master. radiant.api.fast_offset +6: 36287 + 6.
-min_testcases: 36293
+# The apps with it on: equipment.slots 3 and remote.radio.no_offset 13 (new), equipment.queue +1 in
+# each of three, remote.radio +1 in each of three: 36293 + 22.
+min_testcases: 36315
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2462,9 +2466,15 @@ min_cases.equipment.reset: 20
 # 2026-12-23 (wip/ec-11l, owner ruling 118): +5 in each of the three, src/eq_button.c on an emulated GPIO: the
 # hold is for a remote, a short press for the app or the grouping, another closes it.
 # 2026-12-24 (wip/ec-11l, front and rear): +1, the second window closes the first without the button.
-min_cases.equipment.queue.front: 11
-min_cases.equipment.queue.rear: 10
-min_cases.equipment.queue.aero: 7
+# 2026-12-26 (wip/lr-offset): +1 in each, the timing offset on a channel at 273 counts and on no other.
+min_cases.equipment.queue.front: 12
+min_cases.equipment.queue.rear: 11
+min_cases.equipment.queue.aero: 8
+# equipment.slots.* (2026-12-26, wip/lr-offset): src/main.c on a fake radio, the instant of each of its
+# own slots awake, in standby and after it: on the grid, another kind, and without the option.
+min_cases.equipment.slots.grid: 1
+min_cases.equipment.slots.other_kind: 1
+min_cases.equipment.slots.no_offset: 1
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2495,11 +2505,13 @@ min_cases.remote.link: 41
 # 2026-12-23 (wip/ec-11l, owner ruling 119): +3, the old pairing stays until the new one, the buttons pair and forget.
 # 2026-12-24 (wip/ec-11l, and two below): +2, a released the queue drops; the radio is off after a replaced
 # pairing left (not in .multi).
-min_cases.remote.radio: 12
+# 2026-12-26 (wip/lr-offset): +1 in all, the timing offset for a component on the standby grid only.
+min_cases.remote.radio: 13
+min_cases.remote.radio.no_offset: 13
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 11
+min_cases.remote.radio.multi: 12
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
-min_cases.remote.radio.one_button: 11
+min_cases.remote.radio.one_button: 12
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.

@@ -17,3 +17,5 @@ tests:
     extra_args: RM_MULTI=1
   remote.radio.one_button:
     extra_args: RM_BUTTONS=1
+  remote.radio.no_offset:
+    extra_args: RM_NO_OFFSET=1

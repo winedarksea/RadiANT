@@ -355,6 +355,13 @@ static int open_channel(void)
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(EQ_CH, EQ_RF_CHANNEL);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0 && glue.grid) {
+		/* 120 Hz while awake: two of these on one frequency must not
+		 * stay side by side */
+		rc = radiant_ant_fast_offset_set(EQ_CH, true);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_open(EQ_CH);
 	}
