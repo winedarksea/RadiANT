@@ -271,18 +271,18 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     (it pairs and shifts, 10 of 10), and step 5, two bikes with the timing offset
     (decided 2026-12-25 to adopt; since 2026-12-26 `apps/equipment` and
     `apps/remote` turn it on for the standby grid, bench pending).
-  - **A press out of standby can be lost behind the rear's own Shifting beacon** (seen
-    in simulation, 2026-12-26, not yet on a board; with and without the timing offset,
-    beside Bluetooth and without it). The rear with `shifting_leader.conf` sends its `0x22`
-    beacon every 250.00 ms, and the front, until it follows every slot, listens every
-    249.94 ms. When the front finds the rear by a beacon 0.5 to 5.5 ms after a `0x22` frame,
-    each later one it waits for meets the next `0x22` frame, which has the radio: it hears
-    nothing for 2 s, and most of those presses are gone after 1 s. Beside
-    Bluetooth 1.5 % of the presses from standby were lost without the offset and 1.9 % with
-    it (79 and 99 of 5233): with it the front found the rear in such a place more often. To
-    try: the front follows every slot as soon as it finds the rear awake, or the rear moves
-    its `0x22` slot away from the beacon it keeps. On the bench: 200 presses from standby
-    with and without `shifting_leader.conf`.
+  - **A press out of standby was lost behind the rear's own Shifting beacon: changed
+    2026-12-26, bench open.** The rear now wakes with the command in its first slot, and
+    keeps the same slots in every standby
+    ([shifting 5.1.1](docs/radiant-shifting.md#511-a-member-that-beacons-and-follows-its-own-slots)).
+    Lost presses in simulation, without frame loss: 89 to 0 of 11394 beside Bluetooth,
+    31 to 0 without it, with and without the timing offset. Two things not examined: a
+    front without Bluetooth listened 0.5 s longer in all as it first joined, and the
+    `0x22` beacon now moves once at the start of a run in which nothing sleeps.
+    Beside Bluetooth the kept slot could be refused for up to 20 s; it now moves after
+    five refusals in a row. Open: connection intervals of 12.5 ms and less.
+    Seen in simulation only, before and after. On the bench: 200 presses from standby
+    with and without `shifting_leader.conf`, and a display on each `0x22` beacon.
   - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
     2026-12-20 to 12-22. The raw files are untracked, in
     `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that worktree.**
@@ -1580,6 +1580,13 @@ so the RadiANT command link matters as much.
 - [ ] **The gear changer's trim is lost at a restart** (read, 2026-12-26): `TRIM` sets parameter 18 in RAM
   only, and a stored parameter 18 does not become the trim, so it can differ from page 2. Decide whether
   a rider's trim should survive a restart, then fix both halves together.
+- [ ] **A lever can take a gear changer's tag packet for page 48** (simulation, 2026-12-26): it overhears the
+  front's answer to the rear, and a tag that begins with `0x30` (1 in 256) reads as a session page. Seen in 1 of 122
+  logs; the lever recovered in 0.13 s and the press ran. Find where the lever could tell them apart
+  (`rm_link_hear()` in `apps/remote/src/rm_link.c`, not traced yet).
+- [ ] **A Bluetooth lever's join has no end of its own** (review of 2026-12-26, read only): a component it is
+  bonded with that refuses a join write every time gets it again each tick, as long as the link lasts, and
+  the lever listens at every connection event meanwhile. Give the join a limit, as other waits have.
 - [ ] **Long presses, small gaps** (review of 2026-12-26): over Bluetooth a press that is taken and is
   *blocked* or *failed* later shows no light, and one answered after its 1 s age shows the failure light
   though it may have run. A lever with `REMOTE_KEEPALIVE_MS` above 150 does not get the rule for holds

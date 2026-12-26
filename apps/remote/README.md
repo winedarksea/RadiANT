@@ -242,7 +242,9 @@ a miss (owner ruling 28): an INPUT missed is dropped and never written
 again (ruling 23, the rider taps again), and the next input goes at once;
 a join record or Request Control missed goes again unchanged. Two misses
 in a row reset the link; any response clears the count, and so does a new
-link (docs/radiant-shifting.md 3.4 rule 7). `rm status` prints the misses
+link (docs/radiant-shifting.md 3.4 rule 7). The lever sleeps through up to 30
+connection events, and listens at every one while an answer is awaited
+(`listen_apply()`; with a controller other than Nordic's the latency is 5 instead). `rm status` prints the misses
 (`missed`), the INPUTs dropped that way or with a link (`unknown`) and the
 resets. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
 component's core and the service's BLE binding); `src/main_ble.c` is the

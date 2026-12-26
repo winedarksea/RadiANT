@@ -68,6 +68,10 @@ static struct {
 	uint8_t last_press;      /* the press id of the last *pressed* written */
 	int pressed_of[4];       /* *pressed* writes per control id */
 	bool no_status;          /* the lever gets no Status record */
+	bool listening;          /* the lever listens at every event */
+	int listens;             /* io.listen() calls */
+	int sleep_ms;            /* else it hears an answer only this often */
+	int64_t heard;
 } air;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -130,12 +134,21 @@ static int io_persist(void *user, const struct rm_ble_record *r)
 	return 0;
 }
 
+static void io_listen(void *user, bool on)
+{
+	(void)user;
+	zassert_not_equal(on, air.listening, "asked for only on a change");
+	air.listening = on;
+	air.listens++;
+}
+
 static const struct rm_ble_io IO = {
 	.advertise = io_advertise,
 	.stop_advertising = io_stop,
 	.disconnect = io_disconnect,
 	.write_cp = io_write,
 	.persist = io_persist,
+	.listen = io_listen,
 };
 
 static void cut(void)
@@ -144,6 +157,7 @@ static void cut(void)
 	air.connected = false;
 	air.pending = false;
 	air.want_disconnect = false;
+	air.listening = false;  /* it was the link's */
 	rm_ble_disconnected(&b, now);
 }
 
@@ -184,6 +198,11 @@ static void step(void)
 			cut();
 		}
 	}
+	if (!air.listening && air.sleep_ms != 0 && now - air.heard < air.sleep_ms) {
+		rm_ble_tick(&b, now);   /* asleep: the answers wait at the component */
+		return;
+	}
+	air.heard = now;
 	while (radiant_ble_ecomp_pop(&e, &msg)) {
 		if (msg.link == LINK && msg.chr == RADIANT_BLE_ECOMP_CHR_STATUS &&
 		    air.connected && !air.no_status) {
@@ -1175,6 +1194,114 @@ ZTEST(rm_ble, test_two_misses_reset_link)
 	run(200);
 	zassert_equal(stub_state()->position, 1);
 	zassert_equal(b.q_n, 0u);
+}
+
+/* The lever listens at every event while an answer is awaited, and only then: from the
+ * connection to the end of the join, and from a press to its answer. */
+ZTEST(rm_ble, test_listens_while_an_answer_is_awaited)
+{
+	int listens;
+
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_ok(rm_ble_pair(&b, now));
+	run(200);
+	zassert_false(air.listening, "no link");
+	zassert_ok(connect());
+	rm_ble_tick(&b, now);
+	zassert_true(air.listening, "the join");
+	run(3000);
+	zassert_equal(b.state, RM_BLE_READY);
+	zassert_false(air.listening, "joined, nothing awaited");
+	zassert_equal(air.listens, 2);
+
+	air.hold = true;
+	for (int up = 0; up < 2; up++) {        /* pressed, then released */
+		zassert_ok(rm_ble_input(&b, now, 0, up == 0));
+		rm_ble_tick(&b, now);
+		zassert_true(air.listening, "written");
+		run(50);
+		zassert_true(air.listening, "no answer yet");
+		deliver_held(air.nheld);
+		rm_ble_tick(&b, now);
+		zassert_false(air.listening, "answered");
+	}
+	listens = air.listens;
+	run(1000);
+	zassert_equal(air.listens, listens, "nothing more to wait for");
+
+	/* the glue's own question */
+	b.listen_until = now + 100;
+	run(50);
+	zassert_true(air.listening);
+	run(100);
+	zassert_false(air.listening, "it does not wait for ever");
+}
+
+/* An answer that does not come: the lever sleeps again after the miss, unless more is
+ * queued. The reset's new link is told afresh. */
+ZTEST(rm_ble, test_listens_again_on_a_new_link)
+{
+	pair();
+	step();
+	zassert_false(air.listening);
+	b.keepalive_ms = 100000u;
+	air.lose_responses = 2;
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(350);
+	zassert_equal(b.n.missed, 1u);
+	zassert_false(air.listening, "given up");
+	zassert_ok(rm_ble_input(&b, now, 3, true));
+	step();
+	zassert_true(air.listening);
+	zassert_ok(rm_ble_input(&b, now, 0, true));     /* waits behind it */
+	run(400);
+	zassert_equal(b.n.resets, 1u);
+	zassert_false(air.connected);
+	zassert_false(air.listening);
+	zassert_true(air.advertising, "the press left asks for the link");
+	zassert_ok(connect());
+	rm_ble_tick(&b, now);
+	zassert_true(air.listening, "the new link starts with its latency");
+	run(300);
+	zassert_equal(b.state, RM_BLE_READY);
+	zassert_false(air.listening);
+
+	/* lost while it listens, and nothing waits */
+	air.hold = true;
+	zassert_ok(rm_ble_input(&b, now, 1, true));
+	step();
+	zassert_true(air.listening);
+	cut();
+	rm_ble_tick(&b, now);
+	zassert_false(b.listening);
+	zassert_false(air.listening);
+}
+
+/* A sleeping lever hears an answer 460 ms late (31 events of 15 ms), past RM_RETRY_MS:
+ * the presses must miss nothing all the same. */
+ZTEST(rm_ble, test_sleep_does_not_cost_an_answer)
+{
+	pair();
+	step();
+	air.sleep_ms = 460;
+	for (int i = 0; i < 20; i++) {
+		zassert_ok(tap((uint8_t)(i & 1)));
+		run(170 + 30 * i);
+	}
+	zassert_equal(b.n.missed, 0u, "missed %u", b.n.missed);
+	zassert_equal(b.n.resets, 0u);
+	zassert_equal(air.inputs, 40);
+}
+
+/* The setting left out, as a controller without it: the lever works. */
+ZTEST(rm_ble, test_no_listen_callback)
+{
+	b.io.listen = NULL;
+	pair();
+	zassert_ok(tap(0));
+	zassert_equal(stub_state()->position, 1);
+	zassert_equal(b.n.missed, 0u);
 }
 
 /* A response lost outright (the component never sent it), not late: the

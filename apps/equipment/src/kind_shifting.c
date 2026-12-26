@@ -1541,8 +1541,8 @@ bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
 	bool have;
 
-	if (eq_lock()->every > 1u) {
-		eq_fwd_primary_standby(&fwd, now); /* this slot is a kept one */
+	if (eq_glue_kept(eq_lock(), now)) {
+		eq_fwd_primary_standby(&fwd, now);
 	}
 	eq_unlock();
 	if (IS_ENABLED(CONFIG_EQUIPMENT_SHIFTING_RELAY)) {
@@ -3288,6 +3288,12 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 
 static void ant_opened(void)
 {
+#if defined(FWD_PRIMARY)
+	/* the member listens to the standby beacon, and the 0x22 leader keeps
+	 * clear of it: the same slots each time */
+	eq_lock()->keeps_slot = true;
+	eq_unlock();
+#endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
 	/* the primary's commands come on its own channel */
 	eq_lock()->coordinator_elsewhere = true;
