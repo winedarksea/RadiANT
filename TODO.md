@@ -1547,6 +1547,13 @@ so the RadiANT command link matters as much.
   ended it on the test rig: 0 of 1529 presses lost against 26 of 1530
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
   adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26, and the bench with the real gear changers and lever is pending.
+- [ ] **A master without the timing offset runs its grid 251 ppm short** at 273 counts, about 2 us a
+  slot, on a stick's receive clock
+  ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). 36 ppm of that is arithmetic: the
+  period is rounded to 8331 us, with the offset too. The rest seems to come from setting the next slot
+  from the last transmit's own time. A channel with the offset does not do that (-11 ppm in the same
+  run), so the awake gear changer avoids it. A slave tracks either. At slower rates the same 2 us would be a
+  smaller share: under 10 ppm at 4 Hz. Open: find the 2 us for a plain master at 120 Hz.
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
