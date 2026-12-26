@@ -62,6 +62,10 @@ int app_board_command(const char *line)
 	if (line[0] == 'R' && line[1] == '\0') {
 		ch572_reset();
 	}
+	if (line[0] == 'C') { /* by itself: after a long status it does not fit */
+		app_board_status();
+		return 1;
+	}
 #if defined(CH572_PROFILE)
 	if (line[0] == 'P') {
 		ch572_profile_print();

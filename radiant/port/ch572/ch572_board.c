@@ -42,8 +42,10 @@ static uint8_t start_keep;
 #define MISC_PLL ((5u << 3) | (5u << 6) | (3u << 25))
 
 /* The crystal and the PLL are both on after any reset (R8_HFCK_PWR_CTRL is
- * 0x14). In SRAM, because the flash's own timing changes on the way. */
-static void __attribute__((noinline, section(".highcode.clock"))) clock_100mhz(void)
+ * 0x14). Runs from SRAM, because the flash's own timing changes on the way: from
+ * the stack, where clock_start() copies it, since it runs once. It therefore
+ * calls nothing and reads no table. */
+static void __attribute__((noinline, used, section(".ramonce"))) clock_100mhz(void)
 {
 	sys_safe_access_enable();
 	R8_HFCK_PWR_CTRL |= RB_CLK_PLL_PON | RB_CLK_XT32M_PON;
@@ -55,6 +57,20 @@ static void __attribute__((noinline, section(".highcode.clock"))) clock_100mhz(v
 	R8_CLK_SYS_CFG = CLK_PLL_OVER_6;
 	R32_MISC_CTRL |= MISC_PLL;
 	sys_safe_access_disable();
+}
+
+extern const uint32_t _ramonce_start[], _ramonce_end[];
+
+static void __attribute__((noinline)) clock_start(void)
+{
+	uint32_t code[64]; /* ch572.ld checks the size */
+	uint32_t at = (uint32_t)code + ((uint32_t)clock_100mhz - (uint32_t)_ramonce_start);
+
+	for (uint32_t i = 0u; &_ramonce_start[i] < _ramonce_end; i++) {
+		((volatile uint32_t *)code)[i] = _ramonce_start[i];
+	}
+	__asm volatile("fence.i" : : : "memory");
+	((void (*)(void))at)();
 }
 
 /* ── Time: SysTick free-running at HCLK, 32 bits, extended here ───────── */
@@ -215,7 +231,7 @@ void ch572_board_init(void)
 	start_cause = R8_RESET_STATUS & RB_RESET_FLAG;
 	/* The debug port shares its pins with USB and is on after a reset. */
 	R16_PIN_ALTERNATE &= (uint16_t)~RB_PIN_DEBUG_EN;
-	clock_100mhz();
+	clock_start();
 	timebase_start();
 	if (fault.magic == FAULT_MAGIC) {
 		last_fault = fault;

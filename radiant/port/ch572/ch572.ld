@@ -23,6 +23,11 @@ SECTIONS
 		KEEP(*(.init))
 		KEEP(*(.init.pad))
 		*(.text .text.*)
+		. = ALIGN(4);
+		_ramonce_start = .;
+		*(.ramonce)
+		. = ALIGN(4);
+		_ramonce_end = .;
 		*libCH57xRF.a:rf_ip.o(.highcode)
 		*(.rodata .rodata.*)
 		*(.srodata .srodata.*)
@@ -74,6 +79,7 @@ SECTIONS
 }
 
 ASSERT(ORIGIN(RAM) == ADDR(.ramcode), "the interrupt table is not at the start of SRAM")
+ASSERT(_ramonce_end - _ramonce_start <= 256, "ch572_board.c copies 256 bytes")
 /* An image that has measured its own (ch572_stack_unused()) may ask for less. */
 ASSERT(_stack_top - _stack_low >= (DEFINED(CH572_STACK_MIN) ? CH572_STACK_MIN : 2048),
        "too little SRAM left for the stack")

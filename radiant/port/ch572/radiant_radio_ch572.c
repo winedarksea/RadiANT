@@ -180,16 +180,15 @@ void LLE_IRQHandler(void)
 	ch572_in_isr = 0u;
 }
 
-static FAST void radio_event(rfRole_States_t sta, uint8_t id)
-{
+/* Beside BLE it runs from flash, as the engine does (RS_FAST), for the SRAM. */
 #if defined(CH572_RADIO_GUEST)
-	if (ch572_guest_event((uint32_t)sta, SysTick->CNT)) {
-		return;
-	}
+#define OWN __attribute__((noinline))
+#else
+#define OWN FAST
 #endif
-	radiant_time_t now = radiant_radio_now();
 
-	(void)id;
+static OWN void own_event(rfRole_States_t sta, radiant_time_t now)
+{
 	/* A frame of ours may have a listen planned right behind it. */
 	rest_due = (sta & RF_STATE_TX_FINISH) == 0u;
 	/* Only what fits the operation that is on counts (see rest()). */
@@ -247,6 +246,17 @@ static FAST void radio_event(rfRole_States_t sta, uint8_t id)
 	} else {
 		ch572_radio_seen.other++;
 	}
+}
+
+static FAST void radio_event(rfRole_States_t sta, uint8_t id)
+{
+	(void)id;
+#if defined(CH572_RADIO_GUEST)
+	if (ch572_guest_event((uint32_t)sta, SysTick->CNT)) {
+		return;
+	}
+#endif
+	own_event(sta, radiant_radio_now());
 }
 
 /* ── Settings ─────────────────────────────────────────────────────────── */

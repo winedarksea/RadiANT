@@ -129,7 +129,8 @@ CRC is ours, in software.
   slave's request, which comes 2190 us after our frame, lands in the middle of
   the window for it. Only their sum can be seen that way.
 - **Memory.** 1.6 KB of the library's 3.1 KB of SRAM code (`rf_ip.o`) runs from
-  flash instead. That adds a constant 18 us to a start.
+  flash instead. That adds a constant 18 us to a start. The code that starts the
+  100 MHz clock must run from SRAM once; it is copied to the stack for that.
 - **Speed.** Handling a request takes about 0.9 ms, from flash. With the C
   library's `memcpy` and `memset` in flash too it took 0.25 ms longer. About 0.4 ms
   is left before the answer in the light, 0.5 ms in the sensor.
@@ -174,6 +175,9 @@ What sharing the radio takes:
 - Give a BLE receive 264 bytes of buffer, whatever `rxMaxLen` says.
 - Keep all of the library's fast code in SRAM (`CH572_RF_IN_SRAM`): an answer is
   due 150 us after a packet.
+- Watch the stack: it is what SRAM is left, 1.6 KB. The deepest case is a radio
+  interrupt while the main loop plans a message. With both radios commanded at
+  once 492 bytes were never used. `C` on the console prints the figure.
 - Stop the radio at the end of an event, and accept a packet only near its
   planned time. Noise can arrive as a packet, and the schedule would follow it.
 
