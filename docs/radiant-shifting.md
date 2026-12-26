@@ -242,7 +242,7 @@ not ask for, or lose one the rider did.
    until the session changes. The one-frame RadiANT form carries only 2 bits
    of the id. There a *released* with the newest press's bits is that
    press's own, late, and moves nothing, so a tap whose *pressed* was lost
-   right after exactly 3 wholly unheard presses is lost (coordinator's
+   right after exactly 3 presses not accepted either is lost (coordinator's
    correction 2026-12-26, actuator section 14.4).
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower

@@ -1871,9 +1871,13 @@ is one 8-byte frame in a beacon's reply slot.
   second press of a double. Until this correction that *released* was read
   as 4 ahead of P, so as a press never seen, and one press shifted twice.
   Read as P it is a used id: answered, counted, moves nothing. The price: a
-  tap whose *pressed* was lost right after exactly 3 presses (or 7, 11, ...)
-  of that control of which nothing was heard is lost too. If its *pressed*
-  is heard, it acts as always. *Held* moves nothing in either reading, since
+  tap whose *pressed* was lost is lost too when exactly 3 presses (or 7, 11,
+  ...) of that control before it were not accepted either: nothing of them
+  was heard, or only messages past their maximum age. The lever is answered
+  *already there*, so it does not learn of it. If its *pressed* is accepted,
+  the press acts as always. In a simulation of 59,879 presses at 0-20 % loss
+  the old reading ran 758 of them twice, this one none, and 9 *released*
+  frames met the price. *Held* moves nothing in either reading, since
   it only renews an open press; it takes P so that its procedure names the
   press it belongs to.
 - **The age code stands for two burst fields.** On *pressed* and *held*

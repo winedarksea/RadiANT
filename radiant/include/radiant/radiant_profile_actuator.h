@@ -367,7 +367,7 @@ bool radiant_act_press_is_new(uint8_t q, bool have_p, uint8_t p);
  * press when its bits match, else P itself when P's match, else the id 1-3
  * ahead of P. So a *released* that comes after its gesture ended is not taken
  * for a new press, which would act twice; a tap whose *pressed* was lost right
- * after exactly 3 wholly unheard presses (or 7, 11, ...) is lost instead. With
+ * after exactly 3 presses not accepted either (or 7, 11, ...) is lost. With
  * no P (a new session) the id is the 2 bits themselves. */
 uint8_t radiant_act_ri_press_id(uint8_t low2, uint8_t action, bool have_p,
 				uint8_t p, bool have_open, uint8_t open_press);
