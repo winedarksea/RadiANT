@@ -220,6 +220,8 @@ struct rm_counts {
 struct rm_link {
 	enum rm_state state;
 	struct rm_pairing p;
+	uint8_t stored_have;     /* have_session and session_id, as last stored */
+	uint32_t stored_session;
 	struct radiant_act_ctl ctl;
 	bool ctl_ready;
 #if defined(CONFIG_RADIANT_SEC_X25519)

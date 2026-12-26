@@ -67,6 +67,8 @@ static int write_record(struct rm_link *l, const struct rm_pairing *p)
 
 	if (rc == 0) {
 		l->blank_tries = 0u;    /* the old record is gone */
+		l->stored_have = p->have_session;
+		l->stored_session = p->session_id;
 	}
 	return rc;
 }
@@ -814,6 +816,8 @@ void rm_link_init(struct rm_link *l, const struct rm_io *io,
 	memset(l->known, (uint8_t)-RM_KNOWN_FAR, sizeof(l->known)); /* nothing, yet */
 	if (restored != NULL && restored->version == RM_PAIRING_VERSION && restored->valid) {
 		l->p = *restored;
+		l->stored_have = l->p.have_session;
+		l->stored_session = l->p.session_id;
 		ctl_start(l);
 		l->state = RM_READY;
 		l->described = true;
@@ -1146,7 +1150,7 @@ static void joined(struct rm_link *l)
 	l->state = RM_READY;
 	l->p.version = RM_PAIRING_VERSION;
 	l->p.valid = 1u;
-	if (persist(l) != 0 && first) {
+	if (first && persist(l) != 0) {
 		/* it would be gone after a reboot, and the one it replaces, if any,
 		 * back: that one stays, and this one goes */
 		l->p.valid = 0u;
@@ -1322,9 +1326,6 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		    (!l->p.have_session || p48.session_id != l->p.session_id)) {
 			l->p.have_session = 1u;
 			l->p.session_id = p48.session_id;
-			if (l->p.valid) {
-				(void)persist(l);
-			}
 			n_remake = drop_old_session(l, remake);
 			known_from_here(l, remake, n_remake);
 			if (l->state == RM_JOINING) {
@@ -1372,6 +1373,12 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 		(void)radiant_act_ctl_result(&l->ctl, counter, &state, &reason);
 		l->n.results++;
 		l->unheard = false; /* it verifies what this session seals */
+		/* Stored now, not at page 48: anybody can send one of those, and each
+		 * would cost a flash write. */
+		if (l->p.valid && (l->stored_have != l->p.have_session ||
+				   l->stored_session != l->p.session_id)) {
+			(void)persist(l);
+		}
 		answer(l, counter, state, reason);
 		l->last_state = state;
 		l->last_reason = reason;

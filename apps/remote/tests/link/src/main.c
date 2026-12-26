@@ -1306,6 +1306,52 @@ ZTEST(rm_link, test_forged_page_48_is_left_again)
 	zassert_equal(stub_state()->position, 2);
 }
 
+/* A stranger's page 48s write nothing to flash, also when the component's own answers
+ * come between them. A session is stored once, when a tagged answer has confirmed it. */
+ZTEST(rm_link, test_forged_page_48_wears_no_flash)
+{
+	struct radiant_act_p48 p48 = { .kind = 0u };
+	struct rm_pairing saved;
+	uint8_t page[8];
+	uint32_t was;
+	int persists;
+
+	pair();
+	zassert_ok(press(0, 0));
+	was = g.core.session_id;
+	zassert_equal(air.stored.session_id, was);
+	persists = air.persists;
+	for (uint32_t i = 1; i <= 20u; i++) {
+		p48.session_id = was ^ (i << 8);
+		radiant_act_p48_encode(&p48, page);
+		rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+		p48.session_id = was;
+		radiant_act_p48_encode(&p48, page);
+		rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+		periods(8);
+	}
+	zassert_true(l.ctl.confirmed, "answers came");
+	zassert_equal(l.ctl.session_id, was);
+	zassert_equal(air.persists, persists, "%d writes", air.persists - persists);
+
+	/* the component starts again, and so does the lever before any answer */
+	component_reboot();
+	p48.session_id = g.core.session_id;
+	radiant_act_p48_encode(&p48, page);
+	rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+	zassert_equal(l.ctl.session_id, g.core.session_id);
+	zassert_equal(air.persists, persists);
+	zassert_equal(air.stored.session_id, was);
+	saved = air.stored;
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, &saved);
+	rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "the first press runs");
+	periods(8);
+	zassert_equal(air.stored.session_id, g.core.session_id);
+	zassert_true(air.persists <= persists + 2, "the counter block, and the session");
+}
+
 /* Review of 26189c71: the join behind a restart is refused while an input
  * waits for its answer. Nothing asks in that state, so nothing may keep the
  * channel wanted either: it stayed open until the remote was reset. */
