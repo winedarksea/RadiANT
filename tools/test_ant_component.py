@@ -538,6 +538,46 @@ class RotationTests(unittest.TestCase):
         self.assertTrue(all(t is not None for t in out))
 
 
+class PowerOnAwakeTests(unittest.TestCase):
+    """radiant-shifting.md 5.1: awake 5 minutes from power-on, 30 from an
+    accepted command (owner decision 2026-12-26)."""
+    POWER_ON_MS = 5 * 60 * 1000
+    WAKE_MS = 30 * 60 * 1000
+
+    def _ends_after(self, c, ms):
+        c.clock.advance(ms - 1)
+        self.assertFalse(c.standby)
+        c.clock.advance(1)
+        self.assertTrue(c.standby)
+
+    def test_no_command_ends_in_standby(self):
+        c = make("gear_changer")
+        self.assertTrue(all(c.radiant_slot() for _ in range(60)))
+        self._ends_after(c, self.POWER_ON_MS)
+        out = [c.radiant_slot() for _ in range(60)]
+        self.assertEqual(sum(1 for t in out if t is not None), 2)
+        c.power_loss()
+        self._ends_after(c, self.POWER_ON_MS)
+
+    def test_a_command_has_its_30_minutes(self):
+        c = make("gear_changer", gear_count=11, gear=4)
+        c.clock.advance(60000)
+        r = radiant(c)
+        run(c, r, dict(opcode=A.OP_GC_SET_GEAR, gear=5))
+        start = c.awake_until - self.WAKE_MS
+        self.assertGreaterEqual(start, 60000)
+        self._ends_after(c, c.awake_until - c.now)
+        c.wake()
+        self._ends_after(c, self.WAKE_MS)
+
+    def test_a_window_at_the_end_of_the_power_on_time(self):
+        c = make("gear_changer")
+        c.clock.advance(self.POWER_ON_MS - 1000)
+        c.open_window()
+        c.clock.advance(2000)
+        self.assertFalse(c.standby)
+
+
 class SleepPowerTests(unittest.TestCase):
     def test_session_through_sleep_and_power_loss(self):
         c = make("aero")

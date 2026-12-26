@@ -388,6 +388,26 @@ ZTEST(eq_glue, test_standby_grid_thins)
 	zassert_equal(eq_glue_every(&g), 1);
 }
 
+/* The radio's rate from power-on with no command at all: every slot for five
+ * minutes, then one in 30, until a window or a command. */
+ZTEST(eq_glue, test_no_command_after_power_on_thins)
+{
+	int64_t t0;
+
+	start(RADIANT_ACT_PERIOD_STANDBY, 0);
+	t0 = now;
+	while (now < t0 + 5 * 60 * 1000) {
+		zassert_equal(eq_glue_every(&g), 1u, "at %d ms", (int)(now - t0));
+		(void)slot(8);
+	}
+	zassert_equal(eq_glue_every(&g), EQ_GRID_EVERY);
+	eq_glue_set_every(&g, EQ_GRID_EVERY);
+	zassert_true(slot(250));
+	zassert_ok(radiant_act_open_window(&g.core, now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	zassert_equal(eq_glue_every(&g), 1u);
+}
+
 /* A slot that carries the kind's own page (a forwarded part) or burst runs the
  * clock only, not the core's slot (main.c). The core's count of the grid falls
  * behind by those slots, whole steps of 30 on the thinned grid, and any number

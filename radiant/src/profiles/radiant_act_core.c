@@ -857,6 +857,15 @@ static void keep_awake(struct radiant_act_core *c)
 	c->quiet_from = c->now + RADIANT_ACT_QUIET_FAST_MS;
 }
 
+/* From power-on: a component that is never given a command, in its box or
+ * unpaired on a parked bike, must not beacon at the fast rate for ever. */
+static void awake_from_power_on(struct radiant_act_core *c)
+{
+	c->awake_until = c->now + (c->cfg.power_on_awake_ms != 0u
+					   ? (int64_t)c->cfg.power_on_awake_ms
+					   : RADIANT_ACT_POWER_ON_AWAKE_MS);
+}
+
 void radiant_act_set_quiet(struct radiant_act_core *c, radiant_act_ms_t now,
 			   bool quiet)
 {
@@ -5789,7 +5798,7 @@ bool radiant_act_standby(struct radiant_act_core *c)
 	if (c->quiet && c->now >= c->quiet_from && c->motion == NO_PROC) {
 		return true;
 	}
-	return c->awake_until != NEVER && c->now >= c->awake_until;
+	return c->now >= c->awake_until;
 }
 
 /* What ends the step of the page held before its 30 slots are over. */
@@ -6326,6 +6335,7 @@ void radiant_act_power_loss(struct radiant_act_core *c, radiant_act_ms_t now,
 		c->window_until = NEVER;
 	}
 	s28_power_lost(c);
+	awake_from_power_on(c);
 	c->mode = ST(MODE_MANUAL);
 	c->override = false;
 	c->at_fallback = false;
@@ -6424,7 +6434,7 @@ int radiant_act_core_init(struct radiant_act_core *c,
 	c->primary_slot = 0xFF;
 	c->window = RADIANT_ACT_WINDOW_CLOSED;
 	c->window_until = NEVER;
-	c->awake_until = NEVER;
+	awake_from_power_on(c);
 	c->last_rider_heard = now;
 	comm_loss_power_up(c);
 	radiant_act_rate_reset(&c->rate);

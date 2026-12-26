@@ -1533,7 +1533,7 @@ provisioning rule of [profile-registry.md](profile-registry.md)).
 
 | Kind | Device type | Period, counts | Notes |
 |---|---|---|---|
-| 1 Dropper | `0x73` | 273 awake; every 30th slot (8190) in standby | The gear changer's grid ([radiant-shifting.md](radiant-shifting.md) section 5.1): awake after an accepted input for the time in its declaration 17. Observers open at 8190 |
+| 1 Dropper | `0x73` | 273 awake; every 30th slot (8190) in standby | The gear changer's grid ([radiant-shifting.md](radiant-shifting.md) section 5.1): awake for 5 minutes from power-on, and after an accepted input for the time in its declaration 17. Observers open at 8190 |
 | 2 Suspension | `0x74` | 273 / 8190, as the dropper | |
 | 3 Brake | `0x63` | 4096 (8 Hz) | An edge waits at most one period (125 ms) |
 | 4 Aero element | `0x64` | 4096 (8 Hz) | Class C needs 8 Hz |

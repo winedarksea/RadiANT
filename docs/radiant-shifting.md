@@ -1263,7 +1263,7 @@ rate is the press latency (section 8):
 
 | State | Period | When |
 |---|---|---|
-| Awake | 273 counts (120 Hz) | From power-on, and for the awake time after the last accepted input or command |
+| Awake | 273 counts (120 Hz) | For 5 minutes from power-on (owner decision 2026-12-26), and for the awake time, 30 minutes, after the last accepted input, command or other wake source |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
 | Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel (1 s when it removed its own controller, 0.3 s once an answer to the primary was acknowledged), during a pairing window with room or a key exchange and until the primary has its role, at most 30 s after the exchange, and 10 s when it went silent (section 5.1.1; 2026-12-22, for the owner to confirm) |
 
@@ -1305,6 +1305,12 @@ rate is the press latency (section 8):
   takes *completed* for any try of the same session, and for Set Controller
   Role also *rejected: not permitted*, which means that the slot has the role
   already. Any other refusal counts only for the newest try.
+- **Power-on alone gives 5 minutes, not 30.** Until 2026-12-26 it had no end, so
+  a gear changer that never got a command, in its box or on a parked bike,
+  beaconed at 120 Hz for ever. An open pairing window or a key exchange still gets every slot,
+  and gives the 30 minutes from its start. A lever paired before a restart is heard
+  in standby too. The time is the maker's (`power_on_awake_ms`) and is not
+  declared: declaration 17 has only the time after a wake source.
 - **The awake time is longer than the longest input age** (section 8). A
   primary must not go back to standby while it is still forwarding a shift.
 - **The page rotation moves on once every 30 slots**, and the slots between
@@ -2058,6 +2064,8 @@ with the press id, and no *held* before its *pressed* is answered; send
 its control description when it pairs; and keep a press alive for at least
 four of the gear changer's standby beacons (section 8), and no longer than
 its maximum age.
+
+The manual of a gear changer says: after a battery change, press until it shifts.
 
 Simulated reference devices, each on both radios, with scenario traces as
 in future-components section 6:

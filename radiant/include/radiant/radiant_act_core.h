@@ -568,6 +568,7 @@ struct radiant_act_config {
 	uint16_t relative_kind_ops;/* bit n: 0x10 + n repeats by sequence */
 	uint32_t observer_period;  /* counts; 0 from the kind */
 	uint32_t awake_ms;         /* 0: 30 min */
+	uint32_t power_on_awake_ms;/* 0: RADIANT_ACT_POWER_ON_AWAKE_MS */
 	uint16_t override_timeout_s;
 	/* section 28 */
 	bool x_auth;
@@ -855,6 +856,10 @@ bool radiant_act_pairing_busy(const struct radiant_act_core *c);
  * the state it wants as often as it likes.
  */
 #define RADIANT_ACT_QUIET_FAST_MS 2000
+/* The standby grid: how long a component is awake from power-on when nothing
+ * wakes it (owner decision 2026-12-26, radiant-shifting.md 5.1). An accepted
+ * command or a wake source gives it awake_ms from then on. */
+#define RADIANT_ACT_POWER_ON_AWAKE_MS (5 * 60 * 1000)
 void radiant_act_set_quiet(struct radiant_act_core *c, radiant_act_ms_t now,
 			   bool quiet);
 /*

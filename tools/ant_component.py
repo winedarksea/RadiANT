@@ -175,6 +175,7 @@ TRANSMISSION_TYPE = 0x05
 PERIOD_AWAKE = 273
 PERIOD_STANDBY = 8190
 STANDBY_EVERY = 30
+POWER_ON_AWAKE_MS = 5 * 60 * 1000.0
 CHANNEL_PERIODS = {
     KIND_DROPPER: PERIOD_AWAKE, KIND_SUSPENSION: PERIOD_AWAKE,
     KIND_GEAR_CHANGER: PERIOD_AWAKE, KIND_BRAKE: 4096, KIND_AERO: 4096,
@@ -3216,7 +3217,7 @@ class Component:
         self.held_frame = None
         self.held_m = None
         self.sent_page1 = None
-        self.awake_until = None
+        self.awake_until = self.now + self.power_on_awake_ms()
         self.asleep = False
         self.window = WINDOW_CLOSED
         self.window_until = None
@@ -3357,6 +3358,7 @@ class Component:
             self.window = WINDOW_CLOSED     # a window is RAM: it ends unseen
             self.window_until = None
         self.s28.power_lost(self)
+        self.awake_until = self.now + self.power_on_awake_ms()
         self.mode = MODE_MANUAL
         self.override = None
         self.at_fallback = False
@@ -3381,6 +3383,10 @@ class Component:
 
     def awake_ms(self):
         return 30 * 60 * 1000.0
+
+    def power_on_awake_ms(self):
+        """Awake from power-on when nothing wakes it (radiant-shifting.md 5.1)."""
+        return POWER_ON_AWAKE_MS
 
     # ------------------------------------------------------------------
     # Activity state (12.9)
@@ -5657,7 +5663,7 @@ class Component:
     def standby(self):
         if self.s28.keeps_awake(self):
             return False
-        return self.awake_until is not None and self.now >= self.awake_until
+        return self.now >= self.awake_until
 
     def page60_over(self):
         """What page 60 carries has changed (the window ended, its result is
