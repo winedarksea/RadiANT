@@ -18,14 +18,19 @@ twelve blocks, a little over an hour with the changes. A block is refused when a
 does not run the code that `--code` names. One that broke off is left out by `judge`, and
 is made again before the next.
 
+`--code quiet` is the new code with CONFIG_REMOTE_QUIET_LEVER (off as shipped). It takes the
+place of `new` in the order, in a file of its own with its own `old` blocks.
+
 The limits were fixed before the first run (below, LIMITS). `judge` exits with 0 when all
-are met, 1 when one is not, and 2 when too little was measured to say."""
+are met, 1 when one is not, 2 when too little was measured to say, and 3 when no limit is
+broken but the bench did not show that the new code loses fewer presses."""
 
 from __future__ import annotations
 
 import argparse
 import itertools
 import json
+import math
 import random
 import re
 import sys
@@ -41,24 +46,54 @@ LONE = 150             # presses of each lever alone, of each code
 BLOCK_LONE = 25
 PAIR_S = 1800          # the two blocks of a pair start within this time
 MAX_INVALID = 0.05     # of the pairs, and of the lone presses, of each code
-LONE_MS = 1.0          # the margin
+LONE_MS = 1.0          # the margin of limit 4
 LONE_P = 0.05          # ... and how rare the difference must be without any cause
 BEACON_MS = 8.33       # awake. A lever can only be late by whole beacons
+FEWER_P = 0.05         # limit 1: how rare so many fewer lost presses must be by chance
+MORE_P = 0.01          # ... and so many more
+FALSE_SIGNS = 0.02     # limit 5, of the presses that ran
+LATE = 0.05            # limits 6 and 7, of the presses that ran
+PAIR_LATE_MS = 150.0   # limit 6, after the P95 of the old code's lone presses that lost
+LONE_LATE_MS = 50.0    # no frame; limit 7, after the same
+RETRY_BEACONS = 2      # ... and for each lost frame: slot 1 lets one beacon pass by design
+MORE_FRAMES = 0.10     # limit 7: so many more of the lone presses may lose a frame
 LIMITS = [
-    "fewer presses lost with the new code than with the old",
+    "fewer presses lost with the new code than with the old, by more than chance",
     "no press runs twice with the new code",
     "every press that did not run is shown by its lever (new code)",
     "a lone press that lost no frame is no slower: no P50 or P95 of a lever over 1 ms above "
     "the old code by more than chance",
+    "at most 2 % of the presses that ran are shown as failed (new code; pairs, and lone)",
+    "at most 5 % of the pair presses of a lever run over 150 ms later than 95 % of its lone "
+    "presses, or without a time (new code)",
+    "a lone press pays for a lost frame with its retry only: at most 5 % run over 50 ms + 2 "
+    "beacons a lost frame late, and at most 10 points more of them lose one than with the old",
 ]
-# The last limit. The time of a press depends on where in a beacon it falls, so the P50 and
-# P95 of two equal codes differ by more than 1 ms in most runs: a bare 1 ms fails nearly
-# always. So it must also be more than chance: the four differences are taken in each of the
-# six pairs of neighbouring blocks, the mean of each over its spread, and the largest of the
-# four must be rare among the 64 ways to swap the names old and new inside the pairs: at
-# most 5 % of the ways may give as much. `simulate` shows what that catches.
-# A lone press that lost a frame is left out and only printed: the new code waits for one
-# beacon more by design (slot 1), and in a room that loses 5 % that is the P95.
+# Limits 1 to 4 are the plan's. Changed since: 1 and 4 must be more than chance, and 5, 6
+# and 7 are new (review of 2026-12-26: a code that broke them passed).
+#
+# 1. Two equal codes that both lose 5 % passed "fewer lost" in half the runs. Now a run
+#    passes it when so few of the lost presses fall to the new code in at most 5 % of the ways
+#    to deal the rows out to the two codes; fails it when the new code loses more, in pairs or
+#    alone, and that comes in at most 1 % of the ways; and is NOT SHOWN in between. So it is
+#    when neither code loses a press: then the levers did not meet, or their signals differ,
+#    and the retry was not tested.
+# 4. The time of a press depends on where in a beacon it falls, so the P50 and P95 of two
+#    equal codes differ by more than 1 ms in most runs: a bare 1 ms fails nearly always. So it
+#    must also be more than chance: the four differences are taken in each of the six pairs of
+#    neighbouring blocks, the mean of each over its spread, and the largest of the four must
+#    be rare among the 64 ways to swap the names old and new inside the pairs.
+# 5. The rider who sees the sign presses again, and is one gear too far. The old code gives
+#    no sign of a press that a lever thinks delivered, so any such sign is a new fault. In simulation a
+#    lever that hears its answers shows 0 to 0.2 % of them, up to 10 % loss; levers that
+#    spoil each other's answers show 68 to 100 %. 2 % is 12 of 600: ten times the first,
+#    and below what a rider would notice as a pattern.
+# 6. The time is not compared with the old code's pairs, whose late presses are lost and have
+#    no time. When the gear changer hears only the stronger lever, the other press runs with
+#    its *released*, 80 ms later: with four retries of slot 1 that is under 150 ms.
+# 7. A lone press that lost a frame used to be left out: a code that lost frames could be as
+#    late as it liked. The room loses frames too, so 10 points more are allowed.
+# `simulate` shows how often each limit fails for good codes and for bad ones.
 
 SETTLE_S = 2.0         # after a press: a press is answered or given up by then
 LEVERS = ("a", "b")
@@ -94,6 +129,8 @@ def read_lever(text):
     out["code"] = "old" if m is None else "new" if m[4] is not None else "between"
     if out["code"] == "new":
         out.update(zip(ENDINGS, map(int, m.groups())))
+        if "quiet lever:" in text:
+            out["code"] = "quiet"
     return out
 
 
@@ -194,6 +231,62 @@ def clean_ms(rows, kind, code, lever):
             r[lever]["ms"] is not None and r[lever]["failed"] == 0]
 
 
+def chance_of_fewer(old, new):
+    """How often so few of the lost presses, or fewer, fall to the new code when the rows are
+    dealt out to the two codes at random. `old`, `new`: the presses lost in each row (0-2).
+    Both presses of a pair are often lost together, so rows are dealt and not presses."""
+    every = old + new
+    ones, twos = every.count(1), every.count(2)
+    none = len(every) - ones - twos
+
+    def ways(n, k):
+        return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+
+    total, p = ways(len(every), len(new)), 0.0
+    for two in range(min(twos, sum(new) // 2) + 1):
+        for one in range(min(ones, sum(new) - 2 * two) + 1):
+            rest = len(new) - one - two
+            if 0 <= rest <= none:
+                p += math.exp(ways(ones, one) + ways(twos, two) + ways(none, rest) - total)
+    return min(p, 1.0)
+
+
+def lost_rows(rows, kind, code):
+    return [sum(r[k]["ran"] == 0 for k in r["pressed"]) for r in rows
+            if r["row"] == kind and r["code"] == code and not r["invalid"]]
+
+
+def fewer_lost(rows):
+    """(PASS, FAIL or NOT SHOWN, the chance of so few with the new code in pairs)"""
+    pair = [lost_rows(rows, "pair", c) for c in ("old", "new")]
+    lone = [lost_rows(rows, "lone", c) for c in ("old", "new")]
+    p = chance_of_fewer(*pair)
+    if min(chance_of_fewer(new, old) for old, new in (pair, lone)) <= MORE_P:
+        return "FAIL", p
+    return ("PASS" if sum(pair[0]) and p <= FEWER_P else "NOT SHOWN"), p
+
+
+def late_presses(rows, kind, lever):
+    """(late, ran) with the new code. A press that ran and has no time is late."""
+    base = percentile(clean_ms(rows, "lone", "old", lever), 95)
+    late = ran = 0
+    for u in (r[lever] for r in rows if r["row"] == kind and r["code"] == "new" and
+              not r["invalid"] and lever in r["pressed"] and r[lever]["ran"]):
+        # at most the four tries that fit under PAIR_LATE_MS: `failed` counts the frames
+        # after the press too
+        room = PAIR_LATE_MS if kind == "pair" else (
+            LONE_LATE_MS + RETRY_BEACONS * BEACON_MS * min(u["failed"], 4))
+        ran += 1
+        late += u["ms"] is None or u["ms"] > base + room
+    return late, ran
+
+
+def frames_lost(rows, code):
+    """For each lone press, 1 when it lost a frame."""
+    return [int(r[r["pressed"]]["failed"] > 0) for r in rows if r["row"] == "lone" and
+            r["code"] == code and not r["invalid"]]
+
+
 def split(rows):
     """(blocks, what was left out). A block is what one `run` wrote, in the order of the
     file. One with fewer rows than BLOCK_PAIRS and BLOCK_LONE broke off and does not
@@ -279,7 +372,7 @@ def not_measured(rows, blocks):
                 out.append(f"{code}: {bad} of {len(mine)} {kind} rows are invalid")
         for lever in LEVERS:
             t = tally(rows, "lone", code, lever)
-            if t["timed"] < (1 - MAX_INVALID) * t["presses"] or t["presses"] < LONE * (
+            if t["timed"] < (1 - MAX_INVALID) * t["executed"] or t["presses"] < LONE * (
                     1 - MAX_INVALID):
                 out.append(f"{code}: lever {lever} has {t['timed']} timed lone presses")
     if not out:
@@ -293,7 +386,12 @@ def not_measured(rows, blocks):
 
 def judge(rows):
     """(exit code, lines)"""
+    codes = {r["code"] for r in rows}
+    if "quiet" in codes and "new" not in codes:
+        rows = [{**r, "code": "new" if r["code"] == "quiet" else r["code"]} for r in rows]
     blocks, lines = split(rows)
+    if "quiet" in codes and "new" not in codes:
+        lines.append("\"new\" is the new code with CONFIG_REMOTE_QUIET_LEVER")
     late = [r for r in rows if r["row"] == "late" and r["code"] == "new" and
             r["block"] in {b[0]["block"] for b in blocks}]
     rows = [r for b in blocks for r in b]
@@ -315,13 +413,40 @@ def judge(rows):
         return total("pair", code, "lost") / total("pair", code, "presses")
 
     is_slower, diff, chance = slower(lone_pairs(blocks))
-    met = [
-        rate("new") < rate("old"),
-        total("pair", "new", "doubled") + total("lone", "new", "doubled") + len(late) == 0,
-        total("pair", "new", "not_shown") + total("lone", "new", "not_shown") == 0,
-        not is_slower,
+    fewer, by_chance = fewer_lost(rows)
+    false = {kind: total(kind, "new", "shown_but_ran") / max(1, total(kind, "new", "executed"))
+             for kind in ("pair", "lone")}
+    late_by = {(kind, k): late_presses(rows, kind, k) for kind in ("pair", "lone")
+               for k in LEVERS}
+
+    def in_time(kind):
+        return all(n <= LATE * ran for (what, _), (n, ran) in late_by.items() if what == kind)
+
+    frames = [frames_lost(rows, c) for c in ("old", "new")]
+    share = [sum(f) / len(f) for f in frames]
+    more_frames = (share[1] - share[0] > MORE_FRAMES and
+                   chance_of_fewer(frames[1], frames[0]) <= MORE_P)
+
+    def met(ok):
+        return "PASS" if ok else "FAIL"
+
+    results = [
+        fewer,
+        met(total("pair", "new", "doubled") + total("lone", "new", "doubled") +
+            len(late) == 0),
+        met(total("pair", "new", "not_shown") + total("lone", "new", "not_shown") == 0),
+        met(not is_slower),
+        met(max(false.values()) <= FALSE_SIGNS),
+        met(in_time("pair")),
+        met(in_time("lone") and not more_frames),
     ]
-    lines += [f"{'PASS' if ok else 'FAIL'}: {what}" for ok, what in zip(met, LIMITS)]
+    lines += [f"{what}: {limit}" for what, limit in zip(results, LIMITS)]
+    lines.append(f"so few lost by chance: {by_chance:.1%}")
+    lines.append("ran and shown as failed: " +
+                 ", ".join(f"{kind} {x:.1%}" for kind, x in false.items()))
+    lines.append("late: " + ", ".join(f"{kind} {k} {n} of {ran}"
+                                      for (kind, k), (n, ran) in late_by.items()))
+    lines.append(f"lone presses that lost a frame: old {share[0]:.1%}, new {share[1]:.1%}")
     lines.append(f"lost: old {rate('old'):.1%}, new {rate('new'):.1%}")
     lines.append("lone and no frame lost, new less old: " +
                  ", ".join(f"{d:+.1f}" for d in diff) + " ms (a P50, P95, b P50, P95); "
@@ -332,7 +457,7 @@ def judge(rows):
     n = total("pair", "new", "unconfirmed")
     lines.append(f"unconfirmed with the new code: {n} of {total('pair', 'new', 'presses')} "
                  f"({n / total('pair', 'new', 'presses'):.1%})")
-    return (0 if all(met) else 1), lines
+    return (1 if "FAIL" in results else 3 if "NOT SHOWN" in results else 0), lines
 
 
 # ── The boards ───────────────────────────────────────────────────────────────
@@ -504,9 +629,11 @@ class FakeBench:
         n = self.n[k]
         text = ("inputs: presses {presses} frames {frames} failed {failed} expired {expired}; "
                 "commands 0").format(**n)
-        if self.code == "new":
+        if self.code != "old":
             text += ("\npresses: {confirmed} confirmed, {unconfirmed} unconfirmed, "
                      "{given_up} given up, {refused} refused").format(**n)
+        if self.code == "quiet":
+            text += "\nquiet lever: 0 answers left to others"
         return read_lever(text)
 
     def press(self, k):
@@ -541,36 +668,98 @@ def fake_rows(seed=1, blocks=BLOCKS, pairs=BLOCK_PAIRS, lone=BLOCK_LONE, old=Non
     return rows
 
 
-def simulate(rounds, seed=1):
-    """How often the last limit fails, on invented times: a press waits for the beacon, the
-    PC asks the gear changer every 4 ms, one press in 50 is held up by up to 0.2 s, and each
-    block has an offset of its own (0.5 ms rms). `late` is what the new code adds to every
-    press."""
-    rng = random.Random(seed)
-    n = len(BLOCKS) // 2
+def invented_rows(rng, old, new):
+    """The rows of a whole run, made without boards. A press waits for the beacon (or up to
+    `period` ms); a frame is lost with `loss`, and goes again on the next beacon, with the
+    new code of lever b one later; the PC asks the gear changer every 4 ms, one press in 50
+    is held up by up to 0.2 s, and each block has an offset of its own (0.5 ms rms). Half
+    the pairs meet: of all the pair presses `lost` do not run, of the lone ones `lone_lost`; the new
+    code sends it again, or, with `capture`, runs one of them with its *released*. Of the presses that ran,
+    `false` are shown as failed. `late`, `pair_late`: ms more for every press, and for those
+    of pairs; `slow_lone`: a share of the lone presses loses a frame and takes 750 ms more."""
+    rows = []
+    for n, code in enumerate(BLOCKS):
+        w = {"loss": 0.03, "lost": 0.0, "lone_lost": 0.0, "false": 0.0, "capture": False, "late": 0.0,
+             "late_levers": "ab", "pair_late": 0.0, "slow_lone": 0.0, "period": BEACON_MS,
+             **(old if code == "old" else new)}
+        off = rng.gauss(0, 0.5)
 
-    def times(period, late):
-        off = rng.gauss(0, 0.5) + late
-        ran_at = [40 + off + rng.uniform(0, period) +
-                  (rng.uniform(20, 200) if rng.random() < 0.02 else 0)
-                  for _ in range(BLOCK_LONE)]
-        return [round(4 * -(-t // 4) + rng.uniform(0, 0.2), 1) for t in ran_at]
+        def press(k, kind, meets, captured):
+            tries = 0
+            while tries < 100 and rng.random() < w["loss"]:
+                tries += 1
+            tries += meets and not captured
+            wait = RETRY_BEACONS if code == "new" and k == "b" else 1
+            ms = 40 + off + rng.uniform(0, w["period"]) + tries * wait * BEACON_MS
+            ms += 80 if captured else 0
+            ms += rng.uniform(20, 200) if rng.random() < 0.02 else 0
+            ms += w["late"] if k in w["late_levers"] else 0
+            ms += w["pair_late"] if kind == "pair" else 0
+            if kind == "lone" and rng.random() < w["slow_lone"]:
+                tries, ms = tries + 1, ms + 750
+            tries += sum(rng.random() < w["loss"] for _ in range(2))    # held, released
+            ran = rng.random() >= (2 * w["lost"] * meets if kind == "pair" else w["lone_lost"])
+            sign = code == "new" and (not ran or rng.random() < w["false"])
+            return {"ran": int(ran), "expired": 0, "failed": tries, "given_up": 0,
+                    "refused": 0, "unconfirmed": int(sign),
+                    "ms": round(4 * -(-ms // 4) + rng.uniform(0, 0.2), 1) if ran else None}
 
+        for kind, pressed, count in (("pair", "ab", BLOCK_PAIRS), ("lone", "a", BLOCK_LONE),
+                                     ("lone", "b", BLOCK_LONE)):
+            for _ in range(count):
+                meets = kind == "pair" and rng.random() < 0.5
+                weaker = rng.choice("ab") if meets and w["capture"] else None
+                rows.append({"block": 600 * n, "row": kind, "code": code, "pressed": pressed,
+                             "gap_ms": None, "invalid": None,
+                             **{k: press(k, kind, meets, k == weaker) for k in pressed}})
+    return rows
+
+
+PAIR_LOSS = {"lost": 0.15}
+CASES = [   # what, old, new, (the limit it breaks, or None)
+    ("good, no frame lost", {"lost": 0.15, "loss": 0}, {"loss": 0}, None),
+    ("good, 3 % of the frames lost", PAIR_LOSS, {}, None),
+    ("good, 10 % of the frames lost", {"lost": 0.15, "loss": 0.1}, {"loss": 0.1}, None),
+    ("good, 0.2 % shown and ran", PAIR_LOSS, {"false": 0.002}, None),
+    ("good, one lever stronger", PAIR_LOSS, {"capture": True}, None),
+    ("equal codes, 5 % of the presses lost", {"lost": 0.05}, {"lost": 0.05}, None),
+    ("neither loses a press", {}, {}, None),
+    ("the new code loses more, 5 % and 10 %", {"lost": 0.05}, {"lost": 0.1}, 0),
+    ("the new code loses 4 % of the lone presses", PAIR_LOSS, {"lone_lost": 0.04}, 0),
+    ("one beacon later on one lever", PAIR_LOSS, {"late": BEACON_MS, "late_levers": "a"}, 3),
+    ("5 % shown and ran", PAIR_LOSS, {"false": 0.05}, 4),
+    ("every press shown as failed", PAIR_LOSS, {"false": 1.0}, 4),
+    ("pair presses 150 ms later", PAIR_LOSS, {"pair_late": 150}, 5),
+    ("pair presses 900 ms later", PAIR_LOSS, {"pair_late": 900}, 5),
+    ("60 % of lone presses lose a frame, +750 ms", PAIR_LOSS, {"slow_lone": 0.6}, 6),
+    ("10 % of lone presses lose a frame, +750 ms", PAIR_LOSS, {"slow_lone": 0.1}, 6),
+    ("beacons 33 ms apart", {"lost": 0.15, "period": 33}, {"period": 33}, None),
+    ("beacons 250 ms apart", {"lost": 0.15, "period": 250}, {"period": 250}, None),
+]
+
+
+def simulate(rounds, seed=1, cases=CASES):
+    """How each case of invented rows is judged, in `rounds` runs: a list of (what, the limit
+    it breaks, the share of each exit code, the share of runs that fail each limit)."""
     out = []
-    for period, late, levers in ((8.33, 0, 0), (33, 0, 0), (125, 0, 0), (250, 0, 0),
-                                 (8.33, 6, 1), (8.33, 8.33, 1), (8.33, 8.33, 2)):
-        fails = bare = blind = 0
+    for what, old, new, breaks in cases:
+        rng = random.Random(seed)
+        codes, fails = [0] * 4, [0] * len(LIMITS)
         for _ in range(rounds):
-            pairs = [[(times(period, 0), times(period, late if k < levers else 0))
-                      for _ in range(n)] for k in range(len(LEVERS))]
-            failed, diff, _ = slower(pairs)
-            fails += failed
-            bare += max(diff) > LONE_MS
-            blind += not one_beacon_shows(pairs)
-        out.append(f"beacons {period} ms apart, {late} ms later on {levers} levers: fails "
-                   f"{fails / rounds:.1%}; a bare 1 ms limit {bare / rounds:.1%}; "
-                   f"too much scatter {blind / rounds:.1%}")
+            code, lines = judge(invented_rows(rng, old, new))
+            codes[code] += 1
+            for i, limit in enumerate(LIMITS):
+                fails[i] += f"FAIL: {limit}" in lines
+        out.append((what, breaks, [c / rounds for c in codes], [f / rounds for f in fails]))
     return out
+
+
+def show(results):
+    return [f"{what}: pass {c[0]:.1%}, fail {c[1]:.1%}, not measured {c[2]:.1%}, not shown "
+            f"{c[3]:.1%}; fails by limit " +
+            (", ".join(f"{i + 1}: {f:.1%}" for i, f in enumerate(fails) if f) or "none") +
+            ("" if breaks is None else f" (it breaks {breaks + 1})")
+            for what, breaks, c, fails in results]
 
 
 # ── The command line ─────────────────────────────────────────────────────────
@@ -584,13 +773,13 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="one block on the boards")
-    r.add_argument("--code", choices=("old", "new"), required=True)
+    r.add_argument("--code", choices=("old", "new", "quiet"), required=True)
     for port in ("--a", "--b", "--gear", "--out"):
         r.add_argument(port, required=True)
     j = sub.add_parser("judge", help="the limits, over every block")
     j.add_argument("file")
     sub.add_parser("dry", help="the whole run on invented boards")
-    s = sub.add_parser("simulate", help="how often the limit for the time fails")
+    s = sub.add_parser("simulate", help="how often good and bad codes fail")
     s.add_argument("--rounds", type=int, default=1000)
     args = p.parse_args(argv)
     if args.cmd == "run":
@@ -605,7 +794,7 @@ def main(argv=None):
                       int(time.time()))
         return 0
     if args.cmd == "simulate":
-        print("\n".join(simulate(args.rounds)))
+        print("\n".join(show(simulate(args.rounds))))
         return 0
     if args.cmd == "dry":
         print("INVENTED BOARDS: these numbers say nothing about a lever")

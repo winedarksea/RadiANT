@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import json
 import random
 import sys
@@ -51,6 +52,8 @@ class Parsing(unittest.TestCase):
         self.assertEqual(B.read_lever(line)["code"], "between")
         new = B.read_lever(line + ", 3 refused")
         self.assertEqual([new["code"]] + [new[f] for f in B.ENDINGS], ["new", 4, 1, 2, 3])
+        self.assertEqual(B.read_lever(line + ", 3 refused\nquiet lever: 7 answers left to "
+                                             "others")["code"], "quiet")
         self.assertIsNone(B.read_lever(""))
 
     def test_the_shells_print_these_lines(self):
@@ -59,6 +62,7 @@ class Parsing(unittest.TestCase):
         self.assertIn('"inputs: presses %u frames %u failed %u expired %u;', rm)
         self.assertIn('"presses: %u confirmed, %u unconfirmed, %u given up, %u refused"',
                       rm)
+        self.assertIn('"quiet lever: %u answers left to others"', rm)
         eq = (src / "equipment/src/kind_shifting.c").read_text(encoding="utf-8")
         self.assertIn('"gear %u of %u, requested %u%s, mode %u%s%s, shifts %u, "', eq)
         eq = (src / "equipment/src/eq_shell.c").read_text(encoding="utf-8")
@@ -182,16 +186,82 @@ class Judgement(unittest.TestCase):
             self.assertGreater(t["doubled"], 0)
 
     def test_each_limit_fails_alone(self):
-        for n, new in ((0, {"lose": 0.4}), (1, {"lose": 0.05, "twice": 0.02}),
+        for n, new in ((0, {"lose": 0.6}), (1, {"lose": 0.05, "twice": 0.02}),
                        (2, {"lose": 0.1, "hide": 0.3}), (3, {"lose": 0.05, "ms": 13.0})):
             code, lines = B.judge(B.fake_rows(old=GOOD["old"], new=new))
             self.assertEqual(code, 1, lines)
             self.assertEqual(failed(lines), ["FAIL: " + B.LIMITS[n]])
 
-    def test_an_old_code_that_loses_nothing_gives_no_pass(self):
+    def test_neither_code_loses_a_press(self):
         code, lines = B.judge(B.fake_rows(old={}, new={}))
-        self.assertEqual(code, 1)
-        self.assertEqual(failed(lines), ["FAIL: " + B.LIMITS[0]])
+        self.assertEqual(code, 3)
+        self.assertEqual(failed(lines), [])
+        self.assertIn("NOT SHOWN: " + B.LIMITS[0], lines)
+
+    def test_the_chance_of_so_few(self):
+        """Against the ways to deal out a few rows, one by one."""
+        for old, new in (([1, 2, 0, 1], [0, 0, 1]), ([0, 0, 0], [0, 0]), ([2, 2], [1, 0, 0]),
+                         ([0, 1], [2, 1, 1]), ([1, 1, 1, 1], [0, 0, 0, 0])):
+            ways = [sum(c) for c in itertools.combinations(old + new, len(new))]
+            want = sum(w <= sum(new) for w in ways) / len(ways)
+            self.assertAlmostEqual(B.chance_of_fewer(old, new), want, 9)
+
+    def rows(self, **new):
+        return B.invented_rows(random.Random(4), {"lost": 0.15}, new)
+
+    def changed(self, change, rows=None):
+        rows = rows or self.rows()
+        for r in rows:
+            for k in r["pressed"] if r["code"] == "new" else "":
+                change(r, r[k])
+        return B.judge(rows)
+
+    def test_the_inputs_that_passed_before(self):
+        """The review of 2026-12-26: the judge took each of these for a good run."""
+        self.assertEqual(B.judge(self.rows())[0], 0)
+
+        def all_shown(r, u):
+            u["unconfirmed"] = 1
+
+        def pairs_late(r, u):
+            u["ms"] = u["ms"] and u["ms"] + 900 * (r["row"] == "pair")
+
+        def no_time(r, u):
+            u["ms"] = u["ms"] if r["row"] == "lone" else None
+
+        turn = itertools.count()
+
+        def lone_retries(r, u):
+            if r["row"] == "lone" and next(turn) % 5 < 3:
+                u["failed"], u["ms"] = 1, u["ms"] + 750
+
+        for change, limit in ((all_shown, 4), (pairs_late, 5), (no_time, 5),
+                              (lone_retries, 6)):
+            code, lines = self.changed(change)
+            self.assertEqual((code, failed(lines)), (1, ["FAIL: " + B.LIMITS[limit]]))
+
+    def test_more_frames_lost_alone(self):
+        """Every retry in time, but a third of the lone presses needs one."""
+        turn = itertools.count()
+
+        def some(r, u):
+            if r["row"] == "lone" and next(turn) % 3 == 0:
+                u["failed"], u["ms"] = u["failed"] + 1, u["ms"] + 17
+
+        code, lines = self.changed(some)
+        self.assertEqual((code, failed(lines)), (1, ["FAIL: " + B.LIMITS[6]]))
+
+    def test_the_quiet_lever_takes_the_place_of_new(self):
+        rows = [{**r, "code": r["code"].replace("new", "quiet")} for r in self.rows()]
+        code, lines = B.judge(rows)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue([x for x in lines if "CONFIG_REMOTE_QUIET_LEVER" in x])
+        self.assertEqual(B.judge(rows + self.rows())[0], 2)
+        some = []
+        B.run_block(B.FakeBench("quiet", random.Random(1)), "quiet", 1, 1, random.Random(1),
+                    some.append)
+        self.assertEqual({r["code"] for r in some}, {"quiet"})
+        self.assertTrue(all(r["invalid"] is None for r in some))
 
     def test_nothing_measured_is_never_a_pass(self):
         rows = B.fake_rows(**GOOD)
@@ -258,13 +328,21 @@ class Judgement(unittest.TestCase):
                 u["failed"], u["ms"] = 1, u["ms"] + (17 if r["code"] == "new" else 8)
         self.assertEqual(B.judge(rows)[0], 0)
 
-    def test_equal_codes_and_one_beacon(self):
-        for line in B.simulate(60)[::5]:
-            fails = float(line.split("fails ")[1].split("%")[0])
-            if "0 ms later" in line:
-                self.assertLess(fails, 15, line)
-            else:
-                self.assertGreater(fails, 85, line)
+    def test_the_rates(self):
+        """Few runs of each case; `simulate` makes many."""
+        for what, breaks, codes, fails in B.simulate(20, cases=[
+                c for c in B.CASES if "apart" not in c[0] and "alone" not in c[0]]):
+            with self.subTest(what):
+                if breaks is None:
+                    self.assertLessEqual(codes[1], 0.2)
+                    self.assertEqual(codes[2], 0)
+                elif breaks == 0:
+                    self.assertGreater(fails[0], 0.3)
+                else:
+                    self.assertGreaterEqual(fails[breaks], 0.9)
+                if "equal" in what or "neither" in what:
+                    self.assertLessEqual(codes[0], 0.2)
+                    self.assertGreaterEqual(codes[3], 0.6)
 
     def test_a_dead_board(self):
         with self.assertRaises(SystemExit):
@@ -276,6 +354,20 @@ class Judgement(unittest.TestCase):
         with self.assertRaises(SystemExit):
             B.run_block(B.FakeBench("old", random.Random(1)), "new", 1, 1, random.Random(1),
                         [].append)
+
+
+class Shipped(unittest.TestCase):
+    def test_no_configuration_makes_a_lever_quiet(self):
+        """Owner ruling 111 allows an answer filter for front gear changers only."""
+        apps = Path(__file__).resolve().parent.parent / "apps"
+        files = [p for p in apps.rglob("*") if p.suffix in (".conf", ".yaml") and
+                 "build" not in p.parts]
+        self.assertGreater(len(files), 50)
+        for p in files + [apps.parent / "scripts/build_all.ps1"]:
+            self.assertNotIn("REMOTE_QUIET_LEVER=y", p.read_text(encoding="utf-8"), p)
+        option = (apps / "remote/Kconfig").read_text(encoding="utf-8").split(
+            "config REMOTE_QUIET_LEVER")[1].split("\nconfig ")[0]
+        self.assertIn("\tdefault n\n", option)
 
 
 class Commands(unittest.TestCase):
