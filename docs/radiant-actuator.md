@@ -1009,7 +1009,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 21 | **Events carry no time stamp** in v1: a 16-bit wrapping event number orders them within a session, and the session id orders sessions | 17 |
 | 22 | **One new common declaration**: 4, power source (the fan's battery question, for every kind). Wake and standby stays the kind's: every kind on the standby grid declares it as its declaration 17 in the gear changer's layout ([radiant-shifting.md](radiant-shifting.md) section 5.3), so the dropper and the suspension copy it | 21, 24, 25 |
 | 23 | **Control ids are 0-15** everywhere: 4 bits fit the `ri` frame, and a control description holds 16 | 16.1 |
-| 24 | **The press id is 8 bits** on a burst and on BLE, wrapping; a press id is *new* when it is 1-127 ahead of the newest accepted for that slot and control ([radiant-shifting.md](radiant-shifting.md) section 5.4). An `ri` frame carries its low 2 bits, extended against that newest id (section 16.2) | 16.2 |
+| 24 | **The press id is 8 bits** on a burst and on BLE, wrapping; a press id is *new* when it is 1-127 ahead of the newest accepted for that slot and control ([radiant-shifting.md](radiant-shifting.md) section 5.4). An `ri` frame carries its low 2 bits, extended against that newest id (section 14.4, corrected 2026-12-26) | 16.2 |
 | 25 | **Parameter ids, declaration ids and event codes are common in 1-15 and the kind's from 16**, so two kinds use the same numbers for different things, as they do for opcodes `0x10`-`0x1F`. A parameter id is one byte. Reason codes are the exception: common 0-63, the kind's from 64, because the common table is already 32 long | 15.1, 15.5, 17, 19, 21 |
 | 26 | A parameter value is **at most 5 bytes**. A list parameter takes an index. A descriptor's names are UTF-8 in 4-byte chunks, at most 16 bytes | 19 |
 | 27 | **Channels.** Dropper and suspension use the gear changer's grid (273 counts awake, every 30th slot in standby, so observers open at 8190). Brake, aero and tire run at 4096 (8 Hz), the fan at 8192 (4 Hz). RF channel 57 (2457 MHz), transmission type `0x05` | 13.1 |
@@ -1859,11 +1859,23 @@ is one 8-byte frame in a beacon's reply slot.
   page 32.
 - **The press id** is extended to 8 bits against P, the newest press id
   accepted for that slot and control (section 16.2): *pressed* takes the
-  first id 1-4 ahead of P with those 2 bits; *held* and *released* take the
-  press open on that control when its 2 bits match, and otherwise (a
-  *released* whose press was lost) the first id 1-4 ahead of P. A remote
-  using this form keeps at most 3 presses of one control unanswered; one
-  that has more uses page 32.
+  first id 1-4 ahead of P with those 2 bits. *Held* and *released* take the
+  press open on that control when its 2 bits match; otherwise **P itself**
+  when P's 2 bits match, and otherwise (a *released* whose press was lost)
+  the id 1-3 ahead of P. With no P (a new session) the id is the 2 bits
+  themselves. A remote using this form keeps at most 3 presses of one
+  control unanswered; one that has more uses page 32.
+- **Why P itself** (coordinator's correction, 2026-12-26, following owner
+  ruling 23: a lost tap over a double shift). A gesture can end before its
+  *released* comes: its keep-alives stopped for 3 intervals, or it was the
+  second press of a double. Until this correction that *released* was read
+  as 4 ahead of P, so as a press never seen, and one press shifted twice.
+  Read as P it is a used id: answered, counted, moves nothing. The price: a
+  tap whose *pressed* was lost right after exactly 3 presses (or 7, 11, ...)
+  of that control of which nothing was heard is lost too. If its *pressed*
+  is heard, it acts as always. *Held* moves nothing in either reading, since
+  it only renews an open press; it takes P so that its procedure names the
+  press it belongs to.
 - **The age code stands for two burst fields.** On *pressed* and *held*
   it is the message's age, the burst's age so far (byte 7 of page 32), and
   the press age of `INPUT` parameter 5 is then 0, as on page 32. On
@@ -2083,7 +2095,9 @@ a dropper describes itself once.
   press id and a press age inside the maximum age counts as one short press
   (rule 5 of shifting section 3.4).
 - **On page 35** the press id travels as its low 2 bits and is extended as
-  section 14.4 says; the age code of a *released* is the press age.
+  section 14.4 says: a *released* that finds no matching press open, with
+  P's bits, is P's own and moves nothing. The age code of a *released* is
+  the press age.
 - **Keep-alives.** A held control sends *held* at the component's declared
   keep-alive interval (the kind's declaration 17). A gesture with no *held*
   or *released* for 3 intervals ends, as a momentary release does (section

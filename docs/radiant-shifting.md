@@ -239,7 +239,11 @@ not ask for, or lose one the rider did.
    id acts once only. This rule is tried against ordered delivery in the
    Phase 2 traces. The press id is 8 bits and wraps, and section 5.4 gives
    the window that says which ids are used, kept per slot and control
-   until the session changes.
+   until the session changes. The one-frame RadiANT form carries only 2 bits
+   of the id. There a *released* with the newest press's bits is that
+   press's own, late, and moves nothing, so a tap whose *pressed* was lost
+   right after exactly 3 wholly unheard presses is lost (coordinator's
+   correction 2026-12-26, actuator section 14.4).
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -2495,7 +2499,8 @@ description bytes are the common model's
 **Reconciled with the common model** ([radiant-actuator.md](radiant-actuator.md)
 Part 3) at the Phase 1 merge: `INPUT` is the common `0x08` and the `ri`
 one-frame form is page 35 (section 14.4), whose 2 low press-id bits extend
-to this 8-bit press id; `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and
+to this 8-bit press id (for a *released* with no press open, the newest
+press's bits mean that press: corrected 2026-12-26); `STOP`, `CANCEL`, `SET_MODE`, `SET_PARAMETER` and
 `Request Control` are the common `0x05`, `0x06`, `0x07`, `0x22` and
 `0x00`; kind opcodes `0x10`-`0x1F` are kind-local; the input-map format and
 its pattern codes are common parameter 9 (section 16.3); parameter ids
