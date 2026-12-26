@@ -824,6 +824,10 @@ because the session key changed.
 
 ### 10.2 BLE: security levels and bonds
 
+- **A link without encryption ends.** Outside a pairing window, the component
+  disconnects a central that has not encrypted its link after 10 s. Such a
+  link reads only Feature, and it would keep out the controllers when no
+  link is left. A component with the open pairing policy keeps the link.
 - **LE Secure Connections only.** A legacy pairing is refused. This is not
   done with `CONFIG_BT_SMP_SC_ONLY`, which also demands level 4 and so refuses
   Just Works. Instead, the pairing layer checks the SC flag when pairing

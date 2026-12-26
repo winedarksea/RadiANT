@@ -924,6 +924,43 @@ ZTEST(ecomp_flow, test_repeat_by_request_sequence)
 		     "the repeat made procedure %d (first %d)", again_id, first_id);
 }
 
+/* 10.2: a central that never encrypts gets nothing but Feature, and holds a link: it is
+ * ended after RADIANT_BLE_ECOMP_OPEN_MS. One that can still pair is not. */
+ZTEST(ecomp_flow, test_a_link_never_encrypted_is_ended)
+{
+	uint8_t a[6];
+
+	fx_init(NULL);
+	fx_addr(1, a);
+	fx_link(0, 9, false, 1);
+	fx_link(1, 1, true, 2);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(RADIANT_BLE_ECOMP_OPEN_MS - 100);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(100);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 1u,
+		      "the open link, never the encrypted one");
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+
+	/* its time starts at the end of the pairing window */
+	fx_link(0, 9, false, 1);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u, "a new link");
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	fx_addr(9, a);
+	while (radiant_ble_ecomp_may_pair(&fx.e, fx.now, a) == 0) {
+		zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+		fx_advance(1000);
+	}
+	fx_advance(RADIANT_BLE_ECOMP_OPEN_MS - 2000);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(2000);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 1u);
+	radiant_ble_ecomp_security(&fx.e, 0, 2, true, true);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+}
+
 /* A disconnect is not a revocation: the link is unbound once, the slot
  * stays, and a second disconnect of the same link does nothing more. */
 ZTEST(ecomp_flow, test_link_lost_keeps_the_slot)
