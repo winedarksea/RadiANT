@@ -135,7 +135,6 @@ static void request(void)
 {
 	c.paired = false;
 	c.failed = 0u;
-	c.joined = 0u;
 	smp(REQ, &c.req[1], 6u);
 }
 
@@ -284,17 +283,17 @@ static void on_packet(const uint8_t *ours)
 		on_control(&p[2], p[1]);
 		return;
 	}
+	/* As a real one does, it would lose a message with another inside it. */
+	zassert_true((p[0] & 3u) != 2u || c.joined == 0u, "a message in the middle of another");
 	if ((p[0] & 3u) == 2u && p[4] != 6u) {
 		c.got++;
 		memcpy(c.last, &p[6], p[1] - 4u);
 		return;
 	}
-	if ((p[0] & 3u) == 2u) {
-		c.joined = 0u;
-	}
 	memcpy(&c.join[c.joined], &p[2], p[1]);
 	c.joined += p[1];
 	if (c.joined == 4u + c.join[0]) {
+		c.joined = 0u;
 		on_smp(&c.join[4], c.join[0]);
 	}
 }
@@ -487,6 +486,50 @@ ZTEST(ble_secure, test_pair_then_reconnect)
 		link_works();
 	}
 	zassert_equal(fake_chip.loans, 1u, "no new pairing");
+}
+
+/* Phones read the server's table while they pair. */
+ZTEST(ble_secure, test_pair_while_it_reads)
+{
+	static const uint8_t read[] = {0x0A, H_NAME, 0};
+	unsigned int asked = 0u;
+
+	request();
+	for (unsigned int i = 0u; i < 3000u && !(c.encrypted && !fake_chip.lent); i++) {
+		/* One at a time, not between the pieces of its own key, and none
+		 * once it has asked for encryption. */
+		if (c.in == c.out && c.got == asked && (!c.paired || c.encrypted)) {
+			l2cap(4u, read, sizeof(read));
+			asked++;
+		}
+		event(false, false);
+		zassert_true(ble_conn.on);
+		zassert_equal(c.failed, 0u);
+	}
+	zassert_true(c.encrypted);
+	events(100u);
+	zassert_equal(c.got, asked);
+	zassert_equal(fake_chip_bonds(), 1u);
+}
+
+ZTEST(ble_secure, test_a_message_that_says_it_is_longer)
+{
+	uint8_t b[21] = {65u, 0u, 6u, 0u, RANDOM};
+	static const uint8_t none[16];
+
+	c.fault = SKIP;
+	c.fault_at = RANDOM;
+	request();
+	for (unsigned int i = 0u; i < 1000u && memcmp(c.cb, none, 16u) == 0; i++) {
+		event(false, false);
+	}
+	zassert_true(memcmp(c.cb, none, 16u) != 0);
+	memcpy(&b[5], c.na, 16u);
+	ll(2u, b, sizeof(b));
+	events(10u);
+	zassert_not_equal(c.failed, 0u);
+	zassert_mem_equal(c.nb, none, 16u, "answered");
+	zassert_false(fake_chip.lent);
 }
 
 ZTEST(ble_secure, test_a_client_that_never_pairs)

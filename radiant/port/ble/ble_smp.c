@@ -239,6 +239,9 @@ static uint8_t begin(const uint8_t *req)
 
 static bool take(const uint8_t *d, uint8_t len, uint8_t whole)
 {
+	if (d[0] != PUBLIC_KEY && whole != len) {
+		return false; /* it says that more follows */
+	}
 	switch (d[0]) {
 	case PUBLIC_KEY:
 		if (p->step != WAIT_KEY || p->have != 0u || whole != 65u) {
@@ -334,6 +337,11 @@ void ble_smp_encrypted(void)
 }
 
 /* ── What goes out ────────────────────────────────────────────────────── */
+
+bool ble_smp_sending(void)
+{
+	return p != NULL && p->step == SEND_KEY && p->have != 0u;
+}
 
 uint8_t ble_smp_outgoing(uint8_t *out, bool *start)
 {

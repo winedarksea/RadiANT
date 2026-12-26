@@ -187,6 +187,24 @@ static bool multiply(struct ble_p256 *s, const uint32_t k[8])
 	return !s->bad;
 }
 
+void ble_p256_test_mul(uint32_t z[8], const uint32_t a[8], const uint32_t b[8]);
+
+/* The one place where a carry needs 33 bits, which random numbers do not reach:
+ * a * b / 2^256 with a = 2^160 - 1 and b = p - 2^97 + 2, either way round. */
+ZTEST(ble_crypto, test_p256_carry)
+{
+	static const uint32_t a[8] = {~0u, ~0u, ~0u, ~0u, ~0u};
+	static const uint32_t b[8] = {1u, 0u, 0u, ~0u, ~0u, ~0u, 0u, ~0u};
+	static const uint32_t want[8] = {0xFFFFFFFEu, 0xFFFFFFFDu, 0x00000001u, 0x00000002u,
+					 0xFFFFFFFCu, 0x00000005u, 0xFFFFFFFCu, 0x00000001u};
+	uint32_t z[8];
+
+	ble_p256_test_mul(z, a, b);
+	zassert_mem_equal(z, want, sizeof(z));
+	ble_p256_test_mul(z, b, a);
+	zassert_mem_equal(z, want, sizeof(z));
+}
+
 ZTEST(ble_crypto, test_p256)
 {
 	static struct ble_p256 s;

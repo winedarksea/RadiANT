@@ -948,8 +948,8 @@ min_scenarios: 123
 # 2026-12-25 (wip/ch572-physics): +19, trainer.model 15 -> 17 and trainer.model.integer 17.
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
 # 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
-# 2026-12-25 (wip/ch572-enc): +98, radiant.port_ble.security 90 and radiant.ch572_bond 8 (new).
-min_testcases: 36284
+# 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
+min_testcases: 36287
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2591,8 +2591,8 @@ min_cases.radiant.ch572_store: 9
 # connection, attribute server and Fitness Machine Service, with a phone played by the test.
 min_cases.radiant.port_ble: 52
 # radiant.port_ble.security (2026-12-25, cassandra enc4, wip/ch572-enc): the same with BLE_SECURITY,
-# and pairing, link encryption, their cryptography and random numbers (38 more).
-min_cases.radiant.port_ble.security: 90
+# and pairing, link encryption, their cryptography and random numbers (41 more).
+min_cases.radiant.port_ble.security: 93
 # radiant.ch572_bond (2026-12-25, cassandra enc4, wip/ch572-enc): radiant/tests/ch572_bond - the
 # CH572's bond store against a model of the flash, with the power cut at every write.
 min_cases.radiant.ch572_bond: 8

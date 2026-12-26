@@ -62,6 +62,9 @@ void ble_smp_rx(const uint8_t *d, uint8_t len, uint8_t whole);
 /* A whole link packet's data (L2CAP header included) into out, which has room
  * for 27. Its length, 0 for nothing; *start: the first piece. */
 uint8_t ble_smp_outgoing(uint8_t *out, bool *start);
+/* Part of a message has gone out: only the rest of it may follow, nothing else in
+ * an L2CAP packet, or the client drops what it has. */
+bool ble_smp_sending(void);
 /* The next piece of the calculation, if there is time for it. */
 void ble_smp_work(void);
 /* In every pass: ends a pairing that has stopped. */

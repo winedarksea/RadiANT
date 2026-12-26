@@ -298,6 +298,9 @@ static void plan_next(uint32_t now_ms)
 	hop_on();
 }
 
+/* What a queue's place holds is written, or read, before its index moves. */
+#define BARRIER() __asm volatile("" : : : "memory")
+
 static uint8_t waiting(void)
 {
 	return (uint8_t)(out_in - out_out) % Q;
@@ -315,6 +318,7 @@ static void queue(uint8_t llid, uint8_t len)
 		return;
 	}
 #endif
+	BARRIER();
 	out_in = (out_in + 1u) % Q;
 }
 
@@ -360,6 +364,7 @@ static bool sealed(void)
 	}
 	ble_ccm_seal(&enc.k, enc.out++, false, outq[out_in]);
 	enc.unsealed = false;
+	BARRIER();
 	out_in = (out_in + 1u) % Q;
 	return false;
 }
@@ -610,6 +615,10 @@ static void packets(void)
 	while (C.on && sealed() && in_out != in_in && waiting() < Q - 2u) {
 		uint8_t *p = inq[in_out];
 
+		/* An answer would come between the pieces of our public key. */
+		if ((p[0] & 3u) != LLID_CTRL && ble_smp_sending()) {
+			break;
+		}
 		if (!open_next(p)) {
 			break;
 		}
@@ -629,6 +638,7 @@ static void packets(void)
 		} else if ((p[0] & 3u) == LLID_START) {
 			l2cap(&p[2], p[1]);
 		}
+		BARRIER();
 		in_out = (in_out + 1u) % Q;
 #ifdef BLE_SECURITY
 		if (enc.state != CLEAR) {

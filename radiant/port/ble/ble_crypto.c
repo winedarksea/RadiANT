@@ -401,6 +401,7 @@ static BLE_P256_FAST void fe_mul(uint32_t z[8], const uint32_t a[8], const uint3
 		uint32_t ai = a[i];
 		uint32_t carry = 0u;
 		uint32_t u;
+		uint64_t top;
 
 		for (uint8_t j = 0u; j < 8u; j++) {
 			uint64_t v = (uint64_t)ai * b[j] + t[j] + carry;
@@ -408,7 +409,7 @@ static BLE_P256_FAST void fe_mul(uint32_t z[8], const uint32_t a[8], const uint3
 			t[j] = (uint32_t)v;
 			carry = (uint32_t)(v >> 32);
 		}
-		carry += t[8];
+		top = (uint64_t)carry + t[8]; /* it can take 33 bits */
 		u = t[0];
 		t[0] = t[1];
 		t[1] = t[2];
@@ -422,7 +423,7 @@ static BLE_P256_FAST void fe_mul(uint32_t z[8], const uint32_t a[8], const uint3
 		t[5] = (uint32_t)c;
 		c = (c >> 32) + t[7] - u;
 		t[6] = (uint32_t)c;
-		c = (c >> 32) + carry + u;
+		c = (c >> 32) + (int64_t)top + u;
 		t[7] = (uint32_t)c;
 		t[8] = (uint32_t)(c >> 32);
 	}
@@ -434,6 +435,13 @@ static BLE_P256_FAST void fe_mul(uint32_t z[8], const uint32_t a[8], const uint3
 	}
 	back(z, (uint32_t)(c + t[8]));
 }
+
+#ifdef BLE_CRYPTO_TEST
+void ble_p256_test_mul(uint32_t z[8], const uint32_t a[8], const uint32_t b[8])
+{
+	fe_mul(z, a, b);
+}
+#endif
 
 enum { MUL, ADD, SUB, PICK };
 #define OP(op, d, a, b) (uint16_t)((op) << 12 | (d) << 8 | (a) << 4 | (b))

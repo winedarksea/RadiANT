@@ -43,7 +43,7 @@ listener the key.
 | A new client pairs | It gets one of 8 places |
 | All 8 are taken | New clients are refused ("pairing not supported") and can go on without encryption. Nobody is pushed out. The console's `K 0` forgets all bonds |
 | A known client lost its key and pairs again | Its bond is replaced, if it sends the same secret identity key (IRK) as before. Phones and Windows do |
-| Someone else claims a known client's address | Refused; the old bond stays |
+| Someone else claims a known client's address | Refused; the old bond stays. The exception is another device that this client has paired with: it was given the same identity key. The client's next encryption then fails, and the link ends |
 | The board lost the key (after `K 0`) | It refuses to encrypt and the link stays open. The client must forget the trainer and pair again; Windows does not connect until then |
 | A client without an identity key | It is remembered by its address if that is a lasting one, but cannot renew its bond. With a changing address it gets encryption for this connection and no bond |
 
@@ -74,7 +74,11 @@ flash tool, as we do not set the chip's read protection.
 - **A bond is stored only once the link is encrypted with its key.**
 - **Pairing borrows the console's output buffer**, 512 bytes, which is wiped before it goes
   back. The console is mute for those 5 s.
-- **A pause for a new key** (`LL_PAUSE_ENC_REQ`) is supported; only tests have used it.
+- **A pause for a new key** (`LL_PAUSE_ENC_REQ`) is supported; only tests have used it. Without a
+  stored bond the key is gone once pairing is over, so such a pause ends the link.
+- **Encryption can delay a change of timing.** Packets wait for a gap of 4.5 ms and are opened one by one. If the
+  radios are so busy that a change of the interval or the channels is opened after its time, the link ends. We
+  have not seen it.
 
 ## Random numbers
 
@@ -98,7 +102,8 @@ NIST's own [tool](https://github.com/usnistgov/SP800-90B_EntropyAssessment) made
   most seen were 11 and 151. If one fails there is no pairing and no encryption until
   the next start.
 - An earlier figure of 4.6 bits was too high: most of that spread came from USB
-  interrupts, which someone could predict. The figures above are without them.
+  interrupts, which someone could predict. The figures above were measured with interrupts off;
+  the trainer samples with them on, which was not measured by itself.
 - Not tried: other boards, cold, heat, or an attacker who disturbs the supply.
 
 ## What it costs

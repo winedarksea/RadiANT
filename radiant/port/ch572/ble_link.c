@@ -371,8 +371,13 @@ static void forget_poll(void)
 	}
 	room = ch572_usb_lend(true);
 	if (room != NULL) {
-		sec.forget = !ch572_bond_forget(room);
+		bool gone = ch572_bond_forget(room);
+
+		sec.forget = false;
 		(void)ch572_usb_lend(false);
+		if (!gone) {
+			ch572_printf("ch572 ble: bonds not forgotten, restart and try again\r\n");
+		}
 		ble_smp_forgotten();
 	}
 }

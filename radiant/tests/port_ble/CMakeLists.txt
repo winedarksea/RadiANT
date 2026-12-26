@@ -30,7 +30,7 @@ if(SECURITY)
     ../../port/ble/ble_rand.c
     ../../port/ble/ble_smp.c
   )
-  target_compile_definitions(app PRIVATE BLE_SECURITY=1)
+  target_compile_definitions(app PRIVATE BLE_SECURITY=1 BLE_CRYPTO_TEST=1)
 endif()
 # src holds the fake chip's ble_chip.h.
 target_include_directories(app PRIVATE src ../../port/ble ../../include)
