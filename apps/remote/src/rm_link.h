@@ -340,6 +340,19 @@ void rm_link_tick(struct rm_link *l, int64_t now);
  * and not told: the light has the end of the pairing to show. */
 bool rm_link_take_failed(struct rm_link *l);
 
+/* CONFIG_REMOTE_QUIET_LEVER: whether a lever acknowledges a message of its component.
+ * `payload` is the first packet, `slots` the lever's own controller slots there, a bit
+ * each; 0: not known, and then it acknowledges everything. Only a page 33 that names the
+ * slot of another controller is not for it: the other tagged pages name none. Called
+ * from the radio's interrupt. */
+static inline bool rm_link_answers(uint16_t slots, const uint8_t payload[8])
+{
+	uint8_t slot = payload[1] >> 4;
+
+	return slots == 0u || payload[0] != RADIANT_ACT_PAGE_STATUS || slot == 15u ||
+	       (slots & (1u << slot)) != 0u;
+}
+
 /* True while the channel should stay open: a window, the join, a queued
  * frame, a control held, or an input whose answer is still out (at most
  * 3.5 s). */

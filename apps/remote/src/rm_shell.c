@@ -90,6 +90,9 @@ static void print_radio(const struct shell *sh)
 	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
 		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
 		    rc->refused, rc->queue_full);
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	shell_print(sh, "quiet lever: %u answers left to others", rm_answers_left());
+#endif
 }
 
 #if defined(CONFIG_REMOTE_MULTI)

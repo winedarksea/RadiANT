@@ -261,6 +261,40 @@ static void burst_feed(uint8_t ch)
 	}
 }
 
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+/* Only for the bench: owner ruling 111 (2026-12-23) allows an answer filter for front gear
+ * changers, not for levers. Off by default, and in every shipped configuration. */
+static atomic_t own_slots[RM_LINKS];   /* rm_link_answers(); 0: everything is answered */
+static volatile uint32_t left_alone;
+
+/* In the radio's interrupt. */
+static bool lever_answers(void *ctx, uint8_t ch, const uint8_t payload[8])
+{
+	ARG_UNUSED(ctx);
+	if (rm_link_answers((uint16_t)atomic_get(&own_slots[ch]), payload)) {
+		return true;
+	}
+	left_alone++;
+	return false;
+}
+
+uint32_t rm_answers_left(void)
+{
+	return left_alone;
+}
+#endif
+
+/* Before each frame goes, so before an answer to it can come: a slot that a pairing has
+ * just given is known by then. Under the link mutex. */
+static void slots_known(uint8_t ch)
+{
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	(void)atomic_set(&own_slots[ch], rm_multi_slots(&multi, ch));
+#else
+	ARG_UNUSED(ch);
+#endif
+}
+
 static int io_send_frame(void *user, const uint8_t frame[8])
 {
 	uint8_t ch = ch_of(user);
@@ -273,6 +307,7 @@ static int io_send_frame(void *user, const uint8_t frame[8])
 		return -EBUSY;
 	}
 	memcpy(c->frame_buf, frame, sizeof(c->frame_buf));
+	slots_known(ch);
 	if (radiant_ant_acknowledge_message_tx(ch, 8u, c->frame_buf) != 0) {
 		counts.refused++;
 		return -EBUSY;
@@ -293,6 +328,7 @@ static int io_send_burst(void *user, const uint8_t burst[24])
 		return -EBUSY;
 	}
 	memcpy(c->out_blk, burst, sizeof(c->out_blk));
+	slots_known(ch);
 	if (radiant_ant_burst_tx(ch, 8u, c->out_blk[0], RADIANT_ANT_BURST_SEGMENT_START) != 0) {
 		counts.refused++;
 		return -EBUSY;
@@ -888,6 +924,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 				}
 			}
 			leave_dropped(ch);
+			slots_known(ch);
 		}
 #if defined(CONFIG_RADIANT_SEC_X25519)
 		pair_next();
@@ -978,6 +1015,11 @@ int main(void)
 	if (rc == 0) {
 		rc = radiant_ant_network_address_set(RM_NET, ant_plus_key);
 	}
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	for (uint8_t ch = 0; ch < RM_LINKS && rc == 0; ch++) {
+		rc = radiant_ant_answer_filter_set(ch, lever_answers, NULL);
+	}
+#endif
 	if (rc != 0) {
 		LOG_ERR("radiant init failed (0x%02x)", rc);
 		app_restart_idle();
