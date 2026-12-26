@@ -115,7 +115,8 @@ static void settle(void)
 	}
 }
 
-/* Reset mode, the 32 kHz RC clock, about 2 s. */
+/* Reset mode, the 32 kHz RC clock, about 2 s: TORR is a code, 2 s doubled that
+ * many times (the SDK's watchdog.h). */
 static void wdt_init(void)
 {
 	AP_PCRM->CLKSEL &= ~(1UL << 16);
@@ -133,7 +134,7 @@ static void wdt_init(void)
 	AP_PCR->SW_RESET2 |= 0x20u;
 	settle();
 	(void)AP_WDT->EOI;
-	AP_WDT->TORR = 2u;
+	AP_WDT->TORR = 0u;
 	AP_WDT->CR = 0x1Du;
 	phy62xx_wdt_feed();
 }
