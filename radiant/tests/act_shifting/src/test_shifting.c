@@ -1112,6 +1112,105 @@ ZTEST(act_shifting, test_undecided_press_expired)
 	zassert_equal(late_release(500), 0);
 }
 
+/* A *released* whose *pressed* was lost is a newer press: it ends the gesture
+ * still open on its control (3.4 rule 4), so nothing of the older press acts
+ * after it and nothing of it is read against the newer id. */
+ZTEST(act_shifting, test_newer_release_ends_a_waiting_press)
+{
+	static const uint8_t patterns[] = { RADIANT_ACT_PAT_LONG,
+					    RADIANT_ACT_PAT_DOUBLE };
+
+	for (size_t i = 0; i < ARRAY_SIZE(patterns); i++) {
+		ri_start();
+		wait_map(fx.slot, patterns[i], false);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		advance(100);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 20);
+		advance(500);              /* past 5's keep-alives */
+		zassert_equal(fx.gc.gear, 5);
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 500);
+		advance(500);
+		zassert_equal(fx.gc.gear, 5, "pattern %u: gear %u", patterns[i],
+			      fx.gc.gear);
+	}
+	/* the mark names no press id: only the newest press leaves one */
+	ri_start();
+	wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+	fx.core.slots[fx.slot].newest_p[0]++;
+	advance(400);
+	zassert_equal(fx.core.slots[fx.slot].undecided, 0);
+	/* the long press does not act after the newer one, run or too old */
+	for (uint32_t age = 20; age <= 1100; age += 1080) {
+		ri_start();
+		wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+		for (int i = 0; i < 4; i++) {
+			advance(100);
+			(void)ri(0, RADIANT_ACT_ACTION_HELD, 5, 0);
+		}
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, age);
+		advance(1000);
+		zassert_equal(fx.gc.gear, age == 20 ? 5 : 4, "age %u: gear %u",
+			      age, fx.gc.gear);
+	}
+}
+
+/* The first tap of a possible double is a whole tap: it acts before the newer
+ * one, and no third press makes a double of it. */
+ZTEST(act_shifting, test_newer_release_after_a_tap_that_waits)
+{
+	ri_start();
+	wait_map(fx.slot, RADIANT_ACT_PAT_DOUBLE, false);
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+	advance(100);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 100);
+	advance(60);
+	zassert_equal(fx.gc.gear, 4);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 20);
+	advance(60);
+	(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 7, 0);
+	advance(60);
+	(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 7, 60);
+	advance(1500);
+	zassert_equal(fx.gc.gear, 7, "gear %u", fx.gc.gear);
+}
+
+/* A press starts the rider's override itself: that one does not clear it. An
+ * override that ended before the press does not either, although the press is
+ * what notices the end. */
+ZTEST(act_shifting, test_undecided_press_in_automatic_mode)
+{
+	static const uint8_t timeout[] = { RADIANT_ACT_OP_SET_PARAMETER,
+					   RADIANT_ACT_P_OVERRIDE_TIMEOUT, 5, 0 };
+	int moved;
+
+	for (uint8_t pattern = RADIANT_ACT_PAT_LONG;
+	     pattern <= RADIANT_ACT_PAT_DOUBLE; pattern++) {
+		for (int lapsed = 0; lapsed < 2; lapsed++) {
+			ri_start();
+			wait_map(fx.slot, pattern, false);
+			if (lapsed != 0) {
+				expect(cmd_on(pair(RADIANT_ACT_WINDOW_APP, ADDR2),
+					      timeout, sizeof(timeout), NULL),
+				       RADIANT_ACT_COMPLETED,
+				       RADIANT_ACT_BASIS_MEASURED);
+				fx.core.override = true;
+				fx.core.override_slot = (uint8_t)fx.slot;
+				fx.core.override_since = fx.now - 6000;
+			} else {
+				fx.core.mode = RADIANT_ACT_MODE_AUTOMATIC;
+			}
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+			zassert_equal(fx.core.override, lapsed == 0);
+			advance(400);
+			moved = late_release(500);
+			zassert_equal(moved, 1, "pattern %u lapsed %d moved %d",
+				      pattern, lapsed, moved);
+		}
+	}
+}
+
 /* ── 3.6, 3.7: the group ────────────────────────────────────────────────── */
 
 static void primary_with_front(void)

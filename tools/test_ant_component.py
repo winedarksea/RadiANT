@@ -1153,6 +1153,76 @@ class InputTests(unittest.TestCase):
         c.advance(300)
         self.assertEqual(c.gear, 5)
 
+    # A *released* whose *pressed* was lost is a newer press: it ends the
+    # gesture still open on its control (rule 4), so nothing of the older
+    # press acts after it and nothing of it is read against the newer id.
+
+    def test_newer_release_ends_a_waiting_press(self):
+        for pattern in (A.PAT_LONG, A.PAT_DOUBLE):
+            with self.subTest(pattern=pattern):
+                c, ctl = self.undecided(pattern)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=20)
+                c.advance(500)                   # past 5's keep-alives
+                self.assertEqual(c.gear, 5)
+                self.assertEqual(self.late(c, ctl, press_id=6), 0)
+
+    def test_undecided_is_of_the_newest_press_only(self):
+        """The mark names no press id: a gesture that is not the newest
+        press's leaves none."""
+        c, ctl = self.undecided()
+        slot = c.slot_of(ctl.slot)
+        slot.newest_press[0] = 6
+        c.advance(400)
+        self.assertFalse(c.gestures)
+        self.assertFalse(slot.undecided)
+
+    def test_newer_release_stops_the_long_press(self):
+        for age, gear in ((20, 5), (1100, 4)):   # run, and too old to run
+            with self.subTest(age=age):
+                c, ctl = self.undecided()
+                for _ in range(3):
+                    self.ri(c, ctl, 0, A.ACT_HELD, 5)
+                    c.advance(100)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=age)
+                c.advance(1000)
+                self.assertEqual(c.gear, gear)
+
+    def test_newer_release_after_a_tap_that_waits(self):
+        """The first tap of a possible double is a whole tap: it acts
+        before the newer one, and no third press makes a double of it."""
+        c, ctl = self.undecided(A.PAT_DOUBLE)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=100)
+        c.advance(60)
+        self.assertEqual(c.gear, 4)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=20)
+        c.advance(60)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 7)
+        c.advance(60)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 7, age_ms=60)
+        c.advance(1500)
+        self.assertEqual(c.gear, 7)
+
+    def test_undecided_press_in_automatic_mode(self):
+        """A press starts the rider's override itself: that one does not
+        clear it. An override that ended before the press does not either,
+        although the press is what notices the end."""
+        for before in ("automatic", "lapsed"):
+            for pattern in (A.PAT_LONG, A.PAT_DOUBLE):
+                with self.subTest(before=before, pattern=pattern):
+                    c, ctl = self.gc()
+                    self.wait_map(c, ctl.slot, pattern)
+                    if before == "automatic":
+                        c.mode = A.MODE_AUTOMATIC
+                    else:
+                        c.params[A.P_OVERRIDE_TIMEOUT] = 5
+                        c.override = {"slot": ctl.slot, "since": c.now - 6000,
+                                      "auto_before": False}
+                    self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                    self.assertEqual(c.override is not None,
+                                     before == "automatic")
+                    c.advance(400)
+                    self.assertEqual(self.late(c, ctl), 1)
+
     def test_teach(self):
         c, ctl = self.gc()
         other = lever(c, KEY2)
@@ -1431,6 +1501,31 @@ class AeroTests(unittest.TestCase):
         c.advance(2000)
         self.assertEqual((c.position, c.lock_state()),
                          (100.0, A.LOCK_VERIFIED))
+
+    def test_undecided_press_and_the_lock(self):
+        """A press that waited for a long press and lost its keep-alives,
+        then a lock: its late *released* changes no mode."""
+        for name in ("none", "LOCK", "own"):
+            for wait in (0, 300):
+                with self.subTest(lock=name, ended=bool(wait)):
+                    c = make("aero")
+                    ctl = lever(c)
+                    c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_MODE,
+                                            A.MODE_AUTOMATIC])
+                    c.input_map[1] = bytes([ctl.slot | A.PAT_LONG << 6, 0,
+                                            0xFF, A.A_MODE, A.MODE_SERVICE])
+                    press(ctl, 0, A.ACT_PRESSED, 5)
+                    c.advance(100 + wait)
+                    if name == "LOCK":
+                        ctl.send({"opcode": A.OP_LOCK})
+                    elif name == "own":
+                        c.lock_now()
+                    self.assertEqual(c.locked, name != "none")
+                    c.advance(400)
+                    self.assertFalse(c.gestures)
+                    press(ctl, 0, A.ACT_RELEASED, 5, age_10ms=50)
+                    self.assertEqual(c.mode, A.MODE_AUTOMATIC if name == "none"
+                                     else A.MODE_MANUAL)
 
 
 class TireTests(unittest.TestCase):
