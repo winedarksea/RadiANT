@@ -376,7 +376,7 @@ class Radio:
     """The dongle, through tools/ant_probe.py. Imported lazily so the pure
     classes above test without pyusb."""
 
-    def __init__(self, serial: str | None, verbose: bool):
+    def __init__(self, serial: str | None, verbose: bool, port: str | None = None):
         from ant_probe import FrameReader, open_device, reset_stack, EP_OUT
         import ant_wire as w
         from ant_fec_control import ANT_PLUS_KEY, command
@@ -384,7 +384,7 @@ class Radio:
         self.w = w
         self.ep_out = EP_OUT
         self._command = command
-        self.dev = open_device(verbose, serial=serial)
+        self.dev = open_device(verbose, serial=serial, port=port)
         self.reader = FrameReader(self.dev)
         if not reset_stack(self.dev, self.reader):
             raise RuntimeError("the dongle did not answer a reset")
