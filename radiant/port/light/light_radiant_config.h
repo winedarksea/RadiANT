@@ -11,6 +11,9 @@
 
 /* The light's own 0x23 channel and the 0x24 shared one. */
 #define CONFIG_RADIANT_MAX_CHANNELS 2
+/* The light places the two itself (light_main.c, shared_step() and light_reopen()), and
+ * on the PHY62xx code is SRAM. */
+#define RADIANT_CHANNEL_PLACE_MASTERS 0
 
 /* The event queue (radiant_event.h), for two channels at 8 Hz that the main
  * loop empties every time round: 10 messages, and 6 kept for the three each

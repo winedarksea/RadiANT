@@ -1413,7 +1413,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0024 — Contended tracked slots alternate the loser, and a scheduler drop is a collision
 
 - **Status:** Accepted, amended 2026-12-22 (decision 5) and 2026-12-26
-  (decision 6, simulated; its bench run is still to do).
+  (decision 6, on air the same day on one chip:
+  [bench](evidence/bench/2026-12-26-two-masters-ble.md)).
 - **Decision:**
   1. **Alternate the loser.** `radiant_sched.c` keeps `s.lost_mask`: a
      channel's bit is set when its bounded receive expires behind, or is cut
@@ -1459,7 +1460,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      master opened with no start offset, beside open masters whose period has a
      common divisor of 8 ms or more with its own, sends its first slot in the
      middle of the widest gap they leave, up to one period later than it would
-     alone (`place_master()`, radiant_channel.c). All our masters run from one
+     alone (`place_master()`, radiant_channel.c; the bare-metal light, which places its
+     two channels itself, is built without it). All our masters run from one
      clock, so a pair of one period keeps for good the phase it starts with (periods
      that are only related can drift, by the rounding of a slot to whole microseconds:
      8190 beside 273 counts, 9 us every quarter of a second). A few

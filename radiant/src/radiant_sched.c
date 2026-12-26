@@ -2799,12 +2799,12 @@ static void note_turn(uint8_t yield)
 	s.stats.turn_yields++;
 }
 
-/* Where receive r has to end so that transmit x can still be armed. rx_tail() as in
+/* Where receive r has to end so that transmit x at `at` can still be armed. rx_tail() as in
  * the scan branch: without it the master's own frame is what gets lost. */
-static radiant_time_t tx_cut(uint8_t r, uint8_t x, radiant_time_t lead)
+static radiant_time_t tx_cut(int r, int x, radiant_time_t at, radiant_time_t lead)
 {
 	(void)lead; /* unused with CONFIG_RADIANT_SCHED_TX_SHORT_LEAD */
-	return t_back(s.ch[x].t_start, tx_gap(x, TX_LEAD(lead)) +
+	return t_back(at, tx_gap((uint8_t)x, TX_LEAD(lead)) +
 					       RADIANT_SCHED_DISPATCH_SLACK_US +
 					       phy_gap(s.ch[r].fmt, s.ch[x].fmt) +
 					       rx_tail(s.ch[r].fmt));
@@ -3134,7 +3134,7 @@ static enum step arm_next(radiant_time_t earliest)
 				}
 			}
 #endif
-			limit = tx_cut((uint8_t)rx_ch, (uint8_t)tx_ch, lead);
+			limit = tx_cut(rx_ch, tx_ch, tx_at, lead);
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 			/*
 			 * A window in the air its own channel's transmit still holds
@@ -3148,7 +3148,7 @@ static enum step arm_next(radiant_time_t earliest)
 			    in_reserve(&s.ch[rx_ch]) && tx_at >= earliest &&
 			    !is_booked(&s.ch[tx_ch]) &&
 			    book_slot((uint8_t)tx_ch) == RADIANT_RADIO_OK_RC) {
-				limit = tx_cut((uint8_t)rx_ch, (uint8_t)tx_ch, lead);
+				limit = tx_cut(rx_ch, tx_ch, s.ch[tx_ch].t_start, lead);
 			}
 #endif
 		}
