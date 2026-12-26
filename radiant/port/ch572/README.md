@@ -149,7 +149,11 @@ FE-C commands are then answered "rejected". `-DTRAINER_BLE=OFF` leaves Bluetooth
 out.
 
 The console sets the rider: `w <watts>`, `c <cadence>`, and `x` and `r` for the
-trainer's own stop and reset buttons.
+trainer's own stop and reset buttons. The rider's effort and cadence vary a
+little; `v 0` makes them steady, and `v <seed>` starts another variation. With a
+target power the rider pushes against a simulated brake, so the power comes near
+the target and is not equal to it
+([how](../../../docs/smart-trainer-reference-design.md#2a-holding-a-target-power)).
 
 **The physics model runs in integers here** (`TRAINER_MODEL_INTEGER`), because the
 chip computes floating point in software. A tick takes 0.3 ms; the Nordic build's

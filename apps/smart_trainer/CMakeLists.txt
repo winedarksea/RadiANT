@@ -12,9 +12,9 @@ cmake_minimum_required(VERSION 3.20.0)
 #
 # NOT apps/trainer. That image is an ACK-fault instrument and refuses BLE by
 # construction; this one is a product and carries BLE through the MPSL gate.
-# It shares exactly one file with it: apps/trainer/src/trainer_model.c, the
-# FE-C SS8.8.4 physics behind the simulated source, compiled from there below
-# rather than copied.
+# It shares two files with it, compiled from there below rather than copied:
+# apps/trainer/src/trainer_model.c, the FE-C SS8.8.4 physics and the rider behind
+# the simulated source, and trainer_erg.c, which holds a target power.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_backend.cmake")
 radiant_select_backend("${CMAKE_CURRENT_SOURCE_DIR}/../../radiant" "nrf" RADIANT_BACKEND_CONF)
 
@@ -60,6 +60,8 @@ target_sources(app PRIVATE
   # apps/trainer's FE-C SS8.8.4 model, reused in place (trainer_sim_model.c
   # wraps it).
   ../trainer/src/trainer_model.c
+  # The brake loop the model uses, for a real driver too (trainer_source.h).
+  ../trainer/src/trainer_erg.c
 )
 
 if(CONFIG_SMART_TRAINER_SOURCE_SIMULATED)

@@ -22,6 +22,7 @@ target_sources(app PRIVATE
   ../../src/trainer_sim_model.c
   # apps/trainer model, reused in place as in the application.
   ../../../trainer/src/trainer_model.c
+  ../../../trainer/src/trainer_erg.c
   ${R}/src/ble/radiant_ble_ftms_core.c
   ${R}/src/ble/radiant_ble_ftms_data.c
   ${R}/src/ble/radiant_ctrl_arbiter.c

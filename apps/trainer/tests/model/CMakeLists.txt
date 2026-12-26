@@ -2,9 +2,9 @@
 #
 # The trainer simulator's physics and fault model, under test.
 #
-# The same shape as apps/treadmill/tests/pages and for the same reason: both
+# The same shape as apps/treadmill/tests/pages and for the same reason: the
 # units under test include no Zephyr header, take no lock and read no clock,
-# so this image is two production .c files beside one test file - no radiant,
+# so this image is three production .c files beside one test file - no radiant,
 # no backend, no radio - and ten thousand fault decisions take microseconds.
 #
 # radiant_profile_fec_tx.h is included for its STRUCTS only (the model fills page
@@ -24,13 +24,12 @@ project(trainer_model_test)
 target_sources(app PRIVATE
   src/main.c
   ../../src/trainer_model.c
+  ../../src/trainer_erg.c
   ../../src/trainer_ackfault.c
   # The device's one energy accumulator, which page 25's legacy pair is
   # copied from: kernel-free like the two above, no radiant header.
   ../../../../radiant/src/profiles/radiant_profile_energy.c
 )
-# As apps/trainer builds it: page 25's pair is the energy accumulator's.
-target_compile_definitions(app PRIVATE TRAINER_MODEL_ENERGY_OWNED=1)
 # trainer.model.integer: the tick as a chip without an FPU builds it.
 if(TRAINER_MODEL_INTEGER)
   target_compile_definitions(app PRIVATE TRAINER_MODEL_INTEGER)
